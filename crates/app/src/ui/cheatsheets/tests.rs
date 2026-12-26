@@ -168,26 +168,20 @@ fn unmeasurable_move_clears_the_cheatsheet_digit_area() {
     popup.placement = TransientPlacement::Shown(Some(moved));
     assert_eq!(
         popup.digit_keys(),
-        Some(DigitKeys {
+        Some(Digits {
             count,
             target: DigitTarget::CheatSheet(id),
-            region: Some(moved)
+            needs_cursor: true
         })
     );
     popup.select_user_digit(&mut cx, id, 0);
     assert!(selected(&popup, &cx, 0));
 
-    assert_eq!(popup.text_keys(), None);
+    assert_eq!(popup.text_claim(), None);
     popup.text = Some(9);
-    assert_eq!(
-        popup.text_keys(),
-        Some(TextKeys {
-            id: 9,
-            region: moved
-        })
-    );
+    assert_eq!(popup.text_claim(), Some(9));
     popup.placement = TransientPlacement::Shown(None);
-    assert_eq!(popup.text_keys(), None);
+    assert_eq!(popup.text_claim(), None);
     popup.close(&mut cx);
 }
 

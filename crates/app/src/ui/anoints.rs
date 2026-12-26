@@ -1,5 +1,5 @@
 use crate::ui::widgets::Pressable as _;
-use exile_core::input::scene::{Surface, SurfaceKind};
+use exile_core::input::scene::{Surface, SurfaceKind, TextTarget};
 use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc};
 
 use exile_core::{
@@ -11,7 +11,7 @@ use exile_core::{
     state::store::to_json_bytes,
     typed_text::{Reading, TypedField, TypedText},
 };
-use exile_platform::hook::{TextKey, TextKeys};
+use exile_platform::hook::TextKey;
 use gpui::{
     AsyncApp, Context, Div, Entity, EventEmitter, FontWeight, MouseButton, Render, ScrollEvent,
     ScrollHandle, Subscription, Window, WindowId, div, point, prelude::*, px,
@@ -819,6 +819,14 @@ impl AnointsWindow {
     pub(crate) fn surfaces(&self) -> impl Iterator<Item = Surface> {
         self.window
             .surface()
+            .map(|mut body| {
+                body.text = self
+                    .placement
+                    .rect()
+                    .and(self.text)
+                    .map(TextTarget::Anoints);
+                body
+            })
             .into_iter()
             .chain(self.strip.surface())
     }
@@ -879,11 +887,11 @@ impl AnointsWindow {
         })
     }
 
-    #[cfg(test)]
-    pub(crate) fn test_open(app: &mut gpui::TestAppContext) -> Self {
+    #[cfg(all(test, windows))]
+    pub(crate) fn test_open(app: &mut gpui::TestAppContext, hwnd: exile_platform::Hwnd) -> Self {
         let theme = || WindowTheme::Overlay(OverlayKind::Anoints);
         let view = AnointsView::new(Game::Poe1, Arc::new(AnointDatabase::default()), Vec::new());
-        let window = OverlayWindow::test_window(app, theme(), view);
+        let window = OverlayWindow::test_window(app, theme(), view).with_test_hwnd(hwnd);
         let anoints = window.handle().update(app, |_, _, cx| cx.entity()).unwrap();
         Self {
             strip: OverlayWindow::test_window(app, theme(), StockStrip { anoints }),
@@ -921,14 +929,6 @@ impl AnointsWindow {
             view.set_save_failed(failed);
             cx.notify();
         });
-    }
-
-    /// 창의 실제 위치가 확인된 동안만 훅에 게시한다.
-    pub(crate) fn text_keys(&self) -> Option<TextKeys> {
-        Some(TextKeys {
-            id: self.text?,
-            region: self.placement.rect()?,
-        })
     }
 
     pub fn type_key(&self, cx: &mut AsyncApp, id: u64, key: TextKey) {

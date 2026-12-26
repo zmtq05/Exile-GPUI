@@ -6,13 +6,13 @@ use super::{
 };
 use crate::ui::widgets::Pressable as _;
 use crate::{
-    omni::{Purchase, ShownPurchase},
+    omni::{Purchase, ShownPurchase, UnpublishedPurchase},
     overlay::{
         OverlayWindow, WindowTheme, open_hidden_overlay, place_overlay_and_measure, request_place,
     },
     save_queue::SaveQueue,
 };
-use exile_core::input::scene::{Surface, SurfaceKind};
+use exile_core::input::scene::{DigitTarget, Digits, Surface, SurfaceKind};
 use exile_core::{
     geometry::{PhysicalPoint, PhysicalRect, clamp_into, drag_into, physical_height_ceil},
     guide::SpanKind,
@@ -411,13 +411,32 @@ pub(crate) struct AcquireWindow {
     placed: Option<PhysicalRect>,
     drag: Option<Drag>,
 }
+fn purchase_surface(
+    hwnd: exile_platform::Hwnd,
+    generation: u64,
+    count: u8,
+    height: u32,
+) -> Option<Surface> {
+    let mut surface = window::surface(hwnd)?;
+    surface.digits = Some(Digits {
+        count,
+        target: DigitTarget::Purchase(generation),
+        needs_cursor: false,
+    });
+    if height > surface.rect.height {
+        surface.wheel = exile_core::input::scene::Wheel::Takes;
+    }
+    Some(surface)
+}
+
 impl AcquireWindow {
     pub(crate) fn surface(&self) -> Option<Surface> {
-        let mut surface = self.window.surface()?;
-        if self.measured.get().1 > surface.rect.height {
-            surface.wheel = exile_core::input::scene::Wheel::Takes;
-        }
-        Some(surface)
+        purchase_surface(
+            self.window.hwnd(),
+            self.generation,
+            self.digits,
+            self.measured.get().1,
+        )
     }
 
     pub fn open(
@@ -489,39 +508,29 @@ impl AcquireWindow {
     pub fn visible(&self) -> bool {
         self.placed.is_some()
     }
-    pub fn digit_keys(&self) -> Option<(u8, u64)> {
-        self.visible().then_some((self.digits, self.generation))
-    }
     pub fn dragging(&self) -> bool {
         self.drag.is_some()
     }
-    fn set_visible(&self, visible: bool, publish: &impl Fn(u8, u64)) -> bool {
-        change_visibility(
-            visible,
-            self.digits,
-            |count| publish(count, self.generation),
-            |visible| {
-                let hwnd = self.window.hwnd();
-                if visible {
-                    if let Err(error) = window::try_show(hwnd) {
-                        log::warn!("SetWindowPos(topmost, {hwnd:?}) failed: {error}");
-                        return false;
-                    }
-                } else {
-                    window::hide(hwnd);
-                }
-                true
-            },
-        )
+    fn set_visible(&self, visible: bool) -> bool {
+        let hwnd = self.window.hwnd();
+        if visible {
+            if let Err(error) = window::try_show(hwnd) {
+                log::warn!("SetWindowPos(topmost, {hwnd:?}) failed: {error}");
+                return false;
+            }
+        } else {
+            window::hide(hwnd);
+        }
+        true
     }
-    pub fn hide(&mut self, publish: &impl Fn(u8, u64)) {
+    pub fn hide(&mut self) {
         self.drag = None;
         if self.placed.take().is_some() {
-            self.set_visible(false, publish);
+            self.set_visible(false);
         }
     }
-    pub fn close(mut self, cx: &mut AsyncApp, publish: &impl Fn(u8, u64)) {
-        self.hide(publish);
+    pub fn close(mut self, cx: &mut AsyncApp) {
+        self.hide();
         self.window.close(cx);
     }
     pub fn place(
@@ -529,9 +538,8 @@ impl AcquireWindow {
         cx: &mut AsyncApp,
         client: PhysicalRect,
         mut position: PopupPosition<'_>,
-        publish: &impl Fn(u8, u64),
         foreground: impl Fn() -> bool,
-    ) -> anyhow::Result<Option<ShownPurchase>> {
+    ) -> anyhow::Result<Option<UnpublishedPurchase>> {
         if self.client_width != client.width {
             self.client_width = client.width;
             let _ = self.window.handle().update(cx, |view, _, cx| {
@@ -562,7 +570,7 @@ impl AcquireWindow {
             }
             if self.placed.is_none() {
                 shown = ShownPurchase::present(self.generation, foreground, |visible| {
-                    self.set_visible(visible, publish)
+                    self.set_visible(visible)
                 });
                 if shown.is_none() {
                     return Ok(None);
@@ -570,50 +578,63 @@ impl AcquireWindow {
             }
             self.placed = Some(rect);
         }
-        Ok(shown)
-    }
-}
-
-fn change_visibility(
-    visible: bool,
-    digits: u8,
-    publish: impl FnOnce(u8),
-    native: impl FnOnce(bool) -> bool,
-) -> bool {
-    if visible {
-        if !native(true) {
-            return false;
-        }
-        publish(digits);
-        true
-    } else {
-        publish(0);
-        native(false)
+        Ok(shown.map(UnpublishedPurchase::from))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
     #[test]
     fn native_visibility_edges_observe_new_digit_ownership() {
-        let owned = std::cell::Cell::new(0);
-        for (visible, success, expected) in [(true, false, 0), (true, true, 3), (false, true, 0)] {
-            assert_eq!(
-                change_visibility(
-                    visible,
-                    3,
-                    |count| owned.set(count),
-                    |show| {
-                        assert_eq!(show, visible);
-                        assert_eq!(owned.get(), 0);
-                        success
-                    },
-                ),
-                success
-            );
-            assert_eq!(owned.get(), expected);
-        }
+        use exile_core::input::scene::Scene;
+        let native = crate::overlay::TestHwnd::hidden();
+        let hwnd = native.hwnd();
+        window::adopt(hwnd, WindowMode::Interactive, Some(SurfaceKind::Acquire)).unwrap();
+        let owner = || {
+            Scene::new(purchase_surface(hwnd, 73, 3, 1).into_iter().collect()).digit(
+                3,
+                false,
+                || None,
+            )
+        };
+        assert_eq!(owner(), None);
+        assert!(ShownPurchase::present(73, || true, |_| false).is_none());
+        assert_eq!(owner(), None);
+        let shown = ShownPurchase::present(
+            73,
+            || true,
+            |show| {
+                assert!(show);
+                assert_eq!(owner(), None);
+                window::try_show(hwnd).is_ok()
+            },
+        );
+        // 획득을 처리할 증표는 숫자의 주인을 알린 뒤에만 얻는다.
+        let published = Cell::new(None);
+        let _shown: ShownPurchase =
+            UnpublishedPurchase::from(shown.unwrap()).publish(|| published.set(owner()));
+        assert_eq!(published.get(), Some(DigitTarget::Purchase(73)));
+        window::hide(hwnd);
+        assert_eq!(owner(), None);
+        let foreground = Cell::new(true);
+        assert!(
+            ShownPurchase::present(
+                73,
+                || foreground.replace(false),
+                |show| {
+                    if show {
+                        window::try_show(hwnd).is_ok()
+                    } else {
+                        window::hide(hwnd);
+                        true
+                    }
+                }
+            )
+            .is_none()
+        );
+        assert_eq!(owner(), None);
     }
     #[test]
     fn outside_drag_clamps_without_saving_until_release_then_restores() {

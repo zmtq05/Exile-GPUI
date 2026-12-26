@@ -9,6 +9,7 @@ use crate::{
     stash_ninja::{self as sn, Frame, OpenTab},
     ui::{stash_ninja::StashNinjaWindow, text_input::TextInputClipboard, theme},
 };
+use exile_core::input::scene::{DigitTarget, Digits};
 use exile_core::{
     game::Game,
     geometry::PhysicalPoint,
@@ -66,7 +67,14 @@ struct OpenStash {
 
 impl StashState {
     pub(super) fn surface(&self) -> Option<exile_core::input::scene::Surface> {
-        self.open.as_ref()?.window.surface()
+        let open = self.open.as_ref()?;
+        let mut surface = open.window.surface()?;
+        surface.digits = Some(Digits {
+            count: 5,
+            target: DigitTarget::Stash(open.id),
+            needs_cursor: false,
+        });
+        Some(surface)
     }
 
     /// 상태 폴더처럼 게임마다 따로다. 읽기 전에도 그 게임의 기본 프로필로 그린다.
@@ -75,10 +83,6 @@ impl StashState {
             config: Config::new(game),
             ..Self::default()
         }
-    }
-
-    pub(super) fn open_id(&self) -> Option<u64> {
-        self.open.as_ref().map(|open| open.id)
     }
 
     pub(super) fn essence_prices_open(&self) -> bool {
@@ -289,7 +293,6 @@ impl Coordinator {
             window,
             _poll: self.poll_stash_cursor(cx, id),
         });
-        self.publish_shared_digits();
         self.sync_stash_keys();
         self.sync_stash_settings(cx);
     }
@@ -569,7 +572,6 @@ impl Coordinator {
         if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_deref()) {
             hook.watch_stash_keys(StashKeys::default());
         }
-        self.publish_shared_digits();
         Some(open.tab.tab)
     }
 

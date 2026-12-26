@@ -3,13 +3,38 @@
 use std::{path::Path, sync::atomic::Ordering};
 
 use exile_core::input::OmniProfile::Immediate;
+use exile_core::input::scene::{
+    DigitTarget::{Layout, Purchase},
+    Digits, Scene, Surface, SurfaceId, SurfaceKind,
+};
 use exile_core::input::{Action, ActionKey, ActionPhase, Mode, OmniProfile, build_tables};
 use exile_core::settings::{Hotkey, Settings};
-use exile_platform::hook::{
-    DigitTarget::{Layout, Purchase},
-    Dispatcher, HookEvent, HookStats, KeyEvent, ReplayTap, emit,
-};
+use exile_platform::hook::{Dispatcher, HookEvent, HookStats, KeyEvent, ReplayTap, emit};
 use exile_platform::keys;
+
+fn digit_scene(count: u8, target: exile_core::input::scene::DigitTarget) -> Scene {
+    let kind = if matches!(target, Layout(_)) {
+        SurfaceKind::Layout
+    } else {
+        SurfaceKind::Acquire
+    };
+    let mut surface = Surface::new(
+        SurfaceId { kind, opening: 1 },
+        exile_core::geometry::PhysicalRect {
+            x: 0,
+            y: 0,
+            width: 10,
+            height: 10,
+        },
+        1,
+    );
+    surface.digits = Some(Digits {
+        count,
+        target,
+        needs_cursor: false,
+    });
+    Scene::new(vec![surface])
+}
 
 fn dispatcher() -> Dispatcher {
     let mut s = Settings::default();
@@ -26,6 +51,7 @@ fn ev(index: u16, pressed: bool, time: u32) -> KeyEvent {
         time,
         injected: false,
         ours: false,
+        digit: None,
     }
 }
 
@@ -214,10 +240,19 @@ fn guide_hint_does_not_intercept_background_or_unbound_modifier_combos() {
 #[test]
 fn popup_only_consumes_unmodified_foreground_top_row() {
     let mut d = dispatcher();
-    d.set_digits(Some((20, Purchase(42))));
+    let scene = digit_scene(20, Purchase(42));
     let key = |d: &mut Dispatcher, index, pressed, fg| {
-        d.on_key(ev(index, pressed, 0), fg, Mode::Default, Immediate, || true)
-            .unwrap()
+        d.on_key(
+            KeyEvent {
+                digit: scene.digit((index as u8).wrapping_sub(1), false, || None),
+                ..ev(index, pressed, 0)
+            },
+            fg,
+            Mode::Default,
+            Immediate,
+            || true,
+        )
+        .unwrap()
     };
     for (index, foreground) in [(0x4f, true), (0xb, true), (2, false)] {
         assert!(!key(&mut d, index, true, foreground).consume);
@@ -238,10 +273,19 @@ fn layout_accepts_modified_digits_unless_the_combination_is_bound() {
     settings.hotkeys.toggle_guide = Some(Hotkey::parse("Ctrl+2").unwrap());
     let tables = build_tables(&settings, keys::resolve).unwrap();
     let mut d = Dispatcher::new(tables, 1000, 200, 200);
-    d.set_digits(Some((3, Layout(73))));
+    let scene = digit_scene(3, Layout(73));
     let mut key = |index, pressed, fg| {
-        d.on_key(ev(index, pressed, 0), fg, Mode::Default, Immediate, || true)
-            .unwrap()
+        d.on_key(
+            KeyEvent {
+                digit: scene.digit((index as u8).wrapping_sub(1), false, || None),
+                ..ev(index, pressed, 0)
+            },
+            fg,
+            Mode::Default,
+            Immediate,
+            || true,
+        )
+        .unwrap()
     };
     for modifier in [0x2a, 0x1d] {
         key(modifier, true, true);
@@ -417,7 +461,7 @@ fn emit_counts_overflow() {
 fn modes_use_their_own_table_and_modifier_state_survives_focus_loss() {
     let mut d = dispatcher();
     assert!(
-        d.on_key(ev(0x3E, true, 0), true, Mode::Tree, Immediate, || true)
+        d.on_key(ev(0x3E, true, 0), true, Mode::Tree, Immediate, || { true })
             .unwrap()
             .consume
     );
@@ -901,6 +945,7 @@ fn wheel_omni_is_an_immediate_exit_trigger_under_short_long() {
         time: 10,
         injected: false,
         ours: false,
+        digit: None,
     };
     let verdict = dispatcher
         .on_key(event, true, Mode::Wheel, OmniProfile::ShortLong, || true)
@@ -927,10 +972,11 @@ fn acquire_digit_takes_precedence_over_window_toggle() {
         200,
         200,
     );
-    let key = |d: &mut Dispatcher, pressed, foreground| {
+    let key = |d: &mut Dispatcher, scene: &Scene, pressed, foreground| {
         d.on_key(
             KeyEvent {
                 index: 6,
+                digit: scene.digit(5, false, || None),
                 pressed,
                 time: 10,
                 injected: false,
@@ -943,23 +989,23 @@ fn acquire_digit_takes_precedence_over_window_toggle() {
         )
         .unwrap()
     };
-    d.set_digits(Some((5, Purchase(u64::MAX))));
-    let down = key(&mut d, true, true);
+    let scene = digit_scene(5, Purchase(u64::MAX));
+    let down = key(&mut d, &scene, true, true);
     assert!(down.consume);
     assert_eq!(down.digit, Some((5, Purchase(u64::MAX))));
     assert_eq!(down.action, None);
-    d.set_digits(None);
-    let repeat = key(&mut d, true, false);
+    let scene = Scene::default();
+    let repeat = key(&mut d, &scene, true, false);
     assert!(repeat.consume && repeat.digit.is_none() && repeat.action.is_none());
-    let up = key(&mut d, false, false);
+    let up = key(&mut d, &scene, false, false);
     assert!(up.consume && up.digit.is_none() && up.action.is_none());
     for count in [0, 4] {
-        d.set_digits(Some((count, Purchase(18))));
+        let scene = digit_scene(count, Purchase(18));
         assert_eq!(
-            key(&mut d, true, true).action.unwrap().key,
+            key(&mut d, &scene, true, true).action.unwrap().key,
             ActionKey::ToggleGuide
         );
-        key(&mut d, false, true);
+        key(&mut d, &scene, false, true);
     }
 }
 

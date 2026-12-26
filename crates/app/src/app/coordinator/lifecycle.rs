@@ -398,7 +398,6 @@ impl Coordinator {
                 prev_debug_height,
                 guide_client_changed,
             );
-            self.publish_overlay_escape();
             if pending_crash_marker
                 && self
                     .windows
@@ -485,7 +484,7 @@ impl Coordinator {
         self.close_anoints(cx);
         let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
         self.overlays.close_transient(cx, hook);
-        self.publish_shared_digits();
+        self.publish_scene(cx);
         self.calibration.cancel(cx);
     }
 
@@ -666,7 +665,7 @@ impl Coordinator {
         self.close_acquire(cx);
         let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
         if let Some(hook) = hook {
-            hook.set_digits(None);
+            hook.set_scene(Default::default());
         }
         self.overlays.close_transient(cx, hook);
         self.windows.notices.close(cx);

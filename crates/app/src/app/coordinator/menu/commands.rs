@@ -260,7 +260,7 @@ impl Coordinator {
         }
         let title = group.title().into_owned();
         self.menu_state.close_search();
-        self.overlays.close_map_info(cx, hook, self.stash.open_id());
+        self.overlays.close_map_info(cx);
         if let Some(popup) = self.overlays.item_menu.take() {
             popup.close(cx, hook);
         }

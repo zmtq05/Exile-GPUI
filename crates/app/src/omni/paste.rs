@@ -50,6 +50,24 @@ impl ShownPurchase {
     }
 }
 
+/// 화면에는 보이지만 아직 훅이 모르는 획득함. 자동 획득은 계획을 다시 세우느라 늦으므로,
+/// 그사이 누른 숫자가 게임으로 가지 않게 알린 뒤에만 획득을 처리할 수 있다.
+#[must_use]
+pub struct UnpublishedPurchase(ShownPurchase);
+
+impl From<ShownPurchase> for UnpublishedPurchase {
+    fn from(shown: ShownPurchase) -> Self {
+        Self(shown)
+    }
+}
+
+impl UnpublishedPurchase {
+    pub fn publish(self, publish: impl FnOnce()) -> ShownPurchase {
+        publish();
+        self.0
+    }
+}
+
 impl PasteState {
     pub fn purchase(&mut self, session: &Session) -> Result<PasteRequest, Option<UiNotice>> {
         self.clear();

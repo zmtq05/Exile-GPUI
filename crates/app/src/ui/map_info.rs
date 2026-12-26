@@ -1,5 +1,5 @@
 use crate::ui::widgets::{HintInput, MousePart, Pressable as _};
-use exile_core::input::scene::{Surface, SurfaceKind};
+use exile_core::input::scene::{DigitTarget, Digits, Escape, Surface, SurfaceKind};
 use std::{cell::Cell, rc::Rc};
 
 use exile_core::{
@@ -8,10 +8,7 @@ use exile_core::{
     map_info::{MapInfoSettings, MapReport, MatchedMod, ModDanger},
     settings::OverlayKind,
 };
-use exile_platform::{
-    hook::{DigitKeys, DigitTarget, HookHandle},
-    window,
-};
+use exile_platform::{hook::HookHandle, window};
 use gpui::{
     AsyncApp, Context, Div, ElementId, EventEmitter, FontWeight, MouseButton, Point, Render, Rgba,
     ScrollHandle, SharedString, Subscription, Window, WindowId, div, prelude::*,
@@ -918,7 +915,12 @@ fn max_height(font_size: u8) -> u32 {
 
 impl MapInfoWindow {
     pub(crate) fn surface(&self) -> Option<Surface> {
-        self.window.surface()
+        let mut surface = self.window.surface()?;
+        surface.digits = self.digit_keys();
+        if !self.watch.as_ref().is_some_and(|watch| watch.armed) {
+            surface.escape = Escape::Never;
+        }
+        Some(surface)
     }
 
     pub(crate) fn summary(&self, cx: &mut AsyncApp) -> Option<String> {
@@ -979,11 +981,12 @@ impl MapInfoWindow {
         self.window.handle().window_id()
     }
 
-    pub(crate) fn digit_keys(&self) -> Option<DigitKeys> {
-        Some(DigitKeys {
+    pub(crate) fn digit_keys(&self) -> Option<Digits> {
+        self.placed?;
+        Some(Digits {
             count: BLOCKED_DIGITS,
             target: DigitTarget::Rank(self.digits?),
-            region: Some(self.placed?),
+            needs_cursor: true,
         })
     }
 
@@ -1240,7 +1243,7 @@ mod tests {
 
     #[test]
     fn flask_keys_are_blocked_only_over_the_placed_window() {
-        use exile_platform::hook::{DigitKeys, DigitTarget};
+        use exile_core::input::scene::{DigitTarget, Digits};
         let mut app = gpui::TestAppContext::single();
         app.update(|cx| {
             cx.set_global(super::Theme {
@@ -1294,10 +1297,10 @@ mod tests {
         popup.placed = Some(rect);
         assert_eq!(
             popup.digit_keys(),
-            Some(DigitKeys {
+            Some(Digits {
                 count: 5,
                 target: DigitTarget::Rank(7),
-                region: Some(rect),
+                needs_cursor: true,
             })
         );
         popup.digits = None;

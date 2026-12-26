@@ -3,7 +3,7 @@ use std::num::NonZeroU64;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::Ordering;
 
-use exile_core::input::{ActionKey, KEYS, Mode};
+use exile_core::input::{ActionKey, KEYS, Mode, scene::TextTarget};
 use exile_core::settings::Modifiers;
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -183,6 +183,7 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
         time: kb.time,
         injected: kb.flags.0 & LLKHF_INJECTED.0 != 0,
         ours: kb.dwExtraInfo == INPUT_MARK,
+        digit: None,
     };
     if event.ours {
         return false;
@@ -221,32 +222,30 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
         let token = state.observe_mode();
         let mode = mode_from_token(token);
         let profile = state.controls.omni_profile();
-        if (2..=10).contains(&event.index) && event.pressed {
-            state
-                .dispatcher
-                .set_digits(state.controls.digits_at(crate::mouse_pos::cursor_physical));
-        }
-        let (menu_id, escape_menu_id) = if event.index == ESC_SCAN {
-            (
-                state.controls.item_menu.id(),
-                state.controls.escape_menu.id(),
-            )
+        // 이미 막은 키의 뗌은 게시 중이어도 마지막으로 읽은 화면으로 끝낸다.
+        let scene = if event.pressed {
+            state.controls.key_scene()
         } else {
-            (0, 0)
+            state.controls.read_scene(&mut state.scene);
+            Some(std::sync::Arc::clone(&state.scene))
+        };
+        let modifiers = state.dispatcher.modifier_bits();
+        let cursor = std::cell::LazyCell::new(crate::mouse_pos::cursor_physical);
+        let digit = if (2..=10).contains(&event.index) && event.pressed {
+            scene
+                .as_ref()
+                .and_then(|s| s.digit(event.index as u8 - 1, modifiers != 0, || *cursor))
+        } else {
+            None
+        };
+        let menus_open = mode != Mode::Default
+            || (event.index == ESC_SCAN && scene.as_ref().is_some_and(|s| s.has_item_menu()));
+        let close = if event.index == ESC_SCAN {
+            scene.as_ref().and_then(|s| s.escape(menus_open))
+        } else {
+            None
         };
         let alt = matches!(event.index, 0x38 | 0x138);
-        let gem_cut_id = if event.index == ESC_SCAN {
-            state.controls.gem_cut_id()
-        } else {
-            0
-        };
-        let overlay_escape_id = if event.index == ESC_SCAN {
-            state
-                .controls
-                .overlay_escape_id(mode == Mode::Default && menu_id == 0)
-        } else {
-            0
-        };
         let was_alt_held = alt && state.dispatcher.alt_held();
         let stash_keys = state.controls.stash_keys();
         let stash_press = (state.game_foreground && event.pressed)
@@ -257,39 +256,41 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
             && !event.injected
             && state.dispatcher.is_fresh(event.index);
         let typing = state.game_foreground && event.pressed && !event.injected;
-        // 트리나 휠 모드에서 열어도 입력칸이 먼저 받는다.
-        let quick_note = state
-            .controls
-            .quick_note_id()
-            .filter(|_| typing && !state.dispatcher.ends_quick_note(mode, event.index));
-        let modifiers = state.dispatcher.modifier_bits();
-        let text_press = if let Some(id) = quick_note {
-            if kb.vkCode == u32::from(VK_HANGUL.0) {
-                if event.index != RIGHT_ALT_SCAN {
-                    // 한/영 전용 키는 뗌을 보내지 않는 키보드가 있어 누른 상태로 기억하지 않는다.
-                    state.emit(HookEvent::Text {
-                        id,
-                        key: TextKey::Language,
-                    });
-                    return true;
-                }
-                Some(TextKey::Language)
-            } else {
-                note_key(event.index, modifiers)
-            }
-            .map(|key| (id, key))
+        let text = if typing {
+            scene.as_ref().and_then(|s| s.text(|| *cursor))
         } else {
-            (typing && mode == Mode::Default)
-                .then(|| text_key(event.index, modifiers))
-                .flatten()
-                .and_then(|key| {
-                    let id = state.controls.text_at(crate::mouse_pos::cursor_physical)?;
-                    Some((id, key))
-                })
+            None
+        };
+        let text_press = match text {
+            Some(target @ TextTarget::QuickNote(_))
+                if !state.dispatcher.ends_quick_note(mode, event.index) =>
+            {
+                let key = if kb.vkCode == u32::from(VK_HANGUL.0) {
+                    if event.index != RIGHT_ALT_SCAN {
+                        // 한/영 전용 키는 뗌을 보내지 않는 키보드가 있다.
+                        state.emit(HookEvent::Text {
+                            target,
+                            key: TextKey::Language,
+                        });
+                        return true;
+                    }
+                    Some(TextKey::Language)
+                } else {
+                    note_key(event.index, modifiers)
+                };
+                key.map(|key| (target, key))
+            }
+            Some(target @ (TextTarget::CheatSheet(_) | TextTarget::Anoints(_)))
+                if mode == Mode::Default =>
+            {
+                text_key(event.index, modifiers).map(|key| (target, key))
+            }
+            Some(TextTarget::QuickNote(_) | TextTarget::CheatSheet(_) | TextTarget::Anoints(_))
+            | None => None,
         };
         // 누르고 있는 Backspace는 자동 반복마다 한 글쇠씩 더 지운다.
-        let text_repeat = text_press.filter(|&(_, key)| {
-            key == TextKey::Backspace && state.dispatcher.is_blocked(event.index)
+        let text_repeat = text_press.filter(|&(id, key)| {
+            key == TextKey::Backspace && state.dispatcher.repeats_text(event.index, id)
         });
         let tree_close_pressed = state.game_foreground
             && event.pressed
@@ -301,18 +302,20 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
         };
         let mut invalidate_tree = false;
         let verdict = if let Some((id, key)) = text_press
-            && let Some(verdict) = state.dispatcher.take_key(event, &mut accepts_input)
+            && let Some(verdict) = state
+                .dispatcher
+                .take_key(event, Some(id), &mut accepts_input)
         {
             if verdict.consume {
-                state.emit(HookEvent::Text { id, key });
+                state.emit(HookEvent::Text { target: id, key });
             }
             Some(verdict)
         } else if event.index == ESC_SCAN
             && let Some((verdict, effect)) = state.dispatcher.widget_escape(
                 event,
                 state.game_foreground,
-                mode == Mode::Default && menu_id == 0,
-                escape_menu_id != 0 || gem_cut_id != 0 || overlay_escape_id != 0,
+                !menus_open && scene.is_some(),
+                close.is_some(),
                 &mut accepts_input,
             )
         {
@@ -323,31 +326,16 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
                     log::debug!("ESC를 누르는 동안 수정키가 눌려 재생하지 않습니다");
                 }
                 EscapeEffect::Open => state.emit(HookEvent::EscapeLongPress),
-                EscapeEffect::Dismiss if gem_cut_id != 0 => {
-                    state.emit(HookEvent::GemCutEscape { id: gem_cut_id });
-                }
-                EscapeEffect::Dismiss if escape_menu_id == 0 => {
-                    state.emit(HookEvent::OverlayEscape {
-                        id: overlay_escape_id,
-                    });
-                }
                 EscapeEffect::Dismiss => {
-                    state.emit(HookEvent::DismissEscapeMenu { id: escape_menu_id });
+                    if let Some(id) = close {
+                        state.emit(HookEvent::Close(id));
+                    }
                 }
-            }
-            Some(verdict)
-        } else if menu_id != 0
-            && state.game_foreground
-            && modifiers == 0
-            && let Some(verdict) = state.dispatcher.take_key(event, &mut accepts_input)
-        {
-            if verdict.consume {
-                state.emit(HookEvent::DismissItemMenu { id: menu_id });
             }
             Some(verdict)
         } else if !event.injected
             && let Some(key) = stash_press.filter(|key| *key != StashKey::Remove)
-            && let Some(verdict) = state.dispatcher.take_key(event, &mut accepts_input)
+            && let Some(verdict) = state.dispatcher.take_key(event, None, &mut accepts_input)
         {
             if verdict.consume {
                 let cursor = (key == StashKey::Add)
@@ -361,9 +349,13 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
             }
             Some(verdict)
         } else {
-            state
-                .dispatcher
-                .on_key(event, state.game_foreground, mode, profile, accepts_input)
+            state.dispatcher.on_key(
+                KeyEvent { digit, ..event },
+                state.game_foreground,
+                mode,
+                profile,
+                accepts_input,
+            )
         };
         let Some(verdict) = verdict else {
             return false;
@@ -409,7 +401,7 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
             });
         }
         if let Some((id, key)) = text_repeat {
-            state.emit(HookEvent::Text { id, key });
+            state.emit(HookEvent::Text { target: id, key });
         }
         if let Some((row, target)) = verdict.digit {
             state.emit(HookEvent::Digit { row, target });
@@ -446,7 +438,13 @@ pub(super) fn emit_deadlines(state: &mut State, now: u32) {
     }
     drain_missed_keys(state, now);
     let token = state.observe_mode();
-    if mode_from_token(token) != Mode::Default || state.controls.has_active_overlay_blocker() {
+    if mode_from_token(token) != Mode::Default
+        || state
+            .controls
+            .read_scene(&mut state.scene)
+            .escape(false)
+            .is_some()
+    {
         state.dispatcher.cancel_escape();
     }
     // 지연된 타이머도 제때 따로 처리했을 때와 같은 순서로 메뉴를 연다.

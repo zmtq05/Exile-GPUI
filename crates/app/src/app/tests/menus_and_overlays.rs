@@ -661,7 +661,7 @@ fn queued_digits_cannot_cross_a_foreground_change() {
             unused_hook_feedback(),
         )
     });
-    use exile_platform::hook::DigitTarget::*;
+    use exile_core::input::scene::DigitTarget::*;
     let digit = |target| HookEvent::Digit { row: 1, target };
     for id in [
         Layout(19),
