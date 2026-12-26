@@ -1086,7 +1086,8 @@ impl MapInfoWindow {
             && self.ignores_outside_clicks
             && let Some(watch) = &mut self.watch
         {
-            watch.hook.activate_held_map(id, rect);
+            watch.hook.activate_item_menu(id, None);
+            watch.hook.update_item_menu_rect(id, rect);
             watch.armed = true;
         }
         if first && let Err(error) = window::try_show(hwnd) {

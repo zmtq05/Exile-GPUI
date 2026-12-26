@@ -263,12 +263,6 @@ impl HookHandle {
         self.controls.item_menu.activate(id, rect);
     }
 
-    pub fn activate_held_map(&self, id: u64, rect: PhysicalRect) {
-        self.controls
-            .item_menu
-            .activate_with_policy(id, Some(rect), false);
-    }
-
     pub fn update_item_menu_rect(&self, id: u64, rect: PhysicalRect) {
         self.controls.item_menu.update_rect(id, rect);
     }

@@ -921,17 +921,6 @@ fn covered_stash_does_not_receive_clicks_or_item_keys() {
             .stash_press(SPACE_SCAN, 0, || Some(STASH_ITEM))
             .is_some()
     );
-    controls.item_menu.deactivate();
-    controls
-        .item_menu
-        .activate_with_policy(44, Some(rect), false);
-    assert!(
-        controls
-            .stash_press(SPACE_SCAN, 0, || Some(STASH_ITEM))
-            .is_none()
-    );
-    controls.item_menu.update_rect(44, ITEM_RECT);
-    assert_eq!(controls.item_menu.outside(STASH_ITEM), None);
 }
 
 #[test]
