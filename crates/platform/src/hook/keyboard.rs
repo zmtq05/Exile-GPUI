@@ -129,6 +129,7 @@ struct MissedKey {
 }
 
 thread_local! {
+    static PHYSICAL_LCTRL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static MISSED_KEYS: RefCell<Option<[[MissedKey; KEY_SLOTS]; 2]>> = const { RefCell::new(None) };
 }
 
@@ -223,6 +224,17 @@ pub(super) fn handle_key(
         ours: kb.dwExtraInfo == INPUT_MARK,
         digit: None,
     };
+    if kb.vkCode == u32::from(windows::Win32::UI::Input::KeyboardAndMouse::VK_LCONTROL.0) {
+        // 합성 누름보다 앞서 끝난 물리 입력은 이번 누름을 해제하지 않는다.
+        if event.ours && event.pressed {
+            crate::send::LCONTROL_TAKEN.store(PHYSICAL_LCTRL.get(), Ordering::Relaxed);
+        } else if !event.ours && !event.injected {
+            PHYSICAL_LCTRL.set(event.pressed);
+            if event.pressed {
+                crate::send::LCONTROL_TAKEN.store(true, Ordering::Relaxed);
+            }
+        }
+    }
     if event.ours {
         return false;
     }
