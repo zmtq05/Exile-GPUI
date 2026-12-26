@@ -24,7 +24,7 @@ function gh {
             $dest = Join-Path $store (Split-Path -Leaf $path)
             if (Test-Path -LiteralPath $dest) {
                 if ($args -notcontains '--clobber') { throw "이미 있는 파일: $dest" }
-                if ($dest.EndsWith('.zip')) { throw '게시된 ZIP을 삭제하려고 했습니다.' }
+                if ($dest.EndsWith('.zip') -and (Get-Item -LiteralPath $dest).Length) { throw '게시된 ZIP을 삭제하려고 했습니다.' }
                 [IO.File]::Delete($dest)
                 if ($dest.EndsWith('.json') -and
                     -not (Get-ChildItem -LiteralPath $store -Filter '*.json' | Where-Object Length)) {
@@ -60,6 +60,7 @@ try {
     $before.packs[0].file = 'replaced.zip'
     $before | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $canonical
     $before.packs[0].file = $newFile
+    [IO.File]::WriteAllText((Join-Path $store $newFile), '')
     foreach ($interrupt in 'missing', 'starter') {
         try {
             & $publish -Zip $inputZip
@@ -95,6 +96,10 @@ try {
         }
         if (Test-Path -LiteralPath $canonical) { throw '잘못된 목록을 게시했습니다.' }
     }
+    Get-ChildItem -LiteralPath $store | Remove-Item
+    [IO.File]::WriteAllText($published, '')
+    & $publish -Zip $inputZip
+    if (-not (Test-Path -LiteralPath $canonical)) { throw '첫 배포가 끊긴 뒤 다시 배포하지 못했습니다.' }
 } finally {
     Remove-Item -LiteralPath $temp -Recurse -Force
 }

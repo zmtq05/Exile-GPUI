@@ -71,7 +71,7 @@ try {
     $manifestPath = Join-Path $scratch 'manifest.json'
     $backupPath = Join-Path $scratch 'manifest-backup.json'
     $source = $null
-    $assets = @()
+    $names = @()
     $assetPath = Join-Path $scratch $entry.file
     try {
         $release = gh release view $tag --repo $repo --json assets 2>&1
@@ -102,14 +102,14 @@ try {
                     $_.game -cne $game -or $_.format_version -ne $format
                 }) + @($entry)
             }
-            if ($assets.name -like '*.zip' -and (-not $source -or $old.packs.Count -eq 0)) {
+            if ($names -like '*.zip' -and (-not $source -or $old.packs.Count -eq 0)) {
                 throw '기존 데이터 팩 목록을 복구할 수 없어 배포를 중단합니다.'
             }
         }
         $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $manifestPath -Encoding utf8
 
         # 목록이 아직 없는 ZIP을 가리키지 않도록 팩부터 올린다.
-        if ($assets.name -ccontains $entry.file) {
+        if ($names -ccontains $entry.file) {
             # 두 목록이 같은 ZIP을 가리킬 수 있으므로 재시도 때도 삭제하지 않는다.
             gh release download $tag --repo $repo --pattern $entry.file --dir $scratch
             if ($LASTEXITCODE -ne 0 -or (Get-Item -LiteralPath $assetPath).Length -ne $size -or
@@ -118,7 +118,8 @@ try {
             }
         } else {
             Copy-Item -LiteralPath $zipPath -Destination $assetPath
-            gh release upload $tag --repo $repo $assetPath
+            # 여기서 덮는 것은 업로드가 끊겨 남은 빈 파일뿐이다.
+            gh release upload $tag --repo $repo $assetPath --clobber
             if ($LASTEXITCODE -ne 0) { throw '데이터 팩 ZIP을 올리지 못했습니다.' }
         }
         Copy-Item -LiteralPath $manifestPath -Destination $backupPath -Force
