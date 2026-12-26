@@ -43,6 +43,17 @@ impl Coordinator {
         debug_assert!(!previous.needs_restart(&self.settings));
         log::info!(target: LOG_TARGET, "저장한 설정을 재시작 없이 적용합니다");
 
+        if previous.paths.game_exe_names != self.settings.paths.game_exe_names
+            && self.attached.as_ref().is_some_and(|current| {
+                !exile_platform::game::exe_name_matches(
+                    &current.game.exe_path,
+                    &self.settings.paths.game_exe_names,
+                )
+            })
+        {
+            self.detach_game(cx).await;
+        }
+
         // 가이드를 켜지 못하면 실행 중인 값을 되돌리므로 단축키 표보다 먼저 처리한다.
         self.apply_guide_switch(cx, previous.guide.enabled).await;
         // 기능 켜기·끄기도 단축키 표에 들어가므로 표는 항상 다시 만든다.
