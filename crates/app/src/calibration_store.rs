@@ -1,9 +1,9 @@
 use std::{
     collections::BTreeMap,
     fs::{self, File},
-    io::{self, BufRead as _, Cursor},
+    io::{self, Cursor},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, Weak},
+    sync::Arc,
     time::{Duration, SystemTime},
 };
 
@@ -18,7 +18,6 @@ use exile_core::{
     },
 };
 use image::{ImageFormat, RgbaImage};
-use sha2::{Digest as _, Sha256};
 
 use crate::{
     session::UiNotice,
@@ -140,29 +139,7 @@ fn load_template(state_dir: &Path, stored: StoredCalibration) -> Result<Template
         missing: error.kind() == io::ErrorKind::NotFound,
         ..invalid(png_io_failure("보정 PNG 읽기", &error))
     })?;
-    // 시작 직후 연결해도 같은 PNG는 한 번만 푼다. 경로나 수정 시각이 같아도
-    // 내용이 바뀌면 다시 풀고, 큰 파일이나 부분 읽기는 기존처럼 스트리밍한다.
-    static IMAGES: Mutex<BTreeMap<[u8; 32], Weak<Image>>> = Mutex::new(BTreeMap::new());
-    let len = file.metadata().ok().map(|m| m.len());
-    let capacity = len.filter(|&n| n <= 16 * 1024 * 1024).unwrap_or(8192) as usize;
-    let mut reader = io::BufReader::with_capacity(capacity.max(1), file);
-    let key = reader
-        .fill_buf()
-        .ok()
-        .filter(|bytes| Some(bytes.len() as u64) == len)
-        .map(|bytes| <[u8; 32]>::from(Sha256::digest(bytes)));
-    if let Some(key) = &key
-        && let Some(image) = IMAGES.lock().unwrap().get(key).and_then(Weak::upgrade)
-    {
-        if (image.width, image.height) != (rect.width, rect.height) {
-            return Err(invalid("PNG 크기와 보정 영역 크기가 다릅니다".into()));
-        }
-        return Ok(Template {
-            entry: stored.entry,
-            image,
-        });
-    }
-    let rgba = image::ImageReader::with_format(reader, ImageFormat::Png)
+    let rgba = image::ImageReader::with_format(io::BufReader::new(file), ImageFormat::Png)
         .decode()
         .map_err(|_| invalid("보정 PNG 해석 실패".into()))?
         .into_rgba8();
@@ -172,19 +149,13 @@ fn load_template(state_dir: &Path, stored: StoredCalibration) -> Result<Template
     let (width, height) = rgba.dimensions();
     let mut bgra = rgba.into_raw();
     swap_red_blue(&mut bgra);
-    let image = Arc::new(Image {
-        width,
-        height,
-        bgra,
-    });
-    if let Some(key) = key {
-        let mut images = IMAGES.lock().unwrap();
-        images.retain(|_, image| image.strong_count() != 0);
-        images.insert(key, Arc::downgrade(&image));
-    }
     Ok(Template {
         entry: stored.entry,
-        image,
+        image: Arc::new(Image {
+            width,
+            height,
+            bgra,
+        }),
     })
 }
 

@@ -537,33 +537,6 @@ fn startup_recognizes_saved_calibration_before_game_connection() {
     assert!(ids.eq(["vendor", "stash"]));
     assert!(!startup.templates.needs_calibration("vendor", None));
     assert!(startup.templates.needs_calibration("stash", None));
-
-    let store = TemplateStore::new(dirs.state.clone());
-    let mut revision = omni::TemplateRevision::default();
-    let mut attached = TemplateCache::default();
-    revision.apply(store.reload_templates(), &mut attached);
-    let first = &startup.templates.get_for("vendor", &context).unwrap().image;
-    assert!(Arc::ptr_eq(
-        first,
-        &attached.get_for("vendor", &context).unwrap().image
-    ));
-
-    let png = std::fs::read_dir(dirs.state.join("calibration"))
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
-    let changed = exile_core::detect::Image::new(8, 8, vec![1; 8 * 8 * 4]).unwrap();
-    std::fs::write(&png, crate::calibration_store::png_bytes(&changed)).unwrap();
-    revision.apply(store.reload_templates(), &mut attached);
-    assert_eq!(
-        *attached.get_for("vendor", &context).unwrap().image,
-        changed
-    );
-    std::fs::write(png, b"bad").unwrap();
-    revision.apply(store.reload_templates(), &mut attached);
-    assert!(attached.needs_calibration("vendor", Some(&context)));
 }
 
 fn held_omni(
