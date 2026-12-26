@@ -1,0 +1,69 @@
+name: Market mirror
+
+on:
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+    inputs:
+      game:
+        type: choice
+        options: [all, poe1, poe2]
+        default: all
+      publish:
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: market-mirror
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    env:
+      GAME: ${{ inputs.game || 'all' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Restore previous snapshots
+        id: restore
+        run: |
+          mkdir -p prev dist
+          ref=$(git ls-remote --heads origin refs/heads/market-data)
+          oid=${ref%%[[:space:]]*}
+          echo "oid=$oid" >> "$GITHUB_OUTPUT"
+          if [[ -n "$oid" ]]; then
+            git fetch --depth=1 origin +refs/heads/market-data:refs/remotes/origin/market-data
+            for game in poe1 poe2; do
+              file="dist/$game.json"
+              if git cat-file -e "origin/market-data:$file"; then
+                git show "origin/market-data:$file" > "prev/$game.json"
+              fi
+            done
+          fi
+      - run: python3 -m unittest discover -s tools/market-mirror -v
+      - run: python3 tools/market-mirror/build_mirror.py --game "$GAME" --previous prev --out-dir dist
+      - name: Preserve unchanged snapshots and validate
+        run: |
+          for game in poe1 poe2; do
+            file="dist/$game.json"
+            if [[ ! -s "$file" && -s "prev/$game.json" ]]; then
+              cp "prev/$game.json" "$file"
+            fi
+            if [[ "$GAME" == all || "$GAME" == "$game" || -e "$file" ]]; then
+              python3 -m json.tool "$file" > /dev/null
+            fi
+          done
+      - name: Publish a single root commit
+        if: github.event_name == 'schedule' || inputs.publish == true
+        env:
+          EXPECTED_OID: ${{ steps.restore.outputs.oid }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          export GIT_INDEX_FILE="$RUNNER_TEMP/market.index"
+          git add -f -- dist/poe[12].json
+          commit=$(git commit-tree "$(git write-tree)" -m "Update market prices")
+          git push "--force-with-lease=refs/heads/market-data:${EXPECTED_OID}" origin "$commit:refs/heads/market-data"
