@@ -146,12 +146,18 @@ impl Controls {
 }
 
 #[derive(Default)]
+pub(super) struct MenuRect {
+    bounds: Option<PhysicalRect>,
+    dismiss_outside: bool,
+}
+
+#[derive(Default)]
 pub(super) struct MenuWatch {
     pub(super) requested: AtomicU64,
     pub(super) ready: AtomicU64,
     pub(super) failed: AtomicU64,
     id: AtomicU64,
-    pub(super) rect: RwLock<Option<PhysicalRect>>,
+    pub(super) rect: RwLock<MenuRect>,
 }
 
 impl MenuWatch {
@@ -191,7 +197,11 @@ impl MenuWatch {
         debug_assert_ne!(id, 0);
         debug_assert_eq!(self.id(), 0);
         let mut current = self.rect.write().expect("menu rect poisoned");
-        *current = rect.into();
+        let bounds = rect.into();
+        *current = MenuRect {
+            bounds,
+            dismiss_outside: bounds.is_some(),
+        };
         self.id.store(id, Ordering::SeqCst);
     }
 
@@ -199,7 +209,7 @@ impl MenuWatch {
         debug_assert_ne!(id, 0);
         let mut current = self.rect.write().expect("menu rect poisoned");
         if self.id() == id {
-            *current = Some(rect);
+            current.bounds = Some(rect);
         }
     }
 
@@ -212,18 +222,17 @@ impl MenuWatch {
         self.requested.swap(0, Ordering::AcqRel) != 0
     }
 
-    /// 바깥 클릭을 보지 않는 메뉴는 영역을 게시하지 않으므로 장면이 대신 가린다.
+    /// 누르고 있는 맵 정보도 바깥 클릭과 무관하게 아래의 창고를 가린다.
     fn covers(&self, point: PhysicalPoint) -> bool {
         self.id() != 0
-            && self
-                .rect
-                .try_read()
-                .map_or(true, |rect| rect.is_some_and(|rect| rect.contains(point)))
+            && self.rect.try_read().map_or(true, |rect| {
+                rect.bounds.is_some_and(|rect| rect.contains(point))
+            })
     }
 
     pub(super) fn outside(&self, point: PhysicalPoint) -> Option<u64> {
         let rect = self.rect.try_read().ok()?;
         let id = self.id();
-        (id != 0 && !rect.as_ref()?.contains(point)).then_some(id)
+        (id != 0 && rect.dismiss_outside && !rect.bounds?.contains(point)).then_some(id)
     }
 }
