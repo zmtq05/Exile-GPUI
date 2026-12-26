@@ -45,9 +45,9 @@ fn shutdown_save_failure_message(message: &str) -> String {
     format!("종료 중 {message}")
 }
 
-/// 저장하지 못한 메모나 알람은 앱에만 있어, 저절로 끄면 사라진다.
+/// 저장하지 못한 메모, 알람, 슬롯은 앱에만 있어, 저절로 끄면 사라진다.
 fn auto_close_blocked(session: &Session, notes: &crate::ui::notepad::QolModel) -> bool {
-    notes.save_failed() || session.bank.jobs().next().is_some()
+    notes.save_failed() || session.slots_unsettled()
 }
 
 const LIVENESS_PROBE_INTERVAL: Duration = Duration::from_secs(3);
@@ -222,12 +222,12 @@ impl Coordinator {
     fn update_restart_blockers(&self, cx: &AsyncApp) -> UpdateRestartBlockers {
         let can_show_notice = self.alarm_foreground(cx);
         let slots = self.slots.borrow();
-        let (campaign_timer_running, log_paused, importing) =
+        let (campaign_timer_running, log_paused, slots_unsettled) =
             self.model.read_with(cx, |model, _| {
                 (
                     model.session.campaign_timer_running(),
                     model.session.log_paused(),
-                    model.session.bank.jobs().next().is_some(),
+                    model.session.slots_unsettled(),
                 )
             });
         UpdateRestartBlockers {
@@ -236,7 +236,7 @@ impl Coordinator {
                 .settings_store
                 .read_with(cx, |s, _| s.blocks_external_restart()),
             unsaved_notes: self.qol.has_unsaved(cx),
-            slots_busy: slots.is_open() || importing,
+            slots_busy: slots.is_open() || slots_unsettled,
             calibration_busy: self.calibration.is_active() || self.calibration.save.is_some(),
             lab_importing: self.lab.is_importing(),
             menu_open: self.menu_state.open.is_some(),
@@ -866,6 +866,34 @@ mod auto_close_tests {
         assert!(!quit(302, false, &notes));
         assert!(!quit(601, false, &notes));
         assert!(quit(602, false, &notes));
+    }
+
+    #[test]
+    fn a_failed_slot_save_delays_auto_close_until_it_is_written() {
+        use crate::{app::tests::empty_session, ui::notepad::QolModel};
+
+        let mut session = empty_session();
+        let notes = QolModel::default();
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        let mut timer = AutoCloseTimer::default();
+        let mut quit = |seconds, attached, session: &Session| {
+            let blocked = auto_close_blocked(session, &notes);
+            timer.should_quit(at(seconds), attached, 5, blocked, false, || false)
+        };
+        assert!(!quit(0, true, &session));
+        assert!(!quit(1, false, &session));
+
+        let failed = Err("fixture write failure".to_owned());
+        session.finish_slot_save(1, &failed, at(1));
+        assert!(!quit(301, false, &session));
+        // 다시 쓰는 동안에도 결과를 기다린다.
+        assert_eq!(session.bank.snapshots(false, at(302)).len(), 1);
+        assert!(!quit(302, false, &session));
+        session.finish_slot_save(1, &Ok(()), at(303));
+        assert!(!quit(303, false, &session));
+        assert!(!quit(602, false, &session));
+        assert!(quit(603, false, &session));
     }
 
     #[test]
