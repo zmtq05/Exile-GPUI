@@ -301,7 +301,7 @@ fn heading_key(line: &str) -> Option<SectionKey> {
     let number_after = |prefix: &str| -> Option<u32> {
         let rest = lower
             .strip_prefix(prefix)?
-            .trim_start_matches([' ', '.', ':']);
+            .trim_start_matches(|ch: char| ch.is_whitespace() || matches!(ch, '.' | ':'));
         let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
         if digits.is_empty() || !heading_end(rest[digits.len()..].trim_start()) {
             return None;
@@ -356,6 +356,13 @@ mod tests {
         assert_eq!(notes.level_heading(30).as_deref(), Some("Level 30: gear"));
         assert_eq!(notes.current_section(1, Some(35)), Some(1));
         assert_eq!(notes.level_heading(35), None);
+    }
+
+    #[test]
+    fn nonbreaking_space_in_act_heading_preserves_navigation() {
+        let notes = parse_notes("Act 1\nAct\u{a0}2\nAct 3").unwrap();
+        let current = notes.current_section(2, None).unwrap();
+        assert_eq!(notes.sections[current].key, Some(SectionKey::Act(2)));
     }
 
     #[test]

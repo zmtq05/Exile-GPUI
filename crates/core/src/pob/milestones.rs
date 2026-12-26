@@ -16,7 +16,10 @@ fn title_level(title: &str) -> Option<u32> {
     if title.chars().count() > MAX_TITLE_CHARS {
         return None;
     }
-    let lower = title.trim().to_lowercase();
+    let lower = title
+        .trim()
+        .to_lowercase()
+        .replace(char::is_whitespace, " ");
     level_candidate(&lower).filter(|level| (1..=100).contains(level))
 }
 
@@ -85,7 +88,12 @@ fn level_candidate(lower: &str) -> Option<u32> {
     let em_dash_range = after
         .strip_prefix('—')
         .is_some_and(|end| end.trim().parse::<u32>().is_ok());
-    (after.is_empty() || after.starts_with(['-', '~', '+', '–']) || em_dash_range).then_some(level)
+    let numeric_range = after
+        .strip_prefix(['-', '–'])
+        .and_then(|end| split_leading_number(end.trim_start()))
+        .is_some();
+    (after.is_empty() || after.starts_with(['~', '+']) || numeric_range || em_dash_range)
+        .then_some(level)
 }
 
 /// `after_level_word`이면 `4 - 4-Link`의 띄어 쓴 대시를 범위가 아니라 구분자로 본다.
