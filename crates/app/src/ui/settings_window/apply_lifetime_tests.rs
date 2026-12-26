@@ -3428,6 +3428,35 @@ fn delayed_paste(
 }
 
 #[test]
+fn pasting_a_picture_leaves_the_timer_form_usable() {
+    let mut app = TestAppContext::single();
+    let handle = read_only_note_window(&mut app, "timer-picture");
+    allow_note_saves(handle, &mut app);
+    app.update(|cx| {
+        cx.set_global(super::TextInputClipboard::new(
+            || Ok((1, None)),
+            |_| async { Some(1) },
+        ));
+    });
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.simulate_resize(size(px(1060.), px(1000.)));
+    cx.run_until_parked();
+    click(cx, "settings-section-알람");
+    click(cx, "qol-timer-name-input");
+    cx.simulate_input("A");
+    click(cx, "qol-timer-time-input");
+    cx.simulate_input("10");
+    cx.simulate_keystrokes("ctrl-v");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("qol-error").is_none());
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let timers = saved_notes(handle, cx).timers;
+    let added = timers.iter().find(|timer| timer.name == "A").unwrap();
+    assert_eq!(added.total_secs, 600);
+}
+
+#[test]
 fn note_newline_follows_paste_and_keeps_the_selection_on_failure() {
     let mut app = TestAppContext::single();
     let handle = read_only_note_window(&mut app, "newline-paste");
