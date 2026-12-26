@@ -709,7 +709,7 @@ static INCURSION: CheatSheet = CheatSheet {
             "Atlas of Worlds: 지도 제작실",
             "측량사의 조사",
             "지도 제작소",
-            "지도 보상 상자를 엽니다.",
+            "지도 보상 상자를 엽니다. 모든 티어의 이중 타락 장치로 이미 타락한 지도를 한 번 더 타락시킵니다. 상위 티어에서는 장치를 여러 번 쓸 수 있습니다.",
             Normal
         ),
         room!(

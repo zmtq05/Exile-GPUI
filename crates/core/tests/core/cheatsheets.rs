@@ -133,6 +133,27 @@ fn quick_filters_match_rows_in_each_tab() {
 }
 
 #[test]
+fn incursion_corruption_filter_includes_map_device() {
+    let tab = SheetTab::Incursion;
+    let filter = Some("타락");
+    let room = filter_tab_rows(tab, false, filter, None)
+        .into_iter()
+        .find(|row| row.name == "아틀라스의 세계")
+        .expect("타락 필터에 아틀라스의 세계 누락");
+    let effect = room
+        .cells
+        .iter()
+        .find(|cell| cell.header == "효과")
+        .unwrap();
+    assert!(effect.text.contains("지도 보상 상자"));
+    assert!(effect.text.contains("이미 타락한 지도를 한 번 더 타락"));
+    assert!(effect.text.contains("장치를 여러 번"));
+    assert!(typed_names(tab, filter, "dlwndxkfkr").contains(&room.name)); // 이중 타락
+    assert!(filter_tab_rows(tab, false, Some("지도"), None).contains(&room));
+    assert!(!filter_tab_rows(tab, true, filter, None).contains(&room));
+}
+
+#[test]
 fn vendor_currency_filter_only_lists_recipes_that_reward_currency() {
     let names = |high_only| {
         filter_tab_rows(SheetTab::VendorRecipes, high_only, Some("화폐"), None)
