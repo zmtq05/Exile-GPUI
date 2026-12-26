@@ -1,9 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "16db6cfc11c101c5ac113774d3e71f3a",
-  "pr_number": 340,
-  "head_sha": "bd6c9811123847bf29477452fe38044573311749",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `bd6c981`\n\n이전 지적 3건 중 2건 해결. 목록 충돌 해결 시 다른 목록의 미완료 입력이 사라지는 문제는 미해결입니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
-  "comments": []
+  "request_id": "8b940003fac15f5a83103f75a43acde5",
+  "pr_number": 341,
+  "head_sha": "60332c5c171df4fabe219f40006552862a564efb",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `60332c5`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 1건입니다.",
+  "comments": [
+    {
+      "path": "crates/app/src/download.rs",
+      "line": 128,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  재시도가 필요 없는 프록시 인증 및 리디렉션 오류도 재시도합니다**\n\n프록시 CONNECT의 407 응답은 HTTP 상태 오류가 아니라 전송 오류로 전달됩니다. 지원하지 않는 URI 스킴으로의 리디렉션도 요청 구성 오류로 전달됩니다. 두 오류 모두 현재 영구 실패 분류에 포함되지 않아 같은 조건으로 요청을 다시 시도하고 불필요한 대기가 발생합니다."
+    }
+  ]
 }
