@@ -64,6 +64,7 @@ struct Fake {
     replace_while_restore_busy: bool,
     blocked: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
     sleep_blocked: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
+    until_cancelled: bool,
     cancel_seen: Arc<AtomicBool>,
     game_foreground: Arc<AtomicBool>,
     sequence: u32,
@@ -102,6 +103,7 @@ impl Fake {
             replace_while_restore_busy: false,
             blocked: None,
             sleep_blocked: None,
+            until_cancelled: false,
             cancel_seen: Arc::default(),
             post_publish_error: false,
             set_blocked: None,
@@ -203,6 +205,11 @@ impl PasteBackend for Fake {
         if let Some((entered, release)) = self.blocked.take() {
             entered.send(()).unwrap();
             release.recv_timeout(Duration::from_secs(10)).unwrap();
+        }
+        let start = std::time::Instant::now();
+        while self.until_cancelled && !cancel.load(Ordering::SeqCst) {
+            assert!(start.elapsed() < Duration::from_secs(10), "취소되지 않음");
+            std::thread::yield_now();
         }
         if !self.game_foreground.load(Ordering::SeqCst) || self.sequence != seq {
             cancel.store(true, Ordering::SeqCst);
@@ -1525,27 +1532,28 @@ fn stop_during_active_request_cancels_queue_and_waits_for_restore() {
     let (entered_tx, entered_rx) = mpsc::channel();
     let (release_tx, release_rx) = mpsc::channel();
     fake.blocked = Some((entered_tx, release_rx));
+    // 보내기는 stop이 취소할 때까지 끝나지 않는다.
+    fake.until_cancelled = true;
+    // 복원 전에 다른 스레드를 한 번 거쳐, 기다리지 않는 stop이 먼저 돌아오게 한다.
+    let (cleanup_tx, cleanup_rx) = mpsc::channel();
+    let (finish_tx, finish_rx) = mpsc::channel();
+    fake.sleep_blocked = Some((cleanup_tx, finish_rx));
+    let helper = std::thread::spawn(move || {
+        cleanup_rx.recv().unwrap();
+        finish_tx.send(()).unwrap();
+    });
     let (worker, rx) = start(fake);
     worker.submit(request(1, "x"));
     entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
     worker.submit(request(2, "y"));
-    let (stopped_tx, stopped_rx) = mpsc::channel();
-    let calls_at_stop = calls.clone();
-    let stopper = std::thread::spawn(move || {
-        worker.stop();
-        stopped_tx
-            .send(calls_at_stop.lock().unwrap().len())
-            .unwrap();
-    });
-    assert!(
-        stopped_rx.recv_timeout(Duration::from_millis(200)).is_err(),
-        "송신이 막힌 동안 stop이 돌아오면 안 된다"
-    );
     release_tx.send(()).unwrap();
-    let recorded = stopped_rx.recv_timeout(Duration::from_secs(10)).unwrap();
-    stopper.join().unwrap();
-    assert_eq!(recorded, expected("x").len(), "stop은 복원 뒤에 돌아온다");
-    assert_eq!(*calls.lock().unwrap(), expected("x"));
+    worker.stop();
+    assert_eq!(
+        *calls.lock().unwrap(),
+        expected("x"),
+        "stop은 복원 뒤에 돌아온다"
+    );
+    helper.join().unwrap();
     assert!(cancel_seen.load(Ordering::SeqCst));
     assert!(matches!(receive(&rx), PasteOutcome::Cancelled { id: 1 }));
     assert!(matches!(receive(&rx), PasteOutcome::Cancelled { id: 2 }));
