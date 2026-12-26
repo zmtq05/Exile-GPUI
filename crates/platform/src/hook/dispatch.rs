@@ -602,11 +602,21 @@ pub(super) fn modifier_bits_from_sides(sides: [u8; 4]) -> u8 {
     bits
 }
 
+fn other_enter(index: u16) -> Option<usize> {
+    match index {
+        0x1c => Some(0x11c),
+        0x11c => Some(0x1c),
+        _ => None,
+    }
+}
+
 /// 반복과 뗌은 처음 누름을 처리한 쪽이 맡는다. 모드가 바뀌어도 소유자는 하나다.
 #[derive(Clone, Copy, Default)]
 enum Press {
     #[default]
     Up,
+    // 훅 공백에 처음 본 누름은 아직 물리 입력인지 주입인지 알 수 없다.
+    Seeded,
     Passed,
     Blocked,
     Text(TextTarget),
@@ -621,7 +631,7 @@ enum Press {
 impl Press {
     fn consumed(self) -> bool {
         match self {
-            Self::Up | Self::Passed => false,
+            Self::Up | Self::Seeded | Self::Passed => false,
             Self::Blocked | Self::Text(_) | Self::Escape { .. } | Self::Calibration(_) => true,
             Self::Bound(binding, _) => binding.consume,
         }
@@ -636,6 +646,12 @@ impl Press {
             };
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum KeySync {
+    Foreground,
+    Recovery,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -1000,12 +1016,20 @@ impl Dispatcher {
         let Some(slot) = self.slots.get_mut(usize::from(index)) else {
             return false;
         };
-        if matches!(slot.press, Press::Up) {
+        if matches!(slot.press, Press::Up | Press::Seeded) {
             slot.injected = injected;
-        }
-        if slot.injected != injected {
+        } else if slot.injected != injected {
             slot.other_down = pressed;
             return false;
+        }
+        if matches!(slot.press, Press::Seeded) {
+            slot.press = Press::Passed;
+            // 두 Enter가 공유하는 VK_RETURN을 실제로 누른 쪽만 남긴다.
+            if let Some(other) = other_enter(index)
+                && matches!(self.slots[other].press, Press::Seeded)
+            {
+                self.slots[other].press = Press::Up;
+            }
         }
         true
     }
@@ -1024,7 +1048,8 @@ impl Dispatcher {
                 Some((id, false))
             }
             Press::Calibration(id) => Some((id, true)),
-            Press::Passed
+            Press::Seeded
+            | Press::Passed
             | Press::Blocked
             | Press::Text(_)
             | Press::Bound(..)
@@ -1045,6 +1070,13 @@ impl Dispatcher {
         if matches!(press, Press::Escape { .. }) {
             *press = Press::Blocked;
         }
+    }
+
+    // 그림 키를 떼고 다음 화면이 게시되기 전에는 숫자키를 가로채지 않는다.
+    pub(super) fn picture_held(&self, owner: ActionKey) -> bool {
+        self.machines
+            .iter()
+            .any(|m| m.key() == owner && m.is_hold_open())
     }
 
     pub(super) fn cancel_picture(&mut self, key: ActionKey) -> Option<Action> {
@@ -1265,7 +1297,7 @@ impl Dispatcher {
     pub(super) fn seed_held_keys(&mut self, mut is_down: impl FnMut(u16) -> bool) {
         for index in 0..KEY_SLOTS as u16 {
             if is_down(index) {
-                self.reconcile_key(index, true);
+                self.reconcile_key(index, true, KeySync::Recovery);
             }
         }
     }
@@ -1277,13 +1309,27 @@ impl Dispatcher {
     }
 
     /// 훅 공백 중 처음 누른 키는 게임에 맡긴다. 놓친 뗌은 화면만 닫고 탭을 재생하지 않는다.
-    pub(super) fn reconcile_key(&mut self, index: u16, down: bool) -> Option<Action> {
+    pub(super) fn reconcile_key(
+        &mut self,
+        index: u16,
+        down: bool,
+        sync: KeySync,
+    ) -> Option<Action> {
+        if down
+            && let Some(other) = other_enter(index)
+            && !matches!(self.slots[other].press, Press::Up | Press::Seeded)
+        {
+            return None;
+        }
         let slot = self.slots.get_mut(usize::from(index))?;
         if down {
             if matches!(slot.press, Press::Up) {
-                slot.press = Press::Passed;
-                slot.injected = false;
+                slot.press = Press::Seeded;
             }
+            return None;
+        }
+        // 차단한 누름은 전경이 바뀌어도 비동기 키 상태에 잡히지 않을 수 있다.
+        if sync == KeySync::Foreground && slot.press.consumed() {
             return None;
         }
         slot.other_down = false;

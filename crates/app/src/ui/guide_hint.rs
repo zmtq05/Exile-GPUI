@@ -1,3 +1,4 @@
+use exile_core::input::ActionKey;
 use exile_core::input::scene::{DigitTarget, Digits, Surface, SurfaceKind};
 use std::{
     collections::VecDeque,
@@ -604,9 +605,9 @@ pub(crate) struct GuideHintWindow {
 }
 
 impl GuideHintWindow {
-    pub(crate) fn surface(&self) -> Option<Surface> {
+    pub(crate) fn surface(&self, owner: ActionKey) -> Option<Surface> {
         let mut surface = self.window.surface()?;
-        surface.digits = self.layout_keys();
+        surface.digits = self.layout_keys(owner);
         Some(surface)
     }
 
@@ -725,10 +726,14 @@ impl GuideHintWindow {
             .then_some(self.files.as_slice())
     }
 
-    pub(crate) fn layout_keys(&self) -> Option<Digits> {
+    pub(crate) fn is_layout(&self) -> bool {
+        self.layouts
+    }
+
+    pub(crate) fn layout_keys(&self, owner: ActionKey) -> Option<Digits> {
         self.layouts.then(|| Digits {
             count: self.keys,
-            target: DigitTarget::Layout(self.window.handle().window_id().as_u64()),
+            target: DigitTarget::Layout(self.window.handle().window_id().as_u64(), owner),
             needs_cursor: false,
         })
     }

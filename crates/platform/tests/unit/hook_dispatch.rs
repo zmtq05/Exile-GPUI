@@ -13,7 +13,7 @@ use exile_platform::hook::{Dispatcher, HookEvent, HookStats, KeyEvent, ReplayTap
 use exile_platform::keys;
 
 fn digit_scene(count: u8, target: exile_core::input::scene::DigitTarget) -> Scene {
-    let kind = if matches!(target, Layout(_)) {
+    let kind = if matches!(target, Layout(..)) {
         SurfaceKind::Layout
     } else {
         SurfaceKind::Acquire
@@ -274,7 +274,7 @@ fn layout_accepts_modified_digits_unless_the_combination_is_bound() {
     settings.hotkeys.toggle_guide = Some(Hotkey::parse("Ctrl+2").unwrap());
     let tables = build_tables(&settings, keys::resolve).unwrap();
     let mut d = Dispatcher::new(tables, 1000, 200, 200);
-    let scene = digit_scene(3, Layout(73));
+    let scene = digit_scene(3, Layout(73, ActionKey::ZoneLayout));
     let mut key = |index, pressed, fg| {
         d.on_key(
             KeyEvent {
@@ -292,7 +292,7 @@ fn layout_accepts_modified_digits_unless_the_combination_is_bound() {
         key(modifier, true, true);
         for (index, row) in [(2, 1), (4, 3)] {
             let down = key(index, true, true);
-            assert_eq!(down.digit, Some((row, Layout(73))));
+            assert_eq!(down.digit, Some((row, Layout(73, ActionKey::ZoneLayout))));
             assert!(down.consume && down.action.is_none());
             for pressed in [true, false] {
                 let v = key(index, pressed, true);

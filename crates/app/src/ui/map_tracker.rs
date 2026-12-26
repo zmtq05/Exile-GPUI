@@ -37,14 +37,17 @@ pub const LOG_UNREADABLE: &str = "게임 로그를 읽지 못했습니다";
 pub enum MapTrackerEvent {
     ResetSession,
     FinishCurrent(u64),
-    /// 누를 때 화면에 있던 맵. 맵 밖이면 None이다.
-    AttachClipboardNote(Option<u64>),
+    /// 누를 때 화면에 있던 맵(맵 밖이면 None)과 클립보드 번호.
+    AttachClipboardNote {
+        run: Option<u64>,
+        seq: u32,
+    },
     ClearNotes,
     /// `ClearNotes`로 지운 메모를 되돌린다.
     RestoreNotes(Vec<MapNote>),
     /// 글자 입력은 포커스를 받는 설정 창에서 한다.
     EditNotes,
-    CopySession,
+    CopySession(u32),
     Close,
 }
 
@@ -438,7 +441,8 @@ impl MapTrackerView {
             .child(note_button(
                 "메모 입력",
                 "map-tracker-edit-notes",
-                MapTrackerEvent::EditNotes,
+                None,
+                || MapTrackerEvent::EditNotes,
                 theme,
                 scale,
                 cx,
@@ -446,7 +450,11 @@ impl MapTrackerView {
             .child(note_button(
                 "클립보드 메모",
                 "map-tracker-attach-note",
-                MapTrackerEvent::AttachClipboardNote(run),
+                run,
+                move || MapTrackerEvent::AttachClipboardNote {
+                    run,
+                    seq: exile_platform::clipboard::sequence(),
+                },
                 theme,
                 scale,
                 cx,
@@ -488,20 +496,17 @@ impl MapTrackerView {
 fn note_button(
     text: &'static str,
     id: &'static str,
-    event: MapTrackerEvent,
+    // 누르고 있는 사이 맵이 바뀌면 다른 단추로 본다.
+    run: Option<u64>,
+    event: impl Fn() -> MapTrackerEvent + 'static,
     theme: &Theme,
     scale: f32,
     cx: &Context<MapTrackerView>,
 ) -> impl IntoElement {
-    let generation = if let MapTrackerEvent::AttachClipboardNote(Some(run)) = event {
-        run
-    } else {
-        0
-    };
     note_button_look(text, id, theme, scale).pressable(
-        (id, generation),
+        (id, run.unwrap_or(0)),
         true,
-        cx.listener(move |_, _, _, cx| cx.emit(event.clone())),
+        cx.listener(move |_, _, _, cx| cx.emit(event())),
     )
 }
 
@@ -837,7 +842,9 @@ impl Render for MapTrackerView {
                 "map-tracker-copy",
                 true,
                 cx.listener(|_, _, _, cx| {
-                    cx.emit(MapTrackerEvent::CopySession);
+                    cx.emit(MapTrackerEvent::CopySession(
+                        exile_platform::clipboard::sequence(),
+                    ));
                 }),
             );
         let chip = |text: &'static str,

@@ -47,6 +47,13 @@ impl Drag {
         Some(tree_drag_rect(drag.rect, drag.start, point))
     }
 
+    pub(super) fn cancel(active: &mut Option<Self>, rect: &mut PhysicalRect) {
+        if let Some(drag) = active.take() {
+            // 다음 sync 전에 들어온 입력도 드래그 미리 보기 전의 위치에서 시작한다.
+            *rect = drag.rect;
+        }
+    }
+
     fn poll(
         &mut self,
         now: Instant,
@@ -462,6 +469,31 @@ mod tests {
         assert_eq!(applied, Some(requested));
         sync_visible_placement(&mut applied, requested, &mut place);
         assert_eq!(attempts, 2);
+    }
+
+    #[test]
+    fn queued_click_after_drag_cancel_uses_the_original_rect() {
+        let original = PhysicalRect {
+            x: 100,
+            y: 200,
+            width: 320,
+            height: 320,
+        };
+        let mut active = None;
+        let start = PhysicalPoint { x: 10, y: 40 };
+        let click = PhysicalPoint { x: 310, y: 240 };
+        assert_eq!(Drag::right_button(&mut active, original, true, start), None);
+        let drag = active.as_mut().unwrap();
+        let mut rect = drag.poll(drag.next, || Some(click)).unwrap();
+        assert_ne!(rect, original);
+
+        Drag::cancel(&mut active, &mut rect);
+        assert_eq!(Drag::right_button(&mut active, rect, false, click), None);
+        assert_eq!(Drag::right_button(&mut active, rect, true, click), None);
+        assert_eq!(
+            Drag::right_button(&mut active, rect, false, click),
+            Some(original)
+        );
     }
 
     #[test]

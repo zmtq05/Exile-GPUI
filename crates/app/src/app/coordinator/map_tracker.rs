@@ -9,9 +9,7 @@ use exile_core::{
     map_tracker::{LeagueMechanic, MapNote, MapTracker, run_stamp},
     settings::MapTrackerSettings,
 };
-use exile_platform::{
-    clipboard::ClipboardError, hook::tick_ms, keys::last_input_age, log_reader::LogStatus,
-};
+use exile_platform::{clipboard, hook::tick_ms, keys::last_input_age, log_reader::LogStatus};
 use futures::FutureExt as _;
 use gpui::{AsyncApp, WindowId};
 
@@ -24,7 +22,7 @@ use crate::{
         Inbox, MenuInput, OverlayInput, RuntimeAppState, TrackingInput,
         pumps::apply_sampled_log_event, windows::Attached,
     },
-    copy::feature,
+    copy::{feature, notice},
     save_queue::SaveQueue,
     session::{NoticeLevel, Session, UiNotice},
     ui::{
@@ -55,12 +53,26 @@ pub(super) fn restored_tracker(state: &RuntimeAppState) -> MapTracker {
     tracker
 }
 
-/// 클립보드 글은 보통 그 판의 드롭이라 태그가 없으면 한 판만 남긴다.
-fn clipboard_note(text: &str) -> Option<MapNote> {
-    MapNote::parse(text).map(|note| MapNote {
-        runs_left: note.runs_left.or(Some(1)),
-        ..note
-    })
+fn clipboard_note(
+    busy: bool,
+    expected: u32,
+    read: impl FnOnce() -> Result<(u32, Option<String>), clipboard::ClipboardError>,
+) -> Result<Option<MapNote>, &'static str> {
+    if busy || expected == 0 {
+        return Err(notice::RETRY_CLIPBOARD_NOTE);
+    }
+    let (sequence, text) = read().map_err(|_| notice::CLIPBOARD_READ_FAILED)?;
+    if sequence != expected {
+        return Err(notice::RETRY_CLIPBOARD_NOTE);
+    }
+    // 보통 그 판의 드롭이라 태그가 없으면 한 판만 남긴다.
+    Ok(text
+        .as_deref()
+        .and_then(MapNote::parse)
+        .map(|note| MapNote {
+            runs_left: note.runs_left.or(Some(1)),
+            ..note
+        }))
 }
 
 fn apply_note_action(tracker: &mut MapTracker, action: &MapNoteAction) -> bool {
@@ -267,9 +279,9 @@ fn apply_tracker_action(
             restores
         }
         MapTrackerEvent::Close
-        | MapTrackerEvent::CopySession
+        | MapTrackerEvent::CopySession(_)
         | MapTrackerEvent::EditNotes
-        | MapTrackerEvent::AttachClipboardNote(_) => false,
+        | MapTrackerEvent::AttachClipboardNote { .. } => false,
     }
 }
 
@@ -604,10 +616,11 @@ impl Coordinator {
         }
         if event == MapTrackerEvent::Close {
             self.close_map_tracker(cx);
-        } else if event == MapTrackerEvent::CopySession {
+        } else if let MapTrackerEvent::CopySession(seq) = event {
             self.worker.write(
                 session_summary(&self.map.tracker.snapshot().stats),
                 "세션 요약을",
+                seq,
             );
         } else if event == MapTrackerEvent::EditNotes {
             self.open_settings(cx, SettingsSection::MapTracker, None);
@@ -616,13 +629,14 @@ impl Coordinator {
                     .handle()
                     .update(cx, |view, window, cx| view.show_map_notes(window, cx));
             }
-        } else if let MapTrackerEvent::AttachClipboardNote(run) = event {
+        } else if let MapTrackerEvent::AttachClipboardNote { run, seq } = event {
             let tx = self.menu_tx.clone();
             let request = self.map.clipboard_note.start(run);
+            let busy = self.worker.has_pending() || self.worker.is_unrestored_search(seq);
             // 다른 프로그램이 클립보드를 쥐고 있으면 다시 열어 보며 기다린다.
             cx.background_executor()
                 .spawn(async move {
-                    let read = exile_platform::clipboard::try_read_text().map(|(_, text)| text);
+                    let read = clipboard_note(busy, seq, clipboard::try_read_text);
                     let _ = tx.try_send(MenuInput::ClipboardNote { request, read });
                 })
                 .detach();
@@ -649,14 +663,14 @@ impl Coordinator {
         &mut self,
         cx: &mut AsyncApp,
         request: u64,
-        read: Result<Option<String>, ClipboardError>,
+        read: Result<Option<MapNote>, &'static str>,
     ) {
         let run = self.map.tracker.active_run();
         let state = self.map.clipboard_note.finish(request, run);
         if state == ClipboardRead::Dropped || !self.settings.map_tracker.enabled {
             return;
         }
-        let message = match read.map(|text| text.as_deref().and_then(clipboard_note)) {
+        let message = match read {
             Ok(Some(_)) if state == ClipboardRead::MapEnded => {
                 "클립보드를 읽는 동안 맵이 끝나 메모를 붙이지 않았습니다. 다시 누르세요"
             }
@@ -669,7 +683,7 @@ impl Coordinator {
                 "메모가 가득 찼거나 이미 있습니다. 메모 입력에서 정리하세요"
             }
             Ok(None) => "클립보드에 메모로 사용할 텍스트가 없습니다",
-            Err(_) => "클립보드 텍스트를 읽지 못했습니다",
+            Err(message) => message,
         };
         self.windows.notices.push(UiNotice::new(
             "map-tracker-clipboard-note",
@@ -730,6 +744,25 @@ impl ClipboardNote {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn clipboard_note_never_saves_a_temporary_search() {
+        for (busy, expected, actual) in [(true, 6, 6), (false, 5, 6), (false, 0, 0)] {
+            assert_eq!(
+                clipboard_note(busy, expected, || Ok((actual, Some("chaos".into())))),
+                Err(notice::RETRY_CLIPBOARD_NOTE)
+            );
+        }
+        for (text, runs) in [("boss drop", 1), ("3#boss drop", 3)] {
+            assert_eq!(
+                clipboard_note(false, 5, || Ok((5, Some(text.into())))),
+                Ok(Some(MapNote {
+                    text: "boss drop".into(),
+                    runs_left: Some(runs),
+                }))
+            );
+        }
+    }
+
     #[test]
     fn a_clipboard_note_stays_off_the_next_map() {
         use super::{ClipboardNote, ClipboardRead};
@@ -1145,8 +1178,8 @@ mod tests {
         for event in [
             MapTrackerEvent::FinishCurrent(1),
             MapTrackerEvent::ResetSession,
-            MapTrackerEvent::CopySession,
-            MapTrackerEvent::AttachClipboardNote(None),
+            MapTrackerEvent::CopySession(5),
+            MapTrackerEvent::AttachClipboardNote { run: None, seq: 5 },
             MapTrackerEvent::ClearNotes,
             MapTrackerEvent::RestoreNotes(Vec::new()),
             MapTrackerEvent::EditNotes,

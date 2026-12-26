@@ -499,8 +499,12 @@ fn copy_emits_only_for_left_click_with_or_without_item_links() {
         cx.simulate_mouse_down(center, MouseButton::Right, Modifiers::default());
         cx.simulate_mouse_up(center, MouseButton::Right, Modifiers::default());
         assert!(events.borrow().is_empty());
+        let before = exile_platform::clipboard::sequence();
         cx.simulate_click(center, Modifiers::default());
-        assert_eq!(*events.borrow(), [MapInfoEvent::Copy]);
+        let after = exile_platform::clipboard::sequence();
+        assert!(
+            matches!(events.borrow().as_slice(), [MapInfoEvent::Copy(seq)] if seq.wrapping_sub(before) <= after.wrapping_sub(before))
+        );
     }
 }
 

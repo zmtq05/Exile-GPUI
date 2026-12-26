@@ -4,7 +4,10 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::Ordering;
 
 use exile_core::geometry::PhysicalPoint;
-use exile_core::input::{ActionKey, KEYS, Mode, scene::TextTarget};
+use exile_core::input::{
+    ActionKey, KEYS, Mode,
+    scene::{DigitTarget, TextTarget},
+};
 use exile_core::settings::Modifiers;
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -162,7 +165,7 @@ pub(super) fn drain_missed_keys(state: &mut State, now: u32) {
     state.sync_gem_cut_alt(was_alt_held);
 }
 
-fn calibration_key(state: &mut State, event: KeyEvent) -> bool {
+fn calibration_key(state: &mut State, event: KeyEvent, available: bool) -> bool {
     let resize = state.dispatcher.modifier_bits() & Modifiers::SHIFT != 0;
     let key = match event.index {
         0x14b => CalibrationKey::Adjust {
@@ -181,7 +184,8 @@ fn calibration_key(state: &mut State, event: KeyEvent) -> bool {
         ESC_SCAN => CalibrationKey::Cancel,
         _ => return false,
     };
-    let active = NonZeroU64::new(state.controls.calibration_id()).filter(|_| state.game_foreground);
+    let active = NonZeroU64::new(state.controls.calibration_id())
+        .filter(|_| state.game_foreground && available);
     let Some((owner, repeat)) = state.dispatcher.calibration_press(event.index, active) else {
         return false;
     };
@@ -244,9 +248,6 @@ pub(super) fn handle_key(
             return false;
         }
         state.stats.last_event_ms.store(now(), Ordering::Relaxed);
-        if event.pressed && !event.injected && calibration_key(state, event) {
-            return true;
-        }
         let token = state.observe_mode();
         let mode = mode_from_token(token);
         let profile = state.controls.omni_profile();
@@ -268,6 +269,9 @@ pub(super) fn handle_key(
             scene
                 .as_ref()
                 .and_then(|s| s.digit(event.index as u8 - 1, modifiers != 0, || *cursor))
+                .filter(|target| {
+                    !matches!(target, DigitTarget::Layout(_, owner) if !state.dispatcher.picture_held(*owner))
+                })
         } else {
             None
         };
@@ -291,10 +295,10 @@ pub(super) fn handle_key(
         } else {
             None
         };
+        let ends_note = matches!(text, Some(TextTarget::QuickNote(_)))
+            && state.dispatcher.ends_quick_note(mode, event.index);
         let text_press = match text {
-            Some(target @ TextTarget::QuickNote(_))
-                if !state.dispatcher.ends_quick_note(mode, event.index) =>
-            {
+            Some(target @ TextTarget::QuickNote(_)) if !ends_note => {
                 let key = if kb.vkCode == u32::from(VK_HANGUL.0) {
                     if event.index != HANGUL_SLOT {
                         // 한/영 전용 키는 뗌을 보내지 않는 키보드가 있다.
@@ -326,6 +330,13 @@ pub(super) fn handle_key(
             Some(TextTarget::QuickNote(_) | TextTarget::CheatSheet(_) | TextTarget::Anoints(_))
             | None => None,
         };
+        // 게시 중에는 새 저장·취소를 시작하지 않는다. 이미 잡은 키는 원래 보정 몫이다.
+        let calibration_available = !ends_note
+            && !matches!(text_press, Some((TextTarget::QuickNote(_), _)))
+            && (scene.is_some() || !matches!(event.index, 0x1c | 0x11c | ESC_SCAN));
+        if event.pressed && !event.injected && calibration_key(state, event, calibration_available) {
+            return true;
+        }
         // 누르고 있는 Backspace는 자동 반복마다 한 글쇠씩 더 지운다.
         let text_repeat = text_press.filter(|&(id, key)| {
             key == TextKey::Backspace && state.dispatcher.repeats_text(event.index, id)

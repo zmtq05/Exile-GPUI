@@ -647,7 +647,7 @@ fn queued_digits_cannot_cross_a_foreground_change() {
     use exile_core::input::scene::DigitTarget::*;
     let digit = |target| HookEvent::Digit { row: 1, target };
     for id in [
-        Layout(19),
+        Layout(19, exile_core::input::ActionKey::ZoneLayout),
         Stash(19),
         CheatSheet(19),
         Rank(19),

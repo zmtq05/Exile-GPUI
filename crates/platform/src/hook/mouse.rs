@@ -75,7 +75,12 @@ pub(super) fn finish_mouse_install(
     result: windows::core::Result<HHOOK>,
 ) {
     match result {
-        Ok(hook) => s.mouse_hook = Some(hook),
+        Ok(hook) => {
+            s.mouse_hook = Some(hook);
+            if mode_from_token(token) == Mode::Tree {
+                s.tree_mouse.hook_installed();
+            }
+        }
         Err(_) => {
             if mode_from_token(token) == Mode::Tree {
                 end_mode(s, token);
@@ -218,7 +223,7 @@ pub(super) fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
         if matches!(message, WM_MOUSEWHEEL | WM_LBUTTONDOWN)
             && s.controls
                 .read_scene(&mut s.scene)
-                .acquire_passes(point, message == WM_LBUTTONDOWN)
+                .passes_during_paste(point, message == WM_LBUTTONDOWN)
         {
             return;
         }

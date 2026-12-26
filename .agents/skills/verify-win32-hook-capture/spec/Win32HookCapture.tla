@@ -8,7 +8,7 @@
  *   - "key":   논리 키 슬롯별 Press와 최초 눌림을 전달한 대상 (dispatch.rs)
  *   - "wgc":   WgcCapturer closed flag vs frame/cached-frame return (capture/wgc.rs)
  *   - "wheel": Mode::Wheel modified-wheel pass-through and the Mode::Default wheel decided by
- *              one published Scene (core input/scene.rs Scene::wheel, needs_mouse, acquire_passes;
+ *              one published Scene (core input/scene.rs Scene::wheel, needs_mouse, passes_during_paste;
  *              controls.rs and thread.rs set_scene, controls.rs read_scene,
  *              mouse.rs overlay_needs_mouse / wheel_watch_needs_mouse / remove_mouse_hook / handle_mouse, mode.rs sync_mode_at / mouse_watchdog, foreground.rs)
  *   - "cal":   보정 키 소유권 (keyboard.rs, dispatch.rs의 Press::Calibration)
@@ -31,7 +31,7 @@ CONSTANTS
                      \* contain "off". "scroll" is Wheel::Sets { takes: true }.
     UseModifiers,    \* Ctrl/Shift/Alt/Win toggles
     UseContention,   \* read_scene's try_read() may lose to set_scene's write
-    UseFront,        \* a paged note, a scrollable acquire popup or another window may be in front
+    UseFront,        \* 메모, 획득함, 성유 창 등 앞 창을 포함한다.
     UseInstallFail,  \* SetWindowsHookExW may fail in sync_mode_at
     UseForeground    \* game foreground may change
 
@@ -75,9 +75,9 @@ VARIABLES
     wh_last_contended,
     \* Calibration key (one slot, a Save key: Enter)
     cal_release_pending, \* a re-entrant release will be drained at the next callback
-    cal_active,          \* calibration_id() != 0 /\ game_foreground
+    cal_active,          \* 보정 ID가 있고 게임이 전경이며 읽은 화면에서 빠른 메모가 받지 않는 경우
     cal_phys,            \* the key is physically held
-    cal_pressed,         \* Press::Up | Press::Passed | Press::Calibration(id)
+    cal_pressed,         \* up, passed(Seeded 포함), calibration. 빠른 메모가 받은 키는 key에서 확인한다.
     cal_game_down,       \* the initial down of the current physical hold passed to the game
     cal_game_up_eaten,   \* the last transition consumed an up paired with a game down
     cal_last,            \* "none" | "consumed" | "passed" : verdict of the last key-down
@@ -92,7 +92,7 @@ VARIABLES
     rt_long,             \* the deadline already emitted Omni Long for this press
     rt_silent,           \* the last consumed press was canceled and has sent no ending
     rt_prev_silent,      \* rt_silent of the consumed press before that one
-    rt_app_down,         \* coordinator omni_down: set by Press/Pending, cleared by Short/Release
+    rt_app_down,         \* Press/Pending에서 설정하고 Short/Release로 해제한다. 전경 이탈 시 해제는 모델 밖이다.
     rt_table,            \* the coordinator received Long for the current press (essence table)
     rt_press_while_down, \* the coordinator received a press before the previous press ended
     rt_long_after_end    \* the coordinator received Long after that press had ended
@@ -114,14 +114,14 @@ rt_vars == <<rt_queue, rt_pending, rt_key, rt_long, rt_silent, rt_prev_silent, r
 vars == <<part, menu_vars, key_vars, wgc_vars, wheel_vars, cal_vars, rt_vars>>
 
 \* A scene is the gem-links window plus one window in front of it. "note" is a paged pinned
-\* note, "popup" a scrollable acquire popup and "takes" any other window that keeps its wheel.
+\* note, "popup" a scrollable acquire popup, "anoints" the oil panel, "takes" other wheel owners.
 \* A Through or Covers window leaves the pointer "bare" (scene.rs tests check the stacks).
 Scene(sets, front) == [sets |-> sets, front |-> front]
 NoWindows == Scene("off", "none")
 Scenes == {Scene(w, "none") : w \in WatchSet}
           \cup (IF UseFront
                 THEN {Scene("off", "note"), Scene("fixed", "note"), Scene("fixed", "popup"),
-                      Scene("fixed", "takes")}
+                      Scene("fixed", "anoints"), Scene("fixed", "takes")}
                 ELSE {})
 Spots == {"bare"} \cup (IF "scroll" \in WatchSet THEN {"links"} ELSE {})
          \cup (IF UseFront THEN {"front"} ELSE {})
@@ -132,7 +132,7 @@ NeedsMouse(scene) == scene.sets /= "off" \/ scene.front = "note"
 \* Scene::wheel: the front window under the pointer decides; otherwise the gem sets step.
 SceneWheel(scene, spot) ==
     IF spot = "front" /\ scene.front = "note" THEN "note"
-    ELSE IF spot = "front" /\ scene.front \in {"popup", "takes"} THEN "none"
+    ELSE IF spot = "front" /\ scene.front \in {"popup", "anoints", "takes"} THEN "none"
     ELSE IF spot = "links" /\ scene.sets = "scroll" THEN "none"
     ELSE IF scene.sets /= "off" THEN "links" ELSE "none"
 
@@ -291,7 +291,7 @@ MenuNext ==
     \/ ClearMenu \/ ReadMenu \/ FinishRead
 
 \* ---------------------------------------------------------------------------
-\* Dispatcher::reconcile_key는 처음 확인한 누름만 게임에 맡긴다.
+\* 훅 복구 중 처음 본 누름은 passed로 추상화한다. 일반 창 전환에서 차단된 누름은 유지한다.
 ReconcilePress(press, down) ==
     IF ~down THEN "up" ELSE IF press = "up" THEN "passed" ELSE press
 
@@ -531,7 +531,7 @@ WatchdogReinstall ==
 \* The callback enters on the flag and then reads the scene. An in-flight callback may
 \* still have sampled TRUE before close. While set_scene holds the write lock try_read()
 \* fails, and read_scene answers with the last scene it read. Mode::Wheel reads the scene
-\* only for a scrollable acquire popup (acquire_passes).
+\* for a scrollable acquire popup or the front Anoints window (passes_during_paste).
 WheelInput ==
     WheelFrame /\
     \E spot \in Spots,
@@ -542,7 +542,7 @@ WheelInput ==
             used == IF contended THEN sc_cache ELSE sc_shown
             event == IF ~hooked \/ wh_mods THEN "none"
                      ELSE IF wh_mode = "Wheel"
-                          THEN IF spot = "front" /\ used.front = "popup" THEN "none" ELSE "wheel"
+                          THEN IF spot = "front" /\ used.front \in {"popup", "anoints"} THEN "none" ELSE "wheel"
                           ELSE IF active THEN SceneWheel(used, spot) ELSE "none"
         IN
         /\ wh_last' = IF event /= "none" THEN "consumed" ELSE "passed"
@@ -580,7 +580,7 @@ CalToggle ==
     /\ cal_game_up_eaten' = FALSE
     /\ UNCHANGED <<cal_phys, cal_pressed, cal_release_pending, cal_game_down>>
 
-\* 보정 키도 최초 눌림에서만 소유자를 결정한다.
+\* 보정 가능 여부는 메모가 받는 키를 제외하고 계산한다. 이미 잡은 키는 주인을 유지한다.
 CalKeyDown ==
     CalFrame /\
     LET repeat == cal_pressed /= "up" /\ ~cal_release_pending
@@ -803,14 +803,14 @@ NoModifiedWheelConsumed ==
 ModifiedWheelKeepsWheelMode ==
     (wh_last = "passed" /\ wh_last_mods /\ wh_last_mode = "Wheel") => wh_mode = "Wheel"
 
-OverPopup == wh_last_spot = "front" /\ wh_last_scene.front = "popup"
+OverPopup == wh_last_spot = "front" /\ wh_last_scene.front \in {"popup", "anoints"}
 
 PlainWheelConsumedInWheelMode ==
     (wh_last /= "none" /\ wh_last_hooked /\ wh_last_mode = "Wheel" /\ ~wh_last_mods
      /\ ~OverPopup)
         => wh_last = "consumed"
 
-\* The scrollable acquire popup under the pointer gets the wheel in either mode.
+\* The scrollable acquire popup and front Anoints window keep their wheel in both modes.
 PopupWheelPasses ==
     (wh_last /= "none" /\ OverPopup) => wh_last = "passed"
 

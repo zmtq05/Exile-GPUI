@@ -43,8 +43,7 @@ impl Coordinator {
                 self.overlays.omni_down = true;
             }
             ActionPhase::Release | ActionPhase::Short => {
-                self.overlays.close_essence_table(cx);
-                self.overlays.omni_down = false;
+                self.overlays.end_omni(cx);
             }
             ActionPhase::Long => {}
         }

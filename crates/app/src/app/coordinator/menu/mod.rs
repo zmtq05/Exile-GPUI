@@ -106,9 +106,7 @@ impl Coordinator {
     }
 
     fn finish_guide_select_input(&mut self, cx: &mut AsyncApp) {
-        self.worker.set_foreground(false);
-        self.worker
-            .set_foreground(self.model.read_with(cx, |m, _| m.debug.game_foreground));
+        self.worker.cancel_view_requests();
         self.close_transient_overlays(cx);
     }
 

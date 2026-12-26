@@ -4,9 +4,9 @@ use std::sync::atomic::Ordering;
 use exile_core::input::Mode;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Accessibility::HWINEVENTHOOK;
-use windows::Win32::UI::WindowsAndMessaging::UnhookWindowsHookEx;
+use windows::Win32::UI::WindowsAndMessaging::{EVENT_SYSTEM_DESKTOPSWITCH, UnhookWindowsHookEx};
 
-use super::dispatch::{HookEvent, KEY_SLOTS};
+use super::dispatch::{HookEvent, KEY_SLOTS, KeySync};
 use super::keyboard::{async_key_down, drain_missed_keys, physical_modifier_sides, rearm_deadline};
 use super::mode::{end_mode, load_mode, mode_from_token, sync_mode, sync_tree_alt};
 use super::mouse::{mouse_button_down, remove_mouse_hook};
@@ -20,7 +20,7 @@ pub(super) fn watchdog(s: &mut State) {
         return;
     }
     if s.keyboard_reinstall_due(tick_ms()) {
-        reinstall(s, physical_modifier_sides);
+        reinstall(s, physical_modifier_sides, KeySync::Recovery);
     }
 }
 
@@ -29,6 +29,7 @@ pub(super) fn reconcile_keyboard(
     modifiers: [u8; 4],
     mut is_down: impl FnMut(u16) -> Option<bool>,
     now: u32,
+    sync: KeySync,
 ) {
     drain_missed_keys(s, now);
     let was_alt_held = s.dispatcher.alt_held();
@@ -37,13 +38,19 @@ pub(super) fn reconcile_keyboard(
         let Some(down) = is_down(index) else {
             continue;
         };
-        if !down && s.dispatcher.is_passed(index) {
-            s.stats.releases_recovered.fetch_add(1, Ordering::Relaxed);
-        } else if !down && !s.dispatcher.is_fresh(index) {
+        let passed = s.dispatcher.is_passed(index);
+        let held = !s.dispatcher.is_fresh(index);
+        let action = s.dispatcher.reconcile_key(index, down, sync);
+        if held && s.dispatcher.is_fresh(index) {
             // 막은 키는 누르고 있어도 뗀 것으로 읽혀, 놓친 뗌인지 알 수 없다. 뒤에 올 뗌은 게임으로 간다.
-            s.stats.keys_consumed.fetch_add(1, Ordering::Relaxed);
+            let count = if passed {
+                &s.stats.releases_recovered
+            } else {
+                &s.stats.keys_consumed
+            };
+            count.fetch_add(1, Ordering::Relaxed);
         }
-        if let Some(action) = s.dispatcher.reconcile_key(index, down) {
+        if let Some(action) = action {
             s.emit_action(action, now);
         }
     }
@@ -51,8 +58,8 @@ pub(super) fn reconcile_keyboard(
     s.sync_gem_cut_alt(was_alt_held);
 }
 
-fn reconcile_input(s: &mut State, modifiers: [u8; 4]) {
-    reconcile_keyboard(s, modifiers, async_key_down, tick_ms());
+fn reconcile_input(s: &mut State, modifiers: [u8; 4], sync: KeySync) {
+    reconcile_keyboard(s, modifiers, async_key_down, tick_ms(), sync);
     // 훅이 차단한 누름은 GetAsyncKeyState에 안 잡힐 수 있어 트리에서는 마우스 훅 복구 때만 정리한다.
     if load_mode(&s.controls.mode) != Mode::Tree {
         let _ = s
@@ -62,12 +69,13 @@ fn reconcile_input(s: &mut State, modifiers: [u8; 4]) {
     rearm_deadline(s);
 }
 
-pub(super) fn reinstall(s: &mut State, modifier_sides: impl FnOnce() -> [u8; 4]) {
+pub(super) fn reinstall(s: &mut State, modifier_sides: impl FnOnce() -> [u8; 4], sync: KeySync) {
     s.cancel_tap_holds(tick_ms());
-    if let Some(hook) = s.hook.take() {
+    // 핸들이 남아 있어도 Windows가 훅을 이미 제거했을 수 있다.
+    let had_hook = s.hook.take().is_some_and(|hook| {
         // SAFETY: 우리가 건 훅이다.
-        let _ = unsafe { UnhookWindowsHookEx(hook) };
-    }
+        unsafe { UnhookWindowsHookEx(hook) }.is_ok()
+    });
     s.last_reinstall_ms = tick_ms();
     match install_hook() {
         Ok(hook) => {
@@ -75,7 +83,8 @@ pub(super) fn reinstall(s: &mut State, modifier_sides: impl FnOnce() -> [u8; 4])
             s.retry_install = false;
             // 비활성 데스크톱에서도 GetAsyncKeyState가 0을 반환할 수 있다.
             if (s.foreground_pid)() == Some(s.target_pid) {
-                reconcile_input(s, modifier_sides());
+                let sync = if had_hook { sync } else { KeySync::Recovery };
+                reconcile_input(s, modifier_sides(), sync);
             }
             s.stats.reinstalls.fetch_add(1, Ordering::Relaxed);
             record_key_install(&s.stats, None);
@@ -91,7 +100,7 @@ pub(super) fn reinstall(s: &mut State, modifier_sides: impl FnOnce() -> [u8; 4])
 
 pub(super) unsafe extern "system" fn foreground_proc(
     _hook: HWINEVENTHOOK,
-    _event: u32,
+    event: u32,
     _hwnd: HWND,
     _id_object: i32,
     _id_child: i32,
@@ -100,7 +109,13 @@ pub(super) unsafe extern "system" fn foreground_proc(
 ) {
     let _ = catch_unwind(|| {
         // 지연된 WinEvent의 HWND는 이미 갱신한 전경 상태를 되돌릴 수 있다.
-        with_state(|s| watch_foreground(s, false));
+        with_state(|s| {
+            // 보안 데스크톱에서는 전경 이탈 알림이나 키 뗌을 놓칠 수 있다.
+            if event == EVENT_SYSTEM_DESKTOPSWITCH {
+                s.watched_foreground_pid = None;
+            }
+            watch_foreground(s, false);
+        });
     });
 }
 
@@ -115,13 +130,17 @@ pub(super) fn watch_foreground(s: &mut State, polling: bool) {
     if previous != pid && pid == Some(std::process::id()) && (s.overlay_in_front)() {
         s.stats.focus_taken.fetch_add(1, Ordering::Relaxed);
     }
-    s.watched_foreground_pid = pid;
     set_foreground(s, game);
-    // 보안 데스크톱의 이탈 알림 없이 같은 게임 PID로 돌아올 수 있다.
+    s.watched_foreground_pid = pid;
     if pid.is_some()
         && (was_game || (!game && (previous.is_none() || previous == Some(s.target_pid))))
     {
-        reconcile_input(s, physical_modifier_sides());
+        let sync = if previous.is_none() {
+            KeySync::Recovery
+        } else {
+            KeySync::Foreground
+        };
+        reconcile_input(s, physical_modifier_sides(), sync);
         if !game && !s.controls.any_menu_requested() {
             remove_mouse_hook(s);
         }
@@ -129,7 +148,9 @@ pub(super) fn watch_foreground(s: &mut State, polling: bool) {
 }
 
 pub(super) fn set_foreground(s: &mut State, game: bool) {
-    set_foreground_with(s, game, physical_modifier_sides);
+    set_foreground_with(s, game, |s, sync| {
+        reinstall(s, physical_modifier_sides, sync)
+    });
 }
 
 pub(super) fn refresh_foreground(s: &mut State) -> bool {
@@ -141,7 +162,7 @@ pub(super) fn refresh_foreground(s: &mut State) -> bool {
 pub(super) fn set_foreground_with(
     s: &mut State,
     game: bool,
-    modifier_sides: impl FnOnce() -> [u8; 4],
+    on_return: impl FnOnce(&mut State, KeySync),
 ) {
     if game == s.game_foreground {
         return;
@@ -164,6 +185,13 @@ pub(super) fn set_foreground_with(
         s.emit(HookEvent::Foreground(game));
     }
     if game {
-        reinstall(s, modifier_sides);
+        on_return(
+            s,
+            if s.watched_foreground_pid.is_none() {
+                KeySync::Recovery
+            } else {
+                KeySync::Foreground
+            },
+        );
     }
 }

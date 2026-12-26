@@ -315,8 +315,12 @@ fn copy_session_requires_a_left_click() {
     mouse_click(cx, copy, MouseButton::Left, MouseButton::Right);
     mouse_click(cx, copy, MouseButton::Right, MouseButton::Left);
     assert!(events.borrow().is_empty());
+    let before = exile_platform::clipboard::sequence();
     click(cx, copy);
-    assert_eq!(*events.borrow(), [MapTrackerEvent::CopySession]);
+    let after = exile_platform::clipboard::sequence();
+    assert!(
+        matches!(events.borrow().as_slice(), [MapTrackerEvent::CopySession(seq)] if seq.wrapping_sub(before) <= after.wrapping_sub(before))
+    );
 }
 
 fn history_runs() -> Vec<MapRunRecord> {
@@ -568,13 +572,18 @@ fn clipboard_note_press_survives_a_tick_but_not_a_new_map() {
     release_after_update(cx, &snapshot);
     assert!(events.borrow().is_empty());
 
-    let note = || MapTrackerEvent::AttachClipboardNote(Some(2));
+    let is_note = |events: &[MapTrackerEvent]| {
+        matches!(
+            events,
+            [MapTrackerEvent::AttachClipboardNote { run: Some(2), .. }]
+        )
+    };
     click(cx, attach);
-    assert_eq!(*events.borrow(), [note()]);
+    assert!(is_note(&events.borrow()));
     events.borrow_mut().clear();
     snapshot.current.as_mut().unwrap().elapsed_secs += 1;
     release_after_update(cx, &snapshot);
-    assert_eq!(*events.borrow(), [note()]);
+    assert!(is_note(&events.borrow()));
 }
 
 #[test]
@@ -727,14 +736,14 @@ fn reset_copy_scrollbar_and_close_fit_the_240px_viewport() {
     click(cx, controls[3]);
     hold(cx, controls[0], 500);
     click(cx, controls[2]);
-    assert_eq!(
-        *events.borrow(),
+    assert!(matches!(
+        events.borrow().as_slice(),
         [
-            MapTrackerEvent::CopySession,
+            MapTrackerEvent::CopySession(_),
             MapTrackerEvent::ResetSession,
             MapTrackerEvent::Close,
         ]
-    );
+    ));
 }
 
 #[test]

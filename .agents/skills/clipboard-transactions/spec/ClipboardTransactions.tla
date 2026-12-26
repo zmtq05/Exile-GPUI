@@ -135,7 +135,7 @@ GameWrite ==
     /\ UNCHANGED <<scen, phase, fg, cancel, outcome, ourWrite, ourSeq, extLeft, pobLeft, clobbered>>
     /\ UNCHANGED sendVars /\ UNCHANGED <<snap, snapSeq, pubSeq, observed>> /\ UNCHANGED tiVars
 
-\* PasteWorker::set_foreground(false): cancels the active request and any queued one.
+\* 전경 이탈은 게임 작업 전체를, 화면 변경은 복사·검색·구매를 취소한다. 독립 쓰기는 유지한다.
 LoseForeground ==
     /\ Game /\ fg /\ phase # "done"
     /\ fg' = FALSE /\ cancel' = TRUE

@@ -168,6 +168,7 @@ impl Coordinator {
         // 돌아왔을 때 조작 키가 적던 메모로 들어가지 않게 한다.
         self.edit_quick_note(cx, QolModel::stop_quick_draft);
         self.close_foreground_overlays(cx);
+        self.overlays.end_omni(cx);
         self.hide_acquire(cx);
         let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
         omni::on_hook_event(
@@ -326,7 +327,7 @@ impl Coordinator {
             DigitTarget::Purchase(id) => {
                 self.handle_acquire_input(cx, id, AcquireInput::Toggle(index))
             }
-            DigitTarget::Layout(window) => {
+            DigitTarget::Layout(window, _) => {
                 self.handle_layout_action(cx, window, LayoutAction::Key(row))
             }
             DigitTarget::Rank(id) => self.handle_rank_digit(cx, id, index),
@@ -372,7 +373,7 @@ impl Coordinator {
                 });
                 return None;
             }
-            MapInfoEvent::Copy => {
+            MapInfoEvent::Copy(seq) => {
                 if let Some(summary) = self
                     .overlays
                     .map_info
@@ -380,7 +381,7 @@ impl Coordinator {
                     .and_then(|(popup, _)| popup.summary(cx))
                 {
                     self.worker
-                        .write(summary, notice::map_summary_label(self.app_state.game));
+                        .write(summary, notice::map_summary_label(self.app_state.game), seq);
                 }
                 return None;
             }

@@ -474,7 +474,7 @@ impl TreeOverlay {
 
     pub(crate) fn cancel_drag(&mut self) {
         if let Some(window) = &mut self.window {
-            window.drag = None;
+            Drag::cancel(&mut window.drag, &mut window.rect);
         }
     }
 

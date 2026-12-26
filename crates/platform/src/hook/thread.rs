@@ -16,10 +16,10 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, EVENT_SYSTEM_FOREGROUND, HHOOK, KillTimer, MSG, MWMO_INPUTAVAILABLE,
-    MsgWaitForMultipleObjectsEx, PM_NOREMOVE, PM_REMOVE, PeekMessageW, PostThreadMessageW,
-    QS_ALLINPUT, SetTimer, SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL,
-    WINEVENT_OUTOFCONTEXT, WM_APP, WM_QUIT, WM_TIMER,
+    DispatchMessageW, EVENT_SYSTEM_DESKTOPSWITCH, EVENT_SYSTEM_FOREGROUND, HHOOK, KillTimer, MSG,
+    MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, PM_NOREMOVE, PM_REMOVE, PeekMessageW,
+    PostThreadMessageW, QS_ALLINPUT, SetTimer, SetWindowsHookExW, UnhookWindowsHookEx,
+    WH_KEYBOARD_LL, WINEVENT_OUTOFCONTEXT, WM_APP, WM_QUIT, WM_TIMER,
 };
 
 use super::controls::{Controls, MenuWatch, NewBindings};
@@ -481,6 +481,7 @@ fn initialize(
         retry_install: false,
         last_reinstall_ms: tick_ms(),
         win_event: HWINEVENTHOOK::default(),
+        desktop_event: HWINEVENTHOOK::default(),
         watchdog_timer: 0,
         deadline_timer: 0,
         pending_key_taps: VecDeque::with_capacity(KEY_TAP_CAPACITY),
@@ -506,10 +507,10 @@ fn initialize(
             .dispatcher
             .seed_held_keys(|index| async_key_down(index) == Some(true));
         // SAFETY: 콜백은 이 스레드의 메시지 루프에서만 불리고, 스레드 지역 상태만 만진다.
-        state.win_event = unsafe {
+        let watch = |event| unsafe {
             SetWinEventHook(
-                EVENT_SYSTEM_FOREGROUND,
-                EVENT_SYSTEM_FOREGROUND,
+                event,
+                event,
                 None,
                 Some(foreground_proc),
                 0,
@@ -517,6 +518,11 @@ fn initialize(
                 WINEVENT_OUTOFCONTEXT,
             )
         };
+        state.win_event = watch(EVENT_SYSTEM_FOREGROUND);
+        state.desktop_event = watch(EVENT_SYSTEM_DESKTOPSWITCH);
+        if state.desktop_event.is_invalid() {
+            log::warn!("데스크톱 전환 이벤트 훅을 걸지 못했다");
+        }
         if state.win_event.is_invalid() {
             log::warn!("전경 창 이벤트 훅을 걸지 못했다");
         }
@@ -619,6 +625,9 @@ impl Drop for HookCleanup {
                 }
                 if !s.win_event.is_invalid() {
                     let _ = UnhookWinEvent(s.win_event);
+                }
+                if !s.desktop_event.is_invalid() {
+                    let _ = UnhookWinEvent(s.desktop_event);
                 }
                 if s.watchdog_timer != 0 {
                     let _ = KillTimer(None, s.watchdog_timer);

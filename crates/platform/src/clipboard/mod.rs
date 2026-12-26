@@ -75,10 +75,6 @@ pub struct Saved {
 }
 
 impl Restore {
-    pub fn is_restored(self) -> bool {
-        matches!(self, Self::Restored(_))
-    }
-
     pub fn sequence(self) -> Option<u32> {
         match self {
             Self::Restored(seq) => seq,
