@@ -37,6 +37,7 @@ pub(super) struct PriceState {
     pub(super) cache: PriceCache,
     pub(super) rune_expiry: Option<u64>,
     pub(super) requests: Requests,
+    issued_revision: u64,
     league_revision: u64,
     disk: Disk,
     saves: Option<async_channel::Sender<PriceCache>>,
@@ -65,6 +66,11 @@ struct Batch {
 }
 
 impl PriceState {
+    fn next_revision(&mut self) -> u64 {
+        self.issued_revision += 1;
+        self.issued_revision
+    }
+
     fn accept_prices(&mut self, group: GroupId, incoming: PriceGroup, now: u64) {
         let league = incoming.league.clone();
         if !self.cache.groups.get(&group).is_some_and(|cached| {
@@ -99,7 +105,7 @@ impl PriceState {
             return LeagueLookup::Updated { refresh: false };
         }
         let previous = self.display_league(setting);
-        self.league_revision += 1;
+        self.league_revision = self.next_revision();
         self.cache.leagues = list.leagues;
         let refresh = if list.confirmed {
             self.cache
@@ -127,9 +133,12 @@ impl PriceState {
     ) -> PriceReply {
         if let Some((revision, list)) = discovery
             && !list.confirmed
-            && *revision != self.league_revision
+            && *revision < self.league_revision
+            && self.display_league(setting) != league
         {
-            self.requests.remove_pending(group, &request);
+            if self.requests.remove_pending(group, &request) && &*request == setting.trim() {
+                return PriceReply::LeagueMismatch;
+            }
             return PriceReply::Stale;
         }
         let confirmed = discovery.is_some_and(|(_, list)| list.confirmed);
@@ -144,13 +153,14 @@ impl PriceState {
         replies: &[(GroupId, PriceReply)],
     ) -> bool {
         // 자동 리그를 처음 확정한 원본 응답은 그사이 갱신된 임시 목록보다 우선한다.
-        if self.league_revision != revision
+        if revision < self.league_revision
             && !replies
                 .iter()
                 .any(|(_, reply)| *reply == PriceReply::LeagueSelected)
         {
             return false;
         }
+        self.league_revision = self.league_revision.max(revision);
         self.cache.leagues = leagues;
         true
     }
@@ -305,7 +315,7 @@ impl Coordinator {
                 NoticeLevel::Info,
             ));
         }
-        let revision = self.prices.league_revision;
+        let revision = self.prices.next_revision();
         let game = self.app_state.game;
         let tx = self.menu_tx.clone();
         cx.background_executor()
@@ -532,6 +542,43 @@ mod tests {
     }
 
     #[test]
+    fn repeated_mirror_list_keeps_pending_prices_for_the_same_league() {
+        let mut state = PriceState::default();
+        state.cache.leagues = vec![league("A")];
+        let group = GroupId::Runes;
+        let token = request(&mut state, group, "", 101).unwrap();
+        let old = (
+            state.next_revision(),
+            poe_ninja::LeagueList {
+                leagues: vec![league("A"), league("Old")],
+                confirmed: false,
+            },
+        );
+        let current = poe_ninja::LeagueList {
+            leagues: vec![league("A"), league("New")],
+            confirmed: false,
+        };
+        assert_eq!(
+            state.finish_leagues(1, 1, "", Some(current)),
+            LeagueLookup::Updated { refresh: false }
+        );
+        let reply = state.finish_request(group, token, "", "A", Some(&old), 102);
+        assert_eq!(reply, PriceReply::Accepted);
+        assert!(!state.discovered_leagues(old.0, old.1.leagues, &[(group, reply)]));
+        assert_eq!(state.cache.leagues, [league("A"), league("New")]);
+    }
+
+    #[test]
+    fn parallel_price_requests_keep_the_newer_mirror_list() {
+        let mut state = PriceState::default();
+        let first = state.next_revision();
+        let second = state.next_revision();
+        assert!(state.discovered_leagues(second, vec![league("B")], &[]));
+        assert!(!state.discovered_leagues(first, vec![league("A")], &[]));
+        assert_eq!(state.display_league(""), "B");
+    }
+
+    #[test]
     fn rejected_mirror_list_cannot_replace_current_prices() {
         let mut state = PriceState::default();
         let group = GroupId::Runes;
@@ -548,7 +595,7 @@ mod tests {
         );
         assert_eq!(
             state.finish_request(group, token, "", "B", Some(&previous), 102),
-            PriceReply::Stale
+            PriceReply::LeagueMismatch
         );
         assert!(state.requests.idle());
         assert!(state.rune_prices("").contains_key("Current"));
