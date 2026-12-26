@@ -1,22 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "f2bd95080915c5a4db27a370ac79ac7a",
+  "request_id": "ff868d2a14acd2d5017f65198295fce1",
   "pr_number": 359,
-  "head_sha": "2ef2e0163b9ebbec5cc7052d0a4dda542005d97e",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `2ef2e01`\n\n이전 지적 3건은 미해결이며, PoB 자동 단계 반영은 수정 범위에서 제외됐습니다. 독립 리뷰어 두 명이 검토했으며 신규 P2 지적 1건, P3 지적 1건입니다.",
-  "comments": [
-    {
-      "path": "crates/app/src/app/coordinator/menu/effects.rs",
-      "line": 99,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  맵 정보를 연 뒤 취소한 검색이 뒤늦게 실행될 수 있습니다**\n\n만능 키의 복사와 화면 인식 결과를 기다리는 동안 맵 정보 불러오기를 실행하면 이미 제출된 붙여넣기 작업만 취소됩니다. 아직 결과를 결합 중인 검색 요청은 유효한 상태로 남으므로, 맵 정보 창을 연 뒤 늦게 도착한 결과가 자동 검색과 붙여넣기를 실행할 수 있습니다."
-    },
-    {
-      "path": "crates/app/src/ui/gem_cut.rs",
-      "line": 287,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  캐릭터 확인 후 이전 젬 목록으로 검색할 수 있습니다**\n\n레벨업 로그로 같은 슬롯의 캐릭터가 확인되더라도 기존 젬 목록 창의 세대 번호는 그대로입니다. 창을 닫는 알림이 처리되기 전에 검색 요청이 실행되면 이전 목록이 유효한 것으로 판단되어, 이미 획득한 젬까지 정규식에 포함될 수 있습니다."
-    }
-  ]
+  "head_sha": "00083a83e6b1f96af97403a2b19215babe39e17b",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `00083a8`\n\n직전 지적 2건 해결. 이전에 남아 있던 지적 3건은 작성자가 의도적으로 유지하거나 수정 범위에서 제외해 미해결 상태입니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
+  "comments": []
 }
