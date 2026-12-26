@@ -97,7 +97,11 @@ fn fixture(version: u8) -> DataPack {
             ("Ring", "Unset Ring", "빈 홈 반지"),
             ("Boots", "Two-Toned Boots", "두 가지 색 장화"),
             ("Boots", "Runic Greaves", "룬 경갑"),
+            ("Boots", "Runic Sabatons", "룬 발 덮개"),
+            ("One Hand Axe", "Runic Hatchet", "룬 손도끼"),
+            ("StackableCurrency", "Runic Astrolabe", "룬의 관측기"),
             ("HeistEquipmentTool", "Lockpick", "자물쇠 따개"),
+            ("HeistObjective", "Urn of Farud", "파루드의 단지"),
             ("Jewel", "Cobalt Jewel", "푸른 주얼"),
             ("Jewel", "Large Cluster Jewel", "큰 군 주얼"),
             ("Jewel", "Medium Cluster Jewel", "중형 군 주얼"),
@@ -134,6 +138,7 @@ fn fixture(version: u8) -> DataPack {
         let items = json!({"bases":bases, "uniques":[
             {"ko":"저주 장갑", "en":"Grasp"},
             {"ko":"마법사의 피", "en":"Mageblood"},
+            {"ko":"보라나의 행진", "en":"Vorana's March"},
         ]});
         fs::write(dir.join("game/items.json"), items.to_string()).unwrap();
     }
@@ -141,8 +146,11 @@ fn fixture(version: u8) -> DataPack {
     for (id, en, ko) in [
         ("Gloves", "Gloves", "장갑"),
         ("Boots", "Boots", "장화"),
+        ("One Hand Axe", "One Hand Axes", "한손 도끼"),
         ("Jewel", "Jewels", "주얼"),
+        ("StackableCurrency", "Stackable Currency", "중첩 가능 화폐"),
         ("HeistEquipmentTool", "Heist Tools", "강탈 도구"),
+        ("HeistObjective", "Heist Targets", "강탈 대상"),
         ("MapFragment", "Map Fragments", "지도 조각"),
         ("MiscMapItem", "Misc Map Items", "기타 지도 아이템"),
         ("AnimalCharm", "Charms", "부적"),
@@ -362,6 +370,23 @@ fn unique_with_defence_vaal_poedb() {
     );
 }
 #[test]
+fn ward_only_unique_links_vaal_implicits_and_copies_level() {
+    let m = menu(
+        "장화",
+        "고유",
+        "보라나의 행진\n룬 발 덮개",
+        "수호: 110\n--------\n아이템 레벨: 84",
+    );
+    link(
+        &m,
+        VAAL,
+        "https://poedb.tw/kr/Runic_Sabatons#VaalOrbCorruptedImplicit",
+        Some("84"),
+    );
+    let axe = menu("한손 도끼", "고유", "견본 고유\n룬 손도끼", "");
+    assert!(!labels(&axe).contains(&VAAL));
+}
+#[test]
 fn unidentified_unique_no_name_wiki() {
     assert_eq!(
         labels(&menu("장갑", "고유", "저주 장갑\n잠금 장갑", "미확인")),
@@ -422,6 +447,15 @@ fn unusable_rare_two_toned_boots_override_packed_defences() {
     );
 }
 #[test]
+fn runic_astrolabe_links_to_its_own_wiki_page() {
+    link(
+        &menu("중첩 가능 화폐", "화폐", "룬의 관측기", ""),
+        "위키(영문): 룬의 관측기",
+        "https://www.poewiki.net/wiki/Runic_Astrolabe",
+        None,
+    );
+}
+#[test]
 fn runic_base_poedb_and_wiki() {
     let m = menu("장화", "일반", "룬 경갑", "");
     link(
@@ -440,6 +474,15 @@ fn runic_base_poedb_and_wiki() {
         &m,
         "위키(영문): 룬 경갑",
         "https://www.poewiki.net/wiki/Runic_base_type#Runic_Greaves",
+        None,
+    );
+}
+#[test]
+fn runic_unique_links_its_own_wiki_article() {
+    link(
+        &menu("장화", "고유", "보라나의 행진\n룬 발 덮개", ""),
+        "위키(영문): 보라나의 행진",
+        "https://www.poewiki.net/wiki/Vorana%27s_March",
         None,
     );
 }
@@ -499,6 +542,23 @@ fn jewel_class_uses_base_page() {
         "https://www.poewiki.net/wiki/jewel",
         None,
     );
+}
+#[test]
+fn heist_objective_has_its_own_wiki_and_no_modifiers() {
+    let m = menu("강탈 대상", "일반", "파루드의 단지", "");
+    link(
+        &m,
+        "위키(영문): 파루드의 단지",
+        "https://www.poewiki.net/wiki/Urn_of_Farud",
+        None,
+    );
+    link(
+        &m,
+        "위키(영문): 강탈 대상",
+        "https://www.poewiki.net/wiki/Heist_Targets",
+        None,
+    );
+    assert!(!labels(&m).contains(&MODS));
 }
 #[test]
 fn heist_rogue_equipment_wiki() {

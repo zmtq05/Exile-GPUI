@@ -572,6 +572,15 @@ fn build_links(item: &ItemText, clip: &str, pack: &DataPack, essence_tooltip: bo
         return menu;
     }
     let unique = item.rarity.as_ref().map(|rarity| *rarity == Rarity::Unique);
+    let equipment = class.and_then(|class| {
+        EQUIPMENT_CLASSES
+            .iter()
+            .copied()
+            .find(|c| c.eq_ignore_ascii_case(class))
+    });
+    let armour_base = base_en.filter(|_| {
+        unique == Some(false) && matches!(equipment, Some("Helmets" | "Gloves" | "Boots"))
+    });
     let identified = item.unidentified == Some(false);
     // 변이 고유(`삿된 …`)는 원래 고유의 위키 문서를 열고 그 이름을 보인다.
     let unique_name = pack
@@ -609,17 +618,13 @@ fn build_links(item: &ItemText, clip: &str, pack: &DataPack, essence_tooltip: bo
         } else {
             unique_name
         };
-        menu.wiki(target, name, base_en, class, false);
+        menu.wiki(target, name, armour_base, equipment, false);
     }
 
     let mut wiki_class = None;
     if unique == Some(false)
         && let Some(class) = class
     {
-        let equipment = EQUIPMENT_CLASSES
-            .iter()
-            .copied()
-            .find(|c| c.eq_ignore_ascii_case(class));
         let special = special_class(english_name);
         wiki_class = equipment.or_else(|| {
             special.or_else(|| {
@@ -634,12 +639,12 @@ fn build_links(item: &ItemText, clip: &str, pack: &DataPack, essence_tooltip: bo
             menu.wiki(
                 target,
                 poe1_class_name(pack, target),
-                base_en,
-                Some(class),
-                base_en.is_some_and(|b| contains_ci(b, "Runic ")),
+                armour_base,
+                equipment,
+                armour_base.is_some_and(|b| contains_ci(b, "Runic ")),
             );
             if !target.eq_ignore_ascii_case("Cluster Jewels")
-                && (equipment.is_some() || contains_ci(class, "heist"))
+                && equipment.is_some()
                 && (base.is_some() || !requires_base_page(class))
             {
                 menu.add(
@@ -661,7 +666,12 @@ fn build_links(item: &ItemText, clip: &str, pack: &DataPack, essence_tooltip: bo
         }
     } else if unique == Some(true)
         && let (Some(class), Some(b)) = (class, base)
-        && (b.armour || b.evasion || b.energy_shield)
+        && (b.armour
+            || b.evasion
+            || b.energy_shield
+            // 룬 방어구는 수호만 있어 세 방어 속성이 모두 꺼져 있다.
+            || (matches!(equipment, Some("Helmets" | "Gloves" | "Boots"))
+                && b.en.starts_with("Runic ")))
     {
         menu.add(
             "PoEDB: 바알 속성 부여",
