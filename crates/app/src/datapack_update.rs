@@ -383,8 +383,9 @@ fn first_install_failure(game: Game, error: anyhow::Error) -> anyhow::Error {
 fn startup_failure(game: Game, kind: FailureKind) -> PublicStartupError {
     let label = game.label();
     let folder = datapack_dir_name(game);
+    let open = crate::copy::action::OPEN_SETTINGS_FOLDER;
     let manual = format!(
-        "릴리스 페이지에서 받은 ZIP을 %APPDATA%\\Exile-GPUI 폴더에 그대로 풀어 {folder} 폴더를 만드세요"
+        "릴리스 페이지에서 받은 ZIP을 ‘{open}’로 연 폴더에 그대로 풀어 {folder} 폴더를 만드세요"
     );
     PublicStartupError(match kind {
         FailureKind::Network => {
@@ -394,7 +395,7 @@ fn startup_failure(game: Game, kind: FailureKind) -> PublicStartupError {
             format!("{label} 데이터 팩 파일이 올바르지 않습니다. 잠시 후 다시 시도하거나 {manual}")
         }
         FailureKind::Local => format!(
-            "{label} 데이터 팩을 설치하지 못했습니다. %APPDATA%\\Exile-GPUI 폴더의 쓰기 권한과 백신 차단을 확인하거나 설정 폴더의 settings.toml에서 datapack_dir 값에 받은 팩 폴더의 경로를 적으세요"
+            "{label} 데이터 팩을 설치하지 못했습니다. ‘{open}’로 연 폴더의 쓰기 권한과 백신 차단을 확인하거나 설정 폴더의 settings.toml에서 datapack_dir 값에 받은 팩 폴더의 경로를 적으세요"
         ),
     })
 }

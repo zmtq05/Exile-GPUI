@@ -502,7 +502,7 @@ const KEPT_PACK: &str = "데이터 팩 갱신에 실패했습니다. 기존 팩�
 
 #[test]
 fn first_install_failures_name_the_game_and_one_recovery_step() {
-    let manual = "릴리스 페이지에서 받은 ZIP을 %APPDATA%\\Exile-GPUI 폴더에 그대로 풀어 datapack-poe2 폴더를 만드세요";
+    let manual = "릴리스 페이지에서 받은 ZIP을 ‘설정 폴더 열기’로 연 폴더에 그대로 풀어 datapack-poe2 폴더를 만드세요";
     assert_eq!(
         startup_failure(Game::Poe2, FailureKind::Network).0,
         format!("PoE2 데이터 팩을 내려받지 못했습니다. 인터넷 연결을 확인하거나 {manual}")
@@ -516,7 +516,11 @@ fn first_install_failures_name_the_game_and_one_recovery_step() {
         local.starts_with("PoE2 데이터 팩을 설치하지 못했습니다."),
         "{local}"
     );
-    assert!(local.contains("쓰기 권한"), "{local}");
+    assert!(
+        local.contains("‘설정 폴더 열기’로 연 폴더의 쓰기 권한"),
+        "{local}"
+    );
+    assert!(!local.contains("%APPDATA%"));
     assert!(
         local.contains("settings.toml에서 datapack_dir 값에"),
         "{local}"
@@ -545,7 +549,7 @@ fn update_errors_sort_into_failure_kinds() {
 fn automatic_first_install_errors_omit_private_details() {
     let error =
         first_install_failure(Game::Poe2, anyhow!("private-url private-os-error")).to_string();
-    assert!(error.contains("%APPDATA%\\Exile-GPUI 폴더에 그대로 풀어 datapack-poe2 폴더"));
+    assert!(error.contains("‘설정 폴더 열기’로 연 폴더에 그대로 풀어 datapack-poe2 폴더"));
     assert!(!error.contains("private-"));
 
     let error = first_install_failure(
@@ -1323,7 +1327,12 @@ fn unreachable_server_keeps_the_pack_or_explains_manual_install() {
         .unwrap_err()
         .to_string();
     assert!(error.starts_with(NETWORK_ADVICE), "{error}");
-    assert!(error.contains("%APPDATA%\\Exile-GPUI 폴더"), "{error}");
+    assert!(
+        error.contains("‘설정 폴더 열기’로 연 폴더에 그대로 풀어 datapack 폴더"),
+        "{error}"
+    );
+    assert!(!error.contains("%APPDATA%"));
+    assert!(!error.contains(empty.path().to_string_lossy().as_ref()));
     assert!(!error.contains("127.0.0.1"), "{error}");
     assert!(!live(empty.path()).exists());
 }
