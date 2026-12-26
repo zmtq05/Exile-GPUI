@@ -56,8 +56,8 @@ impl Session {
         if let Some(build) = build {
             runtime.build = build;
         }
-        runtime.login_copy = None;
         runtime.dirty = true;
+        self.confirm_login();
         self.notices.extend(notices);
         if reset_progress {
             self.refresh_guide_page_warning();
@@ -102,11 +102,11 @@ impl Session {
         runtime.state.progress = Progress::start(&view);
         runtime.state.area_hides_guide = false;
         runtime.state.campaign_timer = Default::default();
-        runtime.login_copy = None;
         runtime.build = build;
         runtime.dirty = true;
         self.notices.extend(notices);
         if slot == self.bank.active {
+            self.confirm_login();
             self.stop_campaign_timer();
             self.bank.revoke_auto_select();
             self.resume_guide();
@@ -246,7 +246,7 @@ impl Session {
         gained: bool,
     ) -> Result<(), UiNotice> {
         self.record_permanent_bonus(id, gained)?;
-        self.drop_login_copy();
+        self.confirm_login();
         Ok(())
     }
 
@@ -353,8 +353,8 @@ impl Session {
         }
         let change = (!view.is_empty()).then(|| runtime.state.progress.relocate(&view));
         runtime.build = build;
-        runtime.login_copy = None;
         runtime.dirty = true;
+        self.confirm_login();
         self.notices.extend(notices);
         if let Some(change) = change {
             self.apply_change(change);

@@ -80,7 +80,7 @@ impl Session {
             return Err(read_only());
         }
         if self.campaign_clock.running() {
-            self.drop_login_copy();
+            self.confirm_login();
             self.stop_campaign_timer();
             return Ok(true);
         }
@@ -99,7 +99,7 @@ impl Session {
         if !self.bank.current_mut().state.campaign_timer.start(stamp) {
             return Ok(false);
         }
-        self.drop_login_copy();
+        self.confirm_login();
         self.campaign_clock.start();
         self.mark_campaign_dirty();
         Ok(true)
@@ -146,7 +146,7 @@ impl Session {
         self.log_paused = !self.log_paused;
         if !self.log_paused {
             // 멈춘 동안의 접속 줄은 버려진다.
-            self.take_login_copy();
+            self.reconnect();
         }
     }
 
@@ -205,18 +205,14 @@ impl Session {
             self.mark_campaign_dirty();
             return;
         }
-        let run = timer.cumulative_splits();
-        self.unsettled_run = timer.csv(game).map(|csv| (csv, run));
-        if self.bank.current().login_copy.is_none() {
-            self.settle_campaign_run();
+        if let Some(csv) = timer.csv(game) {
+            let run = timer.cumulative_splits();
+            self.finish_campaign_run(csv, run);
         }
         self.stop_campaign_timer();
     }
 
-    pub(super) fn settle_campaign_run(&mut self) {
-        let Some((csv, run)) = self.unsettled_run.take() else {
-            return;
-        };
+    pub(super) fn record_campaign_run(&mut self, csv: CampaignCsv, run: Vec<u64>) {
         self.campaign_runs.push(csv);
         if self
             .campaign_best
@@ -232,9 +228,6 @@ impl Session {
     }
 
     pub(crate) fn take_campaign_runs(&mut self) -> Vec<CampaignCsv> {
-        if self.bank.current().login_copy.is_none() {
-            self.settle_campaign_run();
-        }
         std::mem::take(&mut self.campaign_runs)
     }
 }

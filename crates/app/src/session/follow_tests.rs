@@ -559,7 +559,7 @@ fn reimporting_after_login_keeps_the_import_and_repairs_the_rest() {
                     area(&mut s, id);
                 }
                 level_up(&mut s, "Alpha");
-                assert!(s.bank.current().login_copy.is_none());
+                assert!(s.login.is_none());
                 if mix {
                     login(&mut s);
                     run_timer(&mut s, 5);

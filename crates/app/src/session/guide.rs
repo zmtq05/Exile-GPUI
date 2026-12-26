@@ -187,15 +187,15 @@ impl Session {
         }
         match (a.key, a.phase) {
             (ActionKey::GuideNext, ActionPhase::Short) => {
-                self.drop_login_copy();
+                self.confirm_login();
                 self.navigate(|progress, view, _| progress.next(view, now));
             }
             (ActionKey::GuidePrev, ActionPhase::Short) => {
-                self.drop_login_copy();
+                self.confirm_login();
                 self.navigate(|progress, view, _| progress.prev(view, now));
             }
             (ActionKey::GuideNext, ActionPhase::Long) => {
-                self.drop_login_copy();
+                self.confirm_login();
                 let area = self.last_area_for_omni().cloned();
                 self.navigate(|progress, view, _| progress.fast_forward(view, area.as_ref()));
             }
@@ -205,7 +205,7 @@ impl Session {
     }
 
     pub(super) fn reset_guide_position(&mut self) {
-        self.drop_login_copy();
+        self.confirm_login();
         self.navigate(|progress, view, _| progress.reset(view));
     }
 
@@ -399,7 +399,7 @@ impl Session {
                 }
                 self.follow_area(area, now);
             }
-            LogEvent::LoginServerConnected => self.take_login_copy(),
+            LogEvent::LoginServerConnected => self.reconnect(),
             LogEvent::AreaEntered { .. }
             | LogEvent::NpcDialogue { .. }
             | LogEvent::HideoutSpawned
@@ -431,13 +431,13 @@ impl Session {
                     return;
                 }
                 let tracked_elsewhere = self.bank.tracking(character).next().is_some();
-                let runtime = self.bank.current_mut();
-                if runtime.state.character_name.is_empty() && !tracked_elsewhere {
-                    runtime.login_copy = None;
+                if self.active_state().character_name.is_empty() && !tracked_elsewhere {
+                    self.confirm_login();
+                    let runtime = self.bank.current_mut();
                     runtime.state.character_name.clone_from(character);
                     // A new character must not inherit the previous one's league.
                     runtime.state.last_league = None;
-                } else if runtime.state.character_name != *character {
+                } else if self.active_state().character_name != *character {
                     if self.other_characters.insert(character.clone()) {
                         self.notices.push(UiNotice::new(
                             "different-character",
@@ -451,6 +451,7 @@ impl Session {
                     return;
                 }
                 self.character_unconfirmed = false;
+                let runtime = self.bank.current_mut();
                 runtime.state.last_level = Some(*level);
                 if let Some(league) = &self.log_league {
                     runtime.state.last_league = Some(league.clone());
@@ -830,7 +831,7 @@ impl Session {
     }
 
     pub(crate) fn reset_log_status(&mut self) {
-        self.take_login_copy();
+        self.reconnect();
         self.log_status = LogStatus::Healthy;
         self.last_observed_area = None;
         self.observed_area_hides_guide = None;
