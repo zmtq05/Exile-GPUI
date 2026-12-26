@@ -203,9 +203,15 @@ impl Coordinator {
         let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_deref()) else {
             return;
         };
+        let (hint, layout) = self.empty_holds(cx);
+        hook.set_empty_holds(hint, layout);
+    }
+
+    /// 모아 보기 키와 별도 배치도 키가 각각 비었는지.
+    fn empty_holds(&self, cx: &AsyncApp) -> (bool, bool) {
         // 모아 보기로 연 창은 이미 보이는 창이 된다. 별도 배치도 키는 지역을 따라간다.
         let hint = self.overlays.hold_view.is_some() || self.ready_hold_views(cx).any();
-        hook.set_empty_holds(!hint, !self.layout_hold_available(cx));
+        (!hint, !self.layout_hold_available(cx))
     }
 
     /// 별도 지역 배치도 키로 띄울 배치도나 미궁 창이 있는지.
@@ -256,12 +262,12 @@ mod hold_tests {
         c.lab.enabled = true;
         c.layout_zones.zones.set(HashSet::new()).unwrap();
         enter(&mut c, &mut cx, "Labyrinth_Airlock");
-        assert!(c.layout_hold_available(&cx));
+        assert!(!c.empty_holds(&cx).1);
         c.begin_hold_view(&mut cx, 1);
         enter(&mut c, &mut cx, "1_1_town");
-        assert!(c.overlays.hold_view.is_some() && !c.layout_hold_available(&cx));
+        assert_eq!(c.empty_holds(&cx), (false, true));
         enter(&mut c, &mut cx, "Labyrinth_Airlock");
-        assert!(c.overlays.hold_view.is_some() && c.layout_hold_available(&cx));
+        assert_eq!(c.empty_holds(&cx), (false, false));
     }
 
     #[gpui::test]
