@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "b30208a165a116136faebc2ea68904ee",
-  "pr_number": 365,
-  "head_sha": "5b89ad3188f1f476ebef04ec36af493f5aeb6f3d",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `5b89ad3`\n\n이전 지적은 일부 해결됐습니다. 앱 교체 초기와 종료 중의 처리 범위는 개선됐지만, 데이터 팩 준비 중 재시작이 필요해지는 경우에는 설정 열기 요청이 여전히 사라질 수 있습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
+  "request_id": "1c7dc6a3f9d139e88adc9bab7ed830aa",
+  "pr_number": 368,
+  "head_sha": "e755139d5bde9b7ed785a6be31d16c9e337ada4d",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `e755139`\n\n이전 P3 지적 2건 해결. 보정 화면 시험의 실패 원인도 수정됐으며 Windows 재실행 결과는 아직 미확인입니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
   "comments": []
 }
