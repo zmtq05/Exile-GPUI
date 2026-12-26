@@ -87,9 +87,7 @@ impl Controls {
 
     pub(super) fn stash_uncovered(&self, point: PhysicalPoint) -> bool {
         // 메뉴가 표시된 뒤 다음 장면이 발행되기 전에도 메뉴의 누름은 제외한다.
-        self.menus()
-            .iter()
-            .all(|menu| menu.id() == 0 || menu.outside(point).is_some())
+        self.menus().iter().all(|menu| !menu.covers(point))
             && self
                 .scene
                 .try_read()
@@ -212,6 +210,15 @@ impl MenuWatch {
     pub(super) fn clear(&self) -> bool {
         self.deactivate();
         self.requested.swap(0, Ordering::AcqRel) != 0
+    }
+
+    /// 바깥 클릭을 보지 않는 메뉴는 영역을 게시하지 않으므로 장면이 대신 가린다.
+    fn covers(&self, point: PhysicalPoint) -> bool {
+        self.id() != 0
+            && self
+                .rect
+                .try_read()
+                .map_or(true, |rect| rect.is_some_and(|rect| rect.contains(point)))
     }
 
     pub(super) fn outside(&self, point: PhysicalPoint) -> Option<u64> {

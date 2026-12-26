@@ -902,6 +902,14 @@ fn covered_stash_does_not_receive_clicks_or_item_keys() {
             .stash_press(SPACE_SCAN, 0, || Some(STASH_ITEM))
             .is_none()
     );
+    // 누르고 있는 맵 정보는 바깥 클릭을 보지 않아 영역이 없다.
+    controls.item_menu.deactivate();
+    controls.item_menu.activate(43, None);
+    assert!(
+        controls
+            .stash_press(SPACE_SCAN, 0, || Some(STASH_ITEM))
+            .is_some()
+    );
 }
 
 #[test]
