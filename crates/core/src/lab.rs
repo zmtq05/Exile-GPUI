@@ -323,7 +323,39 @@ impl Tracker {
                 .copied()
                 .find(|&idx| !self.visits[idx].has_seed() && same_name(idx)),
             None => {
-                (0..compass.rooms.len()).find(|&idx| !self.visits[idx].has_seed() && same_name(idx))
+                let trial = self
+                    .visits
+                    .iter()
+                    .zip(&compass.rooms)
+                    .position(|(visit, room)| {
+                        matches!(visit, Visit::Live(_)) && is_trial(&room.name)
+                    });
+                let Some(trial) = trial else {
+                    return (0..compass.rooms.len())
+                        .find(|&idx| !self.visits[idx].has_seed() && same_name(idx));
+                };
+                // 방 배열 순서는 경로가 아니다. 다음 시험까지 출구로 닿는 후보가 하나일 때만 복구한다.
+                let mut seen = vec![false; compass.rooms.len()];
+                seen[trial] = true;
+                let mut pending = compass.rooms[trial].exits.clone();
+                let mut found = None;
+                while let Some(idx) = pending.pop() {
+                    if std::mem::replace(&mut seen[idx], true)
+                        || matches!(self.visits[idx], Visit::PriorSection { .. })
+                    {
+                        continue;
+                    }
+                    if !self.visits[idx].has_seed()
+                        && same_name(idx)
+                        && found.replace(idx).is_some()
+                    {
+                        return None;
+                    }
+                    if !is_trial(&compass.rooms[idx].name) {
+                        pending.extend(&compass.rooms[idx].exits);
+                    }
+                }
+                found
             }
         });
         if let Some(idx) = next {
@@ -386,19 +418,22 @@ impl Tracker {
     }
 
     fn select(&mut self, compass: &Compass, idx: usize) {
-        self.current = Some(idx);
-        self.visits[idx] = Visit::Live(self.seed);
         if is_trial(&compass.rooms[idx].name) {
-            let (before, at_and_after) = self.visits.split_at_mut(idx);
-            for visit in before {
-                if *visit != Visit::Unvisited {
-                    *visit = Visit::PriorSection {
-                        had_seed: visit.has_seed(),
-                    };
+            for (i, visit) in self.visits.iter_mut().enumerate() {
+                // 시험에 들어온 방은 배열에서 시험 뒤에 있어도 이전 구간이다.
+                if i < idx || Some(i) == self.current {
+                    if *visit != Visit::Unvisited {
+                        *visit = Visit::PriorSection {
+                            had_seed: visit.has_seed(),
+                        };
+                    }
+                } else {
+                    *visit = Visit::Unvisited;
                 }
             }
-            at_and_after[1..].fill(Visit::Unvisited);
         }
+        self.current = Some(idx);
+        self.visits[idx] = Visit::Live(self.seed);
     }
 }
 
