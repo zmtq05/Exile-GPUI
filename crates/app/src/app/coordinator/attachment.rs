@@ -731,7 +731,11 @@ impl Coordinator {
         log_path: PathBuf,
     ) {
         self.model.update(cx, |model, cx| {
-            model.session.reset_log_status();
+            if current.log_path.as_os_str().is_empty() {
+                model.session.attach_log();
+            } else {
+                model.session.reset_log_status();
+            }
             model.debug.last_log_line = None;
             cx.notify();
         });
