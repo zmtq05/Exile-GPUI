@@ -383,10 +383,16 @@ pub fn plan(slot: &SlotState, pob: &Pob, pack: &DataPack) -> BuildPlan {
             {
                 return false;
             }
-            excluded
-                || candidate
-                    .reward_offer()
-                    .is_none_or(|offer| !claimed.contains(offer))
+            candidate.reward_offer().is_none_or(|offer| {
+                if acquired {
+                    !slot
+                        .claimed_rewards
+                        .iter()
+                        .any(|(owner, used)| owner != id && used == offer)
+                } else {
+                    skipped || !claimed.contains(offer)
+                }
+            })
         });
         let unresolved = unresolved_ids.contains(id.as_str())
             || pack.names.gems.get(id).is_some_and(|name| {

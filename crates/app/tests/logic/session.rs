@@ -1127,6 +1127,20 @@ fn claimed_reward_stays_spent_after_reopening_and_revisiting() {
     assert_eq!(s.displayed().step_id, "a1-003");
     action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
     assert_eq!(s.active_state().acquired, [FREEZING.into()]);
+
+    use exile_core::acquire::Source;
+    let claims = s.active_state().claimed_rewards.clone();
+    s.set_acquired(&KINETIC.into(), true).unwrap();
+    let gems = &s.active_plan().unwrap().gems;
+    assert_eq!(
+        gems[&KINETIC.into()].selected.as_ref().unwrap().source,
+        Source::Vendor
+    );
+    assert_eq!(
+        gems[&FREEZING.into()].selected.as_ref().unwrap().source,
+        Source::Quest
+    );
+    assert_eq!(s.active_state().claimed_rewards, claims);
 }
 
 #[test]
