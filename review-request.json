@@ -1,28 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "7f5e58a3872b13cda2ec2337edf4da40",
+  "request_id": "3b80a5423b84aa1840f4bfc2182e69f3",
   "pr_number": 363,
-  "head_sha": "84005f19718ac44dd19d4aeeeb9436e0ca31666b",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `84005f1`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 3건입니다.",
-  "comments": [
-    {
-      "path": "crates/core/src/input/scene.rs",
-      "line": 243,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  숫자 선택지가 없는 배치도가 다른 창의 숫자 입력을 막습니다**\n\nQ/E/R 선택지만 있는 배치도가 다른 숫자 선택 창보다 앞에 있으면, 숫자 키 입력이 해당 배치도에서 거부된 뒤 뒤쪽 창을 다시 확인하지 않습니다. 이전에는 숫자 선택지가 없는 배치도를 건너뛰었지만 이제는 보이는 구매 목록이나 보관함 대신 게임에 숫자 입력이 전달될 수 있습니다."
-    },
-    {
-      "path": "crates/core/src/layouts.rs",
-      "line": 271,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  다른 배치도에서 바꾼 방향이 선택한 배치도의 상세 화면에 적용됩니다**\n\nPoE2 `g1_8`의 첫 화면에서 방향 변경이 가능한 2번만 회전하거나 반전한 뒤, 방향이 바뀌지 않은 1번을 선택해도 전역 방향 값은 유지됩니다. 이후 1번의 상세 배치도에 2번에서 변경한 방향이 적용되어 앞 화면의 단서와 상세 화면의 방향이 달라질 수 있습니다."
-    },
-    {
-      "path": "crates/app/src/ui/guide_hint.rs",
-      "line": 303,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  배치도를 여는 키를 R로 지정하면 회전 안내를 사용할 수 없습니다**\n\n가이드 또는 지역 배치도를 여는 유지 키를 R로 지정하면 해당 키의 반복 입력은 창을 여는 입력으로 처리됩니다. 키를 떼면 창이 닫히고 이전 마우스 회전 버튼도 사라졌으므로, 안내에 R 회전이 표시되어도 실제로 회전할 수 없습니다."
-    }
-  ]
+  "head_sha": "41474adc231b55be8831521d4fb75b68b0178f78",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `41474ad`\n\n이전 지적 3건 중 2건 해결, 1건 일부 해결 상태입니다. 현재 유지 키의 충돌은 안내에 반영됐지만, 다른 배치도 열기 키와 겹치는 경우에는 여전히 표시된 회전 키를 사용할 수 없습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
+  "comments": []
 }
