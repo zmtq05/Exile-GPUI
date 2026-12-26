@@ -15,7 +15,13 @@ fn title_level(title: &str) -> Option<u32> {
         return None;
     }
     let lower = title.trim().to_lowercase();
-    for word in std::iter::once("character level").chain(LEVEL_WORDS) {
+    let character = [
+        "character level",
+        "character lvl",
+        "character lv",
+        "캐릭터 레벨",
+    ];
+    for word in character.into_iter().chain(LEVEL_WORDS) {
         for (start, _) in lower.match_indices(word) {
             let before = &lower[..start];
             let rest = &lower[start + word.len()..];
