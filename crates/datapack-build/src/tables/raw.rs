@@ -58,7 +58,11 @@ rows! {
     ClientStrings { Id: String, Text: String } id = yes;
     ItemClasses { Id: String, Name: String } id = yes;
     MonsterVarieties { Id: String, Name: String } id = yes;
-    NPCTalk { NPCKey: usize, QuestRewardOffersKey: Option<usize> } id = no;
+    NPCTalk {
+        NPCKey: usize,
+        #[serde(deserialize_with = "Option::deserialize")]
+        QuestRewardOffersKey: Option<usize>,
+    } id = no;
     NPCs { Id: String, Name: String } id = yes;
     BlightCraftingItems { NameShort: String } id = no;
     BlightCraftingRecipes {
@@ -70,7 +74,13 @@ rows! {
     } id = yes;
     Expedition2Runes { Id: String } id = yes;
     Expedition2Recipes { Runes: Vec<usize>, Reward: Option<usize>, RewardCount: u32 } id = no;
-    BlightCraftingResults { Id: String, PassiveSkill: Option<usize>, Mod: Option<usize> } id = yes;
+    BlightCraftingResults {
+        Id: String,
+        #[serde(deserialize_with = "Option::deserialize")]
+        PassiveSkill: Option<usize>,
+        #[serde(deserialize_with = "Option::deserialize")]
+        Mod: Option<usize>,
+    } id = yes;
     Mods {
         Id: String,
         StatsKey1: Option<usize>,

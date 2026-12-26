@@ -238,17 +238,23 @@ impl ComparisonNode<'_> {
 }
 
 fn normalized_effects(value: &Value) -> Value {
+    fn normalize_stat(stat: &mut Value) {
+        if let Value::String(text) = stat {
+            *text = strip_markup(text);
+            text.make_ascii_lowercase();
+        }
+    }
+
     let mut value = value.clone();
     if let Value::Array(entries) = &mut value {
         for entry in entries {
-            if let Value::String(stat) = entry {
-                *stat = strip_markup(stat);
-            } else if let Some(Value::Array(stats)) = entry.get_mut("stats") {
-                for stat in stats {
-                    if let Value::String(text) = stat {
-                        *text = strip_markup(text);
-                    }
+            if let Value::Object(effect) = entry {
+                effect.remove("reminderText");
+                if let Some(Value::Array(stats)) = effect.get_mut("stats") {
+                    stats.iter_mut().for_each(normalize_stat);
                 }
+            } else {
+                normalize_stat(entry);
             }
         }
     }
@@ -729,40 +735,55 @@ mod tests {
     }
 
     #[test]
-    fn ignores_markup_in_node_stats() {
+    fn ignores_markup_and_ascii_case_in_node_stats() {
         let past = serde_json::json!({
             "groups": {"1": {"x": 6511.65, "y": 989.835}},
-            "nodes": {"11850": {
-                "group": 1, "orbit": 2, "orbitIndex": 8, "out": ["56814", "17608"],
-                "stats": ["40% increased Blind duration"]
-            }}
+            "nodes": {
+                "11850": {
+                    "group": 1, "orbit": 2, "orbitIndex": 8, "out": ["56814", "17608"],
+                    "stats": ["40% increased Blind duration"]
+                },
+                "48823": {"stats": ["Damaging Ailments deal damage 10% faster"]}
+            }
         });
         let mut current = past.clone();
         let past = comparison_nodes(&past).unwrap();
-        let changed = |tree: &Value| past[&11850].differs(&comparison_nodes(tree).unwrap()[&11850]);
+        let changed =
+            |id: u32, tree: &Value| past[&id].differs(&comparison_nodes(tree).unwrap()[&id]);
+
+        current["nodes"]["48823"]["stats"][0] =
+            "Damaging Ailments deal damage 10% [DamageFaster|Faster]".into();
+        assert!(!changed(48823, &current));
+        current["nodes"]["48823"]["stats"][0] =
+            "Damaging Ailments deal damage 15% [DamageFaster|Faster]".into();
+        assert!(changed(48823, &current));
 
         current["nodes"]["11850"]["stats"][0] = "40% increased [Blind] duration".into();
-        assert!(!changed(&current));
-        current["nodes"]["11850"]["stats"][0] = "30% increased [Blind] duration".into();
-        assert!(changed(&current));
-        current["nodes"]["11850"]["stats"][0] = "40% increased [Blind] duration".into();
+        assert!(!changed(11850, &current));
         current["nodes"]["11850"]["out"] = serde_json::json!(["56814"]);
-        assert!(changed(&current));
+        assert!(changed(11850, &current));
     }
 
     #[test]
-    fn ignores_markup_in_mastery_stats() {
-        let tree = |id, stat: &str| {
+    fn ignores_mastery_reminders_markup_and_ascii_case() {
+        let tree = |id: u32, stat: &str| {
             serde_json::json!({
-                "groups": {}, "nodes": {"1": {"masteryEffects": [{"effect": id, "stats": [stat]}]}}
+                "groups": {}, "nodes": {"38568": {"masteryEffects": [{"effect": id, "stats": [stat]}]}}
             })
         };
-        let past = tree(1, "40% increased Blind duration");
+        let mut past = tree(43524, "40% increased Blind Effect");
+        past["nodes"]["38568"]["masteryEffects"][0]["reminderText"] = serde_json::json!([
+            "(Being Blinded causes 20% less Accuracy Rating and Evasion Rating, for 4 seconds)"
+        ]);
         let past = comparison_nodes(&past).unwrap();
-        let tagged = tree(1, "40% increased [Blind] duration");
-        let other = tree(2, "40% increased [Blind] duration");
-        assert!(!past[&1].differs(&comparison_nodes(&tagged).unwrap()[&1]));
-        assert!(past[&1].differs(&comparison_nodes(&other).unwrap()[&1]));
+        let changed = |id, stat: &str| {
+            past[&38568].differs(&comparison_nodes(&tree(id, stat)).unwrap()[&38568])
+        };
+        assert!(!changed(43524, "40% increased Blind Effect"));
+        assert!(!changed(43524, "40% increased [Blind] Effect"));
+        assert!(!changed(43524, "40% increased [Blind] effect"));
+        assert!(changed(43524, "30% increased [Blind] Effect"));
+        assert!(changed(43525, "40% increased [Blind] Effect"));
     }
 
     #[test]

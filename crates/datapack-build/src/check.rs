@@ -7,7 +7,7 @@ use anyhow::{Context, bail};
 use exile_core::datapack::{DataPack, TreeIndex};
 use exile_core::game::Game;
 use exile_core::guide::schema::hint_pack_path;
-use exile_core::guide::{self, Guide, guide_files_in, read_guide_files};
+use exile_core::guide::{self, Guide, read_guide_files};
 use exile_core::rune_ninja::{
     PriceIndex, RUNESHAPES_FILE, Runeshape, listed_rewards, rune_icon_kind,
 };
@@ -32,14 +32,23 @@ pub fn print_diagnostics(diagnostics: &[Diagnostic]) {
     }
 }
 
+fn pack_guide_files(dir: &Path) -> anyhow::Result<Vec<PathBuf>> {
+    match dir.symlink_metadata() {
+        Ok(_) => guide::view::try_guide_files_in(dir),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(error),
+    }
+    .with_context(|| format!("가이드 파일 열거 실패: {}", dir.display()))
+}
+
 pub fn read_checked(pack_dir: &Path, pack: &DataPack) -> anyhow::Result<Guide> {
     let dir = pack_dir.join("guide");
-    read_checked_files(&dir, &guide_files_in(&dir), pack)
+    read_checked_files(&dir, &pack_guide_files(&dir)?, pack)
 }
 
 pub(crate) fn check_pack_guide(pack_dir: &Path, pack: &DataPack) -> anyhow::Result<()> {
     let dir = pack_dir.join("guide");
-    let files = guide_files_in(&dir);
+    let files = pack_guide_files(&dir)?;
     if pack.meta.game == Game::Poe1 || !files.is_empty() {
         let guide = read_checked_files(&dir, &files, pack)?;
         let hints: BTreeSet<_> = guide

@@ -12,8 +12,8 @@ use exile_core::datapack::{
     DATAPACK_FORMAT, DataPack, FREE_NODES_FILE, GuideSource, Meta, TreeChanges, TreeIndex,
 };
 use exile_core::game::Game;
-use exile_core::guide::guide_files_in;
 use exile_core::guide::sources::file_hash;
+use exile_core::guide::view::try_guide_files_in;
 use exile_core::patch::PatchVersion;
 use exile_core::tree::{data::TreeData, points::free_nodes};
 use serde::Deserialize;
@@ -707,10 +707,13 @@ fn build(
         Game::Poe1 => (copy_vendor(&staging, output)?, repo.join("guide")),
         Game::Poe2 => (None, repo.join("guide-poe2")),
     };
-    metadata_if_present(&guide_source)?;
-    let files = guide_files_in(&guide_source);
-    let has_guide = !files.is_empty();
-    if cfg.game == Game::Poe1 || has_guide {
+    let files = match metadata_if_present(&guide_source)? {
+        Some(_) => try_guide_files_in(&guide_source)
+            .with_context(|| format!("가이드 파일 열거 실패: {}", guide_source.display()))?,
+        None if cfg.game == Game::Poe2 => Vec::new(),
+        None => bail!("가이드 폴더가 없습니다: {}", guide_source.display()),
+    };
+    if cfg.game == Game::Poe1 || !files.is_empty() {
         let guide = output.join("guide");
         fs::create_dir_all(&guide)?;
         for source in files {

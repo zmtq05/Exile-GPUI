@@ -59,6 +59,12 @@ pub(crate) fn act_files_in(dir: &Path) -> Vec<(u8, PathBuf)> {
     found
 }
 
+pub fn try_guide_files_in(dir: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut found = act_file_entries(fs::read_dir(dir)?).collect::<io::Result<Vec<_>>>()?;
+    found.sort_unstable_by_key(|(act, _)| *act);
+    Ok(found.into_iter().map(|(_, path)| path).collect())
+}
+
 pub fn try_guide_acts_in(dir: &Path) -> io::Result<Vec<u8>> {
     act_file_entries(fs::read_dir(dir)?)
         .map(|entry| entry.map(|(act, _)| act))

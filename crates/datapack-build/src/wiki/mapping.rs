@@ -251,12 +251,23 @@ pub fn map_rows(
         }
     }
     // 사라진 은총을 마친 뒤 릴리는 다른 상인의 젬을 모든 직업에 판다. 위키에는 일부 행이 빠져 있다.
-    let is_lilly = |r: &VendorReward| r.quest.as_str() == "a6q4" && r.classes == Classes::All;
-    if let Some(template) = vendor.rewards.iter().find(|r| is_lilly(r)).cloned() {
-        let mut missing: BTreeSet<GemId> = vendor.rewards.iter().map(|r| r.gem.clone()).collect();
-        for reward in vendor.rewards.iter().filter(|r| is_lilly(r)) {
-            missing.remove(&reward.gem);
+    let mut missing: BTreeSet<_> = vendor.rewards.iter().map(|r| r.gem.clone()).collect();
+    let mut lilly = None;
+    vendor.rewards.retain_mut(|reward| {
+        if reward.quest.as_str() != "a6q4" || reward.npc.as_str() != "Metadata/NPC/Act6/Lilly" {
+            return true;
         }
+        if let Classes::List(ids) = &reward.classes
+            && ids.len() != CLASS_TABLE.len()
+        {
+            return true;
+        }
+        reward.classes = Classes::All;
+        lilly.get_or_insert_with(|| reward.clone());
+        // 같은 젬이 두 표기로 오면 첫 판매 행만 남긴다.
+        missing.remove(&reward.gem)
+    });
+    if let Some(template) = lilly {
         vendor
             .rewards
             .extend(missing.into_iter().map(|gem| VendorReward {

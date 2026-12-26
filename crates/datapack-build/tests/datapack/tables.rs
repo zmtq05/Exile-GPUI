@@ -685,6 +685,33 @@ fn builds_mini_tables() {
     );
 }
 
+fn assert_missing_column_rejected(lang: &str, table: &str, column: &str, output: &str) {
+    let raw = scratch(&format!("missing-{lang}-{column}"));
+    copy_dir(&fixture(), &raw);
+    let path = raw.join(format!("tables/{lang}/{table}.json"));
+    let mut rows: Vec<Value> = read(path.clone());
+    for row in &mut rows {
+        let value = row.as_object_mut().unwrap().remove(column).unwrap();
+        row["Renamed"] = value;
+    }
+    fs::write(path, serde_json::to_vec(&rows).unwrap()).unwrap();
+
+    let out = raw.join("output");
+    let error = tables::run(&raw, &cfg(), &Exceptions::default(), &out).unwrap_err();
+    assert!(
+        error.to_string().contains(table) && error.root_cause().to_string().contains(column),
+        "{error:#}"
+    );
+    assert!(!out.join(output).exists());
+}
+
+#[test]
+fn anoints_reject_missing_result_columns() {
+    for column in ["PassiveSkill", "Mod"] {
+        assert_missing_column_rejected("English", "BlightCraftingResults", column, RECIPES_FILE);
+    }
+}
+
 #[test]
 fn gem_required_level_uses_id_even_when_names_match() {
     let raw = scratch("unknown_gem_level");
@@ -1561,6 +1588,18 @@ fn approved_regex_ko_fixture_matches_actual_exceptions() {
             .collect()
     );
     assert_eq!(exported, approved);
+}
+
+#[test]
+fn quest_join_rejects_missing_offer_column() {
+    for lang in ["English", "Korean"] {
+        assert_missing_column_rejected(
+            lang,
+            "NPCTalk",
+            "QuestRewardOffersKey",
+            "game/quest_rewards.json",
+        );
+    }
 }
 
 #[test]
