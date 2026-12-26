@@ -675,6 +675,25 @@ fn backlog_foreground_loss_keeps_writes_and_cancels_game_jobs() {
 }
 
 #[test]
+fn map_recall_cancels_search_and_purchase_waiting_for_modifiers_but_keeps_writes() {
+    let mut fake = Fake::new();
+    let (entered, waiting) = mpsc::channel();
+    let (release, gate) = mpsc::channel();
+    fake.modifiers_blocked = Some((entered, gate));
+    let (worker, rx) = start(fake);
+    worker.submit(request(1, "search"));
+    waiting.recv_timeout(Duration::from_secs(10)).unwrap();
+    worker.submit_purchase(request(2, "purchase"));
+    worker.write("keep".into(), "write", 5);
+    worker.cancel_searches();
+    release.send(()).unwrap();
+    for id in [1, 2] {
+        assert_eq!(receive(&rx), PasteOutcome::Cancelled { id });
+    }
+    assert_eq!(receive(&rx), PasteOutcome::Written { label: "write" });
+}
+
+#[test]
 fn wheel_replacement_does_not_revive_old_mode_or_cancel_search() {
     let mut fake = Fake::new();
     let (entered, waiting) = mpsc::channel();

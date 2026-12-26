@@ -1,6 +1,32 @@
 use super::*;
 
 #[test]
+fn recalled_map_cancels_the_first_search_before_wheel_mode() {
+    use crate::ui::map_info::MapInfoWindow;
+    let mut app = gpui::TestAppContext::single();
+    let mut paste = PasteState::default();
+    let first = paste
+        .pick_generated("검색".into(), vec!["a".into(), "b".into()])
+        .unwrap()
+        .unwrap();
+    let mut cancelled = false;
+    let popup = finish_map_info_open(
+        Ok(MapInfoWindow::test_open(&mut app)),
+        &mut MenuState::default(),
+        &mut paste,
+        None,
+        |epoch| {
+            assert_eq!(epoch, None);
+            cancelled = true;
+        },
+    )
+    .unwrap();
+    popup.close(&mut app.to_async());
+    assert!(cancelled, "첫 검색 요청 {}이 작업자에 남음", first.id);
+    assert!(paste.pending_id().is_none());
+}
+
+#[test]
 fn recalled_map_does_not_paste_the_next_search_on_a_queued_wheel_step() {
     use crate::ui::map_info::MapInfoWindow;
     let mut app = gpui::TestAppContext::single();
@@ -39,7 +65,7 @@ fn recalled_map_does_not_paste_the_next_search_on_a_queued_wheel_step() {
         &mut menu,
         &mut paste,
         None,
-        |epoch| cancelled = Some(epoch),
+        |epoch| cancelled = epoch,
     )
     .unwrap();
     assert_eq!(menu.open, None);
