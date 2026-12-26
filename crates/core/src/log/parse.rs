@@ -113,7 +113,7 @@ pub fn parse_line(line: &str) -> Option<LogEvent> {
         .strip_prefix(' ')
         .or_else(|| suffix.split_once("] ").map(|(_, msg)| msg))?;
     if !msg.starts_with(CHAT_PREFIXES) && map_events::is_graftblood_warning(msg) {
-        return Some(LogEvent::GraftbloodWarning);
+        return parse_npc_dialogue(msg).or(Some(LogEvent::GraftbloodWarning));
     }
     match *msg.as_bytes().first()? {
         b'G' => parse_area(msg).or_else(|| parse_npc_dialogue(msg)),

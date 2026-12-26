@@ -77,8 +77,9 @@ impl Coordinator {
     }
 
     pub(super) fn sync_tray(&mut self, cx: &mut AsyncApp, tray: &mut Tray) {
-        let (log_ok, paused) = self.model.read_with(cx, |model, _| {
-            (model.session.log_is_healthy(), model.session.log_paused())
+        let (paused, tracker_status) = self.model.read_with(cx, |model, _| {
+            let session = &model.session;
+            (session.log_paused(), tracker_status(session))
         });
         let attached = self.attached.is_some();
         tray.sync(
@@ -112,7 +113,7 @@ impl Coordinator {
             paused,
             self.app_state.saved.value.notepad_visible,
         );
-        let status = TrayFacts {
+        let facts = TrayFacts {
             attached,
             hook_dead: self.health.hook_reconnect_blocked,
             restart_failed: self.health.game_restart_failed,
@@ -121,14 +122,15 @@ impl Coordinator {
                 .attached
                 .as_ref()
                 .is_some_and(|current| current.hook.is_some()),
-            log_ok,
             exclusive_fullscreen: self.health.game_exclusive_fullscreen,
             paused,
-        }
-        .status();
+        };
+        let status = self
+            .model
+            .read_with(cx, |model, _| facts.status(model.session.log_status()));
         tray.set_status(status, self.settings.game);
         if let Some(popup) = self.overlays.map_tracker.as_ref() {
-            popup.sync_status(cx, tracker_status(paused, log_ok));
+            popup.sync_status(cx, tracker_status);
         }
     }
 
@@ -236,10 +238,22 @@ impl Coordinator {
         false
     }
 
-    pub(super) fn sync_log_pause(&mut self, cx: &mut AsyncApp) {
+    pub(super) async fn sync_log_pause(&mut self, cx: &mut AsyncApp) {
         let paused = self.log_paused(cx);
-        if let Some(log) = self.attached.as_ref().and_then(|a| a.log.as_ref()) {
-            log.set_paused(paused);
+        if let Some(attached) = &mut self.attached
+            && let Some(log) = attached.log.take()
+        {
+            attached.log = Some(if paused {
+                log.set_paused(true);
+                log
+            } else {
+                cx.background_executor()
+                    .spawn(async move {
+                        log.set_paused(false);
+                        log
+                    })
+                    .await
+            });
         }
         self.reset_map_events();
         if self.cancel_map_tracker_open_for_pause(cx) {

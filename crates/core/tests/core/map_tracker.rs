@@ -1479,6 +1479,8 @@ fn map_note_tags_count_runs_from_one_to_ninety_nine() {
     for plain in [
         "0#보스",
         "100#보스",
+        "+2#보스",
+        "2 #보스",
         "a#보스",
         "#보스",
         "3#",
@@ -1492,6 +1494,42 @@ fn map_note_tags_count_runs_from_one_to_ninety_nine() {
         );
     }
     assert_eq!(MapNote::parse(" \t"), None);
+}
+
+#[test]
+fn counted_notes_keep_the_full_body_before_deduplication() {
+    let mut tracker = MapTracker::new();
+    let prefix = "가".repeat(118);
+    let entry = format!("{prefix}입장");
+    let exit = format!("{prefix}퇴장");
+    for (runs, text) in [(1, &entry), (2, &exit)] {
+        assert!(tracker.add_note(MapNote::parse(&format!("{runs}#{text}")).unwrap()));
+    }
+    let note = |text: &str, runs_left| MapNote {
+        text: text.to_owned(),
+        runs_left,
+    };
+    assert_eq!(
+        tracker.notes(),
+        [note(&entry, Some(1)), note(&exit, Some(2))]
+    );
+
+    for raw in [
+        format!("99#{entry}"),
+        format!(" 9\t9# {entry}초\r\n무시"),
+        format!("99#  {entry}"),
+        format!("0099# {entry}"),
+    ] {
+        assert_eq!(
+            MapNote::parse(&raw),
+            Some(note(&entry, Some(99))),
+            "{raw:?}"
+        );
+    }
+    assert_eq!(
+        MapNote::parse(&format!("0#{entry}")),
+        Some(note(&format!("0#{prefix}"), None))
+    );
 }
 
 #[test]
@@ -1623,15 +1661,17 @@ fn editing_a_run_note_rewrites_its_pending_row_or_queues_a_file_edit() {
         }],
         "=파일 메모"
     );
-    let edited = apply_map_run_notes(&file, &mut edits).unwrap();
+    let edited = apply_map_run_notes(file.as_bytes(), &mut edits).unwrap();
+    let edited = String::from_utf8(edited).unwrap();
     assert!(edited.starts_with('\u{feff}'));
     assert_eq!(parse_all_map_runs_csv(&edited)[0].note, "=파일 메모");
     assert_eq!(edited.lines().count(), file.lines().count());
 
     let crlf = format!("{}\r\nnext,MapX,X,80,1,0,1,,", file.trim_end());
-    let edited = apply_map_run_notes(&crlf, &mut edits).unwrap();
+    let edited = apply_map_run_notes(crlf.as_bytes(), &mut edits).unwrap();
+    let edited = String::from_utf8(edited).unwrap();
     assert!(edited.contains("메모\"\r\nnext,") && edited.ends_with(",1,,"));
-    assert_eq!(apply_map_run_notes("", &mut edits), None);
+    assert_eq!(apply_map_run_notes(b"", &mut edits), None);
     assert!(edits.is_empty());
 }
 
@@ -1693,7 +1733,8 @@ fn note_batch_changes_only_unique_rows_and_keeps_only_those_for_retry() {
         (note_key("a"), "새 메모".into()),
         (note_key("dup"), "중복".into()),
     ]);
-    let edited = apply_map_run_notes(&file, &mut notes).unwrap();
+    let edited = apply_map_run_notes(file.as_bytes(), &mut notes).unwrap();
+    let edited = String::from_utf8(edited).unwrap();
     assert_eq!(
         edited,
         file.replace("옛 메모", "새 메모")
@@ -1721,8 +1762,8 @@ fn headerless_csv_edits_the_first_row_with_its_bom_and_line_endings_intact() {
         let mut edits = HashMap::from([(note_key("first"), "새 메모".into())]);
         assert_eq!(parse_all_map_runs_csv(&text)[1].started_at, "first");
         assert_eq!(
-            apply_map_run_notes(&text, &mut edits),
-            Some(format!("{row}\"새 메모\"{rest}"))
+            apply_map_run_notes(text.as_bytes(), &mut edits),
+            Some(format!("{row}\"새 메모\"{rest}").into_bytes())
         );
     }
 }
@@ -1732,7 +1773,15 @@ fn a_duplicate_hidden_by_a_bom_must_not_redirect_a_note_to_the_other_row() {
     let text = "\u{feff}\"a\",MapX,X,80,10,0,1,,\na,MapX,X,80,20,0,1,,";
     let mut edits = HashMap::from([(note_key("a"), "새 메모".into())]);
     assert_eq!(parse_all_map_runs_csv(text).len(), 2);
-    assert_eq!(apply_map_run_notes(text, &mut edits), None);
+    assert_eq!(apply_map_run_notes(text.as_bytes(), &mut edits), None);
+    assert!(edits.is_empty());
+}
+
+#[test]
+fn a_damaged_duplicate_must_not_redirect_a_note_to_the_valid_row() {
+    let csv = b"a,MapX,\xec,80,10,0,1,,\na,MapX,X,80,20,0,1,,old";
+    let mut edits = HashMap::from([(note_key("a"), "새 메모".into())]);
+    assert_eq!(apply_map_run_notes(csv, &mut edits), None);
     assert!(edits.is_empty());
 }
 

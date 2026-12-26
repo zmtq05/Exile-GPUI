@@ -569,6 +569,12 @@ fn hiveblood_warnings_are_read_with_and_without_markup() {
             "{text}"
         );
         assert_eq!(parse_line(&format!("[합성] #견본: {text}")), None, "{text}");
+        assert_eq!(
+            parse_line(&format!("[합성] Example: {text}")),
+            Some(LogEvent::NpcDialogue {
+                speaker: "Example".into()
+            })
+        );
     }
     assert_eq!(parse_line("[합성] : 총 벌레집 피: 100"), None);
 }

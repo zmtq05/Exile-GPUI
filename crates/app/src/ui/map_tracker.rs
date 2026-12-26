@@ -30,13 +30,15 @@ use crate::session::NoticeLevel;
 
 /// 바닥줄의 단추 사이에 잘리지 않고 들어가야 하는 글.
 pub const LOG_PAUSED: &str = "트레이에서 로그 멈춤을 끄세요";
+pub const LOG_STALE: &str = "게임 로그 갱신이 멈췄습니다";
 pub const LOG_UNREADABLE: &str = "게임 로그를 읽지 못했습니다";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MapTrackerEvent {
     ResetSession,
     FinishCurrent(u64),
-    AttachClipboardNote,
+    /// 누를 때 화면에 있던 맵. 맵 밖이면 None이다.
+    AttachClipboardNote(Option<u64>),
     ClearNotes,
     /// `ClearNotes`로 지운 메모를 되돌린다.
     RestoreNotes(Vec<MapNote>),
@@ -240,10 +242,7 @@ impl MapTrackerView {
             self.filters.same_map = self.snapshot.current.is_some();
             self.scroll.set_offset(gpui::Point::default());
         }
-        let map = |snapshot: &MapTrackerSnapshot| {
-            snapshot.current.as_ref().map(|current| current.generation)
-        };
-        if map(&previous) != map(&self.snapshot)
+        if current_run(&previous) != current_run(&self.snapshot)
             || (!self.snapshot.notes.is_empty()
                 && (previous.notes.is_empty() || self.snapshot.notes != self.cleared_notes))
         {
@@ -409,6 +408,7 @@ impl MapTrackerView {
 
     fn notes_row(&self, theme: &Theme, scale: f32, cx: &Context<Self>) -> Div {
         let notes = &self.snapshot.notes;
+        let run = current_run(&self.snapshot);
         let text = if notes.is_empty() {
             "메모 없음".to_owned()
         } else {
@@ -446,7 +446,7 @@ impl MapTrackerView {
             .child(note_button(
                 "클립보드 메모",
                 "map-tracker-attach-note",
-                MapTrackerEvent::AttachClipboardNote,
+                MapTrackerEvent::AttachClipboardNote(run),
                 theme,
                 scale,
                 cx,
@@ -493,8 +493,13 @@ fn note_button(
     scale: f32,
     cx: &Context<MapTrackerView>,
 ) -> impl IntoElement {
+    let generation = if let MapTrackerEvent::AttachClipboardNote(Some(run)) = event {
+        run
+    } else {
+        0
+    };
     note_button_look(text, id, theme, scale).pressable(
-        id,
+        (id, generation),
         true,
         cx.listener(move |_, _, _, cx| cx.emit(event.clone())),
     )
@@ -508,6 +513,10 @@ fn note_button_look(text: &'static str, id: &'static str, theme: &Theme, scale: 
 }
 
 impl EventEmitter<MapTrackerEvent> for MapTrackerView {}
+
+fn current_run(snapshot: &MapTrackerSnapshot) -> Option<u64> {
+    snapshot.current.as_ref().map(|current| current.generation)
+}
 
 fn current_area(snapshot: &MapTrackerSnapshot) -> Option<&str> {
     snapshot.current.as_ref().map(|map| map.area_id.as_str())

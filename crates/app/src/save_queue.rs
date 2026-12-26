@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
@@ -9,7 +9,10 @@ use std::{
 
 use exile_core::{
     log::tail::FileIdentity,
-    map_tracker::{MAP_RUNS_CSV_HEADER, MapRunChanges, apply_map_run_notes, map_run_row},
+    map_tracker::{
+        MAP_RUNS_CSV_HEADER, MapRunChanges, MapRunKey, apply_map_run_notes, map_run_row,
+        parse_all_map_runs_csv,
+    },
     state::store::{
         ConditionalSave, StoreError, recover_backup_if_missing, save_atomic_bytes,
         save_atomic_if_matches,
@@ -30,6 +33,15 @@ struct CsvPosition {
     len: u64,
 }
 
+impl CsvPosition {
+    fn read(file: &fs::File) -> io::Result<Self> {
+        Ok(Self {
+            identity: identity(file)?,
+            len: file.metadata()?.len(),
+        })
+    }
+}
+
 struct PartialCsvWrite {
     start: CsvPosition,
     payload: Vec<u8>,
@@ -38,26 +50,38 @@ struct PartialCsvWrite {
 }
 
 impl PartialCsvWrite {
-    fn can_resume(&self, file: &mut fs::File, current: &CsvPosition) -> io::Result<bool> {
+    fn matches_prefix(&self, file: &mut fs::File, current: &CsvPosition) -> io::Result<bool> {
         if current.identity != self.start.identity
-            || current.len != self.start.len + self.written as u64
+            || current.len < self.start.len + self.written as u64
         {
             return Ok(false);
         }
         let mut bytes = vec![0; self.written];
         file.seek(SeekFrom::Start(self.start.len))?;
         file.read_exact(&mut bytes)?;
-        Ok(bytes.as_slice() == &self.payload[..self.written]
-            && file.metadata()?.len() == current.len)
+        if file.metadata()?.len() != current.len {
+            return Err(io::Error::other("확인 중 CSV 파일 크기가 변경되었습니다"));
+        }
+        Ok(bytes.as_slice() == &self.payload[..self.written])
+    }
+
+    fn complete_rows_len(&self) -> usize {
+        let start = self.payload.len() - self.rows_len;
+        self.payload[start..self.written.max(start)]
+            .iter()
+            .rposition(|&b| b == b'\n')
+            .map_or(0, |i| i + 1)
     }
 }
 
 #[derive(Default)]
 struct CsvBatch {
-    partial: Option<PartialCsvWrite>,
+    partial: Option<Box<PartialCsvWrite>>,
     header: String,
     rows: String,
     maps: MapRunChanges,
+    // 이 묶음에 이미 들어 있던 판을 나중에 고친 경우에만 복구 행에 메모를 붙인다.
+    pending_edits: HashSet<MapRunKey>,
     skipped_edits: usize,
 }
 
@@ -75,24 +99,49 @@ impl CsvBatch {
         if self.header.is_empty() {
             self.header = newer.header;
         }
+        if !newer.maps.notes.is_empty() {
+            let pending = parse_all_map_runs_csv(&self.rows);
+            for run in pending.iter().chain(&self.maps.finished) {
+                let key = MapRunKey {
+                    started_at: run.started_at.clone(),
+                    area_id: run.area_id.clone(),
+                };
+                if newer.maps.notes.contains_key(&key) {
+                    self.pending_edits.insert(key);
+                }
+            }
+        }
+        self.pending_edits.extend(newer.pending_edits);
         self.rows.push_str(&newer.rows);
         self.maps.finished.extend(newer.maps.finished);
         self.maps.notes.extend(newer.maps.notes);
         self.skipped_edits += newer.skipped_edits;
     }
 
-    fn pending_write(&mut self, file: &mut fs::File) -> io::Result<PartialCsvWrite> {
-        let position = CsvPosition {
-            identity: identity(file)?,
-            len: file.metadata()?.len(),
-        };
-        if let Some(partial) = &self.partial
-            && !partial.can_resume(file, &position)?
-        {
-            self.partial = None;
+    fn discard_written_rows(&mut self, len: usize) {
+        // 이미 쓴 판의 수정은 같은 키를 가진 다음 판으로 옮기지 않는다.
+        if !self.pending_edits.is_empty() {
+            for run in parse_all_map_runs_csv(&self.rows[..len]) {
+                self.pending_edits.remove(&MapRunKey {
+                    started_at: run.started_at,
+                    area_id: run.area_id,
+                });
+            }
         }
-        if let Some(partial) = self.partial.take() {
-            return Ok(partial);
+        self.rows.drain(..len);
+    }
+
+    fn pending_write(&mut self, file: &mut fs::File) -> io::Result<PartialCsvWrite> {
+        let position = CsvPosition::read(file)?;
+        if let Some(partial) = &self.partial {
+            if partial.matches_prefix(file, &position)? {
+                if position.len == partial.start.len + partial.written as u64 {
+                    return Ok(*self.partial.take().unwrap());
+                }
+                // 다른 행이 뒤에 붙었으면 반 줄부터 이어 쓸 수 없다.
+                self.discard_written_rows(partial.complete_rows_len());
+            }
+            self.partial = None;
         }
 
         let mut payload = Vec::new();
@@ -146,7 +195,7 @@ fn write_csv_batch(
         }
     };
     if pending.written > 0 {
-        batch.partial = Some(pending);
+        batch.partial = Some(Box::new(pending));
     }
     Err(error)
 }
@@ -172,41 +221,82 @@ fn append_csv(path: &Path, batch: &mut CsvBatch) -> io::Result<usize> {
         let pending = batch.pending_write(&mut file)?;
         write_csv_batch(&mut file, pending, batch)?;
         batch.rows.clear();
+        batch.pending_edits.clear();
     }
     if batch.maps.notes.is_empty() {
         return Ok(0);
     }
-    let original = match fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+    let original = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
         Err(error) => return Err(error),
     };
     save_map_notes(path, batch, &original)
 }
 
-/// 종료할 때까지 추가하지 못한 맵 행은 메모 판 수가 이미 줄었으므로 옆 파일에 남긴다.
-fn save_map_recovery(path: &Path, batch: &CsvBatch) {
-    if batch.header != MAP_RUNS_CSV_HEADER || batch.rows.is_empty() {
-        return;
-    }
+fn save_recovery(path: &Path, name: &str, extension: &str, bytes: &[u8]) -> bool {
     let recovery = (1..)
-        .map(|n| path.with_file_name(format!("map-runs-recovery-{n}.csv")))
+        .map(|n| path.with_file_name(format!("{name}-recovery-{n}.{extension}")))
         .find(|recovery| !recovery.exists())
         .expect("unbounded names");
-    let csv = format!("\u{FEFF}{}{}", batch.header, batch.rows);
-    if save_atomic_bytes(&recovery, csv.as_bytes()).is_err() {
+    if save_atomic_bytes(&recovery, bytes).is_err() {
         log::error!("맵 기록 복구 파일을 저장하지 못했습니다");
+        return false;
+    }
+    true
+}
+
+fn save_map_recovery(path: &Path, mut batch: CsvBatch) {
+    if batch.header == MAP_RUNS_CSV_HEADER && !batch.rows.is_empty() {
+        if let Some(partial) = &batch.partial
+            && let Ok(mut file) = fs::File::open(path)
+            && let Ok(position) = CsvPosition::read(&file)
+            && partial
+                .matches_prefix(&mut file, &position)
+                .unwrap_or(false)
+        {
+            batch.discard_written_rows(partial.complete_rows_len());
+        }
+        let mut pending: HashMap<_, _> = batch
+            .maps
+            .notes
+            .iter()
+            .filter(|(key, _)| batch.pending_edits.contains(*key))
+            .map(|(key, note)| (key.clone(), note.clone()))
+            .collect();
+        let csv = format!("\u{FEFF}{}{}", batch.header, batch.rows).into_bytes();
+        let csv = apply_map_run_notes(&csv, &mut pending).unwrap_or(csv);
+        if !batch.rows.is_empty() && save_recovery(path, "map-runs", "csv", &csv) {
+            batch.maps.notes.retain(|key, _| !pending.contains_key(key));
+        }
+    }
+    if !batch.maps.notes.is_empty() {
+        let notes: Vec<_> = batch
+            .maps
+            .notes
+            .into_iter()
+            .map(|(key, note)| {
+                serde_json::json!({
+                    "started_at": key.started_at, "area_id": key.area_id, "note": note
+                })
+            })
+            .collect();
+        save_recovery(
+            path,
+            "map-notes",
+            "json",
+            &serde_json::to_vec_pretty(&notes).unwrap(),
+        );
     }
 }
 
-fn save_map_notes(path: &Path, batch: &mut CsvBatch, original: &str) -> io::Result<usize> {
+fn save_map_notes(path: &Path, batch: &mut CsvBatch, original: &[u8]) -> io::Result<usize> {
     let notes = &mut batch.maps.notes;
     let requested = notes.len();
     let updated = apply_map_run_notes(original, notes);
     batch.skipped_edits += requested - notes.len();
-    if let Some(text) = updated
-        && save_atomic_if_matches(path, Some(original.as_bytes()), text.as_bytes())
-            .map_err(io::Error::other)?
+    if let Some(bytes) = updated
+        && save_atomic_if_matches(path, Some(original), &bytes).map_err(io::Error::other)?
             == ConditionalSave::Stale
     {
         return Err(io::Error::other(
@@ -342,7 +432,7 @@ impl SaveQueue {
             }
             for (path, (generation, operation)) in failed {
                 if let Some(Operation::AppendCsv(batch)) = save(&path, generation, operation) {
-                    save_map_recovery(&path, &batch);
+                    save_map_recovery(&path, batch);
                 }
             }
         });
@@ -620,6 +710,26 @@ mod tests {
     }
 
     #[test]
+    fn map_note_edit_preserves_invalid_utf8_in_an_unrelated_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("map-runs.csv");
+        let csv = |note: &str| {
+            let mut bytes = format!("\u{feff}{MAP_RUNS_CSV_HEADER}").into_bytes();
+            bytes.extend_from_slice(b"other,MapY,\xff,80,12,0,1,,\r\n");
+            bytes.extend_from_slice(format!("saved,MapX,지도,80,10,0,1,,{note}\r\n").as_bytes());
+            bytes.extend_from_slice(b"\"cut\",\"MapY\",\"\xec");
+            bytes
+        };
+        fs::write(&path, csv("old")).unwrap();
+        let (tx, rx) = async_channel::unbounded();
+        let queue = SaveQueue::start(tx);
+        queue.save_map_runs(&path, map_changes("saved", "새, \"메모\""));
+        assert_eq!(rx.recv_blocking().unwrap().result, Ok(()));
+        queue.shutdown();
+        assert_eq!(fs::read(&path).unwrap(), csv("\"새, \"\"메모\"\"\""));
+    }
+
+    #[test]
     fn csv_edits_rewrite_the_file_after_queued_rows_are_appended() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("map-runs.csv");
@@ -694,7 +804,7 @@ mod tests {
             .write_all(external.as_bytes())
             .unwrap();
         batch.maps = map_changes("first", "수정");
-        assert!(save_map_notes(&path, &mut batch, &original).is_err());
+        assert!(save_map_notes(&path, &mut batch, original.as_bytes()).is_err());
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
             format!("{original}{external}")
@@ -720,7 +830,7 @@ mod tests {
         };
         batch.maps.notes.extend(map_changes("first", "메모").notes);
         fs::write(&path, format!("{original}{later}")).unwrap();
-        assert!(save_map_notes(&path, &mut batch, original).is_err());
+        assert!(save_map_notes(&path, &mut batch, original.as_bytes()).is_err());
         assert_eq!(append_csv(&path, &mut batch).unwrap(), 1);
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
@@ -958,29 +1068,186 @@ mod tests {
     }
 
     #[test]
+    fn recovery_does_not_put_an_earlier_edit_on_a_later_run_with_the_same_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("map-runs.csv");
+        fs::create_dir(&path).unwrap();
+        let (tx, rx) = async_channel::unbounded();
+        let queue = SaveQueue::start(tx);
+        queue.save_map_runs(&path, map_changes("same", "이전 판"));
+        assert!(rx.recv_blocking().unwrap().result.is_err());
+        queue.save_map_runs(
+            &path,
+            MapRunChanges {
+                finished: vec![map_record("same")],
+                ..Default::default()
+            },
+        );
+        queue.shutdown();
+        assert_eq!(
+            fs::read_to_string(dir.path().join("map-runs-recovery-1.csv")).unwrap(),
+            format!(
+                "\u{FEFF}{MAP_RUNS_CSV_HEADER}{}",
+                map_run_row(&map_record("same"))
+            )
+        );
+        assert!(
+            fs::read_to_string(dir.path().join("map-notes-recovery-1.json"))
+                .unwrap()
+                .contains("이전 판")
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn recovery_keeps_edits_even_when_the_row_is_already_on_disk() {
+        use std::os::windows::fs::OpenOptionsExt;
+        for append in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("map-runs.csv");
+            fs::write(&path, MAP_RUNS_CSV_HEADER).unwrap();
+            let _lock = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(3)
+                .open(&path)
+                .unwrap();
+            let mut changes = map_changes("saved", "=새, \"값\"");
+            if append {
+                changes.finished.push(map_record("saved"));
+            } else {
+                fs::write(&path, map_run_row(&map_record("saved"))).unwrap();
+            }
+            let (tx, rx) = async_channel::unbounded();
+            let queue = SaveQueue::start(tx);
+            queue.save_map_runs(&path, changes);
+            queue.shutdown();
+            assert!(rx.try_recv().unwrap().result.is_err());
+            assert!(fs::read_to_string(&path).unwrap().contains("saved"));
+            assert!(!dir.path().join("map-runs-recovery-1.csv").exists());
+            let bytes = fs::read(dir.path().join("map-notes-recovery-1.json")).unwrap();
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
+                serde_json::json!([{"started_at":"saved","area_id":"MapX","note":"=새, \"값\""}])
+            );
+        }
+    }
+
+    #[test]
+    fn recovery_does_not_retarget_a_pending_edit_after_its_row_was_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("map-runs.csv");
+        let mut file = fs::OpenOptions::new()
+            .read(true)
+            .append(true)
+            .create(true)
+            .open(&path)
+            .unwrap();
+        let first = map_run_row(&map_record("same"));
+        let second = map_run_row(&exile_core::map_tracker::MapRunRecord {
+            deaths: 1,
+            ..map_record("same")
+        });
+        let mut batch = CsvBatch {
+            header: MAP_RUNS_CSV_HEADER.into(),
+            rows: first.clone(),
+            ..Default::default()
+        };
+        batch.append_newer(CsvBatch {
+            maps: map_changes("same", "첫 판"),
+            ..Default::default()
+        });
+        batch.rows.push_str(&second);
+        let pending = batch.pending_write(&mut file).unwrap();
+        let remaining = pending.payload.len() + first.len() + 1;
+        let mut writer = ShortWriter { file, remaining };
+        assert!(write_csv_batch(&mut writer, pending, &mut batch).is_err());
+        drop(writer);
+        save_map_recovery(&path, batch);
+        assert_eq!(
+            fs::read_to_string(dir.path().join("map-runs-recovery-1.csv")).unwrap(),
+            format!("\u{FEFF}{MAP_RUNS_CSV_HEADER}{second}")
+        );
+        assert!(
+            fs::read_to_string(dir.path().join("map-notes-recovery-1.json"))
+                .unwrap()
+                .contains("첫 판")
+        );
+    }
+
+    #[test]
+    fn recovery_and_retry_skip_complete_rows_after_external_growth() {
+        for recover in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("map-runs.csv");
+            let mut file = fs::OpenOptions::new()
+                .read(true)
+                .append(true)
+                .create(true)
+                .open(&path)
+                .unwrap();
+            let first = map_run_row(&map_record("first"));
+            let second = map_run_row(&map_record("second"));
+            let mut batch = CsvBatch {
+                header: MAP_RUNS_CSV_HEADER.into(),
+                rows: format!("{first}{second}"),
+                ..Default::default()
+            };
+            let pending = batch.pending_write(&mut file).unwrap();
+            let remaining = pending.payload.len() + first.len() + 3;
+            let mut writer = ShortWriter { file, remaining };
+            assert!(write_csv_batch(&mut writer, pending, &mut batch).is_err());
+            writeln!(writer.file).unwrap();
+            writer
+                .file
+                .write_all(map_run_row(&map_record("external")).as_bytes())
+                .unwrap();
+            drop(writer);
+            if recover {
+                save_map_recovery(&path, batch);
+                assert_eq!(
+                    fs::read_to_string(dir.path().join("map-runs-recovery-1.csv")).unwrap(),
+                    format!("\u{FEFF}{MAP_RUNS_CSV_HEADER}{second}")
+                );
+            } else {
+                append_csv(&path, &mut batch).unwrap();
+                let text = fs::read_to_string(&path).unwrap();
+                assert_eq!(text.matches(&first).count(), 1);
+                assert!(text.contains("external"));
+                assert!(text.ends_with(&second));
+            }
+        }
+    }
+
+    #[test]
     fn shutdown_keeps_unwritten_map_rows_in_a_new_recovery_file() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("map-runs.csv");
         fs::create_dir(&path).unwrap();
         let previous = dir.path().join("map-runs-recovery-1.csv");
         fs::write(&previous, "이전 기록").unwrap();
-        let (tx, _rx) = async_channel::unbounded();
+        let (tx, rx) = async_channel::unbounded();
         let queue = SaveQueue::start(tx);
         queue.save_map_runs(
             &path,
             MapRunChanges {
-                finished: vec![map_record("new")],
+                finished: vec![map_record("new"), map_record("later")],
                 ..MapRunChanges::default()
             },
         );
+        assert!(rx.recv_blocking().unwrap().result.is_err());
+        queue.save_map_runs(&path, map_changes("later", "수정한 메모"));
         queue.shutdown();
 
         assert_eq!(fs::read_to_string(previous).unwrap(), "이전 기록");
         assert_eq!(
             fs::read_to_string(dir.path().join("map-runs-recovery-2.csv")).unwrap(),
             format!(
-                "\u{FEFF}{MAP_RUNS_CSV_HEADER}{}",
-                map_run_row(&map_record("new"))
+                "\u{FEFF}{MAP_RUNS_CSV_HEADER}{}{}",
+                map_run_row(&map_record("new")),
+                map_run_row(&exile_core::map_tracker::MapRunRecord {
+                    note: "수정한 메모".into(),
+                    ..map_record("later")
+                })
             )
         );
     }

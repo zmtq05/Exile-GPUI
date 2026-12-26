@@ -51,7 +51,7 @@ fn tracking_scan_leaves_arrivals_after_its_snapshot_in_the_channel() {
     let mut inbox = Inbox::new(rx);
     tx.try_send(MenuInput::Tracking(TrackingInput::StartPatch(None)))
         .unwrap();
-    inbox.retain_tracking(|_| {
+    inbox.retain_commands(|_| {
         tx.try_send(MenuInput::GameSwitch).unwrap();
         false
     });

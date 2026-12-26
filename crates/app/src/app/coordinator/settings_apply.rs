@@ -11,7 +11,9 @@ use exile_core::{
 };
 use gpui::AsyncApp;
 
-use super::{Coordinator, CopyPump, LOG_TARGET, attachment::game_key_tables, sync_guide_switches};
+use super::{
+    Coordinator, CopyPump, LOG_TARGET, LogCutoff, attachment::game_key_tables, sync_guide_switches,
+};
 use crate::{
     app::{
         MenuInput,
@@ -108,6 +110,8 @@ impl Coordinator {
         drop(current.log_pump.take());
         self.inbox.discard_log();
         self.reset_map_events();
+        let enabled = self.settings.map_tracker.enabled;
+        cx.update(|cx| self.map.suspend_for_new_log(cx, enabled, &LogCutoff::now()));
         self.start_log_reader(cx, &mut current, path);
         self.attached = Some(current);
         if let Some(old) = old {

@@ -515,7 +515,7 @@ fn map_tracker_shows_mechanics_and_notes_and_emits_note_actions() {
         *events.borrow(),
         [
             MapTrackerEvent::EditNotes,
-            MapTrackerEvent::AttachClipboardNote,
+            MapTrackerEvent::AttachClipboardNote(Some(1)),
             MapTrackerEvent::ClearNotes,
         ]
     );

@@ -22,7 +22,7 @@ pub const MAX_MAP_NOTES: usize = 8;
 const MAP_NOTE_CHARS: usize = 120;
 const RUN_NOTE_SEPARATOR: &str = "; ";
 /// 기록 하나에 붙는 메모 전체. 메모 8개를 구분자로 이은 길이를 담는다.
-const RUN_NOTE_CHARS: usize = MAX_MAP_NOTES * (MAP_NOTE_CHARS + RUN_NOTE_SEPARATOR.len());
+pub const RUN_NOTE_CHARS: usize = MAX_MAP_NOTES * (MAP_NOTE_CHARS + RUN_NOTE_SEPARATOR.len());
 const MAX_NOTE_RUNS: u32 = 99;
 const MAX_FINISHED_SEEDED_INSTANCES: usize = 64;
 /// 한국 시각. 서머타임이 없어 PC 시간대와 관계없이 고정한다.
@@ -291,25 +291,33 @@ impl MapNote {
 
     /// 첫 줄만 쓴다. `3#보스`처럼 앞에 붙인 `N#`(1~99)은 남은 판 수로 읽는다.
     pub fn parse(raw: &str) -> Option<Self> {
-        let line = sanitize_map_note(raw)?;
-        let tagged = line.split_once('#').and_then(|(count, text)| {
-            let runs = count
-                .bytes()
-                .all(|byte| byte.is_ascii_digit())
-                .then(|| count.parse::<u32>().ok())
-                .flatten()
-                .filter(|runs| (1..=MAX_NOTE_RUNS).contains(runs))?;
-            let text = text.trim();
-            (!text.is_empty()).then(|| Self {
-                text: text.to_owned(),
+        let line = raw.split(['\r', '\n']).next()?;
+        if let Some((count, text)) = line.split_once('#')
+            && let Some(runs) = note_runs(count)
+            && let Some(text) = sanitize_map_note(text)
+        {
+            return Some(Self {
+                text,
                 runs_left: Some(runs),
-            })
-        });
-        Some(tagged.unwrap_or(Self {
-            text: line,
+            });
+        }
+        Some(Self {
+            text: sanitize_map_note(line)?,
             runs_left: None,
-        }))
+        })
     }
+}
+
+fn note_runs(prefix: &str) -> Option<u32> {
+    let digits: String = prefix.chars().filter(|ch| !ch.is_control()).collect();
+    let digits = digits.trim_start();
+    if !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    digits
+        .parse()
+        .ok()
+        .filter(|n| (1..=MAX_NOTE_RUNS).contains(n))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -326,10 +334,13 @@ pub struct MapRunChanges {
 }
 
 /// 한 번만 순회해 유일한 대상의 메모 칸만 바꾼다. 실패 후 재시도할 수 있는 요청만 남긴다.
-pub fn apply_map_run_notes(text: &str, notes: &mut HashMap<MapRunKey, String>) -> Option<String> {
+pub fn apply_map_run_notes(
+    bytes: &[u8],
+    notes: &mut HashMap<MapRunKey, String>,
+) -> Option<Vec<u8>> {
     let mut seen = HashSet::new();
     let mut positions = Vec::new();
-    for (range, run) in map_run_rows(text) {
+    for (range, run) in map_run_rows(bytes) {
         let key = MapRunKey {
             started_at: run.started_at,
             area_id: run.area_id,
@@ -337,7 +348,9 @@ pub fn apply_map_run_notes(text: &str, notes: &mut HashMap<MapRunKey, String>) -
         if !notes.contains_key(&key) {
             continue;
         }
-        if seen.insert(key.clone()) {
+        if let Some(range) = range
+            && seen.insert(key.clone())
+        {
             positions.push((range, key));
         } else {
             notes.remove(&key);
@@ -347,22 +360,22 @@ pub fn apply_map_run_notes(text: &str, notes: &mut HashMap<MapRunKey, String>) -
     if notes.is_empty() {
         return None;
     }
-    let mut out = String::with_capacity(text.len());
+    let mut out = Vec::with_capacity(bytes.len());
     let mut cursor = 0;
     for (range, key) in positions {
         if let Some(note) = notes.get(&key) {
-            out.push_str(&text[cursor..range.start]);
+            out.extend_from_slice(&bytes[cursor..range.start]);
             // 메모 칸 앞이 쉼표가 아니면 콘텐츠·메모 칸이 없는 이전 7열 행이다.
-            if !out.ends_with(',') {
-                out.push_str(",\"\",");
+            if !out.ends_with(b",") {
+                out.extend_from_slice(b",\"\",");
             }
-            out.push('"');
-            out.push_str(&escape_csv(note));
-            out.push('"');
+            out.push(b'"');
+            out.extend_from_slice(escape_csv(note).as_bytes());
+            out.push(b'"');
             cursor = range.end;
         }
     }
-    out.push_str(&text[cursor..]);
+    out.extend_from_slice(&bytes[cursor..]);
     Some(out)
 }
 
@@ -516,7 +529,7 @@ pub struct MapRunRecord {
 
 /// Every valid row, newest first.
 pub fn parse_all_map_runs_csv(text: &str) -> Vec<MapRunRecord> {
-    let mut runs: Vec<_> = map_run_rows(text).map(|(_, run)| run).collect();
+    let mut runs: Vec<_> = map_run_rows(text.as_bytes()).map(|(_, run)| run).collect();
     runs.reverse();
     runs
 }
@@ -525,7 +538,7 @@ pub fn parse_all_map_runs_csv(text: &str) -> Vec<MapRunRecord> {
 pub fn parse_map_history_csv(text: &str) -> (Vec<MapRunRecord>, MapHistoryStats) {
     let mut recent = VecDeque::new();
     let mut stats = MapHistoryStats::default();
-    for (_, run) in map_run_rows(text) {
+    for (_, run) in map_run_rows(text.as_bytes()) {
         stats.add(&run);
         if recent.len() == MAX_RECENT_RUNS {
             recent.pop_back();
@@ -536,16 +549,23 @@ pub fn parse_map_history_csv(text: &str) -> (Vec<MapRunRecord>, MapHistoryStats)
 }
 
 /// 오래된 기록부터 읽는다. 범위는 원문에서 줄바꿈을 제외한 메모 칸이고, 이전 7열 행이면 행 끝의 빈 범위다.
-fn map_run_rows(text: &str) -> impl Iterator<Item = (Range<usize>, MapRunRecord)> {
-    let body = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let mut offset = text.len() - body.len();
-    body.split_inclusive('\n').filter_map(move |line| {
-        let row = line.trim_end_matches(['\r', '\n']);
-        let end = offset + row.len();
-        offset += line.len();
-        let (run, note_len) = parse_map_run_row(row)?;
-        Some((end - note_len..end, run))
-    })
+fn map_run_rows(bytes: &[u8]) -> impl Iterator<Item = (Option<Range<usize>>, MapRunRecord)> {
+    let body = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+    let mut offset = bytes.len() - body.len();
+    body.split_inclusive(|&b| b == b'\n')
+        .filter_map(move |line| {
+            let start = offset;
+            offset += line.len();
+            let line = String::from_utf8_lossy(line);
+            let row = line.trim_end_matches(['\r', '\n']);
+            let (run, note_len) = parse_map_run_row(row)?;
+            // 손상된 행도 중복 판정에 쓰되 원본의 바이트 위치가 달라질 수 있어 고치지 않는다.
+            let range = matches!(line, std::borrow::Cow::Borrowed(_)).then(|| {
+                let end = start + row.len();
+                end - note_len..end
+            });
+            Some((range, run))
+        })
 }
 
 fn parse_map_run_row(line: &str) -> Option<(MapRunRecord, usize)> {

@@ -547,6 +547,37 @@ fn one_click_finishes_only_the_map_it_was_pressed_on() {
 }
 
 #[test]
+fn clipboard_note_press_survives_a_tick_but_not_a_new_map() {
+    let mut app = TestAppContext::single();
+    let mut snapshot = MapTrackerSnapshot {
+        current: Some(current_map()),
+        ..Default::default()
+    };
+    let (view, cx) = open(&mut app, snapshot.clone());
+    let events = events(&view, cx);
+    let attach = "map-tracker-attach-note";
+    let release_after_update = |cx: &mut VisualTestContext, snapshot: &MapTrackerSnapshot| {
+        let center = press(cx, attach, 0);
+        cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot.clone(), cx)));
+        cx.run_until_parked();
+        cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
+        cx.run_until_parked();
+    };
+
+    snapshot.current.as_mut().unwrap().generation = 2;
+    release_after_update(cx, &snapshot);
+    assert!(events.borrow().is_empty());
+
+    let note = || MapTrackerEvent::AttachClipboardNote(Some(2));
+    click(cx, attach);
+    assert_eq!(*events.borrow(), [note()]);
+    events.borrow_mut().clear();
+    snapshot.current.as_mut().unwrap().elapsed_secs += 1;
+    release_after_update(cx, &snapshot);
+    assert_eq!(*events.borrow(), [note()]);
+}
+
+#[test]
 fn a_hold_survives_the_clock_but_not_a_changed_record() {
     let mut app = TestAppContext::single();
     let mut snapshot = MapTrackerSnapshot {

@@ -1,5 +1,5 @@
 use exile_core::map_tracker::{
-    MAX_MAP_NOTES, MapNote, MapRunRecord, run_time_label, sanitize_run_note,
+    MAX_MAP_NOTES, MapNote, MapRunRecord, RUN_NOTE_CHARS, run_time_label, sanitize_run_note,
 };
 use gpui::{
     App, Context, Div, Entity, EventEmitter, SharedString, Subscription, Window, div, prelude::*,
@@ -38,7 +38,7 @@ impl MapNotes {
     pub(super) fn new(cx: &mut Context<Self>) -> Self {
         cx.default_global::<MapDisplay>();
         let add_input = cx.new(|cx| TextInput::new("", cx));
-        let run_input = cx.new(|cx| TextInput::new("", cx));
+        let run_input = cx.new(|cx| TextInput::new("", cx).with_max_chars(RUN_NOTE_CHARS));
         let subscriptions = [
             cx.observe_global::<MapDisplay>(|_, cx| cx.notify()),
             cx.subscribe(&add_input, |this, _, event, cx| match event {

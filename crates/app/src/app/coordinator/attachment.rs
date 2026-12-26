@@ -438,7 +438,7 @@ impl Coordinator {
             )
             .await;
         if was_paused != self.log_paused(cx) {
-            self.sync_log_pause(cx);
+            self.sync_log_pause(cx).await;
         }
         self.flush_map_tracker(cx);
         cx.update(|cx| self.map.publish(cx, self.settings.map_tracker.enabled));
@@ -967,7 +967,7 @@ fn attaching_to_the_original_game_clears_a_failed_game_switch() {
             restart_failed: failed,
             ..Default::default()
         }
-        .status(),
+        .status(&LogStatus::Healthy),
         TrayStatus::RestartFailed
     );
     assert!(restart_failure_after_attachment(failed, None, active));
@@ -989,10 +989,17 @@ fn attaching_to_the_original_game_clears_a_failed_game_switch() {
                 restart_failed: recovered,
                 elevated,
                 hook_ok,
-                log_ok,
                 ..Default::default()
             }
-            .status(),
+            .status(&if log_ok {
+                LogStatus::Healthy
+            } else {
+                LogStatus::Unreadable {
+                    path: Default::default(),
+                    kind: std::io::ErrorKind::PermissionDenied,
+                    reason: String::new(),
+                }
+            }),
             expected
         );
     }

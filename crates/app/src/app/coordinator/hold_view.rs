@@ -3,7 +3,7 @@ use std::{cell::OnceCell, collections::HashSet, path::PathBuf, rc::Rc};
 use exile_core::{
     input::{ActionKey, ActionPhase},
     layouts,
-    map_tracker::classify_area,
+    map_tracker::{MapTracker, classify_area},
     settings::HoldViewSettings,
 };
 use gpui::{AsyncApp, Task, WindowId};
@@ -11,6 +11,19 @@ use gpui::{AsyncApp, Task, WindowId};
 use super::{
     Coordinator, lab::in_lab, overlays::MapInfoOrigin, tray::map_tracker_hidden_for_pause,
 };
+use crate::session::Session;
+
+fn in_mapping_area(session: &Session, tracker: &MapTracker) -> bool {
+    session.last_area_for_omni().is_some_and(|area| {
+        classify_area(
+            session.game(),
+            area,
+            &session.pack().names,
+            tracker.is_ticking(),
+        )
+        .is_mapping()
+    })
+}
 
 /// `guide_hint` 키를 누르는 동안의 상태. 이 키로 연 창만 기억해 뗄 때 그 창만 닫는다.
 /// 지도 정보 창은 [`MapInfoOrigin::Hold`]로 가른다.
@@ -133,15 +146,6 @@ impl Coordinator {
         let (guide_hint, zone_layout, faded_guide, mapping, paused) =
             self.model.read_with(cx, |model, _| {
                 let session = &model.session;
-                let mapping = session.last_area_for_omni().is_some_and(|area| {
-                    classify_area(
-                        self.settings.game,
-                        area,
-                        &session.pack().names,
-                        self.map.tracker.has_active(),
-                    )
-                    .is_mapping()
-                });
                 let (guide_hint, zone_layout, faded_guide) =
                     if self.settings.guide.enabled && !session.guide_paused() {
                         let visible = self.app_state.guide_visible(session);
@@ -163,7 +167,7 @@ impl Coordinator {
                     guide_hint,
                     zone_layout,
                     faded_guide,
-                    mapping,
+                    in_mapping_area(session, &self.map.tracker),
                     session.log_paused(),
                 )
             });
@@ -234,6 +238,34 @@ impl Coordinator {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unfinished_map_does_not_claim_the_hold_key_in_campaign_areas() {
+        use exile_core::log::LogEvent;
+        use gpui::{PlatformDispatcher as _, TestDispatcher};
+
+        let mut session = crate::app::tests::empty_session();
+        let mut tracker = MapTracker::for_game(session.game());
+        tracker.set_track_side_areas(false);
+        let now = TestDispatcher::new(0).now();
+        for (id, mapping) in [
+            ("MapWorldsBeach", true),
+            ("MapSideAreaTest", true),
+            ("MapWorldsBeach", true),
+            ("HideoutBaths", true),
+            ("1_1_2", false),
+        ] {
+            let event = LogEvent::AreaGenerated {
+                level: 80,
+                area: id.into(),
+                seed: Some(1),
+            };
+            tracker.on_log(&event, &session.pack().names, now, true, None, String::new);
+            session.apply_log(&event, 0);
+            assert!(tracker.has_active());
+            assert_eq!(in_mapping_area(&session, &tracker), mapping, "{id}");
+        }
+    }
 
     #[test]
     fn layout_zones_claim_the_key_only_until_the_folder_is_read() {

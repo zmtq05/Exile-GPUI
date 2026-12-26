@@ -15,6 +15,10 @@ fn title_level(title: &str) -> Option<u32> {
         return None;
     }
     let lower = title.trim().to_lowercase();
+    level_candidate(&lower).filter(|level| (1..=100).contains(level))
+}
+
+fn level_candidate(lower: &str) -> Option<u32> {
     // `젬 레벨 1 - 캐릭터 레벨 38`의 대시는 레벨 범위를 잇지 않는다.
     for marker in ["character ", "캐릭터"] {
         for (start, _) in lower.match_indices(marker) {
@@ -72,7 +76,7 @@ fn title_level(title: &str) -> Option<u32> {
             }
         }
     }
-    let level = leading_number(&lower, false)?;
+    let level = leading_number(lower, false)?;
     let after = lower
         .trim_start_matches(|ch: char| ch.is_ascii_digit())
         .trim_start();
