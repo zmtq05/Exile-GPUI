@@ -829,13 +829,21 @@ impl PriceCache {
 
     /// `리그 이름(12분 전)`. 리그를 아직 모르거나 시세가 없으면 그 까닭을 적는다.
     pub fn league_line(&self, group: GroupId, league: &str, now: u64) -> LeagueLine {
+        let group = self.groups.get(&group);
+        let league = if league.is_empty() {
+            group
+                .filter(|g| g.retry_unix_secs.is_some() && g.prices.is_empty())
+                .map_or("", |g| g.league.as_str())
+        } else {
+            league
+        };
         if league.is_empty() {
             return LeagueLine {
                 text: "리그 확인 중…".into(),
                 ..LeagueLine::default()
             };
         }
-        let group = self.groups.get(&group).filter(|g| g.league == league);
+        let group = group.filter(|g| g.league == league);
         let failed = group.is_some_and(|g| g.retry_unix_secs.is_some());
         let price_stamp = group.filter(|g| !g.prices.is_empty()).map(|g| PriceStamp {
             league: league.into(),
