@@ -13,11 +13,19 @@ use gpui::AsyncApp;
 
 use super::{Coordinator, CopyPump, LOG_TARGET, attachment::game_key_tables, sync_guide_switches};
 use crate::{
-    app::pumps::{CopyNoticeInput, GUIDE_RESET_NOTICE, sample_campaign_timer},
-    session::{NoticeLevel, UiNotice},
+    app::{
+        MenuInput,
+        pumps::{CopyNoticeInput, GUIDE_RESET_NOTICE, sample_campaign_timer},
+    },
+    session::{NoticeLevel, Session, UiNotice},
     startup_messages::GUIDE_STARTUP_NOTICE,
     watch::diagnostics_text,
 };
+
+/// 슬롯을 고르지 않아 멈춘 채 켜진 가이드는 선택 창을 연다. 연결 전이면 연결할 때 연다.
+fn enabled_guide_menu_input(attached: bool, session: &mut Session) -> Option<MenuInput> {
+    (attached && session.take_slot_select_request()).then_some(MenuInput::CoastEntered)
+}
 
 impl Coordinator {
     /// 재시작 없이 저장한 설정을 실행 중인 앱에 반영한다.
@@ -198,6 +206,12 @@ impl Coordinator {
                 if let Some(CopyPump { tx, .. }) = &self.copy_pump {
                     let _ = tx.try_send(CopyNoticeInput::Recheck);
                 }
+                let attached = self.attached.is_some();
+                if let Some(input) = self.model.update(cx, |model, _| {
+                    enabled_guide_menu_input(attached, &mut model.session)
+                }) {
+                    let _ = self.menu_tx.try_send(input);
+                }
                 true
             }
             Err(reason) => {
@@ -234,4 +248,24 @@ impl Coordinator {
             Err(notice) => self.windows.notices.push(notice),
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn enabling_a_guide_that_waits_for_a_slot_opens_the_picker_once() {
+    let mut session = crate::app::tests::empty_session();
+    let (_, guide) = crate::app::tests::app_fixtures();
+    session.disable_guide();
+    session.enable_guide(guide.clone()).unwrap();
+    assert!(enabled_guide_menu_input(true, &mut session).is_none());
+
+    session.pause_guide();
+    session.disable_guide();
+    session.enable_guide(guide).unwrap();
+    assert!(enabled_guide_menu_input(false, &mut session).is_none());
+    assert!(matches!(
+        enabled_guide_menu_input(true, &mut session),
+        Some(MenuInput::CoastEntered)
+    ));
+    assert!(enabled_guide_menu_input(true, &mut session).is_none());
 }
