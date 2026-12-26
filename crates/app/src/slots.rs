@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     time::Instant,
 };
@@ -23,6 +24,8 @@ use crate::session::{NoticeLevel, UiNotice};
 
 pub struct RuntimeSlot {
     pub state: SlotState,
+    /// 가이드 없이 저장된 지역은 검색에 쓰되, 첫 진입은 아직 처리하지 않았다.
+    pub(crate) follow_saved_area: bool,
     pub writable: bool,
     pub pob: Option<Pob>,
     pub build: Option<BuildPlan>,
@@ -562,7 +565,7 @@ impl SlotBank {
                 saves.push(SlotSnapshot {
                     slot,
                     epoch: cell.epoch,
-                    bytes: to_json_bytes(&runtime.state),
+                    bytes: to_json_bytes(runtime.saved_state().as_ref()),
                 });
                 runtime.dirty = false;
                 if runtime.save_retry.is_some() {
@@ -575,6 +578,20 @@ impl SlotBank {
 }
 
 impl RuntimeSlot {
+    /// 첫 진입 전에 종료해도 시작 위치를 이미 따라간 진도로 저장하지 않는다.
+    pub(crate) fn saved_state(&self) -> Cow<'_, SlotState> {
+        if self.follow_saved_area && self.state.progress.last_area.is_some() {
+            let mut saved = self.state.clone();
+            saved.progress = Progress {
+                last_area: saved.progress.last_area,
+                ..Default::default()
+            };
+            Cow::Owned(saved)
+        } else {
+            Cow::Borrowed(&self.state)
+        }
+    }
+
     pub(crate) fn restore(
         mut state: SlotState,
         writable: bool,
@@ -609,11 +626,13 @@ impl RuntimeSlot {
             return Err(notice::NO_VISIBLE_STEP.into());
         }
         state.progress.last_manual_at = None;
+        let mut follow_saved_area = false;
         // 꺼진 가이드도 읽혀 있으면 슬롯 선택 알림·PoB 메모가 표시 위치를 쓰므로 그 가이드에 맞춘다.
         let dirty = (!no_guide || !view.is_empty())
-            && Self::relocate_progress(&mut state.progress, &view, notices);
+            && Self::relocate_progress(&mut state.progress, &mut follow_saved_area, &view, notices);
         Ok(Self {
             state,
+            follow_saved_area,
             writable,
             pob,
             build,
@@ -624,6 +643,7 @@ impl RuntimeSlot {
 
     pub(crate) fn relocate_progress(
         progress: &mut Progress,
+        follow_saved_area: &mut bool,
         view: &[VisibleStep<'_>],
         notices: &mut Vec<UiNotice>,
     ) -> bool {
@@ -632,7 +652,11 @@ impl RuntimeSlot {
             return false;
         }
         if !progress.has_position() {
-            *progress = Progress::start(view);
+            *follow_saved_area = progress.last_area.is_some();
+            *progress = Progress {
+                last_area: progress.last_area.take(),
+                ..Progress::start(view)
+            };
             return false;
         }
         let change = progress.relocate(view);

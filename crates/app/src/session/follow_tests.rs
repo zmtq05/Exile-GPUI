@@ -227,6 +227,25 @@ fn first_visible_position_on_live_reload_follows_the_same_town() {
 }
 
 #[test]
+fn restored_guide_keeps_the_saved_town_for_shortcuts_until_the_first_log() {
+    let (pack, _, _) = fixture(Game::Poe2);
+    let empty = Guide::new(vec![]);
+    let bank = SlotBank::new(Default::default(), 1, &pack, &empty).unwrap();
+    let mut s = Session::new(pack, empty, bank, &Settings::default()).unwrap();
+    area(&mut s, "1_1_town");
+    let mut s = restart(&mut s);
+    assert_eq!(s.area_for_layout(), Some(&"1_1_town".into()));
+    assert!(s.search_context().current_town.is_some());
+    let saved = s.final_slot_saves().pop().unwrap();
+    let state: SlotState = serde_json::from_slice(&saved.bytes).unwrap();
+    assert_eq!(state.progress.last_area, Some("1_1_town".into()));
+    assert!(!state.progress.has_position());
+    assert_eq!(step(&s, 1), "start");
+    area(&mut s, "1_1_town");
+    assert_eq!(step(&s, 1), "reward");
+}
+
+#[test]
 fn first_visible_position_does_not_skip_the_saved_town() {
     let mut s = three_slots();
     s.bank.current_mut().state.progress = Progress {

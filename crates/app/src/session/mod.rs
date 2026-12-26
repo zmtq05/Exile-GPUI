@@ -915,7 +915,8 @@ impl Session {
             }
         }
         let previous = self.bank.get(token.slot);
-        let mut state = previous.map_or_else(SlotState::default, |slot| slot.state.clone());
+        let mut state =
+            previous.map_or_else(SlotState::default, |slot| slot.saved_state().into_owned());
         if self.game() == Game::Poe1 {
             state.conditions.bandit = imported.pob.bandit;
         }
