@@ -312,11 +312,11 @@ pub struct Session {
     log_paused: bool,
     campaign_since_save: Duration,
     campaign_runs: Vec<CampaignCsv>,
-    unsettled_run: Option<(CampaignCsv, Vec<u64>)>,
     campaign_best: Option<Vec<u64>>,
     other_characters: std::collections::HashSet<String>,
     seen_characters: Vec<String>,
     slot_switch: bool,
+    login: Option<follow::Login>,
     /// 마지막 접속 뒤에 지역 줄을 읽었다. 아니면 `last_observed_area`는 다른 캐릭터의 것일 수 있다.
     area_since_login: bool,
 }
@@ -443,11 +443,11 @@ impl Session {
             log_paused: false,
             campaign_since_save: Duration::ZERO,
             campaign_runs: Vec::new(),
-            unsettled_run: None,
             campaign_best: None,
             other_characters: Default::default(),
             seen_characters: Vec::new(),
             slot_switch: settings.guide.slot_switch,
+            login: None,
             area_since_login: false,
         };
         session.refresh_guide_page_warning();
@@ -737,8 +737,9 @@ impl Session {
             ));
         }
         self.bank.revoke_auto_select();
-        self.drop_login_copy();
-        if self.bank.active != slot {
+        if self.bank.active == slot {
+            self.confirm_login();
+        } else {
             self.stop_campaign_timer();
             self.current_area_level = None;
             self.current_area_safe = false;
@@ -759,6 +760,7 @@ impl Session {
     }
 
     fn activate(&mut self, slot: u8) {
+        self.confirm_login();
         self.bank.active = slot;
         self.drop_unseen_peek();
         self.clear_vendor_alert();
@@ -919,10 +921,7 @@ impl Session {
             tree_legacy,
         );
         runtime.dirty = true;
-        if let Ok(previous) = self.bank.slot_mut(token.slot) {
-            runtime.save_retry = previous.save_retry;
-            runtime.login_copy = previous.login_copy.take();
-        }
+        runtime.save_retry = previous.and_then(|slot| slot.save_retry);
         if token.is_new {
             self.bank.install_new(token.slot, runtime);
         } else {
@@ -945,7 +944,7 @@ impl Session {
         self.bank
             .delete(slot, &self.pack, &self.guide, self.guide_enabled())?;
         if deleting_active {
-            self.copy_active_slot();
+            self.begin_login();
             self.bank.revoke_auto_select();
             self.drop_unseen_peek();
             self.current_area_level = None;
@@ -1014,7 +1013,7 @@ impl Session {
 
     pub fn final_slot_saves(&mut self) -> Vec<SlotSnapshot> {
         self.cancel_imports();
-        self.settle_campaign_run();
+        self.confirm_login();
         self.bank.snapshots(true, Instant::now())
     }
 

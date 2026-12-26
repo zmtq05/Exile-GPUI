@@ -282,7 +282,7 @@ LoginLane == lane = "login" /\ ~login.over
 Settled(l) ==
     [l EXCEPT !.recorded = IF l.held = 0 THEN @ ELSE @ \cup {l.held}, !.held = 0]
 
-\* 접속 줄, 로그 연결, 로그 멈춤 해제, 활성 슬롯 삭제에서 copy_active_slot을 부른다.
+\* 접속 줄, 로그 연결, 로그 멈춤 해제, 활성 슬롯 삭제에서 begin_login을 부른다.
 TakeLoginCopy(who) ==
     /\ LoginLane
     /\ login' = [Settled(login) EXCEPT !.who = who, !.copy = TRUE, !.copyDone = login.done]
@@ -296,19 +296,13 @@ FinishRun ==
        IN login' = IF login.copy THEN finished ELSE Settled(finished)
     /\ UNCHANGED <<lane, reader, map, campaign, replay, departure>>
 
-\* 모델 알림마다 저장 관찰자가 take_campaign_runs를 부른다.
-TakeRuns ==
-    /\ LoginLane
-    /\ login' = IF login.copy THEN login ELSE Settled(login)
-    /\ UNCHANGED <<lane, reader, map, campaign, replay, departure>>
-
-\* 직접 슬롯을 고르거나 진행을 고치면 사본을 버린다. 같은 갱신에서 저장 관찰자가 이어진다.
+\* 직접 슬롯을 고르거나 진행을 고치면 접속을 확정한다.
 SettleByHand(reset) ==
     /\ LoginLane
     /\ login' = [Settled(login) EXCEPT !.copy = FALSE, !.done = @ /\ ~reset]
     /\ UNCHANGED <<lane, reader, map, campaign, replay, departure>>
 
-\* follow_character는 이름이 접속한 캐릭터의 것인지 확인하지 못한다. 이 슬롯의 이름이면 사본을 버린다.
+\* follow_character는 이름이 접속한 캐릭터의 것인지 확인하지 못한다. 이 슬롯의 이름이면 확정한다.
 ReadOwnName ==
     /\ LoginLane
     /\ login' = [Settled(login) EXCEPT !.copy = FALSE]
@@ -344,7 +338,7 @@ Next ==
     \/ \E kind \in {"on time", "late", "stale", "paused", "foreground", "late foreground", "other foreground", "pause toggle", "late toggle"} : QueueInput(kind)
     \/ \E who \in {"own", "other"} : TakeLoginCopy(who)
     \/ \E reset \in BOOLEAN : SettleByHand(reset)
-    \/ FinishRun \/ TakeRuns \/ ReadOwnName \/ ReadOtherName \/ QuitWithHeldRun
+    \/ FinishRun \/ ReadOwnName \/ ReadOtherName \/ QuitWithHeldRun
     \/ BeginInbox \/ PublishSwitch \/ InspectNext
     \/ ReplayCutoff \/ DepartureStep \/ Done
 
@@ -501,7 +495,7 @@ OwnRunDroppedOnlyOnMisreadName == login.dropped \subseteq (login.others \cup log
 
 \* 사본이 있는 동안에는 누구의 기록인지 모르므로 저장하지 않는다.
 UnnamedRunIsHeld ==
-    [][(login.copy /\ (FinishRun \/ TakeRuns)) => login'.recorded = login.recorded]_vars
+    [][(login.copy /\ FinishRun) => login'.recorded = login.recorded]_vars
 
 \* 이름으로 슬롯을 바꾸면 접속한 뒤 끝난 기록을 저장하지 않는다.
 SwitchDiscardsHeldRun ==

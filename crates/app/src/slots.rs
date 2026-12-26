@@ -28,8 +28,6 @@ pub struct RuntimeSlot {
     pub build: Option<BuildPlan>,
     pub dirty: bool,
     pub(crate) save_retry: Option<SaveRetry>,
-    /// 활성 슬롯에만 있다. 언제 뜨고 버리는지는 `session::follow`에 있다.
-    pub(crate) login_copy: Option<LoginCopy>,
 }
 
 /// 접속할 때의 진도. 이름 없는 로그 줄이 바꾸는 값만 담는다.
@@ -619,7 +617,6 @@ impl RuntimeSlot {
             build,
             dirty,
             save_retry: None,
-            login_copy: None,
         })
     }
 

@@ -1,24 +1,19 @@
-//! 로그에 나온 이름을 따라 슬롯을 바꾼다.
-//!
-//! 접속 줄에는 캐릭터 이름이 없어, 이름이 나올 때까지의 진행은 활성 슬롯에 잘못 쌓일 수 있다.
-//! 그래서 활성 슬롯은 [`LoginCopy`]를 하나 갖는다.
-//!
-//! - **뜬다:** 접속 줄, 로그 연결, 로그 멈춤 해제. 있던 사본은 버리고 새로 뜬다. 이름이 끝내
-//!   나오지 않는 고레벨 캐릭터의 진행을 옛 사본이 지우지 않게 한다. 활성 슬롯을 지우면 이어받은
-//!   슬롯에서도 뜬다. 고른 슬롯이 아니어서 접속한 캐릭터의 것인지 모른다.
-//! - **버린다:** 슬롯의 캐릭터가 이름으로 확인될 때, 직접 슬롯을 고를 때, 진행·젬·보상·타이머를
-//!   직접 고칠 때. 슬롯을 지우면 `RuntimeSlot`과 함께 사라진다.
-//! - **옮긴다:** PoB를 다시 불러올 때. 불러오기가 바꾸는 값은 사본에 없어 되돌려도 남고, 되돌린
-//!   진행은 새 PoB와 조건에 맞춰 다시 놓는다.
-//! - **되돌린다:** 다른 슬롯의 추적 캐릭터가 이름으로 나올 때. 옛 슬롯에 되돌린 뒤 슬롯을 바꾼다.
-//!
-//! 사본이 있는 동안 끝난 캠페인은 `unsettled_run`에 두고, 되돌리면 버리고 그 밖에는 기록한다.
+//! 접속 줄에는 이름이 없어, 이름이 나올 때까지의 진행은 활성 슬롯에 잘못 쌓일 수 있다.
+//! - **[`Login`] 시작:** 접속 줄, 로그 연결, 로그 멈춤 해제, 활성 슬롯 삭제. PoB를 다시 불러와도 이어진다.
+//! - **되돌림:** 다른 슬롯의 이름이 나올 때. **확정:** 이 슬롯의 이름, 직접 고치기나 고르기, 다음 시작, 종료.
 
-use exile_core::{guide::visible_steps, ids::AreaId, log::LogEvent};
+use exile_core::{guide::visible_steps, ids::AreaId, log::LogEvent, timer::CampaignCsv};
 
 use crate::slots::{LoginCopy, RuntimeSlot, build_plan, read_only};
 
 use super::{GuideState, NoticeLevel, Session, UiNotice};
+
+/// 이름을 기다리는 접속. 늘 활성 슬롯의 것이라, 활성 슬롯을 바꾸는 `activate`와 `delete_slot`이 끝낸다.
+pub(super) struct Login {
+    before: LoginCopy,
+    /// 그동안 끝난 캠페인. 확정되면 기록하고 되돌리면 버린다.
+    finished: Option<(CampaignCsv, Vec<u64>)>,
+}
 
 impl Session {
     pub(crate) fn set_slot_switch(&mut self, enabled: bool) {
@@ -30,19 +25,35 @@ impl Session {
         &self.seen_characters
     }
 
-    pub(super) fn take_login_copy(&mut self) {
-        self.copy_active_slot();
+    /// 다른 캐릭터가 접속했을 수 있다. 마지막 지역은 남기지만 바뀐 슬롯에 옮기지는 않는다.
+    pub(super) fn reconnect(&mut self) {
+        self.begin_login();
         self.area_since_login = false;
     }
 
-    pub(super) fn copy_active_slot(&mut self) {
-        self.settle_campaign_run();
-        let runtime = self.bank.current_mut();
-        runtime.login_copy = Some(LoginCopy::of(&runtime.state));
+    pub(super) fn begin_login(&mut self) {
+        self.confirm_login();
+        self.login = Some(Login {
+            before: LoginCopy::of(self.active_state()),
+            finished: None,
+        });
     }
 
-    pub(super) fn drop_login_copy(&mut self) {
-        self.bank.current_mut().login_copy = None;
+    pub(super) fn confirm_login(&mut self) {
+        if let Some(Login {
+            before: _,
+            finished: Some((csv, run)),
+        }) = self.login.take()
+        {
+            self.record_campaign_run(csv, run);
+        }
+    }
+
+    pub(super) fn finish_campaign_run(&mut self, csv: CampaignCsv, run: Vec<u64>) {
+        match &mut self.login {
+            Some(login) => login.finished = Some((csv, run)),
+            None => self.record_campaign_run(csv, run),
+        }
     }
 
     pub(super) fn follow_character(&mut self, event: &LogEvent, now: u32) {
@@ -54,7 +65,7 @@ impl Session {
             self.seen_characters.insert(0, name.to_owned());
         }
         if self.active_state().character_name == name {
-            self.drop_login_copy();
+            self.confirm_login();
             return;
         }
         if !self.slot_switch {
@@ -70,7 +81,7 @@ impl Session {
 
     fn switch_slot(&mut self, slot: u8, now: u32) {
         self.stop_campaign_timer();
-        self.restore_login_copy();
+        self.undo_login();
         self.bank.revoke_auto_select();
         self.activate(slot);
         self.resume_guide();
@@ -91,13 +102,12 @@ impl Session {
         self.notices.push(notice);
     }
 
-    fn restore_login_copy(&mut self) {
-        let runtime = self.bank.current_mut();
-        let Some(copy) = runtime.login_copy.take() else {
+    fn undo_login(&mut self) {
+        let Some(login) = self.login.take() else {
             return;
         };
-        copy.restore(&mut runtime.state);
-        self.unsettled_run = None;
+        let runtime = self.bank.current_mut();
+        login.before.restore(&mut runtime.state);
         // 떠나는 슬롯의 계획 오류와 재배치는 그 슬롯을 다시 고를 때 문제가 되지 않아 알리지 않는다.
         let mut notices = Vec::new();
         runtime.build = build_plan(
