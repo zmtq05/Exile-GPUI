@@ -45,6 +45,7 @@ enum Call {
     Copy(Vec<Step>, u32),
     Sequence(u32),
     ReadPublic,
+    RestoreBusy(u32),
     RestoreSequence(u32, Restore),
 }
 
@@ -257,7 +258,7 @@ impl PasteBackend for Fake {
         saved: &Self::Saved,
         ours: &str,
         seq: u32,
-    ) -> Result<bool, ClipboardError> {
+    ) -> Result<Restore, ClipboardError> {
         self.record(Call::Restore(ours.into()));
         if self.restore_busy > 0 {
             self.restore_busy -= 1;
@@ -267,13 +268,12 @@ impl PasteBackend for Fake {
             }
             return Err(ClipboardError::Open);
         }
-        if self.sequence != seq {
-            return Ok(false);
+        if self.sequence != seq || !self.restored? {
+            return Ok(Restore::Skipped);
         }
-        if matches!(self.restored, Ok(true)) {
-            *self.clipboard.lock().unwrap() = *saved;
-        }
-        self.restored
+        *self.clipboard.lock().unwrap() = *saved;
+        self.sequence += 1;
+        Ok(Restore::Restored(Some(self.sequence)))
     }
 
     fn send_copy(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32, seq: u32) -> bool {
@@ -353,13 +353,15 @@ impl PasteBackend for Fake {
     ) -> Result<Restore, ClipboardError> {
         if self.restore_busy > 0 {
             self.restore_busy -= 1;
+            self.record(Call::RestoreBusy(seq));
             return Err(ClipboardError::Open);
         }
         let result = if self.sequence == seq {
             self.image.lock().unwrap().take();
             self.privacy_mark.store(false, Ordering::SeqCst);
             *self.clipboard.lock().unwrap() = *saved;
-            Restore::Restored(None)
+            self.sequence += 1;
+            Restore::Restored(Some(self.sequence))
         } else {
             Restore::Skipped
         };
@@ -407,20 +409,13 @@ fn copy_rejected(id: u64, reason: &str) -> PasteOutcome {
 const KAKAO_ITEM: &str = "아이템 종류: 지도 조각\r\n아이템 희귀도: 일반\r\n의식 실낱\r\n--------\r\n중첩 개수: 1/100\r\n";
 
 fn receive(rx: &async_channel::Receiver<PasteOutcome>) -> PasteOutcome {
-    let start = std::time::Instant::now();
-    loop {
-        match rx.try_recv() {
-            Ok(outcome) => return outcome,
-            Err(async_channel::TryRecvError::Closed) => panic!("worker closed before outcome"),
-            Err(async_channel::TryRecvError::Empty) => {
-                assert!(
-                    start.elapsed() < Duration::from_secs(10),
-                    "worker outcome timed out"
-                );
-                std::thread::sleep(Duration::from_millis(1));
-            }
-        }
-    }
+    tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap()
+        .block_on(async { tokio::time::timeout(Duration::from_secs(10), rx.recv()).await })
+        .expect("worker outcome timed out")
+        .expect("worker closed before outcome")
 }
 
 #[test]
@@ -431,7 +426,7 @@ fn write_publishes_without_keys_even_when_backgrounded() {
     let (worker, rx) = start(fake);
     worker.set_target(None);
     worker.set_foreground(false);
-    worker.write("레벨 12".into(), "아이템 레벨을");
+    worker.write("레벨 12".into(), "아이템 레벨을", 5);
     worker.stop();
 
     assert_eq!(
@@ -452,7 +447,7 @@ fn write_failure_reports_write_failed() {
     let mut fake = Fake::new();
     fake.set_error = Some("쓰기 실패");
     let (worker, rx) = start(fake);
-    worker.write("레벨 12".into(), "아이템 레벨을");
+    worker.write("레벨 12".into(), "아이템 레벨을", 5);
     worker.stop();
 
     assert_eq!(
@@ -471,7 +466,7 @@ fn write_skipped_reports_newer_clipboard_without_touching_it() {
     let calls = fake.calls.clone();
     let clipboard = fake.clipboard.clone();
     let (worker, rx) = start(fake);
-    worker.write("완료 맵 2".into(), "세션 요약을");
+    worker.write("완료 맵 2".into(), "세션 요약을", 5);
     assert_eq!(
         receive(&rx),
         PasteOutcome::WriteSkipped {
@@ -484,6 +479,76 @@ fn write_skipped_reports_newer_clipboard_without_touching_it() {
 }
 
 #[test]
+fn queued_write_keeps_a_new_user_copy_but_follows_our_restore() {
+    for (seq, replaced) in [(6, true), (6, false), (5, false), (5, true)] {
+        let mut fake = Fake::new();
+        let clipboard = fake.clipboard.clone();
+        let (entered, waiting) = mpsc::channel();
+        let (release, gate) = mpsc::channel();
+        if seq == 5 {
+            fake.modifiers_blocked = Some((entered, gate));
+        } else {
+            fake.sleep_blocked = Some((entered, gate));
+        }
+        fake.replace_after_sleep = replaced;
+        let (worker, rx) = start(fake);
+        worker.submit(request(1, "chaos"));
+        waiting.recv_timeout(Duration::from_secs(10)).unwrap();
+        let label = "세션 요약을";
+        worker.write("완료 맵 2".into(), label, seq);
+        release.send(()).unwrap();
+        assert_eq!(
+            receive(&rx),
+            PasteOutcome::Done {
+                id: 1,
+                restored: !replaced,
+            }
+        );
+        worker.stop();
+        let outcome = receive(&rx);
+        if replaced {
+            assert_eq!(outcome, PasteOutcome::WriteSkipped { label });
+            assert_eq!(*clipboard.lock().unwrap(), Some("new user copy"));
+        } else {
+            assert_eq!(outcome, PasteOutcome::Written { label });
+            assert_eq!(*clipboard.lock().unwrap(), Some("published text"));
+        }
+    }
+}
+
+#[test]
+fn queued_writes_follow_a_verified_omni_restore_and_each_other() {
+    for replaced in [false, true] {
+        let mut fake = Fake::new();
+        fake.replace_after_read = replaced;
+        let clipboard = fake.clipboard.clone();
+        let (entered, waiting) = mpsc::channel();
+        let (release, gate) = mpsc::channel();
+        fake.modifiers_blocked = Some((entered, gate));
+        let (worker, rx) = start(fake);
+        worker.copy(1, 0);
+        waiting.recv_timeout(Duration::from_secs(10)).unwrap();
+        worker.write("stale".into(), "old", 4);
+        worker.write("first".into(), "one", 5);
+        worker.write("second".into(), "two", 5);
+        release.send(()).unwrap();
+        assert!(matches!(receive(&rx), PasteOutcome::Copied { id: 1, .. }));
+        worker.stop();
+        assert_eq!(receive(&rx), PasteOutcome::WriteSkipped { label: "old" });
+        for label in ["one", "two"] {
+            if replaced {
+                assert_eq!(receive(&rx), PasteOutcome::WriteSkipped { label });
+            } else {
+                assert_eq!(receive(&rx), PasteOutcome::Written { label });
+            }
+        }
+        if replaced {
+            assert_eq!(*clipboard.lock().unwrap(), Some("new user copy"));
+        }
+    }
+}
+
+#[test]
 fn queued_paste_uses_delay_at_execution() {
     let mut fake = Fake::new();
     let calls = fake.calls.clone();
@@ -492,7 +557,7 @@ fn queued_paste_uses_delay_at_execution() {
     fake.blocked = Some((entered, gate));
     let (worker, rx) = start(fake);
     worker.submit(request(1, "one"));
-    waiting.recv().unwrap();
+    waiting.recv_timeout(Duration::from_secs(10)).unwrap();
     worker.submit(request(2, "two"));
     worker.set_paste_delay_ms(250);
     release.send(()).unwrap();
@@ -521,15 +586,13 @@ fn backlog_foreground_loss_keeps_writes_and_cancels_game_jobs() {
     fake.modifiers_blocked = Some((entered, gate));
     let (worker, rx) = start(fake);
     worker.submit_wheel(request(0, "purchase"), 1, true);
-    waiting.recv().unwrap();
+    waiting.recv_timeout(Duration::from_secs(10)).unwrap();
     for id in 1..=1000 {
         worker.submit(request(id, "search"));
     }
-    let start = std::time::Instant::now();
     worker.set_foreground(false);
-    eprintln!("foreground loss {:?}", start.elapsed());
     worker.set_foreground(true);
-    worker.write("keep".into(), "write");
+    worker.write("keep".into(), "write", 5);
     release.send(()).unwrap();
     for id in 0..=1000 {
         assert_eq!(rx.recv_blocking().unwrap(), PasteOutcome::Cancelled { id });
@@ -549,7 +612,7 @@ fn wheel_replacement_does_not_revive_old_mode_or_cancel_search() {
     fake.modifiers_blocked = Some((entered, gate));
     let (worker, rx) = start(fake);
     worker.submit_wheel(request(1, "first"), 1, true);
-    waiting.recv().unwrap();
+    waiting.recv_timeout(Duration::from_secs(10)).unwrap();
     worker.submit_wheel(request(2, "queued"), 1, true);
     worker.submit_wheel(request(3, "other"), 2, false);
     worker.submit(request(4, "direct"));
@@ -741,6 +804,50 @@ fn late_cancellation_preserves_sent_chat_and_warns_only_if_input_stopped() {
 }
 
 #[test]
+fn omni_warns_after_exhausted_restore_even_if_cancelled_or_unreadable() {
+    for (cancel, private, expected) in [
+        (
+            false,
+            false,
+            PasteOutcome::Copied {
+                id: 1,
+                text: Some("item".into()),
+            },
+        ),
+        (true, false, PasteOutcome::CopyCancelled { id: 1 }),
+        (false, true, copy_rejected(1, "클립보드 텍스트를 읽지 못함")),
+    ] {
+        let mut fake = Fake::new();
+        fake.cancel_after_copy = cancel;
+        fake.private_copy = private;
+        fake.restore_busy = 4;
+        let calls = fake.calls.clone();
+        let clipboard = fake.clipboard.clone();
+        let (worker, rx) = start(fake);
+        worker.copy(1, 0);
+        assert_eq!(receive(&rx), expected);
+        worker.stop();
+        assert_eq!(*clipboard.lock().unwrap(), Some("item"));
+        assert!(calls.lock().unwrap().ends_with(&[
+            Call::RestoreBusy(6),
+            Call::Sleep(50),
+            Call::RestoreBusy(6),
+            Call::Sleep(100),
+            Call::RestoreBusy(6),
+            Call::Sleep(150),
+            Call::RestoreBusy(6),
+        ]));
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            post_send_warning(
+                "복사 입력을 보냈습니다. 클립보드 복원 실패: 클립보드를 열 수 없습니다"
+            )
+        );
+        assert_eq!(rx.try_recv(), Err(async_channel::TryRecvError::Closed));
+    }
+}
+
+#[test]
 fn copy_reads_new_text_and_restores_previous() {
     let fake = Fake::new();
     let calls = fake.calls.clone();
@@ -767,7 +874,7 @@ fn copy_reads_new_text_and_restores_previous() {
             Call::Sequence(6),
             Call::Foreground(GAME),
             Call::ReadPublic,
-            Call::RestoreSequence(6, Restore::Restored(None)),
+            Call::RestoreSequence(6, Restore::Restored(Some(7))),
         ]
     );
 }
@@ -792,7 +899,7 @@ fn copy_restores_using_the_sequence_from_the_read_session() {
         Call::Sequence(6),
         Call::Foreground(GAME),
         Call::ReadPublic,
-        Call::RestoreSequence(8, Restore::Restored(None)),
+        Call::RestoreSequence(8, Restore::Restored(Some(9))),
     ]));
 }
 
@@ -907,7 +1014,7 @@ fn ownerless_item_text_from_the_foreground_game_is_read_and_restored() {
         Call::Sequence(6),
         Call::Foreground(GAME),
         Call::ReadPublic,
-        Call::RestoreSequence(6, Restore::Restored(None)),
+        Call::RestoreSequence(6, Restore::Restored(Some(7))),
     ]));
 }
 
@@ -971,6 +1078,7 @@ fn busy_clipboard_is_retried_until_the_copy_deadline() {
                 | Call::Copy(..)
                 | Call::Sequence(_)
                 | Call::ReadPublic
+                | Call::RestoreBusy(..)
                 | Call::RestoreSequence(..) => None,
             })
             .sum();
@@ -1072,6 +1180,7 @@ fn cancelled_copy_releases_worker_within_cleanup_budget() {
             | Call::Copy(..)
             | Call::Sequence(_)
             | Call::ReadPublic
+            | Call::RestoreBusy(..)
             | Call::RestoreSequence(..) => None,
         })
         .sum();
@@ -1279,7 +1388,7 @@ fn private_clipboard_is_not_read() {
     assert_eq!(*clipboard.lock().unwrap(), Some("previous"));
     assert!(calls.lock().unwrap().ends_with(&[
         Call::ReadPublic,
-        Call::RestoreSequence(6, Restore::Restored(None)),
+        Call::RestoreSequence(6, Restore::Restored(Some(7))),
     ]));
 }
 
@@ -2038,6 +2147,8 @@ fn restore_stops_retrying_after_three_backoffs() {
             "붙여넣기 입력을 보냈습니다. 클립보드 복원 실패: {error}"
         ))
     );
+    assert!(worker.is_unrestored_search(6));
+    assert!(!worker.is_unrestored_search(7));
     worker.stop();
     let mut expected = expected("x");
     for delay in [50, 100, 150] {
@@ -2290,4 +2401,71 @@ fn generated_patterns_use_same_clipboard_restore_worker() {
             .chain(expected(second))
             .collect::<Vec<_>>()
     );
+}
+
+fn cancel_at_send(
+    mut fake: Fake,
+    submit: impl FnOnce(&PasteWorker),
+) -> async_channel::Receiver<PasteOutcome> {
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    fake.blocked = Some((entered_tx, release_rx));
+    let (worker, rx) = start(fake);
+    submit(&worker);
+    entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    worker.set_foreground(false);
+    release_tx.send(()).unwrap();
+    worker.stop();
+    rx
+}
+
+#[test]
+fn cancelled_paste_warns_once_when_clipboard_restore_fails() {
+    for submit in [PasteWorker::submit, PasteWorker::submit_purchase] {
+        let mut fake = Fake::new();
+        let calls = fake.calls.clone();
+        fake.restored = Err(ClipboardError::Open);
+        let rx = cancel_at_send(fake, |worker| submit(worker, request(1, "x")));
+        let calls = calls.lock().unwrap();
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|call| matches!(call, Call::Restore(_)))
+                .count(),
+            4
+        );
+        assert_eq!(rx.try_recv().unwrap(), PasteOutcome::Cancelled { id: 1 });
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            post_send_warning("클립보드를 원래 내용으로 되돌리지 못했습니다")
+        );
+        assert_eq!(rx.try_recv(), Err(async_channel::TryRecvError::Closed));
+    }
+}
+
+#[test]
+fn cancelled_chat_keeps_restore_warning_even_after_opening_chat() {
+    for (run, sent) in [
+        (ChatRun::Untouched, SendRun::Stopped),
+        (ChatRun::Untouched, SendRun::Blocked),
+        (ChatRun::Stranded { v_down_sent: false }, SendRun::Stopped),
+    ] {
+        let mut fake = Fake::new();
+        fake.chat_run = (run, sent);
+        fake.restored = Err(ClipboardError::Write);
+        let rx = cancel_at_send(fake, |worker| worker.submit_chat("/exit".into()));
+        if matches!(run, ChatRun::Stranded { .. }) {
+            assert!(matches!(rx.try_recv(), Ok(PasteOutcome::ChatFailed { .. })));
+        } else if sent == SendRun::Blocked {
+            assert!(matches!(
+                rx.try_recv(),
+                Ok(PasteOutcome::InputBlocked { id: None, .. })
+            ));
+        }
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            post_send_warning("클립보드를 원래 내용으로 되돌리지 못했습니다")
+        );
+        assert_eq!(rx.try_recv(), Err(async_channel::TryRecvError::Closed));
+    }
 }

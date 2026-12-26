@@ -30,7 +30,7 @@ pub enum MapInfoEvent {
     SelectPreset(String),
     Close,
     OpenItemLinks,
-    Copy,
+    Copy(u32),
     DigitKeys(Option<u64>),
     Reset { id: &'static str, revision: u64 },
 }
@@ -833,7 +833,7 @@ impl Render for MapInfoView {
                             "map-info-copy",
                             true,
                             cx.listener(|_, _, _, cx| {
-                                cx.emit(MapInfoEvent::Copy);
+                                cx.emit(MapInfoEvent::Copy(exile_platform::clipboard::sequence()));
                             }),
                         ),
                 )

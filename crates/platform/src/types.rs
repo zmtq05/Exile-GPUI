@@ -36,6 +36,12 @@ pub enum Restore {
     Skipped,
 }
 
+impl Restore {
+    pub fn is_restored(self) -> bool {
+        matches!(self, Self::Restored(_))
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct ClipboardImage {
     pub width: u32,

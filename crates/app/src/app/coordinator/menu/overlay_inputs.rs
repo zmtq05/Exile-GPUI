@@ -373,7 +373,7 @@ impl Coordinator {
                 });
                 return None;
             }
-            MapInfoEvent::Copy => {
+            MapInfoEvent::Copy(seq) => {
                 if let Some(summary) = self
                     .overlays
                     .map_info
@@ -381,7 +381,7 @@ impl Coordinator {
                     .and_then(|(popup, _)| popup.summary(cx))
                 {
                     self.worker
-                        .write(summary, notice::map_summary_label(self.app_state.game));
+                        .write(summary, notice::map_summary_label(self.app_state.game), seq);
                 }
                 return None;
             }

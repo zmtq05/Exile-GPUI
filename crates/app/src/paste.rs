@@ -17,6 +17,8 @@ use exile_platform::{
 
 use crate::session::{NoticeLevel, Session, UiNotice};
 
+const PASTE_SETTLE_MS: u32 = 120;
+
 pub struct PasteRequest {
     pub id: u64,
     pub text: String,
@@ -66,7 +68,7 @@ pub enum PasteOutcome {
         id: Option<u64>,
         notice: UiNotice,
     },
-    /// 입력 송신 뒤 남은 키 입력이나 클립보드 복원에 문제가 생겼다.
+    /// 후속 키 입력이나 클립보드 복원 오류. 취소돼도 복원 실패는 알린다.
     PostSendWarning {
         notice: UiNotice,
     },
@@ -159,7 +161,7 @@ pub trait PasteBackend: Send + 'static {
         saved: &Self::Saved,
         ours: &str,
         seq: u32,
-    ) -> Result<bool, clipboard::ClipboardError>;
+    ) -> Result<clipboard::Restore, clipboard::ClipboardError>;
     /// 키 누름 직전에도 게임 전경과 저장 당시 번호를 확인한다.
     /// C 누름을 송신했다면 이후 취소나 키 뗌 실패에도 true로 알린다.
     fn send_copy(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32, seq: u32) -> bool;
@@ -260,8 +262,8 @@ impl PasteBackend for Win32Backend {
         saved: &Self::Saved,
         ours: &str,
         seq: u32,
-    ) -> Result<bool, clipboard::ClipboardError> {
-        clipboard::restore_if_unchanged(saved, ours, seq).map(clipboard::Restore::is_restored)
+    ) -> Result<clipboard::Restore, clipboard::ClipboardError> {
+        clipboard::restore_if_unchanged(saved, ours, seq)
     }
 
     fn send_copy(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32, seq: u32) -> bool {
@@ -314,6 +316,7 @@ struct Job {
 #[derive(Default)]
 struct State {
     jobs: VecDeque<Arc<Job>>,
+    unrestored_search: u32,
     closing: bool,
     purchase_area: u64,
     wheel_mode: Option<u32>,
@@ -324,6 +327,18 @@ struct State {
 }
 
 impl State {
+    // 작업자가 직접 바꾼 번호만 이어받아 새로 복사한 내용을 지킨다.
+    fn advance_writes(&mut self, from: &[u32], to: u32) {
+        // 실행 중인 맨 앞 작업만 작업자와 공유한다.
+        for job in self.jobs.iter_mut().skip(1).filter_map(Arc::get_mut) {
+            if let Request::Write { seq, .. } = &mut job.request
+                && from.contains(seq)
+            {
+                *seq = to;
+            }
+        }
+    }
+
     fn cancel(&self, matches: impl Fn(&Job) -> bool) {
         for job in &self.jobs {
             if matches(job) {
@@ -350,9 +365,19 @@ pub(crate) fn wheel_epoch_ended(active: u32, ended: u32) -> bool {
 }
 
 enum Request {
-    Paste { kind: PasteKind, text: String },
-    Copy { id: u64, wait_ms: u32 },
-    Write { text: String, label: &'static str },
+    Paste {
+        kind: PasteKind,
+        text: String,
+    },
+    Copy {
+        id: u64,
+        wait_ms: u32,
+    },
+    Write {
+        text: String,
+        label: &'static str,
+        seq: u32,
+    },
 }
 
 enum PasteKind {
@@ -525,9 +550,9 @@ impl PasteWorker {
 
     /// 게임 키 입력 없이 클립보드에 비공개 문자열을 쓴다. 다른 요청과 같은 순서로 처리한다.
     /// 브라우저가 전경을 가져가도 써야 하므로 전경·대상 검사를 하지 않는다.
-    /// 쓰기를 건너뛰거나 실패하면 결과를 알린다.
-    pub fn write(&self, text: String, label: &'static str) {
-        self.enqueue(Request::Write { text, label }, None);
+    /// 요청할 때 본 번호에서 작업자 외의 변경이 있으면 쓰지 않는다.
+    pub fn write(&self, text: String, label: &'static str, seq: u32) {
+        self.enqueue(Request::Write { text, label, seq }, None);
     }
 
     fn enqueue(&self, request: Request, wheel_mode: Option<u32>) {
@@ -550,6 +575,11 @@ impl PasteWorker {
 
     pub fn has_pending(&self) -> bool {
         self.is_running() && !lock(&self.shared).jobs.is_empty()
+    }
+
+    /// 복원을 포기한 검색어는 작업이 끝나도 클립보드에 남을 수 있다.
+    pub fn is_unrestored_search(&self, seq: u32) -> bool {
+        seq != 0 && lock(&self.shared).unrestored_search == seq
     }
 
     fn is_running(&self) -> bool {
@@ -624,6 +654,13 @@ impl Drop for PasteWorker {
     }
 }
 
+/// 요청 하나를 처리하며 작업자와 나누는 상태와, 결과와 따로 알릴 경고.
+struct Run<'a> {
+    shared: &'a Mutex<State>,
+    counts: &'a mut SafetyCounts,
+    warning: Option<UiNotice>,
+}
+
 fn process(
     backend: &mut impl PasteBackend,
     shared: &Mutex<State>,
@@ -634,13 +671,14 @@ fn process(
 ) {
     let target = job.target;
     let cancel = &job.cancel;
-    if let Request::Write { text, label } = &job.request {
-        let outcome = match perform_write(backend, text) {
-            Ok(true) => {
+    if let Request::Write { text, label, seq } = &job.request {
+        let outcome = match perform_write(backend, text, *seq) {
+            Ok(Some(next)) => {
+                lock(shared).advance_writes(&[*seq], next);
                 log::info!("클립보드 쓰기 outcome=Written");
                 PasteOutcome::Written { label }
             }
-            Ok(false) => {
+            Ok(None) => {
                 log::info!("클립보드 쓰기 outcome=WriteSkipped");
                 PasteOutcome::WriteSkipped { label }
             }
@@ -652,17 +690,21 @@ fn process(
         let _ = done.send_blocking(outcome);
         return;
     }
-    let mut copy_warning = None;
+    let mut run = Run {
+        shared,
+        counts,
+        warning: None,
+    };
     let (operation, outcome) = match &job.request {
         Request::Paste { kind, text } => {
             let (operation, result) = match kind {
                 PasteKind::Search(_) | PasteKind::Purchase(_) => (
                     "붙여넣기",
-                    perform(backend, text, target, delay, cancel, counts),
+                    perform(backend, text, target, delay, cancel, &mut run),
                 ),
                 PasteKind::Chat => (
                     crate::copy::feature::CHAT_COMMANDS,
-                    perform_chat(backend, text, target, delay, cancel, counts)
+                    perform_chat(backend, text, target, delay, cancel, &mut run)
                         .map(|warning| (false, warning)),
                 ),
             };
@@ -710,7 +752,10 @@ fn process(
                 PasteKind::Chat => match failure {
                     PasteFailure::Cancelled => {
                         log::info!("{operation} outcome=Cancelled");
-                        return;
+                        let Some(notice) = run.warning.take() else {
+                            return;
+                        };
+                        PasteOutcome::PostSendWarning { notice }
                     }
                     PasteFailure::ModifiersHeld => PasteOutcome::ChatFailed {
                         error: "수정키가 눌려 있어 전송하지 않았습니다".into(),
@@ -730,7 +775,7 @@ fn process(
             (operation, outcome)
         }
         Request::Copy { id, wait_ms } => {
-            let result = perform_copy(backend, target, *wait_ms, cancel, &mut copy_warning, counts);
+            let result = perform_copy(backend, target, *wait_ms, cancel, &mut run);
             let outcome = match (cancel.load(Ordering::SeqCst), result) {
                 (true, _) | (_, Err(CopyFailure::Cancelled)) => {
                     PasteOutcome::CopyCancelled { id: *id }
@@ -756,7 +801,7 @@ fn process(
     let kind = outcome_kind(&outcome);
     log::info!("{operation} outcome={kind}");
     let _ = done.send_blocking(outcome);
-    if let Some(notice) = copy_warning {
+    if let Some(notice) = run.warning {
         let _ = done.send_blocking(PasteOutcome::PostSendWarning { notice });
     }
 }
@@ -786,7 +831,7 @@ fn publish<B: PasteBackend>(
     text: &str,
     target: Option<u32>,
     cancel: &AtomicBool,
-    counts: &mut SafetyCounts,
+    run: &mut Run<'_>,
 ) -> Result<(B::Saved, u32, u32), PasteFailure> {
     let cancelled = || cancel.load(Ordering::SeqCst);
     if cancelled() {
@@ -806,15 +851,18 @@ fn publish<B: PasteBackend>(
         return Err(PasteFailure::Cancelled);
     };
     match backend.set_text(&saved, text, saved_seq) {
-        Ok(Some(seq)) => Ok((saved, seq, pid)),
+        Ok(Some(seq)) => {
+            lock(run.shared).advance_writes(&[saved_seq], seq);
+            Ok((saved, seq, pid))
+        }
         Ok(None) => Err(PasteFailure::Cancelled),
         Err(error) => {
             if let Some(restored) = error.restored {
-                counts.clipboard_borrowed += 1;
-                counts.clipboard_not_restored += u64::from(!restored);
+                run.counts.clipboard_borrowed += 1;
+                run.counts.clipboard_not_restored += u64::from(!restored);
             }
             if error.published {
-                backend.sleep_ms(120);
+                backend.sleep_ms(PASTE_SETTLE_MS);
             }
             Err(PasteFailure::Failed(error.error))
         }
@@ -827,21 +875,24 @@ fn perform(
     target: Option<u32>,
     delay: u32,
     cancel: &AtomicBool,
-    counts: &mut SafetyCounts,
+    run: &mut Run<'_>,
 ) -> Result<(bool, Option<UiNotice>), PasteFailure> {
-    let (saved, seq, pid) = publish(backend, text, target, cancel, counts)?;
+    let (saved, seq, pid) = publish(backend, text, target, cancel, run)?;
     let (delivered, sent) = if cancel.load(Ordering::SeqCst) {
         (false, SendRun::Stopped)
     } else {
         let sent = backend.send(&send::paste_steps(delay), cancel, pid, seq);
-        count_send(backend, pid, counts);
+        count_send(backend, pid, run.counts);
         sent
     };
-    backend.sleep_ms(120);
-    let restored = retry_restore(backend, &saved, counts, |backend| {
+    backend.sleep_ms(PASTE_SETTLE_MS);
+    let restored = retry_restore(backend, &saved, run, &[seq], |backend| {
         backend.restore_if_unchanged(&saved, text, seq)
     })
     .map_err(|error| error.to_string());
+    if !matches!(restored, Ok(true)) {
+        lock(run.shared).unrestored_search = seq;
+    }
     if delivered {
         let warning = post_send_warning(
             "붙여넣기",
@@ -850,16 +901,31 @@ fn perform(
         );
         return Ok((restored.unwrap_or(false), warning));
     }
+    Err(send_failure(sent, restored.err(), &mut run.warning))
+}
+
+fn send_failure(
+    sent: SendRun,
+    error: Option<String>,
+    warning: &mut Option<UiNotice>,
+) -> PasteFailure {
+    if let Some(error) = error {
+        *warning = Some(restore_failed(&error));
+    }
     if sent == SendRun::Blocked {
-        return Err(PasteFailure::InputBlocked);
+        PasteFailure::InputBlocked
+    } else {
+        PasteFailure::Failed("키 송신에 실패했습니다".into())
     }
-    if cancel.load(Ordering::SeqCst) {
-        return Err(PasteFailure::Cancelled);
-    }
-    match restored {
-        Err(error) => Err(PasteFailure::Failed(error)),
-        Ok(_) => Err(PasteFailure::Failed("키 송신에 실패했습니다".into())),
-    }
+}
+
+fn restore_failed(error: &str) -> UiNotice {
+    log::warn!("클립보드 복원 실패: {error}");
+    UiNotice::new(
+        "post-send",
+        crate::copy::notice::RESTORE_FAILED,
+        NoticeLevel::Error,
+    )
 }
 
 fn perform_chat(
@@ -868,17 +934,17 @@ fn perform_chat(
     target: Option<u32>,
     delay: u32,
     cancel: &AtomicBool,
-    counts: &mut SafetyCounts,
+    run: &mut Run<'_>,
 ) -> Result<Option<UiNotice>, PasteFailure> {
-    let (saved, seq, pid) = publish(backend, text, target, cancel, counts)?;
-    let (run, sent) = if cancel.load(Ordering::SeqCst) {
+    let (saved, seq, pid) = publish(backend, text, target, cancel, run)?;
+    let (chat, sent) = if cancel.load(Ordering::SeqCst) {
         (ChatRun::Untouched, SendRun::Stopped)
     } else {
         let sent = backend.send_chat(&send::chat_steps(delay), cancel, pid, seq);
-        count_send(backend, pid, counts);
+        count_send(backend, pid, run.counts);
         sent
     };
-    match run {
+    match chat {
         ChatRun::Sent => Ok(post_send_warning(
             crate::copy::feature::CHAT_COMMANDS,
             sent,
@@ -886,29 +952,25 @@ fn perform_chat(
         )),
         ChatRun::Stranded { v_down_sent } => {
             if !v_down_sent
-                && let Err(error) = retry_restore(backend, &saved, counts, |backend| {
+                && let Err(error) = retry_restore(backend, &saved, run, &[seq], |backend| {
                     backend.restore_if_unchanged(&saved, text, seq)
                 })
             {
-                log::warn!("채팅 클립보드 복원 실패: {error}");
+                run.warning = Some(restore_failed(&error.to_string()));
             }
             Err(PasteFailure::Stranded {
                 blocked: sent == SendRun::Blocked,
             })
         }
         ChatRun::Untouched => {
-            let restored = retry_restore(backend, &saved, counts, |backend| {
+            let restored = retry_restore(backend, &saved, run, &[seq], |backend| {
                 backend.restore_if_unchanged(&saved, text, seq)
             });
-            if sent == SendRun::Blocked {
-                return Err(PasteFailure::InputBlocked);
-            }
-            restored.map_err(|error| PasteFailure::Failed(error.to_string()))?;
-            if cancel.load(Ordering::SeqCst) {
-                Err(PasteFailure::Cancelled)
-            } else {
-                Err(PasteFailure::Failed("키 송신에 실패했습니다".into()))
-            }
+            Err(send_failure(
+                sent,
+                restored.err().map(|e| e.to_string()),
+                &mut run.warning,
+            ))
         }
     }
 }
@@ -921,8 +983,9 @@ fn count_send(backend: &mut impl PasteBackend, pid: u32, counts: &mut SafetyCoun
 fn retry_restore<B: PasteBackend>(
     backend: &mut B,
     saved: &B::Saved,
-    counts: &mut SafetyCounts,
-    mut restore: impl FnMut(&mut B) -> Result<bool, clipboard::ClipboardError>,
+    run: &mut Run<'_>,
+    from: &[u32],
+    mut restore: impl FnMut(&mut B) -> Result<clipboard::Restore, clipboard::ClipboardError>,
 ) -> Result<bool, clipboard::ClipboardError> {
     let mut result = restore(backend);
     for delay in clipboard::RECOVERY_DELAYS_MS {
@@ -932,9 +995,13 @@ fn retry_restore<B: PasteBackend>(
         backend.sleep_ms(delay);
         result = restore(backend);
     }
-    counts.clipboard_borrowed += 1;
+    if let Ok(clipboard::Restore::Restored(Some(next))) = result {
+        lock(run.shared).advance_writes(from, next);
+    }
+    let result = result.map(clipboard::Restore::is_restored);
+    run.counts.clipboard_borrowed += 1;
     let lost = result.map_or(true, |restored| restored && backend.is_private(saved));
-    counts.clipboard_not_restored += u64::from(lost);
+    run.counts.clipboard_not_restored += u64::from(lost);
     result
 }
 
@@ -966,8 +1033,7 @@ fn perform_copy(
     target: Option<u32>,
     wait_ms: u32,
     cancel: &AtomicBool,
-    warning: &mut Option<UiNotice>,
-    counts: &mut SafetyCounts,
+    run: &mut Run<'_>,
 ) -> Result<Option<String>, CopyFailure> {
     let cancelled = || cancel.load(Ordering::SeqCst);
     if cancelled() {
@@ -990,7 +1056,7 @@ fn perform_copy(
         return Err(CopyFailure::Cancelled);
     }
     let sent = backend.send_copy(&send::copy_steps(), cancel, pid, seq0);
-    count_send(backend, pid, counts);
+    count_send(backend, pid, run.counts);
     if !sent {
         return Err(CopyFailure::Cancelled);
     }
@@ -1039,14 +1105,13 @@ fn perform_copy(
         // 다른 프로그램이 소유 창 없이 쓴 글일 수 있으니 복원하지 않고 그대로 둔다.
         return Err(reject(CopyReject::OwnerlessNotItem));
     }
-    let restored = retry_restore(backend, &saved, counts, |backend| {
-        let restored = backend.restore_if_sequence(&saved, seq);
-        restored.map(|done| matches!(done, clipboard::Restore::Restored(_)))
-    });
+    // 복원 번호를 확인한 뒤에만 Ctrl+C 전후에 들어온 쓰기를 모두 이어 간다.
     // Ctrl+C 뒤 요청이 취소되거나 글을 읽지 못해도 복원 실패는 따로 알린다.
-    if let Err(error) = restored {
-        log::warn!("복사 클립보드를 복원하지 못했습니다");
-        *warning = post_send_warning(
+    if let Err(error) = retry_restore(backend, &saved, run, &[seq0, seq], |backend| {
+        backend.restore_if_sequence(&saved, seq)
+    }) {
+        log::warn!("복사 클립보드를 복원하지 못했습니다: {error}");
+        run.warning = post_send_warning(
             crate::copy::action::COPY,
             SendRun::Done,
             Some(&error.to_string()),
@@ -1085,13 +1150,19 @@ fn reject(reason: CopyReject) -> CopyFailure {
     CopyFailure::Rejected(reason)
 }
 
-fn perform_write(backend: &mut impl PasteBackend, text: &str) -> Result<bool, String> {
+fn perform_write(
+    backend: &mut impl PasteBackend,
+    text: &str,
+    expected: u32,
+) -> Result<Option<u32>, String> {
     let (saved, saved_seq) = backend
         .save_with_sequence()
         .map_err(|error| error.to_string())?;
+    if expected == 0 || expected != saved_seq {
+        return Ok(None);
+    }
     backend
         .set_text(&saved, text, saved_seq)
-        .map(|seq| seq.is_some())
         .map_err(|error| error.error)
 }
 
@@ -1393,8 +1464,8 @@ strings = ['only']
             _: &Self::Saved,
             _: &str,
             _: u32,
-        ) -> Result<bool, clipboard::ClipboardError> {
-            Ok(true)
+        ) -> Result<clipboard::Restore, clipboard::ClipboardError> {
+            Ok(clipboard::Restore::Restored(None))
         }
         fn send_copy(&mut self, _: &[Step], _: &AtomicBool, _: u32, _: u32) -> bool {
             unreachable!()

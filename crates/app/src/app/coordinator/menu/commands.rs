@@ -322,13 +322,13 @@ impl Coordinator {
                 return;
             }
         };
-        let launch_sequence = poelab.then(clipboard::sequence);
+        let launch_sequence = clipboard::sequence();
         match link.open(open_url) {
             Ok(level) => {
                 if let Some(level) = level {
-                    self.worker.write(level, "아이템 레벨을");
+                    self.worker.write(level, "아이템 레벨을", launch_sequence);
                 }
-                if let Some(launch_sequence) = launch_sequence {
+                if poelab {
                     self.start_lab_import(cx, launch_sequence);
                 }
             }

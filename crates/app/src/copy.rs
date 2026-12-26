@@ -194,6 +194,9 @@ pub(crate) mod notice {
     /// 무엇을 복사하다 실패했든 이 문구 하나만 쓴다.
     pub const COPY_FAILED: &str = "클립보드에 복사하지 못했습니다";
     pub const CLIPBOARD_READ_FAILED: &str = "클립보드를 읽지 못했습니다. 다시 시도하세요";
+    pub const RESTORE_FAILED: &str = "클립보드를 원래 내용으로 되돌리지 못했습니다";
+    pub const RETRY_CLIPBOARD_NOTE: &str =
+        "메모를 붙이지 않았습니다. 잠시 후 원하는 글을 다시 복사하고 누르세요";
     pub const STACK_COUNT_UNREAD: &str = "중첩 개수를 읽지 못해 재고를 바꾸지 않았습니다";
     pub const POB_COPIED: &str = "PoB 코드를 복사했습니다";
 

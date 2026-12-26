@@ -502,6 +502,7 @@ fn map_tracker_shows_mechanics_and_notes_and_emits_note_actions() {
         cx.debug_bounds("map-tracker-notes:키락 모드 | 보스 (2판)")
             .is_some()
     );
+    let before = exile_platform::clipboard::sequence();
     for selector in [
         "map-tracker-edit-notes",
         "map-tracker-attach-note",
@@ -511,14 +512,15 @@ fn map_tracker_shows_mechanics_and_notes_and_emits_note_actions() {
         cx.simulate_click(center, Modifiers::default());
         cx.run_until_parked();
     }
-    assert_eq!(
-        *events.borrow(),
+    let after = exile_platform::clipboard::sequence();
+    assert!(matches!(
+        events.borrow().as_slice(),
         [
             MapTrackerEvent::EditNotes,
-            MapTrackerEvent::AttachClipboardNote(Some(1)),
+            MapTrackerEvent::AttachClipboardNote { run: Some(1), seq },
             MapTrackerEvent::ClearNotes,
-        ]
-    );
+        ] if seq.wrapping_sub(before) <= after.wrapping_sub(before)
+    ));
     snapshot.notes.clear();
     snapshot.current = None;
     cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot, cx)));

@@ -644,7 +644,7 @@ enum MenuInput {
     /// 맵 메모로 붙일 클립보드 글을 다 읽었다.
     ClipboardNote {
         request: u64,
-        read: Result<Option<String>, exile_platform::clipboard::ClipboardError>,
+        read: Result<Option<MapNote>, &'static str>,
     },
     /// 은신처 알림을 확인할 시각이 됐다. [`exile_core::map_events::MapEvents::hideout_due`]의 번호.
     MapEventDue(u64),

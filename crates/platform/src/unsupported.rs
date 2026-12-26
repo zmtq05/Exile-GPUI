@@ -65,6 +65,10 @@ pub mod capture {
 pub mod clipboard {
     pub use crate::types::{ClipboardError, ClipboardImage, RECOVERY_DELAYS_MS, Restore};
 
+    pub fn sequence() -> u32 {
+        0
+    }
+
     pub fn try_read_text() -> Result<(u32, Option<String>), ClipboardError> {
         Err(ClipboardError::Open)
     }
