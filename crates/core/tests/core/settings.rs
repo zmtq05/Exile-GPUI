@@ -676,6 +676,37 @@ fn invalid_universal_reports_line() {
 }
 
 #[test]
+fn theme_preset_defaults_to_carbon_and_reports_invalid_values_at_their_line() {
+    let file = Path::new("settings.toml");
+    let legacy = Settings::parse(file, "[ui]\nfont_size = 14\n").unwrap();
+    assert_eq!(legacy.ui.theme_preset, ThemePreset::Carbon);
+    assert!(DEFAULT_SETTINGS_TOML.contains("theme_preset = \"carbon\""));
+    let error =
+        Settings::parse(file, "[ui]\nfont_size = 14\ntheme_preset = 'obsidan'\n").unwrap_err();
+    assert_eq!((error.line, error.kind), (3, DiagnosticKind::Parse));
+}
+
+#[test]
+fn theme_preset_live_changes_preserve_comments_and_line_endings() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let before = "[ui]\r\ntheme_preset = \"carbon\" # 테마\r\nfont_size = 21 # 유지\r\n";
+    let after = before.replace("carbon", "obsidian");
+    fs::write(&file, before).unwrap();
+    let base = Settings::parse(&file, before).unwrap().live_settings();
+    let mut next = base.clone();
+    next.ui.theme_preset = ThemePreset::Obsidian;
+    save_live_settings(&file, &base, &next).unwrap();
+    assert_eq!(fs::read_to_string(&file).unwrap(), after);
+    assert_eq!(
+        Settings::parse(&file, &after).unwrap().live_settings(),
+        next
+    );
+    save_live_settings(&file, &next, &base).unwrap();
+    assert_eq!(fs::read_to_string(&file).unwrap(), before);
+}
+
+#[test]
 fn missing_ui_fields_use_physical_font_defaults() {
     let path = Path::new("settings.toml");
     let legacy_text = "[debug]\npanel = true\n";
@@ -684,6 +715,7 @@ fn missing_ui_fields_use_physical_font_defaults() {
         settings.live_settings(),
         LiveSettings {
             ui: DisplaySettings {
+                theme_preset: ThemePreset::Carbon,
                 font_family: "Malgun Gothic".into(),
                 font_size: 14,
                 overlay_opacity: 100,
@@ -993,6 +1025,7 @@ fn cheatsheet_tab_tokens_round_trip_and_restore_only_tabs_for_the_game() {
 fn custom_live() -> LiveSettings {
     LiveSettings {
         ui: DisplaySettings {
+            theme_preset: ThemePreset::Carbon,
             font_family: "Malgun Gothic".into(),
             font_size: 21,
             overlay_opacity: 100,
