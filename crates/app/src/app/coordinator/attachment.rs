@@ -57,11 +57,7 @@ fn remember_game(path: &std::path::Path, detected: GameKind) {
 }
 
 fn game_switch_failed(_: io::Error) -> UiNotice {
-    UiNotice::new(
-        "restart",
-        "게임 전환을 위해 재시작하지 못했습니다",
-        NoticeLevel::Error,
-    )
+    UiNotice::new("restart", notice::GAME_SWITCH_FAILED, NoticeLevel::Error)
 }
 
 /// 게임마다 한 번만 띄운다. 본 뒤에 이 키를 그 게임의 `app.json`에 남긴다.

@@ -8,9 +8,10 @@ use exile_platform::instance::{open_folder, open_url};
 use futures::future::{Either, select};
 use gpui::AsyncApp;
 
-use super::startup::{PublicStartupError, load_settings};
+use super::startup::{PublicStartupError, load_settings, startup_game};
 use crate::{
     app_update::{AppSource, AppUpdateState, LATEST_RELEASE_URL, UpdateEvent},
+    copy::notice,
     datapack_update::{
         PackJob, PackSource, UpdateProgress, UpdateState, UpdateWorker, apply_staged,
     },
@@ -27,7 +28,7 @@ pub(super) enum PackEvent {
     Progress(UpdateEvent),
     /// 사용자가 설정을 고치고 재시도할 수 있는 팩 오류.
     Failed(anyhow::Error),
-    /// 팩이 요구한 새 앱을 받아 두었다. 재시작하지 못하면 이 팩 오류를 보인다.
+    /// 팩이 요구한 새 앱을 받아 두었거나 설정에서 게임이 바뀌었다. 재시작하지 못하면 이 오류를 보인다.
     Restart(anyhow::Error),
     /// `Ok(None)`은 사용자가 취소한 것이다. 세션 복원 오류는 기존처럼 시작을 중단한다.
     Finished(Result<Option<Box<super::Startup>>>),
@@ -75,9 +76,14 @@ pub(super) fn spawn_prepare(
             let (settings, mut notices) = initial.unwrap_or_else(|| {
                 let mut notices = Vec::new();
                 let mut settings = load_settings(&dirs.settings_file, &mut notices);
-                settings.game = source.game;
+                settings.game = startup_game(&source.home, &settings.paths).0;
                 (settings, notices)
             });
+            if settings.game != source.game {
+                // 게임별 폴더와 업데이트 대상도 새로 정해야 한다.
+                let error = PublicStartupError(notice::GAME_SWITCH_FAILED.into());
+                return send(PackEvent::Restart(error.into()));
+            }
             let report = |state| send(PackEvent::Progress(UpdateEvent::Pack(state)));
             let job = PackJob::new(&source, worker, cancelled.clone(), &report);
             let prepared = executable_directory()

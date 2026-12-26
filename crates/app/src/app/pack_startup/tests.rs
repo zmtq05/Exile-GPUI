@@ -250,7 +250,10 @@ async fn failure_stays_open_and_retry_reads_the_settings_again(cx: &mut TestAppC
     let path = fixture();
     fs::write(
         &dirs.settings_file,
-        format!("[paths]\ndatapack_dir = '{}'\n", path.display()),
+        format!(
+            "[paths]\ngame_exe_names = []\ndatapack_dir = '{}'\n",
+            path.display()
+        ),
     )
     .unwrap();
     click(cx, "startup-retry");
@@ -274,6 +277,25 @@ async fn failure_stays_open_and_retry_reads_the_settings_again(cx: &mut TestAppC
     );
     assert!(ready.window.is_some());
     assert!(attempts.none());
+}
+
+#[gpui::test]
+async fn retry_restarts_before_downloading_for_the_wrong_game(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    fs::write(
+        AppDirs::settings_path(home.path()),
+        "[paths]\ngame_exe_names = []\ngame_dir = 'D:/Games/Path of Exile 2'\n",
+    )
+    .unwrap();
+    let (task, attempts, _, events) = failed_once(cx, home.path()).await;
+    let (_worker, progress) = spawn_prepare(source(home.path()), None, None, false);
+    let first = progress.states.recv_blocking().unwrap();
+    assert!(matches!(&first, PackEvent::Restart(error)
+        if error.downcast_ref::<PublicStartupError>().is_some()));
+    events.try_send(first).unwrap();
+
+    assert!(task.await.unwrap().is_none());
+    assert_eq!(attempts.restarts(), 1);
 }
 
 #[gpui::test]
