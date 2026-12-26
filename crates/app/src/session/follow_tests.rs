@@ -182,7 +182,7 @@ fn restart(session: &mut Session) -> Session {
         .collect();
     let bank = SlotBank::new(loaded, active, &pack, &guide).unwrap();
     let mut session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
-    session.reset_log_status();
+    session.attach_log();
     session
 }
 
@@ -195,6 +195,8 @@ fn fresh_attachment_uses_the_saved_layout_until_a_log_gap() {
     let now = gpui::TestAppContext::single().executor().now();
     s.toggle_log_pause(now, None);
     s.toggle_log_pause(now, None);
+    assert_eq!(s.area_for_layout(), None);
+    s.reset_log_status();
     assert_eq!(s.area_for_layout(), None);
     area(&mut s, "1_1_3");
     assert_eq!(s.area_for_layout(), Some(&"1_1_3".into()));

@@ -880,11 +880,15 @@ impl Session {
         true
     }
 
+    pub(crate) fn attach_log(&mut self) {
+        self.reset_log_status();
+        self.layout_waits_for_area = false;
+    }
+
     pub(crate) fn reset_log_status(&mut self) {
         self.reconnect();
         self.log_status = LogStatus::Healthy;
         self.last_observed_area = None;
-        self.layout_waits_for_area = false;
         self.observed_area_hides_guide = None;
         self.guide_peek = false;
         self.last_observed_area_seed = None;
