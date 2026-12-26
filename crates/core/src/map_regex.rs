@@ -86,7 +86,7 @@ fn rule_tokens(patterns: &[&str]) -> String {
             p.split('#')
                 .map(::regex::escape)
                 .collect::<Vec<_>>()
-                .join("[0-9+-]+")
+                .join("[0-9+-]+ *")
         })
         .collect::<Vec<_>>()
         .join("|")
@@ -192,6 +192,19 @@ mod tests {
                 assert_eq!(output.included_ids, expected);
                 assert!(output.skipped_ids.is_empty());
                 check_matches(game, &output, 250);
+            }
+        }
+    }
+
+    #[test]
+    fn thorns_match_with_or_without_space_after_the_number() {
+        let output = generate_avoid_regex(Game::Poe1, &MapModOverrides::new(), Default::default());
+        let chunks = compile(&output, 250);
+        for kind in ["물리", "원소"] {
+            for amount in ["800", "800 "] {
+                let text =
+                    format!("희귀 몬스터가 {kind} 가시를 보유하고 {amount}의 {kind} 피해 반사");
+                assert!(chunks.iter().any(|re| re.is_match(&text)), "{text}");
             }
         }
     }
