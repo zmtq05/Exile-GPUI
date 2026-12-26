@@ -119,8 +119,12 @@ impl Session {
         for (slot, build) in plans {
             let runtime = self.bank.slot_mut(slot).expect("validated slot");
             let view = visible_steps(&guide, &runtime.state.conditions, build.as_ref());
-            runtime.dirty |=
-                RuntimeSlot::relocate_progress(&mut runtime.state.progress, &view, &mut notices);
+            runtime.dirty |= RuntimeSlot::relocate_progress(
+                &mut runtime.state.progress,
+                &mut runtime.follow_saved_area,
+                &view,
+                &mut notices,
+            );
             runtime.build = build;
         }
         self.replace_guide(guide);
@@ -964,7 +968,9 @@ impl Session {
 
     pub(super) fn apply_change(&mut self, change: ProgressChange) -> bool {
         let moved = change.max_changed || change.display_changed;
-        self.bank.current_mut().dirty |= moved;
+        let runtime = self.bank.current_mut();
+        runtime.dirty |= moved;
+        runtime.follow_saved_area &= !moved;
         let (key, text) = match change.notice {
             None => return moved,
             Some(ProgressNotice::StartReached) => ("start-reached", "가이드의 처음입니다".into()),
