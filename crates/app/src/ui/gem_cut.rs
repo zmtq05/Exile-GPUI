@@ -745,8 +745,24 @@ impl GemCutWindow {
         self.window.handle().window_id()
     }
 
-    pub(crate) fn visible(&self) -> bool {
+    fn visible(&self) -> bool {
         self.placement.is_visible() && !self.alt_held
+    }
+
+    pub(crate) fn accepts_search(&self, cx: &impl gpui::AppContext) -> bool {
+        self.visible()
+            && self
+                .window
+                .handle()
+                .read_with(cx, |view, cx| {
+                    let Some((model, generation, unconfirmed)) = &view.model else {
+                        return false;
+                    };
+                    let session = &model.read(cx).session;
+                    session.view_generation() == *generation
+                        && session.character_unconfirmed() == *unconfirmed
+                })
+                .unwrap_or(false)
     }
 
     pub(crate) fn close(mut self, cx: &mut AsyncApp, hook: Option<&HookHandle>) {
@@ -1556,6 +1572,7 @@ pub(crate) mod tests {
         let cx = VisualTestContext::from_window(popup.test_handle(), &app).into_mut();
         cx.simulate_resize(size(px(380.), px(440.)));
         cx.run_until_parked();
+        assert!(popup.accepts_search(cx));
         model.update(cx, |model, cx| {
             model.session.apply_log(
                 &LogEvent::LevelUp {
@@ -1570,6 +1587,10 @@ pub(crate) mod tests {
         click(cx, "gem-cut-gem-화염구");
         cx.read(|cx| assert_eq!(model.read(cx).session.active_state().acquired.len(), 1));
         assert!(closed.get(), "캐릭터가 확인되면 이전 세공 창을 닫아야 한다");
+        assert!(
+            !popup.accepts_search(cx),
+            "닫기 처리 전 이전 목록의 검색 허용"
+        );
     }
 
     #[test]

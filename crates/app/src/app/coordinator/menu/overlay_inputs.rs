@@ -426,7 +426,7 @@ impl Coordinator {
     ) {
         if self.overlays.gem_cut.as_ref().is_some_and(|popup| {
             popup.id() == window
-                && popup.visible()
+                && popup.accepts_search(cx)
                 && self.foreground_epoch.accepts(popup.generation)
         }) && self.attached.as_ref().is_some_and(Attached::in_foreground)
             && self.model.read_with(cx, |m, _| m.debug.game_foreground)
