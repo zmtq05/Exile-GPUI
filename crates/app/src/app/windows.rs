@@ -216,12 +216,6 @@ pub struct PanelVisibilityInput {
     pub quick_note: bool,
 }
 
-impl PanelVisibilityInput {
-    pub(super) fn holds_guide(self) -> bool {
-        self.menu_open || self.slots_open || self.acquire_open
-    }
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PanelVisibility {
     pub guide: bool,
@@ -860,7 +854,7 @@ mod tests {
     }
 
     #[test]
-    fn pinned_notes_require_attach_and_foreground_and_never_hold_guide() {
+    fn pinned_notes_require_attach_and_foreground() {
         for attached in [false, true] {
             for foreground in [false, true] {
                 for notepad_pinned in [false, true] {
@@ -874,17 +868,9 @@ mod tests {
                         panel_visibility(input).notepad,
                         attached && foreground && notepad_pinned
                     );
-                    assert!(!input.holds_guide());
                 }
             }
         }
-        assert!(
-            PanelVisibilityInput {
-                menu_open: true,
-                ..Default::default()
-            }
-            .holds_guide()
-        );
     }
 
     #[test]

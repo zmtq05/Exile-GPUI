@@ -146,16 +146,14 @@ pub(super) enum UpdateRestartAction {
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct UpdateRestartBlockers {
-    settings_open: bool,
+    user_window_open: bool,
     settings_busy: bool,
     /// 파일에 쓰지 못해 앱에만 남은 메모, 알람, 재고가 있다.
     unsaved_notes: bool,
     slots_busy: bool,
     calibration_busy: bool,
     lab_importing: bool,
-    menu_open: bool,
     paste_busy: bool,
-    transient_popup_open: bool,
     map_run_active: bool,
     campaign_timer_running: bool,
     active_notices: bool,
@@ -221,7 +219,6 @@ impl UpdateRestart {
 impl Coordinator {
     fn update_restart_blockers(&self, cx: &AsyncApp) -> UpdateRestartBlockers {
         let can_show_notice = self.alarm_foreground(cx);
-        let slots = self.slots.borrow();
         let (campaign_timer_running, log_paused, slots_unsettled) =
             self.model.read_with(cx, |model, _| {
                 (
@@ -231,20 +228,15 @@ impl Coordinator {
                 )
             });
         UpdateRestartBlockers {
-            settings_open: self.settings_door.open.is_some(),
+            user_window_open: self.any_user_window(cx, true),
             settings_busy: self
                 .settings_store
                 .read_with(cx, |s, _| s.blocks_external_restart()),
             unsaved_notes: self.qol.has_unsaved(cx),
-            slots_busy: slots.is_open() || slots_unsettled,
+            slots_busy: slots_unsettled,
             calibration_busy: self.calibration.is_active() || self.calibration.save.is_some(),
             lab_importing: self.lab.is_importing(),
-            menu_open: self.menu_state.open.is_some(),
             paste_busy: self.worker.has_pending() || !self.outcomes.is_empty(),
-            transient_popup_open: self.overlays.acquire.is_some()
-                || self.overlays.item_menu.is_some()
-                || self.overlays.menu_widget.is_some()
-                || self.overlays.gem_cut.is_some(),
             map_run_active: self.settings.map_tracker.enabled && self.map.tracker.has_active(),
             campaign_timer_running,
             // 이번 바퀴에 끝난 캠페인의 알림은 다음 바퀴에 게시되므로 아직 채널에 있다.
@@ -1139,6 +1131,76 @@ mod update_tests {
     }
 
     #[test]
+    #[cfg(windows)]
+    fn user_window_visible_pins_allow_fade_and_restart() {
+        use super::super::user_window_tests::{attached, coordinator};
+        use crate::app::{PanelVisibilityInput, panel_visibility};
+        use std::time::{Duration, Instant};
+        let mut app = gpui::TestAppContext::single();
+        let mut c = coordinator(&mut app);
+        let cx = app.to_async();
+        c.app_state.saved.value.guide_open = true;
+        for connected in [false, true] {
+            c.attached = connected.then(attached);
+            for foreground in [false, true] {
+                c.model
+                    .update(&mut app, |m, _| m.debug.game_foreground = foreground);
+                for pinned in [false, true] {
+                    c.app_state.saved.value.notepad_visible = pinned;
+                    let notepad_pinned = c.qol.model.update(&mut app, |q, _| {
+                        q.notes.tabs[0].pinned = pinned;
+                        q.notes.has_pinned_tab()
+                    });
+                    c.shown = panel_visibility(PanelVisibilityInput {
+                        attached: connected,
+                        foreground,
+                        guide_open: true,
+                        notepad_pinned,
+                        ..Default::default()
+                    });
+                    assert!(!c.any_user_window(&cx, true));
+                }
+            }
+        }
+        assert!(c.shown.guide && c.shown.notepad);
+        let start = Instant::now();
+        assert!(c.guide_fade(&cx, start).0);
+        assert!(!c.guide_fade(&cx, start + Duration::from_secs(1)).0);
+        let mut state = State::default();
+        let update = pack("new");
+        state.on_ready(update.clone(), true);
+        assert_eq!(
+            state.poll(true, c.update_restart_blockers(&cx).is_blocked()),
+            Action::RestartNow(update)
+        );
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn user_window_restart_waits_for_the_last_close_and_runs_once() {
+        use crate::ui::{map_tracker::MapTrackerWindow, notepad::AlarmWindow};
+        let mut app = gpui::TestAppContext::single();
+        let mut c = super::super::user_window_tests::coordinator(&mut app);
+        let mut cx = app.to_async();
+        let mut state = State::default();
+        let update = pack("new");
+        assert_eq!(state.on_ready(update.clone(), true), Action::None);
+        let mut poll = |c: &super::Coordinator, cx: &gpui::AsyncApp| {
+            state.poll(true, c.update_restart_blockers(cx).is_blocked())
+        };
+        c.overlays.alarm.set_open(AlarmWindow::test_open(&mut app));
+        c.overlays
+            .map_tracker
+            .set_open(MapTrackerWindow::test_open(&mut app));
+        assert_eq!(poll(&c, &cx), Action::None);
+        c.overlays.alarm.take_open().unwrap().close(&mut cx);
+        assert_eq!(poll(&c, &cx), Action::None);
+        c.overlays.map_tracker.take_open().unwrap().close(&mut cx);
+        assert_eq!(poll(&c, &cx), Action::RestartNow(update));
+        assert_eq!(poll(&c, &cx), Action::None);
+    }
+
+    #[test]
     fn each_blocker_defers_restart() {
         use super::UpdateRestartBlockers as Blockers;
         assert!(!Blockers::default().is_blocked());
@@ -1150,15 +1212,13 @@ mod update_tests {
             assert!(blockers.is_blocked());
         }
 
-        check(|b| b.settings_open = true);
+        check(|b| b.user_window_open = true);
         check(|b| b.settings_busy = true);
         check(|b| b.unsaved_notes = true);
         check(|b| b.slots_busy = true);
         check(|b| b.calibration_busy = true);
         check(|b| b.lab_importing = true);
-        check(|b| b.menu_open = true);
         check(|b| b.paste_busy = true);
-        check(|b| b.transient_popup_open = true);
         check(|b| b.map_run_active = true);
         check(|b| b.campaign_timer_running = true);
         check(|b| b.active_notices = true);

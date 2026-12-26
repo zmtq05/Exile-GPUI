@@ -632,7 +632,7 @@ impl Coordinator {
 
     /// 설정 창의 "열린 탭"은 열렸거나 게임 창이 뒤로 가서 접힌 탭이다.
     /// 상류 설정 메뉴는 게임 창 묶음이라 오버레이가 남지만, 이 앱은 설정 창이 앞이면 접는다.
-    fn stash_settings_tab(&self) -> Option<usize> {
+    pub(super) fn stash_settings_tab(&self) -> Option<usize> {
         self.stash
             .open
             .as_ref()
@@ -796,6 +796,28 @@ mod tests {
         let id = state.allocate_id();
         state.opened(id, open, window, Task::ready(()));
         native
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn user_window_stash_counts_across_suspension_until_closed() {
+        let mut app = gpui::TestAppContext::single();
+        let mut c = super::super::user_window_tests::coordinator(&mut app);
+        let mut cx = app.to_async();
+        let _stash = show(
+            &mut app,
+            &mut c.stash,
+            StashTab {
+                index: 0,
+                raised: None,
+            },
+        );
+        assert!(c.any_user_window(&cx, true));
+        c.stash.suspend(&mut cx);
+        assert!(c.open_stash_group().is_none());
+        assert!(c.any_user_window(&cx, true));
+        c.close_stash(&mut cx);
+        assert!(!c.any_user_window(&cx, true));
     }
 
     #[cfg(windows)]

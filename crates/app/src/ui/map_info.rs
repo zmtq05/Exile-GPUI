@@ -1241,6 +1241,44 @@ mod tests {
         });
     }
 
+    impl super::MapInfoWindow {
+        pub(crate) fn test_open(app: &mut gpui::TestAppContext) -> Self {
+            let view = super::MapInfoView::new(
+                super::MapReport {
+                    title: String::new(),
+                    item_rarity: None,
+                    tier: None,
+                    quantity: None,
+                    atlas_loot: None,
+                    rarity: None,
+                    pack_size: None,
+                    waystone: None,
+                    unidentified: false,
+                    corrupted: false,
+                    explicit_lines: 0,
+                    mods: vec![],
+                    unknown_mods: vec![],
+                },
+                false,
+            );
+            Self {
+                size: super::Rc::clone(&view.size),
+                window: super::OverlayWindow::test_window(
+                    app,
+                    crate::overlay::WindowTheme::Overlay(super::OverlayKind::MapInfo),
+                    view,
+                ),
+                _subscription: gpui::Subscription::new(|| {}),
+                ignores_outside_clicks: false,
+                digits: Some(7),
+                watch: None,
+                font_size: 14,
+                cursor: None,
+                placed: None,
+            }
+        }
+    }
+
     #[test]
     fn flask_keys_are_blocked_only_over_the_placed_window() {
         use exile_core::input::scene::{DigitTarget, Digits};
@@ -1254,45 +1292,13 @@ mod tests {
                 overlay_font_sizes: Default::default(),
             })
         });
-        let view = super::MapInfoView::new(
-            super::MapReport {
-                title: String::new(),
-                item_rarity: None,
-                tier: None,
-                quantity: None,
-                atlas_loot: None,
-                rarity: None,
-                pack_size: None,
-                waystone: None,
-                unidentified: false,
-                corrupted: false,
-                explicit_lines: 0,
-                mods: vec![],
-                unknown_mods: vec![],
-            },
-            false,
-        );
         let rect = super::PhysicalRect {
             x: 10,
             y: 20,
             width: 400,
             height: 300,
         };
-        let mut popup = super::MapInfoWindow {
-            size: super::Rc::clone(&view.size),
-            window: super::OverlayWindow::test_window(
-                &mut app,
-                crate::overlay::WindowTheme::Overlay(super::OverlayKind::MapInfo),
-                view,
-            ),
-            _subscription: gpui::Subscription::new(|| {}),
-            ignores_outside_clicks: false,
-            digits: Some(7),
-            watch: None,
-            font_size: 14,
-            cursor: None,
-            placed: None,
-        };
+        let mut popup = super::MapInfoWindow::test_open(&mut app);
         assert_eq!(popup.digit_keys(), None);
         popup.placed = Some(rect);
         assert_eq!(

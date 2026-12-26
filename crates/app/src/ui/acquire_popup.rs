@@ -430,6 +430,41 @@ fn purchase_surface(
 }
 
 impl AcquireWindow {
+    #[cfg(all(test, windows))]
+    pub(crate) fn test_open(
+        app: &mut gpui::TestAppContext,
+        model: Entity<SessionModel>,
+        purchase: Rc<Purchase>,
+    ) -> Self {
+        let measured = Rc::default();
+        let digits = purchase.rows.len() as u8;
+        let generation = purchase.generation;
+        let window = app
+            .update(|cx| {
+                OverlayWindow::open_test_window(cx, WindowTheme::Global, |_, cx| {
+                    AcquireView::new(
+                        model,
+                        purchase,
+                        640,
+                        Rc::clone(&measured),
+                        Rc::new(|_, _| {}),
+                        cx,
+                    )
+                })
+            })
+            .unwrap();
+        Self {
+            window,
+            digits,
+            generation,
+            measured,
+            client_width: 640,
+            needs_initial_placement: true,
+            placed: None,
+            drag: None,
+        }
+    }
+
     pub(crate) fn surface(&self) -> Option<Surface> {
         purchase_surface(
             self.window.hwnd(),

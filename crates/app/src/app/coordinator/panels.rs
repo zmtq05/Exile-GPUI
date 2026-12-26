@@ -377,15 +377,48 @@ impl Coordinator {
         }
     }
 
-    pub(super) fn sync_panels(
-        &mut self,
-        cx: &mut AsyncApp,
-        prev_select_size: (u32, u32),
-        prev_guide_size: PhysicalSize,
-        prev_debug_height: u32,
-        guide_client_changed: bool,
-    ) -> (Option<Instant>, bool) {
-        self.sync_hold_view(cx);
+    pub(super) fn any_user_window(&self, cx: &AsyncApp, include_tab: bool) -> bool {
+        use SurfaceKind::*;
+        let overlays = &self.overlays;
+        let qol = &self.qol.model;
+        let attached = self.attached.is_some();
+        let user_opened = |kind| match kind {
+            Guide | StickyNote => false,
+            MapTracker => overlays.map_tracker.is_open(),
+            // 전경을 잃어도 펼친 노트가 가이드와 함께 돌아와야 한다.
+            PobNotes => {
+                attached
+                    && self.settings.guide.enabled
+                    && self.pob_notes.read_with(cx, |v, _| v.expanded())
+                    && self
+                        .model
+                        .read_with(cx, |m, _| self.app_state.guide_visible(&m.session))
+            }
+            Acquire => overlays.acquire.is_some(),
+            GemLinks => overlays.gem_links.is_some(),
+            Essence => overlays.essence_table.is_some(),
+            Layout => overlays.guide_hint.displayed(include_tab),
+            Search => self.menu_state.open.is_some(),
+            QuickNote => attached && qol.read_with(cx, |q, _| q.has_quick_draft()),
+            Calibration => self.calibration.phase.editor_id().is_some(),
+            MenuWidget => overlays.menu_widget.is_some(),
+            ItemMenu => overlays.item_menu.is_some(),
+            GemCut => overlays.gem_cut.is_some(),
+            MapInfo => overlays.map_info.is_some(),
+            Alarm => overlays.alarm.is_open(),
+            Stash => self.stash_settings_tab().is_some(),
+            GuideSelect => self.slots.borrow().is_open(),
+            CheatSheet => overlays.cheatsheet.is_open(),
+            Anoints => overlays.anoints.is_open(),
+        };
+        self.settings_door.open.is_some()
+            || (attached && self.app_state.debug_open)
+            || overlays.tree.displayed()
+            || self.rune_ninja.is_open()
+            || SurfaceKind::ALL.into_iter().any(user_opened)
+    }
+
+    pub(super) fn guide_fade(&mut self, cx: &AsyncApp, now: Instant) -> (bool, Option<Instant>) {
         let fade_timeout = if self.settings.guide.enabled
             && self.attached.is_some()
             && self.app_state.saved.value.guide_open
@@ -398,10 +431,41 @@ impl Coordinator {
         } else {
             None
         };
-        let menu_open = self.menu_state.open.is_some();
-        let slots_open = self.slots.borrow().is_open();
-        let popup_open = self.paste_state.popup.is_some() && self.overlays.acquire.is_some();
-        let gem_links_open = self.overlays.gem_links.is_some();
+        let tab = self.overlays.hold_view.as_ref();
+        // 모아 보기 배치도만으로는 이미 숨은 가이드를 다시 띄우지 않는다.
+        let include_tab = self.shown.guide || tab.is_none();
+        let user_window_open = fade_timeout.is_some() && self.any_user_window(cx, include_tab);
+        self.model.read_with(cx, |model, _| {
+            let placement = self.windows.guide_placement;
+            let hold = model.session.guide_paused()
+                || model.session.guide_hidden_by_area()
+                || user_window_open
+                || self.guide_mover.dragging()
+                || tab.is_some_and(|hold| hold.faded_guide)
+                || (placement.is_none() && !model.debug.game_foreground);
+            let (visible, next) = self.app_state.guide_fade.update(
+                now,
+                fade_timeout,
+                &model.session,
+                placement,
+                hold,
+            );
+            (
+                visible && self.app_state.guide_visible(&model.session),
+                next,
+            )
+        })
+    }
+
+    pub(super) fn sync_panels(
+        &mut self,
+        cx: &mut AsyncApp,
+        prev_select_size: (u32, u32),
+        prev_guide_size: PhysicalSize,
+        prev_debug_height: u32,
+        guide_client_changed: bool,
+    ) -> (Option<Instant>, bool) {
+        self.sync_hold_view(cx);
         let old_quick_note = std::mem::take(&mut self.windows.quick_note);
         let (has_pins, rows, quick_note) = self.qol.model.read_with(cx, |data, _| {
             (
@@ -412,63 +476,12 @@ impl Coordinator {
         });
         self.windows.notepad_rows = rows;
         self.windows.quick_note = quick_note;
-        let notepad = Feature::Notepad.is_on(&self.settings);
-        let panel_input = PanelVisibilityInput {
-            menu_open,
-            slots_open,
-            acquire_open: popup_open,
-            has_pob_notes: self.windows.notes_size.is_some(),
-            notepad_pinned: self.app_state.notepad_visible(
-                &self.settings.qol,
-                self.overlays
-                    .hold_view
-                    .as_ref()
-                    .is_some_and(|hold| hold.notepad),
-            ) && has_pins
-                && self
-                    .attached
-                    .as_ref()
-                    .is_some_and(|current| current.in_foreground()),
-            quick_note: notepad && self.windows.quick_note != QuickPanel::Hidden,
-            ..Default::default()
-        };
-        let notes_open = self.pob_notes.read_with(cx, |view, _| view.expanded());
-        let (foreground, active_slot, fade_visible, next_fade_check, gem_pob_help_available) =
+        let (fade_visible, next_fade_check) = self.guide_fade(cx, Instant::now());
+        let (foreground, active_slot, gem_pob_help_available) =
             self.model.read_with(cx, |model, _| {
-                let foreground = model.debug.game_foreground;
-                let placement = self.windows.guide_placement;
-                let hold = model.session.guide_paused()
-                    || model.session.guide_hidden_by_area()
-                    || panel_input.holds_guide()
-                    || gem_links_open
-                    || self.overlays.gem_cut.is_some()
-                    || self.overlays.item_menu.is_some()
-                    || self.overlays.map_info.is_some()
-                    || self.overlays.cheatsheet.is_open()
-                    || self.overlays.anoints.is_open()
-                    || self.overlays.alarm.is_open()
-                    || self.overlays.map_tracker.is_open()
-                    || self.overlays.menu_widget.is_some()
-                    || notes_open
-                    || self.guide_mover.dragging()
-                    || self
-                        .overlays
-                        .hold_view
-                        .as_ref()
-                        .is_some_and(|hold| hold.faded_guide)
-                    || (placement.is_none() && !foreground);
-                let (visible, next) = self.app_state.guide_fade.update(
-                    Instant::now(),
-                    fade_timeout,
-                    &model.session,
-                    placement,
-                    hold,
-                );
                 (
-                    foreground,
+                    model.debug.game_foreground,
                     model.session.active_slot(),
-                    visible && self.app_state.guide_visible(&model.session),
-                    next,
                     model.session.gem_pob_help_available(),
                 )
             });
@@ -483,7 +496,22 @@ impl Coordinator {
                     .attached
                     .as_ref()
                     .is_some_and(|a| game::foreground_pid() == Some(a.game.pid)),
-            ..panel_input
+            menu_open: self.menu_state.open.is_some(),
+            slots_open: self.slots.borrow().is_open(),
+            has_pob_notes: self.windows.notes_size.is_some(),
+            notepad_pinned: self.app_state.notepad_visible(
+                &self.settings.qol,
+                self.overlays
+                    .hold_view
+                    .as_ref()
+                    .is_some_and(|hold| hold.notepad),
+            ) && has_pins
+                && self
+                    .attached
+                    .as_ref()
+                    .is_some_and(|current| current.in_foreground()),
+            quick_note: Feature::Notepad.is_on(&self.settings)
+                && self.windows.quick_note != QuickPanel::Hidden,
         });
         self.place_acquire(cx, desired.acquire, active_slot);
         if self.paste_state.popup.is_none() {

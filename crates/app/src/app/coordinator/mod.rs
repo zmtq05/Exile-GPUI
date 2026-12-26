@@ -15,6 +15,8 @@ mod safety;
 mod settings_apply;
 mod stash_ninja;
 mod tray;
+#[cfg(all(test, windows))]
+mod user_window_tests;
 
 use std::{
     cell::{Cell, RefCell},

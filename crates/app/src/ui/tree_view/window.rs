@@ -81,6 +81,38 @@ pub(super) struct TreeWindow {
     pub(super) overview: bool,
 }
 
+#[cfg(all(test, windows))]
+impl super::TreeOverlay {
+    pub(crate) fn test_open(&mut self, app: &mut gpui::TestAppContext, rect: PhysicalRect) {
+        let session = super::tests::session_for("header");
+        let (pair, tref) = super::selected_tree(&session, None).unwrap();
+        let data = super::TreeData::from_json(
+            br#"{"nodes":{"1":{"group":1}},"groups":{"1":{"x":0,"y":0}},"constants":{"orbitRadii":[],"skillsPerOrbit":[]}}"#,
+        ).unwrap();
+        let view = TreeView::new(&session, pair, &tref, data.into(), 100, 100, rect.height);
+        let window = OverlayWindow::test_window(app, WindowTheme::Global, view);
+        let tree = window.handle().update(app, |_, _, cx| cx.entity()).unwrap();
+        let header = OverlayWindow::test_window(app, WindowTheme::Global, TreeHeaderView { tree });
+        self.window = Some(TreeWindow {
+            window,
+            header,
+            header_rect: None,
+            header_width: None,
+            header_font: (14, 1.),
+            rect,
+            applied_rect: None,
+            bounds: None,
+            anchor: None,
+            client_height: rect.height,
+            tree_scale: 100,
+            visible: true,
+            alt_held: false,
+            drag: None,
+            overview: false,
+        });
+    }
+}
+
 impl TreeWindow {
     pub(super) fn layout(&self) -> TreeLayout {
         TreeLayout {

@@ -1,7 +1,17 @@
 use crate::geometry::{PhysicalPoint, PhysicalRect};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SurfaceKind {
+macro_rules! surface_kinds {
+    ($($kind:ident),* $(,)?) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum SurfaceKind { $($kind),* }
+
+        impl SurfaceKind {
+            pub const ALL: [Self; [$(stringify!($kind)),*].len()] = [$(Self::$kind),*];
+        }
+    };
+}
+
+surface_kinds![
     Guide,
     StickyNote,
     MapTracker,
@@ -22,7 +32,7 @@ pub enum SurfaceKind {
     GuideSelect,
     CheatSheet,
     Anoints,
-}
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SurfaceId {
@@ -246,29 +256,6 @@ mod tests {
     use super::*;
     use SurfaceKind::*;
 
-    const ALL: [SurfaceKind; 20] = [
-        Guide,
-        StickyNote,
-        MapTracker,
-        PobNotes,
-        Acquire,
-        GemLinks,
-        Essence,
-        Layout,
-        Search,
-        QuickNote,
-        Calibration,
-        MenuWidget,
-        ItemMenu,
-        GemCut,
-        MapInfo,
-        Alarm,
-        Stash,
-        GuideSelect,
-        CheatSheet,
-        Anoints,
-    ];
-
     #[test]
     fn every_ordered_stack_of_three() {
         let rect = PhysicalRect {
@@ -403,11 +390,11 @@ mod tests {
             }
         };
         check(&[]);
-        for a in ALL {
+        for a in SurfaceKind::ALL {
             check(&[a]);
-            for b in ALL.into_iter().filter(|&b| b != a) {
+            for b in SurfaceKind::ALL.into_iter().filter(|&b| b != a) {
                 check(&[a, b]);
-                for c in ALL.into_iter().filter(|&c| c != a && c != b) {
+                for c in SurfaceKind::ALL.into_iter().filter(|&c| c != a && c != b) {
                     check(&[a, b, c]);
                 }
             }

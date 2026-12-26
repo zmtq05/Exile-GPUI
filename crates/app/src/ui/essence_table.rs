@@ -330,6 +330,16 @@ pub(crate) struct EssenceTableWindow {
 }
 
 impl EssenceTableWindow {
+    #[cfg(all(test, windows))]
+    pub(crate) fn test_open(app: &mut gpui::TestAppContext) -> Self {
+        let table = exile_core::essence::poe1_table_for("Shrieking Essence of Zeal").unwrap();
+        let view = EssenceTableView::new(table);
+        Self {
+            placed: Rc::clone(&view.placed),
+            window: OverlayWindow::test_window(app, WindowTheme::Global, view),
+        }
+    }
+
     /// 표를 열고 바로 보인다. 커서를 둔 칸을 알아야 하므로 마우스를 받는 창이다.
     pub(crate) fn open(
         cx: &mut AsyncApp,

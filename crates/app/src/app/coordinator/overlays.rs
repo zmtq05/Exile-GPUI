@@ -494,6 +494,13 @@ impl HintHold {
 }
 
 impl GuideHint {
+    pub(super) fn displayed(&self, include_tab: bool) -> bool {
+        std::iter::once(&self.layout)
+            .chain(include_tab.then_some(&self.hint))
+            .filter_map(|slot| slot.hold.as_ref())
+            .any(|hold| !hold.windows.is_empty() || matches!(hold.stage, HintStage::Lab(_)))
+    }
+
     fn slot(&mut self, layout: bool) -> &mut PictureHold {
         if layout {
             &mut self.layout
@@ -1306,6 +1313,114 @@ mod tests {
             })
         });
         app
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn user_window_tab_layout_respects_faded_guide_setting() {
+        use super::super::user_window_tests::{attached, coordinator};
+        use std::{
+            sync::Arc,
+            time::{Duration, Instant},
+        };
+        for reveal in [false, true] {
+            let mut app = gpui::TestAppContext::single();
+            let mut c = coordinator(&mut app);
+            let mut cx = app.to_async();
+            c.attached = Some(attached());
+            c.app_state.saved.value.guide_open = true;
+            let settings = Arc::make_mut(&mut c.settings);
+            settings.hold_view.faded_guide = reveal;
+            settings.hold_view.zone_layout = true;
+            let start = Instant::now();
+            let expired = start + Duration::from_secs(2);
+            assert!(c.guide_fade(&cx, start).0);
+            assert!(!c.guide_fade(&cx, expired).0);
+            c.hold_view_key(&mut cx, ActionPhase::Long, 1);
+            c.overlays
+                .guide_hint
+                .key(&mut cx, ActionKey::GuideHint, ActionPhase::Long, 1);
+            let hold = c.overlays.guide_hint.holds().next().unwrap();
+            hold.stage = HintStage::Shown;
+            hold.windows.push(GuideHintWindow::test_layout(&mut app));
+            assert!(c.any_user_window(&cx, true));
+            assert_eq!(c.guide_fade(&cx, expired).0, reveal);
+            c.shown.guide = true;
+            assert!(c.guide_fade(&cx, expired).0);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn user_window_hint_counts_only_while_displayed() {
+        let mut app = gpui::TestAppContext::single();
+        let mut c = super::super::user_window_tests::coordinator(&mut app);
+        let mut cx = app.to_async();
+        for key in [ActionKey::GuideHint, ActionKey::ZoneLayout] {
+            c.overlays
+                .guide_hint
+                .key(&mut cx, key, ActionPhase::Long, 1);
+            assert!(!c.any_user_window(&cx, true));
+            let hold = c.overlays.guide_hint.holds().next().unwrap();
+            hold.stage = HintStage::Shown;
+            hold.windows.push(GuideHintWindow::test_layout(&mut app));
+            assert!(c.any_user_window(&cx, true));
+            c.overlays.guide_hint.holds().next().unwrap().reload();
+            assert!(c.any_user_window(&cx, true));
+            c.overlays
+                .guide_hint
+                .key(&mut cx, key, ActionPhase::Release, 1);
+            assert!(!c.any_user_window(&cx, true));
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn user_window_each_popup_blocks_on_its_own() {
+        use crate::ui::{anoints::AnointsWindow, notepad::AlarmWindow};
+        use exile_platform::Hwnd;
+        let mut app = gpui::TestAppContext::single();
+        let mut c = super::super::user_window_tests::coordinator(&mut app);
+        let mut cx = app.to_async();
+        c.shown.guide = true;
+        c.shown.notepad = true;
+        c.overlays.alarm.queue();
+        assert!(!c.any_user_window(&cx, true));
+        c.overlays.alarm.set_open(AlarmWindow::test_open(&mut app));
+        assert!(c.any_user_window(&cx, true));
+        c.overlays.alarm.take_open().unwrap().close(&mut cx);
+        c.overlays
+            .anoints
+            .set_open(AnointsWindow::test_open(&mut app, Hwnd(0)));
+        assert!(c.any_user_window(&cx, true));
+        c.overlays.anoints.take_open().unwrap().close(&mut cx);
+        c.overlays
+            .cheatsheet
+            .set_open(CheatSheetWindow::test_open(&mut app, Hwnd(0)));
+        assert!(c.any_user_window(&cx, true));
+        c.close_cheatsheet(&mut cx);
+        c.overlays.gem_links = Some(links_popup(&mut app, Hwnd(0), |_| {}));
+        assert!(c.any_user_window(&cx, true));
+        c.overlays.gem_links.take().unwrap().close(&mut cx);
+        let native = crate::overlay::TestHwnd::hidden();
+        let (cut_app, cut) = crate::ui::gem_cut::tests::native_cut_window(native.hwnd());
+        c.overlays.gem_cut = Some(cut);
+        assert!(c.any_user_window(&cx, true));
+        c.overlays
+            .gem_cut
+            .take()
+            .unwrap()
+            .close(&mut cut_app.to_async(), None);
+        c.menu_state.open = Some(crate::omni::MenuRequest::All);
+        assert!(c.any_user_window(&cx, true));
+        c.slots
+            .borrow_mut()
+            .open(&mut c.menu_state, &mut c.paste_state);
+        assert!(c.menu_state.open.is_none());
+        assert!(c.any_user_window(&cx, true));
+        c.model
+            .update(&mut app, |m, _| c.slots.borrow_mut().close(&mut m.session));
+        assert!(!c.any_user_window(&cx, true));
     }
 
     #[test]

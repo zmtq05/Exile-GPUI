@@ -174,6 +174,42 @@ pub(super) struct OpenSettings {
 }
 
 impl OpenSettings {
+    #[cfg(all(test, windows))]
+    pub(super) fn test_open(
+        app: &mut gpui::TestAppContext,
+        settings: Entity<SettingsStore>,
+        model: Entity<SessionModel>,
+    ) -> Self {
+        let window = app
+            .update(|cx| {
+                OverlayWindow::open_test_window(
+                    cx,
+                    crate::overlay::WindowTheme::Global,
+                    |window, cx| {
+                        SettingsWindow::new(
+                            settings,
+                            model,
+                            vec![],
+                            SettingsSection::General,
+                            window,
+                            cx,
+                        )
+                    },
+                )
+            })
+            .unwrap();
+        Self {
+            character: window
+                .handle()
+                .read_with(app, |view, _| view.character.clone())
+                .unwrap(),
+            window,
+            _events: std::array::from_fn(|_| Subscription::new(|| {})),
+            close_requested: Rc::default(),
+            resize: Task::ready(()),
+        }
+    }
+
     pub(super) fn hwnd(&self) -> Hwnd {
         self.window.hwnd()
     }
