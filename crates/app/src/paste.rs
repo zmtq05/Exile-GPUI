@@ -733,9 +733,8 @@ fn process(
     let target = job.target;
     let cancel = &job.cancel;
     if let Request::Write { text, label, seq } = &job.request {
-        let outcome = match perform_write(backend, text, *seq) {
-            Ok(Some(next)) => {
-                lock(shared).advance_writes(&[*seq], next);
+        let outcome = match perform_write(backend, shared, text, *seq) {
+            Ok(Some(_)) => {
                 log::info!("클립보드 쓰기 outcome=Written");
                 PasteOutcome::Written { label }
             }
@@ -1234,18 +1233,24 @@ fn reject(reason: CopyReject) -> CopyFailure {
 
 fn perform_write(
     backend: &mut impl PasteBackend,
+    shared: &Mutex<State>,
     text: &str,
     expected: u32,
 ) -> Result<Option<u32>, String> {
     let (saved, [opened, saved_seq]) = backend
         .save_with_sequence()
         .map_err(|error| error.to_string())?;
+    lock(shared).advance_writes(&[opened], saved_seq);
     if expected == 0 || expected != opened {
         return Ok(None);
     }
-    backend
+    let published = backend
         .set_text(&saved, text, saved_seq)
-        .map_err(|error| error.error)
+        .map_err(|error| error.error)?;
+    if let Some(next) = published {
+        lock(shared).advance_writes(&[saved_seq], next);
+    }
+    Ok(published)
 }
 
 pub struct PasteSelection {

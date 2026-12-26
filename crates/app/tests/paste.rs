@@ -564,6 +564,29 @@ fn writes_follow_a_clipboard_rendered_while_it_was_saved() {
 }
 
 #[test]
+fn stale_write_rendering_the_clipboard_keeps_newer_writes_valid() {
+    let mut fake = Fake::new();
+    fake.rendered_on_save = 2;
+    fake.modifiers = false;
+    let (entered, waiting) = mpsc::channel();
+    let (release, gate) = mpsc::channel();
+    fake.modifiers_blocked = Some((entered, gate));
+    let (worker, rx) = start(fake);
+    worker.submit(request(1, "blocked"));
+    waiting.recv_timeout(Duration::from_secs(10)).unwrap();
+    worker.write("stale".into(), "old", 4);
+    worker.write("first".into(), "one", 5);
+    worker.write("second".into(), "two", 5);
+    release.send(()).unwrap();
+    assert_eq!(receive(&rx), PasteOutcome::ModifiersHeld { id: 1 });
+    worker.stop();
+    assert_eq!(receive(&rx), PasteOutcome::WriteSkipped { label: "old" });
+    for label in ["one", "two"] {
+        assert_eq!(receive(&rx), PasteOutcome::Written { label });
+    }
+}
+
+#[test]
 fn queued_writes_follow_a_verified_omni_restore_and_each_other() {
     for replaced in [false, true] {
         let mut fake = Fake::new();
