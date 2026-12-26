@@ -42,6 +42,12 @@ fn valid_guide() -> Guide {
     read_guide_files(&guide_files_in(&fixtures().join("guide/valid"))).unwrap()
 }
 
+fn import_session(pack: DataPack) -> Session {
+    let guide = valid_guide();
+    let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
+    Session::new(Arc::new(pack), guide, bank, &Settings::default()).unwrap()
+}
+
 #[test]
 fn import_summary_reports_availability_or_just_success_without_a_build() {
     let counts = AvailabilityCounts {
@@ -54,7 +60,7 @@ fn import_summary_reports_availability_or_just_success_without_a_build() {
         summary,
         UiNotice::new(
             "pob-import-summary",
-            "PoB를 불러왔습니다 | 젬 6개(획득 2, 획득 불가 1, 미상 3)",
+            "PoB를 불러왔습니다 | 젬 6개(획득 가능 2, 획득 불가 1, 미상 3)",
             NoticeLevel::Success,
         )
     );
@@ -63,6 +69,30 @@ fn import_summary_reports_availability_or_just_success_without_a_build() {
         "PoB를 불러왔습니다 | 젬 0개"
     );
     assert_eq!(import_summary(None, &[], 0, 0).text, "PoB를 불러왔습니다");
+}
+
+#[test]
+fn import_distinguishes_available_gems_from_acquired_gems() {
+    let mut session = import_session(mini_pack());
+    let raw = r#"<PathOfBuilding><Build className="Witch"/>
+        <Skills activeSkillSet="1"><SkillSet id="1">
+        <Skill><Gem nameSpec="Flame Dash"/></Skill>
+        </SkillSet></Skills></PathOfBuilding>"#
+        .to_owned();
+    let pob = exile_core::pob::parse(&raw, session.pack()).unwrap();
+    let token = session.begin_import(ImportTarget::Current).unwrap();
+    let job = session.bank.take_import(token).unwrap();
+    let summary = session
+        .apply_import(job, Ok(ImportedPob { raw, pob }), "fixture")
+        .unwrap();
+    assert_eq!(
+        summary.text,
+        "PoB를 불러왔습니다 | 젬 1개(획득 가능 1, 획득 불가 0, 미상 0)"
+    );
+    assert_eq!(
+        crate::ui::character_settings::gem_plan_counts(&session),
+        Some((0, 1))
+    );
 }
 
 #[test]
@@ -901,28 +931,46 @@ fn poe2_xp_warns_before_the_higher_level_dream_of_oriana() {
     );
 }
 
-#[test]
-fn reimport_preserves_the_level_and_picks_the_tree_for_it() {
-    let pack = Arc::new(tree_pack());
-    let guide = valid_guide();
-    let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
-    let mut session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
-    session.apply_log(&level_event("FixtureCharacter", 42), 0);
-    session.set_tree_stage(5).unwrap();
-    assert!(session.set_gem_cut_only_eligible(true));
-    // 13점은 12레벨, 60점은 50레벨에 다 찍는다.
-    let trees = [("3 - A", 13), ("2 - B", 60), ("1 - C", 90)]
+fn import_trees(session: &mut Session, [a, b, c]: [u32; 3]) {
+    let trees = [("3 - A", a), ("2 - B", b), ("1 - C", c)]
         .map(|(title, points)| tree_spec(title, points))
         .concat();
     let raw = format!(
         r#"<PathOfBuilding><Build className="Witch"/><Skills activeSkillSet="1"><SkillSet id="1"/></Skills><Tree>{trees}</Tree></PathOfBuilding>"#
     );
-    let pob = exile_core::pob::xml::parse_xml(raw.as_bytes(), session.pack()).unwrap();
+    let pob = exile_core::pob::parse(&raw, session.pack()).unwrap();
     let token = session.begin_import(ImportTarget::Current).unwrap();
     assert!(session.finish_import(token, Ok(ImportedPob { raw, pob }), "fixture"));
+}
+
+#[test]
+fn reimport_without_a_level_starts_at_the_first_tree() {
+    let mut session = import_session(tree_pack());
+    import_trees(&mut session, [10, 30, 50]);
+    session.set_tree_stage(2).unwrap();
+    assert_eq!(session.active_state().tree_stage, 2);
+
+    import_trees(&mut session, [13, 60, 90]);
+    assert_eq!(session.active_state().tree_stage, 0);
+    session.apply_log(&level_event("FixtureCharacter", 12), 0);
+    assert_eq!(session.active_state().tree_stage, 1);
+}
+
+#[test]
+fn reimport_preserves_the_level_and_picks_the_tree_for_it() {
+    let mut session = import_session(tree_pack());
+    session.apply_log(&level_event("FixtureCharacter", 42), 0);
+    session.set_tree_stage(5).unwrap();
+    assert!(session.set_gem_cut_only_eligible(true));
+    // 13점은 12레벨, 60점은 50레벨에 다 찍는다.
+    import_trees(&mut session, [13, 60, 90]);
     assert_eq!(session.active_state().last_level, Some(42));
     assert_eq!(session.active_state().tree_stage, 1);
     assert!(session.active_state().gem_cut_only_eligible);
+
+    // 빈 트리에는 시작 레벨이 없어 이전 단계가 남으면 안 된다.
+    import_trees(&mut session, [0; 3]);
+    assert_eq!(session.active_state().tree_stage, 0);
 }
 
 fn poe2_pack_with_town() -> Arc<DataPack> {

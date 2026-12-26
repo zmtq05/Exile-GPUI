@@ -334,7 +334,9 @@ fn import_summary(
         let total = yes + no + unknown;
         text.push_str(&format!(" | 젬 {total}개"));
         if total > 0 {
-            text.push_str(&format!("(획득 {yes}, 획득 불가 {no}, 미상 {unknown})"));
+            text.push_str(&format!(
+                "(획득 가능 {yes}, 획득 불가 {no}, 미상 {unknown})"
+            ));
         }
     }
     if !unresolved.is_empty() {
@@ -894,13 +896,11 @@ impl Session {
         }
         state.skill_set_selection = initial_skill_selection(&imported.pob);
         state.tree_selection = initial_tree_selection(&imported.pob);
-        if let Some(stage) = state
+        state.tree_stage = state
             .last_level
             .and_then(|level| imported.pob.tree_for_level(level, &state.tree_selection))
             .and_then(|index| u32::try_from(index).ok())
-        {
-            state.tree_stage = stage;
-        }
+            .unwrap_or_default();
         state.pob = Some(PobRaw {
             raw: imported.raw,
             imported_at: stamp.into(),
