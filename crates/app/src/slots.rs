@@ -608,7 +608,10 @@ impl RuntimeSlot {
             return Err(notice::NO_VISIBLE_STEP.into());
         }
         if !state.progress.has_position() {
-            state.progress = Progress::start(&view);
+            state.progress = Progress {
+                last_area: state.progress.last_area.take(),
+                ..Progress::start(&view)
+            };
         }
         state.progress.last_manual_at = None;
         // 꺼진 가이드도 읽혀 있으면 슬롯 선택 알림·PoB 메모가 표시 위치를 쓰므로 그 가이드에 맞춘다.
