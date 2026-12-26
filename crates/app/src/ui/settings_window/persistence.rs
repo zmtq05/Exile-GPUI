@@ -370,16 +370,14 @@ impl SettingsStore {
         if self.quitting || live == *self.live {
             return;
         }
-        let font_changed = live.ui.font_family != self.live.ui.font_family;
         if live.ui != self.live.ui {
             let theme = cx.global_mut::<Theme>();
-            if font_changed {
-                theme.font_family = live.ui.font_family.clone().into();
-            }
-            theme.font_size = live.ui.font_size;
-            theme.overlay_opacity = live.ui.overlay_opacity;
-            theme.overlay_opacities = live.ui.overlay_opacities;
-            theme.overlay_font_sizes = live.ui.overlay_font_sizes;
+            let family = if live.ui.font_family != self.live.ui.font_family {
+                live.ui.font_family.clone().into()
+            } else {
+                theme.font_family.clone()
+            };
+            *theme = Theme::new(family, &live.ui);
             cx.refresh_windows();
         }
         self.live = Arc::new(live);

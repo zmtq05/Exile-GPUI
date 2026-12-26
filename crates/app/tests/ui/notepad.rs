@@ -14,13 +14,13 @@ use gpui::{
 fn app() -> TestAppContext {
     let app = TestAppContext::single();
     app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: theme::FONT_FAMILY.into(),
-            font_size: 14,
-            overlay_opacity: 75,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        })
+        cx.set_global(Theme::new(
+            theme::FONT_FAMILY.into(),
+            &exile_core::settings::DisplaySettings {
+                overlay_opacity: 75,
+                ..Default::default()
+            },
+        ))
     });
     app
 }
@@ -584,13 +584,14 @@ fn notepad_scrollbar_click_moves_only_the_alarm_list() {
 
     // 11px 글자 크기에서도 스크롤바가 취소 버튼을 덮지 않는다.
     cx.update(|window, cx| {
-        cx.set_global(Theme {
-            font_family: theme::FONT_FAMILY.into(),
-            font_size: 11,
-            overlay_opacity: 75,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        });
+        cx.set_global(Theme::new(
+            theme::FONT_FAMILY.into(),
+            &exile_core::settings::DisplaySettings {
+                font_size: 11,
+                overlay_opacity: 75,
+                ..Default::default()
+            },
+        ));
         window.refresh();
     });
     cx.simulate_resize(size(px(330.), px(283.)));

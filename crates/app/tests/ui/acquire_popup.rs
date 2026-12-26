@@ -328,15 +328,7 @@ fn open_purchase(
     paste.complete(done(id), &session, true);
     paste.popup_shown(&mut session, shown(id)).unwrap();
     let purchase = paste.popup.clone().unwrap();
-    app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: "Malgun Gothic".into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        })
-    });
+    app.update(|cx| cx.set_global(Theme::new("Malgun Gothic".into(), &Default::default())));
     let model = app.new(|_| SessionModel {
         session,
         debug: DebugState::default(),

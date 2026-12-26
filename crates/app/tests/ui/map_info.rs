@@ -38,15 +38,7 @@ fn open_view(
     app: &mut TestAppContext,
     view: MapInfoView,
 ) -> (Entity<MapInfoView>, &mut VisualTestContext) {
-    app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: theme::FONT_FAMILY.into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        })
-    });
+    app.update(|cx| cx.set_global(Theme::new(theme::FONT_FAMILY.into(), &Default::default())));
     let (view, cx) = app.add_window_view(|_, _| view);
     cx.simulate_resize(size(px(400.), px(480.)));
     cx.run_until_parked();

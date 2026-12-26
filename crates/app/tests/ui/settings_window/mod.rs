@@ -137,13 +137,7 @@ fn open_with_slots(
         cx.set_global(exile_app::ui::icon_set::IconSet::load(
             &root.join("datapack-mini"),
         ));
-        cx.set_global(Theme {
-            font_family: "Malgun Gothic".into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        })
+        cx.set_global(Theme::new("Malgun Gothic".into(), &Default::default()))
     });
     let settings = app.new(|_| settings);
     let model = settings.clone();

@@ -1,7 +1,7 @@
 use exile_core::{
     datapack::GemColor,
     guide::SpanKind,
-    settings::{OverlayFontSizes, OverlayKind, OverlayOpacities},
+    settings::{DisplaySettings, OverlayFontSizes, OverlayKind, OverlayOpacities},
 };
 use gpui::{Global, Pixels, Rgba, SharedString};
 
@@ -239,17 +239,27 @@ pub(crate) fn oil_colors(game: exile_core::game::Game) -> &'static [u32] {
 #[cfg(test)]
 pub(crate) fn install_test_theme(app: &gpui::TestAppContext, family: &'static str, size: u8) {
     app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: family.into(),
-            font_size: size,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        });
+        cx.set_global(Theme::new(
+            family.into(),
+            &DisplaySettings {
+                font_size: size,
+                ..Default::default()
+            },
+        ));
     });
 }
 
 impl Theme {
+    pub fn new(family: SharedString, ui: &DisplaySettings) -> Self {
+        Self {
+            font_family: family,
+            font_size: ui.font_size,
+            overlay_opacity: ui.overlay_opacity,
+            overlay_opacities: ui.overlay_opacities,
+            overlay_font_sizes: ui.overlay_font_sizes,
+        }
+    }
+
     pub fn font_sizes(&self) -> FontSizes {
         FontSizes {
             global: self.font_size,
@@ -258,15 +268,13 @@ impl Theme {
     }
 
     pub fn for_overlay(&self, kind: OverlayKind) -> Theme {
-        Theme {
-            font_family: self.font_family.clone(),
+        Self {
             font_size: self.font_sizes().of(kind),
             overlay_opacity: self
                 .overlay_opacities
                 .get(kind)
                 .unwrap_or(self.overlay_opacity),
-            overlay_opacities: self.overlay_opacities,
-            overlay_font_sizes: self.overlay_font_sizes,
+            ..self.clone()
         }
     }
 
@@ -379,17 +387,17 @@ pub fn span_color(kind: SpanKind) -> Rgba {
 
 #[cfg(test)]
 mod tests {
-    use super::{OverlayKind, Theme};
+    use super::{DisplaySettings, OverlayKind, Theme};
 
     #[test]
     fn overlay_background_uses_its_override_or_global_opacity() {
-        let mut theme = Theme {
-            font_family: "Malgun Gothic".into(),
-            font_size: 14,
-            overlay_opacity: 75,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        };
+        let mut theme = Theme::new(
+            "Malgun Gothic".into(),
+            &DisplaySettings {
+                overlay_opacity: 75,
+                ..Default::default()
+            },
+        );
         assert_eq!(theme.for_overlay(OverlayKind::Guide).background().a, 0.75);
         theme.overlay_opacities.set(OverlayKind::Guide, Some(40));
         assert_eq!(theme.for_overlay(OverlayKind::Guide).background().a, 0.4);
@@ -398,13 +406,7 @@ mod tests {
 
     #[test]
     fn overlay_text_uses_its_override_or_global_size() {
-        let mut theme = Theme {
-            font_family: super::FONT_FAMILY.into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        };
+        let mut theme = Theme::new(super::FONT_FAMILY.into(), &Default::default());
         theme.overlay_font_sizes.set(OverlayKind::Guide, Some(28));
         let guide = theme.for_overlay(OverlayKind::Guide);
         assert_eq!(guide.px(10., 1.), gpui::px(20.));
@@ -418,13 +420,13 @@ mod tests {
     #[test]
     fn tint_keeps_overlay_opacity() {
         for overlay_opacity in [20, 65, 100] {
-            let theme = Theme {
-                font_family: "Malgun Gothic".into(),
-                font_size: 14,
-                overlay_opacity,
-                overlay_opacities: Default::default(),
-                overlay_font_sizes: Default::default(),
-            };
+            let theme = Theme::new(
+                "Malgun Gothic".into(),
+                &DisplaySettings {
+                    overlay_opacity,
+                    ..Default::default()
+                },
+            );
             for amount in [0.12, 0.22] {
                 for tint in [super::ACCENT, super::BONE] {
                     let fill = theme.tint(tint, amount);
@@ -437,16 +439,7 @@ mod tests {
 
     #[test]
     fn serif_fallbacks_follow_selected_family() {
-        let make = |name: &str| {
-            Theme {
-                font_family: name.to_owned().into(),
-                font_size: 14,
-                overlay_opacity: 100,
-                overlay_opacities: Default::default(),
-                overlay_font_sizes: Default::default(),
-            }
-            .font()
-        };
+        let make = |name: &str| Theme::new(name.to_owned().into(), &Default::default()).font();
         for name in ["Georgia", "Batang", "Noto Serif KR"] {
             let selected = make(name);
             assert_eq!(selected.family.as_ref(), name);

@@ -32,15 +32,7 @@ fn ko(pack: &DataPack, id: &str) -> String {
 }
 
 fn open(app: &mut TestAppContext, view: GemLinksView, height: f32) -> &mut VisualTestContext {
-    app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: theme::FONT_FAMILY.into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        })
-    });
+    app.update(|cx| cx.set_global(Theme::new(theme::FONT_FAMILY.into(), &Default::default())));
     let (_, cx) = app.add_window_view(|_, _| view);
     cx.simulate_resize(size(px(400.), px(height)));
     cx.run_until_parked();
@@ -369,15 +361,7 @@ fn step_set_moves_one_set_clamps_and_resets_body_scroll() {
         .with_max_height(300);
     let seen = view.seen();
     let mut app = TestAppContext::single();
-    app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: theme::FONT_FAMILY.into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        })
-    });
+    app.update(|cx| cx.set_global(Theme::new(theme::FONT_FAMILY.into(), &Default::default())));
     let (view, cx) = app.add_window_view(|_, _| view);
     cx.simulate_resize(size(px(400.), px(300.)));
     cx.run_until_parked();
@@ -458,15 +442,7 @@ fn max_height_shrinks_and_grows_at_a_fixed_width_and_keeps_the_last_row_reachabl
         .with_width(400)
         .with_max_height(600);
     let mut app = TestAppContext::single();
-    app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: theme::FONT_FAMILY.into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        })
-    });
+    app.update(|cx| cx.set_global(Theme::new(theme::FONT_FAMILY.into(), &Default::default())));
     let (view, cx) = app.add_window_view(|_, _| view);
     let fit = |cx: &mut VisualTestContext, height: f32| {
         view.update(cx, |view, cx| view.set_max_height(Some(height as u32), cx));

@@ -389,13 +389,7 @@ fn log_timestamp_invalidates_only_debug_unless_status_changes() {
     let session = reconnect_session(SlotState::default());
     let mut cx = TestAppContext::single();
     cx.update(|cx| {
-        cx.set_global(Theme {
-            font_family: "Malgun Gothic".into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        });
+        cx.set_global(Theme::new("Malgun Gothic".into(), &Default::default()));
         cx.set_global(IconSet::load(&session.pack().dir));
     });
     let model = cx.new(|_| SessionModel {

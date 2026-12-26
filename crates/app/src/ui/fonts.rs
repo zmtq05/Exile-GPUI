@@ -12,13 +12,7 @@ pub fn resolve_theme(ui: &DisplaySettings, installed: &[String]) -> Theme {
     } else {
         FONT_FAMILY.into()
     };
-    Theme {
-        font_family,
-        font_size: ui.font_size,
-        overlay_opacity: ui.overlay_opacity,
-        overlay_opacities: ui.overlay_opacities,
-        overlay_font_sizes: ui.overlay_font_sizes,
-    }
+    Theme::new(font_family, ui)
 }
 
 pub(crate) fn install(ui: &DisplaySettings, cx: &mut App) {

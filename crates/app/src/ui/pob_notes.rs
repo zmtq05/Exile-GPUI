@@ -283,13 +283,13 @@ mod tests {
     #[test]
     fn collapsed_toggle_keeps_the_overlay_opacity() {
         for overlay_opacity in [20, 65, 100] {
-            let theme = Theme {
-                font_family: "Malgun Gothic".into(),
-                font_size: 14,
-                overlay_opacity,
-                overlay_opacities: Default::default(),
-                overlay_font_sizes: Default::default(),
-            };
+            let theme = Theme::new(
+                "Malgun Gothic".into(),
+                &exile_core::settings::DisplaySettings {
+                    overlay_opacity,
+                    ..Default::default()
+                },
+            );
             let mut toggle = collapsed_toggle(&theme, 1.);
             assert_eq!(
                 toggle.style().background,

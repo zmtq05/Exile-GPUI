@@ -1685,13 +1685,10 @@ mod tests {
     fn open_input(text: &str) -> (Entity<TextInput>, &'static mut VisualTestContext) {
         let mut app = TestAppContext::single();
         app.update(|cx| {
-            cx.set_global(theme::Theme {
-                font_family: "Malgun Gothic".into(),
-                font_size: 14,
-                overlay_opacity: 100,
-                overlay_opacities: Default::default(),
-                overlay_font_sizes: Default::default(),
-            });
+            cx.set_global(theme::Theme::new(
+                "Malgun Gothic".into(),
+                &Default::default(),
+            ));
         });
         let text = text.to_owned();
         let handle = app.add_window(|_, cx| TextInput::new(text, cx));

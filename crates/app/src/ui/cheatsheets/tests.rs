@@ -11,15 +11,7 @@ fn open_with_initial_scan(
     &mut VisualTestContext,
     async_channel::Sender<Vec<UserSheetEntry>>,
 ) {
-    app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: theme::FONT_FAMILY.into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        })
-    });
+    app.update(|cx| cx.set_global(Theme::new(theme::FONT_FAMILY.into(), &Default::default())));
     let (release, gate) = async_channel::bounded(1);
     let (view, cx) = app.add_window_view(move |_, cx| {
         let mut view = CheatSheetView::new(Game::Poe1, SheetTab::VendorRecipes)
@@ -49,15 +41,7 @@ fn save_fixture(dir: &Path, filename: &str) {
 }
 
 fn user_popup(app: &mut TestAppContext, dir: &Path) -> CheatSheetWindow {
-    app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: theme::FONT_FAMILY.into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        })
-    });
+    app.update(|cx| cx.set_global(Theme::new(theme::FONT_FAMILY.into(), &Default::default())));
     let view = CheatSheetView::new(Game::Poe1, SheetTab::VendorRecipes)
         .with_user_sheets(scan_user_sheets(dir));
     let digits = view.user_digits();

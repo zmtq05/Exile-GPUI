@@ -120,13 +120,7 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
 
     let mut app = TestAppContext::single();
     app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: "Malgun Gothic".into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        });
+        cx.set_global(Theme::new("Malgun Gothic".into(), &Default::default()));
         cx.set_global(IconSet::load(&root.join("datapack-mini")));
     });
     let model = app.new(|_| SessionModel {
@@ -326,13 +320,7 @@ fn game_specific_pob_heading_and_guide_controls() {
         let token = session.begin_import(ImportTarget::Current).unwrap();
         assert!(session.finish_import(token, Ok(imported), "synthetic"));
         app.update(|cx| {
-            cx.set_global(Theme {
-                font_family: "Malgun Gothic".into(),
-                font_size: 14,
-                overlay_opacity: 100,
-                overlay_opacities: Default::default(),
-                overlay_font_sizes: Default::default(),
-            });
+            cx.set_global(Theme::new("Malgun Gothic".into(), &Default::default()));
             cx.set_global(IconSet::load(&root.join("datapack-mini")));
         });
         let model = app.new(|_| SessionModel {
@@ -409,13 +397,7 @@ fn skill_and_tree_lists_are_independent_columns() {
         .unwrap();
     let mut app = TestAppContext::single();
     app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: "Malgun Gothic".into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        });
+        cx.set_global(Theme::new("Malgun Gothic".into(), &Default::default()));
         cx.set_global(IconSet::load(&root.join("datapack-mini")));
     });
     let model = app.new(|_| SessionModel {
@@ -548,13 +530,7 @@ fn add_guide_and_enter_in_the_rename_input_update_the_saved_guides() {
 
     let mut app = TestAppContext::single();
     app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: "Malgun Gothic".into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        });
+        cx.set_global(Theme::new("Malgun Gothic".into(), &Default::default()));
         cx.set_global(IconSet::load(&root.join("datapack-mini")));
     });
     let model = app.new(|_| SessionModel {
@@ -699,13 +675,7 @@ fn pob_card_shows_title_gems_and_actions_or_full_width_paste() {
         }
         let mut app = TestAppContext::single();
         app.update(|cx| {
-            cx.set_global(Theme {
-                font_family: "Malgun Gothic".into(),
-                font_size: 14,
-                overlay_opacity: 100,
-                overlay_opacities: Default::default(),
-                overlay_font_sizes: Default::default(),
-            });
+            cx.set_global(Theme::new("Malgun Gothic".into(), &Default::default()));
             cx.set_global(IconSet::load(&root.join("datapack-mini")));
         });
         let model = app.new(|_| SessionModel {

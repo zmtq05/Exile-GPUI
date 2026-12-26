@@ -24,15 +24,7 @@ const RECIPES: &str = r#"{
 }"#;
 
 fn theme_for(app: &mut TestAppContext) {
-    app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: theme::FONT_FAMILY.into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        })
-    });
+    app.update(|cx| cx.set_global(Theme::new(theme::FONT_FAMILY.into(), &Default::default())));
 }
 
 fn open(
@@ -218,15 +210,7 @@ fn invalid_recipes_show_a_read_error_instead_of_missing_data() {
 #[test]
 fn anoints_set_stock_overwrites_tier_and_updates_craftable_results() {
     let mut app = TestAppContext::single();
-    app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: theme::FONT_FAMILY.into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        })
-    });
+    app.update(|cx| cx.set_global(Theme::new(theme::FONT_FAMILY.into(), &Default::default())));
     let (view, cx) = app.add_window_view(|_, _| {
         AnointsView::new(
             Game::Poe1,
@@ -345,15 +329,7 @@ fn typed_search_narrows_by_name_or_effect() {
         pack.passive_names.insert(en.into(), ko.into());
     }
     let mut app = TestAppContext::single();
-    app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: theme::FONT_FAMILY.into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        })
-    });
+    app.update(|cx| cx.set_global(Theme::new(theme::FONT_FAMILY.into(), &Default::default())));
     let db = Arc::new(AnointDatabase::parse(Game::Poe1, RECIPES).unwrap());
     let dir = tempfile::tempdir().unwrap();
     let (view, cx) = app.add_window_view(|_, _| {

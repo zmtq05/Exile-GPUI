@@ -1146,13 +1146,10 @@ mod tests {
         use gpui::{Modifiers, TestAppContext, px, size};
         let mut app = TestAppContext::single();
         app.update(|cx| {
-            cx.set_global(super::Theme {
-                font_family: super::theme::FONT_FAMILY.into(),
-                font_size: 14,
-                overlay_opacity: 100,
-                overlay_opacities: Default::default(),
-                overlay_font_sizes: Default::default(),
-            })
+            cx.set_global(super::Theme::new(
+                super::theme::FONT_FAMILY.into(),
+                &Default::default(),
+            ))
         });
         let report = |mods: Vec<MatchedMod>| super::MapReport {
             title: String::new(),
@@ -1195,13 +1192,10 @@ mod tests {
         use gpui::{Modifiers, TestAppContext, px, size};
         let mut app = TestAppContext::single();
         app.update(|cx| {
-            cx.set_global(super::Theme {
-                font_family: super::theme::FONT_FAMILY.into(),
-                font_size: 14,
-                overlay_opacity: 100,
-                overlay_opacities: Default::default(),
-                overlay_font_sizes: Default::default(),
-            })
+            cx.set_global(super::Theme::new(
+                super::theme::FONT_FAMILY.into(),
+                &Default::default(),
+            ))
         });
         let report = |danger| super::MapReport {
             title: String::new(),
@@ -1268,13 +1262,10 @@ mod tests {
     impl super::MapInfoWindow {
         pub(crate) fn test_open(app: &mut gpui::TestAppContext) -> Self {
             app.update(|cx| {
-                cx.set_global(super::Theme {
-                    font_family: super::theme::FONT_FAMILY.into(),
-                    font_size: 14,
-                    overlay_opacity: 100,
-                    overlay_opacities: Default::default(),
-                    overlay_font_sizes: Default::default(),
-                })
+                cx.set_global(super::Theme::new(
+                    super::theme::FONT_FAMILY.into(),
+                    &Default::default(),
+                ))
             });
             let view = super::MapInfoView::new(
                 super::MapReport {

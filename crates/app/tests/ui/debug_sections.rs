@@ -710,15 +710,7 @@ fn panel_height_fits_the_content_and_stops_growing_at_twenty_inputs() {
     let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
     let session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
     let mut app = TestAppContext::single();
-    app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: "Malgun Gothic".into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        })
-    });
+    app.update(|cx| cx.set_global(Theme::new("Malgun Gothic".into(), &Default::default())));
     let model = app.new(|_| SessionModel {
         session,
         debug: DebugState::default(),

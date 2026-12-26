@@ -101,13 +101,7 @@ mod tests {
     fn test_notices(keys: &[&str]) -> (gpui::TestAppContext, NoticeWindows, PhysicalRect) {
         let mut cx = gpui::TestAppContext::single();
         cx.update(|cx| {
-            cx.set_global(Theme {
-                font_family: theme::FONT_FAMILY.into(),
-                font_size: 14,
-                overlay_opacity: 100,
-                overlay_opacities: Default::default(),
-                overlay_font_sizes: Default::default(),
-            });
+            cx.set_global(Theme::new(theme::FONT_FAMILY.into(), &Default::default()));
         });
         let mut notices = NoticeWindows::default();
         let rect = PhysicalRect {

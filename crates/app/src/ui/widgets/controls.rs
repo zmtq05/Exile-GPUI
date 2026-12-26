@@ -631,13 +631,13 @@ mod tests {
     use super::*;
 
     fn theme(overlay_opacity: u8) -> Theme {
-        Theme {
-            font_family: "Malgun Gothic".into(),
-            font_size: 14,
-            overlay_opacity,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        }
+        Theme::new(
+            "Malgun Gothic".into(),
+            &exile_core::settings::DisplaySettings {
+                overlay_opacity,
+                ..Default::default()
+            },
+        )
     }
 
     fn over(top: Rgba, bottom: Rgba) -> Rgba {

@@ -133,13 +133,10 @@ fn open_header<'a>(
     )
     .unwrap();
     app.update(|cx| {
-        cx.set_global(crate::ui::theme::Theme {
-            font_family: crate::ui::theme::FONT_FAMILY.into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        });
+        cx.set_global(crate::ui::theme::Theme::new(
+            crate::ui::theme::FONT_FAMILY.into(),
+            &Default::default(),
+        ));
     });
     let tree = app.new(|_| TreeView::new(session, pair, &tref, Arc::new(data), 100, 100, 2160));
     app.add_window_view(|_, _| TreeHeaderView { tree }).1

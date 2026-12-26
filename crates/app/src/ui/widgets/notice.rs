@@ -432,13 +432,7 @@ mod tests {
     fn field_message_cuts_a_long_text_to_one_line_and_its_tooltip_has_all_of_it() {
         let mut app = TestAppContext::single();
         app.update(|cx| {
-            cx.set_global(Theme {
-                font_family: "Malgun Gothic".into(),
-                font_size: 14,
-                overlay_opacity: 100,
-                overlay_opacities: Default::default(),
-                overlay_font_sizes: Default::default(),
-            });
+            cx.set_global(Theme::new("Malgun Gothic".into(), &Default::default()));
         });
         let (_, cx) = app.add_window_view(|_, _| LongMessage);
         cx.run_until_parked();

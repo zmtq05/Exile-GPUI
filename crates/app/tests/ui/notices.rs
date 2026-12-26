@@ -317,13 +317,10 @@ fn open_notice<'a>(
     width: u32,
 ) -> (&'a mut VisualTestContext, MeasuredSize, Clicks) {
     app.update(|cx| {
-        cx.set_global(exile_app::ui::theme::Theme {
-            font_family: "Malgun Gothic".into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        })
+        cx.set_global(exile_app::ui::theme::Theme::new(
+            "Malgun Gothic".into(),
+            &Default::default(),
+        ))
     });
     let mut queue = NoticeQueue::default();
     let id = queue.push(notice.clone(), None);
@@ -434,13 +431,10 @@ fn passive_notice_renders_detail_and_life_shrinks_after_first_show() {
     let life = queue.life(id).unwrap();
     let mut app = TestAppContext::single();
     app.update(|cx| {
-        cx.set_global(exile_app::ui::theme::Theme {
-            font_family: "Malgun Gothic".into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        })
+        cx.set_global(exile_app::ui::theme::Theme::new(
+            "Malgun Gothic".into(),
+            &Default::default(),
+        ))
     });
     let (_, cx) = app.add_window_view(|_, _| {
         NoticeView::new(id, &notice, None, (440, 120), Rc::default()).with_life(life.clone())

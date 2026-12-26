@@ -433,15 +433,7 @@ fn guide_selection_rows_inherit_the_configured_panel_font_size() {
     let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
     let session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
     let mut app = TestAppContext::single();
-    app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: "Malgun Gothic".into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        })
-    });
+    app.update(|cx| cx.set_global(Theme::new("Malgun Gothic".into(), &Default::default())));
     let model = app.new(|_| SessionModel {
         session,
         debug: DebugState::default(),
@@ -537,13 +529,7 @@ fn clickable_app(session: Session) -> (TestAppContext, gpui::Entity<SessionModel
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
     let mut app = TestAppContext::single();
     app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: "Malgun Gothic".into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        });
+        cx.set_global(Theme::new("Malgun Gothic".into(), &Default::default()));
         cx.set_global(IconSet::load(&dir));
     });
     let model = app.new(|_| SessionModel {

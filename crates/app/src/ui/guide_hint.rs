@@ -878,13 +878,13 @@ mod tests {
                 layout_scale: 100,
                 hint_scale: 100,
             };
-            let badge = badge_height(&Theme {
-                font_family: "Malgun Gothic".into(),
-                font_size,
-                overlay_opacity: 100,
-                overlay_opacities: Default::default(),
-                overlay_font_sizes: Default::default(),
-            });
+            let badge = badge_height(&Theme::new(
+                "Malgun Gothic".into(),
+                &exile_core::settings::DisplaySettings {
+                    font_size,
+                    ..Default::default()
+                },
+            ));
             let plan = GuideHintWindow::plan(&pictures.sizes(), true, badge, target).unwrap();
             let pictures = pictures.preview(plan.factor, plan.gap, |_| {});
             let mut app = TestAppContext::single();

@@ -180,6 +180,7 @@ fn capture_ui() -> Result<()> {
         .save(user_sheets.join("유물 시세.png"))?;
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
     let mut base = Settings::default();
+    base.ui.font_size = FONT_SIZE;
     base.hotkeys.universal = Some(Hotkey::parse("Ctrl+F3")?);
     base.chat_macros.groups[0].commands.truncate(3);
     base.map_events.enabled = true;
@@ -288,13 +289,7 @@ fn capture_ui() -> Result<()> {
             failed: 0,
         };
         let fonts = cx.text_system().all_font_names();
-        cx.set_global(Theme {
-            font_family: font_family(&fonts).into(),
-            font_size: FONT_SIZE,
-            overlay_opacity: base.ui.overlay_opacity,
-            overlay_opacities: base.ui.overlay_opacities,
-            overlay_font_sizes: base.ui.overlay_font_sizes,
-        });
+        cx.set_global(Theme::new(font_family(&fonts).into(), &base.ui));
         // 시험용 팩에는 그림이 없다.
         cx.set_global(IconSet::load(home.path()));
         let model = cx.new(|_| model);

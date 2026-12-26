@@ -27,15 +27,7 @@ fn open(
 }
 
 fn set_theme(app: &mut TestAppContext) {
-    app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: theme::FONT_FAMILY.into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        })
-    });
+    app.update(|cx| cx.set_global(Theme::new(theme::FONT_FAMILY.into(), &Default::default())));
 }
 
 fn open_with_user_sheets(
@@ -718,15 +710,7 @@ fn open_with_clipboard(
     dir: std::path::PathBuf,
     read: ClipboardReader,
 ) -> (Entity<CheatSheetView>, &mut VisualTestContext) {
-    app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: theme::FONT_FAMILY.into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        })
-    });
+    app.update(|cx| cx.set_global(Theme::new(theme::FONT_FAMILY.into(), &Default::default())));
     let (view, cx) = app.add_window_view(|_, _| {
         CheatSheetView::new(Game::Poe1, SheetTab::Betrayal)
             .with_game_in_front(|_| true)
@@ -822,15 +806,7 @@ fn open_sheet_view(
     app: &mut TestAppContext,
     view: CheatSheetView,
 ) -> (Entity<CheatSheetView>, &mut VisualTestContext) {
-    app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: theme::FONT_FAMILY.into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        })
-    });
+    app.update(|cx| cx.set_global(Theme::new(theme::FONT_FAMILY.into(), &Default::default())));
     let (view, cx) = app.add_window_view(|_, _| view);
     cx.simulate_resize(size(px(760.), px(540.)));
     cx.run_until_parked();

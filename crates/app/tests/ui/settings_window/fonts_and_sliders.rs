@@ -361,13 +361,13 @@ fn overlay_panel_background_uses_only_the_configured_alpha() {
     use exile_app::ui::theme::BACKGROUND;
     use gpui::Styled as _;
 
-    let theme = Theme {
-        font_family: "Malgun Gothic".into(),
-        font_size: 14,
-        overlay_opacity: 55,
-        overlay_opacities: Default::default(),
-        overlay_font_sizes: Default::default(),
-    };
+    let theme = Theme::new(
+        "Malgun Gothic".into(),
+        &exile_core::settings::DisplaySettings {
+            overlay_opacity: 55,
+            ..Default::default()
+        },
+    );
     let mut panel = widgets::panel(&theme, 1.);
     assert_eq!(
         panel

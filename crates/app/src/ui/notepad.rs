@@ -1672,15 +1672,7 @@ mod view_tests {
     #[test]
     fn read_only_alarm_window_says_alarms_cannot_start_or_change() {
         let mut app = TestAppContext::single();
-        app.update(|cx| {
-            cx.set_global(Theme {
-                font_family: "Malgun Gothic".into(),
-                font_size: 14,
-                overlay_opacity: 100,
-                overlay_opacities: Default::default(),
-                overlay_font_sizes: Default::default(),
-            })
-        });
+        app.update(|cx| cx.set_global(Theme::new("Malgun Gothic".into(), &Default::default())));
         let model = app.new(|_| QolModel {
             read_only: true,
             ..QolModel::default()
@@ -1728,15 +1720,7 @@ mod view_tests {
     #[test]
     fn named_timer_button_starts_and_restarts_its_countdown_even_when_full() {
         let mut app = TestAppContext::single();
-        app.update(|cx| {
-            cx.set_global(Theme {
-                font_family: "Malgun Gothic".into(),
-                font_size: 14,
-                overlay_opacity: 100,
-                overlay_opacities: Default::default(),
-                overlay_font_sizes: Default::default(),
-            })
-        });
+        app.update(|cx| cx.set_global(Theme::new("Malgun Gothic".into(), &Default::default())));
         let mut notes = exile_core::notepad::NotepadStore::default();
         assert!(notes.save_timer("오니", 90));
         let model = app.new(|_| QolModel {

@@ -179,13 +179,7 @@ fn attachment_stop_closes_open_map_info_before_joining_hook_and_allows_reconnect
     let test_result = Rc::clone(&result);
     exile_platform::dpi::enable_per_monitor_v2().unwrap();
     gpui_platform::application().run(move |cx| {
-        cx.set_global(Theme {
-            font_family: "Malgun Gothic".into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        });
+        cx.set_global(Theme::new("Malgun Gothic".into(), &Default::default()));
         let host = crate::overlay::open_hidden_overlay(
             cx,
             crate::overlay::WindowTheme::Overlay(exile_core::settings::OverlayKind::MapInfo),
@@ -631,13 +625,10 @@ fn in_game_settings_toggle_confirms_each_kind_of_draft_before_game_handoff() {
     ] {
         let mut app = TestAppContext::single();
         app.update(|cx| {
-            cx.set_global(crate::ui::theme::Theme {
-                font_family: "Malgun Gothic".into(),
-                font_size: 14,
-                overlay_opacity: 100,
-                overlay_opacities: Default::default(),
-                overlay_font_sizes: Default::default(),
-            });
+            cx.set_global(crate::ui::theme::Theme::new(
+                "Malgun Gothic".into(),
+                &Default::default(),
+            ));
         });
         let dir = tempfile::tempdir().unwrap();
         // 주석이 있는 검색 목록은 저장을 눌러야 저장한다.
@@ -750,15 +741,7 @@ fn active_settings_closes_on_its_own_hotkey() {
         alt: false,
     };
     let mut app = TestAppContext::single();
-    app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: "Malgun Gothic".into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        })
-    });
+    app.update(|cx| cx.set_global(Theme::new("Malgun Gothic".into(), &Default::default())));
     let model = app.new(|_| SessionModel {
         session: reconnect_session(slot_with_saved_area("1_1_town")),
         debug: DebugState::default(),

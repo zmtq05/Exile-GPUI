@@ -53,15 +53,7 @@ fn setup(
         std::process::id()
     ));
     std::fs::write(&path, SOURCE).unwrap();
-    app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: "Malgun Gothic".into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        })
-    });
+    app.update(|cx| cx.set_global(Theme::new("Malgun Gothic".into(), &Default::default())));
     let settings = app.new(|_| {
         SettingsStore::new(
             Settings::default(),
@@ -114,13 +106,7 @@ fn open_window(
 
 #[test]
 fn theme_background_clamps_alpha_without_changing_rgb() {
-    let mut theme = Theme {
-        font_family: "Malgun Gothic".into(),
-        font_size: 14,
-        overlay_opacity: 100,
-        overlay_opacities: Default::default(),
-        overlay_font_sizes: Default::default(),
-    };
+    let mut theme = Theme::new("Malgun Gothic".into(), &Default::default());
     for (opacity, alpha) in [(0, 0.2), (20, 0.2), (55, 0.55), (100, 1.), (255, 1.)] {
         theme.overlay_opacity = opacity;
         assert_eq!(
