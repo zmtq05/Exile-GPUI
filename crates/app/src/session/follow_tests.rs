@@ -187,6 +187,30 @@ fn restart(session: &mut Session) -> Session {
 }
 
 #[test]
+fn fresh_attachment_uses_the_saved_layout_until_a_log_gap() {
+    let mut s = three_slots();
+    area(&mut s, "1_1_2");
+    let mut s = restart(&mut s);
+    assert_eq!(s.area_for_layout(), Some(&"1_1_2".into()));
+    let now = gpui::TestAppContext::single().executor().now();
+    s.toggle_log_pause(now, None);
+    s.toggle_log_pause(now, None);
+    assert_eq!(s.area_for_layout(), None);
+    area(&mut s, "1_1_3");
+    assert_eq!(s.area_for_layout(), Some(&"1_1_3".into()));
+}
+
+#[test]
+fn login_waits_for_a_new_layout_area() {
+    let mut s = three_slots();
+    area(&mut s, "1_1_2");
+    login(&mut s);
+    assert_eq!(s.area_for_layout(), None);
+    area(&mut s, "1_1_3");
+    assert_eq!(s.area_for_layout(), Some(&"1_1_3".into()));
+}
+
+#[test]
 fn automatic_switch_preserves_graveyard_round_trip() {
     for visit_cave in [false, true] {
         let mut s = three_slots();

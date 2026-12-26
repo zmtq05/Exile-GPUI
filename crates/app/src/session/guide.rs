@@ -370,6 +370,7 @@ impl Session {
             LogEvent::AreaGenerated { area, level, seed } => {
                 self.area_generation += 1;
                 self.area_since_login = true;
+                self.layout_waits_for_area = false;
                 let entering_start = Self::is_start_area(self.game(), area)
                     && (self.last_observed_area.as_ref() != Some(area)
                         || (seed.is_some() && self.last_observed_area_seed != *seed));
@@ -858,6 +859,7 @@ impl Session {
         self.reconnect();
         self.log_status = LogStatus::Healthy;
         self.last_observed_area = None;
+        self.layout_waits_for_area = false;
         self.observed_area_hides_guide = None;
         self.guide_peek = false;
         self.last_observed_area_seed = None;
@@ -911,11 +913,10 @@ impl Session {
             .or_else(|| self.last_area())
     }
 
-    /// 로그가 끊긴 동안 지역이 바뀌었을 수 있다. 저장된 가이드 진행은 그대로 둔다.
+    /// 처음 연결하면 저장된 지역을 쓰되 로그 읽기를 재개한 뒤에는 새 지역을 기다린다.
     pub(crate) fn area_for_layout(&self) -> Option<&AreaId> {
-        self.last_observed_area
-            .as_ref()
-            .filter(|_| self.area_since_login)
+        self.last_area_for_omni()
+            .filter(|_| !self.layout_waits_for_area)
     }
 
     pub(crate) fn in_town(&self) -> bool {

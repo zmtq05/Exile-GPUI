@@ -33,6 +33,7 @@ impl Session {
     pub(super) fn reconnect(&mut self) {
         self.begin_login();
         self.area_since_login = false;
+        self.layout_waits_for_area = true;
     }
 
     pub(super) fn begin_login(&mut self) {
