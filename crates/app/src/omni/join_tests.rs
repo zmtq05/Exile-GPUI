@@ -432,6 +432,21 @@ fn gem_cut_is_selected_on_release_but_not_long_hold() {
             ..
         })
     ));
+
+    for hold in [Hold::Short, Hold::Long] {
+        request.hold = hold;
+        let decision = decide_by(
+            Game::Poe2,
+            &request,
+            |clip| item_text::parse(clip, &pack).map(|item| (item, &pack)),
+            &OmniContext {
+                character_confirmed: false,
+                ..OmniContext::new(&Settings::default())
+            },
+            Fallback::Search,
+        );
+        assert!(matches!(decision, Decision::Item(MenuEffect::Notice(n)) if n.key == "gem-slot"));
+    }
 }
 
 #[test]

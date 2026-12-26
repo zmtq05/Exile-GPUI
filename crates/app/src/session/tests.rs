@@ -1813,12 +1813,14 @@ fn poe2_vendor_search_waits_for_slot_confirmation() {
         .unwrap();
     let context = session.search_context();
     assert_eq!(session.active_state().last_level, Some(50));
+    assert!(!session.character_confirmed());
     assert_eq!(context.current_town, Some("합성 마을"));
     assert!(!vendor.entries.iter().any(|entry| entry.visible(context)));
     assert_eq!(context.level, None);
 
     session.select_slot(1).unwrap();
     let context = session.search_context();
+    assert!(session.character_confirmed());
     assert_eq!(context.level, Some(50));
     assert!(vendor.entries.iter().any(|entry| entry.visible(context)));
 }

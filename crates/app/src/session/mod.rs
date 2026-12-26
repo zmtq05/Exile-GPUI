@@ -665,6 +665,10 @@ impl Session {
                 .any(|(_, slot)| slot.state.character_name == name)
     }
 
+    pub(crate) fn character_confirmed(&self) -> bool {
+        !self.character_unconfirmed
+    }
+
     pub fn active_state(&self) -> &SlotState {
         &self.bank.current().state
     }

@@ -100,6 +100,7 @@ impl OmniModifiers {
 pub struct OmniContext<'a> {
     pub entries: EntryContext<'a>,
     pub settings: &'a Settings,
+    pub character_confirmed: bool,
     pub anoints_open: bool,
     /// 에센스 탭의 창고 시세가 떠 있다. 시세를 또 열 일이 없어 길게 누르면 효과 표를 연다.
     pub essence_prices_open: bool,
@@ -111,6 +112,7 @@ impl<'a> OmniContext<'a> {
         Self {
             entries: EntryContext::default(),
             settings,
+            character_confirmed: true,
             anoints_open: false,
             essence_prices_open: false,
             recipes: None,
@@ -179,6 +181,17 @@ pub(super) fn decide_by<'p>(
         match parse(clip) {
             Ok((item, pack)) => {
                 if let Some(gem) = item.gem.as_ref() {
+                    let pob_action = |effect| {
+                        Decision::Item(if context.character_confirmed {
+                            effect
+                        } else {
+                            MenuEffect::Notice(UiNotice::new(
+                                "gem-slot",
+                                notice::CONFIRM_GEM_SLOT,
+                                NoticeLevel::Info,
+                            ))
+                        })
+                    };
                     match join.hold {
                         Hold::Down => return Decision::WaitForHold,
                         Hold::Long => {
@@ -191,10 +204,10 @@ pub(super) fn decide_by<'p>(
                                 }
                                 GemItem::Uncut { kind, .. } => LinkTarget::Uncut(*kind),
                             };
-                            return Decision::Item(MenuEffect::GemLinks { target, cursor });
+                            return pob_action(MenuEffect::GemLinks { target, cursor });
                         }
                         Hold::Short if let GemItem::Uncut { kind, level } = gem => {
-                            return Decision::Item(MenuEffect::GemCut {
+                            return pob_action(MenuEffect::GemCut {
                                 cursor,
                                 kind: *kind,
                                 level: *level,

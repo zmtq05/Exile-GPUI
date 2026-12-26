@@ -816,18 +816,22 @@ impl Coordinator {
                 self.close_map_tracker(cx);
             }
         }
+        let show_gems = foreground
+            && self
+                .model
+                .read_with(cx, |model, _| model.session.character_confirmed());
         if let Some(popup) = &mut self.overlays.gem_links {
             if let Some(current) = self
                 .attached
                 .as_ref()
-                .filter(|a| foreground && a.in_foreground())
+                .filter(|a| show_gems && a.in_foreground())
             {
                 raise_notices |= popup.place(cx, current.rect, || current.in_foreground());
             }
             if !self
                 .attached
                 .as_ref()
-                .is_some_and(|a| foreground && a.in_foreground())
+                .is_some_and(|a| show_gems && a.in_foreground())
             {
                 self.overlays
                     .gem_links
@@ -838,7 +842,7 @@ impl Coordinator {
         }
         if let Some(popup) = &mut self.overlays.gem_cut {
             let current = self.attached.as_ref().filter(|current| {
-                foreground
+                show_gems
                     && self.foreground_epoch.accepts(popup.generation)
                     && current.in_foreground()
             });
