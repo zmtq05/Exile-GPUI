@@ -176,7 +176,7 @@ impl PackJob<'_> {
                 Err(error) if error.downcast_ref() == Some(&ManifestError::NeedsNewerApp) => {
                     return Err(needs_newer_app());
                 }
-                Err(error) => log::warn!("데이터 팩 복구 실패: {error}"),
+                Err(error) => log::warn!("데이터 팩 복구 실패: {error:#}"),
             }
         } else if applied && let Ok(pack) = &pack {
             notices.push(applied_notice(&pack.meta.patch));

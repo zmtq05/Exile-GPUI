@@ -132,7 +132,7 @@ impl<'a> PackJob<'a> {
             ))),
             Err(error) if error.downcast_ref() == Some(&InstallError::Cancelled) => Ok(None),
             Err(error) => {
-                log::warn!("데이터 팩 설치 실패: {error}");
+                log::warn!("데이터 팩 설치 실패: {error:#}");
                 Err(first_install_failure(self.source.game, error))
             }
         }
@@ -150,7 +150,7 @@ impl<'a> PackJob<'a> {
                 return UpdateState::NeedsNewerApp;
             }
             Err(error) => {
-                log::warn!("데이터 팩 목록 확인 실패: {error}");
+                log::warn!("데이터 팩 목록 확인 실패: {error:#}");
                 return UpdateState::CheckFailed(error.to_string());
             }
         };
@@ -173,7 +173,7 @@ impl<'a> PackJob<'a> {
                 UpdateState::Cancelled
             }
             Err(error) => {
-                log::warn!("데이터 팩 갱신 실패: {error}");
+                log::warn!("데이터 팩 갱신 실패: {error:#}");
                 UpdateState::Failed(error.to_string())
             }
         }

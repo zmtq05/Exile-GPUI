@@ -147,7 +147,13 @@ impl AppSource {
             Ok(release) => release,
             Err(error) if is_cancelled(&error) => return AppUpdateState::Cancelled,
             Err(error) => {
-                log::warn!("새 앱 버전 확인 실패: {error}");
+                if error.downcast_ref::<http_client::StatusCode>()
+                    == Some(&http_client::StatusCode::NOT_FOUND)
+                {
+                    log::info!("앱 릴리스 목록이 없습니다 (HTTP 404)");
+                } else {
+                    log::warn!("새 앱 버전 확인 실패: {error:#}");
+                }
                 return AppUpdateState::CheckFailed(error.to_string());
             }
         };
@@ -179,7 +185,7 @@ impl AppSource {
                 AppUpdateState::NotWritable { version }
             }
             Err(error) => {
-                log::warn!("앱 업데이트 실패: {error}");
+                log::warn!("앱 업데이트 실패: {error:#}");
                 AppUpdateState::Failed(error.to_string())
             }
         }
