@@ -1,16 +1,22 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "d3ac8ed5d4e58b857ef505f156b01d8f",
-  "pr_number": 367,
-  "head_sha": "5521ecbae723caf4792d0fbf17eb84eb0b4a3d66",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `5521ecb`\n\n독립 리뷰어 두 명이 검토했습니다. P2 지적 1건입니다.",
+  "request_id": "4d170cc440f6947dcf3ad2ad626b3397",
+  "pr_number": 368,
+  "head_sha": "5ba35bb6f54c01d71df5be95e4b625d3e967f440",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `5ba35bb`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 2건입니다. 기존 보정 화면의 회귀 시험이 실패해 필수 CI도 실패했습니다.",
   "comments": [
     {
-      "path": "crates/core/src/map_regex.rs",
-      "line": 89,
+      "path": "crates/core/src/detect.rs",
+      "line": 162,
       "side": "RIGHT",
-      "body": "**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  위험 옵션으로 인식한 물리 반사가 제외 정규식에 매칭되지 않습니다**\n\n기존 맵 정보 시험은 `800 의 물리 피해 반사`처럼 수치와 `의` 사이에 공백이 있는 문구도 위험한 물리 반사 옵션으로 인식합니다. 새 정규식은 수치 바로 뒤에 `의`가 올 때만 매칭되므로, 같은 문구가 검색 대상에 표시되면 제외하려던 물리 반사 맵이 검색 결과에 남을 수 있습니다."
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  같은 높이에서 화면 폭만 바뀌어도 검출 영역의 위치와 크기가 달라집니다**\n\n1920×1080에서 2160×1080으로 전환하면 기존 룬 검출 영역은 같은 높이를 기준으로 유지되지만, 새 투영은 화면 폭의 비율로 가로 위치와 크기를 변경합니다. 투영된 영역을 검출에 사용하면 기존 검색 범위를 벗어나 검출에 실패할 수 있습니다."
+    },
+    {
+      "path": "crates/core/src/detect.rs",
+      "line": 169,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  유효한 보정 영역이 반올림 때문에 화면을 벗어날 수 있습니다**\n\n1280×720 화면에서 오른쪽 끝에 맞닿은 x=1001, 폭=279 영역을 1920×1080에 투영하면 위치와 폭이 각각 반올림되어 오른쪽 끝이 1921이 됩니다. 원래 유효한 영역이었는데도 화면 범위 검사에서 거부되어 보정을 불필요하게 다시 해야 할 수 있습니다."
     }
   ]
 }
