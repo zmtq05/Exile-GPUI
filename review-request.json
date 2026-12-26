@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "a506d1942d00f557cb5406bed8d615c7",
-  "pr_number": 346,
-  "head_sha": "940e5c49980c7912c256a1e243c4c4eee793ff15",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `940e5c4`\n\n이전 P3 지적은 미해결입니다. 앞서 수정된 PoB 메모의 회귀 시험은 추가됐습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
+  "request_id": "b4cb59a4a9230113933e2513a07c08d4",
+  "pr_number": 349,
+  "head_sha": "f67549fd7aaf31c5ceaf4d2fa9c371d24c22fb8e",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `f67549f`\n\n이전 지적 3건 중 병렬 시험 경로 충돌은 소스에서 해결됐으며 나머지 2건은 미해결입니다. Docs 검사 실패와 병합 충돌은 해소됐습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
   "comments": []
 }
