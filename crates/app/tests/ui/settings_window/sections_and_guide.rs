@@ -2659,6 +2659,14 @@ fn only_features_without_another_way_to_open_warn_about_a_missing_key() {
 }
 
 #[test]
+fn repeated_delete_before_redraw_keeps_the_next_alarm() {
+    let (mut o, _dir) = open_alarm();
+    o.delete_twice_before_redraw("qol-delete-timer-secs-300");
+    assert!(o.shows("qol-delete-timer-secs-600"));
+    assert!(o.shows("settings-deleted:5분"));
+}
+
+#[test]
 fn level_up_preserves_a_tracked_name_in_progress() {
     let mut o = guide_slots(["", "Bravo"]);
     activate(&mut o);

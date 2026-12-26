@@ -248,7 +248,7 @@ impl SettingsWindow {
                         format!("settings-chat-group-{group_index}-cmd-{cmd_index}-delete"),
                         ready,
                         cx,
-                        move |this, cx| this.delete_text_row(commands, cmd_index, cx),
+                        self.delete_text_row(commands, cmd_index),
                     ));
                 let row = cmd_drag.measure(row);
                 reorder::drop_target(

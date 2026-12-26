@@ -251,6 +251,7 @@ impl TimerList {
                 div().truncate().child(timer.name.clone()),
             )
         };
+        let shown = timer.clone();
         let trash = widgets::trash_button(true, theme, scale)
             .debug_selector({
                 let id = id.clone();
@@ -259,7 +260,11 @@ impl TimerList {
             .pressable(
                 SharedString::from(id),
                 true,
-                cx.listener(move |this, _, _, cx| this.delete(index, cx)),
+                cx.listener(move |this, _, _, cx| {
+                    if this.model.read(cx).notes.timers.get(index) == Some(&shown) {
+                        this.delete(index, cx);
+                    }
+                }),
             );
         widgets::settings_card_row(theme, scale).child(
             div()

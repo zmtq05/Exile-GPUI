@@ -308,7 +308,7 @@ impl SettingsWindow {
                             format!("rune-delete-{index}"),
                             ready,
                             cx,
-                            move |this, cx| this.delete_text_row(list, index, cx),
+                            self.delete_text_row(list, index),
                         )),
                 )
             })

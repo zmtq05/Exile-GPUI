@@ -407,7 +407,7 @@ impl SettingsWindow {
                         format!("{prefix}-delete"),
                         ready,
                         cx,
-                        move |this, cx| this.delete_text_row(list, index, cx),
+                        self.delete_text_row(list, index),
                     ));
                 reorder::drop_target(
                     dragged.measure(row),

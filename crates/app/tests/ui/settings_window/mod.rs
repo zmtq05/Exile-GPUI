@@ -284,6 +284,34 @@ fn open(initial: LiveSettings) -> (Opened, TempDir) {
 }
 
 impl Opened {
+    fn delete_twice_before_redraw(&mut self, selector: &'static str) {
+        let position = self.cx.debug_bounds(selector).unwrap().center();
+        self.cx.update(|window, cx| {
+            for _ in 0..2 {
+                window.dispatch_event(
+                    PlatformInput::MouseDown(MouseDownEvent {
+                        position,
+                        button: MouseButton::Left,
+                        modifiers: Modifiers::default(),
+                        click_count: 1,
+                        first_mouse: false,
+                    }),
+                    cx,
+                );
+                window.dispatch_event(
+                    PlatformInput::MouseUp(gpui::MouseUpEvent {
+                        position,
+                        button: MouseButton::Left,
+                        modifiers: Modifiers::default(),
+                        click_count: 1,
+                    }),
+                    cx,
+                );
+            }
+        });
+        self.cx.run_until_parked();
+    }
+
     fn click(&mut self, selector: &'static str) {
         let bounds = self
             .cx
