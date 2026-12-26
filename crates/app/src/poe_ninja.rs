@@ -63,21 +63,29 @@ async fn get(client: &ReqwestClient, url: &str) -> Result<String, String> {
     Ok(body)
 }
 
-/// poe.ninja의 그 게임 경제 리그 목록. 첫 리그가 활성 리그다.
-pub(crate) fn fetch_leagues(game: Game) -> Result<Vec<NinjaLeague>, String> {
+pub(crate) struct LeagueList {
+    pub leagues: Vec<NinjaLeague>,
+    /// 미러는 시즌 전환 전 목록일 수 있어 자동 리그를 확정하지 않는다.
+    pub confirmed: bool,
+}
+
+pub(crate) fn fetch_leagues(game: Game) -> Result<LeagueList, String> {
     primary_leagues(game).or_else(|primary_err| {
         if let Ok((mirror, _)) = fetch_mirror(game)
             && let Ok(leagues) = mirror.leagues()
             && !leagues.is_empty()
         {
             log::info!("{} 리그 목록을 미러에서 복구: {primary_err}", game.token());
-            return Ok(leagues);
+            return Ok(LeagueList {
+                leagues,
+                confirmed: false,
+            });
         }
         Err(primary_err)
     })
 }
 
-fn primary_leagues(game: Game) -> Result<Vec<NinjaLeague>, String> {
+fn primary_leagues(game: Game) -> Result<LeagueList, String> {
     let _runtime = reqwest_client::runtime().enter();
     let client = client()?;
     let url = format!("https://poe.ninja/{}/api/data/index-state", game.token());
@@ -86,7 +94,10 @@ fn primary_leagues(game: Game) -> Result<Vec<NinjaLeague>, String> {
     if leagues.is_empty() {
         return Err("빈 리그 목록".into());
     }
-    Ok(leagues)
+    Ok(LeagueList {
+        leagues,
+        confirmed: true,
+    })
 }
 
 /// 묶음마다의 시세. 여러 묶음이 함께 쓰는 종류는 한 번만 받는다.
