@@ -69,7 +69,7 @@ fn attachment_stop_closes_open_map_info_before_joining_hook_and_allows_reconnect
         map_info::{MapInfoPlacement, MapInfoView, MapInfoWindow},
         theme::Theme,
     };
-    use exile_core::{input::Bindings, map_info::MapReport, settings::Timing};
+    use exile_core::{input::Bindings, settings::Timing};
     use exile_platform::{
         Hwnd,
         hook::{GameTarget, HookThread},
@@ -82,21 +82,6 @@ fn attachment_stop_closes_open_map_info_before_joining_hook_and_allows_reconnect
         y: 100,
         width: 800,
         height: 600,
-    };
-    let report = || MapReport {
-        title: "Synthetic map".into(),
-        item_rarity: None,
-        tier: Some(1),
-        quantity: None,
-        atlas_loot: None,
-        rarity: None,
-        pack_size: None,
-        waystone: None,
-        unidentified: false,
-        corrupted: false,
-        explicit_lines: 0,
-        mods: Vec::new(),
-        unknown_mods: Vec::new(),
     };
     let result = Rc::new(RefCell::new(None));
     let test_result = Rc::clone(&result);
@@ -114,7 +99,7 @@ fn attachment_stop_closes_open_map_info_before_joining_hook_and_allows_reconnect
             crate::overlay::WindowTheme::Overlay(exile_core::settings::OverlayKind::MapInfo),
             rect,
             1.,
-            |_, _| MapInfoView::new(report(), false),
+            |_, _| MapInfoView::new(map_report(), false),
         )
         .unwrap();
         cx.spawn(async move |cx| {
@@ -135,7 +120,7 @@ fn attachment_stop_closes_open_map_info_before_joining_hook_and_allows_reconnect
                 let weak = Rc::downgrade(&hook);
                 let mut popup = MapInfoWindow::open(
                     cx,
-                    MapInfoView::new(report(), false),
+                    MapInfoView::new(map_report(), false),
                     rect,
                     1.,
                     None,
