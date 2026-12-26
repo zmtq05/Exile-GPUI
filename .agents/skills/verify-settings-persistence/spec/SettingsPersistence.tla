@@ -107,6 +107,7 @@ LifecycleInit ==
     [phase |-> "running", id |-> 0, lastId |-> 0, closeId |-> 0,
      edit |-> "clean", armed |-> FALSE,
      apply |-> "idle", restart |-> FALSE, next |-> "none", unsaved |-> FALSE,
+     note |-> "saved",
      restartDraft |-> FALSE, restartOwed |-> FALSE,
      search |-> "none", searchNext |-> "none", searchFailed |-> FALSE, searchUnsaved |-> FALSE,
      live |-> "idle", watchedLive |-> FALSE,
@@ -123,6 +124,7 @@ LifecycleTypeOK ==
     /\ life.armed \in BOOLEAN
     /\ life.apply \in {"idle", "typing", "saving", "failed", "restarting", "restartFailed"}
     /\ life.restart \in BOOLEAN        \* ApplyState::Saving.restart.is_some()
+    /\ life.note \in {"pending", "failed", "saved"}
     /\ life.next \in {"none", "now", "typing"}  \* 저장하는 동안 맡은 편집과 그 종류
     /\ life.unsaved \in BOOLEAN
     /\ life.restartDraft \in BOOLEAN   \* ApplyState::SaveFailed.restart_draft.is_some()
@@ -159,6 +161,19 @@ OpenSettings ==
     /\ life.id = 0 /\ life.lastId < 2
     /\ life' = [life EXCEPT !.id = life.lastId + 1, !.lastId = life.lastId + 1,
                  !.edit = IF life.restartDraft THEN "restartValue" ELSE "clean", !.armed = FALSE]
+
+NoteWrite ==
+    /\ Running /\ CanEdit /\ life.apply # "restarting"
+    /\ life' = [life EXCEPT !.note = "pending"]
+\* 저장이 거절된 메모는 적용 도중에도 편집기에 남는다.
+RejectedNoteEdit ==
+    /\ Running /\ CanEdit /\ life.apply = "saving" /\ life.restart
+    /\ life.edit = "clean"
+    /\ life' = [life EXCEPT !.edit = "listDraft"]
+NoteDone ==
+    /\ Running /\ life.note = "pending"
+    /\ \E result \in {"saved", "failed"}:
+         life' = [life EXCEPT !.note = result]
 
 \* 바로 저장할 수 없는 편집. 재시작이 필요한 폴더, 잘못된 글, 추가 전 입력, 저장하지 못하는 검색 편집이다.
 EditSettings ==
@@ -212,7 +227,7 @@ TypingPause ==
 ApplyEdit ==
     /\ Running
     /\ CanEdit /\ ~Applying
-    /\ life.edit \in {"restartValue", "clean"}
+    /\ life.edit \in {"restartValue", "clean"} /\ life.note = "saved"
     /\ ~life.searchFailed /\ life.live = "idle"
     /\ life.search = "none"
     /\ life' = [life EXCEPT !.edit = "clean", !.unsaved = TRUE, !.restartDraft = FALSE,
@@ -226,6 +241,7 @@ ApplySaved ==
     /\ life.apply = "saving"
     /\ IF life.next = "none"
        THEN \E result \in (IF life.restart /\ life.phase = "running" /\ life.live = "idle"
+                               /\ life.note = "saved" /\ life.edit # "listDraft"
                            THEN {"idle", "restarting", "restartFailed"} ELSE {"idle"}):
             life' = [life EXCEPT !.apply = result, !.restart = FALSE,
                          !.unsaved = FALSE, !.restartOwed = FALSE,
@@ -448,16 +464,16 @@ StoreBlocksRestart ==
     \/ life.apply \in {"typing", "saving", "failed"}
 
 \* 수동 재시작과 게임 전환은 입력을 처리할 때 열린 창이나 창을 닫은 뒤의 저장소를 본다. 업데이트 자동
-\* 재시작은 열린 설정 창과 저장소 상태를 따로 확인한다. `edit`은 검사하려고 그대로 둔다.
+\* 재시작은 열린 설정 창과 상태를 따로 확인한다. 창이 닫힌 뒤에도 메모와 알람의 최신 저장이 끝나야 재시작한다.
 ExternalRestart ==
     /\ Running
-    /\ ~StoreBlocksRestart /\ (life.id = 0 \/ ~CloseBlocked)
+    /\ ~StoreBlocksRestart /\ (life.id = 0 \/ ~CloseBlocked) /\ life.note = "saved"
     /\ life' = [Draining EXCEPT !.externalRestart = TRUE]
 
 \* 업데이트 줄의 지금 재시작(restart_to_update). 코디네이터가 RestartStarted를 받아 종료한다.
 RestartToUpdate ==
     /\ Running
-    /\ CanEdit /\ ~StoreBlocksRestart /\ ~CloseBlocked
+    /\ CanEdit /\ ~StoreBlocksRestart /\ ~CloseBlocked /\ life.note = "saved"
     /\ life' = [life EXCEPT !.apply = "restarting", !.armed = FALSE]
 
 FinishDrain ==
@@ -489,6 +505,7 @@ Next ==
     \/ EditSettings
     \/ ResolveEdit
     \/ EditFailedRestartValue
+    \/ NoteWrite \/ RejectedNoteEdit \/ NoteDone
     \/ LoadFileError
     \/ CommitSetting
     \/ TypingPause
@@ -575,7 +592,7 @@ NoSearchSaveStartedWhileRestarting ==
 
 \* 저장되지 않은 편집이 어디에도 없는 상태
 NothingUnsaved ==
-    /\ ~life.unsaved /\ ~life.restartOwed /\ ~life.restartDraft
+    /\ ~life.unsaved /\ ~life.restartOwed /\ ~life.restartDraft /\ life.note = "saved"
     /\ ~life.searchUnsaved /\ life.search = "none" /\ ~life.searchFailed
     /\ life.edit \in {"clean", "fileError"}
 
