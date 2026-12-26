@@ -164,6 +164,44 @@ fn pick_tab_uses_the_cursor_when_a_name_is_in_several_tabs() {
 }
 
 #[test]
+fn audience_with_the_king_follows_the_cursor_and_keeps_bookmarks() {
+    let layout = Layout::poe2();
+    let saved = br#"{"tabs":{"fragments":{"bookmarking":true,"bookmarks":[
+        {"an audience the king":3},{},
+        {"an audience the king":2,"an audience with the king":4294967294},{},
+        {"an audience the king":2,"an audience with the king":5}
+    ]}}}"#;
+    let mut config = Config::from_json(saved, Game::Poe2).unwrap();
+    let at = |x, y| Some(PhysicalPoint { x, y });
+    let pick = |cursor, prefer_ritual| {
+        pick_tab(
+            &layout,
+            "An Audience with the King",
+            cursor,
+            SIZE,
+            false,
+            &config,
+            |tab| prefer_ritual && tab == Tab::Ritual,
+        )
+        .map(|i| layout.tabs[i].id)
+    };
+    assert_eq!(pick(at(112, 762), false), Some(Tab::Fragments));
+    assert_eq!(pick(at(112, 762), true), Some(Tab::Fragments));
+    assert_eq!(pick(at(310, 240), false), Some(Tab::Ritual));
+    assert_eq!(pick(None, false), Some(Tab::Fragments));
+    assert_eq!(pick(None, true), Some(Tab::Ritual));
+    assert!(!config.bookmark(Tab::Fragments, 2, "an audience with the king", true));
+    let saved = serde_json::to_value(&config).unwrap();
+    assert_eq!(
+        saved["tabs"]["fragments"]["bookmarks"],
+        serde_json::json!([
+            {"an audience with the king": 3}, {},
+            {"an audience with the king": u32::MAX}, {}, {"an audience with the king": 7}
+        ])
+    );
+}
+
+#[test]
 fn badges_sit_on_the_bottom_of_the_box_and_follow_the_profile() {
     let (_, open) = open(Tab::Breach);
     let profiles = default_profiles(crate::game::Game::Poe2);
@@ -693,6 +731,64 @@ fn bookmarked_slots_show_whatever_the_profile_and_use_bookmark_colors() {
 }
 
 #[test]
+fn divine_minimum_excludes_smaller_badges_except_bookmarks() {
+    let (_, open) = open(Tab::Breach);
+    let profiles = [Profile::new(Some(0.001), None, Some(Unit::Divine)); 5];
+    let items = marks(&[("breachstone", 1)]);
+    let f = frame(Scene {
+        prices: &|id| {
+            let value = match id {
+                "breachstone" | "breachlord-sac" => 0.0006,
+                "breach-splinter" => 0.001,
+                _ => 0.000999,
+            };
+            Ok(price(0., 0., value, &[]))
+        },
+        bookmarks: Some(Bookmarks {
+            set: 0,
+            items: &items,
+        }),
+        ..scene(&open, &profiles, &StashNinjaSettings::default())
+    });
+    let badges: Vec<_> = f
+        .badges
+        .iter()
+        .map(|b| (b.text.trim(), b.bookmarked))
+        .collect();
+    assert_eq!(badges, [("0.001", false), ("<0.001", true)]);
+}
+
+#[test]
+fn zero_exalted_quote_counts_as_one_in_badges_and_totals() {
+    let prices = parse_overview(
+        r#"{
+            "core": {"primary": "divine", "rates": {"exalted": 100, "chaos": 200}},
+            "lines": [{"id": "exalted", "primaryValue": 0}, {"id": "chaos", "primaryValue": 0.005}]
+        }"#,
+        Game::Poe2,
+        GroupId::Currency,
+    )
+    .unwrap();
+    assert_eq!(prices["exalted"].units, [2., 1., 0.01]);
+    let (_, open) = open(Tab::Currency1);
+    let profiles = [Profile::new(None, None, Some(Unit::Exalted)); 5];
+    let items = marks(&[("exalted orb", 3), ("chaos orb", 1)]);
+    let f = frame(Scene {
+        prices: &|id| prices.get(id).cloned().ok_or(NoPrice::NotListed),
+        bookmarks: Some(Bookmarks {
+            set: 0,
+            items: &items,
+        }),
+        hover: Some(index_of(&open, "exalted orb")),
+        ..scene(&open, &profiles, &StashNinjaSettings::default())
+    });
+    assert_eq!(f.badges[0].text.trim(), "1.00");
+    let panel = f.bookmarks.unwrap();
+    assert_eq!(panel.rows[1].price.trim(), "3.00");
+    assert_eq!(panel.total.unwrap().trim(), "3.50");
+}
+
+#[test]
 fn bookmark_panel_lists_counts_prices_and_total() {
     let (_, open) = open(Tab::Breach);
     let s = StashNinjaSettings::default();
@@ -970,6 +1066,41 @@ fn regex_box_stays_when_the_total_is_zero() {
     // 변동률 평균이 0이면 합계는 없지만 복사할 이름은 그대로다.
     assert_eq!(p.total, None);
     assert!(p.regex.is_some());
+}
+
+#[test]
+fn profile_bar_clears_foldered_essences_even_on_hover() {
+    let layout = Layout::poe1();
+    let tab = layout.tab(Tab::Essences).unwrap();
+    let size = PhysicalSize {
+        width: 1280,
+        height: 720,
+    };
+    let render = |in_folder, hover: Option<&str>, enabled| {
+        let config = TabConfig {
+            in_folder,
+            ..TabConfig::new(Game::Poe1)
+        };
+        let open = OpenTab::new(&layout, tab, size, false, &config);
+        let profiles =
+            std::array::from_fn(|i| Profile::new(None, None, (i < enabled).then_some(Unit::Chaos)));
+        frame(Scene {
+            mode: Mode::Prices(Some(0)),
+            hover: hover.map(|name| index_of(&open, name)),
+            app_font: 22,
+            prices: &|_| Ok(Price::default()),
+            ..scene(&open, &profiles, &StashNinjaSettings::default())
+        })
+    };
+    assert_eq!(render(false, None, 5).profile_bar, (112, 503));
+    // 한 칸짜리 막대는 마지막 줄의 빈 공간에 들어간다.
+    assert_eq!(render(true, None, 1).profile_bar, (200, 503));
+    let f = render(true, None, 5);
+    let doubt = f.badges.iter().find(|b| b.x == 128 && b.y == 495).unwrap();
+    assert_eq!(f.profile_bar, (112, doubt.y + f.small_line()));
+    let hovered = render(true, Some("deafening essence of greed"), 5);
+    assert_eq!(hovered.badges.len(), 1);
+    assert_eq!(hovered.profile_bar, f.profile_bar);
 }
 
 #[test]

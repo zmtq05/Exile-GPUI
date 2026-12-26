@@ -1,6 +1,8 @@
 //! 같은 줄을 여러 번 읽은 글자를 알고 있는 보상 이름과 견주어 무엇인지 정한다.
-use super::{AutocorrectRule, ParsedStack, PriceIndex, RuneBook, compact, never_priced, normalize};
-use super::{parse_reward_line, spaces};
+use super::{
+    AutocorrectRule, ParsedStack, PriceIndex, RuneBook, WARDING_KO, compact, never_priced,
+    normalize, parse_reward_line, spaces,
+};
 use std::sync::LazyLock;
 
 const INITIALS: [&str; 19] = [
@@ -225,8 +227,8 @@ struct Reading {
     strokes: Strokes,
     /// 이 글자만으로도 분명한 보상.
     guess: Option<String>,
-    /// 보상은 아니지만 게임 데이터에 있는 이름.
-    known: Option<String>,
+    /// 시세 유무와 관계없이 정확히 읽은 이름과 원래 표기.
+    known: Option<(String, String)>,
 }
 
 /// 줄 하나를 여러 번 읽은 것을 모은다.
@@ -277,23 +279,34 @@ impl<'a> Readings<'a> {
             self.counts.extend(count);
             return false;
         }
-        let key = compact(&normalize(&name));
-        let guess = if never_priced(&name) {
-            Some(spaces(&name))
-        } else if let Some(same) = index.candidates.iter().find(|c| c.key == key) {
-            Some(same.name.clone())
-        } else {
-            nearest(&index.candidates, |c| strokes.distance(&c.strokes))
-                .filter(|(_, first, second)| *first <= CLEAR && second - first >= CLEAR_TIE)
-                .map(|(name, ..)| name.to_owned())
-        };
+        let normalized = normalize(&name);
+        let key = compact(&normalized);
+        let exact = index.candidates.iter().find(|c| c.key == key);
+        let label = never_priced(&name);
         // `진화의`만 읽혔으면 `상위 진화의 오브`일 수도 있다.
-        let exact = index.candidates.iter().any(|c| c.key == key);
         let holders = index.candidates.iter().filter(|c| c.key.contains(&key));
-        if !exact && !never_priced(&name) && holders.take(2).count() == 2 {
+        if exact.is_none() && !label && !index.known.contains(&key) && holders.take(2).count() == 2
+        {
             self.counts.extend(count);
             return false;
         }
+        let (guess, known) = if label {
+            (Some(spaces(&name)), None)
+        } else if exact.is_some_and(|c| !c.listed) && matches!(index.compact.get(&key), Some(None))
+        {
+            // 공백을 지우면 여러 시세가 겹치므로 원래 표기로 구분한다.
+            (None, Some((normalized, spaces(&name))))
+        } else if let Some(same) = exact {
+            (Some(same.name.clone()), Some((key, same.name.clone())))
+        } else if index.known.contains(&key) {
+            // 시세가 없는 이름을 비슷한 다른 보상으로 바꾸지 않는다.
+            (None, Some((key, spaces(&name))))
+        } else {
+            let guess = nearest(&index.candidates, |c| strokes.distance(&c.strokes))
+                .filter(|(_, first, second)| *first <= CLEAR && second - first >= CLEAR_TIE)
+                .map(|(name, ..)| name.to_owned());
+            (guess, None)
+        };
         if let Some(name) = &guess
             && self.settled.is_none()
         {
@@ -303,7 +316,6 @@ impl<'a> Readings<'a> {
                 self.settled = Some((count, name.clone()));
             }
         }
-        let known = (guess.is_none() && index.knows(&name)).then(|| spaces(&name));
         self.all.push(Reading {
             count,
             strokes,
@@ -339,17 +351,35 @@ impl<'a> Readings<'a> {
             self.counts.push(count);
         }
     }
-    /// 보상 목록보다 새로운 데이터 팩에만 있는 이름. `룬`이 빠진 `폭풍 룬`도 다른 아이템의 이름이라
-    /// 절반 넘게 똑같이 읽혀야 믿는다.
-    fn newer_name(&self) -> Option<&str> {
-        let names = || self.all.iter().filter_map(|r| r.known.as_deref());
-        names().find(|name| names().filter(|n| n == name).count() * 2 > self.all.len())
+    /// `룬`이 빠진 `폭풍 룬`도 다른 아이템의 이름이라 절반 넘게 똑같이 읽혀야 믿는다.
+    fn majority_name(&self) -> Option<&str> {
+        let names = || self.all.iter().filter_map(|r| r.known.as_ref());
+        names()
+            .find(|(key, _)| names().filter(|(k, _)| k == key).count() * 2 > self.all.len())
+            .map(|(_, name)| name.as_str())
     }
     /// 화면에 적힌 대로 쓴 보상. 알아보지 못했으면 `None`이다.
     pub fn reward(&self) -> Option<String> {
-        let (settled, name) = match &self.settled {
-            Some((count, name)) => (count.filter(|c| !c.guessed), name.as_str()),
-            None => {
+        let majority = self.majority_name();
+        if majority.is_none() {
+            let mut exact = self
+                .all
+                .iter()
+                .filter_map(|r| r.known.as_ref().map(|(k, _)| k));
+            if let Some(first) = exact.next()
+                && exact.any(|k| k != first)
+            {
+                return None;
+            }
+        }
+        let (settled, mut name) = match (majority, &self.settled) {
+            // 두 번 같은 추측이 나왔어도 과반이 정확히 읽은 이름을 우선한다.
+            (Some(name), Some((count, same))) if name == same => {
+                (count.filter(|c| !c.guessed), name)
+            }
+            (Some(name), _) => (None, name),
+            (None, Some((count, name))) => (count.filter(|c| !c.guessed), name.as_str()),
+            (None, None) => {
                 let mean = |candidate: &Candidate| {
                     let distance = |r: &Reading| r.strokes.distance(&candidate.strokes);
                     let sum: f32 = self.all.iter().map(distance).sum();
@@ -359,15 +389,22 @@ impl<'a> Readings<'a> {
                 if self.all.is_empty() {
                     return None;
                 }
-                let name = match self.newer_name() {
-                    Some(name) => name,
-                    None => nearest(&self.names.index.candidates, mean)
-                        .filter(|(_, first, second)| *first <= FARTHEST && second - first >= TIE)
-                        .map(|(name, ..)| name)?,
-                };
+                let (name, ..) = nearest(&self.names.index.candidates, mean)
+                    .filter(|(_, first, second)| *first <= FARTHEST && second - first >= TIE)?;
                 (None, name)
             }
         };
+        // 복원된 동명 룬은 다른 아이템 이름을 지정한 규칙으로만 구분한다.
+        if name == WARDING_KO
+            && let Some(rule) = self
+                .names
+                .rules
+                .iter()
+                .find(|r| r.patterns.iter().any(|p| p == name))
+            && self.names.index.is_known(&rule.replacement)
+        {
+            name = &rule.replacement;
+        }
         Some(match settled.map(|c| c.value).or_else(|| self.count()) {
             Some(count) => format!("{count}x {name}"),
             None => name.to_owned(),
@@ -381,8 +418,13 @@ impl<'a> Readings<'a> {
             let same = votes.iter().filter(|(count, _)| count.value == value);
             same.map(|(_, weight)| weight).sum()
         };
-        let sure = votes.iter().filter(|(count, _)| !count.guessed);
-        sure.map(|(count, _)| count.value).max_by_key(|v| total(*v))
+        let mut sure = votes
+            .iter()
+            .filter(|(c, _)| !c.guessed)
+            .map(|(c, _)| c.value);
+        let best = sure.clone().max_by_key(|v| total(*v))?;
+        let score = total(best);
+        sure.all(|v| v == best || total(v) < score).then_some(best)
     }
 }
 
@@ -523,6 +565,21 @@ mod tests {
         // 다르게 읽힌 것 중에 온전한 이름이 있으면 그것을 쓴다.
         let texts = ["2x 진화의", "2x상위진화의오브"];
         assert_eq!(read(&texts, &[]).as_deref(), Some("2x 상위 진화의 오브"));
+    }
+    #[test]
+    fn tied_counts_leave_the_quantity_unknown() {
+        let texts = ["盈대적의룬"; 2];
+        let one = ("1 1 1 1", false);
+        let seven = ("7x 7x 7x", true);
+        for votes in [[one, seven], [seven, one]] {
+            assert_eq!(read(&texts, &votes).as_deref(), Some("대적의 룬"));
+        }
+        let votes = [one, ("1x 1x 1x", true), seven];
+        assert_eq!(read(&texts, &votes).as_deref(), Some("1x 대적의 룬"));
+        assert_eq!(
+            read(&["/x대적의룬"; 2], &[seven, one]).as_deref(),
+            Some("7x 대적의 룬")
+        );
     }
     #[test]
     fn a_doubtful_count_is_left_out_instead_of_inflating_the_price() {

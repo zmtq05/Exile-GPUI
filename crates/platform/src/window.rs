@@ -58,6 +58,7 @@ fn to_hwnd(hwnd: Hwnd) -> HWND {
 struct Overlay {
     hwnd: Hwnd,
     kind: SurfaceKind,
+    mode: WindowMode,
     shown: Option<(SurfaceId, u64)>,
     was_shown: bool,
 }
@@ -212,6 +213,7 @@ pub fn adopt(hwnd: Hwnd, mode: WindowMode, kind: Option<SurfaceKind>) -> windows
             windows.push(Overlay {
                 hwnd,
                 kind,
+                mode,
                 shown: None,
                 was_shown: false,
             });
@@ -254,7 +256,13 @@ pub fn set_mode(hwnd: Hwnd, mode: WindowMode) -> windows::core::Result<()> {
         WindowMode::Passive => ex | passive,
         WindowMode::Interactive => ex & !passive,
     };
-    set_long(h, GWL_EXSTYLE, ex as isize)
+    set_long(h, GWL_EXSTYLE, ex as isize)?;
+    OVERLAYS.with_borrow_mut(|windows| {
+        if let Some(w) = windows.iter_mut().find(|w| w.hwnd == hwnd) {
+            w.mode = mode;
+        }
+    });
+    Ok(())
 }
 
 /// `rect`(물리 픽셀)로의 이동·크기 변경을 대기열에 넣기만 한다. 창마다 마지막 요청이 이긴다.
@@ -324,9 +332,16 @@ pub fn outer_rect(hwnd: Hwnd) -> Option<PhysicalRect> {
 
 /// 숨긴 창과 닫은 창은 늦게 온 휠도 받지 않는다.
 pub fn surface(hwnd: Hwnd) -> Option<Surface> {
-    let (id, raised) =
-        OVERLAYS.with_borrow(|windows| windows.iter().find(|w| w.hwnd == hwnd)?.shown)?;
-    Some(Surface::new(id, outer_rect(hwnd)?, raised))
+    let ((id, raised), mode) = OVERLAYS.with_borrow(|windows| {
+        let w = windows.iter().find(|w| w.hwnd == hwnd)?;
+        Some((w.shown?, w.mode))
+    })?;
+    Some(Surface::new(
+        id,
+        outer_rect(hwnd)?,
+        raised,
+        mode == WindowMode::Interactive,
+    ))
 }
 
 /// App 대여 밖에서 비활성 표시를 적용하고 최상위 배치의 Win32 호출 결과를 돌려준다.
@@ -707,6 +722,10 @@ mod tests {
         try_show(b).unwrap();
         let behind = surface(a);
         let front = surface(b);
+        assert!(!behind.unwrap().interactive);
+        assert!(front.unwrap().interactive);
+        set_mode(a, WindowMode::Interactive).unwrap();
+        assert!(surface(a).unwrap().interactive);
         hide(b);
         let hidden = surface(b);
         try_show(a).unwrap();

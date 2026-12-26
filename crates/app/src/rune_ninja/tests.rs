@@ -1,6 +1,96 @@
 use super::*;
 use exile_core::settings::PriceSettings;
 
+#[test]
+fn rune_icons_work_without_an_ocr_language() {
+    use exile_core::detect::Image;
+    use exile_platform::ocr::{OcrEngineCache, OcrError};
+
+    // 같은 줄을 조합표가 있을 때는 그림으로, 없을 때는 오른쪽 글자로 읽는다.
+    let list = image::RgbaImage::from_fn(600, 110, |x, y| {
+        let rune = (75..89).contains(&x) && (15..83).contains(&y);
+        let text = (500..520).contains(&x) && (30..60).contains(&y);
+        let v = if (9..88).contains(&y) && !rune && !text {
+            200
+        } else {
+            40
+        };
+        image::Rgba([v, v, v, 255])
+    });
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("game")).unwrap();
+    std::fs::create_dir(dir.path().join("icons")).unwrap();
+    let shapes = r#"[{"runes":["Fire"],"count":2,"reward":"철 룬"}]"#;
+    std::fs::write(dir.path().join(RUNESHAPES_FILE), shapes).unwrap();
+    image::imageops::crop_imm(&list, 48, 15, 68, 68)
+        .to_image()
+        .save(dir.path().join("icons/rune_fire.png"))
+        .unwrap();
+
+    let mixed = image::RgbaImage::from_fn(600, 205, |x, y| {
+        if y < 95 {
+            *list.get_pixel(x, y)
+        } else {
+            *list.get_pixel(if x < 400 { 0 } else { x }, y - 95)
+        }
+    });
+    let mixed = Image::new(600, 205, mixed.into_raw()).unwrap();
+    let missing = |runes: &RuneBook| {
+        scan::run_ocr_scan(
+            mixed.clone(),
+            2160,
+            false,
+            false,
+            RewardNames {
+                runes,
+                index: &PriceIndex::default(),
+                rules: &[],
+            },
+            |_| Err(OcrError::NoLanguage),
+        )
+    };
+    assert_eq!(
+        missing(&RuneBook::default()).err(),
+        Some(OcrError::NoLanguage.to_string())
+    );
+    let rows = missing(&RuneBook::load(dir.path()).unwrap()).unwrap().rows;
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].reward, RowReward::Resolved("2x 철 룬".into()));
+    assert_eq!(rows[1].reward, RowReward::Rejected);
+    let list = Image::new(list.width(), list.height(), list.into_raw()).unwrap();
+    let ocr = OcrEngineCache::new();
+    let lang = OcrLanguage::Korean;
+    let scan = |runes: &RuneBook| {
+        let names = RewardNames {
+            runes,
+            index: &PriceIndex::default(),
+            rules: &[],
+        };
+        scan::run_ocr_scan(list.clone(), 2160, false, false, names, |image| {
+            ocr.with_engine(lang, |engine| engine.recognize(image))
+        })
+    };
+    let result = scan(&RuneBook::load(dir.path()).unwrap()).unwrap();
+    assert_eq!(result.rows.len(), 1);
+    assert_eq!(
+        result.rows[0].reward,
+        RowReward::Resolved("2x 철 룬".into())
+    );
+    assert_eq!(ocr.cached_language(), None);
+
+    match scan(&RuneBook::default()) {
+        Ok(_) => assert_eq!(ocr.cached_language(), Some(lang)),
+        Err(error) => {
+            let missing = if cfg!(windows) {
+                OcrError::NoLanguage
+            } else {
+                OcrError::Unsupported
+            };
+            assert_eq!(error, missing.to_string());
+        }
+    }
+}
+
 #[cfg(windows)]
 #[test]
 fn cancel_keeps_ocr_warm_until_clear_or_close() {
@@ -185,12 +275,14 @@ fn cancel_waiting_ocr_then_rescan_returns_new_capture() {
         scan.client_rect.height,
         false,
         false,
-        OcrLanguage::Auto,
-        &c.ocr,
         RewardNames {
             runes: &RuneBook::default(),
             index: &c.index,
             rules: &[],
+        },
+        |image| {
+            c.ocr
+                .with_engine(OcrLanguage::Auto, |engine| engine.recognize(image))
         },
     )
     .unwrap();
@@ -248,7 +340,7 @@ fn a_known_reward_shows_no_price_until_its_league_has_one() {
     let rows =
         ["1x 철 룬", "1x Iron Rune", "1x 화염구", "1x Unknown Rune"].map(|text| ScannedRow {
             raw_text: text.into(),
-            reward: None,
+            reward: RowReward::Resolved(text.into()),
             high_tier: false,
         });
     let mut c = RuneNinjaController::default();

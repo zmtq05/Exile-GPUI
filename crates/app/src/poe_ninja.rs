@@ -114,10 +114,10 @@ fn fetch_kinds(
 }
 
 /// 상태 폴더가 게임별이라 파일도 게임마다 따로다. 읽지 못하면 새로 받는다.
-pub(crate) fn load_cache(dir: &Path) -> PriceCache {
+pub(crate) fn load_cache(dir: &Path, game: Game) -> PriceCache {
     std::fs::read(dir.join(PRICES))
         .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .and_then(|bytes| PriceCache::from_json(&bytes, game).ok())
         .unwrap_or_default()
 }
 

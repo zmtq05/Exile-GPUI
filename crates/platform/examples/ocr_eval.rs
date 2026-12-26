@@ -421,15 +421,7 @@ fn main() {
         .iter()
         .filter_map(|s| AutocorrectRule::parse(s))
         .collect();
-    let judge = |text: &str| {
-        let row = ScannedRow {
-            raw_text: text.into(),
-            reward: None,
-            high_tier: false,
-        };
-        let row = evaluate_rows(&[row], &rules, &index).remove(0);
-        (row.parsed.stack, row.unit_price, row.display_price)
-    };
+    let judge = |row: PricedRow| (row.parsed.stack, row.unit_price, row.display_price);
     let mut rng = Rng(0x5eed);
     let mut rewards: Vec<Reward> = names
         .iter()
@@ -486,27 +478,23 @@ fn main() {
             }
             let started = Instant::now();
             let controller = scene == Scene::Controller;
-            let rows = ocr
-                .with_engine(lang, |engine| {
-                    scan_rows(
-                        &image,
-                        h,
-                        controller,
-                        None,
-                        RewardNames {
-                            runes: &runes,
-                            index: &index,
-                            rules: &rules,
-                        },
-                        |image| engine.recognize(image),
-                    )
-                })
-                .unwrap()
-                .rows;
+            let rows = scan_rows(
+                &image,
+                h,
+                controller,
+                None,
+                RewardNames {
+                    runes: &runes,
+                    index: &index,
+                    rules: &rules,
+                },
+                |image| ocr.with_engine(lang, |engine| engine.recognize(image)),
+            )
+            .unwrap()
+            .rows;
             times.push(started.elapsed().as_secs_f64() * 1000.);
             for (i, reward) in rest[..drawn].iter().enumerate() {
                 tally.rows += 1;
-                let expected = judge(&reward.text);
                 let Some(row) = rows.get(i) else {
                     tally.unread += 1;
                     if errors {
@@ -514,7 +502,9 @@ fn main() {
                     }
                     continue;
                 };
-                let read = judge(row.reward.as_ref().unwrap_or(&row.raw_text));
+                let parsed = parse_reward_line(&reward.text, reward.two_line, &rules);
+                let expected = judge(evaluate_rewards(std::iter::once(parsed), &index).remove(0));
+                let read = judge(evaluate_rows(std::slice::from_ref(row), &index).remove(0));
                 if read == expected {
                     continue;
                 }

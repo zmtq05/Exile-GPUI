@@ -111,6 +111,7 @@ pub struct Surface {
     pub digits: Option<Digits>,
     pub text: Option<TextTarget>,
     pub escape: Escape,
+    pub interactive: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,7 +127,7 @@ pub struct Scene {
 }
 
 impl Surface {
-    pub fn new(id: SurfaceId, rect: PhysicalRect, raised: u64) -> Self {
+    pub fn new(id: SurfaceId, rect: PhysicalRect, raised: u64, interactive: bool) -> Self {
         use SurfaceKind::*;
         let wheel = match id.kind {
             Guide | Layout | QuickNote | Calibration | StickyNote | Stash => Wheel::Through,
@@ -142,6 +143,7 @@ impl Surface {
             digits: None,
             text: None,
             escape: id.kind.escape(),
+            interactive,
         }
     }
 }
@@ -227,6 +229,14 @@ impl Scene {
             .map(|s| s.id)
     }
 
+    /// 클릭을 받는 창 아래의 게임 보관함에는 누름이 전달되지 않는다.
+    pub fn stash_uncovered(&self, at: PhysicalPoint) -> bool {
+        !self
+            .surfaces
+            .iter()
+            .any(|s| s.interactive && s.rect.contains(at))
+    }
+
     pub fn wheel(&self, at: PhysicalPoint) -> WheelTo {
         let front = self.top_at(at);
         match front.map(|s| (s.id, s.wheel)) {
@@ -276,7 +286,7 @@ mod tests {
                         kind,
                         opening: raised,
                     };
-                    let mut surface = Surface::new(id, rect, raised);
+                    let mut surface = Surface::new(id, rect, raised, true);
                     if kind == StickyNote {
                         surface.wheel = Wheel::Note { index: 3 };
                     }
@@ -427,6 +437,7 @@ mod tests {
                 },
                 rect,
                 raised,
+                false,
             )
         };
         let note = Surface {

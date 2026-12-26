@@ -45,7 +45,18 @@ impl Config {
             <[Profile; 5]>::deserialize(deserializer).map(Some)
         }
 
-        let saved: SavedConfig = serde_json::from_slice(bytes)?;
+        let mut saved: SavedConfig = serde_json::from_slice(bytes)?;
+        // 예전 조각 탭 이름으로 저장한 북마크도 수량을 유지한다.
+        if game == Game::Poe2
+            && let Some(tab) = saved.tabs.get_mut(&Tab::Fragments)
+        {
+            for items in &mut tab.bookmarks {
+                if let Some(old) = items.remove("an audience the king") {
+                    let count = items.entry("an audience with the king".into()).or_default();
+                    *count = count.saturating_add(old);
+                }
+            }
+        }
         let tabs = saved
             .tabs
             .into_iter()
@@ -301,6 +312,7 @@ impl Config {
             return false;
         };
         match (add, marks.get_mut(item)) {
+            (true, Some(count)) if *count == u32::MAX => return false,
             (true, Some(count)) => *count += 1,
             (true, None) => {
                 marks.insert(item.into(), 1);

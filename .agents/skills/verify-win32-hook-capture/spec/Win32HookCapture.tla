@@ -5,12 +5,12 @@
  *   - "menu":  hook::MenuWatch RwLock rect publication and outside,
  *              including panels.rs search_repositioned -> hook.update_item_menu_rect and
  *              map_info.rs activation without a rect
- *   - "key":   스캔 코드별 Press와 최초 눌림을 전달한 대상 (dispatch.rs)
+ *   - "key":   논리 키 슬롯별 Press와 최초 눌림을 전달한 대상 (dispatch.rs)
  *   - "wgc":   WgcCapturer closed flag vs frame/cached-frame return (capture/wgc.rs)
  *   - "wheel": Mode::Wheel modified-wheel pass-through and the Mode::Default wheel decided by
  *              one published Scene (core input/scene.rs Scene::wheel, needs_mouse, acquire_passes;
  *              controls.rs and thread.rs set_scene, controls.rs read_scene,
- *              mouse.rs wheel_watch_needs_mouse / remove_mouse_hook / handle_mouse, mode.rs sync_mode_at / mouse_watchdog, foreground.rs)
+ *              mouse.rs overlay_needs_mouse / wheel_watch_needs_mouse / remove_mouse_hook / handle_mouse, mode.rs sync_mode_at / mouse_watchdog, foreground.rs)
  *   - "cal":   보정 키 소유권 (keyboard.rs, dispatch.rs의 Press::Calibration)
  *   - "retry": EventRetry for a consumed Omni press under a full hook queue
  *              (dispatch.rs Completion::OmniHold/OmniRelease, EventRetry::emit/flush,
@@ -417,7 +417,7 @@ ClearLast ==
 \* mouse.rs wheel_watch_needs_mouse reads the flag, never the RwLock.
 WatchNeedsMouse(fg, active) == fg /\ active
 
-\* sync_mode_at: Mode::Wheel always wants the hook; Mode::Default only for the scene.
+\* 메뉴·창고 하위 탭 감시와 누른 트리 버튼을 제외한다. 이때 Wheel은 항상, Default는 전경 Scene이 요구할 때만 훅을 유지한다.
 HookWanted(mode, fg, active) == mode = "Wheel" \/ WatchNeedsMouse(fg, active)
 
 EnterWheel ==
@@ -871,7 +871,7 @@ SceneEventOnlyInDefault ==
 SceneEventRequiresActiveSample ==
     (wh_last_event \in {"links", "note"}) => wh_last_active
 
-\* After set_scene publishes a scene without either and its WM_SYNC_MENUS is handled, no hook in Mode::Default.
+\* 같은 전제에서 Scene이 마우스를 요구하지 않으면 WM_SYNC_MENUS 처리 후 Default 훅이 없다.
 SceneOffReleasesHook ==
     (sc_writer = "idle" /\ ~wh_sync_pending /\ wh_mode = "Default" /\ ~NeedsMouse(sc_shown))
         => ~wh_hook

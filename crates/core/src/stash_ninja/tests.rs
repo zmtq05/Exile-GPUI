@@ -328,7 +328,7 @@ fn parse_overview_converts_primary_value_to_three_units() {
             {"id": "breach-splinter", "primaryValue": 2}
         ]
     }"#;
-    let prices = parse_overview(json, Game::Poe2).unwrap();
+    let prices = parse_overview(json, Game::Poe2, GroupId::Fragments).unwrap();
     assert_eq!(
         prices["breachstone"],
         Price {
@@ -337,6 +337,68 @@ fn parse_overview_converts_primary_value_to_three_units() {
         }
     );
     assert_eq!(prices["breach-splinter"].trend, vec![0.; 7]);
+}
+
+#[test]
+fn zero_exalted_quote_is_one_only_for_poe2() {
+    let quote = |game, primary, value| {
+        let json = serde_json::json!({
+            "core": {"primary": primary, "rates": {"chaos": 2}},
+            "lines": [{"id": "exalted", "primaryValue": value}]
+        });
+        parse_overview(&json.to_string(), game, GroupId::Currency).unwrap()["exalted"].units
+    };
+    assert_eq!(quote(Game::Poe2, "exalted", 0), [2., 1., 0.]);
+    assert_eq!(quote(Game::Poe2, "divine", 0), [0., 1., 0.]);
+    assert_eq!(quote(Game::Poe2, "exalted", 3), [6., 3., 0.]);
+    assert_eq!(quote(Game::Poe1, "exalted", 0), [0.; 3]);
+}
+
+#[test]
+fn missing_exalted_quote_is_restored_only_for_nonempty_poe2_currency() {
+    let body = r#"{"core":{"primary":"exalted","rates":{"chaos":2,"divine":0.01}},
+        "lines":[{"id":"chaos","primaryValue":0.5}]}"#;
+    let group = GroupId::Currency;
+    let mut prices =
+        view::collect_group(Game::Poe2, group, &[("Currency", Ok(body.into()))].into()).unwrap();
+    let orb = prices.remove("exalted").expect("기준 화폐");
+    assert_eq!(orb.units, [2., 1., 0.01]);
+    assert_eq!(orb.name, "Exalted Orb");
+    let mut cache = PriceCache::default();
+    cache.store(group, "A", 10, prices.clone());
+    cache.store(GroupId::Runes, "A", 10, prices);
+    let bytes = serde_json::to_vec(&cache).unwrap();
+    let restored = PriceCache::from_json(&bytes, Game::Poe2).unwrap();
+    assert_eq!(
+        restored.price(group, "A", "exalted").unwrap().units,
+        orb.units
+    );
+    assert_eq!(
+        restored.price(GroupId::Runes, "A", "exalted"),
+        Err(NoPrice::NotListed)
+    );
+    assert_eq!(PriceCache::from_json(&bytes, Game::Poe1).unwrap(), cache);
+    cache.failed(group, "B", 20);
+    let empty = PriceCache::from_json(&serde_json::to_vec(&cache).unwrap(), Game::Poe2).unwrap();
+    assert_eq!(empty.price(group, "B", "exalted"), Err(NoPrice::NotFetched));
+}
+
+#[test]
+fn cached_zero_exalted_quote_uses_the_same_currency_group() {
+    let saved = br#"{"groups":{"currency":{"league":"A","fetched_unix_secs":10,"prices":{
+        "exalted":{"name":"Exalted Orb","units":[0,0,0]},
+        "chaos":{"name":"Chaos Orb","units":[1,0.5,0.005]}
+    }}}}"#;
+    let quote = |game| {
+        let mut cache = PriceCache::from_json(saved, game).unwrap();
+        cache.failed(GroupId::Currency, "A", 20);
+        cache
+            .price(GroupId::Currency, "A", "exalted")
+            .unwrap()
+            .units
+    };
+    assert_eq!(quote(Game::Poe2), [2., 1., 0.01]);
+    assert_eq!(quote(Game::Poe1), [0.; 3]);
 }
 
 #[test]
@@ -648,7 +710,7 @@ fn poe1_overview_has_no_exalted_value() {
         "core": {"primary": "chaos", "rates": {"divine": 0.005, "exalted": 0.1}},
         "lines": [{"id": "jagged-fossil", "primaryValue": 4}]
     }"#;
-    let prices = parse_overview(json, Game::Poe1).unwrap();
+    let prices = parse_overview(json, Game::Poe1, GroupId::Delve).unwrap();
     assert_eq!(prices["jagged-fossil"].units, [4., 0., 0.02]);
 }
 
@@ -794,22 +856,28 @@ fn rune_prices_come_from_the_shared_cache_by_english_name() {
                 {"id": "bad", "primaryValue": -1}, {"id": "unnamed", "primaryValue": 1}]
         }"#
         .replace("VALUE", value);
-        parse_overview(&json, Game::Poe2).unwrap()
+        parse_overview(&json, Game::Poe2, GroupId::Runes).unwrap()
     };
     let mut cache = PriceCache::default();
-    let prices = |cache: &PriceCache| cache.exalted_by_name(|_| "A".into());
-    assert!(prices(&cache).is_empty());
+    assert!(cache.exalted_by_name("A").is_empty());
     cache.store(GroupId::Runes, "A", 200, overview("5"));
     // 더 오래된 묶음과 다른 리그, 룬 닌자가 쓰지 않는 묶음은 이 값을 덮지 않는다.
     cache.store(GroupId::Ritual, "A", 100, overview("1"));
     cache.store(GroupId::Abyss, "B", 300, overview("2"));
     cache.store(GroupId::Fragments, "A", 300, overview("3"));
-    let expected = [
+    let expected = BTreeMap::from([
         ("Exalted Orb".to_owned(), 1.),
         ("Iron Rune".to_owned(), 500.),
-    ];
-    assert_eq!(prices(&cache), expected.clone().into());
+    ]);
+    let values = |cache: &PriceCache| {
+        cache
+            .exalted_by_name("A")
+            .into_iter()
+            .map(|(name, quote)| (name, quote.value))
+            .collect::<BTreeMap<_, _>>()
+    };
+    assert_eq!(values(&cache), expected);
     // 다시 받다 실패해도 남은 시세를 쓴다.
     cache.failed(GroupId::Runes, "A", 400);
-    assert_eq!(prices(&cache), expected.into());
+    assert_eq!(values(&cache), expected);
 }

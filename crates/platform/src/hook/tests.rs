@@ -32,9 +32,12 @@ use crate::{INPUT_MARK, PhysicalRect};
 use exile_core::input::scene::{DigitTarget, DigitTarget::Purchase, Digits};
 
 fn wheel_state() -> (State, async_channel::Receiver<HookEvent>) {
+    wheel_state_at(tick_ms())
+}
+
+fn wheel_state_at(now: u32) -> (State, async_channel::Receiver<HookEvent>) {
     let settings = Settings::default();
     let (tx, rx) = async_channel::bounded(32);
-    let now = tick_ms();
     let stats = Arc::new(HookStats::default());
     stats.last_event_ms.store(now, Ordering::Relaxed);
     (
@@ -68,7 +71,8 @@ fn wheel_state() -> (State, async_channel::Receiver<HookEvent>) {
                 item_menu: MenuWatch::default(),
                 escape_menu: MenuWatch::default(),
                 gem_cut: AtomicU64::default(),
-                stash_keys: AtomicU64::default(),
+                stash_keys: Default::default(),
+                stash_tabs: AtomicU64::default(),
                 calibration: Default::default(),
                 scene_active: Default::default(),
                 scene: Default::default(),
@@ -200,6 +204,19 @@ fn marked_key_input(index: u16, pressed: bool, time: u32, marker: usize) -> bool
 }
 
 fn virtual_key_input(vk: u32, index: u16, pressed: bool, time: u32, marker: usize) -> bool {
+    key_input_at(vk, index, pressed, time, marker, || {
+        Some(ITEM_RECT.center())
+    })
+}
+
+fn key_input_at(
+    vk: u32,
+    index: u16,
+    pressed: bool,
+    time: u32,
+    marker: usize,
+    cursor: impl FnOnce() -> Option<PhysicalPoint>,
+) -> bool {
     let kb = KBDLLHOOKSTRUCT {
         vkCode: vk,
         scanCode: u32::from(index & 0xff),
@@ -212,18 +229,18 @@ fn virtual_key_input(vk: u32, index: u16, pressed: bool, time: u32, marker: usiz
         dwExtraInfo: marker,
     };
     let message = if pressed { WM_KEYDOWN } else { WM_KEYUP };
-    handle_key(
-        WPARAM(message as usize),
-        LPARAM(&kb as *const _ as isize),
-        |_| {},
-    )
+    handle_key(message, &kb, || time, cursor, |_| {})
 }
 
 fn short_long_keyboard() -> (Arc<Controls>, async_channel::Receiver<HookEvent>) {
-    let (mut state, rx) = wheel_state();
+    keyboard_at(Mode::Default, tick_ms())
+}
+
+fn keyboard_at(mode: Mode, now: u32) -> (Arc<Controls>, async_channel::Receiver<HookEvent>) {
+    let (mut state, rx) = wheel_state_at(now);
     mock_foreground(&mut state, true);
     state.wheel = None;
-    store_mode(&state.controls.mode, Mode::Default);
+    store_mode(&state.controls.mode, mode);
     state
         .controls
         .omni_profile
@@ -269,7 +286,7 @@ fn menu_watch_updates_the_active_hit_test_rect() {
 }
 
 fn panel(kind: SurfaceKind, opening: u64) -> Surface {
-    Surface::new(SurfaceId { kind, opening }, ITEM_RECT, opening)
+    Surface::new(SurfaceId { kind, opening }, ITEM_RECT, opening, true)
 }
 
 fn text_panel(kind: SurfaceKind, id: u64, rect: PhysicalRect) -> Surface {
@@ -827,14 +844,114 @@ fn gem_cut_alt_passes_to_game_and_escape_closes_only_the_panel() {
 }
 
 #[test]
-fn stash_keys_take_shift_digits_and_space_and_observe_left_alt() {
-    let (controls, rx) = short_long_keyboard();
-    let mut keys = StashKeys {
-        id: 41,
-        sets: true,
-        item: false,
+fn covered_stash_does_not_receive_clicks_or_item_keys() {
+    let (controls, rx) = keyboard_at(Mode::Default, 0);
+    controls.stash_tabs.store(41, Ordering::Release);
+    controls.watch_stash_keys(Some(stash_keys()));
+    let rect = stash_keys().rect;
+    for kind in [SurfaceKind::ItemMenu, SurfaceKind::CheatSheet] {
+        controls.set_scene(scene([front(kind, rect)]));
+        assert!(!mouse_input(WM_LBUTTONDOWN, STASH_BUTTON.x, STASH_BUTTON.y));
+        assert!(rx.is_empty(), "{kind:?} 누름이 창고에 전달됨");
+        for scan in [SPACE_SCAN, LEFT_ALT_SCAN] {
+            assert!(!key_input_at(0, scan, true, 100, 0, || Some(STASH_ITEM)));
+            assert!(!key_input(scan, false, 101));
+            assert!(rx.is_empty());
+        }
+    }
+    controls.set_scene(scene([front(SurfaceKind::Stash, rect)]));
+    assert!(
+        controls
+            .stash_press(SPACE_SCAN, 0, || Some(STASH_ITEM))
+            .is_some()
+    );
+    controls.item_menu.activate(42, rect);
+    assert!(
+        controls
+            .stash_press(SPACE_SCAN, 0, || Some(STASH_ITEM))
+            .is_none()
+    );
+}
+
+#[test]
+fn quick_stash_click_passes_through_and_reports_only_the_press() {
+    use windows::Win32::UI::WindowsAndMessaging::WM_LBUTTONUP;
+
+    let (controls, rx) = keyboard_at(Mode::Default, 0);
+    controls.stash_tabs.store(41, Ordering::Release);
+    with_state(|s| {
+        s.unhook_mouse = |_| {};
+        sync_mode_at(s, 100, || Ok(HHOOK(std::ptr::dangling_mut())));
+        assert!(s.mouse_hook.is_some());
+    });
+
+    // 커서를 다시 확인하기 전에 누르고 떼도 누른 위치가 한 번 전달돼야 한다.
+    assert!(!mouse_input(WM_LBUTTONDOWN, 279, 212));
+    assert!(!mouse_input(WM_LBUTTONUP, 145, 320));
+    assert_eq!(
+        rx.try_recv(),
+        Ok(HookEvent::Mouse(MouseEvent::StashPress {
+            id: 41,
+            point: PhysicalPoint { x: 279, y: 212 },
+        }))
+    );
+    assert!(!mouse_input(WM_RBUTTONDOWN, 279, 212));
+    assert!(!mouse_input(WM_RBUTTONUP, 279, 212));
+    with_state(|s| {
+        assert!(s.mouse_hook.is_some());
+        mock_foreground(s, false);
+    });
+    assert!(!mouse_input(WM_LBUTTONDOWN, 279, 212));
+    assert!(rx.is_empty());
+
+    with_state(|s| mock_foreground(s, true));
+    controls.stash_tabs.store(0, Ordering::Release);
+    with_state(|s| {
+        sync_mode_at(s, 101, || panic!("창고가 닫혔다"));
+        assert!(s.mouse_hook.is_none());
+    });
+    assert!(!mouse_input(WM_LBUTTONDOWN, 279, 212));
+    assert!(rx.is_empty());
+}
+
+// 1080p 화폐 탭의 두루마리 조각과 첫 하위 탭 버튼. 게임 창은 왼쪽 모니터에 있다.
+const STASH_ITEM: PhysicalPoint = PhysicalPoint { x: -1840, y: 250 };
+const STASH_BUTTON: PhysicalPoint = PhysicalPoint { x: -1800, y: 200 };
+
+fn stash_keys() -> StashKeys {
+    use exile_core::stash_ninja::{Layout, Tab, config::TabConfig, view::OpenTab};
+    let layout = Layout::poe1();
+    let rect = PhysicalRect {
+        x: -1920,
+        y: 50,
+        width: 1920,
+        height: 1080,
     };
-    controls.watch_stash_keys(keys);
+    let tab = layout.tab(Tab::Currency1).unwrap();
+    StashKeys {
+        id: 41,
+        rect,
+        tab: Arc::new(OpenTab::new(
+            &layout,
+            tab,
+            rect.size(),
+            false,
+            &TabConfig::new(layout.game),
+        )),
+    }
+}
+
+#[test]
+fn stash_keys_take_shift_digits_and_space_and_observe_left_alt() {
+    let (controls, rx) = keyboard_at(Mode::Default, 0);
+    let keys = stash_keys();
+    let item = Some(STASH_ITEM);
+    let empty = Some(PhysicalPoint {
+        x: keys.rect.x,
+        y: keys.rect.y,
+    });
+    let press = |scan, time, cursor| key_input_at(0, scan, true, time, 0, || cursor);
+    controls.watch_stash_keys(Some(keys));
     // Shift나 Ctrl과 함께 누른 1~5만 묶음을 고른다. 뗄 때까지 게임에 가지 않는다.
     for (modifier, digit, set) in [(0x2a, 0x02, 1), (0x1d, 0x06, 5)] {
         let _ = key_input(modifier, true, 100);
@@ -861,44 +978,71 @@ fn stash_keys_take_shift_digits_and_space_and_observe_left_alt() {
     assert!(!key_input(0x07, true, 115));
     assert!(!key_input(0x07, false, 116));
     let _ = key_input(0x2a, false, 117);
-    assert!(!key_input(SPACE_SCAN, true, 118));
+    assert!(!press(SPACE_SCAN, 118, empty));
     assert!(!key_input(SPACE_SCAN, false, 119));
     assert!(rx.try_recv().is_err());
 
-    keys.item = true;
-    controls.watch_stash_keys(keys);
-    assert!(key_input(SPACE_SCAN, true, 120));
-    assert!(matches!(
+    // 커서만 옮겨도 누른 순간의 칸으로 결정한다.
+    controls.set_scene(scene([text_panel(SurfaceKind::CheatSheet, 51, ITEM_RECT)]));
+    assert!(key_input_at(0, SPACE_SCAN, true, 120, 0, || {
+        assert!(controls.stash_keys.try_write().is_ok());
+        item
+    }));
+    controls.set_scene(scene([]));
+    assert!(press(SPACE_SCAN, 120, empty));
+    assert_eq!(
         rx.try_recv(),
         Ok(HookEvent::StashKey {
             id: 41,
             key: StashKey::Add,
-            ..
+            cursor: item,
         })
-    ));
-    assert!(key_input(SPACE_SCAN, false, 121));
-    assert!(
-        !key_input(LEFT_ALT_SCAN, true, 122),
-        "왼쪽 Alt는 게임에도 간다"
     );
-    assert!(matches!(
+    assert!(key_input(SPACE_SCAN, false, 121));
+    assert!(!press(LEFT_ALT_SCAN, 122, item), "왼쪽 Alt는 게임에도 간다");
+    assert_eq!(
         rx.try_recv(),
         Ok(HookEvent::StashKey {
             id: 41,
             key: StashKey::Remove,
-            ..
+            cursor: item,
         })
-    ));
-    assert!(!key_input(LEFT_ALT_SCAN, true, 123));
+    );
+    assert!(!press(LEFT_ALT_SCAN, 123, item));
     assert!(rx.try_recv().is_err(), "누르고 있는 Alt는 한 번만 알린다");
     assert!(!key_input(LEFT_ALT_SCAN, false, 124));
-    assert!(!key_input(0x138, true, 125), "오른쪽 Alt는 보지 않는다");
+    assert!(!press(0x138, 125, item), "오른쪽 Alt는 보지 않는다");
     assert!(!key_input(0x138, false, 126));
     assert!(rx.try_recv().is_err());
 
-    controls.watch_stash_keys(StashKeys::default());
-    assert!(!key_input(SPACE_SCAN, true, 130));
-    assert!(!key_input(SPACE_SCAN, false, 131));
+    for cursor in [empty, Some(STASH_BUTTON), None] {
+        assert!(!press(SPACE_SCAN, 127, cursor));
+        assert!(!press(SPACE_SCAN, 128, item));
+        assert!(!key_input(SPACE_SCAN, false, 129));
+        assert!(!press(LEFT_ALT_SCAN, 130, cursor));
+        assert!(!key_input(LEFT_ALT_SCAN, false, 131));
+        assert!(rx.try_recv().is_err());
+    }
+    let writing = controls.stash_keys.write().unwrap();
+    assert!(!press(SPACE_SCAN, 132, item));
+    drop(writing);
+    assert!(!key_input(SPACE_SCAN, false, 133));
+    // 커서를 읽는 사이 같은 자리에 열린 새 탭이 이전 탭의 누름을 가져가면 안 된다.
+    assert!(!key_input_at(0, SPACE_SCAN, true, 134, 0, || {
+        controls.watch_stash_keys(Some(StashKeys {
+            id: 1 << 40,
+            ..stash_keys()
+        }));
+        item
+    }));
+    assert!(!key_input(SPACE_SCAN, false, 135));
+    assert_eq!(
+        controls.stash_press(SPACE_SCAN, 0, || item),
+        Some((1 << 40, StashKey::Add, item))
+    );
+    controls.watch_stash_keys(None);
+    assert!(!press(SPACE_SCAN, 136, item));
+    assert!(!key_input(SPACE_SCAN, false, 137));
     assert!(rx.try_recv().is_err());
 }
 
@@ -1136,6 +1280,54 @@ fn held_backspace_does_not_edit_the_replacement_field() {
 }
 
 #[test]
+fn search_field_distinguishes_korean_keys_from_right_alt_and_ctrl() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_HANGUL, VK_HANJA};
+    let (controls, rx) = keyboard_at(Mode::Default, 0);
+    controls.set_scene(scene([text_panel(SurfaceKind::CheatSheet, 51, ITEM_RECT)]));
+    let q = |typing| {
+        assert_eq!(key_input(0x10, true, 101), typing);
+        assert_eq!(key_input(0x10, false, 102), typing);
+        if typing {
+            assert_eq!(
+                rx.try_recv(),
+                Ok(HookEvent::Text {
+                    target: TextTarget::CheatSheet(51),
+                    key: TextKey::Char('q')
+                })
+            );
+        }
+        assert!(rx.is_empty());
+    };
+    for (language, modifier, scan) in [(VK_HANGUL, VK_RMENU, 0x138), (VK_HANJA, VK_RCONTROL, 0x11d)]
+    {
+        let language_key =
+            |down| assert!(!virtual_key_input(language.0.into(), scan, down, 100, 0));
+        let modifier_key =
+            |down| assert!(!virtual_key_input(modifier.0.into(), scan, down, 100, 0));
+        language_key(true);
+        q(true);
+        language_key(false);
+        modifier_key(true);
+        q(false);
+        // 재진입 동안 같은 스캔 코드로 수정키를 떼고 언어 키를 누른다.
+        with_state(|_| {
+            modifier_key(false);
+            language_key(true);
+        });
+        q(true);
+        language_key(false);
+        with_state(|_| modifier_key(true));
+        q(false);
+        modifier_key(false);
+        q(true);
+    }
+    let (_, rx) = keyboard_at(Mode::Tree, 0);
+    assert!(!virtual_key_input(VK_HANGUL.0.into(), 0x138, true, 110, 0));
+    assert!(!virtual_key_input(VK_HANGUL.0.into(), 0x138, false, 111, 0));
+    assert!(rx.is_empty(), "한/영 키로 트리를 숨기지 않는다");
+}
+
+#[test]
 fn search_field_needs_the_cursor_inside_its_window() {
     let (controls, _rx) = short_long_keyboard();
     controls.set_scene(scene([text_panel(SurfaceKind::CheatSheet, 51, ITEM_RECT)]));
@@ -1175,7 +1367,7 @@ fn text_keys_leave_shortcuts_and_other_keys_alone() {
 #[test]
 fn quick_note_takes_the_keyboard_wherever_the_cursor_is_and_before_a_search_field() {
     use windows::Win32::UI::Input::KeyboardAndMouse::VK_HANGUL;
-    let (controls, rx) = short_long_keyboard();
+    let (controls, rx) = keyboard_at(Mode::Default, 0);
     // 입력칸을 열기 전부터 누르던 이동 키는 뗄 때까지 게임의 것이다.
     assert!(!key_input(0x11, true, 90));
     controls.set_scene(scene([text_panel(SurfaceKind::QuickNote, 60, ITEM_RECT)]));
@@ -1216,9 +1408,20 @@ fn quick_note_takes_the_keyboard_wherever_the_cursor_is_and_before_a_search_fiel
         key: TextKey::Language,
     };
     let hangul = VK_HANGUL.0.into();
+    // 훅이 시작되기 전에 게임으로 간 한/영은 뗌을 확인한 뒤에야 메모가 받는다.
+    with_state(|s| {
+        s.dispatcher
+            .seed_held_keys(|i| scan_virtual_key(i) == hangul)
+    });
+    assert!(!virtual_key_input(hangul, 0x138, true, 108, 0));
+    assert!(rx.is_empty());
+    with_state(|s| reconcile_keyboard(s, [0; 4], |_| Some(false), 109));
     // 한/영을 겸하는 오른쪽 Alt는 뗄 때까지 막고, 자동 반복으로 다시 바꾸지 않는다.
     assert!(virtual_key_input(hangul, 0x138, true, 110, 0));
     assert_eq!(rx.try_recv(), Ok(language));
+    // 한/영 키가 막혀 있어도 실제 오른쪽 Alt의 양쪽 입력은 게임으로 간다.
+    assert!(!virtual_key_input(VK_RMENU.0.into(), 0x138, true, 111, 0));
+    assert!(!virtual_key_input(VK_RMENU.0.into(), 0x138, false, 111, 0));
     assert!(virtual_key_input(hangul, 0x138, true, 111, 0));
     assert!(virtual_key_input(hangul, 0x138, false, 112, 0));
     assert!(rx.try_recv().is_err());
@@ -1348,39 +1551,26 @@ fn quick_note_reads_punctuation_that_a_search_field_leaves_to_the_game() {
 #[test]
 fn stash_key_needs_shift_or_ctrl_alone() {
     use exile_core::settings::Modifiers;
-    let keys = StashKeys {
-        id: 7,
-        sets: true,
-        item: true,
-    };
+    let mut keys = stash_keys();
     assert_eq!(
-        stash_key(keys, 0x03, Modifiers::SHIFT | Modifiers::CTRL),
+        stash_key(&keys, 0x03, Modifiers::SHIFT | Modifiers::CTRL, None),
         Some(StashKey::Bookmark(2))
     );
-    assert_eq!(stash_key(keys, 0x03, 0), None, "맨 숫자는 프로필이다");
     assert_eq!(
-        stash_key(keys, 0x03, Modifiers::SHIFT | Modifiers::ALT),
+        stash_key(&keys, 0x03, 0, None),
+        None,
+        "맨 숫자는 프로필이다"
+    );
+    assert_eq!(
+        stash_key(&keys, 0x03, Modifiers::SHIFT | Modifiers::ALT, None),
         None
     );
-    assert_eq!(stash_key(keys, SPACE_SCAN, Modifiers::SHIFT), None);
     assert_eq!(
-        stash_key(
-            StashKeys {
-                sets: false,
-                ..keys
-            },
-            0x03,
-            Modifiers::SHIFT
-        ),
+        stash_key(&keys, SPACE_SCAN, Modifiers::SHIFT, Some(STASH_ITEM)),
         None
     );
-    assert_eq!(stash_key(StashKeys { id: 0, ..keys }, SPACE_SCAN, 0), None);
-    let packed = StashKeys {
-        id: 1 << 40,
-        sets: false,
-        item: true,
-    };
-    assert_eq!(StashKeys::unpack(packed.pack()), packed);
+    keys.id = 0;
+    assert_eq!(stash_key(&keys, SPACE_SCAN, 0, Some(STASH_ITEM)), None);
 }
 
 #[test]
@@ -1892,9 +2082,7 @@ fn expect_action(rx: &async_channel::Receiver<HookEvent>, key: ActionKey, phase:
 }
 
 fn tree_keyboard() -> (Arc<Controls>, async_channel::Receiver<HookEvent>) {
-    let (controls, rx) = short_long_keyboard();
-    store_mode(&controls.mode, Mode::Tree);
-    (controls, rx)
+    keyboard_at(Mode::Tree, tick_ms())
 }
 
 #[test]
@@ -2195,9 +2383,11 @@ fn unicode_packet_passes_without_touching_a_colliding_key_slot() {
     };
     let send_packet = |message| {
         assert!(!handle_key(
-            WPARAM(message as usize),
-            LPARAM(&packet as *const _ as isize),
-            |_| panic!("packet reached keyboard dispatch"),
+            message,
+            &packet,
+            || packet.time,
+            || None,
+            |_| panic!("packet reached keyboard dispatch")
         ));
     };
     with_state(|s| s.stats.last_event_ms.store(0, Ordering::Relaxed));
@@ -2948,29 +3138,20 @@ fn mouse_watchdog_replaces_idle_hook_and_retries_cancellation_after_hook_loss() 
 #[test]
 fn scan_mapping_preserves_modifier_sides_and_extended_keys() {
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        VK_DIVIDE, VK_HANGUL, VK_HANJA, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_RSHIFT,
-        VK_RWIN,
+        VK_DIVIDE, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_RSHIFT, VK_RWIN,
     };
     for (index, key) in [
         (0x01d, VK_LCONTROL),
+        (0x11d, VK_RCONTROL),
         (0x02a, VK_LSHIFT),
         (0x036, VK_RSHIFT),
         (0x038, VK_LMENU),
+        (0x138, VK_RMENU),
         (0x15b, VK_LWIN),
         (0x15c, VK_RWIN),
         (0x135, VK_DIVIDE),
     ] {
         assert_eq!(scan_virtual_key(index), u32::from(key.0), "{index:#x}");
-    }
-    for (index, keys) in [
-        (0x11d, [VK_RCONTROL, VK_HANJA]),
-        (0x138, [VK_RMENU, VK_HANGUL]),
-    ] {
-        let vk = scan_virtual_key(index);
-        assert!(
-            keys.iter().any(|key| u32::from(key.0) == vk),
-            "{index:#x} -> {vk:#x}"
-        );
     }
 }
 
@@ -3598,11 +3779,7 @@ fn injected_key(scan: u16, pressed: bool) -> bool {
         ..Default::default()
     };
     let message = if pressed { WM_KEYDOWN } else { WM_KEYUP };
-    handle_key(
-        WPARAM(message as usize),
-        LPARAM(&injected as *const _ as isize),
-        |_| {},
-    )
+    handle_key(message, &injected, || injected.time, || None, |_| {})
 }
 
 fn send_key(scan: u16, injected: bool, pressed: bool) -> bool {
@@ -4255,17 +4432,22 @@ fn scene(surfaces: impl IntoIterator<Item = Surface>) -> Arc<Scene> {
 fn links(takes: bool) -> Surface {
     Surface {
         wheel: Wheel::Sets { takes },
-        ..Surface::new(LINKS_ID, LINKS_RECT, 2)
+        ..Surface::new(LINKS_ID, LINKS_RECT, 2, true)
     }
 }
 fn note(rect: PhysicalRect, index: usize) -> Surface {
     Surface {
         wheel: Wheel::Note { index },
-        ..Surface::new(NOTE_ID, rect, 1)
+        ..Surface::new(NOTE_ID, rect, 1, false)
     }
 }
 fn front(kind: SurfaceKind, rect: PhysicalRect) -> Surface {
-    Surface::new(SurfaceId { kind, opening: 3 }, rect, 3)
+    Surface::new(
+        SurfaceId { kind, opening: 3 },
+        rect,
+        3,
+        kind != SurfaceKind::Stash,
+    )
 }
 fn acquire(rect: PhysicalRect, scrollable: bool) -> Surface {
     let mut popup = front(SurfaceKind::Acquire, rect);

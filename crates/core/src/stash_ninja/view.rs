@@ -3,7 +3,7 @@
 
 use super::{config::Config, config::TabConfig, *};
 use crate::{
-    geometry::{PhysicalSize, pillarbox_offset},
+    geometry::{PhysicalRect, PhysicalSize, pillarbox_offset},
     rune_ninja::parse_hex_rgb,
     settings::{Settings, StashNinjaSettings},
 };
@@ -26,7 +26,7 @@ pub fn collect_group(
             .get(kind)
             .ok_or_else(|| "응답 없음".to_owned())
             .and_then(|response| response.as_ref().map_err(Clone::clone))
-            .and_then(|body| parse_overview(body, game).map_err(|e| e.to_string()))
+            .and_then(|body| parse_overview(body, game, group).map_err(|e| e.to_string()))
             .map_err(|e| format!("{kind}: {e}"))?;
         if rows.is_empty() {
             return Err(format!("{kind}: 빈 응답"));
@@ -62,6 +62,18 @@ pub struct OpenTab {
 }
 
 impl OpenTab {
+    pub fn item_at(&self, rect: PhysicalRect, cursor: PhysicalPoint) -> Option<&str> {
+        if !rect.contains(cursor) {
+            return None;
+        }
+        let point = PhysicalPoint {
+            x: cursor.x - rect.x,
+            y: cursor.y - rect.y,
+        };
+        let index = hover_at(&self.slots, point, self.height, self.offset)?;
+        self.slots[index].item_name()
+    }
+
     pub fn new(
         layout: &Layout,
         tab: usize,
@@ -175,7 +187,7 @@ pub struct BookmarkPanel {
     pub width: i32,
     /// 1부터 센다.
     pub set: usize,
-    pub rows: Vec<BookmarkRow>,
+    pub rows: Arc<[BookmarkRow]>,
     /// 가격 칸의 너비. 합계와 정규식 칸이 이 너비에 맞춰 선다.
     pub price_width: i32,
     /// 두 줄 이상이고 목록이 화면 아래로 넘치지 않을 때의 합계(변동률이면 평균).
@@ -186,6 +198,7 @@ pub struct BookmarkPanel {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct BookmarkRow {
+    pub name: String,
     pub label: String,
     pub price: String,
     pub hovered: bool,
@@ -249,8 +262,8 @@ pub struct Frame {
     pub league: LeagueLine,
     pub detail: Option<Detail>,
     pub bookmarks: Option<BookmarkPanel>,
-    pub height: i32,
-    pub offset: (i32, i32),
+    pub profile_bar: (i32, i32),
+    pub profile_column: i32,
     pub font: f32,
     /// 상류 배지 색 1·2: 글자와 배경. 고른 하위 탭 버튼과 프로필 칸도 이 색을 쓴다.
     pub text_color: u32,
@@ -282,6 +295,18 @@ impl Frame {
 
     pub fn line(&self) -> i32 {
         line_height(self.font)
+    }
+
+    // 커서가 움직여도 막대와 목록이 흔들리지 않도록 모든 아이템 칸을 본다.
+    fn panel_y(&self, open: &OpenTab, x: i32, width: i32) -> i32 {
+        let y = (f64::from(open.height) * 0.8) as i32 + open.offset.1
+            - self.profile_column
+            - self.line();
+        open.slots
+            .iter()
+            .filter(|s| s.item_name().is_some() && s.x < x + width && s.x + s.width > x)
+            .map(|s| s.y + s.height)
+            .fold(y, i32::max)
     }
 }
 
@@ -343,8 +368,8 @@ pub fn frame(scene: Scene<'_>) -> Frame {
         league,
         detail: None,
         bookmarks: None,
-        height: open.height,
-        offset: open.offset,
+        profile_bar: (0, 0),
+        profile_column: panel_width(open.height) / 10,
         font,
         text_color: parse_hex_rgb(&s.text_color).unwrap_or_default(),
         fill_color: parse_hex_rgb(&s.background_color).unwrap_or_default(),
@@ -405,6 +430,15 @@ pub fn frame(scene: Scene<'_>) -> Frame {
             })
         })
         .collect();
+    let width = frame.profiles.len() as i32 * frame.profile_column;
+    let center = open.offset.0 + panel_width(open.height) / 2;
+    // 북마크를 켜면 목록 오른쪽에서 시작한다.
+    let x = if bookmarks.is_some() {
+        center
+    } else {
+        center - width / 2
+    };
+    frame.profile_bar = (x, frame.panel_y(open, x, width));
     frame.bookmarks = bookmarks.map(|b| {
         let hovered = hover.and_then(|i| open.slots.get(i)?.item_name());
         bookmark_panel(open, b, unit, prices, names, hovered, &frame)
@@ -426,15 +460,7 @@ fn bookmark_panel(
 ) -> BookmarkPanel {
     let width = panel_width(open.height) / 2;
     let x = open.offset.0;
-    let y = (f64::from(open.height) * 0.8) as i32 + open.offset.1
-        - panel_width(open.height) / 10
-        - f.line();
-    let y = open
-        .slots
-        .iter()
-        .filter(|s| s.item_name().is_some() && s.x < x + width && s.x + s.width > x)
-        .map(|s| s.y + s.height)
-        .fold(y, i32::max);
+    let y = f.panel_y(open, x, width);
     let row = f.small_line();
     let ninja_id = |name: &str| {
         open.slots.iter().find_map(|s| match &s.kind {
@@ -467,8 +493,10 @@ fn bookmark_panel(
             }
             Err(_) => format!("{NO_PRICE} "),
         };
+        let local = names(name);
         rows.push(BookmarkRow {
-            label: format!("{count}x {}", names(name)),
+            label: format!("{count}x {local}"),
+            name: local,
             price,
             hovered: hovered == Some(name.as_str()),
         });
@@ -495,8 +523,9 @@ fn bookmark_panel(
         .map(|price| price.chars().count())
         .max()
         .unwrap_or(0);
+    // 긴 금액은 글자를 줄여 맞추고 정규식과 이름에 적어도 3/8을 남긴다.
     let price_width = ((longest as f32 * f.small_font() * 0.6).ceil() as i32)
-        .min(width * 3 / 4)
+        .min(width * 5 / 8)
         .max(width * 3 / 10);
     // 정규식은 이름으로 만들므로 합계와 상관없이 두 줄 이상이 다 보이면 둔다.
     let regex = (!full && rows.len() > 1).then(|| {
@@ -513,7 +542,7 @@ fn bookmark_panel(
         y,
         width,
         set: b.set + 1,
-        rows,
+        rows: rows.into(),
         price_width,
         total,
         regex,
@@ -651,8 +680,17 @@ impl Requests {
         Some(request)
     }
 
-    /// 첫 자동 리그 확정은 모든 묶음에 적용한다. 다른 묶음이 늦게 받은 대체 시세는
-    /// 버리되, 그 묶음이 열려 있으면 확정된 리그로 다시 조회한다.
+    /// 설정과 시세 중 먼저 확인한 자동 리그를 모든 묶음에 쓴다.
+    pub fn confirm_auto(&mut self, setting: &str, league: &str) -> bool {
+        if !setting.trim().is_empty() || self.auto.is_some() || league.is_empty() {
+            return false;
+        }
+        self.auto = Some(league.into());
+        self.retry_at.clear();
+        true
+    }
+
+    /// 늦게 받은 대체 시세는 버리되, 그 묶음이 열려 있으면 확정된 리그로 다시 조회한다.
     pub fn finish(
         &mut self,
         group: GroupId,
@@ -673,12 +711,10 @@ impl Requests {
         if &*request != current.trim() {
             return PriceReply::Stale;
         }
+        if confirmed && self.confirm_auto(current, league) {
+            return PriceReply::LeagueSelected;
+        }
         if request.is_empty() && self.auto.is_none() {
-            if confirmed && !league.is_empty() {
-                self.auto = Some(league.into());
-                self.retry_at.clear();
-                return PriceReply::LeagueSelected;
-            }
             self.retry_at.insert(group, now + RETRY_SECS);
             return PriceReply::Accepted;
         }
@@ -698,6 +734,9 @@ impl Requests {
     pub fn cancel_other_leagues(&mut self, setting: &str) {
         let setting = setting.trim();
         self.pending.retain(|_, request| &**request == setting);
+        if !setting.is_empty() {
+            self.retry_at.clear();
+        }
     }
 
     /// 작업자가 나중에 돌려줄 응답만 무효화하고 자동 리그와 재시도 시각은 유지한다.

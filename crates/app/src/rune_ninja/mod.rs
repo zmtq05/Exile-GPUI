@@ -287,13 +287,12 @@ impl RuneNinjaController {
                     scan.client_rect.height,
                     controller,
                     scan.debug,
-                    lang,
-                    &ocr,
                     RewardNames {
                         runes,
                         index: &index,
                         rules: &rules,
                     },
+                    |image| ocr.with_engine(lang, |engine| engine.recognize(image)),
                 ),
             )
         });
@@ -307,7 +306,7 @@ impl RuneNinjaController {
             .collect()
     }
     fn price(&self, rows: &[ScannedRow]) -> Vec<PricedRow> {
-        evaluate_rows(rows, &self.rules(), &self.index)
+        evaluate_rows(rows, &self.index)
     }
     pub fn refresh_rows(&self, target: Option<Target>, cx: &mut AsyncApp) {
         if let Some((_, window, _)) = &self.debug {
