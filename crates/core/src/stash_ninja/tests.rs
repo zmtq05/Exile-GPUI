@@ -788,6 +788,18 @@ fn cheap_prices_keep_a_readable_digit_and_trends_carry_a_sign() {
 }
 
 #[test]
+fn offline_auto_reports_only_the_failed_group_without_selecting_a_league() {
+    let mut cache = PriceCache::default();
+    cache.failed(GroupId::Runes, "A", 100);
+    assert_eq!(cache.fallback_league(), None);
+    let line = cache.league_line(GroupId::Runes, "", 101);
+    assert_eq!(line.text, "A(받기 실패)");
+    assert!(line.failed);
+    assert!(!cache.league_line(GroupId::Runes, "B", 101).failed);
+    assert!(!cache.league_line(GroupId::Currency, "", 101).failed);
+}
+
+#[test]
 fn league_line_tells_the_real_age_of_the_prices() {
     let mut cache = PriceCache::default();
     let line = |cache: &PriceCache, league: &str, now| {
