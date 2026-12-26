@@ -39,7 +39,7 @@ impl Session {
     pub(super) fn begin_login(&mut self) {
         self.confirm_login();
         self.login = Some(Login {
-            before: LoginCopy::of(&self.bank.current().saved_state()),
+            before: LoginCopy::of(self.bank.current()),
             areas: Vec::new(),
             finished: None,
             unnamed_rewards: Vec::new(),

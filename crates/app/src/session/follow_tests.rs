@@ -256,6 +256,14 @@ fn first_visible_position_does_not_skip_the_saved_town() {
     assert_eq!(step(&s, 1), "start");
     area(&mut s, "1_1_town");
     assert_eq!(step(&s, 1), "reward");
+
+    // 다른 캐릭터의 진입을 되돌리면 원래 슬롯은 여전히 첫 진입을 기다린다.
+    level_up(&mut s, "Bravo");
+    assert_eq!(s.active_slot(), 2);
+    s.select_slot(1).unwrap();
+    assert_eq!(step(&s, 1), "start");
+    area(&mut s, "1_1_town");
+    assert_eq!(step(&s, 1), "reward");
 }
 
 #[test]

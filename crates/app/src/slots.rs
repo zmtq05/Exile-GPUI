@@ -44,7 +44,7 @@ pub(crate) struct LoginCopy {
 }
 
 impl LoginCopy {
-    pub(crate) fn of(state: &SlotState) -> Self {
+    pub(crate) fn of(slot: &RuntimeSlot) -> Self {
         let SlotState {
             format_version: _,
             character_name: _,
@@ -64,9 +64,9 @@ impl LoginCopy {
             area_hides_guide,
             tree_stage: _,
             campaign_timer,
-        } = state;
+        } = &slot.state;
         Self {
-            progress: progress.clone(),
+            progress: slot.pending_progress().unwrap_or_else(|| progress.clone()),
             area_hides_guide: *area_hides_guide,
             acquired: acquired.clone(),
             claimed_rewards: claimed_rewards.clone(),
@@ -579,13 +579,17 @@ impl SlotBank {
 
 impl RuntimeSlot {
     /// 첫 진입 전에 종료해도 시작 위치를 이미 따라간 진도로 저장하지 않는다.
+    fn pending_progress(&self) -> Option<Progress> {
+        (self.follow_saved_area && self.state.progress.last_area.is_some()).then(|| Progress {
+            last_area: self.state.progress.last_area.clone(),
+            ..Default::default()
+        })
+    }
+
     pub(crate) fn saved_state(&self) -> Cow<'_, SlotState> {
-        if self.follow_saved_area && self.state.progress.last_area.is_some() {
+        if let Some(progress) = self.pending_progress() {
             let mut saved = self.state.clone();
-            saved.progress = Progress {
-                last_area: saved.progress.last_area,
-                ..Default::default()
-            };
+            saved.progress = progress;
             Cow::Owned(saved)
         } else {
             Cow::Borrowed(&self.state)
