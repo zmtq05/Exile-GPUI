@@ -10,7 +10,7 @@
  *   - crates/app/src/ui/settings_window/{messages,page_hold,frame}.rs (닫기 경고, 길게 누르기)
  *   - crates/app/src/ui/settings_edit/{state,apply,datapack_row}.rs (commit_edits, sync, can_restart, revert_edits)
  *   - crates/app/src/ui/settings_edit/search/{mod,actions,render}.rs (commit_search_edits, save_finished, footer)
- *   - crates/app/src/app/settings_door.rs, app/coordinator/{lifecycle,attachment,menu/commands}.rs
+ *   - crates/app/src/app/settings_door.rs, app/coordinator/{lifecycle,panels,attachment,menu/commands}.rs
  *)
 EXTENDS Naturals
 
@@ -441,7 +441,7 @@ StoreBlocksRestart ==
     \/ life.apply \in {"typing", "saving", "failed"}
 
 \* 수동 재시작과 게임 전환은 입력을 처리할 때 열린 창이나 창을 닫은 뒤의 저장소를 본다. 업데이트 자동
-\* 재시작은 창이 닫혀 있을 때만 같은 저장소 조건을 쓴다. `edit`은 검사하려고 그대로 둔다.
+\* 재시작은 열린 설정 창과 저장소 상태를 따로 확인한다. `edit`은 검사하려고 그대로 둔다.
 ExternalRestart ==
     /\ Running
     /\ ~StoreBlocksRestart /\ (life.id = 0 \/ ~CloseBlocked)

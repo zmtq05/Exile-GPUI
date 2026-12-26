@@ -26,6 +26,7 @@ use crate::{
     paste::{PasteRequest, PasteWorker},
     session::{NoticeLevel, UiNotice},
     ui::{
+        guide_select::{self, GuideSelect},
         notepad::{QUICK_DRAFT_WIDTH, QUICK_NOTE_PADDING, QuickPanel},
         theme::FontSizes,
         toast::NoticeWindows,
@@ -213,12 +214,6 @@ pub struct PanelVisibilityInput {
     pub notepad_pinned: bool,
     pub has_pob_notes: bool,
     pub quick_note: bool,
-}
-
-impl PanelVisibilityInput {
-    pub(super) fn holds_guide(self) -> bool {
-        self.menu_open || self.slots_open || self.acquire_open
-    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -447,7 +442,7 @@ pub(super) fn notepad_page_rects(
 }
 
 pub(super) struct Windows {
-    pub(super) picker: gpui::WeakEntity<crate::ui::guide_select::GuideSelect>,
+    pub(super) picker: gpui::WeakEntity<GuideSelect>,
     pub(super) hwnds: PanelMap<Hwnd>,
     pub(super) notices: NoticeWindows,
     pub(super) guide_size: PhysicalSize,
@@ -464,6 +459,35 @@ pub(super) struct Windows {
 }
 
 impl Windows {
+    pub(super) fn new(
+        picker: gpui::WeakEntity<GuideSelect>,
+        hwnds: PanelMap<Hwnd>,
+        initial: PhysicalRect,
+    ) -> Self {
+        Self {
+            picker,
+            hwnds,
+            notepad_rows: 0,
+            quick_note: Default::default(),
+            notices: NoticeWindows::default(),
+            select_size: guide_select::physical_size(14, 1),
+            notes_size: None,
+            guide_size: PhysicalSize {
+                width: 0,
+                height: initial.height,
+            },
+            guide_placement: None,
+            guide_preview: None,
+            notepad_preview: None,
+            debug_height: initial.height,
+            menu_rect: initial,
+            font_sizes: FontSizes {
+                global: 14,
+                overlays: Default::default(),
+            },
+        }
+    }
+
     fn guide_rect(&self, state: &AppState, client: PhysicalRect) -> PhysicalRect {
         guide_rect(
             state,
@@ -830,7 +854,7 @@ mod tests {
     }
 
     #[test]
-    fn pinned_notes_require_attach_and_foreground_and_never_hold_guide() {
+    fn pinned_notes_require_attach_and_foreground() {
         for attached in [false, true] {
             for foreground in [false, true] {
                 for notepad_pinned in [false, true] {
@@ -844,17 +868,9 @@ mod tests {
                         panel_visibility(input).notepad,
                         attached && foreground && notepad_pinned
                     );
-                    assert!(!input.holds_guide());
                 }
             }
         }
-        assert!(
-            PanelVisibilityInput {
-                menu_open: true,
-                ..Default::default()
-            }
-            .holds_guide()
-        );
     }
 
     #[test]
@@ -1043,26 +1059,16 @@ mod tests {
             .window_rects
             .insert(GUIDE_IN_CLIENT.into(), guide.into());
         let mut windows = Windows {
-            picker: gpui::WeakEntity::new_invalid(),
-            hwnds: PanelMap::new(|_| Hwnd(0)),
-            quick_note: QuickPanel::Hidden,
-            notices: NoticeWindows::default(),
             guide_size: PhysicalSize {
                 width: 440,
                 height: 220,
             },
-            guide_placement: None,
-            guide_preview: None,
-            notepad_preview: None,
-            debug_height: 0,
             notepad_rows: 2,
-            select_size: (0, 0),
-            notes_size: None,
-            menu_rect: client,
-            font_sizes: FontSizes {
-                global: 14,
-                overlays: Default::default(),
-            },
+            ..Windows::new(
+                gpui::WeakEntity::new_invalid(),
+                PanelMap::new(|_| Hwnd(0)),
+                client,
+            )
         };
         assert_eq!(
             windows.rect(&state, client, Panel::Notepad, true),

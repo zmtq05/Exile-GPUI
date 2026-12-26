@@ -15,6 +15,8 @@ mod safety;
 mod settings_apply;
 mod stash_ninja;
 mod tray;
+#[cfg(all(test, windows))]
+mod user_window_tests;
 
 use std::{
     cell::{Cell, RefCell},
@@ -29,7 +31,7 @@ use std::{
 use anyhow::Result;
 use exile_core::{
     cheatsheets::SheetTab,
-    geometry::{PhysicalRect, PhysicalSize},
+    geometry::PhysicalRect,
     map_tracker::{MapHistoryStats, MapRunRecord, MapTracker, parse_map_history_csv},
     search_strings::SearchStrings,
     settings::{LiveGuideSettings, OverlayKind, Settings},
@@ -70,12 +72,11 @@ use crate::{
         debug_panel::DebugPanelEvent,
         drag_handle::HandleEvent,
         guide_panel::GuidePanelEvent,
-        guide_select::{self, GuideSelect, GuideSelectEvent},
+        guide_select::{GuideSelect, GuideSelectEvent},
         pob_notes::{PobNotesEvent, PobNotesView},
         search_menu::{SearchMenu, SearchMenuEvent},
         settings_window::{ApplyResult, SettingsSection, SettingsStore},
-        theme::FontSizes,
-        toast::{ChoiceClick, NoticeWindows, PublishedNotice},
+        toast::{ChoiceClick, PublishedNotice},
         tree_view::TreeOverlay,
     },
     watch::Watcher,
@@ -211,7 +212,6 @@ struct Coordinator {
     map_events: exile_core::map_events::MapEvents,
     settings: Arc<Settings>,
     settings_store: Entity<SettingsStore>,
-    tray: Tray,
     model: Entity<SessionModel>,
     presets: PresetState,
     pob_notes: Entity<PobNotesView>,
@@ -752,7 +752,7 @@ pub(super) fn start(
         .dir
         .join(exile_core::layouts::DIR);
     let layout_zones = hold_view::LayoutZones::load(&cx.to_async(), layouts_dir);
-    let build_coordinator = move |hwnds: PanelMap<Hwnd>, tray| Coordinator {
+    let build_coordinator = move |hwnds: PanelMap<Hwnd>| Coordinator {
         pob_notes,
         _subscriptions: subscriptions,
         safety: safety::Safety::new(dirs.state.join(exile_core::state::safety::FILE), safety),
@@ -762,7 +762,6 @@ pub(super) fn start(
         map,
         map_events: Default::default(),
         settings,
-        tray,
         model,
         presets: PresetState {
             model: presets,
@@ -798,28 +797,7 @@ pub(super) fn start(
         slots,
         settings_store,
         app_state,
-        windows: Windows {
-            picker: slot_view.downgrade(),
-            hwnds,
-            notepad_rows: 0,
-            quick_note: Default::default(),
-            notices: NoticeWindows::default(),
-            select_size: guide_select::physical_size(14, 1),
-            notes_size: None,
-            guide_size: PhysicalSize {
-                width: 0,
-                height: initial.height,
-            },
-            guide_placement: None,
-            guide_preview: None,
-            notepad_preview: None,
-            debug_height: initial.height,
-            menu_rect: initial,
-            font_sizes: FontSizes {
-                global: 14,
-                overlays: Default::default(),
-            },
-        },
+        windows: Windows::new(slot_view.downgrade(), hwnds, initial),
         search,
         watch_pump,
         copy_pump,
@@ -898,8 +876,8 @@ pub(super) fn start(
             window::place(hwnd, initial);
         }
         window::flush_deferred();
-        build_coordinator(hwnds, tray)
-            .run(cx, startup_notices, restart_section)
+        build_coordinator(hwnds)
+            .run(cx, tray, startup_notices, restart_section)
             .await;
     })
     .detach();

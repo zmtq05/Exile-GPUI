@@ -142,6 +142,10 @@ impl QolModel {
         self.quick_note.take().is_some() || typing
     }
 
+    pub(crate) fn has_quick_draft(&self) -> bool {
+        self.quick_draft.is_some()
+    }
+
     pub fn quick_draft_id(&self) -> Option<u64> {
         self.quick_draft.as_ref()?.typing
     }

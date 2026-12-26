@@ -19,7 +19,7 @@ use crate::{
     },
     copy::notice,
     session::{NoticeLevel, UiNotice},
-    tray::{TrayCommand, TrayFacts, TrayState},
+    tray::{Tray, TrayCommand, TrayFacts, TrayState},
     ui::settings_window::SettingsSection,
 };
 
@@ -70,19 +70,18 @@ impl Coordinator {
         self.sync_opened_settings(cx);
     }
 
-    pub(super) fn poll_tray(&mut self, cx: &mut AsyncApp) -> bool {
-        self.tray
-            .poll()
+    pub(super) fn poll_tray(&mut self, cx: &mut AsyncApp, tray: &Tray) -> bool {
+        tray.poll()
             .into_iter()
             .any(|command| self.handle_tray_command(cx, command))
     }
 
-    pub(super) fn sync_tray(&mut self, cx: &mut AsyncApp) {
+    pub(super) fn sync_tray(&mut self, cx: &mut AsyncApp, tray: &mut Tray) {
         let (log_ok, paused) = self.model.read_with(cx, |model, _| {
             (model.session.log_is_healthy(), model.session.log_paused())
         });
         let attached = self.attached.is_some();
-        self.tray.sync(
+        tray.sync(
             TrayState {
                 cheatsheet: (
                     self.overlays.cheatsheet.menu_state(attached),
@@ -127,7 +126,7 @@ impl Coordinator {
             paused,
         }
         .status();
-        self.tray.set_status(status, self.settings.game);
+        tray.set_status(status, self.settings.game);
         if let Some(popup) = self.overlays.map_tracker.as_ref() {
             popup.sync_status(cx, tracker_status(paused, log_ok));
         }

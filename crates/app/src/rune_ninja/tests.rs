@@ -270,37 +270,47 @@ fn a_known_reward_shows_no_price_until_its_league_has_one() {
     assert_eq!(shown(&c), ["12.0", "12.0", NO_PRICE, "???"]);
 }
 
+impl RuneNinjaController {
+    pub(crate) fn test_show(&mut self, app: &mut gpui::TestAppContext) {
+        let (window, debug) = crate::ui::rune_ninja::test_windows(app);
+        self.on_omni_press(1, false);
+        self.hold = RuneNinjaHoldState::Showing {
+            scan: Scan {
+                token: 1,
+                generation: 1,
+                client_rect: PhysicalRect {
+                    x: 0,
+                    y: 0,
+                    width: 900,
+                    height: 700,
+                },
+                scale: 1.,
+                controller_mode: false,
+                debug: false,
+            },
+            rows: vec![],
+            window,
+        };
+
+        assert!(self.is_open());
+        self.debug = Some((2, debug, Task::ready(())));
+    }
+}
+
 #[test]
 fn showing_release_preserves_debug_until_cancel() {
     let mut app = gpui::TestAppContext::single();
     let mut cx = app.to_async();
-    let (window, debug) = crate::ui::rune_ninja::test_windows(&mut app);
     let mut c = RuneNinjaController::default();
-    c.on_omni_press(1, false);
-    c.hold = RuneNinjaHoldState::Showing {
-        scan: Scan {
-            token: 1,
-            generation: 1,
-            client_rect: PhysicalRect {
-                x: 0,
-                y: 0,
-                width: 900,
-                height: 700,
-            },
-            scale: 1.,
-            controller_mode: false,
-            debug: false,
-        },
-        rows: vec![],
-        window,
-    };
-    c.debug = Some((2, debug, Task::ready(())));
+    c.test_show(&mut app);
     c.on_omni_release(&mut cx, 2);
     assert!(matches!(c.hold, RuneNinjaHoldState::Idle));
     c.reset_scan(&mut cx);
     assert!(c.debug.is_some());
+    assert!(c.is_open());
     c.cancel(&mut cx);
     assert!(c.debug.is_none());
+    assert!(!c.is_open());
 }
 #[test]
 fn empty_ocr_keeps_ctrl_while_omni_is_held() {

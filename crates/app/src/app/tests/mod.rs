@@ -61,7 +61,7 @@ fn slot_with_saved_area(area: &str) -> SlotState {
 }
 
 /// 2막 상인에게 살 젬이 남은 슬롯.
-fn slot_with_gem_to_buy(area: &str) -> SlotState {
+pub(super) fn slot_with_gem_to_buy(area: &str) -> SlotState {
     let act_two = StepPos {
         act: 2,
         step: "a2-001".into(),

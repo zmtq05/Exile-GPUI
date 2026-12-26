@@ -159,6 +159,11 @@ impl RuneNinjaController {
             self.schedule_retry(cx);
         }
     }
+
+    pub(crate) fn is_open(&self) -> bool {
+        self.debug.is_some() || matches!(self.hold, RuneNinjaHoldState::Showing { .. })
+    }
+
     pub fn debug_requested(&self, troubleshoot: bool) -> bool {
         troubleshoot && self.omni_alt_chord
     }

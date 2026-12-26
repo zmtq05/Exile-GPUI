@@ -36,6 +36,17 @@ pub(super) struct OpenMenuWidget {
 }
 
 impl OpenMenuWidget {
+    #[cfg(all(test, windows))]
+    pub(super) fn test_open(app: &mut gpui::TestAppContext, rect: PhysicalRect) -> Self {
+        Self {
+            window: OverlayWindow::test_window(app, WindowTheme::Global, MenuWidget::default()),
+            _subscription: Subscription::new(|| {}),
+            rect,
+            placed: None,
+            generation: 1,
+        }
+    }
+
     pub(crate) fn surface(&self) -> Option<Surface> {
         self.window.surface()
     }

@@ -132,6 +132,21 @@ pub(super) struct OpenItemMenu {
 }
 
 impl OpenItemMenu {
+    #[cfg(all(test, windows))]
+    pub(super) fn test_open(app: &mut gpui::TestAppContext) -> Self {
+        let mut menu = ItemMenuWindow::new(vec!["링크".into()]);
+        let layout = app.update(|cx| menu.layout(cx, 640));
+        Self {
+            window: OverlayWindow::test_window(app, crate::overlay::WindowTheme::Global, menu),
+            _subscription: Subscription::new(|| {}),
+            choices: vec![],
+            layout,
+            cursor: None,
+            placed: None,
+            generation: 1,
+        }
+    }
+
     pub(crate) fn surface(&self) -> Option<Surface> {
         self.window.surface()
     }

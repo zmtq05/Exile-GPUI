@@ -37,7 +37,7 @@ fn spec(nodes: &[u32]) -> TreeSpec {
     }
 }
 
-fn session_for(case: &str) -> Session {
+pub(super) fn session_for(case: &str) -> Session {
     use exile_core::{
         datapack::{DataPack, TreeChangeEntry, TreeChanges, TreeIndex, TreeIndexEntry},
         guide::{guide_files_in, read_guide_files},
