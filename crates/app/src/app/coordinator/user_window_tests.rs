@@ -10,7 +10,7 @@ use exile_core::{
 };
 use exile_platform::hook::TextKey;
 use gpui::{Modifiers, TestAppContext, VisualContext as _, VisualTestContext};
-use std::time::Duration;
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 const CLIENT: PhysicalRect = PhysicalRect {
     x: 0,
@@ -349,10 +349,19 @@ fn expanded_notes_return_with_the_guide_after_focus_loss_past_timeout() {
     assert!(!c.any_user_window(&cx, true));
     Arc::make_mut(&mut c.settings).guide.enabled = true;
     assert!(c.any_user_window(&cx, true));
+    // 시험 창은 곧바로 다시 그려지므로, 숨은 창처럼 그리기 전에 본다.
+    let before_draw = Rc::new(Cell::new(None));
+    let (seen, notes) = (Rc::clone(&before_draw), c.pob_notes.clone());
+    let _watch = app.update(|cx| {
+        cx.observe(&c.model, move |_, cx| {
+            seen.set(Some(notes.read(cx).expanded()))
+        })
+    });
     c.model.update(&mut app, |m, cx| {
         let slot = m.session.add_slot().unwrap();
         m.session.select_slot(slot).unwrap();
         cx.notify();
     });
-    assert!(!c.any_user_window(&cx, true), "새 슬롯에는 노트가 없다");
+    assert_eq!(before_draw.get(), Some(false), "새 슬롯에는 노트가 없다");
+    assert!(!c.any_user_window(&cx, true));
 }
