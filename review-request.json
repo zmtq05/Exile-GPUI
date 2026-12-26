@@ -1,22 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "f78ed008b8a80abd158fcb8241cbc05e",
-  "pr_number": 345,
-  "head_sha": "e445f15251850f2ebf85fc9b3188fe6d25de0b2a",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `e445f15`\n\n독립 리뷰어 두 명이 검토했습니다. P2 지적 1건, P3 지적 1건입니다.",
+  "request_id": "343df9122bd70d24b980a2df85293590",
+  "pr_number": 344,
+  "head_sha": "1c1ce8a330966137e2e82427b9c53d13cfc5737f",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `1c1ce8a`\n\n이전 지적 4건 중 3건 해결. 키 재전송 관련 집계 정의는 의도적으로 유지됐습니다. 독립 리뷰어 두 명이 검토했으며 신규 P3 지적 1건입니다.",
   "comments": [
     {
-      "path": "crates/app/src/ui/settings_window/persistence.rs",
-      "line": 808,
+      "path": "crates/platform/src/hook/keyboard.rs",
+      "line": 133,
       "side": "RIGHT",
-      "body": "**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  아직 없는 팩 내부 경로에 가져온 가이드가 삭제될 수 있습니다**\n\n설정된 가이드 경로가 관리되는 데이터 팩 내부에 있지만 아직 존재하지 않으면 경로 정규화에 실패해 현재 검사를 통과합니다. 이후 가져오기 기능이 그 디렉터리와 파일을 만들 수 있으므로, 다음 데이터 팩 교체 때 가져온 가이드와 백업이 삭제될 수 있습니다."
-    },
-    {
-      "path": "crates/app/src/app/coordinator/attachment.rs",
-      "line": 533,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  정상 권한 게임에 연결한 뒤 이전 권한 경고가 다시 나타날 수 있습니다**\n\n새 게임에 연결할 때 이전 권한 경고를 지우더라도, 이전 게임에서 막힌 붙여넣기나 채팅 작업의 결과가 뒤늦게 도착할 수 있습니다. 결과 처리에서 권한 경고를 다시 등록하므로 현재 게임은 정상 권한인데도 이전 경고가 표시될 수 있습니다."
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  보정 중 복구한 키 해제가 소비 집계에서 빠집니다**\n\n보정 중 Enter를 누른 뒤 재진입으로 놓친 키 해제를 복구하면 `releases_recovered`만 증가합니다. 이 키는 재전송 대상이 아니라 앱이 의도적으로 차단한 입력이므로 현재의 좁은 집계 정의에도 해당하지만 `keys_consumed`에는 포함되지 않습니다."
     }
   ]
 }
