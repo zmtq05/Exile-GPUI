@@ -9,7 +9,7 @@ description: "Formally verify Exile-GPUI's Win32 cross-thread MenuWatch RwLock r
 
 The spec has six independent parts (`part` in `Win32HookCapture.tla`). TLC explores the sum of their state spaces. Each behavioral check concerns one part. `TypeOK` checks variable types across all six.
 
-- **menu — `NoTornMenuWatchRect`:** `MenuWatch::outside` never accepts a `PhysicalRect` published for a different active ID. A held map publishes coverage but never dismisses on outside clicks. *Harm:* clicks inside a repositioned search menu dismiss it.
+- **menu — `NoTornMenuWatchRect`:** `MenuWatch::outside` never accepts a `PhysicalRect` published for a different active ID. 누르고 있는 맵 정보가 이동 후에도 바깥 클릭으로 닫히지 않는지는 Rust 테스트 `covered_stash_does_not_receive_clicks_or_item_keys`가 확인한다. *Harm:* clicks inside a repositioned search menu dismiss it.
 - **key — `KeyDispositionExclusive`, `KeyDownPreservesHeldDisposition`, `KeyUpHandsOffOverlap`**. 슬롯과 누름 전달 기록이 일치해야 한다. 같은 출처의 반복 눌림은 기존 판정을 유지한다. 먼저 누른 키를 떼면 이미 게임에 넘긴 반대 출처에 슬롯을 넘기고 겹침 기록을 비운다. 반대 출처의 입력을 기록하는 전이가 누락되는 경우는 모델에 관측값이 없어 검사하지 못한다.
 - **wgc — `NoWgcFrameAfterClosed`, `WgcUncheckedSelectionAborts`:** a closed flag sampled by the check after frame selection prevents return of a new or cached frame. A capture that exits selection without reaching the checked phase must discard the session and cache.
 - **wheel — `NoModifiedWheelConsumed`, `ModifiedWheelKeepsWheelMode`, `PlainWheelConsumedInWheelMode`, `PopupWheelPasses`, `WheelEventRequiresConsumption`, `WheelExitResetsMode`:** a modified wheel is never consumed. The mode check compares the current mode to the passed modified wheel's snapshot while that snapshot remains. A recorded plain-wheel verdict in hooked `Mode::Wheel` must be consumed unless the pointer is over a scrollable acquire popup or the front Anoints window, which keep the wheel in both modes, and every dispatched wheel event requires a consumed verdict. A button ending Wheel or a loss of foreground resets Wheel to Default.
@@ -57,7 +57,7 @@ java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -config Win32HookCaptureFlow
 
 ## Findings
 
-전체 설정에서 서로 다른 상태 23,872개, Wheel 모드를 제외한 흐름 설정에서 71개를 탐색했고 모든 규칙을 통과했다. `ReconcilePress`는 보정과 일반 키에 같은 규칙을 적용한다. 훅 공백 중 처음 관측한 누름은 게임에 맡긴다. `RtRelease(TRUE)`는 놓친 Omni 뗌을 복구할 때 `Release`만 보낸다.
+전체 설정에서 서로 다른 상태 23,850개, Wheel 모드를 제외한 흐름 설정에서 71개를 탐색했고 모든 규칙을 통과했다. `ReconcilePress`는 보정과 일반 키에 같은 규칙을 적용한다. 훅 공백 중 처음 관측한 누름은 게임에 맡긴다. `RtRelease(TRUE)`는 놓친 Omni 뗌을 복구할 때 `Release`만 보낸다.
 
 - **Omni ending loss fixed (2026-12-19).** `Completion` had no Omni kind, so with a full queue the Short/Release of a consumed Omni press was dropped and `omni_down` stayed set. A Long that could not be sent also suppressed its trailing Release. `Completion::OmniHold` and `Completion::OmniRelease` now retain them, and the trailing Release follows a retained Long.
 
@@ -73,7 +73,7 @@ java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -config Win32HookCaptureFlow
 - 복구한 Omni 뗌을 버리면 `OmniEndNotLost`가 위반된다. 위 다섯 변형을 별도 사본에서 실행했고 각각 TLC 종료 코드 12를 확인했다.
 - `take_key`가 `is_fresh`를 확인하지 않으면 `KeyDownPreservesHeldDisposition`이, 큐가 가득 차 게임에 넘긴 키를 `Press::Blocked`로 남기면 `KeyDispositionExclusive`가 위반된다.
 - `cancel_omni` resets the machine after Long (the code before `67b86cb2`) or leaves the deadline armed -> `OmniEndNotLost`.
-- `MenuWatch::activate` keeps the old rect when it gets `None` -> `NoTornMenuWatchRect`.
+- `ActivateHeldMap` keeps the old rect -> `NoTornMenuWatchRect`.
 - A busy scene lock passes the wheel (the rule before `Scene`), or `read_scene` never refreshes its cache -> `BusySceneUsesLastRead`. Checked with that invariant alone; with the full config `NotePlainWheelTurnsPage` or `PopupWheelPasses` fails first.
 - `Scene::wheel` ignores front windows -> `FrontWindowPasses`, or skips the note -> `NotePlainWheelTurnsPage`. The Wheel branch ignores `passes_during_paste` -> `PopupWheelPasses`.
 - The Default branch ignores `modifier_bits()` in `handle_mouse` -> `NoModifiedWheelConsumed`.

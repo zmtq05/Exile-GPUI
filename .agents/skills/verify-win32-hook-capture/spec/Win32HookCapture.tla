@@ -244,20 +244,19 @@ WriteRect ==
     /\ mw_write_id' = mw_requested
     /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_reader_id, torn_rect_observed>>
 
-\* MenuWatch::activate(id, None): a held map-info window takes Esc but ignores clicks
-\* outside it (map_info.rs), so it neither prepares the watch nor waits for the mouse hook.
-ActivateWithoutRect ==
+\* Held maps publish their bounds and ID under one lock without requesting a mouse hook.
+ActivateHeldMap ==
     /\ MenuFrame
     /\ mw_lock = "free"
     /\ mw_requested = 0 /\ mw_id = 0
     /\ mw_lock' = "write"
-    /\ mw_rect' = 0
-    /\ mw_version' = 0
+    /\ mw_rect' = mw_next_id
+    /\ mw_version' = 1
     /\ mw_write_id' = mw_next_id
     /\ mw_next_id' = IF mw_next_id < 2 THEN 2 ELSE mw_next_id
     /\ UNCHANGED <<mw_requested, mw_ready, mw_id, mw_reader_id, torn_rect_observed>>
 
-\* Held maps publish bounds before showing and update them on a move.
+\* Held maps update their coverage when moved.
 WriteHeldRect ==
     /\ MenuFrame
     /\ mw_lock = "free" /\ mw_requested = 0 /\ mw_id # 0 /\ mw_version < 2
@@ -285,17 +284,17 @@ ReadMenu ==
     /\ mw_lock' = "read" /\ mw_reader_id' = mw_id
     /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_rect, mw_version, mw_write_id, torn_rect_observed>>
 
-\* A menu without a rect yields no hit-test result.
+\* Check rectangle ownership, not outside-click dismissal policy.
 FinishRead ==
     /\ MenuFrame
     /\ mw_lock = "read"
     /\ torn_rect_observed' = (torn_rect_observed
-           \/ (mw_reader_id # 0 /\ mw_rect # 0 /\ mw_reader_id # mw_rect))
+           \/ (mw_reader_id # 0 /\ mw_reader_id # mw_rect))
     /\ mw_lock' = "free" /\ mw_reader_id' = 0
     /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_rect, mw_version, mw_write_id>>
 
 MenuNext ==
-    \/ PrepareMenu \/ HookConfirmReady \/ WriteRect \/ ActivateWithoutRect \/ WriteHeldRect \/ PublishMenu
+    \/ PrepareMenu \/ HookConfirmReady \/ WriteRect \/ ActivateHeldMap \/ WriteHeldRect \/ PublishMenu
     \/ ClearMenu \/ ReadMenu \/ FinishRead
 
 \* ---------------------------------------------------------------------------
