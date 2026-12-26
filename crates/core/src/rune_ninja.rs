@@ -76,17 +76,19 @@ impl fmt::Display for AutocorrectRule {
         write!(f, "{}=>{}", self.patterns.join(","), self.replacement)
     }
 }
+
+const WARDING_KO: &str = "분해의 수호하는 룬";
+const DISINTEGRATION: &str = "Warding Rune of Disintegration";
+
 pub fn default_autocorrect_entries() -> Vec<String> {
-    [
-        "ix ,lx =>1x ",
-        "iox ,lox ,i0x ,l0x ,1ox =>10x ",
-        "greatwolfs=>greatwolf's",
-        "ofthe=>of the",
+    vec![
+        "ix ,lx =>1x ".into(),
+        "iox ,lox ,i0x ,l0x ,1ox =>10x ".into(),
+        "greatwolfs=>greatwolf's".into(),
+        "ofthe=>of the".into(),
         // Warding Rune of Salvaging과 한국어 이름이 같지만 룬형태 조합은 이것만 준다.
-        "분해의 수호하는 룬=>Warding Rune of Disintegration",
+        format!("{WARDING_KO}=>{DISINTEGRATION}"),
     ]
-    .map(String::from)
-    .into()
 }
 
 pub struct RuneshapeGeometry;
@@ -121,7 +123,7 @@ impl RuneshapeGeometry {
         let height = if two_line { 146. } else { 79. };
         (Self::scaled(height, h), Self::scaled(height + 16., h))
     }
-    /// 줄의 테두리 안쪽에서 글자가 있는 칸. 캡처 밖으로 나가면 `None`이다.
+    /// 스크롤로 글자 칸 윗부분이 잘렸으면 아랫변은 그대로 두고 보이는 부분만 읽는다.
     fn text_cell(
         captured: &Image,
         h: u32,
@@ -136,12 +138,12 @@ impl RuneshapeGeometry {
         let x = left + Self::scaled(if high_tier { 8. } else { 234. }, h);
         let rect = PhysicalRect {
             x: x as i32,
-            y: y as i32,
+            y: y.max(0.) as i32,
             // 컨트롤러 화면은 글자를 읽는 자리가 더 좁다.
             width: ((left + Self::scaled(800., h)).min(captured.width.into()) - x).max(0.) as u32,
-            height: Self::scaled(71., h) as u32,
+            height: (Self::scaled(71., h) + y.min(0.)) as u32,
         };
-        if y < 0. || rect.width == 0 || rect.height == 0 {
+        if rect.width == 0 || rect.height == 0 {
             return None;
         }
         captured.crop(rect).ok()
@@ -312,9 +314,28 @@ pub fn is_meaningful_ocr_line(text: &str) -> bool {
 pub struct ScannedRow {
     /// 처음 읽은 글자.
     pub raw_text: String,
-    /// 여러 번 읽은 글자를 보상 이름과 견주어 알아낸 보상.
-    pub reward: Option<String>,
+    pub reward: RowReward,
     pub high_tier: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RowReward {
+    /// 룬 그림이나 여러 번의 글자 인식으로 확정한 보상.
+    Resolved(String),
+    /// 판독에 실패한 줄의 원문은 문제 해결 창에만 쓴다.
+    Rejected,
+}
+
+impl ScannedRow {
+    fn from_ocr(raw_text: String, readings: Readings<'_>, high_tier: bool) -> Self {
+        Self {
+            raw_text,
+            reward: readings
+                .reward()
+                .map_or(RowReward::Rejected, RowReward::Resolved),
+            high_tier,
+        }
+    }
 }
 
 /// 글자의 크기(em)를 이만큼으로 맞춰 다시 그린다.
@@ -429,7 +450,7 @@ pub fn scan_rows<E>(
         {
             read = Some(ScannedRow {
                 raw_text: reward.to_owned(),
-                reward: Some(reward.to_owned()),
+                reward: RowReward::Resolved(reward.to_owned()),
                 high_tier,
             });
         }
@@ -445,12 +466,8 @@ pub fn scan_rows<E>(
                 break;
             };
             let (raw_text, readings) = read_row(&cell, client_height, names, &mut recognize)?;
-            let row = ScannedRow {
-                reward: readings.reward(),
-                raw_text,
-                high_tier,
-            };
-            let found = row.reward.is_some();
+            let row = ScannedRow::from_ocr(raw_text, readings, high_tier);
+            let found = matches!(row.reward, RowReward::Resolved(_));
             // 줄이 있는 것을 화면에서 봤으면 못 읽었어도 자리를 지켜 아래 줄을 마저 읽는다.
             if found || lines.is_some() || (read.is_none() && is_meaningful_ocr_line(&row.raw_text))
             {
@@ -549,12 +566,12 @@ pub fn parse_reward_line(raw: &str, high_tier: bool, rules: &[AutocorrectRule]) 
             .as_str()
             .trim_start()
             .to_owned();
-        (
-            c.get(1).map_or(ParsedStack::Missing, |n| {
-                ParsedStack::Count(n.as_str().parse().unwrap())
-            }),
-            name,
-        )
+        let stack = c
+            .get(1)
+            .and_then(|n| n.as_str().parse().ok())
+            .filter(|&n| n > 0)
+            .map_or(ParsedStack::Missing, ParsedStack::Count);
+        (stack, name)
     } else {
         (ParsedStack::Missing, corrected.clone())
     };
@@ -625,8 +642,9 @@ impl PriceIndex {
         index
     }
     fn know(&mut self, name: &str) {
-        if !name.trim().is_empty() {
-            self.known.insert(compact(&normalize(name)));
+        let key = compact(&normalize(name));
+        if !key.is_empty() {
+            self.known.insert(key);
         }
     }
     pub fn knows(&self, name: &str) -> bool {
@@ -665,9 +683,10 @@ impl PriceIndex {
                     .or_insert_with(|| Some(en.clone()));
             }
         }
+        index.know(DISINTEGRATION);
         index.candidates = listed_rewards()
             // 이름이 겹쳐 교정 규칙으로 알아보는 보상이라 목록에는 없다.
-            .chain(["분해의 수호하는 룬"])
+            .chain([WARDING_KO])
             .map(|name| (name, true))
             .chain(index.exact.keys().map(|name| (name.as_str(), false)))
             .map(|(name, listed)| Candidate {
@@ -690,6 +709,9 @@ impl PriceIndex {
         self.is_known(&parse_reward_line(raw, false, rules).item_name)
     }
     pub fn lookup(&self, name: &str) -> Option<f64> {
+        if name.is_empty() {
+            return None;
+        }
         let key = normalize(name);
         self.exact
             .get(&key)
@@ -729,17 +751,16 @@ fn never_priced(name: &str) -> bool {
     LABEL.is_match(name)
 }
 
-pub fn evaluate_rows(
-    rows: &[ScannedRow],
-    rules: &[AutocorrectRule],
-    index: &PriceIndex,
-) -> Vec<PricedRow> {
+pub fn evaluate_rows(rows: &[ScannedRow], index: &PriceIndex) -> Vec<PricedRow> {
     evaluate_rewards(
         rows.iter().map(|row| {
-            let text = row.reward.as_ref().unwrap_or(&row.raw_text);
+            let text = match &row.reward {
+                RowReward::Resolved(text) => text.as_str(),
+                RowReward::Rejected => "",
+            };
             ParsedReward {
                 raw: row.raw_text.clone(),
-                ..parse_reward_line(text, row.high_tier, rules)
+                ..parse_reward_line(text, row.high_tier, &[])
             }
         }),
         index,
@@ -925,6 +946,21 @@ mod tests {
         }
     }
     #[test]
+    fn clipped_first_row_keeps_the_rewards_below_it() {
+        let list = reward_list(20, &[false; 16]);
+        let scan = scan_rows(&list, 2160, false, None, names(&rewards()), |_| {
+            Ok::<_, ()>("1x 철 룬".into())
+        })
+        .unwrap();
+        assert_eq!(scan.first_row, Some(-11));
+        let cell = RuneshapeGeometry::text_cell(&list, 2160, false, -11., false).unwrap();
+        assert_eq!(cell.height, 64);
+        assert_eq!(scan.rows.len(), 11);
+        for row in scan.rows {
+            assert_eq!(row.reward, RowReward::Resolved("1x 철 룬".into()));
+        }
+    }
+    #[test]
     fn scrolled_rows_are_read_where_they_are() {
         let offset = |scroll, rows| {
             ListLines::new(&reward_list(scroll, &vec![false; rows]), 2160).first_row()
@@ -1086,15 +1122,15 @@ mod tests {
         .unwrap()
         .rows;
         let rows: Vec<_> = read
-            .iter()
-            .map(|row| (row.reward.as_deref(), row.high_tier))
+            .into_iter()
+            .map(|row| (row.reward, row.high_tier))
             .collect();
         assert_eq!(
             rows,
             [
-                (Some("1x 철 룬"), false),
-                (None, true),
-                (Some("3x 상위 돌 룬"), false)
+                (RowReward::Resolved("1x 철 룬".into()), false),
+                (RowReward::Rejected, true),
+                (RowReward::Resolved("3x 상위 돌 룬".into()), false)
             ]
         );
         let failed = scan_rows(&list, 2160, false, None, names(&rewards()), |_| {
@@ -1137,15 +1173,15 @@ mod tests {
         .unwrap()
         .rows;
         let rows: Vec<_> = rows
-            .iter()
-            .map(|row| (row.reward.as_deref().unwrap(), row.high_tier))
+            .into_iter()
+            .map(|row| (row.reward, row.high_tier))
             .collect();
         assert_eq!(
             rows,
             [
-                ("2x 철 룬", false),
-                ("1x 폭풍 룬", true),
-                ("3x 상위 돌 룬", false)
+                (RowReward::Resolved("2x 철 룬".into()), false),
+                (RowReward::Resolved("1x 폭풍 룬".into()), true),
+                (RowReward::Resolved("3x 상위 돌 룬".into()), false)
             ]
         );
         assert_eq!(texts, 2, "가운데 줄만 두 번 읽는다");
@@ -1158,12 +1194,15 @@ mod tests {
             "good good bad"
         );
     }
-    #[test]
-    fn reward() {
-        let rules = default_autocorrect_entries()
+    fn default_rules() -> Vec<AutocorrectRule> {
+        default_autocorrect_entries()
             .iter()
             .map(|s| AutocorrectRule::parse(s).unwrap())
-            .collect::<Vec<_>>();
+            .collect()
+    }
+    #[test]
+    fn reward() {
+        let rules = default_rules();
         let r = parse_reward_line(" 'IOX   GREATWOLFS ofthe  Sun\r", true, &rules);
         assert_eq!(r.stack, ParsedStack::Count(10));
         assert_eq!(r.item_name, "greatwolf's of the Sun");
@@ -1185,10 +1224,10 @@ mod tests {
         let index = PriceIndex::from_items(&prices, &Items::default());
         let rows = ["2xIron Rune", "2×Iron Rune", "2x Iron Rune"].map(|text| ScannedRow {
             raw_text: text.into(),
-            reward: None,
+            reward: RowReward::Resolved(text.into()),
             high_tier: false,
         });
-        for row in evaluate_rows(&rows, &[], &index) {
+        for row in evaluate_rows(&rows, &index) {
             assert_eq!(
                 row.parsed.stack,
                 ParsedStack::Count(2),
@@ -1208,12 +1247,114 @@ mod tests {
         for text in texts {
             readings.add(&clean_ocr_line(text));
         }
-        let row = ScannedRow {
-            raw_text: texts[0].into(),
-            reward: readings.reward(),
-            high_tier: false,
+        let row = ScannedRow::from_ocr(texts[0].into(), readings, false);
+        evaluate_rows(&[row], index).remove(0).display_price
+    }
+    #[test]
+    fn conflicting_readings_stay_unknown_after_price_refresh() {
+        let items = Items {
+            uniques: [
+                ("Greater Jeweller's Orb", "상위 쥬얼러 오브"),
+                ("Lesser Jeweller's Orb", "하위 쥬얼러 오브"),
+            ]
+            .map(|(en, ko)| crate::datapack::NameEntry {
+                en: en.into(),
+                ko: ko.into(),
+            })
+            .into(),
+            ..Default::default()
         };
-        evaluate_rows(&[row], rules, index).remove(0).display_price
+        let prices = BTreeMap::from([
+            ("Greater Jeweller's Orb".into(), 166.),
+            ("Lesser Jeweller's Orb".into(), 2.),
+        ]);
+        let index = PriceIndex::from_items(&prices, &items);
+        let refreshed = PriceIndex::from_items(&BTreeMap::new(), &items);
+        let mut only_greater = prices;
+        only_greater.remove("Lesser Jeweller's Orb");
+        let english = PriceIndex::from_items(&only_greater, &items);
+        let list = reward_list(0, &[false]);
+        let greater = "1x 상위 쥬얼러 오브";
+        let lesser = "1x 하위 쥬얼러 오브";
+        let en = ["1x Greater Jeweller's Orb", "1x Lesser Jeweller's Orb"];
+        for (index, texts, expected, after) in [
+            (&index, [greater, lesser], "???", "???"),
+            (&index, [lesser, greater], "???", "???"),
+            (&index, [greater; 2], "166.0", NO_PRICE),
+            (&english, en, "???", "???"),
+            (&english, [en[1], en[0]], "???", "???"),
+        ] {
+            let mut lines = texts.into_iter();
+            let rows = scan_rows(&list, 2160, false, None, names(index), |_| {
+                Ok::<_, ()>(lines.next().unwrap_or_default().to_owned())
+            })
+            .unwrap()
+            .rows;
+            let priced = evaluate_rows(&rows, index).remove(0);
+            assert_eq!(priced.parsed.raw, texts[0]);
+            assert_eq!(priced.display_price, expected);
+            assert_eq!(evaluate_rows(&rows, &refreshed)[0].display_price, after);
+            // 문제 해결 창은 원문을 다시 읽지 않고 보관한 판독 결과로 시세만 갱신한다.
+            let debug = evaluate_rewards(std::iter::once(priced.parsed), &refreshed);
+            assert_eq!(debug[0].display_price, after);
+        }
+    }
+    #[test]
+    fn zero_count_is_read_again_before_pricing() {
+        let text = "0x 정신 룬";
+        let parsed = parse_reward_line(text, false, &[]);
+        assert_eq!(parsed.stack, ParsedStack::Missing);
+        assert_eq!(parsed.item_name, "정신 룬");
+
+        let prices = [("정신 룬".into(), 12.)].into();
+        let index = PriceIndex::from_items(&prices, &Items::default());
+        let list = reward_list(0, &[false]);
+        let mut lines = [text, text, "2 2 2 2", "2x 2x 2x", ""].into_iter();
+        let scan = scan_rows(&list, 2160, false, None, names(&index), |_| {
+            Ok::<_, ()>(lines.next().unwrap().into())
+        })
+        .unwrap();
+        let rows = evaluate_rows(&scan.rows, &index);
+        assert_eq!(rows[0].display_price, "24.0");
+    }
+    #[test]
+    fn resolved_rewards_are_corrected_only_once() {
+        let prices = [
+            ("수호 룬".into(), 12.),
+            ("분해의 수호하는 룬".into(), 20.),
+            ("Warding Rune of Disintegration".into(), 30.),
+            ("Warding Rune of Salvaging".into(), 50.),
+        ]
+        .into();
+        let index = PriceIndex::from_items(&prices, &Items::default());
+        let mut rules = default_rules();
+        rules.push(AutocorrectRule::parse("1x 수호=>1x 수호 룬").unwrap());
+        assert_eq!(read_price(&["1x 수호"; 2], &rules, &index), "12.0");
+        let rule = AutocorrectRule::parse("X 수호 룬=>1x 수호 룬").unwrap();
+        assert_eq!(read_price(&["X 수호 룬"; 2], &[rule], &index), "12.0");
+        let raw = parse_reward_line("1x 수호", false, &rules);
+        assert_eq!(
+            evaluate_rewards(std::iter::once(raw), &index)[0].display_price,
+            "12.0"
+        );
+        for text in [
+            "1x 분해의 수호하는 룬",
+            "1x 분해의수호하는룬",
+            "1x 분해의 수호하는 른",
+        ] {
+            assert_eq!(read_price(&[text; 2], &rules, &index), "30.0", "{text}");
+        }
+        let custom =
+            AutocorrectRule::parse("분해의 수호하는 룬=>Warding Rune of Salvaging").unwrap();
+        assert_eq!(
+            read_price(&["1x 분해의수호하는룬"; 2], &[custom], &index),
+            "50.0"
+        );
+        let suffix = AutocorrectRule::parse("분해의 수호하는 룬=>분해의 수호하는 룬 룬").unwrap();
+        assert_eq!(
+            read_price(&["1x 분해의 수호하는 룬"; 2], &[suffix], &index),
+            "20.0"
+        );
     }
     #[test]
     fn unpriced_and_misread_rewards_are_told_apart_from_unknown_ones() {
@@ -1237,7 +1378,13 @@ mod tests {
                 ..Default::default()
             },
         );
+        let variants = ["1x Lesser Jeweller's Orb", "1x lesser jeweller’s orb"];
+        assert_eq!(read_price(&variants, &[], &index), NO_PRICE);
+        let [a, b] = variants;
+        let fuzzy = "1x Greatar Jeweller's Orb";
+        assert_eq!(read_price(&[a, b, a, fuzzy, fuzzy], &[], &index), NO_PRICE);
         for (text, expected) in [
+            ("1x Lesser Jeweller's Orb", NO_PRICE),
             ("1x 하위 쥬일러 오브", NO_PRICE),
             ("1x 하위 쥬얼리 오브", NO_PRICE),
             ("1x 상위 쥬일러 오브", "166.0"),
@@ -1278,13 +1425,18 @@ mod tests {
             assert_eq!(read_price(&[text; 8], &[], &index), expected, "{text}");
         }
         // 한국어 이름이 같은 룬이 둘이지만 룬형태 조합은 그중 하나만 준다.
-        let rules: Vec<_> = default_autocorrect_entries()
-            .iter()
-            .filter_map(|entry| AutocorrectRule::parse(entry))
-            .collect();
+        let rules = default_rules();
         let rune = parse_reward_line("lx 분해의 수호하는 룬", false, &rules);
         assert_eq!(rune.item_name, "Warding Rune of Disintegration");
         assert_eq!(rune.stack, ParsedStack::Count(1));
+        let prices = [
+            ("Warding Rune of Salvaging".into(), 50.),
+            ("Exalted Orb".into(), 1.),
+        ]
+        .into();
+        let index = PriceIndex::from_items(&prices, &Items::default());
+        let text = "1x 분해의 수호하는 룬";
+        assert_eq!(read_price(&[text; 2], &rules, &index), NO_PRICE);
     }
     /// 실제 화면에서 나온 OCR 결과는 화면에 있던 보상과 똑같이 값을 매긴다.
     #[test]
@@ -1309,10 +1461,7 @@ mod tests {
             ..Default::default()
         };
         let index = PriceIndex::from_items(&prices, &items);
-        let rules: Vec<_> = default_autocorrect_entries()
-            .iter()
-            .filter_map(|entry| AutocorrectRule::parse(entry))
-            .collect();
+        let rules = default_rules();
         let price = |text: &str| read_price(&[text; 8], &rules, &index);
         let mut wrong = Vec::new();
         for line in lines(include_str!("../tests/fixtures/rune-ocr-poe2.tsv")) {
@@ -1403,6 +1552,8 @@ mod tests {
             },
         );
         assert_eq!(index.lookup("abc"), None);
+        assert_eq!(read_price(&["1x abc"; 2], &[], &index), "???");
+        assert_eq!(read_price(&["1x Ab C"; 2], &[], &index), "2.0");
         assert_eq!(index.lookup("Wolf’s"), Some(2.));
         let rows = [
             "2x 철룬",
@@ -1415,10 +1566,10 @@ mod tests {
         ]
         .map(|s| ScannedRow {
             raw_text: s.into(),
-            reward: None,
+            reward: RowReward::Resolved(s.into()),
             high_tier: false,
         });
-        let result = evaluate_rows(&rows, &[], &index);
+        let result = evaluate_rows(&rows, &index);
         use RowHighlight::*;
         assert_eq!(
             result

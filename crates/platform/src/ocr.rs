@@ -11,7 +11,7 @@ impl OcrEngineCache {
         Self::default()
     }
 
-    /// 한 엔진에서 동시에 RecognizeAsync를 실행할 수 없어 스캔 전체를 직렬화한다.
+    /// 한 엔진에서 RecognizeAsync를 동시에 실행할 수 없어 인식이 끝날 때까지 잠근다.
     pub fn with_engine<R>(
         &self,
         lang: OcrLanguage,
