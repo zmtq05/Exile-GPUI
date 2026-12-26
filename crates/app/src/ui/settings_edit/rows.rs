@@ -1103,7 +1103,17 @@ impl SettingsWindow {
                 .items_center()
                 .gap(theme.px(8., scale))
                 .children(label.map(|label| {
-                    self.setting_label(label, value_help(key, self.game()), theme, scale)
+                    let (label, help) = if key == RuneNinjaTroubleshoot
+                        && !self.rune_debug_available()
+                    {
+                        (
+                            "문제 해결 모드",
+                            Some("현재 만능 키로는 진단을 열 수 없습니다. 만능 키를 변경하세요."),
+                        )
+                    } else {
+                        (label, value_help(key, self.game()))
+                    };
+                    self.setting_label(label, help, theme, scale)
                         .when(has_message, |label| label.flex_shrink_0())
                 }))
                 .children(message);
@@ -1188,14 +1198,14 @@ pub(super) fn value_help(key: SettingKey, game: Game) -> Option<&'static str> {
         MapInfoMinQuantity | MapInfoMinRarity | MapInfoMinPackSize => {
             "단위는 %입니다. 0(끔)이면 검사하지 않습니다."
         }
-        LookaheadSteps => {
-            "지역에 들어오면 현재 단계부터 다음 몇 페이지까지 확인해 완료 조건에 맞는 단계로 자동 이동합니다."
-        }
+        LookaheadSteps => super::super::LOOKAHEAD_HELP,
         GuideDir => {
             "경로를 비워 두고 ‘폴더 열기’로 연 기본 폴더에 act-1.toml만 넣으면 1막만 바뀌고 나머지 막은 데이터 팩에서 읽습니다. 경로를 직접 지정하면 해당 폴더만 읽고 빠진 막은 채우지 않습니다."
         }
         Tolerance => "보정 이미지와 비교할 때 허용할 화면 오차입니다.",
-        CopyWaitMs => "아이템 정보를 복사한 뒤 클립보드를 읽기까지 기다리는 시간입니다.",
+        CopyWaitMs => {
+            "클립보드 변경 대기와 읽기 재시도를 합친 최대 시간입니다. 아이템 정보가 복사되면 바로 읽습니다."
+        }
         PasteDelayMs => "정규식을 붙여넣을 때 다음 입력 전까지 기다리는 시간입니다.",
         WheelThrottleMs => "연달아 돌린 휠을 새 붙여넣기로 처리하는 최소 간격입니다.",
         GuideHintHoldMs => {

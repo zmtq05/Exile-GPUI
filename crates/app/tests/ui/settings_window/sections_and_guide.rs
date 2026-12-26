@@ -411,7 +411,7 @@ fn open_help_tooltip_box_holds_every_wrapped_line() {
         (
             SettingsSection::Guide,
             "settings-help-자동 진행 확인 범위",
-            "지역에 들어오면 현재 단계부터 다음 몇 페이지까지 확인해 완료 조건에 맞는 단계로 자동 이동합니다.",
+            exile_app::ui::settings_window::LOOKAHEAD_HELP,
             true,
         ),
         (
@@ -2709,4 +2709,44 @@ fn restart_explains_a_rejected_tracked_name_on_other_pages() {
     assert!(o.shows("settings-apply-disabled"));
     o.click("settings-apply-tracked-dirty");
     assert!(o.shows("character-tracked-error"));
+}
+
+#[test]
+fn rune_debug_help_avoids_unavailable_alt_chords() {
+    for (key, available) in [
+        ("F4", false),
+        ("Tab", false),
+        ("Alt+F8", false),
+        ("F8", true),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut settings = Settings::default();
+        settings.hotkeys.guide_hint = None;
+        settings.hotkeys.guide_next = settings.hotkeys.omni;
+        settings.hotkeys.omni = Hotkey::parse(key).unwrap();
+        settings.rune_ninja.enabled = true;
+        let store = SettingsStore::new(
+            settings,
+            dir.path().join("settings.toml"),
+            dir.path().join("search.toml"),
+            |_| Ok(()),
+        );
+        let mut o = open_configured_for_game(store, SettingsSection::General, Game::Poe2);
+        o.click("settings-section-룬형성 시세");
+        let normal = format!(
+            "settings-help-{}",
+            SettingKey::RuneNinjaTroubleshoot.label(Game::Poe2)
+        )
+        .leak();
+        assert_eq!(o.shows(normal), available, "{key}");
+        if !available {
+            let target =
+                o.cx.debug_bounds("settings-help-문제 해결 모드")
+                    .unwrap()
+                    .center();
+            o.cx.simulate_mouse_move(target, None, Modifiers::default());
+            advance(&mut o, 600);
+            assert!(o.shows("settings-hint"));
+        }
+    }
 }

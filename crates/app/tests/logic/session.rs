@@ -697,6 +697,19 @@ fn inline_rewards_and_single_purchase_marker_follow_the_anchor() {
 }
 
 #[test]
+fn purchase_marker_explains_when_to_release_multiple_modifiers() {
+    let (pack, guide, slot) = acquisition_fixture();
+    let mut settings = Settings::default();
+    settings.hotkeys.omni = exile_core::settings::Hotkey::parse("Shift+Ctrl+NumAdd").unwrap();
+    let mut s = new_session(pack, guide, slot, true, &settings).unwrap();
+    action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
+    let page = s.displayed();
+    let buy = &page.lines[1].text;
+    assert_eq!(buy[2].text, "Ctrl+Shift+NumAdd");
+    assert_eq!(buy[3].text, "누른 뒤 Ctrl+Shift만 바로 떼고 NumAdd 길게");
+}
+
+#[test]
 fn purchase_line_does_not_change_page_or_lookahead_count() {
     let (pack, guide, slot) = acquisition_fixture();
     let mut settings = Settings::default();

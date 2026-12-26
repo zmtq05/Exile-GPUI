@@ -425,6 +425,30 @@ mod tests {
     }
 
     #[test]
+    fn copy_wait_help_explains_timeout_and_immediate_read() {
+        for game in Game::ALL {
+            let help = rows::value_help(CopyWaitMs, game).unwrap();
+            assert!(help.contains("클립보드 변경"));
+            assert!(help.contains("읽기 재시도"));
+            assert!(help.contains("합친 최대 시간"));
+            assert!(help.contains("복사되면 바로 읽습니다"));
+        }
+    }
+
+    #[test]
+    fn lookahead_help_explains_continuations_towns_and_zero() {
+        for game in Game::ALL {
+            let help = rows::value_help(LookaheadSteps, game).unwrap();
+            assert!(help.contains("몇 페이지까지"));
+            assert!(help.contains("들어간 지역을 찾"));
+            assert!(help.contains("현재 지역이 이어지는 페이지는 세지 않습니다"));
+            assert!(help.contains("마을은 바로 다음 페이지"));
+            assert!(help.contains("현재 지역이 끝난 직후의 페이지에서만"));
+            assert!(help.contains("0이면 자동 진행을 끕니다"));
+        }
+    }
+
+    #[test]
     fn essence_help_names_what_each_game_shows() {
         let help = |game| rows::value_help(CheatSheetsEssenceTooltip, game).unwrap();
         // 길게 눌러 여는 효과 표는 PoE1에만, 합금은 PoE2에만 있다.

@@ -60,6 +60,8 @@ mod undo;
 mod window_overrides;
 
 pub(in crate::ui) use editing::setting_label;
+
+pub const LOOKAHEAD_HELP: &str = "다음 몇 페이지까지 새로 들어간 지역을 찾을지 정합니다. 현재 지역이 이어지는 페이지는 세지 않습니다. 마을은 바로 다음 페이지나 현재 지역이 끝난 직후의 페이지에서만 찾습니다. 0이면 자동 진행을 끕니다.";
 use editing::{PresetDraft, PresetKind, SearchEdits, SettingsEdits};
 use persistence::{Commit, SearchSaveMode};
 

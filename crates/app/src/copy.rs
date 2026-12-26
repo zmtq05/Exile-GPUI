@@ -125,6 +125,14 @@ pub(crate) mod hotkey {
     pub const UNSUPPORTED: &str = "지원하지 않는 키";
     /// 키를 정하지 않은 빠른 메뉴를 여는 방법.
     pub const ESC_HOLD: &str = "ESC 길게";
+
+    /// 설정과 젬 구매 안내에서 Hotkey::label() 뒤에 붙인다. 숫자패드의 +는 NumAdd다.
+    pub fn omni_hold_suffix(label: &str, action: &str) -> String {
+        match label.rsplit_once('+') {
+            Some((modifiers, key)) => format!("누른 뒤 {modifiers}만 바로 떼고 {key} {action}"),
+            None => action.to_owned(),
+        }
+    }
 }
 
 pub(crate) mod status {

@@ -782,7 +782,7 @@ impl Session {
                         },
                         Span {
                             kind: SpanKind::Muted,
-                            text: "길게".into(),
+                            text: crate::copy::hotkey::omni_hold_suffix(&self.omni_label, "길게"),
                         },
                     ],
                     sub: Vec::new(),
