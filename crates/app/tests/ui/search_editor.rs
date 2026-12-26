@@ -2017,6 +2017,65 @@ fn enter_advances_and_row_entities_follow_strings_when_reordered() {
 }
 
 #[test]
+fn duplicate_list_skips_deleted_calibrations_even_before_attachment() {
+    use exile_app::{
+        calibration_store::{load_templates, save_template},
+        omni::TemplateCache,
+    };
+    use exile_core::{
+        detect::{CalibrationEntry, CaptureContext, CaptureMethod, Image},
+        geometry::PhysicalRect,
+    };
+
+    for attached in [false, true] {
+        let mut editor = Editor::open(Some(SOURCE));
+        let state = editor.path.parent().unwrap().join("state");
+        let context = CaptureContext {
+            method: CaptureMethod::GraphicsCapture,
+            hdr: false,
+            client_size: (1920, 1080),
+            scale: 1.,
+        };
+        let entry = CalibrationEntry {
+            id: "vendor_copy".into(),
+            rect: PhysicalRect {
+                x: 0,
+                y: 0,
+                width: 8,
+                height: 8,
+            }
+            .into(),
+            saved_at: String::new(),
+            context: context.clone(),
+        };
+        save_template(
+            &state,
+            entry,
+            &Image::new(8, 8, vec![0; 8 * 8 * 4]).unwrap(),
+        )
+        .unwrap();
+        let templates = TemplateCache(load_templates(&state).0);
+        assert!(templates.get_for("vendor_copy", &context).is_some());
+        if attached {
+            let saved = editor.parsed_disk();
+            editor.view.update(editor.cx, |view, cx| {
+                view.update_search_calibration(&saved, &templates, true, true, Some(&context), cx);
+            });
+        } else {
+            editor.click("search-reload");
+        }
+        editor.cx.run_until_parked();
+        editor.right_click("search-list-0");
+        editor.click("settings-menu-duplicate");
+        assert_eq!(editor.text("search-new-id"), "vendor_copy2");
+        editor.click("search-add-list-submit");
+        editor.save();
+        assert_eq!(editor.parsed_disk().lists[1].id, "vendor_copy2");
+        assert_eq!(load_templates(&state).0, templates.0);
+    }
+}
+
+#[test]
 fn adding_a_string_keeps_the_input_visible_above_many_conditions() {
     let group = "[[list.entry.when]]\nlevel = { min = 1, max = 21 }\n";
     let source = CONDITIONS.replace(group, &group.repeat(12));
