@@ -127,6 +127,22 @@ fn missing_and_invalid_recipes_leave_an_empty_database() {
 }
 
 #[test]
+fn stock_with_utf8_bom_loads_without_recovery() {
+    use std::fs;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(STOCK_FILE);
+    let original = b"\xEF\xBB\xBF[17,23,0,0,0,0,0,0,0,0,0,0,0,0]";
+    fs::write(&path, original).unwrap();
+
+    let (stock, status) = load_stock(Game::Poe1, &path);
+    assert!(matches!(status, StockLoadStatus::Loaded));
+    assert_eq!(stock, [17, 23, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(fs::read(&path).unwrap(), original);
+    assert!(!dir.path().join("anoints_stock.json.corrupt").exists());
+}
+
+#[test]
 fn corrupt_stock_is_preserved_before_first_edit() {
     use std::fs;
 
