@@ -320,19 +320,11 @@ fn stat_cell(
 
 fn mod_row(modifier: &MatchedMod, colors: &theme::Palette, theme: &Theme, scale: f32) -> Div {
     let danger = modifier.danger;
-    let (rail, sev_label, sev_color) = match danger {
-        ModDanger::Critical => (
-            theme.colors.danger,
-            status::RISK_CRITICAL,
-            colors.danger_text,
-        ),
-        ModDanger::Warn => (theme.colors.warning, status::RISK_WARN, colors.warning_text),
-        ModDanger::Info => (theme.colors.info, status::RISK_INFO, theme.colors.info_text),
-        ModDanger::Safe => (
-            theme.colors.muted_text,
-            status::RISK_SAFE,
-            theme.colors.muted_text,
-        ),
+    let severity = match danger {
+        ModDanger::Critical => risk_badge(status::RISK_CRITICAL, colors.danger_text, theme, scale),
+        ModDanger::Warn => risk_badge(status::RISK_WARN, colors.warning_text, theme, scale),
+        ModDanger::Info => tag(status::RISK_INFO, theme.colors.info_text, theme, scale),
+        ModDanger::Safe => tag(status::RISK_SAFE, theme.colors.muted_text, theme, scale),
     };
     let id = modifier.id;
     let cat_label = modifier.category.label();
@@ -350,30 +342,11 @@ fn mod_row(modifier: &MatchedMod, colors: &theme::Palette, theme: &Theme, scale:
         .border_color(theme.colors.line)
         .child(
             div()
-                .absolute()
-                .left_0()
-                .top_0()
-                .bottom_0()
-                .w(theme::px(3., scale))
-                .bg(rail),
-        )
-        .child(
-            div()
                 .w(theme.px(46., scale))
                 .flex_shrink_0()
                 .pt(theme.px(1., scale))
                 .flex()
-                .child(match danger {
-                    ModDanger::Critical | ModDanger::Warn => {
-                        risk_badge(sev_label, sev_color, theme, scale)
-                    }
-                    ModDanger::Info | ModDanger::Safe => div()
-                        .text_size(theme.px(theme::TEXT_SUB, scale))
-                        .line_height(theme.px(15., scale))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(sev_color)
-                        .child(sev_label),
-                }),
+                .child(severity),
         )
         .child(
             div()
@@ -406,71 +379,40 @@ fn mod_row(modifier: &MatchedMod, colors: &theme::Palette, theme: &Theme, scale:
         )
 }
 
-/// 모드 하나를 칸 하나로 그려 지도 난이도를 한눈에 보여 준다.
-/// 위험한 칸이 왼쪽에 오고, 무해와 인식하지 못한 모드는 테두리만 그려 오른쪽 끝에 둔다.
-fn difficulty_bar(report: &MapReport, theme: &Theme, scale: f32) -> Option<Div> {
-    let count = |danger| report.mods.iter().filter(|m| m.danger == danger).count();
-    let segments = [
-        (
-            status::RISK_CRITICAL,
-            count(ModDanger::Critical),
-            theme.colors.danger,
-            true,
-        ),
-        (
-            status::RISK_WARN,
-            count(ModDanger::Warn),
-            theme.colors.warning,
-            true,
-        ),
-        (
-            status::RISK_INFO,
-            count(ModDanger::Info),
-            theme.colors.info,
-            true,
-        ),
-        (
-            status::RISK_SAFE,
-            count(ModDanger::Safe),
-            theme.colors.muted_text,
-            false,
-        ),
-        (
-            "미확인",
-            report.unknown_mods.len(),
-            theme.colors.warning,
-            false,
-        ),
-    ];
-    if segments.iter().all(|(_, n, _, _)| *n == 0) {
-        return None;
+fn risk_headline(report: &MapReport, theme: &Theme, scale: f32) -> Div {
+    let row = div()
+        .flex()
+        .items_center()
+        .gap(theme.px(6., scale))
+        .text_size(theme.px(theme::TEXT_HEAD, scale))
+        .line_height(theme.px(24., scale))
+        .font_weight(FontWeight::BOLD);
+    if let Some(lead) = report.lead() {
+        let danger = lead.danger;
+        let label = lead.label;
+        let (icon, color) = match danger {
+            ModDanger::Critical => (widgets::Icon::Skull, theme.colors.danger_text),
+            ModDanger::Warn => (widgets::Icon::Alert, theme.colors.warning_text),
+            ModDanger::Info | ModDanger::Safe => unreachable!("lead only returns dangerous mods"),
+        };
+        row.text_color(color)
+            .child(widgets::icon(icon, theme.px(theme::TEXT_HEAD, scale)))
+            .child(
+                div()
+                    .debug_selector(move || format!("map-info-lead-{danger:?}-{label}"))
+                    .min_w_0()
+                    .truncate()
+                    .child(label),
+            )
+    } else if report.is_uncertain() {
+        row.text_color(theme.colors.warning_text)
+            .debug_selector(|| "위험도 미확인".into())
+            .child("위험도 미확인")
+    } else {
+        row.text_color(theme.colors.muted_text)
+            .debug_selector(|| "위험 모드 없음".into())
+            .child("위험 모드 없음")
     }
-    let selector = segments
-        .iter()
-        .filter(|(_, n, _, _)| *n > 0)
-        .map(|(label, n, _, _)| format!("{label} {n}"))
-        .collect::<Vec<_>>()
-        .join(" ");
-    Some(
-        div()
-            .debug_selector(move || format!("map-info-difficulty:{selector}"))
-            .flex()
-            .flex_shrink_0()
-            .gap(theme.px(2., scale))
-            .h(theme.px(6., scale))
-            .children(
-                segments
-                    .into_iter()
-                    .flat_map(|(_, n, color, filled)| std::iter::repeat_n((color, filled), n))
-                    .map(|(color, filled)| {
-                        let cell = div()
-                            .flex_1()
-                            .border(theme::border_width(scale))
-                            .border_color(color);
-                        if filled { cell.bg(color) } else { cell }
-                    }),
-            ),
-    )
 }
 
 impl Render for MapInfoView {
@@ -565,16 +507,7 @@ impl Render for MapInfoView {
                                 )
                                 .child(div().text_color(theme.colors.muted_text).child(label))
                         }),
-                    )
-                    .when(uncertain, |counts| {
-                        counts.child(
-                            div()
-                                .debug_selector(|| "위험도 미확인".into())
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(theme.colors.warning_text)
-                                .child("위험도 미확인"),
-                        )
-                    }),
+                    ),
             )
             .when(can_filter_mods, |risk| {
                 let label: SharedString = if compact {
@@ -672,6 +605,9 @@ impl Render for MapInfoView {
                     .child(
                         div()
                             .debug_selector(|| "map-info-title".into())
+                            .flex_1()
+                            .min_w(theme.px(theme::TEXT_HEAD * 3., scale))
+                            .truncate()
                             .text_size(theme.px(theme::TEXT_HEAD, scale))
                             .line_height(theme.px(24., scale))
                             .text_color(theme.colors.text)
@@ -694,14 +630,6 @@ impl Render for MapInfoView {
                     })
                     .when(report.corrupted, |row| {
                         row.child(risk_badge("타락", badge_colors.danger_text, theme, scale))
-                    })
-                    .when(report.unidentified, |row| {
-                        row.child(risk_badge(
-                            "미확인",
-                            badge_colors.warning_text,
-                            theme,
-                            scale,
-                        ))
                     }),
             )
             .when(!subtitle.is_empty(), |body| {
@@ -713,8 +641,15 @@ impl Render for MapInfoView {
                         .child(subtitle),
                 )
             })
+            .child(risk_headline(report, theme, scale).when(uncertain, |row| {
+                row.child(risk_badge(
+                    "미확인",
+                    badge_colors.warning_text,
+                    theme,
+                    scale,
+                ))
+            }))
             .child(risk)
-            .children(difficulty_bar(report, theme, scale))
             .when(uncertain, |body| {
                 let mut lines = Vec::new();
                 if report.unidentified {
@@ -1253,6 +1188,7 @@ mod tests {
         });
         cx.simulate_resize(size(px(400.), px(480.)));
         cx.run_until_parked();
+        assert!(cx.debug_bounds("map-info-lead-Critical-a").is_some());
         let row = cx.debug_bounds("map-info-mod-Critical-a").unwrap().center();
         cx.simulate_mouse_move(row, None, Modifiers::default());
         // 시험 창은 창 호버를 알리지 않으므로 그리기가 하는 호출을 직접 한다.
@@ -1269,6 +1205,8 @@ mod tests {
             cx.notify();
         });
         cx.run_until_parked();
+        assert!(cx.debug_bounds("map-info-lead-Critical-a").is_none());
+        assert!(cx.debug_bounds("map-info-lead-Warn-a").is_some());
         let next = armed(&view, cx).expect("커서가 그대로인 줄은 다음 숫자도 받아야 합니다");
         view.read_with(cx, |view, _| {
             assert_eq!(view.resolve_rank_digit(first, "p", 1), None);

@@ -84,6 +84,12 @@ pub struct WaystoneRolls {
 }
 
 impl MapReport {
+    pub fn lead(&self) -> Option<&MatchedMod> {
+        [ModDanger::Critical, ModDanger::Warn]
+            .into_iter()
+            .find_map(|danger| self.mods.iter().find(|modifier| modifier.danger == danger))
+    }
+
     pub fn is_uncertain(&self) -> bool {
         self.unidentified || !self.unknown_mods.is_empty()
     }

@@ -12,7 +12,7 @@ use crate::session::NoticeLevel;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct NoticeLook {
-    pub(crate) rail: Rgba,
+    pub(crate) settings_border: Rgba,
     pub(crate) icon: Rgba,
     pub(crate) text: Rgba,
     pub(crate) bg: Rgba,
@@ -22,7 +22,7 @@ pub(crate) struct NoticeLook {
 pub(crate) fn notice_look(level: NoticeLevel, theme: &Theme) -> NoticeLook {
     match level {
         NoticeLevel::Success => NoticeLook {
-            rail: theme.colors.positive,
+            settings_border: theme.colors.positive,
             icon: theme.colors.positive,
             text: theme.colors.positive_text,
             bg: Rgba {
@@ -35,7 +35,7 @@ pub(crate) fn notice_look(level: NoticeLevel, theme: &Theme) -> NoticeLook {
             },
         },
         NoticeLevel::Info => NoticeLook {
-            rail: theme.colors.line_strong,
+            settings_border: theme.colors.line_strong,
             icon: theme.colors.info,
             text: theme.colors.info_text,
             bg: Rgba {
@@ -48,14 +48,14 @@ pub(crate) fn notice_look(level: NoticeLevel, theme: &Theme) -> NoticeLook {
             },
         },
         NoticeLevel::Warning => NoticeLook {
-            rail: theme.colors.warning,
+            settings_border: theme.colors.warning,
             icon: theme.colors.warning,
             text: theme.colors.warning_text,
             bg: theme.colors.warning_bg,
             border: theme.colors.warning_border,
         },
         NoticeLevel::Error => NoticeLook {
-            rail: theme.colors.danger,
+            settings_border: theme.colors.danger,
             icon: theme.colors.danger,
             text: theme.colors.danger_text,
             bg: theme.colors.danger_bg,

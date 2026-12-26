@@ -146,7 +146,11 @@ pub(crate) enum Icon {
     Browser,
     Grip,
     Mark,
-    MarkOff,
+    Calibrate,
+    Restart,
+    Power,
+    User,
+    Pencil,
     Avoid,
     Dot,
     Star,
@@ -268,9 +272,50 @@ impl Icon {
                     }
                 }
             }
-            Self::Mark | Self::MarkOff => {
-                grid.poly(p, &[(8., 2.), (14., 8.), (8., 14.), (2., 8.)], true)
+            Self::Calibrate => {
+                for (x, y, dx, dy) in [
+                    (2., 2., 3.5, 3.5),
+                    (14., 2., -3.5, 3.5),
+                    (14., 14., -3.5, -3.5),
+                    (2., 14., 3.5, -3.5),
+                ] {
+                    grid.poly(p, &[(x + dx, y), (x, y), (x, y + dy)], false);
+                }
+                grid.line(p, (5.5, 8.), (10.5, 8.));
+                grid.line(p, (8., 5.5), (8., 10.5));
             }
+            Self::Restart => {
+                p.move_to(grid.p(13., 8.));
+                grid.arc(p, 5., true, (3., 8.));
+                grid.arc(p, 5., true, (11.5, 4.4));
+                grid.poly(p, &[(13., 2.), (13., 5.), (10., 5.)], false);
+            }
+            Self::Power => {
+                grid.line(p, (8., 1.8), (8., 7.5));
+                p.move_to(grid.p(4.7, 4.));
+                grid.arc(p, 5.2, false, (8., 13.2));
+                grid.arc(p, 5.2, false, (11.3, 4.));
+            }
+            Self::User => {
+                grid.circle(p, 8., 5., 2.7);
+                p.move_to(grid.p(2.8, 14.));
+                grid.arc(p, 5.2, true, (13.2, 14.));
+            }
+            Self::Pencil => {
+                grid.poly(
+                    p,
+                    &[
+                        (2.5, 13.5),
+                        (3.3, 10.5),
+                        (10.8, 3.),
+                        (13., 5.2),
+                        (5.5, 12.7),
+                    ],
+                    true,
+                );
+                grid.line(p, (9.3, 4.5), (11.5, 6.7));
+            }
+            Self::Mark => grid.poly(p, &[(8., 2.), (14., 8.), (8., 14.), (2., 8.)], true),
             Self::Avoid => {
                 grid.circle(p, 8., 8., 5.6);
                 grid.line(p, (4.1, 4.1), (11.9, 11.9));
@@ -427,7 +472,11 @@ mod tests {
             Icon::Browser,
             Icon::Grip,
             Icon::Mark,
-            Icon::MarkOff,
+            Icon::Calibrate,
+            Icon::Restart,
+            Icon::Power,
+            Icon::User,
+            Icon::Pencil,
             Icon::Avoid,
             Icon::Dot,
             Icon::Star,

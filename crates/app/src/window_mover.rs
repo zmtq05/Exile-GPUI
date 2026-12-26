@@ -110,6 +110,11 @@ impl WindowMover {
         set_mode: impl FnOnce(bool) -> bool,
     ) -> MoveStep {
         let mut step = MoveStep::Idle;
+        self.areas.pointer_over.set(
+            bounds
+                .zip(cursor)
+                .is_some_and(|((rect, _), at)| contains(rect, 0, at)),
+        );
         let Some((guide, client)) = bounds else {
             self.drag = None;
             self.near = false;
@@ -170,8 +175,12 @@ impl WindowMover {
         }
     }
 
-    pub(crate) fn timer_exits(&self) -> u64 {
-        self.areas.timer_exits.get()
+    pub(crate) fn guide_paint_state(&self) -> (HandleState, bool, u64) {
+        (
+            self.handle_state(),
+            self.areas.pointer_over.get(),
+            self.areas.timer_exits.get(),
+        )
     }
 
     /// 손잡이가 실제로 클릭을 받을 때만 강조한다.
@@ -224,6 +233,25 @@ mod tests {
             height: 15,
         }));
         WindowMover::new(areas)
+    }
+
+    #[test]
+    fn guide_hover_excludes_near_margin_and_does_not_intercept_body_clicks() {
+        let mut mover = mover();
+        for (bounds, x, expected) in [
+            (Some(GUIDE), 739, false),
+            (Some(GUIDE), 740, true),
+            (Some(GUIDE), 1179, true),
+            (Some(GUIDE), 1180, false),
+            (Some(GUIDE), 900, true),
+            (None, 900, false),
+        ] {
+            let before = mover.guide_paint_state();
+            let changed = mover.areas.pointer_over.get() != expected;
+            assert_eq!(observe(&mut mover, bounds, at(x, 900), false).1, None);
+            assert_eq!(mover.areas.pointer_over.get(), expected, "{bounds:?} {x}");
+            assert_eq!(mover.guide_paint_state() != before, changed);
+        }
     }
 
     fn at(x: i32, y: i32) -> Option<PhysicalPoint> {

@@ -145,7 +145,7 @@ pub(crate) fn level_frame(
                 .inset_0()
                 .rounded(theme.radius(Radius::Control, scale))
                 .border(border_width(scale))
-                .border_color(super::notice_look(level, theme).rail)
+                .border_color(super::notice_look(level, theme).settings_border)
                 .debug_selector(move || selector.into()),
         )
     })

@@ -289,9 +289,6 @@ pub const PADDING: f32 = 7.;
 pub(super) const PANEL_PADDING_Y: f32 = 7.;
 pub const GAP: f32 = 8.;
 pub const BORDER_WIDTH: f32 = 1.;
-pub(super) const TOAST_BAR_W: f32 = 4.;
-pub(super) const TOAST_ICON: f32 = 32.;
-pub(super) const LIFE_BAR_H: f32 = 2.;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Radius {

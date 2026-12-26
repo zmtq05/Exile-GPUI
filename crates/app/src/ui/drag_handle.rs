@@ -25,6 +25,8 @@ pub enum HandleState {
 /// 이 영역 중 하나에 올라올 때만 창이 클릭을 받게 바꾼다.
 #[derive(Debug, Default)]
 pub struct HitAreas {
+    /// 본문도 포함하는 시각 효과용 상태. 클릭을 받는 영역은 iter()로만 결정한다.
+    pub pointer_over: Cell<bool>,
     pub grip: Cell<Option<PhysicalRect>>,
     /// 가이드 창의 타이머 버튼. 타이머가 꺼져 있거나 다른 창이면 None.
     pub timer: Cell<Option<PhysicalRect>>,

@@ -45,15 +45,11 @@ struct Entry {
     id: NoticeId,
     notice: UiNotice,
     anchor: Option<PhysicalPoint>,
-    life: NoticeLife,
+    deadline: Option<Instant>,
     open_failures: u8,
 }
 
 impl Entry {
-    fn deadline(&self) -> Option<Instant> {
-        self.life.get().map(|(start, duration)| start + duration)
-    }
-
     fn record_open_failure(&mut self, error: impl std::fmt::Display) -> bool {
         self.open_failures = self.open_failures.saturating_add(1);
         if self.open_failures == 1 {
@@ -93,9 +89,13 @@ mod tests {
         let now = Instant::now();
         queue.first_shown(plain, now);
         queue.first_shown(banner, now);
-        let seconds = |id| queue.life(id).unwrap().get().unwrap().1;
-        assert_eq!(seconds(plain), Duration::from_secs(4));
-        assert_eq!(seconds(banner), Duration::from_secs(7));
+        queue.expire(now + Duration::from_secs(4));
+        assert!(queue.get(plain).is_none());
+        assert!(queue.get(banner).is_some());
+        queue.expire(now + Duration::from_millis(6_999));
+        assert!(queue.get(banner).is_some());
+        queue.expire(now + Duration::from_secs(7));
+        assert!(queue.get(banner).is_none());
     }
 
     fn test_notices(keys: &[&str]) -> (gpui::TestAppContext, NoticeWindows, PhysicalRect) {
@@ -306,7 +306,7 @@ impl NoticeQueue {
             id,
             notice,
             anchor,
-            life: Rc::default(),
+            deadline: None,
             open_failures: 0,
         });
         id
@@ -319,17 +319,10 @@ impl NoticeQueue {
             .map(|entry| &entry.notice)
     }
 
-    pub fn life(&self, id: NoticeId) -> Option<NoticeLife> {
-        self.items
-            .iter()
-            .find(|entry| entry.id == id)
-            .map(|entry| Rc::clone(&entry.life))
-    }
-
     pub fn first_shown(&mut self, id: NoticeId, now: Instant) {
         if let Some(entry) = self.items.iter_mut().find(|entry| entry.id == id)
             && entry.notice.is_transient()
-            && entry.life.get().is_none()
+            && entry.deadline.is_none()
         {
             let base = match entry.notice.level {
                 // 버튼까지 커서를 옮길 틈을 준다.
@@ -342,13 +335,13 @@ impl NoticeQueue {
                 u64::from,
             );
             let duration = Duration::from_secs(seconds);
-            entry.life.set(Some((now, duration)));
+            entry.deadline = Some(now + duration);
         }
     }
 
     pub fn expire(&mut self, now: Instant) {
         self.items
-            .retain(|item| item.deadline().is_none_or(|deadline| now < deadline));
+            .retain(|item| item.deadline.is_none_or(|deadline| now < deadline));
     }
 
     /// 아직 보이기 전이든 보이는 중이든 이 키의 알림을 지운다. 상황이 풀린 경고가 늦게 뜨지 않게 한다.
@@ -596,7 +589,7 @@ impl NoticeWindows {
         self.queue.items.iter().any(|entry| {
             entry.notice.actions.is_empty()
                 && !ignored(&entry.notice.key)
-                && (can_show_now || entry.life.get().is_some() || must_preserve(&entry.notice.key))
+                && (can_show_now || entry.deadline.is_some() || must_preserve(&entry.notice.key))
         })
     }
 
@@ -608,7 +601,7 @@ impl NoticeWindows {
         // 같은 키는 큐에 하나만 있다.
         match self.queue.items.iter().find(|e| e.notice.key == key) {
             None => NoticeDelivery::Gone,
-            Some(entry) if entry.life.get().is_none() => NoticeDelivery::Waiting,
+            Some(entry) if entry.deadline.is_none() => NoticeDelivery::Waiting,
             Some(_) => NoticeDelivery::Shown,
         }
     }
@@ -650,7 +643,11 @@ impl NoticeWindows {
     }
 
     pub(crate) fn deadline(&self) -> Option<Instant> {
-        self.queue.items.iter().filter_map(Entry::deadline).min()
+        self.queue
+            .items
+            .iter()
+            .filter_map(|entry| entry.deadline)
+            .min()
     }
 
     pub(crate) fn hide(&mut self) {
@@ -759,7 +756,7 @@ impl NoticeWindows {
                 continue;
             }
             if let Some(entry) = self.queue.items.iter_mut().find(|entry| entry.id == id)
-                && entry.life.get().is_none()
+                && entry.deadline.is_none()
                 && entry.record_open_failure("알림 창을 배치하거나 표시하지 못했습니다")
             {
                 self.queue.items.retain(|entry| entry.id != id);
@@ -769,7 +766,6 @@ impl NoticeWindows {
     }
 }
 
-pub type NoticeLife = Rc<Cell<Option<(Instant, Duration)>>>;
 pub type MeasuredSize = Rc<Cell<Option<(u32, u32)>>>;
 
 struct NoticeWindow {
@@ -797,8 +793,7 @@ impl NoticeWindow {
             interactive.then(|| Rc::clone(on_choice)),
             (width, client.height),
             Rc::clone(&measured),
-        )
-        .with_life(Rc::clone(&entry.life));
+        );
         let opened = cx.update(|cx| {
             open_hidden_overlay(
                 cx,
@@ -844,13 +839,31 @@ impl NoticeWindow {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NoticeShape {
+    Line,
+    Banner,
+    Card,
+}
+
+impl NoticeShape {
+    fn of(notice: &UiNotice) -> Self {
+        if !notice.actions.is_empty() {
+            Self::Card
+        } else if notice.large {
+            Self::Banner
+        } else {
+            Self::Line
+        }
+    }
+}
+
 pub struct NoticeView {
     id: NoticeId,
     text: SharedString,
     detail: Option<String>,
     pob_level: bool,
-    large: bool,
-    life: NoticeLife,
+    shape: NoticeShape,
     level: NoticeLevel,
     actions: Vec<NoticeAction>,
     on_choice: Option<Rc<dyn Fn(ChoiceClick)>>,
@@ -867,18 +880,12 @@ impl NoticeView {
         viewport: (u32, u32),
         measured: MeasuredSize,
     ) -> Self {
-        let text = if notice.actions.is_empty() {
-            notice.text.replace('\n', " ")
-        } else {
-            notice.text.clone()
-        };
         Self {
             id,
-            text: text.into(),
+            text: notice.text.clone().into(),
             detail: notice.detail.clone(),
             pob_level: notice.key == "pob-level",
-            large: notice.large,
-            life: Rc::default(),
+            shape: NoticeShape::of(notice),
             level: notice.level,
             actions: notice.actions.clone(),
             on_choice,
@@ -886,10 +893,6 @@ impl NoticeView {
             measured,
             scroll: ScrollHandle::new(),
         }
-    }
-    pub fn with_life(mut self, life: NoticeLife) -> Self {
-        self.life = life;
-        self
     }
 }
 
@@ -960,11 +963,16 @@ impl Render for NoticeView {
         let scale = window.scale_factor();
         let theme = &cx.global::<Theme>().for_overlay(OverlayKind::Notices);
         let width = theme::px(self.viewport.0 as f32, scale);
-        let left = theme::px(theme::TOAST_BAR_W, scale) + theme.px(12., scale);
-        let right = theme.px(14., scale);
-        let icon_width = theme::px(theme::TOAST_ICON, scale);
-        let icon_gap = theme.px(10., scale);
-        let look = widgets::notice_look(self.level, theme);
+        let large = self.shape == NoticeShape::Banner;
+        let (left, right) = match self.shape {
+            NoticeShape::Line => (16., 16.),
+            NoticeShape::Banner | NoticeShape::Card => (14., 12.),
+        };
+        let left = theme.px(left, scale);
+        let right = theme.px(right, scale);
+        let icon_width = theme.px(if large { 20. } else { 16. }, scale);
+        let icon_gap = theme.px(8., scale);
+        let title = keep_all(&self.text);
         let icon_slot = div()
             .flex()
             .items_center()
@@ -972,13 +980,10 @@ impl Render for NoticeView {
             .flex_shrink_0()
             .w(icon_width)
             // 첫 줄 높이에 맞춘다.
-            .h(theme.px(if self.large { 25. } else { 19. }, scale))
-            .child(widgets::notice_icon(
-                self.level,
-                theme.px(if self.large { 20. } else { 16. }, scale),
-                theme,
-            ));
+            .h(theme.px(if large { 25. } else { 19. }, scale))
+            .child(widgets::notice_icon(self.level, icon_width, theme));
         let mut panel = widgets::panel_frame(theme, scale)
+            .font(theme.font())
             .overflow_hidden()
             .max_w(width)
             .pl(left)
@@ -986,7 +991,7 @@ impl Render for NoticeView {
             .py(theme.px(10., scale))
             .flex_shrink_0()
             .border_color(theme.colors.line);
-        if let Some(on_choice) = &self.on_choice {
+        if self.shape == NoticeShape::Card {
             let id = self.id;
             panel = panel
                 .w(width)
@@ -1003,7 +1008,7 @@ impl Render for NoticeView {
                                         .pr(theme::px(TRACK_WIDTH, scale))
                                         .font_weight(gpui::FontWeight::BOLD)
                                         .text_color(theme.colors.text)
-                                        .child(keep_all(&self.text)),
+                                        .child(title),
                                 )
                                 .when_some(self.detail.clone(), |body, detail| {
                                     body.child(
@@ -1031,7 +1036,7 @@ impl Render for NoticeView {
                         .justify_end()
                         .gap(theme.px(theme::GAP, scale))
                         .children(self.actions.iter().enumerate().map(|(index, &action)| {
-                            let on_choice = Rc::clone(on_choice);
+                            let on_choice = self.on_choice.clone();
                             widgets::button(
                                 action.label(),
                                 action_button_kind(action),
@@ -1041,42 +1046,45 @@ impl Render for NoticeView {
                             .debug_selector(move || format!("notice-button:{}", action.label()))
                             .pressable(
                                 ("notice-action", index),
-                                true,
+                                on_choice.is_some(),
                                 move |_, _, _| {
-                                    on_choice(ChoiceClick { id, action });
+                                    if let Some(on_choice) = &on_choice {
+                                        on_choice(ChoiceClick { id, action });
+                                    }
                                 },
                             )
                         })),
                 );
         } else {
-            let ratio = self.life.get().map_or(1., |(shown_at, duration)| {
-                let elapsed = Instant::now().saturating_duration_since(shown_at);
-                if elapsed < duration {
-                    window.request_animation_frame();
-                    (1. - elapsed.as_secs_f32() / duration.as_secs_f32()).clamp(0., 1.)
-                } else {
-                    0.
-                }
-            });
+            let available =
+                width - left - right - icon_width - icon_gap - theme::border_width(scale) * 2.;
+            let pill = self.shape == NoticeShape::Line
+                && self.detail.is_none()
+                && !title.contains('\n')
+                && {
+                    let mut run = window.text_style().to_run(title.len());
+                    run.font = theme.font();
+                    run.font.weight = gpui::FontWeight::BOLD;
+                    window
+                        .text_system()
+                        .shape_line(
+                            title.clone(),
+                            theme.px(theme::FONT_SIZE, scale),
+                            &[run],
+                            None,
+                        )
+                        .width()
+                        <= available
+                };
             panel = panel
-                .min_w(theme.px(300., scale).min(width))
-                .min_h(theme.px(56., scale))
+                .when(pill, |panel| {
+                    let height = theme.px(36., scale);
+                    panel
+                        .min_h(height)
+                        .py(theme.px(6., scale))
+                        .rounded(theme.radius(theme::Radius::Pill(height), scale))
+                })
                 .justify_center()
-                .child(
-                    div()
-                        .absolute()
-                        .left(theme::px(theme::TOAST_BAR_W, scale))
-                        .right_0()
-                        .bottom_0()
-                        .h(theme::px(theme::LIFE_BAR_H, scale))
-                        .child(
-                            div()
-                                .debug_selector(|| "notice-life".into())
-                                .h_full()
-                                .w(gpui::relative(ratio))
-                                .bg(look.rail),
-                        ),
-                )
                 .child(
                     div()
                         .flex()
@@ -1095,14 +1103,14 @@ impl Render for NoticeView {
                                         .font_weight(gpui::FontWeight::BOLD)
                                         .text_color(theme.colors.text)
                                         .text_size(theme.px(
-                                            if self.large {
+                                            if large {
                                                 theme::TEXT_HEAD
                                             } else {
                                                 theme::FONT_SIZE
                                             },
                                             scale,
                                         ))
-                                        .child(keep_all(&self.text)),
+                                        .child(title),
                                 )
                                 .when_some(self.detail.clone(), |column, detail| {
                                     column.child(
@@ -1112,12 +1120,6 @@ impl Render for NoticeView {
                                             .text_color(theme.colors.muted_text)
                                             .when(self.pob_level, |line| line.truncate())
                                             .child(if self.pob_level {
-                                                let available = width
-                                                    - left
-                                                    - right
-                                                    - icon_width
-                                                    - icon_gap
-                                                    - theme::px(2. * theme::BORDER_WIDTH, scale);
                                                 pob_detail_line(
                                                     &detail, available, theme, scale, window,
                                                 )
@@ -1129,16 +1131,6 @@ impl Render for NoticeView {
                         ),
                 );
         }
-        let panel = panel.child(
-            div()
-                .debug_selector(|| "notice-rail".into())
-                .absolute()
-                .left_0()
-                .top_0()
-                .bottom_0()
-                .w(theme::px(theme::TOAST_BAR_W, scale))
-                .bg(look.rail),
-        );
         let measured = Rc::clone(&self.measured);
         widgets::measured_viewport(panel, move |panel, _, _| {
             let size = panel.size;

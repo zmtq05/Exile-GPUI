@@ -220,18 +220,6 @@ pub(crate) fn step_arrow(up: bool, enabled: bool, theme: &Theme, scale: f32) -> 
         ))
 }
 
-pub(crate) fn diamond(active: bool, theme: &Theme, scale: f32) -> Div {
-    let icon = icon(
-        if active { Icon::Mark } else { Icon::MarkOff },
-        theme.px(10., scale),
-    );
-    if active {
-        icon.text_color(theme.colors.accent)
-    } else {
-        icon.text_color(theme.colors.muted_text)
-    }
-}
-
 /// A tab that is not `enabled` keeps its colors and shows no hover.
 pub(crate) fn tab_look(active: bool, enabled: bool, theme: &Theme) -> Look {
     if active {

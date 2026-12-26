@@ -3,19 +3,20 @@ use std::time::Duration;
 
 use exile_core::game::Game;
 use exile_core::settings::OverlayKind;
-use gpui::{
-    Context, EventEmitter, MouseButton, PathBuilder, Task, Window, canvas, div, prelude::*,
-};
+use gpui::{Context, EventEmitter, MouseButton, Task, Window, div, prelude::*};
 
 use super::{
+    settings_window::SettingsSection,
     theme::{self, Theme},
-    widgets::{self, ButtonKind},
+    widgets::{self, ButtonKind, Icon, Surface},
 };
 use crate::copy::{action, feature};
 
 const HOLD_TIME: Duration = Duration::from_millis(250);
-const CELL_WIDTH: u32 = 88;
-const CELL_HEIGHT: u32 = 52;
+const CELL_WIDTH: f32 = 90.;
+const CELL_HEIGHT: f32 = 54.;
+const CELL_GAP: f32 = 4.;
+const CARD_PAD: f32 = 8.;
 
 #[derive(Clone, Copy)]
 pub(crate) enum WidgetCommand {
@@ -63,39 +64,25 @@ impl Render for SubmenuHint {
     }
 }
 
-fn with_corner_mark(
-    button: gpui::Stateful<gpui::Div>,
-    label: &'static str,
-    theme: &Theme,
-    scale: f32,
-) -> gpui::Stateful<gpui::Div> {
-    let mark = theme.colors.muted_text;
-    button.relative().child(
-        div()
-            .absolute()
-            .top_0()
-            .right_0()
-            .size(theme.px(7., scale))
-            .debug_selector(move || format!("menu-corner-{label}"))
-            .child(
-                canvas(
-                    |_, _, _| (),
-                    move |bounds, (), window, _| {
-                        let mut path = PathBuilder::fill();
-                        path.move_to(bounds.origin);
-                        path.line_to(bounds.top_right());
-                        path.line_to(bounds.bottom_right());
-                        path.close();
-                        if let Ok(path) = path.build() {
-                            window.paint_path(path, mark);
-                        }
-                    },
-                )
-                .size_full(),
-            ),
-    )
+impl WidgetCommand {
+    fn icon(self, size: gpui::Pixels) -> gpui::Div {
+        use SettingsSection as Section;
+        match self {
+            Self::Settings => widgets::section_icon(Section::General, size),
+            Self::Guide => widgets::section_icon(Section::Guide, size),
+            Self::Calibrate => widgets::icon(Icon::Calibrate, size),
+            Self::Restart => widgets::icon(Icon::Restart, size),
+            Self::Quit => widgets::icon(Icon::Power, size),
+            Self::GuideSelect => widgets::icon(Icon::User, size),
+            Self::CheatSheet => widgets::section_icon(Section::CheatSheets, size),
+            Self::Anoints => widgets::section_icon(Section::Anoints, size),
+            Self::Notepad => widgets::section_icon(Section::Memo, size),
+            Self::Alarm => widgets::section_icon(Section::Alarm, size),
+            Self::MapTracker => widgets::section_icon(Section::MapTracker, size),
+            Self::QuickNote => widgets::icon(Icon::Pencil, size),
+        }
+    }
 }
-
 #[derive(Clone, Copy)]
 enum SubmenuState {
     Held(Submenu),
@@ -164,10 +151,8 @@ impl MenuWidget {
     }
 
     pub fn physical_size(font_size: u8) -> (u32, u32) {
-        let size = |cell: u32| {
-            ((3 * cell + 4 * theme::GAP as u32) * u32::from(font_size))
-                .div_ceil(theme::FONT_SIZE as u32)
-        };
+        let whole = |base| theme::whole_px(base, font_size);
+        let size = |cell| 3 * whole(cell) + 2 * (whole(CELL_GAP) + whole(CARD_PAD) + 1);
         (size(CELL_WIDTH), size(CELL_HEIGHT))
     }
 
@@ -225,52 +210,53 @@ impl Render for MenuWidget {
         use WidgetCommand as Command;
         let theme = &cx.global::<Theme>().for_overlay(OverlayKind::ItemMenu);
         let scale = window.scale_factor();
-        let gap = theme.px(theme::GAP, scale);
+        let length = |base| theme::px(theme::whole_px(base, theme.font_size) as f32, scale);
+        let gap = length(CELL_GAP);
         let submenu = self.submenu.map(|state| match state {
             SubmenuState::Held(submenu) | SubmenuState::Pinned(submenu) => submenu,
         });
-        let cells: [Option<(&str, Option<Command>)>; 9] = match submenu {
+        let cells: [Option<(&str, Command)>; 9] = match submenu {
             None => [
                 self.modules
                     .notepad
-                    .then_some((feature::STICKY_NOTE, Some(Command::Notepad))),
+                    .then_some((feature::STICKY_NOTE, Command::Notepad)),
                 self.modules
                     .notepad
-                    .then_some((feature::QUICK_NOTE, Some(Command::QuickNote))),
+                    .then_some((feature::QUICK_NOTE, Command::QuickNote)),
                 self.modules
                     .alarm
-                    .then_some((feature::ALARM, Some(Command::Alarm))),
+                    .then_some((feature::ALARM, Command::Alarm)),
                 self.modules
                     .guide
-                    .then_some((feature::ACT_GUIDE, Some(Command::Guide))),
-                Some((feature::SETTINGS, Some(Command::Settings))),
-                Some((feature::CALIBRATION, Some(Command::Calibrate))),
+                    .then_some((feature::ACT_GUIDE, Command::Guide)),
+                Some((feature::SETTINGS, Command::Settings)),
+                Some((feature::CALIBRATION, Command::Calibrate)),
                 self.modules
                     .anoints
-                    .map(|game| (feature::anoints(game), Some(Command::Anoints))),
+                    .map(|game| (feature::anoints(game), Command::Anoints)),
                 self.modules
                     .cheatsheets
-                    .then_some((feature::CHEAT_SHEETS, Some(Command::CheatSheet))),
+                    .then_some((feature::CHEAT_SHEETS, Command::CheatSheet)),
                 self.modules
                     .map_tracker
-                    .then_some((feature::MAP_TRACKER, Some(Command::MapTracker))),
+                    .then_some((feature::MAP_TRACKER, Command::MapTracker)),
             ],
             Some(Submenu::Settings) => [
                 None,
-                Some((action::RESTART, Some(Command::Restart))),
+                Some((action::RESTART, Command::Restart)),
                 None,
                 None,
-                Some((feature::SETTINGS, None)),
+                Some((feature::SETTINGS, Command::Settings)),
                 None,
                 None,
-                Some((action::QUIT, Some(Command::Quit))),
+                Some((action::QUIT, Command::Quit)),
                 None,
             ],
             Some(Submenu::Guide) => [
-                Some((feature::SLOT_SELECT, Some(Command::GuideSelect))),
+                Some((feature::SLOT_SELECT, Command::GuideSelect)),
                 None,
                 None,
-                Some((feature::ACT_GUIDE, None)),
+                Some((feature::ACT_GUIDE, Command::Guide)),
                 None,
                 None,
                 None,
@@ -281,14 +267,29 @@ impl Render for MenuWidget {
         let rows = cells.as_chunks::<3>().0.iter().map(|row| {
             div()
                 .flex()
-                .flex_1()
-                .min_h_0()
+                .flex_none()
+                .h(length(CELL_HEIGHT))
                 .gap(gap)
                 .children(row.iter().map(|cell| {
-                    let slot = div().flex_1().min_w_0();
-                    let Some((label, command)) = *cell else {
+                    let slot = div().flex_none().w(length(CELL_WIDTH));
+                    let Some((label, item)) = *cell else {
                         return slot;
                     };
+                    let parent_submenu = match item {
+                        Command::Settings => Some(Submenu::Settings),
+                        Command::Guide => Some(Submenu::Guide),
+                        Command::Calibrate
+                        | Command::Restart
+                        | Command::Quit
+                        | Command::GuideSelect
+                        | Command::CheatSheet
+                        | Command::Anoints
+                        | Command::Notepad
+                        | Command::Alarm
+                        | Command::MapTracker
+                        | Command::QuickNote => None,
+                    };
+                    let command = (submenu.is_none() || parent_submenu.is_none()).then_some(item);
                     let on = command.is_some_and(|c| self.active.is_on(c));
                     let slot = slot.when(on, |slot| {
                         slot.debug_selector(move || format!("menu-on-{label}"))
@@ -296,11 +297,48 @@ impl Render for MenuWidget {
                     let kind = if on {
                         ButtonKind::On
                     } else {
-                        ButtonKind::Normal
+                        ButtonKind::Quiet
                     };
-                    let button = widgets::tile_button(label, kind, theme, scale)
+                    let mut look = kind.look(Surface::Overlay.fills(theme));
+                    if !on {
+                        look.rest.text = theme.colors.muted_text;
+                    }
+                    let caption = div()
+                        .flex()
+                        .items_center()
+                        .gap(theme.px(1., scale))
+                        .child(
+                            div()
+                                .debug_selector(move || format!("menu-label-{label}"))
+                                .child(label),
+                        )
+                        .when(parent_submenu.is_some(), |row| {
+                            row.child(
+                                widgets::icon(Icon::Forward, theme.px(10., scale))
+                                    .debug_selector(move || format!("menu-chevron-{label}")),
+                            )
+                        });
+                    let button = look
+                        .apply(div())
                         .size_full()
-                        .px(theme.px(4., scale))
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap(gap)
+                        .rounded(theme.radius(theme::Radius::Control, scale))
+                        .when(on, |el| {
+                            el.border(theme::border_width(scale))
+                                .border_color(theme.colors.accent_border)
+                        })
+                        .text_size(theme.px(theme::TEXT_SUB, scale))
+                        .line_height(theme.px(16., scale))
+                        .whitespace_nowrap()
+                        .child(
+                            item.icon(theme.px(16., scale))
+                                .debug_selector(move || format!("menu-icon-{label}")),
+                        )
+                        .child(caption)
                         .debug_selector(move || label.into());
                     slot.child(match command {
                         Some(command) if self.selecting_submenu() => button.id(label).on_mouse_up(
@@ -310,50 +348,34 @@ impl Render for MenuWidget {
                                 this.finish(Some(command), cx);
                             }),
                         ),
-                        Some(command) => {
-                            let parent_submenu = match command {
-                                Command::Settings => Some(Submenu::Settings),
-                                Command::Guide => Some(Submenu::Guide),
-                                Command::Calibrate
-                                | Command::Restart
-                                | Command::Quit
-                                | Command::GuideSelect
-                                | Command::CheatSheet
-                                | Command::Anoints
-                                | Command::Notepad
-                                | Command::Alarm
-                                | Command::MapTracker
-                                | Command::QuickNote => None,
-                            };
-                            button
-                                .pressable(
-                                    label,
-                                    true,
-                                    cx.listener(move |this, _, _, cx| {
-                                        if !this.selecting_submenu()
-                                            && (parent_submenu.is_none() || this.submenu.is_none())
-                                        {
-                                            this.finish(Some(command), cx);
-                                        }
-                                    }),
-                                )
-                                .when_some(parent_submenu, |button, submenu| {
-                                    with_corner_mark(button, label, theme, scale)
-                                        .tooltip(|_, cx| cx.new(|_| SubmenuHint).into())
-                                        .on_mouse_down(
-                                            MouseButton::Right,
-                                            cx.listener(move |this, _, _, cx| {
-                                                this.toggle_pinned(submenu, cx);
-                                            }),
-                                        )
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            cx.listener(move |this, _, _, cx| {
-                                                this.begin_hold(submenu, cx);
-                                            }),
-                                        )
-                                })
-                        }
+                        Some(command) => button
+                            .pressable(
+                                label,
+                                true,
+                                cx.listener(move |this, _, _, cx| {
+                                    if !this.selecting_submenu()
+                                        && (parent_submenu.is_none() || this.submenu.is_none())
+                                    {
+                                        this.finish(Some(command), cx);
+                                    }
+                                }),
+                            )
+                            .when_some(parent_submenu, |button, submenu| {
+                                button
+                                    .tooltip(|_, cx| cx.new(|_| SubmenuHint).into())
+                                    .on_mouse_down(
+                                        MouseButton::Right,
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.toggle_pinned(submenu, cx);
+                                        }),
+                                    )
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.begin_hold(submenu, cx);
+                                        }),
+                                    )
+                            }),
                         None => match submenu {
                             Some(submenu) if !self.selecting_submenu() => {
                                 let button = button.pressable(
@@ -363,7 +385,7 @@ impl Render for MenuWidget {
                                         this.toggle_pinned(submenu, cx);
                                     }),
                                 );
-                                with_corner_mark(button, label, theme, scale).on_mouse_down(
+                                button.on_mouse_down(
                                     MouseButton::Right,
                                     cx.listener(move |this, _, _, cx| {
                                         this.toggle_pinned(submenu, cx);
@@ -376,11 +398,10 @@ impl Render for MenuWidget {
                 }))
         });
         widgets::panel_frame(theme, scale)
+            .debug_selector(|| "menu-card".into())
             .size_full()
             .gap(gap)
-            .p(gap)
-            .border_0()
-            .bg(gpui::transparent_black())
+            .p(length(CARD_PAD))
             .children(rows)
             .on_mouse_up(
                 MouseButton::Left,
@@ -453,19 +474,6 @@ mod tests {
             commands.borrow().as_slice(),
             [Some(WidgetCommand::Settings)]
         ));
-    }
-
-    #[test]
-    fn submenu_mark_touches_the_top_right_corner_inside_the_tile_border() {
-        let mut app = test_app();
-        let (_view, cx) = app.add_window_view(|_, _| {
-            MenuWidget::new(WidgetModules::default(), WidgetActive::default())
-        });
-        let border = theme::border_width(cx.update(|window, _| window.scale_factor()));
-        let tile = cx.debug_bounds("설정").unwrap();
-        let mark = cx.debug_bounds("menu-corner-설정").unwrap();
-        assert_eq!(mark.top(), tile.top() + border);
-        assert_eq!(mark.right(), tile.right() - border);
     }
 
     #[test]

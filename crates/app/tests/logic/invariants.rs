@@ -968,8 +968,7 @@ fn check_ui_literals(path: &Path, source: &str, excluded: &mut Vec<PathBuf>) -> 
                     '✕' => "Close",
                     '▸' => "Forward",
                     '▾' => "Expand",
-                    '◆' => "Mark",
-                    '◇' => "MarkOff",
+                    '◆' | '◇' => "Mark",
                     '✓' => "Check",
                     '⌕' => "Search",
                     '↗' if path == Path::new("crates/app/src/ui/widgets/rich_text.rs")
@@ -1474,7 +1473,7 @@ fn ui_corners_and_borders_follow_r3_and_physical_border_width() {
         rounded_full,
         [
             "gem_links.rs",
-            "map_tracker.rs",
+            "guide_panel.rs",
             "settings_edit/datapack_row.rs",
             "settings_edit/map_info_rows.rs",
             "settings_edit/search/render/tree.rs",
@@ -1559,7 +1558,8 @@ fn left_accent(code: &str) -> bool {
         regex::Regex::new(concat!(
             r"\bselection_rail\b",
             r"|\.border_l(?:_\d+)?\([^;{}]*\.border_color\((?:\w+\.)*(?:accent|settings_selected|warning|danger|rail)(?:_\w+)?\b",
-            r"|\.left_0\(\)[^;{}]*\.w\((?:theme::|theme\.)?px\([123]\.?,[^;]*\.bg\((?:\w+\.)*accent\b",
+            r"|\.left_0\(\)[^;{}]*\.w\((?:theme::|theme\.)?px\((?:[1-4]\.?|(?:\w+::)*\w+_W),",
+            r"[^;{}]*?\.bg\((?:\w+\.)*(?:accent|rail)\b",
         )).unwrap()
     });
     LEFT_ACCENT.is_match(&code.split_whitespace().collect::<String>())
@@ -1572,6 +1572,8 @@ fn left_accent_scanner_allows_columns_and_indentation() {
         ".border_l(theme::border_width(scale))\n .border_color(theme.colors.accent)",
         ".border_l(px(2., scale)).border_color(look.rail)",
         ".left_0().top_0().bottom_0().w(theme::px(3., scale)).bg(colors.accent)",
+        ".left_0().top_0().bottom_0().w(theme::px(3., scale)).bg(rail)",
+        ".left_0().top_0().bottom_0().w(theme::px(theme::TOAST_BAR_W, scale)).bg(look.rail)",
     ] {
         assert!(left_accent(bad), "{bad}");
     }

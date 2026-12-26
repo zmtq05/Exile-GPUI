@@ -214,6 +214,7 @@ pub(crate) struct CloseAction {
     on_close: CloseCallback,
     stop_mouse_down: bool,
     disabled: bool,
+    hover_group: Option<&'static str>,
 }
 
 impl CloseAction {
@@ -227,7 +228,13 @@ impl CloseAction {
             on_close: Box::new(on_close),
             stop_mouse_down: false,
             disabled: false,
+            hover_group: None,
         }
+    }
+
+    pub(crate) fn subdued_until_hover(mut self, group: &'static str) -> Self {
+        self.hover_group = Some(group);
+        self
     }
 
     /// 지금 닫을 수 없으면 흐리게 두고 누름을 받지 않는다.
@@ -426,8 +433,14 @@ pub(crate) fn close_button(action: CloseAction, theme: &Theme, scale: f32) -> im
         on_close,
         stop_mouse_down,
         disabled,
+        hover_group,
     } = action;
     header_close(theme, scale)
+        .when_some(hover_group, |button, group| {
+            button
+                .opacity(0.35)
+                .group_hover(group, |style| style.opacity(1.))
+        })
         .debug_selector(move || selector.into())
         .pressable(id, true, on_close)
         .when(stop_mouse_down, |btn| {
@@ -525,12 +538,7 @@ pub(crate) fn overlay_panel(
         OverlayBody::Fixed(content) => content,
         OverlayBody::Scroll(scroll) => build_scroll_body(scroll, theme, scale),
     };
-    let footer = footer.map(|OverlayFooter(content)| {
-        content
-            .flex_shrink_0()
-            .border_t(border_width(scale))
-            .border_color(theme.colors.line)
-    });
+    let footer = footer.map(|OverlayFooter(content)| content);
     panel_frame(theme, scale)
         .gap_0()
         .overflow_hidden()

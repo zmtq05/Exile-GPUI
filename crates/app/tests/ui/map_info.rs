@@ -244,8 +244,7 @@ fn mixed_report_keeps_properties_and_risk_visible_when_compact() {
         "map-info-risk",
         "치명 1",
         "주의 1",
-        "위험도 미확인",
-        "map-info-difficulty:치명 1 주의 1 참고 1 무해 1 미확인 2",
+        "map-info-lead-Critical-피해 반사",
         "몬스터",
         "플레이어",
         "map-info-uncertain",
@@ -400,7 +399,12 @@ fn shows_uncertain_risk_when_a_map_is_unidentified_or_has_unknown_modifiers() {
             },
             false,
         );
-        assert!(cx.debug_bounds("위험도 미확인").is_some());
+        assert!(cx.debug_bounds("미확인").is_some());
+        assert_eq!(
+            cx.debug_bounds("map-info-lead-Critical-피해 반사")
+                .is_some(),
+            !unidentified
+        );
         assert!(cx.debug_bounds("위험 모드 없음").is_none());
         assert!(cx.debug_bounds("아틀라스 획득물 +15%").is_none());
         assert!(cx.debug_bounds("수량 +72%").is_some());
@@ -729,20 +733,61 @@ fn many_long_preset_chips_wrap_inside_the_panel() {
 }
 
 #[test]
-fn difficulty_bar_has_one_cell_per_mod_without_unknown_mods() {
+fn lead_prefers_first_critical_then_first_warning_even_before_sorting() {
+    let [critical, warn, info, safe] = modifiers();
+    let mut map = MapReport {
+        mods: vec![info, safe],
+        ..report()
+    };
+    assert!(map.lead().is_none());
+    map.mods.push(warn.clone());
+    map.mods.push(MatchedMod {
+        id: "later-warning",
+        ..warn
+    });
+    assert_eq!(map.lead().unwrap().id, "regen");
+    map.mods.push(critical.clone());
+    map.mods.push(MatchedMod {
+        id: "later-critical",
+        ..critical
+    });
+    assert_eq!(map.lead().unwrap().id, "reflect");
+}
+
+#[test]
+fn long_map_title_keeps_tier_and_corruption_visible_at_cursor_width() {
     let mut app = TestAppContext::single();
-    let (_, cx) = open(
-        &mut app,
-        MapReport {
-            mods: modifiers().to_vec(),
-            ..report()
-        },
-        false,
-    );
-    assert!(
-        cx.debug_bounds("map-info-difficulty:치명 1 주의 1 참고 1 무해 1")
-            .is_some()
-    );
+    let map = MapReport {
+        title: "안개에 가려진 오래된 숲의 지하 사원 지도 ".repeat(6),
+        ..report()
+    };
+    let (_, cx) = open(&mut app, map, false);
+    let title = cx.debug_bounds("map-info-title").unwrap();
+    let tier = cx.debug_bounds("T16").unwrap();
+    let corrupted = cx.debug_bounds("타락").unwrap();
+    assert!(title.left() >= px(0.) && title.size.width > px(0.));
+    assert!(title.right() <= tier.left() && tier.right() <= corrupted.left());
+    assert!(corrupted.right() <= px(400.));
+    for label in [tier, corrupted] {
+        assert!(title.top() <= label.center().y && label.center().y <= title.bottom());
+    }
+}
+
+#[test]
+fn long_lead_leaves_room_for_uncertainty_at_cursor_width() {
+    let mut app = TestAppContext::single();
+    let [_, mut warn, _, _] = modifiers();
+    warn.label = "생명력, 마나 및 에너지 보호막을 재생할 수 없는 아주 긴 위험 모드 이름";
+    let map = MapReport {
+        mods: vec![warn],
+        unknown_mods: vec!["Unknown".into()],
+        ..report()
+    };
+    let (_, cx) = open(&mut app, map, false);
+    let lead = cx.debug_bounds("map-info-lead-Warn-생명력, 마나 및 에너지 보호막을 재생할 수 없는 아주 긴 위험 모드 이름").unwrap();
+    let badge = cx.debug_bounds("미확인").unwrap();
+    assert!(lead.right() <= badge.left() && badge.right() <= px(400.));
+    assert!(lead.top() <= badge.center().y && badge.center().y <= lead.bottom());
 }
 
 #[test]
@@ -807,9 +852,7 @@ fn map_info_places_hint_with_hidden_count_and_metrics_below_mods() {
     );
     let title = cx.debug_bounds("map-info-title").unwrap();
     let risk = cx.debug_bounds("map-info-risk").unwrap();
-    let bar = cx
-        .debug_bounds("map-info-difficulty:치명 1 주의 1 참고 1 무해 1")
-        .unwrap();
+    let lead = cx.debug_bounds("map-info-lead-Critical-피해 반사").unwrap();
     let mods = cx.debug_bounds("map-info-mods").unwrap();
     let hint = cx.debug_bounds("map-info-rank-hint").unwrap();
     let hidden = cx
@@ -818,9 +861,9 @@ fn map_info_places_hint_with_hidden_count_and_metrics_below_mods() {
     let qty = cx.debug_bounds("수량 +72%").unwrap();
     let copy = cx.debug_bounds("map-info-copy").unwrap();
 
-    assert!(title.bottom() <= risk.top());
-    assert!(risk.bottom() <= bar.top());
-    assert!(bar.bottom() <= mods.top());
+    assert!(title.bottom() <= lead.top());
+    assert!(lead.bottom() <= risk.top());
+    assert!(risk.bottom() <= mods.top());
     assert!(mods.bottom() <= hint.top());
     assert!(hint.right() <= hidden.left());
     for icon in ["hint-mouse-Left", "hint-mouse-Wheel"] {

@@ -87,15 +87,19 @@ fn click(cx: &mut VisualTestContext, selector: &'static str) {
 fn scroll_down(cx: &mut VisualTestContext) {
     cx.update(|window, cx| {
         let size = window.viewport_size();
-        window.dispatch_event(
-            PlatformInput::Scroll(ScrollEvent {
-                position: point(size.width * 0.6, size.height * 0.5),
-                delta: ScrollDelta::Pixels(point(px(0.), px(-5000.))),
-                ..Default::default()
-            }),
-            cx,
-        );
+        scroll_to_end(window, cx, point(size.width * 0.6, size.height * 0.5));
     });
+}
+
+fn scroll_to_end(window: &mut Window, cx: &mut App, position: gpui::Point<gpui::Pixels>) {
+    window.dispatch_event(
+        PlatformInput::Scroll(ScrollEvent {
+            position,
+            delta: ScrollDelta::Pixels(point(px(0.), px(-5000.))),
+            ..Default::default()
+        }),
+        cx,
+    );
 }
 
 fn right_click(cx: &mut VisualTestContext, selector: &'static str) {
@@ -211,6 +215,7 @@ fn capture_ui() -> Result<()> {
             commands: vec!["/exit".into()],
         });
     let model = fixtures::session(&fixtures, &base)?;
+    let optional_model = fixtures::optional_guide(&fixtures, &base)?;
     let xp_models = [("guide-panel-xp-safe", 8), ("guide-panel-xp-penalty", 15)]
         .into_iter()
         .map(|(name, level)| {
@@ -419,10 +424,32 @@ fn capture_ui() -> Result<()> {
             gallery
                 .shot(cx, "menu-widget", MenuWidget::physical_size(FONT_SIZE), |_, _| menu())
                 .await;
+            for (name, parent, child) in [
+                ("menu-widget-settings", "설정", "재시작"),
+                ("menu-widget-guide", "액트 가이드", "슬롯 선택"),
+            ] {
+                gallery
+                    .interactive_shot(
+                        cx,
+                        name,
+                        MenuWidget::physical_size(FONT_SIZE),
+                        |_, _| menu(),
+                        |_, cx| {
+                            right_click(cx, parent);
+                            assert!(cx.debug_bounds(child).is_some(), "{name}");
+                        },
+                    )
+                    .await;
+            }
             let default_theme = cx.update(|cx| cx.global::<Theme>().clone());
-            for font_size in [8, 48] {
+            for (font_size, scales) in [
+                (8, &[100, 125, 150][..]),
+                (FONT_SIZE, &[150]),
+                (28, &[100, 150]),
+                (48, &[100, 125, 150]),
+            ] {
                 let size = MenuWidget::physical_size(font_size);
-                for percent in [100, 125, 150] {
+                for &percent in scales {
                     let name = format!("menu-widget-{font_size}px-{percent}");
                     gallery
                         .interactive_shot(
@@ -1219,6 +1246,21 @@ fn capture_ui() -> Result<()> {
                     GuidePanel::new(model.clone(), cx)
                 })
                 .await;
+            gallery
+                .interactive_shot(
+                    cx,
+                    "guide-panel-optional",
+                    (440, 84),
+                    |_, cx| {
+                        let model = cx.new(|_| optional_model);
+                        GuidePanel::new(model, cx)
+                    },
+                    |_, cx| {
+                        assert!(cx.debug_bounds("guide-marker-0").is_some());
+                        assert!(cx.debug_bounds("guide-line-1").is_none());
+                    },
+                )
+                .await;
             for (name, xp_model) in xp_models {
                 let xp_model = cx.new(|_| xp_model);
                 gallery
@@ -1261,6 +1303,11 @@ fn capture_ui() -> Result<()> {
                 })
                 .await;
             gallery
+                .shot(cx, "map-info-long-uncertain", (400, 480), |_, _| {
+                    MapInfoView::new(fixtures::uncertain_map_report(), true)
+                })
+                .await;
+            gallery
                 .shot(cx, "map-info-waystone", (520, 430), |_, _| {
                     MapInfoView::new(fixtures::waystone_report(), true)
                 })
@@ -1269,6 +1316,23 @@ fn capture_ui() -> Result<()> {
                 .shot(cx, "map-tracker", (432, 460), |_, _| {
                     MapTrackerView::new(fixtures::map_tracker())
                 })
+                .await;
+            gallery
+                .interactive_shot(
+                    cx,
+                    "map-tracker-50",
+                    (432, 460),
+                    |_, _| MapTrackerView::new(fixtures::full_map_tracker()),
+                    |_, cx| {
+                        let list = cx.debug_bounds("map-tracker-runs").unwrap();
+                        cx.update(|window, cx| {
+                            scroll_to_end(window, cx, list.center());
+                            window.draw(cx).clear(cx);
+                        });
+                        let last = cx.debug_bounds("map-tracker-run-49").unwrap();
+                        assert!(last.top() < list.bottom() && last.bottom() > list.top());
+                    },
+                )
                 .await;
             gallery
                 .shot(cx, "map-tracker-paused", (432, 460), |_, _| {
@@ -1757,23 +1821,69 @@ fn capture_ui() -> Result<()> {
                 })
                 .await;
             gallery
-                .shot(cx, "toast-search-empty", (432, 96), |_, _| {
-                    let mut notice = UiNotice::new(
-                        "search-empty",
-                        "상인에 항목이 없습니다",
-                        NoticeLevel::Info,
-                    );
-                    notice.actions = vec![NoticeAction::OpenRegexSettings];
-                    let id = NoticeQueue::default().push(notice.clone(), None);
-                    NoticeView::new(
-                        id,
-                        &notice,
-                        Some(Rc::new(|_| {})),
-                        (432, 96),
-                        Rc::default(),
-                    )
-                })
+                .interactive_shot(
+                    cx,
+                    "toast-long",
+                    (432, 96),
+                    |_, _| {
+                        let notice = UiNotice::new(
+                            "sample-long",
+                            "가이드에 필요한 지역 정보가 데이터 팩에 없습니다. 최신 데이터 팩을 설치한 뒤 가이드를 다시 불러오세요.",
+                            NoticeLevel::Warning,
+                        );
+                        let id = NoticeQueue::default().push(notice.clone(), None);
+                        NoticeView::new(id, &notice, None, (432, 96), Rc::default())
+                    },
+                    |_, cx| {
+                        let text = cx.debug_bounds("notice-text").unwrap();
+                        assert!(text.size.height > px(24.) && text.bottom() <= px(96.));
+                    },
+                )
                 .await;
+            for (name, hover) in [("toast-search-empty", false), ("toast-search-hover", true)] {
+                let clicked = Rc::new(Cell::new(None));
+                let choice = clicked.clone();
+                gallery
+                    .interactive_shot(
+                        cx,
+                        name,
+                        (432, 96),
+                        |_, _| {
+                            let mut notice = UiNotice::new(
+                                "search-empty",
+                                "상인에 항목이 없습니다",
+                                NoticeLevel::Info,
+                            );
+                            notice.actions = vec![NoticeAction::OpenRegexSettings];
+                            let id = NoticeQueue::default().push(notice.clone(), None);
+                            NoticeView::new(
+                                id,
+                                &notice,
+                                Some(Rc::new(move |event| choice.set(Some(event.action())))),
+                                (432, 96),
+                                Rc::default(),
+                            )
+                        },
+                        |_, cx| {
+                            if hover {
+                                let button = "notice-button:설정에서 추가";
+                                click(cx, button);
+                                assert_eq!(clicked.get(), Some(NoticeAction::OpenRegexSettings));
+                                let position = cx.debug_bounds(button).unwrap().center();
+                                cx.update(|window, cx| {
+                                    window.dispatch_event(
+                                        PlatformInput::MouseMove(MouseMoveEvent {
+                                            position,
+                                            ..Default::default()
+                                        }),
+                                        cx,
+                                    );
+                                });
+                            }
+                        },
+                    )
+                    .await;
+            }
             gallery
                 .shot(cx, "toast-warning", (432, 56), |_, _| {
                     let notice = UiNotice::new(

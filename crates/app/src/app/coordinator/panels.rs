@@ -260,10 +260,7 @@ impl Coordinator {
             .zip(client);
         let notepad = self.notepad_placement().zip(client);
 
-        let before = (
-            self.guide_mover.handle_state(),
-            self.guide_mover.timer_exits(),
-        );
+        let before = self.guide_mover.guide_paint_state();
         // 위에 놓인 메모 본문은 클릭을 통과시킨다. 가려진 타이머는 누름을 취소한다.
         let guide_cursor = cursor.filter(|&at| {
             self.guide_mover.dragging()
@@ -281,11 +278,7 @@ impl Coordinator {
         });
         let (guide_moved, guide_saved) =
             step.settle(self.guide_mover.dragging(), &mut self.windows.guide_preview);
-        let after = (
-            self.guide_mover.handle_state(),
-            self.guide_mover.timer_exits(),
-        );
-        if after != before {
+        if self.guide_mover.guide_paint_state() != before {
             repaint(cx, self.guide_window);
         }
 
