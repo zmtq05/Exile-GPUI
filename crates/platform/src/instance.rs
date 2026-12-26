@@ -1,9 +1,13 @@
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
-use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
+use windows::Win32::Foundation::{
+    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, WAIT_OBJECT_0,
+};
 use windows::Win32::System::Com::CoTaskMemFree;
-use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::System::Threading::{
+    CreateEventW, CreateMutexW, EVENT_MODIFY_STATE, OpenEventW, SetEvent, WaitForSingleObject,
+};
 use windows::Win32::UI::Shell::{
     FOLDERID_Documents, KF_FLAG_DEFAULT, SHGetKnownFolderPath, ShellExecuteW,
 };
@@ -38,6 +42,50 @@ pub fn single_instance(name: &str) -> windows::core::Result<Option<InstanceGuard
         return Ok(None);
     }
     Ok(Some(InstanceGuard(handle)))
+}
+
+pub struct WakeReceiver(HANDLE);
+
+impl Drop for WakeReceiver {
+    fn drop(&mut self) {
+        // SAFETY: 수신기가 소유한 이벤트 핸들을 한 번만 닫는다.
+        let _ = unsafe { CloseHandle(self.0) };
+    }
+}
+
+impl WakeReceiver {
+    pub fn try_take(&self) -> bool {
+        // SAFETY: 수신기를 빌린 동안 이벤트 핸들은 유효하다.
+        unsafe { WaitForSingleObject(self.0, 0) == WAIT_OBJECT_0 }
+    }
+}
+
+pub fn create_wake_receiver(name: &str) -> windows::core::Result<WakeReceiver> {
+    let name = wide(name);
+    // SAFETY: 이름은 NUL로 끝나며 호출 동안 살아 있다.
+    let handle = unsafe { CreateEventW(None, false, false, PCWSTR(name.as_ptr())) }?;
+    if handle.is_invalid() {
+        return Err(windows::core::Error::from_thread());
+    }
+    Ok(WakeReceiver(handle))
+}
+
+pub fn signal_wake(name: &str) -> bool {
+    let name = wide(name);
+    // SAFETY: 이름은 NUL로 끝나며 호출 동안 살아 있다.
+    let Ok(handle) = (unsafe { OpenEventW(EVENT_MODIFY_STATE, false, PCWSTR(name.as_ptr())) })
+    else {
+        return false;
+    };
+    if handle.is_invalid() {
+        return false;
+    }
+    // SAFETY: 방금 연 이벤트 핸들에 신호를 보낸 뒤 한 번만 닫는다.
+    unsafe {
+        let sent = SetEvent(handle).is_ok();
+        let _ = CloseHandle(handle);
+        sent
+    }
 }
 
 /// 사용자의 문서 폴더. OneDrive 등으로 옮긴 위치도 따른다.
@@ -207,6 +255,19 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::*;
+
+    #[test]
+    fn wake_signal_is_consumed_once_and_requires_a_live_receiver() {
+        let name = format!(r"Local\Exile-GPUI-wake-test-{}", std::process::id());
+        assert!(!signal_wake(&name));
+        let wake = create_wake_receiver(&name).unwrap();
+        assert!(!wake.try_take());
+        assert!(signal_wake(&name));
+        assert!(wake.try_take());
+        assert!(!wake.try_take());
+        drop(wake);
+        assert!(!signal_wake(&name));
+    }
 
     #[test]
     fn mutex_failure_is_not_reported_as_already_running() {

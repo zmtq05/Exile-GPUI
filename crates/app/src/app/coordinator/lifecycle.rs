@@ -5,7 +5,7 @@ use std::{
 };
 
 use exile_core::settings::OverlayKind;
-use exile_platform::{game, keys::last_input_age, window};
+use exile_platform::{game, instance::WakeReceiver, keys::last_input_age, window};
 use gpui::AsyncApp;
 
 use super::{
@@ -303,6 +303,7 @@ impl Coordinator {
         mut tray: super::Tray,
         startup_notices: Vec<PublishedNotice>,
         restart_section: Option<SettingsSection>,
+        wake: Option<WakeReceiver>,
     ) {
         let mut pending_crash_marker = false;
         for notice in startup_notices {
@@ -334,6 +335,10 @@ impl Coordinator {
             self.poll_fallback_foreground(cx);
             if self.poll_tray(cx, &tray) {
                 break;
+            }
+            if wake.as_ref().is_some_and(WakeReceiver::try_take) {
+                let game = game::find_game(&self.settings.paths.game_exe_names);
+                self.open_settings(cx, self.settings_door.last_section(), game.as_ref());
             }
             self.drain_save_and_notices(cx);
             let now = Instant::now();

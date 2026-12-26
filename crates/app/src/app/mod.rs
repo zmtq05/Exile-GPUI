@@ -51,7 +51,7 @@ use exile_core::{
 use exile_platform::{
     game::find_game,
     hook::{HookEvent, HookHandle},
-    instance::{message_box, single_instance},
+    instance::{create_wake_receiver, message_box, single_instance},
     mouse_pos::cursor_physical,
     process::wait_process_exit,
 };
@@ -731,6 +731,7 @@ enum MenuInput {
     GameSwitch,
 }
 
+const WAKE_EVENT_NAME: &str = "Local\\Exile-GPUI-Wake";
 const DPI_WARNING: &str = "DPI 설정에 실패했습니다";
 
 const CRASH_NOTICE_KEY: &str = "crash";
@@ -755,9 +756,12 @@ pub fn run() -> Result<()> {
         None
     };
     let Some(instance) = instance else {
-        message_box("이미 실행 중입니다");
+        if !exile_platform::instance::signal_wake(WAKE_EVENT_NAME) {
+            message_box("이미 실행 중입니다");
+        }
         return Ok(());
     };
+    let wake = create_wake_receiver(WAKE_EVENT_NAME);
     let dpi_failed = exile_platform::dpi::enable_per_monitor_v2().is_err();
     let home = AppDirs::resolve_home()
         .map_err(|_| PublicStartupError("EXILE_GPUI_HOME 또는 APPDATA가 필요합니다".into()))?;
@@ -770,6 +774,9 @@ pub fn run() -> Result<()> {
         "사용자 폴더를 준비하지 못했습니다".into(),
     ))?;
     logging::init(&dirs).context(PublicStartupError("로그를 초기화하지 못했습니다".into()))?;
+    let wake = wake
+        .inspect_err(|error| log::warn!("설정 창 호출 이벤트를 만들지 못했습니다. {error}"))
+        .ok();
     log::info!(
         "Exile-GPUI {} (빌드 {}) 시작",
         env!("CARGO_PKG_VERSION"),
@@ -887,6 +894,7 @@ pub fn run() -> Result<()> {
                                 dirs,
                                 *ready.startup,
                                 restart_section,
+                                wake,
                                 progress,
                                 Rc::clone(&callback_error),
                             )
