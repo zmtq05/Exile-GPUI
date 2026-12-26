@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use exile_core::cheatsheets::{
     Highlight, RewardRank, RewardRanks, SheetTab, cell_rank, default_reward_ranks, filter_tab_rows,
-    quick_filters, retain_typed_rows, reward_key, sheet, typed_label,
+    quick_filters, retain_typed_rows, reward_key, sheet,
 };
 use exile_core::typed_text::TypedText;
 
@@ -500,13 +500,37 @@ fn typed_names(tab: SheetTab, filter: Option<&str>, keys: &str) -> Vec<&'static 
 }
 
 #[test]
+fn typed_names_need_no_apostrophe_key() {
+    assert_eq!(
+        typed_names(SheetTab::Incursion, None, "doryanis institute"),
+        ["도리아니의 학회"]
+    );
+}
+
+#[test]
+fn hidden_rewards_do_not_choose_the_search_language() {
+    let tab = SheetTab::Betrayal;
+    let filter = Some("수송");
+    let query = typed("gr");
+    let mut rows = filter_tab_rows(tab, false, filter, None);
+    let reading = retain_typed_rows(tab, &mut rows, filter, &query);
+    assert_eq!(reading.label(&query), "gr");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].name, "그라비시우스");
+}
+
+#[test]
 fn typed_keys_find_rows_by_korean_initials_or_english_name() {
     let tab = SheetTab::Betrayal;
     for keys in ["rmfkqltldntm", "rmfkq", "rfqtdt", "gravicius"] {
         assert_eq!(typed_names(tab, None, keys), ["그라비시우스"], "{keys}");
     }
-    assert_eq!(typed_label(tab, &typed("rmfk")), "그라");
-    assert_eq!(typed_label(tab, &typed("Gravi")), "gravi");
+    for (keys, label) in [("rmfk", "그라"), ("Gravi", "gravi")] {
+        let mut rows = filter_tab_rows(tab, false, None, None);
+        let query = typed(keys);
+        let reading = retain_typed_rows(tab, &mut rows, None, &query);
+        assert_eq!(reading.label(&query), label);
+    }
     assert_eq!(typed_names(tab, None, " ").len(), sheet(tab).rows.len());
     assert!(typed_names(tab, None, "zzzz").is_empty());
 }

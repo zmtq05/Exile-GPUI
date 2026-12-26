@@ -10,7 +10,7 @@ use std::{
 use exile_core::{
     cheatsheets::{
         Highlight, RewardRank, RewardRanks, SheetColumn, SheetRow, SheetTab, cell_rank,
-        filter_tab_rows, quick_filters, retain_typed_rows, reward_key, sheet, typed_label,
+        filter_tab_rows, quick_filters, retain_typed_rows, reward_key, sheet,
     },
     game::Game,
     geometry::PhysicalRect,
@@ -377,19 +377,23 @@ impl CheatSheetView {
                 .is_none_or(|header| column.header == header)
             && self
                 .visible_rows(tab)
+                .0
                 .into_iter()
                 .any(|shown| std::ptr::eq(shown, row))
     }
 
-    fn visible_rows(&self, tab: SheetTab) -> Vec<&'static SheetRow> {
+    fn visible_rows(&self, tab: SheetTab) -> (Vec<&'static SheetRow>, Option<String>) {
         let mut rows = filter_tab_rows(
             tab,
             self.high_only,
             self.selected_filter,
             self.ranks.as_ref(),
         );
-        retain_typed_rows(tab, &mut rows, self.selected_filter, &self.search);
-        rows
+        let reading = retain_typed_rows(tab, &mut rows, self.selected_filter, &self.search);
+        (
+            rows,
+            (!self.search.is_empty()).then(|| reading.label(&self.search)),
+        )
     }
 
     pub fn set_search_input(
@@ -459,8 +463,13 @@ impl CheatSheetView {
         }
     }
 
-    fn search_field(&self, tab: SheetTab, theme: &Theme, scale: f32, cx: &Context<Self>) -> Div {
-        let text = (!self.search.is_empty()).then(|| typed_label(tab, &self.search));
+    fn search_field(
+        &self,
+        text: Option<String>,
+        theme: &Theme,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Div {
         widgets::typed_search(
             "cheatsheet-search",
             text,
@@ -1232,7 +1241,7 @@ impl Render for CheatSheetView {
             "추천만"
         };
         let ranks = self.ranks.as_ref().filter(|_| betrayal);
-        let rows = self.visible_rows(tab);
+        let (rows, search_label) = self.visible_rows(tab);
         let customized = betrayal && self.ranks.is_some();
         let revision = self.preset_revision;
         let hovered = self.cell_hover;
@@ -1300,7 +1309,10 @@ impl Render for CheatSheetView {
                     .flex_wrap()
                     .items_center()
                     .gap(theme.px(6., scale))
-                    .child(self.search_field(tab, theme, scale, cx).flex_wrap())
+                    .child(
+                        self.search_field(search_label, theme, scale, cx)
+                            .flex_wrap(),
+                    )
                     .child(info_button),
             )
             .child(
