@@ -96,6 +96,10 @@ pub struct Candidate {
 }
 
 impl Candidate {
+    fn is_skipped_siosa(&self, skips_library: bool) -> bool {
+        skips_library && self.quest.as_str() == "a3q12"
+    }
+
     pub fn reward_offer(&self) -> Option<&OfferId> {
         match self.source {
             Source::Quest => self.anchor.as_ref(),
@@ -115,7 +119,7 @@ pub struct GemPlan {
 }
 
 impl GemPlan {
-    pub(crate) fn purchase_candidates(&self, act: u8) -> impl Iterator<Item = &Candidate> {
+    fn purchases(&self, act: u8, skips_library: bool) -> impl Iterator<Item = &Candidate> {
         let selected = self.selected.as_ref().filter(|candidate| {
             !self.skipped && !self.acquired && candidate.source == Source::Vendor
         });
@@ -127,7 +131,9 @@ impl GemPlan {
             .filter(move |candidate| candidate.act == act)
             .into_iter()
             .chain(carry.iter().filter(move |candidate| {
-                candidate.source == Source::Vendor && candidate.act == act
+                candidate.source == Source::Vendor
+                    && candidate.act == act
+                    && !candidate.is_skipped_siosa(skips_library)
             }))
     }
 }
@@ -141,6 +147,8 @@ pub struct AcquireLine {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BuildPlan {
+    /// 도서관을 건너뛰면 시오사에게 이월할 구매만 제외한다.
+    pub skips_library: bool,
     pub gems: BTreeMap<GemId, GemPlan>,
     pub lines_by_offer: BTreeMap<OfferId, Vec<AcquireLine>>,
     /// Vendor lines whose quest has no reward offer in the pack; the guide layer
@@ -168,12 +176,18 @@ impl BuildPlan {
         counts
     }
 
+    pub(crate) fn purchase_candidates(&self, act: u8) -> impl Iterator<Item = &Candidate> {
+        self.gems
+            .values()
+            .flat_map(move |gem| gem.purchases(act, self.skips_library))
+    }
+
     /// Unique, lexically ordered gems to buy in this act, including eligible carryovers.
     /// Missing display anchors do not remove the selected purchase target.
     pub fn vendor_targets(&self, act: u8) -> Vec<GemId> {
         self.gems
             .iter()
-            .filter(|(_, gem)| gem.purchase_candidates(act).next().is_some())
+            .filter(|(_, gem)| gem.purchases(act, self.skips_library).next().is_some())
             .map(|(id, _)| id.clone())
             .collect()
     }
@@ -338,12 +352,11 @@ pub fn plan(slot: &SlotState, pob: &Pob, pack: &DataPack) -> BuildPlan {
     let acquired: BTreeSet<_> = slot.acquired.iter().collect();
     let mut claimed: BTreeSet<_> = slot.claimed_rewards.values().cloned().collect();
     // 리그 시작 경로가 도서관에 들르지 않으면 시오사의 보상과 판매는 다른 획득처가 없을 때만 고른다.
-    let skips_library = slot.conditions.league_start && !slot.conditions.library;
-    let skips_siosa = |c: &Candidate| skips_library && c.quest.as_str() == "a3q12";
+    build.skips_library = slot.conditions.league_start && !slot.conditions.library;
     for (id, mut gem) in sources {
         gem.candidates.sort_unstable_by(|a, b| {
             (
-                skips_siosa(a),
+                a.is_skipped_siosa(build.skips_library),
                 a.act,
                 a.source,
                 a.reward_offer(),
@@ -351,7 +364,7 @@ pub fn plan(slot: &SlotState, pob: &Pob, pack: &DataPack) -> BuildPlan {
                 &a.quest,
             )
                 .cmp(&(
-                    skips_siosa(b),
+                    b.is_skipped_siosa(build.skips_library),
                     b.act,
                     b.source,
                     b.reward_offer(),
