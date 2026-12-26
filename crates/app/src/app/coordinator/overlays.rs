@@ -1345,6 +1345,18 @@ mod tests {
             hold.windows.push(GuideHintWindow::test_layout(&mut app));
             assert!(c.any_user_window(&cx, true));
             assert_eq!(c.guide_fade(&cx, expired).0, reveal);
+            if !reveal {
+                c.overlays.alarm.queue();
+                c.overlays
+                    .alarm
+                    .set_open(crate::ui::notepad::AlarmWindow::test_open(&mut app));
+                assert!(!c.guide_fade(&cx, expired).0, "함께 뜬 알람");
+                c.overlays.alarm.take_open().unwrap().close(&mut cx);
+                // 전경을 잃은 바로 그 바퀴에는 모아 보기만 먼저 끝난다.
+                let hold = c.overlays.hold_view.take();
+                assert!(!c.guide_fade(&cx, expired).0, "아직 닫지 않은 배치도");
+                c.overlays.hold_view = hold;
+            }
             c.shown.guide = true;
             assert!(c.guide_fade(&cx, expired).0);
         }

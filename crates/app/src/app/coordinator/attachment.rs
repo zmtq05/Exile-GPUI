@@ -205,7 +205,7 @@ impl LogCutoff {
 }
 
 impl super::AttachmentHealth {
-    fn set_game_elevated(&mut self, elevated: bool, notices: &mut super::NoticeWindows) {
+    fn set_game_elevated(&mut self, elevated: bool, notices: &mut crate::ui::toast::NoticeWindows) {
         self.game_elevated = elevated;
         if elevated {
             notices.push(UiNotice::new(
@@ -218,7 +218,7 @@ impl super::AttachmentHealth {
         }
     }
 
-    fn reset_detached(&mut self, notices: &mut super::NoticeWindows) {
+    fn reset_detached(&mut self, notices: &mut crate::ui::toast::NoticeWindows) {
         self.set_game_elevated(false, notices);
         self.game_exclusive_fullscreen = false;
         notices.remove(EXCLUSIVE_FULLSCREEN_NOTICE);
@@ -889,7 +889,7 @@ fn first_connect_notice_names_the_game_and_the_quick_menu_key() {
 #[test]
 fn detach_drops_unseen_elevation_warning_but_keeps_other_notices() {
     let mut health = super::AttachmentHealth::default();
-    let mut notices = super::NoticeWindows::default();
+    let mut notices = crate::ui::toast::NoticeWindows::default();
     health.set_game_elevated(true, &mut notices);
     notices
         .queue_mut()

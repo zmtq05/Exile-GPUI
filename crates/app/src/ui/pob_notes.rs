@@ -59,7 +59,11 @@ impl EventEmitter<PobNotesEvent> for PobNotesView {}
 impl PobNotesView {
     pub fn new(session: Entity<SessionModel>, cx: &mut Context<Self>) -> Self {
         Self {
-            _session_subscription: cx.observe(&session, |_, _, cx| cx.notify()),
+            // 숨은 동안에도 슬롯이 바뀌면 이전 슬롯의 노트가 펼쳐진 것으로 남지 않게 한다.
+            _session_subscription: cx.observe(&session, |view, _, cx| {
+                view.sync_notes(cx);
+                cx.notify();
+            }),
             _theme_subscription: cx.observe_global::<Theme>(|_, cx| cx.notify()),
             session,
             raw_hash: None,

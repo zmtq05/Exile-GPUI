@@ -348,6 +348,11 @@ fn expanded_notes_return_with_the_guide_after_focus_loss_past_timeout() {
     Arc::make_mut(&mut c.settings).guide.enabled = false;
     assert!(!c.any_user_window(&cx, true));
     Arc::make_mut(&mut c.settings).guide.enabled = true;
-    c.attached = None;
-    assert!(!c.any_user_window(&cx, true));
+    assert!(c.any_user_window(&cx, true));
+    c.model.update(&mut app, |m, cx| {
+        let slot = m.session.add_slot().unwrap();
+        m.session.select_slot(slot).unwrap();
+        cx.notify();
+    });
+    assert!(!c.any_user_window(&cx, true), "새 슬롯에는 노트가 없다");
 }

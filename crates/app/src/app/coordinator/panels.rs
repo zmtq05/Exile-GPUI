@@ -432,9 +432,11 @@ impl Coordinator {
             None
         };
         let tab = self.overlays.hold_view.as_ref();
-        // 모아 보기 배치도만으로는 이미 숨은 가이드를 다시 띄우지 않는다.
-        let include_tab = self.shown.guide || tab.is_none();
-        let user_window_open = fade_timeout.is_some() && self.any_user_window(cx, include_tab);
+        // 모아 보기로 띄운 창만으로는 이미 숨은 가이드를 다시 띄우지 않는다. 전경을 잃으면 모아 보기가
+        // 배치도보다 먼저 끝나므로 배치도는 따로 뺀다.
+        let user_window_open = fade_timeout.is_some()
+            && (self.shown.guide || tab.is_none())
+            && self.any_user_window(cx, self.shown.guide);
         self.model.read_with(cx, |model, _| {
             let placement = self.windows.guide_placement;
             let hold = model.session.guide_paused()
