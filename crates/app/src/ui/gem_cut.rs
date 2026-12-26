@@ -112,7 +112,7 @@ pub struct GemCutView {
     sets: Vec<Set>,
     selected: usize,
     list_revision: u64,
-    model: Option<(Entity<SessionModel>, u64)>,
+    model: Option<(Entity<SessionModel>, u64, bool)>,
     kind: GemKind,
     uncut_level: Option<u32>,
     only_eligible: bool,
@@ -261,17 +261,45 @@ impl GemCutView {
             .collect()
     }
 
-    pub(crate) fn bind(&mut self, model: Entity<SessionModel>, generation: u64) {
-        self.model = Some((model, generation));
+    pub(crate) fn bind(&mut self, model: Entity<SessionModel>, session: &Session) {
+        self.model = Some((
+            model,
+            session.view_generation(),
+            session.character_unconfirmed(),
+        ));
+    }
+
+    fn subscribe(
+        &self,
+        id: WindowId,
+        on_close: impl Fn(WindowId) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Subscription {
+        let close = cx.subscribe(&cx.entity(), move |_, _, &event, _| match event {
+            GemCutEvent::Close => on_close(id),
+        });
+        let Some((model, _, unconfirmed)) = &self.model else {
+            return close;
+        };
+        let unconfirmed = *unconfirmed;
+        let character = cx.observe(model, move |_, model, cx| {
+            if model.read(cx).session.character_unconfirmed() != unconfirmed {
+                cx.emit(GemCutEvent::Close);
+            }
+        });
+        Subscription::join(close, character)
     }
 
     fn update_gems(&mut self, gem: Option<&GemId>, cx: &mut Context<Self>) {
-        let Some((model, generation)) = &self.model else {
+        let Some((model, generation, unconfirmed)) = &mut self.model else {
             return;
         };
         let updated: Result<_, String> = model.update(cx, |model, cx| {
             let session = &mut model.session;
-            if session.view_generation() != *generation {
+            // 닫기 요청보다 클릭이 먼저 도착해도 확인 전 목록으로 슬롯을 고치지 않는다.
+            if session.view_generation() != *generation
+                || (*unconfirmed && !session.character_unconfirmed())
+            {
                 return Ok(None);
             }
             if let Some(gem) = gem {
@@ -298,10 +326,8 @@ impl GemCutView {
                 only_eligible,
             )
             .map_err(|error| error.to_string())?;
-            if gem.is_none()
-                && !session.character_unconfirmed()
-                && session.set_gem_cut_only_eligible(only_eligible)
-            {
+            *unconfirmed = session.character_unconfirmed();
+            if gem.is_none() && !*unconfirmed && session.set_gem_cut_only_eligible(only_eligible) {
                 cx.notify();
             }
             Ok(Some((sets, only_eligible)))
@@ -672,12 +698,7 @@ impl GemCutWindow {
                 scale,
                 |window, cx| {
                     let id = window.window_handle().window_id();
-                    subscription =
-                        Some(
-                            cx.subscribe(&cx.entity(), move |_, _, &event, _| match event {
-                                GemCutEvent::Close => on_close(id),
-                            }),
-                        );
+                    subscription = Some(view.subscribe(id, on_close, cx));
                     view
                 },
             )
@@ -747,11 +768,7 @@ impl GemCutWindow {
         let id = window.handle().window_id();
         let subscription = window
             .handle()
-            .update(app, |_, _, cx| {
-                cx.subscribe(&cx.entity(), move |_, _, &event, _| match event {
-                    GemCutEvent::Close => on_close(id),
-                })
-            })
+            .update(app, |view, _, cx| view.subscribe(id, on_close, cx))
             .unwrap();
         Self {
             window,
@@ -1355,7 +1372,7 @@ pub(crate) mod tests {
                 move |_, pattern| callback.borrow_mut().push(pattern),
             )
             .unwrap();
-            view.bind(model.clone(), generation);
+            view.bind(model.clone(), session);
             view
         });
         cx.simulate_resize(size(px(380.), px(440.)));
@@ -1506,6 +1523,56 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn confirming_a_character_cannot_uncheck_a_gem_hidden_at_open() {
+        use exile_core::log::LogEvent;
+        let mut app = test_app();
+        let (model, _, cx) = bound_cut(&mut app, LINKED_GEMS, &Rc::default());
+        click(cx, "gem-cut-gem-화염구");
+        model.update(cx, |model, _| {
+            let session = &mut model.session;
+            session.track_character(1, "Alpha").unwrap();
+            session.disable_guide();
+            session.pause_guide();
+        });
+        let view = app.update(|cx| {
+            let session = &model.read(cx).session;
+            let mut view = GemCutView::new(
+                session.active_pob().unwrap(),
+                session,
+                GemKind::Skill,
+                session.pack(),
+                None,
+                |_, _| {},
+            )
+            .unwrap();
+            view.bind(model.clone(), session);
+            view
+        });
+        let closed = Rc::new(std::cell::Cell::new(false));
+        let requested = closed.clone();
+        let popup = GemCutWindow::test_popup(&mut app, view, PLACEMENT_CLIENT, move |_| {
+            requested.set(true)
+        });
+        let cx = VisualTestContext::from_window(popup.test_handle(), &app).into_mut();
+        cx.simulate_resize(size(px(380.), px(440.)));
+        cx.run_until_parked();
+        model.update(cx, |model, cx| {
+            model.session.apply_log(
+                &LogEvent::LevelUp {
+                    character: "Alpha".into(),
+                    level: 22,
+                },
+                0,
+            );
+            assert!(!model.session.character_unconfirmed());
+            cx.notify();
+        });
+        click(cx, "gem-cut-gem-화염구");
+        cx.read(|cx| assert_eq!(model.read(cx).session.active_state().acquired.len(), 1));
+        assert!(closed.get(), "캐릭터가 확인되면 이전 세공 창을 닫아야 한다");
+    }
+
+    #[test]
     fn consecutive_acquired_clicks_keep_the_same_cut_view_and_refresh_search() {
         let mut app = test_app();
         let picked = Rc::new(RefCell::new(Vec::new()));
@@ -1542,7 +1609,7 @@ pub(crate) mod tests {
                     |_, _| {},
                 )
                 .unwrap();
-                view.bind(model.clone(), session.view_generation());
+                view.bind(model.clone(), session);
                 view
             });
             cx.simulate_resize(size(px(380.), px(440.)));
@@ -1588,7 +1655,7 @@ pub(crate) mod tests {
                 |_, _| {},
             )
             .unwrap();
-            view.bind(model.clone(), session.view_generation());
+            view.bind(model.clone(), session);
             view
         });
         cx.simulate_resize(size(px(380.), px(440.)));

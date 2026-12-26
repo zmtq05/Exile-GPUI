@@ -469,7 +469,7 @@ impl Coordinator {
                         },
                     )
                     .map(|mut view| {
-                        view.bind(self.model.clone(), session.view_generation());
+                        view.bind(self.model.clone(), session);
                         view
                     })
                     .map_err(|error| {
