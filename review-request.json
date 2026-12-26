@@ -1,16 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "42a2b7fc040af0813ab00fd58c92365b",
+  "request_id": "f4bad49064c2606a41efe0279df13092",
   "pr_number": 369,
-  "head_sha": "ed351e931db23fdb72c09bdf9d680807c4171b29",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `ed351e9`\n\n직전 지적 2건 해결. 독립 리뷰어 두 명이 검토했으며 신규 P3 지적 1건입니다.",
-  "comments": [
-    {
-      "path": "crates/app/src/app/coordinator/prices.rs",
-      "line": 102,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  원본 시세로 리그를 확정해도 이전 임시 리그 목록이 남을 수 있습니다**\n\n원본에서 새로운 리그 B를 확인한 시세 요청이 진행 중일 때 설정 창이 기존과 같은 임시 목록 A를 다시 받으면, 리그 세대 번호가 변경되지만 진행 중인 요청은 유지됩니다. 이후 B의 가격과 자동 선택은 반영되더라도 목록은 이전 세대의 결과로 거부되므로, 설정과 저장된 캐시의 리그 목록에는 A가 남을 수 있습니다."
-    }
-  ]
+  "head_sha": "f0615290c90c3516c3b721e6d03f35e62d196c82",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `f061529`\n\n직전 지적은 일부 해결됐습니다. 원본에서 리그를 확정할 때의 목록 불일치는 수정됐지만, 거부된 이전 임시 리그 응답이 현재 시세 캐시를 바꾸는 경로는 남아 있습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
+  "comments": []
 }
