@@ -690,6 +690,19 @@ impl Requests {
         true
     }
 
+    /// 같은 묶음에서 나중에 시작한 요청은 남긴다.
+    pub fn remove_pending(&mut self, group: GroupId, request: &Arc<str>) -> bool {
+        if self
+            .pending
+            .get(&group)
+            .is_none_or(|pending| !Arc::ptr_eq(pending, request))
+        {
+            return false;
+        }
+        self.pending.remove(&group);
+        true
+    }
+
     /// 늦게 받은 대체 시세는 버리되, 그 묶음이 열려 있으면 확정된 리그로 다시 조회한다.
     pub fn finish(
         &mut self,
@@ -700,15 +713,7 @@ impl Requests {
         confirmed: bool,
         now: u64,
     ) -> PriceReply {
-        if self
-            .pending
-            .get(&group)
-            .is_none_or(|pending| !Arc::ptr_eq(pending, &request))
-        {
-            return PriceReply::Stale;
-        }
-        self.pending.remove(&group);
-        if &*request != current.trim() {
+        if !self.remove_pending(group, &request) || &*request != current.trim() {
             return PriceReply::Stale;
         }
         if confirmed && self.confirm_auto(current, league) {

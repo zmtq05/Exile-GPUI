@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize, de::IntoDeserializer};
 use std::collections::BTreeMap;
 
 pub mod config;
+pub mod mirror;
 mod tab;
 pub mod view;
 
