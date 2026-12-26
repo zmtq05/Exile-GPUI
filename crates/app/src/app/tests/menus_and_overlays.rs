@@ -635,6 +635,27 @@ fn short_escape_invalidates_pending_omni_game_input() {
 }
 
 #[test]
+fn uncut_gem_right_click_expires_on_area_change() {
+    let (pack, gem) = omni::join_tests::uncut_spirit_gem();
+    let (_, guide) = app_fixtures();
+    let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
+    let mut session = Session::new(Arc::new(pack), guide, bank, &Settings::default()).unwrap();
+    session.disable_guide();
+    let mut release = |areas: &[&str]| {
+        held_omni(
+            &mut session,
+            OmniProfile::Immediate,
+            Some(&gem),
+            ActionPhase::Release,
+            0x100,
+            areas,
+        )
+    };
+    assert!(matches!(release(&[]), MenuEffect::GemCut { .. }));
+    assert!(matches!(release(&["G1_1"]), MenuEffect::None));
+}
+
+#[test]
 fn detected_vendor_search_expires_on_leaving_and_returning_to_town() {
     for route in [&["1_2_1"][..], &["1_2_1", "1_2_town"][..]] {
         let mut session = reconnect_session(slot_with_gem_to_buy("1_2_town"));
