@@ -2783,6 +2783,47 @@ fn page_messages_character_errors_and_progress_reset_leave_conditions_in_place()
 }
 
 #[test]
+fn quick_note_keeps_all_200_characters_and_leaves_longer_input_editable() {
+    let mut app = TestAppContext::single();
+    let handle = read_only_note_window(&mut app, "quick-note-limit");
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
+    cx.simulate_resize(size(px(1060.), px(1000.)));
+    cx.run_until_parked();
+    let state = |cx: &VisualTestContext| {
+        handle
+            .read_with(cx, |view, cx| {
+                let input = view.quick_note.read(cx).input().read(cx);
+                (
+                    view.qol.read(cx).quick_note.clone(),
+                    input.text().to_owned(),
+                )
+            })
+            .unwrap()
+    };
+
+    let note = format!("{}10", "가".repeat(198));
+    click(cx, "qol-quick-note-input");
+    cx.simulate_input(&format!(" {note}"));
+    cx.simulate_keystrokes("enter");
+    assert_eq!(state(cx), (Some(note.clone()), String::new()));
+
+    let next = format!("{}10", "나".repeat(198));
+    let oversized = format!(" {next}1");
+    cx.simulate_input(&oversized);
+    cx.simulate_keystrokes("enter");
+    let unchanged = (Some(note), oversized);
+    assert_eq!(state(cx), unchanged);
+    assert!(cx.debug_bounds("qol-quick-note-too-long").is_some());
+    click(cx, "qol-show-quick-note");
+    assert_eq!(state(cx), unchanged);
+    click(cx, "qol-quick-note-input");
+    cx.simulate_keystrokes("end backspace");
+    assert!(cx.debug_bounds("qol-quick-note-too-long").is_none());
+    click(cx, "qol-show-quick-note");
+    assert_eq!(state(cx), (Some(next), String::new()));
+}
+
+#[test]
 fn disabling_notepad_dismisses_quick_note_and_rejects_late_submit() {
     use crate::ui::{notepad::QuickPanel, text_input::TextInputEvent};
     use exile_platform::hook::TextKey;

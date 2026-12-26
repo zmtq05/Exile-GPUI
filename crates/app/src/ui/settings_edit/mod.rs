@@ -390,14 +390,10 @@ mod tests {
     }
 
     #[test]
-    fn quick_note_warns_that_keypad_digits_can_reach_the_game() {
-        use exile_platform::hook::{TextKey, note_key};
-
-        assert_eq!(note_key(0x02, 0), Some(TextKey::Char('1')));
-        assert_eq!(note_key(0x4f, 0), None); // Num1
+    fn quick_note_says_that_keypad_digits_need_num_lock() {
         let help = rows::value_help(QuickNote, Game::Poe1).unwrap();
-        assert!(help.contains("윗줄 숫자"));
-        assert!(help.contains("숫자패드의 숫자 키는 게임에 전달될 수 있습니다"));
+        assert!(help.contains("숫자패드의 숫자와 소수점은 Num Lock을 켜야 입력"));
+        assert!(help.contains("꺼져 있으면 게임에 전달됩니다"));
         assert!(!help.contains("글쇠는 게임에 가지 않습니다"));
     }
 

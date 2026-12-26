@@ -93,8 +93,7 @@ impl PinnedPage<'_> {
 impl QolModel {
     /// 빈 글이면 빠른 메모를 내린다. 바뀌었으면 true.
     pub fn set_quick_note(&mut self, text: &str) -> bool {
-        let line = single_line(text);
-        let next = Some(line.trim().to_owned()).filter(|line| !line.is_empty());
+        let next = Some(single_line(text.trim())).filter(|line| !line.is_empty());
         // 멈춘 메모가 새로 띄운 메모를 가리지 않게 한다.
         let replaced = next.is_some()
             && self

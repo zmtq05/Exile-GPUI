@@ -202,6 +202,13 @@ pub(crate) mod notice {
     /// 첫 연결 알림에서, 빠른 메뉴 키를 정하지 않았을 때.
     pub const QUICK_MENU_BY_ESC: &str = "ESC를 길게 누르면 빠른 메뉴가 열립니다";
     pub const OPEN_URL_FAILED: &str = "주소를 열지 못했습니다";
+
+    pub fn quick_note_limit() -> String {
+        format!(
+            "빠른 메모는 {}자까지 쓸 수 있습니다.",
+            exile_core::notepad::MAX_NOTE_LINE_CHARS
+        )
+    }
 }
 
 pub(crate) mod overlay_toggle {
