@@ -352,6 +352,32 @@ pub(crate) struct LabWindow {
 }
 
 impl LabWindow {
+    #[cfg(test)]
+    pub(crate) fn test_open(app: &mut gpui::TestAppContext) -> Self {
+        let placed = lab_rect(
+            PhysicalRect {
+                x: 0,
+                y: 0,
+                width: 1280,
+                height: 720,
+            },
+            false,
+        );
+        let view = LabView {
+            snapshot: Snapshot::new(None, None, None, None, 0),
+            physical_width: placed.width,
+            hovered: None,
+            pressed: None,
+            on_action: Rc::new(|_, _| {}),
+        };
+        Self {
+            window: OverlayWindow::test_window(app, WindowTheme::Overlay(OverlayKind::Lab), view),
+            placed,
+            has_image: false,
+            stamp: (0, 0),
+        }
+    }
+
     pub(crate) fn surface(&self) -> Option<Surface> {
         self.window.surface()
     }

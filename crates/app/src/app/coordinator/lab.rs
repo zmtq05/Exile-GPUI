@@ -278,7 +278,7 @@ impl Coordinator {
         action: Action,
     ) {
         if !self.lab.enabled
-            || self.overlays.guide_hint.lab_window() != Some(window)
+            || !self.overlays.guide_hint.owns_lab_window(window)
             || !self
                 .attached
                 .as_ref()

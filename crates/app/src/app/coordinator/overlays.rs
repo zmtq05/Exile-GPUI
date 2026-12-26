@@ -542,8 +542,8 @@ impl GuideHint {
         self.layout.close(cx);
     }
 
-    pub(super) fn lab_window(&self) -> Option<WindowId> {
-        self.layout.lab_window().or_else(|| self.hint.lab_window())
+    pub(super) fn owns_lab_window(&self, id: WindowId) -> bool {
+        self.layout.lab_window() == Some(id) || self.hint.lab_window() == Some(id)
     }
 
     fn holds(&mut self) -> impl Iterator<Item = &mut HintHold> {
@@ -1579,6 +1579,34 @@ mod tests {
                 .as_ref()
                 .is_some_and(|source| !source.matches(&session, &lab))
         );
+    }
+
+    #[test]
+    fn both_held_lab_windows_accept_clicks_until_released() {
+        let mut app = layout_test_app();
+        let mut cx = app.to_async();
+        let mut pictures = GuideHint::default();
+        let mut open = |key| {
+            pictures.key(&mut cx, key, ActionPhase::Long, 1);
+            let window = LabWindow::test_open(&mut app);
+            let id = window.id();
+            pictures
+                .slot(key == ActionKey::ZoneLayout)
+                .hold
+                .as_mut()
+                .unwrap()
+                .stage = HintStage::Lab(window);
+            id
+        };
+        let layout = open(ActionKey::ZoneLayout);
+        let tab = open(ActionKey::GuideHint);
+        assert!(pictures.owns_lab_window(layout));
+        assert!(pictures.owns_lab_window(tab));
+        pictures.key(&mut cx, ActionKey::GuideHint, ActionPhase::Release, 1);
+        assert!(!pictures.owns_lab_window(tab));
+        assert!(pictures.owns_lab_window(layout));
+        pictures.close(&mut cx);
+        assert!(!pictures.owns_lab_window(layout));
     }
 
     #[test]
