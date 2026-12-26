@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "3b80a5423b84aa1840f4bfc2182e69f3",
-  "pr_number": 363,
-  "head_sha": "41474adc231b55be8831521d4fb75b68b0178f78",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `41474ad`\n\n이전 지적 3건 중 2건 해결, 1건 일부 해결 상태입니다. 현재 유지 키의 충돌은 안내에 반영됐지만, 다른 배치도 열기 키와 겹치는 경우에는 여전히 표시된 회전 키를 사용할 수 없습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
+  "request_id": "0c83ae19199bf9c78968ff4e4d8d3139",
+  "pr_number": 364,
+  "head_sha": "c0da7a5e3e9f1c5eb85cab4c16e8aa3b73fdf591",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `c0da7a5`\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
   "comments": []
 }
