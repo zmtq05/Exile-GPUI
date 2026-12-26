@@ -213,6 +213,8 @@ fn collision_hint(row: &SlotSummary, rows: &[SlotSummary]) -> Option<String> {
             && other.level == row.level
             && other.league == row.league
             && other.has_pob == row.has_pob
+            && other.has_raw_pob == row.has_raw_pob
+            && other.writable == row.writable
     });
     group.clone().nth(1)?;
     if let Some(act) = row.guide_max_act
@@ -259,7 +261,13 @@ fn slot_row(
                 .debug_selector(move || format!("guide-slot-{number}-title"))
                 .child(row.title.clone()),
         )
-        .when(!row.has_pob, |line| {
+        .when(!row.writable, |line| {
+            line.child(faint("읽기 전용", theme::TEXT_XS, "read-only"))
+        })
+        .when(!row.has_pob && row.has_raw_pob, |line| {
+            line.child(faint("PoB 읽기 오류", theme::TEXT_XS, "pob-error"))
+        })
+        .when(row.writable && !row.has_pob && !row.has_raw_pob, |line| {
             line.child(faint(NO_POB, theme::TEXT_XS, "no-pob"))
         })
         .child(div().flex_1())
@@ -274,7 +282,7 @@ fn slot_row(
                     .child(league),
             )
         });
-    let no_character = row.character.is_none();
+    let no_character = row.writable && row.character.is_none();
     // A slot without a PoB is titled by its character, so the name is not repeated.
     let character = row.character.filter(|name| *name != row.title);
     let level = row.level.map(|level| format!("Lv.{level}"));
