@@ -4,19 +4,20 @@
 //! 폴더에 두었다가, 다음 시작 때 exe를 옆으로 치우고 새 exe를 그 이름으로 옮긴다.
 
 use std::{
-    ffi::OsString,
     fs::{self, File},
-    io::{self, Read as _},
+    io::{self, Read as _, Write},
     path::{Path, PathBuf},
 };
 
 use serde::Deserialize;
-use tempfile::NamedTempFile;
+use tempfile::{NamedTempFile, TempPath};
 use zip::ZipArchive;
 
 use crate::{
     datapack::manifest::{valid_file, valid_hash},
+    guide::sources::file_hash,
     patch::PatchVersion,
+    paths::is_link_or_reparse,
 };
 
 const MANIFEST_VERSION: u32 = 1;
@@ -29,6 +30,8 @@ const NOTICES: [&str; 3] = ["LICENSE-MIT", "LICENSE-APACHE", "THIRD_PARTY_NOTICE
 const STAGED_DIR: &str = "exile-gpui-update";
 /// 준비가 끝난 뒤 마지막으로 쓴다. 이 파일이 없는 폴더는 적용하지 않는다.
 const VERSION: &str = "version";
+const ROLLBACK_MARKER: &str = "old.exile-gpui";
+const ROLLBACK_PREFIX: &str = "exile-gpui:";
 
 /// 옛 앱도 새 릴리스를 읽어야 하므로 모르는 필드는 허용한다.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -97,9 +100,13 @@ impl AppFolder {
 
     /// 교체하는 동안 옛 exe가 머무는 `.old` 파일.
     pub fn previous(&self) -> PathBuf {
-        let mut name = self.exe.file_name().map_or_else(OsString::new, Into::into);
-        name.push(".old");
-        self.exe.with_file_name(name)
+        let old = self.exe.with_added_extension("old");
+        // 이전 버전의 백업과 사용자가 만든 파일은 구별할 수 없다. 둘 다 제자리에 둔다.
+        if old.exists() && !old.with_extension(ROLLBACK_MARKER).exists() {
+            self.exe.with_added_extension("exile-gpui.old")
+        } else {
+            old
+        }
     }
 
     /// 새 버전을 받을 빈 폴더를 만든다. 앱 폴더에 쓸 수 있는지도 여기서 드러난다.
@@ -117,6 +124,9 @@ impl AppFolder {
     /// 실패했는데 옛 exe도 되돌리지 못했으면 `exe`에 파일이 없고, 새 exe는 받아 둔 폴더에 남는다.
     pub fn apply_staged(&self, current: &str) -> io::Result<Option<Swap>> {
         let staged = self.beside(STAGED_DIR);
+        if !staging_exists(&staged)? {
+            return Ok(None);
+        }
         let version = match fs::read_to_string(staged.join(VERSION)) {
             Ok(version) => version,
             Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
@@ -127,9 +137,25 @@ impl AppFolder {
             remove_dir_if_present(&staged)?;
             return Ok(None);
         }
+        // 되돌리기에 실패해 .old만 남았을 수 있으므로 현재 exe부터 확인한다.
+        let hash = file_hash(&self.exe)?;
         let previous = self.previous();
-        remove_file_if_present(&previous)?;
-        fs::rename(&self.exe, &previous)?;
+        self.discard_previous()?;
+        if previous.try_exists()? {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        let marker = previous.with_extension(ROLLBACK_MARKER);
+        let mut pending = NamedTempFile::new_in(&staged)?;
+        write!(pending, "{ROLLBACK_PREFIX}{hash}")?;
+        // 검사 뒤 생긴 .old도 덮어쓰지 않는다. 이동 실패 시 원래 exe는 절대 지우지 않는다.
+        let mut exe = TempPath::try_from_path(self.exe.as_path())?;
+        exe.disable_cleanup(true);
+        pending.persist_noclobber(&marker)?;
+        if let Err(error) = exe.persist_noclobber(&previous) {
+            let _ = error.path.keep(); // Windows에서 임시 파일 속성을 해제한다.
+            let _ = fs::remove_file(marker);
+            return Err(error.error);
+        }
         if let Err(error) = fs::rename(staged.join(EXE), &self.exe) {
             restore_exe(&previous, &self.exe)?;
             return Err(error);
@@ -149,11 +175,25 @@ impl AppFolder {
     /// 방금 교체된 앱이 처음 켜졌는지. 교체에 실패해 `.old`를 복사해 되돌렸으면 두 파일이 같다.
     pub fn was_updated(&self) -> bool {
         let previous = self.previous();
-        previous.is_file() && same_content(&previous, &self.exe).is_ok_and(|same| !same)
+        recorded_hash(&previous).is_some_and(|hash| {
+            file_hash(&previous).is_ok_and(|old| old == hash)
+                && file_hash(&self.exe).is_ok_and(|current| current != hash)
+        })
     }
 
     pub fn discard_previous(&self) -> io::Result<()> {
-        remove_file_if_present(&self.previous())
+        let previous = self.previous();
+        let Some(expected) = recorded_hash(&previous) else {
+            return Ok(());
+        };
+        match file_hash(&previous) {
+            Ok(hash) if hash == expected => fs::remove_file(&previous)?,
+            Ok(_) => return Ok(()),
+            // 수동으로 이름을 되돌렸으면 표시만 남는다.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        remove_file_if_present(&previous.with_extension(ROLLBACK_MARKER))
     }
 }
 
@@ -247,6 +287,8 @@ impl Swap {
 /// 백신 검사 등이 `.old`를 열어 두면 이름은 못 바꿔도 읽을 수는 있어 복사한다.
 fn restore_exe(previous: &Path, exe: &Path) -> io::Result<()> {
     if fs::rename(previous, exe).is_ok() {
+        // 표시만 남아도 다음 시작 때 정리할 수 있다.
+        let _ = fs::remove_file(previous.with_extension(ROLLBACK_MARKER));
         return Ok(());
     }
     // 다 쓴 파일만 `exe` 자리에 놓아, 그 자리에 파일이 있으면 온전한 앱이게 한다.
@@ -256,12 +298,47 @@ fn restore_exe(previous: &Path, exe: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn same_content(a: &Path, b: &Path) -> io::Result<bool> {
-    Ok(fs::metadata(a)?.len() == fs::metadata(b)?.len() && fs::read(a)? == fs::read(b)?)
+fn recorded_hash(previous: &Path) -> Option<String> {
+    let marker = previous.with_extension(ROLLBACK_MARKER);
+    let meta = fs::symlink_metadata(&marker).ok()?;
+    let record_len = ROLLBACK_PREFIX.len() as u64 + 64;
+    if !meta.is_file() || is_link_or_reparse(&meta) || meta.len() != record_len {
+        return None;
+    }
+    match fs::symlink_metadata(previous) {
+        Ok(meta) if meta.is_file() && !is_link_or_reparse(&meta) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        _ => return None,
+    }
+    let record = fs::read_to_string(marker).ok()?;
+    let hash = record.strip_prefix(ROLLBACK_PREFIX)?;
+    valid_hash(hash).then(|| hash.to_owned())
+}
+
+fn staging_exists(path: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() && !is_link_or_reparse(&meta) => Ok(true),
+        Ok(_) => Err(io::ErrorKind::AlreadyExists.into()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 fn remove_dir_if_present(path: &Path) -> io::Result<()> {
-    ignore_missing(fs::remove_dir_all(path))
+    if !staging_exists(path)? {
+        return Ok(());
+    }
+    // 표시가 없는 미완성 다운로드도 정리하되 다른 파일이나 하위 폴더는 남긴다.
+    for name in [VERSION, "version.part", "app.zip", EXE]
+        .into_iter()
+        .chain(NOTICES)
+    {
+        remove_file_if_present(&path.join(name))?;
+    }
+    match fs::remove_dir(path) {
+        Err(error) if error.kind() == io::ErrorKind::DirectoryNotEmpty => Ok(()),
+        result => ignore_missing(result),
+    }
 }
 
 fn remove_file_if_present(path: &Path) -> io::Result<()> {
@@ -277,8 +354,6 @@ fn ignore_missing(result: io::Result<()>) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::io::Write as _;
-
     use super::*;
 
     fn manifest(edit: impl FnOnce(&mut serde_json::Value)) -> Result<AppRelease, InvalidRelease> {
@@ -434,7 +509,7 @@ mod tests {
         let swap = app.folder.apply_staged("0.1.0").unwrap().unwrap();
         let mine = app.dir.path().join("내 앱.exe.part");
         fs::write(&mine, "mine").unwrap();
-        let _scan = hold(app.folder.previous(), 1);
+        let scan = hold(app.folder.previous(), 1);
         swap.roll_back().unwrap();
         assert_eq!(fs::read_to_string(&mine).unwrap(), "mine");
         fs::remove_file(mine).unwrap();
@@ -443,10 +518,20 @@ mod tests {
             !app.folder.was_updated(),
             "되돌린 앱을 업데이트한 앱으로 보지 않는다"
         );
+        assert_eq!(app.read("내 앱.exe.old"), "old");
         assert_eq!(
             app.names(),
-            ["LICENSE-MIT", "mine.txt", "내 앱.exe", "내 앱.exe.old"]
+            [
+                "LICENSE-MIT",
+                "mine.txt",
+                "내 앱.exe",
+                "내 앱.exe.old",
+                "내 앱.exe.old.exile-gpui"
+            ]
         );
+        drop(scan);
+        app.folder.discard_previous().unwrap();
+        assert_eq!(app.names(), ["LICENSE-MIT", "mine.txt", "내 앱.exe"]);
     }
 
     #[cfg(windows)]
@@ -460,11 +545,83 @@ mod tests {
         drop(scan);
         assert_eq!(
             app.names(),
-            ["LICENSE-MIT", STAGED_DIR, "mine.txt", "내 앱.exe.old"]
+            [
+                "LICENSE-MIT",
+                STAGED_DIR,
+                "mine.txt",
+                "내 앱.exe.old",
+                "내 앱.exe.old.exile-gpui"
+            ]
         );
+        assert!(!app.folder.exe().exists());
+        assert!(app.folder.apply_staged("0.1.0").is_err());
         assert_eq!(app.read("내 앱.exe.old"), "old");
         let staged = app.dir.path().join(STAGED_DIR).join(EXE);
-        assert_eq!(fs::read_to_string(staged).unwrap(), "new exile-gpui.exe");
+        assert_eq!(fs::read_to_string(&staged).unwrap(), "new exile-gpui.exe");
+        fs::rename(app.folder.previous(), app.folder.exe()).unwrap();
+        app.folder.discard_previous().unwrap();
+        assert_eq!(app.read("내 앱.exe"), "old");
+        assert!(staged.is_file());
+        assert_eq!(
+            app.names(),
+            ["LICENSE-MIT", STAGED_DIR, "mine.txt", "내 앱.exe"]
+        );
+    }
+
+    #[test]
+    fn startup_and_update_preserve_a_user_owned_old_file() {
+        let app = Install::new();
+        let previous = app.folder.previous();
+        fs::write(&previous, "my backup").unwrap();
+        assert!(!app.folder.was_updated());
+        app.folder.discard_previous().unwrap();
+        assert_eq!(app.read("내 앱.exe.old"), "my backup");
+
+        // 이전 버전에서 남긴 표시 없는 .old도 지우지 않고 업데이트할 수 있어야 한다.
+        app.stage("0.2.0");
+        let swap = app.folder.apply_staged("0.1.0").unwrap().unwrap();
+        assert_eq!(app.read("내 앱.exe.old"), "my backup");
+        swap.roll_back().unwrap();
+        assert_eq!(app.read("내 앱.exe"), "old");
+        assert_eq!(app.read("내 앱.exe.old"), "my backup");
+
+        app.stage("0.2.0");
+        app.folder
+            .apply_staged("0.1.0")
+            .unwrap()
+            .unwrap()
+            .finish()
+            .unwrap();
+        assert!(app.folder.was_updated());
+        app.folder.discard_previous().unwrap();
+        assert_eq!(app.read("내 앱.exe.old"), "my backup");
+        assert!(!app.folder.was_updated());
+
+        fs::rename(&previous, app.dir.path().join("saved")).unwrap();
+        app.stage("0.3.0");
+        app.folder
+            .apply_staged("0.2.0")
+            .unwrap()
+            .unwrap()
+            .finish()
+            .unwrap();
+        fs::write(&previous, "different backup").unwrap();
+        assert!(!app.folder.was_updated());
+        app.folder.discard_previous().unwrap();
+        app.stage("0.4.0");
+        assert!(app.folder.apply_staged("0.3.0").is_err());
+        assert_eq!(app.read("내 앱.exe.old"), "different backup");
+    }
+
+    #[test]
+    fn rollback_marker_collision_leaves_the_exe_and_user_file_alone() {
+        let app = Install::new();
+        fs::write(app.dir.path().join("내 앱.exe.old.exile-gpui"), "mine").unwrap();
+        app.stage("0.2.0");
+        assert!(app.folder.apply_staged("0.1.0").is_err());
+        assert_eq!(app.read("내 앱.exe"), "old");
+        assert_eq!(app.read("내 앱.exe.old.exile-gpui"), "mine");
+        assert!(!app.folder.previous().exists());
     }
 
     #[test]
@@ -491,6 +648,21 @@ mod tests {
         assert!(app.folder.apply_staged("0.3.0").unwrap().is_none());
         assert_eq!(app.names(), ["LICENSE-MIT", "mine.txt", "내 앱.exe"]);
         assert_eq!(app.read("내 앱.exe"), "old");
+    }
+
+    #[test]
+    fn unrelated_files_survive_staged_cleanup_and_begin() {
+        let app = Install::new();
+        let dir = app.dir.path().join(STAGED_DIR);
+        fs::create_dir_all(dir.join("mine")).unwrap();
+        let keep = dir.join("mine/save");
+        fs::write(&keep, "mine").unwrap();
+        fs::write(dir.join(EXE), "half").unwrap();
+        assert!(app.folder.apply_staged("0.1.0").unwrap().is_none());
+        assert_eq!(fs::read(&keep).unwrap(), b"mine");
+        assert!(!dir.join(EXE).exists());
+        assert!(app.folder.begin().is_err());
+        assert_eq!(fs::read(&keep).unwrap(), b"mine");
     }
 
     #[test]
