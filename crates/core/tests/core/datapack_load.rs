@@ -182,6 +182,52 @@ fn tree_levels_come_from_the_free_node_list_without_reading_tree_data() {
 }
 
 #[test]
+fn tree_levels_recover_after_a_failed_read_on_the_same_pack() {
+    let t = copy_fixture();
+    let tree = t.path().join("tree");
+    fs::create_dir_all(&tree).unwrap();
+    fs::write(
+        tree.join("index.json"),
+        r#"{
+            "3_29":{"tag":"3.29.0","file":"first.json"},
+            "3_30":{"tag":"3.30.0","file":"second.json"}
+        }"#,
+    )
+    .unwrap();
+    let first = tree.join("first.json");
+    let second = tree.join("second.json");
+    fs::write(
+        &second,
+        r#"{
+            "nodes":{"21":{"classStartIndex":3}},
+            "groups":{},
+            "constants":{"orbitRadii":[],"skillsPerOrbit":[]}
+        }"#,
+    )
+    .unwrap();
+    let pack = DataPack::load(t.path(), Game::Poe1).unwrap();
+    let raw = r#"<PathOfBuilding><Build className="Witch"/>
+        <Tree>
+            <Spec treeVersion="3_29" classId="3" ascendClassId="0"
+                  nodes="21,1,2,3,4,5,6,7,8,9,10"/>
+            <Spec treeVersion="3_30" classId="3" ascendClassId="0"
+                  nodes="21,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20"/>
+        </Tree>
+        <Skills><SkillSet id="1"/></Skills></PathOfBuilding>"#;
+    let starts = || -> Vec<_> {
+        let pob = pob::parse(raw, &pack).unwrap();
+        pob.specs.iter().map(|spec| spec.start_level).collect()
+    };
+    assert_eq!(starts(), [None, Some(1)]);
+    fs::write(&first, "{").unwrap();
+    assert_eq!(starts(), [None, Some(1)]);
+
+    // 먼저 읽은 버전은 파일이 없어도 계속 쓸 수 있어야 한다.
+    fs::rename(second, first).unwrap();
+    assert_eq!(starts(), [Some(1), Some(11)]);
+}
+
+#[test]
 fn tree_changes_rejects_missing_target_or_indexed_legacy_version() {
     let t = copy_fixture();
     let tree = t.path().join("tree");

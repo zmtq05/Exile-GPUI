@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use super::{Pob, SkillSet, TreeSpec, notes::LEVEL_WORDS};
 use crate::datapack::DataPack;
 use crate::game::Game;
@@ -196,11 +198,17 @@ pub(super) fn schedule_trees(specs: &mut [TreeSpec], bandit: Bandit, pack: &Data
     // PoB의 `None`은 도적을 모두 처치한 선택이며 점수를 1점 더 준다.
     let bandit_points = u32::from(bandit == Bandit::None);
     let mut reached = 1;
+    // 같은 자료를 쓰는 여러 단계는 이번 가져오기에서 한 번만 읽고, 실패하면 다음에 다시 읽는다.
+    let mut unreadable = BTreeSet::new();
     for spec in specs {
-        let Some(free) = resolve(&spec.tree_version, pack)
-            .ok()
-            .and_then(|tree| pack.free_nodes(&tree.version))
-        else {
+        let Ok(tree) = resolve(&spec.tree_version, pack) else {
+            continue;
+        };
+        if unreadable.contains(&tree.version) {
+            continue;
+        }
+        let Some(free) = pack.free_nodes(&tree) else {
+            unreadable.insert(tree.version);
             continue;
         };
         let points = spec.nodes.difference(free).count() as u32;

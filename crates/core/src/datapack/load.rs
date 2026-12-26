@@ -19,7 +19,7 @@ use super::vendor::VendorRewards;
 use crate::game::Game;
 use crate::ids::{GemId, ItemClassId};
 use crate::patch::{PatchError, PatchVersion};
-use crate::tree::{data::TreeData, points::free_nodes, version::resolve};
+use crate::tree::{data::TreeData, points::free_nodes, version::TreeRef};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum LoadError {
@@ -68,6 +68,8 @@ impl LoadError {
 /// 트리 버전 → [`free_nodes`] 결과. 노드 수백 개 때문에 앱이 큰 트리 자료를 읽지 않게 한다.
 pub const FREE_NODES_FILE: &str = "tree/free_nodes.json";
 
+type FreeNodeCache = BTreeMap<String, OnceLock<BTreeSet<u32>>>;
+
 /// 파일에서 읽은 값과 그 값에서 만든 검색 인덱스를 함께 소유한다.
 #[derive(Debug, Clone)]
 pub struct DataPack {
@@ -81,9 +83,8 @@ pub struct DataPack {
     pub orbits: Option<Orbits>,
     /// Optional `tree/changes.json`; its `target` is always in `tree_index`.
     pub tree_changes: Option<TreeChanges>,
-    /// 트리 버전마다 레벨 점수를 쓰지 않는 노드. `tree/free_nodes.json`이 없는 옛 팩은 PoB를
-    /// 처음 읽을 때 트리 자료에서 채운다.
-    free_nodes: OnceLock<BTreeMap<String, BTreeSet<u32>>>,
+    /// 옛 팩은 읽기에 성공한 트리만 버전별로 저장한다.
+    free_nodes: OnceLock<FreeNodeCache>,
     data: PackCatalog,
     indexes: OnceLock<Indexes>,
 }
@@ -474,7 +475,11 @@ impl DataPack {
         }
         // 옛 팩을 덮어쓴 폴더에 남은 파일이나 일부 버전만 있는 목록은 쓰지 않고 트리 자료를 읽는다.
         let free_nodes = if meta.files.contains_key(FREE_NODES_FILE) {
-            read_optional::<BTreeMap<String, _>>(dir, &meta, FREE_NODES_FILE)?
+            Some(read_json::<BTreeMap<String, BTreeSet<u32>>>(
+                dir,
+                &meta,
+                FREE_NODES_FILE,
+            )?)
         } else {
             None
         }
@@ -482,6 +487,11 @@ impl DataPack {
             tree_index
                 .as_ref()
                 .is_some_and(|index| index.versions.keys().eq(free.keys()))
+        })
+        .map(|free| {
+            free.into_iter()
+                .map(|(version, nodes)| (version, OnceLock::from(nodes)))
+                .collect::<FreeNodeCache>()
         })
         .map_or_else(OnceLock::new, OnceLock::from);
 
@@ -507,22 +517,22 @@ impl DataPack {
     }
 
     /// 읽지 못한 트리 버전은 빠진다. 그 오류는 트리 도식을 열 때 알린다.
-    pub(crate) fn free_nodes(&self, version: &str) -> Option<&BTreeSet<u32>> {
-        self.free_nodes
+    pub(crate) fn free_nodes(&self, tree: &TreeRef) -> Option<&BTreeSet<u32>> {
+        let nodes = self
+            .free_nodes
             .get_or_init(|| {
-                let versions = self
-                    .tree_index
+                self.tree_index
                     .iter()
-                    .flat_map(|index| index.versions.keys());
-                versions
-                    .filter_map(|version| {
-                        let tree = resolve(version, self).ok()?;
-                        let data = TreeData::load(&tree.path).ok()?;
-                        Some((version.clone(), free_nodes(&data)))
-                    })
+                    .flat_map(|index| index.versions.keys())
+                    .map(|version| (version.clone(), OnceLock::new()))
                     .collect()
             })
-            .get(version)
+            .get(&tree.version)?;
+        if let Some(cached) = nodes.get() {
+            return Some(cached);
+        }
+        let data = TreeData::load(&tree.path).ok()?;
+        Some(nodes.get_or_init(|| free_nodes(&data)))
     }
 
     pub(crate) fn indexes(&self) -> &Indexes {
