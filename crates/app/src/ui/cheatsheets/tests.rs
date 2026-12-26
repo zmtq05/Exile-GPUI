@@ -90,6 +90,50 @@ fn selected(popup: &CheatSheetWindow, cx: &AsyncApp, index: usize) -> bool {
 }
 
 #[test]
+fn hovering_a_reward_keeps_the_fifth_image_key_out_of_the_game() {
+    let mut app = TestAppContext::single();
+    let mut cx = app.to_async();
+    let dir = tempfile::tempdir().unwrap();
+    for n in 1..=5 {
+        save_fixture(dir.path(), &format!("{n}.png"));
+    }
+    let mut popup = user_popup(&mut app, dir.path());
+    let (count, list) = popup.digits.unwrap();
+    assert_eq!(count, 5);
+    popup.show_tab(&mut cx, SheetTab::Betrayal);
+    let presets = crate::presets::PresetModel::default();
+    popup.set_betrayal_presets(&mut cx, presets.betrayal_chips(), 0, None);
+    let handle = popup.window.handle();
+    let mut ui = VisualTestContext::from_window(handle.into(), &app);
+    ui.simulate_resize(size(px(760.), px(540.)));
+    ui.run_until_parked();
+    let cell = ui
+        .debug_bounds("cheatsheet-cell-그라비시우스-수송")
+        .unwrap()
+        .center();
+    ui.simulate_mouse_move(cell, None, Modifiers::default());
+    // 시험 창은 셀 호버만 알리고 창 호버는 알리지 않는다.
+    let id = handle
+        .update(&mut cx, |view, _, _| {
+            view.arm_rank_digit(view.rank_target());
+            view.rank_digit_id().unwrap()
+        })
+        .unwrap();
+    popup.hover_rank(&mut cx, Some(id));
+    let keys = popup.digit_keys().unwrap();
+    assert_eq!(keys.target, DigitTarget::Rank(id));
+    assert!(keys.needs_cursor);
+    assert_eq!(keys.count, 5);
+    popup.select_user_digit(&mut cx, list, 4);
+    assert!(!selected(&popup, &cx, 4));
+    for (images, blocked) in [(1, 4), (4, 4), (5, 5), (9, 9)] {
+        popup.digits = Some((images, list));
+        assert_eq!(popup.digit_keys().unwrap().count, blocked);
+    }
+    popup.close(&mut cx);
+}
+
+#[test]
 fn queued_digit_cannot_select_a_new_image_after_pasting_reorders_the_tabs() {
     let mut app = TestAppContext::single();
     let dir = tempfile::tempdir().unwrap();

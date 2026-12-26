@@ -462,6 +462,29 @@ fn recommendation_and_quick_filter_chips_filter_rows() {
 }
 
 #[test]
+fn chaos_trial_warnings_are_important_without_being_recommended() {
+    let mut app = TestAppContext::single();
+    let (_, cx) = open(&mut app, Game::Poe2, SheetTab::AscendancyTrials);
+    click_left(cx, "cheatsheet-filter-1");
+    assert!(cx.debug_bounds("cheat-sheet-row-명예 회복 금지").is_none());
+    click_left(cx, "cheatsheet-filter-high");
+    assert!(
+        cx.debug_bounds("cheatsheet-rank-shape-추적하는 그림자-위험-star")
+            .is_some()
+    );
+    assert!(
+        cx.debug_bounds("cheatsheet-rank-shape-석화 석상과 누적 피해-위험-star")
+            .is_some()
+    );
+    assert!(cx.debug_bounds("cheatsheet-legend-중요:star").is_some());
+    assert!(cx.debug_bounds("cheatsheet-filter:중요 항목만").is_some());
+
+    let (_, cx) = open(&mut app, Game::Poe1, SheetTab::Betrayal);
+    assert!(cx.debug_bounds("cheatsheet-legend-1순위:star").is_some());
+    assert!(cx.debug_bounds("cheatsheet-filter:추천만").is_some());
+}
+
+#[test]
 fn game_switch_falls_back_and_poe2_slot_filters_hide_unrelated_rows() {
     let mut app = TestAppContext::single();
     let (view, cx) = open(&mut app, Game::Poe2, SheetTab::HeistExpedition);
