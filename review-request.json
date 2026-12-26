@@ -1,34 +1,22 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "75be7f3468a463e57814155bd63abeab",
-  "pr_number": 353,
-  "head_sha": "951111384dc55d13d444e8b4353a168c629e18fc",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `9511113`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 4건입니다.",
+  "request_id": "744db483521988b9d7360c80fa968196",
+  "pr_number": 354,
+  "head_sha": "23dc086fce0d56245873d797e9117151fb049b95",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `23dc086`\n\n독립 리뷰어 두 명이 검토했습니다. P2 지적 1건, P3 지적 1건입니다.",
   "comments": [
     {
-      "path": "crates/platform/src/hook/keyboard.rs",
-      "line": 336,
+      "path": "crates/app/src/app/coordinator/menu/effects.rs",
+      "line": 296,
       "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  Scene을 읽지 못하면 빠른 메모 종료 키가 보정에 전달됩니다**\n\n보정 창과 빠른 메모가 열린 상태에서 Scene 잠금 때문에 현재 입력 대상을 읽지 못하면 Shift+오른쪽 방향키가 메모 종료 키로 식별되지 않습니다. 이 경우 메모를 종료하는 대신 보정 대상의 크기가 변경될 수 있습니다."
+      "body": "**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  사용자 지정 빠른 메뉴 키를 쓰면 ESC 이후에도 자동 붙여넣기가 실행될 수 있습니다**\n\nPoE2에서 빠른 메뉴 키를 직접 지정하고 열린 오버레이가 없는 상태에서 ESC를 누르면 키는 게임으로 전달되지만 패시브 트리 작업의 세대가 무효화되지 않습니다. 이미 대기 중이거나 처리 중인 자동 정규식 붙여넣기는 여전히 유효한 작업으로 판단되어 트리를 닫은 뒤에도 실행될 수 있습니다."
     },
     {
-      "path": "crates/platform/src/hook/keyboard.rs",
-      "line": 274,
+      "path": "crates/app/src/ui/settings_window/persistence.rs",
+      "line": 691,
       "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  앞쪽 배치도를 닫으면 뒤쪽 배치도의 숫자 입력도 누락될 수 있습니다**\n\n두 배치도가 열린 상태에서 앞쪽 배치도의 유지 키를 떼고 Scene이 갱신되기 전에 숫자 키를 누르면, 이전 Scene은 앞쪽 배치도를 선택합니다. 이후 유지 상태 검사에서 해당 대상이 제외되지만 아직 열려 있는 뒤쪽 배치도는 다시 확인하지 않아 숫자 키가 게임으로 전달될 수 있습니다."
-    },
-    {
-      "path": "crates/platform/src/hook/dispatch.rs",
-      "line": 1028,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  두 Enter 키 중 하나를 놓으면 다른 키의 유지 상태도 사라질 수 있습니다**\n\n일반 Enter와 숫자 키패드 Enter를 동시에 누른 상태에서 키 상태 복구가 한쪽의 해제를 처리하면, 아직 누르고 있는 다른 Enter의 상태도 초기화될 수 있습니다. 이후 그 키의 자동 반복 입력이 새로운 Enter 누름으로 처리되어 메모나 보정에 추가 입력이 전달될 수 있습니다."
-    },
-    {
-      "path": "crates/app/src/paste.rs",
-      "line": 874,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  클립보드 원복 실패 경고가 작업 취소로 가려질 수 있습니다**\n\n임시 클립보드 값 작성에 실패하고 기존 내용도 복원하지 못한 직후 작업이 취소되면, 실패 결과가 취소로 처리됩니다. 이 경로에서는 원복 실패 경고가 설정되기 전에 반환하므로 사용자가 기존 클립보드 내용이 복원되지 않았음을 알지 못할 수 있습니다."
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  재시작 설정을 저장하는 동안 입력한 초안이 사라질 수 있습니다**\n\n재시작이 필요한 설정의 저장을 시작한 뒤 완료를 기다리는 동안에도 알람 이름·시간이나 맵 메모를 입력할 수 있습니다. 저장 완료 후 재시작 조건은 아직 제출하지 않은 이 입력들을 확인하지 않으므로, 작성 중인 초안이 저장되지 않은 상태에서 앱이 재시작할 수 있습니다."
     }
   ]
 }
