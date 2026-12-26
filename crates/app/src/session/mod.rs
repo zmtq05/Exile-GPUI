@@ -313,6 +313,8 @@ pub struct Session {
     campaign_since_save: Duration,
     campaign_runs: Vec<CampaignCsv>,
     campaign_best: Option<Vec<u64>>,
+    /// 예전 기록을 읽지 못해 최고 기록인지 알 수 없다.
+    pub(crate) campaign_history_unreadable: bool,
     other_characters: std::collections::HashSet<String>,
     seen_characters: Vec<String>,
     slot_switch: bool,
@@ -444,6 +446,7 @@ impl Session {
             campaign_since_save: Duration::ZERO,
             campaign_runs: Vec::new(),
             campaign_best: None,
+            campaign_history_unreadable: false,
             other_characters: Default::default(),
             seen_characters: Vec::new(),
             slot_switch: settings.guide.slot_switch,

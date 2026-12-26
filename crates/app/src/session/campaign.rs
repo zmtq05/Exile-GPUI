@@ -225,7 +225,7 @@ impl Session {
             .as_ref()
             .and_then(|best| best.last().copied());
         let mut notice = split_notice(act, total, best);
-        if best.is_none_or(|best| total < best) {
+        if !self.campaign_history_unreadable && best.is_none_or(|best| total < best) {
             notice.text.push_str(" | 새 최고 기록");
             self.campaign_best = Some(splits);
         }

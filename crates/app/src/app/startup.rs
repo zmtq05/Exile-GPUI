@@ -81,6 +81,7 @@ pub(super) fn restore_startup_session(
         Err(error) => {
             if error.kind() != std::io::ErrorKind::NotFound {
                 log::warn!("캠페인 기록을 읽지 못했습니다: {:?}", error.kind());
+                session.campaign_history_unreadable = true;
             }
             None
         }

@@ -657,6 +657,60 @@ fn deferred_slot_selection_protects_progress_and_rewards_across_restart() {
 }
 
 #[test]
+fn unreadable_history_keeps_the_run_without_claiming_a_record() {
+    let (mut pack, guide) = app_fixtures();
+    let areas = &mut Arc::get_mut(&mut pack).unwrap().names.areas;
+    let mut town = areas[&AreaId::from("1_2_town")].clone();
+    for act in 2..=11 {
+        town.act = act;
+        areas.insert(AreaId(format!("act{act}")), town.clone());
+    }
+    for (unreadable, finish, target) in [
+        (true, "10막 완료 | 0:02", None),
+        (false, "10막 완료 | 0:02 | 새 최고 기록", Some(2)),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let history = home.join(exile_core::timer::runs_filename(Game::Poe1));
+        if unreadable {
+            std::fs::create_dir(&history).unwrap();
+        }
+        let (_, mut session) = restore_startup_session(
+            home,
+            &home.join("state/app.json"),
+            pack.clone(),
+            guide.clone(),
+            &Settings::default(),
+        )
+        .unwrap();
+        if unreadable {
+            std::fs::remove_dir(&history).unwrap();
+            let faster = format!("header\nrun,0:01,{}0:01\n", "0:00,".repeat(9));
+            std::fs::write(history, faster).unwrap();
+        }
+        session.set_campaign_timer_enabled(true);
+        let start = || "synthetic".into();
+        assert!(session.toggle_campaign_timer(start).unwrap());
+        let timer = &mut session.bank.current_mut().state.campaign_timer;
+        timer.elapse(Duration::from_secs(2));
+        for act in 2..=11 {
+            sample_area(&mut session, &format!("act{act}"), act);
+        }
+        let notices = session.take_notices();
+        assert!(notices.iter().any(|notice| notice.text == finish));
+        let runs = session.take_campaign_runs();
+        assert_eq!(runs.len(), 1);
+        assert!(runs[0].row.ends_with(",0:02\n"));
+
+        let view = session.view_generation();
+        assert!(session.reset_campaign_timer(view).unwrap());
+        sample_area(&mut session, "1_1_town", 12);
+        assert!(session.toggle_campaign_timer(start).unwrap());
+        assert_eq!(session.campaign_target(), target);
+    }
+}
+
+#[test]
 fn campaign_timer_start_follows_the_selected_slot_before_first_log() {
     let mut session = reconnect_session(slot_with_saved_area("1_2_town"));
     session.set_campaign_timer_enabled(true);
