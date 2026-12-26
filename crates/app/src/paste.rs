@@ -7,6 +7,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use exile_core::search_strings::{Cursor, Entry, TooLong};
+use exile_core::state::safety::SafetyCounts;
 #[cfg(windows)]
 use exile_platform::game;
 use exile_platform::{
@@ -117,6 +118,8 @@ impl PasteOutcome {
 pub struct SetTextError {
     pub error: String,
     pub published: bool,
+    /// 원래 내용을 되돌리지 못한 채 끝났다.
+    pub lost: bool,
 }
 
 pub trait PasteBackend: Send + 'static {
@@ -126,6 +129,8 @@ pub trait PasteBackend: Send + 'static {
     fn save_with_sequence(&mut self) -> Result<(Self::Saved, u32), clipboard::ClipboardError>;
     /// `pid` 게임 프로세스가 지금 전경 창을 가졌는지 확인한다.
     fn game_foreground(&mut self, pid: u32) -> bool;
+    /// 개인정보라 원문을 보관하지 않았다. 복원에 성공해도 클립보드를 비울 뿐이다.
+    fn is_private(&self, saved: &Self::Saved) -> bool;
     /// 저장 번호가 바뀌면 쓰지 않고 `Ok(None)`을 반환한다.
     /// 비운 뒤 게시가 실패하면 닫기 전에 `saved`를 되돌린다.
     fn set_text(
@@ -201,6 +206,10 @@ impl PasteBackend for Win32Backend {
         owns_foreground(pid)
     }
 
+    fn is_private(&self, saved: &Self::Saved) -> bool {
+        saved.private
+    }
+
     fn set_text(
         &mut self,
         saved: &Self::Saved,
@@ -208,8 +217,10 @@ impl PasteBackend for Win32Backend {
         saved_seq: u32,
     ) -> Result<Option<u32>, SetTextError> {
         clipboard::set_private_text_if_sequence(saved, text, saved_seq).map_err(|error| {
+            use clipboard::ClipboardError::{Cleared, MutatedNotRestored, PublishedWrite};
             SetTextError {
                 published: error.text_was_published(),
+                lost: matches!(error, Cleared | MutatedNotRestored | PublishedWrite),
                 error: error.to_string(),
             }
         })
@@ -305,6 +316,7 @@ struct State {
     foreground: bool,
     target: Option<u32>,
     paste_delay_ms: u32,
+    counts: SafetyCounts,
 }
 
 impl State {
@@ -438,8 +450,17 @@ impl PasteWorker {
                 let delay = state.paste_delay_ms;
                 let job = state.jobs.front().unwrap().clone();
                 drop(state);
-                process(&mut backend, &worker_shared, &done, &job, delay);
+                let mut counts = SafetyCounts::default();
+                process(
+                    &mut backend,
+                    &worker_shared,
+                    &done,
+                    &job,
+                    delay,
+                    &mut counts,
+                );
                 state = lock(&worker_shared);
+                state.counts.add(counts);
                 state.jobs.pop_front();
             }
         });
@@ -574,7 +595,16 @@ impl PasteWorker {
     }
 
     /// 게임 복사·붙여넣기를 취소하고, 조건부 복원과 대기 중인 문자열 쓰기가 끝날 때까지 기다린다.
-    pub fn stop(self) {}
+    pub fn stop(self) -> SafetyCounts {
+        let shared = Arc::clone(&self.shared);
+        drop(self);
+        std::mem::take(&mut lock(&shared).counts)
+    }
+
+    /// 끝난 요청에서 센 것을 꺼낸다.
+    pub(crate) fn take_counts(&self) -> SafetyCounts {
+        std::mem::take(&mut lock(&self.shared).counts)
+    }
 }
 
 impl Drop for PasteWorker {
@@ -596,6 +626,7 @@ fn process(
     done: &async_channel::Sender<PasteOutcome>,
     job: &Job,
     delay: u32,
+    counts: &mut SafetyCounts,
 ) {
     let target = job.target;
     let cancel = &job.cancel;
@@ -621,12 +652,13 @@ fn process(
     let (operation, outcome) = match &job.request {
         Request::Paste { kind, text } => {
             let (operation, result) = match kind {
-                PasteKind::Search(_) | PasteKind::Purchase(_) => {
-                    ("붙여넣기", perform(backend, text, target, delay, cancel))
-                }
+                PasteKind::Search(_) | PasteKind::Purchase(_) => (
+                    "붙여넣기",
+                    perform(backend, text, target, delay, cancel, counts),
+                ),
                 PasteKind::Chat => (
                     crate::copy::feature::CHAT_COMMANDS,
-                    perform_chat(backend, text, target, delay, cancel)
+                    perform_chat(backend, text, target, delay, cancel, counts)
                         .map(|warning| (false, warning)),
                 ),
             };
@@ -694,7 +726,7 @@ fn process(
             (operation, outcome)
         }
         Request::Copy { id, wait_ms } => {
-            let result = perform_copy(backend, target, *wait_ms, cancel, &mut copy_warning);
+            let result = perform_copy(backend, target, *wait_ms, cancel, &mut copy_warning, counts);
             let outcome = match (cancel.load(Ordering::SeqCst), result) {
                 (true, _) | (_, Err(CopyFailure::Cancelled)) => {
                     PasteOutcome::CopyCancelled { id: *id }
@@ -750,6 +782,7 @@ fn publish<B: PasteBackend>(
     text: &str,
     target: Option<u32>,
     cancel: &AtomicBool,
+    counts: &mut SafetyCounts,
 ) -> Result<(B::Saved, u32, u32), PasteFailure> {
     let cancelled = || cancel.load(Ordering::SeqCst);
     if cancelled() {
@@ -772,6 +805,10 @@ fn publish<B: PasteBackend>(
         Ok(Some(seq)) => Ok((saved, seq, pid)),
         Ok(None) => Err(PasteFailure::Cancelled),
         Err(error) => {
+            if error.lost {
+                counts.clipboard_borrowed += 1;
+                counts.clipboard_not_restored += 1;
+            }
             if error.published {
                 backend.sleep_ms(120);
             }
@@ -786,15 +823,18 @@ fn perform(
     target: Option<u32>,
     delay: u32,
     cancel: &AtomicBool,
+    counts: &mut SafetyCounts,
 ) -> Result<(bool, Option<UiNotice>), PasteFailure> {
-    let (saved, seq, pid) = publish(backend, text, target, cancel)?;
+    let (saved, seq, pid) = publish(backend, text, target, cancel, counts)?;
     let (delivered, sent) = if cancel.load(Ordering::SeqCst) {
         (false, SendRun::Stopped)
     } else {
-        backend.send(&send::paste_steps(delay), cancel, pid, seq)
+        let sent = backend.send(&send::paste_steps(delay), cancel, pid, seq);
+        count_send(backend, pid, counts);
+        sent
     };
     backend.sleep_ms(120);
-    let restored = retry_restore(backend, |backend| {
+    let restored = retry_restore(backend, &saved, counts, |backend| {
         backend.restore_if_unchanged(&saved, text, seq)
     })
     .map_err(|error| error.to_string());
@@ -824,12 +864,15 @@ fn perform_chat(
     target: Option<u32>,
     delay: u32,
     cancel: &AtomicBool,
+    counts: &mut SafetyCounts,
 ) -> Result<Option<UiNotice>, PasteFailure> {
-    let (saved, seq, pid) = publish(backend, text, target, cancel)?;
+    let (saved, seq, pid) = publish(backend, text, target, cancel, counts)?;
     let (run, sent) = if cancel.load(Ordering::SeqCst) {
         (ChatRun::Untouched, SendRun::Stopped)
     } else {
-        backend.send_chat(&send::chat_steps(delay), cancel, pid, seq)
+        let sent = backend.send_chat(&send::chat_steps(delay), cancel, pid, seq);
+        count_send(backend, pid, counts);
+        sent
     };
     match run {
         ChatRun::Sent => Ok(post_send_warning(
@@ -839,7 +882,7 @@ fn perform_chat(
         )),
         ChatRun::Stranded { v_down_sent } => {
             if !v_down_sent
-                && let Err(error) = retry_restore(backend, |backend| {
+                && let Err(error) = retry_restore(backend, &saved, counts, |backend| {
                     backend.restore_if_unchanged(&saved, text, seq)
                 })
             {
@@ -850,7 +893,7 @@ fn perform_chat(
             })
         }
         ChatRun::Untouched => {
-            let restored = retry_restore(backend, |backend| {
+            let restored = retry_restore(backend, &saved, counts, |backend| {
                 backend.restore_if_unchanged(&saved, text, seq)
             });
             if sent == SendRun::Blocked {
@@ -866,10 +909,17 @@ fn perform_chat(
     }
 }
 
-fn retry_restore<B: PasteBackend, T>(
+fn count_send(backend: &mut impl PasteBackend, pid: u32, counts: &mut SafetyCounts) {
+    counts.sends += 1;
+    counts.sends_focus_changed += u64::from(!backend.game_foreground(pid));
+}
+
+fn retry_restore<B: PasteBackend>(
     backend: &mut B,
-    mut restore: impl FnMut(&mut B) -> Result<T, clipboard::ClipboardError>,
-) -> Result<T, clipboard::ClipboardError> {
+    saved: &B::Saved,
+    counts: &mut SafetyCounts,
+    mut restore: impl FnMut(&mut B) -> Result<bool, clipboard::ClipboardError>,
+) -> Result<bool, clipboard::ClipboardError> {
     let mut result = restore(backend);
     for delay in clipboard::RECOVERY_DELAYS_MS {
         if !matches!(result, Err(clipboard::ClipboardError::Open)) {
@@ -878,6 +928,9 @@ fn retry_restore<B: PasteBackend, T>(
         backend.sleep_ms(delay);
         result = restore(backend);
     }
+    counts.clipboard_borrowed += 1;
+    let lost = result.map_or(true, |restored| restored && backend.is_private(saved));
+    counts.clipboard_not_restored += u64::from(lost);
     result
 }
 
@@ -910,6 +963,7 @@ fn perform_copy(
     wait_ms: u32,
     cancel: &AtomicBool,
     warning: &mut Option<UiNotice>,
+    counts: &mut SafetyCounts,
 ) -> Result<Option<String>, CopyFailure> {
     let cancelled = || cancel.load(Ordering::SeqCst);
     if cancelled() {
@@ -928,10 +982,12 @@ fn perform_copy(
     let Some(pid) = target.filter(|&pid| !cancelled() && backend.game_foreground(pid)) else {
         return Err(CopyFailure::Cancelled);
     };
-    if seq0 == 0
-        || backend.sequence() != seq0
-        || !backend.send_copy(&send::copy_steps(), cancel, pid, seq0)
-    {
+    if seq0 == 0 || backend.sequence() != seq0 {
+        return Err(CopyFailure::Cancelled);
+    }
+    let sent = backend.send_copy(&send::copy_steps(), cancel, pid, seq0);
+    count_send(backend, pid, counts);
+    if !sent {
         return Err(CopyFailure::Cancelled);
     }
 
@@ -979,8 +1035,12 @@ fn perform_copy(
         // 다른 프로그램이 소유 창 없이 쓴 글일 수 있으니 복원하지 않고 그대로 둔다.
         return Err(reject(CopyReject::OwnerlessNotItem));
     }
+    let restored = retry_restore(backend, &saved, counts, |backend| {
+        let restored = backend.restore_if_sequence(&saved, seq);
+        restored.map(clipboard::Restore::is_restored)
+    });
     // Ctrl+C 뒤 요청이 취소되거나 글을 읽지 못해도 복원 실패는 따로 알린다.
-    if let Err(error) = retry_restore(backend, |backend| backend.restore_if_sequence(&saved, seq)) {
+    if let Err(error) = restored {
         log::warn!("복사 클립보드를 복원하지 못했습니다");
         *warning = post_send_warning(
             crate::copy::action::COPY,
@@ -1128,7 +1188,7 @@ impl WheelSession {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use exile_core::search_strings::{EntryContext, SearchStrings};
     use std::sync::mpsc;
@@ -1285,80 +1345,76 @@ strings = ['only']
         assert!(!looks_like_kakao_item("가격\n--------\n협상"));
     }
 
+    /// 채팅 명령을 보낼 때마다 문 하나를 기다린다.
+    pub(crate) struct ChannelChatBackend {
+        pub(crate) gates: VecDeque<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
+    }
+
+    impl PasteBackend for ChannelChatBackend {
+        type Saved = ();
+
+        fn wait_modifiers_released(&mut self, _: u32) -> bool {
+            true
+        }
+        fn save_with_sequence(&mut self) -> Result<(Self::Saved, u32), clipboard::ClipboardError> {
+            Ok(((), 1))
+        }
+        fn game_foreground(&mut self, _: u32) -> bool {
+            true
+        }
+        fn is_private(&self, (): &Self::Saved) -> bool {
+            false
+        }
+        fn set_text(
+            &mut self,
+            _: &Self::Saved,
+            _: &str,
+            _: u32,
+        ) -> Result<Option<u32>, SetTextError> {
+            Ok(Some(2))
+        }
+        fn send(&mut self, _: &[Step], _: &AtomicBool, _: u32, _: u32) -> (bool, SendRun) {
+            unreachable!()
+        }
+        fn send_chat(&mut self, _: &[Step], _: &AtomicBool, _: u32, _: u32) -> (ChatRun, SendRun) {
+            if let Some((entered, release)) = self.gates.pop_front() {
+                entered.send(()).unwrap();
+                let _ = release.recv();
+            }
+            (ChatRun::Sent, SendRun::Done)
+        }
+        fn sleep_ms(&mut self, _: u32) {}
+        fn restore_if_unchanged(
+            &mut self,
+            _: &Self::Saved,
+            _: &str,
+            _: u32,
+        ) -> Result<bool, clipboard::ClipboardError> {
+            Ok(true)
+        }
+        fn send_copy(&mut self, _: &[Step], _: &AtomicBool, _: u32, _: u32) -> bool {
+            unreachable!()
+        }
+        fn sequence(&mut self) -> u32 {
+            2
+        }
+        fn read_text_if_public(
+            &mut self,
+            _: impl FnOnce(Option<u32>) -> bool,
+        ) -> Option<(u32, Option<String>)> {
+            unreachable!()
+        }
+        fn restore_if_sequence(
+            &mut self,
+            _: &Self::Saved,
+            _: u32,
+        ) -> Result<clipboard::Restore, clipboard::ClipboardError> {
+            Ok(clipboard::Restore::Restored(None))
+        }
+    }
+
     #[test]
     fn chat_commands_report_pending_while_queued_and_sending() {
-        struct ChannelChatBackend {
-            gates: VecDeque<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
-        }
-
-        impl PasteBackend for ChannelChatBackend {
-            type Saved = ();
-
-            fn wait_modifiers_released(&mut self, _: u32) -> bool {
-                true
-            }
-            fn save_with_sequence(
-                &mut self,
-            ) -> Result<(Self::Saved, u32), clipboard::ClipboardError> {
-                Ok(((), 1))
-            }
-            fn game_foreground(&mut self, _: u32) -> bool {
-                true
-            }
-            fn set_text(
-                &mut self,
-                _: &Self::Saved,
-                _: &str,
-                _: u32,
-            ) -> Result<Option<u32>, SetTextError> {
-                Ok(Some(2))
-            }
-            fn send(&mut self, _: &[Step], _: &AtomicBool, _: u32, _: u32) -> (bool, SendRun) {
-                unreachable!()
-            }
-            fn send_chat(
-                &mut self,
-                _: &[Step],
-                _: &AtomicBool,
-                _: u32,
-                _: u32,
-            ) -> (ChatRun, SendRun) {
-                if let Some((entered, release)) = self.gates.pop_front() {
-                    entered.send(()).unwrap();
-                    let _ = release.recv();
-                }
-                (ChatRun::Sent, SendRun::Done)
-            }
-            fn sleep_ms(&mut self, _: u32) {}
-            fn restore_if_unchanged(
-                &mut self,
-                _: &Self::Saved,
-                _: &str,
-                _: u32,
-            ) -> Result<bool, clipboard::ClipboardError> {
-                Ok(true)
-            }
-            fn send_copy(&mut self, _: &[Step], _: &AtomicBool, _: u32, _: u32) -> bool {
-                unreachable!()
-            }
-            fn sequence(&mut self) -> u32 {
-                2
-            }
-            fn read_text_if_public(
-                &mut self,
-                _: impl FnOnce(Option<u32>) -> bool,
-            ) -> Option<(u32, Option<String>)> {
-                unreachable!()
-            }
-            fn restore_if_sequence(
-                &mut self,
-                _: &Self::Saved,
-                _: u32,
-            ) -> Result<clipboard::Restore, clipboard::ClipboardError> {
-                Ok(clipboard::Restore::Restored(None))
-            }
-        }
-
         let (entered1_tx, entered1_rx) = mpsc::channel();
         let (release1_tx, release1_rx) = mpsc::channel();
         let (entered2_tx, entered2_rx) = mpsc::channel();

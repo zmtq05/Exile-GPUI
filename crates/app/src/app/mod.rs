@@ -529,6 +529,7 @@ struct Startup {
     files: StartupFiles,
     icons: IconSet,
     notepad: exile_core::state::store::Loaded<exile_core::notepad::NotepadStore>,
+    safety: exile_core::state::Loaded<exile_core::state::safety::SafetyHistory>,
     stock: (Vec<u32>, exile_core::anoints::StockLoadStatus),
     check_for_update: bool,
 }
@@ -1009,6 +1010,9 @@ fn load_startup(
         icons,
         notepad: exile_core::notepad::NotepadStore::load(
             &dirs.home.join(exile_core::notepad::FILE),
+        ),
+        safety: exile_core::state::load_or_default(
+            &dirs.state.join(exile_core::state::safety::FILE),
         ),
         stock,
         check_for_update,

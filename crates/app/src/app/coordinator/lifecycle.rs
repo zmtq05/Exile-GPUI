@@ -696,6 +696,7 @@ impl Coordinator {
                     ..
                 },
             mut app_state,
+            mut safety,
             dirs,
             app_file,
             campaign_runs_file,
@@ -734,11 +735,11 @@ impl Coordinator {
         let worker = Rc::try_unwrap(worker)
             .ok()
             .expect("훅 펌프 종료 후 붙여넣기 작업자");
-        cx.background_executor()
-            .spawn(async move {
-                worker.stop();
-            })
+        let counts = cx
+            .background_executor()
+            .spawn(async move { worker.stop() })
             .await;
+        safety.add(counts);
         if let Some(save) = calibration.save {
             save.await;
         }
@@ -747,6 +748,7 @@ impl Coordinator {
         }
         settings_saves.await;
         let queue = queue.borrow_mut().take();
+        safety.save(queue.as_ref());
         let (map_save, betrayal_save) = queue.as_ref().map_or((None, None), |queue| {
             presets.update(cx, |p, _| p.enqueue_shutdown(queue))
         });
@@ -784,6 +786,7 @@ impl Coordinator {
             } else if done.path == app_file {
                 app_generation == Some(done.generation)
             } else if done.path == campaign_runs_file
+                || done.path == safety.path
                 || done.path == map_runs_file
                 || done.path == config_path(&dirs.state)
                 || done.path == dirs.state.join(exile_core::anoints::STOCK_FILE)

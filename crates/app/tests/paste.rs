@@ -26,6 +26,7 @@ use exile_core::{
     log::LogEvent,
     search_strings::{Entry, EntryBody, NumberRange, SearchStrings},
     settings::Settings,
+    state::safety::SafetyCounts,
 };
 use exile_platform::clipboard::{ClipboardError, Restore};
 use exile_platform::send::{ChatRun, SendRun, Step, chat_steps, copy_steps, paste_steps};
@@ -79,6 +80,8 @@ struct Fake {
     foreign_before_read: bool,
     image: Arc<Mutex<Option<Vec<u8>>>>,
     privacy_mark: Arc<AtomicBool>,
+    private_saved: bool,
+    set_lost: bool,
     now: std::time::Instant,
     replace_after_save: bool,
     replace_after_publish: bool,
@@ -117,6 +120,8 @@ impl Fake {
             foreign_before_read: false,
             image: Arc::default(),
             privacy_mark: Arc::default(),
+            private_saved: false,
+            set_lost: false,
             now: gpui::TestDispatcher::new(0).now(),
             replace_after_save: false,
             replace_after_publish: false,
@@ -156,6 +161,9 @@ impl PasteBackend for Fake {
         self.record(Call::Foreground(pid));
         self.game_foreground.load(Ordering::SeqCst)
     }
+    fn is_private(&self, _: &Self::Saved) -> bool {
+        self.private_saved
+    }
     fn set_text(
         &mut self,
         _: &Self::Saved,
@@ -177,6 +185,7 @@ impl PasteBackend for Fake {
             Err(SetTextError {
                 error: error.into(),
                 published: self.post_publish_error,
+                lost: self.set_lost,
             })
         } else {
             self.sequence += 1;
@@ -369,6 +378,7 @@ fn expected(text: &str) -> Vec<Call> {
         Call::Foreground(GAME),
         Call::Set(text.into()),
         Call::Send(paste_steps(100).to_vec(), GAME),
+        Call::Foreground(GAME),
         Call::Sleep(120),
         Call::Restore(text.into()),
     ]
@@ -573,7 +583,7 @@ fn chat_command_waits_after_opening_and_is_not_restored() {
     let (worker, rx) = start(fake);
     worker.submit_chat("/exit".into());
     let start = std::time::Instant::now();
-    while calls.lock().unwrap().len() < 5 {
+    while calls.lock().unwrap().len() < 6 {
         assert!(start.elapsed() < Duration::from_secs(10), "chat timed out");
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -586,6 +596,7 @@ fn chat_command_waits_after_opening_and_is_not_restored() {
             Call::Foreground(GAME),
             Call::Set("/exit".into()),
             Call::Chat(chat_steps(100).to_vec(), GAME),
+            Call::Foreground(GAME),
         ]
     );
     assert!(rx.try_recv().is_err());
@@ -713,8 +724,11 @@ fn late_cancellation_preserves_sent_chat_and_warns_only_if_input_stopped() {
         }
         assert_eq!(rx.try_recv(), Err(async_channel::TryRecvError::Closed));
         assert_eq!(
-            calls.lock().unwrap().last(),
-            Some(&Call::Chat(chat_steps(100).to_vec(), GAME))
+            calls.lock().unwrap()[4..],
+            [
+                Call::Chat(chat_steps(100).to_vec(), GAME),
+                Call::Foreground(GAME)
+            ]
         );
     }
 }
@@ -742,6 +756,7 @@ fn copy_reads_new_text_and_restores_previous() {
             Call::Foreground(GAME),
             Call::Sequence(5),
             Call::Copy(copy_steps().to_vec(), GAME),
+            Call::Foreground(GAME),
             Call::Sequence(6),
             Call::Foreground(GAME),
             Call::ReadPublic,
@@ -1078,7 +1093,7 @@ fn copy_without_change_does_not_restore_and_returns_none() {
     assert_eq!(receive(&rx), PasteOutcome::Copied { id: 1, text: None });
     assert_eq!(*clipboard.lock().unwrap(), Some("previous"));
     let calls = calls.lock().unwrap();
-    let after_send = &calls[5..];
+    let after_send = &calls[6..];
     assert!(after_send.contains(&Call::Sleep(5)));
     assert!(
         after_send
@@ -1297,7 +1312,7 @@ fn copy_and_paste_requests_are_serialized() {
         }
     ));
     assert_eq!(
-        calls.lock().unwrap()[6..9],
+        calls.lock().unwrap()[7..10],
         [Call::Restore("x".into()), Call::Wait(500), Call::Save]
     );
 }
@@ -2021,6 +2036,65 @@ fn restore_stops_retrying_after_three_backoffs() {
         expected.extend([Call::Sleep(delay), Call::Restore("x".into())]);
     }
     assert_eq!(*calls.lock().unwrap(), expected);
+}
+
+/// 요청 하나를 끝까지 돌리고 센 것을 `(빌림, 못 되돌림, 보냄, 전경 잃음)`으로 돌려준다.
+fn counted(fake: Fake, submit: impl FnOnce(&PasteWorker)) -> (u64, u64, u64, u64) {
+    let (worker, _rx) = start(fake);
+    submit(&worker);
+    // 종료가 요청을 취소하지 않게 끝난 뒤에 멈춘다.
+    while worker.has_pending() {
+        std::thread::yield_now();
+    }
+    let SafetyCounts {
+        clipboard_borrowed,
+        clipboard_not_restored,
+        sends,
+        sends_focus_changed,
+        ..
+    } = worker.stop();
+    (
+        clipboard_borrowed,
+        clipboard_not_restored,
+        sends,
+        sends_focus_changed,
+    )
+}
+
+#[test]
+fn only_a_clipboard_that_did_not_come_back_counts_as_not_restored() {
+    let paste = |change: fn(&mut Fake)| {
+        let mut fake = Fake::new();
+        change(&mut fake);
+        counted(fake, |worker| worker.submit(request(1, "x")))
+    };
+    assert_eq!(paste(|_| {}), (1, 0, 1, 0));
+    assert_eq!(paste(|fake| fake.restore_busy = 4), (1, 1, 1, 0));
+    assert_eq!(paste(|fake| fake.restore_busy = 3), (1, 0, 1, 0));
+    assert_eq!(paste(|fake| fake.private_saved = true), (1, 1, 1, 0));
+    // 다른 프로그램이 새로 쓴 내용은 남기는 것이 맞다.
+    assert_eq!(paste(|fake| fake.restored = Ok(false)), (1, 0, 1, 0));
+    assert_eq!(paste(|fake| fake.set_error = Some("x")), (0, 0, 0, 0));
+    let lost = paste(|fake| {
+        fake.set_error = Some("x");
+        fake.set_lost = true;
+    });
+    assert_eq!(lost, (1, 1, 0, 0));
+    assert_eq!(
+        counted(Fake::new(), |worker| worker.submit_chat("/hideout".into())),
+        (0, 0, 1, 0)
+    );
+}
+
+#[test]
+fn a_game_that_left_the_foreground_while_sending_is_counted() {
+    let mut fake = Fake::new();
+    fake.background_after_copy = true;
+    assert_eq!(counted(fake, |worker| worker.copy(1, 150)), (1, 0, 1, 1));
+    assert_eq!(
+        counted(Fake::new(), |worker| worker.copy(1, 150)),
+        (1, 0, 1, 0)
+    );
 }
 
 #[test]
