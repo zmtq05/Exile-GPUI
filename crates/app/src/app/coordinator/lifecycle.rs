@@ -515,6 +515,10 @@ impl Coordinator {
         let stash_config = config_path(&self.dirs.state);
         let stock_file = self.dirs.state.join(exile_core::anoints::STOCK_FILE);
         while let Ok(done) = self.saves.done_rx.try_recv() {
+            if done.path == self.safety.path {
+                self.safety.finish_save(&done, Instant::now());
+                continue;
+            }
             if self
                 .presets
                 .model

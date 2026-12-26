@@ -1,18 +1,26 @@
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use exile_core::state::safety::{SafetyCounts, SafetyHistory};
 use exile_core::state::{Loaded, to_json_bytes};
 use exile_platform::{hook::HookStats, window};
 
-use crate::{logging::BUILD_COMMIT, paste::PasteWorker, save_queue::SaveQueue};
+use crate::{
+    logging::BUILD_COMMIT,
+    paste::PasteWorker,
+    save_queue::{SaveDone, SaveQueue},
+};
+
+/// 사람이 기다리는 파일이 아니어서, 계속 실패해도 로그를 채우지 않을 만큼 띄운다.
+const RETRY_DELAY: Duration = Duration::from_secs(60);
 
 /// 저장하기 전에 앱이 비정상 종료하면 그동안 센 것은 사라진다. 누계를 보는 파일이라 받아들인다.
 pub(super) struct Safety {
     pub path: PathBuf,
     history: Loaded<SafetyHistory>,
     hook: Arc<HookStats>,
-    pub save_due: bool,
+    pub save_at: Option<Instant>,
 }
 
 impl Safety {
@@ -24,7 +32,7 @@ impl Safety {
             path,
             history,
             hook: Arc::default(),
-            save_due: false,
+            save_at: None,
         }
     }
 
@@ -38,11 +46,23 @@ impl Safety {
     }
 
     /// 게임이 꺼진 뒤에도 붙여넣기 작업자는 클립보드를 되돌리는 중일 수 있다. 그 결과까지 세고 저장한다.
-    pub fn save_when_idle(&mut self, worker: &PasteWorker, queue: Option<&SaveQueue>) {
-        if self.save_due && !worker.has_pending() {
-            self.save_due = false;
+    pub fn save_when_idle(
+        &mut self,
+        now: Instant,
+        worker: &PasteWorker,
+        queue: Option<&SaveQueue>,
+    ) {
+        if self.save_at.is_some_and(|at| now >= at) && !worker.has_pending() {
+            self.save_at = None;
             self.add(worker.take_counts());
             self.save(queue);
+        }
+    }
+
+    pub fn finish_save(&mut self, done: &SaveDone, now: Instant) {
+        if let Err(error) = &done.result {
+            log::warn!("safety.json: {error}");
+            self.save_at = Some(now + RETRY_DELAY);
         }
     }
 
@@ -82,18 +102,57 @@ mod tests {
 
             worker.submit_chat("/hideout".into());
             entered.recv().unwrap();
-            safety.save_due = true;
-            safety.save_when_idle(&worker, Some(&queue));
+            let now = Instant::now();
+            safety.save_at = Some(now);
+            safety.save_when_idle(now, &worker, Some(&queue));
             release.send(()).unwrap();
             while worker.has_pending() {
                 std::thread::yield_now();
             }
-            safety.save_when_idle(&worker, Some(&queue));
-            safety.save_when_idle(&worker, Some(&queue));
+            safety.save_when_idle(now, &worker, Some(&queue));
+            safety.save_when_idle(now, &worker, Some(&queue));
             queue.shutdown();
 
             let mut saved = load_or_default::<SafetyHistory>(&path).value;
             assert_eq!(saved.current(BUILD_COMMIT).sends, session);
         }
+    }
+
+    #[test]
+    fn a_failed_save_is_tried_again_while_the_app_keeps_running() {
+        let dir = tempfile::tempdir().unwrap();
+        // 같은 이름의 폴더가 있으면 파일로 바꿀 수 없다.
+        let path = dir.path().join(exile_core::state::safety::FILE);
+        let mut safety = Safety::new(path.clone(), load_or_default(&path));
+        std::fs::create_dir(&path).unwrap();
+        let (worker, _outcomes) = PasteWorker::start(
+            ChannelChatBackend {
+                gates: Default::default(),
+            },
+            0,
+        );
+        let (done, done_rx) = async_channel::unbounded();
+        let queue = SaveQueue::start(done);
+        let now = Instant::now();
+        safety.add(SafetyCounts {
+            sends: 4,
+            ..Default::default()
+        });
+        safety.save_at = Some(now);
+        safety.save_when_idle(now, &worker, Some(&queue));
+        let failed = done_rx.recv_blocking().unwrap();
+        assert!(failed.result.is_err());
+        safety.finish_save(&failed, now);
+        assert_eq!(safety.save_at, Some(now + RETRY_DELAY));
+
+        std::fs::remove_dir(&path).unwrap();
+        safety.save_when_idle(now + RETRY_DELAY, &worker, Some(&queue));
+        // 저장 큐는 끝날 때도 다시 쓰므로, 끝내기 전에 결과를 받는다.
+        let saved = done_rx.recv_blocking().unwrap();
+        assert!(saved.result.is_ok());
+        safety.finish_save(&saved, now);
+        assert_eq!(safety.save_at, None);
+        let mut saved = load_or_default::<SafetyHistory>(&path).value;
+        assert_eq!(saved.current(BUILD_COMMIT).sends, 4);
     }
 }

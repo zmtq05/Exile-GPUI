@@ -290,7 +290,7 @@ impl Coordinator {
         now: Instant,
     ) -> (bool, bool) {
         self.safety
-            .save_when_idle(&self.worker, self.saves.queue.borrow().as_ref());
+            .save_when_idle(now, &self.worker, self.saves.queue.borrow().as_ref());
         let refresh_targets = now >= self.schedule.next_check;
         let mut guide_client_changed = false;
         if let Some(at) = self
@@ -454,7 +454,7 @@ impl Coordinator {
         );
         self.worker.set_foreground(false);
         self.worker.set_target(None);
-        self.safety.save_due = true;
+        self.safety.save_at = Some(Instant::now());
         if let Some(notice) = self.menu_state.disconnect(
             &mut self.paste_state,
             self.foreground_epoch.current(),
