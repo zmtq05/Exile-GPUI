@@ -92,7 +92,16 @@ fn level_candidate(lower: &str) -> Option<u32> {
         .strip_prefix(['-', '–'])
         .and_then(|end| split_leading_number(end.trim_start()))
         .is_some();
-    (after.is_empty() || after.starts_with(['~', '+']) || numeric_range || em_dash_range)
+    // 한 자리 번호는 `3 - Endgame`처럼 단계 순서일 수 있다.
+    let named_level = level >= 10
+        && after
+            .strip_prefix(['-', '–', '—'])
+            .is_some_and(|name| name.trim_start().starts_with(char::is_alphabetic));
+    (after.is_empty()
+        || after.starts_with(['~', '+'])
+        || numeric_range
+        || em_dash_range
+        || named_level)
         .then_some(level)
 }
 
