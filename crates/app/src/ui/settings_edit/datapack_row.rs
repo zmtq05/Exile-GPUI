@@ -115,6 +115,7 @@ impl SettingsWindow {
         let unsaved = update.restart
             && (self.has_unsaved_edits(cx)
                 || self.has_unsaved_notes(cx)
+                || self.has_note_input(cx)
                 || model.is_search_saving());
         let status = (!update.failed).then(|| {
             div()
@@ -170,6 +171,8 @@ impl SettingsWindow {
                 "정규식을 저장한 뒤 재시작할 수 있습니다"
             } else if self.map_notes.read(cx).has_unsaved_changes(cx) {
                 notice::FINISH_MAP_NOTE
+            } else if self.has_note_input(cx) {
+                "메모나 알람에서 입력을 마친 뒤 재시작하세요"
             } else if self.has_unsaved_notes(cx) {
                 "메모를 저장한 뒤 재시작하세요"
             } else if update.configured_pack {

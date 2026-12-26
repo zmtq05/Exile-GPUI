@@ -2366,7 +2366,10 @@ fn click(cx: &mut VisualTestContext, id: &'static str) {
 fn read_only_note_window(app: &mut TestAppContext, case: &str) -> OverlayHandle<SettingsWindow> {
     let (path, settings, session) = setup(app, case, |_| Ok(()));
     let model = app.new(|_| {
-        let mut model = crate::ui::notepad::QolModel::load(path.with_file_name("no-notepad.json"));
+        let mut model = crate::ui::notepad::QolModel::load(
+            path.with_file_name("no-notepad.json"),
+            Rc::default(),
+        );
         model.set_read_only(true);
         model
     });
@@ -3310,6 +3313,44 @@ fn timer_enter_waits_for_both_pastes_in_order() {
 }
 
 #[test]
+fn unfinished_note_and_timer_fields_block_external_restart() {
+    let mut app = TestAppContext::single();
+    let handle = read_only_note_window(&mut app, "draft-restart");
+    let settings = handle
+        .read_with(&app, |view, _| view.settings.clone())
+        .unwrap();
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.simulate_resize(size(px(1060.), px(1000.)));
+    cx.run_until_parked();
+    for field in [
+        "qol-quick-note-input",
+        "qol-timer-name-input",
+        "qol-timer-time-input",
+    ] {
+        if field == "qol-timer-name-input" {
+            click(cx, "settings-section-알람");
+        }
+        click(cx, field);
+        assert!(SettingsWindow::allow_external_restart(
+            &settings,
+            Some(handle),
+            cx
+        ));
+        cx.simulate_input("1");
+        assert!(
+            !SettingsWindow::allow_external_restart(&settings, Some(handle), cx),
+            "{field}"
+        );
+        cx.simulate_keystrokes("ctrl-a backspace");
+        assert!(SettingsWindow::allow_external_restart(
+            &settings,
+            Some(handle),
+            cx
+        ));
+    }
+}
+
+#[test]
 fn undoing_a_deleted_timer_runs_its_alarm_again_unless_four_are_running() {
     use std::time::Instant;
 
@@ -3455,7 +3496,7 @@ fn a_failed_background_note_save_blocks_a_restart_until_the_retry_is_written() {
     let queue = Rc::new(std::cell::RefCell::new(Some(SaveQueue::start(tx))));
     let model = handle.read_with(&app, |view, _| view.qol.clone()).unwrap();
     model.update(&mut app, |model, _| {
-        *model = QolModel::load(file.clone()).with_save_queue(queue);
+        *model = QolModel::load(file.clone(), queue);
     });
     let finish = |cx: &mut VisualTestContext| {
         let done = saves.recv_blocking().unwrap();
@@ -3471,6 +3512,11 @@ fn a_failed_background_note_save_blocks_a_restart_until_the_retry_is_written() {
     click(cx, "qol-body");
     cx.simulate_input("보");
     assert!(cx.debug_bounds("qol-retry-note").is_none());
+    assert!(!SettingsWindow::allow_external_restart(
+        &settings,
+        Some(handle),
+        cx
+    ));
     finish(cx);
     assert!(cx.debug_bounds("qol-retry-note").is_some());
     assert!(!SettingsWindow::allow_external_restart(
