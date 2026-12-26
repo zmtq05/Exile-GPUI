@@ -608,12 +608,6 @@ impl RuntimeSlot {
         {
             return Err(notice::NO_VISIBLE_STEP.into());
         }
-        if !state.progress.has_position() {
-            state.progress = Progress {
-                last_area: state.progress.last_area.take(),
-                ..Progress::start(&view)
-            };
-        }
         state.progress.last_manual_at = None;
         // 꺼진 가이드도 읽혀 있으면 슬롯 선택 알림·PoB 메모가 표시 위치를 쓰므로 그 가이드에 맞춘다.
         let dirty = (!no_guide || !view.is_empty())
@@ -635,6 +629,10 @@ impl RuntimeSlot {
     ) -> bool {
         if view.is_empty() {
             notices.push(UiNotice::empty_acquisition_view());
+            return false;
+        }
+        if !progress.has_position() {
+            *progress = Progress::start(view);
             return false;
         }
         let change = progress.relocate(view);

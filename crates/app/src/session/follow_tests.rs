@@ -211,6 +211,33 @@ fn login_waits_for_a_new_layout_area() {
 }
 
 #[test]
+fn first_visible_position_on_live_reload_follows_the_same_town() {
+    let (pack, guide, _) = fixture(Game::Poe2);
+    let empty = Guide::new(vec![]);
+    let bank = SlotBank::new(Default::default(), 1, &pack, &empty).unwrap();
+    let mut s = Session::new(pack, empty, bank, &Settings::default()).unwrap();
+    area(&mut s, "1_1_town");
+    assert_eq!(s.last_area(), Some(&"1_1_town".into()));
+    s.reload_guide(guide).unwrap();
+    assert_eq!(step(&s, 1), "start");
+    area(&mut s, "1_1_town");
+    assert_eq!(step(&s, 1), "reward");
+}
+
+#[test]
+fn first_visible_position_does_not_skip_the_saved_town() {
+    let mut s = three_slots();
+    s.bank.current_mut().state.progress = Progress {
+        last_area: Some("1_1_town".into()),
+        ..Default::default()
+    };
+    let mut s = restart(&mut s);
+    assert_eq!(step(&s, 1), "start");
+    area(&mut s, "1_1_town");
+    assert_eq!(step(&s, 1), "reward");
+}
+
+#[test]
 fn automatic_switch_preserves_graveyard_round_trip() {
     for visit_cave in [false, true] {
         let mut s = three_slots();
