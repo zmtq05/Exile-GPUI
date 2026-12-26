@@ -708,17 +708,25 @@ fn private_or_empty_clipboard_releases_reservation() {
     let mut slots = SlotOverlay::default();
     open_slots(&mut slots);
 
-    for text in [None, Some(String::new()), Some(" \r\n\t".into())] {
+    use exile_platform::clipboard::ClipboardError;
+    for read in [
+        Ok(None),
+        Ok(Some(String::new())),
+        Ok(Some(" \r\n\t".into())),
+        Err(ClipboardError::Open),
+    ] {
+        let locked = read.is_err();
         let (send_result, result) = oneshot::channel();
         let background = executor.clone();
         let token = slots
             .start_import(&mut session, ImportOrigin::Guide, ImportTarget::New, |_| {
                 executor.spawn(async move {
-                    let output = read_slot_clipboard(&background, move || text).await.map(
-                        |_| -> ImportedPob {
-                            panic!("unavailable clipboard must not reach the PoB parser");
-                        },
-                    );
+                    let output =
+                        read_slot_clipboard(&background, move || read.map(|text| (1, text)))
+                            .await
+                            .map(|_| -> ImportedPob {
+                                panic!("unavailable clipboard must not reach the PoB parser");
+                            });
                     let _ = send_result.send(output);
                 })
             })
@@ -730,6 +738,15 @@ fn private_or_empty_clipboard_releases_reservation() {
             .unwrap_err();
         assert_eq!(notice.key, "pob-clipboard");
         assert!(!notice.text.is_empty());
+        if locked {
+            assert!(
+                notice.text.contains("열 수 없습니다") && notice.text.contains("다시"),
+                "{}",
+                notice.text
+            );
+        } else {
+            assert!(notice.text.contains("비어 있거나"));
+        }
         assert_eq!(token.slot, 2);
         assert!(session.slot_state(2).is_none());
     }
@@ -755,7 +772,7 @@ fn selection_does_not_retarget_pending_clipboard_import() {
             ImportTarget::Current,
             |_| {
                 executor.spawn(async move {
-                    let output = read_slot_clipboard(&background, || Some(XML.into()))
+                    let output = read_slot_clipboard(&background, || Ok((1, Some(XML.into()))))
                         .await
                         .map(|raw| imported(&raw, &pack));
                     let _ = send_result.send(output);
