@@ -239,7 +239,7 @@ id = "a4"
     id = "a4.G4_11_1a.kaimana"
     text = "{@quest}{npc}에게 상어 지느러미 전달"
     refs = { npc = "npc:Metadata/NPC/Four_Act4/KaruiMedicineWomanKingsmarch" }
-    sub = ["보상 효과는 영구 적용 · 변경 불가"]
+    sub = ["보상 효과는 영구 적용 · 패시브 스킬 화면에서 변경 가능"]
 
     [[section.page.step]]
     id = "a4.G4_11_1a.prison"

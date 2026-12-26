@@ -343,7 +343,28 @@ fn poe2_cheatsheets_have_searchable_slot_trial_and_campaign_choices() {
         .collect();
     assert_eq!(act5, ["수수께끼의 시약", "젬껍질 해골"]);
     assert!(!filter_tab_rows(*campaign, false, Some("변경 가능"), None).is_empty());
-    assert!(!filter_tab_rows(*campaign, false, Some("변경 불가"), None).is_empty());
+    assert!(filter_tab_rows(*campaign, false, Some("변경 불가"), None).is_empty());
+}
+
+#[test]
+fn campaign_rewards_show_changeable_choices() {
+    let tab = SheetTab::CampaignRewards;
+    let rows = filter_tab_rows(tab, false, Some("변경 가능"), None);
+    for name in [
+        "혈족 유물",
+        "정의의 여신",
+        "독액 영약",
+        "상어 지느러미",
+        "타호아의 문신",
+        "타살리오의 문신",
+        "나마후의 문신",
+    ] {
+        let row = rows.iter().find(|row| row.name == name).expect(name);
+        let has_header = |header: &str| row.cells.iter().any(|cell| cell.header == header);
+        assert!(has_header("변경 가능"), "{name}");
+        assert!(!has_header("변경 불가"), "{name}");
+    }
+    assert!(sheet(tab).summary.contains("패시브 스킬 화면"));
 }
 
 #[test]

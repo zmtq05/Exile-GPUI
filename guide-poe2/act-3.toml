@@ -145,7 +145,7 @@ id = "a3"
     id = "a3.G3_town.servi"
     text = "{@quest}{npc}: {quest} 보상 · 독액 영약과 숙련공의 오브"
     refs = { npc = "npc:Metadata/NPC/Four_Act3/ServiZigguratEncampment", quest = "quest:CleanseTheSnakePit" }
-    sub = ["영약 효과는 영구 적용 · 변경 불가"]
+    sub = ["영약 효과는 영구 적용 · 패시브 스킬 화면에서 변경 가능"]
 
     [[section.page.step]]
     id = "a3.G3_town.vendors.2"

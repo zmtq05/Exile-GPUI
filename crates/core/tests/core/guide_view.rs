@@ -749,6 +749,21 @@ fn merged_pages_run_together_with_two_hidden_pages_between() {
 }
 
 #[test]
+fn campaign_reward_hand_ins_explain_how_to_change_choices() {
+    for (act, id) in [(3, "a3.G3_town.servi"), (4, "a4.G4_11_1a.kaimana")] {
+        let path = manifest().join(format!("../../guide-poe2/act-{act}.toml"));
+        let guide = read_guide_files(&[path]).unwrap();
+        let view = visible_steps(&guide, &Conditions::default(), None);
+        let hand_in = view.iter().find(|v| v.step.id.as_str() == id).unwrap();
+        let detail = hand_in.step.sub.join(" ");
+        assert!(
+            detail.contains("패시브 스킬 화면") && detail.contains("변경 가능"),
+            "{detail}"
+        );
+    }
+}
+
+#[test]
 fn whakapanu_shows_shark_fin_before_hand_in() {
     let guide = read_guide_files(&[manifest().join("../../guide-poe2/act-4.toml")]).unwrap();
     let fin = Piece::QuestItem("상어 지느러미".into());
