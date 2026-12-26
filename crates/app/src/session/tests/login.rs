@@ -148,7 +148,8 @@ struct Model {
     slots: BTreeMap<u8, Slot>,
     epochs: [u64; 3],
     active: u8,
-    pending: Option<Position>,
+    /// 접속할 때의 값과 그 뒤 이름 없이 보상을 얻었는지.
+    pending: Option<(Position, bool)>,
     area: Option<&'static str>,
     area_since_login: bool,
     running: bool,
@@ -173,7 +174,7 @@ impl Model {
                 .collect(),
             epochs: [1; 3],
             active: 1,
-            pending: Some(Position::default()),
+            pending: Some((Position::default(), false)),
             area: None,
             area_since_login: false,
             running: timed,
@@ -207,7 +208,7 @@ impl Model {
         }
         match event {
             Login | Pause => {
-                self.pending = Some(slot.position);
+                self.pending = Some((slot.position, false));
                 self.area_since_login = false;
             }
             Area | Finish => {
@@ -233,7 +234,13 @@ impl Model {
                 slot.level = true;
                 dirty.push(active);
             }
-            Reward => {}
+            Reward => {
+                if self.area == Some(REWARD_TOWN)
+                    && let Some((_, rewarded)) = &mut self.pending
+                {
+                    *rewarded = true;
+                }
+            }
             OwnReward => self.pending = None,
             Other | OtherReward | Select => {
                 let named = !matches!(event, Select);
@@ -242,8 +249,12 @@ impl Model {
                 }
                 self.running = false;
                 if named {
-                    if let Some(before) = self.pending {
+                    if let Some((before, rewarded)) = self.pending {
                         slot.position = before;
+                        let position = &mut self.slots.get_mut(&target).unwrap().position;
+                        if rewarded && !std::mem::replace(&mut position.bonus, true) {
+                            dirty.push(target);
+                        }
                     }
                     if self.area_since_login
                         && let Some(area) = self.area
@@ -280,7 +291,7 @@ impl Model {
                         dirty.push(1);
                     }
                     self.active = *self.slots.keys().next().unwrap();
-                    self.pending = Some(self.slots[&self.active].position);
+                    self.pending = Some((self.slots[&self.active].position, false));
                 }
             }
             Reuse => {

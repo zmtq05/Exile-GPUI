@@ -185,22 +185,22 @@ impl Session {
         if self.guide_state != GuideState::Running {
             return;
         }
-        match (a.key, a.phase) {
+        let moved = match (a.key, a.phase) {
             (ActionKey::GuideNext, ActionPhase::Short) => {
-                self.confirm_login();
-                self.navigate(|progress, view, _| progress.next(view, now));
+                self.navigate(|progress, view, _| progress.next(view, now))
             }
             (ActionKey::GuidePrev, ActionPhase::Short) => {
-                self.confirm_login();
-                self.navigate(|progress, view, _| progress.prev(view, now));
+                self.navigate(|progress, view, _| progress.prev(view, now))
             }
             (ActionKey::GuideNext, ActionPhase::Long) => {
-                self.confirm_login();
                 let area = self.last_area_for_omni().cloned();
-                self.navigate(|progress, view, _| progress.fast_forward(view, area.as_ref()));
+                self.navigate(|progress, view, _| progress.fast_forward(view, area.as_ref()))
             }
-            (ActionKey::GuidePrev, ActionPhase::Long) => self.reset_guide_position(),
-            _ => {}
+            (ActionKey::GuidePrev, ActionPhase::Long) => return self.reset_guide_position(),
+            _ => return,
+        };
+        if moved {
+            self.confirm_login();
         }
     }
 
@@ -423,6 +423,11 @@ impl Session {
                     && let Some(bonus) =
                         exile_core::permanent_bonuses::match_reward(area.as_str(), *kind, *delta)
                 {
+                    if character.is_none()
+                        && let Some(login) = &mut self.login
+                    {
+                        login.unnamed_rewards.push((bonus.id, *gained));
+                    }
                     let _ = self.record_permanent_bonus(bonus.id, *gained);
                 }
             }
@@ -481,10 +486,11 @@ impl Session {
         debug_assert!(!self.guide_paused() || !self.active_state().character_name.is_empty());
     }
 
+    /// 진행이 바뀌었으면 `true`.
     pub(super) fn navigate(
         &mut self,
         move_progress: impl FnOnce(&mut Progress, &[VisibleStep<'_>], &DataPack) -> ProgressChange,
-    ) {
+    ) -> bool {
         let runtime = self.bank.current_mut();
         let view = visible_steps(
             &self.guide,
@@ -492,13 +498,12 @@ impl Session {
             runtime.build.as_ref(),
         );
         if view.is_empty() {
-            return;
+            return false;
         }
         let start = Self::display_range(&view, &runtime.state.progress.display.step).start;
         let mut change = move_progress(&mut runtime.state.progress, &view, &self.pack);
         if !change.display_changed {
-            self.apply_change(change);
-            return;
+            return self.apply_change(change);
         }
 
         let destination = Self::display_range(&view, &runtime.state.progress.display.step).start;
@@ -556,7 +561,7 @@ impl Session {
         } else if destination != start {
             self.guide_page_generation += 1;
         }
-        self.apply_change(change);
+        self.apply_change(change)
     }
 
     pub fn apply_start_patch(&mut self, patch: Option<&str>) {
@@ -901,10 +906,11 @@ impl Session {
             .map(|area| format!("{}막 | 현재 {area}", step.act))
     }
 
-    pub(super) fn apply_change(&mut self, change: ProgressChange) {
-        self.bank.current_mut().dirty |= change.max_changed || change.display_changed;
+    pub(super) fn apply_change(&mut self, change: ProgressChange) -> bool {
+        let moved = change.max_changed || change.display_changed;
+        self.bank.current_mut().dirty |= moved;
         let (key, text) = match change.notice {
-            None => return,
+            None => return moved,
             Some(ProgressNotice::StartReached) => ("start-reached", "가이드의 처음입니다".into()),
             Some(ProgressNotice::EndReached) => ("end-reached", "가이드의 마지막입니다".into()),
             Some(ProgressNotice::NoTarget) => {
@@ -920,5 +926,6 @@ impl Session {
         };
         self.notices
             .push(UiNotice::new(key, text, NoticeLevel::Info));
+        moved
     }
 }
