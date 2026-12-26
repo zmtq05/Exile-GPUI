@@ -27,7 +27,7 @@ Init ==
               requests |-> <<>>, discard |-> FALSE, taken |-> FALSE,
               rows |-> {"first"}, base |-> {}, edits |-> {},
               skipped |-> {}, saved |-> {}, external |-> FALSE,
-              mapRows |-> FALSE, recovered |-> FALSE]
+              mapRows |-> FALSE, recovered |-> FALSE, recoveryFrom |-> 0, noteRecovery |-> {}]
     /\ phase = "Live"
 
 LiveSlot == scenario # "Csv" /\ phase = "Live"
@@ -196,7 +196,8 @@ PublishCsvNotes ==
         IN csv' = [csv EXCEPT !.work = IF publish THEN "Done" ELSE "Parked",
                    !.rows = IF publish THEN csv.base ELSE @,
                    !.edits = IF publish THEN {} ELSE targets,
-                   !.saved = IF publish THEN targets ELSE @]
+                   !.saved = IF publish THEN targets ELSE @,
+                   !.noteRecovery = IF csv.retried /\ ~publish THEN targets ELSE {}]
     /\ UNCHANGED <<scenario, slot, queue, phase>>
 
 FirstCsvAttempt ==
@@ -210,9 +211,9 @@ FirstCsvAttempt ==
 ObserveCsvFile ==
     /\ scenario = "Csv" /\ phase \in {"Live", "Stopping"}
     /\ csv.work \in {"Parked", "Queued"} /\ csv.written = 2
-    /\ csv.observed = "Match"
+    /\ csv.observed = "Match" /\ ~csv.recovered
     /\ \E observed \in {"Identity", "Length", "Missing", "ReopenedIdentity",
-                        "ReopenedLength", "Prefix", "FinalLength", "ReadError"}:
+                        "ReopenedLength", "Prefix", "Growth", "FinalLength", "ReadError"}:
         csv' = [csv EXCEPT !.observed = observed]
     /\ UNCHANGED <<scenario, slot, queue, phase>>
 
@@ -247,17 +248,19 @@ AddCsvRow ==
 
 CanResume == csv.observed = "Match"
 
-\* 종료 재시도도 실패하면 맵 기록 행만 옆의 복구 파일에 쓴다(save_map_recovery).
+CheckFailed == csv.observed \in {"ReadError", "FinalLength"}
+\* 위치 1에서 첫 행이 끝나고 2에서 다음 행의 일부를 썼다. 뒤에 다른 행이 붙으면 완성 행만 뺀다.
 RetryCsvAttempt ==
     /\ scenario = "Csv" /\ phase \in {"Live", "Stopping"}
     /\ csv.work = "Queued" /\ csv.written = 2
     /\ \E ok \in BOOLEAN:
-        csv' = [csv EXCEPT !.work = IF ok /\ csv.observed # "ReadError"
+        csv' = [csv EXCEPT !.work = IF ok /\ ~CheckFailed
                                    THEN "Done" ELSE "Parked",
                            !.recovered = csv.retried /\ csv.mapRows
-                                         /\ ~(ok /\ csv.observed # "ReadError"),
-                           !.offset = IF csv.observed = "ReadError" THEN 3
-                                      ELSE IF CanResume THEN csv.written ELSE 0]
+                                         /\ ~(ok /\ ~CheckFailed),
+                           !.recoveryFrom = IF csv.observed \in {"Match", "Growth"} THEN 1 ELSE 0,
+                           !.offset = IF CheckFailed THEN 3 ELSE IF CanResume THEN csv.written
+                                      ELSE IF csv.observed = "Growth" THEN 1 ELSE 0]
     /\ UNCHANGED <<scenario, slot, queue, phase>>
 
 BeginQuit ==
@@ -402,8 +405,10 @@ ShutdownDrainsAllFinalWrites ==
 
 \* 종료할 때까지 쓰지 못한 맵 기록 행은 복구 파일에 남긴다. 캠페인 기록은 대상이 아니다.
 UnwrittenMapRowsReachRecovery ==
-    (scenario = "Csv" /\ phase = "Joined" /\ csv.edits = {}) =>
-        (csv.recovered <=> (csv.work = "Parked" /\ csv.mapRows))
+    (scenario = "Csv" /\ phase = "Joined") =>
+        /\ (csv.recovered <=> (csv.work = "Parked" /\ csv.mapRows))
+        /\ (csv.recovered => csv.recoveryFrom = (IF csv.observed \in {"Match", "Growth"} THEN 1 ELSE 0))
+        /\ csv.noteRecovery = csv.edits
 
 \* The final pass hands parked work back to the worker once the queue drains.
 ShutdownRetryDispatchesOnce ==
@@ -440,7 +445,7 @@ SkippedCsvNoteNeverRetargeted == csv.saved \cap csv.skipped = {}
 
 PartialCsvResumesOnlyAtMatchingPrefix ==
     (scenario = "Csv" /\ csv.work = "Done" /\ csv.written = 2) =>
-        csv.offset = (IF csv.observed = "Match" THEN 2 ELSE 0)
+        csv.offset = (IF csv.observed = "Match" THEN 2 ELSE IF csv.observed = "Growth" THEN 1 ELSE 0)
 
 \* 게시에 실패해 유효한 메모가 남아 있으면 묶음을 완료할 수 없다.
 CompletedCsvWorkHasNoPendingEdits ==

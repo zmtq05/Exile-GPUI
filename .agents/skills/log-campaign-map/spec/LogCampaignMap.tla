@@ -30,11 +30,12 @@ Choose(s) ==
     /\ lane' = s
     /\ UNCHANGED <<reader, map, campaign, replay, departure, login>>
 
-\* LogReader set_paused toggles parity. One pause and one resume.
+\* 재개 경계에서 이어지는 미완성 줄은 멈춤 세대의 줄로 버린다.
 ToggleReader ==
     /\ lane = "reader"
     /\ reader.gen < 2
-    /\ reader' = [reader EXCEPT !.gen = @ + 1]
+    /\ reader' = [reader EXCEPT !.gen = @ + 1,
+                  !.partial = IF reader.gen = 1 /\ @ # -1 THEN 1 ELSE @]
     /\ UNCHANGED <<lane, map, campaign, replay, departure, login>>
 
 ReadPrefix ==
@@ -379,8 +380,10 @@ InboxPreservesOrder ==
 
 \* Extending an unfinished line cannot relabel its first bytes.
 PartialLineKeepsGeneration ==
-    [][(ReadPrefix /\ reader.partial # -1) =>
-        reader'.partial = reader.partial]_vars
+    /\ [][(ReadPrefix /\ reader.partial # -1) =>
+           reader'.partial = reader.partial]_vars
+    /\ [][(ToggleReader /\ reader.gen = 1 /\ reader.partial # -1) =>
+           reader'.partial = reader.gen]_vars
 
 \* A newline consumes the partial line; a mixed-generation line is discarded.
 DelimiterConsumesPartialLine ==
