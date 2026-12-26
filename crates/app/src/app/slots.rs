@@ -325,13 +325,18 @@ pub(super) fn apply_slot_event(
             return Ok(());
         }
         CharacterEvent::Import(target) => {
+            let sequence = clipboard::sequence();
             let pack = Arc::clone(session.pack());
             slots.start_import(session, origin, *target, |token| {
                 let tx = tx.clone();
                 let client = cx.http_client();
                 let executor = cx.background_executor().clone();
                 cx.spawn(async move |_, _| {
-                    let result = match read_slot_clipboard(&executor, clipboard::read_text).await {
+                    let result = match read_slot_clipboard(&executor, move || {
+                        clipboard::read_text_with_sequence(sequence, |_| true)?.1
+                    })
+                    .await
+                    {
                         Ok(text) => pobbin::import_text(text, pack, client, executor)
                             .await
                             .map_err(SlotImportError::Pob),

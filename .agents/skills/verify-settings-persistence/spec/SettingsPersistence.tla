@@ -6,12 +6,12 @@
  *
  * 74a9590a를 기준으로, 2f7fbebc 위 설정 통합 변경의 재시작 조건과 창 초안을 반영했다.
  *   - crates/app/src/ui/character_settings.rs, settings_window/timer_list.rs (닫기 전 제출과 미등록 입력)
- *   - crates/app/src/ui/settings_window/mod.rs (request_close, has_unsaved_edits, blocks_external_restart, discard_and_close)
+ *   - crates/app/src/ui/settings_window/mod.rs (request_close, warn_before_close, has_unsaved_edits, blocks_external_restart, discard_and_close)
  *   - crates/app/src/ui/settings_window/persistence.rs (commit, save_finished, use_file_list, commit_search, save_search_pending, apply_live, begin_quit)
  *   - crates/app/src/ui/settings_window/{messages,page_hold,frame}.rs (닫기 경고, 길게 누르기)
  *   - crates/app/src/ui/settings_edit/{state,apply,datapack_row}.rs (commit_edits, sync, can_restart, revert_edits)
  *   - crates/app/src/ui/settings_edit/search/{mod,actions,render}.rs (commit_search_edits, save_finished, footer)
- *   - crates/app/src/app/settings_door.rs, app/coordinator/{lifecycle,panels,attachment,menu/commands}.rs
+ *   - crates/app/src/app/settings_door.rs, app/coordinator/{lifecycle,tray,panels,attachment,menu/commands}.rs
  *)
 EXTENDS Naturals
 
@@ -453,8 +453,10 @@ Draining == [life EXCEPT !.phase = "draining", !.id = 0, !.armed = FALSE,
                        !.search = IF @ = "typing" THEN "writing" ELSE @,
                        !.watchedLive = life.live \notin {"idle", "failed"}]
 
+\* 트레이와 메뉴의 종료도 열린 창에 미저장 입력이 있으면 WarnOnClose로 간다.
 QuitAndCloseSettings ==
     /\ Running
+    /\ life.id = 0 \/ ~CloseBlocked
     /\ life' = [Draining EXCEPT !.edit = "clean"]
 
 \* SettingsStore::blocks_external_restart

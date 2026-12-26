@@ -211,6 +211,7 @@ struct ReadyState {
     reorder: RowGroup,
     adding_list: bool,
     collapsed: HashSet<String>,
+    calibration_ids: HashSet<String>,
     duplicate_list: Option<ListDuplicate>,
     new_id_text: String,
     new_name_text: String,
@@ -273,6 +274,7 @@ impl ReadyState {
             reorder: RowGroup::default(),
             adding_list: false,
             collapsed: HashSet::new(),
+            calibration_ids: HashSet::new(),
             duplicate_list: None,
             new_id_text: String::new(),
             new_name_text: String::new(),
@@ -940,7 +942,16 @@ fn load_file(path: &Path, game: Game) -> Result<ReadyState, String> {
             .to_string_lossy();
         format!("{file}:{}:{} {}", diag.line, diag.column, diag.message)
     })?;
-    Ok(ReadyState::new(loaded, disk))
+    let mut ready = ReadyState::new(loaded, disk);
+    // 게임에 연결하기 전에는 화면 보정 캐시가 비어 있다. 그림은 읽지 않는다.
+    if let Ok(bytes) = fs::read(path.with_file_name("state").join("calibration.json"))
+        && let Ok(saved) = serde_json::from_slice::<exile_core::state::calibration::Calibration>(
+            bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes),
+        )
+    {
+        ready.calibration_ids.extend(saved.entries.into_keys());
+    }
+    Ok(ready)
 }
 
 struct ListDuplicate {
@@ -1046,6 +1057,9 @@ impl SettingsWindow {
             rune_ninja::{RUNESHAPING_CONTROLLER_ID, RUNESHAPING_ID},
             search_strings::{BETRAYAL_ID, PASSIVE_TREE_ID},
         };
+        if let LoadState::Ready(ready) = &mut self.search.state {
+            ready.calibration_ids.extend(templates.0.keys().cloned());
+        }
         let statuses = saved
             .detect_lists()
             .map(|list| list.id.as_str())

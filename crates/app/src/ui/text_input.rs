@@ -128,19 +128,24 @@ impl TextInputClipboard {
         cx: &mut App,
     ) -> impl Future<Output = Result<Option<String>, clipboard::ClipboardError>> + use<> {
         let read = if let Some(io) = cx.try_global::<Self>() {
+            let expected = clipboard::sequence();
             let (result, text) = oneshot::channel();
             io.submit(ClipboardJob::Read(result), cx);
-            Err(text)
+            Err((expected, text))
         } else {
             Ok(cx.read_from_clipboard().and_then(|item| item.text()))
         };
         async move {
             match read {
                 Ok(text) => Ok(text),
-                Err(text) => text
-                    .await
-                    .unwrap_or(Err(clipboard::ClipboardError::Open))
-                    .map(|(_, text)| text),
+                Err((expected, text)) => {
+                    let (sequence, text) =
+                        text.await.unwrap_or(Err(clipboard::ClipboardError::Open))?;
+                    if expected == 0 || expected != sequence {
+                        return Err(clipboard::ClipboardError::Read);
+                    }
+                    Ok(text)
+                }
             }
         }
     }
@@ -325,8 +330,11 @@ impl TextInput {
             return Some(self.content.color_for_insert(range));
         }
         let selected = self.content.slice(range.clone());
-        let mut colors = selected.runs().map(|(_, color)| color);
-        let first = colors.next()?;
+        let mut colors = selected
+            .runs()
+            .filter(|(text, _)| !text.trim_matches('\n').is_empty())
+            .map(|(_, color)| color);
+        let first = colors.next().flatten();
         colors.all(|color| color == first).then_some(first)
     }
 

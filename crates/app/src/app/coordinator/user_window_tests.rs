@@ -49,6 +49,7 @@ pub(super) fn coordinator(app: &mut TestAppContext) -> Coordinator {
         app_file: dirs.state.join("app.json"),
         campaign_runs_file: dirs.game_home.join("runs.csv"),
         map: MapTracking {
+            notes_writable: true,
             tracker: MapTracker::default(),
             runs_file: dirs.game_home.join("maps.csv"),
             history: None,
@@ -191,6 +192,45 @@ pub(super) fn attached() -> Attached {
         captures,
         game_keys: Default::default(),
     }
+}
+
+#[test]
+fn tray_quit_warns_before_discarding_a_map_note() {
+    use crate::tray::TrayCommand;
+    let mut app = TestAppContext::single();
+    let mut c = coordinator(&mut app);
+    app.update(|cx| {
+        cx.set_global(crate::ui::map_tracker::MapDisplay {
+            enabled: true,
+            ..Default::default()
+        })
+    });
+    let settings = OpenSettings::test_open(&mut app, c.settings_store.clone(), c.model.clone());
+    let handle = settings.handle();
+    c.settings_door.open = Some((1, settings));
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.simulate_resize(gpui::size(gpui::px(1000.), gpui::px(1100.)));
+    handle
+        .update(cx, |view, window, cx| view.show_map_notes(window, cx))
+        .unwrap();
+    cx.run_until_parked();
+    let input = cx.debug_bounds("settings-map-note-input").unwrap().center();
+    cx.simulate_click(input, Modifiers::default());
+    cx.simulate_input("초안");
+    cx.run_until_parked();
+    assert!(
+        !crate::ui::settings_window::SettingsWindow::allow_external_restart(
+            &c.settings_store,
+            Some(handle),
+            cx
+        )
+    );
+    assert!(!c.handle_tray_command(&mut app.to_async(), TrayCommand::Quit));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("settings-close-warning").is_some());
+    cx.simulate_keystrokes("ctrl-a backspace");
+    cx.run_until_parked();
+    assert!(c.handle_tray_command(&mut app.to_async(), TrayCommand::Quit));
 }
 
 #[test]

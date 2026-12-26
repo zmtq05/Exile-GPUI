@@ -448,6 +448,7 @@ impl CheatSheetView {
     fn sync_typing(&mut self, window: &Window, cx: &mut Context<Self>) {
         let inside = window.is_window_hovered();
         if std::mem::replace(&mut self.pointer_inside, inside) && !inside {
+            self.reset_hold.clear();
             self.stop_typing(cx);
         }
     }

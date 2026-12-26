@@ -991,6 +991,28 @@ fn poe2_pack_with_town() -> Arc<DataPack> {
 }
 
 #[test]
+fn empty_guide_keeps_the_vendor_town_across_restart() {
+    let pack = poe2_pack_with_town();
+    let start = |value| {
+        let guide = Guide::new(vec![]);
+        let slot = Loaded {
+            value,
+            writable: true,
+            notices: vec![],
+        };
+        let bank = SlotBank::new(BTreeMap::from([(1, slot)]), 1, &pack, &guide).unwrap();
+        Session::new(pack.clone(), guide, bank, &Settings::default()).unwrap()
+    };
+    let mut session = start(SlotState::default());
+    session.apply_log(&generated("SyntheticTown"), 200);
+    assert_eq!(session.last_area(), Some(&"SyntheticTown".into()));
+    let saved = session.take_slot_saves().pop().unwrap();
+    let restored = start(serde_json::from_slice(&saved.bytes).unwrap());
+    assert!(!restored.active_state().progress.has_position());
+    assert_eq!(restored.last_area_for_omni(), Some(&"SyntheticTown".into()));
+}
+
+#[test]
 fn resetting_progress_or_turning_the_guide_off_drops_the_vendor_badge() {
     use exile_core::settings::VendorAlert;
 

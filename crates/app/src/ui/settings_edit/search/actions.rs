@@ -311,7 +311,9 @@ impl DraftEditor<'_> {
                 .draft
                 .lists
                 .iter()
-                .any(|list| list.id.eq_ignore_ascii_case(&id))
+                .map(|list| &list.id)
+                .chain(&self.ready.calibration_ids)
+                .any(|reserved| reserved.eq_ignore_ascii_case(&id))
             {
                 self.ready.new_id_text = id;
                 break;

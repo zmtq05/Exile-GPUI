@@ -970,6 +970,40 @@ fn composition_transfers_focus_even_when_drawn_before_a_platform_frame() {
 }
 
 #[test]
+fn invalid_number_withdraws_unsaved_prefix_without_losing_other_edits() {
+    for other in [false, true] {
+        let (mut opened, _dir, path) =
+            open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
+        if other {
+            edit_path(&mut opened, SettingKey::PasteDelayMs, "80");
+        }
+        edit_path(&mut opened, SettingKey::CopyWaitMs, "250");
+        advance(&mut opened, 100);
+        edit_path(&mut opened, SettingKey::CopyWaitMs, "2500");
+        advance(&mut opened, 500);
+        let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(
+            saved.timing.copy_wait_ms,
+            Settings::default().timing.copy_wait_ms
+        );
+        if other {
+            assert_eq!(saved.timing.paste_delay_ms, 80);
+        }
+        let input = settings_edit_input(&mut opened, SettingKey::CopyWaitMs);
+        assert_eq!(
+            input.read_with(opened.cx, |input, _| input.text().to_owned()),
+            "2500"
+        );
+        assert!(opened.shows("settings-apply-band"));
+        opened.click("settings-revert");
+        assert_eq!(
+            input.read_with(opened.cx, |input, _| input.text().to_owned()),
+            saved.timing.copy_wait_ms.to_string()
+        );
+    }
+}
+
+#[test]
 fn typed_values_are_saved_after_a_pause_in_typing() {
     let (mut opened, _dir, path) =
         open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);

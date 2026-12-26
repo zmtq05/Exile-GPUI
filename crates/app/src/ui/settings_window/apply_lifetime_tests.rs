@@ -1631,6 +1631,66 @@ fn quit_after_background_save_prevents_restart() {
     assert_eq!(STARTS.load(Ordering::Relaxed), 0);
 }
 
+#[test]
+fn invalid_prefix_during_save_preserves_submitted_number() {
+    let mut app = TestAppContext::single();
+    let (path, settings, session) = setup(&mut app, "invalid-during-save", |_| Ok(()));
+    let handle = open_window(&mut app, &settings, &session);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let lock = settings.read_with(cx, |s, _| s.file_write.clone());
+    let gate = lock.try_lock().unwrap();
+    let input = handle
+        .read_with(cx, |view, _| {
+            view.edit_input(SettingKey::CopyWaitMs).unwrap().clone()
+        })
+        .unwrap();
+    input.update(cx, |input, cx| input.set_text("170", cx));
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    cx.run_until_parked();
+    assert!(settings.read_with(cx, |s, _| matches!(
+        s.apply_state,
+        super::ApplyState::Saving { .. }
+    )));
+    for text in ["250", "2500"] {
+        input.update(cx, |input, cx| input.set_text(text, cx));
+        cx.run_until_parked();
+    }
+    drop(gate);
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    cx.run_until_parked();
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved.timing.copy_wait_ms, 170);
+    assert_eq!(input.read_with(cx, |i, _| i.text().to_owned()), "2500");
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn invalid_prefix_color_stays_out_of_the_file() {
+    let mut app = TestAppContext::single();
+    let (path, settings, session) = setup(&mut app, "invalid-color", |_| Ok(()));
+    let handle = open_window(&mut app, &settings, &session);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let key = SettingKey::RuneNinjaColorHigh;
+    let input = handle
+        .read_with(cx, |view, _| view.edit_input(key).unwrap().clone())
+        .unwrap();
+    for text in ["112233", "1122334"] {
+        input.update(cx, |input, cx| input.set_text(text, cx));
+        cx.run_until_parked();
+    }
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    cx.run_until_parked();
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(key.text(&saved), key.text(&Settings::default()));
+    assert_eq!(input.read_with(cx, |i, _| i.text().to_owned()), "1122334");
+    std::fs::remove_file(path).unwrap();
+}
+
 #[gpui::test]
 fn quitting_saves_what_was_still_being_typed(app: &mut TestAppContext) {
     let (path, settings, session) = setup(app, "quit-typing", |_| Ok(()));
@@ -4098,6 +4158,39 @@ fn preset_card_refreshes_on_failure_and_success_without_user_input() {
 }
 
 #[test]
+fn tray_quit_keeps_the_typed_preset_name() {
+    use crate::{presets::PresetModel, save_queue::SaveQueue};
+    let mut app = TestAppContext::single();
+    let (path, settings, session) = setup(&mut app, "preset-quit", |_| Ok(()));
+    let dir = tempfile::tempdir().unwrap();
+    let presets = app.new(|_| PresetModel::load(dir.path()).0);
+    let handle = app.add_window(|window, cx| {
+        SettingsWindow::new(
+            settings.clone(),
+            session,
+            vec![],
+            SettingsSection::MapInfo,
+            window,
+            cx,
+        )
+        .with_presets(presets.clone(), cx)
+    });
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.simulate_resize(size(px(850.), px(800.)));
+    cx.run_until_parked();
+    preset_menu_click(cx, "default", "rename");
+    cx.simulate_input("보스용");
+    let _drain = settings.update(cx, |store, cx| store.begin_quit(cx));
+    let (tx, _rx) = async_channel::unbounded();
+    let queue = SaveQueue::start(tx);
+    presets.update(cx, |model, _| model.enqueue_shutdown(&queue));
+    queue.shutdown();
+    let (saved, _) = PresetModel::load(dir.path());
+    assert_eq!(saved.map_mod_chips()[0].name, "보스용");
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn restart_to_apply_first_keeps_the_typed_preset_name() {
     let mut app = TestAppContext::single();
     let (path, handle) = open_section(&mut app, "preset-apply", SettingsSection::MapInfo);
@@ -5157,6 +5250,44 @@ fn guide_import_distinguishes_open_failure_from_empty_clipboard() {
             })
             .unwrap();
     }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn guide_import_rejects_a_different_clipboard_sequence() {
+    let mut app = TestAppContext::single();
+    let (path, settings, session) = setup(&mut app, "guide-clipboard-changed", |_| Ok(()));
+    let home = tempfile::tempdir().unwrap();
+    settings.update(&mut app, |s, _| {
+        s.search_strings_file = home.path().join("search_strings.toml")
+    });
+    let handle = open_window(&mut app, &settings, &session);
+    app.update(|cx| {
+        cx.set_global(super::TextInputClipboard::new(
+            || {
+                Ok((
+                    exile_platform::clipboard::sequence().wrapping_add(1),
+                    Some(
+                        include_str!("../../../../core/tests/fixtures/guide/valid/act-2.toml")
+                            .into(),
+                    ),
+                ))
+            },
+            |_| std::future::ready(None),
+        ))
+    });
+    handle
+        .update(&mut app, |view, _, cx| view.transfer_guide(true, cx))
+        .unwrap();
+    app.run_until_parked();
+    app.update(|cx| drop(cx.remove_global::<super::TextInputClipboard>()));
+    app.run_until_parked();
+    assert!(!home.path().join("guide/act-2.toml").exists());
+    assert!(
+        handle
+            .read_with(&app, |view, _| view.shortcut_error.is_some())
+            .unwrap()
+    );
     std::fs::remove_file(path).unwrap();
 }
 

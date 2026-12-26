@@ -140,6 +140,7 @@ const MAP_RATE_WIDTH: f32 = 48.;
 #[derive(Default)]
 pub struct MapDisplay {
     pub enabled: bool,
+    pub notes_writable: bool,
     pub snapshot: Rc<MapTrackerSnapshot>,
 }
 
@@ -167,6 +168,7 @@ pub struct MapTrackerView {
     scroll: ScrollHandle,
     row_cut: widgets::RowCut,
     hold: HoldConfirm<()>,
+    pointer_inside: bool,
     game_in_front: Box<dyn Fn(&App) -> bool>,
     /// 방금 한꺼번에 지운 메모. 메모를 더하거나 맵이 바뀔 때까지 되돌릴 수 있다.
     cleared_notes: Vec<MapNote>,
@@ -194,6 +196,7 @@ impl MapTrackerView {
             scroll: ScrollHandle::new(),
             row_cut: widgets::RowCut::default(),
             hold: HoldConfirm::default(),
+            pointer_inside: false,
             game_in_front: Box::new(|_| false),
             cleared_notes: Vec::new(),
             filters: HistoryFilters::default(),
@@ -821,6 +824,10 @@ fn map_stat_row(
 
 impl Render for MapTrackerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let inside = window.is_window_hovered();
+        if std::mem::replace(&mut self.pointer_inside, inside) && !inside {
+            self.hold.clear();
+        }
         let scale = window.scale_factor();
         let theme = &cx.global::<Theme>().for_overlay(OverlayKind::MapTracker);
         let stats = &self.snapshot.stats;

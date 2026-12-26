@@ -10,7 +10,7 @@ use exile_core::{
     datapack::DataPack,
     guide::{
         Guide,
-        sources::{SourceDirs, load_guide, watch_dirs},
+        sources::{SourceDirs, load_guide, try_read_copies, watch_dirs},
         view::act_number,
     },
     search_strings::SearchStrings,
@@ -50,6 +50,19 @@ fn same_path(left: &Path, right: &Path) -> bool {
 
 pub const QUIET: Duration = Duration::from_millis(300);
 
+pub(crate) fn guide_lock_error(error: std::io::Error) -> Vec<Diagnostic> {
+    log::warn!("가이드 사본 잠금 실패: {error}");
+    vec![Diagnostic {
+        file: PathBuf::new(),
+        line: 1,
+        column: 1,
+        severity: Severity::Error,
+        kind: exile_core::DiagnosticKind::Parse,
+        message: "가이드 사본 잠금 파일의 접근 권한을 확인하세요".into(),
+        suggestions: vec![],
+    }]
+}
+
 #[derive(Default)]
 pub struct Debounce {
     guide: Option<Instant>,
@@ -77,6 +90,27 @@ impl Debounce {
     }
     pub fn next_deadline(&self) -> Option<Instant> {
         self.guide.into_iter().chain(self.search).min()
+    }
+
+    fn reload(&mut self, target: Target, cfg: &WatchConfig, now: Instant) -> Option<WatchResult> {
+        Some(match target {
+            Target::Guide => {
+                let _lock = match try_read_copies(&cfg.home.join("state/guide_copies.json")) {
+                    Ok(lock) => lock,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        self.touch(target, now);
+                        return None;
+                    }
+                    Err(error) => {
+                        return Some(WatchResult::Guide(Err(guide_lock_error(error))));
+                    }
+                };
+                WatchResult::Guide(load_guide(&cfg.sources(), &cfg.pack))
+            }
+            Target::SearchStrings => {
+                WatchResult::SearchStrings(omni::reload_search_strings(&cfg.search_strings_file))
+            }
+        })
     }
 }
 
@@ -219,14 +253,11 @@ pub fn spawn(
                     });
                     retry_at = Instant::now() + retry_interval;
                 }
-                for target in debounce.due(Instant::now()) {
-                    let result = match target {
-                        Target::Guide => WatchResult::Guide(load_guide(&cfg.sources(), &cfg.pack)),
-                        Target::SearchStrings => WatchResult::SearchStrings(
-                            omni::reload_search_strings(&cfg.search_strings_file),
-                        ),
-                    };
-                    if done.send_blocking(result).is_err() {
+                let now = Instant::now();
+                for target in debounce.due(now) {
+                    if let Some(result) = debounce.reload(target, &cfg, now)
+                        && done.send_blocking(result).is_err()
+                    {
                         return;
                     }
                 }
@@ -311,6 +342,58 @@ mod tests {
     use super::*;
     use crate::{session::Session, slots::SlotBank};
     use exile_core::{game::Game, guide::parse_file, settings::Settings};
+
+    #[test]
+    fn guide_reload_waits_for_import_without_blocking_search() {
+        let mut session = session();
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let cfg = WatchConfig {
+            guide_dir: None,
+            user_guide: home.join("guide"),
+            pack_dir: home.join("pack"),
+            home: home.into(),
+            search_strings_file: home.join("search_strings.toml"),
+            pack: session.pack().clone(),
+        };
+        std::fs::create_dir(home.join("state")).unwrap();
+        std::fs::create_dir(&cfg.user_guide).unwrap();
+        let lock = std::fs::File::create(home.join("state/guide_copies.json.lock")).unwrap();
+        lock.lock().unwrap();
+        let write_act = |act, id| {
+            std::fs::write(
+                cfg.user_guide.join(format!("act-{act}.toml")),
+                format!("[meta]\nformat_version=3\nact={act}\ndatapack_min='3.29'\n[[section]]\nid='act-{act}'\n[[section.page]]\narea='1_1_1'\n[[section.page.step]]\nid='{id}'\ntext='step'\n"),
+            ).unwrap();
+        };
+        // 첫 막만 바뀌어도 유효하지만 원래 단계가 아직 다른 막에 없다.
+        write_act(1, "new-start");
+        assert!(load_guide(&cfg.sources(), &cfg.pack).is_ok());
+        let now = gpui::TestAppContext::single().background_executor.now();
+        let mut debounce = Debounce::default();
+        assert!(
+            debounce.reload(Target::Guide, &cfg, now).is_none(),
+            "가져오는 중간 상태가 전달됨"
+        );
+        assert!(matches!(
+            debounce.reload(Target::SearchStrings, &cfg, now),
+            Some(WatchResult::SearchStrings(_))
+        ));
+        write_act(2, "a1-001");
+        drop(lock);
+        assert_eq!(debounce.due(now + QUIET), [Target::Guide]);
+        let Some(WatchResult::Guide(Ok((guide, _)))) =
+            debounce.reload(Target::Guide, &cfg, now + QUIET)
+        else {
+            panic!("가져오기가 끝난 가이드를 읽지 못함");
+        };
+        session.reload_guide(guide).unwrap();
+        let save = session.take_slot_saves().pop().unwrap();
+        let saved: exile_core::state::SlotState = serde_json::from_slice(&save.bytes).unwrap();
+        for pos in [saved.progress.display, saved.progress.max] {
+            assert_eq!((pos.step.as_str(), pos.act), ("a1-001", 2));
+        }
+    }
 
     #[test]
     fn guide_replacement_is_watched_outside_home_too() {

@@ -287,6 +287,21 @@ impl PendingSettings {
         let before = self.draft.to.clone();
         self.draft.rebase(base);
         if self.draft.to != before {
+            // 잘못된 글은 별도로 들고 있다. 기능을 끌 때 복원할 마지막 유효값은 창에 남긴다.
+            if !self.invalid_text.is_empty() {
+                carry_changes(
+                    &self.draft.seen,
+                    &before,
+                    Arc::make_mut(&mut self.draft.to),
+                    |key| self.invalid_text.iter().any(|(invalid, _)| *invalid == key),
+                );
+            }
+            self.errors.retain(|error| {
+                !error.warning
+                    || error
+                        .key
+                        .is_none_or(|key| key.same(&before, &self.draft.to))
+            });
             self.revalidate(None);
         }
     }

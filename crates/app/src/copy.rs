@@ -155,6 +155,8 @@ pub(crate) mod status {
 }
 
 pub(crate) mod notice {
+    pub const MAP_NOTES_READ_ONLY: &str =
+        "앱 상태를 저장할 수 없어 새 맵 메모를 추가할 수 없습니다";
     use super::Game;
 
     pub fn guide_reset_incomplete(acts: &str) -> String {

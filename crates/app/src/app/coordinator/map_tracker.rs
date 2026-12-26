@@ -355,6 +355,7 @@ impl MapTracking {
     pub(super) fn publish(&self, cx: &mut gpui::App, enabled: bool) {
         cx.set_global(MapDisplay {
             enabled,
+            notes_writable: self.notes_writable,
             snapshot: self.tracker.snapshot().into(),
         });
     }
@@ -528,6 +529,9 @@ impl Coordinator {
             return;
         }
         if !matches!(action, MapNoteAction::EditRun { .. }) {
+            if !self.app_state.saved.writable {
+                return;
+            }
             self.map.clipboard_note.cancel();
         }
         if apply_note_action(&mut self.map.tracker, action) {
@@ -671,6 +675,7 @@ impl Coordinator {
             return;
         }
         let message = match read {
+            Ok(Some(_)) if !self.app_state.saved.writable => notice::MAP_NOTES_READ_ONLY,
             Ok(Some(_)) if state == ClipboardRead::MapEnded => {
                 "클립보드를 읽는 동안 맵이 끝나 메모를 붙이지 않았습니다. 다시 누르세요"
             }
@@ -744,6 +749,22 @@ impl ClipboardNote {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    #[test]
+    fn read_only_app_state_rejects_typed_and_clipboard_notes() {
+        let mut app = gpui::TestAppContext::single();
+        let mut c = super::super::user_window_tests::coordinator(&mut app);
+        let mut cx = app.to_async();
+        c.app_state.saved.writable = false;
+        std::sync::Arc::make_mut(&mut c.settings)
+            .map_tracker
+            .enabled = true;
+        c.handle_map_note(&mut cx, &super::MapNoteAction::Add("3#보스".into()));
+        let request = c.map.clipboard_note.start(None);
+        c.attach_clipboard_note(&mut cx, request, Ok(super::MapNote::parse("상자")));
+        assert!(c.map.tracker.snapshot().notes.is_empty());
+    }
+
     #[test]
     fn clipboard_note_never_saves_a_temporary_search() {
         for (busy, expected, actual) in [(true, 6, 6), (false, 5, 6), (false, 0, 0)] {
@@ -1197,6 +1218,7 @@ mod tests {
 
     fn map_tracking() -> MapTracking {
         MapTracking {
+            notes_writable: true,
             runs_file: "map-runs.csv".into(),
             tracker: MapTracker::new(),
             history: None,

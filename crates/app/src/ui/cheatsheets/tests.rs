@@ -134,6 +134,33 @@ fn hovering_a_reward_keeps_the_fifth_image_key_out_of_the_game() {
 }
 
 #[test]
+fn leaving_betrayal_cancels_rank_reset_without_a_mouse_move() {
+    let mut app = TestAppContext::single();
+    theme::install_test_theme(&app, theme::FONT_FAMILY, 14);
+    let (view, cx) = app.add_window_view(|_, _| {
+        CheatSheetView::new(Game::Poe1, SheetTab::Betrayal)
+            .with_betrayal_ranks(Some(RewardRanks::from([(
+                "Tora/research".into(),
+                RewardRank::Second,
+            )])))
+            .with_game_in_front(|_| true)
+    });
+    cx.simulate_resize(size(px(760.), px(540.)));
+    cx.run_until_parked();
+    let center = cx.debug_bounds("cheatsheet-rank-reset").unwrap().center();
+    cx.simulate_mouse_down(center, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    view.update(cx, |view, cx| {
+        assert_eq!(view.reset_hold.target(), Some(()));
+        // 시험 창은 항상 포인터가 밖에 있다. 직전 프레임은 안에 있었다.
+        view.pointer_inside = true;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.read(|cx| view.read(cx).reset_hold.target()), None);
+}
+
+#[test]
 fn queued_digit_cannot_select_a_new_image_after_pasting_reorders_the_tabs() {
     let mut app = TestAppContext::single();
     let dir = tempfile::tempdir().unwrap();

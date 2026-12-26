@@ -46,6 +46,7 @@ fn published_notes_reach_the_open_tracker_and_cancel_a_hold() {
     cx.update(|_, cx| {
         cx.set_global(MapDisplay {
             enabled: true,
+            notes_writable: true,
             snapshot: snapshot.clone(),
         })
     });
@@ -460,6 +461,24 @@ fn deaths_only_filters_recent_runs_and_resets_scroll() {
         normal_top
     );
     assert!(cx.debug_bounds("map-tracker-run-30").is_some());
+}
+
+#[test]
+fn leaving_the_tracker_cancels_reset_without_a_mouse_move() {
+    let mut app = TestAppContext::single();
+    let (view, cx) = open(&mut app, MapTrackerSnapshot::default());
+    let events = events(&view, cx);
+    let center = press(cx, "map-tracker-reset", 0);
+    view.update(cx, |view, cx| {
+        assert_eq!(view.hold.target(), Some(()));
+        view.pointer_inside = true;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_millis(501));
+    cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    assert!(events.borrow().is_empty());
 }
 
 #[test]

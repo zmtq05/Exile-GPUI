@@ -24,7 +24,7 @@ description: "Verify Exile-GPUI immediate settings saves, restart apply, search-
 | `LiveSafeAtRestart` | 즉시 반영 설정을 저장 중이거나 저장에 실패한 동안에는 설정 적용, 수동 재시작, 게임 전환, 업데이트 재시작을 시작하지 않는다. |
 | `SafeExternalRestart` | 수동 재시작, 게임 전환, 업데이트 자동 재시작은 편집 중인 초안과 창을 닫은 뒤 남은 저장·재시작 요청·저장 실패를 보존한다. |
 
-Warning coverage stops at the availability of the model transition to arm the warning and the recorded outcomes of ordinary close.
+일반 닫기와 트레이·메뉴 종료는 열린 창에서 같은 경고 조건을 쓴다. 모델은 경고 전이와 일반 닫기 결과를 검사한다.
 
 ## Coverage Record
 
@@ -33,7 +33,7 @@ Warning coverage stops at the availability of the model transition to arm the wa
 - `persistence.rs`의 `save_wanted`와 `save_finished`는 저장하는 동안 맡은 편집을 이어서 저장한다. `use_file_list`와 `finish_list_choice`는 충돌한 목록을 파일 값으로 되돌린다. `settings_edit/apply.rs`의 `can_restart`와 `restart_to_apply`는 재시작이 필요한 값을 함께 저장한다. `settings_edit/datapack_row.rs`의 업데이트 줄은 `restart_to_update`를 부른다. 설정 저장 중에도 메모나 알람을 바꿀 수 있다. 저장 완료 때 `QolModel::blocks_restart`가 참이거나 메모 편집기에 거절된 초안이 있으면 설정만 적용한다.
 - 검색 목록은 `settings_edit/search/mod.rs`의 `commit_search_edits`와 `save_search`가 `commit_search`에 맡기고 `save_search_pending`이 쓴다. 저장에 실패한 목록은 `search_failed`에 남는다. `ReadyState::restore`는 실패했던 덮어쓰기를 복구해도 사용자가 다시 확인하기 전에는 자동 저장하지 않는다.
 - 즉시 반영 설정은 `settings_window/sections.rs`의 `update_live`와 `character_settings.rs`가 `apply_live`에 맡긴다. `save_pending`에서 쓰기 전후 버전을 대조한다.
-- 닫기는 `settings_window/mod.rs`의 `request_close`, `has_unsaved_edits`, `discard_and_close`, `settings_window/messages.rs`의 경고 단추, `frame.rs`의 `close_armed` 정리, `settings_edit/state.rs`의 `has_unsaved_settings`와 `list_draft_key`, `settings_window/map_notes.rs`의 새 메모 초안, `character_settings.rs`의 추적 이름 제출·조합·거절, `settings_window/timer_list.rs`의 이름과 시간, `app/settings_door.rs`의 `finish_close`를 확인한다.
+- 닫기는 `settings_window/mod.rs`의 `request_close`, `warn_before_close`, `has_unsaved_edits`, `discard_and_close`, `settings_window/messages.rs`의 경고 단추, `frame.rs`의 `close_armed` 정리, `settings_edit/state.rs`의 `has_unsaved_settings`와 `list_draft_key`, `settings_window/map_notes.rs`의 새 메모 초안, `character_settings.rs`의 추적 이름 제출·조합·거절, `settings_window/timer_list.rs`의 이름과 시간, `app/settings_door.rs`의 `finish_close`를 확인한다.
 - 적용 버튼과 저장소는 `has_unsaved_live_or_search`로 즉시 반영 설정과 정규식의 미완료·실패를 확인한다. 적용 중 새 저장이 남으면 폴더를 저장해도 재시작은 보류한다. 저장소는 재시작 직전에 `QolModel::has_unsaved`와 메모 편집기의 초안도 다시 본다. 외부 재시작은 `SettingsWindow::allow_external_restart`, `SettingsStore::blocks_external_restart`와 `QolModel::has_unsaved`를 확인한다. 창이 닫혀도 최신 메모·알람 저장이 대기 중이거나 실패하면 수동 재시작, 게임 전환과 업데이트 자동 재시작을 미룬다. `coordinator/attachment.rs`와 `coordinator/menu/commands.rs`가 열린 창, 설정 저장소와 메모·알람의 최신 저장 응답을 함께 본다. `coordinator/lifecycle.rs`의 `update_restart_blockers`는 설정 저장소와 함께 `coordinator/panels.rs`의 `any_user_window`로 열린 창을 확인하고, `UpdateRestartBlockers::is_blocked`는 메모·알람 저장과 빠른 메모 입력을 확인한다. `lifecycle.rs`의 `graceful_quit`은 `begin_quit`으로 저장 작업을 회수하고 창을 닫은 뒤 처음으로 대기한다.
 - 길게 누르기는 `search/render.rs`의 `footer`, `settings_window/page_hold.rs`, `ui/widgets/hold_confirm.rs`에서 확인한다. CSV 재시도는 `slot-persistence`가 검증한다.
 - **Files:** `spec/SettingsPersistence.tla` with `SettingsPersistence.cfg` for the full audit and `SettingsPersistenceFlow.cfg` for the main-flow chart. Both use `spec/view.mjs`.
@@ -57,8 +57,8 @@ TLC 2.19 (rev 5a47802), Temurin 25, one worker, fingerprint 0. Depth includes th
 
 | Run | Generated / distinct states | Depth | Exit |
 | --- | ---: | ---: | --- |
-| Full config | 622,676 / 48,282 | 20 | TLC 0 |
-| Flow config | 88 / 45 | 8 | TLC 0 |
+| Full config | 591,599 / 47,148 | 19 | TLC 0 |
+| Flow config | 93 / 45 | 8 | TLC 0 |
 
 The recorded mutation runs used the full config with only the named rule. All model changes were made in scratch copies. TLC exits 12 for an invariant and 13 for an action property. 목록 충돌에 대한 세 줄은 즉시 반영 설정 실패를 추가하기 전 기록이고, 그 이전 줄은 `ApplySavedExceptList`와 `UseFileList`를 넣기 전 모델의 기록이다.
 
@@ -155,7 +155,7 @@ The flow configuration explores one window, one representative restart-only chan
 
 ## Not covered
 
-- 종료할 때 이미 실패한 설정·정규식·즉시 반영 설정 저장과 창에 남은 편집은 버려진다. 모델은 이를 허용하고 알림 여부를 검사하지 않는다.
+- 설정 창이 닫힌 뒤 실패한 설정·정규식·즉시 반영 설정 저장은 종료를 막지 않는다. 모델은 이때의 알림을 검사하지 않는다.
 - 프리셋 이름, 슬롯 이름, 한글 조합, 빠른 메모와 타이머 입력, 메모·알람 저장 대기와 실패는 외부 재시작을 막지만 모델에 없다. 빠른 메모 입력, 메모 색 입력, 확정하지 않은 진행 조건은 닫기 경고 대상이 아니다.
 - 길게 누르기의 포인터 위치와 시간 측정, 정규식 화면 밖의 길게 누르기는 확인하지 않는다.
 

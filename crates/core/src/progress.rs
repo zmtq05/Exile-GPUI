@@ -114,7 +114,7 @@ impl Default for Progress {
 
 impl Progress {
     pub(crate) fn is_empty(&self) -> bool {
-        !self.has_position()
+        !self.has_position() && self.last_area.is_none()
     }
 
     /// 첫 보이는 단계에서 시작한다. 가이드가 없으면 위치가 없다.

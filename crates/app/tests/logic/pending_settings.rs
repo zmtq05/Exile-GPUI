@@ -316,6 +316,21 @@ fn initial_conflict_marks_both_fields_without_an_edit() {
 }
 
 #[test]
+fn rebase_clears_warning_only_for_changed_paths() {
+    let mut base = Settings::default();
+    base.paths.log_file = "missing.log".into();
+    base.paths.game_dir = "missing".into();
+    let mut model = PendingSettings::new_with(base.clone(), resolve);
+    model.path_checked(SettingKey::LogFile, "missing.log", false);
+    model.path_checked(SettingKey::GameDir, "missing", false);
+    assert_eq!(model.errors().len(), 2);
+    base.paths.log_file = Default::default();
+    model.rebase(std::sync::Arc::new(base));
+    assert_eq!(model.errors().len(), 1);
+    assert_eq!(model.errors()[0].key, Some(SettingKey::GameDir));
+}
+
+#[test]
 fn late_missing_path_result_cannot_warn_for_new_value() {
     let mut model = model();
     model.set(SettingKey::LogFile, PendingValue::Text("old.log".into()));

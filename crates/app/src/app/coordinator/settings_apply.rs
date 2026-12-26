@@ -6,7 +6,7 @@ use exile_core::{
     game_config::GameKeys,
     guide::{
         Guide,
-        sources::{SourceDirs, load_guide},
+        sources::{SourceDirs, load_guide, read_copies},
     },
 };
 use gpui::AsyncApp;
@@ -150,6 +150,7 @@ impl Coordinator {
         let guide_dir = (!self.settings.paths.guide_dir.is_empty())
             .then(|| PathBuf::from(&self.settings.paths.guide_dir));
         let user_dir = self.dirs.user_guide.clone();
+        let copies_file = self.dirs.guide_copies_file.clone();
         let pack = self
             .model
             .read_with(cx, |model, _| Arc::clone(model.session.pack()));
@@ -161,6 +162,7 @@ impl Coordinator {
                     user_dir: &user_dir,
                     pack_dir: &pack.dir,
                 };
+                let _lock = read_copies(&copies_file).map_err(crate::watch::guide_lock_error)?;
                 load_guide(&dirs, &pack)
             })
             .await;
@@ -263,6 +265,30 @@ impl Coordinator {
             Err(notice) => self.windows.notices.push(notice),
         }
     }
+}
+
+#[cfg(test)]
+#[gpui::test]
+async fn guide_enable_requires_the_import_lock(app: &mut gpui::TestAppContext) {
+    let mut c = super::user_window_tests::coordinator(app);
+    let dir = tempfile::tempdir().unwrap();
+    c.dirs = crate::dirs::AppDirs::new(dir.path().into(), Game::Poe1);
+    let lock = c.dirs.guide_copies_file.with_added_extension("lock");
+    std::fs::create_dir_all(&lock).unwrap();
+    std::fs::create_dir_all(&c.dirs.user_guide).unwrap();
+    std::fs::write(
+        c.dirs.user_guide.join("act-1.toml"),
+        include_str!("../../../../core/tests/fixtures/guide/valid/act-1.toml"),
+    )
+    .unwrap();
+    c.model.update(app, |m, _| m.session.disable_guide());
+    let mut cx = app.to_async();
+    c.apply_guide_switch(&mut cx, false).await;
+    assert!(!c.model.read_with(app, |m, _| m.session.guide_enabled()));
+    std::fs::remove_dir(lock).unwrap();
+    Arc::make_mut(&mut c.settings).guide.enabled = true;
+    c.apply_guide_switch(&mut cx, false).await;
+    assert!(c.model.read_with(app, |m, _| m.session.guide_enabled()));
 }
 
 #[cfg(test)]
