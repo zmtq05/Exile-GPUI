@@ -82,6 +82,7 @@ fn first_connect_notice(game: GameKind, menu_key: Option<&Hotkey>) -> UiNotice {
 }
 
 const FULLSCREEN_CHECK_INTERVAL: Duration = Duration::from_secs(2);
+const ELEVATION_NOTICE: &str = "elevation";
 
 /// 독점 전체 화면이 된 순간에만 알린다. 계속 독점 전체 화면이면 다시 알리지 않는다.
 const EXCLUSIVE_FULLSCREEN_NOTICE: &str = "exclusive-fullscreen";
@@ -204,9 +205,27 @@ impl LogCutoff {
 }
 
 impl super::AttachmentHealth {
-    fn reset_detached(&mut self) {
-        self.game_elevated = false;
+    fn set_game_elevated(&mut self, elevated: bool, notices: &mut super::NoticeWindows) {
+        self.game_elevated = elevated;
+        if elevated {
+            notices.push(UiNotice::new(
+                ELEVATION_NOTICE,
+                "게임이 관리자 권한으로 실행 중이라 단축키, 붙여넣기가 막힙니다. Exile-GPUI도 관리자 권한으로 실행하세요",
+                NoticeLevel::Error,
+            ));
+        } else {
+            notices.remove(ELEVATION_NOTICE);
+        }
+    }
+
+    fn reset_detached(&mut self, notices: &mut super::NoticeWindows) {
+        self.set_game_elevated(false, notices);
         self.game_exclusive_fullscreen = false;
+        notices.remove(EXCLUSIVE_FULLSCREEN_NOTICE);
+        // 보기 전에 게임이 꺼졌다. 다음 연결에서 다시 정한다.
+        if std::mem::take(&mut self.first_connect_notice_pending) {
+            notices.remove(FIRST_CONNECT_NOTICE);
+        }
     }
 
     fn record_hook_exit(&mut self, at: Instant) {
@@ -400,12 +419,7 @@ impl Coordinator {
         self.edit_quick_note(cx, crate::ui::notepad::QolModel::stop_quick_draft);
         let current = self.attached.take().expect("attached");
         self.reset_map_events();
-        self.health.reset_detached();
-        self.windows.notices.remove(EXCLUSIVE_FULLSCREEN_NOTICE);
-        // 보기 전에 게임이 꺼졌다. 다음 연결에서 다시 정한다.
-        if std::mem::take(&mut self.health.first_connect_notice_pending) {
-            self.windows.notices.remove(FIRST_CONNECT_NOTICE);
-        }
+        self.health.reset_detached(&mut self.windows.notices);
         let cutoff = LogCutoff::now();
         let was_paused = self.log_paused(cx);
         cutoff
@@ -507,8 +521,8 @@ impl Coordinator {
             }
         }
         let scale = game::dpi_scale(game.hwnd);
-        if !elevation::self_elevated() {
-            self.health.game_elevated = match elevation::is_elevated(game.pid) {
+        let game_elevated = !elevation::self_elevated()
+            && match elevation::is_elevated(game.pid) {
                 Ok(elevated) => elevated,
                 Err(error) if error.code().0 as u32 == 0x80070005 => true,
                 Err(_) => {
@@ -516,14 +530,8 @@ impl Coordinator {
                     false
                 }
             };
-            if self.health.game_elevated {
-                self.windows.notices.push(UiNotice::new(
-                    "elevation",
-                    "게임이 관리자 권한으로 실행 중이라 단축키, 붙여넣기가 막힙니다. Exile-GPUI도 관리자 권한으로 실행하세요",
-                    NoticeLevel::Error,
-                ));
-            }
-        }
+        self.health
+            .set_game_elevated(game_elevated, &mut self.windows.notices);
         self.next_attachment_id += 1;
         let attachment_id = self.next_attachment_id;
         let game_kind = self.settings.game;
@@ -561,6 +569,8 @@ impl Coordinator {
                     .spawn(async move { HookThread::start(target, tables, &timing) })
                     .await;
                 if !game::is_alive(&current.game) {
+                    // 연결 도중 게임이 꺼지면 detach_game을 거치지 않는다.
+                    self.health.reset_detached(&mut self.windows.notices);
                     current.hook = created.ok().map(|(hook, _)| Rc::new(hook));
                     current.stop(cx).await;
                     return;
@@ -873,14 +883,35 @@ fn first_connect_notice_names_the_game_and_the_quick_menu_key() {
 
 #[cfg(test)]
 #[test]
+fn detach_drops_unseen_elevation_warning_but_keeps_other_notices() {
+    let mut health = super::AttachmentHealth::default();
+    let mut notices = super::NoticeWindows::default();
+    health.set_game_elevated(true, &mut notices);
+    notices
+        .queue_mut()
+        .push(UiNotice::new("other", "다른 알림", NoticeLevel::Info), None);
+    assert_eq!(notices.delivery(ELEVATION_NOTICE), NoticeDelivery::Waiting);
+
+    health.reset_detached(&mut notices);
+    assert!(!health.game_elevated);
+    assert_eq!(notices.delivery(ELEVATION_NOTICE), NoticeDelivery::Gone);
+
+    // 이전 게임의 붙여넣기 결과가 연결 해제 뒤 도착할 수도 있다.
+    notices
+        .queue_mut()
+        .push(crate::paste::PasteOutcome::elevation_notice(), None);
+    assert_eq!(notices.delivery(ELEVATION_NOTICE), NoticeDelivery::Waiting);
+    health.set_game_elevated(false, &mut notices);
+    assert_eq!(notices.delivery(ELEVATION_NOTICE), NoticeDelivery::Gone);
+    assert_eq!(notices.delivery("other"), NoticeDelivery::Waiting);
+}
+
+#[cfg(test)]
+#[test]
 fn only_a_first_connect_notice_that_was_shown_is_remembered() {
     let mut health = super::AttachmentHealth {
-        game_elevated: false,
-        game_exclusive_fullscreen: false,
-        game_restart_failed: false,
-        hook_restarts: Vec::new(),
-        hook_reconnect_blocked: false,
         first_connect_notice_pending: true,
+        ..Default::default()
     };
     assert!(!health.take_first_connect_shown(NoticeDelivery::Waiting));
     assert!(health.first_connect_notice_pending);
