@@ -4,13 +4,14 @@ use std::{
     fmt::Write as _,
     fs::File,
     future::{Pending, pending},
-    io::Write,
+    io::{self, Write},
     path::Path,
     pin::pin,
     time::Duration,
 };
 
-use anyhow::{Result, ensure};
+use crate::startup_messages::LogDetail as _;
+use anyhow::{Context as _, Result, ensure};
 use exile_core::datapack::install::{InstallCancellation, InstallError};
 use futures::{
     AsyncReadExt as _,
@@ -24,6 +25,7 @@ use sha2::{Digest, Sha256};
 const MANIFEST_BYTES: u64 = 64 * 1024;
 pub(crate) const MANIFEST_DEADLINE: Duration = Duration::from_secs(5);
 const FILE_READ_TIMEOUT: Duration = Duration::from_secs(30);
+const RETRY_DELAY: Duration = Duration::from_millis(if cfg!(test) { 0 } else { 500 });
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FailureKind {
@@ -46,20 +48,117 @@ impl std::fmt::Display for Failure {
 
 impl std::error::Error for Failure {}
 
-fn fail(kind: FailureKind, message: &'static str) -> anyhow::Error {
-    Failure { kind, message }.into()
+fn fail(kind: FailureKind, message: &'static str) -> Failure {
+    Failure { kind, message }
 }
 
-pub(crate) fn network(message: &'static str) -> anyhow::Error {
+pub(crate) fn network(message: &'static str) -> Failure {
     fail(FailureKind::Network, message)
 }
 
 pub(crate) fn invalid(message: &'static str) -> anyhow::Error {
-    fail(FailureKind::Invalid, message)
+    fail(FailureKind::Invalid, message).into()
 }
 
 pub(crate) fn local(message: &'static str) -> anyhow::Error {
-    fail(FailureKind::Local, message)
+    fail(FailureKind::Local, message).into()
+}
+
+#[derive(Debug)]
+struct Transport {
+    causes: String,
+    /// 다시 받아도 같은 이유로 실패한다.
+    permanent: bool,
+}
+
+impl std::fmt::Display for Transport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.causes)
+    }
+}
+
+const REDIRECT_ERROR: &str = "error following redirect";
+
+/// HTTP 라이브러리가 형을 공개하지 않은 오류의 문구. 주소나 이름이 섞이지 않는 것만 둔다.
+const SAFE_TEXTS: &[&str] = &[
+    "operation timed out",
+    "error sending request",
+    "builder error",
+    REDIRECT_ERROR,
+    "too many redirects",
+    "error decoding response body",
+    "request or response body error",
+    "client error (Connect)",
+    "client error (SendRequest)",
+    "dns error",
+    "tcp connect error",
+    "deadline has elapsed",
+    "end of file before message length reached",
+    "tls handshake eof",
+    "proxy authentication required",
+    "proxy headers too long for tunnel",
+    "unsuccessful tunnel",
+    "unexpected eof while tunneling",
+];
+
+// 원문에는 서명된 URL이나 사용자 경로가 들어갈 수 있어 오류 종류만 남긴다.
+fn transport(error: impl Into<anyhow::Error>) -> anyhow::Error {
+    let error = error.into();
+    let mut causes = Vec::new();
+    let mut permanent = false;
+    let mut next: Option<&(dyn std::error::Error + 'static)> = Some(error.as_ref());
+    while let Some(cause) = next {
+        next = cause.source();
+        causes.push(if let Some(io) = cause.downcast_ref::<io::Error>() {
+            // `io::Error::source`는 감싼 오류를 건너뛰고 그 오류의 원인을 준다.
+            next = io.get_ref().map(|inner| inner as _);
+            io.log_detail()
+        } else if let Some(http) = cause.downcast_ref::<hyper::Error>() {
+            http.to_string()
+        } else if let Some(tls) = cause.downcast_ref::<rustls::Error>() {
+            permanent |= matches!(tls, rustls::Error::InvalidCertificate(_));
+            tls_label(tls).into()
+        } else if cause.is::<http_client::http::header::InvalidHeaderValue>() {
+            "invalid header value".into()
+        } else if cause.is::<tokio::task::JoinError>() {
+            "JoinError".into()
+        } else {
+            let text = cause.to_string();
+            let kind = text.split(" for url (").next().unwrap_or_default();
+            permanent |= kind == REDIRECT_ERROR;
+            if SAFE_TEXTS.contains(&kind) {
+                kind.into()
+            } else {
+                "unknown error".into()
+            }
+        });
+    }
+    anyhow::Error::msg(Transport {
+        causes: causes.join(" -> "),
+        permanent,
+    })
+}
+
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "rustls의 non_exhaustive enum이라 변형이 계속 늘어난다"
+)]
+fn tls_label(error: &rustls::Error) -> &'static str {
+    use rustls::{CertificateError::*, Error::InvalidCertificate};
+
+    match error {
+        InvalidCertificate(Expired | ExpiredContext { .. }) => "certificate expired",
+        InvalidCertificate(UnknownIssuer) => "certificate issuer unknown",
+        InvalidCertificate(NotValidForName | NotValidForNameContext { .. }) => {
+            "certificate name mismatch"
+        }
+        InvalidCertificate(_) => "certificate rejected",
+        _ => "TLS error",
+    }
+}
+
+fn disk(message: &'static str, error: io::Error) -> anyhow::Error {
+    anyhow::Error::msg(error.log_detail()).context(fail(FailureKind::Local, message))
 }
 
 pub struct UpdateControl {
@@ -117,24 +216,54 @@ impl Cancelled {
     }
 }
 
-/// 작은 목록 파일을 통째로 읽는다.
+/// 전송이 끊기면 처음부터 한 번만 다시 받는다. `restarting`은 기다리기 전에 부른다.
+async fn retry_once<T>(
+    what: &str,
+    delay: Duration,
+    restarting: impl Fn(),
+    attempt: impl AsyncFn() -> Result<T>,
+) -> Result<T> {
+    match attempt().await {
+        Err(error)
+            if error
+                .downcast_ref::<Transport>()
+                .is_some_and(|cause| !cause.permanent) =>
+        {
+            log::warn!("{what} 다운로드 재시도: {error:#}");
+            restarting();
+            tokio::time::sleep(delay).await;
+            attempt().await
+        }
+        result => result,
+    }
+}
+
+/// 작은 목록 파일을 통째로 읽는다. 다시 받는 시간까지 `MANIFEST_DEADLINE` 안에 끝난다.
 pub(crate) fn manifest(
     client: &ReqwestClient,
     url: &str,
     cancelled: &Cancelled,
 ) -> Result<Vec<u8>> {
-    cancelled.wait_for(async {
-        let body = response_body(client, url, Some(MANIFEST_DEADLINE)).await?;
+    let _runtime = reqwest_client::runtime().enter();
+    let attempt = async || {
+        let body = response_body(client, url).await?;
         let mut bytes = Vec::new();
         body.take(MANIFEST_BYTES + 1)
             .read_to_end(&mut bytes)
             .await
-            .map_err(|_| network("목록을 읽지 못했습니다"))?;
+            .map_err(transport)
+            .context(network("목록을 읽지 못했습니다"))?;
         ensure!(
             bytes.len() as u64 <= MANIFEST_BYTES,
             invalid("목록 크기가 제한을 넘었습니다")
         );
         Ok(bytes)
+    };
+    cancelled.wait_for(async {
+        let tries = retry_once("목록", RETRY_DELAY, || {}, attempt);
+        tokio::time::timeout(MANIFEST_DEADLINE, tries)
+            .await
+            .context(network("서버에 연결하지 못했습니다"))?
     })
 }
 
@@ -157,16 +286,14 @@ pub(crate) fn file(
     let _runtime = reqwest_client::runtime().enter();
     let client =
         ReqwestClient::proxy_user_agent_and_read_timeout(None, user_agent, Some(FILE_READ_TIMEOUT))
-            .map_err(|_| network("HTTP 클라이언트를 초기화하지 못했습니다"))?;
-    let mut shown = 0;
-    let on_bytes = |received: u64| {
-        let step = received >> 20;
-        if step != shown || received == expected.size {
-            shown = step;
-            progress(received);
-        }
-    };
-    cancelled.wait_for(verified_file(&client, expected, destination, on_bytes))
+            .map_err(transport)
+            .context(network("HTTP 클라이언트를 초기화하지 못했습니다"))?;
+    cancelled.wait_for(retry_once(
+        "ZIP",
+        RETRY_DELAY,
+        || progress(0),
+        async || verified_file(&client, expected, destination, &progress).await,
+    ))
 }
 
 pub(crate) fn progress_text(received: u64, total: u64) -> String {
@@ -183,26 +310,20 @@ pub(crate) fn fraction(received: u64, total: u64) -> f32 {
     received.min(total) as f32 / total.max(1) as f32
 }
 
-async fn response_body(
-    client: &ReqwestClient,
-    url: &str,
-    deadline: Option<Duration>,
-) -> Result<AsyncBody> {
+async fn response_body(client: &ReqwestClient, url: &str) -> Result<AsyncBody> {
     let request = Request::get(url)
         .follow_redirects(RedirectPolicy::FollowLimit(5))
-        .when_some(deadline, |request, deadline| request.timeout(deadline))
         .body(AsyncBody::empty())
-        .map_err(|_| network("요청 주소가 올바르지 않습니다"))?;
+        .context(network("요청 주소가 올바르지 않습니다"))?;
     let response = client
         .send(request)
         .await
-        .map_err(|_| network("서버에 연결하지 못했습니다"))?;
+        .map_err(transport)
+        .context(network("서버에 연결하지 못했습니다"))?;
     if !response.status().is_success() {
-        log::warn!(
-            "업데이트 서버가 HTTP {}로 응답했습니다",
-            response.status().as_u16()
+        return Err(
+            anyhow::Error::msg(response.status()).context(network("서버가 오류로 응답했습니다"))
         );
-        return Err(network("서버가 오류로 응답했습니다"));
     }
     Ok(response.into_body())
 }
@@ -211,13 +332,14 @@ async fn verified_file(
     client: &ReqwestClient,
     expected: &Expected<'_>,
     destination: &Path,
-    mut on_bytes: impl FnMut(u64),
+    progress: impl Fn(u64),
 ) -> Result<()> {
     let size_mismatch = || invalid("ZIP 크기가 목록과 일치하지 않습니다");
-    let mut body = response_body(client, expected.url, None)
+    let mut body = response_body(client, expected.url)
         .await?
         .take(expected.size + 1);
-    let mut file = File::create_new(destination).map_err(|_| local("ZIP을 만들지 못했습니다"))?;
+    let mut file =
+        File::create(destination).map_err(|error| disk("ZIP을 만들지 못했습니다", error))?;
     let mut hash = Sha256::new();
     let mut buffer = [0; 16 * 1024];
     let mut bytes = 0;
@@ -225,17 +347,21 @@ async fn verified_file(
         let count = body
             .read(&mut buffer)
             .await
-            .map_err(|_| network("ZIP을 받지 못했습니다"))?;
+            .map_err(transport)
+            .context(network("ZIP을 받지 못했습니다"))?;
         if count == 0 {
             break;
         }
+        let previous = bytes;
         bytes += count as u64;
         ensure!(bytes <= expected.size, size_mismatch());
         let chunk = &buffer[..count];
         hash.update(chunk);
         file.write_all(chunk)
-            .map_err(|_| local("ZIP을 저장하지 못했습니다"))?;
-        on_bytes(bytes);
+            .map_err(|error| disk("ZIP을 저장하지 못했습니다", error))?;
+        if previous >> 20 != bytes >> 20 || bytes == expected.size {
+            progress(bytes);
+        }
     }
     ensure!(bytes == expected.size, size_mismatch());
     let mut actual = String::with_capacity(64);
@@ -246,5 +372,106 @@ async fn verified_file(
         actual.eq_ignore_ascii_case(expected.sha256),
         invalid("ZIP 해시가 일치하지 않습니다")
     );
-    file.flush().map_err(|_| local("ZIP을 저장하지 못했습니다"))
+    file.flush()
+        .map_err(|error| disk("ZIP을 저장하지 못했습니다", error))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+    use futures::FutureExt as _;
+    use rustls::{CertificateError, pki_types::ServerName};
+
+    #[test]
+    fn transport_failures_name_safe_causes_and_retry_only_temporary_ones() {
+        const PRIVATE: &str = "private-host.example";
+        let tls = |error| {
+            let handshake = io::Error::new(io::ErrorKind::InvalidData, error);
+            anyhow::Error::new(io::Error::other(handshake))
+        };
+        let certificate = |error| tls(rustls::Error::InvalidCertificate(error));
+        let other = |text: String| anyhow::Error::new(io::Error::other(text));
+        for (error, causes, tries) in [
+            (
+                certificate(CertificateError::Expired),
+                "Other -> InvalidData -> certificate expired",
+                1,
+            ),
+            (
+                certificate(CertificateError::UnknownIssuer),
+                "Other -> InvalidData -> certificate issuer unknown",
+                1,
+            ),
+            (
+                certificate(CertificateError::NotValidForNameContext {
+                    expected: ServerName::try_from(PRIVATE).unwrap(),
+                    presented: vec![PRIVATE.into()],
+                }),
+                "Other -> InvalidData -> certificate name mismatch",
+                1,
+            ),
+            (
+                certificate(CertificateError::Revoked),
+                "Other -> InvalidData -> certificate rejected",
+                1,
+            ),
+            (
+                tls(rustls::Error::General(PRIVATE.into())),
+                "Other -> InvalidData -> TLS error",
+                2,
+            ),
+            (
+                other("proxy authentication required".into()),
+                "Other -> proxy authentication required",
+                2,
+            ),
+            (other(PRIVATE.into()), "Other -> unknown error", 2),
+            (
+                other(format!("{REDIRECT_ERROR} for url (https://{PRIVATE}/)")),
+                "Other -> error following redirect",
+                1,
+            ),
+        ] {
+            let error = transport(error);
+            assert_eq!(error.to_string(), causes);
+            let _runtime = reqwest_client::runtime().enter();
+            let error = Cell::new(Some(error));
+            let count = Cell::new(0);
+            let result = block_on(retry_once(
+                "시험",
+                Duration::ZERO,
+                || {},
+                async || {
+                    count.set(count.get() + 1);
+                    error.take().map_or(Ok(()), Err)
+                },
+            ));
+            assert_eq!(count.get(), tries, "{causes}");
+            assert_eq!(result.is_ok(), tries == 2, "{causes}");
+        }
+    }
+
+    #[test]
+    fn cancelling_during_the_retry_wait_stops_before_the_next_try() {
+        let _runtime = reqwest_client::runtime().enter();
+        let (control, cancelled) = UpdateControl::new();
+        let tries = Cell::new(0);
+        let mut download = pin!(retry_once(
+            "시험",
+            Duration::from_secs(5),
+            || {},
+            async || {
+                tries.set(tries.get() + 1);
+                Err::<(), _>(transport(io::Error::from(io::ErrorKind::ConnectionReset)))
+            }
+        ));
+        // 스레드를 막는 대기라면 여기서 두 번째 시도까지 끝난다.
+        assert!(download.as_mut().now_or_never().is_none());
+        assert!(control.cancel());
+        let error = cancelled.wait_for(download).unwrap_err();
+        assert_eq!(error.downcast_ref(), Some(&InstallError::Cancelled));
+        assert_eq!(tries.get(), 1);
+    }
 }

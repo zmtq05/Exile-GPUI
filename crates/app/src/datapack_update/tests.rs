@@ -30,6 +30,8 @@ const DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 #[derive(Clone)]
 enum Reply {
     Body(Vec<u8>),
+    CutFirst(Vec<u8>),
+    Disconnect,
     Status(u16),
     Stall {
         head: Vec<u8>,
@@ -136,12 +138,22 @@ fn serve(
         .unwrap_or("/")
         .trim_start_matches('/')
         .to_owned();
-    requests.lock().unwrap().push(path.clone());
+    let first = {
+        let mut seen = requests.lock().unwrap();
+        let first = !seen.contains(&path);
+        seen.push(path.clone());
+        first
+    };
     let ok = |length: usize| {
         format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n")
     };
     let wrote_all = match routes.get(&path).cloned().unwrap_or(Reply::Status(404)) {
         Reply::Body(body) => write_chunked(&mut stream, ok(body.len()).as_bytes(), &body),
+        Reply::CutFirst(body) => {
+            let len = if first { body.len() / 2 } else { body.len() };
+            write_chunked(&mut stream, ok(body.len()).as_bytes(), &body[..len])
+        }
+        Reply::Disconnect => return,
         Reply::Status(code) => write_chunked(
             &mut stream,
             format!("HTTP/1.1 {code} Test\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
@@ -313,6 +325,123 @@ fn run(home: &Path, server: &Server) -> Result<Option<UiNotice>> {
     with_job(home, &server.base, |_, _| {}, |job| job.first_install())
 }
 
+#[test]
+fn first_install_restarts_a_cut_manifest_and_a_cut_zip_once() {
+    let home = tempfile::tempdir().unwrap();
+    let new = release(NEW_PATCH);
+    let Reply::Body(list) = manifest(&new.entry) else {
+        unreachable!()
+    };
+    let server = Server::start(routes(Reply::CutFirst(list), Reply::CutFirst(new.zip)));
+    let starts = std::cell::Cell::new(0);
+    with_job(
+        home.path(),
+        &server.base,
+        |_, state| {
+            if matches!(state, UpdateState::Downloading { received: 0, .. }) {
+                starts.set(starts.get() + 1);
+            }
+        },
+        |job| job.first_install(),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(installed_patch(home.path()), NEW_PATCH);
+    assert_eq!(server.request_count("manifest.json"), 2);
+    assert_eq!(server.request_count(ZIP_FILE), 2);
+    assert_eq!(starts.get(), 2);
+}
+
+#[test]
+fn download_logs_each_failure_once_without_private_details() {
+    use crate::app_update::{AppSource, AppUpdateState};
+    use exile_core::app_release::AppFolder;
+
+    // 다른 시험이 쓰는 전역 로거를 건드리지 않는다.
+    const CHILD: &str = "EXILE_TEST_DOWNLOAD_LOG";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", thread::current().name().unwrap(), "--nocapture"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let log = String::from_utf8(output.stderr).unwrap();
+        assert!(output.status.success(), "{log}");
+        assert!(!log.contains("private-"), "{log}");
+        let lines: Vec<_> = log.lines().collect();
+        assert_eq!(lines.len(), 7, "{log}");
+        assert!(
+            lines[0].contains("INFO") && lines[0].contains("404"),
+            "{log}"
+        );
+        assert!(lines[1..].iter().all(|line| line.contains("WARN")), "{log}");
+        assert!(
+            lines[1].contains("503") && lines[2].contains("404"),
+            "{log}"
+        );
+        assert!(lines[3].contains("UnexpectedEof"), "{log}");
+        for line in &lines[4..6] {
+            assert!(
+                line.contains("서버에 연결하지 못했습니다") && line.contains("connection"),
+                "{log}"
+            );
+        }
+        assert!(lines[6].contains("header"), "{log}");
+        return;
+    }
+    env_logger::Builder::new()
+        .filter_module("exile_app", log::LevelFilter::Info)
+        .init();
+    let home = tempfile::tempdir().unwrap();
+    for code in [404, 503] {
+        let server = Server::start(HashMap::from([(
+            "latest/download/app-manifest.json".into(),
+            Reply::Status(code),
+        )]));
+        let app = AppSource {
+            folder: AppFolder::new(home.path().join("private-app.exe")),
+            version: "0.1.0",
+            client: client(),
+            user_agent: "exile-gpui-test".into(),
+            releases_url: server.base.clone(),
+        };
+        let (control, cancelled) = UpdateControl::new();
+        assert!(matches!(
+            app.stage_update(&control, &cancelled, &|_| {}),
+            AppUpdateState::CheckFailed(_)
+        ));
+    }
+    let server = Server::start(HashMap::new());
+    run(home.path(), &server).unwrap_err();
+    let new = release(NEW_PATCH);
+    let server = Server::start(routes(manifest(&new.entry), Reply::CutFirst(new.zip)));
+    run(home.path(), &server).unwrap().unwrap();
+
+    let base = "private-path?token=private-query";
+    let zip = format!("{base}{ZIP_FILE}");
+    let server = Server::start(HashMap::from([
+        (format!("{base}manifest.json"), manifest(&new.entry)),
+        (zip.clone(), Reply::Disconnect),
+    ]));
+    with_job(
+        home.path(),
+        &format!("{}{base}", server.base),
+        |_, _| {},
+        |job| job.first_install(),
+    )
+    .unwrap_err();
+    assert_eq!(server.request_count(&zip), 2);
+
+    let server = Server::start(routes(manifest(&new.entry), Reply::Status(500)));
+    let mut source = source(home.path(), &server.base);
+    source.user_agent = "private-name\n".into();
+    let (control, cancelled) = UpdateControl::new();
+    PackJob::new(&source, &control, cancelled, &|_| {})
+        .first_install()
+        .unwrap_err();
+    assert!(!server.requested(ZIP_FILE));
+}
+
 fn live(home: &Path) -> PathBuf {
     home.join(datapack_dir_name(Game::Poe1))
 }
@@ -398,7 +527,7 @@ fn first_install_failures_name_the_game_and_one_recovery_step() {
 fn update_errors_sort_into_failure_kinds() {
     use FailureKind::*;
     for (error, kind) in [
-        (download::network("x"), Network),
+        (download::network("x").into(), Network),
         (anyhow!("unknown"), Network),
         (download::invalid("x"), Invalid),
         (anyhow::Error::new(ManifestError::Invalid), Invalid),
@@ -1173,6 +1302,7 @@ fn manifest_timeout_covers_headers_and_an_incomplete_body() {
         });
         ready.recv_timeout(Duration::from_secs(10)).unwrap();
         let state = result.recv_timeout(download::MANIFEST_DEADLINE + Duration::from_secs(3));
+        assert_eq!(server.request_count("manifest.json"), 1);
         drop(server);
         worker.join().unwrap();
         assert!(
@@ -1208,6 +1338,7 @@ fn broken_downloads_keep_the_old_pack_and_fail_first_install() {
         let states = background(home.path(), &server.base);
         let last = finished(&states);
         if server.requested(ZIP_FILE) {
+            assert_eq!(server.request_count(ZIP_FILE), 1);
             assert!(matches!(last, UpdateState::Failed(_)), "{states:?}");
             assert_eq!(last.notice().unwrap().text, KEPT_PACK);
         } else {
@@ -1221,6 +1352,9 @@ fn broken_downloads_keep_the_old_pack_and_fail_first_install() {
         let empty = tempfile::tempdir().unwrap();
         let error = run(empty.path(), &server).unwrap_err().to_string();
         assert!(error.starts_with(advice), "{error}");
+        if server.requested(ZIP_FILE) {
+            assert_eq!(server.request_count(ZIP_FILE), 2);
+        }
         assert!(!live(empty.path()).exists());
     }
 }
@@ -1231,6 +1365,26 @@ fn local_install_failures_keep_the_pack_or_point_at_the_folder() {
 
     let new = release(NEW_PATCH);
     let server = Server::start(routes(manifest(&new.entry), Reply::Body(new.zip.clone())));
+
+    let dir = tempfile::tempdir().unwrap();
+    let destination = dir.path().join("private-user").join("pack.zip");
+    let (_control, cancelled) = UpdateControl::new();
+    let error = download::file(
+        "test",
+        &Expected {
+            url: &format!("{}{ZIP_FILE}", server.base),
+            size: new.zip.len() as u64,
+            sha256: &sha256(&new.zip),
+        },
+        &destination,
+        &cancelled,
+        |_| {},
+    )
+    .unwrap_err();
+    assert_eq!(server.request_count(ZIP_FILE), 1);
+    assert_eq!(error.to_string(), "ZIP을 만들지 못했습니다");
+    assert!(format!("{error:#}").contains("NotFound"), "{error:#}");
+    assert!(!format!("{error:#}").contains("private-user"));
 
     let home = home_with(&release(OLD_PATCH));
     fs::write(staging_home(home.path(), Game::Poe1), b"").unwrap();
