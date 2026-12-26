@@ -399,7 +399,7 @@ impl Coordinator {
         }
     }
 
-    pub(super) fn any_user_window(&self, cx: &AsyncApp, include_tab: bool) -> bool {
+    pub(super) fn any_user_window(&self, cx: &AsyncApp, include_pictures: bool) -> bool {
         use SurfaceKind::*;
         let overlays = &self.overlays;
         let qol = &self.qol.model;
@@ -419,7 +419,7 @@ impl Coordinator {
             Acquire => overlays.acquire.is_some(),
             GemLinks => overlays.gem_links.is_some(),
             Essence => overlays.essence_table.is_some(),
-            Layout => overlays.guide_hint.displayed(include_tab),
+            Layout => include_pictures && overlays.guide_hint.displayed(),
             Search => self.menu_state.open.is_some(),
             QuickNote => attached && qol.read_with(cx, |q, _| q.has_quick_draft()),
             Calibration => self.calibration.phase.editor_id().is_some(),
@@ -454,8 +454,7 @@ impl Coordinator {
             None
         };
         let tab = self.overlays.hold_view.as_ref();
-        // 모아 보기로 띄운 창만으로는 이미 숨은 가이드를 다시 띄우지 않는다. 전경을 잃으면 모아 보기가
-        // 배치도보다 먼저 끝나므로 배치도는 따로 뺀다.
+        // 모아 보기나 전용 키로 띄운 그림은 보이는 가이드만 붙잡는다.
         let user_window_open = fade_timeout.is_some()
             && (self.shown.guide || tab.is_none())
             && self.any_user_window(cx, self.shown.guide);
