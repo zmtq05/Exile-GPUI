@@ -85,6 +85,7 @@ struct Fake {
     private_saved: bool,
     set_restored: Option<bool>,
     now: std::time::Instant,
+    rendered_on_save: u32,
     replace_after_save: bool,
     replace_after_publish: bool,
     replace_after_sleep: bool,
@@ -126,6 +127,7 @@ impl Fake {
             private_saved: false,
             set_restored: None,
             now: gpui::TestDispatcher::new(0).now(),
+            rendered_on_save: 0,
             replace_after_save: false,
             replace_after_publish: false,
             replace_after_sleep: false,
@@ -146,13 +148,15 @@ impl PasteBackend for Fake {
         }
         self.modifiers
     }
-    fn save_with_sequence(&mut self) -> Result<(Self::Saved, u32), ClipboardError> {
+    fn save_with_sequence(&mut self) -> Result<(Self::Saved, [u32; 2]), ClipboardError> {
         self.record(Call::Save);
         if let Some(error) = self.save_error {
             Err(error)
         } else {
             let saved = *self.clipboard.lock().unwrap();
-            let seq = self.sequence;
+            let opened = self.sequence;
+            self.sequence += std::mem::take(&mut self.rendered_on_save);
+            let seq = [opened, self.sequence];
             if self.replace_after_save {
                 *self.clipboard.lock().unwrap() = Some("new user copy");
                 self.sequence = 7;
@@ -522,6 +526,40 @@ fn queued_write_keeps_a_new_user_copy_but_follows_our_restore() {
             assert_eq!(outcome, PasteOutcome::Written { label });
             assert_eq!(*clipboard.lock().unwrap(), Some("published text"));
         }
+    }
+}
+
+// 지연 게시한 프로그램의 내용은 저장하며 읽을 때 번호가 바뀐다.
+#[test]
+fn writes_follow_a_clipboard_rendered_while_it_was_saved() {
+    let mut fake = Fake::new();
+    fake.rendered_on_save = 2;
+    let (worker, rx) = start(fake);
+    worker.write("맵 요약".into(), "요약을", 5);
+    assert_eq!(receive(&rx), PasteOutcome::Written { label: "요약을" });
+
+    for copy in [false, true] {
+        let mut fake = Fake::new();
+        fake.rendered_on_save = 2;
+        let (entered, waiting) = mpsc::channel();
+        let (release, gate) = mpsc::channel();
+        fake.modifiers_blocked = Some((entered, gate));
+        let (worker, rx) = start(fake);
+        if copy {
+            worker.copy(1, 0);
+        } else {
+            worker.submit(request(1, "chaos"));
+        }
+        waiting.recv_timeout(Duration::from_secs(10)).unwrap();
+        worker.write("맵 요약".into(), "요약을", 5);
+        release.send(()).unwrap();
+        receive(&rx);
+        worker.stop();
+        assert_eq!(
+            receive(&rx),
+            PasteOutcome::Written { label: "요약을" },
+            "복사 {copy}"
+        );
     }
 }
 
