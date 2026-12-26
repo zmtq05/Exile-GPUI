@@ -45,6 +45,7 @@ impl Config {
             <[Profile; 5]>::deserialize(deserializer).map(Some)
         }
 
+        let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
         let mut saved: SavedConfig = serde_json::from_slice(bytes)?;
         // 예전 조각 탭 이름으로 저장한 북마크도 수량을 유지한다.
         if game == Game::Poe2

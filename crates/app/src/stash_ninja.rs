@@ -29,6 +29,7 @@ pub(crate) fn layout(game: Game) -> &'static Layout {
 /// 읽거나 옮기지 못하면 `Err`이고, 원본을 덮지 않게 부르는 쪽이 고치기를 막는다.
 pub(crate) fn load_config(dir: &Path, game: Game) -> Result<Config, String> {
     const FAILED: &str = "보관함 시세 탭 설정을 읽지 못했습니다. 파일 접근 권한을 확인하세요";
+    const BACKUP_EXISTS: &str = "이전 복구 파일이 이미 있습니다. stash_ninja.json.bad를 다른 곳에 보관한 뒤 다시 시도하세요.";
     let path = config_path(dir);
     let bytes = match std::fs::read(&path) {
         Ok(bytes) => bytes,
@@ -39,9 +40,22 @@ pub(crate) fn load_config(dir: &Path, game: Game) -> Result<Config, String> {
         Ok(config) => Ok(config),
         Err(parse) => {
             let bad = path.with_extension("json.bad");
-            std::fs::rename(&path, &bad).map_err(|error| {
+            #[cfg(windows)]
+            let moved = exile_platform::file_id::move_noreplace(&path, &bad);
+            #[cfg(not(windows))]
+            let moved = tempfile::TempPath::try_from_path(path).and_then(|mut file| {
+                file.disable_cleanup(true);
+                file.persist_noclobber(&bad).map_err(|error| error.error)
+            });
+            moved.map_err(|error| {
                 log::warn!("보관함 시세 설정 해석: {parse}");
-                crate::startup_messages::report_error(FAILED, error)
+                let message = if error.kind() == std::io::ErrorKind::AlreadyExists && bad.is_file()
+                {
+                    BACKUP_EXISTS
+                } else {
+                    FAILED
+                };
+                crate::startup_messages::report_error(message, error)
             })?;
             log::warn!("보관함 시세 설정 해석: {parse}. stash_ninja.json.bad로 옮김");
             Ok(Config::new(game))
@@ -95,6 +109,51 @@ mod tests {
             config.tabs[&Tab::Currency1].profiles,
             default_profiles(Game::Poe1)
         );
+    }
+
+    #[test]
+    fn stash_config_with_bom_keeps_bookmarks() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = config_path(dir.path());
+        let bytes = concat!(
+            "\u{feff}",
+            r#"{"tabs":{"breach":{"bookmarking":true,"bookmarks":[{"breach splinter":2},{},{},{},{}]}}}"#
+        );
+        std::fs::write(&path, bytes).unwrap();
+        let config = load_config(dir.path(), Game::Poe2).unwrap();
+        let tab = &config.tabs[&Tab::Breach];
+        assert!(tab.bookmarking);
+        assert_eq!(tab.bookmarks[0]["breach splinter"], 2);
+        assert_eq!(std::fs::read_to_string(path).unwrap(), bytes);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn stash_recovery_keeps_read_only_attributes_on_collision() {
+        use std::os::windows::fs::MetadataExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = config_path(dir.path());
+        std::fs::write(&path, "{").unwrap();
+        std::fs::write(path.with_extension("json.bad"), "previous").unwrap();
+        let mut permissions = path.metadata().unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&path, permissions).unwrap();
+        let before = path.metadata().unwrap().file_attributes();
+        let error = load_config(dir.path(), Game::Poe2).unwrap_err();
+        assert_eq!(path.metadata().unwrap().file_attributes(), before);
+        assert!(error.contains("stash_ninja.json.bad"), "{error}");
+    }
+
+    #[test]
+    fn stash_config_recovery_keeps_both_broken_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = config_path(dir.path());
+        let backup = path.with_extension("json.bad");
+        std::fs::write(&path, "{").unwrap();
+        std::fs::write(&backup, "previous").unwrap();
+        assert!(load_config(dir.path(), Game::Poe2).is_err());
+        assert_eq!(std::fs::read_to_string(backup).unwrap(), "previous");
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "{");
     }
 
     #[test]
