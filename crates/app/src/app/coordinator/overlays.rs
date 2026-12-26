@@ -1758,6 +1758,60 @@ mod tests {
     }
 
     #[test]
+    fn collapsed_pob_notes_leave_the_wheel_to_gem_links() {
+        use crate::{app::windows::PanelMap, overlay::TestHwnd};
+        use exile_core::input::scene::WheelTo;
+        use exile_platform::{Hwnd, window::WindowMode};
+        use gpui::{Modifiers, VisualTestContext};
+        let mut app = gpui::TestAppContext::single();
+        let mut c = super::super::user_window_tests::coordinator(&mut app);
+        let links = TestHwnd::hidden();
+        let notes = TestHwnd::hidden();
+        let button = PhysicalRect {
+            x: 600,
+            width: 48,
+            height: 32,
+            ..LINKS_RECT
+        };
+        for (hwnd, mode, kind, rect) in [
+            (
+                links.hwnd(),
+                WindowMode::Passive,
+                SurfaceKind::GemLinks,
+                LINKS_RECT,
+            ),
+            (
+                notes.hwnd(),
+                WindowMode::Interactive,
+                SurfaceKind::PobNotes,
+                button,
+            ),
+        ] {
+            window::adopt(hwnd, mode, Some(kind)).unwrap();
+            window::place_now(hwnd, rect).unwrap();
+            window::try_show(hwnd).unwrap();
+        }
+        c.windows.hwnds = PanelMap::new(|p| {
+            if p == Panel::PobNotes {
+                notes.hwnd()
+            } else {
+                Hwnd(0)
+            }
+        });
+        let (popup, _model) = links_popup(&mut app, links.hwnd(), |_| {});
+        c.overlays.gem_links = Some(popup);
+        let cx = app.to_async();
+        let wheel = || c.scene(&cx).wheel(button.center());
+        assert!(matches!(wheel(), WheelTo::Sets(_)));
+        let mut visual = VisualTestContext::from_window(c.guide_window, &app);
+        visual.run_until_parked();
+        let toggle = visual.debug_bounds("pob-notes-toggle").unwrap().center();
+        visual.simulate_click(toggle, Modifiers::default());
+        visual.run_until_parked();
+        assert_eq!(wheel(), WheelTo::Pass);
+    }
+
+    #[test]
     fn removed_gem_links_release_the_wheel_while_still_visible() {
         use crate::overlay::TestHwnd;
         use exile_core::{geometry::PhysicalPoint, input::scene::WheelTo};

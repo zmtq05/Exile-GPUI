@@ -707,6 +707,10 @@ impl Coordinator {
                     } else {
                         surface.escape = Escape::Never;
                     }
+                } else if surface.id.kind == SurfaceKind::PobNotes
+                    && !self.pob_notes.read_with(cx, |view, _| view.expanded())
+                {
+                    surface.wheel = Wheel::Covers;
                 } else if surface.id.kind == SurfaceKind::QuickNote {
                     surface.text = self
                         .qol
