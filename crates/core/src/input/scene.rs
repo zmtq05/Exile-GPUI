@@ -1,3 +1,4 @@
+use super::ActionKey;
 use crate::geometry::{PhysicalPoint, PhysicalRect};
 
 macro_rules! surface_kinds {
@@ -72,7 +73,7 @@ impl SurfaceKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DigitTarget {
     Purchase(u64),
-    Layout(u64),
+    Layout(u64, ActionKey),
     Stash(u64),
     CheatSheet(u64),
     Rank(u64),
@@ -82,7 +83,7 @@ impl DigitTarget {
     /// 배치도는 단축키가 아닌 Shift·Ctrl+숫자도 받는다. 나머지는 숫자만 누를 때 받는다.
     pub fn takes_modifiers(self) -> bool {
         match self {
-            Self::Layout(_) => true,
+            Self::Layout(..) => true,
             Self::Purchase(_) | Self::Stash(_) | Self::CheatSheet(_) | Self::Rank(_) => false,
         }
     }
@@ -295,7 +296,9 @@ mod tests {
                     }
                     let claim = match kind {
                         Acquire => Some((4, DigitTarget::Purchase(raised), false)),
-                        Layout => Some((2, DigitTarget::Layout(raised), false)),
+                        Layout => {
+                            Some((2, DigitTarget::Layout(raised, ActionKey::ZoneLayout), false))
+                        }
                         Stash => Some((5, DigitTarget::Stash(raised), false)),
                         CheatSheet => Some((3, DigitTarget::CheatSheet(raised), true)),
                         MapInfo => Some((5, DigitTarget::Rank(raised), true)),

@@ -253,11 +253,16 @@ impl TransientOverlays {
         }
         out.extend(map_tracker.as_ref().and_then(MapTrackerWindow::surface));
         out.extend(menu_widget.as_ref().and_then(OpenMenuWidget::surface));
-        for hold in [&guide_hint.hint, &guide_hint.layout]
-            .into_iter()
-            .filter_map(|p| p.hold.as_ref())
-        {
-            out.extend(hold.windows.iter().filter_map(GuideHintWindow::surface));
+        for (owner, slot) in [
+            (ActionKey::GuideHint, &guide_hint.hint),
+            (ActionKey::ZoneLayout, &guide_hint.layout),
+        ] {
+            let Some(hold) = &slot.hold else { continue };
+            out.extend(
+                hold.windows
+                    .iter()
+                    .filter_map(|window| window.surface(owner)),
+            );
             if let HintStage::Lab(lab) = &hold.stage {
                 out.extend(lab.surface());
             }
@@ -466,10 +471,7 @@ impl HintHold {
 
     fn layout_window(&self) -> Option<&GuideHintWindow> {
         match &self.stage {
-            HintStage::Shown => self
-                .windows
-                .iter()
-                .find(|window| window.layout_keys().is_some()),
+            HintStage::Shown => self.windows.iter().find(|window| window.is_layout()),
             HintStage::Requested
             | HintStage::Loading { .. }
             | HintStage::Ready(_)
@@ -1035,7 +1037,7 @@ mod tests {
         use DigitTarget::*;
         let sheet = digit_surface(SurfaceKind::CheatSheet, 2, 3, CheatSheet(12));
         let map = digit_surface(SurfaceKind::MapInfo, 3, 5, Rank(12));
-        let layout = digit_surface(SurfaceKind::Layout, 4, 2, Layout(12));
+        let layout = digit_surface(SurfaceKind::Layout, 4, 2, Layout(12, ActionKey::ZoneLayout));
         let digit = |stack| Scene::new(stack).digit(1, false, || Some(sheet.rect.center()));
         for (count, owner) in [(0, 0), (2, 12), (0, 12)] {
             let purchase = digit_surface(SurfaceKind::Acquire, 1, count, Purchase(owner));
@@ -1057,13 +1059,13 @@ mod tests {
                         .into_iter()
                         .flatten()
                         .collect();
-                    assert_eq!(digit(stack), Some(Layout(12)));
+                    assert_eq!(digit(stack), Some(Layout(12, ActionKey::ZoneLayout)));
                 }
             }
             assert_eq!(digit(vec![map, purchase]), Some(Rank(12)));
             assert_eq!(
                 digit(vec![
-                    digit_surface(SurfaceKind::Layout, 4, 0, Layout(12)),
+                    digit_surface(SurfaceKind::Layout, 4, 0, Layout(12, ActionKey::ZoneLayout)),
                     map,
                     sheet,
                     purchase
@@ -1091,7 +1093,13 @@ mod tests {
         );
         let hold = hint.layout.hold.as_mut().unwrap();
         hold.windows.push(GuideHintWindow::test_layout(&mut app));
-        assert_eq!(hold.windows[0].layout_keys().unwrap().count, 1);
+        assert_eq!(
+            hold.windows[0]
+                .layout_keys(ActionKey::ZoneLayout)
+                .unwrap()
+                .count,
+            1
+        );
         let mut shown = Vec::new();
         overlays.surfaces(&mut shown);
         assert_eq!(Scene::new(shown).digit(1, false, || None), None);
@@ -1446,13 +1454,16 @@ mod tests {
             let hold = pictures.layout.hold.as_mut().unwrap();
             hold.stage = HintStage::Shown;
             hold.windows.push(GuideHintWindow::test_layout(&mut app));
-            hold.windows[0].layout_keys().unwrap()
+            hold.windows[0].layout_keys(ActionKey::ZoneLayout).unwrap()
         };
         let before = reopen();
         let after = reopen();
         assert_eq!(before.count, 1);
         assert_eq!(after.count, 1);
-        let (DigitTarget::Layout(old), DigitTarget::Layout(new)) = (before.target, after.target)
+        let (
+            DigitTarget::Layout(old, ActionKey::ZoneLayout),
+            DigitTarget::Layout(new, ActionKey::ZoneLayout),
+        ) = (before.target, after.target)
         else {
             panic!("배치도 키 대상")
         };
@@ -1487,7 +1498,7 @@ mod tests {
             )];
             if let Some(hold) = &pictures.layout.hold {
                 shown.extend(hold.windows.iter().map(|w| Surface {
-                    digits: w.layout_keys(),
+                    digits: w.layout_keys(ActionKey::ZoneLayout),
                     ..surface(SurfaceKind::Layout, 2, 2)
                 }));
             }
@@ -1498,7 +1509,10 @@ mod tests {
             )
         };
         let layout = owner(&pictures);
-        assert!(matches!(layout.0, Some(DigitTarget::Layout(_))));
+        assert!(matches!(
+            layout.0,
+            Some(DigitTarget::Layout(_, ActionKey::ZoneLayout))
+        ));
         assert_eq!(layout.1, None, "배치도에 없는 번호는 게임으로 간다");
 
         pictures.layout.hold.as_mut().unwrap().reload();

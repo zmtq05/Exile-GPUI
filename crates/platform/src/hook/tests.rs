@@ -1,3 +1,4 @@
+use super::dispatch::KeySync::{Foreground, Recovery};
 use exile_core::input::scene::{
     Scene, Surface, SurfaceId, SurfaceKind, TextTarget, Wheel, WheelTo,
 };
@@ -62,6 +63,7 @@ fn wheel_state_at(now: u32) -> (State, async_channel::Receiver<HookEvent>) {
             retry_install: false,
             last_reinstall_ms: now,
             win_event: HWINEVENTHOOK(std::ptr::dangling_mut()),
+            desktop_event: HWINEVENTHOOK::default(),
             watchdog_timer: 1,
             deadline_timer: 0,
             pending_key_taps: VecDeque::with_capacity(KEY_TAP_CAPACITY),
@@ -124,7 +126,13 @@ fn an_overlay_taking_the_foreground_counts_once() {
 fn reconcile_counts_a_missed_release_of_a_key_the_game_got() {
     let (mut s, _) = wheel_state();
     for down in [true, true, false, false] {
-        reconcile_keyboard(&mut s, [0; 4], |scan| (scan == 0x3d).then_some(down), 1);
+        reconcile_keyboard(
+            &mut s,
+            [0; 4],
+            |scan| (scan == 0x3d).then_some(down),
+            1,
+            Recovery,
+        );
     }
     assert_eq!(s.stats.take_counts(), recovered(1));
 }
@@ -134,7 +142,7 @@ fn a_consumed_key_still_held_when_focus_leaves_counts_once() {
     let (controls, _rx) = short_long_keyboard();
     controls.watch_calibration(Some(7));
     assert!(key_input(0x1c, true, 100));
-    with_state(|s| reconcile_keyboard(s, [0; 4], |_| Some(false), 101));
+    with_state(|s| reconcile_keyboard(s, [0; 4], |_| Some(false), 101, Recovery));
     assert!(!key_input(0x1c, false, 102));
     with_state(|s| assert_eq!(s.stats.take_counts(), consumed(1)));
 }
@@ -336,9 +344,12 @@ fn digit_snapshot_never_borrows_the_next_owners_unrestricted_region() {
 #[test]
 fn digit_publication_preserves_the_owner_and_caps_the_count() {
     let (controls, rx) = short_long_keyboard();
+    assert!(key_input(0x0f, true, 1));
+    with_state(|s| emit_deadlines(s, 201));
+    expect_action(&rx, ActionKey::GuideHint, ActionPhase::Long);
     for target in [
         Purchase(u64::MAX),
-        DigitTarget::Layout(73),
+        DigitTarget::Layout(73, ActionKey::GuideHint),
         DigitTarget::CheatSheet(73),
         DigitTarget::Rank(73),
         DigitTarget::Stash(73),
@@ -1123,6 +1134,9 @@ fn a_modified_digit_goes_to_the_layout_behind_a_hovered_sheet() {
             200,
         );
     });
+    assert!(key_input(0x0f, true, 1));
+    with_state(|s| emit_deadlines(s, 201));
+    expect_action(&rx, ActionKey::GuideHint, ActionPhase::Long);
     let digits = |target, needs_cursor| {
         Some(Digits {
             count: 3,
@@ -1132,7 +1146,7 @@ fn a_modified_digit_goes_to_the_layout_behind_a_hovered_sheet() {
     };
     controls.set_scene(scene([
         Surface {
-            digits: digits(DigitTarget::Layout(11), false),
+            digits: digits(DigitTarget::Layout(11, ActionKey::GuideHint), false),
             ..panel(SurfaceKind::Layout, 11)
         },
         Surface {
@@ -1145,7 +1159,10 @@ fn a_modified_digit_goes_to_the_layout_behind_a_hovered_sheet() {
 
     assert!(!key_input(0x2a, true, 100));
     assert!(key_input(2, true, 101));
-    assert_eq!(rx.try_recv(), digit(DigitTarget::Layout(11)));
+    assert_eq!(
+        rx.try_recv(),
+        digit(DigitTarget::Layout(11, ActionKey::GuideHint))
+    );
     assert!(key_input(2, true, 102), "자동 반복도 막는다");
     assert!(key_input(2, false, 103));
     // 배치도에 없는 번호는 뒤 창으로 넘기지 않고 게임에 보낸다.
@@ -1415,7 +1432,7 @@ fn quick_note_takes_the_keyboard_wherever_the_cursor_is_and_before_a_search_fiel
     });
     assert!(!virtual_key_input(hangul, 0x138, true, 108, 0));
     assert!(rx.is_empty());
-    with_state(|s| reconcile_keyboard(s, [0; 4], |_| Some(false), 109));
+    with_state(|s| reconcile_keyboard(s, [0; 4], |_| Some(false), 109, Recovery));
     // 한/영을 겸하는 오른쪽 Alt는 뗄 때까지 막고, 자동 반복으로 다시 바꾸지 않는다.
     assert!(virtual_key_input(hangul, 0x138, true, 110, 0));
     assert_eq!(rx.try_recv(), Ok(language));
@@ -1423,6 +1440,15 @@ fn quick_note_takes_the_keyboard_wherever_the_cursor_is_and_before_a_search_fiel
     assert!(!virtual_key_input(VK_RMENU.0.into(), 0x138, true, 111, 0));
     assert!(!virtual_key_input(VK_RMENU.0.into(), 0x138, false, 111, 0));
     assert!(virtual_key_input(hangul, 0x138, true, 111, 0));
+    assert!(key_input(0x10, true, 111));
+    assert_eq!(
+        rx.try_recv(),
+        Ok(HookEvent::Text {
+            target: TextTarget::QuickNote(60),
+            key: TextKey::Char('q')
+        })
+    );
+    assert!(key_input(0x10, false, 111));
     assert!(virtual_key_input(hangul, 0x138, false, 112, 0));
     assert!(rx.try_recv().is_err());
     // 전용 키는 뗌이 오지 않아도 다음 누름을 받는다.
@@ -1482,6 +1508,86 @@ fn quick_note_takes_numpad_digits_but_leaves_navigation_and_ctrl_to_the_game() {
     assert!(!virtual_key_input(one, 0x4f, false, 105, 0));
     assert!(!key_input(0x1d, false, 106));
     assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn quick_note_takes_fresh_enter_and_escape_over_calibration() {
+    use super::dispatch::CalibrationKey;
+
+    let (controls, rx) = short_long_keyboard();
+    controls.watch_calibration(Some(7));
+    for (scan, key, text) in [
+        (0x1c, CalibrationKey::Save, TextKey::Enter),
+        (0x11c, CalibrationKey::Save, TextKey::Enter),
+        (ESC_SCAN, CalibrationKey::Cancel, TextKey::Escape),
+    ] {
+        assert!(key_input(scan, true, 100));
+        assert_eq!(rx.try_recv(), Ok(HookEvent::Calibration { id: 7, key }));
+
+        controls.set_scene(scene([text_panel(SurfaceKind::QuickNote, 60, ITEM_RECT)]));
+        assert!(key_input(scan, true, 101));
+        assert!(key_input(scan, false, 102));
+        assert!(rx.is_empty());
+
+        assert!(key_input(scan, true, 103));
+        assert_eq!(
+            rx.try_recv(),
+            Ok(HookEvent::Text {
+                target: TextTarget::QuickNote(60),
+                key: text
+            })
+        );
+        controls.set_scene(scene([]));
+        assert!(key_input(scan, true, 104));
+        assert!(key_input(scan, false, 105));
+        assert!(rx.is_empty());
+    }
+}
+
+#[test]
+fn calibration_does_not_take_fresh_note_keys_during_publication() {
+    let (controls, rx) = short_long_keyboard();
+    controls.watch_calibration(Some(7));
+    for scan in [0x1c, 0x11c, ESC_SCAN] {
+        assert!(key_input(scan, true, 100));
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(HookEvent::Calibration { id: 7, .. })
+        ));
+        let writing = controls.scene.write().unwrap();
+        assert!(key_input(scan, true, 101));
+        assert!(key_input(scan, false, 102));
+        assert!(!key_input(scan, true, 103));
+        drop(writing);
+        assert!(!key_input(scan, true, 104));
+        assert!(!key_input(scan, false, 105));
+        assert!(rx.is_empty());
+    }
+}
+
+#[test]
+fn quick_note_shortcut_does_not_save_calibration() {
+    for (binding, modifier, scan) in [
+        ("Shift+Enter", 0x2a, 0x1c),
+        ("Ctrl+Enter", 0x1d, 0x1c),
+        ("Shift+Right", 0x2a, 0x14d),
+    ] {
+        let (controls, rx) = short_long_keyboard();
+        let mut settings = Settings::default();
+        settings.hotkeys.quick_note = Some(exile_core::settings::Hotkey::parse(binding).unwrap());
+        publish_bindings(&controls, &settings, 200);
+        with_state(|s| take_bindings(s, 99));
+        controls.watch_calibration(Some(7));
+        controls.set_scene(scene([text_panel(SurfaceKind::QuickNote, 60, ITEM_RECT)]));
+
+        assert!(!key_input(modifier, true, 100));
+        assert!(key_input(scan, true, 101));
+        expect_action(&rx, ActionKey::QuickNote, ActionPhase::Press);
+        assert!(key_input(scan, false, 102));
+        expect_action(&rx, ActionKey::QuickNote, ActionPhase::Release);
+        assert!(!key_input(modifier, false, 103));
+        assert!(rx.is_empty());
+    }
 }
 
 #[test]
@@ -1770,7 +1876,7 @@ fn key_already_held_at_hook_start_passes_until_its_first_release() {
 fn key_first_pressed_during_outage_passes_repeat_and_release() {
     let (_, rx) = short_long_keyboard();
     let omni = 0x3a;
-    with_state(|s| reconcile_keyboard(s, [0; 4], |index| Some(index == omni), 99));
+    with_state(|s| reconcile_keyboard(s, [0; 4], |index| Some(index == omni), 99, Recovery));
     assert!(!key_input(omni, true, 100));
     with_state(|s| emit_deadlines(s, 300));
     assert!(!key_input(omni, false, 301));
@@ -1784,7 +1890,7 @@ fn physical_key_recovery_cancels_a_missed_escape_without_opening_the_menu() {
     let (_, rx) = short_long_keyboard();
     assert!(key_input(ESC_SCAN, true, 100));
     with_state(|s| {
-        reconcile_keyboard(s, [0; 4], |_| Some(false), 110);
+        reconcile_keyboard(s, [0; 4], |_| Some(false), 110, Recovery);
         emit_deadlines(s, 400);
         assert!(s.pending_key_taps.is_empty());
     });
@@ -1801,8 +1907,8 @@ fn physical_key_recovery_closes_only_an_open_guide_picture() {
             expect_action(&rx, ActionKey::GuideHint, ActionPhase::Long);
         }
         with_state(|s| {
-            reconcile_keyboard(s, [0; 4], |_| Some(false), 302);
-            reconcile_keyboard(s, [0; 4], |_| Some(false), 303);
+            reconcile_keyboard(s, [0; 4], |_| Some(false), 302, Recovery);
+            reconcile_keyboard(s, [0; 4], |_| Some(false), 303, Recovery);
             assert!(s.pending_key_taps.is_empty());
         });
         if open {
@@ -1838,8 +1944,8 @@ fn recovering_an_omni_hold_releases_it_without_replaying_a_tap() {
     expect_action(&rx, ActionKey::Omni, ActionPhase::Long);
     with_state(|s| {
         s.cancel_tap_holds(301);
-        reconcile_keyboard(s, [0; 4], |_| Some(false), 302);
-        reconcile_keyboard(s, [0; 4], |_| Some(false), 303);
+        reconcile_keyboard(s, [0; 4], |_| Some(false), 302, Recovery);
+        reconcile_keyboard(s, [0; 4], |_| Some(false), 303, Recovery);
     });
     expect_action(&rx, ActionKey::Omni, ActionPhase::Release);
     assert!(rx.is_empty());
@@ -2585,7 +2691,7 @@ fn recovering_with_keys_up_releases_held_tree_screens() {
     assert!(key_input(0x03, true, 101));
     expect_action(&rx, ActionKey::TreeAscendancy(2), ActionPhase::Press);
 
-    with_state(|s| reconcile_keyboard(s, [0; 4], |_| Some(false), 150));
+    with_state(|s| reconcile_keyboard(s, [0; 4], |_| Some(false), 150, Recovery));
     expect_action(&rx, ActionKey::TreeAscendancy(2), ActionPhase::Release);
     expect_action(&rx, ActionKey::TreeOverview, ActionPhase::Release);
     // Recovery always ends by publishing the Alt (hide) state.
@@ -2620,7 +2726,7 @@ fn recovering_with_alt_up_publishes_visible_tree_state() {
     expect_action(&rx, ActionKey::TreeHide, ActionPhase::Press);
     assert!(rx.is_empty());
 
-    with_state(|s| reconcile_keyboard(s, [0; 4], |_| Some(false), 150));
+    with_state(|s| reconcile_keyboard(s, [0; 4], |_| Some(false), 150, Recovery));
     expect_action(&rx, ActionKey::TreeHide, ActionPhase::Release);
     assert!(rx.is_empty());
 
@@ -3029,10 +3135,10 @@ fn reconcile_clears_released_keys_and_keeps_held_ownership() {
     assert!(key(d, 0x3d, true, 10).consume);
 
     for index in [2, 4, 0x3e] {
-        assert_eq!(d.reconcile_key(index, true), None);
+        assert_eq!(d.reconcile_key(index, true, Recovery), None);
     }
     for index in [3, 0x3d] {
-        assert_eq!(d.reconcile_key(index, false), None);
+        assert_eq!(d.reconcile_key(index, false, Recovery), None);
     }
 
     assert_eq!(d.next_deadline(20), None);
@@ -3164,7 +3270,7 @@ fn missed_control_release_during_hook_gap_does_not_modify_digits() {
     with_state(|s| {
         record_key_install(&s.stats, Some(1428));
         assert_eq!(snapshot(&s.stats).last_install_error, Some(1428));
-        reinstall(s, || [0; 4]);
+        reinstall(s, || [0; 4], Recovery);
         assert!(s.hook.is_some());
         assert_eq!(snapshot(&s.stats).last_install_error, None);
     });
@@ -3360,7 +3466,7 @@ fn dropped_foreground_loss_replays_before_return_with_one_queue_slot() {
 
     let menu = HookEvent::DismissItemMenu { id: 1 };
     state.emit(menu);
-    set_foreground_with(&mut state, false, || [0; 4]);
+    set_foreground(&mut state, false);
     assert_eq!(state.stats.overflow.load(Ordering::Relaxed), 1);
     state.game_foreground = true;
     state.emit(HookEvent::Foreground(true));
@@ -3383,7 +3489,7 @@ fn dropped_foreground_return_replays_after_loss_used_last_queue_slot() {
     state.game_foreground = true;
     store_mode(&state.controls.mode, Mode::Default);
 
-    set_foreground_with(&mut state, false, || [0; 4]);
+    set_foreground(&mut state, false);
     assert_eq!(state.stats.overflow.load(Ordering::Relaxed), 0);
     state.game_foreground = true;
     state.emit(HookEvent::Foreground(true));
@@ -3403,7 +3509,7 @@ fn held_ctrl_survives_focus_loss_and_return_before_popup_digit() {
     assert!(!key_input(0x1d, true, 10));
     with_state(|s| {
         set_foreground(s, false);
-        set_foreground_with(s, true, || [1, 0, 0, 0]);
+        set_foreground_with(s, true, |s, sync| reinstall(s, || [1, 0, 0, 0], sync));
         if let Some(hook) = s.hook.take() {
             // SAFETY: 이 시험이 건 훅이며 `take`로 꺼내 한 번만 푼다.
             unsafe { UnhookWindowsHookEx(hook) }.unwrap();
@@ -3884,6 +3990,7 @@ fn keyboard_recovery_reports_both_alt_edges_to_gem_cut() {
                 [0, 0, u8::from(held), 0],
                 |i| Some(held && i == 0x38),
                 100,
+                Recovery,
             )
         });
     }
@@ -4028,7 +4135,7 @@ fn map_recall_release_survives_a_full_queue_and_a_missed_keyup() {
         });
         assert!(key_input(scan, true, 100));
         if missed {
-            with_state(|s| reconcile_keyboard(s, [0; 4], |_| Some(false), 101));
+            with_state(|s| reconcile_keyboard(s, [0; 4], |_| Some(false), 101, Recovery));
         } else {
             assert!(key_input(scan, false, 101));
         }
@@ -4141,7 +4248,7 @@ fn calibration_escape_held_through_recovery_does_not_steal_the_next_press() {
             key: super::dispatch::CalibrationKey::Cancel,
         })
     );
-    with_state(|s| reconcile_keyboard(s, [0; 4], |scan| Some(scan == ESC_SCAN), 101));
+    with_state(|s| reconcile_keyboard(s, [0; 4], |scan| Some(scan == ESC_SCAN), 101, Recovery));
     controls.watch_calibration(None);
     assert!(key_input(ESC_SCAN, false, 102));
     assert!(key_input(ESC_SCAN, true, 200));
@@ -4271,7 +4378,7 @@ fn calibration_recovery_accounts_for_a_missed_release_before_a_new_held_key() {
     rx.try_recv().unwrap();
     with_state(|s| {
         assert!(!key_input(0x1c, false, 101));
-        reconcile_keyboard(s, [0; 4], |scan| Some(scan == 0x1c), 102);
+        reconcile_keyboard(s, [0; 4], |scan| Some(scan == 0x1c), 102, Recovery);
         let expected = SafetyCounts {
             keys_consumed: 1,
             ..recovered(1)
@@ -4299,7 +4406,7 @@ fn a_missed_release_without_its_own_press_recovers_nothing() {
 fn calibration_does_not_save_on_a_repeat_after_a_hook_gap() {
     let (controls, rx) = short_long_keyboard();
     controls.watch_calibration(Some(7));
-    with_state(|s| reconcile_keyboard(s, [0; 4], |scan| Some(scan == 0x1c), 99));
+    with_state(|s| reconcile_keyboard(s, [0; 4], |scan| Some(scan == 0x1c), 99, Recovery));
     assert!(!key_input(0x1c, true, 100));
     assert!(!key_input(0x1c, false, 101));
     assert!(rx.is_empty());
@@ -4319,7 +4426,7 @@ fn calibration_does_not_take_over_a_held_game_arrow() {
     let (controls, rx) = short_long_keyboard();
     assert!(!key_input(0x148, true, 100));
     controls.calibration.store(7, Ordering::Release);
-    with_state(|s| reconcile_keyboard(s, [0; 4], |index| Some(index == 0x148), 101));
+    with_state(|s| reconcile_keyboard(s, [0; 4], |index| Some(index == 0x148), 101, Recovery));
     assert!(!key_input(0x148, true, 101));
     assert!(!key_input(0x148, false, 102));
     assert!(rx.try_recv().is_err());
@@ -4376,7 +4483,7 @@ fn calibration_reconcile_preserves_held_save_and_clears_released_save() {
     assert_eq!(rx.try_recv(), Ok(save));
 
     with_state(|state| {
-        reconcile_keyboard(state, [0; 4], |index| Some(index == 0x1c), 102);
+        reconcile_keyboard(state, [0; 4], |index| Some(index == 0x1c), 102, Recovery);
         assert!(!state.dispatcher.is_fresh(0x1c));
         assert!(state.dispatcher.is_fresh(0x11c));
     });
@@ -4760,7 +4867,7 @@ fn mouse_watchdog_keeps_and_restores_gem_links_wheel_hook() {
     mouse_watchdog(&mut state, 10_000, || Ok(second), |_| false);
     assert_eq!(state.mouse_hook, Some(second));
 
-    set_foreground_with(&mut state, false, || [0; 4]);
+    set_foreground(&mut state, false);
     assert!(state.mouse_hook.is_none());
 
     mock_foreground(&mut state, true);
@@ -5063,5 +5170,209 @@ fn removing_a_held_picture_key_still_swallows_its_release() {
     with_state(|s| take_bindings(s, 310));
     expect_action(&rx, ActionKey::GuideHint, ActionPhase::Release);
     assert!(key_input(0x0f, false, 320));
+    assert!(rx.is_empty());
+}
+
+#[test]
+fn seeded_ctrl_released_by_remapper_does_not_trigger_quick_note() {
+    let (controls, rx) = short_long_keyboard();
+    let mut settings = Settings::default();
+    settings.hotkeys.quick_note = Some(exile_core::settings::Hotkey::parse("Ctrl+N").unwrap());
+    publish_bindings(&controls, &settings, 200);
+    with_state(|s| take_bindings(s, 90));
+    for reentrant in [false, true] {
+        if reentrant {
+            with_state(|s| {
+                reconcile_keyboard(s, [1, 0, 0, 0], |i| Some(i == 0x1d), 100, Recovery);
+                assert!(!injected_key(0x1d, false));
+            });
+        } else {
+            with_state(|s| {
+                s.dispatcher.sync_modifiers([1, 0, 0, 0]);
+                s.dispatcher.seed_held_keys(|scan| scan == 0x1d);
+            });
+            assert!(!injected_key(0x1d, false));
+        }
+        assert!(!key_input(0x31, true, 110));
+        assert!(!key_input(0x31, false, 111));
+        with_state(|s| assert_eq!(s.dispatcher.modifier_bits(), 0));
+        assert!(rx.is_empty());
+    }
+}
+
+#[test]
+fn held_enter_does_not_steal_the_other_enter_from_quick_note() {
+    for (held, other) in [(0x1c, 0x11c), (0x11c, 0x1c)] {
+        for observed in [false, true] {
+            let (controls, rx) = short_long_keyboard();
+            if observed {
+                assert!(!key_input(held, true, 100));
+            }
+            with_state(|s| {
+                let is_down = |scan| Some(scan == held || scan == other);
+                reconcile_keyboard(s, [0; 4], is_down, 101, Recovery);
+            });
+            assert!(!key_input(held, false, 102));
+            controls.set_scene(scene([text_panel(SurfaceKind::QuickNote, 60, ITEM_RECT)]));
+            assert!(key_input(other, true, 103));
+            assert_eq!(
+                rx.try_recv(),
+                Ok(HookEvent::Text {
+                    target: TextTarget::QuickNote(60),
+                    key: TextKey::Enter,
+                })
+            );
+            assert!(key_input(other, false, 104));
+            assert!(rx.is_empty());
+        }
+    }
+}
+
+#[test]
+fn held_universal_search_fires_once_across_focus_changes() {
+    let (controls, rx) = short_long_keyboard();
+    let mut settings = Settings::default();
+    let key = exile_core::settings::Hotkey::parse("F8").unwrap();
+    let scan = crate::keys::resolve(&key).unwrap().index();
+    settings.hotkeys.universal = Some(key);
+    publish_bindings(&controls, &settings, 200);
+    with_state(|s| take_bindings(s, 90));
+
+    assert!(key_input(scan, true, 100));
+    expect_action(&rx, ActionKey::Universal, ActionPhase::Press);
+    with_state(|s| {
+        s.watched_foreground_pid = Some(2);
+        set_foreground(s, false);
+        reconcile_keyboard(s, [0; 4], |_| Some(false), 110, Foreground);
+        set_foreground_with(s, true, |s, sync| {
+            reconcile_keyboard(s, [0; 4], |_| Some(false), 120, sync);
+        });
+    });
+    assert_eq!(rx.try_recv(), Ok(HookEvent::Foreground(false)));
+    assert_eq!(rx.try_recv(), Ok(HookEvent::Foreground(true)));
+    assert!(key_input(scan, true, 130));
+    assert!(rx.is_empty());
+    assert!(key_input(scan, false, 140));
+    expect_action(&rx, ActionKey::Universal, ActionPhase::Release);
+    assert!(key_input(scan, true, 150));
+    expect_action(&rx, ActionKey::Universal, ActionPhase::Press);
+
+    // 창을 바꿨다 돌아온 뒤 두 알림이 모두 현재 게임 PID를 읽는다.
+    with_state(|s| {
+        watch_foreground(s, false);
+        watch_foreground(s, false);
+    });
+    assert!(key_input(scan, true, 155));
+    assert_eq!(rx.try_recv(), Err(async_channel::TryRecvError::Empty));
+
+    // 실제 훅 중단으로 뗌을 놓친 경우에는 같은 표본으로 다음 누름을 복구한다.
+    with_state(|s| reconcile_keyboard(s, [0; 4], |_| Some(false), 160, Recovery));
+    assert!(key_input(scan, true, 170));
+    expect_action(&rx, ActionKey::Universal, ActionPhase::Press);
+    assert!(rx.is_empty());
+
+    // SAFETY: 현재 테스트 스레드에서 창 핸들이 없는 데스크톱 전환을 전달한다.
+    unsafe {
+        foreground_proc(
+            HWINEVENTHOOK::default(),
+            windows::Win32::UI::WindowsAndMessaging::EVENT_SYSTEM_DESKTOPSWITCH,
+            Default::default(),
+            0,
+            0,
+            0,
+            0,
+        );
+    }
+    assert!(key_input(scan, true, 180));
+    expect_action(&rx, ActionKey::Universal, ActionPhase::Press);
+    assert!(rx.is_empty());
+}
+
+#[test]
+fn held_tree_digit_stays_blocked_across_focus_changes() {
+    // 입력 콜백이 먼저 복귀를 감지하면 마지막 창 알림은 아직 게임 밖 PID다.
+    for previous in [1, 2] {
+        let (controls, rx) = tree_keyboard();
+        assert!(key_input(2, true, 100));
+        expect_action(&rx, ActionKey::TreeAscendancy(1), ActionPhase::Press);
+        with_state(|s| {
+            s.watched_foreground_pid = Some(previous);
+            s.foreground_pid = || Some(2);
+            watch_foreground(s, false);
+            s.foreground_pid = || Some(1);
+            set_foreground_with(s, true, |s, sync| {
+                reconcile_keyboard(s, [0; 4], |_| Some(false), 102, sync);
+            });
+        });
+        assert_eq!(load_mode(&controls.mode), Mode::Default);
+        assert_eq!(rx.try_recv(), Ok(HookEvent::ModeEnded(EndedMode::Tree)));
+        assert_eq!(rx.try_recv(), Ok(HookEvent::Foreground(false)));
+        assert_eq!(rx.try_recv(), Ok(HookEvent::Foreground(true)));
+        assert!(key_input(2, true, 103));
+        assert!(rx.is_empty());
+        assert!(key_input(2, false, 104));
+        expect_action(&rx, ActionKey::TreeAscendancy(1), ActionPhase::Release);
+        assert!(!key_input(2, true, 105));
+        assert!(!key_input(2, false, 106));
+        assert!(rx.is_empty());
+    }
+}
+
+#[test]
+fn releasing_the_layout_owner_returns_flask_digits_even_with_another_picture_held() {
+    let (controls, rx) = short_long_keyboard();
+    let mut settings = Settings::default();
+    let zone = exile_core::settings::Hotkey::parse("F8").unwrap();
+    let scan = crate::keys::resolve(&zone).unwrap().index();
+    settings.hotkeys.zone_layout = Some(zone);
+    publish_bindings(&controls, &settings, 200);
+    with_state(|s| take_bindings(s, 0));
+    assert!(key_input(0x0f, true, 1));
+    assert!(key_input(scan, true, 2));
+    with_state(|s| emit_deadlines(s, 202));
+    expect_action(&rx, ActionKey::GuideHint, ActionPhase::Long);
+    expect_action(&rx, ActionKey::ZoneLayout, ActionPhase::Long);
+    let target = DigitTarget::Layout(74, ActionKey::ZoneLayout);
+    controls.set_scene(scene([Surface {
+        digits: Some(Digits {
+            count: 1,
+            target,
+            needs_cursor: false,
+        }),
+        ..panel(SurfaceKind::Layout, 74)
+    }]));
+    assert!(key_input(2, true, 203));
+    assert_eq!(rx.try_recv(), Ok(HookEvent::Digit { row: 1, target }));
+    assert!(key_input(2, false, 204));
+    assert!(key_input(scan, false, 205));
+    expect_action(&rx, ActionKey::ZoneLayout, ActionPhase::Release);
+    assert!(!key_input(2, true, 206));
+    assert!(!key_input(2, false, 207));
+    assert!(rx.is_empty());
+}
+
+#[test]
+fn flask_key_passes_as_soon_as_the_last_picture_key_is_released() {
+    let (controls, rx) = short_long_keyboard();
+    assert!(key_input(0x0f, true, 1));
+    with_state(|s| emit_deadlines(s, 201));
+    expect_action(&rx, ActionKey::GuideHint, ActionPhase::Long);
+    let target = DigitTarget::Layout(73, ActionKey::GuideHint);
+    controls.set_scene(scene([Surface {
+        digits: Some(Digits {
+            count: 2,
+            target,
+            needs_cursor: false,
+        }),
+        ..panel(SurfaceKind::Layout, 73)
+    }]));
+    assert!(key_input(3, true, 202));
+    assert_eq!(rx.try_recv(), Ok(HookEvent::Digit { row: 2, target }));
+    assert!(key_input(0x0f, false, 203));
+    expect_action(&rx, ActionKey::GuideHint, ActionPhase::Release);
+    assert!(key_input(3, true, 204));
+    assert!(key_input(3, false, 205));
+    assert!(!key_input(2, true, 206));
+    assert!(!key_input(2, false, 207));
     assert!(rx.is_empty());
 }

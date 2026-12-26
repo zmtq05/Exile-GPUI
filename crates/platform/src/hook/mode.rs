@@ -237,6 +237,7 @@ mod tests {
                 retry_install: false,
                 last_reinstall_ms: 0,
                 win_event: Default::default(),
+                desktop_event: Default::default(),
                 watchdog_timer: 0,
                 deadline_timer: 0,
                 pending_key_taps: Default::default(),

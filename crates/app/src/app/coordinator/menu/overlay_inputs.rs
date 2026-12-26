@@ -326,7 +326,7 @@ impl Coordinator {
             DigitTarget::Purchase(id) => {
                 self.handle_acquire_input(cx, id, AcquireInput::Toggle(index))
             }
-            DigitTarget::Layout(window) => {
+            DigitTarget::Layout(window, _) => {
                 self.handle_layout_action(cx, window, LayoutAction::Key(row))
             }
             DigitTarget::Rank(id) => self.handle_rank_digit(cx, id, index),

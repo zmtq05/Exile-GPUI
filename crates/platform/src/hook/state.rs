@@ -32,6 +32,7 @@ pub(super) struct State {
     pub(super) retry_install: bool,
     pub(super) last_reinstall_ms: u32,
     pub(super) win_event: HWINEVENTHOOK,
+    pub(super) desktop_event: HWINEVENTHOOK,
     pub(super) watchdog_timer: usize,
     pub(super) deadline_timer: usize,
     pub(super) pending_key_taps: VecDeque<ReplayTap>,
