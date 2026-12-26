@@ -232,6 +232,7 @@ fn tray_quit_warns_before_discarding_a_map_note() {
     cx.run_until_parked();
     assert!(c.handle_tray_command(&mut app.to_async(), TrayCommand::Quit));
 
+    assert!(c.allow_game_switch(&mut app.to_async()));
     cx.simulate_input("남은 초안");
     cx.run_until_parked();
     assert!(!c.handle_tray_command(&mut app.to_async(), TrayCommand::Quit));
@@ -248,6 +249,10 @@ fn tray_quit_warns_before_discarding_a_map_note() {
             Some(handle),
             cx
         )
+    );
+    assert!(
+        !c.allow_game_switch(&mut app.to_async()),
+        "자동 게임 전환으로 초안 손실"
     );
 }
 

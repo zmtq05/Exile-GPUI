@@ -3622,6 +3622,20 @@ fn unfinished_note_and_timer_fields_block_external_restart() {
             !SettingsWindow::allow_external_restart(&settings, Some(handle), cx),
             "{field}"
         );
+        let toggle = if field == "qol-quick-note-input" {
+            "settings-notepad_enabled"
+        } else {
+            "settings-alarm_enabled"
+        };
+        click(cx, toggle);
+        assert!(
+            handle
+                .read_with(cx, SettingsWindow::has_retained_input)
+                .unwrap(),
+            "{field}"
+        );
+        click(cx, toggle);
+        click(cx, field);
         cx.simulate_keystrokes("ctrl-a backspace");
         assert!(SettingsWindow::allow_external_restart(
             &settings,
