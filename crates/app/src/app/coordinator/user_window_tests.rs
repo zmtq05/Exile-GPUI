@@ -92,6 +92,10 @@ pub(super) fn coordinator(app: &mut TestAppContext) -> Coordinator {
             done_rx: async_channel::unbounded().1,
             placement_save: None,
         },
+        safety: {
+            let file = dirs.state.join("safety.json");
+            safety::Safety::new(file.clone(), load_or_default(&file))
+        },
         outcomes,
         acquire_input: Rc::new(|_, _| unreachable!()),
         foreground_epoch: Rc::default(),
