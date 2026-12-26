@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "74e46b9f62cab1aae0f2507a4e9cedf3",
-  "pr_number": 347,
-  "head_sha": "ffb8ab15aef056edf2a5dc5d5744356269257f52",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `ffb8ab1`\n\n이전 지적 1건 해결. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
+  "request_id": "2d639025df8d0b6570f01061eb59c380",
+  "pr_number": 349,
+  "head_sha": "8b50064c9c951ac6ed4ab3c7499e0fd7a92f16c6",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `8b50064`\n\n이전 P3 지적 2건의 수정 사항을 확인했습니다. 가이드의 마지막 사본이 삭제될 수 있는 P2 위험은 작성자가 의도적으로 유지했습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
   "comments": []
 }
