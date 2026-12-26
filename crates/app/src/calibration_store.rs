@@ -9,6 +9,7 @@ use std::{
 
 use exile_core::{
     detect::{CalibrationEntry, CaptureContext, CaptureMethod, Image},
+    geometry::PhysicalRect,
     state::{
         StoreError,
         calibration::{Calibration, StoredCalibration},
@@ -28,6 +29,24 @@ use crate::{
 pub struct Template {
     pub entry: CalibrationEntry,
     pub image: Arc<Image>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectedTemplate {
+    pub rect: PhysicalRect,
+    pub image: Image,
+}
+
+pub fn project_template(
+    template: &Template,
+    current: &CaptureContext,
+) -> Option<ProjectedTemplate> {
+    let rect = template.entry.project_for(current)?;
+    let image = template
+        .image
+        .resize_nearest(rect.width, rect.height)
+        .ok()?;
+    Some(ProjectedTemplate { rect, image })
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -411,7 +430,38 @@ mod tests {
     }
 
     #[test]
+    fn projected_template_matches_the_new_region_only_for_compatible_capture() {
+        let mut entry = entry();
+        entry.rect = RectJson {
+            x: 30,
+            y: 60,
+            width: 6,
+            height: 3,
+        };
+        let mut current = CaptureContext {
+            client_size: (2560, 1440),
+            ..entry.context.clone()
+        };
+        let template = super::Template {
+            entry,
+            image: Image::new(6, 3, vec![42; 6 * 3 * 4]).unwrap().into(),
+        };
+        let projected = super::project_template(&template, &current).unwrap();
+        assert_eq!((projected.rect.x, projected.rect.y), (40, 80));
+        assert_eq!((projected.rect.width, projected.rect.height), (8, 4));
+        assert_eq!(
+            projected.image,
+            Image::new(8, 4, vec![42; 8 * 4 * 4]).unwrap()
+        );
 
+        current.hdr = true;
+        assert!(super::project_template(&template, &current).is_none());
+        current.hdr = false;
+        current.method = CaptureMethod::BitBlt;
+        assert!(super::project_template(&template, &current).is_none());
+    }
+
+    #[test]
     fn rune_ninja_separate_templates() {
         use exile_core::rune_ninja::RUNESHAPING_ID;
         let dir = tempfile::tempdir().unwrap();
