@@ -182,6 +182,7 @@ pub(crate) mod notice {
     pub const INVALID_NOT_SAVED: &str = "오류가 있는 설정은 저장하지 않았습니다. 고치면 저장됩니다";
     pub const FINISH_MAP_NOTE: &str = "맵 기록에서 입력한 메모를 추가하거나 지우세요";
     /// 무엇을 복사하다 실패했든 이 문구 하나만 쓴다.
+    pub const PASTE_FAILED: &str = "붙여넣지 못했습니다. 다시 붙여넣거나 입력한 내용을 수정하세요.";
     pub const COPY_FAILED: &str = "클립보드에 복사하지 못했습니다";
     pub const STACK_COUNT_UNREAD: &str = "중첩 개수를 읽지 못해 재고를 바꾸지 않았습니다";
     pub const POB_COPIED: &str = "PoB 코드를 복사했습니다";

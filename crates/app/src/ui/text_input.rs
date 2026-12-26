@@ -1,7 +1,7 @@
 // 원본: zed-industries/zed b54cc1d crates/gpui/examples/input.rs, Apache-2.0,
 // Copyright 2022 - 2025 Zed Industries, Inc. 이 저장소에서 고쳐 썼다(THIRD_PARTY_NOTICES.md).
 
-use std::{borrow::Cow, cell::RefCell, future::Future, ops::Range};
+use std::{borrow::Cow, cell::RefCell, collections::VecDeque, future::Future, ops::Range};
 
 use async_channel::Sender;
 use exile_core::colored_text::ColoredText;
@@ -30,6 +30,19 @@ pub(super) const COPY_ERROR: &str = notice::COPY_FAILED;
 pub struct TextInputClipboard {
     jobs: Sender<ClipboardJob>,
     worker: RefCell<Option<BoxFuture<'static, ()>>>,
+}
+
+type PasteRead = oneshot::Receiver<Option<(u32, String)>>;
+
+#[derive(Default)]
+struct PendingPaste {
+    steps: VecDeque<PasteStep>,
+    submit: bool,
+}
+
+enum PasteStep {
+    Read(PasteRead),
+    Newline,
 }
 
 enum ClipboardJob {
@@ -189,6 +202,8 @@ pub struct TextInput {
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
     revision: u64,
+    pending_paste: Option<PendingPaste>,
+    paste_failed: bool,
     clipboard_focus: Option<(Subscription, Subscription)>,
     last_layout: Option<TextRows>,
     last_bounds: Option<Bounds<Pixels>>,
@@ -222,6 +237,8 @@ impl TextInput {
             selection_reversed: false,
             marked_range: None,
             revision: 0,
+            pending_paste: None,
+            paste_failed: false,
             clipboard_focus: None,
             last_layout: None,
             last_bounds: None,
@@ -327,8 +344,17 @@ impl TextInput {
         self.marked_range.is_some()
     }
 
+    pub(super) fn is_pasting(&self) -> bool {
+        self.pending_paste.is_some()
+    }
+
+    pub(super) fn paste_failed(&self) -> bool {
+        self.paste_failed
+    }
+
     pub fn set_text(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
         let text = text.into();
+        self.paste_failed = false;
         self.content = match &mut self.multiline {
             Some(multiline) => {
                 multiline.overflow = None;
@@ -358,8 +384,13 @@ impl TextInput {
         self.selected_range.clone()
     }
 
-    fn notify_edit(&mut self, cx: &mut Context<Self>) {
+    fn invalidate_clipboard_edits(&mut self) {
         self.revision += 1;
+        self.pending_paste = None;
+    }
+
+    fn notify_edit(&mut self, cx: &mut Context<Self>) {
+        self.invalidate_clipboard_edits();
         if let Some(multiline) = &mut self.multiline {
             multiline.follow_caret = true;
             multiline.goal_x = None;
@@ -370,12 +401,12 @@ impl TextInput {
     fn watch_clipboard_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.clipboard_focus.is_none() {
             let blur = cx.on_blur(&self.focus_handle, window, |input, _, _| {
-                input.revision += 1;
+                input.invalidate_clipboard_edits();
             });
             // Native deactivation can leave the field's GPUI focus handle selected.
             let activation = cx.observe_window_activation(window, |input, window, _| {
                 if !window.is_window_active() {
-                    input.revision += 1;
+                    input.invalidate_clipboard_edits();
                 }
             });
             self.clipboard_focus = Some((blur, activation));
@@ -489,7 +520,13 @@ impl TextInput {
         let modifiers = event.keystroke.modifiers;
         let shift = modifiers.shift;
         match (event.keystroke.key.as_str(), modifiers.control) {
-            ("enter", false) => self.edit(self.selected_range.clone(), "\n", cx),
+            ("enter", false) => {
+                if let Some(pending) = &mut self.pending_paste {
+                    pending.steps.push_back(PasteStep::Newline);
+                } else {
+                    self.edit(self.selected_range.clone(), "\n", cx);
+                }
+            }
             (key @ ("up" | "down"), false) => self.move_vertically(key == "down", shift, cx),
             (key @ ("home" | "end"), true) => {
                 let to = if key == "home" { 0 } else { self.text().len() };
@@ -529,6 +566,7 @@ impl TextInput {
         multiline.typing_end = None;
         multiline.typing_color = None;
         multiline.overflow = None;
+        self.paste_failed = false;
         self.selected_range = snapshot.selected_range;
         self.selection_reversed = snapshot.selection_reversed;
         self.last_layout = None;
@@ -560,6 +598,9 @@ impl TextInput {
     }
 
     fn replace_content(&mut self, range: &Range<usize>, text: &ColoredText) {
+        if !range.is_empty() || !text.text().is_empty() {
+            self.paste_failed = false;
+        }
         self.record_undo(range, text.text());
         // 마우스를 누르는 도중 같은 글자가 확정되면 다시 그리기 전에 클릭 위치를 계산한다.
         if &self.text()[range.clone()] != text.text() {
@@ -721,22 +762,68 @@ impl TextInput {
         };
         let (result, text) = oneshot::channel();
         io.submit(ClipboardJob::Read(result), cx);
+        if let Some(pending) = &mut self.pending_paste {
+            pending.steps.push_back(PasteStep::Read(text));
+            return;
+        }
         self.watch_clipboard_focus(window, cx);
-        let revision = self.revision;
+        self.pending_paste = Some(PendingPaste::default());
+        let mut revision = self.revision;
         cx.spawn_in(window, async move |input, cx| {
-            if let Ok(Some((sequence, text))) = text.await
-                && !text.is_empty()
-            {
-                let _ = cx.update(|window, cx| {
-                    let _ = input.update(cx, |input, cx| {
-                        if input.clipboard_edit_is_current(revision, window) {
-                            input.insert_pasted(Some(sequence), &text, cx);
+            let mut read = text;
+            loop {
+                let result = read.await.ok().flatten();
+                let next = cx.update(|window, cx| {
+                    input.update(cx, |input, cx| {
+                        if !input.clipboard_edit_is_current(revision, window) {
+                            return None;
                         }
-                    });
+                        let next = input.finish_paste(result, cx);
+                        revision = input.revision;
+                        next
+                    })
                 });
+                let Ok(Ok(Some(next))) = next else { break };
+                read = next;
             }
         })
         .detach();
+    }
+
+    fn finish_paste(
+        &mut self,
+        result: Option<(u32, String)>,
+        cx: &mut Context<Self>,
+    ) -> Option<PasteRead> {
+        // 삽입이 편집 번호를 바꿔도 같은 입력에서 기다리던 읽기와 줄바꿈은 순서대로 이어간다.
+        let mut pending = self.pending_paste.take()?;
+        let revision = self.revision;
+        if let Some((sequence, text)) = result
+            && !text.is_empty()
+        {
+            self.insert_pasted(Some(sequence), &text, cx);
+        }
+        self.paste_failed = self.revision == revision;
+        if self.paste_failed {
+            cx.notify();
+        }
+        while let Some(step) = pending.steps.pop_front() {
+            match step {
+                PasteStep::Read(next) => {
+                    self.pending_paste = Some(pending);
+                    return Some(next);
+                }
+                PasteStep::Newline => {
+                    if !self.paste_failed {
+                        self.edit(self.selected_range.clone(), "\n", cx);
+                    }
+                }
+            }
+        }
+        if pending.submit && !self.paste_failed {
+            cx.emit(TextInputEvent::Submit);
+        }
+        None
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -810,10 +897,14 @@ impl TextInput {
             ("a", true) if !shift => self.select_all(cx),
             (key @ ("c" | "x"), true) if !shift => self.copy_selection(key == "x", window, cx),
             ("v", true) if !shift => self.paste(window, cx),
-            // 제출하면서 비운 칸에 이어지는 자동 반복은 빈 글을 다시 제출하지 않는다.
+            // 붙여넣기가 실패하거나 제출로 칸이 비어도 Enter 자동 반복으로 다시 제출하지 않는다.
             ("enter", false) if !shift => {
-                if !(event.is_held && self.text().is_empty()) {
-                    cx.emit(TextInputEvent::Submit);
+                if !event.is_held {
+                    if let Some(pending) = &mut self.pending_paste {
+                        pending.submit = true;
+                    } else {
+                        cx.emit(TextInputEvent::Submit);
+                    }
                 }
             }
             _ => return,

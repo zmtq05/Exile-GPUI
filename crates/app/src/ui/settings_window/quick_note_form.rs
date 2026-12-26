@@ -55,7 +55,11 @@ impl QuickNoteForm {
     }
 
     fn show(&mut self, cx: &mut Context<Self>) {
-        if !self.enabled || self.too_long(cx) {
+        if !self.enabled
+            || self.too_long(cx)
+            || self.input.read(cx).paste_failed()
+            || self.input.read(cx).is_pasting()
+        {
             return;
         }
         let text = self.input.read(cx).text().to_owned();
@@ -101,7 +105,17 @@ impl Render for QuickNoteForm {
                             scale,
                             cx,
                             Self::show,
-                        ),
+                        )
+                        .capture_any_mouse_down(cx.listener(
+                            |this, event: &MouseDownEvent, window, cx| {
+                                if event.button == MouseButton::Left
+                                    && this.input.read(cx).is_pasting()
+                                {
+                                    window.prevent_default();
+                                    cx.stop_propagation();
+                                }
+                            },
+                        )),
                         "Enter를 눌러도 고정합니다. 재시작하면 사라집니다.",
                     ))
                     .child(page_button(

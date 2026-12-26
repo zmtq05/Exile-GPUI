@@ -3130,6 +3130,186 @@ fn failed_note_edits_retry_latest_text_without_rolling_back_alarms() {
 }
 
 #[test]
+fn pin_waits_for_the_replacement_paste() {
+    let mut app = TestAppContext::single();
+    let handle = read_only_note_window(&mut app, "pin-paste");
+    let finish = delayed_paste(&mut app);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.simulate_resize(size(px(1060.), px(1000.)));
+    cx.run_until_parked();
+    click(cx, "qol-quick-note-input");
+    cx.simulate_input("기존");
+    cx.simulate_keystrokes("ctrl-a ctrl-c enter ctrl-v");
+    click(cx, "qol-show-quick-note");
+    assert!(cx.debug_bounds("qol-quick-note-shown:기존").is_some());
+    finish(cx, Some((2, "교체".into())));
+    click(cx, "qol-show-quick-note");
+    assert!(cx.debug_bounds("qol-quick-note-shown:교체").is_some());
+}
+
+fn delayed_paste(
+    app: &mut TestAppContext,
+) -> impl Fn(&mut VisualTestContext, Option<(u32, String)>) + use<> {
+    // 앞선 복사를 멈춰 제출 뒤에 클립보드를 읽게 한다.
+    let (release, gate) = async_channel::bounded(1);
+    let (send, reads) = async_channel::bounded(1);
+    app.update(|cx| {
+        cx.set_global(super::TextInputClipboard::new(
+            move || reads.try_recv().unwrap(),
+            move |_| {
+                let gate = gate.clone();
+                async move {
+                    gate.recv().await.unwrap();
+                    Some(1)
+                }
+            },
+        ));
+    });
+    move |cx: &mut VisualTestContext, result| {
+        send.try_send(result).unwrap();
+        release.try_send(()).unwrap();
+        cx.run_until_parked();
+    }
+}
+
+#[test]
+fn note_newline_follows_paste_and_keeps_the_selection_on_failure() {
+    let mut app = TestAppContext::single();
+    let handle = read_only_note_window(&mut app, "newline-paste");
+    allow_note_saves(handle, &mut app);
+    let finish = delayed_paste(&mut app);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.run_until_parked();
+    click(cx, "qol-body");
+    cx.simulate_input("원문");
+    cx.simulate_keystrokes("ctrl-a ctrl-c ctrl-v enter");
+    finish(cx, None);
+    assert_eq!(saved_notes(handle, cx).tabs[0].body().text(), "원문");
+    cx.simulate_keystrokes("ctrl-c ctrl-v enter");
+    finish(cx, Some((2, "교체".into())));
+    assert_eq!(saved_notes(handle, cx).tabs[0].body().text(), "교체\n");
+    cx.simulate_keystrokes("ctrl-a ctrl-c ctrl-v enter ctrl-c ctrl-v");
+    finish(cx, Some((3, "첫째".into())));
+    finish(cx, Some((4, "둘째".into())));
+    assert_eq!(saved_notes(handle, cx).tabs[0].body().text(), "첫째\n둘째");
+}
+
+#[test]
+fn timer_name_trims_before_applying_the_limit() {
+    let mut app = TestAppContext::single();
+    let handle = read_only_note_window(&mut app, "timer-spaces");
+    allow_note_saves(handle, &mut app);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.simulate_resize(size(px(1060.), px(1000.)));
+    cx.run_until_parked();
+    click(cx, "settings-section-알람");
+    click(cx, "qol-timer-time-input");
+    cx.simulate_input("10");
+    click(cx, "qol-timer-name-input");
+    cx.simulate_input(&format!("{}AB", " ".repeat(199)));
+    cx.simulate_keystrokes("enter");
+    assert!(
+        saved_notes(handle, cx)
+            .timers
+            .iter()
+            .any(|t| t.name == "AB")
+    );
+}
+
+#[test]
+fn timer_enter_waits_for_a_successful_name_paste() {
+    let mut app = TestAppContext::single();
+    let handle = read_only_note_window(&mut app, "timer-paste");
+    allow_note_saves(handle, &mut app);
+    let mut expected = vec![notepad::SavedTimer {
+        name: "A".into(),
+        total_secs: 300,
+    }];
+    let model = handle.read_with(&app, |view, _| view.qol.clone()).unwrap();
+    model.update(&mut app, |model, _| {
+        model.notes.timers.clone_from(&expected)
+    });
+    let finish = delayed_paste(&mut app);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.simulate_resize(size(px(1060.), px(1000.)));
+    cx.run_until_parked();
+    click(cx, "settings-section-알람");
+    click(cx, "qol-timer-time-input");
+    cx.simulate_input("10");
+    click(cx, "qol-timer-name-input");
+    cx.simulate_input("A");
+    cx.simulate_keystrokes("ctrl-a ctrl-c ctrl-v enter");
+    assert_eq!(saved_notes(handle, cx).timers, expected);
+    finish(cx, None);
+    assert_eq!(saved_notes(handle, cx).timers, expected);
+    // 실패한 붙여넣기를 기다리며 누른 Enter가 반복되어도 예전 이름으로 저장하지 않는다.
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke {
+            modifiers: Modifiers::default(),
+            key: "enter".into(),
+            key_char: None,
+        },
+        is_held: true,
+        prefer_character_input: false,
+    });
+    cx.run_until_parked();
+    assert_eq!(saved_notes(handle, cx).timers, expected);
+
+    assert!(cx.debug_bounds("qol-error").is_some());
+    cx.simulate_keystrokes("enter");
+    assert_eq!(saved_notes(handle, cx).timers, expected);
+    click(cx, "qol-add-timer");
+    assert_eq!(saved_notes(handle, cx).timers, expected);
+    click(cx, "qol-timer-name-input");
+    cx.simulate_keystrokes("ctrl-a ctrl-c ctrl-v");
+    click(cx, "qol-add-timer");
+    finish(cx, None);
+    assert_eq!(saved_notes(handle, cx).timers, expected);
+
+    cx.simulate_keystrokes("ctrl-a ctrl-c ctrl-v enter home");
+    finish(cx, Some((2, "C".into())));
+    assert_eq!(saved_notes(handle, cx).timers, expected);
+
+    // 같은 선택에 대한 두 읽기 중 첫 번째만 실패한다.
+    cx.simulate_keystrokes("ctrl-a ctrl-c ctrl-v ctrl-c ctrl-v enter");
+    finish(cx, None);
+    assert_eq!(saved_notes(handle, cx).timers, expected);
+    finish(cx, Some((3, "B".into())));
+    expected.push(notepad::SavedTimer {
+        name: "B".into(),
+        total_secs: 600,
+    });
+    assert_eq!(saved_notes(handle, cx).timers, expected);
+}
+
+#[test]
+fn timer_enter_waits_for_both_pastes_in_order() {
+    let mut app = TestAppContext::single();
+    let handle = read_only_note_window(&mut app, "timer-two-pastes");
+    allow_note_saves(handle, &mut app);
+    let finish = delayed_paste(&mut app);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.simulate_resize(size(px(1060.), px(1000.)));
+    cx.run_until_parked();
+    click(cx, "settings-section-알람");
+    click(cx, "qol-timer-time-input");
+    cx.simulate_input("10");
+    click(cx, "qol-timer-name-input");
+    cx.simulate_input("A");
+    let before = saved_notes(handle, cx).timers;
+    cx.simulate_keystrokes("ctrl-a ctrl-c ctrl-v ctrl-c ctrl-v enter");
+    finish(cx, Some((2, "AX".into())));
+    assert_eq!(saved_notes(handle, cx).timers, before);
+    finish(cx, Some((3, "Y".into())));
+    assert!(
+        saved_notes(handle, cx)
+            .timers
+            .iter()
+            .any(|t| t.name == "AXY")
+    );
+}
+
+#[test]
 fn undoing_a_deleted_timer_runs_its_alarm_again_unless_four_are_running() {
     use std::time::Instant;
 
