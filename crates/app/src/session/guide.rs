@@ -135,7 +135,7 @@ impl Session {
     pub(crate) fn enable_guide(&mut self, guide: Guide) -> Result<(), UiNotice> {
         self.reload_guide(guide)?;
         if !self.guide_enabled() {
-            self.guide_state = if self.character_unconfirmed {
+            self.guide_state = if self.awaiting_slot_selection() {
                 GuideState::PickerRequested
             } else {
                 GuideState::Running
@@ -145,11 +145,13 @@ impl Session {
         Ok(())
     }
 
-    /// 가이드를 끈다. 시작 지역 일시 정지와 슬롯 선택 요청을 풀고 상점 알림을 지우며, 캠페인 타이머와
-    /// 경험치 경고도 함께 멈춘다. 캐릭터 확인 대기는 남아 이름 없는 영구 보상을 계속 막고,
-    /// 다시 켜면 슬롯 선택을 다시 요청한다.
+    /// 꺼진 동안 캐릭터가 확인돼도 다시 켜면 보류한 슬롯 선택을 요청한다.
     pub(crate) fn disable_guide(&mut self) {
-        self.guide_state = GuideState::Disabled;
+        self.guide_state = if self.awaiting_slot_selection() {
+            GuideState::DisabledPendingSelection
+        } else {
+            GuideState::Disabled
+        };
         self.clear_vendor_alert();
         self.set_campaign_timer_enabled(false);
         self.guide_xp_penalty_enabled = false;
@@ -238,6 +240,10 @@ impl Session {
         )
     }
 
+    pub(crate) fn awaiting_slot_selection(&self) -> bool {
+        self.guide_paused() || self.guide_state == GuideState::DisabledPendingSelection
+    }
+
     pub(super) fn area_hides_guide(&self) -> bool {
         self.observed_area_hides_guide
             .unwrap_or(self.active_state().area_hides_guide)
@@ -277,6 +283,7 @@ impl Session {
     pub(crate) fn pause_guide(&mut self) {
         self.character_unconfirmed = true;
         if !self.guide_enabled() {
+            self.guide_state = GuideState::DisabledPendingSelection;
             return;
         }
         self.stop_campaign_timer();
@@ -285,9 +292,11 @@ impl Session {
     }
 
     pub(super) fn resume_guide(&mut self) {
-        if self.guide_paused() {
-            self.guide_state = GuideState::Running;
-        }
+        self.guide_state = if self.guide_enabled() {
+            GuideState::Running
+        } else {
+            GuideState::Disabled
+        };
         self.character_unconfirmed = false;
     }
 
@@ -452,6 +461,9 @@ impl Session {
             }
             LogEvent::LevelUp { character, level } => {
                 if self.guide_paused() {
+                    if self.active_state().character_name == *character {
+                        self.character_unconfirmed = false;
+                    }
                     return;
                 }
                 let tracked_elsewhere = self.bank.tracking(character).next().is_some();

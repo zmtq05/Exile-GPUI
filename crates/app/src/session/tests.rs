@@ -1801,6 +1801,10 @@ fn search_context_keeps_last_non_town_area_across_towns() {
         assert_eq!(session.search_context().current_town, Some("테스트 마을"));
         assert_eq!(session.search_context().previous_area, Some("테스트 지역"));
         assert_eq!(session.search_context().level, None);
+        session.enable_guide(valid_guide()).unwrap();
+        assert!(session.take_slot_select_request());
+        assert_eq!(session.search_context().level, None);
+        session.disable_guide();
     }
 }
 
@@ -1912,16 +1916,75 @@ fn bound_session(game: Game) -> Session {
 }
 
 #[test]
+fn disabled_guide_keeps_gem_and_vendor_shortcuts_available() {
+    let mut session = bound_session(Game::Poe2);
+    session.disable_guide();
+    session.apply_log(&generated("G1_1"), 1);
+    assert!(!session.take_slot_select_request());
+    assert!(session.character_unconfirmed());
+    assert!(session.can_use_slot_for_omni());
+    assert_eq!(session.search_context().level, None);
+    session.enable_guide(valid_guide()).unwrap();
+    assert!(session.take_slot_select_request());
+    assert!(!session.can_use_slot_for_omni());
+    assert_eq!(session.search_context().level, None);
+    session.apply_log(&level_event("FixtureBound", 11), 2);
+    assert_eq!(session.search_context().level, Some(10));
+}
+
+#[test]
+fn missing_poe2_guide_keeps_gem_and_vendor_shortcuts_available() {
+    let mut session = bound_session(Game::Poe2);
+    session.reload_guide(Guide::new(vec![])).unwrap();
+    session.apply_log(&generated("G1_1"), 1);
+    assert!(session.character_unconfirmed());
+    assert!(session.can_use_slot_for_omni());
+    assert_eq!(session.search_context().level, None);
+    session.apply_log(&level_event("FixtureBound", 11), 2);
+    assert_eq!(session.search_context().level, Some(10));
+}
+
+#[test]
+fn tracked_level_confirms_shortcuts_without_resuming_the_guide() {
+    let mut session = bound_session(Game::Poe2);
+    session.apply_log(&generated("G1_1"), 1);
+    assert!(session.take_slot_select_request());
+    session.apply_log(&level_event("FixtureOther", 2), 2);
+    assert!(!session.can_use_slot_for_omni());
+    session.apply_log(&level_event("FixtureBound", 11), 3);
+    assert!(session.guide_paused());
+    assert!(!session.character_unconfirmed());
+    assert!(session.can_use_slot_for_omni());
+    assert_eq!(session.search_context().level, Some(10));
+    session.disable_guide();
+    session.enable_guide(valid_guide()).unwrap();
+    assert!(session.take_slot_select_request());
+}
+
+#[test]
 fn poe2_vendor_search_waits_for_slot_confirmation() {
+    for (guide, enabled) in [
+        (Guide::new(vec![]), true),
+        (valid_guide(), true),
+        (valid_guide(), false),
+    ] {
+        check_vendor_confirmation(guide, enabled);
+    }
+}
+
+fn check_vendor_confirmation(guide: Guide, enabled: bool) {
     use exile_core::search_strings::{SearchStrings, default_toml};
 
     let pack = poe2_pack_with_town();
-    let guide = Guide::new(vec![]);
+    let missing = guide.files.is_empty();
     let bank = SlotBank::new(BTreeMap::new(), 1, &pack, &guide).unwrap();
     let mut session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
+    if !enabled {
+        session.disable_guide();
+    }
     session.apply_log(&level_event("FixtureBound", 50), 1);
     session.apply_log(&generated("G1_1"), 2);
-    assert!(session.take_slot_select_request());
+    assert_eq!(session.take_slot_select_request(), enabled);
     session.apply_log(&level_event("FixtureNext", 2), 3);
     session.apply_log(&generated("SyntheticTown"), 4);
 
@@ -1933,14 +1996,16 @@ fn poe2_vendor_search_waits_for_slot_confirmation() {
         .unwrap();
     let context = session.search_context();
     assert_eq!(session.active_state().last_level, Some(50));
-    assert!(!session.character_confirmed());
+    assert!(session.character_unconfirmed());
+    assert_eq!(session.can_use_slot_for_omni(), missing || !enabled);
     assert_eq!(context.current_town, Some("합성 마을"));
     assert!(!vendor.entries.iter().any(|entry| entry.visible(context)));
     assert_eq!(context.level, None);
 
     session.select_slot(1).unwrap();
     let context = session.search_context();
-    assert!(session.character_confirmed());
+    assert!(!session.character_unconfirmed());
+    assert!(session.can_use_slot_for_omni());
     assert_eq!(context.level, Some(50));
     assert!(vendor.entries.iter().any(|entry| entry.visible(context)));
 }

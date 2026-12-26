@@ -256,6 +256,7 @@ pub(crate) enum SlotSaveFollowUp {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum GuideState {
     Disabled,
+    DisabledPendingSelection,
     Running,
     /// 슬롯 선택 요청을 한 번 전달한 뒤에도 선택할 때까지 정지한다.
     PickerRequested,
@@ -467,7 +468,10 @@ impl Session {
     }
 
     pub(crate) fn guide_enabled(&self) -> bool {
-        self.guide_state != GuideState::Disabled
+        !matches!(
+            self.guide_state,
+            GuideState::Disabled | GuideState::DisabledPendingSelection
+        )
     }
 
     pub(crate) fn gem_pob_help_available(&self) -> bool {
@@ -669,8 +673,8 @@ impl Session {
                 .any(|(_, slot)| slot.state.character_name == name)
     }
 
-    pub(crate) fn character_confirmed(&self) -> bool {
-        !self.character_unconfirmed
+    pub(crate) fn can_use_slot_for_omni(&self) -> bool {
+        !self.character_unconfirmed || !self.guide_enabled() || self.guide_missing()
     }
 
     pub fn active_state(&self) -> &SlotState {

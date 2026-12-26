@@ -846,7 +846,7 @@ impl Coordinator {
         let show_gems = foreground
             && self
                 .model
-                .read_with(cx, |model, _| model.session.character_confirmed());
+                .read_with(cx, |model, _| model.session.can_use_slot_for_omni());
         if let Some(popup) = &mut self.overlays.gem_links {
             if let Some(current) = self
                 .attached
