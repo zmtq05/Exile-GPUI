@@ -218,6 +218,10 @@ pub mod hook {
             match self.never {}
         }
 
+        pub fn activate_held_map(&self, _id: u64, _rect: PhysicalRect) {
+            match self.never {}
+        }
+
         pub fn update_item_menu_rect(&self, _id: u64, _rect: PhysicalRect) {
             match self.never {}
         }
