@@ -437,7 +437,7 @@ enum PictureSource {
 impl PictureSource {
     fn capture(session: &Session, layout: bool, lab: &LabState) -> Option<Self> {
         if layout {
-            let area = session.last_area_for_omni()?.clone();
+            let area = session.area_for_layout()?.clone();
             let seed = lab.area_seed(area.as_str());
             return Some(Self::Layout { area, seed });
         }
@@ -450,7 +450,7 @@ impl PictureSource {
     fn matches(&self, session: &Session, lab: &LabState) -> bool {
         match self {
             Self::Layout { area, seed } => {
-                session.last_area_for_omni() == Some(area) && lab.area_seed(area.as_str()) == *seed
+                session.area_for_layout() == Some(area) && lab.area_seed(area.as_str()) == *seed
             }
             Self::Hint { page, area } => {
                 *page == session.guide_page_generation() && *area == session.area_generation()
@@ -655,7 +655,7 @@ impl Coordinator {
         let lab = &self.lab;
         self.model.read_with(cx, |model, _| {
             let session = &model.session;
-            let Some(area) = session.last_area_for_omni() else {
+            let Some(area) = session.area_for_layout() else {
                 return;
             };
             let current = |hold: &HintHold| {
@@ -711,7 +711,7 @@ impl Coordinator {
         let lab_area = include_layout
             && self.lab.enabled
             && self.model.read_with(cx, |model, _| {
-                in_lab(model.session.last_area_for_omni().map(|area| area.as_str()))
+                in_lab(model.session.area_for_layout().map(|area| area.as_str()))
             });
         if let Some(source) = &hold.source
             && !self
@@ -796,7 +796,7 @@ impl Coordinator {
                         let session = &model.session;
                         hold.source = PictureSource::capture(session, layout, &self.lab);
                         let zone = (include_layout && layouts_on && !session.in_town())
-                            .then(|| session.last_area_for_omni())
+                            .then(|| session.area_for_layout())
                             .flatten()
                             .map(|area| area.as_str().to_owned());
                         (

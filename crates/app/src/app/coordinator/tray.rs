@@ -251,6 +251,9 @@ impl Coordinator {
 
     pub(super) async fn sync_log_pause(&mut self, cx: &mut AsyncApp) {
         let paused = self.log_paused(cx);
+        if !paused {
+            self.lab.reset_location();
+        }
         if let Some(attached) = &mut self.attached
             && let Some(log) = attached.log.take()
         {

@@ -141,14 +141,20 @@ impl LabState {
         self.revision += 1;
     }
 
-    pub(super) fn disconnect(&mut self) {
+    pub(super) fn reset_location(&mut self) {
         self.generated_area = None;
         self.area_name = None;
+        self.tracker = None;
+        self.revision += 1;
+    }
+
+    pub(super) fn disconnect(&mut self) {
         if self.cancel_import() {
+            self.generated_area = None;
+            self.area_name = None;
             self.reset_assets();
         } else {
-            self.tracker = None;
-            self.revision += 1;
+            self.reset_location();
         }
     }
 
@@ -200,7 +206,7 @@ impl Coordinator {
             let area = self.model.read_with(cx, |model, _| {
                 model
                     .session
-                    .last_area_for_omni()
+                    .area_for_layout()
                     .map(|area| area.as_str().to_owned())
             });
             let seed = area.as_deref().and_then(|area| self.lab.area_seed(area));

@@ -5105,6 +5105,39 @@ fn a_hold_key_with_nothing_to_show_goes_straight_to_the_game() {
 }
 
 #[test]
+fn layout_key_passes_in_town_and_returns_while_tab_stays_held() {
+    let (controls, rx) = short_long_keyboard();
+    let mut settings = Settings::default();
+    let layout = exile_core::settings::Hotkey::parse("F6").unwrap();
+    let scan = crate::keys::resolve(&layout).unwrap().index();
+    settings.hotkeys.zone_layout = Some(layout);
+    publish_bindings(&controls, &settings, 200);
+    with_state(|s| take_bindings(s, 1));
+    assert!(key_input(0x0f, true, 100));
+    with_state(|s| emit_deadlines(s, 300));
+    expect_action(&rx, ActionKey::GuideHint, ActionPhase::Long);
+    let empty = |on| {
+        with_state(|s| {
+            s.dispatcher
+                .empty_holds
+                .zone_layout
+                .store(on, Ordering::Relaxed)
+        })
+    };
+    empty(true);
+    assert!(!key_input(scan, true, 310));
+    assert!(!key_input(scan, false, 311));
+    empty(false);
+    assert!(key_input(scan, true, 320));
+    with_state(|s| emit_deadlines(s, 520));
+    expect_action(&rx, ActionKey::ZoneLayout, ActionPhase::Long);
+    assert!(key_input(scan, false, 521));
+    expect_action(&rx, ActionKey::ZoneLayout, ActionPhase::Release);
+    assert!(key_input(0x0f, false, 522));
+    expect_action(&rx, ActionKey::GuideHint, ActionPhase::Release);
+}
+
+#[test]
 fn live_picture_timing_changes_only_the_next_hold() {
     let (_, rx) = short_long_keyboard();
     assert!(key_input(0x0f, true, 100));

@@ -905,6 +905,13 @@ impl Session {
             .or_else(|| self.last_area())
     }
 
+    /// 로그가 끊긴 동안 지역이 바뀌었을 수 있다. 저장된 가이드 진행은 그대로 둔다.
+    pub(crate) fn area_for_layout(&self) -> Option<&AreaId> {
+        self.last_observed_area
+            .as_ref()
+            .filter(|_| self.area_since_login)
+    }
+
     pub(crate) fn in_town(&self) -> bool {
         self.last_area_for_omni()
             .and_then(|area| self.pack.names.areas.get(area))

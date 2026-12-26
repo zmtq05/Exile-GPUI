@@ -153,7 +153,7 @@ impl Coordinator {
                         let hint = visible
                             && (self.shown.guide || hold_views.faded_guide)
                             && session.displayed_hint().is_some();
-                        let layout = session.last_area_for_omni().is_some_and(|area| {
+                        let layout = session.area_for_layout().is_some_and(|area| {
                             (self.lab.enabled && in_lab(Some(area.as_str())))
                                 || (layouts_on
                                     && !session.in_town()
@@ -199,17 +199,13 @@ impl Coordinator {
     }
 
     /// 길게 눌러도 띄울 것이 없는 키를 훅에 알려, 다음 누름을 게임이 그대로 받게 한다.
-    /// 누르는 동안에는 연 창 때문에 판단이 뒤집히므로 떼고 나서 다시 알린다.
     pub(super) fn publish_empty_holds(&self, cx: &AsyncApp) {
         let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_deref()) else {
             return;
         };
-        if self.overlays.hold_view.is_some() {
-            return;
-        }
-        let hint = self.ready_hold_views(cx).any();
-        let layout = self.layout_hold_available(cx);
-        hook.set_empty_holds(!hint, !layout);
+        // 모아 보기로 연 창은 이미 보이는 창이 된다. 별도 배치도 키는 지역을 따라간다.
+        let hint = self.overlays.hold_view.is_some() || self.ready_hold_views(cx).any();
+        hook.set_empty_holds(!hint, !self.layout_hold_available(cx));
     }
 
     /// 별도 지역 배치도 키로 띄울 배치도나 미궁 창이 있는지.
@@ -225,13 +221,84 @@ impl Coordinator {
             if session.guide_paused() {
                 return false;
             }
-            session.last_area_for_omni().is_some_and(|area| {
+            session.area_for_layout().is_some_and(|area| {
                 (self.lab.enabled && in_lab(Some(area.as_str())))
                     || (layouts_on
                         && !session.in_town()
                         && self.layout_zones.contains(area.as_str()))
             })
         })
+    }
+}
+
+#[cfg(all(test, windows))]
+mod hold_tests {
+    use super::super::user_window_tests::coordinator;
+    use super::*;
+    use exile_core::log::LogEvent;
+
+    fn enter(c: &mut Coordinator, cx: &mut AsyncApp, area: &str) {
+        let event = LogEvent::AreaGenerated {
+            area: area.into(),
+            seed: Some(7),
+            level: 33,
+        };
+        c.lab.on_log(&event);
+        c.model
+            .update(cx, |model, _| model.session.apply_log(&event, 0));
+    }
+
+    #[test]
+    fn combined_hold_refreshes_separate_layout_on_area_change() {
+        let mut app = gpui::TestAppContext::single();
+        let mut c = coordinator(&mut app);
+        let mut cx = app.to_async();
+        c.lab.enabled = true;
+        c.layout_zones.zones.set(HashSet::new()).unwrap();
+        enter(&mut c, &mut cx, "Labyrinth_Airlock");
+        assert!(c.layout_hold_available(&cx));
+        c.begin_hold_view(&mut cx, 1);
+        enter(&mut c, &mut cx, "1_1_town");
+        assert!(c.overlays.hold_view.is_some() && !c.layout_hold_available(&cx));
+        enter(&mut c, &mut cx, "Labyrinth_Airlock");
+        assert!(c.overlays.hold_view.is_some() && c.layout_hold_available(&cx));
+    }
+
+    #[gpui::test]
+    async fn resuming_log_requires_fresh_campaign_layout(app: &mut gpui::TestAppContext) {
+        check_log_gap(app, "1_1_1").await;
+    }
+
+    #[gpui::test]
+    async fn resuming_log_requires_fresh_lab_area_before_claiming_tab(
+        app: &mut gpui::TestAppContext,
+    ) {
+        check_log_gap(app, "Labyrinth_Airlock").await;
+    }
+
+    async fn check_log_gap(app: &mut gpui::TestAppContext, area: &str) {
+        let mut c = coordinator(app);
+        let mut cx = app.to_async();
+        c.lab.enabled = true;
+        std::sync::Arc::make_mut(&mut c.settings)
+            .hold_view
+            .zone_layout = true;
+        c.layout_zones
+            .zones
+            .set(HashSet::from(["1_1_1".into()]))
+            .unwrap();
+        enter(&mut c, &mut cx, area);
+        assert!(c.ready_hold_views(&cx).zone_layout && c.layout_hold_available(&cx));
+        for _ in 0..2 {
+            c.model.update(&mut cx, |model, _| {
+                model.session.toggle_log_pause(c.schedule.next_check, None)
+            });
+            c.sync_log_pause(&mut cx).await;
+        }
+        assert!(!c.ready_hold_views(&cx).zone_layout && !c.layout_hold_available(&cx));
+        assert_eq!(c.lab.area_seed(area), None);
+        enter(&mut c, &mut cx, area);
+        assert!(c.ready_hold_views(&cx).zone_layout && c.layout_hold_available(&cx));
     }
 }
 
