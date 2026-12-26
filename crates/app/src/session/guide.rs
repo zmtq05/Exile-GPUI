@@ -659,7 +659,7 @@ impl Session {
     }
 
     pub(crate) fn purchase_act(&self) -> u8 {
-        if self.in_library() {
+        if self.in_library() && !self.layout_waits_for_area {
             3
         } else {
             self.displayed_act()
@@ -668,7 +668,10 @@ impl Session {
 
     /// 지금 지역의 상인에게 살 젬. 은신처의 릴리는 모든 젬을 팔아 빌드 전체를 센다.
     pub(crate) fn purchase_targets(&self) -> Vec<GemId> {
-        if !self.guide_enabled() || self.guide_paused() {
+        if !self.guide_enabled()
+            || self.guide_paused()
+            || (self.layout_waits_for_area && self.in_library())
+        {
             return Vec::new();
         }
         self.active_plan().map_or_else(Vec::new, |plan| {

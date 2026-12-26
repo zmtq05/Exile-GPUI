@@ -961,6 +961,14 @@ fn fresh_hook_uses_saved_area_before_first_log() {
 
     session.select_slot(2).unwrap();
     assert_eq!(hook_profile(&session), OmniProfile::Immediate);
+    session.select_slot(1).unwrap();
+    session.reset_log_status();
+    assert_eq!(hook_profile(&session), OmniProfile::Immediate);
+    assert_eq!(session.purchase_act(), 2);
+    assert!(session.purchase_targets().is_empty());
+    sample_area(&mut session, "1_3_17_1", 1);
+    assert_eq!(hook_profile(&session), OmniProfile::ShortLong);
+    assert_eq!(session.purchase_act(), 3);
 }
 
 #[test]
