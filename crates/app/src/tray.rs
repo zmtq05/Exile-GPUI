@@ -5,6 +5,7 @@ use std::{
 
 use anyhow::Context;
 use exile_core::game::Game;
+use exile_platform::log_reader::LogStatus;
 use tray_icon::{
     Icon, TrayIconBuilder, TrayIconEvent,
     menu::{CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem},
@@ -41,6 +42,7 @@ pub(crate) enum TrayStatus {
     Elevated,
     HookFailed,
     LogUnreadable,
+    LogStale,
     ExclusiveFullscreen,
     LogPaused,
     Connected,
@@ -59,6 +61,7 @@ impl TrayStatus {
             Self::LogUnreadable => {
                 "게임 로그를 읽지 못했습니다. 설정 > 고급의 로그 파일을 확인하세요"
             }
+            Self::LogStale => crate::ui::map_tracker::LOG_STALE,
             Self::ExclusiveFullscreen => {
                 "게임이 독점 전체 화면이라 오버레이가 가려질 수 있습니다. 테두리 없는 전체 화면으로 바꾸세요"
             }
@@ -75,6 +78,7 @@ impl TrayStatus {
             | Self::Elevated
             | Self::HookFailed
             | Self::LogUnreadable
+            | Self::LogStale
             | Self::ExclusiveFullscreen
             | Self::LogPaused => self.text().into(),
         }
@@ -93,14 +97,13 @@ pub(crate) struct TrayFacts {
     pub restart_failed: bool,
     pub elevated: bool,
     pub hook_ok: bool,
-    pub log_ok: bool,
     pub exclusive_fullscreen: bool,
     pub paused: bool,
 }
 
 impl TrayFacts {
     /// 함께 일어난 문제 가운데 가장 먼저 알릴 것을 고른다.
-    pub(crate) fn status(self) -> TrayStatus {
+    pub(crate) fn status(self, log: &LogStatus) -> TrayStatus {
         if self.hook_dead {
             TrayStatus::HookDead
         } else if self.restart_failed {
@@ -111,8 +114,10 @@ impl TrayFacts {
             TrayStatus::Elevated
         } else if !self.hook_ok {
             TrayStatus::HookFailed
-        } else if !self.log_ok {
+        } else if matches!(log, LogStatus::Unreadable { .. }) {
             TrayStatus::LogUnreadable
+        } else if matches!(log, LogStatus::Stale { .. }) {
+            TrayStatus::LogStale
         } else if self.exclusive_fullscreen {
             TrayStatus::ExclusiveFullscreen
         } else if self.paused {
@@ -427,11 +432,18 @@ mod tests {
                     restart_failed: restart,
                     elevated,
                     hook_ok: !hook_failed,
-                    log_ok: !log_failed,
                     exclusive_fullscreen: exclusive,
                     paused,
                 }
-                .status(),
+                .status(&if log_failed {
+                    LogStatus::Unreadable {
+                        path: Default::default(),
+                        kind: std::io::ErrorKind::PermissionDenied,
+                        reason: String::new(),
+                    }
+                } else {
+                    LogStatus::Healthy
+                }),
                 expected,
                 "{flags:08b}",
             );
@@ -439,9 +451,23 @@ mod tests {
     }
 
     #[test]
+    fn stale_log_has_a_distinct_tray_message() {
+        let facts = TrayFacts {
+            attached: true,
+            hook_ok: true,
+            ..Default::default()
+        };
+        let status = facts.status(&LogStatus::Stale {
+            path: Default::default(),
+        });
+        assert_eq!(status, TrayStatus::LogStale);
+        assert!(status.text().contains("갱신"));
+    }
+
+    #[test]
     fn every_tooltip_fits_the_windows_utf16_limit() {
         for game in [Game::Poe1, Game::Poe2] {
-            for status in STATUS_PRIORITY {
+            for status in STATUS_PRIORITY.into_iter().chain([TrayStatus::LogStale]) {
                 let tooltip = status.tooltip(game);
                 assert!(tooltip.starts_with("Exile-GPUI | "));
                 assert!(tooltip.encode_utf16().count() < 128, "{status:?}");

@@ -4,7 +4,6 @@ use exile_core::settings::MapTrackerSettings;
 use exile_platform::{
     instance::{open_folder, reveal_file_or_folder},
     keys::last_input_age,
-    log_reader::LogStatus,
 };
 use gpui::AsyncApp;
 
@@ -78,13 +77,9 @@ impl Coordinator {
     }
 
     pub(super) fn sync_tray(&mut self, cx: &mut AsyncApp, tray: &mut Tray) {
-        let (log_ok, paused, tracker_status) = self.model.read_with(cx, |model, _| {
+        let (paused, tracker_status) = self.model.read_with(cx, |model, _| {
             let session = &model.session;
-            (
-                matches!(session.log_status(), LogStatus::Healthy),
-                session.log_paused(),
-                tracker_status(session),
-            )
+            (session.log_paused(), tracker_status(session))
         });
         let attached = self.attached.is_some();
         tray.sync(
@@ -118,7 +113,7 @@ impl Coordinator {
             paused,
             self.app_state.saved.value.notepad_visible,
         );
-        let status = TrayFacts {
+        let facts = TrayFacts {
             attached,
             hook_dead: self.health.hook_reconnect_blocked,
             restart_failed: self.health.game_restart_failed,
@@ -127,11 +122,12 @@ impl Coordinator {
                 .attached
                 .as_ref()
                 .is_some_and(|current| current.hook.is_some()),
-            log_ok,
             exclusive_fullscreen: self.health.game_exclusive_fullscreen,
             paused,
-        }
-        .status();
+        };
+        let status = self
+            .model
+            .read_with(cx, |model, _| facts.status(model.session.log_status()));
         tray.set_status(status, self.settings.game);
         if let Some(popup) = self.overlays.map_tracker.as_ref() {
             popup.sync_status(cx, tracker_status);

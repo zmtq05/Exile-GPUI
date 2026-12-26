@@ -291,7 +291,7 @@ const HISTORY_NOTICE: &str = "map-history-unread";
 fn history_unread_notice() -> UiNotice {
     UiNotice::new(
         HISTORY_NOTICE,
-        "저장한 맵 기록을 읽지 못해 이번 실행의 판만 보입니다. 이전 기록은 앱을 재시작하면 보입니다",
+        "저장한 맵 기록을 읽지 못해 이번 실행의 판만 보입니다. 파일 접근 권한을 확인한 뒤 앱을 재시작하세요",
         NoticeLevel::Info,
     )
 }
@@ -761,8 +761,9 @@ mod tests {
         assert_eq!(note.finish(edited, None), ClipboardRead::Dropped);
     }
 
-    #[test]
-    fn recording_warning_prefers_manual_pause_and_clears_when_healthy() {
+    #[gpui::test]
+    fn recording_warning_prefers_manual_pause_and_clears_when_healthy(cx: &mut gpui::App) {
+        let now = cx.background_executor().now();
         let mut session = empty_session();
         for (status, shown) in [
             (LogStatus::Healthy, None),
@@ -784,9 +785,9 @@ mod tests {
         ] {
             session.apply_log_status(status);
             assert_eq!(tracker_status(&session), shown);
-            session.toggle_log_pause(Instant::now(), None);
+            session.toggle_log_pause(now, None);
             assert_eq!(tracker_status(&session), Some(LOG_PAUSED));
-            session.toggle_log_pause(Instant::now(), None);
+            session.toggle_log_pause(now, None);
         }
     }
     use exile_core::map_tracker::MAP_RUNS_CSV_HEADER;
@@ -1188,6 +1189,7 @@ mod tests {
         map.history = failed();
         assert!(map.poll_history(&mut cx, true, &mut notices));
         assert_eq!(notices.delivery(HISTORY_NOTICE), NoticeDelivery::Waiting);
+        assert!(history_unread_notice().text.contains("접근 권한"));
         assert!(!map.poll_history(&mut cx, true, &mut notices));
 
         map.history = Some(gpui::Task::ready(Ok(Default::default())));
