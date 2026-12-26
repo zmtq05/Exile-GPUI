@@ -1,7 +1,78 @@
 use super::*;
 
+fn begin_town_press(menu: &mut MenuState) -> u64 {
+    menu.begin_omni(
+        1,
+        OmniProfile::ShortLong,
+        0,
+        omni::Fallback::Search,
+        None,
+        Default::default(),
+    )
+}
+
+fn busy_worker() -> (PasteWorker, impl FnOnce() -> PasteOutcome) {
+    use crate::paste::tests::ChannelChatBackend;
+    use std::sync::mpsc;
+
+    let (entered_tx, entered) = mpsc::channel();
+    let (release, gate) = mpsc::channel();
+    let (worker, results) = PasteWorker::start(
+        ChannelChatBackend {
+            gates: [(entered_tx, gate)].into(),
+        },
+        0,
+    );
+    worker.set_target(Some(1));
+    worker.submit_chat("/hideout".into());
+    entered.recv().unwrap();
+    (worker, move || {
+        release.send(()).unwrap();
+        results.recv_blocking().unwrap()
+    })
+}
+
+#[test]
+fn recalled_map_cancels_the_first_search_before_wheel_mode() {
+    use crate::ui::map_info::MapInfoWindow;
+    let mut app = gpui::TestAppContext::single();
+    let mut paste = PasteState::default();
+    let first = paste
+        .pick_generated("검색".into(), vec!["a".into(), "b".into()])
+        .unwrap()
+        .unwrap();
+    let (worker, finish) = busy_worker();
+    let first_id = first.id;
+    assert!(paste.wheel.is_none());
+    worker.submit(first);
+    let mut menu = MenuState::default();
+    let id = begin_town_press(&mut menu);
+    let popup = finish_map_info_open(
+        Ok(MapInfoWindow::test_open(&mut app)),
+        &mut menu,
+        &mut paste,
+        None,
+        &worker,
+        true,
+    )
+    .unwrap();
+    popup.close(&mut app.to_async());
+    assert!(paste.pending_id().is_none());
+    assert!(
+        !menu.omni_hold(1, ActionPhase::Long, 500, 500),
+        "맵을 연 뒤 구매 허용"
+    );
+    assert!(!menu.omni_copy(id, 1, None));
+    assert_eq!(finish(), PasteOutcome::Cancelled { id: first_id });
+}
+
 #[test]
 fn recalled_map_does_not_paste_the_next_search_on_a_queued_wheel_step() {
+    check_queued_wheel_step(true);
+    check_queued_wheel_step(false);
+}
+
+fn check_queued_wheel_step(recall: bool) {
     use crate::ui::map_info::MapInfoWindow;
     let mut app = gpui::TestAppContext::single();
     let mut menu = MenuState::default();
@@ -17,39 +88,60 @@ fn recalled_map_does_not_paste_the_next_search_on_a_queued_wheel_step() {
     });
     paste.wheel.as_mut().unwrap().epoch = Some(7);
 
+    let (worker, finish) = busy_worker();
+    let press = begin_town_press(&mut menu);
     menu.open = Some(omni::MenuRequest::Universal);
+    let step = paste
+        .step_for_epoch(false, 7, Default::default())
+        .unwrap()
+        .unwrap();
+    let step_id = step.id;
+    assert_eq!(step.text, "divine");
+    worker.submit_wheel(step, 7, false);
     let failed = finish_map_info_open(
         Err(anyhow::anyhow!("open failed")),
         &mut menu,
         &mut paste,
         None,
-        |_| panic!("열지 못한 창은 휠을 가져가지 않는다"),
+        &worker,
+        recall,
     );
     assert!(failed.is_err());
+    let done = finish();
+    assert_eq!(
+        done,
+        PasteOutcome::Done {
+            id: step_id,
+            restored: true
+        }
+    );
+    paste.outcome(done);
+    let (worker, finish) = busy_worker();
+    assert!(menu.omni_copy(press, 1, None));
     assert_eq!(menu.open, Some(omni::MenuRequest::Universal));
     let queued = paste
         .step_for_epoch(false, 7, Default::default())
         .unwrap()
         .unwrap();
-    assert_eq!(queued.text, "divine");
+    assert_eq!(queued.text, "chaos");
 
-    let mut cancelled = None;
+    let id = queued.id;
+    worker.submit_wheel(queued, 7, false);
     let popup = finish_map_info_open(
         Ok(MapInfoWindow::test_open(&mut app)),
         &mut menu,
         &mut paste,
         None,
-        |epoch| cancelled = Some(epoch),
+        &worker,
+        recall,
     )
     .unwrap();
     assert_eq!(menu.open, None);
-    assert_eq!(cancelled, Some(7));
+    assert_eq!(finish(), PasteOutcome::Cancelled { id });
+    assert_eq!(menu.omni_hold(1, ActionPhase::Long, 500, 500), !recall);
     assert!(paste.step_for_epoch(false, 7, Default::default()).is_none());
     assert!(paste.pending_id().is_none());
-    paste.outcome(PasteOutcome::Done {
-        id: queued.id,
-        restored: true,
-    });
+    paste.outcome(PasteOutcome::Done { id, restored: true });
     assert!(paste.wheel.is_none());
     popup.close(&mut app.to_async());
 }
