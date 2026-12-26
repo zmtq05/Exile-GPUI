@@ -1,4 +1,4 @@
-use exile_core::input::scene::{Surface, SurfaceKind};
+use exile_core::input::scene::{DigitTarget, Digits, Surface, SurfaceKind};
 use std::{
     collections::VecDeque,
     fs,
@@ -605,7 +605,9 @@ pub(crate) struct GuideHintWindow {
 
 impl GuideHintWindow {
     pub(crate) fn surface(&self) -> Option<Surface> {
-        self.window.surface()
+        let mut surface = self.window.surface()?;
+        surface.digits = self.layout_keys();
+        Some(surface)
     }
 
     fn plan(
@@ -689,7 +691,7 @@ impl GuideHintWindow {
         } else {
             WindowMode::Passive
         };
-        match try_initial_show(hwnd, SurfaceKind::Layout, mode, plan.rect, foreground) {
+        match try_initial_show(hwnd, SurfaceKind::Layout, mode, plan.rect, None, foreground) {
             Ok(true) => Ok(Some(hint)),
             result => {
                 hint.close(cx);
@@ -723,9 +725,12 @@ impl GuideHintWindow {
             .then_some(self.files.as_slice())
     }
 
-    pub(crate) fn layout_keys(&self) -> Option<(u8, u64)> {
-        self.layouts
-            .then(|| (self.keys, self.window.handle().window_id().as_u64()))
+    pub(crate) fn layout_keys(&self) -> Option<Digits> {
+        self.layouts.then(|| Digits {
+            count: self.keys,
+            target: DigitTarget::Layout(self.window.handle().window_id().as_u64()),
+            needs_cursor: false,
+        })
     }
 
     pub(crate) fn close(self, cx: &mut AsyncApp) {

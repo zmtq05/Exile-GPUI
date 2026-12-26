@@ -65,7 +65,7 @@ impl Coordinator {
         });
 
         if !self.settings.map_info.enabled {
-            self.close_map_info(cx);
+            self.overlays.close_map_info(cx);
         }
         if !self.settings.cheatsheets.enabled {
             self.overlays.cheatsheet.cancel_queued();

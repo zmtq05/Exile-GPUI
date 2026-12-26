@@ -29,7 +29,7 @@ mod search;
 #[cfg(test)]
 pub(crate) mod join_tests;
 
-pub use paste::ShownPurchase;
+pub use paste::{ShownPurchase, UnpublishedPurchase};
 pub use press::{Fallback, OmniContext, OmniModifiers, omni_profile};
 pub(crate) use press::{gem_link_groups, hook_profile, initial_link_set, skill_set_fingerprint};
 pub use search::{
@@ -377,9 +377,8 @@ pub fn on_hook_event(
         | HookEvent::DismissItemMenu { .. }
         | HookEvent::EscapeLongPress
         | HookEvent::Calibration { .. }
-        | HookEvent::DismissEscapeMenu { .. }
-        | HookEvent::GemCutEscape { .. }
-        | HookEvent::OverlayEscape { .. }
+        | HookEvent::ClickOutsideWidget { .. }
+        | HookEvent::Close(_)
         | HookEvent::StashKey { .. }
         | HookEvent::Text { .. }
         | HookEvent::GemCutAlt { .. }

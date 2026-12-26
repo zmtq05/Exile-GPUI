@@ -471,10 +471,9 @@ pub(super) fn hook_pump(
                         | HookEvent::Digit { .. }
                         | HookEvent::DismissItemMenu { .. }
                         | HookEvent::EscapeLongPress
-                        | HookEvent::DismissEscapeMenu { .. }
-                        | HookEvent::GemCutEscape { .. }
+                        | HookEvent::ClickOutsideWidget { .. }
+                        | HookEvent::Close(_)
                         | HookEvent::GemCutAlt { .. }
-                        | HookEvent::OverlayEscape { .. }
                         | HookEvent::StashKey { .. }
                         | HookEvent::Text { .. }
                         | HookEvent::Mouse(_)

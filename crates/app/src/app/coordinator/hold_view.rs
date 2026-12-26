@@ -104,7 +104,7 @@ impl Coordinator {
             self.close_map_tracker(cx);
         }
         if matches!(self.overlays.map_info, Some((_, MapInfoOrigin::Hold))) {
-            self.close_map_info(cx);
+            self.overlays.close_map_info(cx);
         }
     }
 

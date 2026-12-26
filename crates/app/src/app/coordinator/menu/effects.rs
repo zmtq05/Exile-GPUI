@@ -63,7 +63,7 @@ impl Coordinator {
         if let Some(popup) = self.overlays.gem_links.take() {
             popup.close(cx);
         }
-        self.close_map_info(cx);
+        self.overlays.close_map_info(cx);
         let Some(current) = self.attached.as_ref().filter(|a| a.in_foreground()) else {
             return;
         };
@@ -159,7 +159,7 @@ impl Coordinator {
         }
         match effect {
             MenuEffect::Open(request) => {
-                self.close_map_info(cx);
+                self.overlays.close_map_info(cx);
                 self.menu_state.exit.reset();
                 let current = self.attached.as_ref().expect("연결");
                 let context = if matches!(request, omni::MenuRequest::CalibrationTargets(_)) {
@@ -480,11 +480,11 @@ impl Coordinator {
                 }
             }
             MenuEffect::OpenAnoints => {
-                self.close_map_info(cx);
+                self.overlays.close_map_info(cx);
                 self.open_anoints(cx);
             }
             MenuEffect::AnointsStock { tier, count } => {
-                self.close_map_info(cx);
+                self.overlays.close_map_info(cx);
                 self.open_anoints(cx);
                 if let Some(popup) = self.overlays.anoints.as_ref() {
                     match popup.set_stock(cx, tier, count) {
@@ -503,7 +503,7 @@ impl Coordinator {
                 }
             }
             MenuEffect::ItemMenu(menu) => {
-                self.close_map_info(cx);
+                self.overlays.close_map_info(cx);
                 let current = self.attached.as_ref().expect("연결");
                 match OpenItemMenu::open_links(
                     cx,

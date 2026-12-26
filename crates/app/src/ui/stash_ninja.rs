@@ -572,12 +572,13 @@ impl StashNinjaWindow {
     }
 
     /// `client`는 게임 창 바깥 화면 물리 좌표다. 창은 정규식 칸 위가 아니면 클릭을 통과시킨다.
-    /// 표시 직전에 게임이 전경이 아니면 창을 닫고 `None`을 돌려준다.
+    /// `raised`는 먼저 떠 있던 시세 창의 순서다. 표시 직전에 게임이 전경이 아니면 창을 닫고 `None`을 돌려준다.
     pub fn open(
         cx: &mut AsyncApp,
         client: PhysicalRect,
         scale: f32,
         frame: Frame,
+        raised: Option<u64>,
         foreground: impl FnOnce() -> bool,
     ) -> anyhow::Result<Option<Self>> {
         let window = cx.update(|cx| {
@@ -593,13 +594,14 @@ impl StashNinjaWindow {
                 },
             )
         })?;
-        Self::new(window, cx, poe_ninja::unix).show(cx, client, foreground)
+        Self::new(window, cx, poe_ninja::unix).show(cx, client, raised, foreground)
     }
 
     fn show(
         self,
         cx: &mut AsyncApp,
         client: PhysicalRect,
+        raised: Option<u64>,
         foreground: impl FnOnce() -> bool,
     ) -> anyhow::Result<Option<Self>> {
         match try_initial_show(
@@ -607,6 +609,7 @@ impl StashNinjaWindow {
             SurfaceKind::Stash,
             WindowMode::Passive,
             client,
+            raised,
             foreground,
         ) {
             Ok(true) => Ok(Some(self)),
@@ -615,6 +618,26 @@ impl StashNinjaWindow {
                 result.map(|_| None)
             }
         }
+    }
+
+    #[cfg(all(test, windows))]
+    pub(crate) fn test_open(
+        app: &mut gpui::TestAppContext,
+        hwnd: exile_platform::Hwnd,
+        client: PhysicalRect,
+        raised: Option<u64>,
+    ) -> Self {
+        let view = View {
+            over_regex: false,
+            frame: test_frame(),
+            scale: 1.,
+        };
+        let window =
+            OverlayWindow::test_window(app, WindowTheme::Overlay(OverlayKind::PriceCheck), view)
+                .with_test_hwnd(hwnd);
+        let cx = &mut app.to_async();
+        let window = Self::new(window, cx, poe_ninja::unix);
+        window.show(cx, client, raised, || true).unwrap().unwrap()
     }
 
     fn regex(&self, cx: &mut AsyncApp) -> Option<Rect> {
@@ -1011,9 +1034,12 @@ fn stash_window_shows_only_at_the_requested_rect_in_foreground() {
         .with_test_hwnd(native.hwnd());
 
         let mut cx = app.to_async();
-        let shown =
-            StashNinjaWindow::new(window, &mut cx, poe_ninja::unix)
-                .show(&mut cx, client, || foreground);
+        let shown = StashNinjaWindow::new(window, &mut cx, poe_ninja::unix).show(
+            &mut cx,
+            client,
+            None,
+            || foreground,
+        );
 
         let visible = native.is_visible();
         assert_eq!(shown.map(|window| window.is_some()).ok(), expected);

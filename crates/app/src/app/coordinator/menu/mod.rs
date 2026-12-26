@@ -12,11 +12,14 @@ use std::time::Duration;
 use exile_core::{
     Diagnostic,
     guide::Guide,
-    input::{Action, ActionKey},
+    input::{
+        Action, ActionKey,
+        scene::{SurfaceId, SurfaceKind},
+    },
 };
 use exile_platform::{
     game,
-    hook::{EndedMode, HookEvent, MouseEvent, OverlayEscapes, tick_ms},
+    hook::{EndedMode, HookEvent, MouseEvent, tick_ms},
     instance::open_url,
     window,
 };
@@ -54,6 +57,51 @@ impl Coordinator {
             OpenItemMenu::visible_id,
         ) {
             popup.close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref()));
+        }
+    }
+
+    /// 훅이 막은 ESC는 곧바로 게임이 뒤로 갔어도 그 창을 닫는다. 그러지 않으면 접었다 펴는 시세 창이
+    /// 돌아왔을 때 다시 뜬다. 그 사이 닫았거나 다시 연 창은 ID가 달라 남는다.
+    fn close_surface(&mut self, cx: &mut AsyncApp, id: SurfaceId) {
+        if !self.scene(cx).contains(id) {
+            return;
+        }
+        use SurfaceKind::*;
+        let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
+        match id.kind {
+            Anoints => self.close_anoints(cx),
+            Stash => self.close_stash(cx),
+            CheatSheet => self.close_cheatsheet(cx),
+            GemLinks => {
+                if let Some(popup) = self.overlays.gem_links.take() {
+                    popup.close(cx);
+                }
+            }
+            GuideSelect => self.model.update(cx, |model, cx| {
+                self.slots.borrow_mut().close(&mut model.session);
+                cx.notify();
+            }),
+            GemCut => {
+                if let Some(popup) = self.overlays.gem_cut.take() {
+                    popup.close(cx, hook);
+                }
+            }
+            ItemMenu => {
+                if let Some(popup) = self.overlays.item_menu.take() {
+                    popup.close(cx, hook);
+                }
+            }
+            MenuWidget => {
+                if let Some(popup) = self.overlays.menu_widget.take() {
+                    popup.close(cx, hook);
+                }
+            }
+            MapInfo => self.overlays.close_map_info(cx),
+            Search => {
+                self.menu_state.dismiss_search(id.opening);
+            }
+            Guide | StickyNote | MapTracker | PobNotes | Acquire | Essence | Layout | QuickNote
+            | Calibration | Alarm => {}
         }
     }
 
@@ -118,7 +166,6 @@ impl Coordinator {
         loop {
             self.sync_input_view(cx);
             // 앞 입력이 연 창을, 다음 입력이 기다리는 동안에도 ESC로 닫을 수 있게 한다.
-            self.publish_overlay_escape();
             self.publish_scene(cx);
             if let Some(result) = completed.take() {
                 if let Some(effect) = self.handle_worker_result(cx, result, guide_client_changed) {
@@ -232,7 +279,6 @@ impl Coordinator {
                                 crate::ui::anoints::AnointsEvent::Close => self.close_anoints(cx),
                                 crate::ui::anoints::AnointsEvent::TextKeys(id) => {
                                     popup.text = id;
-                                    self.publish_shared_digits();
                                 }
                             }
                         }
@@ -446,27 +492,34 @@ impl Coordinator {
                     self.handle_stash_key(cx, id, key, cursor);
                 }
             }
-            HookEvent::Text { id, key } => {
-                // ID는 창끼리 겹치지 않고, 창은 자기 ID가 아닌 글쇠를 버린다.
+            HookEvent::Text { target, key } => {
+                use exile_core::input::scene::TextTarget;
                 if self.current_input(cx, generation) {
-                    self.edit_quick_note(cx, |model| model.type_quick_note(id, key));
-                    if let Some(popup) = self.overlays.cheatsheet.as_ref() {
-                        popup.type_key(cx, id, key);
-                    }
-                    if let Some(popup) = self.overlays.anoints.as_ref() {
-                        popup.type_key(cx, id, key);
+                    match target {
+                        TextTarget::QuickNote(id) => {
+                            self.edit_quick_note(cx, |model| model.type_quick_note(id, key))
+                        }
+                        TextTarget::CheatSheet(id) => {
+                            if let Some(popup) = self.overlays.cheatsheet.as_ref() {
+                                popup.type_key(cx, id, key);
+                            }
+                        }
+                        TextTarget::Anoints(id) => {
+                            if let Some(popup) = self.overlays.anoints.as_ref() {
+                                popup.type_key(cx, id, key);
+                            }
+                        }
                     }
                 }
             }
-            HookEvent::OverlayEscape { id } => self.handle_overlay_escape(cx, id),
+            HookEvent::Close(id) => self.close_surface(cx, id),
             HookEvent::EscapeLongPress => {
                 // ESC를 누른 뒤에 열린 창이 있으면 그 창을 닫으려던 것이다.
-                if self.overlay_escapes() == OverlayEscapes::default() {
+                if self.scene(cx).escape(false).is_none() {
                     self.open_menu_widget(cx, generation)
                 }
             }
-            HookEvent::DismissEscapeMenu { id } => self.handle_dismiss_escape_menu(cx, id),
-            HookEvent::GemCutEscape { id } => self.handle_gem_cut_escape(cx, id, generation),
+            HookEvent::ClickOutsideWidget { id } => self.handle_dismiss_escape_menu(cx, id),
             HookEvent::GemCutAlt { id, held } => self.handle_gem_cut_alt(id, held, generation),
             HookEvent::DismissItemMenu { id } => {
                 self.dismiss_item_menu(cx, event);

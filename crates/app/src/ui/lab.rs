@@ -394,6 +394,7 @@ impl LabWindow {
             SurfaceKind::Layout,
             WindowMode::Interactive,
             rect,
+            None,
             foreground,
         ) {
             Ok(true) => Ok(Some(lab)),

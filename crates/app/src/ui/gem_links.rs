@@ -590,10 +590,6 @@ impl GemLinksWindow {
         });
     }
 
-    pub(crate) fn is_visible(&self) -> bool {
-        self.placement.is_visible()
-    }
-
     /// 세트가 여럿이면 창 밖 휠로도 세트를 넘긴다. 본문이 넘치면 창 위 휠은 스크롤 몫이다.
     pub(crate) fn wheel(&self) -> Wheel {
         if self.many_sets {
@@ -616,9 +612,10 @@ impl GemLinksWindow {
         self.placement.hide(self.window.hwnd());
         self.window.close(cx);
     }
-    #[cfg(test)]
+    #[cfg(all(test, windows))]
     pub(crate) fn test_popup(
         app: &mut gpui::TestAppContext,
+        hwnd: exile_platform::Hwnd,
         view: GemLinksView,
         rect: PhysicalRect,
         on_close: impl Fn(WindowId) + 'static,
@@ -627,7 +624,8 @@ impl GemLinksWindow {
         let measured = Rc::clone(&view.measured);
         let width = view.width;
         let window =
-            OverlayWindow::test_window(app, WindowTheme::Overlay(OverlayKind::ItemMenu), view);
+            OverlayWindow::test_window(app, WindowTheme::Overlay(OverlayKind::ItemMenu), view)
+                .with_test_hwnd(hwnd);
         let id = window.handle().window_id();
         let subscription = window
             .handle()
@@ -648,15 +646,6 @@ impl GemLinksWindow {
             many_sets,
             placement: TransientPlacement::Shown(Some(rect)),
         }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn set_visible_for_test(&mut self, visible: bool) {
-        self.placement = if visible {
-            TransientPlacement::Shown(None)
-        } else {
-            TransientPlacement::Hidden
-        };
     }
 
     #[cfg(test)]

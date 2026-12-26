@@ -9,7 +9,7 @@ use exile_core::{
     geometry::{PhysicalRect, PhysicalSize},
     input::{
         Mode,
-        scene::{Scene, Surface, SurfaceKind, Wheel},
+        scene::{Escape, Scene, Surface, SurfaceKind, TextTarget, Wheel},
     },
     settings::{Feature, OverlayKind},
 };
@@ -91,7 +91,6 @@ impl Coordinator {
             });
             popup.set_betrayal_presets(cx, chips, revision, ranks);
         }
-        self.publish_shared_digits();
     }
 
     pub(super) fn toggle_anoints(&mut self, cx: &mut AsyncApp) {
@@ -160,7 +159,6 @@ impl Coordinator {
         {
             self.qol.anoints_stock = stock;
             self.qol.anoints_search = search;
-            self.publish_shared_digits();
         }
     }
 
@@ -405,12 +403,11 @@ impl Coordinator {
         let popup_open = self.paste_state.popup.is_some() && self.overlays.acquire.is_some();
         let gem_links_open = self.overlays.gem_links.is_some();
         let old_quick_note = std::mem::take(&mut self.windows.quick_note);
-        let (has_pins, rows, quick_note, quick_draft) = self.qol.model.read_with(cx, |data, _| {
+        let (has_pins, rows, quick_note) = self.qol.model.read_with(cx, |data, _| {
             (
                 data.notes.has_pinned_tab(),
                 data.pinned_pages().iter().map(|tab| tab.rows()).sum(),
                 data.quick_panel(),
-                data.quick_draft_id(),
             )
         });
         self.windows.notepad_rows = rows;
@@ -597,7 +594,6 @@ impl Coordinator {
                         .read_with(cx, |settings, _| settings.running_guide_hint_hold_ms())
                 });
             hook.set_guide_hint_hold_ms(hold_ms);
-            hook.watch_quick_note(quick_draft.filter(|_| self.shown.quick_note));
         }
         let placed = self.place_menus(cx, foreground);
         raise_notices |= placed.raised;
@@ -625,7 +621,11 @@ impl Coordinator {
         let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_ref()) else {
             return;
         };
-        let scene = shown_scene(
+        hook.set_scene(Arc::new(self.scene(cx)));
+    }
+
+    pub(super) fn scene(&self, cx: &AsyncApp) -> Scene {
+        shown_scene(
             &self.windows.hwnds,
             || {
                 self.qol.model.read_with(cx, |data, _| {
@@ -638,57 +638,73 @@ impl Coordinator {
             self.windows.font_sizes.of(OverlayKind::Notepad),
             &self.overlays,
             &self.stash,
-        );
-        hook.set_scene(Arc::new(scene));
+            |surface| {
+                // 고정 창은 HWND를 숨기지 않고 다른 회차를 열 수 있다.
+                if surface.id.kind == SurfaceKind::GuideSelect {
+                    if let Some(id) = self.slots.borrow().open_id() {
+                        surface.id.opening = id;
+                    } else {
+                        surface.escape = Escape::Never;
+                    }
+                } else if surface.id.kind == SurfaceKind::Search {
+                    if let Some((id, true)) = self.menu_state.search_dismissal() {
+                        surface.id.opening = id;
+                    } else {
+                        surface.escape = Escape::Never;
+                    }
+                } else if surface.id.kind == SurfaceKind::QuickNote {
+                    surface.text = self
+                        .qol
+                        .model
+                        .read_with(cx, |data, _| data.quick_draft_id())
+                        .map(TextTarget::QuickNote);
+                }
+            },
+        )
     }
 
     fn place_acquire(&mut self, cx: &mut AsyncApp, show: bool, active_slot: u8) {
-        let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
-        let (acquire, publish) = self
-            .overlays
-            .acquire_with_digits(hook, self.stash.open_id());
-        if let Some(popup) = acquire {
-            if show {
-                let current = self.attached.as_ref().expect("visible purchase");
-                let placement = popup
-                    .place(
-                        cx,
-                        current.rect,
-                        PopupPosition {
-                            saved: &mut self.app_state.saved,
-                            file: &self.app_file,
-                            queue: &self.saves.queue,
-                            active_slot,
-                            latest: &mut self.saves.placement_save,
-                        },
-                        &publish,
-                        || game::foreground_pid() == Some(current.game.pid),
-                    )
-                    .map_err(|error| {
-                        UiNotice::failure(
-                            "purchase-popup",
-                            "젬 획득 팝업을 요청한 위치에 배치하지 못했습니다",
-                            error,
-                        )
-                    })
-                    .and_then(|shown| {
-                        if let Some(shown) = shown {
-                            self.model.update(cx, |model, cx| {
-                                if self.paste_state.popup_shown(&mut model.session, shown)? {
-                                    cx.notify();
-                                }
-                                Ok::<(), UiNotice>(())
-                            })?;
-                        }
-                        Ok(())
-                    });
-                if let Err(error) = placement {
-                    self.windows.notices.push(error);
-                    self.paste_state.popup = None;
+        if !show {
+            self.hide_acquire(cx);
+            return;
+        }
+        let Some(popup) = &mut self.overlays.acquire else {
+            return;
+        };
+        let current = self.attached.as_ref().expect("visible purchase");
+        let placed = popup.place(
+            cx,
+            current.rect,
+            PopupPosition {
+                saved: &mut self.app_state.saved,
+                file: &self.app_file,
+                queue: &self.saves.queue,
+                active_slot,
+                latest: &mut self.saves.placement_save,
+            },
+            || game::foreground_pid() == Some(current.game.pid),
+        );
+        let placed = placed.map_err(|error| {
+            UiNotice::failure(
+                "purchase-popup",
+                "젬 획득 팝업을 요청한 위치에 배치하지 못했습니다",
+                error,
+            )
+        });
+        let acquired = placed.and_then(|shown| {
+            let Some(shown) = shown.map(|shown| shown.publish(|| self.publish_scene(cx))) else {
+                return Ok(());
+            };
+            self.model.update(cx, |model, cx| {
+                if self.paste_state.popup_shown(&mut model.session, shown)? {
+                    cx.notify();
                 }
-            } else {
-                popup.hide(&publish);
-            }
+                Ok(())
+            })
+        });
+        if let Err(error) = acquired {
+            self.windows.notices.push(error);
+            self.paste_state.popup = None;
         }
     }
 
@@ -729,45 +745,29 @@ impl Coordinator {
             .as_ref()
             .filter(|a| foreground && a.in_foreground())
         {
-            let mut digits_moved = false;
             if let Some((popup, _)) = &mut self.overlays.map_info {
-                let before = popup.digit_keys();
                 match popup.place(cx, current.rect, || current.in_foreground()) {
                     MapInfoPlacement::Waiting => item_menu_waiting = true,
                     MapInfoPlacement::Shown => raise_notices = true,
                     MapInfoPlacement::Unchanged => {}
                 }
-                if popup.digit_keys() != before {
-                    digits_moved = true;
-                }
             }
             if let Some(popup) = self.overlays.anoints.as_mut() {
-                let before = popup.text_keys();
                 raise_notices |= popup.place(
                     current.rect,
                     self.windows.font_sizes.of(OverlayKind::Anoints),
                     || current.in_foreground(),
                 );
-                if popup.text_keys() != before {
-                    digits_moved = true;
-                }
             }
             if let Some(popup) = self.overlays.cheatsheet.as_mut() {
-                let before = (popup.digit_keys(), popup.text_keys());
                 raise_notices |= popup.place(
                     current.rect,
                     self.windows.font_sizes.of(OverlayKind::CheatSheet),
                     || current.in_foreground(),
                 );
-                if (popup.digit_keys(), popup.text_keys()) != before {
-                    digits_moved = true;
-                }
-            }
-            if digits_moved {
-                self.publish_shared_digits();
             }
         } else {
-            self.close_map_info(cx);
+            self.overlays.close_map_info(cx);
             self.close_cheatsheet(cx);
             self.close_anoints(cx);
         }
@@ -998,16 +998,18 @@ fn shown_scene(
     note_font: u8,
     overlays: &TransientOverlays,
     stash: &StashState,
+    fixed_keys: impl Fn(&mut Surface),
 ) -> Scene {
     let mut surfaces = Vec::new();
     for &hwnd in hwnds.values() {
-        let Some(surface) = window::surface(hwnd) else {
+        let Some(mut surface) = window::surface(hwnd) else {
             continue;
         };
         if surface.id.kind == SurfaceKind::StickyNote {
             let scale = game::dpi_scale(hwnd);
             surfaces.extend(note_surfaces(surface, &note_rows(), note_font, scale));
         } else {
+            fixed_keys(&mut surface);
             surfaces.push(surface);
         }
     }
@@ -1110,6 +1112,7 @@ fn opening_hiding_and_closing_a_real_window_moves_the_wheel() {
         14,
         overlays,
         &stash,
+        |_| {},
     )
     .wheel(at)
     {
@@ -1131,8 +1134,15 @@ fn opening_hiding_and_closing_a_real_window_moves_the_wheel() {
 
     let (app, mut cut) = native_cut_window(native_cut.hwnd());
     assert!(cut.place(client, || true));
-    let covered = cut.surface().unwrap().rect.center();
+    let first = cut.surface().unwrap();
+    let covered = first.rect.center();
     overlays.gem_cut = Some(cut);
+    let keys = |overlays: &TransientOverlays| {
+        let mut surfaces = Vec::new();
+        overlays.surfaces(&mut surfaces);
+        Scene::new(surfaces)
+    };
+    assert_eq!(keys(&overlays).escape(false), Some(first.id));
     assert_eq!(wheel(&overlays, covered), None, "앞의 세공 창이 받는다");
     assert_eq!(wheel(&overlays, bare), Some(0), "드러난 메모는 넘어간다");
 
@@ -1140,10 +1150,17 @@ fn opening_hiding_and_closing_a_real_window_moves_the_wheel() {
     cut.alt_held = true;
     cut.place(client, || true);
     assert_eq!(wheel(&overlays, covered), Some(0), "Alt로 숨긴 창");
+    assert_eq!(keys(&overlays).escape(false), None);
     let cut = overlays.gem_cut.as_mut().unwrap();
     assert!(cut.place(client, || true));
     assert_eq!(wheel(&overlays, covered), None, "다시 보인 창");
+    assert!(!keys(&overlays).contains(first.id));
+    assert_eq!(
+        keys(&overlays).escape(false).unwrap().kind,
+        SurfaceKind::GemCut
+    );
     let cut = overlays.gem_cut.take().unwrap();
     cut.close(&mut app.to_async(), None);
     assert_eq!(wheel(&overlays, covered), Some(0), "닫힌 창");
+    assert_eq!(keys(&overlays).escape(false), None);
 }

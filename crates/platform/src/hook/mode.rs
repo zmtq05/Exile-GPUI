@@ -182,19 +182,14 @@ mod tests {
         let id = 42;
         for (item, dismissal) in [
             (true, HookEvent::DismissItemMenu { id }),
-            (false, HookEvent::DismissEscapeMenu { id }),
+            (false, HookEvent::ClickOutsideWidget { id }),
         ] {
             let controls = Arc::new(Controls {
                 mode: AtomicU64::new(Mode::Default as u64),
                 omni_profile: Default::default(),
-                digits: Default::default(),
-                text: Default::default(),
-                quick_note: Default::default(),
                 item_menu: Default::default(),
                 escape_menu: Default::default(),
                 gem_cut: Default::default(),
-                overlay_escape: Default::default(),
-                overlay_escape_over_menus: Default::default(),
                 stash_keys: Default::default(),
                 calibration: Default::default(),
                 scene_active: Default::default(),

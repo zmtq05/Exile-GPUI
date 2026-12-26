@@ -124,7 +124,7 @@ pub(super) fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
         ) && s.game_foreground
             && let Some(id) = s.controls.escape_menu.outside(point)
         {
-            s.emit(HookEvent::DismissEscapeMenu { id });
+            s.emit(HookEvent::ClickOutsideWidget { id });
         }
         let token = s.observe_mode();
         let mode = mode_from_token(token);

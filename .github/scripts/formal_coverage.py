@@ -190,6 +190,7 @@ COVERAGE: dict[str, tuple[str, ...]] = {
     ),
     "wheel-paste-acquire": (
         "crates/core/src/search_strings.rs",
+        "crates/core/src/input/scene.rs",
         "crates/core/src/acquire.rs",
         "crates/app/src/paste.rs",
         "crates/app/src/omni/paste.rs",

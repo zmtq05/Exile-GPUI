@@ -577,6 +577,17 @@ impl TestHwnd {
         // SAFETY: 이 스레드가 만든 창이고 아직 파괴하지 않았다.
         unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(self.0) }.as_bool()
     }
+
+    /// 화면에서 실제로 `front`의 뒤에 있는지.
+    pub(crate) fn is_behind(&self, front: &Self) -> bool {
+        use windows::Win32::UI::WindowsAndMessaging::{GW_HWNDNEXT, GetWindow};
+        std::iter::successors(Some(front.0), |&window| {
+            // SAFETY: 핸들은 값으로만 넘기며, 그사이 닫힌 창이면 오류를 돌려준다.
+            unsafe { GetWindow(window, GW_HWNDNEXT) }.ok()
+        })
+        .take(10_000)
+        .any(|window| window == self.0)
+    }
 }
 
 #[cfg(all(test, windows))]
@@ -909,6 +920,7 @@ pub(crate) fn try_initial_show(
     kind: SurfaceKind,
     mode: WindowMode,
     rect: PhysicalRect,
+    raised: Option<u64>,
     foreground: impl FnOnce() -> bool,
 ) -> Result<bool> {
     adopt_overlay(hwnd, mode, Some(kind))?;
@@ -916,7 +928,7 @@ pub(crate) fn try_initial_show(
     if !check_initial_overlay_placement(rect, measured, foreground())? {
         return Ok(false);
     }
-    window::try_show(hwnd)?;
+    window::try_show_at(hwnd, raised)?;
     Ok(true)
 }
 
