@@ -66,7 +66,6 @@ struct StashTab {
 struct OpenStash {
     id: u64,
     tab: OpenTab,
-    raised: Option<u64>,
     hover: Option<usize>,
     /// 창을 연 뒤 아직 커서를 한 번도 보지 않았다. 첫 위치는 이동이 아니라 기준이다.
     first_cursor: bool,
@@ -79,7 +78,6 @@ impl StashState {
     pub(super) fn surface(&self) -> Option<exile_core::input::scene::Surface> {
         let open = self.open.as_ref()?;
         let mut surface = open.window.surface()?;
-        surface.raised = open.raised.unwrap_or(surface.raised);
         surface.digits = Some(Digits {
             count: 5,
             target: DigitTarget::Stash(open.id),
@@ -97,18 +95,10 @@ impl StashState {
         })
     }
 
-    fn opened(
-        &mut self,
-        id: u64,
-        StashTab { index: _, raised }: StashTab,
-        tab: OpenTab,
-        window: StashNinjaWindow,
-        poll: Task<()>,
-    ) {
+    fn opened(&mut self, id: u64, tab: OpenTab, window: StashNinjaWindow, poll: Task<()>) {
         self.open = Some(OpenStash {
             id,
             tab,
-            raised,
             hover: None,
             first_cursor: true,
             down: exile_platform::mouse_pos::primary_button_down(),
@@ -331,7 +321,7 @@ impl Coordinator {
         self.refresh_prices(cx, &[open.group], true);
         let frame = self.stash_frame(cx, &open, None);
         let foreground = || self.attached.as_ref().is_some_and(|a| a.in_foreground());
-        let window = match StashNinjaWindow::open(cx, rect, scale, frame, foreground) {
+        let window = match StashNinjaWindow::open(cx, rect, scale, frame, tab.raised, foreground) {
             Ok(Some(window)) => window,
             Ok(None) => {
                 // 게임이 다시 앞으로 오면 `resume_stash`가 연다.
@@ -349,7 +339,7 @@ impl Coordinator {
         };
         let id = self.stash.allocate_id();
         let poll = self.poll_stash_cursor(cx, id);
-        self.stash.opened(id, tab, open, window, poll);
+        self.stash.opened(id, open, window, poll);
         self.sync_stash_keys();
         self.sync_stash_settings(cx);
     }
@@ -791,7 +781,7 @@ mod tests {
     fn show(app: &mut gpui::TestAppContext, state: &mut StashState, tab: StashTab) -> TestHwnd {
         state.close_window(&mut app.to_async());
         let native = TestHwnd::hidden();
-        let window = StashNinjaWindow::test_open(app, native.hwnd(), CLIENT);
+        let window = StashNinjaWindow::test_open(app, native.hwnd(), CLIENT, tab.raised);
         let layout = sn::layout(Game::Poe1);
         let open = OpenTab::new(
             layout,
@@ -801,7 +791,7 @@ mod tests {
             &state.config.tab(layout.tabs[tab.index].id),
         );
         let id = state.allocate_id();
-        state.opened(id, tab, open, window, Task::ready(()));
+        state.opened(id, open, window, Task::ready(()));
         native
     }
 
@@ -821,25 +811,31 @@ mod tests {
             index,
             raised: None,
         };
-        let _first = show(&mut app, &mut state, fresh(0));
-        let sheet = TestHwnd::hidden();
+        let first = show(&mut app, &mut state, fresh(0));
+        let native_sheet = TestHwnd::hidden();
         window::adopt(
-            sheet.hwnd(),
+            native_sheet.hwnd(),
             WindowMode::Interactive,
             Some(SurfaceKind::CheatSheet),
         )
         .unwrap();
-        window::place_now(sheet.hwnd(), CLIENT).unwrap();
-        window::try_show(sheet.hwnd()).unwrap();
+        window::place_now(native_sheet.hwnd(), CLIENT).unwrap();
+        window::try_show(native_sheet.hwnd()).unwrap();
         let sheet = Surface {
             digits: Some(Digits {
                 count: 3,
                 target: DigitTarget::CheatSheet(9),
                 needs_cursor: true,
             }),
-            ..window::surface(sheet.hwnd()).unwrap()
+            ..window::surface(native_sheet.hwnd()).unwrap()
         };
-        let check = |state: &StashState, sheet_in_front: bool| {
+        let check = |step: &str, state: &StashState, native: &TestHwnd, sheet_in_front: bool| {
+            assert_eq!(
+                native.is_behind(&native_sheet),
+                sheet_in_front,
+                "{step}: 실제 창 순서"
+            );
+            assert_eq!(native_sheet.is_behind(native), !sheet_in_front);
             let stash = state.surface().unwrap();
             let scene = Scene::new(vec![stash, sheet]);
             let front = if sheet_in_front { sheet } else { stash };
@@ -855,25 +851,26 @@ mod tests {
                 "치트시트 밖의 숫자는 시세 창이 받는다"
             );
         };
-        check(&state, true);
+        check("처음", &state, &first, true);
 
-        // 치트시트 밖에서 하위 탭을 누르기를 되풀이한다.
+        // 치트시트 밖에서 하위 탭을 누르기를 되풀이한다. 떠 있는 창이 닫히지 않게 남겨 둔다.
         let mut natives = Vec::new();
         for index in [1, 2] {
             let tab = state.open_tab().unwrap();
-            natives.push(show(&mut app, &mut state, StashTab { index, ..tab }));
-            check(&state, true);
+            let next = show(&mut app, &mut state, StashTab { index, ..tab });
+            check("하위 탭", &state, &next, true);
+            natives.push(next);
         }
 
         assert!(state.suspend(&mut app.to_async()));
         assert!(state.surface().is_none());
         let resumed = state.suspended.take().unwrap();
         assert_eq!(resumed.index, 2);
-        natives.push(show(&mut app, &mut state, resumed));
-        check(&state, true);
+        let back = show(&mut app, &mut state, resumed);
+        check("복귀", &state, &back, true);
 
-        natives.push(show(&mut app, &mut state, fresh(1)));
-        check(&state, false);
+        let opened = show(&mut app, &mut state, fresh(1));
+        check("새로 엶", &state, &opened, false);
     }
 
     #[cfg(windows)]

@@ -691,7 +691,7 @@ impl GuideHintWindow {
         } else {
             WindowMode::Passive
         };
-        match try_initial_show(hwnd, SurfaceKind::Layout, mode, plan.rect, foreground) {
+        match try_initial_show(hwnd, SurfaceKind::Layout, mode, plan.rect, None, foreground) {
             Ok(true) => Ok(Some(hint)),
             result => {
                 hint.close(cx);

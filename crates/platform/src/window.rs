@@ -5,7 +5,7 @@
 //!
 //! # Re-entrancy
 //!
-//! `adopt`, `set_mode`, `show`/`try_show`, `hide`, `place_now`, `flush_deferred`, `show_settings_window`,
+//! `adopt`, `set_mode`, `try_show`/`try_show_at`, `hide`, `place_now`, `flush_deferred`, `show_settings_window`,
 //! `activate_game_after_settings`는 메시지를 창 프로시저로 동기로 보낸다. GPUI가 `App` 대여를
 //! 쥐고 있는 동안(GPUI 콜백, `update`,
 //! `defer` 안)에는 부르지 않는다. 그러면 GPUI의 `on_resize`/`on_moved`가 `RefCell already borrowed`로
@@ -328,6 +328,12 @@ pub fn surface(hwnd: Hwnd) -> Option<Surface> {
 /// App 대여 밖에서 비활성 표시를 적용하고 최상위 배치의 Win32 호출 결과를 돌려준다.
 /// 최상위 배치에 실패하면 열린 창을 다시 숨겨 반쯤 보이는 상태를 남기지 않는다.
 pub fn try_show(hwnd: Hwnd) -> windows::core::Result<()> {
+    try_show_at(hwnd, None)
+}
+
+/// `raised`가 있으면 그 순서로 떠 있던 창의 자리를 잇는다. 그보다 나중에 올린 창 바로 뒤에 놓아,
+/// [`surface`]가 말하는 순서와 화면에서 보이는 순서가 같다.
+pub fn try_show_at(hwnd: Hwnd, raised: Option<u64>) -> windows::core::Result<()> {
     let h = to_hwnd(hwnd);
     // 반환은 이전 가시성이지 오류가 아니다. 프로세스의 첫 호출은 실행기가 STARTUPINFO로 준 값을
     // 따를 수 있으므로, 아래 SWP_SHOWWINDOW가 표시를 보장하고 실패를 알린다.
@@ -349,16 +355,24 @@ pub fn try_show(hwnd: Hwnd) -> windows::core::Result<()> {
         hide(hwnd);
         return Err(error);
     }
-    let raised = LAST_RAISE.with(|last| {
+    let opening = LAST_RAISE.with(|last| {
         last.set(last.get() + 1);
         last.get()
     });
+    // 자리를 잇지 못하면 맨 앞에 남으므로 순서도 새로 올린 창으로 적는다.
+    let raised = raised
+        .filter(|&raised| {
+            move_behind_later(hwnd, raised)
+                .inspect_err(|error| log::warn!("SetWindowPos(behind, {hwnd:?}) failed: {error}"))
+                .is_ok()
+        })
+        .unwrap_or(opening);
     OVERLAYS.with_borrow_mut(|windows| {
         if let Some(w) = windows.iter_mut().find(|w| w.hwnd == hwnd) {
             let id = w.shown.map_or(
                 SurfaceId {
                     kind: w.kind,
-                    opening: raised,
+                    opening,
                 },
                 |(id, _)| id,
             );
@@ -366,6 +380,33 @@ pub fn try_show(hwnd: Hwnd) -> windows::core::Result<()> {
         }
     });
     Ok(())
+}
+
+/// `raised`보다 나중에 올린 창이 있으면 그 가운데 맨 뒤 창 바로 뒤로 옮긴다.
+fn move_behind_later(hwnd: Hwnd, raised: u64) -> windows::core::Result<()> {
+    let front = OVERLAYS.with_borrow(|windows| {
+        windows
+            .iter()
+            .filter(|w| w.hwnd != hwnd)
+            .filter_map(|w| Some((w.shown?.1, w.hwnd)))
+            .filter(|&(later, _)| later > raised)
+            .min_by_key(|&(later, _)| later)
+    });
+    let Some((_, front)) = front else {
+        return Ok(());
+    };
+    // SAFETY: 창 핸들은 값으로만 넘기며 잘못된 창이면 실패를 돌려준다.
+    unsafe {
+        SetWindowPos(
+            to_hwnd(hwnd),
+            Some(to_hwnd(front)),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+        )
+    }
 }
 
 /// 창을 1×1로 줄인 뒤 숨긴다. GPUI는 숨은 창에도 창 크기만큼 스왑체인과 텍스처를 쥐고 있다.
@@ -676,6 +717,47 @@ mod tests {
         assert_eq!(shown.rect, rect);
         assert_eq!(shown.id.kind, SurfaceKind::CheatSheet);
         assert!(hidden.is_none() && closed.is_none());
+    }
+
+    #[test]
+    fn a_window_that_takes_over_a_place_is_really_there() {
+        use windows::Win32::UI::WindowsAndMessaging::{GW_HWNDNEXT, GetWindow};
+        let native: [HWND; 5] = std::array::from_fn(|_| hidden_test_window());
+        let [back, old, front, top, new] = native.map(|h| Hwnd(h.0 as isize));
+        for hwnd in [back, old, front, top, new] {
+            adopt(hwnd, WindowMode::Passive, Some(SurfaceKind::Stash)).unwrap();
+        }
+        for hwnd in [back, old, front, top] {
+            try_show(hwnd).unwrap();
+        }
+        let before = surface(old).unwrap();
+        hide(old);
+        try_show_at(new, Some(before.raised)).unwrap();
+        let after = surface(new).unwrap();
+        let recorded = {
+            let mut shown = [back, front, top, new].map(|h| (surface(h).unwrap().raised, h.0));
+            shown.sort_unstable();
+            shown.map(|(_, h)| h)
+        };
+        // 다른 프로그램의 창이 사이에 있어도 이 시험의 창끼리 순서만 본다.
+        let mut seen: Vec<_> = std::iter::successors(Some(native[3]), |&h| {
+            // SAFETY: 핸들은 값으로만 넘기며, 그사이 닫힌 창이면 오류를 돌려준다.
+            unsafe { GetWindow(h, GW_HWNDNEXT) }.ok()
+        })
+        .take(10_000)
+        .map(|h| h.0 as isize)
+        .filter(|h| recorded.contains(h))
+        .collect();
+        seen.reverse();
+        for h in native {
+            forget(Hwnd(h.0 as isize));
+            // SAFETY: 이 스레드에서 만든 창을 한 번만 닫는다.
+            unsafe { DestroyWindow(h) }.unwrap();
+        }
+        assert_eq!(recorded, [back, new, front, top].map(|h| h.0));
+        assert_eq!(seen, recorded, "실제 창 순서");
+        assert_eq!(after.raised, before.raised);
+        assert_ne!(after.id, before.id);
     }
 
     #[test]
