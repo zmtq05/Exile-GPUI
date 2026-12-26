@@ -27,6 +27,7 @@ export function state({ life, search_unsaved, hold_target, hold_ripe }) {
   if (life.apply === "typing" || life.search === "typing") return "입력이 멈추기를 기다림";
   if (life.apply === "saving") return "바꾼 설정 저장 중";
   if (life.search !== "none") return "정규식 저장 중";
+  if (life.live === "failed") return "즉시 반영 설정 저장 실패";
   if (life.live !== "idle") return "즉시 반영 설정 저장 중";
   return "설정 창 열림";
 }
@@ -41,6 +42,7 @@ export function group(vars) {
       return "닫기 확인";
     case "다시 시작 요청됨":
     case "다시 시작할 설정 저장 중":
+    case "즉시 반영 설정 저장 실패":
     case "즉시 반영 설정 저장 중":
     case "입력이 멈추기를 기다림":
     case "바꾼 설정 저장 중":
@@ -89,6 +91,7 @@ const labels = {
   ChangeLiveSetting: "즉시 반영 설정을 바꾼다",
   FlowChangeLive: "즉시 반영 설정을 바꾼다",
   StartLiveWrite: "저장을 시작한다",
+  FailLiveWrite: "즉시 반영 설정 저장에 실패한다",
   FinishLiveWrite: "저장 작업이 끝난다",
   QuitAndCloseSettings: "앱 종료를 요청하고 진행 중인 저장 작업을 회수한다",
   FinishDrain: "모든 설정 저장 대기가 끝난다",

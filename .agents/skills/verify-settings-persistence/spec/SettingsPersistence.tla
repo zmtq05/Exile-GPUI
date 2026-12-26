@@ -4,7 +4,8 @@
  * SettingsStore, restart apply, search-list saves, the close warning, quit
  * draining, and the hold that discards unsaved search edits.
  *
- * 74a9590a와 대조했다.
+ * 74a9590a를 기준으로, 2f7fbebc 위 설정 통합 변경의 재시작 조건과 창 초안을 반영했다.
+ *   - crates/app/src/ui/character_settings.rs, settings_window/timer_list.rs (닫기 전 제출과 미등록 입력)
  *   - crates/app/src/ui/settings_window/mod.rs (request_close, has_unsaved_edits, blocks_external_restart, discard_and_close)
  *   - crates/app/src/ui/settings_window/persistence.rs (commit, save_finished, use_file_list, commit_search, save_search_pending, apply_live, begin_quit)
  *   - crates/app/src/ui/settings_window/{messages,page_hold,frame}.rs (닫기 경고, 길게 누르기)
@@ -130,7 +131,7 @@ LifecycleTypeOK ==
     /\ life.searchNext \in {"none", "now", "typing"}  \* 쓰는 동안 새로 맡은 search_pending
     /\ life.searchFailed \in BOOLEAN   \* SettingsStore.search_failed.is_some()
     /\ life.searchUnsaved \in BOOLEAN  \* 맡긴 검색 목록이 아직 저장되지 않았는지
-    /\ life.live \in {"idle", "queued", "writing", "writingQueued"}
+    /\ life.live \in {"idle", "queued", "writing", "writingQueued", "failed"}
     /\ life.watchedLive \in BOOLEAN
     /\ life.lateLive \in BOOLEAN
     /\ life.lostDraft \in BOOLEAN
@@ -206,13 +207,13 @@ TypingPause ==
     /\ life.apply = "typing"
     /\ life' = [life EXCEPT !.apply = "saving", !.restart = FALSE, !.next = "none"]
 
-\* restart_to_apply는 can_restart를 다시 확인하고, commit은 검색 저장이 남아 있으면 거절한다.
+\* restart_to_apply는 can_restart를 다시 확인하고, commit은 즉시 반영 설정이나 검색 목록의 저장이 끝나지 않았거나 실패하면 거절한다.
 \* 재시작에 실패한 뒤에는 고친 값이 없어도 다시 누를 수 있다.
 ApplyEdit ==
     /\ Running
     /\ CanEdit /\ ~Applying
     /\ life.edit \in {"restartValue", "clean"}
-    /\ ~life.searchFailed
+    /\ ~life.searchFailed /\ life.live = "idle"
     /\ life.search = "none"
     /\ life' = [life EXCEPT !.edit = "clean", !.unsaved = TRUE, !.restartDraft = FALSE,
                      !.restartOwed = life.restartOwed \/ life.edit = "restartValue",
@@ -224,7 +225,7 @@ ApplySaved ==
     /\ Active
     /\ life.apply = "saving"
     /\ IF life.next = "none"
-       THEN \E result \in (IF life.restart /\ life.phase = "running"
+       THEN \E result \in (IF life.restart /\ life.phase = "running" /\ life.live = "idle"
                            THEN {"idle", "restarting", "restartFailed"} ELSE {"idle"}):
             life' = [life EXCEPT !.apply = result, !.restart = FALSE,
                          !.unsaved = FALSE, !.restartOwed = FALSE,
@@ -422,13 +423,19 @@ FinishLiveWrite ==
     /\ life' = [life EXCEPT !.live = IF life.live = "writingQueued" THEN "queued" ELSE "idle",
                  !.watchedLive = life.watchedLive /\ life.live = "writingQueued"]
 
+\* 최신 버전이 실패하면 다시 저장하거나 값을 바꿀 때까지 재시작을 막는다.
+FailLiveWrite ==
+    /\ Active
+    /\ life.live = "writing"
+    /\ life' = [life EXCEPT !.live = "failed", !.watchedLive = FALSE]
+
 \* --- 종료와 외부 재시작 ---
 
 \* begin_quit은 첫 대기 전에 입력을 막고, 치던 글의 저장을 시작하고, 작업을 회수한다. 이어서 설정 창을 닫는다.
 Draining == [life EXCEPT !.phase = "draining", !.id = 0, !.armed = FALSE,
                        !.apply = IF @ = "typing" THEN "saving" ELSE @,
                        !.search = IF @ = "typing" THEN "writing" ELSE @,
-                       !.watchedLive = life.live # "idle"]
+                       !.watchedLive = life.live \notin {"idle", "failed"}]
 
 QuitAndCloseSettings ==
     /\ Running
@@ -436,7 +443,7 @@ QuitAndCloseSettings ==
 
 \* SettingsStore::blocks_external_restart
 StoreBlocksRestart ==
-    \/ Applying
+    \/ Applying \/ life.live # "idle"
     \/ life.search # "none" \/ life.searchFailed
     \/ life.apply \in {"typing", "saving", "failed"}
 
@@ -506,6 +513,7 @@ Next ==
     \/ ChangeLiveSetting
     \/ StartLiveWrite
     \/ FinishLiveWrite
+    \/ FailLiveWrite
     \/ QuitAndCloseSettings
     \/ ExternalRestart
     \/ RestartToUpdate
@@ -571,6 +579,11 @@ NothingUnsaved ==
     /\ ~life.searchUnsaved /\ life.search = "none" /\ ~life.searchFailed
     /\ life.edit \in {"clean", "fileError"}
 
+LiveSafeAtRestart ==
+    [][ ((~life.externalRestart /\ life'.externalRestart) \/
+         (~life.restart /\ life'.restart) \/
+         (life.apply # "restarting" /\ life'.apply = "restarting")) => life.live = "idle" ]_vars
+
 SafeExternalRestart ==
     life.externalRestart => (life.apply \in {"idle", "restartFailed"} /\ NothingUnsaved)
 
@@ -587,7 +600,7 @@ AcceptedEditsStayRecoverable ==
 NoLiveSaveEscapesQuitDrain ==
     /\ ~life.lateLive
     /\ life.phase = "done" =>
-        (life.search = "none" /\ life.live = "idle" /\ life.apply \notin {"typing", "saving"})
+        (life.search = "none" /\ life.live \in {"idle", "failed"} /\ life.apply \notin {"typing", "saving"})
 
 \* A save that finishes after quit starts cannot request a restart.
 ApplyCompletionDoesNotRestartDuringQuit ==
