@@ -10,7 +10,7 @@ use crate::{
 use exile_core::{
     rune_ninja::NinjaLeague,
     stash_ninja::{
-        GroupId, Price, PriceCache,
+        GroupId, PriceCache, PriceGroup,
         view::{PriceReply, Requests},
     },
 };
@@ -65,6 +65,21 @@ struct Batch {
 }
 
 impl PriceState {
+    fn accept_prices(&mut self, group: GroupId, incoming: PriceGroup, now: u64) {
+        let league = incoming.league.clone();
+        if !self.cache.groups.get(&group).is_some_and(|cached| {
+            cached.league == league
+                && !cached.prices.is_empty()
+                && cached.fetched_unix_secs > incoming.fetched_unix_secs
+        }) {
+            self.cache.groups.insert(group, incoming);
+        }
+        // 이미 갱신 주기를 넘긴 미러 시세는 즉시 다시 요청하지 않는다.
+        if self.cache.stale(group, &league, now) {
+            self.cache.failed(group, &league, now);
+        }
+    }
+
     /// 새 창이 열렸으면 이전 조회가 목록까지 되돌리지 못하게 한다.
     /// 창을 닫기만 했다면 성공한 목록은 다음에 쓰도록 저장한다.
     fn finish_leagues(
@@ -283,7 +298,7 @@ impl Coordinator {
         groups: Vec<(GroupId, Arc<str>)>,
         league: &str,
         leagues: Option<(u64, Vec<NinjaLeague>)>,
-        results: Vec<Result<BTreeMap<String, Price>, String>>,
+        results: Vec<poe_ninja::GroupResult>,
     ) {
         let now = poe_ninja::unix();
         let setting = self.price_league_setting().to_owned();
@@ -299,7 +314,7 @@ impl Coordinator {
             if reply.accepted() {
                 match result {
                     Ok(prices) => {
-                        self.prices.cache.store(group, league, now, prices);
+                        self.prices.accept_prices(group, prices, now);
                         self.windows.notices.remove(&error_notice(group));
                     }
                     Err(e) => {
@@ -418,6 +433,7 @@ impl Coordinator {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use exile_core::stash_ninja::Price;
 
     fn league(name: &str) -> NinjaLeague {
         NinjaLeague {
@@ -440,6 +456,29 @@ mod tests {
 
     fn names(batch: &Batch) -> Vec<GroupId> {
         batch.groups.iter().map(|&(group, _)| group).collect()
+    }
+
+    #[test]
+    fn old_mirror_preserves_newer_prices_and_delays_retry() {
+        let mut state = PriceState::default();
+        let group = GroupId::Runes;
+        state.cache.store(group, "A", 200, prices("new"));
+        let old = PriceGroup {
+            league: "A".into(),
+            fetched_unix_secs: 100,
+            prices: prices("old"),
+            ..Default::default()
+        };
+        state.accept_prices(group, old.clone(), 10_000);
+        assert_eq!(state.cache.groups[&group].prices, prices("new"));
+        assert_eq!(state.cache.groups[&group].fetched_unix_secs, 200);
+        assert!(!state.cache.stale(group, "A", 10_001));
+        state.cache.store(group, "B", 300, prices("other"));
+        state.accept_prices(group, old, 10_000);
+        assert_eq!(state.cache.groups[&group].prices, prices("old"));
+        assert_eq!(state.cache.groups[&group].fetched_unix_secs, 100);
+        assert!(!state.cache.stale(group, "A", 10_001));
+        assert!(state.cache.stale(group, "A", 11_000));
     }
 
     #[test]

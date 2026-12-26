@@ -31,12 +31,37 @@ def league_names(body: str) -> list[str]:
     return [league["name"] for league in leagues]
 
 
+def check_number(value) -> None:
+    if type(value) not in (int, float) or not -float("inf") < value < float("inf"):
+        raise ValueError("잘못된 시세 값")
+
+
 def check_overview(body: str) -> None:
-    data = json.loads(body)
-    if not isinstance(data["core"]["primary"], str) or not isinstance(data["lines"], list):
-        raise ValueError("잘못된 시세 정보")
-    if not data["lines"]:
+    data = json.loads(body, parse_int=float)
+    core = data["core"]
+    if not isinstance(core["primary"], str) or not isinstance(core.get("rates", {}), dict):
+        raise ValueError("잘못된 기준 화폐")
+    for rate in core.get("rates", {}).values():
+        check_number(rate)
+    items = data.get("items", [])
+    if not isinstance(items, list):
+        raise ValueError("잘못된 아이템 목록")
+    for item in items:
+        if not isinstance(item["id"], str) or not isinstance(item["name"], str):
+            raise ValueError("잘못된 아이템")
+    if not isinstance(data["lines"], list) or not data["lines"]:
         raise ValueError("빈 시세 목록")
+    for line in data["lines"]:
+        if not isinstance(line["id"], str) or not line["id"]:
+            raise ValueError("잘못된 시세 식별자")
+        check_number(line["primaryValue"])
+        sparkline = line.get("sparkline")
+        if sparkline is not None:
+            if not isinstance(sparkline, dict) or not isinstance(sparkline.get("data", []), list):
+                raise ValueError("잘못된 추세")
+            for value in sparkline.get("data", []):
+                if value is not None:
+                    check_number(value)
 
 
 def valid_timestamp(value) -> bool:
@@ -57,12 +82,16 @@ def build_game(game: str, fetcher: Callable[[str], str], *, previous=None, max_l
     try:
         index = fetcher(f"{base}/data/index-state")
         names = league_names(index)
+        index_fetched_at = int(time.time())
     except (OSError, ValueError, KeyError, TypeError) as error:
         print(f"{game} index-state: {error}")
         index = previous.get("index_state")
         try:
             names = league_names(index)
         except (ValueError, KeyError, TypeError):
+            return None
+        index_fetched_at = previous.get("index_fetched_at", previous["generated_at"])
+        if not valid_timestamp(index_fetched_at):
             return None
 
     leagues = {}
@@ -91,6 +120,7 @@ def build_game(game: str, fetcher: Callable[[str], str], *, previous=None, max_l
         "format_version": 1,
         "game": game,
         "generated_at": int(time.time()),
+        "index_fetched_at": index_fetched_at,
         "index_state": index,
         "leagues": leagues,
     }

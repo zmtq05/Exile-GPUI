@@ -60,6 +60,7 @@ class MirrorTests(unittest.TestCase):
                     "format_version": 1,
                     "game": game,
                     "generated_at": 123,
+                    "index_fetched_at": 123,
                     "index_state": INDEX,
                     "leagues": {"A & B": {
                         kind: {"fetched_at": 123, "body": BODY} for kind in FETCH_TYPES[game]
@@ -87,17 +88,43 @@ class MirrorTests(unittest.TestCase):
         self.assertEqual(entries["Currency"]["fetched_at"], 200)
 
     def test_failed_index_still_refreshes_prices(self):
-        prior = build_game("poe2", fetch)
+        with patch("time.time", return_value=100):
+            prior = build_game("poe2", fetch)
+        del prior["index_fetched_at"]  # 이전 형식
 
         def offline_index(url):
             if url.endswith("/index-state"):
                 raise TimeoutError
             return BODY.replace(":2", ":3")
 
-        result = build_game("poe2", offline_index, previous=prior)
+        for now in (200, 90_000):
+            with patch("time.time", return_value=now):
+                result = build_game("poe2", offline_index, previous=prior)
+            self.assertEqual(result["index_fetched_at"], 100)
+            self.assertEqual(result["generated_at"], now)
+            prior = result
         self.assertEqual(result["index_state"], INDEX)
         self.assertEqual(result["leagues"]["A & B"]["Runes"]["body"], BODY.replace(":2", ":3"))
         self.assertIsNone(build_game("poe1", offline_index, previous=prior))
+
+    def test_invalid_overview_preserves_prior(self):
+        prior = build_game("poe1", fetch)
+        for bad in [
+            {"lines": [{"id": "orb"}]},
+            {"lines": [{"id": 4, "primaryValue": 1}]},
+            {"lines": [{"id": "orb", "primaryValue": True}]},
+            {"lines": [{"id": "orb", "primaryValue": "3"}]},
+            {"lines": [{"id": "orb", "primaryValue": float("nan")}]},
+            {"lines": [{"id": "orb", "primaryValue": 1, "sparkline": {"data": ["x"]}}]},
+            {"items": [{"id": "orb"}]},
+            {"core": {"primary": "chaos", "rates": {"divine": None}}},
+        ]:
+            with self.subTest(bad=bad):
+                def partial(url):
+                    return json.dumps(json.loads(BODY) | bad) if url.endswith("type=Oil") else fetch(url)
+
+                result = build_game("poe1", partial, previous=prior)
+                self.assertEqual(result["leagues"]["A & B"]["Oil"], prior["leagues"]["A & B"]["Oil"])
 
     def test_corrupt_prior_entry_does_not_spoil_other_kinds(self):
         prior = build_game("poe1", fetch)

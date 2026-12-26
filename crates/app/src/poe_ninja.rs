@@ -3,7 +3,7 @@
 use exile_core::{
     game::Game,
     rune_ninja::{NinjaLeague, parse_index_state_leagues},
-    stash_ninja::{GroupId, Price, PriceCache, mirror::MarketMirror, view::collect_group},
+    stash_ninja::{GroupId, PriceCache, PriceGroup, mirror::MarketMirror, view::collect_group},
     state::store::save_atomic,
 };
 use futures::{AsyncReadExt, executor::block_on};
@@ -97,17 +97,23 @@ pub(crate) fn fetch_groups(game: Game, groups: &[GroupId], league: &str) -> Vec<
         .copied()
         .collect();
     let responses = fetch_kinds(game, kinds, league);
+    let fetched_unix_secs = unix();
     let results = groups
         .iter()
         .map(|group| match &responses {
-            Ok(responses) => collect_group(game, *group, responses),
+            Ok(responses) => collect_group(game, *group, responses).map(|prices| PriceGroup {
+                league: league.into(),
+                fetched_unix_secs,
+                retry_unix_secs: None,
+                prices,
+            }),
             Err(e) => Err(e.clone()),
         })
         .collect();
     resolve_groups(game, groups, league, results, || fetch_mirror(game))
 }
 
-type GroupResult = Result<BTreeMap<String, Price>, String>;
+pub(crate) type GroupResult = Result<PriceGroup, String>;
 
 fn resolve_groups(
     game: Game,
@@ -122,7 +128,7 @@ fn resolve_groups(
     if let Ok((mirror, now)) = load() {
         for (&group, result) in groups.iter().zip(&mut results) {
             if let Err(primary_err) = result
-                && let Ok(prices) = mirror.collect_group(game, group, league, now)
+                && let Ok(prices) = mirror.collect_price_group(game, group, league, now)
             {
                 log::info!(
                     "{} {group} 시세를 미러에서 복구: {primary_err}",
@@ -188,7 +194,7 @@ mod tests {
             Game::Poe2,
             &[GroupId::Currency],
             "Test",
-            vec![Ok(BTreeMap::new())],
+            vec![Ok(PriceGroup::default())],
             || panic!("unexpected mirror request"),
         );
         assert!(results[0].is_ok());
@@ -205,6 +211,7 @@ mod tests {
             format_version: MIRROR_FORMAT_VERSION,
             game: "poe2".into(),
             generated_at: 100,
+            index_fetched_at: None,
             index_state: None,
             leagues: BTreeMap::from([("Test".into(), entries)]),
         };
@@ -214,13 +221,14 @@ mod tests {
             "Test",
             vec![
                 Err("timeout".into()),
-                Ok(BTreeMap::new()),
+                Ok(PriceGroup::default()),
                 Err("503".into()),
             ],
-            || Ok((mirror, 100)),
+            || Ok((mirror, 200)),
         );
-        assert_eq!(results[0].as_ref().unwrap()["rune"].units[0], 2.);
-        assert!(results[1].as_ref().unwrap().is_empty());
+        assert_eq!(results[0].as_ref().unwrap().prices["rune"].units[0], 2.);
+        assert_eq!(results[0].as_ref().unwrap().fetched_unix_secs, 100);
+        assert!(results[1].as_ref().unwrap().prices.is_empty());
         assert_eq!(results[2].as_ref().unwrap_err(), "503");
     }
 
