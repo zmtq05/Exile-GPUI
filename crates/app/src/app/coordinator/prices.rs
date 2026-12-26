@@ -116,6 +116,27 @@ impl PriceState {
         LeagueLookup::Updated { refresh }
     }
 
+    fn finish_request(
+        &mut self,
+        group: GroupId,
+        request: Arc<str>,
+        setting: &str,
+        league: &str,
+        discovery: Option<&(u64, poe_ninja::LeagueList)>,
+        now: u64,
+    ) -> PriceReply {
+        if let Some((revision, list)) = discovery
+            && !list.confirmed
+            && *revision != self.league_revision
+        {
+            self.requests.remove_pending(group, &request);
+            return PriceReply::Stale;
+        }
+        let confirmed = discovery.is_some_and(|(_, list)| list.confirmed);
+        self.requests
+            .finish(group, request, setting, league, confirmed, now)
+    }
+
     fn discovered_leagues(
         &mut self,
         revision: u64,
@@ -323,15 +344,13 @@ impl Coordinator {
     ) {
         let now = poe_ninja::unix();
         let setting = self.price_league_setting().to_owned();
-        let confirmed = leagues.as_ref().is_some_and(|(_, list)| list.confirmed);
         let visible = self.open_stash_group();
         let previous_league = self.display_price_league();
         let mut replies = Vec::new();
         for ((group, request), result) in groups.into_iter().zip(results) {
-            let reply = self
-                .prices
-                .requests
-                .finish(group, request, &setting, league, confirmed, now);
+            let reply =
+                self.prices
+                    .finish_request(group, request, &setting, league, leagues.as_ref(), now);
             if reply.accepted() {
                 match result {
                     Ok(prices) => {
@@ -513,6 +532,30 @@ mod tests {
     }
 
     #[test]
+    fn rejected_mirror_list_cannot_replace_current_prices() {
+        let mut state = PriceState::default();
+        let group = GroupId::Runes;
+        state.cache.store(group, "A", 100, prices("Current"));
+        let token = request(&mut state, group, "", 101).unwrap();
+        let mirror = |name| poe_ninja::LeagueList {
+            leagues: vec![league(name)],
+            confirmed: false,
+        };
+        let previous = (state.league_revision, mirror("B"));
+        assert_eq!(
+            state.finish_leagues(1, 1, "", Some(mirror("A"))),
+            LeagueLookup::Updated { refresh: false }
+        );
+        assert_eq!(
+            state.finish_request(group, token, "", "B", Some(&previous), 102),
+            PriceReply::Stale
+        );
+        assert!(state.requests.idle());
+        assert!(state.rune_prices("").contains_key("Current"));
+        assert!(request(&mut state, group, "", 103).is_some());
+    }
+
+    #[test]
     fn primary_selection_replaces_a_repeated_mirror_list() {
         let mut state = PriceState::default();
         state.cache.leagues = vec![league("A")];
@@ -527,7 +570,8 @@ mod tests {
             state.finish_leagues(1, 1, "", Some(mirror)),
             LeagueLookup::Updated { refresh: false }
         );
-        let reply = state.requests.finish(group, token, "", "B", true, 101);
+        let list = (revision, primary(vec![league("B")]).unwrap());
+        let reply = state.finish_request(group, token, "", "B", Some(&list), 101);
         assert_eq!(reply, PriceReply::LeagueSelected);
         assert!(state.discovered_leagues(revision, vec![league("B")], &[(group, reply)]));
         assert_eq!(state.display_league(""), "B");
