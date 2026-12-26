@@ -538,6 +538,16 @@ fn middle_click_puts_the_class_start_under_the_cursor_at_the_current_scale() {
 }
 
 #[test]
+fn mixed_scheduled_versions_keep_the_compatible_previous_tree() {
+    let mut session = session_for("level-up");
+    session.bank.current_mut().pob.as_mut().unwrap().specs[1].tree_version = "3_28".into();
+    session.apply_log(&level_up(12), 0);
+    session.apply_log(&level_up(34), 0);
+    let (pair, _) = selected_tree(&session, None).unwrap();
+    assert_eq!((pair.cur, pair.prev), (3, Some(2)));
+}
+
+#[test]
 fn automatic_tree_compares_with_the_last_scheduled_stage() {
     let mut session = session_for("level-up");
     for level in [12, 34] {

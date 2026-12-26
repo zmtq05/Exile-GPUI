@@ -235,10 +235,13 @@ impl GemCutView {
         };
         let updated: Result<_, String> = model.update(cx, |model, cx| {
             let session = &mut model.session;
-            if session.view_generation() != *generation || !session.character_confirmed() {
+            if session.view_generation() != *generation {
                 return Ok(None);
             }
             if let Some(gem) = gem {
+                if session.character_unconfirmed() {
+                    return Err(crate::copy::notice::CONFIRM_ACQUISITION_SLOT.into());
+                }
                 session.toggle_purchase(gem).map_err(|notice| notice.text)?;
                 cx.notify();
             }
@@ -259,7 +262,10 @@ impl GemCutView {
                 only_eligible,
             )
             .map_err(|error| error.to_string())?;
-            if gem.is_none() && session.set_gem_cut_only_eligible(only_eligible) {
+            if gem.is_none()
+                && !session.character_unconfirmed()
+                && session.set_gem_cut_only_eligible(only_eligible)
+            {
                 cx.notify();
             }
             Ok(Some((sets, only_eligible)))
@@ -1426,6 +1432,28 @@ pub(crate) mod tests {
         queued_click(cx, "gem-cut-gem-위상 질주", "gem-cut-search-모든 스킬 젬");
         assert!(cx.debug_bounds("gem-cut-show-all").is_some());
         assert!(picked.borrow().is_empty());
+    }
+
+    #[test]
+    fn unconfirmed_cut_can_show_all_and_search_without_editing_the_slot() {
+        let mut app = test_app();
+        let picked = Rc::new(RefCell::new(Vec::new()));
+        let (model, _, cx) = bound_cut(&mut app, LINKED_GEMS, &picked);
+        click(cx, "gem-cut-eligible-gems");
+        click(cx, "gem-cut-gem-화염구");
+        click(cx, "gem-cut-gem-위상 질주");
+        model.update(cx, |model, _| model.session.pause_guide());
+        click(cx, "gem-cut-show-all");
+        assert!(cx.debug_bounds("gem-cut-show-all").is_none());
+        click(cx, "gem-cut-search-모든 스킬 젬");
+        assert_eq!(picked.borrow().len(), 1);
+        click(cx, "gem-cut-gem-화염구");
+        assert!(cx.debug_bounds("overlay-message").is_some());
+        cx.read(|cx| {
+            let state = model.read(cx).session.active_state();
+            assert!(state.gem_cut_only_eligible);
+            assert_eq!(state.acquired.len(), 2);
+        });
     }
 
     #[test]

@@ -203,6 +203,8 @@ pub(crate) mod notice {
     pub const POB_COPIED: &str = "PoB 코드를 복사했습니다";
 
     pub const CONFIRM_GEM_SLOT: &str = "젬 정보를 보려면 먼저 현재 캐릭터의 슬롯을 선택하세요";
+    pub const CONFIRM_ACQUISITION_SLOT: &str =
+        "젬 획득 기록을 바꾸려면 현재 캐릭터의 슬롯을 선택하세요";
     pub const NO_POB: &str = "PoB가 없습니다";
     pub const NO_SLOT: &str = "슬롯이 없습니다";
     pub const NO_VISIBLE_STEP: &str = "현재 조건에 보이는 가이드 단계가 없습니다";

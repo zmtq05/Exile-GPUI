@@ -185,9 +185,15 @@ impl BuildPlan {
     /// Unique, lexically ordered gems to buy in this act, including eligible carryovers.
     /// Missing display anchors do not remove the selected purchase target.
     pub fn vendor_targets(&self, act: u8) -> Vec<GemId> {
+        self.vendor_targets_at(act, false)
+    }
+
+    /// 도서관에 직접 왔다면 경로에서 건너뛴 시오사의 이월 구매도 보인다.
+    pub fn vendor_targets_at(&self, act: u8, in_library: bool) -> Vec<GemId> {
+        let skips_library = self.skips_library && !in_library;
         self.gems
             .iter()
-            .filter(|(_, gem)| gem.purchases(act, self.skips_library).next().is_some())
+            .filter(|(_, gem)| gem.purchases(act, skips_library).next().is_some())
             .map(|(id, _)| id.clone())
             .collect()
     }

@@ -4,7 +4,7 @@
  * (the "wheel" part to the commit that added core input/scene.rs):
  *   - "menu":  hook::MenuWatch RwLock rect publication and outside,
  *              including panels.rs search_repositioned -> hook.update_item_menu_rect and
- *              map_info.rs activation without a rect
+ *              map_info.rs held map activation and coverage updates
  *   - "key":   논리 키 슬롯별 Press와 최초 눌림을 전달한 대상 (dispatch.rs)
  *   - "wgc":   WgcCapturer closed flag vs frame/cached-frame return (capture/wgc.rs)
  *   - "wheel": Mode::Wheel modified-wheel pass-through and the Mode::Default wheel decided by
@@ -252,10 +252,18 @@ ActivateWithoutRect ==
     /\ mw_requested = 0 /\ mw_id = 0
     /\ mw_lock' = "write"
     /\ mw_rect' = 0
-    /\ mw_version' = 1
+    /\ mw_version' = 0
     /\ mw_write_id' = mw_next_id
     /\ mw_next_id' = IF mw_next_id < 2 THEN 2 ELSE mw_next_id
     /\ UNCHANGED <<mw_requested, mw_ready, mw_id, mw_reader_id, torn_rect_observed>>
+
+\* Held maps publish bounds before showing and update them on a move.
+WriteHeldRect ==
+    /\ MenuFrame
+    /\ mw_lock = "free" /\ mw_requested = 0 /\ mw_id # 0 /\ mw_version < 2
+    /\ mw_lock' = "write" /\ mw_write_id' = mw_id
+    /\ mw_rect' = mw_id /\ mw_version' = mw_version + 1
+    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_reader_id, torn_rect_observed>>
 
 PublishMenu ==
     /\ MenuFrame
@@ -270,7 +278,7 @@ ClearMenu ==
     /\ UNCHANGED <<mw_next_id, mw_ready, mw_lock, mw_rect, mw_version, mw_write_id, mw_reader_id,
                    torn_rect_observed>>
 
-\* MenuWatch::outside, for clicks.
+\* MenuWatch::outside and the coverage bounds read by covers.
 ReadMenu ==
     /\ MenuFrame
     /\ mw_lock = "free"
@@ -287,7 +295,7 @@ FinishRead ==
     /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_rect, mw_version, mw_write_id>>
 
 MenuNext ==
-    \/ PrepareMenu \/ HookConfirmReady \/ WriteRect \/ ActivateWithoutRect \/ PublishMenu
+    \/ PrepareMenu \/ HookConfirmReady \/ WriteRect \/ ActivateWithoutRect \/ WriteHeldRect \/ PublishMenu
     \/ ClearMenu \/ ReadMenu \/ FinishRead
 
 \* ---------------------------------------------------------------------------

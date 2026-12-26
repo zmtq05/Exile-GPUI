@@ -135,7 +135,7 @@ impl Session {
     pub(crate) fn enable_guide(&mut self, guide: Guide) -> Result<(), UiNotice> {
         self.reload_guide(guide)?;
         if !self.guide_enabled() {
-            self.guide_state = if self.character_unconfirmed {
+            self.guide_state = if self.awaiting_slot_selection() {
                 GuideState::PickerRequested
             } else {
                 GuideState::Running
@@ -145,11 +145,13 @@ impl Session {
         Ok(())
     }
 
-    /// 가이드를 끈다. 시작 지역 일시 정지와 슬롯 선택 요청을 풀고 상점 알림을 지우며, 캠페인 타이머와
-    /// 경험치 경고도 함께 멈춘다. 캐릭터 확인 대기는 남아 이름 없는 영구 보상을 계속 막고,
-    /// 다시 켜면 슬롯 선택을 다시 요청한다.
+    /// 꺼진 동안 캐릭터가 확인돼도 다시 켜면 보류한 슬롯 선택을 요청한다.
     pub(crate) fn disable_guide(&mut self) {
-        self.guide_state = GuideState::Disabled;
+        self.guide_state = if self.awaiting_slot_selection() {
+            GuideState::DisabledPendingSelection
+        } else {
+            GuideState::Disabled
+        };
         self.clear_vendor_alert();
         self.set_campaign_timer_enabled(false);
         self.guide_xp_penalty_enabled = false;
@@ -238,6 +240,10 @@ impl Session {
         )
     }
 
+    pub(crate) fn awaiting_slot_selection(&self) -> bool {
+        self.guide_paused() || self.guide_state == GuideState::DisabledPendingSelection
+    }
+
     pub(super) fn area_hides_guide(&self) -> bool {
         self.observed_area_hides_guide
             .unwrap_or(self.active_state().area_hides_guide)
@@ -277,6 +283,7 @@ impl Session {
     pub(crate) fn pause_guide(&mut self) {
         self.character_unconfirmed = true;
         if !self.guide_enabled() {
+            self.guide_state = GuideState::DisabledPendingSelection;
             return;
         }
         self.stop_campaign_timer();
@@ -285,9 +292,11 @@ impl Session {
     }
 
     pub(super) fn resume_guide(&mut self) {
-        if self.guide_paused() {
-            self.guide_state = GuideState::Running;
-        }
+        self.guide_state = if self.guide_enabled() {
+            GuideState::Running
+        } else {
+            GuideState::Disabled
+        };
         self.character_unconfirmed = false;
     }
 
@@ -370,6 +379,7 @@ impl Session {
             LogEvent::AreaGenerated { area, level, seed } => {
                 self.area_generation += 1;
                 self.area_since_login = true;
+                self.layout_waits_for_area = false;
                 let entering_start = Self::is_start_area(self.game(), area)
                     && (self.last_observed_area.as_ref() != Some(area)
                         || (seed.is_some() && self.last_observed_area_seed != *seed));
@@ -451,6 +461,9 @@ impl Session {
             }
             LogEvent::LevelUp { character, level } => {
                 if self.guide_paused() {
+                    if self.active_state().character_name == *character {
+                        self.character_unconfirmed = false;
+                    }
                     return;
                 }
                 let tracked_elsewhere = self.bank.tracking(character).next().is_some();
@@ -620,6 +633,20 @@ impl Session {
             .is_some_and(exile_core::datapack::is_hideout)
     }
 
+    fn in_library(&self) -> bool {
+        self.last_observed_area
+            .as_ref()
+            .is_some_and(|area| area.as_str() == "1_3_17_1")
+    }
+
+    pub(crate) fn purchase_act(&self) -> u8 {
+        if self.in_library() {
+            3
+        } else {
+            self.displayed_act()
+        }
+    }
+
     /// 지금 지역의 상인에게 살 젬. 은신처의 릴리는 모든 젬을 팔아 빌드 전체를 센다.
     pub(crate) fn purchase_targets(&self) -> Vec<GemId> {
         if !self.guide_enabled() || self.guide_paused() {
@@ -629,7 +656,7 @@ impl Session {
             if self.in_hideout() {
                 plan.lilly_targets(self.pack())
             } else {
-                plan.vendor_targets(self.displayed_act())
+                plan.vendor_targets_at(self.purchase_act(), self.in_library())
             }
         })
     }
@@ -858,6 +885,7 @@ impl Session {
         self.reconnect();
         self.log_status = LogStatus::Healthy;
         self.last_observed_area = None;
+        self.layout_waits_for_area = false;
         self.observed_area_hides_guide = None;
         self.guide_peek = false;
         self.last_observed_area_seed = None;
@@ -911,11 +939,10 @@ impl Session {
             .or_else(|| self.last_area())
     }
 
-    /// 로그가 끊긴 동안 지역이 바뀌었을 수 있다. 저장된 가이드 진행은 그대로 둔다.
+    /// 처음 연결하면 저장된 지역을 쓰되 로그 읽기를 재개한 뒤에는 새 지역을 기다린다.
     pub(crate) fn area_for_layout(&self) -> Option<&AreaId> {
-        self.last_observed_area
-            .as_ref()
-            .filter(|_| self.area_since_login)
+        self.last_area_for_omni()
+            .filter(|_| !self.layout_waits_for_area)
     }
 
     pub(crate) fn in_town(&self) -> bool {

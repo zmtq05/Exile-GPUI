@@ -715,6 +715,41 @@ fn deferred_slot_selection_protects_progress_and_rewards_across_restart() {
 }
 
 #[test]
+fn matching_level_keeps_guide_paused_across_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let path = home.join("state/app.json");
+    let (pack, guide) = app_fixtures();
+    let restore = || {
+        restore_startup_session(
+            home,
+            &path,
+            pack.clone(),
+            guide.clone(),
+            &Settings::default(),
+        )
+        .unwrap()
+    };
+    let (state, mut session) = restore();
+    let slot = session.add_slot().unwrap();
+    let level_up = |level| LogEvent::LevelUp {
+        character: "Fixture".into(),
+        level,
+    };
+    session.apply_log(&level_up(5), 0);
+    assert!(sample_area(&mut session, "1_1_1", 1));
+    session.apply_log(&level_up(6), 2);
+    assert!(session.guide_paused());
+    assert!(session.can_use_slot_for_omni());
+    save_on_shutdown(home, &path, state, session);
+    let (_, mut session) = restore();
+    assert_eq!(session.active_slot(), slot);
+    assert!(session.guide_paused());
+    session.select_slot(slot).unwrap();
+    assert!(!session.guide_paused());
+}
+
+#[test]
 fn disabled_guide_preserves_unconfirmed_rewards_across_restart() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path();

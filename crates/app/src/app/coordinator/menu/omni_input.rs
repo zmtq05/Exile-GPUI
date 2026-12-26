@@ -148,7 +148,7 @@ impl Coordinator {
             let effect = self.menu_state.omni_effect(
                 OmniContext {
                     entries: model.session.search_context(),
-                    character_confirmed: model.session.character_confirmed(),
+                    character_confirmed: model.session.can_use_slot_for_omni(),
                     settings: &self.settings,
                     anoints_open: self.overlays.anoints.is_open(),
                     essence_prices_open: self.stash.essence_prices_open(),

@@ -149,7 +149,7 @@ The flow configuration explores one window, one representative restart-only chan
 ## Bounds and assumptions
 
 - The full config explores two independent projections. One tracks the hold that discards unsaved search edits. The other tracks settings, search and live saves, close warnings, restarts and quit draining, with two window IDs, one pending close event and one representative window-held edit kind at a time. The projections do not establish cross-projection interleaving properties.
-- 창에만 남는 편집은 종류마다 대표 하나로 본다. `listDraft`는 추가 전 목록 입력과 묶음을 찾지 못한 채팅 명령, 메모 편집기의 미제출 초안, 새 맵 메모, 추가 전 알람, 제출되지 않은 추적 이름을 나타낸다. 즉시 반영 설정 저장 실패는 failed로 남고, 재시도는 ChangeLiveSetting으로 나타낸다. 이미 큐에 보낸 메모와 알람의 저장 대기·실패는 창 밖에서도 `note`에 남는다. 저장하는 동안 여러 번 맡은 편집은 마지막 종류만 남긴다. 여러 종류의 초안을 동시에 편집하는 상황과 저장 중 입력 이벤트의 전체 순서, 종료 중 작업 핸들을 가져가는 개별 단계는 생략했다.
+- 창에만 남는 편집은 종류마다 대표 하나로 본다. `listDraft`는 추가 전 목록 입력과 묶음을 찾지 못한 채팅 명령, 메모 편집기의 미제출 초안, 맵 기록이 켜져 있을 때의 새 맵 메모, 알람이 켜져 있을 때의 추가 전 알람, 제출되지 않은 추적 이름을 나타낸다. 즉시 반영 설정 저장 실패는 failed로 남고, 재시도는 ChangeLiveSetting으로 나타낸다. 이미 큐에 보낸 메모와 알람의 저장 대기·실패는 창 밖에서도 `note`에 남는다. 저장하는 동안 여러 번 맡은 편집은 마지막 종류만 남긴다. 여러 종류의 초안을 동시에 편집하는 상황과 저장 중 입력 이벤트의 전체 순서, 종료 중 작업 핸들을 가져가는 개별 단계는 생략했다.
 - 다시 연 창은 진행 중인 검색 저장이 끝나야 목록을 읽지만, 모델은 그 전에도 새 검색 저장을 허용한다. 실제보다 넓은 가정이다.
 - Native window loss is an external input for stale-event verification. The single-message bound, successful opens, valid apply inputs, one worker per save type, and abstract file errors exclude queue failures, OS focus and calibration behavior, IME timing, simultaneous edit combinations, file contents, partial CSV writes, and filesystem atomicity.
 

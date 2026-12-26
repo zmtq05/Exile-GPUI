@@ -902,6 +902,25 @@ fn covered_stash_does_not_receive_clicks_or_item_keys() {
             .stash_press(SPACE_SCAN, 0, || Some(STASH_ITEM))
             .is_none()
     );
+    // 누르고 있는 맵 정보는 영역을 옮겨도 바깥 클릭으로 닫히지 않는다.
+    controls.item_menu.deactivate();
+    controls.item_menu.activate(43, None);
+    assert!(
+        controls
+            .stash_press(SPACE_SCAN, 0, || Some(STASH_ITEM))
+            .is_some()
+    );
+    controls.item_menu.update_rect(43, rect);
+    for scan in [SPACE_SCAN, LEFT_ALT_SCAN] {
+        assert!(controls.stash_press(scan, 0, || Some(STASH_ITEM)).is_none());
+    }
+    controls.item_menu.update_rect(43, ITEM_RECT);
+    assert_eq!(controls.item_menu.outside(STASH_ITEM), None);
+    assert!(
+        controls
+            .stash_press(SPACE_SCAN, 0, || Some(STASH_ITEM))
+            .is_some()
+    );
 }
 
 #[test]

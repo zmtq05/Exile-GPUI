@@ -185,8 +185,7 @@ DismissShared(sameId, current) ==
          [] m.menu = "map" -> current
          [] OTHER -> FALSE
     /\ Update(CloseMenu(m), NoFault(sameId /\ (m.menu = "item" \/ current), "dismiss"))
-\* MenuWatch::outside needs a rectangle. A held map is armed without one, so it
-\* reports only ESC.
+\* A held map publishes coverage with outside-click dismissal disabled.
 OutsideClick == /\ (m.menu # "map" \/ m.hook = "actMap") /\ DismissShared(TRUE, TRUE)
 \* ESC goes to the window raised last (Scene::escape). close_surface checks only the
 \* opening ID, so losing the foreground after the press does not drop the dismissal.
@@ -230,7 +229,7 @@ ReleaseHoldMap ==
 
 \* map_info::place: clear and prepare again before arming a moved rectangle.
 \* Failure turns off outside-click monitoring yet permits the window to show.
-\* A held map is armed once, without a rectangle, and keeps that watch when it moves.
+\* A held map updates its coverage without rearming the watch.
 PlaceMap ==
     /\ ~FlowOnly /\ LiveGate
     /\ (m.hook = "prepMap" \/ (m.origin = "hold" /\ m.menu = "mapWaiting"))

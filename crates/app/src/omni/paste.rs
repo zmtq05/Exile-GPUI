@@ -75,7 +75,6 @@ impl PasteState {
             return Err(None);
         }
         self.view_generation = session.view_generation();
-        let act = session.displayed_act();
         // In the hideout Lilly Roth sells every gem, so the whole build is one list.
         let lilly = session.in_hideout();
         let empty = || {
@@ -91,6 +90,7 @@ impl PasteState {
         };
         let plan = session.active_plan().ok_or_else(empty)?;
         let pack = session.pack();
+        let act = session.purchase_act();
         let targets = session.purchase_targets();
         let patterns = vendor_regex(&targets, pack)
             .map_err(|e| UiNotice::new("vendor-regex", e.to_string(), NoticeLevel::Error))?;

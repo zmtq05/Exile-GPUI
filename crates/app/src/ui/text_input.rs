@@ -775,8 +775,8 @@ impl TextInput {
             let mut read = text;
             loop {
                 let result = match read.await {
-                    Ok(Ok((sequence, Some(text)))) => Some((sequence, text)),
-                    _ => None,
+                    Ok(Ok((sequence, text))) => Ok(text.map(|text| (sequence, text))),
+                    _ => Err(()),
                 };
                 let next = cx.update(|window, cx| {
                     input.update(cx, |input, cx| {
@@ -797,19 +797,21 @@ impl TextInput {
 
     fn finish_paste(
         &mut self,
-        result: Option<(u32, String)>,
+        result: Result<Option<(u32, String)>, ()>,
         cx: &mut Context<Self>,
     ) -> Option<PasteRead> {
         // 삽입이 편집 번호를 바꿔도 같은 입력에서 기다리던 읽기와 줄바꿈은 순서대로 이어간다.
         let mut pending = self.pending_paste.take()?;
         let revision = self.revision;
-        if let Some((sequence, text)) = result
+        // 빈 클립보드나 그림, 칸에 들어가지 않는 글은 실패가 아니다. 기다리던 줄바꿈과 제출만 버린다.
+        self.paste_failed = result.is_err();
+        if let Ok(Some((sequence, text))) = result
             && !text.is_empty()
         {
             self.insert_pasted(Some(sequence), &text, cx);
         }
-        self.paste_failed = self.revision == revision;
-        if self.paste_failed {
+        let inserted = self.revision != revision;
+        if !inserted {
             cx.notify();
         }
         while let Some(step) = pending.steps.pop_front() {
@@ -819,13 +821,13 @@ impl TextInput {
                     return Some(next);
                 }
                 PasteStep::Newline => {
-                    if !self.paste_failed {
+                    if inserted {
                         self.edit(self.selected_range.clone(), "\n", cx);
                     }
                 }
             }
         }
-        if pending.submit && !self.paste_failed {
+        if pending.submit && inserted {
             cx.emit(TextInputEvent::Submit);
         }
         None

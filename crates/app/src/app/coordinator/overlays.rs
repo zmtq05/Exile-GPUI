@@ -501,9 +501,9 @@ impl HintHold {
 }
 
 impl GuideHint {
-    pub(super) fn displayed(&self, include_tab: bool) -> bool {
-        std::iter::once(&self.layout)
-            .chain(include_tab.then_some(&self.hint))
+    pub(super) fn displayed(&self) -> bool {
+        [&self.layout, &self.hint]
+            .into_iter()
             .filter_map(|slot| slot.hold.as_ref())
             .any(|hold| !hold.windows.is_empty() || matches!(hold.stage, HintStage::Lab(_)))
     }
@@ -1386,10 +1386,16 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn user_window_hint_counts_only_while_displayed() {
-        let mut app = gpui::TestAppContext::single();
-        let mut c = super::super::user_window_tests::coordinator(&mut app);
-        let mut cx = app.to_async();
         for key in [ActionKey::GuideHint, ActionKey::ZoneLayout] {
+            let mut app = gpui::TestAppContext::single();
+            let mut c = super::super::user_window_tests::coordinator(&mut app);
+            let mut cx = app.to_async();
+            c.attached = Some(super::super::user_window_tests::attached());
+            c.app_state.saved.value.guide_open = true;
+            let start = app.executor().now();
+            let expired = start + std::time::Duration::from_secs(2);
+            assert!(c.guide_fade(&cx, start).0);
+            assert!(!c.guide_fade(&cx, expired).0);
             c.overlays
                 .guide_hint
                 .key(&mut cx, key, ActionPhase::Long, 1);
@@ -1398,6 +1404,9 @@ mod tests {
             hold.stage = HintStage::Shown;
             hold.windows.push(GuideHintWindow::test_layout(&mut app));
             assert!(c.any_user_window(&cx, true));
+            assert!(!c.guide_fade(&cx, expired).0, "{key:?}");
+            c.shown.guide = true;
+            assert!(c.guide_fade(&cx, expired).0);
             c.overlays.guide_hint.holds().next().unwrap().reload();
             assert!(c.any_user_window(&cx, true));
             c.overlays
@@ -1746,6 +1755,60 @@ mod tests {
         surfaces.clear();
         overlays.surfaces(&mut surfaces);
         assert!(surfaces.is_empty());
+    }
+
+    #[test]
+    fn collapsed_pob_notes_leave_the_wheel_to_gem_links() {
+        use crate::{app::windows::PanelMap, overlay::TestHwnd};
+        use exile_core::input::scene::WheelTo;
+        use exile_platform::{Hwnd, window::WindowMode};
+        use gpui::{Modifiers, VisualTestContext};
+        let mut app = gpui::TestAppContext::single();
+        let mut c = super::super::user_window_tests::coordinator(&mut app);
+        let links = TestHwnd::hidden();
+        let notes = TestHwnd::hidden();
+        let button = PhysicalRect {
+            x: 600,
+            width: 48,
+            height: 32,
+            ..LINKS_RECT
+        };
+        for (hwnd, mode, kind, rect) in [
+            (
+                links.hwnd(),
+                WindowMode::Passive,
+                SurfaceKind::GemLinks,
+                LINKS_RECT,
+            ),
+            (
+                notes.hwnd(),
+                WindowMode::Interactive,
+                SurfaceKind::PobNotes,
+                button,
+            ),
+        ] {
+            window::adopt(hwnd, mode, Some(kind)).unwrap();
+            window::place_now(hwnd, rect).unwrap();
+            window::try_show(hwnd).unwrap();
+        }
+        c.windows.hwnds = PanelMap::new(|p| {
+            if p == Panel::PobNotes {
+                notes.hwnd()
+            } else {
+                Hwnd(0)
+            }
+        });
+        let (popup, _model) = links_popup(&mut app, links.hwnd(), |_| {});
+        c.overlays.gem_links = Some(popup);
+        let cx = app.to_async();
+        let wheel = || c.scene(&cx).wheel(button.center());
+        assert!(matches!(wheel(), WheelTo::Sets(_)));
+        let mut visual = VisualTestContext::from_window(c.guide_window, &app);
+        visual.run_until_parked();
+        let toggle = visual.debug_bounds("pob-notes-toggle").unwrap().center();
+        visual.simulate_click(toggle, Modifiers::default());
+        visual.run_until_parked();
+        assert_eq!(wheel(), WheelTo::Pass);
     }
 
     #[test]

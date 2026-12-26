@@ -127,8 +127,8 @@ pub struct SetTextError {
 pub trait PasteBackend: Send + 'static {
     type Saved: Send;
     fn wait_modifiers_released(&mut self, timeout_ms: u32) -> bool;
-    /// 저장 내용과 같은 클립보드 열기 구간에서 확보한 번호를 반환한다.
-    fn save_with_sequence(&mut self) -> Result<(Self::Saved, u32), clipboard::ClipboardError>;
+    /// 저장 내용과 같은 클립보드 열기 구간에서 저장하기 전과 뒤에 확보한 번호를 반환한다.
+    fn save_with_sequence(&mut self) -> Result<(Self::Saved, [u32; 2]), clipboard::ClipboardError>;
     /// `pid` 게임 프로세스가 지금 전경 창을 가졌는지 확인한다.
     fn game_foreground(&mut self, pid: u32) -> bool;
     /// 개인정보라 원문을 보관하지 않았다. 복원에 성공해도 클립보드를 비울 뿐이다.
@@ -207,8 +207,8 @@ impl PasteBackend for Win32Backend {
         send::wait_modifiers_released(timeout_ms)
     }
 
-    fn save_with_sequence(&mut self) -> Result<(Self::Saved, u32), clipboard::ClipboardError> {
-        clipboard::Saved::capture_with_sequence()
+    fn save_with_sequence(&mut self) -> Result<(Self::Saved, [u32; 2]), clipboard::ClipboardError> {
+        clipboard::Saved::capture_between()
     }
 
     fn game_foreground(&mut self, pid: u32) -> bool {
@@ -733,9 +733,8 @@ fn process(
     let target = job.target;
     let cancel = &job.cancel;
     if let Request::Write { text, label, seq } = &job.request {
-        let outcome = match perform_write(backend, text, *seq) {
-            Ok(Some(next)) => {
-                lock(shared).advance_writes(&[*seq], next);
+        let outcome = match perform_write(backend, shared, text, *seq) {
+            Ok(Some(_)) => {
                 log::info!("클립보드 쓰기 outcome=Written");
                 PasteOutcome::Written { label }
             }
@@ -911,9 +910,10 @@ fn publish<B: PasteBackend>(
     if !released {
         return Err(PasteFailure::ModifiersHeld);
     }
-    let (saved, saved_seq) = backend
+    let (saved, [opened, saved_seq]) = backend
         .save_with_sequence()
         .map_err(|error| PasteFailure::Failed(error.to_string()))?;
+    lock(run.shared).advance_writes(&[opened], saved_seq);
     let Some(pid) = target.filter(|&pid| !cancelled() && backend.game_foreground(pid)) else {
         return Err(PasteFailure::Cancelled);
     };
@@ -1126,9 +1126,10 @@ fn perform_copy(
     if !released {
         return Err(CopyFailure::ModifiersHeld);
     }
-    let (saved, seq0) = backend
+    let (saved, [opened, seq0]) = backend
         .save_with_sequence()
         .map_err(CopyFailure::Clipboard)?;
+    lock(run.shared).advance_writes(&[opened], seq0);
     let Some(pid) = target.filter(|&pid| !cancelled() && backend.game_foreground(pid)) else {
         return Err(CopyFailure::Cancelled);
     };
@@ -1232,18 +1233,24 @@ fn reject(reason: CopyReject) -> CopyFailure {
 
 fn perform_write(
     backend: &mut impl PasteBackend,
+    shared: &Mutex<State>,
     text: &str,
     expected: u32,
 ) -> Result<Option<u32>, String> {
-    let (saved, saved_seq) = backend
+    let (saved, [opened, saved_seq]) = backend
         .save_with_sequence()
         .map_err(|error| error.to_string())?;
-    if expected == 0 || expected != saved_seq {
+    lock(shared).advance_writes(&[opened], saved_seq);
+    if expected == 0 || expected != opened {
         return Ok(None);
     }
-    backend
+    let published = backend
         .set_text(&saved, text, saved_seq)
-        .map_err(|error| error.error)
+        .map_err(|error| error.error)?;
+    if let Some(next) = published {
+        lock(shared).advance_writes(&[saved_seq], next);
+    }
+    Ok(published)
 }
 
 pub struct PasteSelection {
@@ -1511,8 +1518,10 @@ strings = ['only']
         fn wait_modifiers_released(&mut self, _: u32) -> bool {
             true
         }
-        fn save_with_sequence(&mut self) -> Result<(Self::Saved, u32), clipboard::ClipboardError> {
-            Ok(((), 1))
+        fn save_with_sequence(
+            &mut self,
+        ) -> Result<(Self::Saved, [u32; 2]), clipboard::ClipboardError> {
+            Ok(((), [1; 2]))
         }
         fn game_foreground(&mut self, _: u32) -> bool {
             true

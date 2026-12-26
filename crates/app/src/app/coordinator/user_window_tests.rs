@@ -231,6 +231,24 @@ fn tray_quit_warns_before_discarding_a_map_note() {
     cx.simulate_keystrokes("ctrl-a backspace");
     cx.run_until_parked();
     assert!(c.handle_tray_command(&mut app.to_async(), TrayCommand::Quit));
+
+    cx.simulate_input("남은 초안");
+    cx.run_until_parked();
+    assert!(!c.handle_tray_command(&mut app.to_async(), TrayCommand::Quit));
+    let toggle = cx
+        .debug_bounds("settings-map_tracker-enabled")
+        .unwrap()
+        .center();
+    cx.simulate_click(toggle, Modifiers::default());
+    cx.run_until_parked();
+    assert!(c.handle_tray_command(&mut app.to_async(), TrayCommand::Quit));
+    assert!(
+        crate::ui::settings_window::SettingsWindow::allow_external_restart(
+            &c.settings_store,
+            Some(handle),
+            cx
+        )
+    );
 }
 
 #[test]

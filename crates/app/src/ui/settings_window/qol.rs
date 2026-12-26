@@ -134,12 +134,13 @@ impl SettingsWindow {
     }
 
     pub(super) fn has_note_input(&self, cx: &App) -> bool {
-        self.timers
-            .read(cx)
-            .inputs()
-            .into_iter()
-            .chain([self.quick_note.read(cx).input()])
-            .any(|input| !input.read(cx).text().is_empty() || input.read(cx).is_pasting())
+        // 끈 기능의 칸은 고칠 수 없으므로 막는 이유로 세지 않는다.
+        let pending = |input: &Entity<TextInput>| {
+            let input = input.read(cx);
+            !input.text().is_empty() || input.is_pasting()
+        };
+        (self.feature_on(Feature::Alarm) && self.timers.read(cx).inputs().into_iter().any(pending))
+            || (self.feature_on(Feature::Notepad) && pending(self.quick_note.read(cx).input()))
     }
 
     /// 파일 쓰기를 기다리거나 저장하지 못한 메모나 알람이 있다.

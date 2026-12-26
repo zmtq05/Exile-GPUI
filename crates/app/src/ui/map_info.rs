@@ -1065,19 +1065,45 @@ impl MapInfoWindow {
                 Some(true) => {}
             }
         }
-        if place_overlay_and_measure(hwnd, rect) != Some(rect) || !foreground() {
+        // 이전 장면이 아직 게시된 동안에도 이동한 창 아래의 창고 입력을 막는다.
+        if let Some(watch) = &self.watch
+            && watch.armed
+        {
+            watch.hook.update_item_menu_rect(id, rect);
+        }
+        let measured = place_overlay_and_measure(hwnd, rect);
+        if measured != Some(rect) || !foreground() {
+            if let Some(watch) = &self.watch
+                && watch.armed
+                && let Some(actual) = measured.or(self.placed)
+            {
+                watch.hook.update_item_menu_rect(id, actual);
+            }
             return MapInfoPlacement::Unchanged;
         }
         let first = self.placed.is_none();
+        if first
+            && self.ignores_outside_clicks
+            && let Some(watch) = &mut self.watch
+        {
+            watch.hook.activate_item_menu(id, None);
+            watch.hook.update_item_menu_rect(id, rect);
+            watch.armed = true;
+        }
         if first && let Err(error) = window::try_show(hwnd) {
+            if let Some(watch) = &mut self.watch
+                && watch.armed
+            {
+                watch.hook.clear_item_menu();
+                watch.armed = false;
+            }
             log::warn!("SetWindowPos(topmost, {hwnd:?}) failed: {error}");
             return MapInfoPlacement::Unchanged;
         }
         if let Some(watch) = &mut self.watch
             && !watch.armed
         {
-            let outside = (!self.ignores_outside_clicks).then_some(rect);
-            watch.hook.activate_item_menu(id, outside);
+            watch.hook.activate_item_menu(id, rect);
             watch.armed = true;
         }
         self.placed = Some(rect);

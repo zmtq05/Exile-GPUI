@@ -75,9 +75,16 @@ impl Saved {
 
     /// 저장 내용과 번호를 같은 클립보드 열기 구간에서 얻는다.
     pub fn capture_with_sequence() -> Result<(Self, u32), ClipboardError> {
+        let (saved, [_, sequence]) = Self::capture_between()?;
+        Ok((saved, sequence))
+    }
+
+    /// 저장 내용과, 읽기 전과 뒤의 번호. 지연 게시한 내용은 읽는 동안 번호가 바뀐다.
+    pub fn capture_between() -> Result<(Self, [u32; 2]), ClipboardError> {
         let open = Clipboard::open()?;
+        let before = sequence();
         let saved = Self::capture_open(&open)?;
-        Ok((saved, sequence()))
+        Ok((saved, [before, sequence()]))
     }
 
     fn capture_open(_open: &Clipboard) -> Result<Self, ClipboardError> {

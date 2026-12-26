@@ -179,6 +179,12 @@ impl Scene {
             .find(|s| s.wheel != Wheel::Through && s.rect.contains(at))
     }
 
+    fn top_below_notes(&self, at: PhysicalPoint) -> Option<&Surface> {
+        self.front_to_back().find(|s| {
+            !matches!(s.wheel, Wheel::Through | Wheel::Note { .. }) && s.rect.contains(at)
+        })
+    }
+
     /// 이 조합을 받을 수 있는 맨 앞 창이 정한다. 그 창에 없는 번호는 뒤 창이 아니라 게임으로 간다.
     pub fn digit(
         &self,
@@ -208,7 +214,7 @@ impl Scene {
             }
         }
         if field {
-            self.top_at(cursor()?)?.text
+            self.top_below_notes(cursor()?)?.text
         } else {
             None
         }
@@ -274,10 +280,7 @@ impl Scene {
             return acquire;
         }
         // 메모 페이지 넘김은 기본 모드에서만 동작하므로 그 아래 창까지 본다.
-        self.front_to_back()
-            .find(|s| {
-                !matches!(s.wheel, Wheel::Through | Wheel::Note { .. }) && s.rect.contains(at)
-            })
+        self.top_below_notes(at)
             .is_some_and(|s| s.id.kind == SurfaceKind::Anoints)
     }
 }
@@ -402,12 +405,18 @@ mod tests {
                 .iter()
                 .find(|s| s.id.kind == QuickNote)
                 .and_then(|s| s.text);
+            let field = made.iter().rev().find(|s| {
+                !matches!(
+                    s.id.kind,
+                    Guide | Notice | Layout | QuickNote | Calibration | Stash | StickyNote
+                )
+            });
             for at in [Some(rect.center()), Some(outside), None] {
                 let hit = top.filter(|_| at == Some(rect.center()));
                 decisions += 1;
                 assert_eq!(
                     scene.text(|| at),
-                    quick.or_else(|| hit.and_then(|s| s.text)),
+                    quick.or_else(|| field.filter(|_| at == Some(rect.center()))?.text),
                     "{stack:?} {at:?}"
                 );
                 for modified in [false, true] {
