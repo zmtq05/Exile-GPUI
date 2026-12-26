@@ -1,22 +1,28 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "08dcf49c3e5ca70610c45a879788ec38",
-  "pr_number": 358,
-  "head_sha": "f163d76c568c288e9fa4b491f8f9bf7a6a16b0fa",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `f163d76`\n\n이전 P3 지적 2건 중 1건 해결, 1건 일부 해결 상태입니다. 독립 리뷰어 두 명이 검토했으며 신규 P3 지적 2건입니다.",
+  "request_id": "36ab91274b88c07d2bcdc73a6e6ae66f",
+  "pr_number": 359,
+  "head_sha": "59e2d29f52d01b7a2a2e47455deb9b61c16069de",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `59e2d29`\n\n독립 리뷰어 두 명이 검토했습니다. P2 지적 1건, P3 지적 2건입니다.",
   "comments": [
     {
       "path": "crates/app/src/session/guide.rs",
-      "line": 465,
+      "line": 299,
       "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  캐릭터 확인 후에도 이전 레벨의 정규식이 사용될 수 있습니다**\n\n저장된 레벨이 21인 PoE2 캐릭터의 레벨 22 로그를 읽으면 캐릭터 미확인 상태는 해제되지만 저장된 레벨은 갱신되지 않습니다. 정규식 선택에는 여전히 레벨 21이 사용되므로, 실제 레벨 22에서 사용할 저항 조건이 포함되지 않은 이전 구간의 상점 정규식이 선택될 수 있습니다."
+      "body": "**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  재시작 후 다른 캐릭터의 보상이 기존 슬롯에 기록될 수 있습니다**\n\n가이드를 끈 상태에서 확인된 캐릭터 A의 슬롯을 저장한 뒤, 추적하지 않는 캐릭터 B로 게임을 진행하며 앱을 다시 시작하면 저장된 A의 이름만으로 캐릭터 확인 상태가 복원됩니다. 실제 접속 캐릭터의 이름이 로그에 나타나기 전에 B가 이름 없는 영구 보상을 획득하면 그 보상이 A의 슬롯에 기록될 수 있습니다."
+    },
+    {
+      "path": "crates/app/src/session/mod.rs",
+      "line": 768,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  슬롯을 확인할 때 이미 도달한 PoB 트리 단계가 반영되지 않을 수 있습니다**\n\n슬롯 선택을 기다리는 동안 캐릭터가 다음 PoB 자동 단계의 레벨에 도달하고 같은 슬롯을 다시 선택하면, 관측된 레벨만 저장되고 일반 레벨업의 자동 단계 전환은 실행되지 않습니다. 이후 트리는 이전 단계에 남으며 이미 도달한 레벨의 단계가 다음 레벨업 대상에서도 제외될 수 있습니다."
     },
     {
       "path": "crates/app/src/session/guide.rs",
-      "line": 888,
+      "line": 651,
       "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  로그 경로를 변경하면 이전 지역의 배치도가 표시될 수 있습니다**\n\n실행 중 로그 경로를 변경해 새 로그 리더를 시작하면 현재 관측한 지역은 초기화되지만 새 지역을 기다리는 상태도 해제됩니다. 아직 새 로그에서 지역을 읽지 못했을 때 이전에 저장된 지역이 사용되어, 현재 지역과 다른 배치도가 표시되고 그 배치도가 키 입력을 소비할 수 있습니다."
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  로그 경로 변경 후 이전 도서관의 상점 정규식이 사용될 수 있습니다**\n\n이전에 도서관을 방문한 상태로 실행 중 로그 경로를 변경하면, 새 로그에서 현재 지역을 읽기 전에도 저장된 도서관 지역 정보가 사용됩니다. 실제로 다른 지역에 있어도 도서관의 시오사 상점 정규식이나 구매 메뉴가 선택될 수 있습니다."
     }
   ]
 }
