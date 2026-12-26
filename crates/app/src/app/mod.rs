@@ -803,9 +803,6 @@ pub fn run() -> Result<()> {
         },
         None => None,
     };
-    let wake = create_wake_receiver(WAKE_EVENT_NAME)
-        .inspect_err(|error| log::warn!("설정 창 호출 이벤트를 만들지 못했습니다. {error}"))
-        .ok();
     if restarted && folder.as_ref().is_some_and(AppFolder::was_updated) {
         settings_notices.push(UiNotice::new(
             APP_NOTICE,
@@ -887,6 +884,11 @@ pub fn run() -> Result<()> {
                             worker_slot.replace(Some(worker));
                             progress
                         });
+                        let wake = create_wake_receiver(WAKE_EVENT_NAME)
+                            .inspect_err(|error| {
+                                log::warn!("설정 창 호출 이벤트를 만들지 못했습니다. {error}")
+                            })
+                            .ok();
                         let result = cx.update(|cx| {
                             coordinator::start(
                                 cx,
