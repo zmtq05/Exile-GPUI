@@ -269,6 +269,8 @@ enum ShortcutLevel {
     Unconfirmed,
     /// 슬롯 선택 전의 레벨업은 가이드 진행에 반영하지 않는다.
     Confirmed(u32),
+    /// 재접속 전의 레벨은 검색에 쓰되 이름 없는 보상의 근거로 삼지 않는다.
+    PreviousLogin(u32),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -762,7 +764,7 @@ impl Session {
         self.bank.revoke_auto_select();
         if self.bank.active == slot {
             self.confirm_login();
-            if let ShortcutLevel::Confirmed(level) = self.shortcut_level
+            if let Some(level) = self.shortcut_level()
                 && self.active_state().last_level != Some(level)
             {
                 let runtime = self.bank.current_mut();

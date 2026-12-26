@@ -242,7 +242,7 @@ impl Session {
         match self.shortcut_level {
             ShortcutLevel::Slot => self.active_state().last_level,
             ShortcutLevel::Unconfirmed => None,
-            ShortcutLevel::Confirmed(level) => Some(level),
+            ShortcutLevel::Confirmed(level) | ShortcutLevel::PreviousLogin(level) => Some(level),
         }
     }
 
@@ -460,11 +460,13 @@ impl Session {
             } => {
                 if !self.guide_paused()
                     && self.game() == Game::Poe2
-                    && character
-                        .as_deref()
-                        .map_or(!self.character_unconfirmed(), |name| {
-                            name == self.active_state().character_name
-                        })
+                    && match character {
+                        Some(name) => *name == self.active_state().character_name,
+                        None => matches!(
+                            self.shortcut_level,
+                            ShortcutLevel::Slot | ShortcutLevel::Confirmed(_)
+                        ),
+                    }
                     && let Some(area) = &self.last_observed_area
                     && let Some(bonus) =
                         exile_core::permanent_bonuses::match_reward(area.as_str(), *kind, *delta)

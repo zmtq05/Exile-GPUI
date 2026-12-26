@@ -805,6 +805,20 @@ fn disabled_guide_preserves_unconfirmed_rewards_across_restart() {
     sample_area(&mut session, "G1_2", 4);
     session.apply_log(&reward, 0);
     assert!(session.active_state().permanent_bonuses.contains("beira"));
+
+    let (_, mut session) = restore();
+    session.apply_log(&LogEvent::LoginServerConnected, 0);
+    sample_area(&mut session, "G1_2", 5);
+    assert_eq!(session.search_context().level, Some(6));
+    session.apply_log(&reward, 0);
+    assert!(session.active_state().permanent_bonuses.is_empty());
+    // 직접 체크를 고치면 접속 사본을 버리지만 캐릭터가 확인된 것은 아니다.
+    session.set_permanent_bonus("beira", false).unwrap();
+    session.apply_log(&reward, 0);
+    assert!(session.active_state().permanent_bonuses.is_empty());
+    session.apply_log(&level_up(7), 0);
+    session.apply_log(&reward, 0);
+    assert!(session.active_state().permanent_bonuses.contains("beira"));
 }
 
 #[test]

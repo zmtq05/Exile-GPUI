@@ -6,7 +6,7 @@ use exile_core::{guide::visible_steps, ids::AreaId, log::LogEvent};
 
 use crate::slots::{LoginCopy, RuntimeSlot, build_plan, read_only};
 
-use super::{GuideState, NoticeLevel, Session, UiNotice, campaign::FinishedRun};
+use super::{GuideState, NoticeLevel, Session, ShortcutLevel, UiNotice, campaign::FinishedRun};
 
 /// 이름을 기다리는 접속. 늘 활성 슬롯의 것이라, 활성 슬롯을 바꾸는 `activate`와 `delete_slot`이 끝낸다.
 pub(super) struct Login {
@@ -31,6 +31,11 @@ impl Session {
 
     /// 다른 캐릭터가 접속했을 수 있다. 마지막 지역은 남기지만 바뀐 슬롯에 옮기지는 않는다.
     pub(super) fn reconnect(&mut self) {
+        if self.awaiting_slot_selection()
+            && let Some(level) = self.shortcut_level()
+        {
+            self.shortcut_level = ShortcutLevel::PreviousLogin(level);
+        }
         self.begin_login();
         self.area_since_login = false;
         self.layout_waits_for_area = true;
@@ -74,6 +79,9 @@ impl Session {
             self.seen_characters.insert(0, name.to_owned());
         }
         if self.active_state().character_name == name {
+            if let ShortcutLevel::PreviousLogin(level) = self.shortcut_level {
+                self.shortcut_level = ShortcutLevel::Confirmed(level);
+            }
             self.confirm_login();
             return;
         }
