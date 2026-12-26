@@ -1631,6 +1631,66 @@ fn quit_after_background_save_prevents_restart() {
     assert_eq!(STARTS.load(Ordering::Relaxed), 0);
 }
 
+#[test]
+fn invalid_prefix_during_save_preserves_submitted_number() {
+    let mut app = TestAppContext::single();
+    let (path, settings, session) = setup(&mut app, "invalid-during-save", |_| Ok(()));
+    let handle = open_window(&mut app, &settings, &session);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let lock = settings.read_with(cx, |s, _| s.file_write.clone());
+    let gate = lock.try_lock().unwrap();
+    let input = handle
+        .read_with(cx, |view, _| {
+            view.edit_input(SettingKey::CopyWaitMs).unwrap().clone()
+        })
+        .unwrap();
+    input.update(cx, |input, cx| input.set_text("170", cx));
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    cx.run_until_parked();
+    assert!(settings.read_with(cx, |s, _| matches!(
+        s.apply_state,
+        super::ApplyState::Saving { .. }
+    )));
+    for text in ["250", "2500"] {
+        input.update(cx, |input, cx| input.set_text(text, cx));
+        cx.run_until_parked();
+    }
+    drop(gate);
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    cx.run_until_parked();
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved.timing.copy_wait_ms, 170);
+    assert_eq!(input.read_with(cx, |i, _| i.text().to_owned()), "2500");
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn invalid_prefix_color_stays_out_of_the_file() {
+    let mut app = TestAppContext::single();
+    let (path, settings, session) = setup(&mut app, "invalid-color", |_| Ok(()));
+    let handle = open_window(&mut app, &settings, &session);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let key = SettingKey::RuneNinjaColorHigh;
+    let input = handle
+        .read_with(cx, |view, _| view.edit_input(key).unwrap().clone())
+        .unwrap();
+    for text in ["112233", "1122334"] {
+        input.update(cx, |input, cx| input.set_text(text, cx));
+        cx.run_until_parked();
+    }
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    cx.run_until_parked();
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(key.text(&saved), key.text(&Settings::default()));
+    assert_eq!(input.read_with(cx, |i, _| i.text().to_owned()), "1122334");
+    std::fs::remove_file(path).unwrap();
+}
+
 #[gpui::test]
 fn quitting_saves_what_was_still_being_typed(app: &mut TestAppContext) {
     let (path, settings, session) = setup(app, "quit-typing", |_| Ok(()));

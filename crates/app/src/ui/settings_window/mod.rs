@@ -242,6 +242,7 @@ enum ApplyState {
     /// `restart`가 있으면 저장을 마치고 재시작이 필요한 값을 적용한다.
     Saving {
         task: Task<()>,
+        submitted: Arc<Settings>,
         restart: Option<SettingsSection>,
         /// 저장하는 동안 마지막으로 맡은 편집이 입력칸에 치는 글인지.
         typing: bool,

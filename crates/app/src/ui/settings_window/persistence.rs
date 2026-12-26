@@ -579,6 +579,32 @@ impl SettingsStore {
         }
     }
 
+    /// 쓰기 시작한 값은 유지하고 그 뒤에 입력한 앞부분만 거둔다.
+    pub(super) fn withdraw_typing(&mut self, key: SettingKey, cx: &mut Context<Self>) {
+        match &self.apply_state {
+            ApplyState::Typing { .. } => {
+                self.draft.discard(key);
+                if self.draft.seen == self.draft.to {
+                    self.apply_state = ApplyState::Idle;
+                }
+            }
+            ApplyState::Saving { submitted, .. } => {
+                if key.same(submitted, &self.draft.to) {
+                    return;
+                }
+                key.copy(submitted, Arc::make_mut(&mut self.draft.to));
+                if self.draft.to == *submitted {
+                    self.draft.to = submitted.clone();
+                }
+            }
+            ApplyState::Idle
+            | ApplyState::SaveFailed { .. }
+            | ApplyState::Restarting
+            | ApplyState::RestartFailed => return,
+        }
+        cx.notify();
+    }
+
     fn wait_typing(&mut self, cx: &mut Context<Self>) {
         self.apply_state = ApplyState::Typing {
             _pause: after_typing(cx, |store, cx| store.start_save(None, cx)),
@@ -589,6 +615,7 @@ impl SettingsStore {
         let task = cx.spawn(Self::save_wanted);
         self.apply_state = ApplyState::Saving {
             task,
+            submitted: self.draft.to.clone(),
             restart,
             typing: false,
         };
@@ -597,6 +624,9 @@ impl SettingsStore {
     async fn save_wanted(this: WeakEntity<Self>, cx: &mut AsyncApp) {
         loop {
             let Ok((submitted, pack, path, lock, update_running)) = this.update(cx, |store, _| {
+                if let ApplyState::Saving { submitted, .. } = &mut store.apply_state {
+                    *submitted = store.draft.to.clone();
+                }
                 (
                     store.draft.clone(),
                     store.pack.clone(),

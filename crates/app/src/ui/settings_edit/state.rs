@@ -112,6 +112,19 @@ impl EditInput {
                         view.edits.probe_path(key, true, cx);
                     }
                 }
+                if view
+                    .edits
+                    .pending
+                    .errors()
+                    .iter()
+                    .any(|error| !error.warning && error.key == Some(key))
+                {
+                    view.settings
+                        .update(cx, |store, cx| store.withdraw_typing(key, cx));
+                    view.edits
+                        .pending
+                        .rebase(view.settings.read(cx).wanted().clone());
+                }
                 view.edits.typing = true;
                 cx.notify();
             } else if composition_changed {
