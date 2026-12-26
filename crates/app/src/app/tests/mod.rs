@@ -44,6 +44,24 @@ pub(super) fn app_fixtures() -> (Arc<DataPack>, Guide) {
     (pack, guide)
 }
 
+pub(super) fn map_report() -> exile_core::map_info::MapReport {
+    exile_core::map_info::MapReport {
+        title: "Synthetic map".into(),
+        item_rarity: None,
+        tier: Some(1),
+        quantity: None,
+        atlas_loot: None,
+        rarity: None,
+        pack_size: None,
+        waystone: None,
+        unidentified: false,
+        corrupted: false,
+        explicit_lines: 0,
+        mods: Vec::new(),
+        unknown_mods: Vec::new(),
+    }
+}
+
 fn slot_with_saved_area(area: &str) -> SlotState {
     let start = StepPos {
         act: 1,

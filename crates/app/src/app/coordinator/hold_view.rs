@@ -177,9 +177,11 @@ impl Coordinator {
                 !model.clock.active().is_empty(),
             )
         });
-        // 맵 정보를 띄우면 이 창들이 닫히므로 열려 있는 동안에는 띄우지 않는다.
+        // 맵 미리보기로 읽던 창을 닫거나 휠 검색을 끊지 않는다.
         let reading = self.overlays.item_menu.is_some()
             || self.overlays.gem_links.is_some()
+            || self.paste_state.pending_id().is_some()
+            || self.paste_state.wheel.is_some()
             || self.menu_state.open.is_some();
         hold_views.and(HoldViewSettings {
             guide_hint,
@@ -252,6 +254,32 @@ mod hold_tests {
         c.lab.on_log(&event);
         c.model
             .update(cx, |model, _| model.session.apply_log(&event, 0));
+    }
+
+    #[test]
+    fn holding_tab_skips_map_preview_while_cycling_searches() {
+        let mut app = gpui::TestAppContext::single();
+        let mut c = coordinator(&mut app);
+        let mut cx = app.to_async();
+        enter(&mut c, &mut cx, "HideoutBaths");
+        let report = crate::app::tests::map_report();
+        c.overlays.last_map_info = Some((report, Default::default()));
+        assert!(c.ready_hold_views(&cx).map_info);
+        let request = c
+            .paste_state
+            .pick_generated("검색".into(), vec!["a".into(), "b".into()])
+            .unwrap()
+            .unwrap();
+        assert!(c.paste_state.wheel.is_none());
+        assert!(!c.ready_hold_views(&cx).map_info);
+        c.paste_state.outcome(crate::paste::PasteOutcome::Done {
+            id: request.id,
+            restored: true,
+        });
+        assert!(c.paste_state.wheel.is_some());
+        assert!(!c.ready_hold_views(&cx).map_info);
+        c.paste_state.clear();
+        assert!(c.ready_hold_views(&cx).map_info);
     }
 
     #[test]
