@@ -283,6 +283,24 @@ fn poe2_fixture(test: &str) -> (PathBuf, BuildConfig) {
 }
 
 #[test]
+fn poe2_tables_keep_engraving_tiers_separate_from_required_levels() {
+    let (raw, cfg) = poe2_fixture("poe2_gem_tiers");
+    let skills = raw.join("tables/English/SkillGems.json");
+    let mut rows: Value = read(skills.clone());
+    rows[0]["Tier"] = json!(3);
+    rows[0]["MinLevelReq"] = json!(7);
+    rows[1]["Tier"] = json!(0);
+    fs::write(skills, rows.to_string()).unwrap();
+    let out = raw.join("output");
+    tables::run_poe2(&raw, &cfg, &out).unwrap();
+    let tiers: Value = read(out.join("game/gem_tiers.json"));
+    assert_eq!(tiers[format!("{GEMS}SkillGemFireball")], 3);
+    assert_eq!(tiers[format!("{GEMS}SupportGemArcaneTempo")], 0);
+    let gems: Value = read(out.join("game/gems.json"));
+    assert_eq!(gems[format!("{GEMS}SkillGemFireball")]["required_level"], 7);
+}
+
+#[test]
 fn poe2_tables_export_localized_names_and_keep_ascendancy_owners() {
     let (raw, cfg) = poe2_fixture("poe2_class_names");
     let witch = ClassId::from(POE2_WITCH);

@@ -123,6 +123,7 @@ rows! {
         GemType: u32,
         GemColour: GemColorCode,
         MinLevelReq: u32,
+        Tier: Option<i32>,
         IsSpiritGem: Option<bool>,
     } id = no;
     Poe2WorldAreas {
