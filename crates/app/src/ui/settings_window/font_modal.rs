@@ -209,6 +209,8 @@ impl SettingsWindow {
         Some(widgets::modal_frame(
             card,
             "settings-font-backdrop",
+            theme,
+            scale,
             Self::dismiss_layer(Layer::FontModal, cx),
         ))
     }

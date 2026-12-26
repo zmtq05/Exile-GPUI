@@ -10,7 +10,7 @@ pub(crate) fn symbol(mark: &'static str) -> Div {
 // 칩(여럿 고르기): 떨어진 면 — `filter_chip`. 묶음(하나 고르기): 붙은 면 — `joined_group`.
 // 목록 항목(세로 목록에서 지금 고른 줄): 왼쪽 막대와 옅은 바탕 — `rail_row`, `settings_choice`.
 // 탭과 목록의 고른 글자는 `selected_label`이다. 고른 칩, 묶음 칸, 켜진 `ButtonKind::On`은 옅은
-// 초록 바탕에 밝은 초록 글자를 굵게 쓴다. 바탕 없이 초록 글자만으로 선택을 나타내지 않는다.
+// 강조 면에 강조 글자를 굵게 쓴다. 바탕 없이 강조 글자만으로 선택을 나타내지 않는다.
 
 pub(crate) fn selected_label(el: Div, theme: &Theme) -> Div {
     el.text_color(theme.colors.bone)
@@ -25,9 +25,11 @@ pub(crate) enum Surface {
 }
 
 /// 누르는 것의 면. 테두리 대신 면으로 누를 수 있음을 보인다.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy)]
 pub(crate) struct Fills<'a> {
-    colors: &'a Palette,
+    theme: &'a Theme,
+    /// 흰 게임 화면까지 합성한 부모 면. 설정 창은 불투명하므로 보정하지 않는다.
+    parent: Option<Rgba>,
     pub(crate) rest: Rgba,
     pub(crate) hover: Rgba,
     pub(crate) selected: Rgba,
@@ -38,33 +40,28 @@ pub(crate) struct Fills<'a> {
 
 impl Surface {
     pub(crate) fn fills(self, theme: &Theme) -> Fills<'_> {
+        let colors = &theme.colors;
+        let selected = colors.settings_selected.a;
         match self {
             Self::Settings => Fills {
-                colors: &theme.colors,
-                rest: theme.colors.settings_control,
-                hover: theme.colors.settings_control_hover,
-                selected: theme.colors.settings_selected,
-                selected_hover: Rgba {
-                    a: 0.26,
-                    ..theme.colors.accent
-                },
-                danger: Rgba {
-                    a: 0.22,
-                    ..theme.colors.danger
-                },
-                danger_hover: Rgba {
-                    a: 0.32,
-                    ..theme.colors.danger
-                },
+                theme,
+                parent: None,
+                rest: colors.settings_control,
+                hover: colors.settings_control_hover,
+                selected: colors.settings_selected,
+                selected_hover: colors.settings_selected_hover,
+                danger: colors.danger.alpha(0.14),
+                danger_hover: colors.danger.alpha(0.20),
             },
             Self::Overlay => Fills {
-                colors: &theme.colors,
-                rest: theme.tint(theme.colors.bone, 0.13),
-                hover: theme.tint(theme.colors.bone, 0.2),
-                selected: theme.tint(theme.colors.accent, 0.24),
-                selected_hover: theme.tint(theme.colors.accent, 0.32),
-                danger: theme.tint(theme.colors.danger, 0.24),
-                danger_hover: theme.tint(theme.colors.danger, 0.34),
+                theme,
+                parent: Some(theme.over_white()),
+                rest: theme.tint(colors.bone, 0.09),
+                hover: theme.tint(colors.bone, 0.13),
+                selected: theme.tint(colors.accent, selected),
+                selected_hover: theme.tint(colors.accent, selected + 0.06),
+                danger: theme.tint(colors.danger, 0.18),
+                danger_hover: theme.tint(colors.danger, 0.26),
             },
         }
     }
@@ -102,6 +99,15 @@ impl Look {
                 text: hover_text,
             }),
         }
+    }
+
+    fn over(mut self, fills: Fills<'_>) -> Self {
+        if let Some(parent) = fills.parent {
+            for paint in std::iter::once(&mut self.rest).chain(&mut self.hover) {
+                paint.text = fills.theme.fg_on(parent.blend(paint.bg), paint.text);
+            }
+        }
+        self
     }
 
     /// Writes the text of a control with `hover` in `tone`, such as a warning
@@ -298,6 +304,7 @@ pub(crate) fn rail_row(
     theme: &Theme,
     scale: f32,
 ) -> Div {
+    let fills = Surface::Overlay.fills(theme);
     let rail = selection_rail(theme, scale);
     let rail = if active {
         rail
@@ -320,13 +327,10 @@ pub(crate) fn rail_row(
         row
     };
     if active {
-        selected_label(row.bg(theme.colors.fill_strong), theme)
+        selected_label(row.bg(fills.selected), theme)
     } else {
-        row.text_color(theme.colors.body_text).hover(|style| {
-            style
-                .bg(theme.colors.fill_strong)
-                .text_color(theme.colors.bone)
-        })
+        row.text_color(theme.colors.body_text)
+            .hover(|style| style.bg(fills.hover).text_color(theme.colors.bone))
     }
 }
 
@@ -374,7 +378,7 @@ impl ChipState {
 
 /// A chip that is not `enabled` keeps its colors and shows no hover.
 pub(crate) fn chip_look(state: ChipState, enabled: bool, fills: Fills<'_>) -> Look {
-    let colors = fills.colors;
+    let colors = &fills.theme.colors;
     match state {
         ChipState::On => Look::new(
             fills.selected,
@@ -391,6 +395,7 @@ pub(crate) fn chip_look(state: ChipState, enabled: bool, fills: Fills<'_>) -> Lo
         ),
     }
     .enabled(enabled)
+    .over(fills)
 }
 
 fn chip_box(
@@ -455,12 +460,21 @@ pub(crate) fn joined_cell(
     theme: &Theme,
     scale: f32,
 ) -> Div {
-    let state = ChipState::on(selected);
-    let mut look = chip_look(state, enabled, surface.fills(theme));
-    if !selected {
-        look.rest.bg = clear(&theme.colors);
-    }
-    chip_box(label.into(), state, look, surface, theme, scale)
+    let look = joined_look(selected, enabled, surface.fills(theme));
+    chip_box(
+        label.into(),
+        ChipState::on(selected),
+        look,
+        surface,
+        theme,
+        scale,
+    )
+}
+
+fn joined_look(selected: bool, enabled: bool, mut fills: Fills<'_>) -> Look {
+    fills.parent = fills.parent.map(|parent| parent.blend(fills.rest));
+    fills.rest = clear(&fills.theme.colors);
+    chip_look(ChipState::on(selected), enabled, fills)
 }
 
 /// 버튼 종류. 같은 뜻의 버튼은 어느 창에서나 같은 종류를 쓴다.
@@ -478,9 +492,9 @@ pub(crate) fn joined_cell(
 pub enum ButtonKind {
     /// Everyday action: gray fill.
     Normal,
-    /// The one confirming action of a window: white fill.
+    /// The one confirming action of a window: accent fill.
     Primary,
-    /// A toggle that is on right now: green tint, bold light green text.
+    /// A toggle that is on right now: tinted fill, bold accent text.
     On,
     /// Cancel, close or move, nothing erased: text only.
     Quiet,
@@ -511,15 +525,18 @@ impl ButtonKind {
     }
 
     pub(crate) fn look(self, fills: Fills<'_>) -> Look {
-        let colors = fills.colors;
+        let colors = &fills.theme.colors;
         match self {
             Self::Normal => Look::new(fills.rest, colors.text, fills.hover, colors.bone),
-            Self::Primary => Look::new(
-                colors.bone,
-                colors.background,
-                color(0xFFFFFF),
-                colors.background,
-            ),
+            // 밝은 면 위의 반전 글자에는 어두운 면용 보정을 적용하지 않는다.
+            Self::Primary => {
+                return Look::new(
+                    colors.accent,
+                    colors.on_accent,
+                    colors.accent.blend(color(0xFFFFFF).alpha(0.12)),
+                    colors.on_accent,
+                );
+            }
             Self::On => Look::new(
                 fills.selected,
                 colors.accent_text,
@@ -548,12 +565,35 @@ impl ButtonKind {
             ),
         }
         .enabled(self.interactive())
+        .over(fills)
     }
 }
 
 pub fn button(label: impl Into<SharedString>, kind: ButtonKind, theme: &Theme, scale: f32) -> Div {
     let look = kind.look(Surface::Overlay.fills(theme));
     styled_button(label, kind, look, theme, scale)
+}
+
+fn tile_look(kind: ButtonKind, theme: &Theme) -> Look {
+    let mut fills = Surface::Overlay.fills(theme);
+    fills.parent = Some(color(0xFFFFFF));
+    // 패널이 없는 칸에서는 선택과 호버 면 아래로 게임 화면이 그대로 비친다.
+    let alpha = if (60..70).contains(&theme.overlay_opacity) {
+        0.70
+    } else {
+        fills.rest.a
+    };
+    fills.rest = theme.background();
+    fills.hover.a = alpha;
+    fills.selected.a = alpha;
+    fills.selected_hover.a = alpha;
+    let mut look = kind.look(fills);
+    if kind == ButtonKind::On
+        && let Some(hover) = &mut look.hover
+    {
+        hover.text = theme.fg_on(hover.bg, theme.colors.bone);
+    }
+    look
 }
 
 /// 패널 없이 게임 화면 위에 바로 서는 버튼. 그래서 이것만 테두리를 남긴다(R2).
@@ -563,10 +603,7 @@ pub fn tile_button(
     theme: &Theme,
     scale: f32,
 ) -> Div {
-    let mut look = kind.look(Surface::Overlay.fills(theme));
-    if kind == ButtonKind::Normal {
-        look.rest.bg = theme.background();
-    }
+    let look = tile_look(kind, theme);
     styled_button(label, kind, look, theme, scale)
         .border(border_width(scale))
         .border_color(match kind {
@@ -741,42 +778,109 @@ mod tests {
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
     }
 
-    #[test]
-    fn text_reads_on_every_fill() {
-        let theme = theme(100);
-        for surface in [Surface::Settings, Surface::Overlay] {
-            let fills = surface.fills(&theme);
-            let looks = [
-                ButtonKind::Normal,
-                ButtonKind::Primary,
-                ButtonKind::On,
-                ButtonKind::Quiet,
-                ButtonKind::Danger,
-            ]
-            .map(|kind| kind.look(fills))
-            .into_iter()
-            .chain(
-                [ChipState::Off, ChipState::On, ChipState::Excluded]
-                    .map(|state| chip_look(state, true, fills)),
+    fn check_controls(surface: Surface, theme: &Theme, game: Rgba) {
+        let parent = match surface {
+            Surface::Settings => theme.colors.settings_box,
+            Surface::Overlay => over(theme.background(), game),
+        };
+        let fills = surface.fills(theme);
+        let check = |fg: Rgba, bg: Rgba| {
+            let ratio = contrast(fg, bg);
+            assert!(
+                ratio >= 4.5,
+                "{:?} {}% {surface:?} {fg:?} over {bg:?}: {ratio}",
+                theme.preset,
+                theme.overlay_opacity
             );
-            for look in looks {
-                for paint in std::iter::once(look.rest).chain(look.hover) {
-                    let ratio = contrast(paint.text, over(paint.bg, theme.colors.background));
-                    assert!(ratio >= 4.5, "{surface:?} {paint:?}: {ratio}");
+        };
+        let check_look = |look: Look, base| {
+            for paint in std::iter::once(look.rest).chain(look.hover) {
+                check(paint.text, over(paint.bg, base));
+            }
+        };
+        for kind in [
+            ButtonKind::Normal,
+            ButtonKind::On,
+            ButtonKind::Quiet,
+            ButtonKind::Danger,
+            ButtonKind::Disabled,
+            ButtonKind::Inert,
+            ButtonKind::Primary,
+        ] {
+            check_look(kind.look(fills), parent);
+        }
+        for state in [ChipState::Off, ChipState::On, ChipState::Excluded] {
+            check_look(chip_look(state, true, fills), parent);
+        }
+        for selected in [false, true] {
+            check_look(joined_look(selected, true, fills), over(fills.rest, parent));
+            check_look(tab_look(selected, true, theme), parent);
+        }
+        if surface == Surface::Overlay {
+            for kind in [ButtonKind::Normal, ButtonKind::On] {
+                check_look(tile_look(kind, theme), game);
+            }
+        }
+        for button in [fills.rest, fills.hover] {
+            let base = over(button, parent);
+            for filling in [false, true] {
+                let hold = super::super::hold_confirm::hold_paint(theme, true, filling);
+                for text in [hold.label, hold.hint] {
+                    check(text, base);
+                    if filling {
+                        check(text, over(hold.fill, base));
+                    }
                 }
             }
-            // 고른 묶음 칸은 묶음의 면 위에 겹친다.
-            let cell = over(
-                fills.selected_hover,
-                over(fills.rest, theme.colors.background),
-            );
-            assert!(
-                contrast(theme.colors.accent_text, cell) >= 4.5,
-                "{surface:?}"
-            );
         }
-        for bg in [theme.colors.settings_inset, theme.colors.settings_focus] {
-            assert!(contrast(theme.colors.text, bg) >= 4.5);
+    }
+
+    #[test]
+    fn text_reads_on_every_fill() {
+        use exile_core::settings::{DisplaySettings, OverlayKind, ThemePreset};
+
+        for preset in ThemePreset::ALL {
+            let mut settings = Theme::new(
+                "Malgun Gothic".into(),
+                &DisplaySettings {
+                    theme_preset: preset,
+                    ..Default::default()
+                },
+            );
+            check_controls(Surface::Settings, &settings, settings.colors.background);
+            for bg in [
+                settings.colors.settings_inset,
+                settings.colors.settings_focus,
+            ] {
+                assert!(contrast(settings.colors.text, bg) >= 4.5);
+            }
+            for opacity in (60..=100).chain([20, 55]) {
+                settings.overlay_opacity = opacity;
+                let overlay = settings.for_overlay(OverlayKind::MapTracker);
+                let (badge_bg, badge_fg) = crate::ui::guide_hint::key_pill_colors(&overlay);
+                assert_eq!(badge_fg, settings.colors.on_accent);
+                if opacity >= 60 {
+                    for game in [color(0x000000), color(0xFFFFFF)] {
+                        let ratio = contrast(badge_fg, over(badge_bg, game));
+                        assert!(
+                            ratio >= 4.5,
+                            "{preset:?} {opacity}% badge over {game:?}: {ratio}"
+                        );
+                    }
+                }
+                let primary = ButtonKind::Primary.look(Surface::Overlay.fills(&overlay));
+                assert_eq!(primary.rest.text, settings.colors.on_accent);
+                assert_eq!(primary.hover.unwrap().text, settings.colors.on_accent);
+                check_controls(Surface::Overlay, &overlay, color(0x000000));
+                if opacity >= 60 {
+                    check_controls(Surface::Overlay, &overlay, color(0xFFFFFF));
+                } else {
+                    // 흰 화면에서 대비를 보장하지 않는 구간도 반전 글자는 유지한다.
+                    assert_eq!(overlay.colors, settings.colors);
+                    let base = over(overlay.background(), color(0xFFFFFF));
+                    assert!(contrast(primary.rest.text, over(primary.rest.bg, base)) >= 4.5);
+                }
+            }
         }
     }
 

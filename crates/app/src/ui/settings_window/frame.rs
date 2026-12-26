@@ -297,7 +297,6 @@ impl Render for SettingsWindow {
         let game = self.game();
         let mut nav = div()
             .id("settings-nav")
-            .bg(theme.colors.settings_chrome)
             .border_r(border)
             .border_color(theme.colors.line)
             .w(theme.px(184., scale))
@@ -421,7 +420,7 @@ impl Render for SettingsWindow {
             .rounded(theme.radius(theme::Radius::Window, scale))
             .size_full()
             .gap_0()
-            .bg(theme.colors.background)
+            .bg(theme.colors.settings_chrome)
             .border_color(theme.colors.line_strong)
             .text_color(theme.colors.text)
             .line_height(theme.px(19., scale))
@@ -468,7 +467,6 @@ impl Render for SettingsWindow {
             .child(
                 widgets::ledger_header_sub("Exile-GPUI 설정", Some(subtitle.into()), theme, scale)
                     .relative()
-                    .bg(theme.colors.settings_chrome)
                     .border_color(theme.colors.line)
                     .child(div().flex_1())
                     .child(

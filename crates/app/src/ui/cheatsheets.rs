@@ -1471,6 +1471,7 @@ impl Render for CheatSheetView {
                     enabled: true,
                 },
                 Self::RESET_HOLD,
+                theme,
                 scale,
                 cx_ref,
             )

@@ -148,19 +148,13 @@ pub(crate) fn color_swatch(rgb: u32, theme: &Theme, scale: f32) -> Div {
 /// hover 색은 여기서 정하므로 부르는 쪽은 바탕을 더 칠하지 않는다.
 pub(crate) fn settings_toggle(checked: bool, theme: &Theme, scale: f32) -> Div {
     const GROUP: &str = "settings-toggle";
-    let track_height = theme.px(22., scale);
-    let knob_size = theme.px(16., scale);
+    let track_height = theme.px(20., scale);
+    let knob_size = theme.px(14., scale);
     let (background, hover, knob) = if checked {
         (
-            Rgba {
-                a: 0.24,
-                ..theme.colors.accent
-            },
-            Rgba {
-                a: 0.34,
-                ..theme.colors.accent
-            },
             theme.colors.accent,
+            theme.colors.accent.alpha(0.88),
+            theme.colors.on_accent,
         )
     } else {
         (
@@ -182,10 +176,16 @@ pub(crate) fn settings_toggle(checked: bool, theme: &Theme, scale: f32) -> Div {
                 .flex_shrink_0()
                 .items_center()
                 .when(checked, |track| track.justify_end())
-                .w(theme.px(40., scale))
+                .w(theme.px(36., scale))
                 .h(track_height)
                 .rounded(theme.radius(Radius::Pill(track_height), scale))
-                .p(theme.px(3., scale))
+                .p(theme.px(3., scale) - border_width(scale))
+                .border(border_width(scale))
+                .border_color(if checked {
+                    theme.colors.accent
+                } else {
+                    theme.colors.line_strong
+                })
                 .bg(background)
                 .group_hover(GROUP, move |track| track.bg(hover))
                 .child(
@@ -210,6 +210,7 @@ pub(crate) fn settings_stepper_button(
         .flex_shrink_0()
         .w(theme.px(28., scale))
         .h(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
+        .rounded(theme.radius(Radius::Control, scale))
         .text_color(if enabled {
             theme.colors.muted_text
         } else {
@@ -570,7 +571,7 @@ pub(crate) fn percent_slider(
         },
     );
     let press = set.clone();
-    let knob_half = theme.px(6., scale);
+    let knob_half = theme.px(7., scale);
     let slider = div()
         .flex()
         .items_center()
@@ -599,7 +600,7 @@ pub(crate) fn percent_slider(
                         .absolute()
                         .left(gpui::relative(fraction))
                         .ml(-knob_half)
-                        .top(theme.px(-4., scale))
+                        .top(theme.px(-5., scale))
                         .size(knob_half * 2.)
                         .debug_selector(move || format!("settings-{id}-thumb"))
                         .rounded(theme.radius(Radius::Pill(knob_half * 2.), scale))

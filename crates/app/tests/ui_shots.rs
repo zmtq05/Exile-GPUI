@@ -44,7 +44,7 @@ use exile_core::{
     layouts::{LayoutPick, ZoneFile, zone_files},
     log::LogEvent,
     rune_ninja::{ParsedReward, ParsedStack, PricedRow, RowHighlight},
-    settings::{Hotkey, SettingKey, Settings},
+    settings::{DisplaySettings, Hotkey, SettingKey, Settings, ThemePreset},
     stash_ninja::{
         Unit,
         view::{Badge, BookmarkPanel, BookmarkRow, Detail, Frame, ProfileCell, Rect, TabButton},
@@ -365,6 +365,16 @@ fn capture_ui() -> Result<()> {
                 |_| Ok(()),
             )
         });
+        let mut obsidian = base.clone();
+        obsidian.ui.theme_preset = ThemePreset::Obsidian;
+        let obsidian_settings = cx.new(|_| {
+            SettingsStore::new(
+                obsidian,
+                home.path().join("settings.toml"),
+                search_list.clone(),
+                |_| Ok(()),
+            )
+        });
         let settings = cx.new(|_| {
             SettingsStore::new(base, home.path().join("settings.toml"), search_list, |_| {
                 Ok(())
@@ -386,6 +396,38 @@ fn capture_ui() -> Result<()> {
                     ..Default::default()
                 })
             }).await;
+            let default_theme = cx.update(|cx| cx.global::<Theme>().clone());
+            gallery
+                .shot(cx, "settings-obsidian", settings_size, |window, cx| {
+                    let ui = &obsidian_settings.read(cx).live().ui;
+                    let obsidian_theme = Theme::new(default_theme.font_family.clone(), ui);
+                    cx.set_global(obsidian_theme);
+                    SettingsWindow::new(
+                        obsidian_settings,
+                        model.clone(),
+                        fonts.clone(),
+                        SettingsSection::General,
+                        window,
+                        cx,
+                    )
+                })
+                .await;
+            for preset in ThemePreset::ALL {
+                let name = format!("map-tracker-{}-60", preset.token());
+                gallery
+                    .shot(cx, &name, (432, 460), |_, cx| {
+                        let ui = DisplaySettings {
+                            theme_preset: preset,
+                            font_size: FONT_SIZE,
+                            overlay_opacity: 60,
+                            ..Default::default()
+                        };
+                        cx.set_global(Theme::new(default_theme.font_family.clone(), &ui));
+                        MapTrackerView::new(fixtures::map_tracker())
+                    })
+                    .await;
+            }
+            cx.update(|cx| cx.set_global(default_theme));
             for section in SETTINGS {
                 let name = format!("settings-{}", section.token());
                 gallery

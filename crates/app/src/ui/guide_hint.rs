@@ -343,8 +343,16 @@ impl PillMetrics {
     }
 }
 
-/// 번호 키는 밝은 바탕과 어두운 글자로 구분한다.
+/// 키 배지의 글자는 게임 위 밝은 글자에 쓰는 대비 보정에서 제외한다.
+pub(super) fn key_pill_colors(theme: &Theme) -> (Rgba, Rgba) {
+    (
+        theme.colors.bone.alpha(theme.background().a),
+        theme.colors.on_accent,
+    )
+}
+
 fn key_pill(theme: &Theme, metrics: PillMetrics, label: impl Into<SharedString>) -> Div {
+    let (background, text) = key_pill_colors(theme);
     div()
         .flex_none()
         .px(metrics.pad_x)
@@ -352,11 +360,8 @@ fn key_pill(theme: &Theme, metrics: PillMetrics, label: impl Into<SharedString>)
         .rounded(theme.radius(theme::Radius::Key, metrics.scale))
         .border(metrics.border)
         .border_color(theme.colors.line_strong)
-        .bg(Rgba {
-            a: theme.background().a,
-            ..theme.colors.bone
-        })
-        .text_color(theme.colors.background)
+        .bg(background)
+        .text_color(text)
         .child(label.into())
 }
 

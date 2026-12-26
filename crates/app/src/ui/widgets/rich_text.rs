@@ -83,7 +83,6 @@ pub(crate) fn rich_line(
     let line_height = px(font_size * (LINE_HEIGHT / FONT_SIZE), scale);
     let row = div()
         .min_w_0()
-        .when(muted, |row| row.opacity(0.55))
         .when(sub, |row| {
             row.text_size(px(font_size, scale)).line_height(line_height)
         })

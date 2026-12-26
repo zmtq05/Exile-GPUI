@@ -67,6 +67,57 @@ fn modifiers() -> [MatchedMod; 4] {
 }
 
 #[test]
+fn danger_badges_keep_their_color_on_opaque_backings() {
+    use exile_core::settings::{DisplaySettings, ThemePreset};
+    for preset in ThemePreset::ALL {
+        let mut app = TestAppContext::single();
+        let theme = Theme::new(
+            theme::FONT_FAMILY.into(),
+            &DisplaySettings {
+                theme_preset: preset,
+                overlay_opacity: 60,
+                ..Default::default()
+            },
+        );
+        let colors = theme.colors;
+        app.update(|cx| cx.set_global(theme));
+        let (_, cx) = app.add_window_view(|_, _| {
+            MapInfoView::new(
+                MapReport {
+                    mods: modifiers().to_vec(),
+                    ..report()
+                },
+                false,
+            )
+        });
+        cx.simulate_resize(size(px(400.), px(600.)));
+        cx.run_until_parked();
+        for (label, expected) in [
+            ("타락", colors.danger_text),
+            ("치명", colors.danger_text),
+            ("주의", colors.warning_text),
+        ] {
+            let bounds = cx.debug_bounds(label).unwrap();
+            cx.update(|window, _| {
+                let bounds = bounds.scale(window.scale_factor());
+                let quads = window.painted_quads();
+                assert!(
+                    quads.iter().any(|q| q.bounds == bounds
+                        && q.background.as_solid() == Some(colors.background.into())),
+                    "{preset:?} {label}"
+                );
+                assert!(
+                    quads
+                        .iter()
+                        .any(|q| q.bounds == bounds && q.border_color == expected.into()),
+                    "{preset:?} {label}"
+                );
+            });
+        }
+    }
+}
+
+#[test]
 fn map_roll_thresholds_cover_equal_negative_and_missing_values() {
     let report = MapReport {
         pack_size: None,

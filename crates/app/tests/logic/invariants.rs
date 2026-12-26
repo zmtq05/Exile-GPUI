@@ -1221,6 +1221,14 @@ fn settings_rows_explain_themselves_in_tooltips() {
         ),
         ["고릅니다.", "나옵니다."]
     );
+    assert!(
+        written_out_sentences(r#"setting_label("테마", Some("화면이 바뀝니다."), theme, scale)"#)
+            .is_empty()
+    );
+    assert_eq!(
+        written_out_sentences(r#"widgets::settings_secondary("화면이 바뀝니다.", theme, scale)"#),
+        ["화면이 바뀝니다."]
+    );
     let mut written: Vec<_> = settings_sources()
         .iter()
         .flat_map(|(file, source)| {
@@ -1230,7 +1238,7 @@ fn settings_rows_explain_themselves_in_tooltips() {
         })
         .collect();
     written.sort();
-    // 남은 문장은 지금 상태를 알린다. 줄을 설명하는 문장은 그 줄의 툴팁에 적는다.
+    // 현재 상태와 조작 전에 알아야 하는 가독성 경고만 드러낸다. 설정 설명은 툴팁에 적는다.
     assert_eq!(
         written,
         [
@@ -1243,6 +1251,7 @@ fn settings_rows_explain_themselves_in_tooltips() {
             "settings_window/character_modal.rs: 읽기 전용 슬롯입니다",
             "settings_window/character_modal.rs: 읽기 전용 슬롯입니다",
             "settings_window/feature_sections.rs: .png, .jpg, .jpeg 파일을 폴더에 넣거나 캡처한 그림을 붙여넣으면 치트시트 탭에 표시됩니다",
+            "settings_window/sections.rs: 60% 아래에서는 밝은 화면에서 글자가 흐릴 수 있습니다",
         ]
     );
 }

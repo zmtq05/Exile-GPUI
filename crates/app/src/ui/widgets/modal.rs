@@ -5,6 +5,8 @@ use super::{super::theme::*, controls::keycap_sm, interaction::is_press};
 pub(crate) fn modal_frame(
     card: Div,
     backdrop_id: &'static str,
+    theme: &Theme,
+    scale: f32,
     dismiss: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
     div()
@@ -18,6 +20,7 @@ pub(crate) fn modal_frame(
                 .absolute()
                 .inset_0()
                 .occlude()
+                .rounded(theme.radius(Radius::Window, scale))
                 .bg(rgba(0x000000aa))
                 .id(backdrop_id)
                 .debug_selector(move || backdrop_id.into())
@@ -42,7 +45,7 @@ pub(crate) fn modal_card(theme: &Theme, scale: f32) -> Div {
         .rounded(theme.radius(Radius::Card, scale))
         .border(border_width(scale))
         .border_color(theme.colors.line_strong)
-        .bg(theme.colors.background)
+        .bg(theme.colors.settings_box)
 }
 
 pub(crate) fn with_esc_keycap(button: Div, theme: &Theme, scale: f32) -> Div {

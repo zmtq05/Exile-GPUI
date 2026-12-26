@@ -319,7 +319,8 @@ impl SettingsWindow {
             .left(left)
             .right_0()
             .bottom_0()
-            .bg(theme.colors.background)
+            .rounded_br(theme.radius(theme::Radius::Window, scale))
+            .bg(theme.colors.settings_chrome)
             .block_mouse_except_scroll()
             .debug_selector(|| "settings-message-band".into())
             .when(!is_close_warning, |band| {
@@ -338,7 +339,7 @@ impl SettingsWindow {
                     });
                 }
             })
-            .child(content)
+            .child(content.rounded_br(theme.radius(theme::Radius::Window, scale)))
             .when(needs_hold_tracker, |band| {
                 band.child(widgets::hold_tracker(Self::CONDITIONS_HOLD, cx))
             })
@@ -497,6 +498,7 @@ impl SettingsWindow {
                             enabled: writable,
                         },
                         Self::CONDITIONS_HOLD,
+                        theme,
                         scale,
                         cx,
                     )

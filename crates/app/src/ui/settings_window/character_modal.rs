@@ -77,6 +77,8 @@ impl SettingsWindow {
         Some(widgets::modal_frame(
             panel,
             "character-modal-backdrop",
+            theme,
+            scale,
             close(),
         ))
     }

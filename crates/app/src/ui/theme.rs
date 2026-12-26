@@ -16,6 +16,7 @@ pub(super) const fn color(hex: u32) -> Rgba {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
+    /// 게임 위에서 합성하기 전의 바탕. 설정 창은 불투명한 settings_chrome을 쓴다.
     pub background: Rgba,
     pub bone: Rgba,
     pub text: Rgba,
@@ -25,22 +26,29 @@ pub struct Palette {
     pub line: Rgba,
     pub line_strong: Rgba,
     pub fill_strong: Rgba,
+    /// 선택, 현재 위치, 켜진 토글과 주 동작에 쓰는 프리셋 강조색.
     pub accent: Rgba,
+    /// 밝은 강조 면 위의 어두운 글자. 오버레이 전경 보정에서 제외한다.
+    pub on_accent: Rgba,
     pub accent_text: Rgba,
     pub accent_bg: Rgba,
     pub accent_border: Rgba,
     pub settings_selected: Rgba,
+    /// 진행·성공·맵 기준 달성은 파랑, 주의·기준 미달은 황색으로 유지한다.
     pub positive: Rgba,
     pub positive_text: Rgba,
     pub warning: Rgba,
     pub warning_text: Rgba,
     pub warning_bg: Rgba,
     pub warning_border: Rgba,
+    /// 다음 목표 지역이 더 높은 저레벨 경험치 경고.
     pub xp_next_higher_text: Rgba,
+    /// 오류·치명·삭제 표시. 선택 상태와 구별한다.
     pub danger: Rgba,
     pub danger_text: Rgba,
     pub danger_bg: Rgba,
     pub danger_border: Rgba,
+    /// 별도 조치가 필요 없는 안내와 알림.
     pub info: Rgba,
     pub info_text: Rgba,
     pub scroll_track: Rgba,
@@ -60,100 +68,150 @@ pub struct Palette {
     pub settings_selected_hover: Rgba,
 }
 
+fn opacity(rgb: Rgba, a: f32) -> Rgba {
+    Rgba { a, ..rgb }
+}
+
+fn luminance(c: Rgba) -> f32 {
+    let linear = |v: f32| {
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b)
+}
+
+/// 밝은 글자는 게임 화면이 흰색일 때 가장 읽기 어렵다.
+fn min_luminance(bg: Rgba) -> f32 {
+    let over_white = |v: f32| v * bg.a + (1. - bg.a);
+    let backing = Rgba {
+        r: over_white(bg.r),
+        g: over_white(bg.g),
+        b: over_white(bg.b),
+        a: 1.,
+    };
+    4.5 * (luminance(backing) + 0.05) - 0.05
+}
+
+fn brighten(fg: Rgba, minimum: f32) -> Rgba {
+    if luminance(fg) >= minimum {
+        return fg;
+    }
+    let mix = |a: f32| Rgba {
+        r: fg.r + (1. - fg.r) * a,
+        g: fg.g + (1. - fg.g) * a,
+        b: fg.b + (1. - fg.b) * a,
+        ..fg
+    };
+    let (mut low, mut high) = (0., 1.);
+    for _ in 0..10 {
+        let mid = (low + high) * 0.5;
+        if luminance(mix(mid)) < minimum {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    mix(high)
+}
+
 impl Palette {
-    pub fn of(_preset: ThemePreset) -> Self {
-        let background = color(0x000000);
-        let bone = color(0xE2E4E7);
-        let text = Rgba { a: 0.92, ..bone };
-        let body_text = Rgba { a: 0.72, ..bone };
-        let muted_text = Rgba { a: 0.62, ..bone };
-        let dim_text = Rgba { a: 0.52, ..bone };
-        let line = Rgba { a: 0.20, ..bone };
-        let line_strong = Rgba { a: 0.36, ..bone };
-        let fill_strong = Rgba { a: 0.10, ..bone };
-        let accent = color(0x4CD44C);
-        let accent_text = color(0x74E074);
-        let accent_bg = Rgba { a: 0.12, ..accent };
-        let accent_border = Rgba { a: 0.55, ..accent };
-        let settings_selected = Rgba { a: 0.18, ..accent };
-        let positive = color(0x5AA8F0);
-        let positive_text = color(0x86BEF4);
+    pub fn of(preset: ThemePreset) -> Self {
+        let pick = |carbon, obsidian| {
+            color(match preset {
+                ThemePreset::Carbon => carbon,
+                ThemePreset::Obsidian => obsidian,
+            })
+        };
+        let accent = pick(0xF4F4F5, 0xD6AE5A);
+        // 흰 게임 화면 위 88%에서도 힘 젬 원색의 대비를 지킨다.
+        let background = pick(0x08090B, 0x090807);
+        let ink = pick(0xF4F4F5, 0xF5EEE1);
+        let dim = pick(0xA6A9B0, 0xB5A994);
+        let card = pick(0x16171A, 0x171513);
+        let raised = pick(0x222429, 0x25211C);
+        let hover = pick(0x2E3036, 0x332D25);
+        let tint = pick(0xFFFFFF, 0xD6AE5A);
+        let (line, focus, selected) = match preset {
+            ThemePreset::Carbon => (0.16, 0.4, 0.12),
+            ThemePreset::Obsidian => (0.30, 0.65, 0.16),
+        };
+        // 게임 정보의 의미색은 프리셋 전환과 무관하다.
         let warning = color(0xC4A870);
-        let warning_text = color(0xD6BC88);
-        let warning_bg = Rgba { a: 0.11, ..warning };
-        let warning_border = Rgba { a: 0.30, ..warning };
-        let xp_next_higher_text = color(0xE47AE4);
         let danger = color(0xCC6666);
-        let danger_text = color(0xE29494);
-        let danger_bg = Rgba { a: 0.12, ..danger };
-        let danger_border = Rgba { a: 0.34, ..danger };
-        let info = color(0x7FAAB5);
-        let info_text = color(0x9CC0C9);
-        let scroll_track = Rgba {
-            a: 0x48 as f32 / 255.,
-            ..background
-        };
-        let scroll_thumb = Rgba {
-            a: 0xbb as f32 / 255.,
-            ..color(0x6E7580)
-        };
-        let settings_chrome = color(0x0A0A0A);
-        let settings_inset = color(0x0B0C0D);
-        let focus_border = color(0xA9ACB1);
-        let settings_focus = color(0x17191C);
-        let settings_refused = color(0x1D1212);
-        let settings_choice = color(0x1C1C1C);
-        let settings_key_background = color(0x1A1A1A);
-        let settings_key_border = color(0x3A3A3A);
-        let settings_popup = color(0x1A1D20);
-        let settings_box = color(0x0E0F11);
-        let settings_control = color(0x212428);
-        let settings_control_hover = color(0x2C3035);
-        let settings_selected_hover = color(0x2A2A2A);
         Self {
             background,
-            bone,
-            text,
-            body_text,
-            muted_text,
-            dim_text,
-            line,
-            line_strong,
-            fill_strong,
+            bone: ink,
+            text: ink,
+            body_text: dim,
+            muted_text: dim,
+            dim_text: dim,
+            line: opacity(tint, 0.10),
+            line_strong: opacity(tint, line),
+            fill_strong: opacity(tint, 0.10),
             accent,
-            accent_text,
-            accent_bg,
-            accent_border,
-            settings_selected,
-            positive,
-            positive_text,
+            on_accent: pick(0x0E0F11, 0x171107),
+            accent_text: accent,
+            accent_bg: opacity(tint, selected),
+            accent_border: opacity(tint, 0.55),
+            settings_selected: opacity(tint, selected),
+            positive: color(0x5AA8F0),
+            positive_text: color(0x86BEF4),
             warning,
-            warning_text,
-            warning_bg,
-            warning_border,
-            xp_next_higher_text,
+            warning_text: color(0xD6BC88),
+            warning_bg: opacity(warning, 0.11),
+            warning_border: opacity(warning, 0.30),
+            xp_next_higher_text: color(0xE47AE4),
             danger,
-            danger_text,
-            danger_bg,
-            danger_border,
-            info,
-            info_text,
-            scroll_track,
-            scroll_thumb,
-            settings_chrome,
-            settings_inset,
-            focus_border,
-            settings_focus,
-            settings_refused,
-            settings_choice,
-            settings_key_background,
-            settings_key_border,
-            settings_popup,
-            settings_box,
-            settings_control,
-            settings_control_hover,
-            settings_selected_hover,
+            danger_text: color(0xE29494),
+            danger_bg: opacity(danger, 0.12),
+            danger_border: opacity(danger, 0.34),
+            info: color(0x7FAAB5),
+            info_text: color(0x9CC0C9),
+            scroll_track: raised,
+            scroll_thumb: dim,
+            settings_chrome: pick(0x0E0F11, 0x0D0C0B),
+            settings_inset: pick(0x0A0B0C, 0x090807),
+            focus_border: opacity(tint, focus),
+            settings_focus: raised,
+            settings_refused: pick(0x261618, 0x261712),
+            settings_choice: card,
+            settings_key_background: raised,
+            settings_key_border: opacity(tint, line),
+            settings_popup: card,
+            settings_box: card,
+            settings_control: raised,
+            settings_control_hover: hover,
+            settings_selected_hover: opacity(tint, selected + 0.04),
         }
+    }
+
+    fn over_game(mut self, percent: u8) -> Self {
+        if (60..88).contains(&percent) {
+            let alpha = f32::from(percent) / 100.;
+            let minimum = min_luminance(opacity(self.background, alpha));
+            for fill in [&mut self.fill_strong, &mut self.warning_bg] {
+                *fill = opacity(self.background.blend(*fill), alpha);
+            }
+            for fg in [
+                &mut self.text,
+                &mut self.bone,
+                &mut self.body_text,
+                &mut self.muted_text,
+                &mut self.dim_text,
+                &mut self.accent_text,
+                &mut self.positive_text,
+                &mut self.warning_text,
+                &mut self.xp_next_higher_text,
+                &mut self.danger_text,
+                &mut self.info_text,
+            ] {
+                *fg = brighten(*fg, minimum);
+            }
+        }
+        self
     }
 }
 
@@ -350,12 +408,14 @@ impl Theme {
     }
 
     pub fn for_overlay(&self, kind: OverlayKind) -> Theme {
+        let overlay_opacity = self
+            .overlay_opacities
+            .get(kind)
+            .unwrap_or(self.overlay_opacity);
         Self {
+            colors: Palette::of(self.preset).over_game(overlay_opacity),
             font_size: self.font_sizes().of(kind),
-            overlay_opacity: self
-                .overlay_opacities
-                .get(kind)
-                .unwrap_or(self.overlay_opacity),
+            overlay_opacity,
             ..self.clone()
         }
     }
@@ -422,8 +482,38 @@ impl Theme {
         }
     }
 
-    pub fn radius(&self, _step: Radius, scale: f32) -> Pixels {
-        px(2., scale)
+    pub fn radius(&self, step: Radius, scale: f32) -> Pixels {
+        let (carbon, obsidian) = match step {
+            Radius::Window => (16., 6.),
+            Radius::Card => (12., 5.),
+            Radius::Control => (8., 4.),
+            Radius::Key => (6., 3.),
+            Radius::Pill(height) => {
+                return match self.preset {
+                    ThemePreset::Carbon => height * 0.5,
+                    ThemePreset::Obsidian => self.px(4., scale),
+                };
+            }
+        };
+        self.px(
+            match self.preset {
+                ThemePreset::Carbon => carbon,
+                ThemePreset::Obsidian => obsidian,
+            },
+            scale,
+        )
+    }
+
+    pub(super) fn over_white(&self) -> Rgba {
+        color(0xFFFFFF).blend(self.background())
+    }
+
+    pub(crate) fn fg_on(&self, bg: Rgba, fg: Rgba) -> Rgba {
+        if (60..88).contains(&self.overlay_opacity) {
+            brighten(fg, min_luminance(bg))
+        } else {
+            fg
+        }
     }
 
     pub fn px(&self, base: f32, scale: f32) -> Pixels {
@@ -448,7 +538,7 @@ pub fn border_width(scale: f32) -> gpui::Pixels {
 
 impl Theme {
     pub fn span_color(&self, kind: SpanKind) -> Rgba {
-        match kind {
+        let fg = match kind {
             SpanKind::Plain
             | SpanKind::Key
             | SpanKind::Icon(_)
@@ -465,7 +555,8 @@ impl Theme {
             SpanKind::Gem(GemColor::Str) => color(0xD96D66),
             SpanKind::Gem(GemColor::Dex) => color(0x74C482),
             SpanKind::Gem(GemColor::Int) => color(0x7DA8E8),
-        }
+        };
+        self.fg_on(self.background(), fg)
     }
 }
 
@@ -533,6 +624,71 @@ mod tests {
         }
         for name in ["Malgun Gothic", "Microsoft Sans Serif", "Sans-Serif"] {
             assert!(make(name).fallbacks.is_none(), "{name}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod contrast_tests {
+    use super::*;
+
+    #[test]
+    fn preset_foregrounds_read_over_bright_games_without_recoloring_badges() {
+        for (preset, accent) in [
+            (ThemePreset::Carbon, 0xF4F4F5),
+            (ThemePreset::Obsidian, 0xD6AE5A),
+        ] {
+            let original = Palette::of(preset);
+            assert_eq!(original.accent, color(accent));
+            for opacity in (60..=100).chain([20, 55]) {
+                let theme = Theme::new(
+                    FONT_FAMILY.into(),
+                    &DisplaySettings {
+                        theme_preset: preset,
+                        overlay_opacity: opacity,
+                        ..Default::default()
+                    },
+                )
+                .for_overlay(OverlayKind::Guide);
+                let c = theme.colors;
+                if !(60..88).contains(&opacity) {
+                    assert_eq!(c, original);
+                }
+                assert_eq!(c.accent, original.accent);
+                assert_eq!(c.on_accent, original.on_accent);
+                if opacity < 60 {
+                    continue;
+                }
+                for fg in [
+                    c.text,
+                    c.body_text,
+                    c.muted_text,
+                    c.dim_text,
+                    c.warning_text,
+                    c.danger_text,
+                    c.accent_text,
+                    c.positive_text,
+                    c.info_text,
+                    c.xp_next_higher_text,
+                    theme.span_color(SpanKind::Gem(GemColor::Str)),
+                    theme.span_color(SpanKind::Gem(GemColor::Dex)),
+                    theme.span_color(SpanKind::Gem(GemColor::Int)),
+                    theme.span_color(SpanKind::Area),
+                    theme.span_color(SpanKind::Hint),
+                    theme.span_color(SpanKind::Monster),
+                    theme.span_color(SpanKind::Quest),
+                    theme.span_color(SpanKind::QuestItem),
+                    theme.span_color(SpanKind::Buy),
+                ] {
+                    let bg = theme.background();
+                    let channel = |v: f32| v * bg.a + 1. - bg.a;
+                    let lin = |v: f32| ((v + 0.055) / 1.055).powf(2.4);
+                    let light = |r, g, b| 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+                    let ratio = (light(fg.r, fg.g, fg.b) + 0.05)
+                        / (light(channel(bg.r), channel(bg.g), channel(bg.b)) + 0.05);
+                    assert!(ratio >= 4.5, "{preset:?} {opacity} {fg:?} {ratio}");
+                }
+            }
         }
     }
 }

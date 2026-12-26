@@ -239,12 +239,17 @@ fn slot_row(
     scale: f32,
 ) -> Div {
     let number = row.number;
+    let fills = widgets::Surface::Overlay.fills(theme);
+    let parent = theme.over_white();
+    let fill = if active { fills.selected } else { fills.hover };
+    let base = parent.blend(fill);
+    let dim = theme.fg_on(base, theme.colors.dim_text);
     let faint = |text: &'static str, size: f32, id: &'static str| {
         div()
             .flex_shrink_0()
             .text_size(theme.px(size, scale))
             .font_weight(FontWeight::NORMAL)
-            .text_color(theme.colors.dim_text)
+            .text_color(dim)
             .debug_selector(move || format!("guide-slot-{number}-{id}"))
             .child(text)
     };
@@ -277,7 +282,7 @@ fn slot_row(
                     .flex_shrink_0()
                     .text_size(theme.px(theme::TEXT_SM, scale))
                     .font_weight(FontWeight::NORMAL)
-                    .text_color(theme.colors.dim_text)
+                    .text_color(dim)
                     .debug_selector(move || format!("guide-slot-{number}-league"))
                     .child(league),
             )
@@ -294,7 +299,7 @@ fn slot_row(
         .line_height(theme.px(SUB_LINE, scale))
         .text_size(theme.px(theme::TEXT_SM, scale))
         .font_weight(FontWeight::NORMAL)
-        .text_color(theme.colors.muted_text)
+        .text_color(theme.fg_on(base, theme.colors.muted_text))
         .when_some(character, |line, name| {
             line.child(
                 div()

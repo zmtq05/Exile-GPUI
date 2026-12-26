@@ -40,6 +40,20 @@ pub(crate) mod feature {
     pub const DEBUG: &str = "디버그";
 }
 
+pub(crate) mod display {
+    use exile_core::settings::ThemePreset;
+
+    pub const THEME: &str = "테마";
+    pub const OPACITY: &str = "전체 불투명도";
+
+    pub fn preset_name(preset: ThemePreset) -> &'static str {
+        match preset {
+            ThemePreset::Carbon => "Carbon",
+            ThemePreset::Obsidian => "Obsidian",
+        }
+    }
+}
+
 /// 창 묶음이 함께 바꾸는 창들.
 pub fn scope_help(kind: OverlayKind) -> Option<&'static str> {
     match kind {

@@ -12,13 +12,13 @@ use exile_core::state::store::utc_civil;
 
 use exile_core::settings::{
     AUTO_CLOSE_MINUTES_RANGE, FONT_SIZE_RANGE, Feature, GUIDE_FADE_SECONDS_RANGE, LiveSettings,
-    SettingKey,
+    SettingKey, ThemePreset,
 };
 use exile_platform::instance::{open_folder, open_url, reveal_file_or_folder};
 use gpui::{ClickEvent, Context, Div, canvas, div, prelude::*};
 
 use super::{GuideTab, SettingsSection, SettingsWindow, SizeAnchor, editing::with_help};
-use crate::copy::{action, feature, status};
+use crate::copy::{action, display, feature, status};
 use crate::startup_messages::{LogDetail as _, NoPath, report_error};
 use crate::ui::{
     text_input::{COPY_ERROR, TextInputClipboard},
@@ -461,8 +461,39 @@ impl SettingsWindow {
         )
     }
 
-    pub(super) fn general_section(&self, scale: f32, cx: &Context<Self>) -> Div {
+    pub(super) fn display_card(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
+        let selected = self.live(cx).ui.theme_preset;
+        let surface = widgets::Surface::Settings;
+        let choices =
+            widgets::joined_group(surface, theme, scale).children(ThemePreset::ALL.map(|preset| {
+                Self::bind_button(
+                    widgets::joined_cell(
+                        display::preset_name(preset),
+                        preset == selected,
+                        true,
+                        surface,
+                        theme,
+                        scale,
+                    )
+                    .debug_selector(move || format!("settings-theme-{}", preset.token())),
+                    preset.token(),
+                    true,
+                    ButtonPress::Action,
+                    cx,
+                    move |this, cx| this.update_live(cx, |live| live.ui.theme_preset = preset),
+                )
+            }));
+        let preset = widgets::settings_card_row(theme, scale).child(
+            widgets::settings_single_row(theme, scale)
+                .child(self.setting_label(
+                    display::THEME,
+                    Some("설정 창과 오버레이의 색과 모서리 모양을 함께 바꿉니다."),
+                    theme,
+                    scale,
+                ))
+                .child(choices),
+        );
         let font = widgets::settings_card_row(theme, scale)
             .gap(theme.px(theme::SETTINGS_GAP, scale))
             .child(
@@ -520,11 +551,26 @@ impl SettingsWindow {
                 )
                 .child(self.font_size_control(scale, cx)),
         );
-        let opacity = widgets::settings_card_row(theme, scale).child(
-            widgets::settings_single_row(theme, scale)
-                .child(self.setting_label("불투명도", None, theme, scale))
-                .child(self.shared_opacity(scale, cx)),
-        );
+        let opacity = widgets::settings_card_row(theme, scale)
+            .child(
+                widgets::settings_single_row(theme, scale)
+                    .child(self.setting_label(display::OPACITY, None, theme, scale))
+                    .child(self.shared_opacity(scale, cx)),
+            )
+            .child(
+                widgets::settings_secondary(
+                    "60% 아래에서는 밝은 화면에서 글자가 흐릴 수 있습니다",
+                    theme,
+                    scale,
+                )
+                .debug_selector(|| "settings-opacity-hint".into()),
+            );
+        widgets::settings_section("표시", [preset, font, size, opacity], theme, scale)
+            .debug_selector(|| "settings-display-card".into())
+    }
+
+    pub(super) fn general_section(&self, scale: f32, cx: &Context<Self>) -> Div {
+        let theme = cx.global::<Theme>();
         let minutes = self.live(cx).app.auto_close_minutes;
         let auto_close = widgets::settings_card_row(theme, scale).child(
             widgets::settings_single_row(theme, scale)
@@ -558,8 +604,7 @@ impl SettingsWindow {
         let [league, controller_mode] = self.price_rows(scale, cx);
         widgets::settings_groups(
             [
-                widgets::settings_section("표시", [font, size, opacity], theme, scale)
-                    .debug_selector(|| "settings-display-card".into()),
+                self.display_card(scale, cx),
                 widgets::settings_section(
                     "게임",
                     [auto_close, league, controller_mode],

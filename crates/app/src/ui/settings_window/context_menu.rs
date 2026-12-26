@@ -801,6 +801,7 @@ impl SettingsWindow {
                             enabled,
                         },
                         Self::MENU_HOLD,
+                        theme,
                         scale,
                         cx,
                     )

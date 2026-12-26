@@ -392,8 +392,11 @@ impl GemCutView {
                             div()
                                 .debug_selector(|| format!("gem-cut-gem-{}", gem.name))
                                 .max_w_full()
-                                .text_color(theme.span_color(SpanKind::Gem(gem.color)))
-                                .when(!gem.cuttable, |item| item.opacity(0.6))
+                                .text_color(if gem.cuttable {
+                                    theme.span_color(SpanKind::Gem(gem.color))
+                                } else {
+                                    theme.colors.muted_text
+                                })
                                 .flex()
                                 .items_center()
                                 .gap(theme.px(4., scale))
@@ -404,10 +407,14 @@ impl GemCutView {
                                     },
                                 )
                                 .child(div().min_w_0().child(gem.name.clone()))
-                                .pressable_fill(
+                                .when(toggle_id.is_some(), |item| {
+                                    item.hover(|style| {
+                                        style.bg(widgets::Surface::Overlay.fills(theme).rest)
+                                    })
+                                })
+                                .pressable(
                                     ("gem-acquired", index),
                                     toggle_id.is_some(),
-                                    theme,
                                     cx.listener(move |view, event: &gpui::ClickEvent, _, cx| {
                                         if view.list_revision != revision
                                             || (view.only_eligible && event.click_count() != 1)

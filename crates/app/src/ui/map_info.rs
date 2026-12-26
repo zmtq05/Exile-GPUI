@@ -196,6 +196,15 @@ fn tag(label: impl Into<SharedString>, color: Rgba, theme: &Theme, scale: f32) -
     widgets::ledger_tag(label, color, theme, scale)
 }
 
+fn risk_badge(label: &'static str, color: Rgba, theme: &Theme, scale: f32) -> Div {
+    tag(label, color, theme, scale)
+        .px(theme.px(6., scale))
+        .rounded(theme.radius(theme::Radius::Key, scale))
+        .bg(theme.colors.background)
+        .border(theme::border_width(scale))
+        .border_color(color)
+}
+
 pub(crate) fn preset_report(
     raw: &MapReport,
     overrides: &exile_core::map_info::MapModOverrides,
@@ -319,19 +328,15 @@ fn stat_cell(
         )
 }
 
-fn mod_row(modifier: &MatchedMod, theme: &Theme, scale: f32) -> Div {
+fn mod_row(modifier: &MatchedMod, colors: &theme::Palette, theme: &Theme, scale: f32) -> Div {
     let danger = modifier.danger;
     let (rail, sev_label, sev_color) = match danger {
         ModDanger::Critical => (
             theme.colors.danger,
             status::RISK_CRITICAL,
-            theme.colors.danger_text,
+            colors.danger_text,
         ),
-        ModDanger::Warn => (
-            theme.colors.warning,
-            status::RISK_WARN,
-            theme.colors.warning_text,
-        ),
+        ModDanger::Warn => (theme.colors.warning, status::RISK_WARN, colors.warning_text),
         ModDanger::Info => (theme.colors.info, status::RISK_INFO, theme.colors.info_text),
         ModDanger::Safe => (
             theme.colors.dim_text,
@@ -367,11 +372,18 @@ fn mod_row(modifier: &MatchedMod, theme: &Theme, scale: f32) -> Div {
                 .w(theme.px(46., scale))
                 .flex_shrink_0()
                 .pt(theme.px(1., scale))
-                .text_size(theme.px(theme::TEXT_XS, scale))
-                .line_height(theme.px(15., scale))
-                .font_weight(FontWeight::BOLD)
-                .text_color(sev_color)
-                .child(sev_label),
+                .flex()
+                .child(match danger {
+                    ModDanger::Critical | ModDanger::Warn => {
+                        risk_badge(sev_label, sev_color, theme, scale)
+                    }
+                    ModDanger::Info | ModDanger::Safe => div()
+                        .text_size(theme.px(theme::TEXT_XS, scale))
+                        .line_height(theme.px(15., scale))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(sev_color)
+                        .child(sev_label),
+                }),
         )
         .child(
             div()
@@ -604,6 +616,7 @@ impl Render for MapInfoView {
             ),
         );
 
+        let badge_colors = theme::Palette::of(theme.preset);
         let waystone = report.waystone.is_some();
         let rarity = match (report.item_rarity.as_ref(), waystone) {
             (Some(Rarity::Rare), false) => Some("희귀 지도"),
@@ -690,10 +703,15 @@ impl Render for MapInfoView {
                         ))
                     })
                     .when(report.corrupted, |row| {
-                        row.child(tag("타락", theme.colors.danger_text, theme, scale))
+                        row.child(risk_badge("타락", badge_colors.danger_text, theme, scale))
                     })
                     .when(report.unidentified, |row| {
-                        row.child(tag("미확인", theme.colors.warning_text, theme, scale))
+                        row.child(risk_badge(
+                            "미확인",
+                            badge_colors.warning_text,
+                            theme,
+                            scale,
+                        ))
                     }),
             )
             .when(!subtitle.is_empty(), |body| {
@@ -804,7 +822,7 @@ impl Render for MapInfoView {
                         .children(listed_mods.into_iter().map(|modifier| {
                             let id = modifier.id;
                             let revision = self.preset_revision;
-                            mod_row(modifier, theme, scale)
+                            mod_row(modifier, &badge_colors, theme, scale)
                                 .id((ElementId::from("map-info-mod"), id))
                                 .hover(|style| style.bg(theme.colors.fill_strong))
                                 .on_hover(cx.listener(move |view, hovered: &bool, _, cx| {

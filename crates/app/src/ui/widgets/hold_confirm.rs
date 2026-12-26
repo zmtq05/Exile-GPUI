@@ -28,6 +28,30 @@ struct Press<T> {
     bounds: Bounds<Pixels>,
 }
 
+pub(super) struct HoldPaint {
+    pub(super) fill: Rgba,
+    pub(super) label: Rgba,
+    pub(super) hint: Rgba,
+}
+
+pub(super) fn hold_paint(theme: &Theme, enabled: bool, filling: bool) -> HoldPaint {
+    let colors = &theme.colors;
+    HoldPaint {
+        fill: colors.danger.alpha(0.38),
+        label: match (enabled, filling) {
+            (true, true) => colors.bone,
+            (true, false) => colors.danger_text,
+            (false, _) => colors.dim_text,
+        },
+        // 진행 면이 힌트 아래까지 오면 보조 글자색으로는 대비가 부족하다.
+        hint: if filling {
+            colors.bone
+        } else {
+            colors.dim_text
+        },
+    }
+}
+
 pub struct HoldConfirm<T>(Option<Press<T>>);
 
 impl<T> Default for HoldConfirm<T> {
@@ -113,6 +137,7 @@ impl<T: Copy + PartialEq> HoldConfirm<T> {
         base: Div,
         spec: HoldButton<T>,
         owner: HoldOwner<V, T>,
+        theme: &Theme,
         scale: f32,
         cx: &Context<V>,
     ) -> Div
@@ -128,11 +153,10 @@ impl<T: Copy + PartialEq> HoldConfirm<T> {
             generation,
             enabled,
         } = spec;
-        let theme = cx.global::<Theme>();
         let fill = self
             .fill(target, cx.background_executor().now())
             .filter(|_| enabled);
-        let filling = fill.is_some();
+        let paint = hold_paint(theme, enabled, fill.is_some());
         let show_hold_hint = !label.contains("길게");
         let button = base
             .relative()
@@ -147,10 +171,7 @@ impl<T: Copy + PartialEq> HoldConfirm<T> {
                     .h_full()
                     .w(relative(fill))
                     .rounded(theme.radius(Radius::Control, scale))
-                    .bg(Rgba {
-                        a: 0.38,
-                        ..theme.colors.danger
-                    })
+                    .bg(paint.fill)
                     .debug_selector(move || fill_selector)
             }))
             .child(
@@ -163,11 +184,7 @@ impl<T: Copy + PartialEq> HoldConfirm<T> {
                     .gap(theme.px(4., scale))
                     .child(
                         div()
-                            .text_color(match (enabled, filling) {
-                                (true, true) => theme.colors.bone,
-                                (true, false) => theme.colors.danger_text,
-                                (false, _) => theme.colors.dim_text,
-                            })
+                            .text_color(paint.label)
                             .debug_selector({
                                 let selector = selector.clone();
                                 let label = label.clone();
@@ -179,7 +196,7 @@ impl<T: Copy + PartialEq> HoldConfirm<T> {
                         content.child(
                             div()
                                 .text_size(theme.px(TEXT_XS, scale))
-                                .text_color(theme.colors.dim_text)
+                                .text_color(paint.hint)
                                 .child("길게"),
                         )
                     }),

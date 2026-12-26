@@ -257,8 +257,11 @@ impl Render for AcquireView {
             let name = div()
                 .min_w_0()
                 .flex_1()
-                .text_color(theme.span_color(SpanKind::Gem(label.color)))
-                .when(label.checked, |name| name.opacity(0.55))
+                .text_color(if label.checked {
+                    theme.colors.muted_text
+                } else {
+                    theme.span_color(SpanKind::Gem(label.color))
+                })
                 .child(text);
             let show_key = i < 9 && !self.hold_digits.contains(&Some(i + 1));
             body = body.child(
@@ -281,7 +284,8 @@ impl Render for AcquireView {
                     .child(widgets::checkbox(label.checked, theme, scale))
                     .child(name)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .pressable_fill(("purchase-row", i), true, theme, move |_, _, _| {
+                    .hover(|style| style.bg(widgets::Surface::Overlay.fills(theme).rest))
+                    .pressable(("purchase-row", i), true, move |_, _, _| {
                         input(id, Input::Toggle(i));
                     }),
             );

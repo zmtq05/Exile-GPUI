@@ -193,6 +193,7 @@ fn timer_button(
                 .top_0()
                 .h_full()
                 .w(relative(fill))
+                .rounded(theme.radius(theme::Radius::Key, scale))
                 .bg(theme.colors.danger_bg)
                 .debug_selector(|| "guide-timer-fill".into())
         }))
@@ -282,14 +283,14 @@ impl Render for GuidePanel {
                     widgets::diamond(false, theme, scale)
                 }
             });
-            let rich_line = |spans, sub| widgets::rich_line(spans, false, sub, icons, theme, scale);
+            let rich_line =
+                |spans, sub| widgets::rich_line(spans, line.skipped, sub, icons, theme, scale);
             lines = lines.child(
                 div()
                     .debug_selector(move || format!("guide-line-{index}"))
                     .max_w_full()
                     .flex()
                     .flex_col()
-                    .when(line.skipped, |card| card.opacity(0.55))
                     .child(
                         div()
                             .flex()

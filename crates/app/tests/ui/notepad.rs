@@ -887,6 +887,23 @@ fn pinned_notes_share_one_handle_that_keeps_every_row_in_place() {
         })
     });
     assert!(bordered);
+    // 첫 메모의 위쪽과 마지막 메모의 아래쪽만 둥글어야 붙은 면 사이가 비지 않는다.
+    let quads = cx.update(|window, _| window.painted_quads());
+    let fill = cx.read(|cx| cx.global::<Theme>().background().into());
+    for (label, first) in [("pinned-note:가", true), ("pinned-note:나", false)] {
+        let center = cx.debug_bounds(label).unwrap().center().scale(scale);
+        // GPUI는 둥근 면의 중앙과 가장자리를 서로 다른 쿼드로 그린다.
+        assert!(
+            quads.iter().any(|quad| {
+                let r = quad.corner_radii;
+                quad.background.as_solid() == Some(fill)
+                    && quad.bounds.contains(&center)
+                    && (r.top_left.0 > 0., r.top_right.0 > 0.) == (first, first)
+                    && (r.bottom_left.0 > 0., r.bottom_right.0 > 0.) == (!first, !first)
+            }),
+            "{label}"
+        );
+    }
 
     let drawn = cx.debug_bounds("pinned-drag-handle").unwrap();
     let title = cx.debug_bounds("pinned-note:가").unwrap();

@@ -1057,7 +1057,6 @@ impl SearchSection<'_, '_> {
             .py(self.theme.px(8., self.scale))
             .border_t(theme::border_width(self.scale))
             .border_color(self.theme.colors.line)
-            .bg(self.theme.colors.settings_chrome)
             .child(
                 div()
                     .flex()

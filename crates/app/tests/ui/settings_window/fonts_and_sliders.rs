@@ -1,6 +1,40 @@
 use super::*;
 
 #[test]
+fn theme_preset_click_repaints_and_saves_without_closing_settings() {
+    use exile_core::settings::ThemePreset;
+
+    let source = "[ui]\noverlay_opacity = 55 # 유지\n";
+    let (mut opened, _dir, path) = open_pending(source);
+    assert!(opened.shows("settings-help-테마"));
+    let carbon = opened.cx.read(|cx| cx.global::<Theme>().colors.accent);
+    opened.click("settings-theme-carbon");
+    assert!(opened.changes().is_empty());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+
+    for (selector, preset) in [
+        ("settings-theme-obsidian", ThemePreset::Obsidian),
+        ("settings-theme-carbon", ThemePreset::Carbon),
+    ] {
+        opened.click(selector);
+        opened.cx.read(|cx| {
+            let theme = cx.global::<Theme>();
+            assert_eq!(theme.preset, preset);
+            assert_eq!(theme.colors.accent == carbon, preset == ThemePreset::Carbon);
+            assert_eq!(theme.overlay_opacity, 55);
+        });
+        opened.cx.run_until_parked();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(
+            Settings::parse(&path, &saved).unwrap().ui.theme_preset,
+            preset
+        );
+        assert!(saved.contains("overlay_opacity = 55 # 유지"));
+        assert!(opened.shows("settings-opacity-hint"));
+    }
+}
+
+#[test]
 fn the_opacity_stepper_works_on_the_click_that_ends_a_composition() {
     let (mut opened, _dir) = open(live("Gulim", 14));
     opened.click("settings-size-input");
@@ -23,6 +57,8 @@ fn percent_controls_fit_narrow_content_at_max_font_size() {
             SettingsSection::General,
             "settings-display-card",
             &[
+                "settings-theme-carbon",
+                "settings-theme-obsidian",
                 "settings-overlay-opacity-minus",
                 "settings-overlay-opacity-plus",
                 "settings-overlay-opacity-value:100%",
@@ -126,6 +162,7 @@ fn opening_the_page_keeps_an_opacity_that_is_not_on_a_step() {
     let source = DEFAULT_SETTINGS_TOML.replace("overlay_opacity = 100", "overlay_opacity = 83");
     assert_ne!(source, DEFAULT_SETTINGS_TOML);
     let (mut opened, _dir, path) = open_pending_on(&source, SettingsSection::General);
+    assert!(opened.shows("settings-opacity-hint"));
     assert!(opened.shows("settings-overlay-opacity-value:83%"));
     opened.click("settings-section-고급");
     opened.click("settings-section-일반");

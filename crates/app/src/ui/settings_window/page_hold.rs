@@ -132,7 +132,8 @@ pub(super) fn hold_button<V: 'static, T: Copy + PartialEq>(
         enabled,
     } = button;
     let kind = ButtonKind::Danger.enabled(enabled);
-    let control = widgets::settings_control("", kind, cx.global::<Theme>(), scale);
+    let theme = cx.global::<Theme>();
+    let control = widgets::settings_control("", kind, theme, scale);
     div()
         .flex_shrink_0()
         .child(hold.button(
@@ -151,6 +152,7 @@ pub(super) fn hold_button<V: 'static, T: Copy + PartialEq>(
                 enabled,
             },
             owner,
+            theme,
             scale,
             cx,
         ))

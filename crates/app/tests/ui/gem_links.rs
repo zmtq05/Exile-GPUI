@@ -654,11 +654,11 @@ fn the_searched_gem_is_filled_without_a_green_bar() {
         600.,
     );
     let row = gem_row(cx, &ko(&pack, ARCANE_SURGE));
-    assert!(paints(
-        cx,
-        row,
-        theme::Palette::of(Default::default()).fill_strong
-    ));
+    let theme = cx.read(|cx| {
+        cx.global::<Theme>()
+            .for_overlay(exile_core::settings::OverlayKind::ItemMenu)
+    });
+    assert!(paints(cx, row, theme.tint(theme.colors.bone, 0.09)));
     assert!(
         quads_at(cx, row).iter().all(|&(_, border)| border
             != gpui::Hsla::from(theme::Palette::of(Default::default()).accent))

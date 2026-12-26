@@ -111,7 +111,7 @@ fn excluded_anoint_chip_keeps_its_red_under_the_pointer() {
             gpui::Background::from(theme.tint(theme.colors.danger, amount))
         })
     };
-    let (rest, hover) = (red(cx, 0.24), red(cx, 0.34));
+    let (rest, hover) = (red(cx, 0.18), red(cx, 0.26));
 
     let outside = point(px(1.), px(1.));
     for _ in 0..2 {

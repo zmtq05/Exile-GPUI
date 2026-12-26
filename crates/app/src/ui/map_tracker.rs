@@ -283,6 +283,7 @@ impl MapTrackerView {
                 enabled: true,
             },
             Self::HOLD,
+            theme,
             scale,
             cx,
         )

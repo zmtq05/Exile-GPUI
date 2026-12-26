@@ -37,7 +37,7 @@ pub(crate) fn popup_panel(theme: &Theme, scale: f32) -> Div {
         .p(theme.px(4., scale))
         .rounded(theme.radius(Radius::Control, scale))
         .border(border_width(scale))
-        .border_color(theme.colors.line)
+        .border_color(theme.colors.line_strong)
         .bg(theme.colors.settings_popup)
         .shadow_lg()
         .overflow_hidden()

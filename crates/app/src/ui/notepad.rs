@@ -428,8 +428,14 @@ impl Render for PinnedNotepadView {
                 });
                 div()
                     .px(pad)
-                    .when(index == 0, |tab| tab.pt(pad))
-                    .when(index + 1 == pinned, |tab| tab.pb(pad))
+                    .when(index == 0, |tab| {
+                        tab.pt(pad)
+                            .rounded_t(theme.radius(theme::Radius::Card, scale))
+                    })
+                    .when(index + 1 == pinned, |tab| {
+                        tab.pb(pad)
+                            .rounded_b(theme.radius(theme::Radius::Card, scale))
+                    })
                     .bg(background.unwrap_or(default_background))
                     .when(background.is_some(), |tab| {
                         tab.debug_selector(|| "pinned-note-background".to_owned())
@@ -533,6 +539,7 @@ impl Render for QuickNoteView {
             .flex()
             .items_center()
             .justify_center()
+            .rounded(theme.radius(theme::Radius::Card, scale))
             .bg(Rgba {
                 a: theme.background().a,
                 ..theme::QUICK_NOTE_BACKGROUND
@@ -890,15 +897,19 @@ impl Render for AlarmView {
             })
             .collect::<Vec<_>>();
         let draft = self.draft_secs;
+        let cell_bg = widgets::Surface::Overlay.fills(theme).rest;
+        let parent = theme.over_white();
+        let draft_color = if draft == 0 {
+            theme.colors.muted_text
+        } else {
+            theme.colors.text
+        };
+        let draft_color = theme.fg_on(parent.blend(cell_bg), draft_color);
         let draft_text = |text: String| {
             div()
                 .text_size(theme.px(theme::TEXT_LG, scale))
                 .font_weight(FontWeight::BOLD)
-                .text_color(if draft == 0 {
-                    theme.colors.muted_text
-                } else {
-                    theme.colors.text
-                })
+                .text_color(draft_color)
                 .child(text)
         };
         let cells = DRAFT_CELLS.map(|cell| {
@@ -931,7 +942,7 @@ impl Render for AlarmView {
                         .flex_col()
                         .items_center()
                         .rounded(theme.radius(theme::Radius::Control, scale))
-                        .bg(widgets::Surface::Overlay.fills(theme).rest)
+                        .bg(cell_bg)
                         .on_scroll(cx.listener(move |this, event: &ScrollEvent, _, cx| {
                             if event.modifiers.modified() {
                                 return;
@@ -997,7 +1008,10 @@ impl Render for AlarmView {
                     .gap(theme.px(6., scale))
                     .whitespace_nowrap()
                     .rounded(theme.radius(theme::Radius::Control, scale))
-                    .text_color(theme.colors.body_text)
+                    .text_color(theme.fg_on(
+                        parent.blend(theme.colors.fill_strong),
+                        theme.colors.body_text,
+                    ))
                     .child(widgets::checkbox(repeat, theme, scale))
                     .child("끝나면 반복")
                     .pressable_fill(

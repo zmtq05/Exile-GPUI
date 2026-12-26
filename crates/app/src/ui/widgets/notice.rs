@@ -122,7 +122,7 @@ pub(crate) fn warning_banner(text: impl AsRef<str>, theme: &Theme, scale: f32) -
         .border_color(look.border)
         .bg(look.bg)
         .text_size(theme.px(TEXT_MD, scale))
-        .text_color(look.text)
+        .text_color(theme.fg_on(theme.over_white().blend(look.bg), look.text))
         .child(notice_icon_slot(
             NoticeLevel::Warning,
             theme.px(TEXT_MD, scale),

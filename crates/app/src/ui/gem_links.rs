@@ -78,7 +78,7 @@ impl GemLabel {
             .rounded(theme.radius(theme::Radius::Control, scale))
             .debug_selector(move || format!("gem-links-gem-{name}"))
             .when(self.target, |line| {
-                line.bg(theme.colors.fill_strong)
+                line.bg(widgets::Surface::Overlay.fills(theme).rest)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.colors.bone)
             })
