@@ -88,6 +88,18 @@ fn open<'a>(app: &'a mut TestAppContext, notes: &str) -> Opened<'a> {
 }
 
 #[test]
+fn unrelated_session_updates_leave_the_notes_view_idle() {
+    let mut app = TestAppContext::single();
+    let (view, cx, _, model) = open(&mut app, "Act 2\n노트");
+    let updates = Rc::new(std::cell::Cell::new(0));
+    let count = updates.clone();
+    let _watch = cx.update(|_, cx| cx.observe(&view, move |_, _| count.set(count.get() + 1)));
+    model.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert_eq!(updates.get(), 0);
+}
+
+#[test]
 fn tab_opens_notes_at_the_current_act_section() {
     let mut app = TestAppContext::single();
     let filler = "line\n".repeat(40);

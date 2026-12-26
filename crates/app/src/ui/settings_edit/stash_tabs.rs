@@ -88,6 +88,10 @@ impl StashTabs {
         self.inputs.iter().map(|input| &input.entity)
     }
 
+    pub(in crate::ui::settings_window) fn has_invalid_range(&self, cx: &gpui::App) -> bool {
+        (0..self.units.len()).any(|index| self.text(index, cx).parse().is_none())
+    }
+
     fn scope(&self) -> Option<Scope> {
         let config = self.config.as_ref()?;
         if config.use_global {

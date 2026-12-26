@@ -37,9 +37,10 @@ impl Session {
     }
 
     pub(super) fn begin_login(&mut self) {
+        self.selection_level = None;
         self.confirm_login();
         self.login = Some(Login {
-            before: LoginCopy::of(self.active_state()),
+            before: LoginCopy::of(&self.bank.current().saved_state()),
             areas: Vec::new(),
             finished: None,
             unnamed_rewards: Vec::new(),
@@ -141,7 +142,12 @@ impl Session {
             &runtime.state.conditions,
             runtime.build.as_ref(),
         );
-        RuntimeSlot::relocate_progress(&mut runtime.state.progress, &view, &mut notices);
+        RuntimeSlot::relocate_progress(
+            &mut runtime.state.progress,
+            &mut runtime.follow_saved_area,
+            &view,
+            &mut notices,
+        );
         runtime.dirty = true;
     }
 
@@ -152,7 +158,9 @@ impl Session {
             runtime.state.area_hides_guide = hides_guide;
             runtime.dirty = true;
         }
-        if self.last_area() == Some(area) {
+        if std::mem::take(&mut runtime.follow_saved_area) {
+            runtime.state.progress.last_area = None;
+        } else if self.last_area() == Some(area) {
             return;
         }
         let lookahead = self.lookahead;

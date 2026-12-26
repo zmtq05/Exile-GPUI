@@ -741,10 +741,13 @@ fn matching_level_keeps_guide_paused_across_restart() {
     session.apply_log(&level_up(6), 2);
     assert!(session.guide_paused());
     assert!(session.can_use_slot_for_omni());
+    assert_eq!(session.search_context().level, Some(6));
     save_on_shutdown(home, &path, state, session);
     let (_, mut session) = restore();
     assert_eq!(session.active_slot(), slot);
     assert!(session.guide_paused());
+    assert_eq!(session.search_context().level, None);
+    assert_eq!(session.active_state().last_level, Some(5));
     session.select_slot(slot).unwrap();
     assert!(!session.guide_paused());
 }
@@ -871,9 +874,38 @@ fn campaign_timer_start_follows_the_selected_slot_before_first_log() {
 fn fresh_hook_uses_saved_area_before_first_log() {
     let mut session = reconnect_session(slot_with_gem_to_buy("1_3_17_1"));
     assert_eq!(hook_profile(&session), OmniProfile::ShortLong);
+    session
+        .bank
+        .current_mut()
+        .build
+        .as_mut()
+        .unwrap()
+        .skips_library = true;
+    assert_eq!(session.purchase_act(), 3);
+    assert_eq!(hook_profile(&session), OmniProfile::ShortLong);
 
     session.select_slot(2).unwrap();
     assert_eq!(hook_profile(&session), OmniProfile::Immediate);
+    session.select_slot(1).unwrap();
+    session.reset_log_status();
+    assert_eq!(hook_profile(&session), OmniProfile::Immediate);
+    assert_eq!(session.purchase_act(), 2);
+    assert!(session.purchase_targets().is_empty());
+    sample_area(&mut session, "1_3_17_1", 1);
+    assert_eq!(hook_profile(&session), OmniProfile::ShortLong);
+    assert_eq!(session.purchase_act(), 3);
+}
+
+#[test]
+fn pausing_the_log_stops_library_purchases_until_a_new_area() {
+    let mut session = reconnect_session(slot_with_gem_to_buy("1_3_17_1"));
+    let now = gpui::TestAppContext::single().executor().now();
+    session.toggle_log_pause(now, None);
+    assert_eq!(hook_profile(&session), OmniProfile::Immediate);
+    session.toggle_log_pause(now, None);
+    assert_eq!(hook_profile(&session), OmniProfile::Immediate);
+    sample_area(&mut session, "1_3_17_1", 1);
+    assert_eq!(hook_profile(&session), OmniProfile::ShortLong);
 }
 
 #[test]

@@ -877,9 +877,24 @@ town = ["테스트 마을"]
         ),
         MenuEffect::PasteNow { entry_index: 0, .. }
     ));
+    let MenuEffect::Notice(notice) =
+        capture_result(EntryContext::default(), &mut menu, detection(), &data)
+    else {
+        panic!("레벨을 확인할 때까지 붙여넣지 않는다");
+    };
+    assert_eq!(
+        notice.text,
+        "캐릭터 레벨을 확인할 수 없습니다. 현재 캐릭터의 슬롯을 선택하세요. 레벨 기록이 없으면 다음 레벨업 뒤에 다시 시도하세요."
+    );
+    assert!(notice.actions.is_empty());
+
+    let mut elsewhere = data.clone();
+    for entry in &mut elsewhere.lists[0].entries {
+        entry.when[0].town = Some(vec!["다른 마을".into()]);
+    }
     assert!(matches!(
-        capture_result(EntryContext::default(), &mut menu, detection(), &data),
-        MenuEffect::Notice(_)
+        capture_result(EntryContext::default(), &mut menu, detection(), &elsewhere),
+        MenuEffect::Notice(notice) if notice.key == "search-empty"
     ));
 
     let mut paste = PasteState::default();

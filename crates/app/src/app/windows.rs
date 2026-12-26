@@ -711,13 +711,17 @@ pub(super) fn finish_map_info_open(
     menu: &mut MenuState,
     paste: &mut omni::PasteState,
     hook: Option<Rc<HookHandle>>,
-    cancel_wheel: impl FnOnce(u32),
+    worker: &PasteWorker,
+    recall: bool,
 ) -> Result<MapInfoWindow> {
     let mut popup = opened?;
     // 검색창의 바깥 클릭 감시를 먼저 해제해야 맵 창의 감시가 지워지지 않는다.
     menu.close_search();
-    if let Some(epoch) = paste.wheel.as_ref().and_then(|wheel| wheel.epoch) {
-        cancel_wheel(epoch);
+    if recall {
+        worker.cancel_view_requests();
+        menu.clear_omni();
+    } else if let Some(epoch) = paste.wheel.as_ref().and_then(|wheel| wheel.epoch) {
+        worker.cancel_wheel(epoch);
     }
     paste.clear();
     reset_wheel(hook.as_deref());

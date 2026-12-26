@@ -28,7 +28,7 @@ use crate::copy::feature;
 use crate::overlay::{
     OverlayWindow, TransientPlacement, WindowTheme, gem_cut_rect, open_hidden_overlay,
 };
-use crate::session::NoticeLevel;
+use crate::session::{NoticeLevel, Session};
 
 pub(super) fn attribute_summary_text(summary: &gem_cut::AttributeSummary) -> Option<SharedString> {
     use exile_core::datapack::GemColor;
@@ -128,16 +128,16 @@ impl GemCutView {
     pub fn new(
         pob: &Pob,
         state: &SlotState,
+        (level, acquired): (Option<u32>, &[GemId]),
         kind: GemKind,
         pack: &DataPack,
         uncut_level: Option<u32>,
         on_search: impl Fn(WindowId, String) + 'static,
     ) -> Result<Self, RegexError> {
         let only_eligible = state.gem_cut_only_eligible;
-        let sets = Self::build_sets(pob, kind, pack, &state.acquired, uncut_level, only_eligible)?;
+        let sets = Self::build_sets(pob, kind, pack, acquired, uncut_level, only_eligible)?;
         let selection = &state.skill_set_selection;
-        let current = state
-            .last_level
+        let current = level
             .filter(|_| selection.len() == sets.len())
             .and_then(|level| pob.skill_set_for_level(level, selection));
         let fallback = selection
@@ -158,7 +158,7 @@ impl GemCutView {
                         && !set.groups.is_empty()
                         && pob
                             .skill_set_start_level(source)
-                            .zip(state.last_level)
+                            .zip(level)
                             .is_none_or(|(start, level)| start <= level)
                 })
             })
@@ -225,6 +225,28 @@ impl GemCutView {
             .collect()
     }
 
+    fn subscribe(
+        &self,
+        id: WindowId,
+        on_close: impl Fn(WindowId) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Subscription {
+        let close = cx.subscribe(&cx.entity(), move |_, _, &GemCutEvent::Close, _| {
+            on_close(id)
+        });
+        let Some((model, _)) = &self.model else {
+            return close;
+        };
+        let context = |s: &Session| (s.character_unconfirmed(), s.area_generation());
+        let opened = context(&model.read(cx).session);
+        let changes = cx.observe(model, move |view, model, cx| {
+            if context(&model.read(cx).session) != opened && view.model.take().is_some() {
+                cx.emit(GemCutEvent::Close);
+            }
+        });
+        Subscription::join(close, changes)
+    }
+
     pub(crate) fn bind(&mut self, model: Entity<SessionModel>, generation: u64) {
         self.model = Some((model, generation));
     }
@@ -253,11 +275,12 @@ impl GemCutView {
             let Some(pob) = session.active_pob() else {
                 return Ok(None);
             };
+            let (_, acquired) = session.gem_cut_character();
             let sets = Self::build_sets(
                 pob,
                 self.kind,
                 session.pack(),
-                &session.active_state().acquired,
+                acquired,
                 self.uncut_level,
                 only_eligible,
             )
@@ -636,12 +659,7 @@ impl GemCutWindow {
                 scale,
                 |window, cx| {
                     let id = window.window_handle().window_id();
-                    subscription =
-                        Some(
-                            cx.subscribe(&cx.entity(), move |_, _, &event, _| match event {
-                                GemCutEvent::Close => on_close(id),
-                            }),
-                        );
+                    subscription = Some(view.subscribe(id, on_close, cx));
                     view
                 },
             )
@@ -711,11 +729,7 @@ impl GemCutWindow {
         let id = window.handle().window_id();
         let subscription = window
             .handle()
-            .update(app, |_, _, cx| {
-                cx.subscribe(&cx.entity(), move |_, _, &event, _| match event {
-                    GemCutEvent::Close => on_close(id),
-                })
-            })
+            .update(app, |view, _, cx| view.subscribe(id, on_close, cx))
             .unwrap();
         Self {
             window,
@@ -1030,6 +1044,7 @@ pub(crate) mod tests {
             GemCutView::new(
                 &pob,
                 state,
+                (state.last_level, &state.acquired),
                 GemKind::Support,
                 &pack,
                 Some(3),
@@ -1106,8 +1121,16 @@ pub(crate) mod tests {
                 gem_cut_only_eligible: true,
                 ..Default::default()
             };
-            let view =
-                GemCutView::new(&pob, &state, GemKind::Support, &pack, Some(3), |_, _| {}).unwrap();
+            let view = GemCutView::new(
+                &pob,
+                &state,
+                (state.last_level, &state.acquired),
+                GemKind::Support,
+                &pack,
+                Some(3),
+                |_, _| {},
+            )
+            .unwrap();
             assert_eq!(
                 view.sets[view.selected]
                     .all_patterns
@@ -1144,7 +1167,16 @@ pub(crate) mod tests {
 
         let mut app = test_app();
         let (_, cx) = app.add_window_view(|_, _| {
-            GemCutView::new(&pob, &state, GemKind::Support, &pack, Some(3), |_, _| {}).unwrap()
+            GemCutView::new(
+                &pob,
+                &state,
+                (state.last_level, &state.acquired),
+                GemKind::Support,
+                &pack,
+                Some(3),
+                |_, _| {},
+            )
+            .unwrap()
         });
         cx.simulate_resize(size(px(360.), px(440.)));
         cx.run_until_parked();
@@ -1204,6 +1236,7 @@ pub(crate) mod tests {
                     skill_set_selection: vec![false, true],
                     ..Default::default()
                 },
+                (None, &[]),
                 GemKind::Skill,
                 &pack,
                 None,
@@ -1313,6 +1346,7 @@ pub(crate) mod tests {
             let mut view = GemCutView::new(
                 session.active_pob().unwrap(),
                 session.active_state(),
+                session.gem_cut_character(),
                 GemKind::Skill,
                 session.pack(),
                 None,
@@ -1449,11 +1483,104 @@ pub(crate) mod tests {
         assert_eq!(picked.borrow().len(), 1);
         click(cx, "gem-cut-gem-화염구");
         assert!(cx.debug_bounds("overlay-message").is_some());
+        click(cx, "gem-cut-eligible-gems");
+        assert!(cx.debug_bounds("gem-cut-gem-화염구").is_some());
         cx.read(|cx| {
             let state = model.read(cx).session.active_state();
             assert!(state.gem_cut_only_eligible);
             assert_eq!(state.acquired.len(), 2);
         });
+    }
+
+    #[test]
+    fn reopening_filtered_cut_before_confirmation_shows_the_previous_characters_gems() {
+        let mut app = test_app();
+        let (model, _, cx) = bound_cut(&mut app, LINKED_GEMS, &Rc::default());
+        click(cx, "gem-cut-eligible-gems");
+        click(cx, "gem-cut-gem-화염구");
+        assert!(cx.debug_bounds("gem-cut-gem-화염구").is_none());
+        model.update(cx, |model, _| model.session.pause_guide());
+        let (_, cx) = app.add_window_view(|_, cx| {
+            let session = &model.read(cx).session;
+            GemCutView::new(
+                session.active_pob().unwrap(),
+                session.active_state(),
+                session.gem_cut_character(),
+                GemKind::Skill,
+                session.pack(),
+                None,
+                |_, _| {},
+            )
+            .unwrap()
+        });
+        cx.simulate_resize(size(px(380.), px(440.)));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("gem-cut-gem-화염구").is_some());
+    }
+
+    #[test]
+    fn confirming_the_character_closes_cut_without_unchecking_a_gem() {
+        check_stale_cut(true);
+    }
+
+    #[test]
+    fn generating_an_area_closes_cut_without_unchecking_a_gem() {
+        check_stale_cut(false);
+    }
+
+    fn check_stale_cut(confirm: bool) {
+        use exile_core::log::LogEvent;
+        let mut app = test_app();
+        let (model, _, cx) = bound_cut(&mut app, LINKED_GEMS, &Rc::default());
+        click(cx, "gem-cut-gem-화염구");
+        let event = if confirm {
+            model.update(cx, |model, _| {
+                model.session.track_character(1, "Fixture").unwrap();
+                model.session.disable_guide();
+                model.session.pause_guide();
+            });
+            LogEvent::LevelUp {
+                character: "Fixture".into(),
+                level: 22,
+            }
+        } else {
+            LogEvent::AreaGenerated {
+                area: "G1_2".into(),
+                level: 2,
+                seed: None,
+            }
+        };
+        let view = app.update(|cx| {
+            let session = &model.read(cx).session;
+            let mut view = GemCutView::new(
+                session.active_pob().unwrap(),
+                session.active_state(),
+                session.gem_cut_character(),
+                GemKind::Skill,
+                session.pack(),
+                None,
+                |_, _| {},
+            )
+            .unwrap();
+            view.bind(model.clone(), session.view_generation());
+            view
+        });
+        let closed = Rc::new(std::cell::Cell::new(false));
+        let requested = closed.clone();
+        let popup = GemCutWindow::test_popup(&mut app, view, PLACEMENT_CLIENT, move |_| {
+            requested.set(true)
+        });
+        let cx = VisualTestContext::from_window(popup.test_handle(), &app).into_mut();
+        cx.simulate_resize(size(px(380.), px(440.)));
+        cx.run_until_parked();
+        model.update(cx, |model, cx| {
+            model.session.apply_log(&event, 1);
+            assert!(!model.session.character_unconfirmed());
+            cx.notify();
+        });
+        click(cx, "gem-cut-gem-화염구");
+        cx.read(|cx| assert_eq!(model.read(cx).session.active_state().acquired.len(), 1));
+        assert!(closed.get(), "이전 세공 창을 닫아야 한다");
     }
 
     #[test]
@@ -1487,6 +1614,7 @@ pub(crate) mod tests {
                 let mut view = GemCutView::new(
                     session.active_pob().unwrap(),
                     session.active_state(),
+                    session.gem_cut_character(),
                     kind,
                     session.pack(),
                     None,
@@ -1533,6 +1661,7 @@ pub(crate) mod tests {
             let mut view = GemCutView::new(
                 session.active_pob().unwrap(),
                 session.active_state(),
+                session.gem_cut_character(),
                 GemKind::Skill,
                 session.pack(),
                 None,
@@ -1618,6 +1747,7 @@ pub(crate) mod tests {
                         skill_set_selection: vec![true],
                         ..Default::default()
                     },
+                    (None, &[]),
                     GemKind::Skill,
                     &pack,
                     None,

@@ -82,9 +82,9 @@ try {
 
 ## 게임 전환 중 이미 받은 입력
 
-`attachment.rs`는 게임이 바뀌면 `GameSwitch` 요청을 기존 메뉴 큐에 넣는다. `menu/mod.rs`가 앞선 설정 입력을 처리한 뒤 `restart_for_game_switch`를 부른다. 실행 중인 슬롯 가져오기, 설정 창의 미저장 편집(빠른 메모와 타이머 입력 포함), 설정 적용, 메모·알람 저장 대기와 실패, 게임 내 빠른 메모 입력 여부를 확인하고 허용될 때만 새 프로세스를 시작한다. 설정이 이미 재시작을 시작했다면 그 요청을 따른다. 보류한 전환은 다음 게임 검색에서 다시 확인한다.
+`attachment.rs`는 게임이 바뀌면 `GameSwitch` 요청을 기존 메뉴 큐에 넣는다. `menu/mod.rs`가 앞선 설정 입력을 처리한 뒤 `restart_for_game_switch`를 부른다. `allow_game_switch`에서 슬롯 가져오기와 저장 실패, 설정 창의 미저장 편집과 붙여넣기 대기(꺼 둔 기능 포함), 설정 적용, 메모·알람 저장 대기와 실패, 게임 내 빠른 메모 입력 여부를 확인하고 허용될 때만 새 프로세스를 시작한다. 설정이 이미 재시작을 시작했다면 그 요청을 따른다. 보류한 전환은 다음 게임 검색에서 다시 확인한다.
 
-`game_switch_keeps_the_received_input_and_earlier_messages_before_restart`는 큐 순서를, `settings_restart_owns_the_switch_while_saving_and_after_launch`는 창을 닫은 상태의 저장과 재시작을 검사한다. 재시작 조건은 `verify-settings-persistence`의 `SafeExternalRestart`에서 다룬다. 실제 게임 변경과 자식 프로세스 실행은 [미검증]이다.
+`game_switch_keeps_the_received_input_and_earlier_messages_before_restart`는 큐 순서를, `settings_restart_owns_the_switch_while_saving_and_after_launch`는 창을 닫은 상태의 저장과 재시작을 검사한다. 공통 재시작 조건은 `verify-settings-persistence`의 `SafeExternalRestart`에서 다룬다. 실제 게임 변경과 자식 프로세스 실행은 [미검증]이다.
 
 ## Interpreting Failures & Updating
 

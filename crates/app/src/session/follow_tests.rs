@@ -172,8 +172,10 @@ fn restart(session: &mut Session) -> Session {
         .residents()
         .map(|(number, slot)| {
             let slot = Loaded {
-                value: serde_json::from_slice(&exile_core::state::to_json_bytes(&slot.state))
-                    .unwrap(),
+                value: serde_json::from_slice(&exile_core::state::to_json_bytes(
+                    slot.saved_state().as_ref(),
+                ))
+                .unwrap(),
                 writable: slot.writable,
                 notices: Vec::new(),
             };
@@ -182,7 +184,7 @@ fn restart(session: &mut Session) -> Session {
         .collect();
     let bank = SlotBank::new(loaded, active, &pack, &guide).unwrap();
     let mut session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
-    session.reset_log_status();
+    session.attach_log();
     session
 }
 
@@ -195,6 +197,26 @@ fn fresh_attachment_uses_the_saved_layout_until_a_log_gap() {
     let now = gpui::TestAppContext::single().executor().now();
     s.toggle_log_pause(now, None);
     s.toggle_log_pause(now, None);
+    assert_eq!(s.area_for_layout(), None);
+    s.reset_log_status();
+    assert_eq!(s.area_for_layout(), None);
+    s.attach_log();
+    assert_eq!(s.area_for_layout(), None);
+    area(&mut s, "1_1_3");
+    assert_eq!(s.area_for_layout(), Some(&"1_1_3".into()));
+}
+
+#[test]
+fn recovering_the_log_does_not_restore_a_saved_layout() {
+    let mut s = three_slots();
+    area(&mut s, "1_1_2");
+    let mut s = restart(&mut s);
+    s.apply_log_status(LogStatus::Unreadable {
+        path: "fixture.log".into(),
+        kind: std::io::ErrorKind::NotFound,
+        reason: String::new(),
+    });
+    s.apply_log_status(LogStatus::Healthy);
     assert_eq!(s.area_for_layout(), None);
     area(&mut s, "1_1_3");
     assert_eq!(s.area_for_layout(), Some(&"1_1_3".into()));
@@ -219,6 +241,27 @@ fn first_visible_position_on_live_reload_follows_the_same_town() {
     area(&mut s, "1_1_town");
     assert_eq!(s.last_area(), Some(&"1_1_town".into()));
     s.reload_guide(guide).unwrap();
+    assert_eq!(step(&s, 1), "start");
+    area(&mut s, "1_1_town");
+    assert_eq!(step(&s, 1), "reward");
+}
+
+#[test]
+fn restored_guide_keeps_the_saved_town_for_shortcuts_until_the_first_log() {
+    let (pack, _, _) = fixture(Game::Poe2);
+    let empty = Guide::new(vec![]);
+    let bank = SlotBank::new(Default::default(), 1, &pack, &empty).unwrap();
+    let mut s = Session::new(pack, empty, bank, &Settings::default()).unwrap();
+    area(&mut s, "1_1_town");
+    let mut s = restart(&mut s);
+    assert_eq!(s.area_for_layout(), Some(&"1_1_town".into()));
+    assert!(s.search_context().current_town.is_some());
+    let mut s = restart(&mut s);
+    assert!(s.search_context().current_town.is_some());
+    let saved = s.final_slot_saves().pop().unwrap();
+    let state: SlotState = serde_json::from_slice(&saved.bytes).unwrap();
+    assert_eq!(state.progress.last_area, Some("1_1_town".into()));
+    assert!(!state.progress.has_position());
     assert_eq!(step(&s, 1), "start");
     area(&mut s, "1_1_town");
     assert_eq!(step(&s, 1), "reward");

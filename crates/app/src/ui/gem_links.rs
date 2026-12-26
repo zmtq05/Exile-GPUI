@@ -509,7 +509,7 @@ impl GemLinksWindow {
         let generation = model.read(cx).session.view_generation();
         let level = cx.observe(model, move |view, model, cx| {
             let session = &model.read(cx).session;
-            let level = session.active_state().last_level;
+            let level = session.search_context().level;
             if session.view_generation() == generation && view.level != level {
                 view.level = level;
                 cx.notify();

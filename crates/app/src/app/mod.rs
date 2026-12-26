@@ -389,16 +389,11 @@ impl OmniTarget {
     ) -> omni::MenuEffect {
         use omni::MenuEffect;
         // 짧은 Esc로 게임 창을 닫아도 전경은 그대로다.
-        if self.mode_ticket != mode_ticket
+        if (self.mode_ticket != mode_ticket || self.area_generation != session.area_generation())
             && matches!(
                 effect,
                 MenuEffect::GemCut { .. } | MenuEffect::PasteNow { .. } | MenuEffect::Purchase
             )
-        {
-            return MenuEffect::None;
-        }
-        if matches!(effect, MenuEffect::PasteNow { .. } | MenuEffect::Purchase)
-            && self.area_generation != session.area_generation()
         {
             return MenuEffect::None;
         }

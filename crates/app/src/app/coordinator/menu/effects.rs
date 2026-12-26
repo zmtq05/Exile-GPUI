@@ -94,7 +94,8 @@ impl Coordinator {
             &mut self.menu_state,
             &mut self.paste_state,
             current.hook.clone(),
-            |epoch| self.worker.cancel_wheel(epoch),
+            &self.worker,
+            matches!(origin, MapInfoOrigin::Recall),
         ) {
             Ok(popup) => self.overlays.map_info = Some((popup, origin)),
             Err(_) => {
@@ -313,18 +314,19 @@ impl Coordinator {
                     let sets = omni::gem_link_groups(pob, &target, pack, session.guide_enabled())?;
                     let slot = session.active_slot();
                     let fingerprint = pob.map_or(0, omni::skill_set_fingerprint);
+                    let level = session.search_context().level;
                     let selected = pob.map_or(0, |pob| {
                         omni::initial_link_set(
                             &sets,
                             pob,
                             &session.active_state().skill_set_selection,
                             seen.get(slot, fingerprint),
-                            session.active_state().last_level,
+                            level,
                         )
                     });
                     let view = GemLinksView::new(pack, &target, sets)
                         .with_selected(selected)
-                        .with_level(session.active_state().last_level);
+                        .with_level(level);
                     Ok::<_, UiNotice>((slot, fingerprint, view))
                 });
                 match view {
@@ -458,6 +460,7 @@ impl Coordinator {
                     GemCutView::new(
                         pob,
                         session.active_state(),
+                        session.gem_cut_character(),
                         kind,
                         session.pack(),
                         level,

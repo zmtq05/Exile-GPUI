@@ -1545,7 +1545,7 @@ strings = ['only']
             _: u32,
             _: &dyn Fn() -> bool,
         ) -> (bool, SendRun) {
-            unreachable!()
+            (true, SendRun::Done)
         }
         fn send_chat(&mut self, _: &[Step], _: &AtomicBool, _: u32, _: u32) -> (ChatRun, SendRun) {
             if let Some((entered, release)) = self.gates.pop_front() {

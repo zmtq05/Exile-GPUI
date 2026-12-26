@@ -119,8 +119,12 @@ impl Session {
         for (slot, build) in plans {
             let runtime = self.bank.slot_mut(slot).expect("validated slot");
             let view = visible_steps(&guide, &runtime.state.conditions, build.as_ref());
-            runtime.dirty |=
-                RuntimeSlot::relocate_progress(&mut runtime.state.progress, &view, &mut notices);
+            runtime.dirty |= RuntimeSlot::relocate_progress(
+                &mut runtime.state.progress,
+                &mut runtime.follow_saved_area,
+                &view,
+                &mut notices,
+            );
             runtime.build = build;
         }
         self.replace_guide(guide);
@@ -230,7 +234,7 @@ impl Session {
 
     /// 시작 지역에 들어간 뒤 슬롯을 고르거나 이름이 나오지 않았다. 가이드가 꺼져 있어도 참이다.
     pub(crate) fn character_unconfirmed(&self) -> bool {
-        self.character_unconfirmed
+        self.awaiting_slot_selection() && self.selection_level.is_none()
     }
 
     pub(crate) fn guide_paused(&self) -> bool {
@@ -281,7 +285,7 @@ impl Session {
     }
 
     pub(crate) fn pause_guide(&mut self) {
-        self.character_unconfirmed = true;
+        self.selection_level = None;
         if !self.guide_enabled() {
             self.guide_state = GuideState::DisabledPendingSelection;
             return;
@@ -297,7 +301,7 @@ impl Session {
         } else {
             GuideState::Disabled
         };
-        self.character_unconfirmed = false;
+        self.selection_level = None;
     }
 
     pub(crate) fn search_context(&self) -> exile_core::search_strings::EntryContext<'_> {
@@ -308,8 +312,8 @@ impl Session {
                 .and_then(|id| areas.get(id))
                 .filter(|area| area.is_town)
                 .map(|area| area.ko.as_str()),
-            level: if self.character_unconfirmed {
-                None
+            level: if self.awaiting_slot_selection() {
+                self.selection_level
             } else {
                 self.active_state().last_level
             },
@@ -444,7 +448,7 @@ impl Session {
                     && self.game() == Game::Poe2
                     && character
                         .as_deref()
-                        .map_or(!self.character_unconfirmed, |name| {
+                        .map_or(!self.character_unconfirmed(), |name| {
                             name == self.active_state().character_name
                         })
                     && let Some(area) = &self.last_observed_area
@@ -462,7 +466,7 @@ impl Session {
             LogEvent::LevelUp { character, level } => {
                 if self.guide_paused() {
                     if self.active_state().character_name == *character {
-                        self.character_unconfirmed = false;
+                        self.selection_level = Some(*level);
                     }
                     return;
                 }
@@ -486,7 +490,7 @@ impl Session {
                     }
                     return;
                 }
-                self.character_unconfirmed = false;
+                self.selection_level = self.awaiting_slot_selection().then_some(*level);
                 let runtime = self.bank.current_mut();
                 runtime.state.last_level = Some(*level);
                 if let Some(league) = &self.log_league {
@@ -633,14 +637,20 @@ impl Session {
             .is_some_and(exile_core::datapack::is_hideout)
     }
 
+    pub(crate) fn gem_cut_character(&self) -> (Option<u32>, &[GemId]) {
+        if self.character_unconfirmed() {
+            return (None, &[]);
+        }
+        (self.search_context().level, &self.active_state().acquired)
+    }
+
     fn in_library(&self) -> bool {
-        self.last_observed_area
-            .as_ref()
+        self.last_area_for_omni()
             .is_some_and(|area| area.as_str() == "1_3_17_1")
     }
 
     pub(crate) fn purchase_act(&self) -> u8 {
-        if self.in_library() {
+        if self.in_library() && self.area_for_layout().is_some() {
             3
         } else {
             self.displayed_act()
@@ -649,7 +659,10 @@ impl Session {
 
     /// 지금 지역의 상인에게 살 젬. 은신처의 릴리는 모든 젬을 팔아 빌드 전체를 센다.
     pub(crate) fn purchase_targets(&self) -> Vec<GemId> {
-        if !self.guide_enabled() || self.guide_paused() {
+        if !self.guide_enabled()
+            || self.guide_paused()
+            || (self.in_library() && self.area_for_layout().is_none())
+        {
             return Vec::new();
         }
         self.active_plan().map_or_else(Vec::new, |plan| {
@@ -875,17 +888,23 @@ impl Session {
         match self.log_status {
             LogStatus::Healthy => log::info!("게임 로그를 다시 읽습니다"),
             LogStatus::Unreadable { .. } | LogStatus::Stale { .. } => {
+                self.layout_waits_for_area = true;
                 log::warn!("[paths] log_file 상태: {}", self.log_status_label());
             }
         }
         true
     }
 
+    pub(crate) fn attach_log(&mut self) {
+        let wait = self.layout_waits_for_area || self.area_generation != 0;
+        self.reset_log_status();
+        self.layout_waits_for_area = wait;
+    }
+
     pub(crate) fn reset_log_status(&mut self) {
         self.reconnect();
         self.log_status = LogStatus::Healthy;
         self.last_observed_area = None;
-        self.layout_waits_for_area = false;
         self.observed_area_hides_guide = None;
         self.guide_peek = false;
         self.last_observed_area_seed = None;
@@ -939,10 +958,10 @@ impl Session {
             .or_else(|| self.last_area())
     }
 
-    /// 처음 연결하면 저장된 지역을 쓰되 로그 읽기를 재개한 뒤에는 새 지역을 기다린다.
+    /// 배치도와 도서관 구매는 첫 지역이나 로그 공백 전까지만 저장된 지역을 쓴다.
     pub(crate) fn area_for_layout(&self) -> Option<&AreaId> {
         self.last_area_for_omni()
-            .filter(|_| !self.layout_waits_for_area)
+            .filter(|_| !self.log_paused && !self.layout_waits_for_area)
     }
 
     pub(crate) fn in_town(&self) -> bool {
@@ -961,7 +980,9 @@ impl Session {
 
     pub(super) fn apply_change(&mut self, change: ProgressChange) -> bool {
         let moved = change.max_changed || change.display_changed;
-        self.bank.current_mut().dirty |= moved;
+        let runtime = self.bank.current_mut();
+        runtime.dirty |= moved;
+        runtime.follow_saved_area &= !moved;
         let (key, text) = match change.notice {
             None => return moved,
             Some(ProgressNotice::StartReached) => ("start-reached", "가이드의 처음입니다".into()),
