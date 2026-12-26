@@ -749,6 +749,54 @@ fn merged_pages_run_together_with_two_hidden_pages_between() {
 }
 
 #[test]
+fn whakapanu_shows_shark_fin_before_hand_in() {
+    let guide = read_guide_files(&[manifest().join("../../guide-poe2/act-4.toml")]).unwrap();
+    let fin = Piece::QuestItem("상어 지느러미".into());
+    for conditions in exile_core::guide::all_combinations() {
+        let view = visible_steps(&guide, &conditions, None);
+        let hand_in = view
+            .iter()
+            .position(|v| {
+                v.page.area.as_str() == "G4_11_1a" && v.step.text.contains("상어 지느러미 전달")
+            })
+            .unwrap();
+        let pickup = view[..hand_in]
+            .iter()
+            .filter(|v| v.page.area.as_str() == "G4_3_1")
+            .flat_map(|v| std::iter::once(&v.step.text).chain(&v.step.sub))
+            .any(|line| parse_template(line).unwrap().contains(&fin));
+        assert!(pickup, "{conditions:?}");
+    }
+}
+
+#[test]
+fn blackjaw_explains_flame_core_use() {
+    use exile_core::guide::Icon;
+
+    let guide = read_guide_files(&[manifest().join("../../guide-poe2/act-3.toml")]).unwrap();
+    for conditions in exile_core::guide::all_combinations() {
+        let view = visible_steps(&guide, &conditions, None);
+        let sanctum = view
+            .iter()
+            .position(|v| v.step.id.as_str() == "a3.G3_6_1.sanctum")
+            .unwrap();
+        let boss = view[..sanctum]
+            .iter()
+            .find(|v| v.step.id.as_str() == "a3.G3_6_1.blackjaw")
+            .unwrap();
+        let kill = boss.step.sub.iter().any(|line| {
+            let pieces = parse_template(line).unwrap();
+            pieces.contains(&Piece::Icon(Icon::Kill))
+                && pieces.windows(2).any(|pair| {
+                    matches!(pair, [Piece::QuestItem(item), Piece::Text(text)]
+                        if item == "화염 핵" && text.contains("우클릭") && text.contains("화염 저항 +10%"))
+                })
+        });
+        assert!(kill, "{conditions:?}");
+    }
+}
+
+#[test]
 fn act_three_waypoint_shares_exit_page_only_without_league_start() {
     use exile_core::guide::view::page;
 

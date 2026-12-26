@@ -194,7 +194,7 @@ id = "a3"
     id = "a3.G3_6_1.blackjaw"
     text = "다음 두 가지를 순서에 상관없이 진행"
     refs = { monster = "monster:Metadata/Monsters/BlackJawSuperunique/BlackJaw" }
-    sub = ["{@quest_item:작은 영혼 핵}으로 {@hint:지역 가장자리의 방}을 열고 유물의 방 체크포인트에서 {@kill}{monster}", "{@quest_item:작은 영혼 핵}으로 붉은 선 끝의 잠긴 출구 열기"]
+    sub = ["{@quest_item:작은 영혼 핵}으로 {@hint:지역 가장자리의 방}을 열고 유물의 방 체크포인트에서 {@kill}{monster}, {@quest_item:화염 핵} 획득 후 우클릭해 사용 · 화염 저항 +10%", "{@quest_item:작은 영혼 핵}으로 붉은 선 끝의 잠긴 출구 열기"]
     hint = "room_on_side_edge"
 
     [[section.page.step]]

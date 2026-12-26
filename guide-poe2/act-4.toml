@@ -197,7 +197,7 @@ id = "a4"
     [[section.page.step]]
     id = "a4.G4_3_1.shark.2"
     when = { league_start = false }
-    text = "외곽 체크포인트에서 {@kill}{monster}"
+    text = "외곽 체크포인트에서 {@kill}{monster}, {@quest_item:상어 지느러미} 획득"
     refs = { monster = "monster:Metadata/Monsters/GreatWhiteOne/GreatWhiteOne" }
 
     [[section.page.step]]
