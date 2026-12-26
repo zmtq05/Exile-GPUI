@@ -300,7 +300,8 @@ fn run_with(base: &str, source: &Source, build_dir: &Path) -> anyhow::Result<Rep
     let agent = agent()?;
     let locked = lock_and_recover_cache(build_dir)?;
     let cache = locked.path();
-    let version_bytes = fetch_retrying(&agent, &url(base, source, source.version), MAX_JSON_BYTES)?;
+    let version_url = url(base, source, source.version);
+    let version_bytes = fetch_retrying(&agent, &version_url, MAX_JSON_BYTES)?;
     let version = parse_version(&version_bytes)?;
     let list_bytes = fetch_retrying(&agent, &url(base, source, source.list), MAX_JSON_BYTES)?;
     let names = read_list(&list_bytes)?;
@@ -320,6 +321,11 @@ fn run_with(base: &str, source: &Source, build_dir: &Path) -> anyhow::Result<Rep
             (cached == Some(version)).then_some(cached_zones.as_path()),
             &names,
         )?;
+        let latest = parse_version(&fetch_retrying(&agent, &version_url, MAX_JSON_BYTES)?)?;
+        ensure!(
+            latest == version,
+            "지역 배치 그림을 받는 동안 버전이 바뀌었습니다 ({version} → {latest})"
+        );
         fs::write(temporary.join(VERSION_FILE), &version_bytes)?;
         fs::write(temporary.join(LIST_FILE), &list_bytes)?;
 
@@ -433,10 +439,16 @@ mod tests {
         if !matches!(BufReader::new(&stream).read_line(&mut request), Ok(n) if n > 0) {
             return;
         }
-        let path = request.split(' ').nth(1).unwrap_or_default().to_owned();
-        log.lock().unwrap().push(path.clone());
+        let path = request.split(' ').nth(1).unwrap_or_default();
+        let mut seen = log.lock().unwrap();
+        let body = files
+            .get("initial-version")
+            .filter(|_| seen.is_empty() && path == "/layouts/version.json")
+            .or_else(|| files.get(path));
+        seen.push(path.to_owned());
+        drop(seen);
 
-        let (status, body) = match files.get(&path) {
+        let (status, body) = match body {
             Some(body) => ("200 OK", body.as_slice()),
             None => ("404 Not Found", &b"missing"[..]),
         };
@@ -466,6 +478,14 @@ mod tests {
             );
         }
         files
+    }
+
+    fn updated_branch(names: &[&str]) -> BTreeMap<String, Vec<u8>> {
+        let mut updated = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new(&mut updated)
+            .encode(&[90; 12], 2, 2, image::ExtendedColorType::Rgb8)
+            .unwrap();
+        branch(2, names, &updated)
     }
 
     const NAMES: [&str; 3] = ["1_1_2 1.jpg", "1_1_2 x.jpg", "explanation.jpg"];
@@ -502,7 +522,7 @@ mod tests {
         let requests = server.seen.lock().unwrap().len();
         let second = run_with(&server.base, &source, build.path()).unwrap();
         assert_eq!(second.downloaded, 0);
-        assert_eq!(server.seen.lock().unwrap().len(), requests + 2);
+        assert_eq!(server.seen.lock().unwrap().len(), requests + 3);
     }
 
     fn published_pack(root: &Path, names: &[&str]) -> PathBuf {
@@ -638,6 +658,52 @@ mod tests {
     }
 
     #[test]
+    fn an_upstream_version_change_preserves_the_previous_generation() {
+        let build = tempfile::tempdir().unwrap();
+        let cache = cache_dir(build.path());
+        let clue = "1_1_2 1.jpg";
+        let child = "1_1_2 1_1.jpg";
+        let original = jpeg();
+        let v1 = branch(1, &[clue], &original);
+        let server = serve(v1.clone());
+        run_with(&server.base, &source(Game::Poe1), build.path()).unwrap();
+
+        let mut v2 = updated_branch(&[clue, child]);
+        // 첫 버전 응답 직후에 목록과 그림이 바뀌는 경우다.
+        v2.insert(
+            "initial-version".into(),
+            v1["/layouts/version.json"].clone(),
+        );
+        let server = serve(v2);
+        let published = published_pack(build.path(), &[clue]);
+        let error =
+            run_or_reuse(&server.base, Game::Poe1, build.path(), Some(&published)).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("버전이 바뀌었습니다"),
+            "{error:#}"
+        );
+        assert_eq!(
+            *server.seen.lock().unwrap(),
+            [
+                "/layouts/version.json",
+                "/layouts/file-list.json",
+                "/layouts/zones/1_1_2%201_1.jpg",
+                "/layouts/version.json",
+            ]
+        );
+
+        for file in [VERSION_FILE, LIST_FILE] {
+            assert_eq!(
+                &fs::read(cache.join(file)).unwrap(),
+                &v1[&format!("/layouts/{file}")]
+            );
+        }
+        let zones = cache.join(ZONES);
+        assert_eq!(fs::read(zones.join(clue)).unwrap(), original);
+        assert!(!zones.join(child).try_exists().unwrap());
+    }
+
+    #[test]
     fn a_rejected_new_generation_keeps_the_previous_generation_packable() {
         let root = tempfile::tempdir().unwrap();
         let build = root.path().join("build");
@@ -648,11 +714,7 @@ mod tests {
         let server = serve(v1.clone());
         run_with(&server.base, &source, &build).unwrap();
 
-        let mut updated = Vec::new();
-        image::codecs::jpeg::JpegEncoder::new(&mut updated)
-            .encode(&[90; 12], 2, 2, image::ExtendedColorType::Rgb8)
-            .unwrap();
-        let mut v2 = branch(2, &["1_1_2 1.jpg", "1_1_2 2.jpg"], &updated);
+        let mut v2 = updated_branch(&["1_1_2 1.jpg", "1_1_2 2.jpg"]);
         v2.insert(
             "/layouts/zones/1_1_2%202.jpg".into(),
             b"not a JPEG".to_vec(),
@@ -766,7 +828,7 @@ mod tests {
         assert!(decodes_as_jpeg(
             &fs::read(zones.join("1_1_2 x.jpg")).unwrap()
         ));
-        assert_eq!(server.seen.lock().unwrap().len(), before + 3);
+        assert_eq!(server.seen.lock().unwrap().len(), before + 4);
     }
 
     #[test]
