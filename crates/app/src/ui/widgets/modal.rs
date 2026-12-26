@@ -39,7 +39,7 @@ pub(crate) fn modal_card(theme: &Theme, scale: f32) -> Div {
         .occlude()
         .flex()
         .flex_col()
-        .rounded(radius(scale))
+        .rounded(theme.radius(Radius::Card, scale))
         .border(border_width(scale))
         .border_color(theme.colors.line_strong)
         .bg(theme.colors.background)

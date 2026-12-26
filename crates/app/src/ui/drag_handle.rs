@@ -92,7 +92,7 @@ pub(crate) fn drag_handle(
         .mr(theme.px(-4., scale))
         .mt(theme.px(-2., scale))
         .mb(theme.px(-3., scale))
-        .rounded(theme::radius(scale))
+        .rounded(theme.radius(theme::Radius::Control, scale))
         .when_some(fill, |handle, fill| handle.bg(fill))
         .map(|handle| match state {
             HandleState::Dragging => handle.cursor_grabbing(),

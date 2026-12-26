@@ -170,7 +170,7 @@ pub(crate) fn select_box(
             .w(theme.px(200., scale))
             .h(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
             .px(theme.px(10., scale))
-            .rounded(radius(scale)),
+            .rounded(theme.radius(Radius::Control, scale)),
     )
     .child(div().flex_1().min_w_0().truncate().child(label.into()))
     .children(open.map(|open| {
@@ -272,7 +272,7 @@ pub(crate) fn ledger_tab(
         .flex_shrink_0()
         .h(theme.px(24., scale))
         .px(theme.px(10., scale))
-        .rounded(radius(scale))
+        .rounded(theme.radius(Radius::Control, scale))
         .text_size(theme.px(TEXT_MD, scale))
         // 이름을 자르는 칸이 줄 높이까지만 그리므로, 더 낮으면 `g`의 꼬리가 잘린다.
         .line_height(theme.px(18., scale))
@@ -311,7 +311,7 @@ pub(crate) fn rail_row(
         .relative()
         .flex()
         .items_center()
-        .rounded(radius(scale))
+        .rounded(theme.radius(Radius::Control, scale))
         .cursor_pointer()
         .child(rail);
     let row = if let Some(g) = group_name {
@@ -430,7 +430,8 @@ pub(crate) fn filter_chip(
     scale: f32,
 ) -> Div {
     let look = chip_look(state, enabled, surface.fills(theme));
-    chip_box(label.into(), state, look, surface, theme, scale).rounded(radius(scale))
+    chip_box(label.into(), state, look, surface, theme, scale)
+        .rounded(theme.radius(Radius::Control, scale))
 }
 
 /// 하나만 고르는 묶음의 면(R4). 안쪽 [`joined_cell`]은 둥글기 없이 붙는다.
@@ -441,7 +442,7 @@ pub(crate) fn joined_group(surface: Surface, theme: &Theme, scale: f32) -> Div {
         .flex_shrink_0()
         .items_center()
         .max_w_full()
-        .rounded(radius(scale))
+        .rounded(theme.radius(Radius::Control, scale))
         .bg(surface.fills(theme).rest)
         .overflow_hidden()
 }
@@ -593,7 +594,7 @@ fn styled_button(
         .flex_shrink_0()
         .h(theme.px(BUTTON_HEIGHT, scale))
         .px(theme.px(12., scale))
-        .rounded(radius(scale))
+        .rounded(theme.radius(Radius::Control, scale))
         .when(kind.bold(), |b| b.font_weight(FontWeight::BOLD))
         .child(label.into());
     look.apply(el)
@@ -603,7 +604,7 @@ pub fn checkbox(checked: bool, theme: &Theme, scale: f32) -> Div {
     div()
         .size(theme.px(15., scale))
         .flex_shrink_0()
-        .rounded(radius(scale))
+        .rounded(theme.radius(Radius::Key, scale))
         .border(border_width(scale))
         .p(theme.px(2., scale))
         .bg(theme.colors.background)
@@ -615,7 +616,7 @@ pub fn checkbox(checked: bool, theme: &Theme, scale: f32) -> Div {
                 .child(
                     div()
                         .size_full()
-                        .rounded(radius(scale))
+                        .rounded(theme.radius(Radius::Key, scale))
                         .bg(theme.colors.accent),
                 )
         })
@@ -630,7 +631,7 @@ pub fn keycap(label: impl Into<SharedString>, theme: &Theme, scale: f32) -> Div 
         .h(theme.px(22., scale))
         .min_w(theme.px(24., scale))
         .px(theme.px(6., scale))
-        .rounded(radius(scale))
+        .rounded(theme.radius(Radius::Key, scale))
         .bg(theme.colors.settings_key_background)
         .border(border_width(scale))
         .border_b(px(BORDER_WIDTH * 2., scale))
@@ -651,7 +652,7 @@ pub(crate) fn keycap_sm(label: impl Into<SharedString>, theme: &Theme, scale: f3
         .h(theme.px(18., scale))
         .min_w(theme.px(20., scale))
         .px(theme.px(5., scale))
-        .rounded(radius(scale))
+        .rounded(theme.radius(Radius::Key, scale))
         .bg(theme.colors.settings_key_background)
         .border(border_width(scale))
         .border_b(px(BORDER_WIDTH * 2., scale))

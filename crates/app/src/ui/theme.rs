@@ -261,11 +261,19 @@ pub const PADDING: f32 = 7.;
 pub(super) const PANEL_PADDING_Y: f32 = 7.;
 pub const GAP: f32 = 8.;
 pub const BORDER_WIDTH: f32 = 1.;
-/// 크기를 직접 읽지 않는다. [`radius`]를 쓴다.
-const RADIUS: f32 = 2.;
 pub(super) const TOAST_BAR_W: f32 = 4.;
 pub(super) const TOAST_ICON: f32 = 32.;
 pub(super) const LIFE_BAR_H: f32 = 2.;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Radius {
+    Window,
+    Card,
+    Control,
+    Key,
+    /// 실제 높이를 받아 반경을 정하는 토글과 슬라이더 손잡이.
+    Pill(Pixels),
+}
 
 #[derive(Clone)]
 pub struct Theme {
@@ -414,6 +422,10 @@ impl Theme {
         }
     }
 
+    pub fn radius(&self, _step: Radius, scale: f32) -> Pixels {
+        px(2., scale)
+    }
+
     pub fn px(&self, base: f32, scale: f32) -> Pixels {
         px(base * f32::from(self.font_size) / FONT_SIZE, scale)
     }
@@ -432,11 +444,6 @@ pub(super) fn whole_px(base: f32, font_size: u8) -> u32 {
 /// 물리 픽셀 1개(`BORDER_WIDTH`)에 해당하는 논리 선 굵기.
 pub fn border_width(scale: f32) -> gpui::Pixels {
     px(BORDER_WIDTH, scale)
-}
-
-/// 모서리 반지름(R3). 글자 크기를 따르지 않는 물리 2px.
-pub fn radius(scale: f32) -> gpui::Pixels {
-    px(RADIUS, scale)
 }
 
 impl Theme {

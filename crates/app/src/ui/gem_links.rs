@@ -75,7 +75,7 @@ impl GemLabel {
             .pl(theme.px(DOT_X, scale))
             .pr(theme.px(4., scale))
             .gap(theme.px(6., scale))
-            .rounded(theme::radius(scale))
+            .rounded(theme.radius(theme::Radius::Control, scale))
             .debug_selector(move || format!("gem-links-gem-{name}"))
             .when(self.target, |line| {
                 line.bg(theme.colors.fill_strong)

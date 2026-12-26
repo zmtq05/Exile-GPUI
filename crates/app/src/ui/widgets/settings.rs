@@ -47,7 +47,7 @@ fn settings_control_look(
         .h(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
         .min_w(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
         .px(theme.px(10., scale))
-        .rounded(radius(scale))
+        .rounded(theme.radius(Radius::Control, scale))
         .when(kind.bold(), |button| button.font_weight(FontWeight::BOLD))
         .whitespace_nowrap()
         .child(label.into());
@@ -78,7 +78,7 @@ pub(crate) fn settings_choice(selected: bool, theme: &Theme, scale: f32) -> Div 
         .flex()
         .items_center()
         .min_h(theme.px(28., scale))
-        .rounded(radius(scale))
+        .rounded(theme.radius(Radius::Control, scale))
         .px(theme.px(8., scale))
         .when(selected, |row| {
             selected_label(row.bg(theme.colors.settings_choice), theme)
@@ -94,7 +94,7 @@ pub(crate) fn settings_field(theme: &Theme, scale: f32) -> Div {
         .min_h(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
         .px(theme.px(SETTINGS_FIELD_PADDING, scale))
         .bg(theme.colors.settings_inset)
-        .rounded(radius(scale))
+        .rounded(theme.radius(Radius::Control, scale))
         .border(border_width(scale))
         .border_color(theme.colors.line)
 }
@@ -126,7 +126,7 @@ pub(crate) fn level_frame(
             div()
                 .absolute()
                 .inset_0()
-                .rounded(radius(scale))
+                .rounded(theme.radius(Radius::Control, scale))
                 .border(border_width(scale))
                 .border_color(super::notice_look(level, theme).rail)
                 .debug_selector(move || selector.into()),
@@ -139,7 +139,7 @@ pub(crate) fn color_swatch(rgb: u32, theme: &Theme, scale: f32) -> Div {
     div()
         .size(theme.px(20., scale))
         .flex_shrink_0()
-        .rounded(radius(scale))
+        .rounded(theme.radius(Radius::Key, scale))
         .border(border_width(scale))
         .border_color(theme.colors.line_strong)
         .bg(gpui::rgb(rgb))
@@ -148,6 +148,8 @@ pub(crate) fn color_swatch(rgb: u32, theme: &Theme, scale: f32) -> Div {
 /// hover 색은 여기서 정하므로 부르는 쪽은 바탕을 더 칠하지 않는다.
 pub(crate) fn settings_toggle(checked: bool, theme: &Theme, scale: f32) -> Div {
     const GROUP: &str = "settings-toggle";
+    let track_height = theme.px(22., scale);
+    let knob_size = theme.px(16., scale);
     let (background, hover, knob) = if checked {
         (
             Rgba {
@@ -181,15 +183,15 @@ pub(crate) fn settings_toggle(checked: bool, theme: &Theme, scale: f32) -> Div {
                 .items_center()
                 .when(checked, |track| track.justify_end())
                 .w(theme.px(40., scale))
-                .h(theme.px(22., scale))
-                .rounded(radius(scale))
+                .h(track_height)
+                .rounded(theme.radius(Radius::Pill(track_height), scale))
                 .p(theme.px(3., scale))
                 .bg(background)
                 .group_hover(GROUP, move |track| track.bg(hover))
                 .child(
                     div()
-                        .size(theme.px(16., scale))
-                        .rounded(radius(scale))
+                        .size(knob_size)
+                        .rounded(theme.radius(Radius::Pill(knob_size), scale))
                         .bg(knob),
                 ),
         )
@@ -254,7 +256,7 @@ pub(crate) fn number_stepper(
         .flex()
         .items_center()
         .flex_shrink_0()
-        .rounded(radius(scale))
+        .rounded(theme.radius(Radius::Control, scale))
         .overflow_hidden()
         .bg(theme.colors.settings_control)
         .child(minus)
@@ -292,7 +294,7 @@ pub(crate) fn settings_key(face: KeyFace<'_>, clearable: bool, theme: &Theme, sc
             },
             scale,
         ))
-        .rounded(radius(scale))
+        .rounded(theme.radius(Radius::Key, scale))
         .border(border_width(scale))
         .border_color(gpui::transparent_black())
         .whitespace_nowrap();
@@ -346,7 +348,7 @@ pub(crate) fn settings_key_clear(group: SharedString, theme: &Theme, scale: f32)
         .items_center()
         .justify_center()
         .w(theme.px(KEY_CLEAR_WIDTH, scale))
-        .rounded(radius(scale))
+        .rounded(theme.radius(Radius::Key, scale))
         .text_size(theme.px(TEXT_MD, scale))
         .text_color(gpui::transparent_black())
         .group_hover(group, |style| style.text_color(theme.colors.muted_text))
@@ -365,7 +367,7 @@ pub(crate) fn settings_box(theme: &Theme, scale: f32) -> Div {
         .px(theme.px(12., scale))
         .pt(theme.px(4., scale))
         .pb(theme.px(10., scale))
-        .rounded(radius(scale))
+        .rounded(theme.radius(Radius::Card, scale))
         .bg(theme.colors.settings_box)
 }
 
@@ -447,7 +449,7 @@ fn row_icon_button(
         .justify_center()
         .flex_shrink_0()
         .size(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
-        .rounded(radius(scale))
+        .rounded(theme.radius(Radius::Control, scale))
         .text_color(if enabled {
             theme.colors.muted_text
         } else {
@@ -600,7 +602,7 @@ pub(crate) fn percent_slider(
                         .top(theme.px(-4., scale))
                         .size(knob_half * 2.)
                         .debug_selector(move || format!("settings-{id}-thumb"))
-                        .rounded(radius(scale))
+                        .rounded(theme.radius(Radius::Pill(knob_half * 2.), scale))
                         .bg(theme.colors.accent_text),
                 ),
         )

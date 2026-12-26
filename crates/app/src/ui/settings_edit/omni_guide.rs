@@ -480,7 +480,7 @@ impl SettingsWindow {
                     .gap(theme.px(8., scale))
                     .min_h(theme.px(26., scale))
                     .px(theme.px(4., scale))
-                    .rounded(theme::radius(scale))
+                    .rounded(theme.radius(theme::Radius::Control, scale))
                     .text_size(theme.px(theme::TEXT_MD, scale))
                     .debug_selector(move || selector)
                     .when(has_pictures, |line| {

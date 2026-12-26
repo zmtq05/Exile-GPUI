@@ -205,18 +205,19 @@ impl Render for StartupWindow {
 }
 
 fn progress_bar(fraction: f32, theme: &Theme, scale: f32) -> Div {
+    let height = theme.px(4., scale);
     div()
         .debug_selector(|| "startup-progress".into())
         .w_full()
         .flex_shrink_0()
-        .h(theme.px(4., scale))
-        .rounded(radius(scale))
+        .h(height)
+        .rounded(theme.radius(Radius::Pill(height), scale))
         .bg(theme.colors.fill_strong)
         .child(
             div()
                 .h_full()
                 .w(relative(fraction.clamp(0., 1.)))
-                .rounded(radius(scale))
+                .rounded(theme.radius(Radius::Pill(height), scale))
                 .bg(theme.colors.positive),
         )
 }

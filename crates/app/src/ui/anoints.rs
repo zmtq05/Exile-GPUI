@@ -568,7 +568,7 @@ impl Render for AnointsView {
                     .gap(theme.px(4., scale))
                     .flex_shrink_0()
                     .p(theme.px(7., scale))
-                    .rounded(theme::radius(scale))
+                    .rounded(theme.radius(theme::Radius::Card, scale))
                     .debug_selector(move || format!("anoints-recipe-{key}"))
                     .on_mouse_down(
                         MouseButton::Right,
@@ -591,7 +591,7 @@ impl Render for AnointsView {
                                     theme.colors.body_text
                                 })
                                 .px(theme.px(5., scale))
-                                .rounded(theme::radius(scale))
+                                .rounded(theme.radius(theme::Radius::Key, scale))
                                 .child(oil)
                         })),
                     )
@@ -747,7 +747,7 @@ impl Render for StockStrip {
                     .flex_col()
                     .items_center()
                     .justify_between()
-                    .rounded(theme::radius(scale))
+                    .rounded(theme.radius(theme::Radius::Control, scale))
                     .cursor_pointer()
                     .hover(|cell| cell.bg(theme.colors.fill_strong))
                     .text_color(if count > 0 {

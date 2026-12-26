@@ -163,7 +163,7 @@ impl Render for GuideSelect {
                 .gap(theme.px(8., scale))
                 .h(theme.px(theme::BUTTON_HEIGHT, scale))
                 .px(theme.px(8., scale))
-                .rounded(theme::radius(scale))
+                .rounded(theme.radius(theme::Radius::Control, scale))
                 .text_size(theme.px(theme::TEXT_MD, scale))
                 .child(widgets::symbol(theme::glyph::PLUS))
                 .child(

@@ -183,7 +183,7 @@ fn timer_button(
         .justify_center()
         .w(theme.px(18., scale))
         .h(theme.px(15., scale))
-        .rounded(theme::radius(scale))
+        .rounded(theme.radius(theme::Radius::Key, scale))
         .relative()
         .overflow_hidden()
         .children(fill.map(|fill| {

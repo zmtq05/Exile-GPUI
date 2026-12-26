@@ -146,7 +146,7 @@ impl<T: Copy + PartialEq> HoldConfirm<T> {
                     .top_0()
                     .h_full()
                     .w(relative(fill))
-                    .rounded(radius(scale))
+                    .rounded(theme.radius(Radius::Control, scale))
                     .bg(Rgba {
                         a: 0.38,
                         ..theme.colors.danger

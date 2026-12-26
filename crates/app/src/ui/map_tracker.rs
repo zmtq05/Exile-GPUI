@@ -402,7 +402,7 @@ impl MapTrackerView {
                         .children(current.mechanics.iter().map(|mechanic| {
                             label(mechanic.label())
                                 .px(theme.px(6., scale))
-                                .rounded(theme::radius(scale))
+                                .rounded(theme.radius(theme::Radius::Key, scale))
                                 .border(theme::border_width(scale))
                                 .border_color(theme.colors.line)
                                 .text_size(theme.px(theme::TEXT_SM, scale))

@@ -346,7 +346,7 @@ impl Render for SettingsWindow {
                         .mx(theme.px(8., scale))
                         .pl(theme.px(10., scale))
                         .pr(theme.px(6., scale) + theme::px(TRACK_WIDTH, scale))
-                        .rounded(theme::radius(scale))
+                        .rounded(theme.radius(theme::Radius::Control, scale))
                         .whitespace_nowrap()
                         .when(selected, |row| {
                             widgets::selected_label(row.bg(theme.colors.settings_choice), theme)
@@ -418,6 +418,7 @@ impl Render for SettingsWindow {
                 .child(pack_version),
         );
         let frame = widgets::panel_frame(theme, scale)
+            .rounded(theme.radius(theme::Radius::Window, scale))
             .size_full()
             .gap_0()
             .bg(theme.colors.background)
@@ -486,7 +487,7 @@ impl Render for SettingsWindow {
                             .justify_center()
                             .size(theme.px(28., scale))
                             .pb(theme.px(1., scale))
-                            .rounded(theme::radius(scale))
+                            .rounded(theme.radius(theme::Radius::Control, scale))
                             .text_color(theme.colors.muted_text)
                             .hover(|style| {
                                 style

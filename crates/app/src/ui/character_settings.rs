@@ -866,7 +866,7 @@ impl CharacterSettings {
                 .min_w_0()
                 .px(theme.px(12., scale))
                 .py(theme.px(10., scale))
-                .rounded(theme::radius(scale))
+                .rounded(theme.radius(theme::Radius::Card, scale))
                 .bg(theme.colors.settings_box)
                 .debug_selector(|| "character-pob-card".into())
                 .child(info)

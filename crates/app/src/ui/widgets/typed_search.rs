@@ -62,7 +62,7 @@ pub(crate) fn typed_search(
         .h(theme.px(22., scale))
         .px(theme.px(7., scale))
         .gap(theme.px(4., scale))
-        .rounded(theme::radius(scale))
+        .rounded(theme.radius(theme::Radius::Control, scale))
         .border(theme::border_width(scale))
         .border_color(if typing {
             theme.colors.focus_border

@@ -979,7 +979,6 @@ impl Render for NoticeView {
                 theme,
             ));
         let mut panel = widgets::panel_frame(theme, scale)
-            .rounded(theme::radius(scale))
             .overflow_hidden()
             .max_w(width)
             .pl(left)

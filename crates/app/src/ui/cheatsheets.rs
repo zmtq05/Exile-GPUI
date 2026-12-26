@@ -1255,7 +1255,7 @@ impl Render for CheatSheetView {
             .items_center()
             .justify_center()
             .size(theme.px(22., scale))
-            .rounded(theme::radius(scale))
+            .rounded(theme.radius(theme::Radius::Control, scale))
             .cursor_pointer()
             .hover(|style| style.bg(theme.colors.fill_strong))
             .tooltip(move |_, cx| cx.new(|_| SheetTooltip(summary.into())).into())

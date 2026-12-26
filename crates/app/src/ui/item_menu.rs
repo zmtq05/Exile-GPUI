@@ -550,7 +550,7 @@ impl ItemMenuWindow {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(theme::radius(scale))
+                .rounded(theme.radius(theme::Radius::Control, scale))
                 .pressable_fill(
                     ("item-link", index),
                     true,

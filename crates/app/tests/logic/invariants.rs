@@ -1338,13 +1338,21 @@ fn border_scale_scanner() {
     );
 }
 
-/// 둥근 점과 각진 모서리(`rounded_full`, `rounded_none`)를 뺀 `rounded_*`. 크기나 방향을 고르는 GPUI 메서드는 이름이 무엇이든 여기 걸린다.
-fn preset_corners(code: &str) -> Vec<&str> {
+/// 상태 점과 직각을 제외한 모서리는 테마가 정한다. 공백을 제거한 소스를 받는다.
+fn loose_corners(code: &str) -> Vec<&str> {
     static CALL: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r"\.rounded_\w+\(").unwrap());
+        std::sync::LazyLock::new(|| regex::Regex::new(r"\.rounded(?:_\w+)?\(").unwrap());
     CALL.find_iter(code)
+        .filter(|call| match call.as_str() {
+            ".rounded_full(" | ".rounded_none(" => false,
+            ".rounded(" | ".rounded_t(" | ".rounded_b(" | ".rounded_l(" | ".rounded_r("
+            | ".rounded_tl(" | ".rounded_tr(" | ".rounded_bl(" | ".rounded_br(" => {
+                let arg = &code[call.end()..];
+                !arg.starts_with("theme.radius(") && !arg.starts_with("self.theme.radius(")
+            }
+            _ => true,
+        })
         .map(|call| call.as_str())
-        .filter(|call| ![".rounded_full(", ".rounded_none("].contains(call))
         .collect()
 }
 
@@ -1364,14 +1372,27 @@ fn loose_borders(code: &str) -> Vec<&str> {
 #[test]
 fn corner_and_border_scanners_see_every_direction() {
     for bad in [
+        ".rounded(px(4.))",
+        ".rounded(radius(scale))",
+        ".rounded(theme::radius(scale))",
+        ".rounded(metrics.radius)",
+        ".rounded_bl(theme::radius(scale))",
         ".rounded_md()",
         ".rounded_tl_md()",
         ".rounded_b(px(3.))",
         ".rounded_t_none()",
     ] {
-        assert_eq!(preset_corners(bad).len(), 1, "{bad}");
+        assert_eq!(loose_corners(bad).len(), 1, "{bad}");
     }
-    assert!(preset_corners(".rounded_full().rounded_none().rounded(r)").is_empty());
+    for good in [
+        ".rounded_full().rounded_none()",
+        ".rounded(theme.radius(Radius::Key,scale))",
+        ".rounded_t(theme.radius(Radius::Window,scale))",
+        ".rounded_bl(theme.radius(Radius::Card,scale))",
+        ".rounded(self.theme.radius(theme::Radius::Control,self.scale))",
+    ] {
+        assert!(loose_corners(good).is_empty(), "{good}");
+    }
     for bad in [
         ".border_1()",
         ".border_x_1()",
@@ -1406,29 +1427,12 @@ fn ui_corners_and_borders_follow_r3_and_physical_border_width() {
     let mut rounded_full = Vec::new();
     let mut bad_borders = Vec::new();
 
-    static ROUNDED_CALL: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r"\.rounded\(([^)]*)\)").unwrap());
-
     for file in files {
         let rel = rel_path(&ui, &file);
         let code = strip_comments_strings_and_tests(&fs::read_to_string(&file).unwrap());
         let compact: String = code.split_whitespace().collect();
 
-        for cap in ROUNDED_CALL.captures_iter(&compact) {
-            let arg = &cap[1];
-            let shared = arg.starts_with("theme::radius(") || arg.starts_with("radius(");
-            if !shared && arg != "metrics.radius" {
-                bad_rounded.push(format!("{rel}: .rounded({arg})"));
-            }
-        }
-        // `metrics.radius`를 만드는 자리도 글자 크기를 따르지 않는다.
-        for line in compact
-            .split(',')
-            .filter(|part| part.contains("radius:theme.px("))
-        {
-            bad_rounded.push(format!("{rel}: {line}"));
-        }
-        for name in preset_corners(&compact) {
+        for name in loose_corners(&compact) {
             bad_rounded.push(format!("{rel}: {name}"));
         }
         for _ in compact.matches(".rounded_full()") {
@@ -1441,7 +1445,7 @@ fn ui_corners_and_borders_follow_r3_and_physical_border_width() {
 
     assert!(
         bad_rounded.is_empty(),
-        "R3 위반: 모서리 반지름은 theme::radius(scale)만 씁니다:\n{}",
+        "R3 위반: 모서리 반지름은 theme.radius(단계, scale)만 씁니다:\n{}",
         bad_rounded.join("\n")
     );
     rounded_full.sort();

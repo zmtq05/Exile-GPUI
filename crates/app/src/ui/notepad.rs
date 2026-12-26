@@ -500,7 +500,7 @@ impl Render for PinnedNotepadView {
                 div()
                     .absolute()
                     .inset_0()
-                    .rounded(theme::radius(scale))
+                    .rounded(theme.radius(theme::Radius::Card, scale))
                     .border(theme::border_width(scale))
                     .border_color(theme.colors.line_strong)
                     .debug_selector(|| "pinned-frame".into()),
@@ -857,7 +857,7 @@ impl Render for AlarmView {
                             .h(theme.px(22., scale))
                             .px(theme.px(8., scale))
                             .max_w(theme.px(126., scale))
-                            .rounded(theme::radius(scale))
+                            .rounded(theme.radius(theme::Radius::Control, scale))
                             .text_size(theme.px(theme::TEXT_MD, scale))
                             .line_height(theme.px(14., scale))
                             .child(
@@ -930,7 +930,7 @@ impl Render for AlarmView {
                         .flex()
                         .flex_col()
                         .items_center()
-                        .rounded(theme::radius(scale))
+                        .rounded(theme.radius(theme::Radius::Control, scale))
                         .bg(widgets::Surface::Overlay.fills(theme).rest)
                         .on_scroll(cx.listener(move |this, event: &ScrollEvent, _, cx| {
                             if event.modifiers.modified() {
@@ -996,7 +996,7 @@ impl Render for AlarmView {
                     .items_center()
                     .gap(theme.px(6., scale))
                     .whitespace_nowrap()
-                    .rounded(theme::radius(scale))
+                    .rounded(theme.radius(theme::Radius::Control, scale))
                     .text_color(theme.colors.body_text)
                     .child(widgets::checkbox(repeat, theme, scale))
                     .child("끝나면 반복")
@@ -1072,7 +1072,7 @@ impl Render for AlarmView {
                 .gap(theme.px(10., scale))
                 .px(theme.px(10., scale))
                 .py(theme.px(6., scale))
-                .rounded(theme::radius(scale))
+                .rounded(theme.radius(theme::Radius::Control, scale))
                 .border(theme::border_width(scale))
                 .border_color(alarm_row_border(reading, &theme.colors))
                 .debug_selector(move || format!("alarm-row-{id}"))

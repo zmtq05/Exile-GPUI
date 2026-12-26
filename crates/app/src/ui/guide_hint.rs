@@ -326,7 +326,7 @@ impl GuideHintPictures {
 struct PillMetrics {
     pad_x: Pixels,
     pad_y: Pixels,
-    radius: Pixels,
+    scale: f32,
     border: Pixels,
     inset: Pixels,
 }
@@ -336,7 +336,7 @@ impl PillMetrics {
         Self {
             pad_x: theme.px(5., scale),
             pad_y: theme.px(PILL_PAD_Y, scale),
-            radius: theme::radius(scale),
+            scale,
             border: theme::border_width(scale),
             inset: theme.px(4., scale),
         }
@@ -349,7 +349,7 @@ fn key_pill(theme: &Theme, metrics: PillMetrics, label: impl Into<SharedString>)
         .flex_none()
         .px(metrics.pad_x)
         .py(metrics.pad_y)
-        .rounded(metrics.radius)
+        .rounded(theme.radius(theme::Radius::Key, metrics.scale))
         .border(metrics.border)
         .border_color(theme.colors.line_strong)
         .bg(Rgba {
@@ -451,7 +451,7 @@ impl Render for GuideHintPictures {
                         shot(&item.image, theme)
                             .debug_selector(move || format!("layout-thumb-{index}"))
                             .flex_shrink_0()
-                            .rounded(metrics.radius)
+                            .rounded(theme.radius(theme::Radius::Control, scale))
                             .border(metrics.border)
                             .border_color(theme.colors.line_strong)
                             .w(px(item.size.0 * to_logical))

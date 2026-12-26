@@ -352,7 +352,7 @@ impl Render for SearchMenu {
                         div()
                             .flex_shrink_0()
                             .px(theme.px(5., scale))
-                            .rounded(theme::radius(scale))
+                            .rounded(theme.radius(theme::Radius::Control, scale))
                             .bg(theme.colors.warning_bg)
                             .text_size(theme.px(theme::TEXT_SM, scale))
                             .font_weight(FontWeight::BOLD)

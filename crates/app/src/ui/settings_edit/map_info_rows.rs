@@ -168,7 +168,7 @@ impl SettingsWindow {
                     .h(theme.px(34., scale))
                     .px(theme.px(10., scale))
                     .bg(theme.colors.settings_control)
-                    .rounded(theme::radius(scale))
+                    .rounded(theme.radius(theme::Radius::Control, scale))
                     .overflow_hidden()
                     .when(ready, |chip| {
                         widgets::settings_control_hover(chip, false, theme)

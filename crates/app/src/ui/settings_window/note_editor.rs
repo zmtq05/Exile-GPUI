@@ -257,7 +257,7 @@ impl NoteEditor {
             div()
                 .p(theme::px(1., scale))
                 .border(theme::px(2., scale))
-                .rounded(theme::radius(scale))
+                .rounded(theme.radius(theme::Radius::Key, scale))
                 .border_color(if marked {
                     theme.colors.accent.into()
                 } else {
@@ -272,7 +272,7 @@ impl NoteEditor {
                 .items_center()
                 .justify_center()
                 .h(theme.px(20., scale))
-                .rounded(theme::radius(scale))
+                .rounded(theme.radius(theme::Radius::Key, scale))
                 .bg(theme.colors.settings_control)
                 .text_size(theme.px(theme::TEXT_MD, scale))
         };

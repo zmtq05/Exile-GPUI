@@ -361,7 +361,7 @@ impl GemCutView {
             .when(batch_count == 0, |preview| {
                 preview.text_color(theme.colors.muted_text)
             })
-            .rounded(theme::radius(scale))
+            .rounded(theme.radius(theme::Radius::Control, scale))
             .pressable_fill(
                 "search",
                 batch_count != 0,

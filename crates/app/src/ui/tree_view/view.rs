@@ -379,7 +379,7 @@ impl Render for TreeHeaderView {
                 a: 0.72,
                 ..theme.colors.background
             })
-            .rounded(theme::radius(scale))
+            .rounded(theme.radius(theme::Radius::Card, scale))
             .opacity(f32::from(tree.opacity) / 100.)
             .text_size(theme.px(theme::FONT_SIZE, scale))
             .line_height(theme.px(theme::FONT_SIZE * 1.35, scale))

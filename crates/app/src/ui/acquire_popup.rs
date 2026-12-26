@@ -270,7 +270,7 @@ impl Render for AcquireView {
                     .gap(theme.px(6., scale))
                     .px(theme.px(4., scale))
                     .py(theme.px(2., scale))
-                    .rounded(theme::radius(scale))
+                    .rounded(theme.radius(theme::Radius::Key, scale))
                     .when(show_key, |row| {
                         let key = ["1", "2", "3", "4", "5", "6", "7", "8", "9"][i];
                         row.child(
