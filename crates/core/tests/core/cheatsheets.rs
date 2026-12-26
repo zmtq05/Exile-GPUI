@@ -618,5 +618,5 @@ fn saved_betrayal_preset_without_avoid_loads_unchanged() {
     assert_eq!(saved["format_version"], 2);
     let map_presets = exile_core::state::MapModPresets::default();
     let map_presets = serde_json::to_value(&map_presets).unwrap();
-    assert_eq!(map_presets["format_version"], 2);
+    assert_eq!(map_presets["format_version"], 1);
 }

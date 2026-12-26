@@ -38,35 +38,6 @@ fn slot_level_round_trips_with_format_two_and_is_omitted_when_unknown() {
 }
 
 #[test]
-fn split_map_mods_keep_only_legacy_critical_ratings_and_allow_reset() {
-    use exile_core::{map_info::ModDanger, state::MapModPresets};
-    let mut book: MapModPresets = serde_json::from_value(serde_json::json!({
-        "format_version": 1, "active": "default",
-        "presets": [
-            {"id":"default", "name":"기본", "data":{
-                "rare_monsters":"critical", "area_hazards":"critical"
-            }},
-            {"id":"other", "name":"기타", "data":{
-                "rare_monsters":"safe", "area_hazards":"critical", "monster_grasping_vines":"info"
-            }}
-        ]
-    }))
-    .unwrap();
-    for id in ["rare_volatile_cores", "monster_grasping_vines"] {
-        assert_eq!(book.active().data.get(id), Some(&ModDanger::Critical));
-        assert!(book.set_active_danger(id, None).unwrap());
-    }
-    let other = &book.presets()[1].data;
-    assert!(!other.contains_key("rare_volatile_cores"));
-    assert_eq!(other["monster_grasping_vines"], ModDanger::Info);
-    let saved = serde_json::to_value(&book).unwrap();
-    assert_eq!(
-        serde_json::from_value::<MapModPresets>(saved).unwrap(),
-        book
-    );
-}
-
-#[test]
 fn presets_are_separate_from_slots() {
     use exile_core::state::*;
     let slot = serde_json::to_value(SlotState::default()).unwrap();
@@ -1008,7 +979,7 @@ fn invalid_preset_books_are_rejected_and_broken_files_preserved() {
         oversized.push(extra);
     }
     for (field, value) in [
-        ("format_version", json!(3)),
+        ("format_version", json!(2)),
         ("presets", json!([])),
         ("presets", json!(oversized)),
         ("presets", json!([entry, entry])),

@@ -40,26 +40,10 @@ pub enum PresetError {
 /// 손상으로 보고 치우는 대신 읽기 전용으로 두게 한다.
 pub trait PresetData {
     const FORMAT: u32;
-
-    fn migrate(&mut self, _from: u32) {}
 }
 
 impl PresetData for MapModOverrides {
-    const FORMAT: u32 = 2;
-
-    fn migrate(&mut self, from: u32) {
-        if from == 1 {
-            // 분리된 위험 요소에는 기존의 치명 등급만 이어받는다.
-            for (group, id) in [
-                ("rare_monsters", "rare_volatile_cores"),
-                ("area_hazards", "monster_grasping_vines"),
-            ] {
-                if self.get(group) == Some(&ModDanger::Critical) {
-                    self.entry(id.into()).or_insert(ModDanger::Critical);
-                }
-            }
-        }
-    }
+    const FORMAT: u32 = 1;
 }
 
 /// 2: 기피 순위(4)가 생겼다.
@@ -110,8 +94,8 @@ impl<'de, T: PresetData + Deserialize<'de>> Deserialize<'de> for PresetBook<T> {
         let Stored {
             format_version,
             active,
-            mut presets,
-        } = Stored::<T>::deserialize(deserializer)?;
+            presets,
+        } = Stored::deserialize(deserializer)?;
         if !(1..=T::FORMAT).contains(&format_version) {
             return Err(D::Error::custom("지원하지 않는 프리셋 형식입니다"));
         }
@@ -119,11 +103,10 @@ impl<'de, T: PresetData + Deserialize<'de>> Deserialize<'de> for PresetBook<T> {
             return Err(D::Error::custom("프리셋 개수가 잘못되었습니다"));
         }
         let mut ids = std::collections::BTreeSet::new();
-        for entry in &mut presets {
+        for entry in &presets {
             if !ids.insert(entry.id.as_str()) {
                 return Err(D::Error::custom("프리셋 ID가 중복됩니다"));
             }
-            entry.data.migrate(format_version);
         }
         if !ids.contains(DEFAULT_PRESET_ID) || !ids.contains(active.as_str()) {
             return Err(D::Error::custom("기본 또는 활성 프리셋이 없습니다"));
