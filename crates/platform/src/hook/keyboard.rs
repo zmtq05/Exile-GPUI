@@ -1,14 +1,15 @@
-use std::cell::RefCell;
+use std::cell::{LazyCell, RefCell};
 use std::num::NonZeroU64;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::Ordering;
 
+use exile_core::geometry::PhysicalPoint;
 use exile_core::input::{ActionKey, KEYS, Mode, scene::TextTarget};
 use exile_core::settings::Modifiers;
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, MAPVK_VSC_TO_VK_EX, MapVirtualKeyW, VK_DECIMAL, VK_HANGUL, VK_NUMPAD0,
-    VK_NUMPAD9, VK_PACKET, VK_PAUSE, VK_RCONTROL, VK_RMENU,
+    GetAsyncKeyState, MAPVK_VSC_TO_VK_EX, MapVirtualKeyW, VK_DECIMAL, VK_HANGUL, VK_HANJA,
+    VK_NUMPAD0, VK_NUMPAD9, VK_PACKET, VK_PAUSE, VK_RCONTROL, VK_RMENU,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, HC_ACTION, KBDLLHOOKSTRUCT, KillTimer, LLKHF_EXTENDED, LLKHF_INJECTED,
@@ -16,18 +17,19 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::dispatch::{
-    CalibrationKey, ESC_SCAN, EscapeEffect, HookEvent, KeyEvent, StashKey, TextKey, note_key,
-    stash_key, text_key,
+    CalibrationKey, ESC_SCAN, EscapeEffect, HANGUL_SLOT, HANJA_SLOT, HookEvent, KEY_SLOTS,
+    KeyEvent, StashKey, TextKey, note_key, stash_key, text_key,
 };
 use super::foreground::refresh_foreground;
 use super::mode::{end_mode, mode_from_token, next_token};
 use super::state::{STATE, State};
 use super::thread::{WM_REPLAY_KEY_TAPS, tick_ms};
 use crate::INPUT_MARK;
+use crate::mouse_pos::cursor_physical;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 
-/// 한국어 배열에서는 한/영 키이기도 하다.
 const RIGHT_ALT_SCAN: u16 = 0x138;
+const RIGHT_CTRL_SCAN: u16 = 0x11d;
 
 pub(super) fn physical_modifier_sides() -> [u8; 4] {
     use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -47,6 +49,14 @@ pub(super) fn physical_modifier_sides() -> [u8; 4] {
 }
 
 pub(super) fn scan_virtual_key(index: u16) -> u32 {
+    // 배열에 따라 같은 스캔 코드가 언어 키로 매핑된다. 복구할 때도 두 키를 따로 본다.
+    match index {
+        RIGHT_ALT_SCAN => return VK_RMENU.0.into(),
+        RIGHT_CTRL_SCAN => return VK_RCONTROL.0.into(),
+        HANGUL_SLOT => return VK_HANGUL.0.into(),
+        HANJA_SLOT => return VK_HANJA.0.into(),
+        _ => {}
+    }
     let scan = u32::from(index & 0xff);
     let scan = if index & 0x100 != 0 {
         0xe000 | scan
@@ -71,9 +81,6 @@ pub(super) fn async_key_down(index: u16) -> Option<bool> {
         0x4f..=0x51 => Some(VK_NUMPAD0.0 + 1 + index - 0x4f),
         0x52 => Some(VK_NUMPAD0.0),
         0x53 => Some(VK_DECIMAL.0),
-        // 한국어 배열에서는 같은 확장 스캔 코드가 한자/한영 키로 매핑될 수 있다.
-        0x11d => Some(VK_RCONTROL.0),
-        0x138 => Some(VK_RMENU.0),
         _ => None,
     };
     // SAFETY: 가상 키의 현재 상태를 상위 비트로 읽는다.
@@ -91,7 +98,17 @@ pub(super) unsafe extern "system" fn keyboard_proc(
 ) -> LRESULT {
     let consumed = code == HC_ACTION as i32
         && catch_unwind(AssertUnwindSafe(|| {
-            handle_key(wparam, lparam, rearm_deadline)
+            // SAFETY: HC_ACTION의 lparam은 콜백 동안 유효한 KBDLLHOOKSTRUCT를 가리킨다.
+            let kb = unsafe { (lparam.0 as *const KBDLLHOOKSTRUCT).as_ref() };
+            kb.is_some_and(|kb| {
+                handle_key(
+                    wparam.0 as u32,
+                    kb,
+                    tick_ms,
+                    cursor_physical,
+                    rearm_deadline,
+                )
+            })
         }))
         .unwrap_or(false);
     if consumed {
@@ -109,7 +126,7 @@ struct MissedKey {
 }
 
 thread_local! {
-    static MISSED_KEYS: RefCell<Option<[[MissedKey; KEYS]; 2]>> = const { RefCell::new(None) };
+    static MISSED_KEYS: RefCell<Option<[[MissedKey; KEY_SLOTS]; 2]>> = const { RefCell::new(None) };
 }
 
 pub(super) fn drain_missed_keys(state: &mut State, now: u32) {
@@ -177,16 +194,25 @@ fn calibration_key(state: &mut State, event: KeyEvent) -> bool {
     true
 }
 
-pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut State)) -> bool {
-    // SAFETY: `WH_KEYBOARD_LL`의 `HC_ACTION`에서 `lparam`은 유효한 `KBDLLHOOKSTRUCT`를 가리킨다.
-    let kb = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
-    if kb.vkCode == u32::from(VK_PACKET.0) {
+pub(super) fn handle_key(
+    message: u32,
+    kb: &KBDLLHOOKSTRUCT,
+    now: impl FnOnce() -> u32,
+    cursor: impl FnOnce() -> Option<PhysicalPoint>,
+    rearm: impl FnOnce(&mut State),
+) -> bool {
+    if kb.vkCode == u32::from(VK_PACKET.0) || kb.scanCode >= KEYS as u32 {
         return false;
     }
-    let message = wparam.0 as u32;
     let extended = kb.flags.0 & LLKHF_EXTENDED.0 != 0;
+    let scan = kb.scanCode as u16 | if extended { 0x100 } else { 0 };
+    let index = match scan {
+        RIGHT_ALT_SCAN if kb.vkCode == u32::from(VK_HANGUL.0) => HANGUL_SLOT,
+        RIGHT_CTRL_SCAN if kb.vkCode == u32::from(VK_HANJA.0) => HANJA_SLOT,
+        _ => scan,
+    };
     let event = KeyEvent {
-        index: kb.scanCode as u16 | if extended { 0x100 } else { 0 },
+        index,
         pressed: message == WM_KEYDOWN || message == WM_SYSKEYDOWN,
         time: kb.time,
         injected: kb.flags.0 & LLKHF_INJECTED.0 != 0,
@@ -198,15 +224,12 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
     }
     STATE.with(|s| {
         let Ok(mut guard) = s.try_borrow_mut() else {
-            let index = usize::from(event.index);
-            if index < KEYS {
-                MISSED_KEYS.with_borrow_mut(|pending| {
-                    let keys = pending.get_or_insert_with(|| [[MissedKey::default(); KEYS]; 2]);
-                    let key = &mut keys[usize::from(event.injected)][index];
-                    key.pressed |= event.pressed;
-                    key.released = !event.pressed;
-                });
-            }
+            MISSED_KEYS.with_borrow_mut(|pending| {
+                let keys = pending.get_or_insert_with(|| [[MissedKey::default(); KEY_SLOTS]; 2]);
+                let key = &mut keys[usize::from(event.injected)][usize::from(index)];
+                key.pressed |= event.pressed;
+                key.released = !event.pressed;
+            });
             return false;
         };
         let Some(state) = guard.as_mut() else {
@@ -220,10 +243,7 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
         {
             return false;
         }
-        state
-            .stats
-            .last_event_ms
-            .store(tick_ms(), Ordering::Relaxed);
+        state.stats.last_event_ms.store(now(), Ordering::Relaxed);
         if event.pressed && !event.injected && calibration_key(state, event) {
             return true;
         }
@@ -243,7 +263,7 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
             Some(std::sync::Arc::clone(&state.scene))
         };
         let modifiers = state.dispatcher.modifier_bits();
-        let cursor = std::cell::LazyCell::new(crate::mouse_pos::cursor_physical);
+        let cursor = LazyCell::new(cursor);
         let digit = if (2..=10).contains(&event.index) && event.pressed {
             scene
                 .as_ref()
@@ -258,7 +278,7 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
         } else {
             None
         };
-        let alt = matches!(event.index, 0x38 | 0x138);
+        let alt = matches!(event.index, 0x38 | RIGHT_ALT_SCAN);
         let was_alt_held = alt && state.dispatcher.alt_held();
         let stash_keys = state.controls.stash_keys();
         let stash_press = (state.game_foreground && event.pressed)
@@ -279,7 +299,7 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
                 if !state.dispatcher.ends_quick_note(mode, event.index) =>
             {
                 let key = if kb.vkCode == u32::from(VK_HANGUL.0) {
-                    if event.index != RIGHT_ALT_SCAN {
+                    if event.index != HANGUL_SLOT {
                         // 한/영 전용 키는 뗌을 보내지 않는 키보드가 있다.
                         state.emit(HookEvent::Text {
                             target,
@@ -446,7 +466,9 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
             state.sync_gem_cut_alt(was_alt_held);
         }
         if state.debug && state.game_foreground {
-            let _ = state.records.try_send(verdict.record);
+            let mut record = verdict.record;
+            record.index = scan;
+            let _ = state.records.try_send(record);
         }
         rearm(state);
         // 누를 때는 게임에 다시 보낼 짧은 누름인지 모르고 자동 반복도 섞이므로 뗄 때 센다.

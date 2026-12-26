@@ -17,6 +17,11 @@ use super::wheel::{MouseButton, MouseEvent};
 pub(super) const ESC_SCAN: u16 = 0x01;
 const ESC_HOLD_MS: u32 = 250;
 
+// 한/영·한자는 오른쪽 Alt·Ctrl과 스캔 코드를 공유하지만 누름과 뗌의 소유자는 별개다.
+pub(super) const HANGUL_SLOT: u16 = KEYS as u16;
+pub(super) const HANJA_SLOT: u16 = HANGUL_SLOT + 1;
+pub(super) const KEY_SLOTS: usize = HANJA_SLOT as usize + 1;
+
 pub(super) enum EscapeEffect {
     None,
     InvalidateTree,
@@ -694,7 +699,7 @@ pub struct Dispatcher {
     machines: Vec<KeyMachine>,
     sides: [u8; 4],
     tree_alt_held: bool,
-    slots: Box<[KeySlot; KEYS]>,
+    slots: Box<[KeySlot; KEY_SLOTS]>,
 }
 
 fn machines_for(
@@ -755,7 +760,7 @@ impl Dispatcher {
             machines,
             sides: [0; 4],
             tree_alt_held: false,
-            slots: Box::new([KeySlot::default(); KEYS]),
+            slots: Box::new([KeySlot::default(); KEY_SLOTS]),
         }
     }
 
@@ -1097,7 +1102,7 @@ impl Dispatcher {
             self.cancel_omni();
         }
         let slot = ev.index as usize;
-        if slot >= KEYS {
+        if slot >= KEY_SLOTS {
             return Self::verdict(ev, false, None);
         }
 
@@ -1126,7 +1131,7 @@ impl Dispatcher {
         if !self.is_fresh(ev.index) {
             return Self::verdict(ev, self.slots[slot].press.consumed(), None);
         }
-        if !game_foreground {
+        if !game_foreground || slot >= KEYS {
             self.slots[slot].press = Press::Passed;
             return Self::verdict(ev, false, None);
         }
@@ -1268,7 +1273,7 @@ impl Dispatcher {
     }
 
     pub(super) fn seed_held_keys(&mut self, mut is_down: impl FnMut(u16) -> bool) {
-        for index in 0..KEYS as u16 {
+        for index in 0..KEY_SLOTS as u16 {
             if is_down(index) {
                 self.reconcile_key(index, true);
             }

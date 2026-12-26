@@ -1,12 +1,12 @@
 use std::panic::catch_unwind;
 use std::sync::atomic::Ordering;
 
-use exile_core::input::{KEYS, Mode};
+use exile_core::input::Mode;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Accessibility::HWINEVENTHOOK;
 use windows::Win32::UI::WindowsAndMessaging::UnhookWindowsHookEx;
 
-use super::dispatch::HookEvent;
+use super::dispatch::{HookEvent, KEY_SLOTS};
 use super::keyboard::{async_key_down, drain_missed_keys, physical_modifier_sides, rearm_deadline};
 use super::mode::{end_mode, load_mode, mode_from_token, sync_mode, sync_tree_alt};
 use super::mouse::{mouse_button_down, remove_mouse_hook};
@@ -33,7 +33,7 @@ pub(super) fn reconcile_keyboard(
     drain_missed_keys(s, now);
     let was_alt_held = s.dispatcher.alt_held();
     s.dispatcher.sync_modifiers(modifiers);
-    for index in 0..KEYS as u16 {
+    for index in 0..KEY_SLOTS as u16 {
         let Some(down) = is_down(index) else {
             continue;
         };
