@@ -138,23 +138,11 @@ impl SettingsWindow {
             let id = rule.id;
             let label = rule.label;
             let danger = effective_danger(rule, overrides);
-            let (badge, rail, text) = match danger {
-                ModDanger::Critical => (
-                    status::RISK_CRITICAL,
-                    theme.colors.danger,
-                    theme.colors.danger_text,
-                ),
-                ModDanger::Warn => (
-                    status::RISK_WARN,
-                    theme.colors.warning,
-                    theme.colors.warning_text,
-                ),
-                ModDanger::Info => (status::RISK_INFO, theme.colors.info, theme.colors.info_text),
-                ModDanger::Safe => (
-                    status::RISK_SAFE,
-                    theme.colors.dim_text,
-                    theme.colors.muted_text,
-                ),
+            let (badge, text) = match danger {
+                ModDanger::Critical => (status::RISK_CRITICAL, theme.colors.danger_text),
+                ModDanger::Warn => (status::RISK_WARN, theme.colors.warning_text),
+                ModDanger::Info => (status::RISK_INFO, theme.colors.info_text),
+                ModDanger::Safe => (status::RISK_SAFE, theme.colors.muted_text),
             };
             Self::bind_button(
                 div()
@@ -174,15 +162,6 @@ impl SettingsWindow {
                         widgets::settings_control_hover(chip, false, theme)
                     })
                     .debug_selector(move || format!("map-mod-chip-{id}"))
-                    .child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .bottom_0()
-                            .left_0()
-                            .w(theme::px(3., scale))
-                            .bg(rail),
-                    )
                     .child(
                         container_query(move |bounds, window, cx| {
                             let theme = cx.global::<Theme>();
@@ -204,7 +183,7 @@ impl SettingsWindow {
                                 .w_full()
                                 .truncate()
                                 .text_size(if width > bounds.width {
-                                    theme.px(13., scale)
+                                    theme.px(theme::TEXT_SUB, scale)
                                 } else {
                                     normal
                                 })
@@ -256,7 +235,7 @@ impl SettingsWindow {
                         .py_0()
                         .text_left()
                         .text_color(theme.colors.muted_text)
-                        .text_size(theme.px(theme::TEXT_MD, scale))
+                        .text_size(theme.px(theme::TEXT_SUB, scale))
                         .line_height(theme.px(16., scale))
                         .debug_selector(|| "settings-map_info-search-empty".into()),
                 )

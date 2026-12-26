@@ -695,7 +695,7 @@ impl SettingsWindow {
             .flex_shrink_0()
             .px(theme.px(10., scale))
             .py(theme.px(6., scale))
-            .text_color(theme.colors.bone)
+            .text_color(theme.colors.text)
             .truncate()
             .debug_selector(move || selector)
             .child(title);
@@ -741,7 +741,7 @@ impl SettingsWindow {
                             widgets::settings_control_hover(row, false, theme)
                         })
                         .when(!enabled, |row| {
-                            row.cursor_default().text_color(theme.colors.dim_text)
+                            row.cursor_default().text_color(theme.colors.muted_text)
                         })
                         .debug_selector(move || selector)
                         .child(div().flex_1().min_w_0().truncate().child(label))
@@ -752,7 +752,7 @@ impl SettingsWindow {
                         .when(checked, |row| {
                             row.child(
                                 widgets::icon(widgets::Icon::Check, theme.px(14., scale))
-                                    .text_color(theme.colors.bone)
+                                    .text_color(theme.colors.text)
                                     .debug_selector(move || {
                                         format!("settings-menu-{slug}-checked")
                                     }),

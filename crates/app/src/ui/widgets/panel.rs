@@ -46,7 +46,7 @@ pub(crate) fn ledger_header_sub(
     theme: &Theme,
     scale: f32,
 ) -> Div {
-    header_bar(None, title.into(), theme.colors.bone, sub, theme, scale)
+    header_bar(None, title.into(), theme.colors.text, sub, theme, scale)
 }
 
 fn header_bar(
@@ -81,8 +81,8 @@ fn header_bar(
                 div()
                     .min_w_0()
                     .truncate()
-                    .text_size(theme.px(TEXT_SM, scale))
-                    .text_color(theme.colors.dim_text)
+                    .text_size(theme.px(TEXT_SUB, scale))
+                    .text_color(theme.colors.muted_text)
                     .child(subtitle),
             )
         })
@@ -112,8 +112,8 @@ pub(crate) fn empty_state_with_hint(
             div()
                 .w_full()
                 .pt(theme.px(4., scale))
-                .text_size(theme.px(TEXT_SM, scale))
-                .text_color(theme.colors.dim_text)
+                .text_size(theme.px(TEXT_SUB, scale))
+                .text_color(theme.colors.muted_text)
                 .debug_selector(move || hint.into())
                 .child(keep_all(hint)),
         )
@@ -124,7 +124,7 @@ pub(crate) fn section_title(label: impl Into<SharedString>, theme: &Theme, scale
     div()
         .debug_selector(|| format!("section-title:{label}"))
         .flex_shrink_0()
-        .text_size(theme.px(TEXT_MD, scale))
+        .text_size(theme.px(TEXT_SUB, scale))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme.colors.muted_text)
         .child(label)
@@ -149,12 +149,12 @@ pub(crate) fn stat_value(
         .items_start()
         .child(
             div()
-                .text_size(theme.px(STAT_VALUE_SIZE, scale))
+                .text_size(theme.px(TEXT_HEAD, scale))
                 .line_height(theme.px(26., scale))
                 .font_weight(FontWeight::BOLD)
                 .text_color(match tone {
-                    StatTone::Normal => theme.colors.body_text,
-                    StatTone::Highlight => theme.colors.bone,
+                    StatTone::Normal => theme.colors.muted_text,
+                    StatTone::Highlight => theme.colors.text,
                     StatTone::Met => theme.colors.positive_text,
                     StatTone::Below => theme.colors.warning_text,
                 })
@@ -165,9 +165,9 @@ pub(crate) fn stat_value(
                 div()
                     .pt(theme.px(2., scale))
                     .ml(theme.px(1., scale))
-                    .text_size(theme.px(TEXT_MD, scale))
+                    .text_size(theme.px(TEXT_SUB, scale))
                     .line_height(theme.px(14., scale))
-                    .text_color(theme.colors.dim_text)
+                    .text_color(theme.colors.muted_text)
                     .child(SharedString::from(u.to_string())),
             )
         })
@@ -192,15 +192,15 @@ fn header_close(theme: &Theme, scale: f32) -> Div {
         .rounded(theme.radius(Radius::Key, scale))
         .border(border_width(scale))
         .border_color(gpui::transparent_black())
-        .text_size(theme.px(TEXT_MD, scale))
+        .text_size(theme.px(TEXT_SUB, scale))
         .line_height(theme.px(12., scale))
-        .text_color(theme.colors.dim_text)
+        .text_color(theme.colors.muted_text)
         .cursor_pointer()
         .hover(|style| {
             style
                 .border_color(theme.colors.line_strong)
                 .bg(theme.colors.fill_strong)
-                .text_color(theme.colors.bone)
+                .text_color(theme.colors.text)
         })
         .child(super::icon(super::Icon::Close, theme.px(14., scale)))
 }
@@ -501,7 +501,7 @@ pub(crate) fn overlay_panel(
             } = *bar;
             let selector = selector.unwrap_or("overlay-header");
             let title_color = title_color.unwrap_or_else(|| {
-                level.map_or(theme.colors.bone, |level| notice_look(level, theme).text)
+                level.map_or(theme.colors.text, |level| notice_look(level, theme).text)
             });
             let mut bar = header_bar(level, title, title_color, subtitle, theme, scale)
                 .h(theme.px(OVERLAY_HEADER_HEIGHT, scale))

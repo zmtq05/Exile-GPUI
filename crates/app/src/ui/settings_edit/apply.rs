@@ -165,8 +165,7 @@ impl SettingsWindow {
             .py(theme.px(8., scale))
             .bg(look.bg)
             .border_t(theme::border_width(scale))
-            .border_l(theme::px(2., scale))
-            .border_color(look.rail)
+            .border_color(look.border)
             .children(
                 self.edits
                     .visible_errors()
@@ -313,7 +312,7 @@ impl SettingsWindow {
                             .child(
                                 widgets::sentence(summary)
                                     .min_w_0()
-                                    .text_size(theme.px(theme::TEXT_MD, scale))
+                                    .text_size(theme.px(theme::TEXT_SUB, scale))
                                     .line_height(theme.px(16., scale))
                                     .text_color(look.text)
                                     .debug_selector(move || {

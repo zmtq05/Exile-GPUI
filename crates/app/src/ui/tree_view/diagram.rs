@@ -188,7 +188,7 @@ impl Diagram {
             }
             let palette = &cx.global::<theme::Theme>().colors;
             let colors = [
-                palette.bone,
+                palette.text,
                 theme::TREE_ADD,
                 palette.danger,
                 palette.warning,

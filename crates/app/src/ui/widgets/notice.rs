@@ -116,11 +116,11 @@ pub(crate) fn warning_banner(text: impl AsRef<str>, theme: &Theme, scale: f32) -
         .border(border_width(scale))
         .border_color(look.border)
         .bg(look.bg)
-        .text_size(theme.px(TEXT_MD, scale))
+        .text_size(theme.px(TEXT_SUB, scale))
         .text_color(theme.fg_on(theme.over_white().blend(look.bg), look.text))
         .child(notice_icon_slot(
             NoticeLevel::Warning,
-            theme.px(TEXT_MD, scale),
+            theme.px(TEXT_SUB, scale),
             theme.px(16., scale),
             theme,
         ))
@@ -158,7 +158,7 @@ pub(crate) fn footer_line(
         .min_w_0()
         .items_center()
         .gap(theme.px(6., scale))
-        .child(notice_icon(level, theme.px(TEXT_MD, scale), theme))
+        .child(notice_icon(level, theme.px(TEXT_SUB, scale), theme))
         .child(
             div()
                 .min_w_0()
@@ -176,7 +176,7 @@ pub(crate) fn footer_line(
 pub(crate) fn level_label(level: impl Display, theme: &Theme, scale: f32) -> Div {
     div()
         .flex_shrink_0()
-        .text_size(theme.px(TEXT_SM, scale))
+        .text_size(theme.px(TEXT_SUB, scale))
         .text_color(theme.colors.muted_text)
         .child(format!("Lv.{level}"))
 }
@@ -196,10 +196,11 @@ pub(crate) fn settings_notice(
         .min_w_0()
         .px(theme.px(10., scale))
         .py(theme.px(6., scale))
+        .rounded(theme.radius(Radius::Control, scale))
+        .border(border_width(scale))
+        .border_color(look.border)
         .bg(look.bg)
         .text_color(look.text)
-        .border_l(px(2., scale))
-        .border_color(look.rail)
         .child(notice_icon_slot(
             level,
             theme.px(14., scale),
@@ -290,7 +291,7 @@ pub(crate) fn settings_named_field_message(
                 .px(theme.px(6., scale))
                 .rounded(theme.radius(Radius::Key, scale))
                 .bg(theme.colors.settings_control)
-                .text_color(theme.colors.bone)
+                .text_color(theme.colors.text)
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .child(name.to_owned()),
         )
@@ -328,7 +329,7 @@ fn field_message(
         .justify_end()
         .flex_1()
         .min_w_0()
-        .text_size(theme.px(TEXT_SM, scale))
+        .text_size(theme.px(TEXT_SUB, scale))
         .line_height(theme.px(16., scale))
         .text_color(look.text)
         .child(content)
@@ -377,7 +378,7 @@ mod tests {
                 "notice-root",
                 "notice-icon:warning",
                 colors.warning_bg,
-                colors.warning,
+                colors.warning_border,
             ),
             (
                 false,
@@ -385,7 +386,7 @@ mod tests {
                 "notice-root",
                 "notice-icon:error",
                 colors.danger_bg,
-                colors.danger,
+                colors.danger_border,
             ),
         ] {
             let mut app = TestAppContext::single();
@@ -414,7 +415,14 @@ mod tests {
                 let border = quads
                     .iter()
                     .find(|quad| quad.border_color.a > 0.)
-                    .map(|quad| quad.border_color);
+                    .map(|quad| {
+                        let widths = quad.border_widths;
+                        assert_eq!(
+                            [widths.top.0, widths.right.0, widths.bottom.0, widths.left.0],
+                            [1.; 4]
+                        );
+                        quad.border_color
+                    });
                 (bg, border)
             });
             assert_eq!(bg, Some(gpui::Background::from(expected_bg)));

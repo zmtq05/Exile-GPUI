@@ -53,6 +53,14 @@ fn search_fields(recipes: &[AnointRecipe], pack: Option<&DataPack>) -> Vec<Vec<T
         .collect()
 }
 
+fn stock_text(theme: &Theme, available: bool) -> gpui::Rgba {
+    if available {
+        theme.colors.text
+    } else {
+        theme.colors.muted_text
+    }
+}
+
 fn short_names(names: impl Iterator<Item = String>) -> Vec<String> {
     names
         .map(|name| match name.strip_suffix(" 성유") {
@@ -580,11 +588,7 @@ impl Render for AnointsView {
                         wrap(theme, scale).children(oils.into_iter().map(|(oil, missing)| {
                             div()
                                 .bg(theme.colors.fill_strong)
-                                .text_color(if missing {
-                                    theme.colors.dim_text
-                                } else {
-                                    theme.colors.body_text
-                                })
+                                .text_color(stock_text(theme, !missing))
                                 .px(theme.px(5., scale))
                                 .rounded(theme.radius(theme::Radius::Key, scale))
                                 .child(oil)
@@ -607,7 +611,7 @@ impl Render for AnointsView {
             .flex_1()
             .p(theme.px(12., scale))
             .gap(theme.px(7., scale))
-            .text_size(theme.px(theme::TEXT_MD, scale))
+            .text_size(theme.px(theme::TEXT_SUB, scale))
             .child(options)
             .child(search)
             .child(chips)
@@ -745,11 +749,7 @@ impl Render for StockStrip {
                     .rounded(theme.radius(theme::Radius::Control, scale))
                     .cursor_pointer()
                     .hover(|cell| cell.bg(theme.colors.fill_strong))
-                    .text_color(if count > 0 {
-                        theme.colors.body_text
-                    } else {
-                        theme.colors.dim_text
-                    })
+                    .text_color(stock_text(theme, count > 0))
                     .child(div().max_w_full().truncate().child(name))
                     .child(
                         div()
@@ -1145,6 +1145,30 @@ mod tests {
         };
         let rect = super::strip_rect(client);
         assert_eq!((rect.x, rect.y, rect.width, rect.height), (0, 0, 616, 62));
+    }
+
+    #[test]
+    fn available_oils_stand_out_from_missing_oils() {
+        use exile_core::settings::{DisplaySettings, ThemePreset};
+
+        for theme_preset in ThemePreset::ALL {
+            for overlay_opacity in [60, 87, 88, 100] {
+                let theme = Theme::new(
+                    theme::FONT_FAMILY.into(),
+                    &DisplaySettings {
+                        theme_preset,
+                        overlay_opacity,
+                        ..Default::default()
+                    },
+                )
+                .for_overlay(OverlayKind::Anoints);
+                let available = stock_text(&theme, true);
+                let missing = stock_text(&theme, false);
+                assert_ne!(available, missing, "{theme_preset:?} {overlay_opacity}");
+                assert_eq!(available, theme.colors.text);
+                assert_eq!(missing, theme.colors.muted_text);
+            }
+        }
     }
 
     #[test]

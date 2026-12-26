@@ -180,9 +180,9 @@ impl SettingsWindow {
             .justify_between()
             .child(
                 div()
-                    .text_size(theme.px(theme::TEXT_LG, scale))
+                    .text_size(theme.px(theme::TEXT_HEAD, scale))
                     .line_height(theme.px(26., scale))
-                    .text_color(theme.colors.bone)
+                    .text_color(theme.colors.text)
                     .child("글꼴"),
             )
             .child(widgets::close_button(

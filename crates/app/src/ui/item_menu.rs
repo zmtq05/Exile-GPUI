@@ -73,15 +73,11 @@ pub fn mod_rows(mods: &[ItemMod]) -> Vec<ModRow> {
     rows
 }
 
-/// 1등급이 가장 좋다. 등급은 색 역할(theme.rs)대로 색 없이 밝기로만 나누고, 1등급은 굵게 둔다.
-/// 등급이 없는 고정·고유 속성은 흐리게 두지 않는다.
+/// 1·2등급은 밝게, 1등급은 추가로 굵게 표시한다.
 fn tier_color(tier: Option<u32>, theme: &Theme) -> gpui::Rgba {
     match tier {
-        Some(1) => theme.colors.bone,
-        Some(2) => theme.colors.text,
-        Some(3) => theme.colors.body_text,
-        Some(_) => theme.colors.dim_text,
-        None => theme.colors.muted_text,
+        Some(1 | 2) => theme.colors.text,
+        Some(_) | None => theme.colors.muted_text,
     }
 }
 
@@ -192,15 +188,12 @@ impl ItemMenuWindow {
         let mod_width = note_width - (MOD_BADGE_WIDTH + MOD_GAP) * scale;
         let mut wrapper = cx
             .text_system()
-            .line_wrapper(theme.font(), px(theme::TEXT_SM * scale));
+            .line_wrapper(theme.font(), px(theme::TEXT_SUB * scale));
         self.note_lines = self
             .notes
             .iter()
             .map(|text| wrap(&mut wrapper, text, note_width))
             .collect();
-        let mut wrapper = cx
-            .text_system()
-            .line_wrapper(theme.font(), px(theme::TEXT_MD * scale));
         self.mod_lines = self
             .mods
             .iter()
@@ -382,13 +375,13 @@ impl Render for ItemMenuWindow {
                         .py(theme.px(MOD_PAD_Y, scale))
                         .gap(theme.px(MOD_GAP, scale))
                         .px(theme.px(ROW_PADDING_X, scale))
-                        .text_size(theme.px(theme::TEXT_MD, scale))
+                        .text_size(theme.px(theme::TEXT_SUB, scale))
                         .line_height(line_height(MOD_LINE_HEIGHT))
                         .child(
                             div()
                                 .w(theme.px(MOD_BADGE_WIDTH, scale))
                                 .flex_shrink_0()
-                                .text_size(theme.px(theme::TEXT_SM, scale))
+                                .text_size(theme.px(theme::TEXT_SUB, scale))
                                 .text_color(tier_color(row.tier, theme))
                                 .when(row.tier == Some(1), |badge| {
                                     badge.font_weight(FontWeight::BOLD)
@@ -401,7 +394,7 @@ impl Render for ItemMenuWindow {
                                 .min_w_0()
                                 .flex()
                                 .flex_col()
-                                .text_color(theme.colors.body_text)
+                                .text_color(theme.colors.muted_text)
                                 .children(
                                     lines
                                         .iter()
@@ -415,14 +408,9 @@ impl Render for ItemMenuWindow {
             block("item-stats").children(self.stats.iter().enumerate().map(|(index, stat)| {
                 let value = div()
                     .debug_selector(move || format!("item-stat-value-{index}"))
-                    .child(stat.value.clone());
-                let value = if stat.emphasis {
-                    value
-                        .text_color(theme.colors.bone)
-                        .font_weight(FontWeight::BOLD)
-                } else {
-                    value.text_color(theme.colors.text)
-                };
+                    .child(stat.value.clone())
+                    .text_color(theme.colors.text)
+                    .when(stat.emphasis, |value| value.font_weight(FontWeight::BOLD));
                 div()
                     .debug_selector(move || format!("item-stat-{index}"))
                     .h(theme.px(STAT_ROW_HEIGHT, scale))
@@ -430,7 +418,7 @@ impl Render for ItemMenuWindow {
                     .items_center()
                     .justify_between()
                     .px(theme.px(ROW_PADDING_X, scale))
-                    .text_size(theme.px(theme::TEXT_MD, scale))
+                    .text_size(theme.px(theme::TEXT_SUB, scale))
                     .child(
                         div()
                             .text_color(theme.colors.muted_text)
@@ -452,7 +440,7 @@ impl Render for ItemMenuWindow {
                 .flex_col()
                 .justify_center()
                 .px(theme.px(ROW_PADDING_X, scale))
-                .text_size(theme.px(theme::TEXT_SM, scale))
+                .text_size(theme.px(theme::TEXT_SUB, scale))
                 .line_height(line_height(theme::LINE_HEIGHT))
                 .text_color(theme.colors.info_text)
                 .children(lines.iter().enumerate().map(move |(line_index, line)| {
@@ -465,42 +453,37 @@ impl Render for ItemMenuWindow {
         let notes = (!self.note_lines.is_empty()).then(|| block("item-notes").children(notes));
         let rows = self.labels.iter().enumerate().map(|(index, label)| {
             let selector = label.clone();
-            widgets::rail_row(
-                false,
-                Some(format!("item-link-{index}").into()),
-                theme,
-                scale,
-            )
-            .debug_selector(move || selector.to_string())
-            .h(theme.px(ROW_HEIGHT, scale))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .px(theme.px(ROW_PADDING_X, scale))
-            .justify_between()
-            .gap(theme.px(6., scale))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .debug_selector(move || format!("item-link-label-{index}"))
-                    .child(SharedString::from(single_line(label))),
-            )
-            .when(self.browser_icons, |row| {
-                row.child(
-                    widgets::icon(widgets::Icon::Browser, theme.px(12., scale))
-                        .text_color(theme.colors.dim_text)
-                        .debug_selector(move || format!("item-link-browser-icon-{index}")),
+            widgets::list_row(false, theme, scale)
+                .debug_selector(move || selector.to_string())
+                .h(theme.px(ROW_HEIGHT, scale))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .px(theme.px(ROW_PADDING_X, scale))
+                .justify_between()
+                .gap(theme.px(6., scale))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .debug_selector(move || format!("item-link-label-{index}"))
+                        .child(SharedString::from(single_line(label))),
                 )
-            })
-            .pressable(
-                ("item-link", index),
-                true,
-                cx.listener(move |_, _, _, cx| {
-                    cx.emit(ItemMenuEvent::Picked(index));
-                }),
-            )
+                .when(self.browser_icons, |row| {
+                    row.child(
+                        widgets::icon(widgets::Icon::Browser, theme.px(12., scale))
+                            .text_color(theme.colors.muted_text)
+                            .debug_selector(move || format!("item-link-browser-icon-{index}")),
+                    )
+                })
+                .pressable(
+                    ("item-link", index),
+                    true,
+                    cx.listener(move |_, _, _, cx| {
+                        cx.emit(ItemMenuEvent::Picked(index));
+                    }),
+                )
         });
         let close = widgets::OverlayTitleBar::new(
             self.title.clone(),
@@ -563,7 +546,7 @@ impl ItemMenuWindow {
             match icons.and_then(|icons| icons.travel(label, theme.px(ICON_SIZE, scale))) {
                 Some(icon) => cell.child(icon),
                 None => cell
-                    .text_size(theme.px(theme::TEXT_XS, scale))
+                    .text_size(theme.px(theme::TEXT_SUB, scale))
                     .child(SharedString::from(
                         label.chars().skip(1).take(3).collect::<String>(),
                     )),

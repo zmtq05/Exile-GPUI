@@ -243,7 +243,7 @@ impl TimerList {
         let (id, name) = if timer.name.is_empty() {
             (
                 format!("qol-delete-timer-secs-{}", timer.total_secs),
-                div().text_color(theme.colors.dim_text).child("이름 없음"),
+                div().text_color(theme.colors.muted_text).child("이름 없음"),
             )
         } else {
             (

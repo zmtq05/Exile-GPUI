@@ -175,8 +175,7 @@ impl SettingsWindow {
             .py(theme.px(8., scale))
             .bg(look.bg)
             .border_t(theme::border_width(scale))
-            .border_l(theme::px(2., scale))
-            .border_color(look.rail)
+            .border_color(look.border)
             .child(widgets::notice_icon(
                 NoticeLevel::Error,
                 theme.px(14., scale),

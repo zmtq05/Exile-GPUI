@@ -268,7 +268,7 @@ impl SettingsWindow {
                 .h(theme.px(22., scale))
                 .px(theme.px(4., scale))
                 .gap(theme.px(5., scale))
-                .text_size(theme.px(theme::TEXT_MD, scale))
+                .text_size(theme.px(theme::TEXT_SUB, scale))
                 .child(
                     widgets::icon(widgets::Icon::Browser, theme.px(14., scale))
                         .text_color(theme.colors.muted_text),
@@ -464,15 +464,16 @@ impl SettingsWindow {
     pub(super) fn display_card(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         let selected = self.live(cx).ui.theme_preset;
-        let surface = widgets::Surface::Settings;
-        let choices =
-            widgets::joined_group(surface, theme, scale).children(ThemePreset::ALL.map(|preset| {
+        let choices = widgets::joined_group(widgets::Surface::Settings, theme, scale)
+            .p(theme.px(1., scale))
+            .border(theme::border_width(scale))
+            .border_color(theme.colors.line_strong)
+            .bg(theme.colors.settings_inset)
+            .children(ThemePreset::ALL.map(|preset| {
                 Self::bind_button(
-                    widgets::joined_cell(
+                    widgets::preset_cell(
                         display::preset_name(preset),
                         preset == selected,
-                        true,
-                        surface,
                         theme,
                         scale,
                     )

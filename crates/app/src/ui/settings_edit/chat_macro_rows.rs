@@ -232,7 +232,7 @@ impl SettingsWindow {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .when(!available, |label| label.text_color(theme.colors.dim_text))
+                            .when(!available, |label| label.text_color(theme.colors.muted_text))
                             .debug_selector({
                                 let cmd = cmd.clone();
                                 move || {

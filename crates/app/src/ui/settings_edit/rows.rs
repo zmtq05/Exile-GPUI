@@ -121,7 +121,7 @@ impl SettingsWindow {
             .gap(theme.px(6., scale))
             .child(
                 self.key_row(GuideHint, scale, cx)
-                    .text_color(theme.colors.bone)
+                    .text_color(theme.colors.text)
                     .font_weight(gpui::FontWeight::SEMIBOLD),
             )
             .children((!chips.is_empty()).then(|| {
@@ -255,7 +255,7 @@ impl SettingsWindow {
                                 "settings-vendor-alert-level-minus",
                             ),widgets::settings_stepper_value(theme, scale)
                                     .when(!enabled, |value| {
-                                        value.text_color(theme.colors.dim_text)
+                                        value.text_color(theme.colors.muted_text)
                                     })
                                     .debug_selector(move || {
                                         format!("settings-vendor-alert-level:{level}")
@@ -738,7 +738,7 @@ impl SettingsWindow {
                 key.w_full()
                     .min_w_0()
                     .h(theme.px(24., scale))
-                    .text_size(theme.px(theme::TEXT_MD, scale))
+                    .text_size(theme.px(theme::TEXT_SUB, scale))
                     .when(recording.is_none(), |key| key.pl(theme.px(8., scale)))
             })
             .when(recording.is_some(), |key| {
@@ -783,7 +783,7 @@ impl SettingsWindow {
                         .border_color(gpui::transparent_black())
                         .when(ready, |clear| {
                             clear.tab_index(0).focus_visible(move |style| {
-                                focus(style).text_color(theme.colors.bone)
+                                focus(style).text_color(theme.colors.text)
                             })
                         }),
                 )

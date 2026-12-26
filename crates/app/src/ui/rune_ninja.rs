@@ -127,7 +127,7 @@ impl Render for Badges {
                     RowHighlight::Normal => None,
                 }
                 .map(theme::color)
-                .unwrap_or(theme.colors.bone);
+                .unwrap_or(theme.colors.text);
                 div()
                     .absolute()
                     .top(px(top as f32 / self.scale))

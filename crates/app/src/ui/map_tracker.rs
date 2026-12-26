@@ -75,8 +75,6 @@ pub(crate) fn note_label(note: &MapNote) -> String {
     }
 }
 
-const TIMER_TEXT_SIZE: f32 = 36.;
-
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct HistoryFilters {
     deaths_only: bool,
@@ -272,7 +270,7 @@ impl MapTrackerView {
     fn reset_button(&self, theme: &Theme, scale: f32, cx: &Context<Self>) -> Div {
         self.hold.button(
             widgets::button("", ButtonKind::Danger, theme, scale)
-                .text_size(theme.px(theme::TEXT_SM, scale)),
+                .text_size(theme.px(theme::TEXT_SUB, scale)),
             HoldButton {
                 target: (),
                 label: action::RESET.into(),
@@ -297,7 +295,7 @@ impl MapTrackerView {
     ) -> Stateful<Div> {
         let id = "map-tracker-finish-current";
         widgets::button("현재 맵 완료", ButtonKind::Normal, theme, scale)
-            .text_size(theme.px(theme::TEXT_SM, scale))
+            .text_size(theme.px(theme::TEXT_SUB, scale))
             .debug_selector(move || id.into())
             .pressable(
                 // 누른 사이에 맵이 바뀌면 다른 단추가 되어 클릭이 이어지지 않는다.
@@ -360,15 +358,15 @@ impl MapTrackerView {
                                     .truncate()
                                     .font_weight(FontWeight::BOLD)
                                     .text_size(theme.px(theme::FONT_SIZE, scale))
-                                    .text_color(theme.colors.bone)
+                                    .text_color(theme.colors.text)
                                     .debug_selector(|| "map-tracker-current-name".into())
                                     .child(single_line(&current.name)),
                             )
                             .child(
                                 metrics_row(theme, scale)
                                     .gap_x(theme.px(4., scale))
-                                    .text_size(theme.px(theme::TEXT_SM, scale))
-                                    .text_color(theme.colors.dim_text)
+                                    .text_size(theme.px(theme::TEXT_SUB, scale))
+                                    .text_color(theme.colors.muted_text)
                                     .child(label(area_level(self.game, current.level)))
                                     .child(label(format!("| 입장 {}회", current.portals)))
                                     .when(current.deaths > 0, |row| {
@@ -389,9 +387,9 @@ impl MapTrackerView {
                             .debug_selector(|| "map-tracker-current-time".into())
                             .flex_shrink_0()
                             .font_weight(FontWeight::BOLD)
-                            .text_size(theme.px(TIMER_TEXT_SIZE, scale))
+                            .text_size(theme.px(theme::TIMER_TEXT_SIZE, scale))
                             .line_height(theme.px(38., scale))
-                            .text_color(theme.colors.bone)
+                            .text_color(theme.colors.text)
                             .child(label(clock_time(current.elapsed_secs))),
                     ),
             )
@@ -406,8 +404,8 @@ impl MapTrackerView {
                                 .rounded(theme.radius(theme::Radius::Key, scale))
                                 .border(theme::border_width(scale))
                                 .border_color(theme.colors.line)
-                                .text_size(theme.px(theme::TEXT_SM, scale))
-                                .text_color(theme.colors.body_text)
+                                .text_size(theme.px(theme::TEXT_SUB, scale))
+                                .text_color(theme.colors.muted_text)
                         })),
                 )
             })
@@ -430,11 +428,11 @@ impl MapTrackerView {
                     .flex_1()
                     .min_w(theme.px(80., scale))
                     .truncate()
-                    .text_size(theme.px(theme::TEXT_SM, scale))
+                    .text_size(theme.px(theme::TEXT_SUB, scale))
                     .text_color(if notes.is_empty() {
                         theme.colors.muted_text
                     } else {
-                        theme.colors.body_text
+                        theme.colors.text
                     })
                     .debug_selector({
                         let text = text.clone();
@@ -517,7 +515,7 @@ fn note_button(
 fn note_button_look(text: &'static str, id: &'static str, theme: &Theme, scale: f32) -> Div {
     widgets::button(text, ButtonKind::Normal, theme, scale)
         .px(theme.px(8., scale))
-        .text_size(theme.px(theme::TEXT_SM, scale))
+        .text_size(theme.px(theme::TEXT_SUB, scale))
         .debug_selector(move || id.into())
 }
 
@@ -603,14 +601,14 @@ fn session_stat(caption: &'static str, value: String, theme: &Theme, scale: f32)
         .child(
             label(value)
                 .font_weight(FontWeight::BOLD)
-                .text_color(theme.colors.bone),
+                .text_color(theme.colors.text),
         )
 }
 
 fn day_header(day: RunDay, theme: &Theme, scale: f32) -> Div {
     label(day.label())
         .pt(theme.px(6., scale))
-        .text_size(theme.px(theme::TEXT_SM, scale))
+        .text_size(theme.px(theme::TEXT_SUB, scale))
         .font_weight(FontWeight::BOLD)
         .text_color(theme.colors.muted_text)
 }
@@ -648,8 +646,8 @@ fn run_row(
         .child(
             label(format!("{:02}", idx + 1))
                 .w(theme.px(20., scale))
-                .text_size(theme.px(theme::TEXT_SM, scale))
-                .text_color(theme.colors.dim_text),
+                .text_size(theme.px(theme::TEXT_SUB, scale))
+                .text_color(theme.colors.muted_text),
         )
         .child(
             div()
@@ -666,7 +664,7 @@ fn run_row(
                             div()
                                 .truncate()
                                 .min_w_0()
-                                .text_color(theme.colors.body_text)
+                                .text_color(theme.colors.muted_text)
                                 .child(single_line(&run.name)),
                         )
                         .when(run.deaths > 0, |name| {
@@ -682,7 +680,7 @@ fn run_row(
                                         theme.px(12., scale),
                                     ))
                                     .child(run.deaths.to_string())
-                                    .text_size(theme.px(theme::TEXT_XS, scale))
+                                    .text_size(theme.px(theme::TEXT_SUB, scale))
                                     .text_color(theme.colors.danger_text),
                             )
                         }),
@@ -692,10 +690,10 @@ fn run_row(
                         div()
                             .flex()
                             .gap(theme.px(6., scale))
-                            .text_size(theme.px(theme::TEXT_SM, scale))
+                            .text_size(theme.px(theme::TEXT_SUB, scale))
                             .line_height(theme.px(14., scale))
                             .children(
-                                time.map(|time| label(time).text_color(theme.colors.dim_text)),
+                                time.map(|time| label(time).text_color(theme.colors.muted_text)),
                             )
                             .when(!summary.is_empty(), |line| {
                                 line.child(
@@ -712,26 +710,26 @@ fn run_row(
         .child(
             label(format!("Lv.{}", run.level))
                 .w(theme.px(44., scale))
-                .text_size(theme.px(theme::TEXT_SM, scale))
-                .text_color(theme.colors.dim_text),
+                .text_size(theme.px(theme::TEXT_SUB, scale))
+                .text_color(theme.colors.muted_text),
         )
         .child(
             label(clock_time(run.elapsed_secs))
                 .w(theme.px(48., scale))
                 .text_right()
                 .font_weight(FontWeight::BOLD)
-                .text_color(theme.colors.bone),
+                .text_color(theme.colors.text),
         )
         .child(
             div()
                 .w(theme.px(44., scale))
                 .flex_shrink_0()
                 .text_right()
-                .text_size(theme.px(theme::TEXT_SM, scale))
+                .text_size(theme.px(theme::TEXT_SUB, scale))
                 .text_color(if diff < 0 {
-                    theme.colors.bone
+                    theme.colors.text
                 } else {
-                    theme.colors.dim_text
+                    theme.colors.muted_text
                 })
                 .when(stats.completed_runs >= 2, |delta| {
                     delta.child(label(format_delta(diff)))
@@ -775,7 +773,7 @@ fn map_stat_header(theme: &Theme, scale: f32) -> Div {
     .pb(theme.px(3., scale))
     .border_b(theme::border_width(scale))
     .border_color(theme.colors.line)
-    .text_size(theme.px(theme::TEXT_SM, scale))
+    .text_size(theme.px(theme::TEXT_SUB, scale))
     .text_color(theme.colors.muted_text)
 }
 
@@ -794,26 +792,26 @@ fn map_stat_row(
         div()
             .debug_selector(move || name_selector)
             .text_color(if total {
-                theme.colors.muted_text
+                theme.colors.text
             } else {
-                theme.colors.body_text
+                theme.colors.muted_text
             })
             .child(single_line(&name)),
         label(format!("{}판", stat.runs))
-            .text_size(theme.px(theme::TEXT_SM, scale))
-            .text_color(theme.colors.dim_text),
+            .text_size(theme.px(theme::TEXT_SUB, scale))
+            .text_color(theme.colors.muted_text),
         label(clock_time(stat.avg_secs()))
             .font_weight(FontWeight::BOLD)
-            .text_color(theme.colors.bone),
+            .text_color(theme.colors.text),
         label(stat.best_secs.map_or_else(|| "—".into(), clock_time))
-            .text_size(theme.px(theme::TEXT_SM, scale))
-            .text_color(theme.colors.dim_text),
+            .text_size(theme.px(theme::TEXT_SUB, scale))
+            .text_color(theme.colors.muted_text),
         label(format!("{rate}%"))
-            .text_size(theme.px(theme::TEXT_SM, scale))
+            .text_size(theme.px(theme::TEXT_SUB, scale))
             .text_color(if rate > 0 {
                 theme.colors.danger_text
             } else {
-                theme.colors.dim_text
+                theme.colors.muted_text
             }),
         theme,
         scale,
@@ -950,7 +948,7 @@ impl Render for MapTrackerView {
             let (status, fg, dot) = if active {
                 ("진행 중", theme.colors.positive_text, theme.colors.positive)
             } else {
-                ("대기", theme.colors.muted_text, theme.colors.dim_text)
+                ("대기", theme.colors.muted_text, theme.colors.muted_text)
             };
             div()
                 .debug_selector(move || status.into())
@@ -959,7 +957,7 @@ impl Render for MapTrackerView {
                 .flex_shrink_0()
                 .gap(theme.px(5., scale))
                 .h(theme.px(20., scale))
-                .text_size(theme.px(theme::TEXT_SM, scale))
+                .text_size(theme.px(theme::TEXT_SUB, scale))
                 .font_weight(FontWeight::BOLD)
                 .text_color(fg)
                 .when(active, |tag| {
@@ -986,8 +984,8 @@ impl Render for MapTrackerView {
                         .border_t(theme::border_width(scale))
                         .border_b(theme::border_width(scale))
                         .border_color(theme.colors.line)
-                        .text_size(theme.px(theme::TEXT_SM, scale))
-                        .text_color(theme.colors.dim_text)
+                        .text_size(theme.px(theme::TEXT_SUB, scale))
+                        .text_color(theme.colors.muted_text)
                         .child(label("이번 세션").text_color(theme.colors.muted_text))
                         .children(
                             [
@@ -1072,8 +1070,8 @@ impl Render for MapTrackerView {
                         metrics_row(theme, scale)
                             .debug_selector(|| "map-tracker-mechanics".into())
                             .flex_shrink_0()
-                            .text_size(theme.px(theme::TEXT_SM, scale))
-                            .text_color(theme.colors.dim_text)
+                            .text_size(theme.px(theme::TEXT_SUB, scale))
+                            .text_color(theme.colors.muted_text)
                             .child(label("최근 기록 메카닉").text_color(theme.colors.muted_text))
                             .children(mechanics.iter().map(|stat| {
                                 label(format!(
@@ -1176,7 +1174,7 @@ impl Render for MapTrackerView {
                         .as_ref()
                         .map(|current| Self::finish_button(current.generation, theme, scale, cx)),
                 )
-                .child(copy.text_size(theme.px(theme::TEXT_SM, scale)))
+                .child(copy.text_size(theme.px(theme::TEXT_SUB, scale)))
         });
         let panel = widgets::overlay_panel(close, body, Some(footer), theme, scale)
             .debug_selector(|| "map-tracker-panel".into())

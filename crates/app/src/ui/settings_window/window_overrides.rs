@@ -138,7 +138,7 @@ impl SettingsWindow {
                 .flex_shrink_0()
                 .items_center()
                 .h(theme.px(24., scale))
-                .text_size(theme.px(theme::TEXT_SM, scale))
+                .text_size(theme.px(theme::TEXT_SUB, scale))
                 .text_color(theme.colors.muted_text)
                 .border_b(theme::border_width(scale))
                 .border_color(theme.colors.line)
@@ -292,7 +292,7 @@ impl SettingsWindow {
         widgets::number_stepper(
             button("minus", -value.step, *value.range.start()),
             widgets::settings_stepper_value(theme, scale)
-                .when(!own, |shown| shown.text_color(theme.colors.dim_text))
+                .when(!own, |shown| shown.text_color(theme.colors.muted_text))
                 .debug_selector(move || {
                     let state = if own { "own" } else { "shared" };
                     format!(

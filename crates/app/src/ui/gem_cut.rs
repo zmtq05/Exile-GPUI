@@ -352,7 +352,7 @@ impl GemCutView {
             .when_some(first_batch_label(batch_count), |heading, suffix| {
                 heading.child(
                     div()
-                        .text_size(theme.px(theme::TEXT_SM, scale))
+                        .text_size(theme.px(theme::TEXT_SUB, scale))
                         .text_color(theme.colors.muted_text)
                         .child(suffix),
                 )
@@ -580,7 +580,7 @@ impl Render for GemCutView {
                                 .min_w_0()
                                 .truncate()
                                 .text_color(theme.colors.muted_text)
-                                .text_size(theme.px(theme::TEXT_SM, scale))
+                                .text_size(theme.px(theme::TEXT_SUB, scale))
                                 .debug_selector(|| format!("gem-attributes-{summary}"))
                                 .child(summary),
                         )

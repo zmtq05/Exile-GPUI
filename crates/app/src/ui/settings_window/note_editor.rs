@@ -274,7 +274,7 @@ impl NoteEditor {
                 .h(theme.px(20., scale))
                 .rounded(theme.radius(theme::Radius::Key, scale))
                 .bg(theme.colors.settings_control)
-                .text_size(theme.px(theme::TEXT_MD, scale))
+                .text_size(theme.px(theme::TEXT_SUB, scale))
         };
         let word = |label: &'static str| {
             cell()

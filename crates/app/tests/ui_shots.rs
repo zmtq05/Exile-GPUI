@@ -402,7 +402,7 @@ fn capture_ui() -> Result<()> {
         });
         cx.spawn(async move |cx| {
             let _home = home;
-            gallery.shot(cx, "menu-widget", MenuWidget::physical_size(FONT_SIZE), |_, _| {
+            let menu = || {
                 MenuWidget::new(WidgetModules {
                     guide: true,
                     notepad: true,
@@ -415,8 +415,30 @@ fn capture_ui() -> Result<()> {
                     map_tracker: true,
                     ..Default::default()
                 })
-            }).await;
+            };
+            gallery
+                .shot(cx, "menu-widget", MenuWidget::physical_size(FONT_SIZE), |_, _| menu())
+                .await;
             let default_theme = cx.update(|cx| cx.global::<Theme>().clone());
+            for font_size in [8, 48] {
+                let size = MenuWidget::physical_size(font_size);
+                for percent in [100, 125, 150] {
+                    let name = format!("menu-widget-{font_size}px-{percent}");
+                    gallery
+                        .interactive_shot(
+                            cx,
+                            &name,
+                            size,
+                            |_, cx| {
+                                let ui = DisplaySettings { font_size, ..Default::default() };
+                                cx.set_global(Theme::new(default_theme.font_family.clone(), &ui));
+                                menu()
+                            },
+                            |_, cx| set_display_scale(cx, size, percent),
+                        )
+                        .await;
+                }
+            }
             gallery
                 .shot(cx, "settings-obsidian", settings_size, |window, cx| {
                     let ui = &obsidian_settings.read(cx).live().ui;

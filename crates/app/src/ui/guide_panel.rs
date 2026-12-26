@@ -71,8 +71,8 @@ impl Render for ResetHint {
         widgets::panel(theme, scale)
             .font(theme.font())
             .debug_selector(|| "guide-timer-hint".into())
-            .text_size(theme.px(theme::TEXT_MD, scale))
-            .text_color(theme.colors.body_text)
+            .text_size(theme.px(theme::TEXT_SUB, scale))
+            .text_color(theme.colors.muted_text)
             .whitespace_nowrap()
             .child(widgets::hint_pair(
                 &[widgets::HintInput::Hold(widgets::MousePart::Right)],
@@ -279,7 +279,7 @@ impl Render for GuidePanel {
             let marker = marked.then(|| {
                 if line.optional {
                     widgets::icon(widgets::Icon::Plus, marker_width)
-                        .text_color(theme.colors.dim_text)
+                        .text_color(theme.colors.muted_text)
                 } else {
                     widgets::diamond(false, theme, scale)
                 }
@@ -317,7 +317,7 @@ impl Render for GuidePanel {
             div()
                 .flex_shrink_0()
                 .whitespace_nowrap()
-                .text_size(theme.px(theme::TEXT_MD, scale))
+                .text_size(theme.px(theme::TEXT_SUB, scale))
                 .line_height(theme.px(15., scale))
                 .text_color(color)
         };
@@ -325,7 +325,7 @@ impl Render for GuidePanel {
         let timer = model.session.campaign_timer_display();
         if let Some(timer) = &timer {
             let color = match timer.status {
-                TimerStatus::Running | TimerStatus::Completed => theme.colors.bone,
+                TimerStatus::Running | TimerStatus::Completed => theme.colors.text,
                 TimerStatus::Stopped => theme.colors.muted_text,
             };
             let completed = match timer.status {
@@ -410,7 +410,7 @@ impl Render for GuidePanel {
         }
         if let Some(level) = next_pob {
             footer = footer.child(
-                small(theme.colors.body_text)
+                small(theme.colors.muted_text)
                     .debug_selector(|| "guide-next-pob".into())
                     .child(format!("PoB Lv.{level}")),
             );
@@ -438,7 +438,7 @@ impl Render for GuidePanel {
             .child(
                 drag_handle(
                     &self.areas,
-                    theme.colors.dim_text,
+                    theme.colors.muted_text,
                     theme,
                     scale,
                     move |event, cx| {

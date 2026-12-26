@@ -473,7 +473,7 @@ impl Render for CalibrateView {
             scale,
         )
         .px(theme.px(4., scale))
-        .text_size(theme.px(theme::TEXT_SM, scale))
+        .text_size(theme.px(theme::TEXT_SUB, scale))
         .debug_selector(|| "calibrate-move".into())
         .pressable(
             "calibrate-move",
@@ -512,8 +512,8 @@ impl Render for CalibrateView {
                             .flex_shrink_0()
                             .h(hint_height)
                             .line_height(hint_height)
-                            .text_size(theme.px(theme::TEXT_SM, scale))
-                            .text_color(theme.colors.dim_text)
+                            .text_size(theme.px(theme::TEXT_SUB, scale))
+                            .text_color(theme.colors.muted_text)
                             .child("그림처럼 글자만 감싸세요"),
                     )
             })
@@ -554,8 +554,8 @@ impl Render for CalibrateView {
                 SelectionHint::Next(text) => div()
                     .h(keys_height)
                     .line_height(hint_height)
-                    .text_size(theme.px(theme::TEXT_SM, scale))
-                    .text_color(theme.colors.dim_text)
+                    .text_size(theme.px(theme::TEXT_SUB, scale))
+                    .text_color(theme.colors.muted_text)
                     .child(text),
                 SelectionHint::Keys => div()
                     .flex()

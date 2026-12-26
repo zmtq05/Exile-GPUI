@@ -26,7 +26,7 @@ const WIDTH: f32 = 300.;
 const ROW_PADDING_Y: f32 = 5.;
 const ROW_GAP: f32 = 2.;
 const TITLE_LINE: f32 = theme::FONT_SIZE * 1.35;
-const SUB_LINE: f32 = theme::TEXT_SM * 1.35;
+const SUB_LINE: f32 = 15.;
 
 pub fn physical_size(font_size: u8, rows: usize) -> (u32, u32) {
     let whole = |base: f32| theme::whole_px(base, font_size);
@@ -164,7 +164,7 @@ impl Render for GuideSelect {
                 .h(theme.px(theme::BUTTON_HEIGHT, scale))
                 .px(theme.px(8., scale))
                 .rounded(theme.radius(theme::Radius::Control, scale))
-                .text_size(theme.px(theme::TEXT_MD, scale))
+                .text_size(theme.px(theme::TEXT_SUB, scale))
                 .child(widgets::icon(widgets::Icon::Plus, theme.px(14., scale)))
                 .child(
                     div()
@@ -175,7 +175,7 @@ impl Render for GuideSelect {
                     row.child(
                         div()
                             .ml_auto()
-                            .text_size(theme.px(theme::TEXT_SM, scale))
+                            .text_size(theme.px(theme::TEXT_SUB, scale))
                             .debug_selector(move || format!("{id}-full"))
                             .child(FULL),
                     )
@@ -243,11 +243,11 @@ fn slot_row(
     let parent = theme.over_white();
     let fill = if active { fills.selected } else { fills.hover };
     let base = parent.blend(fill);
-    let dim = theme.fg_on(base, theme.colors.dim_text);
-    let faint = |text: &'static str, size: f32, id: &'static str| {
+    let dim = theme.fg_on(base, theme.colors.muted_text);
+    let faint = |text: &'static str, id: &'static str| {
         div()
             .flex_shrink_0()
-            .text_size(theme.px(size, scale))
+            .text_size(theme.px(theme::TEXT_SUB, scale))
             .font_weight(FontWeight::NORMAL)
             .text_color(dim)
             .debug_selector(move || format!("guide-slot-{number}-{id}"))
@@ -267,20 +267,20 @@ fn slot_row(
                 .child(row.title.clone()),
         )
         .when(!row.writable, |line| {
-            line.child(faint("읽기 전용", theme::TEXT_XS, "read-only"))
+            line.child(faint("읽기 전용", "read-only"))
         })
         .when(!row.has_pob && row.has_raw_pob, |line| {
-            line.child(faint("PoB 읽기 오류", theme::TEXT_XS, "pob-error"))
+            line.child(faint("PoB 읽기 오류", "pob-error"))
         })
         .when(row.writable && !row.has_pob && !row.has_raw_pob, |line| {
-            line.child(faint(NO_POB, theme::TEXT_XS, "no-pob"))
+            line.child(faint(NO_POB, "no-pob"))
         })
         .child(div().flex_1())
         .when_some(row.league, |line, league| {
             line.child(
                 div()
                     .flex_shrink_0()
-                    .text_size(theme.px(theme::TEXT_SM, scale))
+                    .text_size(theme.px(theme::TEXT_SUB, scale))
                     .font_weight(FontWeight::NORMAL)
                     .text_color(dim)
                     .debug_selector(move || format!("guide-slot-{number}-league"))
@@ -297,7 +297,7 @@ fn slot_row(
         .gap(theme.px(10., scale))
         .h(theme.px(SUB_LINE, scale))
         .line_height(theme.px(SUB_LINE, scale))
-        .text_size(theme.px(theme::TEXT_SM, scale))
+        .text_size(theme.px(theme::TEXT_SUB, scale))
         .font_weight(FontWeight::NORMAL)
         .text_color(theme.fg_on(base, theme.colors.muted_text))
         .when_some(character, |line, name| {
@@ -310,7 +310,7 @@ fn slot_row(
             )
         })
         .when(no_character, |line| {
-            line.child(faint(status::NO_CHARACTER, theme::TEXT_SM, "no-character"))
+            line.child(faint(status::NO_CHARACTER, "no-character"))
         })
         .when_some(level, |line, level| {
             line.child(
@@ -330,7 +330,7 @@ fn slot_row(
                         .child(hint),
                 )
         });
-    widgets::rail_row(active, None, theme, scale)
+    widgets::list_row(active, theme, scale)
         .flex_col()
         .items_stretch()
         .flex_shrink_0()

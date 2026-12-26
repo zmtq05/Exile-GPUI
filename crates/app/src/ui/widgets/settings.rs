@@ -2,7 +2,7 @@ use gpui::{Div, FontWeight, Pixels, Rgba, SharedString, div, prelude::*};
 
 use super::{
     super::{keep_all::keep_all, theme::*},
-    controls::{ButtonKind, Look, Surface, selected_label, selection_rail},
+    controls::{ButtonKind, Look, Surface, selected_label},
     icons::{Icon, icon},
     notice::notice_icon,
     panel::section_title,
@@ -63,14 +63,18 @@ fn settings_control_look(
     look.apply(button)
 }
 
-/// 목록 아래에서 하나를 더하는, 너비를 채운 단추(R12).
-pub(crate) fn settings_add(label: &str, enabled: bool, theme: &Theme, scale: f32) -> Div {
-    let content = div()
+pub(crate) fn settings_add_label(label: &'static str, theme: &Theme, scale: f32) -> Div {
+    div()
         .flex()
         .items_center()
         .gap(theme.px(4., scale))
         .child(icon(Icon::Plus, theme.px(14., scale)))
-        .child(label.to_owned());
+        .child(label)
+}
+
+/// 목록 아래에서 하나를 더하는, 너비를 채운 단추(R12).
+pub(crate) fn settings_add(label: &'static str, enabled: bool, theme: &Theme, scale: f32) -> Div {
+    let content = settings_add_label(label, theme, scale);
     settings_control_content(content, ButtonKind::Normal.enabled(enabled), theme, scale)
         .w_full()
         .h(theme.px(30., scale))
@@ -95,8 +99,7 @@ pub(crate) fn settings_choice(selected: bool, theme: &Theme, scale: f32) -> Div 
         .rounded(theme.radius(Radius::Control, scale))
         .px(theme.px(8., scale))
         .when(selected, |row| {
-            selected_label(row.bg(theme.colors.settings_choice), theme)
-                .child(selection_rail(theme, scale))
+            selected_label(row.bg(theme.colors.settings_selected), theme)
         })
 }
 
@@ -234,7 +237,7 @@ pub(crate) fn settings_stepper_button(
             button.cursor_pointer().hover(|style| {
                 style
                     .bg(theme.colors.settings_control_hover)
-                    .text_color(theme.colors.bone)
+                    .text_color(theme.colors.text)
             })
         })
         .child(icon(
@@ -250,7 +253,7 @@ pub(crate) fn settings_stepper_value(theme: &Theme, scale: f32) -> Div {
         .justify_center()
         .w(theme.px(56., scale))
         .h(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
-        .text_color(theme.colors.bone)
+        .text_color(theme.colors.text)
 }
 
 /// 빼기, 값, 더하기를 한 면에 붙인다.
@@ -323,7 +326,7 @@ pub(crate) fn settings_key(face: KeyFace<'_>, clearable: bool, theme: &Theme, sc
             .apply(key)
     };
     match face {
-        KeyFace::Key(Some(label)) => filled(key).child(caps(label, theme.colors.bone)),
+        KeyFace::Key(Some(label)) => filled(key).child(caps(label, theme.colors.text)),
         KeyFace::Key(None) => filled(key)
             .text_color(theme.colors.muted_text)
             .child(crate::copy::status::NONE),
@@ -335,7 +338,7 @@ pub(crate) fn settings_key(face: KeyFace<'_>, clearable: bool, theme: &Theme, sc
             };
             key.border_color(border)
                 .bg(background)
-                .text_color(theme.colors.bone)
+                .text_color(theme.colors.text)
                 .child(match pressed {
                     Some(label) => caps(label, theme.colors.danger_text),
                     None => div().child(crate::copy::hotkey::PRESS),
@@ -358,10 +361,10 @@ pub(crate) fn settings_key_clear(group: SharedString, theme: &Theme, scale: f32)
         .justify_center()
         .w(theme.px(KEY_CLEAR_WIDTH, scale))
         .rounded(theme.radius(Radius::Key, scale))
-        .text_size(theme.px(TEXT_MD, scale))
+        .text_size(theme.px(TEXT_SUB, scale))
         .text_color(gpui::transparent_black())
         .group_hover(group, |style| style.text_color(theme.colors.muted_text))
-        .hover(|style| style.text_color(theme.colors.bone))
+        .hover(|style| style.text_color(theme.colors.text))
         .child(icon(Icon::Close, theme.px(14., scale)))
 }
 
@@ -415,7 +418,7 @@ pub(crate) fn settings_sub_rows(
 pub(crate) fn settings_title(label: impl Into<SharedString>, theme: &Theme, scale: f32) -> Div {
     section_title(label, theme, scale)
         .text_size(theme.px(FONT_SIZE, scale))
-        .text_color(theme.colors.bone)
+        .text_color(theme.colors.text)
 }
 
 /// 제목과 그 아래 줄로 된 한 구역. 줄 사이에 선을 긋지 않는다.
@@ -488,7 +491,7 @@ pub(crate) fn more_button(theme: &Theme, scale: f32) -> Div {
     row_icon_button(
         icon,
         true,
-        (theme.colors.settings_control_hover, theme.colors.bone),
+        (theme.colors.settings_control_hover, theme.colors.text),
         theme,
         scale,
     )
@@ -505,7 +508,7 @@ pub(crate) fn copy_button(copied: bool, enabled: bool, theme: &Theme, scale: f32
     row_icon_button(
         icon,
         enabled,
-        (theme.colors.settings_control_hover, theme.colors.bone),
+        (theme.colors.settings_control_hover, theme.colors.text),
         theme,
         scale,
     )
@@ -522,7 +525,7 @@ pub(crate) fn settings_single_row(theme: &Theme, scale: f32) -> Div {
 fn settings_secondary_style(theme: &Theme, scale: f32) -> Div {
     div()
         .text_color(theme.colors.muted_text)
-        .text_size(theme.px(TEXT_MD, scale))
+        .text_size(theme.px(TEXT_SUB, scale))
         .line_height(theme.px(16., scale))
 }
 

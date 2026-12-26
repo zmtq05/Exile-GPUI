@@ -321,9 +321,9 @@ impl Render for SettingsWindow {
                     .flex_shrink_0()
                     .py(theme.px(4., scale))
                     .px(theme.px(20., scale))
-                    .text_size(theme.px(theme::TEXT_XS, scale))
+                    .text_size(theme.px(theme::TEXT_SUB, scale))
                     .line_height(theme.px(16., scale))
-                    .text_color(theme.colors.dim_text)
+                    .text_color(theme.colors.muted_text)
                     .debug_selector(move || format!("settings-group-{label}")),
             );
             for &section in sections.iter().filter(|section| section.shown_in(game)) {
@@ -345,15 +345,14 @@ impl Render for SettingsWindow {
                         .rounded(theme.radius(theme::Radius::Control, scale))
                         .whitespace_nowrap()
                         .when(selected, |row| {
-                            widgets::selected_label(row.bg(theme.colors.settings_choice), theme)
-                                .child(widgets::selection_rail(theme, scale))
+                            widgets::selected_label(row.bg(theme.colors.settings_selected), theme)
                         })
-                        .when(off, |row| row.text_color(theme.colors.dim_text))
+                        .when(off, |row| row.text_color(theme.colors.muted_text))
                         .when(!selected, |row| {
                             row.hover(|style| {
                                 style
                                     .bg(theme.colors.settings_control_hover)
-                                    .text_color(theme.colors.bone)
+                                    .text_color(theme.colors.text)
                             })
                         })
                         .debug_selector(move || format!("settings-section-{}", section.label(game)))
@@ -390,7 +389,7 @@ impl Render for SettingsWindow {
                             row.child(
                                 div()
                                     .flex_shrink_0()
-                                    .text_size(theme.px(theme::TEXT_SM, scale))
+                                    .text_size(theme.px(theme::TEXT_SUB, scale))
                                     .font_weight(FontWeight::NORMAL)
                                     .text_color(theme.colors.warning_text)
                                     .debug_selector(move || {
@@ -409,8 +408,8 @@ impl Render for SettingsWindow {
                 .pt(theme.px(8., scale))
                 .border_t(border)
                 .border_color(theme.colors.line)
-                .text_size(theme.px(theme::TEXT_XS, scale))
-                .text_color(theme.colors.dim_text)
+                .text_size(theme.px(theme::TEXT_SUB, scale))
+                .text_color(theme.colors.muted_text)
                 .child(pack_version),
         );
         let frame = widgets::panel_frame(theme, scale)
@@ -549,9 +548,9 @@ impl Render for SettingsWindow {
                                         div()
                                             .flex_1()
                                             .min_w_0()
-                                            .text_size(theme.px(theme::TEXT_LG, scale))
+                                            .text_size(theme.px(theme::TEXT_HEAD, scale))
                                             .line_height(theme.px(26., scale))
-                                            .text_color(theme.colors.bone)
+                                            .text_color(theme.colors.text)
                                             .debug_selector(|| "settings-page-title".into())
                                             .child(selected_section.label(self.game())),
                                     )

@@ -1554,6 +1554,39 @@ fn palette_scanners_distinguish_fields_from_helpers_and_text_colors() {
     }
 }
 
+fn left_accent(code: &str) -> bool {
+    static LEFT_ACCENT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(concat!(
+            r"\bselection_rail\b",
+            r"|\.border_l(?:_\d+)?\([^;{}]*\.border_color\((?:\w+\.)*(?:accent|settings_selected|warning|danger|rail)(?:_\w+)?\b",
+            r"|\.left_0\(\)[^;{}]*\.w\((?:theme::|theme\.)?px\([123]\.?,[^;]*\.bg\((?:\w+\.)*accent\b",
+        )).unwrap()
+    });
+    LEFT_ACCENT.is_match(&code.split_whitespace().collect::<String>())
+}
+
+#[test]
+fn left_accent_scanner_allows_columns_and_indentation() {
+    for bad in [
+        "widgets::selection_rail(theme, scale)",
+        ".border_l(theme::border_width(scale))\n .border_color(theme.colors.accent)",
+        ".border_l(px(2., scale)).border_color(look.rail)",
+        ".left_0().top_0().bottom_0().w(theme::px(3., scale)).bg(colors.accent)",
+    ] {
+        assert!(left_accent(bad), "{bad}");
+    }
+    for good in [
+        ".when(right_col, |cell| cell.border_l(border)).border_color(theme.colors.line)",
+        "cell.border_l(theme::border_width(scale)).border_color(theme.colors.line)",
+        ".pl(theme.px(16., scale)).border_l(border_width(scale)).border_color(theme.colors.line_strong)",
+        ".border_l(line).border_r(line).border_color(gpui::transparent_black())",
+        ".left_0().w(relative(fill)).bg(theme.colors.accent)",
+        ".border_b(px(2., scale)).border_color(theme.colors.accent)",
+    ] {
+        assert!(!left_accent(good), "{good}");
+    }
+}
+
 #[test]
 fn ui_text_colors_and_palette_follow_design_tokens() {
     let root = repo_root();
@@ -1581,6 +1614,11 @@ fn ui_text_colors_and_palette_follow_design_tokens() {
         }
         if code.contains("gpui::white()") {
             violations.push(format!("{rel}: gpui::white() 대신 팔레트 색을 씁니다"));
+        }
+        if left_accent(&code) {
+            violations.push(format!(
+                "{rel}: 선택한 항목은 왼쪽 막대 대신 면과 글자 굵기로 구분합니다"
+            ));
         }
         if SCALED_RAIL.is_match(&code) {
             violations.push(format!(

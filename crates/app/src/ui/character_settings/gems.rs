@@ -58,12 +58,12 @@ pub(crate) fn list(
     bind: impl Fn(Div, CharacterEvent, gpui::ElementId) -> gpui::Stateful<Div>,
 ) -> Div {
     let theme = cx.global::<Theme>();
-    let list = div().flex().flex_col().text_color(theme.colors.body_text);
+    let list = div().flex().flex_col().text_color(theme.colors.muted_text);
     let Some(plan) = session.active_plan().filter(|plan| !plan.gems.is_empty()) else {
         return widgets::empty_state("획득할 젬 없음", theme, scale)
             .py_0()
             .text_left()
-            .text_color(theme.colors.body_text);
+            .text_color(theme.colors.muted_text);
     };
     let mut visible = plan
         .gems

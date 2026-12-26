@@ -256,8 +256,7 @@ impl Render for SearchMenu {
         };
         let narrow = window.viewport_size().width <= gpui::px(160.);
         let row_base = |index: usize, category: &str| {
-            let group = SharedString::from(format!("sr{index}"));
-            widgets::rail_row(false, Some(group), theme, scale)
+            widgets::list_row(false, theme, scale)
                 .flex_shrink_0()
                 .h(theme.px(ROW_HEIGHT, scale))
                 .px(theme.px(10., scale))
@@ -269,7 +268,7 @@ impl Render for SearchMenu {
                             .w(theme.px(56., scale))
                             .flex_shrink_0()
                             .truncate()
-                            .text_size(theme.px(theme::TEXT_XS, scale))
+                            .text_size(theme.px(theme::TEXT_SUB, scale))
                             .text_color(theme.colors.muted_text)
                             .debug_selector(move || format!("search-row-category-{index}"))
                             .child(SharedString::from(single_line(category))),
@@ -291,10 +290,10 @@ impl Render for SearchMenu {
                 .flex_shrink_0()
                 .h(theme.px(HEADER_HEIGHT, scale))
                 .px(theme.px(6., scale))
-                .text_size(theme.px(theme::TEXT_SM, scale))
+                .text_size(theme.px(theme::TEXT_SUB, scale))
                 .line_height(theme.px(15., scale))
                 .font_weight(FontWeight::BOLD)
-                .text_color(theme.colors.dim_text)
+                .text_color(theme.colors.muted_text)
         };
         let render_row = |(index, row): (usize, &MenuRow)| match row {
             MenuRow::Header(name) => header()
@@ -354,7 +353,7 @@ impl Render for SearchMenu {
                             .px(theme.px(5., scale))
                             .rounded(theme.radius(theme::Radius::Control, scale))
                             .bg(theme.colors.warning_bg)
-                            .text_size(theme.px(theme::TEXT_SM, scale))
+                            .text_size(theme.px(theme::TEXT_SUB, scale))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.colors.warning_text)
                             .debug_selector(move || format!("search-row-needed-{index}"))
@@ -403,7 +402,7 @@ impl Render for SearchMenu {
             .child(
                 widgets::icon(widgets::Icon::Search, theme.px(14., scale))
                     .text_size(theme.px(theme::FONT_SIZE, scale))
-                    .text_color(theme.colors.dim_text),
+                    .text_color(theme.colors.muted_text),
             )
             .child(
                 div()
@@ -411,7 +410,7 @@ impl Render for SearchMenu {
                     .min_w_0()
                     .truncate()
                     .text_size(theme.px(theme::FONT_SIZE, scale))
-                    .text_color(theme.colors.bone)
+                    .text_color(theme.colors.text)
                     .child(self.context.title.clone()),
             );
         let has_items = self

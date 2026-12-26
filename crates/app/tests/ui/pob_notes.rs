@@ -113,6 +113,7 @@ fn tab_opens_notes_at_the_current_act_section() {
     let current = cx.debug_bounds("pob-notes-current").unwrap();
     let act_two = cx.debug_bounds("pob-notes-section-2").unwrap();
     assert!(act_two.contains(&current.center()));
+    assert_eq!(current.size.width, act_two.size.width);
     let panel = cx.debug_bounds("pob-notes-panel").unwrap();
     assert!(
         act_two.origin.y - panel.origin.y < px(80.),

@@ -618,10 +618,10 @@ impl CharacterSettings {
                     .min_w_0()
                     .max_w(gpui::relative(0.5))
                     .whitespace_nowrap()
-                    .text_size(theme.px(theme::TEXT_SM, scale))
+                    .text_size(theme.px(theme::TEXT_SUB, scale))
                     .font_weight(FontWeight::NORMAL)
                     .text_color(if selected {
-                        theme.colors.body_text
+                        theme.colors.text
                     } else {
                         theme.colors.muted_text
                     })
@@ -643,7 +643,7 @@ impl CharacterSettings {
                             .child(status),
                     ),
             );
-        let base = widgets::settings_choice(false, theme, scale);
+        let base = widgets::settings_choice(selected, theme, scale);
         widgets::settings_control_hover(base, selected, theme)
             .pl_0()
             .pr_0()
@@ -651,10 +651,7 @@ impl CharacterSettings {
             .min_w_0()
             .gap_0()
             .when(selected, |row| {
-                widgets::selected_label(row.bg(theme.colors.settings_choice), theme).child(
-                    widgets::selection_rail(theme, scale)
-                        .debug_selector(move || format!("character-slot-rail-{number}")),
-                )
+                row.debug_selector(move || format!("character-slot-selected-{number}"))
             })
             .on_mouse_down(
                 MouseButton::Right,
@@ -835,7 +832,7 @@ impl CharacterSettings {
                         .min_w_0()
                         .truncate()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.colors.bone)
+                        .text_color(theme.colors.text)
                         .debug_selector({
                             let title = title.clone();
                             move || format!("character-pob-title:{title}")
@@ -845,15 +842,15 @@ impl CharacterSettings {
             if let Some(counts) = gems {
                 info = info.child(match counts {
                     Some((acquired, total)) => div()
-                        .text_size(theme.px(theme::TEXT_MD, scale))
-                        .text_color(theme.colors.dim_text)
+                        .text_size(theme.px(theme::TEXT_SUB, scale))
+                        .text_color(theme.colors.muted_text)
                         .debug_selector(move || {
                             format!("character-gems-summary:{acquired}/{total}")
                         })
                         .child(format!("젬 {acquired}/{total} 획득")),
                     None => div()
-                        .text_size(theme.px(theme::TEXT_MD, scale))
-                        .text_color(theme.colors.dim_text)
+                        .text_size(theme.px(theme::TEXT_SUB, scale))
+                        .text_color(theme.colors.muted_text)
                         .debug_selector(|| "character-gems-empty".into())
                         .child("획득할 젬 없음"),
                 });
@@ -934,9 +931,9 @@ impl CharacterSettings {
                                 div()
                                     .flex_shrink_0()
                                     .whitespace_nowrap()
-                                    .text_size(theme.px(theme::TEXT_SM, scale))
+                                    .text_size(theme.px(theme::TEXT_SUB, scale))
                                     .font_weight(FontWeight::NORMAL)
-                                    .text_color(theme.colors.body_text)
+                                    .text_color(theme.colors.muted_text)
                                     .debug_selector(|| {
                                         format!("character-active-guide-status:{status}")
                                     })
@@ -1092,7 +1089,7 @@ impl CharacterSettings {
                     .whitespace_nowrap()
                     .child(
                         widgets::settings_title(title, theme, scale)
-                            .text_color(theme.colors.body_text)
+                            .text_color(theme.colors.muted_text)
                             .flex_1(),
                     )
                     .child(
@@ -1136,7 +1133,7 @@ impl CharacterSettings {
                     .when_some(start, |label, level| {
                         label.child(
                             widgets::level_label(level, theme, scale)
-                                .text_color(theme.colors.dim_text)
+                                .text_color(theme.colors.muted_text)
                                 .debug_selector(move || selector),
                         )
                     })

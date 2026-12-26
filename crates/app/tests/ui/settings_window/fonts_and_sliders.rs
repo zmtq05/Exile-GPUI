@@ -24,6 +24,23 @@ fn theme_preset_click_repaints_and_saves_without_closing_settings() {
             assert_eq!(theme.overlay_opacity, 55);
         });
         opened.cx.run_until_parked();
+        let center = opened.cx.debug_bounds(selector).unwrap().center();
+        opened.cx.update(|window, cx| {
+            let center = center.scale(window.scale_factor());
+            let accent = gpui::Background::from(cx.global::<Theme>().colors.accent);
+            assert!(
+                window.painted_quads().iter().any(|quad| {
+                    let corners = &quad.corner_radii;
+                    quad.background == accent
+                        && quad.bounds.contains(&center)
+                        && corners.top_left.0 > 0.
+                        && corners.top_right.0 > 0.
+                        && corners.bottom_left.0 > 0.
+                        && corners.bottom_right.0 > 0.
+                }),
+                "{selector}"
+            );
+        });
         let saved = std::fs::read_to_string(&path).unwrap();
         assert_eq!(
             Settings::parse(&path, &saved).unwrap().ui.theme_preset,

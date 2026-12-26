@@ -100,7 +100,7 @@ fn table_block(table: &InputTable, theme: &Theme, scale: f32) -> Div {
                 .child(
                     div()
                         .pb(theme.px(4., scale))
-                        .text_color(theme.colors.dim_text)
+                        .text_color(theme.colors.muted_text)
                         .child(*title),
                 )
         })
@@ -118,7 +118,7 @@ fn table_block(table: &InputTable, theme: &Theme, scale: f32) -> Div {
     let grid = div()
         .flex()
         .gap_x(theme.px(COLUMN_GAP, scale))
-        .text_size(theme.px(theme::TEXT_MD, scale))
+        .text_size(theme.px(theme::TEXT_SUB, scale))
         .line_height(theme.px(12. * 1.35, scale))
         .children(columns);
     if table.rows.is_empty() {
@@ -126,7 +126,7 @@ fn table_block(table: &InputTable, theme: &Theme, scale: f32) -> Div {
             widgets::empty_state("기록 없음", theme, scale)
                 .py_0()
                 .text_left()
-                .text_size(theme.px(theme::TEXT_MD, scale)),
+                .text_size(theme.px(theme::TEXT_SUB, scale)),
         )
     } else {
         grid

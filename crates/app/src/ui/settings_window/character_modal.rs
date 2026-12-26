@@ -110,9 +110,9 @@ impl SettingsWindow {
                             .gap(theme.px(8., scale))
                             .child(
                                 div()
-                                    .text_size(theme.px(theme::TEXT_LG, scale))
+                                    .text_size(theme.px(theme::TEXT_HEAD, scale))
                                     .font_weight(FontWeight::BOLD)
-                                    .text_color(theme.colors.bone)
+                                    .text_color(theme.colors.text)
                                     .child(feature::GEM_PLAN),
                             )
                             .child(
@@ -134,8 +134,8 @@ impl SettingsWindow {
             .child(
                 div()
                     .truncate()
-                    .text_size(theme.px(theme::TEXT_SM, scale))
-                    .text_color(theme.colors.body_text)
+                    .text_size(theme.px(theme::TEXT_SUB, scale))
+                    .text_color(theme.colors.muted_text)
                     .child(format!("{}. {}", slot.number, single_line(&slot.label))),
             )
             .when(!writable, |header| {
@@ -176,7 +176,7 @@ impl SettingsWindow {
         let count = |items: &[Bonus]| items.iter().filter(|b| selected.contains(b.id)).count();
         let checked = count(BONUSES);
         let total = max_selectable_count();
-        let small = theme.px(theme::TEXT_SM, scale);
+        let small = theme.px(theme::TEXT_SUB, scale);
         let gap = theme.px(6., scale);
         let padding = theme.px(14., scale);
         let header = div()
@@ -186,15 +186,15 @@ impl SettingsWindow {
             .gap(gap)
             .p(padding)
             .text_size(small)
-            .text_color(theme.colors.body_text)
+            .text_color(theme.colors.muted_text)
             .child(
                 div()
                     .flex()
                     .items_center()
                     .justify_between()
-                    .text_size(theme.px(theme::TEXT_LG, scale))
+                    .text_size(theme.px(theme::TEXT_HEAD, scale))
                     .font_weight(FontWeight::BOLD)
-                    .text_color(theme.colors.bone)
+                    .text_color(theme.colors.text)
                     .child(feature::CAMPAIGN_BONUSES)
                     .child(
                         div()
@@ -223,7 +223,7 @@ impl SettingsWindow {
             .gap(gap)
             .px(padding)
             .pb(padding)
-            .text_color(theme.colors.body_text);
+            .text_color(theme.colors.muted_text);
         for bonuses in BONUSES.chunk_by(|a, b| a.act == b.act) {
             let act = bonuses[0].act;
             list = list.child(

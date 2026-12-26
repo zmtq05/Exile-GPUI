@@ -305,10 +305,10 @@ impl Render for AcquireView {
         let close = Rc::clone(&self.input);
         let count_badge = div()
             .debug_selector(move || format!("acquire-header-count:{checked}/{total}"))
-            .text_size(theme.px(theme::TEXT_SM, scale))
+            .text_size(theme.px(theme::TEXT_SUB, scale))
             .font_weight(gpui::FontWeight::BOLD)
             .text_color(if checked == total && total > 0 {
-                theme.colors.bone
+                theme.colors.text
             } else {
                 theme.colors.muted_text
             })
@@ -343,7 +343,7 @@ impl Render for AcquireView {
                     .min_w_0()
                     .truncate()
                     .text_color(theme.colors.muted_text)
-                    .text_size(theme.px(theme::TEXT_SM, scale))
+                    .text_size(theme.px(theme::TEXT_SUB, scale))
                     .debug_selector(|| format!("gem-attributes-{summary}"))
                     .child(summary),
             );

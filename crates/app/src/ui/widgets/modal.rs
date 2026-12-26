@@ -51,5 +51,5 @@ pub(crate) fn modal_card(theme: &Theme, scale: f32) -> Div {
 pub(crate) fn with_esc_keycap(button: Div, theme: &Theme, scale: f32) -> Div {
     button
         .gap(theme.px(5., scale))
-        .child(keycap_sm("ESC", theme, scale).text_color(theme.colors.dim_text))
+        .child(keycap_sm("ESC", theme, scale).text_color(theme.colors.muted_text))
 }

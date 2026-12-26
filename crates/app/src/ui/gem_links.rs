@@ -80,7 +80,7 @@ impl GemLabel {
             .when(self.target, |line| {
                 line.bg(widgets::Surface::Overlay.fills(theme).rest)
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme.colors.bone)
+                    .text_color(theme.colors.text)
             })
             .child({
                 let name = self.name.clone();
@@ -96,7 +96,7 @@ impl GemLabel {
                     .min_w_0()
                     .whitespace_nowrap()
                     .truncate()
-                    .when(locked, |name| name.text_color(theme.colors.body_text))
+                    .when(locked, |name| name.text_color(theme.colors.muted_text))
                     .child(self.name.clone()),
             )
             .when(locked, |line| {
@@ -411,8 +411,8 @@ impl Render for GemLinksView {
                             block.child(
                                 widgets::section_title(heading, theme, scale)
                                     .debug_selector(move || format!("gem-links-group-{selector}"))
-                                    .text_size(theme.px(theme::TEXT_SM, scale))
-                                    .text_color(theme.colors.body_text)
+                                    .text_size(theme.px(theme::TEXT_SUB, scale))
+                                    .text_color(theme.colors.muted_text)
                                     .whitespace_nowrap()
                                     .truncate(),
                             )

@@ -145,12 +145,12 @@ impl EssenceTableView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_color(theme.colors.dim_text)
+                    .text_color(theme.colors.muted_text)
                     .child(keep_all(&row.label))
                     .into_any_element(),
                 cell(true)
                     .debug_selector(move || format!("essence-value-{index}"))
-                    .text_color(theme.colors.dim_text)
+                    .text_color(theme.colors.muted_text)
                     .child(keep_all(next))
                     .into_any_element(),
             ];
@@ -195,7 +195,7 @@ impl EssenceTableView {
                                 .flex_shrink_0()
                                 .whitespace_nowrap()
                                 .debug_selector(move || format!("essence-next-tier-{index}"))
-                                .text_size(theme.px(theme::TEXT_SM, scale))
+                                .text_size(theme.px(theme::TEXT_SUB, scale))
                                 .text_color(theme.colors.muted_text)
                                 .child(next_tier_label),
                         )
@@ -203,7 +203,7 @@ impl EssenceTableView {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .text_color(theme.colors.bone)
+                                .text_color(theme.colors.text)
                                 .child(keep_all(next)),
                         ),
                 )

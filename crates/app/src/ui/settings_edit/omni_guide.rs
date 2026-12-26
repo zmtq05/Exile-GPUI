@@ -387,7 +387,7 @@ impl SettingsWindow {
             theme,
             scale,
         )
-        .hover(|style| style.text_color(theme.colors.bone))
+        .hover(|style| style.text_color(theme.colors.text))
         .debug_selector(move || format!("settings-omni-guide:{open}"))
         .pressable(
             "settings-omni-guide",
@@ -462,7 +462,7 @@ impl SettingsWindow {
             .mt(theme.px(6., scale))
             .mb(theme.px(2., scale))
             .px(theme.px(4., scale))
-            .text_color(theme.colors.bone)
+            .text_color(theme.colors.text)
             .into_any_element();
         std::iter::once(title)
             .chain(rows.into_iter().map(|row| {
@@ -481,7 +481,7 @@ impl SettingsWindow {
                     .min_h(theme.px(26., scale))
                     .px(theme.px(4., scale))
                     .rounded(theme.radius(theme::Radius::Control, scale))
-                    .text_size(theme.px(theme::TEXT_MD, scale))
+                    .text_size(theme.px(theme::TEXT_SUB, scale))
                     .debug_selector(move || selector)
                     .when(has_pictures, |line| {
                         line.child(
@@ -496,7 +496,7 @@ impl SettingsWindow {
                         div()
                             .w(theme.px(130., scale))
                             .flex_shrink_0()
-                            .text_color(theme.colors.bone)
+                            .text_color(theme.colors.text)
                             .child(keep_all(row.opens)),
                     )
                     // 상태가 없어도 자리를 두어 줄마다 여는 창의 자리가 같다.

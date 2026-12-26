@@ -32,7 +32,7 @@ fn collapsed_toggle(theme: &Theme, scale: f32) -> gpui::Div {
         scale,
     )
     .px(theme.px(8., scale))
-    .text_size(theme.px(theme::TEXT_MD, scale))
+    .text_size(theme.px(theme::TEXT_SUB, scale))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -139,12 +139,12 @@ fn note_line(line: &NoteLine, heading: bool, theme: &Theme, scale: f32) -> gpui:
         .flex()
         .flex_wrap()
         .min_h(theme.px(17., scale))
-        .text_size(theme.px(theme::TEXT_MD, scale))
+        .text_size(theme.px(theme::TEXT_SUB, scale))
         .line_height(theme.px(17., scale))
-        .text_color(theme.colors.body_text)
+        .text_color(theme.colors.muted_text)
         .when(heading, |line| {
             line.font_weight(FontWeight::BOLD)
-                .text_color(theme.colors.bone)
+                .text_color(theme.colors.text)
         })
         .when(!empty, |div| {
             div.children(line.iter().map(|span| {
@@ -196,22 +196,15 @@ impl Render for PobNotesView {
                     let is_current = current == Some(index);
                     div()
                         .debug_selector(move || format!("pob-notes-section-{index}"))
-                        .relative()
-                        .pl(theme.px(10., scale))
-                        .child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .top_0()
-                                .bottom_0()
-                                .w(theme::px(3., scale))
-                                .when(is_current, |rail| {
-                                    rail.bg(theme.colors.accent)
-                                        .debug_selector(|| "pob-notes-current".into())
-                                }),
-                        )
                         .children(section.lines.iter().enumerate().map(|(line, text)| {
                             note_line(text, line == 0 && section.key.is_some(), theme, scale)
+                                .px(theme.px(5., scale))
+                                .when(is_current && line == 0, |title| {
+                                    title
+                                        .bg(widgets::Surface::Overlay.fills(theme).selected)
+                                        .rounded(theme.radius(theme::Radius::Control, scale))
+                                        .debug_selector(|| "pob-notes-current".into())
+                                })
                         }))
                 }))
                 .on_children_prepainted(move |bounds, _, cx| {

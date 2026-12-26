@@ -346,7 +346,7 @@ impl PillMetrics {
 /// 키 배지의 글자는 게임 위 밝은 글자에 쓰는 대비 보정에서 제외한다.
 pub(super) fn key_pill_colors(theme: &Theme) -> (Rgba, Rgba) {
     (
-        theme.colors.bone.alpha(theme.background().a),
+        theme.colors.text.alpha(theme.background().a),
         theme.colors.on_accent,
     )
 }

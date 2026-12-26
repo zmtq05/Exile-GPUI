@@ -80,13 +80,11 @@ pub(crate) fn rich_line(
     theme: &Theme,
     scale: f32,
 ) -> Div {
-    let font_size = f32::from(theme.font_size) - if sub { 2. } else { 0. };
-    let line_height = px(font_size * (LINE_HEIGHT / FONT_SIZE), scale);
+    let font_size = theme.px(if sub { TEXT_SUB } else { FONT_SIZE }, scale);
+    let line_height = font_size * (LINE_HEIGHT / FONT_SIZE);
     let row = div()
         .min_w_0()
-        .when(sub, |row| {
-            row.text_size(px(font_size, scale)).line_height(line_height)
-        })
+        .when(sub, |row| row.text_size(font_size).line_height(line_height))
         .text_color(if muted {
             theme.colors.muted_text
         } else {
@@ -124,7 +122,7 @@ pub(crate) fn rich_line(
             SpanKind::Direction => {
                 let arrow = spans.next().unwrap();
                 row = row.child(
-                    icon(direction_icon(&arrow.text), px(font_size, scale))
+                    icon(direction_icon(&arrow.text), font_size)
                         .text_color(theme.span_color(SpanKind::Direction)),
                 );
             }

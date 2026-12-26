@@ -791,7 +791,7 @@ impl CheatSheetView {
                 div()
                     .flex_shrink_0()
                     .truncate()
-                    .text_color(theme.colors.dim_text)
+                    .text_color(theme.colors.muted_text)
                     .debug_selector({
                         let filename = filename.clone();
                         move || format!("cheatsheet-user-file:{filename}")
@@ -832,7 +832,7 @@ fn user_sheet_hint(count: usize, theme: &Theme, scale: f32) -> Div {
 
 pub fn rank_color(rank: RewardRank, theme: &Theme) -> Rgba {
     match rank {
-        RewardRank::First => theme.colors.bone,
+        RewardRank::First => theme.colors.text,
         RewardRank::Second => theme.colors.warning_text,
         RewardRank::Third => theme.colors.info_text,
         RewardRank::Avoid => theme.colors.danger_text,
@@ -852,7 +852,7 @@ impl Render for SheetTooltip {
             .text_system()
             .shape_line(
                 text.clone(),
-                theme.px(theme::TEXT_MD, scale),
+                theme.px(theme::TEXT_SUB, scale),
                 &[style.to_run(text.len())],
                 None,
             )
@@ -862,7 +862,7 @@ impl Render for SheetTooltip {
         // 툴팁은 루트 뷰 바깥 레이어에서 그려지므로 글꼴을 직접 지정한다.
         widgets::panel(theme, scale)
             .font(theme.font())
-            .text_size(theme.px(theme::TEXT_MD, scale))
+            .text_size(theme.px(theme::TEXT_SUB, scale))
             .text_color(theme.colors.text)
             .debug_selector({
                 let full = self.0.clone();
@@ -925,7 +925,7 @@ fn cell_value(
         .child(
             div()
                 .min_w_0()
-                .text_size(theme.px(theme::TEXT_MD, scale))
+                .text_size(theme.px(theme::TEXT_SUB, scale))
                 .child(keep_all(cell.text)),
         )
 }
@@ -1019,13 +1019,13 @@ fn sheet_row(style: &SheetStyle<'_>, row: &SheetRow, target: Option<RankTarget<'
                     div()
                         .debug_selector(move || format!("cheat-sheet-row-{name}"))
                         .font_weight(FontWeight::BOLD)
-                        .text_color(theme.colors.bone)
+                        .text_color(theme.colors.text)
                         .child(keep_all(name)),
                 )
                 .when(!row.subtitle.is_empty(), |col| {
                     col.child(
                         div()
-                            .text_size(theme.px(theme::TEXT_SM, scale))
+                            .text_size(theme.px(theme::TEXT_SUB, scale))
                             .text_color(theme.colors.muted_text)
                             .child(keep_all(row.subtitle)),
                     )
@@ -1051,8 +1051,8 @@ fn sheet_row(style: &SheetStyle<'_>, row: &SheetRow, target: Option<RankTarget<'
                                 div()
                                     .w(theme.px(90., scale))
                                     .flex_shrink_0()
-                                    .text_size(theme.px(theme::TEXT_SM, scale))
-                                    .text_color(theme.colors.dim_text)
+                                    .text_size(theme.px(theme::TEXT_SUB, scale))
+                                    .text_color(theme.colors.muted_text)
                                     .child(keep_all(cell.header)),
                             )
                             .child(cell_element(col, cell))
@@ -1168,7 +1168,7 @@ impl Render for CheatSheetView {
             )
             .h(theme.px(24., scale))
             .px(theme.px(8., scale))
-            .text_size(theme.px(theme::TEXT_SM, scale))
+            .text_size(theme.px(theme::TEXT_SUB, scale))
             .whitespace_nowrap()
             .debug_selector(|| "cheat-sheet-paste".into())
             .pressable(
@@ -1383,7 +1383,7 @@ impl Render for CheatSheetView {
                         .pb(theme.px(5., scale))
                         .border_b(theme::border_width(scale))
                         .border_color(theme.colors.line_strong)
-                        .text_size(theme.px(theme::TEXT_SM, scale))
+                        .text_size(theme.px(theme::TEXT_SUB, scale))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.colors.muted_text)
                         .child(div().w(name_width).flex_shrink_0().child(
@@ -1458,7 +1458,7 @@ impl Render for CheatSheetView {
             });
         let reset_button = customized.then(|| {
             let base = widgets::button("", ButtonKind::Danger, theme, scale)
-                .text_size(theme.px(theme::TEXT_SM, scale));
+                .text_size(theme.px(theme::TEXT_SUB, scale));
             self.reset_hold.button(
                 base,
                 HoldButton {
@@ -1485,7 +1485,7 @@ impl Render for CheatSheetView {
                     .child(legend_mark(
                         RewardRank::First,
                         if trials { "중요" } else { "우선 배치" },
-                        theme.colors.bone,
+                        theme.colors.text,
                         theme,
                         scale,
                     ))
@@ -1528,8 +1528,8 @@ impl Render for CheatSheetView {
             footer
                 .px(theme.px(14., scale))
                 .gap(theme.px(10., scale))
-                .text_size(theme.px(theme::TEXT_SM, scale))
-                .text_color(theme.colors.dim_text)
+                .text_size(theme.px(theme::TEXT_SUB, scale))
+                .text_color(theme.colors.muted_text)
                 .debug_selector(|| "cheatsheet-legend".into())
                 .child(widgets::footer_line(paste_error, legend, theme, scale))
                 .children(reset_button)

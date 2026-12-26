@@ -884,10 +884,10 @@ fn guide_rename_ends_when_another_slot_is_selected() {
     opened.cx.run_until_parked();
     opened.click("character-slot-2");
     assert!(!input.read_with(opened.cx, |input, _| input.is_composing()));
-    assert!(opened.shows("character-slot-rail-2"));
+    assert!(opened.shows("character-slot-selected-2"));
     assert!(!opened.shows("character-rename-input"));
     opened.click("character-slot-1");
-    assert!(opened.shows("character-slot-rail-1"));
+    assert!(opened.shows("character-slot-selected-1"));
     assert!(opened.shows("character-slot-name-1:1. Edited first guide끝"));
 
     right_click(&mut opened, "character-slot-2");
@@ -895,7 +895,7 @@ fn guide_rename_ends_when_another_slot_is_selected() {
     opened.cx.simulate_keystrokes("ctrl-a");
     opened.cx.simulate_input("Edited second guide");
     opened.cx.simulate_keystrokes("enter");
-    assert!(opened.shows("character-slot-rail-1"));
+    assert!(opened.shows("character-slot-selected-1"));
     assert!(opened.shows("character-slot-name-2:2. Edited second guide"));
 }
 

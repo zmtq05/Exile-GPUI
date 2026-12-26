@@ -122,8 +122,8 @@ impl Render for PoelabHint {
         widgets::panel(theme, scale)
             .font(theme.font())
             .debug_selector(|| "lab-poelab-hint".into())
-            .text_size(theme.px(theme::TEXT_MD, scale))
-            .text_color(theme.colors.body_text)
+            .text_size(theme.px(theme::TEXT_SUB, scale))
+            .text_color(theme.colors.muted_text)
             .whitespace_nowrap()
             .child("Poelab 열기")
     }
@@ -206,7 +206,7 @@ impl Render for LabView {
                             )
                             .hover(move |room| {
                                 room.border(theme::border_width(dpi))
-                                    .border_color(theme.colors.bone)
+                                    .border_color(theme.colors.text)
                             })
                             .on_hover(cx.listener(move |view, hovered: &bool, _, cx| {
                                 if *hovered {
@@ -322,11 +322,11 @@ impl Render for LabView {
                     .justify_center()
                     .child(
                         widgets::icon(widgets::Icon::Browser, theme::px(LINK_ICON, dpi))
-                            .text_color(theme.colors.bone)
+                            .text_color(theme.colors.text)
                             .debug_selector(|| "lab-poelab-icon".into()),
                     )
                     .cursor_pointer()
-                    .hover(|button| button.border_color(theme.colors.bone))
+                    .hover(|button| button.border_color(theme.colors.text))
                     // 그림이 없으면 창이 단추 크기뿐이라 툴팁이 단추를 덮는다.
                     .pressable(
                         "lab-poelab",

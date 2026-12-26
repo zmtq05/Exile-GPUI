@@ -453,7 +453,7 @@ impl Render for PinnedNotepadView {
                                             .min_w_0()
                                             .truncate()
                                             .text_size(theme.px(theme::FONT_SIZE, scale))
-                                            .text_color(theme.colors.bone)
+                                            .text_color(theme.colors.text)
                                             .debug_selector(|| {
                                                 format!("pinned-note:{}", tab.title)
                                             }),
@@ -464,7 +464,7 @@ impl Render for PinnedNotepadView {
                                         title.child(
                                             drag_handle(
                                                 &self.areas,
-                                                theme.colors.dim_text,
+                                                theme.colors.muted_text,
                                                 theme,
                                                 scale,
                                                 move |event, cx| {
@@ -545,7 +545,7 @@ impl Render for QuickNoteView {
                 ..theme::QUICK_NOTE_BACKGROUND
             })
             .text_color(theme::QUICK_NOTE_TEXT)
-            .text_size(theme.px(theme::TEXT_LG, scale))
+            .text_size(theme.px(theme::TEXT_HEAD, scale))
             .px(theme.px(QUICK_NOTE_PADDING, scale))
             .map(|panel| match draft {
                 Some(draft) => panel.child(quick_draft(draft, theme, scale)),
@@ -580,7 +580,7 @@ fn quick_draft(draft: &QuickDraft, theme: &Theme, scale: f32) -> Div {
             div()
                 .flex_shrink_0()
                 .w(theme.px(18., scale))
-                .text_size(theme.px(theme::TEXT_SM, scale))
+                .text_size(theme.px(theme::TEXT_SUB, scale))
                 .text_color(theme::QUICK_NOTE_HINT)
                 .child(language),
         )
@@ -865,7 +865,7 @@ impl Render for AlarmView {
                             .px(theme.px(8., scale))
                             .max_w(theme.px(126., scale))
                             .rounded(theme.radius(theme::Radius::Control, scale))
-                            .text_size(theme.px(theme::TEXT_MD, scale))
+                            .text_size(theme.px(theme::TEXT_SUB, scale))
                             .line_height(theme.px(14., scale))
                             .child(
                                 div()
@@ -907,7 +907,7 @@ impl Render for AlarmView {
         let draft_color = theme.fg_on(parent.blend(cell_bg), draft_color);
         let draft_text = |text: String| {
             div()
-                .text_size(theme.px(theme::TEXT_LG, scale))
+                .text_size(theme.px(theme::TEXT_HEAD, scale))
                 .font_weight(FontWeight::BOLD)
                 .text_color(draft_color)
                 .child(text)
@@ -951,14 +951,11 @@ impl Render for AlarmView {
                             cx.stop_propagation();
                         }))
                         .child(arrow(true))
-                        .child(
-                            draft_text(digit.to_string())
-                                .line_height(theme.px(theme::TEXT_LG, scale)),
-                        )
+                        .child(draft_text(digit.to_string()).line_height(theme.px(18., scale)))
                         .child(arrow(false)),
                 )
                 .when(!suffix.is_empty(), |cell| {
-                    cell.child(div().text_color(theme.colors.body_text).child(suffix))
+                    cell.child(div().text_color(theme.colors.muted_text).child(suffix))
                 })
         });
         let draft_row = div()
@@ -1010,7 +1007,7 @@ impl Render for AlarmView {
                     .rounded(theme.radius(theme::Radius::Control, scale))
                     .text_color(theme.fg_on(
                         parent.blend(theme.colors.fill_strong),
-                        theme.colors.body_text,
+                        theme.colors.muted_text,
                     ))
                     .child(widgets::checkbox(repeat, theme, scale))
                     .child("끝나면 반복")
@@ -1095,7 +1092,7 @@ impl Render for AlarmView {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_color(theme.colors.body_text)
+                        .text_color(theme.colors.muted_text)
                         .debug_selector({
                             let label = label.clone();
                             move || format!("alarm-label-{id}:{label}")
@@ -1105,7 +1102,7 @@ impl Render for AlarmView {
                 .child(
                     div()
                         .flex_shrink_0()
-                        .text_size(theme.px(theme::TEXT_LG, scale))
+                        .text_size(theme.px(theme::TEXT_HEAD, scale))
                         .font_weight(FontWeight::BOLD)
                         .text_color(time_color)
                         .debug_selector({
@@ -1165,7 +1162,7 @@ impl Render for AlarmView {
         let view = cx.weak_entity();
         let handle = drag_handle(
             &self.areas,
-            theme.colors.dim_text,
+            theme.colors.muted_text,
             theme,
             scale,
             move |event, cx| {

@@ -81,8 +81,8 @@ impl Render for DraggedRow {
             div()
                 .flex_shrink_0()
                 .whitespace_nowrap()
-                .text_size(theme.px(theme::TEXT_SM, scale))
-                .text_color(theme.colors.dim_text)
+                .text_size(theme.px(theme::TEXT_SUB, scale))
+                .text_color(theme.colors.muted_text)
                 .child(text)
         };
         let base = widgets::settings_choice(true, theme, scale)
@@ -97,7 +97,7 @@ impl Render for DraggedRow {
         .mt(self.shift.y)
         .font(theme.font())
         .text_size(theme.px(theme::FONT_SIZE, scale))
-        .text_color(theme.colors.bone)
+        .text_color(theme.colors.text)
         .opacity(0.9)
         .children(self.prefix.clone().map(caption))
         .child(
@@ -142,7 +142,7 @@ pub(super) fn grip(
         .w(theme.px(GRIP_WIDTH, scale))
         .self_stretch()
         .text_color(if selected {
-            theme.colors.body_text
+            theme.colors.text
         } else {
             theme.colors.muted_text
         })
@@ -150,10 +150,10 @@ pub(super) fn grip(
             widgets::Icon::Grip,
             theme.px(GRIP_WIDTH, scale),
         ))
-        .group_hover(row_group, |style| style.text_color(theme.colors.body_text))
         .when(enabled, |grip| {
             grip.cursor_grab()
-                .hover(|style| style.text_color(theme.colors.bone))
+                .group_hover(row_group, |style| style.text_color(theme.colors.text))
+                .hover(|style| style.text_color(theme.colors.text))
                 .on_drag(row, start_drag)
         })
 }

@@ -318,9 +318,9 @@ fn stat_cell(
         )
         .child(
             div()
-                .text_size(theme.px(theme::TEXT_SM, scale))
+                .text_size(theme.px(theme::TEXT_SUB, scale))
                 .line_height(theme.px(14., scale))
-                .text_color(theme.colors.dim_text)
+                .text_color(theme.colors.muted_text)
                 .child(state.map_or_else(
                     || short_label.to_owned(),
                     |_| format!("{short_label} ≥{threshold}%"),
@@ -339,9 +339,9 @@ fn mod_row(modifier: &MatchedMod, colors: &theme::Palette, theme: &Theme, scale:
         ModDanger::Warn => (theme.colors.warning, status::RISK_WARN, colors.warning_text),
         ModDanger::Info => (theme.colors.info, status::RISK_INFO, theme.colors.info_text),
         ModDanger::Safe => (
-            theme.colors.dim_text,
+            theme.colors.muted_text,
             status::RISK_SAFE,
-            theme.colors.dim_text,
+            theme.colors.muted_text,
         ),
     };
     let id = modifier.id;
@@ -378,7 +378,7 @@ fn mod_row(modifier: &MatchedMod, colors: &theme::Palette, theme: &Theme, scale:
                         risk_badge(sev_label, sev_color, theme, scale)
                     }
                     ModDanger::Info | ModDanger::Safe => div()
-                        .text_size(theme.px(theme::TEXT_XS, scale))
+                        .text_size(theme.px(theme::TEXT_SUB, scale))
                         .line_height(theme.px(15., scale))
                         .font_weight(FontWeight::BOLD)
                         .text_color(sev_color)
@@ -392,16 +392,16 @@ fn mod_row(modifier: &MatchedMod, colors: &theme::Palette, theme: &Theme, scale:
                 .child(
                     div()
                         .font_weight(FontWeight::BOLD)
-                        .text_color(theme.colors.bone)
+                        .text_color(theme.colors.text)
                         .text_size(theme.px(theme::FONT_SIZE, scale))
                         .child(keep_all(modifier.label)),
                 )
                 .child(
                     div()
                         .debug_selector(move || format!("map-info-mod-raw-{id}"))
-                        .text_size(theme.px(theme::TEXT_MD, scale))
+                        .text_size(theme.px(theme::TEXT_SUB, scale))
                         .line_height(theme.px(15., scale))
-                        .text_color(theme.colors.body_text)
+                        .text_color(theme.colors.muted_text)
                         .child(keep_all(&modifier.raw_line)),
                 ),
         )
@@ -410,7 +410,7 @@ fn mod_row(modifier: &MatchedMod, colors: &theme::Palette, theme: &Theme, scale:
                 .debug_selector(move || cat_label.to_owned())
                 .flex_shrink_0()
                 .pt(theme.px(1., scale))
-                .text_size(theme.px(theme::TEXT_SM, scale))
+                .text_size(theme.px(theme::TEXT_SUB, scale))
                 .text_color(theme.colors.muted_text)
                 .child(cat_label),
         )
@@ -442,7 +442,7 @@ fn difficulty_bar(report: &MapReport, theme: &Theme, scale: f32) -> Option<Div> 
         (
             status::RISK_SAFE,
             count(ModDanger::Safe),
-            theme.colors.dim_text,
+            theme.colors.muted_text,
             false,
         ),
         (
@@ -551,13 +551,13 @@ impl Render for MapInfoView {
                     .items_center()
                     .flex_wrap()
                     .gap(theme.px(12., scale))
-                    .text_size(theme.px(theme::TEXT_MD, scale))
+                    .text_size(theme.px(theme::TEXT_SUB, scale))
                     .children(
                         [
                             Some((status::RISK_CRITICAL, critical, theme.colors.danger_text)),
                             Some((status::RISK_WARN, warn, theme.colors.warning_text)),
                             (info > 0).then_some((status::RISK_INFO, info, theme.colors.info_text)),
-                            Some((status::RISK_SAFE, report.safe_count(), theme.colors.bone)),
+                            Some((status::RISK_SAFE, report.safe_count(), theme.colors.text)),
                         ]
                         .into_iter()
                         .flatten()
@@ -573,7 +573,7 @@ impl Render for MapInfoView {
                                         .text_color(color)
                                         .child(count.to_string()),
                                 )
-                                .child(div().text_color(theme.colors.body_text).child(label))
+                                .child(div().text_color(theme.colors.muted_text).child(label))
                         }),
                     )
                     .when(uncertain, |counts| {
@@ -594,7 +594,7 @@ impl Render for MapInfoView {
                 };
                 risk.child(
                     widgets::button(label.clone(), ButtonKind::Normal, theme, scale)
-                        .text_size(theme.px(theme::TEXT_MD, scale))
+                        .text_size(theme.px(theme::TEXT_SUB, scale))
                         .debug_selector(move || format!("map-info-toggle-mods:{label}"))
                         .pressable(
                             "map-info-toggle-mods",
@@ -682,13 +682,13 @@ impl Render for MapInfoView {
                     .child(
                         div()
                             .debug_selector(|| "map-info-title".into())
-                            .text_size(theme.px(theme::TEXT_LG, scale))
+                            .text_size(theme.px(theme::TEXT_HEAD, scale))
                             .line_height(theme.px(24., scale))
-                            .text_color(theme.colors.bone)
+                            .text_color(theme.colors.text)
                             .child(report.title.clone()),
                     )
                     .when_some(report.tier, |row, tier| {
-                        row.child(tag(format!("T{tier}"), theme.colors.bone, theme, scale))
+                        row.child(tag(format!("T{tier}"), theme.colors.text, theme, scale))
                     })
                     .when_some(revives, |row, revives| {
                         row.child(tag(
@@ -696,7 +696,7 @@ impl Render for MapInfoView {
                             if revives == 0 {
                                 theme.colors.warning_text
                             } else {
-                                theme.colors.bone
+                                theme.colors.text
                             },
                             theme,
                             scale,
@@ -718,8 +718,8 @@ impl Render for MapInfoView {
                 body.child(
                     div()
                         .flex_shrink_0()
-                        .text_size(theme.px(theme::TEXT_SM, scale))
-                        .text_color(theme.colors.dim_text)
+                        .text_size(theme.px(theme::TEXT_SUB, scale))
+                        .text_color(theme.colors.muted_text)
                         .child(subtitle),
                 )
             })
@@ -755,7 +755,7 @@ impl Render for MapInfoView {
             .items_center()
             .justify_between()
             .gap(theme.px(8., scale))
-            .text_size(theme.px(theme::TEXT_SM, scale))
+            .text_size(theme.px(theme::TEXT_SUB, scale))
             .text_color(theme.colors.muted_text)
             .child(
                 widgets::input_hint(
@@ -814,7 +814,7 @@ impl Render for MapInfoView {
                                     .debug_selector(move || format!("map-info-unknown-mod-{index}"))
                                     .px(theme.px(6., scale))
                                     .py(theme.px(3., scale))
-                                    .text_size(theme.px(theme::TEXT_MD, scale))
+                                    .text_size(theme.px(theme::TEXT_SUB, scale))
                                     .text_color(theme.colors.muted_text)
                                     .child(single_line(raw_line))
                             },
@@ -865,7 +865,7 @@ impl Render for MapInfoView {
                 .child(
                     widgets::button(action::COPY, ButtonKind::Normal, theme, scale)
                         .px(theme.px(8., scale))
-                        .text_size(theme.px(theme::TEXT_MD, scale))
+                        .text_size(theme.px(theme::TEXT_SUB, scale))
                         .debug_selector(|| "map-info-copy".into())
                         .pressable(
                             "map-info-copy",
@@ -879,7 +879,7 @@ impl Render for MapInfoView {
                     footer.child(
                         widgets::button("아이템 링크 열기", ButtonKind::Normal, theme, scale)
                             .px(theme.px(8., scale))
-                            .text_size(theme.px(theme::TEXT_MD, scale))
+                            .text_size(theme.px(theme::TEXT_SUB, scale))
                             .debug_selector(|| "map-info-item-links".into())
                             .pressable(
                                 "map-info-item-links",

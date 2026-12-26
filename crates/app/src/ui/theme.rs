@@ -18,11 +18,8 @@ pub(super) const fn color(hex: u32) -> Rgba {
 pub struct Palette {
     /// 게임 위에서 합성하기 전의 바탕. 설정 창은 불투명한 settings_chrome을 쓴다.
     pub background: Rgba,
-    pub bone: Rgba,
     pub text: Rgba,
-    pub body_text: Rgba,
     pub muted_text: Rgba,
-    pub dim_text: Rgba,
     pub line: Rgba,
     pub line_strong: Rgba,
     pub fill_strong: Rgba,
@@ -58,7 +55,6 @@ pub struct Palette {
     pub focus_border: Rgba,
     pub settings_focus: Rgba,
     pub settings_refused: Rgba,
-    pub settings_choice: Rgba,
     pub settings_key_background: Rgba,
     pub settings_key_border: Rgba,
     pub settings_popup: Rgba,
@@ -143,11 +139,8 @@ impl Palette {
         let danger = color(0xCC6666);
         Self {
             background,
-            bone: ink,
             text: ink,
-            body_text: dim,
             muted_text: dim,
-            dim_text: dim,
             line: opacity(tint, 0.10),
             line_strong: opacity(tint, line),
             fill_strong: opacity(tint, 0.10),
@@ -177,7 +170,6 @@ impl Palette {
             focus_border: opacity(tint, focus),
             settings_focus: raised,
             settings_refused: pick(0x261618, 0x261712),
-            settings_choice: card,
             settings_key_background: raised,
             settings_key_border: opacity(tint, line),
             settings_popup: card,
@@ -197,10 +189,7 @@ impl Palette {
             }
             for fg in [
                 &mut self.text,
-                &mut self.bone,
-                &mut self.body_text,
                 &mut self.muted_text,
-                &mut self.dim_text,
                 &mut self.accent_text,
                 &mut self.positive_text,
                 &mut self.warning_text,
@@ -268,17 +257,13 @@ pub mod glyph {
     pub const MINUS: &str = "−";
     pub const PLUS: &str = "+";
 }
-/// Captions, badges and narrow column labels.
-pub const TEXT_XS: f32 = 10.;
-/// Secondary lines: sub-headers, meta and hints.
-pub const TEXT_SM: f32 = 11.;
-/// Controls and compact content: buttons, chips, section labels.
-pub const TEXT_MD: f32 = 12.;
-/// Body text and panel headers.
+/// 짧은 설명, 배지와 키캡.
+pub const TEXT_SUB: f32 = 12.;
+/// 본문 글자 크기와 창 배율의 기준.
 pub const FONT_SIZE: f32 = 14.;
-/// Window and page titles, headline numbers.
-pub const TEXT_LG: f32 = 18.;
-pub(super) const STAT_VALUE_SIZE: f32 = 24.;
+/// 제목과 주요 통계값.
+pub const TEXT_HEAD: f32 = 16.;
+pub(super) const TIMER_TEXT_SIZE: f32 = 36.;
 pub(crate) const LINE_HEIGHT: f32 = FONT_SIZE * 1.35;
 pub const BUTTON_HEIGHT: f32 = 26.;
 /// 필터 칩의 높이. 칩과 한 줄에 서는 단추도 이 높이를 쓴다.
@@ -522,7 +507,7 @@ impl Theme {
             SpanKind::Quest => color(0xDFC978),
             SpanKind::QuestItem => color(0x7EB589),
             SpanKind::Hint => color(0x7FAAB5),
-            SpanKind::Npc => self.colors.bone,
+            SpanKind::Npc => color(0xE2E4E7),
             SpanKind::Monster => color(0xDE9664),
             SpanKind::Buy => color(0xC28FE0),
             SpanKind::Direction => color(0xDFBC8A),
@@ -577,7 +562,7 @@ mod tests {
                 },
             );
             for amount in [0.12, 0.22] {
-                for tint in [theme.colors.accent, theme.colors.bone] {
+                for tint in [theme.colors.accent, theme.colors.text] {
                     let fill = theme.tint(tint, amount);
                     assert_eq!(fill.a, theme.background().a, "{overlay_opacity} {amount}");
                     assert!(fill.g > theme.background().g);
@@ -623,6 +608,39 @@ mod contrast_tests {
     use super::*;
 
     #[test]
+    fn guide_and_warning_colors_survive_a_preset_change() {
+        for preset in ThemePreset::ALL {
+            for opacity in [20, 55, 88, 100] {
+                let theme = Theme::new(
+                    FONT_FAMILY.into(),
+                    &DisplaySettings {
+                        theme_preset: preset,
+                        overlay_opacity: opacity,
+                        ..Default::default()
+                    },
+                )
+                .for_overlay(OverlayKind::Guide);
+                for (kind, rgb) in [
+                    (SpanKind::Npc, 0xE2E4E7),
+                    (SpanKind::Area, 0xDFBC8A),
+                    (SpanKind::Direction, 0xDFBC8A),
+                    (SpanKind::Quest, 0xDFC978),
+                    (SpanKind::QuestItem, 0x7EB589),
+                    (SpanKind::Hint, 0x7FAAB5),
+                    (SpanKind::Monster, 0xDE9664),
+                    (SpanKind::Buy, 0xC28FE0),
+                    (SpanKind::Gem(GemColor::Str), 0xD96D66),
+                    (SpanKind::Gem(GemColor::Dex), 0x74C482),
+                    (SpanKind::Gem(GemColor::Int), 0x7DA8E8),
+                ] {
+                    assert_eq!(theme.span_color(kind), color(rgb), "{preset:?} {opacity}%");
+                }
+                assert_eq!(theme.colors.xp_next_higher_text, color(0xE47AE4));
+            }
+        }
+    }
+
+    #[test]
     fn preset_foregrounds_read_over_bright_games_without_recoloring_badges() {
         for (preset, accent) in [
             (ThemePreset::Carbon, 0xF4F4F5),
@@ -651,9 +669,7 @@ mod contrast_tests {
                 }
                 for fg in [
                     c.text,
-                    c.body_text,
                     c.muted_text,
-                    c.dim_text,
                     c.warning_text,
                     c.danger_text,
                     c.accent_text,
@@ -663,6 +679,7 @@ mod contrast_tests {
                     theme.span_color(SpanKind::Gem(GemColor::Str)),
                     theme.span_color(SpanKind::Gem(GemColor::Dex)),
                     theme.span_color(SpanKind::Gem(GemColor::Int)),
+                    theme.span_color(SpanKind::Npc),
                     theme.span_color(SpanKind::Area),
                     theme.span_color(SpanKind::Hint),
                     theme.span_color(SpanKind::Monster),

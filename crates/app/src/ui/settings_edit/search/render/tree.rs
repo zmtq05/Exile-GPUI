@@ -222,7 +222,7 @@ impl SearchSection<'_, '_> {
                         row.child(
                             self.caption(
                                 list.entries.len().to_string(),
-                                self.theme.colors.dim_text,
+                                self.theme.colors.muted_text,
                             ),
                         )
                     }),
@@ -303,7 +303,7 @@ impl SearchSection<'_, '_> {
                     .right_0()
                     .h(self.px(22.))
                     .px(self.px(3.))
-                    .text_size(self.px(theme::TEXT_XS))
+                    .text_size(self.px(theme::TEXT_SUB))
                     .when(!selected, |button| {
                         button
                             .opacity(0.)
@@ -350,7 +350,7 @@ impl SearchSection<'_, '_> {
                             .child(single_line(&entry.name)),
                     )
                     .children(dot)
-                    .child(self.caption(badge, self.theme.colors.dim_text)),
+                    .child(self.caption(badge, self.theme.colors.muted_text)),
                 selected,
                 Edit::Select(list_index, Some(entry_index)),
             )

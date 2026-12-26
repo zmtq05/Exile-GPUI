@@ -39,15 +39,15 @@ pub(super) fn hold_paint(theme: &Theme, enabled: bool, filling: bool) -> HoldPai
     HoldPaint {
         fill: colors.danger.alpha(0.38),
         label: match (enabled, filling) {
-            (true, true) => colors.bone,
+            (true, true) => colors.text,
             (true, false) => colors.danger_text,
-            (false, _) => colors.dim_text,
+            (false, _) => colors.muted_text,
         },
         // 진행 면이 힌트 아래까지 오면 보조 글자색으로는 대비가 부족하다.
         hint: if filling {
-            colors.bone
+            colors.text
         } else {
-            colors.dim_text
+            colors.muted_text
         },
     }
 }
@@ -195,7 +195,7 @@ impl<T: Copy + PartialEq> HoldConfirm<T> {
                     .when(show_hold_hint, |content| {
                         content.child(
                             div()
-                                .text_size(theme.px(TEXT_XS, scale))
+                                .text_size(theme.px(TEXT_SUB, scale))
                                 .text_color(paint.hint)
                                 .child("길게"),
                         )

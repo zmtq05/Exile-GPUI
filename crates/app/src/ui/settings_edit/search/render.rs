@@ -258,10 +258,7 @@ impl SearchSection<'_, '_> {
     }
 
     fn add_label(&self, label: &'static str) -> Div {
-        self.row()
-            .gap(self.px(4.))
-            .child(widgets::icon(widgets::Icon::Plus, self.px(14.)))
-            .child(label)
+        widgets::settings_add_label(label, self.theme, self.scale).flex_shrink_0()
     }
 
     fn button(
@@ -361,7 +358,7 @@ impl SearchSection<'_, '_> {
                 )
                 .border_dashed()
                 .debug_selector(move || format!("{id}-read-only"))
-                .text_size(self.px(theme::TEXT_SM));
+                .text_size(self.px(theme::TEXT_SUB));
             }
             return self
                 .column()
@@ -425,12 +422,10 @@ impl SearchSection<'_, '_> {
             .when(enabled, |row| {
                 widgets::settings_control_hover(row, selected, self.theme)
             })
-            .text_color(if !enabled {
-                self.theme.colors.dim_text
-            } else if selected {
-                self.theme.colors.bone
+            .text_color(if enabled {
+                self.theme.colors.text
             } else {
-                self.theme.colors.body_text
+                self.theme.colors.muted_text
             })
             .pl(self.theme.px(6., self.scale))
             .pr(self.theme.px(4., self.scale))
@@ -586,7 +581,7 @@ impl SearchSection<'_, '_> {
         div()
             .flex_shrink_0()
             .whitespace_nowrap()
-            .text_size(self.theme.px(theme::TEXT_SM, self.scale))
+            .text_size(self.theme.px(theme::TEXT_SUB, self.scale))
             .text_color(color)
             .child(text.into())
     }
@@ -714,7 +709,7 @@ impl SearchSection<'_, '_> {
                             if !field.composing && too_long {
                                 self.theme.colors.warning_text
                             } else {
-                                self.theme.colors.dim_text
+                                self.theme.colors.muted_text
                             },
                         )
                         .min_w(self.px(44.))
@@ -1009,8 +1004,7 @@ impl SearchSection<'_, '_> {
                     .py(self.theme.px(6., self.scale))
                     .bg(look.bg)
                     .border_t(theme::border_width(self.scale))
-                    .border_l(theme::px(2., self.scale))
-                    .border_color(look.rail)
+                    .border_color(look.border)
                     .child(
                         div()
                             .flex()
@@ -1073,8 +1067,8 @@ impl SearchSection<'_, '_> {
                     .flex_1()
                     .min_w_0()
                     .items_center()
-                    .text_size(self.theme.px(theme::TEXT_MD, self.scale))
-                    .text_color(self.theme.colors.dim_text)
+                    .text_size(self.theme.px(theme::TEXT_SUB, self.scale))
+                    .text_color(self.theme.colors.muted_text)
                     .when(dirty, |status| {
                         status.child(
                             div()

@@ -905,12 +905,12 @@ fn pob_detail_line(
     let mut run = gpui::TextRun {
         len: 0,
         font: theme.font(),
-        color: theme.colors.dim_text.into(),
+        color: theme.colors.muted_text.into(),
         background_color: None,
         underline: None,
         strikethrough: None,
     };
-    let font_size = theme.px(theme::TEXT_MD, scale);
+    let font_size = theme.px(theme::TEXT_SUB, scale);
     let mut end = detail.len();
     loop {
         let prefix = &detail[..end];
@@ -1002,7 +1002,7 @@ impl Render for NoticeView {
                                         .debug_selector(|| "notice-text".into())
                                         .pr(theme::px(TRACK_WIDTH, scale))
                                         .font_weight(gpui::FontWeight::BOLD)
-                                        .text_color(theme.colors.bone)
+                                        .text_color(theme.colors.text)
                                         .child(keep_all(&self.text)),
                                 )
                                 .when_some(self.detail.clone(), |body, detail| {
@@ -1010,8 +1010,8 @@ impl Render for NoticeView {
                                         div()
                                             .debug_selector(|| format!("notice-detail:{detail}"))
                                             .pr(theme::px(TRACK_WIDTH, scale))
-                                            .text_size(theme.px(theme::TEXT_MD, scale))
-                                            .text_color(theme.colors.dim_text)
+                                            .text_size(theme.px(theme::TEXT_SUB, scale))
+                                            .text_color(theme.colors.muted_text)
                                             .child(keep_all(&detail)),
                                     )
                                 }),
@@ -1093,10 +1093,10 @@ impl Render for NoticeView {
                                     div()
                                         .debug_selector(|| "notice-text".into())
                                         .font_weight(gpui::FontWeight::BOLD)
-                                        .text_color(theme.colors.bone)
+                                        .text_color(theme.colors.text)
                                         .text_size(theme.px(
                                             if self.large {
-                                                theme::TEXT_LG
+                                                theme::TEXT_HEAD
                                             } else {
                                                 theme::FONT_SIZE
                                             },
@@ -1108,8 +1108,8 @@ impl Render for NoticeView {
                                     column.child(
                                         div()
                                             .debug_selector(|| format!("notice-detail:{detail}"))
-                                            .text_size(theme.px(theme::TEXT_MD, scale))
-                                            .text_color(theme.colors.dim_text)
+                                            .text_size(theme.px(theme::TEXT_SUB, scale))
+                                            .text_color(theme.colors.muted_text)
                                             .when(self.pob_level, |line| line.truncate())
                                             .child(if self.pob_level {
                                                 let available = width

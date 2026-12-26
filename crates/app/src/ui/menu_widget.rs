@@ -48,8 +48,8 @@ impl Render for SubmenuHint {
         // 툴팁은 루트 뷰 바깥 레이어에서 그려지므로 글꼴을 직접 지정한다.
         widgets::panel(theme, scale)
             .font(theme.font())
-            .text_size(theme.px(theme::TEXT_MD, scale))
-            .text_color(theme.colors.body_text)
+            .text_size(theme.px(theme::TEXT_SUB, scale))
+            .text_color(theme.colors.muted_text)
             .whitespace_nowrap()
             .child(widgets::hint_pair(
                 &[

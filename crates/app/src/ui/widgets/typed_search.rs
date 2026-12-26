@@ -70,7 +70,7 @@ pub(crate) fn typed_search(
         } else {
             theme.colors.line
         })
-        .text_size(theme.px(theme::TEXT_MD, scale))
+        .text_size(theme.px(theme::TEXT_SUB, scale))
         .line_height(theme.px(14., scale))
         .child(icon(Icon::Search, theme.px(14., scale)).text_color(theme.colors.muted_text))
         .child(
@@ -84,7 +84,7 @@ pub(crate) fn typed_search(
                     None => field.when(typing, |field| field.child(caret())).child(
                         div()
                             .truncate()
-                            .text_color(theme.colors.dim_text)
+                            .text_color(theme.colors.muted_text)
                             .child("검색 (초성 가능)"),
                     ),
                     Some(text) => field
