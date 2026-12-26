@@ -1,4 +1,5 @@
 use super::*;
+use crate::paste::tests::busy_worker;
 
 fn begin_town_press(menu: &mut MenuState) -> u64 {
     menu.begin_omni(
@@ -9,27 +10,6 @@ fn begin_town_press(menu: &mut MenuState) -> u64 {
         None,
         Default::default(),
     )
-}
-
-fn busy_worker() -> (PasteWorker, impl FnOnce() -> PasteOutcome) {
-    use crate::paste::tests::ChannelChatBackend;
-    use std::sync::mpsc;
-
-    let (entered_tx, entered) = mpsc::channel();
-    let (release, gate) = mpsc::channel();
-    let (worker, results) = PasteWorker::start(
-        ChannelChatBackend {
-            gates: [(entered_tx, gate)].into(),
-        },
-        0,
-    );
-    worker.set_target(Some(1));
-    worker.submit_chat("/hideout".into());
-    entered.recv().unwrap();
-    (worker, move || {
-        release.send(()).unwrap();
-        results.recv_blocking().unwrap()
-    })
 }
 
 #[test]

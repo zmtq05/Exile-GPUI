@@ -1513,6 +1513,24 @@ strings = ['only']
         assert!(!looks_like_kakao_item("가격\n--------\n협상"));
     }
 
+    pub(crate) fn busy_worker() -> (PasteWorker, impl FnOnce() -> PasteOutcome) {
+        let (entered_tx, entered) = mpsc::channel();
+        let (release, gate) = mpsc::channel();
+        let (worker, results) = PasteWorker::start(
+            ChannelChatBackend {
+                gates: [(entered_tx, gate)].into(),
+            },
+            0,
+        );
+        worker.set_target(Some(1));
+        worker.submit_chat("/hideout".into());
+        entered.recv().unwrap();
+        (worker, move || {
+            release.send(()).unwrap();
+            results.recv_blocking().unwrap()
+        })
+    }
+
     /// 채팅 명령을 보낼 때마다 문 하나를 기다린다.
     pub(crate) struct ChannelChatBackend {
         pub(crate) gates: VecDeque<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
@@ -1549,9 +1567,13 @@ strings = ['only']
             _: &AtomicBool,
             _: u32,
             _: u32,
-            _: &dyn Fn() -> bool,
+            current: &dyn Fn() -> bool,
         ) -> (bool, SendRun) {
-            unreachable!()
+            if current() {
+                (true, SendRun::Done)
+            } else {
+                (false, SendRun::Stopped)
+            }
         }
         fn send_chat(&mut self, _: &[Step], _: &AtomicBool, _: u32, _: u32) -> (ChatRun, SendRun) {
             if let Some((entered, release)) = self.gates.pop_front() {

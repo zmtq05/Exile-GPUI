@@ -1,6 +1,10 @@
 use crate::ui::widgets::Pressable as _;
 use exile_core::input::scene::{Surface, SurfaceKind};
 use std::rc::{Rc, Weak};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 use exile_core::{
     datapack::{DataPack, GemKind},
@@ -272,11 +276,15 @@ impl GemCutView {
     fn subscribe(
         &self,
         id: WindowId,
+        closed: Arc<AtomicBool>,
         on_close: impl Fn(WindowId) + 'static,
         cx: &mut Context<Self>,
     ) -> Subscription {
         let close = cx.subscribe(&cx.entity(), move |_, _, &event, _| match event {
-            GemCutEvent::Close => on_close(id),
+            GemCutEvent::Close => {
+                closed.store(true, Ordering::SeqCst);
+                on_close(id);
+            }
         });
         let Some((model, _, unconfirmed)) = &self.model else {
             return close;
@@ -666,6 +674,7 @@ impl Render for GemCutView {
 
 pub(crate) struct GemCutWindow {
     window: OverlayWindow<GemCutView>,
+    closed: Arc<AtomicBool>,
     _subscription: Subscription,
     hook: Weak<HookHandle>,
     font_size: u8,
@@ -689,6 +698,7 @@ impl GemCutWindow {
         on_close: impl Fn(WindowId) + 'static,
     ) -> anyhow::Result<Self> {
         let mut subscription = None;
+        let closed = Arc::default();
         let (window, font_size) = cx.update(|cx| {
             let font_size = cx.global::<Theme>().font_sizes().of(OverlayKind::GemCut);
             open_hidden_overlay(
@@ -698,7 +708,7 @@ impl GemCutWindow {
                 scale,
                 |window, cx| {
                     let id = window.window_handle().window_id();
-                    subscription = Some(view.subscribe(id, on_close, cx));
+                    subscription = Some(view.subscribe(id, Arc::clone(&closed), on_close, cx));
                     view
                 },
             )
@@ -707,6 +717,7 @@ impl GemCutWindow {
         let window = window.adopt(cx, WindowMode::Interactive, Some(SurfaceKind::GemCut))?;
         Ok(Self {
             window,
+            closed,
             _subscription: subscription.expect("젬 세공 창 구독"),
             hook: Rc::downgrade(hook),
             font_size,
@@ -751,6 +762,7 @@ impl GemCutWindow {
 
     pub(crate) fn accepts_search(&self, cx: &impl gpui::AppContext) -> bool {
         self.visible()
+            && !self.closed.load(Ordering::SeqCst)
             && self
                 .window
                 .handle()
@@ -765,7 +777,17 @@ impl GemCutWindow {
                 .unwrap_or(false)
     }
 
+    pub(crate) fn search_guard(&self) -> impl Fn() -> bool + Send + Sync + 'static {
+        let closed = Arc::downgrade(&self.closed);
+        move || {
+            closed
+                .upgrade()
+                .is_some_and(|flag| !flag.load(Ordering::SeqCst))
+        }
+    }
+
     pub(crate) fn close(mut self, cx: &mut AsyncApp, hook: Option<&HookHandle>) {
+        self.closed.store(true, Ordering::SeqCst);
         if let Some(hook) = hook {
             hook.watch_gem_cut(None);
         }
@@ -782,12 +804,16 @@ impl GemCutWindow {
         let window =
             OverlayWindow::test_window(app, WindowTheme::Overlay(OverlayKind::GemCut), view);
         let id = window.handle().window_id();
+        let closed = Arc::default();
         let subscription = window
             .handle()
-            .update(app, |view, _, cx| view.subscribe(id, on_close, cx))
+            .update(app, |view, _, cx| {
+                view.subscribe(id, Arc::clone(&closed), on_close, cx)
+            })
             .unwrap();
         Self {
             window,
+            closed,
             _subscription: subscription,
             hook: Weak::new(),
             font_size: 14,
@@ -853,6 +879,7 @@ pub(crate) mod tests {
         );
         GemCutWindow {
             window,
+            closed: Arc::default(),
             _subscription: Subscription::new(|| {}),
             hook: Weak::new(),
             font_size: 14,
@@ -1573,6 +1600,14 @@ pub(crate) mod tests {
         cx.simulate_resize(size(px(380.), px(440.)));
         cx.run_until_parked();
         assert!(popup.accepts_search(cx));
+        let (worker, finish) = crate::paste::tests::busy_worker();
+        let request = crate::paste::PasteRequest {
+            id: 1,
+            text: "화염구".into(),
+        };
+        let current = popup.search_guard();
+        assert!(current());
+        worker.submit_omni(request, false, current);
         model.update(cx, |model, cx| {
             model.session.apply_log(
                 &LogEvent::LevelUp {
@@ -1584,6 +1619,7 @@ pub(crate) mod tests {
             assert!(!model.session.character_unconfirmed());
             cx.notify();
         });
+        assert_eq!(finish(), crate::paste::PasteOutcome::Cancelled { id: 1 });
         click(cx, "gem-cut-gem-화염구");
         cx.read(|cx| assert_eq!(model.read(cx).session.active_state().acquired.len(), 1));
         assert!(closed.get(), "캐릭터가 확인되면 이전 세공 창을 닫아야 한다");

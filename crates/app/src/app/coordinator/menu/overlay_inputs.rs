@@ -12,7 +12,7 @@ use super::Coordinator;
 use crate::{
     app::{
         menu_widget::OpenMenuWidget,
-        windows::{Attached, reset_wheel, submit_search},
+        windows::{Attached, reset_wheel},
     },
     copy::{feature, notice},
     omni::{self, MenuEffect},
@@ -424,19 +424,22 @@ impl Coordinator {
         window: WindowId,
         pattern: String,
     ) {
-        if self.overlays.gem_cut.as_ref().is_some_and(|popup| {
-            popup.id() == window
-                && popup.accepts_search(cx)
-                && self.foreground_epoch.accepts(popup.generation)
-        }) && self.attached.as_ref().is_some_and(Attached::in_foreground)
+        if let Some(popup) = &self.overlays.gem_cut
+            && popup.id() == window
+            && popup.accepts_search(cx)
+            && self.foreground_epoch.accepts(popup.generation)
+            && self.attached.as_ref().is_some_and(Attached::in_foreground)
             && self.model.read_with(cx, |m, _| m.debug.game_foreground)
+            && let Some(request) = self
+                .paste_state
+                .pick_generated("젬 세공 검색".into(), vec![pattern])
         {
-            submit_search(
-                self.paste_state
-                    .pick_generated("젬 세공 검색".into(), vec![pattern]),
-                &self.worker,
-                &mut self.windows.notices,
-            );
+            match request {
+                Ok(request) => self
+                    .worker
+                    .submit_omni(request, false, popup.search_guard()),
+                Err(notice) => self.windows.notices.push(notice),
+            }
         }
     }
 
