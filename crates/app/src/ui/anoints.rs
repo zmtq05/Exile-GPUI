@@ -403,7 +403,7 @@ impl Render for AnointsView {
                     div()
                         .w(theme::border_width(scale))
                         .h(theme.px(16., scale))
-                        .bg(theme::LINE_STRONG),
+                        .bg(theme.colors.line_strong),
                 )
             })
             .child(control(
@@ -558,7 +558,7 @@ impl Render for AnointsView {
                     _ => key.clone(),
                 };
                 let divider = (index > 0).then(|| {
-                    widgets::divider(scale)
+                    widgets::divider(theme, scale)
                         .debug_selector(move || format!("anoints-divider-{index}"))
                         .into_any_element()
                 });
@@ -584,11 +584,11 @@ impl Render for AnointsView {
                     .child(
                         wrap(theme, scale).children(oils.into_iter().map(|(oil, missing)| {
                             div()
-                                .bg(theme::FILL_STRONG)
+                                .bg(theme.colors.fill_strong)
                                 .text_color(if missing {
-                                    theme::DIM_TEXT
+                                    theme.colors.dim_text
                                 } else {
-                                    theme::BODY_TEXT
+                                    theme.colors.body_text
                                 })
                                 .px(theme.px(5., scale))
                                 .rounded(theme::radius(scale))
@@ -616,7 +616,7 @@ impl Render for AnointsView {
             .child(options)
             .child(search)
             .child(chips)
-            .child(widgets::divider(scale))
+            .child(widgets::divider(theme, scale))
             .child(
                 wrap(theme, scale)
                     .child(
@@ -719,10 +719,7 @@ impl Render for StockStrip {
         // 게임 창고 제목은 화면 높이에 비례하므로 글자도 글꼴 설정이 아니라 줄 높이를 따른다.
         let scale = window.scale_factor();
         let unit = window.viewport_size().height / STRIP_HEIGHT as f32;
-        let background = cx
-            .global::<Theme>()
-            .for_overlay(OverlayKind::Anoints)
-            .background();
+        let theme = &cx.global::<Theme>().for_overlay(OverlayKind::Anoints);
         let view = self.anoints.read(cx);
         let cells: Vec<_> = view
             .names
@@ -737,7 +734,7 @@ impl Render for StockStrip {
             .flex()
             .p(unit * 2.)
             .gap(unit * 2.)
-            .bg(background)
+            .bg(theme.background())
             .text_size(unit * 12.)
             .line_height(unit * 18.)
             .children(cells.into_iter().map(|(tier, ((name, count), color))| {
@@ -752,11 +749,11 @@ impl Render for StockStrip {
                     .justify_between()
                     .rounded(theme::radius(scale))
                     .cursor_pointer()
-                    .hover(|cell| cell.bg(theme::FILL_STRONG))
+                    .hover(|cell| cell.bg(theme.colors.fill_strong))
                     .text_color(if count > 0 {
-                        theme::BODY_TEXT
+                        theme.colors.body_text
                     } else {
-                        theme::DIM_TEXT
+                        theme.colors.dim_text
                     })
                     .child(div().max_w_full().truncate().child(name))
                     .child(
@@ -771,7 +768,7 @@ impl Render for StockStrip {
                             .w_full()
                             .h(unit * 5.)
                             .border(theme::border_width(scale))
-                            .border_color(theme::LINE_STRONG)
+                            .border_color(theme.colors.line_strong)
                             .bg(gpui::rgb(*color)),
                     )
                     .on_mouse_down(

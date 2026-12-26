@@ -49,7 +49,7 @@ impl Render for SubmenuHint {
         widgets::panel(theme, scale)
             .font(theme.font())
             .text_size(theme.px(theme::TEXT_MD, scale))
-            .text_color(theme::BODY_TEXT)
+            .text_color(theme.colors.body_text)
             .whitespace_nowrap()
             .child(widgets::hint_pair(
                 &[
@@ -69,6 +69,7 @@ fn with_corner_mark(
     theme: &Theme,
     scale: f32,
 ) -> gpui::Stateful<gpui::Div> {
+    let mark = theme.colors.muted_text;
     button.relative().child(
         div()
             .absolute()
@@ -79,14 +80,14 @@ fn with_corner_mark(
             .child(
                 canvas(
                     |_, _, _| (),
-                    |bounds, (), window, _| {
+                    move |bounds, (), window, _| {
                         let mut path = PathBuilder::fill();
                         path.move_to(bounds.origin);
                         path.line_to(bounds.top_right());
                         path.line_to(bounds.bottom_right());
                         path.close();
                         if let Ok(path) = path.build() {
-                            window.paint_path(path, theme::MUTED_TEXT);
+                            window.paint_path(path, mark);
                         }
                     },
                 )

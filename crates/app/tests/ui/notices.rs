@@ -550,10 +550,26 @@ fn toast_renders_level_rail_life_bar_and_icon_in_both_branches() {
     use exile_app::ui::theme;
 
     let cases = [
-        (NoticeLevel::Success, "notice-icon:success", theme::POSITIVE),
-        (NoticeLevel::Info, "notice-icon:info", theme::LINE_STRONG),
-        (NoticeLevel::Warning, "notice-icon:warning", theme::WARNING),
-        (NoticeLevel::Error, "notice-icon:error", theme::DANGER),
+        (
+            NoticeLevel::Success,
+            "notice-icon:success",
+            theme::Palette::of(Default::default()).positive,
+        ),
+        (
+            NoticeLevel::Info,
+            "notice-icon:info",
+            theme::Palette::of(Default::default()).line_strong,
+        ),
+        (
+            NoticeLevel::Warning,
+            "notice-icon:warning",
+            theme::Palette::of(Default::default()).warning,
+        ),
+        (
+            NoticeLevel::Error,
+            "notice-icon:error",
+            theme::Palette::of(Default::default()).danger,
+        ),
     ];
     for interactive in [false, true] {
         for (level, icon_selector, expected_rail) in cases {

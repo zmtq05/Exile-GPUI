@@ -72,7 +72,7 @@ impl Render for ResetHint {
             .font(theme.font())
             .debug_selector(|| "guide-timer-hint".into())
             .text_size(theme.px(theme::TEXT_MD, scale))
-            .text_color(theme::BODY_TEXT)
+            .text_color(theme.colors.body_text)
             .whitespace_nowrap()
             .child(widgets::hint_pair(
                 &[widgets::HintInput::Hold(widgets::MousePart::Right)],
@@ -193,7 +193,7 @@ fn timer_button(
                 .top_0()
                 .h_full()
                 .w(relative(fill))
-                .bg(theme::DANGER_BG)
+                .bg(theme.colors.danger_bg)
                 .debug_selector(|| "guide-timer-fill".into())
         }))
         .child(div().relative().flex().w(theme.px(7., scale)).child(glyph));
@@ -266,7 +266,7 @@ impl Render for GuidePanel {
                 widgets::sentence(
                     "가이드 파일을 찾지 못했습니다. 설정 > 고급의 사용자 가이드 폴더를 확인하세요",
                 )
-                .text_color(theme::MUTED_TEXT),
+                .text_color(theme.colors.muted_text),
             );
         }
         let marker_width = theme.px(12., scale);
@@ -277,7 +277,7 @@ impl Render for GuidePanel {
         for (index, line) in step.lines.into_iter().enumerate() {
             let marker = marked.then(|| {
                 if line.optional {
-                    widgets::symbol(theme::glyph::PLUS).text_color(theme::DIM_TEXT)
+                    widgets::symbol(theme::glyph::PLUS).text_color(theme.colors.dim_text)
                 } else {
                     widgets::diamond(false, theme, scale)
                 }
@@ -323,8 +323,8 @@ impl Render for GuidePanel {
         let timer = model.session.campaign_timer_display();
         if let Some(timer) = &timer {
             let color = match timer.status {
-                TimerStatus::Running | TimerStatus::Completed => theme::BONE,
-                TimerStatus::Stopped => theme::MUTED_TEXT,
+                TimerStatus::Running | TimerStatus::Completed => theme.colors.bone,
+                TimerStatus::Stopped => theme.colors.muted_text,
             };
             let completed = match timer.status {
                 TimerStatus::Running | TimerStatus::Stopped => false,
@@ -374,26 +374,26 @@ impl Render for GuidePanel {
                 let behind = timer.total > target;
                 footer = footer.child(
                     small(if behind {
-                        theme::TEXT
+                        theme.colors.text
                     } else {
-                        theme::MUTED_TEXT
+                        theme.colors.muted_text
                     })
                     .debug_selector(move || format!("guide-campaign-target:{target}:{behind}"))
                     .child(format!("최고 {}", format_time(target))),
                 );
             }
         } else {
-            footer = footer.child(small(theme::MUTED_TEXT).child(format!("{}막", step.act)));
+            footer = footer.child(small(theme.colors.muted_text).child(format!("{}막", step.act)));
         }
         if let Some(status) = xp {
             use exile_core::xp::XpStatus;
             let shown = match status {
                 XpStatus::Safe { .. } => None,
                 XpStatus::Penalty { safezone_diff, .. } => {
-                    Some((theme::WARNING_TEXT, "guide-xp-badge", safezone_diff))
+                    Some((theme.colors.warning_text, "guide-xp-badge", safezone_diff))
                 }
                 XpStatus::UnderleveledNextHigher { safezone_diff, .. } => Some((
-                    theme::XP_NEXT_HIGHER_TEXT,
+                    theme.colors.xp_next_higher_text,
                     "guide-xp-badge-next-higher",
                     safezone_diff,
                 )),
@@ -408,7 +408,7 @@ impl Render for GuidePanel {
         }
         if let Some(level) = next_pob {
             footer = footer.child(
-                small(theme::BODY_TEXT)
+                small(theme.colors.body_text)
                     .debug_selector(|| "guide-next-pob".into())
                     .child(format!("PoB Lv.{level}")),
             );
@@ -416,7 +416,7 @@ impl Render for GuidePanel {
         if let Some(badge) = badge {
             let height = theme.px(14., scale);
             footer = footer.child(
-                small(theme::INFO_TEXT)
+                small(theme.colors.info_text)
                     .debug_selector(|| "guide-vendor-badge".into())
                     .flex()
                     .items_center()
@@ -436,7 +436,7 @@ impl Render for GuidePanel {
             .child(
                 drag_handle(
                     &self.areas,
-                    theme::DIM_TEXT,
+                    theme.colors.dim_text,
                     theme,
                     scale,
                     move |event, cx| {
@@ -484,7 +484,7 @@ impl Render for GuidePanel {
                 .w_full()
                 .flex_shrink_0()
                 .child(body)
-                .child(widgets::divider(scale))
+                .child(widgets::divider(theme, scale))
                 .child(footer_row),
             move |bounds, window, cx| {
                 let scale = window.scale_factor();

@@ -186,7 +186,7 @@ impl Render for StartupWindow {
             })
         });
         // 안내문은 오버레이 불투명도와 관계없이 읽혀야 한다.
-        div().size_full().bg(BACKGROUND).child(
+        div().size_full().bg(theme.colors.background).child(
             overlay_panel(
                 title,
                 OverlayBody::Scroll(OverlayScroll::new(
@@ -211,12 +211,12 @@ fn progress_bar(fraction: f32, theme: &Theme, scale: f32) -> Div {
         .flex_shrink_0()
         .h(theme.px(4., scale))
         .rounded(radius(scale))
-        .bg(FILL_STRONG)
+        .bg(theme.colors.fill_strong)
         .child(
             div()
                 .h_full()
                 .w(relative(fraction.clamp(0., 1.)))
                 .rounded(radius(scale))
-                .bg(POSITIVE),
+                .bg(theme.colors.positive),
         )
 }

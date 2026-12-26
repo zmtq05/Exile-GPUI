@@ -3,7 +3,7 @@ use exile_core::input::scene::{Surface, SurfaceKind, Wheel};
 use std::{cell::Cell, rc::Rc};
 
 use exile_core::{
-    datapack::{DataPack, GemKind},
+    datapack::{DataPack, GemColor, GemKind},
     gem_links::{LinkSet, LinkTarget},
     geometry::{PhysicalPoint, PhysicalRect, PhysicalSize, physical_height_ceil},
     guide::SpanKind,
@@ -13,9 +13,8 @@ use exile_core::{
 };
 use exile_platform::window::WindowMode;
 use gpui::{
-    AsyncApp, Context, Div, Entity, EventEmitter, FontWeight, Render, Rgba, ScrollDelta,
-    ScrollEvent, ScrollHandle, SharedString, Subscription, Window, WindowId, div, point,
-    prelude::*,
+    AsyncApp, Context, Div, Entity, EventEmitter, FontWeight, Render, ScrollDelta, ScrollEvent,
+    ScrollHandle, SharedString, Subscription, Window, WindowId, div, point, prelude::*,
 };
 
 use super::{
@@ -29,7 +28,7 @@ use crate::overlay::{
 
 struct GemLabel {
     name: SharedString,
-    color: Rgba,
+    color: GemColor,
     target: bool,
     indented: bool,
     required_level: u32,
@@ -46,9 +45,7 @@ impl GemLabel {
                 Some(name) => name.ko.as_str().into(),
                 None => name_spec.into(),
             },
-            color: entry.map_or(theme::TEXT, |gem| {
-                theme::span_color(SpanKind::Gem(gem.color))
-            }),
+            color: entry.map_or(GemColor::White, |gem| gem.color),
             target,
             indented: entry.is_some_and(|gem| gem.support),
             required_level: entry.map_or(0, |gem| gem.required_level),
@@ -66,7 +63,7 @@ impl GemLabel {
             div()
                 .absolute()
                 .left(theme.px(TRUNK_X, scale))
-                .bg(theme::LINE)
+                .bg(theme.colors.line)
                 .debug_selector(move || format!("gem-links-{selector}-{name}"))
         };
         let line = div()
@@ -81,9 +78,9 @@ impl GemLabel {
             .rounded(theme::radius(scale))
             .debug_selector(move || format!("gem-links-gem-{name}"))
             .when(self.target, |line| {
-                line.bg(theme::FILL_STRONG)
+                line.bg(theme.colors.fill_strong)
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme::BONE)
+                    .text_color(theme.colors.bone)
             })
             .child({
                 let name = self.name.clone();
@@ -91,7 +88,7 @@ impl GemLabel {
                     .flex_shrink_0()
                     .size(theme.px(DOT_SIZE, scale))
                     .rounded_full()
-                    .bg(self.color)
+                    .bg(theme.span_color(SpanKind::Gem(self.color)))
                     .debug_selector(move || format!("gem-links-dot-{name}"))
             })
             .child(
@@ -99,7 +96,7 @@ impl GemLabel {
                     .min_w_0()
                     .whitespace_nowrap()
                     .truncate()
-                    .when(locked, |name| name.text_color(theme::BODY_TEXT))
+                    .when(locked, |name| name.text_color(theme.colors.body_text))
                     .child(self.name.clone()),
             )
             .when(locked, |line| {
@@ -359,7 +356,7 @@ impl GemLinksView {
             .flex_shrink_0()
             .gap(theme.px(3., scale))
             .border_b(theme::border_width(scale))
-            .border_color(theme::LINE)
+            .border_color(theme.colors.line)
             .on_scroll(cx.listener(|view, event: &ScrollEvent, _, cx| {
                 if event.modifiers.modified() {
                     return;
@@ -415,7 +412,7 @@ impl Render for GemLinksView {
                                 widgets::section_title(heading, theme, scale)
                                     .debug_selector(move || format!("gem-links-group-{selector}"))
                                     .text_size(theme.px(theme::TEXT_SM, scale))
-                                    .text_color(theme::BODY_TEXT)
+                                    .text_color(theme.colors.body_text)
                                     .whitespace_nowrap()
                                     .truncate(),
                             )
@@ -442,7 +439,7 @@ impl Render for GemLinksView {
                 cx.listener(|_, _, _, cx| cx.emit(GemLinksEvent::Close)),
             ),
         )
-        .title_color(self.title.color);
+        .title_color(theme.span_color(SpanKind::Gem(self.title.color)));
         let scrollbar = if scrollable {
             widgets::OverlayScrollbar::InGutter
         } else {
@@ -693,7 +690,7 @@ mod tests {
             GemLinksView {
                 title: GemLabel {
                     name: "Synthetic gem".into(),
-                    color: theme::TEXT,
+                    color: GemColor::White,
                     target: true,
                     indented: false,
                     required_level: 0,

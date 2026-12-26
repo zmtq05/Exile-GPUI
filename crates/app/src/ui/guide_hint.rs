@@ -329,7 +329,6 @@ struct PillMetrics {
     radius: Pixels,
     border: Pixels,
     inset: Pixels,
-    background_alpha: f32,
 }
 
 impl PillMetrics {
@@ -340,29 +339,24 @@ impl PillMetrics {
             radius: theme::radius(scale),
             border: theme::border_width(scale),
             inset: theme.px(4., scale),
-            background_alpha: theme.background().a,
         }
     }
 }
 
-fn pill(
-    metrics: PillMetrics,
-    label: impl Into<SharedString>,
-    color: Rgba,
-    background: Rgba,
-) -> Div {
+/// 번호 키는 밝은 바탕과 어두운 글자로 구분한다.
+fn key_pill(theme: &Theme, metrics: PillMetrics, label: impl Into<SharedString>) -> Div {
     div()
         .flex_none()
         .px(metrics.pad_x)
         .py(metrics.pad_y)
         .rounded(metrics.radius)
         .border(metrics.border)
-        .border_color(theme::LINE_STRONG)
+        .border_color(theme.colors.line_strong)
         .bg(Rgba {
-            a: metrics.background_alpha,
-            ..background
+            a: theme.background().a,
+            ..theme.colors.bone
         })
-        .text_color(color)
+        .text_color(theme.colors.background)
         .child(label.into())
 }
 
@@ -377,11 +371,6 @@ fn badge_height(theme: &Theme) -> f32 {
 /// 배치도와 그림 힌트의 그림. 오버레이 불투명도를 따른다.
 fn shot(image: &Arc<RenderImage>, theme: &Theme) -> Img {
     img(Arc::clone(image)).opacity(theme.background().a)
-}
-
-/// 번호 키 표시. 라임은 선택에만 쓰므로(theme.rs) 색 없이 밝기를 뒤집어 다른 표시와 구분한다.
-fn key_pill(metrics: PillMetrics, label: impl Into<SharedString>) -> Div {
-    pill(metrics, label, theme::BACKGROUND, theme::BONE)
 }
 
 impl GuideHintPictures {
@@ -425,7 +414,7 @@ impl GuideHintPictures {
                         .absolute()
                         .top(metrics.inset)
                         .left(metrics.inset)
-                        .child(key_pill(metrics, key.to_string())),
+                        .child(key_pill(theme, metrics, key.to_string())),
                 )
         })
     }
@@ -464,7 +453,7 @@ impl Render for GuideHintPictures {
                             .flex_shrink_0()
                             .rounded(metrics.radius)
                             .border(metrics.border)
-                            .border_color(theme::LINE_STRONG)
+                            .border_color(theme.colors.line_strong)
                             .w(px(item.size.0 * to_logical))
                             .h(px(item.size.1 * to_logical))
                     }))
@@ -481,7 +470,7 @@ impl Render for GuideHintPictures {
                 .h(theme::px(badge_height(theme), scale))
                 .line_height(theme.px(theme::LINE_HEIGHT, scale))
                 .children(next_key.map(|key| {
-                    key_pill(metrics, format!("{key} 다음"))
+                    key_pill(theme, metrics, format!("{key} 다음"))
                         .debug_selector(|| "layout-next-badge".into())
                         .cursor_pointer()
                         .on_mouse_down(
@@ -489,7 +478,10 @@ impl Render for GuideHintPictures {
                             cx.listener(move |view, _, _, _| view.act(key)),
                         )
                 }))
-                .children(self.key_labels().map(|label| key_pill(metrics, label)))
+                .children(
+                    self.key_labels()
+                        .map(|label| key_pill(theme, metrics, label)),
+                )
         });
         let next = (!rows.is_empty()).then(|| {
             div()
@@ -937,11 +929,9 @@ mod tests {
                 .map(|quad| quad.border_color.a)
                 .collect()
         });
+        let border = cx.update(|_, cx| cx.global::<Theme>().colors.line_strong);
         assert!(!alphas.is_empty());
-        assert!(
-            alphas.iter().all(|&a| a == theme::LINE_STRONG.a * 0.5),
-            "{alphas:?}"
-        );
+        assert!(alphas.iter().all(|&a| a == border.a * 0.5), "{alphas:?}");
     }
 
     #[test]

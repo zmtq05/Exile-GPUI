@@ -75,13 +75,13 @@ pub fn mod_rows(mods: &[ItemMod]) -> Vec<ModRow> {
 
 /// 1등급이 가장 좋다. 등급은 색 역할(theme.rs)대로 색 없이 밝기로만 나누고, 1등급은 굵게 둔다.
 /// 등급이 없는 고정·고유 속성은 흐리게 두지 않는다.
-fn tier_color(tier: Option<u32>) -> gpui::Rgba {
+fn tier_color(tier: Option<u32>, theme: &Theme) -> gpui::Rgba {
     match tier {
-        Some(1) => theme::BONE,
-        Some(2) => theme::TEXT,
-        Some(3) => theme::BODY_TEXT,
-        Some(_) => theme::DIM_TEXT,
-        None => theme::MUTED_TEXT,
+        Some(1) => theme.colors.bone,
+        Some(2) => theme.colors.text,
+        Some(3) => theme.colors.body_text,
+        Some(_) => theme.colors.dim_text,
+        None => theme.colors.muted_text,
     }
 }
 
@@ -356,7 +356,7 @@ impl Render for ItemMenuWindow {
                 .pb(theme.px(STAT_GAP, scale))
                 .mb(theme.px(STAT_GAP, scale))
                 .border_b(theme::border_width(scale))
-                .border_color(theme::LINE)
+                .border_color(theme.colors.line)
         };
         // 여러 줄짜리 칸의 높이는 [`ItemMenuWindow::height`]처럼 한 줄씩 정수 px로 맞춰 더한다.
         let font_size = theme.font_size;
@@ -389,7 +389,7 @@ impl Render for ItemMenuWindow {
                                 .w(theme.px(MOD_BADGE_WIDTH, scale))
                                 .flex_shrink_0()
                                 .text_size(theme.px(theme::TEXT_SM, scale))
-                                .text_color(tier_color(row.tier))
+                                .text_color(tier_color(row.tier, theme))
                                 .when(row.tier == Some(1), |badge| {
                                     badge.font_weight(FontWeight::BOLD)
                                 })
@@ -401,7 +401,7 @@ impl Render for ItemMenuWindow {
                                 .min_w_0()
                                 .flex()
                                 .flex_col()
-                                .text_color(theme::BODY_TEXT)
+                                .text_color(theme.colors.body_text)
                                 .children(
                                     lines
                                         .iter()
@@ -417,9 +417,11 @@ impl Render for ItemMenuWindow {
                     .debug_selector(move || format!("item-stat-value-{index}"))
                     .child(stat.value.clone());
                 let value = if stat.emphasis {
-                    value.text_color(theme::BONE).font_weight(FontWeight::BOLD)
+                    value
+                        .text_color(theme.colors.bone)
+                        .font_weight(FontWeight::BOLD)
                 } else {
-                    value.text_color(theme::TEXT)
+                    value.text_color(theme.colors.text)
                 };
                 div()
                     .debug_selector(move || format!("item-stat-{index}"))
@@ -431,7 +433,7 @@ impl Render for ItemMenuWindow {
                     .text_size(theme.px(theme::TEXT_MD, scale))
                     .child(
                         div()
-                            .text_color(theme::MUTED_TEXT)
+                            .text_color(theme.colors.muted_text)
                             .child(stat.label.clone()),
                     )
                     .child(value)
@@ -452,7 +454,7 @@ impl Render for ItemMenuWindow {
                 .px(theme.px(ROW_PADDING_X, scale))
                 .text_size(theme.px(theme::TEXT_SM, scale))
                 .line_height(line_height(theme::LINE_HEIGHT))
-                .text_color(theme::INFO_TEXT)
+                .text_color(theme.colors.info_text)
                 .children(lines.iter().enumerate().map(move |(line_index, line)| {
                     div()
                         .debug_selector(move || format!("item-note-{index}-line-{line_index}"))
@@ -463,36 +465,41 @@ impl Render for ItemMenuWindow {
         let notes = (!self.note_lines.is_empty()).then(|| block("item-notes").children(notes));
         let rows = self.labels.iter().enumerate().map(|(index, label)| {
             let selector = label.clone();
-            widgets::rail_row(false, Some(format!("item-link-{index}").into()), scale)
-                .debug_selector(move || selector.to_string())
-                .h(theme.px(ROW_HEIGHT, scale))
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .px(theme.px(ROW_PADDING_X, scale))
-                .justify_between()
-                .gap(theme.px(6., scale))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .debug_selector(move || format!("item-link-label-{index}"))
-                        .child(SharedString::from(single_line(label))),
+            widgets::rail_row(
+                false,
+                Some(format!("item-link-{index}").into()),
+                theme,
+                scale,
+            )
+            .debug_selector(move || selector.to_string())
+            .h(theme.px(ROW_HEIGHT, scale))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .px(theme.px(ROW_PADDING_X, scale))
+            .justify_between()
+            .gap(theme.px(6., scale))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .debug_selector(move || format!("item-link-label-{index}"))
+                    .child(SharedString::from(single_line(label))),
+            )
+            .when(self.browser_icons, |row| {
+                row.child(
+                    widgets::browser_icon(theme.px(12., scale), theme.colors.dim_text)
+                        .debug_selector(move || format!("item-link-browser-icon-{index}")),
                 )
-                .when(self.browser_icons, |row| {
-                    row.child(
-                        widgets::browser_icon(theme.px(12., scale), theme::DIM_TEXT)
-                            .debug_selector(move || format!("item-link-browser-icon-{index}")),
-                    )
-                })
-                .pressable(
-                    ("item-link", index),
-                    true,
-                    cx.listener(move |_, _, _, cx| {
-                        cx.emit(ItemMenuEvent::Picked(index));
-                    }),
-                )
+            })
+            .pressable(
+                ("item-link", index),
+                true,
+                cx.listener(move |_, _, _, cx| {
+                    cx.emit(ItemMenuEvent::Picked(index));
+                }),
+            )
         });
         let close = widgets::OverlayTitleBar::new(
             self.title.clone(),
@@ -547,6 +554,7 @@ impl ItemMenuWindow {
                 .pressable_fill(
                     ("item-link", index),
                     true,
+                    theme,
                     cx.listener(move |_, _, _, cx| {
                         cx.emit(ItemMenuEvent::Picked(index));
                     }),

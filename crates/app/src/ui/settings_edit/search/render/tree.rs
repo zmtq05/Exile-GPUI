@@ -36,9 +36,9 @@ impl SearchSection<'_, '_> {
                 .min()
                 .map(|warning| {
                     if warning {
-                        theme::WARNING
+                        self.theme.colors.warning
                     } else {
-                        theme::DANGER_TEXT
+                        self.theme.colors.danger_text
                     }
                 });
             color.map(|color| {
@@ -217,7 +217,12 @@ impl SearchSection<'_, '_> {
                     )
                     .children(dot)
                     .when(!universal, |row| {
-                        row.child(self.caption(list.entries.len().to_string(), theme::DIM_TEXT))
+                        row.child(
+                            self.caption(
+                                list.entries.len().to_string(),
+                                self.theme.colors.dim_text,
+                            ),
+                        )
                     }),
                 selected,
                 Edit::Select(index, None),
@@ -286,7 +291,7 @@ impl SearchSection<'_, '_> {
                         .w(self.px(4.))
                         .h(self.px(4.))
                         .rounded_full()
-                        .bg(theme::WARNING)
+                        .bg(self.theme.colors.warning)
                         .group_hover(row_group.clone(), |style| style.opacity(0.)),
                 )
             })
@@ -343,7 +348,7 @@ impl SearchSection<'_, '_> {
                             .child(single_line(&entry.name)),
                     )
                     .children(dot)
-                    .child(self.caption(badge, theme::DIM_TEXT)),
+                    .child(self.caption(badge, self.theme.colors.dim_text)),
                 selected,
                 Edit::Select(list_index, Some(entry_index)),
             )
@@ -472,6 +477,7 @@ impl SearchSection<'_, '_> {
                 .child(widgets::invalid_frame(
                     self.field(view, Field::NewId, None),
                     error.is_some() && !self.composing,
+                    self.theme,
                     self.scale,
                 ));
             return panel
@@ -481,7 +487,7 @@ impl SearchSection<'_, '_> {
                     } else {
                         "새 목록"
                     },
-                    theme::MUTED_TEXT,
+                    self.theme.colors.muted_text,
                 ))
                 .child(id_field)
                 .child(self.labeled_field(view, Field::NewName, "목록 이름", None))
@@ -548,7 +554,7 @@ impl SearchSection<'_, '_> {
                 panel.child(
                     self.caption(
                         self.calibration_label(view, &list.id, need),
-                        theme::MUTED_TEXT,
+                        self.theme.colors.muted_text,
                     )
                     .whitespace_normal()
                     .debug_selector(move || format!("search-calibration-{need:?}")),

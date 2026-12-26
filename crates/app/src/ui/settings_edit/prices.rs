@@ -110,6 +110,7 @@ impl SettingsWindow {
                 widgets::settings_control_hover(
                     widgets::settings_choice(selected, theme, scale),
                     selected,
+                    theme,
                 )
                 .debug_selector(move || selector)
                 .child(div().min_w_0().truncate().child(label))
@@ -135,7 +136,7 @@ impl SettingsWindow {
                             .min_h(theme.px(28., scale))
                             .px(theme.px(8., scale))
                             .text_size(theme.px(theme::TEXT_SM, scale))
-                            .text_color(theme::MUTED_TEXT)
+                            .text_color(theme.colors.muted_text)
                             .debug_selector(|| "price-leagues-loading".into())
                             .child("불러오는 중…"),
                     )

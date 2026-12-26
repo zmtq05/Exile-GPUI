@@ -104,10 +104,10 @@ fn badge_spans(h: u32, rows: &[PricedRow]) -> Vec<(u32, u32)> {
 }
 impl Render for Badges {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let background = cx
+        let theme = cx
             .global::<theme::Theme>()
-            .for_overlay(OverlayKind::PriceCheck)
-            .background();
+            .for_overlay(OverlayKind::PriceCheck);
+        let background = theme.background();
         let icons = cx.try_global::<IconSet>();
         let s = &self.settings;
         let size = px(s.font_size as f32 / self.scale);
@@ -127,7 +127,7 @@ impl Render for Badges {
                     RowHighlight::Normal => None,
                 }
                 .map(theme::color)
-                .unwrap_or(theme::BONE);
+                .unwrap_or(theme.colors.bone);
                 div()
                     .absolute()
                     .top(px(top as f32 / self.scale))
@@ -240,7 +240,7 @@ impl Render for DebugView {
                     // 첫 줄 위에는 머리줄의 구분선이 이미 있다.
                     .when(i > 0, |line| {
                         line.border_t(theme::border_width(scale))
-                            .border_color(theme::LINE)
+                            .border_color(theme.colors.line)
                     })
                     .child(
                         img(image.clone())

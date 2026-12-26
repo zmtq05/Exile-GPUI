@@ -271,7 +271,7 @@ impl SettingsWindow {
                 .text_size(theme.px(theme::TEXT_MD, scale))
                 .child(widgets::browser_icon(
                     theme.px(14., scale),
-                    theme::MUTED_TEXT,
+                    theme.colors.muted_text,
                 ))
                 .debug_selector(|| "settings-open-poe-re".into()),
             "settings-open-poe-re",
@@ -551,6 +551,7 @@ impl SettingsWindow {
                         scale,
                         cx,
                     ),
+                    theme,
                     scale,
                 )),
         );
@@ -608,9 +609,11 @@ impl SettingsWindow {
                 .child(widgets::invalid_frame(
                     div().flex().size_full().child(self.size_input.clone()),
                     self.size_error,
+                    theme,
                     scale,
                 )),
             button("settings-size-plus", 1, 1, *FONT_SIZE_RANGE.end()),
+            theme,
             scale,
         )
     }
@@ -669,7 +672,7 @@ impl SettingsWindow {
                                 widgets::settings_control_toned(
                                     status::COPIED,
                                     ButtonKind::Normal,
-                                    theme::POSITIVE_TEXT,
+                                    theme.colors.positive_text,
                                     theme,
                                     scale,
                                 )
@@ -786,7 +789,7 @@ impl SettingsWindow {
                     .flex()
                     .gap(theme.px(theme::SETTINGS_GAP, scale))
                     .border_b(theme::border_width(scale))
-                    .border_color(theme::LINE)
+                    .border_color(theme.colors.line)
                     .children(tabs.into_iter().map(|(tab, label, id)| {
                         widgets::ledger_tab(label, selected == tab, true, theme, scale)
                             .debug_selector(move || id.into())
@@ -863,6 +866,7 @@ impl SettingsWindow {
                         seconds < *GUIDE_FADE_SECONDS_RANGE.end(),
                         "settings-guide-fade-plus",
                     ),
+                    theme,
                     scale,
                 )),
         );

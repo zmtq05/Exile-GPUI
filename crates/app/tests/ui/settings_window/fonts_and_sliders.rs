@@ -358,7 +358,6 @@ fn auto_close_stepper_steps_by_five_and_clamps_at_bounds() {
 
 #[test]
 fn overlay_panel_background_uses_only_the_configured_alpha() {
-    use exile_app::ui::theme::BACKGROUND;
     use gpui::Styled as _;
 
     let theme = Theme::new(
@@ -384,7 +383,7 @@ fn overlay_panel_background_uses_only_the_configured_alpha() {
         theme.background(),
         gpui::Rgba {
             a: 0.55,
-            ..BACKGROUND
+            ..theme.colors.background
         }
     );
 }
@@ -1093,12 +1092,15 @@ fn focus_is_grey_and_a_wrong_value_stays_red_while_it_is_fixed() {
     let field = "settings-size-input";
     assert_eq!(borders_at(&mut opened, field), []);
     type_font_size(&mut opened, "5");
-    assert_eq!(borders_at(&mut opened, field), [theme::FOCUS_BORDER.into()]);
+    assert_eq!(
+        borders_at(&mut opened, field),
+        [theme::Palette::of(Default::default()).focus_border.into()]
+    );
     opened.cx.simulate_keystrokes("enter");
     assert!(opened.shows("settings-size-error"));
     assert_eq!(
         borders_at(&mut opened, field).last(),
-        Some(&theme::DANGER.into())
+        Some(&theme::Palette::of(Default::default()).danger.into())
     );
 }
 

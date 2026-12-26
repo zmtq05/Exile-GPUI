@@ -139,9 +139,9 @@ impl SettingsWindow {
                 .items_center()
                 .h(theme.px(24., scale))
                 .text_size(theme.px(theme::TEXT_SM, scale))
-                .text_color(theme::MUTED_TEXT)
+                .text_color(theme.colors.muted_text)
                 .border_b(theme::border_width(scale))
-                .border_color(theme::LINE)
+                .border_color(theme.colors.line)
                 .child(div().flex_1())
                 .child(header("글자 크기"))
                 .child(header("불투명도"))
@@ -258,6 +258,7 @@ impl SettingsWindow {
                 scale,
                 cx,
             ),
+            theme,
             scale,
         )
     }
@@ -297,7 +298,7 @@ impl SettingsWindow {
         widgets::number_stepper(
             button("minus", -value.step, *value.range.start()),
             widgets::settings_stepper_value(theme, scale)
-                .when(!own, |shown| shown.text_color(theme::DIM_TEXT))
+                .when(!own, |shown| shown.text_color(theme.colors.dim_text))
                 .debug_selector(move || {
                     let state = if own { "own" } else { "shared" };
                     format!(
@@ -308,6 +309,7 @@ impl SettingsWindow {
                 })
                 .child(format!("{current}{}", value.unit)),
             button("plus", value.step, *value.range.end()),
+            theme,
             scale,
         )
     }

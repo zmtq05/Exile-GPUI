@@ -696,7 +696,7 @@ fn non_default_font_reaches_the_root_of_every_overlay_kind() {
             expected.px(theme::LINE_HEIGHT, scale).into(),
             "{kind:?}"
         );
-        assert_eq!(style.color, theme::TEXT.into(), "{kind:?}");
+        assert_eq!(style.color, expected.colors.text.into(), "{kind:?}");
 
         let id = gpui::NoopTextSystem
             .font_id(&gpui::font("Georgia"))

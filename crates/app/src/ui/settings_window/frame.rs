@@ -297,9 +297,9 @@ impl Render for SettingsWindow {
         let game = self.game();
         let mut nav = div()
             .id("settings-nav")
-            .bg(theme::SETTINGS_CHROME)
+            .bg(theme.colors.settings_chrome)
             .border_r(border)
-            .border_color(theme::LINE)
+            .border_color(theme.colors.line)
             .w(theme.px(184., scale))
             .py(theme.px(12., scale))
             .flex()
@@ -310,11 +310,11 @@ impl Render for SettingsWindow {
         for (index, (label, sections)) in SettingsSection::GROUPS.into_iter().enumerate() {
             if index > 0 {
                 nav = nav.child(
-                    widgets::divider(scale)
+                    widgets::divider(theme, scale)
                         .w_auto()
                         .mx(theme.px(10., scale))
                         .my(theme.px(8., scale))
-                        .bg(theme::LINE),
+                        .bg(theme.colors.line),
                 );
             }
             nav = nav.child(
@@ -327,7 +327,7 @@ impl Render for SettingsWindow {
                     .px(theme.px(20., scale))
                     .text_size(theme.px(theme::TEXT_XS, scale))
                     .line_height(theme.px(16., scale))
-                    .text_color(theme::DIM_TEXT)
+                    .text_color(theme.colors.dim_text)
                     .debug_selector(move || format!("settings-group-{label}")),
             );
             for &section in sections.iter().filter(|section| section.shown_in(game)) {
@@ -349,15 +349,15 @@ impl Render for SettingsWindow {
                         .rounded(theme::radius(scale))
                         .whitespace_nowrap()
                         .when(selected, |row| {
-                            widgets::selected_label(row.bg(theme::SETTINGS_CHOICE))
-                                .child(widgets::selection_rail(scale))
+                            widgets::selected_label(row.bg(theme.colors.settings_choice), theme)
+                                .child(widgets::selection_rail(theme, scale))
                         })
-                        .when(off, |row| row.text_color(theme::DIM_TEXT))
+                        .when(off, |row| row.text_color(theme.colors.dim_text))
                         .when(!selected, |row| {
                             row.hover(|style| {
                                 style
-                                    .bg(theme::SETTINGS_CONTROL_HOVER)
-                                    .text_color(theme::BONE)
+                                    .bg(theme.colors.settings_control_hover)
+                                    .text_color(theme.colors.bone)
                             })
                         })
                         .debug_selector(move || format!("settings-section-{}", section.label(game)))
@@ -385,7 +385,7 @@ impl Render for SettingsWindow {
                                 .child(
                                     section_icon(section, theme.px(16., scale))
                                         .when(selected && !off, |icon| {
-                                            icon.text_color(theme::ACCENT)
+                                            icon.text_color(theme.colors.accent)
                                         }),
                                 )
                                 .child(div().min_w_0().truncate().child(section.label(game))),
@@ -396,7 +396,7 @@ impl Render for SettingsWindow {
                                     .flex_shrink_0()
                                     .text_size(theme.px(theme::TEXT_SM, scale))
                                     .font_weight(FontWeight::NORMAL)
-                                    .text_color(theme::WARNING_TEXT)
+                                    .text_color(theme.colors.warning_text)
                                     .debug_selector(move || {
                                         format!("settings-section-{}-no-hotkey", section.token())
                                     })
@@ -412,17 +412,17 @@ impl Render for SettingsWindow {
                 .mx(theme.px(10., scale))
                 .pt(theme.px(8., scale))
                 .border_t(border)
-                .border_color(theme::LINE)
+                .border_color(theme.colors.line)
                 .text_size(theme.px(theme::TEXT_XS, scale))
-                .text_color(theme::DIM_TEXT)
+                .text_color(theme.colors.dim_text)
                 .child(pack_version),
         );
         let frame = widgets::panel_frame(theme, scale)
             .size_full()
             .gap_0()
-            .bg(theme::BACKGROUND)
-            .border_color(theme::LINE_STRONG)
-            .text_color(theme::TEXT)
+            .bg(theme.colors.background)
+            .border_color(theme.colors.line_strong)
+            .text_color(theme.colors.text)
             .line_height(theme.px(19., scale))
             .track_focus(&self.focus_handle)
             .on_drag_move::<widgets::SliderDrag>(|event, window, cx| {
@@ -467,8 +467,8 @@ impl Render for SettingsWindow {
             .child(
                 widgets::ledger_header_sub("Exile-GPUI 설정", Some(subtitle.into()), theme, scale)
                     .relative()
-                    .bg(theme::SETTINGS_CHROME)
-                    .border_color(theme::LINE)
+                    .bg(theme.colors.settings_chrome)
+                    .border_color(theme.colors.line)
                     .child(div().flex_1())
                     .child(
                         div()
@@ -487,9 +487,11 @@ impl Render for SettingsWindow {
                             .size(theme.px(28., scale))
                             .pb(theme.px(1., scale))
                             .rounded(theme::radius(scale))
-                            .text_color(theme::MUTED_TEXT)
+                            .text_color(theme.colors.muted_text)
                             .hover(|style| {
-                                style.bg(theme::DANGER_BG).text_color(theme::DANGER_TEXT)
+                                style
+                                    .bg(theme.colors.danger_bg)
+                                    .text_color(theme.colors.danger_text)
                             })
                             .child(widgets::symbol(theme::glyph::CLOSE))
                             .debug_selector(|| "settings-close".into())
@@ -554,7 +556,7 @@ impl Render for SettingsWindow {
                                             .min_w_0()
                                             .text_size(theme.px(theme::TEXT_LG, scale))
                                             .line_height(theme.px(26., scale))
-                                            .text_color(theme::BONE)
+                                            .text_color(theme.colors.bone)
                                             .debug_selector(|| "settings-page-title".into())
                                             .child(selected_section.label(self.game())),
                                     )

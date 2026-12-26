@@ -108,7 +108,7 @@ fn excluded_anoint_chip_keeps_its_red_under_the_pointer() {
             let theme = cx
                 .global::<Theme>()
                 .for_overlay(exile_core::settings::OverlayKind::Anoints);
-            gpui::Background::from(theme.tint(theme::DANGER, amount))
+            gpui::Background::from(theme.tint(theme.colors.danger, amount))
         })
     };
     let (rest, hover) = (red(cx, 0.24), red(cx, 0.34));

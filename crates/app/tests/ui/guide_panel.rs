@@ -615,7 +615,7 @@ fn guide_footer_divider_touches_both_panel_edges() {
     cx.run_until_parked();
 
     let border = exile_app::ui::theme::BORDER_WIDTH;
-    let line = gpui::Background::from(exile_app::ui::theme::LINE);
+    let line = gpui::Background::from(exile_app::ui::theme::Palette::of(Default::default()).line);
     let dividers: Vec<_> = cx.update(|window, _| {
         window
             .painted_quads()

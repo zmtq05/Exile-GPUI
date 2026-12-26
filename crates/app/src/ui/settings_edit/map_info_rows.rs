@@ -59,7 +59,7 @@ impl SettingsWindow {
                 .flex_shrink_0()
                 .size(theme.px(6., scale))
                 .rounded_full()
-                .bg(theme::MUTED_TEXT)
+                .bg(theme.colors.muted_text)
         };
         let customized = game_rules
             .iter()
@@ -139,10 +139,22 @@ impl SettingsWindow {
             let label = rule.label;
             let danger = effective_danger(rule, overrides);
             let (badge, rail, text) = match danger {
-                ModDanger::Critical => (status::RISK_CRITICAL, theme::DANGER, theme::DANGER_TEXT),
-                ModDanger::Warn => (status::RISK_WARN, theme::WARNING, theme::WARNING_TEXT),
-                ModDanger::Info => (status::RISK_INFO, theme::INFO, theme::INFO_TEXT),
-                ModDanger::Safe => (status::RISK_SAFE, theme::DIM_TEXT, theme::MUTED_TEXT),
+                ModDanger::Critical => (
+                    status::RISK_CRITICAL,
+                    theme.colors.danger,
+                    theme.colors.danger_text,
+                ),
+                ModDanger::Warn => (
+                    status::RISK_WARN,
+                    theme.colors.warning,
+                    theme.colors.warning_text,
+                ),
+                ModDanger::Info => (status::RISK_INFO, theme.colors.info, theme.colors.info_text),
+                ModDanger::Safe => (
+                    status::RISK_SAFE,
+                    theme.colors.dim_text,
+                    theme.colors.muted_text,
+                ),
             };
             Self::bind_button(
                 div()
@@ -155,10 +167,12 @@ impl SettingsWindow {
                     .gap(theme.px(8., scale))
                     .h(theme.px(34., scale))
                     .px(theme.px(10., scale))
-                    .bg(theme::SETTINGS_CONTROL)
+                    .bg(theme.colors.settings_control)
                     .rounded(theme::radius(scale))
                     .overflow_hidden()
-                    .when(ready, |chip| widgets::settings_control_hover(chip, false))
+                    .when(ready, |chip| {
+                        widgets::settings_control_hover(chip, false, theme)
+                    })
                     .debug_selector(move || format!("map-mod-chip-{id}"))
                     .child(
                         div()
@@ -241,7 +255,7 @@ impl SettingsWindow {
                     widgets::empty_state("검색 결과 없음", theme, scale)
                         .py_0()
                         .text_left()
-                        .text_color(theme::MUTED_TEXT)
+                        .text_color(theme.colors.muted_text)
                         .text_size(theme.px(theme::TEXT_MD, scale))
                         .line_height(theme.px(16., scale))
                         .debug_selector(|| "settings-map_info-search-empty".into()),

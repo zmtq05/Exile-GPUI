@@ -8,7 +8,7 @@ use crate::{
     datapack_update::UpdateState,
     session::NoticeLevel,
     ui::{
-        theme::{self, Theme},
+        theme::Theme,
         widgets::{self},
     },
 };
@@ -236,13 +236,13 @@ impl SettingsWindow {
                         .h(theme.px(4., scale))
                         .overflow_hidden()
                         .rounded_full()
-                        .bg(theme::SETTINGS_CONTROL)
+                        .bg(theme.colors.settings_control)
                         .debug_selector(move || format!("{id}-progress"))
                         .child(
                             div()
                                 .h_full()
                                 .w(gpui::relative(progress))
-                                .bg(theme::POSITIVE),
+                                .bg(theme.colors.positive),
                         ),
                 )
             })

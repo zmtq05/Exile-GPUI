@@ -15,20 +15,20 @@ pub(crate) fn sentence(text: impl AsRef<str>) -> Div {
     div().child(keep_all(text.as_ref()))
 }
 
-fn span_highlight(kind: SpanKind, muted: bool) -> Option<HighlightStyle> {
+fn span_highlight(kind: SpanKind, muted: bool, theme: &Theme) -> Option<HighlightStyle> {
     (kind != SpanKind::Plain && (!muted || kind == SpanKind::Hint)).then(|| HighlightStyle {
-        color: Some(span_color(kind).into()),
+        color: Some(theme.span_color(kind).into()),
         ..Default::default()
     })
 }
 
-fn styled_run(spans: impl Iterator<Item = Span>, muted: bool) -> StyledText {
+fn styled_run(spans: impl Iterator<Item = Span>, muted: bool, theme: &Theme) -> StyledText {
     let mut text = String::new();
     let mut highlights = Vec::new();
     for span in spans {
         let start = text.len();
         push_keep_all(&mut text, &span.text);
-        if let Some(style) = span_highlight(span.kind, muted) {
+        if let Some(style) = span_highlight(span.kind, muted, theme) {
             highlights.push((start..text.len(), style));
         }
     }
@@ -87,7 +87,11 @@ pub(crate) fn rich_line(
         .when(sub, |row| {
             row.text_size(px(font_size, scale)).line_height(line_height)
         })
-        .text_color(if muted { MUTED_TEXT } else { TEXT });
+        .text_color(if muted {
+            theme.colors.muted_text
+        } else {
+            theme.colors.text
+        });
     let is_inline = |span: &Span| {
         matches!(
             span.kind,
@@ -95,7 +99,7 @@ pub(crate) fn rich_line(
         )
     };
     let Some(first_inline) = spans.iter().position(is_inline) else {
-        return row.child(styled_run(spans.into_iter(), muted));
+        return row.child(styled_run(spans.into_iter(), muted, theme));
     };
     let keep_text_spacing = spans[first_inline..]
         .iter()
@@ -124,7 +128,7 @@ pub(crate) fn rich_line(
                         .flex_shrink_0()
                         .font_family(SYMBOL_FONT)
                         .font_weight(FontWeight::BOLD)
-                        .text_color(span_color(SpanKind::Direction))
+                        .text_color(theme.span_color(SpanKind::Direction))
                         .child(direction_glyph(&arrow.text)),
                 );
             }
@@ -140,7 +144,7 @@ pub(crate) fn rich_line(
                     let text = keep_all(&span.text[..end]);
                     let len = text.len();
                     let mut word = StyledText::new(text);
-                    if let Some(style) = span_highlight(span.kind, muted) {
+                    if let Some(style) = span_highlight(span.kind, muted, theme) {
                         word = word.with_highlights([(0..len, style)]);
                     }
                     if end == span.text.len() {
@@ -172,7 +176,7 @@ pub(crate) fn rich_line(
             | SpanKind::Buy
             | SpanKind::Gem(_) => {
                 let run = std::iter::from_fn(|| spans.next_if(|span| !is_inline(span)));
-                row = row.child(div().min_w_0().child(styled_run(run, muted)));
+                row = row.child(div().min_w_0().child(styled_run(run, muted, theme)));
             }
         }
     }

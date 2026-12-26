@@ -244,7 +244,7 @@ fn slot_row(
             .flex_shrink_0()
             .text_size(theme.px(size, scale))
             .font_weight(FontWeight::NORMAL)
-            .text_color(theme::DIM_TEXT)
+            .text_color(theme.colors.dim_text)
             .debug_selector(move || format!("guide-slot-{number}-{id}"))
             .child(text)
     };
@@ -277,7 +277,7 @@ fn slot_row(
                     .flex_shrink_0()
                     .text_size(theme.px(theme::TEXT_SM, scale))
                     .font_weight(FontWeight::NORMAL)
-                    .text_color(theme::DIM_TEXT)
+                    .text_color(theme.colors.dim_text)
                     .debug_selector(move || format!("guide-slot-{number}-league"))
                     .child(league),
             )
@@ -294,7 +294,7 @@ fn slot_row(
         .line_height(theme.px(SUB_LINE, scale))
         .text_size(theme.px(theme::TEXT_SM, scale))
         .font_weight(FontWeight::NORMAL)
-        .text_color(theme::MUTED_TEXT)
+        .text_color(theme.colors.muted_text)
         .when_some(character, |line, name| {
             line.child(
                 div()
@@ -325,7 +325,7 @@ fn slot_row(
                         .child(hint),
                 )
         });
-    widgets::rail_row(active, None, scale)
+    widgets::rail_row(active, None, theme, scale)
         .flex_col()
         .items_stretch()
         .flex_shrink_0()

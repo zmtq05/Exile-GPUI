@@ -387,7 +387,7 @@ impl SettingsWindow {
             theme,
             scale,
         )
-        .hover(|style| style.text_color(theme::BONE))
+        .hover(|style| style.text_color(theme.colors.bone))
         .debug_selector(move || format!("settings-omni-guide:{open}"))
         .pressable(
             "settings-omni-guide",
@@ -462,7 +462,7 @@ impl SettingsWindow {
             .mt(theme.px(6., scale))
             .mb(theme.px(2., scale))
             .px(theme.px(4., scale))
-            .text_color(theme::BONE)
+            .text_color(theme.colors.bone)
             .into_any_element();
         std::iter::once(title)
             .chain(rows.into_iter().map(|row| {
@@ -470,9 +470,9 @@ impl SettingsWindow {
                 let selector = name.clone();
                 let state = match row.state {
                     State::Ready => None,
-                    State::Off => Some((TURNED_OFF, theme::MUTED_TEXT)),
-                    State::NoTargets => Some(("대상 없음", theme::MUTED_TEXT)),
-                    State::NeedsCalibration => Some((NEEDS_CALIBRATION, theme::WARNING_TEXT)),
+                    State::Off => Some((TURNED_OFF, theme.colors.muted_text)),
+                    State::NoTargets => Some(("대상 없음", theme.colors.muted_text)),
+                    State::NeedsCalibration => Some((NEEDS_CALIBRATION, theme.colors.warning_text)),
                 };
                 let line = div()
                     .flex()
@@ -496,7 +496,7 @@ impl SettingsWindow {
                         div()
                             .w(theme.px(130., scale))
                             .flex_shrink_0()
-                            .text_color(theme::BONE)
+                            .text_color(theme.colors.bone)
                             .child(keep_all(row.opens)),
                     )
                     // 상태가 없어도 자리를 두어 줄마다 여는 창의 자리가 같다.
@@ -516,7 +516,7 @@ impl SettingsWindow {
                     );
                 let line = dimmed(line, row.state == State::Off);
                 match row.section {
-                    Some(section) => widgets::settings_control_hover(line, false)
+                    Some(section) => widgets::settings_control_hover(line, false, theme)
                         .pressable(
                             SharedString::from(name),
                             true,

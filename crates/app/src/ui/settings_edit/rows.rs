@@ -121,7 +121,7 @@ impl SettingsWindow {
             .gap(theme.px(6., scale))
             .child(
                 self.key_row(GuideHint, scale, cx)
-                    .text_color(theme::BONE)
+                    .text_color(theme.colors.bone)
                     .font_weight(gpui::FontWeight::SEMIBOLD),
             )
             .children((!chips.is_empty()).then(|| {
@@ -255,7 +255,7 @@ impl SettingsWindow {
                                 "settings-vendor-alert-level-minus",
                             ),widgets::settings_stepper_value(theme, scale)
                                     .when(!enabled, |value| {
-                                        value.text_color(theme::DIM_TEXT)
+                                        value.text_color(theme.colors.dim_text)
                                     })
                                     .debug_selector(move || {
                                         format!("settings-vendor-alert-level:{level}")
@@ -264,7 +264,7 @@ impl SettingsWindow {
                                 1,
                                 enabled && level < *VENDOR_ALERT_MAX_LEVEL_RANGE.end(),
                                 "settings-vendor-alert-level-plus",
-                            ), scale),
+                            ), theme, scale),
                     ).disabled(!enabled),
             ),
         ]
@@ -730,7 +730,8 @@ impl SettingsWindow {
         let current = move |view: &Self| {
             group_id.is_none_or(|id| view.edits.pending.pending().chat_macros.group(id).is_some())
         };
-        let focus = move |style: gpui::StyleRefinement| style.border_color(theme::FOCUS_BORDER);
+        let focus =
+            move |style: gpui::StyleRefinement| style.border_color(theme.colors.focus_border);
         let narrow = size == KeyBox::Narrow;
         let key = widgets::settings_key(face, may_be_empty(target), theme, scale)
             .when(narrow, |key| {
@@ -781,9 +782,9 @@ impl SettingsWindow {
                         .border(theme::border_width(scale))
                         .border_color(gpui::transparent_black())
                         .when(ready, |clear| {
-                            clear
-                                .tab_index(0)
-                                .focus_visible(move |style| focus(style).text_color(theme::BONE))
+                            clear.tab_index(0).focus_visible(move |style| {
+                                focus(style).text_color(theme.colors.bone)
+                            })
                         }),
                 )
             })
@@ -968,12 +969,13 @@ impl SettingsWindow {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .bg(theme::SETTINGS_CONTROL)
+                            .bg(theme.colors.settings_control)
                             .debug_selector(move || format!("settings-{}-off", key.name()))
                             .child(status::OFF),
                     )
                 }),
             button("plus", ready && value < *field.range.end(), field.step),
+            theme,
             scale,
         )
     }
@@ -1024,6 +1026,7 @@ impl SettingsWindow {
                     scale,
                 ),
                 invalid,
+                theme,
                 scale,
             )
             .when(key != GameExeNames, |field| {

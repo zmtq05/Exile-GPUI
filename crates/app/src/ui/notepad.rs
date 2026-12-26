@@ -418,7 +418,7 @@ impl Render for PinnedNotepadView {
             .relative()
             .size_full()
             .overflow_hidden()
-            .text_color(theme::TEXT)
+            .text_color(theme.colors.text)
             .text_size(theme.px(theme::FONT_SIZE, scale))
             .line_height(theme.px(20., scale))
             .children(pages.into_iter().enumerate().map(|(index, tab)| {
@@ -447,7 +447,7 @@ impl Render for PinnedNotepadView {
                                             .min_w_0()
                                             .truncate()
                                             .text_size(theme.px(theme::FONT_SIZE, scale))
-                                            .text_color(theme::BONE)
+                                            .text_color(theme.colors.bone)
                                             .debug_selector(|| {
                                                 format!("pinned-note:{}", tab.title)
                                             }),
@@ -458,7 +458,7 @@ impl Render for PinnedNotepadView {
                                         title.child(
                                             drag_handle(
                                                 &self.areas,
-                                                theme::DIM_TEXT,
+                                                theme.colors.dim_text,
                                                 theme,
                                                 scale,
                                                 move |event, cx| {
@@ -502,7 +502,7 @@ impl Render for PinnedNotepadView {
                     .inset_0()
                     .rounded(theme::radius(scale))
                     .border(theme::border_width(scale))
-                    .border_color(theme::LINE_STRONG)
+                    .border_color(theme.colors.line_strong)
                     .debug_selector(|| "pinned-frame".into()),
             )
     }
@@ -695,10 +695,10 @@ fn pause_button_kind(read_only: bool) -> ButtonKind {
     ButtonKind::Normal.enabled(!read_only)
 }
 
-fn alarm_row_border(reading: Reading) -> Rgba {
+fn alarm_row_border(reading: Reading, colors: &theme::Palette) -> Rgba {
     match reading {
-        Reading::Overtime(_) => theme::WARNING_BORDER,
-        Reading::Remaining(_) | Reading::Paused(_) | Reading::Elapsed(_) => theme::LINE,
+        Reading::Overtime(_) => colors.warning_border,
+        Reading::Remaining(_) | Reading::Paused(_) | Reading::Elapsed(_) => colors.line,
     }
 }
 /// Pixels of a smooth scroll that count as one wheel line.
@@ -895,9 +895,9 @@ impl Render for AlarmView {
                 .text_size(theme.px(theme::TEXT_LG, scale))
                 .font_weight(FontWeight::BOLD)
                 .text_color(if draft == 0 {
-                    theme::MUTED_TEXT
+                    theme.colors.muted_text
                 } else {
-                    theme::TEXT
+                    theme.colors.text
                 })
                 .child(text)
         };
@@ -947,7 +947,7 @@ impl Render for AlarmView {
                         .child(arrow(false)),
                 )
                 .when(!suffix.is_empty(), |cell| {
-                    cell.child(div().text_color(theme::BODY_TEXT).child(suffix))
+                    cell.child(div().text_color(theme.colors.body_text).child(suffix))
                 })
         });
         let draft_row = div()
@@ -997,12 +997,13 @@ impl Render for AlarmView {
                     .gap(theme.px(6., scale))
                     .whitespace_nowrap()
                     .rounded(theme::radius(scale))
-                    .text_color(theme::BODY_TEXT)
+                    .text_color(theme.colors.body_text)
                     .child(widgets::checkbox(repeat, theme, scale))
                     .child("끝나면 반복")
                     .pressable_fill(
                         "alarm-repeat",
                         true,
+                        theme,
                         cx.listener(|this, _, _, cx| {
                             this.repeat = !this.repeat;
                             cx.notify();
@@ -1042,12 +1043,13 @@ impl Render for AlarmView {
             let reading = alarm.reading(now);
             let (time, time_color) = match reading {
                 Reading::Remaining(secs) | Reading::Elapsed(secs) => {
-                    (format_clock(secs), theme::TEXT)
+                    (format_clock(secs), theme.colors.text)
                 }
-                Reading::Paused(secs) => (format_clock(secs), theme::MUTED_TEXT),
-                Reading::Overtime(secs) => {
-                    (format!("+{}", format_clock(secs)), theme::WARNING_TEXT)
-                }
+                Reading::Paused(secs) => (format_clock(secs), theme.colors.muted_text),
+                Reading::Overtime(secs) => (
+                    format!("+{}", format_clock(secs)),
+                    theme.colors.warning_text,
+                ),
             };
             let paused = matches!(reading, Reading::Paused(_));
             let mut label = alarm.label.clone();
@@ -1072,14 +1074,14 @@ impl Render for AlarmView {
                 .py(theme.px(6., scale))
                 .rounded(theme::radius(scale))
                 .border(theme::border_width(scale))
-                .border_color(alarm_row_border(reading))
+                .border_color(alarm_row_border(reading, &theme.colors))
                 .debug_selector(move || format!("alarm-row-{id}"))
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_color(theme::BODY_TEXT)
+                        .text_color(theme.colors.body_text)
                         .debug_selector({
                             let label = label.clone();
                             move || format!("alarm-label-{id}:{label}")
@@ -1149,7 +1151,7 @@ impl Render for AlarmView {
         let view = cx.weak_entity();
         let handle = drag_handle(
             &self.areas,
-            theme::DIM_TEXT,
+            theme.colors.dim_text,
             theme,
             scale,
             move |event, cx| {
@@ -1190,7 +1192,7 @@ impl Render for AlarmView {
                     body.child(
                         div()
                             .flex_shrink_0()
-                            .text_color(theme::MUTED_TEXT)
+                            .text_color(theme.colors.muted_text)
                             .child("설정 > 알람에서 타이머를 추가하세요."),
                     )
                 },
@@ -1205,7 +1207,7 @@ impl Render for AlarmView {
                     .mt(theme.px(2., scale))
                     .pt(theme.px(6., scale))
                     .border_t(theme::border_width(scale))
-                    .border_color(theme::LINE)
+                    .border_color(theme.colors.line)
                     .flex()
                     .flex_col()
                     .gap(theme.px(6., scale))
@@ -1237,9 +1239,9 @@ impl Render for AlarmView {
                                 .child(
                                     widgets::section_title(count.clone(), theme, scale)
                                         .text_color(if read_only {
-                                            theme::WARNING_TEXT
+                                            theme.colors.warning_text
                                         } else {
-                                            theme::MUTED_TEXT
+                                            theme.colors.muted_text
                                         })
                                         .debug_selector(move || {
                                             format!("alarm-running-count:{count}")
@@ -1658,15 +1660,19 @@ mod view_tests {
 
     #[test]
     fn resume_button_is_normal_and_overtime_row_uses_warning_border() {
+        let colors = theme::Palette::of(Default::default());
         assert_eq!(pause_button_kind(false), ButtonKind::Normal);
         assert_eq!(pause_button_kind(true), ButtonKind::Disabled);
         assert_eq!(
-            alarm_row_border(Reading::Overtime(1)),
-            theme::WARNING_BORDER
+            alarm_row_border(Reading::Overtime(1), &colors),
+            colors.warning_border
         );
-        assert_eq!(alarm_row_border(Reading::Remaining(1)), theme::LINE);
-        assert_eq!(alarm_row_border(Reading::Paused(1)), theme::LINE);
-        assert_eq!(alarm_row_border(Reading::Elapsed(1)), theme::LINE);
+        assert_eq!(
+            alarm_row_border(Reading::Remaining(1), &colors),
+            colors.line
+        );
+        assert_eq!(alarm_row_border(Reading::Paused(1), &colors), colors.line);
+        assert_eq!(alarm_row_border(Reading::Elapsed(1), &colors), colors.line);
     }
 
     #[test]

@@ -1263,8 +1263,8 @@ impl Render for TextInput {
             })
             .when(focused && !self.frameless, |field| {
                 field
-                    .border_color(theme::FOCUS_BORDER)
-                    .bg(theme::SETTINGS_FOCUS)
+                    .border_color(theme.colors.focus_border)
+                    .bg(theme.colors.settings_focus)
             })
             .when_some(self.background, |field, rgb| field.bg(gpui::rgb(rgb)))
             .map(|field| {
@@ -1439,6 +1439,7 @@ impl Element for TextElement {
                 .max(Pixels::ZERO)
         };
         let origin = point(bounds.left() - scroll_x, bounds.top());
+        let theme = cx.global::<theme::Theme>();
         let (selection, cursor) = if !focused {
             (Vec::new(), None)
         } else if input.selected_range.is_empty() {
@@ -1448,11 +1449,11 @@ impl Element for TextElement {
                 caret.x = caret.x.min(bounds.size.width - px(1.));
             }
             let cursor = Bounds::new(origin + caret, size(px(1.), line_height));
-            (Vec::new(), Some(fill(cursor, theme::TEXT)))
+            (Vec::new(), Some(fill(cursor, theme.colors.text)))
         } else {
             let color = gpui::Rgba {
                 a: 0.35,
-                ..theme::ACCENT
+                ..theme.colors.accent
             };
             let selection = rows
                 .selection(&input.selected_range)

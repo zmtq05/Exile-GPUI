@@ -141,9 +141,10 @@ fn note_line(line: &NoteLine, heading: bool, theme: &Theme, scale: f32) -> gpui:
         .min_h(theme.px(17., scale))
         .text_size(theme.px(theme::TEXT_MD, scale))
         .line_height(theme.px(17., scale))
-        .text_color(theme::BODY_TEXT)
+        .text_color(theme.colors.body_text)
         .when(heading, |line| {
-            line.font_weight(FontWeight::BOLD).text_color(theme::BONE)
+            line.font_weight(FontWeight::BOLD)
+                .text_color(theme.colors.bone)
         })
         .when(!empty, |div| {
             div.children(line.iter().map(|span| {
@@ -205,7 +206,7 @@ impl Render for PobNotesView {
                                 .bottom_0()
                                 .w(theme::px(3., scale))
                                 .when(is_current, |rail| {
-                                    rail.bg(theme::ACCENT)
+                                    rail.bg(theme.colors.accent)
                                         .debug_selector(|| "pob-notes-current".into())
                                 }),
                         )

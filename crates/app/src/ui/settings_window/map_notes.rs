@@ -192,7 +192,7 @@ impl Render for MapNotes {
         let dim = |text: &'static str| {
             div()
                 .text_size(theme.px(theme::TEXT_MD, scale))
-                .text_color(theme::DIM_TEXT)
+                .text_color(theme.colors.dim_text)
                 .child(text)
         };
         let mut notes: Vec<Div> = snapshot
@@ -274,7 +274,7 @@ impl Render for MapNotes {
                             .debug_selector(move || selector)
                             .flex_shrink_0()
                             .text_size(theme.px(theme::TEXT_MD, scale))
-                            .text_color(theme::DIM_TEXT)
+                            .text_color(theme.colors.dim_text)
                             .child(time)
                     }));
                 if editing {
@@ -302,9 +302,9 @@ impl Render for MapNotes {
                             .min_w_0()
                             .truncate()
                             .text_color(if run.note.is_empty() {
-                                theme::MUTED_TEXT
+                                theme.colors.muted_text
                             } else {
-                                theme::BODY_TEXT
+                                theme.colors.body_text
                             })
                             .child(if run.note.is_empty() {
                                 "메모 없음".to_owned()

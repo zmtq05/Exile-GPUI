@@ -147,7 +147,10 @@ impl<T: Copy + PartialEq> HoldConfirm<T> {
                     .h_full()
                     .w(relative(fill))
                     .rounded(radius(scale))
-                    .bg(Rgba { a: 0.38, ..DANGER })
+                    .bg(Rgba {
+                        a: 0.38,
+                        ..theme.colors.danger
+                    })
                     .debug_selector(move || fill_selector)
             }))
             .child(
@@ -161,9 +164,9 @@ impl<T: Copy + PartialEq> HoldConfirm<T> {
                     .child(
                         div()
                             .text_color(match (enabled, filling) {
-                                (true, true) => BONE,
-                                (true, false) => DANGER_TEXT,
-                                (false, _) => DIM_TEXT,
+                                (true, true) => theme.colors.bone,
+                                (true, false) => theme.colors.danger_text,
+                                (false, _) => theme.colors.dim_text,
                             })
                             .debug_selector({
                                 let selector = selector.clone();
@@ -176,7 +179,7 @@ impl<T: Copy + PartialEq> HoldConfirm<T> {
                         content.child(
                             div()
                                 .text_size(theme.px(TEXT_XS, scale))
-                                .text_color(DIM_TEXT)
+                                .text_color(theme.colors.dim_text)
                                 .child("길게"),
                         )
                     }),

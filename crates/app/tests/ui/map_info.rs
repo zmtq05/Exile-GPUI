@@ -790,7 +790,7 @@ fn mod_row_highlights_with_fill_strong_on_hover() {
     cx.simulate_mouse_move(row.center(), None, Modifiers::default());
     cx.run_until_parked();
 
-    let expected = gpui::Hsla::from(theme::FILL_STRONG);
+    let expected = gpui::Hsla::from(theme::Palette::of(Default::default()).fill_strong);
     let has_hover_bg = cx.update(|window, _| {
         let scaled = row.scale(window.scale_factor());
         window

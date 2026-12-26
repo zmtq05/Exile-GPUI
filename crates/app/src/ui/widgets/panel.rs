@@ -34,10 +34,10 @@ pub(crate) fn panel_frame(theme: &Theme, scale: f32) -> Div {
         .bg(theme.background())
         .rounded(radius(scale))
         .border(border_width(scale))
-        .border_color(LINE_STRONG)
+        .border_color(theme.colors.line_strong)
         .text_size(theme.px(FONT_SIZE, scale))
         .line_height(theme.px(LINE_HEIGHT, scale))
-        .text_color(TEXT)
+        .text_color(theme.colors.text)
 }
 
 pub(crate) fn ledger_header_sub(
@@ -46,7 +46,7 @@ pub(crate) fn ledger_header_sub(
     theme: &Theme,
     scale: f32,
 ) -> Div {
-    header_bar(None, title.into(), BONE, sub, theme, scale)
+    header_bar(None, title.into(), theme.colors.bone, sub, theme, scale)
 }
 
 fn header_bar(
@@ -66,8 +66,8 @@ fn header_bar(
         .pl(theme.px(14., scale))
         .pr(theme.px(10., scale))
         .border_b(border_width(scale))
-        .border_color(LINE)
-        .children(level.map(|level| notice_icon(level, theme.px(FONT_SIZE, scale))))
+        .border_color(theme.colors.line)
+        .children(level.map(|level| notice_icon(level, theme.px(FONT_SIZE, scale), theme)))
         .child(
             div()
                 .min_w_0()
@@ -82,7 +82,7 @@ fn header_bar(
                     .min_w_0()
                     .truncate()
                     .text_size(theme.px(TEXT_SM, scale))
-                    .text_color(DIM_TEXT)
+                    .text_color(theme.colors.dim_text)
                     .child(subtitle),
             )
         })
@@ -93,7 +93,7 @@ pub(crate) fn empty_state(text: &'static str, theme: &Theme, scale: f32) -> Div 
         .flex_shrink_0()
         .py(theme.px(16., scale))
         .text_center()
-        .text_color(MUTED_TEXT)
+        .text_color(theme.colors.muted_text)
         .debug_selector(move || text.into())
         .child(keep_all(text))
 }
@@ -113,7 +113,7 @@ pub(crate) fn empty_state_with_hint(
                 .w_full()
                 .pt(theme.px(4., scale))
                 .text_size(theme.px(TEXT_SM, scale))
-                .text_color(DIM_TEXT)
+                .text_color(theme.colors.dim_text)
                 .debug_selector(move || hint.into())
                 .child(keep_all(hint)),
         )
@@ -126,7 +126,7 @@ pub(crate) fn section_title(label: impl Into<SharedString>, theme: &Theme, scale
         .flex_shrink_0()
         .text_size(theme.px(TEXT_MD, scale))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(MUTED_TEXT)
+        .text_color(theme.colors.muted_text)
         .child(label)
 }
 
@@ -153,10 +153,10 @@ pub(crate) fn stat_value(
                 .line_height(theme.px(26., scale))
                 .font_weight(FontWeight::BOLD)
                 .text_color(match tone {
-                    StatTone::Normal => BODY_TEXT,
-                    StatTone::Highlight => BONE,
-                    StatTone::Met => POSITIVE_TEXT,
-                    StatTone::Below => WARNING_TEXT,
+                    StatTone::Normal => theme.colors.body_text,
+                    StatTone::Highlight => theme.colors.bone,
+                    StatTone::Met => theme.colors.positive_text,
+                    StatTone::Below => theme.colors.warning_text,
                 })
                 .child(value.into()),
         )
@@ -167,18 +167,18 @@ pub(crate) fn stat_value(
                     .ml(theme.px(1., scale))
                     .text_size(theme.px(TEXT_MD, scale))
                     .line_height(theme.px(14., scale))
-                    .text_color(DIM_TEXT)
+                    .text_color(theme.colors.dim_text)
                     .child(SharedString::from(u.to_string())),
             )
         })
 }
 
-pub(crate) fn divider(scale: f32) -> Div {
+pub(crate) fn divider(theme: &Theme, scale: f32) -> Div {
     div()
         .w_full()
         .h(border_width(scale))
         .flex_shrink_0()
-        .bg(LINE)
+        .bg(theme.colors.line)
 }
 
 fn header_close(theme: &Theme, scale: f32) -> Div {
@@ -194,13 +194,13 @@ fn header_close(theme: &Theme, scale: f32) -> Div {
         .border_color(gpui::transparent_black())
         .text_size(theme.px(TEXT_MD, scale))
         .line_height(theme.px(12., scale))
-        .text_color(DIM_TEXT)
+        .text_color(theme.colors.dim_text)
         .cursor_pointer()
         .hover(|style| {
             style
-                .border_color(LINE_STRONG)
-                .bg(FILL_STRONG)
-                .text_color(BONE)
+                .border_color(theme.colors.line_strong)
+                .bg(theme.colors.fill_strong)
+                .text_color(theme.colors.bone)
         })
         .child(super::controls::symbol(glyph::CLOSE))
 }
@@ -251,7 +251,7 @@ impl CloseAction {
 pub(crate) struct OverlayTitleBar {
     title: SharedString,
     level: Option<NoticeLevel>,
-    title_color: Rgba,
+    title_color: Option<Rgba>,
     subtitle: Option<SharedString>,
     selector: Option<&'static str>,
     gap: Option<f32>,
@@ -265,7 +265,7 @@ impl OverlayTitleBar {
         Self {
             title: title.into(),
             level: None,
-            title_color: BONE,
+            title_color: None,
             subtitle: None,
             selector: None,
             gap: None,
@@ -276,14 +276,14 @@ impl OverlayTitleBar {
     }
 
     pub(crate) fn title_color(mut self, color: Rgba) -> Self {
-        self.title_color = color;
+        self.title_color = Some(color);
         self
     }
 
     /// 제목이 알리는 말일 때 수준의 아이콘을 앞에 두고 제목을 그 색으로 쓴다.
     pub(crate) fn level(mut self, level: NoticeLevel) -> Self {
         self.level = Some(level);
-        self.title_color = notice_look(level).text;
+        self.title_color = None;
         self
     }
 
@@ -414,7 +414,7 @@ impl OverlayFooter {
             .px(theme.px(12., scale))
             .py(theme.px(6., scale))
             .border_t(border_width(scale))
-            .border_color(LINE);
+            .border_color(theme.colors.line);
         Self(build(base))
     }
 }
@@ -500,6 +500,9 @@ pub(crate) fn overlay_panel(
                 action,
             } = *bar;
             let selector = selector.unwrap_or("overlay-header");
+            let title_color = title_color.unwrap_or_else(|| {
+                level.map_or(theme.colors.bone, |level| notice_look(level, theme).text)
+            });
             let mut bar = header_bar(level, title, title_color, subtitle, theme, scale)
                 .h(theme.px(OVERLAY_HEADER_HEIGHT, scale))
                 .debug_selector(move || selector.into());
@@ -526,7 +529,7 @@ pub(crate) fn overlay_panel(
         content
             .flex_shrink_0()
             .border_t(border_width(scale))
-            .border_color(LINE)
+            .border_color(theme.colors.line)
     });
     panel_frame(theme, scale)
         .gap_0()

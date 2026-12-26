@@ -20,41 +20,47 @@ pub(crate) struct NoticeLook {
     pub(crate) border: Rgba,
 }
 
-pub(crate) fn notice_look(level: NoticeLevel) -> NoticeLook {
+pub(crate) fn notice_look(level: NoticeLevel, theme: &Theme) -> NoticeLook {
     match level {
         NoticeLevel::Success => NoticeLook {
-            rail: POSITIVE,
-            icon: POSITIVE,
-            text: POSITIVE_TEXT,
+            rail: theme.colors.positive,
+            icon: theme.colors.positive,
+            text: theme.colors.positive_text,
             bg: Rgba {
                 a: 0.12,
-                ..POSITIVE
+                ..theme.colors.positive
             },
             border: Rgba {
                 a: 0.34,
-                ..POSITIVE
+                ..theme.colors.positive
             },
         },
         NoticeLevel::Info => NoticeLook {
-            rail: LINE_STRONG,
-            icon: INFO,
-            text: INFO_TEXT,
-            bg: Rgba { a: 0.11, ..INFO },
-            border: Rgba { a: 0.30, ..INFO },
+            rail: theme.colors.line_strong,
+            icon: theme.colors.info,
+            text: theme.colors.info_text,
+            bg: Rgba {
+                a: 0.11,
+                ..theme.colors.info
+            },
+            border: Rgba {
+                a: 0.30,
+                ..theme.colors.info
+            },
         },
         NoticeLevel::Warning => NoticeLook {
-            rail: WARNING,
-            icon: WARNING,
-            text: WARNING_TEXT,
-            bg: WARNING_BG,
-            border: WARNING_BORDER,
+            rail: theme.colors.warning,
+            icon: theme.colors.warning,
+            text: theme.colors.warning_text,
+            bg: theme.colors.warning_bg,
+            border: theme.colors.warning_border,
         },
         NoticeLevel::Error => NoticeLook {
-            rail: DANGER,
-            icon: DANGER,
-            text: DANGER_TEXT,
-            bg: DANGER_BG,
-            border: DANGER_BORDER,
+            rail: theme.colors.danger,
+            icon: theme.colors.danger,
+            text: theme.colors.danger_text,
+            bg: theme.colors.danger_bg,
+            border: theme.colors.danger_border,
         },
     }
 }
@@ -68,8 +74,8 @@ fn notice_icon_selector(level: NoticeLevel) -> &'static str {
     }
 }
 
-pub(crate) fn notice_icon(level: NoticeLevel, size: Pixels) -> Div {
-    let color = notice_look(level).icon;
+pub(crate) fn notice_icon(level: NoticeLevel, size: Pixels, theme: &Theme) -> Div {
+    let color = notice_look(level, theme).icon;
     let selector = notice_icon_selector(level);
     div()
         .flex_shrink_0()
@@ -86,19 +92,24 @@ pub(crate) fn notice_icon(level: NoticeLevel, size: Pixels) -> Div {
         )
 }
 
-fn notice_icon_slot(level: NoticeLevel, icon_size: Pixels, slot_height: Pixels) -> Div {
+fn notice_icon_slot(
+    level: NoticeLevel,
+    icon_size: Pixels,
+    slot_height: Pixels,
+    theme: &Theme,
+) -> Div {
     div()
         .flex()
         .items_center()
         .justify_center()
         .flex_shrink_0()
         .h(slot_height)
-        .child(notice_icon(level, icon_size))
+        .child(notice_icon(level, icon_size, theme))
 }
 
 /// 창을 열 때부터 있거나 쓸 수 없는 줄의 자리에 놓는 경고. 뒤늦게 뜨는 말은 [`footer_line`]에 둔다.
 pub(crate) fn warning_banner(text: impl AsRef<str>, theme: &Theme, scale: f32) -> Div {
-    let look = notice_look(NoticeLevel::Warning);
+    let look = notice_look(NoticeLevel::Warning, theme);
     div()
         .flex()
         .items_start()
@@ -116,6 +127,7 @@ pub(crate) fn warning_banner(text: impl AsRef<str>, theme: &Theme, scale: f32) -
             NoticeLevel::Warning,
             theme.px(TEXT_MD, scale),
             theme.px(16., scale),
+            theme,
         ))
         .child(div().flex_1().min_w_0().child(keep_all(text.as_ref())))
 }
@@ -151,7 +163,7 @@ pub(crate) fn footer_line(
         .min_w_0()
         .items_center()
         .gap(theme.px(6., scale))
-        .child(notice_icon(level, theme.px(TEXT_MD, scale)))
+        .child(notice_icon(level, theme.px(TEXT_MD, scale), theme))
         .child(
             div()
                 .min_w_0()
@@ -170,7 +182,7 @@ pub(crate) fn level_label(level: impl Display, theme: &Theme, scale: f32) -> Div
     div()
         .flex_shrink_0()
         .text_size(theme.px(TEXT_SM, scale))
-        .text_color(MUTED_TEXT)
+        .text_color(theme.colors.muted_text)
         .child(format!("Lv.{level}"))
 }
 
@@ -180,7 +192,7 @@ pub(crate) fn settings_notice(
     theme: &Theme,
     scale: f32,
 ) -> Div {
-    let look = notice_look(level);
+    let look = notice_look(level, theme);
     div()
         .flex()
         .items_start()
@@ -197,6 +209,7 @@ pub(crate) fn settings_notice(
             level,
             theme.px(14., scale),
             theme.px(19., scale),
+            theme,
         ))
         .child(div().flex_1().min_w_0().child(keep_all(text.as_ref())))
 }
@@ -228,8 +241,8 @@ impl gpui::Render for FieldMessageTooltip {
                 let full = self.0.clone();
                 move || format!("settings-field-message-tooltip:{full}")
             })
-            .bg(SETTINGS_CHROME)
-            .border_color(LINE_STRONG)
+            .bg(theme.colors.settings_chrome)
+            .border_color(theme.colors.line_strong)
             .map(|panel| {
                 if wraps {
                     panel.w(max_width)
@@ -281,8 +294,8 @@ pub(crate) fn settings_named_field_message(
                 .truncate()
                 .px(theme.px(6., scale))
                 .rounded(radius(scale))
-                .bg(SETTINGS_CONTROL)
-                .text_color(BONE)
+                .bg(theme.colors.settings_control)
+                .text_color(theme.colors.bone)
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .child(name.to_owned()),
         )
@@ -312,7 +325,7 @@ fn field_message(
     theme: &Theme,
     scale: f32,
 ) -> Stateful<Div> {
-    let look = notice_look(level);
+    let look = notice_look(level, theme);
     div()
         .id(id.into())
         .flex()
@@ -353,30 +366,31 @@ mod tests {
 
     #[test]
     fn settings_notice_and_warning_banner_use_shared_level_look_and_icon() {
+        let colors = Palette::of(Default::default());
         for (banner, level, root, icon, expected_bg, expected_border) in [
             (
                 true,
                 NoticeLevel::Warning,
                 "banner-root",
                 "notice-icon:warning",
-                WARNING_BG,
-                WARNING_BORDER,
+                colors.warning_bg,
+                colors.warning_border,
             ),
             (
                 false,
                 NoticeLevel::Warning,
                 "notice-root",
                 "notice-icon:warning",
-                WARNING_BG,
-                WARNING,
+                colors.warning_bg,
+                colors.warning,
             ),
             (
                 false,
                 NoticeLevel::Error,
                 "notice-root",
                 "notice-icon:error",
-                DANGER_BG,
-                DANGER,
+                colors.danger_bg,
+                colors.danger,
             ),
         ] {
             let mut app = TestAppContext::single();

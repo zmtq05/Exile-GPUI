@@ -695,7 +695,7 @@ impl SettingsWindow {
             .flex_shrink_0()
             .px(theme.px(10., scale))
             .py(theme.px(6., scale))
-            .text_color(theme::BONE)
+            .text_color(theme.colors.bone)
             .truncate()
             .debug_selector(move || selector)
             .child(title);
@@ -711,7 +711,7 @@ impl SettingsWindow {
             | MenuTarget::Slot { .. } => (true, theme::MENU_WIDTH),
         };
         let header = titled
-            .then(|| [header, widgets::divider(scale).flex_shrink_0()])
+            .then(|| [header, widgets::divider(theme, scale).flex_shrink_0()])
             .into_iter()
             .flatten();
         let rows = items.into_iter().enumerate().map(|(index, item)| {
@@ -737,31 +737,33 @@ impl SettingsWindow {
                         format!("settings-menu-{slug}-disabled")
                     };
                     div().child(
-                        row.when(enabled, |row| widgets::settings_control_hover(row, false))
-                            .when(!enabled, |row| {
-                                row.cursor_default().text_color(theme::DIM_TEXT)
-                            })
-                            .debug_selector(move || selector)
-                            .child(div().flex_1().min_w_0().truncate().child(label))
-                            .children(key.map(|key| {
-                                widgets::key_combo(key, true, theme, scale)
-                                    .debug_selector(|| format!("settings-menu-{slug}:{key}"))
-                            }))
-                            .when(checked, |row| {
-                                row.child(
-                                    widgets::check_icon(theme::BONE, theme.px(14., scale))
-                                        .debug_selector(move || {
-                                            format!("settings-menu-{slug}-checked")
-                                        }),
-                                )
-                            })
-                            .pressable(
-                                id,
-                                enabled,
-                                cx.listener(move |this, _, window, cx| {
-                                    this.run_menu_item(index, window, cx);
-                                }),
-                            ),
+                        row.when(enabled, |row| {
+                            widgets::settings_control_hover(row, false, theme)
+                        })
+                        .when(!enabled, |row| {
+                            row.cursor_default().text_color(theme.colors.dim_text)
+                        })
+                        .debug_selector(move || selector)
+                        .child(div().flex_1().min_w_0().truncate().child(label))
+                        .children(key.map(|key| {
+                            widgets::key_combo(key, true, theme, scale)
+                                .debug_selector(|| format!("settings-menu-{slug}:{key}"))
+                        }))
+                        .when(checked, |row| {
+                            row.child(
+                                widgets::check_icon(theme.colors.bone, theme.px(14., scale))
+                                    .debug_selector(move || {
+                                        format!("settings-menu-{slug}-checked")
+                                    }),
+                            )
+                        })
+                        .pressable(
+                            id,
+                            enabled,
+                            cx.listener(move |this, _, window, cx| {
+                                this.run_menu_item(index, window, cx);
+                            }),
+                        ),
                     )
                 }
                 MenuPress::Hold => {
@@ -780,13 +782,14 @@ impl SettingsWindow {
                     };
                     self.menu_hold.button(
                         row.when(enabled, |row| {
-                            widgets::settings_control_hover(row, false).capture_any_mouse_down(
-                                cx.listener(|this, event: &MouseDownEvent, _, _| {
-                                    if event.button == MouseButton::Left {
-                                        this.menu_hold_scroll_y = scroll_y(&this.menu_scroll);
-                                    }
-                                }),
-                            )
+                            widgets::settings_control_hover(row, false, theme)
+                                .capture_any_mouse_down(cx.listener(
+                                    |this, event: &MouseDownEvent, _, _| {
+                                        if event.button == MouseButton::Left {
+                                            this.menu_hold_scroll_y = scroll_y(&this.menu_scroll);
+                                        }
+                                    },
+                                ))
                         }),
                         HoldButton {
                             target: MenuHoldTarget { index, slot_delete },
@@ -810,7 +813,7 @@ impl SettingsWindow {
                     row.mt(theme.px(4., scale))
                         .pt(theme.px(4., scale))
                         .border_t(theme::border_width(scale))
-                        .border_color(theme::LINE)
+                        .border_color(theme.colors.line)
                 })
                 .child(element)
         });

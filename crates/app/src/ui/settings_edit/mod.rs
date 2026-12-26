@@ -218,8 +218,8 @@ impl gpui::Render for SettingHint {
         widgets::panel(theme, scale)
             .font(theme.font())
             .debug_selector(|| "settings-hint".into())
-            .bg(theme::SETTINGS_CHROME)
-            .border_color(theme::LINE_STRONG)
+            .bg(theme.colors.settings_chrome)
+            .border_color(theme.colors.line_strong)
             .map(|panel| {
                 if wraps {
                     panel.w(max_width)
@@ -241,8 +241,8 @@ fn dashed_underline(group: &'static str, theme: &Theme, scale: f32) -> Div {
         .bottom_0()
         .w_full()
         .h(theme::border_width(scale))
-        .text_color(theme::LINE_STRONG)
-        .group_hover(group, |style| style.text_color(theme::MUTED_TEXT))
+        .text_color(theme.colors.line_strong)
+        .group_hover(group, |style| style.text_color(theme.colors.muted_text))
         .child(
             canvas(
                 |_, _, _| (),
@@ -369,13 +369,13 @@ fn button_kind(enabled: bool, primary: bool) -> ButtonKind {
     }
 }
 
-pub(super) fn issue(message: SharedString, warning: bool) -> Div {
+pub(super) fn issue(theme: &Theme, message: SharedString, warning: bool) -> Div {
     widgets::sentence(message.as_ref())
         .min_w_0()
         .text_color(if warning {
-            theme::WARNING_TEXT
+            theme.colors.warning_text
         } else {
-            theme::DANGER_TEXT
+            theme.colors.danger_text
         })
 }
 
@@ -385,8 +385,12 @@ mod tests {
 
     #[test]
     fn warning_issue_uses_warning_text_color() {
-        let mut warning = issue("주의".into(), true);
-        assert_eq!(warning.style().text.color, Some(theme::WARNING_TEXT.into()));
+        let theme = Theme::new(theme::FONT_FAMILY.into(), &Default::default());
+        let mut warning = issue(&theme, "주의".into(), true);
+        assert_eq!(
+            warning.style().text.color,
+            Some(theme.colors.warning_text.into())
+        );
     }
 
     #[test]

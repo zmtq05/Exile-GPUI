@@ -11,10 +11,7 @@ use super::{
     editing::{SettingsEdits, move_item},
 };
 use crate::copy::action;
-use crate::ui::{
-    theme::{self, Theme},
-    widgets,
-};
+use crate::ui::{theme::Theme, widgets};
 
 /// 방금 지운 줄과 있던 자리. 다음에 지우거나 화면을 떠날 때까지 되돌릴 수 있다.
 pub(super) struct DeletedRow {
@@ -168,7 +165,7 @@ pub(super) fn deleted_line(name: &str, undo: Stateful<Div>, theme: &Theme, scale
     let selector = format!("settings-deleted:{name}");
     widgets::settings_single_row(theme, scale)
         .w_full()
-        .text_color(theme::MUTED_TEXT)
+        .text_color(theme.colors.muted_text)
         .debug_selector(move || selector)
         .child(
             div()

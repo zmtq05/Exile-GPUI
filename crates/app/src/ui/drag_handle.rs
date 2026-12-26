@@ -66,8 +66,8 @@ pub(crate) fn drag_handle(
     let state = areas.state.get();
     let (dots, fill) = match state {
         HandleState::Idle => (color, None),
-        HandleState::Hovered => (Rgba { a: 1., ..color }, Some(theme::FILL_STRONG)),
-        HandleState::Dragging => (theme::ACCENT_TEXT, Some(theme::ACCENT_BG)),
+        HandleState::Hovered => (Rgba { a: 1., ..color }, Some(theme.colors.fill_strong)),
+        HandleState::Dragging => (theme.colors.accent_text, Some(theme.colors.accent_bg)),
     };
     let dot = theme.px(2., scale);
     let column = || {

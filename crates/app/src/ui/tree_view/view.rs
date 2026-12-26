@@ -19,10 +19,6 @@ use super::{TreeScreen, diagram::Diagram};
 use crate::ui::widgets::single_line;
 use crate::{overlay::tree_physical_scale, session::Session, ui::theme};
 
-const STRIP_BACKGROUND: Rgba = Rgba {
-    a: 0.72,
-    ..theme::BACKGROUND
-};
 const HEADER_PADDING: f32 = 8.;
 const OVERVIEW_PADDING: f32 = 6.;
 
@@ -196,7 +192,8 @@ impl TreeView {
 }
 
 impl Render for TreeView {
-    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.global::<theme::Theme>();
         let screen = self.screen();
         let diagram = Rc::clone(match screen {
             TreeScreen::Main | TreeScreen::Overview => &self.stage.main,
@@ -212,9 +209,9 @@ impl Render for TreeView {
         let frame = if overview {
             let scale = window.scale_factor();
             frame
-                .bg(theme::BACKGROUND)
+                .bg(theme.colors.background)
                 .border(theme::px(2., scale))
-                .border_color(theme::LINE_STRONG)
+                .border_color(theme.colors.line_strong)
                 .p(theme::px(OVERVIEW_PADDING, scale))
         } else {
             frame.opacity(f32::from(self.opacity) / 100.)
@@ -251,7 +248,11 @@ impl TreeHeaderView {
         }
     }
 
-    fn labels(tree: &TreeView, layout: HeaderLayout) -> impl Iterator<Item = HeaderLabel> {
+    fn labels(
+        tree: &TreeView,
+        layout: HeaderLayout,
+        colors: &theme::Palette,
+    ) -> impl Iterator<Item = HeaderLabel> {
         let mode = match tree.screen() {
             TreeScreen::Main => None,
             TreeScreen::Overview => Some("전체"),
@@ -263,8 +264,8 @@ impl TreeHeaderView {
         let cues = layout == HeaderLayout::Full;
         let [prev, next] = tree.stage.navigation;
         let [missing, changed, legacy] = &tree.stage.warnings;
-        let muted = |id, text| (id, text, Some(theme::MUTED_TEXT));
-        let warning = |id, text: &SharedString| (id, text.clone(), Some(theme::WARNING_TEXT));
+        let muted = |id, text| (id, text, Some(colors.muted_text));
+        let warning = |id, text: &SharedString| (id, text.clone(), Some(colors.warning_text));
         [
             mode.filter(|_| context)
                 .map(|text| muted("tree-header-mode", text.into())),
@@ -295,8 +296,11 @@ impl TreeHeaderView {
     }
 
     #[cfg(test)]
-    pub(super) fn label_colors(tree: &TreeView) -> Vec<(&'static str, Option<gpui::Rgba>)> {
-        Self::labels(tree, HeaderLayout::Full)
+    pub(super) fn label_colors(
+        tree: &TreeView,
+        colors: &theme::Palette,
+    ) -> Vec<(&'static str, Option<gpui::Rgba>)> {
+        Self::labels(tree, HeaderLayout::Full, colors)
             .map(|(id, _, color)| (id, color))
             .collect()
     }
@@ -320,12 +324,12 @@ impl TreeHeaderView {
         let mut run = TextRun {
             len: 0,
             font: theme.font(),
-            color: theme::TEXT.into(),
+            color: theme.colors.text.into(),
             background_color: None,
             underline: None,
             strikethrough: None,
         };
-        for (index, (_, text, color)) in Self::labels(tree, layout).enumerate() {
+        for (index, (_, text, color)) in Self::labels(tree, layout, &theme.colors).enumerate() {
             if index != 0 {
                 width += gap;
             }
@@ -371,19 +375,24 @@ impl Render for TreeHeaderView {
             .items_center()
             .gap(theme.px(gap, scale))
             .px(theme.px(padding, scale))
-            .bg(STRIP_BACKGROUND)
+            .bg(Rgba {
+                a: 0.72,
+                ..theme.colors.background
+            })
             .rounded(theme::radius(scale))
             .opacity(f32::from(tree.opacity) / 100.)
             .text_size(theme.px(theme::FONT_SIZE, scale))
             .line_height(theme.px(theme::FONT_SIZE * 1.35, scale))
-            .text_color(theme::TEXT)
+            .text_color(theme.colors.text)
             .whitespace_nowrap()
-            .children(Self::labels(tree, layout).map(|(id, text, color)| {
-                let label = div().debug_selector(move || id.into()).child(text);
-                match color {
-                    Some(color) => label.flex_shrink_0().text_color(color),
-                    None => label.flex_1().min_w_0().truncate(),
-                }
-            }))
+            .children(
+                Self::labels(tree, layout, &theme.colors).map(|(id, text, color)| {
+                    let label = div().debug_selector(move || id.into()).child(text);
+                    match color {
+                        Some(color) => label.flex_shrink_0().text_color(color),
+                        None => label.flex_1().min_w_0().truncate(),
+                    }
+                }),
+            )
     }
 }

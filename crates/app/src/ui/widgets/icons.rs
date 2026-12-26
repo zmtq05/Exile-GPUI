@@ -4,7 +4,7 @@ use gpui::{
     prelude::*,
 };
 
-use super::{super::theme, MousePart};
+use super::MousePart;
 use crate::session::NoticeLevel;
 
 /// 16×16 단위 격자. 모든 선·도형 아이콘이 이 격자 위에서 그려진다.
@@ -144,7 +144,13 @@ pub(super) fn paint_notice_icon(
 }
 
 /// 누르는 곳을 채운 마우스(규칙 R9).
-pub(super) fn paint_mouse_icon(part: MousePart, bounds: Bounds<Pixels>, window: &mut Window) {
+pub(super) fn paint_mouse_icon(
+    part: MousePart,
+    bounds: Bounds<Pixels>,
+    fill_color: Rgba,
+    stroke_color: Rgba,
+    window: &mut Window,
+) {
     let Some(grid) = IconGrid::from_bounds(bounds) else {
         return;
     };
@@ -182,7 +188,7 @@ pub(super) fn paint_mouse_icon(part: MousePart, bounds: Bounds<Pixels>, window: 
     }
     fill.close();
     if let Ok(path) = fill.build() {
-        window.paint_path(path, theme::BONE);
+        window.paint_path(path, fill_color);
     }
     let mut stroke = PathBuilder::stroke(gpui::px((1.1 * grid.u).max(1.)));
     stroke.move_to(grid.p(2.8, 6.));
@@ -198,7 +204,7 @@ pub(super) fn paint_mouse_icon(part: MousePart, bounds: Bounds<Pixels>, window: 
         MousePart::Wheel => {}
     }
     if let Ok(path) = stroke.build() {
-        window.paint_path(path, theme::BODY_TEXT);
+        window.paint_path(path, stroke_color);
     }
 }
 

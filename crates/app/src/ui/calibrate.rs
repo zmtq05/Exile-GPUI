@@ -362,6 +362,7 @@ impl Render for CalibrateView {
                 .h(theme::px(state.image.height as f32, scale))
                 .object_fit(ObjectFit::Fill),
         );
+        let theme = cx.global::<Theme>();
         let selection = state.selection();
         let bounds = PhysicalRect {
             x: 0,
@@ -390,13 +391,12 @@ impl Render for CalibrateView {
                     .w(theme::px(rect.width as f32, scale))
                     .h(theme::px(rect.height as f32, scale))
                     .border(theme::px(2.0, scale))
-                    .border_color(theme::ACCENT)
+                    .border_color(theme.colors.accent)
                     .debug_selector(|| "calibrate-selection".into()),
             );
         }
         let can_save = state.can_save();
         let hint = selection_hint(state.drag.is_some(), selection);
-        let theme = cx.global::<Theme>();
         let inset = theme::px(12., scale);
         let viewport = window.viewport_size();
         let width = theme
@@ -513,7 +513,7 @@ impl Render for CalibrateView {
                             .h(hint_height)
                             .line_height(hint_height)
                             .text_size(theme.px(theme::TEXT_SM, scale))
-                            .text_color(theme::DIM_TEXT)
+                            .text_color(theme.colors.dim_text)
                             .child("그림처럼 글자만 감싸세요"),
                     )
             })
@@ -525,9 +525,9 @@ impl Render for CalibrateView {
                         .h(size_height)
                         .truncate()
                         .text_color(if too_small {
-                            theme::WARNING_TEXT
+                            theme.colors.warning_text
                         } else {
-                            theme::MUTED_TEXT
+                            theme.colors.muted_text
                         })
                         .child(if too_small {
                             format!("{}×{} (<{MIN_SELECTION_PX})", rect.width, rect.height)
@@ -555,7 +555,7 @@ impl Render for CalibrateView {
                     .h(keys_height)
                     .line_height(hint_height)
                     .text_size(theme.px(theme::TEXT_SM, scale))
-                    .text_color(theme::DIM_TEXT)
+                    .text_color(theme.colors.dim_text)
                     .child(text),
                 SelectionHint::Keys => div()
                     .flex()
@@ -580,7 +580,7 @@ impl Render for CalibrateView {
             });
         root.child(
             widgets::overlay_panel(close, widgets::OverlayBody::Fixed(body), None, theme, scale)
-                .bg(theme::BACKGROUND)
+                .bg(theme.colors.background)
                 .id("calibrate-controls")
                 .absolute()
                 .debug_selector(|| "calibrate-controls".into())

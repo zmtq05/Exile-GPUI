@@ -366,10 +366,11 @@ fn notes_are_divided_from_the_links_and_the_window_fits_the_line() {
     let notes = cx.debug_bounds("item-notes").expect("설명 칸");
     let lined = cx.update(|window, _| {
         let bounds = notes.scale(window.scale_factor());
-        window
-            .painted_quads()
-            .iter()
-            .any(|quad| quad.bounds == bounds && quad.border_color == gpui::Hsla::from(theme::LINE))
+        window.painted_quads().iter().any(|quad| {
+            quad.bounds == bounds
+                && quad.border_color
+                    == gpui::Hsla::from(theme::Palette::of(Default::default()).line)
+        })
     });
     assert!(lined, "설명 아래 구분선");
     assert!(notes.bottom() < cx.debug_bounds("wiki").unwrap().top());

@@ -1725,7 +1725,9 @@ mod view {
         });
         assert_eq!(
             background,
-            Some(gpui::Background::from(exile_app::ui::theme::WARNING_BG))
+            Some(gpui::Background::from(
+                exile_app::ui::theme::Palette::of(Default::default()).warning_bg
+            ))
         );
     }
 

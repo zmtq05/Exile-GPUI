@@ -755,7 +755,8 @@ fn tree_header_warnings_use_warning_text_color() {
     )
     .unwrap();
     let view = TreeView::new(&session, pair, &tref, Arc::new(data), 100, 100, 2160);
-    let warnings: Vec<_> = TreeHeaderView::label_colors(&view)
+    let colors = crate::ui::theme::Palette::of(Default::default());
+    let warnings: Vec<_> = TreeHeaderView::label_colors(&view, &colors)
         .into_iter()
         .filter(|(id, _)| {
             matches!(
@@ -766,6 +767,6 @@ fn tree_header_warnings_use_warning_text_color() {
         .collect();
     assert!(!warnings.is_empty());
     for (id, color) in warnings {
-        assert_eq!(color, Some(crate::ui::theme::WARNING_TEXT), "{id}");
+        assert_eq!(color, Some(colors.warning_text), "{id}");
     }
 }

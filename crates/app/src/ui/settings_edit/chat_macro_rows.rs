@@ -232,7 +232,7 @@ impl SettingsWindow {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .when(!available, |label| label.text_color(theme::DIM_TEXT))
+                            .when(!available, |label| label.text_color(theme.colors.dim_text))
                             .debug_selector({
                                 let cmd = cmd.clone();
                                 move || {
@@ -294,6 +294,7 @@ impl SettingsWindow {
                                         scale,
                                     ),
                                     cmd_error.is_some(),
+                                    theme,
                                     scale,
                                 )
                                 .debug_selector({

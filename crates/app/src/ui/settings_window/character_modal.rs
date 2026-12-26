@@ -65,14 +65,14 @@ impl SettingsWindow {
         let max_height = theme
             .px(680., scale)
             .min(viewport.height - theme.px(48., scale));
-        let panel = widgets::modal_card(scale)
+        let panel = widgets::modal_card(theme, scale)
             .w(theme
                 .px(width, scale)
                 .min(viewport.width - theme.px(32., scale)))
             .max_h(max_height)
             .debug_selector(move || selector.into())
             .children(content)
-            .child(widgets::divider(scale))
+            .child(widgets::divider(theme, scale))
             .child(footer);
         Some(widgets::modal_frame(
             panel,
@@ -110,12 +110,12 @@ impl SettingsWindow {
                                 div()
                                     .text_size(theme.px(theme::TEXT_LG, scale))
                                     .font_weight(FontWeight::BOLD)
-                                    .text_color(theme::BONE)
+                                    .text_color(theme.colors.bone)
                                     .child(feature::GEM_PLAN),
                             )
                             .child(
                                 div()
-                                    .text_color(theme::MUTED_TEXT)
+                                    .text_color(theme.colors.muted_text)
                                     .debug_selector(move || {
                                         format!("character-gems-count:{acquired}/{total}")
                                     })
@@ -133,13 +133,13 @@ impl SettingsWindow {
                 div()
                     .truncate()
                     .text_size(theme.px(theme::TEXT_SM, scale))
-                    .text_color(theme::BODY_TEXT)
+                    .text_color(theme.colors.body_text)
                     .child(format!("{}. {}", slot.number, single_line(&slot.label))),
             )
             .when(!writable, |header| {
                 header.child(
                     div()
-                        .text_color(theme::WARNING_TEXT)
+                        .text_color(theme.colors.warning_text)
                         .debug_selector(|| "character-gems-readonly".into())
                         .child(READ_ONLY_SLOT),
                 )
@@ -159,7 +159,7 @@ impl SettingsWindow {
         .pb(padding);
         [
             header,
-            widgets::divider(scale),
+            widgets::divider(theme, scale),
             self.modal_body("character-gems-scroll", list, scale),
         ]
     }
@@ -184,7 +184,7 @@ impl SettingsWindow {
             .gap(gap)
             .p(padding)
             .text_size(small)
-            .text_color(theme::BODY_TEXT)
+            .text_color(theme.colors.body_text)
             .child(
                 div()
                     .flex()
@@ -192,7 +192,7 @@ impl SettingsWindow {
                     .justify_between()
                     .text_size(theme.px(theme::TEXT_LG, scale))
                     .font_weight(FontWeight::BOLD)
-                    .text_color(theme::BONE)
+                    .text_color(theme.colors.bone)
                     .child(feature::CAMPAIGN_BONUSES)
                     .child(
                         div()
@@ -210,7 +210,7 @@ impl SettingsWindow {
             .when(!writable, |header| {
                 header.child(
                     div()
-                        .text_color(theme::WARNING_TEXT)
+                        .text_color(theme.colors.warning_text)
                         .debug_selector(|| "character-bonuses-readonly".into())
                         .child(READ_ONLY_SLOT),
                 )
@@ -221,7 +221,7 @@ impl SettingsWindow {
             .gap(gap)
             .px(padding)
             .pb(padding)
-            .text_color(theme::BODY_TEXT);
+            .text_color(theme.colors.body_text);
         for bonuses in BONUSES.chunk_by(|a, b| a.act == b.act) {
             let act = bonuses[0].act;
             list = list.child(
@@ -237,7 +237,7 @@ impl SettingsWindow {
                     .child(
                         div()
                             .text_size(small)
-                            .text_color(theme::MUTED_TEXT)
+                            .text_color(theme.colors.muted_text)
                             .child(format!("{}/{}", count(bonuses), selectable_count(bonuses))),
                     ),
             );
@@ -248,7 +248,7 @@ impl SettingsWindow {
                         div()
                             .flex_shrink_0()
                             .text_size(small)
-                            .text_color(theme::MUTED_TEXT)
+                            .text_color(theme.colors.muted_text)
                             .debug_selector(move || format!("character-bonus-group-{group}"))
                             .child(format!("{} | 택1", items[0].source)),
                     );
@@ -267,13 +267,15 @@ impl SettingsWindow {
                                 div()
                                     .w(theme.px(112., scale))
                                     .flex_shrink_0()
-                                    .text_color(theme::MUTED_TEXT)
+                                    .text_color(theme.colors.muted_text)
                                     .child(bonus.source),
                             )
                         })
                         .child(div().flex_1().min_w_0().child(bonus.effect))
                         .debug_selector(move || format!("character-bonus-{}", bonus.id))
-                        .when(writable, |row| widgets::settings_control_hover(row, false))
+                        .when(writable, |row| {
+                            widgets::settings_control_hover(row, false, theme)
+                        })
                         .pressable(
                             bonus.id,
                             writable,
@@ -293,7 +295,7 @@ impl SettingsWindow {
         }
         [
             header,
-            widgets::divider(scale),
+            widgets::divider(theme, scale),
             self.modal_body("character-bonuses-scroll", list, scale),
         ]
     }

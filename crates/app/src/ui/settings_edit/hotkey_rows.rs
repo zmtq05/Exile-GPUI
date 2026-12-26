@@ -165,7 +165,7 @@ impl SettingsWindow {
         cx: &Context<Self>,
     ) -> Div {
         let theme = cx.global::<Theme>();
-        let look = widgets::notice_look(NoticeLevel::Error);
+        let look = widgets::notice_look(NoticeLevel::Error, theme);
         div()
             .flex()
             .w_full()
@@ -180,6 +180,7 @@ impl SettingsWindow {
             .child(widgets::notice_icon(
                 NoticeLevel::Error,
                 theme.px(14., scale),
+                theme,
             ))
             .children(
                 self.recording_message(HotkeyTarget::Setting(Universal), scale, cx)

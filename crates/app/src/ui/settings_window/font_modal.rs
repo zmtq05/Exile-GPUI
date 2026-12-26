@@ -154,6 +154,7 @@ impl SettingsWindow {
                         scale,
                     ),
                     self.font_error,
+                    theme,
                     scale,
                 )
                 .debug_selector(|| "settings-font-input".into()),
@@ -181,7 +182,7 @@ impl SettingsWindow {
                 div()
                     .text_size(theme.px(theme::TEXT_LG, scale))
                     .line_height(theme.px(26., scale))
-                    .text_color(theme::BONE)
+                    .text_color(theme.colors.bone)
                     .child("글꼴"),
             )
             .child(widgets::close_button(
@@ -192,7 +193,7 @@ impl SettingsWindow {
                 theme,
                 scale,
             ));
-        let card = widgets::modal_card(scale)
+        let card = widgets::modal_card(theme, scale)
             .debug_selector(|| "settings-font-modal".into())
             .w(theme
                 .px(400., scale)
@@ -224,23 +225,27 @@ impl SettingsWindow {
         let selected = self.is_current_font(name);
         let picked = name.clone();
         let selector = format!("settings-font-row:{name}");
-        widgets::settings_control_hover(widgets::settings_choice(selected, theme, scale), selected)
-            .w_full()
-            .h(height)
-            .gap(theme.px(10., scale))
-            .debug_selector(move || selector)
-            .child(div().flex_1().min_w_0().truncate().child(name.clone()))
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .font_family(name.clone())
-                    .text_color(theme::MUTED_TEXT)
-                    .child(SAMPLE),
-            )
-            .pressable(
-                name.clone(),
-                true,
-                cx.listener(move |this, _, _, cx| this.apply_font(&picked, cx)),
-            )
+        widgets::settings_control_hover(
+            widgets::settings_choice(selected, theme, scale),
+            selected,
+            theme,
+        )
+        .w_full()
+        .h(height)
+        .gap(theme.px(10., scale))
+        .debug_selector(move || selector)
+        .child(div().flex_1().min_w_0().truncate().child(name.clone()))
+        .child(
+            div()
+                .flex_shrink_0()
+                .font_family(name.clone())
+                .text_color(theme.colors.muted_text)
+                .child(SAMPLE),
+        )
+        .pressable(
+            name.clone(),
+            true,
+            cx.listener(move |this, _, _, cx| this.apply_font(&picked, cx)),
+        )
     }
 }

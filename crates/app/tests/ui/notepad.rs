@@ -882,7 +882,7 @@ fn pinned_notes_share_one_handle_that_keeps_every_row_in_place() {
         let frame = frame.scale(window.scale_factor());
         window.painted_quads().iter().any(|quad| {
             quad.bounds == frame
-                && quad.border_color == theme::LINE_STRONG.into()
+                && quad.border_color == theme::Palette::of(Default::default()).line_strong.into()
                 && quad.border_widths.top.0 == 1.
         })
     });

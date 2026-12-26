@@ -113,7 +113,7 @@ fn theme_background_clamps_alpha_without_changing_rgb() {
             theme.background(),
             gpui::Rgba {
                 a: alpha,
-                ..crate::ui::theme::BACKGROUND
+                ..theme.colors.background
             }
         );
     }
@@ -186,13 +186,13 @@ fn opacity_only_apply_refreshes_an_unsubscribed_overlay_window() {
     app.run_until_parked();
     assert_eq!(rendered.get(), 45);
     handle
-        .update(&mut app, |_, window, _| {
+        .update(&mut app, |_, window, cx| {
             assert!(window.painted_quads().iter().any(|quad| {
                 quad.background.as_solid()
                     == Some(
                         gpui::Rgba {
                             a: 0.45,
-                            ..crate::ui::theme::BACKGROUND
+                            ..cx.global::<Theme>().colors.background
                         }
                         .into(),
                     )

@@ -34,19 +34,19 @@ pub(crate) fn modal_frame(
         .child(card)
 }
 
-pub(crate) fn modal_card(scale: f32) -> Div {
+pub(crate) fn modal_card(theme: &Theme, scale: f32) -> Div {
     div()
         .occlude()
         .flex()
         .flex_col()
         .rounded(radius(scale))
         .border(border_width(scale))
-        .border_color(LINE_STRONG)
-        .bg(BACKGROUND)
+        .border_color(theme.colors.line_strong)
+        .bg(theme.colors.background)
 }
 
 pub(crate) fn with_esc_keycap(button: Div, theme: &Theme, scale: f32) -> Div {
     button
         .gap(theme.px(5., scale))
-        .child(keycap_sm("ESC", theme, scale).text_color(DIM_TEXT))
+        .child(keycap_sm("ESC", theme, scale).text_color(theme.colors.dim_text))
 }

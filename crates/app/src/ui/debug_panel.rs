@@ -9,9 +9,6 @@ use super::theme::{self, Theme};
 use super::widgets;
 use super::{LastLogLineChanged, SessionModel};
 
-const GOOD_TEXT: Rgba = theme::POSITIVE_TEXT;
-const ERROR_TEXT: Rgba = theme::DANGER_TEXT;
-const HEADER_TEXT: Rgba = theme::DIM_TEXT;
 const NAME_WIDTH: f32 = 112.;
 const COLUMN_GAP: f32 = 12.;
 /// 입력 표의 열 너비. 마지막 열은 남은 폭을 쓴다. 첫 열은 위 이름 열과 같아야 값 열과 맞는다.
@@ -44,11 +41,11 @@ impl DebugPanel {
     }
 }
 
-fn tone_color(tone: DebugTone) -> Option<Rgba> {
+fn tone_color(tone: DebugTone, theme: &Theme) -> Option<Rgba> {
     match tone {
         DebugTone::Normal => None,
-        DebugTone::Good => Some(GOOD_TEXT),
-        DebugTone::Error => Some(ERROR_TEXT),
+        DebugTone::Good => Some(theme.colors.positive_text),
+        DebugTone::Error => Some(theme.colors.danger_text),
     }
 }
 
@@ -58,7 +55,7 @@ fn rows_block(rows: &[DebugRow], theme: &Theme, scale: f32) -> Div {
         .flex_col()
         .flex_shrink_0()
         .w(theme.px(NAME_WIDTH, scale))
-        .text_color(theme::MUTED_TEXT);
+        .text_color(theme.colors.muted_text);
     let mut values = div().flex().flex_col().min_w_0();
     for row in rows {
         names = names.child(div().whitespace_nowrap().child(row.label));
@@ -67,7 +64,7 @@ fn rows_block(rows: &[DebugRow], theme: &Theme, scale: f32) -> Div {
             .debug_selector(move || format!("debug-value-{label}"))
             .whitespace_nowrap()
             .child(row.value.clone());
-        let value = match tone_color(row.tone) {
+        let value = match tone_color(row.tone, theme) {
             Some(color) => value.text_color(color),
             None => value,
         };
@@ -96,7 +93,7 @@ fn table_block(table: &InputTable, theme: &Theme, scale: f32) -> Div {
                 .child(
                     div()
                         .pb(theme.px(4., scale))
-                        .text_color(HEADER_TEXT)
+                        .text_color(theme.colors.dim_text)
                         .child(*title),
                 )
         })
@@ -106,7 +103,7 @@ fn table_block(table: &InputTable, theme: &Theme, scale: f32) -> Div {
             *column = std::mem::replace(column, div()).child(
                 div()
                     .whitespace_nowrap()
-                    .text_color(theme::MUTED_TEXT)
+                    .text_color(theme.colors.muted_text)
                     .child(cell.clone()),
             );
         }
@@ -169,7 +166,7 @@ impl Render for DebugPanel {
         for section in debug_sections(&inputs) {
             body = body
                 .child(rows_block(&section.rows, theme, scale))
-                .child(widgets::divider(scale).my(theme.px(3., scale)));
+                .child(widgets::divider(theme, scale).my(theme.px(3., scale)));
         }
         body = body.child(table_block(&recent_inputs(&inputs), theme, scale));
         let view = cx.weak_entity();

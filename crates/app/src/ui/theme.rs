@@ -1,7 +1,7 @@
 use exile_core::{
     datapack::GemColor,
     guide::SpanKind,
-    settings::{DisplaySettings, OverlayFontSizes, OverlayKind, OverlayOpacities},
+    settings::{DisplaySettings, OverlayFontSizes, OverlayKind, OverlayOpacities, ThemePreset},
 };
 use gpui::{Global, Pixels, Rgba, SharedString};
 
@@ -14,79 +14,149 @@ pub(super) const fn color(hex: u32) -> Rgba {
     }
 }
 
-pub const BACKGROUND: Rgba = color(0x000000);
-pub const BONE: Rgba = color(0xE2E4E7);
-pub const TEXT: Rgba = Rgba { a: 0.92, ..BONE };
-pub const BODY_TEXT: Rgba = Rgba { a: 0.72, ..BONE };
-pub const MUTED_TEXT: Rgba = Rgba { a: 0.62, ..BONE };
-/// Hints and placeholders: the faintest text that still reads (about 4.6:1 on black).
-pub const DIM_TEXT: Rgba = Rgba { a: 0.52, ..BONE };
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Palette {
+    pub background: Rgba,
+    pub bone: Rgba,
+    pub text: Rgba,
+    pub body_text: Rgba,
+    pub muted_text: Rgba,
+    pub dim_text: Rgba,
+    pub line: Rgba,
+    pub line_strong: Rgba,
+    pub fill_strong: Rgba,
+    pub accent: Rgba,
+    pub accent_text: Rgba,
+    pub accent_bg: Rgba,
+    pub accent_border: Rgba,
+    pub settings_selected: Rgba,
+    pub positive: Rgba,
+    pub positive_text: Rgba,
+    pub warning: Rgba,
+    pub warning_text: Rgba,
+    pub warning_bg: Rgba,
+    pub warning_border: Rgba,
+    pub xp_next_higher_text: Rgba,
+    pub danger: Rgba,
+    pub danger_text: Rgba,
+    pub danger_bg: Rgba,
+    pub danger_border: Rgba,
+    pub info: Rgba,
+    pub info_text: Rgba,
+    pub scroll_track: Rgba,
+    pub scroll_thumb: Rgba,
+    pub settings_chrome: Rgba,
+    pub settings_inset: Rgba,
+    pub focus_border: Rgba,
+    pub settings_focus: Rgba,
+    pub settings_refused: Rgba,
+    pub settings_choice: Rgba,
+    pub settings_key_background: Rgba,
+    pub settings_key_border: Rgba,
+    pub settings_popup: Rgba,
+    pub settings_box: Rgba,
+    pub settings_control: Rgba,
+    pub settings_control_hover: Rgba,
+    pub settings_selected_hover: Rgba,
+}
 
-pub const LINE: Rgba = Rgba { a: 0.20, ..BONE };
-pub const LINE_STRONG: Rgba = Rgba { a: 0.36, ..BONE };
-pub const FILL_STRONG: Rgba = Rgba { a: 0.10, ..BONE };
+impl Palette {
+    pub fn of(_preset: ThemePreset) -> Self {
+        let background = color(0x000000);
+        let bone = color(0xE2E4E7);
+        let text = Rgba { a: 0.92, ..bone };
+        let body_text = Rgba { a: 0.72, ..bone };
+        let muted_text = Rgba { a: 0.62, ..bone };
+        let dim_text = Rgba { a: 0.52, ..bone };
+        let line = Rgba { a: 0.20, ..bone };
+        let line_strong = Rgba { a: 0.36, ..bone };
+        let fill_strong = Rgba { a: 0.10, ..bone };
+        let accent = color(0x4CD44C);
+        let accent_text = color(0x74E074);
+        let accent_bg = Rgba { a: 0.12, ..accent };
+        let accent_border = Rgba { a: 0.55, ..accent };
+        let settings_selected = Rgba { a: 0.18, ..accent };
+        let positive = color(0x5AA8F0);
+        let positive_text = color(0x86BEF4);
+        let warning = color(0xC4A870);
+        let warning_text = color(0xD6BC88);
+        let warning_bg = Rgba { a: 0.11, ..warning };
+        let warning_border = Rgba { a: 0.30, ..warning };
+        let xp_next_higher_text = color(0xE47AE4);
+        let danger = color(0xCC6666);
+        let danger_text = color(0xE29494);
+        let danger_bg = Rgba { a: 0.12, ..danger };
+        let danger_border = Rgba { a: 0.34, ..danger };
+        let info = color(0x7FAAB5);
+        let info_text = color(0x9CC0C9);
+        let scroll_track = Rgba {
+            a: 0x48 as f32 / 255.,
+            ..background
+        };
+        let scroll_thumb = Rgba {
+            a: 0xbb as f32 / 255.,
+            ..color(0x6E7580)
+        };
+        let settings_chrome = color(0x0A0A0A);
+        let settings_inset = color(0x0B0C0D);
+        let focus_border = color(0xA9ACB1);
+        let settings_focus = color(0x17191C);
+        let settings_refused = color(0x1D1212);
+        let settings_choice = color(0x1C1C1C);
+        let settings_key_background = color(0x1A1A1A);
+        let settings_key_border = color(0x3A3A3A);
+        let settings_popup = color(0x1A1D20);
+        let settings_box = color(0x0E0F11);
+        let settings_control = color(0x212428);
+        let settings_control_hover = color(0x2C3035);
+        let settings_selected_hover = color(0x2A2A2A);
+        Self {
+            background,
+            bone,
+            text,
+            body_text,
+            muted_text,
+            dim_text,
+            line,
+            line_strong,
+            fill_strong,
+            accent,
+            accent_text,
+            accent_bg,
+            accent_border,
+            settings_selected,
+            positive,
+            positive_text,
+            warning,
+            warning_text,
+            warning_bg,
+            warning_border,
+            xp_next_higher_text,
+            danger,
+            danger_text,
+            danger_bg,
+            danger_border,
+            info,
+            info_text,
+            scroll_track,
+            scroll_thumb,
+            settings_chrome,
+            settings_inset,
+            focus_border,
+            settings_focus,
+            settings_refused,
+            settings_choice,
+            settings_key_background,
+            settings_key_border,
+            settings_popup,
+            settings_box,
+            settings_control,
+            settings_control_hover,
+            settings_selected_hover,
+        }
+    }
+}
 
-// 색만 보고 뜻을 알 수 있게, 아래 역할 밖에서는 해당 색을 쓰지 않는다.
-// 기록·비교 수치(최고 기록, 목표 대비 등)는 색 없이 밝기(BONE/TEXT/MUTED/DIM)로만 구분한다.
-
-/// 선택(라임): 고른 탭·행·칩, 현재 위치, 켜진 토글. 이 밖에는 쓰지 않는다.
-pub const ACCENT: Rgba = color(0x4CD44C);
-pub const ACCENT_TEXT: Rgba = color(0x74E074);
-pub const ACCENT_BG: Rgba = Rgba { a: 0.12, ..ACCENT };
-pub const ACCENT_BORDER: Rgba = Rgba { a: 0.55, ..ACCENT };
-/// 설정 창에서 고른 칩과 묶음 칸의 면.
-pub const SETTINGS_SELECTED: Rgba = Rgba { a: 0.18, ..ACCENT };
-
-/// 진행·성공(파랑): 진행 중 표시, 진행 막대, 달성·완료·복사됨.
-pub const POSITIVE: Rgba = color(0x5AA8F0);
-pub const POSITIVE_TEXT: Rgba = color(0x86BEF4);
-
-/// 경고(황토): 사용자가 손봐야 하는 주의. 단축키 없음, 위험도 주의, 기준 미달.
-pub const WARNING: Rgba = color(0xC4A870);
-pub const WARNING_TEXT: Rgba = color(0xD6BC88);
-pub const WARNING_BG: Rgba = Rgba { a: 0.11, ..WARNING };
-pub const WARNING_BORDER: Rgba = Rgba { a: 0.30, ..WARNING };
-/// 다음 목표 지역이 더 높은 저레벨 경험치 경고(Exile-UI Fuchsia).
-pub const XP_NEXT_HIGHER_TEXT: Rgba = color(0xE47AE4);
-
-/// 위험(빨강): 오류, 치명, 삭제.
-pub const DANGER: Rgba = color(0xCC6666);
-pub const DANGER_TEXT: Rgba = color(0xE29494);
-pub const DANGER_BG: Rgba = Rgba { a: 0.12, ..DANGER };
-pub const DANGER_BORDER: Rgba = Rgba { a: 0.34, ..DANGER };
-
-/// 안내(청회색): 참고 문장, 알림. 행동을 요구하지 않는다.
-pub const INFO: Rgba = color(0x7FAAB5);
-pub const INFO_TEXT: Rgba = color(0x9CC0C9);
-
-pub const SCROLL_TRACK: Rgba = Rgba {
-    a: 0x48 as f32 / 255.,
-    ..BACKGROUND
-};
-pub const SCROLL_THUMB: Rgba = Rgba {
-    a: 0xbb as f32 / 255.,
-    ..color(0x6E7580)
-};
-
-pub(super) const SETTINGS_CHROME: Rgba = color(0x0A0A0A);
-/// 글자를 치는 칸. 누르는 것은 면으로, 치는 것은 가는 테두리로 구분한다(R2).
-pub(super) const SETTINGS_INSET: Rgba = color(0x0B0C0D);
-/// 포커스는 초록이 아니라 밝은 회색이다(R5).
-pub const FOCUS_BORDER: Rgba = color(0xA9ACB1);
-pub(super) const SETTINGS_FOCUS: Rgba = color(0x17191C);
-/// 받지 않은 키를 보이는 단축키 칸.
-pub(super) const SETTINGS_REFUSED: Rgba = color(0x1D1212);
-pub(super) const SETTINGS_CHOICE: Rgba = color(0x1C1C1C);
-pub(super) const SETTINGS_KEY_BACKGROUND: Rgba = color(0x1A1A1A);
-pub(super) const SETTINGS_KEY_BORDER: Rgba = color(0x3A3A3A);
-/// 떠 있는 목록의 바탕.
-pub(super) const SETTINGS_POPUP: Rgba = color(0x1A1D20);
-/// 부품을 담는 상자. 누르는 것보다 어둡다.
-pub(super) const SETTINGS_BOX: Rgba = color(0x0E0F11);
-/// 누르는 것의 면: 평소와 포인터 아래(R2).
-pub const SETTINGS_CONTROL: Rgba = color(0x212428);
-pub(super) const SETTINGS_CONTROL_HOVER: Rgba = color(0x2C3035);
-pub(super) const SETTINGS_SELECTED_HOVER: Rgba = color(0x2A2A2A);
 pub(super) const SETTINGS_GAP: f32 = 6.;
 pub(super) const SETTINGS_GROUP_GAP: f32 = 16.;
 pub(super) const SETTINGS_CONTROL_HEIGHT: f32 = 28.;
@@ -199,6 +269,8 @@ pub(super) const LIFE_BAR_H: f32 = 2.;
 
 #[derive(Clone)]
 pub struct Theme {
+    pub preset: ThemePreset,
+    pub colors: Palette,
     pub font_family: SharedString,
     pub font_size: u8,
     pub overlay_opacity: u8,
@@ -252,6 +324,8 @@ pub(crate) fn install_test_theme(app: &gpui::TestAppContext, family: &'static st
 impl Theme {
     pub fn new(family: SharedString, ui: &DisplaySettings) -> Self {
         Self {
+            preset: ui.theme_preset,
+            colors: Palette::of(ui.theme_preset),
             font_family: family,
             font_size: ui.font_size,
             overlay_opacity: ui.overlay_opacity,
@@ -324,7 +398,7 @@ impl Theme {
     pub fn background(&self) -> Rgba {
         Rgba {
             a: f32::from(self.overlay_opacity.clamp(20, 100)) / 100.,
-            ..BACKGROUND
+            ..self.colors.background
         }
     }
 
@@ -365,23 +439,26 @@ pub fn radius(scale: f32) -> gpui::Pixels {
     px(RADIUS, scale)
 }
 
-pub fn span_color(kind: SpanKind) -> Rgba {
-    match kind {
-        SpanKind::Plain | SpanKind::Key | SpanKind::Icon(_) | SpanKind::Gem(GemColor::White) => {
-            TEXT
+impl Theme {
+    pub fn span_color(&self, kind: SpanKind) -> Rgba {
+        match kind {
+            SpanKind::Plain
+            | SpanKind::Key
+            | SpanKind::Icon(_)
+            | SpanKind::Gem(GemColor::White) => self.colors.text,
+            SpanKind::Muted => self.colors.muted_text,
+            SpanKind::Area => color(0xDFBC8A),
+            SpanKind::Quest => color(0xDFC978),
+            SpanKind::QuestItem => color(0x7EB589),
+            SpanKind::Hint => color(0x7FAAB5),
+            SpanKind::Npc => self.colors.bone,
+            SpanKind::Monster => color(0xDE9664),
+            SpanKind::Buy => color(0xC28FE0),
+            SpanKind::Direction => color(0xDFBC8A),
+            SpanKind::Gem(GemColor::Str) => color(0xD96D66),
+            SpanKind::Gem(GemColor::Dex) => color(0x74C482),
+            SpanKind::Gem(GemColor::Int) => color(0x7DA8E8),
         }
-        SpanKind::Muted => MUTED_TEXT,
-        SpanKind::Area => color(0xDFBC8A),
-        SpanKind::Quest => color(0xDFC978),
-        SpanKind::QuestItem => color(0x7EB589),
-        SpanKind::Hint => color(0x7FAAB5),
-        SpanKind::Npc => BONE,
-        SpanKind::Monster => color(0xDE9664),
-        SpanKind::Buy => color(0xC28FE0),
-        SpanKind::Direction => color(0xDFBC8A),
-        SpanKind::Gem(GemColor::Str) => color(0xD96D66),
-        SpanKind::Gem(GemColor::Dex) => color(0x74C482),
-        SpanKind::Gem(GemColor::Int) => color(0x7DA8E8),
     }
 }
 
@@ -428,7 +505,7 @@ mod tests {
                 },
             );
             for amount in [0.12, 0.22] {
-                for tint in [super::ACCENT, super::BONE] {
+                for tint in [theme.colors.accent, theme.colors.bone] {
                     let fill = theme.tint(tint, amount);
                     assert_eq!(fill.a, theme.background().a, "{overlay_opacity} {amount}");
                     assert!(fill.g > theme.background().g);

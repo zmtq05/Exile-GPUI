@@ -22,7 +22,6 @@ use crate::{
     ui::theme,
 };
 
-const COLORS: [gpui::Rgba; 3] = [theme::BONE, theme::TREE_ADD, theme::DANGER];
 const CHANGE_RING_WIDTH: f32 = 8.;
 
 pub(super) struct DrawNode {
@@ -43,7 +42,7 @@ struct GeometryKey {
 
 struct CachedGeometry {
     key: GeometryKey,
-    paths: Vec<(Path, gpui::Rgba)>,
+    paths: Vec<(Path, usize)>,
 }
 
 struct CachedLabels {
@@ -187,8 +186,15 @@ impl Diagram {
                     paths: self.build_paths(to_canvas, scale),
                 });
             }
-            for (path, color) in &geometry.as_ref().unwrap().paths {
-                window.paint_path(path.clone(), *color);
+            let palette = &cx.global::<theme::Theme>().colors;
+            let colors = [
+                palette.bone,
+                theme::TREE_ADD,
+                palette.danger,
+                palette.warning,
+            ];
+            for (path, index) in &geometry.as_ref().unwrap().paths {
+                window.paint_path(path.clone(), colors[*index]);
             }
         }
 
@@ -252,7 +258,7 @@ impl Diagram {
         &self,
         to_canvas: impl Fn((f32, f32)) -> Point<Pixels>,
         scale: f32,
-    ) -> Vec<(Path, gpui::Rgba)> {
+    ) -> Vec<(Path, usize)> {
         let mut lines: [_; 3] = std::array::from_fn(|_| None);
         for (edge, color) in &self.edges {
             let (start, end) = (to_canvas(edge.start), to_canvas(edge.end));
@@ -286,11 +292,11 @@ impl Diagram {
             }
         }
         let mut paths = Vec::new();
-        for (path, color) in lines
+        for (color, path) in lines
             .into_iter()
-            .zip(COLORS)
-            .chain(circles.into_iter().zip(COLORS))
-            .chain([(rings, theme::WARNING)])
+            .enumerate()
+            .chain(circles.into_iter().enumerate())
+            .chain([(3, rings)])
         {
             if let Some(builder) = path {
                 match builder.build() {

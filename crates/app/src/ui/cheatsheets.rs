@@ -764,12 +764,12 @@ impl CheatSheetView {
                     ToString::to_string,
                 );
                 div()
-                    .text_color(theme::DANGER_TEXT)
+                    .text_color(theme.colors.danger_text)
                     .debug_selector(|| "cheatsheet-user-error".into())
                     .child(div().debug_selector(|| message.clone()).child(message))
             }
             None => div()
-                .text_color(theme::MUTED_TEXT)
+                .text_color(theme.colors.muted_text)
                 .debug_selector(|| "cheatsheet-user-loading".into())
                 .child("이미지 불러오는 중…"),
         };
@@ -791,7 +791,7 @@ impl CheatSheetView {
                 div()
                     .flex_shrink_0()
                     .truncate()
-                    .text_color(theme::DIM_TEXT)
+                    .text_color(theme.colors.dim_text)
                     .debug_selector({
                         let filename = filename.clone();
                         move || format!("cheatsheet-user-file:{filename}")
@@ -830,12 +830,12 @@ fn user_sheet_hint(count: usize, theme: &Theme, scale: f32) -> Div {
     widgets::input_hint(None, &pairs[from..], theme, scale)
 }
 
-pub fn rank_color(rank: RewardRank) -> Rgba {
+pub fn rank_color(rank: RewardRank, theme: &Theme) -> Rgba {
     match rank {
-        RewardRank::First => theme::BONE,
-        RewardRank::Second => theme::WARNING_TEXT,
-        RewardRank::Third => theme::INFO_TEXT,
-        RewardRank::Avoid => theme::DANGER_TEXT,
+        RewardRank::First => theme.colors.bone,
+        RewardRank::Second => theme.colors.warning_text,
+        RewardRank::Third => theme.colors.info_text,
+        RewardRank::Avoid => theme.colors.danger_text,
     }
 }
 
@@ -863,7 +863,7 @@ impl Render for SheetTooltip {
         widgets::panel(theme, scale)
             .font(theme.font())
             .text_size(theme.px(theme::TEXT_MD, scale))
-            .text_color(theme::TEXT)
+            .text_color(theme.colors.text)
             .debug_selector({
                 let full = self.0.clone();
                 move || format!("cheatsheet-tooltip:{full}")
@@ -889,10 +889,10 @@ fn cell_value(
 ) -> Div {
     let header = cell.header;
     let color = match (rank, tab, cell.highlight) {
-        (Some(rank), _, _) => rank_color(rank),
-        (None, SheetTab::Betrayal, _) => theme::MUTED_TEXT,
-        (None, _, Highlight::Muted) => theme::DANGER_TEXT,
-        (None, _, Highlight::High | Highlight::Normal) => theme::MUTED_TEXT,
+        (Some(rank), _, _) => rank_color(rank, theme),
+        (None, SheetTab::Betrayal, _) => theme.colors.muted_text,
+        (None, _, Highlight::Muted) => theme.colors.danger_text,
+        (None, _, Highlight::High | Highlight::Normal) => theme.colors.muted_text,
     };
     div()
         .debug_selector(move || format!("cheatsheet-cell-{name}-{header}"))
@@ -978,7 +978,7 @@ fn sheet_row(style: &SheetStyle<'_>, row: &SheetRow, target: Option<RankTarget<'
         };
         value
             .when(target.hovered == Some(rank_cell), |value| {
-                value.bg(theme::FILL_STRONG)
+                value.bg(theme.colors.fill_strong)
             })
             .id(("cheatsheet-rank-cell", target.row * 8 + col))
             .on_hover(target.cx.listener(move |view, hovered: &bool, _, cx| {
@@ -1008,7 +1008,7 @@ fn sheet_row(style: &SheetStyle<'_>, row: &SheetRow, target: Option<RankTarget<'
         .min_h(theme.px(34., scale))
         .py(theme.px(8., scale))
         .border_b(theme::border_width(scale))
-        .border_color(theme::LINE)
+        .border_color(theme.colors.line)
         .child(
             div()
                 .w(name_width)
@@ -1019,14 +1019,14 @@ fn sheet_row(style: &SheetStyle<'_>, row: &SheetRow, target: Option<RankTarget<'
                     div()
                         .debug_selector(move || format!("cheat-sheet-row-{name}"))
                         .font_weight(FontWeight::BOLD)
-                        .text_color(theme::BONE)
+                        .text_color(theme.colors.bone)
                         .child(keep_all(name)),
                 )
                 .when(!row.subtitle.is_empty(), |col| {
                     col.child(
                         div()
                             .text_size(theme.px(theme::TEXT_SM, scale))
-                            .text_color(theme::MUTED_TEXT)
+                            .text_color(theme.colors.muted_text)
                             .child(keep_all(row.subtitle)),
                     )
                 }),
@@ -1052,7 +1052,7 @@ fn sheet_row(style: &SheetStyle<'_>, row: &SheetRow, target: Option<RankTarget<'
                                     .w(theme.px(90., scale))
                                     .flex_shrink_0()
                                     .text_size(theme.px(theme::TEXT_SM, scale))
-                                    .text_color(theme::DIM_TEXT)
+                                    .text_color(theme.colors.dim_text)
                                     .child(keep_all(cell.header)),
                             )
                             .child(cell_element(col, cell))
@@ -1257,11 +1257,12 @@ impl Render for CheatSheetView {
             .size(theme.px(22., scale))
             .rounded(theme::radius(scale))
             .cursor_pointer()
-            .hover(|style| style.bg(theme::FILL_STRONG))
+            .hover(|style| style.bg(theme.colors.fill_strong))
             .tooltip(move |_, cx| cx.new(|_| SheetTooltip(summary.into())).into())
             .child(widgets::notice_icon(
                 NoticeLevel::Info,
                 theme.px(14., scale),
+                theme,
             ));
         let top = div()
             .flex()
@@ -1381,10 +1382,10 @@ impl Render for CheatSheetView {
                         .pr(theme.px(4., scale))
                         .pb(theme.px(5., scale))
                         .border_b(theme::border_width(scale))
-                        .border_color(theme::LINE_STRONG)
+                        .border_color(theme.colors.line_strong)
                         .text_size(theme.px(theme::TEXT_SM, scale))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme::MUTED_TEXT)
+                        .text_color(theme.colors.muted_text)
                         .child(div().w(name_width).flex_shrink_0().child(
                             if tab == SheetTab::Betrayal {
                                 "구성원"
@@ -1483,7 +1484,7 @@ impl Render for CheatSheetView {
                     .child(legend_mark(
                         RewardRank::First,
                         if trials { "중요" } else { "우선 배치" },
-                        theme::BONE,
+                        theme.colors.bone,
                         theme,
                         scale,
                     ))
@@ -1491,7 +1492,7 @@ impl Render for CheatSheetView {
                         legend.child(legend_mark(
                             RewardRank::Avoid,
                             RewardRank::Avoid.label(),
-                            theme::DANGER_TEXT,
+                            theme.colors.danger_text,
                             theme,
                             scale,
                         ))
@@ -1502,8 +1503,13 @@ impl Render for CheatSheetView {
                     .child(widgets::input_hint(Some("커서를 둔 칸"), &[], theme, scale))
                     .children(RewardRank::ALL.into_iter().zip(["1", "2", "3", "4"]).map(
                         |(rank, key)| {
-                            let mark =
-                                legend_mark(rank, rank.label(), rank_color(rank), theme, scale);
+                            let mark = legend_mark(
+                                rank,
+                                rank.label(),
+                                rank_color(rank, theme),
+                                theme,
+                                scale,
+                            );
                             widgets::hint_pair(&[HintInput::Key(key)], mark, theme, scale)
                         },
                     ))
@@ -1522,7 +1528,7 @@ impl Render for CheatSheetView {
                 .px(theme.px(14., scale))
                 .gap(theme.px(10., scale))
                 .text_size(theme.px(theme::TEXT_SM, scale))
-                .text_color(theme::DIM_TEXT)
+                .text_color(theme.colors.dim_text)
                 .debug_selector(|| "cheatsheet-legend".into())
                 .child(widgets::footer_line(paste_error, legend, theme, scale))
                 .children(reset_button)

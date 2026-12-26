@@ -498,6 +498,9 @@ fn disallowed_methods_exemptions_are_strictly_allowlisted() {
     );
 }
 
+static SETTINGS_HOVER: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| regex::Regex::new(r"\.\s*settings_control_hover\b").unwrap());
+
 #[test]
 fn overlay_window_kinds_and_win32_style_invariants() {
     let root = repo_root();
@@ -525,8 +528,8 @@ fn overlay_window_kinds_and_win32_style_invariants() {
             && !rel.starts_with("crates/app/src/ui/settings_window/")
         {
             assert!(
-                !code.contains("SETTINGS_CONTROL_HOVER"),
-                "{rel}: do not use hover color SETTINGS_CONTROL_HOVER in overlays; use widgets::rail_row or widgets::settings_choice for selection state"
+                !SETTINGS_HOVER.is_match(&code),
+                "{rel}: use widgets::settings_choice for selection instead of the settings_control_hover color"
             );
         }
     }
@@ -1244,14 +1247,17 @@ fn settings_rows_explain_themselves_in_tooltips() {
     );
 }
 
+static ERROR_OUTLINE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(r"\.border_color\(\s*(?:\w+\s*\.\s*)+danger\w*\b|\.\s*danger_border\b")
+        .unwrap()
+});
+
 #[test]
 fn settings_error_outlines_come_from_the_shared_frame() {
     for (file, source) in settings_sources() {
-        let code: String = strip_comments_strings_and_tests(&source)
-            .split_whitespace()
-            .collect();
+        let code = strip_comments_strings_and_tests(&source);
         assert!(
-            !code.contains("border_color(theme::DANGER") && !code.contains("theme::DANGER_BORDER"),
+            !ERROR_OUTLINE.is_match(&code),
             "{file}: 오류 테두리는 widgets::invalid_frame으로 그리세요"
         );
     }
@@ -1381,7 +1387,7 @@ fn corner_and_border_scanners_see_every_direction() {
     for good in [
         ".border_x(theme::border_width(scale))",
         ".border_l(theme::px(2., scale))",
-        ".border_color(theme::LINE)",
+        ".border_color(theme.colors.line)",
         ".border_dashed()",
         ".border_0()",
     ] {
@@ -1479,6 +1485,58 @@ fn overlay_messages_go_to_the_footer_line() {
     assert_eq!(used, ["guide_panel.rs", "map_info.rs", "notepad.rs"]);
 }
 
+fn base_text_colors(code: &str) -> impl Iterator<Item = regex::Match<'_>> {
+    static BASE_TEXT_COLOR: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r"\.text_color\(\s*(?:if [^{}]*\{\s*(?:[^{}]*\}\s*else\s*\{\s*)?)?(?:\w+\s*\.\s*)+(danger|warning|info|accent|positive)\b",
+        )
+        .unwrap()
+    });
+    BASE_TEXT_COLOR.find_iter(code).filter(|m| {
+        let call: String = m.as_str().split_whitespace().collect();
+        // 아이콘과 마름모는 글자가 아니다.
+        !(code[..m.start()].trim_end().ends_with("icon")
+            && call == ".text_color(theme.colors.accent"
+            || call == ".text_color(ifactive{theme.colors.accent"
+                && code[m.end()..]
+                    .split_once(".child(")
+                    .is_some_and(|(_, child)| {
+                        child.trim_start().starts_with("if active { glyph::MARK")
+                    }))
+    })
+}
+
+#[test]
+fn palette_scanners_distinguish_fields_from_helpers_and_text_colors() {
+    assert!(SETTINGS_HOVER.is_match(".bg(theme.colors.settings_control_hover)"));
+    assert!(!SETTINGS_HOVER.is_match("widgets::settings_control_hover(row, selected, theme)"));
+    for bad in [
+        ".border_color(theme.colors.danger)",
+        ".border_color(\n colors.danger_text)",
+        "let outline = colors.danger_border;",
+    ] {
+        assert!(ERROR_OUTLINE.is_match(bad), "{bad}");
+    }
+    assert!(!ERROR_OUTLINE.is_match(".border_color(theme.colors.line)"));
+    for bad in [
+        ".text_color(theme.colors.warning)",
+        ".text_color(colors.info)",
+        ".text_color(if active { colors.positive } else { colors.text })",
+        ".text_color(if ok { theme.colors.text } else { theme.colors.danger })",
+        ".text_color(theme.colors.accent)",
+        ".text_color(if active { theme.colors.accent } else { theme.colors.text }).child(label)",
+    ] {
+        assert_eq!(base_text_colors(bad).count(), 1, "{bad}");
+    }
+    for good in [
+        ".text_color(theme.colors.warning_text)",
+        "icon.text_color(theme.colors.accent)",
+        ".text_color(if active {\n theme.colors.accent } else { theme.colors.dim_text }).child(if active { glyph::MARK } else { glyph::MARK_OFF })",
+    ] {
+        assert_eq!(base_text_colors(good).count(), 0, "{good}");
+    }
+}
+
 #[test]
 fn ui_text_colors_and_palette_follow_design_tokens() {
     let root = repo_root();
@@ -1486,12 +1544,6 @@ fn ui_text_colors_and_palette_follow_design_tokens() {
     let mut files = Vec::new();
     collect_rs_files(&ui, &mut files);
 
-    static BASE_TEXT_COLOR: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(
-            r"\.text_color\(\s*(?:if [^{}]*\{\s*(?:[^{}]*\}\s*else\s*\{\s*)?)?(?:theme::)?(DANGER|WARNING|INFO|ACCENT|POSITIVE)\b",
-        )
-        .unwrap()
-    });
     static SCALED_RAIL: std::sync::LazyLock<regex::Regex> =
         std::sync::LazyLock::new(|| regex::Regex::new(r"\.w\(\s*theme\.px\(\s*3\.").unwrap());
     // 다른 색 이름을 그대로 옮긴 상수.
@@ -1503,16 +1555,10 @@ fn ui_text_colors_and_palette_follow_design_tokens() {
     for file in files {
         let rel = rel_path(&ui, &file);
         let code = strip_comments_strings_and_tests(&fs::read_to_string(&file).unwrap());
-        for m in BASE_TEXT_COLOR.find_iter(&code) {
+        for m in base_text_colors(&code) {
             let line = code[..m.start()].bytes().filter(|&b| b == b'\n').count() + 1;
-            let ctx = code[m.start().saturating_sub(40)..m.end()].trim();
-            // 아이콘과 마름모는 글자가 아니다.
-            if ctx.contains("icon.text_color(theme::ACCENT") || ctx.ends_with("if active { ACCENT")
-            {
-                continue;
-            }
             violations.push(format!(
-                "{rel}:{line}: 글자에는 *_TEXT 색을 씁니다: {}",
+                "{rel}:{line}: 글자에는 *_text 색을 씁니다: {}",
                 m.as_str()
             ));
         }
