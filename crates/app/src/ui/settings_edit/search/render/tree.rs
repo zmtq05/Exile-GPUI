@@ -1,5 +1,5 @@
 use exile_core::{
-    search_strings::{EntryBody, List, UNIVERSAL_ID, new_list_id_error, string_page_indices},
+    search_strings::{EntryBody, List, UNIVERSAL_ID, string_page_indices},
     settings::{HotkeyTarget, SettingKey},
 };
 use gpui::{Div, FontWeight, MouseButton, Stateful, div, prelude::*};
@@ -438,7 +438,7 @@ impl SearchSection<'_, '_> {
     pub(super) fn editor(&self, view: &SettingsWindow, ready: &ReadyState) -> Div {
         let panel = self.column().flex_shrink_0();
         if ready.adding_list {
-            let error = new_list_id_error(&ready.new_id_text, &ready.draft);
+            let error = ready.new_list_id_error();
             let id_field = div()
                 .flex()
                 .flex_col()
@@ -508,11 +508,12 @@ impl SearchSection<'_, '_> {
             return panel;
         };
         if let Some(entry) = ready.entry() {
-            // 범용 밖에서는 항목의 끝에서 다른 항목으로도 넘어간다.
-            let turns = entry.scrollable()
-                || list.id != UNIVERSAL_ID
-                    && entry.enabled()
-                    && list.entries.iter().filter(|entry| entry.enabled()).count() > 1;
+            let context = view.session.read(self.cx).session.search_context();
+            let mut visible = list.entries.iter().filter(|other| other.visible(context));
+            // 범용은 항목 안에서만 돌고, 나머지는 보이는 다음 항목으로도 넘어간다.
+            let turns = list.enabled
+                && entry.visible(context)
+                && (entry.scrollable() || list.id != UNIVERSAL_ID && visible.nth(1).is_some());
             return panel
                 .gap(self.px(theme::SETTINGS_GROUP_GAP))
                 .child(self.field(view, Field::EntryName, None).flex_initial())
@@ -543,14 +544,16 @@ impl SearchSection<'_, '_> {
                         Edit::ToggleEnabled(list_index),
                     )),
             )
-            .child(
-                self.caption(
-                    self.calibration_label(view, &list.id, need),
-                    theme::MUTED_TEXT,
+            .when(list.enabled || list.id == UNIVERSAL_ID, |panel| {
+                panel.child(
+                    self.caption(
+                        self.calibration_label(view, &list.id, need),
+                        theme::MUTED_TEXT,
+                    )
+                    .whitespace_normal()
+                    .debug_selector(move || format!("search-calibration-{need:?}")),
                 )
-                .whitespace_normal()
-                .debug_selector(move || format!("search-calibration-{need:?}")),
-            )
+            })
             .when(list.id != UNIVERSAL_ID, |panel| {
                 panel.child(
                     self.row()

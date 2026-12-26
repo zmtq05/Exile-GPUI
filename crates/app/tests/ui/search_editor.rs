@@ -1,19 +1,23 @@
 use crate::activate_window;
 use std::{cell::RefCell, fmt::Write as _, fs, path::PathBuf, rc::Rc, sync::Arc};
 
-use exile_app::ui::{
-    SessionModel,
-    settings_window::{SettingsEvent, SettingsSection, SettingsStore, SettingsWindow},
-    text_input::{TextInput, TextInputClipboard},
-    theme::Theme,
+use exile_app::{
+    omni::TemplateCache,
+    ui::{
+        SessionModel,
+        settings_window::{SettingsEvent, SettingsSection, SettingsStore, SettingsWindow},
+        text_input::{TextInput, TextInputClipboard},
+        theme::Theme,
+    },
 };
 use exile_core::{
     datapack::DataPack,
+    detect::CaptureContext,
     game::Game,
     guide::{guide_files_in, read_guide_files},
     search_strings::{
         Condition, DEFAULT_SEARCH_STRINGS_TOML, EntryBody, LevelRange, MAX_STRING_CHARS,
-        SearchStrings,
+        SearchStrings, default_toml,
     },
     settings::{DEFAULT_SETTINGS_TOML, Settings},
 };
@@ -78,6 +82,10 @@ struct Editor {
 
 impl Editor {
     fn open(source: Option<&str>) -> Self {
+        Self::open_for_game(source, Game::Poe1)
+    }
+
+    fn open_for_game(source: Option<&str>, game: Game) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("search_strings.toml");
         if let Some(source) = source {
@@ -96,19 +104,23 @@ impl Editor {
                 overlay_font_sizes: Default::default(),
             });
         });
-        let settings = app.new(|_| {
-            SettingsStore::new(Settings::default(), settings_path, path.clone(), |_| Ok(()))
-        });
+        let base = Settings {
+            game,
+            ..Settings::default()
+        };
         let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
-        let pack = Arc::new(DataPack::load(&fixtures.join("datapack-mini"), Game::Poe1).unwrap());
+        let mut pack = DataPack::load(&fixtures.join("datapack-mini"), Game::Poe1).unwrap();
+        pack.meta.game = game;
+        let pack = Arc::new(pack);
         let guide = read_guide_files(&guide_files_in(&fixtures.join("guide/valid"))).unwrap();
         let bank = exile_app::slots::SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
         let session = app.new(|_| SessionModel {
-            session: exile_app::session::Session::new(pack, guide, bank, &Settings::default())
-                .unwrap(),
+            session: exile_app::session::Session::new(pack, guide, bank, &base).unwrap(),
             debug: Default::default(),
             force_redraw: false,
         });
+        let settings =
+            app.new(|_| SettingsStore::new(base, settings_path, path.clone(), |_| Ok(())));
         let handle = app.add_window(move |window, cx| {
             SettingsWindow::new(
                 settings,
@@ -143,6 +155,25 @@ impl Editor {
         let bounds = self.bounds(selector);
         self.cx
             .simulate_click(bounds.center(), Modifiers::default());
+        self.cx.run_until_parked();
+    }
+
+    fn click_twice_before_redraw(&mut self, selector: &'static str) {
+        let position = self.bounds(selector).center();
+        self.cx.update(|window, cx| {
+            for _ in 0..2 {
+                window.dispatch_event(left_down(position), cx);
+                window.dispatch_event(
+                    PlatformInput::MouseUp(MouseUpEvent {
+                        position,
+                        button: MouseButton::Left,
+                        modifiers: Modifiers::default(),
+                        click_count: 1,
+                    }),
+                    cx,
+                );
+            }
+        });
         self.cx.run_until_parked();
     }
 
@@ -257,6 +288,14 @@ impl Editor {
 
     fn parsed_disk(&self) -> SearchStrings {
         SearchStrings::parse(&self.path, &fs::read_to_string(&self.path).unwrap()).unwrap()
+    }
+
+    fn refresh_calibration(&mut self, templates: &TemplateCache, context: &CaptureContext) {
+        let saved = self.parsed_disk();
+        self.view.update(self.cx, |view, cx| {
+            view.update_search_calibration(&saved, templates, true, true, Some(context), cx)
+        });
+        self.cx.run_until_parked();
     }
 
     fn clipboard_text(&self) -> Option<String> {
@@ -1439,22 +1478,7 @@ fn added_entry_becomes_the_keyboard_reorder_target() {
 fn deleting_the_last_string_twice_before_redraw_keeps_the_other_strings() {
     let source = SOURCE.replace("\"level\"", "\"level\", \"extra\"");
     let mut editor = Editor::open(Some(&source));
-    let position = editor.bounds("search-string-2-delete").center();
-    editor.cx.update(|window, cx| {
-        for _ in 0..2 {
-            window.dispatch_event(left_down(position), cx);
-            window.dispatch_event(
-                PlatformInput::MouseUp(MouseUpEvent {
-                    position,
-                    button: MouseButton::Left,
-                    modifiers: Modifiers::default(),
-                    click_count: 1,
-                }),
-                cx,
-            );
-        }
-    });
-    editor.cx.run_until_parked();
+    editor.click_twice_before_redraw("search-string-2-delete");
 
     assert_eq!(editor.text("search-string-input-0"), "quality");
     assert_eq!(editor.text("search-string-input-1"), "level");
@@ -1463,6 +1487,21 @@ fn deleting_the_last_string_twice_before_redraw_keeps_the_other_strings() {
     assert_eq!(
         editor.parsed_disk().lists[0].entries[0].body,
         EntryBody::Strings(vec!["quality".into(), "level".into()])
+    );
+}
+
+#[test]
+fn deleting_the_middle_string_twice_before_redraw_preserves_the_next_string() {
+    let source = formatted().replace("\"level\"", "\"level\", \"extra\"");
+    let mut editor = Editor::open(Some(&source));
+    editor.click_twice_before_redraw("search-string-1-delete");
+
+    assert_eq!(strings_on_disk(&editor, 0, 0), ["quality", "extra"]);
+    assert!(editor.shows("settings-deleted:level"));
+    editor.click("settings-undo");
+    assert_eq!(
+        strings_on_disk(&editor, 0, 0),
+        ["quality", "level", "extra"]
     );
 }
 
@@ -1878,6 +1917,32 @@ fn enter_in_the_add_list_form_adds_the_list_only_when_the_id_is_valid() {
 }
 
 #[test]
+fn missing_search_file_uses_running_game_defaults() {
+    for game in Game::ALL {
+        let mut editor = Editor::open_for_game(Some(SOURCE), game);
+        assert_eq!(editor.text("search-entry-name"), "품질");
+        fs::remove_file(&editor.path).unwrap();
+        editor.click("search-reload");
+        assert!(!editor.shows("search-dirty"));
+        assert!(!editor.shows("search-drops-comments"));
+        assert!(!editor.path.exists());
+        for row in ["search-entry-0", "search-entry-1", "search-entry-2"] {
+            assert_eq!(editor.shows(row), game == Game::Poe2, "{game:?} {row}");
+        }
+
+        editor.click("search-add-list");
+        editor.replace("search-new-id", "custom");
+        editor.click("search-add-list-submit");
+        editor.save();
+        let saved = editor.parsed_disk();
+        let defaults = SearchStrings::parse(&editor.path, default_toml(game)).unwrap();
+        assert_eq!(saved.lists.len(), 2);
+        assert_eq!(saved.lists[0], defaults.lists[0]);
+        assert_eq!(saved.lists[1].id, "custom");
+    }
+}
+
+#[test]
 fn absent_file_is_clean_until_edited_and_add_list_validates_ids() {
     let mut editor = Editor::open(None);
     assert_eq!(editor.text("search-list-name"), "상인");
@@ -1966,14 +2031,11 @@ fn adding_a_string_keeps_the_input_visible_above_many_conditions() {
     assert!(field.top() >= viewport.top() && field.bottom() <= viewport.bottom());
 }
 
-#[test]
-fn list_duplication_uses_case_insensitive_id_and_keeps_source_entries() {
-    use exile_app::{calibration_store::Template, omni::TemplateCache};
-    use exile_core::detect::{CalibrationEntry, CaptureContext, CaptureMethod, Image};
+fn vendor_calibration() -> (CaptureContext, TemplateCache) {
+    use exile_app::calibration_store::Template;
+    use exile_core::detect::{CalibrationEntry, CaptureMethod, Image};
     use exile_core::geometry::PhysicalRect;
 
-    let source = SOURCE.replace("backup", "VENDOR_copy");
-    let mut editor = Editor::open(Some(&source));
     let context = CaptureContext {
         method: CaptureMethod::GraphicsCapture,
         hdr: false,
@@ -2001,12 +2063,81 @@ fn list_duplication_uses_case_insensitive_id_and_keeps_source_entries() {
         )]
         .into(),
     );
+    (context, templates)
+}
+
+const DISABLED_CALIBRATION: &str = "search-calibrate-editor:목록을 켜야 보정 가능";
+
+#[test]
+fn disabled_calibrated_list_does_not_report_missing_calibration() {
+    let mut editor = Editor::open(Some(SOURCE));
+    let (context, templates) = vendor_calibration();
+    editor.refresh_calibration(&templates, &context);
+    editor.click("search-list-0");
+    assert!(editor.shows("search-calibration-Ready"));
+
+    editor.click("search-list-enabled");
+    assert!(!editor.shows("search-calibration-Ready"));
+    assert!(editor.shows(DISABLED_CALIBRATION));
+    editor.save();
+    assert!(!editor.parsed_disk().lists[0].enabled);
+    editor.refresh_calibration(&templates, &context);
+    assert!(editor.shows(DISABLED_CALIBRATION));
+    assert!(!editor.shows("search-calibration-NotCalibrated"));
+
+    editor.click("search-list-enabled");
+    editor.save();
+    editor.refresh_calibration(&templates, &context);
+    assert!(editor.shows("search-calibration-Ready"));
+}
+
+#[test]
+fn conditional_duplicate_cannot_be_added_as_universal() {
+    let (mixed, _) = TODAY.split_once("[[list]]\nid = \"universal\"").unwrap();
+    for (source, enter) in [(default_toml(Game::Poe2), false), (mixed, true)] {
+        let mut editor = Editor::open_for_game(Some(source), Game::Poe2);
+        let original = editor.parsed_disk();
+        editor.right_click("search-list-0");
+        editor.click("settings-menu-duplicate");
+        editor.replace("search-new-id", "universal");
+        assert!(editor.shows("search-new-id-error"));
+        if enter {
+            editor.keys("enter");
+        } else {
+            editor.click("search-add-list-submit");
+        }
+        assert!(editor.shows("search-new-id"));
+        assert_eq!(editor.text("search-new-id"), "universal");
+        assert!(!editor.shows("search-list-1"));
+        assert!(!editor.shows("search-dirty"));
+
+        editor.replace("search-new-id", "custom");
+        editor.click("search-add-list-submit");
+        editor.save();
+        let saved = editor.parsed_disk();
+        assert_eq!(saved.lists.len(), 2);
+        assert_eq!(saved.lists[0], original.lists[0]);
+        assert_eq!(saved.lists[1].id, "custom");
+        assert_eq!(saved.lists[1].entries, original.lists[0].entries);
+    }
+
+    let mut editor = Editor::open(Some(SOURCE));
+    editor.right_click("search-list-0");
+    editor.click("settings-menu-duplicate");
+    editor.replace("search-new-id", "universal");
+    editor.keys("enter");
+    editor.save();
     let saved = editor.parsed_disk();
-    let view = editor.view.clone();
-    view.update(editor.cx, |view, cx| {
-        view.update_search_calibration(&saved, &templates, true, true, Some(&context), cx)
-    });
-    editor.cx.run_until_parked();
+    assert_eq!(saved.lists[1].id, "universal");
+    assert_eq!(saved.lists[1].entries, saved.lists[0].entries);
+}
+
+#[test]
+fn list_duplication_uses_case_insensitive_id_and_keeps_source_entries() {
+    let source = SOURCE.replace("backup", "VENDOR_copy");
+    let mut editor = Editor::open(Some(&source));
+    let (context, templates) = vendor_calibration();
+    editor.refresh_calibration(&templates, &context);
     editor.click("search-list-0");
     assert!(editor.shows("search-calibration-Ready"));
     editor.right_click("search-list-0");
@@ -2015,11 +2146,7 @@ fn list_duplication_uses_case_insensitive_id_and_keeps_source_entries() {
     assert_eq!(editor.text("search-new-name"), "상인 사본");
     editor.click("search-add-list-submit");
     editor.save();
-    let saved = editor.parsed_disk();
-    view.update(editor.cx, |view, cx| {
-        view.update_search_calibration(&saved, &templates, true, true, Some(&context), cx)
-    });
-    editor.cx.run_until_parked();
+    editor.refresh_calibration(&templates, &context);
     assert!(editor.shows("search-calibration-NotCalibrated"));
     editor.click("search-list-enabled");
     editor.save();
@@ -2066,53 +2193,22 @@ fn calibration_requires_connection_and_saved_enabled_list() {
     editor.click("search-calibrate-editor");
     assert_eq!(*events.borrow(), ["vendor"]);
     editor.click("search-list-enabled");
-    editor.click("search-calibrate-editor");
+    editor.click(DISABLED_CALIBRATION);
     assert_eq!(*events.borrow(), ["vendor"]);
 
     editor.right_click("search-list-0");
     editor.click("settings-menu-duplicate");
     editor.click("search-add-list-submit");
-    editor.click("search-calibrate-editor");
+    editor.click(DISABLED_CALIBRATION);
     assert_eq!(*events.borrow(), ["vendor"]);
 }
 
 #[test]
 fn calibration_test_button_needs_a_ready_list_and_shows_the_result() {
-    use exile_app::{
-        calibration_store::Template, omni::TemplateCache,
-        ui::settings_window::CalibrationTestResult,
-    };
-    use exile_core::detect::{CalibrationEntry, CaptureContext, CaptureMethod, Image};
-    use exile_core::geometry::PhysicalRect;
+    use exile_app::ui::settings_window::CalibrationTestResult;
 
     let mut editor = Editor::open(Some(SOURCE));
-    let context = CaptureContext {
-        method: CaptureMethod::GraphicsCapture,
-        hdr: false,
-        client_size: (1920, 1080),
-        scale: 1.,
-    };
-    let templates = TemplateCache(
-        [(
-            "vendor".into(),
-            vec![Ok(Template {
-                entry: CalibrationEntry {
-                    id: "vendor".into(),
-                    rect: PhysicalRect {
-                        x: 0,
-                        y: 0,
-                        width: 8,
-                        height: 8,
-                    }
-                    .into(),
-                    saved_at: String::new(),
-                    context: context.clone(),
-                },
-                image: Image::new(8, 8, vec![0; 8 * 8 * 4]).unwrap().into(),
-            })],
-        )]
-        .into(),
-    );
+    let (context, templates) = vendor_calibration();
     let events = Rc::new(RefCell::new(Vec::new()));
     let record = events.clone();
     let _subscription = editor.cx.update(|_, cx| {
@@ -2122,19 +2218,12 @@ fn calibration_test_button_needs_a_ready_list_and_shows_the_result() {
             }
         })
     });
-    let saved = editor.parsed_disk();
     let view = editor.view.clone();
-    let update = |editor: &mut Editor, templates: &TemplateCache| {
-        view.update(editor.cx, |view, cx| {
-            view.update_search_calibration(&saved, templates, true, true, Some(&context), cx)
-        });
-        editor.cx.run_until_parked();
-    };
-    update(&mut editor, &TemplateCache::default());
+    editor.refresh_calibration(&TemplateCache::default(), &context);
     editor.click("search-list-0");
     assert!(!editor.shows("search-calibration-test"));
 
-    update(&mut editor, &templates);
+    editor.refresh_calibration(&templates, &context);
     editor.click("search-calibration-test");
     assert_eq!(*events.borrow(), [("vendor".to_owned(), true)]);
 
@@ -2162,7 +2251,7 @@ fn calibration_test_button_needs_a_ready_list_and_shows_the_result() {
         view.set_calibration_test("vendor".into(), CalibrationTestResult::NotFound, cx)
     });
     editor.cx.run_until_parked();
-    update(&mut editor, &TemplateCache::default());
+    editor.refresh_calibration(&TemplateCache::default(), &context);
     assert!(!editor.shows("search-calibration-test-NotFound"));
 }
 
@@ -2330,6 +2419,46 @@ fn empty_and_invalid_conditions_block_saving_until_fixed() {
             ..Condition::default()
         }]
     );
+}
+
+#[test]
+fn search_menu_shows_move_keys_only_for_the_keyboard_target() {
+    const UP: &str = "settings-menu-move-up:Alt+↑";
+    const DOWN: &str = "settings-menu-move-down:Alt+↓";
+    let assert_no_keys = |editor: &mut Editor| {
+        assert!(editor.shows("settings-menu-move-down"));
+        assert!(!editor.shows(DOWN));
+        assert!(!editor.shows(UP));
+    };
+    let mut editor = Editor::open(Some(&long_lists()));
+    editor.click("search-entry-0");
+    editor.right_click("search-entry-2");
+    assert_no_keys(&mut editor);
+
+    editor.keys("alt-down");
+    editor.right_click("search-entry-1");
+    assert!(editor.shows("settings-menu-title:Row 0"));
+    assert!(editor.shows(UP));
+    assert!(editor.shows(DOWN));
+    editor.keys("escape");
+
+    editor.click("search-list-0-collapse");
+    editor.right_click("search-list-1-entry-1");
+    assert_no_keys(&mut editor);
+    editor.keys("escape");
+
+    editor.click("search-list-1");
+    editor.right_click("search-list-0");
+    assert_no_keys(&mut editor);
+    editor.keys("escape");
+    editor.right_click("search-list-1");
+    assert!(editor.shows(UP));
+    editor.keys("escape");
+
+    editor.click("search-entry-0");
+    editor.click("search-string-0");
+    editor.click("search-menu");
+    assert_no_keys(&mut editor);
 }
 
 #[test]

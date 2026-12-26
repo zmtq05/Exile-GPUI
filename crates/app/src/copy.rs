@@ -180,6 +180,7 @@ pub(crate) mod notice {
     pub const GAME_SWITCH_FAILED: &str = "게임 전환을 위해 재시작하지 못했습니다";
     pub const NOT_SAVED: &str = "저장하지 못한 설정이 있습니다";
     pub const INVALID_NOT_SAVED: &str = "오류가 있는 설정은 저장하지 않았습니다. 고치면 저장됩니다";
+    pub const CONDITIONAL_LIST_UNIVERSAL: &str = "조건이 있는 목록은 범용으로 복제할 수 없습니다";
     pub const FINISH_MAP_NOTE: &str = "맵 기록에서 입력한 메모를 추가하거나 지우세요";
     /// 무엇을 복사하다 실패했든 이 문구 하나만 쓴다.
     pub const PASTE_FAILED: &str = "붙여넣지 못했습니다. 다시 붙여넣거나 입력한 내용을 수정하세요.";
@@ -193,6 +194,7 @@ pub(crate) mod notice {
     pub const NO_SLOT: &str = "슬롯이 없습니다";
     pub const NO_VISIBLE_STEP: &str = "현재 조건에 보이는 가이드 단계가 없습니다";
     pub const CALIBRATION_NEEDS_GAME: &str = "게임에 연결된 뒤 보정할 수 있습니다";
+    pub const CALIBRATION_NEEDS_LIST: &str = "목록을 켜야 보정 가능";
     pub const CAPTURE_FAILED: &str =
         "게임 화면을 캡처하지 못했습니다. 게임 창을 활성화하고 다시 시도하세요";
     pub const SETTINGS_OPEN_FAILED: &str = "설정 창을 열지 못했습니다. 다시 시도하세요";

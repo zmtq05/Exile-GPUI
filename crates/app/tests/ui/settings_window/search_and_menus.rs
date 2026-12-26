@@ -1,6 +1,19 @@
 use super::*;
 
 #[test]
+fn scrolling_the_entry_editor_cancels_condition_deletion() {
+    let group = "[[list.entry.when]]\nlevel = { min = 1, max = 21 }\n";
+    let (mut opened, _dir, _) = open_search_with(&group.repeat(6));
+    scroll_during_hold(
+        &mut opened,
+        "search-condition-5-delete",
+        "search-condition-5-delete-fill",
+        620.,
+    );
+    assert!(opened.shows("search-condition-5"));
+}
+
+#[test]
 fn context_regression_delete_child_preserves_the_list_editor() {
     let (mut opened, _dir, _) = open_search_with(
         r#"
@@ -257,6 +270,57 @@ fn inactive_notepad_tab_menu_keeps_the_active_editor() {
     assert!(!opened.shows("qol-tab-1"));
     assert!(!opened.shows("qol-tab-0-pinned"));
     assert!(opened.shows("qol-body-value:Active text"));
+}
+
+#[test]
+fn vendor_wheel_hint_follows_the_current_level() {
+    let game = Game::Poe2;
+    let dir = tempfile::tempdir().unwrap();
+    let search = dir.path().join("search_strings.toml");
+    std::fs::write(&search, exile_core::search_strings::default_toml(game)).unwrap();
+    let store = SettingsStore::new(
+        Settings {
+            game,
+            ..Default::default()
+        },
+        dir.path().join("settings.toml"),
+        search,
+        |_| Ok(()),
+    );
+    let mut opened = open_configured_for_game(store, SettingsSection::SearchStrings, game);
+    let level_up = |opened: &mut Opened, level| {
+        let event = exile_core::log::LogEvent::LevelUp {
+            character: "Fixture".into(),
+            level,
+        };
+        opened.session.update(opened.cx, |model, cx| {
+            model.session.apply_log(&event, 0);
+            cx.notify();
+        });
+        opened.cx.run_until_parked();
+    };
+
+    level_up(&mut opened, 10);
+    assert!(opened.shows("search-string-input-0"));
+    assert!(!opened.shows("search-wheel-hint"));
+    opened.click("search-entry-1");
+    edit_search(&mut opened, "search-level-0-min", "10");
+    assert!(opened.shows("search-wheel-hint"));
+
+    opened.click("search-entry-2");
+    assert!(!opened.shows("search-wheel-hint"));
+    opened.click("search-add-string");
+    edit_search(&mut opened, "search-string-input-1", "extra");
+    assert!(opened.shows("search-order:#1 → #2"));
+    assert!(!opened.shows("search-wheel-hint"));
+    level_up(&mut opened, 46);
+    assert!(opened.shows("search-wheel-hint"));
+
+    opened.click("search-list-0");
+    opened.click("search-list-enabled");
+    opened.click("search-entry-2");
+    assert!(opened.shows("search-order:#1 → #2"));
+    assert!(!opened.shows("search-wheel-hint"));
 }
 
 const OFF_LISTS: &str = r#"

@@ -51,6 +51,7 @@ impl SettingsWindow {
         }
         if event.button == gpui::MouseButton::Left {
             self.size_blur = super::SizeBlur::Pressed;
+            self.page_hold_scroll_y = self.page_scroll_y();
         }
     }
 
@@ -244,6 +245,7 @@ impl Render for SettingsWindow {
         }
         let scale = window.scale_factor();
         self.cancel_scrolled_menu_hold();
+        self.cancel_scrolled_page_hold();
         let context_menu = self.render_context_menu(window, scale, cx);
         if context_menu.is_none() && self.context_menu.is_some() {
             self.close_menu(cx);
@@ -514,6 +516,7 @@ impl Render for SettingsWindow {
                     .child({
                         let content = div()
                             .id(selected_section.token())
+                            .on_scroll(cx.listener(Self::on_page_scroll))
                             .flex()
                             .flex_col()
                             .flex_auto()

@@ -223,6 +223,21 @@ fn revert_drops_only_what_was_not_saved() {
 }
 
 #[test]
+fn scrolling_away_and_back_cancels_the_hotkey_reset_hold() {
+    let source = "[hotkeys]\nomni = 'F8'\n";
+    let (mut opened, _dir, path) = open_pending_on(source, SettingsSection::Hotkeys);
+    assert!(opened.shows("settings-omni-value:F8"));
+    scroll_during_hold(
+        &mut opened,
+        HOTKEY_RESET,
+        "settings-hotkeys-reset-fill",
+        540.,
+    );
+    assert!(opened.shows("settings-omni-value:F8"));
+    assert_eq!(std::fs::read_to_string(path).unwrap(), source);
+}
+
+#[test]
 fn restoring_hotkeys_cancels_recording_and_saves_the_defaults() {
     let source = format!(
         "[hotkeys]\nguide_prev = 'F4'\nguide_hint = ''\ntoggle_settings = 'F10'\n{}",

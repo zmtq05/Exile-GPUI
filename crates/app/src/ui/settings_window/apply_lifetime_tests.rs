@@ -1801,6 +1801,44 @@ fn a_search_edit_that_fails_after_closing_comes_back_when_reopened(app: &mut Tes
     std::fs::remove_file(path).unwrap();
 }
 
+#[gpui::test]
+fn failed_overwrite_recovery_requires_fresh_confirmation(app: &mut TestAppContext) {
+    let (path, settings, session) = setup(app, "search-overwrite", |_| Ok(()));
+    let dir = tempfile::tempdir().unwrap();
+    let search = dir.path().join("search_strings.toml");
+    let mine = SearchStrings::parse(
+        &search,
+        "[[list]]\nid = 'vendor'\nname = '상인'\n\
+         [[list.entry]]\nname = '품질'\nstrings = ['quality']\n",
+    )
+    .unwrap();
+    let draft = mine.to_toml();
+    let external = draft.replace("quality", "level");
+    // 파일 자리에 디렉터리를 두어 창이 없는 동안 덮어쓰기를 실패시킨다.
+    std::fs::create_dir(&search).unwrap();
+    settings.update(app, |store, cx| {
+        store.search_strings_file = search.clone();
+        assert!(store.commit_search(Arc::new(mine), super::SearchSaveMode::Overwrite, false, cx));
+    });
+    app.run_until_parked();
+    std::fs::remove_dir(&search).unwrap();
+    std::fs::write(&search, &external).unwrap();
+    let handle = open_window(app, &settings, &session);
+    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    cx.run_until_parked();
+    click(cx, "settings-section-정규식");
+    assert!(cx.debug_bounds("search-entry-0").is_some());
+    click(cx, "search-list-0-collapse");
+    assert!(cx.debug_bounds("search-entry-0").is_none());
+    assert_eq!(std::fs::read_to_string(&search).unwrap(), external);
+    assert!(cx.debug_bounds("search-stale").is_some());
+
+    click(cx, "search-overwrite");
+    assert_eq!(std::fs::read_to_string(&search).unwrap(), draft);
+    assert!(cx.debug_bounds("search-stale").is_none());
+    std::fs::remove_file(path).unwrap();
+}
+
 fn ready_datapack(model: &mut SettingsStore, cx: &mut gpui::Context<SettingsStore>) {
     model.track_updates(Arc::new(UpdateControl::new().0));
     model.set_datapack_state(UpdateState::Ready {
