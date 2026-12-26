@@ -10,6 +10,14 @@ use exile_core::{
 
 use crate::{dirs::AppDirs, logging::BUILD_COMMIT};
 
+fn read_optional(path: PathBuf) -> Option<String> {
+    match fs::read(path) {
+        Ok(bytes) => Some(String::from_utf8_lossy(&bytes).into_owned()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(_) => Some("(unreadable)".into()),
+    }
+}
+
 pub fn collect_bundle(
     dirs: &AppDirs,
     game: Game,
@@ -21,10 +29,10 @@ pub fn collect_bundle(
         build_commit: BUILD_COMMIT.into(),
         game_label: game.label().into(),
         os_summary: format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
-        crash_marker: fs::read_to_string(dirs.logs.join("crash-marker")).ok(),
-        safety_json: fs::read_to_string(dirs.state.join("safety.json")).ok(),
-        prev_log: fs::read_to_string(dirs.logs.join("exile-gpui.log.1")).ok(),
-        current_log: fs::read_to_string(dirs.logs.join("exile-gpui.log")).ok(),
+        crash_marker: read_optional(dirs.logs.join("crash-marker")),
+        safety_json: read_optional(dirs.state.join("safety.json")),
+        prev_log: read_optional(dirs.logs.join("exile-gpui.log.1")),
+        current_log: read_optional(dirs.logs.join("exile-gpui.log")),
     };
     let ctx = RedactionContext {
         home_dir: Some(dirs.home.to_string_lossy().into_owned()),
@@ -50,6 +58,23 @@ pub fn write_bundle(path: &Path, content: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn damaged_logs_keep_readable_lines_and_distinguish_read_errors_from_absence() {
+        let temp = tempfile::tempdir().unwrap();
+        let dirs = AppDirs::new(temp.path().to_owned(), Game::Poe1);
+        dirs.ensure().unwrap();
+        fs::write(
+            dirs.logs.join("exile-gpui.log"),
+            b"before\n\xff POESESSID=secret\nafter",
+        )
+        .unwrap();
+        fs::create_dir(dirs.logs.join("exile-gpui.log.1")).unwrap();
+        let report = collect_bundle(&dirs, Game::Poe1, &[], 10);
+        assert!(report.contains("before\n� POESESSID=<REDACTED>\nafter"));
+        assert!(report.contains("[exile-gpui.log.1 (tail)]\n(unreadable)"));
+        assert!(report.contains("[safety.json]\n(missing)"));
+    }
 
     #[test]
     fn collects_and_scrubs_logs_crash_marker_and_safety_state() {

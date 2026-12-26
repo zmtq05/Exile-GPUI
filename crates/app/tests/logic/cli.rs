@@ -65,6 +65,29 @@ impl Fixture {
 }
 
 #[test]
+fn diag_reads_displaced_settings_without_restoring_them() {
+    let home = tempfile::tempdir().unwrap();
+    let backup = home.path().join("settings.toml.saving-backup");
+    let settings = "[paths]\ngame_dir = 'D:/PrivateGame'\n";
+    fs::write(&backup, settings).unwrap();
+    let logs = home.path().join("logs");
+    fs::create_dir(&logs).unwrap();
+    fs::write(logs.join("exile-gpui.log"), "D:/PrivateGame/log").unwrap();
+    let report = home.path().join("report.txt");
+    let status = Command::new(env!("CARGO_BIN_EXE_exile-gpui"))
+        .args(["diag", "--output"])
+        .arg(&report)
+        .env("EXILE_GPUI_HOME", home.path())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert!(!home.path().join("settings.toml").exists());
+    assert_eq!(fs::read_to_string(backup).unwrap(), settings);
+    let report = fs::read_to_string(report).unwrap();
+    assert!(report.contains("<GAME_DIR>/log"));
+}
+
+#[test]
 fn diag_ignores_a_corrupt_pack_and_missing_logs() {
     let fixture = Fixture::new();
     fs::write(fixture.env.pack_dir.join("meta.json"), "{").unwrap();

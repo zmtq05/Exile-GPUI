@@ -23,13 +23,16 @@ pub struct DiagnosticInput {
 pub fn redact_text(text: &str, ctx: &RedactionContext) -> String {
     let mut result = text.to_owned();
     for (pattern, replacement) in [
-        (r#"(?i)POESESSID=[^\s;,"']+"#, "POESESSID=<REDACTED>"),
         (
-            r#"(?i)Authorization:\s*(?:Bearer\s+)?[^\s,"']+"#,
+            r#"(?i)Authorization["']?[ \t]*[:=][^\r\n]*"#,
             "Authorization: <REDACTED>",
         ),
         (
-            r#"(?i)\b(?:access_?token|api_?key|token)\s*[:=]\s*[^\s&;,"']+"#,
+            r#"(?i)POESESSID["']?\s*[:=]\s*(?:"(?:\\.|[^"\\\r\n])*"?|'(?:\\.|[^'\\\r\n])*'?|[^\s;,"']+)"#,
+            "POESESSID=<REDACTED>",
+        ),
+        (
+            r#"(?i)\b(?:access_?token|api_?key|token)["']?\s*[:=]\s*(?:"(?:\\.|[^"\\\r\n])*"?|'(?:\\.|[^'\\\r\n])*'?|[^\s&;,"']+)"#,
             "<REDACTED_TOKEN>",
         ),
         (r#"(?i)pobb\.in/u/[^\s/?"'#]+"#, "pobb.in/u/<USER>"),
@@ -57,13 +60,19 @@ pub fn redact_text(text: &str, ctx: &RedactionContext) -> String {
             .map(regex::escape)
             .collect::<Vec<_>>()
             .join(r"[\\/]+");
-        let Ok(re) = Regex::new(&format!(r#"(?i){pattern}([\\/\s"'<>|:,;)\]]|$)"#)) else {
+        // 현재 프로필 이름이 이전 프로필의 첫 단어일 수도 있다.
+        let boundary = if label == "<USERPROFILE>" {
+            r#"([\\/\r\n"'<>|:,;)\]]|$)"#
+        } else {
+            r#"([\\/\s"'<>|:,;)\]]|$)"#
+        };
+        let Ok(re) = Regex::new(&format!("(?i){pattern}{boundary}")) else {
             return "<REDACTED>".into();
         };
         result = re.replace_all(&result, format!("{label}$1")).into_owned();
     }
 
-    let profile = Regex::new(r#"(?i)[A-Z]:[\\/]+Users[\\/]+[^\\/\s"'<>|:,;)\]]+"#).unwrap();
+    let profile = Regex::new(r#"(?i)[A-Z]:[\\/]+Users[\\/]+[^\\/\r\n"'<>|:,;)\]]+"#).unwrap();
     result = profile.replace_all(&result, "<USER_DIR>").into_owned();
     if let Some(name) = ctx.username.as_deref().filter(|name| name.len() >= 3) {
         let Ok(re) = Regex::new(&format!(r"(?i)([\\/=]){}", regex::escape(name))) else {
@@ -171,6 +180,38 @@ mod tests {
         );
         ctx.username = Some("ab".into());
         assert_eq!(redact_text("x=ab", &ctx), "x=ab");
+    }
+
+    #[test]
+    fn quoted_credentials_and_non_bearer_headers_are_removed() {
+        let text = r#"{"access_token":"first secret","apiKey": "second","POESESSID":"third"}
+token='fourth secret' POESESSID="fifth"; keep
+Authorization: Basic sixth
+"Authorization": "Digest username=seventh, response=eighth"
+next line"#;
+        let report = redact_text(text, &Default::default());
+        for secret in [
+            "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth",
+        ] {
+            assert!(!report.contains(secret));
+        }
+        assert!(report.contains("; keep"));
+        assert!(report.ends_with("next line"));
+    }
+
+    #[test]
+    fn old_profiles_with_spaces_hide_the_whole_name() {
+        let ctx = RedactionContext {
+            user_profile: Some(r"C:\Users\Current".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            redact_text(
+                "C:/Users/Current Name/log\nD:\\Users\\이전 사용자\\data",
+                &ctx
+            ),
+            "<USER_DIR>/log\n<USER_DIR>\\data"
+        );
     }
 
     #[test]

@@ -2,7 +2,7 @@ use std::{
     collections::BTreeSet,
     ffi::OsString,
     io::{self, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::SystemTime,
 };
 
@@ -15,6 +15,7 @@ use exile_core::{
         suggest::suggest,
         view::try_guide_acts_in,
     },
+    settings::Settings,
     state::store::utc_civil,
 };
 
@@ -98,19 +99,36 @@ pub fn main() -> i32 {
     if out.flush().is_err() { 1 } else { code }
 }
 
+fn diagnostic_settings(home: &Path) -> Settings {
+    let path = AppDirs::settings_path(home);
+    // 실행 중인 앱이 설정을 교체하는 동안 백업을 원래 위치로 옮기지 않는다.
+    std::fs::read_to_string(&path)
+        .or_else(|_| std::fs::read_to_string(home.join("settings.toml.saving-backup")))
+        .ok()
+        .and_then(|text| Settings::parse(&path, &text).ok())
+        .unwrap_or_default()
+}
+
 fn run_with_home(command: Command, out: &mut dyn Write) -> io::Result<i32> {
     let mut game_dirs = Vec::new();
     let prepared = (|| -> anyhow::Result<CliEnv> {
         let home = AppDirs::resolve_home()?;
         let mut notices = Vec::new();
-        let settings = app::startup_settings(&home, &mut notices)?;
+        let diagnostic = matches!(command, Command::Diag { .. });
+        let settings = if diagnostic {
+            diagnostic_settings(&home)
+        } else {
+            app::startup_settings(&home, &mut notices)?
+        };
         let (game, game_source) = app::startup_game(&home, &settings.paths);
         let dirs = AppDirs::new(home, game);
-        dirs.ensure()?;
+        if !diagnostic {
+            dirs.ensure()?;
+        }
         env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
             .try_init()?;
         log::info!("게임 감지: {} ({game_source})", game.label());
-        if matches!(command, Command::Diag { .. }) {
+        if diagnostic {
             if !settings.paths.game_dir.is_empty() {
                 game_dirs.push(PathBuf::from(&settings.paths.game_dir));
             }
