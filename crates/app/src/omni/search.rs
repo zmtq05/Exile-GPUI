@@ -284,6 +284,31 @@ pub fn capture_result(
                 .enumerate()
                 .filter(|(_, entry)| entry.visible(context));
             let Some((entry_index, _)) = usable.next() else {
+                let mut conditions = list
+                    .entries
+                    .iter()
+                    .filter(|entry| entry.enabled())
+                    .flat_map(|entry| &entry.when);
+                // 조건의 최저 레벨에서 마을과 이전 지역도 맞을 때만 레벨을 안내한다.
+                if context.level.is_none()
+                    && conditions.any(|condition| {
+                        let Some(range) = condition.level else {
+                            return false;
+                        };
+                        let level = range.min.unwrap_or(1).max(1);
+                        level <= 100
+                            && condition.matches(EntryContext {
+                                level: Some(level),
+                                ..context
+                            })
+                    })
+                {
+                    return MenuEffect::Notice(UiNotice::new(
+                        "search-level",
+                        crate::copy::notice::SEARCH_LEVEL_UNKNOWN,
+                        NoticeLevel::Info,
+                    ));
+                }
                 let mut notice = UiNotice::new(
                     "search-empty",
                     format!("{}에 항목이 없습니다", list.name),
