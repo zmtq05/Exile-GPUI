@@ -154,6 +154,7 @@ pub struct Overflow {
 struct Snapshot {
     content: ColoredText,
     selected_range: Range<usize>,
+    selection_reversed: bool,
 }
 
 /// 여러 줄 입력에서 마지막으로 복사한 글. 클립보드에는 글자만 넣으므로, 클립보드가 그대로일
@@ -523,19 +524,20 @@ impl TextInput {
         to.push(Snapshot {
             content: std::mem::replace(&mut self.content, snapshot.content),
             selected_range: self.selected_range.clone(),
+            selection_reversed: self.selection_reversed,
         });
         multiline.typing_end = None;
         multiline.typing_color = None;
         multiline.overflow = None;
         self.selected_range = snapshot.selected_range;
-        self.selection_reversed = false;
+        self.selection_reversed = snapshot.selection_reversed;
         self.last_layout = None;
         self.notify_edit(cx);
     }
 
     /// 편집 직전에 부른다. 조합 중인 글자는 조합을 시작할 때 한 번만 남긴다.
     fn record_undo(&mut self, range: &Range<usize>, text: &str) {
-        if self.is_composing() {
+        if self.is_composing() || (range.is_empty() && text.is_empty()) {
             return;
         }
         let Some(multiline) = &mut self.multiline else {
@@ -551,6 +553,7 @@ impl TextInput {
             multiline.undo.push(Snapshot {
                 content: self.content.clone(),
                 selected_range: self.selected_range.clone(),
+                selection_reversed: self.selection_reversed,
             });
         }
         multiline.redo.clear();
@@ -612,6 +615,19 @@ impl TextInput {
         let selection = self.selected_range.clone();
         if selection.is_empty() {
             return;
+        }
+        if cut && let Some(limit) = self.max_chars {
+            let (before, after) = self.retained_chars(&selection);
+            if before + after > limit
+                && let Some(multiline) = &mut self.multiline
+            {
+                multiline.overflow = Some(Overflow {
+                    lines: 0,
+                    chars: true,
+                });
+                cx.notify();
+                return;
+            }
         }
         let copied = self
             .multiline
@@ -853,16 +869,30 @@ impl TextInput {
         start..self.offset_from_utf16(range.end).max(start)
     }
 
-    /// `range`를 바꿀 글자. 칸이 차면 기존 글자 대신 새 글자의 뒤를 버린다.
-    /// 앞뒤 줄을 이은 줄이 한도를 넘으면 편집할 수 없으므로 `None`이다.
-    fn fitting(&mut self, range: &Range<usize>, text: &ColoredText) -> Option<ColoredText> {
-        let max_chars = self.max_chars.unwrap_or(usize::MAX);
+    // 조합 취소 때 온 빈 문자열은 조합 범위가 없으면 선택한 글에 적용하지 않는다.
+    fn replacement_range(&self, utf16: Option<Range<usize>>, text: &str) -> Option<Range<usize>> {
+        utf16
+            .as_ref()
+            .map(|range| self.range_from_utf16(range))
+            .or_else(|| self.marked_range.clone())
+            .or_else(|| (!text.is_empty()).then(|| self.selected_range.clone()))
+    }
+
+    fn retained_chars(&self, range: &Range<usize>) -> (usize, usize) {
         let before = self.text()[self.line_start(range.start)..range.start]
             .chars()
             .count();
         let after = self.text()[range.end..self.line_end(range.end)]
             .chars()
             .count();
+        (before, after)
+    }
+
+    /// `range`를 바꿀 글자. 칸이 차면 기존 글자 대신 새 글자의 뒤를 버린다.
+    /// 앞뒤 줄을 이은 줄이 한도를 넘으면 편집할 수 없으므로 `None`이다.
+    fn fitting(&mut self, range: &Range<usize>, text: &ColoredText) -> Option<ColoredText> {
+        let max_chars = self.max_chars.unwrap_or(usize::MAX);
+        let (before, after) = self.retained_chars(range);
         let Some(multiline) = &mut self.multiline else {
             return Some(text.single_line(max_chars.saturating_sub(before + after)));
         };
@@ -1013,17 +1043,14 @@ impl EntityInputHandler for TextInput {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let range = range_utf16
-            .as_ref()
-            .map(|range| self.range_from_utf16(range))
-            .or_else(|| self.marked_range.clone())
-            .unwrap_or_else(|| self.selected_range.clone());
         // Windows의 GPUI는 제어 문자를 여기 오기 전에 버린다(`parse_char_message`). 같게 다뤄
         // 엇나간 Enter·Tab 글자가 조합을 끝내지 않게 한다.
         if !new_text.is_empty() && new_text.chars().all(char::is_control) {
             return;
         }
-        self.edit(range, new_text, cx);
+        if let Some(range) = self.replacement_range(range_utf16, new_text) {
+            self.edit(range, new_text, cx);
+        }
     }
 
     fn replace_and_mark_text_in_range(
@@ -1034,18 +1061,20 @@ impl EntityInputHandler for TextInput {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let range = range_utf16
-            .as_ref()
-            .map(|range| self.range_from_utf16(range))
-            .or_else(|| self.marked_range.clone())
-            .unwrap_or_else(|| self.selected_range.clone());
+        let Some(range) = self.replacement_range(range_utf16, new_text) else {
+            return;
+        };
         let typed = self.typed(&range, new_text);
-        let Some(new_text) = self.fitting(&range, &typed) else {
+        let Some(fitted) = self.fitting(&range, &typed) else {
             cx.notify();
             return;
         };
-        self.replace_content(&range, &new_text);
-        let new_text = new_text.text();
+        if fitted.text().is_empty() && !new_text.is_empty() {
+            cx.notify();
+            return;
+        }
+        self.replace_content(&range, &fitted);
+        let new_text = fitted.text();
         self.marked_range =
             (!new_text.is_empty()).then(|| range.start..range.start + new_text.len());
         if self.is_composing() {

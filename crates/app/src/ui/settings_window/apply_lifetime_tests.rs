@@ -2920,6 +2920,48 @@ fn full_note_edits_keep_unselected_text_and_caret() {
 }
 
 #[test]
+fn rejected_composition_keeps_the_selection_and_saved_note() {
+    let mut app = TestAppContext::single();
+    let handle = read_only_note_window(&mut app, "note-ime-limit");
+    allow_note_saves(handle, &mut app);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.run_until_parked();
+    click(cx, "qol-body");
+    let input = handle
+        .read_with(cx, |view, cx| view.notes.read(cx).inputs()[1].clone())
+        .unwrap();
+    let body = format!("보스\n{}", "가".repeat(notepad::MAX_NOTE_LINE_CHARS));
+    cx.write_to_clipboard(ClipboardItem::new_string(body.clone()));
+    cx.simulate_keystrokes("ctrl-a ctrl-v ctrl-home shift-end shift-right");
+
+    let assert_unchanged = |cx: &VisualTestContext| {
+        cx.run_until_parked();
+        input.read_with(cx, |input, _| {
+            assert_eq!(input.text(), body);
+            assert_eq!(input.selection(), 0..7);
+            assert!(!input.is_composing());
+            assert!(input.overflow().unwrap().chars);
+        });
+        assert_eq!(saved_notes(handle, cx).tabs[0].body().text(), body);
+    };
+    input.update_in(cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(None, "ㅎ", Some(1..1), window, cx);
+    });
+    assert_unchanged(cx);
+    input.update_in(cx, |input, window, cx| {
+        input.replace_text_in_range(None, "한", window, cx);
+    });
+    assert_unchanged(cx);
+
+    // Windows IME는 결과 뒤나 조합 취소 때 빈 문자열을 보낼 수 있다.
+    input.update_in(cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(None, "", None, window, cx);
+        input.replace_text_in_range(None, "", window, cx);
+    });
+    assert_unchanged(cx);
+}
+
+#[test]
 fn pasted_note_lines_are_saved_and_lines_over_the_limit_are_reported() {
     let mut app = TestAppContext::single();
     let handle = read_only_note_window(&mut app, "note-paste");
