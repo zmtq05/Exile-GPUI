@@ -153,11 +153,8 @@ impl SettingsWindow {
                 return;
             }
         };
-        let guide_dir = self
-            .settings
-            .read(cx)
-            .running_guide_dir()
-            .map(Path::to_path_buf);
+        let settings = self.settings.read(cx);
+        let guide_dir = settings.running_guide_dir().map(Path::to_path_buf);
         let pack = Arc::clone(self.session.read(cx).session.pack());
         let clipboard = import.then(|| TextInputClipboard::read_text(cx));
         let background = cx.background_executor().clone();
@@ -195,6 +192,10 @@ impl SettingsWindow {
                             NoPath("파일 입출력 실패".into()),
                         )
                         .to_owned(),
+                        ImportError::Rollback(_) => {
+                            log::warn!("{label} 실패: {error}");
+                            error.to_string()
+                        }
                         ImportError::Diagnostics(diagnostics) => diagnostics_text(&diagnostics),
                         other @ (ImportError::NoGuide
                         | ImportError::DuplicateAct(_)

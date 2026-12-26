@@ -681,7 +681,9 @@ fn poe2_without_guide_files_is_not_an_error() {
 
 mod transfer {
     use super::*;
-    use exile_core::guide::transfer::{ImportError, SEPARATOR, export_text, import_text};
+    use exile_core::guide::transfer::{
+        ExportError, ImportError, SEPARATOR, export_text, import_text,
+    };
 
     const STAMP: &str = "20261218090000";
 
@@ -739,6 +741,22 @@ mod transfer {
         let step = &guide.files[0].sections[0].pages[0].steps[0];
         assert!(step.text.contains("출구로 이동"));
         assert!(export_text(&dirs).unwrap().contains("출구로 이동"));
+    }
+
+    #[test]
+    fn export_never_substitutes_pack_text_for_an_unreadable_user_directory() {
+        let temp = Temp::new("export-overrides");
+        temp.put("pack/guide/act-1.toml", &valid(1));
+        let overrides = temp.0.path().join("overrides");
+        let mut dirs = temp.dirs(false);
+        dirs.user_dir = &overrides;
+        assert!(export_text(&dirs).unwrap().contains(valid(1).trim()));
+
+        temp.put("overrides", "");
+        assert!(matches!(export_text(&dirs), Err(ExportError::Read(_))));
+
+        temp.put("user/act-1.toml", &format!("# 수정본\n{}", valid(1)));
+        assert!(export_text(&temp.dirs(false)).unwrap().contains("# 수정본"));
     }
 
     #[test]
