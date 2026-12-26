@@ -982,6 +982,37 @@ fn an_escape_held_while_a_scene_is_written_still_ends_as_usual() {
 }
 
 #[test]
+fn an_escape_pressed_after_a_window_closed_is_not_held_back_by_that_window() {
+    let (controls, rx) = short_long_keyboard();
+    let cut = panel(SurfaceKind::GemCut, 72);
+    for (time, long) in [(100, false), (1000, true)] {
+        controls.set_scene(scene([cut]));
+        assert!(key_input(ESC_SCAN, true, time));
+        assert_eq!(rx.try_recv(), Ok(HookEvent::Close(cut.id)));
+        assert!(key_input(ESC_SCAN, false, time + 10));
+
+        controls.set_scene(scene([]));
+        assert!(key_input(ESC_SCAN, true, time + 100));
+        let writing = controls.scene.write().unwrap();
+        if long {
+            with_state(|s| emit_deadlines(s, time + 350));
+        } else {
+            assert!(key_input(ESC_SCAN, false, time + 130));
+        }
+        drop(writing);
+        if long {
+            assert_eq!(rx.try_recv(), Ok(HookEvent::EscapeLongPress));
+        } else {
+            with_state(|s| {
+                assert_eq!(s.pending_key_taps.len(), 1, "게임이 ESC를 받는다");
+                s.pending_key_taps.clear();
+            });
+        }
+        assert!(rx.is_empty());
+    }
+}
+
+#[test]
 fn a_field_being_typed_in_takes_digits_and_escape_before_the_front_window() {
     let (controls, rx) = short_long_keyboard();
     // 시세 창은 커서를 가리지 않으므로 검색칸보다 앞에 있어도 검색칸이 커서 아래다.

@@ -222,9 +222,14 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
         let token = state.observe_mode();
         let mode = mode_from_token(token);
         let profile = state.controls.omni_profile();
-        // 이미 막은 키의 뗌은 게시 중이어도 마지막으로 읽은 화면으로 끝낸다.
+        // 이미 막은 키의 뗌은 게시 중이어도 마지막으로 읽은 화면으로 끝낸다. 누를 때 본 화면보다
+        // 오래된 것이 남지 않게 누름도 읽은 화면을 남긴다.
         let scene = if event.pressed {
-            state.controls.key_scene()
+            let scene = state.controls.key_scene();
+            if let Some(scene) = &scene {
+                state.scene = std::sync::Arc::clone(scene);
+            }
+            scene
         } else {
             state.controls.read_scene(&mut state.scene);
             Some(std::sync::Arc::clone(&state.scene))
