@@ -308,19 +308,29 @@ pub(crate) fn add_tab(enabled: bool, theme: &Theme, scale: f32) -> Div {
     .when(!enabled, |tab| tab.text_color(theme.colors.line_strong))
 }
 
+fn list_row_look(active: bool, fills: Fills<'_>) -> Look {
+    let colors = &fills.theme.colors;
+    if active {
+        Look {
+            rest: Paint {
+                bg: fills.selected,
+                text: colors.text,
+            },
+            hover: None,
+        }
+    } else {
+        Look::new(clear(colors), colors.muted_text, fills.hover, colors.text)
+    }
+    .over(fills)
+}
+
 pub(crate) fn list_row(active: bool, theme: &Theme, scale: f32) -> Div {
-    let fills = Surface::Overlay.fills(theme);
     let row = div()
         .flex()
         .items_center()
         .rounded(theme.radius(Radius::Control, scale))
-        .cursor_pointer();
-    if active {
-        selected_label(row.bg(fills.selected), theme)
-    } else {
-        row.text_color(theme.colors.muted_text)
-            .hover(|style| style.bg(fills.hover).text_color(theme.colors.text))
-    }
+        .when(active, |row| selected_label(row.cursor_pointer(), theme));
+    list_row_look(active, Surface::Overlay.fills(theme)).apply(row)
 }
 
 pub(crate) fn ledger_tag(
@@ -845,14 +855,18 @@ mod tests {
             check_look(tab_look(selected, true, theme), parent);
         }
         if surface == Surface::Overlay {
+            for active in [false, true] {
+                check_look(list_row_look(active, fills), parent);
+            }
             for kind in [ButtonKind::Normal, ButtonKind::On] {
                 check_look(tile_look(kind, theme), underlay);
             }
         }
-        for button in [fills.rest, fills.hover] {
-            let base = over(button, parent);
-            for filling in [false, true] {
-                let hold = super::super::hold_confirm::hold_paint(theme, true, filling);
+        for (enabled, filling) in [(false, false), (true, false), (true, true)] {
+            let button = ButtonKind::Danger.enabled(enabled).look(fills);
+            let hold = super::super::hold_confirm::hold_paint(theme, enabled, filling);
+            for paint in std::iter::once(button.rest).chain(button.hover) {
+                let base = over(paint.bg, parent);
                 for text in [hold.label, hold.hint] {
                     check(text, base);
                     if filling {
