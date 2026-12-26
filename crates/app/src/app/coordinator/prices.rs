@@ -116,8 +116,18 @@ impl PriceState {
         LeagueLookup::Updated { refresh }
     }
 
-    fn discovered_leagues(&mut self, revision: u64, leagues: Vec<NinjaLeague>) -> bool {
-        if self.league_revision != revision {
+    fn discovered_leagues(
+        &mut self,
+        revision: u64,
+        leagues: Vec<NinjaLeague>,
+        replies: &[(GroupId, PriceReply)],
+    ) -> bool {
+        // 자동 리그를 처음 확정한 원본 응답은 그사이 갱신된 임시 목록보다 우선한다.
+        if self.league_revision != revision
+            && !replies
+                .iter()
+                .any(|(_, reply)| *reply == PriceReply::LeagueSelected)
+        {
             return false;
         }
         self.cache.leagues = leagues;
@@ -348,7 +358,9 @@ impl Coordinator {
             // 버린 요청의 목록이 다음 자동 선택의 기준을 덮지 않게 한다.
             if let Some((revision, list)) = leagues
                 && (list.confirmed || self.prices.requests.league("").is_empty())
-                && self.prices.discovered_leagues(revision, list.leagues)
+                && self
+                    .prices
+                    .discovered_leagues(revision, list.leagues, &replies)
             {
                 self.sync_price_leagues(cx, None);
             }
@@ -501,6 +513,28 @@ mod tests {
     }
 
     #[test]
+    fn primary_selection_replaces_a_repeated_mirror_list() {
+        let mut state = PriceState::default();
+        state.cache.leagues = vec![league("A")];
+        let group = GroupId::Runes;
+        let token = request(&mut state, group, "", 100).unwrap();
+        let revision = state.league_revision;
+        let mirror = poe_ninja::LeagueList {
+            leagues: vec![league("A")],
+            confirmed: false,
+        };
+        assert_eq!(
+            state.finish_leagues(1, 1, "", Some(mirror)),
+            LeagueLookup::Updated { refresh: false }
+        );
+        let reply = state.requests.finish(group, token, "", "B", true, 101);
+        assert_eq!(reply, PriceReply::LeagueSelected);
+        assert!(state.discovered_leagues(revision, vec![league("B")], &[(group, reply)]));
+        assert_eq!(state.display_league(""), "B");
+        assert_eq!(state.cache.leagues, [league("B")]);
+    }
+
+    #[test]
     fn new_mirror_league_invalidates_pending_prices_and_refreshes_runes() {
         let mut state = PriceState::default();
         let group = GroupId::Runes;
@@ -519,7 +553,7 @@ mod tests {
             LeagueLookup::Updated { refresh: true }
         );
         assert!(state.rune_prices("").is_empty());
-        assert!(!state.discovered_leagues(revision, vec![league("A")]));
+        assert!(!state.discovered_leagues(revision, vec![league("A")], &[]));
         let batch = state.begin(&[group], "", 102).unwrap();
         assert_eq!(batch.fallback, "B");
         assert_eq!(
@@ -572,12 +606,12 @@ mod tests {
     #[test]
     fn delayed_discovery_keeps_the_explicit_league_refresh() {
         let mut state = PriceState::default();
-        assert!(state.discovered_leagues(0, vec![league("First")]));
+        assert!(state.discovered_leagues(0, vec![league("First")], &[]));
         assert_eq!(
             state.finish_leagues(1, 1, "Fixed", primary(vec![league("New")])),
             LeagueLookup::Updated { refresh: false }
         );
-        assert!(!state.discovered_leagues(0, vec![league("Old")]));
+        assert!(!state.discovered_leagues(0, vec![league("Old")], &[]));
         assert_eq!(state.cache.leagues, [league("New")]);
     }
 
