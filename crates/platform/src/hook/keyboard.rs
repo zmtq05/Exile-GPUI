@@ -119,6 +119,7 @@ pub(super) fn drain_missed_keys(state: &mut State, now: u32) {
     let was_alt_held = state.dispatcher.alt_held();
     for (source, keys) in keys.iter().enumerate() {
         for (index, key) in keys.iter().enumerate() {
+            let held = !state.dispatcher.is_fresh(index as u16);
             for (seen, down) in [(key.pressed, true), (key.released, false)] {
                 if seen
                     && let Some(action) =
@@ -126,6 +127,10 @@ pub(super) fn drain_missed_keys(state: &mut State, now: u32) {
                 {
                     state.emit_action(action, now);
                 }
+            }
+            if held && state.dispatcher.is_fresh(index as u16) {
+                let recovered = &state.stats.releases_recovered;
+                recovered.fetch_add(1, Ordering::Relaxed);
             }
         }
     }
@@ -433,6 +438,10 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
             let _ = state.records.try_send(verdict.record);
         }
         rearm(state);
+        // 누를 때는 게임에 다시 보낼 짧은 누름인지 모르고 자동 반복도 섞이므로 뗄 때 센다.
+        if verdict.consume && !event.pressed && verdict.replay_tap.is_none() {
+            state.stats.keys_consumed.fetch_add(1, Ordering::Relaxed);
+        }
         verdict.consume
     })
 }

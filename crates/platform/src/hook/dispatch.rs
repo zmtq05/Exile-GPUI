@@ -2,7 +2,7 @@
 
 use std::num::NonZeroU64;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 
 use exile_core::input::scene::{DigitTarget, SurfaceId, TextTarget};
 use exile_core::input::{
@@ -10,6 +10,7 @@ use exile_core::input::{
     OmniProfile, RawKey,
 };
 use exile_core::settings::Modifiers;
+use exile_core::state::safety::SafetyCounts;
 
 use super::wheel::{MouseButton, MouseEvent};
 
@@ -255,6 +256,21 @@ pub struct HookStats {
     pub last_install_error: AtomicU32,
     /// 비트 0은 마우스 훅 설치, 비트 1은 휠 게이트 활성 상태다.
     pub mouse_state: AtomicU8,
+    pub(super) focus_taken: AtomicU64,
+    pub(super) keys_consumed: AtomicU64,
+    pub(super) releases_recovered: AtomicU64,
+}
+
+impl HookStats {
+    pub fn take_counts(&self) -> SafetyCounts {
+        let take = |count: &AtomicU64| count.swap(0, Ordering::Relaxed);
+        SafetyCounts {
+            focus_taken: take(&self.focus_taken),
+            keys_consumed: take(&self.keys_consumed),
+            releases_recovered: take(&self.releases_recovered),
+            ..Default::default()
+        }
+    }
 }
 
 /// 훅 콜백에서 쓰므로 기다리지 않는다. 가득 차면 버리고 `overflow`를 올린다.
@@ -1257,6 +1273,12 @@ impl Dispatcher {
                 self.reconcile_key(index, true);
             }
         }
+    }
+
+    /// 게임에 넘긴 키를 아직 누르고 있다고 알고 있다.
+    pub(super) fn is_passed(&self, index: u16) -> bool {
+        let press = self.slots[usize::from(index)].press;
+        !matches!(press, Press::Up) && !press.consumed()
     }
 
     /// 훅 공백 중 처음 누른 키는 게임에 맡긴다. 놓친 뗌은 화면만 닫고 탭을 재생하지 않는다.

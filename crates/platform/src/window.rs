@@ -14,6 +14,7 @@
 //! 있다(적용 중 `place`가 불린 경우).
 
 use exile_core::input::scene::{Surface, SurfaceId, SurfaceKind};
+use exile_core::state::safety::SafetyCounts;
 use std::cell::{Cell, RefCell};
 
 use windows::Win32::Foundation::{
@@ -58,10 +59,12 @@ struct Overlay {
     hwnd: Hwnd,
     kind: SurfaceKind,
     shown: Option<(SurfaceId, u64)>,
+    was_shown: bool,
 }
 
 thread_local! {
     static OVERLAYS: RefCell<Vec<Overlay>> = const { RefCell::new(Vec::new()) };
+    static COUNTS: RefCell<SafetyCounts> = RefCell::default();
     static LAST_RAISE: Cell<u64> = const { Cell::new(0) };
     static DEFERRED: RefCell<Vec<(Hwnd, PhysicalRect)>> = const { RefCell::new(Vec::new()) };
 }
@@ -210,6 +213,7 @@ pub fn adopt(hwnd: Hwnd, mode: WindowMode, kind: Option<SurfaceKind>) -> windows
                 hwnd,
                 kind,
                 shown: None,
+                was_shown: false,
             });
         }
     });
@@ -338,7 +342,7 @@ pub fn try_show_at(hwnd: Hwnd, raised: Option<u64>) -> windows::core::Result<()>
     // 반환은 이전 가시성이지 오류가 아니다. 프로세스의 첫 호출은 실행기가 STARTUPINFO로 준 값을
     // 따를 수 있으므로, 아래 SWP_SHOWWINDOW가 표시를 보장하고 실패를 알린다.
     // SAFETY: 잘못된 창이면 거짓을 돌려줄 뿐이다.
-    let _ = unsafe { ShowWindow(h, SW_SHOWNOACTIVATE) };
+    let was_visible = unsafe { ShowWindow(h, SW_SHOWNOACTIVATE) }.as_bool();
     // SAFETY: 창 핸들은 값으로만 넘기며 잘못된 창이면 실패를 돌려준다.
     let result = unsafe {
         SetWindowPos(
@@ -355,6 +359,9 @@ pub fn try_show_at(hwnd: Hwnd, raised: Option<u64>) -> windows::core::Result<()>
         hide(hwnd);
         return Err(error);
     }
+    if !was_visible {
+        COUNTS.with_borrow_mut(|counts| counts.overlay_shows += 1);
+    }
     let opening = LAST_RAISE.with(|last| {
         last.set(last.get() + 1);
         last.get()
@@ -368,7 +375,14 @@ pub fn try_show_at(hwnd: Hwnd, raised: Option<u64>) -> windows::core::Result<()>
         })
         .unwrap_or(opening);
     OVERLAYS.with_borrow_mut(|windows| {
+        let visible = windows.iter().filter(|w| w.shown.is_some());
+        let visible: Vec<_> = visible.map(|w| w.kind).collect();
         if let Some(w) = windows.iter_mut().find(|w| w.hwnd == hwnd) {
+            // 성유 조합처럼 창 두 개로 된 화면은 한 번 연 것이다.
+            if !visible.contains(&w.kind) && opened_by_user(w.kind, w.was_shown) {
+                count_open(w.kind);
+            }
+            w.was_shown = true;
             let id = w.shown.map_or(
                 SurfaceId {
                     kind: w.kind,
@@ -407,6 +421,42 @@ fn move_behind_later(hwnd: Hwnd, raised: u64) -> windows::core::Result<()> {
             SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
         )
     }
+}
+
+/// 이 표시를 사람이 창을 연 것으로 셀지. 표시만 보고 알 수 없는 종류는 세지 않는다.
+fn opened_by_user(kind: SurfaceKind, was_shown: bool) -> bool {
+    use SurfaceKind::*;
+    match kind {
+        // 앱이 스스로 띄우거나, 게임으로 돌아올 때 되살린다. `Stash`는 여는 쪽이 `count_open`을 부른다.
+        Guide | StickyNote | PobNotes | QuickNote | Alarm | Acquire | Layout | GuideSelect
+        | Calibration | Stash => false,
+        // 창 하나를 되쓰며 전경을 잃으면 닫힌다.
+        Search => true,
+        // 열 때마다 새 창을 만든다. 같은 창이 다시 보이면 잠깐 숨겼던 것이다.
+        MapTracker | GemLinks | Essence | MenuWidget | ItemMenu | GemCut | MapInfo | CheatSheet
+        | Anoints => !was_shown,
+    }
+}
+
+pub fn count_open(kind: SurfaceKind) {
+    COUNTS.with_borrow_mut(|counts| *counts.opened.entry(format!("{kind:?}")).or_default() += 1);
+}
+
+/// 이 스레드가 지난번 이후 센 창 표시와 열기.
+pub fn take_counts() -> SafetyCounts {
+    COUNTS.take()
+}
+
+/// 전경 창이 오버레이인지. 포커스를 받는 설정 창과 트레이 메뉴에는 `WS_EX_NOACTIVATE`가 없다.
+pub(crate) fn overlay_in_front() -> bool {
+    // SAFETY: 인자가 없다.
+    refuses_focus(unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() })
+}
+
+fn refuses_focus(h: HWND) -> bool {
+    // SAFETY: 창 핸들은 값으로만 넘기며 잘못된 창이면 0을 돌려준다.
+    let ex = unsafe { GetWindowLongPtrW(h, GWL_EXSTYLE) } as u32;
+    ex & WS_EX_NOACTIVATE.0 != 0
 }
 
 /// 창을 1×1로 줄인 뒤 숨긴다. GPUI는 숨은 창에도 창 크기만큼 스왑체인과 텍스처를 쥐고 있다.
@@ -758,6 +808,67 @@ mod tests {
         assert_eq!(seen, recorded, "실제 창 순서");
         assert_eq!(after.raised, before.raised);
         assert_ne!(after.id, before.id);
+    }
+
+    #[test]
+    fn opens_count_what_the_user_opened_and_not_what_comes_back() {
+        std::thread::spawn(|| {
+            let native = [(); 6].map(|()| hidden_test_window());
+            let [guide, search, sheet, cut, oils, strip] = native.map(|h| Hwnd(h.0 as isize));
+            for (hwnd, kind) in [
+                (guide, SurfaceKind::Guide),
+                (search, SurfaceKind::Search),
+                (sheet, SurfaceKind::CheatSheet),
+                (cut, SurfaceKind::GemCut),
+                (oils, SurfaceKind::Anoints),
+                (strip, SurfaceKind::Anoints),
+            ] {
+                adopt(hwnd, WindowMode::Interactive, Some(kind)).unwrap();
+            }
+            take_counts();
+            for hwnd in [guide, search, sheet, cut, oils, strip, sheet] {
+                try_show(hwnd).unwrap();
+            }
+            // Alt로 잠깐 숨긴 창과 게임으로 돌아온 가이드는 다시 보일 뿐이고, 검색 메뉴는 새로 연 것이다.
+            for hwnd in [guide, cut, search] {
+                hide(hwnd);
+                try_show(hwnd).unwrap();
+            }
+            let counts = take_counts();
+            for h in native {
+                forget(Hwnd(h.0 as isize));
+                // SAFETY: 이 스레드에서 만든 창을 한 번만 닫는다.
+                unsafe { DestroyWindow(h) }.unwrap();
+            }
+            let opened = [
+                ("Anoints", 1),
+                ("CheatSheet", 1),
+                ("GemCut", 1),
+                ("Search", 2),
+            ];
+            assert_eq!(
+                counts,
+                SafetyCounts {
+                    overlay_shows: 9,
+                    opened: opened.map(|(kind, n)| (kind.to_owned(), n)).into(),
+                    ..Default::default()
+                }
+            );
+            assert_eq!(take_counts(), SafetyCounts::default());
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
+    fn only_overlays_refuse_focus() {
+        let h = hidden_test_window();
+        let settings = refuses_focus(h);
+        adopt(Hwnd(h.0 as isize), WindowMode::Interactive, None).unwrap();
+        let overlay = refuses_focus(h);
+        // SAFETY: 이 스레드가 위에서 만든 창이다.
+        unsafe { DestroyWindow(h) }.unwrap();
+        assert!(!settings && overlay);
     }
 
     #[test]

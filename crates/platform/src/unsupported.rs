@@ -194,6 +194,10 @@ pub mod hook {
     }
 
     impl HookHandle {
+        pub fn shared_stats(&self) -> std::sync::Arc<crate::hook::HookStats> {
+            match self.never {}
+        }
+
         pub fn set_scene(&self, _scene: std::sync::Arc<exile_core::input::scene::Scene>) {
             match self.never {}
         }
@@ -355,6 +359,10 @@ pub mod window {
     }
 
     pub fn hide(_hwnd: Hwnd) {}
+    pub fn count_open(_kind: exile_core::input::scene::SurfaceKind) {}
+    pub fn take_counts() -> exile_core::state::safety::SafetyCounts {
+        Default::default()
+    }
     pub fn hide_settings_window(_hwnd: Hwnd) {}
 
     pub fn exclude_from_capture(_hwnd: Hwnd, _on: bool) -> io::Result<()> {
