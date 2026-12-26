@@ -284,9 +284,9 @@ impl Coordinator {
                         }
                     }
                     OverlayInput::Lab(window, action) => self.handle_lab_action(cx, window, action),
-                    OverlayInput::Layout(window, generation, action) => {
+                    OverlayInput::Layout(window, generation, row) => {
                         if self.current_input(cx, generation) {
-                            self.handle_layout_action(cx, window, action);
+                            self.handle_layout_key(cx, window, row);
                         }
                     }
                     OverlayInput::Acquire(id, generation, event) => {

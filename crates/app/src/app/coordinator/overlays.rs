@@ -3,10 +3,14 @@ use std::{cell::Cell, collections::BTreeMap, rc::Rc};
 use exile_core::{
     cheatsheets::SheetTab,
     ids::AreaId,
-    input::{ActionKey, ActionPhase, scene::Surface},
+    input::{
+        ActionKey, ActionPhase,
+        scene::{DigitRow, Surface},
+    },
     item_menu::ItemMenu,
-    layouts::{LayoutPick, Orientation},
+    layouts::LayoutPick,
     map_info::MapReport,
+    settings::Settings,
 };
 use exile_platform::{hook::HookHandle, window};
 use gpui::{AsyncApp, Task, WindowId};
@@ -33,7 +37,7 @@ use crate::ui::{
     essence_table::EssenceTableWindow,
     gem_cut::GemCutWindow,
     gem_links::GemLinksWindow,
-    guide_hint::{GuideHintWindow, HintTarget, LayoutAction, LayoutRequest, LoadedHints},
+    guide_hint::{GuideHintWindow, HintTarget, LayoutRequest, LoadedHints},
     lab::LabWindow,
     map_info::MapInfoWindow,
     map_tracker::MapTrackerWindow,
@@ -604,6 +608,25 @@ impl PictureHold {
     }
 }
 
+/// 배치도를 여는 두 키 때문에 조작에 쓸 수 없는 번호.
+fn opener_rows(settings: &Settings, layout: bool) -> DigitRow {
+    let hotkeys = &settings.hotkeys;
+    let hint = (hotkeys.guide_hint, ActionKey::GuideHint);
+    let zone = (hotkeys.zone_layout, ActionKey::ZoneLayout);
+    let (held, (other, action)) = if layout {
+        (zone.0, hint)
+    } else {
+        (hint.0, zone)
+    };
+    // 누르고 있는 키는 수정키와 무관하게 다시 누를 수 없고, 다른 키는 등록된 그 조합일 때만 먼저 받는다.
+    let other = other.filter(|hotkey| hotkey.modifiers.0 == 0 && action.enabled(settings));
+    held.into_iter()
+        .chain(other)
+        .filter_map(|hotkey| exile_platform::keys::resolve(&hotkey).ok())
+        .filter_map(|key| DigitRow::from_scan(key.index()))
+        .collect()
+}
+
 impl Coordinator {
     pub(super) fn close_cheatsheet(&mut self, cx: &mut AsyncApp) {
         if let Some(tab) = self.overlays.close_cheatsheet(cx) {
@@ -645,12 +668,7 @@ impl Coordinator {
         }
     }
 
-    pub(super) fn handle_layout_action(
-        &mut self,
-        cx: &mut AsyncApp,
-        window: u64,
-        action: LayoutAction,
-    ) {
+    pub(super) fn handle_layout_key(&mut self, cx: &mut AsyncApp, window: u64, row: u8) {
         let guide_hint = &mut self.overlays.guide_hint;
         let lab = &self.lab;
         self.model.read_with(cx, |model, _| {
@@ -675,18 +693,7 @@ impl Coordinator {
             };
             let zone = area.as_str();
             let key = (zone.to_ascii_lowercase(), lab.area_seed(zone));
-            let changed = guide_hint.picks.update(key, |pick| match action {
-                LayoutAction::Key(key) => pick.press(files, key),
-                LayoutAction::Rotate { variant, clockwise } => {
-                    pick.turn(&variant, |turn| turn.rotated(clockwise));
-                    true
-                }
-                LayoutAction::Mirror { variant } => {
-                    pick.turn(&variant, Orientation::mirrored);
-                    true
-                }
-                LayoutAction::Reset => std::mem::take(pick) != LayoutPick::default(),
-            });
+            let changed = guide_hint.picks.update(key, |pick| pick.press(files, row));
             if changed {
                 for hold in guide_hint.holds().filter(|hold| current(hold)) {
                     if hold.layout_window().is_some() {
@@ -838,6 +845,7 @@ impl Coordinator {
                 stage @ HintStage::Loading { .. } => stage,
                 HintStage::Ready(loaded) => {
                     let target = target();
+                    let openers = opener_rows(&self.settings, layout);
                     let mut windows = Vec::new();
                     for pictures in [loaded.layouts, loaded.hint].into_iter().flatten() {
                         let tx = self.menu_tx.clone();
@@ -845,11 +853,12 @@ impl Coordinator {
                             cx,
                             pictures,
                             target,
+                            openers,
                             current.scale,
                             || current.in_foreground(),
-                            move |window, action| {
+                            move |window, row| {
                                 let _ = tx.try_send(MenuInput::Overlay(OverlayInput::Layout(
-                                    window, generation, action,
+                                    window, generation, row,
                                 )));
                             },
                         ) {
@@ -900,7 +909,7 @@ impl Coordinator {
 #[cfg(test)]
 mod tests {
     use exile_core::geometry::PhysicalRect;
-    use exile_core::input::scene::{DigitTarget, Digits, Scene, SurfaceId, SurfaceKind};
+    use exile_core::input::scene::{DigitRow, DigitTarget, Digits, Scene, SurfaceId, SurfaceKind};
 
     #[test]
     fn only_held_map_recall_ignores_outside_clicks() {
@@ -1036,7 +1045,7 @@ mod tests {
     fn digit_surface(kind: SurfaceKind, raised: u64, count: u8, target: DigitTarget) -> Surface {
         Surface {
             digits: Some(Digits {
-                count,
+                keys: DigitRow::first(count),
                 target,
                 needs_cursor: matches!(kind, SurfaceKind::CheatSheet | SurfaceKind::MapInfo),
             }),
@@ -1109,8 +1118,8 @@ mod tests {
             hold.windows[0]
                 .layout_keys(ActionKey::ZoneLayout)
                 .unwrap()
-                .count,
-            1
+                .keys,
+            DigitRow::from_iter([1, DigitRow::E, DigitRow::R])
         );
         let mut shown = Vec::new();
         overlays.surfaces(&mut shown);
@@ -1118,12 +1127,55 @@ mod tests {
     }
 
     #[test]
+    fn both_opening_keys_are_kept_out_of_the_layout_keys() {
+        use exile_core::settings::{HoldViewSettings, Hotkey, Hotkeys, Settings};
+        let rows_in = |hold_view, hint, zone, layout| {
+            let key = |text: &str| (!text.is_empty()).then(|| Hotkey::parse(text).unwrap());
+            let hotkeys = Hotkeys {
+                guide_hint: key(hint),
+                zone_layout: key(zone),
+                ..Hotkeys::default()
+            };
+            let settings = Settings {
+                hold_view,
+                hotkeys,
+                ..Settings::default()
+            };
+            super::opener_rows(&settings, layout)
+        };
+        let rows = |hint, zone, layout| rows_in(HoldViewSettings::default(), hint, zone, layout);
+        let only = |row| DigitRow::from_iter([row]);
+        assert_eq!(rows("Tab", "", false), DigitRow::default());
+        assert_eq!(rows("Tab", "R", false), only(DigitRow::R));
+        assert_eq!(rows("Tab", "R", true), only(DigitRow::R));
+        assert_eq!(
+            rows("E", "R", true),
+            DigitRow::from_iter([DigitRow::E, DigitRow::R])
+        );
+        // 수정키가 붙은 다른 키는 글자만 누를 때 겹치지 않는다.
+        assert_eq!(rows("Tab", "Ctrl+R", false), DigitRow::default());
+        assert_eq!(rows("Tab", "Ctrl+R", true), only(DigitRow::R));
+        // 볼 창을 모두 끈 모아 보기 키는 등록되지 않으므로 겹치지 않는다.
+        let nothing = HoldViewSettings {
+            guide_hint: false,
+            zone_layout: false,
+            faded_guide: false,
+            notepad: false,
+            alarm: false,
+            map_info: false,
+            map_tracker: false,
+        };
+        assert_eq!(rows_in(nothing, "R", "F8", true), DigitRow::default());
+    }
+
+    #[test]
     fn layout_picks_are_kept_per_area_instance_and_the_oldest_is_dropped() {
-        use exile_core::layouts::{LayoutPick, ZoneFile};
+        use exile_core::layouts::{LayoutPick, Turning, ZoneFile};
         let files: Vec<_> = ["1", "2"]
             .into_iter()
             .map(|variant| ZoneFile {
                 variant: variant.to_owned(),
+                turning: Turning::Free,
                 path: variant.into(),
             })
             .collect();
@@ -1479,8 +1531,7 @@ mod tests {
         };
         let before = reopen();
         let after = reopen();
-        assert_eq!(before.count, 1);
-        assert_eq!(after.count, 1);
+        assert_eq!(before.keys, after.keys);
         let (
             DigitTarget::Layout(old, ActionKey::ZoneLayout),
             DigitTarget::Layout(new, ActionKey::ZoneLayout),

@@ -1,5 +1,5 @@
 use exile_core::input::ActionKey;
-use exile_core::input::scene::{DigitTarget, Digits, Surface, SurfaceKind};
+use exile_core::input::scene::{DigitRow, DigitTarget, Digits, Surface, SurfaceKind};
 use std::{
     collections::VecDeque,
     fs,
@@ -10,7 +10,7 @@ use std::{
 
 use exile_core::{
     geometry::PhysicalRect,
-    layouts::{LayoutView, Orientation, ZoneFile},
+    layouts::{LayoutView, MIRROR_KEY, Orientation, RESET_KEY, ROTATE_KEY, ZoneFile},
     settings::OverlayKind,
 };
 use exile_platform::window::{self, WindowMode};
@@ -19,10 +19,7 @@ use gpui::{
     SharedString, Styled, Window, div, img, prelude::*, px,
 };
 
-use crate::ui::{
-    theme::{self, Theme},
-    widgets::Pressable as _,
-};
+use crate::ui::theme::{self, Theme};
 
 use crate::overlay::{
     LayoutPlan, OverlayWindow, WindowTheme, open_hidden_overlay, picture_column_rect,
@@ -140,14 +137,6 @@ pub(super) fn load_picture(
     Ok(picture)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LayoutAction {
-    Key(u8),
-    Rotate { variant: String, clockwise: bool },
-    Mirror { variant: String },
-    Reset,
-}
-
 const THUMB_WEIGHT: f32 = 0.23;
 const THUMBS_PER_ROW: usize = 4;
 
@@ -155,7 +144,6 @@ struct Item {
     image: Arc<RenderImage>,
     size: (f32, f32),
     key: Option<u8>,
-    turnable: Option<String>,
 }
 
 #[derive(Default)]
@@ -168,11 +156,11 @@ pub struct GuideHintPictures {
     files: Vec<ZoneFile>,
     items: Vec<Item>,
     next: NextClues,
-    changed: bool,
+    keys: DigitRow,
     layouts: bool,
     factor: f32,
     gap: f32,
-    on_action: Option<Arc<dyn Fn(LayoutAction) + Send + Sync>>,
+    on_action: Option<Arc<dyn Fn(u8) + Send + Sync>>,
 }
 
 fn oriented(picture: DecodedPicture, orientation: Orientation) -> DecodedPicture {
@@ -215,11 +203,10 @@ impl GuideHintPictures {
                 size: (picture.width as f32, picture.height as f32),
                 image: picture.image,
                 key: None,
-                turnable: None,
             }],
             files: Vec::new(),
             next: NextClues::default(),
-            changed: false,
+            keys: DigitRow::default(),
             layouts: false,
             factor: 1.,
             gap: 0.,
@@ -246,7 +233,6 @@ impl GuideHintPictures {
                     ),
                     image: picture.image,
                     key: shown.key,
-                    turnable: (!shown.extra).then(|| request.files[shown.file].variant.clone()),
                 })
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
@@ -263,7 +249,6 @@ impl GuideHintPictures {
                     ),
                     image: picture.image,
                     key: None,
-                    turnable: None,
                 })
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
@@ -274,7 +259,7 @@ impl GuideHintPictures {
                 items: next,
                 key: request.view.next_key,
             },
-            changed: request.view.changed,
+            keys: request.view.keys(),
             layouts: true,
             factor: 1.,
             gap: 0.,
@@ -286,7 +271,7 @@ impl GuideHintPictures {
         mut self,
         factor: f32,
         gap: f32,
-        on_action: impl Fn(LayoutAction) + Send + Sync + 'static,
+        on_action: impl Fn(u8) + Send + Sync + 'static,
     ) -> Self {
         self.factor = factor;
         self.gap = gap;
@@ -306,18 +291,26 @@ impl GuideHintPictures {
         sizes
     }
 
-    /// 다음 단서 줄 위에 적는 번호. 단서 그림이 없으면 줄도 번호도 없다.
-    fn badge_key(&self) -> Option<u8> {
-        self.next.key.filter(|_| !self.next.items.is_empty())
+    /// 배치도를 여는 데 쓰는 키는 조작에 쓸 수 없으므로 안내에서도 뺀다.
+    fn withhold(&mut self, openers: DigitRow) {
+        self.keys = self.keys.without(openers);
     }
 
-    pub(crate) fn key_count(&self) -> u8 {
-        self.items
-            .iter()
-            .filter_map(|item| item.key)
-            .chain(self.next.key)
-            .max()
-            .unwrap_or(0)
+    /// 키를 적는 줄이 있는지. 배치도에 그려진 표식을 가리지 않게 그림 밖에 둔다.
+    fn has_key_row(&self) -> bool {
+        self.next.key.is_some() || self.key_labels().next().is_some()
+    }
+
+    /// 보이는 배치도를 함께 바꾸는 키의 표시.
+    fn key_labels(&self) -> impl Iterator<Item = &'static str> {
+        [
+            (MIRROR_KEY, "E 반전"),
+            (ROTATE_KEY, "R 회전"),
+            (RESET_KEY, "Q 처음부터"),
+        ]
+        .into_iter()
+        .filter(|(key, _)| self.keys.contains(*key))
+        .map(|(_, label)| label)
     }
 
     fn all_images(&self) -> impl Iterator<Item = &Arc<RenderImage>> {
@@ -375,7 +368,7 @@ fn pill(
 
 const PILL_PAD_Y: f32 = 1.;
 
-/// `3 다음` 표시 줄의 높이(물리 픽셀). 창 배치와 그리기가 같은 값을 쓴다.
+/// 키를 적는 줄의 높이(물리 픽셀). 창 배치와 그리기가 같은 값을 쓴다.
 fn badge_height(theme: &Theme) -> f32 {
     let text = (theme::LINE_HEIGHT + 2. * PILL_PAD_Y) * f32::from(theme.font_size);
     (text / theme::FONT_SIZE + 2. * theme::BORDER_WIDTH).ceil()
@@ -392,9 +385,9 @@ fn key_pill(metrics: PillMetrics, label: impl Into<SharedString>) -> Div {
 }
 
 impl GuideHintPictures {
-    fn act(&self, action: LayoutAction) {
+    fn act(&self, key: u8) {
         if let Some(on_action) = &self.on_action {
-            on_action(action);
+            on_action(key);
         }
     }
 
@@ -419,12 +412,12 @@ impl GuideHintPictures {
             return picture;
         }
         let key = item.key;
-        let picture = picture.when_some(key, |picture, key| {
+        picture.when_some(key, |picture, key| {
             picture
                 .cursor_pointer()
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |view, _, _, _| view.act(LayoutAction::Key(key))),
+                    cx.listener(move |view, _, _, _| view.act(key)),
                 )
                 .child(
                     div()
@@ -434,55 +427,7 @@ impl GuideHintPictures {
                         .left(metrics.inset)
                         .child(key_pill(metrics, key.to_string())),
                 )
-        });
-        let hover = theme.tint(theme::BONE, 0.2);
-        let button = |id: &'static str, label: &'static str, action: LayoutAction| {
-            pill(metrics, label, theme::BONE, theme::BACKGROUND)
-                .hover(move |style| style.bg(hover))
-                .debug_selector(move || format!("{id}-{index}"))
-                // 밑의 그림이 누름을 받아 배치도를 고르지 않게 한다.
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .pressable(
-                    (id, index),
-                    true,
-                    cx.listener(move |view, _, _, _| view.act(action.clone())),
-                )
-        };
-        let reset = (index == 0 && self.changed)
-            .then(|| button("layout-reset", "처음부터", LayoutAction::Reset));
-        let turns = item.turnable.clone().map(|variant| {
-            let rotate = |clockwise| LayoutAction::Rotate {
-                variant: variant.clone(),
-                clockwise,
-            };
-            let back = rotate(false);
-            [
-                button("layout-rotate", "회전", rotate(true)).on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |view, _, _, cx| {
-                        cx.stop_propagation();
-                        view.act(back.clone());
-                    }),
-                ),
-                button("layout-mirror", "반전", LayoutAction::Mirror { variant }),
-            ]
-        });
-        // 번호는 왼쪽 위, 조작 버튼은 오른쪽 아래에 둔다. 큰 글꼴에서 한 줄에 두면 좁은 그림에서 겹친다.
-        // 버튼 줄이 그림보다 넓으면 위로 접어 그림(창) 밖으로 나가지 않게 한다.
-        picture.child(
-            div()
-                .debug_selector(move || format!("layout-controls-{index}"))
-                .absolute()
-                .bottom(metrics.inset)
-                .left(metrics.inset)
-                .right(metrics.inset)
-                .flex()
-                .flex_wrap()
-                .justify_end()
-                .gap(metrics.inset)
-                .children(reset)
-                .children(turns.into_iter().flatten()),
-        )
+        })
     }
 }
 
@@ -500,7 +445,7 @@ impl Render for GuideHintPictures {
             .enumerate()
             .map(|(index, item)| self.picture(index, item, to_logical, theme, metrics, cx))
             .collect();
-        let next_key = self.badge_key();
+        let next_key = self.next.key;
         let interactive = self.on_action.is_some();
         let rows = self
             .next
@@ -525,31 +470,41 @@ impl Render for GuideHintPictures {
                     }))
             })
             .collect::<Vec<_>>();
+        let key_row = (interactive && self.has_key_row()).then(|| {
+            div()
+                .debug_selector(|| "layout-keys".into())
+                .flex()
+                .flex_none()
+                .max_w_full()
+                .overflow_hidden()
+                .gap(metrics.inset)
+                .h(theme::px(badge_height(theme), scale))
+                .line_height(theme.px(theme::LINE_HEIGHT, scale))
+                .children(next_key.map(|key| {
+                    key_pill(metrics, format!("{key} 다음"))
+                        .debug_selector(|| "layout-next-badge".into())
+                        .cursor_pointer()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |view, _, _, _| view.act(key)),
+                        )
+                }))
+                .children(self.key_labels().map(|label| key_pill(metrics, label)))
+        });
         let next = (!rows.is_empty()).then(|| {
-            let next = div().flex().flex_col().flex_none().gap(gap);
-            match next_key.filter(|_| interactive) {
-                None => next.children(rows),
-                Some(key) => next
-                    .cursor_pointer()
-                    .debug_selector(|| "layout-next".into())
-                    .on_mouse_down(
+            div()
+                .debug_selector(|| "layout-next".into())
+                .flex()
+                .flex_col()
+                .flex_none()
+                .gap(gap)
+                .when_some(next_key.filter(|_| interactive), |next, key| {
+                    next.cursor_pointer().on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(move |view, _, _, _| view.act(LayoutAction::Key(key))),
+                        cx.listener(move |view, _, _, _| view.act(key)),
                     )
-                    // 번호는 그림을 가리지 않게 따로 한 줄을 쓴다.
-                    .child(
-                        div()
-                            .flex()
-                            .flex_none()
-                            .h(theme::px(badge_height(theme), scale))
-                            .child(
-                                key_pill(metrics, format!("{key} 다음"))
-                                    .debug_selector(|| "layout-next-badge".into())
-                                    .line_height(theme.px(theme::LINE_HEIGHT, scale)),
-                            ),
-                    )
-                    .children(rows),
-            }
+                })
+                .children(rows)
         });
         div()
             .size_full()
@@ -559,6 +514,7 @@ impl Render for GuideHintPictures {
             .gap(gap)
             .text_size(text_size)
             .children(pictures)
+            .children(key_row)
             .children(next)
     }
 }
@@ -598,8 +554,8 @@ pub(crate) struct GuideHintWindow {
     window: OverlayWindow<GuideHintPictures>,
     sizes: Vec<(f32, f32, usize)>,
     layouts: bool,
-    badge: bool,
-    keys: u8,
+    key_row: bool,
+    keys: DigitRow,
     files: Vec<ZoneFile>,
     placed: PhysicalRect,
 }
@@ -635,8 +591,8 @@ impl GuideHintWindow {
         )
     }
 
-    fn badge_space(cx: &mut AsyncApp, badge: bool) -> f32 {
-        if !badge {
+    fn key_row_space(cx: &mut AsyncApp, key_row: bool) -> f32 {
+        if !key_row {
             return 0.;
         }
         cx.update(|cx| badge_height(&cx.global::<Theme>().for_overlay(OverlayKind::Guide)))
@@ -646,16 +602,18 @@ impl GuideHintWindow {
         cx: &mut AsyncApp,
         mut pictures: GuideHintPictures,
         target: HintTarget,
+        openers: DigitRow,
         scale: f32,
         foreground: impl FnOnce() -> bool,
-        on_layout_action: impl Fn(u64, LayoutAction) + Send + Sync + 'static,
+        on_layout_key: impl Fn(u64, u8) + Send + Sync + 'static,
     ) -> anyhow::Result<Option<Self>> {
+        pictures.withhold(openers);
         let sizes = pictures.sizes();
         let layouts = pictures.layouts;
-        let badge = pictures.badge_key().is_some();
-        let keys = pictures.key_count();
+        let key_row = pictures.has_key_row();
+        let keys = pictures.keys;
         let files = std::mem::take(&mut pictures.files);
-        let badge_space = Self::badge_space(cx, badge);
+        let badge_space = Self::key_row_space(cx, key_row);
         let Some(plan) = Self::plan(&sizes, layouts, badge_space, target) else {
             return Ok(None);
         };
@@ -670,8 +628,7 @@ impl GuideHintWindow {
                 |window, _| {
                     if layouts {
                         let id = window.window_handle().window_id().as_u64();
-                        pictures.on_action =
-                            Some(Arc::new(move |action| on_layout_action(id, action)));
+                        pictures.on_action = Some(Arc::new(move |key| on_layout_key(id, key)));
                     }
                     pictures
                 },
@@ -681,7 +638,7 @@ impl GuideHintWindow {
             window,
             sizes,
             layouts,
-            badge,
+            key_row,
             keys,
             files,
             placed: plan.rect,
@@ -702,7 +659,7 @@ impl GuideHintWindow {
     }
 
     pub(crate) fn place(&mut self, cx: &mut AsyncApp, target: HintTarget) -> bool {
-        let badge_space = Self::badge_space(cx, self.badge);
+        let badge_space = Self::key_row_space(cx, self.key_row);
         let Some(plan) = Self::plan(&self.sizes, self.layouts, badge_space, target) else {
             return false;
         };
@@ -732,7 +689,7 @@ impl GuideHintWindow {
 
     pub(crate) fn layout_keys(&self, owner: ActionKey) -> Option<Digits> {
         self.layouts.then(|| Digits {
-            count: self.keys,
+            keys: self.keys,
             target: DigitTarget::Layout(self.window.handle().window_id().as_u64(), owner),
             needs_cursor: false,
         })
@@ -752,7 +709,7 @@ impl GuideHintWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use exile_core::layouts::{LayoutPick, ShownLayout};
+    use exile_core::layouts::{LayoutPick, ShownLayout, Turning};
 
     #[test]
     fn hints_need_pictures_and_a_visible_guide() {
@@ -807,6 +764,7 @@ mod tests {
         LayoutRequest {
             files: vec![ZoneFile {
                 variant: "1".to_owned(),
+                turning: Turning::Free,
                 path: path.to_owned(),
             }],
             view,
@@ -818,6 +776,7 @@ mod tests {
             file: 0,
             key,
             extra,
+            turning: if extra { Turning::Fixed } else { Turning::Free },
             orientation,
         }
     }
@@ -835,8 +794,8 @@ mod tests {
             Self {
                 sizes: pictures.sizes(),
                 layouts: pictures.layouts,
-                badge: pictures.badge_key().is_some(),
-                keys: pictures.key_count(),
+                key_row: pictures.has_key_row(),
+                keys: pictures.keys,
                 files: std::mem::take(&mut pictures.files),
                 window: OverlayWindow::test_window(
                     cx,
@@ -956,7 +915,7 @@ mod tests {
         let path = dir.path().join("thumb.png");
         image::RgbaImage::new(100, 100).save(&path).unwrap();
         let view = LayoutView {
-            // 곁들임 그림에는 회전·반전 단추가 없어 테두리는 다음 그림에만 있다.
+            // 곁들임 그림에는 누를 키가 없어 테두리는 다음 그림에만 있다.
             shown: vec![shown(true, None, Orientation::default())],
             next: vec![shown(false, None, Orientation::default())],
             next_key: None,
@@ -1012,13 +971,14 @@ mod tests {
                 (23., 11.5, 1)
             ]
         );
-        assert_eq!(pictures.key_count(), 3);
+        assert_eq!(
+            pictures.keys,
+            DigitRow::from_iter([1, 3, ROTATE_KEY, MIRROR_KEY])
+        );
         assert!(Arc::ptr_eq(
             &pictures.items[0].image,
             &pictures.items[1].image
         ));
-        assert_eq!(pictures.items[0].turnable.as_deref(), Some("1"));
-        assert_eq!(pictures.items[1].turnable, None);
         let pixel = pictures.items[0].image.as_bytes(0).unwrap();
         assert!(
             pixel[2] > 200 && pixel[0] < 50,
@@ -1055,7 +1015,7 @@ mod tests {
             };
             white(&GuideHintPictures::layouts(&request(&path, view)).unwrap())
         };
-        let turn = Orientation::default().rotated(true);
+        let turn = Orientation::default().rotated();
         assert_eq!(load(Orientation::default()), ((4., 2.), 0, 0));
         assert_eq!(load(turn), ((2., 4.), 1, 0));
         assert_eq!(load(Orientation::default().mirrored()), ((4., 2.), 3, 0));
@@ -1075,6 +1035,7 @@ mod tests {
             source.save(&path).unwrap();
             files.push(ZoneFile {
                 variant: variant.to_owned(),
+                turning: Turning::Free,
                 path,
             });
         }
@@ -1085,12 +1046,9 @@ mod tests {
             })
             .unwrap()
         };
-        for (orientation, white_x) in [
-            (Orientation::default().rotated(true), 1usize),
-            (Orientation::default().mirrored(), 3),
-        ] {
+        for (turn, white_x) in [(ROTATE_KEY, 1usize), (MIRROR_KEY, 3)] {
             let mut pick = LayoutPick::default();
-            pick.turn("2", |_| orientation);
+            assert!(pick.press(&files, turn));
             assert!(pick.press(&files, 2));
             let before = load(&pick);
             assert!(pick.press(&files, 3));
@@ -1109,7 +1067,7 @@ mod tests {
     }
 
     #[test]
-    fn every_row_of_next_clues_pages_and_turn_buttons_do_not_pick() {
+    fn every_row_of_next_clues_pages() {
         use std::sync::Mutex;
 
         use gpui::{Modifiers, TestAppContext, point};
@@ -1135,111 +1093,80 @@ mod tests {
         let next_clues = cx.debug_bounds("layout-next").unwrap();
         let second_row = point(gpui::px(3.), next_clues.bottom() - gpui::px(2.));
         cx.simulate_click(second_row, modifiers);
-        assert_eq!(*actions.lock().unwrap(), [LayoutAction::Key(3)]);
-
-        actions.lock().unwrap().clear();
-        let rotate = cx.debug_bounds("layout-rotate-0").unwrap().center();
-        cx.simulate_mouse_down(rotate, MouseButton::Right, modifiers);
-        cx.simulate_mouse_up(rotate, MouseButton::Right, modifiers);
-        let mirror = cx.debug_bounds("layout-mirror-0").unwrap().center();
-        cx.simulate_click(mirror, modifiers);
-        cx.simulate_click(rotate, modifiers);
-        assert_eq!(
-            *actions.lock().unwrap(),
-            [
-                LayoutAction::Rotate {
-                    variant: "1".into(),
-                    clockwise: false
-                },
-                LayoutAction::Mirror {
-                    variant: "1".into()
-                },
-                LayoutAction::Rotate {
-                    variant: "1".into(),
-                    clockwise: true
-                },
-            ],
-            "버튼을 눌러 밑의 그림까지 골라서는 안 된다"
-        );
+        assert_eq!(*actions.lock().unwrap(), [3]);
     }
 
     #[test]
-    fn layout_buttons_get_lighter_under_the_pointer() {
-        use gpui::{Modifiers, TestAppContext, point};
-
+    fn keys_that_open_a_layout_are_not_offered() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("1.png");
-        image::RgbImage::new(400, 300).save(&path).unwrap();
+        let path = dir.path().join("z 1.png");
+        image::RgbImage::new(4, 2).save(&path).unwrap();
         let view = LayoutView {
-            shown: vec![shown(false, Some(1), Orientation::default())],
-            next: Vec::new(),
-            next_key: None,
-            changed: true,
+            shown: vec![shown(false, None, Orientation::default())],
+            ..Default::default()
         };
-        let pictures = GuideHintPictures::layouts(&request(&path, view))
-            .unwrap()
-            .preview(1., 4., |_| {});
-        let mut app = TestAppContext::single();
-        theme::install_test_theme(&app, "Malgun Gothic", 14);
-        let (_, cx) = app.add_window_view(|_, _| pictures);
-        cx.simulate_scale_factor_change(1.);
-        cx.run_until_parked();
-        for name in ["layout-reset-0", "layout-rotate-0", "layout-mirror-0"] {
-            let button = cx.debug_bounds(name).unwrap();
-            let mut light = |position| {
-                cx.simulate_mouse_move(position, None, Modifiers::default());
-                cx.run_until_parked();
-                cx.update(|window, _| {
-                    let center = button.center().scale(window.scale_factor());
-                    window
-                        .painted_quads()
-                        .iter()
-                        .filter(|quad| quad.bounds.contains(&center))
-                        .filter_map(|quad| quad.background.as_solid())
-                        .map(|fill| fill.l * fill.a)
-                        .fold(0., f32::max)
-                })
-            };
-            let rest = light(point(gpui::px(200.), gpui::px(100.)));
-            assert!(light(button.center()) > rest, "{name}");
-        }
+        let mut pictures = GuideHintPictures::layouts(&request(&path, view)).unwrap();
+        pictures.withhold(DigitRow::default());
+        assert_eq!(
+            pictures.key_labels().collect::<Vec<_>>(),
+            ["E 반전", "R 회전"]
+        );
+        pictures.withhold(DigitRow::from_iter([ROTATE_KEY]));
+        assert_eq!(pictures.key_labels().collect::<Vec<_>>(), ["E 반전"]);
+        assert!(!pictures.keys.contains(ROTATE_KEY));
+        assert!(pictures.keys.contains(MIRROR_KEY));
     }
 
+    /// 조작 버튼이 그림 안에 있으면 배치도에 그려진 보스와 출입구 표식을 가린다.
     #[test]
-    fn key_and_turn_buttons_stay_apart_with_a_large_font() {
+    fn key_labels_stay_outside_the_pictures_and_inside_the_window() {
         use gpui::TestAppContext;
 
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("z 1.png");
-        // 배율 125%에서 160×280px. 시험용 글자 폭으로는 번호와 조작 버튼을, 버튼끼리도 한 줄에 둘 수 없는 폭이다.
-        image::RgbImage::new(200, 350).save(&path).unwrap();
-        let view = LayoutView {
-            shown: vec![shown(false, Some(1), Orientation::default())],
-            next: Vec::new(),
-            next_key: None,
-            changed: true,
-        };
-        let pictures = GuideHintPictures::layouts(&request(&path, view))
-            .unwrap()
-            .preview(1., 4., |_| {});
-        let mut app = TestAppContext::single();
-        theme::install_test_theme(&app, "Malgun Gothic", 24);
-        let (_, cx) = app.add_window_view(|_, _| pictures);
-        cx.simulate_scale_factor_change(1.25);
-        cx.run_until_parked();
-        let picture = cx.debug_bounds("layout-picture-0").unwrap();
-        let key = cx.debug_bounds("layout-key-0").unwrap();
-        let reset = cx.debug_bounds("layout-reset-0").unwrap();
-        let rotate = cx.debug_bounds("layout-rotate-0").unwrap();
-        let mirror = cx.debug_bounds("layout-mirror-0").unwrap();
-        for button in [reset, rotate, mirror] {
-            assert!(!key.intersects(&button), "{key:?} {button:?}");
-            assert!(
-                button.left() >= picture.left() && button.right() <= picture.right(),
-                "{picture:?} {button:?}"
-            );
+        image::RgbImage::new(600, 600).save(&path).unwrap();
+        for (width, height) in [(1280, 720), (1920, 1080)] {
+            for count in [1usize, 3] {
+                let view = LayoutView {
+                    shown: vec![shown(false, Some(1), Orientation::default()); count],
+                    next: Vec::new(),
+                    next_key: None,
+                    changed: true,
+                };
+                let pictures = GuideHintPictures::layouts(&request(&path, view)).unwrap();
+                assert!(pictures.has_key_row());
+                let target = HintTarget {
+                    client: PhysicalRect {
+                        x: 0,
+                        y: 0,
+                        width,
+                        height,
+                    },
+                    guide: None,
+                    layout_scale: 70,
+                    hint_scale: 100,
+                };
+                let mut app = TestAppContext::single();
+                theme::install_test_theme(&app, "Malgun Gothic", 14);
+                let row = app.update(|cx| badge_height(cx.global::<Theme>()));
+                let plan = GuideHintWindow::plan(&pictures.sizes(), true, row, target).unwrap();
+                let pictures = pictures.preview(plan.factor, plan.gap, |_| {});
+                let (_, cx) = app.add_window_view(|_, _| pictures);
+                cx.simulate_scale_factor_change(1.);
+                cx.simulate_resize(gpui::size(
+                    px(plan.rect.width as f32),
+                    px(plan.rect.height as f32),
+                ));
+                cx.run_until_parked();
+                let keys = cx.debug_bounds("layout-keys").unwrap();
+                let last = ["layout-picture-0", "layout-picture-1", "layout-picture-2"][count - 1];
+                let picture = cx.debug_bounds(last).unwrap();
+                assert!(picture.bottom() <= keys.top(), "{picture:?} {keys:?}");
+                assert!(
+                    keys.bottom() <= px(plan.rect.height as f32 + 1.),
+                    "{keys:?} {plan:?}"
+                );
+            }
         }
-        // 한 줄에 들어가지 않는 폭이라 버튼 줄이 접혔다.
-        assert!(reset.bottom() <= mirror.top());
     }
 }

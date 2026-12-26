@@ -1,6 +1,11 @@
+use exile_core::input::scene::DigitRow;
 use exile_core::layouts::{
-    LayoutFile, LayoutPick, Orientation, ZoneFile, parse_file_name, zone_files, zones,
+    LayoutFile, LayoutPick, Orientation, Turning, ZoneFile, parse_file_name, zone_files, zones,
 };
+
+const Q: u8 = DigitRow::Q;
+const E: u8 = DigitRow::E;
+const R: u8 = DigitRow::R;
 
 #[test]
 fn file_names_follow_zone_space_variant_jpg() {
@@ -38,6 +43,7 @@ fn files(variants: &[&str]) -> Vec<ZoneFile> {
         .iter()
         .map(|variant| ZoneFile {
             variant: (*variant).to_owned(),
+            turning: Turning::Free,
             path: format!("z {variant}.jpg").into(),
         })
         .collect()
@@ -139,7 +145,10 @@ fn clues_show_two_at_a_time_and_three_pages_to_the_next_two() {
             vec!["3".to_owned(), "4".to_owned(), "5".to_owned()]
         )
     );
-    assert_eq!(pick.view(&files).key_count(), 3);
+    assert_eq!(
+        pick.view(&files).keys(),
+        DigitRow::from_iter([1, 2, 3, E, R])
+    );
     assert!(!pick.view(&files).changed);
 
     assert!(pick.press(&files, 3));
@@ -155,7 +164,7 @@ fn clues_show_two_at_a_time_and_three_pages_to_the_next_two() {
         shown(&files, &pick),
         (names(&[("5", Some(1)), ("x", None)]), vec![])
     );
-    assert_eq!(pick.view(&files).key_count(), 1);
+    assert_eq!(pick.view(&files).keys(), DigitRow::from_iter([1, E, R, Q]));
     assert!(!pick.press(&files, 3));
 
     let mut pick = LayoutPick::default();
@@ -167,7 +176,7 @@ fn clues_show_two_at_a_time_and_three_pages_to_the_next_two() {
     );
     assert!(pick.press(&files, 2));
     assert_eq!(shown(&files, &pick), (names(&[("4_2", None)]), vec![]));
-    assert_eq!(pick.view(&files).key_count(), 0);
+    assert_eq!(pick.view(&files).keys(), DigitRow::from_iter([E, R, Q]));
     assert!(pick.view(&files).changed);
     assert!(!pick.press(&files, 1));
 }
@@ -200,14 +209,17 @@ fn zones_without_sub_pictures_pick_one_layout_by_number() {
     assert_eq!(shown(&files, &pick).0, names(&[("3", None), ("x", None)]));
 
     let single = self::files(&["1"]);
-    assert_eq!(LayoutPick::default().view(&single).key_count(), 0);
+    assert_eq!(
+        LayoutPick::default().view(&single).keys(),
+        DigitRow::from_iter([E, R])
+    );
 }
 
 #[test]
 fn orientation_composes_and_children_inherit_the_clue_turn() {
-    let turn = Orientation::default().rotated(true);
+    let turn = Orientation::default().rotated();
     assert_eq!(turn.quarter_turns, 1);
-    assert_eq!(turn.rotated(false), Orientation::default());
+    assert_eq!(turn.rotated().rotated().rotated(), Orientation::default());
     assert_eq!(
         turn.mirrored(),
         Orientation {
@@ -216,22 +228,92 @@ fn orientation_composes_and_children_inherit_the_clue_turn() {
         }
     );
     assert_eq!(turn.mirrored().mirrored(), turn);
-    assert!((0..4).fold(turn, |o, _| o.rotated(true)) == turn);
+    assert!((0..4).fold(turn, |o, _| o.rotated()) == turn);
+}
 
-    let files = files(&["1", "1_1", "1_2", "2", "2_1"]);
+#[test]
+fn keys_turn_every_shown_layout_and_the_picked_one_keeps_the_turn() {
+    let files = files(&["1", "1_1", "1_2", "2", "2_1", "3", "3_1", "x", "x_x"]);
+    let turned = Orientation::default().rotated().mirrored();
     let mut pick = LayoutPick::default();
-    pick.turn("1", Orientation::mirrored);
-    pick.press(&files, 1);
-    let view = pick.view(&files);
-    assert!(view.shown.iter().all(|shown| shown.orientation.mirrored));
-    pick.turn("1_2", |o| o.rotated(true));
-    assert_eq!(pick.orientation("1_1").quarter_turns, 0);
-    assert_eq!(
-        pick.orientation("1_2"),
-        Orientation {
-            quarter_turns: 1,
-            mirrored: true
+    assert!(!pick.press(&files, Q));
+    assert!(pick.press(&files, R));
+    assert!(pick.press(&files, E));
+    let check = |pick: &LayoutPick| {
+        let view = pick.view(&files);
+        assert!(view.changed);
+        for shown in view.shown.iter().chain(&view.next) {
+            let expected = if shown.extra {
+                Orientation::default()
+            } else {
+                turned
+            };
+            assert_eq!(shown.orientation, expected, "{shown:?}");
         }
-    );
-    assert_eq!(pick.orientation("2_1"), Orientation::default());
+    };
+    check(&pick);
+    assert!(pick.press(&files, 1));
+    check(&pick);
+    assert!(pick.press(&files, 2));
+    check(&pick);
+    assert!(pick.press(&files, Q));
+    assert_eq!(pick, LayoutPick::default());
+}
+
+#[test]
+fn a_clue_that_never_turns_does_not_hand_another_clues_turn_to_its_layout() {
+    let mut files = files(&["1", "1_1", "2", "2_1"]);
+    files[0].turning = Turning::Fixed;
+    let turned = |clue| {
+        let mut pick = LayoutPick::default();
+        assert!(pick.press(&files, R));
+        assert!(pick.press(&files, clue));
+        pick.view(&files).shown[0].orientation
+    };
+    assert_eq!(turned(1), Orientation::default());
+    assert_eq!(turned(2), Orientation::default().rotated());
+}
+
+#[test]
+fn a_zone_with_only_extra_pictures_has_nothing_to_turn() {
+    let files = files(&["x"]);
+    let mut pick = LayoutPick::default();
+    for key in 1..=R {
+        assert!(!pick.press(&files, key), "{key}");
+    }
+}
+
+#[test]
+fn only_layouts_that_come_turned_in_the_game_take_turn_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    for (zone, variant, turns) in [
+        ("1_2_6_2", "1", &[][..]),
+        ("2_7_4", "1", &[]),
+        ("1_1_2a", "1", &[R]),
+        ("g1_5", "1", &[E, R]),
+        ("p3_1", "1", &[E, R]),
+        ("g1_2", "1", &[]),
+        ("g1_8", "1", &[]),
+        ("G1_8", "2", &[E, R]),
+        ("g2_4_3", "4", &[]),
+        ("g2_4_3", "5", &[E, R]),
+    ] {
+        let path = dir.path().join(format!("{zone} {variant}.jpg"));
+        std::fs::write(&path, b"").unwrap();
+        let files = zone_files(dir.path(), zone);
+        std::fs::remove_file(path).unwrap();
+        let mut pick = LayoutPick::default();
+        assert_eq!(
+            pick.view(&files).keys(),
+            turns.iter().copied().collect(),
+            "{zone} {variant}"
+        );
+        for key in [4, 5, E, R] {
+            assert_eq!(
+                pick.press(&files, key),
+                turns.contains(&key),
+                "{zone} {key}"
+            );
+        }
+    }
 }

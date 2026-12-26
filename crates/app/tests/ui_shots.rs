@@ -1097,7 +1097,7 @@ fn capture_ui() -> Result<()> {
             let mut pick = LayoutPick::default();
             for (name, pick) in [("guide-layouts", pick.clone()), ("guide-layouts-picked", {
                 pick.press(&layouts, 1);
-                pick.turn("1_1", |turn| turn.rotated(true));
+                pick.press(&layouts, exile_core::layouts::ROTATE_KEY);
                 pick
             })] {
                 let request = LayoutRequest {

@@ -660,7 +660,7 @@ enum OverlayInput {
     CheatSheet(WindowId, u64, crate::ui::cheatsheets::CheatSheetEvent),
     MapTracker(WindowId, u64, crate::ui::map_tracker::MapTrackerEvent),
     ItemPicked(WindowId, u64, usize),
-    Layout(u64, u64, crate::ui::guide_hint::LayoutAction),
+    Layout(u64, u64, u8),
     Acquire(u64, u64, AcquireInput),
     Calibration(u64, CalibrateEvent),
 }

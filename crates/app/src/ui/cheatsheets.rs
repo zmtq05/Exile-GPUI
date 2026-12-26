@@ -1,5 +1,5 @@
 use crate::ui::widgets::{HintInput, MousePart, Pressable as _};
-use exile_core::input::scene::{DigitTarget, Digits, Surface, SurfaceKind, TextTarget};
+use exile_core::input::scene::{DigitRow, DigitTarget, Digits, Surface, SurfaceKind, TextTarget};
 use std::{
     fs,
     io::{ErrorKind, Write as _},
@@ -1709,7 +1709,7 @@ impl CheatSheetWindow {
             }
         };
         Some(Digits {
-            count,
+            keys: DigitRow::first(count),
             target,
             needs_cursor: true,
         })
@@ -1732,7 +1732,9 @@ impl CheatSheetWindow {
         let Some(keys) = self.digit_keys() else {
             return;
         };
-        if keys.target != DigitTarget::CheatSheet(list) || index >= usize::from(keys.count) {
+        if keys.target != DigitTarget::CheatSheet(list)
+            || !u8::try_from(index + 1).is_ok_and(|row| keys.keys.contains(row))
+        {
             return;
         }
         let _ = self.window.handle().update(cx, |view, _, cx| {

@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 use exile_core::geometry::PhysicalPoint;
 use exile_core::input::{
     ActionKey, KEYS, Mode,
-    scene::{DigitTarget, TextTarget},
+    scene::{DigitRow, DigitTarget, TextTarget},
 };
 use exile_core::settings::Modifiers;
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
@@ -277,10 +277,10 @@ pub(super) fn handle_key(
         };
         let modifiers = state.dispatcher.modifier_bits();
         let cursor = LazyCell::new(cursor);
-        let digit = if (2..=10).contains(&event.index) && event.pressed {
+        let digit = if let Some(row) = DigitRow::from_scan(event.index).filter(|_| event.pressed) {
             scene
                 .as_ref()
-                .and_then(|s| s.digit(event.index as u8 - 1, modifiers != 0, || *cursor))
+                .and_then(|s| s.digit(row, modifiers != 0, || *cursor))
                 .filter(|target| {
                     !matches!(target, DigitTarget::Layout(_, owner) if !state.dispatcher.picture_held(*owner))
                 })

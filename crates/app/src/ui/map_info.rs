@@ -1,5 +1,5 @@
 use crate::ui::widgets::{HintInput, MousePart, Pressable as _};
-use exile_core::input::scene::{DigitTarget, Digits, Surface, SurfaceKind};
+use exile_core::input::scene::{DigitRow, DigitTarget, Digits, Surface, SurfaceKind};
 use std::{cell::Cell, rc::Rc};
 
 use exile_core::{
@@ -982,7 +982,7 @@ impl MapInfoWindow {
     pub(crate) fn digit_keys(&self) -> Option<Digits> {
         self.placed?;
         Some(Digits {
-            count: BLOCKED_DIGITS,
+            keys: DigitRow::first(BLOCKED_DIGITS),
             target: DigitTarget::Rank(self.digits.unwrap_or(self.idle_digit)),
             needs_cursor: true,
         })
@@ -1342,7 +1342,7 @@ mod tests {
 
     #[test]
     fn flask_keys_are_blocked_only_over_the_placed_window() {
-        use exile_core::input::scene::{DigitTarget, Digits};
+        use exile_core::input::scene::{DigitRow, DigitTarget, Digits};
         let mut app = gpui::TestAppContext::single();
         let mut popup = super::MapInfoWindow::test_open(&mut app);
         let rect = super::PhysicalRect {
@@ -1357,7 +1357,7 @@ mod tests {
         assert_eq!(
             popup.digit_keys(),
             Some(Digits {
-                count: 5,
+                keys: DigitRow::first(5),
                 target: DigitTarget::Rank(7),
                 needs_cursor: true,
             })
@@ -1366,7 +1366,7 @@ mod tests {
         assert_eq!(
             popup.digit_keys(),
             Some(Digits {
-                count: 5,
+                keys: DigitRow::first(5),
                 target: DigitTarget::Rank(popup.idle_digit),
                 needs_cursor: true
             })
