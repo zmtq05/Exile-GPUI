@@ -1,28 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "bed1dc8e7d15a824094d854dbb04fd73",
-  "pr_number": 349,
-  "head_sha": "958975c400871efb8dffa9ec92e483e72f54597f",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `958975c`\n\n독립 리뷰어 두 명이 검토했습니다. P2 지적 1건, P3 지적 2건입니다. Docs 검사도 크기 제한을 초과해 실패했습니다(8,203 > 8,192바이트).",
-  "comments": [
-    {
-      "path": "crates/app/src/dirs.rs",
-      "line": 115,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  팩 교체가 중단된 뒤 가이드의 마지막 사본을 삭제할 수 있습니다**\n\n가이드 경로가 데이터 팩 내부를 가리키는 junction이고, 팩을 이전 버전 보관 경로로 옮긴 직후 교체가 중단되면 junction은 원래 위치를 찾을 수 없게 됩니다. 현재 경로 검사에서는 이 경우 외부 경로로 판단하므로, 다음 설치에서 이전 버전 보관 폴더와 그 안의 마지막 가이드 사본을 삭제할 수 있습니다."
-    },
-    {
-      "path": "tools/release/publish-datapack.ps1",
-      "line": 112,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  중단된 ZIP 업로드 때문에 같은 릴리스를 다시 배포하지 못할 수 있습니다**\n\n업로드가 중단되어 비어 있는 ZIP 자산만 남으면 manifest 후보에서는 이 상태를 제외하지만 ZIP 후보는 이름으로만 수집합니다. 이후 비어 있는 자산의 다운로드 또는 해시 확인이 실패해 같은 릴리스의 재시도도 중단될 수 있습니다."
-    },
-    {
-      "path": "crates/app/src/ui/settings_window/apply_lifetime_tests.rs",
-      "line": 4553,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  병렬 시험이 동일한 임시 가이드 경로를 사용합니다**\n\n새 시험과 기존 시험이 같은 프로세스 ID 및 `managed-guide` 이름으로 임시 경로를 생성합니다. 병렬 실행 중 한 시험이 경로를 정리하면 다른 시험의 파일도 사라지며, 실제 Windows CI에서 기존 시험이 파일을 찾지 못해 실패했습니다."
-    }
-  ]
+  "request_id": "a506d1942d00f557cb5406bed8d615c7",
+  "pr_number": 346,
+  "head_sha": "940e5c49980c7912c256a1e243c4c4eee793ff15",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `940e5c4`\n\n이전 P3 지적은 미해결입니다. 앞서 수정된 PoB 메모의 회귀 시험은 추가됐습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
+  "comments": []
 }
