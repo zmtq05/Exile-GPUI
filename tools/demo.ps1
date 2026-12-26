@@ -34,15 +34,81 @@ $realHome = if ($env:EXILE_GPUI_HOME) { $env:EXILE_GPUI_HOME } else { Join-Path 
 if ([IO.Path]::GetFullPath($realHome).TrimEnd('\') -ieq $DemoHome.TrimEnd('\')) {
     throw "데모 폴더가 사용 중인 앱 폴더와 같습니다. 다른 -DemoHome을 지정하세요."
 }
-[IO.Directory]::CreateDirectory($DemoHome) | Out-Null
 if ($Reset) {
-    # 게임별 상태 폴더만 지운다. 데이터 팩 연결과 설정은 남긴다.
+    # 앱과 셸의 작업 폴더가 다를 수 있다. 일반 드라이브 절대 경로와 UNC만 비교한다.
+    foreach ($path in $realHome, $DemoHome) {
+        if ($path -notmatch '^(?:[a-z]:[\\/]|[\\/]{2}(?![?.][\\/]))') {
+            throw "초기화하려면 EXILE_GPUI_HOME과 -DemoHome에 일반 절대 경로를 지정하세요."
+        }
+    }
+    # 앱은 홈 아래에 게임별 폴더를 만든다. 새 데모 홈을 만들기 전에도 겹침을 검사한다.
     $state = Join-Path $DemoHome $Game
+    # SUBST는 정션이 아니다. 가장 가까운 기존 폴더의 장치 경로에 없는 부분만 덧붙인다.
+    if (-not ('DemoResetPath' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+using System.Text;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+
+public static class DemoResetPath {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern SafeFileHandle CreateFile(string path, uint access, FileShare share,
+        IntPtr security, FileMode mode, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern uint GetFinalPathNameByHandle(SafeFileHandle file, StringBuilder path, uint size, uint flags);
+
+    public static string Resolve(string path) {
+        string tail = "\\";
+        for (var dir = new DirectoryInfo(path); dir != null; dir = dir.Parent) {
+            using (var file = CreateFile(dir.FullName, 0, FileShare.ReadWrite | FileShare.Delete,
+                    IntPtr.Zero, FileMode.Open, 0x02000000, IntPtr.Zero)) { // FILE_FLAG_BACKUP_SEMANTICS
+                if (!file.IsInvalid) {
+                    var name = new StringBuilder(32768);
+                    uint n = GetFinalPathNameByHandle(file, name, (uint)name.Capacity, 2); // VOLUME_NAME_NT
+                    if (n == 0 || n >= name.Capacity) throw new Win32Exception();
+                    return name.ToString().TrimEnd('\\') + tail;
+                }
+                int error = Marshal.GetLastWin32Error();
+                if (error != 2 && error != 3) throw new Win32Exception(error);
+                tail = "\\" + dir.Name + tail;
+            }
+        }
+        throw new DirectoryNotFoundException(path);
+    }
+}
+'@
+    }
+    try {
+        $target = [DemoResetPath]::Resolve($state)
+        $profileRoot = [DemoResetPath]::Resolve($realHome)
+    } catch {
+        throw "앱 폴더와 -DemoHome의 실제 경로를 확인하지 못해 초기화를 중단합니다. $_"
+    }
+    if ($target.StartsWith($profileRoot, [StringComparison]::OrdinalIgnoreCase) -or
+        $profileRoot.StartsWith($target, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "초기화할 폴더와 앱 폴더가 겹칩니다. 다른 -DemoHome을 지정하세요."
+    }
+    # 실제 홈 안에서 게임 폴더나 슬롯만 별도 위치에 연결한 경우도 검사한다.
+    foreach ($path in $state, (Join-Path $realHome 'poe1\state\slots'), (Join-Path $realHome 'poe2\state\slots')) {
+        for ($dir = [IO.DirectoryInfo]::new($path); $dir; $dir = $dir.Parent) {
+            if ($dir.Exists -and ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw "연결된 폴더는 초기화할 수 없습니다. 다른 -DemoHome을 지정하세요."
+            }
+        }
+    }
     if (Test-Path -LiteralPath $state) {
+        # Windows PowerShell이 하위 정션을 따라가서 지우지 않도록 한다.
+        if (Get-ChildItem -LiteralPath $state -Force -Recurse -Attributes ReparsePoint | Select-Object -First 1) {
+            throw "연결된 폴더는 초기화할 수 없습니다. 다른 -DemoHome을 지정하세요."
+        }
         Remove-Item -LiteralPath $state -Recurse -Force
         Write-Host "데모 상태 초기화: $state"
     }
 }
+[IO.Directory]::CreateDirectory($DemoHome) | Out-Null
 # 실행 파일 옆에 데이터 팩이 없으면 앱은 홈 폴더의 팩을 쓴다. 복사 대신 실제 홈의 팩을 연결한다.
 $exeDir = Split-Path -Parent $AppExe
 foreach ($name in 'datapack', 'datapack-poe2') {
