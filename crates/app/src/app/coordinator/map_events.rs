@@ -42,6 +42,14 @@ fn apply_map_log(
     // 로그아웃해도 게임 창이 남아 있으면 이전 맵 알림이 뒤늦게 뜰 수 있다.
     if matches!(event, LogEvent::LoginServerConnected) {
         clear_map_event_notices(notices);
+    } else if let LogEvent::AreaGenerated { area, seed, .. } = event
+        && !events.is_current_area(area.as_str(), *seed)
+    {
+        for event in MapEvent::ALL {
+            if let MapEvent::Hideout { .. } = event {
+                notices.remove(event.notice_key());
+            }
+        }
     }
     events.on_log(event, settings)
 }
@@ -122,6 +130,43 @@ impl Coordinator {
 mod tests {
     use super::*;
     use crate::ui::toast::NoticeDelivery;
+
+    #[test]
+    fn queued_hideout_expires_only_on_a_different_instance() {
+        let settings = MapEventsSettings {
+            enabled: true,
+            hideout: true,
+            ..Default::default()
+        };
+        for (area, seed) in [("MapWorldsSummit", 8), ("MapOther", 7)] {
+            let mut events = MapEvents::default();
+            let mut notices = NoticeWindows::default();
+            let generated = |name: &str, seed| LogEvent::AreaGenerated {
+                level: 83,
+                area: name.into(),
+                seed: Some(seed),
+            };
+            let map = generated("MapWorldsSummit", 7);
+            apply_map_log(&mut events, &mut notices, &map, &settings);
+            let Some(MapEventStep::CheckHideoutLater(generation)) = apply_map_log(
+                &mut events,
+                &mut notices,
+                &LogEvent::HideoutSpawned,
+                &settings,
+            ) else {
+                panic!("은신처 확인 누락")
+            };
+            let hideout = events.hideout_due(generation).unwrap();
+            notices.queue_mut().push(map_event_notice(hideout, 5), None);
+            apply_map_log(&mut events, &mut notices, &map, &settings);
+            assert_eq!(
+                notices.delivery(hideout.notice_key()),
+                NoticeDelivery::Waiting
+            );
+            apply_map_log(&mut events, &mut notices, &generated(area, seed), &settings);
+            assert_eq!(notices.delivery(hideout.notice_key()), NoticeDelivery::Gone);
+        }
+    }
 
     #[test]
     fn login_drops_queued_hideout_notice_without_detaching() {

@@ -275,6 +275,12 @@ pub struct MapEvents {
 }
 
 impl MapEvents {
+    pub fn is_current_area(&self, area: &str, seed: Option<u64>) -> bool {
+        self.current
+            .as_ref()
+            .is_some_and(|current| current.area == area && current.seed == seed)
+    }
+
     pub fn on_log(
         &mut self,
         event: &LogEvent,
