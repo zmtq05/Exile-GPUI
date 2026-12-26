@@ -32,7 +32,7 @@ use crate::{
             LOG_PAUSED, LOG_STALE, LOG_UNREADABLE, MapDisplay, MapNoteAction, MapTrackerEvent,
             MapTrackerView, MapTrackerWindow, session_summary,
         },
-        settings_window::SettingsSection,
+        settings_window::{SettingsEvent, SettingsSection},
         toast::NoticeWindows,
     },
 };
@@ -174,7 +174,16 @@ impl LogCutoff {
         departing: Option<u64>,
         inbox: &mut Inbox,
     ) {
-        inbox.retain_tracking(|input| {
+        inbox.retain_commands(|event| {
+            if let MenuInput::Settings(_, SettingsEvent::MapNote(action)) = event
+                && let Some(tracker) = tracker.as_deref_mut()
+            {
+                apply_note_action(tracker, action);
+                return false;
+            }
+            let MenuInput::Tracking(input) = event else {
+                return true;
+            };
             let in_time = match *input {
                 TrackingInput::Log { observed_at, .. }
                 | TrackingInput::Foreground { observed_at, .. }
@@ -784,6 +793,57 @@ mod tests {
 
     use super::*;
     use crate::{app::tests::empty_session, ui::toast::NoticeDelivery};
+
+    #[test]
+    fn shutdown_replays_map_notes_in_order_with_the_last_map() {
+        let mut tracker = MapTracker::new();
+        let (recent, stats) =
+            exile_core::map_tracker::parse_map_history_csv("saved,MapSaved,Saved,80,30,1,1,,\n");
+        tracker.seed_history(recent, stats);
+        let mut session = empty_session();
+        let now = Instant::now();
+        let (tx, rx) = async_channel::unbounded();
+        let mut inbox = Inbox::new(rx);
+        let add =
+            |s: &str| MenuInput::Settings(1, SettingsEvent::MapNote(MapNoteAction::Add(s.into())));
+        inbox.ready.push_back(add("1#이번 판"));
+        for area in ["MapSyntheticA", "MapSyntheticB"] {
+            tx.try_send(MenuInput::Tracking(TrackingInput::Log {
+                event: LogEvent::AreaGenerated {
+                    area: area.into(),
+                    level: 80,
+                    seed: None,
+                },
+                attachment_id: 1,
+                observed_at: now,
+                foreground: true,
+                input_age: None,
+            }))
+            .unwrap();
+        }
+        tx.try_send(add("1#다음 판")).unwrap();
+        tx.try_send(MenuInput::Settings(
+            1,
+            SettingsEvent::MapNote(MapNoteAction::EditRun {
+                started_at: "saved".into(),
+                area_id: "MapSaved".into(),
+                note: "지난 판".into(),
+            }),
+        ))
+        .unwrap();
+        LogCutoff {
+            closed_at: now,
+            input_age: None,
+        }
+        .replay(&mut session, Some(&mut tracker), Some(1), &mut inbox);
+        tracker.finish_active(now, false, None);
+        let changes = tracker.take_run_changes();
+        assert_eq!(changes.notes.values().next().unwrap(), "지난 판");
+        let rows = changes.finished;
+        assert_eq!(rows[0].note, "이번 판");
+        assert_eq!(rows[1].note, "다음 판");
+        assert!(inbox.next(None, || false).is_none());
+    }
 
     #[test]
     fn detach_replays_final_death_and_consumes_session_logs_once() {

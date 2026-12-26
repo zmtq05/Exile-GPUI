@@ -492,14 +492,8 @@ impl Inbox {
 
     /// 먼저 받은 입력과 호출 시점에 대기 중인 입력만 확인한다.
     /// 처리 중 도착한 명령은 남겨 둔 명령 뒤에서 기다린다.
-    fn retain_tracking(&mut self, mut keep: impl FnMut(&TrackingInput) -> bool) {
+    fn retain_commands(&mut self, mut retain: impl FnMut(&MenuInput) -> bool) {
         let count = self.commands.len();
-        let mut retain = |event: &MenuInput| {
-            let MenuInput::Tracking(input) = event else {
-                return true;
-            };
-            keep(input)
-        };
         self.ready.retain(&mut retain);
         self.ready.extend(
             std::iter::from_fn(|| self.commands.try_recv().ok())
@@ -509,9 +503,11 @@ impl Inbox {
     }
 
     fn discard_log(&mut self) {
-        self.retain_tracking(|input| match input {
-            TrackingInput::Log { .. } | TrackingInput::StartPatch(_) => false,
-            TrackingInput::Foreground { .. } | TrackingInput::TogglePause { .. } => true,
+        self.retain_commands(|event| {
+            !matches!(
+                event,
+                MenuInput::Tracking(TrackingInput::Log { .. } | TrackingInput::StartPatch(_))
+            )
         });
     }
 }
