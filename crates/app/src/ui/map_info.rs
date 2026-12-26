@@ -405,9 +405,7 @@ fn risk_headline(report: &MapReport, theme: &Theme, scale: f32) -> Div {
                     .child(label),
             )
     } else if report.is_uncertain() {
-        row.text_color(theme.colors.warning_text)
-            .debug_selector(|| "위험도 미확인".into())
-            .child("위험도 미확인")
+        row
     } else {
         row.text_color(theme.colors.muted_text)
             .debug_selector(|| "위험 모드 없음".into())
@@ -473,6 +471,7 @@ impl Render for MapInfoView {
         let risk = div()
             .debug_selector(|| "map-info-risk".into())
             .flex()
+            .flex_wrap()
             .flex_shrink_0()
             .items_center()
             .justify_between()
@@ -509,6 +508,18 @@ impl Render for MapInfoView {
                         }),
                     ),
             )
+            .when(hidden_mods > 0, |row| {
+                row.child(
+                    div()
+                        .ml_auto()
+                        .flex_shrink_0()
+                        .whitespace_nowrap()
+                        .text_size(theme.px(theme::TEXT_SUB, scale))
+                        .text_color(theme.colors.muted_text)
+                        .debug_selector(move || format!("map-info-hidden-mods:{hidden_mods}"))
+                        .child(format!("모드 {hidden_mods}개 숨김")),
+                )
+            })
             .when(can_filter_mods, |risk| {
                 let label: SharedString = if compact {
                     format!("모든 모드 ({})", report.mods.len()).into()
@@ -674,39 +685,20 @@ impl Render for MapInfoView {
                 )
             });
 
-        let hint_row = div()
-            .flex()
-            .flex_shrink_0()
-            .items_center()
-            .justify_between()
-            .gap(theme.px(8., scale))
-            .text_size(theme.px(theme::TEXT_SUB, scale))
-            .text_color(theme.colors.muted_text)
-            .child(
-                widgets::input_hint(
-                    Some("커서를 둔 모드"),
-                    &[
-                        (&[HintInput::Key("1")], status::RISK_CRITICAL),
-                        (&[HintInput::Key("2")], status::RISK_WARN),
-                        (&[HintInput::Key("3")], status::RISK_INFO),
-                        (&[HintInput::Key("4")], status::RISK_SAFE),
-                        (&[HintInput::Mouse(MousePart::Right)], "기본값"),
-                    ],
-                    theme,
-                    scale,
-                )
-                .flex_1()
-                .debug_selector(|| "map-info-rank-hint".into()),
-            )
-            .when(hidden_mods > 0, |row| {
-                row.child(
-                    div()
-                        .flex_shrink_0()
-                        .whitespace_nowrap()
-                        .debug_selector(move || format!("map-info-hidden-mods:{hidden_mods}"))
-                        .child(format!("모드 {hidden_mods}개 숨김")),
-                )
-            });
+        let hint_row = widgets::input_hint(
+            Some("커서를 둔 모드"),
+            &[
+                (&[HintInput::Key("1")], status::RISK_CRITICAL),
+                (&[HintInput::Key("2")], status::RISK_WARN),
+                (&[HintInput::Key("3")], status::RISK_INFO),
+                (&[HintInput::Key("4")], status::RISK_SAFE),
+                (&[HintInput::Mouse(MousePart::Right)], "기본값"),
+            ],
+            theme,
+            scale,
+        )
+        .flex_shrink_0()
+        .debug_selector(|| "map-info-rank-hint".into());
         let metrics_row = div()
             .flex()
             .flex_shrink_0()

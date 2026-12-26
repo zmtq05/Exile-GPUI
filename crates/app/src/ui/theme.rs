@@ -36,6 +36,9 @@ pub struct Palette {
     /// 진행·성공·맵 기준 달성은 파랑, 주의·기준 미달은 황색으로 유지한다.
     pub positive: Rgba,
     pub positive_text: Rgba,
+    /// 이번 세션 평균보다 빠른 맵 기록은 초록, 느린 기록은 황색으로 구분한다.
+    pub faster_text: Rgba,
+    pub slower_text: Rgba,
     pub warning: Rgba,
     pub warning_text: Rgba,
     pub warning_bg: Rgba,
@@ -167,6 +170,8 @@ impl Palette {
             settings_selected: opacity(tint, selected),
             positive: color(0x5AA8F0),
             positive_text: color(0x86BEF4),
+            faster_text: pick(0x5FD39A, 0x83C98F),
+            slower_text: pick(0xF2B84B, 0xF0B552),
             warning,
             warning_text: color(0xD6BC88),
             warning_bg: opacity(warning, 0.11),
@@ -208,6 +213,8 @@ impl Palette {
                 &mut self.muted_text,
                 &mut self.accent_text,
                 &mut self.positive_text,
+                &mut self.faster_text,
+                &mut self.slower_text,
                 &mut self.warning_text,
                 &mut self.xp_next_higher_text,
                 &mut self.danger_text,
@@ -651,13 +658,15 @@ mod contrast_tests {
         }
     }
 
-    fn overlay_foregrounds(theme: &Theme) -> [Rgba; 18] {
+    fn overlay_foregrounds(theme: &Theme) -> [Rgba; 20] {
         let colors = theme.colors;
         [
             colors.text,
             colors.muted_text,
             colors.accent_text,
             colors.positive_text,
+            colors.faster_text,
+            colors.slower_text,
             colors.warning_text,
             colors.danger_text,
             colors.info_text,

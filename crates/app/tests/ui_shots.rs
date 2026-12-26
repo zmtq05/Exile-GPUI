@@ -1303,9 +1303,17 @@ fn capture_ui() -> Result<()> {
                 })
                 .await;
             gallery
-                .shot(cx, "map-info-long-uncertain", (400, 480), |_, _| {
-                    MapInfoView::new(fixtures::uncertain_map_report(), true)
-                })
+                .interactive_shot(
+                    cx,
+                    "map-info-long-uncertain",
+                    (400, 480),
+                    |_, _| MapInfoView::new(fixtures::uncertain_map_report(), true),
+                    |_, cx| {
+                        let hint = cx.debug_bounds("map-info-rank-hint").unwrap();
+                        let reset = cx.debug_bounds("hint:기본값").unwrap();
+                        assert!(reset.right() <= hint.right(), "{reset:?} {hint:?}");
+                    },
+                )
                 .await;
             gallery
                 .shot(cx, "map-info-waystone", (520, 430), |_, _| {

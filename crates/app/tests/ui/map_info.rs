@@ -400,6 +400,7 @@ fn shows_uncertain_risk_when_a_map_is_unidentified_or_has_unknown_modifiers() {
             false,
         );
         assert!(cx.debug_bounds("미확인").is_some());
+        assert!(cx.debug_bounds("위험도 미확인").is_none());
         assert_eq!(
             cx.debug_bounds("map-info-lead-Critical-피해 반사")
                 .is_some(),
@@ -840,7 +841,7 @@ fn rank_keys_follow_screen_order_and_five_does_nothing() {
 }
 
 #[test]
-fn map_info_places_hint_with_hidden_count_and_metrics_below_mods() {
+fn map_info_keeps_all_rank_controls_on_one_line_and_hidden_count_by_filter() {
     let mut app = TestAppContext::single();
     let (_, cx) = open(
         &mut app,
@@ -857,7 +858,10 @@ fn map_info_places_hint_with_hidden_count_and_metrics_below_mods() {
     let hint = cx.debug_bounds("map-info-rank-hint").unwrap();
     let hidden = cx
         .debug_bounds("map-info-hidden-mods:2")
-        .expect("고정 안내 줄 오른쪽 끝에 숨긴 모드 수가 있어야 합니다");
+        .expect("모드 필터 옆에 숨긴 모드 수가 있어야 합니다");
+    let toggle = cx
+        .debug_bounds("map-info-toggle-mods:모든 모드 (4)")
+        .unwrap();
     let qty = cx.debug_bounds("수량 +72%").unwrap();
     let copy = cx.debug_bounds("map-info-copy").unwrap();
 
@@ -865,13 +869,15 @@ fn map_info_places_hint_with_hidden_count_and_metrics_below_mods() {
     assert!(lead.bottom() <= risk.top());
     assert!(risk.bottom() <= mods.top());
     assert!(mods.bottom() <= hint.top());
-    assert!(hint.right() <= hidden.left());
+    assert!(risk.contains(&hidden.center()));
+    assert!(hidden.right() <= toggle.left());
     for icon in ["hint-mouse-Left", "hint-mouse-Wheel"] {
         assert!(cx.debug_bounds(icon).is_none(), "{icon}");
     }
     let mouse = cx.debug_bounds("hint-mouse-Right").unwrap();
     let reset = cx.debug_bounds("hint:기본값").unwrap();
     assert!(reset.left() <= mouse.left() && mouse.right() < reset.right());
+    assert!(mouse.right() <= hint.right());
     let mut left = hint.left();
     for pair in [
         "hint:치명",
@@ -881,6 +887,7 @@ fn map_info_places_hint_with_hidden_count_and_metrics_below_mods() {
         "hint:기본값",
     ] {
         let bounds = cx.debug_bounds(pair).unwrap();
+        assert!(bounds.top() <= hint.center().y && hint.center().y <= bounds.bottom());
         assert!(bounds.left() > left, "{pair}");
         assert!(
             bounds.right() <= hint.right(),
@@ -888,7 +895,7 @@ fn map_info_places_hint_with_hidden_count_and_metrics_below_mods() {
         );
         left = bounds.right();
     }
-    assert!((hint.center().y - hidden.center().y).abs() <= px(4.));
+    assert!(hint.right() <= px(400.));
     assert!(hint.bottom() <= qty.top());
     assert!(qty.bottom() <= copy.top());
 }

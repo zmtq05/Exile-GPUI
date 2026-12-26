@@ -28,6 +28,29 @@ fn open(
 }
 
 #[test]
+fn run_delta_distinguishes_faster_equal_and_slower_in_both_presets() {
+    use exile_core::settings::{DisplaySettings, ThemePreset};
+
+    for (theme_preset, faster, slower) in [
+        (ThemePreset::Carbon, 0x5FD39A, 0xF2B84B),
+        (ThemePreset::Obsidian, 0x83C98F, 0xF0B552),
+    ] {
+        let theme = Theme::new(
+            theme::FONT_FAMILY.into(),
+            &DisplaySettings {
+                theme_preset,
+                overlay_opacity: 100,
+                ..Default::default()
+            },
+        )
+        .for_overlay(OverlayKind::MapTracker);
+        assert_eq!(delta_color(0, &theme), theme.colors.muted_text);
+        assert_eq!(delta_color(-1, &theme), theme::color(faster));
+        assert_eq!(delta_color(1, &theme), theme::color(slower));
+    }
+}
+
+#[test]
 fn published_notes_reach_the_open_tracker_and_cancel_a_hold() {
     let mut app = TestAppContext::single();
     let (view, cx) = open(&mut app, MapTrackerSnapshot::default());

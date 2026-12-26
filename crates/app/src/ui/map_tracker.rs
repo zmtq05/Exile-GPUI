@@ -658,6 +658,16 @@ fn session_totals(
                 row.child(
                     metrics_row(theme, scale)
                         .debug_selector(|| "map-tracker-current-mechanics".into())
+                        .max_w_full()
+                        .min_w_0()
+                        .gap_x(theme.px(5., scale))
+                        .when(stats.is_some(), |group| {
+                            group
+                                .border_l(theme::border_width(scale))
+                                .border_color(theme.colors.line_strong)
+                                .pl(theme.px(8., scale))
+                        })
+                        .child(label("현재 맵").text_color(theme.colors.text))
                         .children(mechanics.iter().map(|mechanic| label(mechanic.label()))),
                 )
             }),
@@ -670,6 +680,14 @@ fn day_header(day: RunDay, theme: &Theme, scale: f32) -> Div {
         .text_size(theme.px(theme::TEXT_SUB, scale))
         .font_weight(FontWeight::BOLD)
         .text_color(theme.colors.muted_text)
+}
+
+fn delta_color(diff: i64, theme: &Theme) -> gpui::Rgba {
+    match diff.cmp(&0) {
+        std::cmp::Ordering::Less => theme.colors.faster_text,
+        std::cmp::Ordering::Equal => theme.colors.muted_text,
+        std::cmp::Ordering::Greater => theme.colors.slower_text,
+    }
 }
 
 fn run_row(
@@ -771,11 +789,7 @@ fn run_row(
                 .flex_shrink_0()
                 .text_right()
                 .text_size(theme.px(theme::TEXT_SUB, scale))
-                .text_color(if diff < 0 {
-                    theme.colors.text
-                } else {
-                    theme.colors.muted_text
-                })
+                .text_color(delta_color(diff, theme))
                 .when(stats.completed_runs >= 2, |delta| {
                     delta.child(label(format_delta(diff)))
                 }),

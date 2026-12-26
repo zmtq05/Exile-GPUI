@@ -218,7 +218,10 @@ fn full_window_shows_four_detailed_runs() {
     let mut app = TestAppContext::single();
     let mut snapshot = active_snapshot();
     let mechanics = vec![exile_core::map_tracker::LeagueMechanic::Blight];
-    snapshot.current.as_mut().unwrap().mechanics = mechanics.clone();
+    snapshot.current.as_mut().unwrap().mechanics = vec![
+        exile_core::map_tracker::LeagueMechanic::Blight,
+        exile_core::map_tracker::LeagueMechanic::Expedition,
+    ];
     snapshot.notes = vec![MapNote {
         text: "보스".into(),
         runs_left: None,
@@ -236,6 +239,49 @@ fn full_window_shows_four_detailed_runs() {
     let fourth = cx.debug_bounds("map-tracker-run-3").unwrap();
     let actions = cx.debug_bounds("map-tracker-actions").unwrap();
     assert!(fourth.bottom() <= actions.top());
+}
+
+#[test]
+fn current_mechanics_stay_labelled_and_fit_both_history_tabs() {
+    use exile_core::map_tracker::LeagueMechanic;
+
+    let mut app = TestAppContext::single();
+    let mut snapshot = active_snapshot();
+    let (view, cx) = open(&mut app, snapshot.clone());
+    let scale = cx.update(|window, _| window.scale_factor());
+    cx.simulate_resize(size(px(432. / scale), px(460. / scale)));
+    cx.run_until_parked();
+    let group = "map-tracker-current-mechanics";
+    assert!(cx.debug_bounds(group).is_none());
+    assert!(cx.debug_bounds("현재 맵").is_none());
+
+    snapshot.current.as_mut().unwrap().mechanics = LeagueMechanic::ALL.to_vec();
+    cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot.clone(), cx)));
+    cx.run_until_parked();
+    for recent in [true, false] {
+        if !recent {
+            let tab = cx.debug_bounds("map-tracker-tab-maps").unwrap().center();
+            cx.simulate_click(tab, Modifiers::default());
+            cx.run_until_parked();
+        }
+        let panel = cx.debug_bounds("map-tracker-panel").unwrap();
+        let mechanics = cx.debug_bounds(group).unwrap();
+        let caption = cx.debug_bounds("현재 맵").expect("현재 맵 기믹 라벨");
+        assert!(mechanics.contains(&caption.center()));
+        assert!(mechanics.left() >= panel.left() && mechanics.right() <= panel.right());
+        assert_eq!(cx.debug_bounds("map-tracker-summary").is_some(), recent);
+        for mechanic in LeagueMechanic::ALL {
+            let name = cx.debug_bounds(mechanic.label()).unwrap();
+            assert!(!caption.intersects(&name));
+            assert!(name.left() >= mechanics.left() && name.right() <= mechanics.right());
+            assert!(name.top() >= mechanics.top() && name.bottom() <= mechanics.bottom());
+        }
+    }
+    snapshot.current.as_mut().unwrap().mechanics.clear();
+    cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot, cx)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds(group).is_none());
+    assert!(cx.debug_bounds("현재 맵").is_none());
 }
 
 #[test]
