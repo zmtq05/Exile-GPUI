@@ -81,7 +81,7 @@ struct Fake {
     image: Arc<Mutex<Option<Vec<u8>>>>,
     privacy_mark: Arc<AtomicBool>,
     private_saved: bool,
-    set_lost: bool,
+    set_restored: Option<bool>,
     now: std::time::Instant,
     replace_after_save: bool,
     replace_after_publish: bool,
@@ -121,7 +121,7 @@ impl Fake {
             image: Arc::default(),
             privacy_mark: Arc::default(),
             private_saved: false,
-            set_lost: false,
+            set_restored: None,
             now: gpui::TestDispatcher::new(0).now(),
             replace_after_save: false,
             replace_after_publish: false,
@@ -185,7 +185,7 @@ impl PasteBackend for Fake {
             Err(SetTextError {
                 error: error.into(),
                 published: self.post_publish_error,
-                lost: self.set_lost,
+                restored: self.set_restored,
             })
         } else {
             self.sequence += 1;
@@ -2077,9 +2077,14 @@ fn only_a_clipboard_that_did_not_come_back_counts_as_not_restored() {
     assert_eq!(paste(|fake| fake.set_error = Some("x")), (0, 0, 0, 0));
     let lost = paste(|fake| {
         fake.set_error = Some("x");
-        fake.set_lost = true;
+        fake.set_restored = Some(false);
     });
     assert_eq!(lost, (1, 1, 0, 0));
+    let rolled_back = paste(|fake| {
+        fake.set_error = Some("x");
+        fake.set_restored = Some(true);
+    });
+    assert_eq!(rolled_back, (1, 0, 0, 0));
     assert_eq!(
         counted(Fake::new(), |worker| worker.submit_chat("/hideout".into())),
         (0, 0, 1, 0)

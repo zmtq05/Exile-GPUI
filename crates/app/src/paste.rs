@@ -118,8 +118,8 @@ impl PasteOutcome {
 pub struct SetTextError {
     pub error: String,
     pub published: bool,
-    /// 원래 내용을 되돌리지 못한 채 끝났다.
-    pub lost: bool,
+    /// 클립보드를 이미 바꿨다면 원래 내용을 되돌렸는지. 바꾸기 전에 실패했으면 `None`.
+    pub restored: Option<bool>,
 }
 
 pub trait PasteBackend: Send + 'static {
@@ -217,10 +217,14 @@ impl PasteBackend for Win32Backend {
         saved_seq: u32,
     ) -> Result<Option<u32>, SetTextError> {
         clipboard::set_private_text_if_sequence(saved, text, saved_seq).map_err(|error| {
-            use clipboard::ClipboardError::{Cleared, MutatedNotRestored, PublishedWrite};
+            use clipboard::ClipboardError::*;
             SetTextError {
                 published: error.text_was_published(),
-                lost: matches!(error, Cleared | MutatedNotRestored | PublishedWrite),
+                restored: match error {
+                    RolledBack => Some(true),
+                    Cleared | MutatedNotRestored | PublishedWrite => Some(false),
+                    Open | Write | Read | TooLarge => None,
+                },
                 error: error.to_string(),
             }
         })
@@ -805,9 +809,9 @@ fn publish<B: PasteBackend>(
         Ok(Some(seq)) => Ok((saved, seq, pid)),
         Ok(None) => Err(PasteFailure::Cancelled),
         Err(error) => {
-            if error.lost {
+            if let Some(restored) = error.restored {
                 counts.clipboard_borrowed += 1;
-                counts.clipboard_not_restored += 1;
+                counts.clipboard_not_restored += u64::from(!restored);
             }
             if error.published {
                 backend.sleep_ms(120);
