@@ -27,7 +27,7 @@ Map info has three origins. An Omni copy and a plain recall watch outside clicks
 - `NoOverlayInBackground` requires the tracked menu, watch and join state to be cleared after foreground-loss handling. The live PID can change earlier than that cleanup.
 - `InputGuardsHold` checks the fault marker for representative input guards and join decisions. `InputNeedsLiveForeground` checks the tracked foreground and live PID on accepted presses, copy and detection replies, hold results, item picks, map-links requests, map recall and the hold view.
 - `OmniPressResetsJoin` checks that a press starts with fresh copy, capture and hold state or only closes an open search. `JoinInputsAcceptedOnce` catches duplicate copy and hold results.
-- `JoinWaitsForCopy` catches resolution before copy arrives. `ClassifiedCopySelectsOutcome` checks item and map routing and catches search fallback on an unresolved item. `LongHoldSkipsSearch` catches search fallback on the empty-copy long branch of ShortLong. 유효한 긴 누름은 구매를 선택할 수 있다. 모드나 지역이 바뀌면(`fresh`) 캡처 결과와 상관없이 구매 효과만 버리고 열린 메뉴를 그대로 둔다. 바로 표시하는 화면과 정규식 검색은 그대로 연다. 캡처한 화면이 지금 게임 창과 다르면(`contextOK`) 셋 다 버린다(`InputGuardsHold`). `DirectScreenSkipsHold` requires a recognized passive tree, Betrayal or runeshaping screen to resolve on the empty copy without waiting for the hold and without opening search.
+- `JoinWaitsForCopy` catches resolution before copy arrives. `ClassifiedCopySelectsOutcome` checks item and map routing and catches search fallback on an unresolved item. `LongHoldSkipsSearch` catches search fallback on the empty-copy long branch of ShortLong. 유효한 긴 누름은 구매를 선택할 수 있다. 누른 뒤 모드나 지역이 바뀌면(`change`) 캡처 결과와 상관없이 구매 효과를 버리고 열린 메뉴를 그대로 둔다. 패시브 트리는 모드가 바뀐 때만 창을 닫기 전에 무시한다. 배신과 룬형성 화면은 그대로 열린 메뉴를 닫고, 정규식 검색도 연다. 캡처한 화면이 지금 게임 창과 다르면(`contextOK`) 셋 다 버린다(`InputGuardsHold`). `DirectScreenSkipsHold` requires a recognized passive tree, Betrayal or runeshaping screen to resolve on the empty copy without waiting for the hold and without opening search.
 - `CaptureOwnership` checks that calibration excludes an Omni join and that capture fields belong to their requests. `MatchedCalibrationReplyConsumesRequest` checks that a state-changing matching reply clears the pending request, including after epoch invalidation. Detection requires a waiting press with the same ID and generation. Editor opening is outside the model.
 - `CursorEntryBelongsToSearch` catches cursor-entry state surviving a search close. `SharedWatchHasOwner` checks prepared item and map watch ownership and keeps the search watch paired with its disarm guard. `HeldMapWatchesOnlyEscape` catches a held map that would close on a click to move or that ESC could not close. `HeldMapSurvivesOutsideClick` and `VisibleMenuClosesOnEscape` check that outside clicks leave a held map open and ESC closes a visible menu unless the ESC widget is in front. `EscapeTakesFrontWindow` keeps ESC away from a menu behind a widget raised after it.
 - `FailedMapPreparationClearsHook` catches a watch left prepared after failure. `MapLinksRequiresMap` checks that the handoff starts with a map popup. `EscapePreparationRequiresClosedWidget` catches a new preparation replacing a shown ESC widget. `WidgetOpensWithoutItemMenu` checks that opening the ESC widget closes an item menu first. `HoldViewKeepsOpenMenu` checks that the hold view does not replace a menu that is already open.
@@ -44,7 +44,7 @@ node --disable-warning=ExperimentalWarning "$statechartScript" OmniMenuPaste.tla
 
 Set `$statechartScript` to the installed statechart skill's `scripts/statechart.ts`. For full analysis use `OmniMenuPaste.cfg`, which exceeds the 500-state chart budget. The flow config checks the shared invariants and properties applicable with `FlowOnly = TRUE`. No map window opens there, so its pass says nothing about held, recalled or copied maps. Only the full config checks the held-map and visible-menu rules. It shows both copy and capture arrival orders, selection and shared-menu dismissal. ESC can close a visible search before mouse activation. Foreground loss is disabled.
 
-TLC 2.19 reached 2,257 distinct states at depth 11 in the full config and 10 at depth 6 in the flow config, and every configured rule passed. After any edit, rerun both configs. Mutate changed safety guards in isolated scratch copies and verify that TLC reports the expected invariant or action property before updating the sync commit.
+TLC 2.19 reached 2,577 distinct states at depth 11 in the full config and 10 at depth 6 in the flow config, and every configured rule passed. After any edit, rerun both configs. Mutate changed safety guards in isolated scratch copies and verify that TLC reports the expected invariant or action property before updating the sync commit.
 
 Mutations confirmed on the full config:
 
@@ -65,7 +65,8 @@ Mutations confirmed on the full config:
 | The quick menu key opens the widget over an item menu | `WidgetOpensWithoutItemMenu` |
 | Hold view opens the map over an open menu | `HoldViewKeepsOpenMenu` |
 | A purchase with a stale mode or area closes the item menu | `InputGuardsHold` |
-| A direct screen is dropped after a mode or area change | `InputGuardsHold` |
+| A Betrayal or runeshaping screen is dropped after a mode change, or a tree after an area change | `InputGuardsHold` |
+| A tree from an older mode closes the item menu | `InputGuardsHold` |
 | A repeat press keeps the old hold result | `OmniPressResetsJoin` |
 
 ## Bounds

@@ -9,7 +9,7 @@ description: "Formally verify Exile-GPUI's Win32 cross-thread MenuWatch RwLock r
 
 The spec has six independent parts (`part` in `Win32HookCapture.tla`). TLC explores the sum of their state spaces. Each behavioral check concerns one part. `TypeOK` checks variable types across all six.
 
-- **menu — `NoTornMenuWatchRect`, `HeldMapNeverDismisses`:** `MenuWatch::outside` never accepts a `PhysicalRect` published for a different active ID. A held map publishes and moves its rect but never dismisses on outside clicks; a menu that prepared the watch always does. *Harm:* clicks inside a repositioned search menu dismiss it.
+- **menu — `NoTornMenuWatchRect`, `OutsideClickClosesWatchedMenuOnly`:** `MenuWatch::outside` never accepts a `PhysicalRect` published for a different active ID. A held map publishes and moves its rect but never dismisses on outside clicks; a menu that prepared the watch always does. *Harm:* clicks inside a repositioned search menu dismiss it.
 - **key — `KeyDispositionExclusive`, `KeyDownPreservesHeldDisposition`, `KeyUpHandsOffOverlap`**. 슬롯과 누름 전달 기록이 일치해야 한다. 같은 출처의 반복 눌림은 기존 판정을 유지한다. 먼저 누른 키를 떼면 이미 게임에 넘긴 반대 출처에 슬롯을 넘기고 겹침 기록을 비운다. 반대 출처의 입력을 기록하는 전이가 누락되는 경우는 모델에 관측값이 없어 검사하지 못한다.
 - **wgc — `NoWgcFrameAfterClosed`, `WgcUncheckedSelectionAborts`:** a closed flag sampled by the check after frame selection prevents return of a new or cached frame. A capture that exits selection without reaching the checked phase must discard the session and cache.
 - **wheel — `NoModifiedWheelConsumed`, `ModifiedWheelKeepsWheelMode`, `PlainWheelConsumedInWheelMode`, `PopupWheelPasses`, `WheelEventRequiresConsumption`, `WheelExitResetsMode`:** a modified wheel is never consumed. The mode check compares the current mode to the passed modified wheel's snapshot while that snapshot remains. A recorded plain-wheel verdict in hooked `Mode::Wheel` must be consumed unless the pointer is over a scrollable acquire popup or the front Anoints window (paged notes above it do not count in Wheel mode), which keep the wheel in both modes, and every dispatched wheel event requires a consumed verdict. A button ending Wheel or a loss of foreground resets Wheel to Default.
@@ -66,7 +66,7 @@ java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -config Win32HookCaptureFlow
 
 ## Mutations (each caught, then dropped)
 
-- `update_rect` turns on `dismiss_outside`, `deactivate` clears the request instead of the ID, or `outside` ignores `dismiss_outside` -> `HeldMapNeverDismisses`.
+- `update_rect` turns on `dismiss_outside`, `deactivate` clears the request instead of the ID, `outside` ignores `dismiss_outside`, or `outside` never answers -> `OutsideClickClosesWatchedMenuOnly`.
 - A key callback reads the scene without storing it in `State::scene` -> `BusySceneUsesLastRead` (checked alone; `PopupWheelPasses` fails first with the full config).
 - `handle_hook` drops Short and Release along with a stale press -> `OmniEndNotLost`.
 - 겹친 키를 먼저 놓은 뒤 두 번째 입력까지 지우거나 재진입 중 통과한 반복을 앱 몫으로 두면 `KeyDispositionExclusive`가 실패한다. 재진입 중 게임에 넘긴 Enter 누름을 보정이 계속 보유하면 `CalibrationOwnerStable`이 실패한다. 세 사본이 모두 TLC 종료 코드 12를 냈다.

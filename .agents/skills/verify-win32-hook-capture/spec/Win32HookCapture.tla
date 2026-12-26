@@ -42,7 +42,7 @@ VARIABLES
     mw_next_id, mw_requested, mw_ready, mw_id, mw_lock, mw_rect, mw_version, mw_write_id,
     mw_reader_id, torn_rect_observed,
     mw_dismiss,          \* MenuRect::dismiss_outside: a click outside the rect closes the menu
-    held_dismissed,      \* ghost: an outside click closed a held map
+    wrong_dismissal,      \* ghost: an outside click closed a held map or left a watched menu open
     \* Dispatcher single-key disposition
     key_press, key_delivery, key_other, \* 현재 소유자와 게임에 넘긴 반대 출처의 눌림.
     \* WGC capture session
@@ -103,7 +103,7 @@ VARIABLES
     rt_long_after_end    \* the coordinator received Long after that press had ended
 
 menu_vars == <<mw_next_id, mw_requested, mw_ready, mw_id, mw_lock, mw_rect,
-               mw_version, mw_write_id, mw_reader_id, torn_rect_observed, mw_dismiss, held_dismissed>>
+               mw_version, mw_write_id, mw_reader_id, torn_rect_observed, mw_dismiss, wrong_dismissal>>
 key_vars == <<key_press, key_delivery, key_other>>
 wgc_vars == <<wgc_session, wgc_closed, wgc_cache, wgc_pc, wgc_frame, wgc_passed_closed,
               wgc_stale_returned>>
@@ -164,7 +164,7 @@ TypeOK ==
     /\ mw_rect \in 0..2 /\ mw_version \in 0..2
     /\ mw_write_id \in 0..2
     /\ mw_reader_id \in 0..2 /\ torn_rect_observed \in BOOLEAN
-    /\ mw_dismiss \in BOOLEAN /\ held_dismissed \in BOOLEAN
+    /\ mw_dismiss \in BOOLEAN /\ wrong_dismissal \in BOOLEAN
     /\ key_press \in {"up", "passed", "blocked", "consume", "observe", "escape", "calibration"}
     /\ key_delivery \in {"up", "game", "hook"} /\ key_other \in BOOLEAN
     /\ wgc_session \in {"none", "active"}
@@ -201,7 +201,7 @@ Init ==
     /\ mw_requested = 0 /\ mw_ready = 0 /\ mw_id = 0
     /\ mw_lock = "free" /\ mw_rect = 0 /\ mw_version = 0
     /\ mw_write_id = 0 /\ mw_reader_id = 0 /\ torn_rect_observed = FALSE
-    /\ mw_dismiss = FALSE /\ held_dismissed = FALSE
+    /\ mw_dismiss = FALSE /\ wrong_dismissal = FALSE
     /\ key_press = "up" /\ key_delivery = "up" /\ key_other = FALSE
     /\ wgc_session = "none" /\ wgc_closed = FALSE /\ wgc_cache = FALSE /\ wgc_pc = "idle"
     /\ wgc_frame = FALSE /\ wgc_passed_closed = FALSE /\ wgc_stale_returned = FALSE
@@ -230,14 +230,14 @@ PrepareMenu ==
     /\ mw_requested' = mw_next_id
     /\ mw_next_id' = IF mw_next_id < 2 THEN 2 ELSE mw_next_id
     /\ UNCHANGED <<mw_ready, mw_id, mw_lock, mw_rect, mw_version, mw_write_id, mw_reader_id,
-                   torn_rect_observed, mw_dismiss, held_dismissed>>
+                   torn_rect_observed, mw_dismiss, wrong_dismissal>>
 
 HookConfirmReady ==
     /\ MenuFrame
     /\ mw_requested # 0
     /\ mw_ready' = mw_requested
     /\ UNCHANGED <<mw_next_id, mw_requested, mw_id, mw_lock, mw_rect, mw_version, mw_write_id,
-                   mw_reader_id, torn_rect_observed, mw_dismiss, held_dismissed>>
+                   mw_reader_id, torn_rect_observed, mw_dismiss, wrong_dismissal>>
 
 \* MenuWatch::activate with a rect, then MenuWatch::update_rect for the same ID.
 WriteRect ==
@@ -250,7 +250,7 @@ WriteRect ==
     /\ mw_version' = IF mw_id = 0 THEN 1 ELSE 2
     /\ mw_dismiss' = IF mw_id = 0 THEN TRUE ELSE mw_dismiss
     /\ mw_write_id' = mw_requested
-    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_reader_id, torn_rect_observed, held_dismissed>>
+    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_reader_id, torn_rect_observed, wrong_dismissal>>
 
 \* MenuWatch::activate(id, None): a held map-info window takes Esc but ignores clicks
 \* outside it (map_info.rs), so it neither prepares the watch nor waits for the mouse hook.
@@ -265,7 +265,7 @@ ActivateWithoutRect ==
     /\ mw_dismiss' = FALSE
     /\ mw_write_id' = mw_next_id
     /\ mw_next_id' = IF mw_next_id < 2 THEN 2 ELSE mw_next_id
-    /\ UNCHANGED <<mw_requested, mw_ready, mw_id, mw_reader_id, torn_rect_observed, held_dismissed>>
+    /\ UNCHANGED <<mw_requested, mw_ready, mw_id, mw_reader_id, torn_rect_observed, wrong_dismissal>>
 
 \* Held maps publish bounds before showing and update them on a move. update_rect keeps
 \* dismiss_outside as activate set it.
@@ -275,21 +275,21 @@ WriteHeldRect ==
     /\ mw_lock' = "write" /\ mw_write_id' = mw_id
     /\ mw_rect' = mw_id /\ mw_version' = mw_version + 1
     /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_reader_id, torn_rect_observed,
-                   mw_dismiss, held_dismissed>>
+                   mw_dismiss, wrong_dismissal>>
 
 PublishMenu ==
     /\ MenuFrame
     /\ mw_lock = "write"
     /\ mw_id' = mw_write_id /\ mw_lock' = "free" /\ mw_write_id' = 0
     /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_rect, mw_version, mw_reader_id, torn_rect_observed,
-                   mw_dismiss, held_dismissed>>
+                   mw_dismiss, wrong_dismissal>>
 
 ClearMenu ==
     /\ MenuFrame
     /\ mw_lock # "write"
     /\ mw_id' = 0 /\ mw_requested' = 0
     /\ UNCHANGED <<mw_next_id, mw_ready, mw_lock, mw_rect, mw_version, mw_write_id, mw_reader_id,
-                   torn_rect_observed, mw_dismiss, held_dismissed>>
+                   torn_rect_observed, mw_dismiss, wrong_dismissal>>
 
 \* HookHandle::deactivate_item_menu: a hidden search menu stops watching but keeps its request
 \* and readiness, so the next activate needs no new hook preparation.
@@ -298,7 +298,7 @@ DeactivateMenu ==
     /\ mw_lock # "write" /\ mw_id # 0 /\ mw_requested # 0
     /\ mw_id' = 0
     /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_lock, mw_rect, mw_version, mw_write_id,
-                   mw_reader_id, torn_rect_observed, mw_dismiss, held_dismissed>>
+                   mw_reader_id, torn_rect_observed, mw_dismiss, wrong_dismissal>>
 
 \* What MenuWatch::outside answers for a click outside the rect: mouse.rs closes that menu.
 OutsideCloses == mw_id # 0 /\ mw_dismiss /\ mw_rect # 0
@@ -308,7 +308,8 @@ OutsideCloses == mw_id # 0 /\ mw_dismiss /\ mw_rect # 0
 ReadMenu ==
     /\ MenuFrame
     /\ mw_lock = "free"
-    /\ held_dismissed' = (held_dismissed \/ (OutsideCloses /\ mw_requested = 0))
+    /\ wrong_dismissal' = (wrong_dismissal
+           \/ OutsideCloses # (mw_id # 0 /\ mw_rect # 0 /\ mw_requested # 0))
     /\ mw_lock' = "read" /\ mw_reader_id' = mw_id
     /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_rect, mw_version, mw_write_id, torn_rect_observed,
                    mw_dismiss>>
@@ -320,7 +321,7 @@ FinishRead ==
     /\ torn_rect_observed' = (torn_rect_observed
            \/ (mw_reader_id # 0 /\ mw_rect # 0 /\ mw_reader_id # mw_rect))
     /\ mw_lock' = "free" /\ mw_reader_id' = 0
-    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_rect, mw_version, mw_write_id, mw_dismiss, held_dismissed>>
+    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_rect, mw_version, mw_write_id, mw_dismiss, wrong_dismissal>>
 
 MenuNext ==
     \/ PrepareMenu \/ HookConfirmReady \/ WriteRect \/ ActivateWithoutRect \/ WriteHeldRect \/ PublishMenu
@@ -827,11 +828,11 @@ Spec == Init /\ [][Next]_vars
 NoTornMenuWatchRect ==
     ~torn_rect_observed
 
-\* Only a menu that asked for the click watch closes on an outside click. A held map never asks,
-\* and publishing or moving its rect must not turn dismissal on.
-HeldMapNeverDismisses ==
+\* A menu that asked for the click watch closes on an outside click, and no other does. A held map
+\* never asks, and publishing or moving its rect must not turn dismissal on.
+OutsideClickClosesWatchedMenuOnly ==
     /\ mw_id # 0 => (mw_dismiss <=> mw_requested # 0)
-    /\ ~held_dismissed
+    /\ ~wrong_dismissal
 
 \* 키를 뗄 때까지 처음 전달한 쪽과 Press::consumed의 판정이 일치해야 한다.
 KeyDispositionExclusive ==
