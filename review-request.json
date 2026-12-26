@@ -1,22 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "bb5e5b5e7a06ac87be29f7dcb3c87654",
-  "pr_number": 350,
-  "head_sha": "4f7effd7d289f5775734b13145235c83055ceccc",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `4f7effd`\n\n독립 리뷰어 두 명이 검토했습니다. P2 지적 1건, P3 지적 1건입니다.",
+  "request_id": "d231cd91564463daebd65996b37c44af",
+  "pr_number": 351,
+  "head_sha": "283248db974583c85faf96f9c250cd4d8737b286",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `283248d`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 1건입니다.",
   "comments": [
     {
-      "path": "crates/app/src/ui/text_input.rs",
-      "line": 389,
+      "path": "crates/core/src/settings/save.rs",
+      "line": 411,
       "side": "RIGHT",
-      "body": "**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  이름 붙여넣기가 끝나기 전에 알람을 저장하면 기존 알람을 덮을 수 있습니다**\n\n기존 알람 이름을 다른 이름으로 붙여넣던 중 시간 입력란으로 이동하면, 포커스를 잃은 입력란의 붙여넣기 요청은 취소되지만 실패 상태는 설정되지 않습니다. 이후 시간 입력란에서 Enter를 누르면 변경 전 이름으로 알람이 저장되어 기존 알람을 덮어쓸 수 있습니다."
-    },
-    {
-      "path": "crates/app/src/ui/text_input.rs",
-      "line": 823,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  제출 이후의 붙여넣기까지 이전 제출에 포함될 수 있습니다**\n\n붙여넣기 A의 결과를 기다리는 중 Enter를 누른 뒤 다시 붙여넣기 B를 요청하면, 제출 대기 상태는 전체 붙여넣기 큐가 비워질 때까지 유지됩니다. 따라서 Enter를 누른 뒤 요청한 B까지 이전 메모나 알람 저장에 포함될 수 있습니다."
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  이름이 같은 그룹을 변경하면 TOML 확장 필드가 사라질 수 있습니다**\n\n같은 이름을 사용하는 두 그룹 중 하나의 이름을 변경하거나 이미 존재하는 다른 그룹 이름으로 변경하면, 단축키와 명령을 그대로 유지해도 기존 그룹의 이름 변경으로 인식되지 않을 수 있습니다. 저장 과정에서 새 테이블을 작성하므로 기존 그룹의 추가 필드와 주석이 사라질 수 있습니다."
     }
   ]
 }
