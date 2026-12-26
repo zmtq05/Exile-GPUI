@@ -1479,6 +1479,8 @@ fn map_note_tags_count_runs_from_one_to_ninety_nine() {
     for plain in [
         "0#보스",
         "100#보스",
+        "+2#보스",
+        "2 #보스",
         "a#보스",
         "#보스",
         "3#",
@@ -1492,6 +1494,37 @@ fn map_note_tags_count_runs_from_one_to_ninety_nine() {
         );
     }
     assert_eq!(MapNote::parse(" \t"), None);
+}
+
+#[test]
+fn counted_notes_keep_the_full_body_before_deduplication() {
+    let mut tracker = MapTracker::new();
+    let prefix = "가".repeat(118);
+    let entry = format!("{prefix}입장");
+    let exit = format!("{prefix}퇴장");
+    for (runs, text) in [(1, &entry), (2, &exit)] {
+        assert!(tracker.add_note(MapNote::parse(&format!("{runs}#{text}")).unwrap()));
+    }
+    let note = |text: &str, runs_left| MapNote {
+        text: text.to_owned(),
+        runs_left,
+    };
+    assert_eq!(
+        tracker.notes(),
+        [note(&entry, Some(1)), note(&exit, Some(2))]
+    );
+
+    for raw in [format!("99#{entry}"), format!(" 9\t9# {entry}초\r\n무시")] {
+        assert_eq!(
+            MapNote::parse(&raw),
+            Some(note(&entry, Some(99))),
+            "{raw:?}"
+        );
+    }
+    assert_eq!(
+        MapNote::parse(&format!("0#{entry}")),
+        Some(note(&format!("0#{prefix}"), None))
+    );
 }
 
 #[test]

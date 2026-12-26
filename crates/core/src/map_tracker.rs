@@ -22,7 +22,7 @@ pub const MAX_MAP_NOTES: usize = 8;
 const MAP_NOTE_CHARS: usize = 120;
 const RUN_NOTE_SEPARATOR: &str = "; ";
 /// 기록 하나에 붙는 메모 전체. 메모 8개를 구분자로 이은 길이를 담는다.
-const RUN_NOTE_CHARS: usize = MAX_MAP_NOTES * (MAP_NOTE_CHARS + RUN_NOTE_SEPARATOR.len());
+pub const RUN_NOTE_CHARS: usize = MAX_MAP_NOTES * (MAP_NOTE_CHARS + RUN_NOTE_SEPARATOR.len());
 const MAX_NOTE_RUNS: u32 = 99;
 const MAX_FINISHED_SEEDED_INSTANCES: usize = 64;
 /// 한국 시각. 서머타임이 없어 PC 시간대와 관계없이 고정한다.
@@ -291,7 +291,8 @@ impl MapNote {
 
     /// 첫 줄만 쓴다. `3#보스`처럼 앞에 붙인 `N#`(1~99)은 남은 판 수로 읽는다.
     pub fn parse(raw: &str) -> Option<Self> {
-        let line = sanitize_map_note(raw)?;
+        // `99# ` 같은 판 수 표시는 메모 길이에 세지 않는다.
+        let line = sanitize_note_line(raw, MAP_NOTE_CHARS + "99# ".len())?;
         let tagged = line.split_once('#').and_then(|(count, text)| {
             let runs = count
                 .bytes()
@@ -299,16 +300,17 @@ impl MapNote {
                 .then(|| count.parse::<u32>().ok())
                 .flatten()
                 .filter(|runs| (1..=MAX_NOTE_RUNS).contains(runs))?;
-            let text = text.trim();
-            (!text.is_empty()).then(|| Self {
-                text: text.to_owned(),
+            Some(Self {
+                text: sanitize_map_note(text)?,
                 runs_left: Some(runs),
             })
         });
-        Some(tagged.unwrap_or(Self {
-            text: line,
-            runs_left: None,
-        }))
+        tagged.or_else(|| {
+            Some(Self {
+                text: sanitize_map_note(&line)?,
+                runs_left: None,
+            })
+        })
     }
 }
 

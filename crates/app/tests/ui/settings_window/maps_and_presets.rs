@@ -322,6 +322,38 @@ fn past_run_note_is_saved_as_typed_and_never_blocks_close() {
 }
 
 #[test]
+fn full_run_note_rejects_insertion_without_losing_existing_text() {
+    use exile_app::ui::map_tracker::MapNoteAction;
+    use exile_core::map_tracker::parse_map_history_csv;
+
+    let (mut opened, _dir, _path) =
+        open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapTracker);
+    let tail = format!("{}끝", "가".repeat(974));
+    let (runs, _) = parse_map_history_csv(&format!(
+        "2026-01-01T00:00:01Z,MapSynthetic,견본 지도,80,75,0,1,,가{tail}\n"
+    ));
+    publish_notes(&mut opened, Vec::new(), runs);
+    opened.click("settings-map-run-edit-0");
+    opened.click("settings-map-run-input");
+    opened.cx.simulate_keystrokes("home x");
+    assert!(map_note_events(&opened).is_empty());
+    opened.view.read_with(opened.cx, |view, cx| {
+        let input = view.rendered_text_input().unwrap().read(cx);
+        assert_eq!(input.text(), format!("가{tail}"));
+    });
+
+    opened.cx.simulate_keystrokes("home shift-right x");
+    assert_eq!(
+        map_note_events(&opened),
+        [MapNoteAction::EditRun {
+            started_at: "2026-01-01T00:00:01Z".into(),
+            area_id: "MapSynthetic".into(),
+            note: format!("x{tail}"),
+        }]
+    );
+}
+
+#[test]
 fn past_run_note_editor_survives_the_run_leaving_the_recent_list() {
     use exile_app::ui::map_tracker::MapNoteAction;
     use exile_core::map_tracker::MapRunRecord;
