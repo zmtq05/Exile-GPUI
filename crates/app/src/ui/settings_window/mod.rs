@@ -988,7 +988,16 @@ impl SettingsWindow {
         self.settings.read(cx).search_failed.is_some() || self.has_typed_drafts(cx)
     }
 
-    /// 저장소가 재시작 직전에 자신을 고치는 동안에도 부르므로 `settings`를 읽지 않는다.
+    /// 재시작하면 사라지는 글이 있거나, 붙여넣기와 한글 조합처럼 아직 칸에 들어가지 않은 글이 있다.
+    /// 저장소가 재시작 직전에 자신을 고치는 동안 부르므로 `settings`를 읽지 않는다.
+    fn has_input_in_progress(&self, cx: &App) -> bool {
+        self.has_typed_drafts(cx)
+            || self.text_inputs(cx).any(|input| {
+                let input = input.read(cx);
+                input.is_pasting() || input.is_composing()
+            })
+    }
+
     fn has_typed_drafts(&self, cx: &App) -> bool {
         self.search.has_unsaved_changes()
             || self.character.read(cx).has_tracked_draft(cx)

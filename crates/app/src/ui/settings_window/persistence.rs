@@ -720,7 +720,7 @@ impl SettingsStore {
                 .window
                 .as_ref()
                 .and_then(WeakEntity::upgrade)
-                .is_some_and(|view| view.read(cx).has_typed_drafts(cx))
+                .is_some_and(|view| view.read(cx).has_input_in_progress(cx))
         {
             match (self.restart)(section) {
                 Ok(()) => {

@@ -2159,6 +2159,51 @@ fn restart_to_apply_keeps_text_typed_during_the_settings_write() {
 }
 
 #[test]
+fn restart_to_apply_waits_for_a_paste_started_during_the_settings_write() {
+    static STARTS: AtomicUsize = AtomicUsize::new(0);
+    for (case, section, field) in [
+        ("alarm", "settings-section-알람", "qol-timer-name-input"),
+        (
+            "tracked",
+            "settings-section-액트 가이드",
+            "character-tracked",
+        ),
+    ] {
+        let before = STARTS.load(Ordering::Relaxed);
+        let mut app = TestAppContext::single();
+        let (path, settings, session) = setup(&mut app, &format!("paste-{case}"), |_| {
+            STARTS.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        });
+        let finish = delayed_paste(&mut app);
+        let lock = settings.read_with(&app, |store, _| store.file_write.clone());
+        let handle = open_window(&mut app, &settings, &session);
+        let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+        cx.simulate_resize(size(px(1060.), px(1000.)));
+        cx.run_until_parked();
+        click(cx, "settings-datapack_dir");
+        cx.simulate_input(RESTART_PACK);
+        click(cx, section);
+        let gate = lock.try_lock().unwrap();
+        click(cx, "settings-apply");
+        assert!(settings.read_with(cx, |store, _| store.is_applying()));
+        click(cx, field);
+        cx.simulate_input("A");
+        cx.simulate_keystrokes("ctrl-a ctrl-c backspace ctrl-v");
+        drop(gate);
+        cx.run_until_parked();
+        assert!(!settings.read_with(cx, |store, _| store.is_applying()));
+        assert_eq!(STARTS.load(Ordering::Relaxed), before, "{case}");
+
+        finish(cx, None);
+        click(cx, "settings-section-고급");
+        click(cx, "settings-apply");
+        assert_eq!(STARTS.load(Ordering::Relaxed), before + 1, "{case}");
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
+#[test]
 fn restart_apply_blocks_search_edits_and_restores_them_on_save_failure() {
     static STARTS: AtomicUsize = AtomicUsize::new(0);
     for fail in [false, true] {
