@@ -1343,7 +1343,15 @@ fn closing_with_an_unsubmitted_timer_warns() {
     opened.click(name);
     opened.cx.simulate_input("Boss");
     opened.click("settings-alarm_enabled");
+    assert!(opened.shows("settings-section-alarm-off"));
+    assert!(!opened.shows("settings-apply-band"));
+    // 알람은 즉시 저장된다. 재시작 버튼은 경로를 바꿔야 나타난다.
+    edit_path(&mut opened, SettingKey::DatapackDir, "other-pack");
     opened.click("settings-apply");
+    assert_eq!(
+        opened.outcomes.borrow().last(),
+        Some(&ApplyResult::RestartStarted(SettingsSection::Alarm))
+    );
     opened.click("settings-close");
     assert!(!opened.shows("settings-close-warning"));
     assert_eq!(opened.events.borrow().as_slice(), [SettingsEvent::Close]);
