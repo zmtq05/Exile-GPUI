@@ -1337,6 +1337,16 @@ fn closing_with_an_unsubmitted_timer_warns() {
     assert!(opened.shows("qol-delete-timer-Boss"));
     opened.click("settings-close");
     assert_eq!(opened.events.borrow().as_slice(), [SettingsEvent::Close]);
+
+    // 끈 기능의 칸은 고칠 수 없으므로 닫기를 막지 않고, 다시 켜면 입력이 남아 있다.
+    let (mut opened, _dir) = open_alarm();
+    opened.click(name);
+    opened.cx.simulate_input("Boss");
+    opened.click("settings-alarm_enabled");
+    opened.click("settings-apply");
+    opened.click("settings-close");
+    assert!(!opened.shows("settings-close-warning"));
+    assert_eq!(opened.events.borrow().as_slice(), [SettingsEvent::Close]);
 }
 
 #[test]

@@ -679,12 +679,10 @@ impl SettingsWindow {
                     .then_some(ChatMacroGroups)
             })
             .or_else(|| {
-                self.timers
-                    .read(cx)
-                    .inputs()
-                    .into_iter()
-                    .any(|input| !input.read(cx).text().trim().is_empty())
-                    .then_some(ToggleAlarm)
+                (self.feature_on(exile_core::settings::Feature::Alarm)
+                    && (self.timers.read(cx).inputs().into_iter())
+                        .any(|input| !input.read(cx).text().trim().is_empty()))
+                .then_some(ToggleAlarm)
             })
     }
 }

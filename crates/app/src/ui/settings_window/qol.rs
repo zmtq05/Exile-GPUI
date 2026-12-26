@@ -134,11 +134,14 @@ impl SettingsWindow {
     }
 
     pub(super) fn has_note_input(&self, cx: &App) -> bool {
-        self.timers
-            .read(cx)
-            .inputs()
+        // 끈 기능의 칸은 고칠 수 없으므로 막는 이유로 세지 않는다.
+        let timers =
+            (self.timers.read(cx).inputs().into_iter()).filter(|_| self.feature_on(Feature::Alarm));
+        let quick_note = [self.quick_note.read(cx).input()]
             .into_iter()
-            .chain([self.quick_note.read(cx).input()])
+            .filter(|_| self.feature_on(Feature::Notepad));
+        timers
+            .chain(quick_note)
             .any(|input| !input.read(cx).text().is_empty() || input.read(cx).is_pasting())
     }
 
