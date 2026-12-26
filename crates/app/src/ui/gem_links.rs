@@ -8,6 +8,7 @@ use exile_core::{
     geometry::{PhysicalPoint, PhysicalRect, PhysicalSize, physical_height_ceil},
     guide::SpanKind,
     ids::GemId,
+    pob::gems,
     settings::OverlayKind,
 };
 use exile_platform::window::WindowMode;
@@ -36,9 +37,13 @@ impl GemLabel {
     fn new(pack: &DataPack, gem: Option<&GemId>, name_spec: &str, target: bool) -> Self {
         let entry = gem.and_then(|gem| pack.gems.get(gem));
         Self {
-            name: gem
-                .and_then(|gem| pack.names.gems.get(gem))
-                .map_or_else(|| name_spec.into(), |name| name.ko.as_str().into()),
+            name: match gem.and_then(|gem| pack.names.gems.get(gem)) {
+                Some(name) if gems::is_transfigured(pack.meta.game, name_spec, &name.en) => {
+                    format!("{} ({name_spec})", name.ko).into()
+                }
+                Some(name) => name.ko.as_str().into(),
+                None => name_spec.into(),
+            },
             color: entry.map_or(theme::TEXT, |gem| {
                 theme::span_color(SpanKind::Gem(gem.color))
             }),

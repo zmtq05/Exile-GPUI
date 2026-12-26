@@ -5,7 +5,7 @@ use crate::{
     game::Game,
     gem_cut::matches_kind,
     ids::GemId,
-    pob::Pob,
+    pob::{Pob, gems},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,7 +70,14 @@ pub fn links_for(pob: &Pob, target: &LinkTarget, pack: &DataPack) -> Vec<LinkSet
             }
             let ids = enabled
                 .clone()
-                .map(|entry| entry.gem.as_ref().ok_or(entry.name_spec.as_str()))
+                .map(|entry| {
+                    let id = entry.gem.as_ref();
+                    let name = entry.name_spec.as_str();
+                    let variant = id
+                        .and_then(|id| pack.names.gems.get(id))
+                        .is_some_and(|base| gems::is_transfigured(pack.meta.game, name, &base.en));
+                    (id, (id.is_none() || variant).then_some(name))
+                })
                 .collect::<Vec<_>>();
             if !seen.insert((group.label.as_str(), ids)) {
                 continue;
