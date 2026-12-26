@@ -14,7 +14,7 @@ use crate::{
         menu_widget::OpenMenuWidget,
         windows::{Attached, reset_wheel, submit_search},
     },
-    copy::feature,
+    copy::{feature, notice},
     omni::{self, MenuEffect},
     session::{NoticeLevel, UiNotice},
     ui::{
@@ -379,7 +379,8 @@ impl Coordinator {
                     .as_ref()
                     .and_then(|(popup, _)| popup.summary(cx))
                 {
-                    self.worker.write(summary, "지도 요약을");
+                    self.worker
+                        .write(summary, notice::map_summary_label(self.app_state.game));
                 }
                 return None;
             }

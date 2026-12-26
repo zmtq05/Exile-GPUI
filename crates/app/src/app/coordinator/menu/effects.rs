@@ -19,7 +19,7 @@ use crate::{
         item_menu::OpenItemMenu,
         windows::{attached_context, menu_rect, reset_wheel, submit_search},
     },
-    copy::feature,
+    copy::{feature, notice},
     omni::{self, MenuEffect},
     overlay::request_place,
     paste::PasteOutcome,
@@ -43,7 +43,7 @@ impl Coordinator {
         let Some((raw, links)) = &self.overlays.last_map_info else {
             self.windows.notices.push(UiNotice::new(
                 "map-info-recall",
-                "다시 볼 지도가 없습니다. 지도에 만능 키를 눌러 먼저 확인하세요.",
+                notice::no_map_info(self.app_state.game),
                 NoticeLevel::Info,
             ));
             return;

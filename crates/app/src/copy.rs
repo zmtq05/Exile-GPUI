@@ -147,10 +147,28 @@ pub(crate) mod status {
 }
 
 pub(crate) mod notice {
+    use super::Game;
+
     pub fn guide_reset_incomplete(acts: &str) -> String {
         format!(
             "{acts}을 되돌렸지만 가이드에 오류가 남아 있습니다. 이전 사본은 backup 폴더에 있습니다"
         )
+    }
+
+    pub fn no_map_info(game: Game) -> &'static str {
+        match game {
+            Game::Poe1 => "다시 볼 지도가 없습니다. 지도에 만능 키를 눌러 먼저 확인하세요.",
+            Game::Poe2 => {
+                "다시 볼 경로석이 없습니다. 경로석 위에서 만능 키를 눌러 먼저 확인하세요."
+            }
+        }
+    }
+
+    pub fn map_summary_label(game: Game) -> &'static str {
+        match game {
+            Game::Poe1 => "지도 요약을",
+            Game::Poe2 => "경로석 요약을",
+        }
     }
 
     pub fn list_changed(label: &str) -> String {

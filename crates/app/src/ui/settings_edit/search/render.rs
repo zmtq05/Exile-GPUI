@@ -1018,6 +1018,12 @@ impl SearchSection<'_, '_> {
             .count()
             + self.number_errors;
         let can_save = dirty && errors == 0;
+        let autosave_note = |text: &'static str| {
+            div()
+                .truncate()
+                .debug_selector(|| format!("search-autosave:{text}"))
+                .child(text)
+        };
         // 저장하지 않은 편집을 버리는 동안에는 길게 눌러야 한다.
         let unsaved = view.search.has_unsaved_changes();
         let discard = |hold, label: &'static str, id: &'static str, kind, enabled, action| {
@@ -1059,8 +1065,12 @@ impl SearchSection<'_, '_> {
                             .truncate()
                             .debug_selector(|| "search-drops-comments".into())
                             .child("저장하면 주석, 서식이 정리됩니다")
+                    } else if stale {
+                        autosave_note("자동 저장 중단 | 다시 읽기 또는 덮어쓰기")
+                    } else if matches!(ready.status, Some(SearchStatus::Error(_))) {
+                        autosave_note("자동 저장 중단 | 다시 저장을 누르세요")
                     } else {
-                        div().truncate().child("바꾸면 바로 저장됩니다")
+                        autosave_note("바꾸면 바로 저장됩니다")
                     }),
             )
             .when(!self.composing && errors > 0, |row| {

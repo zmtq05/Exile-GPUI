@@ -17,9 +17,7 @@ use exile_core::settings::{
 use exile_platform::instance::{open_folder, open_url, reveal_file_or_folder};
 use gpui::{ClickEvent, Context, Div, canvas, div, prelude::*};
 
-use super::{
-    GuideTab, SettingsSection, SettingsWindow, SizeAnchor, editing::with_help,
-};
+use super::{GuideTab, SettingsSection, SettingsWindow, SizeAnchor, editing::with_help};
 use crate::copy::{action, feature, status};
 use crate::startup_messages::{LogDetail as _, NoPath, report_error};
 use crate::ui::{
