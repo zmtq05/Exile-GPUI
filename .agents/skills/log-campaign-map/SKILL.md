@@ -39,7 +39,7 @@ For a mutation check, use a scratch config with `INIT Init`, `NEXT Next`, and an
 
 ## Findings
 
-TLC가 상태 8,608개를 생성하고 서로 다른 1,568개를 검사했다. 깊이는 12다. 설정된 규칙 37개가 모두 통과했다.
+TLC가 상태 8,618개를 생성하고 서로 다른 1,571개를 검사했다. 깊이는 12다. 설정된 규칙 37개가 모두 통과했다.
 
 | Rule | Behavior checked and mutation |
 | --- | --- |
@@ -53,7 +53,7 @@ TLC가 상태 8,608개를 생성하고 서로 다른 1,568개를 검사했다. �
 | `NameLatchMatchesCurrentRun` | Checks the mismatch flag recorded by `EnterName`. Bypass the generation comparison in `EnterName`. `NameNoticeConsumesMatchingLatch` checks the actual modeled name update against the previous latch. |
 | `CachedVisitSuspendsRetainedRun` | Visiting a cached finished instance suspends the retained run. Remove the Outside transition or preserve the running and primed clock. |
 | `CampaignReplayHonorsQueuedPause` | The pause/split trace records 2 seconds total with a split at 2. The pause/resume trace records 6 seconds total with a split at 3. Skip the pause, skip the resume, or accept the toggle observed after cutoff. |
-| `PartialLineKeepsGeneration` | 부분 줄에 바이트를 더 붙일 때는 세대를 유지하고, 재개 경계의 부분 줄은 멈춤 세대로 표시한다. `ToggleReader`에서 재개한 세대로 표시하거나 읽던 줄을 그대로 두면 실패한다. |
+| `PartialLineKeepsGeneration` | 부분 줄에 바이트를 더 붙일 때는 세대를 유지하고, 재개할 때 파일이 줄 중간에서 끝나면(`reader.open`) 멈춤 세대의 줄을 남기고, 아니면 비운다. `ToggleReader`에서 재개한 세대로 표시하거나, 읽던 줄을 그대로 두거나, 줄 표시를 늘 지우면 실패한다. |
 | `DelimiterConsumesPartialLine` | 줄바꿈에서 부분 줄을 비우고 세대가 섞인 줄은 청크로 내보내지 않는다. |
 | `MapLocationMatchesClock` | The clock runs in the map. Outside, it is stopped and unprimed. A paused or finished run cannot be inside. |
 | `OutsideRunHasNoNameLatch` | Suspending a retained run clears its name latch. |

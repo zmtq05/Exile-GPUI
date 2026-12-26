@@ -83,6 +83,8 @@ export const step = (action, from, to) => {
       return "게임이 뒤로 감";
     case "RequestCancel":
       return "요청 취소";
+    case "ClickWrite":
+      return "복사 단추 누름 [번호 읽음]";
     case "QueueWrite":
       return "독립 쓰기를 대기열에 넣음";
     case "WriteSave":

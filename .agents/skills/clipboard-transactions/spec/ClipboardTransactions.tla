@@ -12,7 +12,7 @@
 (* on a background executor (PobWrite, set_private_text_if_sequence),      *)
 (* the game answering our Ctrl+C (GameWrite), loss of game foreground      *)
 (* (LoseForeground), anything that stops the request (RequestCancel), and  *)
-(* a Request::Write queued behind this request (QueueWrite, WriteSave,     *)
+(* a Request::Write behind this request (ClickWrite, QueueWrite, WriteSave, *)
 (* WritePublish).                                                          *)
 (*                                                                         *)
 (* Every action that touches the clipboard under Clipboard::open() is one  *)
@@ -57,7 +57,7 @@ VARIABLES
     extFresh,    \* ghost: current content is a foreign write made after our snapshot
     clobbered,   \* ghost: one of our writes destroyed such a foreign write
     gameArmed,   \* copy: the game received C down and may still write
-    wPhase,      \* "none" | "queued" | "saved" | "done": the queued Request::Write
+    wPhase,      \* "none" | "clicked" | "queued" | "saved" | "done": the queued Request::Write
     wSeq,        \* its seq: the number seen on request, moved only by advance_writes
     wLeft,
     wFresh,      \* ghost: current content is a foreign write made after that request
@@ -171,11 +171,19 @@ RequestCancel ==
     /\ UNCHANGED <<scen, phase, fg, outcome>> /\ UNCHANGED clipVars /\ UNCHANGED wVars
     /\ UNCHANGED sendVars /\ UNCHANGED txVars /\ UNCHANGED tiVars
 
-\* PasteWorker::write: the caller read sequence() at the click. The request waits in the FIFO.
-QueueWrite ==
+\* A copy button reads sequence() at the click and sends it in an event (map_info.rs, map_tracker.rs).
+ClickWrite ==
     /\ Game /\ wLeft > 0 /\ phase # "done"
-    /\ wLeft' = wLeft - 1 /\ wPhase' = "queued" /\ wSeq' = seq
+    /\ wLeft' = wLeft - 1 /\ wPhase' = "clicked" /\ wSeq' = seq
     /\ wFresh' = FALSE /\ wSnapFresh' = FALSE
+    /\ UNCHANGED <<scen, phase, fg, cancel, outcome>> /\ UNCHANGED clipVars
+    /\ UNCHANGED sendVars /\ UNCHANGED txVars /\ UNCHANGED tiVars
+
+\* PasteWorker::write puts the request in the FIFO with the number from the click. Until then
+\* advance_writes does not see it, so a change by the worker makes it skip.
+QueueWrite ==
+    /\ wPhase = "clicked" /\ wPhase' = "queued"
+    /\ UNCHANGED <<wSeq, wLeft, wFresh, wSnapFresh>>
     /\ UNCHANGED <<scen, phase, fg, cancel, outcome>> /\ UNCHANGED clipVars
     /\ UNCHANGED sendVars /\ UNCHANGED txVars /\ UNCHANGED tiVars
 
@@ -496,7 +504,7 @@ Next ==
     \/ Save \/ Publish \/ FinishWrite \/ CopyGate
     \/ SendStep \/ SendDone \/ Release
     \/ PasteRestore \/ CopyPoll \/ CopyRead \/ CopyRestore \/ FinishRestore
-    \/ QueueWrite \/ WriteSave \/ WritePublish
+    \/ ClickWrite \/ QueueWrite \/ WriteSave \/ WritePublish
     \/ TiStart \/ TiUserEdit \/ TiBlur \/ TiRefocus \/ TiWorker \/ TiApply
     \/ Done
 
@@ -507,7 +515,7 @@ TypeOK ==
     /\ scen \in {"paste", "copy", "text"}
     /\ clip \in Contents /\ snap \in Contents
     /\ clipKind \in {"owned", "ownerless", "ownerlessItem", "restorer"}
-    /\ wPhase \in {"none", "queued", "saved", "done"}
+    /\ wPhase \in {"none", "clicked", "queued", "saved", "done"}
     /\ held \subseteq {"Ctrl", "Key"}
     /\ pc \in 1..5
     /\ sendRun \in {"none", "Done", "Stopped", "Blocked"}

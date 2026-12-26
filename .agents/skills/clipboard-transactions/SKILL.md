@@ -25,11 +25,11 @@ description: "Model-check Exile-GPUI's clipboard transactions with TLA+/TLC: sna
   - `crates/platform/src/clipboard/mod.rs` `OUR_WRITE`, `OUR_SEQUENCE`, `is_our_current_write`, `matches_write_sequence`, `read_text_with_sequence` → `ourWrite`, `ourSeq`, `PasteRestoreGuard`, `CopyRead`
   - `crates/platform/src/send.rs` `run_steps` (키 누름 직전에 수정키가 눌려 있으면 취소하며, `RequestCancel`과 결과가 같다), `release_held` (`is_final_release`, `RELEASE_RETRIES`), `run_paste` (`sent_v`), `run_copy` (`sent_c`) → `SendStep`, `SendDone`, `Release`
   - `crates/app/src/paste.rs` `publish`, `perform` (`delivered` before `Blocked` before `cancel`), `perform_copy` (`seq0`, `observed_seq`, owner == game pid or ownerless item text while the game is foreground, `CopyReject`, `wait_copy` retry), `process` (reads `cancel` after the run: a delivered paste stays `Done`, a cancelled copy is always `CopyCancelled`), `retry_restore`, `Win32Backend::send` / `send_copy` `still_ok`, `PasteWorker::set_foreground` → `Publish`, `PasteResult`, `CopyGate`, `CopyPoll`, `CopyRead`, `FinishCopy`, `StillOk`, `LoseForeground`, `RequestCancel`. `cancel_view_requests`는 복사·검색·구매만 취소한다. 자동 검색·구매의 `current` 검사가 거짓이 되는 것도 `RequestCancel`로 본다. 복원 실패는 취소·복사 결과와 별도로 알린다.
-  - `crates/app/src/paste.rs` `PasteWorker::write` (number read at the click), `State::advance_writes` (called after the capture, publish, and restore), `perform_write` → `QueueWrite`, `AdvanceWrites`, `WriteSave`, `WritePublish`
+  - `crates/app/src/paste.rs` `PasteWorker::write` (number read at the click), `State::advance_writes` (called after the capture, publish, and restore), `perform_write` → `ClickWrite`, `QueueWrite`, `AdvanceWrites`, `WriteSave`, `WritePublish`
   - `crates/app/src/app/slots.rs` `CharacterEvent::CopyPob` (`set_private_text_if_sequence` on the background executor) → `PobWrite`
   - `crates/app/src/ui/text_input.rs` `TextInputClipboard`, `copy_selection(cut)` after the joined-line check, `paste` / `finish_paste`, `watch_clipboard_focus`, `clipboard_edit_is_current`, `notify_edit`, `edit` / `insert` / `fitting` (a result that does not fit leaves the text and the revision alone) → `TiStart`, `TiUserEdit`, `TiBlur`, `TiWorker`, `TiApply`
 - **Spec:** `.agents/skills/clipboard-transactions/spec/ClipboardTransactions.tla`
-- **Configs:** `spec/ClipboardTransactions.cfg` (all three scenarios, 140,205 states), `spec/ClipboardTransactionsFlow.cfg` (paste and text only, no PoB writer or queued write, 1,185 states, the smaller config)
+- **Configs:** `spec/ClipboardTransactions.cfg` (all three scenarios, 195,505 states), `spec/ClipboardTransactionsFlow.cfg` (paste and text only, no PoB writer or queued write, 1,185 states, the smaller config)
 - **View:** `spec/view.mjs`
 
 Move the sync commit forward only after you confirm that the spec still describes every covered function at the new commit.
@@ -50,7 +50,7 @@ java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -metadir "$env:TEMP\clipboar
 java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -metadir "$env:TEMP\clipboard-transactions-flow" -config ClipboardTransactionsFlow.cfg ClipboardTransactions.tla
 ```
 
-Run TLC from the `spec` folder: given a full path with `-config`, TLC 2.19 reports `File not found`. Keep `-metadir` outside the repo so no `states/` folder lands in the checkout. Expected result at the sync commit: `No error has been found`, 140,205 distinct states at depth 20 for the default config and 1,185 for Flow.
+Run TLC from the `spec` folder: given a full path with `-config`, TLC 2.19 reports `File not found`. Keep `-metadir` outside the repo so no `states/` folder lands in the checkout. Expected result at the sync commit: `No error has been found`, 195,505 distinct states at depth 21 for the default config and 1,185 for Flow.
 
 ## Status at sync commit
 
@@ -62,9 +62,10 @@ Guard mutations, each a one-line change to the spec, run with the default config
 |---|---|
 | Restore without any guard (`restore_saved` without `restore_when_current` / `is_current_text`) | `NeverClobberExternalClipboard` fails in 8 states |
 | Publish without the saved-sequence check (`set_private_text_if_sequence` ignores `saved_seq`) | `NeverClobberExternalClipboard` fails in 4 states: save, foreign write, publish |
-| Queued write ignores the number it was asked at (`perform_write` without `expected != opened`), or publishes without the saved-sequence check | `NeverClobberExternalClipboard` fails in 6 states |
-| `advance_writes` moves every queued write, not only those in `from` | `NeverClobberExternalClipboard` fails in 7 states |
-| `finish_restore` returns the number without the owner check | `NeverClobberExternalClipboard` fails in 12 states: a foreign write lands in the close/relock gap, and the queued write follows its number |
+| Queued write ignores the number it was asked at (`perform_write` without `expected != opened`), or publishes without the saved-sequence check | `NeverClobberExternalClipboard` fails in 7 states |
+| The number is read again when the request is queued | `NeverClobberExternalClipboard` fails in 7 states |
+| `advance_writes` moves every queued write, not only those in `from` | `NeverClobberExternalClipboard` fails in 8 states |
+| `finish_restore` returns the number without the owner check | `NeverClobberExternalClipboard` fails in 13 states: a foreign write lands in the close/relock gap, and the queued write follows its number |
 | Copy read accepts any owned content (no `owner == Some(pid)`) | `NeverClobberExternalClipboard` fails |
 | Ownerless content accepted without the item check (`looks_like_kakao_item`) | `NeverClobberExternalClipboard` fails: an ownerless foreign write lands after our Ctrl+C and the restore overwrites it |
 | Ownerless item text accepted without the foreground check | passes. Within the model the foreground check is a second guard; it only narrows the time in which another program's write could be taken for the game's. |

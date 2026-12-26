@@ -66,7 +66,7 @@ java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -config Win32HookCaptureFlow
 
 ## Mutations (each caught, then dropped)
 
-- `update_rect` turns on `dismiss_outside`, or `deactivate` clears the request instead of the ID -> `HeldMapNeverDismisses`.
+- `update_rect` turns on `dismiss_outside`, `deactivate` clears the request instead of the ID, or `outside` ignores `dismiss_outside` -> `HeldMapNeverDismisses`.
 - A key callback reads the scene without storing it in `State::scene` -> `BusySceneUsesLastRead` (checked alone; `PopupWheelPasses` fails first with the full config).
 - `handle_hook` drops Short and Release along with a stale press -> `OmniEndNotLost`.
 - 겹친 키를 먼저 놓은 뒤 두 번째 입력까지 지우거나 재진입 중 통과한 반복을 앱 몫으로 두면 `KeyDispositionExclusive`가 실패한다. 재진입 중 게임에 넘긴 Enter 누름을 보정이 계속 보유하면 `CalibrationOwnerStable`이 실패한다. 세 사본이 모두 TLC 종료 코드 12를 냈다.

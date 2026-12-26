@@ -44,11 +44,12 @@ PressOmni ==
 \* press::decide_by / decide_screen. Outcomes abstract already classified copy
 \* text and a valid Search fallback. Resolution is in the input handler turn.
 \* cap "direct" is a recognized passive tree, Betrayal or runeshaping screen.
-\* contextOK is FALSE when a completed capture no longer matches the live context,
-\* or when the mode or area changed since the press.
+\* contextOK is FALSE when a completed capture no longer matches the live context (omni_effect).
 \* It is also FALSE for a search fallback while the regex feature is off (lists_off)
 \* or no regex can be picked (open_all).
-Decide(r, contextOK) ==
+\* fresh is FALSE when the mode or area changed since the press. OmniTarget::validate then drops
+\* a purchase, but still shows a direct screen or opens search.
+Decide(r, contextOK, fresh) ==
     LET done == ClearJoin(r) IN
     IF r.copy = "none" THEN r
     ELSE IF r.copy = "item" THEN
@@ -63,36 +64,41 @@ Decide(r, contextOK) ==
     ELSE IF r.cap = "direct" THEN IF contextOK THEN CloseItemAndSearch(done) ELSE done
     ELSE IF r.join = "shortLong" /\ r.hold = "down" THEN r
     ELSE IF r.join = "shortLong" /\ r.hold = "long" THEN
-        \* A stale mode or area suppresses the purchase in OmniTarget::validate, whatever the capture gave.
-        IF ~contextOK THEN done ELSE CloseItem(done)
+        IF ~fresh \/ (r.cap = "screen" /\ ~contextOK) THEN done ELSE CloseItem(done)
     ELSE IF r.cap = "error" \/ ~contextOK THEN done
     ELSE [CloseMenu(done) EXCEPT !.menu = "search", !.hook = "prepSearch", !.searchGuard = TRUE,
                                  !.escFront = FALSE]
 
-JoinDecision(r, contextOK) ==
-    LET result == Decide(r, contextOK) IN
+JoinDecision(r, contextOK, fresh) ==
+    LET result == Decide(r, contextOK, fresh)
+        purchase == r.join = "shortLong" /\ r.hold = "long" /\ r.cap \notin {"none", "direct"}
+    IN
     [state |-> result, error |-> NoFault(
         /\ (r.copy = "gem" /\ r.hold = "down" => result.join # "idle")
         /\ (r.copy = "empty" /\ r.cap = "none" => result.join # "idle")
         /\ (r.copy = "empty" /\ r.cap \notin {"none", "direct"} /\ r.join = "shortLong" /\ r.hold = "down"
             => result.join # "idle")
         /\ (r.copy = "empty" /\ r.cap = "direct" => result.join = "idle" /\ result.menu # "search")
-        /\ (r.copy = "empty" /\ ~contextOK => result.menu = r.menu)
+        /\ (r.copy = "empty" /\ r.cap = "direct" /\ contextOK
+            => result.menu = CloseItemAndSearch(r).menu)
+        /\ (r.copy = "empty" /\ purchase /\ (~fresh \/ (r.cap = "screen" /\ ~contextOK))
+            => result.menu = r.menu)
+        /\ (r.copy = "empty" /\ ~purchase /\ ~contextOK => result.menu = r.menu)
         /\ (r.copy = "empty" /\ ~contextOK => result.menu # "search"),
         "join")]
 
-CopyResult(kind, sameId, current, contextOK) ==
+CopyResult(kind, sameId, current, contextOK, fresh) ==
     /\ LiveGate /\ m.join # "idle" /\ m.copy = "none"
     /\ sameId /\ current
     /\ IF kind = "failed" THEN Update(ClearJoin(m), NoFault(sameId /\ current, "copy"))
-       ELSE LET d == JoinDecision([m EXCEPT !.copy = kind], contextOK) IN
+       ELSE LET d == JoinDecision([m EXCEPT !.copy = kind], contextOK, fresh) IN
             Update(d.state, IF sameId /\ current THEN d.error ELSE "copy")
 
-CopyItem == CopyResult("item", TRUE, TRUE, TRUE)
-CopyEmpty == \E ctx \in (IF FlowOnly THEN {TRUE} ELSE BOOLEAN): CopyResult("empty", TRUE, TRUE, ctx)
+CopyItem == CopyResult("item", TRUE, TRUE, TRUE, TRUE)
+CopyEmpty == \E ctx, fresh \in (IF FlowOnly THEN {TRUE} ELSE BOOLEAN): CopyResult("empty", TRUE, TRUE, ctx, fresh)
 OtherCopy ==
     /\ ~FlowOnly
-    /\ \E kind \in {"gem", "map", "other", "failed"}: CopyResult(kind, TRUE, TRUE, TRUE)
+    /\ \E kind \in {"gem", "map", "other", "failed"}: CopyResult(kind, TRUE, TRUE, TRUE, TRUE)
 
 \* CalibrationPhase::take_reply consumes matching stale IDs without opening the editor.
 \* MenuState::complete_capture accepts only the waiting press in the current epoch.
@@ -100,30 +106,30 @@ CalibrationRoute(sameId) == m.calibration /\ sameId
 DetectRoute(sameId, current) ==
     /\ ~CalibrationRoute(sameId)
     /\ LiveGate /\ m.join # "idle" /\ sameId /\ current /\ m.cap = "none"
-CaptureResult(kind, sameId, current, contextOK) ==
+CaptureResult(kind, sameId, current, contextOK, fresh) ==
     /\ DetectRoute(sameId, current)
-    /\ LET d == JoinDecision([m EXCEPT !.cap = kind], contextOK) IN
+    /\ LET d == JoinDecision([m EXCEPT !.cap = kind], contextOK, fresh) IN
        Update(d.state, IF sameId /\ current /\ m.cap = "none" /\ ~m.calibration
                        THEN d.error ELSE "detect")
 
-CaptureScreen == \E ctx \in (IF FlowOnly THEN {TRUE} ELSE BOOLEAN): CaptureResult("screen", TRUE, TRUE, ctx)
-CaptureDirect == ~FlowOnly /\ \E ctx \in BOOLEAN: CaptureResult("direct", TRUE, TRUE, ctx)
-CaptureError == ~FlowOnly /\ \E ctx \in BOOLEAN: CaptureResult("error", TRUE, TRUE, ctx)
+CaptureScreen == \E ctx, fresh \in (IF FlowOnly THEN {TRUE} ELSE BOOLEAN): CaptureResult("screen", TRUE, TRUE, ctx, fresh)
+CaptureDirect == ~FlowOnly /\ \E ctx, fresh \in BOOLEAN: CaptureResult("direct", TRUE, TRUE, ctx, fresh)
+CaptureError == ~FlowOnly /\ \E ctx, fresh \in BOOLEAN: CaptureResult("error", TRUE, TRUE, ctx, fresh)
 StaleReply ==
     /\ ~FlowOnly
     /\ \E sameId, current \in BOOLEAN:
        /\ ~(sameId /\ current)
-       /\ (CopyResult("empty", sameId, current, TRUE) \/ CaptureResult("screen", sameId, current, TRUE))
+       /\ (CopyResult("empty", sameId, current, TRUE, TRUE) \/ CaptureResult("screen", sameId, current, TRUE, TRUE))
 
-HoldResult(h, timer, contextOK) ==
+HoldResult(h, timer, contextOK, fresh) ==
     /\ LiveGate /\ m.join # "idle" /\ m.hold = "down"
     /\ ~m.calibration
     /\ (~timer \/ (m.join = "immediate" /\ m.copy = "gem" /\ h = "long"))
-    /\ LET d == JoinDecision([m EXCEPT !.hold = h], contextOK) IN
+    /\ LET d == JoinDecision([m EXCEPT !.hold = h], contextOK, fresh) IN
        Update(d.state, IF ~timer \/ (m.join = "immediate" /\ m.copy = "gem" /\ h = "long")
                        THEN d.error ELSE "hold")
-ReleaseOmni == ~FlowOnly /\ \E h \in {"short", "long"}, ctx \in BOOLEAN: HoldResult(h, FALSE, ctx)
-OmniDeadline == ~FlowOnly /\ HoldResult("long", TRUE, TRUE)
+ReleaseOmni == ~FlowOnly /\ \E h \in {"short", "long"}, ctx, fresh \in BOOLEAN: HoldResult(h, FALSE, ctx, fresh)
+OmniDeadline == ~FlowOnly /\ HoldResult("long", TRUE, TRUE, TRUE)
 
 \* Calibration editor is abstracted as completion. Revision rebase preserves
 \* FullClient and invalidation discards detection. ID and epoch are independent.
@@ -342,12 +348,12 @@ EscapeTakesFrontWindow ==
     [][m.escFront /\ m.menu # "none" => ~EscapeDismiss]_vars
 
 CopyDelivered(kind) ==
-    \E sameId, current, contextOK \in BOOLEAN: CopyResult(kind, sameId, current, contextOK)
+    \E sameId, current, contextOK, fresh \in BOOLEAN: CopyResult(kind, sameId, current, contextOK, fresh)
 AnyCopyDelivered ==
     \E kind \in {"item", "empty", "gem", "map", "other", "failed"}: CopyDelivered(kind)
 DetectionDelivered ==
-    \E kind \in {"screen", "direct", "error"}, sameId, current, contextOK \in BOOLEAN:
-        CaptureResult(kind, sameId, current, contextOK)
+    \E kind \in {"screen", "direct", "error"}, sameId, current, contextOK, fresh \in BOOLEAN:
+        CaptureResult(kind, sameId, current, contextOK, fresh)
 HoldDelivered == ReleaseOmni \/ OmniDeadline
 
 RecallClearsJoin == [][RecallMap => m'.join = "idle"]_vars
@@ -389,7 +395,7 @@ ClassifiedCopySelectsOutcome ==
 \* A recognized direct screen resolves on the empty copy without waiting for the hold.
 DirectScreenSkipsHold ==
     [][((CopyDelivered("empty") /\ m.cap = "direct")
-        \/ (m.copy = "empty" /\ (\E ctx \in BOOLEAN: CaptureResult("direct", TRUE, TRUE, ctx)))) =>
+        \/ (m.copy = "empty" /\ (\E ctx, fresh \in BOOLEAN: CaptureResult("direct", TRUE, TRUE, ctx, fresh)))) =>
         /\ m'.join = "idle"
         /\ m'.menu # "search"]_vars
 
@@ -398,7 +404,7 @@ DirectScreenSkipsHold ==
 LongHoldSkipsSearch ==
     [][(m.join = "shortLong" /\
         ((m.hold = "long" /\ (CopyDelivered("empty") \/ (DetectionDelivered /\ m.copy = "empty")))
-         \/ (m.copy = "empty" /\ (\E contextOK \in BOOLEAN: HoldResult("long", FALSE, contextOK))))) =>
+         \/ (m.copy = "empty" /\ (\E contextOK, fresh \in BOOLEAN: HoldResult("long", FALSE, contextOK, fresh))))) =>
         m'.menu \in {m.menu, CloseItem(m).menu}]_vars
 
 \* Even a stale reply with the matching ID retires the pending request.

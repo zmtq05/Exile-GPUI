@@ -9,7 +9,7 @@ Init ==
     /\ lane = "start"
     /\ departure = [step |-> 1, paused |-> FALSE, primed |-> 0, elapsed |-> 0, split |-> -1]
     /\ reader = [gen |-> 0, partial |-> -1, chunk |-> -1, mixed |-> FALSE,
-                 deliveredMixed |-> FALSE]
+                 deliveredMixed |-> FALSE, open |-> FALSE]
     /\ map = [run |-> 0, key |-> "", location |-> "outside", paused |-> FALSE,
               running |-> FALSE, primed |-> FALSE, illegalTick |-> FALSE,
               awaiting |-> 0, nameFrom |-> 0, nameNotices |-> {}, latchMismatch |-> FALSE,
@@ -31,12 +31,13 @@ Choose(s) ==
     /\ UNCHANGED <<reader, map, campaign, replay, departure, login>>
 
 \* 재개하면 읽던 줄을 버리고 파일 끝에서 다시 시작한다. 파일이 줄 중간에서 끝나면(open)
-\* 멈춘 동안 쓴 줄이어도 멈춤 세대로 표시한다.
+\* 멈춘 동안 쓴 줄이어도 멈춤 세대로 표시한다. reader.open은 마지막 재개 지점의 파일 상태다.
 ToggleReader ==
     /\ lane = "reader"
     /\ reader.gen < 2
     /\ \E open \in BOOLEAN :
         reader' = [reader EXCEPT !.gen = @ + 1,
+                      !.open = reader.gen = 1 /\ open,
                       !.partial = IF reader.gen = 0 THEN @ ELSE IF open THEN 1 ELSE -1]
     /\ UNCHANGED <<lane, map, campaign, replay, departure, login>>
 
@@ -381,13 +382,13 @@ InboxPreservesOrder ==
               = <<"close", "applied">> \o (IF replay.sent THEN <<"switch">> ELSE <<>>)
         /\ Len(replay.incoming) = replay.left + (IF replay.sent THEN 1 ELSE 0)
 
-\* Extending an unfinished line cannot relabel its first bytes, and a line left open at the
-\* resume point never counts as a line of the resumed generation.
+\* Extending an unfinished line cannot relabel its first bytes. A file that ends mid-line at the
+\* resume point leaves a pause-generation line, so its rest is dropped; a finished one leaves none.
 PartialLineKeepsGeneration ==
     /\ [][(ReadPrefix /\ reader.partial # -1) =>
            reader'.partial = reader.partial]_vars
     /\ [][(ToggleReader /\ reader.gen = 1) =>
-           reader'.partial \in {-1, reader.gen}]_vars
+           reader'.partial = (IF reader'.open THEN reader.gen ELSE -1)]_vars
 
 \* A newline consumes the partial line; a mixed-generation line is discarded.
 DelimiterConsumesPartialLine ==
