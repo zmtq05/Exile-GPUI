@@ -1,7 +1,7 @@
 use crate::{
     datapack::{DataPack, GemColor, GemEntry, GemKind},
     ids::GemId,
-    pob::{PobGem, SkillSet},
+    pob::{PobGem, SkillSet, gems::gem_key},
     regex::{RegexError, korean_gem_regex},
 };
 
@@ -72,6 +72,8 @@ pub fn for_set<'a>(
             None => gem.required_level <= max,
         })
     };
+    let acquired: std::collections::HashSet<_> =
+        acquired.iter().map(|id| gem_key(id, pack)).collect();
     let mut groups = Vec::new();
     let mut all_targets = Vec::new();
     let mut has_candidates_of_kind = false;
@@ -86,7 +88,9 @@ pub fn for_set<'a>(
                 };
                 let matches = kind_matches(gem, kind);
                 has_candidates_of_kind |= matches;
-                matches && (!only_eligible || (reaches_level(id, gem) && !acquired.contains(id)))
+                matches
+                    && (!only_eligible
+                        || (reaches_level(id, gem) && !acquired.contains(&gem_key(id, pack))))
             })
             .peekable();
         if targets.peek().is_none() {
@@ -115,8 +119,12 @@ pub fn for_set<'a>(
         let cuttable = |entry: &PobGem, gem: &GemEntry| {
             kind_matches(gem, kind) && entry.gem.as_ref().is_some_and(|id| reaches_level(id, gem))
         };
-        let is_acquired =
-            |entry: &PobGem| entry.gem.as_ref().is_some_and(|id| acquired.contains(id));
+        let is_acquired = |entry: &PobGem| {
+            entry
+                .gem
+                .as_ref()
+                .is_some_and(|id| acquired.contains(&gem_key(id, pack)))
+        };
         let make_row = |entry: &'a PobGem, gem: Option<&GemEntry>, acquired, cuttable| CutGem {
             id: entry.gem.as_ref(),
             acquired,

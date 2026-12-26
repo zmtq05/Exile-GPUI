@@ -584,6 +584,7 @@ impl RuntimeSlot {
         guide_enabled: bool,
         notices: &mut Vec<UiNotice>,
     ) -> Result<Self, String> {
+        acquire::restore_gem_keys(&mut state, pack);
         if let Some(pob) = &pob {
             if state.tree_selection.is_empty() {
                 // 저장된 선택이 없으면 가져올 때처럼 모든 트리를 고른다.

@@ -49,6 +49,82 @@ fn import_session(pack: DataPack) -> Session {
 }
 
 #[test]
+fn restored_vaal_choices_follow_the_regular_gem_without_overwriting_it() {
+    use exile_core::{datapack::NameEntry, state::GemChoice};
+    let mut pack = mini_pack();
+    let gem = pack.gems[&GemId::from("Metadata/Items/Gems/SkillGemFireball")].clone();
+    for (id, en) in [
+        ("vaal", "Vaal Impurity of Fire"),
+        ("base", "Purity of Fire"),
+    ] {
+        pack.gems.insert(id.into(), gem.clone());
+        pack.names.gems.insert(
+            id.into(),
+            NameEntry {
+                en: en.into(),
+                ko: en.into(),
+            },
+        );
+    }
+    for explicit in [false, true] {
+        let mut state = SlotState::default();
+        state.acquired.push("vaal".into());
+        state.gem_choices.insert("vaal".into(), GemChoice::Skip);
+        if explicit {
+            state.acquired.push("base".into());
+            state.gem_choices.insert("base".into(), GemChoice::Act(3));
+        }
+        let loaded = Loaded {
+            value: state,
+            writable: true,
+            notices: vec![],
+        };
+        let bank = SlotBank::new([(1, loaded)].into(), 1, &pack, &valid_guide()).unwrap();
+        let state = &bank.current().state;
+        assert_eq!(state.acquired, [GemId::from("base")]);
+        let choice = if explicit {
+            GemChoice::Act(3)
+        } else {
+            GemChoice::Skip
+        };
+        assert_eq!(state.gem_choices, [("base".into(), choice)].into());
+    }
+}
+
+#[test]
+fn toggling_a_merged_penetration_support_unchecks_the_other_id() {
+    use exile_core::datapack::NameEntry;
+    let mut pack = mini_pack();
+    pack.meta.game = Game::Poe2;
+    let cold = GemId::from("Metadata/Items/Gems/SupportGemColdPenetration");
+    let current = GemId::from("Metadata/Items/Gems/SupportGemElementalPenetration");
+    for id in [&cold, &current] {
+        pack.names.gems.insert(
+            id.clone(),
+            NameEntry {
+                en: "Elemental Penetration".into(),
+                ko: "원소 관통".into(),
+            },
+        );
+    }
+    let mut session = import_session(pack);
+    session.toggle_purchase(&cold).unwrap();
+    session.toggle_purchase(&current).unwrap();
+    assert!(
+        session.active_state().acquired.is_empty(),
+        "{:?}",
+        session.active_state().acquired
+    );
+    session.set_acquired(&current, true).unwrap();
+    session.set_acquired(&cold, false).unwrap();
+    assert!(
+        session.active_state().acquired.is_empty(),
+        "{:?}",
+        session.active_state().acquired
+    );
+}
+
+#[test]
 fn import_summary_reports_availability_or_just_success_without_a_build() {
     let counts = AvailabilityCounts {
         yes: 2,

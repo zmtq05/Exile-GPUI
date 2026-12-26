@@ -1,6 +1,7 @@
 use exile_core::{
     guide::{Conditions, visible_steps},
     ids::{GemId, OfferId},
+    pob::gems::gem_key,
     progress::Progress,
     state::{GemChoice, SlotState, validate_skill_selection, validate_tree_selection},
 };
@@ -296,8 +297,17 @@ impl Session {
         true
     }
 
+    fn acquired_index(&self, gem: &GemId) -> Option<usize> {
+        let key = gem_key(gem, &self.pack);
+        self.active_state()
+            .acquired
+            .iter()
+            .position(|id| gem_key(id, &self.pack) == key)
+    }
+
     pub fn set_acquired(&mut self, gem: &GemId, acquired: bool) -> Result<(), UiNotice> {
-        self.edit_acquisition(|runtime| Ok(set_gem_acquired(runtime, gem, acquired)))
+        let index = self.acquired_index(gem);
+        self.edit_acquisition(|runtime| Ok(set_gem_acquired(runtime, gem, index, acquired)))
     }
 
     pub(crate) fn acquire_purchases<'a>(
@@ -313,9 +323,9 @@ impl Session {
     }
 
     pub(crate) fn toggle_purchase(&mut self, gem: &GemId) -> Result<(), UiNotice> {
+        let index = self.acquired_index(gem);
         self.apply_acquisition_edit(true, |runtime| {
-            let checked = runtime.state.acquired.contains(gem);
-            Ok(set_gem_acquired(runtime, gem, !checked))
+            Ok(set_gem_acquired(runtime, gem, index, index.is_none()))
         })
     }
 
@@ -375,9 +385,14 @@ impl Session {
     }
 }
 
-fn set_gem_acquired<'a>(runtime: &mut RuntimeSlot, gem: &GemId, acquired: bool) -> EditUndo<'a> {
+fn set_gem_acquired<'a>(
+    runtime: &mut RuntimeSlot,
+    gem: &GemId,
+    index: Option<usize>,
+    acquired: bool,
+) -> EditUndo<'a> {
     let gems = &mut runtime.state.acquired;
-    match (gems.iter().position(|value| value == gem), acquired) {
+    match (index, acquired) {
         (None, true) => {
             let before = gems.len();
             gems.push(gem.clone());
@@ -385,8 +400,8 @@ fn set_gem_acquired<'a>(runtime: &mut RuntimeSlot, gem: &GemId, acquired: bool) 
         }
         (Some(index), false) => EditUndo::Removed {
             index,
+            offer: runtime.state.claimed_rewards.remove(&gems[index]),
             gem: gems.remove(index),
-            offer: runtime.state.claimed_rewards.remove(gem),
         },
         _ => EditUndo::Unchanged,
     }
