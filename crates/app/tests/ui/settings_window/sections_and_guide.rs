@@ -1496,7 +1496,10 @@ fn copied_colors_last_only_while_the_clipboard_is_unchanged() {
     let (reader, writer) = (board.clone(), board.clone());
     opened.cx.update(|_, cx| {
         cx.set_global(TextInputClipboard::new(
-            move || Some(reader.lock().unwrap().clone()),
+            move || {
+                let (seq, text) = reader.lock().unwrap().clone();
+                Ok((seq, Some(text)))
+            },
             move |text| {
                 let mut board = writer.lock().unwrap();
                 *board = (board.0 + 1, text);

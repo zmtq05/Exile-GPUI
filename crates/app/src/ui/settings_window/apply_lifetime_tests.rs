@@ -3214,7 +3214,11 @@ fn delayed_paste(
         ));
     });
     move |cx: &mut VisualTestContext, result| {
-        send.try_send(result).unwrap();
+        let read = match result {
+            Some((sequence, text)) => Ok((sequence, Some(text))),
+            None => Err(exile_platform::clipboard::ClipboardError::Open),
+        };
+        send.try_send(read).unwrap();
         release.try_send(()).unwrap();
         cx.run_until_parked();
     }
@@ -4830,6 +4834,43 @@ fn guide_import_refuses_a_folder_the_pack_update_deletes() {
         let after = std::fs::read_to_string(written).ok();
         let kept = after.as_deref() == existing.then_some(act);
         assert_eq!(kept, refused, "{folder}");
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn guide_import_distinguishes_open_failure_from_empty_clipboard() {
+    let mut app = TestAppContext::single();
+    let (path, settings, session) = setup(&mut app, "guide-import-open", |_| Ok(()));
+    let handle = open_window(&mut app, &settings, &session);
+    app.write_to_clipboard(ClipboardItem::new_string(String::new()));
+    for (failed, message) in [
+        (false, "클립보드에 가이드가 없습니다"),
+        (true, "클립보드를 읽지 못했습니다. 다시 시도하세요"),
+    ] {
+        if failed {
+            app.update(|cx| {
+                cx.set_global(super::TextInputClipboard::new(
+                    || Err(exile_platform::clipboard::ClipboardError::Open),
+                    |_| async { panic!("unexpected clipboard write") },
+                ))
+            });
+        }
+        handle
+            .update(&mut app, |view, _, cx| view.transfer_guide(true, cx))
+            .unwrap();
+        app.run_until_parked();
+        if failed {
+            app.update(|cx| drop(cx.remove_global::<super::TextInputClipboard>()));
+            app.run_until_parked();
+        }
+        handle
+            .read_with(&app, |view, _| {
+                let error = view.shortcut_error.as_deref().unwrap();
+                assert!(error.contains(message), "{error}");
+                assert!(view.guide_transfer_done.is_none());
+            })
+            .unwrap();
     }
     std::fs::remove_file(path).unwrap();
 }

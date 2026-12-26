@@ -350,6 +350,14 @@ fn clipboard_public_write_and_privacy_aware_read() {
         write_public_with("외부 개인정보", &[(exclude, &[1])]);
         assert_eq!(try_read_text().unwrap(), (sequence(), None));
 
+        {
+            let mut open = Clipboard::open();
+            open.clear();
+            // 뒤따르는 낮은 서로게이트가 없는 UTF-16.
+            open.put(CF_UNICODETEXT.0.into(), &[0, 0xd8, 0, 0]);
+        }
+        assert!(matches!(try_read_text(), Err(ClipboardError::Read)));
+
         let text = "가😀나";
         assert_ne!(write_text(text).unwrap(), 0);
         let published = sequence();

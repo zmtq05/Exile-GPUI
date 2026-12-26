@@ -32,7 +32,8 @@ pub struct TextInputClipboard {
     worker: RefCell<Option<BoxFuture<'static, ()>>>,
 }
 
-type PasteRead = oneshot::Receiver<Option<(u32, String)>>;
+type ClipboardRead = Result<(u32, Option<String>), clipboard::ClipboardError>;
+type PasteRead = oneshot::Receiver<ClipboardRead>;
 
 #[derive(Default)]
 struct PendingPaste {
@@ -46,17 +47,16 @@ enum PasteStep {
 }
 
 enum ClipboardJob {
-    Read(oneshot::Sender<Option<(u32, String)>>),
+    Read(oneshot::Sender<ClipboardRead>),
     Write(String, oneshot::Sender<Option<u32>>),
 }
 
 impl Global for TextInputClipboard {}
 
 impl TextInputClipboard {
-    /// `read`는 클립보드 번호와 글을, `write`는 쓴 뒤의 번호를 돌려준다. 번호는 내용이 바뀔
-    /// 때마다 달라진다. 실패하면 둘 다 `None`이다.
+    /// 읽기는 번호와 글(없으면 None)을, 쓰기는 성공한 경우 새 번호를 돌려준다.
     pub fn new<F>(
-        read: impl Fn() -> Option<(u32, String)> + Send + 'static,
+        read: impl Fn() -> ClipboardRead + Send + 'static,
         write: impl Fn(String) -> F + Send + 'static,
     ) -> Self
     where
@@ -82,11 +82,13 @@ impl TextInputClipboard {
     }
 
     pub(crate) fn platform() -> Self {
-        Self::new(read_clipboard, |text| async move {
+        Self::new(clipboard::try_read_text, |text| async move {
             let written = clipboard::write_text(&text).ok()?;
             // 클립보드를 닫을 때 번호가 한 번 더 바뀌므로, 붙여넣을 때 볼 번호를 다시 읽는다.
             Some(
-                read_clipboard()
+                clipboard::try_read_text()
+                    .ok()
+                    .and_then(|(seq, text)| text.map(|text| (seq, text)))
                     .filter(|(_, current)| *current == text)
                     .map_or(written, |(sequence, _)| sequence),
             )
@@ -97,16 +99,8 @@ impl TextInputClipboard {
         if let Some(worker) = self.worker.borrow_mut().take() {
             cx.background_executor().spawn(worker).detach();
         }
-        if let Err(error) = self.jobs.try_send(job) {
-            match error.into_inner() {
-                ClipboardJob::Read(result) => {
-                    let _ = result.send(None);
-                }
-                ClipboardJob::Write(_, result) => {
-                    let _ = result.send(None);
-                }
-            }
-        }
+        // 가득 찬 큐에서 요청이 버려지면 응답 채널도 닫힌다.
+        let _ = self.jobs.try_send(job);
     }
 
     fn write(&self, text: String, cx: &App) -> oneshot::Receiver<Option<u32>> {
@@ -130,7 +124,9 @@ impl TextInputClipboard {
         }
     }
 
-    pub(super) fn read_text(cx: &mut App) -> impl Future<Output = Option<String>> + use<> {
+    pub(super) fn read_text(
+        cx: &mut App,
+    ) -> impl Future<Output = Result<Option<String>, clipboard::ClipboardError>> + use<> {
         let read = if let Some(io) = cx.try_global::<Self>() {
             let (result, text) = oneshot::channel();
             io.submit(ClipboardJob::Read(result), cx);
@@ -140,16 +136,14 @@ impl TextInputClipboard {
         };
         async move {
             match read {
-                Ok(text) => text,
-                Err(text) => text.await.ok().flatten().map(|(_, text)| text),
+                Ok(text) => Ok(text),
+                Err(text) => text
+                    .await
+                    .unwrap_or(Err(clipboard::ClipboardError::Open))
+                    .map(|(_, text)| text),
             }
         }
     }
-}
-
-fn read_clipboard() -> Option<(u32, String)> {
-    let (sequence, text) = clipboard::try_read_text().ok()?;
-    Some((sequence, text?))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -772,7 +766,10 @@ impl TextInput {
         cx.spawn_in(window, async move |input, cx| {
             let mut read = text;
             loop {
-                let result = read.await.ok().flatten();
+                let result = match read.await {
+                    Ok(Ok((sequence, Some(text)))) => Some((sequence, text)),
+                    _ => None,
+                };
                 let next = cx.update(|window, cx| {
                     input.update(cx, |input, cx| {
                         if !input.clipboard_edit_is_current(revision, window) {

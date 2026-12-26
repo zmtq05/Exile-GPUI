@@ -183,11 +183,11 @@ pub fn read_text() -> Option<String> {
     try_read_text().ok()?.1
 }
 
-/// 클립보드를 열지 못하면 오류, 열었으면 검사한 번호와 읽을 수 있는 글자를 반환한다.
+/// 클립보드를 열거나 허용된 글자를 읽지 못하면 오류, 열었으면 검사한 번호와 읽을 수 있는 글자를 반환한다.
 pub fn try_read_text() -> Result<(u32, Option<String>), ClipboardError> {
     let _open = Clipboard::open()?;
     let text = if may_read_current().unwrap_or(false) {
-        read_open_text().ok().flatten()
+        read_open_text()?
     } else {
         None
     };

@@ -208,8 +208,9 @@ impl SettingsWindow {
             };
             let result = match clipboard {
                 Some(read) => match read.await {
-                    Some(text) => background.spawn(async move { run(Some(text)) }).await,
-                    None => Err(ImportError::NoGuide.to_string()),
+                    Ok(Some(text)) => background.spawn(async move { run(Some(text)) }).await,
+                    Ok(None) => Err(ImportError::NoGuide.to_string()),
+                    Err(_) => Err(crate::copy::notice::CLIPBOARD_READ_FAILED.to_owned()),
                 }
                 .map_err(|reason| format!("{label} 실패: {reason}")),
                 None => match background.spawn(async move { run(None) }).await {

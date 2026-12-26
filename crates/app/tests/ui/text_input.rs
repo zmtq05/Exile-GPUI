@@ -333,7 +333,7 @@ fn install_clipboard_reader(
         cx.set_global(TextInputClipboard::new(
             move || {
                 recorded.fetch_add(1, Ordering::Relaxed);
-                text.map(|text| (1, text.to_owned()))
+                Ok((1, text.map(str::to_owned)))
             },
             |_| async { panic!("unexpected clipboard write") },
         ));
@@ -379,7 +379,7 @@ fn platform_clipboard_orders_writes_and_reads_across_fields() {
     let (release, gate) = async_channel::bounded::<()>(1);
     app.update(|cx| {
         cx.set_global(TextInputClipboard::new(
-            move || Some((1, read_clipboard.lock().unwrap().clone())),
+            move || Ok((1, Some(read_clipboard.lock().unwrap().clone()))),
             move |text| {
                 let clipboard = write_clipboard.clone();
                 let gate = gate.clone();
