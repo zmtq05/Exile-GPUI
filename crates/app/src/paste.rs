@@ -913,7 +913,9 @@ fn publish<B: PasteBackend>(
     let (saved, [opened, saved_seq]) = backend
         .save_with_sequence()
         .map_err(|error| PasteFailure::Failed(error.to_string()))?;
-    lock(run.shared).advance_writes(&[opened], saved_seq);
+    if opened != saved_seq {
+        lock(run.shared).advance_writes(&[opened], saved_seq);
+    }
     let Some(pid) = target.filter(|&pid| !cancelled() && backend.game_foreground(pid)) else {
         return Err(PasteFailure::Cancelled);
     };
@@ -1129,7 +1131,9 @@ fn perform_copy(
     let (saved, [opened, seq0]) = backend
         .save_with_sequence()
         .map_err(CopyFailure::Clipboard)?;
-    lock(run.shared).advance_writes(&[opened], seq0);
+    if opened != seq0 {
+        lock(run.shared).advance_writes(&[opened], seq0);
+    }
     let Some(pid) = target.filter(|&pid| !cancelled() && backend.game_foreground(pid)) else {
         return Err(CopyFailure::Cancelled);
     };
@@ -1240,7 +1244,9 @@ fn perform_write(
     let (saved, [opened, saved_seq]) = backend
         .save_with_sequence()
         .map_err(|error| error.to_string())?;
-    lock(shared).advance_writes(&[opened], saved_seq);
+    if opened != saved_seq {
+        lock(shared).advance_writes(&[opened], saved_seq);
+    }
     if expected == 0 || expected != opened {
         return Ok(None);
     }
