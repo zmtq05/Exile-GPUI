@@ -1,28 +1,22 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "36ab91274b88c07d2bcdc73a6e6ae66f",
+  "request_id": "f2bd95080915c5a4db27a370ac79ac7a",
   "pr_number": 359,
-  "head_sha": "59e2d29f52d01b7a2a2e47455deb9b61c16069de",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `59e2d29`\n\n독립 리뷰어 두 명이 검토했습니다. P2 지적 1건, P3 지적 2건입니다.",
+  "head_sha": "2ef2e0163b9ebbec5cc7052d0a4dda542005d97e",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `2ef2e01`\n\n이전 지적 3건은 미해결이며, PoB 자동 단계 반영은 수정 범위에서 제외됐습니다. 독립 리뷰어 두 명이 검토했으며 신규 P2 지적 1건, P3 지적 1건입니다.",
   "comments": [
     {
-      "path": "crates/app/src/session/guide.rs",
-      "line": 299,
+      "path": "crates/app/src/app/coordinator/menu/effects.rs",
+      "line": 99,
       "side": "RIGHT",
-      "body": "**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  재시작 후 다른 캐릭터의 보상이 기존 슬롯에 기록될 수 있습니다**\n\n가이드를 끈 상태에서 확인된 캐릭터 A의 슬롯을 저장한 뒤, 추적하지 않는 캐릭터 B로 게임을 진행하며 앱을 다시 시작하면 저장된 A의 이름만으로 캐릭터 확인 상태가 복원됩니다. 실제 접속 캐릭터의 이름이 로그에 나타나기 전에 B가 이름 없는 영구 보상을 획득하면 그 보상이 A의 슬롯에 기록될 수 있습니다."
+      "body": "**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  맵 정보를 연 뒤 취소한 검색이 뒤늦게 실행될 수 있습니다**\n\n만능 키의 복사와 화면 인식 결과를 기다리는 동안 맵 정보 불러오기를 실행하면 이미 제출된 붙여넣기 작업만 취소됩니다. 아직 결과를 결합 중인 검색 요청은 유효한 상태로 남으므로, 맵 정보 창을 연 뒤 늦게 도착한 결과가 자동 검색과 붙여넣기를 실행할 수 있습니다."
     },
     {
-      "path": "crates/app/src/session/mod.rs",
-      "line": 768,
+      "path": "crates/app/src/ui/gem_cut.rs",
+      "line": 287,
       "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  슬롯을 확인할 때 이미 도달한 PoB 트리 단계가 반영되지 않을 수 있습니다**\n\n슬롯 선택을 기다리는 동안 캐릭터가 다음 PoB 자동 단계의 레벨에 도달하고 같은 슬롯을 다시 선택하면, 관측된 레벨만 저장되고 일반 레벨업의 자동 단계 전환은 실행되지 않습니다. 이후 트리는 이전 단계에 남으며 이미 도달한 레벨의 단계가 다음 레벨업 대상에서도 제외될 수 있습니다."
-    },
-    {
-      "path": "crates/app/src/session/guide.rs",
-      "line": 651,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  로그 경로 변경 후 이전 도서관의 상점 정규식이 사용될 수 있습니다**\n\n이전에 도서관을 방문한 상태로 실행 중 로그 경로를 변경하면, 새 로그에서 현재 지역을 읽기 전에도 저장된 도서관 지역 정보가 사용됩니다. 실제로 다른 지역에 있어도 도서관의 시오사 상점 정규식이나 구매 메뉴가 선택될 수 있습니다."
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  캐릭터 확인 후 이전 젬 목록으로 검색할 수 있습니다**\n\n레벨업 로그로 같은 슬롯의 캐릭터가 확인되더라도 기존 젬 목록 창의 세대 번호는 그대로입니다. 창을 닫는 알림이 처리되기 전에 검색 요청이 실행되면 이전 목록이 유효한 것으로 판단되어, 이미 획득한 젬까지 정규식에 포함될 수 있습니다."
     }
   ]
 }
