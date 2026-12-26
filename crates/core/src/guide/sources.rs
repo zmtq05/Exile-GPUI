@@ -135,18 +135,36 @@ pub enum CopyOutcome {
     SkippedExists,
 }
 
-pub(super) fn lock_copies(copies_file: &Path) -> io::Result<fs::File> {
+fn open_copies_lock(copies_file: &Path) -> io::Result<fs::File> {
     let lock_path = copies_file.with_added_extension("lock");
     if let Some(parent) = lock_path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let file = fs::OpenOptions::new()
+    fs::OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
-        .open(lock_path)?;
+        .open(lock_path)
+}
+
+pub(super) fn lock_copies(copies_file: &Path) -> io::Result<fs::File> {
+    let file = open_copies_lock(copies_file)?;
     file.lock()?;
+    Ok(file)
+}
+
+/// 가이드를 켤 때는 가져오기가 모든 막을 교체할 때까지 기다린다.
+pub fn read_copies(copies_file: &Path) -> io::Result<fs::File> {
+    let file = open_copies_lock(copies_file)?;
+    file.lock_shared()?;
+    Ok(file)
+}
+
+/// 여러 막을 교체하는 중이면 감시 작업은 다른 파일을 먼저 처리한다.
+pub fn try_read_copies(copies_file: &Path) -> io::Result<fs::File> {
+    let file = open_copies_lock(copies_file)?;
+    file.try_lock_shared()?;
     Ok(file)
 }
 
