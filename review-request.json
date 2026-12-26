@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "ab7e29dfee12d4675093b5be3c992f29",
-  "pr_number": 366,
-  "head_sha": "2252ed0d78794a29665380a118995092fb9bea15",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `2252ed0`\n\n이전 지적 4건에서 확인한 문제는 해결됐습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
+  "request_id": "e931a91e033af8edfa86670e088fdcfa",
+  "pr_number": 369,
+  "head_sha": "9a92a444755d7b99f3223d96f559ae08e6613859",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `9a92a44`\n\n이전 지적 3건 중 2건 해결, 1건 일부 해결 상태입니다. 오래된 리그 목록은 만료되지만, 시즌 전환 전에 수집한 유효 기간 내 목록으로 리그를 확정하면 원본 서비스가 복구된 후에도 자동 선택이 갱신되지 않을 수 있습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
   "comments": []
 }
