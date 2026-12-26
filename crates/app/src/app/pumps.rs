@@ -162,7 +162,11 @@ pub(super) fn broken_copy_acts(diagnostics: &[Diagnostic], user_dir: &Path) -> V
     }
     let mut acts: Vec<u8> = diagnostics
         .iter()
-        .filter(|d| d.severity == Severity::Error && d.file.starts_with(user_dir))
+        .filter(|d| {
+            d.severity == Severity::Error
+                && d.kind != DiagnosticKind::ReadBlocked
+                && d.file.starts_with(user_dir)
+        })
         .filter_map(|d| act_number(&d.file.file_name()?.to_str()?.to_ascii_lowercase()))
         .collect();
     acts.sort_unstable();
