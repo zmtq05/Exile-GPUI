@@ -193,6 +193,66 @@ fn an_edit_writes_only_its_key_and_applies_without_restart() {
 }
 
 #[test]
+fn unrelated_save_keeps_the_command_draft_of_an_unchanged_group() {
+    let (mut opened, _dir, path) =
+        open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::ChatMacros);
+    opened.click("settings-chat-group-0-cmd-input");
+    opened.cx.simulate_input("/oos");
+    std::fs::write(&path, CHAT_MACRO_SETTINGS.replace("사용자", "외부 변경")).unwrap();
+    opened.click("settings-section-고급");
+    opened.click("settings-copy_wait_ms-plus");
+    assert_eq!(opened.outcomes.take(), [ApplyResult::Applied]);
+
+    opened.click("settings-section-채팅 명령");
+    assert!(opened.shows("settings-chat-group-1-name-value:외부 변경"));
+    assert!(opened.shows("settings-chat-group-0-cmd-value:/oos"));
+    opened.click("settings-close");
+    assert!(opened.shows("settings-close-warning"));
+}
+
+#[test]
+fn command_drafts_follow_only_unique_groups_after_an_external_reorder() {
+    let groups = |names: &str| {
+        let rows = names
+            .chars()
+            .map(|name| format!("{{name='{name}'}}"))
+            .collect::<Vec<_>>();
+        format!("[chat_macros]\ngroups = [{}]\n", rows.join(", "))
+    };
+    for (source, changed) in [("AB", "BAB"), ("ABB", "BA")] {
+        let (mut opened, _dir, path) =
+            open_pending_on(&groups(source), SettingsSection::ChatMacros);
+        opened.click("settings-chat-group-0-cmd-input");
+        opened.cx.simulate_input("/oos");
+        opened.click(CMD_INPUT);
+        opened.cx.simulate_input("/exit");
+        std::fs::write(&path, groups(changed)).unwrap();
+        opened.click("settings-section-고급");
+        opened.click("settings-copy_wait_ms-plus");
+        opened.click("settings-section-채팅 명령");
+        assert!(opened.shows("settings-chat-group-0-cmd-value:"));
+        assert!(opened.shows("settings-chat-group-1-cmd-value:/oos"));
+        if changed == "BAB" {
+            assert!(opened.shows("settings-chat-group-2-cmd-value:"));
+        }
+        opened.click(CMD_INPUT);
+        opened.cx.simulate_keystrokes("enter");
+        let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved.chat_macros.groups[1].name, "A");
+        assert_eq!(saved.chat_macros.groups[1].commands, ["/oos"]);
+        assert!(opened.shows("settings-unassigned-command:/exit"));
+        assert!(!opened.cx.simulate_close());
+        opened.cx.run_until_parked();
+        assert!(opened.shows("settings-close-warning"));
+        opened.click("settings-close-keep");
+        opened.click("settings-unassigned-command:/exit");
+        opened.cx.simulate_keystrokes("ctrl-a backspace");
+        assert!(!opened.shows("settings-unassigned-command:/exit"));
+        assert!(!opened.shows("settings-unassigned-command:"));
+    }
+}
+
+#[test]
 fn restart_waits_for_unsubmitted_list_entries() {
     let (mut opened, _dir, path) = open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::Advanced);
     edit_path(&mut opened, SettingKey::DatapackDir, "restart-pack");
@@ -989,4 +1049,23 @@ fn composition_updates_valid_numbers_but_hides_errors_without_saving_invalid_tex
     opened.settle();
     assert!(opened.shows("settings-apply-band"));
     assert_eq!(std::fs::read_to_string(path).unwrap(), saved);
+}
+
+#[test]
+fn external_command_append_preserves_the_draft_and_close_warning() {
+    let (mut o, _dir, path) = open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::ChatMacros);
+    o.click(CMD_INPUT);
+    o.cx.simulate_input("/oos");
+    std::fs::write(
+        &path,
+        CHAT_MACRO_SETTINGS.replace("'/dnd'", "'/dnd', '/afk'"),
+    )
+    .unwrap();
+    o.click("settings-section-고급");
+    o.click("settings-copy_wait_ms-plus");
+    o.click("settings-section-채팅 명령");
+    assert!(o.shows("settings-chat-group-1-cmd-value:/oos"));
+    assert!(!o.cx.simulate_close());
+    o.cx.run_until_parked();
+    assert!(o.shows("settings-close-warning"));
 }

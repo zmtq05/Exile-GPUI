@@ -680,8 +680,8 @@ impl SettingsWindow {
     ) -> Div {
         let theme = cx.global::<Theme>();
         let settings = self.edits.pending.pending();
-        let (value, name) = match target {
-            HotkeyTarget::Setting(key) => (key.hotkey(settings), key.name().to_owned()),
+        let (value, name, group_id) = match target {
+            HotkeyTarget::Setting(key) => (key.hotkey(settings), key.name().to_owned(), None),
             HotkeyTarget::ChatGroup(index) => (
                 settings
                     .chat_macros
@@ -689,6 +689,7 @@ impl SettingsWindow {
                     .get(index)
                     .and_then(|group| group.key),
                 format!("chat-group-{index}"),
+                settings.chat_macros.id(index),
             ),
         };
         let label = value.map(|key| key.label());
@@ -724,6 +725,11 @@ impl SettingsWindow {
             None => widgets::KeyFace::Key(label.as_deref()),
         };
         let group = SharedString::from(format!("key-box-{name}"));
+        // 누른 뒤 그룹이 바뀌면 새 칸이 누름을 이어받지 않게 한다. 다시 그리기 전의 클릭도 거른다.
+        let id = group_id.map_or_else(|| name.clone(), |id| format!("{id:?}"));
+        let current = move |view: &Self| {
+            group_id.is_none_or(|id| view.edits.pending.pending().chat_macros.group(id).is_some())
+        };
         let focus = move |style: gpui::StyleRefinement| style.border_color(theme::FOCUS_BORDER);
         let narrow = size == KeyBox::Narrow;
         let key = widgets::settings_key(face, may_be_empty(target), theme, scale)
@@ -743,9 +749,13 @@ impl SettingsWindow {
             })
             .debug_selector(move || selector)
             .pressable(
-                SharedString::from(name.clone()),
+                id.clone(),
                 ready,
-                cx.listener(move |this, _, window, cx| this.record_hotkey(target, window, cx)),
+                cx.listener(move |this, _, window, cx| {
+                    if current(this) {
+                        this.record_hotkey(target, window, cx);
+                    }
+                }),
             )
             .when(ready, |key| key.tab_index(0).focus_visible(focus));
         div()
@@ -756,17 +766,16 @@ impl SettingsWindow {
             .when(clear, |key| {
                 key.child(
                     widgets::settings_key_clear(group, theme, scale)
-                        .debug_selector({
-                            let name = name.clone();
-                            move || format!("settings-{name}-clear")
-                        })
+                        .debug_selector(move || format!("settings-{name}-clear"))
                         .pressable(
-                            SharedString::from(format!("{name}-clear")),
+                            format!("{id}-clear"),
                             ready,
                             cx.listener(move |this, _, _, cx| {
                                 // 아래 칸까지 눌려 기록이 시작되지 않게 한다.
                                 cx.stop_propagation();
-                                this.clear_hotkey(target, cx);
+                                if current(this) {
+                                    this.clear_hotkey(target, cx);
+                                }
                             }),
                         )
                         .border(theme::border_width(scale))

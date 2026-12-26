@@ -67,7 +67,28 @@ impl SettingsWindow {
         let groups = (0..groups.len())
             .map(|index| self.chat_group_card(index, scale, cx))
             .chain([add]);
-        self.feature_page(SettingsSection::ChatMacros, groups, scale, cx)
+        let drafts = self.edits.unassigned_commands.iter().enumerate().map(|(index, input)| {
+            let draft = &input.command_draft;
+            let text = draft.read(cx).text();
+            widgets::settings_box(theme, scale)
+                .id(("unassigned-command", index))
+                .child(self.setting_label(
+                    "묶음을 찾지 못한 명령",
+                    Some("묶음이 바뀌었습니다. 아래 명령을 잘라내 원하는 묶음으로 옮기거나 지우세요."),
+                    theme,
+                    scale,
+                ))
+                .child(
+                    widgets::settings_card_row(theme, scale)
+                        .child(widgets::input_with_placeholder(draft.clone(), None, theme, scale))
+                        .debug_selector(|| format!("settings-unassigned-command:{text}")),
+                )
+        });
+        div()
+            .flex()
+            .flex_col()
+            .children(drafts)
+            .child(self.feature_page(SettingsSection::ChatMacros, groups, scale, cx))
     }
 
     fn chat_group_card(&self, group_index: usize, scale: f32, cx: &Context<Self>) -> Div {

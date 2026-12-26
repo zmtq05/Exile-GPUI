@@ -17,6 +17,12 @@ impl SettingsWindow {
                     .iter()
                     .flat_map(|group| [&group.name, &group.command_draft]),
             )
+            .chain(
+                self.edits
+                    .unassigned_commands
+                    .iter()
+                    .map(|group| &group.command_draft),
+            )
             .chain(self.search.inputs())
             .chain(self.notes.read(cx).inputs())
             .chain([

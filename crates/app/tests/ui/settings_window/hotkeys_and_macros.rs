@@ -1033,6 +1033,55 @@ fn a_chat_group_records_and_clears_its_key_in_place() {
 }
 
 #[test]
+fn external_group_reorder_cancels_pending_hotkey_recording() {
+    let a = "{ name = 'A', key = 'F6', commands = ['/hideout'] }";
+    let b = "{ name = 'B', key = 'F7', commands = ['/dnd'] }";
+    let source = format!("[chat_macros]\ngroups = [{a}, {b}]\n");
+    let reordered = format!("[chat_macros]\ngroups = [{b}, {a}]\n");
+    for release_after_save in [false, true] {
+        let click_during_save = |opened: &mut Opened| {
+            let key = "settings-chat-group-0-key";
+            let position = opened.cx.debug_bounds(key).unwrap().center();
+            opened
+                .cx
+                .simulate_mouse_down(position, MouseButton::Left, Modifiers::default());
+            if release_after_save {
+                opened.settle();
+                assert_eq!(opened.cx.debug_bounds(key).unwrap().center(), position);
+            }
+            opened
+                .cx
+                .simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+            if !release_after_save {
+                assert!(opened.shows("settings-recording"));
+                opened.settle();
+            }
+        };
+        let (mut opened, _dir, path) = open_pending_on(&source, SettingsSection::Hotkeys);
+        opened
+            .cx
+            .simulate_resize(gpui::size(gpui::px(1200.), gpui::px(1800.)));
+        std::fs::write(&path, &reordered).unwrap();
+        edit_path(&mut opened, SettingKey::GuideHintHoldMs, "201");
+        assert!(opened.shows("settings-chat-group-0-key-value:F6"));
+        click_during_save(&mut opened);
+        assert!(opened.shows("settings-chat-group-0-key-value:F7"));
+        assert!(!opened.shows("settings-recording"));
+        opened.cx.simulate_keystrokes("f9");
+        let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+        let expected = Settings::parse(&path, &reordered).unwrap();
+        assert_eq!(saved.timing.guide_hint_hold_ms, 201);
+        assert_eq!(saved.chat_macros.groups, expected.chat_macros.groups);
+
+        std::fs::write(&path, format!("[chat_macros]\ngroups = [{b}]\n")).unwrap();
+        edit_path(&mut opened, SettingKey::GuideHintHoldMs, "202");
+        click_during_save(&mut opened);
+        assert!(!opened.shows("settings-chat-group-1-key"));
+        assert!(opened.shows("settings-recording"));
+    }
+}
+
+#[test]
 fn the_keyboard_reaches_a_key_box_and_its_clear_button() {
     let (mut opened, _dir, _) = open_pending_on(
         "[hotkeys]\ntoggle_settings = 'F10'\n",

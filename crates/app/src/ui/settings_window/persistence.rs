@@ -103,6 +103,11 @@ impl SettingsWindow {
                     }
                     store.finish_list_choice(key, result, cx);
                 });
+                // 저장을 막은 편집을 버리면서 행 순서가 바뀌면 다음 rebase 전에 입력도 맞춘다.
+                if before.chat_macros.groups != view.edits.pending.pending().chat_macros.groups {
+                    view.edits
+                        .sync_chat_group_inputs(&before.chat_macros.groups, cx);
+                }
             });
         })
         .detach();

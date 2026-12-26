@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     cmp::Reverse,
     collections::{HashMap, VecDeque},
     fmt::Write as _,
@@ -14,7 +15,7 @@ use crate::input::bindings::{BindingScope, ResolvedKey};
 use crate::state::store::{ConditionalSave, recover_backup_if_missing, save_atomic_if_matches};
 
 use super::draft::ListConflict;
-use super::fields::changed_values;
+use super::fields::{changed_values, chat_groups_to_toml};
 use super::validate::{
     build_shared_tables, check_game_executables, check_layout_keys, checked_font_size,
     checked_overlay_opacity,
@@ -377,7 +378,68 @@ fn split_inline_comment(decor: &str) -> (&str, &str) {
     ("", decor)
 }
 
+// 원문과 새 목록 양쪽에서 같은 묶음을 하나로 정할 수 있을 때만 수정한다.
+// 이름이 바뀌었으면 단축키와 명령 목록이 그대로인지 확인한다.
+fn edited_group<'a>(
+    source: &str,
+    original: &Value,
+    old: &Value,
+    before: &Array,
+    after: &'a Array,
+) -> Option<(&'a Value, String)> {
+    let old = old.as_inline_table()?;
+    let name = old.get("name")?.as_str()?;
+    let key = old.get("key")?.as_str()?;
+    fn group_name(v: &Value) -> Option<&str> {
+        v.as_inline_table()?.get("name")?.as_str()
+    }
+    let unique = |matches: &dyn Fn(&Value) -> bool| {
+        let mut found = after.iter().filter(|v| matches(v));
+        let new = found.next()?;
+        (found.next().is_none() && before.iter().filter(|v| matches(v)).count() == 1).then_some(new)
+    };
+    let same_key = |v: &Value| {
+        v.as_inline_table()
+            .and_then(|g| g.get("key"))
+            .and_then(Value::as_str)
+            == Some(key)
+    };
+    let new = unique(&|v| group_name(v) == Some(name))
+        .or_else(|| unique(&|v| !key.is_empty() && group_name(v) == Some(name) && same_key(v)))
+        .or_else(|| {
+            if after.iter().any(|v| group_name(v) == Some(name)) {
+                return None;
+            }
+            let commands = old.get("commands")?.to_string();
+            let renamed = unique(&|v| {
+                same_key(v)
+                    && v.as_inline_table()
+                        .and_then(|g| g.get("commands"))
+                        .is_some_and(|c| c.to_string() == commands)
+            })?;
+            (!before.iter().any(|v| group_name(v) == group_name(renamed))).then_some(renamed)
+        })?;
+    let mut value = source[original.span()?].parse::<Value>().ok()?;
+    let table = value.as_inline_table_mut()?;
+    let mut changed = false;
+    for (field, next) in new.as_inline_table()?.iter() {
+        if old.get(field)?.to_string() == next.to_string() {
+            continue;
+        }
+        changed = true;
+        if let Some(current) = table.get_mut(field) {
+            let decor = current.decor().clone();
+            *current = next.clone();
+            *current.decor_mut() = decor;
+        } else {
+            table.insert(field, next.clone());
+        }
+    }
+    changed.then(|| (new, value.to_string()))
+}
+
 struct ArrayEntry<'a> {
+    edited: Option<String>,
     value: &'a Value,
     prefix: &'a str,
     suffix: &'a str,
@@ -386,14 +448,14 @@ struct ArrayEntry<'a> {
 }
 
 // Array의 Display는 장식에서 CR을 제거한다. 남은 값은 원문 범위로 써서
-// 줄 끝과 리터럴 표기까지 보존하고, 새 값만 TOML 문자열로 인코딩한다.
-fn edit_string_array<'a>(
-    text: &'a str,
-    old: &'a Array,
-    new: &Array,
-    normalize_key: fn(&str) -> &str,
-    out: &mut String,
-) {
+// 줄 끝과 리터럴 표기까지 보존하고, 새 값만 TOML로 인코딩한다.
+fn edit_array<'a>(text: &'a str, old: &'a Array, old_keys: &Array, new: &Array, out: &mut String) {
+    fn key(value: &Value) -> Cow<'_, str> {
+        value
+            .as_str()
+            .map_or_else(|| Cow::Owned(value.to_string()), Cow::Borrowed)
+    }
+
     let prefix = |value: &'a Value| value.decor().prefix().map_or("", |p| raw(p, text));
     let suffix = |value: &'a Value| value.decor().suffix().map_or("", |s| raw(s, text));
     let last = old.iter().last();
@@ -415,7 +477,7 @@ fn edit_string_array<'a>(
     let mut entry_prefix = first_prefix;
     let mut multiline_prefix = None;
     let mut entries = HashMap::<_, VecDeque<_>>::new();
-    for (index, value) in old.iter().enumerate() {
+    for (index, (value, old_key)) in old.iter().zip(old_keys.iter()).enumerate() {
         let next = old.get(index + 1);
         // 쉼표 뒤 같은 줄 주석은 파서가 다음 값의 prefix에 넣는다.
         let (inline_comment, next_prefix) = next.map_or((last_comment, ""), |value| {
@@ -425,22 +487,22 @@ fn edit_string_array<'a>(
             let start = entry_prefix[..lf].trim_end_matches('\r').len();
             multiline_prefix = Some(&entry_prefix[start..]);
         }
-        if let Some(key) = value.as_str() {
-            entries
-                .entry(normalize_key(key))
-                .or_default()
-                .push_back(ArrayEntry {
-                    value,
-                    prefix: entry_prefix,
-                    suffix: if next.is_some() || old.trailing_comma() {
-                        suffix(value)
-                    } else {
-                        ""
-                    },
-                    inline_comment,
-                    first: index == 0,
-                });
-        }
+        let edit = edited_group(text, value, old_key, old_keys, new);
+        entries
+            .entry(key(edit.as_ref().map_or(old_key, |(key, _)| *key)))
+            .or_default()
+            .push_back(ArrayEntry {
+                edited: edit.map(|(_, text)| text),
+                value,
+                prefix: entry_prefix,
+                suffix: if next.is_some() || old.trailing_comma() {
+                    suffix(value)
+                } else {
+                    ""
+                },
+                inline_comment,
+                first: index == 0,
+            });
         entry_prefix = next_prefix;
     }
     let (_, newline) = adjacent_line_end(text, old.span().expect("원문 배열 범위").start);
@@ -460,9 +522,8 @@ fn edit_string_array<'a>(
     out.push_str(opening_comment);
     let mut after_comment = !opening_comment.is_empty();
     for (index, value) in new.iter().enumerate() {
-        let existing = value
-            .as_str()
-            .and_then(|key| entries.get_mut(normalize_key(key)))
+        let existing = entries
+            .get_mut(key(value).as_ref())
             .and_then(VecDeque::pop_front);
         let first = index == 0;
         let prefix = match &existing {
@@ -476,11 +537,18 @@ fn edit_string_array<'a>(
             prefix
         });
         if let Some(entry) = &existing {
-            out.push_str(&text[entry.value.span().expect("원문 값 범위")]);
+            out.push_str(
+                entry
+                    .edited
+                    .as_deref()
+                    .unwrap_or_else(|| &text[entry.value.span().expect("원문 값 범위")]),
+            );
             out.push_str(entry.suffix);
         } else if let Value::String(string) = value {
             out.push_str(&string.display_repr());
         } else {
+            let mut value = value.clone();
+            value.decor_mut().clear();
             write!(out, "{value}").unwrap();
         }
         if index + 1 < new.len() || old.trailing_comma() {
@@ -604,7 +672,16 @@ fn edit_settings_text(
                 && old.iter().all(Value::is_str)
                 && new.iter().all(Value::is_str)
             {
-                edit_string_array(text, old, new, |key| key, &mut replacement);
+                edit_array(text, old, old, new, &mut replacement);
+            } else if edit.section == "chat_macros"
+                && edit.key == "groups"
+                && let Some(settings) = original
+                && let (Some(old), Some(new)) = (value.as_array(), edit.value.as_array())
+                && new.iter().all(Value::is_inline_table)
+            {
+                // 편집기가 아는 필드만 같은 형식으로 견주고, 남은 묶음은 모르는 필드까지 원문을 쓴다.
+                let keys = chat_groups_to_toml(&settings.chat_macros.groups);
+                edit_array(text, old, &keys, new, &mut replacement);
             } else if item.is_some_and(Item::is_inline_table) {
                 write!(replacement, "{}", inline_value(&edit.value)).unwrap();
             } else {

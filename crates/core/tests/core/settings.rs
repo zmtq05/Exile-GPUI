@@ -2038,6 +2038,36 @@ fn save_settings_reports_conflict_after_a_second_concurrent_edit() {
 }
 
 #[test]
+fn appending_chat_group_preserves_existing_entry_verbatim() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let entry = concat!(
+        "  # Keep this group first\r\n",
+        "  { name = \"Travel\", key = \"F6\", commands = [\"/hideout\"], future_option = true }, # 유지\r\n",
+    );
+    let before = format!("[chat_macros]\r\ngroups = [\r\n{entry}]\r\n");
+    fs::write(&file, &before).unwrap();
+    let base = Settings::parse(&file, &before).unwrap();
+    let mut pending = base.clone();
+    pending
+        .chat_macros
+        .groups
+        .push(chat_macros::ChatGroup::default());
+
+    let appended = save_settings(&file, &base, &pending, resolve).unwrap();
+    let check = |expected: &Settings| {
+        let saved = fs::read_to_string(&file).unwrap();
+        assert!(saved.contains(entry), "{saved}");
+        assert_eq!(&Settings::parse(&file, &saved).unwrap(), expected);
+    };
+    check(&pending);
+
+    pending.chat_macros.groups[1].name = "Second".into();
+    save_settings(&file, &appended, &pending, resolve).unwrap();
+    check(&pending);
+}
+
+#[test]
 fn chat_macro_settings_round_trip_preserves_comments() {
     let dir = TestDir::new();
     let file = dir.file();
@@ -2921,6 +2951,27 @@ fn a_file_from_before_the_redesign_loses_only_its_chat_commands() {
 }
 
 #[test]
+fn editing_a_chat_group_keeps_its_extension_and_comments() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let before = "[chat_macros]\r\ngroups = [\r\n  # Travel\r\n  { name = 'A', key = 'F6', commands = ['/hideout'], future_option = true }, # keep\r\n]\r\n";
+    fs::write(&file, before).unwrap();
+    let base = Settings::parse(&file, before).unwrap();
+    let mut pending = base.clone();
+    pending.chat_macros.groups[0].name = "B".into();
+    let saved = save_settings(&file, &base, &pending, resolve).unwrap();
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        before.replace("'A'", "\"B\"")
+    );
+    pending.chat_macros.groups[0].commands.push("/oos".into());
+    save_settings(&file, &saved, &pending, resolve).unwrap();
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(text.contains("future_option = true }, # keep"));
+    assert_eq!(Settings::parse(&file, &text).unwrap(), pending);
+}
+
+#[test]
 fn moving_an_inherited_tree_shortcut_keeps_it_with_the_same_chat_group() {
     let dir = TestDir::new();
     let file = dir.file();
@@ -2937,4 +2988,24 @@ fn moving_an_inherited_tree_shortcut_keeps_it_with_the_same_chat_group() {
     // 키를 다른 묶음으로 옮긴 뒤 그 묶음을 원래 키의 자리로 옮겨도 새 충돌이다.
     pending.chat_macros.groups.swap(0, 1);
     assert!(save_settings(&file, &saved, &pending, resolve).is_err());
+}
+
+#[test]
+fn editing_a_keyed_group_with_a_duplicate_name_keeps_its_own_metadata() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let text = "[chat_macros]\ngroups = [\n  { name = 'A', key = 'F6', extra = 1 }, # first\n  { name = 'A', key = 'F7', extra = 2 }, # second\n]\n";
+    fs::write(&file, text).unwrap();
+    let base = Settings::parse(&file, text).unwrap();
+    let mut pending = base.clone();
+    pending.chat_macros.groups[1].commands.push("/dnd".into());
+    pending.chat_macros.groups.swap(0, 1);
+    save_settings(&file, &base, &pending, resolve).unwrap();
+    let saved = fs::read_to_string(&file).unwrap();
+    let first = saved.lines().nth(2).unwrap();
+    assert!(
+        first.contains("extra = 2") && first.ends_with("# second"),
+        "{saved}"
+    );
+    assert!(saved.contains("extra = 1 }, # first"));
 }

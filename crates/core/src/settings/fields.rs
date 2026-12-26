@@ -159,7 +159,7 @@ pub(super) enum SettingValue<'a> {
     Flag(&'a bool),
 }
 
-fn chat_groups_to_toml(groups: &[ChatGroup]) -> Value {
+pub(super) fn chat_groups_to_toml(groups: &[ChatGroup]) -> Array {
     let mut array = Array::new();
     for group in groups {
         let mut table = InlineTable::new();
@@ -179,7 +179,7 @@ fn chat_groups_to_toml(groups: &[ChatGroup]) -> Value {
         array.set_trailing_comma(true);
         array.set_trailing("\n");
     }
-    Value::Array(array)
+    array
 }
 
 impl SettingValue<'_> {
@@ -187,7 +187,7 @@ impl SettingValue<'_> {
         match self {
             Self::Text(text) => Value::from(text),
             Self::Strings(strings) => Value::Array(strings.iter().map(String::as_str).collect()),
-            Self::ChatGroups(groups) => chat_groups_to_toml(groups),
+            Self::ChatGroups(groups) => Value::Array(chat_groups_to_toml(groups)),
             Self::Hotkey(hotkey) | Self::OptionalHotkey(Some(hotkey)) => {
                 Value::from(hotkey.label())
             }

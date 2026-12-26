@@ -2217,6 +2217,51 @@ fn dirty_close_waits_for_an_explicit_discard() {
     std::fs::remove_file(path).unwrap();
 }
 
+#[gpui::test]
+fn choosing_file_groups_after_a_blocked_move_keeps_only_matching_inputs(app: &mut TestAppContext) {
+    let (path, handle) = open_section(app, "group-conflict-move", SettingsSection::ChatMacros);
+    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    cx.simulate_resize(size(px(1060.), px(1400.)));
+    cx.run_until_parked();
+    click(cx, "settings-chat-group-add");
+    click(cx, "settings-chat-group-1-name");
+    cx.simulate_input("second");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    cx.run_until_parked();
+    let outside = format!(
+        "{SOURCE}[chat_macros]\ngroups = [{{ name = 'outside' }}, {{ name = 'second' }}, {{}}]\n"
+    );
+    std::fs::write(&path, outside).unwrap();
+    click(cx, "settings-chat-group-add");
+    click(cx, "settings-chat-group-2-cmd-input");
+    cx.simulate_input("/hideout");
+
+    // 키 충돌로 저장소에 맡기지 못한 이동은 창에만 반영된다.
+    handle
+        .update(cx, |view, _, cx| {
+            view.edits
+                .edit_chat_groups(|groups| groups[1].key = groups[0].key);
+            view.move_chat_group(0, 1, cx);
+            assert!(view.edits.pending.has_errors());
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("settings-chat-group-1-name-value:빠른 이동")
+            .is_some()
+    );
+    click(cx, "settings-use-file-list");
+    for selector in [
+        "settings-chat-group-0-name-value:outside",
+        "settings-chat-group-1-name-value:second",
+        "settings-chat-group-2-cmd-value:/hideout",
+    ] {
+        assert!(cx.debug_bounds(selector).is_some(), "{selector}");
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
 #[test]
 fn close_warns_for_nonempty_list_drafts() {
     let mut app = TestAppContext::single();
@@ -4982,7 +5027,7 @@ fn chat_macro_key_shows_which_game_key_takes_it() {
                     commands: vec!["/exit".into()],
                 });
             });
-            view.edits.sync_chat_group_inputs(cx);
+            view.edits.sync_chat_group_inputs(&[], cx);
             cx.notify();
         })
         .unwrap();
