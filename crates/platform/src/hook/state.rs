@@ -23,6 +23,7 @@ pub(super) struct State {
     pub(super) stats: Arc<HookStats>,
     pub(super) target_pid: u32,
     pub(super) foreground_pid: fn() -> Option<u32>,
+    pub(super) overlay_in_front: fn() -> bool,
     pub(super) watched_foreground_pid: Option<u32>,
     pub(super) game_foreground: bool,
     pub(super) event_retry: EventRetry,

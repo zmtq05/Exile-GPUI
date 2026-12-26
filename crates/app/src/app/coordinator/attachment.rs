@@ -289,6 +289,8 @@ impl Coordinator {
         cx: &mut AsyncApp,
         now: Instant,
     ) -> (bool, bool) {
+        self.safety
+            .save_when_idle(now, &self.worker, self.saves.queue.borrow().as_ref());
         let refresh_targets = now >= self.schedule.next_check;
         let mut guide_client_changed = false;
         if let Some(at) = self
@@ -452,6 +454,7 @@ impl Coordinator {
         );
         self.worker.set_foreground(false);
         self.worker.set_target(None);
+        self.safety.save_at = Some(Instant::now());
         if let Some(notice) = self.menu_state.disconnect(
             &mut self.paste_state,
             self.foreground_epoch.current(),
@@ -584,6 +587,7 @@ impl Coordinator {
                 match created {
                     Ok((hook, inbox)) => {
                         hook.set_debug(self.app_state.debug_open);
+                        self.safety.watch(hook.shared_stats());
                         let hook = Rc::new(hook);
                         let feedback = Rc::new(HookFeedback::new(
                             Rc::downgrade(&hook),

@@ -9,6 +9,7 @@ use exile_core::{
     geometry::PhysicalPoint,
     input::{Action, ActionKey, ActionPhase, Mode, OmniProfile, build_tables},
     settings::Settings,
+    state::safety::SafetyCounts,
 };
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::Accessibility::HWINEVENTHOOK;
@@ -49,6 +50,7 @@ fn wheel_state() -> (State, async_channel::Receiver<HookEvent>) {
             stats,
             target_pid: 1,
             foreground_pid: || None,
+            overlay_in_front: || false,
             watched_foreground_pid: None,
             game_foreground: false,
             event_retry: EventRetry::default(),
@@ -90,6 +92,61 @@ fn wheel_state() -> (State, async_channel::Receiver<HookEvent>) {
 
 fn mouse_install_error() -> windows::core::Error {
     windows::core::Error::from_hresult(windows::core::HRESULT(0x80070005u32 as i32))
+}
+
+#[test]
+fn an_overlay_taking_the_foreground_counts_once() {
+    let (mut s, _) = wheel_state();
+    let ours = || Some(std::process::id());
+    let other = || Some(std::process::id() + 1);
+    for (overlay, expected) in [(false, 0), (true, 1)] {
+        s.overlay_in_front = if overlay { || true } else { || false };
+        s.foreground_pid = other;
+        watch_foreground(&mut s, false);
+        s.foreground_pid = ours;
+        watch_foreground(&mut s, false);
+        watch_foreground(&mut s, false);
+        assert_eq!(
+            s.stats.take_counts(),
+            SafetyCounts {
+                focus_taken: expected,
+                ..Default::default()
+            }
+        );
+    }
+}
+
+#[test]
+fn reconcile_counts_a_missed_release_of_a_key_the_game_got() {
+    let (mut s, _) = wheel_state();
+    for down in [true, true, false, false] {
+        reconcile_keyboard(&mut s, [0; 4], |scan| (scan == 0x3d).then_some(down), 1);
+    }
+    assert_eq!(s.stats.take_counts(), recovered(1));
+}
+
+#[test]
+fn a_consumed_key_still_held_when_focus_leaves_counts_once() {
+    let (controls, _rx) = short_long_keyboard();
+    controls.watch_calibration(Some(7));
+    assert!(key_input(0x1c, true, 100));
+    with_state(|s| reconcile_keyboard(s, [0; 4], |_| Some(false), 101));
+    assert!(!key_input(0x1c, false, 102));
+    with_state(|s| assert_eq!(s.stats.take_counts(), consumed(1)));
+}
+
+fn recovered(releases_recovered: u64) -> SafetyCounts {
+    SafetyCounts {
+        releases_recovered,
+        ..Default::default()
+    }
+}
+
+fn consumed(keys_consumed: u64) -> SafetyCounts {
+    SafetyCounts {
+        keys_consumed,
+        ..Default::default()
+    }
 }
 
 #[test]
@@ -640,6 +697,7 @@ fn short_escape_queues_one_replay_and_marked_inputs_do_not_reenter() {
         );
     });
     assert!(rx.try_recv().is_err());
+    with_state(|s| assert_eq!(s.stats.take_counts(), SafetyCounts::default()));
 }
 
 #[test]
@@ -689,6 +747,7 @@ fn hold_opens_once_and_swallows_repeats_and_release() {
     with_state(|s| {
         emit_deadlines(s, 700);
         assert!(s.pending_key_taps.is_empty());
+        assert_eq!(s.stats.take_counts(), consumed(1));
     });
     assert!(rx.try_recv().is_err());
 }
@@ -3425,6 +3484,19 @@ fn background_foreground_notification_is_not_game_focus_loss() {
 }
 
 #[test]
+fn a_held_key_is_one_consumed_press() {
+    let (controls, _rx) = short_long_keyboard();
+    assert!(!key_input(0x148, true, 100));
+    assert!(!key_input(0x148, false, 101));
+    controls.watch_calibration(Some(7));
+    for time in [102, 103, 104] {
+        assert!(key_input(0x148, true, time));
+    }
+    assert!(key_input(0x148, false, 105));
+    with_state(|s| assert_eq!(s.stats.take_counts(), consumed(1)));
+}
+
+#[test]
 fn calibration_hook_consumes_only_watched_keys_and_their_releases() {
     use super::dispatch::CalibrationKey;
 
@@ -3975,10 +4047,27 @@ fn calibration_recovery_accounts_for_a_missed_release_before_a_new_held_key() {
     with_state(|s| {
         assert!(!key_input(0x1c, false, 101));
         reconcile_keyboard(s, [0; 4], |scan| Some(scan == 0x1c), 102);
+        let expected = SafetyCounts {
+            keys_consumed: 1,
+            ..recovered(1)
+        };
+        assert_eq!(s.stats.take_counts(), expected);
     });
     assert!(!key_input(0x1c, true, 103));
     assert!(!key_input(0x1c, false, 104));
     assert!(rx.is_empty());
+}
+
+#[test]
+fn a_missed_release_without_its_own_press_recovers_nothing() {
+    let (_controls, _rx) = short_long_keyboard();
+    assert!(!key_input(0x1c, true, 100));
+    with_state(|s| {
+        assert!(!key_input(0x3d, false, 101));
+        assert!(!injected_key(0x1c, false));
+        drain_missed_keys(s, 102);
+        assert_eq!(s.stats.take_counts(), SafetyCounts::default());
+    });
 }
 
 #[test]

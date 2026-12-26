@@ -11,6 +11,7 @@ mod panels;
 mod prices;
 mod qol;
 mod rune_ninja;
+mod safety;
 mod settings_apply;
 mod stash_ninja;
 mod tray;
@@ -204,6 +205,7 @@ struct Coordinator {
     _subscriptions: Vec<Subscription>,
     dirs: AppDirs,
     app_file: PathBuf,
+    safety: safety::Safety,
     campaign_runs_file: PathBuf,
     map: MapTracking,
     map_events: exile_core::map_events::MapEvents,
@@ -344,6 +346,7 @@ pub(super) fn start(
         files,
         icons,
         notepad,
+        safety,
         stock,
         check_for_update: _,
     } = startup;
@@ -752,6 +755,7 @@ pub(super) fn start(
     let build_coordinator = move |hwnds: PanelMap<Hwnd>, tray| Coordinator {
         pob_notes,
         _subscriptions: subscriptions,
+        safety: safety::Safety::new(dirs.state.join(exile_core::state::safety::FILE), safety),
         dirs,
         app_file,
         campaign_runs_file,

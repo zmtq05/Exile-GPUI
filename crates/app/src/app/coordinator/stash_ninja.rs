@@ -292,6 +292,9 @@ impl Coordinator {
                 self.stash.numbers = false;
                 let raised = None;
                 self.show_stash_tab(cx, StashTab { index, raised });
+                if let Some(open) = self.stash.surface() {
+                    exile_platform::window::count_open(open.id.kind);
+                }
             }
             None => log::info!("보관함 시세: {name}이 든 탭을 고르지 못함"),
         }

@@ -8,6 +8,7 @@ pub mod app_state;
 pub mod calibration;
 pub mod guide_copies;
 pub mod presets;
+pub mod safety;
 pub mod slot;
 pub mod store;
 

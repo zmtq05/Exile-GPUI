@@ -348,6 +348,10 @@ impl HookHandle {
         self.post(WM_SET_DEBUG, WPARAM(on as usize));
     }
 
+    pub fn shared_stats(&self) -> Arc<HookStats> {
+        Arc::clone(&self.stats)
+    }
+
     pub fn stats(&self) -> StatsSnapshot {
         snapshot(&self.stats)
     }
@@ -460,6 +464,7 @@ fn initialize(
         stats,
         target_pid: target.pid,
         foreground_pid: crate::game::foreground_pid,
+        overlay_in_front: crate::window::overlay_in_front,
         watched_foreground_pid: None,
         game_foreground: false,
         event_retry: EventRetry::default(),

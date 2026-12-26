@@ -227,6 +227,7 @@ mod tests {
                 stats: Default::default(),
                 target_pid: 1,
                 foreground_pid: || Some(1),
+                overlay_in_front: || false,
                 watched_foreground_pid: Some(1),
                 game_foreground: true,
                 event_retry: Default::default(),

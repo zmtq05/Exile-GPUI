@@ -70,7 +70,7 @@ impl ClipboardError {
 /// 공개 형식을 열거 순서대로 보관한다. 개인정보의 원문은 보관하지 않는다.
 pub struct Saved {
     /// 저장할 때 개인정보 표시가 있어 원문 없이 비우기만 할 수 있다.
-    private: bool,
+    pub private: bool,
     formats: Vec<SavedFormat>,
 }
 
