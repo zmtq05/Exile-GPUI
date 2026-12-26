@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "336fb410b9e51c3aa9cac344bb415588",
-  "pr_number": 345,
-  "head_sha": "42776a801188f2ab989f510b4a9a6b8b3d2fa1b8",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `42776a8`\n\n이전 지적 2건은 여전히 일부 해결 상태입니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
+  "request_id": "aa782a6c46c0729eae05eaa9ffbddaaa",
+  "pr_number": 344,
+  "head_sha": "fd6656391a3c0521f3fdaeb3a760e3bb29bd2003",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `fd66563`\n\n이전 P3 지적은 일부 해결 상태입니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다. 현재 main과 병합 충돌이 있어 최신 커밋의 CI는 실행되지 않았습니다.",
   "comments": []
 }
