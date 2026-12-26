@@ -42,6 +42,7 @@ pub enum PobNotesEvent {
 
 pub struct PobNotesView {
     session: Entity<SessionModel>,
+    view_generation: u64,
     raw_hash: Option<u64>,
     notes: Option<Rc<PobNotes>>,
     current: Option<usize>,
@@ -58,14 +59,16 @@ impl EventEmitter<PobNotesEvent> for PobNotesView {}
 
 impl PobNotesView {
     pub fn new(session: Entity<SessionModel>, cx: &mut Context<Self>) -> Self {
-        Self {
+        let mut view = Self {
             // 숨은 동안에도 슬롯이 바뀌면 이전 슬롯의 노트가 펼쳐진 것으로 남지 않게 한다.
             _session_subscription: cx.observe(&session, |view, _, cx| {
-                view.sync_notes(cx);
-                cx.notify();
+                if view.sync_notes(cx) {
+                    cx.notify();
+                }
             }),
             _theme_subscription: cx.observe_global::<Theme>(|_, cx| cx.notify()),
             session,
+            view_generation: 0,
             raw_hash: None,
             notes: None,
             current: None,
@@ -77,7 +80,9 @@ impl PobNotesView {
             scroll: ScrollHandle::new(),
             scroll_to: Rc::default(),
             reported: Rc::default(),
-        }
+        };
+        view.sync_notes(cx);
+        view
     }
 
     pub fn set_limits(&mut self, limits: PhysicalSize, cx: &mut Context<Self>) {
@@ -91,19 +96,26 @@ impl PobNotesView {
         self.expanded && self.notes.is_some()
     }
 
-    fn sync_notes(&mut self, cx: &Context<Self>) {
+    fn sync_notes(&mut self, cx: &Context<Self>) -> bool {
         let session = &self.session.read(cx).session;
         let raw = session
             .active_state()
             .pob
             .as_ref()
             .map(|pob| pob.raw.as_str());
-        let raw_hash = raw.map(|raw| {
-            let mut hasher = DefaultHasher::new();
-            raw.hash(&mut hasher);
-            hasher.finish()
-        });
-        if raw_hash != self.raw_hash {
+        // 슬롯 선택과 빌드 가져오기는 세대를 올리지만 타이머 갱신은 올리지 않는다.
+        let raw_hash = if self.view_generation == session.view_generation() {
+            self.raw_hash
+        } else {
+            self.view_generation = session.view_generation();
+            raw.map(|raw| {
+                let mut hasher = DefaultHasher::new();
+                raw.hash(&mut hasher);
+                hasher.finish()
+            })
+        };
+        let changed = raw_hash != self.raw_hash;
+        if changed {
             self.raw_hash = raw_hash;
             self.notes = raw.and_then(notes_from_raw).map(Rc::new);
             self.current = None;
@@ -115,7 +127,9 @@ impl PobNotesView {
         if current != self.current {
             self.current = current;
             self.scroll_to.set(Some(current.unwrap_or(0)));
+            return true;
         }
+        changed
     }
 }
 
@@ -142,7 +156,6 @@ fn note_line(line: &NoteLine, heading: bool, theme: &Theme, scale: f32) -> gpui:
 
 impl Render for PobNotesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.sync_notes(cx);
         let scale = window.scale_factor();
         let theme = &cx.global::<Theme>().for_overlay(OverlayKind::PobNotes);
         let reported = Rc::clone(&self.reported);
