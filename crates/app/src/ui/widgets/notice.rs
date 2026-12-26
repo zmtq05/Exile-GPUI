@@ -1,13 +1,12 @@
 use std::fmt::Display;
 
 use gpui::{
-    Bounds, Context, Div, ElementId, Pixels, Rgba, SharedString, Stateful, Window, canvas, div,
-    prelude::*,
+    Context, Div, ElementId, Pixels, Rgba, SharedString, Stateful, Window, div, prelude::*,
 };
 
 use super::{
     super::{keep_all::keep_all, theme::*},
-    icons::paint_notice_icon,
+    icons::{Icon, icon},
 };
 use crate::session::NoticeLevel;
 
@@ -77,19 +76,15 @@ fn notice_icon_selector(level: NoticeLevel) -> &'static str {
 pub(crate) fn notice_icon(level: NoticeLevel, size: Pixels, theme: &Theme) -> Div {
     let color = notice_look(level, theme).icon;
     let selector = notice_icon_selector(level);
-    div()
-        .flex_shrink_0()
-        .size(size)
+    let shape = match level {
+        NoticeLevel::Success => Icon::Check,
+        NoticeLevel::Info => Icon::Info,
+        NoticeLevel::Warning => Icon::Alert,
+        NoticeLevel::Error => Icon::Error,
+    };
+    icon(shape, size)
+        .text_color(color)
         .debug_selector(move || selector.into())
-        .child(
-            canvas(
-                |_, _, _| (),
-                move |bounds: Bounds<Pixels>, (), window, _| {
-                    paint_notice_icon(level, bounds, color, window);
-                },
-            )
-            .size_full(),
-        )
 }
 
 fn notice_icon_slot(

@@ -374,12 +374,19 @@ impl NoteEditor {
                             .child(div().debug_selector(move || format!("qol-tab-{index}-pinned")))
                     })
                     .child(
-                        widgets::ledger_tab(
-                            if tab.pinned {
-                                format!("{} {title}", theme::glyph::PINNED)
-                            } else {
-                                title.to_owned()
-                            },
+                        widgets::ledger_tab_content(
+                            div()
+                                .flex()
+                                .items_center()
+                                .min_w_0()
+                                .gap(theme.px(4., scale))
+                                .when(tab.pinned, |row| {
+                                    row.child(widgets::icon(
+                                        widgets::Icon::Mark,
+                                        theme.px(12., scale),
+                                    ))
+                                })
+                                .child(div().min_w_0().truncate().child(title.to_owned())),
                             index == notes.active_tab,
                             true,
                             theme,

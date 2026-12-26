@@ -965,13 +965,13 @@ fn check_ui_literals(path: &Path, source: &str, excluded: &mut Vec<PathBuf>) -> 
         if check_glyph {
             for c in value.chars() {
                 let name = match c {
-                    '✕' => "CLOSE",
-                    '▸' => "COLLAPSED",
-                    '▾' => "EXPANDED",
-                    '◆' => "MARK",
-                    '◇' => "MARK_OFF",
-                    '✓' => "DONE",
-                    '⌕' => "SEARCH",
+                    '✕' => "Close",
+                    '▸' => "Forward",
+                    '▾' => "Expand",
+                    '◆' => "Mark",
+                    '◇' => "MarkOff",
+                    '✓' => "Check",
+                    '⌕' => "Search",
                     '↗' if path == Path::new("crates/app/src/ui/widgets/rich_text.rs")
                         && value == "↗"
                         && code[pos + 2..].trim_start().starts_with("=>") =>
@@ -979,25 +979,35 @@ fn check_ui_literals(path: &Path, source: &str, excluded: &mut Vec<PathBuf>) -> 
                         continue;
                     }
                     '↗' => {
-                        hits.push(format!("{}: {text} → widgets::browser_icon 사용", line()));
+                        hits.push(format!("{}: {text} → widgets::Icon::Browser 사용", line()));
                         continue;
                     }
-                    '−' => "MINUS",
-                    '↵' => "ENTER",
-                    '†' => "DEATHS",
-                    // 가이드 파일의 방향 글자를 굵은 화살표로 바꾸는 곳.
-                    '→' if path == Path::new("crates/app/src/ui/widgets/rich_text.rs") => {
+                    '−' => "Minus",
+                    '↵' => {
+                        hits.push(format!("{}: {text} → widgets::input_hint 사용", line()));
                         continue;
                     }
-                    '→' => "ARROW",
-                    '⋮' => "GRIP",
+                    '†' => "Skull",
+                    // 가이드 파일의 방향 글자는 Icon으로 변환할 때만 허용한다.
+                    '→' if path == Path::new("crates/app/src/ui/widgets/rich_text.rs")
+                        && value == "→"
+                        && code[pos + 2..].trim_start().starts_with("=>") =>
+                    {
+                        continue;
+                    }
+                    '→' => "Right",
+                    '⋮' => "Grip",
+                    '●' => "Dot",
+                    '⬆' | '⬈' | '➡' | '⬊' | '⬇' | '⬋' | '⬅' | '⬉' => {
+                        "Up 등 방향 아이콘"
+                    }
                     '☑' | '☐' => {
                         hits.push(format!("{}: {text} → widgets::checkbox 사용", line()));
                         continue;
                     }
                     _ => continue,
                 };
-                hits.push(format!("{}: {text} → theme::glyph::{name} 사용", line()));
+                hits.push(format!("{}: {text} → widgets::Icon::{name} 사용", line()));
             }
         }
     }
@@ -1295,15 +1305,17 @@ fn glyph_scanner() {
     let hits = ui_hits("crates/app/src/ui/menu.rs", src);
     assert_eq!(hits.len(), 18);
     assert!(hits.iter().all(|h| h.starts_with("2:")
-        && (h.contains("theme::glyph::")
+        && (h.contains("widgets::Icon::")
             || h.contains("widgets::checkbox")
-            || h.contains("widgets::browser_icon")
+            || h.contains("widgets::input_hint")
             || h.contains("widgets::select_box"))));
     assert!(ui_hits("crates/app/src/ui/theme.rs", src).is_empty());
     assert_eq!(ui_hits("crates/app/src/copy.rs", src).len(), 2);
     let rich = "crates/app/src/ui/widgets/rich_text.rs";
-    assert!(ui_hits(rich, r#""↗"=>"⬈","#).is_empty());
-    assert_eq!(ui_hits(rich, r#""↗✓→""#).len(), 2);
+    assert!(ui_hits(rich, r#""↗"=>Icon::UpRight,"→"=>Icon::Right,"#).is_empty());
+    assert_eq!(ui_hits(rich, r#""↗"=>"⬈","#).len(), 1);
+    assert_eq!(ui_hits(rich, r#""↗✓→""#).len(), 3);
+    assert_eq!(ui_hits(rich, r#""●""#).len(), 1);
 }
 
 #[test]
@@ -1507,15 +1519,8 @@ fn base_text_colors(code: &str) -> impl Iterator<Item = regex::Match<'_>> {
     });
     BASE_TEXT_COLOR.find_iter(code).filter(|m| {
         let call: String = m.as_str().split_whitespace().collect();
-        // 아이콘과 마름모는 글자가 아니다.
         !(code[..m.start()].trim_end().ends_with("icon")
-            && call == ".text_color(theme.colors.accent"
-            || call == ".text_color(ifactive{theme.colors.accent"
-                && code[m.end()..]
-                    .split_once(".child(")
-                    .is_some_and(|(_, child)| {
-                        child.trim_start().starts_with("if active { glyph::MARK")
-                    }))
+            && call == ".text_color(theme.colors.accent")
     })
 }
 
@@ -1544,7 +1549,6 @@ fn palette_scanners_distinguish_fields_from_helpers_and_text_colors() {
     for good in [
         ".text_color(theme.colors.warning_text)",
         "icon.text_color(theme.colors.accent)",
-        ".text_color(if active {\n theme.colors.accent } else { theme.colors.dim_text }).child(if active { glyph::MARK } else { glyph::MARK_OFF })",
     ] {
         assert_eq!(base_text_colors(good).count(), 0, "{good}");
     }

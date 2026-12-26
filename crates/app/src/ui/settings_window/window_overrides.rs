@@ -10,7 +10,7 @@ use super::{ButtonPress, SettingsWindow, context_menu::MenuTarget, undo::Deleted
 use crate::copy::{overlay_name, scope_help};
 use crate::ui::{
     theme::{self, Theme},
-    widgets::{self, ButtonKind, Pressable as _},
+    widgets::{self, Pressable as _},
 };
 
 /// 전체 값 하나와 창별 값을 함께 두는 설정.
@@ -152,28 +152,22 @@ impl SettingsWindow {
             let drawn = bounds.clone();
             let id = "settings-window-add";
             widgets::settings_card_row(theme, scale).child(
-                widgets::settings_control(
-                    format!("{} 창 추가", theme::glyph::PLUS),
-                    ButtonKind::Normal,
-                    theme,
-                    scale,
-                )
-                .relative()
-                .w_full()
-                .child(
-                    canvas(move |at, _, _| drawn.set(at), |_, (), _, _| ())
-                        .absolute()
-                        .inset_0(),
-                )
-                .debug_selector(move || id.into())
-                .pressable(
-                    id,
-                    true,
-                    cx.listener(move |this, _, window, cx| {
-                        let position = bounds.get().bottom_left();
-                        this.open_menu(MenuTarget::AddWindow, position, window, cx);
-                    }),
-                ),
+                widgets::settings_add("창 추가", true, theme, scale)
+                    .relative()
+                    .child(
+                        canvas(move |at, _, _| drawn.set(at), |_, (), _, _| ())
+                            .absolute()
+                            .inset_0(),
+                    )
+                    .debug_selector(move || id.into())
+                    .pressable(
+                        id,
+                        true,
+                        cx.listener(move |this, _, window, cx| {
+                            let position = bounds.get().bottom_left();
+                            this.open_menu(MenuTarget::AddWindow, position, window, cx);
+                        }),
+                    ),
             )
         });
         widgets::settings_section(

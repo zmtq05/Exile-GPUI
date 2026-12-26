@@ -3,7 +3,7 @@ use exile_core::input::OmniProfile;
 use exile_core::log::LogTime;
 use exile_platform::hook::StatsSnapshot;
 
-use super::{InputRecordRing, theme::glyph};
+use super::InputRecordRing;
 use crate::copy::status;
 use crate::omni::{DetectOutcome, LastDetect};
 
@@ -23,6 +23,7 @@ pub struct DebugRow {
     pub label: &'static str,
     pub value: String,
     pub tone: DebugTone,
+    pub(super) status_dot: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,6 +70,7 @@ fn row(label: &'static str, value: impl Into<String>, tone: DebugTone) -> DebugR
         label,
         value: value.into(),
         tone,
+        status_dot: false,
     }
 }
 
@@ -100,10 +102,10 @@ pub fn debug_sections(inputs: &DebugInputs) -> Vec<DebugSection> {
 
 fn status_rows(inputs: &DebugInputs) -> Vec<DebugRow> {
     let hook = inputs.hook.as_ref();
-    let watch = match hook {
+    let mut watch = match hook {
         None if let Some(error) = inputs.key_start_error => row(
             "키 입력 감시",
-            format!("{} 연결 실패 ({error})", glyph::DOT),
+            format!("연결 실패 ({error})"),
             DebugTone::Error,
         ),
         None => plain("키 입력 감시", NONE),
@@ -112,15 +114,12 @@ fn status_rows(inputs: &DebugInputs) -> Vec<DebugRow> {
             ..
         }) => row(
             "키 입력 감시",
-            format!("{} 연결 실패 (오류 {error})", glyph::DOT),
+            format!("연결 실패 (오류 {error})"),
             DebugTone::Error,
         ),
-        Some(_) => row(
-            "키 입력 감시",
-            format!("{} {}", glyph::DOT, status::CONNECTED),
-            DebugTone::Good,
-        ),
+        Some(_) => row("키 입력 감시", status::CONNECTED, DebugTone::Good),
     };
+    watch.status_dot = watch.tone != DebugTone::Normal;
     let missed = match hook {
         None => plain("놓친 입력", NONE),
         Some(stats) => {

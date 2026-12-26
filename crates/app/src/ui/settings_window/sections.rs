@@ -269,10 +269,10 @@ impl SettingsWindow {
                 .px(theme.px(4., scale))
                 .gap(theme.px(5., scale))
                 .text_size(theme.px(theme::TEXT_MD, scale))
-                .child(widgets::browser_icon(
-                    theme.px(14., scale),
-                    theme.colors.muted_text,
-                ))
+                .child(
+                    widgets::icon(widgets::Icon::Browser, theme.px(14., scale))
+                        .text_color(theme.colors.muted_text),
+                )
                 .debug_selector(|| "settings-open-poe-re".into()),
             "settings-open-poe-re",
             true,

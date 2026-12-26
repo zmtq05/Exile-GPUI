@@ -401,7 +401,7 @@ impl Render for SearchMenu {
             .border_b(theme::border_width(scale))
             .border_color(theme.colors.line)
             .child(
-                widgets::symbol(theme::glyph::SEARCH)
+                widgets::icon(widgets::Icon::Search, theme.px(14., scale))
                     .text_size(theme.px(theme::FONT_SIZE, scale))
                     .text_color(theme.colors.dim_text),
             )

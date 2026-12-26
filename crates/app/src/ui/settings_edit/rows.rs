@@ -8,7 +8,7 @@ use exile_core::settings::{
 use gpui::{Context, Div, SharedString, Stateful, div, prelude::*};
 
 use super::{
-    super::{SettingsSection, SettingsWindow, section_icon::section_icon},
+    super::{SettingsSection, SettingsWindow},
     CAPTURE_TOLERANCE, CLIENT_PATHS, DEBUG_FLAGS, GAME_EXE_NAMES_LABEL, GUIDE_HOTKEYS, GUIDE_PATH,
     LOOKAHEAD, NumberField, SAVE_FAILED_CAPTURE_LABEL, TIMINGS, button_kind, chat_group_title,
     reorder::{self, DraggedRow},
@@ -102,7 +102,7 @@ impl SettingsWindow {
                     scale,
                 )
                 .gap(theme.px(5., scale))
-                .child(section_icon(section, theme.px(14., scale)))
+                .child(widgets::section_icon(section, theme.px(14., scale)))
                 .child(label)
                 .debug_selector(move || format!("settings-hold-view-{}:{checked}", key.name())),
                 (gpui::ElementId::from(key.section()), key.name()),

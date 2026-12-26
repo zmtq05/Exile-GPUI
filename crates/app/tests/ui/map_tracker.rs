@@ -324,11 +324,11 @@ fn renders_current_summary_and_recent_runs_after_snapshot_update() {
         "포털 4",
         "Lv.82",
         "01:34",
-        "†2",
+        "map-deaths:2",
         "+0:29",
         "Lv.81",
         "00:36",
-        "†1",
+        "map-deaths:1",
         "−0:29",
     ] {
         assert!(cx.debug_bounds(selector).is_some(), "{selector}");

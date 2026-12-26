@@ -2,9 +2,7 @@ use gpui::{Div, FontWeight, Rgba, SharedString, div, prelude::*};
 
 use super::super::theme::*;
 
-pub(crate) fn symbol(mark: &'static str) -> Div {
-    div().flex_shrink_0().font_family(SYMBOL_FONT).child(mark)
-}
+use super::icons::{Icon, icon};
 
 // 탭(창 안에서 보기 전환): 밑줄 — `ledger_tab`.
 // 칩(여럿 고르기): 떨어진 면 — `filter_chip`. 묶음(하나 고르기): 붙은 면 — `joined_group`.
@@ -184,7 +182,10 @@ pub(crate) fn select_box(
             .flex_shrink_0()
             .text_size(theme.px(TEXT_XS, scale))
             .text_color(theme.colors.muted_text)
-            .child(symbol(if open { glyph::DROPUP } else { glyph::DROPDOWN }))
+            .child(icon(
+                if open { Icon::Collapse } else { Icon::Expand },
+                theme.px(14., scale),
+            ))
     }))
 }
 
@@ -201,7 +202,7 @@ pub(crate) fn list_arrow(enabled: bool, theme: &Theme, scale: f32) -> Div {
         .when(enabled, |arrow| {
             arrow.hover(|arrow| arrow.bg(theme.colors.fill_strong))
         })
-        .child(symbol(glyph::DROPDOWN))
+        .child(icon(Icon::Expand, theme.px(14., scale)))
 }
 
 /// The arrow above or below a value that a click moves one step. It never scrolls a list.
@@ -223,25 +224,22 @@ pub(crate) fn step_arrow(up: bool, enabled: bool, theme: &Theme, scale: f32) -> 
                 .cursor_pointer()
                 .hover(|arrow| arrow.bg(theme.colors.fill_strong))
         })
-        .child(symbol(if up { glyph::DROPUP } else { glyph::DROPDOWN }))
+        .child(icon(
+            if up { Icon::Collapse } else { Icon::Expand },
+            theme.px(14., scale),
+        ))
 }
 
 pub(crate) fn diamond(active: bool, theme: &Theme, scale: f32) -> Div {
-    div()
-        .flex()
-        .flex_shrink_0()
-        .items_center()
-        .justify_center()
-        .w(theme.px(12., scale))
-        .font_family(SYMBOL_FONT)
-        .text_size(theme.px(TEXT_XS, scale))
-        .line_height(theme.px(10., scale))
-        .text_color(if active {
-            theme.colors.accent
-        } else {
-            theme.colors.dim_text
-        })
-        .child(if active { glyph::MARK } else { glyph::MARK_OFF })
+    let icon = icon(
+        if active { Icon::Mark } else { Icon::MarkOff },
+        theme.px(10., scale),
+    );
+    if active {
+        icon.text_color(theme.colors.accent)
+    } else {
+        icon.text_color(theme.colors.dim_text)
+    }
 }
 
 /// A tab that is not `enabled` keeps its colors and shows no hover.
@@ -271,6 +269,22 @@ pub(crate) fn ledger_tab(
     theme: &Theme,
     scale: f32,
 ) -> Div {
+    ledger_tab_content(
+        div().min_w_0().truncate().child(label.into()),
+        active,
+        enabled,
+        theme,
+        scale,
+    )
+}
+
+pub(crate) fn ledger_tab_content(
+    content: impl IntoElement,
+    active: bool,
+    enabled: bool,
+    theme: &Theme,
+    scale: f32,
+) -> Div {
     let tab = div()
         .flex()
         .items_center()
@@ -282,7 +296,7 @@ pub(crate) fn ledger_tab(
         .text_size(theme.px(TEXT_MD, scale))
         // 이름을 자르는 칸이 줄 높이까지만 그리므로, 더 낮으면 `g`의 꼬리가 잘린다.
         .line_height(theme.px(18., scale))
-        .child(div().min_w_0().truncate().child(label.into()));
+        .child(content);
     tab_look(active, enabled, theme)
         .apply(tab)
         .when(active, |tab| {
@@ -294,8 +308,14 @@ pub(crate) fn ledger_tab(
 
 /// 늘릴 수 있는 탭 목록의 끝에 놓는 `+`(R4).
 pub(crate) fn add_tab(enabled: bool, theme: &Theme, scale: f32) -> Div {
-    ledger_tab(glyph::PLUS, false, enabled, theme, scale)
-        .when(!enabled, |tab| tab.text_color(theme.colors.line_strong))
+    ledger_tab_content(
+        icon(Icon::Plus, theme.px(14., scale)),
+        false,
+        enabled,
+        theme,
+        scale,
+    )
+    .when(!enabled, |tab| tab.text_color(theme.colors.line_strong))
 }
 
 pub(crate) fn rail_row(
@@ -420,6 +440,10 @@ fn chip_box(
         .whitespace_nowrap()
         .when(state == ChipState::On, |chip| {
             chip.font_weight(FontWeight::SEMIBOLD)
+        })
+        .when(state == ChipState::Excluded, |chip| {
+            chip.gap(theme.px(3., scale))
+                .child(icon(Icon::Minus, theme.px(12., scale)))
         })
         .child(label);
     look.apply(chip)

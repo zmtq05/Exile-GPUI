@@ -141,13 +141,15 @@ pub(super) fn grip(
         .flex_shrink_0()
         .w(theme.px(GRIP_WIDTH, scale))
         .self_stretch()
-        .text_size(theme.px(theme::TEXT_XS, scale))
         .text_color(if selected {
             theme.colors.body_text
         } else {
             theme.colors.muted_text
         })
-        .child(crate::ui::widgets::symbol(theme::glyph::GRIP))
+        .child(widgets::icon(
+            widgets::Icon::Grip,
+            theme.px(GRIP_WIDTH, scale),
+        ))
         .group_hover(row_group, |style| style.text_color(theme.colors.body_text))
         .when(enabled, |grip| {
             grip.cursor_grab()

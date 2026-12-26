@@ -202,7 +202,7 @@ fn header_close(theme: &Theme, scale: f32) -> Div {
                 .bg(theme.colors.fill_strong)
                 .text_color(theme.colors.bone)
         })
-        .child(super::controls::symbol(glyph::CLOSE))
+        .child(super::icon(super::Icon::Close, theme.px(14., scale)))
 }
 
 type CloseCallback = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;

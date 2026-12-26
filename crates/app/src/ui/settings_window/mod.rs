@@ -53,7 +53,6 @@ mod page_hold;
 mod persistence;
 mod qol;
 mod quick_note_form;
-mod section_icon;
 mod sections;
 mod timer_list;
 mod undo;

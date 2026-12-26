@@ -278,7 +278,8 @@ impl Render for GuidePanel {
         for (index, line) in step.lines.into_iter().enumerate() {
             let marker = marked.then(|| {
                 if line.optional {
-                    widgets::symbol(theme::glyph::PLUS).text_color(theme.colors.dim_text)
+                    widgets::icon(widgets::Icon::Plus, marker_width)
+                        .text_color(theme.colors.dim_text)
                 } else {
                     widgets::diamond(false, theme, scale)
                 }

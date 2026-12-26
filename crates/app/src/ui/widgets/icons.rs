@@ -5,7 +5,6 @@ use gpui::{
 };
 
 use super::MousePart;
-use crate::session::NoticeLevel;
 
 /// 16×16 단위 격자. 모든 선·도형 아이콘이 이 격자 위에서 그려진다.
 pub(crate) struct IconGrid {
@@ -35,7 +34,22 @@ impl IconGrid {
     }
 
     pub(crate) fn stroke(&self) -> PathBuilder {
-        PathBuilder::stroke(gpui::px((1.35 * self.u).max(1.)))
+        let mut path = PathBuilder::stroke(gpui::px(1.5 * self.u));
+        if let gpui::PathStyle::Stroke(options) = &mut path.style {
+            options.line_cap = gpui::LineCap::Round;
+            options.line_join = gpui::LineJoin::Round;
+        }
+        path
+    }
+
+    fn arrow(&self, path: &mut PathBuilder, dx: f32, dy: f32) {
+        let length = dx.hypot(dy);
+        let (x, y) = (dx / length, dy / length);
+        let point =
+            |along: f32, across: f32| (8. + along * x - across * y, 8. + along * y + across * x);
+        let tip = point(5.8, 0.);
+        self.line(path, point(-5.8, 0.), tip);
+        self.poly(path, &[point(1.3, -4.5), tip, point(1.3, 4.5)], false);
     }
 
     pub(crate) fn line(&self, path: &mut PathBuilder, a: (f32, f32), b: (f32, f32)) {
@@ -104,43 +118,194 @@ impl IconGrid {
     }
 }
 
-pub(super) fn paint_notice_icon(
-    level: NoticeLevel,
-    bounds: Bounds<Pixels>,
-    color: Rgba,
-    window: &mut Window,
-) {
-    let Some(grid) = IconGrid::from_bounds(bounds) else {
-        return;
-    };
-    let mut stroke = grid.stroke();
-    let mut dot = None;
-    match level {
-        NoticeLevel::Success => {
-            grid.poly(&mut stroke, &[(3.0, 8.3), (6.5, 11.8), (13.0, 4.5)], false);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Icon {
+    Close,
+    Search,
+    Check,
+    Plus,
+    Minus,
+    Up,
+    UpRight,
+    Right,
+    DownRight,
+    Down,
+    DownLeft,
+    Left,
+    UpLeft,
+    Expand,
+    Collapse,
+    Forward,
+    Alert,
+    Info,
+    Error,
+    Skull,
+    Trash,
+    Copy,
+    More,
+    Browser,
+    Grip,
+    Mark,
+    MarkOff,
+    Avoid,
+    Dot,
+    Star,
+}
+
+impl Icon {
+    fn path(self, grid: &IconGrid) -> PathBuilder {
+        let mut path = if matches!(
+            self,
+            Self::More | Self::Grip | Self::Mark | Self::Dot | Self::Star
+        ) {
+            PathBuilder::fill()
+        } else {
+            grid.stroke()
+        };
+        let p = &mut path;
+        match self {
+            Self::Close => {
+                grid.line(p, (3.5, 3.5), (12.5, 12.5));
+                grid.line(p, (3.5, 12.5), (12.5, 3.5));
+            }
+            Self::Search => {
+                grid.circle(p, 6.8, 6.8, 4.8);
+                grid.line(p, (10.2, 10.2), (14., 14.));
+            }
+            Self::Check => grid.poly(p, &[(3., 8.3), (6.5, 11.8), (13., 4.5)], false),
+            Self::Plus | Self::Minus => {
+                grid.line(p, (3., 8.), (13., 8.));
+                if self == Self::Plus {
+                    grid.line(p, (8., 3.), (8., 13.));
+                }
+            }
+            Self::Up => grid.arrow(p, 0., -1.),
+            Self::UpRight => grid.arrow(p, 1., -1.),
+            Self::Right => grid.arrow(p, 1., 0.),
+            Self::DownRight => grid.arrow(p, 1., 1.),
+            Self::Down => grid.arrow(p, 0., 1.),
+            Self::DownLeft => grid.arrow(p, -1., 1.),
+            Self::Left => grid.arrow(p, -1., 0.),
+            Self::UpLeft => grid.arrow(p, -1., -1.),
+            Self::Expand => grid.poly(p, &[(3.5, 6.), (8., 10.5), (12.5, 6.)], false),
+            Self::Collapse => grid.poly(p, &[(3.5, 10.), (8., 5.5), (12.5, 10.)], false),
+            Self::Forward => grid.poly(p, &[(6., 3.5), (10.5, 8.), (6., 12.5)], false),
+            Self::Info => {
+                grid.circle(p, 8., 8., 6.1);
+                grid.line(p, (8., 7.3), (8., 11.4));
+                grid.line(p, (8., 4.8), (8., 5.));
+            }
+            Self::Alert => {
+                grid.poly(p, &[(8., 1.9), (14.3, 13.5), (1.7, 13.5)], true);
+                grid.line(p, (8., 5.5), (8., 8.6));
+                grid.line(p, (8., 11.1), (8., 11.3));
+            }
+            Self::Error => {
+                grid.circle(p, 8., 8., 6.1);
+                grid.line(p, (5.5, 5.5), (10.5, 10.5));
+                grid.line(p, (10.5, 5.5), (5.5, 10.5));
+            }
+            Self::Skull => {
+                p.move_to(grid.p(5., 12.));
+                grid.arc(p, 5.6, true, (8., 1.7));
+                grid.arc(p, 5.6, true, (11., 12.));
+                p.line_to(grid.p(11., 14.));
+                p.line_to(grid.p(5., 14.));
+                p.close();
+                grid.circle(p, 5.7, 7.6, 0.9);
+                grid.circle(p, 10.3, 7.6, 0.9);
+                grid.line(p, (8., 12.), (8., 14.));
+            }
+            Self::Trash => {
+                grid.line(p, (3., 4.6), (13., 4.6));
+                grid.poly(p, &[(6.3, 4.6), (6.3, 3.1), (9.7, 3.1), (9.7, 4.6)], false);
+                grid.poly(
+                    p,
+                    &[(4.4, 4.6), (5., 13.3), (11., 13.3), (11.6, 4.6)],
+                    false,
+                );
+                grid.line(p, (6.8, 7.1), (6.8, 10.9));
+                grid.line(p, (9.2, 7.1), (9.2, 10.9));
+            }
+            Self::Copy => {
+                grid.round_rect(p, (5.6, 5.6), (7.6, 7.6), 1.);
+                grid.poly(
+                    p,
+                    &[
+                        (10.4, 5.4),
+                        (10.4, 2.8),
+                        (2.8, 2.8),
+                        (2.8, 10.4),
+                        (5.4, 10.4),
+                    ],
+                    false,
+                );
+            }
+            Self::More => {
+                for x in [3.2, 8., 12.8] {
+                    grid.circle(p, x, 8., 1.3);
+                }
+            }
+            Self::Browser => {
+                grid.poly(
+                    p,
+                    &[
+                        (6.4, 3.6),
+                        (2.4, 3.6),
+                        (2.4, 13.6),
+                        (12.4, 13.6),
+                        (12.4, 9.6),
+                    ],
+                    false,
+                );
+                grid.line(p, (7.4, 8.6), (13.6, 2.4));
+                grid.poly(p, &[(9.4, 2.4), (13.6, 2.4), (13.6, 6.6)], false);
+            }
+            Self::Grip => {
+                for x in [5.5, 10.5] {
+                    for y in [3., 8., 13.] {
+                        grid.circle(p, x, y, 1.1);
+                    }
+                }
+            }
+            Self::Mark | Self::MarkOff => {
+                grid.poly(p, &[(8., 2.), (14., 8.), (8., 14.), (2., 8.)], true)
+            }
+            Self::Avoid => {
+                grid.circle(p, 8., 8., 5.6);
+                grid.line(p, (4.1, 4.1), (11.9, 11.9));
+            }
+            Self::Dot => grid.circle(p, 8., 8., 4.6),
+            Self::Star => {
+                let mut pts = [(0.0f32, 0.0f32); 10];
+                for (i, slot) in pts.iter_mut().enumerate() {
+                    let angle =
+                        -std::f32::consts::FRAC_PI_2 + (i as f32) * std::f32::consts::PI / 5.0;
+                    let r = if i % 2 == 0 { 6.6 } else { 2.9 };
+                    *slot = (8. + r * angle.cos(), 8. + r * angle.sin());
+                }
+                grid.poly(p, &pts, true);
+            }
         }
-        NoticeLevel::Info => {
-            grid.circle(&mut stroke, 8.0, 8.0, 6.1);
-            grid.line(&mut stroke, (8.0, 7.3), (8.0, 11.4));
-            dot = Some((8.0, 5.0, 0.85));
-        }
-        NoticeLevel::Warning => {
-            grid.poly(&mut stroke, &[(8.0, 1.9), (14.3, 13.5), (1.7, 13.5)], true);
-            grid.line(&mut stroke, (8.0, 5.5), (8.0, 9.2));
-            dot = Some((8.0, 11.2, 0.85));
-        }
-        NoticeLevel::Error => {
-            grid.circle(&mut stroke, 8.0, 8.0, 6.1);
-            grid.line(&mut stroke, (5.5, 5.5), (10.5, 10.5));
-            grid.line(&mut stroke, (10.5, 5.5), (5.5, 10.5));
-        }
+        path
     }
-    if let Ok(path) = stroke.build() {
-        window.paint_path(path, color);
-    }
-    if let Some((cx, cy, r)) = dot {
-        grid.fill_circle(cx, cy, r, color, window);
-    }
+}
+
+/// 부모 또는 이 요소에 지정된 현재 글자색으로 그린다.
+pub(crate) fn icon(kind: Icon, size: Pixels) -> Div {
+    div().flex_shrink_0().size(size).child(
+        canvas(
+            |_, _, _| (),
+            move |bounds, (), window, _| {
+                if let Some(grid) = IconGrid::from_bounds(bounds)
+                    && let Ok(path) = kind.path(&grid).build()
+                {
+                    window.paint_path(path, window.text_style().color);
+                }
+            },
+        )
+        .size_full(),
+    )
 }
 
 /// 누르는 곳을 채운 마우스(규칙 R9).
@@ -190,7 +355,7 @@ pub(super) fn paint_mouse_icon(
     if let Ok(path) = fill.build() {
         window.paint_path(path, fill_color);
     }
-    let mut stroke = PathBuilder::stroke(gpui::px((1.1 * grid.u).max(1.)));
+    let mut stroke = grid.stroke();
     stroke.move_to(grid.p(2.8, 6.));
     arc(&mut stroke, 5.2, 13.2, 6.);
     stroke.line_to(grid.p(13.2, 10.));
@@ -208,191 +373,6 @@ pub(super) fn paint_mouse_icon(
     }
 }
 
-fn paint_browser_icon(bounds: Bounds<Pixels>, color: Rgba, window: &mut Window) {
-    let Some(grid) = IconGrid::from_bounds(bounds) else {
-        return;
-    };
-    let mut stroke = grid.stroke();
-    // 상자 밖으로 나가는 화살표(규칙 R8: 브라우저를 여는 링크에만 쓴다).
-    grid.poly(
-        &mut stroke,
-        &[
-            (6.4, 3.6),
-            (2.4, 3.6),
-            (2.4, 13.6),
-            (12.4, 13.6),
-            (12.4, 9.6),
-        ],
-        false,
-    );
-    grid.line(&mut stroke, (7.4, 8.6), (13.6, 2.4));
-    grid.poly(&mut stroke, &[(9.4, 2.4), (13.6, 2.4), (13.6, 6.6)], false);
-    if let Ok(path) = stroke.build() {
-        window.paint_path(path, color);
-    }
-}
-
-/// 브라우저를 여는 외부 링크 아이콘(규칙 R8).
-pub(crate) fn browser_icon(size: Pixels, color: Rgba) -> Div {
-    div().flex_shrink_0().size(size).child(
-        canvas(
-            |_, _, _| (),
-            move |bounds: Bounds<Pixels>, (), window, _| {
-                paint_browser_icon(bounds, color, window);
-            },
-        )
-        .size_full(),
-    )
-}
-
-/// 한 줄을 지우는 휴지통(규칙 R8). 색은 둘레 글자색을 따른다.
-pub(super) fn trash_icon(size: Pixels) -> Div {
-    div().flex_shrink_0().size(size).child(
-        canvas(
-            |_, _, _| (),
-            move |bounds: Bounds<Pixels>, (), window, _| {
-                let Some(grid) = IconGrid::from_bounds(bounds) else {
-                    return;
-                };
-                let mut stroke = grid.stroke();
-                let path = &mut stroke;
-                grid.line(path, (3.0, 4.6), (13.0, 4.6));
-                grid.poly(
-                    path,
-                    &[(6.3, 4.6), (6.3, 3.1), (9.7, 3.1), (9.7, 4.6)],
-                    false,
-                );
-                grid.poly(
-                    path,
-                    &[(4.4, 4.6), (5.0, 13.3), (11.0, 13.3), (11.6, 4.6)],
-                    false,
-                );
-                grid.line(path, (6.8, 7.1), (6.8, 10.9));
-                grid.line(path, (9.2, 7.1), (9.2, 10.9));
-                if let Ok(path) = stroke.build() {
-                    window.paint_path(path, window.text_style().color);
-                }
-            },
-        )
-        .size_full(),
-    )
-}
-
-/// 겹친 두 장으로 그린 복사(규칙 R8). 색은 둘레 글자색을 따른다.
-pub(super) fn copy_icon(size: Pixels) -> Div {
-    div().flex_shrink_0().size(size).child(
-        canvas(
-            |_, _, _| (),
-            move |bounds: Bounds<Pixels>, (), window, _| {
-                let Some(grid) = IconGrid::from_bounds(bounds) else {
-                    return;
-                };
-                let mut stroke = grid.stroke();
-                let path = &mut stroke;
-                grid.poly(
-                    path,
-                    &[(5.6, 5.6), (13.2, 5.6), (13.2, 13.2), (5.6, 13.2)],
-                    true,
-                );
-                grid.poly(
-                    path,
-                    &[
-                        (10.4, 5.4),
-                        (10.4, 2.8),
-                        (2.8, 2.8),
-                        (2.8, 10.4),
-                        (5.4, 10.4),
-                    ],
-                    false,
-                );
-                if let Ok(path) = stroke.build() {
-                    window.paint_path(path, window.text_style().color);
-                }
-            },
-        )
-        .size_full(),
-    )
-}
-
-/// 메뉴를 여는 점 세 개(규칙 R8). 색은 둘레 글자색을 따른다.
-pub(super) fn more_icon(size: Pixels) -> Div {
-    div().flex_shrink_0().size(size).child(
-        canvas(
-            |_, _, _| (),
-            move |bounds: Bounds<Pixels>, (), window, _| {
-                let Some(grid) = IconGrid::from_bounds(bounds) else {
-                    return;
-                };
-                let color = window.text_style().color;
-                for x in [3.2, 8.0, 12.8] {
-                    grid.fill_circle(x, 8.0, 1.3, color, window);
-                }
-            },
-        )
-        .size_full(),
-    )
-}
-
-/// 메뉴에서 지금 고른 값(규칙 R4).
-pub(crate) fn check_icon(color: Rgba, size: Pixels) -> Div {
-    div().flex_shrink_0().size(size).child(
-        canvas(
-            |_, _, _| (),
-            move |bounds: Bounds<Pixels>, (), window, _| {
-                paint_notice_icon(NoticeLevel::Success, bounds, color, window);
-            },
-        )
-        .size_full(),
-    )
-}
-
-fn paint_rank_icon(rank: RewardRank, bounds: Bounds<Pixels>, color: Rgba, window: &mut Window) {
-    let Some(grid) = IconGrid::from_bounds(bounds) else {
-        return;
-    };
-    match rank {
-        RewardRank::First => {
-            // 5각 별(1순위).
-            let mut pts = [(0.0f32, 0.0f32); 10];
-            for (i, slot) in pts.iter_mut().enumerate() {
-                let angle = -std::f32::consts::FRAC_PI_2 + (i as f32) * std::f32::consts::PI / 5.0;
-                let r = if i % 2 == 0 { 6.6 } else { 2.9 };
-                *slot = (8.0 + r * angle.cos(), 8.0 + r * angle.sin());
-            }
-            let mut fill = PathBuilder::fill();
-            grid.poly(&mut fill, &pts, true);
-            if let Ok(path) = fill.build() {
-                window.paint_path(path, color);
-            }
-        }
-        RewardRank::Second => {
-            // 마름모(2순위).
-            let mut fill = PathBuilder::fill();
-            grid.poly(
-                &mut fill,
-                &[(8.0, 2.0), (14.0, 8.0), (8.0, 14.0), (2.0, 8.0)],
-                true,
-            );
-            if let Ok(path) = fill.build() {
-                window.paint_path(path, color);
-            }
-        }
-        RewardRank::Third => {
-            // 원(3순위).
-            grid.fill_circle(8.0, 8.0, 4.6, color, window);
-        }
-        RewardRank::Avoid => {
-            // 사선 원(기피).
-            let mut stroke = grid.stroke();
-            grid.circle(&mut stroke, 8.0, 8.0, 5.6);
-            grid.line(&mut stroke, (4.1, 4.1), (11.9, 11.9));
-            if let Ok(path) = stroke.build() {
-                window.paint_path(path, color);
-            }
-        }
-    }
-}
-
 pub(crate) fn rank_icon_shape_name(rank: RewardRank) -> &'static str {
     match rank {
         RewardRank::First => "star",
@@ -404,13 +384,79 @@ pub(crate) fn rank_icon_shape_name(rank: RewardRank) -> &'static str {
 
 /// 배신 보상 순위 도형(1 별, 2 마름모, 3 원, 기피 사선 원).
 pub(crate) fn rank_icon(rank: RewardRank, size: Pixels, color: Rgba) -> Div {
-    div().flex_shrink_0().size(size).child(
-        canvas(
-            |_, _, _| (),
-            move |bounds: Bounds<Pixels>, (), window, _| {
-                paint_rank_icon(rank, bounds, color, window);
-            },
-        )
-        .size_full(),
-    )
+    let shape = match rank {
+        RewardRank::First => Icon::Star,
+        RewardRank::Second => Icon::Mark,
+        RewardRank::Third => Icon::Dot,
+        RewardRank::Avoid => Icon::Avoid,
+    };
+    icon(shape, size).text_color(color)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{ContentMask, PaintedPath, px, size};
+
+    #[test]
+    fn icons_fit_their_physical_bounds_at_each_display_scale() {
+        let icons = [
+            Icon::Close,
+            Icon::Search,
+            Icon::Check,
+            Icon::Plus,
+            Icon::Minus,
+            Icon::Up,
+            Icon::UpRight,
+            Icon::Right,
+            Icon::DownRight,
+            Icon::Down,
+            Icon::DownLeft,
+            Icon::Left,
+            Icon::UpLeft,
+            Icon::Expand,
+            Icon::Collapse,
+            Icon::Forward,
+            Icon::Alert,
+            Icon::Info,
+            Icon::Error,
+            Icon::Skull,
+            Icon::Trash,
+            Icon::Copy,
+            Icon::More,
+            Icon::Browser,
+            Icon::Grip,
+            Icon::Mark,
+            Icon::MarkOff,
+            Icon::Avoid,
+            Icon::Dot,
+            Icon::Star,
+        ];
+        for scale in [1., 1.25, 1.5] {
+            for side in [8., 14., 16., 48.] {
+                let length = px(side / scale);
+                let bounds = Bounds::new(point(px(4.), px(4.)), size(length, length));
+                let grid = IconGrid::from_bounds(bounds).unwrap();
+                let outer = bounds.scale(scale);
+                let mask = ContentMask {
+                    bounds: bounds.dilate(length),
+                };
+                for icon in icons {
+                    let path = icon.path(&grid).build().unwrap();
+                    let painted = PaintedPath::new(path, scale, mask, gpui::white().into());
+                    assert!(painted.tile_count() > 0, "{icon:?} {scale} {side}");
+                    let mut paints = Vec::new();
+                    painted.append_to(&mut paints, &mut Vec::new(), &mut Vec::new());
+                    let shown = paints[0].bounds;
+                    assert!(
+                        outer.left() <= shown.left()
+                            && shown.right() <= outer.right()
+                            && outer.top() <= shown.top()
+                            && shown.bottom() <= outer.bottom(),
+                        "{icon:?} {scale} {side}: {shown:?} outside {outer:?}",
+                    );
+                }
+            }
+        }
+    }
 }

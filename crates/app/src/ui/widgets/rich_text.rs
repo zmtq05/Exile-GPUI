@@ -1,5 +1,5 @@
 use exile_core::guide::{Span, SpanKind};
-use gpui::{Div, FontWeight, HighlightStyle, Pixels, StyledText, div, prelude::*};
+use gpui::{Div, HighlightStyle, Pixels, StyledText, div, prelude::*};
 
 use super::{
     super::{
@@ -8,6 +8,7 @@ use super::{
         theme::*,
     },
     controls::keycap,
+    icons::{Icon, icon},
 };
 
 /// 한글 단어가 중간에서 끊기지 않게 감싼 문장.
@@ -40,16 +41,16 @@ fn styled_run(spans: impl Iterator<Item = Span>, muted: bool, theme: &Theme) -> 
     }
 }
 
-fn direction_glyph(thin: &str) -> &'static str {
+fn direction_icon(thin: &str) -> Icon {
     match thin {
-        "↑" => "⬆",
-        "↗" => "⬈",
-        "→" => "➡",
-        "↘" => "⬊",
-        "↓" => "⬇",
-        "↙" => "⬋",
-        "←" => "⬅",
-        "↖" => "⬉",
+        "↑" => Icon::Up,
+        "↗" => Icon::UpRight,
+        "→" => Icon::Right,
+        "↘" => Icon::DownRight,
+        "↓" => Icon::Down,
+        "↙" => Icon::DownLeft,
+        "←" => Icon::Left,
+        "↖" => Icon::UpLeft,
         _ => unreachable!("unexpected direction span: {thin:?}"),
     }
 }
@@ -123,12 +124,8 @@ pub(crate) fn rich_line(
             SpanKind::Direction => {
                 let arrow = spans.next().unwrap();
                 row = row.child(
-                    div()
-                        .flex_shrink_0()
-                        .font_family(SYMBOL_FONT)
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(theme.span_color(SpanKind::Direction))
-                        .child(direction_glyph(&arrow.text)),
+                    icon(direction_icon(&arrow.text), px(font_size, scale))
+                        .text_color(theme.span_color(SpanKind::Direction)),
                 );
             }
             SpanKind::Icon(icon) => {
@@ -188,21 +185,21 @@ pub(crate) fn single_line(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{direction_glyph, icon_word_end};
+    use super::{Icon, direction_icon, icon_word_end};
 
     #[test]
-    fn direction_glyph_preserves_all_eight_headings() {
-        for (thin, bold) in [
-            ("↑", "⬆"),
-            ("↗", "⬈"),
-            ("→", "➡"),
-            ("↘", "⬊"),
-            ("↓", "⬇"),
-            ("↙", "⬋"),
-            ("←", "⬅"),
-            ("↖", "⬉"),
+    fn direction_icon_preserves_all_eight_headings() {
+        for (thin, expected) in [
+            ("↑", Icon::Up),
+            ("↗", Icon::UpRight),
+            ("→", Icon::Right),
+            ("↘", Icon::DownRight),
+            ("↓", Icon::Down),
+            ("↙", Icon::DownLeft),
+            ("←", Icon::Left),
+            ("↖", Icon::UpLeft),
         ] {
-            assert_eq!(direction_glyph(thin), bold);
+            assert_eq!(direction_icon(thin), expected);
         }
     }
 

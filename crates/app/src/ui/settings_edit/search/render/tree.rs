@@ -115,7 +115,7 @@ impl SearchSection<'_, '_> {
                     .child(
                         self.button(
                             "search-add-list",
-                            format!("{} 목록 추가", theme::glyph::PLUS),
+                            self.add_label("목록 추가"),
                             ButtonKind::Normal,
                             true,
                             Edit::AddForm(true),
@@ -141,11 +141,14 @@ impl SearchSection<'_, '_> {
         let collapsed = ready.collapsed.contains(&ready.draft.lists[index].id);
         self.button(
             format!("search-list-{index}-collapse"),
-            if collapsed {
-                theme::glyph::COLLAPSED
-            } else {
-                theme::glyph::EXPANDED
-            },
+            widgets::icon(
+                if collapsed {
+                    widgets::Icon::Forward
+                } else {
+                    widgets::Icon::Expand
+                },
+                self.px(14.),
+            ),
             ButtonKind::Quiet,
             true,
             Edit::ToggleCollapsed(index),
@@ -154,7 +157,6 @@ impl SearchSection<'_, '_> {
         .min_w_0()
         .h(self.px(24.))
         .px_0()
-        .font_family(theme::SYMBOL_FONT)
     }
 
     /// 범용 제목 줄. 범용만 여는 단축키 칸이 함께 있고, 기록하는 동안에는 칸이 줄 전체를 덮는다.
@@ -415,10 +417,10 @@ impl SearchSection<'_, '_> {
             AddTo::Universal => "search-universal".to_owned(),
             AddTo::List(index) => format!("search-list-{index}"),
         };
-        let line = |id: String, label: &str, kind| {
+        let line = |id: String, label: &'static str, kind| {
             self.button(
                 id,
-                format!("{} {label}", theme::glyph::PLUS),
+                self.add_label(label),
                 ButtonKind::Quiet,
                 true,
                 Edit::AddEntry(to, kind),

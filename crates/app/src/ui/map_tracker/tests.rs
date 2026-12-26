@@ -386,7 +386,7 @@ fn history_chips_combine_follow_the_current_map_and_clear_together() {
     assert!(cx.debug_bounds("최근 기록 2/4").is_some());
     click(cx, same);
     assert!(cx.debug_bounds("최근 기록 1/4").is_some());
-    assert!(cx.debug_bounds("†1").is_some());
+    assert!(cx.debug_bounds("map-deaths:1").is_some());
     assert!(cx.debug_bounds("완료 4판").is_some());
 
     let current = snapshot.current.as_mut().unwrap();
@@ -394,8 +394,8 @@ fn history_chips_combine_follow_the_current_map_and_clear_together() {
     current.generation += 1;
     cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot.clone(), cx)));
     cx.run_until_parked();
-    assert!(cx.debug_bounds("†2").is_some());
-    assert!(cx.debug_bounds("†1").is_none());
+    assert!(cx.debug_bounds("map-deaths:2").is_some());
+    assert!(cx.debug_bounds("map-deaths:1").is_none());
 
     snapshot.current.as_mut().unwrap().area_id = "MapSyntheticEmpty".into();
     cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot.clone(), cx)));
@@ -446,7 +446,7 @@ fn deaths_only_filters_recent_runs_and_resets_scroll() {
     cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot, cx)));
     cx.run_until_parked();
     assert!(cx.debug_bounds("사망 기록 없음").is_none());
-    assert!(cx.debug_bounds("†2").is_some());
+    assert!(cx.debug_bounds("map-deaths:2").is_some());
     assert!(cx.debug_bounds("map-tracker-run-1").is_none());
 
     click(cx, "map-tracker-deaths-only");

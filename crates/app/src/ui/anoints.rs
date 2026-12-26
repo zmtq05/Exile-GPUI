@@ -456,11 +456,6 @@ impl Render for AnointsView {
                     "off"
                 };
                 let label = KEYWORDS[index].label;
-                let label = if excluded {
-                    format!("{} {label}", theme::glyph::MINUS)
-                } else {
-                    label.to_owned()
-                };
                 let state = if excluded {
                     widgets::ChipState::Excluded
                 } else {

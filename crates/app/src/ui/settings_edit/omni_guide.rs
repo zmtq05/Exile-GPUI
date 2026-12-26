@@ -373,16 +373,16 @@ impl SettingsWindow {
         let theme = cx.global::<Theme>();
         let open = self.omni_guide_open;
         let mark = if open {
-            theme::glyph::EXPANDED
+            widgets::Icon::Expand
         } else {
-            theme::glyph::COLLAPSED
+            widgets::Icon::Forward
         };
         let header = widgets::settings_secondary_box(
             div()
                 .flex()
                 .items_center()
                 .gap(theme.px(6., scale))
-                .child(widgets::symbol(mark))
+                .child(widgets::icon(mark, theme.px(14., scale)))
                 .child(TITLE),
             theme,
             scale,

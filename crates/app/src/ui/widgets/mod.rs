@@ -32,6 +32,7 @@ mod panel;
 mod popup;
 mod rich_text;
 mod scroll;
+mod section_icon;
 mod settings;
 mod typed_search;
 
@@ -51,6 +52,7 @@ pub(crate) use notice::*;
 pub(crate) use popup::*;
 pub(crate) use rich_text::*;
 pub(crate) use scroll::*;
+pub(crate) use section_icon::section_icon;
 pub(crate) use settings::*;
 pub(crate) use typed_search::{SearchInput, typed_search};
 

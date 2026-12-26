@@ -257,10 +257,17 @@ impl SearchSection<'_, '_> {
             .when(height.is_some(), |view| view.flex_shrink_0())
     }
 
+    fn add_label(&self, label: &'static str) -> Div {
+        self.row()
+            .gap(self.px(4.))
+            .child(widgets::icon(widgets::Icon::Plus, self.px(14.)))
+            .child(label)
+    }
+
     fn button(
         &self,
         id: impl Into<SharedString>,
-        label: impl Into<SharedString>,
+        label: impl IntoElement,
         kind: ButtonKind,
         valid: bool,
         action: impl Into<Action>,
@@ -268,7 +275,7 @@ impl SearchSection<'_, '_> {
         let action = action.into();
         let enabled = self.button_enabled(valid, action);
         self.bind_button(
-            widgets::settings_control(label, kind.enabled(enabled), self.theme, self.scale),
+            widgets::settings_control_content(label, kind.enabled(enabled), self.theme, self.scale),
             id.into(),
             enabled,
             action,
@@ -757,7 +764,7 @@ impl SearchSection<'_, '_> {
             .child(
                 self.button(
                     "search-add-string",
-                    format!("{} 문자열 추가", theme::glyph::PLUS),
+                    self.add_label("문자열 추가"),
                     ButtonKind::Normal,
                     true,
                     Edit::AddString,
@@ -979,15 +986,18 @@ impl SearchSection<'_, '_> {
                             )
                             .justify_start()
                             .gap(self.px(8.))
-                            .child(div().min_w_0().truncate().child(format!(
-                                "{} {position}: {}",
-                                theme::glyph::DOT,
-                                issue.message
-                            )))
+                            .child(widgets::icon(widgets::Icon::Dot, self.px(12.)))
                             .child(
                                 div()
-                                    .flex_shrink_0()
-                                    .child(format!("이동 {}", theme::glyph::ARROW)),
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(format!("{position}: {}", issue.message)),
+                            )
+                            .child(
+                                self.row()
+                                    .gap(self.px(4.))
+                                    .child("이동")
+                                    .child(widgets::icon(widgets::Icon::Right, self.px(14.))),
                             )
                         }));
                 div()

@@ -674,10 +674,13 @@ fn run_row(
                                 div()
                                     .flex()
                                     .flex_shrink_0()
-                                    .debug_selector(|| {
-                                        format!("{}{}", theme::glyph::DEATHS, run.deaths)
-                                    })
-                                    .child(widgets::symbol(theme::glyph::DEATHS))
+                                    .debug_selector(|| format!("map-deaths:{}", run.deaths))
+                                    .items_center()
+                                    .gap(theme.px(2., scale))
+                                    .child(widgets::icon(
+                                        widgets::Icon::Skull,
+                                        theme.px(12., scale),
+                                    ))
                                     .child(run.deaths.to_string())
                                     .text_size(theme.px(theme::TEXT_XS, scale))
                                     .text_color(theme.colors.danger_text),

@@ -489,7 +489,8 @@ impl Render for ItemMenuWindow {
             )
             .when(self.browser_icons, |row| {
                 row.child(
-                    widgets::browser_icon(theme.px(12., scale), theme.colors.dim_text)
+                    widgets::icon(widgets::Icon::Browser, theme.px(12., scale))
+                        .text_color(theme.colors.dim_text)
                         .debug_selector(move || format!("item-link-browser-icon-{index}")),
                 )
             })

@@ -751,7 +751,8 @@ impl SettingsWindow {
                         }))
                         .when(checked, |row| {
                             row.child(
-                                widgets::check_icon(theme.colors.bone, theme.px(14., scale))
+                                widgets::icon(widgets::Icon::Check, theme.px(14., scale))
+                                    .text_color(theme.colors.bone)
                                     .debug_selector(move || {
                                         format!("settings-menu-{slug}-checked")
                                     }),

@@ -165,7 +165,7 @@ impl Render for GuideSelect {
                 .px(theme.px(8., scale))
                 .rounded(theme.radius(theme::Radius::Control, scale))
                 .text_size(theme.px(theme::TEXT_MD, scale))
-                .child(widgets::symbol(theme::glyph::PLUS))
+                .child(widgets::icon(widgets::Icon::Plus, theme.px(14., scale)))
                 .child(
                     div()
                         .debug_selector(move || format!("{id}-label:{label}"))

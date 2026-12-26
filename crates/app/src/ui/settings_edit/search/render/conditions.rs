@@ -38,7 +38,7 @@ impl SearchSection<'_, '_> {
                     })
                     .child(self.button(
                         "search-add-condition",
-                        format!("{} 추가", theme::glyph::PLUS),
+                        self.add_label(action::ADD),
                         ButtonKind::Normal,
                         true,
                         Edit::AddCondition,
@@ -240,8 +240,8 @@ impl SearchSection<'_, '_> {
             }))
             .child(widgets::dropdown(
                 self.bind_button(
-                    widgets::settings_control(
-                        format!("{} 추가", theme::glyph::PLUS),
+                    widgets::settings_control_content(
+                        self.add_label(action::ADD),
                         ButtonKind::Normal.enabled(enabled),
                         self.theme,
                         self.scale,
@@ -314,7 +314,7 @@ impl SearchSection<'_, '_> {
             .w(self.px(20.))
             .h_full()
             .text_color(text)
-            .child(widgets::symbol(theme::glyph::CLOSE));
+            .child(widgets::icon(widgets::Icon::Close, self.px(12.)));
         let enabled = self.button_enabled(true, action);
         div()
             .flex()

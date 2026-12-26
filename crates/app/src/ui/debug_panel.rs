@@ -63,6 +63,13 @@ fn rows_block(rows: &[DebugRow], theme: &Theme, scale: f32) -> Div {
         let value = div()
             .debug_selector(move || format!("debug-value-{label}"))
             .whitespace_nowrap()
+            .when(row.status_dot, |value| {
+                value
+                    .flex()
+                    .items_center()
+                    .gap(theme.px(4., scale))
+                    .child(widgets::icon(widgets::Icon::Dot, theme.px(12., scale)))
+            })
             .child(row.value.clone());
         let value = match tone_color(row.tone, theme) {
             Some(color) => value.text_color(color),
@@ -206,6 +213,7 @@ mod tests {
                 label: "지역",
                 value: "1_1_1".into(),
                 tone: DebugTone::Normal,
+                status_dot: false,
             }];
             let table = InputTable {
                 columns: ["시각", "키", "", "막음", "동작"],

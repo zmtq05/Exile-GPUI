@@ -259,45 +259,14 @@ pub const LAB_VISITED: Rgba = Rgba {
     ..color(0x33BD64)
 };
 pub const FONT_FAMILY: &str = "Malgun Gothic";
-pub const SYMBOL_FONT: &str = "Segoe UI Symbol";
 
-/// 앱 전체가 함께 쓰는 기호. 창마다 문자를 따로 적지 말고 여기 이름을 쓴다.
-/// 새 뜻이 필요하면 기호를 하나 늘리기 전에 여기 있는 것으로 되는지 먼저 본다.
+/// 문장 안에서 쓰는 부호와 키 이름. 버튼 그림은 widgets::Icon을 쓴다.
 pub mod glyph {
-    /// 지금 자리·우선 항목 같은 눈에 띄게 할 표시. 빈 자리는 `MARK_OFF`.
-    pub const MARK: &str = "◆";
-    pub const MARK_OFF: &str = "◇";
-    /// 피할 항목.
-    pub const AVOID: &str = "■";
-    /// 끝남·성공·켜짐.
-    pub const PINNED: &str = "◆";
-    pub const DONE: &str = "✓";
-    /// 오류·주의.
-    pub const ALERT: &str = "!";
-    /// 상태 점(연결됨, 지금 탭, 문제 줄).
-    pub const DOT: &str = "●";
-    /// 앞의 것에서 뒤의 것으로.
     pub const ARROW: &str = "→";
-    /// 방향키 네 개를 한 키캡에 적을 때.
     pub const ARROW_KEYS: &str = "↑↓←→";
     pub const SHIFT_ARROW_KEYS: &str = "Shift+↑↓←→";
-    pub const ENTER: &str = "↵";
-    /// 죽은 횟수.
-    pub const DEATHS: &str = "†";
-    /// 검색 칸.
-    pub const SEARCH: &str = "⌕";
-    /// 닫기·지우기.
-    pub const CLOSE: &str = "✕";
     pub const MINUS: &str = "−";
     pub const PLUS: &str = "+";
-    /// 펼침 목록이 닫힘·열림.
-    pub const DROPDOWN: &str = "▼";
-    pub const DROPUP: &str = "▲";
-    /// 접힌·펼친 트리 줄.
-    pub const COLLAPSED: &str = "▸";
-    pub const EXPANDED: &str = "▾";
-    /// 순서 바꾸기 손잡이.
-    pub const GRIP: &str = "⋮⋮";
 }
 /// Captions, badges and narrow column labels.
 pub const TEXT_XS: f32 = 10.;

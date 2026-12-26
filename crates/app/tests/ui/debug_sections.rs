@@ -104,14 +104,14 @@ fn key_watch_status_is_green_when_connected_and_red_when_install_failed() {
     let failed = row(&disconnected[0].rows, "키 입력 감시");
     assert_eq!(
         (failed.value.as_str(), failed.tone),
-        ("● 연결 실패 (오류 1428)", DebugTone::Error)
+        ("연결 실패 (오류 1428)", DebugTone::Error)
     );
     fixture.hook = Some(stats());
     let sections = debug_sections(&fixture.inputs());
     let watch = row(&sections[0].rows, "키 입력 감시");
     assert_eq!(
         (watch.value.as_str(), watch.tone),
-        ("● 연결됨", DebugTone::Good)
+        ("연결됨", DebugTone::Good)
     );
     assert!(
         sections
@@ -128,7 +128,7 @@ fn key_watch_status_is_green_when_connected_and_red_when_install_failed() {
     let watch = row(&sections[0].rows, "키 입력 감시");
     assert_eq!(
         (watch.value.as_str(), watch.tone),
-        ("● 연결 실패 (오류 1428)", DebugTone::Error)
+        ("연결 실패 (오류 1428)", DebugTone::Error)
     );
 
     fixture.hook = Some(StatsSnapshot {
@@ -139,7 +139,7 @@ fn key_watch_status_is_green_when_connected_and_red_when_install_failed() {
     let watch = row(&sections[0].rows, "키 입력 감시");
     assert_eq!(
         (watch.value.as_str(), watch.tone),
-        ("● 연결됨", DebugTone::Good)
+        ("연결됨", DebugTone::Good)
     );
 }
 

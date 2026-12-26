@@ -321,7 +321,8 @@ impl Render for LabView {
                     .items_center()
                     .justify_center()
                     .child(
-                        widgets::browser_icon(theme::px(LINK_ICON, dpi), theme.colors.bone)
+                        widgets::icon(widgets::Icon::Browser, theme::px(LINK_ICON, dpi))
+                            .text_color(theme.colors.bone)
                             .debug_selector(|| "lab-poelab-icon".into()),
                     )
                     .cursor_pointer()

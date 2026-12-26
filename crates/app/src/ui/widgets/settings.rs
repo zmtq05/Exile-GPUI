@@ -3,7 +3,7 @@ use gpui::{Div, FontWeight, Pixels, Rgba, SharedString, div, prelude::*};
 use super::{
     super::{keep_all::keep_all, theme::*},
     controls::{ButtonKind, Look, Surface, selected_label, selection_rail},
-    icons::{copy_icon, more_icon, trash_icon},
+    icons::{Icon, icon},
     notice::notice_icon,
     panel::section_title,
 };
@@ -15,8 +15,17 @@ pub(crate) fn settings_control(
     theme: &Theme,
     scale: f32,
 ) -> Div {
+    settings_control_content(label.into(), kind, theme, scale)
+}
+
+pub(crate) fn settings_control_content(
+    content: impl IntoElement,
+    kind: ButtonKind,
+    theme: &Theme,
+    scale: f32,
+) -> Div {
     let look = kind.look(Surface::Settings.fills(theme));
-    settings_control_look(label, kind, look, theme, scale)
+    settings_control_look(content, kind, look, theme, scale)
 }
 
 /// A settings button whose text carries a severity `tone`, such as a warning
@@ -29,11 +38,11 @@ pub(crate) fn settings_control_toned(
     scale: f32,
 ) -> Div {
     let look = kind.look(Surface::Settings.fills(theme)).toned(tone);
-    settings_control_look(label, kind, look, theme, scale)
+    settings_control_look(label.into(), kind, look, theme, scale)
 }
 
 fn settings_control_look(
-    label: impl Into<SharedString>,
+    content: impl IntoElement,
     kind: ButtonKind,
     look: Look,
     theme: &Theme,
@@ -50,14 +59,19 @@ fn settings_control_look(
         .rounded(theme.radius(Radius::Control, scale))
         .when(kind.bold(), |button| button.font_weight(FontWeight::BOLD))
         .whitespace_nowrap()
-        .child(label.into());
+        .child(content);
     look.apply(button)
 }
 
 /// 목록 아래에서 하나를 더하는, 너비를 채운 단추(R12).
 pub(crate) fn settings_add(label: &str, enabled: bool, theme: &Theme, scale: f32) -> Div {
-    let label = format!("{} {label}", glyph::PLUS);
-    settings_control(label, ButtonKind::Normal.enabled(enabled), theme, scale)
+    let content = div()
+        .flex()
+        .items_center()
+        .gap(theme.px(4., scale))
+        .child(icon(Icon::Plus, theme.px(14., scale)))
+        .child(label.to_owned());
+    settings_control_content(content, ButtonKind::Normal.enabled(enabled), theme, scale)
         .w_full()
         .h(theme.px(30., scale))
 }
@@ -223,11 +237,10 @@ pub(crate) fn settings_stepper_button(
                     .text_color(theme.colors.bone)
             })
         })
-        .child(super::controls::symbol(if increase {
-            glyph::PLUS
-        } else {
-            glyph::MINUS
-        }))
+        .child(icon(
+            if increase { Icon::Plus } else { Icon::Minus },
+            theme.px(14., scale),
+        ))
 }
 
 pub(crate) fn settings_stepper_value(theme: &Theme, scale: f32) -> Div {
@@ -354,7 +367,7 @@ pub(crate) fn settings_key_clear(group: SharedString, theme: &Theme, scale: f32)
         .text_color(gpui::transparent_black())
         .group_hover(group, |style| style.text_color(theme.colors.muted_text))
         .hover(|style| style.text_color(theme.colors.bone))
-        .child(super::controls::symbol(glyph::CLOSE))
+        .child(icon(Icon::Close, theme.px(14., scale)))
 }
 
 pub(crate) fn settings_card(_theme: &Theme, _scale: f32) -> Div {
@@ -464,7 +477,7 @@ fn row_icon_button(
 
 /// 목록에서 한 줄을 지우는 휴지통 버튼.
 pub(crate) fn trash_button(enabled: bool, theme: &Theme, scale: f32) -> Div {
-    let icon = trash_icon(theme.px(16., scale));
+    let icon = icon(Icon::Trash, theme.px(16., scale));
     row_icon_button(
         icon,
         enabled,
@@ -476,7 +489,7 @@ pub(crate) fn trash_button(enabled: bool, theme: &Theme, scale: f32) -> Div {
 
 /// 이름을 붙인 것의 메뉴를 여는 `⋯`.
 pub(crate) fn more_button(theme: &Theme, scale: f32) -> Div {
-    let icon = more_icon(theme.px(16., scale));
+    let icon = icon(Icon::More, theme.px(16., scale));
     row_icon_button(
         icon,
         true,
@@ -492,7 +505,7 @@ pub(crate) fn copy_button(copied: bool, enabled: bool, theme: &Theme, scale: f32
     let icon = if copied {
         notice_icon(NoticeLevel::Success, size, theme)
     } else {
-        copy_icon(size)
+        icon(Icon::Copy, size)
     };
     row_icon_button(
         icon,

@@ -4,10 +4,7 @@ use gpui::{
     WindowControlArea, canvas, div, point, prelude::*, px,
 };
 
-use super::{
-    LocalKey, SettingsSection, SettingsWindow, closes_settings, layers::Layer,
-    section_icon::section_icon,
-};
+use super::{LocalKey, SettingsSection, SettingsWindow, closes_settings, layers::Layer};
 use crate::ui::{
     hotkey_record::{RecordOutcome, allows_esc, record_key},
     theme::{self, Theme},
@@ -382,7 +379,7 @@ impl Render for SettingsWindow {
                                     })
                                 })
                                 .child(
-                                    section_icon(section, theme.px(16., scale))
+                                    widgets::section_icon(section, theme.px(16., scale))
                                         .when(selected && !off, |icon| {
                                             icon.text_color(theme.colors.accent)
                                         }),
@@ -484,7 +481,6 @@ impl Render for SettingsWindow {
                             .items_center()
                             .justify_center()
                             .size(theme.px(28., scale))
-                            .pb(theme.px(1., scale))
                             .rounded(theme.radius(theme::Radius::Control, scale))
                             .text_color(theme.colors.muted_text)
                             .hover(|style| {
@@ -492,7 +488,7 @@ impl Render for SettingsWindow {
                                     .bg(theme.colors.danger_bg)
                                     .text_color(theme.colors.danger_text)
                             })
-                            .child(widgets::symbol(theme::glyph::CLOSE))
+                            .child(widgets::icon(widgets::Icon::Close, theme.px(16., scale)))
                             .debug_selector(|| "settings-close".into())
                             .pressable(
                                 "settings-close",

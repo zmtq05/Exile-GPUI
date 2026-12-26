@@ -3,9 +3,10 @@ use gpui::{App, ClickEvent, Div, Window, div, prelude::*};
 
 use super::{
     super::theme::{self, Theme},
-    ChipState, HintInput, Surface, filter_chip, input_hint,
+    ChipState, HintInput, Surface, filter_chip,
+    icons::{Icon, icon},
+    input_hint,
     interaction::Pressable,
-    symbol,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -71,7 +72,7 @@ pub(crate) fn typed_search(
         })
         .text_size(theme.px(theme::TEXT_MD, scale))
         .line_height(theme.px(14., scale))
-        .child(symbol(theme::glyph::SEARCH).text_color(theme.colors.muted_text))
+        .child(icon(Icon::Search, theme.px(14., scale)).text_color(theme.colors.muted_text))
         .child(
             div()
                 .flex()
