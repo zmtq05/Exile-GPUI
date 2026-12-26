@@ -634,8 +634,7 @@ impl Session {
     }
 
     fn in_library(&self) -> bool {
-        self.last_observed_area
-            .as_ref()
+        self.last_area_for_omni()
             .is_some_and(|area| area.as_str() == "1_3_17_1")
     }
 
