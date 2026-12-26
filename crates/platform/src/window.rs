@@ -443,8 +443,8 @@ fn opened_by_user(kind: SurfaceKind, was_shown: bool) -> bool {
     use SurfaceKind::*;
     match kind {
         // 앱이 스스로 띄우거나, 게임으로 돌아올 때 되살린다. `Stash`는 여는 쪽이 `count_open`을 부른다.
-        Guide | StickyNote | PobNotes | QuickNote | Alarm | Acquire | Layout | GuideSelect
-        | Calibration | Stash => false,
+        Guide | Notice | StickyNote | PobNotes | QuickNote | Alarm | Acquire | Layout
+        | GuideSelect | Calibration | Stash => false,
         // 창 하나를 되쓰며 전경을 잃으면 닫힌다.
         Search => true,
         // 열 때마다 새 창을 만든다. 같은 창이 다시 보이면 잠깐 숨겼던 것이다.
@@ -705,6 +705,37 @@ mod tests {
             )
         }
         .expect("숨은 테스트 창을 만들 수 있어야 한다")
+    }
+
+    #[test]
+    fn only_the_front_interactive_acquire_keeps_paste_on_click() {
+        use exile_core::input::scene::Scene;
+        let windows = [hidden_test_window(), hidden_test_window()];
+        let [acquire, alarm] = windows.map(|h| Hwnd(h.0 as isize));
+        for (hwnd, kind) in [(acquire, SurfaceKind::Acquire), (alarm, SurfaceKind::Alarm)] {
+            adopt(hwnd, WindowMode::Interactive, Some(kind)).unwrap();
+            try_show(hwnd).unwrap();
+        }
+        let click = || {
+            let a = surface(acquire).unwrap();
+            let b = surface(alarm).unwrap();
+            let at = a.rect.center();
+            assert!(b.rect.contains(at));
+            Scene::new(vec![a, b]).acquire_passes(at, true)
+        };
+        let covered = click();
+        set_mode(alarm, WindowMode::Passive).unwrap();
+        let through = click();
+        set_mode(alarm, WindowMode::Interactive).unwrap();
+        try_show(acquire).unwrap();
+        let front = click();
+        for h in windows {
+            forget(Hwnd(h.0 as isize));
+            // SAFETY: 이 스레드에서 만든 시험 창을 한 번만 닫는다.
+            unsafe { DestroyWindow(h) }.unwrap();
+        }
+        assert!(!covered);
+        assert!(through && front);
     }
 
     #[test]

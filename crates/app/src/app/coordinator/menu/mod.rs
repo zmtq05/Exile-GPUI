@@ -100,8 +100,8 @@ impl Coordinator {
             Search => {
                 self.menu_state.close_search_opening(id.opening);
             }
-            Guide | StickyNote | MapTracker | PobNotes | Acquire | Essence | Layout | QuickNote
-            | Calibration | Alarm => {}
+            Guide | Notice | StickyNote | MapTracker | PobNotes | Acquire | Essence | Layout
+            | QuickNote | Calibration | Alarm => {}
         }
     }
 

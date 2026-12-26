@@ -329,10 +329,11 @@ fn accept_held_modifiers(
         return;
     }
     let is_game_key = |modifiers| {
-        game_keys
-            .iter()
-            .flatten()
-            .any(|game| (game.index(), game.modifiers) == (key.index(), modifiers))
+        (modifiers == Modifiers::CTRL && matches!(name, KeyName::Letter(b'C' | b'V' | b'F')))
+            || game_keys
+                .iter()
+                .flatten()
+                .any(|game| (game.index(), game.modifiers) == (key.index(), modifiers))
     };
     for table in tables {
         let Some(omni) = table

@@ -93,11 +93,13 @@ impl Saved {
         mut read: impl FnMut(u32, usize) -> Result<Block, ClipboardError>,
     ) -> Result<Self, ClipboardError> {
         let mut formats = Vec::new();
+        let mut skipped = false;
+        let mut content = false;
         let mut files = CopiedFiles::default();
         let mut format = 0;
         loop {
-            format = next(format)?;
-            if format == 0 {
+            let next_format = next(format)?;
+            if next_format == 0 {
                 if files.contents_unread {
                     formats.remove(
                         files
@@ -105,11 +107,15 @@ impl Saved {
                             .ok_or(ClipboardError::Read)?,
                     );
                 }
+                if skipped && !content {
+                    return Err(ClipboardError::Read);
+                }
                 return Ok(Self {
                     private: false,
                     formats,
                 });
             }
+            format = next_format;
             let mut name = [0u16; 256];
             let name = if (0xc000..=0xffff).contains(&format) {
                 // SAFETY: Windows에 쓰기 가능한 UTF-16 버퍼를 넘기고 반환된 글자 수만 읽는다.
@@ -140,8 +146,12 @@ impl Saved {
                     let size = bytes.len();
                     (SavedFormat::Emf(bytes), size)
                 }
-                CopyMethod::Skip => continue,
+                CopyMethod::Skip => {
+                    skipped = true;
+                    continue;
+                }
             };
+            content |= !super::FORMATS.contains(&format);
             remaining -= size;
             formats.try_reserve(1).map_err(|_| ClipboardError::Read)?;
             formats.push(saved);
@@ -318,6 +328,36 @@ mod tests {
     }
 
     #[test]
+    fn history_metadata_cannot_replace_skipped_content() {
+        let history = super::super::FORMATS[1];
+        let gdi = u32::from(windows::Win32::System::Ole::CF_GDIOBJFIRST.0);
+        let data = allocate(&1u32.to_le_bytes()).unwrap();
+        let capture = |formats: &[u32]| {
+            let mut iter = formats.iter().copied();
+            Saved::capture_public(
+                1024,
+                |_| Ok(iter.next().unwrap_or_default()),
+                |_, remaining| {
+                    // SAFETY: 캡처가 끝날 때까지 할당을 유지한다.
+                    unsafe { Block::lock(*data, remaining) }
+                },
+            )
+        };
+        assert_eq!(capture(&[history]).unwrap().formats.len(), 1);
+        assert_eq!(
+            capture(&[gdi, history, CF_UNICODETEXT.0.into()])
+                .unwrap()
+                .formats
+                .len(),
+            2
+        );
+        assert!(matches!(
+            capture(&[gdi, history]),
+            Err(ClipboardError::Read)
+        ));
+    }
+
+    #[test]
     fn public_capture_skips_ignored_formats_and_counts_full_blocks_in_order() {
         const TEXT: u32 = CF_UNICODETEXT.0 as u32;
         const FILES: u32 = CF_HDROP.0 as u32;
@@ -364,6 +404,22 @@ mod tests {
         for limit in [file_size - 1, file_size + text_size - 1] {
             assert!(matches!(capture(limit), Err(ClipboardError::TooLarge)));
         }
+    }
+
+    #[test]
+    fn public_capture_refuses_only_skipped_formats() {
+        let capture = |first| {
+            Saved::capture_public(
+                MAX_PUBLIC_BYTES,
+                |previous| Ok(if previous == 0 { first } else { 0 }),
+                |_, _| unreachable!(),
+            )
+        };
+        assert!(capture(0).unwrap().formats.is_empty());
+        assert!(matches!(
+            capture(u32::from(windows::Win32::System::Ole::CF_GDIOBJFIRST.0)),
+            Err(ClipboardError::Read)
+        ));
     }
 
     #[test]

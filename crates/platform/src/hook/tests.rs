@@ -2503,6 +2503,63 @@ fn guide_keys_never_emit_pending() {
 }
 
 #[test]
+fn only_physical_left_ctrl_takes_over_a_rune_hold() {
+    use crate::send::LCONTROL_TAKEN;
+    use windows::Win32::UI::Input::KeyboardAndMouse::VK_LCONTROL;
+
+    let ctrl = u32::from(VK_LCONTROL.0);
+    LCONTROL_TAKEN.store(false, Ordering::Relaxed);
+    assert!(!virtual_key_input(ctrl, 0x1d, true, 1, INPUT_MARK));
+    assert!(!virtual_key_input(
+        u32::from(VK_RCONTROL.0),
+        0x11d,
+        true,
+        2,
+        0
+    ));
+    assert!(!injected_key(0x1d, true));
+    assert!(!LCONTROL_TAKEN.load(Ordering::Relaxed));
+    assert!(!virtual_key_input(ctrl, 0x1d, true, 3, 0));
+    assert!(LCONTROL_TAKEN.load(Ordering::Relaxed));
+    assert!(crate::send::release_lcontrol_with(|_| panic!(
+        "physical Ctrl"
+    )));
+    assert!(!virtual_key_input(ctrl, 0x1d, false, 4, 0));
+    assert!(LCONTROL_TAKEN.load(Ordering::Relaxed));
+    assert!(crate::send::release_lcontrol_with(|_| panic!(
+        "already released"
+    )));
+
+    // 물리 키를 눌렀다 뗀 뒤에야 합성 누름이 도착했다.
+    assert!(!virtual_key_input(ctrl, 0x1d, true, 5, INPUT_MARK));
+    let mut sent = false;
+    assert!(crate::send::release_lcontrol_with(|inputs| {
+        use windows::Win32::UI::Input::KeyboardAndMouse::KEYEVENTF_KEYUP;
+        assert_eq!(inputs.len(), 1);
+        // SAFETY: 왼쪽 Ctrl 해제는 키보드 입력 하나다.
+        let key = unsafe { inputs[0].Anonymous.ki };
+        assert_eq!(key.wVk, VK_LCONTROL);
+        assert!(key.dwFlags.contains(KEYEVENTF_KEYUP));
+        sent = true;
+        Ok(())
+    }));
+    assert!(sent);
+
+    assert!(!virtual_key_input(ctrl, 0x1d, true, 6, 0));
+    assert!(!virtual_key_input(ctrl, 0x1d, true, 7, INPUT_MARK));
+    assert!(crate::send::release_lcontrol_with(|_| panic!("still held")));
+    assert!(!virtual_key_input(ctrl, 0x1d, false, 8, 0));
+    LCONTROL_TAKEN.store(false, Ordering::Relaxed);
+
+    // 훅이 뗌을 놓친 물리 누름은 상태를 복구할 때 잊는다.
+    let _keyboard = short_long_keyboard();
+    assert!(!virtual_key_input(ctrl, 0x1d, true, 6, 0));
+    with_state(|s| reconcile_keyboard(s, [0; 4], |_| Some(false), 7, Recovery));
+    assert!(!virtual_key_input(ctrl, 0x1d, true, 8, INPUT_MARK));
+    assert!(!LCONTROL_TAKEN.load(Ordering::Relaxed));
+}
+
+#[test]
 fn unicode_packet_passes_without_touching_a_colliding_key_slot() {
     let (_, rx) = short_long_keyboard();
     let packet = KBDLLHOOKSTRUCT {
@@ -3961,6 +4018,7 @@ fn calibration_hook_consumes_only_watched_keys_and_their_releases() {
 
 fn injected_key(scan: u16, pressed: bool) -> bool {
     let injected = KBDLLHOOKSTRUCT {
+        vkCode: scan_virtual_key(scan),
         scanCode: u32::from(scan),
         flags: LLKHF_INJECTED,
         time: 105,
@@ -5101,6 +5159,39 @@ fn a_hold_key_with_nothing_to_show_goes_straight_to_the_game() {
     with_state(|s| emit_deadlines(s, 700));
     expect_action(&rx, ActionKey::GuideHint, ActionPhase::Long);
     assert!(key_input(0x0f, false, 701));
+    expect_action(&rx, ActionKey::GuideHint, ActionPhase::Release);
+}
+
+#[test]
+fn layout_key_passes_in_town_and_returns_while_tab_stays_held() {
+    let (controls, rx) = short_long_keyboard();
+    let mut settings = Settings::default();
+    let layout = exile_core::settings::Hotkey::parse("F6").unwrap();
+    let scan = crate::keys::resolve(&layout).unwrap().index();
+    settings.hotkeys.zone_layout = Some(layout);
+    publish_bindings(&controls, &settings, 200);
+    with_state(|s| take_bindings(s, 1));
+    assert!(key_input(0x0f, true, 100));
+    with_state(|s| emit_deadlines(s, 300));
+    expect_action(&rx, ActionKey::GuideHint, ActionPhase::Long);
+    let empty = |on| {
+        with_state(|s| {
+            s.dispatcher
+                .empty_holds
+                .zone_layout
+                .store(on, Ordering::Relaxed)
+        })
+    };
+    empty(true);
+    assert!(!key_input(scan, true, 310));
+    assert!(!key_input(scan, false, 311));
+    empty(false);
+    assert!(key_input(scan, true, 320));
+    with_state(|s| emit_deadlines(s, 520));
+    expect_action(&rx, ActionKey::ZoneLayout, ActionPhase::Long);
+    assert!(key_input(scan, false, 521));
+    expect_action(&rx, ActionKey::ZoneLayout, ActionPhase::Release);
+    assert!(key_input(0x0f, false, 522));
     expect_action(&rx, ActionKey::GuideHint, ActionPhase::Release);
 }
 

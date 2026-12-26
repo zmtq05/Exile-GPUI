@@ -6,24 +6,31 @@ use super::{ClipboardError, ClipboardImage, MAX_PUBLIC_BYTES, may_read_current, 
 /// 클립보드를 열지 못하면 오류, 열었으면 검사한 번호와 읽을 수 있는 그림을 반환한다.
 pub fn try_read_image() -> Result<(u32, Option<ClipboardImage>), ClipboardError> {
     let _open = Clipboard::open()?;
-    let image = read_open_image();
-    Ok((sequence(), image))
-}
-
-fn read_open_image() -> Option<ClipboardImage> {
-    if !may_read_current().ok()? {
-        return None;
+    if !may_read_current().unwrap_or(false) {
+        return Ok((sequence(), None));
     }
     let v5 = u32::from(CF_DIBV5.0);
     let format = if present(v5) { v5 } else { u32::from(CF_DIB.0) };
-    let block = Block::read_present(format, MAX_PUBLIC_BYTES).ok()??;
+    let image = read_open_image(Block::read_present(format, MAX_PUBLIC_BYTES))?;
+    Ok((sequence(), image))
+}
+
+fn read_open_image(
+    block: Result<Option<Block>, ClipboardError>,
+) -> Result<Option<ClipboardImage>, ClipboardError> {
+    let Some(block) = block? else {
+        return Ok(None);
+    };
     // SAFETY: 잠금이 유지되며 DIB 게시자는 읽는 헤더 필드와 픽셀 바이트를 초기화해야 한다.
-    unsafe { decode_dib(block.pointer, block.size) }
+    unsafe { decode_dib(block.pointer, block.size) }.transpose()
 }
 
 /// 포인터는 size 바이트 할당을 가리킨다. 읽는 헤더 필드와 픽셀 바이트는 초기화되어 있어야 한다.
 /// 행 패딩과 BI_RGB의 미사용 상위 바이트는 초기화되어 있지 않아도 된다.
-unsafe fn decode_dib(pointer: *const u8, size: usize) -> Option<ClipboardImage> {
+unsafe fn decode_dib(
+    pointer: *const u8,
+    size: usize,
+) -> Option<Result<ClipboardImage, ClipboardError>> {
     const INFO_HEADER: usize = 40;
     const RGB: u32 = 0;
     const BITFIELDS: u32 = 3;
@@ -100,7 +107,7 @@ unsafe fn decode_dib(pointer: *const u8, size: usize) -> Option<ClipboardImage> 
         .checked_mul(height as usize)?
         .checked_mul(4)?;
     if rgba_bytes > MAX_PUBLIC_BYTES {
-        return None;
+        return Some(Err(ClipboardError::TooLarge));
     }
 
     let mut rgba = Vec::new();
@@ -138,11 +145,11 @@ unsafe fn decode_dib(pointer: *const u8, size: usize) -> Option<ClipboardImage> 
             pixel[3] = 255;
         }
     }
-    Some(ClipboardImage {
+    Some(Ok(ClipboardImage {
         width,
         height,
         rgba,
-    })
+    }))
 }
 
 #[derive(Clone, Copy)]
@@ -175,9 +182,33 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn oversized_image_is_distinct_from_an_empty_clipboard() {
+        assert_eq!(read_open_image(Ok(None)).unwrap(), None);
+        assert!(matches!(
+            read_open_image(Err(ClipboardError::TooLarge)),
+            Err(ClipboardError::TooLarge)
+        ));
+    }
+
+    #[test]
+    fn oversized_image_after_bgr24_expansion() {
+        let mut bytes = dib(40, 5000, 3500, 24, 0);
+        bytes.resize(40 + 5000 * 3500 * 3, 0);
+        let memory = super::super::win32::allocate(&bytes).unwrap();
+        // SAFETY: 그림을 읽는 동안 할당을 유지한다.
+        let block = unsafe { Block::lock(*memory, MAX_PUBLIC_BYTES) }.unwrap();
+        assert!(matches!(
+            read_open_image(Ok(Some(block))),
+            Err(ClipboardError::TooLarge)
+        ));
+    }
+
     fn decode_dib_bytes(bytes: &[u8]) -> Option<ClipboardImage> {
         // SAFETY: 슬라이스의 전체 범위가 초기화되어 있다.
         unsafe { decode_dib(bytes.as_ptr(), bytes.len()) }
+            .transpose()
+            .unwrap()
     }
 
     fn dib(header: u32, width: i32, height: i32, bits_per_pixel: u16, compression: u32) -> Vec<u8> {
@@ -216,10 +247,10 @@ mod tests {
         // SAFETY: 헤더와 픽셀 3바이트는 초기화했다. 패딩과 끝부분은 초기화하지 않았다.
         unsafe {
             assert_eq!(
-                decode_dib(pointer, bytes.len()).unwrap().rgba,
+                decode_dib(pointer, bytes.len()).unwrap().unwrap().rgba,
                 [0, 10, 20, 255]
             );
-            assert_eq!(decode_dib(pointer, 42), None);
+            assert!(decode_dib(pointer, 42).is_none());
         }
     }
 
@@ -234,7 +265,9 @@ mod tests {
             slot.write(byte);
         }
         // SAFETY: 헤더와 각 픽셀의 BGR을 초기화했다. 첫 픽셀의 상위 바이트는 비워 둔다.
-        let image = unsafe { decode_dib(bytes.as_ptr().cast(), bytes.len()) }.unwrap();
+        let image = unsafe { decode_dib(bytes.as_ptr().cast(), bytes.len()) }
+            .unwrap()
+            .unwrap();
         assert_eq!(image.rgba, [30, 20, 10, 255, 60, 50, 40, 255]);
     }
 

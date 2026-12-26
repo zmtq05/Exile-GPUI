@@ -22,17 +22,21 @@ pub use crate::slots::ImportOrigin;
 #[derive(Debug)]
 pub enum SlotImportError {
     ClipboardUnavailable,
+    ClipboardOpen,
     Pob(PobError),
 }
 
 pub async fn read_slot_clipboard(
     executor: &BackgroundExecutor,
-    read: impl FnOnce() -> Option<String> + Send + 'static,
+    read: impl FnOnce() -> Result<(u32, Option<String>), clipboard::ClipboardError> + Send + 'static,
 ) -> Result<String, SlotImportError> {
     executor
-        .spawn(async move { read().filter(|text| !text.trim().is_empty()) })
+        .spawn(async move {
+            let (_, text) = read().map_err(|_| SlotImportError::ClipboardOpen)?;
+            text.filter(|text| !text.trim().is_empty())
+                .ok_or(SlotImportError::ClipboardUnavailable)
+        })
         .await
-        .ok_or(SlotImportError::ClipboardUnavailable)
 }
 
 #[derive(Default)]
@@ -171,6 +175,13 @@ impl SlotOverlay {
                 return Err(UiNotice::new(
                     "pob-clipboard",
                     "클립보드가 비어 있거나 개인정보 보호 표시로 읽을 수 없습니다",
+                    NoticeLevel::Error,
+                ));
+            }
+            Err(SlotImportError::ClipboardOpen) => {
+                return Err(UiNotice::new(
+                    "pob-clipboard",
+                    "클립보드를 열 수 없습니다. 잠시 후 다시 시도하세요",
                     NoticeLevel::Error,
                 ));
             }
@@ -332,11 +343,12 @@ pub(super) fn apply_slot_event(
                 let client = cx.http_client();
                 let executor = cx.background_executor().clone();
                 cx.spawn(async move |_, _| {
-                    let result = match read_slot_clipboard(&executor, move || {
-                        clipboard::read_text_with_sequence(sequence, |_| true)?.1
-                    })
-                    .await
-                    {
+                    let read = move || {
+                        let (found, text) = clipboard::try_read_text()?;
+                        // 누른 뒤 다른 글을 복사했으면 가져오지 않는다.
+                        Ok((found, text.filter(|_| sequence != 0 && found == sequence)))
+                    };
+                    let result = match read_slot_clipboard(&executor, read).await {
                         Ok(text) => pobbin::import_text(text, pack, client, executor)
                             .await
                             .map_err(SlotImportError::Pob),

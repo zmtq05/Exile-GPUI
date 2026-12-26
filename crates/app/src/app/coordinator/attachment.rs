@@ -311,7 +311,9 @@ impl Coordinator {
         }
         if self.attached.is_some() && now >= self.schedule.next_check {
             self.schedule.next_check = now + Duration::from_millis(250);
-            let alive = game::is_alive(&self.attached.as_ref().expect("attached").game);
+            let game = &self.attached.as_ref().expect("attached").game;
+            let alive = game::exe_name_matches(&game.exe_path, &self.settings.paths.game_exe_names)
+                && game::is_alive(game);
             if let Some(feedback) = self
                 .attached
                 .as_ref()
@@ -415,7 +417,9 @@ impl Coordinator {
         }
     }
 
-    async fn detach_game(&mut self, cx: &mut AsyncApp) {
+    pub(super) async fn detach_game(&mut self, cx: &mut AsyncApp) {
+        self.worker.set_foreground(false);
+        self.worker.set_target(None);
         self.rune_ninja.close_all(cx);
         self.close_stash(cx);
         self.edit_quick_note(cx, crate::ui::notepad::QolModel::stop_quick_draft);
@@ -452,8 +456,6 @@ impl Coordinator {
             &mut self.windows.guide_placement,
             &mut self.app_state.guide_fade,
         );
-        self.worker.set_foreground(false);
-        self.worker.set_target(None);
         self.safety.save_at = Some(Instant::now());
         if let Some(notice) = self.menu_state.disconnect(
             &mut self.paste_state,
@@ -766,6 +768,82 @@ impl Coordinator {
 
 fn paused_attach_menu_input(guide_enabled: bool, guide_paused: bool) -> Option<MenuInput> {
     (guide_enabled && guide_paused).then_some(MenuInput::CoastEntered)
+}
+
+#[cfg(all(test, windows))]
+#[gpui::test]
+async fn applying_executable_removal_does_not_wait_for_poll(app: &mut gpui::TestAppContext) {
+    use super::user_window_tests::{attached, coordinator};
+    let mut c = coordinator(app);
+    let mut current = attached();
+    current.game.exe_path = "C:/Game/Removed.exe".into();
+    Arc::make_mut(&mut c.settings)
+        .paths
+        .game_exe_names
+        .push("Removed.exe".into());
+    c.attached = Some(current);
+    use crate::paste::{PasteRequest, PasteWorker, tests::ChannelChatBackend};
+    use std::sync::mpsc;
+
+    // 채팅 전송 뒤의 검색을 대기열에 둔 채 연결 해제가 처음 양보하는 시점까지 진행한다.
+    let (entered_tx, entered) = mpsc::channel();
+    let (release, release_rx) = mpsc::channel();
+    let (worker, results) = PasteWorker::start(
+        ChannelChatBackend {
+            gates: [(entered_tx, release_rx)].into(),
+        },
+        0,
+    );
+    c.worker = Rc::new(worker);
+    c.worker.set_target(Some(1));
+    c.worker.submit_chat("/hideout".into());
+    entered.recv().unwrap();
+    c.worker.submit(PasteRequest {
+        id: 1,
+        text: "test".into(),
+    });
+    let mut cx = app.to_async();
+    {
+        let mut applying = std::pin::pin!(c.apply_saved_settings(&mut cx));
+        let first =
+            std::future::poll_fn(|task| std::task::Poll::Ready(applying.as_mut().poll(task))).await;
+        release.send(()).unwrap();
+        // 해제를 더 진행하기 전에 이미 취소돼 있어야 한다.
+        assert_eq!(
+            results.recv_blocking().unwrap(),
+            crate::paste::PasteOutcome::Cancelled { id: 1 }
+        );
+        if first.is_pending() {
+            applying.await;
+        }
+    }
+    assert!(c.attached.is_none());
+}
+
+#[cfg(all(test, windows))]
+#[gpui::test]
+async fn removing_a_live_executable_detaches_its_hook(app: &mut gpui::TestAppContext) {
+    use super::user_window_tests::{attached, coordinator};
+
+    let window = crate::overlay::TestHwnd::hidden();
+    let mut c = coordinator(app);
+    let mut cx = app.to_async();
+    let mut current = attached();
+    current.game.hwnd = window.hwnd();
+    current.game.pid = std::process::id();
+    current.game.exe_path = "C:/Game/Client.exe".into();
+    assert!(game::is_alive(&current.game));
+    let (tx, rx) = async_channel::unbounded();
+    current.hook_rx = Some(rx);
+    c.attached = Some(current);
+    c.schedule.next_search = c.schedule.next_check + Duration::from_secs(10);
+    Arc::make_mut(&mut c.settings).paths.game_exe_names =
+        vec!["Other.exe".into(), "CLIENT.EXE".into()];
+    c.poll_attachment(&mut cx, c.schedule.next_check).await;
+    assert!(c.attached.is_some() && !tx.is_closed());
+    Arc::make_mut(&mut c.settings).paths.game_exe_names.pop();
+    c.poll_attachment(&mut cx, c.schedule.next_check).await;
+    assert!(c.attached.is_none() && tx.is_closed());
 }
 
 #[cfg(test)]

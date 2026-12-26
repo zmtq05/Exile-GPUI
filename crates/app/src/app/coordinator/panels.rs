@@ -405,7 +405,7 @@ impl Coordinator {
         let qol = &self.qol.model;
         let attached = self.attached.is_some();
         let user_opened = |kind| match kind {
-            Guide | StickyNote => false,
+            Guide | StickyNote | Notice => false,
             MapTracker => overlays.map_tracker.is_open(),
             // 전경을 잃어도 펼친 노트가 가이드와 함께 돌아와야 한다.
             PobNotes => {
@@ -682,6 +682,7 @@ impl Coordinator {
     pub(super) fn scene(&self, cx: &AsyncApp) -> Scene {
         shown_scene(
             &self.windows.hwnds,
+            &self.windows.notices,
             || {
                 self.qol.model.read_with(cx, |data, _| {
                     data.pinned_pages()
@@ -1057,6 +1058,7 @@ impl Coordinator {
 /// 지금 보이는 모든 창. `note_rows`는 고정 메모마다 (제목 포함 줄 수, 페이지가 여럿인지)다.
 fn shown_scene(
     hwnds: &PanelMap<Hwnd>,
+    notices: &crate::ui::toast::NoticeWindows,
     note_rows: impl Fn() -> Vec<(usize, bool)>,
     note_font: u8,
     overlays: &TransientOverlays,
@@ -1070,9 +1072,6 @@ fn shown_scene(
         };
         if surface.id.kind == SurfaceKind::StickyNote {
             let scale = game::dpi_scale(hwnd);
-            if surface.interactive {
-                surfaces.push(surface);
-            }
             surfaces.extend(note_surfaces(surface, &note_rows(), note_font, scale));
         } else {
             fixed_keys(&mut surface);
@@ -1080,6 +1079,7 @@ fn shown_scene(
         }
     }
     overlays.surfaces(&mut surfaces);
+    surfaces.extend(notices.surfaces());
     stash.surfaces(&mut surfaces);
     Scene::new(surfaces)
 }
@@ -1097,8 +1097,46 @@ fn note_surfaces(
         .map(move |(index, rect)| Surface {
             rect,
             wheel: Wheel::Note { index },
+            interactive: false,
             ..panel
         })
+        .chain(panel.interactive.then_some(panel))
+}
+
+#[test]
+fn single_page_note_drag_ends_purchase_wheel() {
+    use exile_core::input::scene::{SurfaceId, SurfaceKind::*};
+    let rect = PhysicalRect {
+        x: 0,
+        y: 0,
+        width: 300,
+        height: 100,
+    };
+    let popup = Surface::new(
+        SurfaceId {
+            kind: Acquire,
+            opening: 1,
+        },
+        rect,
+        1,
+        true,
+    );
+    for interactive in [false, true] {
+        let panel = Surface::new(
+            SurfaceId {
+                kind: StickyNote,
+                opening: 2,
+            },
+            rect,
+            2,
+            interactive,
+        );
+        let mut surfaces = vec![popup];
+        surfaces.extend(note_surfaces(panel, &[(3, false)], 14, 1.));
+        let scene = Scene::new(surfaces);
+        assert_eq!(scene.acquire_passes(rect.center(), true), !interactive);
+        assert!(!scene.needs_mouse());
+    }
 }
 
 #[test]
@@ -1227,6 +1265,7 @@ fn opening_hiding_and_closing_a_real_window_moves_the_wheel() {
     let stash = StashState::new(Game::Poe1);
     let wheel = |overlays: &TransientOverlays, at| match shown_scene(
         &hwnds,
+        &Default::default(),
         || vec![(100, true)],
         14,
         overlays,

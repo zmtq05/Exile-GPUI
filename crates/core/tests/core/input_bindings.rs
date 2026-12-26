@@ -23,6 +23,9 @@ fn fake(h: &Hotkey) -> Result<ResolvedKey, String> {
         KeyName::Letter(b'Q') => 0x10,
         KeyName::Letter(b'P') => 0x19,
         KeyName::Letter(b'W') => 0x11,
+        KeyName::Letter(b'C') => 0x2e,
+        KeyName::Letter(b'V') => 0x2f,
+        KeyName::Letter(b'F') => 0x21,
         KeyName::F(_)
         | KeyName::Letter(_)
         | KeyName::Digit(_)
@@ -100,6 +103,36 @@ fn omni_answers_while_shift_ctrl_or_alt_is_held() {
                 assert_eq!(table.get(0x3a, held), omni, "{game:?} {held}");
             }
             assert_eq!(table.get(0x3a, Modifiers::WIN), None);
+        }
+    }
+}
+
+#[test]
+fn implicit_omni_preserves_game_copy_paste_and_search() {
+    for game in [game::Game::Poe1, game::Game::Poe2] {
+        for letter in *b"VCF" {
+            let mut settings = Settings {
+                game,
+                ..Settings::default()
+            };
+            settings.hotkeys.omni = Hotkey {
+                modifiers: Modifiers(0),
+                key: KeyName::Letter(letter),
+            };
+            let scan = fake(&settings.hotkeys.omni).unwrap().index();
+            for table in build_tables(&settings, fake).unwrap() {
+                assert_eq!(table.get(scan, Modifiers::CTRL), None, "{game:?} {letter}");
+                assert_eq!(table.get(scan, 0).unwrap().action, ActionKey::Omni);
+                assert_eq!(table.get(scan, Modifiers::SHIFT), table.get(scan, 0));
+            }
+            settings.hotkeys.omni.modifiers = Modifiers(Modifiers::CTRL);
+            assert_eq!(
+                build_tables(&settings, fake).unwrap()[0]
+                    .get(scan, Modifiers::CTRL)
+                    .unwrap()
+                    .action,
+                ActionKey::Omni
+            );
         }
     }
 }

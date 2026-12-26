@@ -122,11 +122,29 @@ pub fn retry_right_release(blocked: bool) -> bool {
     outcome == TapOutcome::Complete
 }
 
+/// 룬 시세를 보는 중 직접 누른 왼쪽 Ctrl은 사용자가 뗀다. 해제 재시도에도 적용한다.
+pub(crate) static LCONTROL_TAKEN: AtomicBool = AtomicBool::new(false);
+
 pub fn hold_lcontrol(pid: u32) -> bool {
-    game::foreground_pid() == Some(pid) && send_inputs(&[key_input(VK_LCONTROL.0, false)]).is_ok()
+    if game::foreground_pid() != Some(pid) {
+        return false;
+    }
+    // SAFETY: 가상 키 상태만 조회한다. 이미 누른 키는 앱이 맡지 않는다.
+    if unsafe { GetAsyncKeyState(i32::from(VK_LCONTROL.0)) } < 0 {
+        return false;
+    }
+    // 훅이 이 누름을 보지 못해도 지난번 기록 때문에 뗌을 빠뜨리지 않는다.
+    LCONTROL_TAKEN.store(false, Ordering::Relaxed);
+    send_inputs(&[key_input(VK_LCONTROL.0, false)]).is_ok()
 }
 pub fn release_lcontrol() -> bool {
-    send_inputs(&[key_input(VK_LCONTROL.0, true)]).is_ok()
+    release_lcontrol_with(send_inputs)
+}
+
+pub(crate) fn release_lcontrol_with(
+    send: impl FnOnce(&[INPUT]) -> Result<(), SendFailure>,
+) -> bool {
+    LCONTROL_TAKEN.load(Ordering::Relaxed) || send(&[key_input(VK_LCONTROL.0, true)]).is_ok()
 }
 
 pub fn escape_held() -> bool {

@@ -121,7 +121,12 @@ impl Coordinator {
             return;
         }
         if effect.closes_tree() {
+            // 여기서 트리를 닫아 바뀌는 모드 번호는 사용자가 취소한 것이 아니다.
+            let current = self.omni_target.mode_ticket == hook.map(HookHandle::mode_ticket);
             self.overlays.tree.close(cx, hook);
+            if current {
+                self.omni_target.mode_ticket = hook.map(HookHandle::mode_ticket);
+            }
         }
         if matches!(
             effect,
