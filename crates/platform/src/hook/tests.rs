@@ -30,7 +30,7 @@ use super::wheel::{MouseButton, TreeMouse, WheelGate};
 use super::{controls::*, foreground::*, keyboard::*, mode::*, mouse::*, state::*, thread::*};
 use crate::hook::MouseEvent;
 use crate::{INPUT_MARK, PhysicalRect};
-use exile_core::input::scene::{DigitTarget, DigitTarget::Purchase, Digits};
+use exile_core::input::scene::{DigitRow, DigitTarget, DigitTarget::Purchase, Digits};
 
 fn wheel_state() -> (State, async_channel::Receiver<HookEvent>) {
     wheel_state_at(tick_ms())
@@ -318,7 +318,7 @@ fn purchase_keys(count: u8, id: u64, region: Option<PhysicalRect>) -> Surface {
     Surface {
         rect: region.unwrap_or(ITEM_RECT),
         digits: Some(Digits {
-            count,
+            keys: DigitRow::first(count),
             target: Purchase(id),
             needs_cursor: region.is_some(),
         }),
@@ -360,7 +360,7 @@ fn digit_publication_preserves_the_owner_and_caps_the_count() {
         for count in 0..=u8::MAX {
             controls.set_scene(scene([Surface {
                 digits: Some(Digits {
-                    count,
+                    keys: DigitRow::first(count),
                     target,
                     needs_cursor: false,
                 }),
@@ -1178,7 +1178,7 @@ fn a_modified_digit_goes_to_the_layout_behind_a_hovered_sheet() {
     expect_action(&rx, ActionKey::GuideHint, ActionPhase::Long);
     let digits = |target, needs_cursor| {
         Some(Digits {
-            count: 3,
+            keys: DigitRow::first(3),
             target,
             needs_cursor,
         })
@@ -1277,7 +1277,7 @@ fn a_field_being_typed_in_takes_digits_and_escape_before_the_front_window() {
     // 시세 창은 커서를 가리지 않으므로 검색칸보다 앞에 있어도 검색칸이 커서 아래다.
     let stash = Surface {
         digits: Some(Digits {
-            count: 5,
+            keys: DigitRow::first(5),
             target: DigitTarget::Stash(90),
             needs_cursor: false,
         }),
@@ -5481,6 +5481,26 @@ fn held_universal_search_fires_once_across_focus_changes() {
 }
 
 #[test]
+fn tree_keys_win_over_a_panel_that_wants_the_same_letters() {
+    let (controls, rx) = tree_keyboard();
+    controls.set_scene(scene([Surface {
+        digits: Some(Digits {
+            keys: [DigitRow::Q, DigitRow::E].into_iter().collect(),
+            target: Purchase(73),
+            needs_cursor: false,
+        }),
+        ..panel(SurfaceKind::Acquire, 73)
+    }]));
+    for (scan, action) in [(0x10, ActionKey::TreePrev), (0x12, ActionKey::TreeNext)] {
+        assert!(key_input(scan, true, 100));
+        expect_action(&rx, action, ActionPhase::Press);
+        assert!(key_input(scan, false, 101));
+        expect_action(&rx, action, ActionPhase::Release);
+    }
+    assert!(rx.is_empty());
+}
+
+#[test]
 fn held_tree_digit_stays_blocked_across_focus_changes() {
     // 입력 콜백이 먼저 복귀를 감지하면 마지막 창 알림은 아직 게임 밖 PID다.
     for previous in [1, 2] {
@@ -5527,7 +5547,7 @@ fn releasing_the_layout_owner_returns_flask_digits_even_with_another_picture_hel
     let target = DigitTarget::Layout(74, ActionKey::ZoneLayout);
     controls.set_scene(scene([Surface {
         digits: Some(Digits {
-            count: 1,
+            keys: DigitRow::first(1),
             target,
             needs_cursor: false,
         }),
@@ -5544,6 +5564,52 @@ fn releasing_the_layout_owner_returns_flask_digits_even_with_another_picture_hel
 }
 
 #[test]
+fn layout_letters_are_taken_only_while_it_is_held_and_wants_them() {
+    let (controls, rx) = short_long_keyboard();
+    assert!(!key_input(0x10, true, 1));
+    assert!(!key_input(0x10, false, 2));
+    assert!(key_input(0x0f, true, 3));
+    with_state(|s| emit_deadlines(s, 203));
+    expect_action(&rx, ActionKey::GuideHint, ActionPhase::Long);
+    let target = DigitTarget::Layout(73, ActionKey::GuideHint);
+    let show = |keys: &[u8]| {
+        controls.set_scene(scene([Surface {
+            digits: Some(Digits {
+                keys: keys.iter().copied().collect(),
+                target,
+                needs_cursor: false,
+            }),
+            ..panel(SurfaceKind::Layout, 73)
+        }]));
+    };
+    // 배치도가 쓰지 않는 플라스크 키와 스킬 키는 게임으로 간다.
+    show(&[1]);
+    for scan in [0x05, 0x06, 0x10, 0x12, 0x13] {
+        assert!(!key_input(scan, true, 204));
+        assert!(!key_input(scan, false, 205));
+    }
+    show(&[1, DigitRow::Q, DigitRow::E, DigitRow::R]);
+    for (scan, row) in [
+        (0x10, DigitRow::Q),
+        (0x12, DigitRow::E),
+        (0x13, DigitRow::R),
+    ] {
+        assert!(key_input(scan, true, 206));
+        assert_eq!(rx.try_recv(), Ok(HookEvent::Digit { row, target }));
+        assert!(key_input(scan, false, 207));
+    }
+    for scan in [0x05, 0x06, 0x11] {
+        assert!(!key_input(scan, true, 208));
+        assert!(!key_input(scan, false, 209));
+    }
+    assert!(key_input(0x0f, false, 210));
+    expect_action(&rx, ActionKey::GuideHint, ActionPhase::Release);
+    assert!(!key_input(0x10, true, 211));
+    assert!(!key_input(0x10, false, 212));
+    assert!(rx.is_empty());
+}
+
+#[test]
 fn flask_key_passes_as_soon_as_the_last_picture_key_is_released() {
     let (controls, rx) = short_long_keyboard();
     assert!(key_input(0x0f, true, 1));
@@ -5552,7 +5618,7 @@ fn flask_key_passes_as_soon_as_the_last_picture_key_is_released() {
     let target = DigitTarget::Layout(73, ActionKey::GuideHint);
     controls.set_scene(scene([Surface {
         digits: Some(Digits {
-            count: 2,
+            keys: DigitRow::first(2),
             target,
             needs_cursor: false,
         }),

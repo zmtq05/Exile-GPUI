@@ -97,9 +97,53 @@ pub enum TextTarget {
     Anoints(u64),
 }
 
+/// 창이 받는 키. `1`~`9`는 그 번호, `Q`·`E`·`R`은 아래 상수다.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DigitRow(u16);
+
+impl DigitRow {
+    pub const Q: u8 = 10;
+    pub const E: u8 = 11;
+    pub const R: u8 = 12;
+
+    /// 스캔 코드가 가리키는 키.
+    pub fn from_scan(scan: u16) -> Option<u8> {
+        match scan {
+            0x02..=0x0a => Some(scan as u8 - 1),
+            0x10 => Some(Self::Q),
+            0x12 => Some(Self::E),
+            0x13 => Some(Self::R),
+            _ => None,
+        }
+    }
+
+    /// `1`부터 `count`까지. 9를 넘는 번호는 없다.
+    pub fn first(count: u8) -> Self {
+        (1..=count.min(9)).collect()
+    }
+
+    pub fn contains(self, row: u8) -> bool {
+        (1..=Self::R).contains(&row) && self.0 & (1 << row) != 0
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+}
+
+impl FromIterator<u8> for DigitRow {
+    fn from_iter<I: IntoIterator<Item = u8>>(rows: I) -> Self {
+        Self(
+            rows.into_iter()
+                .filter(|row| (1..=Self::R).contains(row))
+                .fold(0, |keys, row| keys | 1 << row),
+        )
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Digits {
-    pub count: u8,
+    pub keys: DigitRow,
     pub target: DigitTarget,
     pub needs_cursor: bool,
 }
@@ -196,11 +240,11 @@ impl Scene {
         self.front_to_back()
             .filter_map(|s| s.digits.map(|d| (s.id, d)))
             .find(|(id, d)| {
-                d.count != 0
+                !d.keys.is_empty()
                     && (!modified || d.target.takes_modifiers())
                     && (!d.needs_cursor || *top == Some(*id))
             })
-            .filter(|(_, d)| (1..=d.count.min(9)).contains(&row))
+            .filter(|(_, d)| d.keys.contains(row))
             .map(|(_, d)| d.target)
     }
 
@@ -360,7 +404,7 @@ mod tests {
                         | GemCut | Alarm | GuideSelect | Anoints => None,
                     };
                     surface.digits = claim.map(|(count, target, needs_cursor)| Digits {
-                        count,
+                        keys: DigitRow::first(count),
                         target,
                         needs_cursor,
                     });
@@ -439,9 +483,7 @@ mod tests {
                         decisions += 1;
                         assert_eq!(
                             scene.digit(row, modified, || at),
-                            owner
-                                .filter(|d| row >= 1 && row <= d.count)
-                                .map(|d| d.target),
+                            owner.filter(|d| d.keys.contains(row)).map(|d| d.target),
                             "{stack:?} {at:?} {row} modified={modified}"
                         );
                     }

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 
 use exile_core::geometry::{PhysicalPoint, PhysicalRect};
-use exile_core::input::scene::{DigitTarget, SurfaceId, TextTarget};
+use exile_core::input::scene::{DigitRow, DigitTarget, SurfaceId, TextTarget};
 use exile_core::input::{
     Action, ActionKey, ActionPhase, Binding, BindingKind, Bindings, KEYS, KeyMachine, Mode,
     OmniProfile, RawKey,
@@ -1166,11 +1166,17 @@ impl Dispatcher {
         };
         let binding = self.tables[mode as usize].get(ev.index, modifiers);
         if let Some(target) = ev.digit
-            && (2..=10).contains(&ev.index)
+            && let Some(row) = DigitRow::from_scan(ev.index)
             && (modifiers == 0 || (target.takes_modifiers() && binding.is_none()))
             && !matches!(
                 binding.map(|b| b.action),
-                Some(ActionKey::TreeAscendancy(_) | ActionKey::GuideHint | ActionKey::ZoneLayout)
+                Some(
+                    ActionKey::TreeAscendancy(_)
+                        | ActionKey::TreePrev
+                        | ActionKey::TreeNext
+                        | ActionKey::GuideHint
+                        | ActionKey::ZoneLayout
+                )
             )
         {
             if !accepts_input() {
@@ -1179,7 +1185,7 @@ impl Dispatcher {
             }
             self.slots[slot].press = Press::Blocked;
             let mut verdict = Self::verdict(ev, true, None)?;
-            verdict.digit = Some((ev.index as u8 - 1, target));
+            verdict.digit = Some((row, target));
             return Some(verdict);
         }
         let Some(mut binding) = binding else {

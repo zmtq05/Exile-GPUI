@@ -30,7 +30,7 @@ fn digit_scene(count: u8, target: exile_core::input::scene::DigitTarget) -> Scen
         true,
     );
     surface.digits = Some(Digits {
-        count,
+        keys: exile_core::input::scene::DigitRow::first(count),
         target,
         needs_cursor: false,
     });

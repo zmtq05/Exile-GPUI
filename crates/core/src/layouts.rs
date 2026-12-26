@@ -1,6 +1,8 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use crate::input::scene::DigitRow;
+
 pub const DIR: &str = "layouts";
 pub const NOTICE: &str = "NOTICE-Exile-UI-layouts.txt";
 const EXTENSION: &str = ".jpg";
@@ -21,9 +23,43 @@ pub fn parse_file_name(file: &str) -> Option<LayoutFile<'_>> {
     (zone_ok && variant_ok).then_some(LayoutFile { zone, variant })
 }
 
+/// 게임에서 배치도가 나오는 방향. 정해진 방향으로만 나오면 돌릴 필요가 없다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Turning {
+    Fixed,
+    Rotates,
+    Free,
+}
+
+impl Turning {
+    /// Exile-UI `act-decoder.ahk`의 `rota_whitelist`와 `rota_block`을 따른다.
+    fn of(file: LayoutFile<'_>) -> Self {
+        let zone = file.zone.to_ascii_lowercase();
+        // PoE1 지역 ID는 숫자로 시작한다.
+        if zone.starts_with(|first: char| first.is_ascii_digit()) {
+            return if zone == "1_1_2a" {
+                Self::Rotates
+            } else {
+                Self::Fixed
+            };
+        }
+        match (zone.as_str(), file.variant) {
+            (
+                "g1_2" | "g1_4" | "g1_7" | "g1_11" | "g1_12" | "g1_14" | "g1_15" | "g2_2" | "g2_6"
+                | "g3_11" | "g3_16",
+                _,
+            )
+            | ("g1_8", "1")
+            | ("g2_4_3", "1" | "2" | "3" | "4") => Self::Fixed,
+            _ => Self::Free,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ZoneFile {
     pub variant: String,
+    pub turning: Turning,
     pub path: PathBuf,
 }
 
@@ -47,6 +83,7 @@ pub fn zone_files(dir: &Path, zone: &str) -> Vec<ZoneFile> {
             let file = parse_file_name(name.to_str()?)?;
             file.zone.eq_ignore_ascii_case(zone).then(|| ZoneFile {
                 variant: file.variant.to_owned(),
+                turning: Turning::of(file),
                 path: entry.path(),
             })
         })
@@ -81,10 +118,10 @@ pub struct Orientation {
 }
 
 impl Orientation {
-    pub fn rotated(self, clockwise: bool) -> Self {
-        let step = if clockwise { 1 } else { 3 };
+    /// 시계 방향으로 90도 돌린다.
+    pub fn rotated(self) -> Self {
         Self {
-            quarter_turns: (self.quarter_turns + step) % 4,
+            quarter_turns: (self.quarter_turns + 1) % 4,
             ..self
         }
     }
@@ -109,11 +146,17 @@ pub struct LayoutPick {
     level: Option<String>,
     page: usize,
     chosen: Option<String>,
-    turns: Vec<(String, Orientation)>,
+    orientation: Orientation,
 }
 
 const CLUES_PER_PAGE: usize = 2;
-const MAX_KEY: usize = 9;
+/// 그림을 고르는 키는 `1`부터 여기까지다.
+const MAX_KEY: usize = 3;
+/// 보이는 배치도를 함께 바꾸는 키. `Tab`을 누른 왼손이 닿고 플라스크 키를 피한다.
+pub const MIRROR_KEY: u8 = DigitRow::E;
+pub const ROTATE_KEY: u8 = DigitRow::R;
+/// Exile-UI처럼 `Q`로 처음 상태로 되돌린다.
+pub const RESET_KEY: u8 = DigitRow::Q;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ShownLayout {
@@ -122,6 +165,7 @@ pub struct ShownLayout {
     /// 이 그림을 고르는 숫자 키.
     pub key: Option<u8>,
     pub extra: bool,
+    pub turning: Turning,
     pub orientation: Orientation,
 }
 
@@ -136,14 +180,21 @@ pub struct LayoutView {
 }
 
 impl LayoutView {
-    /// 받을 숫자 키 수. 키는 `1`부터 이어진다.
-    pub fn key_count(&self) -> u8 {
-        self.shown
+    /// 지금 눌러서 바뀌는 키.
+    pub fn keys(&self) -> DigitRow {
+        let picks = self
+            .shown
             .iter()
             .filter_map(|shown| shown.key)
-            .chain(self.next_key)
-            .max()
-            .unwrap_or(0)
+            .chain(self.next_key);
+        let turning = self.shown.iter().map(|shown| shown.turning).max();
+        let turns = match turning {
+            None | Some(Turning::Fixed) => &[][..],
+            Some(Turning::Rotates) => &[ROTATE_KEY],
+            Some(Turning::Free) => &[MIRROR_KEY, ROTATE_KEY],
+        };
+        let reset = self.changed.then_some(RESET_KEY);
+        picks.chain(turns.iter().copied()).chain(reset).collect()
     }
 }
 
@@ -181,24 +232,6 @@ impl LayoutPick {
             .any(|file| parent(&file.variant) == Some(variant))
     }
 
-    /// 그림의 방향. 따로 돌리지 않았으면 고른 단서의 방향을 물려받는다.
-    pub fn orientation(&self, variant: &str) -> Orientation {
-        let mut current = Some(variant);
-        while let Some(variant) = current {
-            if let Some((_, turn)) = self.turns.iter().find(|(name, _)| name == variant) {
-                return *turn;
-            }
-            current = parent(variant);
-        }
-        Orientation::default()
-    }
-
-    pub fn turn(&mut self, variant: &str, change: impl FnOnce(Orientation) -> Orientation) {
-        let turned = change(self.orientation(variant));
-        self.turns.retain(|(name, _)| name != variant);
-        self.turns.push((variant.to_owned(), turned));
-    }
-
     fn page(&self, files: &[ZoneFile]) -> (Vec<usize>, Vec<usize>, bool) {
         let candidates = self.candidates(files);
         let clues = candidates
@@ -225,13 +258,18 @@ impl LayoutPick {
                 file: index,
                 key: None,
                 extra: true,
+                turning: Turning::Fixed,
                 orientation: Orientation::default(),
             });
         let shown = |index: usize, key: Option<u8>| ShownLayout {
             file: index,
             key,
             extra: false,
-            orientation: self.orientation(&files[index].variant),
+            turning: files[index].turning,
+            orientation: match files[index].turning {
+                Turning::Fixed => Orientation::default(),
+                Turning::Rotates | Turning::Free => self.orientation,
+            },
         };
         let changed = *self != Self::default();
         if let Some(chosen) = &self.chosen {
@@ -268,12 +306,27 @@ impl LayoutPick {
         }
     }
 
-    /// 숫자 키를 누른다. 바뀐 것이 없으면 `false`다.
+    /// 키를 누른다. 지금 받지 않는 키면 `false`다.
     pub fn press(&mut self, files: &[ZoneFile], key: u8) -> bool {
-        if self.chosen.is_some() || key == 0 {
+        let view = self.view(files);
+        if !view.keys().contains(key) {
             return false;
         }
-        let view = self.view(files);
+        match key {
+            ROTATE_KEY => {
+                self.orientation = self.orientation.rotated();
+                return true;
+            }
+            MIRROR_KEY => {
+                self.orientation = self.orientation.mirrored();
+                return true;
+            }
+            RESET_KEY => {
+                *self = Self::default();
+                return true;
+            }
+            _ => {}
+        }
         if view.next_key == Some(key) {
             self.page += CLUES_PER_PAGE;
             return true;

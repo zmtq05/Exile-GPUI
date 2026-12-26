@@ -9,7 +9,7 @@ use crate::{
     stash_ninja::{self as sn, Frame, OpenTab},
     ui::{stash_ninja::StashNinjaWindow, theme},
 };
-use exile_core::input::scene::{DigitTarget, Digits, Surface};
+use exile_core::input::scene::{DigitRow, DigitTarget, Digits, Surface};
 use exile_core::{
     game::Game,
     geometry::{PhysicalPoint, PhysicalRect},
@@ -102,7 +102,7 @@ impl StashState {
         let open = self.open.as_ref()?;
         let mut surface = open.window.surface()?;
         surface.digits = Some(Digits {
-            count: 5,
+            keys: DigitRow::first(5),
             target: DigitTarget::Stash(open.id),
             needs_cursor: false,
         });
@@ -872,7 +872,7 @@ mod tests {
         window::try_show(native_sheet.hwnd()).unwrap();
         let sheet = Surface {
             digits: Some(Digits {
-                count: 3,
+                keys: DigitRow::first(3),
                 target: DigitTarget::CheatSheet(9),
                 needs_cursor: true,
             }),

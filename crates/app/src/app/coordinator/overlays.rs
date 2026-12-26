@@ -5,7 +5,7 @@ use exile_core::{
     ids::AreaId,
     input::{ActionKey, ActionPhase, scene::Surface},
     item_menu::ItemMenu,
-    layouts::{LayoutPick, Orientation},
+    layouts::LayoutPick,
     map_info::MapReport,
 };
 use exile_platform::{hook::HookHandle, window};
@@ -33,7 +33,7 @@ use crate::ui::{
     essence_table::EssenceTableWindow,
     gem_cut::GemCutWindow,
     gem_links::GemLinksWindow,
-    guide_hint::{GuideHintWindow, HintTarget, LayoutAction, LayoutRequest, LoadedHints},
+    guide_hint::{GuideHintWindow, HintTarget, LayoutRequest, LoadedHints},
     lab::LabWindow,
     map_info::MapInfoWindow,
     map_tracker::MapTrackerWindow,
@@ -645,12 +645,7 @@ impl Coordinator {
         }
     }
 
-    pub(super) fn handle_layout_action(
-        &mut self,
-        cx: &mut AsyncApp,
-        window: u64,
-        action: LayoutAction,
-    ) {
+    pub(super) fn handle_layout_key(&mut self, cx: &mut AsyncApp, window: u64, row: u8) {
         let guide_hint = &mut self.overlays.guide_hint;
         let lab = &self.lab;
         self.model.read_with(cx, |model, _| {
@@ -675,18 +670,7 @@ impl Coordinator {
             };
             let zone = area.as_str();
             let key = (zone.to_ascii_lowercase(), lab.area_seed(zone));
-            let changed = guide_hint.picks.update(key, |pick| match action {
-                LayoutAction::Key(key) => pick.press(files, key),
-                LayoutAction::Rotate { variant, clockwise } => {
-                    pick.turn(&variant, |turn| turn.rotated(clockwise));
-                    true
-                }
-                LayoutAction::Mirror { variant } => {
-                    pick.turn(&variant, Orientation::mirrored);
-                    true
-                }
-                LayoutAction::Reset => std::mem::take(pick) != LayoutPick::default(),
-            });
+            let changed = guide_hint.picks.update(key, |pick| pick.press(files, row));
             if changed {
                 for hold in guide_hint.holds().filter(|hold| current(hold)) {
                     if hold.layout_window().is_some() {
@@ -847,9 +831,9 @@ impl Coordinator {
                             target,
                             current.scale,
                             || current.in_foreground(),
-                            move |window, action| {
+                            move |window, row| {
                                 let _ = tx.try_send(MenuInput::Overlay(OverlayInput::Layout(
-                                    window, generation, action,
+                                    window, generation, row,
                                 )));
                             },
                         ) {
@@ -900,7 +884,7 @@ impl Coordinator {
 #[cfg(test)]
 mod tests {
     use exile_core::geometry::PhysicalRect;
-    use exile_core::input::scene::{DigitTarget, Digits, Scene, SurfaceId, SurfaceKind};
+    use exile_core::input::scene::{DigitRow, DigitTarget, Digits, Scene, SurfaceId, SurfaceKind};
 
     #[test]
     fn only_held_map_recall_ignores_outside_clicks() {
@@ -1036,7 +1020,7 @@ mod tests {
     fn digit_surface(kind: SurfaceKind, raised: u64, count: u8, target: DigitTarget) -> Surface {
         Surface {
             digits: Some(Digits {
-                count,
+                keys: DigitRow::first(count),
                 target,
                 needs_cursor: matches!(kind, SurfaceKind::CheatSheet | SurfaceKind::MapInfo),
             }),
@@ -1109,8 +1093,8 @@ mod tests {
             hold.windows[0]
                 .layout_keys(ActionKey::ZoneLayout)
                 .unwrap()
-                .count,
-            1
+                .keys,
+            DigitRow::from_iter([1, DigitRow::E, DigitRow::R])
         );
         let mut shown = Vec::new();
         overlays.surfaces(&mut shown);
@@ -1119,11 +1103,12 @@ mod tests {
 
     #[test]
     fn layout_picks_are_kept_per_area_instance_and_the_oldest_is_dropped() {
-        use exile_core::layouts::{LayoutPick, ZoneFile};
+        use exile_core::layouts::{LayoutPick, Turning, ZoneFile};
         let files: Vec<_> = ["1", "2"]
             .into_iter()
             .map(|variant| ZoneFile {
                 variant: variant.to_owned(),
+                turning: Turning::Free,
                 path: variant.into(),
             })
             .collect();
@@ -1479,8 +1464,7 @@ mod tests {
         };
         let before = reopen();
         let after = reopen();
-        assert_eq!(before.count, 1);
-        assert_eq!(after.count, 1);
+        assert_eq!(before.keys, after.keys);
         let (
             DigitTarget::Layout(old, ActionKey::ZoneLayout),
             DigitTarget::Layout(new, ActionKey::ZoneLayout),

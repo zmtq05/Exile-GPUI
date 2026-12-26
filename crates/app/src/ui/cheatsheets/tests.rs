@@ -123,12 +123,12 @@ fn hovering_a_reward_keeps_the_fifth_image_key_out_of_the_game() {
     let keys = popup.digit_keys().unwrap();
     assert_eq!(keys.target, DigitTarget::Rank(id));
     assert!(keys.needs_cursor);
-    assert_eq!(keys.count, 5);
+    assert_eq!(keys.keys, DigitRow::first(5));
     popup.select_user_digit(&mut cx, list, 4);
     assert!(!selected(&popup, &cx, 4));
     for (images, blocked) in [(1, 4), (4, 4), (5, 5), (9, 9)] {
         popup.digits = Some((images, list));
-        assert_eq!(popup.digit_keys().unwrap().count, blocked);
+        assert_eq!(popup.digit_keys().unwrap().keys, DigitRow::first(blocked));
     }
     popup.close(&mut cx);
 }
@@ -247,7 +247,7 @@ fn unmeasurable_move_clears_the_cheatsheet_digit_area() {
     assert_eq!(
         popup.digit_keys(),
         Some(Digits {
-            count,
+            keys: DigitRow::first(count),
             target: DigitTarget::CheatSheet(id),
             needs_cursor: true
         })

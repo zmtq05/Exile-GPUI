@@ -14,7 +14,7 @@ use crate::{
 };
 use exile_core::input::{
     ActionKey,
-    scene::{DigitTarget, Digits, Surface, SurfaceKind},
+    scene::{DigitRow, DigitTarget, Digits, Surface, SurfaceKind},
 };
 use exile_core::{
     geometry::{PhysicalPoint, PhysicalRect, clamp_into, drag_into, physical_height_ceil},
@@ -445,7 +445,7 @@ fn purchase_surface(
 ) -> Option<Surface> {
     let mut surface = window::surface(hwnd)?;
     surface.digits = Some(Digits {
-        count,
+        keys: DigitRow::first(count),
         target: DigitTarget::Purchase(generation),
         needs_cursor: false,
     });

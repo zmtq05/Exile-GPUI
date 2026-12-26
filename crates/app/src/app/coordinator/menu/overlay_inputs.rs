@@ -20,7 +20,6 @@ use crate::{
     ui::{
         acquire_popup::Input as AcquireInput,
         cheatsheets::CheatSheetEvent,
-        guide_hint::LayoutAction,
         map_info::{MapInfoEvent, RANK_KEYS},
         menu_widget::{WidgetActive, WidgetCommand, WidgetModules},
         notepad::QolModel,
@@ -327,9 +326,7 @@ impl Coordinator {
             DigitTarget::Purchase(id) => {
                 self.handle_acquire_input(cx, id, AcquireInput::Toggle(index))
             }
-            DigitTarget::Layout(window, _) => {
-                self.handle_layout_action(cx, window, LayoutAction::Key(row))
-            }
+            DigitTarget::Layout(window, _) => self.handle_layout_key(cx, window, row),
             DigitTarget::Rank(id) => self.handle_rank_digit(cx, id, index),
             DigitTarget::CheatSheet(list) => {
                 if let Some(popup) = self.overlays.cheatsheet.as_ref() {
