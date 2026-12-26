@@ -270,7 +270,8 @@ pub struct SettingsStore {
     restart: fn(SettingsSection) -> io::Result<()>,
     /// 설정을 쓰는 동안 메모가 바뀌면 창을 닫았어도 재시작 직전에 다시 확인한다.
     qol: Option<gpui::WeakEntity<super::notepad::QolModel>>,
-    note_editor: Option<gpui::WeakEntity<note_editor::NoteEditor>>,
+    /// 설정을 쓰는 동안 창에 친 글도 재시작 직전에 다시 확인한다.
+    window: Option<gpui::WeakEntity<SettingsWindow>>,
     apply_state: ApplyState,
     search_save: Option<SearchSave>,
     search_pending: Option<PendingSearch>,
@@ -716,6 +717,7 @@ impl SettingsWindow {
         let font_search_keys = fonts.iter().map(|font| font.to_lowercase()).collect();
         let filtered_fonts = (0..fonts.len()).collect();
         let view = cx.weak_entity();
+        settings.update(cx, |store, _| store.window = Some(view.clone()));
         window.on_window_should_close(cx, move |_, cx| {
             let _ = view.update(cx, Self::request_close);
             false
@@ -983,7 +985,12 @@ impl SettingsWindow {
 
     // 설정 적용으로 저장되지 않는 입력은 먼저 해당 화면에서 마무리한다.
     fn has_separate_drafts(&self, cx: &App) -> bool {
-        self.has_unsaved_search(cx)
+        self.settings.read(cx).search_failed.is_some() || self.has_typed_drafts(cx)
+    }
+
+    /// 저장소가 재시작 직전에 자신을 고치는 동안에도 부르므로 `settings`를 읽지 않는다.
+    fn has_typed_drafts(&self, cx: &App) -> bool {
+        self.search.has_unsaved_changes()
             || self.character.read(cx).has_tracked_draft(cx)
             || self.list_draft_key(cx).is_some()
             || self.notes.read(cx).has_drafts()
@@ -1108,7 +1115,6 @@ impl SettingsWindow {
         self.notes = cx.new(|cx| note_editor::NoteEditor::new(model.clone(), cx));
         self.settings.update(cx, |store, _| {
             store.qol = Some(model.downgrade());
-            store.note_editor = Some(self.notes.downgrade());
         });
         self.quick_note = cx.new(|cx| quick_note_form::QuickNoteForm::new(model.clone(), cx));
         self.timers = cx.new(|cx| timer_list::TimerList::new(model.clone(), cx));
