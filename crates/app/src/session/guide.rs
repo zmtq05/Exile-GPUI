@@ -299,7 +299,11 @@ impl Session {
                 .and_then(|id| areas.get(id))
                 .filter(|area| area.is_town)
                 .map(|area| area.ko.as_str()),
-            level: self.active_state().last_level,
+            level: if self.character_unconfirmed {
+                None
+            } else {
+                self.active_state().last_level
+            },
             previous_area: self
                 .last_non_town_area
                 .as_ref()

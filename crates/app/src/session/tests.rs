@@ -1671,8 +1671,11 @@ fn search_context_keeps_last_non_town_area_across_towns() {
         level: 10,
         seed: None,
     };
+    session.apply_log(&level_event("FixtureBound", 50), 0);
+    session.apply_log(&enter("1_1_1"), 1);
     session.apply_log(&enter("FixtureField"), 100);
     assert_eq!(session.search_context().current_town, None);
+    assert_eq!(session.active_state().last_level, Some(50));
     for town in ["FixtureTownOne", "FixtureTownTwo"] {
         session.apply_log(&enter(town), 200);
         assert_eq!(session.search_context().current_town, Some("테스트 마을"));
@@ -1786,6 +1789,38 @@ fn bound_session(game: Game) -> Session {
     let mut session = Session::new(Arc::new(pack), guide, bank, &settings).unwrap();
     session.apply_log(&level_event("FixtureBound", 10), 0);
     session
+}
+
+#[test]
+fn poe2_vendor_search_waits_for_slot_confirmation() {
+    use exile_core::search_strings::{SearchStrings, default_toml};
+
+    let pack = poe2_pack_with_town();
+    let guide = Guide::new(vec![]);
+    let bank = SlotBank::new(BTreeMap::new(), 1, &pack, &guide).unwrap();
+    let mut session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
+    session.apply_log(&level_event("FixtureBound", 50), 1);
+    session.apply_log(&generated("G1_1"), 2);
+    assert!(session.take_slot_select_request());
+    session.apply_log(&level_event("FixtureNext", 2), 3);
+    session.apply_log(&generated("SyntheticTown"), 4);
+
+    let search =
+        SearchStrings::parse(Path::new("search_strings.toml"), default_toml(Game::Poe2)).unwrap();
+    let vendor = search
+        .detect_lists()
+        .find(|list| list.id == "vendor")
+        .unwrap();
+    let context = session.search_context();
+    assert_eq!(session.active_state().last_level, Some(50));
+    assert_eq!(context.current_town, Some("합성 마을"));
+    assert!(!vendor.entries.iter().any(|entry| entry.visible(context)));
+    assert_eq!(context.level, None);
+
+    session.select_slot(1).unwrap();
+    let context = session.search_context();
+    assert_eq!(context.level, Some(50));
+    assert!(vendor.entries.iter().any(|entry| entry.visible(context)));
 }
 
 #[test]
