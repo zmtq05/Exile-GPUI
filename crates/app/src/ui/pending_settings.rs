@@ -296,6 +296,12 @@ impl PendingSettings {
                     |key| self.invalid_text.iter().any(|(invalid, _)| *invalid == key),
                 );
             }
+            self.errors.retain(|error| {
+                !error.warning
+                    || error
+                        .key
+                        .is_none_or(|key| key.same(&before, &self.draft.to))
+            });
             self.revalidate(None);
         }
     }
