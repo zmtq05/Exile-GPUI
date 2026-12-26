@@ -222,6 +222,10 @@ pub fn parse(clip: &str, pack: &DataPack) -> Result<ItemText, NotParsed> {
         None if augment || unidentified == Some(true) || rarity == Some(Rarity::Normal) => {
             Some(name)
         }
+        None if pack.meta.game == Game::Poe2 && rarity == Some(Rarity::Currency) => class
+            .as_ref()
+            .and_then(|class| pack.base_in_class(name, class))
+            .map(|base| base.ko.as_str()),
         None => class
             .as_ref()
             .and_then(|class| pack.longest_base_in(name, class))

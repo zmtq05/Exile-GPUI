@@ -555,7 +555,7 @@ pub fn anointed_amulet<'db>(
             .map(str::trim)
     });
     for line in lines {
-        let recipe = db.amulets.iter().find(|recipe| {
+        let mut recipes = db.amulets.iter().filter(|recipe| {
             let Some(en) = recipe.name.as_deref() else {
                 return false;
             };
@@ -572,7 +572,8 @@ pub fn anointed_amulet<'db>(
                     })
                 })
         });
-        if let Some(recipe) = recipe
+        if let Some(recipe) = recipes.next()
+            && recipes.next().is_none()
             && !found.iter().any(|seen| std::ptr::eq(*seen, recipe))
         {
             found.push(recipe);

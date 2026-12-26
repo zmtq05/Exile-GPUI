@@ -416,7 +416,7 @@ fn poe2db_class_page(class_en: &str, split: bool, base: Option<&BaseEntry>) -> O
     Some(url)
 }
 
-fn build_poe2(item: &ItemText, pack: &DataPack) -> ItemMenu {
+fn build_poe2(item: &ItemText, pack: &DataPack, stats: Option<&item_info::ItemStats>) -> ItemMenu {
     let mut menu = ItemMenu::default();
     let Some(class) = pack
         .names
@@ -428,6 +428,27 @@ fn build_poe2(item: &ItemText, pack: &DataPack) -> ItemMenu {
     };
     let base_by_name = |ko: &str| pack.base_in_class(ko, &item.class);
     let base = item.base.as_deref().and_then(base_by_name);
+    // 이름과 아이템 종류가 같아 팩에 방어 조합 하나만 남는 갑옷이다.
+    let variant = base
+        .filter(|base| {
+            matches!(
+                base.en.as_str(),
+                "Runemastered Grasping Mail"
+                    | "Runeforged Grasping Mail"
+                    | "Runeforged Sacrificial Regalia"
+            )
+        })
+        .zip(stats)
+        .filter(|(_, stats)| {
+            stats.armour.is_some() || stats.evasion.is_some() || stats.energy_shield.is_some()
+        })
+        .map(|(base, stats)| BaseEntry {
+            armour: stats.armour.is_some(),
+            evasion: stats.evasion.is_some(),
+            energy_shield: stats.energy_shield.is_some(),
+            ..base.clone()
+        });
+    let base = variant.as_ref().or(base);
     let base_en = base.map(|b| b.en.as_str());
     let unique = item.rarity.as_ref().map(|rarity| *rarity == Rarity::Unique);
     let identified = item.unidentified == Some(false);
@@ -514,22 +535,29 @@ pub fn build_with_options(
     pack: &DataPack,
     essence_tooltip: bool,
 ) -> ItemMenu {
-    let stats = item_info::parse(clip, pack)
-        .map(|stats| item_info::lines(&stats, item.item_level))
-        .unwrap_or_default();
+    let stats = item_info::parse(clip, pack);
     ItemMenu {
-        stats,
+        stats: stats
+            .as_ref()
+            .map(|stats| item_info::lines(stats, item.item_level))
+            .unwrap_or_default(),
         mods: item_info::mods(
             clip,
             pack.meta.game == Game::Poe2 && item.rarity == Some(Rarity::Unique),
         ),
-        ..build_links(item, clip, pack, essence_tooltip)
+        ..build_links(item, clip, stats.as_ref(), pack, essence_tooltip)
     }
 }
 
-fn build_links(item: &ItemText, clip: &str, pack: &DataPack, essence_tooltip: bool) -> ItemMenu {
+fn build_links(
+    item: &ItemText,
+    clip: &str,
+    stats: Option<&item_info::ItemStats>,
+    pack: &DataPack,
+    essence_tooltip: bool,
+) -> ItemMenu {
     if pack.meta.game == Game::Poe2 {
-        let mut menu = build_poe2(item, pack);
+        let mut menu = build_poe2(item, pack, stats);
         if essence_tooltip {
             menu.notes = crate::essence::notes(item, pack);
         }
@@ -548,7 +576,7 @@ fn build_links(item: &ItemText, clip: &str, pack: &DataPack, essence_tooltip: bo
     // 방어 조합이 다른 세 종류의 이름이 같아 데이터팩에는 하나만 남는다. 복사한 수치로 가른다.
     let two_toned = base
         .filter(|b| b.en == "Two-Toned Boots")
-        .zip(item_info::parse(clip, pack))
+        .zip(stats)
         .map(|(b, stats)| BaseEntry {
             armour: stats.armour.is_some(),
             evasion: stats.evasion.is_some(),

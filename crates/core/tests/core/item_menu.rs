@@ -994,6 +994,13 @@ static POE2: LazyLock<DataPack> = LazyLock::new(|| {
     }
     let mut bases = serde_json::Map::new();
     for (class, en, ko, armour, energy_shield) in [
+        (
+            "Body Armour",
+            "Runemastered Grasping Mail",
+            "룬숙련 탐욕스러운 사슬옷",
+            true,
+            false,
+        ),
         ("Crossbow", "Trarthan Cannon", "트라투스 대포", false, false),
         ("Crossbow", "Sample Crossbow", "견본 쇠뇌", false, false),
         ("Jewel", "Ruby", "루비", false, false),
@@ -1390,6 +1397,26 @@ fn poe2_augment_unknown_family_keeps_the_class_page() {
         assert_eq!(labels(&m), ["PoE2DB: 증강물"], "{name}");
         link(&m, "PoE2DB: 증강물", "https://poe2db.tw/kr/Augment", None);
     }
+}
+
+#[test]
+fn poe2_armour_with_shared_name_uses_copied_defences() {
+    for (props, suffix) in [("회피: 384", "dex"), ("방어도: 384", "str"), ("", "str")] {
+        let menu = poe2_menu("갑옷", "일반", "룬숙련 탐욕스러운 사슬옷", props);
+        link(
+            &menu,
+            POE2_MODS,
+            &format!("https://poe2db.tw/kr/Body_Armours_{suffix}#ModifiersCalc"),
+            None,
+        );
+    }
+}
+
+#[test]
+fn poe2_missing_currency_does_not_link_a_shorter_name() {
+    let menu = poe2_menu("화폐", "화폐", "완벽한 엑잘티드 오브", "");
+    assert_eq!(labels(&menu), ["PoE2DB: 화폐"]);
+    link(&menu, "PoE2DB: 화폐", "https://poe2db.tw/kr/Currency", None);
 }
 
 #[test]
