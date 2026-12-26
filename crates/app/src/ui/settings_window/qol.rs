@@ -176,6 +176,8 @@ impl SettingsWindow {
         };
         let target = popup.target;
         self.note_color_popup = None;
+        // 본문으로 돌아온 Enter 자동 반복이 선택한 글을 줄바꿈으로 덮지 않게 한다.
+        self.consume_recorded_repeats = matches!(target, NoteColor::Text);
         window.focus(&self.focus_handle, cx);
         self.notes.update(cx, |notes, cx| {
             notes.set_color(target, Some(rgb), window, cx)

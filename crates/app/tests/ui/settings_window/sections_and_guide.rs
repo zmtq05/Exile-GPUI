@@ -1371,6 +1371,41 @@ fn open_tall(section: SettingsSection) -> (Opened, TempDir) {
 }
 
 #[test]
+fn held_enter_after_note_color_keeps_selected_text() {
+    let (mut opened, _dir) = open_memo();
+    opened.click("qol-body");
+    opened.cx.simulate_input("Atlas strategy");
+    opened.cx.simulate_keystrokes("ctrl-a");
+    opened.click("qol-text-color-other");
+    opened.cx.simulate_input("FF8800");
+    assert_key_consumed(&mut opened, "enter", false);
+    assert_key_consumed(&mut opened, "enter", true);
+    assert!(opened.shows("qol-body-value:Atlas strategy|FF8800:Atlas strategy"));
+    opened.click("qol-add-tab");
+    opened.click("qol-tab-0");
+    assert!(opened.shows("qol-body-value:Atlas strategy|FF8800:Atlas strategy"));
+}
+
+#[test]
+fn multiline_note_marks_uniform_but_not_mixed_colors() {
+    let (mut opened, _dir) = open_memo();
+    opened.click("qol-body");
+    opened.cx.simulate_input("화염");
+    opened.cx.simulate_keystrokes("enter");
+    opened.cx.simulate_input("냉기");
+    opened.cx.simulate_keystrokes("ctrl-a");
+    opened.click("qol-text-color-FF5555");
+    assert!(opened.shows("qol-body-value:화염\n냉기|FF5555:화염|FF5555:냉기"));
+    assert!(opened.shows("qol-text-color-FF5555-current"));
+    opened.cx.simulate_keystrokes("right shift-left shift-left");
+    opened.click("qol-text-color-55CCFF");
+    assert!(opened.shows("qol-body-value:화염\n냉기|FF5555:화염|55CCFF:냉기"));
+    opened.cx.simulate_keystrokes("ctrl-a");
+    assert!(!opened.shows("qol-text-color-FF5555-current"));
+    assert!(!opened.shows("qol-text-color-55CCFF-current"));
+}
+
+#[test]
 fn other_color_opens_a_popup_that_applies_a_hex_value_on_enter() {
     let (mut opened, _dir) = open_memo();
     opened.click("qol-body");

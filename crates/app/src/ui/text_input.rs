@@ -325,8 +325,11 @@ impl TextInput {
             return Some(self.content.color_for_insert(range));
         }
         let selected = self.content.slice(range.clone());
-        let mut colors = selected.runs().map(|(_, color)| color);
-        let first = colors.next()?;
+        let mut colors = selected
+            .runs()
+            .filter(|(text, _)| !text.trim_matches('\n').is_empty())
+            .map(|(_, color)| color);
+        let first = colors.next().flatten();
         colors.all(|color| color == first).then_some(first)
     }
 
