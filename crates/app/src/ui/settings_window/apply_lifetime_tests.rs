@@ -4429,6 +4429,51 @@ fn inactive_notepad_menu_actions_leave_failed_text_drafts_pending() {
 }
 
 #[test]
+fn guide_import_refuses_a_folder_the_pack_update_deletes() {
+    let mut app = TestAppContext::single();
+    let (path, _, session) = setup(&mut app, "managed-guide", |_| Ok(()));
+    let home = tempfile::tempdir().unwrap();
+    let act = include_str!("../../../../core/tests/fixtures/guide/valid/act-2.toml");
+    for (folder, refused) in [
+        ("datapack/guide", true),
+        ("datapack-poe2/guide", true),
+        ("custom", false),
+    ] {
+        let dir = home.path().join(folder);
+        std::fs::create_dir_all(&dir).unwrap();
+        let written = dir.join("act-2.toml");
+        std::fs::write(&written, act).unwrap();
+        let mut saved = Settings::default();
+        saved.paths.guide_dir = dir.to_str().unwrap().into();
+        let settings = app.new(|_| {
+            SettingsStore::new(
+                saved,
+                home.path().join("settings.toml"),
+                home.path().join("search_strings.toml"),
+                |_| Ok(()),
+            )
+        });
+        let handle = open_window(&mut app, &settings, &session);
+        app.write_to_clipboard(ClipboardItem::new_string(format!("{act}\n# edited\n")));
+        handle
+            .update(&mut app, |view, _, cx| view.transfer_guide(true, cx))
+            .unwrap();
+        app.run_until_parked();
+        let error = handle
+            .read_with(&app, |view, _| view.shortcut_error.clone())
+            .unwrap();
+        assert_eq!(
+            error.is_some_and(|error| error.contains("데이터 팩 밖")),
+            refused,
+            "{folder}"
+        );
+        let kept = std::fs::read_to_string(written).unwrap() == act;
+        assert_eq!(kept, refused, "{folder}");
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn guide_transfer_imports_the_clipboard_guide_and_exports_it_back() {
     let mut app = TestAppContext::single();
     let (path, _, session) = setup(&mut app, "guide-transfer", |_| Ok(()));
