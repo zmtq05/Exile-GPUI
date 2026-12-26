@@ -172,16 +172,28 @@ const OK_BODY: &str = "text = \"t\"";
 
 #[test]
 fn duplicate_reward_offer_within_step() {
+    use exile_core::guide::sources::{SourceDirs, load_guide};
     let offers = r#"reward_offers = ["a1q4b", "a1q4b"]"#;
     let text = doc("3.29", &format!("{OK_BODY}\n{offers}"));
     let errors = check_inline(&text);
     assert_eq!(errors.len(), 1, "{errors:?}");
-    assert_eq!(errors[0].kind, DiagnosticKind::DuplicateId);
+    assert_eq!(errors[0].kind, DiagnosticKind::DuplicateRewardOffer);
     assert_eq!(
         errors[0].column,
         offers.rfind("\"a1q4b\"").unwrap() as u32 + 1
     );
     assert!(check_inline(&text.replacen("a1q4b", "a1q4", 1)).is_empty());
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("act-1.toml"), text).unwrap();
+    let dirs = SourceDirs {
+        guide_dir: Some(dir.path()),
+        user_dir: dir.path(),
+        pack_dir: dir.path(),
+    };
+    let (guide, warnings) = load_guide(&dirs, &pack()).unwrap();
+    assert_eq!(guide.files.len(), 1);
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0].severity, exile_core::Severity::Warning);
 }
 
 #[test]

@@ -147,7 +147,7 @@ fn check_step(sink: &mut Sink<'_>, base: &str, step: &Step, pack: &DataPack) {
         if !offers.insert(offer) {
             sink.push(
                 &format!("{base}.reward_offers[{n}]"),
-                DiagnosticKind::DuplicateId,
+                DiagnosticKind::DuplicateRewardOffer,
                 "같은 단계에 보상 제안 ID가 두 번 들어 있습니다".into(),
                 Vec::new(),
             );

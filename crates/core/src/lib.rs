@@ -64,6 +64,7 @@ pub enum DiagnosticKind {
     EmptySection,
     UnknownId,
     DuplicateId,
+    DuplicateRewardOffer,
     ConflictingCopies,
     KindMismatch,
     MissingPlaceholder,
@@ -74,7 +75,7 @@ pub enum DiagnosticKind {
 impl DiagnosticKind {
     pub fn severity(self) -> Severity {
         match self {
-            Self::PageTooLong => Severity::Warning,
+            Self::PageTooLong | Self::DuplicateRewardOffer => Severity::Warning,
             Self::Parse
             | Self::ReadBlocked
             | Self::EmptySection
