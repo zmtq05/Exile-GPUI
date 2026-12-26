@@ -11,8 +11,8 @@ use std::fs::{File, Metadata};
 use std::future::Future;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
@@ -46,6 +46,8 @@ pub enum LogMessage {
 pub struct LogReader;
 
 pub struct LogReaderHandle {
+    path: PathBuf,
+    resume: Arc<Mutex<Option<io::Result<ResumePoint>>>>,
     pause_generation: Arc<AtomicU64>,
     tx: Sender<LogMessage>,
     join: JoinHandle<()>,
@@ -60,11 +62,25 @@ impl LogReader {
         let attached = Instant::now();
         let pause_generation = Arc::new(AtomicU64::new(0));
         let thread_pause_generation = Arc::clone(&pause_generation);
+        let resume = Arc::new(Mutex::new(None));
+        let thread_resume = Arc::clone(&resume);
+        let thread_path = path.clone();
         let handle_tx = tx.clone();
         let join = thread::Builder::new()
             .name("exile-log-reader".into())
-            .spawn(move || run(&path, attached, game_started, tx, &thread_pause_generation))?;
+            .spawn(move || {
+                run(
+                    &thread_path,
+                    attached,
+                    game_started,
+                    tx,
+                    &thread_pause_generation,
+                    &thread_resume,
+                )
+            })?;
         Ok(LogReaderHandle {
+            path,
+            resume,
             pause_generation,
             tx: handle_tx,
             join,
@@ -77,15 +93,16 @@ fn is_paused(generation: u64) -> bool {
 }
 
 impl LogReaderHandle {
+    /// 재개할 때 파일 끝을 확인하므로 재개 요청은 백그라운드에서 실행한다.
     pub fn set_paused(&self, on: bool) {
-        let changed = self
-            .pause_generation
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |generation| {
-                let paused = is_paused(generation);
-                (paused != on).then(|| generation.wrapping_add(1))
-            })
-            .is_ok();
-        if on && changed {
+        if is_paused(self.pause_generation.load(Ordering::Relaxed)) == on {
+            return;
+        }
+        let point = (!on).then(|| ResumePoint::capture(&self.path));
+        let mut resume = self.resume.lock().unwrap();
+        if is_paused(self.pause_generation.load(Ordering::Relaxed)) != on {
+            *resume = point;
+            self.pause_generation.fetch_add(1, Ordering::Relaxed);
             self.join.thread().unpark();
         }
     }
@@ -97,6 +114,28 @@ impl LogReaderHandle {
 
     pub fn join(self) -> thread::Result<()> {
         self.join.join()
+    }
+}
+
+struct ResumePoint {
+    file: File,
+    id: FileIdentity,
+    len: u64,
+    checkpoint: Vec<u8>,
+}
+
+impl ResumePoint {
+    fn capture(path: &Path) -> io::Result<Self> {
+        let (mut file, id, metadata) = open_log(path)?;
+        let len = metadata.len();
+        let mut checkpoint = vec![0; len.min(CHECKPOINT_LEN as u64) as usize];
+        read_checkpoint(&mut file, len, &mut checkpoint)?;
+        Ok(Self {
+            file,
+            id,
+            len,
+            checkpoint,
+        })
     }
 }
 
@@ -297,6 +336,7 @@ fn run(
     game_started: Option<SystemTime>,
     tx: Sender<LogMessage>,
     pause_generation: &AtomicU64,
+    resume: &Mutex<Option<io::Result<ResumePoint>>>,
 ) {
     let stopped = || tx.is_closed();
     let mut status = LogStatus::Healthy;
@@ -361,10 +401,45 @@ fn run(
     let waker = Waker::from(Arc::new(ReaderWake(thread::current())));
     let mut activity_seen = false;
     let mut buffer = vec![0; MAX_READ];
+    let mut retry_resume = false;
     loop {
         thread::park_timeout(POLL_INTERVAL);
         if stopped() {
             return;
+        }
+        // 한 폴링에서 세대를 바꾸지 않는다. 재개 전에 연 파일도 같은 경계에서부터 비운다.
+        let (generation, point) = {
+            let mut resume = resume.lock().unwrap();
+            (pause_generation.load(Ordering::Relaxed), resume.take())
+        };
+        if let Some(point) = point.or_else(|| retry_resume.then(|| ResumePoint::capture(path))) {
+            retry_resume = false;
+            match point {
+                Ok(point) => {
+                    active = Some(point.file);
+                    observed = Some((point.id, point.len));
+                    tail = Some(TailState::at_end(point.id, point.len));
+                    checkpoint = point.checkpoint;
+                    partial_generation = checkpoint
+                        .last()
+                        .is_some_and(|&b| b != b'\n')
+                        .then_some(generation.wrapping_sub(1));
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    active = None;
+                    observed = None;
+                    tail = None;
+                    checkpoint.clear();
+                    partial_generation = None;
+                }
+                Err(error) => {
+                    retry_resume = true;
+                    if !report_error(&tx, &mut status, path, error) {
+                        return;
+                    }
+                    continue;
+                }
+            }
         }
         let (file, id, metadata) = match open_log(path) {
             Ok(opened) => opened,
@@ -398,7 +473,6 @@ fn run(
                     &mut partial_generation,
                 )?;
                 while !stopped() {
-                    let generation = pause_generation.load(Ordering::Relaxed);
                     let count = outgoing.read(&mut buffer)?;
                     if count == 0 {
                         return Ok(true);
@@ -428,7 +502,6 @@ fn run(
         let len = metadata.len();
         let tail = tail.get_or_insert_with(|| TailState::at_end(id, 0));
         let file = active.get_or_insert(file);
-        let generation = pause_generation.load(Ordering::Relaxed);
         let read = seek_tail(
             file,
             id,
@@ -596,6 +669,8 @@ mod tests {
             })
         };
         let handle = LogReaderHandle {
+            path: PathBuf::from("synthetic.log"),
+            resume: Arc::default(),
             pause_generation,
             tx,
             join,

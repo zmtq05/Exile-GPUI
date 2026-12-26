@@ -242,10 +242,22 @@ impl Coordinator {
         false
     }
 
-    pub(super) fn sync_log_pause(&mut self, cx: &mut AsyncApp) {
+    pub(super) async fn sync_log_pause(&mut self, cx: &mut AsyncApp) {
         let paused = self.log_paused(cx);
-        if let Some(log) = self.attached.as_ref().and_then(|a| a.log.as_ref()) {
-            log.set_paused(paused);
+        if let Some(attached) = &mut self.attached
+            && let Some(log) = attached.log.take()
+        {
+            attached.log = Some(if paused {
+                log.set_paused(true);
+                log
+            } else {
+                cx.background_executor()
+                    .spawn(async move {
+                        log.set_paused(false);
+                        log
+                    })
+                    .await
+            });
         }
         self.reset_map_events();
         if self.cancel_map_tracker_open_for_pause(cx) {

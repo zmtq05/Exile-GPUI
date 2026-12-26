@@ -52,7 +52,7 @@ impl Coordinator {
                     self.handle_foreground_lost(cx);
                 }
             }
-            TrackingInput::TogglePause { .. } => self.sync_log_pause(cx),
+            TrackingInput::TogglePause { .. } => self.sync_log_pause(cx).await,
             TrackingInput::StartPatch(patch) => self.handle_start_patch(cx, patch.as_deref()),
         }
     }

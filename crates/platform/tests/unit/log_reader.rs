@@ -31,7 +31,7 @@ impl TempLog {
         ));
         fs::create_dir(&dir).unwrap();
         let log = Self {
-            path: dir.join("KakaoClient.txt"),
+            path: dir.join("synthetic.log"),
         };
         if let Some(contents) = contents {
             fs::write(&log.path, contents).unwrap();
@@ -220,6 +220,26 @@ fn in_place_rewrites_read_from_start_after_equal_or_longer_refill() {
     fs::write(&log.path, longer).unwrap();
     assert_eq!(receive(&rx), event("longer-replacement"));
     assert_quiet(&rx);
+    stop(handle);
+}
+
+#[test]
+fn immediate_resume_skips_unpolled_bytes_but_keeps_the_first_new_line() {
+    let log = TempLog::new(None);
+    let (tx, rx) = async_channel::bounded(1);
+    let handle = LogReader::spawn(log.path.clone(), None, tx).unwrap();
+    assert_eq!(receive(&rx), LogMessage::StartPatch(None));
+    assert!(matches!(
+        receive(&rx),
+        LogMessage::Status(LogStatus::Unreadable { .. })
+    ));
+    handle.set_paused(true);
+    fs::write(&log.path, "").unwrap();
+    assert_eq!(receive(&rx), LogMessage::Status(LogStatus::Healthy));
+    log.append(&area_line("paused"));
+    handle.set_paused(false);
+    log.append(&area_line("resumed"));
+    assert_eq!(receive(&rx), event("resumed"));
     stop(handle);
 }
 
