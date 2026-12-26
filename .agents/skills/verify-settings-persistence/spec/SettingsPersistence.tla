@@ -465,7 +465,7 @@ StoreBlocksRestart ==
     \/ life.search # "none" \/ life.searchFailed
     \/ life.apply \in {"typing", "saving", "failed"}
 
-\* 수동 재시작과 게임 전환의 공통 조건만 본다. 끈 기능의 입력을 보호하는 게임 전환 조건은 제외한다. 업데이트 자동
+\* 수동 재시작과 게임 전환의 공통 조건만 본다. 남은 입력과 슬롯 저장을 보호하는 게임 전환 전용 조건은 제외한다. 업데이트 자동
 \* 재시작은 열린 설정 창과 상태를 따로 확인한다. 창이 닫힌 뒤에도 메모와 알람의 최신 저장이 끝나야 재시작한다.
 ExternalRestart ==
     /\ Running
