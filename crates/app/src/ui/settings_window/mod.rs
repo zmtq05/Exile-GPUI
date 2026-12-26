@@ -630,7 +630,12 @@ impl SettingsWindow {
             cx.on_focus_lost(window, |this, window, cx| {
                 window.focus(&this.focus_handle, cx);
             }),
-            cx.observe(&settings, |_, _, cx| cx.notify()),
+            cx.observe(&settings, |this, store, cx| {
+                if store.read(cx).quitting {
+                    this.finish_preset_rename(cx);
+                }
+                cx.notify();
+            }),
             // 편집한 곳마다 저장을 부르지 않도록, 값을 바꾼 뒤 보내는 알림 한 곳에서 저장을 맡긴다.
             cx.observe_self(|this, cx| {
                 this.commit_edits(cx);
@@ -942,6 +947,12 @@ impl SettingsWindow {
     }
 
     pub(crate) fn request_close(&mut self, cx: &mut Context<Self>) {
+        if !self.warn_before_close(cx) {
+            self.discard_and_close(cx);
+        }
+    }
+
+    pub(crate) fn warn_before_close(&mut self, cx: &mut Context<Self>) -> bool {
         self.finish_preset_rename(cx);
         if self.character.read(cx).has_tracked_draft(cx) {
             self.character.update(cx, CharacterSettings::submit_tracked);
@@ -951,9 +962,9 @@ impl SettingsWindow {
                 self.close_armed = true;
                 cx.notify();
             }
-            return;
+            return true;
         }
-        self.discard_and_close(cx);
+        false
     }
 
     fn is_applying(&self, cx: &App) -> bool {

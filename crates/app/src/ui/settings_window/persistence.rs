@@ -401,6 +401,8 @@ impl SettingsStore {
             self.start_search_save(cx);
         }
         self.quitting = true;
+        // 종료로 창을 바로 닫기 전에 프리셋 이름을 모델에 반영한다.
+        cx.notify();
         self.cancel_updates();
         let live = self.saving.take();
         let apply = std::mem::replace(&mut self.apply_state, ApplyState::Idle);

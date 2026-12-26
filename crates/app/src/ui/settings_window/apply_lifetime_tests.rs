@@ -4158,6 +4158,39 @@ fn preset_card_refreshes_on_failure_and_success_without_user_input() {
 }
 
 #[test]
+fn tray_quit_keeps_the_typed_preset_name() {
+    use crate::{presets::PresetModel, save_queue::SaveQueue};
+    let mut app = TestAppContext::single();
+    let (path, settings, session) = setup(&mut app, "preset-quit", |_| Ok(()));
+    let dir = tempfile::tempdir().unwrap();
+    let presets = app.new(|_| PresetModel::load(dir.path()).0);
+    let handle = app.add_window(|window, cx| {
+        SettingsWindow::new(
+            settings.clone(),
+            session,
+            vec![],
+            SettingsSection::MapInfo,
+            window,
+            cx,
+        )
+        .with_presets(presets.clone(), cx)
+    });
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.simulate_resize(size(px(850.), px(800.)));
+    cx.run_until_parked();
+    preset_menu_click(cx, "default", "rename");
+    cx.simulate_input("보스용");
+    let _drain = settings.update(cx, |store, cx| store.begin_quit(cx));
+    let (tx, _rx) = async_channel::unbounded();
+    let queue = SaveQueue::start(tx);
+    presets.update(cx, |model, _| model.enqueue_shutdown(&queue));
+    queue.shutdown();
+    let (saved, _) = PresetModel::load(dir.path());
+    assert_eq!(saved.map_mod_chips()[0].name, "보스용");
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn restart_to_apply_first_keeps_the_typed_preset_name() {
     let mut app = TestAppContext::single();
     let (path, handle) = open_section(&mut app, "preset-apply", SettingsSection::MapInfo);

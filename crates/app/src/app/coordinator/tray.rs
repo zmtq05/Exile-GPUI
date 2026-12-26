@@ -233,7 +233,18 @@ impl Coordinator {
                     }));
             }
             TrayCommand::Restart => return self.handle_manual_restart(cx),
-            TrayCommand::Quit => return true,
+            TrayCommand::Quit => {
+                if let Some((_, open)) = &self.settings_door.open
+                    && open
+                        .handle()
+                        .update(cx, |view, _, cx| view.warn_before_close(cx))
+                        .unwrap_or(false)
+                {
+                    let _ = exile_platform::window::show_settings_window(open.hwnd());
+                    return false;
+                }
+                return true;
+            }
         }
         false
     }
