@@ -29,6 +29,7 @@ use exile_core::{
 };
 use exile_platform::clipboard::{ClipboardError, Restore};
 use exile_platform::send::{ChatRun, SendRun, Step, chat_steps, copy_steps, paste_steps};
+use gpui::PlatformDispatcher as _;
 
 #[derive(Debug, PartialEq)]
 enum Call {
@@ -116,7 +117,7 @@ impl Fake {
             foreign_before_read: false,
             image: Arc::default(),
             privacy_mark: Arc::default(),
-            now: std::time::Instant::now(),
+            now: gpui::TestDispatcher::new(0).now(),
             replace_after_save: false,
             replace_after_publish: false,
             replace_after_sleep: false,
@@ -334,6 +335,10 @@ impl PasteBackend for Fake {
         saved: &Self::Saved,
         seq: u32,
     ) -> Result<Restore, ClipboardError> {
+        if self.restore_busy > 0 {
+            self.restore_busy -= 1;
+            return Err(ClipboardError::Open);
+        }
         let result = if self.sequence == seq {
             self.image.lock().unwrap().take();
             self.privacy_mark.store(false, Ordering::SeqCst);
@@ -1184,6 +1189,35 @@ fn unsuccessful_copy_never_becomes_a_long_omni_purchase() {
 }
 
 #[test]
+fn copy_warns_after_item_when_restore_fails() {
+    let copied = PasteOutcome::Copied {
+        id: 1,
+        text: Some("item".into()),
+    };
+    for (cancel, private, expected) in [
+        (false, false, copied),
+        (true, false, PasteOutcome::CopyCancelled { id: 1 }),
+        (false, true, copy_rejected(1, "클립보드 텍스트를 읽지 못함")),
+    ] {
+        let mut fake = Fake::new();
+        fake.restore_busy = 4;
+        fake.cancel_after_copy = cancel;
+        fake.private_copy = private;
+        let (worker, rx) = start(fake);
+        worker.copy(1, 100);
+        assert_eq!(rx.recv_blocking().unwrap(), expected);
+        worker.stop();
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            post_send_warning(
+                "복사 입력을 보냈습니다. 클립보드 복원 실패: 클립보드를 열 수 없습니다"
+            )
+        );
+        assert!(rx.is_empty());
+    }
+}
+
+#[test]
 fn user_copy_during_read_is_not_overwritten() {
     let mut fake = Fake::new();
     fake.replace_after_read = true;
@@ -1192,12 +1226,14 @@ fn user_copy_during_read_is_not_overwritten() {
     let (worker, rx) = start(fake);
     worker.copy(1, 100);
     assert!(matches!(
-        receive(&rx),
+        rx.recv_blocking().unwrap(),
         PasteOutcome::Copied {
             id: 1,
             text: Some(_)
         }
     ));
+    worker.stop();
+    assert!(rx.is_empty());
     assert_eq!(*clipboard.lock().unwrap(), Some("new user copy"));
     let calls = calls.lock().unwrap();
     assert_eq!(
@@ -1808,6 +1844,46 @@ fn blocked_v_down_still_reports_input_blocked_and_restores_once() {
     worker.stop();
     assert_eq!(*calls.lock().unwrap(), expected("x"));
     assert_eq!(rx.try_recv(), Err(async_channel::TryRecvError::Closed));
+}
+
+#[test]
+fn a_block_from_a_game_that_is_gone_does_not_warn_about_elevation() {
+    for next in [None, Some(GAME + 1)] {
+        for (chat, run, expected) in [
+            (
+                false,
+                ChatRun::Untouched,
+                Some(PasteOutcome::Cancelled { id: 1 }),
+            ),
+            (true, ChatRun::Untouched, None),
+            (
+                true,
+                ChatRun::Stranded { v_down_sent: false },
+                Some(PasteOutcome::ChatFailed {
+                    error: "채팅 명령 전송이 중단됐습니다. 채팅 입력란을 확인하세요".into(),
+                    elevation: None,
+                }),
+            ),
+        ] {
+            let (entered_tx, entered) = mpsc::channel();
+            let (release, release_rx) = mpsc::channel();
+            let mut fake = Fake::new();
+            fake.send_run = (false, SendRun::Blocked);
+            fake.chat_run = (run, SendRun::Blocked);
+            fake.blocked = Some((entered_tx, release_rx));
+            let (worker, rx) = start(fake);
+            if chat {
+                worker.submit_chat("/exit".into());
+            } else {
+                worker.submit(request(1, "x"));
+            }
+            entered.recv_timeout(Duration::from_secs(10)).unwrap();
+            worker.set_target(next);
+            release.send(()).unwrap();
+            worker.stop();
+            assert_eq!(rx.try_recv().ok(), expected, "{next:?} {run:?}");
+        }
+    }
 }
 
 #[test]

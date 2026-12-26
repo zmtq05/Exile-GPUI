@@ -13,7 +13,7 @@ description: "Model-check Exile-GPUI slot imports, dirty snapshots, save acknowl
 | `RemovalNeverDeletesRecreatedSlot` | Checks that a drained removal does not supersede a replacement snapshot in the queue. Serial completion makes the disk-order flag unreachable. |
 | `NoStaleSaveDoneAccepted` | The recorder's generation and epoch comparisons cancel out. `SlotSaveDoneUpdatesRetry` checks the actual dirty and retry changes. |
 | `CleanSlotMatchesDiskOrInFlight` | After an accepted write failure in the current slot epoch, a clean slot's current contents must be on disk, queued, running, or covered by the current write's result awaiting delivery. The foreground resolves that last case when it handles the acknowledgement. |
-| `ShutdownDrainsAllFinalWrites` | At join with a resident slot, the last worker attempt must be the final snapshot generation. The remaining clauses mirror the join guards. A failed attempt can leave a snapshot unsaved. |
+| `ShutdownDrainsAllFinalWrites` | At join with a resident slot, the last worker attempt must be the final generation: the shutdown snapshot, or the last queued write when an unchanged inactive slot is skipped. The remaining clauses mirror the join guards. A failed attempt can leave a snapshot unsaved. |
 | `PartialCsvResumesOnlyAtMatchingPrefix` | A retry uses a previously written byte offset only when the file still matches. Seeking past a mismatched prefix can skip bytes and corrupt a row. |
 | `NoCsvResurrection` | 실패한 CSV 요청 뒤에 덮어쓰기나 삭제가 끼면 이후의 행 추가에 실패한 요청을 합치지 않는다. |
 | `ExternalCsvRowPreserved` | 외부 추가로 기록된 행이 모델의 CSV 행 집합에 남는지 확인한다. |
@@ -28,7 +28,7 @@ description: "Model-check Exile-GPUI slot imports, dirty snapshots, save acknowl
 | `SlotSaveDoneUpdatesRetry` | Stale results leave dirty and retry state unchanged. A matching write success clears retry and a matching failure marks the slot dirty and waiting. |
 | `SuccessfulSlotWriteReachesDisk` | A successful write result corresponds to the snapshot reaching disk. |
 | `WorkerRetainsFailedSave` | An unsuperseded first failure of a write or a removal enters the worker retry bucket for the shutdown pass. |
-| `FinalWriteFailureWasRetried` | 종료할 때 마지막 스냅샷이 디스크에 없으면 작업자가 재시도까지 마친 뒤다. |
+| `FinalWriteFailureWasRetried` | 종료할 때 마지막 스냅샷이나 슬롯의 값이 디스크에 없으면 작업자가 재시도까지 마친 뒤다. 별도 사본에서 바뀐 비활성 슬롯을 종료 저장에서 빼면 위반한다. |
 | `UnwrittenMapRowsReachRecovery` | 종료 재시도까지 실패한 맵 기록 행은 복구 파일에 쓰고, 캠페인 기록과 이미 쓴 행은 쓰지 않는다. |
 | `ShutdownRetryDispatchesOnce` | After queued work drains at shutdown, the retry step dispatches the work for the single retry pass. |
 | `CompletedCsvWorkHasNoPendingEdits` | 유효한 메모가 대기 중인 묶음은 완료 상태가 될 수 없다. |
@@ -40,7 +40,7 @@ description: "Model-check Exile-GPUI slot imports, dirty snapshots, save acknowl
 
 기준 커밋은 `74a9590a`다. `SaveQueue::enqueue`는 경로별 대기 요청을 병합한다. 채널에 경로를 한 번 넣고, 다음 요청은 그 순서를 유지한다. 작업자만 실패한 묶음을 소유한다. 채널을 닫으면 대기 경로를 모두 처리하고 실패한 덮어쓰기, 삭제, CSV 저장을 원래 세대 번호로 한 번 더 시도한다. 같은 경로에 새 요청이 오면 앞서 실패한 덮어쓰기나 삭제는 버린다. 맵 기록 행이 재시도에도 실패하면 `save_map_recovery`가 옆의 `map-runs-recovery-N.csv`에 쓴다. 이 쓰기의 실패는 로그로만 남고 모델 밖이다.
 
-전체 모델의 `QueueFollowingSave`는 메모 기록 중이나 실패 뒤에 같은 경로에 요청을 최대 두 번 더 보낸다. `TakeFollowingSave`는 덮어쓰기와 삭제를 같은 교체 요청으로 취급한다. `NoCsvResurrection`은 작업자가 재사용한 메모를 원래 요청 내역과 대조한다. 삭제 이력을 마지막 요청으로 덮는 대조 사본에서 7번째 상태에 위반한다. 전체 설정은 서로 다른 상태 46,574개, 흐름 설정은 340개를 검사해 모두 통과했다. 주 흐름은 이 추가 순열을 생략한다. 여러 경로 사이의 순서는 Rust 시험에서 확인한다.
+전체 모델의 `QueueFollowingSave`는 메모 기록 중이나 실패 뒤에 같은 경로에 요청을 최대 두 번 더 보낸다. `TakeFollowingSave`는 덮어쓰기와 삭제를 같은 교체 요청으로 취급한다. `NoCsvResurrection`은 작업자가 재사용한 메모를 원래 요청 내역과 대조한다. 삭제 이력을 마지막 요청으로 덮는 대조 사본에서 7번째 상태에 위반한다. 전체 설정은 서로 다른 상태 48,264개, 흐름 설정은 347개를 검사해 모두 통과했다. 주 흐름은 이 추가 순열을 생략한다. 여러 경로 사이의 순서는 Rust 시험에서 확인한다.
 
 ## CSV 메모 저장 검증
 
@@ -54,7 +54,7 @@ CSV 메모 경로도 `74a9590a`와 대조했다. `0caede05`에서 추가된 메�
 ## 슬롯 수명과 부분 쓰기 기준 `ea0afc1` 및 V-13 수정
 
 - `crates/app/src/slots.rs`의 `SlotCell`은 내용과 가져오기 작업을 함께 보관한다. 빈 칸에 작업이 있으면 예약된 상태다. `SlotBank::take_import`는 일치하는 요청을 한 번만 꺼낸다. 슬롯 교체 때도 요청 번호는 계속 증가한다. 모델의 `slot.latest`는 대기 중인 요청 번호이고 토큰의 수명과 대상은 오류 검출에만 쓴다. 자동 선택과 창별 알림은 Rust 테스트로 확인한다.
-- `crates/app/src/session/mod.rs`에서 같은 슬롯에 다시 가져오면 `SaveRetry`를 유지한다. 마지막 슬롯을 지우면 1번을 새로 만들고 `SlotBank::snapshots`가 일반 저장과 종료 저장 대상을 고른다. 슬롯이 하나뿐일 때 새 슬롯을 넣으면 `SlotBank::install_new`가 기존 슬롯도 저장 대상으로 표시한다. 저장 파일 없이 시작한 기본 슬롯이 파일 없이 남지 않게 하는 처리다. 설정을 읽지 못한 실행에서는 `SlotBank::protect_relocated`가 위치를 옮긴 슬롯을 읽기 전용으로 바꾼다. 모델은 쓸 수 있는 슬롯 경로 하나만 다루므로 두 처리는 Rust 시험에서 확인한다.
+- `crates/app/src/session/mod.rs`에서 같은 슬롯에 다시 가져오면 `SaveRetry`를 유지한다. 마지막 슬롯을 지우면 1번을 새로 만들고 `SlotBank::snapshots`가 일반 저장과 종료 저장 대상을 고른다. 종료할 때는 활성 슬롯과 바뀐 슬롯만 써서, 밖에서 되살린 다른 슬롯의 파일을 덮지 않는다. 쓰지 못한 슬롯이 있으면 `Session::slots_unsettled`가 자동 종료와 업데이트 자동 재시작을 미룬다. 슬롯이 하나뿐일 때 새 슬롯을 넣으면 `SlotBank::install_new`가 기존 슬롯도 저장 대상으로 표시한다. 저장 파일 없이 시작한 기본 슬롯이 파일 없이 남지 않게 하는 처리다. 설정을 읽지 못한 실행에서는 `SlotBank::protect_relocated`가 위치를 옮긴 슬롯을 읽기 전용으로 바꾼다. 모델은 쓸 수 있는 슬롯 경로 하나만 다루므로 두 처리는 Rust 시험에서 확인한다.
 - `crates/app/src/app/startup.rs` (`enqueue_slots`) drains removals before requesting snapshots. `crates/app/src/save_queue.rs` (`SaveTracker`, `SaveQueue`) covers per-path generations, pending operation replacement, generation/epoch acknowledgement checks, worker drain, and the single retry pass.
 - `crates/app/src/save_queue.rs` (`CsvBatch`, `PartialCsvWrite`, `write_csv_batch`) covers partial CSV writes. A matching file resumes at the byte offset and extends the payload with newly batched rows. A mismatch discards the cursor and builds a fresh append against the current file length. An I/O error during the check fails the attempt and retains the partial batch.
 - `crates/app/src/app/coordinator/lifecycle.rs` (`drain_save_and_notices`, `poll_campaign_timer`, `graceful_quit`) handles acknowledgements, wakes the save observer when an idle retry becomes due, and waits for the worker at quit. `SaveTracker::current_slot` checks generation and epoch. Rust can forward a current removal result after recreation and before the replacement snapshot is enqueued. The model restricts retry updates to write results. `crates/app/src/app/mod.rs` (`enqueue_shutdown`) routes shutdown through `enqueue_slots(..., true)`.

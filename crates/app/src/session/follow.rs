@@ -2,17 +2,20 @@
 //! - **[`Login`] 시작:** 접속 줄, 로그 연결, 로그 멈춤 해제, 활성 슬롯 삭제. PoB를 다시 불러와도 이어진다.
 //! - **되돌림:** 다른 슬롯의 이름이 나올 때. **확정:** 이 슬롯의 이름, 직접 고치기나 고르기, 다음 시작, 종료.
 
-use exile_core::{guide::visible_steps, ids::AreaId, log::LogEvent, timer::CampaignCsv};
+use exile_core::{guide::visible_steps, ids::AreaId, log::LogEvent};
 
 use crate::slots::{LoginCopy, RuntimeSlot, build_plan, read_only};
 
-use super::{GuideState, NoticeLevel, Session, UiNotice};
+use super::{GuideState, NoticeLevel, Session, UiNotice, campaign::FinishedRun};
 
 /// 이름을 기다리는 접속. 늘 활성 슬롯의 것이라, 활성 슬롯을 바꾸는 `activate`와 `delete_slot`이 끝낸다.
 pub(super) struct Login {
     before: LoginCopy,
     /// 그동안 끝난 캠페인. 확정되면 기록하고 되돌리면 버린다.
-    finished: Option<(CampaignCsv, Vec<u64>)>,
+    finished: Option<FinishedRun>,
+    /// 이름 없이 얻거나 잃은 영구 보상. 되돌리면 이름이 나온 슬롯에 옮긴다.
+    /// 이 슬롯에 이미 체크된 보상도 그 슬롯에는 없을 수 있어 바뀌지 않은 것도 담는다.
+    pub(super) unnamed_rewards: Vec<(&'static str, bool)>,
 }
 
 impl Session {
@@ -36,23 +39,25 @@ impl Session {
         self.login = Some(Login {
             before: LoginCopy::of(self.active_state()),
             finished: None,
+            unnamed_rewards: Vec::new(),
         });
     }
 
     pub(super) fn confirm_login(&mut self) {
         if let Some(Login {
             before: _,
-            finished: Some((csv, run)),
+            finished: Some(run),
+            unnamed_rewards: _,
         }) = self.login.take()
         {
-            self.record_campaign_run(csv, run);
+            self.record_campaign_run(run);
         }
     }
 
-    pub(super) fn finish_campaign_run(&mut self, csv: CampaignCsv, run: Vec<u64>) {
+    pub(super) fn finish_campaign_run(&mut self, run: FinishedRun) {
         match &mut self.login {
-            Some(login) => login.finished = Some((csv, run)),
-            None => self.record_campaign_run(csv, run),
+            Some(login) => login.finished = Some(run),
+            None => self.record_campaign_run(run),
         }
     }
 
@@ -81,10 +86,13 @@ impl Session {
 
     fn switch_slot(&mut self, slot: u8, now: u32) {
         self.stop_campaign_timer();
-        self.undo_login();
+        let rewards = self.undo_login();
         self.bank.revoke_auto_select();
         self.activate(slot);
         self.resume_guide();
+        for (id, gained) in rewards {
+            let _ = self.record_permanent_bonus(id, gained);
+        }
         if self.area_since_login
             && self.guide_state == GuideState::Running
             && let Some(area) = self.last_observed_area.clone()
@@ -102,9 +110,10 @@ impl Session {
         self.notices.push(notice);
     }
 
-    fn undo_login(&mut self) {
+    /// 되돌린 접속에서 이름 없이 바뀐 영구 보상.
+    fn undo_login(&mut self) -> Vec<(&'static str, bool)> {
         let Some(login) = self.login.take() else {
-            return;
+            return Vec::new();
         };
         let runtime = self.bank.current_mut();
         login.before.restore(&mut runtime.state);
@@ -124,6 +133,7 @@ impl Session {
         );
         RuntimeSlot::relocate_progress(&mut runtime.state.progress, &view, &mut notices);
         runtime.dirty = true;
+        login.unnamed_rewards
     }
 
     pub(super) fn follow_area(&mut self, area: &AreaId, now: u32) {

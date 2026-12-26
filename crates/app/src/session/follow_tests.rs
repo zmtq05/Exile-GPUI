@@ -236,6 +236,40 @@ fn a_tracked_character_switches_to_its_slot_and_the_old_slot_is_repaired() {
 }
 
 #[test]
+fn an_unnamed_reward_moves_to_the_character_named_next() {
+    let reward = |gained| LogEvent::PermanentReward {
+        character: None,
+        kind: RewardKind::ColdResistance,
+        delta: 10,
+        gained,
+    };
+    let has = |s: &Session, slot| {
+        let bonuses = &s.slot_state(slot).unwrap().permanent_bonuses;
+        bonuses.contains("beira")
+    };
+    // 이전 슬롯에 이미 체크된 보상이라 그 슬롯이 바뀌지 않았어도 옮긴다.
+    for checked in [false, true] {
+        let mut s = session_with(Game::Poe2, &[("Alpha", true), ("Bravo", true)]);
+        s.set_permanent_bonus("beira", checked).unwrap();
+        login(&mut s);
+        area(&mut s, "G1_2");
+        s.apply_log(&reward(true), 0);
+        level_up(&mut s, "Bravo");
+        assert_eq!(
+            (s.active_slot(), has(&s, 1), has(&s, 2)),
+            (2, checked, true)
+        );
+
+        login(&mut s);
+        area(&mut s, "G1_2");
+        s.apply_log(&reward(true), 0);
+        s.apply_log(&reward(false), 1);
+        level_up(&mut s, "Alpha");
+        assert_eq!((s.active_slot(), has(&s, 1), has(&s, 2)), (1, false, true));
+    }
+}
+
+#[test]
 fn a_named_reward_switches_and_lands_only_in_its_own_slot() {
     let mut s = session_with(Game::Poe2, &[("Alpha", true), ("Bravo", true)]);
     let reward = |character: Option<&str>| LogEvent::PermanentReward {
@@ -400,6 +434,57 @@ fn naming_the_own_character_keeps_its_progress() {
     level_up(&mut s, "Alpha");
     level_up(&mut s, "Bravo");
     assert_eq!((s.active_slot(), step(&s, 1), gems(&s, 1)), (2, "after", 1));
+}
+
+#[test]
+fn a_guide_key_that_moves_nothing_keeps_the_copy() {
+    use ActionKey::{GuideNext, GuidePrev};
+    use ActionPhase::{Long, Short};
+
+    for (path, key, phase, notice) in [
+        (["1_1_town", "1_1_2"], GuideNext, Long, Some("no-target")),
+        (["1_1_town", "1_1_3"], GuideNext, Short, Some("end-reached")),
+        (["act2", "act3"], GuidePrev, Short, Some("start-reached")),
+        (["act2", "act3"], GuidePrev, Long, None),
+    ] {
+        let mut s = three_slots();
+        login(&mut s);
+        let before = s.active_state().clone();
+        for id in path {
+            area(&mut s, id);
+        }
+        assert_ne!(s.active_state(), &before, "{notice:?}");
+        s.apply_action(Action { key, phase }, 20_000);
+        let notices = s.take_notices();
+        assert!(
+            notice.is_none_or(|key| notices.iter().any(|n| n.key == key)),
+            "{notice:?}"
+        );
+
+        level_up(&mut s, "Bravo");
+        assert_eq!(s.active_slot(), 2, "{notice:?}");
+        assert_eq!(s.slot_state(1), Some(&before), "{notice:?}");
+    }
+}
+
+#[test]
+fn turning_the_guide_back_on_still_asks_for_the_slot() {
+    let mut s = three_slots();
+    area(&mut s, "1_1_town");
+    let before = s.active_state().clone();
+    area(&mut s, "1_1_1");
+    assert!(s.take_slot_select_request());
+    s.disable_guide();
+    area(&mut s, "1_1_town");
+
+    s.enable_guide(s.guide.clone()).unwrap();
+    assert!(s.take_slot_select_request());
+    area(&mut s, "1_1_2");
+    assert_eq!(s.active_state(), &before);
+
+    s.select_slot(1).unwrap();
+    area(&mut s, "1_1_2");
+    assert_eq!((step(&s, 1), gems(&s, 1)), ("after", 1));
 }
 
 #[test]
@@ -597,6 +682,23 @@ fn finish_campaign_after_login() -> Session {
     area(&mut s, "act11");
     assert!(!s.campaign_timer_running());
     s
+}
+
+#[test]
+fn a_finished_campaign_is_announced_once_its_slot_is_settled() {
+    for (name, expected) in [
+        ("Bravo", None),
+        ("Alpha", Some("10막 완료 | 0:05 | 새 최고 기록")),
+    ] {
+        let mut s = finish_campaign_after_login();
+        let finish = |s: &mut Session| -> Vec<String> {
+            let texts = s.take_notices().into_iter().map(|notice| notice.text);
+            texts.filter(|text| text.starts_with("10막 완료")).collect()
+        };
+        assert!(finish(&mut s).is_empty());
+        level_up(&mut s, name);
+        assert!(finish(&mut s).iter().eq(expected.iter()), "{name}");
+    }
 }
 
 #[test]

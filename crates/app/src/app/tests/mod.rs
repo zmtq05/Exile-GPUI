@@ -37,7 +37,7 @@ use std::cell::{Cell, RefCell};
 use std::pin::pin;
 use std::rc::Rc;
 
-fn app_fixtures() -> (Arc<DataPack>, Guide) {
+pub(super) fn app_fixtures() -> (Arc<DataPack>, Guide) {
     let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
     let pack = Arc::new(DataPack::load(&fixtures.join("datapack-mini"), Game::Poe1).unwrap());
     let guide = read_guide_files(&guide_files_in(&fixtures.join("guide/valid"))).unwrap();

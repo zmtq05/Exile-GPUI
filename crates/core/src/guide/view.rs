@@ -65,7 +65,9 @@ pub fn try_guide_acts_in(dir: &Path) -> io::Result<Vec<u8>> {
         .collect()
 }
 
-fn act_file_entries(entries: fs::ReadDir) -> impl Iterator<Item = io::Result<(u8, PathBuf)>> {
+pub(super) fn act_file_entries(
+    entries: fs::ReadDir,
+) -> impl Iterator<Item = io::Result<(u8, PathBuf)>> {
     entries.filter_map(|entry| {
         let entry = match entry {
             Ok(entry) => entry,

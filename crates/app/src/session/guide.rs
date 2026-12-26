@@ -135,14 +135,19 @@ impl Session {
     pub(crate) fn enable_guide(&mut self, guide: Guide) -> Result<(), UiNotice> {
         self.reload_guide(guide)?;
         if !self.guide_enabled() {
-            self.guide_state = GuideState::Running;
+            self.guide_state = if self.character_unconfirmed {
+                GuideState::PickerRequested
+            } else {
+                GuideState::Running
+            };
         }
         self.advance_view();
         Ok(())
     }
 
     /// 가이드를 끈다. 시작 지역 일시 정지와 슬롯 선택 요청을 풀고 상점 알림을 지우며, 캠페인 타이머와
-    /// 경험치 경고도 함께 멈춘다. 캐릭터 확인 대기는 남아 이름 없는 영구 보상을 계속 막는다.
+    /// 경험치 경고도 함께 멈춘다. 캐릭터 확인 대기는 남아 이름 없는 영구 보상을 계속 막고,
+    /// 다시 켜면 슬롯 선택을 다시 요청한다.
     pub(crate) fn disable_guide(&mut self) {
         self.guide_state = GuideState::Disabled;
         self.clear_vendor_alert();
@@ -185,28 +190,27 @@ impl Session {
         if self.guide_state != GuideState::Running {
             return;
         }
-        match (a.key, a.phase) {
+        let moved = match (a.key, a.phase) {
             (ActionKey::GuideNext, ActionPhase::Short) => {
-                self.confirm_login();
-                self.navigate(|progress, view, _| progress.next(view, now));
+                self.navigate(|progress, view, _| progress.next(view, now))
             }
             (ActionKey::GuidePrev, ActionPhase::Short) => {
-                self.confirm_login();
-                self.navigate(|progress, view, _| progress.prev(view, now));
+                self.navigate(|progress, view, _| progress.prev(view, now))
             }
             (ActionKey::GuideNext, ActionPhase::Long) => {
-                self.confirm_login();
                 let area = self.last_area_for_omni().cloned();
-                self.navigate(|progress, view, _| progress.fast_forward(view, area.as_ref()));
+                self.navigate(|progress, view, _| progress.fast_forward(view, area.as_ref()))
             }
             (ActionKey::GuidePrev, ActionPhase::Long) => self.reset_guide_position(),
-            _ => {}
+            _ => return,
+        };
+        if moved {
+            self.confirm_login();
         }
     }
 
-    pub(super) fn reset_guide_position(&mut self) {
-        self.confirm_login();
-        self.navigate(|progress, view, _| progress.reset(view));
+    pub(super) fn reset_guide_position(&mut self) -> bool {
+        self.navigate(|progress, view, _| progress.reset(view))
     }
 
     fn is_start_area(game: Game, area: &AreaId) -> bool {
@@ -220,6 +224,11 @@ impl Session {
         self.last_observed_area
             .as_ref()
             .is_some_and(|area| Self::is_start_area(self.game(), area))
+    }
+
+    /// 시작 지역에 들어간 뒤 슬롯을 고르거나 이름이 나오지 않았다. 가이드가 꺼져 있어도 참이다.
+    pub(crate) fn character_unconfirmed(&self) -> bool {
+        self.character_unconfirmed
     }
 
     pub(crate) fn guide_paused(&self) -> bool {
@@ -423,6 +432,11 @@ impl Session {
                     && let Some(bonus) =
                         exile_core::permanent_bonuses::match_reward(area.as_str(), *kind, *delta)
                 {
+                    if character.is_none()
+                        && let Some(login) = &mut self.login
+                    {
+                        login.unnamed_rewards.push((bonus.id, *gained));
+                    }
                     let _ = self.record_permanent_bonus(bonus.id, *gained);
                 }
             }
@@ -481,10 +495,11 @@ impl Session {
         debug_assert!(!self.guide_paused() || !self.active_state().character_name.is_empty());
     }
 
+    /// 진행이 바뀌었으면 `true`.
     pub(super) fn navigate(
         &mut self,
         move_progress: impl FnOnce(&mut Progress, &[VisibleStep<'_>], &DataPack) -> ProgressChange,
-    ) {
+    ) -> bool {
         let runtime = self.bank.current_mut();
         let view = visible_steps(
             &self.guide,
@@ -492,13 +507,12 @@ impl Session {
             runtime.build.as_ref(),
         );
         if view.is_empty() {
-            return;
+            return false;
         }
         let start = Self::display_range(&view, &runtime.state.progress.display.step).start;
         let mut change = move_progress(&mut runtime.state.progress, &view, &self.pack);
         if !change.display_changed {
-            self.apply_change(change);
-            return;
+            return self.apply_change(change);
         }
 
         let destination = Self::display_range(&view, &runtime.state.progress.display.step).start;
@@ -556,7 +570,7 @@ impl Session {
         } else if destination != start {
             self.guide_page_generation += 1;
         }
-        self.apply_change(change);
+        self.apply_change(change)
     }
 
     pub fn apply_start_patch(&mut self, patch: Option<&str>) {
@@ -901,10 +915,11 @@ impl Session {
             .map(|area| format!("{}막 | 현재 {area}", step.act))
     }
 
-    pub(super) fn apply_change(&mut self, change: ProgressChange) {
-        self.bank.current_mut().dirty |= change.max_changed || change.display_changed;
+    pub(super) fn apply_change(&mut self, change: ProgressChange) -> bool {
+        let moved = change.max_changed || change.display_changed;
+        self.bank.current_mut().dirty |= moved;
         let (key, text) = match change.notice {
-            None => return,
+            None => return moved,
             Some(ProgressNotice::StartReached) => ("start-reached", "가이드의 처음입니다".into()),
             Some(ProgressNotice::EndReached) => ("end-reached", "가이드의 마지막입니다".into()),
             Some(ProgressNotice::NoTarget) => {
@@ -920,5 +935,6 @@ impl Session {
         };
         self.notices
             .push(UiNotice::new(key, text, NoticeLevel::Info));
+        moved
     }
 }

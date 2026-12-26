@@ -803,6 +803,34 @@ async fn write_search_strings(
     }
 }
 
+/// 있는 상위 폴더까지만 실제 경로로 바꾸고 아직 없는 나머지를 붙인다.
+fn canonicalize_existing(path: &Path) -> Option<PathBuf> {
+    let path = std::path::absolute(path).ok()?;
+    path.ancestors().find_map(|dir| {
+        let missing = path.strip_prefix(dir).ok()?;
+        Some(dir.canonicalize().ok()?.join(missing))
+    })
+}
+
+/// 새 팩을 적용하면 이전 팩 폴더를 통째로 지우므로 그 안의 편집본과 백업도 사라진다.
+/// 아직 없는 폴더도 가져올 때 만들어지므로 함께 막는다.
+pub(super) fn guide_outside_managed_packs(home: &Path, guide_dir: &Path) -> Result<(), String> {
+    let Some(guide) = canonicalize_existing(guide_dir) else {
+        return Ok(());
+    };
+    let inside = |game| {
+        canonicalize_existing(&home.join(datapack_dir_name(game)))
+            .is_some_and(|managed| guide.starts_with(managed))
+    };
+    if Game::ALL.into_iter().any(inside) {
+        return Err(
+            "사용자 가이드 폴더: 데이터 팩을 갱신하면 지워지는 폴더입니다. 데이터 팩 밖의 폴더를 지정하세요"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
 fn validate_custom_guide(
     base: &Settings,
     pending: &Settings,
@@ -822,16 +850,7 @@ fn validate_custom_guide(
     }
 
     let guide_dir = Path::new(folder);
-    // 새 팩을 적용하면 이전 팩 폴더를 통째로 지우므로 그 안의 편집본과 백업도 사라진다.
-    let managed = home.join(datapack_dir_name(Game::Poe1));
-    if let (Ok(guide), Ok(managed)) = (guide_dir.canonicalize(), managed.canonicalize())
-        && guide.starts_with(managed)
-    {
-        return Err(
-            "사용자 가이드 폴더: 데이터 팩을 갱신하면 지워지는 폴더입니다. 데이터 팩 밖의 폴더를 지정하세요"
-                .into(),
-        );
-    }
+    guide_outside_managed_packs(home, guide_dir)?;
     let invalid = |mut errors: Vec<Diagnostic>| {
         errors.retain(|d| d.severity == Severity::Error);
         format!("사용자 가이드 폴더: {}", diagnostics_text(&errors))

@@ -6,13 +6,14 @@
 //! 막 파일 하나로 보므로 막 파일 하나를 그대로 복사해도 가져올 수 있다.
 
 use std::{
+    collections::BTreeMap,
     fmt, fs,
     io::{self, Write},
     path::{Path, PathBuf},
 };
 
-use super::sources::{SourceDirs, lock_copies, resolve_all};
-use super::view::act_number;
+use super::sources::{SourceDirs, lock_copies, resolve_all, watch_dirs};
+use super::view::{act_file_entries, act_number};
 use super::{Guide, GuideFile, check, parse_file};
 use crate::datapack::DataPack;
 use crate::state::{guide_copies::GuideCopies, store::update_atomic};
@@ -29,6 +30,8 @@ pub enum ImportError {
     Separators,
     Diagnostics(Vec<Diagnostic>),
     Io(String),
+    /// 되돌리지 못한 막 번호, 파일 이름, 백업 이름. 새로 만든 파일이면 백업이 없다.
+    Rollback(Vec<(u8, String, Option<String>)>),
 }
 
 impl fmt::Display for ImportError {
@@ -47,6 +50,16 @@ impl fmt::Display for ImportError {
             ),
             Self::Diagnostics(diagnostics) => write!(f, "가이드 오류 {}개", diagnostics.len()),
             Self::Io(error) => f.write_str(error),
+            Self::Rollback(files) => {
+                let names: Vec<_> = files
+                    .iter()
+                    .map(|(act, name, backup)| match backup {
+                        Some(backup) => format!("{act}막 {name} (백업 {backup})"),
+                        None => format!("{act}막 {name} (새 파일)"),
+                    })
+                    .collect();
+                write!(f, "다음 파일을 되돌리지 못했습니다. {}", names.join(", "))
+            }
         }
     }
 }
@@ -63,18 +76,30 @@ pub enum ExportError {
 
 /// 지금 읽히는 막 파일을 막 순서로 이어 붙인다.
 pub fn export_text(dirs: &SourceDirs<'_>) -> Result<String, ExportError> {
-    let files = resolve_all(dirs);
+    let mut files = BTreeMap::new();
+    // 사용자 사본을 먼저 찾는다. 읽지 못한 사본 대신 팩 원본을 내보내면 안 된다.
+    for dir in watch_dirs(dirs) {
+        let entries = match fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(ExportError::Read(error)),
+        };
+        for entry in act_file_entries(entries) {
+            let (act, path) = entry.map_err(ExportError::Read)?;
+            files.entry(act).or_insert(path);
+        }
+    }
     if files.is_empty() {
         return Err(ExportError::NoGuide);
     }
     let mut text = String::new();
-    for file in files {
-        let body = fs::read_to_string(&file.path).map_err(ExportError::Read)?;
+    for (number, path) in files {
+        let body = fs::read_to_string(&path).map_err(ExportError::Read)?;
         let body = format!("{}\n", body.trim_start_matches('\u{feff}').trim_end());
         let count = body.split_inclusive('\n').count();
         // 앱은 파일 이름이 아니라 `meta.act`로 막을 정하므로 제목도 그 번호를 쓴다.
-        let act = parse_file(&file.path, &body)
-            .map_err(|_| ExportError::InvalidFile(file.name))?
+        let act = parse_file(&path, &body)
+            .map_err(|_| ExportError::InvalidFile(format!("act-{number}.toml")))?
             .meta
             .act;
         text.push_str(&format!(
@@ -199,7 +224,7 @@ pub fn import_text(
             result = Err(error.to_string());
             break;
         }
-        written.push((file.path.as_path(), backup.as_deref()));
+        written.push((file.meta.act, file.path.as_path(), backup.as_deref()));
     }
     if result.is_ok() && dirs.guide_dir.is_none() {
         // 가져온 막은 팩 사본이 아니므로 팩 변경 알림 대상에서 뺀다.
@@ -212,30 +237,31 @@ pub fn import_text(
         .map_err(|error| error.to_string());
     }
     if let Err(error) = result {
-        return Err(ImportError::Io(rollback(&written, error)));
+        return Err(rollback(&written, error));
     }
     Ok(acts)
 }
 
 /// 이미 쓴 막을 백업으로 되돌리거나, 새로 만든 막이면 지운다.
-fn rollback(written: &[(&Path, Option<&Path>)], error: String) -> String {
-    let failed: Vec<String> = written
+fn rollback(written: &[(u8, &Path, Option<&Path>)], error: String) -> ImportError {
+    let name = |path: &Path| {
+        let name = path.file_name().unwrap_or_default();
+        name.to_string_lossy().into_owned()
+    };
+    let failed: Vec<_> = written
         .iter()
-        .filter_map(|(path, backup)| {
+        .filter_map(|&(act, path, backup)| {
             let restored = match backup {
                 Some(backup) => fs::read(backup).and_then(|bytes| write_atomic(path, &bytes)),
                 None => fs::remove_file(path),
             };
-            restored.err().map(|_| match backup {
-                Some(backup) => format!("{} (백업: {})", path.display(), backup.display()),
-                None => path.display().to_string(),
-            })
+            restored.err().map(|_| (act, name(path), backup.map(name)))
         })
         .collect();
     if failed.is_empty() {
-        format!("{error}. 가이드 파일은 바뀌지 않았습니다")
+        ImportError::Io(format!("{error}. 가이드 파일은 바뀌지 않았습니다"))
     } else {
-        format!("{error}. 되돌리지 못한 파일: {}", failed.join(", "))
+        ImportError::Rollback(failed)
     }
 }
 
@@ -334,6 +360,28 @@ fn write_atomic(path: &Path, text: impl AsRef<[u8]>) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn incomplete_rollback_names_only_unrestored_acts_and_backups() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("act-7.toml");
+        let second = dir.path().join("act-2.toml");
+        write_atomic(&first, "수정본").unwrap();
+        write_atomic(&second, "신규").unwrap();
+        let missing = dir.path().join("backup/act-7.toml.123");
+        let written = [
+            (1, first.as_path(), Some(missing.as_path())),
+            (2, second.as_path(), None),
+        ];
+        let parent = dir.path().display().to_string();
+        let error = rollback(&written, parent);
+        assert!(matches!(error, ImportError::Rollback(_)));
+        assert_eq!(
+            error.to_string(),
+            "다음 파일을 되돌리지 못했습니다. 1막 act-7.toml (백업 act-7.toml.123)"
+        );
+        assert!(!second.exists());
+    }
 
     #[test]
     fn separator_needs_the_whole_line_act_and_count() {

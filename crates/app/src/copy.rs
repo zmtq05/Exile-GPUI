@@ -152,6 +152,7 @@ pub(crate) mod notice {
     pub const FILE_CHANGED_AGAIN: &str =
         "파일이 다시 바뀌어 편집을 유지했습니다. 다시 저장해 변경 내용을 확인하세요";
     pub const NEEDS_RESTART: &str = "재시작해야 바뀌는 설정이 있습니다";
+    pub const GAME_SWITCH_FAILED: &str = "게임 전환을 위해 재시작하지 못했습니다";
     pub const NOT_SAVED: &str = "저장하지 못한 설정이 있습니다";
     pub const INVALID_NOT_SAVED: &str = "오류가 있는 설정은 저장하지 않았습니다. 고치면 저장됩니다";
     pub const FINISH_MAP_NOTE: &str = "맵 기록에서 입력한 메모를 추가하거나 지우세요";

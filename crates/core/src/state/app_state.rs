@@ -57,7 +57,8 @@ pub struct AppState {
     pub format_version: u32,
     #[serde(deserialize_with = "deserialize_active_slot")]
     pub active_slot: u8,
-    /// 종료할 때 슬롯 선택을 기다리던 슬롯. 다음 실행에서 고르기 전까지 진행을 바꾸지 않는다.
+    /// 종료할 때 캐릭터를 확인하지 못한 슬롯. 가이드가 꺼져 있었어도 남긴다.
+    /// 다음 실행에서 고르기 전까지 진행을 바꾸지 않는다.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub paused_guide_slot: Option<u8>,
     #[serde(default = "default_visible")]

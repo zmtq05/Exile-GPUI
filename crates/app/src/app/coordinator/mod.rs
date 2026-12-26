@@ -99,6 +99,7 @@ fn load_map_history(executor: &BackgroundExecutor, path: PathBuf) -> Task<Histor
     executor.spawn(async move { read_map_runs_tail(&path, MAP_HISTORY_CAP) })
 }
 
+#[derive(Default)]
 struct AttachmentHealth {
     game_elevated: bool,
     /// 게임이 전경일 때 마지막으로 읽은 독점 전체 화면 여부. 오버레이가 가려질 수 있다.
@@ -852,14 +853,7 @@ pub(super) fn start(
         shown: PanelVisibility::default(),
         settings_door: SettingsDoor::new(),
         update_restart: Default::default(),
-        health: AttachmentHealth {
-            game_elevated: false,
-            game_exclusive_fullscreen: false,
-            game_restart_failed: false,
-            hook_restarts: Vec::new(),
-            hook_reconnect_blocked: false,
-            first_connect_notice_pending: false,
-        },
+        health: AttachmentHealth::default(),
         schedule: TickSchedule {
             next_fullscreen_check: Instant::now(),
             next_search: now,

@@ -599,13 +599,28 @@ fn hidden_guide_keeps_log_progress() {
     assert_eq!(resumed.displayed().step_id, "a1-003");
 }
 
+fn save_on_shutdown(home: &Path, path: &Path, mut state: RuntimeAppState, mut session: Session) {
+    let (done, done_rx) = async_channel::unbounded();
+    let queue = SaveQueue::start(done);
+    let mut tracker = SaveTracker::default();
+    state
+        .enqueue_shutdown(&mut session, &[], home, path, &queue, &mut tracker)
+        .unwrap();
+    queue.shutdown();
+    while let Ok(done) = done_rx.try_recv() {
+        done.result.unwrap();
+    }
+}
+
 #[test]
 fn deferred_slot_selection_protects_progress_and_rewards_across_restart() {
     use exile_core::state::{PobRaw, save_atomic};
 
     let dir = tempfile::tempdir().unwrap();
-    let home = dir.path();
-    let path = home.join("state/app.json");
+    let dirs = AppDirs::new(dir.path().to_owned(), Game::Poe1);
+    dirs.ensure().unwrap();
+    let home = &dirs.game_home;
+    let path = dirs.state.join("app.json");
     let slot = SlotState {
         character_name: "Fixture".into(),
         pob: Some(PobRaw {
@@ -620,19 +635,6 @@ fn deferred_slot_selection_protects_progress_and_rewards_across_restart() {
     let settings = Settings::default();
     let restore =
         || restore_startup_session(home, &path, pack.clone(), guide.clone(), &settings).unwrap();
-    let restart = |mut state: RuntimeAppState, mut session: Session| {
-        let (done, done_rx) = async_channel::unbounded();
-        let queue = SaveQueue::start(done);
-        let mut tracker = SaveTracker::default();
-        state
-            .enqueue_shutdown(&mut session, &[], home, &path, &queue, &mut tracker)
-            .unwrap();
-        queue.shutdown();
-        while let Ok(done) = done_rx.try_recv() {
-            done.result.unwrap();
-        }
-        restore()
-    };
 
     let (state, mut session) = restore();
     sample_area(&mut session, "1_1_town", 1);
@@ -640,20 +642,135 @@ fn deferred_slot_selection_protects_progress_and_rewards_across_restart() {
     let progress = session.active_state().progress.clone();
     assert!(sample_area(&mut session, "1_1_1", 2));
 
-    let (state, mut session) = restart(state, session);
+    save_on_shutdown(home, &path, state, session);
+
+    // 가이드 파일이 깨진 채로 한 번 켰다 꺼도 선택 대기는 남는다.
+    let act = dirs.user_guide.join("act-1.toml");
+    std::fs::write(&act, "[meta]\nact = [\n").unwrap();
+    let prepared = pack_startup::PreparedPack {
+        pack: (*pack).clone(),
+        pack_source: "테스트",
+        notices: Vec::new(),
+        check_for_update: false,
+    };
+    let broken = load_startup(&dirs, settings.clone(), Vec::new(), prepared).unwrap();
+    assert!(broken.files.guide_off_by_error && !broken.session.guide_enabled());
+    std::fs::remove_file(act).unwrap();
+    save_on_shutdown(home, &path, broken.app_state, broken.session);
+
+    let (state, mut session) = restore();
     sample_area(&mut session, "1_1_town", 3);
     sample_area(&mut session, "1_1_2", 4);
     assert_eq!(session.active_state().progress, progress);
     assert!(session.active_state().acquired.is_empty());
 
     session.select_slot(1).unwrap();
-    let (_, mut session) = restart(state, session);
+    save_on_shutdown(home, &path, state, session);
+    let (_, mut session) = restore();
     sample_area(&mut session, "1_1_2", 5);
     assert_eq!(session.displayed().step_id, "a1-007");
     assert_eq!(
         session.active_state().acquired,
         ["Metadata/Items/Gems/SkillGemFreezingPulse".into()]
     );
+}
+
+#[test]
+fn disabled_guide_preserves_unconfirmed_rewards_across_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let path = home.join("state/app.json");
+    let (mut pack, guide) = app_fixtures();
+    let mut settings = Settings {
+        game: Game::Poe2,
+        ..Settings::default()
+    };
+    settings.guide.enabled = false;
+    Arc::get_mut(&mut pack).unwrap().meta.game = settings.game;
+    let restore =
+        || restore_startup_session(home, &path, pack.clone(), guide.clone(), &settings).unwrap();
+    let level_up = |level| LogEvent::LevelUp {
+        character: "Fixture".into(),
+        level,
+    };
+    let reward = LogEvent::PermanentReward {
+        character: None,
+        kind: exile_core::permanent_bonuses::RewardKind::ColdResistance,
+        delta: 10,
+        gained: true,
+    };
+
+    let (state, mut session) = restore();
+    let slot = session.add_slot().unwrap();
+    session.apply_log(&level_up(5), 0);
+    assert!(!sample_area(&mut session, "G1_1", 1));
+    assert!(!sample_area(&mut session, "G1_town", 2));
+    save_on_shutdown(home, &path, state, session);
+
+    let (_, mut session) = restore();
+    assert_eq!(session.active_slot(), slot);
+    assert_eq!(session.active_state().character_name, "Fixture");
+    assert!(!sample_area(&mut session, "G1_2", 3));
+    session.apply_log(&reward, 0);
+    assert!(session.active_state().permanent_bonuses.is_empty());
+
+    session.apply_log(&level_up(6), 0);
+    session.apply_log(&reward, 0);
+    assert!(session.active_state().permanent_bonuses.contains("beira"));
+}
+
+#[test]
+fn unreadable_history_keeps_the_run_without_claiming_a_record() {
+    let (mut pack, guide) = app_fixtures();
+    let areas = &mut Arc::get_mut(&mut pack).unwrap().names.areas;
+    let mut town = areas[&AreaId::from("1_2_town")].clone();
+    for act in 2..=11 {
+        town.act = act;
+        areas.insert(AreaId(format!("act{act}")), town.clone());
+    }
+    for (unreadable, finish, target) in [
+        (true, "10막 완료 | 0:02", None),
+        (false, "10막 완료 | 0:02 | 새 최고 기록", Some(2)),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let history = home.join(exile_core::timer::runs_filename(Game::Poe1));
+        if unreadable {
+            std::fs::create_dir(&history).unwrap();
+        }
+        let (_, mut session) = restore_startup_session(
+            home,
+            &home.join("state/app.json"),
+            pack.clone(),
+            guide.clone(),
+            &Settings::default(),
+        )
+        .unwrap();
+        if unreadable {
+            std::fs::remove_dir(&history).unwrap();
+            let faster = format!("header\nrun,0:01,{}0:01\n", "0:00,".repeat(9));
+            std::fs::write(history, faster).unwrap();
+        }
+        session.set_campaign_timer_enabled(true);
+        let start = || "synthetic".into();
+        assert!(session.toggle_campaign_timer(start).unwrap());
+        let timer = &mut session.bank.current_mut().state.campaign_timer;
+        timer.elapse(Duration::from_secs(2));
+        for act in 2..=11 {
+            sample_area(&mut session, &format!("act{act}"), act);
+        }
+        let notices = session.take_notices();
+        assert!(notices.iter().any(|notice| notice.text == finish));
+        let runs = session.take_campaign_runs();
+        assert_eq!(runs.len(), 1);
+        assert!(runs[0].row.ends_with(",0:02\n"));
+
+        let view = session.view_generation();
+        assert!(session.reset_campaign_timer(view).unwrap());
+        sample_area(&mut session, "1_1_town", 12);
+        assert!(session.toggle_campaign_timer(start).unwrap());
+        assert_eq!(session.campaign_target(), target);
+    }
 }
 
 #[test]

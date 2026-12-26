@@ -81,13 +81,13 @@ pub(super) fn restore_startup_session(
         Err(error) => {
             if error.kind() != std::io::ErrorKind::NotFound {
                 log::warn!("캠페인 기록을 읽지 못했습니다: {:?}", error.kind());
+                session.campaign_history_unreadable = true;
             }
             None
         }
     };
     session.set_campaign_best(best);
     if app_state.value.paused_guide_slot.take() == Some(session.active_slot())
-        && session.guide_enabled()
         && !session.active_state().character_name.is_empty()
     {
         session.pause_guide();

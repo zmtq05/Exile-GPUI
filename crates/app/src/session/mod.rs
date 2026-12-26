@@ -313,6 +313,8 @@ pub struct Session {
     campaign_since_save: Duration,
     campaign_runs: Vec<CampaignCsv>,
     campaign_best: Option<Vec<u64>>,
+    /// 예전 기록을 읽지 못해 최고 기록인지 알 수 없다.
+    pub(crate) campaign_history_unreadable: bool,
     other_characters: std::collections::HashSet<String>,
     seen_characters: Vec<String>,
     slot_switch: bool,
@@ -332,7 +334,9 @@ fn import_summary(
         let total = yes + no + unknown;
         text.push_str(&format!(" | 젬 {total}개"));
         if total > 0 {
-            text.push_str(&format!("(획득 {yes}, 획득 불가 {no}, 미상 {unknown})"));
+            text.push_str(&format!(
+                "(획득 가능 {yes}, 획득 불가 {no}, 미상 {unknown})"
+            ));
         }
     }
     if !unresolved.is_empty() {
@@ -444,6 +448,7 @@ impl Session {
             campaign_since_save: Duration::ZERO,
             campaign_runs: Vec::new(),
             campaign_best: None,
+            campaign_history_unreadable: false,
             other_characters: Default::default(),
             seen_characters: Vec::new(),
             slot_switch: settings.guide.slot_switch,
@@ -891,13 +896,11 @@ impl Session {
         }
         state.skill_set_selection = initial_skill_selection(&imported.pob);
         state.tree_selection = initial_tree_selection(&imported.pob);
-        if let Some(stage) = state
+        state.tree_stage = state
             .last_level
             .and_then(|level| imported.pob.tree_for_level(level, &state.tree_selection))
             .and_then(|index| u32::try_from(index).ok())
-        {
-            state.tree_stage = stage;
-        }
+            .unwrap_or_default();
         state.pob = Some(PobRaw {
             raw: imported.raw,
             imported_at: stamp.into(),
@@ -971,6 +974,15 @@ impl Session {
 
     pub fn take_slot_saves(&mut self) -> Vec<SlotSnapshot> {
         self.bank.snapshots(false, Instant::now())
+    }
+
+    /// 가져오는 중이거나 파일에 쓰지 못해 앱에만 남은 슬롯이 있다. 저절로 끄거나 다시 시작하면 사라진다.
+    pub(crate) fn slots_unsettled(&self) -> bool {
+        self.bank.jobs().next().is_some()
+            || self
+                .bank
+                .residents()
+                .any(|(_, slot)| slot.save_retry.is_some())
     }
 
     pub(crate) fn slot_retry_due(&self, now: Instant) -> bool {

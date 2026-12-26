@@ -85,7 +85,7 @@ try {
 - Windows 읽기 잠금은 재시도할 사본을 보존하고, UTF-8이 깨진 내용은 손상으로 처리한다. `staged_read_lock_*`, `damaged_staged_files_*`, `corrupt_text_in_a_backup_*`에서 이 차이를 확인한다. `reading_through_a_junction_*`은 로컬 백업 보존을, `only_a_loadable_current_pack_*`은 손상된 현재 팩과 최신 백업의 우선순위를 확인한다. 버전 비교, 경로 식별과 개별 파일 정리 규칙은 Rust 시험 범위다.
 - 모델은 HTTP 요청이 아니라 설치 호출 횟수를 센다. 목록과 ZIP 전송은 끊기면 각각 한 번 다시 받을 수 있다.
 - 목록의 응답 전·본문 수신 중 시간 제한과 중단은 `manifest_timeout_covers_*`와 `held_manifest_requests_*`에서 검사한다. 모델은 실패·취소가 반환된 뒤의 처리를 다룬다.
-- `QueuedCloseWins`는 실패 화면의 다시 시도나 세션 준비 결과와 함께 닫기가 대기하면 종료만 허용한다. `RetryPack`이나 `RestartIntoNewApp`의 `progress /= "close_queued"` 조건을 빼면 위반한다. 창이 열린 경로를 포함하기 위해 세션 준비 시 닫기가 올 수 있다고 가정한다. 창을 실제로 열었는지, 첫 설정과 재시도 설정의 내용, 스레드의 종료 순서는 Rust 시험에서 확인한다.
+- `QueuedCloseWins`는 실패 화면의 다시 시도나 세션 준비 결과와 함께 닫기가 대기하면 종료만 허용한다. `RetryPack`이나 `RestartIntoNewApp`의 `progress /= "close_queued"` 조건을 빼면 위반한다. 창이 열린 경로를 포함하기 위해 세션 준비 시 닫기가 올 수 있다고 가정한다. 창을 실제로 열었는지, 첫 설정과 재시도 설정의 내용, 다시 읽은 설정에서 게임이 바뀌어 받기 전에 재시작하는 경로, 스레드의 종료 순서는 Rust 시험에서 확인한다.
 - `InstalledPackChanged`는 예약 팩 적용, 최초 설치, 복구 설치 뒤 팩을 다시 읽을 때 누락이나 손상을 발견하는 경우다. 백업을 임시 폴더로 옮기지 못하면 성공한 교체 뒤에도 백업이 남는다. 옮긴 뒤 삭제가 끊기면 백업 경로는 비고 임시 폴더만 남는다. `reported_success`는 설치 결과만 나타낸다. `NoRepairDownloadAfterUpdate`는 예약 팩 적용으로 이번 시도의 다운로드 기회를 이미 썼다면 네트워크 호출이 아직 0회여도 복구 설치를 시작하지 못하게 한다. 임시 모델의 `RepairStartDownload`에서 `~downloaded_flag`를 지우면 이 규칙의 반례를 확인할 수 있다.
 - 지정 폴더와 번들의 선택은 `bundled_pack_loads_from_the_directory_used_to_decide_management`와 `bundled_or_configured_packs_are_never_managed`가 검사한다. 모델의 실행 잠금은 부모 종료 후 획득까지이며 작업자 종료와 잠금 해제 순서는 Rust 시험 범위다.
 - [미검증] 하위 경로 검사와 이름 변경 사이의 동시 접근 및 이름 변경의 원자성, 백업을 복원할 때의 두 번 연속 이름 변경 실패, 손상과 메타데이터 부재의 모든 조합, 예약 폴더 정리와 백그라운드 다운로드, 압축·해시 검증 내부, 이전 화면 입력과 창 생성 오류, 지정·번들 팩, PID 재사용, 시작 후 수명 주기는 모델 밖이다.

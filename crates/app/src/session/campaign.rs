@@ -10,6 +10,12 @@ use crate::{slots::read_only, ui::theme::glyph};
 
 use super::{NoticeLevel, Session, UiNotice};
 
+pub(super) struct FinishedRun {
+    act: &'static str,
+    csv: CampaignCsv,
+    splits: Vec<u64>,
+}
+
 fn split_notice(act: &str, total: u64, best: Option<u64>) -> UiNotice {
     let notice = UiNotice::new(
         "campaign-split",
@@ -116,6 +122,7 @@ impl Session {
         if !self.bank.current().writable {
             return Err(read_only());
         }
+        self.confirm_login();
         self.reset_guide_position();
         self.campaign_clock.stop();
         self.bank.current_mut().state.campaign_timer = CampaignTimer::default();
@@ -187,40 +194,43 @@ impl Session {
         let game = self.game();
         let timer = &mut self.bank.current_mut().state.campaign_timer;
         let split = timer.enter_area(game, entry.act, is_hideout(area));
-        if split == Split::Unchanged {
+        let Some((act, total)) = timer.last_split(game) else {
             return;
-        }
-        if let Some((act, total)) = timer.last_split(game) {
-            let best = self
-                .campaign_best
-                .as_ref()
-                .and_then(|best| best.get(timer.cumulative_splits().len() - 1));
-            let mut notice = split_notice(act, total, best.copied());
-            if split != Split::Advanced && best.is_none_or(|&best| total < best) {
-                notice.text.push_str(" | 새 최고 기록");
+        };
+        let splits = timer.cumulative_splits();
+        match split {
+            Split::Unchanged => {}
+            Split::Advanced => {
+                let best = self
+                    .campaign_best
+                    .as_ref()
+                    .and_then(|best| best.get(splits.len() - 1));
+                self.notices.push(split_notice(act, total, best.copied()));
+                self.mark_campaign_dirty();
             }
-            self.notices.push(notice);
+            Split::Completed => {
+                if let Some(csv) = timer.csv(game) {
+                    self.finish_campaign_run(FinishedRun { act, csv, splits });
+                }
+                self.stop_campaign_timer();
+            }
         }
-        if split == Split::Advanced {
-            self.mark_campaign_dirty();
-            return;
-        }
-        if let Some(csv) = timer.csv(game) {
-            let run = timer.cumulative_splits();
-            self.finish_campaign_run(csv, run);
-        }
-        self.stop_campaign_timer();
     }
 
-    pub(super) fn record_campaign_run(&mut self, csv: CampaignCsv, run: Vec<u64>) {
+    /// 완주 알림도 여기서 띄운다. 이름을 기다리는 접속의 기록은 다른 캐릭터의 것이라 버릴 수 있다.
+    pub(super) fn record_campaign_run(&mut self, FinishedRun { act, csv, splits }: FinishedRun) {
         self.campaign_runs.push(csv);
-        if self
+        let total = splits.last().copied().unwrap_or_default();
+        let best = self
             .campaign_best
             .as_ref()
-            .is_none_or(|best| run.last() < best.last())
-        {
-            self.campaign_best = Some(run);
+            .and_then(|best| best.last().copied());
+        let mut notice = split_notice(act, total, best);
+        if !self.campaign_history_unreadable && best.is_none_or(|best| total < best) {
+            notice.text.push_str(" | 새 최고 기록");
+            self.campaign_best = Some(splits);
         }
+        self.notices.push(notice);
     }
 
     pub(crate) fn set_campaign_best(&mut self, best: Option<Vec<u64>>) {
