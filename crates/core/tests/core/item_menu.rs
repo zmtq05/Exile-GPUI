@@ -1049,6 +1049,21 @@ fn poe2_menu(class: &str, rarity: &str, header: &str, props: &str) -> ItemMenu {
 }
 
 #[test]
+fn poe2_equal_physical_dps_rounds_identically() {
+    for props in [
+        "물리 피해: 60-115\n초당 공격 횟수: 1.30",
+        "물리 피해: 62-120\n초당 공격 횟수: 1.25",
+    ] {
+        let menu = poe2_menu("쇠뇌", "일반", "견본 쇠뇌", props);
+        let stat = &menu.stats[0];
+        assert_eq!(
+            (stat.label.as_str(), stat.value.as_str()),
+            ("물리 DPS", "113.8")
+        );
+    }
+}
+
+#[test]
 fn poe2_exceptional_normal_gloves_keep_all_base_links() {
     let plain = poe2_menu("장갑", "일반", "비단 장갑", "아이템 레벨: 81");
     assert_eq!(labels(&plain).len(), 4);

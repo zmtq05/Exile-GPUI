@@ -38,10 +38,11 @@ pub struct ItemStats {
 
 impl ItemStats {
     fn dps(&self, ranges: impl IntoIterator<Item = DamageRange>) -> Option<f32> {
-        let aps = self.attacks_per_second?;
+        // 공격 속도의 소수 오차가 DPS 반올림을 바꾸지 않도록 0.01회 단위로 곱한다.
+        let aps_hundredths = (self.attacks_per_second? * 100.).round();
         let mut ranges = ranges.into_iter().peekable();
         ranges.peek()?;
-        Some(ranges.map(DamageRange::average).sum::<f32>() * aps)
+        Some(ranges.map(DamageRange::average).sum::<f32>() * aps_hundredths / 100.)
     }
 
     pub fn physical_dps(&self) -> Option<f32> {
