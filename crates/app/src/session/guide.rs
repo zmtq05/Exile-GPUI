@@ -637,6 +637,13 @@ impl Session {
             .is_some_and(exile_core::datapack::is_hideout)
     }
 
+    pub(crate) fn gem_cut_character(&self) -> (Option<u32>, &[GemId]) {
+        if self.character_unconfirmed() {
+            return (None, &[]);
+        }
+        (self.search_context().level, &self.active_state().acquired)
+    }
+
     fn in_library(&self) -> bool {
         self.last_area_for_omni()
             .is_some_and(|area| area.as_str() == "1_3_17_1")

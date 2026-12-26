@@ -1544,7 +1544,7 @@ fn capture_ui() -> Result<()> {
                             acquired,
                             ..SlotState::default()
                         };
-                        GemCutView::new(&pob, &state, GemKind::Support, &pack, None, |_, _| {})
+                        GemCutView::new(&pob, &state, (state.last_level, &state.acquired), GemKind::Support, &pack, None, |_, _| {})
                             .expect("젬 세공 패턴")
                     })
                     .await;
