@@ -78,6 +78,21 @@ struct GemRow {
 }
 
 impl GemRow {
+    fn item(&self, can_toggle: bool, theme: &Theme, scale: f32) -> Div {
+        div()
+            .debug_selector(|| format!("gem-cut-gem-{}", self.name))
+            .max_w_full()
+            .text_color(theme.span_color(SpanKind::Gem(self.color)))
+            .when(self.cuttable, |item| item.font_weight(FontWeight::SEMIBOLD))
+            .flex()
+            .items_center()
+            .gap(theme.px(4., scale))
+            .when_some(self.checkbox_state(can_toggle), |item, checked| {
+                item.child(widgets::checkbox(checked, theme, scale))
+            })
+            .child(div().min_w_0().child(self.name.clone()))
+    }
+
     fn checkbox_state(&self, can_toggle: bool) -> Option<bool> {
         can_toggle.then_some(self.acquired)
     }
@@ -389,24 +404,7 @@ impl GemCutView {
                         .children(gems.iter().enumerate().map(|(index, gem)| {
                             let toggle_id = gem.id.as_ref().filter(|_| self.model.is_some());
                             let id = toggle_id.cloned();
-                            div()
-                                .debug_selector(|| format!("gem-cut-gem-{}", gem.name))
-                                .max_w_full()
-                                .text_color(if gem.cuttable {
-                                    theme.span_color(SpanKind::Gem(gem.color))
-                                } else {
-                                    theme.colors.muted_text
-                                })
-                                .flex()
-                                .items_center()
-                                .gap(theme.px(4., scale))
-                                .when_some(
-                                    gem.checkbox_state(toggle_id.is_some()),
-                                    |item, checked| {
-                                        item.child(widgets::checkbox(checked, theme, scale))
-                                    },
-                                )
-                                .child(div().min_w_0().child(gem.name.clone()))
+                            gem.item(toggle_id.is_some(), theme, scale)
                                 .when(toggle_id.is_some(), |item| {
                                     item.hover(|style| {
                                         style.bg(widgets::Surface::Overlay.fills(theme).rest)
@@ -1701,6 +1699,31 @@ pub(crate) mod tests {
         assert_eq!(first_batch_label(0), None);
         assert_eq!(first_batch_label(1), None);
         assert_eq!(first_batch_label(3).as_deref(), Some("첫 묶음 검색 | 1/3"));
+    }
+
+    #[test]
+    fn cut_gem_keeps_attribute_color_when_unavailable() {
+        let theme = Theme::new(theme::FONT_FAMILY.into(), &Default::default())
+            .for_overlay(OverlayKind::GemCut);
+        for color in [GemColor::Str, GemColor::Dex, GemColor::Int, GemColor::White] {
+            let mut gem = GemRow {
+                id: Some("gem-id".into()),
+                name: "화염구".into(),
+                color,
+                acquired: false,
+                cuttable: true,
+            };
+            let mut available = gem.item(true, &theme, 1.);
+            gem.cuttable = false;
+            let mut unavailable = gem.item(true, &theme, 1.);
+            let expected = Some(theme.span_color(SpanKind::Gem(color)).into());
+            assert_eq!(available.style().text.color, expected);
+            assert_eq!(unavailable.style().text.color, expected);
+            assert_ne!(
+                available.style().text.font_weight,
+                unavailable.style().text.font_weight
+            );
+        }
     }
 
     #[test]

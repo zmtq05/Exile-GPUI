@@ -562,7 +562,7 @@ impl ButtonKind {
                 fills.selected_hover,
                 colors.accent_text,
             ),
-            Self::Quiet => Look::new(clear(colors), colors.muted_text, fills.hover, colors.text),
+            Self::Quiet => Look::new(clear(colors), colors.text, fills.hover, colors.text),
             Self::Danger => Look::new(
                 fills.rest,
                 colors.danger_text,
@@ -798,12 +798,7 @@ mod tests {
     }
 
     fn check_controls(surface: Surface, theme: &Theme, game: Rgba) {
-        let parent = match surface {
-            Surface::Settings => theme.colors.settings_box,
-            Surface::Overlay => over(theme.background(), game),
-        };
-        let fills = surface.fills(theme);
-        let check = |fg: Rgba, bg: Rgba| {
+        for_each_control(surface, theme, game, over, |fg, bg| {
             let ratio = contrast(fg, bg);
             assert!(
                 ratio >= 4.5,
@@ -811,7 +806,21 @@ mod tests {
                 theme.preset,
                 theme.overlay_opacity
             );
+        });
+    }
+
+    fn for_each_control(
+        surface: Surface,
+        theme: &Theme,
+        underlay: Rgba,
+        over: fn(Rgba, Rgba) -> Rgba,
+        check: impl Fn(Rgba, Rgba),
+    ) {
+        let parent = match surface {
+            Surface::Settings => theme.colors.settings_box,
+            Surface::Overlay => over(theme.background(), underlay),
         };
+        let fills = surface.fills(theme);
         let check_look = |look: Look, base| {
             for paint in std::iter::once(look.rest).chain(look.hover) {
                 check(paint.text, over(paint.bg, base));
@@ -837,7 +846,7 @@ mod tests {
         }
         if surface == Surface::Overlay {
             for kind in [ButtonKind::Normal, ButtonKind::On] {
-                check_look(tile_look(kind, theme), game);
+                check_look(tile_look(kind, theme), underlay);
             }
         }
         for button in [fills.rest, fills.hover] {
@@ -850,6 +859,97 @@ mod tests {
                         check(text, over(hold.fill, base));
                     }
                 }
+            }
+        }
+    }
+
+    // 투명 창에 면 하나를 그릴 때마다 알파를 곱한 RGB와 알파가 8비트로 저장된다.
+    fn paint_8bit(top: Rgba, bottom: Rgba) -> Rgba {
+        let mix = |t: f32, b: f32| ((t * top.a + b * (1. - top.a)) * 255.).round() / 255.;
+        Rgba {
+            r: mix(top.r, bottom.r),
+            g: mix(top.g, bottom.g),
+            b: mix(top.b, bottom.b),
+            a: mix(1., bottom.a),
+        }
+    }
+
+    #[test]
+    fn text_reads_on_8bit_overlay_surfaces() {
+        use exile_core::settings::{DisplaySettings, OverlayKind, ThemePreset};
+
+        let clear = color(0x000000).alpha(0.);
+        for preset in ThemePreset::ALL {
+            for opacity in 60..=100 {
+                let overlay = Theme::new(
+                    FONT_FAMILY.into(),
+                    &DisplaySettings {
+                        theme_preset: preset,
+                        overlay_opacity: opacity,
+                        ..Default::default()
+                    },
+                )
+                .for_overlay(OverlayKind::MapTracker);
+                let check = |fg: Rgba, bg: Rgba| {
+                    // 바탕과 글자가 그려진 창을 마지막에 게임 화면과 합성한다.
+                    for game in [color(0x000000), color(0xFFFFFF)] {
+                        let screen = |p: Rgba| Rgba {
+                            r: p.r + game.r * (1. - p.a),
+                            g: p.g + game.g * (1. - p.a),
+                            b: p.b + game.b * (1. - p.a),
+                            a: 1.,
+                        };
+                        let text = screen(paint_8bit(fg, bg));
+                        let background = screen(bg);
+                        let ratio = contrast(text, background);
+                        assert!(
+                            ratio >= 4.5,
+                            "{preset:?} {opacity}% {game:?} {text:?} over {background:?}: {ratio}"
+                        );
+                    }
+                };
+                for_each_control(Surface::Overlay, &overlay, clear, paint_8bit, check);
+                let (bg, text) = crate::ui::guide_hint::key_pill_colors(&overlay);
+                check(text, paint_8bit(bg, clear));
+            }
+        }
+    }
+
+    #[test]
+    fn quiet_and_inert_are_distinct_before_hover() {
+        use exile_core::settings::{DisplaySettings, OverlayKind, ThemePreset};
+
+        let check = |surface: Surface, theme: &Theme| {
+            let fills = surface.fills(theme);
+            let appearance = |kind: ButtonKind| {
+                let paint = kind.look(fills).rest;
+                let base = fills.parent.unwrap_or(theme.colors.settings_box);
+                let bg = paint_8bit(paint.bg, base);
+                (bg, paint_8bit(paint.text, bg), kind.bold())
+            };
+            assert_ne!(
+                appearance(ButtonKind::Quiet),
+                appearance(ButtonKind::Inert),
+                "{:?} {}% {surface:?}",
+                theme.preset,
+                theme.overlay_opacity
+            );
+        };
+        for preset in ThemePreset::ALL {
+            let mut theme = Theme::new(
+                FONT_FAMILY.into(),
+                &DisplaySettings {
+                    theme_preset: preset,
+                    ..Default::default()
+                },
+            );
+            check(Surface::Settings, &theme);
+            for opacity in 60..=100 {
+                theme.overlay_opacity = opacity;
+                check(
+                    Surface::Overlay,
+                    &theme.for_overlay(OverlayKind::MapTracker),
+                );
             }
         }
     }

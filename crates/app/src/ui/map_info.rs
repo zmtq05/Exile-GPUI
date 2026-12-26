@@ -300,21 +300,11 @@ fn stat_cell(
                 .border_color(theme.colors.line)
         })
         .child(
-            widgets::stat_value(
-                number,
-                unit,
-                if matches!(tone, StatTone::Met) {
-                    StatTone::Highlight
-                } else {
-                    tone
-                },
-                theme,
-                scale,
-            )
-            .items_baseline()
-            .when_some(state, |stat, state| {
-                stat.debug_selector(move || format!("map-info-threshold-{label}-{state}"))
-            }),
+            widgets::stat_value(number, unit, tone, theme, scale)
+                .items_baseline()
+                .when_some(state, |stat, state| {
+                    stat.debug_selector(move || format!("map-info-threshold-{label}-{state}"))
+                }),
         )
         .child(
             div()

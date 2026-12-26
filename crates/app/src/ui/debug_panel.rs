@@ -136,7 +136,8 @@ fn table_block(table: &InputTable, theme: &Theme, scale: f32) -> Div {
 impl Render for DebugPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
-        let theme = cx.global::<Theme>();
+        let global = cx.global::<Theme>();
+        let theme = &global.for_game(global.overlay_opacity);
         let model = self.model.read(cx);
         let session = &model.session;
         let (max_step, step) = session.max_and_display();
@@ -202,6 +203,58 @@ mod tests {
     use gpui::{TestAppContext, VisualTestContext};
 
     use super::*;
+
+    #[test]
+    fn debug_labels_follow_global_overlay_opacity() {
+        use std::{path::Path, sync::Arc};
+
+        use crate::{session::Session, slots::SlotBank};
+        use exile_core::{
+            datapack::DataPack,
+            game::Game,
+            guide::{guide_files_in, read_guide_files},
+            settings::OverlayKind,
+        };
+
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+        let pack = Arc::new(DataPack::load(&fixtures.join("datapack-mini"), Game::Poe1).unwrap());
+        let guide = read_guide_files(&guide_files_in(&fixtures.join("guide/valid"))).unwrap();
+        let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
+        let mut app = TestAppContext::single();
+        theme::install_test_theme(&app, theme::FONT_FAMILY, 14);
+        let model = app.new(|_| SessionModel {
+            session: Session::new(pack, guide, bank, &Default::default()).unwrap(),
+            debug: Default::default(),
+            force_redraw: false,
+        });
+        let cx = app.add_empty_window();
+        for opacity in [60, 88] {
+            let expected = cx.update(|_, cx| {
+                let theme = cx.global_mut::<Theme>();
+                theme.overlay_opacity = opacity;
+                gpui::Hsla::from(theme.for_overlay(OverlayKind::Guide).colors.muted_text)
+            });
+            // 색을 지정하지 않은 밑줄은 실제 글자색을 물려받는다.
+            cx.draw(
+                Default::default(),
+                gpui::size(gpui::px(640.), gpui::px(720.)),
+                |_, cx| {
+                    div()
+                        .size_full()
+                        .underline()
+                        .child(cx.new(|cx| DebugPanel::new(model.clone(), cx)))
+                },
+            );
+            let (scale, lines) =
+                cx.update(|window, _| (window.scale_factor(), window.painted_underlines()));
+            let column = cx.debug_bounds("debug-column-0").unwrap().scale(scale);
+            let label = lines
+                .iter()
+                .find(|line| column.contains(&line.bounds.center()))
+                .expect("최근 입력 표의 첫 열 제목");
+            assert_eq!(label.color, expected, "{opacity}%");
+        }
+    }
 
     struct Blocks(Vec<[String; 5]>);
 

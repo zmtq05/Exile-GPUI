@@ -118,6 +118,51 @@ fn danger_badges_keep_their_color_on_opaque_backings() {
 }
 
 #[test]
+fn map_roll_thresholds_paint_met_blue_and_below_yellow() {
+    use exile_core::settings::{DisplaySettings, ThemePreset};
+    use gpui::{AppContext, ParentElement, Styled, div, rgb};
+
+    for preset in ThemePreset::ALL {
+        let mut app = TestAppContext::single();
+        let theme = Theme::new(
+            theme::FONT_FAMILY.into(),
+            &DisplaySettings {
+                theme_preset: preset,
+                overlay_opacity: 100,
+                ..Default::default()
+            },
+        );
+        app.update(|cx| cx.set_global(theme));
+        let cx = app.add_empty_window();
+        let view = MapInfoView::new(report(), false).with_thresholds(MapRollThresholds {
+            min_quantity: 72,
+            min_rarity: 1,
+            min_pack_size: 20,
+        });
+        // GPUI는 밑줄 색을 따로 지정하지 않으면 해당 글자의 색으로 그린다.
+        cx.draw(Default::default(), size(px(400.), px(480.)), |_, cx| {
+            div().size_full().underline().child(cx.new(|_| view))
+        });
+        let (scale, lines) =
+            cx.update(|window, _| (window.scale_factor(), window.painted_underlines()));
+        for (selector, expected) in [
+            ("map-info-threshold-희귀도-below", rgb(0xD6BC88)),
+            ("map-info-threshold-수량-met", rgb(0x86BEF4)),
+            ("map-info-threshold-무리 규모-met", rgb(0x86BEF4)),
+        ] {
+            let bounds = cx.debug_bounds(selector).unwrap().scale(scale);
+            // 숫자 뒤의 % 단위는 별도 색으로 표시한다.
+            let number = lines
+                .iter()
+                .filter(|line| bounds.contains(&line.bounds.center()))
+                .min_by_key(|line| line.bounds.left())
+                .expect("맵 수치의 밑줄");
+            assert_eq!(number.color, expected.into(), "{preset:?} {selector}");
+        }
+    }
+}
+
+#[test]
 fn map_roll_thresholds_cover_equal_negative_and_missing_values() {
     let report = MapReport {
         pack_size: None,

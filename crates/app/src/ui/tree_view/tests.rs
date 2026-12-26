@@ -122,24 +122,78 @@ pub(super) fn session_for(case: &str) -> Session {
     Session::new(Arc::new(pack), guide, bank, &Default::default()).unwrap()
 }
 
-fn open_header<'a>(
-    app: &'a mut TestAppContext,
-    session: &Session,
-    stage: Option<u32>,
-) -> &'a mut VisualTestContext {
+fn header_tree(session: &Session, stage: Option<u32>, opacity: u8) -> TreeView {
     let (pair, tref) = selected_tree(session, stage).unwrap();
     let data = TreeData::from_json(
         br#"{"nodes":{"1":{"group":1}},"groups":{"1":{"x":0,"y":0}},"constants":{"orbitRadii":[],"skillsPerOrbit":[]}}"#,
     )
     .unwrap();
+    TreeView::new(session, pair, &tref, Arc::new(data), opacity, 100, 2160)
+}
+
+fn open_header<'a>(
+    app: &'a mut TestAppContext,
+    session: &Session,
+    stage: Option<u32>,
+) -> &'a mut VisualTestContext {
     app.update(|cx| {
         cx.set_global(crate::ui::theme::Theme::new(
             crate::ui::theme::FONT_FAMILY.into(),
             &Default::default(),
         ));
     });
-    let tree = app.new(|_| TreeView::new(session, pair, &tref, Arc::new(data), 100, 100, 2160));
+    let tree = app.new(|_| header_tree(session, stage, 100));
     app.add_window_view(|_, _| TreeHeaderView { tree }).1
+}
+
+#[test]
+fn tree_header_uses_tree_opacity_for_the_background_and_keeps_labels_opaque() {
+    use gpui::{ParentElement, Styled, div};
+
+    let session = session_for("header-warnings");
+    let mut app = TestAppContext::single();
+    theme::install_test_theme(&app, theme::FONT_FAMILY, 14);
+    app.update(|cx| cx.global_mut::<theme::Theme>().overlay_opacity = 65);
+    let cx = app.add_empty_window();
+    let viewport = size(px(2400.), px(32.));
+    cx.simulate_resize(viewport);
+    for opacity in [20, 59, 60, 87, 88, 100] {
+        let expected = cx.update(|_, cx| cx.global::<theme::Theme>().for_game(opacity));
+        cx.draw(Default::default(), viewport, |_, cx| {
+            let tree = cx.new(|_| header_tree(&session, Some(3), opacity));
+            // 색을 지정하지 않은 밑줄은 실제 글자색을 물려받는다.
+            div()
+                .size_full()
+                .underline()
+                .child(cx.new(|_| TreeHeaderView { tree }))
+        });
+        let (scale, quads, lines) = cx.update(|window, _| {
+            (
+                window.scale_factor(),
+                window.painted_quads(),
+                window.painted_underlines(),
+            )
+        });
+        let header = gpui::Bounds::new(Default::default(), viewport).scale(scale);
+        let background = quads.iter().find(|quad| quad.bounds == header).unwrap();
+        assert_eq!(
+            background.background,
+            gpui::Background::from(expected.background()),
+            "{opacity}%"
+        );
+        for (id, color) in [
+            ("tree-header-title", expected.colors.text),
+            ("tree-header-counter", expected.colors.muted_text),
+            ("tree-header-missing", expected.colors.warning_text),
+        ] {
+            let bounds = cx.debug_bounds(id).unwrap().scale(scale);
+            let label = lines
+                .iter()
+                .find(|line| bounds.contains(&line.bounds.center()))
+                .expect(id);
+            assert_eq!(label.color, gpui::Hsla::from(color), "{id} {opacity}%");
+        }
+    }
 }
 
 #[test]
@@ -749,12 +803,7 @@ fn opacity_and_scale_step_and_clamp_within_bounds() {
 #[test]
 fn tree_header_warnings_use_warning_text_color() {
     let session = session_for("header-warnings");
-    let (pair, tref) = selected_tree(&session, Some(3)).unwrap();
-    let data = TreeData::from_json(
-        br#"{"nodes":{"1":{"group":1}},"groups":{"1":{"x":0,"y":0}},"constants":{"orbitRadii":[],"skillsPerOrbit":[]}}"#,
-    )
-    .unwrap();
-    let view = TreeView::new(&session, pair, &tref, Arc::new(data), 100, 100, 2160);
+    let view = header_tree(&session, Some(3), 100);
     let colors = crate::ui::theme::Palette::of(Default::default());
     let warnings: Vec<_> = TreeHeaderView::label_colors(&view, &colors)
         .into_iter()

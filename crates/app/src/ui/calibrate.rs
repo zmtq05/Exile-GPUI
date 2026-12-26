@@ -771,6 +771,29 @@ mod tests {
     }
 
     #[test]
+    fn calibration_panel_stays_opaque_at_low_global_overlay_opacity() {
+        let (app, _view) = shown("vendor", (1280, 720));
+        app.update(|cx| {
+            cx.global_mut::<Theme>().overlay_opacity = 60;
+            cx.refresh_windows();
+        });
+        let cx = gpui::VisualTestContext::from_window(app.windows()[0], &app).into_mut();
+        cx.run_until_parked();
+        let panel = cx.debug_bounds("calibrate-controls").unwrap();
+        cx.update(|window, cx| {
+            let bounds = panel.scale(window.scale_factor());
+            let background = cx.global::<Theme>().colors.background;
+            assert_eq!(background.a, 1.);
+            assert!(
+                window
+                    .painted_quads()
+                    .iter()
+                    .any(|quad| quad.bounds == bounds && quad.background == background.into())
+            );
+        });
+    }
+
+    #[test]
     fn a_known_screen_opens_ready_to_save_with_its_reference_picture() {
         for id in [PASSIVE_TREE_ID, RUNESHAPING_ID, RUNESHAPING_CONTROLLER_ID] {
             let (app, view) = shown(id, (1280, 720));

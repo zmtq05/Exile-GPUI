@@ -185,22 +185,21 @@ impl Render for StartupWindow {
                     .children(buttons)
             })
         });
-        // 안내문은 오버레이 불투명도와 관계없이 읽혀야 한다.
-        div().size_full().bg(theme.colors.background).child(
-            overlay_panel(
-                title,
-                OverlayBody::Scroll(OverlayScroll::new(
-                    body,
-                    &self.scroll,
-                    "startup",
-                    OverlayScrollbar::Overlay,
-                )),
-                footer,
-                theme,
-                scale,
-            )
-            .size_full(),
+        overlay_panel(
+            title,
+            OverlayBody::Scroll(OverlayScroll::new(
+                body,
+                &self.scroll,
+                "startup",
+                OverlayScrollbar::Overlay,
+            )),
+            footer,
+            theme,
+            scale,
         )
+        .size_full()
+        // 둥근 패널 안쪽만 오버레이 불투명도와 관계없이 불투명하게 칠한다.
+        .bg(theme.colors.background)
     }
 }
 

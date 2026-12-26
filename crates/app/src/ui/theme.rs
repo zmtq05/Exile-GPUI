@@ -16,6 +16,8 @@ pub(super) const fn color(hex: u32) -> Rgba {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
+    /// 반투명 게임 패널에 그리는 글자의 최소 휘도. 불투명한 설정 창은 원색을 쓴다.
+    overlay_minimum: Option<f32>,
     /// 게임 위에서 합성하기 전의 바탕. 설정 창은 불투명한 settings_chrome을 쓴다.
     pub background: Rgba,
     pub text: Rgba,
@@ -81,7 +83,9 @@ fn luminance(c: Rgba) -> f32 {
 
 /// 밝은 글자는 게임 화면이 흰색일 때 가장 읽기 어렵다.
 fn min_luminance(bg: Rgba) -> f32 {
-    let over_white = |v: f32| v * bg.a + (1. - bg.a);
+    // 투명 창에서 알파와 알파를 곱한 RGB를 각각 8비트로 반올림한다.
+    // 흰 배경 위에서는 두 오차가 같은 방향으로 더해져 한 단계 밝아질 수 있다.
+    let over_white = |v: f32| (v * bg.a + (1. - bg.a) + 1. / 255.).min(1.);
     let backing = Rgba {
         r: over_white(bg.r),
         g: over_white(bg.g),
@@ -92,7 +96,17 @@ fn min_luminance(bg: Rgba) -> f32 {
 }
 
 fn brighten(fg: Rgba, minimum: f32) -> Rgba {
-    if luminance(fg) >= minimum {
+    // 전경은 8비트로 내림해도 읽을 수 있는 밝기까지만 보정한다.
+    let ink = |c: Rgba| {
+        let lower = |v: f32| (v * 255.).floor() / 255.;
+        luminance(Rgba {
+            r: lower(c.r),
+            g: lower(c.g),
+            b: lower(c.b),
+            ..c
+        })
+    };
+    if ink(fg) >= minimum {
         return fg;
     }
     let mix = |a: f32| Rgba {
@@ -104,7 +118,7 @@ fn brighten(fg: Rgba, minimum: f32) -> Rgba {
     let (mut low, mut high) = (0., 1.);
     for _ in 0..10 {
         let mid = (low + high) * 0.5;
-        if luminance(mix(mid)) < minimum {
+        if ink(mix(mid)) < minimum {
             low = mid;
         } else {
             high = mid;
@@ -138,6 +152,7 @@ impl Palette {
         let warning = color(0xC4A870);
         let danger = color(0xCC6666);
         Self {
+            overlay_minimum: None,
             background,
             text: ink,
             muted_text: dim,
@@ -184,6 +199,7 @@ impl Palette {
         if (60..88).contains(&percent) {
             let alpha = f32::from(percent) / 100.;
             let minimum = min_luminance(opacity(self.background, alpha));
+            self.overlay_minimum = Some(minimum);
             for fill in [&mut self.fill_strong, &mut self.warning_bg] {
                 *fill = opacity(self.background.blend(*fill), alpha);
             }
@@ -361,16 +377,22 @@ impl Theme {
         }
     }
 
+    pub(crate) fn for_game(&self, overlay_opacity: u8) -> Theme {
+        Self {
+            colors: Palette::of(self.preset).over_game(overlay_opacity),
+            overlay_opacity,
+            ..self.clone()
+        }
+    }
+
     pub fn for_overlay(&self, kind: OverlayKind) -> Theme {
         let overlay_opacity = self
             .overlay_opacities
             .get(kind)
             .unwrap_or(self.overlay_opacity);
         Self {
-            colors: Palette::of(self.preset).over_game(overlay_opacity),
             font_size: self.font_sizes().of(kind),
-            overlay_opacity,
-            ..self.clone()
+            ..self.for_game(overlay_opacity)
         }
     }
 
@@ -515,7 +537,9 @@ impl Theme {
             SpanKind::Gem(GemColor::Dex) => color(0x74C482),
             SpanKind::Gem(GemColor::Int) => color(0x7DA8E8),
         };
-        self.fg_on(self.background(), fg)
+        self.colors
+            .overlay_minimum
+            .map_or(fg, |minimum| brighten(fg, minimum))
     }
 }
 
@@ -608,6 +632,93 @@ mod contrast_tests {
     use super::*;
 
     #[test]
+    fn opaque_settings_keep_the_gem_colors_when_the_game_overlay_fades() {
+        for theme_preset in ThemePreset::ALL {
+            let settings = Theme::new(
+                FONT_FAMILY.into(),
+                &DisplaySettings {
+                    theme_preset,
+                    overlay_opacity: 60,
+                    ..Default::default()
+                },
+            );
+            let overlay = settings.for_overlay(OverlayKind::Guide);
+            for (gem, rgb) in [
+                (GemColor::Str, 0xD96D66),
+                (GemColor::Dex, 0x74C482),
+                (GemColor::Int, 0x7DA8E8),
+            ] {
+                assert_eq!(settings.span_color(SpanKind::Gem(gem)), color(rgb));
+                assert_ne!(overlay.span_color(SpanKind::Gem(gem)), color(rgb));
+            }
+        }
+    }
+
+    fn overlay_foregrounds(theme: &Theme) -> [Rgba; 18] {
+        let colors = theme.colors;
+        [
+            colors.text,
+            colors.muted_text,
+            colors.accent_text,
+            colors.positive_text,
+            colors.warning_text,
+            colors.danger_text,
+            colors.info_text,
+            colors.xp_next_higher_text,
+            theme.span_color(SpanKind::Gem(GemColor::Str)),
+            theme.span_color(SpanKind::Gem(GemColor::Dex)),
+            theme.span_color(SpanKind::Gem(GemColor::Int)),
+            theme.span_color(SpanKind::Area),
+            theme.span_color(SpanKind::Npc),
+            theme.span_color(SpanKind::Quest),
+            theme.span_color(SpanKind::QuestItem),
+            theme.span_color(SpanKind::Monster),
+            theme.span_color(SpanKind::Hint),
+            theme.span_color(SpanKind::Buy),
+        ]
+    }
+
+    #[test]
+    fn overlay_text_reads_after_eight_bit_compositing() {
+        for theme_preset in ThemePreset::ALL {
+            for overlay_opacity in 60..=100 {
+                let theme = Theme::new(
+                    FONT_FAMILY.into(),
+                    &DisplaySettings {
+                        theme_preset,
+                        overlay_opacity,
+                        ..Default::default()
+                    },
+                )
+                .for_overlay(OverlayKind::Guide);
+                // 투명 창의 RGB와 알파는 따로 반올림된 뒤 게임 화면과 합성된다.
+                let byte = |v: f32| (v * 255.).round() / 255.;
+                let bg = theme.background();
+                let channel = |v: f32| byte(v * bg.a) + (1. - byte(bg.a));
+                let paper = Rgba {
+                    r: channel(bg.r),
+                    g: channel(bg.g),
+                    b: channel(bg.b),
+                    a: 1.,
+                };
+                for fg in overlay_foregrounds(&theme) {
+                    let ink = Rgba {
+                        r: byte(fg.r),
+                        g: byte(fg.g),
+                        b: byte(fg.b),
+                        a: 1.,
+                    };
+                    let ratio = (luminance(ink) + 0.05) / (luminance(paper) + 0.05);
+                    assert!(
+                        ratio >= 4.5,
+                        "{theme_preset:?} {overlay_opacity}% {ink:?} on {paper:?} {ratio}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn guide_and_warning_colors_survive_a_preset_change() {
         for preset in ThemePreset::ALL {
             for opacity in [20, 55, 88, 100] {
@@ -667,26 +778,7 @@ mod contrast_tests {
                 if opacity < 60 {
                     continue;
                 }
-                for fg in [
-                    c.text,
-                    c.muted_text,
-                    c.warning_text,
-                    c.danger_text,
-                    c.accent_text,
-                    c.positive_text,
-                    c.info_text,
-                    c.xp_next_higher_text,
-                    theme.span_color(SpanKind::Gem(GemColor::Str)),
-                    theme.span_color(SpanKind::Gem(GemColor::Dex)),
-                    theme.span_color(SpanKind::Gem(GemColor::Int)),
-                    theme.span_color(SpanKind::Npc),
-                    theme.span_color(SpanKind::Area),
-                    theme.span_color(SpanKind::Hint),
-                    theme.span_color(SpanKind::Monster),
-                    theme.span_color(SpanKind::Quest),
-                    theme.span_color(SpanKind::QuestItem),
-                    theme.span_color(SpanKind::Buy),
-                ] {
+                for fg in overlay_foregrounds(&theme) {
                     let bg = theme.background();
                     let channel = |v: f32| v * bg.a + 1. - bg.a;
                     let lin = |v: f32| ((v + 0.055) / 1.055).powf(2.4);

@@ -2164,6 +2164,19 @@ impl Gallery {
                 .any(|pixel| pixel[3] != 0 && *pixel != image[(0, 0)]),
             "rendered image is blank"
         );
+        if name.starts_with("startup-") {
+            let corners = [
+                (0, 0),
+                (width - 1, 0),
+                (0, height - 1),
+                (width - 1, height - 1),
+            ];
+            ensure!(
+                corners.into_iter().all(|point| image[point][3] == 0)
+                    && image[(width / 2, height / 2)][3] == 255,
+                "시작 창은 모서리 바깥만 투명해야 합니다"
+            );
+        }
         let path = self.out.join(format!("{name}.png"));
         let output = path.clone();
         cx.background_executor()

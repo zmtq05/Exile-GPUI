@@ -349,7 +349,7 @@ impl TreeHeaderView {
 impl Render for TreeHeaderView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tree = self.tree.read(cx);
-        let theme = cx.global::<theme::Theme>();
+        let theme = &cx.global::<theme::Theme>().for_game(tree.opacity);
         let scale = window.scale_factor();
         let width = window.viewport_size().width;
         let layout = if tree.stage.navigation.iter().any(Option::is_some)
@@ -375,12 +375,8 @@ impl Render for TreeHeaderView {
             .items_center()
             .gap(theme.px(gap, scale))
             .px(theme.px(padding, scale))
-            .bg(Rgba {
-                a: 0.72,
-                ..theme.colors.background
-            })
+            .bg(theme.background())
             .rounded(theme.radius(theme::Radius::Card, scale))
-            .opacity(f32::from(tree.opacity) / 100.)
             .text_size(theme.px(theme::FONT_SIZE, scale))
             .line_height(theme.px(theme::FONT_SIZE * 1.35, scale))
             .text_color(theme.colors.text)
