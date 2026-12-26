@@ -84,7 +84,12 @@ fn selected_tree(session: &Session, stage: Option<u32>) -> Result<(StagePair, Tr
         && pob.tree_for_level(level, &state.tree_selection) == Some(pair.cur)
         && let Some(start) = pob.specs[pair.cur].start_level
     {
-        pair.prev = pob.tree_for_level(start.saturating_sub(1), &state.tree_selection);
+        let scheduled = pob.tree_for_level(start.saturating_sub(1), &state.tree_selection);
+        if scheduled
+            .is_none_or(|prev| pob.specs[prev].tree_version == pob.specs[pair.cur].tree_version)
+        {
+            pair.prev = scheduled;
+        }
     }
     let tref = resolve(&pob.specs[pair.cur].tree_version, session.pack()).map_err(tree_notice)?;
     if pair
