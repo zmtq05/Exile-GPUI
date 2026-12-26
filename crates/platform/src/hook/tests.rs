@@ -125,6 +125,16 @@ fn reconcile_counts_a_missed_release_of_a_key_the_game_got() {
     assert_eq!(s.stats.take_counts(), recovered(1));
 }
 
+#[test]
+fn a_consumed_key_still_held_when_focus_leaves_counts_once() {
+    let (controls, _rx) = short_long_keyboard();
+    controls.watch_calibration(Some(7));
+    assert!(key_input(0x1c, true, 100));
+    with_state(|s| reconcile_keyboard(s, [0; 4], |_| Some(false), 101));
+    assert!(!key_input(0x1c, false, 102));
+    with_state(|s| assert_eq!(s.stats.take_counts(), consumed(1)));
+}
+
 fn recovered(releases_recovered: u64) -> SafetyCounts {
     SafetyCounts {
         releases_recovered,

@@ -37,9 +37,11 @@ pub(super) fn reconcile_keyboard(
         let Some(down) = is_down(index) else {
             continue;
         };
-        // 막은 키는 누르고 있어도 뗀 것으로 읽혀, 놓친 뗌인지 알 수 없다.
         if !down && s.dispatcher.is_passed(index) {
             s.stats.releases_recovered.fetch_add(1, Ordering::Relaxed);
+        } else if !down && !s.dispatcher.is_fresh(index) {
+            // 막은 키는 누르고 있어도 뗀 것으로 읽혀, 놓친 뗌인지 알 수 없다. 뒤에 올 뗌은 게임으로 간다.
+            s.stats.keys_consumed.fetch_add(1, Ordering::Relaxed);
         }
         if let Some(action) = s.dispatcher.reconcile_key(index, down) {
             s.emit_action(action, now);
