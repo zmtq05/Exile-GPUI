@@ -230,14 +230,14 @@ HandleWheelEnd ==
     /\ context' = [context EXCEPT !.ended = 0]
     /\ UNCHANGED <<popup, input>>
 
-\* View invalidation clears local snapshots. Search reload also cancels the worker.
+\* 가이드 화면 변경과 검색 목록 갱신 모두 검색과 구매를 취소한다. 채팅과 독립 쓰기는 모델 밖이다.
 ChangeView ==
     /\ Pipeline
     /\ ReadyForEvent /\ context.changes < MaxChanges /\ context.losses = 0 /\ paste.lastId # 0
     /\ \E reload \in BOOLEAN :
         /\ context' = [context EXCEPT !.view = IF reload THEN @ ELSE @ + 1, !.changes = @ + 1, !.hook = 0,
                          !.focusEpoch = IF reload THEN @ + 1 ELSE @]
-        /\ jobs' = IF reload THEN CancelJobs(LAMBDA j : TRUE) ELSE jobs
+        /\ jobs' = CancelJobs(LAMBDA j : TRUE)
     /\ paste' = ClearPaste
     /\ popup' = [popup EXCEPT !.backed = FALSE]
     /\ UNCHANGED <<input, violations>>
@@ -585,9 +585,9 @@ InvalidationClearsSnapshots ==
         /\ ~paste'.hasSkipped /\ paste'.skipped = NoSkip
         /\ ~popup'.backed]_vars
 
-\* Reload must cancel submitted work as well as clear the UI's copy.
+\* 화면 변경과 새로고침이 대기 중이거나 실행 중인 검색과 구매를 취소한다.
 ReloadCancelsLiveJobs ==
-    [][(ChangeView /\ context'.view = context.view) =>
+    [][ChangeView =>
         \A i \in DOMAIN jobs : LiveJob(jobs[i]) => jobs'[i].cancelled]_vars
 
 \* Focus loss invalidates queued digit input.
