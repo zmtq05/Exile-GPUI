@@ -778,8 +778,49 @@ fn timeless_jewel_vilsol() {
     }
 }
 #[test]
+fn ordinary_timeless_jewel_links_calculator() {
+    for (modifier, query) in [
+        (
+            "아이템 레벨: 84\n--------\n카옴 휘하 전사 12345명에게 지휘권 행사",
+            "jewel=2&conqueror=Kaom&seed=12345",
+        ),
+        (
+            "지바콰의 이름으로 희생된 456명의 피로 적셔짐",
+            "jewel=1&conqueror=Xibaqua&seed=456",
+        ),
+        (
+            "발바라의 아카라에 속한 데카라 789명의 봉사 상징",
+            "jewel=3&conqueror=Balbala&seed=789",
+        ),
+        (
+            "고위 템플러 막사리우스가 개종시킨 새로운 신도 3000명을 찬미하기 위해 조각됨",
+            "jewel=4&conqueror=Maxarius&seed=3000",
+        ),
+        (
+            "카디로를 기념하기 위해 제작한 주화 80000개",
+            "jewel=5&conqueror=Cadiro&seed=80000",
+        ),
+        (
+            "{ 고유 속성 부여 }\n아코야 휘하 전사 15000명에게 지휘권 행사",
+            "jewel=2&conqueror=Akoya&seed=15000",
+        ),
+    ] {
+        let m = menu("주얼", "고유", "견본 고유\n무궁한 주얼", modifier);
+        link(
+            &m,
+            "무궁한 주얼 계산기",
+            &format!("https://vilsol.github.io/timeless-jewels/tree?{query}&mode=seed"),
+            None,
+        );
+    }
+}
+#[test]
 fn timeless_jewel_unparsable_no_entry() {
     for props in [
+        "미확인\n카옴 휘하 전사 12345명에게 지휘권 행사",
+        "카디로 휘하 전사 12345명에게 지휘권 행사",
+        "카옴 휘하 전사 12345명",
+        "카옴 휘하 전사 +12345명에게 지휘권 행사",
         "고유 속성 부여\n카옴(군단)\n123",
         "고유 속성 부여\n카옴 (11)",
         "카옴(12)",

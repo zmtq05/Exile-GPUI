@@ -712,8 +712,11 @@ fn build_links(item: &ItemText, clip: &str, pack: &DataPack, essence_tooltip: bo
     }
     if identified
         && base_en.is_some_and(|b| b.eq_ignore_ascii_case("Timeless Jewel"))
-        && item.unique_modifier
-        && let Some(l) = parse_legion(clip)
+        && let Some(l) = item
+            .unique_modifier
+            .then(|| parse_legion(clip))
+            .flatten()
+            .or_else(|| clip.lines().find_map(ordinary_legion))
     {
         let mut url = String::with_capacity(105);
         write!(
@@ -754,6 +757,37 @@ const LEADERS: [(&str, &str, u8); 15] = [
     ("카스피로", "Caspiro", 5),
     ("빅타리오", "Victario", 5),
 ];
+
+// 일반 복사에는 고유 속성 표시가 없어 군단별 문장 전체를 확인한다.
+fn ordinary_legion(line: &str) -> Option<Legion> {
+    LEADERS.iter().find_map(|&(ko, conqueror, jewel)| {
+        let (prefix, before, after) = match jewel {
+            1 => ("", "의 이름으로 희생된 ", "명의 피로 적셔짐"),
+            2 => ("", " 휘하 전사 ", "명에게 지휘권 행사"),
+            3 => ("", "의 아카라에 속한 데카라 ", "명의 봉사 상징"),
+            4 => (
+                "고위 템플러 ",
+                "가 개종시킨 새로운 신도 ",
+                "명을 찬미하기 위해 조각됨",
+            ),
+            5 => ("", "를 기념하기 위해 제작한 주화 ", "개"),
+            _ => return None,
+        };
+        let digits = line
+            .strip_prefix(prefix)?
+            .strip_prefix(ko)?
+            .strip_prefix(before)?
+            .strip_suffix(after)?;
+        if !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        Some(Legion {
+            jewel,
+            conqueror,
+            seed: digits.parse().ok()?,
+        })
+    })
+}
 
 pub fn parse_legion(clip: &str) -> Option<Legion> {
     for line in clip.lines() {
