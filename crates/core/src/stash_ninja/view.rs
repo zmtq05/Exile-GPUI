@@ -3,7 +3,7 @@
 
 use super::{config::Config, config::TabConfig, *};
 use crate::{
-    geometry::{PhysicalSize, pillarbox_offset},
+    geometry::{PhysicalRect, PhysicalSize, pillarbox_offset},
     rune_ninja::parse_hex_rgb,
     settings::{Settings, StashNinjaSettings},
 };
@@ -62,6 +62,18 @@ pub struct OpenTab {
 }
 
 impl OpenTab {
+    pub fn item_at(&self, rect: PhysicalRect, cursor: PhysicalPoint) -> Option<&str> {
+        if !rect.contains(cursor) {
+            return None;
+        }
+        let point = PhysicalPoint {
+            x: cursor.x - rect.x,
+            y: cursor.y - rect.y,
+        };
+        let index = hover_at(&self.slots, point, self.height, self.offset)?;
+        self.slots[index].item_name()
+    }
+
     pub fn new(
         layout: &Layout,
         tab: usize,

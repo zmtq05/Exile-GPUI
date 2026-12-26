@@ -4,12 +4,14 @@ use std::num::NonZeroU64;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 
+use exile_core::geometry::{PhysicalPoint, PhysicalRect};
 use exile_core::input::scene::{DigitTarget, SurfaceId, TextTarget};
 use exile_core::input::{
     Action, ActionKey, ActionPhase, Binding, BindingKind, Bindings, KEYS, KeyMachine, Mode,
     OmniProfile, RawKey,
 };
 use exile_core::settings::Modifiers;
+use exile_core::stash_ninja::view::OpenTab;
 use exile_core::state::safety::SafetyCounts;
 
 use super::wheel::{MouseButton, MouseEvent};
@@ -31,28 +33,11 @@ pub(super) enum EscapeEffect {
 }
 
 /// 창고 시세가 북마크에 쓰는 키(상류 `Stash_Hotkeys`). `id`가 0이면 아무 키도 보지 않는다.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct StashKeys {
     pub id: u64,
-    /// Shift나 Ctrl과 함께 누른 1~5로 북마크 묶음을 고른다.
-    pub sets: bool,
-    /// 커서가 아이템 칸 위에 있다. Space는 막아 +1, 왼쪽 Alt는 게임에 넘기며 -1로 알린다.
-    pub item: bool,
-}
-
-impl StashKeys {
-    pub(crate) fn pack(self) -> u64 {
-        assert!(self.id <= u64::MAX >> 2);
-        (self.id << 2) | u64::from(self.sets) | (u64::from(self.item) << 1)
-    }
-
-    pub(crate) fn unpack(value: u64) -> Self {
-        Self {
-            id: value >> 2,
-            sets: value & 1 != 0,
-            item: value & 2 != 0,
-        }
-    }
+    pub rect: PhysicalRect,
+    pub tab: Arc<OpenTab>,
 }
 
 /// Space와 왼쪽 Alt의 스캔 코드.
@@ -61,16 +46,21 @@ pub const LEFT_ALT_SCAN: u16 = 0x38;
 
 /// 상류 `Stash_Hotkeys`의 키 판단. 숫자 `1`~`5`(스캔 2~6)는 Shift나 Ctrl만 함께 눌렸을 때,
 /// Space는 수정키 없이, 왼쪽 Alt는 언제나 커서가 아이템 칸 위일 때만 본다.
-pub fn stash_key(keys: StashKeys, index: u16, modifiers: u8) -> Option<StashKey> {
-    use exile_core::settings::Modifiers;
+pub fn stash_key(
+    keys: &StashKeys,
+    index: u16,
+    modifiers: u8,
+    cursor: Option<PhysicalPoint>,
+) -> Option<StashKey> {
     if keys.id == 0 {
         return None;
     }
     let shift_or_ctrl = modifiers != 0 && modifiers & !(Modifiers::SHIFT | Modifiers::CTRL) == 0;
+    let item = cursor.and_then(|p| keys.tab.item_at(keys.rect, p));
     match index {
-        2..=6 if keys.sets && shift_or_ctrl => Some(StashKey::Bookmark(index as u8 - 1)),
-        SPACE_SCAN if keys.item && modifiers == 0 => Some(StashKey::Add),
-        LEFT_ALT_SCAN if keys.item => Some(StashKey::Remove),
+        2..=6 if shift_or_ctrl => Some(StashKey::Bookmark(index as u8 - 1)),
+        SPACE_SCAN if modifiers == 0 && item.is_some() => Some(StashKey::Add),
+        LEFT_ALT_SCAN if item.is_some() => Some(StashKey::Remove),
         _ => None,
     }
 }

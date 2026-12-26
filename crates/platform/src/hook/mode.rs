@@ -5,8 +5,8 @@ use windows::Win32::UI::WindowsAndMessaging::HHOOK;
 
 use super::dispatch::{EndedMode, HookEvent};
 use super::mouse::{
-    finish_mouse_install, install_mouse_hook, publish_mouse_state, remove_mouse_hook,
-    uninstall_mouse_hook, wheel_watch_needs_mouse,
+    finish_mouse_install, install_mouse_hook, overlay_needs_mouse, publish_mouse_state,
+    remove_mouse_hook, uninstall_mouse_hook,
 };
 use super::state::State;
 use super::thread::tick_ms;
@@ -66,7 +66,7 @@ pub(super) fn mouse_watchdog(
     let menu_active = s.controls.any_menu_active();
     let held_buttons = s.tree_mouse.needs_hook(Mode::Default);
     let wanted = held_buttons
-        || wheel_watch_needs_mouse(s)
+        || overlay_needs_mouse(s)
         || (s.game_foreground && (mode != Mode::Default || menu_active));
     if wanted
         && (s.mouse_hook.is_none()
@@ -116,7 +116,7 @@ pub(super) fn sync_mode_at(
     } else {
         s.wheel = None;
     }
-    if !s.tree_mouse.needs_hook(mode) && !menu_needs_mouse && !wheel_watch_needs_mouse(s) {
+    if !s.tree_mouse.needs_hook(mode) && !menu_needs_mouse && !overlay_needs_mouse(s) {
         remove_mouse_hook(s);
     } else if s.mouse_hook.is_none() {
         finish_mouse_install(s, token, install());
@@ -191,6 +191,7 @@ mod tests {
                 escape_menu: Default::default(),
                 gem_cut: Default::default(),
                 stash_keys: Default::default(),
+                stash_tabs: Default::default(),
                 calibration: Default::default(),
                 scene_active: Default::default(),
                 scene: Default::default(),

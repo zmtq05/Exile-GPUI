@@ -18,7 +18,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::dispatch::{
     CalibrationKey, ESC_SCAN, EscapeEffect, HANGUL_SLOT, HANJA_SLOT, HookEvent, KEY_SLOTS,
-    KeyEvent, StashKey, TextKey, note_key, stash_key, text_key,
+    KeyEvent, StashKey, TextKey, note_key, text_key,
 };
 use super::foreground::refresh_foreground;
 use super::mode::{end_mode, mode_from_token, next_token};
@@ -280,15 +280,12 @@ pub(super) fn handle_key(
         };
         let alt = matches!(event.index, 0x38 | RIGHT_ALT_SCAN);
         let was_alt_held = alt && state.dispatcher.alt_held();
-        let stash_keys = state.controls.stash_keys();
-        let stash_press = (state.game_foreground && event.pressed)
-            .then(|| stash_key(stash_keys, event.index, state.dispatcher.modifier_bits()))
-            .flatten();
-        // 왼쪽 Alt는 게임에도 넘기고, 새로 누른 때만 알린다.
-        let stash_remove = stash_press == Some(StashKey::Remove)
-            && !event.injected
-            && state.dispatcher.is_fresh(event.index);
         let typing = state.game_foreground && event.pressed && !event.injected;
+        let stash_press = if typing && state.dispatcher.is_fresh(index) {
+            state.controls.stash_press(index, modifiers, || *cursor)
+        } else {
+            None
+        };
         let text = if typing {
             scene.as_ref().and_then(|s| s.text(|| *cursor))
         } else {
@@ -374,19 +371,12 @@ pub(super) fn handle_key(
                 }
             }
             Some(verdict)
-        } else if !event.injected
-            && let Some(key) = stash_press.filter(|key| *key != StashKey::Remove)
+        } else if let Some((id, key, cursor)) =
+            stash_press.filter(|&(_, key, _)| key != StashKey::Remove)
             && let Some(verdict) = state.dispatcher.take_key(event, None, &mut accepts_input)
         {
             if verdict.consume {
-                let cursor = (key == StashKey::Add)
-                    .then(crate::mouse_pos::cursor_physical)
-                    .flatten();
-                state.emit(HookEvent::StashKey {
-                    id: stash_keys.id,
-                    key,
-                    cursor,
-                });
+                state.emit(HookEvent::StashKey { id, key, cursor });
             }
             Some(verdict)
         } else {
@@ -434,11 +424,12 @@ pub(super) fn handle_key(
         {
             end_mode(state, newer);
         }
-        if stash_remove {
+        // 왼쪽 Alt는 게임에도 넘긴다.
+        if let Some((id, StashKey::Remove, cursor)) = stash_press {
             state.emit(HookEvent::StashKey {
-                id: stash_keys.id,
+                id,
                 key: StashKey::Remove,
-                cursor: crate::mouse_pos::cursor_physical(),
+                cursor,
             });
         }
         if let Some((id, key)) = text_repeat {

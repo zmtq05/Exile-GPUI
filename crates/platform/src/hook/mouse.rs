@@ -30,12 +30,17 @@ pub(super) fn unhook_mouse(hook: HHOOK) {
     let _ = unsafe { UnhookWindowsHookEx(hook) };
 }
 
-pub(super) fn wheel_watch_needs_mouse(s: &State) -> bool {
+fn wheel_watch_needs_mouse(s: &State) -> bool {
     s.game_foreground && s.controls.scene_active.load(Ordering::Acquire)
 }
 
+pub(super) fn overlay_needs_mouse(s: &State) -> bool {
+    wheel_watch_needs_mouse(s)
+        || (s.game_foreground && s.controls.stash_tabs.load(Ordering::Acquire) != 0)
+}
+
 pub(super) fn remove_mouse_hook(s: &mut State) {
-    if !s.tree_mouse.needs_hook(Mode::Default) && !wheel_watch_needs_mouse(s) {
+    if !s.tree_mouse.needs_hook(Mode::Default) && !overlay_needs_mouse(s) {
         uninstall_mouse_hook(s);
     }
     publish_mouse_state(s);
@@ -92,8 +97,10 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
 }
 
 pub(super) fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
-    // SAFETY: WH_MOUSE_LL의 HC_ACTION은 유효한 구조체를 준다.
-    let mouse = unsafe { &*(lparam.0 as *const MSLLHOOKSTRUCT) };
+    // SAFETY: WH_MOUSE_LL의 HC_ACTION에서 받은 구조체는 콜백이 끝날 때까지 유효하다.
+    let Some(mouse) = (unsafe { (lparam.0 as *const MSLLHOOKSTRUCT).as_ref() }) else {
+        return false;
+    };
     let mut consumed = false;
     with_state(|s| {
         let now = tick_ms();
@@ -112,11 +119,15 @@ pub(super) fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
         {
             return;
         }
-        if message == WM_LBUTTONDOWN
-            && s.game_foreground
-            && let Some(id) = s.controls.item_menu.outside(point)
-        {
-            s.emit(HookEvent::DismissItemMenu { id });
+        if message == WM_LBUTTONDOWN && s.game_foreground {
+            if let Some(id) = s.controls.item_menu.outside(point) {
+                s.emit(HookEvent::DismissItemMenu { id });
+            }
+            // 커서 표본 사이에 끝난 클릭도 누른 위치로 알리고 게임에 그대로 넘긴다.
+            let id = s.controls.stash_tabs.load(Ordering::Acquire);
+            if id != 0 && s.controls.stash_uncovered(point) {
+                s.emit(HookEvent::Mouse(MouseEvent::StashPress { id, point }));
+            }
         }
         if matches!(
             message,

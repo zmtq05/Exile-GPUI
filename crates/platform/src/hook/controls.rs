@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use exile_core::geometry::PhysicalPoint;
 use exile_core::input::{Bindings, OmniProfile};
 
-use super::StashKeys;
+use super::{LEFT_ALT_SCAN, SPACE_SCAN, StashKey, StashKeys, stash_key};
 use crate::PhysicalRect;
 use exile_core::input::scene::Scene;
 
@@ -14,8 +14,9 @@ pub(super) struct Controls {
     pub(super) item_menu: MenuWatch,
     pub(super) escape_menu: MenuWatch,
     pub(super) gem_cut: AtomicU64,
-    /// 창고 시세 북마크 키. `StashKeys::pack`, 0이면 없다.
-    pub(super) stash_keys: AtomicU64,
+    pub(super) stash_keys: RwLock<Option<StashKeys>>,
+    /// 북마크가 꺼져 있어도 하위 탭 클릭은 감지한다. 0이면 감지하지 않는다.
+    pub(super) stash_tabs: AtomicU64,
     pub(super) calibration: AtomicU64,
     pub(super) scene_active: AtomicBool,
     pub(super) scene: RwLock<Arc<Scene>>,
@@ -84,12 +85,49 @@ impl Controls {
         self.gem_cut.store(id.unwrap_or(0), Ordering::Release);
     }
 
-    pub(super) fn stash_keys(&self) -> StashKeys {
-        StashKeys::unpack(self.stash_keys.load(Ordering::Acquire))
+    pub(super) fn stash_uncovered(&self, point: PhysicalPoint) -> bool {
+        // 메뉴가 표시된 뒤 다음 장면이 발행되기 전에도 메뉴의 누름은 제외한다.
+        self.menus()
+            .iter()
+            .all(|menu| menu.id() == 0 || menu.outside(point).is_some())
+            && self
+                .scene
+                .try_read()
+                .is_ok_and(|scene| scene.stash_uncovered(point))
     }
 
-    pub(super) fn watch_stash_keys(&self, keys: StashKeys) {
-        self.stash_keys.store(keys.pack(), Ordering::Release);
+    pub(super) fn stash_press(
+        &self,
+        index: u16,
+        modifiers: u8,
+        cursor: impl FnOnce() -> Option<PhysicalPoint>,
+    ) -> Option<(u64, StashKey, Option<PhysicalPoint>)> {
+        if !matches!(index, 2..=6 | SPACE_SCAN | LEFT_ALT_SCAN) {
+            return None;
+        }
+        let watch = self.stash_keys.try_read().ok()?;
+        let keys = watch.as_ref()?;
+        let id = keys.id;
+        if (2..=6).contains(&index) {
+            return Some((id, stash_key(keys, index, modifiers, None)?, None));
+        }
+        // 커서를 읽는 동안 잠금을 놓는다. 탭은 빌려서만 보고 훅에서 해제하지 않는다.
+        drop(watch);
+        let point = cursor()?;
+        if !self.stash_uncovered(point) {
+            return None;
+        }
+        let watch = self.stash_keys.try_read().ok()?;
+        let keys = watch.as_ref().filter(|keys| keys.id == id)?;
+        Some((
+            id,
+            stash_key(keys, index, modifiers, Some(point))?,
+            Some(point),
+        ))
+    }
+
+    pub(super) fn watch_stash_keys(&self, keys: Option<StashKeys>) {
+        *self.stash_keys.write().expect("stash keys") = keys;
     }
 
     pub(super) fn calibration_id(&self) -> u64 {

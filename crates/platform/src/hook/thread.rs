@@ -152,7 +152,8 @@ impl HookThread {
             item_menu: MenuWatch::default(),
             escape_menu: MenuWatch::default(),
             gem_cut: AtomicU64::default(),
-            stash_keys: AtomicU64::default(),
+            stash_keys: Default::default(),
+            stash_tabs: AtomicU64::default(),
             calibration: Default::default(),
             scene_active: Default::default(),
             scene: Default::default(),
@@ -297,9 +298,16 @@ impl HookHandle {
         self.controls.watch_gem_cut(id);
     }
 
-    /// 창고 시세 북마크 키를 본다. 끝나면 `StashKeys::default()`로 끈다.
-    pub fn watch_stash_keys(&self, keys: super::StashKeys) {
+    /// 마지막 호버 대신 키를 누른 위치를 판정하도록 탭 배치를 알린다.
+    pub fn watch_stash_keys(&self, keys: Option<super::StashKeys>) {
         self.controls.watch_stash_keys(keys);
+    }
+
+    pub fn watch_stash_tabs(&self, id: Option<u64>) {
+        let id = id.unwrap_or(0);
+        if self.controls.stash_tabs.swap(id, Ordering::AcqRel) != id {
+            self.post(WM_SYNC_MENUS, WPARAM(0));
+        }
     }
 
     pub fn watch_calibration(&self, id: Option<u64>) {

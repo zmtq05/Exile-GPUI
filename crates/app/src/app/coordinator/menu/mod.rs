@@ -545,6 +545,11 @@ impl Coordinator {
                 }
             }
             HookEvent::Mouse(mouse) => match mouse {
+                MouseEvent::StashPress { id, point } => {
+                    if self.current_input(cx, generation) {
+                        self.handle_stash_press(cx, id, point);
+                    }
+                }
                 MouseEvent::Button {
                     button,
                     down,

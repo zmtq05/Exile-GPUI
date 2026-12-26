@@ -71,7 +71,8 @@ fn wheel_state_at(now: u32) -> (State, async_channel::Receiver<HookEvent>) {
                 item_menu: MenuWatch::default(),
                 escape_menu: MenuWatch::default(),
                 gem_cut: AtomicU64::default(),
-                stash_keys: AtomicU64::default(),
+                stash_keys: Default::default(),
+                stash_tabs: AtomicU64::default(),
                 calibration: Default::default(),
                 scene_active: Default::default(),
                 scene: Default::default(),
@@ -843,14 +844,114 @@ fn gem_cut_alt_passes_to_game_and_escape_closes_only_the_panel() {
 }
 
 #[test]
-fn stash_keys_take_shift_digits_and_space_and_observe_left_alt() {
-    let (controls, rx) = short_long_keyboard();
-    let mut keys = StashKeys {
-        id: 41,
-        sets: true,
-        item: false,
+fn covered_stash_does_not_receive_clicks_or_item_keys() {
+    let (controls, rx) = keyboard_at(Mode::Default, 0);
+    controls.stash_tabs.store(41, Ordering::Release);
+    controls.watch_stash_keys(Some(stash_keys()));
+    let rect = stash_keys().rect;
+    for kind in [SurfaceKind::ItemMenu, SurfaceKind::CheatSheet] {
+        controls.set_scene(scene([front(kind, rect)]));
+        assert!(!mouse_input(WM_LBUTTONDOWN, STASH_BUTTON.x, STASH_BUTTON.y));
+        assert!(rx.is_empty(), "{kind:?} 누름이 창고에 전달됨");
+        for scan in [SPACE_SCAN, LEFT_ALT_SCAN] {
+            assert!(!key_input_at(0, scan, true, 100, 0, || Some(STASH_ITEM)));
+            assert!(!key_input(scan, false, 101));
+            assert!(rx.is_empty());
+        }
+    }
+    controls.set_scene(scene([front(SurfaceKind::Stash, rect)]));
+    assert!(
+        controls
+            .stash_press(SPACE_SCAN, 0, || Some(STASH_ITEM))
+            .is_some()
+    );
+    controls.item_menu.activate(42, rect);
+    assert!(
+        controls
+            .stash_press(SPACE_SCAN, 0, || Some(STASH_ITEM))
+            .is_none()
+    );
+}
+
+#[test]
+fn quick_stash_click_passes_through_and_reports_only_the_press() {
+    use windows::Win32::UI::WindowsAndMessaging::WM_LBUTTONUP;
+
+    let (controls, rx) = keyboard_at(Mode::Default, 0);
+    controls.stash_tabs.store(41, Ordering::Release);
+    with_state(|s| {
+        s.unhook_mouse = |_| {};
+        sync_mode_at(s, 100, || Ok(HHOOK(std::ptr::dangling_mut())));
+        assert!(s.mouse_hook.is_some());
+    });
+
+    // 커서를 다시 확인하기 전에 누르고 떼도 누른 위치가 한 번 전달돼야 한다.
+    assert!(!mouse_input(WM_LBUTTONDOWN, 279, 212));
+    assert!(!mouse_input(WM_LBUTTONUP, 145, 320));
+    assert_eq!(
+        rx.try_recv(),
+        Ok(HookEvent::Mouse(MouseEvent::StashPress {
+            id: 41,
+            point: PhysicalPoint { x: 279, y: 212 },
+        }))
+    );
+    assert!(!mouse_input(WM_RBUTTONDOWN, 279, 212));
+    assert!(!mouse_input(WM_RBUTTONUP, 279, 212));
+    with_state(|s| {
+        assert!(s.mouse_hook.is_some());
+        mock_foreground(s, false);
+    });
+    assert!(!mouse_input(WM_LBUTTONDOWN, 279, 212));
+    assert!(rx.is_empty());
+
+    with_state(|s| mock_foreground(s, true));
+    controls.stash_tabs.store(0, Ordering::Release);
+    with_state(|s| {
+        sync_mode_at(s, 101, || panic!("창고가 닫혔다"));
+        assert!(s.mouse_hook.is_none());
+    });
+    assert!(!mouse_input(WM_LBUTTONDOWN, 279, 212));
+    assert!(rx.is_empty());
+}
+
+// 1080p 화폐 탭의 두루마리 조각과 첫 하위 탭 버튼. 게임 창은 왼쪽 모니터에 있다.
+const STASH_ITEM: PhysicalPoint = PhysicalPoint { x: -1840, y: 250 };
+const STASH_BUTTON: PhysicalPoint = PhysicalPoint { x: -1800, y: 200 };
+
+fn stash_keys() -> StashKeys {
+    use exile_core::stash_ninja::{Layout, Tab, config::TabConfig, view::OpenTab};
+    let layout = Layout::poe1();
+    let rect = PhysicalRect {
+        x: -1920,
+        y: 50,
+        width: 1920,
+        height: 1080,
     };
-    controls.watch_stash_keys(keys);
+    let tab = layout.tab(Tab::Currency1).unwrap();
+    StashKeys {
+        id: 41,
+        rect,
+        tab: Arc::new(OpenTab::new(
+            &layout,
+            tab,
+            rect.size(),
+            false,
+            &TabConfig::new(layout.game),
+        )),
+    }
+}
+
+#[test]
+fn stash_keys_take_shift_digits_and_space_and_observe_left_alt() {
+    let (controls, rx) = keyboard_at(Mode::Default, 0);
+    let keys = stash_keys();
+    let item = Some(STASH_ITEM);
+    let empty = Some(PhysicalPoint {
+        x: keys.rect.x,
+        y: keys.rect.y,
+    });
+    let press = |scan, time, cursor| key_input_at(0, scan, true, time, 0, || cursor);
+    controls.watch_stash_keys(Some(keys));
     // Shift나 Ctrl과 함께 누른 1~5만 묶음을 고른다. 뗄 때까지 게임에 가지 않는다.
     for (modifier, digit, set) in [(0x2a, 0x02, 1), (0x1d, 0x06, 5)] {
         let _ = key_input(modifier, true, 100);
@@ -877,44 +978,71 @@ fn stash_keys_take_shift_digits_and_space_and_observe_left_alt() {
     assert!(!key_input(0x07, true, 115));
     assert!(!key_input(0x07, false, 116));
     let _ = key_input(0x2a, false, 117);
-    assert!(!key_input(SPACE_SCAN, true, 118));
+    assert!(!press(SPACE_SCAN, 118, empty));
     assert!(!key_input(SPACE_SCAN, false, 119));
     assert!(rx.try_recv().is_err());
 
-    keys.item = true;
-    controls.watch_stash_keys(keys);
-    assert!(key_input(SPACE_SCAN, true, 120));
-    assert!(matches!(
+    // 커서만 옮겨도 누른 순간의 칸으로 결정한다.
+    controls.set_scene(scene([text_panel(SurfaceKind::CheatSheet, 51, ITEM_RECT)]));
+    assert!(key_input_at(0, SPACE_SCAN, true, 120, 0, || {
+        assert!(controls.stash_keys.try_write().is_ok());
+        item
+    }));
+    controls.set_scene(scene([]));
+    assert!(press(SPACE_SCAN, 120, empty));
+    assert_eq!(
         rx.try_recv(),
         Ok(HookEvent::StashKey {
             id: 41,
             key: StashKey::Add,
-            ..
+            cursor: item,
         })
-    ));
-    assert!(key_input(SPACE_SCAN, false, 121));
-    assert!(
-        !key_input(LEFT_ALT_SCAN, true, 122),
-        "왼쪽 Alt는 게임에도 간다"
     );
-    assert!(matches!(
+    assert!(key_input(SPACE_SCAN, false, 121));
+    assert!(!press(LEFT_ALT_SCAN, 122, item), "왼쪽 Alt는 게임에도 간다");
+    assert_eq!(
         rx.try_recv(),
         Ok(HookEvent::StashKey {
             id: 41,
             key: StashKey::Remove,
-            ..
+            cursor: item,
         })
-    ));
-    assert!(!key_input(LEFT_ALT_SCAN, true, 123));
+    );
+    assert!(!press(LEFT_ALT_SCAN, 123, item));
     assert!(rx.try_recv().is_err(), "누르고 있는 Alt는 한 번만 알린다");
     assert!(!key_input(LEFT_ALT_SCAN, false, 124));
-    assert!(!key_input(0x138, true, 125), "오른쪽 Alt는 보지 않는다");
+    assert!(!press(0x138, 125, item), "오른쪽 Alt는 보지 않는다");
     assert!(!key_input(0x138, false, 126));
     assert!(rx.try_recv().is_err());
 
-    controls.watch_stash_keys(StashKeys::default());
-    assert!(!key_input(SPACE_SCAN, true, 130));
-    assert!(!key_input(SPACE_SCAN, false, 131));
+    for cursor in [empty, Some(STASH_BUTTON), None] {
+        assert!(!press(SPACE_SCAN, 127, cursor));
+        assert!(!press(SPACE_SCAN, 128, item));
+        assert!(!key_input(SPACE_SCAN, false, 129));
+        assert!(!press(LEFT_ALT_SCAN, 130, cursor));
+        assert!(!key_input(LEFT_ALT_SCAN, false, 131));
+        assert!(rx.try_recv().is_err());
+    }
+    let writing = controls.stash_keys.write().unwrap();
+    assert!(!press(SPACE_SCAN, 132, item));
+    drop(writing);
+    assert!(!key_input(SPACE_SCAN, false, 133));
+    // 커서를 읽는 사이 같은 자리에 열린 새 탭이 이전 탭의 누름을 가져가면 안 된다.
+    assert!(!key_input_at(0, SPACE_SCAN, true, 134, 0, || {
+        controls.watch_stash_keys(Some(StashKeys {
+            id: 1 << 40,
+            ..stash_keys()
+        }));
+        item
+    }));
+    assert!(!key_input(SPACE_SCAN, false, 135));
+    assert_eq!(
+        controls.stash_press(SPACE_SCAN, 0, || item),
+        Some((1 << 40, StashKey::Add, item))
+    );
+    controls.watch_stash_keys(None);
+    assert!(!press(SPACE_SCAN, 136, item));
+    assert!(!key_input(SPACE_SCAN, false, 137));
     assert!(rx.try_recv().is_err());
 }
 
@@ -1423,39 +1551,26 @@ fn quick_note_reads_punctuation_that_a_search_field_leaves_to_the_game() {
 #[test]
 fn stash_key_needs_shift_or_ctrl_alone() {
     use exile_core::settings::Modifiers;
-    let keys = StashKeys {
-        id: 7,
-        sets: true,
-        item: true,
-    };
+    let mut keys = stash_keys();
     assert_eq!(
-        stash_key(keys, 0x03, Modifiers::SHIFT | Modifiers::CTRL),
+        stash_key(&keys, 0x03, Modifiers::SHIFT | Modifiers::CTRL, None),
         Some(StashKey::Bookmark(2))
     );
-    assert_eq!(stash_key(keys, 0x03, 0), None, "맨 숫자는 프로필이다");
     assert_eq!(
-        stash_key(keys, 0x03, Modifiers::SHIFT | Modifiers::ALT),
+        stash_key(&keys, 0x03, 0, None),
+        None,
+        "맨 숫자는 프로필이다"
+    );
+    assert_eq!(
+        stash_key(&keys, 0x03, Modifiers::SHIFT | Modifiers::ALT, None),
         None
     );
-    assert_eq!(stash_key(keys, SPACE_SCAN, Modifiers::SHIFT), None);
     assert_eq!(
-        stash_key(
-            StashKeys {
-                sets: false,
-                ..keys
-            },
-            0x03,
-            Modifiers::SHIFT
-        ),
+        stash_key(&keys, SPACE_SCAN, Modifiers::SHIFT, Some(STASH_ITEM)),
         None
     );
-    assert_eq!(stash_key(StashKeys { id: 0, ..keys }, SPACE_SCAN, 0), None);
-    let packed = StashKeys {
-        id: 1 << 40,
-        sets: false,
-        item: true,
-    };
-    assert_eq!(StashKeys::unpack(packed.pack()), packed);
+    keys.id = 0;
+    assert_eq!(stash_key(&keys, SPACE_SCAN, 0, Some(STASH_ITEM)), None);
 }
 
 #[test]

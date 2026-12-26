@@ -12,7 +12,7 @@ use crate::{
 use exile_core::input::scene::{DigitTarget, Digits, Surface};
 use exile_core::{
     game::Game,
-    geometry::PhysicalPoint,
+    geometry::{PhysicalPoint, PhysicalRect},
     stash_ninja::{
         GroupId, SlotKind, Tab, active_profile,
         config::{Config, Edit, Scope},
@@ -22,7 +22,7 @@ use exile_core::{
 };
 use exile_platform::hook::{StashKey, StashKeys};
 use gpui::{AsyncApp, Task};
-use std::{collections::BTreeMap, time::Duration};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 /// 상류 주 반복문의 커서 확인 간격과 비슷하게 둔다.
 const CURSOR_POLL: Duration = Duration::from_millis(30);
@@ -65,13 +65,36 @@ struct StashTab {
 
 struct OpenStash {
     id: u64,
-    tab: OpenTab,
+    watch: Option<u64>,
+    rect: PhysicalRect,
+    tab: Arc<OpenTab>,
     hover: Option<usize>,
     /// 창을 연 뒤 아직 커서를 한 번도 보지 않았다. 첫 위치는 이동이 아니라 기준이다.
     first_cursor: bool,
     down: bool,
     window: StashNinjaWindow,
     _poll: Task<()>,
+}
+
+fn pressed_sub_tab(
+    current: &OpenTab,
+    watch_id: u64,
+    press_id: u64,
+    rect: PhysicalRect,
+    point: PhysicalPoint,
+) -> Option<usize> {
+    if watch_id != press_id || !rect.contains(point) {
+        return None;
+    }
+    let client = PhysicalPoint {
+        x: point.x - rect.x,
+        y: point.y - rect.y,
+    };
+    let i = view::hover_at(&current.slots, client, current.height, current.offset)?;
+    match &current.slots[i].kind {
+        SlotKind::Button { tab } if *tab != current.id => sn::layout(current.game).tab(*tab),
+        SlotKind::Button { .. } | SlotKind::Item { .. } => None,
+    }
 }
 
 impl StashState {
@@ -95,9 +118,19 @@ impl StashState {
         })
     }
 
-    fn opened(&mut self, id: u64, tab: OpenTab, window: StashNinjaWindow, poll: Task<()>) {
+    fn opened(
+        &mut self,
+        id: u64,
+        watch: Option<u64>,
+        rect: PhysicalRect,
+        tab: Arc<OpenTab>,
+        window: StashNinjaWindow,
+        poll: Task<()>,
+    ) {
         self.open = Some(OpenStash {
             id,
+            watch,
+            rect,
             tab,
             hover: None,
             first_cursor: true,
@@ -156,6 +189,12 @@ impl StashState {
     fn allocate_id(&mut self) -> u64 {
         self.next_id += 1;
         self.next_id
+    }
+
+    // 하위 탭을 연달아 누르면 두 누름이 같은 감시 ID로 도착한다. 키는 새 창마다 구별한다.
+    fn tab_ids(&mut self, previous_watch: Option<u64>) -> (u64, u64) {
+        let id = self.allocate_id();
+        (id, previous_watch.unwrap_or(id))
     }
 
     fn begin_disk(&mut self) -> Option<u64> {
@@ -310,8 +349,19 @@ impl Coordinator {
     }
 
     fn show_stash_tab(&mut self, cx: &mut AsyncApp, tab: StashTab) {
-        self.close_stash_window(cx);
+        self.replace_stash_tab(cx, tab, None);
+    }
+
+    fn replace_stash_tab(&mut self, cx: &mut AsyncApp, tab: StashTab, previous_watch: Option<u64>) {
+        self.close_stash_window(cx, previous_watch.is_some());
         self.stash.suspended = None;
+        self.open_stash_tab(cx, tab, previous_watch);
+        if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_deref()) {
+            hook.watch_stash_tabs(self.stash.open.as_ref().and_then(|o| o.watch));
+        }
+    }
+
+    fn open_stash_tab(&mut self, cx: &mut AsyncApp, tab: StashTab, previous_watch: Option<u64>) {
         let Some((rect, scale)) = self
             .attached
             .as_ref()
@@ -320,18 +370,18 @@ impl Coordinator {
         else {
             return;
         };
+        let layout = sn::layout(self.app_state.game);
+        let config = self.stash.config.tab(layout.tabs[tab.index].id);
         let open = OpenTab::new(
-            sn::layout(self.app_state.game),
+            layout,
             tab.index,
             rect.size(),
             self.settings.prices.controller_mode,
-            &self
-                .stash
-                .config
-                .tab(sn::layout(self.app_state.game).tabs[tab.index].id),
+            &config,
         );
         self.refresh_prices(cx, &[open.group], true);
         let frame = self.stash_frame(cx, &open, None);
+        let has_sub_tabs = !frame.buttons.is_empty();
         let foreground = || self.attached.as_ref().is_some_and(|a| a.in_foreground());
         let tx = self.menu_tx.clone();
         let on_copied = move |ok| {
@@ -355,10 +405,21 @@ impl Coordinator {
                     return;
                 }
             };
-        let id = self.stash.allocate_id();
+        let (id, watch) = self.stash.tab_ids(previous_watch);
+        let tab = Arc::new(open);
+        if self.stash.can_edit()
+            && config.bookmarking
+            && let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_deref())
+        {
+            hook.watch_stash_keys(Some(StashKeys {
+                id,
+                rect,
+                tab: Arc::clone(&tab),
+            }));
+        }
+        let watch = has_sub_tabs.then_some(watch);
         let poll = self.poll_stash_cursor(cx, id);
-        self.stash.opened(id, open, window, poll);
-        self.sync_stash_keys();
+        self.stash.opened(id, watch, rect, tab, window, poll);
         self.sync_stash_settings(cx);
     }
 
@@ -397,34 +458,29 @@ impl Coordinator {
         point: Option<PhysicalPoint>,
         down: bool,
     ) {
-        let Some(origin) = self.attached.as_ref().map(|a| (a.rect.x, a.rect.y)) else {
+        let Some(game) = &self.attached else {
             return;
         };
         let Some(open) = self.stash.open.as_mut().filter(|o| o.id == id) else {
             return;
         };
         let client = point.map(|p| PhysicalPoint {
-            x: p.x - origin.0,
-            y: p.y - origin.1,
+            x: p.x - open.rect.x,
+            y: p.y - open.rect.y,
         });
         let hover = client
             .and_then(|p| view::hover_at(&open.tab.slots, p, open.tab.height, open.tab.offset));
         let pressed = down && !open.down;
         open.down = down;
-        // 게임도 같은 클릭으로 하위 탭을 바꾼다. 창은 클릭을 통과시킨다.
-        if pressed
-            && let Some(i) = hover
-            && let SlotKind::Button { tab } = &open.tab.slots[i].kind
-            && *tab != open.tab.id
-            && let Some(index) = sn::layout(self.app_state.game).tab(*tab)
-        {
-            self.stash.numbers = false;
-            if let Some(shown) = self.stash.open_tab() {
-                self.show_stash_tab(cx, StashTab { index, ..shown });
-            }
-            return;
-        }
+        // 마우스 훅 설치에 실패한 동안에만 기존 표본으로 누름을 감지한다.
+        let fallback = pressed
+            && game
+                .hook
+                .as_ref()
+                .is_none_or(|hook| !hook.stats().mouse_hook_installed)
+            && game.in_foreground();
         // 간격을 고치고 게임으로 돌아올 때 커서가 이미 칸 위에 있어도 번호를 남긴다.
+        let watch = open.watch;
         let first = std::mem::take(&mut open.first_cursor);
         if hover != open.hover {
             open.hover = hover;
@@ -432,7 +488,25 @@ impl Coordinator {
                 self.stash.numbers = false;
             }
             self.redraw_stash(cx);
-            self.sync_stash_keys();
+        }
+        if fallback
+            && let (Some(point), Some(watch)) = (point, watch)
+            && self.scene(cx).stash_uncovered(point)
+        {
+            self.handle_stash_press(cx, watch, point);
+        }
+    }
+
+    pub(super) fn handle_stash_press(&mut self, cx: &mut AsyncApp, id: u64, point: PhysicalPoint) {
+        let Some(open) = &self.stash.open else {
+            return;
+        };
+        if let Some(watch) = open.watch
+            && let Some(index) = pressed_sub_tab(&open.tab, watch, id, open.rect, point)
+            && let Some(shown) = self.stash.open_tab()
+        {
+            self.stash.numbers = false;
+            self.replace_stash_tab(cx, StashTab { index, ..shown }, Some(id));
         }
     }
 
@@ -520,26 +594,6 @@ impl Coordinator {
         self.stash.bookmark_sets.get(&tab).copied().unwrap_or(0)
     }
 
-    /// 상류 `Stash_Hotkeys`가 보는 키를 훅에 알린다. 북마크를 켠 탭에서만 보고,
-    /// Space와 왼쪽 Alt는 커서가 아이템 칸 위일 때만 본다.
-    fn sync_stash_keys(&self) {
-        let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_deref()) else {
-            return;
-        };
-        let keys = self.stash.open.as_ref().and_then(|open| {
-            let bookmarking =
-                self.stash.can_edit() && self.stash.config.tab(open.tab.id).bookmarking;
-            bookmarking.then(|| StashKeys {
-                id: open.id,
-                sets: true,
-                item: open
-                    .hover
-                    .is_some_and(|i| open.tab.slots[i].item_name().is_some()),
-            })
-        });
-        hook.watch_stash_keys(keys.unwrap_or_default());
-    }
-
     /// Shift/Ctrl+1~5는 북마크 묶음을 고르고, Space와 왼쪽 Alt는 커서 아래 아이템을 더하고 뺀다.
     /// `cursor`는 키를 누른 때의 커서다. 마지막 커서 확인 뒤에 칸을 옮겼어도 누른 칸을 고친다.
     pub(super) fn handle_stash_key(
@@ -549,23 +603,10 @@ impl Coordinator {
         key: StashKey,
         cursor: Option<PhysicalPoint>,
     ) {
-        let Some(origin) = self.attached.as_ref().map(|a| (a.rect.x, a.rect.y)) else {
-            return;
-        };
         let Some(open) = self.stash.open.as_ref().filter(|o| o.id == id) else {
             return;
         };
         let tab = open.tab.id;
-        let item = cursor
-            .and_then(|p| {
-                let client = PhysicalPoint {
-                    x: p.x - origin.0,
-                    y: p.y - origin.1,
-                };
-                view::hover_at(&open.tab.slots, client, open.tab.height, open.tab.offset)
-            })
-            .and_then(|i| open.tab.slots[i].item_name())
-            .map(str::to_owned);
         if !self.stash.can_edit() || !self.stash.config.tab(tab).bookmarking {
             return;
         }
@@ -579,13 +620,13 @@ impl Coordinator {
                 self.stash.bookmark_sets.insert(tab, next);
             }
             StashKey::Add | StashKey::Remove => {
-                let Some(item) = item else {
+                let Some(item) = cursor.and_then(|p| open.tab.item_at(open.rect, p)) else {
                     return;
                 };
                 if !self
                     .stash
                     .config
-                    .bookmark(tab, set, &item, key == StashKey::Add)
+                    .bookmark(tab, set, item, key == StashKey::Add)
                 {
                     return;
                 }
@@ -599,15 +640,18 @@ impl Coordinator {
         self.windows.notices.push(stash_regex_notice(copied));
     }
 
-    fn close_stash_window(&mut self, cx: &mut AsyncApp) {
+    fn close_stash_window(&mut self, cx: &mut AsyncApp, keep_watch: bool) {
         if self.stash.close_window(cx) {
-            self.stop_stash_keys();
+            self.stop_stash_keys(keep_watch);
         }
     }
 
-    fn stop_stash_keys(&self) {
+    fn stop_stash_keys(&self, keep_watch: bool) {
         if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_deref()) {
-            hook.watch_stash_keys(StashKeys::default());
+            hook.watch_stash_keys(None);
+            if !keep_watch {
+                hook.watch_stash_tabs(None);
+            }
         }
     }
 
@@ -658,7 +702,6 @@ impl Coordinator {
             return;
         }
         self.save_stash_config();
-        self.sync_stash_keys();
         if matches!(edit, Edit::Gap { .. } | Edit::GapReset(_)) {
             self.stash.numbers = true;
         }
@@ -680,7 +723,7 @@ impl Coordinator {
 
     pub(super) fn close_stash(&mut self, cx: &mut AsyncApp) {
         if self.stash.close(cx) {
-            self.stop_stash_keys();
+            self.stop_stash_keys(false);
         }
         self.sync_stash_settings(cx);
     }
@@ -688,7 +731,7 @@ impl Coordinator {
     /// 상류는 게임 창이 뒤로 가면 오버레이를 숨기고 앞으로 오면 다시 보인다.
     pub(super) fn suspend_stash(&mut self, cx: &mut AsyncApp) {
         if self.stash.suspend(cx) {
-            self.stop_stash_keys();
+            self.stop_stash_keys(false);
             self.sync_stash_settings(cx);
         }
     }
@@ -775,7 +818,7 @@ mod tests {
             &state.config.tab(layout.tabs[tab.index].id),
         );
         let id = state.allocate_id();
-        state.opened(id, open, window, Task::ready(()));
+        state.opened(id, None, CLIENT, Arc::new(open), window, Task::ready(()));
         native
     }
 
@@ -927,6 +970,59 @@ mod tests {
             !reopened.contains(stash),
             "늦은 ESC가 다시 연 창을 닫지 않는다"
         );
+    }
+
+    #[test]
+    fn only_a_current_stash_press_switches_idols_to_desert_rune() {
+        let layout = sn::layout(Game::Poe2);
+        let rect = PhysicalRect {
+            x: -100,
+            y: 50,
+            width: 2560,
+            height: 1440,
+        };
+        let open = |index| OpenTab::new(layout, index, rect.size(), false, &Default::default());
+        let idols = open(layout.tab(Tab::Idols).unwrap());
+        let item = PhysicalPoint { x: 145, y: 320 };
+        let item_at =
+            |tab: &OpenTab| view::hover_at(&tab.slots, item, tab.height, tab.offset).unwrap();
+        assert_eq!(idols.slots[item_at(&idols)].item_name(), Some("snake idol"));
+
+        // 화면 (179, 262)는 게임 창의 룬 버튼 (279, 212)이다.
+        let point = PhysicalPoint { x: 179, y: 262 };
+        assert_eq!(pressed_sub_tab(&idols, 41, 40, rect, point), None);
+        assert_eq!(
+            pressed_sub_tab(&idols, 41, 41, rect, PhysicalPoint { x: 45, y: 370 }),
+            None
+        );
+        let runes = open(pressed_sub_tab(&idols, 41, 41, rect, point).unwrap());
+        assert_eq!(runes.id, Tab::Runes1);
+        assert_eq!(runes.group, GroupId::Runes);
+        assert_eq!(
+            runes.slots[item_at(&runes)].item_name(),
+            Some("desert rune")
+        );
+        assert_eq!(pressed_sub_tab(&runes, 42, 42, rect, point), None);
+
+        let mut state = StashState::new(Game::Poe2);
+        let (first, queued) = state.tab_ids(None);
+        let (second, watch) = state.tab_ids(Some(queued));
+        assert_ne!(first, second);
+        let back = runes
+            .slots
+            .iter()
+            .find(|s| matches!(s.kind, SlotKind::Button { tab: Tab::Idols }))
+            .unwrap();
+        let point = PhysicalPoint {
+            x: rect.x + back.x + back.width / 2,
+            y: rect.y + back.y + back.height / 2,
+        };
+        assert_eq!(
+            pressed_sub_tab(&runes, watch, queued, rect, point),
+            Some(idols.tab)
+        );
+        let (_, reopened) = state.tab_ids(None);
+        assert_eq!(pressed_sub_tab(&runes, reopened, queued, rect, point), None);
     }
 
     #[test]

@@ -47,6 +47,10 @@ pub enum MouseEvent {
         index: usize,
         up: bool,
     },
+    StashPress {
+        id: u64,
+        point: PhysicalPoint,
+    },
     Button {
         button: MouseButton,
         down: bool,
