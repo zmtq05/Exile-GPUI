@@ -15,7 +15,7 @@ use exile_core::{
     },
     search_strings::SearchStrings,
 };
-use notify::{RecommendedWatcher, RecursiveMode, Watcher as _};
+use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher as _, event::ModifyKind};
 
 use crate::{
     omni,
@@ -172,7 +172,21 @@ pub fn spawn(
                     Ok(Input::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
                     Ok(Input::Event(Ok(event))) => {
                         let now = Instant::now();
+                        let moved = matches!(
+                            event.kind,
+                            EventKind::Create(_)
+                                | EventKind::Remove(_)
+                                | EventKind::Modify(ModifyKind::Name(_))
+                        );
                         for path in event.paths {
+                            // 폴더를 통째로 바꾸면 감시는 옛 폴더를 따라간다. 풀어 두고 아래에서 다시 건다.
+                            if moved
+                                && let Some(dir) = guide_dirs.iter().find(|d| same_path(d, &path))
+                                && !missing_guide_dirs.contains(dir)
+                            {
+                                let _ = watcher.unwatch(dir);
+                                missing_guide_dirs.push(dir.clone());
+                            }
                             if let Some(target) = classify(&path, &guide_dirs, &cfg.home) {
                                 debounce.touch(target, now);
                             }

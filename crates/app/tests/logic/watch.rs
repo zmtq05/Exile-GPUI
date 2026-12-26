@@ -201,6 +201,37 @@ fn guide_directory_created_after_spawn_reloads_and_stays_watched() {
 }
 
 #[test]
+fn replaced_guide_directory_reloads_and_stays_watched() {
+    let f = Fixture::new();
+    let guide_dir = f.home.path().join("guide");
+    let staging = f.home.path().join("staging");
+    let original = include_str!("../../../core/tests/fixtures/guide/valid/act-1.toml");
+    let with_step = |step: &str| original.replace("head for the exit", step);
+    fs::create_dir(&staging).unwrap();
+    fs::write(staging.join("act-1.toml"), with_step("take the stairs")).unwrap();
+    f.write_guide("act-1.toml");
+    let (_watcher, rx) = f.spawn();
+    let receive_step = |step: &str| {
+        // 폴더를 다시 거는 동안 같은 내용을 한 번 더 읽을 수 있다.
+        loop {
+            let WatchResult::Guide(Ok((guide, _))) = receive(&rx) else {
+                panic!("가이드 갱신이 필요합니다");
+            };
+            let text = &guide.files[0].sections[0].pages[0].steps[0].text;
+            if text.contains(step) {
+                break;
+            }
+        }
+    };
+
+    fs::rename(&guide_dir, f.home.path().join("backup")).unwrap();
+    fs::rename(&staging, &guide_dir).unwrap();
+    receive_step("take the stairs");
+    fs::write(guide_dir.join("act-1.toml"), with_step("find the exit")).unwrap();
+    receive_step("find the exit");
+}
+
+#[test]
 fn burst_of_writes_coalesces() {
     let f = Fixture::new();
     let (watcher, rx) = f.spawn();
