@@ -4550,7 +4550,7 @@ fn guide_transfer_imports_the_clipboard_guide_and_exports_it_back() {
 #[test]
 fn guide_import_rejects_a_saved_managed_folder() {
     let mut app = TestAppContext::single();
-    let (path, _, session) = setup(&mut app, "managed-guide", |_| Ok(()));
+    let (path, _, session) = setup(&mut app, "saved-managed-guide", |_| Ok(()));
     let home = tempfile::tempdir().unwrap();
     let folder = home.path().join("datapack-poe2/guide");
     std::fs::create_dir_all(&folder).unwrap();

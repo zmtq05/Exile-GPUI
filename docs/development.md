@@ -103,7 +103,9 @@ Remove-Item Env:RUST_LOG -ErrorAction SilentlyContinue
 | `poe1-campaign.txt` | 캠페인 가이드 진행, 사망 뒤 마을 경유, 다른 캐릭터 레벨 업 알림 |
 | `poe2-campaign-bonuses.txt` | PoE2 영구 보상 자동 체크 |
 
-알람과 미궁 안내는 로그로 움직이지 않으므로 재생 시나리오가 없습니다.
+알람은 로그에 반응하지 않아 재생 시나리오가 없습니다.
+
+PoE1 미궁은 지역 생성·입장 로그로 방 이동을 추적하지만 기본 재생 시나리오는 없습니다. 액트 가이드와 `미궁 배치 오버레이`를 켜고 미궁에서 `Tab`(기본값)을 길게 누르세요. 현재 방을 보려면 [POELAB 배치 그림과 나침반 JSON](usage.md#미궁-배치poe1)이 필요합니다. 나침반에는 난이도가 있어야 하며, 날짜가 있으면 UTC 기준 오늘이어야 합니다.
 
 가이드 데모 시나리오는 설치한 데이터 팩의 가이드 경로로 만듭니다. 변형은 `plain`, `town`(마을 왕복), `reentry`(재진입)입니다. 캐릭터명은 `TestExile`이고, 마을이 아닌 지역에 들어가면 그 지역 레벨까지 레벨 업 줄을 넣습니다.
 
@@ -116,7 +118,9 @@ cargo run -p datapack-build -- --game poe2 replay-log --pack $env:APPDATA\Exile-
 
 ### UI 스크린샷
 
-게임 없이 주요 창을 그려 `target/ui-shots/out/*.png`로 저장합니다. Windows 스크립트는 시작할 때 이름이 `exile-gpui`인 프로세스를 모두 강제 종료하므로, 쓰고 있는 앱은 먼저 트레이의 `종료`로 끄세요(강제 종료는 저장 단계를 건너뛸 수 있습니다). 이름을 넘기면 그 장면만 그립니다. CI의 [UI 스크린샷](../.github/workflows/ui-shots.yml)도 같은 갤러리를 씁니다.
+게임 없이 주요 창을 그려 `target/ui-shots/out/*.png`로 저장합니다. 이름을 넘기면 그 장면만 그립니다. CI의 [UI 스크린샷](../.github/workflows/ui-shots.yml)도 같은 갤러리를 씁니다.
+
+Windows 스크립트는 시작할 때 이 작업 트리의 `target/` 아래에서 실행 중인 `exile-gpui.exe`만 강제 종료합니다. 저장하지 않은 작업을 잃을 수 있으니 해당 앱은 먼저 트레이의 `종료`로 닫으세요. 설치본은 켜 둬도 됩니다.
 
 ```powershell
 .\tools\ui-shots.ps1                 # Windows
