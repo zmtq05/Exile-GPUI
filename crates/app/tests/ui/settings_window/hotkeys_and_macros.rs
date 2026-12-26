@@ -439,6 +439,35 @@ fn chat_macro_rows_label_the_short_press_and_the_menu_entries() {
 }
 
 #[test]
+fn right_release_during_left_drag_keeps_chat_command_order() {
+    let (mut opened, _dir, path) =
+        open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::ChatMacros);
+    let cx = &mut *opened.cx;
+    let start = cx
+        .debug_bounds("settings-chat-cmd-0-1-handle")
+        .unwrap()
+        .center();
+    let end = cx
+        .debug_bounds("settings-chat-group-0-cmd-0:/hideout")
+        .unwrap()
+        .center();
+    let modifiers = Modifiers::default();
+    cx.simulate_mouse_down(start, MouseButton::Left, modifiers);
+    cx.simulate_mouse_move(end, MouseButton::Left, modifiers);
+    cx.update(|_, cx| assert!(cx.has_active_drag()));
+    cx.simulate_mouse_down(end, MouseButton::Right, modifiers);
+    cx.simulate_mouse_up(end, MouseButton::Right, modifiers);
+    cx.simulate_mouse_up(gpui::Point::default(), MouseButton::Left, modifiers);
+    cx.run_until_parked();
+    assert!(opened.shows("settings-chat-group-0-cmd-0:/hideout"));
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(
+        saved.chat_macros.groups[0].commands,
+        ["/hideout", "/guild", "/heist"]
+    );
+}
+
+#[test]
 fn moving_a_command_or_a_group_saves_the_new_order() {
     let (mut opened, _dir, path) =
         open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::ChatMacros);

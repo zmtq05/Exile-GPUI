@@ -197,6 +197,12 @@ pub(super) fn drop_target(
                 (false, false) => style.border_r(zero).pr(line),
             }
         })
+        .capture_any_mouse_up(|event, window, cx| {
+            // 순서 변경은 손잡이를 잡은 왼쪽 버튼을 놓을 때만 확정한다.
+            if event.button != gpui::MouseButton::Left {
+                cx.stop_active_drag(window);
+            }
+        })
         .on_drop(cx.listener(move |this, dragged: &DraggedRow, window, cx| {
             if dragged.group == drop_group && dragged.index != index {
                 on_move(this, dragged.index, index, window, cx);
