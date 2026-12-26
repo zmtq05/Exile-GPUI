@@ -223,6 +223,21 @@ fn revert_drops_only_what_was_not_saved() {
 }
 
 #[test]
+fn scrolling_away_and_back_cancels_the_hotkey_reset_hold() {
+    let source = "[hotkeys]\nomni = 'F8'\n";
+    let (mut opened, _dir, path) = open_pending_on(source, SettingsSection::Hotkeys);
+    assert!(opened.shows("settings-omni-value:F8"));
+    scroll_during_hold(
+        &mut opened,
+        HOTKEY_RESET,
+        "settings-hotkeys-reset-fill",
+        540.,
+    );
+    assert!(opened.shows("settings-omni-value:F8"));
+    assert_eq!(std::fs::read_to_string(path).unwrap(), source);
+}
+
+#[test]
 fn restoring_hotkeys_cancels_recording_and_saves_the_defaults() {
     let source = format!(
         "[hotkeys]\nguide_prev = 'F4'\nguide_hint = ''\ntoggle_settings = 'F10'\n{}",
@@ -872,6 +887,8 @@ fn omni_key_list_unfolds_and_leads_to_the_feature_that_is_off() {
     assert!(opened.shows("settings-omni-guide-list"));
     assert!(opened.shows("settings-omni-guide-short-map"));
     assert!(opened.shows("settings-omni-guide-long-stash:꺼짐"));
+    assert!(!opened.shows("settings-omni-guide-title:누르는 동안"));
+    assert!(!opened.shows("settings-omni-guide-held-rune"));
 
     opened
         .cx
@@ -885,6 +902,14 @@ fn omni_key_list_unfolds_and_leads_to_the_feature_that_is_off() {
     assert!(!opened.shows("settings-omni-guide-list"));
 }
 
+fn expand_omni_guide(opened: &mut Opened) {
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(1200.), gpui::px(1800.)));
+    opened.cx.run_until_parked();
+    opened.click("settings-omni-guide:false");
+}
+
 #[test]
 fn omni_key_list_reads_the_saved_tree_and_betrayal_calibration() {
     use exile_app::{calibration_store::Template, omni::TemplateCache};
@@ -894,10 +919,7 @@ fn omni_key_list_reads_the_saved_tree_and_betrayal_calibration() {
     };
 
     let (mut opened, _dir, path) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Hotkeys);
-    opened
-        .cx
-        .simulate_resize(gpui::size(gpui::px(1200.), gpui::px(1800.)));
-    opened.click("settings-omni-guide:false");
+    expand_omni_guide(&mut opened);
     let tree = "settings-omni-guide-short-tree:보정 필요";
     let betrayal = "settings-omni-guide-short-betrayal:보정 필요";
     assert!(!opened.shows(tree), "상태를 받기 전에는 말하지 않는다");
@@ -937,12 +959,88 @@ fn omni_key_list_reads_the_saved_tree_and_betrayal_calibration() {
     opened.cx.run_until_parked();
     assert!(!opened.shows(tree));
     assert!(opened.shows(betrayal));
+    assert!(opened.shows("settings-omni-guide-short-regex:대상 없음"));
     assert!(opened.shows("settings-omni-guide-calibrate-in-menu"));
 
     opened.click("settings-omni-guide-short-betrayal");
     assert!(opened.shows("settings-omni-guide-list"), "갈 화면이 없다");
     opened.click("settings-omni-guide-short-tree");
     assert!(opened.shows("settings-guide-enabled"));
+}
+
+#[test]
+fn omni_regex_warns_only_when_an_enabled_list_needs_calibration() {
+    use exile_app::omni::TemplateCache;
+    use exile_core::search_strings::SearchStrings;
+
+    let (mut opened, _dir, path) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Hotkeys);
+    expand_omni_guide(&mut opened);
+    let empty = "settings-omni-guide-short-regex:대상 없음";
+    let warning = "settings-omni-guide-short-regex:보정 필요";
+    assert!(opened.shows("settings-omni-guide-short-regex"));
+    assert!(!opened.shows(empty));
+    assert!(!opened.shows(warning));
+
+    let path = path.with_file_name("search_strings.toml");
+    let source = "[[list]]\nid = 'universal'\nname = '범용'\n[[list]]\nid = 'vendor'\nname = '상점'\nenabled = false\n";
+    std::fs::write(&path, source).unwrap();
+    let mut saved = SearchStrings::parse(&path, source).unwrap();
+    let templates = TemplateCache::default();
+    let refresh = |opened: &mut Opened, saved: &SearchStrings| {
+        opened.view.update(opened.cx, |view, cx| {
+            view.update_search_calibration(saved, &templates, true, true, None, cx)
+        });
+        opened.cx.run_until_parked();
+    };
+    refresh(&mut opened, &saved);
+    assert!(opened.shows(empty));
+    assert!(!opened.shows(warning));
+    opened.click("settings-omni-guide-short-regex");
+    assert!(opened.shows("settings-search_strings-enabled"));
+    assert!(
+        opened.shows("settings-how-to-open:여는 방법: 빈 곳에서 CapsLock (고를 정규식이 있을 때)")
+    );
+
+    opened.click("settings-section-단축키");
+    saved.lists[1].enabled = true;
+    refresh(&mut opened, &saved);
+    assert!(!opened.shows(empty));
+    assert!(opened.shows(warning));
+}
+
+#[test]
+fn rune_prices_are_shown_while_held_outside_the_timed_group() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut settings = Settings {
+        game: Game::Poe2,
+        ..Settings::default()
+    };
+    settings.timing.omni_long_press_ms = 5000;
+    settings.rune_ninja.enabled = true;
+    let store = SettingsStore::new(
+        settings,
+        dir.path().join("settings.toml"),
+        dir.path().join("search_strings.toml"),
+        |_| Ok(()),
+    );
+    let mut opened = open_configured_for_game(store, SettingsSection::Hotkeys, Game::Poe2);
+    expand_omni_guide(&mut opened);
+    assert!(!opened.shows("settings-omni-guide-long-rune"));
+    let mut top = |selector: &'static str| opened.cx.debug_bounds(selector).unwrap().top();
+    let long = top("settings-omni-guide-title:길게 (5000ms)");
+    let held = top("settings-omni-guide-title:누르는 동안");
+    for row in [
+        "settings-omni-guide-long-gem-links",
+        "settings-omni-guide-long-stash",
+    ] {
+        let y = top(row);
+        assert!(long < y && y < held, "{row}");
+    }
+    assert!(held < top("settings-omni-guide-held-rune"));
+    opened.click("settings-omni-guide-held-rune");
+    assert!(
+        opened.shows("settings-how-to-open:여는 방법: 보정한 룬형성 화면에서 CapsLock 누르는 동안")
+    );
 }
 
 #[test]
@@ -954,6 +1052,22 @@ fn feature_pages_say_how_to_open_with_the_current_keys() {
     assert!(opened.shows("settings-how-to-open:여는 방법: 성유 위에서 F6 | 빠른 메뉴 (F7)"));
     opened.click("settings-section-보관함 시세");
     assert!(opened.shows("settings-how-to-open:여는 방법: 보관함 고정 칸의 아이템 위에서 F6 길게"));
+}
+
+#[test]
+fn stash_prices_explain_which_key_to_keep_holding() {
+    let (mut opened, _dir, _) = open_pending_on(
+        "[hotkeys]\nomni = 'Ctrl+F8'\n[timing]\nomni_long_press_ms = 1000\n[stash_ninja]\nenabled = true\n",
+        SettingsSection::StashNinja,
+    );
+    assert!(opened.shows(
+        "settings-how-to-open:여는 방법: 보관함 고정 칸의 아이템 위에서 Ctrl+F8 누른 뒤 Ctrl만 바로 떼고 F8 길게"
+    ));
+    opened.click("settings-section-단축키");
+    expand_omni_guide(&mut opened);
+    assert!(
+        opened.shows("settings-omni-guide-title:Ctrl+F8 누른 뒤 Ctrl만 바로 떼고 F8 길게 (1000ms)")
+    );
 }
 
 #[test]
@@ -1029,6 +1143,55 @@ fn a_chat_group_records_and_clears_its_key_in_place() {
         opened.click("settings-chat-group-1-clear");
         assert!(!opened.shows("settings-recording"));
         assert!(opened.shows("settings-chat-group-1-key-value:(없음)"));
+    }
+}
+
+#[test]
+fn external_group_reorder_cancels_pending_hotkey_recording() {
+    let a = "{ name = 'A', key = 'F6', commands = ['/hideout'] }";
+    let b = "{ name = 'B', key = 'F7', commands = ['/dnd'] }";
+    let source = format!("[chat_macros]\ngroups = [{a}, {b}]\n");
+    let reordered = format!("[chat_macros]\ngroups = [{b}, {a}]\n");
+    for release_after_save in [false, true] {
+        let click_during_save = |opened: &mut Opened| {
+            let key = "settings-chat-group-0-key";
+            let position = opened.cx.debug_bounds(key).unwrap().center();
+            opened
+                .cx
+                .simulate_mouse_down(position, MouseButton::Left, Modifiers::default());
+            if release_after_save {
+                opened.settle();
+                assert_eq!(opened.cx.debug_bounds(key).unwrap().center(), position);
+            }
+            opened
+                .cx
+                .simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+            if !release_after_save {
+                assert!(opened.shows("settings-recording"));
+                opened.settle();
+            }
+        };
+        let (mut opened, _dir, path) = open_pending_on(&source, SettingsSection::Hotkeys);
+        opened
+            .cx
+            .simulate_resize(gpui::size(gpui::px(1200.), gpui::px(1800.)));
+        std::fs::write(&path, &reordered).unwrap();
+        edit_path(&mut opened, SettingKey::GuideHintHoldMs, "201");
+        assert!(opened.shows("settings-chat-group-0-key-value:F6"));
+        click_during_save(&mut opened);
+        assert!(opened.shows("settings-chat-group-0-key-value:F7"));
+        assert!(!opened.shows("settings-recording"));
+        opened.cx.simulate_keystrokes("f9");
+        let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+        let expected = Settings::parse(&path, &reordered).unwrap();
+        assert_eq!(saved.timing.guide_hint_hold_ms, 201);
+        assert_eq!(saved.chat_macros.groups, expected.chat_macros.groups);
+
+        std::fs::write(&path, format!("[chat_macros]\ngroups = [{b}]\n")).unwrap();
+        edit_path(&mut opened, SettingKey::GuideHintHoldMs, "202");
+        click_during_save(&mut opened);
+        assert!(!opened.shows("settings-chat-group-1-key"));
+        assert!(opened.shows("settings-recording"));
     }
 }
 

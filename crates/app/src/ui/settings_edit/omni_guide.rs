@@ -5,7 +5,7 @@ use exile_core::{
     item_icons,
     rune_ninja::{RUNESHAPING_CONTROLLER_ID, RUNESHAPING_ID},
     search_strings::{BETRAYAL_ID, PASSIVE_TREE_ID},
-    settings::{Feature, Settings},
+    settings::{Feature, Hotkeys, Modifiers, Settings},
     stash_ninja::Unit,
 };
 use gpui::{Context, Div, SharedString, div, prelude::*};
@@ -21,6 +21,8 @@ use crate::ui::{
 };
 
 const TITLE: &str = "만능 키로 여는 것";
+const WHILE_HELD: &str = "누르는 동안";
+const RUNESHAPING: &str = "보정한 룬형성 화면";
 const TURNED_OFF: &str = "꺼짐";
 const NEEDS_CALIBRATION: &str = "보정 필요";
 const CALIBRATE_IN_MENU: &str =
@@ -38,6 +40,7 @@ enum Picture {
 enum State {
     Ready,
     Off,
+    NoTargets,
     NeedsCalibration,
 }
 
@@ -57,10 +60,11 @@ struct Row {
 struct Rows {
     short: Vec<Row>,
     long: Vec<Row>,
+    held: Vec<Row>,
 }
 
 /// 지금 설정에서 만능 키가 실제로 여는 것. `omni::press::decide_by`의 판정을 따른다.
-fn rows(game: Game, settings: &Settings, calibrated: impl Fn(&[&str]) -> bool) -> Rows {
+fn rows(game: Game, settings: &Settings, calibration: impl Fn(Option<&str>) -> State) -> Rows {
     let feature_row = |id, picture, target, opens, feature: Feature, section| Row {
         id,
         picture,
@@ -75,16 +79,14 @@ fn rows(game: Game, settings: &Settings, calibrated: impl Fn(&[&str]) -> bool) -
     };
     // 꺼진 기능은 보정보다 켜는 것이 먼저다. 보정이 없으면 보정하는 화면으로 가고,
     // 설정에 그런 화면이 없으면 아무 데도 가지 않는다.
-    let screen_row = |row: Row, lists: &[&str], calibrate: Option<SettingsSection>| {
-        if row.state == State::Ready && !calibrated(lists) {
-            Row {
-                state: State::NeedsCalibration,
-                section: calibrate,
-                ..row
+    let screen_row = |mut row: Row, screen: Option<&str>, calibrate: Option<SettingsSection>| {
+        if row.state == State::Ready {
+            row.state = calibration(screen);
+            if row.state == State::NeedsCalibration {
+                row.section = calibrate;
             }
-        } else {
-            row
         }
+        row
     };
     let plain = |id, picture, target, opens, section| Row {
         id,
@@ -103,7 +105,7 @@ fn rows(game: Game, settings: &Settings, calibrated: impl Fn(&[&str]) -> bool) -
             Feature::SearchStrings,
             SettingsSection::SearchStrings,
         ),
-        &[],
+        None,
         Some(SettingsSection::SearchStrings),
     );
     let stash = feature_row(
@@ -171,7 +173,7 @@ fn rows(game: Game, settings: &Settings, calibrated: impl Fn(&[&str]) -> bool) -
                             "트리 도식",
                             Some(SettingsSection::Guide),
                         ),
-                        &[PASSIVE_TREE_ID],
+                        Some(PASSIVE_TREE_ID),
                         None,
                     ),
                     screen_row(
@@ -183,7 +185,7 @@ fn rows(game: Game, settings: &Settings, calibrated: impl Fn(&[&str]) -> bool) -
                             Feature::CheatSheets,
                             SettingsSection::CheatSheets,
                         ),
-                        &[BETRAYAL_ID],
+                        Some(BETRAYAL_ID),
                         None,
                     ),
                 ],
@@ -206,6 +208,7 @@ fn rows(game: Game, settings: &Settings, calibrated: impl Fn(&[&str]) -> bool) -
                         SettingsSection::Guide,
                     ),
                 ],
+                held: vec![],
             }
         }
         Game::Poe2 => Rows {
@@ -251,34 +254,43 @@ fn rows(game: Game, settings: &Settings, calibrated: impl Fn(&[&str]) -> bool) -
                     Some(SettingsSection::Guide),
                 ),
                 stash,
-                screen_row(
-                    feature_row(
-                        "rune",
-                        Picture::Screen,
-                        "보정한 룬형성 화면 (누르는 동안)",
-                        feature::RUNE_PRICES,
-                        Feature::RuneNinja,
-                        SettingsSection::RuneNinja,
-                    ),
-                    &[if settings.prices.controller_mode {
-                        RUNESHAPING_CONTROLLER_ID
-                    } else {
-                        RUNESHAPING_ID
-                    }],
-                    Some(SettingsSection::RuneNinja),
-                ),
             ],
+            held: vec![screen_row(
+                feature_row(
+                    "rune",
+                    Picture::Screen,
+                    RUNESHAPING,
+                    feature::RUNE_PRICES,
+                    Feature::RuneNinja,
+                    SettingsSection::RuneNinja,
+                ),
+                Some(if settings.prices.controller_mode {
+                    RUNESHAPING_CONTROLLER_ID
+                } else {
+                    RUNESHAPING_ID
+                }),
+                Some(SettingsSection::RuneNinja),
+            )],
         },
     }
+}
+
+fn hold_instruction(label: &str, action: &str) -> String {
+    format!("{label} {}", hotkey::omni_hold_suffix(label, action))
 }
 
 /// 기능 화면 제목 아래에 적는 여는 방법. 단축키 칸이 이미 말하는 것은 다시 적지 않는다.
 fn how_to_open(
     section: SettingsSection,
     game: Game,
-    omni: &str,
-    menu: &str,
-) -> Option<SharedString> {
+    keys: &Hotkeys,
+    no_search_targets: bool,
+) -> Option<String> {
+    let omni = keys.omni.label();
+    let menu = keys
+        .menu_widget
+        .as_ref()
+        .map_or_else(|| hotkey::ESC_HOLD.to_owned(), |key| key.label());
     let menu = format!("{} ({menu})", feature::QUICK_MENU);
     let poe1 = game == Game::Poe1;
     let text = match section {
@@ -295,8 +307,18 @@ fn how_to_open(
         }
         SettingsSection::CheatSheets => menu,
         SettingsSection::RuneNinja if poe1 => return None,
-        SettingsSection::RuneNinja => format!("보정한 룬형성 화면에서 {omni} 길게 누르는 동안"),
-        SettingsSection::StashNinja => format!("보관함 고정 칸의 아이템 위에서 {omni} 길게"),
+        SettingsSection::RuneNinja => {
+            format!("{RUNESHAPING}에서 {}", hold_instruction(&omni, WHILE_HELD))
+        }
+        SettingsSection::StashNinja => {
+            format!(
+                "보관함 고정 칸의 아이템 위에서 {}",
+                hold_instruction(&omni, "길게")
+            )
+        }
+        SettingsSection::SearchStrings if no_search_targets => {
+            format!("빈 곳에서 {omni} (고를 정규식이 있을 때)")
+        }
         SettingsSection::SearchStrings => format!("보정한 상점이나 보관함 화면에서 {omni}"),
         SettingsSection::MapEvents
         | SettingsSection::ChatMacros
@@ -304,7 +326,7 @@ fn how_to_open(
         | SettingsSection::Hotkeys
         | SettingsSection::Advanced => return None,
     };
-    Some(format!("여는 방법: {text}").into())
+    Some(format!("여는 방법: {text}"))
 }
 
 impl SettingsWindow {
@@ -316,38 +338,34 @@ impl SettingsWindow {
         cx: &Context<Self>,
     ) -> Option<Div> {
         let keys = &self.edits.pending.pending().hotkeys;
-        let menu = keys
-            .menu_widget
-            .as_ref()
-            .map_or_else(|| hotkey::ESC_HOLD.to_owned(), |key| key.label());
-        let text = how_to_open(section, self.game(), &keys.omni.label(), &menu)?;
-        let selector = format!("settings-how-to-open:{text}");
+        let no_search_targets = section == SettingsSection::SearchStrings
+            && self.feature_on(Feature::SearchStrings)
+            && self.omni_calibration(None) == State::NoTargets;
+        let text = how_to_open(section, self.game(), keys, no_search_targets)?;
         Some(
             widgets::settings_secondary(&text, cx.global::<Theme>(), scale)
                 .flex_shrink_0()
-                .debug_selector(move || selector),
+                .debug_selector(|| format!("settings-how-to-open:{text}")),
         )
     }
 
-    fn omni_calibrated(&self, lists: &[&str]) -> bool {
+    /// 특정 화면이 없으면 정규식 목록 중 하나라도 보정되었는지 본다.
+    fn omni_calibration(&self, screen: Option<&str>) -> State {
         // 보정 상태를 아직 받지 못했으면 없다고 말하지 않는다.
         if !self.search.calibration_loaded {
-            return true;
+            return State::Ready;
         }
-        let special = [
-            PASSIVE_TREE_ID,
-            BETRAYAL_ID,
-            RUNESHAPING_ID,
-            RUNESHAPING_CONTROLLER_ID,
-        ];
-        self.search.calibration.iter().any(|(id, (need, _))| {
-            *need == CalibrationNeed::Ready
-                && if lists.is_empty() {
-                    !special.contains(&id.as_str())
-                } else {
-                    lists.contains(&id.as_str())
-                }
-        })
+        let Some(id) = screen else {
+            return match self.search_calibration_counts() {
+                (_, 0) => State::NoTargets,
+                (0, _) => State::NeedsCalibration,
+                _ => State::Ready,
+            };
+        };
+        match self.search.calibration.get(id) {
+            Some((CalibrationNeed::Ready, _)) => State::Ready,
+            Some(_) | None => State::NeedsCalibration,
+        }
     }
 
     /// `만능 키` 칸 아래의 접힌 목록.
@@ -384,18 +402,29 @@ impl SettingsWindow {
             return column;
         }
         let settings = self.edits.pending.pending();
-        let rows = rows(self.game(), settings, |lists| self.omni_calibrated(lists));
+        let rows = rows(self.game(), settings, |screen| {
+            self.omni_calibration(screen)
+        });
         let needs_menu = rows
             .short
             .iter()
             .any(|row| row.state == State::NeedsCalibration && row.section.is_none());
-        let long = format!("길게 ({}ms)", settings.timing.omni_long_press_ms);
+        let omni = settings.hotkeys.omni;
+        let chord = (omni.modifiers != Modifiers(0)).then(|| omni.label());
+        let title = |action: &str| match &chord {
+            Some(label) => hold_instruction(label, action),
+            None => action.to_owned(),
+        };
+        let ms = settings.timing.omni_long_press_ms;
+        let long = format!("{} ({ms}ms)", title("길게"));
+        let held = title(WHILE_HELD);
         column.child(
             widgets::settings_box(theme, scale)
                 .mt(theme.px(6., scale))
                 .debug_selector(|| "settings-omni-guide-list".into())
                 .children(self.omni_guide_group("짧게".into(), "short", rows.short, scale, cx))
                 .children(self.omni_guide_group(long, "long", rows.long, scale, cx))
+                .children(self.omni_guide_group(held, "held", rows.held, scale, cx))
                 .when(needs_menu, |list| {
                     list.child(
                         widgets::settings_secondary(CALIBRATE_IN_MENU, theme, scale)
@@ -415,6 +444,9 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> Vec<gpui::AnyElement> {
+        if rows.is_empty() {
+            return vec![];
+        }
         let theme = cx.global::<Theme>();
         let icons = cx.try_global::<IconSet>();
         let size = theme.px(20., scale);
@@ -426,6 +458,7 @@ impl SettingsWindow {
         // 그림이 하나도 없는 옛 데이터 팩에서는 빈 칸도 두지 않는다.
         let has_pictures = rows.iter().any(|row| picture(row.picture).is_some());
         let title = widgets::settings_secondary(&title, theme, scale)
+            .debug_selector(move || format!("settings-omni-guide-title:{title}"))
             .mt(theme.px(6., scale))
             .mb(theme.px(2., scale))
             .px(theme.px(4., scale))
@@ -438,6 +471,7 @@ impl SettingsWindow {
                 let state = match row.state {
                     State::Ready => None,
                     State::Off => Some((TURNED_OFF, theme::MUTED_TEXT)),
+                    State::NoTargets => Some(("대상 없음", theme::MUTED_TEXT)),
                     State::NeedsCalibration => Some((NEEDS_CALIBRATION, theme::WARNING_TEXT)),
                 };
                 let line = div()
@@ -516,12 +550,12 @@ mod tests {
             (true, "등급 있는 에센스 (시세가 떠 있을 때)"),
         ] {
             settings.stash_ninja.enabled = stash;
-            let rows = rows(Game::Poe1, &settings, |_| true);
+            let rows = rows(Game::Poe1, &settings, |_| State::Ready);
             let essence = find(&rows.long, "essence");
             assert_eq!((essence.target, essence.state), (target, State::Ready));
         }
         settings.cheatsheets.essence_tooltip = false;
-        let rows = rows(Game::Poe1, &settings, |_| true);
+        let rows = rows(Game::Poe1, &settings, |_| State::Ready);
         assert_eq!(find(&rows.long, "essence").state, State::Off);
     }
 
@@ -533,7 +567,7 @@ mod tests {
             (true, State::NeedsCalibration, None),
         ] {
             settings.cheatsheets.enabled = enabled;
-            let rows = rows(Game::Poe1, &settings, |_| false);
+            let rows = rows(Game::Poe1, &settings, |_| State::NeedsCalibration);
             let betrayal = find(&rows.short, "betrayal");
             assert_eq!((betrayal.state, betrayal.section), (state, section));
         }
@@ -543,19 +577,25 @@ mod tests {
     fn rune_prices_check_the_calibration_of_the_chosen_controls() {
         let mut settings = Settings::default();
         settings.rune_ninja.enabled = true;
-        let ready = |lists: &[&str]| lists == [RUNESHAPING_CONTROLLER_ID];
+        let calibration = |screen: Option<&str>| {
+            if screen == Some(RUNESHAPING_CONTROLLER_ID) {
+                State::Ready
+            } else {
+                State::NeedsCalibration
+            }
+        };
         for (controller, state) in [(false, State::NeedsCalibration), (true, State::Ready)] {
             settings.prices.controller_mode = controller;
-            let rows = rows(Game::Poe2, &settings, ready);
-            assert_eq!(find(&rows.long, "rune").state, state);
+            let rows = rows(Game::Poe2, &settings, calibration);
+            assert_eq!(find(&rows.held, "rune").state, state);
         }
     }
 
     #[test]
     fn every_item_picture_is_in_that_games_pack() {
         for game in [Game::Poe1, Game::Poe2] {
-            let rows = rows(game, &Settings::default(), |_| true);
-            for row in rows.short.iter().chain(&rows.long) {
+            let rows = rows(game, &Settings::default(), |_| State::Ready);
+            for row in rows.short.iter().chain(&rows.long).chain(&rows.held) {
                 if let Picture::Item(kind) = row.picture {
                     assert!(item_icons::kinds(game).contains(&kind), "{game:?} {kind}");
                 }

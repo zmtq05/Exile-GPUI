@@ -15,8 +15,8 @@ use exile_core::{
     datapack::Names,
     game::Game,
     search_strings::{
-        Condition, DEFAULT_SEARCH_STRINGS_TOML, Entry, EntryBody, LevelRange, List, SearchStrings,
-        UNIVERSAL_ID, default_toml,
+        Condition, Entry, EntryBody, LevelRange, List, SearchStrings, UNIVERSAL_ID, default_toml,
+        new_list_id_error,
     },
 };
 use gpui::{
@@ -33,7 +33,7 @@ use crate::omni::{CalibrationNeed, TemplateCache};
 pub(in crate::ui::settings_window) struct SearchEdits {
     inputs: [SearchInput; 8],
     lists_scroll: ScrollHandle,
-    editor_scroll: ScrollHandle,
+    pub(in crate::ui::settings_window) editor_scroll: ScrollHandle,
     string_inputs: Vec<SearchInput>,
     level_inputs: Vec<[SearchInput; 2]>,
     pub(in crate::ui::settings_window) calibration_loaded: bool,
@@ -294,7 +294,8 @@ impl ReadyState {
         self.clamp_selection();
         let same_file = match &failed.mode {
             SearchSaveMode::IfUnchanged(disk) => *disk == self.disk,
-            SearchSaveMode::Overwrite => true,
+            // 덮어쓰기는 비교할 원본이 없어 다시 확인받아야 한다.
+            SearchSaveMode::Overwrite => false,
         };
         self.status = Some(match &failed.error {
             Some(message) if same_file => SearchStatus::Error(message.clone()),
@@ -318,6 +319,14 @@ impl ReadyState {
     /// 목록 추가·복제 폼의 ID나 이름 칸에 글자가 있다. 폼을 숨겨도 추가하거나 취소할 때까지 남는다.
     fn has_add_draft(&self) -> bool {
         !self.new_id_text.is_empty() || !self.new_name_text.is_empty()
+    }
+
+    fn new_list_id_error(&self) -> Option<&'static str> {
+        new_list_id_error(&self.new_id_text, &self.draft).or_else(|| {
+            let entries = &self.duplicate_list.as_ref()?.list.entries;
+            (self.new_id_text == UNIVERSAL_ID && entries.iter().any(|entry| !entry.when.is_empty()))
+                .then_some(crate::copy::notice::CONDITIONAL_LIST_UNIVERSAL)
+        })
     }
 
     fn list(&self) -> Option<&List> {
@@ -639,6 +648,7 @@ impl From<Edit> for Action {
 pub(in crate::ui::settings_window) enum Edit {
     DeleteList(usize),
     DeleteEntry(usize, usize),
+    DeleteString(usize, gpui::EntityId),
     List(RowAction),
     Entry(RowAction),
     String(RowAction),
@@ -793,7 +803,9 @@ impl SearchEdits {
     }
 
     fn load(&mut self, store: &Entity<SettingsStore>, cx: &mut Context<SettingsWindow>) {
-        let path = store.read(cx).search_strings_file().to_path_buf();
+        let store = store.read(cx);
+        let path = store.search_strings_file().to_path_buf();
+        let game = store.running().game;
         #[cfg(test)]
         {
             self.loads += 1;
@@ -804,7 +816,7 @@ impl SearchEdits {
         self.level_inputs.clear();
         let load = cx
             .background_executor()
-            .spawn(async move { load_file(&path) });
+            .spawn(async move { load_file(&path, game) });
         self.state = LoadState::Loading(Some(cx.spawn(async move |view, cx| {
             let result = load.await;
             let _ = view.update(cx, |view, cx| {
@@ -896,12 +908,12 @@ fn search_file_errors_hide_os_and_decoder_details() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("private-dir-xyz");
     fs::write(&path, [0xff]).unwrap();
-    let message = load_file(&path).err().unwrap();
+    let message = load_file(&path, Game::Poe1).err().unwrap();
     assert_eq!(
         message,
         "정규식을 읽지 못했습니다 (UTF-8 텍스트가 아님). UTF-8로 저장하세요"
     );
-    let message = load_file(dir.path()).err().unwrap();
+    let message = load_file(dir.path(), Game::Poe1).err().unwrap();
     assert!(
         message.starts_with("정규식을 읽지 못했습니다 ("),
         "{message}"
@@ -909,13 +921,15 @@ fn search_file_errors_hide_os_and_decoder_details() {
     assert!(!message.contains("os error"), "{message}");
 }
 
-fn load_file(path: &Path) -> Result<ReadyState, String> {
+fn load_file(path: &Path, game: Game) -> Result<ReadyState, String> {
     use crate::startup_messages::search_read_error;
     let disk = read_disk(path).map_err(search_read_error)?;
-    let source = disk
-        .as_deref()
-        .map_or(Ok(DEFAULT_SEARCH_STRINGS_TOML), std::str::from_utf8)
-        .map_err(|error| search_read_error(io::Error::new(io::ErrorKind::InvalidData, error)))?;
+    let source = match disk.as_deref() {
+        Some(bytes) => std::str::from_utf8(bytes).map_err(|error| {
+            search_read_error(io::Error::new(io::ErrorKind::InvalidData, error))
+        })?,
+        None => default_toml(game),
+    };
     let loaded = SearchStrings::parse(path, source).map_err(|diag| {
         let file = path
             .file_name()
@@ -1312,6 +1326,21 @@ impl SettingsWindow {
             ready.selected_entry = None;
             ready.selected_string = None;
             cx.notify();
+        }
+    }
+
+    pub(in crate::ui::settings_window) fn search_reorder_target(&self) -> Option<SearchTarget> {
+        let LoadState::Ready(ready) = &self.search.state else {
+            return None;
+        };
+        let list = ready.selected_list?;
+        match ready.reorder {
+            RowGroup::List => Some(SearchTarget::List(list)),
+            RowGroup::Entry => Some(SearchTarget::Entry {
+                list,
+                entry: ready.selected_entry?,
+            }),
+            RowGroup::String => None,
         }
     }
 

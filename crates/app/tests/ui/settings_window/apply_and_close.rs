@@ -193,6 +193,66 @@ fn an_edit_writes_only_its_key_and_applies_without_restart() {
 }
 
 #[test]
+fn unrelated_save_keeps_the_command_draft_of_an_unchanged_group() {
+    let (mut opened, _dir, path) =
+        open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::ChatMacros);
+    opened.click("settings-chat-group-0-cmd-input");
+    opened.cx.simulate_input("/oos");
+    std::fs::write(&path, CHAT_MACRO_SETTINGS.replace("사용자", "외부 변경")).unwrap();
+    opened.click("settings-section-고급");
+    opened.click("settings-copy_wait_ms-plus");
+    assert_eq!(opened.outcomes.take(), [ApplyResult::Applied]);
+
+    opened.click("settings-section-채팅 명령");
+    assert!(opened.shows("settings-chat-group-1-name-value:외부 변경"));
+    assert!(opened.shows("settings-chat-group-0-cmd-value:/oos"));
+    opened.click("settings-close");
+    assert!(opened.shows("settings-close-warning"));
+}
+
+#[test]
+fn command_drafts_follow_only_unique_groups_after_an_external_reorder() {
+    let groups = |names: &str| {
+        let rows = names
+            .chars()
+            .map(|name| format!("{{name='{name}'}}"))
+            .collect::<Vec<_>>();
+        format!("[chat_macros]\ngroups = [{}]\n", rows.join(", "))
+    };
+    for (source, changed) in [("AB", "BAB"), ("ABB", "BA")] {
+        let (mut opened, _dir, path) =
+            open_pending_on(&groups(source), SettingsSection::ChatMacros);
+        opened.click("settings-chat-group-0-cmd-input");
+        opened.cx.simulate_input("/oos");
+        opened.click(CMD_INPUT);
+        opened.cx.simulate_input("/exit");
+        std::fs::write(&path, groups(changed)).unwrap();
+        opened.click("settings-section-고급");
+        opened.click("settings-copy_wait_ms-plus");
+        opened.click("settings-section-채팅 명령");
+        assert!(opened.shows("settings-chat-group-0-cmd-value:"));
+        assert!(opened.shows("settings-chat-group-1-cmd-value:/oos"));
+        if changed == "BAB" {
+            assert!(opened.shows("settings-chat-group-2-cmd-value:"));
+        }
+        opened.click(CMD_INPUT);
+        opened.cx.simulate_keystrokes("enter");
+        let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved.chat_macros.groups[1].name, "A");
+        assert_eq!(saved.chat_macros.groups[1].commands, ["/oos"]);
+        assert!(opened.shows("settings-unassigned-command:/exit"));
+        assert!(!opened.cx.simulate_close());
+        opened.cx.run_until_parked();
+        assert!(opened.shows("settings-close-warning"));
+        opened.click("settings-close-keep");
+        opened.click("settings-unassigned-command:/exit");
+        opened.cx.simulate_keystrokes("ctrl-a backspace");
+        assert!(!opened.shows("settings-unassigned-command:/exit"));
+        assert!(!opened.shows("settings-unassigned-command:"));
+    }
+}
+
+#[test]
 fn restart_waits_for_unsubmitted_list_entries() {
     let (mut opened, _dir, path) = open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::Advanced);
     edit_path(&mut opened, SettingKey::DatapackDir, "restart-pack");
@@ -556,26 +616,47 @@ fn custom_poe1_guide_is_checked_before_restart_and_can_be_retried() {
 
 #[test]
 fn a_guide_folder_inside_the_managed_pack_is_rejected() {
-    let (mut opened, dir, path) = open_pending_on(NO_RUNNING_GAME, SettingsSection::Advanced);
-    let pack = dir.path().join("datapack");
-    write_guide_pack_fixture(&pack);
+    let disabled = format!("{NO_RUNNING_GAME}[guide]\nenabled = false\n");
+    let poe2 = format!("{NO_RUNNING_GAME}game_dir = 'Path of Exile 2'\n");
+    for (source, folder) in [
+        (NO_RUNNING_GAME, "datapack/guide"),
+        (disabled.as_str(), "datapack/guide"),
+        (disabled.as_str(), "datapack/guide/new"),
+        (poe2.as_str(), "datapack-poe2/guide"),
+    ] {
+        let (mut opened, dir, path) = open_pending_on(source, SettingsSection::Advanced);
+        write_guide_pack_fixture(&dir.path().join("datapack"));
+        let folder = dir.path().join(folder);
+        edit_path(&mut opened, SettingKey::GuideDir, folder.to_str().unwrap());
+        opened.click("settings-apply");
 
-    edit_path(
-        &mut opened,
-        SettingKey::GuideDir,
-        pack.join("guide").to_str().unwrap(),
-    );
+        assert!(
+            matches!(&opened.outcomes.take()[..], [ApplyResult::SaveFailed(message)] if message.contains("데이터 팩 밖"))
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+
+        edit_path(&mut opened, SettingKey::GuideDir, "");
+        assert!(!opened.shows("settings-apply-error"));
+        assert!(!opened.shows("settings-apply-band"));
+    }
+}
+
+#[test]
+fn inherited_tree_shortcut_does_not_block_applying_a_folder() {
+    let source = format!("{NO_RUNNING_GAME}[hotkeys]\nomni = 'P'\n");
+    let (mut opened, dir, path) = open_pending_on(&source, SettingsSection::Advanced);
+    assert!(!opened.shows("settings-apply-band"));
+    let folder = dir.path().to_str().unwrap();
+    edit_path(&mut opened, SettingKey::DatapackDir, folder);
     opened.click("settings-apply");
     opened.cx.run_until_parked();
-
-    assert!(
-        matches!(&opened.outcomes.take()[..], [ApplyResult::SaveFailed(message)] if message.contains("데이터 팩 밖"))
+    assert_eq!(
+        opened.outcomes.take(),
+        [ApplyResult::RestartStarted(SettingsSection::Advanced)]
     );
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), NO_RUNNING_GAME);
-
-    edit_path(&mut opened, SettingKey::GuideDir, "");
-    assert!(!opened.shows("settings-apply-error"));
-    assert!(!opened.shows("settings-apply-band"));
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved.paths.datapack_dir, folder);
+    assert_eq!(saved.hotkeys.omni, Hotkey::parse("P").unwrap());
 }
 
 #[test]
@@ -971,4 +1052,23 @@ fn composition_updates_valid_numbers_but_hides_errors_without_saving_invalid_tex
     opened.settle();
     assert!(opened.shows("settings-apply-band"));
     assert_eq!(std::fs::read_to_string(path).unwrap(), saved);
+}
+
+#[test]
+fn external_command_append_preserves_the_draft_and_close_warning() {
+    let (mut o, _dir, path) = open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::ChatMacros);
+    o.click(CMD_INPUT);
+    o.cx.simulate_input("/oos");
+    std::fs::write(
+        &path,
+        CHAT_MACRO_SETTINGS.replace("'/dnd'", "'/dnd', '/afk'"),
+    )
+    .unwrap();
+    o.click("settings-section-고급");
+    o.click("settings-copy_wait_ms-plus");
+    o.click("settings-section-채팅 명령");
+    assert!(o.shows("settings-chat-group-1-cmd-value:/oos"));
+    assert!(!o.cx.simulate_close());
+    o.cx.run_until_parked();
+    assert!(o.shows("settings-close-warning"));
 }

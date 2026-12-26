@@ -284,6 +284,34 @@ fn open(initial: LiveSettings) -> (Opened, TempDir) {
 }
 
 impl Opened {
+    fn delete_twice_before_redraw(&mut self, selector: &'static str) {
+        let position = self.cx.debug_bounds(selector).unwrap().center();
+        self.cx.update(|window, cx| {
+            for _ in 0..2 {
+                window.dispatch_event(
+                    PlatformInput::MouseDown(MouseDownEvent {
+                        position,
+                        button: MouseButton::Left,
+                        modifiers: Modifiers::default(),
+                        click_count: 1,
+                        first_mouse: false,
+                    }),
+                    cx,
+                );
+                window.dispatch_event(
+                    PlatformInput::MouseUp(gpui::MouseUpEvent {
+                        position,
+                        button: MouseButton::Left,
+                        modifiers: Modifiers::default(),
+                        click_count: 1,
+                    }),
+                    cx,
+                );
+            }
+        });
+        self.cx.run_until_parked();
+    }
+
     fn click(&mut self, selector: &'static str) {
         let bounds = self
             .cx
@@ -679,6 +707,49 @@ fn hold_open_menu(opened: &mut Opened, selector: &'static str, ms: u64) {
         .cx
         .simulate_mouse_up(position, MouseButton::Left, modifiers);
     opened.cx.run_until_parked();
+}
+
+fn scroll_during_hold(opened: &mut Opened, button: &'static str, fill: &'static str, height: f32) {
+    use gpui::{ScrollDelta, ScrollEvent, point, px, size};
+
+    opened.cx.simulate_resize(size(px(1060.), px(height)));
+    activate(opened);
+    let scroll = |position, dy| ScrollEvent {
+        position,
+        delta: ScrollDelta::Pixels(point(px(0.), px(dy))),
+        ..Default::default()
+    };
+    opened
+        .cx
+        .simulate_event(scroll(point(px(740.), px(height / 2.)), -5000.));
+    let row = opened.cx.debug_bounds(button).unwrap();
+    let center = row.center();
+    opened.cx.simulate_event(scroll(center, 100.));
+    assert!(!opened.cx.debug_bounds(button).unwrap().contains(&center));
+    opened.cx.simulate_event(scroll(center, -100.));
+    assert_eq!(opened.cx.debug_bounds(button), Some(row));
+    opened
+        .cx
+        .simulate_mouse_down(center, MouseButton::Left, Modifiers::default());
+    advance(opened, 100);
+    opened.cx.simulate_event(scroll(center, -100.));
+    assert!(
+        opened.shows(fill),
+        "a wheel event at the bottom must keep the hold"
+    );
+    // 다시 그리기 전에 돌아와도 첫 휠 이벤트가 누르기를 취소해야 한다.
+    opened.cx.update(|window, cx| {
+        for dy in [100., -100.] {
+            window.dispatch_event(PlatformInput::Scroll(scroll(center, dy)), cx);
+        }
+    });
+    opened.cx.run_until_parked();
+    assert_eq!(opened.cx.debug_bounds(button), Some(row));
+    assert!(!opened.shows(fill));
+    advance(opened, 401);
+    opened
+        .cx
+        .simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
 }
 
 fn close_menu(opened: &mut Opened) {

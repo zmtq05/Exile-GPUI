@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     cmp::Reverse,
     collections::{HashMap, VecDeque},
     fmt::Write as _,
@@ -9,13 +10,15 @@ use std::{
 
 use toml_edit::{Array, Document, Item, RawString, Table, Value};
 
-use crate::input::bindings::ResolvedKey;
+use crate::game::Game;
+use crate::input::bindings::{BindingScope, ResolvedKey};
 use crate::state::store::{ConditionalSave, recover_backup_if_missing, save_atomic_if_matches};
 
 use super::draft::ListConflict;
-use super::fields::changed_values;
+use super::fields::{changed_values, chat_groups_to_toml};
 use super::validate::{
-    build_shared_tables, check_game_executables, checked_font_size, checked_overlay_opacity,
+    build_shared_tables, check_game_executables, check_layout_keys, checked_font_size,
+    checked_overlay_opacity,
 };
 use super::{
     AUTO_CLOSE_MINUTES_RANGE, FONT_SIZE_RANGE, GUIDE_FADE_SECONDS_RANGE, Hotkey, Hotkeys,
@@ -375,7 +378,68 @@ fn split_inline_comment(decor: &str) -> (&str, &str) {
     ("", decor)
 }
 
+// 원문과 새 목록 양쪽에서 같은 묶음을 하나로 정할 수 있을 때만 수정한다.
+// 이름이 바뀌었으면 단축키와 명령 목록이 그대로인지 확인한다.
+fn edited_group<'a>(
+    source: &str,
+    original: &Value,
+    old: &Value,
+    before: &Array,
+    after: &'a Array,
+) -> Option<(&'a Value, String)> {
+    let old = old.as_inline_table()?;
+    let name = old.get("name")?.as_str()?;
+    let key = old.get("key")?.as_str()?;
+    fn group_name(v: &Value) -> Option<&str> {
+        v.as_inline_table()?.get("name")?.as_str()
+    }
+    let unique = |matches: &dyn Fn(&Value) -> bool| {
+        let mut found = after.iter().filter(|v| matches(v));
+        let new = found.next()?;
+        (found.next().is_none() && before.iter().filter(|v| matches(v)).count() == 1).then_some(new)
+    };
+    let same_key = |v: &Value| {
+        v.as_inline_table()
+            .and_then(|g| g.get("key"))
+            .and_then(Value::as_str)
+            == Some(key)
+    };
+    let new = unique(&|v| group_name(v) == Some(name))
+        .or_else(|| unique(&|v| !key.is_empty() && group_name(v) == Some(name) && same_key(v)))
+        .or_else(|| {
+            if after.iter().any(|v| group_name(v) == Some(name)) {
+                return None;
+            }
+            let commands = old.get("commands")?.to_string();
+            let renamed = unique(&|v| {
+                same_key(v)
+                    && v.as_inline_table()
+                        .and_then(|g| g.get("commands"))
+                        .is_some_and(|c| c.to_string() == commands)
+            })?;
+            (!before.iter().any(|v| group_name(v) == group_name(renamed))).then_some(renamed)
+        })?;
+    let mut value = source[original.span()?].parse::<Value>().ok()?;
+    let table = value.as_inline_table_mut()?;
+    let mut changed = false;
+    for (field, next) in new.as_inline_table()?.iter() {
+        if old.get(field)?.to_string() == next.to_string() {
+            continue;
+        }
+        changed = true;
+        if let Some(current) = table.get_mut(field) {
+            let decor = current.decor().clone();
+            *current = next.clone();
+            *current.decor_mut() = decor;
+        } else {
+            table.insert(field, next.clone());
+        }
+    }
+    changed.then(|| (new, value.to_string()))
+}
+
 struct ArrayEntry<'a> {
+    edited: Option<String>,
     value: &'a Value,
     prefix: &'a str,
     suffix: &'a str,
@@ -384,14 +448,14 @@ struct ArrayEntry<'a> {
 }
 
 // Array의 Display는 장식에서 CR을 제거한다. 남은 값은 원문 범위로 써서
-// 줄 끝과 리터럴 표기까지 보존하고, 새 값만 TOML 문자열로 인코딩한다.
-fn edit_string_array<'a>(
-    text: &'a str,
-    old: &'a Array,
-    new: &Array,
-    normalize_key: fn(&str) -> &str,
-    out: &mut String,
-) {
+// 줄 끝과 리터럴 표기까지 보존하고, 새 값만 TOML로 인코딩한다.
+fn edit_array<'a>(text: &'a str, old: &'a Array, old_keys: &Array, new: &Array, out: &mut String) {
+    fn key(value: &Value) -> Cow<'_, str> {
+        value
+            .as_str()
+            .map_or_else(|| Cow::Owned(value.to_string()), Cow::Borrowed)
+    }
+
     let prefix = |value: &'a Value| value.decor().prefix().map_or("", |p| raw(p, text));
     let suffix = |value: &'a Value| value.decor().suffix().map_or("", |s| raw(s, text));
     let last = old.iter().last();
@@ -413,7 +477,7 @@ fn edit_string_array<'a>(
     let mut entry_prefix = first_prefix;
     let mut multiline_prefix = None;
     let mut entries = HashMap::<_, VecDeque<_>>::new();
-    for (index, value) in old.iter().enumerate() {
+    for (index, (value, old_key)) in old.iter().zip(old_keys.iter()).enumerate() {
         let next = old.get(index + 1);
         // 쉼표 뒤 같은 줄 주석은 파서가 다음 값의 prefix에 넣는다.
         let (inline_comment, next_prefix) = next.map_or((last_comment, ""), |value| {
@@ -423,22 +487,22 @@ fn edit_string_array<'a>(
             let start = entry_prefix[..lf].trim_end_matches('\r').len();
             multiline_prefix = Some(&entry_prefix[start..]);
         }
-        if let Some(key) = value.as_str() {
-            entries
-                .entry(normalize_key(key))
-                .or_default()
-                .push_back(ArrayEntry {
-                    value,
-                    prefix: entry_prefix,
-                    suffix: if next.is_some() || old.trailing_comma() {
-                        suffix(value)
-                    } else {
-                        ""
-                    },
-                    inline_comment,
-                    first: index == 0,
-                });
-        }
+        let edit = edited_group(text, value, old_key, old_keys, new);
+        entries
+            .entry(key(edit.as_ref().map_or(old_key, |(key, _)| *key)))
+            .or_default()
+            .push_back(ArrayEntry {
+                edited: edit.map(|(_, text)| text),
+                value,
+                prefix: entry_prefix,
+                suffix: if next.is_some() || old.trailing_comma() {
+                    suffix(value)
+                } else {
+                    ""
+                },
+                inline_comment,
+                first: index == 0,
+            });
         entry_prefix = next_prefix;
     }
     let (_, newline) = adjacent_line_end(text, old.span().expect("원문 배열 범위").start);
@@ -458,9 +522,8 @@ fn edit_string_array<'a>(
     out.push_str(opening_comment);
     let mut after_comment = !opening_comment.is_empty();
     for (index, value) in new.iter().enumerate() {
-        let existing = value
-            .as_str()
-            .and_then(|key| entries.get_mut(normalize_key(key)))
+        let existing = entries
+            .get_mut(key(value).as_ref())
             .and_then(VecDeque::pop_front);
         let first = index == 0;
         let prefix = match &existing {
@@ -474,11 +537,18 @@ fn edit_string_array<'a>(
             prefix
         });
         if let Some(entry) = &existing {
-            out.push_str(&text[entry.value.span().expect("원문 값 범위")]);
+            out.push_str(
+                entry
+                    .edited
+                    .as_deref()
+                    .unwrap_or_else(|| &text[entry.value.span().expect("원문 값 범위")]),
+            );
             out.push_str(entry.suffix);
         } else if let Value::String(string) = value {
             out.push_str(&string.display_repr());
         } else {
+            let mut value = value.clone();
+            value.decor_mut().clear();
             write!(out, "{value}").unwrap();
         }
         if index + 1 < new.len() || old.trailing_comma() {
@@ -495,40 +565,32 @@ fn edit_string_array<'a>(
     out.push(']');
 }
 
-fn parse_doc_hotkey(table: &Item, key: &str, default: Option<Hotkey>) -> Option<Hotkey> {
-    let Some(item) = table.get(key) else {
-        return default;
-    };
-    let text = item.as_str()?;
-    if text.is_empty() {
-        None
-    } else {
-        Hotkey::parse(text).ok()
-    }
-}
-
-/// 파일에 없으면 다른 값에서 읽는 설정들. 고치기 전 파일에서 읽은 값이다.
-#[derive(Clone, Copy)]
-struct ImpliedValues {
-    hold_layout: bool,
-    map_events: bool,
-}
-
 fn edit_settings_text(
     text: &mut String,
     edits: &[SettingEdit],
-    implied: Option<ImpliedValues>,
+    original: Option<&Settings>,
+    game: Game,
 ) -> Result<(), SettingsSaveError> {
     let document = Document::parse(text.as_str())?;
-    let edits_hotkey = |key: &str| edits.iter().any(|e| e.section == "hotkeys" && e.key == key);
-    // 예전 파일이 guide_hint와 zone_layout에 같은 키를 써 둔 경우, guide_hint만 바꿀 때
-    // 예전 zone_layout 줄이 별도 키로 깨어나지 않게 함께 비운다.
-    let clear_equal_layout = if edits_hotkey("guide_hint")
-        && !edits_hotkey("zone_layout")
-        && let Some(hotkeys) = document.get("hotkeys")
-        && let Some(file_layout) = parse_doc_hotkey(hotkeys, "zone_layout", None)
-        && Some(file_layout)
-            == parse_doc_hotkey(hotkeys, "guide_hint", Hotkeys::default().guide_hint)
+    let merged_hotkey = |key: &str, default| {
+        let edit = edits
+            .iter()
+            .rfind(|e| e.section == "hotkeys" && e.key == key);
+        let value = edit
+            .map(|e| &e.value)
+            .or_else(|| document.get("hotkeys")?.get(key)?.as_value());
+        (
+            edit.is_some(),
+            value.map_or(default, |v| Hotkey::parse(v.as_str()?).ok()),
+        )
+    };
+    let (edits_hint, hint) = merged_hotkey("guide_hint", Hotkeys::default().guide_hint);
+    let (edits_layout, layout) = merged_hotkey("zone_layout", None);
+    // 파일에 키가 있는데 읽을 때 비워졌다면 예전 공용 키다. 모아 보기 키를 바꿔도 되살리지 않는다.
+    let clear_equal_layout = if edits_hint
+        && !edits_layout
+        && layout.is_some()
+        && original.is_some_and(|s| s.hotkeys.zone_layout.is_none())
     {
         Some(SettingEdit {
             section: "hotkeys",
@@ -536,13 +598,18 @@ fn edit_settings_text(
             value: Value::from(""),
         })
     } else {
+        // 바깥에서 바꾼 키와 합친 결과도 공용 키로 해석되기 전에 검사한다.
+        if edits_hint || edits_layout {
+            check_layout_keys(hint, layout)
+                .map_err(|error| SettingsSaveError::Binding(error, game))?;
+        }
         None
     };
     // hold_view.zone_layout이 없으면 배치도 키에서 읽으므로, 키를 바꾸기 전에 지금 값을 적는다.
-    let pinned_hold_layout = implied
-        .map(|implied| implied.hold_layout)
+    let pinned_hold_layout = original
+        .map(|s| s.hold_view.zone_layout)
         .filter(|_| {
-            (edits_hotkey("guide_hint") || edits_hotkey("zone_layout"))
+            (edits_hint || edits_layout)
                 && document
                     .get("hold_view")
                     .and_then(|table| table.get("zone_layout"))
@@ -557,7 +624,7 @@ fn edit_settings_text(
             value: Value::from(value),
         });
     // map_events.enabled가 없으면 켠 알림에서 읽으므로, 알림을 바꾸기 전에 지금 값을 적는다.
-    let pinned_map_events = implied
+    let pinned_map_events = original
         .filter(|_| {
             edits.iter().any(|e| e.section == "map_events")
                 && !edits
@@ -568,10 +635,10 @@ fn edit_settings_text(
                     .and_then(|table| table.get("enabled"))
                     .is_none()
         })
-        .map(|implied| SettingEdit {
+        .map(|s| SettingEdit {
             section: "map_events",
             key: "enabled",
-            value: Value::from(implied.map_events),
+            value: Value::from(s.map_events.enabled),
         });
     let (_, newline) = adjacent_line_end(text, text.len());
     let mut patches = Vec::with_capacity(edits.len());
@@ -595,10 +662,7 @@ fn edit_settings_text(
         };
         let value = item.and_then(|table| table.get(edit.key));
 
-        if item
-            .and_then(|table| table.get(edit.key))
-            .is_some_and(Item::is_array_of_tables)
-        {
+        if value.is_some_and(Item::is_array_of_tables) {
             return Err(SettingsSaveError::ChatGroupTables);
         }
         if let Some(value) = value {
@@ -608,7 +672,16 @@ fn edit_settings_text(
                 && old.iter().all(Value::is_str)
                 && new.iter().all(Value::is_str)
             {
-                edit_string_array(text, old, new, |key| key, &mut replacement);
+                edit_array(text, old, old, new, &mut replacement);
+            } else if edit.section == "chat_macros"
+                && edit.key == "groups"
+                && let Some(settings) = original
+                && let (Some(old), Some(new)) = (value.as_array(), edit.value.as_array())
+                && new.iter().all(Value::is_inline_table)
+            {
+                // 편집기가 아는 필드만 같은 형식으로 견주고, 남은 묶음은 모르는 필드까지 원문을 쓴다.
+                let keys = chat_groups_to_toml(&settings.chat_macros.groups);
+                edit_array(text, old, &keys, new, &mut replacement);
             } else if item.is_some_and(Item::is_inline_table) {
                 write!(replacement, "{}", inline_value(&edit.value)).unwrap();
             } else {
@@ -710,32 +783,55 @@ fn edit_settings_text(
 fn save_with_retry(
     path: &Path,
     edits: &[SettingEdit],
+    game: Game,
     check_file: impl Fn(&Settings) -> Result<(), SettingsSaveError>,
     validate: impl Fn(&mut Settings) -> Result<(), SettingsSaveError>,
 ) -> Result<Settings, SettingsSaveError> {
     for _ in 0..2 {
         recover_backup_if_missing(path).map_err(SettingsSaveError::Backup)?;
-        let (original, implied) = match fs::read_to_string(path) {
+        let (original, previous) = match fs::read_to_string(path) {
             Ok(text) => {
                 let old =
                     Settings::parse(path, &text).map_err(SettingsSaveError::InvalidSettings)?;
                 check_file(&old)?;
-                let implied = ImpliedValues {
-                    hold_layout: old.hold_view.zone_layout,
-                    map_events: old.map_events.enabled,
-                };
-                (Some(text), Some(implied))
+                (Some(text), Some(old))
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => (None, None),
             Err(error) => return Err(SettingsSaveError::Read(error)),
         };
-        let mut text = original
-            .as_deref()
-            .unwrap_or(DEFAULT_SETTINGS_TOML)
-            .to_owned();
-        edit_settings_text(&mut text, edits, implied)?;
-        let mut parsed =
-            Settings::parse(path, &text).map_err(SettingsSaveError::InvalidSettings)?;
+        let apply = |edits: &[SettingEdit]| -> Result<_, SettingsSaveError> {
+            let mut text = original
+                .as_deref()
+                .unwrap_or(DEFAULT_SETTINGS_TOML)
+                .to_owned();
+            edit_settings_text(&mut text, edits, previous.as_ref(), game)?;
+            let parsed =
+                Settings::parse(path, &text).map_err(SettingsSaveError::InvalidSettings)?;
+            Ok((text, parsed))
+        };
+        let (mut text, mut parsed) = apply(edits)?;
+        // 다른 설정을 바꿨는데 파일에 적힌 예전 힌트 키가 되살아나면, 공유 배치도 키까지
+        // 기존 단축키 편집 경로로 함께 정리한다. 생략한 기본 키는 계속 생략한다.
+        if previous
+            .as_ref()
+            .is_some_and(|old| old.hotkeys.guide_hint.is_none())
+            && parsed.hotkeys.guide_hint.is_some()
+            && !edits
+                .iter()
+                .any(|e| e.section == "hotkeys" && e.key == "guide_hint")
+            && Document::parse(text.as_str())?
+                .get("hotkeys")
+                .and_then(|table| table.get("guide_hint"))
+                .is_some()
+        {
+            let mut pinned = edits.to_vec();
+            pinned.push(SettingEdit {
+                section: "hotkeys",
+                key: "guide_hint",
+                value: Value::from(""),
+            });
+            (text, parsed) = apply(&pinned)?;
+        }
         validate(&mut parsed)?;
         let expected = original.as_deref().map(str::as_bytes);
         if save_atomic_if_matches(path, expected, text.as_bytes())? == ConditionalSave::Saved {
@@ -747,7 +843,7 @@ fn save_with_retry(
 
 /// 원문의 다른 값을 보존하며 편집한 설정을 원자적으로 저장하고, 재해석 결과를 돌려준다.
 pub fn save_edits(path: &Path, edits: &[SettingEdit]) -> Result<Settings, SettingsSaveError> {
-    save_with_retry(path, edits, |_| Ok(()), |_| Ok(()))
+    save_with_retry(path, edits, Game::default(), |_| Ok(()), |_| Ok(()))
 }
 
 /// 바꾼 키만 최신 파일에 병합하고, 바꾼 값과 병합된 단축키를 확인한 뒤 저장한다.
@@ -768,22 +864,29 @@ pub fn save_settings(
         }
         Ok(())
     };
-    save_with_retry(path, &changed_edits(base, pending), check_file, |parsed| {
-        parsed.game = base.game;
-        if changed_values(base, pending).any(|(key, value)| key.value(parsed) != value) {
-            return Err(SettingsSaveError::Mismatch);
-        }
-        parsed.check_for_apply(&resolve)
-    })
+    save_with_retry(
+        path,
+        &changed_edits(base, pending),
+        base.game,
+        check_file,
+        |parsed| {
+            parsed.game = base.game;
+            if changed_values(base, pending).any(|(key, value)| key.value(parsed) != value) {
+                return Err(SettingsSaveError::Mismatch);
+            }
+            parsed.check_for_apply(base, &resolve)
+        },
+    )
 }
 
 impl Settings {
     pub fn check_for_apply(
         &self,
+        base: &Settings,
         resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
     ) -> Result<(), SettingsSaveError> {
         check_game_executables(self)?;
-        build_shared_tables(self, self.game, resolve)
+        build_shared_tables(self, self.game, BindingScope::Changes(base), resolve)
             .map_err(|error| SettingsSaveError::Binding(error, self.game))
     }
 }

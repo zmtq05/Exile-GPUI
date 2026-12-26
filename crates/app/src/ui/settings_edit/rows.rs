@@ -407,7 +407,7 @@ impl SettingsWindow {
                         format!("{prefix}-delete"),
                         ready,
                         cx,
-                        move |this, cx| this.delete_text_row(list, index, cx),
+                        self.delete_text_row(list, index),
                     ));
                 reorder::drop_target(
                     dragged.measure(row),
@@ -680,8 +680,8 @@ impl SettingsWindow {
     ) -> Div {
         let theme = cx.global::<Theme>();
         let settings = self.edits.pending.pending();
-        let (value, name) = match target {
-            HotkeyTarget::Setting(key) => (key.hotkey(settings), key.name().to_owned()),
+        let (value, name, group_id) = match target {
+            HotkeyTarget::Setting(key) => (key.hotkey(settings), key.name().to_owned(), None),
             HotkeyTarget::ChatGroup(index) => (
                 settings
                     .chat_macros
@@ -689,6 +689,7 @@ impl SettingsWindow {
                     .get(index)
                     .and_then(|group| group.key),
                 format!("chat-group-{index}"),
+                settings.chat_macros.id(index),
             ),
         };
         let label = value.map(|key| key.label());
@@ -724,6 +725,11 @@ impl SettingsWindow {
             None => widgets::KeyFace::Key(label.as_deref()),
         };
         let group = SharedString::from(format!("key-box-{name}"));
+        // 누른 뒤 그룹이 바뀌면 새 칸이 누름을 이어받지 않게 한다. 다시 그리기 전의 클릭도 거른다.
+        let id = group_id.map_or_else(|| name.clone(), |id| format!("{id:?}"));
+        let current = move |view: &Self| {
+            group_id.is_none_or(|id| view.edits.pending.pending().chat_macros.group(id).is_some())
+        };
         let focus = move |style: gpui::StyleRefinement| style.border_color(theme::FOCUS_BORDER);
         let narrow = size == KeyBox::Narrow;
         let key = widgets::settings_key(face, may_be_empty(target), theme, scale)
@@ -743,9 +749,13 @@ impl SettingsWindow {
             })
             .debug_selector(move || selector)
             .pressable(
-                SharedString::from(name.clone()),
+                id.clone(),
                 ready,
-                cx.listener(move |this, _, window, cx| this.record_hotkey(target, window, cx)),
+                cx.listener(move |this, _, window, cx| {
+                    if current(this) {
+                        this.record_hotkey(target, window, cx);
+                    }
+                }),
             )
             .when(ready, |key| key.tab_index(0).focus_visible(focus));
         div()
@@ -756,17 +766,16 @@ impl SettingsWindow {
             .when(clear, |key| {
                 key.child(
                     widgets::settings_key_clear(group, theme, scale)
-                        .debug_selector({
-                            let name = name.clone();
-                            move || format!("settings-{name}-clear")
-                        })
+                        .debug_selector(move || format!("settings-{name}-clear"))
                         .pressable(
-                            SharedString::from(format!("{name}-clear")),
+                            format!("{id}-clear"),
                             ready,
                             cx.listener(move |this, _, _, cx| {
                                 // 아래 칸까지 눌려 기록이 시작되지 않게 한다.
                                 cx.stop_propagation();
-                                this.clear_hotkey(target, cx);
+                                if current(this) {
+                                    this.clear_hotkey(target, cx);
+                                }
                             }),
                         )
                         .border(theme::border_width(scale))
@@ -1094,7 +1103,17 @@ impl SettingsWindow {
                 .items_center()
                 .gap(theme.px(8., scale))
                 .children(label.map(|label| {
-                    self.setting_label(label, value_help(key, self.game()), theme, scale)
+                    let (label, help) = if key == RuneNinjaTroubleshoot
+                        && !self.rune_debug_available()
+                    {
+                        (
+                            "문제 해결 모드",
+                            Some("현재 만능 키로는 진단을 열 수 없습니다. 만능 키를 변경하세요."),
+                        )
+                    } else {
+                        (label, value_help(key, self.game()))
+                    };
+                    self.setting_label(label, help, theme, scale)
                         .when(has_message, |label| label.flex_shrink_0())
                 }))
                 .children(message);
@@ -1179,14 +1198,14 @@ pub(super) fn value_help(key: SettingKey, game: Game) -> Option<&'static str> {
         MapInfoMinQuantity | MapInfoMinRarity | MapInfoMinPackSize => {
             "단위는 %입니다. 0(끔)이면 검사하지 않습니다."
         }
-        LookaheadSteps => {
-            "지역에 들어오면 현재 단계부터 다음 몇 페이지까지 확인해 완료 조건에 맞는 단계로 자동 이동합니다."
-        }
+        LookaheadSteps => super::super::LOOKAHEAD_HELP,
         GuideDir => {
             "경로를 비워 두고 ‘폴더 열기’로 연 기본 폴더에 act-1.toml만 넣으면 1막만 바뀌고 나머지 막은 데이터 팩에서 읽습니다. 경로를 직접 지정하면 해당 폴더만 읽고 빠진 막은 채우지 않습니다."
         }
         Tolerance => "보정 이미지와 비교할 때 허용할 화면 오차입니다.",
-        CopyWaitMs => "아이템 정보를 복사한 뒤 클립보드를 읽기까지 기다리는 시간입니다.",
+        CopyWaitMs => {
+            "클립보드 변경 대기와 읽기 재시도를 합친 최대 시간입니다. 아이템 정보가 복사되면 바로 읽습니다."
+        }
         PasteDelayMs => "정규식을 붙여넣을 때 다음 입력 전까지 기다리는 시간입니다.",
         WheelThrottleMs => "연달아 돌린 휠을 새 붙여넣기로 처리하는 최소 간격입니다.",
         GuideHintHoldMs => {

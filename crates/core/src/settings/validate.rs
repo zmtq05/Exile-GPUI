@@ -9,7 +9,7 @@ use crate::chat_macros::{
 };
 use crate::game::Game;
 use crate::guide::{particle::choose, placeholder::Particle};
-use crate::input::bindings::{BindingError, ResolvedKey, build_tables_focused};
+use crate::input::bindings::{BindingError, BindingScope, ResolvedKey, build_tables_for};
 use crate::map_tracker::LeagueMechanic;
 use crate::names;
 
@@ -309,7 +309,19 @@ impl Settings {
         last_edited: Option<SettingKey>,
         resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
     ) -> Vec<FieldError> {
-        validate_for_game(self, game, last_edited, resolve)
+        validate_for_game(self, game, BindingScope::All, last_edited, resolve)
+    }
+
+    /// 다른 게임에서 저장한 트리 단축키를 유지한 채 나머지 설정을 편집할 수 있다.
+    pub fn validate_edits_for_game(
+        &self,
+        base: &Settings,
+        game: Game,
+        last_edited: Option<SettingKey>,
+        resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
+    ) -> Vec<FieldError> {
+        let scope = BindingScope::Changes(base);
+        validate_for_game(self, game, scope, last_edited, resolve)
     }
 
     pub fn binding_label(&self, name: &'static str) -> Cow<'static, str> {
@@ -333,7 +345,7 @@ impl Settings {
     ) -> Option<HotkeyConflict> {
         let target_name = target.setting_name()?;
         let Err(BindingError::Conflict { first, second }) =
-            build_tables_focused(self, game, None, Some(target_name), resolve)
+            build_shared_tables(self, game, BindingScope::Target(target_name), resolve)
         else {
             return None;
         };
@@ -356,17 +368,37 @@ pub struct HotkeyConflict {
     pub particle: &'static str,
 }
 
+// 같은 키를 저장하면 다음에 읽을 때 구버전의 공용 키로 해석해 배치도 키가 사라진다.
+pub(super) fn check_layout_keys(
+    hint: Option<Hotkey>,
+    layout: Option<Hotkey>,
+) -> Result<(), BindingError> {
+    if layout.is_some() && layout == hint {
+        return Err(BindingError::Conflict {
+            first: "guide_hint",
+            second: "zone_layout",
+        });
+    }
+    Ok(())
+}
+
 pub(super) fn build_shared_tables(
     settings: &Settings,
     game: Game,
+    scope: BindingScope<'_>,
     resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
 ) -> Result<(), BindingError> {
-    build_tables_focused(settings, game, None, None, resolve).map(|_| ())
+    if !matches!(scope, BindingScope::Target(name) if name != "guide_hint" && name != "zone_layout")
+    {
+        check_layout_keys(settings.hotkeys.guide_hint, settings.hotkeys.zone_layout)?;
+    }
+    build_tables_for(settings, game, scope, resolve).map(|_| ())
 }
 
 fn validate_for_game(
     pending: &Settings,
     game: Game,
+    scope: BindingScope<'_>,
     last_edited: Option<SettingKey>,
     resolve: impl Fn(&Hotkey) -> Result<ResolvedKey, String>,
 ) -> Vec<FieldError> {
@@ -483,7 +515,7 @@ fn validate_for_game(
             warning: false,
         });
     }
-    match build_shared_tables(pending, game, resolve) {
+    match build_shared_tables(pending, game, scope, resolve) {
         Err(error @ BindingError::Resolve { setting, .. }) => {
             let key = binding_key(setting);
             errors.push(FieldError {

@@ -81,6 +81,34 @@ impl SettingsWindow {
         cx.notify();
     }
 
+    /// 진단을 켜면 실제로 Alt 조합을 받을 수 있는지 다른 단축키까지 함께 확인한다.
+    pub(super) fn rune_debug_available(&self) -> bool {
+        use exile_core::{
+            input::{ActionKey, build_tables_with_game_key_fallback},
+            settings::Modifiers,
+        };
+        let mut settings = self.edits.pending.pending().clone();
+        settings.game = self.game();
+        settings.rune_ninja.enabled = true;
+        settings.rune_ninja.troubleshoot = true;
+        let resolve = exile_platform::keys::resolve;
+        let Ok(omni) = resolve(&settings.hotkeys.omni) else {
+            return false;
+        };
+        let keys = self
+            .game_ini
+            .as_ref()
+            .map(|ini| ini.keys)
+            .unwrap_or_default();
+        build_tables_with_game_key_fallback(&settings, keys, resolve, |_| {}).is_ok_and(
+            |(_, tables)| {
+                tables[0]
+                    .get(omni.index(), omni.modifiers | Modifiers::ALT)
+                    .is_some_and(|binding| binding.action == ActionKey::RuneNinjaDebug)
+            },
+        )
+    }
+
     pub(in crate::ui::settings_window) fn rune_section(
         &self,
         scale: f32,
@@ -308,7 +336,7 @@ impl SettingsWindow {
                             format!("rune-delete-{index}"),
                             ready,
                             cx,
-                            move |this, cx| this.delete_text_row(list, index, cx),
+                            self.delete_text_row(list, index),
                         )),
                 )
             })

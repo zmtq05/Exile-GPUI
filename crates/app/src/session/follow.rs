@@ -159,15 +159,20 @@ impl Session {
         runtime.dirty = true;
     }
 
+    pub(crate) fn tracking_conflict(&self, slot: u8, name: &str) -> Option<UiNotice> {
+        let other = self.bank.tracking(name).find(|&other| other != slot)?;
+        Some(UiNotice::new(
+            "tracked-character",
+            format!("{other}번 슬롯에서 추적 중"),
+            NoticeLevel::Error,
+        ))
+    }
+
     /// 슬롯의 추적 캐릭터를 바꾼다. 빈 이름이면 다음 레벨업이 채운다.
     pub fn track_character(&mut self, slot: u8, name: &str) -> Result<(), UiNotice> {
         let name = name.trim();
-        if let Some(other) = self.bank.tracking(name).find(|&other| other != slot) {
-            return Err(UiNotice::new(
-                "tracked-character",
-                format!("{other}번 슬롯에서 추적 중"),
-                NoticeLevel::Error,
-            ));
+        if let Some(error) = self.tracking_conflict(slot, name) {
+            return Err(error);
         }
         let runtime = self.bank.slot_mut(slot)?;
         if !runtime.writable {

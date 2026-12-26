@@ -208,8 +208,9 @@ impl SettingsWindow {
             };
             let result = match clipboard {
                 Some(read) => match read.await {
-                    Some(text) => background.spawn(async move { run(Some(text)) }).await,
-                    None => Err(ImportError::NoGuide.to_string()),
+                    Ok(Some(text)) => background.spawn(async move { run(Some(text)) }).await,
+                    Ok(None) => Err(ImportError::NoGuide.to_string()),
+                    Err(_) => Err(crate::copy::notice::CLIPBOARD_READ_FAILED.to_owned()),
                 }
                 .map_err(|reason| format!("{label} 실패: {reason}")),
                 None => match background.spawn(async move { run(None) }).await {
@@ -279,8 +280,8 @@ impl SettingsWindow {
         )
     }
 
-    fn calibration_summary(&self, scale: f32, cx: &Context<Self>) -> Div {
-        let theme = cx.global::<Theme>();
+    /// 만능 키 안내와 고급 화면이 함께 쓰는 정규식 보정 수 (완료, 대상).
+    pub(super) fn search_calibration_counts(&self) -> (usize, usize) {
         use exile_core::{
             rune_ninja::{RUNESHAPING_CONTROLLER_ID, RUNESHAPING_ID},
             search_strings::{BETRAYAL_ID, PASSIVE_TREE_ID},
@@ -300,6 +301,12 @@ impl SettingsWindow {
         let ready = lists
             .filter(|(need, _)| *need == crate::omni::CalibrationNeed::Ready)
             .count();
+        (ready, total)
+    }
+
+    fn calibration_summary(&self, scale: f32, cx: &Context<Self>) -> Div {
+        let theme = cx.global::<Theme>();
+        let (ready, total) = self.search_calibration_counts();
         let summary = if !self.search.calibration_loaded {
             "정규식에서 확인".into()
         } else if total == 0 {

@@ -2,7 +2,6 @@ use exile_core::{
     datapack::Names,
     search_strings::{
         Condition, Entry, EntryBody, List, MAX_NEW_LIST_ID_CHARS, NumberRange, UNIVERSAL_ID,
-        new_list_id_error,
     },
 };
 use gpui::{Context, FocusHandle, Focusable as _, Window};
@@ -118,6 +117,17 @@ impl SettingsWindow {
             Edit::List(action) => editor.change_lists(action),
             Edit::Entry(action) => editor.change_entries(action),
             Edit::String(action) => editor.change_strings(action, window, cx),
+            Edit::DeleteString(index, row) => {
+                // 다시 그리기 전에는 다음 줄이 같은 번호를 쓸 수 있다.
+                if editor
+                    .strings_ui
+                    .get(index)
+                    .is_none_or(|field| field.entity.entity_id() != row)
+                {
+                    return;
+                }
+                editor.change_strings(RowAction::Delete(index), window, cx)
+            }
             Edit::AddForm(adding) => editor.show_add_form(adding, cx),
             Edit::AddList => editor.add_list(cx),
             Edit::AddEntry(to, kind) => editor.add_entry(to, kind, cx),
@@ -450,9 +460,7 @@ impl DraftEditor<'_> {
     }
 
     fn add_list(&mut self, cx: &mut Context<SettingsWindow>) -> Option<bool> {
-        if !self.ready.adding_list
-            || new_list_id_error(&self.ready.new_id_text, &self.ready.draft).is_some()
-        {
+        if !self.ready.adding_list || self.ready.new_list_id_error().is_some() {
             return None;
         }
         let (index, mut list, preserve_selection) = match self.ready.duplicate_list.take() {

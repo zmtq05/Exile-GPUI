@@ -60,6 +60,8 @@ mod undo;
 mod window_overrides;
 
 pub(in crate::ui) use editing::setting_label;
+
+pub const LOOKAHEAD_HELP: &str = "다음 몇 페이지까지 새로 들어간 지역을 찾을지 정합니다. 현재 지역이 이어지는 페이지는 세지 않습니다. 마을은 바로 다음 페이지나 현재 지역이 끝난 직후의 페이지에서만 찾습니다. 0이면 자동 진행을 끕니다.";
 use editing::{PresetDraft, PresetKind, SearchEdits, SettingsEdits};
 use persistence::{Commit, SearchSaveMode};
 
@@ -437,6 +439,7 @@ pub struct SettingsWindow {
     note_color_input: Entity<TextInput>,
     deleted_row: Option<undo::DeletedRow>,
     page_hold: super::widgets::HoldConfirm<page_hold::PageHold>,
+    page_hold_scroll_y: Pixels,
     map_notes: Entity<map_notes::MapNotes>,
     map_mod_query: String,
     capslock: bool,
@@ -729,6 +732,7 @@ impl SettingsWindow {
             note_color_input,
             deleted_row: None,
             page_hold: Default::default(),
+            page_hold_scroll_y: gpui::px(0.),
             focus_handle,
             rendered_text_input: None,
             character,
@@ -935,6 +939,9 @@ impl SettingsWindow {
 
     pub(crate) fn request_close(&mut self, cx: &mut Context<Self>) {
         self.finish_preset_rename(cx);
+        if self.character.read(cx).has_tracked_draft(cx) {
+            self.character.update(cx, CharacterSettings::submit_tracked);
+        }
         if self.has_unsaved_edits(cx) {
             if !self.close_armed {
                 self.close_armed = true;
@@ -962,6 +969,7 @@ impl SettingsWindow {
     // 설정 적용으로 저장되지 않는 입력은 먼저 해당 화면에서 마무리한다.
     fn has_separate_drafts(&self, cx: &App) -> bool {
         self.has_unsaved_search(cx)
+            || self.character.read(cx).has_tracked_draft(cx)
             || self.list_draft_key(cx).is_some()
             || self.notes.read(cx).has_drafts()
             || self.map_notes.read(cx).has_unsaved_changes(cx)
@@ -1001,6 +1009,11 @@ impl SettingsWindow {
     }
 
     fn discard_and_close(&mut self, cx: &mut Context<Self>) {
+        // 실제로 창이 닫히기 전에 포커스를 잃으면 입력칸이 다시 제출된다.
+        if self.character.read(cx).has_tracked_draft(cx) {
+            self.character
+                .update(cx, CharacterSettings::discard_tracked);
+        }
         self.disarm_close(cx);
         self.settings.update(cx, |settings, _| {
             settings.discard_failed_save();

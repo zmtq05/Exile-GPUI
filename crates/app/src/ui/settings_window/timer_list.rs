@@ -72,6 +72,7 @@ impl TimerList {
             cx.subscribe(&time_input, |this, _, event, cx| match event {
                 TextInputEvent::Submit => this.add(cx),
             }),
+            // 마지막 입력을 지우면 닫기 경고도 사라져야 한다.
             cx.observe(&name_input, |_, _, cx| cx.notify()),
             // 읽은 시간 미리보기가 입력 글자를 따른다.
             cx.observe(&time_input, |_, _, cx| cx.notify()),
@@ -250,6 +251,7 @@ impl TimerList {
                 div().truncate().child(timer.name.clone()),
             )
         };
+        let shown = timer.clone();
         let trash = widgets::trash_button(true, theme, scale)
             .debug_selector({
                 let id = id.clone();
@@ -258,7 +260,11 @@ impl TimerList {
             .pressable(
                 SharedString::from(id),
                 true,
-                cx.listener(move |this, _, _, cx| this.delete(index, cx)),
+                cx.listener(move |this, _, _, cx| {
+                    if this.model.read(cx).notes.timers.get(index) == Some(&shown) {
+                        this.delete(index, cx);
+                    }
+                }),
             );
         widgets::settings_card_row(theme, scale).child(
             div()

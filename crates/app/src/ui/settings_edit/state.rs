@@ -199,7 +199,15 @@ impl ChatGroupInputs {
             }
         });
         let draft_entity = cx.new(|cx| TextInput::new("", cx));
-        let draft_observer = cx.observe(&draft_entity, |_, _, cx| cx.notify());
+        let draft_observer = cx.observe(&draft_entity, |view, entity, cx| {
+            let draft = entity.read(cx);
+            if draft.text().is_empty() && !draft.is_composing() {
+                view.edits
+                    .unassigned_commands
+                    .retain(|group| group.command_draft != entity);
+            }
+            cx.notify();
+        });
         let draft_submit = cx.subscribe(&draft_entity, |view, entity, event, cx| match event {
             TextInputEvent::Submit => {
                 if let Some(index) = view
@@ -226,6 +234,7 @@ pub(in crate::ui::settings_window) struct SettingsEdits {
     pub(in crate::ui::settings_window) pending: PendingSettings,
     pub(super) inputs: Vec<EditInput>,
     pub(super) chat_group_inputs: Vec<ChatGroupInputs>,
+    pub(super) unassigned_commands: Vec<ChatGroupInputs>,
     pub(super) recording: Option<Recording>,
     /// 마지막 편집이 입력칸의 글인지. 글이 멈춘 뒤 저장한다.
     typing: bool,
@@ -261,20 +270,15 @@ impl SettingsEdits {
                 EditInput::new(key, text, numeric, cx)
             })
             .collect();
-        let chat_group_inputs = pending
-            .pending()
-            .chat_macros
-            .groups
-            .iter()
-            .map(|group| ChatGroupInputs::new(group.name.clone(), cx))
-            .collect();
         let mut edits = Self {
             pending,
             inputs,
-            chat_group_inputs,
+            chat_group_inputs: Vec::new(),
+            unassigned_commands: Vec::new(),
             recording: None,
             typing: false,
         };
+        edits.sync_chat_group_inputs(&[], cx);
         for (key, ..) in PATHS {
             edits.probe_path(key, false, cx);
         }
@@ -367,13 +371,44 @@ impl SettingsEdits {
 
     pub(in crate::ui::settings_window) fn sync_chat_group_inputs(
         &mut self,
+        previous: &[ChatGroup],
         cx: &mut Context<SettingsWindow>,
     ) {
-        let groups = self.pending.pending().chat_macros.groups.clone();
-        self.chat_group_inputs = groups
-            .into_iter()
-            .map(|group| ChatGroupInputs::new(group.name, cx))
+        let groups = &self.pending.pending().chat_macros.groups;
+        if let Some(HotkeyTarget::ChatGroup(index)) = self.recording_target()
+            && previous.get(index) != groups.get(index)
+        {
+            self.recording = None;
+        }
+        let mut inputs: Vec<_> = previous
+            .iter()
+            .zip(self.chat_group_inputs.drain(..))
             .collect();
+        for group in groups {
+            // 그룹에 영구 ID가 없어 양쪽에서 하나씩만 일치할 때 입력과 구독을 이어 쓴다.
+            let unique = |matches: &dyn Fn(&ChatGroup) -> bool| {
+                [previous, groups]
+                    .into_iter()
+                    .all(|list| list.iter().filter(|g| matches(g)).count() == 1)
+            };
+            let same_name = |g: &ChatGroup| !group.name.is_empty() && g.name == group.name;
+            let by_name = unique(&same_name);
+            let input = if (by_name || unique(&|g| g == group))
+                && let Some(index) = inputs
+                    .iter()
+                    .position(|(g, _)| *g == group || (by_name && same_name(g)))
+            {
+                inputs.swap_remove(index).1
+            } else {
+                ChatGroupInputs::new(group.name.clone(), cx)
+            };
+            self.chat_group_inputs.push(input);
+        }
+        self.unassigned_commands
+            .extend(inputs.into_iter().map(|(_, input)| input).filter(|input| {
+                let draft = input.command_draft.read(cx);
+                draft.is_composing() || !draft.text().trim().is_empty()
+            }));
     }
 
     pub(super) fn add_game_exe_name(&mut self, cx: &mut Context<SettingsWindow>) -> bool {
@@ -457,6 +492,7 @@ impl SettingsEdits {
 
     pub(super) fn revert(&mut self, cx: &mut Context<SettingsWindow>) {
         self.pending.revert();
+        self.unassigned_commands.clear();
         self.cancel_recording();
         for (key, numeric) in input_keys() {
             let text = input_text(key, numeric, self.pending.base());
@@ -471,7 +507,7 @@ impl SettingsEdits {
                 self.probe_path(key, false, cx);
             }
         }
-        self.sync_chat_group_inputs(cx);
+        self.sync_chat_group_inputs(&[], cx);
     }
 
     /// 저장을 맡은 값에 창을 맞춘다. 맡기지 않은 편집은 남기고, 편집 중인 값이 달라졌으면 `true`.
@@ -500,7 +536,7 @@ impl SettingsEdits {
             }
         }
         if before.chat_macros.groups != after.chat_macros.groups {
-            self.sync_chat_group_inputs(cx);
+            self.sync_chat_group_inputs(&before.chat_macros.groups, cx);
         }
         true
     }
@@ -625,8 +661,17 @@ impl SettingsWindow {
                 self.edits
                     .chat_group_inputs
                     .iter()
+                    .chain(&self.edits.unassigned_commands)
                     .any(|group| !group.command_draft.read(cx).text().trim().is_empty())
                     .then_some(ChatMacroGroups)
+            })
+            .or_else(|| {
+                self.timers
+                    .read(cx)
+                    .inputs()
+                    .into_iter()
+                    .any(|input| !input.read(cx).text().trim().is_empty())
+                    .then_some(ToggleAlarm)
             })
     }
 }

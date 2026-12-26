@@ -213,3 +213,32 @@ fn a_menu_ends_the_name_being_typed_so_escape_has_one_layer_to_close() {
     assert!(opened.shows("settings-preset-map-chip-p1"));
     assert!(opened.events.borrow().is_empty());
 }
+
+#[test]
+fn repeated_delete_before_redraw_keeps_the_next_command() {
+    let (mut o, _dir, path) = open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::ChatMacros);
+    o.delete_twice_before_redraw("settings-chat-group-0-cmd-0-delete");
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved.chat_macros.groups[0].commands, ["/guild", "/heist"]);
+    assert!(o.shows("settings-deleted:/hideout"));
+}
+
+#[test]
+fn repeated_delete_before_redraw_keeps_identical_executable() {
+    let source = "[paths]\ngame_exe_names = ['a.exe', 'a.exe', 'b.exe']\n";
+    let (mut o, _dir, path) = open_pending_on(source, SettingsSection::Advanced);
+    o.delete_twice_before_redraw("settings-game_exe_names-0-delete");
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved.paths.game_exe_names, ["a.exe", "b.exe"]);
+}
+
+#[test]
+fn repeated_delete_before_redraw_keeps_the_next_rune_rule() {
+    let (mut o, _dir, path) = open_rune_settings();
+    o.delete_twice_before_redraw("rune-delete-0");
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(
+        saved.rune_ninja.autocorrect,
+        exile_core::rune_ninja::default_autocorrect_entries()[1..]
+    );
+}

@@ -1,9 +1,12 @@
 //! 화면에 놓인, 길게 눌러야 실행하는 단추(R6).
 
-use gpui::{Context, Div, MouseButton, SharedString, div, prelude::*};
+use gpui::{
+    Context, Div, MouseButton, Pixels, ScrollEvent, ScrollHandle, SharedString, Window, div,
+    prelude::*,
+};
 
 use super::{
-    SettingsWindow,
+    SettingsSection, SettingsWindow,
     editing::{SearchAction, SearchEdit},
 };
 use crate::ui::{
@@ -22,12 +25,56 @@ pub(super) enum PageHold {
     DeleteCondition(usize),
 }
 
+pub(super) fn scroll_y(handle: &ScrollHandle) -> Pixels {
+    // GPUI가 그리기 전에 쌓은 휠 입력 중 경계를 넘은 만큼은 화면이 움직이지 않는다.
+    // https://github.com/zed-industries/zed/pull/64594
+    handle
+        .offset()
+        .y
+        .clamp(-handle.max_offset().y, Pixels::ZERO)
+}
+
 impl SettingsWindow {
+    pub(super) fn page_scroll_y(&self) -> Pixels {
+        let page = scroll_y(&self.content_scroll);
+        if self.section.get() == SettingsSection::SearchStrings {
+            // 조건 삭제 단추는 본문 안에서 따로 스크롤되는 편집기에 있다.
+            page + scroll_y(&self.search.editor_scroll)
+        } else {
+            page
+        }
+    }
+
+    fn page_hold_moved(&self) -> bool {
+        match self.page_hold.target() {
+            // 다시 읽기와 되돌리기는 고정된 바닥줄에 있다.
+            Some(PageHold::ReloadSearch | PageHold::RevertSearch) | None => false,
+            Some(PageHold::Hotkeys | PageHold::RuneRules | PageHold::DeleteCondition(_)) => {
+                self.page_hold_scroll_y != self.page_scroll_y()
+            }
+        }
+    }
+
+    pub(super) fn cancel_scrolled_page_hold(&mut self) -> bool {
+        self.page_hold_moved() && self.page_hold.clear()
+    }
+
+    pub(super) fn on_page_scroll(
+        &mut self,
+        _: &ScrollEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.cancel_scrolled_page_hold() {
+            cx.notify();
+        }
+    }
+
     const PAGE_HOLD: HoldOwner<Self, PageHold> = HoldOwner {
         hold: |view| &mut view.page_hold,
         generation: |_, _| 0,
         button: MouseButton::Left,
-        valid: |_, window, _| window.is_window_active(),
+        valid: |view, window, _| window.is_window_active() && !view.page_hold_moved(),
         confirmed: |view, target, window, cx| match target {
             PageHold::Hotkeys => view.restore_default_hotkeys(cx),
             PageHold::RuneRules => view.restore_default_rune_rules(cx),

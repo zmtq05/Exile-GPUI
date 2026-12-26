@@ -75,6 +75,15 @@ fn rune_ninja_alt_omni() {
         key: KeyName::CapsLock,
     });
     assert_eq!(slot(&s).unwrap().action, ActionKey::Universal);
+
+    s.hotkeys.guide_hint = None;
+    s.hotkeys.guide_next = s.hotkeys.omni;
+    for (key, scan) in [(KeyName::Tab, 0x0F), (KeyName::F(4), 0x3E)] {
+        s.hotkeys.omni.key = key;
+        let [default, _, _] = build_tables(&s, fake).unwrap();
+        assert_eq!(default.get(scan, 0).unwrap().action, ActionKey::Omni);
+        assert_eq!(default.get(scan, Modifiers::ALT), None, "{key:?}");
+    }
 }
 
 #[test]
@@ -334,6 +343,94 @@ fn omitted_hint_shortcut_preserves_the_existing_tab_binding() {
 }
 
 #[test]
+fn legacy_disabled_guide_keeps_shortcuts_after_hold_view_edit() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    let source = "[hotkeys]\nguide_hint = 'Tab'\nzone_layout = 'Tab'\ntoggle_settings = 'Tab'\n\
+                  [guide]\nenabled = false\n";
+    std::fs::write(&path, source).unwrap();
+    let check = |settings: &Settings| {
+        let (_, tables) = build_tables_with_game_key_fallback(
+            settings,
+            game_config::GameKeys::default(),
+            fake,
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(
+            tables[0].get(0x0f, 0).unwrap().action,
+            ActionKey::ToggleSettings
+        );
+        assert_eq!(tables[0].get(0x3a, 0).unwrap().action, ActionKey::Omni);
+    };
+    let parsed = Settings::parse_reporting(&path, source).unwrap();
+    check(&parsed.settings);
+    assert!(parsed.hint_warning.is_some());
+    assert_eq!(parsed.settings.hotkeys.zone_layout, None);
+    assert!(parsed.settings.hold_view.zone_layout);
+
+    let live = parsed.settings.live_settings();
+    let mut next = live.clone();
+    next.ui.font_size += 1;
+    save_live_settings(&path, &live, &next).unwrap();
+    assert!(std::fs::read_to_string(&path).unwrap().starts_with(source));
+
+    let mut pending = parsed.settings.clone();
+    pending.hold_view.notepad = false;
+    save_settings(&path, &parsed.settings, &pending, fake).unwrap();
+    let saved = Settings::parse_reporting(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    check(&saved.settings);
+    pending.ui = next.ui;
+    assert_eq!(saved.settings, pending);
+    assert!(saved.hint_warning.is_none());
+
+    let modern =
+        Settings::parse(&path, &format!("{source}[hold_view]\nnotepad = false\n")).unwrap();
+    assert!(matches!(
+        build_tables(&modern, fake),
+        Err(BindingError::Conflict {
+            first: "guide_hint",
+            second: "toggle_settings",
+        })
+    ));
+}
+
+#[test]
+fn disabling_a_chat_group_does_not_reassign_its_key_to_the_legacy_hint() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    let source = "[hotkeys]\nguide_hint = 'F5'\n[guide]\nenabled = false\n\
+                  [chat_macros]\ngroups = [{ name = '이동', key = 'F5', commands = ['/hideout'] }]\n";
+    std::fs::write(&path, source).unwrap();
+    let base = Settings::parse(&path, source).unwrap();
+    assert!(base.hotkeys.guide_hint.is_none());
+    let mut pending = base.clone();
+    pending.chat_macros.enabled = false;
+    let saved = save_settings(&path, &base, &pending, fake).unwrap();
+    assert!(
+        build_tables(&saved, fake).unwrap()[0]
+            .get(0x3f, 0)
+            .is_none()
+    );
+}
+
+#[test]
+fn legacy_hint_yields_to_wheel_exit_but_keeps_free_keys() {
+    for (key, scan, modifiers, action) in [
+        ("Esc", 0x01, 0, ActionKey::WheelExit),
+        ("Ctrl+Esc", 0x01, Modifiers::CTRL, ActionKey::GuideHint),
+        ("F5", 0x3f, 0, ActionKey::GuideHint),
+    ] {
+        let tables = configured_tables(&format!(
+            "[hotkeys]\nguide_hint = '{key}'\n[guide]\nenabled = false\n"
+        ))
+        .unwrap();
+        let wheel = &tables[Mode::Wheel as usize];
+        assert_eq!(wheel.get(scan, modifiers).unwrap().action, action);
+    }
+}
+
+#[test]
 fn same_combo_twice_is_conflict() {
     let mut s = Settings::default();
     s.hotkeys.guide_prev = Hotkey::parse("F4").unwrap();
@@ -525,6 +622,43 @@ fn poe1_tree_key_only_overrides_the_shared_shortcut_in_tree_mode() {
             second: "universal",
         })
     );
+}
+
+#[test]
+fn shared_passive_tree_key_keeps_poe1_shortcuts_working() {
+    let mut settings = Settings::default();
+    settings.hotkeys.omni = Hotkey::parse("P").unwrap();
+    assert!(matches!(
+        build_tables(&settings, fake),
+        Err(BindingError::Conflict {
+            first: "omni",
+            second: "game_passive_tree",
+        })
+    ));
+    for passive_tree in [
+        Some(settings.hotkeys.omni),
+        None,
+        Some(settings.hotkeys.guide_prev),
+    ] {
+        let keys = game_config::GameKeys {
+            passive_tree,
+            portal: None,
+        };
+        let (_, [default, tree, wheel]) =
+            build_tables_with_game_key_fallback(&settings, keys, fake, |_| {}).unwrap();
+        assert_eq!(default.get(0x19, 0).unwrap().action, ActionKey::Omni);
+        assert_eq!(wheel.get(0x19, 0), default.get(0x19, 0));
+        assert_eq!(
+            tree.get(0x19, 0),
+            Some(Binding {
+                action: ActionKey::TreeClose,
+                consume: false,
+                kind: BindingKind::Observe,
+            })
+        );
+        assert_eq!(default.get(0x3D, 0).unwrap().action, ActionKey::GuidePrev);
+        assert_eq!(default.get(0x3E, 0).unwrap().action, ActionKey::GuideNext);
+    }
 }
 
 #[test]
@@ -792,6 +926,54 @@ fn a_late_chat_key_never_runs_another_groups_command() {
 }
 
 #[test]
+fn rejected_tree_key_still_suppresses_chat_macro() {
+    let mut settings = Settings::default();
+    let passive_tree = Some(Hotkey::parse("Q").unwrap());
+    settings.chat_macros.groups[0].key = passive_tree;
+    for portal in [None, Some(Hotkey::parse("F6").unwrap())] {
+        let keys = game_config::GameKeys {
+            passive_tree,
+            portal,
+        };
+        let (used, [default, tree, wheel]) =
+            build_tables_with_game_key_fallback(&settings, keys, fake, |_| {}).unwrap();
+        assert_eq!(used.passive_tree, None);
+        assert_eq!(used.portal, portal);
+        assert_eq!(default.get(0x10, 0), None);
+        assert_eq!(wheel.get(0x10, 0), None);
+        assert_eq!(tree.get(0x10, 0).unwrap().action, ActionKey::TreePrev);
+        assert_eq!(tree.get(0x19, 0).unwrap().action, ActionKey::TreeClose);
+    }
+}
+
+#[test]
+fn chat_groups_without_available_commands_leave_keys_unbound() {
+    use exile_core::game::Game::{Poe1, Poe2};
+
+    let keys = game_config::GameKeys::default();
+    let mut settings = Settings::default();
+    settings.chat_macros.groups[0].key = Some(Hotkey::parse("F6").unwrap());
+    for (game, commands, bound) in [
+        (Poe1, vec![], false),
+        (Poe2, vec![], false),
+        (Poe1, vec!["/heist".into()], true),
+        (Poe2, vec!["/heist".into()], false),
+        (Poe2, vec!["/heist".into(), "/guild".into()], true),
+    ] {
+        settings.game = game;
+        settings.chat_macros.groups[0].commands = commands;
+        let expected = bound.then(|| Binding {
+            action: ActionKey::ChatMacro(settings.chat_macros.id(0).unwrap()),
+            consume: true,
+            kind: BindingKind::ShortLong,
+        });
+        for table in build_tables_with_game_keys(&settings, keys, fake).unwrap() {
+            assert_eq!(table.get(0x40, 0), expected, "{game:?}");
+        }
+    }
+}
+
+#[test]
 fn chat_macro_groups_bind_zero_one_and_nine_detect_duplicates_and_yield_to_game_keys() {
     use exile_core::chat_macros::ChatGroup;
     use exile_core::game_config::GameKeys;
@@ -854,6 +1036,8 @@ fn chat_macro_groups_bind_zero_one_and_nine_detect_duplicates_and_yield_to_game_
     assert_eq!(errors[0].key, Some(SettingKey::ChatMacroGroups));
     assert!(errors[0].message.contains("그룹 0"));
     assert!(errors[0].message.contains("그룹 1"));
+    dup.chat_macros.groups[1].commands.clear();
+    assert_eq!(validate(&dup, None, fake), errors);
 
     let game_keys = GameKeys {
         portal: Some(Hotkey::parse("F5").unwrap()),

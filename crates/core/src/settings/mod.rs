@@ -893,7 +893,7 @@ impl Settings {
         Self::parse_reporting(file, text).map(|parsed| parsed.settings)
     }
 
-    /// 시작할 때만 건너뛴 키와, 기존 단축키를 보존하느라 배정하지 않은 그림 힌트를 알린다.
+    /// 시작할 때 건너뛴 키와 기존 단축키를 보존하느라 비운 키를 알린다.
     pub fn parse_reporting(file: &Path, text: &str) -> Result<ParsedSettings, Diagnostic> {
         let diagnostic = |e: toml::de::Error| {
             let start = e.span().map_or(0, |s| s.start);
@@ -916,6 +916,7 @@ impl Settings {
         };
         let hint_explicit = explicit("hotkeys", "guide_hint");
         let layout_explicit = explicit("hotkeys", "zone_layout");
+        let legacy = !root.get_ref().contains_key("hold_view");
         let hold_layout_explicit = explicit("hold_view", "zone_layout");
         let groups_explicit = explicit("chat_macros", "groups");
         let map_events_explicit = explicit("map_events", "enabled");
@@ -945,16 +946,6 @@ impl Settings {
         {
             settings.hotkeys.zone_layout = None;
         }
-        let hint_warning = if !hint_explicit
-            && crate::input::ActionKey::GuideHint.enabled(&settings)
-            && let Some(hint) = settings.hotkeys.guide_hint
-            && crate::input::bindings::conflicts_with_default_hint(&settings, hint)
-        {
-            settings.hotkeys.guide_hint = None;
-            Some("기존 Tab 단축키를 유지하기 위해 모아 보기 키를 배정하지 않았습니다")
-        } else {
-            None
-        };
         // 기본 채팅 그룹은 파일에 없어도 생기므로, 이미 쓰는 키는 넘겨주지 않는다.
         let mut group_warning = None;
         if !groups_explicit
@@ -970,6 +961,23 @@ impl Settings {
                 .enabled
                 .then_some("기존 F5 단축키를 유지하기 위해 빠른 이동에는 키를 배정하지 않았습니다");
         }
+        // 모아 보기가 없던 버전에서는 가이드를 끄면 힌트 키를 다른 기능에 쓸 수 있었다.
+        let hint_warning = if (!hint_explicit || (legacy && !settings.guide.enabled))
+            && crate::input::ActionKey::GuideHint.enabled(&settings)
+            && let Some(hint) = settings.hotkeys.guide_hint
+            && crate::input::bindings::conflicts_with_hint(&settings, hint)
+        {
+            settings.hotkeys.guide_hint = None;
+            Some(
+                if hint.key == KeyName::Tab && hint.modifiers == Modifiers(0) {
+                    "기존 Tab 단축키를 유지하기 위해 모아 보기 키를 배정하지 않았습니다"
+                } else {
+                    "기존 단축키와 겹쳐 모아 보기 키를 배정하지 않았습니다"
+                },
+            )
+        } else {
+            None
+        };
         Ok(ParsedSettings {
             settings,
             hint_warning,

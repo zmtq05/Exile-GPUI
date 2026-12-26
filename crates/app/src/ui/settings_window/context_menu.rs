@@ -6,13 +6,14 @@ use exile_core::{
     state::DEFAULT_PRESET_ID,
 };
 use gpui::{
-    App, ClickEvent, Context, Div, MouseButton, MouseDownEvent, Pixels, Point, SharedString,
-    Stateful, Window, div, point, prelude::*, px,
+    App, ClickEvent, Context, Div, MouseButton, MouseDownEvent, Point, SharedString, Stateful,
+    Window, div, point, prelude::*, px,
 };
 
 use super::{
     SettingsWindow,
     editing::{PresetKind, RowAction, SearchAction, SearchEdit, SearchTarget, chat_group_title},
+    page_hold::scroll_y,
     qol::note_tab_title,
 };
 use crate::copy::{action, menu, overlay_name, preset, status};
@@ -107,7 +108,7 @@ pub(super) struct MenuHoldTarget {
 
 impl MenuHoldTarget {
     fn is_current(self, view: &SettingsWindow, cx: &App) -> bool {
-        view.menu_hold_scroll_y == view.menu_scroll_y()
+        view.menu_hold_scroll_y == scroll_y(&view.menu_scroll)
             && self.slot_delete.is_none_or(|(number, expected)| {
                 view.session.read(cx).session.slot_delete_action(number) == Some(expected)
             })
@@ -165,20 +166,6 @@ fn neighbors(index: usize, count: usize) -> [Option<usize>; 2] {
     ]
 }
 
-/// 정규식 화면은 고른 것을 `Alt+↑↓`로도 옮긴다.
-fn with_move_keys([up, down]: [MenuItem; 2]) -> [MenuItem; 2] {
-    [
-        MenuItem {
-            key: Some("Alt+↑"),
-            ..up
-        },
-        MenuItem {
-            key: Some("Alt+↓"),
-            ..down
-        },
-    ]
-}
-
 impl SettingsWindow {
     /// 고른 것 옆의 `⋯`. 우클릭과 같은 메뉴를 연다.
     pub(super) fn menu_button(
@@ -224,16 +211,8 @@ impl SettingsWindow {
         },
     };
 
-    fn menu_scroll_y(&self) -> Pixels {
-        // GPUI accumulates wheel deltas during dispatch and clamps them during prepaint.
-        self.menu_scroll
-            .offset()
-            .y
-            .clamp(-self.menu_scroll.max_offset().y, px(0.))
-    }
-
     pub(super) fn cancel_scrolled_menu_hold(&mut self) -> bool {
-        self.menu_hold_scroll_y != self.menu_scroll_y() && self.menu_hold.clear()
+        self.menu_hold_scroll_y != scroll_y(&self.menu_scroll) && self.menu_hold.clear()
     }
 
     pub(super) fn slot_menu_session_changed(&mut self, cx: &mut Context<Self>) {
@@ -381,6 +360,14 @@ impl SettingsWindow {
             MenuTarget::Search(target) => {
                 let enabled = self.search_menu_enabled(cx);
                 let search = |edit: SearchEdit| MenuAction::Search(edit.into());
+                let with_move_keys = |[mut up, mut down]: [MenuItem; 2]| {
+                    // 우클릭해도 단축키로 옮길 줄은 바뀌지 않는다.
+                    if self.search_reorder_target() == Some(*target) {
+                        up.key = Some("Alt+↑");
+                        down.key = Some("Alt+↓");
+                    }
+                    [up, down]
+                };
                 match *target {
                     SearchTarget::List(index) => {
                         let list = self.search_menu_list(index)?;
@@ -756,7 +743,10 @@ impl SettingsWindow {
                             })
                             .debug_selector(move || selector)
                             .child(div().flex_1().min_w_0().truncate().child(label))
-                            .children(key.map(|key| widgets::key_combo(key, true, theme, scale)))
+                            .children(key.map(|key| {
+                                widgets::key_combo(key, true, theme, scale)
+                                    .debug_selector(|| format!("settings-menu-{slug}:{key}"))
+                            }))
                             .when(checked, |row| {
                                 row.child(
                                     widgets::check_icon(theme::BONE, theme.px(14., scale))
@@ -793,7 +783,7 @@ impl SettingsWindow {
                             widgets::settings_control_hover(row, false).capture_any_mouse_down(
                                 cx.listener(|this, event: &MouseDownEvent, _, _| {
                                     if event.button == MouseButton::Left {
-                                        this.menu_hold_scroll_y = this.menu_scroll_y();
+                                        this.menu_hold_scroll_y = scroll_y(&this.menu_scroll);
                                     }
                                 }),
                             )

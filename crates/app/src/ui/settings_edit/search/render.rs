@@ -249,6 +249,7 @@ impl SearchSection<'_, '_> {
             .pr(self.scroll_gutter())
             .id(id)
             .debug_selector(move || id.into())
+            .on_scroll(self.cx.listener(SettingsWindow::on_page_scroll))
             .drag_over::<DraggedRow>(reorder::auto_scroll(handle, self.theme.px(24., self.scale)));
         widgets::scroll_area(viewport, handle, id, self.scale)
             .when(height.is_some(), |view| view.flex_shrink_0())
@@ -490,14 +491,16 @@ impl SearchSection<'_, '_> {
         compact: bool,
     ) -> Stateful<Div> {
         let ready = self.calibration_need(view, &list.id) == CalibrationNeed::Ready;
-        let saved = list.enabled && view.search.calibration.contains_key(&list.id);
-        let connected = view.search.game_connected;
-        let keyboard_ready = view.search.calibration_hook_ready;
-        let unavailable = match (connected, keyboard_ready, saved) {
-            (false, _, _) => Some("게임 연결 필요"),
-            (_, false, _) => Some(notice::INPUT_HOOK_UNAVAILABLE),
-            (_, _, false) => Some("저장 후 보정"),
-            _ => None,
+        let unavailable = if !list.enabled {
+            Some(notice::CALIBRATION_NEEDS_LIST)
+        } else if !view.search.game_connected {
+            Some("게임 연결 필요")
+        } else if !view.search.calibration_hook_ready {
+            Some(notice::INPUT_HOOK_UNAVAILABLE)
+        } else if !view.search.calibration.contains_key(&list.id) {
+            Some("저장 후 보정")
+        } else {
+            None
         };
         let label = if compact {
             "보정"
@@ -519,6 +522,9 @@ impl SearchSection<'_, '_> {
             unavailable.is_none(),
             Action::Calibrate(index),
         )
+        .when(!compact && !list.enabled, |button| {
+            button.debug_selector(|| format!("search-calibrate-editor:{label}"))
+        })
         .when_some(unavailable.filter(|_| compact), |button, reason| {
             button.tooltip(move |_, cx| cx.new(|_| SettingHint(reason)).into())
         })
@@ -651,7 +657,7 @@ impl SearchSection<'_, '_> {
                     .prefix(number.clone())
                     .suffix(length.clone());
                 let deletable = strings.len() > 1;
-                let delete = Edit::String(RowAction::Delete(index));
+                let delete = Edit::DeleteString(index, field.entity.entity_id());
                 let can_delete = self.button_enabled(deletable, delete);
                 let row = self
                     .row()

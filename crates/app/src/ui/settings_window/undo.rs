@@ -285,22 +285,35 @@ impl SettingsWindow {
         true
     }
 
-    pub(super) fn delete_text_row(&mut self, list: TextList, index: usize, cx: &mut Context<Self>) {
-        if self.is_applying(cx) {
-            return;
+    pub(super) fn delete_text_row(
+        &self,
+        list: TextList,
+        index: usize,
+    ) -> impl Fn(&mut Self, &mut Context<Self>) + use<> {
+        let shown = self.edits.pending.snapshot();
+        move |this, cx| {
+            if this.is_applying(cx) || !list.same_in(&shown, this.edits.pending.pending()) {
+                return;
+            }
+            let Some(text) = list.rows(&shown).and_then(|rows| rows.get(index)) else {
+                return;
+            };
+            let mut twins = 0;
+            list.edit(&mut this.edits, |rows| {
+                rows.remove(index);
+                twins = count(rows, text);
+            });
+            this.row_deleted(
+                index,
+                widgets::single_line(text),
+                Deleted::Text {
+                    list,
+                    text: text.clone(),
+                    twins,
+                },
+                cx,
+            );
         }
-        let mut text = None;
-        list.edit(&mut self.edits, |rows| {
-            text = (index < rows.len()).then(|| rows.remove(index));
-        });
-        let Some(text) = text else {
-            return;
-        };
-        let twins = list
-            .rows(self.edits.pending.pending())
-            .map_or(0, |rows| count(rows, &text));
-        let name = widgets::single_line(&text);
-        self.row_deleted(index, name, Deleted::Text { list, text, twins }, cx);
     }
 
     pub(super) fn move_text_row(

@@ -122,6 +122,10 @@ impl StashTabs {
         })
     }
 
+    fn last_profile(&self, index: usize) -> Option<Profile> {
+        self.sent[index].or_else(|| self.profiles(self.scope.as_ref()?).map(|p| p[index]))
+    }
+
     pub(super) fn input(&self, index: usize, field: Field) -> Option<&Entity<TextInput>> {
         self.inputs
             .iter()
@@ -182,9 +186,8 @@ impl StashTabs {
             return;
         };
         let text = self.text(index, cx);
-        let last = self.sent[index].or_else(|| self.profiles(&scope).map(|p| p[index]));
         if let Some(profile) = text.parse()
-            && last != Some(profile)
+            && self.last_profile(index) != Some(profile)
         {
             self.sent[index] = Some(profile);
             cx.emit(SettingsEvent::StashNinja(Edit::Profile {
@@ -303,6 +306,20 @@ impl StashTabs {
             true,
             cx.listener(move |view, _, _, cx| {
                 view.units[index] = unit;
+                // 끄면 범위를 고칠 수 없다. 마지막 값도 잘못된 경우에만 두 칸을 비운다.
+                if unit.is_none() && view.text(index, cx).parse().is_none() {
+                    let text = view
+                        .last_profile(index)
+                        .as_ref()
+                        .map(ProfileText::of)
+                        .filter(|text| text.parse().is_some())
+                        .unwrap_or_default();
+                    for input in view.inputs.iter().filter(|i| i.index == index) {
+                        input
+                            .entity
+                            .update(cx, |entity, cx| entity.set_text(text.get(input.field), cx));
+                    }
+                }
                 view.profile_typed(index, cx);
             }),
         )
