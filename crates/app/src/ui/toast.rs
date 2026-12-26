@@ -7,6 +7,7 @@ use std::{
 
 use exile_core::{
     geometry::{PhysicalPoint, PhysicalRect, clamp_into},
+    input::scene::{Surface, SurfaceKind},
     settings::OverlayKind,
 };
 use exile_platform::{
@@ -143,6 +144,31 @@ mod tests {
             notices.placements.push((id, rect));
         }
         (cx, notices, rect)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn only_actionable_notices_publish_click_geometry() {
+        for interactive in [false, true] {
+            let native = crate::overlay::TestHwnd::hidden();
+            let (app, mut notices, rect) = test_notices(&["notice"]);
+            let mut overlay = notices.windows.pop().unwrap();
+            let mut cx = app.to_async();
+            overlay.window = NoticeWindow::adopt(
+                overlay.window.with_test_hwnd(native.hwnd()),
+                &mut cx,
+                interactive,
+            )
+            .unwrap();
+            notices.windows.push(overlay);
+            notices.present(&mut cx, false, || true);
+            let surface = notices.surfaces().next();
+            assert_eq!(
+                surface.is_some_and(|s| s.interactive && s.rect.contains(rect.center())),
+                interactive
+            );
+            notices.close(&mut cx);
+        }
     }
 
     #[test]
@@ -561,6 +587,12 @@ pub(crate) struct NoticeWindows {
 }
 
 impl NoticeWindows {
+    pub(crate) fn surfaces(&self) -> impl Iterator<Item = Surface> + '_ {
+        self.windows
+            .iter()
+            .filter_map(|overlay| overlay.window.surface())
+    }
+
     pub(crate) fn has_passive_notice_except(
         &self,
         can_show_now: bool,
@@ -786,12 +818,7 @@ impl NoticeWindow {
                 |_, _| view,
             )
         })?;
-        let mode = if interactive {
-            WindowMode::Interactive
-        } else {
-            WindowMode::Passive
-        };
-        let opened = opened.adopt(cx, mode, None)?;
+        let opened = Self::adopt(opened, cx, interactive)?;
         Ok(Self {
             id: entry.id,
             window: opened,
@@ -799,6 +826,19 @@ impl NoticeWindow {
             measured,
             placement: TransientPlacement::Hidden,
         })
+    }
+
+    fn adopt(
+        opened: OverlayWindow<NoticeView>,
+        cx: &mut AsyncApp,
+        interactive: bool,
+    ) -> anyhow::Result<OverlayWindow<NoticeView>> {
+        let mode = if interactive {
+            WindowMode::Interactive
+        } else {
+            WindowMode::Passive
+        };
+        opened.adopt(cx, mode, interactive.then_some(SurfaceKind::Notice))
     }
 
     fn hide(&mut self) {

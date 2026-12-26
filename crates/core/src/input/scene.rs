@@ -15,6 +15,7 @@ macro_rules! surface_kinds {
 surface_kinds![
     Guide,
     StickyNote,
+    Notice,
     MapTracker,
     PobNotes,
     Acquire,
@@ -61,8 +62,8 @@ impl SurfaceKind {
     pub const fn escape(self) -> Escape {
         use SurfaceKind::*;
         match self {
-            Guide | StickyNote | MapTracker | PobNotes | Acquire | Essence | Layout | QuickNote
-            | Calibration | Alarm => Escape::Never,
+            Guide | Notice | StickyNote | MapTracker | PobNotes | Acquire | Essence | Layout
+            | QuickNote | Calibration | Alarm => Escape::Never,
             GemLinks | GuideSelect | CheatSheet => Escape::AfterMenus,
             MenuWidget | ItemMenu | Search | GemCut | MapInfo | Stash | Anoints => Escape::First,
         }
@@ -131,7 +132,9 @@ impl Surface {
     pub fn new(id: SurfaceId, rect: PhysicalRect, raised: u64, interactive: bool) -> Self {
         use SurfaceKind::*;
         let wheel = match id.kind {
-            Guide | Layout | QuickNote | Calibration | StickyNote | Stash => Wheel::Through,
+            Guide | Notice | Layout | QuickNote | Calibration | StickyNote | Stash => {
+                Wheel::Through
+            }
             Acquire | MenuWidget => Wheel::Covers,
             MapTracker | PobNotes | Essence | Search | ItemMenu | GemCut | MapInfo | Alarm
             | GuideSelect | CheatSheet | Anoints | GemLinks => Wheel::Takes,
@@ -254,10 +257,14 @@ impl Scene {
 
     /// 붙여넣기 모드에서도 획득함의 클릭과 목록 스크롤은 남긴다.
     pub fn acquire_passes(&self, at: PhysicalPoint, click: bool) -> bool {
+        if click {
+            return self
+                .front_to_back()
+                .find(|s| s.interactive && s.rect.contains(at))
+                .is_some_and(|s| s.id.kind == SurfaceKind::Acquire);
+        }
         self.surfaces.iter().any(|s| {
-            s.id.kind == SurfaceKind::Acquire
-                && (click || s.wheel == Wheel::Takes)
-                && s.rect.contains(at)
+            s.id.kind == SurfaceKind::Acquire && s.wheel == Wheel::Takes && s.rect.contains(at)
         })
     }
     /// 검색어를 넘기는 중에도 조합 창과 재고 줄 위의 휠은 해당 창에 넘긴다.
@@ -345,9 +352,9 @@ mod tests {
                         Stash => Some((5, DigitTarget::Stash(raised), false)),
                         CheatSheet => Some((3, DigitTarget::CheatSheet(raised), true)),
                         MapInfo => Some((5, DigitTarget::Rank(raised), true)),
-                        Guide | StickyNote | MapTracker | PobNotes | GemLinks | Essence
-                        | Search | QuickNote | Calibration | MenuWidget | ItemMenu | GemCut
-                        | Alarm | GuideSelect | Anoints => None,
+                        Guide | Notice | StickyNote | MapTracker | PobNotes | GemLinks
+                        | Essence | Search | QuickNote | Calibration | MenuWidget | ItemMenu
+                        | GemCut | Alarm | GuideSelect | Anoints => None,
                     };
                     surface.digits = claim.map(|(count, target, needs_cursor)| Digits {
                         count,
@@ -374,7 +381,7 @@ mod tests {
             let mut inside = sets;
             for s in &made {
                 match s.id.kind {
-                    Guide | Layout | QuickNote | Calibration | Stash => {}
+                    Guide | Notice | Layout | QuickNote | Calibration | Stash => {}
                     StickyNote => inside = WheelTo::Note { id: s.id, index: 3 },
                     Acquire | MenuWidget | GemLinks => inside = sets,
                     MapTracker | PobNotes | Essence | Search | ItemMenu | GemCut | MapInfo
@@ -385,10 +392,12 @@ mod tests {
                 decisions += 1;
                 assert_eq!(scene.wheel(at), want, "{stack:?} {at:?}");
             }
-            let top = made
-                .iter()
-                .rev()
-                .find(|s| !matches!(s.id.kind, Guide | Layout | QuickNote | Calibration | Stash));
+            let top = made.iter().rev().find(|s| {
+                !matches!(
+                    s.id.kind,
+                    Guide | Notice | Layout | QuickNote | Calibration | Stash
+                )
+            });
             let quick = made
                 .iter()
                 .find(|s| s.id.kind == QuickNote)
@@ -409,9 +418,9 @@ mod tests {
                             Layout => true,
                             Acquire | Stash => !modified,
                             CheatSheet | MapInfo => !modified && Some(s) == hit,
-                            Guide | StickyNote | MapTracker | PobNotes | GemLinks | Essence
-                            | Search | QuickNote | Calibration | MenuWidget | ItemMenu | GemCut
-                            | Alarm | GuideSelect | Anoints => false,
+                            Guide | Notice | StickyNote | MapTracker | PobNotes | GemLinks
+                            | Essence | Search | QuickNote | Calibration | MenuWidget
+                            | ItemMenu | GemCut | Alarm | GuideSelect | Anoints => false,
                         };
                         if eligible {
                             owner = s.digits;
@@ -436,8 +445,8 @@ mod tests {
                     .find(|s| match s.id.kind {
                         Anoints | Stash | ItemMenu | MenuWidget | Search | GemCut | MapInfo => true,
                         GemLinks | CheatSheet | GuideSelect => !menus,
-                        Guide | StickyNote | MapTracker | PobNotes | Acquire | Essence | Layout
-                        | QuickNote | Calibration | Alarm => false,
+                        Guide | Notice | StickyNote | MapTracker | PobNotes | Acquire | Essence
+                        | Layout | QuickNote | Calibration | Alarm => false,
                     })
                     .map(|s| s.id);
                 decisions += 1;
@@ -457,7 +466,7 @@ mod tests {
         }
         println!("decisions checked: {decisions}");
         // 겹침마다 휠 2, 글자 3, 숫자 3 × 2 × 11, ESC 2.
-        assert_eq!(decisions, (2 + 3 + 66 + 2) * 7241);
+        assert_eq!(decisions, (2 + 3 + 66 + 2) * 8422);
     }
 
     /// 창고 시세 창은 게임 창 전체를 덮지만 마우스를 받지 않는다.
