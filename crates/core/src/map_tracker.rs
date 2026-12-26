@@ -291,27 +291,33 @@ impl MapNote {
 
     /// 첫 줄만 쓴다. `3#보스`처럼 앞에 붙인 `N#`(1~99)은 남은 판 수로 읽는다.
     pub fn parse(raw: &str) -> Option<Self> {
-        // `99# ` 같은 판 수 표시는 메모 길이에 세지 않는다.
-        let line = sanitize_note_line(raw, MAP_NOTE_CHARS + "99# ".len())?;
-        let tagged = line.split_once('#').and_then(|(count, text)| {
-            let runs = count
-                .bytes()
-                .all(|byte| byte.is_ascii_digit())
-                .then(|| count.parse::<u32>().ok())
-                .flatten()
-                .filter(|runs| (1..=MAX_NOTE_RUNS).contains(runs))?;
-            Some(Self {
-                text: sanitize_map_note(text)?,
+        let line = raw.split(['\r', '\n']).next()?;
+        if let Some((count, text)) = line.split_once('#')
+            && let Some(runs) = note_runs(count)
+            && let Some(text) = sanitize_map_note(text)
+        {
+            return Some(Self {
+                text,
                 runs_left: Some(runs),
-            })
-        });
-        tagged.or_else(|| {
-            Some(Self {
-                text: sanitize_map_note(&line)?,
-                runs_left: None,
-            })
+            });
+        }
+        Some(Self {
+            text: sanitize_map_note(line)?,
+            runs_left: None,
         })
     }
+}
+
+fn note_runs(prefix: &str) -> Option<u32> {
+    let digits: String = prefix.chars().filter(|ch| !ch.is_control()).collect();
+    let digits = digits.trim_start();
+    if !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    digits
+        .parse()
+        .ok()
+        .filter(|n| (1..=MAX_NOTE_RUNS).contains(n))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

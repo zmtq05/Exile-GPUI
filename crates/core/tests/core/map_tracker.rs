@@ -1514,7 +1514,12 @@ fn counted_notes_keep_the_full_body_before_deduplication() {
         [note(&entry, Some(1)), note(&exit, Some(2))]
     );
 
-    for raw in [format!("99#{entry}"), format!(" 9\t9# {entry}초\r\n무시")] {
+    for raw in [
+        format!("99#{entry}"),
+        format!(" 9\t9# {entry}초\r\n무시"),
+        format!("99#  {entry}"),
+        format!("0099# {entry}"),
+    ] {
         assert_eq!(
             MapNote::parse(&raw),
             Some(note(&entry, Some(99))),
