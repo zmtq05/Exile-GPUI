@@ -1306,6 +1306,40 @@ fn enter_in_the_alarm_time_input_adds_an_unnamed_timer() {
 }
 
 #[test]
+fn closing_with_an_unsubmitted_timer_warns() {
+    let (name, time) = ("qol-timer-name-input", "qol-timer-time-input");
+    let (mut opened, _dir) = open_alarm();
+    for (field, value) in [(name, "Boss"), (time, "7")] {
+        opened.click(field);
+        opened.cx.simulate_input(value);
+        // 본문을 다시 클릭하면 경고가 풀리므로 입력란에 포커스를 둔 채 닫기를 요청한다.
+        assert!(!opened.cx.simulate_close());
+        opened.cx.run_until_parked();
+        assert!(opened.shows("settings-close-warning"), "{field}");
+        assert!(opened.events.borrow().is_empty());
+
+        opened.cx.simulate_keystrokes("ctrl-a space");
+        assert!(!opened.shows("settings-close-warning"), "{field}");
+    }
+    opened.click("settings-close");
+    assert_eq!(opened.events.borrow().as_slice(), [SettingsEvent::Close]);
+
+    let (mut opened, _dir) = open_alarm();
+    opened.click(name);
+    opened.cx.simulate_input("Boss");
+    opened.click(time);
+    opened.cx.simulate_input("7");
+    opened.click("settings-close");
+    assert!(opened.shows("settings-close-warning"));
+    assert!(opened.events.borrow().is_empty());
+    opened.click("settings-close-keep");
+    opened.click("qol-add-timer");
+    assert!(opened.shows("qol-delete-timer-Boss"));
+    opened.click("settings-close");
+    assert_eq!(opened.events.borrow().as_slice(), [SettingsEvent::Close]);
+}
+
+#[test]
 fn alarm_time_field_previews_what_it_reads() {
     let (mut opened, _dir) = open_alarm();
     for (text, label) in [("5", "5분"), ("1시간 30분", "1시간 30분"), ("5:00", "5분")] {
@@ -2293,7 +2327,10 @@ fn sections_stack_in_one_column_even_in_a_wide_window() {
 }
 
 fn guide_slots(names: [&str; 2]) -> Opened {
-    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    let (mut opened, _dir, _) = open_pending_on(
+        "[hotkeys]\ntoggle_settings = 'Ctrl+F2'\n",
+        SettingsSection::Guide,
+    );
     opened.click("settings-guide-tab-character");
     opened.session.update(opened.cx, |model, cx| {
         model.session.track_character(1, names[0]).unwrap();
@@ -2315,6 +2352,65 @@ fn tracked(opened: &mut Opened, slot: u8) -> String {
             .character_name
             .clone()
     })
+}
+
+#[test]
+fn settings_hotkey_commits_focused_tracked_character_before_close() {
+    let mut o = guide_slots(["Alpha", "Bravo"]);
+    activate(&mut o);
+    o.click("character-tracked");
+    o.cx.simulate_keystrokes("ctrl-a backspace");
+    o.cx.simulate_input("Bravo");
+    o.cx.simulate_keystrokes("ctrl-f2");
+    assert!(o.events.borrow().is_empty());
+    assert!(o.shows("settings-close-warning"));
+    assert!(o.shows("character-tracked-error"));
+    assert_eq!(tracked(&mut o, 1), "Alpha");
+
+    o.cx.simulate_input("2");
+    assert_eq!(tracked(&mut o, 1), "Alpha");
+    let session = o.session.downgrade();
+    let _on_close = o.cx.update(|_, cx| {
+        cx.subscribe(&o.view, move |_, event: &SettingsEvent, cx| {
+            if *event == SettingsEvent::Close {
+                let session = session.upgrade().unwrap();
+                let state = session.read(cx).session.active_state();
+                assert_eq!(state.character_name, "Bravo2");
+            }
+        })
+    });
+    o.cx.simulate_keystrokes("ctrl-f2");
+    assert_eq!(o.events.borrow().as_slice(), [SettingsEvent::Close]);
+}
+
+#[test]
+fn composing_tracked_character_blocks_restart_and_close_until_discarded() {
+    let mut o = guide_slots(["Alpha", "Bravo"]);
+    activate(&mut o);
+    edit_path(&mut o, SettingKey::DatapackDir, "other-pack");
+    assert!(o.shows("settings-apply"));
+    o.click("character-tracked");
+    let input = o
+        .view
+        .read_with(o.cx, |view, _| view.rendered_text_input().unwrap().clone());
+    input.update_in(o.cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(Some(0..5), "ㄱ", None, window, cx);
+    });
+    o.cx.run_until_parked();
+    assert!(o.shows("settings-apply-disabled"));
+    edit_path(&mut o, SettingKey::DatapackDir, "");
+    assert!(!o.shows("settings-apply-band"));
+    assert!(!o.cx.simulate_close());
+    o.cx.run_until_parked();
+    assert!(o.shows("settings-close-warning"));
+    assert!(o.events.borrow().is_empty());
+    assert_eq!(tracked(&mut o, 1), "Alpha");
+    o.click("settings-close-discard");
+    assert_eq!(o.events.borrow().as_slice(), [SettingsEvent::Close]);
+    // 닫기 요청 뒤에 포커스를 잃어도 버린 이름이 등록되지 않는다.
+    o.cx.update(|window, cx| window.blur(cx));
+    o.cx.run_until_parked();
+    assert_eq!(tracked(&mut o, 1), "Alpha");
 }
 
 #[test]
@@ -2560,4 +2656,49 @@ fn only_features_without_another_way_to_open_warn_about_a_missing_key() {
     assert!(opened.shows("settings-section-chat-macros-no-hotkey"));
     let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::General);
     assert!(!opened.shows("settings-section-chat-macros-no-hotkey"));
+}
+
+#[test]
+fn level_up_preserves_a_tracked_name_in_progress() {
+    let mut o = guide_slots(["", "Bravo"]);
+    activate(&mut o);
+    o.click("character-tracked");
+    o.cx.simulate_input("Draft");
+    let input = o
+        .view
+        .read_with(o.cx, |view, _| view.rendered_text_input().unwrap().clone());
+    input.update_in(o.cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(None, "ㄱ", None, window, cx);
+    });
+    o.session.update(o.cx, |model, cx| {
+        model.session.apply_log(
+            &exile_core::log::LogEvent::LevelUp {
+                character: "Auto".into(),
+                level: 3,
+            },
+            0,
+        );
+        cx.notify();
+    });
+    o.cx.run_until_parked();
+    assert_eq!(tracked(&mut o, 1), "Auto");
+    input.read_with(o.cx, |input, _| {
+        assert_eq!(input.text(), "Draftㄱ");
+        assert!(input.is_composing());
+    });
+}
+
+#[test]
+fn restart_explains_a_rejected_tracked_name_on_other_pages() {
+    let mut o = guide_slots(["Alpha", "Bravo"]);
+    activate(&mut o);
+    edit_path(&mut o, SettingKey::DatapackDir, "other-pack");
+    o.click("character-tracked");
+    o.cx.simulate_keystrokes("ctrl-a backspace");
+    o.cx.simulate_input("Bravo");
+    o.cx.simulate_keystrokes("enter");
+    o.click("settings-section-고급");
+    assert!(o.shows("settings-apply-disabled"));
+    o.click("settings-apply-tracked-dirty");
+    assert!(o.shows("character-tracked-error"));
 }

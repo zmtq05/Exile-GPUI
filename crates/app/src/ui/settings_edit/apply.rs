@@ -26,8 +26,10 @@ impl SettingsWindow {
     }
 
     fn can_restart(&self, cx: &App) -> bool {
+        let store = self.settings.read(cx);
         self.needs_restart(cx)
-            && !self.settings.read(cx).busy()
+            && !store.busy()
+            && !store.has_unsaved_live_or_search()
             && !self.edits.pending.has_errors()
             && !self.edits.recording.as_ref().is_some_and(|recording| {
                 matches!(
@@ -224,6 +226,27 @@ impl SettingsWindow {
                     ),
                 )
             })
+            .when(
+                restart && self.character.read(cx).has_tracked_draft(cx),
+                |band| {
+                    band.child(
+                        issue(
+                            "추적 캐릭터 이름을 확인하세요 | 해당 설정으로 이동".into(),
+                            false,
+                        )
+                        .underline()
+                        .debug_selector(|| "settings-apply-tracked-dirty".into())
+                        .pressable_fill(
+                            "settings-apply-tracked-dirty",
+                            true,
+                            cx.listener(|this, _, window, cx| {
+                                this.select_section(SettingsSection::Guide, window, cx);
+                                this.section.guide_tab = GuideTab::Character;
+                            }),
+                        ),
+                    )
+                },
+            )
             .when_some(self.list_draft_key(cx).filter(|_| restart), |band, key| {
                 let section = key_section(key).label(self.game());
                 let message = format!("{section}에서 입력한 내용을 목록에 추가하거나 지우세요");

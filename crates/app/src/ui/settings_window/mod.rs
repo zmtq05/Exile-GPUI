@@ -935,6 +935,9 @@ impl SettingsWindow {
 
     pub(crate) fn request_close(&mut self, cx: &mut Context<Self>) {
         self.finish_preset_rename(cx);
+        if self.character.read(cx).has_tracked_draft(cx) {
+            self.character.update(cx, CharacterSettings::submit_tracked);
+        }
         if self.has_unsaved_edits(cx) {
             if !self.close_armed {
                 self.close_armed = true;
@@ -962,6 +965,7 @@ impl SettingsWindow {
     // 설정 적용으로 저장되지 않는 입력은 먼저 해당 화면에서 마무리한다.
     fn has_separate_drafts(&self, cx: &App) -> bool {
         self.has_unsaved_search(cx)
+            || self.character.read(cx).has_tracked_draft(cx)
             || self.list_draft_key(cx).is_some()
             || self.notes.read(cx).has_drafts()
             || self.map_notes.read(cx).has_unsaved_changes(cx)
@@ -1001,6 +1005,11 @@ impl SettingsWindow {
     }
 
     fn discard_and_close(&mut self, cx: &mut Context<Self>) {
+        // 실제로 창이 닫히기 전에 포커스를 잃으면 입력칸이 다시 제출된다.
+        if self.character.read(cx).has_tracked_draft(cx) {
+            self.character
+                .update(cx, CharacterSettings::discard_tracked);
+        }
         self.disarm_close(cx);
         self.settings.update(cx, |settings, _| {
             settings.discard_failed_save();

@@ -1079,7 +1079,7 @@ fn word_boundary_before(text: &str, offset: usize) -> usize {
     start
 }
 
-fn single_line(text: &str) -> Cow<'_, str> {
+pub(super) fn single_line(text: &str) -> Cow<'_, str> {
     if text.chars().any(char::is_control) {
         Cow::Owned(text.chars().filter(|ch| !ch.is_control()).collect())
     } else {

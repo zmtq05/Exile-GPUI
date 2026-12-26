@@ -841,6 +841,69 @@ fn failed_save_after_close_reopens_with_the_unsaved_value() {
 }
 
 #[gpui::test]
+fn external_restart_waits_for_failed_opacity_save_and_retry(app: &mut TestAppContext) {
+    let (path, settings, session) = setup(app, "opacity-restart", |_| Ok(()));
+    std::fs::write(&path, "[invalid").unwrap();
+    settings.update(app, |store, cx| {
+        let mut live = store.live().clone();
+        live.ui.overlay_opacity = 45;
+        store.apply_live(live, cx);
+    });
+    app.run_until_parked();
+    assert!(settings.read_with(app, |store, _| store.save_error().is_some()));
+    std::fs::write(&path, SOURCE).unwrap();
+    assert!(!SettingsWindow::allow_external_restart(
+        &settings, None, app
+    ));
+
+    let handle = open_window(app, &settings, &session);
+    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    cx.run_until_parked();
+    let lock = settings.read_with(app, |store, _| store.file_write.clone());
+    let gate = lock.try_lock().unwrap();
+    click(cx, "settings-save-retry");
+    assert!(!SettingsWindow::allow_external_restart(
+        &settings, None, app
+    ));
+    click(cx, "settings-datapack_dir");
+    cx.simulate_input(RESTART_PACK);
+    assert!(cx.debug_bounds("settings-apply-disabled").is_some());
+    drop(gate);
+    app.run_until_parked();
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved.ui.overlay_opacity, 45);
+    assert!(cx.debug_bounds("settings-apply").is_some());
+    cx.update(|window, _| window.remove_window());
+    assert!(SettingsWindow::allow_external_restart(&settings, None, app));
+    std::fs::remove_file(path).unwrap();
+}
+
+#[gpui::test]
+fn a_live_failure_during_apply_keeps_the_saved_folder_pending(app: &mut TestAppContext) {
+    let (path, settings, session) = setup(app, "live-during-apply", |_| {
+        panic!("a failed live save must not be lost on restart")
+    });
+    settings.update(app, |store, cx| {
+        let base = store.wanted().clone();
+        let mut next = (*base).clone();
+        next.paths.datapack_dir = RESTART_PACK.into();
+        let pack = session.read(cx).session.pack().clone();
+        let restart = Commit::Restart(SettingsSection::Advanced);
+        assert!(store.commit(&base, &next, restart, pack, cx));
+        let mut live = store.live().clone();
+        live.app.auto_close_minutes = u16::MAX;
+        store.apply_live(live, cx);
+    });
+    app.run_until_parked();
+    assert!(settings.read_with(app, |store, _| store.save_error().is_some()));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), RESTART_SAVED);
+    assert!(settings.read_with(app, |store, _| {
+        store.running().needs_restart(store.wanted())
+    }));
+    std::fs::remove_file(path).unwrap();
+}
+
+#[gpui::test]
 fn a_superseded_live_write_failure_keeps_the_previous_file_baseline(app: &mut TestAppContext) {
     let (path, settings, _) = setup(app, "live-failure", |_| Ok(()));
     let lock = settings.read_with(app, |s, _| s.file_write.clone());
@@ -1892,6 +1955,49 @@ fn open_editor_follows_the_store_when_apply_starts(app: &mut TestAppContext) {
         settings.read_with(cx, |s, _| s.running().timing.copy_wait_ms),
         110
     );
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn restart_to_apply_waits_for_the_search_name_save() {
+    static STARTS: AtomicUsize = AtomicUsize::new(0);
+    let mut app = TestAppContext::single();
+    let (path, settings, session) = setup(&mut app, "search-apply", |_| {
+        STARTS.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let search = dir.path().join("search_strings.toml");
+    let list = SearchStrings::parse(&search, "[[list]]\nid = 'vendor'\nname = '상인'\n").unwrap();
+    std::fs::write(&search, list.to_toml()).unwrap();
+    let lock = settings.update(&mut app, |store, _| {
+        store.search_strings_file = search.clone();
+        store.file_write.clone()
+    });
+    let handle = open_window(&mut app, &settings, &session);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.run_until_parked();
+    click(cx, "settings-datapack_dir");
+    cx.simulate_input(RESTART_PACK);
+    click(cx, "settings-section-정규식");
+    assert!(cx.debug_bounds("settings-apply").is_some());
+    click(cx, "search-list-name");
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input("새 이름");
+    assert!(settings.read_with(cx, |store, _| store.is_search_saving()));
+    assert!(cx.debug_bounds("settings-apply-disabled").is_some());
+    let gate = lock.try_lock().unwrap();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("settings-apply-disabled").is_some());
+    drop(gate);
+    cx.run_until_parked();
+    let saved = SearchStrings::parse(&search, &std::fs::read_to_string(&search).unwrap()).unwrap();
+    assert_eq!(saved.lists[0].name, "새 이름");
+    assert_eq!(STARTS.load(Ordering::Relaxed), 0);
+    click(cx, "settings-apply");
+    assert_eq!(STARTS.load(Ordering::Relaxed), 1);
     std::fs::remove_file(path).unwrap();
 }
 
@@ -4584,6 +4690,54 @@ fn scroll_large_slot_menu_to_delete(
     );
 
     delete
+}
+
+#[gpui::test]
+fn resetting_conflicting_slot_clears_tracked_error_and_preserves_draft(app: &mut TestAppContext) {
+    let fixture = slot_fixture(app, "slot-menu-tracked");
+    let cx = VisualTestContext::from_window(*fixture.handle, app).into_mut();
+    // 예전 저장 파일에는 같은 이름을 추적하는 슬롯이 여럿 있을 수 있다.
+    fixture.session.update(cx, |model, cx| {
+        let session = &mut model.session;
+        let fourth = session.duplicate_slot(3).unwrap();
+        session.bank.slot_mut(fourth).unwrap().state.character_name = "FixtureThird".into();
+        cx.notify();
+    });
+    cx.run_until_parked();
+    click(cx, "character-tracked");
+    cx.simulate_keystrokes("ctrl-a backspace");
+    cx.simulate_input("FixtureThird");
+    cx.simulate_keystrokes("enter");
+    assert!(cx.debug_bounds("character-tracked-error").is_some());
+
+    right_click(cx, slot_row(3));
+    hold(cx, "settings-menu-new-character-hold", 500);
+    let warning = cx.debug_bounds("character-tracked-error").unwrap();
+    cx.simulate_mouse_move(warning.center(), None, Modifiers::default());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("settings-field-message-tooltip:4번 슬롯에서 추적 중")
+            .is_some()
+    );
+
+    right_click(cx, slot_row(4));
+    hold(cx, "settings-menu-new-character-hold", 500);
+    assert!(cx.debug_bounds("character-tracked-error").is_none());
+    fixture.session.read_with(cx, |model, _| {
+        let session = &model.session;
+        assert!(session.slot_state(3).unwrap().character_name.is_empty());
+        assert!(session.slot_state(4).unwrap().character_name.is_empty());
+        assert_eq!(session.active_state().character_name, "FixtureOld");
+    });
+
+    click(cx, "character-tracked");
+    cx.simulate_keystrokes("enter");
+    fixture.session.read_with(cx, |model, _| {
+        assert_eq!(model.session.active_state().character_name, "FixtureThird");
+    });
+    std::fs::remove_file(&fixture.path).unwrap();
 }
 
 #[test]

@@ -269,14 +269,21 @@ impl SettingsStore {
 
     pub(crate) fn blocks_external_restart(&self) -> bool {
         self.busy()
-            || self.is_search_saving()
-            || self.search_failed.is_some()
+            || self.has_unsaved_live_or_search()
             || matches!(
                 self.apply_state,
                 ApplyState::Typing { .. }
                     | ApplyState::Saving { .. }
                     | ApplyState::SaveFailed { .. }
             )
+    }
+
+    /// 재시작 적용으로 함께 저장할 수 없는 별도 쓰기다.
+    pub(super) fn has_unsaved_live_or_search(&self) -> bool {
+        self.saving.is_some()
+            || self.save_error.is_some()
+            || self.is_search_saving()
+            || self.search_failed.is_some()
     }
 
     pub(super) fn busy(&self) -> bool {
@@ -310,7 +317,7 @@ impl SettingsStore {
     }
 
     pub(super) fn restart_to_update(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
-        if self.busy() || self.is_search_saving() {
+        if self.blocks_external_restart() {
             return;
         }
         match (self.restart)(section) {
@@ -517,10 +524,8 @@ impl SettingsStore {
         pack: Arc<DataPack>,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.quitting || self.is_applying() {
-            return false;
-        }
-        if matches!(kind, Commit::Restart(_)) && self.is_search_saving() {
+        if self.busy() || (matches!(kind, Commit::Restart(_)) && self.has_unsaved_live_or_search())
+        {
             return false;
         }
         self.draft.edit(from, to);
@@ -669,6 +674,8 @@ impl SettingsStore {
                 ..
             } = self.apply_state
             && self.running.needs_restart(&self.base)
+            // 적용을 맡긴 뒤에도 화면 설정을 바꿀 수 있다.
+            && !self.has_unsaved_live_or_search()
             && !self.quitting
         {
             match (self.restart)(section) {

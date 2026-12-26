@@ -10,7 +10,7 @@ use super::{
 use crate::ui::widgets::Pressable as _;
 use crate::{
     copy::{action, feature, status},
-    session::{NoticeLevel, Session, SlotSummary},
+    session::{Session, SlotSummary, UiNotice},
     slots::ImportTarget,
 };
 use exile_core::{
@@ -76,7 +76,7 @@ pub struct CharacterSettings {
     settings: Entity<SettingsStore>,
     tracked: Entity<TextInput>,
     /// 거절된 이름과 그 까닭. 입력칸의 글이 달라지면 보이지 않는다.
-    tracked_error: Option<(String, String)>,
+    tracked_error: Option<(String, UiNotice)>,
     tracked_blur: Option<Subscription>,
     /// 이름 목록이 바로 아래에 뜨도록, 그릴 때마다 적는 입력칸의 자리.
     tracked_bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -180,12 +180,22 @@ impl CharacterSettings {
             }
             previous = current;
             let current = registered(session);
-            if shown != current {
-                shown = current;
-                let name = shown.2.clone();
-                this.tracked
-                    .update(cx, |input, cx| input.set_text(name, cx));
-                this.tracked_error = None;
+            let input = this.tracked.read(cx);
+            let refresh = shown.0 != current.0
+                || shown.1 != current.1
+                || (shown.2 != current.2
+                    && !input.is_composing()
+                    && input.text() == super::text_input::single_line(&shown.2).as_ref());
+            shown = current;
+            if refresh {
+                this.discard_tracked(cx);
+            } else if let Some((name, notice)) = &mut this.tracked_error
+                && notice.key == "tracked-character"
+            {
+                match session.tracking_conflict(shown.0, name) {
+                    Some(conflict) => *notice = conflict,
+                    None => this.tracked_error = None,
+                }
             }
             let session = &model.read(cx).session;
             if this
@@ -225,9 +235,27 @@ impl CharacterSettings {
         &self.tracked
     }
 
-    fn submit_tracked(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn has_tracked_draft(&self, cx: &gpui::App) -> bool {
+        let input = self.tracked.read(cx);
+        let name = &self.model.read(cx).session.active_state().character_name;
+        input.is_composing() || input.text() != super::text_input::single_line(name).as_ref()
+    }
+
+    pub(super) fn discard_tracked(&mut self, cx: &mut Context<Self>) {
+        let session = &self.model.read(cx).session;
+        let name = session.active_state().character_name.clone();
+        self.tracked
+            .update(cx, |input, cx| input.set_text(name, cx));
+        self.tracked_error = None;
+    }
+
+    pub(super) fn submit_tracked(&mut self, cx: &mut Context<Self>) {
+        let input = self.tracked.read(cx);
+        if input.is_composing() {
+            return;
+        }
         let slot = self.model.read(cx).session.active_slot();
-        let name = self.tracked.read(cx).text().to_owned();
+        let name = input.text().to_owned();
         self.track(slot, &name, cx);
     }
 
@@ -242,7 +270,7 @@ impl CharacterSettings {
             self.tracked
                 .update(cx, |input, cx| input.set_text(name, cx));
         }
-        self.tracked_error = tracked.err().map(|notice| (name.to_owned(), notice.text));
+        self.tracked_error = tracked.err().map(|notice| (name.to_owned(), notice));
         cx.notify();
     }
 
@@ -302,8 +330,8 @@ impl CharacterSettings {
                 row.child(
                     widgets::settings_field_message(
                         "tracked-character-error",
-                        NoticeLevel::Error,
-                        error.clone(),
+                        error.level,
+                        error.text.clone(),
                         theme,
                         scale,
                     )

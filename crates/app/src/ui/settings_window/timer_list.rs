@@ -72,6 +72,7 @@ impl TimerList {
             cx.subscribe(&time_input, |this, _, event, cx| match event {
                 TextInputEvent::Submit => this.add(cx),
             }),
+            // 마지막 입력을 지우면 닫기 경고도 사라져야 한다.
             cx.observe(&name_input, |_, _, cx| cx.notify()),
             // 읽은 시간 미리보기가 입력 글자를 따른다.
             cx.observe(&time_input, |_, _, cx| cx.notify()),
