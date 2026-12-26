@@ -823,6 +823,37 @@ mod auto_close_tests {
     use super::*;
     use crate::{app::tests::empty_session, ui::notepad::persistence_tests::save_queue};
 
+    #[cfg(windows)]
+    #[test]
+    fn game_switch_waits_for_the_latest_slot_write() {
+        let mut app = gpui::TestAppContext::single();
+        let mut c = super::super::user_window_tests::coordinator(&mut app);
+        let mut cx = app.to_async();
+        let (tx, rx) = async_channel::unbounded();
+        c.saves.done_rx = rx;
+        let path = c.dirs.state.join("slot.json");
+        for generation in [1, 2] {
+            let save = c.model.update(&mut cx, |m, _| {
+                m.session.rename_slot(1, &generation.to_string()).unwrap();
+                m.session.take_slot_saves().pop().unwrap()
+            });
+            c.saves
+                .tracker
+                .borrow_mut()
+                .record(path.clone(), generation, save.slot, save.epoch);
+        }
+        for generation in [1, 2] {
+            tx.try_send(crate::save_queue::SaveDone {
+                path: path.clone(),
+                generation,
+                result: Ok(()),
+            })
+            .unwrap();
+            c.drain_save_and_notices(&mut cx);
+            assert_eq!(c.allow_game_switch(&mut cx), generation == 2);
+        }
+    }
+
     #[test]
     fn auto_close_counts_from_the_successful_note_retry() {
         let session = empty_session();

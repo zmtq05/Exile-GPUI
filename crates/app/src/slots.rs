@@ -30,6 +30,7 @@ pub struct RuntimeSlot {
     pub pob: Option<Pob>,
     pub build: Option<BuildPlan>,
     pub dirty: bool,
+    pub(crate) save_pending: bool,
     pub(crate) save_retry: Option<SaveRetry>,
 }
 
@@ -568,6 +569,7 @@ impl SlotBank {
                     bytes: to_json_bytes(runtime.saved_state().as_ref()),
                 });
                 runtime.dirty = false;
+                runtime.save_pending = true;
                 if runtime.save_retry.is_some() {
                     runtime.save_retry = Some(SaveRetry::InFlight);
                 }
@@ -641,6 +643,7 @@ impl RuntimeSlot {
             pob,
             build,
             dirty,
+            save_pending: false,
             save_retry: None,
         })
     }

@@ -1004,13 +1004,13 @@ impl Session {
         self.bank.snapshots(false, Instant::now())
     }
 
-    /// 가져오는 중이거나 파일에 쓰지 못해 앱에만 남은 슬롯이 있다. 저절로 끄거나 다시 시작하면 사라진다.
+    /// 가져오는 중이거나 저장 결과를 기다리거나 저장에 실패한 슬롯이 있다.
     pub(crate) fn slots_unsettled(&self) -> bool {
         self.bank.jobs().next().is_some()
             || self
                 .bank
                 .residents()
-                .any(|(_, slot)| slot.save_retry.is_some())
+                .any(|(_, slot)| slot.save_pending || slot.save_retry.is_some())
     }
 
     pub(crate) fn slot_retry_due(&self, now: Instant) -> bool {
@@ -1031,6 +1031,7 @@ impl Session {
                 Err(_) => SlotSaveFollowUp::ReportFailure,
             };
         };
+        runtime.save_pending = false;
         match saved {
             Ok(()) => {
                 if runtime.save_retry.take().is_some() && runtime.dirty {
