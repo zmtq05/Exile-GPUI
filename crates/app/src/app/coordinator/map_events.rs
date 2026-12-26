@@ -5,7 +5,8 @@ use std::time::Duration;
 use exile_core::{
     game::Game,
     log::LogEvent,
-    map_events::{HIDEOUT_DELAY_SECS, MapEvent, MapEventStep},
+    map_events::{HIDEOUT_DELAY_SECS, MapEvent, MapEventStep, MapEvents},
+    settings::MapEventsSettings,
 };
 use gpui::AsyncApp;
 
@@ -13,7 +14,7 @@ use super::Coordinator;
 use crate::{
     app::MenuInput,
     session::{NoticeLevel, UiNotice},
-    ui::toast::PublishedNotice,
+    ui::toast::{NoticeWindows, PublishedNotice},
 };
 
 /// 맵 안에서 놓치지 않게 화면 위쪽 가운데에 큰 글자로 띄운다. 커서 옆에 뜨면 전투 중에 가려지기 쉽다.
@@ -24,6 +25,25 @@ fn map_event_notice(event: MapEvent, hold_secs: u32) -> UiNotice {
         MapEvent::Graftblood => "벌레집 피가 거의 참".to_owned(),
     };
     UiNotice::new(event.notice_key(), text, NoticeLevel::Warning).banner(hold_secs)
+}
+
+fn clear_map_event_notices(notices: &mut NoticeWindows) {
+    for event in MapEvent::ALL {
+        notices.remove(event.notice_key());
+    }
+}
+
+fn apply_map_log(
+    events: &mut MapEvents,
+    notices: &mut NoticeWindows,
+    event: &LogEvent,
+    settings: &MapEventsSettings,
+) -> Option<MapEventStep> {
+    // 로그아웃해도 게임 창이 남아 있으면 이전 맵 알림이 뒤늦게 뜰 수 있다.
+    if matches!(event, LogEvent::LoginServerConnected) {
+        clear_map_event_notices(notices);
+    }
+    events.on_log(event, settings)
 }
 
 impl Coordinator {
@@ -40,7 +60,12 @@ impl Coordinator {
         {
             return;
         }
-        match self.map_events.on_log(event, &self.settings.map_events) {
+        match apply_map_log(
+            &mut self.map_events,
+            &mut self.windows.notices,
+            event,
+            &self.settings.map_events,
+        ) {
             None => {}
             Some(MapEventStep::Show(event)) => self.show_map_event(event),
             Some(MapEventStep::CheckHideoutLater(generation)) => {
@@ -73,9 +98,7 @@ impl Coordinator {
     /// 게임 연결이나 로그 감시가 바뀌면 부른다. 예약한 은신처 확인과 아직 남은 맵 이벤트 알림을 버린다.
     pub(super) fn reset_map_events(&mut self) {
         self.map_events.reset();
-        for event in MapEvent::ALL {
-            self.windows.notices.remove(event.notice_key());
-        }
+        clear_map_event_notices(&mut self.windows.notices);
     }
 
     /// 설정을 적용할 때 부른다. 꺼진 종류의 알림은 아직 보이기 전이라도 지운다.
@@ -98,6 +121,44 @@ impl Coordinator {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::toast::NoticeDelivery;
+
+    #[test]
+    fn login_drops_queued_hideout_notice_without_detaching() {
+        let settings = MapEventsSettings {
+            enabled: true,
+            hideout: true,
+            ..Default::default()
+        };
+        let mut events = MapEvents::default();
+        let mut notices = NoticeWindows::default();
+        let map = LogEvent::AreaGenerated {
+            level: 83,
+            area: "MapWorldsSummit".into(),
+            seed: Some(7),
+        };
+        assert!(apply_map_log(&mut events, &mut notices, &map, &settings).is_none());
+        let spawn = LogEvent::HideoutSpawned;
+        let Some(MapEventStep::CheckHideoutLater(generation)) =
+            apply_map_log(&mut events, &mut notices, &spawn, &settings)
+        else {
+            panic!("은신처 확인이 예약되지 않았습니다");
+        };
+        let hideout = events.hideout_due(generation).unwrap();
+        let queue = notices.queue_mut();
+        queue.push(map_event_notice(hideout, settings.notice_secs), None);
+        queue.push(UiNotice::new("other", "알림", NoticeLevel::Info), None);
+
+        let key = "map-event-hideout-2";
+        assert!(apply_map_log(&mut events, &mut notices, &spawn, &settings).is_none());
+        assert_eq!(notices.delivery(key), NoticeDelivery::Waiting);
+
+        let login = LogEvent::LoginServerConnected;
+        assert!(apply_map_log(&mut events, &mut notices, &login, &settings).is_none());
+        assert_eq!(notices.delivery(key), NoticeDelivery::Gone);
+        assert_eq!(notices.delivery("other"), NoticeDelivery::Waiting);
+        assert!(events.hideout_due(generation).is_none());
+    }
 
     #[test]
     fn notices_name_the_event_and_hideout_tier() {
