@@ -1,28 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "cbcf3c8f71704f8b97f1f4443299a728",
-  "pr_number": 369,
-  "head_sha": "507304ad938815fbd13640a3995bfe67e58b0f66",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `507304a`\n\n독립 리뷰어 두 명이 검토했습니다. P2 지적 2건, P3 지적 1건입니다.",
-  "comments": [
-    {
-      "path": "crates/app/src/poe_ninja.rs",
-      "line": 131,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  오래된 미러 시세가 방금 갱신한 시세로 처리됩니다**\n\n미러에서 시세를 가져올 때 원본 수집 시각이 전달되지 않고 현재 시각으로 캐시가 갱신됩니다. 이 때문에 더 오래된 미러 시세가 기존의 최신 캐시를 덮거나, 오래된 룬 시세가 더 최근 가격보다 우선하고 실제 수집 시점보다 늦게 만료될 수 있습니다."
-    },
-    {
-      "path": "tools/market-mirror/build_mirror.py",
-      "line": 62,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  오래된 리그 목록이 계속 최신 목록으로 배포될 수 있습니다**\n\n리그 목록 갱신에 실패하면 이전 목록을 유지한 채 파일 생성 시각을 새로 기록합니다. 실패가 반복되어도 클라이언트는 목록을 최신으로 판단하므로 이전 시즌의 리그를 자동 선택하고, 원본 서비스가 복구된 뒤에도 올바른 리그를 다시 확인하지 못할 수 있습니다."
-    },
-    {
-      "path": "tools/market-mirror/build_mirror.py",
-      "line": 36,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  사용할 수 없는 시세 응답이 정상 미러 데이터를 덮을 수 있습니다**\n\n원본이 HTTP 200 응답과 비어 있지 않은 시세 목록을 반환하더라도 각 항목의 필수 식별자나 가격 값이 잘못되어 있을 수 있습니다. 현재 검사는 이를 유효한 새 응답으로 저장하지만 앱에서는 해당 형식을 거부하므로, 아직 유효했던 이전 미러 시세가 있어도 대체 시세를 사용하지 못할 수 있습니다."
-    }
-  ]
+  "request_id": "fefb008f91b9a911923524eb745187ec",
+  "pr_number": 367,
+  "head_sha": "ac01d6eac209c8072f5829d5565700519456db0f",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `ac01d6e`\n\n이전 지적 1건 해결. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
+  "comments": []
 }
