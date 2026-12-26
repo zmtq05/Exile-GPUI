@@ -930,7 +930,14 @@ fn capture_ui() -> Result<()> {
                             cx,
                         )
                     },
-                    |_, cx| click(cx, "settings-font-select"),
+                    |_, cx| {
+                        click(cx, "settings-font-select");
+                        let popup = cx.debug_bounds("settings-font-popup").unwrap();
+                        let size = cx.update(|window, _| window.viewport_size());
+                        assert!(popup.left() >= px(0.) && popup.right() <= size.width);
+                        assert!(popup.top() >= px(0.) && popup.bottom() <= size.height);
+                        assert!(cx.debug_bounds("settings-font-input").is_some());
+                    },
                 )
                 .await;
             for (name, failed) in [

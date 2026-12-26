@@ -1,4 +1,4 @@
-use gpui::{App, Context, Stateful, Window, div, prelude::*};
+use gpui::{Context, Stateful, Window, div, prelude::*};
 
 use super::{SettingsSection, SettingsWindow};
 
@@ -11,7 +11,7 @@ pub(super) enum Layer {
     Recording,
     AreaPicker,
     CharacterModal,
-    FontModal,
+    FontList,
     /// 줄 안의 이름 입력. 떠 있지 않아 바깥 클릭으로는 닫지 않는다.
     PresetDraft,
 }
@@ -25,7 +25,7 @@ impl Layer {
         Self::Recording,
         Self::AreaPicker,
         Self::CharacterModal,
-        Self::FontModal,
+        Self::FontList,
         Self::PresetDraft,
     ];
 
@@ -47,7 +47,7 @@ impl SettingsWindow {
                 self.section.get() == SettingsSection::SearchStrings && self.search.picker_open()
             }
             Layer::CharacterModal => self.character_modal.is_some(),
-            Layer::FontModal => self.font_modal,
+            Layer::FontList => self.font_list_open,
             Layer::PresetDraft => self.preset_draft.is_some(),
         }
     }
@@ -91,8 +91,8 @@ impl SettingsWindow {
             }
             Layer::AreaPicker => self.search.close_picker(),
             Layer::CharacterModal => self.close_character_modal(cx),
-            Layer::FontModal => {
-                self.font_modal = false;
+            Layer::FontList => {
+                self.font_list_open = false;
                 window.focus(&self.focus_handle, cx);
             }
             Layer::PresetDraft => self.cancel_preset_rename(cx),
@@ -115,8 +115,9 @@ impl SettingsWindow {
             | Layer::NoteColor
             | Layer::PriceLeagues
             | Layer::Recording
+            | Layer::FontList
             | Layer::AreaPicker => {}
-            Layer::CharacterModal | Layer::FontModal | Layer::PresetDraft => return None,
+            Layer::CharacterModal | Layer::PresetDraft => return None,
         }
         Some(
             div()
@@ -131,16 +132,5 @@ impl SettingsWindow {
                     this.close_layer(layer, window, cx);
                 })),
         )
-    }
-
-    pub(super) fn dismiss_layer(
-        layer: Layer,
-        cx: &Context<Self>,
-    ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static + use<> {
-        let view = cx.weak_entity();
-        move |_, window, cx| {
-            view.update(cx, |this, cx| this.close_layer(layer, window, cx))
-                .ok();
-        }
     }
 }

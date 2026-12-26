@@ -171,10 +171,12 @@ fn settings_window_preserves_its_anchor_unless_it_would_cross_the_work_area() {
 #[test]
 fn applying_the_current_value_again_emits_nothing() {
     let (mut opened, _dir) = open(live("Gulim", 14));
-    open_font_modal(&mut opened);
+    open_font_list(&mut opened);
     opened.type_name("gulim");
     opened.cx.simulate_keystrokes("enter");
+    open_font_list(&mut opened);
     opened.click("settings-font-row:Gulim");
+    assert!(!opened.shows("settings-font-input"));
     assert!(opened.changes().is_empty());
 }
 

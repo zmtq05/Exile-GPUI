@@ -43,7 +43,7 @@ mod context_menu;
 #[path = "../settings_edit/mod.rs"]
 mod editing;
 mod feature_sections;
-mod font_modal;
+mod font_list;
 mod frame;
 mod layers;
 mod map_notes;
@@ -414,7 +414,7 @@ pub struct SettingsWindow {
     filtered_fonts: Vec<usize>,
     font_query: String,
     input: Entity<TextInput>,
-    font_modal: bool,
+    font_list_open: bool,
     /// 지금 글꼴의 모든 지역화 이름. 목록에는 그중 하나만 있다.
     current_font_names: Vec<String>,
     font_error: bool,
@@ -579,9 +579,13 @@ impl SettingsWindow {
         let search = SearchEdits::new(window, cx);
         let focus_handle = cx.focus_handle();
         let subscriptions = vec![
-            cx.subscribe(&input, |this, _, event: &TextInputEvent, cx| match event {
-                TextInputEvent::Submit => this.apply_typed(cx),
-            }),
+            cx.subscribe_in(
+                &input,
+                window,
+                |this, _, event: &TextInputEvent, window, cx| match event {
+                    TextInputEvent::Submit => this.apply_typed(window, cx),
+                },
+            ),
             cx.observe(&input, |this, input, cx| {
                 this.disarm_close(cx);
                 let text = input.read(cx).text().to_owned();
@@ -773,7 +777,7 @@ impl SettingsWindow {
             filtered_fonts,
             font_query: String::new(),
             input,
-            font_modal: false,
+            font_list_open: false,
             current_font_names: Vec::new(),
             font_error: false,
             size_input,

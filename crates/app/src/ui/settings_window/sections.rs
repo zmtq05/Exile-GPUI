@@ -15,7 +15,7 @@ use exile_core::settings::{
     SettingKey, ThemePreset,
 };
 use exile_platform::instance::{open_folder, open_url, reveal_file_or_folder};
-use gpui::{ClickEvent, Context, Div, canvas, div, prelude::*};
+use gpui::{ClickEvent, Context, Div, Window, canvas, div, prelude::*};
 
 use super::{GuideTab, SettingsSection, SettingsWindow, SizeAnchor, editing::with_help};
 use crate::copy::{action, display, feature, status};
@@ -461,7 +461,7 @@ impl SettingsWindow {
         )
     }
 
-    pub(super) fn display_card(&self, scale: f32, cx: &Context<Self>) -> Div {
+    pub(super) fn display_card(&self, window: &Window, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         let selected = self.live(cx).ui.theme_preset;
         let choices = widgets::joined_group(widgets::Surface::Settings, theme, scale)
@@ -500,20 +500,7 @@ impl SettingsWindow {
             .child(
                 widgets::settings_single_row(theme, scale)
                     .child(self.setting_label("글꼴", None, theme, scale))
-                    .child(
-                        widgets::select_box(
-                            self.live(cx).ui.font_family.clone(),
-                            None,
-                            theme,
-                            scale,
-                        )
-                        .debug_selector(|| "settings-font-select".into())
-                        .pressable(
-                            "settings-font-select",
-                            true,
-                            cx.listener(|this, _, window, cx| this.open_font_modal(window, cx)),
-                        ),
-                    ),
+                    .child(self.font_dropdown(window, scale, cx)),
             );
         let size = widgets::settings_card_row(theme, scale).child(
             widgets::settings_single_row(theme, scale)
@@ -570,7 +557,7 @@ impl SettingsWindow {
             .debug_selector(|| "settings-display-card".into())
     }
 
-    pub(super) fn general_section(&self, scale: f32, cx: &Context<Self>) -> Div {
+    pub(super) fn general_section(&self, window: &Window, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         let minutes = self.live(cx).app.auto_close_minutes;
         let auto_close = widgets::settings_card_row(theme, scale).child(
@@ -605,7 +592,7 @@ impl SettingsWindow {
         let [league, controller_mode] = self.price_rows(scale, cx);
         widgets::settings_groups(
             [
-                self.display_card(scale, cx),
+                self.display_card(window, scale, cx),
                 widgets::settings_section(
                     "게임",
                     [auto_close, league, controller_mode],

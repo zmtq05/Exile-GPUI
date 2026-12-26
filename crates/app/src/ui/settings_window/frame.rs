@@ -143,7 +143,7 @@ impl SettingsWindow {
                 Layer::Menu
                 | Layer::AreaPicker
                 | Layer::CharacterModal
-                | Layer::FontModal
+                | Layer::FontList
                 | Layer::NoteColor
                 | Layer::PriceLeagues
                 | Layer::PresetDraft,
@@ -264,7 +264,7 @@ impl Render for SettingsWindow {
         let theme = cx.global::<Theme>();
         let bottom_padding = self.page_bottom_padding(page_message.is_some(), theme, scale);
         let content = match selected_section {
-            SettingsSection::General => self.general_section(scale, cx),
+            SettingsSection::General => self.general_section(window, scale, cx),
             SettingsSection::Hotkeys => self.hotkeys_section(scale, cx),
             SettingsSection::Advanced => self.advanced_section(scale, cx),
             SettingsSection::Guide => self.guide_section(scale, cx),
@@ -595,7 +595,6 @@ impl Render for SettingsWindow {
         );
         frame
             .children(self.character_modal(window, scale, cx))
-            .children(self.font_modal(window, scale, cx))
             .children(self.layer_backdrop(cx))
             .children(context_menu)
             .children(self.render_note_color_popup(scale, cx))

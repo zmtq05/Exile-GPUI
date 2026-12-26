@@ -7,15 +7,15 @@ use crate::ui::{
     widgets::{self, Pressable as _},
 };
 
-const SAMPLE: &str = "가나다 Abc";
+const SAMPLE: &str = "가 Aa";
 
 fn font_family_installed(name: &str) -> bool {
     exile_platform::fonts::family_installed(name)
 }
 
 impl SettingsWindow {
-    pub(super) fn open_font_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.font_modal = true;
+    fn open_font_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.font_list_open = true;
         self.font_error = false;
         let input = self.input.clone();
         if !input.read(cx).text().is_empty() {
@@ -75,14 +75,14 @@ impl SettingsWindow {
         }
     }
 
-    pub(super) fn apply_typed(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn apply_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.input.read(cx).text().trim().to_owned();
         if !name.is_empty() {
-            self.apply_font(&name, cx);
+            self.apply_font(&name, window, cx);
         }
     }
 
-    fn apply_font(&mut self, name: &str, cx: &mut Context<Self>) {
+    fn apply_font(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         let family = match self
             .fonts
             .iter()
@@ -98,22 +98,34 @@ impl SettingsWindow {
         };
         self.font_error = false;
         self.update_live(cx, |live| live.ui.font_family = family);
-        self.read_current_font_names(cx);
-        cx.notify();
+        self.close_layer(Layer::FontList, window, cx);
     }
 
-    pub(super) fn font_modal(
-        &self,
-        window: &Window,
-        scale: f32,
-        cx: &Context<Self>,
-    ) -> Option<Div> {
-        if !self.font_modal {
-            return None;
-        }
+    pub(super) fn font_dropdown(&self, window: &Window, scale: f32, cx: &Context<Self>) -> Div {
+        let theme = cx.global::<Theme>();
+        let button = widgets::select_box(
+            self.live(cx).ui.font_family.clone(),
+            Some(self.font_list_open),
+            theme,
+            scale,
+        )
+        .debug_selector(|| "settings-font-select".into())
+        .pressable(
+            "settings-font-select",
+            true,
+            cx.listener(|this, _, window, cx| this.open_font_list(window, cx)),
+        );
+        let panel = self
+            .font_list_open
+            .then(|| self.font_panel(window, scale, cx));
+        widgets::dropdown(button, panel, theme, scale)
+    }
+
+    fn font_panel(&self, window: &Window, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         let viewport = window.viewport_size();
-        let row_height = theme.px(34., scale);
+        let margin = theme.px(theme::MENU_EDGE_MARGIN, scale) * 2.;
+        let row_height = theme.px(30., scale);
         let list = if self.filtered_fonts.is_empty() {
             widgets::empty_state("일치 없음", theme, scale)
                 .debug_selector(|| "settings-font-empty".into())
@@ -173,46 +185,13 @@ impl SettingsWindow {
                     .debug_selector(|| "settings-font-error".into()),
                 )
             });
-        let header = div()
-            .flex()
-            .flex_shrink_0()
-            .items_center()
-            .justify_between()
-            .child(
-                div()
-                    .text_size(theme.px(theme::TEXT_HEAD, scale))
-                    .line_height(theme.px(26., scale))
-                    .text_color(theme.colors.text)
-                    .child("글꼴"),
-            )
-            .child(widgets::close_button(
-                widgets::CloseAction::new(
-                    "settings-font-close",
-                    Self::dismiss_layer(Layer::FontModal, cx),
-                ),
-                theme,
-                scale,
-            ));
-        let card = widgets::modal_card(theme, scale)
-            .debug_selector(|| "settings-font-modal".into())
-            .w(theme
-                .px(400., scale)
-                .min(viewport.width - theme.px(32., scale)))
-            .h(theme
-                .px(440., scale)
-                .min(viewport.height - theme.px(48., scale)))
-            .p(theme.px(16., scale))
-            .gap(theme.px(8., scale))
-            .child(header)
+        widgets::popup_panel(theme, scale)
+            .debug_selector(|| "settings-font-popup".into())
+            .w(theme.px(200., scale).min(viewport.width - margin))
+            .h(theme.px(254., scale).min(viewport.height - margin))
+            .gap(theme.px(4., scale))
             .child(search)
-            .child(div().flex().flex_col().flex_1().min_h_0().child(list));
-        Some(widgets::modal_frame(
-            card,
-            "settings-font-backdrop",
-            theme,
-            scale,
-            Self::dismiss_layer(Layer::FontModal, cx),
-        ))
+            .child(div().flex().flex_col().flex_1().min_h_0().child(list))
     }
 
     /// 이름은 앱 글꼴로, 견본은 그 줄의 글꼴로 쓴다. Symbol 같은 글꼴은 제 이름을 못 그린다.
@@ -247,7 +226,7 @@ impl SettingsWindow {
         .pressable(
             name.clone(),
             true,
-            cx.listener(move |this, _, _, cx| this.apply_font(&picked, cx)),
+            cx.listener(move |this, _, window, cx| this.apply_font(&picked, window, cx)),
         )
     }
 }
