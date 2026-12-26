@@ -9,6 +9,8 @@ use exile_core::{
 
 use super::{guide::VendorBadge, *};
 
+mod login;
+
 fn fixtures() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures")
 }

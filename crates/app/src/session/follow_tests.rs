@@ -304,12 +304,91 @@ fn resuming_a_paused_log_takes_a_new_copy_and_ignores_the_area_seen_before() {
     login(&mut s);
     area(&mut s, "1_1_town");
     area(&mut s, "1_1_2");
-    s.toggle_log_pause(Instant::now(), None);
     // 멈춘 동안의 접속 줄은 읽지 않는다.
-    s.toggle_log_pause(Instant::now(), None);
+    pause_and_resume(&mut s);
     level_up(&mut s, "Bravo");
     assert_eq!((s.active_slot(), step(&s, 1), gems(&s, 1)), (2, "after", 1));
     assert_eq!((step(&s, 2), gems(&s, 2)), ("start", 0));
+}
+
+/// 로그 읽기를 멈췄다가 다시 켠다. 캐릭터는 그 지역에 그대로 있다.
+fn pause_and_resume(session: &mut Session) {
+    session.toggle_log_pause(Instant::now(), None);
+    session.toggle_log_pause(Instant::now(), None);
+}
+
+fn next_step(session: &mut Session) {
+    session.apply_action(
+        Action {
+            key: ActionKey::GuideNext,
+            phase: ActionPhase::Short,
+        },
+        20_000,
+    );
+}
+
+#[test]
+fn a_reward_after_a_log_pause_uses_the_area_seen_before_it() {
+    type Step = fn(&mut Session);
+    let cases: [(&str, Step, Option<&str>, u8); 6] = [
+        ("named", |_| {}, Some("Alpha"), 1),
+        ("other slot", |_| {}, Some("Bravo"), 2),
+        ("paused twice", pause_and_resume, None, 1),
+        ("level up", |s| level_up(s, "Alpha"), None, 1),
+        ("step", next_step, None, 1),
+        (
+            "gem",
+            |s| s.set_acquired(&FIREBALL.into(), true).unwrap(),
+            None,
+            1,
+        ),
+    ];
+    for (label, then, character, slot) in cases {
+        let mut s = session_with(Game::Poe2, &[("Alpha", true), ("Bravo", true)]);
+        area(&mut s, "G4_4_1");
+        pause_and_resume(&mut s);
+        then(&mut s);
+        s.apply_log(
+            &LogEvent::PermanentReward {
+                character: character.map(str::to_owned),
+                kind: RewardKind::MaximumMana,
+                delta: 5,
+                gained: true,
+            },
+            0,
+        );
+        assert_eq!(s.active_slot(), slot, "{label}");
+        for n in 1..=2 {
+            assert_eq!(
+                s.slot_state(n).unwrap().permanent_bonuses.len(),
+                usize::from(n == slot),
+                "{label} slot {n}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_log_pause_forgets_neither_the_hideout_nor_the_start_instance() {
+    let mut s = three_slots();
+    area(&mut s, "HideoutSynthetic");
+    pause_and_resume(&mut s);
+    s.select_slot(2).unwrap();
+    assert!(s.in_hideout());
+
+    let mut s = three_slots();
+    let start = LogEvent::AreaGenerated {
+        area: "1_1_1".into(),
+        level: 1,
+        seed: Some(7),
+    };
+    s.apply_log(&start, 0);
+    assert!(s.guide_paused());
+    s.select_slot(1).unwrap();
+    pause_and_resume(&mut s);
+    next_step(&mut s);
+    s.apply_log(&start, 0);
+    assert!(!s.guide_paused(), "같은 인스턴스에 다시 들어왔다");
 }
 
 #[test]
@@ -327,15 +406,7 @@ fn naming_the_own_character_keeps_its_progress() {
 fn a_manual_edit_drops_the_copy() {
     type Edit = fn(&mut Session);
     let edits: [(&str, Edit); 6] = [
-        ("step", |s| {
-            s.apply_action(
-                Action {
-                    key: ActionKey::GuideNext,
-                    phase: ActionPhase::Short,
-                },
-                20_000,
-            )
-        }),
+        ("step", next_step),
         ("gem", |s| s.set_acquired(&FIREBALL.into(), true).unwrap()),
         ("purchase", |s| s.toggle_purchase(&FIREBALL.into()).unwrap()),
         ("timer", |s| {
@@ -542,10 +613,11 @@ fn another_characters_endgame_area_records_no_campaign_run() {
 #[test]
 fn a_finished_campaign_is_recorded_once_its_slot_is_settled() {
     type Settle = fn(&mut Session);
-    let settles: [(&str, Settle); 6] = [
+    let settles: [(&str, Settle); 7] = [
         ("named", |s| level_up(s, "Alpha")),
         ("next login", login),
         ("slot picked", |s| s.select_slot(2).unwrap()),
+        ("same slot picked", |s| s.select_slot(1).unwrap()),
         ("slot deleted", |s| s.delete_slot(1).unwrap()),
         ("timer reset", |s| {
             assert!(s.reset_campaign_timer(s.view_generation()).unwrap())
