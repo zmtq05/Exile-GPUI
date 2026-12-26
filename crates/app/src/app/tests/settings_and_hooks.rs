@@ -1,6 +1,60 @@
 use super::*;
 
 #[test]
+fn recalled_map_does_not_paste_the_next_search_on_a_queued_wheel_step() {
+    use crate::ui::map_info::MapInfoWindow;
+    let mut app = gpui::TestAppContext::single();
+    let mut menu = MenuState::default();
+    let mut paste = PasteState::default();
+    let first = paste
+        .pick_generated("검색".into(), vec!["chaos".into(), "divine".into()])
+        .unwrap()
+        .unwrap();
+    assert_eq!(first.text, "chaos");
+    paste.outcome(PasteOutcome::Done {
+        id: first.id,
+        restored: true,
+    });
+    paste.wheel.as_mut().unwrap().epoch = Some(7);
+
+    menu.open = Some(omni::MenuRequest::Universal);
+    let failed = finish_map_info_open(
+        Err(anyhow::anyhow!("open failed")),
+        &mut menu,
+        &mut paste,
+        None,
+        |_| panic!("열지 못한 창은 휠을 가져가지 않는다"),
+    );
+    assert!(failed.is_err());
+    assert_eq!(menu.open, Some(omni::MenuRequest::Universal));
+    let queued = paste
+        .step_for_epoch(false, 7, Default::default())
+        .unwrap()
+        .unwrap();
+    assert_eq!(queued.text, "divine");
+
+    let mut cancelled = None;
+    let popup = finish_map_info_open(
+        Ok(MapInfoWindow::test_open(&mut app)),
+        &mut menu,
+        &mut paste,
+        None,
+        |epoch| cancelled = Some(epoch),
+    )
+    .unwrap();
+    assert_eq!(menu.open, None);
+    assert_eq!(cancelled, Some(7));
+    assert!(paste.step_for_epoch(false, 7, Default::default()).is_none());
+    assert!(paste.pending_id().is_none());
+    paste.outcome(PasteOutcome::Done {
+        id: queued.id,
+        restored: true,
+    });
+    assert!(paste.wheel.is_none());
+    popup.close(&mut app.to_async());
+}
+
+#[test]
 fn settings_notice_hides_native_error_chain() {
     let error = anyhow::anyhow!("Access denied: private-dir-xyz").context("CreateWindowEx");
     let notice = settings_open_failed(error);
@@ -85,10 +139,10 @@ fn attachment_stop_closes_open_map_info_before_joining_hook_and_allows_reconnect
                     rect,
                     1.,
                     None,
-                    Some(Rc::clone(&hook)),
                     |_, _| {},
                 )
                 .unwrap();
+                popup.watch(Rc::clone(&hook));
                 let deadline = Instant::now() + Duration::from_secs(2);
                 while !matches!(popup.place(cx, rect, || true), MapInfoPlacement::Shown) {
                     assert!(Instant::now() < deadline, "map panel watcher did not arm");
@@ -191,7 +245,7 @@ fn tray_calibration_outlives_foreground_loss_in_either_order() {
                 .is_none()
         );
         assert!(
-            matches!(state.take_tray_calibration(|| true,epoch.current()),Some(MenuInput::Ui{event:SearchMenuEvent::Calibrate,generation}) if generation == epoch.current())
+            matches!(state.take_tray_calibration(|| true,epoch.current()),Some(MenuInput::Ui{event:SearchMenuEvent::Calibrate { opening_id: None },generation}) if generation == epoch.current())
         );
         assert!(
             state
@@ -266,6 +320,7 @@ fn toggle_debug_shares_tray_state() {
                         phase,
                     },
                     at: 0,
+                    mode_ticket: 0,
                     alt: false,
                 },
                 generation,
@@ -614,6 +669,7 @@ fn active_settings_closes_on_its_own_hotkey() {
             phase,
         },
         at: 0,
+        mode_ticket: 0,
         alt: false,
     };
     let mut app = TestAppContext::single();

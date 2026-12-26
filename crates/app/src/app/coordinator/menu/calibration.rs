@@ -142,13 +142,17 @@ impl Coordinator {
         let context = attached_context(current).map_err(|error| {
             UiNotice::failure("calibrate", notice::CAPTURE_FAILED, NoPath(error))
         })?;
+        // HDR만 바뀌면 창 크기와 모니터가 같아도 이전 시험 결과는 유효하지 않다.
+        if let Some(cached) = &mut self.calibration.settings_context {
+            cached.context = Some(context.clone());
+        }
         let template = self
             .templates
             .cache
             .get_for(&target.id, &context)
             .ok_or_else(|| {
                 calibration_notice(
-                    format!("{}: 지금 해상도에 맞는 보정이 없습니다", target.name),
+                    format!("{}: 현재 화면 환경에 맞는 보정이 없습니다", target.name),
                     NoticeLevel::Error,
                 )
             })?;
@@ -365,16 +369,7 @@ impl Coordinator {
                     self.restore_calibration_settings();
                 }
             }
-            if self
-                .calibration
-                .settings_handoff
-                .as_ref()
-                .is_some_and(|handoff| {
-                    !matches!(handoff.stage, SettingsCalibrationStage::Foreground { .. })
-                })
-                && !self.calibration.is_active()
-                && self.calibration.save.is_none()
-            {
+            if self.calibration.ready_to_restore_settings() {
                 self.restore_calibration_settings();
             }
         }
@@ -389,9 +384,11 @@ impl Coordinator {
     }
 
     pub(super) fn restore_calibration_settings(&mut self) {
-        if let Some(handoff) = self.calibration.settings_handoff.take()
-            && let Some(settings) = handoff.window(&self.settings_door)
-            && let Err(error) = window::show_settings_window(settings.hwnd())
+        if let Some(settings) = self.calibration.take_settings_for_activation(
+            &self.settings_door,
+            self.attached.as_ref().is_some_and(Attached::in_foreground),
+            |settings| window::show_settings_window_inactive(settings.hwnd()),
+        ) && let Err(error) = window::show_settings_window(settings.hwnd())
         {
             self.windows.notices.push(UiNotice::failure(
                 "calibrate",

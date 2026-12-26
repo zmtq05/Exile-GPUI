@@ -67,6 +67,21 @@ fn select_capture_frame<T>(
     Ok(after_drain()?.or(fallback))
 }
 
+fn poll_for_frame<T>(
+    before_deadline: impl Fn() -> bool,
+    try_next_frame: impl Fn() -> Result<Option<T>, CaptureError>,
+    wait: impl Fn(),
+) -> Result<Option<T>, CaptureError> {
+    while before_deadline() {
+        if let Some(frame) = try_next_frame()? {
+            return Ok(Some(frame));
+        }
+        wait();
+    }
+    // 프레임이 기한 전에 도착해도 작업 스레드는 기한 뒤에 깨어날 수 있다.
+    try_next_frame()
+}
+
 fn discard_resized_frame<F, C>(
     frame: &mut Option<F>,
     cached: &mut Option<C>,
@@ -193,13 +208,13 @@ impl Session {
         if self.item.Size().map_err(api_error)? != self.size {
             return Ok(None);
         }
-        while Instant::now() < deadline {
-            if let Some(frame) = self.try_next_frame()? {
-                return Ok(Some(frame));
-            }
-            self.frame_signal.wait(deadline);
-        }
-        Ok(None)
+        poll_for_frame(
+            || Instant::now() < deadline,
+            || self.try_next_frame(),
+            || {
+                self.frame_signal.wait(deadline);
+            },
+        )
     }
 
     fn is_closed(&self) -> bool {
@@ -714,6 +729,26 @@ mod tests {
             select_capture_frame([Ok(1), Ok(2)], || Ok(Some(3))).unwrap(),
             Some(3)
         );
+    }
+
+    #[test]
+    fn frame_arriving_before_deadline_wins_after_late_wakeup() {
+        for buffered in [Some("창고 열림"), None] {
+            let pending = Cell::new(None);
+            let expired = Cell::new(false);
+            let frame = select_capture_frame(buffered.map(Ok), || {
+                super::poll_for_frame(
+                    || !expired.get(),
+                    || Ok(pending.take()),
+                    || {
+                        pending.set(Some("창고 닫힘"));
+                        expired.set(true);
+                    },
+                )
+            })
+            .unwrap();
+            assert_eq!(frame, Some("창고 닫힘"));
+        }
     }
 
     #[test]

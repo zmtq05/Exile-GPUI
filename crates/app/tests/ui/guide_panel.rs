@@ -577,7 +577,10 @@ fn drag_handle_reports_where_it_was_drawn() {
 
 #[test]
 fn clicking_the_timer_button_asks_to_toggle_it() {
-    let (mut app, model) = clickable_app(clickable_session(true));
+    let mut session = clickable_session(true);
+    session.add_slot().unwrap();
+    let view = session.view_generation();
+    let (mut app, model) = clickable_app(session);
     let events = Rc::new(RefCell::new(Vec::new()));
     let seen = events.clone();
     let (panel, cx) = app.add_window_view(|_, cx| {
@@ -598,8 +601,10 @@ fn clicking_the_timer_button_asks_to_toggle_it() {
     assert!(drawn.right() <= text.left());
     cx.simulate_click(text.center(), Default::default());
     assert!(events.borrow().is_empty());
+    // 다시 그리기 전까지는 2번 슬롯의 버튼이 보인다.
+    model.update(cx, |model, _| model.session.select_slot(1).unwrap());
     cx.simulate_click(drawn.center(), Default::default());
-    assert_eq!(*events.borrow(), [GuidePanelEvent::ToggleTimer]);
+    assert_eq!(*events.borrow(), [GuidePanelEvent::ToggleTimer { view }]);
     events.borrow_mut().clear();
 
     model.update(cx, |model, cx| {

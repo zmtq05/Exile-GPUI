@@ -506,6 +506,31 @@ fn factory_keeps_non_send_source_on_one_worker_thread() {
 }
 
 #[test]
+fn same_second_misses_keep_both_captures_for_one_target() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut frame = image(8, 18, 17);
+    frame.bgra[4..8].copy_from_slice(&[9, 9, 9, 255]);
+    let (worker, rx) = start(fake(vec![Ok(frame)]));
+    let mut second = target("vendor", 7);
+    second.rect.x += 1;
+    // 한 작업으로 묶어 두 영역의 저장 시각을 맞춘다.
+    worker.submit(
+        1,
+        detect(vec![target("vendor", 7), second], Some(dir.path().into())),
+    );
+    assert!(matches!(
+        rx.recv_blocking(),
+        Ok((1, CaptureResult::NoMatch))
+    ));
+    worker.stop();
+    let files = saved_pixels(dir.path());
+    assert_eq!(files.len(), 2);
+    let stamp = files[0].0.strip_suffix("-vendor.png").unwrap();
+    assert_eq!(files[0].1, 8);
+    assert_eq!(files[1], (format!("{stamp}.1-vendor.png"), 9));
+}
+
+#[test]
 fn failed_builtin_and_user_captures_keep_both_regions_when_png_ids_collide() {
     use exile_core::rune_ninja::RUNESHAPING_ID;
     let dir = tempfile::tempdir().unwrap();
@@ -525,17 +550,27 @@ fn failed_builtin_and_user_captures_keep_both_regions_when_png_ids_collide() {
     );
     assert!(matches!(receive(&rx), (1, CaptureResult::NoMatch)));
     worker.stop();
-    let mut pixels: Vec<_> = std::fs::read_dir(dir.path())
+    let files = saved_pixels(dir.path());
+    assert_eq!(files.len(), 2);
+    assert!(!files[0].0.starts_with("builtin-"));
+    assert_eq!(files[0].1, 9);
+    assert_eq!(files[1], (format!("builtin-{}", files[0].0), 8));
+}
+
+fn saved_pixels(dir: &std::path::Path) -> Vec<(String, u8)> {
+    let mut files: Vec<_> = std::fs::read_dir(dir)
         .unwrap()
         .map(|file| {
-            image::open(file.unwrap().path())
-                .unwrap()
-                .to_rgba8()
-                .get_pixel(0, 0)[0]
+            let file = file.unwrap();
+            let image = image::open(file.path()).unwrap().to_rgba8();
+            (
+                file.file_name().into_string().unwrap(),
+                image.get_pixel(0, 0)[0],
+            )
         })
         .collect();
-    pixels.sort_unstable();
-    assert_eq!(pixels, [8, 9]);
+    files.sort_unstable();
+    files
 }
 
 #[test]

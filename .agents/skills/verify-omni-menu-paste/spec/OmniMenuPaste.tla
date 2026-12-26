@@ -62,6 +62,7 @@ Decide(r, contextOK) ==
     ELSE IF r.cap = "direct" THEN IF contextOK THEN CloseItemAndSearch(done) ELSE done
     ELSE IF r.join = "shortLong" /\ r.hold = "down" THEN r
     ELSE IF r.join = "shortLong" /\ r.hold = "long" THEN
+        \* Only the admitted purchase is modeled. A stale mode or area suppresses the effect in OmniTarget::validate.
         IF r.cap = "screen" /\ ~contextOK THEN done ELSE CloseItem(done)
     ELSE IF r.cap = "error" \/ ~contextOK THEN done
     ELSE [CloseMenu(done) EXCEPT !.menu = "search", !.hook = "prepSearch", !.searchGuard = TRUE,
@@ -160,7 +161,8 @@ ActivateSearchDismissal ==
     /\ Update([m EXCEPT !.hook = "actSearch"], NoFault(m.hook # "actSearch", "activate"))
 RepositionActiveSearch ==
     /\ LiveGate /\ m.menu = "search" /\ m.hook = "actSearch"
-    /\ Update(m, fault)
+    /\ \E placed \in (IF FlowOnly THEN {TRUE} ELSE BOOLEAN):
+         Update(IF placed THEN m ELSE [m EXCEPT !.hook = "prepSearch"], fault)
 SearchHookFailed ==
     /\ ~FlowOnly /\ m.menu = "search" /\ m.hook = "prepSearch"
     /\ Set([m EXCEPT !.hook = "idle", !.searchGuard = FALSE])
@@ -190,7 +192,7 @@ OutsideClick == /\ (m.menu # "map" \/ m.hook = "actMap") /\ DismissShared(TRUE, 
 \* opening ID, so losing the foreground after the press does not drop the dismissal.
 EscapeDismiss ==
     /\ ~m.escFront
-    /\ m.hook \in {"actItem", "actSearch", "actMap", "escMap"}
+    /\ m.menu \in {"item", "search", "map"}
     /\ Set(CloseMenu(m))
 StaleDismiss ==
     /\ ~FlowOnly
@@ -204,14 +206,15 @@ PickMenu ==
         /\ IF m.menu = "item" THEN
             /\ sameId /\ LiveGate
             /\ Update(CloseMenu(m), NoFault(sameId /\ current /\ LiveGate, "itemPick"))
-           ELSE Set(CloseMenu(m))
+           ELSE /\ sameId
+                /\ Update(CloseMenu(m), NoFault(sameId /\ current, "opening"))
 CloseSearchHeader ==
     /\ ~FlowOnly /\ m.menu = "search"
     /\ \E sameOpening, current \in BOOLEAN:
        /\ sameOpening /\ current
        /\ Update(CloseMenu(m), NoFault(sameOpening /\ current, "opening"))
 
-\* recall_map_info and begin_hold_view reopen the last map without touching the join.
+\* Successful recall and hold replace search and cancel its wheel state. Failure leaves search intact. Neither operation changes the Omni join.
 \* Origin "hold" is a map shown only while a key is down: the hold view, or recall
 \* with recall_hold. It skips the mouse watch. A second recall press closes the first.
 RecallMap ==
@@ -326,9 +329,9 @@ HeldMapWatchesOnlyEscape ==
 HeldMapSurvivesOutsideClick ==
     [][(OutsideClick /\ m.origin = "hold") => m'.menu = m.menu]_vars
 
-\* ESC must stay able to close a visible held map unless an ESC widget is in front of it.
-HeldMapClosesOnEscape ==
-    (m.origin = "hold" /\ m.menu = "map" /\ ~m.escFront)
+\* Visible menus accept ESC even while the mouse watch is pending or failed.
+VisibleMenuClosesOnEscape ==
+    (m.menu \in {"item", "search", "map"} /\ ~m.escFront)
         => ENABLED (EscapeDismiss /\ m'.menu = "none")
 
 \* ESC must not close a menu behind a widget that was raised after it.
@@ -386,7 +389,7 @@ DirectScreenSkipsHold ==
         /\ m'.menu # "search"]_vars
 
 \* The empty-copy long branch selects purchase instead of search in ShortLong.
-\* Purchase closes an item menu that a chat macro opened during the join.
+\* Only a valid purchase closes the item menu opened during the join.
 LongHoldSkipsSearch ==
     [][(m.join = "shortLong" /\
         ((m.hold = "long" /\ (CopyDelivered("empty") \/ (DetectionDelivered /\ m.copy = "empty")))

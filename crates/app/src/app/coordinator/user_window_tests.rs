@@ -138,7 +138,7 @@ pub(super) fn coordinator(app: &mut TestAppContext) -> Coordinator {
         lab: LabState::new(&dirs.game_home),
         layout_zones: hold_view::LayoutZones::load(&app.to_async(), dirs.home.clone()),
         update_restart: Default::default(),
-        detection_ticket: None,
+        omni_target: Default::default(),
         guide_mover: WindowMover::new(Rc::default()),
         guide_window: window,
         notepad_mover: WindowMover::new(Rc::default()),

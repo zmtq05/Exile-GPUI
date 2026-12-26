@@ -13,7 +13,7 @@ use exile_core::{
     Diagnostic,
     guide::Guide,
     input::{
-        Action, ActionKey,
+        Action, ActionKey, ActionPhase,
         scene::{SurfaceId, SurfaceKind},
     },
 };
@@ -98,7 +98,7 @@ impl Coordinator {
             }
             MapInfo => self.overlays.close_map_info(cx),
             Search => {
-                self.menu_state.dismiss_search(id.opening);
+                self.menu_state.close_search_opening(id.opening);
             }
             Guide | StickyNote | MapTracker | PobNotes | Acquire | Essence | Layout | QuickNote
             | Calibration | Alarm => {}
@@ -207,8 +207,10 @@ impl Coordinator {
                 MenuInput::CoastEntered => self.select_guide(cx, GuideSelectInput::Start),
                 MenuInput::Settings(id, event) => match event {
                     SettingsEvent::Close => self.settings_command(cx, Some(id)),
-                    SettingsEvent::GameKeysRead { game, keys } => self.apply_game_keys(game, keys),
-                    SettingsEvent::LoadPriceLeagues => self.load_price_leagues(cx),
+                    SettingsEvent::GameKeysRead { game, keys } => {
+                        self.apply_game_keys(cx, game, keys)
+                    }
+                    SettingsEvent::LoadPriceLeagues => self.load_price_leagues(cx, id),
                     SettingsEvent::StashNinja(edit) => self.handle_stash_edit(cx, &edit),
                     SettingsEvent::MapNote(action) => self.handle_map_note(cx, &action),
                     SettingsEvent::Calibrate { list_id, test } => {
@@ -397,7 +399,12 @@ impl Coordinator {
         generation: u64,
     ) -> Option<MenuEffect> {
         match event {
-            HookEvent::Action { action, at, alt } => {
+            HookEvent::Action {
+                action,
+                at,
+                alt,
+                mode_ticket,
+            } => {
                 if !accepts_action(
                     action,
                     self.attached.as_ref().map(|_| self.settings.as_ref()),
@@ -408,6 +415,16 @@ impl Coordinator {
                     return None;
                 }
                 use ActionKey::*;
+                if matches!(action.key, Omni | RuneNinjaDebug | Universal)
+                    && matches!(action.phase, ActionPhase::Press | ActionPhase::Pending)
+                    && self
+                        .attached
+                        .as_ref()
+                        .and_then(|a| a.hook.as_ref())
+                        .is_none_or(|hook| hook.mode_ticket() != mode_ticket)
+                {
+                    return None;
+                }
                 match action.key {
                     ToggleGuide => self.toggle_window(cx, SavedWindow::Guide),
                     ToggleGuideSelect => self.select_guide(cx, GuideSelectInput::Toggle),
@@ -459,6 +476,7 @@ impl Coordinator {
                         return self.handle_omni_input(
                             cx,
                             OmniInput::from_action(action, at, alt, generation),
+                            mode_ticket,
                         );
                     }
                     Universal => {
@@ -470,6 +488,9 @@ impl Coordinator {
                             &self.search,
                             self.calibration.is_active() || self.slots.borrow().is_open(),
                         );
+                        if matches!(effect, MenuEffect::PasteNow { .. }) {
+                            self.omni_target.mode_ticket = Some(mode_ticket);
+                        }
                         if !matches!(effect, MenuEffect::None) {
                             self.paste_state.clear();
                             reset_wheel(hook);
@@ -696,20 +717,14 @@ impl Coordinator {
             GuidePanelEvent::Handle(event) => {
                 *guide_client_changed |= self.guide_handle(cx, event);
             }
-            GuidePanelEvent::ToggleTimer | GuidePanelEvent::ResetTimer { .. } => {
+            GuidePanelEvent::ToggleTimer { .. } | GuidePanelEvent::ResetTimer { .. } => {
                 if self.shown.guide
                     && self
                         .attached
                         .as_ref()
                         .is_some_and(crate::app::windows::Attached::in_foreground)
                 {
-                    let reset = match event {
-                        GuidePanelEvent::ResetTimer { view } => Some(view),
-                        GuidePanelEvent::ContentSize(_)
-                        | GuidePanelEvent::Handle(_)
-                        | GuidePanelEvent::ToggleTimer => None,
-                    };
-                    self.change_campaign_timer(cx, reset);
+                    self.change_campaign_timer(cx, event);
                 }
             }
         }
@@ -727,7 +742,7 @@ impl Coordinator {
                     "고친 가이드 파일로 가이드를 켰습니다",
                     NoticeLevel::Success,
                 ));
-                self.apply_hotkeys();
+                self.apply_hotkeys(cx);
             }
             return;
         }

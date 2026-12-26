@@ -2204,6 +2204,33 @@ fn calibration_requires_connection_and_saved_enabled_list() {
 }
 
 #[test]
+fn changing_dpi_clears_the_previous_calibration_result() {
+    use exile_app::ui::settings_window::CalibrationTestResult;
+
+    let mut editor = Editor::open(Some(SOURCE));
+    let (original, mut templates) = vendor_calibration();
+    let (mut scaled, other) = vendor_calibration();
+    scaled.scale = 1.5;
+    let Some(Ok(mut second)) = other.0.into_values().flatten().next() else {
+        panic!("보정 견본이 없다");
+    };
+    second.entry.context = scaled.clone();
+    templates.0.get_mut("vendor").unwrap().push(Ok(second));
+    editor.refresh_calibration(&templates, &original);
+    editor.click("search-list-0");
+    assert!(editor.shows("search-calibration-test"));
+    let view = editor.view.clone();
+    view.update(editor.cx, |view, cx| {
+        view.set_calibration_test("vendor".into(), CalibrationTestResult::Found, cx)
+    });
+    editor.refresh_calibration(&templates, &original);
+    assert!(editor.shows("search-calibration-test-Found"));
+    editor.refresh_calibration(&templates, &scaled);
+    assert!(editor.shows("search-calibration-test"));
+    assert!(!editor.shows("search-calibration-test-Found"));
+}
+
+#[test]
 fn calibration_test_button_needs_a_ready_list_and_shows_the_result() {
     use exile_app::ui::settings_window::CalibrationTestResult;
 

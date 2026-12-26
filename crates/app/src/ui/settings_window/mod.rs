@@ -267,6 +267,9 @@ pub struct SettingsStore {
     /// 실행 중인 앱이 따르는 설정. 재시작이 필요한 값은 재시작해야 바뀐다.
     running: Arc<Settings>,
     restart: fn(SettingsSection) -> io::Result<()>,
+    /// 설정을 쓰는 동안 메모가 바뀌면 창을 닫았어도 재시작 직전에 다시 확인한다.
+    qol: Option<gpui::WeakEntity<super::notepad::QolModel>>,
+    note_editor: Option<gpui::WeakEntity<note_editor::NoteEditor>>,
     apply_state: ApplyState,
     search_save: Option<SearchSave>,
     search_pending: Option<PendingSearch>,
@@ -1091,6 +1094,10 @@ impl SettingsWindow {
         self._subscriptions
             .push(cx.observe(&model, |_, _, cx| cx.notify()));
         self.notes = cx.new(|cx| note_editor::NoteEditor::new(model.clone(), cx));
+        self.settings.update(cx, |store, _| {
+            store.qol = Some(model.downgrade());
+            store.note_editor = Some(self.notes.downgrade());
+        });
         self.quick_note = cx.new(|cx| quick_note_form::QuickNoteForm::new(model.clone(), cx));
         self.timers = cx.new(|cx| timer_list::TimerList::new(model.clone(), cx));
         self.qol = model;

@@ -229,6 +229,7 @@ fn calibration_ignores_universal() {
                     phase: ActionPhase::Press,
                 },
                 at: 0,
+                mode_ticket: 0,
                 alt: false,
             },
             &search,
@@ -253,6 +254,7 @@ fn next_omni_closes_menu_and_processes_press() {
                 HookEvent::Action {
                     action,
                     at: input.at,
+                    mode_ticket: 0,
                     alt: input.alt,
                 },
                 |_| None
@@ -517,6 +519,178 @@ fn vendor_detection() -> (CaptureContext, SearchStrings, TemplateCache) {
 }
 
 #[test]
+fn startup_recognizes_saved_calibration_before_game_connection() {
+    let (pack, _) = app_fixtures();
+    let home = tempfile::tempdir().unwrap();
+    let dirs = AppDirs::new(home.path().to_path_buf(), Game::Poe1);
+    dirs.ensure().unwrap();
+    let (context, search, templates) = vendor_detection();
+    let mut lists = search.to_toml();
+    lists.push_str("\n[[list]]\nid = \"stash\"\nname = \"보관함\"\n");
+    std::fs::write(&dirs.search_strings_file, lists).unwrap();
+    let vendor = templates.get_for("vendor", &context).unwrap();
+    crate::calibration_store::save_template(&dirs.state, vendor.entry.clone(), &vendor.image)
+        .unwrap();
+
+    let (startup, _) = load_startup_files(&dirs, &pack, None, false, Vec::new());
+    let ids = startup.search.detect_lists().map(|list| list.id.as_str());
+    assert!(ids.eq(["vendor", "stash"]));
+    assert!(!startup.templates.needs_calibration("vendor", None));
+    assert!(startup.templates.needs_calibration("stash", None));
+}
+
+fn held_omni(
+    session: &mut Session,
+    profile: OmniProfile,
+    clip: Option<&str>,
+    phase: ActionPhase,
+    ticket: u64,
+    areas_while_held: &[&str],
+) -> MenuEffect {
+    use exile_core::search_strings::{Entry, EntryBody};
+
+    let (ctx, mut search, calibrated) = vendor_detection();
+    search.lists[0].entries.push(Entry {
+        name: "장화".into(),
+        body: EntryBody::Strings(vec!["장화".into()]),
+        when: vec![],
+    });
+    let templates = if phase == ActionPhase::Short {
+        calibrated
+    } else {
+        TemplateCache::default()
+    };
+    let settings = Settings::default();
+    let mut menu = MenuState::new(session.game());
+    let id = menu.begin_omni(
+        7,
+        profile,
+        100,
+        omni_fallback(session),
+        Some(PhysicalPoint { x: 50, y: 60 }),
+        Default::default(),
+    );
+    let target = OmniTarget::capture(session, Some(0x100));
+    let detection = menu.prepare_detection(Ok(ctx.clone()), &search, &templates);
+    assert_eq!(detection.is_some(), phase == ActionPhase::Short);
+    if detection.is_some() {
+        let result = CaptureResult::Detected {
+            list_id: "vendor".into(),
+        };
+        assert!(menu.complete_capture(id, 7, result));
+    }
+    assert!(menu.omni_copy(id, 7, clip.map(str::to_owned)));
+    let resolve = |menu: &mut MenuState, session: &Session| {
+        let pack = session.pack().as_ref();
+        menu.omni_effect(
+            omni::OmniContext::new(&settings),
+            7,
+            |clip| item_text::parse(clip, pack).map(|item| (item, pack)),
+            &search,
+            || Ok(ctx.clone()),
+            &templates,
+        )
+    };
+    assert!(matches!(resolve(&mut menu, session), MenuEffect::None));
+    for area in areas_while_held {
+        sample_area(session, area, 3);
+    }
+    let (at, threshold) = if phase == ActionPhase::Long {
+        (5100, 5000)
+    } else {
+        (500, 2000)
+    };
+    assert!(menu.omni_hold(7, phase, at, threshold));
+    target.validate(resolve(&mut menu, session), session, Some(ticket))
+}
+
+#[test]
+fn short_escape_invalidates_pending_omni_game_input() {
+    use ActionPhase::{Long, Release, Short};
+    use OmniProfile::{Immediate, ShortLong};
+
+    let (pack, gem) = omni::join_tests::uncut_spirit_gem();
+    let (_, guide) = app_fixtures();
+    let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
+    let mut poe2 = Session::new(Arc::new(pack), guide, bank, &Settings::default()).unwrap();
+    let mut town = reconnect_session(slot_with_gem_to_buy("1_2_town"));
+    // Esc는 휠 세대(상위 32비트)를 그대로 두고 기본 모드의 번호만 바꾼다.
+    for ticket in [0x100, 0x200] {
+        let cut = held_omni(&mut poe2, Immediate, Some(&gem), Release, ticket, &[]);
+        let paste = held_omni(&mut town, ShortLong, None, Short, ticket, &[]);
+        let buy = held_omni(&mut town, ShortLong, None, Long, ticket, &[]);
+        if ticket == 0x100 {
+            assert!(matches!(cut, MenuEffect::GemCut { .. }));
+            assert!(matches!(paste, MenuEffect::PasteNow { .. }));
+            assert!(matches!(buy, MenuEffect::Purchase));
+        } else {
+            assert!(matches!(cut, MenuEffect::None));
+            assert!(matches!(paste, MenuEffect::None));
+            assert!(matches!(buy, MenuEffect::None));
+        }
+    }
+    let gem = include_str!("../../../../core/tests/fixtures/item_text/gem_active.txt");
+    let links = held_omni(&mut town, ShortLong, Some(gem), Long, 0x200, &[]);
+    assert!(matches!(links, MenuEffect::GemLinks { .. }));
+}
+
+#[test]
+fn detected_vendor_search_expires_on_leaving_and_returning_to_town() {
+    for route in [&["1_2_1"][..], &["1_2_1", "1_2_town"][..]] {
+        let mut session = reconnect_session(slot_with_gem_to_buy("1_2_town"));
+        sample_area(&mut session, "1_2_town", 2);
+        let effect = held_omni(
+            &mut session,
+            OmniProfile::ShortLong,
+            None,
+            ActionPhase::Short,
+            0x100,
+            route,
+        );
+        assert!(matches!(effect, MenuEffect::None));
+    }
+}
+
+#[test]
+fn area_change_cancels_omni_before_purchase_submission() {
+    for (log_first, route) in [
+        (false, &[][..]),
+        (false, &["1_2_1"][..]),
+        (false, &["1_2_1", "1_2_town"][..]),
+        (true, &[][..]),
+    ] {
+        let mut session = reconnect_session(slot_with_gem_to_buy("1_2_town"));
+        sample_area(&mut session, "1_2_1", 1);
+        sample_area(&mut session, "1_2_town", 2);
+        let view = session.view_generation();
+        let targets = session.purchase_targets();
+        let profile = hook_profile(&session);
+        assert_eq!(profile, OmniProfile::ShortLong);
+        if log_first {
+            sample_area(&mut session, "1_2_1", 3);
+        }
+        let effect = held_omni(&mut session, profile, None, ActionPhase::Long, 0x100, route);
+        assert_eq!(session.view_generation(), view);
+        assert_eq!(session.purchase_targets(), targets);
+        if log_first || !route.is_empty() {
+            assert!(
+                matches!(effect, MenuEffect::None),
+                "{log_first:?} {route:?}"
+            );
+            assert!(session.active_state().acquired.is_empty());
+            continue;
+        }
+        assert!(matches!(effect, MenuEffect::Purchase));
+        let mut paste = PasteState::default();
+        let id = paste.purchase(&session).unwrap().id;
+        let _ = paste.complete(PasteOutcome::Done { id, restored: true }, &session, true);
+        let shown = omni::ShownPurchase::present(id, || true, |_| true).unwrap();
+        assert!(paste.popup_shown(&mut session, shown).unwrap());
+        assert_eq!(session.active_state().acquired, targets);
+    }
+}
+
+#[test]
 fn omni_press_router_submits_only_when_no_overlay_blocks_it() {
     let (context, search, templates) = vendor_detection();
     for phase in [ActionPhase::Press, ActionPhase::Pending] {
@@ -719,6 +893,7 @@ fn omni_hook_times_survive_batch_and_queued_release_precedes_deadline() {
             phase,
         },
         at,
+        mode_ticket: 0,
         alt: false,
     };
     let search = SearchStrings { lists: Vec::new() };
@@ -760,7 +935,9 @@ fn omni_hook_times_survive_batch_and_queued_release_precedes_deadline() {
     let mut take = |state: &MenuState, now| {
         let input = inbox.next(Some(&hook_rx), || state.omni_delay(0, now, 200) == Some(0))?;
         let MenuInput::Hook {
-            event: HookEvent::Action { action, at, alt },
+            event: HookEvent::Action {
+                action, at, alt, ..
+            },
             generation,
         } = input
         else {
@@ -1200,9 +1377,120 @@ fn delayed_search_header_close_leaves_the_replacement_open() {
     menu.prepare_search_dismissal(42, || {});
     menu.disarm_search_dismissal();
 
+    assert_eq!(menu.search_opening(), Some(42));
     assert!(!menu.close_search_opening(queued_close));
     assert_eq!(menu.open, Some(omni::MenuRequest::Universal));
     assert!(menu.close_search_opening(42));
+    assert!(menu.open.is_none());
+}
+
+#[test]
+fn queued_tools_belong_to_the_menu_that_rendered_them() {
+    use crate::ui::{
+        search_menu::{MenuRow, SearchMenu},
+        theme::install_test_theme,
+    };
+    let mut app = gpui::TestAppContext::single();
+    install_test_theme(&app, "Malgun Gothic", 14);
+    let (view, cx) = app.add_window_view(|_, _| SearchMenu::default());
+    let mut picks = cx.events(&view);
+    for row in [
+        MenuRow::Calibrate,
+        MenuRow::GuideSelect,
+        MenuRow::Target {
+            id: "vendor".into(),
+            name: "상인".into(),
+            needed: true,
+        },
+    ] {
+        view.update_in(cx, |view, _, cx| {
+            view.set_opening_id(41);
+            view.set_rows(vec![row], cx);
+        });
+        cx.run_until_parked();
+        let center = cx.debug_bounds("search-row-0").unwrap().center();
+        cx.simulate_click(center, gpui::Modifiers::default());
+        let queued = picks.try_recv().unwrap();
+        assert!(!queued.accepts_opening(Some(42)));
+        assert!(!queued.accepts_opening(None));
+        assert!(queued.accepts_opening(Some(41)));
+    }
+}
+
+#[test]
+fn queued_vendor_pick_leaves_the_new_universal_menu_open() {
+    use crate::ui::{
+        search_menu::{SearchMenu, rows_for},
+        theme::install_test_theme,
+    };
+
+    let data = SearchStrings::parse(
+        std::path::Path::new("search_strings.toml"),
+        r#"
+[[list]]
+id = "vendor"
+name = "상인"
+entry = [{name = "상인 검색", strings = ["vendor"]}]
+[[list]]
+id = "universal"
+name = "범용"
+entry = [{name = "첫째", strings = ["first"]}, {name = "둘째", strings = ["second"]}]
+"#,
+    )
+    .unwrap();
+    let mut app = gpui::TestAppContext::single();
+    install_test_theme(&app, "Malgun Gothic", 14);
+    let (view, cx) = app.add_window_view(|_, _| SearchMenu::default());
+    let mut picks = cx.events(&view);
+    let mut menu = MenuState::default();
+    let mut paste = PasteState::default();
+    let mut click = |menu: &mut MenuState, id| {
+        menu.set_search_opening(id);
+        let request = menu.open.as_ref().unwrap();
+        let rows = rows_for(Default::default(), request, &data, false, &|_| false);
+        view.update_in(cx, |view, _, cx| {
+            view.set_opening_id(id);
+            view.set_rows(rows, cx);
+        });
+        cx.run_until_parked();
+        let center = cx.debug_bounds("search-row-0").unwrap().center();
+        cx.simulate_click(center, gpui::Modifiers::default());
+    };
+    menu.open = Some(omni::MenuRequest::All);
+    click(&mut menu, 41);
+    let action = Action {
+        key: ActionKey::Universal,
+        phase: ActionPhase::Press,
+    };
+    assert!(matches!(
+        omni::on_action(&mut menu, action, &data),
+        MenuEffect::Open(omni::MenuRequest::Universal)
+    ));
+    click(&mut menu, 42);
+
+    let mut dispatch = |menu: &mut MenuState, paste: &mut PasteState| {
+        let SearchMenuEvent::Pick {
+            opening_id,
+            list_id,
+            entry_index,
+        } = picks.try_recv().unwrap()
+        else {
+            panic!("검색 항목을 선택해야 합니다");
+        };
+        menu.pick_search_opening(
+            opening_id,
+            paste,
+            Some(Default::default()),
+            &data,
+            &list_id,
+            entry_index,
+        )
+    };
+    assert!(dispatch(&mut menu, &mut paste).is_none());
+    assert_eq!(menu.open, Some(omni::MenuRequest::Universal));
+    assert_eq!(paste.pending_id(), None);
+    let fresh = dispatch(&mut menu, &mut paste).unwrap().unwrap();
+    assert_eq!(fresh.text, "first");
     assert!(menu.open.is_none());
 }
 
@@ -1226,25 +1514,59 @@ fn search_menu_dismissal_disarms_and_unmatched_ids_fall_through() {
 #[test]
 fn prepared_search_dismissal_stays_inactive_until_activated_and_disarms_on_hide() {
     let mut menu = MenuState::default();
-    let disarmed = std::rc::Rc::new(std::cell::Cell::new(0));
+    let disarmed = Rc::new(Cell::new(0));
     menu.open = Some(omni::MenuRequest::All);
     let calls = disarmed.clone();
     menu.prepare_search_dismissal(77, move || calls.set(calls.get() + 1));
 
+    assert!(!menu.sync_search_dismissal(true, false, |_| None, |_, _| unreachable!()));
     assert_eq!(menu.search_dismissal(), Some((77, false)));
     assert!(!menu.dismiss_search(77));
     assert_eq!(disarmed.get(), 0);
 
-    menu.disarm_search_dismissal();
+    menu.sync_search_dismissal(false, false, |_| unreachable!(), |_, _| unreachable!());
     assert_eq!(menu.search_dismissal(), None);
     assert_eq!(disarmed.get(), 1);
 
     let calls = disarmed.clone();
     menu.prepare_search_dismissal(78, move || calls.set(calls.get() + 1));
-    menu.activate_search_dismissal(78);
-    assert_eq!(menu.search_dismissal(), Some((78, true)));
-    assert!(menu.dismiss_search(78));
-    assert_eq!(disarmed.get(), 2);
+    assert!(menu.sync_search_dismissal(true, true, |_| None, |_, _| unreachable!()));
+    assert!(!menu.dismiss_search(78));
+    assert!(!menu.sync_search_dismissal(true, true, |_| Some(false), |_, _| unreachable!()));
+    assert_eq!(menu.search_dismissal(), None);
+    let calls = disarmed.clone();
+    menu.prepare_search_dismissal(79, move || calls.set(calls.get() + 1));
+    assert!(!menu.sync_search_dismissal(true, true, |_| Some(true), |_, _| {}));
+    assert_eq!(menu.search_dismissal(), Some((79, true)));
+    assert!(menu.dismiss_search(79));
+    assert_eq!(disarmed.get(), 3);
+}
+
+#[test]
+fn search_dismissal_survives_failed_first_placement() {
+    let mut menu = MenuState::default();
+    menu.open = Some(omni::MenuRequest::All);
+    let disarmed = Rc::new(Cell::new(0));
+    let calls = disarmed.clone();
+    menu.prepare_search_dismissal(77, move || calls.set(calls.get() + 1));
+    let mut changes = Vec::new();
+    // 첫 배치 실패, 재시도, 위치 유지, 이동 실패, 재시도.
+    for shown in [false, true, true, false, true] {
+        assert!(!menu.sync_search_dismissal(
+            true,
+            shown,
+            |id| (id == 77).then_some(true),
+            |id, on| changes.push((id, on)),
+        ));
+        if !shown {
+            assert!(!menu.dismiss_search(77));
+        }
+        assert_eq!(disarmed.get(), 0);
+    }
+    assert_eq!(changes, [(77, true), (77, false), (77, true)]);
+    assert!(menu.dismiss_search(77));
+    assert!(menu.open.is_none());
+    assert_eq!(disarmed.get(), 1);
 }
 
 #[test]

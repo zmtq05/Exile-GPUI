@@ -299,7 +299,7 @@ impl SettingsHost for NativeSettings<'_> {
             });
             cx.spawn(async move |cx| {
                 let _observer = observer;
-                let mut applied = (work, font_size);
+                let mut applied = (work, scale, font_size);
                 loop {
                     // GPUI does not expose work-area-only changes, such as changes to the taskbar.
                     select(
@@ -311,19 +311,14 @@ impl SettingsHost for NativeSettings<'_> {
                     else {
                         break;
                     };
-                    let mut update = || -> Result<_> {
-                        let (work, _) = window::settings_work_area(Some(hwnd))?;
-                        let inputs = (work, font_size);
-                        if inputs != applied {
-                            follow_font_size(cx, handle, hwnd, work, font_size)?;
-                        }
-                        Ok(inputs)
+                    let mut update = || {
+                        let (work, scale) = window::settings_work_area(Some(hwnd))?;
+                        resize_if_changed(&mut applied, (work, scale, font_size), |size| {
+                            follow_font_size(cx, handle, hwnd, work, size)
+                        })
                     };
-                    match update() {
-                        Ok(inputs) => applied = inputs,
-                        Err(error) => {
-                            log::warn!("설정 창의 크기를 조정하지 못했습니다: {error:#}");
-                        }
+                    if let Err(error) = update() {
+                        log::warn!("설정 창의 크기를 조정하지 못했습니다: {error:#}");
                     }
                 }
             })
@@ -411,14 +406,26 @@ fn place_initial_settings(hwnd: Hwnd, work: PhysicalRect, size: (u32, u32)) -> R
     Ok(())
 }
 
+fn resize_if_changed(
+    applied: &mut (PhysicalRect, f32, u8),
+    inputs: (PhysicalRect, f32, u8),
+    resize: impl FnOnce((u32, u32)) -> Result<()>,
+) -> Result<()> {
+    // 배율만 바뀌어도 Windows가 창 크기를 바꾸므로 물리 크기를 다시 맞춘다.
+    if *applied != inputs {
+        resize(SettingsWindow::content_size(inputs.2))?;
+        *applied = inputs;
+    }
+    Ok(())
+}
+
 fn follow_font_size(
     cx: &mut AsyncApp,
     handle: OverlayHandle<SettingsWindow>,
     hwnd: Hwnd,
     work: PhysicalRect,
-    font_size: u8,
+    size: (u32, u32),
 ) -> Result<()> {
-    let size = SettingsWindow::content_size(font_size);
     let anchor = handle.update(cx, |view, _, _| view.take_size_anchor())?;
     let before = window::outer_rect(hwnd).context("설정 창 위치를 읽지 못했습니다")?;
     resize_settings(hwnd, work, size, before)?;
@@ -445,4 +452,24 @@ fn resize_settings(
         place_overlay_and_measure(hwnd, rect).context("설정 창을 배치하지 못했습니다")?;
     }
     Ok(())
+}
+
+#[test]
+fn dpi_change_restores_settings_size_once() {
+    let work = PhysicalRect {
+        x: 1920,
+        y: 0,
+        width: 1920,
+        height: 1080,
+    };
+    let mut applied = (work, 1.5, 14);
+    let mut resizes = Vec::new();
+    for scale in [1.5, 1.0, 1.0] {
+        resize_if_changed(&mut applied, (work, scale, 14), |size| {
+            resizes.push((scale, size));
+            Ok(())
+        })
+        .unwrap();
+    }
+    assert_eq!(resizes, [(1.0, (780, 620))]);
 }

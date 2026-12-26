@@ -66,8 +66,15 @@ impl Coordinator {
         // 가이드를 다시 켰을 때 배치도와 미궁이 지난 지역을 쓰지 않도록 꺼져 있어도 지역은 따라간다.
         self.lab.on_log(event);
         let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
-        let entered_coast = self.model.update(cx, |model, cx| {
+        let watch_tree = matches!(event, LogEvent::LevelUp { .. }) && self.overlays.tree.active();
+        let (entered_coast, tree_before) = self.model.update(cx, |model, cx| {
             let paused = model.session.guide_paused();
+            let tree_before = watch_tree.then(|| {
+                (
+                    model.session.active_slot(),
+                    model.session.active_state().tree_stage,
+                )
+            });
             let entered =
                 apply_sampled_log_event(&mut model.session, event, tick_ms(), hook, sample);
             // 슬롯을 기다리던 선택 창은 로그가 슬롯을 정하면 할 일이 없다. PoB를 가져오는 중이면 둔다.
@@ -79,8 +86,24 @@ impl Coordinator {
                 slots.close(&mut model.session);
             }
             cx.notify();
-            entered
+            (entered, tree_before)
         });
+        if let Some(before) = tree_before
+            && let Some(target) = self.attached.as_ref().and_then(|a| {
+                a.tree_target(
+                    &self.app_state.saved.value,
+                    self.settings_store
+                        .read_with(cx, |s, _| s.live().ui.font_size),
+                    self.foreground_epoch.current(),
+                )
+            })
+        {
+            let result = self
+                .overlays
+                .tree
+                .on_level_up(cx, &self.model, before, &target);
+            self.finish_tree_request(cx, result);
+        }
         self.yield_for_forced_redraw(cx).await;
         if entered_coast {
             self.sync_input_view(cx);

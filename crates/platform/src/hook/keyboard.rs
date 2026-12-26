@@ -511,6 +511,7 @@ pub(super) fn emit_deadlines(state: &mut State, now: u32) {
                     action,
                     at: now,
                     alt,
+                    mode_ticket: token,
                 },
                 &state.stats,
                 state.game_foreground,

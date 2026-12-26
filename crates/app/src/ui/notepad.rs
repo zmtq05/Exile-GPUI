@@ -303,8 +303,7 @@ impl QolModel {
         Some(result)
     }
 
-    /// 바뀐 내용을 바로 반영하고 파일 쓰기는 저장 큐에 맡긴다. 쓰지 못한 결과는
-    /// [`Self::finish_save`]로 온다. 읽기 전용 파일이면 반영하지 않는다.
+    /// 바뀐 내용을 바로 반영하고 파일 쓰기는 저장 큐에 맡긴다. 읽기 전용 파일이면 반영하지 않는다.
     pub(crate) fn save(&mut self, notes: NotepadStore) -> Result<bool, StoreError> {
         if self.notes == notes {
             return Ok(false);

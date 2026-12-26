@@ -1218,6 +1218,12 @@ impl Render for CheatSheetView {
                 .map(|(idx, &label)| (Some(label), label, format!("cheatsheet-filter-{idx}"))),
         );
         let betrayal = tab == SheetTab::Betrayal;
+        let trials = tab == SheetTab::AscendancyTrials;
+        let high_label = if trials {
+            "중요 항목만"
+        } else {
+            "추천만"
+        };
         let ranks = self.ranks.as_ref().filter(|_| betrayal);
         let rows = self.visible_rows(tab);
         let customized = betrayal && self.ranks.is_some();
@@ -1297,9 +1303,10 @@ impl Render for CheatSheetView {
                     .flex_wrap()
                     .items_center()
                     .gap(theme.px(6., scale))
+                    .debug_selector(move || format!("cheatsheet-filter:{high_label}"))
                     .child(
                         widgets::filter_chip(
-                            "추천만",
+                            high_label,
                             widgets::ChipState::on(self.high_only),
                             true,
                             widgets::Surface::Overlay,
@@ -1391,6 +1398,8 @@ impl Render for CheatSheetView {
             .when(rows.is_empty(), |list| {
                 let hint = if !self.search.is_blank() {
                     "검색 결과가 없습니다. 검색어나 필터를 바꾸세요."
+                } else if self.high_only && trials {
+                    "중요 항목이 없습니다. ‘중요 항목만’을 끄세요."
                 } else if self.high_only {
                     "추천 항목이 없습니다. ‘추천만’을 끄세요."
                 } else {
@@ -1454,7 +1463,7 @@ impl Render for CheatSheetView {
                 legend
                     .child(legend_mark(
                         RewardRank::First,
-                        "우선 배치",
+                        if trials { "중요" } else { "우선 배치" },
                         theme::BONE,
                         theme,
                         scale,
@@ -1668,7 +1677,13 @@ impl CheatSheetWindow {
     pub(crate) fn digit_keys(&self) -> Option<Digits> {
         self.placement.rect()?;
         let (count, target) = match self.rank_hover {
-            Some(id) => (RewardRank::ALL.len() as u8, DigitTarget::Rank(id)),
+            Some(id) => {
+                let images = self.digits.map_or(0, |(count, _)| count);
+                (
+                    images.max(RewardRank::ALL.len() as u8),
+                    DigitTarget::Rank(id),
+                )
+            }
             None => {
                 let (count, id) = self.digits?;
                 (count, DigitTarget::CheatSheet(id))

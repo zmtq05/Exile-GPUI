@@ -12,11 +12,14 @@ use crate::{
     },
     save_queue::SaveQueue,
 };
-use exile_core::input::scene::{DigitTarget, Digits, Surface, SurfaceKind};
+use exile_core::input::{
+    ActionKey,
+    scene::{DigitTarget, Digits, Surface, SurfaceKind},
+};
 use exile_core::{
     geometry::{PhysicalPoint, PhysicalRect, clamp_into, drag_into, physical_height_ceil},
     guide::SpanKind,
-    settings::OverlayKind,
+    settings::{KeyName, Modifiers, OverlayKind, Settings},
     state::{AppState, Loaded, to_json_bytes},
 };
 use exile_platform::{
@@ -115,6 +118,7 @@ pub struct AcquireView {
     background_pressed: bool,
     grip: Rc<HitAreas>,
     client_width: u32,
+    hold_digits: [Option<usize>; 2],
     measured: Rc<Cell<(u32, u32)>>,
     input: Rc<dyn Fn(u64, Input)>,
     _theme: Subscription,
@@ -169,9 +173,30 @@ impl AcquireView {
             background_pressed: false,
             grip: Rc::default(),
             client_width,
+            hold_digits: [None; 2],
             measured,
             input,
             _theme: cx.observe_global::<Theme>(|_, cx| cx.notify()),
+        }
+    }
+
+    pub fn set_hold_keys(&mut self, settings: &Settings, cx: &mut Context<Self>) {
+        // 띄울 창이 없어도 길게 누르는 키는 젬 체크에 쓰이지 않는다.
+        let digits = [
+            (ActionKey::GuideHint, settings.hotkeys.guide_hint),
+            (ActionKey::ZoneLayout, settings.hotkeys.zone_layout),
+        ]
+        .map(|(action, key)| {
+            let key = key?;
+            let KeyName::Digit(digit) = key.key else {
+                return None;
+            };
+            (key.modifiers == Modifiers(0) && action.enabled(settings))
+                .then_some(usize::from(digit))
+        });
+        if self.hold_digits != digits {
+            self.hold_digits = digits;
+            cx.notify();
         }
     }
 
@@ -234,6 +259,7 @@ impl Render for AcquireView {
                 .text_color(label.color)
                 .when(label.checked, |name| name.opacity(0.55))
                 .child(text);
+            let show_key = i < 9 && !self.hold_digits.contains(&Some(i + 1));
             body = body.child(
                 div()
                     .debug_selector(move || format!("purchase-row-{i}"))
@@ -244,12 +270,12 @@ impl Render for AcquireView {
                     .px(theme.px(4., scale))
                     .py(theme.px(2., scale))
                     .rounded(theme::radius(scale))
-                    .when(i < 9, |row| {
-                        row.child(widgets::keycap_sm(
-                            ["1", "2", "3", "4", "5", "6", "7", "8", "9"][i],
-                            theme,
-                            scale,
-                        ))
+                    .when(show_key, |row| {
+                        let key = ["1", "2", "3", "4", "5", "6", "7", "8", "9"][i];
+                        row.child(
+                            widgets::keycap_sm(key, theme, scale)
+                                .debug_selector(move || format!("purchase-key-{key}")),
+                        )
                     })
                     .child(widgets::checkbox(label.checked, theme, scale))
                     .child(name)
@@ -478,6 +504,7 @@ impl AcquireWindow {
         cx: &mut AsyncApp,
         model: &Entity<SessionModel>,
         purchase: Rc<Purchase>,
+        settings: &Settings,
         client: PhysicalRect,
         scale: f32,
         input: &Rc<dyn Fn(u64, Input)>,
@@ -496,14 +523,16 @@ impl AcquireWindow {
                 },
                 scale,
                 |_, cx| {
-                    AcquireView::new(
+                    let mut view = AcquireView::new(
                         model.clone(),
                         purchase,
                         client.width,
                         Rc::clone(&measured),
                         Rc::clone(input),
                         cx,
-                    )
+                    );
+                    view.set_hold_keys(settings, cx);
+                    view
                 },
             )
         })?;
@@ -522,6 +551,11 @@ impl AcquireWindow {
             placed: None,
             drag: None,
         })
+    }
+    pub fn set_hold_keys(&self, settings: &Settings, cx: &mut AsyncApp) {
+        let _ = self.window.handle().update(cx, |view, _, cx| {
+            view.set_hold_keys(settings, cx);
+        });
     }
     pub fn toggle(&self, index: usize, cx: &mut AsyncApp) {
         let _ = self.window.handle().update(cx, |view, _, cx| {

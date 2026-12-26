@@ -1,5 +1,5 @@
 use crate::ui::widgets::{HintInput, MousePart, Pressable as _};
-use exile_core::input::scene::{DigitTarget, Digits, Escape, Surface, SurfaceKind};
+use exile_core::input::scene::{DigitTarget, Digits, Surface, SurfaceKind};
 use std::{cell::Cell, rc::Rc};
 
 use exile_core::{
@@ -75,9 +75,7 @@ pub struct MapInfoView {
     has_item_links: bool,
     ignores_outside_clicks: bool,
     show_all_mods: bool,
-    /// Row hover as GPUI reports it. It survives leaving the window, so `ranked` also
-    /// requires the window to be hovered before number keys are taken. GPUI reports only
-    /// changes, so an edit under a still cursor must keep it.
+    /// 행 편집은 GPUI의 호버를 따르고, 플라스크 차단은 훅의 커서 위치를 따른다.
     row_hover: Option<&'static str>,
     ranked: Option<RankDigit<&'static str>>,
     /// 줄 밖에서 누른 숫자의 ID. 아무 모드도 가리키지 않는다.
@@ -453,7 +451,7 @@ fn difficulty_bar(report: &MapReport, theme: &Theme, scale: f32) -> Option<Div> 
 
 impl Render for MapInfoView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Leaving the window refreshes it, so this also releases the keys then.
+        // 창을 벗어나면 편집할 줄을 해제한다.
         self.sync_digits(window.is_window_hovered(), cx);
         let scale = window.scale_factor();
         let theme = &cx.global::<Theme>().for_overlay(OverlayKind::MapInfo);
@@ -902,6 +900,7 @@ pub(crate) struct MapInfoWindow {
     ignores_outside_clicks: bool,
     /// 창이 요청한 숫자 키의 ID. 실제 위치를 확인한 동안만 훅에 게시한다.
     pub(crate) digits: Option<u64>,
+    idle_digit: u64,
     watch: Option<ClickWatch>,
     size: Rc<PanelSize>,
     font_size: u8,
@@ -917,9 +916,6 @@ impl MapInfoWindow {
     pub(crate) fn surface(&self) -> Option<Surface> {
         let mut surface = self.window.surface()?;
         surface.digits = self.digit_keys();
-        if !self.watch.as_ref().is_some_and(|watch| watch.armed) {
-            surface.escape = Escape::Never;
-        }
         Some(surface)
     }
 
@@ -936,10 +932,10 @@ impl MapInfoWindow {
         client: PhysicalRect,
         scale: f32,
         cursor: Option<PhysicalPoint>,
-        hook: Option<Rc<HookHandle>>,
         mut on_event: impl FnMut(WindowId, MapInfoEvent) + 'static,
     ) -> anyhow::Result<Self> {
         let size = Rc::clone(&view.size);
+        let idle_digit = view.idle_digit;
         let ignores_outside_clicks = view.ignores_outside_clicks;
         let (opened, subscription, font_size) = open_subscribed(
             cx,
@@ -958,23 +954,25 @@ impl MapInfoWindow {
             opened.close(cx);
             anyhow::bail!("맵 정보 창의 내용 높이를 측정하지 못했습니다");
         }
-        let watch = hook.map(|hook| {
-            if !ignores_outside_clicks {
-                hook.prepare_item_menu(opened.handle().window_id().as_u64());
-            }
-            ClickWatch { hook, armed: false }
-        });
         Ok(Self {
             window: opened,
             _subscription: subscription,
             ignores_outside_clicks,
             digits: None,
-            watch,
+            idle_digit,
+            watch: None,
             size,
             font_size,
             cursor,
             placed: None,
         })
+    }
+
+    pub(crate) fn watch(&mut self, hook: Rc<HookHandle>) {
+        if !self.ignores_outside_clicks {
+            hook.prepare_item_menu(self.id().as_u64());
+        }
+        self.watch = Some(ClickWatch { hook, armed: false });
     }
 
     pub fn id(&self) -> WindowId {
@@ -985,7 +983,7 @@ impl MapInfoWindow {
         self.placed?;
         Some(Digits {
             count: BLOCKED_DIGITS,
-            target: DigitTarget::Rank(self.digits?),
+            target: DigitTarget::Rank(self.digits.unwrap_or(self.idle_digit)),
             needs_cursor: true,
         })
     }
@@ -1243,6 +1241,15 @@ mod tests {
 
     impl super::MapInfoWindow {
         pub(crate) fn test_open(app: &mut gpui::TestAppContext) -> Self {
+            app.update(|cx| {
+                cx.set_global(super::Theme {
+                    font_family: super::theme::FONT_FAMILY.into(),
+                    font_size: 14,
+                    overlay_opacity: 100,
+                    overlay_opacities: Default::default(),
+                    overlay_font_sizes: Default::default(),
+                })
+            });
             let view = super::MapInfoView::new(
                 super::MapReport {
                     title: String::new(),
@@ -1262,6 +1269,7 @@ mod tests {
                 false,
             );
             Self {
+                idle_digit: view.idle_digit,
                 size: super::Rc::clone(&view.size),
                 window: super::OverlayWindow::test_window(
                     app,
@@ -1270,7 +1278,7 @@ mod tests {
                 ),
                 _subscription: gpui::Subscription::new(|| {}),
                 ignores_outside_clicks: false,
-                digits: Some(7),
+                digits: None,
                 watch: None,
                 font_size: 14,
                 cursor: None,
@@ -1279,26 +1287,45 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
     #[test]
-    fn flask_keys_are_blocked_only_over_the_placed_window() {
-        use exile_core::input::scene::{DigitTarget, Digits};
+    fn visible_map_accepts_escape_without_a_mouse_watch() {
+        use exile_core::input::scene::{Scene, SurfaceKind};
+        use exile_platform::window;
         let mut app = gpui::TestAppContext::single();
-        app.update(|cx| {
-            cx.set_global(super::Theme {
-                font_family: super::theme::FONT_FAMILY.into(),
-                font_size: 14,
-                overlay_opacity: 100,
-                overlay_opacities: Default::default(),
-                overlay_font_sizes: Default::default(),
-            })
-        });
+        let mut popup = super::MapInfoWindow::test_open(&mut app);
+        let native = crate::overlay::TestHwnd::hidden();
+        popup.window = popup.window.with_test_hwnd(native.hwnd());
+        window::adopt(
+            native.hwnd(),
+            window::WindowMode::Passive,
+            Some(SurfaceKind::MapInfo),
+        )
+        .unwrap();
         let rect = super::PhysicalRect {
             x: 10,
             y: 20,
             width: 400,
             height: 300,
         };
+        window::place_now(native.hwnd(), rect).unwrap();
+        window::try_show(native.hwnd()).unwrap();
+        let map = popup.surface().unwrap();
+        assert_eq!(Scene::new(vec![map]).escape(false), Some(map.id));
+    }
+
+    #[test]
+    fn flask_keys_are_blocked_only_over_the_placed_window() {
+        use exile_core::input::scene::{DigitTarget, Digits};
+        let mut app = gpui::TestAppContext::single();
         let mut popup = super::MapInfoWindow::test_open(&mut app);
+        let rect = super::PhysicalRect {
+            x: 10,
+            y: 20,
+            width: 400,
+            height: 300,
+        };
+        popup.digits = Some(7);
         assert_eq!(popup.digit_keys(), None);
         popup.placed = Some(rect);
         assert_eq!(
@@ -1310,6 +1337,15 @@ mod tests {
             })
         );
         popup.digits = None;
+        assert_eq!(
+            popup.digit_keys(),
+            Some(Digits {
+                count: 5,
+                target: DigitTarget::Rank(popup.idle_digit),
+                needs_cursor: true
+            })
+        );
+        popup.placed = None;
         assert_eq!(popup.digit_keys(), None);
     }
 

@@ -25,6 +25,28 @@ impl Calibration {
         self.phase = CalibrationPhase::Idle;
         self.view.update(cx, |view, cx| view.clear(cx));
     }
+
+    pub(super) fn ready_to_restore_settings(&self) -> bool {
+        self.settings_handoff.as_ref().is_some_and(|handoff| {
+            !matches!(handoff.stage, SettingsCalibrationStage::Foreground { .. })
+        }) && !self.is_active()
+            && self.save.is_none()
+    }
+
+    pub(super) fn take_settings_for_activation<'a, W>(
+        &mut self,
+        door: &'a crate::app::settings_door::SettingsDoor<W>,
+        game_foreground: bool,
+        show_inactive: impl FnOnce(&W),
+    ) -> Option<&'a W> {
+        let window = self.settings_handoff.take()?.window(door)?;
+        if game_foreground {
+            Some(window)
+        } else {
+            show_inactive(window);
+            None
+        }
+    }
 }
 
 #[derive(Default)]
@@ -300,6 +322,49 @@ mod tests {
             assert!(phase.take_reply(7, 0).is_none());
             assert!(matches!(phase, CalibrationPhase::Idle));
         }
+    }
+
+    #[test]
+    fn cancelled_capture_restores_settings_once_without_taking_focus() {
+        use gpui::AppContext as _;
+
+        let mut app = gpui::TestAppContext::single();
+        let mut door = crate::app::settings_door::SettingsDoor::new();
+        door.open = Some((4, "original"));
+        let mut calibration = Calibration {
+            view: app.new(|_| CalibrateView::default()),
+            hwnd: Hwnd(0),
+            settings_handoff: Some(SettingsCalibration {
+                window_id: 4,
+                stage: SettingsCalibrationStage::Capture {
+                    deadline: app.executor().now() + Duration::from_secs(5),
+                },
+            }),
+            settings_context: None,
+            phase: CalibrationPhase::Capturing(capture_request(7, "vendor")),
+            save: None,
+        };
+        assert!(!calibration.ready_to_restore_settings());
+        calibration.phase.cancel_capture();
+        assert!(calibration.ready_to_restore_settings());
+        let mut inactive = Vec::new();
+        for _ in 0..2 {
+            let activate = calibration.take_settings_for_activation(&door, false, |window| {
+                inactive.push(*window);
+            });
+            assert!(activate.is_none());
+        }
+        assert_eq!(inactive, ["original"]);
+        assert!(!calibration.ready_to_restore_settings());
+
+        calibration.settings_handoff = Some(SettingsCalibration {
+            window_id: 4,
+            stage: SettingsCalibrationStage::Open,
+        });
+        assert_eq!(
+            calibration.take_settings_for_activation(&door, true, |_| panic!()),
+            Some(&"original")
+        );
     }
 
     #[test]

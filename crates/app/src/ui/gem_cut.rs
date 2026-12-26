@@ -111,6 +111,7 @@ pub enum GemCutEvent {
 pub struct GemCutView {
     sets: Vec<Set>,
     selected: usize,
+    list_revision: u64,
     model: Option<(Entity<SessionModel>, u64)>,
     kind: GemKind,
     uncut_level: Option<u32>,
@@ -171,6 +172,7 @@ impl GemCutView {
         Ok(Self {
             sets,
             selected,
+            list_revision: 0,
             model: None,
             kind,
             uncut_level,
@@ -265,6 +267,10 @@ impl GemCutView {
         self.error = match updated {
             Ok(Some((sets, only_eligible))) => {
                 self.sets = sets;
+                // 필터를 끈 채 획득만 바꾸면 행과 검색 묶음은 그대로다.
+                if gem.is_none() || only_eligible {
+                    self.list_revision += 1;
+                }
                 self.only_eligible = only_eligible;
                 None
             }
@@ -274,12 +280,12 @@ impl GemCutView {
         cx.notify();
     }
 
-    fn search(&self, window: &Window, target: (usize, Option<usize>), page: usize) {
-        let (selected, group) = target;
-        if self.selected != selected {
+    fn search(&self, window: &Window, revision: u64, group: Option<usize>, page: usize) {
+        // 다시 그리기 전에는 이전 목록의 클릭이 들어올 수 있다.
+        if self.list_revision != revision {
             return;
         }
-        let set = &self.sets[selected];
+        let set = &self.sets[self.selected];
         let patterns = group.map_or(&set.all_patterns, |index| &set.groups[index].patterns);
         (self.on_search)(window.window_handle().window_id(), patterns[page].clone());
     }
@@ -290,8 +296,8 @@ impl GemCutView {
         theme: &Theme,
         scale: f32,
         cx: &Context<Self>,
-    ) -> Div {
-        let target = (self.selected, group);
+    ) -> gpui::Stateful<Div> {
+        let revision = self.list_revision;
         let set = &self.sets[self.selected];
         let (label, patterns, gems) = match group {
             Some(index) => {
@@ -332,9 +338,11 @@ impl GemCutView {
             .pressable_fill(
                 "search",
                 batch_count != 0,
-                cx.listener(move |view, _, window, _| view.search(window, target, 0)),
+                cx.listener(move |view, _, window, _| view.search(window, revision, group, 0)),
             );
         div()
+            // 누른 사이에 목록이 바뀌면 같은 자리의 다른 항목으로 클릭이 이어지지 않는다.
+            .id(("gem-cut-row", revision))
             .flex()
             .flex_wrap()
             .flex_shrink_0()
@@ -371,7 +379,12 @@ impl GemCutView {
                                 .pressable_fill(
                                     ("gem-acquired", index),
                                     toggle_id.is_some(),
-                                    cx.listener(move |view, _, _, cx| {
+                                    cx.listener(move |view, event: &gpui::ClickEvent, _, cx| {
+                                        if view.list_revision != revision
+                                            || (view.only_eligible && event.click_count() != 1)
+                                        {
+                                            return;
+                                        }
                                         if let Some(id) = &id {
                                             view.update_gems(Some(id), cx);
                                         }
@@ -398,7 +411,7 @@ impl GemCutView {
                     ("search-page", page),
                     true,
                     cx.listener(move |view, _, window, _| {
-                        view.search(window, target, page);
+                        view.search(window, revision, group, page);
                     }),
                 )
             }))
@@ -438,6 +451,7 @@ impl Render for GemCutView {
                             cx.listener(move |view, _, _, cx| {
                                 if view.selected != index {
                                     view.selected = index;
+                                    view.list_revision += 1;
                                     view.scroll.set_offset(point(px(0.), px(0.)));
                                     cx.notify();
                                 }
@@ -723,7 +737,10 @@ pub(crate) mod tests {
         guide::Bandit,
         pob::{PobGem, SkillGroup, SkillSet},
     };
-    use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, size};
+    use gpui::{
+        Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, PlatformInput, Point,
+        TestAppContext, VisualTestContext, size,
+    };
 
     use super::*;
 
@@ -748,6 +765,7 @@ pub(crate) mod tests {
             GemCutView {
                 sets: vec![],
                 selected: 0,
+                list_revision: 0,
                 all_label: "Synthetic gems",
                 model: None,
                 kind: GemKind::Skill,
@@ -857,6 +875,7 @@ pub(crate) mod tests {
                     }],
                 }],
                 selected: 0,
+                list_revision: 0,
                 all_label: "모든 스킬 젬",
                 model: None,
                 kind: GemKind::Skill,
@@ -935,6 +954,7 @@ pub(crate) mod tests {
                 }],
             }],
             selected: 0,
+            list_revision: 0,
             all_label: "모든 스킬 젬",
             model: None,
             kind: GemKind::Skill,
@@ -1197,11 +1217,6 @@ pub(crate) mod tests {
             cx.simulate_mouse_up(center, MouseButton::Right, modifiers);
             cx.run_until_parked();
         };
-        let click = |cx: &mut VisualTestContext, selector| {
-            let center = cx.debug_bounds(selector).unwrap().center();
-            cx.simulate_click(center, modifiers);
-            cx.run_until_parked();
-        };
         mismatched_click(cx, "gem-cut-search-위상 질주 묶음");
         assert!(picked.borrow().is_empty());
         click(cx, "gem-cut-search-위상 질주 묶음");
@@ -1210,7 +1225,8 @@ pub(crate) mod tests {
         mismatched_click(cx, "gem-cut-set-0");
         assert!(cx.debug_bounds("gem-cut-search-화염구 묶음").is_none());
         assert_eq!(*picked.borrow(), ["^(위상.질주)$"]);
-        click(cx, "gem-cut-set-0");
+        queued_click(cx, "gem-cut-set-0", "gem-cut-search-모든 스킬 젬");
+        assert_eq!(*picked.borrow(), ["^(위상.질주)$"]);
         click(cx, "gem-cut-search-화염구 묶음");
         click(cx, "gem-cut-search-모든 스킬 젬");
         assert_eq!(
@@ -1219,8 +1235,21 @@ pub(crate) mod tests {
         );
     }
 
-    #[test]
-    fn consecutive_acquired_clicks_keep_the_same_cut_view_and_refresh_search() {
+    const LINKED_GEMS: &str = r#"<PathOfBuilding2><Build className="Witch"/><Skills><SkillSet id="1"><Skill label="합성 연결" enabled="true">
+            <Gem nameSpec="Fireball" gemId="Metadata/Items/Gems/SkillGemFireball"/>
+            <Gem nameSpec="Phase Run" gemId="Metadata/Items/Gems/SkillGemPhaseRun"/>
+            </Skill></SkillSet></Skills></PathOfBuilding2>"#;
+
+    const SEPARATE_GEMS: &str = r#"<PathOfBuilding2><Build className="Witch"/><Skills><SkillSet id="1">
+            <Skill label="A" enabled="true"><Gem nameSpec="Fireball" gemId="Metadata/Items/Gems/SkillGemFireball"/></Skill>
+            <Skill label="B" enabled="true"><Gem nameSpec="Phase Run" gemId="Metadata/Items/Gems/SkillGemPhaseRun"/></Skill>
+            </SkillSet></Skills></PathOfBuilding2>"#;
+
+    fn bound_cut<'a>(
+        app: &'a mut TestAppContext,
+        raw: &str,
+        picked: &Rc<RefCell<Vec<String>>>,
+    ) -> (Entity<SessionModel>, u64, &'a mut VisualTestContext) {
         use crate::{session::Session, slots::SlotBank, ui::DebugState};
         use exile_core::{
             guide::Guide,
@@ -1234,10 +1263,6 @@ pub(crate) mod tests {
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
         let mut pack = DataPack::load(&root, Game::Poe1).unwrap();
         pack.meta.game = Game::Poe2;
-        let raw = r#"<PathOfBuilding2><Build className="Witch"/><Skills><SkillSet id="1"><Skill label="합성 연결" enabled="true">
-            <Gem nameSpec="Fireball" gemId="Metadata/Items/Gems/SkillGemFireball"/>
-            <Gem nameSpec="Phase Run" gemId="Metadata/Items/Gems/SkillGemPhaseRun"/>
-            </Skill></SkillSet></Skills></PathOfBuilding2>"#;
         let state = SlotState {
             pob: Some(PobRaw {
                 raw: raw.into(),
@@ -1271,14 +1296,12 @@ pub(crate) mod tests {
         .unwrap();
         let session = Session::new(Arc::new(pack), guide, bank, &Settings::default()).unwrap();
         let generation = session.view_generation();
-        let mut app = test_app();
         let model = app.new(|_| SessionModel {
             session,
             debug: DebugState::default(),
             force_redraw: false,
         });
-        let picked = Rc::new(RefCell::new(Vec::new()));
-        let callback = Rc::clone(&picked);
+        let callback = Rc::clone(picked);
         let (_, cx) = app.add_window_view(|_, cx| {
             let session = &model.read(cx).session;
             let mut view = GemCutView::new(
@@ -1295,13 +1318,121 @@ pub(crate) mod tests {
         });
         cx.simulate_resize(size(px(380.), px(440.)));
         cx.run_until_parked();
-        let click = |cx: &mut VisualTestContext, selector| {
-            let bounds = cx
-                .debug_bounds(selector)
-                .unwrap_or_else(|| panic!("missing {selector}"));
-            cx.simulate_click(bounds.center(), Modifiers::default());
-            cx.run_until_parked();
-        };
+        (model, generation, cx)
+    }
+
+    fn click(cx: &mut VisualTestContext, selector: &'static str) {
+        let bounds = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("missing {selector}"));
+        cx.simulate_click(bounds.center(), Modifiers::default());
+        cx.run_until_parked();
+    }
+
+    fn click_events(position: Point<Pixels>, click_count: usize) -> [PlatformInput; 2] {
+        [
+            PlatformInput::MouseDown(MouseDownEvent {
+                position,
+                click_count,
+                ..Default::default()
+            }),
+            PlatformInput::MouseUp(MouseUpEvent {
+                position,
+                click_count,
+                ..Default::default()
+            }),
+        ]
+    }
+
+    // simulate_click은 이벤트마다 다시 그리므로 한 프레임의 입력을 한 번에 보낸다.
+    fn dispatch(cx: &mut VisualTestContext, events: impl IntoIterator<Item = PlatformInput>) {
+        cx.update(|window, cx| {
+            for event in events {
+                window.dispatch_event(event, cx);
+            }
+        });
+    }
+
+    fn queued_click(cx: &mut VisualTestContext, first: &'static str, second: &'static str) {
+        let clicks = [first, second].map(|s| click_events(cx.debug_bounds(s).unwrap().center(), 1));
+        dispatch(cx, clicks.into_iter().flatten());
+    }
+
+    #[test]
+    fn filter_change_ignores_queued_searches_from_the_previous_list() {
+        for (selector, expected) in [
+            ("gem-cut-button-A:검색", "^(화염구)$"),
+            ("gem-cut-button-B:검색", "^(위상.질주)$"),
+            ("gem-cut-search-A", "^(화염구)$"),
+            ("gem-cut-search-B", "^(위상.질주)$"),
+            ("gem-cut-search-모든 스킬 젬", "^(화염구|위상.질주)$"),
+        ] {
+            let mut app = test_app();
+            let picked = Rc::new(RefCell::new(Vec::new()));
+            let (_, _, cx) = bound_cut(&mut app, SEPARATE_GEMS, &picked);
+            // 필터를 끈 상태에서는 획득해도 같은 자리에서 같은 검색을 할 수 있다.
+            queued_click(cx, "gem-cut-gem-화염구", selector);
+            assert_eq!(picked.take(), [expected], "{selector}");
+
+            queued_click(cx, "gem-cut-eligible-gems", selector);
+            assert!(picked.borrow().is_empty(), "{selector}");
+            assert!(cx.debug_bounds("gem-cut-search-A").is_none());
+            click(cx, "gem-cut-button-B:검색");
+            assert_eq!(*picked.borrow(), ["^(위상.질주)$"]);
+        }
+    }
+
+    #[test]
+    fn filter_change_rejects_gem_clicks_started_on_the_old_list() {
+        let mut app = test_app();
+        let picked = Rc::new(RefCell::new(Vec::new()));
+        let (_, _, cx) = bound_cut(&mut app, SEPARATE_GEMS, &picked);
+        click(cx, "gem-cut-gem-화염구");
+        queued_click(cx, "gem-cut-eligible-gems", "gem-cut-gem-화염구");
+        assert!(cx.debug_bounds("gem-cut-gem-화염구").is_none());
+
+        // 이번에는 화염구를 누른 채 목록이 바뀌고, 위상 질주 위에서 놓는다.
+        click(cx, "gem-cut-eligible-gems");
+        let position = cx.debug_bounds("gem-cut-gem-화염구").unwrap().center();
+        let filter = cx.debug_bounds("gem-cut-eligible-gems").unwrap().center();
+        let [down, up] = click_events(position, 1);
+        dispatch(cx, click_events(filter, 1).into_iter().chain([down]));
+        let next = cx.debug_bounds("gem-cut-gem-위상 질주").unwrap();
+        assert!(next.contains(&position));
+        dispatch(cx, [up]);
+        click(cx, "gem-cut-search-모든 스킬 젬");
+        assert_eq!(*picked.borrow(), ["^(위상.질주)$"]);
+    }
+
+    #[test]
+    fn filtered_double_click_acquires_only_the_first_gem() {
+        let mut app = test_app();
+        let picked = Rc::new(RefCell::new(Vec::new()));
+        let (model, _, cx) = bound_cut(&mut app, LINKED_GEMS, &picked);
+        click(cx, "gem-cut-eligible-gems");
+        let position = cx.debug_bounds("gem-cut-gem-화염구").unwrap().center();
+        dispatch(cx, click_events(position, 1));
+        let next = cx.debug_bounds("gem-cut-gem-위상 질주").unwrap();
+        assert!(next.contains(&position));
+        dispatch(cx, click_events(position, 2));
+        cx.read(|cx| {
+            assert_eq!(
+                model.read(cx).session.active_state().acquired,
+                [GemId::from("Metadata/Items/Gems/SkillGemFireball")]
+            );
+        });
+        click(cx, "gem-cut-search-모든 스킬 젬");
+        assert_eq!(picked.take(), ["^(위상.질주)$"]);
+        queued_click(cx, "gem-cut-gem-위상 질주", "gem-cut-search-모든 스킬 젬");
+        assert!(cx.debug_bounds("gem-cut-show-all").is_some());
+        assert!(picked.borrow().is_empty());
+    }
+
+    #[test]
+    fn consecutive_acquired_clicks_keep_the_same_cut_view_and_refresh_search() {
+        let mut app = test_app();
+        let picked = Rc::new(RefCell::new(Vec::new()));
+        let (model, generation, cx) = bound_cut(&mut app, LINKED_GEMS, &picked);
         click(cx, "gem-cut-eligible-gems");
         click(cx, "gem-cut-gem-화염구");
         click(cx, "gem-cut-search-모든 스킬 젬");
@@ -1480,6 +1611,7 @@ pub(crate) mod tests {
         let (view, cx) = app.add_window_view(|_, _| GemCutView {
             sets: vec![],
             selected: 0,
+            list_revision: 0,
             all_label: "모든 스킬 젬",
             model: None,
             kind: GemKind::Skill,

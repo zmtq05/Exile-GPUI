@@ -267,6 +267,11 @@ impl HookHandle {
         self.controls.item_menu.update_rect(id, rect);
     }
 
+    /// 배치를 다시 시도하는 동안 설치 요청을 유지하고 입력 관찰만 멈춘다.
+    pub fn deactivate_item_menu(&self) {
+        self.controls.item_menu.deactivate();
+    }
+
     /// 숨겨진 창의 준비 취소와 보였던 창의 관찰 종료에 모두 쓴다.
     pub fn clear_item_menu(&self) {
         if self.controls.item_menu.clear() {
@@ -327,6 +332,12 @@ impl HookHandle {
 
     pub fn mode_ticket(&self) -> u64 {
         self.controls.mode.load(Ordering::Acquire)
+    }
+
+    /// 붙여넣기 작업자에서 키를 누를 때마다 시작한 모드가 유지되는지 확인한다.
+    pub fn mode_guard(&self, ticket: u64) -> impl Fn() -> bool + Send + Sync + 'static {
+        let controls = Arc::clone(&self.controls);
+        move || controls.mode.load(Ordering::Acquire) == ticket
     }
 
     /// 기본 모드에서 감지한 뒤 종료 키나 다른 모드 전환이 없을 때만 진입한다.

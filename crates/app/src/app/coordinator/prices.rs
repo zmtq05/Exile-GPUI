@@ -37,8 +37,21 @@ pub(super) struct PriceState {
     pub(super) cache: PriceCache,
     pub(super) rune_expiry: Option<u64>,
     pub(super) requests: Requests,
+    league_revision: u64,
     disk: Disk,
     saves: Option<async_channel::Sender<PriceCache>>,
+}
+
+/// 설정 창에서 부른 리그 목록 조회의 끝.
+#[derive(Debug, PartialEq, Eq)]
+enum LeagueLookup {
+    /// 그 뒤에 연 창이 있어 버렸다.
+    Superseded,
+    Failed,
+    /// `selected`면 자동 리그가 이 목록으로 정해져 시세를 다시 받아야 한다.
+    Updated {
+        selected: bool,
+    },
 }
 
 /// 한 번에 받을 묶음들. 리그 하나를 함께 쓴다.
@@ -52,6 +65,39 @@ struct Batch {
 }
 
 impl PriceState {
+    /// 새 창이 열렸으면 이전 조회가 목록까지 되돌리지 못하게 한다.
+    /// 창을 닫기만 했다면 성공한 목록은 다음에 쓰도록 저장한다.
+    fn finish_leagues(
+        &mut self,
+        latest_window: u64,
+        requested_by: u64,
+        setting: &str,
+        result: Option<Vec<NinjaLeague>>,
+    ) -> LeagueLookup {
+        if requested_by != latest_window {
+            return LeagueLookup::Superseded;
+        }
+        let Some(leagues) = result else {
+            return LeagueLookup::Failed;
+        };
+        self.league_revision += 1;
+        self.cache.leagues = leagues;
+        let selected = self
+            .cache
+            .leagues
+            .first()
+            .is_some_and(|league| self.requests.confirm_auto(setting, &league.name));
+        LeagueLookup::Updated { selected }
+    }
+
+    fn discovered_leagues(&mut self, revision: u64, leagues: Vec<NinjaLeague>) -> bool {
+        if self.league_revision != revision {
+            return false;
+        }
+        self.cache.leagues = leagues;
+        true
+    }
+
     fn accept_disk(&mut self, disk: PriceCache) {
         // 읽는 중 도착한 시세가 우선이다.
         for (group, entry) in disk.groups {
@@ -61,14 +107,6 @@ impl PriceState {
             self.cache.leagues = disk.leagues;
         }
         self.disk = Disk::Ready;
-    }
-
-    fn accept_settings_leagues(&mut self, setting: &str, leagues: Vec<NinjaLeague>) -> bool {
-        self.cache.leagues = leagues;
-        self.cache
-            .leagues
-            .first()
-            .is_some_and(|league| self.requests.confirm_auto(setting, &league.name))
     }
 
     /// 상류 `Stash_PriceFetch`: 61분이 지났거나 리그가 바뀐 묶음만 다시 받는다.
@@ -160,7 +198,7 @@ impl Coordinator {
         match input {
             PriceInput::Disk(cache) => {
                 self.prices.accept_disk(cache);
-                self.sync_price_leagues(cx, false);
+                self.sync_price_leagues(cx, None);
                 self.refresh_open_stash_prices(cx);
                 self.update_rune_index(cx);
                 self.refresh_rune_prices(cx, false);
@@ -171,17 +209,24 @@ impl Coordinator {
                 leagues,
                 results,
             } => self.handle_fetched_prices(cx, groups, &league, leagues, results),
-            PriceInput::Leagues(result) => {
-                let failed = result.is_none();
-                if let Some(leagues) = result {
-                    let setting = self.settings.prices.league(self.app_state.game);
-                    if self.prices.accept_settings_leagues(setting, leagues) {
-                        self.refresh_open_stash_prices(cx);
-                        self.start_rune_prices(cx);
+            PriceInput::Leagues(id, result) => {
+                let setting = self.price_league_setting().to_owned();
+                let lookup =
+                    self.prices
+                        .finish_leagues(self.settings_door.last_id, id, &setting, result);
+                let failed = match lookup {
+                    LeagueLookup::Superseded => return,
+                    LeagueLookup::Failed => true,
+                    LeagueLookup::Updated { selected } => {
+                        if selected {
+                            self.refresh_open_stash_prices(cx);
+                            self.start_rune_prices(cx);
+                        }
+                        self.save_prices(cx);
+                        false
                     }
-                    self.save_prices(cx);
-                }
-                self.sync_price_leagues(cx, failed);
+                };
+                self.sync_price_leagues(cx, Some(failed));
             }
         }
     }
@@ -203,6 +248,7 @@ impl Coordinator {
                 NoticeLevel::Info,
             ));
         }
+        let revision = self.prices.league_revision;
         let game = self.app_state.game;
         let tx = self.menu_tx.clone();
         cx.background_executor()
@@ -224,7 +270,7 @@ impl Coordinator {
                 let _ = tx.try_send(MenuInput::Prices(PriceInput::Fetched {
                     groups,
                     league,
-                    leagues,
+                    leagues: leagues.map(|list| (revision, list)),
                     results,
                 }));
             })
@@ -236,7 +282,7 @@ impl Coordinator {
         cx: &mut AsyncApp,
         groups: Vec<(GroupId, Arc<str>)>,
         league: &str,
-        leagues: Option<Vec<NinjaLeague>>,
+        leagues: Option<(u64, Vec<NinjaLeague>)>,
         results: Vec<Result<BTreeMap<String, Price>, String>>,
     ) {
         let now = poe_ninja::unix();
@@ -274,9 +320,10 @@ impl Coordinator {
         }
         if replies.iter().any(|(_, reply)| reply.accepted()) {
             // 버린 요청의 목록이 다음 자동 선택의 기준을 덮지 않게 한다.
-            if let Some(leagues) = leagues {
-                self.prices.cache.leagues = leagues;
-                self.sync_price_leagues(cx, false);
+            if let Some((revision, leagues)) = leagues
+                && self.prices.discovered_leagues(revision, leagues)
+            {
+                self.sync_price_leagues(cx, None);
             }
             self.save_prices(cx);
             self.update_rune_index(cx);
@@ -333,7 +380,7 @@ impl Coordinator {
     }
 
     /// 설정 창의 리그 목록 새로 고침.
-    pub(super) fn load_price_leagues(&self, cx: &AsyncApp) {
+    pub(super) fn load_price_leagues(&self, cx: &AsyncApp, id: u64) {
         let game = self.app_state.game;
         let tx = self.menu_tx.clone();
         cx.background_executor()
@@ -341,7 +388,7 @@ impl Coordinator {
                 let leagues = poe_ninja::fetch_leagues(game)
                     .inspect_err(|e| log::warn!("poe.ninja 리그 목록: {e}"))
                     .ok();
-                let _ = tx.try_send(MenuInput::Prices(PriceInput::Leagues(leagues)));
+                let _ = tx.try_send(MenuInput::Prices(PriceInput::Leagues(id, leagues)));
             })
             .detach();
     }
@@ -349,17 +396,21 @@ impl Coordinator {
     /// 방금 연 설정 창에 리그 목록과 창고 탭 설정을 보인다. 게임에 연결하기 전이면 목록을 먼저 읽는다.
     pub(super) fn sync_opened_settings(&mut self, cx: &mut AsyncApp) {
         self.load_prices(cx);
-        self.sync_price_leagues(cx, false);
+        self.sync_price_leagues(cx, None);
         self.sync_stash_settings(cx);
     }
 
-    fn sync_price_leagues(&self, cx: &mut AsyncApp, failed: bool) {
+    fn sync_price_leagues(&self, cx: &mut AsyncApp, failed: Option<bool>) {
         let Some((_, settings)) = self.settings_door.open.as_ref() else {
             return;
         };
         let leagues = self.prices.cache.leagues.clone();
         let _ = settings.handle().update(cx, |view, _, cx| {
-            view.set_price_leagues(leagues, failed, cx);
+            if let Some(failed) = failed {
+                view.set_price_leagues(leagues, failed, cx);
+            } else {
+                view.set_cached_price_leagues(leagues, cx);
+            }
         });
     }
 }
@@ -389,6 +440,46 @@ mod tests {
 
     fn names(batch: &Batch) -> Vec<GroupId> {
         batch.groups.iter().map(|&(group, _)| group).collect()
+    }
+
+    #[test]
+    fn delayed_discovery_keeps_the_explicit_league_refresh() {
+        let mut state = PriceState::default();
+        assert!(state.discovered_leagues(0, vec![league("First")]));
+        assert_eq!(
+            state.finish_leagues(1, 1, "Fixed", Some(vec![league("New")])),
+            LeagueLookup::Updated { selected: false }
+        );
+        assert!(!state.discovered_leagues(0, vec![league("Old")]));
+        assert_eq!(state.cache.leagues, [league("New")]);
+    }
+
+    #[test]
+    fn closed_window_league_replies_cannot_finish_or_replace_the_new_lookup() {
+        let mut state = PriceState::default();
+        let (old, current) = (1, 2);
+        assert_eq!(
+            state.finish_leagues(current, old, "Fixed", None),
+            LeagueLookup::Superseded
+        );
+        assert_eq!(
+            state.finish_leagues(current, current, "Fixed", Some(vec![league("New")])),
+            LeagueLookup::Updated { selected: false }
+        );
+        assert_eq!(
+            state.finish_leagues(current, old, "Fixed", None),
+            LeagueLookup::Superseded
+        );
+        assert_eq!(
+            state.finish_leagues(current, old, "Fixed", Some(vec![league("Old")])),
+            LeagueLookup::Superseded
+        );
+        assert_eq!(state.cache.leagues, [league("New")]);
+        assert_eq!(
+            state.finish_leagues(current, current, "Fixed", None),
+            LeagueLookup::Failed
+        );
+        assert_eq!(state.cache.leagues, [league("New")]);
     }
 
     fn request(
@@ -463,13 +554,19 @@ mod tests {
         assert!(state.rune_prices("").contains_key("Iron Rune"));
         assert!(request(&mut state, group, "", 1001).is_none());
 
-        assert!(state.accept_settings_leagues("", vec![league("Fate"), league("Standard")]));
+        assert_eq!(
+            state.finish_leagues(1, 1, "", Some(vec![league("Fate"), league("Standard")])),
+            LeagueLookup::Updated { selected: true }
+        );
         assert!(!state.requests.waiting(group, 1001));
         assert_eq!(state.display_league(""), "Fate");
         assert!(state.rune_prices("").is_empty());
         assert_eq!(state.begin(&[group], "", 1001).unwrap().league, "Fate");
 
-        assert!(!state.accept_settings_leagues("", vec![league("Standard")]));
+        assert_eq!(
+            state.finish_leagues(1, 1, "", Some(vec![league("Standard")])),
+            LeagueLookup::Updated { selected: false }
+        );
         assert_eq!(state.display_league(""), "Fate");
         assert!(state.rune_prices("").is_empty());
     }
@@ -531,7 +628,10 @@ mod tests {
                 .accepted()
         );
         state.cache.store(group, "B", 1001, prices("Iron Rune"));
-        assert!(!state.accept_settings_leagues("B", vec![league("A")]));
+        assert_eq!(
+            state.finish_leagues(1, 1, "B", Some(vec![league("A")])),
+            LeagueLookup::Updated { selected: false }
+        );
         let batch = state.begin(&[group], "", 1002).expect("자동 리그 재조회");
         assert_eq!(batch.fallback, "A");
         assert_eq!(state.display_league(""), "A");
@@ -555,7 +655,10 @@ mod tests {
         assert!(state.rune_prices("").is_empty());
 
         // 수동 선택 중 받은 목록은 자동 리그를 확정하지 않는다.
-        assert!(!state.accept_settings_leagues("B", vec![league("A"), league("B")]));
+        assert_eq!(
+            state.finish_leagues(1, 1, "B", Some(vec![league("A"), league("B")])),
+            LeagueLookup::Updated { selected: false }
+        );
         let explicit = state.rune_prices("B");
         assert!(explicit.contains_key("Iron Rune"));
         assert!(!explicit.contains_key("Chaos Orb"));

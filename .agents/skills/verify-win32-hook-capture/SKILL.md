@@ -23,7 +23,7 @@ The spec has six independent parts (`part` in `Win32HookCapture.tla`). TLC explo
 
 - **Sync commit:** `74a9590a`. The wheel part is synced to the commit that added `crates/core/src/input/scene.rs`.
 - **Covered code:**
-  - `crates/platform/src/hook/controls.rs`: `set_scene`, `read_scene`, `MenuWatch`. The activation without a rect comes from `MapInfoWindow::place` in `crates/app/src/ui/map_info.rs`.
+  - `crates/platform/src/hook/controls.rs`: `set_scene`, `read_scene`, `MenuWatch`. The activation without a rect comes from `MapInfoWindow::place` in `crates/app/src/ui/map_info.rs`. `deactivate`는 활성 ID만 지우고 재배치용 준비 요청을 유지한다.
   - `crates/core/src/input/scene.rs`: `Scene::wheel`, `needs_mouse`, `passes_during_paste`. The model has one front window; `every_ordered_stack_of_three` checks the stacking order.
   - `crates/platform/src/hook/thread.rs`: `HookHandle::set_scene` posts `WM_SYNC_MENUS` after the flag toggles. `watch_stash_tabs`도 하위 탭 감시 ID가 바뀌면 같은 메시지를 보낸다. `EVENT_SYSTEM_DESKTOPSWITCH`는 전경 알림과 별도로 받는다.
   - `crates/platform/src/hook/mouse.rs`: `wheel_watch_needs_mouse`, `overlay_needs_mouse`, `remove_mouse_hook` and the Default and Wheel mode wheel branches of `handle_mouse`.
@@ -32,7 +32,7 @@ The spec has six independent parts (`part` in `Win32HookCapture.tla`). TLC explo
   - `crates/platform/src/hook/keyboard.rs`의 `calibration_key`는 최초 눌림의 보정 ID를 확인한다. `drain_missed_keys`는 재진입 중 게임에 넘긴 누름과 마지막 뗌을 출처별로 복구한다. 다음 입력, 타이머 판정, 물리 상태 확인 전에 실행한다. 새 저장·취소는 Scene을 읽었을 때만 받고, 메모 입력과 종료 단축키가 우선한다.
   - `crates/platform/src/hook/dispatch.rs`의 `KeySlot`, `Press`, `accepts_source`, `missed_key`, `calibration_press`, `on_key`, `cancel_key`, `reconcile_key`, `seed_held_keys`가 논리 키 슬롯마다 동작을 맡은 출처와 겹쳐서 누른 출처를 관리한다. `EventRetry`의 `emit`, `flush`, `accepts_input`은 `OmniHold`와 `OmniRelease`를 재전송한다. Seeded는 첫 관측 이벤트에서 출처를 정한다. 같은 VK_RETURN으로 추정한 반대 Enter만 해제한다.
   - `crates/platform/src/hook/keyboard.rs`: the trailing Omni Release after a retained Long in `handle_key`, and the Long from `emit_deadlines`. `Dispatcher::cancel_omni`, called from `State::observe_mode` in `state.rs` and from `on_key`, resets `KeyMachine` (`crates/core/src/input/machine.rs`) unless Long has fired. `foreground.rs` `watchdog` flushes `EventRetry`. The consumer is `omni_down` in `crates/app/src/app/coordinator/menu/omni_input.rs`. 전경 이탈 시 end_omni가 누름 상태와 에센스 표를 함께 정리한다.
-  - `crates/platform/src/capture/wgc.rs`: `Session::check_open`, `try_next_frame`, `capture`, `capture_region`.
+  - `crates/platform/src/capture/wgc.rs`: `Session::check_open`, `try_next_frame`, `capture`, `capture_region`. `poll_for_frame`은 기한 뒤 한 번 더 조회한다. 프레임 선택 순서는 Rust 테스트가 검사한다.
   - `crates/app/src/app/coordinator/panels.rs` (`publish_scene`, `scene`, `shown_scene`) publishes every shown window. `GemLinksWindow::wheel` in `crates/app/src/ui/gem_links.rs` says whether sets step.
 - **Files:** `spec/Win32HookCapture.tla`, `spec/Win32HookCapture.cfg` (full), `spec/Win32HookCaptureFlow.cfg` (chart, calibration and Default-mode wheel with off/fixed gem links; modifiers, contention, front windows, install failure, and foreground changes disabled), `spec/labels.mjs` (Korean labels), `spec/view.mjs` (flow chart view), `spec/view-full.mjs` (full view, nothing hidden).
 

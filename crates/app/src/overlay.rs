@@ -170,9 +170,9 @@ pub(crate) fn picture_column_rect(
     })
 }
 
-/// 아이템 위에 띄우는 툴팁 창(젬 링크·지도 정보)의 공용 배치. 커서 아래, 게임 창 가운데에
-/// 가까운 쪽 옆에 두고 커서를 가리지 않는 쪽을 고른다. 인벤토리(화면 오른쪽) 아이템이면
-/// 커서 왼쪽에 열린다. 커서를 얻지 못하면 가운데에 둔다.
+/// 젬 링크·지도 정보 창을 커서 아래 좌우 중 게임 창 중앙에 가까운 쪽에 우선 배치한다.
+/// 아래쪽 경계에 밀려 커서를 덮으면 간격을 확보할 수 있을 때만 커서 위로 옮긴다.
+/// 커서를 얻지 못하면 게임 창 가운데에 둔다.
 pub fn item_tooltip_rect(
     client: PhysicalRect,
     font_size: u8,
@@ -204,11 +204,16 @@ pub fn item_tooltip_rect(
         } else {
             (right, right_clear, left, left_clear)
         };
-        return if !preferred_clear && other_clear {
+        let mut rect = if !preferred_clear && other_clear {
             other
         } else {
             preferred
         };
+        let above = i64::from(cursor.y) - i64::from(GAP) - i64::from(rect.height);
+        if rect.contains(cursor) && above >= i64::from(client.y) {
+            rect.y = above as i32;
+        }
+        return rect;
     }
     let height = content_height.min(client.height);
     PhysicalRect {

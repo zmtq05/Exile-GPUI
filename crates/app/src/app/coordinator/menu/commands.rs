@@ -27,6 +27,8 @@ use crate::{
     slots::{ImportToken, ImportedPob},
     tray::TrayCommand,
     ui::{
+        SessionModel,
+        guide_panel::GuidePanelEvent,
         icon_set::IconSet,
         item_menu::{ItemMenuWindow, icon_row_fits},
         menu_widget::WidgetCommand,
@@ -86,6 +88,28 @@ fn manual_restart_failed(_: std::io::Error) -> UiNotice {
     )
 }
 
+fn apply_timer_event(
+    model: &mut SessionModel,
+    event: GuidePanelEvent,
+    mut sample: impl FnMut(&mut SessionModel, bool) -> bool,
+    stamp: impl FnOnce() -> String,
+) -> Result<bool, UiNotice> {
+    match event {
+        GuidePanelEvent::ToggleTimer { view } => {
+            if view != model.session.view_generation() {
+                return Ok(false);
+            }
+            let foreground = model.debug.game_foreground;
+            sample(model, foreground);
+            let result = model.session.toggle_campaign_timer(stamp);
+            sample(model, foreground);
+            result
+        }
+        GuidePanelEvent::ResetTimer { view } => model.session.reset_campaign_timer(view),
+        GuidePanelEvent::ContentSize(_) | GuidePanelEvent::Handle(_) => Ok(false),
+    }
+}
+
 impl Coordinator {
     pub(in crate::app::coordinator) fn allow_external_restart(&self, cx: &mut AsyncApp) -> bool {
         SettingsWindow::allow_external_restart(
@@ -123,21 +147,14 @@ impl Coordinator {
         }
     }
 
-    pub(super) fn change_campaign_timer(&mut self, cx: &mut AsyncApp, reset: Option<u64>) {
+    pub(super) fn change_campaign_timer(&mut self, cx: &mut AsyncApp, event: GuidePanelEvent) {
         if !self.settings.guide.enabled {
             return;
         }
         let result = self.model.update(cx, |model, cx| {
-            let result = if let Some(view) = reset {
-                model.session.reset_campaign_timer(view)
-            } else {
-                sample_campaign_timer(model, model.debug.game_foreground);
-                let result = model
-                    .session
-                    .toggle_campaign_timer(|| saved_at(SystemTime::now()));
-                sample_campaign_timer(model, model.debug.game_foreground);
-                result
-            };
+            let result = apply_timer_event(model, event, sample_campaign_timer, || {
+                saved_at(SystemTime::now())
+            });
             if matches!(result, Ok(true)) {
                 cx.notify();
             }
@@ -392,6 +409,62 @@ mod tests {
         let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
         let session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
         (SlotOverlay::default(), session)
+    }
+
+    #[test]
+    fn stale_timer_toggle_after_character_switch_is_ignored() {
+        let mut session = crate::app::tests::reconnect_session(Default::default());
+        session.set_campaign_timer_enabled(true);
+        session.set_slot_switch(true);
+        session.track_character(1, "Alpha").unwrap();
+        session.track_character(2, "Bravo").unwrap();
+        let stamp = || "fixture".into();
+        assert!(session.toggle_campaign_timer(stamp).unwrap());
+        session.apply_log(&LogEvent::LoginServerConnected, 0);
+        session.apply_log(
+            &LogEvent::AreaGenerated {
+                area: "1_1_2".into(),
+                level: 2,
+                seed: None,
+            },
+            1,
+        );
+        let pause = GuidePanelEvent::ToggleTimer {
+            view: session.view_generation(),
+        };
+        let before = session.slot_state(2).unwrap().campaign_timer.clone();
+        session.apply_log(
+            &LogEvent::LevelUp {
+                character: "Bravo".into(),
+                level: 7,
+            },
+            2,
+        );
+        let mut model = SessionModel {
+            session,
+            debug: crate::ui::DebugState {
+                game_foreground: true,
+                ..Default::default()
+            },
+            force_redraw: false,
+        };
+        let mut sampled = false;
+        let sample = |_: &mut SessionModel, _: bool| {
+            sampled = true;
+            false
+        };
+        let changed = apply_timer_event(&mut model, pause, sample, stamp).unwrap();
+        assert_eq!(model.session.active_slot(), 2);
+        assert!(!model.session.campaign_timer_running());
+        assert_eq!(model.session.active_state().campaign_timer, before);
+        assert!(!changed);
+        assert!(!sampled);
+
+        let view = model.session.view_generation();
+        let start = GuidePanelEvent::ToggleTimer { view };
+        assert!(apply_timer_event(&mut model, start, |_, _| false, stamp).unwrap());
+        assert!(model.session.campaign_timer_running());
+        assert!(model.session.active_state().campaign_timer.has_started());
     }
 
     fn start_import(slots: &mut SlotOverlay, session: &mut Session) -> ImportToken {

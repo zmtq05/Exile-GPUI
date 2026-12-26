@@ -217,6 +217,37 @@ impl TreeOverlay {
         self.request(cx, model, None, target, ticket)
     }
 
+    pub(crate) fn on_level_up(
+        &mut self,
+        cx: &mut AsyncApp,
+        model: &Entity<SessionModel>,
+        (slot, previous): (u8, u32),
+        target: &TreeTarget<'_>,
+    ) -> Result<Option<PhysicalRect>, UiNotice> {
+        let next = model.read_with(cx, |m, _| {
+            let stage = m.session.active_state().tree_stage;
+            (m.session.active_slot() == slot && stage > previous).then_some(stage)
+        });
+        let Some(stage) = next else {
+            return Ok(None);
+        };
+        if self.displayed() {
+            return self.request(cx, model, Some(stage), target, target.hook.ticket());
+        }
+        // 첫 로드 중이면 기존 열기 요청의 유효 기간을 유지하고 새 단계로 바꾼다.
+        let Some(load) = &self.pending else {
+            return Ok(None);
+        };
+        if load.request.generation != target.generation {
+            return Ok(None);
+        }
+        let result = self.open(cx, model, target, load.request.ticket);
+        if result.is_err() {
+            self.pending = None;
+        }
+        result
+    }
+
     fn request(
         &mut self,
         cx: &mut AsyncApp,

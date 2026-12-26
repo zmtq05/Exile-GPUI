@@ -604,7 +604,7 @@ impl Coordinator {
                 || current.in_foreground(),
             );
         }
-        let mut item_menu_waiting = self.arm_search_dismissal(search_repositioned);
+        let mut item_menu_waiting = self.arm_search_dismissal(desired.search, search_repositioned);
         let placed = self.place_info_popups(cx, foreground);
         raise_notices |= placed.raised;
         item_menu_waiting |= placed.waiting;
@@ -680,7 +680,7 @@ impl Coordinator {
                         surface.escape = Escape::Never;
                     }
                 } else if surface.id.kind == SurfaceKind::Search {
-                    if let Some((id, true)) = self.menu_state.search_dismissal() {
+                    if let Some(id) = self.menu_state.search_opening() {
                         surface.id.opening = id;
                     } else {
                         surface.escape = Escape::Never;
@@ -741,32 +741,27 @@ impl Coordinator {
         }
     }
 
-    /// 검색 메뉴 밖을 누르면 닫히게 훅을 맞춘다. 훅이 아직 준비 중이면 true.
-    fn arm_search_dismissal(&mut self, repositioned: bool) -> bool {
-        let mut item_menu_waiting = false;
-        if self.shown.search {
-            if let Some((id, active)) = self.menu_state.search_dismissal() {
-                if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_ref()) {
-                    if !active {
-                        match hook.item_menu_mouse_prepared(id) {
-                            None => item_menu_waiting = true,
-                            Some(true) => {
-                                hook.activate_item_menu(id, self.windows.menu_rect);
-                                self.menu_state.activate_search_dismissal(id);
-                            }
-                            Some(false) => self.menu_state.disarm_search_dismissal(),
-                        }
-                    } else if repositioned {
-                        hook.update_item_menu_rect(id, self.windows.menu_rect);
-                    }
-                } else {
-                    self.menu_state.disarm_search_dismissal();
-                }
-            }
-        } else {
+    fn arm_search_dismissal(&mut self, requested: bool, repositioned: bool) -> bool {
+        let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_deref()) else {
             self.menu_state.disarm_search_dismissal();
+            return false;
+        };
+        let rect = self.windows.menu_rect;
+        if repositioned && let Some((id, true)) = self.menu_state.search_dismissal() {
+            hook.update_item_menu_rect(id, rect);
         }
-        item_menu_waiting
+        self.menu_state.sync_search_dismissal(
+            requested,
+            self.shown.search,
+            |id| hook.item_menu_mouse_prepared(id),
+            |id, active| {
+                if active {
+                    hook.activate_item_menu(id, rect);
+                } else {
+                    hook.deactivate_item_menu();
+                }
+            },
+        )
     }
 
     /// 게임 옆에 띄워 두고 보는 창들을 놓는다. 게임이 앞에 없으면 닫는다.

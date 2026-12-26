@@ -13,11 +13,13 @@ use exile_core::{
 };
 use exile_platform::window::WindowMode;
 use gpui::{
-    AsyncApp, Context, Div, EventEmitter, FontWeight, Render, Rgba, ScrollDelta, ScrollEvent,
-    ScrollHandle, SharedString, Subscription, Window, WindowId, div, point, prelude::*,
+    AsyncApp, Context, Div, Entity, EventEmitter, FontWeight, Render, Rgba, ScrollDelta,
+    ScrollEvent, ScrollHandle, SharedString, Subscription, Window, WindowId, div, point,
+    prelude::*,
 };
 
 use super::{
+    SessionModel,
     theme::{self, Theme},
     widgets::{self},
 };
@@ -495,9 +497,31 @@ pub(crate) struct GemLinksWindow {
 }
 
 impl GemLinksWindow {
+    fn subscribe(
+        cx: &mut Context<GemLinksView>,
+        model: &Entity<SessionModel>,
+        id: WindowId,
+        on_close: impl Fn(WindowId) + 'static,
+    ) -> Subscription {
+        let close = cx.subscribe(&cx.entity(), move |_, _, &event, _| match event {
+            GemLinksEvent::Close => on_close(id),
+        });
+        let generation = model.read(cx).session.view_generation();
+        let level = cx.observe(model, move |view, model, cx| {
+            let session = &model.read(cx).session;
+            let level = session.active_state().last_level;
+            if session.view_generation() == generation && view.level != level {
+                view.level = level;
+                cx.notify();
+            }
+        });
+        Subscription::join(close, level)
+    }
+
     pub fn open(
         cx: &mut AsyncApp,
         mut view: GemLinksView,
+        model: &Entity<SessionModel>,
         client: PhysicalRect,
         scale: f32,
         cursor: Option<PhysicalPoint>,
@@ -517,12 +541,7 @@ impl GemLinksWindow {
                 scale,
                 |window, cx| {
                     let id = window.window_handle().window_id();
-                    subscription =
-                        Some(
-                            cx.subscribe(&cx.entity(), move |_, _, &event, _| match event {
-                                GemLinksEvent::Close => on_close(id),
-                            }),
-                        );
+                    subscription = Some(Self::subscribe(cx, model, id, on_close));
                     view
                 },
             )
@@ -622,6 +641,7 @@ impl GemLinksWindow {
         app: &mut gpui::TestAppContext,
         hwnd: exile_platform::Hwnd,
         view: GemLinksView,
+        model: &Entity<SessionModel>,
         rect: PhysicalRect,
         on_close: impl Fn(WindowId) + 'static,
     ) -> Self {
@@ -634,11 +654,7 @@ impl GemLinksWindow {
         let id = window.handle().window_id();
         let subscription = window
             .handle()
-            .update(app, |_, _, cx| {
-                cx.subscribe(&cx.entity(), move |_, _, &event, _| match event {
-                    GemLinksEvent::Close => on_close(id),
-                })
-            })
+            .update(app, |_, _, cx| Self::subscribe(cx, model, id, on_close))
             .unwrap();
         Self {
             window,

@@ -11,12 +11,13 @@ use exile_core::{
     input::{Action, ActionKey, ActionPhase},
     item_menu::ItemMenu,
     map_info::MapReport,
-    search_strings::{SearchStrings, UNIVERSAL_ID},
+    search_strings::{EntryContext, SearchStrings, UNIVERSAL_ID},
 };
 use exile_platform::hook::{EndedMode, HookEvent};
 
 use crate::{
-    paste::WheelSession,
+    copy::notice,
+    paste::{PasteRequest, WheelSession},
     session::{NoticeLevel, UiNotice},
 };
 
@@ -215,12 +216,37 @@ impl MenuState {
             .map(|dismissal| (dismissal.id, dismissal.active))
     }
 
-    pub(crate) fn activate_search_dismissal(&mut self, id: u64) {
-        if let Some(dismissal) = &mut self.exit.dismissal
-            && dismissal.id == id
-        {
-            dismissal.active = true;
+    /// 배치에 실패해도 표시 요청이 남아 있으면 훅 준비를 유지한다.
+    /// 보이는 메뉴가 훅 설치를 기다리는 동안만 true.
+    pub(crate) fn sync_search_dismissal(
+        &mut self,
+        requested: bool,
+        shown: bool,
+        prepared: impl FnOnce(u64) -> Option<bool>,
+        set_active: impl FnOnce(u64, bool),
+    ) -> bool {
+        if !requested {
+            self.disarm_search_dismissal();
+            return false;
         }
+        let Some(watch) = &mut self.exit.dismissal else {
+            return false;
+        };
+        if !watch.active {
+            match prepared(watch.id) {
+                None => return shown,
+                Some(false) => {
+                    self.disarm_search_dismissal();
+                    return false;
+                }
+                Some(true) => {}
+            }
+        }
+        if watch.active != shown {
+            set_active(watch.id, shown);
+            watch.active = shown;
+        }
+        false
     }
 
     pub(crate) fn disarm_search_dismissal(&mut self) {
@@ -239,12 +265,31 @@ impl MenuState {
         false
     }
 
+    pub(crate) fn search_opening(&self) -> Option<u64> {
+        self.exit.opening_id
+    }
+
     pub(crate) fn set_search_opening(&mut self, id: u64) {
         self.exit.opening_id = Some(id);
     }
 
     pub(crate) fn close_search_opening(&mut self, id: u64) -> bool {
         self.exit.opening_id == Some(id) && self.close_search()
+    }
+
+    pub(crate) fn pick_search_opening(
+        &mut self,
+        opening_id: u64,
+        paste: &mut PasteState,
+        context: Option<EntryContext<'_>>,
+        search: &SearchStrings,
+        list_id: &str,
+        entry_index: usize,
+    ) -> Option<Result<PasteRequest, UiNotice>> {
+        if !self.close_search_opening(opening_id) {
+            return None;
+        }
+        paste.pick(context?, search, list_id, entry_index)
     }
 
     pub(crate) fn close_search(&mut self) -> bool {
@@ -322,16 +367,17 @@ pub fn on_action(state: &mut MenuState, action: Action, search: &SearchStrings) 
                 return MenuEffect::Close;
             }
             state.close_search();
-            let Some(list) = search
-                .universal()
-                .filter(|l| l.entries.iter().any(|e| e.enabled()))
-            else {
-                return MenuEffect::Notice(UiNotice::new(
-                    "universal",
-                    "범용 정규식이 없습니다. 설정 > 정규식에서 범용 정규식을 추가하세요",
-                    NoticeLevel::Error,
-                ));
+            let unavailable =
+                |text| MenuEffect::Notice(UiNotice::new(UNIVERSAL_ID, text, NoticeLevel::Error));
+            let Some(list) = search.lists.iter().find(|list| list.id == UNIVERSAL_ID) else {
+                return unavailable(notice::NO_UNIVERSAL_REGEX);
             };
+            if !list.enabled {
+                return unavailable(notice::UNIVERSAL_DISABLED);
+            }
+            if !list.entries.iter().any(|entry| entry.enabled()) {
+                return unavailable(notice::NO_UNIVERSAL_REGEX);
+            }
             if list.entries.len() == 1 {
                 return MenuEffect::PasteNow {
                     list_id: UNIVERSAL_ID.into(),
@@ -773,7 +819,6 @@ mod tests {
 #[test]
 fn screen_search_filters_candidates_and_skips_hidden_wheel_entries() {
     use crate::capture_worker::CaptureResult;
-    use exile_core::search_strings::EntryContext;
 
     let data = SearchStrings::parse(
         std::path::Path::new("search_strings.toml"),

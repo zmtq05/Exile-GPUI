@@ -518,6 +518,27 @@ fn item_tooltip_rect_opens_toward_the_client_center_and_avoids_the_cursor() {
 }
 
 #[test]
+fn map_info_opens_above_the_cursor_when_neither_side_clears_it() {
+    let client = PhysicalRect {
+        x: 0,
+        y: 0,
+        width: 1280,
+        height: 960,
+    };
+    let cursor = PhysicalPoint { x: 640, y: 900 };
+    let rect = item_tooltip_rect(client, 24, 300, Some(cursor));
+    assert!(!rect.contains(cursor), "{rect:?}");
+    assert_eq!(
+        (rect.x, rect.y, rect.width, rect.height),
+        (0, 584, 686, 300)
+    );
+
+    let top = |y| item_tooltip_rect(client, 24, 600, Some(PhysicalPoint { y, ..cursor })).y;
+    assert_eq!(top(616), 0);
+    assert_eq!(top(615), 360);
+}
+
+#[test]
 fn map_info_over_an_inventory_item_opens_left_of_the_cursor() {
     let client = PhysicalRect {
         x: 0,

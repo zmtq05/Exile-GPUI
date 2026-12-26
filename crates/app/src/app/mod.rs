@@ -228,7 +228,7 @@ impl RuntimeAppState {
         }
         self.tray_calibration = false;
         Some(MenuInput::Ui {
-            event: SearchMenuEvent::Calibrate,
+            event: SearchMenuEvent::Calibrate { opening_id: None },
             generation,
         })
     }
@@ -363,6 +363,55 @@ fn omni_fallback(session: &Session) -> omni::Fallback {
         omni::Fallback::GuideSelect
     } else {
         omni::Fallback::Search
+    }
+}
+
+#[derive(Default)]
+struct OmniTarget {
+    mode_ticket: Option<u64>,
+    area_generation: u64,
+}
+
+impl OmniTarget {
+    fn capture(session: &Session, mode_ticket: Option<u64>) -> Self {
+        Self {
+            mode_ticket,
+            area_generation: session.area_generation(),
+        }
+    }
+
+    fn validate(
+        &self,
+        effect: omni::MenuEffect,
+        session: &Session,
+        mode_ticket: Option<u64>,
+    ) -> omni::MenuEffect {
+        use omni::MenuEffect;
+        // 짧은 Esc로 게임 창을 닫아도 전경은 그대로다.
+        if self.mode_ticket != mode_ticket
+            && matches!(
+                effect,
+                MenuEffect::GemCut { .. } | MenuEffect::PasteNow { .. } | MenuEffect::Purchase
+            )
+        {
+            return MenuEffect::None;
+        }
+        if matches!(effect, MenuEffect::PasteNow { .. } | MenuEffect::Purchase)
+            && self.area_generation != session.area_generation()
+        {
+            return MenuEffect::None;
+        }
+        // 마을에서 보낸 Pending이 지역 로그보다 늦게 도착할 수도 있다.
+        if matches!(effect, MenuEffect::Purchase)
+            && omni::omni_profile(
+                session.game(),
+                session.last_area_for_omni(),
+                &session.pack().names,
+            ) != OmniProfile::ShortLong
+        {
+            return MenuEffect::None;
+        }
+        effect
     }
 }
 
@@ -533,6 +582,7 @@ struct Startup {
 struct StartupFiles {
     presets: crate::presets::PresetModel,
     search: SearchStrings,
+    templates: TemplateCache,
     watch: Option<(Watcher, async_channel::Receiver<WatchResult>)>,
     copy_files: Option<CopyNoticeFiles>,
     notices: Vec<UiNotice>,
@@ -577,12 +627,12 @@ enum PriceInput {
         groups: Vec<(exile_core::stash_ninja::GroupId, Arc<str>)>,
         league: String,
         /// 활성 리그를 찾으려고 받은 목록. 받지 못했거나 찾을 필요가 없었으면 `None`이다.
-        leagues: Option<Vec<exile_core::rune_ninja::NinjaLeague>>,
+        leagues: Option<(u64, Vec<exile_core::rune_ninja::NinjaLeague>)>,
         results:
             Vec<Result<std::collections::BTreeMap<String, exile_core::stash_ninja::Price>, String>>,
     },
     /// 설정 창에서 부른 리그 목록. 받지 못했으면 `None`이다.
-    Leagues(Option<Vec<exile_core::rune_ninja::NinjaLeague>>),
+    Leagues(u64, Option<Vec<exile_core::rune_ninja::NinjaLeague>>),
 }
 
 enum StashInput {
@@ -1061,6 +1111,8 @@ fn load_startup_files(
     let (search, search_notice) =
         omni::load_search_strings(&dirs.search_strings_file, pack.meta.game);
     notices.extend(search_notice);
+    let (templates, template_notices) = crate::calibration_store::load_templates(&dirs.state);
+    notices.extend(template_notices);
     let mut guide_off_by_error = false;
     let (guide, warnings) = match load_guide(&source_dirs, pack) {
         Ok(loaded) => loaded,
@@ -1110,6 +1162,7 @@ fn load_startup_files(
         StartupFiles {
             presets,
             search,
+            templates: TemplateCache(templates),
             watch,
             copy_files,
             notices,
