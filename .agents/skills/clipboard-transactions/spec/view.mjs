@@ -30,6 +30,7 @@ export const state = (v) => {
     case "polling": return "복사: 게임의 클립보드 쓰기 기다림";
     case "reading": return "복사: 게임 복사 내용 읽기";
     case "restoring": return `${copy}복원 대기`;
+    case "reclosing": return `${copy}복원함 (번호 확인 전)`;
     case "done":
       if (v.scen === "copy") return "복사 종료";
       return v.outcome === "Done" ? "붙여넣기 전달 완료" : "붙여넣기 전달 안 됨";
@@ -47,7 +48,8 @@ export const group = (v) => {
     case "reading": return "clipboard";
     case "sending":
     case "releasing": return "keys";
-    case "restoring": return "restore";
+    case "restoring":
+    case "reclosing": return "restore";
     default: return "ended";
   }
 };
@@ -73,15 +75,26 @@ export const step = (action, from, to) => {
     case "Release":
       return "누른 키 모두 뗌";
     case "PasteRestore":
-      return to.outcome === "Done"
-        ? "조건부 복원, 성공 보고 [V 전달됨]"
-        : "조건부 복원, 실패·취소 보고 [V 전달 안 됨]";
+    case "CopyRestore":
+      return to.phase === "reclosing" ? "복원 [우리 내용·번호 그대로]" : "복원 건너뜀 [다른 쓰기·잠금 실패]";
+    case "FinishRestore":
+      return "재잠금 확인, 결과 보고";
+    case "LoseForeground":
+      return "게임이 뒤로 감";
+    case "RequestCancel":
+      return "요청 취소";
+    case "ClickWrite":
+      return "복사 단추 누름 [번호 읽음]";
+    case "QueueWrite":
+      return "독립 쓰기를 대기열에 넣음";
+    case "WriteSave":
+      return to.wPhase === "saved" ? "독립 쓰기 시작 [번호 그대로]" : "독립 쓰기 건너뜀 [번호 바뀜]";
+    case "WritePublish":
+      return to.clip === "write" ? "독립 쓰기 게시" : "독립 쓰기 건너뜀 [번호 바뀜]";
     case "CopyPoll":
       return to.phase === "reading" ? "클립보드 번호 바뀜" : "대기 시간 초과";
     case "CopyRead":
       return to.phase === "restoring" ? "게임이 쓴 내용 읽음" : "다른 쓰기·잠금 실패로 포기";
-    case "CopyRestore":
-      return "번호 같을 때만 복원";
     case "TiStart":
       return "잘라내기·붙여넣기 요청";
     case "TiUserEdit":

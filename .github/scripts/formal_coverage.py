@@ -32,6 +32,8 @@ COVERAGE: dict[str, tuple[str, ...]] = {
         "crates/app/src/omni/search.rs",
         "crates/app/src/app/coordinator/attachment.rs",
         "crates/app/src/app/coordinator/settings_apply.rs",
+        "crates/app/src/app/coordinator/tray.rs",
+        "crates/app/src/session/guide.rs",
     ),
     "log-campaign-map": (
         "crates/platform/src/log_reader.rs",
@@ -51,6 +53,8 @@ COVERAGE: dict[str, tuple[str, ...]] = {
         "crates/app/src/app/coordinator/lifecycle.rs",
         "crates/app/src/app/coordinator/mod.rs",
         "crates/core/src/log/parse.rs",
+        "crates/app/src/session/mod.rs",
+        "crates/app/src/session/edits.rs",
     ),
     "overlay-pipeline": (
         "crates/platform/src/window.rs",
@@ -87,6 +91,7 @@ COVERAGE: dict[str, tuple[str, ...]] = {
         "crates/core/src/map_tracker.rs",
         "crates/core/src/state/store.rs",
         "crates/app/src/app/coordinator/lifecycle.rs",
+        "crates/app/src/session/follow.rs",
     ),
     "startup-datapack": (
         "crates/app/src/restart.rs",
@@ -101,6 +106,7 @@ COVERAGE: dict[str, tuple[str, ...]] = {
         "crates/app/src/app_update.rs",
         "crates/app/src/download.rs",
         "crates/core/src/app_release.rs",
+        "crates/app/src/dirs.rs",
     ),
     "verify-coordinator-lifecycle": (
         "crates/app/src/app/coordinator/lifecycle.rs",
@@ -118,6 +124,7 @@ COVERAGE: dict[str, tuple[str, ...]] = {
         "crates/app/src/app/slots.rs",
         "crates/app/src/app/coordinator/hold_view.rs",
         "crates/app/src/app/coordinator/panels.rs",
+        "crates/app/src/app/coordinator/settings_apply.rs",
     ),
     "verify-omni-menu-paste": (
         "crates/app/src/app/mod.rs",
@@ -145,6 +152,7 @@ COVERAGE: dict[str, tuple[str, ...]] = {
         "crates/app/src/app/coordinator/calibration.rs",
         "crates/app/src/app/coordinator/hold_view.rs",
         "crates/app/src/app/coordinator/overlays.rs",
+        "crates/core/src/input/scene.rs",
     ),
     "verify-settings-persistence": (
         "crates/app/src/ui/settings_window/persistence.rs",
@@ -169,6 +177,11 @@ COVERAGE: dict[str, tuple[str, ...]] = {
         "crates/app/src/ui/settings_window/messages.rs",
         "crates/app/src/ui/settings_window/page_hold.rs",
         "crates/app/src/ui/widgets/hold_confirm.rs",
+        "crates/app/src/ui/settings_window/qol.rs",
+        "crates/app/src/ui/settings_window/timer_list.rs",
+        "crates/app/src/ui/character_settings.rs",
+        "crates/app/src/app/coordinator/tray.rs",
+        "crates/app/src/app/coordinator/panels.rs",
     ),
     "verify-win32-hook-capture": (
         "crates/platform/src/hook/controls.rs",
@@ -187,6 +200,7 @@ COVERAGE: dict[str, tuple[str, ...]] = {
         "crates/core/src/input/scene.rs",
         "crates/app/src/app/coordinator/menu/omni_input.rs",
         "crates/app/src/ui/map_info.rs",
+        "crates/app/src/app/coordinator/menu/mod.rs",
     ),
     "wheel-paste-acquire": (
         "crates/core/src/search_strings.rs",
@@ -210,6 +224,9 @@ COVERAGE: dict[str, tuple[str, ...]] = {
         "crates/app/src/app/coordinator/menu/mod.rs",
         "crates/app/src/app/coordinator/overlays.rs",
         "crates/app/src/session/guide.rs",
+        "crates/app/src/app/windows.rs",
+        "crates/app/src/app/coordinator/mod.rs",
+        "crates/app/src/app/mod.rs",
     ),
 }
 

@@ -26,18 +26,18 @@ description: "Formally verify Exile-GPUI's restart token handoff, single-instanc
 
 ## Coverage Record
 
-- **Coverage baseline:** `74a9590a`.
+- **Coverage baseline:** `59d55676`.
 - **Covered files:**
   - `crates/app/src/restart.rs` (`RestartRequest`, `RESTART_ENV`, `take_from_env`, `may_check_single_instance`, `spawn_updated`, `spawn_without_settings`)
-  - `crates/app/src/app/mod.rs` (`run`, `switch_to_staged`, `hold_instance`, `load_startup`, `single_instance`, `startup_error`)
+  - `crates/app/src/app/mod.rs` (`run`, `switch_to_staged`, `swap_failed`, `hold_instance`, `load_startup`, `single_instance`, `startup_error`)
   - `crates/app/src/app/pack_startup.rs` (`prepare` retry loop, `prepare_pack`, `spawn_prepare`)
   - `crates/app/src/dirs.rs` (`guide_at_risk`, `guide_in_managed_pack`)
   - `crates/app/src/app/startup.rs` (`load_settings`)
   - `crates/app/src/pack_loader.rs` (`PackJob::load_managed`, `load_when_unblocked`)
-  - `crates/app/src/datapack_update.rs` (`PackJob`, `UpdateWorker::spawn`, `has_user_pack`, `restore_backup`, `apply_staged`)
-  - `crates/app/src/download.rs` (`UpdateControl`, `Cancelled`, `manifest`, `file`)
+  - `crates/app/src/datapack_update.rs` (`PackJob`, `UpdateWorker`, `has_user_pack`, `restore_backup`, `apply_staged`)
+  - `crates/app/src/download.rs` (`UpdateControl`, `Cancelled`, `retry_once`, `manifest`, `file`)
   - `crates/app/src/app_update.rs` (`AppSource::stage_update`)
-  - `crates/core/src/app_release.rs` (`AppFolder::apply_staged`, `previous`, `recorded_hash`, `discard_previous`, `remove_dir_if_present`, `PartialUpdate::finish`, `Swap`)
+  - `crates/core/src/app_release.rs` (`AppFolder::apply_staged`, `previous`, `recorded_hash`, `discard_previous`, `remove_dir_if_present`, `restore_exe`, `PartialUpdate::finish`, `Swap`)
   - `crates/core/src/datapack/install.rs` (`InstallCancellation`, `extract_and_install`, `begin_commit`, `StagedPack::load`, `StagedPack::activate`, `discard_pack`, `restore_loadable_backup`, `discard_backup`, `replace_live`)
   - `crates/platform/src/process.rs` (`wait_process_exit`) and `crates/platform/src/instance.rs` (`single_instance`)
 - **Spec:** `.agents/skills/startup-datapack/spec/StartupDatapack.tla`
@@ -90,7 +90,7 @@ try {
 - `InstalledPackChanged`는 예약 팩 적용, 최초 설치, 복구 설치 뒤 팩을 다시 읽을 때 누락이나 손상을 발견하는 경우다. 백업을 임시 폴더로 옮기지 못하면 성공한 교체 뒤에도 백업이 남는다. 옮긴 뒤 삭제가 끊기면 백업 경로는 비고 임시 폴더만 남는다. `reported_success`는 설치 결과만 나타낸다. `NoRepairDownloadAfterUpdate`는 예약 팩 적용으로 이번 시도의 다운로드 기회를 이미 썼다면 네트워크 호출이 아직 0회여도 복구 설치를 시작하지 못하게 한다. 임시 모델의 `RepairStartDownload`에서 `~downloaded_flag`를 지우면 이 규칙의 반례를 확인할 수 있다.
 - 지정 폴더와 번들의 선택은 `bundled_pack_loads_from_the_directory_used_to_decide_management`와 `bundled_or_configured_packs_are_never_managed`가 검사한다. 모델의 실행 잠금은 부모 종료 후 획득까지이며 작업자 종료와 잠금 해제 순서는 Rust 시험 범위다.
 - [미검증] 하위 경로 검사와 이름 변경 사이의 동시 접근 및 이름 변경의 원자성, 백업을 복원할 때의 두 번 연속 이름 변경 실패, 손상과 메타데이터 부재의 모든 조합, 예약 폴더 정리와 백그라운드 다운로드, 압축·해시 검증 내부, 이전 화면 입력과 창 생성 오류, 지정·번들 팩, PID 재사용, 시작 후 수명 주기는 모델 밖이다.
-- 앱 교체 도중 프로세스가 강제로 끝나는 경우, 취소한 앱의 알려진 업데이트 파일을 지우지 못하는 경우, 목록·해시·버전 확인 내부, 앱 폴더 쓰기 권한, 시작 후 배경에서 앱과 팩을 차례로 받는 `spawn_updates`는 모델 밖이다. `app_release.rs`, `app_update.rs`, `download.rs`의 Rust 시험과 코드 대조로 확인한다. 실제 exe 교체와 재시작 [미검증].
+- 앱 교체 도중 프로세스가 강제로 끝나는 경우, 취소했거나 적용에 실패한 앱의 알려진 업데이트 파일을 지우지 못하는 경우, 목록·해시·버전 확인 내부, 앱 폴더 쓰기 권한, 시작 후 배경에서 앱과 팩을 차례로 받는 `spawn_updates`는 모델 밖이다. `app_release.rs`, `app_update.rs`, `download.rs`의 Rust 시험과 코드 대조로 확인한다. 실제 exe 교체와 재시작 [미검증].
 - 앱은 표시와 해시가 일치하는 백업만 지운다. 표시 없는 `.old`는 남기고 `.exile-gpui.old`를 쓴다. 백업 이름을 되돌리지 못하면 `restore_exe`가 임시 파일로 복사한 뒤 exe 자리에 놓는다. 이때 백업이 남으므로 `was_updated`는 소유를 확인한 백업과 현재 exe의 내용이 다를 때만 업데이트로 본다. 복사도 실패하면 exe 자리가 비고, `swap_failed`가 이름을 되돌리라고 알린다. `CurrentAppNeverLost`는 파일이 남는지만 확인한다.
 - **Diagram:** `spec/view.mjs` folds internal states and hides secondary exit shortcuts. TLC explores the underlying transitions. 상태가 500개를 넘으므로 `/statechart`는 통과할 때 규칙 결과만 쓰고, 규칙이 깨지면 그 경로만 그린다.
 
@@ -104,7 +104,8 @@ try {
 | `AppUpdateReady`에서 `~cancel` 제거 | `ClosedStartupNeverRestarts` |
 | `AppUpdateCancelled`가 `staged`를 유지 | `CancelledAppUpdateLeavesNoStage` |
 | exe 자리가 빈 채 받아 둔 앱을 지움 | `MissingExeKeepsStagedApp` |
-| `SwapAppFails`가 `source`를 유지 | `NoAppDownloadAfterFailedSwap`, 이 규칙을 빼면 `CurrentAppNeverLost` |
+| `SwapAppFails`가 `source`를 유지 | `NoAppDownloadAfterFailedSwap`, 이 규칙을 빼면 `MissingExeKeepsStagedApp` |
+| `SwapAppOk`가 `old`를 남기지 않음 | `CurrentAppNeverLost` |
 | `BeginCommit`에서 `~cancel` 제거 또는 `AllowLateCancel = TRUE` | `NoSuccessAfterCancelOrFailure` |
 | `RepairStartDownload`에서 `~downloaded_flag` 제거 | `NoRepairDownloadAfterUpdate` |
 

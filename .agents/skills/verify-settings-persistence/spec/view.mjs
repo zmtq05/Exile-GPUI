@@ -20,6 +20,7 @@ export function state({ life, search_unsaved, hold_target, hold_ripe }) {
   if (!life.id || life.closeId === life.id) return "설정 창 닫힘";
   if (life.armed) return "변경을 버릴지 확인";
   if (life.edit === "listDraft") return "추가 전 입력 있음";
+  if (life.edit === "offDraft") return "끈 기능의 칸에 남은 글 있음";
   if (life.edit === "fileError") return "기존 설정 파일 오류";
   if (life.edit === "searchDirty" || life.searchFailed) return "저장하지 못한 정규식 있음";
   if (life.edit !== "clean") return "재시작 또는 수정이 필요한 변경 있음";
@@ -71,6 +72,12 @@ const labels = {
   CommitSetting: "설정을 바꾼다",
   FlowCommit: "설정을 바꾼다",
   TypingPause: "입력을 멈춘다",
+  WithdrawTyping: "치던 글이 잘못되어 저장을 거둔다",
+  ApplySavedExceptList: "바깥에서 바뀐 목록만 남기고 저장한다",
+  UseFileList: "파일의 목록을 쓴다",
+  NoteWrite: "메모나 알람을 바꾼다",
+  NoteDone: "메모나 알람 저장이 끝난다",
+  RejectedNoteEdit: "저장이 거절된 메모가 편집기에 남는다",
   RetrySave: "다시 저장을 누른다",
   RevertEdits: "되돌리기를 누른다",
   CommitSearch: "정규식을 바꾼다",
@@ -86,6 +93,7 @@ const labels = {
   ApplyEdit: "다시 시작해서 적용을 누른다",
   FlowApplyEdit: "다시 시작해서 적용을 누른다",
   ExternalRestart: "재시작을 요청한다",
+  GameSwitch: "다른 게임이 켜져 재시작한다",
   RestartToUpdate: "업데이트의 지금 재시작을 누른다",
   ApplyWriteFailed: "설정 저장이 실패한다",
   ChangeLiveSetting: "즉시 반영 설정을 바꾼다",
@@ -111,6 +119,9 @@ export function step(action, { life: from }, { life: to }) {
   }
   if (action === "EditSettings" && to.edit === "listDraft") {
     return "추가 전 입력만 적는다";
+  }
+  if (action === "EditSettings" && to.edit === "offDraft") {
+    return "입력한 뒤 기능을 끈다";
   }
   return labels[action];
 }

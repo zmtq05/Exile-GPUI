@@ -7,8 +7,8 @@ description: "Formally verify Exile-GPUI's game attachment lifecycle, AutoCloseT
 
 ## Promise and Harm
 
-- **Promise 1 (`NeverQuitWhileAttachedOrBlocked`):** The model forbids auto-close before the first attachment, during attachment, while settings are open, a slot import runs or a note or alarm save is pending or failed, and while slot selection is open.
-- **Promise 2 (`NeverQuitWhileProcessAlive`):** Even if the game window handle temporarily disappears (fullscreen reset, hook failure), the app never auto-closes while `game::is_process_running()` is true.
+- **Promise 1 (`NeverQuitWhileAttachedOrBlocked`):** The model forbids auto-close before the first attachment, during attachment, while settings are open, a slot import runs, a slot save has failed or a note or alarm save is pending or failed, and while slot selection is open.
+- **Promise 2 (`NeverQuitWhileProcessAlive`):** Even if the game window handle temporarily disappears (fullscreen reset, hook failure), the app never auto-closes while `game::is_process_running()` is true. It searches only the executable names in the game list.
   - *Harm if broken:* The overlay exits mid-play or destroys unsaved settings/slot imports.
 - **Promise 3 (`NoPendingOpenWhileDetached`):** After `detach_game`, the representative overlay slot is closed, with no queued open request. `SlotSelectionNeedsGame` requires the slot selection to be closed too.
 - **Promise 4 (`SettingsNotHiddenWithoutBlocked`):** While the originating Settings window is still tracked during handoff, it blocks auto-close.
@@ -19,7 +19,7 @@ description: "Formally verify Exile-GPUI's game attachment lifecycle, AutoCloseT
 
 ## 설정 창 교체와 보정 종료
 
-- `settings_hidden_by_cal`은 보정을 요청한 창이 여전히 현재 창임을 뜻한다. 실제 HWND의 가시성은 관찰하지 않는다. `CloseSettings`는 창 소실과 닫기를 함께 나타낸다. 슬롯 가져오기, 설정 창 열림, 메모·알람 저장 대기와 실패를 한 비트로 추상화하므로 이후 `OpenSettings`로 생긴 차단 요인은 교체 창일 수 있다고 본다.
+- `settings_hidden_by_cal`은 보정을 요청한 창이 여전히 현재 창임을 뜻한다. 실제 HWND의 가시성은 관찰하지 않는다. `CloseSettings`는 창 소실과 닫기를 함께 나타낸다. 슬롯 가져오기와 저장 실패, 설정 창 열림, 메모·알람 저장 대기와 실패를 한 비트로 추상화하므로 이후 `OpenSettings`로 생긴 차단 요인은 교체 창일 수 있다고 본다.
 - `SettingsDoor::open`, `finish_close`, `Coordinator::request_settings_calibration`, `poll_settings_calibration`, `handle_calibration_test`, `restore_calibration_settings`가 대조 대상이다. 전경 대기 후 전체 캡처만 편집을 열 수 있다. 슬롯 선택이 열려 있으면 전체 캡처를 시작하지 않는다. `SettingsHandoff::check_slots`는 요청할 때와 전경 대기가 끝날 때 두 번 확인한다. 모델은 뒤의 확인만 다루며, 감지 시험 요청은 슬롯 선택 중에도 받는다. 보정이 시작된 뒤에는 `guide_select_allowed`와 `open_for_missing_pob`이 슬롯 선택을 열지 않는다. 감지 시험은 `test`에서 바로 끝난다. `restore`는 연결이 끊겨 작업을 취소한 뒤 인계 정리가 남은 단계다. 복원은 최초 창에 한정한다. 게임이 전경에서 벗어났다면 설정 창을 활성화하지 않는다. 모델은 수신 창만 추적한다.
 - `FinishOrAbortCalibration`은 대기·캡처 기한 만료, 실패, 취소와 편집 종료를 묶는다. `CalibrationOnlyToOriginalWindow`는 공용 전달 기록 `cal_delivery`에 교체 창이 남는 것을 금지한다. 이 기록으로는 복원과 감지 결과 전달의 누락을 각각 관찰할 수 없다. `TestNeverOpensEditor`는 시험에서 편집으로 바로 넘어가는 전이를 금지하고, `EditorRequiresCaptureStage`는 편집 진입에 전체 캡처 단계를 요구한다. 실제 시간, 결과 내용, 창 전환 성공, 반드시 복원된다는 보장은 범위 밖이다.
 - 전체 구성의 TLC 검사에서 4,179개 상태를 생성해 고유 상태 758개, 깊이 19까지 확인했다. 전체 상태 수가 상태도 도구의 한도 500개를 넘으므로 전체 검사 결과는 `report.md`에서 본다.
@@ -27,12 +27,12 @@ description: "Formally verify Exile-GPUI's game attachment lifecycle, AutoCloseT
 
 ## Coverage Record
 
-- **Sync commit:** `74a9590a`
+- **Sync commit:** `59d55676`
 - **Covered files:**
-  - `crates/app/src/app/coordinator/lifecycle.rs` (`AutoCloseTimer`, blocker and attachment reliability sampling in `run`, `close_transient_overlays`)
-  - `crates/app/src/app/coordinator/attachment.rs` (`record_hook_exit`, `blocks_reliable_attachment`, `poll_attachment`, `detach_game`, `restart_for_game_switch`, `attach_game`)
+  - `crates/app/src/app/coordinator/lifecycle.rs` (`AutoCloseTimer`, `auto_close_blocked`, blocker and attachment reliability sampling in `run`, `close_transient_overlays`)
+  - `crates/app/src/app/coordinator/attachment.rs` (`record_hook_exit`, `blocks_reliable_attachment`, `poll_attachment`, `detach_game`, `allow_game_switch`, `restart_for_game_switch`, `attach_game`). `settings_apply.rs` (`apply_saved_settings`) also calls `detach_game` when the attached executable leaves the game list
   - `crates/app/src/app/pumps.rs` (`HookFeedback::exited_at`, `hook_pump`)
-  - `crates/app/src/app/coordinator/calibration.rs` (`CalibrationPhase`, `SettingsCalibration::window`, `SettingsCalibrationStage::expired`)
+  - `crates/app/src/app/coordinator/calibration.rs` (`CalibrationPhase`, `ready_to_restore_settings`, `take_settings_for_activation`, `SettingsCalibration::window`, `SettingsCalibrationStage::expired`)
   - `crates/app/src/app/coordinator/menu/calibration.rs` (`request_settings_calibration`, `poll_settings_calibration`, `handle_calibration_test`, `restore_calibration_settings`)
   - `crates/app/src/app/settings_door.rs` (`open`, `finish_close`)
   - `crates/app/src/app/slots.rs` (`SlotOverlay`, `guide_select_allowed`, `open_for_missing_pob`)
@@ -75,9 +75,9 @@ try {
 ## Bounds and Exclusions
 
 - **Verified:** Bounded 2-tick auto-close countdown, window-detach vs process-exit distinction, shared auto-close blocker + calibration handoff hiding/restoring, slot selection against calibration and detach, and representative `OverlaySlot<W>` (`closed | queued | open`) clearing on detach.
-- **Abstractions:** Attachment folds in the next timer observation. The model assumes enabled auto-close. Probe eligibility becomes available on an abstract elapsed-interval step or when the last sample is cleared. The hook lockout transition assumes the restart budget was exhausted. Settings, slot imports and pending or failed note and alarm saves share one blocker until the last cause clears. Slot selection is separate. The overlay slot represents successful opens and shared lifecycle transitions across cheatsheets, anoints, map tracker, and alarm. Opening and closing the alarm or map tracker by holding a key, and opening the cheatsheet from the Betrayal screen, are the same open and close transitions.
+- **Abstractions:** Attachment folds in the next timer observation. The model assumes enabled auto-close. Probe eligibility becomes available on an abstract elapsed-interval step or when the last sample is cleared. The hook lockout transition assumes the restart budget was exhausted. Settings, slot imports, failed slot saves and pending or failed note and alarm saves share one blocker until the last cause clears. Slot selection is separate. The overlay slot represents successful opens and shared lifecycle transitions across cheatsheets, anoints, map tracker, and alarm. Opening and closing the alarm or map tracker by holding a key, and opening the cheatsheet from the Betrayal screen, are the same open and close transitions.
 - **Open gap:** A successful settings open that fails to set the blocker is invisible because opening and blocking share one bit.
-- **Not covered:** Calibration started from the tray or the search menu, wall-clock durations, Win32 window or focus failures, native handle reuse and OS event ordering, per-overlay enablement and open failures, alarm persistence, slot import locking, hook restart arithmetic, and main-loop menu input delivery. Calibration restoration is a modeled transition with no liveness property.
+- **Not covered:** Calibration started from the tray or the search menu, wall-clock durations, Win32 window or focus failures, native handle reuse and OS event ordering, per-overlay enablement and open failures, alarm persistence, slot import locking, hook restart arithmetic, a failed anoint stock save (it does not block auto-close), and main-loop menu input delivery. Calibration restoration is a modeled transition with no liveness property.
 - **Chart detail:** The view folds both attachment failure flags, probe eligibility, process polling, countdown ticks, blocker changes, calibration progress and overlay changes during the handoff into their surrounding chart states.
 
 ## 게임 전환 중 이미 받은 입력
