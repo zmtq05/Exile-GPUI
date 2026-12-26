@@ -46,8 +46,8 @@ const steps = {
     GameProcessStarts: "game process starts",
     ProbeIntervalElapsed: "app can check the game process again",
     GameExits: "game connection is lost",
-    OpenSettings: "Settings or a slot import blocks auto-close",
-    CloseSettings: "Settings and slot imports no longer block auto-close",
+    OpenSettings: "Settings, a slot import or unsaved notes or alarms block auto-close",
+    CloseSettings: "the last shared auto-close blocker clears",
     OpenSlotSelection: "you open slot selection",
     CloseSlotSelection: "slot selection closes",
     RequestSettingsCalibration: "you start calibration from Settings",
@@ -57,7 +57,7 @@ const steps = {
     QueueOverlayOpen: "you request an overlay [game out of focus]",
     ConsumeOverlayOpen: "game gains focus and the overlay opens",
     OpenOverlayNow: "you open an overlay [game in focus]",
-    AutoCloseTick: "auto-close timer expires [game process absent and no Settings, slot selection or import blocks closing]",
+    AutoCloseTick: "auto-close timer expires [game process absent and no blocker remains]",
     Done: "app stays closed",
 };
 

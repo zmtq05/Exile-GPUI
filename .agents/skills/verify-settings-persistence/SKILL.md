@@ -33,7 +33,7 @@ Warning coverage stops at the availability of the model transition to arm the wa
 - 검색 목록은 `settings_edit/search/mod.rs`의 `commit_search_edits`와 `save_search`가 `commit_search`에 맡기고 `save_search_pending`이 쓴다. 실패한 목록은 저장소의 `search_failed`에 남고 `ReadyState::restore`가 다시 보인다.
 - 즉시 반영 설정은 `settings_window/sections.rs`의 `update_live`와 `character_settings.rs`가 `apply_live`에 맡긴다. `save_pending`에서 쓰기 전후 버전을 대조한다.
 - 닫기는 `settings_window/mod.rs`의 `request_close`, `has_unsaved_edits`, `discard_and_close`, `settings_window/messages.rs`의 경고 단추, `frame.rs`의 `close_armed` 정리, `settings_edit/state.rs`의 `has_unsaved_settings`와 `list_draft_key`, `settings_window/map_notes.rs`의 새 메모 초안, `app/settings_door.rs`의 `finish_close`를 확인한다.
-- 재시작 조건은 `SettingsWindow::allow_external_restart`와 `SettingsStore::blocks_external_restart`다. `coordinator/attachment.rs`와 `coordinator/menu/commands.rs`가 열린 창과 저장소를 함께 본다. `coordinator/lifecycle.rs`의 `update_restart_blockers`는 저장소와 함께 `coordinator/panels.rs`의 `any_user_window`로 열린 창을 확인한다. `lifecycle.rs`의 `graceful_quit`은 `begin_quit`으로 저장 작업을 회수하고 창을 닫은 뒤 처음으로 대기한다.
+- 재시작 조건은 `SettingsWindow::allow_external_restart`와 `SettingsStore::blocks_external_restart`다. `coordinator/attachment.rs`와 `coordinator/menu/commands.rs`가 열린 창, 설정 저장소와 메모·알람의 최신 저장 응답을 함께 본다. `coordinator/lifecycle.rs`의 `update_restart_blockers`는 설정 저장소와 함께 `coordinator/panels.rs`의 `any_user_window`로 열린 창을 확인하고, `UpdateRestartBlockers::is_blocked`는 메모·알람 저장과 빠른 메모 입력을 확인한다. `lifecycle.rs`의 `graceful_quit`은 `begin_quit`으로 저장 작업을 회수하고 창을 닫은 뒤 처음으로 대기한다.
 - 길게 누르기는 `search/render.rs`의 `footer`, `settings_window/page_hold.rs`, `ui/widgets/hold_confirm.rs`에서 확인한다. CSV 재시도는 `slot-persistence`가 검증한다.
 - **Files:** `spec/SettingsPersistence.tla` with `SettingsPersistence.cfg` for the full audit and `SettingsPersistenceFlow.cfg` for the main-flow chart. Both use `spec/view.mjs`.
 - `SettingsNotHiddenWithoutBlocked` lives in the sibling `verify-coordinator-lifecycle` check and covers calibration window hiding.
@@ -154,7 +154,7 @@ The flow configuration explores one window, one representative restart-only chan
 ## Not covered
 
 - 종료할 때 이미 실패한 설정·정규식 저장과 창에 남은 편집은 버려진다. 모델은 이를 허용하고 알림 여부를 검사하지 않는다.
-- 프리셋 이름, 슬롯 이름, 한글 조합 중인 입력은 외부 재시작을 막지만 모델에 없다. 알람 입력란, 메모 색 입력란, 확정하지 않은 진행 조건은 닫기 경고 대상이 아니며 모델에도 없다.
+- 프리셋 이름, 슬롯 이름, 한글 조합, 빠른 메모와 타이머 입력, 메모·알람 저장 대기와 실패는 외부 재시작을 막지만 모델에 없다. 빠른 메모와 타이머 입력, 메모 색 입력, 확정하지 않은 진행 조건은 닫기 경고 대상이 아니다.
 - 길게 누르기의 포인터 위치와 시간 측정, 정규식 화면 밖의 길게 누르기는 확인하지 않는다.
 
 ## Maintain

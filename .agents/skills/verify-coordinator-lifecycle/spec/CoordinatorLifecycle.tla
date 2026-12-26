@@ -20,7 +20,7 @@ VARIABLES
     ever_attached,          \* AutoCloseTimer.ever_attached
     disconnected_ticks,     \* 0 = None, 1 = counting, 2 = expired
     probing_process,        \* AutoCloseTimer.probing_process
-    blocked,                \* settings_door.open.is_some() \/ slot import running
+    blocked,                \* settings open, slot import running, or note/alarm save pending or failed
     slots_open,             \* SlotOverlay::is_open(), the slot selection over the game
     quit,                   \* Coordinator main loop exited
     settings_hidden_by_cal, \* originating window is still tracked, not a visibility sample
@@ -103,7 +103,7 @@ DetachWindowProcessAlive == DetachWindow(FALSE)
 HookReconnectBlocked == DetachWindow(TRUE)
 
 \* An alternate game is detected, but spawning the replacement app fails. A running slot
-\* import or unsaved settings defer the spawn instead, and the latch stays unset.
+\* import, unsaved settings or notes, or quick note input defer the spawn without setting the latch.
 GameSwitchRestartFailed ==
     /\ ~quit
     /\ cal_delivery' = "none"
@@ -137,7 +137,7 @@ GameExits ==
     /\ UNCHANGED <<ever_attached, disconnected_ticks, probing_process,
                    blocked, quit, settings_hidden_by_cal, reconnect_blocked, restart_failed, probe_ready>>
 
-\* User opens settings or a slot import starts (blocks auto-close)
+\* First shared auto-close blocker appears (settings, slot import, note or alarm save)
 OpenSettings ==
     /\ ~quit
     /\ cal_delivery' = "none"
@@ -147,7 +147,7 @@ OpenSettings ==
     /\ UNCHANGED <<slots_open, attached, process_alive, ever_attached, disconnected_ticks, probing_process,
                    quit, settings_hidden_by_cal, cal_stage, overlay_slot, reconnect_blocked, restart_failed, probe_ready>>
 
-\* Closing or losing the window leaves the handoff pending. A new window has another ID.
+\* The last shared blocker clears. Losing the window leaves the handoff pending.
 CloseSettings ==
     /\ ~quit
     /\ cal_delivery' = "none"
