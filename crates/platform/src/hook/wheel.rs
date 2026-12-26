@@ -60,15 +60,31 @@ pub enum MouseEvent {
     CancelDrag,
 }
 
+#[derive(Default, PartialEq, Eq)]
+enum DragRecovery {
+    #[default]
+    None,
+    AwaitingRelease,
+    Cancelled,
+}
+
 #[derive(Default)]
 pub(super) struct TreeMouse {
     blocked: u8,
     passed: u8,
+    drag_recovery: DragRecovery,
 }
 
 impl TreeMouse {
     pub fn needs_hook(&self, mode: Mode) -> bool {
         mode != Mode::Default || self.blocked != 0 || self.passed != 0
+    }
+
+    pub fn hook_installed(&mut self) {
+        if self.blocked & MouseButton::Right.bit() != 0 && self.drag_recovery == DragRecovery::None
+        {
+            self.drag_recovery = DragRecovery::AwaitingRelease;
+        }
     }
 
     pub fn reconcile_held_buttons(
@@ -88,7 +104,9 @@ impl TreeMouse {
             }
         }
         let cleared = blocked & !self.blocked;
-        (cleared & MouseButton::Right.bit() != 0).then_some(MouseEvent::CancelDrag)
+        (cleared & MouseButton::Right.bit() != 0
+            && std::mem::take(&mut self.drag_recovery) != DragRecovery::Cancelled)
+            .then_some(MouseEvent::CancelDrag)
     }
 
     pub fn on_button(
@@ -102,6 +120,14 @@ impl TreeMouse {
         let bit = button.bit();
         let blocked = self.blocked & bit != 0;
         if down {
+            // 복구 뒤 다시 눌렀다면 이전에 버튼을 뗀 위치를 알 수 없다.
+            if tree_foreground
+                && button == MouseButton::Right
+                && self.drag_recovery == DragRecovery::AwaitingRelease
+            {
+                self.drag_recovery = DragRecovery::Cancelled;
+                return (true, Some(MouseEvent::CancelDrag));
+            }
             if blocked || self.passed & bit != 0 || !tree_foreground {
                 return (blocked, None);
             }
@@ -116,6 +142,11 @@ impl TreeMouse {
                 return (false, None);
             }
             self.blocked &= !bit;
+            if button == MouseButton::Right
+                && std::mem::take(&mut self.drag_recovery) == DragRecovery::Cancelled
+            {
+                return (true, None);
+            }
         }
         (
             true,

@@ -139,12 +139,15 @@ fn reconcile_counts_a_missed_release_of_a_key_the_game_got() {
 
 #[test]
 fn a_consumed_key_still_held_when_focus_leaves_counts_once() {
-    let (controls, _rx) = short_long_keyboard();
-    controls.watch_calibration(Some(7));
-    assert!(key_input(0x1c, true, 100));
-    with_state(|s| reconcile_keyboard(s, [0; 4], |_| Some(false), 101, Recovery));
-    assert!(!key_input(0x1c, false, 102));
-    with_state(|s| assert_eq!(s.stats.take_counts(), consumed(1)));
+    // 전경만 바뀌면 막은 키를 뗄 때까지 맡고, 훅을 복구하면 늦은 뗌은 게임에 넘긴다.
+    for (sync, keeps) in [(Foreground, true), (Recovery, false)] {
+        let (controls, _rx) = short_long_keyboard();
+        controls.watch_calibration(Some(7));
+        assert!(key_input(0x1c, true, 100));
+        with_state(|s| reconcile_keyboard(s, [0; 4], |_| Some(false), 101, sync));
+        assert_eq!(key_input(0x1c, false, 102), keeps);
+        with_state(|s| assert_eq!(s.stats.take_counts(), consumed(1)));
+    }
 }
 
 fn recovered(releases_recovered: u64) -> SafetyCounts {
@@ -2813,22 +2816,27 @@ fn keyboard_resync_keeps_the_tree_drag_until_release() {
     assert!(rx.is_empty());
 }
 
-#[test]
-fn tree_drag_survives_a_pause_until_the_right_button_release() {
+fn recovered_tree_drag(hook: Option<HHOOK>, held: bool) -> async_channel::Receiver<HookEvent> {
     let (_, rx) = tree_keyboard();
-    let hook = HHOOK(std::ptr::dangling_mut());
-    with_state(|s| {
-        s.mouse_hook = Some(hook);
-        s.unhook_mouse = |_| {};
-    });
     assert!(mouse_input(WM_RBUTTONDOWN, 0, 0));
     assert_eq!(rx.try_recv(), Ok(button_event(MouseButton::Right, true)));
 
-    // 누름을 훅에서 차단했으므로 버튼을 누른 채 멈춰 있어도 비동기 조회는 해제로 나올 수 있다.
     with_state(|s| {
-        let now = s.last_mouse_callback_ms.wrapping_add(6_000);
-        mouse_watchdog(s, now, || Ok(hook), |_| false);
+        let replacement = HHOOK(std::ptr::without_provenance_mut(2));
+        s.mouse_hook = hook;
+        s.unhook_mouse = |_| {};
+        s.last_mouse_callback_ms = 0;
+        mouse_watchdog(s, 6_000, || Ok(replacement), |_| held);
+        assert_eq!(s.mouse_hook, Some(replacement));
     });
+    assert!(rx.is_empty());
+    rx
+}
+
+#[test]
+fn tree_drag_survives_a_pause_until_the_right_button_release() {
+    // 누름을 훅에서 차단했으므로 버튼을 누른 채 멈춰 있어도 비동기 조회는 해제로 나올 수 있다.
+    let rx = recovered_tree_drag(Some(HHOOK(std::ptr::dangling_mut())), false);
     mouse_input(WM_MOUSEMOVE, 20, 30);
     let blocked = mouse_input(WM_RBUTTONUP, 25, 35);
     assert_eq!(
@@ -2841,6 +2849,24 @@ fn tree_drag_survives_a_pause_until_the_right_button_release() {
         "잠시 멈췄다가 다시 끌어도 실제로 버튼을 뗀 위치가 전달되어야 한다"
     );
     assert!(blocked, "차단한 누름에 대응하는 뗌도 차단해야 한다");
+}
+
+#[test]
+fn right_click_after_hook_recovery_cancels_the_unfinished_tree_drag() {
+    // 핸들이 남은 경우와 훅이 사라졌지만 버튼이 눌린 것으로 조회된 경우 모두 누름을 보존한다.
+    let old = HHOOK(std::ptr::dangling_mut());
+    for (hook, held) in [(Some(old), false), (None, true)] {
+        let rx = recovered_tree_drag(hook, held);
+        assert!(mouse_input(WM_RBUTTONDOWN, 300, 200));
+        assert_eq!(rx.try_recv(), Ok(HookEvent::Mouse(MouseEvent::CancelDrag)));
+        assert!(mouse_input(WM_RBUTTONUP, 300, 200));
+        assert!(rx.is_empty());
+
+        assert!(mouse_input(WM_RBUTTONDOWN, 0, 0));
+        assert_eq!(rx.try_recv(), Ok(button_event(MouseButton::Right, true)));
+        assert!(mouse_input(WM_RBUTTONUP, 0, 0));
+        assert_eq!(rx.try_recv(), Ok(button_event(MouseButton::Right, false)));
+    }
 }
 
 #[test]
@@ -3238,7 +3264,10 @@ fn mouse_watchdog_replaces_idle_hook_and_retries_cancellation_after_hook_loss() 
             .tree_mouse
             .on_button(MouseButton::Right, true, true, point, || true);
     assert!(blocked);
-    assert!(event.is_some(), "the next fresh right press starts a drag");
+    assert_eq!(
+        event.map(HookEvent::Mouse),
+        Some(button_event(MouseButton::Right, true))
+    );
 }
 
 #[test]

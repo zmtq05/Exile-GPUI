@@ -260,12 +260,55 @@ impl Scene {
                 && s.rect.contains(at)
         })
     }
+    /// 검색어를 넘기는 중에도 조합 창과 재고 줄 위의 휠은 해당 창에 넘긴다.
+    pub fn passes_during_paste(&self, at: PhysicalPoint, click: bool) -> bool {
+        let acquire = self.acquire_passes(at, click);
+        if click || acquire {
+            return acquire;
+        }
+        // 메모 페이지 넘김은 기본 모드에서만 동작하므로 그 아래 창까지 본다.
+        self.front_to_back()
+            .find(|s| {
+                !matches!(s.wheel, Wheel::Through | Wheel::Note { .. }) && s.rect.contains(at)
+            })
+            .is_some_and(|s| s.id.kind == SurfaceKind::Anoints)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use SurfaceKind::*;
+
+    fn at(kind: SurfaceKind, rect: PhysicalRect, opening: u64) -> Surface {
+        Surface::new(SurfaceId { kind, opening }, rect, opening, false)
+    }
+
+    #[test]
+    fn scrolling_anoint_stock_does_not_advance_the_search() {
+        let strip = PhysicalRect {
+            x: 0,
+            y: 0,
+            width: 616,
+            height: 62,
+        };
+        let oil = PhysicalPoint { x: 30, y: 61 };
+        let stock = at(Anoints, strip, 1);
+        let scene = Scene::new(vec![stock]);
+        assert!(scene.passes_during_paste(oil, false));
+        assert!(!scene.passes_during_paste(oil, true));
+        assert!(!scene.passes_during_paste(PhysicalPoint { y: 62, ..oil }, false));
+
+        let popup = at(Acquire, PhysicalRect { x: 300, ..strip }, 2);
+        let note = Surface {
+            wheel: Wheel::Note { index: 0 },
+            ..at(StickyNote, strip, 3)
+        };
+        let scene = Scene::new(vec![note, popup, stock]);
+        assert!(scene.passes_during_paste(oil, false));
+        // 재고 줄 위를 덮은 획득함의 목록이 짧으면 휠로 검색어를 넘긴다.
+        assert!(!scene.passes_during_paste(PhysicalPoint { x: 300, ..oil }, false));
+    }
 
     #[test]
     fn every_ordered_stack_of_three() {
