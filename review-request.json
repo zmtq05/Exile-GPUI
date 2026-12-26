@@ -1,16 +1,34 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "d231cd91564463daebd65996b37c44af",
-  "pr_number": 351,
-  "head_sha": "283248db974583c85faf96f9c250cd4d8737b286",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `283248d`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 1건입니다.",
+  "request_id": "75be7f3468a463e57814155bd63abeab",
+  "pr_number": 353,
+  "head_sha": "951111384dc55d13d444e8b4353a168c629e18fc",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `9511113`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 4건입니다.",
   "comments": [
     {
-      "path": "crates/core/src/settings/save.rs",
-      "line": 411,
+      "path": "crates/platform/src/hook/keyboard.rs",
+      "line": 336,
       "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  이름이 같은 그룹을 변경하면 TOML 확장 필드가 사라질 수 있습니다**\n\n같은 이름을 사용하는 두 그룹 중 하나의 이름을 변경하거나 이미 존재하는 다른 그룹 이름으로 변경하면, 단축키와 명령을 그대로 유지해도 기존 그룹의 이름 변경으로 인식되지 않을 수 있습니다. 저장 과정에서 새 테이블을 작성하므로 기존 그룹의 추가 필드와 주석이 사라질 수 있습니다."
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  Scene을 읽지 못하면 빠른 메모 종료 키가 보정에 전달됩니다**\n\n보정 창과 빠른 메모가 열린 상태에서 Scene 잠금 때문에 현재 입력 대상을 읽지 못하면 Shift+오른쪽 방향키가 메모 종료 키로 식별되지 않습니다. 이 경우 메모를 종료하는 대신 보정 대상의 크기가 변경될 수 있습니다."
+    },
+    {
+      "path": "crates/platform/src/hook/keyboard.rs",
+      "line": 274,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  앞쪽 배치도를 닫으면 뒤쪽 배치도의 숫자 입력도 누락될 수 있습니다**\n\n두 배치도가 열린 상태에서 앞쪽 배치도의 유지 키를 떼고 Scene이 갱신되기 전에 숫자 키를 누르면, 이전 Scene은 앞쪽 배치도를 선택합니다. 이후 유지 상태 검사에서 해당 대상이 제외되지만 아직 열려 있는 뒤쪽 배치도는 다시 확인하지 않아 숫자 키가 게임으로 전달될 수 있습니다."
+    },
+    {
+      "path": "crates/platform/src/hook/dispatch.rs",
+      "line": 1028,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  두 Enter 키 중 하나를 놓으면 다른 키의 유지 상태도 사라질 수 있습니다**\n\n일반 Enter와 숫자 키패드 Enter를 동시에 누른 상태에서 키 상태 복구가 한쪽의 해제를 처리하면, 아직 누르고 있는 다른 Enter의 상태도 초기화될 수 있습니다. 이후 그 키의 자동 반복 입력이 새로운 Enter 누름으로 처리되어 메모나 보정에 추가 입력이 전달될 수 있습니다."
+    },
+    {
+      "path": "crates/app/src/paste.rs",
+      "line": 874,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  클립보드 원복 실패 경고가 작업 취소로 가려질 수 있습니다**\n\n임시 클립보드 값 작성에 실패하고 기존 내용도 복원하지 못한 직후 작업이 취소되면, 실패 결과가 취소로 처리됩니다. 이 경로에서는 원복 실패 경고가 설정되기 전에 반환하므로 사용자가 기존 클립보드 내용이 복원되지 않았음을 알지 못할 수 있습니다."
     }
   ]
 }
