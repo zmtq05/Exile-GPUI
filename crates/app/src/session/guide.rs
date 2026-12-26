@@ -633,6 +633,20 @@ impl Session {
             .is_some_and(exile_core::datapack::is_hideout)
     }
 
+    fn in_library(&self) -> bool {
+        self.last_observed_area
+            .as_ref()
+            .is_some_and(|area| area.as_str() == "1_3_17_1")
+    }
+
+    pub(crate) fn purchase_act(&self) -> u8 {
+        if self.in_library() {
+            3
+        } else {
+            self.displayed_act()
+        }
+    }
+
     /// 지금 지역의 상인에게 살 젬. 은신처의 릴리는 모든 젬을 팔아 빌드 전체를 센다.
     pub(crate) fn purchase_targets(&self) -> Vec<GemId> {
         if !self.guide_enabled() || self.guide_paused() {
@@ -642,7 +656,7 @@ impl Session {
             if self.in_hideout() {
                 plan.lilly_targets(self.pack())
             } else {
-                plan.vendor_targets(self.displayed_act())
+                plan.vendor_targets_at(self.purchase_act(), self.in_library())
             }
         })
     }

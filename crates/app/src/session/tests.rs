@@ -1962,6 +1962,72 @@ fn tracked_level_confirms_shortcuts_without_resuming_the_guide() {
 }
 
 #[test]
+fn library_detour_allows_siosa_carryovers_only_on_site() {
+    use exile_core::acquire::{Availability, BuildPlan, Candidate, GemPlan, Source};
+    let mut session = import_session(mini_pack());
+    session.guide.files[0].meta.act = 3;
+    assert_eq!(session.displayed_act(), 3);
+    let offer = |act, quest: &str| Candidate {
+        source: Source::Vendor,
+        act,
+        quest: quest.into(),
+        npc: "vendor".into(),
+        anchor: None,
+    };
+    let gem = GemId::from("Metadata/Items/Gems/SkillGemFreezingPulse");
+    let plan = GemPlan {
+        gem: gem.clone(),
+        selected: Some(offer(1, "a1q1")),
+        candidates: vec![offer(3, "a3q12")],
+        availability: Availability::Yes,
+        skipped: false,
+        acquired: false,
+    };
+    let other = GemId::from("Metadata/Items/Gems/SkillGemFireball");
+    let regular = GemPlan {
+        gem: other.clone(),
+        selected: Some(offer(3, "a3q1")),
+        candidates: vec![offer(3, "a3q1")],
+        ..plan.clone()
+    };
+    session.bank.current_mut().build = Some(BuildPlan {
+        skips_library: true,
+        gems: [(gem.clone(), plan), (other.clone(), regular)].into(),
+        ..Default::default()
+    });
+    session.apply_log(&generated("1_3_17_1"), 1);
+    assert_eq!(session.purchase_targets(), [other.clone(), gem]);
+    session.apply_log(&generated("1_3_town"), 2);
+    assert_eq!(session.purchase_targets(), [other]);
+    session.guide.files[0].meta.act = 1;
+    session.advance_view();
+    assert_eq!(session.displayed_act(), 1);
+    session.apply_log(&generated("1_3_17_1"), 3);
+    let mut paste = crate::omni::PasteState::default();
+    let request = paste.purchase(&session).unwrap();
+    assert_eq!(paste.last_snapshot().selection.label, "3막 상인 정규식");
+    paste.complete(
+        crate::paste::PasteOutcome::Done {
+            id: request.id,
+            restored: true,
+        },
+        &session,
+        true,
+    );
+    let purchase = paste.popup.unwrap();
+    assert_eq!(purchase.act, 3);
+    assert!(purchase.auto_acquire());
+    assert_eq!(
+        purchase
+            .rows
+            .iter()
+            .map(|row| row.original_act)
+            .collect::<Vec<_>>(),
+        [3, 1]
+    );
+}
+
+#[test]
 fn poe2_vendor_search_waits_for_slot_confirmation() {
     for (guide, enabled) in [
         (Guide::new(vec![]), true),
