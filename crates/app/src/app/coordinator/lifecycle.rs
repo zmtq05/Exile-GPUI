@@ -45,6 +45,11 @@ fn shutdown_save_failure_message(message: &str) -> String {
     format!("종료 중 {message}")
 }
 
+/// 저장하지 못한 메모나 알람은 앱에만 있어, 저절로 끄면 사라진다.
+fn auto_close_blocked(session: &Session, notes: &crate::ui::notepad::QolModel) -> bool {
+    notes.save_failed() || session.bank.jobs().next().is_some()
+}
+
 const LIVENESS_PROBE_INTERVAL: Duration = Duration::from_secs(3);
 
 #[derive(Default)]
@@ -351,9 +356,9 @@ impl Coordinator {
                 .read_with(cx, |settings, _| settings.live().app.auto_close_minutes);
             let blocked = self.settings_door.open.is_some()
                 || self.slots.borrow().is_open()
-                || self
-                    .model
-                    .read_with(cx, |model, _| model.session.bank.jobs().next().is_some());
+                || self.model.read_with(cx, |model, cx| {
+                    auto_close_blocked(&model.session, self.qol.model.read(cx))
+                });
             if auto_close.should_quit(
                 Instant::now(),
                 self.attached.is_some(),
@@ -816,6 +821,52 @@ impl Coordinator {
 #[cfg(test)]
 mod auto_close_tests {
     use super::*;
+
+    #[test]
+    fn a_failed_alarm_save_delays_auto_close_until_a_fresh_deadline() {
+        use crate::{app::tests::empty_session, ui::notepad::QolModel};
+        use exile_core::notepad::AlarmKind;
+        use std::cell::RefCell;
+
+        let session = empty_session();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(exile_core::notepad::FILE);
+        let (done, saves) = async_channel::unbounded();
+        let queue = Rc::new(RefCell::new(Some(SaveQueue::start(done))));
+        let mut notes = QolModel::load(path.clone()).with_save_queue(queue);
+        let start = Instant::now();
+        std::fs::create_dir(&path).unwrap();
+        let kind = AlarmKind::Countdown {
+            total_secs: 1800,
+            repeat: false,
+        };
+        notes
+            .update_alarms(start, |clock| clock.start(start, kind, None))
+            .unwrap();
+        notes.finish_save(&saves.recv_blocking().unwrap());
+        assert!(notes.save_failed());
+
+        let mut timer = AutoCloseTimer::default();
+        let mut quit = |seconds, attached, notes: &QolModel| {
+            timer.should_quit(
+                start + Duration::from_secs(seconds),
+                attached,
+                5,
+                auto_close_blocked(&session, notes),
+                false,
+                || false,
+            )
+        };
+        assert!(!quit(0, true, &notes));
+        assert!(!quit(1, false, &notes));
+        assert!(!quit(301, false, &notes));
+        std::fs::remove_dir(&path).unwrap();
+        notes.retry_failed_save();
+        notes.finish_save(&saves.recv_blocking().unwrap());
+        assert!(!quit(302, false, &notes));
+        assert!(!quit(601, false, &notes));
+        assert!(quit(602, false, &notes));
+    }
 
     #[test]
     fn waits_for_first_attachment_and_expires_at_the_boundary() {
