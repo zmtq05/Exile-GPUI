@@ -194,13 +194,22 @@ impl MenuWatch {
     }
 
     pub(super) fn activate(&self, id: u64, rect: impl Into<Option<PhysicalRect>>) {
+        let bounds = rect.into();
+        self.activate_with_policy(id, bounds, bounds.is_some());
+    }
+
+    pub(super) fn activate_with_policy(
+        &self,
+        id: u64,
+        bounds: Option<PhysicalRect>,
+        dismiss_outside: bool,
+    ) {
         debug_assert_ne!(id, 0);
         debug_assert_eq!(self.id(), 0);
         let mut current = self.rect.write().expect("menu rect poisoned");
-        let bounds = rect.into();
         *current = MenuRect {
             bounds,
-            dismiss_outside: bounds.is_some(),
+            dismiss_outside,
         };
         self.id.store(id, Ordering::SeqCst);
     }
