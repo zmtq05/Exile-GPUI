@@ -1037,7 +1037,7 @@ fn perform_copy(
     }
     let restored = retry_restore(backend, &saved, counts, |backend| {
         let restored = backend.restore_if_sequence(&saved, seq);
-        restored.map(clipboard::Restore::is_restored)
+        restored.map(|done| matches!(done, clipboard::Restore::Restored(_)))
     });
     // Ctrl+C 뒤 요청이 취소되거나 글을 읽지 못해도 복원 실패는 따로 알린다.
     if let Err(error) = restored {
