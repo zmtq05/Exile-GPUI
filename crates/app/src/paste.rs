@@ -616,6 +616,7 @@ fn process(
         let _ = done.send_blocking(outcome);
         return;
     }
+    let mut copy_warning = None;
     let (operation, outcome) = match &job.request {
         Request::Paste { kind, text } => {
             let (operation, result) = match kind {
@@ -685,7 +686,7 @@ fn process(
             (operation, outcome)
         }
         Request::Copy { id, wait_ms } => {
-            let result = perform_copy(backend, target, *wait_ms, cancel);
+            let result = perform_copy(backend, target, *wait_ms, cancel, &mut copy_warning);
             let outcome = match (cancel.load(Ordering::SeqCst), result) {
                 (true, _) | (_, Err(CopyFailure::Cancelled)) => {
                     PasteOutcome::CopyCancelled { id: *id }
@@ -704,13 +705,16 @@ fn process(
                     error: reject.notice(),
                 },
             };
-            ("복사", outcome)
+            (crate::copy::action::COPY, outcome)
         }
         Request::Write { .. } => unreachable!(),
     };
     let kind = outcome_kind(&outcome);
     log::info!("{operation} outcome={kind}");
     let _ = done.send_blocking(outcome);
+    if let Some(notice) = copy_warning {
+        let _ = done.send_blocking(PasteOutcome::PostSendWarning { notice });
+    }
 }
 
 /// 로그에 남기는 결과 이름. 클립보드가 바뀌지 않은 복사는 `Copied`로 적지 않는다.
@@ -897,6 +901,7 @@ fn perform_copy(
     target: Option<u32>,
     wait_ms: u32,
     cancel: &AtomicBool,
+    warning: &mut Option<UiNotice>,
 ) -> Result<Option<String>, CopyFailure> {
     let cancelled = || cancel.load(Ordering::SeqCst);
     if cancelled() {
@@ -966,8 +971,14 @@ fn perform_copy(
         // 다른 프로그램이 소유 창 없이 쓴 글일 수 있으니 복원하지 않고 그대로 둔다.
         return Err(reject(CopyReject::OwnerlessNotItem));
     }
-    if retry_restore(backend, |backend| backend.restore_if_sequence(&saved, seq)).is_err() {
+    // Ctrl+C 뒤 요청이 취소되거나 글을 읽지 못해도 복원 실패는 따로 알린다.
+    if let Err(error) = retry_restore(backend, |backend| backend.restore_if_sequence(&saved, seq)) {
         log::warn!("복사 클립보드를 복원하지 못했습니다");
+        *warning = post_send_warning(
+            crate::copy::action::COPY,
+            SendRun::Done,
+            Some(&error.to_string()),
+        );
     }
     match text {
         Some(text) => Ok(Some(text)),
