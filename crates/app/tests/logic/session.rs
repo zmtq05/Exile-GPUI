@@ -642,6 +642,26 @@ fn reload_accepts_an_exhausted_acquisition_view() {
 }
 
 #[test]
+fn repeated_visible_offer_shows_its_reward_only_once_on_the_page() {
+    let (pack, mut guide, slot) = acquisition_fixture();
+    let page = &mut guide.files[0].sections[0].pages[1];
+    let mut second = page.steps[0].clone();
+    second.id = "second".into();
+    page.steps.push(second);
+    let mut s = new_session(pack, guide, slot, true, &Settings::default()).unwrap();
+    action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
+    let displayed = s.displayed();
+    assert_eq!(
+        displayed
+            .lines
+            .iter()
+            .filter(|line| text(&line.text).contains("→ 화염구"))
+            .count(),
+        1
+    );
+}
+
+#[test]
 fn inline_rewards_and_single_purchase_marker_follow_the_anchor() {
     use exile_core::{datapack::GemColor, settings::Hotkey};
     let (mut pack, mut guide, slot) = acquisition_fixture();

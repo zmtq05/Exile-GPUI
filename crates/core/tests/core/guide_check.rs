@@ -171,6 +171,20 @@ fn check_inline(text: &str) -> Vec<Diagnostic> {
 const OK_BODY: &str = "text = \"t\"";
 
 #[test]
+fn duplicate_reward_offer_within_step() {
+    let offers = r#"reward_offers = ["a1q4b", "a1q4b"]"#;
+    let text = doc("3.29", &format!("{OK_BODY}\n{offers}"));
+    let errors = check_inline(&text);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].kind, DiagnosticKind::DuplicateId);
+    assert_eq!(
+        errors[0].column,
+        offers.rfind("\"a1q4b\"").unwrap() as u32 + 1
+    );
+    assert!(check_inline(&text.replacen("a1q4b", "a1q4", 1)).is_empty());
+}
+
+#[test]
 fn poe2_checks_league_start_and_optionals_combinations() {
     let mut pack = pack();
     pack.meta.game = Game::Poe2;

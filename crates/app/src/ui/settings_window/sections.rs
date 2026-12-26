@@ -175,7 +175,9 @@ impl SettingsWindow {
                             log::warn!("{reason} ({})", source.log_detail());
                             reason.to_string()
                         }
-                        ExportError::NoGuide | ExportError::InvalidFile(_) => {
+                        ExportError::NoGuide
+                        | ExportError::InvalidFile(_)
+                        | ExportError::DuplicateAct(_) => {
                             format!("{label} 실패: {reason}")
                         }
                     });
