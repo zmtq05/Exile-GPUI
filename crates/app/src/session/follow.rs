@@ -11,6 +11,7 @@ use super::{GuideState, NoticeLevel, Session, UiNotice, campaign::FinishedRun};
 /// 이름을 기다리는 접속. 늘 활성 슬롯의 것이라, 활성 슬롯을 바꾸는 `activate`와 `delete_slot`이 끝낸다.
 pub(super) struct Login {
     before: LoginCopy,
+    pub(super) areas: Vec<(AreaId, u32)>,
     /// 그동안 끝난 캠페인. 확정되면 기록하고 되돌리면 버린다.
     finished: Option<FinishedRun>,
     /// 이름 없이 얻거나 잃은 영구 보상. 되돌리면 이름이 나온 슬롯에 옮긴다.
@@ -38,6 +39,7 @@ impl Session {
         self.confirm_login();
         self.login = Some(Login {
             before: LoginCopy::of(self.active_state()),
+            areas: Vec::new(),
             finished: None,
             unnamed_rewards: Vec::new(),
         });
@@ -46,6 +48,7 @@ impl Session {
     pub(super) fn confirm_login(&mut self) {
         if let Some(Login {
             before: _,
+            areas: _,
             finished: Some(run),
             unnamed_rewards: _,
         }) = self.login.take()
@@ -86,18 +89,28 @@ impl Session {
 
     fn switch_slot(&mut self, slot: u8, now: u32) {
         self.stop_campaign_timer();
-        let rewards = self.undo_login();
+        let (rewards, areas) = self
+            .login
+            .take()
+            .map(|login| {
+                self.undo_login(login.before);
+                (login.unnamed_rewards, login.areas)
+            })
+            .unwrap_or_default();
         self.bank.revoke_auto_select();
         self.activate(slot);
         self.resume_guide();
         for (id, gained) in rewards {
             let _ = self.record_permanent_bonus(id, gained);
         }
-        if self.area_since_login
-            && self.guide_state == GuideState::Running
-            && let Some(area) = self.last_observed_area.clone()
-        {
-            self.follow_area(&area, now);
+        if self.area_since_login && self.guide_state == GuideState::Running {
+            for (area, at) in areas {
+                self.follow_area(&area, at);
+            }
+            // 시작 지역에서 안내가 멈췄거나 직접 수정해 접속 사본을 버렸어도 현재 위치는 반영한다.
+            if let Some(area) = self.last_observed_area.clone() {
+                self.follow_area(&area, now);
+            }
         }
         let mut notice = UiNotice::new(
             "slot-switched",
@@ -110,13 +123,9 @@ impl Session {
         self.notices.push(notice);
     }
 
-    /// 되돌린 접속에서 이름 없이 바뀐 영구 보상.
-    fn undo_login(&mut self) -> Vec<(&'static str, bool)> {
-        let Some(login) = self.login.take() else {
-            return Vec::new();
-        };
+    fn undo_login(&mut self, before: LoginCopy) {
         let runtime = self.bank.current_mut();
-        login.before.restore(&mut runtime.state);
+        before.restore(&mut runtime.state);
         // 떠나는 슬롯의 계획 오류와 재배치는 그 슬롯을 다시 고를 때 문제가 되지 않아 알리지 않는다.
         let mut notices = Vec::new();
         runtime.build = build_plan(
@@ -133,7 +142,6 @@ impl Session {
         );
         RuntimeSlot::relocate_progress(&mut runtime.state.progress, &view, &mut notices);
         runtime.dirty = true;
-        login.unnamed_rewards
     }
 
     pub(super) fn follow_area(&mut self, area: &AreaId, now: u32) {

@@ -402,6 +402,11 @@ impl Session {
                 if self.guide_state != GuideState::Running {
                     return;
                 }
+                if let Some(login) = &mut self.login
+                    && login.areas.last().is_none_or(|(last, _)| last != area)
+                {
+                    login.areas.push((area.clone(), now));
+                }
                 self.campaign_enter_area(area);
                 if self.vendor_notice == VendorNotice::WaitingForTown {
                     if kind == AreaKind::Town {

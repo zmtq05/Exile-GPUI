@@ -229,6 +229,10 @@ impl Session {
                 NoticeLevel::Error,
             ));
         }
+        let runtime = self.bank.current();
+        if runtime.writable && runtime.state.gem_choices.get(gem).copied() == choice {
+            return Ok(());
+        }
         self.edit_acquisition(|runtime| {
             let old = match choice {
                 Some(choice) => match runtime.state.gem_choices.get_mut(gem) {

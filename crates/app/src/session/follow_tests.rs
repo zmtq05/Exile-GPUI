@@ -187,6 +187,49 @@ fn restart(session: &mut Session) -> Session {
 }
 
 #[test]
+fn automatic_switch_preserves_graveyard_round_trip() {
+    for visit_cave in [false, true] {
+        let mut s = three_slots();
+        let pages = &mut s.guide.files[0].sections[0].pages;
+        for (page, id) in pages.iter_mut().zip(["1_1_8", "1_1_9", "1_1_9a", "1_1_9"]) {
+            page.area = id.into();
+        }
+        login(&mut s);
+        let before = s.active_state().clone();
+        for id in ["1_1_town", "1_1_8", "1_1_9"] {
+            area(&mut s, id);
+        }
+        if visit_cave {
+            area(&mut s, "1_1_9a");
+            area(&mut s, "1_1_9");
+        }
+        level_up(&mut s, "Bravo");
+        assert_eq!(s.active_slot(), 2);
+        assert_eq!(s.slot_state(1), Some(&before));
+        assert_eq!(step(&s, 2), if visit_cave { "last" } else { "reward" });
+        assert_eq!(
+            s.active_state().progress.max,
+            s.active_state().progress.display
+        );
+    }
+}
+
+#[test]
+fn unchanged_gem_choice_preserves_login_copy() {
+    let mut s = three_slots();
+    area(&mut s, "1_1_town");
+    login(&mut s);
+    let before = s.active_state().clone();
+    area(&mut s, "1_1_2");
+    assert_eq!(gems(&s, 1), 1);
+    s.set_gem_choice(&FIREBALL.into(), None).unwrap();
+    level_up(&mut s, "Bravo");
+    assert_eq!(s.active_slot(), 2);
+    assert_eq!(step(&s, 1), "reward");
+    assert_eq!(s.slot_state(1), Some(&before));
+}
+
+#[test]
 fn a_tracked_character_switches_to_its_slot_and_the_old_slot_is_repaired() {
     for named in [
         LogEvent::LevelUp {
@@ -543,6 +586,18 @@ fn a_manual_slot_change_drops_the_copy() {
     s.select_slot(1).unwrap();
     level_up(&mut s, "Bravo");
     assert_eq!((s.active_slot(), step(&s, 1)), (2, "reward"));
+}
+
+#[test]
+fn automatic_switch_keeps_the_current_area_when_tracking_paused_mid_login() {
+    let mut s = three_slots();
+    login(&mut s);
+    area(&mut s, "1_1_town");
+    area(&mut s, "1_1_1");
+    assert!(s.guide_paused());
+    level_up(&mut s, "Bravo");
+    assert_eq!(s.active_slot(), 2);
+    assert_eq!(s.last_area().map(AreaId::as_str), Some("1_1_1"));
 }
 
 #[test]
