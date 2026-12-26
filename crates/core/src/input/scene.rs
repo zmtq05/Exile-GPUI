@@ -40,11 +40,67 @@ pub enum Wheel {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Escape {
+    Never,
+    AfterMenus,
+    First,
+}
+
+impl SurfaceKind {
+    pub const fn escape(self) -> Escape {
+        use SurfaceKind::*;
+        match self {
+            Guide | StickyNote | MapTracker | PobNotes | Acquire | Essence | Layout | QuickNote
+            | Calibration | Alarm => Escape::Never,
+            GemLinks | GuideSelect | CheatSheet => Escape::AfterMenus,
+            MenuWidget | ItemMenu | Search | GemCut | MapInfo | Stash | Anoints => Escape::First,
+        }
+    }
+}
+
+/// 창 안에서 목록이나 등급 칸을 바꿔도 이전 키가 새 항목에 닿지 않는다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DigitTarget {
+    Purchase(u64),
+    Layout(u64),
+    Stash(u64),
+    CheatSheet(u64),
+    Rank(u64),
+}
+
+impl DigitTarget {
+    /// 배치도는 단축키가 아닌 Shift·Ctrl+숫자도 받는다. 나머지는 숫자만 누를 때 받는다.
+    pub fn takes_modifiers(self) -> bool {
+        match self {
+            Self::Layout(_) => true,
+            Self::Purchase(_) | Self::Stash(_) | Self::CheatSheet(_) | Self::Rank(_) => false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextTarget {
+    QuickNote(u64),
+    CheatSheet(u64),
+    Anoints(u64),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Digits {
+    pub count: u8,
+    pub target: DigitTarget,
+    pub needs_cursor: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Surface {
     pub id: SurfaceId,
     pub rect: PhysicalRect,
     pub raised: u64,
     pub wheel: Wheel,
+    pub digits: Option<Digits>,
+    pub text: Option<TextTarget>,
+    pub escape: Escape,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,6 +129,9 @@ impl Surface {
             rect,
             raised,
             wheel,
+            digits: None,
+            text: None,
+            escape: id.kind.escape(),
         }
     }
 }
@@ -91,12 +150,75 @@ impl Scene {
         })
     }
 
+    fn front_to_back(&self) -> impl Iterator<Item = &Surface> {
+        self.surfaces.iter().rev()
+    }
+
+    pub fn contains(&self, id: SurfaceId) -> bool {
+        self.surfaces.iter().any(|s| s.id == id)
+    }
+
+    fn top_at(&self, at: PhysicalPoint) -> Option<&Surface> {
+        self.front_to_back()
+            .find(|s| s.wheel != Wheel::Through && s.rect.contains(at))
+    }
+
+    /// 이 조합을 받을 수 있는 맨 앞 창이 정한다. 그 창에 없는 번호는 뒤 창이 아니라 게임으로 간다.
+    pub fn digit(
+        &self,
+        row: u8,
+        modified: bool,
+        cursor: impl FnOnce() -> Option<PhysicalPoint>,
+    ) -> Option<DigitTarget> {
+        let top = std::cell::LazyCell::new(|| self.top_at(cursor()?).map(|s| s.id));
+        self.front_to_back()
+            .filter_map(|s| s.digits.map(|d| (s.id, d)))
+            .find(|(id, d)| {
+                d.count != 0
+                    && (!modified || d.target.takes_modifiers())
+                    && (!d.needs_cursor || *top == Some(*id))
+            })
+            .filter(|(_, d)| (1..=d.count.min(9)).contains(&row))
+            .map(|(_, d)| d.target)
+    }
+
+    pub fn text(&self, cursor: impl FnOnce() -> Option<PhysicalPoint>) -> Option<TextTarget> {
+        // 빠른 메모는 커서 위치와 무관하게 입력을 받는다.
+        let mut field = false;
+        for target in self.front_to_back().filter_map(|s| s.text) {
+            match target {
+                TextTarget::QuickNote(_) => return Some(target),
+                TextTarget::CheatSheet(_) | TextTarget::Anoints(_) => field = true,
+            }
+        }
+        if field {
+            self.top_at(cursor()?)?.text
+        } else {
+            None
+        }
+    }
+
+    pub fn has_item_menu(&self) -> bool {
+        self.surfaces.iter().any(|s| {
+            matches!(
+                s.id.kind,
+                SurfaceKind::ItemMenu | SurfaceKind::Search | SurfaceKind::MapInfo
+            ) && s.escape == Escape::First
+        })
+    }
+
+    pub fn escape(&self, menus_open: bool) -> Option<SurfaceId> {
+        self.front_to_back()
+            .find(|s| match s.escape {
+                Escape::Never => false,
+                Escape::AfterMenus => !menus_open,
+                Escape::First => true,
+            })
+            .map(|s| s.id)
+    }
+
     pub fn wheel(&self, at: PhysicalPoint) -> WheelTo {
-        let front = self
-            .surfaces
-            .iter()
-            .rev()
-            .find(|s| s.wheel != Wheel::Through && s.rect.contains(at));
+        let front = self.top_at(at);
         match front.map(|s| (s.id, s.wheel)) {
             Some((id, Wheel::Note { index })) => WheelTo::Note { id, index },
             Some((_, Wheel::Takes | Wheel::Sets { takes: true })) => WheelTo::Pass,
@@ -174,6 +296,30 @@ mod tests {
                     if kind == GemLinks {
                         surface.wheel = Wheel::Sets { takes: false };
                     }
+                    let claim = match kind {
+                        Acquire => Some((4, DigitTarget::Purchase(raised), false)),
+                        Layout => Some((2, DigitTarget::Layout(raised), false)),
+                        Stash => Some((5, DigitTarget::Stash(raised), false)),
+                        CheatSheet => Some((3, DigitTarget::CheatSheet(raised), true)),
+                        MapInfo => Some((5, DigitTarget::Rank(raised), true)),
+                        Guide | StickyNote | MapTracker | PobNotes | GemLinks | Essence
+                        | Search | QuickNote | Calibration | MenuWidget | ItemMenu | GemCut
+                        | Alarm | GuideSelect | Anoints => None,
+                    };
+                    surface.digits = claim.map(|(count, target, needs_cursor)| Digits {
+                        count,
+                        target,
+                        needs_cursor,
+                    });
+                    if kind == Anoints {
+                        surface.text = Some(TextTarget::Anoints(raised));
+                    }
+                    if kind == CheatSheet {
+                        surface.text = Some(TextTarget::CheatSheet(raised));
+                    }
+                    if kind == QuickNote {
+                        surface.text = Some(TextTarget::QuickNote(raised));
+                    }
                     surface
                 })
                 .collect();
@@ -196,6 +342,65 @@ mod tests {
                 decisions += 1;
                 assert_eq!(scene.wheel(at), want, "{stack:?} {at:?}");
             }
+            let top = made
+                .iter()
+                .rev()
+                .find(|s| !matches!(s.id.kind, Guide | Layout | QuickNote | Calibration | Stash));
+            let quick = made
+                .iter()
+                .find(|s| s.id.kind == QuickNote)
+                .and_then(|s| s.text);
+            for at in [Some(rect.center()), Some(outside), None] {
+                let hit = top.filter(|_| at == Some(rect.center()));
+                decisions += 1;
+                assert_eq!(
+                    scene.text(|| at),
+                    quick.or_else(|| hit.and_then(|s| s.text)),
+                    "{stack:?} {at:?}"
+                );
+                for modified in [false, true] {
+                    // 뒤에서 앞으로 훑어 마지막으로 남은 창이 주인이다.
+                    let mut owner = None;
+                    for s in &made {
+                        let eligible = match s.id.kind {
+                            Layout => true,
+                            Acquire | Stash => !modified,
+                            CheatSheet | MapInfo => !modified && Some(s) == hit,
+                            Guide | StickyNote | MapTracker | PobNotes | GemLinks | Essence
+                            | Search | QuickNote | Calibration | MenuWidget | ItemMenu | GemCut
+                            | Alarm | GuideSelect | Anoints => false,
+                        };
+                        if eligible {
+                            owner = s.digits;
+                        }
+                    }
+                    for row in 0..=10 {
+                        decisions += 1;
+                        assert_eq!(
+                            scene.digit(row, modified, || at),
+                            owner
+                                .filter(|d| row >= 1 && row <= d.count)
+                                .map(|d| d.target),
+                            "{stack:?} {at:?} {row} modified={modified}"
+                        );
+                    }
+                }
+            }
+            for menus in [false, true] {
+                let expected = made
+                    .iter()
+                    .rev()
+                    .find(|s| match s.id.kind {
+                        Anoints | Stash | ItemMenu | MenuWidget | Search | GemCut | MapInfo => true,
+                        GemLinks | CheatSheet | GuideSelect => !menus,
+                        Guide | StickyNote | MapTracker | PobNotes | Acquire | Essence | Layout
+                        | QuickNote | Calibration | Alarm => false,
+                    })
+                    .map(|s| s.id);
+                decisions += 1;
+                assert_eq!(scene.escape(menus), expected, "{stack:?} menus={menus}");
+                assert!(scene.escape(menus).is_none_or(|id| scene.contains(id)));
+            }
         };
         check(&[]);
         for a in ALL {
@@ -208,8 +413,8 @@ mod tests {
             }
         }
         println!("decisions checked: {decisions}");
-        assert_eq!(decisions, 2 * 7241);
-        assert!(decisions >= 10_000);
+        // 겹침마다 휠 2, 글자 3, 숫자 3 × 2 × 11, ESC 2.
+        assert_eq!(decisions, (2 + 3 + 66 + 2) * 7241);
     }
 
     /// 창고 시세 창은 게임 창 전체를 덮지만 마우스를 받지 않는다.

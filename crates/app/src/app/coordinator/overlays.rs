@@ -8,10 +8,7 @@ use exile_core::{
     layouts::{LayoutPick, Orientation},
     map_info::MapReport,
 };
-use exile_platform::{
-    hook::{DigitKeys, DigitTarget, HookHandle, OverlayEscapes},
-    window,
-};
+use exile_platform::{hook::HookHandle, window};
 use gpui::{AsyncApp, Task, WindowId};
 
 use crate::{
@@ -289,67 +286,6 @@ impl TransientOverlays {
         }
     }
 
-    /// 열려 있는 창을 ESC로 닫을 순서대로 늘어놓는다. `slots`는 화면에 보이는 슬롯 선택이다.
-    fn escape_targets(
-        &self,
-        slots: Option<u64>,
-        stash: Option<u64>,
-    ) -> impl Iterator<Item = EscapeTarget> + Clone + use<> {
-        let links = self.gem_links.as_ref().filter(|popup| popup.is_visible());
-        let anoints = self.anoints.as_ref().map(|popup| popup.id());
-        let sheet = self.cheatsheet.as_ref().map(CheatSheetWindow::id);
-        [
-            links.map(|popup| EscapeTarget::GemLinks(popup.id())),
-            anoints.map(EscapeTarget::Anoints),
-            sheet.map(EscapeTarget::CheatSheet),
-            slots.map(EscapeTarget::GuideSelect),
-            stash.map(EscapeTarget::Stash),
-        ]
-        .into_iter()
-        .flatten()
-    }
-
-    /// 획득 창만 가변으로 빌리고 실제 표시 전환이 있을 때 나머지 창의 키를 읽는다.
-    pub(super) fn acquire_with_digits<'a>(
-        &'a mut self,
-        hook: Option<&'a HookHandle>,
-        stash_id: Option<u64>,
-    ) -> (&'a mut Option<AcquireWindow>, impl Fn(u8, u64) + Copy + 'a) {
-        let hint = &self.guide_hint;
-        let map = &self.map_info;
-        let sheet = &self.cheatsheet;
-        let publish = move |count, generation| {
-            if let Some(hook) = hook {
-                let keys = shared_digits(
-                    stash_id,
-                    hint.digit_keys(),
-                    map.as_ref().and_then(|(popup, _)| popup.digit_keys()),
-                    sheet.as_ref().and_then(CheatSheetWindow::digit_keys),
-                    (count, generation),
-                );
-                hook.set_digits(keys);
-            }
-        };
-        (&mut self.acquire, publish)
-    }
-
-    fn publish_shared_digits(&mut self, hook: Option<&HookHandle>, stash_id: Option<u64>) {
-        let (popup, publish) = self.acquire_with_digits(hook, stash_id);
-        let (count, id) = popup
-            .as_ref()
-            .and_then(AcquireWindow::digit_keys)
-            .unwrap_or_default();
-        publish(count, id);
-        if let Some(hook) = hook {
-            hook.set_text_keys(
-                self.cheatsheet
-                    .as_ref()
-                    .and_then(CheatSheetWindow::text_keys)
-                    .or_else(|| self.anoints.as_ref()?.text_keys()),
-            );
-        }
-    }
-
     pub(super) fn cancel_all_queued(&mut self) {
         self.cheatsheet.cancel_queued();
         self.anoints.cancel_queued();
@@ -357,15 +293,9 @@ impl TransientOverlays {
         self.alarm.cancel_queued();
     }
 
-    pub(super) fn close_map_info(
-        &mut self,
-        cx: &mut AsyncApp,
-        hook: Option<&HookHandle>,
-        stash_id: Option<u64>,
-    ) {
+    pub(super) fn close_map_info(&mut self, cx: &mut AsyncApp) {
         if let Some((popup, _)) = self.map_info.take() {
             popup.close(cx);
-            self.publish_shared_digits(hook, stash_id);
         }
     }
 
@@ -403,7 +333,7 @@ impl TransientOverlays {
         if let Some(alarm) = self.alarm.take_open() {
             alarm.close(cx);
         }
-        self.close_map_info(cx, None, None);
+        self.close_map_info(cx);
         if let Some(popup) = self.map_tracker.take_open() {
             popup.close(cx);
         }
@@ -435,80 +365,11 @@ impl TransientOverlays {
     }
 }
 
-/// ESC 한 번에 하나씩 닫는 창과 그 창을 연 회차. 맵 기록, 알람, 젬 획득은 플레이 중에도 떠 있어 넣지 않는다.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum EscapeTarget {
-    Anoints(WindowId),
-    Stash(u64),
-    CheatSheet(WindowId),
-    GuideSelect(u64),
-    GemLinks(WindowId),
-}
-
-impl EscapeTarget {
-    /// 훅에 게시할 ID. 위 8비트가 종류라 다른 창이나 닫았다 다시 연 창과 겹치지 않는다.
-    fn id(self) -> u64 {
-        let (kind, opening) = match self {
-            Self::Anoints(window) => (1, window.as_u64()),
-            Self::Stash(id) => (2, id),
-            Self::CheatSheet(window) => (3, window.as_u64()),
-            Self::GuideSelect(opening) => (4, opening),
-            Self::GemLinks(window) => (5, window.as_u64()),
-        };
-        (kind << 56) | (opening & ((1 << 56) - 1))
-    }
-
-    /// 트리 도식이나 아이템 메뉴가 열려 있으면 그쪽이 ESC를 먼저 받는지.
-    fn yields(self) -> bool {
-        match self {
-            Self::Anoints(_) | Self::Stash(_) => false,
-            Self::CheatSheet(_) | Self::GuideSelect(_) | Self::GemLinks(_) => true,
-        }
-    }
-}
-
-/// 닫을 순서대로 늘어놓은 창에서 훅이 볼 둘을 고른다.
-fn overlay_escapes(open: impl Iterator<Item = EscapeTarget> + Clone) -> OverlayEscapes {
-    OverlayEscapes {
-        top: open.clone().next().map(EscapeTarget::id),
-        over_menus: open
-            .clone()
-            .find(|target| !target.yields())
-            .map(EscapeTarget::id),
-    }
-}
-
-/// 키를 누른 대상과 영역을 함께 게시한다. 같은 수의 키를 쓰는 새 창도 구별한다.
-fn shared_digits(
-    stash_id: Option<u64>,
-    layout: Option<(u8, u64)>,
-    map: Option<DigitKeys>,
-    cheatsheet: Option<DigitKeys>,
-    purchase: (u8, u64),
-) -> Option<DigitKeys> {
-    let (count, target) = if let Some(id) = stash_id {
-        (5, DigitTarget::Stash(id))
-    } else if let Some((count, window)) = layout.filter(|(count, _)| *count != 0) {
-        (count, DigitTarget::Layout(window))
-    } else if map.or(cheatsheet).is_some() {
-        return map.or(cheatsheet);
-    } else {
-        (purchase.0, DigitTarget::Purchase(purchase.1))
-    };
-    (count != 0).then_some(DigitKeys {
-        count,
-        target,
-        region: None,
-    })
-}
-
 #[derive(Default)]
 pub(super) struct GuideHint {
     hint: PictureHold,
     layout: PictureHold,
     picks: LayoutPicks,
-    /// 지난 동기화 때 게시한 키 수와 배치도 창이다.
-    digits: Option<(u8, u64)>,
 }
 
 #[derive(Default)]
@@ -616,12 +477,6 @@ impl HintHold {
         }
     }
 
-    // 이전 그림이 보이는 동안 숫자키를 다른 창에 넘기지 않는다.
-    // 새 그림이 표시되기 전까지 추가 선택은 무시한다.
-    fn visible_layout_keys(&self) -> Option<(u8, u64)> {
-        self.windows.iter().find_map(GuideHintWindow::layout_keys)
-    }
-
     fn reload(&mut self) {
         self.stage = HintStage::Requested;
         // 교체할 배치도가 남아 있으면 새 그림을 기다리는 동안에도 지역을 확인한다.
@@ -682,14 +537,6 @@ impl GuideHint {
             .into_iter()
             .filter_map(|slot| slot.hold.as_mut())
     }
-
-    /// 지금 보이는 배치도의 숫자키 수. 닫힌 창은 세지 않는다.
-    fn digit_keys(&self) -> Option<(u8, u64)> {
-        [&self.hint, &self.layout]
-            .into_iter()
-            .filter_map(|slot| slot.hold.as_ref()?.visible_layout_keys())
-            .max_by_key(|(count, _)| *count)
-    }
 }
 
 impl PictureHold {
@@ -744,91 +591,36 @@ impl PictureHold {
 }
 
 impl Coordinator {
-    fn open_escape_targets(&self) -> impl Iterator<Item = EscapeTarget> + Clone + use<> {
-        let slots = self.slots.borrow().open_id();
-        self.overlays.escape_targets(
-            slots.filter(|_| self.shown.guide_select),
-            self.stash.open_id(),
-        )
-    }
-
-    pub(super) fn overlay_escapes(&self) -> OverlayEscapes {
-        overlay_escapes(self.open_escape_targets())
-    }
-
-    /// ESC로 닫을 창을 훅에 게시한다. 입력을 하나 처리할 때마다, 그리고 창을 놓은 뒤에 부른다.
-    pub(super) fn publish_overlay_escape(&self) {
-        if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_deref()) {
-            hook.watch_overlay_escape(self.overlay_escapes());
-        }
-    }
-
-    pub(super) fn handle_overlay_escape(&mut self, cx: &mut AsyncApp, id: u64) {
-        let target = self.open_escape_targets().find(|target| target.id() == id);
-        match target {
-            Some(EscapeTarget::Anoints(_)) => self.close_anoints(cx),
-            Some(EscapeTarget::Stash(_)) => self.close_stash(cx),
-            Some(EscapeTarget::CheatSheet(_)) => self.close_cheatsheet(cx),
-            Some(EscapeTarget::GemLinks(window)) => self.overlays.close_gem_links(cx, window),
-            Some(EscapeTarget::GuideSelect(_)) => self.model.update(cx, |model, cx| {
-                self.slots.borrow_mut().close(&mut model.session);
-                cx.notify();
-            }),
-            None => {}
-        }
-    }
-
     pub(super) fn close_cheatsheet(&mut self, cx: &mut AsyncApp) {
-        let held_keys = self
-            .overlays
-            .cheatsheet
-            .as_ref()
-            .is_some_and(|popup| popup.digit_keys().is_some() || popup.text_keys().is_some());
         if let Some(tab) = self.overlays.close_cheatsheet(cx) {
             self.qol.last_cheatsheet_tab = tab;
             self.app_state.saved.value.cheatsheet_tab = Some(tab.token().to_owned());
         }
-        if held_keys {
-            self.publish_shared_digits();
-        }
-    }
-
-    pub(super) fn close_map_info(&mut self, cx: &mut AsyncApp) {
-        let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
-        self.overlays.close_map_info(cx, hook, self.stash.open_id());
     }
 
     pub(super) fn sync_guide_hint(&mut self, cx: &mut AsyncApp, guide_was_shown: bool) -> bool {
-        let raised = if self.settings.guide.enabled {
+        if self.settings.guide.enabled {
             let hint = self.sync_picture(cx, guide_was_shown, false);
             let layout = self.sync_picture(cx, guide_was_shown, true);
             hint || layout
         } else {
             self.overlays.guide_hint.close(cx);
             false
-        };
-        let keys = self.overlays.guide_hint.digit_keys();
-        if keys != self.overlays.guide_hint.digits {
-            self.overlays.guide_hint.digits = keys;
-            self.publish_shared_digits();
         }
-        raised
-    }
-
-    /// 숫자 키와 치트시트 성유 창의 검색칸이 받을 글쇠를 훅에 게시한다.
-    pub(super) fn publish_shared_digits(&mut self) {
-        let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
-        self.overlays
-            .publish_shared_digits(hook, self.stash.open_id());
     }
 
     pub(super) fn close_acquire(&mut self, cx: &mut AsyncApp) {
-        let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
-        let (popup, publish) = self
-            .overlays
-            .acquire_with_digits(hook, self.stash.open_id());
-        if let Some(popup) = popup.take() {
-            popup.close(cx, &publish);
+        if let Some(popup) = self.overlays.acquire.take() {
+            self.publish_scene(cx);
+            popup.close(cx);
+        }
+    }
+
+    pub(super) fn hide_acquire(&mut self, cx: &AsyncApp) {
+        if let Some(mut popup) = self.overlays.acquire.take_if(|p| p.visible()) {
+            self.publish_scene(cx);
+            popup.hide();
+            self.overlays.acquire = Some(popup);
         }
     }
 
@@ -1087,6 +879,7 @@ impl Coordinator {
 #[cfg(test)]
 mod tests {
     use exile_core::geometry::PhysicalRect;
+    use exile_core::input::scene::{DigitTarget, Digits, Scene, SurfaceId, SurfaceKind};
 
     #[test]
     fn only_held_map_recall_ignores_outside_clicks() {
@@ -1098,165 +891,202 @@ mod tests {
         assert!(!Omni.ignores_outside_clicks(false));
     }
 
+    fn surface(kind: SurfaceKind, opening: u64, raised: u64) -> Surface {
+        Surface::new(
+            SurfaceId { kind, opening },
+            PhysicalRect {
+                x: 10,
+                y: 32,
+                width: 120,
+                height: 60,
+            },
+            raised,
+        )
+    }
+
     #[test]
     fn escape_ids_tell_windows_and_reopened_windows_apart() {
-        use super::{EscapeTarget::*, overlay_escapes};
-        let window = gpui::WindowId::from;
+        use SurfaceKind::*;
         let targets = [
-            Anoints(window(1)),
-            Stash(1),
-            CheatSheet(window(1 | (1 << 32))),
-            CheatSheet(window(1 | (3 << 32))),
-            GuideSelect(1),
-            GuideSelect(2),
-            GemLinks(window(1)),
-        ];
-        let mut ids: Vec<_> = targets.map(super::EscapeTarget::id).into();
-        ids.sort_unstable();
-        ids.dedup();
-        assert_eq!(ids.len(), targets.len());
-        assert!(!ids.contains(&0), "0은 훅에서 감시하지 않는다는 뜻이다");
-
-        let sheet = CheatSheet(window(1 | (1 << 32)));
-        let over_stash = overlay_escapes([sheet, Stash(1)].into_iter());
-        assert_eq!(over_stash.top, Some(sheet.id()));
-        assert_eq!(over_stash.over_menus, Some(Stash(1).id()));
-        let select = overlay_escapes([GuideSelect(2)].into_iter());
+            (Anoints, 1),
+            (Stash, 1),
+            (CheatSheet, 1 | (1 << 32)),
+            (CheatSheet, 1 | (3 << 32)),
+            (GuideSelect, 1),
+            (GuideSelect, 2),
+            (GemLinks, 1),
+        ]
+        .map(|(kind, opening)| surface(kind, opening, opening));
+        for (i, target) in targets.iter().enumerate() {
+            let scene = Scene::new(vec![*target]);
+            assert_eq!(scene.escape(false), Some(target.id));
+            assert_ne!(target.id.opening, 0);
+            for (j, other) in targets.iter().enumerate() {
+                assert_eq!(scene.contains(other.id), i == j);
+            }
+        }
+        let scene = Scene::new(vec![surface(Stash, 1, 1), surface(CheatSheet, 2, 2)]);
+        assert_eq!(scene.escape(false).unwrap().kind, CheatSheet);
+        assert_eq!(scene.escape(true).unwrap().kind, Stash);
         assert_eq!(
-            (select.top, select.over_menus),
-            (Some(GuideSelect(2).id()), None)
+            Scene::new(vec![surface(GuideSelect, 2, 1)]).escape(true),
+            None
         );
-        assert_eq!(overlay_escapes([].into_iter()), Default::default());
+        assert_eq!(Scene::default().escape(false), None);
     }
 
     #[test]
     fn escape_closes_open_windows_one_by_one_and_leaves_the_rest_to_the_game() {
-        use super::{EscapeTarget::*, overlay_escapes};
-
         let mut app = gpui::TestAppContext::single();
         crate::ui::theme::install_test_theme(&app, crate::ui::theme::FONT_FAMILY, 14);
         let mut overlays = TransientOverlays::new(TreeOverlay::new(|_| {}));
-        // 플레이 중에도 떠 있는 창만 열려 있으면 훅이 볼 창이 없어 ESC가 게임으로 간다.
         overlays
             .map_tracker
             .set_open(MapTrackerWindow::test_open(&mut app));
         overlays
             .alarm
             .set_open(crate::ui::notepad::AlarmWindow::test_open(&mut app));
+        use crate::overlay::TestHwnd;
+        use exile_platform::window::WindowMode;
+        let native = |kind| {
+            let window = TestHwnd::hidden();
+            window::adopt(window.hwnd(), WindowMode::Passive, Some(kind)).unwrap();
+            window::place_now(window.hwnd(), LINKS_RECT).unwrap();
+            window
+        };
+        let stash = native(SurfaceKind::Stash);
+        let slots = native(SurfaceKind::GuideSelect);
+        let sheet = native(SurfaceKind::CheatSheet);
+        let oils = native(SurfaceKind::Anoints);
+        let links = native(SurfaceKind::GemLinks);
+        let scene = |overlays: &TransientOverlays| {
+            let mut shown = vec![
+                surface(SurfaceKind::Alarm, 1, 0),
+                surface(SurfaceKind::MapTracker, 2, 0),
+            ];
+            overlays.surfaces(&mut shown);
+            shown.extend(window::surface(stash.hwnd()));
+            shown.extend(window::surface(slots.hwnd()));
+            Scene::new(shown)
+        };
+        assert_eq!(scene(&overlays).escape(false), None);
+        let popup = links_popup(&mut app, links.hwnd(), |_| {});
+        let id = popup.id();
+        overlays.gem_links = Some(popup);
         assert_eq!(
-            overlay_escapes(overlays.escape_targets(None, None)),
-            OverlayEscapes::default()
+            scene(&overlays).escape(false),
+            None,
+            "숨은 젬 링크는 ESC를 받지 않는다"
         );
-
-        let mut links = links_popup(&mut app, |_| {});
-        let anoints = crate::ui::anoints::AnointsWindow::test_open(&mut app);
-        let sheet = CheatSheetWindow::test_open(&mut app);
-        let mut expected = vec![
-            GemLinks(links.id()),
-            Anoints(anoints.id()),
-            CheatSheet(sheet.id()),
-            GuideSelect(1),
-            Stash(1),
-        ];
-        links.set_visible_for_test(false);
-        overlays.gem_links = Some(links);
-        assert_eq!(
-            overlay_escapes(overlays.escape_targets(None, None)),
-            OverlayEscapes::default(),
-            "아직 보이지 않는 젬 링크가 게임의 ESC를 막으면 안 된다"
-        );
-        let links = overlays.gem_links.as_mut().unwrap();
-        links.set_visible_for_test(true);
-        overlays.anoints.set_open(anoints);
-        overlays.cheatsheet.set_open(sheet);
-        let (mut slots, mut stash) = (Some(1), Some(1));
-        while !expected.is_empty() {
-            let open: Vec<_> = overlays.escape_targets(slots, stash).collect();
-            assert_eq!(open, expected);
-            match expected.remove(0) {
-                GemLinks(id) => {
-                    overlays.close_gem_links(&mut app.to_async(), id);
-                    assert!(overlays.gem_links.is_none());
-                }
-                Anoints(_) => drop(overlays.anoints.take_open()),
-                CheatSheet(_) => drop(overlays.cheatsheet.take_open()),
-                GuideSelect(_) => slots = None,
-                Stash(_) => stash = None,
-            }
+        overlays
+            .anoints
+            .set_open(crate::ui::anoints::AnointsWindow::test_open(
+                &mut app,
+                oils.hwnd(),
+            ));
+        overlays
+            .cheatsheet
+            .set_open(CheatSheetWindow::test_open(&mut app, sheet.hwnd()));
+        for w in [&stash, &slots, &sheet, &oils, &links] {
+            window::try_show(w.hwnd()).unwrap();
         }
+        let front = |overlays: &TransientOverlays| scene(overlays).escape(false).unwrap().kind;
+        assert_eq!(front(&overlays), SurfaceKind::GemLinks);
+        overlays.close_gem_links(&mut app.to_async(), id);
+        assert!(overlays.gem_links.is_none());
+        assert_eq!(front(&overlays), SurfaceKind::Anoints);
+        let saved = overlays
+            .anoints
+            .take_open()
+            .unwrap()
+            .close(&mut app.to_async());
+        assert!(saved.is_some());
+        assert_eq!(front(&overlays), SurfaceKind::CheatSheet);
+        assert!(overlays.close_cheatsheet(&mut app.to_async()).is_some());
+        assert_eq!(front(&overlays), SurfaceKind::GuideSelect);
+        window::hide(slots.hwnd());
+        assert_eq!(front(&overlays), SurfaceKind::Stash);
+        window::hide(stash.hwnd());
         assert!(overlays.map_tracker.is_open() && overlays.alarm.is_open());
-        assert_eq!(
-            overlay_escapes(overlays.escape_targets(slots, stash)),
-            OverlayEscapes::default()
-        );
+        assert_eq!(scene(&overlays).escape(false), None);
+    }
+
+    fn digit_surface(kind: SurfaceKind, raised: u64, count: u8, target: DigitTarget) -> Surface {
+        Surface {
+            digits: Some(Digits {
+                count,
+                target,
+                needs_cursor: matches!(kind, SurfaceKind::CheatSheet | SurfaceKind::MapInfo),
+            }),
+            ..surface(kind, raised, raised)
+        }
     }
 
     #[test]
     fn layouts_keep_digits_while_shown_and_hand_them_back_on_release() {
         use DigitTarget::*;
-        let rect = PhysicalRect {
-            x: 10,
-            y: 32,
-            width: 120,
-            height: 60,
-        };
-        let sheet = Some(DigitKeys {
-            count: 3,
-            target: CheatSheet(12),
-            region: Some(rect),
-        });
-        let global = |count, target| {
-            Some(DigitKeys {
-                count,
-                target,
-                region: None,
-            })
-        };
-        let layout = Some((2, 12));
-        let map = Some(DigitKeys {
-            count: 5,
-            target: Rank(12),
-            region: Some(rect),
-        });
-        for purchase in [(0, 0), (2, 12), (0, 12)] {
+        let sheet = digit_surface(SurfaceKind::CheatSheet, 2, 3, CheatSheet(12));
+        let map = digit_surface(SurfaceKind::MapInfo, 3, 5, Rank(12));
+        let layout = digit_surface(SurfaceKind::Layout, 4, 2, Layout(12));
+        let digit = |stack| Scene::new(stack).digit(1, false, || Some(sheet.rect.center()));
+        for (count, owner) in [(0, 0), (2, 12), (0, 12)] {
+            let purchase = digit_surface(SurfaceKind::Acquire, 1, count, Purchase(owner));
             for id in [12, 13] {
+                let stash = digit_surface(SurfaceKind::Stash, 5, 5, Stash(id));
                 assert_eq!(
-                    shared_digits(Some(id), layout, map, sheet, purchase),
-                    global(5, Stash(id))
+                    digit(vec![stash, layout, map, sheet, purchase]),
+                    Some(Stash(id))
+                );
+                let front_sheet = Surface { raised: 6, ..sheet };
+                assert_eq!(
+                    digit(vec![stash, layout, map, front_sheet, purchase]),
+                    Some(CheatSheet(12))
                 );
             }
-            for rank in [None, map] {
-                for popup in [None, sheet] {
-                    assert_eq!(
-                        shared_digits(None, layout, rank, popup, purchase),
-                        global(2, Layout(12))
-                    );
+            for rank in [None, Some(map)] {
+                for popup in [None, Some(sheet)] {
+                    let stack = [Some(purchase), popup, rank, Some(layout)]
+                        .into_iter()
+                        .flatten()
+                        .collect();
+                    assert_eq!(digit(stack), Some(Layout(12)));
                 }
             }
-            assert_eq!(shared_digits(None, None, map, None, purchase), map);
+            assert_eq!(digit(vec![map, purchase]), Some(Rank(12)));
             assert_eq!(
-                shared_digits(None, Some((0, 12)), map, sheet, purchase),
-                map
+                digit(vec![
+                    digit_surface(SurfaceKind::Layout, 4, 0, Layout(12)),
+                    map,
+                    sheet,
+                    purchase
+                ]),
+                Some(Rank(12))
             );
-            assert_eq!(shared_digits(None, None, None, sheet, purchase), sheet);
+            assert_eq!(digit(vec![sheet, purchase]), Some(CheatSheet(12)));
             assert_eq!(
-                shared_digits(None, None, None, None, purchase),
-                if purchase.0 != 0 {
-                    global(purchase.0, Purchase(purchase.1))
-                } else {
-                    None
-                }
+                digit(vec![purchase]),
+                (count != 0).then_some(Purchase(owner))
             );
         }
     }
 
     #[test]
     fn digit_ownership_ignores_the_cached_count_of_a_layout_that_is_not_open() {
-        let hint = GuideHint {
-            digits: Some((3, 14)),
-            ..Default::default()
-        };
-        assert_eq!(hint.digit_keys(), None);
+        let mut app = layout_test_app();
+        let mut overlays = TransientOverlays::new(TreeOverlay::new(|_| {}));
+        let hint = &mut overlays.guide_hint;
+        hint.key(
+            &mut app.to_async(),
+            ActionKey::ZoneLayout,
+            ActionPhase::Long,
+            1,
+        );
+        let hold = hint.layout.hold.as_mut().unwrap();
+        hold.windows.push(GuideHintWindow::test_layout(&mut app));
+        assert_eq!(hold.windows[0].layout_keys().unwrap().count, 1);
+        let mut shown = Vec::new();
+        overlays.surfaces(&mut shown);
+        assert_eq!(Scene::new(shown).digit(1, false, || None), None);
     }
 
     #[test]
@@ -1488,7 +1318,7 @@ mod tests {
             let hold = pictures.layout.hold.as_mut().unwrap();
             hold.stage = HintStage::Shown;
             hold.windows.push(GuideHintWindow::test_layout(&mut app));
-            shared_digits(None, pictures.digit_keys(), None, None, (0, 0)).unwrap()
+            hold.windows[0].layout_keys().unwrap()
         };
         let before = reopen();
         let after = reopen();
@@ -1498,6 +1328,7 @@ mod tests {
         else {
             panic!("배치도 키 대상")
         };
+        assert_ne!(old, new);
         let active = pictures
             .layout
             .hold
@@ -1520,11 +1351,27 @@ mod tests {
         hold.stage = HintStage::Shown;
         hold.windows.push(GuideHintWindow::test_layout(&mut app));
         let owner = |pictures: &GuideHint| {
-            shared_digits(None, pictures.digit_keys(), None, None, (3, 72)).unwrap()
+            let mut shown = vec![digit_surface(
+                SurfaceKind::Acquire,
+                1,
+                3,
+                DigitTarget::Purchase(72),
+            )];
+            if let Some(hold) = &pictures.layout.hold {
+                shown.extend(hold.windows.iter().map(|w| Surface {
+                    digits: w.layout_keys(),
+                    ..surface(SurfaceKind::Layout, 2, 2)
+                }));
+            }
+            let scene = Scene::new(shown);
+            (
+                scene.digit(1, false, || None),
+                scene.digit(2, false, || None),
+            )
         };
         let layout = owner(&pictures);
-        assert_eq!(layout.count, 1);
-        assert!(matches!(layout.target, DigitTarget::Layout(_)));
+        assert!(matches!(layout.0, Some(DigitTarget::Layout(_))));
+        assert_eq!(layout.1, None, "배치도에 없는 번호는 게임으로 간다");
 
         pictures.layout.hold.as_mut().unwrap().reload();
         assert_eq!(owner(&pictures), layout);
@@ -1541,11 +1388,10 @@ mod tests {
         pictures.loaded(&mut cx, true, pictures.layout.request, None);
         assert_eq!(
             owner(&pictures),
-            DigitKeys {
-                count: 3,
-                target: DigitTarget::Purchase(72),
-                region: None
-            }
+            (
+                Some(DigitTarget::Purchase(72)),
+                Some(DigitTarget::Purchase(72))
+            )
         );
     }
 
@@ -1605,6 +1451,7 @@ mod tests {
 
     fn links_popup(
         app: &mut gpui::TestAppContext,
+        hwnd: exile_platform::Hwnd,
         on_close: impl Fn(gpui::WindowId) + 'static,
     ) -> GemLinksWindow {
         use std::path::Path;
@@ -1636,7 +1483,7 @@ mod tests {
             })
             .collect();
         let view = crate::ui::gem_links::GemLinksView::new(&pack, &target, sets).with_width(360);
-        GemLinksWindow::test_popup(app, view, LINKS_RECT, on_close)
+        GemLinksWindow::test_popup(app, hwnd, view, LINKS_RECT, on_close)
     }
 
     #[test]
@@ -1646,7 +1493,7 @@ mod tests {
         let mut app = gpui::TestAppContext::single();
         crate::ui::theme::install_test_theme(&app, crate::ui::theme::FONT_FAMILY, 14);
         let (tx, rx) = async_channel::unbounded();
-        let popup = links_popup(&mut app, move |id| {
+        let popup = links_popup(&mut app, exile_platform::Hwnd(0), move |id| {
             let _ = tx.try_send(id);
         });
         assert_eq!(

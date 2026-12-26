@@ -110,6 +110,33 @@ fn unused_hook_feedback() -> Rc<HookFeedback> {
     ))
 }
 
+/// 훅 이벤트를 앱의 입력으로 옮기는 진짜 펌프. 돌려준 작업을 놓으면 멈춘다.
+pub(super) fn pump_hooks(
+    app: &mut gpui::TestAppContext,
+    hooks: async_channel::Receiver<HookEvent>,
+    menus: async_channel::Sender<MenuInput>,
+) -> (gpui::Task<()>, Rc<omni::ForegroundEpoch>) {
+    let model = app.new(|_| SessionModel {
+        session: empty_session(),
+        debug: DebugState::default(),
+        force_redraw: false,
+    });
+    let (worker, _outcomes) = PasteWorker::start(Win32Backend, 0);
+    let epoch = Rc::new(omni::ForegroundEpoch::default());
+    let task = app.update(|cx| {
+        hook_pump(
+            cx,
+            model,
+            hooks,
+            menus,
+            Rc::new(worker),
+            epoch.clone(),
+            unused_hook_feedback(),
+        )
+    });
+    (task, epoch)
+}
+
 pub(super) fn empty_session() -> Session {
     use exile_core::guide::{guide_files_in, read_guide_files};
     let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");

@@ -1,9 +1,10 @@
+use exile_core::input::scene::DigitTarget;
 use exile_core::{
     cheatsheets::RewardRank,
     input::{ActionPhase, Mode},
     settings::Feature,
 };
-use exile_platform::hook::{DigitTarget, HookEvent};
+use exile_platform::hook::HookEvent;
 use gpui::{AsyncApp, WindowId};
 
 use super::super::overlays::MapInfoOrigin;
@@ -98,16 +99,6 @@ impl Coordinator {
         }
     }
 
-    pub(super) fn handle_gem_cut_escape(&mut self, cx: &mut AsyncApp, id: u64, generation: u64) {
-        if let Some(popup) = self
-            .overlays
-            .gem_cut
-            .take_if(|popup| popup.generation == generation && popup.id().as_u64() == id)
-        {
-            popup.close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref()));
-        }
-    }
-
     pub(super) fn handle_gem_cut_close(&mut self, cx: &mut AsyncApp, window: WindowId) {
         self.overlays.close_gem_cut(
             cx,
@@ -177,6 +168,7 @@ impl Coordinator {
         // 돌아왔을 때 조작 키가 적던 메모로 들어가지 않게 한다.
         self.edit_quick_note(cx, QolModel::stop_quick_draft);
         self.close_foreground_overlays(cx);
+        self.hide_acquire(cx);
         let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
         omni::on_hook_event(
             &mut self.menu_state,
@@ -189,12 +181,6 @@ impl Coordinator {
         self.calibration
             .view
             .update(cx, |view, cx| view.end_drag(cx));
-        let (acquire, publish) = self
-            .overlays
-            .acquire_with_digits(hook, self.stash.open_id());
-        if let Some(popup) = acquire {
-            popup.hide(&publish);
-        }
         reset_wheel(hook);
     }
 
@@ -209,7 +195,7 @@ impl Coordinator {
             self.close_anoints(cx);
         }
         self.overlays.guide_hint.close(cx);
-        self.close_map_info(cx);
+        self.overlays.close_map_info(cx);
         if self.overlays.cheatsheet.as_ref().is_some_and(|popup| {
             popup.generation != self.foreground_epoch.current()
                 || !self.attached.as_ref().is_some_and(Attached::in_foreground)
@@ -242,11 +228,11 @@ impl Coordinator {
         let recalled = matches!(self.overlays.map_info, Some((_, MapInfoOrigin::Recall)));
         match phase {
             ActionPhase::Press if recalled && !hold => {
-                self.close_map_info(cx);
+                self.overlays.close_map_info(cx);
             }
             ActionPhase::Press => self.show_map_info(cx, MapInfoOrigin::Recall),
             ActionPhase::Release if recalled && hold => {
-                self.close_map_info(cx);
+                self.overlays.close_map_info(cx);
             }
             ActionPhase::Release
             | ActionPhase::Pending
@@ -268,7 +254,7 @@ impl Coordinator {
                 .as_ref()
                 .is_some_and(|(popup, _)| popup.id().as_u64() == id)
         {
-            self.close_map_info(cx);
+            self.overlays.close_map_info(cx);
         }
     }
 
@@ -297,15 +283,12 @@ impl Coordinator {
             CheatSheetEvent::Close => self.close_cheatsheet(cx),
             CheatSheetEvent::DigitKeys(keys) => {
                 popup.digits = keys;
-                self.publish_shared_digits();
             }
             CheatSheetEvent::TextKeys(id) => {
                 popup.text = id;
-                self.publish_shared_digits();
             }
             CheatSheetEvent::Hover(id) => {
                 popup.hover_rank(cx, id);
-                self.publish_shared_digits();
             }
             CheatSheetEvent::ClearRank { cell, revision } => {
                 if let Some(key) = cell.key() {
@@ -381,7 +364,6 @@ impl Coordinator {
                 if let Some((popup, _)) = &mut self.overlays.map_info {
                     popup.digits = id;
                 }
-                self.publish_shared_digits();
                 return None;
             }
             MapInfoEvent::Reset { id, revision } => {
@@ -401,7 +383,7 @@ impl Coordinator {
                 }
                 return None;
             }
-            MapInfoEvent::Close | MapInfoEvent::OpenItemLinks => self.close_map_info(cx),
+            MapInfoEvent::Close | MapInfoEvent::OpenItemLinks => self.overlays.close_map_info(cx),
         }
         if matches!(event, MapInfoEvent::OpenItemLinks)
             && self.attached.as_ref().is_some_and(Attached::in_foreground)

@@ -9,6 +9,7 @@ use crate::{
     stash_ninja::{self as sn, Frame, OpenTab},
     ui::{stash_ninja::StashNinjaWindow, text_input::TextInputClipboard, theme},
 };
+use exile_core::input::scene::{DigitTarget, Digits};
 use exile_core::{
     game::Game,
     geometry::PhysicalPoint,
@@ -50,7 +51,16 @@ pub(super) struct StashState {
     next_id: u64,
     open: Option<OpenStash>,
     /// 게임 창이 뒤로 가서 닫은 탭. 다시 앞으로 오면 연다.
-    suspended: Option<usize>,
+    suspended: Option<StashTab>,
+}
+
+/// 띄울 탭과 그 창의 앞뒤 순서.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct StashTab {
+    index: usize,
+    /// 먼저 떠 있던 창에서 이어받은 순서. 하위 탭을 바꾸거나 게임으로 돌아와 창을 새로 만들어도,
+    /// 그 사이에 위로 연 창보다 앞에 오지 않는다. 사용자가 새로 열었으면 없다.
+    raised: Option<u64>,
 }
 
 struct OpenStash {
@@ -66,7 +76,58 @@ struct OpenStash {
 
 impl StashState {
     pub(super) fn surface(&self) -> Option<exile_core::input::scene::Surface> {
-        self.open.as_ref()?.window.surface()
+        let open = self.open.as_ref()?;
+        let mut surface = open.window.surface()?;
+        surface.digits = Some(Digits {
+            count: 5,
+            target: DigitTarget::Stash(open.id),
+            needs_cursor: false,
+        });
+        Some(surface)
+    }
+
+    /// 열린 창을 바꿔 띄울 때 쓸 탭과 순서.
+    fn open_tab(&self) -> Option<StashTab> {
+        let open = self.open.as_ref()?;
+        Some(StashTab {
+            index: open.tab.tab,
+            raised: self.surface().map(|surface| surface.raised),
+        })
+    }
+
+    fn opened(&mut self, id: u64, tab: OpenTab, window: StashNinjaWindow, poll: Task<()>) {
+        self.open = Some(OpenStash {
+            id,
+            tab,
+            hover: None,
+            first_cursor: true,
+            down: exile_platform::mouse_pos::primary_button_down(),
+            window,
+            _poll: poll,
+        });
+    }
+
+    fn close_window(&mut self, cx: &mut AsyncApp) -> bool {
+        let Some(open) = self.open.take() else {
+            return false;
+        };
+        open.window.close(cx);
+        true
+    }
+
+    /// 창을 닫고 다시 열 탭도 잊는다.
+    fn close(&mut self, cx: &mut AsyncApp) -> bool {
+        self.suspended = None;
+        self.close_window(cx)
+    }
+
+    fn suspend(&mut self, cx: &mut AsyncApp) -> bool {
+        let tab = self.open_tab();
+        if !self.close_window(cx) {
+            return false;
+        }
+        self.suspended = tab;
+        true
     }
 
     /// 상태 폴더처럼 게임마다 따로다. 읽기 전에도 그 게임의 기본 프로필로 그린다.
@@ -75,10 +136,6 @@ impl StashState {
             config: Config::new(game),
             ..Self::default()
         }
-    }
-
-    pub(super) fn open_id(&self) -> Option<u64> {
-        self.open.as_ref().map(|open| open.id)
     }
 
     pub(super) fn essence_prices_open(&self) -> bool {
@@ -184,7 +241,7 @@ impl Coordinator {
                 NoticeLevel::Error,
             ));
         }
-        if let Some(tab) = self.stash.open.as_ref().map(|o| o.tab.tab) {
+        if let Some(tab) = self.stash.open_tab() {
             self.show_stash_tab(cx, tab);
         }
         self.sync_stash_settings(cx);
@@ -231,15 +288,16 @@ impl Coordinator {
             &self.stash.config,
             |tab| settings.opens_dedicated_tab(tab),
         ) {
-            Some(tab) => {
+            Some(index) => {
                 self.stash.numbers = false;
-                self.show_stash_tab(cx, tab);
+                let raised = None;
+                self.show_stash_tab(cx, StashTab { index, raised });
             }
             None => log::info!("보관함 시세: {name}이 든 탭을 고르지 못함"),
         }
     }
 
-    fn show_stash_tab(&mut self, cx: &mut AsyncApp, tab: usize) {
+    fn show_stash_tab(&mut self, cx: &mut AsyncApp, tab: StashTab) {
         self.close_stash_window(cx);
         self.stash.suspended = None;
         let Some((rect, scale)) = self
@@ -252,18 +310,18 @@ impl Coordinator {
         };
         let open = OpenTab::new(
             sn::layout(self.app_state.game),
-            tab,
+            tab.index,
             rect.size(),
             self.settings.prices.controller_mode,
             &self
                 .stash
                 .config
-                .tab(sn::layout(self.app_state.game).tabs[tab].id),
+                .tab(sn::layout(self.app_state.game).tabs[tab.index].id),
         );
         self.refresh_prices(cx, &[open.group], true);
         let frame = self.stash_frame(cx, &open, None);
         let foreground = || self.attached.as_ref().is_some_and(|a| a.in_foreground());
-        let window = match StashNinjaWindow::open(cx, rect, scale, frame, foreground) {
+        let window = match StashNinjaWindow::open(cx, rect, scale, frame, tab.raised, foreground) {
             Ok(Some(window)) => window,
             Ok(None) => {
                 // 게임이 다시 앞으로 오면 `resume_stash`가 연다.
@@ -280,16 +338,8 @@ impl Coordinator {
             }
         };
         let id = self.stash.allocate_id();
-        self.stash.open = Some(OpenStash {
-            id,
-            tab: open,
-            hover: None,
-            first_cursor: true,
-            down: exile_platform::mouse_pos::primary_button_down(),
-            window,
-            _poll: self.poll_stash_cursor(cx, id),
-        });
-        self.publish_shared_digits();
+        let poll = self.poll_stash_cursor(cx, id);
+        self.stash.opened(id, open, window, poll);
         self.sync_stash_keys();
         self.sync_stash_settings(cx);
     }
@@ -355,10 +405,12 @@ impl Coordinator {
             && let Some(i) = hover
             && let SlotKind::Button { tab } = &open.tab.slots[i].kind
             && *tab != open.tab.id
-            && let Some(next) = sn::layout(self.app_state.game).tab(*tab)
+            && let Some(index) = sn::layout(self.app_state.game).tab(*tab)
         {
             self.stash.numbers = false;
-            self.show_stash_tab(cx, next);
+            if let Some(shown) = self.stash.open_tab() {
+                self.show_stash_tab(cx, StashTab { index, ..shown });
+            }
             return;
         }
         // 간격을 고치고 게임으로 돌아올 때 커서가 이미 칸 위에 있어도 번호를 남긴다.
@@ -563,14 +615,16 @@ impl Coordinator {
         self.windows.notices.push(stash_regex_notice(copied));
     }
 
-    fn close_stash_window(&mut self, cx: &mut AsyncApp) -> Option<usize> {
-        let open = self.stash.open.take()?;
-        open.window.close(cx);
+    fn close_stash_window(&mut self, cx: &mut AsyncApp) {
+        if self.stash.close_window(cx) {
+            self.stop_stash_keys();
+        }
+    }
+
+    fn stop_stash_keys(&self) {
         if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_deref()) {
             hook.watch_stash_keys(StashKeys::default());
         }
-        self.publish_shared_digits();
-        Some(open.tab.tab)
     }
 
     /// 설정 창의 "열린 탭"은 열렸거나 게임 창이 뒤로 가서 접힌 탭이다.
@@ -580,7 +634,7 @@ impl Coordinator {
             .open
             .as_ref()
             .map(|o| o.tab.tab)
-            .or(self.stash.suspended)
+            .or(self.stash.suspended.map(|tab| tab.index))
     }
 
     pub(super) fn sync_stash_settings(&self, cx: &mut AsyncApp) {
@@ -624,7 +678,7 @@ impl Coordinator {
         if matches!(edit, Edit::Gap { .. } | Edit::GapReset(_)) {
             self.stash.numbers = true;
         }
-        if let Some(tab) = self.stash.open.as_ref().map(|o| o.tab.tab) {
+        if let Some(tab) = self.stash.open_tab() {
             self.show_stash_tab(cx, tab);
         } else {
             self.sync_stash_settings(cx);
@@ -640,17 +694,17 @@ impl Coordinator {
         }
     }
 
-    /// 창을 닫고 다시 열 탭도 잊는다.
     pub(super) fn close_stash(&mut self, cx: &mut AsyncApp) {
-        self.close_stash_window(cx);
-        self.stash.suspended = None;
+        if self.stash.close(cx) {
+            self.stop_stash_keys();
+        }
         self.sync_stash_settings(cx);
     }
 
     /// 상류는 게임 창이 뒤로 가면 오버레이를 숨기고 앞으로 오면 다시 보인다.
     pub(super) fn suspend_stash(&mut self, cx: &mut AsyncApp) {
-        if let Some(tab) = self.close_stash_window(cx) {
-            self.stash.suspended = Some(tab);
+        if self.stash.suspend(cx) {
+            self.stop_stash_keys();
             self.sync_stash_settings(cx);
         }
     }
@@ -683,7 +737,7 @@ impl Coordinator {
         if !previous.stash_ninja.enabled && self.attached.is_some() {
             self.load_stash(cx);
         }
-        if let Some(tab) = self.stash.open.as_ref().map(|o| o.tab.tab) {
+        if let Some(tab) = self.stash.open_tab() {
             self.show_stash_tab(cx, tab);
         }
     }
@@ -704,6 +758,170 @@ fn stash_regex_notice(copied: bool) -> UiNotice {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
+    use crate::overlay::TestHwnd;
+    #[cfg(windows)]
+    use exile_core::{
+        geometry::PhysicalRect,
+        input::scene::{Scene, Surface, SurfaceKind},
+    };
+    #[cfg(windows)]
+    use exile_platform::window::{self, WindowMode};
+
+    #[cfg(windows)]
+    const CLIENT: PhysicalRect = PhysicalRect {
+        x: 0,
+        y: 0,
+        width: 640,
+        height: 360,
+    };
+
+    /// `show_stash_tab`이 하듯 떠 있던 창을 닫고 `tab`의 창을 새로 띄운다.
+    #[cfg(windows)]
+    fn show(app: &mut gpui::TestAppContext, state: &mut StashState, tab: StashTab) -> TestHwnd {
+        state.close_window(&mut app.to_async());
+        let native = TestHwnd::hidden();
+        let window = StashNinjaWindow::test_open(app, native.hwnd(), CLIENT, tab.raised);
+        let layout = sn::layout(Game::Poe1);
+        let open = OpenTab::new(
+            layout,
+            tab.index,
+            CLIENT.size(),
+            false,
+            &state.config.tab(layout.tabs[tab.index].id),
+        );
+        let id = state.allocate_id();
+        state.opened(id, open, window, Task::ready(()));
+        native
+    }
+
+    #[cfg(windows)]
+    fn stash_app() -> gpui::TestAppContext {
+        let app = gpui::TestAppContext::single();
+        theme::install_test_theme(&app, theme::FONT_FAMILY, 14);
+        app
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_replaced_or_resumed_stash_stays_behind_the_sheet_opened_over_it() {
+        let mut app = stash_app();
+        let mut state = StashState::new(Game::Poe1);
+        let fresh = |index| StashTab {
+            index,
+            raised: None,
+        };
+        let first = show(&mut app, &mut state, fresh(0));
+        let native_sheet = TestHwnd::hidden();
+        window::adopt(
+            native_sheet.hwnd(),
+            WindowMode::Interactive,
+            Some(SurfaceKind::CheatSheet),
+        )
+        .unwrap();
+        window::place_now(native_sheet.hwnd(), CLIENT).unwrap();
+        window::try_show(native_sheet.hwnd()).unwrap();
+        let sheet = Surface {
+            digits: Some(Digits {
+                count: 3,
+                target: DigitTarget::CheatSheet(9),
+                needs_cursor: true,
+            }),
+            ..window::surface(native_sheet.hwnd()).unwrap()
+        };
+        let check = |step: &str, state: &StashState, native: &TestHwnd, sheet_in_front: bool| {
+            assert_eq!(
+                native.is_behind(&native_sheet),
+                sheet_in_front,
+                "{step}: 실제 창 순서"
+            );
+            assert_eq!(native_sheet.is_behind(native), !sheet_in_front);
+            let stash = state.surface().unwrap();
+            let scene = Scene::new(vec![stash, sheet]);
+            let front = if sheet_in_front { sheet } else { stash };
+            assert_eq!(scene.escape(false), Some(front.id));
+            assert_eq!(
+                scene.digit(1, false, || Some(sheet.rect.center())),
+                front.digits.map(|digits| digits.target)
+            );
+            let outside = PhysicalPoint { x: -1, y: -1 };
+            assert_eq!(
+                scene.digit(1, false, || Some(outside)),
+                stash.digits.map(|digits| digits.target),
+                "치트시트 밖의 숫자는 시세 창이 받는다"
+            );
+        };
+        check("처음", &state, &first, true);
+
+        // 치트시트 밖에서 하위 탭을 누르기를 되풀이한다. 떠 있는 창이 닫히지 않게 남겨 둔다.
+        let mut natives = Vec::new();
+        for index in [1, 2] {
+            let tab = state.open_tab().unwrap();
+            let next = show(&mut app, &mut state, StashTab { index, ..tab });
+            check("하위 탭", &state, &next, true);
+            natives.push(next);
+        }
+
+        assert!(state.suspend(&mut app.to_async()));
+        assert!(state.surface().is_none());
+        let resumed = state.suspended.take().unwrap();
+        assert_eq!(resumed.index, 2);
+        let back = show(&mut app, &mut state, resumed);
+        check("복귀", &state, &back, true);
+
+        let opened = show(&mut app, &mut state, fresh(1));
+        check("새로 엶", &state, &opened, false);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_escape_followed_by_alt_tab_does_not_bring_the_stash_back() {
+        use crate::app::{TrackingInput, tests::pump_hooks};
+        use exile_platform::hook::HookEvent;
+
+        let mut app = stash_app();
+        let mut state = StashState::new(Game::Poe1);
+        let tab = StashTab {
+            index: 0,
+            raised: None,
+        };
+        let _native = show(&mut app, &mut state, tab);
+        let stash = state.surface().unwrap().id;
+        let (hooks, hook_rx) = async_channel::unbounded();
+        let (menus, menu_rx) = async_channel::unbounded();
+        let _pump = pump_hooks(&mut app, hook_rx, menus);
+        for event in [
+            HookEvent::Close(stash),
+            HookEvent::Foreground(false),
+            HookEvent::Foreground(true),
+        ] {
+            hooks.try_send(event).unwrap();
+        }
+        app.run_until_parked();
+
+        let cx = &mut app.to_async();
+        while let Ok(input) = menu_rx.try_recv() {
+            if let MenuInput::Hook {
+                event: HookEvent::Close(id),
+                ..
+            } = input
+            {
+                assert!(Scene::new(state.surface().into_iter().collect()).contains(id));
+                state.close(cx);
+            } else if let MenuInput::Tracking(TrackingInput::Foreground { on: false, .. }) = input {
+                state.suspend(cx);
+            }
+        }
+        assert_eq!(state.suspended, None);
+        assert!(state.surface().is_none());
+
+        let _again = show(&mut app, &mut state, tab);
+        let reopened = Scene::new(state.surface().into_iter().collect());
+        assert!(
+            !reopened.contains(stash),
+            "늦은 ESC가 다시 연 창을 닫지 않는다"
+        );
+    }
 
     #[test]
     fn stash_regex_copy_uses_success_level_and_failure_uses_error() {

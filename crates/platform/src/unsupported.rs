@@ -350,6 +350,10 @@ pub mod window {
         Ok(())
     }
 
+    pub fn try_show_at(_hwnd: Hwnd, _raised: Option<u64>) -> io::Result<()> {
+        Ok(())
+    }
+
     pub fn hide(_hwnd: Hwnd) {}
     pub fn hide_settings_window(_hwnd: Hwnd) {}
 

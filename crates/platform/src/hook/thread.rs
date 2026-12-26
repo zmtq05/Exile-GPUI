@@ -24,8 +24,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::controls::{Controls, MenuWatch, NewBindings};
 use super::dispatch::{
-    DigitKeys, Dispatcher, EmptyHolds, EventRetry, HookEvent, HookStats, InputRecord,
-    modifier_bits_from_sides,
+    Dispatcher, EmptyHolds, EventRetry, HookEvent, HookStats, InputRecord, modifier_bits_from_sides,
 };
 use super::foreground::{foreground_proc, watch_foreground, watchdog};
 use super::keyboard::{
@@ -150,14 +149,9 @@ impl HookThread {
         let controls = Arc::new(Controls {
             mode: AtomicU64::new(Mode::Default as u64),
             omni_profile: AtomicU8::new(OmniProfile::Immediate as u8),
-            digits: Default::default(),
-            text: Default::default(),
-            quick_note: Default::default(),
             item_menu: MenuWatch::default(),
             escape_menu: MenuWatch::default(),
             gem_cut: AtomicU64::default(),
-            overlay_escape: AtomicU64::default(),
-            overlay_escape_over_menus: AtomicU64::default(),
             stash_keys: AtomicU64::default(),
             calibration: Default::default(),
             scene_active: Default::default(),
@@ -245,10 +239,6 @@ impl HookHandle {
             .store(zone_layout, Ordering::Relaxed);
     }
 
-    pub fn set_digits(&self, keys: Option<DigitKeys>) {
-        self.controls.publish_digits(keys);
-    }
-
     pub fn set_scene(&self, scene: Arc<Scene>) {
         if self.controls.set_scene(scene) {
             self.post(WM_SYNC_MENUS, WPARAM(0));
@@ -307,24 +297,9 @@ impl HookHandle {
         self.controls.watch_gem_cut(id);
     }
 
-    /// ESC로 닫는 오버레이가 열려 있는 동안 키보드 훅에 그 ID를 알린다.
     /// 창고 시세 북마크 키를 본다. 끝나면 `StashKeys::default()`로 끈다.
     pub fn watch_stash_keys(&self, keys: super::StashKeys) {
         self.controls.watch_stash_keys(keys);
-    }
-
-    /// 검색칸이 글쇠를 받는 동안만 게시한다.
-    pub fn set_text_keys(&self, keys: Option<super::TextKeys>) {
-        self.controls.publish_text(keys);
-    }
-
-    /// 빠른 메모 입력칸이 보이는 동안만 게시한다.
-    pub fn watch_quick_note(&self, id: Option<u64>) {
-        self.controls.watch_quick_note(id);
-    }
-
-    pub fn watch_overlay_escape(&self, watch: super::OverlayEscapes) {
-        self.controls.watch_overlay_escape(watch);
     }
 
     pub fn watch_calibration(&self, id: Option<u64>) {

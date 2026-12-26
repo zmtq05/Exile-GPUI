@@ -6,7 +6,7 @@ vars == <<m, fg, live, fault>>
 Empty == [join |-> "idle", copy |-> "none", cap |-> "none",
           hold |-> "down", calibration |-> FALSE, fullCurrent |-> FALSE,
           menu |-> "none", origin |-> "none", hook |-> "idle", entered |-> FALSE,
-          esc |-> "closed", searchGuard |-> FALSE]
+          esc |-> "closed", escFront |-> FALSE, searchGuard |-> FALSE]
 Init == /\ m = Empty /\ fg = TRUE /\ live = TRUE /\ fault = "none"
 
 ClearJoin(r) == [r EXCEPT !.join = "idle", !.copy = "none", !.cap = "none",
@@ -64,7 +64,8 @@ Decide(r, contextOK) ==
     ELSE IF r.join = "shortLong" /\ r.hold = "long" THEN
         IF r.cap = "screen" /\ ~contextOK THEN done ELSE CloseItem(done)
     ELSE IF r.cap = "error" \/ ~contextOK THEN done
-    ELSE [CloseMenu(done) EXCEPT !.menu = "search", !.hook = "prepSearch", !.searchGuard = TRUE]
+    ELSE [CloseMenu(done) EXCEPT !.menu = "search", !.hook = "prepSearch", !.searchGuard = TRUE,
+                                 !.escFront = FALSE]
 
 JoinDecision(r, contextOK) ==
     LET result == Decide(r, contextOK) IN
@@ -130,7 +131,7 @@ BeginCalibration ==
 \* finish_reload closes every foreground overlay, also while a calibration capture waits.
 ReloadSearch ==
     /\ ~FlowOnly /\ LiveGate
-    /\ Set([CloseMenu(ClearJoin(m)) EXCEPT !.esc = "closed"])
+    /\ Set([CloseMenu(ClearJoin(m)) EXCEPT !.esc = "closed", !.escFront = FALSE])
 InvalidateCalibrationEpoch ==
     /\ ~FlowOnly /\ m.calibration /\ m.fullCurrent
     /\ Set([m EXCEPT !.fullCurrent = FALSE])
@@ -146,11 +147,11 @@ FinishCalibration ==
 OpenChatMacroMenu ==
     /\ ~FlowOnly /\ LiveGate
     /\ LET closed == CloseMenu(m) IN
-       Set([closed EXCEPT !.esc = "closed", !.menu = "itemWaiting",
+       Set([closed EXCEPT !.esc = "closed", !.escFront = FALSE, !.menu = "itemWaiting",
                           !.hook = "prepItem"])
 ShowItemMenu ==
     /\ LiveGate /\ m.menu = "itemWaiting" /\ m.hook = "prepItem"
-    /\ Set([m EXCEPT !.menu = "item", !.hook = "actItem"])
+    /\ Set([m EXCEPT !.menu = "item", !.hook = "actItem", !.escFront = FALSE])
 ItemPlacementFailed ==
     /\ ~FlowOnly /\ m.menu \in {"itemWaiting", "item"}
     /\ Set(CloseMenu(m))
@@ -174,7 +175,7 @@ SyncPanelsDisarmStaleSearch ==
     /\ Set([m EXCEPT !.searchGuard = FALSE, !.hook = "idle"])
 
 \* Matching visible/opening IDs are abstracted as a Boolean on delivery.
-\* Item and ESC-widget hook dismissal use visible ID, search and map also epoch.
+\* An outside click uses the visible ID, for search and map also the epoch.
 DismissShared(sameId, current) ==
     /\ sameId
     /\ CASE m.menu = "item" -> TRUE
@@ -183,11 +184,14 @@ DismissShared(sameId, current) ==
          [] OTHER -> FALSE
     /\ Update(CloseMenu(m), NoFault(sameId /\ (m.menu = "item" \/ current), "dismiss"))
 \* MenuWatch::outside needs a rectangle. A held map is armed without one, so it
-\* reports only ESC. An overlay above the menu can take ESC first (over_menus).
+\* reports only ESC.
 OutsideClick == /\ (m.menu # "map" \/ m.hook = "actMap") /\ DismissShared(TRUE, TRUE)
+\* ESC goes to the window raised last (Scene::escape). close_surface checks only the
+\* opening ID, so losing the foreground after the press does not drop the dismissal.
 EscapeDismiss ==
-    /\ m.esc # "shown" /\ (m.menu # "map" \/ m.hook \in {"actMap", "escMap"})
-    /\ DismissShared(TRUE, TRUE)
+    /\ ~m.escFront
+    /\ m.hook \in {"actItem", "actSearch", "actMap", "escMap"}
+    /\ Set(CloseMenu(m))
 StaleDismiss ==
     /\ ~FlowOnly
     /\ \E sameId, current \in BOOLEAN:
@@ -228,6 +232,7 @@ PlaceMap ==
     /\ ~FlowOnly /\ LiveGate
     /\ (m.hook = "prepMap" \/ (m.origin = "hold" /\ m.menu = "mapWaiting"))
     /\ Update([m EXCEPT !.menu = "map",
+                         !.escFront = @ /\ m.menu = "map",
                          !.hook = IF m.origin = "hold" THEN "escMap" ELSE "actMap"],
               NoFault(m.hook \notin {"actMap", "escMap"}, "activate"))
 MoveMap ==
@@ -235,25 +240,27 @@ MoveMap ==
     /\ Set([m EXCEPT !.hook = "prepMap"])
 MapHookFailed ==
     /\ ~FlowOnly /\ LiveGate /\ m.hook = "prepMap"
-    /\ Set([m EXCEPT !.menu = "map", !.hook = "idle"])
+    /\ Set([m EXCEPT !.menu = "map", !.hook = "idle", !.escFront = @ /\ m.menu = "map"])
 MapLinks ==
     /\ ~FlowOnly /\ LiveGate /\ m.menu = "map"
     /\ Set(OpenItem(m))
 
 \* OpenMenuWidget uses a separate escape_menu watch. Cursor-leave during
-\* primary-button submenu selection can keep the window placed.
+\* primary-button submenu selection can keep the window placed. escFront tells whether
+\* the widget was raised after the shared menu. Only a first show raises a window.
 OpenEscapeWidget ==
     /\ ~FlowOnly /\ LiveGate /\ m.esc = "closed"
     /\ m.menu \notin {"itemWaiting", "item"}
     /\ Set([m EXCEPT !.esc = "prepared"])
 ShowEscapeWidget ==
     /\ ~FlowOnly /\ LiveGate /\ m.esc = "prepared"
-    /\ Set([m EXCEPT !.esc = "shown"])
+    /\ Set([m EXCEPT !.esc = "shown", !.escFront = TRUE])
 CloseEscapeWidget ==
     /\ ~FlowOnly /\ m.esc = "shown"
     /\ \E sameId \in BOOLEAN:
        /\ sameId
-       /\ Update([m EXCEPT !.esc = "closed"], NoFault(sameId, "escapeWidget"))
+       /\ Update([m EXCEPT !.esc = "closed", !.escFront = FALSE],
+                 NoFault(sameId, "escapeWidget"))
 EscapePlacementFailed ==
     /\ ~FlowOnly /\ m.esc = "prepared"
     /\ Set([m EXCEPT !.esc = "closed"])
@@ -287,6 +294,7 @@ TypeOK ==
     /\ m.origin \in {"none", "omni", "recall", "hold"}
     /\ m.hook \in {"idle", "prepItem", "actItem", "prepSearch", "actSearch", "prepMap", "actMap", "escMap"}
     /\ m.esc \in {"closed", "prepared", "shown"}
+    /\ m.escFront \in BOOLEAN /\ (m.escFront => m.esc = "shown")
 ItemMenuHookNotClobbered ==
     /\ (m.menu = "itemWaiting" => m.hook = "prepItem")
     /\ (m.menu = "item" => m.hook = "actItem")
@@ -318,10 +326,14 @@ HeldMapWatchesOnlyEscape ==
 HeldMapSurvivesOutsideClick ==
     [][(OutsideClick /\ m.origin = "hold") => m'.menu = m.menu]_vars
 
-\* ESC must stay able to close a visible held map unless an ESC widget takes it first.
+\* ESC must stay able to close a visible held map unless an ESC widget is in front of it.
 HeldMapClosesOnEscape ==
-    (m.origin = "hold" /\ m.menu = "map" /\ m.esc # "shown")
+    (m.origin = "hold" /\ m.menu = "map" /\ ~m.escFront)
         => ENABLED (EscapeDismiss /\ m'.menu = "none")
+
+\* ESC must not close a menu behind a widget that was raised after it.
+EscapeTakesFrontWindow ==
+    [][m.escFront /\ m.menu # "none" => ~EscapeDismiss]_vars
 
 CopyDelivered(kind) ==
     \E sameId, current, contextOK \in BOOLEAN: CopyResult(kind, sameId, current, contextOK)

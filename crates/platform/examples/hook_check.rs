@@ -121,10 +121,9 @@ fn main() {
                 HookEvent::Digit { .. } => {}
                 HookEvent::DismissItemMenu { id } => println!("menu {} dismiss={id}", tick_ms()),
                 HookEvent::EscapeLongPress => println!("esc  {} long press", tick_ms()),
-                HookEvent::DismissEscapeMenu { id } => println!("esc  {} dismiss={id}", tick_ms()),
-                HookEvent::GemCutEscape { .. }
+                HookEvent::ClickOutsideWidget { id } => println!("esc  {} dismiss={id}", tick_ms()),
+                HookEvent::Close(_)
                 | HookEvent::GemCutAlt { .. }
-                | HookEvent::OverlayEscape { .. }
                 | HookEvent::StashKey { .. }
                 | HookEvent::Text { .. } => {}
                 HookEvent::Calibration { id, key } => println!("calibration {id} key={key:?}"),

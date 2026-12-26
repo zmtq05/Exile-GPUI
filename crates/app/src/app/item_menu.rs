@@ -48,9 +48,8 @@ pub(super) fn take_dismissed_item_menu<W>(
         | HookEvent::DismissItemMenu { .. }
         | HookEvent::EscapeLongPress
         | HookEvent::Calibration { .. }
-        | HookEvent::DismissEscapeMenu { .. }
-        | HookEvent::GemCutEscape { .. }
-        | HookEvent::OverlayEscape { .. }
+        | HookEvent::ClickOutsideWidget { .. }
+        | HookEvent::Close(_)
         | HookEvent::StashKey { .. }
         | HookEvent::Text { .. }
         | HookEvent::GemCutAlt { .. }

@@ -1,5 +1,5 @@
 use crate::ui::widgets::{HintInput, MousePart, Pressable as _};
-use exile_core::input::scene::{Surface, SurfaceKind};
+use exile_core::input::scene::{DigitTarget, Digits, Surface, SurfaceKind, TextTarget};
 use std::{
     fs,
     io::{ErrorKind, Write as _},
@@ -17,10 +17,7 @@ use exile_core::{
     settings::OverlayKind,
     typed_text::TypedText,
 };
-use exile_platform::{
-    clipboard::ClipboardImage,
-    hook::{DigitKeys, DigitTarget, TextKey, TextKeys},
-};
+use exile_platform::{clipboard::ClipboardImage, hook::TextKey};
 use gpui::{
     AnyElement, App, AsyncApp, Context, Div, EventEmitter, FontWeight, MouseButton, Render, Rgba,
     ScrollDelta, ScrollEvent, ScrollHandle, SharedString, Subscription, Task, Window, WindowId,
@@ -1527,7 +1524,11 @@ fn cheat_sheet_rect(client: PhysicalRect, font_size: u8) -> PhysicalRect {
 
 impl CheatSheetWindow {
     pub(crate) fn surface(&self) -> Option<Surface> {
-        self.window.surface()
+        Some(Surface {
+            digits: self.digit_keys(),
+            text: self.text_claim().map(TextTarget::CheatSheet),
+            ..self.window.surface()?
+        })
     }
 
     pub fn open(
@@ -1561,14 +1562,15 @@ impl CheatSheetWindow {
         })
     }
 
-    #[cfg(test)]
-    pub(crate) fn test_open(app: &mut gpui::TestAppContext) -> Self {
+    #[cfg(all(test, windows))]
+    pub(crate) fn test_open(app: &mut gpui::TestAppContext, hwnd: exile_platform::Hwnd) -> Self {
         Self {
             window: OverlayWindow::test_window(
                 app,
                 WindowTheme::Overlay(OverlayKind::CheatSheet),
                 CheatSheetView::new(Game::Poe1, SheetTab::Betrayal),
-            ),
+            )
+            .with_test_hwnd(hwnd),
             rank_hover: None,
             _subscription: Subscription::new(|| {}),
             generation: 0,
@@ -1650,8 +1652,8 @@ impl CheatSheetWindow {
     }
 
     /// 뷰가 요청한 키는 보관하되 실제 위치가 확인된 동안만 훅에 게시한다.
-    pub(crate) fn digit_keys(&self) -> Option<DigitKeys> {
-        let rect = self.placement.rect()?;
+    pub(crate) fn digit_keys(&self) -> Option<Digits> {
+        self.placement.rect()?;
         let (count, target) = match self.rank_hover {
             Some(id) => (RewardRank::ALL.len() as u8, DigitTarget::Rank(id)),
             None => {
@@ -1659,19 +1661,17 @@ impl CheatSheetWindow {
                 (count, DigitTarget::CheatSheet(id))
             }
         };
-        Some(DigitKeys {
+        Some(Digits {
             count,
             target,
-            region: Some(rect),
+            needs_cursor: true,
         })
     }
 
     /// 숫자 키처럼 실제 위치가 확인된 동안만 훅에 게시한다.
-    pub(crate) fn text_keys(&self) -> Option<TextKeys> {
-        Some(TextKeys {
-            id: self.text?,
-            region: self.placement.rect()?,
-        })
+    fn text_claim(&self) -> Option<u64> {
+        self.placement.rect()?;
+        self.text
     }
 
     pub fn type_key(&self, cx: &mut AsyncApp, id: u64, key: TextKey) {

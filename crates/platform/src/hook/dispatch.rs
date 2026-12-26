@@ -4,6 +4,7 @@ use std::num::NonZeroU64;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
+use exile_core::input::scene::{DigitTarget, SurfaceId, TextTarget};
 use exile_core::input::{
     Action, ActionKey, ActionPhase, Binding, BindingKind, Bindings, KEYS, KeyMachine, Mode,
     OmniProfile, RawKey,
@@ -79,22 +80,6 @@ pub enum StashKey {
     Remove,
 }
 
-/// ESC로 닫을 오버레이의 ID.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct OverlayEscapes {
-    /// 맨 먼저 닫을 창.
-    pub top: Option<u64>,
-    /// 트리 도식이나 아이템 메뉴가 열려 있어도 그보다 먼저 닫을 창.
-    pub over_menus: Option<u64>,
-}
-
-/// 포커스를 받지 않는 오버레이의 검색칸이 받을 글쇠. 커서가 `region` 안일 때만 본다.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TextKeys {
-    pub id: u64,
-    pub region: exile_core::geometry::PhysicalRect,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextKey {
     /// 영문 자판의 글자. Shift와 함께 누른 글자는 대문자다.
@@ -160,23 +145,6 @@ pub fn note_key(index: u16, modifiers: u8) -> Option<TextKey> {
     }
 }
 
-/// 숫자를 누른 순간의 대상이다. 창 종류가 다르면 같은 번호도 서로 다른 대상이다.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DigitTarget {
-    Purchase(u64),
-    Layout(u64),
-    Stash(u64),
-    CheatSheet(u64),
-    Rank(u64),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DigitKeys {
-    pub count: u8,
-    pub target: DigitTarget,
-    pub region: Option<exile_core::geometry::PhysicalRect>,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HookEvent {
     Action {
@@ -199,15 +167,10 @@ pub enum HookEvent {
         id: u64,
         key: CalibrationKey,
     },
-    DismissEscapeMenu {
+    ClickOutsideWidget {
         id: u64,
     },
-    GemCutEscape {
-        id: u64,
-    },
-    OverlayEscape {
-        id: u64,
-    },
+    Close(SurfaceId),
     /// `cursor`는 Space와 왼쪽 Alt를 누른 때의 커서(화면 물리 좌표)다. 처리할 때가 아니라
     /// 누른 때의 칸을 고르려고 함께 보낸다.
     StashKey {
@@ -216,7 +179,7 @@ pub enum HookEvent {
         cursor: Option<exile_core::geometry::PhysicalPoint>,
     },
     Text {
-        id: u64,
+        target: TextTarget,
         key: TextKey,
     },
     GemCutAlt {
@@ -251,6 +214,7 @@ pub struct KeyEvent {
     pub time: u32,
     pub injected: bool,
     pub ours: bool,
+    pub digit: Option<DigitTarget>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -395,9 +359,8 @@ impl Completion {
             | HookEvent::Foreground(..)
             | HookEvent::Digit { .. }
             | HookEvent::DismissItemMenu { .. }
-            | HookEvent::DismissEscapeMenu { .. }
-            | HookEvent::GemCutEscape { .. }
-            | HookEvent::OverlayEscape { .. }
+            | HookEvent::ClickOutsideWidget { .. }
+            | HookEvent::Close(_)
             | HookEvent::StashKey { .. }
             | HookEvent::Text { .. } => None,
         }
@@ -635,6 +598,7 @@ enum Press {
     Up,
     Passed,
     Blocked,
+    Text(TextTarget),
     Bound(Binding, u8),
     Escape {
         deadline: u32,
@@ -647,7 +611,7 @@ impl Press {
     fn consumed(self) -> bool {
         match self {
             Self::Up | Self::Passed => false,
-            Self::Blocked | Self::Escape { .. } | Self::Calibration(_) => true,
+            Self::Blocked | Self::Text(_) | Self::Escape { .. } | Self::Calibration(_) => true,
             Self::Bound(binding, _) => binding.consume,
         }
     }
@@ -710,7 +674,6 @@ pub struct Dispatcher {
     tables: [Bindings; 3],
     /// 표를 만들 때 쓴 길게 누르기·Omni·그림 힌트 시간.
     timing: [u32; 3],
-    digits: Option<(u8, DigitTarget)>,
     escape_opens_widget: bool,
     machines: Vec<KeyMachine>,
     sides: [u8; 4],
@@ -772,7 +735,6 @@ impl Dispatcher {
             empty_holds: Arc::default(),
             tables,
             timing: [long_press_ms, omni_long_press_ms, guide_hint_hold_ms],
-            digits: None,
             escape_opens_widget,
             machines,
             sides: [0; 4],
@@ -822,10 +784,6 @@ impl Dispatcher {
         self.guide_hint_hold_ms
             .store(guide_hint_hold_ms, Ordering::Relaxed);
         releases
-    }
-
-    pub fn set_digits(&mut self, digits: Option<(u8, DigitTarget)>) {
-        self.digits = digits.map(|(count, target)| (count.min(9), target));
     }
 
     pub(super) fn sync_modifiers(&mut self, sides: [u8; 4]) {
@@ -995,11 +953,12 @@ impl Dispatcher {
         })
     }
 
-    /// 창고 시세 북마크 키, 검색칸 글쇠, 메뉴를 닫는 ESC: 새로 누른 키면 막고 뗄 때까지 막는다. 이미 막았거나 넘긴 키,
+    /// 창고 시세 북마크 키와 검색칸 글쇠는 새로 누른 키면 막고 뗄 때까지 막는다. 이미 막았거나 넘긴 키,
     /// 다른 단축키가 잡은 키는 `None`이라 평소 처리로 간다. 큐가 가득 차면 게임에 넘긴다.
     pub(super) fn take_key(
         &mut self,
         ev: KeyEvent,
+        text: Option<TextTarget>,
         accepts_input: impl FnOnce() -> bool,
     ) -> Option<Verdict> {
         let slot = ev.index as usize;
@@ -1010,7 +969,7 @@ impl Dispatcher {
             self.slots[slot].press = Press::Passed;
             return Self::verdict(ev, false, None);
         }
-        self.slots[slot].press = Press::Blocked;
+        self.slots[slot].press = text.map_or(Press::Blocked, Press::Text);
         Self::verdict(ev, true, None)
     }
 
@@ -1021,11 +980,8 @@ impl Dispatcher {
             .is_some_and(|slot| matches!(slot.press, Press::Up))
     }
 
-    /// 게임에 넘기지 않기로 한 키를 아직 누르고 있다.
-    pub(super) fn is_blocked(&self, index: u16) -> bool {
-        self.slots
-            .get(usize::from(index))
-            .is_some_and(|slot| matches!(slot.press, Press::Blocked))
+    pub(super) fn repeats_text(&self, index: u16, id: TextTarget) -> bool {
+        matches!(self.slots[usize::from(index)].press, Press::Text(owner) if owner == id)
     }
 
     /// 외부 주입과 물리 입력이 겹치면 먼저 누른 쪽만 자신의 키를 뗄 수 있다.
@@ -1057,7 +1013,11 @@ impl Dispatcher {
                 Some((id, false))
             }
             Press::Calibration(id) => Some((id, true)),
-            Press::Passed | Press::Blocked | Press::Bound(..) | Press::Escape { .. } => None,
+            Press::Passed
+            | Press::Blocked
+            | Press::Text(_)
+            | Press::Bound(..)
+            | Press::Escape { .. } => None,
         }
     }
 
@@ -1160,9 +1120,9 @@ impl Dispatcher {
             self.modifier_bits()
         };
         let binding = self.tables[mode as usize].get(ev.index, modifiers);
-        if let Some((count, target)) = self.digits
-            && (2..2 + u16::from(count)).contains(&ev.index)
-            && (modifiers == 0 || (matches!(target, DigitTarget::Layout(_)) && binding.is_none()))
+        if let Some(target) = ev.digit
+            && (2..=10).contains(&ev.index)
+            && (modifiers == 0 || (target.takes_modifiers() && binding.is_none()))
             && !matches!(
                 binding.map(|b| b.action),
                 Some(ActionKey::TreeAscendancy(_) | ActionKey::GuideHint | ActionKey::ZoneLayout)
@@ -1382,6 +1342,7 @@ mod tests {
                 time,
                 injected: false,
                 ours: false,
+                digit: None,
             };
             dispatcher
                 .on_key(ev, true, Mode::Default, OmniProfile::ShortLong, || true)

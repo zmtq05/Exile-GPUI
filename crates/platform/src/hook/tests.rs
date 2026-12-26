@@ -1,4 +1,6 @@
-use exile_core::input::scene::{Scene, Surface, SurfaceId, SurfaceKind, Wheel, WheelTo};
+use exile_core::input::scene::{
+    Scene, Surface, SurfaceId, SurfaceKind, TextTarget, Wheel, WheelTo,
+};
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
@@ -19,14 +21,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::dispatch::{
     Dispatcher, ESC_SCAN, EndedMode, EventRetry, HookEvent, HookStats, InputRecord, KeyEvent,
-    LEFT_ALT_SCAN, OverlayEscapes, ReplayTap, SPACE_SCAN, StashKey, StashKeys, TextKey, TextKeys,
-    note_key, stash_key, text_key,
+    LEFT_ALT_SCAN, ReplayTap, SPACE_SCAN, StashKey, StashKeys, TextKey, note_key, stash_key,
+    text_key,
 };
 use super::wheel::{MouseButton, TreeMouse, WheelGate};
-use super::{DigitKeys, DigitTarget, DigitTarget::Purchase};
 use super::{controls::*, foreground::*, keyboard::*, mode::*, mouse::*, state::*, thread::*};
 use crate::hook::MouseEvent;
 use crate::{INPUT_MARK, PhysicalRect};
+use exile_core::input::scene::{DigitTarget, DigitTarget::Purchase, Digits};
 
 fn wheel_state() -> (State, async_channel::Receiver<HookEvent>) {
     let settings = Settings::default();
@@ -61,14 +63,9 @@ fn wheel_state() -> (State, async_channel::Receiver<HookEvent>) {
             controls: Arc::new(Controls {
                 mode: AtomicU64::new(Mode::Wheel as u64),
                 omni_profile: AtomicU8::new(OmniProfile::Immediate as u8),
-                digits: Default::default(),
-                text: Default::default(),
-                quick_note: Default::default(),
                 item_menu: MenuWatch::default(),
                 escape_menu: MenuWatch::default(),
                 gem_cut: AtomicU64::default(),
-                overlay_escape: AtomicU64::default(),
-                overlay_escape_over_menus: AtomicU64::default(),
                 stash_keys: AtomicU64::default(),
                 calibration: Default::default(),
                 scene_active: Default::default(),
@@ -214,11 +211,33 @@ fn menu_watch_updates_the_active_hit_test_rect() {
     assert_eq!(menu.outside(new_point), Some(42));
 }
 
-fn purchase_keys(count: u8, id: u64, region: Option<PhysicalRect>) -> DigitKeys {
-    DigitKeys {
-        count,
-        target: Purchase(id),
-        region,
+fn panel(kind: SurfaceKind, opening: u64) -> Surface {
+    Surface::new(SurfaceId { kind, opening }, ITEM_RECT, opening)
+}
+
+fn text_panel(kind: SurfaceKind, id: u64, rect: PhysicalRect) -> Surface {
+    Surface {
+        rect,
+        text: Some(if kind == SurfaceKind::QuickNote {
+            TextTarget::QuickNote(id)
+        } else if kind == SurfaceKind::Anoints {
+            TextTarget::Anoints(id)
+        } else {
+            TextTarget::CheatSheet(id)
+        }),
+        ..panel(kind, id)
+    }
+}
+
+fn purchase_keys(count: u8, id: u64, region: Option<PhysicalRect>) -> Surface {
+    Surface {
+        rect: region.unwrap_or(ITEM_RECT),
+        digits: Some(Digits {
+            count,
+            target: Purchase(id),
+            needs_cursor: region.is_some(),
+        }),
+        ..panel(SurfaceKind::Acquire, id)
     }
 }
 
@@ -226,15 +245,18 @@ fn purchase_keys(count: u8, id: u64, region: Option<PhysicalRect>) -> DigitKeys 
 fn digit_snapshot_never_borrows_the_next_owners_unrestricted_region() {
     let (state, _rx) = wheel_state();
     let controls = &state.controls;
-    controls.publish_digits(Some(purchase_keys(4, 11, Some(ITEM_RECT))));
+    controls.set_scene(scene([purchase_keys(4, 11, Some(ITEM_RECT))]));
     let outside = PhysicalPoint { x: 0, y: 0 };
     assert!(!ITEM_RECT.contains(outside));
-    let first = controls.digits_at(|| {
-        controls.publish_digits(Some(purchase_keys(2, 12, None)));
+    let first = controls.key_scene().unwrap().digit(1, false, || {
+        controls.set_scene(scene([purchase_keys(2, 12, None)]));
         Some(outside)
     });
     assert_eq!(first, None);
-    assert_eq!(controls.digits_at(|| None), Some((2, Purchase(12))));
+    assert_eq!(
+        controls.key_scene().unwrap().digit(1, false, || None),
+        Some(Purchase(12))
+    );
 }
 
 #[test]
@@ -248,14 +270,20 @@ fn digit_publication_preserves_the_owner_and_caps_the_count() {
         DigitTarget::Stash(73),
     ] {
         for count in 0..=u8::MAX {
-            controls.publish_digits(Some(DigitKeys {
-                count,
-                target,
-                region: None,
-            }));
+            controls.set_scene(scene([Surface {
+                digits: Some(Digits {
+                    count,
+                    target,
+                    needs_cursor: false,
+                }),
+                ..panel(SurfaceKind::Acquire, 73)
+            }]));
             assert_eq!(
-                controls.digits_at(|| panic!("전체 영역은 커서를 읽지 않는다")),
-                (count != 0).then_some((count, target))
+                controls
+                    .key_scene()
+                    .unwrap()
+                    .digit(1, false, || panic!("전체 영역은 커서를 읽지 않는다")),
+                (count != 0).then_some(target)
             );
             for row in [1, 9, 10] {
                 let index = u16::from(row) + 1;
@@ -277,34 +305,92 @@ fn digit_rect_lets_digits_through_once_the_cursor_leaves() {
     let controls = &state.controls;
     let inside = PhysicalPoint { x: -190, y: 60 };
     let outside = PhysicalPoint { x: 0, y: 0 };
-    controls.publish_digits(Some(purchase_keys(3, 17, Some(ITEM_RECT))));
+    controls.set_scene(scene([purchase_keys(3, 17, Some(ITEM_RECT))]));
     assert!(ITEM_RECT.contains(inside) && !ITEM_RECT.contains(outside));
-    assert_eq!(controls.digits_at(|| Some(inside)), Some((3, Purchase(17))));
-    assert_eq!(controls.digits_at(|| Some(outside)), None);
-    assert_eq!(controls.digits_at(|| None), None);
-    let held = controls.digits.write().unwrap();
-    assert_eq!(controls.digits_at(|| Some(inside)), None);
-    drop(held);
-    controls.publish_digits(Some(purchase_keys(3, 17, None)));
     assert_eq!(
-        controls.digits_at(|| Some(outside)),
-        Some((3, Purchase(17)))
+        controls
+            .key_scene()
+            .unwrap()
+            .digit(1, false, || Some(inside)),
+        Some(Purchase(17))
     );
+    assert_eq!(
+        controls
+            .key_scene()
+            .unwrap()
+            .digit(1, false, || Some(outside)),
+        None
+    );
+    assert_eq!(controls.key_scene().unwrap().digit(1, false, || None), None);
+    let held = controls.scene.write().unwrap();
+    assert!(controls.key_scene().is_none());
+    drop(held);
+    controls.set_scene(scene([purchase_keys(3, 17, None)]));
+    assert_eq!(
+        controls
+            .key_scene()
+            .unwrap()
+            .digit(1, false, || Some(outside)),
+        Some(Purchase(17))
+    );
+}
+
+#[test]
+fn a_closed_popup_cannot_take_a_fresh_flask_press_or_change_a_held_one() {
+    let (controls, rx) = short_long_keyboard();
+    controls.set_scene(scene([purchase_keys(1, 11, None)]));
+    assert!(key_input(2, true, 10));
+    assert_eq!(
+        rx.try_recv(),
+        Ok(HookEvent::Digit {
+            row: 1,
+            target: Purchase(11)
+        })
+    );
+
+    controls.set_scene(scene([]));
+    assert!(key_input(2, false, 11));
+    assert!(!key_input(2, true, 12));
+    controls.set_scene(scene([purchase_keys(1, 12, None)]));
+    assert!(!key_input(2, true, 13));
+    assert!(!key_input(2, false, 14));
+    assert!(rx.is_empty());
+
+    let writing = controls.scene.write().unwrap();
+    assert!(!key_input(2, true, 15));
+    drop(writing);
+    assert!(!key_input(2, false, 16));
+    assert!(rx.is_empty());
+    assert!(key_input(2, true, 17));
+    assert_eq!(
+        rx.try_recv(),
+        Ok(HookEvent::Digit {
+            row: 1,
+            target: Purchase(12)
+        })
+    );
+    assert!(key_input(2, false, 18));
 }
 
 #[test]
 fn cursor_lookup_runs_after_releasing_the_digit_lock() {
     let (state, _rx) = wheel_state();
     let controls = &state.controls;
-    controls.publish_digits(Some(purchase_keys(3, 17, Some(ITEM_RECT))));
+    controls.set_scene(scene([purchase_keys(3, 17, Some(ITEM_RECT))]));
     let inside = PhysicalPoint { x: -190, y: 60 };
-    let actual = controls.digits_at(|| {
-        assert!(controls.digits.try_write().is_ok());
-        controls.publish_digits(Some(purchase_keys(4, 19, Some(LINKS_RECT))));
+    let actual = controls.key_scene().unwrap().digit(1, false, || {
+        assert!(controls.scene.try_write().is_ok());
+        controls.set_scene(scene([purchase_keys(4, 19, Some(LINKS_RECT))]));
         Some(inside)
     });
-    assert_eq!(actual, Some((3, Purchase(17))));
-    assert_eq!(controls.digits_at(|| Some(inside)), None);
+    assert_eq!(actual, Some(Purchase(17)));
+    assert_eq!(
+        controls
+            .key_scene()
+            .unwrap()
+            .digit(1, false, || Some(inside)),
+        None
+    );
 }
 
 #[test]
@@ -343,10 +429,14 @@ fn item_menu_preparation_waits_for_install_and_leaves_input_unchanged_until_arme
     assert!(rx.try_recv().is_err());
 
     menu.activate(41, ITEM_RECT);
+    controls.set_scene(scene([panel(SurfaceKind::ItemMenu, 41)]));
     assert!(!mouse_input(WM_LBUTTONDOWN, 0, 0));
     assert_eq!(rx.try_recv(), Ok(HookEvent::DismissItemMenu { id: 41 }));
     assert!(key_input(0x01, true, 103));
-    assert_eq!(rx.try_recv(), Ok(HookEvent::DismissItemMenu { id: 41 }));
+    assert_eq!(
+        rx.try_recv(),
+        Ok(HookEvent::Close(panel(SurfaceKind::ItemMenu, 41).id))
+    );
 
     menu.clear();
     with_state(|state| {
@@ -383,12 +473,18 @@ fn outside_click_notifies_and_passes_to_game() {
 fn a_menu_without_a_rect_ignores_clicks_and_closes_on_escape() {
     let (controls, rx) = short_long_keyboard();
     controls.item_menu.activate(41, ITEM_RECT);
+    controls.set_scene(scene([panel(SurfaceKind::ItemMenu, 41)]));
     controls.item_menu.clear();
+    controls.set_scene(scene([]));
     controls.item_menu.activate(42, None::<PhysicalRect>);
+    controls.set_scene(scene([panel(SurfaceKind::ItemMenu, 42)]));
     assert!(!mouse_input(WM_LBUTTONDOWN, 0, 0));
     assert!(rx.is_empty());
     key_input(ESC_SCAN, true, 100);
-    assert_eq!(rx.try_recv(), Ok(HookEvent::DismissItemMenu { id: 42 }));
+    assert_eq!(
+        rx.try_recv(),
+        Ok(HookEvent::Close(panel(SurfaceKind::ItemMenu, 42).id))
+    );
 }
 
 #[test]
@@ -409,16 +505,26 @@ fn escape_closes_only_the_menu_and_the_next_one_works_as_before() {
     let (controls, rx) = short_long_keyboard();
     let token = store_mode(&controls.mode, Mode::Wheel);
     controls.item_menu.activate(41, ITEM_RECT);
+    controls.set_scene(scene([panel(SurfaceKind::ItemMenu, 41)]));
     assert!(key_input(0x01, true, 100), "게임은 이 ESC를 받지 않는다");
-    assert_eq!(rx.try_recv(), Ok(HookEvent::DismissItemMenu { id: 41 }));
+    assert_eq!(
+        rx.try_recv(),
+        Ok(HookEvent::Close(panel(SurfaceKind::ItemMenu, 41).id))
+    );
     controls.item_menu.clear();
+    controls.set_scene(scene([]));
     controls.item_menu.activate(42, ITEM_RECT);
+    controls.set_scene(scene([panel(SurfaceKind::ItemMenu, 42)]));
     assert!(key_input(0x01, true, 101));
     assert!(key_input(0x01, false, 102));
     assert!(rx.try_recv().is_err());
     assert!(key_input(0x01, true, 103));
     controls.item_menu.clear();
-    assert_eq!(rx.try_recv(), Ok(HookEvent::DismissItemMenu { id: 42 }));
+    controls.set_scene(scene([]));
+    assert_eq!(
+        rx.try_recv(),
+        Ok(HookEvent::Close(panel(SurfaceKind::ItemMenu, 42).id))
+    );
     assert!(key_input(0x01, false, 104));
     assert!(key_input(0x01, true, 105));
     assert_eq!(
@@ -459,6 +565,7 @@ fn full_action_queue_still_ends_wheel_and_retries_the_latest_epoch() {
 fn modified_escape_and_background_input_do_not_dismiss() {
     let (controls, rx) = short_long_keyboard();
     controls.item_menu.activate(41, ITEM_RECT);
+    controls.set_scene(scene([panel(SurfaceKind::ItemMenu, 41)]));
     for modifier in [0x1d, 0x2a, 0x38, 0x15b] {
         let _ = key_input(modifier, true, 100);
         assert!(!key_input(0x01, true, 101));
@@ -475,6 +582,7 @@ fn modified_escape_and_background_input_do_not_dismiss() {
 fn a_full_queue_leaves_the_menu_escape_to_the_game_and_ends_the_tree() {
     let (controls, _) = tree_keyboard();
     controls.item_menu.activate(41, ITEM_RECT);
+    controls.set_scene(scene([panel(SurfaceKind::ItemMenu, 41)]));
     let (tx, rx) = async_channel::bounded(1);
     tx.try_send(HookEvent::EscapeLongPress).unwrap();
     with_state(|s| s.tx = tx);
@@ -575,6 +683,7 @@ fn hold_opens_once_and_swallows_repeats_and_release() {
     with_state(|s| emit_deadlines(s, 350));
     assert_eq!(rx.try_recv(), Ok(HookEvent::EscapeLongPress));
     controls.escape_menu.activate(72, ITEM_RECT);
+    controls.set_scene(scene([panel(SurfaceKind::MenuWidget, 72)]));
     assert!(key_input(ESC_SCAN, true, 351));
     assert!(key_input(ESC_SCAN, false, 370));
     with_state(|s| {
@@ -600,13 +709,18 @@ fn release_at_the_deadline_opens_even_if_the_timer_has_not_run() {
 fn visible_escape_menu_only_dismisses_and_keeps_the_escape_pair() {
     let (controls, rx) = short_long_keyboard();
     controls.escape_menu.activate(72, ITEM_RECT);
+    controls.set_scene(scene([panel(SurfaceKind::MenuWidget, 72)]));
     assert!(!mouse_input(WM_RBUTTONDOWN, ITEM_RECT.x, ITEM_RECT.y));
     assert!(rx.try_recv().is_err());
     assert!(!mouse_input(WM_LBUTTONDOWN, 0, 0));
-    assert_eq!(rx.try_recv(), Ok(HookEvent::DismissEscapeMenu { id: 72 }));
+    assert_eq!(rx.try_recv(), Ok(HookEvent::ClickOutsideWidget { id: 72 }));
     assert!(key_input(ESC_SCAN, true, 100));
-    assert_eq!(rx.try_recv(), Ok(HookEvent::DismissEscapeMenu { id: 72 }));
+    assert_eq!(
+        rx.try_recv(),
+        Ok(HookEvent::Close(panel(SurfaceKind::MenuWidget, 72).id))
+    );
     controls.escape_menu.clear();
+    controls.set_scene(scene([]));
     assert!(key_input(ESC_SCAN, true, 120));
     assert!(key_input(ESC_SCAN, false, 130));
     with_state(|s| {
@@ -620,6 +734,7 @@ fn visible_escape_menu_only_dismisses_and_keeps_the_escape_pair() {
 fn gem_cut_alt_passes_to_game_and_escape_closes_only_the_panel() {
     let (controls, rx) = short_long_keyboard();
     controls.gem_cut.store(72, Ordering::Release);
+    controls.set_scene(scene([panel(SurfaceKind::GemCut, 72)]));
     assert!(!key_input(0x38, true, 90));
     assert_eq!(
         rx.try_recv(),
@@ -637,8 +752,12 @@ fn gem_cut_alt_passes_to_game_and_escape_closes_only_the_panel() {
         })
     );
     assert!(key_input(ESC_SCAN, true, 100));
-    assert_eq!(rx.try_recv(), Ok(HookEvent::GemCutEscape { id: 72 }));
+    assert_eq!(
+        rx.try_recv(),
+        Ok(HookEvent::Close(panel(SurfaceKind::GemCut, 72).id))
+    );
     controls.gem_cut.store(0, Ordering::Release);
+    controls.set_scene(scene([]));
     assert!(key_input(ESC_SCAN, true, 120));
     assert!(key_input(ESC_SCAN, false, 130));
     with_state(|s| {
@@ -727,18 +846,19 @@ fn stash_keys_take_shift_digits_and_space_and_observe_left_alt() {
 #[test]
 fn search_field_takes_typing_keys_only_while_it_is_published() {
     let (controls, rx) = short_long_keyboard();
-    let keys = TextKeys {
-        id: 51,
-        region: PhysicalRect {
+    let keys = text_panel(
+        SurfaceKind::CheatSheet,
+        51,
+        PhysicalRect {
             x: -100_000,
             y: -100_000,
             width: 200_000,
             height: 200_000,
         },
-    };
+    );
     // 검색칸을 누르기 전부터 누르던 키는 뗄 때까지 게임의 것이다.
     assert!(!key_input(0x11, true, 90));
-    controls.publish_text(Some(keys));
+    controls.set_scene(scene([keys]));
     assert!(!key_input(0x11, true, 91));
     assert!(!key_input(0x11, false, 92));
     for (scan, key) in [
@@ -750,37 +870,229 @@ fn search_field_takes_typing_keys_only_while_it_is_published() {
         (ESC_SCAN, TextKey::Escape),
     ] {
         assert!(key_input(scan, true, 100));
-        assert_eq!(rx.try_recv(), Ok(HookEvent::Text { id: 51, key }));
+        assert_eq!(
+            rx.try_recv(),
+            Ok(HookEvent::Text {
+                target: TextTarget::CheatSheet(51),
+                key
+            })
+        );
         assert!(key_input(scan, true, 101), "자동 반복도 막는다");
         if key == TextKey::Backspace {
-            assert_eq!(rx.try_recv(), Ok(HookEvent::Text { id: 51, key }));
+            assert_eq!(
+                rx.try_recv(),
+                Ok(HookEvent::Text {
+                    target: TextTarget::CheatSheet(51),
+                    key
+                })
+            );
         }
         // 누르는 동안 입력이 끝나도 뗌이 게임으로 새지 않는다.
-        controls.publish_text(None);
+        controls.set_scene(scene([]));
         assert!(key_input(scan, false, 102));
         assert!(rx.try_recv().is_err());
-        controls.publish_text(Some(keys));
+        controls.set_scene(scene([keys]));
     }
-    controls.publish_text(None);
+    controls.set_scene(scene([]));
     assert!(!key_input(0x14, true, 110));
     assert!(!key_input(0x14, false, 111));
     assert!(rx.try_recv().is_err());
 }
 
+/// 시험하는 컴퓨터의 커서가 어디 있든 안에 드는 영역.
+const EVERYWHERE: PhysicalRect = PhysicalRect {
+    x: -100_000,
+    y: -100_000,
+    width: 200_000,
+    height: 200_000,
+};
+
+#[test]
+fn a_modified_digit_goes_to_the_layout_behind_a_hovered_sheet() {
+    let (controls, rx) = short_long_keyboard();
+    let mut settings = Settings::default();
+    settings.hotkeys.toggle_guide = Some(exile_core::settings::Hotkey::parse("Ctrl+2").unwrap());
+    with_state(|s| {
+        s.dispatcher = Dispatcher::new(
+            build_tables(&settings, crate::keys::resolve).unwrap(),
+            1000,
+            200,
+            200,
+        );
+    });
+    let digits = |target, needs_cursor| {
+        Some(Digits {
+            count: 3,
+            target,
+            needs_cursor,
+        })
+    };
+    controls.set_scene(scene([
+        Surface {
+            digits: digits(DigitTarget::Layout(11), false),
+            ..panel(SurfaceKind::Layout, 11)
+        },
+        Surface {
+            rect: EVERYWHERE,
+            digits: digits(DigitTarget::CheatSheet(12), true),
+            ..panel(SurfaceKind::CheatSheet, 12)
+        },
+    ]));
+    let digit = |target| Ok(HookEvent::Digit { row: 1, target });
+
+    assert!(!key_input(0x2a, true, 100));
+    assert!(key_input(2, true, 101));
+    assert_eq!(rx.try_recv(), digit(DigitTarget::Layout(11)));
+    assert!(key_input(2, true, 102), "자동 반복도 막는다");
+    assert!(key_input(2, false, 103));
+    // 배치도에 없는 번호는 뒤 창으로 넘기지 않고 게임에 보낸다.
+    assert!(!key_input(5, true, 104));
+    assert!(!key_input(5, false, 105));
+    assert!(!key_input(0x2a, false, 106));
+    assert!(rx.is_empty());
+
+    assert!(key_input(2, true, 110));
+    assert_eq!(rx.try_recv(), digit(DigitTarget::CheatSheet(12)));
+    assert!(key_input(2, false, 111));
+
+    assert!(!key_input(0x1d, true, 120));
+    assert!(key_input(3, true, 121));
+    expect_action(&rx, ActionKey::ToggleGuide, ActionPhase::Press);
+}
+
+#[test]
+fn an_escape_held_while_a_scene_is_written_still_ends_as_usual() {
+    let (controls, rx) = short_long_keyboard();
+    assert!(key_input(ESC_SCAN, true, 100));
+    let writing = controls.scene.write().unwrap();
+    assert!(key_input(ESC_SCAN, false, 130));
+    drop(writing);
+    with_state(|s| {
+        assert_eq!(s.pending_key_taps.len(), 1, "짧은 ESC는 게임에 다시 보낸다");
+        s.pending_key_taps.clear();
+    });
+    assert!(rx.is_empty());
+
+    assert!(key_input(ESC_SCAN, true, 500));
+    let writing = controls.scene.write().unwrap();
+    with_state(|s| emit_deadlines(s, 750));
+    drop(writing);
+    assert_eq!(rx.try_recv(), Ok(HookEvent::EscapeLongPress));
+    assert!(key_input(ESC_SCAN, false, 760));
+}
+
+#[test]
+fn an_escape_pressed_after_a_window_closed_is_not_held_back_by_that_window() {
+    let (controls, rx) = short_long_keyboard();
+    let cut = panel(SurfaceKind::GemCut, 72);
+    for (time, long) in [(100, false), (1000, true)] {
+        controls.set_scene(scene([cut]));
+        assert!(key_input(ESC_SCAN, true, time));
+        assert_eq!(rx.try_recv(), Ok(HookEvent::Close(cut.id)));
+        assert!(key_input(ESC_SCAN, false, time + 10));
+
+        controls.set_scene(scene([]));
+        assert!(key_input(ESC_SCAN, true, time + 100));
+        let writing = controls.scene.write().unwrap();
+        if long {
+            with_state(|s| emit_deadlines(s, time + 350));
+        } else {
+            assert!(key_input(ESC_SCAN, false, time + 130));
+        }
+        drop(writing);
+        if long {
+            assert_eq!(rx.try_recv(), Ok(HookEvent::EscapeLongPress));
+        } else {
+            with_state(|s| {
+                assert_eq!(s.pending_key_taps.len(), 1, "게임이 ESC를 받는다");
+                s.pending_key_taps.clear();
+            });
+        }
+        assert!(rx.is_empty());
+    }
+}
+
+#[test]
+fn a_field_being_typed_in_takes_digits_and_escape_before_the_front_window() {
+    let (controls, rx) = short_long_keyboard();
+    // 시세 창은 커서를 가리지 않으므로 검색칸보다 앞에 있어도 검색칸이 커서 아래다.
+    let stash = Surface {
+        digits: Some(Digits {
+            count: 5,
+            target: DigitTarget::Stash(90),
+            needs_cursor: false,
+        }),
+        ..panel(SurfaceKind::Stash, 90)
+    };
+    for (field, target) in [
+        (
+            text_panel(SurfaceKind::QuickNote, 60, ITEM_RECT),
+            TextTarget::QuickNote(60),
+        ),
+        (
+            text_panel(SurfaceKind::CheatSheet, 61, EVERYWHERE),
+            TextTarget::CheatSheet(61),
+        ),
+        (
+            text_panel(SurfaceKind::Anoints, 62, EVERYWHERE),
+            TextTarget::Anoints(62),
+        ),
+    ] {
+        controls.set_scene(scene([field, stash]));
+        for (scan, key) in [(2, TextKey::Char('1')), (ESC_SCAN, TextKey::Escape)] {
+            assert!(key_input(scan, true, 100));
+            assert_eq!(rx.try_recv(), Ok(HookEvent::Text { target, key }));
+            assert!(key_input(scan, false, 101));
+        }
+        assert!(rx.is_empty());
+    }
+}
+
+#[test]
+fn held_backspace_does_not_edit_the_replacement_field() {
+    let (controls, rx) = short_long_keyboard();
+    let rect = EVERYWHERE;
+    controls.set_scene(scene([text_panel(SurfaceKind::CheatSheet, 51, rect)]));
+    assert!(key_input(0x0e, true, 100));
+    assert_eq!(
+        rx.try_recv(),
+        Ok(HookEvent::Text {
+            target: TextTarget::CheatSheet(51),
+            key: TextKey::Backspace
+        })
+    );
+    controls.set_scene(scene([text_panel(SurfaceKind::Anoints, 52, rect)]));
+    assert!(key_input(0x0e, true, 101));
+    assert!(key_input(0x0e, false, 102));
+    assert!(rx.is_empty());
+    assert!(key_input(0x0e, true, 103));
+    assert_eq!(
+        rx.try_recv(),
+        Ok(HookEvent::Text {
+            target: TextTarget::Anoints(52),
+            key: TextKey::Backspace
+        })
+    );
+    assert!(key_input(0x0e, false, 104));
+}
+
 #[test]
 fn search_field_needs_the_cursor_inside_its_window() {
     let (controls, _rx) = short_long_keyboard();
-    controls.publish_text(Some(TextKeys {
-        id: 51,
-        region: ITEM_RECT,
-    }));
+    controls.set_scene(scene([text_panel(SurfaceKind::CheatSheet, 51, ITEM_RECT)]));
     let inside = PhysicalPoint { x: -190, y: 55 };
-    assert_eq!(controls.text_at(|| Some(inside)), Some(51));
     assert_eq!(
-        controls.text_at(|| Some(PhysicalPoint { x: 0, y: 0 })),
+        controls.key_scene().unwrap().text(|| Some(inside)),
+        Some(TextTarget::CheatSheet(51))
+    );
+    assert_eq!(
+        controls
+            .key_scene()
+            .unwrap()
+            .text(|| Some(PhysicalPoint { x: 0, y: 0 })),
         None
     );
-    assert_eq!(controls.text_at(|| None), None);
+    assert_eq!(controls.key_scene().unwrap().text(|| None), None);
 }
 
 #[test]
@@ -807,19 +1119,23 @@ fn quick_note_takes_the_keyboard_wherever_the_cursor_is_and_before_a_search_fiel
     let (controls, rx) = short_long_keyboard();
     // 입력칸을 열기 전부터 누르던 이동 키는 뗄 때까지 게임의 것이다.
     assert!(!key_input(0x11, true, 90));
-    controls.watch_quick_note(Some(60));
+    controls.set_scene(scene([text_panel(SurfaceKind::QuickNote, 60, ITEM_RECT)]));
     assert!(!key_input(0x11, true, 91));
     assert!(!key_input(0x11, false, 92));
-    let search = TextKeys {
-        id: 51,
-        region: PhysicalRect {
+    let search = text_panel(
+        SurfaceKind::CheatSheet,
+        51,
+        PhysicalRect {
             x: -100_000,
             y: -100_000,
             width: 200_000,
             height: 200_000,
         },
-    };
-    controls.publish_text(Some(search));
+    );
+    controls.set_scene(scene([
+        search,
+        text_panel(SurfaceKind::QuickNote, 60, ITEM_RECT),
+    ]));
     for (scan, key) in [
         (0x03, TextKey::Char('2')),
         (0x33, TextKey::Char(',')),
@@ -827,11 +1143,17 @@ fn quick_note_takes_the_keyboard_wherever_the_cursor_is_and_before_a_search_fiel
         (ESC_SCAN, TextKey::Escape),
     ] {
         assert!(key_input(scan, true, 100));
-        assert_eq!(rx.try_recv(), Ok(HookEvent::Text { id: 60, key }));
+        assert_eq!(
+            rx.try_recv(),
+            Ok(HookEvent::Text {
+                target: TextTarget::QuickNote(60),
+                key
+            })
+        );
         assert!(key_input(scan, false, 101));
     }
     let language = HookEvent::Text {
-        id: 60,
+        target: TextTarget::QuickNote(60),
         key: TextKey::Language,
     };
     let hangul = VK_HANGUL.0.into();
@@ -846,8 +1168,7 @@ fn quick_note_takes_the_keyboard_wherever_the_cursor_is_and_before_a_search_fiel
         assert!(virtual_key_input(hangul, 0x72, true, time, 0));
         assert_eq!(rx.try_recv(), Ok(language));
     }
-    controls.publish_text(None);
-    controls.watch_quick_note(None);
+    controls.set_scene(scene([]));
     assert!(!key_input(0x14, true, 130));
     assert!(!virtual_key_input(hangul, 0x72, true, 131, 0));
     assert!(rx.try_recv().is_err());
@@ -868,14 +1189,20 @@ fn quick_note_types_over_the_tree_and_its_own_shortcut_ends_it() {
             );
         });
         store_mode(&controls.mode, mode);
-        controls.watch_quick_note(Some(60));
+        controls.set_scene(scene([text_panel(SurfaceKind::QuickNote, 60, ITEM_RECT)]));
         for (scan, key) in [
             (0x31, TextKey::Char('n')),
             (0x10, TextKey::Char('q')),
             (ESC_SCAN, TextKey::Escape),
         ] {
             assert!(key_input(scan, true, 100));
-            assert_eq!(rx.try_recv(), Ok(HookEvent::Text { id: 60, key }));
+            assert_eq!(
+                rx.try_recv(),
+                Ok(HookEvent::Text {
+                    target: TextTarget::QuickNote(60),
+                    key
+                })
+            );
             assert!(key_input(scan, false, 101));
             assert!(rx.try_recv().is_err());
         }
@@ -952,84 +1279,94 @@ fn stash_key_needs_shift_or_ctrl_alone() {
 #[test]
 fn a_yielding_overlay_leaves_escape_to_the_tree_menu_and_search_field() {
     let (controls, rx) = short_long_keyboard();
-    controls.watch_overlay_escape(OverlayEscapes {
-        top: Some(42),
-        over_menus: None,
-    });
+    let sheet = panel(SurfaceKind::CheatSheet, 42);
+    controls.set_scene(scene([sheet]));
 
     controls.item_menu.activate(72, ITEM_RECT);
+    controls.set_scene(scene([sheet, panel(SurfaceKind::ItemMenu, 72)]));
     assert!(key_input(ESC_SCAN, true, 100));
-    assert_eq!(rx.try_recv(), Ok(HookEvent::DismissItemMenu { id: 72 }));
+    assert_eq!(
+        rx.try_recv(),
+        Ok(HookEvent::Close(panel(SurfaceKind::ItemMenu, 72).id))
+    );
     key_input(ESC_SCAN, false, 105);
     controls.item_menu.clear();
+    controls.set_scene(scene([sheet]));
 
     store_mode(&controls.mode, Mode::Tree);
     key_input(ESC_SCAN, true, 110);
     key_input(ESC_SCAN, false, 115);
     let seen: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
-    assert!(
-        !seen.contains(&HookEvent::OverlayEscape { id: 42 }),
-        "{seen:?}"
-    );
+    assert!(!seen.contains(&HookEvent::Close(sheet.id)), "{seen:?}");
     assert!(
         seen.contains(&HookEvent::ModeEnded(EndedMode::Tree)),
         "{seen:?}"
     );
 
-    controls.publish_text(Some(TextKeys {
-        id: 51,
-        region: PhysicalRect {
+    controls.set_scene(scene([text_panel(
+        SurfaceKind::CheatSheet,
+        51,
+        PhysicalRect {
             x: -100_000,
             y: -100_000,
             width: 200_000,
             height: 200_000,
         },
-    }));
+    )]));
     assert!(key_input(ESC_SCAN, true, 120));
     key_input(ESC_SCAN, false, 125);
     assert_eq!(
         rx.try_recv(),
         Ok(HookEvent::Text {
-            id: 51,
+            target: TextTarget::CheatSheet(51),
             key: TextKey::Escape
         })
     );
-    controls.publish_text(None);
+    controls.set_scene(scene([sheet]));
 
     assert!(key_input(ESC_SCAN, true, 130));
-    assert_eq!(rx.try_recv(), Ok(HookEvent::OverlayEscape { id: 42 }));
+    assert_eq!(rx.try_recv(), Ok(HookEvent::Close(sheet.id)));
     key_input(ESC_SCAN, false, 135);
 
-    // 뒤에 창고 시세가 함께 열려 있으면 메뉴 위에서는 그 창이 먼저다.
-    controls.watch_overlay_escape(OverlayEscapes {
-        top: Some(42),
-        over_menus: Some(41),
-    });
+    // 메뉴보다 뒤에 올린 시세 창은 메뉴 위에서도 ESC를 받는다.
+    let stash = panel(SurfaceKind::Stash, 41);
+    controls.set_scene(scene([stash, sheet]));
     assert!(key_input(ESC_SCAN, true, 140));
-    assert_eq!(rx.try_recv(), Ok(HookEvent::OverlayEscape { id: 42 }));
+    assert_eq!(rx.try_recv(), Ok(HookEvent::Close(sheet.id)));
     key_input(ESC_SCAN, false, 145);
     controls.item_menu.activate(72, ITEM_RECT);
+    controls.set_scene(scene([
+        Surface {
+            raised: 1,
+            ..panel(SurfaceKind::ItemMenu, 72)
+        },
+        stash,
+        sheet,
+    ]));
     assert!(key_input(ESC_SCAN, true, 150));
-    assert_eq!(rx.try_recv(), Ok(HookEvent::OverlayEscape { id: 41 }));
+    assert_eq!(rx.try_recv(), Ok(HookEvent::Close(stash.id)));
 }
 
 #[test]
 fn escape_closes_the_watched_overlay_after_the_escape_menu() {
     let (controls, rx) = short_long_keyboard();
-    controls.watch_overlay_escape(OverlayEscapes {
-        top: Some(41),
-        over_menus: Some(41),
-    });
+    let stash = panel(SurfaceKind::Stash, 41);
+    controls.set_scene(scene([stash]));
     controls.escape_menu.activate(72, ITEM_RECT);
+    controls.set_scene(scene([stash, panel(SurfaceKind::MenuWidget, 72)]));
     assert!(key_input(ESC_SCAN, true, 100));
-    assert_eq!(rx.try_recv(), Ok(HookEvent::DismissEscapeMenu { id: 72 }));
+    assert_eq!(
+        rx.try_recv(),
+        Ok(HookEvent::Close(panel(SurfaceKind::MenuWidget, 72).id))
+    );
     key_input(ESC_SCAN, false, 105);
     controls.escape_menu.clear();
+    controls.set_scene(scene([stash]));
     assert!(key_input(ESC_SCAN, true, 110));
-    assert_eq!(rx.try_recv(), Ok(HookEvent::OverlayEscape { id: 41 }));
+    assert_eq!(rx.try_recv(), Ok(HookEvent::Close(stash.id)));
     key_input(ESC_SCAN, false, 115);
     // 감시를 끄면 짧은 Esc는 다른 창이 없을 때처럼 게임에 한 번 다시 보낸다.
-    controls.watch_overlay_escape(OverlayEscapes::default());
+    controls.set_scene(scene([]));
     assert!(key_input(ESC_SCAN, true, 120));
     assert!(key_input(ESC_SCAN, false, 130));
     with_state(|s| {
@@ -1095,7 +1432,7 @@ fn losing_hook_releases_an_open_hint_without_replaying_the_abandoned_press() {
 fn full_action_queue_passes_new_key_presses_until_release() {
     for scan in [0x3d, 0x3a, 0x0f, ESC_SCAN, 2] {
         let (controls, _) = short_long_keyboard();
-        controls.publish_digits(Some(purchase_keys(1, 73, None)));
+        controls.set_scene(scene([purchase_keys(1, 73, None)]));
         let (tx, rx) = async_channel::bounded(1);
         let filler = HookEvent::DismissItemMenu { id: 1 };
         tx.try_send(filler).unwrap();
@@ -1105,6 +1442,7 @@ fn full_action_queue_passes_new_key_presses_until_release() {
         assert_eq!(rx.try_recv(), Ok(filler));
         if scan == ESC_SCAN {
             controls.escape_menu.activate(42, ITEM_RECT);
+            controls.set_scene(scene([panel(SurfaceKind::MenuWidget, 42)]));
         }
         assert!(!key_input(scan, true, 101));
         with_state(|s| emit_deadlines(s, 1200));
@@ -1338,6 +1676,7 @@ fn modified_escape_does_not_start_a_hold_or_dismiss_the_widget() {
     for id in [None, Some(72)] {
         if let Some(id) = id {
             controls.escape_menu.activate(id, ITEM_RECT);
+            controls.set_scene(scene([panel(SurfaceKind::MenuWidget, id)]));
         }
         for modifier in [0x1d, 0x2a, 0x38, 0x15b] {
             let _ = key_input(modifier, true, 100);
@@ -1401,8 +1740,12 @@ fn menu_widget_key_replaces_the_escape_long_press() {
     expect_action(&rx, ActionKey::MenuWidget, ActionPhase::Release);
 
     controls.escape_menu.activate(72, ITEM_RECT);
+    controls.set_scene(scene([panel(SurfaceKind::MenuWidget, 72)]));
     assert!(key_input(ESC_SCAN, true, 600));
-    assert_eq!(rx.try_recv(), Ok(HookEvent::DismissEscapeMenu { id: 72 }));
+    assert_eq!(
+        rx.try_recv(),
+        Ok(HookEvent::Close(panel(SurfaceKind::MenuWidget, 72).id))
+    );
 }
 
 #[test]
@@ -1450,7 +1793,7 @@ fn tree_keyboard() -> (Arc<Controls>, async_channel::Receiver<HookEvent>) {
 #[test]
 fn tree_ascendancy_takes_precedence_over_active_acquire_digits() {
     let (controls, rx) = tree_keyboard();
-    controls.publish_digits(Some(purchase_keys(5, 73, None)));
+    controls.set_scene(scene([purchase_keys(5, 73, None)]));
     for row in 1..=4 {
         let scan = u16::from(row) + 1;
         assert!(key_input(scan, true, 100));
@@ -1780,10 +2123,7 @@ fn full_action_queue_escape_still_invalidates_pending_tree_open() {
     // 닫을 창이 열려 있어도 ESC가 게임으로 가면 트리가 닫힌다.
     for watched in [None, Some(42)] {
         let (controls, _) = short_long_keyboard();
-        controls.watch_overlay_escape(OverlayEscapes {
-            top: watched,
-            over_menus: None,
-        });
+        controls.set_scene(scene(watched.map(|id| panel(SurfaceKind::CheatSheet, id))));
         let ticket = controls.mode.load(Ordering::Acquire);
         let (tx, rx) = async_channel::bounded(1);
         let filler = HookEvent::DismissItemMenu { id: 1 };
@@ -1824,12 +2164,9 @@ fn escape_the_text_field_could_not_take_closes_the_tree_like_any_other() {
             short_long_keyboard()
         };
         if note {
-            controls.watch_quick_note(Some(51));
+            controls.set_scene(scene([text_panel(SurfaceKind::QuickNote, 51, ITEM_RECT)]));
         } else {
-            controls.publish_text(Some(TextKeys {
-                id: 51,
-                region: everywhere,
-            }));
+            controls.set_scene(scene([text_panel(SurfaceKind::CheatSheet, 51, everywhere)]));
         }
         let ticket = controls.mode.load(Ordering::Acquire);
         let (tx, _rx) = async_channel::bounded(1);
@@ -1868,12 +2205,17 @@ fn tree_mode_ends_on_esc_passed_to_game() {
 fn escape_closes_the_item_menu_before_the_tree() {
     let (controls, rx) = tree_keyboard();
     controls.item_menu.activate(41, ITEM_RECT);
+    controls.set_scene(scene([panel(SurfaceKind::ItemMenu, 41)]));
 
     assert!(key_input(ESC_SCAN, true, 100));
-    assert_eq!(rx.try_recv(), Ok(HookEvent::DismissItemMenu { id: 41 }));
+    assert_eq!(
+        rx.try_recv(),
+        Ok(HookEvent::Close(panel(SurfaceKind::ItemMenu, 41).id))
+    );
     assert!(rx.is_empty(), "게임의 트리가 열려 있으므로 도식도 남는다");
     assert_eq!(load_mode(&controls.mode), Mode::Tree);
     controls.item_menu.clear();
+    controls.set_scene(scene([]));
     assert!(key_input(ESC_SCAN, false, 101));
 
     assert!(!key_input(ESC_SCAN, true, 102));
@@ -2361,6 +2703,7 @@ fn tree_mouse_keeps_hook_until_both_blocked_buttons_are_up() {
 fn reconcile_clears_released_keys_and_keeps_held_ownership() {
     let (mut state, _) = wheel_state();
     let d = &mut state.dispatcher;
+    let count = std::cell::Cell::new(1);
     let key = |d: &mut Dispatcher, index, pressed, time| {
         d.on_key(
             KeyEvent {
@@ -2369,6 +2712,11 @@ fn reconcile_clears_released_keys_and_keeps_held_ownership() {
                 time,
                 injected: false,
                 ours: false,
+                digit: scene([purchase_keys(count.get(), 73, None)]).digit(
+                    (index as u8).wrapping_sub(1),
+                    false,
+                    || None,
+                ),
             },
             true,
             Mode::Default,
@@ -2377,7 +2725,6 @@ fn reconcile_clears_released_keys_and_keeps_held_ownership() {
         )
         .unwrap()
     };
-    d.set_digits(Some((1, Purchase(73))));
     assert!(key(d, 2, true, 10).consume);
     assert!(!key(d, 3, true, 10).consume);
     assert!(!key(d, 4, true, 10).consume);
@@ -2392,7 +2739,7 @@ fn reconcile_clears_released_keys_and_keeps_held_ownership() {
     }
 
     assert_eq!(d.next_deadline(20), None);
-    d.set_digits(Some((4, Purchase(73))));
+    count.set(4);
     let repeat = key(d, 2, true, 30);
     assert!(repeat.consume && repeat.digit.is_none());
     assert!(key(d, 2, false, 31).consume);
@@ -2524,7 +2871,7 @@ fn scan_mapping_preserves_modifier_sides_and_extended_keys() {
 #[ignore = "대화형 데스크톱 필요: 실제 전역 키보드 훅 설치"]
 fn missed_control_release_during_hook_gap_does_not_modify_digits() {
     let (controls, rx) = short_long_keyboard();
-    controls.publish_digits(Some(purchase_keys(1, 73, None)));
+    controls.set_scene(scene([purchase_keys(1, 73, None)]));
     assert!(!key_input(0x1d, true, 10));
     with_state(|s| {
         record_key_install(&s.stats, Some(1428));
@@ -2764,7 +3111,7 @@ fn dropped_foreground_return_replays_after_loss_used_last_queue_slot() {
 #[ignore = "대화형 데스크톱 필요: 실제 전역 키보드 훅 설치"]
 fn held_ctrl_survives_focus_loss_and_return_before_popup_digit() {
     let (controls, rx) = short_long_keyboard();
-    controls.publish_digits(Some(purchase_keys(1, 73, None)));
+    controls.set_scene(scene([purchase_keys(1, 73, None)]));
     assert!(!key_input(0x1d, true, 10));
     with_state(|s| {
         set_foreground(s, false);
@@ -2794,7 +3141,7 @@ fn held_ctrl_survives_focus_loss_and_return_before_popup_digit() {
 fn keyboard_observes_popup_open_and_close_without_a_message_pump_turn() {
     let (controls, rx) = short_long_keyboard();
     assert!(!key_input(3, true, 1));
-    controls.publish_digits(Some(purchase_keys(2, 73, None)));
+    controls.set_scene(scene([purchase_keys(2, 73, None)]));
     assert!(!key_input(3, false, 2));
     assert!(key_input(2, true, 10));
     assert_eq!(
@@ -2804,7 +3151,7 @@ fn keyboard_observes_popup_open_and_close_without_a_message_pump_turn() {
             target: Purchase(73)
         })
     );
-    controls.publish_digits(None);
+    controls.set_scene(scene([]));
     assert!(key_input(2, false, 20));
     assert!(!key_input(2, true, 30));
     assert!(rx.try_recv().is_err());
@@ -3171,7 +3518,7 @@ fn overlapping_key_keeps_passing_until_its_own_release() {
 fn overlapping_digit_never_turns_a_repeat_into_a_second_purchase() {
     for injected_first in [false, true] {
         let (controls, rx) = short_long_keyboard();
-        controls.publish_digits(Some(purchase_keys(1, 73, None)));
+        controls.set_scene(scene([purchase_keys(1, 73, None)]));
         let send = |injected, pressed| send_key(2, injected, pressed);
         assert!(send(injected_first, true));
         assert!(!send(!injected_first, true));
@@ -3220,7 +3567,7 @@ fn reentrant_down_passes_until_release_even_after_an_old_release_in_the_same_gap
 #[test]
 fn missed_modifier_down_still_modifies_the_next_digit() {
     let (controls, rx) = short_long_keyboard();
-    controls.publish_digits(Some(purchase_keys(1, 73, None)));
+    controls.set_scene(scene([purchase_keys(1, 73, None)]));
     with_state(|_| assert!(!key_input(0x1d, true, 100)));
     assert!(!key_input(2, true, 101));
     assert!(!key_input(2, false, 102));
@@ -3276,7 +3623,7 @@ fn modifier_tapped_during_reentry_still_suppresses_escape_replay() {
 #[test]
 fn reentrant_injected_release_ends_only_its_own_press() {
     let (controls, rx) = short_long_keyboard();
-    controls.publish_digits(Some(purchase_keys(1, 73, None)));
+    controls.set_scene(scene([purchase_keys(1, 73, None)]));
     assert!(injected_key(2, true));
     with_state(|_| assert!(!injected_key(2, false)));
     assert!(key_input(2, true, 110));
@@ -3289,7 +3636,7 @@ fn reentrant_injected_release_ends_only_its_own_press() {
 fn missed_modifier_release_cannot_change_the_next_digit() {
     for scan in [0x1d, 0x11d, 0x2a, 0x36, 0x38, 0x138, 0x15b, 0x15c] {
         let (controls, rx) = short_long_keyboard();
-        controls.publish_digits(Some(purchase_keys(1, 73, None)));
+        controls.set_scene(scene([purchase_keys(1, 73, None)]));
         assert!(!key_input(scan, true, 100));
         with_state(|_| assert!(!key_input(scan, false, 101)));
         assert!(key_input(2, true, 102), "{scan:#x}");
@@ -3334,7 +3681,7 @@ fn missed_last_alt_release_restores_tree_and_gem_cut() {
 fn injected_modifier_pair_does_not_lift_a_physical_modifier() {
     for scan in [0x1d, 0x2a, 0x38] {
         let (controls, rx) = short_long_keyboard();
-        controls.publish_digits(Some(purchase_keys(1, 73, None)));
+        controls.set_scene(scene([purchase_keys(1, 73, None)]));
         assert!(!key_input(scan, true, 100));
         injected_pair(scan);
         assert!(!key_input(2, true, 110), "{scan:#x}");
@@ -3770,18 +4117,14 @@ fn scene(surfaces: impl IntoIterator<Item = Surface>) -> Arc<Scene> {
 }
 fn links(takes: bool) -> Surface {
     Surface {
-        id: LINKS_ID,
-        rect: LINKS_RECT,
-        raised: 2,
         wheel: Wheel::Sets { takes },
+        ..Surface::new(LINKS_ID, LINKS_RECT, 2)
     }
 }
 fn note(rect: PhysicalRect, index: usize) -> Surface {
     Surface {
-        id: NOTE_ID,
-        rect,
-        raised: 1,
         wheel: Wheel::Note { index },
+        ..Surface::new(NOTE_ID, rect, 1)
     }
 }
 fn front(kind: SurfaceKind, rect: PhysicalRect) -> Surface {
