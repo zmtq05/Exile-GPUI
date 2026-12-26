@@ -2357,8 +2357,9 @@ fn stash_frame() -> Frame {
         .collect();
     let mut league = exile_core::stash_ninja::LeagueLine::default();
     league.text = "견본 리그(12분 전)".into();
-    let row = |label: &str, price: &str, hovered| BookmarkRow {
-        label: label.into(),
+    let row = |count, name: &str, price: &str, hovered| BookmarkRow {
+        name: name.into(),
+        label: format!("{count}x {name}"),
         price: price.into(),
         hovered,
     };
@@ -2386,10 +2387,11 @@ fn stash_frame() -> Frame {
             y: 880,
             width: 300,
             set: 1,
-            rows: vec![
-                row("3x 견본 오브", "405", false),
-                row("12x 견본 조각", "288", true),
-            ],
+            rows: [
+                row(3, "견본 오브", "405", false),
+                row(12, "견본 조각", "288", true),
+            ]
+            .into(),
             price_width: 80,
             total: Some("693".into()),
             regex: Some(Rect {
@@ -2399,8 +2401,8 @@ fn stash_frame() -> Frame {
                 height: 22,
             }),
         }),
-        height: 1080,
-        offset: (0, 0),
+        profile_bar: (333, 777),
+        profile_column: 66,
         font: 16.,
         text_color: 0x000000,
         fill_color: 0x00FF00,

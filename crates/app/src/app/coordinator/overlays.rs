@@ -908,6 +908,7 @@ mod tests {
                 height: 60,
             },
             raised,
+            true,
         )
     }
 

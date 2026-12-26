@@ -1069,6 +1069,41 @@ fn regex_box_stays_when_the_total_is_zero() {
 }
 
 #[test]
+fn profile_bar_clears_foldered_essences_even_on_hover() {
+    let layout = Layout::poe1();
+    let tab = layout.tab(Tab::Essences).unwrap();
+    let size = PhysicalSize {
+        width: 1280,
+        height: 720,
+    };
+    let render = |in_folder, hover: Option<&str>, enabled| {
+        let config = TabConfig {
+            in_folder,
+            ..TabConfig::new(Game::Poe1)
+        };
+        let open = OpenTab::new(&layout, tab, size, false, &config);
+        let profiles =
+            std::array::from_fn(|i| Profile::new(None, None, (i < enabled).then_some(Unit::Chaos)));
+        frame(Scene {
+            mode: Mode::Prices(Some(0)),
+            hover: hover.map(|name| index_of(&open, name)),
+            app_font: 22,
+            prices: &|_| Ok(Price::default()),
+            ..scene(&open, &profiles, &StashNinjaSettings::default())
+        })
+    };
+    assert_eq!(render(false, None, 5).profile_bar, (112, 503));
+    // 한 칸짜리 막대는 마지막 줄의 빈 공간에 들어간다.
+    assert_eq!(render(true, None, 1).profile_bar, (200, 503));
+    let f = render(true, None, 5);
+    let doubt = f.badges.iter().find(|b| b.x == 128 && b.y == 495).unwrap();
+    assert_eq!(f.profile_bar, (112, doubt.y + f.small_line()));
+    let hovered = render(true, Some("deafening essence of greed"), 5);
+    assert_eq!(hovered.badges.len(), 1);
+    assert_eq!(hovered.profile_bar, f.profile_bar);
+}
+
+#[test]
 fn bookmark_title_clears_essence_badges_without_moving_on_hover() {
     let layout = Layout::poe1();
     let tab = layout.tab(Tab::Essences).unwrap();

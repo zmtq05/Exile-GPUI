@@ -175,7 +175,7 @@ pub struct BookmarkPanel {
     pub width: i32,
     /// 1부터 센다.
     pub set: usize,
-    pub rows: Vec<BookmarkRow>,
+    pub rows: Arc<[BookmarkRow]>,
     /// 가격 칸의 너비. 합계와 정규식 칸이 이 너비에 맞춰 선다.
     pub price_width: i32,
     /// 두 줄 이상이고 목록이 화면 아래로 넘치지 않을 때의 합계(변동률이면 평균).
@@ -186,6 +186,7 @@ pub struct BookmarkPanel {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct BookmarkRow {
+    pub name: String,
     pub label: String,
     pub price: String,
     pub hovered: bool,
@@ -249,8 +250,8 @@ pub struct Frame {
     pub league: LeagueLine,
     pub detail: Option<Detail>,
     pub bookmarks: Option<BookmarkPanel>,
-    pub height: i32,
-    pub offset: (i32, i32),
+    pub profile_bar: (i32, i32),
+    pub profile_column: i32,
     pub font: f32,
     /// 상류 배지 색 1·2: 글자와 배경. 고른 하위 탭 버튼과 프로필 칸도 이 색을 쓴다.
     pub text_color: u32,
@@ -282,6 +283,18 @@ impl Frame {
 
     pub fn line(&self) -> i32 {
         line_height(self.font)
+    }
+
+    // 커서가 움직여도 막대와 목록이 흔들리지 않도록 모든 아이템 칸을 본다.
+    fn panel_y(&self, open: &OpenTab, x: i32, width: i32) -> i32 {
+        let y = (f64::from(open.height) * 0.8) as i32 + open.offset.1
+            - self.profile_column
+            - self.line();
+        open.slots
+            .iter()
+            .filter(|s| s.item_name().is_some() && s.x < x + width && s.x + s.width > x)
+            .map(|s| s.y + s.height)
+            .fold(y, i32::max)
     }
 }
 
@@ -343,8 +356,8 @@ pub fn frame(scene: Scene<'_>) -> Frame {
         league,
         detail: None,
         bookmarks: None,
-        height: open.height,
-        offset: open.offset,
+        profile_bar: (0, 0),
+        profile_column: panel_width(open.height) / 10,
         font,
         text_color: parse_hex_rgb(&s.text_color).unwrap_or_default(),
         fill_color: parse_hex_rgb(&s.background_color).unwrap_or_default(),
@@ -405,6 +418,15 @@ pub fn frame(scene: Scene<'_>) -> Frame {
             })
         })
         .collect();
+    let width = frame.profiles.len() as i32 * frame.profile_column;
+    let center = open.offset.0 + panel_width(open.height) / 2;
+    // 북마크를 켜면 목록 오른쪽에서 시작한다.
+    let x = if bookmarks.is_some() {
+        center
+    } else {
+        center - width / 2
+    };
+    frame.profile_bar = (x, frame.panel_y(open, x, width));
     frame.bookmarks = bookmarks.map(|b| {
         let hovered = hover.and_then(|i| open.slots.get(i)?.item_name());
         bookmark_panel(open, b, unit, prices, names, hovered, &frame)
@@ -426,15 +448,7 @@ fn bookmark_panel(
 ) -> BookmarkPanel {
     let width = panel_width(open.height) / 2;
     let x = open.offset.0;
-    let y = (f64::from(open.height) * 0.8) as i32 + open.offset.1
-        - panel_width(open.height) / 10
-        - f.line();
-    let y = open
-        .slots
-        .iter()
-        .filter(|s| s.item_name().is_some() && s.x < x + width && s.x + s.width > x)
-        .map(|s| s.y + s.height)
-        .fold(y, i32::max);
+    let y = f.panel_y(open, x, width);
     let row = f.small_line();
     let ninja_id = |name: &str| {
         open.slots.iter().find_map(|s| match &s.kind {
@@ -467,8 +481,10 @@ fn bookmark_panel(
             }
             Err(_) => format!("{NO_PRICE} "),
         };
+        let local = names(name);
         rows.push(BookmarkRow {
-            label: format!("{count}x {}", names(name)),
+            label: format!("{count}x {local}"),
+            name: local,
             price,
             hovered: hovered == Some(name.as_str()),
         });
@@ -495,8 +511,9 @@ fn bookmark_panel(
         .map(|price| price.chars().count())
         .max()
         .unwrap_or(0);
+    // 긴 금액은 글자를 줄여 맞추고 정규식과 이름에 적어도 3/8을 남긴다.
     let price_width = ((longest as f32 * f.small_font() * 0.6).ceil() as i32)
-        .min(width * 3 / 4)
+        .min(width * 5 / 8)
         .max(width * 3 / 10);
     // 정규식은 이름으로 만들므로 합계와 상관없이 두 줄 이상이 다 보이면 둔다.
     let regex = (!full && rows.len() > 1).then(|| {
@@ -513,7 +530,7 @@ fn bookmark_panel(
         y,
         width,
         set: b.set + 1,
-        rows,
+        rows: rows.into(),
         price_width,
         total,
         regex,

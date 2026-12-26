@@ -1053,6 +1053,9 @@ fn shown_scene(
         };
         if surface.id.kind == SurfaceKind::StickyNote {
             let scale = game::dpi_scale(hwnd);
+            if surface.interactive {
+                surfaces.push(surface);
+            }
             surfaces.extend(note_surfaces(surface, &note_rows(), note_font, scale));
         } else {
             fixed_keys(&mut surface);
@@ -1060,7 +1063,7 @@ fn shown_scene(
         }
     }
     overlays.surfaces(&mut surfaces);
-    surfaces.extend(stash.surface());
+    stash.surfaces(&mut surfaces);
     Scene::new(surfaces)
 }
 
@@ -1097,6 +1100,7 @@ fn front_windows_keep_wheel_over_paged_note() {
         },
         rect,
         1,
+        false,
     );
     let note = note_surfaces(panel, &[(4, true)], 14, 1.25).next().unwrap();
     let at = note.rect.center();
@@ -1116,7 +1120,7 @@ fn front_windows_keep_wheel_over_paged_note() {
     ]
     .into_iter()
     .filter(|&kind| {
-        let front = Surface::new(SurfaceId { kind, opening: 2 }, rect, 2);
+        let front = Surface::new(SurfaceId { kind, opening: 2 }, rect, 2, true);
         let raised_note = Surface { raised: 3, ..note };
         assert_eq!(Scene::new(vec![front, raised_note]).wheel(at), turn);
         Scene::new(vec![front, note]).wheel(at) != WheelTo::Pass

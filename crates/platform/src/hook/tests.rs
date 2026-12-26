@@ -285,7 +285,7 @@ fn menu_watch_updates_the_active_hit_test_rect() {
 }
 
 fn panel(kind: SurfaceKind, opening: u64) -> Surface {
-    Surface::new(SurfaceId { kind, opening }, ITEM_RECT, opening)
+    Surface::new(SurfaceId { kind, opening }, ITEM_RECT, opening, true)
 }
 
 fn text_panel(kind: SurfaceKind, id: u64, rect: PhysicalRect) -> Surface {
@@ -4317,17 +4317,22 @@ fn scene(surfaces: impl IntoIterator<Item = Surface>) -> Arc<Scene> {
 fn links(takes: bool) -> Surface {
     Surface {
         wheel: Wheel::Sets { takes },
-        ..Surface::new(LINKS_ID, LINKS_RECT, 2)
+        ..Surface::new(LINKS_ID, LINKS_RECT, 2, true)
     }
 }
 fn note(rect: PhysicalRect, index: usize) -> Surface {
     Surface {
         wheel: Wheel::Note { index },
-        ..Surface::new(NOTE_ID, rect, 1)
+        ..Surface::new(NOTE_ID, rect, 1, false)
     }
 }
 fn front(kind: SurfaceKind, rect: PhysicalRect) -> Surface {
-    Surface::new(SurfaceId { kind, opening: 3 }, rect, 3)
+    Surface::new(
+        SurfaceId { kind, opening: 3 },
+        rect,
+        3,
+        kind != SurfaceKind::Stash,
+    )
 }
 fn acquire(rect: PhysicalRect, scrollable: bool) -> Surface {
     let mut popup = front(SurfaceKind::Acquire, rect);

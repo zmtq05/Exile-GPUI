@@ -27,6 +27,7 @@ fn digit_scene(count: u8, target: exile_core::input::scene::DigitTarget) -> Scen
             height: 10,
         },
         1,
+        true,
     );
     surface.digits = Some(Digits {
         count,

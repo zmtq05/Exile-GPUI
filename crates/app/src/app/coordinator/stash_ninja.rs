@@ -7,15 +7,15 @@ use crate::{
     poe_ninja,
     session::{NoticeLevel, UiNotice},
     stash_ninja::{self as sn, Frame, OpenTab},
-    ui::{stash_ninja::StashNinjaWindow, text_input::TextInputClipboard, theme},
+    ui::{stash_ninja::StashNinjaWindow, theme},
 };
-use exile_core::input::scene::{DigitTarget, Digits};
+use exile_core::input::scene::{DigitTarget, Digits, Surface};
 use exile_core::{
     game::Game,
     geometry::PhysicalPoint,
     stash_ninja::{
         GroupId, SlotKind, Tab, active_profile,
-        config::{Config, Edit, Scope, bookmark_regex},
+        config::{Config, Edit, Scope},
         view::{self, Mode},
     },
     state::store::to_json_bytes,
@@ -75,7 +75,7 @@ struct OpenStash {
 }
 
 impl StashState {
-    pub(super) fn surface(&self) -> Option<exile_core::input::scene::Surface> {
+    pub(super) fn surface(&self) -> Option<Surface> {
         let open = self.open.as_ref()?;
         let mut surface = open.window.surface()?;
         surface.digits = Some(Digits {
@@ -128,6 +128,15 @@ impl StashState {
         }
         self.suspended = tab;
         true
+    }
+
+    pub(super) fn surfaces(&self, out: &mut Vec<Surface>) {
+        out.extend(self.surface());
+        out.extend(
+            self.open
+                .as_ref()
+                .and_then(|open| open.window.button_surface()),
+        );
     }
 
     /// 상태 폴더처럼 게임마다 따로다. 읽기 전에도 그 게임의 기본 프로필로 그린다.
@@ -324,22 +333,28 @@ impl Coordinator {
         self.refresh_prices(cx, &[open.group], true);
         let frame = self.stash_frame(cx, &open, None);
         let foreground = || self.attached.as_ref().is_some_and(|a| a.in_foreground());
-        let window = match StashNinjaWindow::open(cx, rect, scale, frame, tab.raised, foreground) {
-            Ok(Some(window)) => window,
-            Ok(None) => {
-                // 게임이 다시 앞으로 오면 `resume_stash`가 연다.
-                self.stash.suspended = Some(tab);
-                self.sync_stash_settings(cx);
-                return;
-            }
-            Err(e) => {
-                log::warn!("보관함 시세 창: {e:#}");
-                self.windows
-                    .notices
-                    .push(overlay_open_failed(feature::STASH_PRICES));
-                return;
-            }
+        let tx = self.menu_tx.clone();
+        let on_copied = move |ok| {
+            let _ = tx.try_send(MenuInput::Stash(StashInput::RegexCopied(ok)));
         };
+        let window =
+            match StashNinjaWindow::open(cx, rect, scale, frame, tab.raised, foreground, on_copied)
+            {
+                Ok(Some(window)) => window,
+                Ok(None) => {
+                    // 게임이 다시 앞으로 오면 `resume_stash`가 연다.
+                    self.stash.suspended = Some(tab);
+                    self.sync_stash_settings(cx);
+                    return;
+                }
+                Err(e) => {
+                    log::warn!("보관함 시세 창: {e:#}");
+                    self.windows
+                        .notices
+                        .push(overlay_open_failed(feature::STASH_PRICES));
+                    return;
+                }
+            };
         let id = self.stash.allocate_id();
         let poll = self.poll_stash_cursor(cx, id);
         self.stash.opened(id, open, window, poll);
@@ -396,13 +411,6 @@ impl Coordinator {
             .and_then(|p| view::hover_at(&open.tab.slots, p, open.tab.height, open.tab.offset));
         let pressed = down && !open.down;
         open.down = down;
-        // 커서가 정규식 칸 위면 창이 클릭을 받아 상류처럼 게임에 넘기지 않는다.
-        let over_regex = open.window.track_cursor(cx, client, down);
-        if pressed && over_regex {
-            let tab = open.tab.id;
-            self.copy_stash_regex(cx, tab);
-            return;
-        }
         // 게임도 같은 클릭으로 하위 탭을 바꾼다. 창은 클릭을 통과시킨다.
         if pressed
             && let Some(i) = hover
@@ -502,7 +510,9 @@ impl Coordinator {
         };
         let frame = self.stash_frame(cx, &open.tab, open.hover);
         if let Some(open) = &mut self.stash.open {
-            open.window.update(cx, frame);
+            open.window.update(cx, frame, || {
+                self.attached.as_ref().is_some_and(|a| a.in_foreground())
+            });
         }
     }
 
@@ -583,34 +593,6 @@ impl Coordinator {
             }
         }
         self.redraw_stash(cx);
-    }
-
-    /// 상류 북마크 정규식을 클립보드에 넣는다. 한국어 클라이언트에서 맞도록 데이터 팩의
-    /// 한국어 이름을 쓴다.
-    fn copy_stash_regex(&mut self, cx: &mut AsyncApp, tab: Tab) {
-        let set = self.stash_bookmark_set(tab);
-        let names: Vec<String> = self.stash.config.tab(tab).bookmarks[set]
-            .keys()
-            .cloned()
-            .collect();
-        let pack = self
-            .model
-            .read_with(cx, |model, _| std::sync::Arc::clone(model.session.pack()));
-        let regex = bookmark_regex(
-            names
-                .iter()
-                .map(|n| exile_core::stash_ninja::local_name(&pack, n)),
-        );
-        // 설정 창의 복사와 같은 작업자에 넣어 요청 순서대로 쓴다. 먼저 고른 묶음이 늦게 끝나
-        // 나중 묶음을 덮지 않는다. 다른 프로그램이 클립보드를 잡고 있으면 실패할 수 있다.
-        let written = cx.update(|cx| TextInputClipboard::copy_text(regex, cx));
-        let tx = self.menu_tx.clone();
-        cx.background_executor()
-            .spawn(async move {
-                let copied = written.await;
-                let _ = tx.try_send(MenuInput::Stash(StashInput::RegexCopied(copied)));
-            })
-            .detach();
     }
 
     pub(super) fn handle_stash_regex_copied(&mut self, copied: bool) {
@@ -765,7 +747,7 @@ mod tests {
     #[cfg(windows)]
     use exile_core::{
         geometry::PhysicalRect,
-        input::scene::{Scene, Surface, SurfaceKind},
+        input::scene::{Scene, SurfaceKind},
     };
     #[cfg(windows)]
     use exile_platform::window::{self, WindowMode};
