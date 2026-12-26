@@ -102,8 +102,8 @@ DetachWindowProcessAlive == DetachWindow(FALSE)
 \* Polling an unexpected hook exit can exhaust the retry budget and detach.
 HookReconnectBlocked == DetachWindow(TRUE)
 
-\* An alternate game is detected, but spawning the replacement app fails. A running slot
-\* import, unsaved settings or notes, or quick note input defer the spawn without setting the latch.
+\* An alternate game is detected, but spawning the replacement app fails. Slot imports,
+\* failed slot saves, drafts (even for disabled features), pending pastes or note saves defer the spawn.
 GameSwitchRestartFailed ==
     /\ ~quit
     /\ cal_delivery' = "none"

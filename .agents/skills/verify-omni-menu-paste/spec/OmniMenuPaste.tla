@@ -213,13 +213,16 @@ CloseSearchHeader ==
        /\ sameOpening /\ current
        /\ Update(CloseMenu(m), NoFault(sameOpening /\ current, "opening"))
 
-\* Successful recall and hold replace search and cancel its wheel state. Failure leaves search intact. Neither operation changes the Omni join.
-\* Origin "hold" is a map shown only while a key is down: the hold view, or recall
-\* with recall_hold. It skips the mouse watch. A second recall press closes the first.
+\* A successful map open cancels wheel paste. The hold view skips the map during
+\* pending and active wheel searches. Explicit recall cancels the Omni join, queued game copy and first pending paste.
+\* Origin "hold" covers the hold view and recall_hold. Both ignore outside clicks.
 RecallMap ==
     /\ ~FlowOnly /\ LiveGate
-    /\ Set(IF m.origin = "recall" THEN CloseMenu(m)
-           ELSE [CloseMenu(m) EXCEPT !.menu = "mapWaiting", !.origin = "recall", !.hook = "prepMap"])
+    /\ \E held \in BOOLEAN:
+        Set(IF ~held /\ m.origin = "recall" THEN CloseMenu(m)
+            ELSE [ClearJoin(CloseMenu(m)) EXCEPT !.menu = "mapWaiting",
+                      !.origin = IF held THEN "hold" ELSE "recall",
+                      !.hook = IF held THEN "idle" ELSE "prepMap"])
 HoldMap ==
     /\ ~FlowOnly /\ LiveGate
     /\ Set([CloseMenu(m) EXCEPT !.menu = "mapWaiting", !.origin = "hold"])
@@ -345,6 +348,8 @@ DetectionDelivered ==
     \E kind \in {"screen", "direct", "error"}, sameId, current, contextOK \in BOOLEAN:
         CaptureResult(kind, sameId, current, contextOK)
 HoldDelivered == ReleaseOmni \/ OmniDeadline
+
+RecallClearsJoin == [][RecallMap => m'.join = "idle"]_vars
 
 \* A repeat press discards the old join, or only closes an open search.
 OmniPressResetsJoin ==
