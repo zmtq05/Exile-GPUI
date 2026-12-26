@@ -495,6 +495,23 @@ fn menu_watch_skips_hit_test_during_a_rect_write() {
 }
 
 #[test]
+fn hidden_menu_keeps_preparation_without_intercepting_input() {
+    let menu = MenuWatch::default();
+    let outside = PhysicalPoint { x: 0, y: 0 };
+    menu.prepare(41);
+    menu.report_prepared(41, true);
+    menu.activate(41, ITEM_RECT);
+    menu.deactivate();
+    assert_eq!(menu.id(), 0);
+    assert_eq!(menu.outside(outside), None);
+    assert_eq!(menu.requested_id(), 41);
+    assert_eq!(menu.prepared(41), Some(true));
+
+    menu.activate(41, ITEM_RECT);
+    assert_eq!(menu.outside(outside), Some(41));
+}
+
+#[test]
 fn item_menu_preparation_waits_for_install_and_leaves_input_unchanged_until_armed() {
     let (controls, rx) = short_long_keyboard();
     let menu = &controls.item_menu;

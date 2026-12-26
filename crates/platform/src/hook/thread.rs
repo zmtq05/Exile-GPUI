@@ -267,6 +267,11 @@ impl HookHandle {
         self.controls.item_menu.update_rect(id, rect);
     }
 
+    /// 배치를 다시 시도하는 동안 설치 요청을 유지하고 입력 관찰만 멈춘다.
+    pub fn deactivate_item_menu(&self) {
+        self.controls.item_menu.deactivate();
+    }
+
     /// 숨겨진 창의 준비 취소와 보였던 창의 관찰 종료에 모두 쓴다.
     pub fn clear_item_menu(&self) {
         if self.controls.item_menu.clear() {

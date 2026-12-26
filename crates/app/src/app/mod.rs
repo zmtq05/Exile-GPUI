@@ -228,7 +228,7 @@ impl RuntimeAppState {
         }
         self.tray_calibration = false;
         Some(MenuInput::Ui {
-            event: SearchMenuEvent::Calibrate,
+            event: SearchMenuEvent::Calibrate { opening_id: None },
             generation,
         })
     }

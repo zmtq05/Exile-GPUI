@@ -155,7 +155,9 @@ impl Coordinator {
         generation: u64,
         menu_anchor: &mut Option<PhysicalRect>,
     ) -> Option<MenuEffect> {
-        if !self.foreground_epoch.accepts(generation) {
+        if !self.foreground_epoch.accepts(generation)
+            || !event.accepts_opening(self.menu_state.search_opening())
+        {
             return None;
         }
         match event {
@@ -163,35 +165,33 @@ impl Coordinator {
                 self.menu_state.close_search_opening(opening_id);
                 None
             }
-            SearchMenuEvent::GuideSelect => {
+            SearchMenuEvent::GuideSelect { .. } => {
                 self.select_guide(cx, crate::app::slots::GuideSelectInput::Menu(generation));
                 None
             }
             SearchMenuEvent::Pick {
+                opening_id,
                 list_id,
                 entry_index,
             } => {
-                if !self.slots.borrow().is_open()
-                    && self.menu_state.close_search()
-                    && self.attached.is_some()
-                    && self.model.read_with(cx, |m, _| m.debug.game_foreground)
-                {
-                    submit_search(
-                        self.model.read_with(cx, |model, _| {
-                            self.paste_state.pick(
-                                model.session.search_context(),
-                                &self.search,
-                                &list_id,
-                                entry_index,
-                            )
-                        }),
-                        &self.worker,
-                        &mut self.windows.notices,
-                    );
+                if !self.slots.borrow().is_open() {
+                    let request = self.model.read_with(cx, |model, _| {
+                        let context = (self.attached.is_some() && model.debug.game_foreground)
+                            .then(|| model.session.search_context());
+                        self.menu_state.pick_search_opening(
+                            opening_id,
+                            &mut self.paste_state,
+                            context,
+                            &self.search,
+                            &list_id,
+                            entry_index,
+                        )
+                    });
+                    submit_search(request, &self.worker, &mut self.windows.notices);
                 }
                 None
             }
-            SearchMenuEvent::Calibrate => {
+            SearchMenuEvent::Calibrate { .. } => {
                 if self.slots.borrow().is_open() {
                     return None;
                 }
@@ -216,7 +216,7 @@ impl Coordinator {
                     &self.search,
                 ))
             }
-            SearchMenuEvent::CalibrateTarget { id } => {
+            SearchMenuEvent::CalibrateTarget { id, .. } => {
                 if self.slots.borrow().is_open()
                     || !matches!(
                         self.menu_state.open,

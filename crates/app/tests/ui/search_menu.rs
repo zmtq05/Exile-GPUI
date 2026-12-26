@@ -129,9 +129,22 @@ fn universal_single_disabled_entry_notifies() {
             ActionKey::Universal,
             &search(&[""])
         ),
-        MenuEffect::Notice(_)
+        MenuEffect::Notice(notice) if notice.text.contains("범용 정규식을 추가하세요")
     ));
 }
+#[test]
+fn disabled_universal_list_prompts_to_enable_it() {
+    let mut data = search(&["valid"]);
+    data.lists[0].enabled = false;
+    let mut menu = MenuState::default();
+    let MenuEffect::Notice(notice) = press(&mut menu, ActionKey::Universal, &data) else {
+        panic!("꺼진 범용 목록 안내가 필요합니다");
+    };
+    assert!(notice.text.contains("범용 정규식을 켜세요"));
+    assert!(!notice.text.contains("추가"));
+    assert!(menu.open.is_none());
+}
+
 #[test]
 fn universal_missing_list_notifies() {
     assert!(matches!(
@@ -140,7 +153,7 @@ fn universal_missing_list_notifies() {
             ActionKey::Universal,
             &SearchStrings { lists: vec![] }
         ),
-        MenuEffect::Notice(_)
+        MenuEffect::Notice(notice) if notice.text.contains("범용 정규식을 추가하세요")
     ));
 }
 #[test]
@@ -1629,10 +1642,11 @@ mod view {
             SearchMenuEvent::Pick {
                 list_id,
                 entry_index,
+                ..
             } => format!("pick {list_id} {entry_index}"),
-            SearchMenuEvent::GuideSelect => "guide".into(),
-            SearchMenuEvent::Calibrate => "calibrate".into(),
-            SearchMenuEvent::CalibrateTarget { id } => format!("target {id}"),
+            SearchMenuEvent::GuideSelect { .. } => "guide".into(),
+            SearchMenuEvent::Calibrate { .. } => "calibrate".into(),
+            SearchMenuEvent::CalibrateTarget { id, .. } => format!("target {id}"),
         }
     }
 
@@ -1745,6 +1759,25 @@ mod view {
         }
     }
 
+    fn click_row_without_keycap(
+        cx: &mut gpui::VisualTestContext,
+        index: usize,
+        category: &'static str,
+        label: &'static str,
+    ) {
+        let bounds = cx.debug_bounds(row(index)).unwrap();
+        cx.simulate_mouse_move(bounds.center(), None, Modifiers::default());
+        let category = cx.debug_bounds(category).unwrap();
+        let label = cx.debug_bounds(label).unwrap();
+        assert!(bounds.contains(&category.center()));
+        // Enter 키캡이 남아 있으면 오른쪽 여백에 키캡과 간격이 더해진다.
+        assert_eq!(
+            bounds.right() - label.right(),
+            category.left() - bounds.left()
+        );
+        cx.simulate_click(bounds.center(), Modifiers::default());
+    }
+
     #[test]
     fn rows_display_categories_and_click_their_original_entry() {
         let mut data = search(&["", "b", "", "d"]);
@@ -1773,16 +1806,14 @@ mod view {
         assert!(cx.debug_bounds("3개").is_none());
         cx.simulate_click(context.center(), Modifiers::default());
         assert!(events.borrow().is_empty());
-        for (index, category) in [
-            (0, "search-row-category-0"),
-            (1, "search-row-category-1"),
-            (2, "search-row-category-2"),
-            (4, "search-row-category-4"),
-            (5, "search-row-category-5"),
+        for (index, category, label) in [
+            (0, "search-row-category-0", "search-row-label-0"),
+            (1, "search-row-category-1", "search-row-label-1"),
+            (2, "search-row-category-2", "search-row-label-2"),
+            (4, "search-row-category-4", "search-row-label-4"),
+            (5, "search-row-category-5", "search-row-label-5"),
         ] {
-            let bounds = cx.debug_bounds(row(index)).unwrap();
-            assert!(bounds.contains(&cx.debug_bounds(category).unwrap().center()));
-            cx.simulate_click(bounds.center(), Modifiers::default());
+            click_row_without_keycap(cx, index, category, label);
         }
         assert!(cx.debug_bounds(row(3)).is_none());
         assert_eq!(
@@ -1814,10 +1845,8 @@ mod view {
         let target_row = cx.debug_bounds(row(1)).unwrap();
         assert!(target_row.contains(&marker.center()));
         assert!(marker.center().x > target_row.center().x);
-        for index in [1, 0] {
-            let center = cx.debug_bounds(row(index)).unwrap().center();
-            cx.simulate_click(center, Modifiers::default());
-        }
+        cx.simulate_click(target_row.center(), Modifiers::default());
+        click_row_without_keycap(cx, 0, "search-row-category-0", "search-row-label-0");
         assert_eq!(*events.borrow(), ["target passive_tree", "target vendor"]);
     }
 

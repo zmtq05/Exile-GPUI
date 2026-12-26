@@ -205,8 +205,12 @@ impl MenuWatch {
         }
     }
 
-    pub(super) fn clear(&self) -> bool {
+    pub(super) fn deactivate(&self) {
         self.id.store(0, Ordering::SeqCst);
+    }
+
+    pub(super) fn clear(&self) -> bool {
+        self.deactivate();
         self.requested.swap(0, Ordering::AcqRel) != 0
     }
 

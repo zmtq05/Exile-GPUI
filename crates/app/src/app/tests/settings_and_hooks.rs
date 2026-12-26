@@ -191,7 +191,7 @@ fn tray_calibration_outlives_foreground_loss_in_either_order() {
                 .is_none()
         );
         assert!(
-            matches!(state.take_tray_calibration(|| true,epoch.current()),Some(MenuInput::Ui{event:SearchMenuEvent::Calibrate,generation}) if generation == epoch.current())
+            matches!(state.take_tray_calibration(|| true,epoch.current()),Some(MenuInput::Ui{event:SearchMenuEvent::Calibrate { opening_id: None },generation}) if generation == epoch.current())
         );
         assert!(
             state

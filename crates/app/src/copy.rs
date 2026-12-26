@@ -204,6 +204,10 @@ pub(crate) mod notice {
     pub const NO_POB: &str = "PoB가 없습니다";
     pub const NO_SLOT: &str = "슬롯이 없습니다";
     pub const NO_VISIBLE_STEP: &str = "현재 조건에 보이는 가이드 단계가 없습니다";
+    pub const UNIVERSAL_DISABLED: &str =
+        "범용 정규식이 꺼져 있습니다. 설정 > 정규식에서 범용 정규식을 켜세요";
+    pub const NO_UNIVERSAL_REGEX: &str =
+        "범용 정규식이 없습니다. 설정 > 정규식에서 범용 정규식을 추가하세요";
     pub const CALIBRATION_NEEDS_GAME: &str = "게임에 연결된 뒤 보정할 수 있습니다";
     pub const CALIBRATION_NEEDS_LIST: &str = "목록을 켜야 보정 가능";
     pub const CAPTURE_FAILED: &str =

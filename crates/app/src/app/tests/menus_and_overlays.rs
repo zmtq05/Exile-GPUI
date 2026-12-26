@@ -1221,9 +1221,120 @@ fn delayed_search_header_close_leaves_the_replacement_open() {
     menu.prepare_search_dismissal(42, || {});
     menu.disarm_search_dismissal();
 
+    assert_eq!(menu.search_opening(), Some(42));
     assert!(!menu.close_search_opening(queued_close));
     assert_eq!(menu.open, Some(omni::MenuRequest::Universal));
     assert!(menu.close_search_opening(42));
+    assert!(menu.open.is_none());
+}
+
+#[test]
+fn queued_tools_belong_to_the_menu_that_rendered_them() {
+    use crate::ui::{
+        search_menu::{MenuRow, SearchMenu},
+        theme::install_test_theme,
+    };
+    let mut app = gpui::TestAppContext::single();
+    install_test_theme(&app, "Malgun Gothic", 14);
+    let (view, cx) = app.add_window_view(|_, _| SearchMenu::default());
+    let mut picks = cx.events(&view);
+    for row in [
+        MenuRow::Calibrate,
+        MenuRow::GuideSelect,
+        MenuRow::Target {
+            id: "vendor".into(),
+            name: "상인".into(),
+            needed: true,
+        },
+    ] {
+        view.update_in(cx, |view, _, cx| {
+            view.set_opening_id(41);
+            view.set_rows(vec![row], cx);
+        });
+        cx.run_until_parked();
+        let center = cx.debug_bounds("search-row-0").unwrap().center();
+        cx.simulate_click(center, gpui::Modifiers::default());
+        let queued = picks.try_recv().unwrap();
+        assert!(!queued.accepts_opening(Some(42)));
+        assert!(!queued.accepts_opening(None));
+        assert!(queued.accepts_opening(Some(41)));
+    }
+}
+
+#[test]
+fn queued_vendor_pick_leaves_the_new_universal_menu_open() {
+    use crate::ui::{
+        search_menu::{SearchMenu, rows_for},
+        theme::install_test_theme,
+    };
+
+    let data = SearchStrings::parse(
+        std::path::Path::new("search_strings.toml"),
+        r#"
+[[list]]
+id = "vendor"
+name = "상인"
+entry = [{name = "상인 검색", strings = ["vendor"]}]
+[[list]]
+id = "universal"
+name = "범용"
+entry = [{name = "첫째", strings = ["first"]}, {name = "둘째", strings = ["second"]}]
+"#,
+    )
+    .unwrap();
+    let mut app = gpui::TestAppContext::single();
+    install_test_theme(&app, "Malgun Gothic", 14);
+    let (view, cx) = app.add_window_view(|_, _| SearchMenu::default());
+    let mut picks = cx.events(&view);
+    let mut menu = MenuState::default();
+    let mut paste = PasteState::default();
+    let mut click = |menu: &mut MenuState, id| {
+        menu.set_search_opening(id);
+        let request = menu.open.as_ref().unwrap();
+        let rows = rows_for(Default::default(), request, &data, false, &|_| false);
+        view.update_in(cx, |view, _, cx| {
+            view.set_opening_id(id);
+            view.set_rows(rows, cx);
+        });
+        cx.run_until_parked();
+        let center = cx.debug_bounds("search-row-0").unwrap().center();
+        cx.simulate_click(center, gpui::Modifiers::default());
+    };
+    menu.open = Some(omni::MenuRequest::All);
+    click(&mut menu, 41);
+    let action = Action {
+        key: ActionKey::Universal,
+        phase: ActionPhase::Press,
+    };
+    assert!(matches!(
+        omni::on_action(&mut menu, action, &data),
+        MenuEffect::Open(omni::MenuRequest::Universal)
+    ));
+    click(&mut menu, 42);
+
+    let mut dispatch = |menu: &mut MenuState, paste: &mut PasteState| {
+        let SearchMenuEvent::Pick {
+            opening_id,
+            list_id,
+            entry_index,
+        } = picks.try_recv().unwrap()
+        else {
+            panic!("검색 항목을 선택해야 합니다");
+        };
+        menu.pick_search_opening(
+            opening_id,
+            paste,
+            Some(Default::default()),
+            &data,
+            &list_id,
+            entry_index,
+        )
+    };
+    assert!(dispatch(&mut menu, &mut paste).is_none());
+    assert_eq!(menu.open, Some(omni::MenuRequest::Universal));
+    assert_eq!(paste.pending_id(), None);
+    let fresh = dispatch(&mut menu, &mut paste).unwrap().unwrap();
+    assert_eq!(fresh.text, "first");
     assert!(menu.open.is_none());
 }
 
@@ -1247,25 +1358,59 @@ fn search_menu_dismissal_disarms_and_unmatched_ids_fall_through() {
 #[test]
 fn prepared_search_dismissal_stays_inactive_until_activated_and_disarms_on_hide() {
     let mut menu = MenuState::default();
-    let disarmed = std::rc::Rc::new(std::cell::Cell::new(0));
+    let disarmed = Rc::new(Cell::new(0));
     menu.open = Some(omni::MenuRequest::All);
     let calls = disarmed.clone();
     menu.prepare_search_dismissal(77, move || calls.set(calls.get() + 1));
 
+    assert!(!menu.sync_search_dismissal(true, false, |_| None, |_, _| unreachable!()));
     assert_eq!(menu.search_dismissal(), Some((77, false)));
     assert!(!menu.dismiss_search(77));
     assert_eq!(disarmed.get(), 0);
 
-    menu.disarm_search_dismissal();
+    menu.sync_search_dismissal(false, false, |_| unreachable!(), |_, _| unreachable!());
     assert_eq!(menu.search_dismissal(), None);
     assert_eq!(disarmed.get(), 1);
 
     let calls = disarmed.clone();
     menu.prepare_search_dismissal(78, move || calls.set(calls.get() + 1));
-    menu.activate_search_dismissal(78);
-    assert_eq!(menu.search_dismissal(), Some((78, true)));
-    assert!(menu.dismiss_search(78));
-    assert_eq!(disarmed.get(), 2);
+    assert!(menu.sync_search_dismissal(true, true, |_| None, |_, _| unreachable!()));
+    assert!(!menu.dismiss_search(78));
+    assert!(!menu.sync_search_dismissal(true, true, |_| Some(false), |_, _| unreachable!()));
+    assert_eq!(menu.search_dismissal(), None);
+    let calls = disarmed.clone();
+    menu.prepare_search_dismissal(79, move || calls.set(calls.get() + 1));
+    assert!(!menu.sync_search_dismissal(true, true, |_| Some(true), |_, _| {}));
+    assert_eq!(menu.search_dismissal(), Some((79, true)));
+    assert!(menu.dismiss_search(79));
+    assert_eq!(disarmed.get(), 3);
+}
+
+#[test]
+fn search_dismissal_survives_failed_first_placement() {
+    let mut menu = MenuState::default();
+    menu.open = Some(omni::MenuRequest::All);
+    let disarmed = Rc::new(Cell::new(0));
+    let calls = disarmed.clone();
+    menu.prepare_search_dismissal(77, move || calls.set(calls.get() + 1));
+    let mut changes = Vec::new();
+    // 첫 배치 실패, 재시도, 위치 유지, 이동 실패, 재시도.
+    for shown in [false, true, true, false, true] {
+        assert!(!menu.sync_search_dismissal(
+            true,
+            shown,
+            |id| (id == 77).then_some(true),
+            |id, on| changes.push((id, on)),
+        ));
+        if !shown {
+            assert!(!menu.dismiss_search(77));
+        }
+        assert_eq!(disarmed.get(), 0);
+    }
+    assert_eq!(changes, [(77, true), (77, false), (77, true)]);
+    assert!(menu.dismiss_search(77));
+    assert!(menu.open.is_none());
+    assert_eq!(disarmed.get(), 1);
 }
 
 #[test]

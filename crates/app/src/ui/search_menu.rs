@@ -57,11 +57,39 @@ impl MenuRow {
 
 #[derive(Clone)]
 pub enum SearchMenuEvent {
-    Close { opening_id: u64 },
-    Pick { list_id: String, entry_index: usize },
-    GuideSelect,
-    Calibrate,
-    CalibrateTarget { id: String },
+    Close {
+        opening_id: u64,
+    },
+    Pick {
+        opening_id: u64,
+        list_id: String,
+        entry_index: usize,
+    },
+    GuideSelect {
+        opening_id: u64,
+    },
+    Calibrate {
+        opening_id: Option<u64>,
+    },
+    CalibrateTarget {
+        opening_id: u64,
+        id: String,
+    },
+}
+impl SearchMenuEvent {
+    pub(crate) fn accepts_opening(&self, current: Option<u64>) -> bool {
+        match self {
+            Self::Close { opening_id }
+            | Self::Pick { opening_id, .. }
+            | Self::GuideSelect { opening_id }
+            | Self::CalibrateTarget { opening_id, .. }
+            | Self::Calibrate {
+                opening_id: Some(opening_id),
+            } => current == Some(*opening_id),
+            // 트레이에서 시작한 보정은 검색 창과 무관하다.
+            Self::Calibrate { opening_id: None } => true,
+        }
+    }
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SearchContext {
@@ -248,16 +276,6 @@ impl Render for SearchMenu {
                     )
                 })
         };
-        let enter = |index| {
-            (!narrow).then(|| {
-                widgets::keycap_sm(theme::glyph::ENTER, theme, scale)
-                    .font_family(theme::SYMBOL_FONT)
-                    .invisible()
-                    .group_hover(SharedString::from(format!("sr{index}")), |style| {
-                        style.visible()
-                    })
-            })
-        };
         let label = |index, text: &str| {
             div()
                 .flex_1()
@@ -292,20 +310,22 @@ impl Render for SearchMenu {
                 .into_any_element(),
             MenuRow::GuideSelect => row_base(index, "도구")
                 .child(label(index, feature::SLOT_SELECT))
-                .children(enter(index))
                 .pressable(
                     ("search-row", index),
                     true,
-                    on_pick(SearchMenuEvent::GuideSelect),
+                    on_pick(SearchMenuEvent::GuideSelect {
+                        opening_id: self.opening_id,
+                    }),
                 )
                 .into_any_element(),
             MenuRow::Calibrate => row_base(index, "도구")
                 .child(label(index, feature::CALIBRATION))
-                .children(enter(index))
                 .pressable(
                     ("search-row", index),
                     true,
-                    on_pick(SearchMenuEvent::Calibrate),
+                    on_pick(SearchMenuEvent::Calibrate {
+                        opening_id: Some(self.opening_id),
+                    }),
                 )
                 .into_any_element(),
             MenuRow::Item {
@@ -315,11 +335,11 @@ impl Render for SearchMenu {
                 category,
             } => row_base(index, category)
                 .child(label(index, name))
-                .children(enter(index))
                 .pressable(
                     ("search-row", index),
                     true,
                     on_pick(SearchMenuEvent::Pick {
+                        opening_id: self.opening_id,
                         list_id: list_id.clone(),
                         entry_index: *entry_index,
                     }),
@@ -327,7 +347,6 @@ impl Render for SearchMenu {
                 .into_any_element(),
             MenuRow::Target { id, name, needed } => row_base(index, "보정")
                 .child(label(index, name))
-                .children((!*needed).then(|| enter(index)).flatten())
                 .when(*needed, |row| {
                     row.child(
                         div()
@@ -345,7 +364,10 @@ impl Render for SearchMenu {
                 .pressable(
                     ("search-row", index),
                     true,
-                    on_pick(SearchMenuEvent::CalibrateTarget { id: id.clone() }),
+                    on_pick(SearchMenuEvent::CalibrateTarget {
+                        opening_id: self.opening_id,
+                        id: id.clone(),
+                    }),
                 )
                 .into_any_element(),
         };

@@ -98,7 +98,7 @@ impl Coordinator {
             }
             MapInfo => self.overlays.close_map_info(cx),
             Search => {
-                self.menu_state.dismiss_search(id.opening);
+                self.menu_state.close_search_opening(id.opening);
             }
             Guide | StickyNote | MapTracker | PobNotes | Acquire | Essence | Layout | QuickNote
             | Calibration | Alarm => {}
