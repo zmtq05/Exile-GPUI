@@ -172,9 +172,14 @@ pub fn project_rect(
     in_client(projected, to_size).then_some(projected)
 }
 
-/// 보정 화면을 열 때 미리 고를 영역.
+/// 보정 화면에서는 참조 그림이 있는 화면만 미리 선택한다.
 pub fn suggested_region(id: &str, client_size: (u32, u32)) -> Option<PhysicalRect> {
-    builtin_region(id, client_size)
+    match id {
+        PASSIVE_TREE_ID | RUNESHAPING_ID | RUNESHAPING_CONTROLLER_ID => {
+            builtin_region(id, client_size)
+        }
+        _ => None,
+    }
 }
 
 /// 패시브 트리와 룬 각인의 비율은 상류 `modules/screen-checks.ahk`에서 가져왔다.
@@ -391,7 +396,8 @@ mod tests {
         ] {
             let left = if width == 5120 { 832 } else { 0 };
             for id in ["stash", "vendor", BETRAYAL_ID] {
-                let r = suggested_region(id, size).unwrap();
+                assert_eq!(suggested_region(id, size), None);
+                let r = builtin_region(id, size).unwrap();
                 assert!(r.width > 0 && r.height > 0);
                 assert!(r.x >= left && r.x as u32 + r.width <= width - left as u32);
                 assert!(r.y > 0 && r.y as u32 + r.height < height);
@@ -403,7 +409,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(suggested_region("stash", (300, 1080)), None);
+        assert_eq!(builtin_region("stash", (300, 1080)), None);
     }
 
     #[test]

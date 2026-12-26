@@ -344,7 +344,7 @@ fn known_screens_suggest_a_region_scaled_by_the_client_height() {
         ),
         // 32:9에서는 왼쪽 검은 띠 624픽셀을 건너뛴다.
         (RUNESHAPING_ID, (3840, 1080), rect(827, 120, 176, 23)),
-        ("vendor", (1920, 1080), rect(0, 43, 666, 76)),
+        ("vendor", (1920, 1080), None),
         ("custom", (1920, 1080), None),
         // 왼쪽 기준 영역이 들어가지 않는 좁은 창.
         (RUNESHAPING_ID, (300, 1080), None),
