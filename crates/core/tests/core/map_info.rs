@@ -508,6 +508,36 @@ fn valdo_map_reward_does_not_trigger_an_unknown_danger_warning() {
 }
 
 #[test]
+fn valdo_void_on_death_is_critical() {
+    for (header, reward, modifier) in [
+        (
+            "보상",
+            "마법사의 피",
+            "지역에서 사망하는 플레이어가 공허로 보내짐",
+        ),
+        (
+            "Reward",
+            "Mageblood",
+            "Players who Die in area are sent to the Void",
+        ),
+    ] {
+        let item = ItemText {
+            map_reward: Some(reward.into()),
+            ..map()
+        };
+        let clip = format!("{header}: {reward}\n--------\n{modifier}");
+        let report = parse_map(&item, &clip, &MapInfoSettings::default()).unwrap();
+        assert_eq!(report.explicit_lines, 1, "{clip}");
+        assert!(report.unknown_mods.is_empty(), "{clip}");
+        assert_eq!(report.mods.len(), 1, "{clip}");
+        let m = &report.mods[0];
+        assert_eq!((m.id, m.label), ("void_on_death", "사망 시 공허로 이동"));
+        assert_eq!(m.category, ModCategory::Player);
+        assert_eq!(m.danger, ModDanger::Critical);
+    }
+}
+
+#[test]
 fn t17_reward_lines_are_not_unknown_mods() {
     for line in [
         "지역에서 발견하는 화폐 47% 증폭",

@@ -200,6 +200,16 @@ static POE1_RULES: &[MapModRule] = &[
         ],
     ),
     rule(
+        "void_on_death",
+        "사망 시 공허로 이동",
+        Player,
+        Critical,
+        &[
+            "지역에서 사망하는 플레이어가 공허로 보내짐",
+            "Players who Die in area are sent to the Void",
+        ],
+    ),
+    rule(
         "no_regen",
         "재생 불가",
         Player,
