@@ -1,22 +1,22 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "2bb9f27883231648ae1101c1559dc214",
-  "pr_number": 356,
-  "head_sha": "f92af70c4eb1a3aa3a4d2a3728eb3cbb503221dd",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `f92af70`\n\n이전 P3 지적 1건 해결. 독립 리뷰어 두 명이 검토했으며 신규 P2 지적 1건, P3 지적 1건입니다.",
+  "request_id": "595068412a773dc79190ca98b4b6bb2b",
+  "pr_number": 358,
+  "head_sha": "563b429841625faf55a393dfd661ab87e24de3f5",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `563b429`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 2건입니다.",
   "comments": [
     {
-      "path": "crates/app/src/app/coordinator/menu/effects.rs",
-      "line": 128,
+      "path": "crates/platform/src/hook/controls.rs",
+      "line": 216,
       "side": "RIGHT",
-      "body": "**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  취소된 패시브 트리 창이 다시 열릴 수 있습니다**\n\n트리 표시 요청의 세대 번호를 확인한 직후 사용자가 ESC를 누르면 현재 세대 번호가 바뀝니다. 닫을 기존 창이 없어도 새 코드는 변경된 번호를 오래된 표시 요청에 다시 부여하므로, 이미 취소된 요청이 유효한 것으로 처리되어 트리 창이 열릴 수 있습니다."
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  새 맵 정보 창 뒤의 보관함이 입력을 받을 수 있습니다**\n\n맵 정보 창을 표시한 직후 Scene에 새 위치가 반영되기 전에는 기존 Scene으로 보관함의 입력 대상 여부를 판단합니다. 실제 맵 정보 창이 보관함을 가리고 있어도 Space나 Alt, 하위 탭 입력이 보관함으로 처리되어 숨은 탭이나 북마크 수량을 변경할 수 있습니다."
     },
     {
-      "path": "crates/platform/src/clipboard/mod.rs",
-      "line": 192,
+      "path": "crates/app/src/paste.rs",
+      "line": 1243,
       "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  같은 미궁 안내 링크를 다시 처리할 수 있습니다**\n\n지연 렌더링된 미궁 안내 URL을 읽는 과정에서 클립보드 시퀀스가 바뀌면, 모니터에는 읽기 전 시퀀스가 기록됩니다. 첫 요청이 실패한 뒤 다음 확인에서 같은 URL을 새로운 복사로 판단할 수 있어, 사용자가 다시 복사하지 않아도 네트워크 요청과 브라우저 열기 요청이 반복될 수 있습니다."
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  지연 렌더링 중 요청한 다음 복사가 누락될 수 있습니다**\n\n첫 복사 작업이 클립보드를 읽는 동안 지연 렌더링으로 시퀀스가 바뀌고, 그 시점에 다음 복사를 요청하면 다음 요청은 변경된 시퀀스를 기준으로 대기합니다. 첫 작업이 성공한 뒤에는 원래 시퀀스를 가진 요청만 새 시퀀스로 갱신하므로, 사용자가 별도로 복사하지 않았더라도 다음 복사 요청이 취소될 수 있습니다."
     }
   ]
 }
