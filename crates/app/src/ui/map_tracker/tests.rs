@@ -463,6 +463,24 @@ fn deaths_only_filters_recent_runs_and_resets_scroll() {
 }
 
 #[test]
+fn leaving_the_tracker_cancels_reset_without_a_mouse_move() {
+    let mut app = TestAppContext::single();
+    let (view, cx) = open(&mut app, MapTrackerSnapshot::default());
+    let events = events(&view, cx);
+    let center = press(cx, "map-tracker-reset", 0);
+    view.update(cx, |view, cx| {
+        assert_eq!(view.hold.target(), Some(()));
+        view.pointer_inside = true;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_millis(501));
+    cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    assert!(events.borrow().is_empty());
+}
+
+#[test]
 fn reset_needs_a_hold_with_the_game_in_front() {
     let mut app = TestAppContext::single();
     let (view, cx) = open(&mut app, MapTrackerSnapshot::default());
