@@ -234,7 +234,7 @@ impl Session {
 
     /// 시작 지역에 들어간 뒤 슬롯을 고르거나 이름이 나오지 않았다. 가이드가 꺼져 있어도 참이다.
     pub(crate) fn character_unconfirmed(&self) -> bool {
-        self.character_unconfirmed
+        self.awaiting_slot_selection() && self.selection_level.is_none()
     }
 
     pub(crate) fn guide_paused(&self) -> bool {
@@ -285,7 +285,7 @@ impl Session {
     }
 
     pub(crate) fn pause_guide(&mut self) {
-        self.character_unconfirmed = true;
+        self.selection_level = None;
         if !self.guide_enabled() {
             self.guide_state = GuideState::DisabledPendingSelection;
             return;
@@ -301,7 +301,7 @@ impl Session {
         } else {
             GuideState::Disabled
         };
-        self.character_unconfirmed = false;
+        self.selection_level = None;
     }
 
     pub(crate) fn search_context(&self) -> exile_core::search_strings::EntryContext<'_> {
@@ -312,8 +312,8 @@ impl Session {
                 .and_then(|id| areas.get(id))
                 .filter(|area| area.is_town)
                 .map(|area| area.ko.as_str()),
-            level: if self.character_unconfirmed {
-                None
+            level: if self.awaiting_slot_selection() {
+                self.selection_level
             } else {
                 self.active_state().last_level
             },
@@ -448,7 +448,7 @@ impl Session {
                     && self.game() == Game::Poe2
                     && character
                         .as_deref()
-                        .map_or(!self.character_unconfirmed, |name| {
+                        .map_or(!self.character_unconfirmed(), |name| {
                             name == self.active_state().character_name
                         })
                     && let Some(area) = &self.last_observed_area
@@ -466,7 +466,7 @@ impl Session {
             LogEvent::LevelUp { character, level } => {
                 if self.guide_paused() {
                     if self.active_state().character_name == *character {
-                        self.character_unconfirmed = false;
+                        self.selection_level = Some(*level);
                     }
                     return;
                 }
@@ -490,7 +490,7 @@ impl Session {
                     }
                     return;
                 }
-                self.character_unconfirmed = false;
+                self.selection_level = self.awaiting_slot_selection().then_some(*level);
                 let runtime = self.bank.current_mut();
                 runtime.state.last_level = Some(*level);
                 if let Some(league) = &self.log_league {

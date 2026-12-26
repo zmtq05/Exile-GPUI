@@ -37,6 +37,7 @@ impl Session {
     }
 
     pub(super) fn begin_login(&mut self) {
+        self.selection_level = None;
         self.confirm_login();
         self.login = Some(Login {
             before: LoginCopy::of(&self.bank.current().saved_state()),

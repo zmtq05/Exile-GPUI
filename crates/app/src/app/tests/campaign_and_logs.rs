@@ -741,10 +741,13 @@ fn matching_level_keeps_guide_paused_across_restart() {
     session.apply_log(&level_up(6), 2);
     assert!(session.guide_paused());
     assert!(session.can_use_slot_for_omni());
+    assert_eq!(session.search_context().level, Some(6));
     save_on_shutdown(home, &path, state, session);
     let (_, mut session) = restore();
     assert_eq!(session.active_slot(), slot);
     assert!(session.guide_paused());
+    assert_eq!(session.search_context().level, None);
+    assert_eq!(session.active_state().last_level, Some(5));
     session.select_slot(slot).unwrap();
     assert!(!session.guide_paused());
 }

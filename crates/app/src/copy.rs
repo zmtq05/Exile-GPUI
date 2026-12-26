@@ -155,8 +155,7 @@ pub(crate) mod status {
 }
 
 pub(crate) mod notice {
-    pub const SEARCH_LEVEL_UNKNOWN: &str =
-        "캐릭터 레벨을 확인할 수 없습니다. 슬롯을 선택하거나 레벨을 올려 주세요";
+    pub const SEARCH_LEVEL_UNKNOWN: &str = "캐릭터 레벨을 확인할 수 없습니다. 현재 캐릭터의 슬롯을 선택하세요. 레벨 기록이 없으면 다음 레벨업 뒤에 다시 시도하세요.";
     pub const MAP_NOTES_READ_ONLY: &str =
         "앱 상태를 저장할 수 없어 새 맵 메모를 추가할 수 없습니다";
     use super::Game;
