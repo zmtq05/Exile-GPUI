@@ -1,16 +1,22 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "adf235d076cdad1208de26bed6fb8003",
-  "pr_number": 359,
-  "head_sha": "e31f97ae19b5f2f00cbd7eabf0c028bedf998636",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `e31f97a`\n\n이전 무기명 보상 기록 경로와 도서관 정규식 문제의 수정은 확인했습니다. PoB 자동 단계 반영은 수정 범위에서 제외된 상태입니다. 독립 리뷰어 두 명이 검토했으며, 다른 경로에서 신규 P2 지적 1건을 확인했습니다.",
+  "request_id": "7eb8e5e1aac54cfabced8b8fc8188b6d",
+  "pr_number": 360,
+  "head_sha": "dbd01a45368b995b9658cfa7376ff9fc5752a713",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `dbd01a4`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 2건입니다.",
   "comments": [
     {
-      "path": "crates/app/src/session/follow.rs",
-      "line": 83,
+      "path": "crates/app/src/session/guide.rs",
+      "line": 304,
       "side": "RIGHT",
-      "body": "**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  파티원 이름으로 캐릭터 확인이 완료될 수 있습니다**\n\n재연결한 실제 캐릭터가 B이고 저장된 캐릭터 A가 파티원일 때, A의 이름이 포함된 로그 이벤트도 캐릭터 확인에 사용됩니다. 이벤트의 캐릭터 이름이 반드시 현재 플레이 중인 캐릭터를 뜻하지는 않으므로, 이후 B가 획득한 무기명 보상이 확인된 A의 슬롯에 기록될 수 있습니다."
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  슬롯을 확인하면 이미 반영된 레벨의 정규식이 이전 구간으로 돌아갑니다**\n\n저장된 레벨이 21인 PoE2 캐릭터가 슬롯 선택을 기다리는 동안 레벨 22에 도달하면 관측한 레벨에 맞는 상점 정규식이 선택됩니다. 그러나 같은 슬롯을 직접 선택하면 임시 레벨이 사라지고 저장된 레벨 21이 다시 사용되므로, 다음 레벨업 전까지 이전 구간의 정규식이 선택될 수 있습니다."
+    },
+    {
+      "path": "crates/app/src/app/windows.rs",
+      "line": 721,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  맵 정보 창이 표시되지 않아도 진행 중인 검색이 취소됩니다**\n\n맵 정보 창을 생성하는 데 성공하면 진행 중인 검색을 취소하지만, 이때 창의 실제 배치와 표시는 아직 완료되지 않았습니다. 게임이 전경인 상태에서 이후 창의 실제 배치나 표시에 실패하면 맵 정보도 보이지 않고 전에 진행하던 검색도 취소된 상태가 됩니다."
     }
   ]
 }
