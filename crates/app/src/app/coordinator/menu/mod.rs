@@ -13,7 +13,7 @@ use exile_core::{
     Diagnostic,
     guide::Guide,
     input::{
-        Action, ActionKey,
+        Action, ActionKey, ActionPhase,
         scene::{SurfaceId, SurfaceKind},
     },
 };
@@ -397,7 +397,12 @@ impl Coordinator {
         generation: u64,
     ) -> Option<MenuEffect> {
         match event {
-            HookEvent::Action { action, at, alt } => {
+            HookEvent::Action {
+                action,
+                at,
+                alt,
+                mode_ticket,
+            } => {
                 if !accepts_action(
                     action,
                     self.attached.as_ref().map(|_| self.settings.as_ref()),
@@ -408,6 +413,16 @@ impl Coordinator {
                     return None;
                 }
                 use ActionKey::*;
+                if matches!(action.key, Omni | RuneNinjaDebug | Universal)
+                    && matches!(action.phase, ActionPhase::Press | ActionPhase::Pending)
+                    && self
+                        .attached
+                        .as_ref()
+                        .and_then(|a| a.hook.as_ref())
+                        .is_none_or(|hook| hook.mode_ticket() != mode_ticket)
+                {
+                    return None;
+                }
                 match action.key {
                     ToggleGuide => self.toggle_window(cx, SavedWindow::Guide),
                     ToggleGuideSelect => self.select_guide(cx, GuideSelectInput::Toggle),
@@ -459,6 +474,7 @@ impl Coordinator {
                         return self.handle_omni_input(
                             cx,
                             OmniInput::from_action(action, at, alt, generation),
+                            mode_ticket,
                         );
                     }
                     Universal => {
@@ -470,6 +486,9 @@ impl Coordinator {
                             &self.search,
                             self.calibration.is_active() || self.slots.borrow().is_open(),
                         );
+                        if matches!(effect, MenuEffect::PasteNow { .. }) {
+                            self.omni_target.mode_ticket = Some(mode_ticket);
+                        }
                         if !matches!(effect, MenuEffect::None) {
                             self.paste_state.clear();
                             reset_wheel(hook);

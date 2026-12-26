@@ -13,7 +13,7 @@ use super::super::overlays::overlay_open_failed;
 use super::Coordinator;
 use crate::{
     app::{
-        OmniInput, omni_fallback,
+        OmniInput, OmniTarget, omni_fallback,
         windows::{attached_context, reset_wheel},
     },
     capture_worker::CaptureJob,
@@ -32,6 +32,7 @@ impl Coordinator {
         &mut self,
         cx: &mut AsyncApp,
         input: OmniInput,
+        mode_ticket: u64,
     ) -> Option<MenuEffect> {
         let current = self.attached.as_ref().expect("연결");
         let hook = current.hook.as_deref();
@@ -95,6 +96,9 @@ impl Coordinator {
                 cursor,
                 OmniModifiers::new(&self.settings, input.alt),
             );
+            self.omni_target = self.model.read_with(cx, |model, _| {
+                OmniTarget::capture(&model.session, Some(mode_ticket))
+            });
             input.submit(
                 &mut self.menu_state,
                 id,
@@ -102,7 +106,6 @@ impl Coordinator {
                 (!debug).then_some(|id| self.worker.copy(id, self.settings.timing.copy_wait_ms)),
                 || attached_context(current),
                 |id, targets, client_size| {
-                    self.detection_ticket = hook.map(HookHandle::mode_ticket);
                     current.capture.submit_with_omni_press(
                         id,
                         CaptureJob::Detect {
@@ -142,7 +145,7 @@ impl Coordinator {
         let current = self.attached.as_ref().expect("연결");
         self.model.read_with(cx, |model, _| {
             let pack = model.session.pack().as_ref();
-            self.menu_state.omni_effect(
+            let effect = self.menu_state.omni_effect(
                 OmniContext {
                     entries: model.session.search_context(),
                     character_confirmed: model.session.character_confirmed(),
@@ -156,6 +159,11 @@ impl Coordinator {
                 &self.search,
                 || attached_context(current),
                 &self.templates.cache,
+            );
+            self.omni_target.validate(
+                effect,
+                &model.session,
+                current.hook.as_deref().map(HookHandle::mode_ticket),
             )
         })
     }

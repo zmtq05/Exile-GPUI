@@ -229,6 +229,7 @@ fn calibration_ignores_universal() {
                     phase: ActionPhase::Press,
                 },
                 at: 0,
+                mode_ticket: 0,
                 alt: false,
             },
             &search,
@@ -253,6 +254,7 @@ fn next_omni_closes_menu_and_processes_press() {
                 HookEvent::Action {
                     action,
                     at: input.at,
+                    mode_ticket: 0,
                     alt: input.alt,
                 },
                 |_| None
@@ -537,6 +539,157 @@ fn startup_recognizes_saved_calibration_before_game_connection() {
     assert!(startup.templates.needs_calibration("stash", None));
 }
 
+fn held_omni(
+    session: &mut Session,
+    profile: OmniProfile,
+    clip: Option<&str>,
+    phase: ActionPhase,
+    ticket: u64,
+    areas_while_held: &[&str],
+) -> MenuEffect {
+    use exile_core::search_strings::{Entry, EntryBody};
+
+    let (ctx, mut search, calibrated) = vendor_detection();
+    search.lists[0].entries.push(Entry {
+        name: "장화".into(),
+        body: EntryBody::Strings(vec!["장화".into()]),
+        when: vec![],
+    });
+    let templates = if phase == ActionPhase::Short {
+        calibrated
+    } else {
+        TemplateCache::default()
+    };
+    let settings = Settings::default();
+    let mut menu = MenuState::new(session.game());
+    let id = menu.begin_omni(
+        7,
+        profile,
+        100,
+        omni_fallback(session),
+        Some(PhysicalPoint { x: 50, y: 60 }),
+        Default::default(),
+    );
+    let target = OmniTarget::capture(session, Some(0x100));
+    let detection = menu.prepare_detection(Ok(ctx.clone()), &search, &templates);
+    assert_eq!(detection.is_some(), phase == ActionPhase::Short);
+    if detection.is_some() {
+        let result = CaptureResult::Detected {
+            list_id: "vendor".into(),
+        };
+        assert!(menu.complete_capture(id, 7, result));
+    }
+    assert!(menu.omni_copy(id, 7, clip.map(str::to_owned)));
+    let resolve = |menu: &mut MenuState, session: &Session| {
+        let pack = session.pack().as_ref();
+        menu.omni_effect(
+            omni::OmniContext::new(&settings),
+            7,
+            |clip| item_text::parse(clip, pack).map(|item| (item, pack)),
+            &search,
+            || Ok(ctx.clone()),
+            &templates,
+        )
+    };
+    assert!(matches!(resolve(&mut menu, session), MenuEffect::None));
+    for area in areas_while_held {
+        sample_area(session, area, 3);
+    }
+    let (at, threshold) = if phase == ActionPhase::Long {
+        (5100, 5000)
+    } else {
+        (500, 2000)
+    };
+    assert!(menu.omni_hold(7, phase, at, threshold));
+    target.validate(resolve(&mut menu, session), session, Some(ticket))
+}
+
+#[test]
+fn short_escape_invalidates_pending_omni_game_input() {
+    use ActionPhase::{Long, Release, Short};
+    use OmniProfile::{Immediate, ShortLong};
+
+    let (pack, gem) = omni::join_tests::uncut_spirit_gem();
+    let (_, guide) = app_fixtures();
+    let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
+    let mut poe2 = Session::new(Arc::new(pack), guide, bank, &Settings::default()).unwrap();
+    let mut town = reconnect_session(slot_with_gem_to_buy("1_2_town"));
+    // Esc는 휠 세대(상위 32비트)를 그대로 두고 기본 모드의 번호만 바꾼다.
+    for ticket in [0x100, 0x200] {
+        let cut = held_omni(&mut poe2, Immediate, Some(&gem), Release, ticket, &[]);
+        let paste = held_omni(&mut town, ShortLong, None, Short, ticket, &[]);
+        let buy = held_omni(&mut town, ShortLong, None, Long, ticket, &[]);
+        if ticket == 0x100 {
+            assert!(matches!(cut, MenuEffect::GemCut { .. }));
+            assert!(matches!(paste, MenuEffect::PasteNow { .. }));
+            assert!(matches!(buy, MenuEffect::Purchase));
+        } else {
+            assert!(matches!(cut, MenuEffect::None));
+            assert!(matches!(paste, MenuEffect::None));
+            assert!(matches!(buy, MenuEffect::None));
+        }
+    }
+    let gem = include_str!("../../../../core/tests/fixtures/item_text/gem_active.txt");
+    let links = held_omni(&mut town, ShortLong, Some(gem), Long, 0x200, &[]);
+    assert!(matches!(links, MenuEffect::GemLinks { .. }));
+}
+
+#[test]
+fn detected_vendor_search_expires_on_leaving_and_returning_to_town() {
+    for route in [&["1_2_1"][..], &["1_2_1", "1_2_town"][..]] {
+        let mut session = reconnect_session(slot_with_gem_to_buy("1_2_town"));
+        sample_area(&mut session, "1_2_town", 2);
+        let effect = held_omni(
+            &mut session,
+            OmniProfile::ShortLong,
+            None,
+            ActionPhase::Short,
+            0x100,
+            route,
+        );
+        assert!(matches!(effect, MenuEffect::None));
+    }
+}
+
+#[test]
+fn area_change_cancels_omni_before_purchase_submission() {
+    for (log_first, route) in [
+        (false, &[][..]),
+        (false, &["1_2_1"][..]),
+        (false, &["1_2_1", "1_2_town"][..]),
+        (true, &[][..]),
+    ] {
+        let mut session = reconnect_session(slot_with_gem_to_buy("1_2_town"));
+        sample_area(&mut session, "1_2_1", 1);
+        sample_area(&mut session, "1_2_town", 2);
+        let view = session.view_generation();
+        let targets = session.purchase_targets();
+        let profile = hook_profile(&session);
+        assert_eq!(profile, OmniProfile::ShortLong);
+        if log_first {
+            sample_area(&mut session, "1_2_1", 3);
+        }
+        let effect = held_omni(&mut session, profile, None, ActionPhase::Long, 0x100, route);
+        assert_eq!(session.view_generation(), view);
+        assert_eq!(session.purchase_targets(), targets);
+        if log_first || !route.is_empty() {
+            assert!(
+                matches!(effect, MenuEffect::None),
+                "{log_first:?} {route:?}"
+            );
+            assert!(session.active_state().acquired.is_empty());
+            continue;
+        }
+        assert!(matches!(effect, MenuEffect::Purchase));
+        let mut paste = PasteState::default();
+        let id = paste.purchase(&session).unwrap().id;
+        let _ = paste.complete(PasteOutcome::Done { id, restored: true }, &session, true);
+        let shown = omni::ShownPurchase::present(id, || true, |_| true).unwrap();
+        assert!(paste.popup_shown(&mut session, shown).unwrap());
+        assert_eq!(session.active_state().acquired, targets);
+    }
+}
+
 #[test]
 fn omni_press_router_submits_only_when_no_overlay_blocks_it() {
     let (context, search, templates) = vendor_detection();
@@ -740,6 +893,7 @@ fn omni_hook_times_survive_batch_and_queued_release_precedes_deadline() {
             phase,
         },
         at,
+        mode_ticket: 0,
         alt: false,
     };
     let search = SearchStrings { lists: Vec::new() };
@@ -781,7 +935,9 @@ fn omni_hook_times_survive_batch_and_queued_release_precedes_deadline() {
     let mut take = |state: &MenuState, now| {
         let input = inbox.next(Some(&hook_rx), || state.omni_delay(0, now, 200) == Some(0))?;
         let MenuInput::Hook {
-            event: HookEvent::Action { action, at, alt },
+            event: HookEvent::Action {
+                action, at, alt, ..
+            },
             generation,
         } = input
         else {

@@ -398,8 +398,7 @@ fn poe2_equipment_links_class_pages_but_gem_hold_still_links() {
     ));
 }
 
-#[test]
-fn gem_cut_is_selected_on_release_but_not_long_hold() {
+pub(crate) fn uncut_spirit_gem() -> (DataPack, String) {
     let mut pack = PACK.clone();
     pack.meta.game = Game::Poe2;
     pack.names.item_classes.insert(
@@ -409,7 +408,12 @@ fn gem_cut_is_selected_on_release_but_not_long_hold() {
             ko: "견본 정신력".into(),
         },
     );
-    let clip = CURRENCY.replacen("화폐", "견본 정신력", 1);
+    (pack, CURRENCY.replacen("화폐", "견본 정신력", 1))
+}
+
+#[test]
+fn gem_cut_is_selected_on_release_but_not_long_hold() {
+    let (pack, clip) = uncut_spirit_gem();
     let mut request = join(OmniProfile::Immediate, Some(&clip), tree(), Hold::Down);
     assert!(matches!(
         decide_poe2(&request, &pack),

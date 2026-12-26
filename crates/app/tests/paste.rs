@@ -201,7 +201,14 @@ impl PasteBackend for Fake {
             Ok(Some(published))
         }
     }
-    fn send(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32, seq: u32) -> (bool, SendRun) {
+    fn send(
+        &mut self,
+        steps: &[Step],
+        cancel: &AtomicBool,
+        pid: u32,
+        seq: u32,
+        current: &dyn Fn() -> bool,
+    ) -> (bool, SendRun) {
         self.record(Call::Send(steps.to_vec(), pid));
         if let Some((entered, release)) = self.blocked.take() {
             entered.send(()).unwrap();
@@ -212,7 +219,7 @@ impl PasteBackend for Fake {
             assert!(start.elapsed() < Duration::from_secs(10), "취소되지 않음");
             std::thread::yield_now();
         }
-        if !self.game_foreground.load(Ordering::SeqCst) || self.sequence != seq {
+        if !self.game_foreground.load(Ordering::SeqCst) || self.sequence != seq || !current() {
             cancel.store(true, Ordering::SeqCst);
         }
         let cancelled = cancel.load(Ordering::SeqCst);
@@ -1619,6 +1626,28 @@ fn foreground_loss(return_foreground: bool) {
     worker.stop();
 }
 #[test]
+fn escape_during_automatic_paste_stops_the_next_key() {
+    for purchase in [false, true] {
+        let mut fake = Fake::new();
+        let calls = fake.calls.clone();
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        fake.blocked = Some((entered_tx, release_rx));
+        let (worker, rx) = start(fake);
+        let current = Arc::new(AtomicBool::new(true));
+        let ticket = current.clone();
+        worker.submit_omni(request(1, "x"), purchase, move || {
+            ticket.load(Ordering::Acquire)
+        });
+        entered_rx.recv().unwrap();
+        current.store(false, Ordering::Release);
+        release_tx.send(()).unwrap();
+        assert_eq!(receive(&rx), PasteOutcome::Cancelled { id: 1 });
+        assert_eq!(*calls.lock().unwrap(), expected("x"));
+    }
+}
+
+#[test]
 fn foreground_loss_drops_queued_requests() {
     foreground_loss(false);
 }
@@ -1650,6 +1679,7 @@ fn same_act_area_change_cancels_queued_purchase_and_purchase_waiting_for_modifie
     entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
     worker.submit_purchase(request(2, "old queued purchase"));
     worker.submit(request(3, "search"));
+    worker.submit_omni(request(4, "old detected search"), false, || true);
 
     session.apply_log(&area_event("1_1_3"), 1);
     assert_eq!(session.view_generation(), view);
@@ -1666,6 +1696,7 @@ fn same_act_area_change_cancels_queued_purchase_and_purchase_waiting_for_modifie
             restored: true
         }
     );
+    assert_eq!(receive(&rx), PasteOutcome::Cancelled { id: 4 });
     assert_eq!(
         *calls.lock().unwrap(),
         std::iter::once(Call::Wait(500))

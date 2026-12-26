@@ -334,6 +334,12 @@ impl HookHandle {
         self.controls.mode.load(Ordering::Acquire)
     }
 
+    /// 붙여넣기 작업자에서 키를 누를 때마다 시작한 모드가 유지되는지 확인한다.
+    pub fn mode_guard(&self, ticket: u64) -> impl Fn() -> bool + Send + Sync + 'static {
+        let controls = Arc::clone(&self.controls);
+        move || controls.mode.load(Ordering::Acquire) == ticket
+    }
+
     /// 기본 모드에서 감지한 뒤 종료 키나 다른 모드 전환이 없을 때만 진입한다.
     pub fn enter_tree(&self, ticket: u64) -> bool {
         let next = next_token(ticket, Mode::Tree);

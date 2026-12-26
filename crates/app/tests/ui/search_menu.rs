@@ -441,6 +441,7 @@ fn press_before_foreground_loss_and_return_never_submits_or_opens_menu() {
                         phase: ActionPhase::Press,
                     },
                     at: 0,
+                    mode_ticket: 0,
                     alt: false,
                 },
                 HookEvent::Foreground(false),

@@ -266,6 +266,7 @@ fn toggle_debug_shares_tray_state() {
                         phase,
                     },
                     at: 0,
+                    mode_ticket: 0,
                     alt: false,
                 },
                 generation,
@@ -614,6 +615,7 @@ fn active_settings_closes_on_its_own_hotkey() {
             phase,
         },
         at: 0,
+        mode_ticket: 0,
         alt: false,
     };
     let mut app = TestAppContext::single();

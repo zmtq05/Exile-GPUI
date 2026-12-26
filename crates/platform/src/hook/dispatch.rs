@@ -149,6 +149,8 @@ pub enum HookEvent {
         at: u32,
         /// 훅이 동작을 판정할 때의 Alt 상태. Omni는 Press·Pending 때의 값을 쓴다.
         alt: bool,
+        /// 훅에서 판정한 뒤 대기열에서 ESC를 넘겼는지 확인한다.
+        mode_ticket: u64,
     },
     Digit {
         row: u8,
@@ -1449,6 +1451,7 @@ mod tests {
             },
             at: at as u32,
             alt: false,
+            mode_ticket: 0,
         })
         .collect::<Vec<_>>();
         for &release in &releases {

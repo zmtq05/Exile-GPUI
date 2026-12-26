@@ -143,7 +143,14 @@ pub trait PasteBackend: Send + 'static {
     ) -> Result<Option<u32>, SetTextError>;
     /// 키 누름 직전마다 게임 전경과 게시 번호를 확인한다. 다르면 취소하고 누른 키를 뗀다.
     /// V 누름 송신 여부와 전체 송신 결과를 반환한다.
-    fn send(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32, seq: u32) -> (bool, SendRun);
+    fn send(
+        &mut self,
+        steps: &[Step],
+        cancel: &AtomicBool,
+        pid: u32,
+        seq: u32,
+        current: &dyn Fn() -> bool,
+    ) -> (bool, SendRun);
     /// 채팅 명령용 `send`. Enter와 V 누름의 송신 단계 및 전체 송신 결과를 알린다.
     fn send_chat(
         &mut self,
@@ -232,10 +239,20 @@ impl PasteBackend for Win32Backend {
         })
     }
 
-    fn send(&mut self, steps: &[Step], cancel: &AtomicBool, pid: u32, seq: u32) -> (bool, SendRun) {
+    fn send(
+        &mut self,
+        steps: &[Step],
+        cancel: &AtomicBool,
+        pid: u32,
+        seq: u32,
+        current: &dyn Fn() -> bool,
+    ) -> (bool, SendRun) {
         let _timer = clipboard::FineTimer::begin();
         send::run_paste(steps, cancel, || {
-            owns_foreground(pid) && clipboard::sequence() == seq && !cancel.load(Ordering::SeqCst)
+            owns_foreground(pid)
+                && clipboard::sequence() == seq
+                && !cancel.load(Ordering::SeqCst)
+                && current()
         })
     }
 
@@ -368,6 +385,7 @@ enum Request {
     Paste {
         kind: PasteKind,
         text: String,
+        current: Option<Box<dyn Fn() -> bool + Send + Sync>>,
     },
     Copy {
         id: u64,
@@ -507,6 +525,27 @@ impl PasteWorker {
         self.enqueue_paste(PasteKind::Search(req.id), req.text, None);
     }
 
+    pub fn submit_omni(
+        &self,
+        req: PasteRequest,
+        purchase: bool,
+        current: impl Fn() -> bool + Send + Sync + 'static,
+    ) {
+        let kind = if purchase {
+            PasteKind::Purchase(req.id)
+        } else {
+            PasteKind::Search(req.id)
+        };
+        self.enqueue(
+            Request::Paste {
+                kind,
+                text: req.text,
+                current: Some(Box::new(current)),
+            },
+            None,
+        );
+    }
+
     pub fn submit_purchase(&self, req: PasteRequest) {
         self.enqueue_paste(PasteKind::Purchase(req.id), req.text, None);
     }
@@ -535,7 +574,14 @@ impl PasteWorker {
     }
 
     fn enqueue_paste(&self, kind: PasteKind, text: String, wheel_mode: Option<u32>) {
-        self.enqueue(Request::Paste { kind, text }, wheel_mode);
+        self.enqueue(
+            Request::Paste {
+                kind,
+                text,
+                current: None,
+            },
+            wheel_mode,
+        );
     }
 
     pub fn copy(&self, id: u64, copy_wait_ms: u32) {
@@ -608,7 +654,7 @@ impl PasteWorker {
         });
     }
 
-    /// 지역이 바뀌면 이전 지역의 구매 요청을 취소한다.
+    /// 지역이 바뀌면 이전 지역의 구매와 자동 검색을 취소한다.
     pub fn sync_purchase_area(&self, session: &Session) {
         let mut state = lock(&self.shared);
         if state.purchase_area != session.area_generation() {
@@ -618,6 +664,9 @@ impl PasteWorker {
                     job.request,
                     Request::Paste {
                         kind: PasteKind::Purchase(_),
+                        ..
+                    } | Request::Paste {
+                        current: Some(_),
                         ..
                     }
                 )
@@ -708,11 +757,17 @@ fn process(
         warning: None,
     };
     let (operation, outcome) = match &job.request {
-        Request::Paste { kind, text } => {
+        Request::Paste {
+            kind,
+            text,
+            current,
+        } => {
             let (operation, result) = match kind {
                 PasteKind::Search(_) | PasteKind::Purchase(_) => (
                     "붙여넣기",
-                    perform(backend, text, target, delay, cancel, &mut run),
+                    perform(backend, text, target, delay, cancel, &mut run, &|| {
+                        current.as_ref().is_none_or(|valid| valid())
+                    }),
                 ),
                 PasteKind::Chat => (
                     crate::copy::feature::CHAT_COMMANDS,
@@ -888,12 +943,16 @@ fn perform(
     delay: u32,
     cancel: &AtomicBool,
     run: &mut Run<'_>,
+    current: &dyn Fn() -> bool,
 ) -> Result<(bool, Option<UiNotice>), PasteFailure> {
+    if !current() {
+        return Err(PasteFailure::Cancelled);
+    }
     let (saved, seq, pid) = publish(backend, text, target, cancel, run)?;
     let (delivered, sent) = if cancel.load(Ordering::SeqCst) {
         (false, SendRun::Stopped)
     } else {
-        let sent = backend.send(&send::paste_steps(delay), cancel, pid, seq);
+        let sent = backend.send(&send::paste_steps(delay), cancel, pid, seq, current);
         count_send(backend, pid, run.counts);
         sent
     };
@@ -1469,7 +1528,14 @@ strings = ['only']
         ) -> Result<Option<u32>, SetTextError> {
             Ok(Some(2))
         }
-        fn send(&mut self, _: &[Step], _: &AtomicBool, _: u32, _: u32) -> (bool, SendRun) {
+        fn send(
+            &mut self,
+            _: &[Step],
+            _: &AtomicBool,
+            _: u32,
+            _: u32,
+            _: &dyn Fn() -> bool,
+        ) -> (bool, SendRun) {
             unreachable!()
         }
         fn send_chat(&mut self, _: &[Step], _: &AtomicBool, _: u32, _: u32) -> (ChatRun, SendRun) {

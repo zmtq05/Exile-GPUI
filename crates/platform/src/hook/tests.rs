@@ -1834,6 +1834,7 @@ fn losing_hook_releases_an_open_hint_without_replaying_the_abandoned_press() {
             phase,
         },
         at,
+        mode_ticket: 0x100,
         alt: false,
     };
     assert!(key_input(scan, true, 100));
@@ -1998,6 +1999,7 @@ fn a_consumed_omni_press_keeps_ownership_and_retries_its_release() {
                 phase: ActionPhase::Release
             },
             at: 102,
+            mode_ticket: 0x100,
             alt: false,
         })
     );
@@ -2081,6 +2083,7 @@ fn hint_release_retries_if_the_event_queue_fills_after_opening() {
                 phase: ActionPhase::Release
             },
             at: 301,
+            mode_ticket: 0x100,
             alt: false,
         })
     );
@@ -2455,6 +2458,7 @@ fn queued_omni_keeps_alt_as_it_was_at_key_down() {
                 Ok(HookEvent::Action {
                     action,
                     at: 100,
+                    mode_ticket: 0x100,
                     alt
                 })
             );
@@ -2479,6 +2483,7 @@ fn omni_delivers_physical_key_times_with_both_events_queued() {
                     phase
                 },
                 at,
+                mode_ticket: 0x100,
                 alt: false,
             }),
         );
@@ -2527,6 +2532,35 @@ fn unicode_packet_passes_without_touching_a_colliding_key_slot() {
     assert!(key_input(0x3d, false, 110));
     expect_action(&rx, ActionKey::GuidePrev, ActionPhase::Short);
     assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn queued_omni_press_distinguishes_escape_before_delivery() {
+    let pending = |escape_first| {
+        let (_, rx) = short_long_keyboard();
+        if escape_first {
+            assert!(key_input(ESC_SCAN, true, 90));
+            assert!(key_input(ESC_SCAN, false, 91));
+        }
+        assert!(key_input(0x3a, true, 100));
+        if !escape_first {
+            assert!(key_input(ESC_SCAN, true, 110));
+            assert!(key_input(ESC_SCAN, false, 111));
+        }
+        let event = rx.try_recv().unwrap();
+        assert!(matches!(
+            event,
+            HookEvent::Action {
+                action: Action {
+                    key: ActionKey::Omni,
+                    phase: ActionPhase::Pending
+                },
+                ..
+            }
+        ));
+        event
+    };
+    assert_ne!(pending(false), pending(true));
 }
 
 #[test]
@@ -3430,6 +3464,7 @@ fn unobserved_wheel_round_trip_cancels_omni_before_keyup() {
                 phase: ActionPhase::Short
             },
             at: 599,
+            mode_ticket: controls.mode.load(Ordering::Acquire),
             alt: false,
         }),
     );
@@ -3467,6 +3502,7 @@ fn unobserved_wheel_round_trip_cancels_only_omni_at_deadline() {
                 phase: ActionPhase::Long
             },
             at: 1100,
+            mode_ticket: controls.mode.load(Ordering::Acquire),
             alt: false,
         }),
     );

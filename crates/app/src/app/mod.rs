@@ -366,6 +366,55 @@ fn omni_fallback(session: &Session) -> omni::Fallback {
     }
 }
 
+#[derive(Default)]
+struct OmniTarget {
+    mode_ticket: Option<u64>,
+    area_generation: u64,
+}
+
+impl OmniTarget {
+    fn capture(session: &Session, mode_ticket: Option<u64>) -> Self {
+        Self {
+            mode_ticket,
+            area_generation: session.area_generation(),
+        }
+    }
+
+    fn validate(
+        &self,
+        effect: omni::MenuEffect,
+        session: &Session,
+        mode_ticket: Option<u64>,
+    ) -> omni::MenuEffect {
+        use omni::MenuEffect;
+        // 짧은 Esc로 게임 창을 닫아도 전경은 그대로다.
+        if self.mode_ticket != mode_ticket
+            && matches!(
+                effect,
+                MenuEffect::GemCut { .. } | MenuEffect::PasteNow { .. } | MenuEffect::Purchase
+            )
+        {
+            return MenuEffect::None;
+        }
+        if matches!(effect, MenuEffect::PasteNow { .. } | MenuEffect::Purchase)
+            && self.area_generation != session.area_generation()
+        {
+            return MenuEffect::None;
+        }
+        // 마을에서 보낸 Pending이 지역 로그보다 늦게 도착할 수도 있다.
+        if matches!(effect, MenuEffect::Purchase)
+            && omni::omni_profile(
+                session.game(),
+                session.last_area_for_omni(),
+                &session.pack().names,
+            ) != OmniProfile::ShortLong
+        {
+            return MenuEffect::None;
+        }
+        effect
+    }
+}
+
 #[derive(Clone, Copy)]
 struct OmniInput {
     pub(crate) debug_chord: bool,

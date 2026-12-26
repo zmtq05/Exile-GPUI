@@ -17,7 +17,7 @@ use crate::{
     app::{
         MenuInput, OverlayInput,
         item_menu::OpenItemMenu,
-        windows::{attached_context, menu_rect, reset_wheel, submit_search},
+        windows::{attached_context, menu_rect, reset_wheel},
     },
     copy::{feature, notice},
     omni::{self, MenuEffect},
@@ -113,7 +113,7 @@ impl Coordinator {
         let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
         if matches!(effect, MenuEffect::Tree)
             && (self.model.read_with(cx, |model, _| model.session.game()) == Game::Poe2
-                || self.detection_ticket != hook.map(HookHandle::mode_ticket))
+                || self.omni_target.mode_ticket != hook.map(HookHandle::mode_ticket))
         {
             return;
         }
@@ -258,11 +258,16 @@ impl Coordinator {
                 }
             }
             MenuEffect::Purchase => {
+                let (Some(hook), Some(ticket)) = (hook, self.omni_target.mode_ticket) else {
+                    return;
+                };
                 let request = self
                     .model
                     .read_with(cx, |model, _| self.paste_state.purchase(&model.session));
                 match request {
-                    Ok(request) => self.worker.submit_purchase(request),
+                    Ok(request) => self
+                        .worker
+                        .submit_omni(request, true, hook.mode_guard(ticket)),
                     Err(Some(notice)) => self.windows.notices.push(notice),
                     Err(None) => {}
                 }
@@ -271,18 +276,25 @@ impl Coordinator {
                 list_id,
                 entry_index,
             } => {
-                submit_search(
-                    self.model.read_with(cx, |model, _| {
-                        self.paste_state.pick(
-                            model.session.search_context(),
-                            &self.search,
-                            &list_id,
-                            entry_index,
-                        )
-                    }),
-                    &self.worker,
-                    &mut self.windows.notices,
-                );
+                let (Some(hook), Some(ticket)) = (hook, self.omni_target.mode_ticket) else {
+                    return;
+                };
+                let request = self.model.read_with(cx, |model, _| {
+                    self.paste_state.pick(
+                        model.session.search_context(),
+                        &self.search,
+                        &list_id,
+                        entry_index,
+                    )
+                });
+                match request {
+                    Some(Ok(request)) => {
+                        self.worker
+                            .submit_omni(request, false, hook.mode_guard(ticket))
+                    }
+                    Some(Err(notice)) => self.windows.notices.push(notice),
+                    None => {}
+                }
             }
             MenuEffect::GemLinks { target, cursor } => {
                 let seen = &self.overlays.gem_links_seen;
@@ -543,7 +555,7 @@ impl Coordinator {
                 if std::mem::take(&mut self.shown.search) {
                     window::hide(self.menu_hwnd);
                 }
-                if self.detection_ticket == hook.map(HookHandle::mode_ticket)
+                if self.omni_target.mode_ticket == hook.map(HookHandle::mode_ticket)
                     && let Some(target) = self.rune_target()
                 {
                     let tx = self.menu_tx.clone();
@@ -583,7 +595,7 @@ impl Coordinator {
                         font_size,
                         self.foreground_epoch.current(),
                     )
-                }) && let Some(ticket) = self.detection_ticket.take()
+                }) && let Some(ticket) = self.omni_target.mode_ticket.take()
                 {
                     let result = self.overlays.tree.open(cx, &self.model, &target, ticket);
                     self.finish_tree_request(cx, result);

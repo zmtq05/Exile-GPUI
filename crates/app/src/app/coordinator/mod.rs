@@ -48,7 +48,8 @@ use self::{
     overlays::TransientOverlays,
 };
 use super::{
-    Inbox, MenuInput, OverlayInput, RuntimeAppState, Startup, StartupFiles, enqueue_slots,
+    Inbox, MenuInput, OmniTarget, OverlayInput, RuntimeAppState, Startup, StartupFiles,
+    enqueue_slots,
     pumps::{CopyNoticeInput, copy_notice_pump, sample_campaign_timer, update_pump, watch_pump},
     settings_door::{NativeSettings, OpenSettings, SettingsDoor},
     slots::{ImportOrigin, SlotOverlay},
@@ -229,7 +230,7 @@ struct Coordinator {
     lab: LabState,
     layout_zones: hold_view::LayoutZones,
     update_restart: lifecycle::UpdateRestart,
-    detection_ticket: Option<u64>,
+    omni_target: OmniTarget,
     guide_mover: WindowMover,
     guide_window: AnyWindowHandle,
     notepad_mover: WindowMover,
@@ -805,7 +806,7 @@ pub(super) fn start(
         },
         lab,
         layout_zones,
-        detection_ticket: None,
+        omni_target: OmniTarget::default(),
         guide_mover,
         guide_window,
         notepad_mover,

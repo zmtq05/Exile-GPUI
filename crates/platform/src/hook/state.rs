@@ -78,6 +78,7 @@ impl State {
             action,
             at,
             alt: self.dispatcher.alt_held(),
+            mode_ticket: self.controls.mode.load(Ordering::Acquire),
         };
         if action.key == ActionKey::TreeHide {
             self.event_retry

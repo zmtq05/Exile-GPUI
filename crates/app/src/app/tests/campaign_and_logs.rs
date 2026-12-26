@@ -454,6 +454,7 @@ fn hidden_guide_keeps_log_progress() {
             phase,
         },
         at: 0,
+        mode_ticket: 0,
         alt: false,
     };
     let (pack, guide) = app_fixtures();
