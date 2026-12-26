@@ -1471,6 +1471,7 @@ fn imported_level_titles_do_not_use_act_version_or_link_counts() {
         ("12 레벨 4링크", Some(12)),
         ("12 레벨 4~6링크", Some(12)),
         ("12 레벨 4 ~ 6링크", Some(12)),
+        ("캐릭터 레벨 4링크", None),
     ] {
         let pob = poe2_parsed(&format!(
             r#"<Skills><SkillSet id="1" title="{title}"/></Skills>"#
@@ -1488,13 +1489,39 @@ fn separate_gem_and_character_levels_keep_the_character_milestone() {
     for label in [
         "CWDT Gem Lv.1 (Character Level 38)",
         "CWDT Gem Level 1 (Character Level 38)",
+        "Gem Level 1 (Character Lv. 38)",
+        "Gem Level 1 (Character Lvl. 38-50)",
+        "젬 레벨 1 (캐릭터 레벨 38)",
+        "젬 레벨 1 - 캐릭터 레벨 38",
+        "Gem Level 1 - Character Lv. 38",
+        "Gem Level 1 (38 Character Level)",
+        "Gem Level 1 - 38 Character Level",
+        "Gem Level 1 - 38-50 Character Level",
+        "38 - 50 Character Level",
+        "젬 1렙 (캐릭터렙 38)",
+        "젬 1렙 (캐릭터 38렙)",
+        "캐릭터 38렙 - 젬 1레벨",
+        "젬 레벨 1 (캐릭터 38~50레벨)",
     ] {
         let pob = poe2_parsed(&format!(
             r#"<Skills><SkillSet id="1"><Skill label="{label}" enabled="true"/></SkillSet></Skills>"#
         ));
-        assert_eq!(pob.next_milestone_level(1, &[], &[]), Some(38));
+        assert_eq!(pob.next_milestone_level(1, &[], &[]), Some(38), "{label}");
         assert!(pob.level_milestones(1, &[], &[]).is_empty());
         assert_eq!(pob.level_milestones(38, &[], &[]).groups, [label]);
+
+        let pob = poe2_parsed(&format!(
+            r#"<Skills><SkillSet id="1" title="Level 1"/>
+            <SkillSet id="2" title="{label}"/>
+            </Skills>"#
+        ));
+        assert_eq!(pob.next_milestone_level(12, &[], &[]), Some(38), "{label}");
+        assert_eq!(
+            [12, 37, 38].map(|level| pob.skill_set_for_level(level, &[])),
+            [Some(0), Some(0), Some(1)],
+            "{label}"
+        );
+        assert_eq!(pob.level_milestones(38, &[], &[]).skill_sets, [(1, label)]);
     }
 }
 

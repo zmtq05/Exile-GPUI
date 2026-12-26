@@ -196,21 +196,24 @@ impl StockLoadStatus {
 
 pub fn load_stock(game: Game, path: &Path) -> (Vec<u32>, StockLoadStatus) {
     let (mut stock, status) = match fs::read(path) {
-        Ok(bytes) => match serde_json::from_slice(&bytes) {
-            Ok(stock) => (stock, StockLoadStatus::Loaded),
-            Err(error) => {
-                let mut backup = path.as_os_str().to_owned();
-                backup.push(".corrupt");
-                let backup_saved = backup_corrupt_stock(path, Path::new(&backup), &bytes).is_ok();
-                (
-                    Vec::new(),
-                    StockLoadStatus::Corrupt {
-                        backup_saved,
-                        error: error.to_string(),
-                    },
-                )
+        Ok(bytes) => {
+            match serde_json::from_slice(bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes)) {
+                Ok(stock) => (stock, StockLoadStatus::Loaded),
+                Err(error) => {
+                    let mut backup = path.as_os_str().to_owned();
+                    backup.push(".corrupt");
+                    let backup_saved =
+                        backup_corrupt_stock(path, Path::new(&backup), &bytes).is_ok();
+                    (
+                        Vec::new(),
+                        StockLoadStatus::Corrupt {
+                            backup_saved,
+                            error: error.to_string(),
+                        },
+                    )
+                }
             }
-        },
+        }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             (Vec::new(), StockLoadStatus::Missing)
         }

@@ -63,6 +63,7 @@ pub enum DiagnosticKind {
     EmptySection,
     UnknownId,
     DuplicateId,
+    ConflictingCopies,
     KindMismatch,
     MissingPlaceholder,
     UnknownPlaceholder,
@@ -77,6 +78,7 @@ impl DiagnosticKind {
             | Self::EmptySection
             | Self::UnknownId
             | Self::DuplicateId
+            | Self::ConflictingCopies
             | Self::KindMismatch
             | Self::MissingPlaceholder
             | Self::UnknownPlaceholder => Severity::Error,

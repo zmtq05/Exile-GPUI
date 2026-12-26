@@ -1284,7 +1284,7 @@ fn capture_ui() -> Result<()> {
                         exile_core::game::Game::Poe1,
                         SheetTab::VendorRecipes,
                     );
-                    let id = view.start_typing(cx);
+                    let id = view.start_typing(cx).unwrap();
                     for key in "ghkvP".chars() {
                         view.type_key(id, exile_platform::hook::TextKey::Char(key), cx);
                     }
@@ -1346,7 +1346,7 @@ fn capture_ui() -> Result<()> {
                         Game::Poe1,
                     )
                     .unwrap();
-                    exile_app::ui::anoints::AnointsView::new(Game::Poe1, Default::default(), vec![])
+                    exile_app::ui::anoints::AnointsView::new(Game::Poe1, (Default::default(), exile_core::anoints::LoadStatus::Missing), vec![])
                         .with_inventory(
                             std::sync::Arc::new(pack),
                             "anoints_stock.json".into(),
@@ -1379,7 +1379,7 @@ fn capture_ui() -> Result<()> {
                     ] {
                         pack.passive_names.insert(en.into(), ko.into());
                     }
-                    exile_app::ui::anoints::AnointsView::new(Game::Poe1, std::sync::Arc::new(db), vec![9, 4])
+                    exile_app::ui::anoints::AnointsView::new(Game::Poe1, (std::sync::Arc::new(db), exile_core::anoints::LoadStatus::Loaded(4)), vec![9, 4])
                         .with_inventory(
                             std::sync::Arc::new(pack),
                             std::path::PathBuf::from("anoints_stock.json"),
@@ -1400,7 +1400,7 @@ fn capture_ui() -> Result<()> {
                     let anoints = cx.new(|_| {
                         AnointsView::new(
                             exile_core::game::Game::Poe1,
-                            Default::default(),
+                            (Default::default(), exile_core::anoints::LoadStatus::Missing),
                             vec![9, 4, 6, 2, 0, 3],
                         )
                         .with_inventory(

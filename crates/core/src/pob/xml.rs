@@ -338,11 +338,11 @@ impl Document {
                 }
                 .or_else(|| gems::resolve(&name_spec, pack))
                 .or_else(|| {
-                    // PoB는 변성 젬(`<기본 젬> of <변성 이름>`)에 기본 젬의 gemId를 적는다.
                     let id = GemId::from(xml_gem_id.as_deref()?);
                     let base = &pack.names.gems.get(&id)?.en;
-                    let variant = name_spec.strip_prefix(base.as_str())?;
-                    (variant.starts_with(" of ") && pack.gems.contains_key(&id)).then_some(id)
+                    (gems::is_transfigured(pack.meta.game, &name_spec, base)
+                        && pack.gems.contains_key(&id))
+                    .then_some(id)
                 });
                 if gem.is_none() {
                     self.warnings.push(PobWarning {

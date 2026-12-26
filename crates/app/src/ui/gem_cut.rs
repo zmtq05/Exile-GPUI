@@ -233,7 +233,7 @@ impl GemCutView {
         };
         let updated: Result<_, String> = model.update(cx, |model, cx| {
             let session = &mut model.session;
-            if session.view_generation() != *generation {
+            if session.view_generation() != *generation || !session.character_confirmed() {
                 return Ok(None);
             }
             if let Some(gem) = gem {
@@ -1396,6 +1396,15 @@ pub(crate) mod tests {
             let session = &model.read(cx).session;
             assert_eq!(session.active_slot(), 1);
             assert_eq!(session.view_generation(), generation);
+            assert!(!session.active_state().gem_cut_only_eligible);
+        });
+
+        model.update(cx, |model, _| model.session.pause_guide());
+        click(cx, "gem-cut-gem-화염구");
+        click(cx, "gem-cut-eligible-gems");
+        cx.read(|cx| {
+            let session = &model.read(cx).session;
+            assert_eq!(session.active_state().acquired.len(), 2);
             assert!(!session.active_state().gem_cut_only_eligible);
         });
     }

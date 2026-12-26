@@ -182,9 +182,7 @@ pub fn visible_steps<'a>(
                             && visible.offer_lines().next().is_none()
                             // 이월된 젬의 현재 막 판매처는 최초 획득 계획의 보상 줄에 없다.
                             && !build
-                                .gems
-                                .values()
-                                .flat_map(|gem| gem.purchase_candidates(visible.act))
+                                .purchase_candidates(visible.act)
                                 .filter_map(|candidate| candidate.anchor.as_ref())
                                 .any(|offer| step.reward_offers.contains(offer))
                     });
@@ -275,11 +273,7 @@ pub fn purchase_marker(
 
     let mut offers = BTreeSet::new();
     let mut quests = BTreeSet::new();
-    for candidate in build
-        .gems
-        .values()
-        .flat_map(|gem| gem.purchase_candidates(act))
-    {
+    for candidate in build.purchase_candidates(act) {
         if let Some(offer) = &candidate.anchor {
             offers.insert(offer);
         } else {

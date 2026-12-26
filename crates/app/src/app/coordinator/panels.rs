@@ -112,17 +112,17 @@ impl Coordinator {
         let Some(current) = self.attached.as_ref().filter(|game| game.in_foreground()) else {
             return;
         };
-        let (game, db, pack) = self.model.read_with(cx, |model, _| {
+        let (game, recipes, pack) = self.model.read_with(cx, |model, _| {
             let session = &model.session;
             (
                 session.game(),
-                session.anoints.0.clone(),
+                session.anoints.clone(),
                 session.pack().clone(),
             )
         });
         let path = self.dirs.state.join(exile_core::anoints::STOCK_FILE);
         let mut view =
-            crate::ui::anoints::AnointsView::new(game, db, self.qol.anoints_stock.clone())
+            crate::ui::anoints::AnointsView::new(game, recipes, self.qol.anoints_stock.clone())
                 .with_search(self.qol.anoints_search.clone())
                 .with_inventory(pack, path, self.qol.anoints_stock_status.clone())
                 .with_save_queue(Rc::clone(&self.saves.queue));
@@ -782,8 +782,14 @@ impl Coordinator {
                     MapInfoPlacement::Unchanged => {}
                 }
             }
+            let mode = current.hook.as_ref().map(|hook| hook.mode());
+            let quick_note = self.shown.quick_note
+                && (self.qol.model).read_with(cx, |qol, _| qol.quick_draft_id().is_some());
             if let Some(popup) = self.overlays.anoints.as_mut() {
                 raise_notices |= popup.place(
+                    cx,
+                    mode,
+                    quick_note,
                     current.rect,
                     self.windows.font_sizes.of(OverlayKind::Anoints),
                     || current.in_foreground(),
@@ -791,6 +797,9 @@ impl Coordinator {
             }
             if let Some(popup) = self.overlays.cheatsheet.as_mut() {
                 raise_notices |= popup.place(
+                    cx,
+                    mode,
+                    quick_note,
                     current.rect,
                     self.windows.font_sizes.of(OverlayKind::CheatSheet),
                     || current.in_foreground(),
@@ -813,18 +822,22 @@ impl Coordinator {
                 self.close_map_tracker(cx);
             }
         }
+        let show_gems = foreground
+            && self
+                .model
+                .read_with(cx, |model, _| model.session.character_confirmed());
         if let Some(popup) = &mut self.overlays.gem_links {
             if let Some(current) = self
                 .attached
                 .as_ref()
-                .filter(|a| foreground && a.in_foreground())
+                .filter(|a| show_gems && a.in_foreground())
             {
                 raise_notices |= popup.place(cx, current.rect, || current.in_foreground());
             }
             if !self
                 .attached
                 .as_ref()
-                .is_some_and(|a| foreground && a.in_foreground())
+                .is_some_and(|a| show_gems && a.in_foreground())
             {
                 self.overlays
                     .gem_links
@@ -835,7 +848,7 @@ impl Coordinator {
         }
         if let Some(popup) = &mut self.overlays.gem_cut {
             let current = self.attached.as_ref().filter(|current| {
-                foreground
+                show_gems
                     && self.foreground_epoch.accepts(popup.generation)
                     && current.in_foreground()
             });

@@ -200,6 +200,16 @@ static POE1_RULES: &[MapModRule] = &[
         ],
     ),
     rule(
+        "void_on_death",
+        "사망 시 공허로 이동",
+        Player,
+        Critical,
+        &[
+            "지역에서 사망하는 플레이어가 공허로 보내짐",
+            "Players who Die in area are sent to the Void",
+        ],
+    ),
+    rule(
         "no_regen",
         "재생 불가",
         Player,
@@ -491,6 +501,13 @@ static POE1_RULES: &[MapModRule] = &[
             "명중 시 #초 동안 위축 유발",
             "inflict Withered for # seconds on Hit",
         ],
+    ),
+    rule(
+        "monster_grasping_vines",
+        "명중 시 탐욕스러운 덩굴",
+        Monsters,
+        Warn,
+        &["명중 시 탐욕스러운 덩굴 #개 유발", "Grasping Vines on Hit"],
     ),
     rule(
         "monster_damage",
@@ -930,16 +947,24 @@ static POE1_RULES: &[MapModRule] = &[
         &[
             "희귀 몬스터 수 #% 증가",
             "희귀 몬스터가 각각 속성 #개 추가 보유",
-            "희귀 몬스터가 폭발성 중심부 보유",
             "희귀 몬스터가 사망 시 일시적으로 부활",
             "희귀 몬스터가 쉐이퍼의 손길에 닿음",
             "희귀 몬스터가 사망 시 #%의 확률로 분쇄됨",
             "increased number of Rare Monsters",
             "Rare Monsters each have # additional Modifier",
-            "Rare Monsters have Volatile Cores",
             "Temporarily Revive on death",
             "Rare monsters in area are Shaper-Touched",
             "chance for Rare Monsters to Fracture on death",
+        ],
+    ),
+    rule(
+        "rare_volatile_cores",
+        "희귀 몬스터 폭발성 중심부",
+        Monsters,
+        Warn,
+        &[
+            "희귀 몬스터가 폭발성 중심부 보유",
+            "Rare Monsters have Volatile Cores",
         ],
     ),
     rule(
@@ -1009,7 +1034,6 @@ static POE1_RULES: &[MapModRule] = &[
             "지역에 질식의 구체 등장",
             "피얼룩 톱날에 습격당함",
             "플라스크 사용 시 유성의 대상이 됨",
-            "명중 시 탐욕스러운 덩굴 #개 유발",
             "Area contains Labyrinth Hazards",
             "Area contains Unstable Tentacle Fiends",
             "patches of moving Marked Ground",
@@ -1017,7 +1041,6 @@ static POE1_RULES: &[MapModRule] = &[
             "Area contains Drowning Orbs",
             "assaulted by Bloodstained Sawblades",
             "targeted by a Meteor when they use a Flask",
-            "Grasping Vines on Hit",
         ],
     ),
     rule(
@@ -1145,7 +1168,7 @@ static POE2_RULES: &[MapModRule] = &[
     rule(
         "poe2_less_curse",
         "몬스터 저주 효과 감폭",
-        Player,
+        Monsters,
         Info,
         &[
             "몬스터에게 적용되는 저주 효과",

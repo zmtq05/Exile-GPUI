@@ -8,7 +8,7 @@ use std::{
 };
 
 use exile_core::{
-    Diagnostic, Severity,
+    Diagnostic, DiagnosticKind, Severity,
     datapack::DataPack,
     guide::{
         sources::{SourceDirs, keep_copy, load_guide, reset_act, stale_copies},
@@ -154,6 +154,12 @@ pub(super) fn apply_notice_action(
 
 /// 오류가 난 파일 가운데 사용자 사본의 막 번호를 오름차순으로 찾는다.
 pub(super) fn broken_copy_acts(diagnostics: &[Diagnostic], user_dir: &Path) -> Vec<u8> {
+    if diagnostics
+        .iter()
+        .any(|d| d.kind == DiagnosticKind::ConflictingCopies)
+    {
+        return Vec::new();
+    }
     let mut acts: Vec<u8> = diagnostics
         .iter()
         .filter(|d| d.severity == Severity::Error && d.file.starts_with(user_dir))
@@ -164,14 +170,14 @@ pub(super) fn broken_copy_acts(diagnostics: &[Diagnostic], user_dir: &Path) -> V
     acts
 }
 
-/// 되돌리기 재시도 버튼이 달린 실패 알림. 가이드가 켜지면 걷는다.
+/// 되돌리기 실패 알림. 가이드가 켜지면 걷는다.
 pub(super) const GUIDE_RESET_NOTICE: &str = "guide-reset";
 /// 되돌리기 결과 알림. 가이드가 켜져도 남겨 복원한 막과 백업 위치를 보여 준다.
 const GUIDE_RESET_DONE_NOTICE: &str = "guide-reset-done";
 
-/// 가이드가 이미 켜졌으면 되돌리기 버튼이 달린 알림은 더는 맞지 않는다. 늦게 도착한 결과도 띄우지 않는다.
+/// 가이드가 이미 켜졌으면 늦게 도착한 되돌리기 오류도 띄우지 않는다.
 pub(super) fn outdated_guide_retry(notice: &UiNotice, guide_enabled: bool) -> bool {
-    guide_enabled && notice.actions.contains(&NoticeAction::ResetBrokenGuide)
+    guide_enabled && notice.key == GUIDE_RESET_NOTICE
 }
 
 /// 누른 때 가이드를 다시 읽어 아직 오류가 있는 사용자 사본만 backup 폴더로 옮긴다.
@@ -186,15 +192,28 @@ pub(super) fn reset_broken_guide(
         user_dir: &files.user_dir,
         pack_dir: &pack.dir,
     };
-    let acts = match load_guide(&sources, pack) {
-        Ok(_) => Vec::new(),
-        Err(diagnostics) => broken_copy_acts(&diagnostics, &files.user_dir),
+    let failure = |text: String, detail: String, can_retry: bool| {
+        let mut notice =
+            UiNotice::new(GUIDE_RESET_NOTICE, text, NoticeLevel::Error).with_detail(detail);
+        if can_retry {
+            notice.actions.push(NoticeAction::ResetBrokenGuide);
+        }
+        notice.actions.push(NoticeAction::DismissGuideError);
+        notice
     };
-    if acts.is_empty() {
+    let Err(diagnostics) = load_guide(&sources, pack) else {
         return UiNotice::new(
             GUIDE_RESET_DONE_NOTICE,
             "되돌릴 오류 사본이 없습니다",
             NoticeLevel::Info,
+        );
+    };
+    let acts = broken_copy_acts(&diagnostics, &files.user_dir);
+    if acts.is_empty() {
+        return failure(
+            "자동으로 되돌릴 수 없습니다. 가이드 파일을 확인하세요".into(),
+            crate::watch::diagnostics_text(&diagnostics),
+            false,
         );
     }
     let names = |acts: &[u8]| {
@@ -214,19 +233,21 @@ pub(super) fn reset_broken_guide(
                 ));
             }
             detail.push("원인을 고친 뒤 다시 누르면 남은 사본만 되돌립니다".into());
-            let mut notice = UiNotice::new(
-                GUIDE_RESET_NOTICE,
+            return failure(
                 format!("{act}막 가이드를 되돌리지 못했습니다"),
-                NoticeLevel::Error,
-            )
-            .with_detail(detail.join("\n"));
-            notice.actions = vec![
-                NoticeAction::ResetBrokenGuide,
-                NoticeAction::DismissGuideError,
-            ];
-            return notice;
+                detail.join("\n"),
+                true,
+            );
         }
         done.push(act);
+    }
+    // 기본 막을 다시 읽어야 다른 사본과의 충돌이 드러날 수 있다.
+    if let Err(diagnostics) = load_guide(&sources, pack) {
+        return failure(
+            crate::copy::notice::guide_reset_incomplete(&names(&done)),
+            crate::watch::diagnostics_text(&diagnostics),
+            !broken_copy_acts(&diagnostics, &files.user_dir).is_empty(),
+        );
     }
     UiNotice::new(
         GUIDE_RESET_DONE_NOTICE,

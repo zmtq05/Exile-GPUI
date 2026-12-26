@@ -54,7 +54,7 @@ Decide(r, contextOK) ==
         OpenItem(done)
     ELSE IF r.copy = "map" THEN
         [CloseMenu(done) EXCEPT !.menu = "mapWaiting", !.origin = "omni", !.hook = "prepMap"]
-    \* A cut gem opens its links on a long hold and the item menu on a short one.
+    \* A short hold on a cut gem opens the item menu. A long hold shows links for a confirmed slot or a notice.
     ELSE IF r.copy = "gem" THEN
         IF r.hold = "down" THEN r ELSE IF r.hold = "short" THEN OpenItem(done) ELSE done
     ELSE IF r.copy = "other" THEN done

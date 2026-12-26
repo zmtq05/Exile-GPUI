@@ -136,6 +136,7 @@ pub(crate) mod status {
     pub const NONE: &str = "없음";
     pub const READ_ERROR: &str = "읽기 오류";
     pub const FILE_MISSING: &str = "파일 없음";
+    pub const SEARCH_UNAVAILABLE: &str = "지금은 검색어를 입력할 수 없습니다";
     pub const NO_CHARACTER: &str = "캐릭터 없음";
     pub const OK: &str = "정상";
 
@@ -146,6 +147,12 @@ pub(crate) mod status {
 }
 
 pub(crate) mod notice {
+    pub fn guide_reset_incomplete(acts: &str) -> String {
+        format!(
+            "{acts}을 되돌렸지만 가이드에 오류가 남아 있습니다. 이전 사본은 backup 폴더에 있습니다"
+        )
+    }
+
     pub fn list_changed(label: &str) -> String {
         format!("settings.toml에서 ‘{label}’ 목록이 바뀌어 저장하지 않았습니다")
     }
@@ -161,6 +168,7 @@ pub(crate) mod notice {
     pub const STACK_COUNT_UNREAD: &str = "중첩 개수를 읽지 못해 재고를 바꾸지 않았습니다";
     pub const POB_COPIED: &str = "PoB 코드를 복사했습니다";
 
+    pub const CONFIRM_GEM_SLOT: &str = "젬 정보를 보려면 먼저 현재 캐릭터의 슬롯을 선택하세요";
     pub const NO_POB: &str = "PoB가 없습니다";
     pub const NO_SLOT: &str = "슬롯이 없습니다";
     pub const NO_VISIBLE_STEP: &str = "현재 조건에 보이는 가이드 단계가 없습니다";

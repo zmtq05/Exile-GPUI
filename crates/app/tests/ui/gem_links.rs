@@ -111,6 +111,40 @@ fn lines(y: f32) -> ScrollDelta {
 }
 
 #[test]
+fn transfigured_gem_has_its_own_row_beside_the_base_gem() {
+    let pack = pack();
+    let base = "Metadata/Items/Gems/SkillGemKineticBolt";
+    let ordinary = r#"<Skill><Gem nameSpec="Kinetic Bolt"/><Gem nameSpec="Arcane Surge"/></Skill>"#;
+    let variant = format!(
+        r#"<Skill><Gem nameSpec="Kinetic Bolt of Fragmentation" gemId="{base}"/><Gem nameSpec="Arcane Surge"/></Skill>"#
+    );
+    let alias = variant.replace("Arcane Surge", "Arcane Surge Support");
+    let target = LinkTarget::Cut(base.into());
+    for (groups, base_first) in [
+        (format!("{ordinary}{variant}{alias}"), true),
+        (format!("{variant}{alias}{ordinary}"), false),
+    ] {
+        let xml = format!(
+            r#"<PathOfBuilding><Build className="Witch"/><Skills>
+            <SkillSet id="1">{groups}</SkillSet></Skills></PathOfBuilding>"#
+        );
+        let pob = parse_xml(xml.as_bytes(), &pack).unwrap();
+        let sets = links_for(&pob, &target, &pack);
+        assert_eq!(sets[0].groups.len(), 2);
+        assert!(sets[0].groups.iter().all(|group| group.gems[0].target));
+        let mut app = TestAppContext::single();
+        let cx = open(
+            &mut app,
+            GemLinksView::new(&pack, &target, sets).with_width(400),
+            600.,
+        );
+        let normal = gem_row(cx, "역학 투사체");
+        let alt = gem_row(cx, "역학 투사체 (Kinetic Bolt of Fragmentation)");
+        assert_eq!(normal.top() < alt.top(), base_first);
+    }
+}
+
+#[test]
 fn boots_tree_keeps_pob_order_and_indents_only_supports() {
     let pack = pack();
     let (target, sets) = boots(&pack);

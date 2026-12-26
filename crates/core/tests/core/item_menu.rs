@@ -97,7 +97,11 @@ fn fixture(version: u8) -> DataPack {
             ("Ring", "Unset Ring", "빈 홈 반지"),
             ("Boots", "Two-Toned Boots", "두 가지 색 장화"),
             ("Boots", "Runic Greaves", "룬 경갑"),
+            ("Boots", "Runic Sabatons", "룬 발 덮개"),
+            ("One Hand Axe", "Runic Hatchet", "룬 손도끼"),
+            ("StackableCurrency", "Runic Astrolabe", "룬의 관측기"),
             ("HeistEquipmentTool", "Lockpick", "자물쇠 따개"),
+            ("HeistObjective", "Urn of Farud", "파루드의 단지"),
             ("Jewel", "Cobalt Jewel", "푸른 주얼"),
             ("Jewel", "Large Cluster Jewel", "큰 군 주얼"),
             ("Jewel", "Medium Cluster Jewel", "중형 군 주얼"),
@@ -134,6 +138,7 @@ fn fixture(version: u8) -> DataPack {
         let items = json!({"bases":bases, "uniques":[
             {"ko":"저주 장갑", "en":"Grasp"},
             {"ko":"마법사의 피", "en":"Mageblood"},
+            {"ko":"보라나의 행진", "en":"Vorana's March"},
         ]});
         fs::write(dir.join("game/items.json"), items.to_string()).unwrap();
     }
@@ -141,8 +146,11 @@ fn fixture(version: u8) -> DataPack {
     for (id, en, ko) in [
         ("Gloves", "Gloves", "장갑"),
         ("Boots", "Boots", "장화"),
+        ("One Hand Axe", "One Hand Axes", "한손 도끼"),
         ("Jewel", "Jewels", "주얼"),
+        ("StackableCurrency", "Stackable Currency", "중첩 가능 화폐"),
         ("HeistEquipmentTool", "Heist Tools", "강탈 도구"),
+        ("HeistObjective", "Heist Targets", "강탈 대상"),
         ("MapFragment", "Map Fragments", "지도 조각"),
         ("MiscMapItem", "Misc Map Items", "기타 지도 아이템"),
         ("AnimalCharm", "Charms", "부적"),
@@ -362,6 +370,23 @@ fn unique_with_defence_vaal_poedb() {
     );
 }
 #[test]
+fn ward_only_unique_links_vaal_implicits_and_copies_level() {
+    let m = menu(
+        "장화",
+        "고유",
+        "보라나의 행진\n룬 발 덮개",
+        "수호: 110\n--------\n아이템 레벨: 84",
+    );
+    link(
+        &m,
+        VAAL,
+        "https://poedb.tw/kr/Runic_Sabatons#VaalOrbCorruptedImplicit",
+        Some("84"),
+    );
+    let axe = menu("한손 도끼", "고유", "견본 고유\n룬 손도끼", "");
+    assert!(!labels(&axe).contains(&VAAL));
+}
+#[test]
 fn unidentified_unique_no_name_wiki() {
     assert_eq!(
         labels(&menu("장갑", "고유", "저주 장갑\n잠금 장갑", "미확인")),
@@ -422,6 +447,25 @@ fn unusable_rare_two_toned_boots_override_packed_defences() {
     );
 }
 #[test]
+fn runic_astrolabe_links_to_its_own_wiki_page() {
+    link(
+        &menu("중첩 가능 화폐", "화폐", "룬의 관측기", ""),
+        "위키(영문): 룬의 관측기",
+        "https://www.poewiki.net/wiki/Runic_Astrolabe",
+        None,
+    );
+}
+#[test]
+fn runic_hatchet_opens_axe_modifiers() {
+    link(
+        &menu("한손 도끼", "일반", "룬 손도끼", ""),
+        MODS,
+        "https://poedb.tw/kr/One_Hand_Axes#ModifiersCalc",
+        None,
+    );
+}
+
+#[test]
 fn runic_base_poedb_and_wiki() {
     let m = menu("장화", "일반", "룬 경갑", "");
     link(
@@ -440,6 +484,15 @@ fn runic_base_poedb_and_wiki() {
         &m,
         "위키(영문): 룬 경갑",
         "https://www.poewiki.net/wiki/Runic_base_type#Runic_Greaves",
+        None,
+    );
+}
+#[test]
+fn runic_unique_links_its_own_wiki_article() {
+    link(
+        &menu("장화", "고유", "보라나의 행진\n룬 발 덮개", ""),
+        "위키(영문): 보라나의 행진",
+        "https://www.poewiki.net/wiki/Vorana%27s_March",
         None,
     );
 }
@@ -499,6 +552,23 @@ fn jewel_class_uses_base_page() {
         "https://www.poewiki.net/wiki/jewel",
         None,
     );
+}
+#[test]
+fn heist_objective_has_its_own_wiki_and_no_modifiers() {
+    let m = menu("강탈 대상", "일반", "파루드의 단지", "");
+    link(
+        &m,
+        "위키(영문): 파루드의 단지",
+        "https://www.poewiki.net/wiki/Urn_of_Farud",
+        None,
+    );
+    link(
+        &m,
+        "위키(영문): 강탈 대상",
+        "https://www.poewiki.net/wiki/Heist_Targets",
+        None,
+    );
+    assert!(!labels(&m).contains(&MODS));
 }
 #[test]
 fn heist_rogue_equipment_wiki() {
@@ -708,8 +778,49 @@ fn timeless_jewel_vilsol() {
     }
 }
 #[test]
+fn ordinary_timeless_jewel_links_calculator() {
+    for (modifier, query) in [
+        (
+            "아이템 레벨: 84\n--------\n카옴 휘하 전사 12345명에게 지휘권 행사",
+            "jewel=2&conqueror=Kaom&seed=12345",
+        ),
+        (
+            "지바콰의 이름으로 희생된 456명의 피로 적셔짐",
+            "jewel=1&conqueror=Xibaqua&seed=456",
+        ),
+        (
+            "발바라의 아카라에 속한 데카라 789명의 봉사 상징",
+            "jewel=3&conqueror=Balbala&seed=789",
+        ),
+        (
+            "고위 템플러 막사리우스가 개종시킨 새로운 신도 3000명을 찬미하기 위해 조각됨",
+            "jewel=4&conqueror=Maxarius&seed=3000",
+        ),
+        (
+            "카디로를 기념하기 위해 제작한 주화 80000개",
+            "jewel=5&conqueror=Cadiro&seed=80000",
+        ),
+        (
+            "{ 고유 속성 부여 }\n아코야 휘하 전사 15000명에게 지휘권 행사",
+            "jewel=2&conqueror=Akoya&seed=15000",
+        ),
+    ] {
+        let m = menu("주얼", "고유", "견본 고유\n무궁한 주얼", modifier);
+        link(
+            &m,
+            "무궁한 주얼 계산기",
+            &format!("https://vilsol.github.io/timeless-jewels/tree?{query}&mode=seed"),
+            None,
+        );
+    }
+}
+#[test]
 fn timeless_jewel_unparsable_no_entry() {
     for props in [
+        "미확인\n카옴 휘하 전사 12345명에게 지휘권 행사",
+        "카디로 휘하 전사 12345명에게 지휘권 행사",
+        "카옴 휘하 전사 12345명",
+        "카옴 휘하 전사 +12345명에게 지휘권 행사",
         "고유 속성 부여\n카옴(군단)\n123",
         "고유 속성 부여\n카옴 (11)",
         "카옴(12)",
@@ -986,6 +1097,21 @@ fn exile_core_file_hash(bytes: &[u8]) -> String {
 
 fn poe2_menu(class: &str, rarity: &str, header: &str, props: &str) -> ItemMenu {
     menu_in(&POE2, class, rarity, header, props)
+}
+
+#[test]
+fn poe2_equal_physical_dps_rounds_identically() {
+    for props in [
+        "물리 피해: 60-115\n초당 공격 횟수: 1.30",
+        "물리 피해: 62-120\n초당 공격 횟수: 1.25",
+    ] {
+        let menu = poe2_menu("쇠뇌", "일반", "견본 쇠뇌", props);
+        let stat = &menu.stats[0];
+        assert_eq!(
+            (stat.label.as_str(), stat.value.as_str()),
+            ("물리 DPS", "113.8")
+        );
+    }
 }
 
 #[test]

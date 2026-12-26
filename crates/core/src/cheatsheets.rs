@@ -709,7 +709,7 @@ static INCURSION: CheatSheet = CheatSheet {
             "Atlas of Worlds: 지도 제작실",
             "측량사의 조사",
             "지도 제작소",
-            "지도 보상 상자를 엽니다.",
+            "지도 보상 상자를 엽니다. 모든 티어의 이중 타락 장치로 이미 타락한 지도를 한 번 더 타락시킵니다. 상위 티어에서는 장치를 여러 번 쓸 수 있습니다.",
             Normal
         ),
         room!(
@@ -811,21 +811,21 @@ static VENDOR_RECIPES: CheatSheet = CheatSheet {
         ),
         recipe!(
             "물리 피해 무기",
-            "Physical Damage",
+            "Physical Damage: 장비",
             "무기 1개 + 마법 이상 소박한 띠 1개 + 대장장이의 숫돌 1개",
             "물리 피해 증가가 붙은 마법 무기. 허리띠 희귀도에 따라 수치가 달라집니다.",
             High
         ),
         recipe!(
             "주문 피해 무기",
-            "Spell Damage",
+            "Spell Damage: 장비",
             "단검, 셉터, 지팡이, 마법봉 1개 + 마법 이상 사슬 허리띠 1개 + 대장장이의 숫돌 1개",
             "주문 피해 증가가 붙은 마법 무기.",
             Normal
         ),
         recipe!(
             "주문 스킬 젬 레벨 +1 무기",
-            "Spell Skill Gems",
+            "Spell Skill Gems: 장비",
             "일반 룬 단검, 셉터, 지팡이, 마법봉 1개 + 같은 피해 유형 태그의 스킬 젬 2개 이상(퀄리티 합계 40% 이상)",
             "해당 피해 유형의 모든 주문 스킬 젬 레벨 +1 마법 무기.",
             High
@@ -1267,7 +1267,7 @@ const POE2_CAMPAIGN: CheatSheet = CheatSheet {
     data_version: "1.0",
     tab: SheetTab::CampaignRewards,
     title: "캠페인 선택 보상 비교",
-    summary: "1~5막 영구 보상과 변경 가능 여부 (6막은 패시브 포인트뿐) | 1.0 기준",
+    summary: "1~5막 영구 보상과 변경 가능 여부 (6막은 패시브 포인트뿐). 독액 영약, 상어 지느러미, 4막 문신 3종의 보상은 패시브 스킬 화면에서 바꿀 수 있습니다. | 1.0 기준",
     rows: &[
         row(
             "초반 고정 보상",
@@ -1300,7 +1300,7 @@ const POE2_CAMPAIGN: CheatSheet = CheatSheet {
             "3막: 독액 지하실",
             &[
                 cell(
-                    "변경 불가",
+                    "변경 가능",
                     "기절 한계치 25%, 원소 상태 이상 한계치 30%, 마나 재생 속도 25% 증가 중 하나를 선택한다.",
                     High,
                 ),
@@ -1334,7 +1334,7 @@ const POE2_CAMPAIGN: CheatSheet = CheatSheet {
             "4막: 와카파누 섬",
             &[
                 cell(
-                    "변경 불가",
+                    "변경 가능",
                     "카옴의 가르침과 라키아타의 가르침 중 하나를 선택한다.",
                     High,
                 ),
@@ -1368,7 +1368,7 @@ const POE2_CAMPAIGN: CheatSheet = CheatSheet {
             "타호아의 문신",
             "4막: 죽음의 전당",
             &[cell(
-                "변경 불가",
+                "변경 가능",
                 "민첩 +5 또는 번개 저항 +5%. 장비, 젬을 착용할 민첩과 저항 부족분을 비교한다.",
                 High,
             )],
@@ -1376,12 +1376,12 @@ const POE2_CAMPAIGN: CheatSheet = CheatSheet {
         row(
             "타살리오의 문신",
             "4막: 죽음의 전당",
-            &[cell("변경 불가", "지능 +5 또는 냉기 저항 +5%", High)],
+            &[cell("변경 가능", "지능 +5 또는 냉기 저항 +5%", High)],
         ),
         row(
             "나마후의 문신",
             "4막: 죽음의 전당",
-            &[cell("변경 불가", "힘 +5 또는 화염 저항 +5%", High)],
+            &[cell("변경 가능", "힘 +5 또는 화염 저항 +5%", High)],
         ),
         row(
             "수수께끼의 시약",

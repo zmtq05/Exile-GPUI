@@ -7,6 +7,7 @@ use exile_core::{
     datapack::DataPack,
     game::Game,
     geometry::PhysicalRect,
+    input::Mode,
     settings::OverlayKind,
     state::store::to_json_bytes,
     typed_text::{Reading, TypedField, TypedText},
@@ -77,6 +78,7 @@ pub(crate) struct AnointsSearch {
 pub struct AnointsView {
     game: Game,
     db: Arc<AnointDatabase>,
+    recipe_status: anoints::LoadStatus,
     names: Vec<String>,
     stock: Vec<u32>,
     inventory: Option<(Arc<DataPack>, PathBuf, anoints::StockLoadStatus)>,
@@ -84,8 +86,7 @@ pub struct AnointsView {
     search: AnointsSearch,
     /// 목걸이와 반지 조합의 검색할 글. `db`의 조합과 순서가 같다.
     fields: [Vec<Vec<TypedField>>; 2],
-    /// 검색칸이 글쇠를 받는 동안의 ID.
-    typing: Option<u64>,
+    input: widgets::SearchInput,
     pointer_inside: bool,
     keywords: [Vec<usize>; 2],
     save_failed: bool,
@@ -96,7 +97,11 @@ pub struct AnointsView {
 impl EventEmitter<AnointsEvent> for AnointsView {}
 
 impl AnointsView {
-    pub fn new(game: Game, db: Arc<AnointDatabase>, mut stock: Vec<u32>) -> Self {
+    pub fn new(
+        game: Game,
+        (db, recipe_status): (Arc<AnointDatabase>, anoints::LoadStatus),
+        mut stock: Vec<u32>,
+    ) -> Self {
         stock.resize(anoints::tiers(game).len(), 0);
         let keywords = [
             anoints::available_keywords(&db.amulets),
@@ -106,8 +111,9 @@ impl AnointsView {
         Self {
             game,
             db,
+            recipe_status,
             fields,
-            typing: None,
+            input: widgets::SearchInput::Ready,
             pointer_inside: false,
             names: short_names(anoints::tiers(game).iter().map(|&tier| tier.to_owned())),
             stock,
@@ -195,20 +201,34 @@ impl AnointsView {
         Reading::of(fields.iter().flatten(), &self.search.typed)
     }
 
-    /// 검색칸을 누른 것과 같다. 이미 받는 중이면 그 ID를 그대로 돌려준다.
-    pub fn start_typing(&mut self, cx: &mut Context<Self>) -> u64 {
-        if let Some(id) = self.typing {
-            return id;
+    pub fn set_search_input(
+        &mut self,
+        mode: Option<Mode>,
+        quick_note: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let typing = self.input.id().is_some();
+        if self.input.sync(mode, quick_note) {
+            if typing {
+                cx.emit(AnointsEvent::TextKeys(None));
+            }
+            cx.notify();
         }
-        let id = super::next_digit_id();
-        self.typing = Some(id);
-        cx.emit(AnointsEvent::TextKeys(Some(id)));
-        cx.notify();
-        id
+    }
+
+    /// 검색칸을 누른 것과 같다. 이미 받는 중이면 그 ID를 그대로 돌려준다.
+    pub fn start_typing(&mut self, cx: &mut Context<Self>) -> Option<u64> {
+        if self.input == widgets::SearchInput::Ready {
+            self.input = widgets::SearchInput::Typing(super::next_digit_id());
+            cx.emit(AnointsEvent::TextKeys(self.input.id()));
+            cx.notify();
+        }
+        self.input.id()
     }
 
     fn stop_typing(&mut self, cx: &mut Context<Self>) {
-        if self.typing.take().is_some() {
+        if self.input.id().is_some() {
+            self.input = widgets::SearchInput::Ready;
             cx.emit(AnointsEvent::TextKeys(None));
             cx.notify();
         }
@@ -216,7 +236,7 @@ impl AnointsView {
 
     /// 훅이 `id`번 입력에 보낸 글쇠. 끝난 입력에 늦게 온 글쇠는 버린다.
     pub fn type_key(&mut self, id: u64, key: TextKey, cx: &mut Context<Self>) {
-        if self.typing != Some(id) {
+        if self.input.id() != Some(id) {
             return;
         }
         match key {
@@ -483,7 +503,7 @@ impl Render for AnointsView {
         let search = widgets::typed_search(
             "anoints-search",
             (!self.search.typed.is_empty()).then(|| self.reading().label(&self.search.typed)),
-            self.typing.is_some(),
+            self.input,
             cx.listener(|view, _, _, cx| {
                 view.start_typing(cx);
             }),
@@ -499,7 +519,7 @@ impl Render for AnointsView {
         let track_stock = self.stock.iter().any(|&count| count > 0);
         let pack = self.inventory.as_ref().map(|(pack, _, _)| pack.clone());
         let result_header = if self.db.amulets.is_empty() && self.db.rings.is_empty() {
-            "데이터 팩에 조합 자료가 없습니다".to_owned()
+            self.recipe_status.label()
         } else if rows.is_empty() {
             "조건에 맞는 조합이 없습니다".to_owned()
         } else {
@@ -890,7 +910,14 @@ impl AnointsWindow {
     #[cfg(all(test, windows))]
     pub(crate) fn test_open(app: &mut gpui::TestAppContext, hwnd: exile_platform::Hwnd) -> Self {
         let theme = || WindowTheme::Overlay(OverlayKind::Anoints);
-        let view = AnointsView::new(Game::Poe1, Arc::new(AnointDatabase::default()), Vec::new());
+        let view = AnointsView::new(
+            Game::Poe1,
+            (
+                Arc::new(AnointDatabase::default()),
+                anoints::LoadStatus::Missing,
+            ),
+            Vec::new(),
+        );
         let window = OverlayWindow::test_window(app, theme(), view).with_test_hwnd(hwnd);
         let anoints = window.handle().update(app, |_, _, cx| cx.entity()).unwrap();
         Self {
@@ -940,10 +967,16 @@ impl AnointsWindow {
 
     pub fn place(
         &mut self,
+        cx: &mut AsyncApp,
+        mode: Option<Mode>,
+        quick_note: bool,
         client: PhysicalRect,
         font_size: u8,
         foreground: impl Fn() -> bool,
     ) -> bool {
+        let _ = self.window.handle().update(cx, |view, _, cx| {
+            view.set_search_input(mode, quick_note, cx)
+        });
         let rect = anoints_rect(client, font_size);
         let shown = self
             .placement
@@ -989,7 +1022,11 @@ mod tests {
         ]}"#;
         let db = Arc::new(AnointDatabase::parse(Game::Poe1, recipes).unwrap());
         // 2등급 세 개를 3등급 하나로 바꾸면 1+3은 가능하지만 2+3은 재고가 부족하다.
-        let view = AnointsView::new(Game::Poe1, db.clone(), vec![2, 3]);
+        let view = AnointsView::new(
+            Game::Poe1,
+            (db.clone(), anoints::LoadStatus::Loaded(5)),
+            vec![2, 3],
+        );
         let window =
             OverlayWindow::test_window(&mut app, WindowTheme::Overlay(OverlayKind::Anoints), view);
         let anoints = window
@@ -1051,8 +1088,10 @@ mod tests {
         };
         check_results(&mut cx, "창을 닫기 전");
         let (stock, search) = popup.close(&mut app.to_async()).unwrap();
-        let (_, reopened) =
-            app.add_window_view(|_, _| AnointsView::new(Game::Poe1, db, stock).with_search(search));
+        let (_, reopened) = app.add_window_view(|_, _| {
+            AnointsView::new(Game::Poe1, (db, anoints::LoadStatus::Loaded(5)), stock)
+                .with_search(search)
+        });
         reopened.run_until_parked();
         check_results(reopened, "창을 다시 연 뒤");
     }
@@ -1132,7 +1171,8 @@ mod tests {
         theme::install_test_theme(app, "Georgia", 14);
         let db =
             Arc::new(AnointDatabase::parse(Game::Poe1, r#"{"amulets":[],"rings":[]}"#).unwrap());
-        let anoints = app.new(|_| AnointsView::new(Game::Poe1, db, vec![1]));
+        let anoints = app
+            .new(|_| AnointsView::new(Game::Poe1, (db, anoints::LoadStatus::Loaded(0)), vec![1]));
         let strip = app
             .update(|cx| {
                 OverlayWindow::open_test_window(

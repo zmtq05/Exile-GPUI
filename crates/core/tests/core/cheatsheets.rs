@@ -133,6 +133,27 @@ fn quick_filters_match_rows_in_each_tab() {
 }
 
 #[test]
+fn incursion_corruption_filter_includes_map_device() {
+    let tab = SheetTab::Incursion;
+    let filter = Some("타락");
+    let room = filter_tab_rows(tab, false, filter, None)
+        .into_iter()
+        .find(|row| row.name == "아틀라스의 세계")
+        .expect("타락 필터에 아틀라스의 세계 누락");
+    let effect = room
+        .cells
+        .iter()
+        .find(|cell| cell.header == "효과")
+        .unwrap();
+    assert!(effect.text.contains("지도 보상 상자"));
+    assert!(effect.text.contains("이미 타락한 지도를 한 번 더 타락"));
+    assert!(effect.text.contains("장치를 여러 번"));
+    assert!(typed_names(tab, filter, "dlwndxkfkr").contains(&room.name)); // 이중 타락
+    assert!(filter_tab_rows(tab, false, Some("지도"), None).contains(&room));
+    assert!(!filter_tab_rows(tab, true, filter, None).contains(&room));
+}
+
+#[test]
 fn vendor_currency_filter_only_lists_recipes_that_reward_currency() {
     let names = |high_only| {
         filter_tab_rows(SheetTab::VendorRecipes, high_only, Some("화폐"), None)
@@ -161,6 +182,23 @@ fn vendor_currency_filter_only_lists_recipes_that_reward_currency() {
             "6홈"
         ]
     );
+}
+
+#[test]
+fn vendor_equipment_filter_includes_weapon_recipes() {
+    let tab = SheetTab::VendorRecipes;
+    let filter = Some("장비");
+    let all = filter_tab_rows(tab, false, filter, None);
+    let recommended = filter_tab_rows(tab, true, filter, None);
+    for (name, high) in [
+        ("물리 피해 무기", true),
+        ("주문 피해 무기", false),
+        ("주문 스킬 젬 레벨 +1 무기", true),
+    ] {
+        let row = all.iter().find(|row| row.name == name).expect(name);
+        assert_eq!(recommended.contains(row), high, "{name}");
+    }
+    assert_eq!(typed_names(tab, filter, "anffl"), ["물리 피해 무기"]); // 물리
 }
 
 #[test]
@@ -305,7 +343,28 @@ fn poe2_cheatsheets_have_searchable_slot_trial_and_campaign_choices() {
         .collect();
     assert_eq!(act5, ["수수께끼의 시약", "젬껍질 해골"]);
     assert!(!filter_tab_rows(*campaign, false, Some("변경 가능"), None).is_empty());
-    assert!(!filter_tab_rows(*campaign, false, Some("변경 불가"), None).is_empty());
+    assert!(filter_tab_rows(*campaign, false, Some("변경 불가"), None).is_empty());
+}
+
+#[test]
+fn campaign_rewards_show_changeable_choices() {
+    let tab = SheetTab::CampaignRewards;
+    let rows = filter_tab_rows(tab, false, Some("변경 가능"), None);
+    for name in [
+        "혈족 유물",
+        "정의의 여신",
+        "독액 영약",
+        "상어 지느러미",
+        "타호아의 문신",
+        "타살리오의 문신",
+        "나마후의 문신",
+    ] {
+        let row = rows.iter().find(|row| row.name == name).expect(name);
+        let has_header = |header: &str| row.cells.iter().any(|cell| cell.header == header);
+        assert!(has_header("변경 가능"), "{name}");
+        assert!(!has_header("변경 불가"), "{name}");
+    }
+    assert!(sheet(tab).summary.contains("패시브 스킬 화면"));
 }
 
 #[test]

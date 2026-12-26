@@ -171,7 +171,7 @@ fn fixed_first_set_matches_human_expected() {
     let pack = pack();
     let pob = pob::parse(include_str!("../fixtures/pob/fixed_build.xml"), &pack).unwrap();
     assert_eq!(pob.skill_sets[0].id, 6);
-    let slot = SlotState {
+    let mut slot = SlotState {
         skill_set_selection: vec![true, false, false, false, false, false, false, false, false],
         ..SlotState::default()
     };
@@ -213,6 +213,12 @@ fn fixed_first_set_matches_human_expected() {
         11
     );
     assert_eq!(build.vendor_targets(1).len(), 5);
+    assert_eq!(
+        build.vendor_targets(3),
+        [GemId::from("Metadata/Items/Gems/SupportGemOnslaught")]
+    );
+    slot.conditions.library = true;
+    let build = acquire::plan(&slot, &pob, &pack);
     assert_eq!(
         build.vendor_targets(3),
         [
@@ -1335,6 +1341,50 @@ mod quest_anchor {
         };
         let view = visible_steps(&guide, &alt, Some(&with));
         assert!(!view.iter().any(mission));
+    }
+
+    #[test]
+    fn skipped_library_excludes_siosa_carryover() {
+        use exile_core::{datapack::AreaEntry, guide::purchase_marker};
+
+        let mut pack = pack();
+        pack.names.areas.insert(
+            "1_3_town".into(),
+            AreaEntry {
+                en: "The Sarn Encampment".into(),
+                ko: "사안 야영지".into(),
+                act: 3,
+                is_town: true,
+                level: None,
+            },
+        );
+        let guide = repo_guide();
+        let gems = [GemId::from("Metadata/Items/Gems/SkillGemShieldCharge")];
+        let (mut slot, pob) = pob_for("Metadata/Characters/Int/Int", &gems);
+        for (league_start, library, expected_area) in [
+            (true, false, None),
+            (true, true, Some("1_3_17_1")),
+            (false, false, Some("1_3_town")),
+        ] {
+            slot.conditions.league_start = league_start;
+            slot.conditions.library = library;
+            let build = acquire::plan(&slot, &pob, &pack);
+            let view = visible_steps(&guide, &slot.conditions, Some(&build));
+            let area = purchase_marker(&view, &build, &pack.names.areas, 3).map(|i| {
+                assert!(!view[i].skipped);
+                view[i].page.area.as_str()
+            });
+            assert_eq!(area, expected_area);
+            assert_eq!(
+                build.vendor_targets(3).contains(&gems[0]),
+                expected_area.is_some()
+            );
+            assert_eq!(build.vendor_targets(6), gems);
+        }
+
+        slot.conditions = Conditions::default();
+        slot.gem_choices.insert(gems[0].clone(), GemChoice::Act(3));
+        assert_eq!(acquire::plan(&slot, &pob, &pack).vendor_targets(3), gems);
     }
 
     #[test]

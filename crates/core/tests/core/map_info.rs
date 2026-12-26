@@ -287,56 +287,98 @@ fn danger_cycles_and_overrides_defaults() {
 
 #[test]
 fn similar_map_mods_keep_independent_danger_overrides() {
+    use ModCategory::{Area, Monsters, Player};
     use ModDanger::*;
     let overrides = MapModOverrides::from([
         ("less_armour".into(), Safe),
         ("monster_always_ignite".into(), Safe),
         ("monster_charges".into(), Safe),
         ("monster_steal_charges".into(), Critical),
+        ("rare_monsters".into(), Safe),
+        ("area_hazards".into(), Safe),
     ]);
     for (ko, en, expected, overridden) in [
         (
             "플레이어의 방어도 30% 감폭",
             "Players have 30% less Armour",
-            ("less_armour", "방어도 감폭", Warn),
+            ("less_armour", "방어도 감폭", Player, Warn),
             Safe,
         ),
         (
             "플레이어의 방어력 30% 감폭",
             "Players have 30% less Defences",
-            ("less_defences", "방어력 감폭", Warn),
+            ("less_defences", "방어력 감폭", Player, Warn),
             Warn,
         ),
         (
             "모든 몬스터의 적중 피해가 항상 점화 유발",
             "All Monster Damage from Hits always Ignites",
-            ("monster_always_ignite", "적중 시 항상 점화", Warn),
+            ("monster_always_ignite", "적중 시 항상 점화", Monsters, Warn),
             Safe,
         ),
         (
             "몬스터가 명중 시 20%의 확률로 점화, 동결, 감전 유발",
             "Monsters have a 20% chance to Ignite, Freeze and Shock on Hit",
-            ("monster_ele_ailments", "명중 시 점화, 동결, 감전", Warn),
+            (
+                "monster_ele_ailments",
+                "명중 시 점화, 동결, 감전",
+                Monsters,
+                Warn,
+            ),
             Warn,
         ),
         (
             "몬스터가 명중 시 인내 충전 획득",
             "Monsters gain an Endurance Charge on Hit",
-            ("monster_charges", "몬스터 충전 획득", Info),
+            ("monster_charges", "몬스터 충전 획득", Monsters, Info),
             Safe,
         ),
         (
             "몬스터가 명중 시 권능, 격분, 인내 충전 강탈",
             "Monsters steal Power, Frenzy and Endurance charges on Hit",
-            ("monster_steal_charges", "몬스터 충전 강탈", Info),
+            ("monster_steal_charges", "몬스터 충전 강탈", Monsters, Info),
             Critical,
+        ),
+        (
+            "희귀 몬스터 수 20% 증가",
+            "20% increased number of Rare Monsters",
+            ("rare_monsters", "희귀 몬스터 강화", Monsters, Warn),
+            Safe,
+        ),
+        (
+            "희귀 몬스터가 폭발성 중심부 보유",
+            "Rare Monsters have Volatile Cores",
+            (
+                "rare_volatile_cores",
+                "희귀 몬스터 폭발성 중심부",
+                Monsters,
+                Warn,
+            ),
+            Warn,
+        ),
+        (
+            "지역에 미궁 위해 요소 등장",
+            "Area contains Labyrinth Hazards",
+            ("area_hazards", "지역 위험 요소", Area, Warn),
+            Safe,
+        ),
+        (
+            "몬스터가 명중 시 탐욕스러운 덩굴 2개 유발",
+            "Monsters inflict 2 Grasping Vines on Hit",
+            (
+                "monster_grasping_vines",
+                "명중 시 탐욕스러운 덩굴",
+                Monsters,
+                Warn,
+            ),
+            Warn,
         ),
     ] {
         for clip in [ko, en] {
             let mut report = parse_map(&map(), clip, &MapInfoSettings::default()).unwrap();
             assert_eq!(report.mods.len(), 1, "{clip}");
             let m = &report.mods[0];
-            assert_eq!((m.id, m.label, m.danger), expected, "{clip}");
+            assert_eq!((m.id, m.label, m.category, m.danger), expected, "{clip}");
             report.apply_overrides_and_sort(&overrides);
             assert_eq!(report.mods[0].danger, overridden, "{clip}");
         }
@@ -462,6 +504,36 @@ fn valdo_map_reward_does_not_trigger_an_unknown_danger_warning() {
             1,
             "피해 반사는 치명으로 표시해야 함"
         );
+    }
+}
+
+#[test]
+fn valdo_void_on_death_is_critical() {
+    for (header, reward, modifier) in [
+        (
+            "보상",
+            "마법사의 피",
+            "지역에서 사망하는 플레이어가 공허로 보내짐",
+        ),
+        (
+            "Reward",
+            "Mageblood",
+            "Players who Die in area are sent to the Void",
+        ),
+    ] {
+        let item = ItemText {
+            map_reward: Some(reward.into()),
+            ..map()
+        };
+        let clip = format!("{header}: {reward}\n--------\n{modifier}");
+        let report = parse_map(&item, &clip, &MapInfoSettings::default()).unwrap();
+        assert_eq!(report.explicit_lines, 1, "{clip}");
+        assert!(report.unknown_mods.is_empty(), "{clip}");
+        assert_eq!(report.mods.len(), 1, "{clip}");
+        let m = &report.mods[0];
+        assert_eq!((m.id, m.label), ("void_on_death", "사망 시 공허로 이동"));
+        assert_eq!(m.category, ModCategory::Player);
+        assert_eq!(m.danger, ModDanger::Critical);
     }
 }
 
@@ -862,6 +934,15 @@ fn every_poe2_rule_matches_and_ids_differ_from_poe1() {
             assert!(count > 0, "{}: english={english}", rule.id);
         }
     }
+}
+
+#[test]
+fn poe2_less_curse_is_a_monster_modifier() {
+    let line = "몬스터에게 적용되는 저주 효과 45% 감폭";
+    let report = parse_waystone(&waystone(), line, &MapInfoSettings::default()).unwrap();
+    assert_eq!(report.mods.len(), 1);
+    assert_eq!(report.mods[0].id, "poe2_less_curse");
+    assert_eq!(report.mods[0].category, ModCategory::Monsters);
 }
 
 #[test]

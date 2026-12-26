@@ -159,7 +159,14 @@ fn unmeasurable_move_clears_the_cheatsheet_digit_area() {
         x: 200,
         ..popup.placement.rect().unwrap()
     };
-    assert!(!popup.place(moved, 14, || true));
+    assert!(!popup.place(
+        &mut app.to_async(),
+        Some(Mode::Default),
+        false,
+        moved,
+        14,
+        || true
+    ));
     assert_eq!(popup.digit_keys(), None);
     assert!(popup.placement.is_visible());
     let mut cx = app.to_async();

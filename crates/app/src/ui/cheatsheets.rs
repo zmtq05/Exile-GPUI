@@ -14,6 +14,7 @@ use exile_core::{
     },
     game::Game,
     geometry::PhysicalRect,
+    input::Mode,
     settings::OverlayKind,
     typed_text::TypedText,
 };
@@ -228,8 +229,7 @@ pub struct CheatSheetView {
     high_only: bool,
     selected_filter: Option<&'static str>,
     search: TypedText,
-    /// 검색칸이 글쇠를 받는 동안의 ID.
-    typing: Option<u64>,
+    input: widgets::SearchInput,
     pointer_inside: bool,
     scroll: ScrollHandle,
     tabs_scroll: ScrollHandle,
@@ -316,7 +316,7 @@ impl CheatSheetView {
             high_only: false,
             selected_filter: None,
             search: TypedText::default(),
-            typing: None,
+            input: widgets::SearchInput::Ready,
             pointer_inside: false,
             scroll: ScrollHandle::new(),
             tabs_scroll: ScrollHandle::new(),
@@ -386,25 +386,38 @@ impl CheatSheetView {
         rows
     }
 
-    /// 검색칸이 글쇠를 받는 동안의 ID.
+    pub fn set_search_input(
+        &mut self,
+        mode: Option<Mode>,
+        quick_note: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let typing = self.input.id().is_some();
+        if self.input.sync(mode, quick_note) {
+            if typing {
+                cx.emit(CheatSheetEvent::TextKeys(None));
+            }
+            cx.notify();
+        }
+    }
+
     pub fn typing(&self) -> Option<u64> {
-        self.typing
+        self.input.id()
     }
 
     /// 검색칸을 누른 것과 같다. 이미 받는 중이면 그 ID를 그대로 돌려준다.
-    pub fn start_typing(&mut self, cx: &mut Context<Self>) -> u64 {
-        if let Some(id) = self.typing {
-            return id;
+    pub fn start_typing(&mut self, cx: &mut Context<Self>) -> Option<u64> {
+        if self.input == widgets::SearchInput::Ready {
+            self.input = widgets::SearchInput::Typing(super::next_digit_id());
+            cx.emit(CheatSheetEvent::TextKeys(self.input.id()));
+            cx.notify();
         }
-        let id = super::next_digit_id();
-        self.typing = Some(id);
-        cx.emit(CheatSheetEvent::TextKeys(Some(id)));
-        cx.notify();
-        id
+        self.input.id()
     }
 
     fn stop_typing(&mut self, cx: &mut Context<Self>) {
-        if self.typing.take().is_some() {
+        if self.input.id().is_some() {
+            self.input = widgets::SearchInput::Ready;
             cx.emit(CheatSheetEvent::TextKeys(None));
             cx.notify();
         }
@@ -412,7 +425,7 @@ impl CheatSheetView {
 
     /// 훅이 `id`번 입력에 보낸 글쇠. 끝난 입력에 늦게 온 글쇠는 버린다.
     pub fn type_key(&mut self, id: u64, key: TextKey, cx: &mut Context<Self>) {
-        if self.typing != Some(id) {
+        if self.input.id() != Some(id) {
             return;
         }
         match key {
@@ -444,7 +457,7 @@ impl CheatSheetView {
         widgets::typed_search(
             "cheatsheet-search",
             text,
-            self.typing.is_some(),
+            self.input,
             cx.listener(|view, _, _, cx| {
                 view.start_typing(cx);
             }),
@@ -1697,10 +1710,16 @@ impl CheatSheetWindow {
 
     pub fn place(
         &mut self,
+        cx: &mut AsyncApp,
+        mode: Option<Mode>,
+        quick_note: bool,
         client: PhysicalRect,
         font_size: u8,
         foreground: impl Fn() -> bool,
     ) -> bool {
+        let _ = self.window.handle().update(cx, |view, _, cx| {
+            view.set_search_input(mode, quick_note, cx)
+        });
         let rect = cheat_sheet_rect(client, font_size);
         self.placement
             .place_in_foreground(self.window.hwnd(), rect, foreground)

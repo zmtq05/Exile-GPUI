@@ -25,7 +25,7 @@ use exile_app::{
     },
 };
 use exile_core::{
-    anoints::{AnointDatabase, StockLoadStatus},
+    anoints::{AnointDatabase, LoadStatus, StockLoadStatus},
     cheatsheets::SheetTab,
     datapack::{Classes, DataPack, GemKind},
     detect::Image,
@@ -180,8 +180,9 @@ fn every_public_title_bar_overlay_has_a_working_close_button() {
             r#"{"amulets":[{"name":"Ward","oils":[1,1,1],"stats":["생명력 5%"]}],"rings":[]}"#,
         )
         .unwrap();
-        let (view, cx) =
-            app.add_window_view(|_, _| AnointsView::new(Game::Poe1, Arc::new(db), vec![]));
+        let (view, cx) = app.add_window_view(|_, _| {
+            AnointsView::new(Game::Poe1, (Arc::new(db), LoadStatus::Loaded(1)), vec![])
+        });
         let _sub = cx.update(|_, app| {
             app.subscribe(&view, move |_, event, _| {
                 if matches!(event, AnointsEvent::Close) {
@@ -834,7 +835,7 @@ fn a_message_never_pushes_the_content_of_an_overlay() {
             r#"{"amulets":[{"name":"Ward","oils":[2,1,1],"stats":["생명력"]}],"rings":[]}"#,
         )
         .unwrap();
-        AnointsView::new(Game::Poe1, Arc::new(db), vec![]).with_inventory(
+        AnointsView::new(Game::Poe1, (Arc::new(db), LoadStatus::Loaded(1)), vec![]).with_inventory(
             Arc::new(datapack()),
             temp.path().to_path_buf(),
             StockLoadStatus::Missing,

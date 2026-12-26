@@ -245,7 +245,11 @@ pub fn poedb_url(class_en: &str, base: Option<&BaseEntry>, page: PoedbPage) -> S
             url.push('_');
         }
         url.push_str("Cluster_Jewel");
-    } else if name.contains("Runic ") {
+    } else if name.contains("Runic ")
+        && ["Helmets", "Gloves", "Boots"]
+            .iter()
+            .any(|c| class_en.eq_ignore_ascii_case(c))
+    {
         url.push_str(if class_en.eq_ignore_ascii_case("boots") {
             "Runic_Sabatons"
         } else if class_en.eq_ignore_ascii_case("helmets") {
@@ -572,6 +576,15 @@ fn build_links(item: &ItemText, clip: &str, pack: &DataPack, essence_tooltip: bo
         return menu;
     }
     let unique = item.rarity.as_ref().map(|rarity| *rarity == Rarity::Unique);
+    let equipment = class.and_then(|class| {
+        EQUIPMENT_CLASSES
+            .iter()
+            .copied()
+            .find(|c| c.eq_ignore_ascii_case(class))
+    });
+    let armour_base = base_en.filter(|_| {
+        unique == Some(false) && matches!(equipment, Some("Helmets" | "Gloves" | "Boots"))
+    });
     let identified = item.unidentified == Some(false);
     // 변이 고유(`삿된 …`)는 원래 고유의 위키 문서를 열고 그 이름을 보인다.
     let unique_name = pack
@@ -609,17 +622,13 @@ fn build_links(item: &ItemText, clip: &str, pack: &DataPack, essence_tooltip: bo
         } else {
             unique_name
         };
-        menu.wiki(target, name, base_en, class, false);
+        menu.wiki(target, name, armour_base, equipment, false);
     }
 
     let mut wiki_class = None;
     if unique == Some(false)
         && let Some(class) = class
     {
-        let equipment = EQUIPMENT_CLASSES
-            .iter()
-            .copied()
-            .find(|c| c.eq_ignore_ascii_case(class));
         let special = special_class(english_name);
         wiki_class = equipment.or_else(|| {
             special.or_else(|| {
@@ -634,12 +643,12 @@ fn build_links(item: &ItemText, clip: &str, pack: &DataPack, essence_tooltip: bo
             menu.wiki(
                 target,
                 poe1_class_name(pack, target),
-                base_en,
-                Some(class),
-                base_en.is_some_and(|b| contains_ci(b, "Runic ")),
+                armour_base,
+                equipment,
+                armour_base.is_some_and(|b| contains_ci(b, "Runic ")),
             );
             if !target.eq_ignore_ascii_case("Cluster Jewels")
-                && (equipment.is_some() || contains_ci(class, "heist"))
+                && equipment.is_some()
                 && (base.is_some() || !requires_base_page(class))
             {
                 menu.add(
@@ -661,7 +670,12 @@ fn build_links(item: &ItemText, clip: &str, pack: &DataPack, essence_tooltip: bo
         }
     } else if unique == Some(true)
         && let (Some(class), Some(b)) = (class, base)
-        && (b.armour || b.evasion || b.energy_shield)
+        && (b.armour
+            || b.evasion
+            || b.energy_shield
+            // 룬 방어구는 수호만 있어 세 방어 속성이 모두 꺼져 있다.
+            || (matches!(equipment, Some("Helmets" | "Gloves" | "Boots"))
+                && b.en.starts_with("Runic ")))
     {
         menu.add(
             "PoEDB: 바알 속성 부여",
@@ -698,8 +712,11 @@ fn build_links(item: &ItemText, clip: &str, pack: &DataPack, essence_tooltip: bo
     }
     if identified
         && base_en.is_some_and(|b| b.eq_ignore_ascii_case("Timeless Jewel"))
-        && item.unique_modifier
-        && let Some(l) = parse_legion(clip)
+        && let Some(l) = item
+            .unique_modifier
+            .then(|| parse_legion(clip))
+            .flatten()
+            .or_else(|| clip.lines().find_map(ordinary_legion))
     {
         let mut url = String::with_capacity(105);
         write!(
@@ -740,6 +757,37 @@ const LEADERS: [(&str, &str, u8); 15] = [
     ("카스피로", "Caspiro", 5),
     ("빅타리오", "Victario", 5),
 ];
+
+// 일반 복사에는 고유 속성 표시가 없어 군단별 문장 전체를 확인한다.
+fn ordinary_legion(line: &str) -> Option<Legion> {
+    LEADERS.iter().find_map(|&(ko, conqueror, jewel)| {
+        let (prefix, before, after) = match jewel {
+            1 => ("", "의 이름으로 희생된 ", "명의 피로 적셔짐"),
+            2 => ("", " 휘하 전사 ", "명에게 지휘권 행사"),
+            3 => ("", "의 아카라에 속한 데카라 ", "명의 봉사 상징"),
+            4 => (
+                "고위 템플러 ",
+                "가 개종시킨 새로운 신도 ",
+                "명을 찬미하기 위해 조각됨",
+            ),
+            5 => ("", "를 기념하기 위해 제작한 주화 ", "개"),
+            _ => return None,
+        };
+        let digits = line
+            .strip_prefix(prefix)?
+            .strip_prefix(ko)?
+            .strip_prefix(before)?
+            .strip_suffix(after)?;
+        if !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        Some(Legion {
+            jewel,
+            conqueror,
+            seed: digits.parse().ok()?,
+        })
+    })
+}
 
 pub fn parse_legion(clip: &str) -> Option<Legion> {
     for line in clip.lines() {

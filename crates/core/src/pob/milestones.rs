@@ -15,7 +15,42 @@ fn title_level(title: &str) -> Option<u32> {
         return None;
     }
     let lower = title.trim().to_lowercase();
-    for word in std::iter::once("character level").chain(LEVEL_WORDS) {
+    // `젬 레벨 1 - 캐릭터 레벨 38`의 대시는 레벨 범위를 잇지 않는다.
+    for marker in ["character ", "캐릭터"] {
+        for (start, _) in lower.match_indices(marker) {
+            if lower[..start].ends_with(|ch: char| ch.is_ascii_alphabetic()) {
+                continue;
+            }
+            let label = lower[start + marker.len()..].trim_start();
+            if let Some(rest) = LEVEL_WORDS
+                .into_iter()
+                .find_map(|word| label.strip_prefix(word))
+                && !rest.starts_with(|ch: char| ch.is_ascii_alphabetic())
+            {
+                if let Some(level) = leading_number(rest.trim_start_matches([' ', '.', ':']), true)
+                {
+                    return Some(level);
+                }
+                let before = lower[..start].trim_end();
+                if let Some((prefix, level)) = split_trailing_number(before) {
+                    // 앞에 레벨 단위가 따로 있으면 'Gem Level 1 - 38 Character Level'처럼 구분한 것이다.
+                    if marked_range_start(prefix).is_some() {
+                        return Some(level);
+                    }
+                    return trailing_number(before);
+                }
+            }
+            let unit = label.trim_start_matches(|ch: char| {
+                ch.is_ascii_digit() || matches!(ch, ' ' | '-' | '~' | '–' | '—')
+            });
+            if (unit.starts_with("레벨") || unit.starts_with('렙'))
+                && let Some((level, _)) = split_leading_number(label)
+            {
+                return Some(level);
+            }
+        }
+    }
+    for word in LEVEL_WORDS {
         for (start, _) in lower.match_indices(word) {
             let before = &lower[..start];
             let rest = &lower[start + word.len()..];
@@ -198,17 +233,28 @@ fn loadout_name(title: &str) -> &str {
 }
 
 impl Pob {
-    /// The level at which a skill set comes into use: its paired tree's in PoE1, its title's in PoE2.
+    /// 스킬 세트를 쓰기 시작하는 레벨. PoE1은 짝인 트리마다 하나씩, PoE2는 제목에서 읽는다.
+    fn skill_set_starts(&self, set: &SkillSet) -> impl Iterator<Item = u32> {
+        let (specs, title) = match self.game {
+            Game::Poe1 => (self.specs.as_slice(), None),
+            Game::Poe2 => (&[][..], title_level(set.title.trim())),
+        };
+        specs
+            .iter()
+            .filter(|spec| same_loadout(&spec.title, &set.title))
+            .filter_map(|spec| spec.start_level)
+            .chain(title)
+    }
+
+    /// 같은 세트를 나중에 다시 쓰더라도 설정에는 첫 시작 레벨을 표시한다.
     pub fn skill_set_start_level(&self, set: &SkillSet) -> Option<u32> {
-        match self.game {
-            Game::Poe1 => self
-                .specs
-                .iter()
-                .filter(|spec| same_loadout(&spec.title, &set.title))
-                .filter_map(|spec| spec.start_level)
-                .min(),
-            Game::Poe2 => title_level(set.title.trim()),
-        }
+        self.skill_set_starts(set).min()
+    }
+
+    /// 마지막으로 도달한 시작 레벨. 아직 쓰지 않는 세트는 미리 연 탭을 유지하도록 첫 시작을 돌려준다.
+    pub fn skill_set_start_at(&self, set: &SkillSet, level: u32) -> Option<u32> {
+        self.skill_set_starts(set)
+            .min_by_key(|&start| (start > level, start.abs_diff(level)))
     }
 
     /// Enabled socket-group labels in checked skill sets, with the level each names. PoE1 has no
@@ -243,7 +289,7 @@ impl Pob {
                 .map(|(index, spec)| (index, spec.title.trim()))
                 .collect(),
             skill_sets: checked(&self.skill_sets, skill_selection)
-                .filter(|(_, set)| self.skill_set_start_level(set) == Some(level))
+                .filter(|(_, set)| self.skill_set_starts(set).any(|start| start == level))
                 .map(|(index, set)| (index, set.title.trim()))
                 .collect(),
             groups,
@@ -262,7 +308,7 @@ impl Pob {
     pub fn skill_set_for_level(&self, level: u32, skill_selection: &[bool]) -> Option<usize> {
         latest_started(
             checked(&self.skill_sets, skill_selection)
-                .map(|(index, set)| (index, self.skill_set_start_level(set))),
+                .map(|(index, set)| (index, self.skill_set_start_at(set, level))),
             level,
         )
     }
@@ -278,7 +324,7 @@ impl Pob {
             .filter_map(|(_, spec)| spec.start_level)
             .chain(
                 checked(&self.skill_sets, skill_selection)
-                    .filter_map(|(_, set)| self.skill_set_start_level(set)),
+                    .flat_map(|(_, set)| self.skill_set_starts(set)),
             )
             .chain(self.group_starts(skill_selection).map(|(start, _)| start))
             .filter(|&start| start > level)

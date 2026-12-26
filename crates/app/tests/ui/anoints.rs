@@ -1,12 +1,13 @@
 use std::sync::Arc;
 
 use exile_app::ui::{
-    anoints::{AnointsView, StockStrip},
+    anoints::{AnointsEvent, AnointsView, StockStrip},
     theme::{self, Theme},
 };
 use exile_core::{
-    anoints::{AnointDatabase, StockLoadStatus},
+    anoints::{AnointDatabase, LoadStatus, RECIPES_FILE, StockLoadStatus},
     game::Game,
+    input::Mode,
 };
 use exile_platform::hook::TextKey;
 use gpui::{
@@ -41,7 +42,11 @@ fn open(
     stock: Vec<u32>,
 ) -> &mut VisualTestContext {
     theme_for(app);
-    let (_, cx) = app.add_window_view(|_, _| AnointsView::new(game, Arc::new(db), stock));
+    let status = match db.amulets.len() + db.rings.len() {
+        0 => LoadStatus::Missing,
+        n => LoadStatus::Loaded(n),
+    };
+    let (_, cx) = app.add_window_view(|_, _| AnointsView::new(game, (Arc::new(db), status), stock));
     cx.simulate_resize(size(px(780.), px(620.)));
     cx.run_until_parked();
     cx
@@ -188,6 +193,29 @@ fn empty_poe2_anoints_show_the_data_notice_without_ring_tabs() {
 }
 
 #[test]
+fn invalid_recipes_show_a_read_error_instead_of_missing_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(RECIPES_FILE);
+    std::fs::create_dir(path.parent().unwrap()).unwrap();
+    std::fs::write(path, "{").unwrap();
+    let (db, status) = AnointDatabase::load(Game::Poe2, dir.path());
+    let mut app = TestAppContext::single();
+    theme_for(&mut app);
+    let (_, cx) =
+        app.add_window_view(|_, _| AnointsView::new(Game::Poe2, (Arc::new(db), status), vec![]));
+    cx.simulate_resize(size(px(780.), px(620.)));
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("anoints-result-status:조합 자료를 읽을 수 없습니다")
+            .is_some()
+    );
+    assert!(
+        cx.debug_bounds("anoints-result-status:데이터 팩에 조합 자료가 없습니다")
+            .is_none()
+    );
+}
+
+#[test]
 fn anoints_set_stock_overwrites_tier_and_updates_craftable_results() {
     let mut app = TestAppContext::single();
     app.update(|cx| {
@@ -202,7 +230,10 @@ fn anoints_set_stock_overwrites_tier_and_updates_craftable_results() {
     let (view, cx) = app.add_window_view(|_, _| {
         AnointsView::new(
             Game::Poe1,
-            Arc::new(AnointDatabase::parse(Game::Poe1, RECIPES).unwrap()),
+            (
+                Arc::new(AnointDatabase::parse(Game::Poe1, RECIPES).unwrap()),
+                LoadStatus::Loaded(3),
+            ),
             vec![2, 0],
         )
     });
@@ -259,6 +290,53 @@ fn anoints_scrollbar_click_moves_content() {
 }
 
 #[test]
+fn anoints_search_only_accepts_keys_in_default_mode() {
+    let mut app = TestAppContext::single();
+    theme_for(&mut app);
+    let db = Arc::new(AnointDatabase::parse(Game::Poe1, RECIPES).unwrap());
+    let (view, cx) = app
+        .add_window_view(|_, _| AnointsView::new(Game::Poe1, (db, LoadStatus::Loaded(3)), vec![]));
+    let mut events = cx.events(&view);
+    cx.simulate_resize(size(px(780.), px(620.)));
+    for (mode, note) in [
+        (Some(Mode::Tree), false),
+        (Some(Mode::Wheel), false),
+        (None, false),
+        (Some(Mode::Default), true),
+    ] {
+        view.update(cx, |view, cx| view.set_search_input(mode, note, cx));
+        cx.run_until_parked();
+        click(cx, "anoints-search", MouseButton::Left);
+        assert!(events.try_recv().is_err());
+        assert!(cx.debug_bounds("anoints-search-caret").is_none());
+        assert!(cx.debug_bounds("anoints-search-hint").is_none());
+        assert!(cx.debug_bounds("anoints-search-unavailable").is_some());
+
+        view.update(cx, |view, cx| {
+            view.set_search_input(Some(Mode::Default), false, cx)
+        });
+        cx.run_until_parked();
+        click(cx, "anoints-search", MouseButton::Left);
+        assert!(matches!(
+            events.try_recv(),
+            Ok(AnointsEvent::TextKeys(Some(_)))
+        ));
+        assert!(cx.debug_bounds("anoints-search-caret").is_some());
+        assert!(cx.debug_bounds("anoints-search-hint").is_some());
+        assert!(cx.debug_bounds("anoints-search-unavailable").is_none());
+
+        view.update(cx, |view, cx| view.set_search_input(mode, note, cx));
+        cx.run_until_parked();
+        assert!(matches!(
+            events.try_recv(),
+            Ok(AnointsEvent::TextKeys(None))
+        ));
+        assert!(cx.debug_bounds("anoints-search-caret").is_none());
+        assert!(cx.debug_bounds("anoints-search-hint").is_none());
+    }
+}
+
+#[test]
 fn typed_search_narrows_by_name_or_effect() {
     let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
     let mut pack =
@@ -279,7 +357,7 @@ fn typed_search_narrows_by_name_or_effect() {
     let db = Arc::new(AnointDatabase::parse(Game::Poe1, RECIPES).unwrap());
     let dir = tempfile::tempdir().unwrap();
     let (view, cx) = app.add_window_view(|_, _| {
-        AnointsView::new(Game::Poe1, db, vec![]).with_inventory(
+        AnointsView::new(Game::Poe1, (db, LoadStatus::Loaded(3)), vec![]).with_inventory(
             Arc::new(pack),
             dir.path().join("stock.json"),
             exile_core::anoints::StockLoadStatus::Missing,
@@ -293,7 +371,7 @@ fn typed_search_narrows_by_name_or_effect() {
     assert_eq!(shown(cx), [true, true]);
 
     click(cx, "anoints-search", MouseButton::Left);
-    let id = view.update(cx, |view, cx| view.start_typing(cx));
+    let id = view.update(cx, |view, cx| view.start_typing(cx)).unwrap();
     let type_keys = |cx: &mut VisualTestContext, id: u64, keys: &str| {
         view.update(cx, |view, cx| {
             keys.chars()
@@ -399,7 +477,12 @@ fn a_stock_load_error_is_a_warning() {
     let mut app = TestAppContext::single();
     theme_for(&mut app);
     let (_, cx) = app.add_window_view(|_, _| {
-        AnointsView::new(Game::Poe1, Arc::new(AnointDatabase::default()), vec![]).with_inventory(
+        AnointsView::new(
+            Game::Poe1,
+            (Arc::new(AnointDatabase::default()), LoadStatus::Missing),
+            vec![],
+        )
+        .with_inventory(
             pack,
             "stock.json".into(),
             StockLoadStatus::Corrupt {
