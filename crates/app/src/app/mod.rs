@@ -761,7 +761,6 @@ pub fn run() -> Result<()> {
         }
         return Ok(());
     };
-    let wake = create_wake_receiver(WAKE_EVENT_NAME);
     let dpi_failed = exile_platform::dpi::enable_per_monitor_v2().is_err();
     let home = AppDirs::resolve_home()
         .map_err(|_| PublicStartupError("EXILE_GPUI_HOME 또는 APPDATA가 필요합니다".into()))?;
@@ -774,9 +773,6 @@ pub fn run() -> Result<()> {
         "사용자 폴더를 준비하지 못했습니다".into(),
     ))?;
     logging::init(&dirs).context(PublicStartupError("로그를 초기화하지 못했습니다".into()))?;
-    let wake = wake
-        .inspect_err(|error| log::warn!("설정 창 호출 이벤트를 만들지 못했습니다. {error}"))
-        .ok();
     log::info!(
         "Exile-GPUI {} (빌드 {}) 시작",
         env!("CARGO_PKG_VERSION"),
@@ -807,6 +803,9 @@ pub fn run() -> Result<()> {
         },
         None => None,
     };
+    let wake = create_wake_receiver(WAKE_EVENT_NAME)
+        .inspect_err(|error| log::warn!("설정 창 호출 이벤트를 만들지 못했습니다. {error}"))
+        .ok();
     if restarted && folder.as_ref().is_some_and(AppFolder::was_updated) {
         settings_notices.push(UiNotice::new(
             APP_NOTICE,

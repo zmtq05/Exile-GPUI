@@ -440,6 +440,7 @@ impl Coordinator {
                     .await;
             }
         }
+        drop(wake);
         self.graceful_quit(cx, tray).await;
     }
 
