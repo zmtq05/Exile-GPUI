@@ -139,10 +139,11 @@ impl Coordinator {
         }
         self.prices.disk = Disk::Loading;
         let dir = self.dirs.state.clone();
+        let game = self.app_state.game;
         let tx = self.menu_tx.clone();
         cx.background_executor()
             .spawn(async move {
-                let cache = poe_ninja::load_cache(&dir);
+                let cache = poe_ninja::load_cache(&dir, game);
                 let _ = tx.try_send(MenuInput::Prices(PriceInput::Disk(cache)));
             })
             .detach();
@@ -591,6 +592,9 @@ mod tests {
         };
         cache.store(GroupId::Runes, "A", 10_000, prices("Iron Rune"));
         poe_ninja::save_cache(dir.path(), &cache);
-        assert_eq!(poe_ninja::load_cache(dir.path()), cache);
+        assert_eq!(
+            poe_ninja::load_cache(dir.path(), exile_core::game::Game::Poe2),
+            cache
+        );
     }
 }

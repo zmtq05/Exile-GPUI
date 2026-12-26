@@ -26,7 +26,7 @@ pub fn collect_group(
             .get(kind)
             .ok_or_else(|| "응답 없음".to_owned())
             .and_then(|response| response.as_ref().map_err(Clone::clone))
-            .and_then(|body| parse_overview(body, game).map_err(|e| e.to_string()))
+            .and_then(|body| parse_overview(body, game, group).map_err(|e| e.to_string()))
             .map_err(|e| format!("{kind}: {e}"))?;
         if rows.is_empty() {
             return Err(format!("{kind}: 빈 응답"));
