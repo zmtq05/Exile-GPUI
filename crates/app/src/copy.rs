@@ -146,6 +146,12 @@ pub(crate) mod status {
 }
 
 pub(crate) mod notice {
+    pub fn guide_reset_incomplete(acts: &str) -> String {
+        format!(
+            "{acts}을 되돌렸지만 가이드에 오류가 남아 있습니다. 이전 사본은 backup 폴더에 있습니다"
+        )
+    }
+
     pub fn list_changed(label: &str) -> String {
         format!("settings.toml에서 ‘{label}’ 목록이 바뀌어 저장하지 않았습니다")
     }

@@ -352,6 +352,63 @@ fn step_id_conflict_with_a_later_pack_act_offers_to_reset_the_copy() {
 }
 
 #[test]
+fn guide_reset_reports_a_conflict_that_remains_and_retries_it() {
+    use crate::session::NoticeAction::{DismissGuideError, ResetBrokenGuide};
+    use std::fs;
+
+    for (stamp, first_act, second_act) in [
+        // 1막이 2막의 ID를 가져다 쓰면 손대지 않은 2막 사본이 먼저 중복으로 잡힌다.
+        ("01", None, None),
+        // 1막을 읽을 수 없을 때는 2막 사본이 1막과 겹치는 것이 드러나지 않는다.
+        ("02", Some(BROKEN_GUIDE), Some(("a2-001", "a1-001"))),
+    ] {
+        let (_home, pack, dirs) = guide_pack_fixture();
+        let act = |n: u8| fs::read_to_string(pack.dir.join(format!("guide/act-{n}.toml"))).unwrap();
+        let first = first_act.map_or_else(|| act(1).replace("a1-001", "a2-001"), str::to_owned);
+        let second = second_act.map_or_else(|| act(2), |(from, to)| act(2).replace(from, to));
+        fs::write(dirs.user_guide.join("act-1.toml"), first).unwrap();
+        fs::write(dirs.user_guide.join("act-2.toml"), second).unwrap();
+        let files = CopyNoticeFiles {
+            user_dir: dirs.user_guide.clone(),
+            copies_file: dirs.guide_copies_file.clone(),
+            pack_dir: pack.dir.clone(),
+        };
+
+        let notice = reset_broken_guide(&pack, &files, stamp);
+        assert_eq!(notice.level, NoticeLevel::Error, "{stamp}");
+        assert_eq!(notice.actions, [ResetBrokenGuide, DismissGuideError]);
+
+        let retry = reset_broken_guide(&pack, &files, stamp);
+        assert_eq!(retry.level, NoticeLevel::Success, "{stamp}");
+        let sources = SourceDirs {
+            guide_dir: None,
+            user_dir: &dirs.user_guide,
+            pack_dir: &pack.dir,
+        };
+        assert!(load_guide(&sources, &pack).is_ok());
+    }
+}
+
+#[test]
+fn guide_reset_does_not_offer_to_reset_a_broken_pack() {
+    let (_home, pack, dirs) = guide_pack_fixture();
+    std::fs::write(dirs.user_guide.join("act-1.toml"), BROKEN_GUIDE).unwrap();
+    std::fs::write(pack.dir.join("guide/act-1.toml"), BROKEN_GUIDE).unwrap();
+    let files = CopyNoticeFiles {
+        user_dir: dirs.user_guide,
+        copies_file: dirs.guide_copies_file,
+        pack_dir: pack.dir.clone(),
+    };
+    let notice = reset_broken_guide(&pack, &files, "01");
+    assert_eq!(notice.level, NoticeLevel::Error);
+    assert_eq!(
+        notice.actions,
+        [crate::session::NoticeAction::DismissGuideError]
+    );
+    assert!(outdated_guide_retry(&notice, true));
+}
+
+#[test]
 fn broken_guide_copy_starts_with_guide_off_and_reset_restores_the_pack_guide() {
     let (_home, pack, dirs) = broken_copy_fixture();
     let (startup, guide) = load_startup_files(&dirs, &pack, None, true, Vec::new());
