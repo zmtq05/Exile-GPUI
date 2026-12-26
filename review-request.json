@@ -1,16 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "44b9c65ab433b2cc7f9a760cb983f03a",
+  "request_id": "39f7e55f4f60b33584b71dd5a2078df8",
   "pr_number": 369,
-  "head_sha": "4b89a065672c4b227a4bc67603ca6aa6c9ff634c",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `4b89a06`\n\n직전 지적의 시세 캐시 변경 경로는 수정됐습니다. 서로 다른 시세 요청 사이에서 이전 임시 목록이 늦게 반영되는 문제는 남아 있습니다. 독립 리뷰어 두 명이 검토했으며 신규 P3 지적 1건입니다.",
-  "comments": [
-    {
-      "path": "crates/app/src/app/coordinator/prices.rs",
-      "line": 133,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  같은 임시 리그를 다시 받으면 진행 중인 시세 조회가 멈출 수 있습니다**\n\n캐시가 없는 리그 A의 시세를 조회하는 중 설정 창이 같은 임시 리그 A를 다시 받으면 세대 번호는 바뀌지만 진행 중인 요청은 유지됩니다. 보관함으로 돌아와도 기존 요청 때문에 새 조회를 시작하지 못하고, 이후 정상적인 A의 응답마저 이전 세대로 판정해 재시도 없이 버리므로 다음 탭 전환이나 창을 다시 열기 전까지 시세가 표시되지 않을 수 있습니다."
-    }
-  ]
+  "head_sha": "c7f33c4a9699e82033a3eec8a3d8d25cf6a35835",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `c7f33c4`\n\n직전 시세 조회 중단 문제와 이전 임시 목록이 뒤늦게 덮이는 문제는 수정됐습니다. 다만 리그 목록 조회에 모두 실패한 이전 요청이 대체 리그의 응답을 반영해 현재 시세를 변경하는 경로는 남아 있습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
+  "comments": []
 }
