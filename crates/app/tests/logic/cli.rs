@@ -65,6 +65,70 @@ impl Fixture {
 }
 
 #[test]
+fn diag_reads_displaced_settings_without_restoring_them() {
+    let home = tempfile::tempdir().unwrap();
+    let backup = home.path().join("settings.toml.saving-backup");
+    let settings = "[paths]\ngame_dir = 'D:/PrivateGame'\n";
+    fs::write(&backup, settings).unwrap();
+    let logs = home.path().join("logs");
+    fs::create_dir(&logs).unwrap();
+    fs::write(logs.join("exile-gpui.log"), "D:/PrivateGame/log").unwrap();
+    let report = home.path().join("report.txt");
+    let status = Command::new(env!("CARGO_BIN_EXE_exile-gpui"))
+        .args(["diag", "--output"])
+        .arg(&report)
+        .env("EXILE_GPUI_HOME", home.path())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert!(!home.path().join("settings.toml").exists());
+    assert_eq!(fs::read_to_string(backup).unwrap(), settings);
+    let report = fs::read_to_string(report).unwrap();
+    assert!(report.contains("<GAME_DIR>/log"));
+}
+
+#[test]
+fn diag_ignores_a_corrupt_pack_and_missing_logs() {
+    let fixture = Fixture::new();
+    fs::write(fixture.env.pack_dir.join("meta.json"), "{").unwrap();
+    let (code, report) = fixture.run(&["diag"]);
+    assert_eq!(code, 0);
+    assert!(report.contains("[exile-gpui.log (tail)]\n(missing)"));
+}
+
+#[test]
+fn diag_exports_without_a_pack_to_stdout_and_file() {
+    let mut fixture = Fixture::new();
+    fixture.env.pack_dir = fixture.env.home.join("missing");
+    let logs = fixture.env.home.join("logs");
+    fs::create_dir_all(&logs).unwrap();
+    fs::write(
+        logs.join("exile-gpui.log"),
+        format!(
+            "old\n{}C:/Users/FakeUser/test POESESSID=private\n",
+            "ok\n".repeat(299)
+        ),
+    )
+    .unwrap();
+    let (code, report) = fixture.run(&["diag"]);
+    assert_eq!(code, 0);
+    assert!(report.starts_with("[Exile-GPUI Diagnostics]"));
+    assert!(!report.contains("old\n"));
+    assert_eq!(report.matches("ok\n").count(), 299);
+    assert!(report.contains("<USER_DIR>/test POESESSID=<REDACTED>"));
+
+    let path = fixture.env.home.join("exports/report.txt");
+    let (code, confirmation) =
+        fixture.run(&["diag", "--output", path.to_str().unwrap(), "--lines", "50"]);
+    assert_eq!(code, 0);
+    assert!(confirmation.contains(path.to_str().unwrap()));
+    let report = fs::read_to_string(path).unwrap();
+    assert_eq!(report.matches("ok\n").count(), 49);
+    assert!(!report.contains("FakeUser"));
+    assert!(!report.contains("private"));
+}
+
+#[test]
 fn help_and_unknown_subcommand_leave_legacy_home_untouched() {
     for (arg, expected_code) in [("--help", 0), ("unknown-subcommand", 2)] {
         let home = tempfile::tempdir().unwrap();

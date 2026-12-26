@@ -6,6 +6,7 @@ pub mod cheatsheets;
 pub mod colored_text;
 pub mod datapack;
 pub mod detect;
+pub mod diag_bundle;
 pub mod essence;
 pub mod game;
 pub mod game_config;

@@ -16,6 +16,7 @@ pub mod capture_worker;
 pub mod cli;
 mod copy;
 mod datapack_update;
+pub mod diag_export;
 pub mod dirs;
 pub mod download;
 pub mod logging;

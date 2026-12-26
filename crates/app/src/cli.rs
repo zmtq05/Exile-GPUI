@@ -2,7 +2,7 @@ use std::{
     collections::BTreeSet,
     ffi::OsString,
     io::{self, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::SystemTime,
 };
 
@@ -15,10 +15,11 @@ use exile_core::{
         suggest::suggest,
         view::try_guide_acts_in,
     },
+    settings::Settings,
     state::store::utc_civil,
 };
 
-use crate::{app, dirs::AppDirs, pack_loader};
+use crate::{app, diag_export, dirs::AppDirs, pack_loader};
 
 pub struct CliEnv {
     pub home: PathBuf,
@@ -34,7 +35,7 @@ pub struct CliEnv {
 #[command(
     name = "exile-gpui",
     version,
-    about = "이름 Id 검색과 사용자 가이드 관리"
+    about = "이름 Id 검색, 사용자 가이드 관리, 진단 보고서 출력"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -43,6 +44,15 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// 개인 정보를 가린 진단 보고서를 출력합니다.
+    Diag {
+        /// 보고서를 저장할 파일입니다. 생략하면 표준 출력으로 보냅니다.
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        /// 각 로그에서 가져올 마지막 줄 수입니다.
+        #[arg(long, default_value_t = 300)]
+        lines: usize,
+    },
     /// 한국어·영어 이름으로 가이드 참조 Id를 찾습니다.
     Id { name: String },
     /// 사용자 가이드 사본을 관리합니다.
@@ -89,19 +99,48 @@ pub fn main() -> i32 {
     if out.flush().is_err() { 1 } else { code }
 }
 
+fn diagnostic_settings(home: &Path) -> Settings {
+    let path = AppDirs::settings_path(home);
+    // 실행 중인 앱이 설정을 교체하는 동안 백업을 원래 위치로 옮기지 않는다.
+    std::fs::read_to_string(&path)
+        .or_else(|_| std::fs::read_to_string(home.join("settings.toml.saving-backup")))
+        .ok()
+        .and_then(|text| Settings::parse(&path, &text).ok())
+        .unwrap_or_default()
+}
+
 fn run_with_home(command: Command, out: &mut dyn Write) -> io::Result<i32> {
+    let mut game_dirs = Vec::new();
     let prepared = (|| -> anyhow::Result<CliEnv> {
         let home = AppDirs::resolve_home()?;
         let mut notices = Vec::new();
-        let settings = app::startup_settings(&home, &mut notices)?;
+        let diagnostic = matches!(command, Command::Diag { .. });
+        let settings = if diagnostic {
+            diagnostic_settings(&home)
+        } else {
+            app::startup_settings(&home, &mut notices)?
+        };
         let (game, game_source) = app::startup_game(&home, &settings.paths);
         let dirs = AppDirs::new(home, game);
-        dirs.ensure()?;
+        if !diagnostic {
+            dirs.ensure()?;
+        }
         env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
             .try_init()?;
         log::info!("게임 감지: {} ({game_source})", game.label());
-        for notice in notices {
-            writeln!(out, "{}", notice.text)?;
+        if diagnostic {
+            if !settings.paths.game_dir.is_empty() {
+                game_dirs.push(PathBuf::from(&settings.paths.game_dir));
+            }
+            if let Some(active) = exile_platform::game::find_game(&settings.paths.game_exe_names)
+                && let Some(dir) = active.exe_path.parent()
+            {
+                game_dirs.push(dir.to_owned());
+            }
+        } else {
+            for notice in notices {
+                writeln!(out, "{}", notice.text)?;
+            }
         }
         let pack_dir = exile_core::paths::datapack_dir(
             &pack_loader::executable_directory()?,
@@ -124,7 +163,7 @@ fn run_with_home(command: Command, out: &mut dyn Write) -> io::Result<i32> {
         Ok(env) => {
             let (y, m, d, h, min, s) = utc_civil(SystemTime::now());
             let stamp = format!("{y:04}{m:02}{d:02}{h:02}{min:02}{s:02}");
-            dispatch(command, &env, &stamp, out)
+            dispatch(command, &env, &game_dirs, &stamp, out)
         }
         Err(error) => {
             writeln!(out, "{error:#}")?;
@@ -135,7 +174,7 @@ fn run_with_home(command: Command, out: &mut dyn Write) -> io::Result<i32> {
 
 pub fn run(args: Vec<OsString>, env: &CliEnv, stamp: &str, out: &mut dyn Write) -> i32 {
     match parse_command(args, out) {
-        Ok(command) => dispatch(command, env, stamp, out).unwrap_or(1),
+        Ok(command) => dispatch(command, env, &[], stamp, out).unwrap_or(1),
         Err(code) => code,
     }
 }
@@ -153,7 +192,27 @@ fn parse_command(
     }
 }
 
-fn dispatch(command: Command, env: &CliEnv, stamp: &str, out: &mut dyn Write) -> io::Result<i32> {
+fn dispatch(
+    command: Command,
+    env: &CliEnv,
+    game_dirs: &[PathBuf],
+    stamp: &str,
+    out: &mut dyn Write,
+) -> io::Result<i32> {
+    if let Command::Diag { output, lines } = command {
+        let dirs = AppDirs::new(env.home.clone(), env.game);
+        let report = diag_export::collect_bundle(&dirs, env.game, game_dirs, lines);
+        if let Some(path) = output {
+            if let Err(error) = diag_export::write_bundle(&path, &report) {
+                writeln!(out, "진단 보고서를 저장하지 못했습니다. {error}")?;
+                return Ok(1);
+            }
+            writeln!(out, "진단 보고서를 저장했습니다. {}", path.display())?;
+        } else {
+            out.write_all(report.as_bytes())?;
+        }
+        return Ok(0);
+    }
     let (pack_dir, pack) =
         pack_loader::load_startup_pack(&env.pack_dir, env.override_pack_dir.as_deref(), env.game);
     let acts = if let Command::Guide { command } = &command {
@@ -202,6 +261,7 @@ fn dispatch(command: Command, env: &CliEnv, stamp: &str, out: &mut dyn Write) ->
         }
     };
     match command {
+        Command::Diag { .. } => unreachable!("diagnostics run before loading the pack"),
         Command::Id { name } => find_id(&name, &pack.names, out),
         Command::Guide { command } => {
             if crate::dirs::guide_in_managed_pack(&env.home, &env.user_guide, &Game::ALL) {
