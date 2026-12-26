@@ -4434,15 +4434,21 @@ fn guide_import_refuses_a_folder_the_pack_update_deletes() {
     let (path, _, session) = setup(&mut app, "managed-guide", |_| Ok(()));
     let home = tempfile::tempdir().unwrap();
     let act = include_str!("../../../../core/tests/fixtures/guide/valid/act-2.toml");
-    for (folder, refused) in [
-        ("datapack/guide", true),
-        ("datapack-poe2/guide", true),
-        ("custom", false),
+    for (folder, existing, refused) in [
+        // 팩도 폴더도 아직 없다.
+        ("datapack/guide", false, true),
+        ("datapack/guide", true, true),
+        ("datapack-poe2/guide", true, true),
+        ("datapack/later/guide", false, true),
+        ("custom", true, false),
+        ("later", false, false),
     ] {
         let dir = home.path().join(folder);
-        std::fs::create_dir_all(&dir).unwrap();
         let written = dir.join("act-2.toml");
-        std::fs::write(&written, act).unwrap();
+        if existing {
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(&written, act).unwrap();
+        }
         let mut saved = Settings::default();
         saved.paths.guide_dir = dir.to_str().unwrap().into();
         let settings = app.new(|_| {
@@ -4467,7 +4473,8 @@ fn guide_import_refuses_a_folder_the_pack_update_deletes() {
             refused,
             "{folder}"
         );
-        let kept = std::fs::read_to_string(written).unwrap() == act;
+        let after = std::fs::read_to_string(written).ok();
+        let kept = after.as_deref() == existing.then_some(act);
         assert_eq!(kept, refused, "{folder}");
     }
     std::fs::remove_file(path).unwrap();
