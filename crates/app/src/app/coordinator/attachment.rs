@@ -488,7 +488,13 @@ impl Coordinator {
         let importing = self
             .model
             .read_with(cx, |model, _| model.session.bank.jobs().next().is_some());
-        if importing || !self.allow_external_restart(cx) {
+        if importing
+            || !self.allow_external_restart(cx)
+            || self
+                .qol
+                .model
+                .read_with(cx, |m, _| m.quick_draft_id().is_some())
+        {
             return false;
         }
         if let Err(error) = restart::spawn_without_settings() {

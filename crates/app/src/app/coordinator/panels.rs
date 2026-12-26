@@ -643,6 +643,9 @@ impl Coordinator {
             raise_notices,
             &self.notices.on_choice,
         );
+        self.qol.model.update(cx, |model, _| {
+            super::qol::acknowledge_shown_alarms(model, &self.windows.notices);
+        });
         self.publish_scene(cx);
         (next_fade_check, item_menu_waiting)
     }

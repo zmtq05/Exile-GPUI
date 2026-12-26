@@ -120,14 +120,16 @@ impl SettingsWindow {
                 .save_error()
                 .map(|error| PageMessage::LiveSaveError(text(error))),
         );
-        messages.extend(self.has_unsaved_notes(cx).then(|| {
-            let error = self
-                .notes
-                .read(cx)
-                .error()
-                .unwrap_or("메모와 알람을 저장하지 못했습니다.");
-            PageMessage::NoteSaveError(text(error))
-        }));
+        messages.extend(
+            (self.notes.read(cx).has_drafts() || self.qol.read(cx).save_failed()).then(|| {
+                let error = self
+                    .notes
+                    .read(cx)
+                    .error()
+                    .unwrap_or("메모와 알람을 저장하지 못했습니다.");
+                PageMessage::NoteSaveError(text(error))
+            }),
+        );
         messages.extend(self.show_apply_band(cx).then(|| PageMessage::ApplyBand {
             failed: self.apply_band_failed(cx),
         }));
@@ -192,6 +194,22 @@ impl SettingsWindow {
             page @ (SettingsSection::Memo | SettingsSection::Alarm) => {
                 let on_alarm = page == SettingsSection::Alarm;
                 let error = |error: &str| PageMessage::QolError(text(error));
+                let paste_failed = if on_alarm {
+                    self.timers
+                        .read(cx)
+                        .inputs()
+                        .into_iter()
+                        .any(|input| input.read(cx).paste_failed())
+                } else {
+                    self.quick_note.read(cx).input().read(cx).paste_failed()
+                        || self
+                            .notes
+                            .read(cx)
+                            .inputs()
+                            .iter()
+                            .any(|input| input.read(cx).paste_failed())
+                };
+                messages.extend(paste_failed.then(|| error(crate::copy::notice::PASTE_FAILED)));
                 if on_alarm {
                     messages.extend(self.timers.read(cx).errors().map(error));
                 } else {

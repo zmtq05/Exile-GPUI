@@ -1027,6 +1027,19 @@ fn a_stopped_quick_note_keeps_its_draft_and_takes_no_keys() {
 }
 
 #[test]
+fn quick_note_does_not_spend_the_game_input_limit_on_leading_spaces() {
+    let mut model = QolModel::default();
+    model.toggle_quick_draft();
+    let id = model.quick_draft_id().unwrap();
+    let note = format!("{}10", "가".repeat(198));
+    for key in format!("  {}10", "rk".repeat(198)).chars() {
+        model.type_quick_note(id, TextKey::Char(key));
+    }
+    model.type_quick_note(id, TextKey::Enter);
+    assert_eq!(model.quick_panel(), QuickPanel::Note(note));
+}
+
+#[test]
 fn a_stopped_quick_note_of_only_spaces_closes() {
     let mut model = QolModel::default();
     model.toggle_quick_draft();

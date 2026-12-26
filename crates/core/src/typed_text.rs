@@ -112,7 +112,7 @@ pub struct TypedNote {
 }
 
 impl TypedNote {
-    /// `max_chars`를 넘기는 글쇠는 버린다.
+    /// 앞 공백을 빼도 `max_chars`를 넘기는 글쇠는 버린다.
     pub fn push(&mut self, key: char, max_chars: usize) {
         let mut next = self.clone();
         if !self.latin && key.is_ascii_alphabetic() {
@@ -121,9 +121,14 @@ impl TypedNote {
             next.commit();
             next.done.push(key);
         }
-        if next.text().chars().count() <= max_chars {
-            *self = next;
+        let text = next.text();
+        if text.chars().count() > max_chars {
+            if text.trim_start().chars().count() > max_chars {
+                return;
+            }
+            next.done = next.done.trim_start().to_owned();
         }
+        *self = next;
     }
 
     /// 조합하는 중이면 글쇠 하나를, 아니면 글자 하나를 지운다.

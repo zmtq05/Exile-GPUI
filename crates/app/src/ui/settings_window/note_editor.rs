@@ -109,6 +109,9 @@ impl NoteEditor {
                 }
                 let field = input.read(cx);
                 let text = field.colored_text().clone();
+                if field.paste_failed() {
+                    cx.notify();
+                }
                 let notes = &this.model.read(cx).notes;
                 let saved = notes.tabs.get(notes.active_tab).map(|tab| {
                     if index == 0 {

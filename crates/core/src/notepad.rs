@@ -131,6 +131,17 @@ pub struct SavedAlarm {
 }
 
 impl SavedAlarm {
+    pub fn restored_at(&self, now_unix: u64) -> u64 {
+        // 시계를 되돌려도 시작 시각이 미래가 되거나 끝난 알람이 되살아나지 않게 한다.
+        match self.kind {
+            AlarmKind::Countdown { .. } if self.paused_secs.is_some() => self.at_unix_secs,
+            AlarmKind::Countdown { total_secs, .. } if !self.notified => {
+                self.at_unix_secs.min(now_unix.saturating_add(total_secs))
+            }
+            AlarmKind::Countdown { .. } | AlarmKind::Stopwatch => self.at_unix_secs.min(now_unix),
+        }
+    }
+
     fn is_valid(&self) -> bool {
         self.kind.is_valid()
             && UNIX_EPOCH
@@ -480,6 +491,13 @@ impl NotepadStore {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AlarmNotice {
+    Ready,
+    Pending,
+    Shown,
+}
+
 #[derive(Clone, Debug)]
 pub struct ActiveAlarm {
     pub id: u64,
@@ -489,8 +507,7 @@ pub struct ActiveAlarm {
     pub at: Instant,
     /// Time left on a paused countdown. `at` is stale until it resumes.
     paused: Option<Duration>,
-    /// A countdown that announced its end and now counts overtime.
-    pub notified: bool,
+    pub notice: AlarmNotice,
     /// Restored with its end already past, so it had ended by the time the app started again.
     pub missed: bool,
     /// The saved timer this alarm was started from. A label alone never says this, since a
@@ -563,7 +580,7 @@ impl AlarmClock {
             kind,
             at,
             paused: None,
-            notified: false,
+            notice: AlarmNotice::Ready,
             missed: false,
             timer: None,
         });
@@ -659,12 +676,7 @@ impl AlarmClock {
             let countdown = matches!(alarm.kind, AlarmKind::Countdown { .. });
             let paused = alarm.paused_secs.map(Duration::from_secs);
             let notified = countdown && paused.is_none() && alarm.notified;
-            // A countdown that already ended stays ended even if the system clock went back.
-            let at_unix = if notified {
-                alarm.at_unix_secs.min(now_unix)
-            } else {
-                alarm.at_unix_secs
-            };
+            let at_unix = alarm.restored_at(now_unix);
             let at = if at_unix >= now_unix {
                 now.checked_add(Duration::from_secs(at_unix - now_unix))
             } else {
@@ -685,7 +697,11 @@ impl AlarmClock {
                 kind: alarm.kind,
                 at,
                 paused,
-                notified,
+                notice: if notified {
+                    AlarmNotice::Shown
+                } else {
+                    AlarmNotice::Ready
+                },
                 missed: countdown && paused.is_none() && !notified && at_unix <= now_unix,
                 timer: alarm.timer.clone(),
             });
@@ -707,7 +723,7 @@ impl AlarmClock {
                         now_unix.saturating_sub(secs)
                     }
                 },
-                notified: alarm.notified,
+                notified: alarm.notice == AlarmNotice::Shown,
                 timer: alarm.timer.clone(),
             })
             .collect()
@@ -725,6 +741,18 @@ impl AlarmClock {
         changed
     }
 
+    /// 표시를 기다리는 알람만 확정한다. 같은 이름으로 다시 시작한 타이머는 ID가 다르다.
+    pub fn mark_shown(&mut self, shown: impl Fn(u64) -> bool) -> bool {
+        let mut changed = false;
+        for alarm in &mut self.active {
+            if alarm.notice == AlarmNotice::Pending && shown(alarm.id) {
+                alarm.notice = AlarmNotice::Shown;
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// Countdowns that reached 0:00 since the last call. A repeating one starts its next
     /// round; any other stays listed and counts overtime until it is cancelled.
     pub fn expired(&mut self, now: Instant) -> Vec<ExpiredAlarm> {
@@ -733,7 +761,7 @@ impl AlarmClock {
             let AlarmKind::Countdown { total_secs, repeat } = alarm.kind else {
                 continue;
             };
-            if alarm.paused.is_some() || alarm.notified || alarm.at > now {
+            if alarm.paused.is_some() || alarm.notice != AlarmNotice::Ready || alarm.at > now {
                 continue;
             }
             expired.push(ExpiredAlarm {
@@ -754,7 +782,7 @@ impl AlarmClock {
                     alarm.at = next;
                     alarm.missed = false;
                 }
-                None => alarm.notified = true,
+                None => alarm.notice = AlarmNotice::Pending,
             }
         }
         if !expired.is_empty() {
@@ -835,6 +863,8 @@ mod tests {
         assert_eq!(clock.active()[0].reading(later), Reading::Overtime(65));
         assert!(clock.expired(later).is_empty());
 
+        assert!(!clock.saved(later, 1_000)[0].notified);
+        assert!(clock.mark_shown(|shown| shown == id));
         let saved = clock.saved(later, 1_000);
         assert_eq!(saved[0].at_unix_secs, 935);
         assert!(saved[0].notified);
@@ -897,7 +927,7 @@ mod tests {
         restored.restore(&saved, restart, 1_100);
         let watch = &restored.active()[1];
         assert_eq!(watch.kind, stopwatch());
-        assert!(!watch.missed && !watch.notified);
+        assert!(!watch.missed && watch.notice == AlarmNotice::Ready);
         assert_eq!(watch.reading(restart), Reading::Elapsed(161));
     }
 

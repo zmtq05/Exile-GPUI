@@ -840,6 +840,28 @@ fn multiline_limits_report_what_was_left_out() {
 }
 
 #[test]
+fn cut_checks_the_joined_line_before_writing_to_the_clipboard() {
+    let text = format!("{}\n나", "가".repeat(200));
+    let (input, cx) = open_multiline(&text, 40, 200);
+    let writes = install_clipboard_writer(cx, false);
+    cx.simulate_keystrokes("ctrl-end home shift-left ctrl-x");
+    assert!(writes.lock().unwrap().is_empty());
+    assert_input(&input, cx, &text, 600..601);
+    assert!(input.read_with(cx, |input, _| input.overflow().unwrap().chars));
+
+    cx.simulate_keystrokes("shift-left ctrl-x");
+    assert_eq!(writes.lock().unwrap().as_slice(), ["가\r\n"]);
+    assert_input(&input, cx, &text, 597..601);
+    assert!(input.read_with(cx, |input, _| input.overflow().unwrap().chars));
+
+    let writes = install_clipboard_writer(cx, true);
+    cx.simulate_keystrokes("ctrl-x");
+    assert_eq!(writes.lock().unwrap().as_slice(), ["가\r\n"]);
+    assert_input(&input, cx, &format!("{}나", "가".repeat(199)), 597..597);
+    assert_eq!(input.read_with(cx, |input, _| input.overflow()), None);
+}
+
+#[test]
 fn vertical_moves_keep_the_first_column_across_short_lines() {
     let (input, cx) = open_multiline("abcdef\nab\nabcdef", 40, 200);
     cx.simulate_keystrokes("ctrl-home right right right right down");
@@ -915,6 +937,38 @@ fn long_text_scrolls_to_the_caret_and_clicks_land_on_the_shown_line() {
     cx.simulate_keystrokes("ctrl-home");
     cx.simulate_click(point(x, field.top() + line_height / 2.), Default::default());
     assert_eq!(caret_of(&input, cx) / 3, 0);
+}
+
+#[test]
+fn empty_deletions_preserve_undo_and_redo() {
+    let (input, cx) = open_multiline("", 40, 200);
+    paste(cx, "메모");
+    cx.simulate_keystrokes("ctrl-z");
+    assert_eq!(text_of(&input, cx), "");
+    input.update_in(cx, |input, window, cx| {
+        input.replace_text_in_range(Some(0..0), "", window, cx);
+    });
+    cx.simulate_keystrokes("backspace ctrl-y");
+    assert_eq!(text_of(&input, cx), "메모");
+
+    cx.simulate_keystrokes("ctrl-a backspace");
+    assert_eq!(text_of(&input, cx), "");
+    cx.simulate_keystrokes(&["backspace"; 100].join(" "));
+    cx.simulate_keystrokes("ctrl-z");
+    assert_eq!(text_of(&input, cx), "메모");
+    cx.simulate_keystrokes("ctrl-end delete ctrl-y");
+    assert_eq!(text_of(&input, cx), "");
+}
+
+#[test]
+fn undo_restores_the_active_end_of_a_backward_selection() {
+    let (input, cx) = open_multiline("가나다라", 40, 200);
+    cx.simulate_keystrokes("ctrl-end left shift-left shift-left backspace");
+    assert_input(&input, cx, "가라", 3..3);
+    cx.simulate_keystrokes("ctrl-end shift-left shift-left ctrl-z shift-right");
+    assert_input(&input, cx, "가나다라", 6..9);
+    cx.simulate_keystrokes("ctrl-y shift-right");
+    assert_input(&input, cx, "가라", 3..6);
 }
 
 #[test]

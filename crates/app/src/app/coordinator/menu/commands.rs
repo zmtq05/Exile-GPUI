@@ -95,7 +95,7 @@ impl Coordinator {
                 .as_ref()
                 .map(|(_, open)| open.handle()),
             cx,
-        ) && !self.qol.model.read_with(cx, |model, _| model.save_failed())
+        ) && !self.qol.model.read_with(cx, |model, _| model.has_unsaved())
     }
 
     pub(in crate::app::coordinator) fn handle_manual_restart(&mut self, cx: &mut AsyncApp) -> bool {

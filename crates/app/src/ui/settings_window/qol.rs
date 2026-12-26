@@ -133,9 +133,18 @@ impl SettingsWindow {
         self.qol.update(cx, |model, _| model.retry_failed_save());
     }
 
-    /// 파일에 남기지 못한 메모나 알람이 있다.
+    pub(super) fn has_note_input(&self, cx: &App) -> bool {
+        self.timers
+            .read(cx)
+            .inputs()
+            .into_iter()
+            .chain([self.quick_note.read(cx).input()])
+            .any(|input| !input.read(cx).text().is_empty() || input.read(cx).is_pasting())
+    }
+
+    /// 파일 쓰기를 기다리거나 저장하지 못한 메모나 알람이 있다.
     pub(super) fn has_unsaved_notes(&self, cx: &App) -> bool {
-        self.notes.read(cx).has_drafts() || self.qol.read(cx).save_failed()
+        self.notes.read(cx).has_drafts() || self.qol.read(cx).has_unsaved()
     }
 
     fn open_note_color_popup(

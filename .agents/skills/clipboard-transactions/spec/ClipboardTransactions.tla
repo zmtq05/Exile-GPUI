@@ -351,7 +351,7 @@ CopyRestore ==
 TiFrame == UNCHANGED <<scen, phase, fg, cancel, outcome>> /\ UNCHANGED clipVars
            /\ UNCHANGED sendVars /\ UNCHANGED txVars
 
-\* copy_selection(cut=true) or paste(): watch_clipboard_focus, capture revision, submit job.
+\* One accepted cut (after checking the joined line) or paste, with focus and revision tracked.
 TiStart ==
     /\ scen = "text" /\ tiJob = "none" /\ tiFocus
     /\ tiJob' \in {"cut", "paste"}
@@ -389,7 +389,7 @@ TiApply ==
     /\ scen = "text" /\ tiJob \in {"cut", "paste"} /\ tiResult \in {"ok", "fail"}
     /\ IF tiResult = "ok" /\ ClipboardEditIsCurrent
        THEN /\ tiStale' = (tiStale \/ tiRev # tiRevAtStart \/ ~tiFocus)
-            \* insert() can find no room (fitting) or nothing to type and then leaves the text alone.
+            \* A paste that cannot insert text keeps the revision. A failed paste never triggers deferred Enter.
             /\ tiRev' \in {tiRev, tiRev + 1} /\ tiJob' = "applied"
        ELSE tiJob' = "dropped" /\ UNCHANGED <<tiRev, tiStale>>
     /\ UNCHANGED <<tiFocus, tiWatching, tiRevAtStart, tiResult, tiEditsLeft, tiBlurLeft>> /\ TiFrame

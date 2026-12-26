@@ -49,7 +49,7 @@ pub(super) struct TimerList {
     deleted: Option<DeletedTimer>,
     reset_hold: HoldConfirm<()>,
     enabled: bool,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 5],
 }
 
 impl TimerList {
@@ -72,6 +72,7 @@ impl TimerList {
             cx.subscribe(&time_input, |this, _, event, cx| match event {
                 TextInputEvent::Submit => this.add(cx),
             }),
+            cx.observe(&name_input, |_, _, cx| cx.notify()),
             // 읽은 시간 미리보기가 입력 글자를 따른다.
             cx.observe(&time_input, |_, _, cx| cx.notify()),
         ];
@@ -119,19 +120,24 @@ impl TimerList {
     }
 
     pub(super) fn add(&mut self, cx: &mut Context<Self>) {
-        if !self.enabled {
+        if !self.enabled
+            || self
+                .inputs()
+                .into_iter()
+                .any(|input| input.read(cx).paste_failed() || input.read(cx).is_pasting())
+        {
             return;
         }
-        let typed = notepad::single_line(self.name_input.read(cx).text());
+        let typed = self.name_input.read(cx).text().trim();
         // 잘라 저장하면 앞부분이 같은 다른 이름을 덮으므로 긴 이름은 받지 않는다.
-        if typed.trim().chars().count() > notepad::MAX_TIMER_NAME_CHARS {
+        if typed.chars().count() > notepad::MAX_TIMER_NAME_CHARS {
             let text = format!(
                 "타이머 이름은 {}자까지 쓸 수 있습니다.",
                 notepad::MAX_TIMER_NAME_CHARS
             );
             return self.refuse(Some(TimerField::Name), text, cx);
         }
-        let name = notepad::timer_name(&typed);
+        let name = notepad::timer_name(typed);
         let Some(secs) = notepad::parse_alarm_time(self.time_input.read(cx).text()) else {
             let text = "시간은 5(분), 1시간 30분, 45초, 5:00, 1:30:00처럼 12시간까지 입력하세요.";
             return self.refuse(Some(TimerField::Time), text.into(), cx);
@@ -323,6 +329,18 @@ impl Render for TimerList {
         }
         let read = notepad::parse_alarm_time(self.time_input.read(cx).text());
         let refused = self.refused.as_ref().and_then(|error| error.field);
+        // 누를 때 포커스를 잃으면 붙여넣기가 취소되고 뗄 때 이전 값이 저장된다.
+        let guard_paste = cx.listener(|this, event: &MouseDownEvent, window, cx| {
+            if event.button == MouseButton::Left
+                && this
+                    .inputs()
+                    .into_iter()
+                    .any(|input| input.read(cx).is_pasting())
+            {
+                window.prevent_default();
+                cx.stop_propagation();
+            }
+        });
         let add = div()
             .flex()
             .items_center()
@@ -353,14 +371,17 @@ impl Render for TimerList {
                 refused == Some(TimerField::Time),
                 scale,
             ))
-            .child(page_button(
-                "qol-add-timer",
-                action::ADD,
-                ButtonKind::Normal,
-                scale,
-                cx,
-                Self::add,
-            ));
+            .child(
+                page_button(
+                    "qol-add-timer",
+                    action::ADD,
+                    ButtonKind::Normal,
+                    scale,
+                    cx,
+                    Self::add,
+                )
+                .capture_any_mouse_down(guard_paste),
+            );
         rows.push(add);
         let restore = div().flex().justify_end().child(hold_button(
             &self.reset_hold,

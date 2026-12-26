@@ -21,7 +21,10 @@ use crate::{
     save_queue::{CSV_EDIT_SKIPPED, SaveQueue},
     session::{NoticeLevel, Session, SlotSaveFollowUp, UiNotice},
     stash_ninja::config_path,
-    ui::{guide_select, settings_window::SettingsSection, theme, toast::PublishedNotice},
+    ui::{
+        guide_select, notepad::QolModel, settings_window::SettingsSection, theme,
+        toast::PublishedNotice,
+    },
 };
 
 pub(super) fn enqueue_campaign_runs(session: &mut Session, path: &Path, queue: &SaveQueue) {
@@ -45,9 +48,9 @@ fn shutdown_save_failure_message(message: &str) -> String {
     format!("종료 중 {message}")
 }
 
-/// 저장하지 못한 메모, 알람, 슬롯은 앱에만 있어, 저절로 끄면 사라진다.
-fn auto_close_blocked(session: &Session, notes: &crate::ui::notepad::QolModel) -> bool {
-    notes.save_failed() || session.slots_unsettled()
+/// 저장이 끝나지 않은 메모, 알람, 슬롯은 앱에만 있어, 저절로 끄면 사라진다.
+fn auto_close_blocked(settings_or_slots_open: bool, session: &Session, notes: &QolModel) -> bool {
+    settings_or_slots_open || notes.has_unsaved() || session.slots_unsettled()
 }
 
 const LIVENESS_PROBE_INTERVAL: Duration = Duration::from_secs(3);
@@ -148,8 +151,7 @@ pub(super) enum UpdateRestartAction {
 struct UpdateRestartBlockers {
     user_window_open: bool,
     settings_busy: bool,
-    /// 파일에 쓰지 못해 앱에만 남은 메모, 알람, 재고가 있다.
-    unsaved_notes: bool,
+    stock_failed: bool,
     slots_busy: bool,
     calibration_busy: bool,
     lab_importing: bool,
@@ -161,8 +163,8 @@ struct UpdateRestartBlockers {
 }
 
 impl UpdateRestartBlockers {
-    fn is_blocked(self) -> bool {
-        self != Self::default()
+    fn is_blocked(self, notes: &QolModel) -> bool {
+        self != Self::default() || notes.blocks_auto_restart()
     }
 }
 
@@ -232,7 +234,8 @@ impl Coordinator {
             settings_busy: self
                 .settings_store
                 .read_with(cx, |s, _| s.blocks_external_restart()),
-            unsaved_notes: self.qol.has_unsaved(cx),
+            // 재고는 조합 창에서만 다시 저장할 수 있어 직접 재시작과 게임 전환은 막지 않는다.
+            stock_failed: self.qol.anoints_stock_failed,
             slots_busy: slots_unsettled,
             calibration_busy: self.calibration.is_active() || self.calibration.save.is_some(),
             lab_importing: self.lab.is_importing(),
@@ -251,6 +254,13 @@ impl Coordinator {
         }
     }
 
+    fn update_restart_blocked(&self, cx: &AsyncApp) -> bool {
+        let blockers = self.update_restart_blockers(cx);
+        self.qol
+            .model
+            .read_with(cx, |notes, _| blockers.is_blocked(notes))
+    }
+
     fn poll_update_restart(&mut self, cx: &mut AsyncApp) -> bool {
         match self.update_restart {
             UpdateRestart::Idle | UpdateRestart::Failed => return false,
@@ -259,7 +269,7 @@ impl Coordinator {
         let auto_restart = self
             .settings_store
             .read_with(cx, |s, _| s.live().app.datapack_auto_restart);
-        let blocked = self.update_restart_blockers(cx).is_blocked();
+        let blocked = self.update_restart_blocked(cx);
         match self.update_restart.poll(auto_restart, blocked) {
             UpdateRestartAction::None => false,
             UpdateRestartAction::ShowReadyNotice(update) => {
@@ -347,11 +357,15 @@ impl Coordinator {
             let minutes = self
                 .settings_store
                 .read_with(cx, |settings, _| settings.live().app.auto_close_minutes);
-            let blocked = self.settings_door.open.is_some()
-                || self.slots.borrow().is_open()
-                || self.model.read_with(cx, |model, cx| {
-                    auto_close_blocked(&model.session, self.qol.model.read(cx))
-                });
+            let settings_or_slots_open =
+                self.settings_door.open.is_some() || self.slots.borrow().is_open();
+            let blocked = self.model.read_with(cx, |model, cx| {
+                auto_close_blocked(
+                    settings_or_slots_open,
+                    &model.session,
+                    self.qol.model.read(cx),
+                )
+            });
             if auto_close.should_quit(
                 Instant::now(),
                 self.attached.is_some(),
@@ -555,9 +569,7 @@ impl Coordinator {
                 .read_with(cx, |model, _| model.handles_path(&done.path))
             {
                 let failed = self.qol.model.update(cx, |model, cx| {
-                    let before = model.save_failed();
-                    model.finish_save(&done);
-                    if model.save_failed() != before {
+                    if model.finish_save(&done) {
                         cx.notify();
                     }
                     model.save_failed()
@@ -808,19 +820,52 @@ impl Coordinator {
 #[cfg(test)]
 mod auto_close_tests {
     use super::*;
+    use crate::{app::tests::empty_session, ui::notepad::persistence_tests::save_queue};
+
+    #[test]
+    fn auto_close_counts_from_the_successful_note_retry() {
+        let session = empty_session();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(exile_core::notepad::FILE);
+        let (queue, saves) = save_queue();
+        let mut model = QolModel::load(path.clone(), queue);
+        std::fs::create_dir(&path).unwrap();
+        let mut notes = model.notes.clone();
+        notes.rename_tab("보스");
+        assert!(model.save(notes).unwrap());
+
+        let mut timer = AutoCloseTimer::default();
+        let start = gpui::TestAppContext::single().executor().now();
+        let mut quit = |secs, attached, model: &QolModel| {
+            let now = start + Duration::from_secs(secs);
+            let blocked = auto_close_blocked(false, &session, model);
+            timer.should_quit(now, attached, 1, blocked, false, || false)
+        };
+        assert!(!quit(0, true, &model));
+        assert!(!quit(1, false, &model));
+        assert!(!quit(62, false, &model));
+        model.finish_save(&saves.recv_blocking().unwrap());
+        assert!(model.save_failed());
+        assert!(!quit(63, false, &model));
+        assert!(!quit(124, false, &model));
+        std::fs::remove_dir(&path).unwrap();
+        model.retry_failed_save();
+        assert!(!quit(125, false, &model));
+        model.finish_save(&saves.recv_blocking().unwrap());
+        assert!(!quit(126, false, &model));
+        assert!(!quit(185, false, &model));
+        assert!(quit(186, false, &model));
+    }
 
     #[test]
     fn a_failed_alarm_save_delays_auto_close_until_a_fresh_deadline() {
-        use crate::{app::tests::empty_session, ui::notepad::QolModel};
         use exile_core::notepad::AlarmKind;
-        use std::cell::RefCell;
 
         let session = empty_session();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(exile_core::notepad::FILE);
-        let (done, saves) = async_channel::unbounded();
-        let queue = Rc::new(RefCell::new(Some(SaveQueue::start(done))));
-        let mut notes = QolModel::load(path.clone()).with_save_queue(queue);
+        let (queue, saves) = save_queue();
+        let mut notes = QolModel::load(path.clone(), queue);
         let start = Instant::now();
         std::fs::create_dir(&path).unwrap();
         let kind = AlarmKind::Countdown {
@@ -839,7 +884,7 @@ mod auto_close_tests {
                 start + Duration::from_secs(seconds),
                 attached,
                 5,
-                auto_close_blocked(&session, notes),
+                auto_close_blocked(false, &session, notes),
                 false,
                 || false,
             )
@@ -857,15 +902,13 @@ mod auto_close_tests {
 
     #[test]
     fn a_failed_slot_save_delays_auto_close_until_it_is_written() {
-        use crate::{app::tests::empty_session, ui::notepad::QolModel};
-
         let mut session = empty_session();
         let notes = QolModel::default();
         let start = Instant::now();
         let at = |seconds| start + Duration::from_secs(seconds);
         let mut timer = AutoCloseTimer::default();
         let mut quit = |seconds, attached, session: &Session| {
-            let blocked = auto_close_blocked(session, &notes);
+            let blocked = auto_close_blocked(false, session, &notes);
             timer.should_quit(at(seconds), attached, 5, blocked, false, || false)
         };
         assert!(!quit(0, true, &session));
@@ -1105,11 +1148,15 @@ mod tests {
 
 #[cfg(test)]
 mod update_tests {
-    use super::{UpdateRestart as State, UpdateRestartAction as Action};
+    use super::{
+        UpdateRestart as State, UpdateRestartAction as Action, UpdateRestartBlockers as Blockers,
+    };
     use crate::{
         app_update::{ReadyUpdate, UpdateEvent},
         datapack_update::UpdateState,
+        ui::notepad::{QolModel, persistence_tests::save_queue},
     };
+    use exile_platform::hook::TextKey;
 
     fn pack(patch: &str) -> ReadyUpdate {
         let mut update = ReadyUpdate::default();
@@ -1159,8 +1206,44 @@ mod update_tests {
         let update = pack("new");
         state.on_ready(update.clone(), true);
         assert_eq!(
-            state.poll(true, c.update_restart_blockers(&cx).is_blocked()),
+            state.poll(true, c.update_restart_blocked(&cx)),
             Action::RestartNow(update)
+        );
+    }
+
+    #[test]
+    fn restart_waits_for_the_latest_note_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(exile_core::notepad::FILE);
+        let (queue, saves) = save_queue();
+        let mut model = QolModel::load(path.clone(), queue);
+        let mut notes = model.notes.clone();
+        notes.rename_tab("처음");
+        assert!(model.save(notes.clone()).unwrap());
+        let first = saves.recv_blocking().unwrap();
+        first.result.as_ref().unwrap();
+        std::fs::rename(&path, dir.path().join("previous.json")).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        notes.rename_tab("수정");
+        assert!(model.save(notes).unwrap());
+
+        let mut state = State::default();
+        state.on_ready(pack("new"), true);
+        let mut poll = |model: &QolModel| state.poll(true, Blockers::default().is_blocked(model));
+        assert_eq!(poll(&model), Action::None);
+        model.finish_save(&first);
+        assert_eq!(poll(&model), Action::None);
+        model.finish_save(&saves.recv_blocking().unwrap());
+        assert!(model.save_failed());
+        assert_eq!(poll(&model), Action::None);
+        std::fs::remove_dir(&path).unwrap();
+        model.retry_failed_save();
+        assert_eq!(poll(&model), Action::None);
+        model.finish_save(&saves.recv_blocking().unwrap());
+        assert_eq!(poll(&model), Action::RestartNow(pack("new")));
+        assert_eq!(
+            exile_core::notepad::NotepadStore::load(&path).value.tabs[0].title,
+            "수정"
         );
     }
 
@@ -1175,7 +1258,7 @@ mod update_tests {
         let update = pack("new");
         assert_eq!(state.on_ready(update.clone(), true), Action::None);
         let mut poll = |c: &super::Coordinator, cx: &gpui::AsyncApp| {
-            state.poll(true, c.update_restart_blockers(cx).is_blocked())
+            state.poll(true, c.update_restart_blocked(cx))
         };
         c.overlays.alarm.set_open(AlarmWindow::test_open(&mut app));
         c.overlays
@@ -1190,20 +1273,44 @@ mod update_tests {
     }
 
     #[test]
+    fn restart_waits_until_quick_note_typing_ends() {
+        for key in [Some(TextKey::Enter), Some(TextKey::Escape), None] {
+            let mut model = QolModel::default();
+            model.toggle_quick_draft();
+            let id = model.quick_draft_id().unwrap();
+            assert!(model.type_quick_note(id, TextKey::Char('a')));
+            let mut state = State::default();
+            state.on_ready(pack("new"), true);
+            assert_eq!(
+                state.poll(true, Blockers::default().is_blocked(&model)),
+                Action::None
+            );
+            if let Some(key) = key {
+                assert!(model.type_quick_note(id, key));
+            } else {
+                assert!(model.stop_quick_draft());
+            }
+            assert_eq!(
+                state.poll(true, Blockers::default().is_blocked(&model)),
+                Action::RestartNow(pack("new"))
+            );
+        }
+    }
+
+    #[test]
     fn each_blocker_defers_restart() {
-        use super::UpdateRestartBlockers as Blockers;
-        assert!(!Blockers::default().is_blocked());
+        assert!(!Blockers::default().is_blocked(&QolModel::default()));
 
         #[track_caller]
         fn check(enable: fn(&mut Blockers)) {
             let mut blockers = Blockers::default();
             enable(&mut blockers);
-            assert!(blockers.is_blocked());
+            assert!(blockers.is_blocked(&QolModel::default()));
         }
 
         check(|b| b.user_window_open = true);
         check(|b| b.settings_busy = true);
-        check(|b| b.unsaved_notes = true);
+        check(|b| b.stock_failed = true);
         check(|b| b.slots_busy = true);
         check(|b| b.calibration_busy = true);
         check(|b| b.lab_importing = true);

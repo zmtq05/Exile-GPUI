@@ -1234,6 +1234,54 @@ fn quick_note_takes_the_keyboard_wherever_the_cursor_is_and_before_a_search_fiel
 }
 
 #[test]
+fn quick_note_takes_numpad_digits_but_leaves_navigation_and_ctrl_to_the_game() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        VK_DECIMAL, VK_END, VK_NUMPAD0, VK_NUMPAD1, VK_NUMPAD9,
+    };
+
+    let (controls, rx) = short_long_keyboard();
+    controls.set_scene(scene([text_panel(SurfaceKind::QuickNote, 60, ITEM_RECT)]));
+    for (vk, scan, digit) in [
+        (VK_NUMPAD1, 0x4f, '1'),
+        (VK_NUMPAD0, 0x52, '0'),
+        (VK_NUMPAD9, 0x49, '9'),
+        (VK_DECIMAL, 0x53, '.'),
+    ] {
+        assert!(virtual_key_input(vk.0.into(), scan, true, 100, 0));
+        assert!(virtual_key_input(vk.0.into(), scan, true, 101, 0));
+        assert!(virtual_key_input(vk.0.into(), scan, false, 102, 0));
+        let key = TextKey::Char(digit);
+        assert_eq!(
+            rx.try_recv(),
+            Ok(HookEvent::Text {
+                target: TextTarget::QuickNote(60),
+                key
+            })
+        );
+        assert!(rx.is_empty());
+    }
+
+    let one = u32::from(VK_NUMPAD1.0);
+    for pressed in [true, false] {
+        assert!(!virtual_key_input(VK_END.0.into(), 0x4f, pressed, 102, 0));
+    }
+    assert!(!key_input(0x1d, true, 103));
+    for pressed in [true, false] {
+        assert!(!virtual_key_input(
+            VK_DECIMAL.0.into(),
+            0x53,
+            pressed,
+            104,
+            0
+        ));
+    }
+    assert!(!virtual_key_input(one, 0x4f, true, 104, 0));
+    assert!(!virtual_key_input(one, 0x4f, false, 105, 0));
+    assert!(!key_input(0x1d, false, 106));
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
 fn quick_note_types_over_the_tree_and_its_own_shortcut_ends_it() {
     for mode in [Mode::Default, Mode::Tree] {
         let (controls, rx) = short_long_keyboard();

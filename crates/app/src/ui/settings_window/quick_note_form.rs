@@ -1,3 +1,4 @@
+use exile_core::notepad::MAX_NOTE_LINE_CHARS;
 use gpui::{prelude::*, *};
 
 use super::{
@@ -5,7 +6,7 @@ use super::{
     qol::{note_input, page_button},
 };
 use crate::{
-    copy::menu,
+    copy::{menu, notice},
     ui::{
         notepad::QolModel,
         text_input::{TextInput, TextInputEvent},
@@ -19,7 +20,7 @@ pub(super) struct QuickNoteForm {
     model: Entity<QolModel>,
     input: Entity<TextInput>,
     enabled: bool,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 impl QuickNoteForm {
@@ -27,6 +28,7 @@ impl QuickNoteForm {
         let input = cx.new(|cx| TextInput::new("", cx));
         let subscriptions = [
             cx.observe(&model, |_, _, cx| cx.notify()),
+            cx.observe(&input, |_, _, cx| cx.notify()),
             cx.subscribe(&input, |this, _, event, cx| match event {
                 TextInputEvent::Submit => this.show(cx),
             }),
@@ -47,9 +49,17 @@ impl QuickNoteForm {
         &self.input
     }
 
-    /// 원본 빠른 메모처럼 입력한 한 줄을 게임 위에 띄우고 입력칸을 비운다. 빈 글은 내린다.
+    fn too_long(&self, cx: &App) -> bool {
+        let text = self.input.read(cx).text().trim();
+        text.chars().nth(MAX_NOTE_LINE_CHARS).is_some()
+    }
+
     fn show(&mut self, cx: &mut Context<Self>) {
-        if !self.enabled {
+        if !self.enabled
+            || self.too_long(cx)
+            || self.input.read(cx).paste_failed()
+            || self.input.read(cx).is_pasting()
+        {
             return;
         }
         let text = self.input.read(cx).text().to_owned();
@@ -95,7 +105,17 @@ impl Render for QuickNoteForm {
                             scale,
                             cx,
                             Self::show,
-                        ),
+                        )
+                        .capture_any_mouse_down(cx.listener(
+                            |this, event: &MouseDownEvent, window, cx| {
+                                if event.button == MouseButton::Left
+                                    && this.input.read(cx).is_pasting()
+                                {
+                                    window.prevent_default();
+                                    cx.stop_propagation();
+                                }
+                            },
+                        )),
                         "Enter를 눌러도 고정합니다. 재시작하면 사라집니다.",
                     ))
                     .child(page_button(
@@ -107,6 +127,14 @@ impl Render for QuickNoteForm {
                         |this, cx| this.set("", cx),
                     )),
             )
+            .when(self.too_long(cx), |form| {
+                form.child(
+                    div()
+                        .debug_selector(|| "qol-quick-note-too-long".into())
+                        .text_color(theme::WARNING_TEXT)
+                        .child(notice::quick_note_limit()),
+                )
+            })
             .child(
                 div()
                     .text_color(theme::MUTED_TEXT)

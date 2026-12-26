@@ -8,7 +8,7 @@ use exile_core::settings::Modifiers;
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, MAPVK_VSC_TO_VK_EX, MapVirtualKeyW, VK_DECIMAL, VK_HANGUL, VK_NUMPAD0,
-    VK_PACKET, VK_PAUSE, VK_RCONTROL, VK_RMENU,
+    VK_NUMPAD9, VK_PACKET, VK_PAUSE, VK_RCONTROL, VK_RMENU,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, HC_ACTION, KBDLLHOOKSTRUCT, KillTimer, LLKHF_EXTENDED, LLKHF_INJECTED,
@@ -288,6 +288,14 @@ pub(super) fn handle_key(wparam: WPARAM, lparam: LPARAM, rearm: impl FnOnce(&mut
                         return true;
                     }
                     Some(TextKey::Language)
+                } else if modifiers & !Modifiers::SHIFT == 0 && kb.vkCode == u32::from(VK_DECIMAL.0)
+                {
+                    Some(TextKey::Char('.'))
+                } else if modifiers & !Modifiers::SHIFT == 0
+                    && (u32::from(VK_NUMPAD0.0)..=u32::from(VK_NUMPAD9.0)).contains(&kb.vkCode)
+                {
+                    let digit = (kb.vkCode - u32::from(VK_NUMPAD0.0)) as u8;
+                    Some(TextKey::Char(char::from(b'0' + digit)))
                 } else {
                     note_key(event.index, modifiers)
                 };

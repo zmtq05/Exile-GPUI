@@ -182,6 +182,7 @@ pub(crate) mod notice {
     pub const INVALID_NOT_SAVED: &str = "오류가 있는 설정은 저장하지 않았습니다. 고치면 저장됩니다";
     pub const FINISH_MAP_NOTE: &str = "맵 기록에서 입력한 메모를 추가하거나 지우세요";
     /// 무엇을 복사하다 실패했든 이 문구 하나만 쓴다.
+    pub const PASTE_FAILED: &str = "붙여넣지 못했습니다. 다시 붙여넣거나 입력한 내용을 수정하세요.";
     pub const COPY_FAILED: &str = "클립보드에 복사하지 못했습니다";
     pub const STACK_COUNT_UNREAD: &str = "중첩 개수를 읽지 못해 재고를 바꾸지 않았습니다";
     pub const POB_COPIED: &str = "PoB 코드를 복사했습니다";
@@ -202,6 +203,13 @@ pub(crate) mod notice {
     /// 첫 연결 알림에서, 빠른 메뉴 키를 정하지 않았을 때.
     pub const QUICK_MENU_BY_ESC: &str = "ESC를 길게 누르면 빠른 메뉴가 열립니다";
     pub const OPEN_URL_FAILED: &str = "주소를 열지 못했습니다";
+
+    pub fn quick_note_limit() -> String {
+        format!(
+            "빠른 메모는 {}자까지 쓸 수 있습니다.",
+            exile_core::notepad::MAX_NOTE_LINE_CHARS
+        )
+    }
 }
 
 pub(crate) mod overlay_toggle {

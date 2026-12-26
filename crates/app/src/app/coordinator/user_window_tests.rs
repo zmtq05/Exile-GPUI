@@ -127,7 +127,7 @@ pub(super) fn coordinator(app: &mut TestAppContext) -> Coordinator {
         copy_pump: None,
         overlays: TransientOverlays::new(TreeOverlay::new(|_| unreachable!())),
         qol: QolState {
-            model: app.new(|_| QolModel::load(dirs.home.join("notes.json"))),
+            model: app.new(|_| QolModel::load(dirs.home.join("notes.json"), Rc::default())),
             last_cheatsheet_tab: SheetTab::Betrayal,
             anoints_stock: vec![],
             anoints_stock_status: exile_core::anoints::StockLoadStatus::Missing,

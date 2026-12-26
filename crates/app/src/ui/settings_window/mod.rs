@@ -971,6 +971,7 @@ impl SettingsWindow {
         self.settings.read(cx).blocks_external_restart()
             || self.has_unsaved_edits(cx)
             || self.has_unsaved_notes(cx)
+            || self.has_note_input(cx)
             || self
                 .text_inputs(cx)
                 .any(|input| input.read(cx).is_composing())
