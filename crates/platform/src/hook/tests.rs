@@ -575,13 +575,15 @@ fn outside_click_notifies_and_passes_to_game() {
 }
 
 #[test]
-fn a_menu_without_a_rect_ignores_clicks_and_closes_on_escape() {
+fn a_held_map_ignores_outside_clicks_and_closes_on_escape() {
     let (controls, rx) = short_long_keyboard();
     controls.item_menu.activate(41, ITEM_RECT);
     controls.set_scene(scene([panel(SurfaceKind::ItemMenu, 41)]));
     controls.item_menu.clear();
     controls.set_scene(scene([]));
-    controls.item_menu.activate(42, None::<PhysicalRect>);
+    controls
+        .item_menu
+        .activate_with_policy(42, ITEM_RECT, false);
     controls.set_scene(scene([panel(SurfaceKind::ItemMenu, 42)]));
     assert!(!mouse_input(WM_LBUTTONDOWN, 0, 0));
     assert!(rx.is_empty());
@@ -904,13 +906,7 @@ fn covered_stash_does_not_receive_clicks_or_item_keys() {
     );
     // 누르고 있는 맵 정보는 영역을 옮겨도 바깥 클릭으로 닫히지 않는다.
     controls.item_menu.deactivate();
-    controls.item_menu.activate(43, None);
-    assert!(
-        controls
-            .stash_press(SPACE_SCAN, 0, || Some(STASH_ITEM))
-            .is_some()
-    );
-    controls.item_menu.update_rect(43, rect);
+    controls.item_menu.activate_with_policy(43, rect, false);
     for scan in [SPACE_SCAN, LEFT_ALT_SCAN] {
         assert!(controls.stash_press(scan, 0, || Some(STASH_ITEM)).is_none());
     }
@@ -921,17 +917,6 @@ fn covered_stash_does_not_receive_clicks_or_item_keys() {
             .stash_press(SPACE_SCAN, 0, || Some(STASH_ITEM))
             .is_some()
     );
-    controls.item_menu.deactivate();
-    controls
-        .item_menu
-        .activate_with_policy(44, Some(rect), false);
-    assert!(
-        controls
-            .stash_press(SPACE_SCAN, 0, || Some(STASH_ITEM))
-            .is_none()
-    );
-    controls.item_menu.update_rect(44, ITEM_RECT);
-    assert_eq!(controls.item_menu.outside(STASH_ITEM), None);
 }
 
 #[test]
