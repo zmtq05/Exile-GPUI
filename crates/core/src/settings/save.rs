@@ -438,6 +438,15 @@ fn edited_group<'a>(
     changed.then(|| (new, value.to_string()))
 }
 
+/// 예전 표기의 자동 교정 규칙도 지금 쓰는 표기로 견준다.
+fn rune_rule_key(value: &Value) -> Value {
+    match value.as_str().filter(|rule| rule.contains('§')) {
+        Some(rule) => crate::rune_ninja::AutocorrectRule::parse(rule)
+            .map_or_else(|| value.clone(), |rule| rule.to_string().into()),
+        None => value.clone(),
+    }
+}
+
 struct ArrayEntry<'a> {
     edited: Option<String>,
     value: &'a Value,
@@ -449,7 +458,14 @@ struct ArrayEntry<'a> {
 
 // Array의 Display는 장식에서 CR을 제거한다. 남은 값은 원문 범위로 써서
 // 줄 끝과 리터럴 표기까지 보존하고, 새 값만 TOML로 인코딩한다.
-fn edit_array<'a>(text: &'a str, old: &'a Array, old_keys: &Array, new: &Array, out: &mut String) {
+fn edit_array<'a>(
+    text: &'a str,
+    old: &'a Array,
+    old_keys: &Array,
+    new: &Array,
+    rune_rules: bool,
+    out: &mut String,
+) {
     fn key(value: &Value) -> Cow<'_, str> {
         value
             .as_str()
@@ -557,6 +573,18 @@ fn edit_array<'a>(text: &'a str, old: &'a Array, old_keys: &Array, new: &Array, 
         let comment = existing.map_or("", |entry| entry.inline_comment);
         out.push_str(comment);
         after_comment = !comment.is_empty();
+    }
+    // 같은 규칙을 하나만 지우면 어느 쪽이었는지 알 수 없다. 남은 주석은 별도 줄에 둔다.
+    if rune_rules {
+        for key in new.iter().filter_map(Value::as_str) {
+            if let Some(unused) = entries.remove(key) {
+                for entry in unused.into_iter().filter(|e| !e.inline_comment.is_empty()) {
+                    out.push_str(line_prefix);
+                    out.push_str(entry.inline_comment.trim_start());
+                    after_comment = true;
+                }
+            }
+        }
     }
     if after_comment && !trailing.contains('\n') {
         out.push_str(newline);
@@ -672,7 +700,12 @@ fn edit_settings_text(
                 && old.iter().all(Value::is_str)
                 && new.iter().all(Value::is_str)
             {
-                edit_array(text, old, old, new, &mut replacement);
+                if edit.section == "rune_ninja" && edit.key == "autocorrect" {
+                    let keys = old.iter().map(rune_rule_key).collect();
+                    edit_array(text, old, &keys, new, true, &mut replacement);
+                } else {
+                    edit_array(text, old, old, new, false, &mut replacement);
+                }
             } else if edit.section == "chat_macros"
                 && edit.key == "groups"
                 && let Some(settings) = original
@@ -681,7 +714,7 @@ fn edit_settings_text(
             {
                 // 편집기가 아는 필드만 같은 형식으로 견주고, 남은 묶음은 모르는 필드까지 원문을 쓴다.
                 let keys = chat_groups_to_toml(&settings.chat_macros.groups);
-                edit_array(text, old, &keys, new, &mut replacement);
+                edit_array(text, old, &keys, new, false, &mut replacement);
             } else if item.is_some_and(Item::is_inline_table) {
                 write!(replacement, "{}", inline_value(&edit.value)).unwrap();
             } else {

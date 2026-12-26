@@ -2344,6 +2344,56 @@ fn validate_and_save_both_reject_unresolved_fixed_wheel_binding() {
 }
 
 #[test]
+fn autocorrect_removing_either_equivalent_rule_keeps_ambiguous_comments() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let before = "[rune_ninja]\nautocorrect = [\n  'a§b', # first\n  'a=>b', # second\n  'c=>d', # third\n]\n";
+    for index in [0, 1] {
+        fs::write(&file, before).unwrap();
+        let base = Settings::parse(&file, before).unwrap();
+        let mut next = base.clone();
+        next.rune_ninja.autocorrect.remove(index);
+        save_settings(&file, &base, &next, resolve).unwrap();
+        let saved = fs::read_to_string(&file).unwrap();
+        assert!(saved.contains("'c=>d', # third"), "{saved}");
+        for comment in ["# first", "# second"] {
+            assert_eq!(saved.matches(comment).count(), 1, "{saved}");
+        }
+        assert_eq!(
+            Settings::parse(&file, &saved)
+                .unwrap()
+                .rune_ninja
+                .autocorrect,
+            next.rune_ninja.autocorrect
+        );
+    }
+}
+
+#[test]
+fn autocorrect_append_preserves_commented_legacy_rule() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let before = "[rune_ninja]\nautocorrect = [\n  '쥬일러§쥬얼러', # first\n  '쥬일러=>쥬얼러', # second\n]\n";
+    fs::write(&file, before).unwrap();
+    let base = Settings::parse(&file, before).unwrap();
+    let mut next = base.clone();
+    next.rune_ninja.autocorrect.push("오부=>오브".into());
+    save_settings(&file, &base, &next, resolve).unwrap();
+    let saved = fs::read_to_string(&file).unwrap();
+    assert_eq!(
+        saved,
+        before.replace("# second\n", "# second\n  \"오부=>오브\",\n")
+    );
+    assert_eq!(
+        Settings::parse(&file, &saved)
+            .unwrap()
+            .rune_ninja
+            .autocorrect,
+        next.rune_ninja.autocorrect
+    );
+}
+
+#[test]
 fn exe_array_append_preserves_commented_crlf_slots() {
     let dir = TestDir::new();
     let file = dir.file();
