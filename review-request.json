@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "cc19731b9a723159fdd9412167b2a966",
+  "request_id": "336fb410b9e51c3aa9cac344bb415588",
   "pr_number": 345,
-  "head_sha": "c64e3ebbad75ec83d4ef18cc18c6d13a4f4c8781",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `c64e3eb`\n\n이전 지적 2건은 일부 해결됐습니다. 데이터 팩 경로가 아직 없고 대소문자만 다르면 팩 설치가 막힐 수 있으며, 이미 큐에 들어간 이전 연결의 권한 경고도 남아 있습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
+  "head_sha": "42776a801188f2ab989f510b4a9a6b8b3d2fa1b8",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `42776a8`\n\n이전 지적 2건은 여전히 일부 해결 상태입니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
   "comments": []
 }
