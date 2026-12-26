@@ -4047,7 +4047,11 @@ fn calibration_recovery_accounts_for_a_missed_release_before_a_new_held_key() {
     with_state(|s| {
         assert!(!key_input(0x1c, false, 101));
         reconcile_keyboard(s, [0; 4], |scan| Some(scan == 0x1c), 102);
-        assert_eq!(s.stats.take_counts(), recovered(1));
+        let expected = SafetyCounts {
+            keys_consumed: 1,
+            ..recovered(1)
+        };
+        assert_eq!(s.stats.take_counts(), expected);
     });
     assert!(!key_input(0x1c, true, 103));
     assert!(!key_input(0x1c, false, 104));

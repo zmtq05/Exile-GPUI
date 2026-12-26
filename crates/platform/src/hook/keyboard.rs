@@ -120,6 +120,7 @@ pub(super) fn drain_missed_keys(state: &mut State, now: u32) {
     for (source, keys) in keys.iter().enumerate() {
         for (index, key) in keys.iter().enumerate() {
             let held = !state.dispatcher.is_fresh(index as u16);
+            let blocked = held && !state.dispatcher.is_passed(index as u16);
             for (seen, down) in [(key.pressed, true), (key.released, false)] {
                 if seen
                     && let Some(action) =
@@ -129,8 +130,10 @@ pub(super) fn drain_missed_keys(state: &mut State, now: u32) {
                 }
             }
             if held && state.dispatcher.is_fresh(index as u16) {
-                let recovered = &state.stats.releases_recovered;
-                recovered.fetch_add(1, Ordering::Relaxed);
+                let stats = &state.stats;
+                stats.releases_recovered.fetch_add(1, Ordering::Relaxed);
+                let consumed = u64::from(blocked);
+                stats.keys_consumed.fetch_add(consumed, Ordering::Relaxed);
             }
         }
     }
