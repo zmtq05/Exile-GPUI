@@ -5254,6 +5254,44 @@ fn guide_import_distinguishes_open_failure_from_empty_clipboard() {
 }
 
 #[test]
+fn guide_import_rejects_a_different_clipboard_sequence() {
+    let mut app = TestAppContext::single();
+    let (path, settings, session) = setup(&mut app, "guide-clipboard-changed", |_| Ok(()));
+    let home = tempfile::tempdir().unwrap();
+    settings.update(&mut app, |s, _| {
+        s.search_strings_file = home.path().join("search_strings.toml")
+    });
+    let handle = open_window(&mut app, &settings, &session);
+    app.update(|cx| {
+        cx.set_global(super::TextInputClipboard::new(
+            || {
+                Ok((
+                    exile_platform::clipboard::sequence().wrapping_add(1),
+                    Some(
+                        include_str!("../../../../core/tests/fixtures/guide/valid/act-2.toml")
+                            .into(),
+                    ),
+                ))
+            },
+            |_| std::future::ready(None),
+        ))
+    });
+    handle
+        .update(&mut app, |view, _, cx| view.transfer_guide(true, cx))
+        .unwrap();
+    app.run_until_parked();
+    app.update(|cx| drop(cx.remove_global::<super::TextInputClipboard>()));
+    app.run_until_parked();
+    assert!(!home.path().join("guide/act-2.toml").exists());
+    assert!(
+        handle
+            .read_with(&app, |view, _| view.shortcut_error.is_some())
+            .unwrap()
+    );
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn guide_transfer_imports_the_clipboard_guide_and_exports_it_back() {
     let mut app = TestAppContext::single();
     let (path, _, session) = setup(&mut app, "guide-transfer", |_| Ok(()));

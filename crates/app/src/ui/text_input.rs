@@ -128,19 +128,24 @@ impl TextInputClipboard {
         cx: &mut App,
     ) -> impl Future<Output = Result<Option<String>, clipboard::ClipboardError>> + use<> {
         let read = if let Some(io) = cx.try_global::<Self>() {
+            let expected = clipboard::sequence();
             let (result, text) = oneshot::channel();
             io.submit(ClipboardJob::Read(result), cx);
-            Err(text)
+            Err((expected, text))
         } else {
             Ok(cx.read_from_clipboard().and_then(|item| item.text()))
         };
         async move {
             match read {
                 Ok(text) => Ok(text),
-                Err(text) => text
-                    .await
-                    .unwrap_or(Err(clipboard::ClipboardError::Open))
-                    .map(|(_, text)| text),
+                Err((expected, text)) => {
+                    let (sequence, text) =
+                        text.await.unwrap_or(Err(clipboard::ClipboardError::Open))?;
+                    if expected == 0 || expected != sequence {
+                        return Err(clipboard::ClipboardError::Read);
+                    }
+                    Ok(text)
+                }
             }
         }
     }
