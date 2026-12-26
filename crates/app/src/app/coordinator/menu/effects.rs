@@ -313,18 +313,19 @@ impl Coordinator {
                     let sets = omni::gem_link_groups(pob, &target, pack, session.guide_enabled())?;
                     let slot = session.active_slot();
                     let fingerprint = pob.map_or(0, omni::skill_set_fingerprint);
+                    let level = session.shortcut_level();
                     let selected = pob.map_or(0, |pob| {
                         omni::initial_link_set(
                             &sets,
                             pob,
                             &session.active_state().skill_set_selection,
                             seen.get(slot, fingerprint),
-                            session.active_state().last_level,
+                            level,
                         )
                     });
                     let view = GemLinksView::new(pack, &target, sets)
                         .with_selected(selected)
-                        .with_level(session.active_state().last_level);
+                        .with_level(level);
                     Ok::<_, UiNotice>((slot, fingerprint, view))
                 });
                 match view {
@@ -457,7 +458,7 @@ impl Coordinator {
                         .ok_or_else(|| UiNotice::missing_gem_pob(session.guide_enabled()))?;
                     GemCutView::new(
                         pob,
-                        session.active_state(),
+                        session,
                         kind,
                         session.pack(),
                         level,

@@ -1707,6 +1707,20 @@ mod tests {
         assert!(visual.debug_bounds("gem-links-required-18").is_some());
 
         model.update(&mut app, |model, cx| {
+            model.session.pause_guide();
+            cx.notify();
+        });
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("gem-links-required-18").is_none());
+        assert!(visual.debug_bounds("gem-links-required-31").is_none());
+        model.update(&mut app, |model, cx| {
+            model.session.select_slot(1).unwrap();
+            cx.notify();
+        });
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("gem-links-required-18").is_some());
+
+        model.update(&mut app, |model, cx| {
             let event = LogEvent::LevelUp {
                 character: "FixtureWitch".into(),
                 level: 18,

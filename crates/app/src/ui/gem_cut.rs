@@ -28,7 +28,7 @@ use crate::copy::feature;
 use crate::overlay::{
     OverlayWindow, TransientPlacement, WindowTheme, gem_cut_rect, open_hidden_overlay,
 };
-use crate::session::NoticeLevel;
+use crate::session::{NoticeLevel, Session};
 
 pub(super) fn attribute_summary_text(summary: &gem_cut::AttributeSummary) -> Option<SharedString> {
     use exile_core::datapack::GemColor;
@@ -124,20 +124,56 @@ pub struct GemCutView {
 
 impl EventEmitter<GemCutEvent> for GemCutView {}
 
+pub struct GemCutState<'a> {
+    selection: &'a [bool],
+    only_eligible: bool,
+    level: Option<u32>,
+    acquired: &'a [GemId],
+}
+
+impl<'a> From<&'a SlotState> for GemCutState<'a> {
+    fn from(state: &'a SlotState) -> Self {
+        Self {
+            selection: &state.skill_set_selection,
+            only_eligible: state.gem_cut_only_eligible,
+            level: state.last_level,
+            acquired: &state.acquired,
+        }
+    }
+}
+
+impl<'a> From<&'a Session> for GemCutState<'a> {
+    fn from(session: &'a Session) -> Self {
+        let state = session.active_state();
+        Self {
+            level: session.shortcut_level(),
+            acquired: if session.character_unconfirmed() {
+                &[]
+            } else {
+                &state.acquired
+            },
+            ..state.into()
+        }
+    }
+}
+
 impl GemCutView {
-    pub fn new(
+    pub fn new<'a>(
         pob: &Pob,
-        state: &SlotState,
+        state: impl Into<GemCutState<'a>>,
         kind: GemKind,
         pack: &DataPack,
         uncut_level: Option<u32>,
         on_search: impl Fn(WindowId, String) + 'static,
     ) -> Result<Self, RegexError> {
-        let only_eligible = state.gem_cut_only_eligible;
-        let sets = Self::build_sets(pob, kind, pack, &state.acquired, uncut_level, only_eligible)?;
-        let selection = &state.skill_set_selection;
-        let current = state
-            .last_level
+        let GemCutState {
+            selection,
+            only_eligible,
+            level,
+            acquired,
+        } = state.into();
+        let sets = Self::build_sets(pob, kind, pack, acquired, uncut_level, only_eligible)?;
+        let current = level
             .filter(|_| selection.len() == sets.len())
             .and_then(|level| pob.skill_set_for_level(level, selection));
         let fallback = selection
@@ -158,7 +194,7 @@ impl GemCutView {
                         && !set.groups.is_empty()
                         && pob
                             .skill_set_start_level(source)
-                            .zip(state.last_level)
+                            .zip(level)
                             .is_none_or(|(start, level)| start <= level)
                 })
             })
@@ -257,7 +293,7 @@ impl GemCutView {
                 pob,
                 self.kind,
                 session.pack(),
-                &session.active_state().acquired,
+                GemCutState::from(&*session).acquired,
                 self.uncut_level,
                 only_eligible,
             )
@@ -1449,10 +1485,23 @@ pub(crate) mod tests {
         assert_eq!(picked.borrow().len(), 1);
         click(cx, "gem-cut-gem-화염구");
         assert!(cx.debug_bounds("overlay-message").is_some());
+        click(cx, "gem-cut-eligible-gems");
+        assert!(cx.debug_bounds("gem-cut-gem-화염구").is_some());
         cx.read(|cx| {
             let state = model.read(cx).session.active_state();
             assert!(state.gem_cut_only_eligible);
             assert_eq!(state.acquired.len(), 2);
+            let session = &model.read(cx).session;
+            let reopened = GemCutView::new(
+                session.active_pob().unwrap(),
+                session,
+                GemKind::Skill,
+                session.pack(),
+                None,
+                |_, _| {},
+            )
+            .unwrap();
+            assert_eq!(reopened.sets[0].groups[0].gems.len(), 2);
         });
     }
 
