@@ -1,22 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "6cba2ee99a8712a9fff3f8d90ccb3739",
-  "pr_number": 355,
-  "head_sha": "7b9d70bbd06d39520b4ead9e2913d173ec86ccfc",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `7b9d70b`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 2건입니다.",
+  "request_id": "921906be671d1efe27e362bb33ee3e45",
+  "pr_number": 356,
+  "head_sha": "e7206f5d64e082dc305fca223da9f6aefe5f7198",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `e7206f5`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 1건입니다.",
   "comments": [
     {
-      "path": "crates/core/src/settings/save.rs",
-      "line": 580,
+      "path": "crates/app/src/app/slots.rs",
+      "line": 349,
       "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  중복 룬 규칙을 정리하면 앞에 작성한 주석이 사라질 수 있습니다**\n\n같은 룬 보정 규칙을 정리할 때 삭제 대상 규칙과 같은 줄에 있는 주석은 보존하지만, 규칙 앞의 별도 줄에 작성한 주석은 보존하지 않습니다. 보정 규칙 자체가 남아 있어도 사용자가 작성한 설명은 저장 과정에서 사라질 수 있습니다."
-    },
-    {
-      "path": "crates/app/src/slots.rs",
-      "line": 612,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  빈 가이드에서 실제 가이드로 바꾸면 첫 지역의 진행이 반영되지 않을 수 있습니다**\n\n빈 가이드에서 마지막으로 방문한 지역이 저장된 뒤 실제 가이드를 불러오면, 새 가이드의 시작 위치에 이전 지역 정보도 복사됩니다. 그 지역이 새 가이드의 다음 단계인데 첫 로그에서 같은 지역을 읽으면 이미 처리한 지역으로 판단해 진행을 건너뛰므로, 다른 지역으로 이동하기 전까지 가이드가 진행되지 않을 수 있습니다."
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  정상적인 지연 렌더링 클립보드에서 PoB 가져오기가 실패할 수 있습니다**\n\n일부 Windows 환경에서는 지연 렌더링된 문자열을 읽는 과정에서 클립보드 시퀀스가 바뀝니다. 현재 코드는 읽은 뒤의 시퀀스를 요청 당시 값과 비교하므로 사용자가 새로 복사하지 않았더라도 정상적인 PoB 문자열을 다른 내용으로 판단해 가져오기를 중단할 수 있습니다."
     }
   ]
 }
