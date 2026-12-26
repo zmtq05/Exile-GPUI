@@ -1404,6 +1404,13 @@ fn poe2_titles_name_the_level_they_start_at() {
         ("초반레벨 20", Some(20)),
         ("12-24", Some(12)),
         ("90+", Some(90)),
+        ("100+", Some(100)),
+        ("0", None),
+        ("101+", None),
+        ("4294967295+", None),
+        ("Level 101", None),
+        ("101-120레벨", None),
+        ("101 레벨", None),
         ("55", Some(55)),
         ("Leveling", None),
         ("1 Fire Trap", None),
@@ -1418,6 +1425,20 @@ fn poe2_titles_name_the_level_they_start_at() {
         let start = pob.skill_set_start_level(&pob.skill_sets[0]);
         assert_eq!(start, level, "{title:?}");
     }
+}
+
+#[test]
+fn poe2_titles_outside_character_levels_do_not_create_milestones() {
+    let pob = poe2_parsed(
+        r#"<Skills>
+            <SkillSet id="1" title="Level 1"><Skill label="Level 101" enabled="true"/></SkillSet>
+            <SkillSet id="2" title="120+ 정신력"/>
+        </Skills>"#,
+    );
+    let set = &pob.skill_sets[1];
+    assert_eq!(set.title, "120+ 정신력");
+    assert_eq!(pob.skill_set_start_level(set), None);
+    assert_eq!(pob.next_milestone_level(30, &[], &[true, true]), None);
 }
 
 #[test]
