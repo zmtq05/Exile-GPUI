@@ -92,7 +92,13 @@ pub type ClipboardReader = fn() -> Result<Option<ClipboardImage>, String>;
 pub fn read_clipboard_image() -> Result<Option<ClipboardImage>, String> {
     exile_platform::clipboard::try_read_image()
         .map(|(_, image)| image)
-        .map_err(|error| error.to_string())
+        .map_err(|error| {
+            if matches!(error, exile_platform::clipboard::ClipboardError::TooLarge) {
+                "그림이 너무 큽니다. 더 작은 영역을 캡처하세요".to_owned()
+            } else {
+                error.to_string()
+            }
+        })
 }
 
 /// `read`가 준 그림을 `dir`에 새 PNG로 저장한다. 같은 이름의 파일은 덮어쓰지 않는다.

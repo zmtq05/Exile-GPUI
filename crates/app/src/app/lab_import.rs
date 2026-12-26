@@ -311,7 +311,11 @@ fn inspect_clipboard<T>(
     if current == *last_sequence {
         return None;
     }
-    let (sequence, content) = read().ok()?;
+    let result = read();
+    if matches!(result, Err(clipboard::ClipboardError::TooLarge)) {
+        *last_sequence = current;
+    }
+    let (sequence, content) = result.ok()?;
     *last_sequence = sequence;
     content
 }
@@ -384,6 +388,20 @@ pub(super) mod tests {
             None
         );
         assert_eq!(last_sequence, 5);
+    }
+
+    #[test]
+    fn oversized_image_is_not_polled_again_until_the_clipboard_changes() {
+        let mut last = 1;
+        let image = inspect_clipboard::<clipboard::ClipboardImage>(&mut last, 2, || {
+            Err(clipboard::ClipboardError::TooLarge)
+        });
+        assert_eq!(image, None);
+        assert_eq!(last, 2);
+        assert_eq!(
+            inspect_clipboard::<()>(&mut last, 2, || unreachable!()),
+            None
+        );
     }
 
     #[test]
