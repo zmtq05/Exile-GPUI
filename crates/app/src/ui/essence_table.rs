@@ -340,6 +340,19 @@ impl EssenceTableWindow {
         }
     }
 
+    #[cfg(all(test, windows))]
+    pub(crate) fn test_popup(app: &mut gpui::TestAppContext, hwnd: Hwnd) -> Self {
+        let table = exile_core::essence::poe1_table_for("Shrieking Essence of Contempt").unwrap();
+        let view = EssenceTableView::new(table);
+        let placed = Rc::clone(&view.placed);
+        let window =
+            OverlayWindow::test_window(app, WindowTheme::Overlay(OverlayKind::EssenceTable), view)
+                .with_test_hwnd(hwnd);
+        adopt_overlay(hwnd, WindowMode::Interactive, Some(SurfaceKind::Essence)).unwrap();
+        window::try_show(hwnd).unwrap();
+        Self { window, placed }
+    }
+
     /// 표를 열고 바로 보인다. 커서를 둔 칸을 알아야 하므로 마우스를 받는 창이다.
     pub(crate) fn open(
         cx: &mut AsyncApp,

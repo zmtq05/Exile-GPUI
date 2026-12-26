@@ -168,6 +168,7 @@ impl Coordinator {
         // 돌아왔을 때 조작 키가 적던 메모로 들어가지 않게 한다.
         self.edit_quick_note(cx, QolModel::stop_quick_draft);
         self.close_foreground_overlays(cx);
+        self.overlays.end_omni(cx);
         self.hide_acquire(cx);
         let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
         omni::on_hook_event(

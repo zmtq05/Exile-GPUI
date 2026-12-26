@@ -304,6 +304,11 @@ impl TransientOverlays {
         }
     }
 
+    pub(super) fn end_omni(&mut self, cx: &mut AsyncApp) {
+        self.omni_down = false;
+        self.close_essence_table(cx);
+    }
+
     pub(super) fn close_essence_table(&mut self, cx: &mut AsyncApp) {
         if let Some(popup) = self.essence_table.take() {
             popup.close(cx);
@@ -1626,6 +1631,30 @@ mod tests {
             .collect();
         let view = crate::ui::gem_links::GemLinksView::new(&pack, &target, sets).with_width(360);
         GemLinksWindow::test_popup(app, hwnd, view, LINKS_RECT, on_close)
+    }
+
+    #[test]
+    fn focus_round_trip_closes_essence_even_when_release_is_stale() {
+        use crate::overlay::TestHwnd;
+        let mut app = gpui::TestAppContext::single();
+        crate::ui::theme::install_test_theme(&app, crate::ui::theme::FONT_FAMILY, 14);
+        let native = TestHwnd::hidden();
+        let mut overlays = TransientOverlays::new(TreeOverlay::new(|_| {}));
+        overlays.omni_down = true;
+        overlays.essence_table = Some(EssenceTableWindow::test_popup(&mut app, native.hwnd()));
+        let mut surfaces = Vec::new();
+        overlays.surfaces(&mut surfaces);
+        assert_eq!(surfaces.len(), 1);
+        assert!(native.is_visible());
+
+        overlays.end_omni(&mut app.to_async());
+        assert!(!overlays.omni_down);
+        assert!(overlays.essence_table.is_none());
+        assert!(!native.is_visible());
+        assert!(window::surface(native.hwnd()).is_none());
+        surfaces.clear();
+        overlays.surfaces(&mut surfaces);
+        assert!(surfaces.is_empty());
     }
 
     #[test]
