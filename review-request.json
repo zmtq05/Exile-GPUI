@@ -1,34 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "50b44ed514a0470a9aba6dda45312c72",
-  "pr_number": 344,
-  "head_sha": "1b83380d046cc6248cfb9bedd4fd20128ed5c034",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `1b83380`\n\n독립 리뷰어 두 명이 검토했습니다. P2 지적 1건, P3 지적 3건입니다.",
+  "request_id": "799e15400c91c213f5cb3d02aec40f63",
+  "pr_number": 343,
+  "head_sha": "89fa86221599498c97895664eb447daf6e102a03",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `89fa862`\n\n이전 P2 지적 2건은 미해결입니다. Docs 검사 실패는 해결됐습니다. 독립 리뷰어 두 명이 검토했으며 신규 P3 지적 1건입니다.",
   "comments": [
     {
-      "path": "crates/app/src/paste.rs",
-      "line": 1020,
+      "path": "docs/owner-checks-todo.md",
+      "line": 21,
       "side": "RIGHT",
-      "body": "**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  Windows 전용 복원 메서드 호출로 Linux UI 빌드가 실패합니다**\n\n`Restore::is_restored`는 Windows 구현에만 존재하지만 공통 코드에서 호출됩니다. 실제 Linux UI 빌드에서 해당 메서드를 찾을 수 없다는 E0599 오류로 컴파일이 실패했습니다."
-    },
-    {
-      "path": "crates/platform/src/hook/keyboard.rs",
-      "line": 445,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  재전송에 실패한 키가 소비 집계에서 빠집니다**\n\n키 재전송을 요청했더라도 큐가 가득 차거나 전경 창·수정키 상태가 바뀌면 전송하지 못할 수 있습니다. 이 경우 원래 키는 이미 소비됐고 게임에도 전달되지 않지만 현재 `keys_consumed` 집계에는 포함되지 않습니다."
-    },
-    {
-      "path": "crates/app/src/app/coordinator/safety.rs",
-      "line": 55,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  안전 집계 저장에 실패해도 저장 예약이 복구되지 않습니다**\n\n안전 집계를 저장 큐에 넣을 때 저장 예약이 해제되지만 실패한 저장 결과는 안전 집계에 전달되지 않습니다. 게임을 닫아 더 이상 같은 저장 요청이 발생하지 않고 앱이 계속 실행되면, 저장 파일이 만들어지지 않거나 이전 수치만 남을 수 있습니다."
-    },
-    {
-      "path": "crates/app/src/paste.rs",
-      "line": 789,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  클립보드를 변경한 뒤 원복한 경우가 집계에서 빠집니다**\n\n클립보드를 비운 뒤 새 값 작성에 실패하고 기존 내용을 복원하면 `RolledBack` 결과가 반환됩니다. 이때 `lost`가 false이므로 실제 클립보드 변경과 복원이 있었음에도 클립보드 사용 집계에는 포함되지 않습니다."
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  겹친 창의 숫자 키 우선순위를 구분할 수 없는 확인 항목입니다**\n\n시트와 보관함이 겹친 경우 커서가 시트 위에 있으면 시트가 숫자 키를 받고, 시트 밖에 있으면 보관함이 받는 것이 실제 Scene의 동작입니다. 현재 확인 항목은 보관함 프로필이 바뀌고 게임의 플라스크가 사용되지 않는지만 확인하므로, 숫자 키가 항상 보관함으로 전달되는 잘못된 동작도 통과할 수 있습니다."
     }
   ]
 }
