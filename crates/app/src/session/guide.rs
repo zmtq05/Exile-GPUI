@@ -650,7 +650,7 @@ impl Session {
     }
 
     pub(crate) fn purchase_act(&self) -> u8 {
-        if self.in_library() {
+        if self.in_library() && self.area_for_layout().is_some() {
             3
         } else {
             self.displayed_act()
@@ -659,7 +659,10 @@ impl Session {
 
     /// 지금 지역의 상인에게 살 젬. 은신처의 릴리는 모든 젬을 팔아 빌드 전체를 센다.
     pub(crate) fn purchase_targets(&self) -> Vec<GemId> {
-        if !self.guide_enabled() || self.guide_paused() {
+        if !self.guide_enabled()
+            || self.guide_paused()
+            || (self.in_library() && self.area_for_layout().is_none())
+        {
             return Vec::new();
         }
         self.active_plan().map_or_else(Vec::new, |plan| {
@@ -885,6 +888,7 @@ impl Session {
         match self.log_status {
             LogStatus::Healthy => log::info!("게임 로그를 다시 읽습니다"),
             LogStatus::Unreadable { .. } | LogStatus::Stale { .. } => {
+                self.layout_waits_for_area = true;
                 log::warn!("[paths] log_file 상태: {}", self.log_status_label());
             }
         }
@@ -892,8 +896,9 @@ impl Session {
     }
 
     pub(crate) fn attach_log(&mut self) {
+        let wait = self.layout_waits_for_area || self.area_generation != 0;
         self.reset_log_status();
-        self.layout_waits_for_area = false;
+        self.layout_waits_for_area = wait;
     }
 
     pub(crate) fn reset_log_status(&mut self) {
@@ -953,10 +958,10 @@ impl Session {
             .or_else(|| self.last_area())
     }
 
-    /// 처음 연결하면 저장된 지역을 쓰되 로그 읽기를 재개한 뒤에는 새 지역을 기다린다.
+    /// 배치도와 도서관 구매는 첫 지역이나 로그 공백 전까지만 저장된 지역을 쓴다.
     pub(crate) fn area_for_layout(&self) -> Option<&AreaId> {
         self.last_area_for_omni()
-            .filter(|_| !self.layout_waits_for_area)
+            .filter(|_| !self.log_paused && !self.layout_waits_for_area)
     }
 
     pub(crate) fn in_town(&self) -> bool {

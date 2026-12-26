@@ -172,8 +172,10 @@ fn restart(session: &mut Session) -> Session {
         .residents()
         .map(|(number, slot)| {
             let slot = Loaded {
-                value: serde_json::from_slice(&exile_core::state::to_json_bytes(&slot.state))
-                    .unwrap(),
+                value: serde_json::from_slice(&exile_core::state::to_json_bytes(
+                    slot.saved_state().as_ref(),
+                ))
+                .unwrap(),
                 writable: slot.writable,
                 notices: Vec::new(),
             };
@@ -197,6 +199,24 @@ fn fresh_attachment_uses_the_saved_layout_until_a_log_gap() {
     s.toggle_log_pause(now, None);
     assert_eq!(s.area_for_layout(), None);
     s.reset_log_status();
+    assert_eq!(s.area_for_layout(), None);
+    s.attach_log();
+    assert_eq!(s.area_for_layout(), None);
+    area(&mut s, "1_1_3");
+    assert_eq!(s.area_for_layout(), Some(&"1_1_3".into()));
+}
+
+#[test]
+fn recovering_the_log_does_not_restore_a_saved_layout() {
+    let mut s = three_slots();
+    area(&mut s, "1_1_2");
+    let mut s = restart(&mut s);
+    s.apply_log_status(LogStatus::Unreadable {
+        path: "fixture.log".into(),
+        kind: std::io::ErrorKind::NotFound,
+        reason: String::new(),
+    });
+    s.apply_log_status(LogStatus::Healthy);
     assert_eq!(s.area_for_layout(), None);
     area(&mut s, "1_1_3");
     assert_eq!(s.area_for_layout(), Some(&"1_1_3".into()));
@@ -235,6 +255,8 @@ fn restored_guide_keeps_the_saved_town_for_shortcuts_until_the_first_log() {
     area(&mut s, "1_1_town");
     let mut s = restart(&mut s);
     assert_eq!(s.area_for_layout(), Some(&"1_1_town".into()));
+    assert!(s.search_context().current_town.is_some());
+    let mut s = restart(&mut s);
     assert!(s.search_context().current_town.is_some());
     let saved = s.final_slot_saves().pop().unwrap();
     let state: SlotState = serde_json::from_slice(&saved.bytes).unwrap();
