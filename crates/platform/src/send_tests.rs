@@ -239,7 +239,7 @@ fn sent_copy_key_still_requires_cleanup_after_cancellation() {
     ] {
         reset(cancel_after, fail_at);
         assert_eq!(
-            CANCEL.with(|cancel| run_copy_with(&steps, cancel, || true, capture)),
+            CANCEL.with(|cancel| run_copy_with(&steps, cancel, || true, |_| false, capture)),
             sent_c
         );
     }
@@ -317,7 +317,7 @@ fn cancellation_after_last_step_releases_key() {
 fn cancellation_after_final_key_up_keeps_paste_and_chat_complete() {
     reset(Some(10), None);
     assert_eq!(
-        CANCEL.with(|cancel| run_paste_with(&paste_steps(0), cancel, || true, capture)),
+        CANCEL.with(|cancel| run_paste_with(&paste_steps(0), cancel, || true, |_| false, capture)),
         (true, SendRun::Done)
     );
     assert!(CANCEL.with(|cancel| cancel.load(Ordering::Relaxed)));
@@ -325,7 +325,7 @@ fn cancellation_after_final_key_up_keeps_paste_and_chat_complete() {
 
     reset(Some(10), None);
     assert_eq!(
-        CANCEL.with(|cancel| run_chat_with(&chat_steps(0), cancel, || true, capture)),
+        CANCEL.with(|cancel| run_chat_with(&chat_steps(0), cancel, || true, |_| false, capture)),
         (ChatRun::Sent, SendRun::Done)
     );
     assert!(CANCEL.with(|cancel| cancel.load(Ordering::Relaxed)));
@@ -473,7 +473,7 @@ fn chat_run_reports_how_far_it_got() {
         reset(cancel_after, fail_at);
         assert_eq!(
             CANCEL
-                .with(|cancel| run_chat_with(&steps, cancel, || true, capture))
+                .with(|cancel| run_chat_with(&steps, cancel, || true, |_| false, capture))
                 .0,
             expected,
             "{cancel_after:?} {fail_at:?}"
@@ -485,12 +485,97 @@ fn chat_run_reports_how_far_it_got() {
 fn cancelling_chat_after_opening_enter_leaves_v_unsent() {
     reset(Some(2), None);
     assert_eq!(
-        CANCEL.with(|cancel| run_chat_with(&chat_steps(0), cancel, || true, capture)),
+        CANCEL.with(|cancel| run_chat_with(&chat_steps(0), cancel, || true, |_| false, capture)),
         (ChatRun::Stranded { v_down_sent: false }, SendRun::Stopped)
     );
     CAPTURE.with_borrow(|state| {
         assert_eq!(state.keys, [(0x0D, false, false), (0x0D, true, false)]);
     });
+}
+
+#[test]
+fn paste_stops_before_shift_delete_or_modified_v() {
+    for (after, modifier) in [(4, VK_LSHIFT), (7, VK_RMENU), (7, VK_RCONTROL)] {
+        reset(None, None);
+        let held = |key| key == modifier && CAPTURE.with_borrow(|s| s.keys.len() >= after);
+        assert_eq!(
+            CANCEL.with(|cancel| run_paste_with(&paste_steps(0), cancel, || true, held, capture)),
+            (false, SendRun::Stopped)
+        );
+        CAPTURE.with_borrow(|s| {
+            let cleanup = [(VK_CONTROL.0, true, false)];
+            assert_eq!(
+                &s.keys[after..],
+                if after == 7 { &cleanup[..] } else { &[] }
+            );
+        });
+    }
+}
+
+#[test]
+fn copy_releases_its_ctrl_if_another_modifier_arrives_before_c() {
+    for shift in [true, false] {
+        reset(None, None);
+        let held = |key| {
+            (key == VK_LCONTROL || (shift && key == VK_RSHIFT))
+                && CAPTURE.with_borrow(|s| !s.keys.is_empty())
+        };
+        let sent =
+            CANCEL.with(|cancel| run_copy_with(&copy_steps(), cancel, || true, held, capture));
+        assert_eq!(sent, !shift);
+        if shift {
+            CAPTURE.with_borrow(|s| {
+                assert_eq!(
+                    s.keys,
+                    [(VK_CONTROL.0, false, false), (VK_CONTROL.0, true, false)]
+                )
+            });
+        }
+    }
+}
+
+#[test]
+fn chat_stops_when_alt_is_pressed_after_opening_enter() {
+    let opening = [(VK_RETURN.0, false, false), (VK_RETURN.0, true, false)];
+    for alt_pressed in [false, true] {
+        reset(None, None);
+        let held = |key| {
+            CAPTURE.with_borrow(|s| {
+                // 정상 경로에서도 Ctrl을 누른 뒤 뗄 때까지는 눌림으로 관측된다.
+                (key == VK_LCONTROL && (3..8).contains(&s.keys.len()))
+                    || (key == VK_LMENU && alt_pressed && s.keys.starts_with(&opening))
+            })
+        };
+        let run =
+            CANCEL.with(|cancel| run_chat_with(&chat_steps(0), cancel, || true, held, capture));
+        if alt_pressed {
+            assert_eq!(
+                run,
+                (ChatRun::Stranded { v_down_sent: false }, SendRun::Stopped)
+            );
+            CAPTURE.with_borrow(|s| assert_eq!(s.keys, opening));
+        } else {
+            assert_eq!(run, (ChatRun::Sent, SendRun::Done));
+        }
+    }
+}
+
+#[test]
+fn chat_checks_alt_before_both_enters_and_during_ctrl() {
+    let ctrl_up = [(VK_CONTROL.0, true, false)];
+    for (after, progress, cleanup) in [
+        (0, ChatRun::Untouched, &[][..]),
+        (5, ChatRun::Stranded { v_down_sent: false }, &ctrl_up[..]), // Ctrl+A
+        (8, ChatRun::Stranded { v_down_sent: true }, &[][..]),       // Ctrl+V, Ctrl 해제
+    ] {
+        reset(None, None);
+        let held = |key| key == VK_RMENU && CAPTURE.with_borrow(|s| s.keys.len() >= after);
+        assert_eq!(
+            CANCEL.with(|cancel| run_chat_with(&chat_steps(0), cancel, || true, held, capture)),
+            (progress, SendRun::Stopped)
+        );
+        CAPTURE.with_borrow(|s| assert_eq!(&s.keys[after..], cleanup));
+    }
 }
 
 fn capture_blocked(inputs: &[INPUT]) -> Result<(), SendFailure> {
@@ -522,7 +607,7 @@ fn paste_delivery_depends_on_v_down_not_the_following_releases() {
         ] {
             reset(None, Some(fail_at));
             assert_eq!(
-                CANCEL.with(|cancel| run_paste_with(&steps, cancel, || true, send)),
+                CANCEL.with(|cancel| run_paste_with(&steps, cancel, || true, |_| false, send)),
                 (delivered, result),
                 "failed input {fail_at}"
             );
@@ -537,7 +622,7 @@ fn recovering_final_ctrl_up_completes_paste() {
         let send = if blocked { capture_blocked } else { capture };
         reset(None, Some(10));
         assert_eq!(
-            CANCEL.with(|cancel| run_paste_with(&paste_steps(0), cancel, || true, send)),
+            CANCEL.with(|cancel| run_paste_with(&paste_steps(0), cancel, || true, |_| false, send)),
             (true, SendRun::Done)
         );
         CAPTURE.with_borrow(|state| {
@@ -550,7 +635,7 @@ fn recovering_final_ctrl_up_completes_paste() {
 fn cancelling_after_v_down_keeps_delivery_and_releases_in_reverse() {
     reset(Some(8), None);
     assert_eq!(
-        CANCEL.with(|cancel| run_paste_with(&paste_steps(0), cancel, || true, capture)),
+        CANCEL.with(|cancel| run_paste_with(&paste_steps(0), cancel, || true, |_| false, capture)),
         (true, SendRun::Stopped)
     );
     CAPTURE.with_borrow(|state| {
@@ -573,7 +658,9 @@ fn blocked_final_enter_down_strands_chat_and_recovered_up_completes_it() {
     ] {
         reset(None, Some(fail_at));
         assert_eq!(
-            CANCEL.with(|cancel| run_chat_with(&chat_steps(0), cancel, || true, capture_blocked)),
+            CANCEL.with(|cancel| {
+                run_chat_with(&chat_steps(0), cancel, || true, |_| false, capture_blocked)
+            }),
             (progress, result)
         );
     }
@@ -584,7 +671,13 @@ fn unrecovered_final_ctrl_up_still_reports_failure() {
     reset(None, Some(10));
     CAPTURE.with_borrow_mut(|state| state.extra_failures = vec![11, 12, 13]);
     assert_eq!(
-        CANCEL.with(|cancel| run_paste_with(&paste_steps(0), cancel, || true, capture_blocked)),
+        CANCEL.with(|cancel| run_paste_with(
+            &paste_steps(0),
+            cancel,
+            || true,
+            |_| false,
+            capture_blocked
+        )),
         (true, SendRun::Blocked)
     );
     CAPTURE.with_borrow(|state| assert_eq!(&state.keys[9..], &[(0x11, true, false); 4]));
@@ -643,7 +736,8 @@ fn blocked_chat_releases_held_keys_in_reverse_and_preserves_progress() {
         Down(0x56),
         Down(0x0D),
     ];
-    let run = CANCEL.with(|cancel| run_chat_with(&steps, cancel, || true, capture_blocked));
+    let run =
+        CANCEL.with(|cancel| run_chat_with(&steps, cancel, || true, |_| false, capture_blocked));
     assert_eq!(
         run,
         (ChatRun::Stranded { v_down_sent: false }, SendRun::Blocked)
@@ -660,7 +754,7 @@ fn blocked_chat_releases_held_keys_in_reverse_and_preserves_progress() {
 fn chat_run_with_lost_target_before_first_enter_is_untouched() {
     reset(None, None);
     assert_eq!(
-        CANCEL.with(|cancel| run_chat_with(&chat_steps(0), cancel, || false, capture)),
+        CANCEL.with(|cancel| run_chat_with(&chat_steps(0), cancel, || false, |_| false, capture)),
         (ChatRun::Untouched, SendRun::Stopped)
     );
     CAPTURE.with_borrow(|state| assert!(state.keys.is_empty()));

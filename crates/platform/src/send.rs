@@ -138,11 +138,13 @@ pub fn escape_held() -> bool {
     }
 }
 
+fn key_held(key: VIRTUAL_KEY) -> bool {
+    // SAFETY: 키 상태 조회는 포인터나 자원 소유권을 받지 않는다.
+    unsafe { GetAsyncKeyState(i32::from(key.0)) < 0 }
+}
+
 pub fn alt_held() -> bool {
-    // SAFETY: 물리 키의 현재 상태만 읽는다.
-    unsafe {
-        GetAsyncKeyState(i32::from(VK_LMENU.0)) < 0 || GetAsyncKeyState(i32::from(VK_RMENU.0)) < 0
-    }
+    key_held(VK_LMENU) || key_held(VK_RMENU)
 }
 
 /// Ctrl+C만 보낸다. C를 떼고 Ctrl을 떼기 전 10ms 기다린다.
@@ -157,25 +159,23 @@ pub fn copy_steps() -> [Step; 5] {
     ]
 }
 
+const MODIFIERS: [VIRTUAL_KEY; 8] = [
+    VK_LSHIFT,
+    VK_RSHIFT,
+    VK_LCONTROL,
+    VK_RCONTROL,
+    VK_LMENU,
+    VK_RMENU,
+    VK_LWIN,
+    VK_RWIN,
+];
+
 /// 좌우 Shift, Ctrl, Alt, Win이 모두 떼어질 때까지 최대 지정 시간 동안 5ms 간격으로 확인한다.
 pub fn wait_modifiers_released(timeout_ms: u32) -> bool {
     let started = Instant::now();
     let timeout = Duration::from_millis(u64::from(timeout_ms));
     loop {
-        let pressed = [
-            VK_LSHIFT,
-            VK_RSHIFT,
-            VK_LCONTROL,
-            VK_RCONTROL,
-            VK_LMENU,
-            VK_RMENU,
-            VK_LWIN,
-            VK_RWIN,
-        ]
-        .iter()
-        // SAFETY: 키 상태 조회는 포인터나 자원 소유권을 받지 않는다.
-        .any(|key| unsafe { GetAsyncKeyState(i32::from(key.0)) } < 0);
-        if !pressed {
+        if !MODIFIERS.into_iter().any(key_held) {
             return true;
         }
         let Some(remaining) = timeout.checked_sub(started.elapsed()) else {
@@ -254,12 +254,12 @@ pub fn run_paste(
     cancel: &AtomicBool,
     still_ok: impl FnMut() -> bool,
 ) -> (bool, SendRun) {
-    run_paste_with(steps, cancel, still_ok, send_inputs)
+    run_paste_with(steps, cancel, still_ok, key_held, send_inputs)
 }
 
 /// C 누름이 송신됐으면 이후 취소나 키 뗌 실패와 관계없이 클립보드를 확인해야 한다.
 pub fn run_copy(steps: &[Step], cancel: &AtomicBool, still_ok: impl FnMut() -> bool) -> bool {
-    run_copy_with(steps, cancel, still_ok, send_inputs)
+    run_copy_with(steps, cancel, still_ok, key_held, send_inputs)
 }
 
 /// Enter와 V 누름의 송신 단계 및 전체 송신 결과를 알린다.
@@ -268,18 +268,19 @@ pub fn run_chat(
     cancel: &AtomicBool,
     still_ok: impl FnMut() -> bool,
 ) -> (ChatRun, SendRun) {
-    run_chat_with(steps, cancel, still_ok, send_inputs)
+    run_chat_with(steps, cancel, still_ok, key_held, send_inputs)
 }
 
 fn run_chat_with(
     steps: &[Step],
     cancel: &AtomicBool,
     still_ok: impl FnMut() -> bool,
+    is_down: impl Fn(VIRTUAL_KEY) -> bool,
     send: fn(&[INPUT]) -> Result<(), SendFailure>,
 ) -> (ChatRun, SendRun) {
     let mut enters = 0;
     let mut v_down_sent = false;
-    let result = run_steps(steps, cancel, still_ok, send, |vk| {
+    let result = run_steps(steps, cancel, still_ok, is_down, send, |vk| {
         enters += u32::from(vk == VK_RETURN.0);
         v_down_sent |= vk == u16::from(b'V');
     });
@@ -378,12 +379,12 @@ fn run_paste_with(
     steps: &[Step],
     cancel: &AtomicBool,
     still_ok: impl FnMut() -> bool,
+    is_down: impl Fn(VIRTUAL_KEY) -> bool,
     send: fn(&[INPUT]) -> Result<(), SendFailure>,
 ) -> (bool, SendRun) {
     let mut sent_v = false;
-    let result = run_steps(steps, cancel, still_ok, send, |vk| {
-        sent_v |= vk == u16::from(b'V')
-    });
+    let on_down = |vk| sent_v |= vk == u16::from(b'V');
+    let result = run_steps(steps, cancel, still_ok, is_down, send, on_down);
     (sent_v, result)
 }
 
@@ -391,10 +392,12 @@ fn run_copy_with(
     steps: &[Step],
     cancel: &AtomicBool,
     still_ok: impl FnMut() -> bool,
+    is_down: impl Fn(VIRTUAL_KEY) -> bool,
     send: fn(&[INPUT]) -> Result<(), SendFailure>,
 ) -> bool {
     let mut sent_c = false;
-    run_steps(steps, cancel, still_ok, send, |vk| sent_c |= vk == VK_C.0);
+    let on_down = |vk| sent_c |= vk == VK_C.0;
+    run_steps(steps, cancel, still_ok, is_down, send, on_down);
     sent_c
 }
 
@@ -404,13 +407,14 @@ fn run_with(
     still_ok: impl FnMut() -> bool,
     send: fn(&[INPUT]) -> Result<(), SendFailure>,
 ) -> SendRun {
-    run_steps(steps, cancel, still_ok, send, |_| {})
+    run_steps(steps, cancel, still_ok, |_| false, send, |_| {})
 }
 
 fn run_steps(
     steps: &[Step],
     cancel: &AtomicBool,
     mut still_ok: impl FnMut() -> bool,
+    is_down: impl Fn(VIRTUAL_KEY) -> bool,
     send: fn(&[INPUT]) -> Result<(), SendFailure>,
     mut on_down: impl FnMut(u16),
 ) -> SendRun {
@@ -421,7 +425,13 @@ fn run_steps(
         }
         let (vk, up) = match *step {
             Step::Down(vk) => {
-                if !still_ok() {
+                // 대기 중에도 수정키가 바뀐다. 직접 누른 기본 Ctrl(왼쪽)만 제외한다.
+                let our_ctrl = held.contains(&VK_CONTROL.0);
+                if !still_ok()
+                    || MODIFIERS
+                        .into_iter()
+                        .any(|key| !(our_ctrl && key == VK_LCONTROL) && is_down(key))
+                {
                     cancel.store(true, Ordering::Relaxed);
                     return release_held(held, send, false, false);
                 }
