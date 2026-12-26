@@ -37,6 +37,8 @@ jobs:
         run: python3 tools/check-license-lists.py
       - name: Test CI policy
         run: python3 -m unittest discover -s .github/scripts
+      - name: Test datapack publication
+        run: pwsh -NoProfile -File tools/tests/publish-datapack.ps1
       - id: filter
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -47,9 +49,10 @@ jobs:
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Check docs
-        run: pwsh -NoProfile -File tools/check-docs.ps1
-        shell: pwsh
+      - name: Check docs and test tray menu coverage
+        run: pwsh -NoProfile -File tools/tests/check-docs.ps1
+      - name: Test demo reset
+        run: pwsh -NoProfile -File tools/tests/demo-reset.ps1
 
   formal:
     runs-on: ubuntu-24.04

@@ -16,7 +16,9 @@ NO_RUST = re.compile(
 )
 # datapack-build/Cargo.toml is checked by the app's invariant tests.
 DATAPACK_ONLY = re.compile(
-    rb"^crates/datapack-build/(src|tests)/(?!(?s:.*)\.rs\Z)|^tools/(datapack|replay)/|^guide(-poe2)?/"
+    rb"^crates/datapack-build/(src|tests)/(?!(?s:.*)\.rs\Z)|^tools/(datapack|replay)/"
+    # 앱의 오리아나 경험치 경고 테스트가 6장 가이드를 읽는다.
+    rb"|^guide/|^guide-poe2/(?!act-6\.toml\Z)"
     rb"|^tools/release/publish-datapack\.ps1\Z|^\.github/workflows/datapack\.yml\Z"
 )
 
