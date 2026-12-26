@@ -792,6 +792,13 @@ pub struct PriceCache {
     pub leagues: Vec<NinjaLeague>,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct RuneQuote {
+    pub value: f64,
+    /// 갱신에 실패한 값은 즉시 만료된다.
+    pub expires: u64,
+}
+
 impl PriceCache {
     pub fn from_json(bytes: &[u8], game: Game) -> serde_json::Result<Self> {
         let mut cache: Self = serde_json::from_slice(bytes)?;
@@ -896,25 +903,54 @@ impl PriceCache {
         prices.get(ninja_id).cloned().ok_or(NoPrice::NotListed)
     }
 
-    /// 룬 닌자가 쓰는 영어 이름 → 엑잘티드 시세. 같은 이름이 여러 묶음에 있으면 나중에 받은 값이다.
-    pub fn exalted_by_name(&self, league_of: impl Fn(GroupId) -> String) -> BTreeMap<String, f64> {
+    /// 자동 리그를 확인하기 전에는 두 화면이 같은 목록 또는 일치하는 캐시만 쓴다.
+    pub fn fallback_league(&self) -> Option<&str> {
+        if let Some(active) = self.leagues.first() {
+            return Some(&active.name);
+        }
+        let mut groups = PRICE_GROUPS
+            .iter()
+            .filter_map(|id| self.groups.get(id))
+            .filter(|g| !g.prices.is_empty());
+        let first = groups
+            .next()
+            .or_else(|| self.groups.values().find(|g| !g.prices.is_empty()))?;
+        groups
+            .all(|g| g.league == first.league)
+            .then_some(&first.league)
+    }
+
+    /// 같은 이름이 여러 묶음에 있으면 나중에 받은 값이다.
+    pub fn exalted_by_name(&self, league: &str) -> BTreeMap<String, RuneQuote> {
         let mut groups: Vec<_> = PRICE_GROUPS
             .iter()
-            .filter_map(|&group| {
-                let entry = self.groups.get(&group)?;
-                (entry.league == league_of(group)).then_some(entry)
-            })
+            .filter_map(|group| self.groups.get(group))
+            .filter(|entry| !league.is_empty() && entry.league == league)
             .collect();
         groups.sort_by_key(|entry| entry.fetched_unix_secs);
-        let mut prices: BTreeMap<_, _> = groups
-            .into_iter()
-            .flat_map(|entry| entry.prices.values())
-            .filter(|price| !price.name.is_empty() && price.value(Unit::Exalted) > 0.)
-            .map(|price| (price.name.clone(), price.value(Unit::Exalted)))
-            .collect();
+        let mut prices = BTreeMap::new();
+        for group in groups {
+            let expires = if group.retry_unix_secs.is_some() {
+                0
+            } else {
+                group.fetched_unix_secs.saturating_add(PRICE_TTL_SECS)
+            };
+            for price in group.prices.values() {
+                let value = price.value(Unit::Exalted);
+                if !price.name.is_empty() && value > 0. {
+                    prices.insert(price.name.clone(), RuneQuote { value, expires });
+                }
+            }
+        }
         // 기준 화폐라 목록에 없거나 값이 0으로 온다.
         if !prices.is_empty() {
-            prices.insert("Exalted Orb".into(), 1.);
+            prices.insert(
+                "Exalted Orb".into(),
+                RuneQuote {
+                    value: 1.,
+                    expires: u64::MAX,
+                },
+            );
         }
         prices
     }

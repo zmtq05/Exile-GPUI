@@ -57,6 +57,12 @@ impl Coordinator {
         if previous.map_events != self.settings.map_events {
             self.drop_disabled_map_event_notices();
         }
+        // 두 시세 창이 닫혀 있어도 수동 리그를 거치면 자동 조회 대기를 끝낸다.
+        let game = self.app_state.game;
+        let league = self.settings.prices.league(game);
+        if previous.prices.league(game) != league {
+            self.prices.requests.cancel_other_leagues(league);
+        }
         self.apply_rune_ninja(cx, &previous);
         self.apply_stash_ninja(cx, &previous);
         self.worker

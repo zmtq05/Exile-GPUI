@@ -859,19 +859,25 @@ fn rune_prices_come_from_the_shared_cache_by_english_name() {
         parse_overview(&json, Game::Poe2, GroupId::Runes).unwrap()
     };
     let mut cache = PriceCache::default();
-    let prices = |cache: &PriceCache| cache.exalted_by_name(|_| "A".into());
-    assert!(prices(&cache).is_empty());
+    assert!(cache.exalted_by_name("A").is_empty());
     cache.store(GroupId::Runes, "A", 200, overview("5"));
     // 더 오래된 묶음과 다른 리그, 룬 닌자가 쓰지 않는 묶음은 이 값을 덮지 않는다.
     cache.store(GroupId::Ritual, "A", 100, overview("1"));
     cache.store(GroupId::Abyss, "B", 300, overview("2"));
     cache.store(GroupId::Fragments, "A", 300, overview("3"));
-    let expected = [
+    let expected = BTreeMap::from([
         ("Exalted Orb".to_owned(), 1.),
         ("Iron Rune".to_owned(), 500.),
-    ];
-    assert_eq!(prices(&cache), expected.clone().into());
+    ]);
+    let values = |cache: &PriceCache| {
+        cache
+            .exalted_by_name("A")
+            .into_iter()
+            .map(|(name, quote)| (name, quote.value))
+            .collect::<BTreeMap<_, _>>()
+    };
+    assert_eq!(values(&cache), expected);
     // 다시 받다 실패해도 남은 시세를 쓴다.
     cache.failed(GroupId::Runes, "A", 400);
-    assert_eq!(prices(&cache), expected.into());
+    assert_eq!(values(&cache), expected);
 }

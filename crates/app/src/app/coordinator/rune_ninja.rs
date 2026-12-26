@@ -56,12 +56,32 @@ impl Coordinator {
             return;
         }
         let prices = self.prices.rune_prices(&self.settings.prices.league);
+        let now = crate::poe_ninja::unix();
+        self.prices.rune_expiry = prices
+            .values()
+            .map(|q| q.expires)
+            .filter(|&at| at > now && at != u64::MAX)
+            .min();
         let (index, pack_dir) = self.model.read_with(cx, |model, _| {
             let pack = model.session.pack();
-            (PriceIndex::new(&prices, pack), pack.dir.clone())
+            (
+                PriceIndex::from_quotes(&prices, pack, now),
+                pack.dir.clone(),
+            )
         });
         self.rune_ninja.set_index(index, pack_dir);
         self.rune_ninja.refresh_rows(self.rune_target(), cx);
+    }
+
+    pub(super) fn expire_rune_prices(&mut self, cx: &mut AsyncApp) {
+        if self
+            .prices
+            .rune_expiry
+            .is_some_and(|at| at <= crate::poe_ninja::unix())
+        {
+            self.prices.rune_expiry = None;
+            self.update_rune_index(cx);
+        }
     }
 
     pub(super) fn refresh_rune_prices(&mut self, cx: &AsyncApp, notify: bool) {

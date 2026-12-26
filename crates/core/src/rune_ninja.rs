@@ -624,7 +624,7 @@ fn compact(name: &str) -> String {
 }
 #[derive(Default)]
 pub struct PriceIndex {
-    exact: BTreeMap<String, f64>,
+    exact: BTreeMap<String, (f64, bool)>,
     compact: BTreeMap<String, Option<String>>,
     /// 시세가 없어도 게임 데이터에 있는 이름.
     known: HashSet<String>,
@@ -634,12 +634,29 @@ pub struct PriceIndex {
 impl PriceIndex {
     /// `prices`는 영어 이름마다 엑잘티드 오브로 적은 시세다.
     pub fn new(prices: &BTreeMap<String, f64>, pack: &DataPack) -> Self {
-        let mut index = Self::from_items(prices, &pack.items);
+        Self::from_items(prices, &pack.items).with_gems(pack)
+    }
+
+    pub fn from_quotes(
+        prices: &BTreeMap<String, crate::stash_ninja::RuneQuote>,
+        pack: &DataPack,
+        now: u64,
+    ) -> Self {
+        Self::build(
+            prices
+                .iter()
+                .map(|(name, q)| (name, q.value, now >= q.expires)),
+            &pack.items,
+        )
+        .with_gems(pack)
+    }
+
+    fn with_gems(mut self, pack: &DataPack) -> Self {
         for gem in pack.names.gems.values() {
-            index.know(&gem.en);
-            index.know(&gem.ko);
+            self.know(&gem.en);
+            self.know(&gem.ko);
         }
-        index
+        self
     }
     fn know(&mut self, name: &str) {
         let key = compact(&normalize(name));
@@ -651,6 +668,12 @@ impl PriceIndex {
         self.known.contains(&compact(&normalize(name)))
     }
     fn from_items(prices: &BTreeMap<String, f64>, items: &Items) -> Self {
+        Self::build(
+            prices.iter().map(|(name, value)| (name, *value, false)),
+            items,
+        )
+    }
+    fn build<'a>(prices: impl Iterator<Item = (&'a String, f64, bool)>, items: &Items) -> Self {
         let mut index = Self::default();
         let mut aliases: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for (en, ko) in items
@@ -668,10 +691,10 @@ impl PriceIndex {
                     .push(normalize(ko));
             }
         }
-        for (name, price) in prices {
+        for (name, price, stale) in prices {
             let en = normalize(name);
             for key in std::iter::once(&en).chain(aliases.get(&en).into_iter().flatten()) {
-                index.exact.insert(key.clone(), *price);
+                index.exact.insert(key.clone(), (price, stale));
                 index
                     .compact
                     .entry(compact(key))
@@ -709,6 +732,10 @@ impl PriceIndex {
         self.is_known(&parse_reward_line(raw, false, rules).item_name)
     }
     pub fn lookup(&self, name: &str) -> Option<f64> {
+        self.quote(name).map(|(price, _)| price)
+    }
+    fn quote(&self, name: &str) -> Option<(f64, bool)> {
+        // 판독에 실패한 줄은 이름이 없으므로 시세와 대조하지 않는다.
         if name.is_empty() {
             return None;
         }
@@ -774,7 +801,9 @@ pub fn evaluate_rewards(
     let mut max_price = 0_f64;
     let mut priced = rewards
         .map(|parsed| {
-            let unit_price = index.lookup(&parsed.item_name);
+            let quote = index.quote(&parsed.item_name);
+            let unit_price = quote.map(|(value, _)| value);
+            let stale = quote.is_some_and(|(_, stale)| stale);
             let count = match parsed.stack {
                 ParsedStack::Count(n) => n,
                 ParsedStack::Missing => 1,
@@ -789,8 +818,14 @@ pub fn evaluate_rewards(
                 Some((0., exact)) if exact > 0. => crate::stash_ninja::price_text(exact),
                 Some((p, _)) => format!("{p:.1}"),
             };
-            max_price = max_price.max(total_price.unwrap_or_default());
+            let display_price = if stale {
+                format!("이전 {display_price}")
+            } else {
+                max_price = max_price.max(total_price.unwrap_or_default());
+                display_price
+            };
             let highlight = match (total_price, parsed.stack) {
+                (Some(_), _) if stale => RowHighlight::Unknown,
                 (None, _) => RowHighlight::Unknown,
                 (Some(_), ParsedStack::Missing) => RowHighlight::StackIssue,
                 (Some(_), ParsedStack::Count(_)) => RowHighlight::Normal,
@@ -1494,7 +1529,7 @@ mod tests {
             ("Ice Rune", 0.004),
             ("Storm Rune", 1000.5),
         ] {
-            index.exact.insert(normalize(name), price);
+            index.exact.insert(normalize(name), (price, false));
         }
         for (lines, expected) in [
             (

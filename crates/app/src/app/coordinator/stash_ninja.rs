@@ -473,8 +473,7 @@ impl Coordinator {
             Mode::Prices(self.stash.profile(open.id))
         };
         let group = open.group;
-        // 빈 설정의 리그를 아직 모르면 마지막으로 받은 시세를 그대로 보여 준다.
-        let league = self.display_price_league(group);
+        let league = self.display_price_league();
         let app_font = cx.update(|cx| cx.global::<theme::Theme>().font_size);
         let mut frame = view::frame(view::Scene {
             open,

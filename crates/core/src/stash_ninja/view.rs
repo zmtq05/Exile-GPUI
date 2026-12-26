@@ -651,8 +651,17 @@ impl Requests {
         Some(request)
     }
 
-    /// 첫 자동 리그 확정은 모든 묶음에 적용한다. 다른 묶음이 늦게 받은 대체 시세는
-    /// 버리되, 그 묶음이 열려 있으면 확정된 리그로 다시 조회한다.
+    /// 설정과 시세 중 먼저 확인한 자동 리그를 모든 묶음에 쓴다.
+    pub fn confirm_auto(&mut self, setting: &str, league: &str) -> bool {
+        if !setting.trim().is_empty() || self.auto.is_some() || league.is_empty() {
+            return false;
+        }
+        self.auto = Some(league.into());
+        self.retry_at.clear();
+        true
+    }
+
+    /// 늦게 받은 대체 시세는 버리되, 그 묶음이 열려 있으면 확정된 리그로 다시 조회한다.
     pub fn finish(
         &mut self,
         group: GroupId,
@@ -673,12 +682,10 @@ impl Requests {
         if &*request != current.trim() {
             return PriceReply::Stale;
         }
+        if confirmed && self.confirm_auto(current, league) {
+            return PriceReply::LeagueSelected;
+        }
         if request.is_empty() && self.auto.is_none() {
-            if confirmed && !league.is_empty() {
-                self.auto = Some(league.into());
-                self.retry_at.clear();
-                return PriceReply::LeagueSelected;
-            }
             self.retry_at.insert(group, now + RETRY_SECS);
             return PriceReply::Accepted;
         }
@@ -698,6 +705,9 @@ impl Requests {
     pub fn cancel_other_leagues(&mut self, setting: &str) {
         let setting = setting.trim();
         self.pending.retain(|_, request| &**request == setting);
+        if !setting.is_empty() {
+            self.retry_at.clear();
+        }
     }
 
     /// 작업자가 나중에 돌려줄 응답만 무효화하고 자동 리그와 재시도 시각은 유지한다.

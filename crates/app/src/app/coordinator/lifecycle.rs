@@ -388,6 +388,7 @@ impl Coordinator {
             self.poll_settings_calibration(cx);
             self.sync_pending_map_tracker_open(cx);
             self.poll_campaign_timer(cx);
+            self.expire_rune_prices(cx);
             self.sync_alarm_foreground(cx);
             if self.shown.search
                 && self.menu_state.open.is_some()
