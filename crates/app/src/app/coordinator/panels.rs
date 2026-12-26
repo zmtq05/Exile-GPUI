@@ -112,17 +112,18 @@ impl Coordinator {
         let Some(current) = self.attached.as_ref().filter(|game| game.in_foreground()) else {
             return;
         };
-        let (game, db, pack) = self.model.read_with(cx, |model, _| {
+        let (game, (db, status), pack) = self.model.read_with(cx, |model, _| {
             let session = &model.session;
             (
                 session.game(),
-                session.anoints.0.clone(),
+                session.anoints.clone(),
                 session.pack().clone(),
             )
         });
         let path = self.dirs.state.join(exile_core::anoints::STOCK_FILE);
         let mut view =
             crate::ui::anoints::AnointsView::new(game, db, self.qol.anoints_stock.clone())
+                .with_recipe_status(status)
                 .with_search(self.qol.anoints_search.clone())
                 .with_inventory(pack, path, self.qol.anoints_stock_status.clone())
                 .with_save_queue(Rc::clone(&self.saves.queue));
@@ -784,6 +785,8 @@ impl Coordinator {
             }
             if let Some(popup) = self.overlays.anoints.as_mut() {
                 raise_notices |= popup.place(
+                    cx,
+                    current.hook.as_ref().map(|hook| hook.mode()),
                     current.rect,
                     self.windows.font_sizes.of(OverlayKind::Anoints),
                     || current.in_foreground(),

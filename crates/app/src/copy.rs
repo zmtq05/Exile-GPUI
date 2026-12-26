@@ -136,6 +136,7 @@ pub(crate) mod status {
     pub const NONE: &str = "없음";
     pub const READ_ERROR: &str = "읽기 오류";
     pub const FILE_MISSING: &str = "파일 없음";
+    pub const SEARCH_UNAVAILABLE: &str = "지금은 검색어를 입력할 수 없습니다";
     pub const NO_CHARACTER: &str = "캐릭터 없음";
     pub const OK: &str = "정상";
 

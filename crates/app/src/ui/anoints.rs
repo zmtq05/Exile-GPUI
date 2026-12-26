@@ -7,6 +7,7 @@ use exile_core::{
     datapack::DataPack,
     game::Game,
     geometry::PhysicalRect,
+    input::Mode,
     settings::OverlayKind,
     state::store::to_json_bytes,
     typed_text::{Reading, TypedField, TypedText},
@@ -77,6 +78,7 @@ pub(crate) struct AnointsSearch {
 pub struct AnointsView {
     game: Game,
     db: Arc<AnointDatabase>,
+    recipe_status: anoints::LoadStatus,
     names: Vec<String>,
     stock: Vec<u32>,
     inventory: Option<(Arc<DataPack>, PathBuf, anoints::StockLoadStatus)>,
@@ -86,6 +88,8 @@ pub struct AnointsView {
     fields: [Vec<Vec<TypedField>>; 2],
     /// 검색칸이 글쇠를 받는 동안의 ID.
     typing: Option<u64>,
+    /// 훅이 글쇠를 넘기는 기본 모드일 때만 검색어를 받는다.
+    typing_enabled: bool,
     pointer_inside: bool,
     keywords: [Vec<usize>; 2],
     save_failed: bool,
@@ -106,8 +110,10 @@ impl AnointsView {
         Self {
             game,
             db,
+            recipe_status: anoints::LoadStatus::Missing,
             fields,
             typing: None,
+            typing_enabled: true,
             pointer_inside: false,
             names: short_names(anoints::tiers(game).iter().map(|&tier| tier.to_owned())),
             stock,
@@ -119,6 +125,11 @@ impl AnointsView {
             body_scroll: ScrollHandle::new(),
             results_scroll: ScrollHandle::new(),
         }
+    }
+
+    pub fn with_recipe_status(mut self, status: anoints::LoadStatus) -> Self {
+        self.recipe_status = status;
+        self
     }
 
     pub(crate) fn with_search(mut self, search: AnointsSearch) -> Self {
@@ -195,16 +206,25 @@ impl AnointsView {
         Reading::of(fields.iter().flatten(), &self.search.typed)
     }
 
-    /// 검색칸을 누른 것과 같다. 이미 받는 중이면 그 ID를 그대로 돌려준다.
-    pub fn start_typing(&mut self, cx: &mut Context<Self>) -> u64 {
-        if let Some(id) = self.typing {
-            return id;
+    pub fn set_hook_mode(&mut self, mode: Option<Mode>, cx: &mut Context<Self>) {
+        let enabled = mode == Some(Mode::Default);
+        if self.typing_enabled != enabled {
+            self.typing_enabled = enabled;
+            if !enabled {
+                self.stop_typing(cx);
+            }
+            cx.notify();
         }
-        let id = super::next_digit_id();
-        self.typing = Some(id);
-        cx.emit(AnointsEvent::TextKeys(Some(id)));
-        cx.notify();
-        id
+    }
+
+    /// 검색칸을 누른 것과 같다. 이미 받는 중이면 그 ID를 그대로 돌려준다.
+    pub fn start_typing(&mut self, cx: &mut Context<Self>) -> Option<u64> {
+        if self.typing_enabled && self.typing.is_none() {
+            self.typing = Some(super::next_digit_id());
+            cx.emit(AnointsEvent::TextKeys(self.typing));
+            cx.notify();
+        }
+        self.typing
     }
 
     fn stop_typing(&mut self, cx: &mut Context<Self>) {
@@ -494,12 +514,20 @@ impl Render for AnointsView {
             }),
             theme,
             scale,
-        );
+        )
+        .when(!self.typing_enabled, |search| {
+            search.child(
+                div()
+                    .text_color(theme::MUTED_TEXT)
+                    .debug_selector(|| "anoints-search-unavailable".into())
+                    .child(crate::copy::status::SEARCH_UNAVAILABLE),
+            )
+        });
         let rows = self.results();
         let track_stock = self.stock.iter().any(|&count| count > 0);
         let pack = self.inventory.as_ref().map(|(pack, _, _)| pack.clone());
         let result_header = if self.db.amulets.is_empty() && self.db.rings.is_empty() {
-            "데이터 팩에 조합 자료가 없습니다".to_owned()
+            self.recipe_status.label()
         } else if rows.is_empty() {
             "조건에 맞는 조합이 없습니다".to_owned()
         } else {
@@ -940,10 +968,16 @@ impl AnointsWindow {
 
     pub fn place(
         &mut self,
+        cx: &mut AsyncApp,
+        mode: Option<Mode>,
         client: PhysicalRect,
         font_size: u8,
         foreground: impl Fn() -> bool,
     ) -> bool {
+        let _ = self
+            .window
+            .handle()
+            .update(cx, |view, _, cx| view.set_hook_mode(mode, cx));
         let rect = anoints_rect(client, font_size);
         let shown = self
             .placement
