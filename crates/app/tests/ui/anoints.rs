@@ -5,7 +5,7 @@ use exile_app::ui::{
     theme::{self, Theme},
 };
 use exile_core::{
-    anoints::{AnointDatabase, RECIPES_FILE, StockLoadStatus},
+    anoints::{AnointDatabase, LoadStatus, RECIPES_FILE, StockLoadStatus},
     game::Game,
     input::Mode,
 };
@@ -42,7 +42,11 @@ fn open(
     stock: Vec<u32>,
 ) -> &mut VisualTestContext {
     theme_for(app);
-    let (_, cx) = app.add_window_view(|_, _| AnointsView::new(game, Arc::new(db), stock));
+    let status = match db.amulets.len() + db.rings.len() {
+        0 => LoadStatus::Missing,
+        n => LoadStatus::Loaded(n),
+    };
+    let (_, cx) = app.add_window_view(|_, _| AnointsView::new(game, (Arc::new(db), status), stock));
     cx.simulate_resize(size(px(780.), px(620.)));
     cx.run_until_parked();
     cx
@@ -197,9 +201,8 @@ fn invalid_recipes_show_a_read_error_instead_of_missing_data() {
     let (db, status) = AnointDatabase::load(Game::Poe2, dir.path());
     let mut app = TestAppContext::single();
     theme_for(&mut app);
-    let (_, cx) = app.add_window_view(|_, _| {
-        AnointsView::new(Game::Poe2, Arc::new(db), vec![]).with_recipe_status(status)
-    });
+    let (_, cx) =
+        app.add_window_view(|_, _| AnointsView::new(Game::Poe2, (Arc::new(db), status), vec![]));
     cx.simulate_resize(size(px(780.), px(620.)));
     cx.run_until_parked();
     assert!(
@@ -227,7 +230,10 @@ fn anoints_set_stock_overwrites_tier_and_updates_craftable_results() {
     let (view, cx) = app.add_window_view(|_, _| {
         AnointsView::new(
             Game::Poe1,
-            Arc::new(AnointDatabase::parse(Game::Poe1, RECIPES).unwrap()),
+            (
+                Arc::new(AnointDatabase::parse(Game::Poe1, RECIPES).unwrap()),
+                LoadStatus::Loaded(3),
+            ),
             vec![2, 0],
         )
     });
@@ -288,7 +294,8 @@ fn anoints_search_only_accepts_keys_in_default_mode() {
     let mut app = TestAppContext::single();
     theme_for(&mut app);
     let db = Arc::new(AnointDatabase::parse(Game::Poe1, RECIPES).unwrap());
-    let (view, cx) = app.add_window_view(|_, _| AnointsView::new(Game::Poe1, db, vec![]));
+    let (view, cx) = app
+        .add_window_view(|_, _| AnointsView::new(Game::Poe1, (db, LoadStatus::Loaded(3)), vec![]));
     let mut events = cx.events(&view);
     cx.simulate_resize(size(px(780.), px(620.)));
     for mode in [Some(Mode::Tree), Some(Mode::Wheel), None] {
@@ -343,7 +350,7 @@ fn typed_search_narrows_by_name_or_effect() {
     let db = Arc::new(AnointDatabase::parse(Game::Poe1, RECIPES).unwrap());
     let dir = tempfile::tempdir().unwrap();
     let (view, cx) = app.add_window_view(|_, _| {
-        AnointsView::new(Game::Poe1, db, vec![]).with_inventory(
+        AnointsView::new(Game::Poe1, (db, LoadStatus::Loaded(3)), vec![]).with_inventory(
             Arc::new(pack),
             dir.path().join("stock.json"),
             exile_core::anoints::StockLoadStatus::Missing,
@@ -463,7 +470,12 @@ fn a_stock_load_error_is_a_warning() {
     let mut app = TestAppContext::single();
     theme_for(&mut app);
     let (_, cx) = app.add_window_view(|_, _| {
-        AnointsView::new(Game::Poe1, Arc::new(AnointDatabase::default()), vec![]).with_inventory(
+        AnointsView::new(
+            Game::Poe1,
+            (Arc::new(AnointDatabase::default()), LoadStatus::Missing),
+            vec![],
+        )
+        .with_inventory(
             pack,
             "stock.json".into(),
             StockLoadStatus::Corrupt {

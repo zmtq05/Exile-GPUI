@@ -100,7 +100,11 @@ pub struct AnointsView {
 impl EventEmitter<AnointsEvent> for AnointsView {}
 
 impl AnointsView {
-    pub fn new(game: Game, db: Arc<AnointDatabase>, mut stock: Vec<u32>) -> Self {
+    pub fn new(
+        game: Game,
+        (db, recipe_status): (Arc<AnointDatabase>, anoints::LoadStatus),
+        mut stock: Vec<u32>,
+    ) -> Self {
         stock.resize(anoints::tiers(game).len(), 0);
         let keywords = [
             anoints::available_keywords(&db.amulets),
@@ -110,7 +114,7 @@ impl AnointsView {
         Self {
             game,
             db,
-            recipe_status: anoints::LoadStatus::Missing,
+            recipe_status,
             fields,
             typing: None,
             typing_enabled: true,
@@ -125,11 +129,6 @@ impl AnointsView {
             body_scroll: ScrollHandle::new(),
             results_scroll: ScrollHandle::new(),
         }
-    }
-
-    pub fn with_recipe_status(mut self, status: anoints::LoadStatus) -> Self {
-        self.recipe_status = status;
-        self
     }
 
     pub(crate) fn with_search(mut self, search: AnointsSearch) -> Self {
@@ -918,7 +917,14 @@ impl AnointsWindow {
     #[cfg(all(test, windows))]
     pub(crate) fn test_open(app: &mut gpui::TestAppContext, hwnd: exile_platform::Hwnd) -> Self {
         let theme = || WindowTheme::Overlay(OverlayKind::Anoints);
-        let view = AnointsView::new(Game::Poe1, Arc::new(AnointDatabase::default()), Vec::new());
+        let view = AnointsView::new(
+            Game::Poe1,
+            (
+                Arc::new(AnointDatabase::default()),
+                anoints::LoadStatus::Missing,
+            ),
+            Vec::new(),
+        );
         let window = OverlayWindow::test_window(app, theme(), view).with_test_hwnd(hwnd);
         let anoints = window.handle().update(app, |_, _, cx| cx.entity()).unwrap();
         Self {
@@ -1023,7 +1029,11 @@ mod tests {
         ]}"#;
         let db = Arc::new(AnointDatabase::parse(Game::Poe1, recipes).unwrap());
         // 2등급 세 개를 3등급 하나로 바꾸면 1+3은 가능하지만 2+3은 재고가 부족하다.
-        let view = AnointsView::new(Game::Poe1, db.clone(), vec![2, 3]);
+        let view = AnointsView::new(
+            Game::Poe1,
+            (db.clone(), anoints::LoadStatus::Loaded(5)),
+            vec![2, 3],
+        );
         let window =
             OverlayWindow::test_window(&mut app, WindowTheme::Overlay(OverlayKind::Anoints), view);
         let anoints = window
@@ -1085,8 +1095,10 @@ mod tests {
         };
         check_results(&mut cx, "창을 닫기 전");
         let (stock, search) = popup.close(&mut app.to_async()).unwrap();
-        let (_, reopened) =
-            app.add_window_view(|_, _| AnointsView::new(Game::Poe1, db, stock).with_search(search));
+        let (_, reopened) = app.add_window_view(|_, _| {
+            AnointsView::new(Game::Poe1, (db, anoints::LoadStatus::Loaded(5)), stock)
+                .with_search(search)
+        });
         reopened.run_until_parked();
         check_results(reopened, "창을 다시 연 뒤");
     }
@@ -1166,7 +1178,8 @@ mod tests {
         theme::install_test_theme(app, "Georgia", 14);
         let db =
             Arc::new(AnointDatabase::parse(Game::Poe1, r#"{"amulets":[],"rings":[]}"#).unwrap());
-        let anoints = app.new(|_| AnointsView::new(Game::Poe1, db, vec![1]));
+        let anoints = app
+            .new(|_| AnointsView::new(Game::Poe1, (db, anoints::LoadStatus::Loaded(0)), vec![1]));
         let strip = app
             .update(|cx| {
                 OverlayWindow::open_test_window(
