@@ -1,22 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "5a572ab53b5445a2b245e34b6382e32c",
+  "request_id": "e6b3c67294da3053b1e3d687c3a5665c",
   "pr_number": 343,
-  "head_sha": "a044eb66f2fb49f8049351217a731c0097e2d8e7",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `a044eb6`\n\n독립 리뷰어 두 명이 검토했습니다. P2 지적 2건입니다. 필수 Docs 검사는 문서 크기 제한 초과로 실패했습니다(8,566 > 8,192바이트).",
-  "comments": [
-    {
-      "path": "crates/app/src/app/coordinator/stash_ninja.rs",
-      "line": 82,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  재생성된 보관함 창의 입력이 뒤쪽 창으로 전달될 수 있습니다**\n\n탭 변경이나 재개로 보관함 창이 재생성되면 실제 HWND는 앞으로 올라가지만 Scene의 순서는 이전에 올라간 기록을 유지합니다. 다른 시트와 겹친 상태에서 보관함이 화면 앞에 있더라도 숫자 키와 ESC가 뒤쪽 시트를 대상으로 처리될 수 있습니다."
-    },
-    {
-      "path": "crates/platform/src/hook/keyboard.rs",
-      "line": 227,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  창을 닫은 뒤 짧게 누른 ESC가 게임에 전달되지 않을 수 있습니다**\n\nESC를 누를 때 새 Scene에서 열린 창이 없음을 확인해도 기존 Scene 캐시는 갱신되지 않습니다. 짧게 눌렀다 떼는 시점에 Scene의 잠금이 사용 중이면 이미 닫힌 창이 남은 캐시를 사용하고, ESC 재전송 경로를 건너뛰어 게임이 키 입력을 받지 못할 수 있습니다."
-    }
-  ]
+  "head_sha": "d3be08afa7ad9a00146ad084fa40f2b34886f357",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `d3be08a`\n\n이전 P2 지적 2건 모두 미해결입니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다. Docs 검사도 여전히 크기 제한을 초과해 실패했습니다(8,199 > 8,192바이트).",
+  "comments": []
 }
