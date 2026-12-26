@@ -152,6 +152,21 @@ pub fn project_rect(
     from_size: (u32, u32),
     to_size: (u32, u32),
 ) -> Option<PhysicalRect> {
+    project_anchored(rect, from_size, to_size, HorizontalAnchor::Proportional)
+}
+
+enum HorizontalAnchor {
+    Proportional,
+    Left,
+    Center,
+}
+
+fn project_anchored(
+    rect: PhysicalRect,
+    from_size: (u32, u32),
+    to_size: (u32, u32),
+    anchor: HorizontalAnchor,
+) -> Option<PhysicalRect> {
     let from = game_viewport(from_size)?;
     let to = game_viewport(to_size)?;
     let aspect_ratio = (f64::from(from.width) * f64::from(to.height))
@@ -159,15 +174,26 @@ pub fn project_rect(
     if !in_client(rect, from_size) || !(0.85..=1.18).contains(&aspect_ratio) {
         return None;
     }
-    let sx = f64::from(to.width) / f64::from(from.width);
     let sy = f64::from(to.height) / f64::from(from.height);
-    let x = (f64::from(rect.x - from.x) * sx).round() as i64 + i64::from(to.x);
-    let y = (f64::from(rect.y) * sy).round() as i64;
+    let (origin, target, sx) = match anchor {
+        HorizontalAnchor::Proportional => {
+            (from.x, to.x, f64::from(to.width) / f64::from(from.width))
+        }
+        HorizontalAnchor::Left => (from.x, to.x, sy),
+        HorizontalAnchor::Center => (from.center().x, to.center().x, sy),
+    };
+    // 인접 영역이 같은 경계를 공유하도록 양 끝을 투영한 뒤 길이를 구한다.
+    let map_x = |x: f64| ((x - f64::from(origin)) * sx + f64::from(target)).round() as i64;
+    let map_y = |y: f64| (y * sy).round() as i64;
+    let x = map_x(f64::from(rect.x));
+    let y = map_y(f64::from(rect.y));
+    let right = map_x(f64::from(rect.x) + f64::from(rect.width));
+    let bottom = map_y(f64::from(rect.y) + f64::from(rect.height));
     let projected = PhysicalRect {
         x: x.try_into().ok()?,
         y: y.try_into().ok()?,
-        width: (f64::from(rect.width) * sx).round() as u32,
-        height: (f64::from(rect.height) * sy).round() as u32,
+        width: (right - x).try_into().ok()?,
+        height: (bottom - y).try_into().ok()?,
     };
     in_client(projected, to_size).then_some(projected)
 }
@@ -356,10 +382,18 @@ impl CalibrationEntry {
         {
             return None;
         }
-        project_rect(
+        let anchor = match self.id.as_str() {
+            PASSIVE_TREE_ID | BETRAYAL_ID => HorizontalAnchor::Center,
+            RUNESHAPING_ID | RUNESHAPING_CONTROLLER_ID | "stash" | "vendor" => {
+                HorizontalAnchor::Left
+            }
+            _ => HorizontalAnchor::Proportional,
+        };
+        project_anchored(
             self.rect.clone().into(),
             self.context.client_size,
             current.client_size,
+            anchor,
         )
     }
 }
@@ -444,6 +478,50 @@ mod tests {
             rect(1910, 0, 30, 30),
         ] {
             assert_eq!(project_rect(invalid, hd, (640, 360)), None);
+        }
+    }
+
+    #[test]
+    fn projection_rounds_shared_edges_once() {
+        let from = (1280, 720);
+        let to = (1920, 1080);
+        assert_eq!(
+            project_rect(rect(1001, 501, 279, 219), from, to),
+            Some(rect(1502, 752, 418, 328))
+        );
+        assert_eq!(
+            project_rect(rect(0, 0, 1001, 501), from, to),
+            Some(rect(0, 0, 1502, 752))
+        );
+    }
+
+    #[test]
+    fn width_changes_preserve_hud_anchors_and_custom_regions_scale_proportionally() {
+        let mut entry = CalibrationEntry {
+            id: String::new(),
+            rect: rect(203, 120, 176, 23).into(),
+            context: CaptureContext {
+                method: CaptureMethod::GraphicsCapture,
+                hdr: false,
+                client_size: (1920, 1080),
+                scale: 1.0,
+            },
+            saved_at: String::new(),
+        };
+        let current = CaptureContext {
+            client_size: (2160, 1080),
+            ..entry.context.clone()
+        };
+        for id in [RUNESHAPING_ID, RUNESHAPING_CONTROLLER_ID, "stash", "vendor"] {
+            entry.id = id.into();
+            assert_eq!(entry.project_for(&current), Some(rect(203, 120, 176, 23)));
+        }
+        entry.id = "custom".into();
+        assert_eq!(entry.project_for(&current), Some(rect(228, 120, 198, 23)));
+        entry.rect = rect(926, 58, 68, 22).into();
+        for id in [PASSIVE_TREE_ID, BETRAYAL_ID] {
+            entry.id = id.into();
+            assert_eq!(entry.project_for(&current), Some(rect(1046, 58, 68, 22)));
         }
     }
 
