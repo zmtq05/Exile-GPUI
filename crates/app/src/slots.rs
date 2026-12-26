@@ -551,10 +551,14 @@ impl SlotBank {
             let Some(runtime) = &mut cell.resident else {
                 continue;
             };
-            if runtime.writable
-                && (final_save
-                    || runtime.dirty && runtime.save_retry.is_none_or(|retry| retry.is_due(now)))
-            {
+            let due = if final_save {
+                // 활성 슬롯에는 아직 저장할 때가 안 된 캠페인 시간이 있을 수 있다.
+                // 그 밖의 바뀌지 않은 슬롯은 밖에서 되살린 파일을 덮지 않게 둔다.
+                runtime.dirty || slot == self.active
+            } else {
+                runtime.dirty && runtime.save_retry.is_none_or(|retry| retry.is_due(now))
+            };
+            if runtime.writable && due {
                 saves.push(SlotSnapshot {
                     slot,
                     epoch: cell.epoch,

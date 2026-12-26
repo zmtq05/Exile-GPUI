@@ -242,6 +242,54 @@ fn startup_reparses_stored_raw_without_rewriting_slots() {
 }
 
 #[test]
+fn shutdown_preserves_an_externally_restored_inactive_slot() {
+    use exile_core::state::save_atomic;
+
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let path = home.join("state/app.json");
+    let (pack, guide) = app_fixtures();
+    let mut slot = slot_with_saved_area("1_1_town");
+    for number in 1..=3 {
+        save_atomic(&slot_path(home, number).unwrap(), &slot).unwrap();
+    }
+    let (mut state, mut session) =
+        restore_startup_session(home, &path, pack, guide, &Settings::default()).unwrap();
+    assert!(session.take_slot_saves().is_empty());
+    let second = slot_path(home, 2).unwrap();
+    slot.guide_name = "복원한 가이드".into();
+    save_atomic(&second, &slot).unwrap();
+    let restored = std::fs::read(&second).unwrap();
+
+    let (done, results) = async_channel::unbounded();
+    let queue = SaveQueue::start(done);
+    let mut tracker = SaveTracker::default();
+    session.set_campaign_timer_enabled(true);
+    assert!(session.toggle_campaign_timer(|| "run".into()).unwrap());
+    enqueue_slots(&mut session, home, &queue, &mut tracker, false);
+    session
+        .bank
+        .current_mut()
+        .state
+        .campaign_timer
+        .elapse(Duration::from_secs(5));
+    assert!(session.take_slot_saves().is_empty());
+    session.rename_slot(3, "편집한 가이드").unwrap();
+    state
+        .enqueue_shutdown(&mut session, &[], home, &path, &queue, &mut tracker)
+        .unwrap();
+    queue.shutdown();
+    while let Ok(done) = results.try_recv() {
+        done.result.unwrap();
+    }
+
+    assert_eq!(std::fs::read(second).unwrap(), restored);
+    let saved = |number| load_or_default::<SlotState>(&slot_path(home, number).unwrap()).value;
+    assert_eq!(saved(1).campaign_timer.display(Game::Poe1, false).total, 5);
+    assert_eq!(saved(3).guide_name, "편집한 가이드");
+}
+
+#[test]
 fn first_run_default_slot_choice_survives_a_crash() {
     type AddSecondSlot = fn(&mut Session);
     let cases: [(&str, AddSecondSlot); 3] = [

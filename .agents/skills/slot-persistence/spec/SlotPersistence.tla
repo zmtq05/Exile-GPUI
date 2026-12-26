@@ -77,9 +77,12 @@ RetireSlot ==
 Enqueue(q, op) ==
     [q EXCEPT !.latest = op, !.pending = op, !.failedOp = Empty]
 
-DrainSlots(final, retryDue) ==
+\* force는 재시도 시각이 지났거나, 종료할 때 이 슬롯이 활성 슬롯이라는 뜻이다. 종료할 때 활성
+\* 슬롯은 늘 쓰고, 다른 슬롯은 바뀌었을 때만 쓴다. 쓰지 않으면 앞서 맡긴 쓰기가 마지막이다.
+DrainSlots(final, force) ==
     LET remove == Operation("Remove", queue.latest.gen + 1, slot.removal, 0)
-        needsWrite == HasSlot /\ (final \/ (slot.dirty /\ (slot.retry = "None" \/ retryDue)))
+        needsWrite == HasSlot /\ (IF final THEN slot.dirty \/ force
+                                  ELSE slot.dirty /\ (slot.retry = "None" \/ force))
         write == Operation("Write", queue.latest.gen + 1 +
                            (IF slot.removal = 0 THEN 0 ELSE 1), slot.epoch, slot.value)
     IN
@@ -87,7 +90,7 @@ DrainSlots(final, retryDue) ==
        THEN queue' = IF needsWrite
                      THEN [Enqueue(queue, write) EXCEPT
                            !.finalGen = IF final THEN write.gen ELSE @]
-                     ELSE queue
+                     ELSE [queue EXCEPT !.finalGen = IF final THEN queue.latest.gen ELSE @]
        ELSE \E started \in IF needsWrite /\ ~PresentRunning THEN BOOLEAN ELSE {FALSE}:
             LET afterRemove == Enqueue(queue, remove)
                 afterTake == IF started
@@ -259,7 +262,8 @@ RetryCsvAttempt ==
 
 BeginQuit ==
     /\ phase = "Live"
-    /\ IF scenario = "Csv" THEN UNCHANGED <<slot, queue>> ELSE DrainSlots(TRUE, FALSE)
+    /\ IF scenario = "Csv" THEN UNCHANGED <<slot, queue>>
+       ELSE \E active \in BOOLEAN: DrainSlots(TRUE, active)
     /\ phase' = "Stopping"
     /\ UNCHANGED <<scenario, csv>>
 
@@ -371,9 +375,10 @@ WorkerRetainsFailedSave ==
         IN (~done.ok /\ op.gen = queue.latest.gen /\ ~queue.retried) =>
                 queue.failedOp' = op]_vars
 
-\* 마지막 스냅샷이 디스크에 없으면 작업자가 종료 재시도까지 마친 것이다.
+\* 마지막 스냅샷이나 슬롯의 값이 디스크에 없으면 작업자가 종료 재시도까지 마친 것이다.
 FinalWriteFailureWasRetried ==
-    (scenario # "Csv" /\ phase = "Joined" /\ HasSlot /\ queue.diskGen # queue.finalGen)
+    (scenario # "Csv" /\ phase = "Joined" /\ HasSlot
+        /\ (queue.diskGen # queue.finalGen \/ queue.disk # slot.value))
         => queue.retried
 
 CoversSlot(op) == op.kind = "Write" /\ op.epoch = slot.epoch /\ op.value = slot.value
@@ -393,8 +398,7 @@ ShutdownDrainsAllFinalWrites ==
         IF scenario = "Csv"
         THEN ~HasFollowingSave /\ csv.work \notin {"Queued", "Editing"} /\ (csv.work # "Parked" \/ csv.retried)
         ELSE /\ queue.pending = Empty /\ ~PresentRunning /\ queue.failedOp = Empty
-             /\ (IF HasSlot THEN queue.finalGen > 0 /\ queue.attempted = queue.finalGen
-                            ELSE TRUE)
+             /\ (HasSlot => queue.attempted = queue.finalGen)
 
 \* 종료할 때까지 쓰지 못한 맵 기록 행은 복구 파일에 남긴다. 캠페인 기록은 대상이 아니다.
 UnwrittenMapRowsReachRecovery ==
