@@ -291,11 +291,9 @@ impl GuideHintPictures {
         sizes
     }
 
-    /// 창을 연 채 누르고 있는 키는 다시 누를 수 없으므로 조작과 안내에서 뺀다.
-    fn withhold(&mut self, held: Option<u8>) {
-        if let Some(held) = held {
-            self.keys = self.keys.without(held);
-        }
+    /// 배치도를 여는 데 쓰는 키는 조작에 쓸 수 없으므로 안내에서도 뺀다.
+    fn withhold(&mut self, openers: DigitRow) {
+        self.keys = self.keys.without(openers);
     }
 
     /// 키를 적는 줄이 있는지. 배치도에 그려진 표식을 가리지 않게 그림 밖에 둔다.
@@ -604,12 +602,12 @@ impl GuideHintWindow {
         cx: &mut AsyncApp,
         mut pictures: GuideHintPictures,
         target: HintTarget,
-        held: Option<u8>,
+        openers: DigitRow,
         scale: f32,
         foreground: impl FnOnce() -> bool,
         on_layout_key: impl Fn(u64, u8) + Send + Sync + 'static,
     ) -> anyhow::Result<Option<Self>> {
-        pictures.withhold(held);
+        pictures.withhold(openers);
         let sizes = pictures.sizes();
         let layouts = pictures.layouts;
         let key_row = pictures.has_key_row();
@@ -1099,7 +1097,7 @@ mod tests {
     }
 
     #[test]
-    fn the_key_that_holds_the_layout_open_is_not_offered() {
+    fn keys_that_open_a_layout_are_not_offered() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("z 1.png");
         image::RgbImage::new(4, 2).save(&path).unwrap();
@@ -1108,12 +1106,12 @@ mod tests {
             ..Default::default()
         };
         let mut pictures = GuideHintPictures::layouts(&request(&path, view)).unwrap();
-        pictures.withhold(None);
+        pictures.withhold(DigitRow::default());
         assert_eq!(
             pictures.key_labels().collect::<Vec<_>>(),
             ["E 반전", "R 회전"]
         );
-        pictures.withhold(Some(ROTATE_KEY));
+        pictures.withhold(DigitRow::from_iter([ROTATE_KEY]));
         assert_eq!(pictures.key_labels().collect::<Vec<_>>(), ["E 반전"]);
         assert!(!pictures.keys.contains(ROTATE_KEY));
         assert!(pictures.keys.contains(MIRROR_KEY));

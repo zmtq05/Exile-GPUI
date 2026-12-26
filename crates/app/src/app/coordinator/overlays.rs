@@ -10,7 +10,7 @@ use exile_core::{
     item_menu::ItemMenu,
     layouts::LayoutPick,
     map_info::MapReport,
-    settings::Hotkey,
+    settings::Hotkeys,
 };
 use exile_platform::{hook::HookHandle, window};
 use gpui::{AsyncApp, Task, WindowId};
@@ -608,10 +608,20 @@ impl PictureHold {
     }
 }
 
-/// 창을 여는 키가 배치도 조작 키와 같은 자리면 그 번호.
-fn held_row(hotkey: Option<Hotkey>) -> Option<u8> {
-    let key = exile_platform::keys::resolve(&hotkey?).ok()?;
-    DigitRow::from_scan(key.index())
+/// 배치도를 여는 두 키 때문에 조작에 쓸 수 없는 번호.
+fn opener_rows(hotkeys: &Hotkeys, layout: bool) -> DigitRow {
+    let (held, other) = if layout {
+        (hotkeys.zone_layout, hotkeys.guide_hint)
+    } else {
+        (hotkeys.guide_hint, hotkeys.zone_layout)
+    };
+    // 누르고 있는 키는 수정키와 무관하게 다시 누를 수 없고, 다른 키는 그 조합일 때만 먼저 받는다.
+    let other = other.filter(|hotkey| hotkey.modifiers.0 == 0);
+    held.into_iter()
+        .chain(other)
+        .filter_map(|hotkey| exile_platform::keys::resolve(&hotkey).ok())
+        .filter_map(|key| DigitRow::from_scan(key.index()))
+        .collect()
 }
 
 impl Coordinator {
@@ -832,12 +842,7 @@ impl Coordinator {
                 stage @ HintStage::Loading { .. } => stage,
                 HintStage::Ready(loaded) => {
                     let target = target();
-                    let hotkeys = &self.settings.hotkeys;
-                    let held = held_row(if layout {
-                        hotkeys.zone_layout
-                    } else {
-                        hotkeys.guide_hint
-                    });
+                    let openers = opener_rows(&self.settings.hotkeys, layout);
                     let mut windows = Vec::new();
                     for pictures in [loaded.layouts, loaded.hint].into_iter().flatten() {
                         let tx = self.menu_tx.clone();
@@ -845,7 +850,7 @@ impl Coordinator {
                             cx,
                             pictures,
                             target,
-                            held,
+                            openers,
                             current.scale,
                             || current.in_foreground(),
                             move |window, row| {
@@ -1119,12 +1124,28 @@ mod tests {
     }
 
     #[test]
-    fn the_hold_key_is_matched_to_the_layout_key_in_the_same_place() {
-        let row = |text| super::held_row(Some(exile_core::settings::Hotkey::parse(text).unwrap()));
-        assert_eq!(row("R"), Some(DigitRow::R));
-        assert_eq!(row("Ctrl+E"), Some(DigitRow::E));
-        assert_eq!(row("Tab"), None);
-        assert_eq!(super::held_row(None), None);
+    fn both_opening_keys_are_kept_out_of_the_layout_keys() {
+        use exile_core::settings::{Hotkey, Hotkeys};
+        let rows = |hint, zone, layout| {
+            let key = |text: &str| (!text.is_empty()).then(|| Hotkey::parse(text).unwrap());
+            let hotkeys = Hotkeys {
+                guide_hint: key(hint),
+                zone_layout: key(zone),
+                ..Hotkeys::default()
+            };
+            super::opener_rows(&hotkeys, layout)
+        };
+        let only = |row| DigitRow::from_iter([row]);
+        assert_eq!(rows("Tab", "", false), DigitRow::default());
+        assert_eq!(rows("Tab", "R", false), only(DigitRow::R));
+        assert_eq!(rows("Tab", "R", true), only(DigitRow::R));
+        assert_eq!(
+            rows("E", "R", true),
+            DigitRow::from_iter([DigitRow::E, DigitRow::R])
+        );
+        // 수정키가 붙은 다른 키는 글자만 누를 때 겹치지 않는다.
+        assert_eq!(rows("Tab", "Ctrl+R", false), DigitRow::default());
+        assert_eq!(rows("Tab", "Ctrl+R", true), only(DigitRow::R));
     }
 
     #[test]

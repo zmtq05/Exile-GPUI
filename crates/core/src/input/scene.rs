@@ -133,10 +133,8 @@ impl DigitRow {
         self.0 & group != 0
     }
 
-    pub fn without(self, row: u8) -> Self {
-        (1..=Self::R)
-            .filter(|&key| key != row && self.contains(key))
-            .collect()
+    pub fn without(self, others: Self) -> Self {
+        Self(self.0 & !others.0)
     }
 }
 
