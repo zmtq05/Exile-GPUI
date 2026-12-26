@@ -234,7 +234,9 @@ fn datapack_auto_restart_is_live_in_advanced_without_an_update() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("settings.toml");
     std::fs::write(&path, DEFAULT_SETTINGS_TOML).unwrap();
-    let initial = LiveSettings::default();
+    let initial = Settings::parse(&path, DEFAULT_SETTINGS_TOML)
+        .unwrap()
+        .live_settings();
     let mut opened = open_with(initial.clone(), path.clone(), None);
     opened.click("settings-section-고급");
     assert!(!opened.shows("settings-datapack-update-status"));

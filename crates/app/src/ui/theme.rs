@@ -390,7 +390,12 @@ impl Theme {
     }
 
     pub(crate) fn font(&self) -> gpui::Font {
+        static TABULAR_DIGITS: std::sync::LazyLock<gpui::FontFeatures> =
+            std::sync::LazyLock::new(|| {
+                gpui::FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)]))
+            });
         let mut font = gpui::font(self.font_family.clone());
+        font.features = TABULAR_DIGITS.clone();
         let name = self.font_family.to_ascii_lowercase();
         if name.contains("sans serif") || name.contains("sans-serif") {
             return font;
@@ -578,6 +583,22 @@ mod tests {
                     assert!(fill.g > theme.background().g);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn tabular_digits_apply_to_all_font_families() {
+        for name in [
+            "Pretendard",
+            "Georgia",
+            "Microsoft Sans Serif",
+            "Sans-Serif",
+        ] {
+            let font = Theme::new(name.into(), &Default::default()).font();
+            assert!(
+                font.features.tag_value_list().contains(&("tnum".into(), 1)),
+                "{name}"
+            );
         }
     }
 

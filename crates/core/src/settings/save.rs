@@ -177,7 +177,7 @@ datapack_auto_restart = true  # 새 앱 버전이나 데이터 팩을 받으면 
 [ui]
 theme_preset = "carbon"
 overlay_opacity = 100
-font_family = "Malgun Gothic"
+font_family = "Pretendard"
 font_size = 14        # 물리 픽셀, 8~48
 
 [ui.overlay_opacities] # 0이면 전체 불투명도

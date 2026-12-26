@@ -251,11 +251,6 @@ pub(crate) fn settings_stepper_value(theme: &Theme, scale: f32) -> Div {
         .w(theme.px(56., scale))
         .h(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
         .text_color(theme.colors.bone)
-        // 값이 바뀌어도 숫자가 흔들리지 않게 폭이 같은 숫자를 쓴다.
-        .font_features(gpui::FontFeatures(std::sync::Arc::new(vec![(
-            "tnum".into(),
-            1,
-        )])))
 }
 
 /// 빼기, 값, 더하기를 한 면에 붙인다.

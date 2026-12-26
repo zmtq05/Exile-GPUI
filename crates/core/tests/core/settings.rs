@@ -337,11 +337,18 @@ fn hotkey_errors() {
 }
 
 #[test]
-fn default_text_equals_default_struct() {
+fn new_settings_use_pretendard_without_changing_legacy_defaults() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let mut expected = Settings::default();
+    assert_eq!(expected.ui.font_family, "Malgun Gothic");
+    expected.ui.font_family = "Pretendard".into();
     assert_eq!(
-        Settings::parse(Path::new("settings.toml"), DEFAULT_SETTINGS_TOML).unwrap(),
-        Settings::default(),
+        Settings::parse(&file, DEFAULT_SETTINGS_TOML).unwrap(),
+        expected
     );
+    assert_eq!(save_edits(&file, &[]).unwrap(), expected);
+    assert_eq!(fs::read_to_string(&file).unwrap(), DEFAULT_SETTINGS_TOML);
 }
 
 #[test]
@@ -1123,7 +1130,7 @@ fn save_live_settings_creates_full_default_file_with_selected_font() {
         saved,
         DEFAULT_SETTINGS_TOML
             .replace(
-                "font_family = \"Malgun Gothic\"",
+                "font_family = \"Pretendard\"",
                 "font_family = \"Spoqa Han Sans Neo\""
             )
             .replace("font_size = 14", "font_size = 21")
@@ -2603,6 +2610,7 @@ fn first_run_dpi_default_font_size_scales_and_preserves_existing_file() {
     Settings::ensure_file_with_font_size(&file, 21).unwrap();
     let created = Settings::parse(&file, &fs::read_to_string(&file).unwrap()).unwrap();
     assert_eq!(created.ui.font_size, 21);
+    assert_eq!(created.ui.font_family, "Pretendard");
 
     Settings::ensure_file_with_font_size(&file, 28).unwrap();
     let preserved = Settings::parse(&file, &fs::read_to_string(&file).unwrap()).unwrap();

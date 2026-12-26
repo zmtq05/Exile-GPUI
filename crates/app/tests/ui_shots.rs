@@ -20,6 +20,7 @@ use exile_app::{
         acquire_popup::AcquireView,
         cheatsheets::CheatSheetView,
         essence_table::EssenceTableView,
+        fonts,
         gem_cut::GemCutView,
         gem_links::GemLinksView,
         guide_hint::{GuideHintPictures, LayoutRequest},
@@ -59,6 +60,21 @@ use gpui::{
 };
 
 const FONT_SIZE: u8 = 14;
+
+fn set_display_scale(cx: &mut VisualTestContext, (width, height): (u32, u32), percent: u16) {
+    // 모니터를 옮겨도 앱 창은 물리 크기를 유지한다.
+    let scale = f32::from(percent) / 100.;
+    let logical = gpui::size(
+        theme::px(width as f32, scale),
+        theme::px(height as f32, scale),
+    );
+    cx.simulate_scale_factor_change(scale);
+    cx.simulate_resize(logical);
+    cx.update(|window, _| {
+        assert_eq!(window.scale_factor(), scale);
+        assert_eq!(window.viewport_size(), logical);
+    });
+}
 
 fn click(cx: &mut VisualTestContext, selector: &'static str) {
     let position = cx
@@ -181,6 +197,7 @@ fn capture_ui() -> Result<()> {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
     let mut base = Settings::default();
     base.ui.font_size = FONT_SIZE;
+    base.ui.font_family = "Pretendard".into();
     base.hotkeys.universal = Some(Hotkey::parse("Ctrl+F3")?);
     base.chat_macros.groups[0].commands.truncate(3);
     base.map_events.enabled = true;
@@ -288,8 +305,11 @@ fn capture_ui() -> Result<()> {
             only,
             failed: 0,
         };
+        fonts::register_bundled(cx).expect("갤러리에 내장 글꼴 등록");
         let fonts = cx.text_system().all_font_names();
-        cx.set_global(Theme::new(font_family(&fonts).into(), &base.ui));
+        let theme = fonts::resolve_theme(&base.ui, &fonts);
+        assert_eq!(theme.font_family.as_str(), base.ui.font_family);
+        cx.set_global(theme);
         // 시험용 팩에는 그림이 없다.
         cx.set_global(IconSet::load(home.path()));
         let model = cx.new(|_| model);
@@ -430,18 +450,30 @@ fn capture_ui() -> Result<()> {
             cx.update(|cx| cx.set_global(default_theme));
             for section in SETTINGS {
                 let name = format!("settings-{}", section.token());
-                gallery
-                    .shot(cx, &name, settings_size, |window, cx| {
-                        SettingsWindow::new(
-                            settings.clone(),
-                            model.clone(),
-                            fonts.clone(),
-                            section,
-                            window,
-                            cx,
-                        )
-                    })
-                    .await;
+                let open = |window: &mut Window, cx: &mut Context<SettingsWindow>| {
+                    SettingsWindow::new(
+                        settings.clone(),
+                        model.clone(),
+                        fonts.clone(),
+                        section,
+                        window,
+                        cx,
+                    )
+                };
+                gallery.shot(cx, &name, settings_size, open).await;
+                if section == SettingsSection::General {
+                    for percent in [125, 150] {
+                        gallery
+                            .interactive_shot(
+                                cx,
+                                &format!("{name}-{percent}"),
+                                settings_size,
+                                open,
+                                |_, cx| set_display_scale(cx, settings_size, percent),
+                            )
+                            .await;
+                    }
+                }
             }
             for section in [
                 SettingsSection::General,
@@ -1907,7 +1939,6 @@ fn layout_fixture(home: &Path) -> Result<Vec<ZoneFile>> {
     Ok(zone_files(&dir, "g9_1"))
 }
 
-/// The settings font. Linux runners lack Malgun Gothic, so use the Korean Noto Sans CJK face.
 /// 게임 그림 대신 쓰는 빠른 이동 핀. 가운데 칸 무늬로 목적지를 구별한다.
 fn draw_travel_icons(pack: &Path) -> Result<()> {
     use exile_core::chat_macros::{FAST_TRAVEL_DESTINATIONS, fast_travel_icon_path};
@@ -1930,14 +1961,7 @@ fn draw_travel_icons(pack: &Path) -> Result<()> {
     Ok(())
 }
 
-fn font_family(installed: &[String]) -> &'static str {
-    if cfg!(windows) || installed.iter().any(|font| font == theme::FONT_FAMILY) {
-        theme::FONT_FAMILY
-    } else {
-        LINUX_FONT_FAMILY
-    }
-}
-
+#[cfg(not(windows))]
 const LINUX_FONT_FAMILY: &str = "Noto Sans CJK KR";
 
 fn run_headless(

@@ -713,6 +713,12 @@ impl SettingsWindow {
         let mut fonts: Vec<SharedString> = fonts.into_iter().map(SharedString::from).collect();
         fonts.sort_unstable();
         fonts.dedup();
+        if let Some(index) = fonts
+            .iter()
+            .position(|name| name.eq_ignore_ascii_case(super::fonts::BUNDLED_FAMILY))
+        {
+            fonts[..=index].rotate_right(1);
+        }
         let font_search_keys = fonts.iter().map(|font| font.to_lowercase()).collect();
         let filtered_fonts = (0..fonts.len()).collect();
         let view = cx.weak_entity();

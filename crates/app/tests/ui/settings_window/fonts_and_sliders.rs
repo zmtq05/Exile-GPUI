@@ -545,10 +545,47 @@ fn missing_font_shows_an_error_without_changing_anything() {
 }
 
 #[test]
+fn pretendard_appears_first_and_remains_searchable_when_available() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = SettingsStore::new(
+        Settings::default(),
+        dir.path().join("settings.toml"),
+        dir.path().join("search_strings.toml"),
+        |_| Ok(()),
+    );
+    let fonts = vec!["Arial".into(), "Pretendard".into(), "Batang".into()];
+    let mut opened =
+        open_configured_with_fonts(settings, SettingsSection::General, fonts, Game::Poe1, None);
+    open_font_modal(&mut opened);
+    let first = opened
+        .cx
+        .debug_bounds("settings-font-row:Pretendard")
+        .unwrap();
+    assert_eq!(
+        first.top(),
+        opened.cx.debug_bounds("settings-font-list").unwrap().top()
+    );
+    assert_eq!(
+        first.bottom(),
+        opened
+            .cx
+            .debug_bounds("settings-font-row:Arial")
+            .unwrap()
+            .top()
+    );
+    opened.type_name("pretend");
+    assert!(opened.shows("settings-font-row:Pretendard"));
+    assert!(!opened.shows("settings-font-row:Arial"));
+    opened.click("settings-font-row:Pretendard");
+    assert_eq!(opened.changes(), [live("Pretendard", 14)]);
+}
+
+#[test]
 fn font_rows_are_sorted_and_unique() {
     let (mut opened, _dir) = open(live("Gulim", 14));
     open_font_modal(&mut opened);
     let list = opened.cx.debug_bounds("settings-font-list").unwrap();
+    assert!(!opened.shows("settings-font-row:Pretendard"));
     let rows = [
         "settings-font-row:Batang",
         "settings-font-row:Gulim",

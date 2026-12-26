@@ -37,25 +37,24 @@ $windowsZip = "exile-gpui-$Version-windows-x64.zip"
 $symbolsZip = "exile-gpui-$Version-symbols.zip"
 $licenseMit = Join-Path $repo 'LICENSE-MIT'
 $licenseApache = Join-Path $repo 'LICENSE-APACHE'
-$notices = Join-Path $repo 'THIRD_PARTY_NOTICES.md'
-$stagingDir = $null
+$notices = Get-Content -LiteralPath (Join-Path $repo 'THIRD_PARTY_NOTICES.md') -Raw -Encoding UTF8
+if ($AboutFile) {
+    if (-not (Test-Path -LiteralPath $AboutFile -PathType Leaf)) {
+        throw "AboutFile을 찾을 수 없습니다: $AboutFile"
+    }
+    $crateNotices = Get-Content -LiteralPath $AboutFile -Raw -Encoding UTF8
+    $notices += "`n`n$crateNotices"
+}
+# 기존 앱의 자동 업데이트도 추출하는 고지 파일에 글꼴 라이선스를 함께 싣는다.
+$fontLicense = Get-Content -LiteralPath (Join-Path $repo 'crates/app/assets/fonts/LICENSE.txt') -Raw -Encoding UTF8
+$stagingDir = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) "exile-gpui-package-$([guid]::NewGuid())")
+$noticesFile = Join-Path $stagingDir.FullName 'THIRD_PARTY_NOTICES.md'
 try {
-    if ($AboutFile) {
-        if (-not (Test-Path -LiteralPath $AboutFile -PathType Leaf)) {
-            throw "AboutFile을 찾을 수 없습니다: $AboutFile"
-        }
-        $manualNotices = Get-Content -LiteralPath $notices -Raw -Encoding UTF8
-        $crateNotices = Get-Content -LiteralPath $AboutFile -Raw -Encoding UTF8
-        $stagingDir = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) "exile-gpui-package-$([guid]::NewGuid())")
-        $notices = Join-Path $stagingDir.FullName 'THIRD_PARTY_NOTICES.md'
-        [IO.File]::WriteAllText($notices, "$manualNotices`n`n$crateNotices")
-    }
-    Compress-Archive -LiteralPath $exe, $licenseMit, $licenseApache, $notices -DestinationPath (Join-Path $OutDir $windowsZip) -Force
+    [IO.File]::WriteAllText($noticesFile, "$notices`n`n## Pretendard License`n`n$fontLicense")
+    Compress-Archive -LiteralPath $exe, $licenseMit, $licenseApache, $noticesFile -DestinationPath (Join-Path $OutDir $windowsZip) -Force
 } finally {
-    if ($stagingDir) {
-        [IO.File]::Delete((Join-Path $stagingDir.FullName 'THIRD_PARTY_NOTICES.md'))
-        $stagingDir.Delete()
-    }
+    [IO.File]::Delete($noticesFile)
+    $stagingDir.Delete()
 }
 Compress-Archive -LiteralPath $pdb -DestinationPath (Join-Path $OutDir $symbolsZip) -Force
 

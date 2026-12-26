@@ -282,6 +282,7 @@ impl Default for DisplaySettings {
     fn default() -> Self {
         Self {
             theme_preset: ThemePreset::default(),
+            // 글꼴을 지정하지 않은 기존 파일은 처음 설치할 때 쓰는 글꼴과 구분한다.
             font_family: "Malgun Gothic".into(),
             font_size: 14,
             overlay_opacity: 100,
