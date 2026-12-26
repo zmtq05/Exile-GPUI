@@ -252,7 +252,7 @@ fn apply_tracker_action(
         MapTrackerEvent::Close
         | MapTrackerEvent::CopySession
         | MapTrackerEvent::EditNotes
-        | MapTrackerEvent::AttachClipboardNote => false,
+        | MapTrackerEvent::AttachClipboardNote(_) => false,
     }
 }
 
@@ -550,9 +550,9 @@ impl Coordinator {
                     .handle()
                     .update(cx, |view, window, cx| view.show_map_notes(window, cx));
             }
-        } else if event == MapTrackerEvent::AttachClipboardNote {
+        } else if let MapTrackerEvent::AttachClipboardNote(run) = event {
             let tx = self.menu_tx.clone();
-            let request = self.map.clipboard_note.start(self.map.tracker.active_run());
+            let request = self.map.clipboard_note.start(run);
             // 다른 프로그램이 클립보드를 쥐고 있으면 다시 열어 보며 기다린다.
             cx.background_executor()
                 .spawn(async move {
@@ -1010,7 +1010,7 @@ mod tests {
             MapTrackerEvent::FinishCurrent(1),
             MapTrackerEvent::ResetSession,
             MapTrackerEvent::CopySession,
-            MapTrackerEvent::AttachClipboardNote,
+            MapTrackerEvent::AttachClipboardNote(None),
             MapTrackerEvent::ClearNotes,
             MapTrackerEvent::RestoreNotes(Vec::new()),
             MapTrackerEvent::EditNotes,
