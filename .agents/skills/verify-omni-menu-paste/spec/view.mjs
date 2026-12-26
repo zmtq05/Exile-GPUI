@@ -50,7 +50,7 @@ const labels = {
   ReleaseHoldMap: "키를 떼어 맵 정보 닫기",
   PlaceMap: "맵 정보 배치 완료",
   MapHookFailed: "클릭 감시 없이 맵 정보 표시",
-  OpenEscapeWidget: "ESC 길게 누름",
+  OpenEscapeWidget: "ESC 길게 누름 또는 빠른 메뉴 키 누름",
   ShowEscapeWidget: "빠른 메뉴 배치 완료",
   CloseEscapeWidget: "빠른 메뉴 닫기",
   EscapePlacementFailed: "빠른 메뉴 배치 실패",

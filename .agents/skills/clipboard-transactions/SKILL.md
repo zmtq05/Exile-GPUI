@@ -9,7 +9,7 @@ description: "Model-check Exile-GPUI's clipboard transactions with TLA+/TLC: sna
 
 | Invariant | Promise | Harm if broken |
 |---|---|---|
-| `NeverClobberExternalClipboard` | Our publish, rollback, or restore never destroys a clipboard value that another process, `TextInput` `write_text`, or the app's PoB copy wrote after our snapshot. | The user's fresh copy (or a copied PoB code) silently turns back into the old clipboard content. |
+| `NeverClobberExternalClipboard` | Our publish, rollback, or restore never destroys a clipboard value that another process, `TextInput` `write_text`, or the app's PoB copy wrote after our snapshot. A queued `PasteWorker::write` never destroys one written after the player asked for it. | The user's fresh copy (or a copied PoB code) silently turns back into the old clipboard content, or into a map summary or item level. |
 | `NoDuplicatePasteAfterDelivery` | The payload key (V or C) reaches the game at most once per request. Once V reached the game, `perform` reports `Done`, even if the run was later cancelled or blocked. | The game gets the paste twice, or the UI reports a failure for text the game already received. |
 | `CancelledCopyReportsCancelled` | A copy that was cancelled before `process` classified it always reports `CopyCancelled`, even when the copy itself succeeded or failed. | A copy cancelled by leaving the game still opens a menu for the item, or shows a copy error. |
 | `NoStuckSyntheticKeys` | When a key run returns (`restoring`, `polling`, `reading`, `done`), no key this run pressed is still down. | Ctrl stays down in the game, so later user input becomes Ctrl+key shortcuts. |
@@ -17,29 +17,30 @@ description: "Model-check Exile-GPUI's clipboard transactions with TLA+/TLC: sna
 
 ## Coverage record
 
-- **Sync commit:** `74a9590a`
+- **Sync commit:** `59d55676`
 - **Covered code → model action:**
   - `crates/platform/src/clipboard/snapshot.rs` `Saved::capture_between`, `capture_open` (private content → `Saved::private()`) → `Save`
-  - `crates/platform/src/clipboard/transaction.rs` `set_private_text_if_sequence`, `replace`, `roll_back` → `Publish`; `restore_if_unchanged`, `is_current_text`, `restore_when_current` → `PasteRestoreGuard` / `PasteRestore`; `restore_if_sequence` → `CopyRestore`
-  - `crates/platform/src/clipboard/win32.rs` `Clipboard::finish_write` (close, relock, owner + handle check, `OUR_SEQUENCE` store) → `FinishWrite`
+  - `crates/platform/src/clipboard/transaction.rs` `set_private_text_if_sequence`, `replace`, `roll_back` → `Publish`; `restore_if_unchanged`, `is_current_text`, `restore_when_current` → `PasteRestoreGuard` / `PasteRestore`; `restore_if_sequence` → `CopyRestore`; `restore_saved` → `RestoreSaved`
+  - `crates/platform/src/clipboard/win32.rs` `Clipboard::finish_write` (close, relock, owner + handle check, `OUR_SEQUENCE` store) → `FinishWrite`; `finish_restore` (close, relock, owner check, number or `None`) → `FinishRestore`
   - `crates/platform/src/clipboard/mod.rs` `OUR_WRITE`, `OUR_SEQUENCE`, `is_our_current_write`, `matches_write_sequence`, `read_text_with_sequence` → `ourWrite`, `ourSeq`, `PasteRestoreGuard`, `CopyRead`
-  - `crates/platform/src/send.rs` `run_steps` (키 누름 직전 수정키 재검사는 모델 밖), `release_held` (`is_final_release`, `RELEASE_RETRIES`), `run_paste` (`sent_v`), `run_copy` (`sent_c`) → `SendStep`, `SendDone`, `Release`
-  - `crates/app/src/paste.rs` `publish`, `perform` (`delivered` before `Blocked` before `cancel`), `perform_copy` (`seq0`, `observed_seq`, owner == game pid or ownerless item text while the game is foreground, `CopyReject`, `wait_copy` retry), `process` (reads `cancel` after the run: a delivered paste stays `Done`, a cancelled copy is always `CopyCancelled`), `retry_restore`, `Win32Backend::send` / `send_copy` `still_ok`, `PasteWorker::set_foreground` → `Publish`, `PasteResult`, `CopyGate`, `CopyPoll`, `CopyRead`, `FinishCopy`, `StillOk`, `LoseForeground`. `cancel_view_requests`는 복사·검색·구매만 취소한다. 복원 실패는 취소·복사 결과와 별도로 알린다.
+  - `crates/platform/src/send.rs` `run_steps` (키 누름 직전에 수정키가 눌려 있으면 취소하며, `RequestCancel`과 결과가 같다), `release_held` (`is_final_release`, `RELEASE_RETRIES`), `run_paste` (`sent_v`), `run_copy` (`sent_c`) → `SendStep`, `SendDone`, `Release`
+  - `crates/app/src/paste.rs` `publish`, `perform` (`delivered` before `Blocked` before `cancel`), `perform_copy` (`seq0`, `observed_seq`, owner == game pid or ownerless item text while the game is foreground, `CopyReject`, `wait_copy` retry), `process` (reads `cancel` after the run: a delivered paste stays `Done`, a cancelled copy is always `CopyCancelled`), `retry_restore`, `Win32Backend::send` / `send_copy` `still_ok`, `PasteWorker::set_foreground` → `Publish`, `PasteResult`, `CopyGate`, `CopyPoll`, `CopyRead`, `FinishCopy`, `StillOk`, `LoseForeground`, `RequestCancel`. `cancel_view_requests`는 복사·검색·구매만 취소한다. 자동 검색·구매의 `current` 검사가 거짓이 되는 것도 `RequestCancel`로 본다. 복원 실패는 취소·복사 결과와 별도로 알린다.
+  - `crates/app/src/paste.rs` `PasteWorker::write` (number read at the click), `State::advance_writes` (called after the capture, publish, and restore), `perform_write` → `ClickWrite`, `QueueWrite`, `AdvanceWrites`, `WriteSave`, `WritePublish`
   - `crates/app/src/app/slots.rs` `CharacterEvent::CopyPob` (`set_private_text_if_sequence` on the background executor) → `PobWrite`
   - `crates/app/src/ui/text_input.rs` `TextInputClipboard`, `copy_selection(cut)` after the joined-line check, `paste` / `finish_paste`, `watch_clipboard_focus`, `clipboard_edit_is_current`, `notify_edit`, `edit` / `insert` / `fitting` (a result that does not fit leaves the text and the revision alone) → `TiStart`, `TiUserEdit`, `TiBlur`, `TiWorker`, `TiApply`
 - **Spec:** `.agents/skills/clipboard-transactions/spec/ClipboardTransactions.tla`
-- **Configs:** `spec/ClipboardTransactions.cfg` (all three scenarios, 7,084 states), `spec/ClipboardTransactionsFlow.cfg` (paste and text only, no PoB writer, 580 states, the smaller config)
+- **Configs:** `spec/ClipboardTransactions.cfg` (all three scenarios, 195,505 states), `spec/ClipboardTransactionsFlow.cfg` (paste and text only, no PoB writer or queued write, 1,185 states, the smaller config)
 - **View:** `spec/view.mjs`
 
 Move the sync commit forward only after you confirm that the spec still describes every covered function at the new commit.
 
 ## Does my change touch this?
 
-Yes if the diff changes any covered function above, the order of checks in `perform` / `perform_copy` / `publish`, the `still_ok` closures, what `Saved::capture_open` treats as private, the `OUR_WRITE` / `OUR_SEQUENCE` stores, or adds a new caller that writes the clipboard while a paste may be in flight.
+Yes if the diff changes any covered function above, the order of checks in `perform` / `perform_copy` / `publish`, the `still_ok` closures, what `Saved::capture_open` treats as private, the `OUR_WRITE` / `OUR_SEQUENCE` stores, which numbers `advance_writes` follows, or adds a new caller that writes the clipboard while a paste may be in flight.
 
 ## How to run
 
-Read every result with the pstack `/statechart` skill. Point it at `spec/ClipboardTransactions.tla` with `spec/view.mjs` and a new `--out` folder outside the repo. Run it once on the default config, which checks every rule but is too large to draw, and once with `spec/ClipboardTransactionsFlow.cfg`. Flow is also over the 500-state chart budget. To draw the chart, use a scratch copy of the Flow config with `Scenarios = {"paste"}` (461 states).
+Read every result with the pstack `/statechart` skill. Point it at `spec/ClipboardTransactions.tla` with `spec/view.mjs` and a new `--out` folder outside the repo. Run it once on the default config, which checks every rule but is too large to draw, and once with `spec/ClipboardTransactionsFlow.cfg`. Flow is also over the 500-state chart budget. To draw the chart, use a scratch copy of the Flow config with `Scenarios = {"paste"}` and `ExtWrites = 0` (264 states).
 
 Direct TLC check (`tla2tools.jar` 2.19, Temurin Java 25), from the repo root:
 
@@ -49,7 +50,7 @@ java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -metadir "$env:TEMP\clipboar
 java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -metadir "$env:TEMP\clipboard-transactions-flow" -config ClipboardTransactionsFlow.cfg ClipboardTransactions.tla
 ```
 
-Run TLC from the `spec` folder: given a full path with `-config`, TLC 2.19 reports `File not found`. Keep `-metadir` outside the repo so no `states/` folder lands in the checkout. Expected result at the sync commit: `No error has been found`, 7,084 distinct states for the default config and 580 for Flow.
+Run TLC from the `spec` folder: given a full path with `-config`, TLC 2.19 reports `File not found`. Keep `-metadir` outside the repo so no `states/` folder lands in the checkout. Expected result at the sync commit: `No error has been found`, 195,505 distinct states at depth 21 for the default config and 1,185 for Flow.
 
 ## Status at sync commit
 
@@ -61,6 +62,10 @@ Guard mutations, each a one-line change to the spec, run with the default config
 |---|---|
 | Restore without any guard (`restore_saved` without `restore_when_current` / `is_current_text`) | `NeverClobberExternalClipboard` fails in 8 states |
 | Publish without the saved-sequence check (`set_private_text_if_sequence` ignores `saved_seq`) | `NeverClobberExternalClipboard` fails in 4 states: save, foreign write, publish |
+| Queued write ignores the number it was asked at (`perform_write` without `expected != opened`), or publishes without the saved-sequence check | `NeverClobberExternalClipboard` fails in 7 states |
+| The number is read again when the request is queued | `NeverClobberExternalClipboard` fails in 7 states |
+| `advance_writes` moves every queued write, not only those in `from` | `NeverClobberExternalClipboard` fails in 8 states |
+| `finish_restore` returns the number without the owner check | `NeverClobberExternalClipboard` fails in 13 states: a foreign write lands in the close/relock gap, and the queued write follows its number |
 | Copy read accepts any owned content (no `owner == Some(pid)`) | `NeverClobberExternalClipboard` fails |
 | Ownerless content accepted without the item check (`looks_like_kakao_item`) | `NeverClobberExternalClipboard` fails: an ownerless foreign write lands after our Ctrl+C and the restore overwrites it |
 | Ownerless item text accepted without the foreground check | passes. Within the model the foreground check is a second guard; it only narrows the time in which another program's write could be taken for the game's. |
@@ -79,12 +84,12 @@ Known behaviour that the model shows but does not assert: `Saved::capture_open` 
 ## Bounds and assumptions
 
 - Kakao PoE1 writes item text with no owner window (`GetClipboardOwner` == NULL; owner report 2026-12-19). `GameWrite` is owned by the game or ownerless item text. `ExtWrite` is owned by another process or ownerless text that does not start with the Kakao item header (`아이템 종류:`, `아이템 희귀도:`, name, then a `--------` line). `ForeignOwnerlessItems = FALSE` in both configs assumes no other program writes ownerless PoE item text in the short wait after our Ctrl+C.
-- One request per behaviour: `paste` (search / purchase `perform`), `copy` (`perform_copy`), or `text`. Foreign writes ≤ 1, PoB writes ≤ 1, text edits ≤ 1, one blur.
+- One request per behaviour: `paste` (search / purchase `perform`), `copy` (`perform_copy`), or `text`. At most one `Request::Write` waits behind it. Foreign writes ≤ 1, PoB writes ≤ 1, text edits ≤ 1, one blur.
 - Key steps are reduced to the payload chord Ctrl↓ V|C↓ V|C↑ Ctrl↑. The Ctrl+F / Delete prefix of `paste_steps` uses the same `run_steps` code.
-- The model treats each `Clipboard::open()` section as one atomic step, because the OS lock excludes other writers. The close/relock gap in `finish_write` is a separate step, so foreign writes can land in it.
-- Identity plus text compare are modeled as "current content is our write object". Sequence numbers increase by one per write.
+- The model treats each `Clipboard::open()` section as one atomic step, because the OS lock excludes other writers. The close/relock gaps in `finish_write` and `finish_restore` are separate steps, so foreign writes can land in them.
+- Identity plus text compare are modeled as "current content is our write object". Sequence numbers increase by one per write, and by one more when a capture reads delay-rendered content while a write waits.
 - `release_held` retries are collapsed into one step that succeeds unless `PermanentReleaseFailure`.
-- **Not covered:** `perform_chat` / `ChatRun::Stranded { v_down_sent }` (shares `run_steps`, not modeled). A game that disconnects during the send: `process` then reports `InputBlocked` as `Cancelled`, checked by `a_block_from_a_game_that_is_gone_does_not_warn_about_elevation` in `crates/app/tests/paste.rs`. The paste queue, wheel mode changes, and purchase-area cancellation (seen only as `cancel`). Timing: the 120 ms sleep, polling deadlines, and when the game actually reads the clipboard after V↓. A foreign write between `still_ok` and `SendInput(V↓)` can make the game paste foreign text, and nothing here checks that. `perform_write`. IME composition, ordered reads, failed paste warnings and deferred Enter in `TextInput`. Which colours a multi-line paste restores: `CopiedText` keeps the last copied text with its clipboard sequence, and `insert_pasted` uses it only when both the sequence and the text match, so a stale record can lose colours but cannot insert other text.
+- **Not covered:** `perform_chat` / `ChatRun::Stranded { v_down_sent }` (shares `run_steps`, not modeled). A game that disconnects during the send: `process` then reports `InputBlocked` as `Cancelled`, checked by `a_block_from_a_game_that_is_gone_does_not_warn_about_elevation` in `crates/app/tests/paste.rs`. The paste queue, wheel mode changes, and purchase-area cancellation (seen only as `cancel`). Timing: the 120 ms sleep, polling deadlines, and when the game actually reads the clipboard after V↓. A foreign write between `still_ok` and `SendInput(V↓)` can make the game paste foreign text, and nothing here checks that. A queued write that is skipped although only the worker changed the clipboard: the player sees `WriteSkipped` and loses nothing. Two queued writes, or one queued behind a chat command. `hold_lcontrol` / `release_lcontrol`. IME composition, ordered reads, failed paste warnings and deferred Enter in `TextInput`. Which colours a multi-line paste restores: `CopiedText` keeps the last copied text with its clipboard sequence, and `insert_pasted` uses it only when both the sequence and the text match, so a stale record can lose colours but cannot insert other text.
 
 ## Reading a failure
 

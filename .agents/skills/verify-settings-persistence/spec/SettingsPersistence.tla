@@ -4,10 +4,10 @@
  * SettingsStore, restart apply, search-list saves, the close warning, quit
  * draining, and the hold that discards unsaved search edits.
  *
- * 74a9590a를 기준으로, 2f7fbebc 위 설정 통합 변경의 재시작 조건과 창 초안을 반영했다.
+ * 59d55676을 기준으로 한다.
  *   - crates/app/src/ui/character_settings.rs, settings_window/timer_list.rs (닫기 전 제출과 미등록 입력)
- *   - crates/app/src/ui/settings_window/mod.rs (request_close, warn_before_close, has_unsaved_edits, blocks_external_restart, discard_and_close)
- *   - crates/app/src/ui/settings_window/persistence.rs (commit, save_finished, use_file_list, commit_search, save_search_pending, apply_live, begin_quit)
+ *   - crates/app/src/ui/settings_window/{mod,qol}.rs (request_close, warn_before_close, has_unsaved_edits, blocks_external_restart, has_retained_input, discard_and_close)
+ *   - crates/app/src/ui/settings_window/persistence.rs (commit, save_finished, use_file_list, withdraw_typing, commit_search, save_search_pending, apply_live, begin_quit)
  *   - crates/app/src/ui/settings_window/{messages,page_hold,frame}.rs (닫기 경고, 길게 누르기)
  *   - crates/app/src/ui/settings_edit/{state,apply,datapack_row}.rs (commit_edits, sync, can_restart, revert_edits)
  *   - crates/app/src/ui/settings_edit/search/{mod,actions,render}.rs (commit_search_edits, save_finished, footer)
@@ -113,14 +113,14 @@ LifecycleInit ==
      live |-> "idle", watchedLive |-> FALSE,
      lateLive |-> FALSE, lostDraft |-> FALSE, staleClosed |-> FALSE,
      unexpectedClose |-> FALSE, falseWarning |-> FALSE, restartDuringQuit |-> FALSE,
-     externalRestart |-> FALSE, warnedWhileApplying |-> FALSE]
+     externalRestart |-> FALSE, gameSwitch |-> FALSE, warnedWhileApplying |-> FALSE]
 
 LifecycleTypeOK ==
     /\ life.phase \in {"off", "running", "draining", "done"}
     /\ life.id \in 0..2
     /\ life.lastId \in 0..2
     /\ life.closeId \in 0..2
-    /\ life.edit \in {"clean", "restartValue", "invalid", "fileError", "listDraft", "searchDirty"}
+    /\ life.edit \in {"clean", "restartValue", "invalid", "fileError", "listDraft", "offDraft", "searchDirty"}
     /\ life.armed \in BOOLEAN
     /\ life.apply \in {"idle", "typing", "saving", "failed", "restarting", "restartFailed"}
     /\ life.restart \in BOOLEAN        \* ApplyState::Saving.restart.is_some()
@@ -142,6 +142,7 @@ LifecycleTypeOK ==
     /\ life.falseWarning \in BOOLEAN
     /\ life.restartDuringQuit \in BOOLEAN
     /\ life.externalRestart \in BOOLEAN
+    /\ life.gameSwitch \in BOOLEAN
     /\ life.warnedWhileApplying \in BOOLEAN
 
 Running == life.phase = "running" /\ UNCHANGED holdVars
@@ -176,17 +177,18 @@ NoteDone ==
          life' = [life EXCEPT !.note = result]
 
 \* 바로 저장할 수 없는 편집. 재시작이 필요한 폴더, 잘못된 글, 추가 전 입력, 저장하지 못하는 검색 편집이다.
+\* offDraft는 입력한 뒤 기능을 꺼서 칸에 남은 글이다. 닫기와 직접 재시작은 막지 않는다.
 EditSettings ==
     /\ Running
     /\ CanEdit /\ ~Applying /\ life.edit = "clean"
-    /\ \E edit \in {"restartValue", "invalid", "listDraft", "searchDirty"}:
+    /\ \E edit \in {"restartValue", "invalid", "listDraft", "offDraft", "searchDirty"}:
         life' = [life EXCEPT !.edit = edit]
 
 \* 값을 직접 고치거나 추가 전 입력을 비운다.
 ResolveEdit ==
     /\ Running
     /\ CanEdit /\ ~Applying /\ ~life.restartDraft
-    /\ life.edit \in {"restartValue", "invalid", "listDraft", "searchDirty"}
+    /\ life.edit \in {"restartValue", "invalid", "listDraft", "offDraft", "searchDirty"}
     /\ life' = [life EXCEPT !.edit = "clean", !.restartOwed = FALSE]
 
 \* 저장하지 못한 폴더를 고치면 commit_edits가 forget_restart_draft를 부른다.
@@ -221,6 +223,18 @@ TypingPause ==
     /\ Running
     /\ life.apply = "typing"
     /\ life' = [life EXCEPT !.apply = "saving", !.restart = FALSE, !.next = "none"]
+
+\* 치던 칸의 글이 잘못되면 withdraw_typing이 아직 쓰지 않은 앞부분만 거두고, 글은 창에 남는다.
+\* 다른 칸의 편집(others)이 남아 있으면 저장은 예정대로 간다. 쓰기 시작한 값은 거두지 않는다.
+WithdrawTyping ==
+    /\ Running
+    /\ CanEdit /\ ~Applying /\ life.edit = "clean"
+    /\ life.apply = "typing" \/ (life.apply = "saving" /\ life.next # "none")
+    /\ \E others \in BOOLEAN:
+        life' = [life EXCEPT !.edit = "invalid",
+                     !.unsaved = life.apply = "saving" \/ others,
+                     !.next = IF others THEN @ ELSE "none",
+                     !.apply = IF @ = "typing" /\ ~others THEN "idle" ELSE @]
 
 \* restart_to_apply는 can_restart를 다시 확인하고, commit은 즉시 반영 설정이나 검색 목록의 저장이 끝나지 않았거나 실패하면 거절한다.
 \* 재시작에 실패한 뒤에는 고친 값이 없어도 다시 누를 수 있다.
@@ -465,12 +479,20 @@ StoreBlocksRestart ==
     \/ life.search # "none" \/ life.searchFailed
     \/ life.apply \in {"typing", "saving", "failed"}
 
-\* 수동 재시작과 게임 전환의 공통 조건만 다룬다. 게임 전환 전용 입력·슬롯 검사는 제외한다. 업데이트 자동
+\* allow_external_restart를 쓰는 수동 재시작. 업데이트 자동
 \* 재시작은 열린 설정 창과 상태를 따로 확인한다. 창이 닫힌 뒤에도 메모와 알람의 최신 저장이 끝나야 재시작한다.
 ExternalRestart ==
     /\ Running
     /\ ~StoreBlocksRestart /\ (life.id = 0 \/ ~CloseBlocked) /\ life.note = "saved"
     /\ life' = [Draining EXCEPT !.externalRestart = TRUE]
+
+\* allow_game_switch. 사용자가 누르지 않은 재시작이므로 끈 기능의 칸에 남은 글도 기다린다.
+\* 빠른 메모 창, 붙여넣기 대기와 슬롯 검사는 제외한다.
+GameSwitch ==
+    /\ Running
+    /\ ~StoreBlocksRestart /\ (life.id = 0 \/ ~CloseBlocked) /\ life.note = "saved"
+    /\ life.edit # "offDraft"  \* has_retained_input
+    /\ life' = [Draining EXCEPT !.externalRestart = TRUE, !.gameSwitch = TRUE]
 
 \* 업데이트 줄의 지금 재시작(restart_to_update). 코디네이터가 RestartStarted를 받아 종료한다.
 RestartToUpdate ==
@@ -511,6 +533,7 @@ Next ==
     \/ LoadFileError
     \/ CommitSetting
     \/ TypingPause
+    \/ WithdrawTyping
     \/ ApplyEdit
     \/ ApplySaved
     \/ ApplySavedExceptList
@@ -535,6 +558,7 @@ Next ==
     \/ FailLiveWrite
     \/ QuitAndCloseSettings
     \/ ExternalRestart
+    \/ GameSwitch
     \/ RestartToUpdate
     \/ FinishDrain
     \/ LifecycleDone
@@ -592,11 +616,11 @@ NoConcurrentApplyAndSearchSave ==
 NoSearchSaveStartedWhileRestarting ==
     life.apply = "restarting" => life.search = "none"
 
-\* 저장되지 않은 편집이 어디에도 없는 상태
+\* 저장되지 않은 편집이 어디에도 없는 상태. 끈 기능의 칸에 남은 글은 사용자가 고른 재시작에서 버린다.
 NothingUnsaved ==
     /\ ~life.unsaved /\ ~life.restartOwed /\ ~life.restartDraft /\ life.note = "saved"
     /\ ~life.searchUnsaved /\ life.search = "none" /\ ~life.searchFailed
-    /\ life.edit \in {"clean", "fileError"}
+    /\ life.edit \in {"clean", "fileError", "offDraft"}
 
 LiveSafeAtRestart ==
     [][ ((~life.externalRestart /\ life'.externalRestart) \/
@@ -605,6 +629,9 @@ LiveSafeAtRestart ==
 
 SafeExternalRestart ==
     life.externalRestart => (life.apply \in {"idle", "restartFailed"} /\ NothingUnsaved)
+
+GameSwitchKeepsRetainedInput ==
+    life.gameSwitch => life.edit \in {"clean", "fileError"}
 
 RestartKeepsUnsavedEdits ==
     (life.phase = "running" /\ life.apply = "restarting") => NothingUnsaved

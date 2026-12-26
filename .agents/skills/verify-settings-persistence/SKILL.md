@@ -23,18 +23,19 @@ description: "Verify Exile-GPUI immediate settings saves, restart apply, search-
 | `SavingApplyRetainsSubmittedDraft` | The submitted draft remains available while the apply write is in flight, even if the window closes. |
 | `LiveSafeAtRestart` | 즉시 반영 설정을 저장 중이거나 저장에 실패한 동안에는 설정 적용, 수동 재시작, 게임 전환, 업데이트 재시작을 시작하지 않는다. |
 | `SafeExternalRestart` | 수동 재시작, 게임 전환, 업데이트 자동 재시작은 편집 중인 초안과 창을 닫은 뒤 남은 저장·재시작 요청·저장 실패를 보존한다. |
+| `GameSwitchKeepsRetainedInput` | 다른 게임이 켜져 저절로 재시작할 때는 끈 기능의 칸에 남은 글도 보존한다. 직접 닫거나 재시작할 때는 그 글이 막지 않는다. |
 
 일반 닫기와 트레이·메뉴 종료는 열린 창에서 같은 경고 조건을 쓴다. 모델은 경고 전이와 일반 닫기 결과를 검사한다.
 
 ## Coverage Record
 
-- 기준 커밋은 `74a9590a`다. `2f7fbebc` 위 설정 통합 변경에서 다음 재시작 조건과 창 초안을 추가로 대조했다.
+- 기준 커밋은 `59d55676`이다.
 - 설정 창은 값을 바꿀 때마다 `settings_edit/state.rs`의 `commit_edits`로 저장할 수 있는 값을 `settings_window/persistence.rs`의 `SettingsStore::commit`에 맡긴다. 창에는 재시작이 필요한 폴더, 오류가 있는 값과 아직 제출하지 않은 입력이 남는다. `ui/pending_settings.rs`의 `committable`, `rebase`, `restore_restart_values`가 저장할 값과 남길 값을 나눈다.
-- `persistence.rs`의 `save_wanted`와 `save_finished`는 저장하는 동안 맡은 편집을 이어서 저장한다. `use_file_list`와 `finish_list_choice`는 충돌한 목록을 파일 값으로 되돌린다. `settings_edit/apply.rs`의 `can_restart`와 `restart_to_apply`는 재시작이 필요한 값을 함께 저장한다. `settings_edit/datapack_row.rs`의 업데이트 줄은 `restart_to_update`를 부른다. 설정 저장 중에도 메모나 알람을 바꿀 수 있다. 저장 완료 때 `QolModel::blocks_restart`가 참이거나 메모 편집기에 거절된 초안이 있으면 설정만 적용한다.
+- `persistence.rs`의 `save_wanted`와 `save_finished`는 저장하는 동안 맡은 편집을 이어서 저장한다. `use_file_list`와 `finish_list_choice`는 충돌한 목록을 파일 값으로 되돌린다. `withdraw_typing`은 치던 칸의 글이 잘못되면 아직 쓰지 않은 앞부분만 거둔다. `settings_edit/apply.rs`의 `can_restart`와 `restart_to_apply`는 재시작이 필요한 값을 함께 저장한다. `settings_edit/datapack_row.rs`의 업데이트 줄은 `restart_to_update`를 부른다. 설정 저장 중에도 메모나 알람을 바꿀 수 있다. 저장 완료 때 `QolModel::blocks_restart`가 참이거나 메모 편집기에 거절된 초안이 있으면 설정만 적용한다.
 - 검색 목록은 `settings_edit/search/mod.rs`의 `commit_search_edits`와 `save_search`가 `commit_search`에 맡기고 `save_search_pending`이 쓴다. 저장에 실패한 목록은 `search_failed`에 남는다. `ReadyState::restore`는 실패했던 덮어쓰기를 복구해도 사용자가 다시 확인하기 전에는 자동 저장하지 않는다.
 - 즉시 반영 설정은 `settings_window/sections.rs`의 `update_live`와 `character_settings.rs`가 `apply_live`에 맡긴다. `save_pending`에서 쓰기 전후 버전을 대조한다.
 - 닫기는 `settings_window/mod.rs`의 `request_close`, `warn_before_close`, `has_unsaved_edits`, `discard_and_close`, `settings_window/messages.rs`의 경고 단추, `frame.rs`의 `close_armed` 정리, `settings_edit/state.rs`의 `has_unsaved_settings`와 `list_draft_key`, `settings_window/map_notes.rs`의 새 메모 초안, `character_settings.rs`의 추적 이름 제출·조합·거절, `settings_window/timer_list.rs`의 이름과 시간, `app/settings_door.rs`의 `finish_close`를 확인한다.
-- 적용 버튼과 저장소는 `has_unsaved_live_or_search`로 즉시 반영 설정과 정규식의 미완료·실패를 확인한다. 적용 중 새 저장이 남으면 폴더를 저장해도 재시작은 보류한다. 저장소는 재시작 직전에 `QolModel::has_unsaved`와 메모 편집기의 초안도 다시 본다. 외부 재시작은 `SettingsWindow::allow_external_restart`, `SettingsStore::blocks_external_restart`와 `QolModel::has_unsaved`를 확인한다. 창이 닫혀도 최신 메모·알람 저장이 대기 중이거나 실패하면 수동 재시작, 게임 전환과 업데이트 자동 재시작을 미룬다. `coordinator/attachment.rs`와 `coordinator/menu/commands.rs`가 열린 창, 설정 저장소와 메모·알람의 최신 저장 응답을 함께 본다. `coordinator/lifecycle.rs`의 `update_restart_blockers`는 설정 저장소와 함께 `coordinator/panels.rs`의 `any_user_window`로 열린 창을 확인하고, `UpdateRestartBlockers::is_blocked`는 메모·알람 저장과 빠른 메모 입력을 확인한다. `lifecycle.rs`의 `graceful_quit`은 `begin_quit`으로 저장 작업을 회수하고 창을 닫은 뒤 처음으로 대기한다.
+- 적용 버튼과 저장소는 `has_unsaved_live_or_search`로 즉시 반영 설정과 정규식의 미완료·실패를 확인한다. 적용 중 새 저장이 남으면 폴더를 저장해도 재시작은 보류한다. 저장소는 재시작 직전에 `QolModel::has_unsaved`와 메모 편집기의 초안도 다시 본다. 외부 재시작은 `SettingsWindow::allow_external_restart`, `SettingsStore::blocks_external_restart`와 `QolModel::has_unsaved`를 확인한다. 창이 닫혀도 최신 메모·알람 저장이 대기 중이거나 실패하면 수동 재시작, 게임 전환과 업데이트 자동 재시작을 미룬다. `coordinator/attachment.rs`와 `coordinator/menu/commands.rs`가 열린 창, 설정 저장소와 메모·알람의 최신 저장 응답을 함께 본다. 게임 전환은 `attachment.rs`의 `allow_game_switch`가 `settings_window/qol.rs`의 `has_retained_input`까지 확인한다. `coordinator/lifecycle.rs`의 `update_restart_blockers`는 설정 저장소와 함께 `coordinator/panels.rs`의 `any_user_window`로 열린 창을 확인하고, `UpdateRestartBlockers::is_blocked`는 메모·알람 저장과 빠른 메모 입력을 확인한다. `lifecycle.rs`의 `graceful_quit`은 `begin_quit`으로 저장 작업을 회수하고 창을 닫은 뒤 처음으로 대기한다.
 - 길게 누르기는 `search/render.rs`의 `footer`, `settings_window/page_hold.rs`, `ui/widgets/hold_confirm.rs`에서 확인한다. CSV 재시도는 `slot-persistence`가 검증한다.
 - **Files:** `spec/SettingsPersistence.tla` with `SettingsPersistence.cfg` for the full audit and `SettingsPersistenceFlow.cfg` for the main-flow chart. Both use `spec/view.mjs`.
 - `SettingsNotHiddenWithoutBlocked` lives in the sibling `verify-coordinator-lifecycle` check and covers calibration window hiding.
@@ -44,6 +45,8 @@ description: "Verify Exile-GPUI immediate settings saves, restart apply, search-
 - `88b14174`가 저장할 값을 창의 초안에서 저장소로 옮겼다. 창을 닫아도 맡긴 저장은 끝나므로 경고하지 않는다. 대신 일반 설정의 저장 실패와 `search_failed`는 닫기 경고 대상이다(`56653566`).
 - 같은 커밋부터 `busy`는 재시작하지 않는 설정 저장과 검색 저장의 겹침을 막지 않는다. 두 저장은 다른 파일을 쓰고 `file_write`로 순서를 지킨다. `NoConcurrentApplyAndSearchSave`는 재시작 적용만 검사한다.
 - `0dc31e7d`가 두 번 눌러 확정하는 확인을 없애 `AtMostOneSearchModal`이 가리키던 상태가 사라졌다. `64254eb7`부터 다시 읽기와 처음으로 되돌리기는 저장하지 않은 편집이 있을 때 길게 눌러야 하며, `UnsavedSearchDiscardNeedsHold`가 이를 검사한다.
+
+- `bbfb392d`와 `19897387`부터 끈 기능의 칸에 남은 글은 닫기, 종료와 직접 재시작을 막지 않는다. `NothingUnsaved`가 이 글(`offDraft`)을 허용한다. `4e4e9065`는 게임 전환만 이 글을 기다리게 했고 `GameSwitchKeepsRetainedInput`이 이를 검사한다.
 
 ### 설정과 종료 동기화
 
@@ -57,10 +60,10 @@ TLC 2.19 (rev 5a47802), Temurin 25, one worker, fingerprint 0. Depth includes th
 
 | Run | Generated / distinct states | Depth | Exit |
 | --- | ---: | ---: | --- |
-| Full config | 591,599 / 47,148 | 19 | TLC 0 |
+| Full config | 673,067 / 52,815 | 19 | TLC 0 |
 | Flow config | 93 / 45 | 8 | TLC 0 |
 
-The recorded mutation runs used the full config with only the named rule. All model changes were made in scratch copies. TLC exits 12 for an invariant and 13 for an action property. 목록 충돌에 대한 세 줄은 즉시 반영 설정 실패를 추가하기 전 기록이고, 그 이전 줄은 `ApplySavedExceptList`와 `UseFileList`를 넣기 전 모델의 기록이다.
+The recorded mutation runs used the full config with only the named rule. All model changes were made in scratch copies. TLC exits 12 for an invariant and 13 for an action property. 상태 수는 마지막 일곱 줄만 지금 모델의 기록이다. 목록 충돌에 대한 세 줄은 즉시 반영 설정 실패를 추가하기 전 기록이고, 그 이전 줄은 `ApplySavedExceptList`와 `UseFileList`를 넣기 전 모델의 기록이다.
 
 | Mutation | Checked rule | Distinct states | Depth | TLC exit |
 | --- | --- | ---: | ---: | ---: |
@@ -111,6 +114,13 @@ The recorded mutation runs used the full config with only the named rule. All mo
 | Restart while a list conflict remains | `RestartKeepsUnsavedEdits` | 75 | 4 | 12 |
 | Forget a conflicting list after saving the rest | `AcceptedEditsStayRecoverable` | 75 | 4 | 12 |
 | Forget the other drafts when the file's list is used | `AcceptedEditsStayRecoverable` | 264 | 5 | 12 |
+| Forget the other drafts when typing is withdrawn | `AcceptedEditsStayRecoverable` | 94 | 4 | 12 |
+| Withdraw a value that is already being written | `AcceptedEditsStayRecoverable` | 388 | 5 | 12 |
+| Withdraw typing during restart apply | `RestartKeepsUnsavedEdits` | 1,247 | 6 | 12 |
+| Switch games over text left in a disabled feature | `GameSwitchKeepsRetainedInput` | 69 | 4 | 12 |
+| Switch games over an open draft | `SafeExternalRestart` | 47 | 4 | 12 |
+| Switch games without the store check | `SafeExternalRestart` | 101 | 4 | 12 |
+| Switch games while a note save is pending | `SafeExternalRestart` | 85 | 4 | 12 |
 
 `NoLiveSaveEscapesQuitDrain` checks late live changes and unfinished writes. `SettingsClosedForDrain` separately checks that the coordinator removed the window before draining.
 
@@ -149,14 +159,15 @@ The flow configuration explores one window, one representative restart-only chan
 ## Bounds and assumptions
 
 - The full config explores two independent projections. One tracks the hold that discards unsaved search edits. The other tracks settings, search and live saves, close warnings, restarts and quit draining, with two window IDs, one pending close event and one representative window-held edit kind at a time. The projections do not establish cross-projection interleaving properties.
-- 창에만 남는 편집은 종류마다 대표 하나로 본다. `listDraft`는 추가 전 목록 입력과 묶음을 찾지 못한 채팅 명령, 메모 편집기의 미제출 초안, 맵 기록이 켜져 있을 때의 새 맵 메모, 알람이 켜져 있을 때의 추가 전 알람, 제출되지 않은 추적 이름을 나타낸다. 즉시 반영 설정 저장 실패는 failed로 남고, 재시도는 ChangeLiveSetting으로 나타낸다. 이미 큐에 보낸 메모와 알람의 저장 대기·실패는 창 밖에서도 `note`에 남는다. 저장하는 동안 여러 번 맡은 편집은 마지막 종류만 남긴다. 여러 종류의 초안을 동시에 편집하는 상황과 저장 중 입력 이벤트의 전체 순서, 종료 중 작업 핸들을 가져가는 개별 단계는 생략했다.
+- 창에만 남는 편집은 종류마다 대표 하나로 본다. `listDraft`는 추가 전 목록 입력과 묶음을 찾지 못한 채팅 명령, 메모 편집기의 미제출 초안, 맵 기록이 켜져 있을 때의 새 맵 메모, 알람이 켜져 있을 때의 추가 전 알람, 제출되지 않은 추적 이름을 나타낸다. `offDraft`는 입력한 뒤 기능을 꺼서 남은 맵 메모와 알람 글을 나타낸다. 즉시 반영 설정 저장 실패는 failed로 남고, 재시도는 ChangeLiveSetting으로 나타낸다. 이미 큐에 보낸 메모와 알람의 저장 대기·실패는 창 밖에서도 `note`에 남는다. 저장하는 동안 여러 번 맡은 편집은 마지막 종류만 남긴다. 여러 종류의 초안을 동시에 편집하는 상황과 저장 중 입력 이벤트의 전체 순서, 종료 중 작업 핸들을 가져가는 개별 단계는 생략했다.
+- 재시작 적용을 저장하는 동안에는 거절된 메모만 새 초안으로 생긴다고 가정한다. 실제로는 이 짧은 동안 맵 메모, 알람, 추적 이름 칸에도 입력할 수 있고, `save_finished`는 이 글을 확인하지 않는다.
 - 다시 연 창은 진행 중인 검색 저장이 끝나야 목록을 읽지만, 모델은 그 전에도 새 검색 저장을 허용한다. 실제보다 넓은 가정이다.
 - Native window loss is an external input for stale-event verification. The single-message bound, successful opens, valid apply inputs, one worker per save type, and abstract file errors exclude queue failures, OS focus and calibration behavior, IME timing, simultaneous edit combinations, file contents, partial CSV writes, and filesystem atomicity.
 
 ## Not covered
 
 - 설정 창이 닫힌 뒤 실패한 설정·정규식·즉시 반영 설정 저장은 종료를 막지 않는다. 모델은 이때의 알림을 검사하지 않는다.
-- 프리셋 이름, 슬롯 이름, 한글 조합, 켜 둔 기능의 빠른 메모와 타이머 입력, 메모·알람 저장 대기와 실패는 외부 재시작을 막지만 모델에 없다. 게임 전환은 꺼 둔 기능을 포함한 미저장 입력과 붙여넣기 대기, 슬롯 가져오기와 저장 실패도 확인한다. 빠른 메모 입력, 메모 색 입력, 확정하지 않은 진행 조건은 닫기 경고 대상이 아니다.
+- 프리셋 이름, 슬롯 이름, 한글 조합, 켜 둔 기능의 빠른 메모 입력은 외부 재시작을 막지만 모델에 없다. 게임 전환이 따로 확인하는 붙여넣기 대기, 빠른 메모 창, 메모 색과 보관함 범위 입력, 슬롯 가져오기와 저장 실패도 모델에 없다. 빠른 메모 입력, 메모 색 입력, 확정하지 않은 진행 조건은 닫기 경고 대상이 아니다.
 - 길게 누르기의 포인터 위치와 시간 측정, 정규식 화면 밖의 길게 누르기는 확인하지 않는다.
 
 ## Maintain

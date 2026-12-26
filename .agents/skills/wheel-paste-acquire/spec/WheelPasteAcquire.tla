@@ -27,7 +27,7 @@ Bounds(entry, cursor) ==
 EmptyWheel == [epoch |-> 0, entry |-> "strings", cursor |-> Origin, list |-> FALSE]
 NoSkip == [entry |-> "strings", cursor |-> Origin]
 EmptyPopup == [id |-> 0, phase |-> "closed", native |-> FALSE, digits |-> 0,
-               backed |-> FALSE, marked |-> FALSE, checked |-> FALSE,
+               front |-> FALSE, backed |-> FALSE, marked |-> FALSE, checked |-> FALSE,
                acquired |-> FALSE, auto |-> FALSE,
                view |-> 0, area |-> 0]
 NoInput == [id |-> 0, focus |-> 0, source |-> "none"]
@@ -230,6 +230,17 @@ HandleWheelEnd ==
     /\ context' = [context EXCEPT !.ended = 0]
     /\ UNCHANGED <<popup, input>>
 
+\* menu/effects.rs recalls the map: finish_map_info_open cancels search and purchase jobs,
+\* then clears the local snapshots and the wheel. The acquire popup stays.
+RecallMap ==
+    /\ Pipeline
+    /\ ReadyForEvent /\ context.focus /\ context.changes < MaxChanges /\ context.losses = 0
+    /\ paste.lastId # 0
+    /\ context' = [context EXCEPT !.changes = @ + 1, !.hook = 0]
+    /\ jobs' = CancelJobs(LAMBDA j : TRUE)
+    /\ paste' = ClearPaste
+    /\ UNCHANGED <<popup, input, violations>>
+
 \* 가이드 화면 변경과 검색 목록 갱신 모두 검색과 구매를 취소한다. 채팅과 독립 쓰기는 모델 밖이다.
 ChangeView ==
     /\ Pipeline
@@ -283,9 +294,19 @@ PlacePopup ==
         popup' = IF success THEN [popup EXCEPT !.phase = "placed"] ELSE EmptyPopup
     /\ UNCHANGED <<context, paste, jobs, input, violations>>
 
-GrantDigits ==
+\* ShownPurchase::present checks the foreground again after the native show. Without it the
+\* window is hidden and no digit was ever published.
+RecheckFront ==
     /\ Pipeline
     /\ popup.phase = "nativeShown"
+    /\ popup' = IF context.focus THEN [popup EXCEPT !.phase = "inFront", !.front = context.focus]
+                ELSE [popup EXCEPT !.phase = "hidden", !.native = FALSE]
+    /\ UNCHANGED <<context, paste, jobs, input, violations>>
+
+\* UnpublishedPurchase::publish. The foreground is not checked again before popup_shown.
+GrantDigits ==
+    /\ Pipeline
+    /\ popup.phase = "inFront"
     /\ popup' = [popup EXCEPT !.phase = "presented", !.digits = popup.id]
     /\ UNCHANGED <<context, paste, jobs, input, violations>>
 
@@ -299,14 +320,14 @@ ShowPopup ==
     /\ Pipeline
     /\ popup.phase = "placed" /\ context.focus
     /\ \E shown \in BOOLEAN :
-        popup' = IF shown THEN [popup EXCEPT !.phase = "nativeShown", !.native = TRUE]
+        popup' = IF shown THEN [popup EXCEPT !.phase = "nativeShown", !.native = TRUE, !.front = FALSE]
                  ELSE [popup EXCEPT !.phase = "hidden"]
     /\ UNCHANGED <<context, paste, jobs, input, violations>>
 
-\* Only a successful native show reaches digit publication and confirmation.
+\* Only a show that was still in front afterwards reaches digit publication and confirmation.
 ConfirmPopup ==
     /\ Pipeline
-    /\ popup.phase = "presented" /\ context.focus
+    /\ popup.phase = "presented"
     /\ \E writable \in (IF ChartSlice \/ ~popup.auto \/ popup.marked THEN {TRUE} ELSE BOOLEAN) :
         LET confirm == popup.backed /\ FreshPopup /\ ~popup.marked IN
         /\ popup' = [popup EXCEPT !.phase = "visible",
@@ -320,15 +341,14 @@ ConfirmPopup ==
 
 BeginHide ==
     /\ Pipeline
-    /\ (popup.phase = "presented" /\ ~context.focus)
-       \/ (popup.phase = "visible" /\ (~context.focus \/ ~popup.backed))
+    /\ popup.phase = "visible" /\ (~context.focus \/ ~popup.backed)
     /\ popup' = [popup EXCEPT !.phase = "hiding", !.digits = 0]
     /\ UNCHANGED <<context, paste, jobs, input, violations>>
 
 FinishHide ==
     /\ Pipeline
     /\ popup.phase = "hiding"
-    /\ popup' = IF popup.backed THEN [popup EXCEPT !.phase = "hidden", !.native = FALSE]
+    /\ popup' = IF popup.backed THEN [popup EXCEPT !.phase = "hidden", !.native = FALSE, !.front = FALSE]
                 ELSE EmptyPopup
     /\ UNCHANGED <<context, paste, jobs, input, violations>>
 
@@ -371,8 +391,8 @@ HandleAcquireInput ==
 Done == UNCHANGED vars
 
 
-\* Two outstanding gems competing for one offer. Excluded gems may
-\* inspect the offer without using it, even after it has been reserved.
+\* Two outstanding gems competing for one offer. An excluded gem never reserves it. It may
+\* still show an offer that this plan reserved, but not one the guide recorded for another gem.
 \* acquire.rs plan() starts its claimed set from the rewards the guide recorded.
 ReserveOffer ==
     /\ offer \in {0, 1}
@@ -393,6 +413,7 @@ Next ==
     \/ HookEnds
     \/ HandleWheelEnd
     \/ ChangeView
+    \/ RecallMap
     \/ ChangeArea
     \/ LoseFocus
     \/ NoticeFocusLoss
@@ -400,6 +421,7 @@ Next ==
     \/ PlacePopup
     \/ SkipShow
     \/ ShowPopup
+    \/ RecheckFront
     \/ GrantDigits
     \/ ConfirmPopup
     \/ BeginHide
@@ -578,16 +600,17 @@ WheelEndCancelsSelectedJobs ==
                 jobs'[i].cancelled =
                     (jobs[i].cancelled \/ (stopping /\ LiveJob(jobs[i]) /\ jobs[i].epoch # 0))]_vars
 
-\* View invalidation and leaving a purchase area retire local snapshots and popup backing.
+\* View invalidation, a map recall and leaving a purchase area retire local snapshots.
+\* All but the recall retire popup backing too.
 InvalidationClearsSnapshots ==
-    [][(ChangeView \/ ChangeArea) =>
+    [][(ChangeView \/ ChangeArea \/ RecallMap) =>
         /\ paste'.pending = {} /\ paste'.wheel = EmptyWheel
         /\ ~paste'.hasSkipped /\ paste'.skipped = NoSkip
-        /\ ~popup'.backed]_vars
+        /\ (RecallMap \/ ~popup'.backed)]_vars
 
-\* 화면 변경과 새로고침이 대기 중이거나 실행 중인 검색과 구매를 취소한다.
+\* 화면 변경과 새로고침, 맵 정보 다시 열기가 대기 중이거나 실행 중인 검색과 구매를 취소한다.
 ReloadCancelsLiveJobs ==
-    [][ChangeView =>
+    [][(ChangeView \/ RecallMap) =>
         \A i \in DOMAIN jobs : LiveJob(jobs[i]) => jobs'[i].cancelled]_vars
 
 \* Focus loss invalidates queued digit input.
@@ -603,9 +626,10 @@ FocusRecoveryRequiresCleanup ==
 AutomaticAcquisitionHasConfirmation ==
     (popup.auto /\ popup.acquired) => popup.marked
 
-\* A focus change during native show must not authorize automatic acquisition.
+\* A focus change during native show must not authorize automatic acquisition, and the hook
+\* must already own the digits, so a press during the edit does not reach the game.
 AutomaticAcquisitionRequiresFocus ==
     [][(ConfirmPopup /\ ~popup.acquired /\ popup'.acquired) =>
-        /\ context.focus /\ popup.native /\ popup.backed
+        /\ popup.front /\ popup.digits = popup.id /\ popup.native /\ popup.backed
         /\ popup.view = context.view /\ popup.area = context.area]_vars
 =============================================================================

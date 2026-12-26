@@ -48,7 +48,9 @@ export const step = (action, from, to) => {
     case "FinishWatch": return "Reach the import time limit";
     case "Reload":
       return to.lab.assets !== "pair" ? null : "Read the last published files";
-    case "RefreshSnapshot": return "Show the matched room on the layout";
+    case "ResetLocation": return "Resume the log and forget the room";
+    case "RefreshSnapshot":
+      return to.lab.uiCurrent ? "Show the matched room on the layout" : "Show the layout without a room";
     case "RecheckFiles": return "Find an older guide copy";
     case "ChooseCopy": return "Choose Keep or Restore";
     case "CompleteCopy":
