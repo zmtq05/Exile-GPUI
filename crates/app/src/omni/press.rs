@@ -398,7 +398,7 @@ pub(crate) fn initial_link_set(
     let start = |index: usize| {
         pob.skill_sets
             .get(index)
-            .and_then(|set| pob.skill_set_start_level(set))
+            .and_then(|set| pob.skill_set_start_at(set, level?))
             .unwrap_or(0)
     };
     let last_seen = last_seen.filter(|&seen| for_level.is_none_or(|set| start(seen) >= start(set)));

@@ -662,6 +662,37 @@ fn gem_not_in_pob_is_notice_not_fallthrough() {
 }
 
 #[test]
+fn reused_skill_set_reopens_with_its_later_tree() {
+    let raw = r#"<PathOfBuilding><Build className="Witch"/><Skills activeSkillSet="2">
+        <SkillSet id="1" title="A {1,3}"><Skill><Gem nameSpec="Fireball"/></Skill></SkillSet>
+        <SkillSet id="2" title="B {2}"><Skill><Gem nameSpec="Fireball"/></Skill></SkillSet>
+    </Skills><Tree>
+        <Spec title="Start {1}" classId="3" ascendClassId="0"/>
+        <Spec title="Mid {2}" classId="3" ascendClassId="0"/>
+        <Spec title="Final {3}" classId="3" ascendClassId="0"/>
+    </Tree></PathOfBuilding>"#;
+    let mut pob = exile_core::pob::parse(raw, &PACK).unwrap();
+    for (spec, level) in pob.specs.iter_mut().zip([1, 12, 34]) {
+        spec.start_level = Some(level);
+    }
+    let target = LinkTarget::Cut(FIREBALL.into());
+    let sets = gem_link_groups(Some(&pob), &target, &PACK, true).unwrap();
+    let tab = |level, seen| initial_link_set(&sets, &pob, &[], seen, Some(level));
+    assert_eq!(pob.skill_set_start_level(&pob.skill_sets[0]), Some(1));
+    assert_eq!(tab(1, None), 0);
+    assert_eq!(tab(1, Some(1)), 1);
+    assert_eq!(tab(12, Some(0)), 1);
+    assert_eq!(tab(33, Some(1)), 1);
+    assert_eq!(tab(34, None), 0);
+    assert_eq!(tab(34, Some(1)), 0);
+    assert_eq!(pob.next_milestone_level(12, &[false; 3], &[]), Some(34));
+    assert_eq!(
+        pob.level_milestones(34, &[], &[]).skill_sets,
+        [(0, "A {1,3}")]
+    );
+}
+
+#[test]
 fn initial_link_set_restores_the_last_tab_when_the_level_set_lacks_the_gem() {
     let raw = r#"<PathOfBuilding><Build className="Witch"/><Skills activeSkillSet="4">
         <SkillSet id="1" title="Level 1"><Skill><Gem nameSpec="Fireball"/></Skill></SkillSet>
