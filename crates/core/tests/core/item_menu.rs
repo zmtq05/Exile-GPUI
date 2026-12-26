@@ -456,6 +456,16 @@ fn runic_astrolabe_links_to_its_own_wiki_page() {
     );
 }
 #[test]
+fn runic_hatchet_opens_axe_modifiers() {
+    link(
+        &menu("한손 도끼", "일반", "룬 손도끼", ""),
+        MODS,
+        "https://poedb.tw/kr/One_Hand_Axes#ModifiersCalc",
+        None,
+    );
+}
+
+#[test]
 fn runic_base_poedb_and_wiki() {
     let m = menu("장화", "일반", "룬 경갑", "");
     link(

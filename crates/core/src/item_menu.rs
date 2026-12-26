@@ -245,7 +245,11 @@ pub fn poedb_url(class_en: &str, base: Option<&BaseEntry>, page: PoedbPage) -> S
             url.push('_');
         }
         url.push_str("Cluster_Jewel");
-    } else if name.contains("Runic ") {
+    } else if name.contains("Runic ")
+        && ["Helmets", "Gloves", "Boots"]
+            .iter()
+            .any(|c| class_en.eq_ignore_ascii_case(c))
+    {
         url.push_str(if class_en.eq_ignore_ascii_case("boots") {
             "Runic_Sabatons"
         } else if class_en.eq_ignore_ascii_case("helmets") {
