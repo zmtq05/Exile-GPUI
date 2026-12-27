@@ -655,3 +655,25 @@ fn stash_help_uses_keycaps_for_the_actual_bindings() {
         assert!(tip.contains(&cap.center()), "{key}");
     }
 }
+
+#[test]
+fn stash_open_hints_keep_the_working_key_after_a_failed_save() {
+    let (mut o, _dir, path) = open_pending_on(
+        "[hotkeys]\nomni = '`'\n[stash_ninja]\nenabled = true\n",
+        SettingsSection::Hotkeys,
+    );
+    std::fs::write(&path, "[broken").unwrap();
+    record(&mut o, "settings-omni", "f8");
+    o.cx.run_until_parked();
+    assert!(o.shows("settings-omni-value:F8"));
+    assert!(o.shows("settings-apply-error"));
+    o.open_section("stash-ninja");
+    set_config(&mut o, Ok(Some(Config::default())), None);
+    let hint = o.cx.debug_bounds("stash-tab-none").unwrap();
+    let key =
+        o.cx.debug_bounds("key-hold:long:`")
+            .expect("저장 전 만능 키");
+    assert!(hint.contains(&key.center()));
+    assert!(o.shows("settings-how-to-open:여는 방법: 보관함 고정 칸의 아이템 위에서 ` 길게"));
+    assert!(!o.shows("key-hold:long:F8"));
+}

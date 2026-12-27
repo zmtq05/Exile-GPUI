@@ -82,12 +82,12 @@ impl SettingsWindow {
     }
 
     /// 진단을 켜면 실제로 Alt 조합을 받을 수 있는지 다른 단축키까지 함께 확인한다.
-    pub(super) fn rune_debug_available(&self) -> bool {
+    fn rune_debug_available(&self, cx: &Context<Self>) -> bool {
         use exile_core::{
             input::{ActionKey, build_tables_with_game_key_fallback},
             settings::Modifiers,
         };
-        let mut settings = self.edits.pending.pending().clone();
+        let mut settings = self.settings.read(cx).running().as_ref().clone();
         settings.game = self.game();
         settings.rune_ninja.enabled = true;
         settings.rune_ninja.troubleshoot = true;
@@ -111,7 +111,7 @@ impl SettingsWindow {
 
     pub(super) fn rune_key_label(&self, key: SettingKey, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        let omni = self.edits.pending.pending().hotkeys.omni.label();
+        let omni = self.settings.read(cx).running().hotkeys.omni.label();
         let row = div()
             .flex()
             .flex_wrap()
@@ -128,7 +128,7 @@ impl SettingsWindow {
                 .child(widgets::key_combo("Ctrl", theme, scale))
                 .child("유지");
         }
-        if !self.rune_debug_available() {
+        if !self.rune_debug_available(cx) {
             return self.setting_label(
                 "문제 해결 모드",
                 Some("현재 만능 키로는 진단을 열 수 없습니다. 만능 키를 변경하세요."),

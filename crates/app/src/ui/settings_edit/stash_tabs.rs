@@ -477,8 +477,8 @@ impl StashTabs {
         let mut tab_rows = Vec::new();
         match self.tab {
             None => {
-                let omni = self.settings.read(cx).wanted().hotkeys.omni.label();
-                let mut parts = vec![Text("열린 탭 없음 · 보관함 아이템 위에서 ")];
+                let omni = self.settings.read(cx).running().hotkeys.omni.label();
+                let mut parts = vec![Text("열린 탭 없음 | 보관함 아이템 위에서 ")];
                 parts.extend(hotkey::hold_hint(&omni, "길게", HoldKind::Long));
                 tab_rows.push(
                     widgets::settings_card_row(theme, scale)
@@ -547,8 +547,8 @@ impl StashTabs {
                 tab_rows.push(Self::row(
                     "북마크",
                     Some(SettingHint::Keys(&[
-                        &[Keys("Space"), Text(" 칸 추가")],
-                        &[Keys("왼쪽 Alt"), Text(" 칸 제거")],
+                        &[Keys("Space"), Text(" 커서 아래 아이템 1개 추가")],
+                        &[Keys("왼쪽 Alt"), Text(" 커서 아래 아이템 1개 빼기")],
                         &[
                             Keys("Shift"),
                             Text(" 또는 "),

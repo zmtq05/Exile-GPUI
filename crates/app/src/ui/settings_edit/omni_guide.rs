@@ -364,7 +364,7 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> Option<Div> {
-        let keys = &self.edits.pending.pending().hotkeys;
+        let keys = &self.settings.read(cx).running().hotkeys;
         let no_search_targets = section == SettingsSection::SearchStrings
             && self.feature_on(Feature::SearchStrings)
             && self.omni_calibration(None) == State::NoTargets;
