@@ -251,20 +251,25 @@ pub fn contains_composed(text: &str, query: &str) -> bool {
     if text.contains(query) {
         return true;
     }
-    let keys = if let Some(index) = INITIAL_JAMO.iter().position(|&ch| ch == last) {
-        vec![INITIAL_KEYS[index]]
-    } else if (HANGUL_BASE..=HANGUL_LAST).contains(&u32::from(last)) {
-        syllable_keys(last).chars().collect()
+    let parts = if let Some(index) = INITIAL_JAMO.iter().position(|&ch| ch == last) {
+        (INITIAL_KEYS[index], "", "")
+    } else if let Some(parts) = hangul_parts(last) {
+        parts
     } else {
         return false;
+    };
+    let keys = |(initial, vowel, consonant): (char, &'static str, &'static str)| {
+        std::iter::once(initial)
+            .chain(vowel.chars())
+            .chain(consonant.chars())
     };
     text.char_indices().any(|(start, _)| {
         let Some(tail) = text[start..].strip_prefix(&query[..end]) else {
             return false;
         };
-        // 받침이 다음 글자의 첫소리일 수 있다.
-        let syllables: Vec<_> = tail.chars().take(2).map(syllable_keys).collect();
-        follows(&syllables, &keys)
+        // 받침이 다음 글자의 첫소리일 수 있다. 두 음절의 글쇠를 이어 읽되 한글이 아니면 멈춘다.
+        let mut candidate = tail.chars().take(2).map_while(hangul_parts).flat_map(keys);
+        keys(parts).all(|key| candidate.next() == Some(key))
     })
 }
 
@@ -287,13 +292,24 @@ fn follows(syllables: &[String], query: &[char]) -> bool {
             && follows(rest, &query[1..]))
 }
 
-fn syllable_keys(ch: char) -> String {
+fn hangul_parts(ch: char) -> Option<(char, &'static str, &'static str)> {
     let code = u32::from(ch);
-    if (HANGUL_BASE..=HANGUL_LAST).contains(&code) {
-        let index = (code - HANGUL_BASE) as usize;
-        let mut keys = String::from(INITIAL_KEYS[index / (21 * 28)]);
-        keys.push_str(VOWEL_KEYS[index / 28 % 21]);
-        keys.push_str(FINAL_KEYS[index % 28]);
+    if !(HANGUL_BASE..=HANGUL_LAST).contains(&code) {
+        return None;
+    }
+    let index = (code - HANGUL_BASE) as usize;
+    Some((
+        INITIAL_KEYS[index / (21 * 28)],
+        VOWEL_KEYS[index / 28 % 21],
+        FINAL_KEYS[index % 28],
+    ))
+}
+
+fn syllable_keys(ch: char) -> String {
+    if let Some((initial, vowel, consonant)) = hangul_parts(ch) {
+        let mut keys = String::from(initial);
+        keys.push_str(vowel);
+        keys.push_str(consonant);
         keys
     } else if ch.is_ascii_alphabetic() {
         // 어떤 글쇠와도 같지 않은 자리표시.
@@ -311,6 +327,15 @@ mod tests {
     fn composed_search_matches_only_an_unfinished_last_syllable() {
         for (text, query, expected) in [
             ("가그", "각", true),
+            ("갑사", "값", true),
+            ("과일", "고", true),
+            ("땅", "ㄸ", true),
+            ("땅", "ㄷ", false),
+            ("가r", "각", false),
+            ("가ㄱ", "각", false),
+            ("가ㄱ", "가ㄱ", true),
+            ("가 가그", "가 각", true),
+            ("가가가그", "가가각", true),
             ("하늘", "ㅎ", true),
             ("한글", "한ㄱ", true),
             ("한글", "하글", false),
