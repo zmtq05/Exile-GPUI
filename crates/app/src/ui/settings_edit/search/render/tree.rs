@@ -139,7 +139,8 @@ impl SearchSection<'_, '_> {
             .size(self.px(MORE_WIDTH))
             .absolute()
             .right_0()
-            .occlude()
+            // 숫자 오류로 아래 행이 클릭을 막아도 메뉴는 열고, 휠은 목록으로 보낸다.
+            .block_mouse_except_scroll()
     }
 
     fn collapse_button(&self, ready: &ReadyState, index: usize) -> Stateful<Div> {
@@ -298,7 +299,9 @@ impl SearchSection<'_, '_> {
         div()
             .absolute()
             .right(self.px(MORE_WIDTH))
-            .occlude()
+            .cursor_default()
+            // 아래의 목록 선택만 막고, 행의 호버와 목록 스크롤은 유지한다.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .flex()
             .items_center()
             .justify_center()
