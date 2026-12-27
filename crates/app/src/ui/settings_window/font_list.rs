@@ -152,45 +152,47 @@ impl SettingsWindow {
             .into_any_element()
         };
         let empty = self.input.read(cx).text().is_empty();
-        let search = div()
-            .flex()
-            .flex_shrink_0()
-            .items_center()
-            .gap(theme.px(theme::SETTINGS_GAP, scale))
-            .child(
-                widgets::invalid_frame(
-                    widgets::input_with_placeholder(
-                        self.input.clone(),
-                        empty.then_some("글꼴 검색"),
-                        theme,
-                        scale,
-                    ),
-                    self.font_error,
+        let search = div().flex().flex_shrink_0().child(
+            widgets::invalid_frame(
+                widgets::input_with_placeholder(
+                    self.input.clone(),
+                    empty.then_some("글꼴 검색"),
                     theme,
                     scale,
-                )
-                .debug_selector(|| "settings-font-input".into()),
+                ),
+                self.font_error,
+                theme,
+                scale,
             )
-            .when(self.font_error, |row| {
-                row.child(
-                    widgets::settings_field_message(
-                        "settings-font-error",
-                        NoticeLevel::Error,
-                        "미설치 글꼴",
-                        theme,
-                        scale,
-                    )
-                    .flex_initial()
-                    .max_w(theme.px(120., scale))
-                    .debug_selector(|| "settings-font-error".into()),
-                )
-            });
+            .debug_selector(|| "settings-font-input".into()),
+        );
+        let error = self.font_error.then(|| {
+            widgets::settings_field_message(
+                "settings-font-error",
+                NoticeLevel::Error,
+                "미설치 글꼴",
+                theme,
+                scale,
+            )
+            .justify_start()
+            .debug_selector(|| "settings-font-error".into())
+        });
         widgets::popup_panel(theme, scale)
             .debug_selector(|| "settings-font-popup".into())
             .w(theme.px(200., scale).min(viewport.width - margin))
             .h(theme.px(254., scale).min(viewport.height - margin))
             .gap(theme.px(4., scale))
             .child(search)
+            // 결과가 없으면 Enter 전부터 오류 한 줄을 비워 두어 '일치 없음'이 움직이지 않는다.
+            .when(self.filtered_fonts.is_empty() || self.font_error, |panel| {
+                panel.child(
+                    div()
+                        .flex()
+                        .flex_shrink_0()
+                        .h(theme.px(16., scale))
+                        .children(error),
+                )
+            })
             .child(div().flex().flex_col().flex_1().min_h_0().child(list))
     }
 

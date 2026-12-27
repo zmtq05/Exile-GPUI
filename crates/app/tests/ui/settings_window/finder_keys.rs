@@ -32,6 +32,45 @@ fn finder_escape_clears_the_query_before_the_users_escape_hotkey() {
 }
 
 #[test]
+fn finder_leaves_modified_escape_to_the_users_close_key() {
+    let (mut o, _dir, _) = open_pending("[hotkeys]\ntoggle_settings = 'Shift+Esc'\n");
+    activate(&mut o);
+    o.cx.simulate_keystrokes("ctrl-f");
+    o.cx.simulate_input("알람");
+    assert!(o.shows("settings-finder-results"));
+    assert_key_consumed(&mut o, "shift-escape", false);
+    assert_eq!(o.events.borrow().as_slice(), [SettingsEvent::Close]);
+}
+
+#[test]
+fn finder_enter_opens_the_first_result_only_after_composition() {
+    let (mut o, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    o.cx.simulate_keystrokes("ctrl-f");
+    let input = o
+        .view
+        .read_with(o.cx, |view, _| view.rendered_text_input().unwrap().clone());
+    o.cx.update(|window, cx| {
+        input.update(cx, |input, cx| {
+            input.replace_and_mark_text_in_range(None, "테마", None, window, cx);
+        });
+    });
+    o.cx.simulate_keystrokes("enter");
+    assert!(o.shows("settings-finder-home:Theme"));
+    o.cx.update(|window, cx| {
+        input.update(cx, |input, cx| {
+            input.replace_text_in_range(None, "테마", window, cx)
+        });
+    });
+    o.cx.simulate_keystrokes("enter");
+    assert!(!o.shows("settings-finder-results"));
+    assert!(o.shows("settings-theme-carbon"));
+    o.cx.simulate_keystrokes("ctrl-f");
+    o.cx.simulate_input("없는설정이름");
+    o.cx.simulate_keystrokes("enter");
+    assert!(o.shows("settings-finder-results"));
+}
+
+#[test]
 fn finder_does_not_steal_focus_from_a_popup_or_composing_field() {
     let (mut o, _dir) = open(live("Gulim", 14));
     open_font_list(&mut o);

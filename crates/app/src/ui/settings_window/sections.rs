@@ -17,7 +17,7 @@ use exile_core::settings::{
 use exile_platform::instance::{open_folder, open_url, reveal_file_or_folder};
 use gpui::{ClickEvent, Context, Div, Window, canvas, div, prelude::*};
 
-use super::finder_routes::{FinderHome, RevealTarget, shown_in_game};
+use super::finder_routes::{FinderLive, shown_in_game};
 use super::{GuideTab, SettingsSection, SettingsWindow, SizeAnchor, editing::with_help};
 use crate::copy::{action, display, feature, status};
 use crate::startup_messages::{LogDetail as _, NoPath, report_error};
@@ -555,12 +555,12 @@ impl SettingsWindow {
                 .debug_selector(|| "settings-opacity-hint".into()),
             );
         let rows = [
-            (FinderHome::Theme, preset),
-            (FinderHome::Font, font),
-            (FinderHome::Size, size),
-            (FinderHome::Opacity, opacity),
+            (FinderLive::Theme, preset),
+            (FinderLive::Font, font),
+            (FinderLive::Size, size),
+            (FinderLive::Opacity, opacity),
         ]
-        .map(|(home, row)| row.children(self.reveal_anchor(RevealTarget::Home(home))));
+        .map(|(field, row)| self.live_row(field, row));
         let controls = widgets::settings_card(theme, scale)
             .px(theme.px(14., scale))
             .py(theme.px(9., scale))
@@ -601,8 +601,7 @@ impl SettingsWindow {
                     scale,
                 )),
         );
-        let auto_close =
-            auto_close.children(self.reveal_anchor(RevealTarget::Home(FinderHome::AutoClose)));
+        let auto_close = self.live_row(FinderLive::AutoClose, auto_close);
         let [league, controller_mode] = self.price_rows(scale, cx);
         let [features, hotkeys] = self.home_cards(window, scale, cx);
         widgets::settings_groups(
@@ -610,16 +609,14 @@ impl SettingsWindow {
                 self.display_card(window, scale, cx),
                 features,
                 hotkeys,
-                self.hold_view_card(scale, cx)
-                    .children(self.reveal_anchor(RevealTarget::Home(FinderHome::Hold))),
+                self.live_row(FinderLive::Hold, self.hold_view_card(scale, cx)),
                 widgets::settings_section(
                     "게임",
                     [auto_close, league, controller_mode],
                     theme,
                     scale,
                 ),
-                self.window_overrides(scale, cx)
-                    .children(self.reveal_anchor(RevealTarget::Home(FinderHome::Windows))),
+                self.live_row(FinderLive::Windows, self.window_overrides(scale, cx)),
             ],
             theme,
             scale,
@@ -889,12 +886,13 @@ impl SettingsWindow {
                 toggle,
             )
         };
-        let toggle_row = |label, checked, id, action| {
-            widgets::settings_card_row(theme, scale).child(
+        let toggle_row = |field, label, checked, id, action| {
+            let row = widgets::settings_card_row(theme, scale).child(
                 widgets::settings_single_row(theme, scale)
                     .child(label)
                     .child(toggle(checked, id, action)),
-            )
+            );
+            self.live_row(field, row)
         };
         let step = |delta, enabled, id| {
             Self::step_button(delta, enabled, id, Self::step_guide_fade_seconds, scale, cx)
@@ -923,31 +921,33 @@ impl SettingsWindow {
                 )),
         );
         let display_rows = [
-            fade,
+            self.live_row(FinderLive::GuideFade, fade),
             toggle_row(
+                FinderLive::CampaignTimer,
                 "캠페인 타이머",
                 self.live(cx).guide.campaign_timer,
                 "settings-campaign-timer",
                 Self::toggle_campaign_timer,
             ),
-        ]
-        .into_iter()
-        .chain([
             toggle_row(
+                FinderLive::XpPenalty,
                 "경험치 패널티",
                 self.live(cx).guide.guide_xp_penalty,
                 "settings-guide-xp-penalty",
                 Self::toggle_guide_xp_penalty,
             ),
             toggle_row(
+                FinderLive::ZoneLayouts,
                 feature::ZONE_LAYOUT,
                 self.live(cx).guide.zone_layouts,
                 "settings-zone-layouts",
                 Self::toggle_zone_layouts,
             ),
-        ])
+        ]
+        .into_iter()
         .chain(self.poe1.then(|| {
             toggle_row(
+                FinderLive::LabLayout,
                 "미궁 배치 오버레이",
                 self.live(cx).guide.lab_layout,
                 "settings-lab-layout",

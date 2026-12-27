@@ -675,12 +675,28 @@ fn click_started_before_composition_redraw_applies_the_font_once() {
 #[test]
 fn missing_font_shows_an_error_without_changing_anything() {
     let (mut opened, _dir) = open(live("Gulim", 14));
+    opened.cx.simulate_scale_factor_change(1.);
+    opened.cx.run_until_parked();
     open_font_list(&mut opened);
     opened.type_name("No Such Font");
+    let panel = opened.cx.debug_bounds("settings-font-popup").unwrap();
+    let input = opened.cx.debug_bounds("settings-font-input").unwrap();
     let list = opened.cx.debug_bounds("settings-font-empty").unwrap();
     opened.cx.simulate_keystrokes("enter");
     assert!(opened.changes().is_empty());
     assert!(opened.shows("settings-font-error"));
+    assert_eq!(
+        opened.cx.debug_bounds("settings-font-input").unwrap(),
+        input
+    );
+    assert_eq!(
+        opened.cx.debug_bounds("settings-font-popup").unwrap(),
+        panel
+    );
+    assert!(panel.size.height <= gpui::px(254.));
+    let error = opened.cx.debug_bounds("settings-font-error").unwrap();
+    assert!(input.bottom() <= error.top() && error.bottom() <= list.top());
+    assert!(input.left() <= error.left() && error.right() <= input.right());
     assert_eq!(opened.cx.debug_bounds("settings-font-empty").unwrap(), list);
     assert_eq!(
         opened
@@ -791,6 +807,25 @@ fn font_list_opens_under_the_select_and_stays_inside_a_short_window() {
     assert!(panel.left() >= gpui::px(0.) && panel.right() <= size.width);
     assert!(panel.top() >= gpui::px(8.) && panel.bottom() <= size.height - gpui::px(8.));
     assert!(opened.shows("settings-font-row:Gulim"));
+
+    opened.type_name("aTa");
+    let input = opened.cx.debug_bounds("settings-font-input").unwrap();
+    opened.cx.simulate_keystrokes("enter");
+    assert!(opened.shows("settings-font-error"));
+    assert_eq!(
+        opened.cx.debug_bounds("settings-font-popup").unwrap(),
+        panel
+    );
+    assert_eq!(
+        opened.cx.debug_bounds("settings-font-input").unwrap(),
+        input
+    );
+    let error = opened.cx.debug_bounds("settings-font-error").unwrap();
+    let row = opened.cx.debug_bounds("settings-font-row:Batang").unwrap();
+    assert!(input.bottom() <= error.top() && error.bottom() <= row.top());
+    assert!(row.bottom() <= panel.bottom());
+    opened.click("settings-font-row:Batang");
+    assert_eq!(opened.changes(), [live("Batang", 14)]);
 }
 
 #[test]

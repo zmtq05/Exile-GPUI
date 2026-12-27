@@ -293,6 +293,21 @@ fn a_failed_save_shows_its_error_and_can_be_retried() {
         .unwrap();
     opened.click("settings-copy_wait_ms-plus");
     assert!(opened.shows("settings-apply-band"));
+    let band = opened.cx.debug_bounds("settings-message-band").unwrap();
+    opened.cx.update(|window, _| {
+        let band = band.scale(window.scale_factor());
+        let mut count = 0;
+        for quad in window.painted_quads() {
+            // GPUI는 단색 안쪽과 둥근 가장자리를 따로 그린다.
+            if quad.bounds == band && quad.content_mask.bounds.bottom() >= band.bottom() {
+                let radii = quad.corner_radii;
+                assert!(radii.bottom_right.0 > 0.);
+                assert_eq!(radii.bottom_left, radii.bottom_right);
+                count += 1;
+            }
+        }
+        assert!(count > 0);
+    });
     assert_eq!(
         opened
             .cx

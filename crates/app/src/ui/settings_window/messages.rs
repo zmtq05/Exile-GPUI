@@ -313,15 +313,19 @@ impl SettingsWindow {
                 ..
             }
         );
+        let radius = theme.radius(theme::Radius::Window, scale);
+        let round_band = |band: Div| {
+            band.rounded_br(radius)
+                .when(left == gpui::px(0.), |band| band.rounded_bl(radius))
+        };
         let content = self.render_page_message(message, scale, cx);
         let measured = self.message_band_height.clone();
         let view = cx.weak_entity();
-        div()
+        round_band(div())
             .absolute()
             .left(left)
             .right_0()
             .bottom_0()
-            .rounded_br(theme.radius(theme::Radius::Window, scale))
             .bg(theme.colors.settings_chrome)
             .block_mouse_except_scroll()
             .debug_selector(|| "settings-message-band".into())
@@ -341,7 +345,7 @@ impl SettingsWindow {
                     });
                 }
             })
-            .child(content.rounded_br(theme.radius(theme::Radius::Window, scale)))
+            .child(round_band(content))
             .when(needs_hold_tracker, |band| {
                 band.child(widgets::hold_tracker(Self::CONDITIONS_HOLD, cx))
             })

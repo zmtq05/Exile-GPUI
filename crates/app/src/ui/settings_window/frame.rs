@@ -152,7 +152,8 @@ impl SettingsWindow {
         }
         let mapper = cx.keyboard_mapper().clone();
         let shifted = move |keystroke| mapper.map_key_equivalent(keystroke, false).inner().clone();
-        let escape = matches!(key, LocalKey::Down { keystroke, .. } if keystroke.key == "escape");
+        let escape = matches!(key, LocalKey::Down { keystroke, .. }
+            if keystroke.key == "escape" && keystroke.modifiers == gpui::Modifiers::default());
         let layer = self.top_layer();
         if escape && matches!(key, LocalKey::Down { is_held: true, .. }) {
             cx.stop_propagation();

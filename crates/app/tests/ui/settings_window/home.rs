@@ -91,6 +91,47 @@ fn home_tiles_and_switches_follow_the_game() {
 }
 
 #[test]
+fn home_tile_hover_rounds_only_the_outer_corners() {
+    let (mut opened, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
+    opened.cx.simulate_resize(size(px(1200.), px(1200.)));
+    opened.cx.run_until_parked();
+    for (tile, has_switch) in [
+        ("settings-section-guide", true),
+        ("settings-section-rune-ninja", false),
+    ] {
+        let rect = bounds(&mut opened, tile);
+        opened
+            .cx
+            .simulate_mouse_move(rect.center(), None, Modifiers::default());
+        opened.cx.run_until_parked();
+        opened.cx.update(|window, cx| {
+            let rect = rect.scale(window.scale_factor());
+            let colors = &cx.global::<Theme>().colors;
+            let quads = window.painted_quads();
+            // GPUI는 둥근 면의 내부와 모서리를 서로 다른 마스크로 그린다.
+            let corners = |color: gpui::Rgba| {
+                quads
+                    .iter()
+                    .find(|q| {
+                        q.bounds.contains(&rect.center())
+                            && q.content_mask.bounds.contains(&rect.origin)
+                            && q.background == gpui::Background::from(color)
+                    })
+                    .unwrap_or_else(|| panic!("{tile} {color:?}"))
+                    .corner_radii
+            };
+            let mut expected = corners(colors.settings_box);
+            assert!(expected.top_left.0 > 0., "{tile}");
+            if has_switch {
+                expected.top_right = Default::default();
+                expected.bottom_right = Default::default();
+            }
+            assert_eq!(corners(colors.settings_control_hover), expected, "{tile}");
+        });
+    }
+}
+
+#[test]
 fn home_switch_clears_an_invalid_threshold_and_disabled_tile_opens_without_toggling() {
     let (mut opened, _dir, path) = open_pending_on(
         "[map_info]\nenabled = true\nmin_quantity = 60\n",

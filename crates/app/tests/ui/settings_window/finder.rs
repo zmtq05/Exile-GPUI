@@ -118,72 +118,182 @@ fn finder_routes_each_game_to_its_rendered_controls() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+fn assert_finder_target(
+    opened: &mut Opened,
+    query: &str,
+    result: &'static str,
+    control: &'static str,
+    height: gpui::Pixels,
+) {
+    opened.click("settings-finder-input");
+    opened.cx.simulate_input(query);
+    opened.cx.run_until_parked();
+    assert!(opened.shows(result), "{query} -> {result}");
+    opened.click(result);
+    opened
+        .cx
+        .update(|window, cx| window.simulate_next_frame(cx));
+    opened.cx.run_until_parked();
+    assert!(!opened.shows(result), "{query}");
+    let bounds = opened
+        .cx
+        .debug_bounds(control)
+        .unwrap_or_else(|| panic!("{query} -> {control}"));
+    let header = opened.cx.debug_bounds("settings-finder-input").unwrap();
+    if result == "settings-finder-home:Opacity" {
+        let slider = opened
+            .cx
+            .debug_bounds("settings-overlay-opacity-slider")
+            .unwrap();
+        assert!(
+            slider.top() >= header.bottom() && slider.bottom() <= height,
+            "{slider:?}"
+        );
+    }
+    assert!(
+        bounds.center().y > header.bottom() && bounds.center().y < height,
+        "{query} -> {control} {bounds:?}"
+    );
+}
+
 #[test]
 fn finder_home_results_scroll_to_the_named_control() {
     let (mut opened, _dir) = open(live("Gulim", 14));
     let size = gpui::size(gpui::px(900.), gpui::px(230.));
     opened.cx.simulate_resize(size);
     opened.cx.run_until_parked();
-    for (query, result, control) in [
+    for (queries, result, control) in [
         (
-            "창별",
+            ["창별", "ui.overlay_font_sizes.guide"],
             "settings-finder-home:Windows",
             "settings-window-add",
         ),
         (
-            "테마",
+            ["ui.overlay_opacities", "ui.overlay_opacities.price_check"],
+            "settings-finder-home:Windows",
+            "settings-window-add",
+        ),
+        (
+            ["테마", "ui.theme_preset"],
             "settings-finder-home:Theme",
             "settings-theme-carbon",
         ),
-        ("글꼴", "settings-finder-home:Font", "settings-font-select"),
         (
-            "글자 크기",
+            ["글꼴", "ui.font_family"],
+            "settings-finder-home:Font",
+            "settings-font-select",
+        ),
+        (
+            ["글자 크기", "ui.font_size"],
             "settings-finder-home:Size",
             "settings-size-input",
         ),
         (
-            "불투명도",
+            ["불투명도", "ui.overlay_opacity"],
             "settings-finder-home:Opacity",
             "settings-opacity-hint",
         ),
         (
-            "자동 종료",
+            ["자동 종료", "app.auto_close_minutes"],
             "settings-finder-home:AutoClose",
             "settings-auto-close-plus",
         ),
         (
-            "모아 보기",
+            ["모아 보기", "hold_view"],
             "settings-finder-home:Hold",
             "settings-hold-view-card",
         ),
     ] {
-        opened.click("settings-finder-input");
-        opened.cx.simulate_input(query);
-        opened.click(result);
-        opened
-            .cx
-            .update(|window, cx| window.simulate_next_frame(cx));
-        opened.cx.run_until_parked();
-        assert!(!opened.shows(result), "{query}");
-        let bounds = opened
-            .cx
-            .debug_bounds(control)
-            .unwrap_or_else(|| panic!("{query} -> {control}"));
-        let header = opened.cx.debug_bounds("settings-finder-input").unwrap();
-        if result == "settings-finder-home:Opacity" {
-            let slider = opened
-                .cx
-                .debug_bounds("settings-overlay-opacity-slider")
-                .unwrap();
-            assert!(
-                slider.top() >= header.bottom() && slider.bottom() <= size.height,
-                "{slider:?}"
-            );
+        for query in queries {
+            assert_finder_target(&mut opened, query, result, control, size.height);
         }
-        assert!(
-            bounds.center().y > header.bottom() && bounds.center().y < size.height,
-            "{query} -> {control} {bounds:?}"
+    }
+    opened.click("settings-finder-input");
+    opened
+        .cx
+        .simulate_input("ui.overlay_font_sizes.price_check");
+    assert!(!opened.shows("settings-finder-home:Windows"));
+    assert!(opened.changes.borrow().is_empty());
+}
+
+#[test]
+fn finder_live_results_reveal_the_control_by_label_and_toml_path() {
+    let fields = [
+        (
+            "레벨업하면 슬롯 전환",
+            "guide.slot_switch",
+            "settings-finder-live:SlotSwitch",
+            "character-slot-switch",
+        ),
+        (
+            "자동 숨김",
+            "guide.guide_fade_seconds",
+            "settings-finder-live:GuideFade",
+            "settings-guide-fade-plus",
+        ),
+        (
+            "캠페인 타이머",
+            "guide.campaign_timer",
+            "settings-finder-live:CampaignTimer",
+            "settings-campaign-timer",
+        ),
+        (
+            "경험치 패널티",
+            "guide.guide_xp_penalty",
+            "settings-finder-live:XpPenalty",
+            "settings-guide-xp-penalty",
+        ),
+        (
+            "지역 배치도",
+            "guide.zone_layouts",
+            "settings-finder-live:ZoneLayouts",
+            "settings-zone-layouts",
+        ),
+        (
+            "미궁 배치 오버레이",
+            "guide.lab_layout",
+            "settings-finder-live:LabLayout",
+            "settings-lab-layout",
+        ),
+        (
+            "업데이트 자동 재시작",
+            "app.datapack_auto_restart",
+            "settings-finder-live:AutoRestart",
+            "settings-datapack-auto-restart",
+        ),
+    ];
+    for game in Game::ALL {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SettingsStore::new(
+            Settings {
+                game,
+                ..Default::default()
+            },
+            dir.path().join("settings.toml"),
+            dir.path().join("search_strings.toml"),
+            |_| Ok(()),
         );
+        let mut opened = open_configured_for_game(store, SettingsSection::General, game);
+        let size = gpui::size(gpui::px(900.), gpui::px(400.));
+        opened.cx.simulate_resize(size);
+        opened.cx.run_until_parked();
+        for (label, path, result, control) in fields {
+            for query in [path, label] {
+                if game == Game::Poe2 && path == "guide.lab_layout" {
+                    opened.click("settings-finder-input");
+                    opened.cx.simulate_input(query);
+                    assert!(!opened.shows(result), "{query}");
+                    opened.cx.simulate_keystrokes("escape");
+                } else {
+                    assert_finder_target(&mut opened, query, result, control, size.height);
+                }
+            }
+        }
+        opened.click("settings-finder-input");
+        opened.cx.simulate_input("액트 가이드");
+        assert!(opened.shows("settings-finder-live:CampaignTimer"));
+        assert!(opened.shows("settings-finder-live:SlotSwitch"));
+        assert!(opened.changes.borrow().is_empty());
     }
 }
 

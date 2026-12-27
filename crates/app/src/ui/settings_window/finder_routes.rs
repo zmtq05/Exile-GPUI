@@ -7,7 +7,7 @@ use gpui::{Context, Div, ScrollAnchor, Window, div, prelude::*};
 use super::{GuideTab, SettingsSection, SettingsWindow, editing::key_section};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum FinderHome {
+pub(super) enum FinderLive {
     Theme,
     Font,
     Size,
@@ -15,12 +15,35 @@ pub(super) enum FinderHome {
     AutoClose,
     Windows,
     Hold,
+    GuideFade,
+    CampaignTimer,
+    XpPenalty,
+    ZoneLayouts,
+    LabLayout,
+    SlotSwitch,
+    AutoRestart,
+}
+
+impl FinderLive {
+    pub(super) fn section(self, game: Game) -> Option<SettingsSection> {
+        use FinderLive::*;
+        match self {
+            Theme | Font | Size | Opacity | AutoClose | Windows | Hold => {
+                Some(SettingsSection::General)
+            }
+            GuideFade | CampaignTimer | XpPenalty | ZoneLayouts | SlotSwitch => {
+                Some(SettingsSection::Guide)
+            }
+            LabLayout => (game == Game::Poe1).then_some(SettingsSection::Guide),
+            AutoRestart => Some(SettingsSection::Advanced),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum RevealTarget {
     Field(SettingKey),
-    Home(FinderHome),
+    Live(FinderLive),
     StashTabs,
 }
 
@@ -59,7 +82,7 @@ pub(super) fn destination(game: Game, key: SettingKey) -> Option<FinderDestinati
     let section = key_section(key);
     // 조건부 칩과 모드 단추가 없어도 부모 줄에는 항상 도달할 수 있다.
     let reveal = if key.section() == "hold_view" {
-        Some(RevealTarget::Home(FinderHome::Hold))
+        Some(RevealTarget::Live(FinderLive::Hold))
     } else if key == MapInfoRecallHold {
         Some(RevealTarget::Field(MapInfoRecall))
     } else if key == Universal || SettingsWindow::section_switch(section, game) == Some(key) {
@@ -109,17 +132,31 @@ impl SettingsWindow {
         });
     }
 
-    pub(super) fn open_finder_home(
+    pub(super) fn open_finder_live(
         &mut self,
-        home: FinderHome,
+        field: FinderLive,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.select_section(SettingsSection::General, window, cx);
-        self.reveal = Some((
-            RevealTarget::Home(home),
-            ScrollAnchor::for_handle(self.content_scroll.clone()),
-        ));
+        let Some(section) = field.section(self.game()) else {
+            return;
+        };
+        self.select_section(section, window, cx);
+        let anchor = ScrollAnchor::for_handle(self.content_scroll.clone());
+        if field == FinderLive::SlotSwitch {
+            self.section.guide_tab = GuideTab::Character;
+            self.character.update(cx, |view, cx| {
+                view.slot_switch_anchor = Some(anchor.clone());
+                cx.notify();
+            });
+        } else if section == SettingsSection::Guide {
+            self.section.guide_tab = GuideTab::General;
+        }
+        self.reveal = Some((RevealTarget::Live(field), anchor));
+    }
+
+    pub(super) fn live_row(&self, field: FinderLive, row: Div) -> Div {
+        row.children(self.reveal_anchor(RevealTarget::Live(field)))
     }
 
     pub(super) fn reveal_anchor(&self, target: RevealTarget) -> Option<gpui::Stateful<Div>> {

@@ -1,6 +1,6 @@
 use exile_core::{
     game::Game,
-    settings::{Hotkey, KeyName, Modifiers, SettingKey},
+    settings::{Hotkey, KeyName, Modifiers, OverlayFontSizes, OverlayOpacities, SettingKey},
     typed_text::contains_composed,
 };
 use gpui::{
@@ -10,12 +10,12 @@ use gpui::{
 
 use super::{
     SettingsSection, SettingsWindow,
-    finder_routes::{FinderHome, destination},
+    finder_routes::{FinderLive, destination},
 };
 use crate::{
     copy::{display, feature},
     ui::{
-        text_input::TextInput,
+        text_input::{TextInput, TextInputEvent},
         theme::{self, Theme},
         widgets::{self, Pressable as _},
     },
@@ -25,6 +25,7 @@ pub(super) struct Finder {
     pub(super) input: Entity<TextInput>,
     scroll: ScrollHandle,
     _updates: Subscription,
+    _submit: Subscription,
 }
 
 impl Finder {
@@ -40,10 +41,25 @@ impl Finder {
             }
             window.refresh();
         });
+        let submit = cx.subscribe_in(
+            &input,
+            window,
+            |this, _, event: &TextInputEvent, window, cx| match event {
+                TextInputEvent::Submit => {
+                    if this.finder.is_focused(window, cx)
+                        && this.is_finding(cx)
+                        && let Some(first) = matches(this.game(), this.finder.query(cx)).first()
+                    {
+                        this.open_hit(first.hit, window, cx);
+                    }
+                }
+            },
+        );
         Self {
             input,
             scroll: ScrollHandle::new(),
             _updates: updates,
+            _submit: submit,
         }
     }
 
@@ -70,7 +86,7 @@ impl Finder {
 #[derive(Clone, Copy)]
 enum Hit {
     Section(SettingsSection),
-    Home(FinderHome),
+    Live(FinderLive),
     Key(SettingKey),
 }
 
@@ -80,31 +96,36 @@ struct ResultRow {
     label: &'static str,
 }
 
+fn window_path(query: &str) -> bool {
+    let Some((section, key)) = query.rsplit_once('.') else {
+        return false;
+    };
+    let kinds = match section {
+        "ui.overlay_font_sizes" => OverlayFontSizes::KINDS,
+        "ui.overlay_opacities" => OverlayOpacities::KINDS,
+        _ => return false,
+    };
+    kinds.iter().any(|kind| kind.name() == key)
+}
+
 fn matches(game: Game, query: &str) -> Vec<ResultRow> {
     let query = query.to_lowercase();
     let mut hits = Vec::new();
-    let mut consider = |hit, section: SettingsSection, label: &'static str| {
+    let mut consider = |hit, section: SettingsSection, label: &'static str, paths: &[&str]| {
         let label_lower = label.to_lowercase();
-        let rank = if query == label_lower {
+        let rank = if query == label_lower
+            || paths.contains(&query.as_str())
+            || (matches!(hit, Hit::Live(FinderLive::Windows)) && window_path(&query))
+        {
             0
         } else if contains_composed(&label_lower, &query) {
             1
-        } else if let Hit::Key(key) = hit {
-            let path = if key.section().is_empty() {
-                key.name().to_owned()
-            } else {
-                format!("{}.{}", key.section(), key.name())
-            };
-            if path == query {
-                0
-            } else if path.contains(&query)
-                || (key.section() == "hotkeys" && contains_composed("단축키", &query))
-                || contains_composed(&section.label(game).to_lowercase(), &query)
-            {
-                2
-            } else {
-                return;
-            }
+        } else if paths.iter().any(|path| path.contains(&query))
+            || (matches!(hit, Hit::Key(key) if key.section() == "hotkeys")
+                && contains_composed("단축키", &query))
+            || contains_composed(&section.label(game).to_lowercase(), &query)
+        {
+            2
         } else {
             return;
         };
@@ -118,27 +139,55 @@ fn matches(game: Game, query: &str) -> Vec<ResultRow> {
         ));
     };
 
-    for (home, label) in [
-        (FinderHome::Theme, display::THEME),
-        (FinderHome::Font, "글꼴"),
-        (FinderHome::Size, "글자 크기"),
-        (FinderHome::Opacity, display::OPACITY),
-        (FinderHome::AutoClose, "게임 종료 후 자동 종료"),
-        (FinderHome::Windows, "창별 설정"),
-        (FinderHome::Hold, feature::HOLD_VIEW),
-    ] {
-        consider(Hit::Home(home), SettingsSection::General, label);
+    use FinderLive::*;
+    const LIVE: &[(FinderLive, &str, &[&str])] = &[
+        (Theme, display::THEME, &["ui.theme_preset"]),
+        (Font, "글꼴", &["ui.font_family"]),
+        (Size, "글자 크기", &["ui.font_size"]),
+        (Opacity, display::OPACITY, &["ui.overlay_opacity"]),
+        (
+            AutoClose,
+            "게임 종료 후 자동 종료",
+            &["app.auto_close_minutes"],
+        ),
+        (
+            Windows,
+            "창별 설정",
+            &["ui.overlay_font_sizes", "ui.overlay_opacities"],
+        ),
+        (Hold, feature::HOLD_VIEW, &["hold_view"]),
+        (GuideFade, "자동 숨김", &["guide.guide_fade_seconds"]),
+        (CampaignTimer, "캠페인 타이머", &["guide.campaign_timer"]),
+        (XpPenalty, "경험치 패널티", &["guide.guide_xp_penalty"]),
+        (ZoneLayouts, feature::ZONE_LAYOUT, &["guide.zone_layouts"]),
+        (LabLayout, "미궁 배치 오버레이", &["guide.lab_layout"]),
+        (SlotSwitch, "레벨업하면 슬롯 전환", &["guide.slot_switch"]),
+        (
+            AutoRestart,
+            "업데이트 자동 재시작",
+            &["app.datapack_auto_restart"],
+        ),
+    ];
+    for &(field, label, paths) in LIVE {
+        if let Some(section) = field.section(game) {
+            consider(Hit::Live(field), section, label, paths);
+        }
     }
     for (_, sections) in SettingsSection::GROUPS {
         for &section in sections {
             if section.shown_in(game) {
-                consider(Hit::Section(section), section, section.label(game));
+                consider(Hit::Section(section), section, section.label(game), &[]);
             }
         }
     }
     for key in SettingKey::ALL {
         if let Some(dest) = destination(game, key) {
-            consider(Hit::Key(key), dest.section, key.label(game));
+            let path = if key.section().is_empty() {
+                key.name().to_owned()
+            } else {
+                format!("{}.{}", key.section(), key.name())
+            };
+            consider(Hit::Key(key), dest.section, key.label(game), &[&path]);
         }
     }
     hits.sort_by_key(|(rank, _)| *rank);
@@ -226,6 +275,14 @@ impl SettingsWindow {
             )
     }
 
+    fn open_hit(&mut self, hit: Hit, window: &mut Window, cx: &mut Context<Self>) {
+        match hit {
+            Hit::Section(section) => self.select_section(section, window, cx),
+            Hit::Live(field) => self.open_finder_live(field, window, cx),
+            Hit::Key(key) => self.open_finder_key(key, window, cx),
+        }
+    }
+
     pub(super) fn finder_results(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         let game = self.game();
@@ -248,7 +305,7 @@ impl SettingsWindow {
                 } = row;
                 let (id, location) = match hit {
                     Hit::Section(section) => (("finder-section", section as usize), "화면 열기"),
-                    Hit::Home(home) => (("finder-home", home as usize), section.label(game)),
+                    Hit::Live(field) => (("finder-live", field as usize), section.label(game)),
                     Hit::Key(key) => {
                         let role = if key.section() == "hotkeys" {
                             "단축키"
@@ -281,17 +338,16 @@ impl SettingsWindow {
                     Hit::Section(section) => {
                         format!("settings-finder-section:{}", section.token())
                     }
-                    Hit::Home(home) => format!("settings-finder-home:{home:?}"),
+                    Hit::Live(field) if section == SettingsSection::General => {
+                        format!("settings-finder-home:{field:?}")
+                    }
+                    Hit::Live(field) => format!("settings-finder-live:{field:?}"),
                     Hit::Key(key) => format!("settings-finder-result:{key:?}"),
                 })
                 .pressable(
                     id,
                     true,
-                    cx.listener(move |this, _, window, cx| match hit {
-                        Hit::Section(section) => this.select_section(section, window, cx),
-                        Hit::Home(home) => this.open_finder_home(home, window, cx),
-                        Hit::Key(key) => this.open_finder_key(key, window, cx),
-                    }),
+                    cx.listener(move |this, _, window, cx| this.open_hit(hit, window, cx)),
                 )
             }));
         widgets::scroll_area(list, &self.finder.scroll, "settings-finder", scale)

@@ -74,6 +74,7 @@ pub struct CharacterMenuRequest {
 pub struct CharacterSettings {
     model: Entity<SessionModel>,
     settings: Entity<SettingsStore>,
+    pub(super) slot_switch_anchor: Option<gpui::ScrollAnchor>,
     tracked: Entity<TextInput>,
     /// 거절된 이름과 그 까닭. 입력칸의 글이 달라지면 보이지 않는다.
     tracked_error: Option<(String, UiNotice)>,
@@ -214,6 +215,7 @@ impl CharacterSettings {
         Self {
             model,
             settings,
+            slot_switch_anchor: None,
             tracked,
             tracked_error: None,
             tracked_blur: None,
@@ -279,6 +281,8 @@ impl CharacterSettings {
         let on = self.settings.read(cx).live().guide.slot_switch;
         widgets::settings_card_row(theme, scale).child(
             widgets::settings_single_row(theme, scale)
+                .id("slot-switch-row")
+                .anchor_scroll(self.slot_switch_anchor.clone())
                 .child(setting_label(
                     "레벨업하면 슬롯 전환",
                     Some("다른 슬롯의 추적 캐릭터가 레벨업하거나 사망하거나 PoE2 영구 보상을 얻으면 그 슬롯으로 바꿉니다."),
@@ -1249,6 +1253,7 @@ impl Render for CharacterSettings {
             .flex_shrink_0()
             .child(self.character_section(session, writable, generation, scale, cx))
             .pb(theme.px(10., scale));
+        self.slot_switch_anchor = None;
         div().relative().child(content)
     }
 }

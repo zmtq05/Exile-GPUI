@@ -63,6 +63,8 @@ impl SettingsWindow {
         let theme = cx.global::<Theme>();
         let off = self.feature_is_off(section);
         let token = section.token();
+        let switch = self.main_switch(section);
+        let radius = theme.radius(theme::Radius::Card, scale);
         let details = div()
             .flex()
             .flex_1()
@@ -70,6 +72,11 @@ impl SettingsWindow {
             .items_center()
             .gap(theme.px(8., scale))
             .px(theme.px(12., scale))
+            .when_else(
+                switch.is_some(),
+                |row| row.rounded_l(radius),
+                |row| row.rounded(radius),
+            )
             .when(off, |row| row.text_color(theme.colors.muted_text))
             .hover(|style| {
                 style
@@ -109,11 +116,11 @@ impl SettingsWindow {
             .flex()
             .w_full()
             .min_h(theme.px(42., scale))
-            .rounded(theme.radius(theme::Radius::Card, scale))
+            .rounded(radius)
             .overflow_hidden()
             .bg(theme.colors.settings_box)
             .child(details)
-            .when_some(self.main_switch(section), |tile, key| {
+            .when_some(switch, |tile, key| {
                 tile.child(
                     div()
                         .flex()
