@@ -3014,7 +3014,7 @@ fn area_picker_keeps_close_and_choices_inside_a_small_window() {
     editor
         .cx
         .update(|_, cx| cx.global_mut::<Theme>().font_size = 48);
-    for (width, height) in [(1152., 768.), (780., 500.)] {
+    for (width, height) in [(1152., 768.), (780., 500.), (800., 320.)] {
         let viewport = gpui::size(px(width), px(height));
         editor.cx.simulate_resize(viewport);
         editor.cx.run_until_parked();
@@ -3056,6 +3056,8 @@ fn area_picker_keeps_close_and_choices_inside_a_small_window() {
         editor.click("search-area-picker-act-2");
         assert_eq!(editor.bounds("search-area-남쪽 숲"), area);
     }
+    editor.click("search-area-남쪽 숲");
+    assert!(editor.shows("search-condition-0-previous-0"));
     editor.click("search-area-picker-close");
     assert!(!editor.shows("search-area-picker"));
 }
