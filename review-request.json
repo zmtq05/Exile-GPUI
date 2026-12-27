@@ -1,9 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "9bf1a2d2a41e7f1d37771590d7bc8cce",
-  "pr_number": 392,
-  "head_sha": "5abfbe7345dfaabf1f42d5bdb6509f30bd5ef786",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `5abfbe7`\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
-  "comments": []
+  "request_id": "8cf72c4e17aa00b6b82c6f71b040dd6b",
+  "pr_number": 393,
+  "head_sha": "b1d8b6d542ab274ab079889f99250ff50e442331",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `b1d8b6d`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 1건입니다.",
+  "comments": [
+    {
+      "path": "crates/app/src/app/coordinator/tray.rs",
+      "line": 54,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  트레이 폴더 열기 오류 창이 중복될 수 있습니다**\n\n폴더 열기가 실패해 오류 창이 떠 있는 동안 같은 트레이 명령을 다시 실행하면 실패할 때마다 별도의 오류 창이 생성됩니다. 이전에는 동일한 오류 알림이 하나로 갱신됐지만, 이제는 중복된 오류 창을 각각 닫아야 할 수 있습니다."
+    }
+  ]
 }
