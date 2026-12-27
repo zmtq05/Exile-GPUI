@@ -1,16 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "ec0aba6c9e923d9a12347587c7677e23",
+  "request_id": "c379f0bad11a5db247e01163e3ff3c42",
   "pr_number": 404,
-  "head_sha": "a83b73801c72cf31d8bbaebc42ed8e20fe857764",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `a83b738`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 1건입니다. 벤치마크 원자료는 재계산했지만 측정 자체는 독립 재현하지 않았습니다.",
-  "comments": [
-    {
-      "path": "crates/app/src/app/coordinator/menu/commands.rs",
-      "line": 354,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  COM 기반 URL 처리기에서 아이템 링크가 열리지 않을 수 있습니다**\n\n기존에는 OLE가 초기화된 UI 스레드에서 링크를 열었지만, 변경 후에는 COM 초기화가 보장되지 않는 백그라운드 스레드에서 ShellExecuteW를 호출합니다. COM 초기화가 필요한 Windows URL 처리기를 사용하는 환경에서는 링크 열기가 실패할 수 있습니다."
-    }
-  ]
+  "head_sha": "09e67a9d6337384c6993387bc538f4261ad87cc3",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `09e67a9`\n\n이전 지적이 해결됐습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
+  "comments": []
 }
