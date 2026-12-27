@@ -4,9 +4,10 @@ use std::fmt;
 use std::path::Path;
 
 use anyhow::{Context, bail};
-use exile_core::datapack::{AscendancyEntry, NameEntry, Names};
+use exile_core::anoints::AnointDatabase;
+use exile_core::datapack::{AscendancyEntry, Items, NameEntry, Names};
 use exile_core::game::Game;
-use exile_core::ids::{AreaId, AscendancyId, ClassId, GemId};
+use exile_core::ids::{AreaId, AscendancyId, ClassId, GemId, ItemClassId};
 use serde::Serialize;
 
 use crate::config::BuildConfig;
@@ -26,7 +27,19 @@ pub use poe1::run;
 pub use poe2::run_poe2;
 
 const CONFIRM_GEM_KO: &str = "화염구";
+const CONFIRM_CLIENT_STRING_KO: &str = "아이템 종류";
 pub(crate) const PASSIVE_NAMES_FILE: &str = "game/passives.json";
+
+fn build_passives(
+    raw_dir: &Path,
+    game: Game,
+    ctx: &mut Ctx,
+) -> anyhow::Result<(BTreeMap<String, String>, AnointDatabase)> {
+    let skills = Pair::load(raw_dir, "PassiveSkills")?;
+    let names = passive_names(&skills);
+    let anoints = anoints::build(raw_dir, game, &skills.en, &mut ctx.english_fallback)?;
+    Ok((names, anoints))
+}
 
 fn passive_names(passives: &Pair<raw::PassiveSkills>) -> BTreeMap<String, String> {
     let mut names: BTreeMap<String, Option<String>> = BTreeMap::new();
@@ -51,7 +64,6 @@ fn passive_names(passives: &Pair<raw::PassiveSkills>) -> BTreeMap<String, String
         .filter_map(|(en, ko)| Some((en, ko?)))
         .collect()
 }
-const CONFIRM_CLIENT_STRING_KO: &str = "아이템 종류";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ActAreas {
@@ -161,6 +173,32 @@ fn act(table: &str, id: &str, value: i32, ctx: &mut Ctx) -> u8 {
     })
 }
 
+fn common_rows(
+    names: &Names,
+    items: &Items,
+    passives: &BTreeMap<String, String>,
+    anoints: &AnointDatabase,
+) -> BTreeMap<String, usize> {
+    BTreeMap::from([
+        ("WorldAreas".into(), names.areas.len()),
+        ("Quest".into(), names.quests.len()),
+        ("NPCs".into(), names.npcs.len()),
+        ("BaseItemTypes".into(), names.gems.len()),
+        ("ItemClasses".into(), names.item_classes.len()),
+        ("Characters".into(), names.characters.len()),
+        ("Ascendancy".into(), names.ascendancies.len()),
+        ("MonsterVarieties".into(), names.monsters.len()),
+        ("ClientStrings".into(), names.client_strings.len()),
+        ("items.bases".into(), items.bases.len()),
+        ("items.uniques".into(), items.uniques.len()),
+        ("PassiveSkills".into(), passives.len()),
+        (
+            "anoints".into(),
+            anoints.amulets.len() + anoints.rings.len(),
+        ),
+    ])
+}
+
 fn areas_by_act(names: &Names) -> BTreeMap<u8, ActAreas> {
     let mut by_act = BTreeMap::<u8, ActAreas>::new();
     for (id, area) in &names.areas {
@@ -171,6 +209,20 @@ fn areas_by_act(names: &Names) -> BTreeMap<u8, ActAreas> {
         }
     }
     by_act
+}
+
+fn add_item_class_names(classes: &Pair<raw::ItemClasses>, names: &mut Names, ctx: &mut Ctx) {
+    for (e, k) in classes.rows().filter(|(_, k)| !k.Name.trim().is_empty()) {
+        ctx.insert(
+            "ItemClasses",
+            &mut names.item_classes,
+            ItemClassId::from(e.Id.as_str()),
+            NameEntry {
+                en: e.Name.clone(),
+                ko: k.Name.clone(),
+            },
+        );
+    }
 }
 
 fn add_class_names(
