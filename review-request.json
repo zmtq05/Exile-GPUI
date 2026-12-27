@@ -1,16 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "0705ab89819de9cb808d2e90dec29a68",
-  "pr_number": 390,
-  "head_sha": "b3582607e58bd374dd43f8cecc3d8b8eb87f39f8",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `b358260`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 1건입니다.",
-  "comments": [
-    {
-      "path": "crates/app/src/ui/anoints.rs",
-      "line": 738,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  큰 글꼴에서 재고 툴팁이 잘릴 수 있습니다**\n\n720p 게임 화면에서 48px 글꼴을 사용하면 재고 창의 높이는 41px이지만, 툴팁은 글자 크기만 줄이고 기존 줄 높이와 여백을 유지합니다. 툴팁 높이가 창을 초과해 재고 이름이나 수량을 확인하지 못할 수 있습니다."
-    }
-  ]
+  "request_id": "1d2c447aff7b732b2e7a4d7d3464d69e",
+  "pr_number": 388,
+  "head_sha": "01dbb3028521cbba864ea2b473542c995ed3373f",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `01dbb30`\n\n이전 지적이 해결됐습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
+  "comments": []
 }
