@@ -113,28 +113,54 @@ impl View {
         }
     }
 
+    fn profiles(&self, icons: Option<&IconSet>, theme: &theme::Theme) -> gpui::Div {
+        let f = &self.frame;
+        let (x, y) = f.profile_bar;
+        let line = theme::border_width(self.scale);
+        div()
+            .debug_selector(|| "stash-profiles".into())
+            .absolute()
+            .left(self.px(x))
+            .top(self.px(y))
+            .w(self.px(f.profile_column * f.profiles.len() as i32))
+            .h(self.px(f.line() + f.profile_column))
+            .rounded(theme.radius(theme::Radius::Control, self.scale))
+            .bg(theme.background())
+            .flex()
+            .children(f.profiles.iter().enumerate().map(|(i, cell)| {
+                self.profile(icons, cell, theme).when(i > 0, |column| {
+                    column.child(
+                        div()
+                            .absolute()
+                            .top(self.px(3))
+                            .bottom(self.px(3))
+                            .left_0()
+                            .w(line)
+                            .bg(theme.colors.line),
+                    )
+                })
+            }))
+            .child(
+                div()
+                    .absolute()
+                    .size_full()
+                    .rounded(theme.radius(theme::Radius::Control, self.scale))
+                    .border(line)
+                    .border_color(theme.colors.line_strong),
+            )
+    }
+
     fn profile(
         &self,
         icons: Option<&IconSet>,
         cell: &ProfileCell,
-        x: i32,
-        y: i32,
-        w: i32,
         theme: &theme::Theme,
-    ) -> AnyElement {
+    ) -> gpui::Div {
         let f = &self.frame;
+        let w = f.profile_column;
+        let number = cell.number;
         let background = theme.background();
         let colors = &theme.colors;
-        let outline = if cell.active {
-            colors.accent_border
-        } else {
-            colors.line_strong
-        };
-        let (text, fill) = if cell.active {
-            (rgb(f.text_color), rgb(f.fill_color))
-        } else {
-            (colors.text, theme.tint(colors.accent, 0.06))
-        };
         let limit = |value: Option<f64>| {
             value.map(|v| {
                 div()
@@ -159,40 +185,46 @@ impl View {
                 .child(unit_label(cell.unit))
         };
         div()
-            .absolute()
-            .left(self.px(x))
-            .top(self.px(y))
+            .debug_selector(move || format!("stash-profile-{number}"))
+            .relative()
             .w(self.px(w))
+            .flex_shrink_0()
             .child(
                 div()
                     .h(self.px(f.line()))
-                    .rounded_t(theme.radius(theme::Radius::Control, self.scale))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(Rgba {
-                        a: background.a,
-                        ..fill
-                    })
-                    .text_color(text)
-                    .border(theme::border_width(self.scale))
-                    .border_color(outline)
-                    .font_weight(FontWeight::BOLD)
-                    .text_size(self.text(f.font))
-                    .child(cell.number.to_string()),
+                    .px(self.px(3))
+                    .pt(self.px(2))
+                    .child(
+                        div()
+                            .size_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_color(colors.muted_text)
+                            .when(cell.active, |key| {
+                                key.rounded(theme.radius(theme::Radius::Key, self.scale))
+                                    .border(theme::border_width(self.scale))
+                                    .border_color(colors.accent_border)
+                                    .bg(Rgba {
+                                        a: background.a,
+                                        ..rgb(f.fill_color)
+                                    })
+                                    .text_color(rgb(f.text_color))
+                            })
+                            .font_weight(FontWeight::BOLD)
+                            .text_size(self.text(f.font))
+                            .child(number.to_string()),
+                    ),
             )
             .child(
                 div()
                     .relative()
                     .h(self.px(w))
-                    .rounded_b(theme.radius(theme::Radius::Control, self.scale))
                     .flex()
                     .flex_col()
                     .justify_between()
                     .items_start()
-                    .bg(background)
-                    .border(theme::border_width(self.scale))
-                    .border_color(outline)
+                    .p(theme::border_width(self.scale))
                     .text_size(self.text(f.small_font()))
                     .children(icon.map(|icon| {
                         div()
@@ -209,7 +241,6 @@ impl View {
                     .child(center)
                     .child(limit(cell.bot).unwrap_or_else(div)),
             )
-            .into_any_element()
     }
 
     fn detail(&self, icons: Option<&IconSet>, d: &Detail, theme: &theme::Theme) -> AnyElement {
@@ -436,15 +467,8 @@ impl Render for View {
                     .child(b.text.clone()),
             );
         }
-        for (i, cell) in f.profiles.iter().enumerate() {
-            root = root.child(self.profile(
-                icons,
-                cell,
-                bar_x + i as i32 * column,
-                bar_y,
-                column,
-                &theme,
-            ));
+        if !f.profiles.is_empty() {
+            root = root.child(self.profiles(icons, &theme));
         }
         root = root.child(
             div()
@@ -934,6 +958,70 @@ fn sub_tab_buttons_leave_their_middle_unpainted() {
         };
         assert!(painted(x - 24.), "테두리 띠");
         assert!(!painted(x), "가운데");
+    }
+}
+
+#[cfg(test)]
+#[gpui::test]
+fn stash_profiles_share_one_frame_and_keep_their_number_keys(app: &mut gpui::TestAppContext) {
+    theme::install_test_theme(app, theme::FONT_FAMILY, 14);
+    let profiles = [
+        (1, "stash-profile-1"),
+        (3, "stash-profile-3"),
+        (5, "stash-profile-5"),
+    ];
+    for keys in [&profiles[..], &profiles[1..2], &[]] {
+        let frame = Frame {
+            profile_bar: (24, 36),
+            profile_column: 60,
+            profiles: keys
+                .iter()
+                .map(|&(number, _)| ProfileCell {
+                    number,
+                    unit: Unit::Chaos,
+                    top: None,
+                    bot: None,
+                    active: number == 3,
+                })
+                .collect(),
+            bookmarks: None,
+            ..test_frame()
+        };
+        let height = frame.line() + frame.profile_column;
+        let (_, cx) = app.add_window_view(|_, _| View {
+            frame,
+            scale: 1.5,
+            on_copied: None,
+        });
+        cx.simulate_scale_factor_change(1.5);
+        cx.run_until_parked();
+        let group = cx.debug_bounds("stash-profiles");
+        if keys.is_empty() {
+            assert!(group.is_none());
+            continue;
+        }
+        let group = group.unwrap();
+        assert_eq!(group.origin, gpui::point(px(16.), px(24.)));
+        assert_eq!(
+            group.size,
+            gpui::size(px(40. * keys.len() as f32), px(height as f32 / 1.5))
+        );
+        for (index, &(_, selector)) in keys.iter().enumerate() {
+            let cell = cx.debug_bounds(selector).unwrap();
+            assert_eq!(cell.left(), group.left() + px(index as f32 * 40.));
+            assert_eq!(cell.size.width, px(40.));
+        }
+        assert!(cx.debug_bounds("stash-profile-2").is_none());
+        cx.update(|window, _| {
+            assert!(
+                window
+                    .painted_quads()
+                    .iter()
+                    .any(|q| q.bounds == group.scale(1.5)
+                        && q.corner_radii.top_left.0 > 0.
+                        && q.corner_radii.bottom_right.0 > 0.)
+            );
+        });
     }
 }
 
