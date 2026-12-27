@@ -1,9 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "032a7c9483c6d3295f8de983b42525ed",
-  "pr_number": 370,
-  "head_sha": "9876c557da228426db7eda66d71a96a92ef24dd7",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `9876c55`\n\n이전 지적 1건 해결. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
-  "comments": []
+  "request_id": "a9f912571a85e166c7849104a451bd44",
+  "pr_number": 371,
+  "head_sha": "07e7e8a7e8eecc2c99551c835525af03ab726938",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `07e7e8a`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 1건입니다.",
+  "comments": [
+    {
+      "path": "crates/app/src/ui/map_tracker.rs",
+      "line": 807,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  긴 메모 때문에 최근 기록의 맵 이름도 잘릴 수 있습니다**\n\n최근 기록에서 맵 이름과 메모가 같은 줄의 폭을 나누므로 긴 메모가 있으면 이전에 별도 줄에서 확인할 수 있던 맵 이름도 잘릴 수 있습니다. 새 말풍선에는 기록 시각과 메모만 표시되어 잘린 맵 이름을 확인할 수 없습니다."
+    }
+  ]
 }
