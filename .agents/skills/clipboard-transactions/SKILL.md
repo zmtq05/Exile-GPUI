@@ -17,7 +17,7 @@ description: "Model-check Exile-GPUI's clipboard transactions with TLA+/TLC: sna
 
 ## Coverage record
 
-- **Sync commit:** `7bdb5598`
+- **Sync commit:** `f0343fa2`
 - 텍스트 입력의 색과 포커스 표시만 바뀌었다. 붙여넣기와 잘라내기의 버전 확인, 비공개 게시와 조건부 복구 순서는 같다.
 - **Covered code → model action:**
   - `crates/platform/src/clipboard/snapshot.rs` `Saved::capture_between`, `capture_open` (private content → `Saved::private()`) → `Save`

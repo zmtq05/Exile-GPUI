@@ -5,7 +5,7 @@ description: "Model-check Exile-GPUI's hidden HWND creation, native adopt, defer
 
 # Overlay pipeline
 
-Source baseline `7bdb5598`. Recheck the source-to-model mapping before advancing it.
+Source baseline `f0343fa2`. Recheck the source-to-model mapping before advancing it.
 
 중복 실행 시 설정 열기와 화면별 크기 변경은 숨긴 창을 인수한 뒤 측정하고 배치를 미뤘다가 처음 표시하는 순서나 트레이 갱신 재시도를 바꾸지 않는다.
 

@@ -7,7 +7,7 @@ description: "Check the Exile-GPUI Omni copy/capture/hold join, capture routing,
 
 ## Coverage Record
 
-**Sync commit** `7bdb5598`.
+**Sync commit** `f0343fa2`.
 
 빠른 메뉴 배치와 맵 정보 문구는 만능 키의 복사·캡처·길게 누르기 판정이나 공유 MenuWatch를 넘겨주는 순서를 바꾸지 않는다. 키별 우선순위는 Rust에서 검사한다.
 

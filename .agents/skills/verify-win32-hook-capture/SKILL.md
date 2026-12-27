@@ -21,7 +21,7 @@ The spec has six independent parts (`part` in `Win32HookCapture.tla`). TLC explo
 
 ## Coverage Record
 
-- **Sync commit:** `7bdb5598`.
+- **Sync commit:** `f0343fa2`.
 - Scene::digit은 숫자 키와 문자 키를 받는 창을 구분한다. 창별 키 우선순위는 Rust에서 검사한다. MenuWatch 잠금과 키 차단, 휠 전달과 만능 키 종료 재시도는 같다.
 - **Covered code:**
   - `crates/platform/src/hook/controls.rs`: `set_scene`, `read_scene`, `key_scene`, `MenuWatch`. `MapInfoWindow::place`는 누르는 동안 열린 맵 정보를 `activate(id, None)`으로 바깥 클릭 감시 없이 활성화한 뒤 `update_rect`로 가리는 영역을 게시한다. 두 호출은 창을 표시하기 전에 끝나고, 이동할 때도 영역을 먼저 게시한다. `deactivate`(`DeactivateMenu`)는 활성 ID만 지우고 재배치용 준비 요청을 유지한다.

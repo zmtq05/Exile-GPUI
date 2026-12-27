@@ -5,7 +5,7 @@ description: "Model-check Exile-GPUI Lab import, room tracking, guide-copy notic
 
 # Lab, Notices, and Template Reloads
 
-Source baseline `7bdb5598`. Recheck the source-to-model mapping before advancing it.
+Source baseline `f0343fa2`. Recheck the source-to-model mapping before advancing it.
 
 알림의 수명 막대를 없애도 처음 표시한 시점과 만료 기한은 같다. 가이드 복사 알림 조정과 템플릿 교체 순서도 유지한다. 알림 모양과 프레임 수는 Rust에서 검사한다.
 
