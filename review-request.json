@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "6cd0db6ba876d8b3f7f88e15d4ba8fc7",
-  "pr_number": 406,
-  "head_sha": "6bba9bb7459b27d2509f4c813835a256226a1d09",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `6bba9bb`\n\n상류 브랜치 변경 이후에도 기존 수정 내용이 유지되는 것을 확인했습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
+  "request_id": "54f8ea4e7ba860f6a3a79e4afd67691f",
+  "pr_number": 407,
+  "head_sha": "ecf990472e8b22d5228b366951cfd9102c9d922d",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `ecf9904`\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다. 기존 다음 마일스톤 선택 동작이 유지되는 것을 확인했습니다. 합성 조회 벤치마크의 속도 향상 배수는 독립 재현하지 않았습니다.",
   "comments": []
 }
