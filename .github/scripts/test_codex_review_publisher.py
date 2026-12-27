@@ -20,6 +20,10 @@ REQUEST_BLOB = "c" * 40
 TREE = f"{REPO_PATH}/git/trees/{OUTBOX_SHA}?recursive=1"
 PULL = f"{REPO_PATH}/pulls/27"
 HEAD = "d" * 40
+BASE_SHA = "f" * 40
+BASE_REF = "ux/parent"
+LIVE_BASE = f"{REPO_PATH}/git/ref/heads/{BASE_REF}"
+STACK_MARKER = f"<!-- dot-pr-review-stack-complete:{HEAD}:{BASE_SHA}:ux%2Fparent -->"
 OWNER_ID = 72651387
 BOT = "review-test-app[bot]"
 MARKER = f"<!-- dot-pr-review-complete:{HEAD} -->"
@@ -167,6 +171,151 @@ class PublisherTests(unittest.TestCase):
 
     def posts(self):
         return [call for call in self.http.calls if call[0] == "POST"]
+
+    def stack(self):
+        self.payload.update(version=2, base_ref=BASE_REF, base_sha=BASE_SHA)
+        self.pr["head"]["repo"] = REPO
+        self.pr["base"] = {"ref": BASE_REF, "sha": BASE_SHA, "repo": REPO}
+        self.live_base = {
+            "ref": f"refs/heads/{BASE_REF}",
+            "object": {"type": "commit", "sha": BASE_SHA},
+        }
+        self.serve_payload()
+        self.http.respond(LIVE_BASE, self.live_base, self.live_base)
+        self.http.respond(f"{PULL}/reviews", self.review(body=STACK_MARKER), method="POST")
+
+    def test_stack_requires_exact_live_base_and_posts_distinct_marker(self):
+        self.stack()
+        result = self.publish()
+        self.assertEqual((result.decision, result.review_id), ("posted", 42))
+        self.assertEqual(self.posts(), [
+            ("POST", f"{PULL}/reviews", "Bearer fake-app", {
+                "commit_id": HEAD,
+                "body": self.payload["body"] + "\n\n" + STACK_MARKER,
+                "event": "COMMENT",
+                "comments": self.payload["comments"],
+            }),
+        ])
+        checks = [call[:3] for call in self.http.calls if call[1] in (PULL, LIVE_BASE)]
+        self.assertEqual(checks, [
+            ("GET", PULL, "Bearer fake-reader"),
+            ("GET", LIVE_BASE, "Bearer fake-reader"),
+            ("GET", PULL, "Bearer fake-reader"),
+            ("GET", LIVE_BASE, "Bearer fake-reader"),
+        ])
+        self.assertEqual(self.http.calls[-2][:3], ("GET", LIVE_BASE, "Bearer fake-reader"))
+
+    def test_stack_rejects_stale_or_foreign_pr_at_both_checks(self):
+        for update in (
+            {"draft": True},
+            {"state": "closed"},
+            {"head": {"sha": HEAD, "repo": REPO | {"id": 99}}},
+            {"head": {"sha": "0" * 40, "repo": REPO}},
+            {"base": {"ref": "main", "sha": BASE_SHA, "repo": REPO}},
+            {"base": {"ref": BASE_REF, "sha": "0" * 40, "repo": REPO}},
+            {"base": {"ref": BASE_REF, "sha": BASE_SHA, "repo": REPO | {"id": 99}}},
+            {"base": {"ref": "ux/other", "sha": BASE_SHA, "repo": REPO}},
+        ):
+            for final in (False, True):
+                with self.subTest(update=update, final=final):
+                    self.reset_fixtures()
+                    self.stack()
+                    invalid = self.pr | update
+                    self.http.respond(PULL, *([self.pr, invalid] if final else [invalid]))
+                    with self.assertRaises(publisher.Rejected):
+                        self.publish()
+                    self.assertEqual(self.posts(), [])
+
+    def test_stack_rejects_stale_deleted_or_wrong_live_ref_at_both_checks(self):
+        for invalid in (
+            {"ref": f"refs/heads/{BASE_REF}", "object": {"type": "commit", "sha": "0" * 40}},
+            {"ref": "refs/heads/ux/other", "object": {"type": "commit", "sha": BASE_SHA}},
+            {"ref": f"refs/heads/{BASE_REF}", "object": {"type": "tag", "sha": BASE_SHA}},
+            404,
+        ):
+            for final in (False, True):
+                with self.subTest(invalid=invalid, final=final):
+                    self.reset_fixtures()
+                    self.stack()
+                    self.http.respond(LIVE_BASE, *([self.live_base, invalid] if final else [invalid]))
+                    with self.assertRaises(publisher.Rejected):
+                        self.publish()
+                    self.assertEqual(self.posts(), [])
+
+    def test_stack_completion_is_scoped_and_does_not_block_same_head_main_review(self):
+        self.stack()
+        self.http.respond(f"{PULL}/reviews?per_page=100&page=1", [
+            self.review(body=MARKER),
+            self.review(body=STACK_MARKER.replace(BASE_SHA, "0" * 40)),
+            self.review(body=STACK_MARKER.replace("ux%2Fparent", "ux%2Fother")),
+        ])
+        self.assertEqual(self.publish().decision, "posted")
+
+        self.reset_fixtures()
+        self.stack()
+        self.http.respond(f"{PULL}/reviews?per_page=100&page=1", [self.review(body=STACK_MARKER)])
+        self.assertEqual(self.publish().decision, "duplicate")
+        self.assertEqual(self.posts(), [])
+
+        self.reset_fixtures()
+        self.http.respond(f"{PULL}/reviews?per_page=100&page=1", [self.review(body=STACK_MARKER)])
+        self.assertEqual(self.publish().decision, "posted")
+        self.assertEqual(self.posts()[0][3]["body"], self.payload["body"] + "\n\n" + MARKER)
+
+    def test_stack_schema_rejects_reserved_or_invalid_refs_and_mixed_versions(self):
+        for update in (
+            {"base_ref": "main"},
+            {"base_ref": "review-outbox"},
+            {"base_ref": "../ux/parent"},
+            {"base_ref": "ux//parent"},
+            {"base_ref": "ux/parent?query"},
+            {"base_ref": "ux/.hidden"},
+            {"base_sha": BASE_SHA.upper()},
+            {"base_sha": None},
+            {"version": 1},
+            {"unexpected": True},
+        ):
+            with self.subTest(update=update):
+                self.reset_fixtures()
+                self.stack()
+                self.payload.update(update)
+                self.serve_payload()
+                with self.assertRaises(publisher.Rejected):
+                    self.publish()
+                self.assertFalse(any(path.startswith(PULL) for _, path, _, _ in self.http.calls))
+                self.assertEqual(self.posts(), [])
+
+        self.reset_fixtures()
+        self.stack()
+        del self.payload["base_sha"]
+        self.serve_payload()
+        with self.assertRaises(publisher.Rejected):
+            self.publish()
+        self.assertEqual(self.posts(), [])
+
+    def test_stack_ref_is_escaped_in_lookup_and_marker(self):
+        self.stack()
+        ref = "ux/feature#1%25"
+        encoded = "ux%2Ffeature%231%2525"
+        marker = f"<!-- dot-pr-review-stack-complete:{HEAD}:{BASE_SHA}:{encoded} -->"
+        self.payload["base_ref"] = ref
+        self.pr["base"]["ref"] = ref
+        self.serve_payload()
+        self.live_base["ref"] = f"refs/heads/{ref}"
+        self.http.respond(f"{REPO_PATH}/git/ref/heads/ux/feature%231%2525", self.live_base, self.live_base)
+        self.http.respond(f"{PULL}/reviews", self.review(body=marker), method="POST")
+        self.assertEqual(self.publish().decision, "posted")
+        self.assertEqual(self.posts()[0][3]["body"], self.payload["body"] + "\n\n" + marker)
+
+    def test_stack_validate_and_verify_app_do_not_post(self):
+        for mode, decision in (("validate", "validated"), ("verify-app", "verify-ready")):
+            with self.subTest(mode=mode):
+                self.reset_fixtures()
+                self.stack()
+                self.payload["mode"] = mode
+                self.serve_payload()
+                self.assertEqual(self.handle(enabled=False).decision, decision)
+                self.assertEqual(self.posts(), [])
 
     def test_validated_and_disabled_requests_do_not_write(self):
         for mode, enabled, decision in (
