@@ -52,7 +52,7 @@ pub(super) fn stash_ninja_font_size<'de, D: Deserializer<'de>>(d: D) -> Result<u
         Err(de::Error::custom("0 또는 8~48 사이여야 합니다"))
     }
 }
-pub(super) fn stash_color<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+pub(super) fn theme_color<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     let s = String::deserialize(d)?;
     if s.is_empty() || crate::rune_ninja::parse_hex_rgb(&s).is_some() {
         Ok(s)
@@ -61,12 +61,6 @@ pub(super) fn stash_color<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::
             "테마 색을 쓰려면 비우고, 직접 지정하려면 6자리 16진수를 입력하세요",
         ))
     }
-}
-pub(super) fn hex_color<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
-    let s = String::deserialize(d)?;
-    crate::rune_ninja::parse_hex_rgb(&s)
-        .map(|_| s)
-        .ok_or_else(|| de::Error::custom("색은 6자리 16진수여야 합니다"))
 }
 pub(super) fn autocorrect<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
     Vec::<String>::deserialize(d)?

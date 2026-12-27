@@ -5,16 +5,18 @@ use super::{
     state::ListDraft,
 };
 use crate::{
-    copy::{action, feature},
+    copy::{action, display, feature},
     omni::CalibrationNeed,
-    ui::{pending_settings::PendingValue, settings_window::SettingsEvent, theme::Theme, widgets},
+    ui::{
+        pending_settings::PendingValue, rune_ninja::PriceColors, settings_window::SettingsEvent,
+        theme::Theme, widgets,
+    },
 };
 use exile_core::{
     rune_ninja::{
         AutocorrectRule, RUNESHAPING_CONTROLLER_ID, RUNESHAPING_ID, default_autocorrect_entries,
-        parse_hex_rgb,
     },
-    settings::{Feature, RuneNinjaSettings, SettingKey, SettingKey::*},
+    settings::{Feature, SettingKey, SettingKey::*},
 };
 use gpui::{Context, Div, div, prelude::*};
 
@@ -176,11 +178,14 @@ impl SettingsWindow {
             if enabled {
                 self.text_field(key, placeholder, scale, cx)
             } else {
-                div().flex_1().min_w_0().child(widgets::read_only_field(
-                    self.edit_input(key).unwrap().read(cx).text().to_owned(),
-                    theme,
-                    scale,
-                ))
+                let value = self.edit_input(key).unwrap().read(cx).text();
+                let label = if key != RuneNinjaAutocorrect && value.is_empty() {
+                    display::THEME
+                } else {
+                    value
+                };
+                let field = widgets::read_only_field(label.to_owned(), theme, scale);
+                div().flex_1().min_w_0().child(field)
             }
         };
         let controller = self.edits.pending.pending().prices.controller_mode;
@@ -285,7 +290,7 @@ impl SettingsWindow {
             .into();
         basic.push(ocr);
 
-        let defaults = RuneNinjaSettings::default();
+        let colors = PriceColors::new(r, &theme.colors);
         let mut display = vec![self.field_row(
             RuneNinjaFontSize,
             Some(RUNE_FONT.label),
@@ -293,14 +298,10 @@ impl SettingsWindow {
             scale,
             cx,
         )];
-        for (key, value, default) in [
-            (RuneNinjaColorHigh, &r.color_high, defaults.color_high),
-            (RuneNinjaColorStack, &r.color_stack, defaults.color_stack),
-            (
-                RuneNinjaColorUnknown,
-                &r.color_unknown,
-                defaults.color_unknown,
-            ),
+        for (key, color) in [
+            (RuneNinjaColorHigh, colors.high),
+            (RuneNinjaColorStack, colors.stack),
+            (RuneNinjaColorUnknown, colors.unknown),
         ] {
             display.push(
                 self.field_row(
@@ -308,12 +309,8 @@ impl SettingsWindow {
                     Some(key.label(self.game())),
                     row()
                         .w(theme.px(215., scale))
-                        .child(widgets::color_swatch(
-                            parse_hex_rgb(value).unwrap_or_default(),
-                            theme,
-                            scale,
-                        ))
-                        .child(field(key, Some("RRGGBB")))
+                        .child(widgets::color_swatch(u32::from(color) >> 8, theme, scale))
+                        .child(field(key, Some(display::THEME)))
                         .child(edit_button(
                             "기본값",
                             format!("rune-reset-{}", key.name()),
@@ -321,7 +318,7 @@ impl SettingsWindow {
                             theme,
                             scale,
                             cx,
-                            move |this, cx| this.set_rune_text(key, default.clone(), cx),
+                            move |this, cx| this.set_rune_text(key, String::new(), cx),
                         )),
                     scale,
                     cx,

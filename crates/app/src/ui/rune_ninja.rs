@@ -5,7 +5,7 @@ use crate::{
         OverlayWindow, WindowTheme, adopt_overlay, check_initial_overlay_placement,
         open_hidden_overlay, place_overlay_and_measure,
     },
-    rune_ninja::scan::DebugScan,
+    rune_ninja::{Target, scan::DebugScan},
 };
 use exile_core::{
     geometry::{PhysicalPoint, PhysicalRect},
@@ -146,16 +146,52 @@ fn badge_spans(h: u32, rows: &[PricedRow]) -> Vec<(u32, u32)> {
         .collect()
 }
 
+pub(super) struct PriceColors {
+    pub(super) high: gpui::Rgba,
+    pub(super) stack: gpui::Rgba,
+    pub(super) unknown: gpui::Rgba,
+    previous: gpui::Rgba,
+    no_price: gpui::Rgba,
+    text: gpui::Rgba,
+}
+
+impl PriceColors {
+    pub(super) fn new(settings: &RuneNinjaSettings, colors: &theme::Palette) -> Self {
+        let custom = |value: &str| parse_hex_rgb(value).map(theme::color);
+        let unknown = custom(&settings.color_unknown);
+        Self {
+            high: custom(&settings.color_high).unwrap_or(colors.faster_text),
+            stack: custom(&settings.color_stack).unwrap_or(colors.slower_text),
+            unknown: unknown.unwrap_or(colors.warning_text),
+            previous: unknown.unwrap_or(colors.info_text),
+            no_price: unknown.unwrap_or(colors.muted_text),
+            text: colors.text,
+        }
+    }
+
+    fn for_row(&self, row: &PricedRow) -> gpui::Rgba {
+        match row.highlight {
+            RowHighlight::High => self.high,
+            RowHighlight::StackIssue => self.stack,
+            RowHighlight::Unknown if row.total_price.is_some() => self.previous,
+            RowHighlight::Unknown if row.display_price == NO_PRICE => self.no_price,
+            RowHighlight::Unknown => self.unknown,
+            RowHighlight::Normal => self.text,
+        }
+    }
+}
+
 fn price_line(
     index: usize,
     row: &PricedRow,
-    color: gpui::Rgba,
+    colors: &PriceColors,
     font_size: f32,
     icons: Option<&IconSet>,
     theme: &theme::Theme,
     scale: f32,
 ) -> gpui::Stateful<gpui::Div> {
     let (note, value) = badge_parts(row);
+    let color = colors.for_row(row);
     let priced = row.total_price.is_some();
     let label = match (note, priced) {
         (Some(note), _) => format!("{note} {value} {UNIT_LABEL}"),
@@ -207,7 +243,11 @@ fn price_line(
             div()
                 .debug_selector(|| format!("rune-value-{index}:{value}"))
                 .text_size(size)
-                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .font_weight(if !priced && value == NO_PRICE {
+                    gpui::FontWeight::NORMAL
+                } else {
+                    gpui::FontWeight::SEMIBOLD
+                })
                 .when(!priced, |d| {
                     d.text_size(sub)
                         .text_color(theme.fg_on(theme.over_white(), color))
@@ -224,6 +264,7 @@ impl Render for Badges {
             .for_overlay(OverlayKind::PriceCheck);
         let icons = cx.try_global::<IconSet>();
         let s = &self.settings;
+        let colors = PriceColors::new(s, &theme.colors);
         let font_size = badge_font(&self.rows, self.height, s.font_size) as f32;
         let spans = badge_spans(self.height, &self.rows);
         let rows = self.rows.iter().zip(spans).enumerate();
@@ -231,14 +272,6 @@ impl Render for Badges {
             .relative()
             .size_full()
             .children(rows.map(|(index, (row, (top, height)))| {
-                let color = match row.highlight {
-                    RowHighlight::High => parse_hex_rgb(&s.color_high),
-                    RowHighlight::StackIssue => parse_hex_rgb(&s.color_stack),
-                    RowHighlight::Unknown => parse_hex_rgb(&s.color_unknown),
-                    RowHighlight::Normal => None,
-                }
-                .map(theme::color)
-                .unwrap_or(theme.colors.text);
                 widgets::panel_frame(&theme, self.scale)
                     .absolute()
                     .top(theme::px(top as f32, self.scale))
@@ -248,7 +281,7 @@ impl Render for Badges {
                     .items_center()
                     .px(px(BADGE_PADDING))
                     .child(
-                        price_line(index, row, color, font_size, icons, &theme, self.scale)
+                        price_line(index, row, &colors, font_size, icons, &theme, self.scale)
                             .w_full(),
                     )
             }))
@@ -306,6 +339,7 @@ impl RuneNinjaOverlayWindow {
     }
 }
 struct DebugView {
+    settings: RuneNinjaSettings,
     images: Vec<Arc<RenderImage>>,
     rows: Vec<PricedRow>,
     elapsed: u64,
@@ -319,6 +353,7 @@ impl Render for DebugView {
             .global::<theme::Theme>()
             .for_overlay(OverlayKind::PriceCheck);
         let icons = cx.try_global::<IconSet>();
+        let colors = PriceColors::new(&self.settings, &theme.colors);
         let close = self.close.clone();
         let header = widgets::OverlayTitleBar::new(
             format!("{} OCR 문제 해결", copy::feature::RUNE_PRICES),
@@ -361,14 +396,8 @@ impl Render for DebugView {
                         ParsedStack::Count(n) => n.to_string(),
                         ParsedStack::Missing => "?".into(),
                     };
-                    let color = match r.highlight {
-                        RowHighlight::High => theme.colors.positive_text,
-                        RowHighlight::StackIssue => theme.colors.warning_text,
-                        RowHighlight::Unknown => theme.colors.muted_text,
-                        RowHighlight::Normal => theme.colors.text,
-                    };
-                    let price =
-                        price_line(i, r, color, f32::from(theme.font_size), icons, theme, scale);
+                    let font_size = f32::from(theme.font_size);
+                    let price = price_line(i, r, &colors, font_size, icons, theme, scale);
                     line = line
                         .child(format!("원문  {}", r.parsed.raw))
                         .child(format!("교정  {}", r.parsed.corrected))
@@ -416,13 +445,14 @@ impl RuneNinjaDebugWindow {
 
     pub fn open(
         cx: &mut AsyncApp,
-        client: PhysicalRect,
-        scale: f32,
-        pid: u32,
+        target: Target,
+        settings: &RuneNinjaSettings,
         scan: DebugScan,
         rows: Vec<PricedRow>,
         close: impl Fn() + Send + Sync + 'static,
     ) -> anyhow::Result<Self> {
+        let client = target.rect;
+        let scale = target.scale;
         let width = client.width.min((670. * scale) as u32);
         let height = client.height.min((680. * scale) as u32);
         let rect = PhysicalRect {
@@ -442,9 +472,10 @@ impl RuneNinjaDebugWindow {
             cx,
             rect,
             scale,
-            pid,
+            target.pid,
             WindowMode::Interactive,
             DebugView {
+                settings: settings.clone(),
                 images,
                 rows,
                 elapsed: scan.elapsed_ms,
@@ -481,6 +512,7 @@ pub(crate) fn test_windows(
         },
     };
     let debug = DebugView {
+        settings: Default::default(),
         images: vec![],
         rows: vec![],
         elapsed: 0,
@@ -607,6 +639,52 @@ fn rune_ninja_wider_prices() {
     }
     window.close(&mut cx);
     debug.close(&mut cx);
+}
+
+#[cfg(test)]
+#[test]
+fn rune_price_status_colors_follow_the_theme_and_keep_user_overrides() {
+    use exile_core::settings::{DisplaySettings, ThemePreset};
+
+    for theme_preset in ThemePreset::ALL {
+        let theme = theme::Theme::new(
+            theme::FONT_FAMILY.into(),
+            &DisplaySettings {
+                theme_preset,
+                ..Default::default()
+            },
+        )
+        .for_overlay(OverlayKind::PriceCheck);
+        let palette = &theme.colors;
+        let defaults = PriceColors::new(&RuneNinjaSettings::default(), palette);
+        let custom = PriceColors::new(
+            &RuneNinjaSettings {
+                color_high: "00FF00".into(),
+                color_stack: "#bb22cc".into(),
+                color_unknown: "123456".into(),
+                ..Default::default()
+            },
+            palette,
+        );
+        use RowHighlight::*;
+        for (kind, label, total, expected, rgb) in [
+            (High, "135", Some(135.), palette.faster_text, 0x00FF00),
+            (StackIssue, "24", Some(24.), palette.slower_text, 0xBB22CC),
+            (Unknown, "이전 8.5", Some(8.5), palette.info_text, 0x123456),
+            (Unknown, NO_PRICE, None, palette.muted_text, 0x123456),
+            (Unknown, "???", None, palette.warning_text, 0x123456),
+        ] {
+            let row = PricedRow {
+                parsed: parse_reward_line("1x 철 룬", false, &[]),
+                unit_price: total,
+                total_price: total,
+                display_price: label.into(),
+                highlight: kind,
+            };
+            assert_eq!(defaults.for_row(&row), expected, "{theme_preset:?} {label}");
+            assert_eq!(custom.for_row(&row), theme::color(rgb));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -841,6 +919,7 @@ fn rune_debug_view_uses_theme_font(app: &mut gpui::TestAppContext) {
 
     theme::install_test_theme(app, "Georgia", 14);
     let debug = DebugView {
+        settings: Default::default(),
         images: vec![],
         rows: vec![],
         elapsed: 12,
@@ -871,6 +950,7 @@ fn rune_debug_view_closes_with_header_close_button() {
     let closed = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&closed);
     let debug = DebugView {
+        settings: Default::default(),
         images: vec![],
         rows: vec![],
         elapsed: 12,
@@ -927,6 +1007,7 @@ pub fn gallery(rows: Vec<PricedRow>, client_height: u32) -> ((u32, u32), impl Re
 #[cfg(debug_assertions)]
 pub fn gallery_debug(images: Vec<image::RgbaImage>, rows: Vec<PricedRow>) -> impl Render + use<> {
     DebugView {
+        settings: Default::default(),
         images: images
             .into_iter()
             .map(|image| Arc::new(RenderImage::new([image::Frame::new(image)])))

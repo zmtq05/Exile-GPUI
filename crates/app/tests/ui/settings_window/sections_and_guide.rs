@@ -2141,11 +2141,9 @@ fn rune_ninja_edits_validate_revert_and_save() {
     set(&mut o, RuneNinjaAutocorrect, "abc=>def");
     set(&mut o, RuneNinjaColorHigh, "ZZ");
     o.click("settings-revert");
-    for (key, text) in [(RuneNinjaAutocorrect, ""), (RuneNinjaColorHigh, "00FF00")] {
-        assert_eq!(
-            settings_edit_input(&mut o, key).read_with(o.cx, |i, _| i.text().to_owned()),
-            text
-        );
+    for key in [RuneNinjaAutocorrect, RuneNinjaColorHigh] {
+        let input = settings_edit_input(&mut o, key);
+        assert!(input.read_with(o.cx, |i, _| i.text().is_empty()));
     }
     for selector in [
         "rune-ocr-en",
@@ -2163,7 +2161,7 @@ fn rune_ninja_edits_validate_revert_and_save() {
     o.click("settings-rune_ninja-enabled");
     assert!(!o.shows("settings-apply-band"));
     o.click("settings-rune_ninja-enabled");
-    assert!(o.shows("settings-color_high-value:00FF00"));
+    assert!(o.shows("settings-color_high-value:"));
     assert!(o.shows("settings-font_size-value:21"));
     set(&mut o, RuneNinjaFontSize, "49");
     assert!(o.shows("settings-apply-band"));
@@ -2221,7 +2219,7 @@ fn rune_ninja_edits_validate_revert_and_save() {
     assert!(saved.enabled && saved.hold_ctrl && saved.troubleshoot);
     assert_eq!(saved.ocr_language, "ko");
     assert_eq!(saved.font_size, 48);
-    assert_eq!(saved.color_high, "00FF00");
+    assert!(saved.color_high.is_empty());
     assert_eq!(saved.color_stack, "AA11CC");
     assert_eq!(saved.color_unknown, "AA11CC");
     let mut rules = exile_core::rune_ninja::default_autocorrect_entries();

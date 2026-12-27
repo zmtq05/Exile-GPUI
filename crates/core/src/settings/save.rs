@@ -151,9 +151,10 @@ hold_ctrl = false
 troubleshoot = false
 ocr_language = "auto"
 font_size = 20
-color_high = "00FF00"
-color_stack = "FFFF00"
-color_unknown = "FF8000"
+theme_badges = true     # 빈 색상 값은 현재 테마를 따름
+color_high = ""
+color_stack = ""
+color_unknown = ""
 autocorrect = ["ix ,lx =>1x ", "iox ,lox ,i0x ,l0x ,1ox =>10x ", "greatwolfs=>greatwolf's", "ofthe=>of the", "분해의 수호하는 룬=>Warding Rune of Disintegration"]
 
 [stash_ninja]
@@ -670,39 +671,51 @@ fn edit_settings_text(
             key: "enabled",
             value: Value::from(s.map_events.enabled),
         });
-    // 처음 색을 편집할 때 옛 기본 쌍의 반대쪽 값이 다시 살아나지 않게 한다.
-    let mut stash_edits = Vec::new();
-    let stash_field = |key: &str| document.get("stash_ninja")?.get(key)?.as_value();
-    if let Some(old) = original.map(|s| &s.stash_ninja)
-        && edits
-            .iter()
-            .any(|e| e.section == "stash_ninja" && e.key.ends_with("_color"))
-        && stash_field("theme_badges").and_then(Value::as_bool) != Some(true)
-    {
-        stash_edits.push(SettingEdit {
-            section: "stash_ninja",
-            key: "theme_badges",
-            value: Value::from(true),
-        });
-        for (key, color) in [
-            ("text_color", &old.text_color),
-            ("background_color", &old.background_color),
-            ("bookmark_text_color", &old.bookmark_text_color),
-            ("bookmark_background_color", &old.bookmark_background_color),
+    // 처음 색을 편집할 때 테마로 옮긴 다른 색이 옛 기본값으로 돌아가지 않게 한다.
+    let mut theme_edits = Vec::new();
+    if let Some(old) = original {
+        use super::SettingKey::*;
+        for keys in [
+            &[
+                RuneNinjaColorHigh,
+                RuneNinjaColorStack,
+                RuneNinjaColorUnknown,
+            ][..],
+            &[
+                StashNinjaTextColor,
+                StashNinjaBackgroundColor,
+                StashNinjaBookmarkTextColor,
+                StashNinjaBookmarkBackgroundColor,
+            ],
         ] {
-            if color.is_empty()
-                && stash_field(key)
-                    .and_then(Value::as_str)
-                    .is_some_and(|v| !v.is_empty())
-                && !edits
-                    .iter()
-                    .any(|e| e.section == "stash_ninja" && e.key == key)
+            let section = keys[0].section();
+            let field = |key: &str| document.get(section)?.get(key)?.as_value();
+            let edited = |key: &str| edits.iter().any(|e| e.section == section && e.key == key);
+            if !keys.iter().any(|key| edited(key.name()))
+                || field("theme_badges").and_then(Value::as_bool) == Some(true)
             {
-                stash_edits.push(SettingEdit {
-                    section: "stash_ninja",
-                    key,
-                    value: Value::from(""),
+                continue;
+            }
+            if !edited("theme_badges") {
+                theme_edits.push(SettingEdit {
+                    section,
+                    key: "theme_badges",
+                    value: Value::from(true),
                 });
+            }
+            for key in keys {
+                if key.text(old).is_empty()
+                    && !edited(key.name())
+                    && field(key.name())
+                        .and_then(Value::as_str)
+                        .is_some_and(|v| !v.is_empty())
+                {
+                    theme_edits.push(SettingEdit {
+                        section,
+                        key: key.name(),
+                        value: Value::from(""),
+                    });
+                }
             }
         }
     }
@@ -720,7 +733,7 @@ fn edit_settings_text(
         .chain(clear_equal_layout.iter())
         .chain(pinned_hold_layout.iter())
         .chain(pinned_map_events.iter())
-        .chain(stash_edits.iter())
+        .chain(theme_edits.iter())
     {
         let item = if edit.section.is_empty() {
             Some(document.as_item())
