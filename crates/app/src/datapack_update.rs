@@ -80,6 +80,16 @@ impl<'a> PackJob<'a> {
         self.cancelled.requested()
     }
 
+    pub(crate) fn wait_for_retry(&self, delay: std::time::Duration) -> bool {
+        let _runtime = reqwest_client::runtime().enter();
+        self.cancelled
+            .wait_for(async {
+                tokio::time::sleep(delay).await;
+                Ok(())
+            })
+            .is_ok()
+    }
+
     fn fetch_manifest(&self) -> Result<Pack> {
         (self.report)(UpdateState::Checking);
         let url = format!("{}manifest.json", self.source.release_url);

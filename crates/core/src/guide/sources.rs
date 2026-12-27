@@ -224,10 +224,12 @@ pub fn reset_act(
     copies_file: &Path,
     stamp: &str,
 ) -> Result<bool, String> {
+    use crate::state::store;
+
     let _lock = lock_copies(copies_file).map_err(|error| error.to_string())?;
     let name = format!("act-{act}.toml");
     let source = user_dir.join(&name);
-    let backup = if source.exists() {
+    let backup = if source.try_exists().map_err(|error| error.to_string())? {
         let backup_dir = user_dir.join("backup");
         fs::create_dir_all(&backup_dir).map_err(|error| error.to_string())?;
         let backup = backup_dir.join(format!("{name}.{stamp}"));
@@ -239,9 +241,18 @@ pub fn reset_act(
     } else {
         None
     };
-    if let Err(error) = update_atomic::<GuideCopies>(copies_file, |copies| {
-        copies.files.remove(&name);
-    }) {
+    let mut copies = store::load_or_default::<GuideCopies>(copies_file);
+    let result = if !copies.writable {
+        Err(store::StoreError::NotWritable(copies_file.to_owned()))
+    } else if copies.value.files.remove(&name).is_none()
+        && backup.is_none()
+        && copies.notices.is_empty()
+    {
+        return Ok(false);
+    } else {
+        store::save_atomic(copies_file, &copies.value)
+    };
+    if let Err(error) = result {
         if let Some(backup) = &backup {
             let restored = (|| -> io::Result<()> {
                 let mut original = fs::File::open(backup)?;

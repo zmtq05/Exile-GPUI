@@ -1695,7 +1695,7 @@ fn managed(home: &Path, base: &str) -> Result<Option<crate::pack_loader::Prepare
         home,
         base,
         |_, _| {},
-        |job| job.load_managed(apply_staged(home, Game::Poe1), |_| {}),
+        |job| job.load_managed(apply_staged(home, Game::Poe1), |_| true),
     )
 }
 
@@ -1804,7 +1804,7 @@ fn offline_repair_keeps_the_error_and_cancelled_repair_ends_startup_quietly() {
 
     let server = Server::start(routes(manifest(&new.entry), Reply::Body(new.zip)));
     let outcome = with_job(home.path(), &server.base, cancel_download, |job| {
-        job.load_managed(Ok(false), |_| {})
+        job.load_managed(Ok(false), |_| true)
     });
     assert!(outcome.unwrap().is_none());
     assert!(!server.requested(ZIP_FILE));
@@ -1927,7 +1927,7 @@ fn repair_respects_and_consumes_the_startup_download_budget() {
         home.path(),
         &server.base,
         |_, _| {},
-        |job| job.load_managed(stage, |_| {}),
+        |job| job.load_managed(stage, |_| true),
     );
     assert!(spent.is_err());
     assert!(!server.requested("manifest.json"));
@@ -1951,7 +1951,7 @@ fn applied_stage_damaged_before_reload_restores_backup_without_success_notice() 
         home.path(),
         &server.base,
         |_, _| {},
-        |job| job.load_managed(stage, |_| {}),
+        |job| job.load_managed(stage, |_| true),
     )
     .unwrap()
     .unwrap();
@@ -2120,6 +2120,39 @@ fn failed_backup_move_keeps_the_pack_available_for_offline_recovery() {
 
 #[cfg(windows)]
 #[test]
+fn closing_during_a_locked_pack_retry_keeps_the_backup_even_if_the_lock_clears() {
+    use std::os::windows::fs::OpenOptionsExt as _;
+
+    let home = tempfile::tempdir().unwrap();
+    let current = live(home.path());
+    let previous = current.with_extension("prev");
+    copy_dir(&fixture(), &current);
+    copy_dir(&fixture(), &previous);
+    let mut lock = Some(
+        fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(current.join("game/names.json"))
+            .unwrap(),
+    );
+    let source = source(home.path(), &offline_base());
+    let (control, cancelled) = UpdateControl::new();
+    let job = PackJob::new(&source, &control, cancelled, &|_| unreachable!());
+    let ready = job
+        .load_managed(Ok(false), |delay| {
+            assert!(control.cancel());
+            drop(lock.take());
+            job.wait_for_retry(delay)
+        })
+        .unwrap();
+
+    assert!(ready.is_none());
+    DataPack::load(&current, Game::Poe1).unwrap();
+    DataPack::load(&previous, Game::Poe1).unwrap();
+}
+
+#[cfg(windows)]
+#[test]
 fn locked_managed_pack_is_reported_as_blocked_and_never_repaired() {
     use std::os::windows::fs::OpenOptionsExt as _;
 
@@ -2148,7 +2181,9 @@ fn locked_managed_pack_is_reported_as_blocked_and_never_repaired() {
     crate::pack_loader::load_when_unblocked(&live, Game::Poe1, |_| {
         waits += 1;
         drop(lock.take());
+        true
     })
+    .unwrap()
     .unwrap();
     assert_eq!(waits, 1);
 
@@ -2198,7 +2233,12 @@ fn inaccessible_guide_metadata_never_triggers_managed_repair() {
             home.path(),
             &server.base,
             |_, _| {},
-            |job| job.load_managed(Ok(false), |_| waits += 1),
+            |job| {
+                job.load_managed(Ok(false), |_| {
+                    waits += 1;
+                    true
+                })
+            },
         )
         .unwrap_err();
         assert_eq!(waits, 3);
@@ -2243,7 +2283,7 @@ fn only_a_damaged_managed_pack_is_repaired_once() {
         |control, _| {
             control.cancel();
         },
-        |job| job.load_managed(Ok(false), |_| {}),
+        |job| job.load_managed(Ok(false), |_| true),
     )
     .unwrap();
     assert!(cancelled.is_none());
