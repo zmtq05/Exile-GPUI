@@ -2386,7 +2386,7 @@ fn align_detail_hint_has_the_same_gap_as_other_sections() {
     assert_eq!(hint.top() - home.bottom(), gap);
 }
 
-/// 주 스위치는 이름 없이 화면 제목 줄의 오른쪽 끝에 있다.
+/// 주 스위치는 상태 문구와 함께 화면 제목 줄 오른쪽 끝에 있다.
 #[test]
 fn main_switches_sit_at_the_right_end_of_the_title_row() {
     use SettingsSection::*;

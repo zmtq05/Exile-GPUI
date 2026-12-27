@@ -400,6 +400,7 @@ enum SizeBlur {
 
 pub struct SettingsWindow {
     focus_handle: FocusHandle,
+    feature_switch_focus: FocusHandle,
     finder: Finder,
     reveal: Option<(finder_routes::RevealTarget, gpui::ScrollAnchor)>,
     rendered_text_input: Option<Entity<TextInput>>,
@@ -768,6 +769,7 @@ impl SettingsWindow {
             page_hold: Default::default(),
             page_hold_scroll_y: gpui::px(0.),
             focus_handle,
+            feature_switch_focus: cx.focus_handle().tab_stop(true),
             finder: Finder::new(window, cx),
             reveal: None,
             rendered_text_input: None,

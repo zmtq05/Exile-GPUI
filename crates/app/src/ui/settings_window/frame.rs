@@ -47,6 +47,9 @@ impl SettingsWindow {
             input.update(cx, |input, cx| input.unmark_text(window, cx));
         }
         if event.button == gpui::MouseButton::Left {
+            if self.feature_switch_focus.is_focused(window) {
+                window.focus(&self.focus_handle, cx);
+            }
             self.size_blur = super::SizeBlur::Pressed;
             self.page_hold_scroll_y = self.page_scroll_y();
         }
@@ -278,17 +281,22 @@ impl SettingsWindow {
         };
         if let Some(modifiers) = tab {
             self.disarm_close(cx);
-            // 단축키 칸 사이를 옮긴다. Ctrl·Alt·Win과 함께 누른 Tab은 넘기고, 위에 뜬 것이 있으면
+            // 주 스위치와 단축키 칸 사이를 옮긴다. Ctrl·Alt·Win과 함께 누른 Tab은 넘기고, 위에 뜬 것이 있으면
             // 그 뒤의 칸으로 가지 않는다.
             if self.top_layer().is_some() {
                 return;
             }
             if modifiers == gpui::Modifiers::shift() {
                 window.focus_prev(cx);
-                cx.stop_propagation();
             } else if modifiers == gpui::Modifiers::default() {
                 window.focus_next(cx);
-                cx.stop_propagation();
+            } else {
+                return;
+            }
+            cx.stop_propagation();
+            if self.feature_switch_focus.is_focused(window) {
+                self.content_scroll.set_offset(point(px(0.), px(0.)));
+                window.refresh();
             }
         }
     }
@@ -477,6 +485,8 @@ impl SettingsWindow {
                 self.search_section(has_band.then_some(bottom_padding), scale, cx)
             }
         };
+        let main_switch = self.main_switch(selected_section);
+        let off = main_switch.is_some() && self.feature_is_off(selected_section);
         let how_to_open = self.how_to_open_line(selected_section, scale, cx);
         let content = div()
             .id(selected_section.token())
@@ -522,12 +532,31 @@ impl SettingsWindow {
                             .debug_selector(|| "settings-page-title".into())
                             .child(selected_section.label(self.game())),
                     )
-                    .children(
-                        self.main_switch(selected_section)
-                            .map(|key| self.switch(key, true, scale, cx)),
-                    )
+                    .children(main_switch.map(|key| self.page_switch(key, scale, cx)))
             }))
-            .children(how_to_open.map(|line| line.mb(theme.px(theme::SETTINGS_GROUP_GAP, scale))))
+            .children((off || how_to_open.is_some()).then(|| {
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap_x(theme.px(16., scale))
+                    .gap_y(theme.px(4., scale))
+                    .mb(theme.px(theme::SETTINGS_GROUP_GAP, scale))
+                    .when(off, |row| {
+                        let hint = if selected_section == SettingsSection::Guide {
+                            "가이드 설정을 바꾸려면 가이드를 켜세요"
+                        } else {
+                            "설정을 바꾸려면 먼저 기능을 켜세요"
+                        };
+                        row.child(
+                            widgets::settings_secondary(hint, theme, scale)
+                                .text_color(theme.colors.text)
+                                .debug_selector(|| "settings-enable-hint".into()),
+                        )
+                    })
+                    .children(how_to_open)
+            }))
             .child(content);
         widgets::scroll_area(content, &self.content_scroll, "settings-content", scale)
             .flex_row()
