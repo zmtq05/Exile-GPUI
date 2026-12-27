@@ -30,7 +30,9 @@ description: "Model-check Exile-GPUI search and vendor wheel paste, worker cance
 
 ## Coverage
 
-Sync commit `59d55676`.
+Sync commit `7bdb5598`.
+
+DigitRow::first(count)가 정하는 1~9번 선택 범위와 획득 창의 키 등록·회수 시점은 같다. 문자 키만 받는 앞 창이 뒷 창의 숫자 키를 가리지 않는지는 Rust에서 검사한다.
 
 - Before `38d4cf2c` (#204), `Pick` could enqueue any eligible vendor request. Now `PasteState::purchase` in `crates/app/src/omni/paste.rs` clears paste state and returns `Err(None)` before generating a regex when the guide is off or paused (`Session::guide_paused`, until a character's slot is chosen). The `MenuEffect::Purchase` arm in `crates/app/src/app/coordinator/menu/effects.rs` submits only successful requests. See `disabled_guide_blocks_gem_purchase_in_town_and_hideout` in `crates/app/tests/logic/session.rs` and `paused_guide_blocks_gem_purchase_until_the_same_slot_is_reselected` in `crates/app/src/app/tests/guide_and_slots.rs`. Lilly uses the manual popup path (`Purchase::auto_acquire`). 구매 제출 전에 `OmniTarget::validate`가 지역 세대와 모드를 검사한다.
 
