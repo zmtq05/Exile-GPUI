@@ -5,10 +5,8 @@
 
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use exile_core::game::Game as GameKind;
-use exile_core::paths::install_game;
 use windows::Win32::Foundation::{ERROR_NO_MORE_FILES, HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::System::Diagnostics::ToolHelp::{
@@ -25,31 +23,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{BOOL, Owned, PWSTR};
 
+pub use crate::types::{Game, exe_name_matches};
 use crate::{Hwnd, PhysicalRect};
-
-/// 찾은 게임: 프로세스, 그 프로세스의 주 창, 실행 파일 경로.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Game {
-    pub pid: u32,
-    pub hwnd: Hwnd,
-    pub exe_path: PathBuf,
-}
-
-impl Game {
-    /// 실행 파일의 부모 폴더 이름으로 판정한다. 실행 파일 이름은 두 게임이 같다.
-    pub fn install_game_guess(&self) -> Option<GameKind> {
-        self.exe_path.parent().and_then(install_game)
-    }
-}
-
-/// `path`의 파일 이름이 `names` 중 하나와 ASCII 대소문자 무시로 같은지. 폴더 이름은 보지 않는다.
-pub fn exe_name_matches(path: &Path, names: &[String]) -> bool {
-    path.file_name().is_some_and(|file| {
-        names
-            .iter()
-            .any(|name| file.eq_ignore_ascii_case(name.as_str()))
-    })
-}
 
 /// 프로세스 이름이 `exe_names` 중 하나인 프로세스의 보이는 최상위 창 가운데 클라이언트 영역이
 /// 가장 큰 창을 가진 게임. 맞는 프로세스나 창이 없으면 `None`.

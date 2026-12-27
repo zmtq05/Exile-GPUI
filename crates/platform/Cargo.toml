@@ -10,26 +10,22 @@ workspace = true
 [dependencies]
 exile-core = { path = "../core" }
 async-channel.workspace = true
-log.workspace = true
 thiserror.workspace = true
-url.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+log.workspace = true
+url.workspace = true
 windows = { workspace = true, features = [
-    "Foundation",
-    "Foundation_Collections",
     "Globalization",
     "Graphics_Imaging",
     "Media_Ocr",
     "Storage_Streams",
     "Graphics_Capture",
     "Graphics_DirectX_Direct3D11",
-    "Win32_Foundation",
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D11",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_DirectWrite",
-    "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
     "Win32_Media",
@@ -46,7 +42,6 @@ windows = { workspace = true, features = [
     "Win32_System_Registry",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
-    "Win32_System_WinRT",
     "Win32_System_WinRT_Graphics_Capture",
     "Win32_System_WinRT_Direct3D11",
     "Win32_UI_Accessibility",

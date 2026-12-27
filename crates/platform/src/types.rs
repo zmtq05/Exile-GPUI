@@ -1,5 +1,10 @@
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+use exile_core::game::Game as GameKind;
+use exile_core::paths::install_game;
+
+use crate::Hwnd;
 
 /// Extra attempts after the initial clipboard lock attempt fails.
 pub const RECOVERY_DELAYS_MS: [u32; 3] = [50, 100, 150];
@@ -47,6 +52,30 @@ pub struct ClipboardImage {
     pub width: u32,
     pub height: u32,
     pub rgba: Vec<u8>,
+}
+
+/// 찾은 게임: 프로세스, 그 프로세스의 주 창, 실행 파일 경로.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Game {
+    pub pid: u32,
+    pub hwnd: Hwnd,
+    pub exe_path: PathBuf,
+}
+
+impl Game {
+    /// 실행 파일의 부모 폴더 이름으로 판정한다. 실행 파일 이름은 두 게임이 같다.
+    pub fn install_game_guess(&self) -> Option<GameKind> {
+        self.exe_path.parent().and_then(install_game)
+    }
+}
+
+/// `path`의 파일 이름이 `names` 중 하나와 ASCII 대소문자 무시로 같은지. 폴더 이름은 보지 않는다.
+pub fn exe_name_matches(path: &Path, names: &[String]) -> bool {
+    path.file_name().is_some_and(|file| {
+        names
+            .iter()
+            .any(|name| file.eq_ignore_ascii_case(name.as_str()))
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
