@@ -17,7 +17,7 @@ use exile_core::state::safety::SafetyCounts;
 use super::wheel::{MouseButton, MouseEvent};
 
 pub(super) const ESC_SCAN: u16 = 0x01;
-const ESC_HOLD_MS: u32 = 250;
+pub const ESC_HOLD_MS: u32 = 250;
 
 // 한/영·한자는 오른쪽 Alt·Ctrl과 스캔 코드를 공유하지만 누름과 뗌의 소유자는 별개다.
 pub(super) const HANGUL_SLOT: u16 = KEYS as u16;
@@ -697,9 +697,23 @@ impl EmptyHolds {
     }
 }
 
+/// 빠른 메뉴용 ESC를 누른 시각. 0은 대기 중인 키가 없음을 나타내고, 시각은 1을 더해 저장한다.
+#[derive(Default)]
+pub(super) struct EscapeHold(AtomicU64);
+
+impl EscapeHold {
+    pub(super) fn pressed_at(&self) -> Option<u32> {
+        self.0
+            .load(Ordering::Relaxed)
+            .checked_sub(1)
+            .map(|at| at as u32)
+    }
+}
+
 pub struct Dispatcher {
     pub(super) guide_hint_hold_ms: Arc<AtomicU32>,
     pub(super) empty_holds: Arc<EmptyHolds>,
+    pub(super) escape_hold: Arc<EscapeHold>,
     tables: [Bindings; 3],
     /// 표를 만들 때 쓴 길게 누르기·Omni·그림 힌트 시간.
     timing: [u32; 3],
@@ -762,6 +776,7 @@ impl Dispatcher {
         Dispatcher {
             guide_hint_hold_ms: Arc::new(AtomicU32::new(guide_hint_hold_ms)),
             empty_holds: Arc::default(),
+            escape_hold: Arc::default(),
             tables,
             timing: [long_press_ms, omni_long_press_ms, guide_hint_hold_ms],
             escape_opens_widget,
@@ -976,6 +991,7 @@ impl Dispatcher {
                 EscapeEffect::InvalidateTree
             }
         };
+        self.publish_escape();
         Self::verdict(ev, true, None).map(|mut verdict| {
             verdict.replay_tap = replay_tap;
             (verdict, effect)
@@ -1067,10 +1083,18 @@ impl Dispatcher {
         }
     }
 
+    fn publish_escape(&self) {
+        let encoded = self.escape_deadline().map_or(0, |deadline| {
+            u64::from(deadline.wrapping_sub(ESC_HOLD_MS)) + 1
+        });
+        self.escape_hold.0.store(encoded, Ordering::Relaxed);
+    }
+
     pub(super) fn cancel_escape(&mut self) {
         let press = &mut self.slots[usize::from(ESC_SCAN)].press;
         if matches!(press, Press::Escape { .. }) {
             *press = Press::Blocked;
+            self.publish_escape();
         }
     }
 
@@ -1147,6 +1171,9 @@ impl Dispatcher {
 
         if !ev.pressed {
             let press = self.slots[slot].release();
+            if matches!(press, Press::Escape { .. }) {
+                self.publish_escape();
+            }
             if let Press::Bound(binding, modifiers) = press {
                 return self.release_binding(ev, binding, modifiers, game_foreground);
             }
@@ -1365,6 +1392,9 @@ impl Dispatcher {
     }
 
     fn end_press(&mut self, previous: Press) -> Option<Action> {
+        if matches!(previous, Press::Escape { .. }) {
+            self.publish_escape();
+        }
         let Press::Bound(binding, _) = previous else {
             return None;
         };
@@ -1401,6 +1431,52 @@ impl Dispatcher {
 mod tests {
     use super::*;
     use exile_core::{input::build_tables, settings::Settings};
+
+    #[test]
+    fn escape_hold_publishes_only_the_pending_menu_press() {
+        let tables = build_tables(&Settings::default(), crate::keys::resolve).unwrap();
+        let mut dispatcher = Dispatcher::new(tables, 1000, 200, 200);
+        let hold = Arc::clone(&dispatcher.escape_hold);
+        let key = |dispatcher: &mut Dispatcher, pressed, time, widget_open| {
+            let ev = KeyEvent {
+                index: ESC_SCAN,
+                pressed,
+                time,
+                injected: false,
+                ours: false,
+                digit: None,
+            };
+            dispatcher.widget_escape(ev, true, true, widget_open, || true)
+        };
+
+        assert_eq!(hold.pressed_at(), None);
+        key(&mut dispatcher, true, 0, false).unwrap();
+        assert_eq!(hold.pressed_at(), Some(0));
+        assert!(key(&mut dispatcher, true, 5, false).is_none());
+        assert_eq!(hold.pressed_at(), Some(0));
+        let (tap, _) = key(&mut dispatcher, false, 10, false).unwrap();
+        assert!(tap.replay_tap.is_some());
+        assert_eq!(hold.pressed_at(), None);
+
+        let start = u32::MAX;
+        key(&mut dispatcher, true, start, false).unwrap();
+        assert_eq!(hold.pressed_at(), Some(start));
+        assert!(dispatcher.expire_escape(start.wrapping_add(ESC_HOLD_MS)));
+        assert_eq!(hold.pressed_at(), None);
+        dispatcher.reconcile_key(ESC_SCAN, false, KeySync::Recovery);
+        key(&mut dispatcher, true, 300, false).unwrap();
+        dispatcher.reset();
+        assert_eq!(hold.pressed_at(), None);
+        dispatcher.reconcile_key(ESC_SCAN, false, KeySync::Recovery);
+        key(&mut dispatcher, true, 320, false).unwrap();
+        dispatcher.reconcile_key(ESC_SCAN, false, KeySync::Recovery);
+        assert_eq!(hold.pressed_at(), None);
+        key(&mut dispatcher, true, 350, false).unwrap();
+        dispatcher.missed_key(ESC_SCAN, false, false);
+        assert_eq!(hold.pressed_at(), None);
+        key(&mut dispatcher, true, 400, true).unwrap();
+        assert_eq!(hold.pressed_at(), None);
+    }
 
     #[test]
     fn shortlong_omni_released_past_threshold_before_the_timer_closes_right_after_long() {

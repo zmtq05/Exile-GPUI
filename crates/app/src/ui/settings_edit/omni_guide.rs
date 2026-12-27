@@ -13,7 +13,7 @@ use gpui::{Context, Div, SharedString, div, prelude::*};
 use super::super::{SettingsSection, SettingsWindow};
 use crate::copy::{
     feature,
-    hotkey::{self, HintPart},
+    hotkey::{self, HintPart, HoldKind},
 };
 use crate::omni::CalibrationNeed;
 use crate::ui::{
@@ -293,7 +293,7 @@ fn how_to_open<'a>(
         if let Some(key) = menu_key {
             parts.extend([Text(" "), Keys(key)]);
         } else {
-            parts.extend([Text(" "), Keys("ESC"), Text(" 길게")]);
+            parts.extend([Text(" "), hotkey::MENU_HOLD, Text(" 길게")]);
         }
     };
     let poe1 = game == Game::Poe1;
@@ -327,14 +327,14 @@ fn how_to_open<'a>(
         }
         SettingsSection::RuneNinja if poe1 => return None,
         SettingsSection::RuneNinja | SettingsSection::StashNinja => {
-            let action = if section == SettingsSection::RuneNinja {
+            let (action, kind) = if section == SettingsSection::RuneNinja {
                 parts.extend([Text(RUNESHAPING), Text("에서 ")]);
-                WHILE_HELD
+                (WHILE_HELD, HoldKind::WhileHeld)
             } else {
                 parts.push(Text("보관함 고정 칸의 아이템 위에서 "));
-                "길게"
+                ("길게", HoldKind::Long)
             };
-            parts.extend(hotkey::hold_hint(omni, action));
+            parts.extend(hotkey::hold_hint(omni, action, kind));
         }
         SettingsSection::SearchStrings if no_search_targets => {
             parts.extend([
@@ -448,8 +448,8 @@ impl SettingsWindow {
         let chord = (omni.modifiers != Modifiers(0)).then(|| omni.label());
         let ms = settings.timing.omni_long_press_ms;
         let long = format!("길게 ({ms}ms)");
-        let title = |action| match &chord {
-            Some(label) => hotkey::hold_hint(label, action),
+        let title = |action, kind| match &chord {
+            Some(label) => hotkey::hold_hint(label, action, kind),
             None => vec![HintPart::Text(action)],
         };
         column.child(
@@ -463,8 +463,20 @@ impl SettingsWindow {
                     scale,
                     cx,
                 ))
-                .children(self.omni_guide_group(&title(&long), "long", rows.long, scale, cx))
-                .children(self.omni_guide_group(&title(WHILE_HELD), "held", rows.held, scale, cx))
+                .children(self.omni_guide_group(
+                    &title(&long, HoldKind::Long),
+                    "long",
+                    rows.long,
+                    scale,
+                    cx,
+                ))
+                .children(self.omni_guide_group(
+                    &title(WHILE_HELD, HoldKind::WhileHeld),
+                    "held",
+                    rows.held,
+                    scale,
+                    cx,
+                ))
                 .when(needs_menu, |list| {
                     list.child(
                         widgets::settings_secondary(CALIBRATE_IN_MENU, theme, scale)

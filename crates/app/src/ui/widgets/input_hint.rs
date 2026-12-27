@@ -71,8 +71,15 @@ pub(crate) fn key_hint(
                 .min_w_0()
                 .items_center()
                 .gap(theme.px(4., scale));
-            let words = if let HintPart::Keys(label) = chunk[0] {
-                group = group.child(key_combo(label, theme, scale).max_w_full().flex_wrap());
+            let keys = match chunk[0] {
+                HintPart::Keys(label) => Some(key_combo(label, theme, scale)),
+                HintPart::Hold { key, binding, kind } => {
+                    Some(super::key_hold::hold_key(key, binding, kind, theme, scale))
+                }
+                HintPart::Text(_) => None,
+            };
+            let words = if let Some(keys) = keys {
+                group = group.child(keys.max_w_full().flex_wrap());
                 &chunk[1..]
             } else {
                 chunk

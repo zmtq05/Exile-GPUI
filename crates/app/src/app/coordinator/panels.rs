@@ -501,6 +501,21 @@ impl Coordinator {
                     model.session.gem_pob_help_available(),
                 )
             });
+        let mut held = crate::ui::widgets::KeyHolds::default();
+        if foreground && let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_deref()) {
+            held.menu = hook.escape_pressed_at();
+            if let Some(press) = self.overlays.omni_down
+                && press.generation == self.foreground_epoch.current()
+                && !press.debug_chord
+            {
+                held.omni = Some((
+                    self.settings.hotkeys.omni,
+                    press.at,
+                    self.settings.timing.omni_long_press_ms,
+                ));
+            }
+        }
+        cx.update(|cx| held.publish(cx, tick_ms()));
         let desired = panel_visibility(PanelVisibilityInput {
             attached: self.attached.is_some(),
             foreground,

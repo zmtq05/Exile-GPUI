@@ -143,33 +143,63 @@ pub(crate) mod hotkey {
     /// 키를 정하지 않은 빠른 메뉴를 여는 방법.
     pub const ESC_HOLD: &str = "ESC 길게";
 
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum HoldKind {
+        Long,
+        WhileHeld,
+        Menu,
+    }
+
     pub enum HintPart<'a> {
         Text(&'a str),
         Keys(&'a str),
+        Hold {
+            key: &'a str,
+            binding: &'a str,
+            kind: HoldKind,
+        },
     }
+
+    pub const MENU_HOLD: HintPart<'static> = HintPart::Hold {
+        key: "ESC",
+        binding: "ESC",
+        kind: HoldKind::Menu,
+    };
 
     pub fn hint_text(parts: &[HintPart<'_>]) -> String {
         parts
             .iter()
             .map(|part| match part {
                 HintPart::Text(text) | HintPart::Keys(text) => *text,
+                HintPart::Hold { key, .. } => *key,
             })
             .collect()
     }
 
     /// Hotkey::label()에서 누른 키와 바로 뗄 보조 키를 구분한다. 숫자패드의 +는 NumAdd다.
-    pub fn hold_hint<'a>(label: &'a str, action: &'a str) -> Vec<HintPart<'a>> {
-        use HintPart::{Keys, Text};
-        let mut parts = vec![Keys(label)];
-        if let Some((modifiers, key)) = label.rsplit_once('+') {
+    pub fn hold_hint<'a>(label: &'a str, action: &'a str, kind: HoldKind) -> Vec<HintPart<'a>> {
+        use HintPart::{Hold, Keys, Text};
+        let mut parts = Vec::new();
+        let key = if let Some((modifiers, key)) = label.rsplit_once('+') {
             parts.extend([
+                Keys(label),
                 Text(" 누른 뒤 "),
                 Keys(modifiers),
                 Text("만 바로 떼고 "),
-                Keys(key),
             ]);
-        }
-        parts.extend([Text(" "), Text(action)]);
+            key
+        } else {
+            label
+        };
+        parts.extend([
+            Hold {
+                key,
+                binding: label,
+                kind,
+            },
+            Text(" "),
+            Text(action),
+        ]);
         parts
     }
 }

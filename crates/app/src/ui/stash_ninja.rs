@@ -337,7 +337,7 @@ impl View {
             .child(body)
             .children(d.essence_key.map(|key| {
                 let label = key.label();
-                let hint = hotkey::hold_hint(&label, hotkey::ESSENCE_HOLD);
+                let hint = hotkey::hold_hint(&label, hotkey::ESSENCE_HOLD, hotkey::HoldKind::Long);
                 let theme = theme::Theme {
                     font_size: f.font as u8,
                     ..theme.clone()
@@ -1131,6 +1131,8 @@ fn stash_detail_keeps_the_name_and_hint_inside_one_panel(app: &mut gpui::TestApp
         let prices = cx.debug_bounds("stash-values").unwrap();
         let hint = cx.debug_bounds("stash-hint").unwrap();
         let key = cx.debug_bounds("keycap:`:`").expect("설정된 만능 키");
+        let edge = cx.debug_bounds("key-hold:long:`").expect("만능 키 진행선");
+        assert!(key.contains(&edge.center()));
         assert!(hint.contains(&key.center()));
         assert!(key.left() >= panel.left() && key.right() <= panel.right());
         assert!(cx.debug_bounds("keycap:CapsLock:CapsLock").is_none());

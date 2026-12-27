@@ -23,7 +23,7 @@ use super::{
     widgets::{self, ButtonKind, TRACK_WIDTH, single_line},
 };
 use crate::{
-    copy::hotkey::HintPart,
+    copy::hotkey::{HintPart, MENU_HOLD},
     overlay::{OverlayWindow, TransientPlacement, WindowTheme, open_hidden_overlay},
     session::{CopyNoticeAction, NoticeAction, NoticeLevel, UiNotice},
 };
@@ -116,6 +116,10 @@ mod tests {
                 NoticeView::new(id, &notice, None, (432, 72), Rc::default())
             });
             cx.run_until_parked();
+            assert_eq!(
+                cx.debug_bounds("key-hold:menu:ESC").is_some(),
+                shown && keys == esc
+            );
             let title = cx.debug_bounds("notice-text").unwrap();
             let mut left = title.left();
             for &selector in keys {
@@ -1200,10 +1204,16 @@ impl Render for NoticeView {
                                         && let Some((key, rest)) =
                                             detail.split_at_checked(self.detail_key_len)
                                     {
+                                        let cap =
+                                            if detail == crate::copy::notice::QUICK_MENU_BY_ESC {
+                                                MENU_HOLD
+                                            } else {
+                                                HintPart::Keys(key)
+                                            };
                                         return column.child(
                                             widgets::key_hint(
                                                 "notice-detail-key",
-                                                &[HintPart::Keys(key), HintPart::Text(rest)],
+                                                &[cap, HintPart::Text(rest)],
                                                 theme,
                                                 scale,
                                             )

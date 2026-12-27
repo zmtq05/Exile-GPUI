@@ -1431,6 +1431,8 @@ fn rune_prices_are_shown_while_held_outside_the_timed_group() {
     }
     assert!(held < top("settings-omni-guide-held-rune"));
     opened.click("settings-omni-guide-held-rune");
+    assert!(opened.shows("key-hold:while:CapsLock"));
+    assert!(!opened.shows("key-hold:long:CapsLock"));
     assert!(opened.shows("keycap:CapsLock:CapsLock"));
     assert!(
         opened.shows("settings-how-to-open:여는 방법: 보정한 룬형성 화면에서 CapsLock 누르는 동안")
@@ -1450,6 +1452,7 @@ fn opening_hint_distinguishes_a_backtick_from_text_and_a_hold_from_a_key() {
     let key = opened.cx.debug_bounds("keycap:`:`").expect("백틱 키캡");
     assert!(hint.contains(&key.center()));
     assert!(key.size.width >= key.size.height);
+    assert!(!opened.shows("key-hold:long:`"));
     assert!(!opened.shows("keycap:CapsLock:CapsLock"));
 
     opened.open_section("alarm");
@@ -1459,11 +1462,12 @@ fn opening_hint_distinguishes_a_backtick_from_text_and_a_hold_from_a_key() {
         .unwrap();
     assert!(menu.contains(&opened.cx.debug_bounds("keycap:ESC:ESC").unwrap().center()));
     assert!(!opened.shows("keycap:ESC 길게:ESC 길게"));
+    assert!(opened.shows("key-hold:menu:ESC"));
 }
 
 #[test]
 fn opening_hint_wraps_the_chord_and_its_hold_steps_inside_a_narrow_window() {
-    let (opened, _dir, _) = open_pending_on(
+    let (mut opened, _dir, _) = open_pending_on(
         "[hotkeys]\nomni = 'Ctrl+Shift+`'\n[stash_ninja]\nenabled = false\n",
         SettingsSection::StashNinja,
     );
@@ -1475,6 +1479,14 @@ fn opening_hint_wraps_the_chord_and_its_hold_steps_inside_a_narrow_window() {
         "settings-how-to-open:여는 방법: 보관함 고정 칸의 아이템 위에서 Ctrl+Shift+` 누른 뒤 Ctrl+Shift만 바로 떼고 ` 길게"
     ).unwrap();
     assert!(hint.right() <= gpui::px(390.));
+    let key = opened.cx.debug_bounds("keycap:`:`").unwrap();
+    let edge = opened
+        .cx
+        .debug_bounds("key-hold:long:`")
+        .expect("계속 누르는 키");
+    assert!(key.contains(&edge.center()) && edge.size.width > gpui::px(0.));
+    assert!(!opened.shows("key-hold:long:Ctrl"));
+    assert!(!opened.shows("key-hold:long:Shift"));
     for id in [
         "keycap:Ctrl+Shift+`:Ctrl",
         "keycap:Ctrl+Shift+`:Shift",
@@ -1578,11 +1590,13 @@ fn settings_esc_hint_separates_the_quick_menu_hold_from_the_key() {
         .unwrap();
     let key = opened.cx.debug_bounds("keycap:ESC:ESC").expect("ESC 키캡");
     assert!(hint.contains(&key.center()) && key.right() < hint.right());
+    assert!(opened.shows("key-hold:menu:ESC"));
     opened.click("keycap:ESC:ESC");
     assert!(opened.shows("settings-recording"));
     opened.cx.simulate_keystrokes("f9");
     assert!(opened.shows("settings-menu_widget-value:F9"));
     assert!(!opened.shows("settings-key-hint:ESC 길게"));
+    assert!(!opened.shows("key-hold:menu:ESC"));
 }
 
 #[test]
@@ -1635,6 +1649,7 @@ fn the_quick_menu_box_shows_the_esc_hold_until_a_key_replaces_it() {
     record(&mut opened, "settings-menu_widget", "f9");
     assert!(opened.shows("settings-keycaps:F9"));
     assert!(!opened.shows("settings-key-hint:ESC 길게"));
+    assert!(!opened.shows("key-hold:menu:ESC"));
     assert_eq!(saved(&path), Some(Hotkey::parse("F9").unwrap()));
     opened.click("settings-menu_widget-clear");
     assert!(opened.shows("settings-key-hint:ESC 길게"));

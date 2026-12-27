@@ -289,7 +289,17 @@ pub(crate) fn settings_key_hint(hint: &'static str, theme: &Theme, scale: f32) -
         .flex()
         .items_center()
         .gap(theme.px(4., scale))
-        .child(super::key_combo("ESC", theme, scale))
+        .child(if hint == crate::copy::hotkey::ESC_HOLD {
+            super::key_hold::hold_key(
+                "ESC",
+                "ESC",
+                crate::copy::hotkey::HoldKind::Menu,
+                theme,
+                scale,
+            )
+        } else {
+            super::key_combo("ESC", theme, scale)
+        })
         .child(
             settings_secondary(action, theme, scale)
                 .whitespace_nowrap()

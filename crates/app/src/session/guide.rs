@@ -826,9 +826,11 @@ impl Session {
                         text: "젬 구매".into(),
                     },
                 ];
-                for part in hotkey::hold_hint(&self.omni_label, "길게") {
+                for part in hotkey::hold_hint(&self.omni_label, "길게", hotkey::HoldKind::Long) {
                     let (kind, label) = match part {
-                        hotkey::HintPart::Keys(key) => (SpanKind::Key, key),
+                        hotkey::HintPart::Keys(key) | hotkey::HintPart::Hold { key, .. } => {
+                            (SpanKind::Key, key)
+                        }
                         hotkey::HintPart::Text(text) => (SpanKind::Muted, text.trim()),
                     };
                     if !label.is_empty() {

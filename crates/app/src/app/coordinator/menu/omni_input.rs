@@ -37,17 +37,7 @@ impl Coordinator {
         let current = self.attached.as_ref().expect("연결");
         let hook = current.hook.as_deref();
         let debug = input.rune_debug(self.app_state.game, &self.settings.rune_ninja);
-        // 에센스 표는 Omni를 누르는 동안만 보인다. 새로 누르거나 떼면 닫는다.
-        match input.phase {
-            ActionPhase::Press | ActionPhase::Pending => {
-                self.overlays.close_essence_table(cx);
-                self.overlays.omni_down = true;
-            }
-            ActionPhase::Release | ActionPhase::Short => {
-                self.overlays.end_omni(cx);
-            }
-            ActionPhase::Long => {}
-        }
+        self.overlays.track_omni(input, cx);
         if input.phase == ActionPhase::Press {
             self.rune_ninja.reset_scan(cx);
             self.rune_ninja.on_omni_press(input.generation, debug);
@@ -226,6 +216,7 @@ impl Coordinator {
                 if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_deref()) {
                     self.overlays.tree.close(cx, Some(hook));
                     wheel.epoch = Some(wheel_epoch(hook.set_mode(Mode::Wheel)));
+                    self.overlays.cancel_pending_omni();
                 } else {
                     self.paste_state.clear();
                     return;

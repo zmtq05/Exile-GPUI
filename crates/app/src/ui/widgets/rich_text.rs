@@ -108,13 +108,35 @@ pub(crate) fn rich_line(
         theme.px(4., scale)
     };
     let mut row = row.flex().flex_wrap().items_center().gap_x(gap);
+    // 젬 구매 안내에서 첫 조합과 떼는 보조 키를 지나 마지막 키만 계속 누른다.
+    let purchase_binding = if spans.iter().any(|s| s.kind == SpanKind::Buy) {
+        spans
+            .iter()
+            .find(|s| s.kind == SpanKind::Key)
+            .map(|s| s.text.clone())
+    } else {
+        None
+    };
     let mut spans = spans.into_iter().peekable();
     while let Some(next) = spans.peek() {
         match next.kind {
             SpanKind::Key => {
-                let key = key_combo(&spans.next().unwrap().text, theme, scale)
-                    .max_w_full()
-                    .flex_wrap();
+                let label = spans.next().unwrap().text;
+                let key = if let Some(binding) = &purchase_binding
+                    && binding.rsplit('+').next() == Some(label.as_str())
+                {
+                    super::key_hold::hold_key(
+                        &label,
+                        binding,
+                        crate::copy::hotkey::HoldKind::Long,
+                        theme,
+                        scale,
+                    )
+                } else {
+                    key_combo(&label, theme, scale)
+                }
+                .max_w_full()
+                .flex_wrap();
                 row = row.child(if keep_text_spacing {
                     key.mx(theme.px(2., scale))
                 } else {

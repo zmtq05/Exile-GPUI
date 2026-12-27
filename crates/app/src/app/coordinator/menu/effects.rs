@@ -369,7 +369,7 @@ impl Coordinator {
             MenuEffect::EssenceTable { table, cursor } => {
                 self.overlays.close_essence_table(cx);
                 // 떼기가 판정보다 먼저 왔으면(복사가 늦은 경우) 열지 않는다.
-                if !self.overlays.omni_down {
+                if self.overlays.omni_down.is_none() {
                     return;
                 }
                 let Some(current) = self.attached.as_ref().filter(|a| a.in_foreground()) else {

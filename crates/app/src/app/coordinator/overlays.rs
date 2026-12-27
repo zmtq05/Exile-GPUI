@@ -22,7 +22,7 @@ use crate::{
 
 use super::{
     super::{
-        MenuInput, OverlayInput,
+        MenuInput, OmniInput, OverlayInput,
         item_menu::OpenItemMenu,
         menu_widget::OpenMenuWidget,
         windows::{Panel, reset_wheel},
@@ -207,8 +207,8 @@ pub(super) struct TransientOverlays {
     pub(super) gem_links_seen: GemLinksSeen,
     pub(super) gem_cut: Option<GemCutWindow>,
     pub(super) essence_table: Option<EssenceTableWindow>,
-    /// Omni 키가 눌려 있는지. 에센스 표는 누르는 동안에만 보인다(상류 `omni-key.ahk:62`).
-    pub(super) omni_down: bool,
+    /// 만능 키를 누른 입력과 시각. 에센스 표는 누르는 동안에만 보인다(상류 `omni-key.ahk:62`).
+    pub(super) omni_down: Option<OmniInput>,
     pub(super) item_menu: Option<OpenItemMenu>,
     pub(super) map_info: Option<(MapInfoWindow, MapInfoOrigin)>,
     pub(super) last_map_info: Option<(MapReport, ItemMenu)>,
@@ -280,7 +280,7 @@ impl TransientOverlays {
             gem_links_seen: GemLinksSeen::default(),
             gem_cut: None,
             essence_table: None,
-            omni_down: false,
+            omni_down: None,
             item_menu: None,
             map_info: None,
             last_map_info: None,
@@ -308,8 +308,34 @@ impl TransientOverlays {
         }
     }
 
+    pub(super) fn track_omni(&mut self, input: OmniInput, cx: &mut AsyncApp) {
+        // 에센스 표는 Omni를 누르는 동안만 보인다. 새로 누르거나 떼면 닫는다.
+        match input.phase {
+            ActionPhase::Press | ActionPhase::Pending => {
+                self.close_essence_table(cx);
+                self.omni_down = Some(input);
+            }
+            ActionPhase::Release | ActionPhase::Short => {
+                self.end_omni(cx);
+            }
+            ActionPhase::Long => {
+                if let Some(press) = &mut self.omni_down
+                    && press.generation == input.generation
+                {
+                    press.phase = ActionPhase::Long;
+                }
+            }
+        }
+    }
+
+    pub(super) fn cancel_pending_omni(&mut self) {
+        // 휠 모드에 들어가면 훅은 판정 전인 만능 키의 해제 이벤트를 보내지 않는다.
+        self.omni_down
+            .take_if(|press| press.phase == ActionPhase::Pending);
+    }
+
     pub(super) fn end_omni(&mut self, cx: &mut AsyncApp) {
-        self.omni_down = false;
+        self.omni_down = None;
         self.close_essence_table(cx);
     }
 
@@ -1791,13 +1817,43 @@ mod tests {
     }
 
     #[test]
+    fn wheel_cancels_only_an_undecided_omni_hold() {
+        let mut app = gpui::TestAppContext::single();
+        let mut cx = app.to_async();
+        let mut overlays = TransientOverlays::new(TreeOverlay::new(|_| {}));
+        let input = |phase, at| OmniInput {
+            debug_chord: false,
+            phase,
+            at,
+            alt: false,
+            generation: 1,
+        };
+        overlays.track_omni(input(ActionPhase::Pending, 42), &mut cx);
+        overlays.cancel_pending_omni();
+        assert!(overlays.omni_down.is_none());
+
+        overlays.track_omni(input(ActionPhase::Pending, 66), &mut cx);
+        overlays.track_omni(input(ActionPhase::Long, 266), &mut cx);
+        overlays.cancel_pending_omni();
+        assert_eq!(overlays.omni_down.unwrap().at, 66);
+        overlays.track_omni(input(ActionPhase::Release, 330), &mut cx);
+        assert!(overlays.omni_down.is_none());
+    }
+
+    #[test]
     fn focus_round_trip_closes_essence_even_when_release_is_stale() {
         use crate::overlay::TestHwnd;
         let mut app = gpui::TestAppContext::single();
         crate::ui::theme::install_test_theme(&app, crate::ui::theme::FONT_FAMILY, 14);
         let native = TestHwnd::hidden();
         let mut overlays = TransientOverlays::new(TreeOverlay::new(|_| {}));
-        overlays.omni_down = true;
+        overlays.omni_down = Some(crate::app::OmniInput {
+            debug_chord: false,
+            phase: exile_core::input::ActionPhase::Press,
+            at: 0,
+            alt: false,
+            generation: 1,
+        });
         overlays.essence_table = Some(EssenceTableWindow::test_popup(&mut app, native.hwnd()));
         let mut surfaces = Vec::new();
         overlays.surfaces(&mut surfaces);
@@ -1805,7 +1861,7 @@ mod tests {
         assert!(native.is_visible());
 
         overlays.end_omni(&mut app.to_async());
-        assert!(!overlays.omni_down);
+        assert!(overlays.omni_down.is_none());
         assert!(overlays.essence_table.is_none());
         assert!(!native.is_visible());
         assert!(window::surface(native.hwnd()).is_none());
