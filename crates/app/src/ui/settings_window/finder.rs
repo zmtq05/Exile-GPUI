@@ -441,6 +441,8 @@ impl SettingsWindow {
         // scroll_to_item이 각 결과의 실제 영역을 알도록 목록 바로 아래에 행을 둔다.
         let list = widgets::settings_box(theme, scale)
             .id("finder-list")
+            .role(gpui::Role::ListBox)
+            .aria_label("검색 결과")
             .p_0()
             .mx(margin)
             .flex_initial()
@@ -486,7 +488,7 @@ impl SettingsWindow {
                         .truncate()
                         .text_size(theme.px(theme::TEXT_SUB, scale))
                         .text_color(theme.colors.muted_text)
-                        .child(location),
+                        .child(location.clone()),
                 )
                 .debug_selector(move || match hit {
                     Hit::Section(section) => {
@@ -503,6 +505,12 @@ impl SettingsWindow {
                     true,
                     cx.listener(move |this, _, window, cx| this.open_hit(hit, window, cx)),
                 )
+                .role(gpui::Role::ListBoxOption)
+                .aria_label(label)
+                .aria_description(location)
+                .aria_selected(selected)
+                .aria_position_in_set(index + 1)
+                .aria_size_of_set(total)
             }));
         page.child(summary).child(
             widgets::scroll_area(list, &self.finder.scroll, "settings-finder", scale)

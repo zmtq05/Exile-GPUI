@@ -1088,6 +1088,7 @@ fn capture_ui() -> Result<()> {
                     |_, cx| {
                         cx.simulate_keystrokes("ctrl-f");
                         cx.simulate_input("맵");
+                        cx.simulate_keystrokes("down");
                         cx.run_until_parked();
                         assert!(cx.debug_bounds("settings-finder-results").is_some());
                     },
