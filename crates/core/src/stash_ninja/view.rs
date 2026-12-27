@@ -652,6 +652,8 @@ pub struct Requests {
     pending: BTreeMap<GroupId, Arc<str>>,
     /// 빈 설정으로 리그를 확인하지 못한 묶음이 다시 물을 수 있는 시각.
     retry_at: BTreeMap<GroupId, u64>,
+    /// 목록 없이 자동 조회에서 시세를 확보한 리그. 다음 조회 때도 목록을 먼저 찾는다.
+    fallback: Option<String>,
     /// 빈 설정으로 받아 이번 실행에서 자동으로 고른 리그.
     auto: Option<String>,
 }
@@ -662,6 +664,34 @@ impl Requests {
         match setting.trim() {
             "" => self.auto.clone().unwrap_or_default(),
             setting => setting.into(),
+        }
+    }
+
+    pub fn fallback_league<'a>(&'a self, cache: &'a PriceCache) -> Option<&'a str> {
+        cache
+            .leagues
+            .first()
+            .map(|league| league.name.as_str())
+            .or(self.fallback.as_deref())
+            .or_else(|| cache.cached_league())
+    }
+
+    /// 자동 리그 재확인이 캐시의 만료나 재시도보다 늦어지지 않게 한다.
+    pub fn use_prices(&mut self, group: GroupId, league: &str, cache: &PriceCache) {
+        let Some(retry) = self.retry_at.get_mut(&group) else {
+            return;
+        };
+        let entry = &cache.groups[&group];
+        if let Some(at) = entry.refresh_at(league) {
+            *retry = (*retry).min(at);
+        }
+        if cache.leagues.is_empty()
+            && self.fallback.is_none()
+            && entry.league == league
+            && entry.retry_unix_secs.is_none()
+            && !entry.prices.is_empty()
+        {
+            self.fallback = Some(league.into());
         }
     }
 
@@ -683,6 +713,7 @@ impl Requests {
             return false;
         }
         self.auto = Some(league.into());
+        self.fallback = None;
         self.retry_at.clear();
         true
     }
@@ -737,6 +768,7 @@ impl Requests {
         let setting = setting.trim();
         self.pending.retain(|_, request| &**request == setting);
         if !setting.is_empty() {
+            self.fallback = None;
             self.retry_at.clear();
         }
     }

@@ -91,8 +91,8 @@ impl MarketMirror {
         Ok(PriceGroup {
             league: league.into(),
             fetched_unix_secs,
-            retry_unix_secs: None,
             prices: view::collect_group(game, group, &responses)?,
+            ..Default::default()
         })
     }
 }
