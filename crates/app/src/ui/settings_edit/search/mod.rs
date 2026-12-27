@@ -45,6 +45,7 @@ pub(in crate::ui::settings_window) struct SearchEdits {
     calibration_context: Option<CaptureContext>,
     calibration_test: Option<(String, CalibrationTestResult)>,
     issues_scroll: ScrollHandle,
+    picker_scroll: ScrollHandle,
     #[cfg(test)]
     pub(in crate::ui::settings_window) loads: usize,
     state: LoadState,
@@ -745,6 +746,7 @@ impl SearchEdits {
             calibration_context: None,
             calibration_test: None,
             issues_scroll: ScrollHandle::new(),
+            picker_scroll: ScrollHandle::new(),
             #[cfg(test)]
             loads: 0,
             state: LoadState::Idle,

@@ -94,6 +94,7 @@ impl SettingsWindow {
 
     pub(in crate::ui::settings_window) fn search_section(
         &self,
+        window: &gpui::Window,
         band_space: Option<gpui::Pixels>,
         scale: f32,
         cx: &Context<Self>,
@@ -146,7 +147,7 @@ impl SettingsWindow {
                             ui.column()
                                 .flex_shrink_0()
                                 .gap_0()
-                                .child(ui.editor(self, ready))
+                                .child(ui.editor(self, ready, window))
                                 .children(band_space.map(|space| div().flex_shrink_0().h(space))),
                         )
                         .flex_1()
