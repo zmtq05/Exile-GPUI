@@ -1,11 +1,11 @@
 {
   "version": 2,
   "mode": "publish",
-  "request_id": "e9a120dafbb94fcb822c901f794c8829",
-  "pr_number": 384,
-  "head_sha": "8d8074c80dd5bda3b1c1c5feb3ef397a842f9cc4",
+  "request_id": "4b0393814c837c87c6d3f7368fc23deb",
+  "pr_number": 385,
+  "head_sha": "a516b95cfbad271b4c73703f5e70efc1573dc5a9",
   "base_ref": "ux/keycap-hints",
-  "base_sha": "3488d7ac1629b216216de3bd85cd4233d3bd01f1",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `8d8074c`\n**검토 기준:** `ux/keycap-hints` (`3488d7a`)\n\n이전 지적이 해결됐습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
+  "base_sha": "12762d5b7ce89ef03ed3adfa9388a5fce95de031",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `a516b95`\n**검토 기준:** `ux/keycap-hints` (`12762d5`)\n\n이전 지적이 해결됐습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
   "comments": []
 }
