@@ -398,7 +398,7 @@ impl View {
         };
         let trend = p.unit == Unit::Trend;
         let unit = if trend {
-            "7일 변동률"
+            crate::copy::stash_history::TITLE
         } else {
             unit_label(p.unit)
         };
@@ -468,7 +468,11 @@ impl View {
         if let Some(total) = &p.total {
             let copy_width = p.regex.map_or(0, |rect| rect.width);
             let width = label_width - copy_width;
-            let label = if trend { "평균" } else { "합계" };
+            let label = if trend {
+                crate::copy::stash_bookmark::AVERAGE
+            } else {
+                crate::copy::stash_bookmark::TOTAL
+            };
             out.push(
                 cell(p.x + copy_width, y, width)
                     .debug_selector(|| format!("stash-summary-{label}"))

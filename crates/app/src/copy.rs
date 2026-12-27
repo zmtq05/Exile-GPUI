@@ -350,3 +350,8 @@ pub(crate) mod stash_history {
     pub const LOW: &str = "최저";
     pub const ZERO: &str = "0%";
 }
+
+pub(crate) mod stash_bookmark {
+    pub const AVERAGE: &str = "평균";
+    pub const TOTAL: &str = "합계";
+}
