@@ -1,5 +1,7 @@
 use crate::ui::widgets::Pressable as _;
-use exile_core::{anoints::LoadStatus, guide::Conditions, map_events::MapEvent};
+use exile_core::{
+    anoints::LoadStatus, guide::Conditions, map_events::MapEvent, settings::HotkeyTarget,
+};
 use gpui::{App, Context, Div, MouseButton, Pixels, SharedString, div, prelude::*};
 
 use super::{
@@ -50,8 +52,7 @@ pub(super) enum PageMessage {
     QolError(SharedString),
     QolLoadWarning(SharedString),
     QolBodyOverflow(Overflow),
-    /// 범용의 좁은 단축키 칸에서 받지 않은 키. 줄에 적을 자리가 없다.
-    UniversalKeyRefused,
+    KeyRefused(HotkeyTarget),
     Search(SearchPageNotice),
     AnointsDataError(SharedString),
     ChatMacrosNoHotkey,
@@ -65,7 +66,7 @@ impl PageMessage {
     fn rank(&self) -> u8 {
         match self {
             Self::CloseWarning => 0,
-            Self::UniversalKeyRefused => 1,
+            Self::KeyRefused(_) => 1,
             Self::NoteSaveError(_) => 2,
             Self::LiveSaveError(_) => 3,
             Self::ApplyBand { failed: true } => 4,
@@ -158,6 +159,7 @@ impl SettingsWindow {
     /// 지금 보는 페이지에만 해당하는 메시지.
     fn section_messages(&self, messages: &mut Vec<PageMessage>, cx: &App) {
         let text = |text: &str| SharedString::from(text.to_owned());
+        messages.extend(self.refused_key_in_band().map(PageMessage::KeyRefused));
         match self.section.get() {
             SettingsSection::Guide if self.section.guide_tab == GuideTab::Character => {
                 let character = self.character.read(cx);
@@ -233,10 +235,6 @@ impl SettingsWindow {
                 );
             }
             SettingsSection::SearchStrings => {
-                messages.extend(
-                    self.universal_key_refused()
-                        .then_some(PageMessage::UniversalKeyRefused),
-                );
                 messages.extend(self.search_page_notices(cx).map(PageMessage::Search));
             }
             SettingsSection::Anoints => {
@@ -273,6 +271,7 @@ impl SettingsWindow {
             SettingsSection::General
             | SettingsSection::Hotkeys
             | SettingsSection::Advanced
+            | SettingsSection::Windows
             | SettingsSection::Guide
             | SettingsSection::RuneNinja
             | SettingsSection::StashNinja => {}
@@ -298,7 +297,7 @@ impl SettingsWindow {
         cx: &Context<Self>,
     ) -> Div {
         let theme = cx.global::<Theme>();
-        let left = if above_search_footer {
+        let left = if above_search_footer && !matches!(message, PageMessage::KeyRefused(_)) {
             theme.px(
                 SEARCH_PAGE_PADDING + SEARCH_TREE_WIDTH + SEARCH_COLUMN_GAP,
                 scale,
@@ -556,7 +555,7 @@ impl SettingsWindow {
                 scale,
             )
             .debug_selector(|| "qol-body-overflow".into()),
-            PageMessage::UniversalKeyRefused => self.universal_key_band(scale, cx),
+            PageMessage::KeyRefused(target) => self.refused_key_band(target, scale, cx),
             PageMessage::Search(notice) => {
                 // 막힌 이유와 푸는 단추를 함께 보인다.
                 let blocked = matches!(notice, SearchPageNotice::Issues) && self.restart_blocked;

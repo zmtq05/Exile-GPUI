@@ -15,7 +15,7 @@ fn check_map_sample(opened: &mut Opened, font: u8, opacity: u8) {
         let sample = cx.global::<Theme>().for_overlay(OverlayKind::MapTracker);
         assert_eq!((sample.font_size, sample.overlay_opacity), (font, opacity));
         let scale = window.scale_factor();
-        let expected_height = 38. * f32::from(font) / 14.;
+        let expected_height = 41.4 * f32::from(font) / 14.;
         assert!((f32::from(clock.size.height) * scale - expected_height).abs() <= 1.);
         let background = gpui::Background::from(sample.background());
         assert!(
@@ -51,7 +51,9 @@ fn map_preview_tracks_the_slider_and_the_window_override() {
     check_map_sample(&mut opened, 22, 77);
     opened.click_slider("settings-overlay-opacity-slider", 0.);
     check_map_sample(&mut opened, 22, 77);
+    opened.open_section("windows");
     opened.click("settings-window-opacity-plus-map_tracker");
+    opened.open_section("general");
     check_map_sample(&mut opened, 22, 82);
 }
 

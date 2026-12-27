@@ -37,7 +37,8 @@ pub(super) struct HoldPaint {
 pub(super) fn hold_paint(theme: &Theme, enabled: bool, filling: bool) -> HoldPaint {
     let colors = &theme.colors;
     HoldPaint {
-        fill: colors.danger.alpha(0.38),
+        // 투명한 버튼 뒤에 밝은 게임 화면이 비쳐도 진행 표시 위 글자의 대비를 지킨다.
+        fill: colors.background.blend(colors.danger.alpha(0.34)),
         label: match (enabled, filling) {
             (true, true) => colors.text,
             (true, false) => colors.danger_text,
@@ -161,7 +162,7 @@ impl<T: Copy + PartialEq> HoldConfirm<T> {
         let button = base
             .relative()
             .overflow_hidden()
-            .font_weight(FontWeight::NORMAL)
+            .font_weight(FontWeight::MEDIUM)
             .whitespace_nowrap()
             .children(fill.map(|fill| {
                 div()
@@ -181,7 +182,7 @@ impl<T: Copy + PartialEq> HoldConfirm<T> {
                     .flex_1()
                     .items_center()
                     .justify_between()
-                    .gap(theme.px(4., scale))
+                    .gap(theme.px(5., scale))
                     .child(
                         div()
                             .text_color(paint.label)

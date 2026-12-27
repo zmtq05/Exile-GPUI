@@ -1,5 +1,5 @@
 use exile_core::settings::SettingKey;
-use gpui::{Context, Div, Window, div, prelude::*};
+use gpui::{Context, Div, FontWeight, Window, div, prelude::*};
 
 use super::{SettingsSection, SettingsWindow, editing::APP_HOTKEYS};
 use crate::ui::{
@@ -43,8 +43,8 @@ impl SettingsWindow {
         let keys = home_hotkeys().map(|key| {
             widgets::settings_box(theme, scale)
                 .w_full()
-                .py(theme.px(3., scale))
-                .child(self.key_row(key, scale, cx))
+                .p_0()
+                .child(self.key_row(key, scale, cx).min_h(theme.px(40., scale)))
         });
         [
             widgets::settings_section(
@@ -69,14 +69,15 @@ impl SettingsWindow {
             .flex_1()
             .min_w_0()
             .items_center()
-            .gap(theme.px(8., scale))
-            .px(theme.px(12., scale))
+            .gap(theme.px(10., scale))
+            .pl(theme.px(14., scale))
+            .pr(theme.px(8., scale))
+            .font_weight(FontWeight::MEDIUM)
             .when_else(
                 switch.is_some(),
                 |row| row.rounded_l(theme.radius(theme::Radius::Card, scale)),
                 |row| row.rounded(theme.radius(theme::Radius::Card, scale)),
             )
-            .when(off, |row| row.text_color(theme.colors.muted_text))
             .hover(|style| {
                 style
                     .bg(theme.colors.settings_control_hover)
@@ -90,7 +91,10 @@ impl SettingsWindow {
                     this.select_section(section, window, cx);
                 }),
             )
-            .child(widgets::section_icon(section, theme.px(16., scale)))
+            .child(
+                widgets::section_icon(section, theme.px(16., scale))
+                    .text_color(theme.colors.muted_text),
+            )
             .child(
                 div()
                     .flex_1()
@@ -105,8 +109,14 @@ impl SettingsWindow {
                 row.child(
                     div()
                         .flex_shrink_0()
+                        .px(theme.px(6., scale))
+                        .line_height(theme.px(18., scale))
+                        .border(theme::border_width(scale))
+                        .border_color(theme.colors.settings_warning)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .rounded(theme.radius(theme::Radius::Key, scale))
                         .text_size(theme.px(theme::TEXT_SUB, scale))
-                        .text_color(theme.colors.warning_text)
+                        .text_color(theme.colors.settings_warning)
                         .debug_selector(move || format!("settings-section-{token}-no-hotkey"))
                         .child("키 없음"),
                 )
@@ -126,7 +136,7 @@ impl SettingsWindow {
                         .items_center()
                         .flex_shrink_0()
                         .border_l(theme::border_width(scale))
-                        .border_color(theme.colors.line)
+                        .border_color(theme.colors.line_strong)
                         .px(theme.px(12., scale))
                         .child(self.switch(key, true, scale, cx)),
                 )

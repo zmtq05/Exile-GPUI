@@ -19,6 +19,61 @@ fn scroll_home(opened: &mut Opened, dy: Pixels) {
 }
 
 #[test]
+fn align_home_cards_follow_the_mockup_at_default_size() {
+    let (mut o, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
+    o.cx.simulate_scale_factor_change(1.);
+    o.cx.simulate_resize(size(px(780.), px(680.)));
+    o.cx.run_until_parked();
+    let card = bounds(&mut o, "settings-display-card");
+    let grid = bounds(&mut o, "settings-home-tiles");
+    let preview = bounds(&mut o, "settings-map-preview");
+    assert_eq!(card.origin, point(px(17.), px(59.)));
+    assert_eq!(card.size, size(px(746.), px(176.)));
+    assert_eq!(grid.top(), px(274.));
+    assert_eq!(grid.size.height, px(186.));
+    assert!((preview.size.width - px(134.)).abs() <= px(1.));
+    assert!((preview.size.height - px(101.)).abs() <= px(1.));
+}
+
+#[test]
+fn align_details_group_their_rows_on_a_common_card() {
+    for (section, first, last) in [
+        (
+            SettingsSection::Hotkeys,
+            "settings-omni",
+            "settings-toggle_settings",
+        ),
+        (
+            SettingsSection::Advanced,
+            "settings-datapack_dir",
+            "settings-datapack-auto-restart",
+        ),
+        (
+            SettingsSection::MapTracker,
+            "settings-toggle_map_tracker",
+            "settings-portal_reminder",
+        ),
+    ] {
+        let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, section);
+        let first = bounds(&mut opened, first);
+        let last = bounds(&mut opened, last);
+        assert!(first.bottom() <= last.top());
+        opened.cx.update(|window, cx| {
+            let scale = window.scale_factor();
+            let fill = gpui::Background::from(cx.global::<Theme>().colors.settings_box);
+            assert!(
+                window.painted_quads().iter().any(|q| {
+                    q.background == fill
+                        && q.bounds.contains(&first.center().scale(scale))
+                        && q.bounds.contains(&last.center().scale(scale))
+                }),
+                "{section:?}"
+            );
+        });
+    }
+}
+
+#[test]
 fn home_tiles_and_switches_follow_the_game() {
     let tiles = [
         ("settings-section-guide", "settings-guide-enabled"),

@@ -13,7 +13,6 @@ pub(super) enum FinderLive {
     Size,
     Opacity,
     AutoClose,
-    Windows,
     Hold,
     GuideFade,
     CampaignTimer,
@@ -28,9 +27,7 @@ impl FinderLive {
     pub(super) fn section(self, game: Game) -> Option<SettingsSection> {
         use FinderLive::*;
         match self {
-            Theme | Font | Size | Opacity | AutoClose | Windows | Hold => {
-                Some(SettingsSection::General)
-            }
+            Theme | Font | Size | Opacity | AutoClose | Hold => Some(SettingsSection::General),
             GuideFade | CampaignTimer | XpPenalty | ZoneLayouts | SlotSwitch => {
                 Some(SettingsSection::Guide)
             }

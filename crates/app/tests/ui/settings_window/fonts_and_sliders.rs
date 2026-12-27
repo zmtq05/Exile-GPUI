@@ -120,6 +120,49 @@ fn percent_controls_fit_narrow_content_at_max_font_size() {
 const OPACITY_SLIDER: &str = "settings-overlay-opacity-slider";
 
 #[test]
+fn align_opacity_track_value_and_thumb_at_both_limits() {
+    let (mut opened, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
+    let scale = opened.cx.update(|window, _| window.scale_factor());
+    let px = |n: f32| gpui::px(n / scale);
+    let track = opened.cx.debug_bounds(OPACITY_SLIDER).unwrap();
+    let value = opened
+        .cx
+        .debug_bounds("settings-overlay-opacity-value:100%")
+        .unwrap();
+    assert_eq!(track.size, gpui::size(px(200.), px(4.)));
+    assert_eq!(value.left() - track.right(), px(4.));
+    assert_eq!(value.size.width, px(42.));
+    for fraction in [1., 0.] {
+        opened.click_slider(OPACITY_SLIDER, fraction);
+        let thumb = opened
+            .cx
+            .debug_bounds("settings-overlay-opacity-thumb")
+            .unwrap();
+        assert_eq!(thumb.size, gpui::size(px(14.), px(14.)));
+        assert_eq!(thumb.left(), track.left() + px(186.) * fraction);
+        assert_eq!(thumb.center().y, track.center().y);
+    }
+}
+
+#[test]
+fn align_font_stepper_buttons_and_input() {
+    let (opened, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
+    let scale = opened.cx.update(|window, _| window.scale_factor());
+    let px = |n: f32| gpui::px(n / scale);
+    let [minus, input, plus] = [
+        "settings-size-minus",
+        "settings-size-input",
+        "settings-size-plus",
+    ]
+    .map(|id| opened.cx.debug_bounds(id).unwrap());
+    assert_eq!(minus.size, gpui::size(px(34.), px(24.)));
+    assert_eq!(input.size, gpui::size(px(52.), px(24.)));
+    assert_eq!(plus.size, minus.size);
+    assert_eq!(minus.right(), input.left());
+    assert_eq!(input.right(), plus.left());
+}
+
+#[test]
 fn shared_opacity_snaps_to_five_percent_steps_only_after_input() {
     let (mut opened, _dir, path) = open_pending("[ui]\noverlay_opacity = 87\n");
     assert!(opened.shows("settings-overlay-opacity-value:87%"));
@@ -278,6 +321,7 @@ fn one_window_opacity_still_steps_relative_to_the_inherited_value() {
             },
             ..LiveSettings::default()
         });
+        opened.open_section("windows");
         add_window(&mut opened, "settings-menu-add-window-guide");
         for selector in press {
             opened.click(selector);
@@ -340,6 +384,7 @@ fn a_window_row_stores_only_the_value_that_was_changed() {
         },
         ..LiveSettings::default()
     });
+    opened.open_section("windows");
     assert!(!opened.shows("settings-window-guide"));
     let below = opened.cx.debug_bounds("settings-window-add").unwrap();
     opened.click("settings-window-add");
@@ -363,8 +408,10 @@ fn a_window_row_stores_only_the_value_that_was_changed() {
     assert!(opened.shows("settings-window-font-size-guide:own:8"));
 
     // 바꾸지 않은 값은 계속 전체 값을 따른다.
+    opened.open_section("general");
     opened.click("settings-size-plus");
     opened.click_slider(OPACITY_SLIDER, 10. / 16.);
+    opened.open_section("windows");
     assert!(opened.shows("settings-window-font-size-guide:own:8"));
     assert!(opened.shows("settings-window-opacity-guide:shared:70"));
     opened.click("settings-window-opacity-plus-guide");
@@ -406,6 +453,7 @@ fn window_rows_list_stored_values_and_drop_untouched_rows_on_leaving() {
         .set(OverlayKind::PriceCheck, Some(80));
     live.ui.overlay_font_sizes.set(OverlayKind::Lab, Some(20));
     let (mut opened, _dir) = open(live);
+    opened.open_section("windows");
     assert!(opened.shows("settings-window-opacity-price_check:own:80"));
     assert!(
         !opened.shows("settings-window-font-size-plus-price_check"),
@@ -426,7 +474,7 @@ fn window_rows_list_stored_values_and_drop_untouched_rows_on_leaving() {
     }
     opened.cx.simulate_keystrokes("escape");
     opened.open_section("advanced");
-    opened.open_section("general");
+    opened.open_section("windows");
     assert!(!opened.shows("settings-window-anoints"));
     assert!(opened.shows("settings-window-lab"));
     assert!(opened.changes().is_empty());
@@ -443,6 +491,7 @@ fn the_add_window_button_goes_away_when_every_window_is_listed() {
     }
     let (mut opened, _dir) = open(live);
     assert_eq!(last.name(), "price_check");
+    opened.open_section("windows");
     add_window(&mut opened, "settings-menu-add-window-price_check");
     assert!(opened.shows("settings-window-price_check"));
     assert!(!opened.shows("settings-window-add"));
@@ -695,7 +744,8 @@ fn missing_font_shows_an_error_without_changing_anything() {
     );
     assert!(panel.size.height <= gpui::px(254.));
     let error = opened.cx.debug_bounds("settings-font-error").unwrap();
-    assert!(input.bottom() <= error.top() && error.bottom() <= list.top());
+    assert!(input.bottom() <= list.top() && list.bottom() <= error.top());
+    assert!(error.bottom() <= panel.bottom());
     assert!(input.left() <= error.left() && error.right() <= input.right());
     assert_eq!(opened.cx.debug_bounds("settings-font-empty").unwrap(), list);
     assert_eq!(
@@ -788,6 +838,34 @@ fn picking_a_font_applies_it_and_restores_focus() {
 }
 
 #[test]
+fn layout_shift_font_selection_keeps_samples_in_place() {
+    let (mut opened, _dir) = open(live("Gulim", 14));
+    open_font_list(&mut opened);
+    let samples = ["settings-font-sample:Batang", "settings-font-sample:Gulim"];
+    let before = samples.map(|id| opened.cx.debug_bounds(id).unwrap());
+    opened.click("settings-font-row:Batang");
+    open_font_list(&mut opened);
+    assert_eq!(
+        samples.map(|id| opened.cx.debug_bounds(id).unwrap()),
+        before
+    );
+}
+
+#[test]
+fn layout_shift_partial_font_error_keeps_matching_rows_in_place() {
+    let (mut opened, _dir) = open(live("Gulim", 14));
+    open_font_list(&mut opened);
+    opened.type_name("aTa");
+    let row = "settings-font-row:Batang";
+    let before = opened.cx.debug_bounds(row).unwrap();
+    opened.cx.simulate_keystrokes("enter");
+    assert!(opened.shows("settings-font-error"));
+    assert_eq!(opened.cx.debug_bounds(row).unwrap(), before);
+    opened.click(row);
+    assert_eq!(opened.changes(), [live("Batang", 14)]);
+}
+
+#[test]
 fn font_list_opens_under_the_select_and_stays_inside_a_short_window() {
     let (mut opened, _dir) = open(live("Gulim", 14));
     opened.cx.simulate_scale_factor_change(1.);
@@ -822,8 +900,8 @@ fn font_list_opens_under_the_select_and_stays_inside_a_short_window() {
     );
     let error = opened.cx.debug_bounds("settings-font-error").unwrap();
     let row = opened.cx.debug_bounds("settings-font-row:Batang").unwrap();
-    assert!(input.bottom() <= error.top() && error.bottom() <= row.top());
-    assert!(row.bottom() <= panel.bottom());
+    assert!(input.bottom() <= row.top() && row.bottom() <= error.top());
+    assert!(error.bottom() <= panel.bottom());
     opened.click("settings-font-row:Batang");
     assert_eq!(opened.changes(), [live("Batang", 14)]);
 }
@@ -1304,7 +1382,7 @@ fn composition_press_in_same_input_moves_caret_and_keeps_text_once() {
         input.replace_and_mark_text_in_range(None, "그", None, window, cx);
     });
     opened.cx.run_until_parked();
-    let bounds = opened.cx.debug_bounds("settings-font-input").unwrap();
+    let bounds = opened.cx.debug_bounds("settings-font-editor").unwrap();
     let mut point = bounds.center();
     point.x = bounds.left() + gpui::px(3.);
     opened.cx.simulate_click(point, Modifiers::default());

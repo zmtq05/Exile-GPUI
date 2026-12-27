@@ -145,6 +145,8 @@ pub(crate) enum Icon {
     More,
     Browser,
     Grip,
+    Play,
+    Pause,
     Mark,
     Calibrate,
     Restart,
@@ -271,6 +273,11 @@ impl Icon {
                         grid.circle(p, x, y, 1.1);
                     }
                 }
+            }
+            Self::Play => grid.poly(p, &[(5., 3.2), (12.5, 8.), (5., 12.8)], true),
+            Self::Pause => {
+                grid.line(p, (5.5, 3.5), (5.5, 12.5));
+                grid.line(p, (10.5, 3.5), (10.5, 12.5));
             }
             Self::Calibrate => {
                 for (x, y, dx, dy) in [
@@ -471,6 +478,8 @@ mod tests {
             Icon::More,
             Icon::Browser,
             Icon::Grip,
+            Icon::Play,
+            Icon::Pause,
             Icon::Mark,
             Icon::Calibrate,
             Icon::Restart,

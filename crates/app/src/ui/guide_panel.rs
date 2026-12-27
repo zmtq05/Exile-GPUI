@@ -37,6 +37,26 @@ pub enum GuidePanelEvent {
 }
 
 const MAX_WIDTH: f32 = 640.;
+const LEVEL_UNIT: &str = "레벨";
+
+struct FooterWidths {
+    act: Pixels,
+    clock: Pixels,
+    xp: Pixels,
+}
+
+fn footer_widths(measure: impl Fn(&'static str) -> Pixels) -> FooterWidths {
+    // 숫자 고정폭(tnum)을 지원하지 않는 글꼴에서는 8이 가장 넓다는 보장이 없다.
+    let digits = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"].map(&measure);
+    let widest = digits.into_iter().fold(Pixels::ZERO, Pixels::max);
+    let tens = digits[..6].iter().copied().fold(Pixels::ZERO, Pixels::max);
+    let minute_or_second = measure(":") + tens + widest;
+    FooterWidths {
+        act: measure("10막").max(widest + measure("막")).ceil(),
+        clock: (widest * 2. + minute_or_second * 2.).ceil(),
+        xp: (measure("+").max(measure("-")) + widest * 2.).ceil() + measure(LEVEL_UNIT).ceil(),
+    }
+}
 
 pub struct GuidePanel {
     session: Entity<SessionModel>,
@@ -138,52 +158,20 @@ fn timer_button(
     if status == TimerStatus::Completed {
         look.hover = None;
     }
-    let color = look.rest.text;
-    let height = theme.px(9., scale);
+    let side = theme.px(14., scale);
     let glyph = match status {
-        TimerStatus::Running => {
-            let bar = || div().w(theme.px(2.5, scale)).h(height).bg(color);
-            div()
-                .flex()
-                .gap(theme.px(2., scale))
-                .child(bar())
-                .child(bar())
-                .into_any_element()
+        TimerStatus::Running => widgets::icon(widgets::Icon::Pause, side),
+        TimerStatus::Stopped => {
+            widgets::icon(widgets::Icon::Play, side).debug_selector(|| "guide-play".into())
         }
-        TimerStatus::Completed => div()
-            .flex()
-            .items_center()
-            .h(height)
-            .child(div().size(theme.px(7., scale)).bg(color))
-            .into_any_element(),
-        TimerStatus::Stopped => gpui::canvas(
-            |_, _, _| (),
-            move |bounds, _, window, _| {
-                let mut path = gpui::PathBuilder::fill();
-                path.move_to(bounds.origin);
-                path.line_to(bounds.bottom_left());
-                path.line_to(gpui::point(
-                    bounds.right(),
-                    bounds.top() + bounds.size.height / 2.,
-                ));
-                path.close();
-                match path.build() {
-                    Ok(path) => window.paint_path(path, color),
-                    Err(error) => log::warn!("타이머 버튼을 그리지 못했습니다: {error}"),
-                }
-            },
-        )
-        .w(theme.px(7., scale))
-        .h(height)
-        .into_any_element(),
+        TimerStatus::Completed => div().size(theme.px(7., scale)).bg(look.rest.text),
     };
     let button = div()
         .flex()
         .flex_shrink_0()
         .items_center()
         .justify_center()
-        .w(theme.px(18., scale))
-        .h(theme.px(15., scale))
+        .size(theme.px(20., scale))
         .rounded(theme.radius(theme::Radius::Key, scale))
         .relative()
         .overflow_hidden()
@@ -198,14 +186,7 @@ fn timer_button(
                 .bg(theme.colors.danger_bg)
                 .debug_selector(|| "guide-timer-fill".into())
         }))
-        .child(
-            div()
-                .relative()
-                .flex()
-                .w(theme.px(7., scale))
-                .opacity(icon_opacity)
-                .child(glyph),
-        );
+        .child(glyph.relative().opacity(icon_opacity));
     // id가 없으면 GPUI가 호버가 바뀌어도 다시 그리지 않는다.
     // 커서가 떠난 것을 GPUI가 못 볼 수 있어, 벗어날 때마다 ID를 바꿔 툴팁을 닫는다.
     look.apply(button).id(("guide-timer", exits))
@@ -248,13 +229,11 @@ impl Render for GuidePanel {
         }
         let model = self.session.read(cx);
         let step = model.session.displayed();
-        let xp = model.session.xp_status();
         let next_pob = model.session.next_pob_milestone();
         let theme = &cx.global::<Theme>().for_overlay(OverlayKind::Guide);
         let icons = cx.global::<IconSet>();
-        let pad_x = theme.px(10., scale);
-        let pad_y = theme.px(8., scale);
-        let gap = theme.px(6., scale);
+        let pad_x = theme.px(14., scale);
+        let gap = theme.px(8., scale);
         let upper_width = Rc::new(Cell::new(Pixels::ZERO));
         let footer_width = Rc::new(Cell::new(Pixels::ZERO));
         let mut body = div()
@@ -264,7 +243,7 @@ impl Render for GuidePanel {
             .w(theme.px(MAX_WIDTH, scale))
             .flex_shrink_0()
             .px(pad_x)
-            .pt(pad_y)
+            .pt(theme.px(12., scale))
             .pb(gap)
             .gap(gap);
         if let Some(warning) = model.session.guide_warning() {
@@ -278,18 +257,26 @@ impl Render for GuidePanel {
                 .text_color(theme.colors.muted_text),
             );
         }
-        let marker_width = theme.px(13., scale);
+        let marker_width = theme.px(15., scale);
+        let marker_gap = theme.px(7., scale);
         let line_height = theme.px(theme::LINE_HEIGHT, scale);
         let stroke = theme::border_width(scale);
         let line_count = step.lines.len();
         let mut lines = div().max_w_full().flex().flex_col().items_start().gap(gap);
         // 어느 줄까지 했는지는 모르므로 표시는 모두 같다. 한 줄뿐이면 선택 단계의 `+`만 그린다.
         let marked = line_count > 1 || step.lines.iter().any(|line| line.optional);
-        let sub_indent = if marked { marker_width + gap } else { px(0.) };
-        for (index, line) in step.lines.into_iter().enumerate() {
+        let sub_indent = if marked {
+            marker_width + marker_gap
+        } else {
+            px(0.)
+        };
+        // 표시 중심은 첫 줄 가운데다. 점에는 2px 여백을 두고, +는 아이콘 안쪽 여백을 쓴다.
+        let link_inset = |optional| theme.px(if optional { 3. } else { 4. }, scale);
+        let mut rows = step.lines.into_iter().enumerate().peekable();
+        while let Some((index, line)) = rows.next() {
             let marker = marked.then(|| {
                 let symbol = if line.optional {
-                    widgets::icon(widgets::Icon::Plus, marker_width)
+                    widgets::icon(widgets::Icon::Plus, theme.px(13., scale))
                         .debug_selector(move || format!("guide-plus-{index}"))
                         .text_color(theme.colors.muted_text)
                 } else {
@@ -315,14 +302,14 @@ impl Render for GuidePanel {
                     .max_w_full()
                     .flex()
                     .flex_col()
-                    .when(index + 1 < line_count, |row| {
+                    .when_some(rows.peek(), |row, (_, next)| {
                         row.child(
                             div()
                                 .debug_selector(move || format!("guide-link-{index}"))
                                 .absolute()
                                 .left((marker_width - stroke) / 2.)
-                                .top(theme.px(if line.optional { 18. } else { 15. }, scale))
-                                .bottom(theme.px(-4., scale))
+                                .top(line_height - link_inset(line.optional))
+                                .bottom(-gap - link_inset(next.optional))
                                 .w(stroke)
                                 .bg(theme.colors.muted_text),
                         )
@@ -331,7 +318,7 @@ impl Render for GuidePanel {
                         div()
                             .flex()
                             .items_start()
-                            .gap(gap)
+                            .gap(marker_gap)
                             .children(marker.map(|marker| {
                                 marker
                                     .debug_selector(move || format!("guide-marker-{index}"))
@@ -348,6 +335,16 @@ impl Render for GuidePanel {
             );
         }
         body = body.child(lines);
+        // 창의 줄 배치 캐시를 사용한다. 더 긴 기록은 자르지 않고 필요한 만큼 늘어난다.
+        let font = theme.font();
+        let widths = footer_widths(|sample| {
+            let mut run = window.text_style().to_run(sample.len());
+            run.font = font.clone();
+            window
+                .text_system()
+                .layout_line(sample, theme.px(theme::TEXT_SUB, scale), &[run], None)
+                .width
+        });
         let small = |color| {
             div()
                 .flex_shrink_0()
@@ -356,18 +353,31 @@ impl Render for GuidePanel {
                 .line_height(theme.px(15., scale))
                 .text_color(color)
         };
-        let mut footer = div().flex().items_center().gap(gap);
         let icon_opacity = if self.areas.pointer_over.get() {
             1.
         } else {
             0.4
         };
+        let handle_tx = cx.weak_entity();
+        let mut footer = div().flex().items_center().gap(gap).child(
+            drag_handle(
+                &self.areas,
+                theme.colors.text,
+                theme,
+                scale,
+                move |event, cx| {
+                    let _ = handle_tx.update(cx, |_, cx| {
+                        cx.emit(GuidePanelEvent::Handle(event));
+                    });
+                },
+            )
+            .mx(theme.px(-2., scale))
+            .my_0()
+            .opacity(icon_opacity)
+            .debug_selector(|| "guide-drag-handle".into()),
+        );
         let timer = model.session.campaign_timer_display();
         if let Some(timer) = &timer {
-            let color = match timer.status {
-                TimerStatus::Running | TimerStatus::Completed => theme.colors.text,
-                TimerStatus::Stopped => theme.colors.muted_text,
-            };
             let completed = match timer.status {
                 TimerStatus::Running | TimerStatus::Stopped => false,
                 TimerStatus::Completed => true,
@@ -403,15 +413,21 @@ impl Render for GuidePanel {
                 Self::RESET_HOLD,
                 cx,
             ));
+            let clock = |seconds| {
+                div()
+                    .min_w(widths.clock)
+                    .text_center()
+                    .child(format_time(seconds).to_string())
+            };
             footer = footer.child(
-                small(color)
+                small(theme.colors.text)
                     .debug_selector(|| "guide-campaign-timer".into())
-                    .child(format!(
-                        "{} {} | {}",
-                        timer.act,
-                        format_time(timer.current),
-                        format_time(timer.total),
-                    )),
+                    .flex()
+                    .gap(theme.px(3., scale))
+                    .child(div().min_w(widths.act).child(timer.act))
+                    .child(clock(timer.current))
+                    .child("|")
+                    .child(clock(timer.total)),
             );
             if let Some(target) = model.session.campaign_target() {
                 let behind = timer.total > target;
@@ -426,32 +442,51 @@ impl Render for GuidePanel {
                 );
             }
         } else {
-            footer = footer.child(small(theme.colors.muted_text).child(format!("{}막", step.act)));
+            footer = footer.child(
+                small(theme.colors.muted_text)
+                    .min_w(widths.act)
+                    .child(format!("{}막", step.act)),
+            );
         }
-        if let Some(status) = xp {
+        if model.session.guide_xp_penalty_enabled() {
             use exile_core::xp::XpStatus;
-            let shown = match status {
-                XpStatus::Safe { .. } => None,
-                XpStatus::Penalty { safezone_diff, .. } => {
+            let shown = match model.session.xp_status() {
+                None | Some(XpStatus::Safe { .. }) => None,
+                Some(XpStatus::Penalty { safezone_diff, .. }) => {
                     Some((theme.colors.warning_text, "guide-xp-badge", safezone_diff))
                 }
-                XpStatus::UnderleveledNextHigher { safezone_diff, .. } => Some((
+                Some(XpStatus::UnderleveledNextHigher { safezone_diff, .. }) => Some((
                     theme.colors.xp_next_higher_text,
                     "guide-xp-badge-next-higher",
                     safezone_diff,
                 )),
             };
-            if let Some((color, selector, diff)) = shown.filter(|&(_, _, diff)| diff != 0) {
-                footer = footer.child(small(color).debug_selector(|| selector.into()).child({
-                    let text = format!("{diff:+}레벨");
-                    let selector = format!("guide-xp-text:{text}");
-                    div().debug_selector(move || selector).child(text)
-                }));
-            }
+            let slot = div().flex_shrink_0().min_w(widths.xp);
+            footer = footer.child(slot.when_some(
+                shown.filter(|&(_, _, diff)| diff != 0),
+                |slot, (color, selector, diff)| {
+                    // 한글과 한 번에 그리면 DirectWrite에서 숫자 고정폭이 풀리는 글꼴이 있다.
+                    let amount = format!("{diff:+}");
+                    let label = div()
+                        .flex()
+                        .debug_selector(|| format!("guide-xp-text:{amount}{LEVEL_UNIT}"))
+                        .child(
+                            div()
+                                .debug_selector(|| "guide-xp-amount".into())
+                                .child(amount),
+                        )
+                        .child(
+                            div()
+                                .debug_selector(|| "guide-xp-unit".into())
+                                .child(LEVEL_UNIT),
+                        );
+                    slot.child(small(color).debug_selector(|| selector.into()).child(label))
+                },
+            ));
         }
         if let Some(level) = next_pob {
             footer = footer.child(
-                small(theme.colors.muted_text)
+                small(theme.colors.text)
                     .debug_selector(|| "guide-next-pob".into())
                     .child(format!("PoB Lv.{level}")),
             );
@@ -474,28 +509,11 @@ impl Render for GuidePanel {
         }
         let areas = Rc::clone(&self.areas);
         let timer_button_shown = timer.is_some();
-        let handle_tx = cx.weak_entity();
-        footer = footer
-            .child(
-                drag_handle(
-                    &self.areas,
-                    theme.colors.muted_text,
-                    theme,
-                    scale,
-                    move |event, cx| {
-                        let _ = handle_tx.update(cx, |_, cx| {
-                            cx.emit(GuidePanelEvent::Handle(event));
-                        });
-                    },
-                )
-                .opacity(icon_opacity)
-                .debug_selector(|| "guide-drag-handle".into()),
-            )
-            .on_children_prepainted(move |bounds, window, _| {
-                let scale = window.scale_factor();
-                let timer = bounds.first().filter(|_| timer_button_shown);
-                areas.timer.set(timer.map(|&b| inner_physical(b, scale)));
-            });
+        footer = footer.on_children_prepainted(move |bounds, window, _| {
+            let scale = window.scale_factor();
+            let timer = bounds.get(1).filter(|_| timer_button_shown);
+            areas.timer.set(timer.map(|&b| inner_physical(b, scale)));
+        });
         let measured_upper = upper_width.clone();
         body = body.on_children_prepainted(move |bounds, _, _| {
             let Some(left) = bounds.iter().map(|b| b.left()).reduce(Pixels::min) else {
@@ -512,8 +530,7 @@ impl Render for GuidePanel {
             .w(theme.px(MAX_WIDTH, scale))
             .flex_shrink_0()
             .px(pad_x)
-            .pt(gap)
-            .pb(pad_y)
+            .pb(gap)
             .on_children_prepainted(move |bounds, _, _| {
                 if let Some(footer) = bounds.first() {
                     measured_footer.set(footer.size.width);
@@ -528,7 +545,6 @@ impl Render for GuidePanel {
                 .w_full()
                 .flex_shrink_0()
                 .child(body)
-                .child(widgets::divider(theme, scale))
                 .child(footer_row),
             move |bounds, window, cx| {
                 let scale = window.scale_factor();
@@ -553,5 +569,40 @@ impl Render for GuidePanel {
             .size_full()
             .child(viewport)
             .child(widgets::hold_tracker(Self::RESET_HOLD, cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layout_shift_guide_footer_reserves_proportional_digits_and_both_signs() {
+        for (widest, sign) in [('3', '-'), ('9', '+')] {
+            let measure = |text: &str| {
+                px(text
+                    .chars()
+                    .map(|c| {
+                        if c == widest {
+                            9.
+                        } else if c == sign {
+                            7.
+                        } else {
+                            4.
+                        }
+                    })
+                    .sum())
+            };
+            let widths = footer_widths(measure);
+            for label in ["3:33:33", "33:33:33", "99:59:59"] {
+                assert!(widths.clock >= measure(label), "{label}");
+            }
+            for label in ["3막", "9막", "10막"] {
+                assert!(widths.act >= measure(label), "{label}");
+            }
+            for label in ["-33레벨", "+99레벨"] {
+                assert!(widths.xp >= measure(label), "{label}");
+            }
+        }
     }
 }

@@ -81,6 +81,39 @@ fn anoints_chips_include_exclude_reset_and_follow_the_tab() {
 }
 
 #[test]
+fn layout_shift_anoint_filter_keeps_neighbor_in_place_when_excluded() {
+    let mut app = TestAppContext::single();
+    let cx = open(
+        &mut app,
+        Game::Poe1,
+        AnointDatabase::parse(Game::Poe1, RECIPES).unwrap(),
+        vec![],
+    );
+    let chip = cx.debug_bounds("anoints-keyword-0-off").unwrap();
+    let reset = cx.debug_bounds("anoints-reset").unwrap();
+    cx.simulate_mouse_move(chip.center(), None, Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(cx.debug_bounds("anoints-reset").unwrap(), reset);
+    for (from, button, to) in [
+        (
+            "anoints-keyword-0-off",
+            MouseButton::Left,
+            "anoints-keyword-0-include",
+        ),
+        (
+            "anoints-keyword-0-include",
+            MouseButton::Right,
+            "anoints-keyword-0-exclude",
+        ),
+        ("anoints-reset", MouseButton::Left, "anoints-keyword-0-off"),
+    ] {
+        click(cx, from, button);
+        assert_eq!(cx.debug_bounds("anoints-reset").unwrap(), reset, "{to}");
+        assert_eq!(cx.debug_bounds(to).unwrap(), chip, "{to}");
+    }
+}
+
+#[test]
 fn excluded_anoint_chip_keeps_its_red_under_the_pointer() {
     let mut app = TestAppContext::single();
     let cx = open(

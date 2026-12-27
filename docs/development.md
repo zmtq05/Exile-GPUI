@@ -116,6 +116,14 @@ cargo run -p datapack-build -- --game poe2 replay-log --pack $env:APPDATA\Exile-
 
 직접 플레이한 로그를 재생하려면 `anonymize-log`로 이벤트 줄만 남기고 캐릭터명을 바꾼 파일을 씁니다. 그 파일은 저장소에 넣지 않습니다.
 
+### UI 위치 변화 검사
+
+Windows에서 `cargo test -p exile-app --lib --test ui layout_shift_`로 실행합니다. [Windows CI](../.github/workflows/ci.yml)의 `cargo test --workspace`에도 포함됩니다.
+
+- 같은 창 크기와 배율에서 입력·클릭·상태 갱신 전후의 `debug_bounds`를 비교합니다. 바뀌어야 하는 본문 대신 그대로 있어야 하는 탭, 입력칸, 이웃 버튼을 검사합니다.
+- [맵 기록 검사](../crates/app/tests/ui/map_tracker.rs)는 필터를 켰다 끄면서 같은 좌표를 다시 클릭합니다. 창이 내용에 맞춰 줄어드는 경우 [화면 배치 검사](../crates/app/src/ui/map_tracker/tests.rs)에서 창의 원점도 비교합니다.
+- 실제 글꼴의 영향은 `map-tracker-50` 장면에서도 확인합니다. 필터 전환으로 탭이나 바닥줄이 움직이면 아래 스크린샷 검사가 실패합니다.
+
 ### UI 스크린샷
 
 게임 없이 주요 창을 그려 `target/ui-shots/out/*.png`로 저장합니다. 이름을 넘기면 그 장면만 그립니다. CI의 [UI 스크린샷](../.github/workflows/ui-shots.yml)도 같은 갤러리를 씁니다.

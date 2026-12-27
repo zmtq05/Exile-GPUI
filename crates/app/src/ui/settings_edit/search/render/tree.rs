@@ -21,6 +21,8 @@ use crate::ui::widgets::{self, ButtonKind, HintInput, single_line};
 
 /// 항목 줄이 목록 이름과 나란해지는 들여쓰기.
 const ENTRY_INDENT: f32 = 16.;
+const MORE_WIDTH: f32 = 20.;
+const CALIBRATION_WIDTH: f32 = 30.;
 
 impl SearchSection<'_, '_> {
     pub(super) fn tree(&self, view: &SettingsWindow, ready: &ReadyState) -> Div {
@@ -134,7 +136,11 @@ impl SearchSection<'_, '_> {
     /// 고른 목록이나 항목의 `⋯`. 좁은 칸에 맞춰 다른 `⋯`보다 작다.
     fn more_button(&self, target: MenuTarget) -> Stateful<Div> {
         SettingsWindow::menu_button("search-menu", target, self.theme, self.scale, self.cx)
-            .size(self.px(20.))
+            .size(self.px(MORE_WIDTH))
+            .absolute()
+            .right_0()
+            // 숫자 오류로 아래 행이 클릭을 막아도 메뉴는 열고, 휠은 목록으로 보낸다.
+            .block_mouse_except_scroll()
     }
 
     fn collapse_button(&self, ready: &ReadyState, index: usize) -> Stateful<Div> {
@@ -171,7 +177,7 @@ impl SearchSection<'_, '_> {
         let row = self
             .row()
             .gap_0()
-            .h(self.px(28.) + theme::px(4., self.scale));
+            .min_h(self.px(28.) + theme::px(4., self.scale));
         if recording {
             return row.child(key.w_full());
         }
@@ -204,6 +210,12 @@ impl SearchSection<'_, '_> {
         let selected_list = ready.selected_list == Some(index);
         let selected = selected_list && ready.selected_entry.is_none();
         let dragged = DraggedRow::new(RowGroup::List.token(), index, single_line(&list.name));
+        // 글자만 단추 자리를 비운다. 단추가 없을 때는 줄 끝까지 눌러 고를 수 있다.
+        let actions = if universal {
+            MORE_WIDTH
+        } else {
+            MORE_WIDTH + CALIBRATION_WIDTH
+        };
         let choice = self
             .row_choice(
                 format!("search-list-{index}"),
@@ -223,12 +235,15 @@ impl SearchSection<'_, '_> {
                             self.caption(
                                 list.entries.len().to_string(),
                                 self.theme.colors.muted_text,
-                            ),
+                            )
+                            .font_weight(FontWeight::NORMAL)
+                            .debug_selector(move || format!("search-list-{index}-count")),
                         )
                     }),
                 selected,
                 Edit::Select(index, None),
             )
+            .pr(self.px(4. + actions))
             .min_h(self.px(24.))
             .h(self.px(24.));
         let collapse = self.collapse_button(ready, index);
@@ -238,6 +253,7 @@ impl SearchSection<'_, '_> {
         if universal {
             let title = self
                 .row()
+                .relative()
                 .gap_0()
                 .flex_shrink(1.)
                 .min_w_0()
@@ -250,6 +266,7 @@ impl SearchSection<'_, '_> {
         }
         let row = self
             .row()
+            .relative()
             .gap_0()
             .h(self.px(28.))
             .child(reorder::grip(
@@ -280,12 +297,16 @@ impl SearchSection<'_, '_> {
         let needed = self.calibration_need(view, &list.id) != CalibrationNeed::Ready;
         let row_group = format!("{}-{index}-row", RowGroup::List.token());
         div()
-            .relative()
+            .absolute()
+            .right(self.px(MORE_WIDTH))
+            .cursor_default()
+            // 아래의 목록 선택만 막고, 행의 호버와 목록 스크롤은 유지한다.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .flex()
             .items_center()
             .justify_center()
             .flex_shrink_0()
-            .w(self.px(30.))
+            .w(self.px(CALIBRATION_WIDTH))
             .h(self.px(22.))
             .when(needed && !selected, |slot| {
                 slot.child(
@@ -350,15 +371,23 @@ impl SearchSection<'_, '_> {
                             .child(single_line(&entry.name)),
                     )
                     .children(dot)
-                    .child(self.caption(badge, self.theme.colors.muted_text)),
+                    .child(
+                        self.caption(badge, self.theme.colors.muted_text)
+                            .font_weight(FontWeight::NORMAL)
+                            .debug_selector(move || {
+                                format!("search-list-{list_index}-entry-{entry_index}-count")
+                            }),
+                    ),
                 selected,
                 Edit::Select(list_index, Some(entry_index)),
             )
+            .pr(self.px(4. + MORE_WIDTH))
             .min_h(self.px(24.))
             .h(self.px(24.)),
         );
         let row = self
             .row()
+            .relative()
             .gap_0()
             .h(self.px(26.))
             .pl(self.px(ENTRY_INDENT))

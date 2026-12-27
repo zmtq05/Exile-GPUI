@@ -173,6 +173,37 @@ pub fn session(fixtures: &Path, settings: &Settings) -> Result<SessionModel> {
     })
 }
 
+/// 보조 설명이 있는 단계와 선택 단계를 지나는 세로선을 함께 확인한다.
+pub fn timeline_guide(fixtures: &Path, settings: &Settings) -> Result<SessionModel> {
+    let mut model = session(fixtures, settings)?;
+    let mut guide = read_guide_files(&guide_files_in(&fixtures.join("guide/valid")))
+        .map_err(|errors| anyhow!("{errors:?}"))?;
+    let steps = &mut guide.files[0].sections[0].pages[0].steps;
+    steps[0].text = "해안을 따라 이동".into();
+    steps[1].text = "무기와 젬 장착".into();
+    steps[1].sub = vec!["장비의 홈 색상을 확인하세요.".into()];
+    for (id, text, optional) in [
+        ("coast", "해변에서 상자 열기", true),
+        ("boss", "{@kill}{boss} 처치", false),
+        ("town", "마을 입구로 이동", false),
+    ] {
+        let mut step = steps[0].clone();
+        step.id = StepId(id.into());
+        step.text = text.into();
+        step.when.optionals = optional.then_some(true);
+        steps.push(step);
+    }
+    model
+        .session
+        .set_conditions(Conditions {
+            optionals: true,
+            ..Default::default()
+        })
+        .and_then(|()| model.session.reload_guide(guide))
+        .map_err(|notice| anyhow!(notice.text))?;
+    Ok(model)
+}
+
 pub fn optional_guide(fixtures: &Path, settings: &Settings) -> Result<SessionModel> {
     let mut model = session(fixtures, settings)?;
     let mut guide = read_guide_files(&guide_files_in(&fixtures.join("guide/valid")))

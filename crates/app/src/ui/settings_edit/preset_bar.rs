@@ -220,6 +220,7 @@ impl SettingsWindow {
             SettingsSection::General
             | SettingsSection::Hotkeys
             | SettingsSection::Advanced
+            | SettingsSection::Windows
             | SettingsSection::Guide
             | SettingsSection::MapTracker
             | SettingsSection::MapEvents
@@ -255,10 +256,14 @@ impl SettingsWindow {
             .map(|draft| draft.id.as_str());
         let height = theme.px(theme::SETTINGS_CONTROL_HEIGHT, scale);
         let tabs = view.chips.iter().map(|chip| {
-            let tab = widgets::ledger_tab(chip.name.clone(), chip.active, true, theme, scale)
+            let editing = renaming == Some(chip.id.as_str());
+            let tab = widgets::settings_tab(chip.name.clone(), chip.active, true, theme, scale)
                 .h(height)
-                .max_w_full();
-            if renaming == Some(chip.id.as_str()) {
+                .max_w_full()
+                .when(!chip.active || editing, |tab| {
+                    tab.child(div().flex_shrink_0().size(height))
+                });
+            if editing {
                 return self
                     .preset_name_field(kind, tab, scale, cx)
                     .into_any_element();
@@ -318,8 +323,7 @@ impl SettingsWindow {
         div().flex_shrink_0().child(tabs.disabled(!writable))
     }
 
-    /// 이름을 고치는 탭. 줄이 바뀌어 아래를 밀지 않게, 있던 탭의 너비에서 시작해 남은 자리로만
-    /// 늘어난다.
+    /// 기존 탭의 자리에 입력칸을 겹친다. 긴 이름은 입력칸 안에서 커서를 따라 스크롤한다.
     fn preset_name_field(&self, kind: PresetKind, tab: Div, scale: f32, cx: &Context<Self>) -> Div {
         let input = widgets::input_with_placeholder(
             self.preset_name.clone(),
@@ -334,7 +338,7 @@ impl SettingsWindow {
         .debug_selector(move || format!("settings-preset-{}-name", kind.slug()));
         div()
             .relative()
-            .flex_grow(1.)
+            .flex_shrink_0()
             .max_w_full()
             .child(tab.invisible())
             .child(div().absolute().inset_0().flex().child(input))

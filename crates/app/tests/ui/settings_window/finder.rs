@@ -1,5 +1,108 @@
 use super::*;
 use exile_core::stash_ninja::{Tab, config::Config};
+use gpui::{px, size};
+
+#[test]
+fn align_home_title_sits_next_to_the_finder() {
+    let (opened, _dir) = open(live("Gulim", 14));
+    let scale = opened.cx.update(|window, _| window.scale_factor());
+    opened
+        .cx
+        .simulate_resize(size(px(780. / scale), px(680. / scale)));
+    opened.cx.run_until_parked();
+    let title = opened.cx.debug_bounds("settings-section-general").unwrap();
+    let input = opened.cx.debug_bounds("placeholder:설정 찾기").unwrap();
+    // 제목 옆 12px, 검색창 테두리와 왼쪽 여백, 아이콘과 간격.
+    assert_eq!(
+        input.left() - title.right(),
+        px((12. + 1. + 10. + 16. + 8.) / scale)
+    );
+}
+
+#[test]
+fn align_header_drag_areas_span_the_empty_space_around_controls() {
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    let scale = opened.cx.update(|window, _| window.scale_factor());
+    for (width, padding) in [(780., 12.), (420., 6.)] {
+        let viewport = size(px(width / scale), px(680. / scale));
+        opened.cx.simulate_resize(viewport);
+        opened.cx.run_until_parked();
+        for finding in [false, true] {
+            if finding {
+                opened.click("settings-finder-input");
+                opened.cx.simulate_input("맵");
+                opened.cx.run_until_parked();
+            }
+            let title = opened.cx.debug_bounds("settings-section-general").unwrap();
+            let last = opened.cx.debug_bounds("settings-section-advanced").unwrap();
+            let height = px(padding / scale);
+            for (selector, top) in [
+                ("settings-drag-top", title.top() - height),
+                ("settings-drag-bottom", last.bottom()),
+            ] {
+                let strip = opened.cx.debug_bounds(selector);
+                assert!(
+                    strip.is_some_and(|rect| rect.top() == top
+                        && rect.size.height == height
+                        && rect.left() <= title.left()
+                        && rect.right() >= last.right()),
+                    "{selector} {width} {finding} {strip:?}"
+                );
+            }
+        }
+        opened.cx.simulate_keystrokes("escape");
+        assert!(opened.shows("settings-page-home"));
+    }
+}
+
+#[test]
+fn layout_shift_finder_keeps_its_text_area_when_typing_and_clearing() {
+    for (source, width) in [
+        (DEFAULT_SETTINGS_TOML, 780.),
+        ("[hotkeys]\ntoggle_settings = 'Ctrl+F'\n", 420.),
+    ] {
+        let (mut opened, _dir, _) = open_pending(source);
+        let scale = opened.cx.update(|window, _| window.scale_factor());
+        opened
+            .cx
+            .simulate_resize(size(px(width / scale), px(680. / scale)));
+        opened.cx.run_until_parked();
+        let bounds = |o: &mut Opened| {
+            [
+                "settings-finder-input",
+                "settings-section-hotkeys",
+                "settings-close",
+            ]
+            .map(|id| o.cx.debug_bounds(id).unwrap())
+        };
+        let before = bounds(&mut opened);
+        opened.click("settings-finder-input");
+        opened.cx.simulate_input("맵");
+        opened.cx.run_until_parked();
+        assert!(opened.shows("settings-finder-results"));
+        assert_eq!(bounds(&mut opened), before, "{width}");
+        opened.click("settings-finder-clear");
+        assert!(!opened.shows("settings-finder-results"));
+        assert_eq!(bounds(&mut opened), before, "{width}");
+    }
+}
+
+#[test]
+fn align_finder_groups_matches_in_one_card() {
+    let (mut opened, _dir) = open(live("Gulim", 14));
+    let scale = opened.cx.update(|window, _| window.scale_factor());
+    opened.click("settings-finder-input");
+    opened.cx.simulate_input("ui.overlay");
+    opened.cx.run_until_parked();
+    let [opacity, windows] = [
+        "settings-finder-home:Opacity",
+        "settings-finder-section:windows",
+    ]
+    .map(|id| opened.cx.debug_bounds(id).unwrap());
+    assert_eq!(opacity.bottom(), windows.top());
+    assert_eq!(opacity.size.height, px(36. / scale));
+    assert_eq!(opacity.left(), px(17. / scale));
+}
 
 fn route_query(opened: &mut Opened, key: SettingKey) {
     let query = if key.section().is_empty() {
@@ -165,12 +268,12 @@ fn finder_home_results_scroll_to_the_named_control() {
     for (queries, result, control) in [
         (
             ["창별", "ui.overlay_font_sizes.guide"],
-            "settings-finder-home:Windows",
+            "settings-finder-section:windows",
             "settings-window-add",
         ),
         (
             ["ui.overlay_opacities", "ui.overlay_opacities.price_check"],
-            "settings-finder-home:Windows",
+            "settings-finder-section:windows",
             "settings-window-add",
         ),
         (
@@ -212,7 +315,7 @@ fn finder_home_results_scroll_to_the_named_control() {
     opened
         .cx
         .simulate_input("ui.overlay_font_sizes.price_check");
-    assert!(!opened.shows("settings-finder-home:Windows"));
+    assert!(!opened.shows("settings-finder-section:windows"));
     assert!(opened.changes.borrow().is_empty());
 }
 

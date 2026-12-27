@@ -132,6 +132,8 @@ pub(crate) mod action {
 
 /// 단축키 칸.
 pub(crate) mod hotkey {
+    pub const ASSIGN: &str = "단축키 지정";
+    pub const WHILE_HELD: &str = "누르는 동안 표시";
     pub const PRESS: &str = "키를 누르세요";
     pub const CANCEL: &str = "ESC 취소";
     /// ESC도 받는 칸에서.

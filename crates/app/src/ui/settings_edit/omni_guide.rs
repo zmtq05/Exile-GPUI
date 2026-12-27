@@ -324,6 +324,7 @@ fn how_to_open(
         | SettingsSection::ChatMacros
         | SettingsSection::General
         | SettingsSection::Hotkeys
+        | SettingsSection::Windows
         | SettingsSection::Advanced => return None,
     };
     Some(format!("여는 방법: {text}"))

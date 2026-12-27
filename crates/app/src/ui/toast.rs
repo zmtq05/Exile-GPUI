@@ -989,93 +989,120 @@ impl Render for NoticeView {
             .pl(left)
             .pr(right)
             .py(theme.px(10., scale))
-            .flex_shrink_0()
-            .border_color(theme.colors.line);
+            .flex_shrink_0();
+        let border = theme::border_width(scale);
+        let available = width - left - right - icon_width - icon_gap - border * 2.;
+        let measure = |text: SharedString, size, weight| {
+            let mut run = window.text_style().to_run(text.len());
+            run.font = theme.font();
+            run.font.weight = weight;
+            window
+                .text_system()
+                .shape_line(text, theme.px(size, scale), &[run], None)
+                .width()
+        };
+        let single_line = (!large && self.detail.is_none() && !title.contains('\n'))
+            .then(|| measure(title.clone(), theme::FONT_SIZE, gpui::FontWeight::NORMAL));
         if self.shape == NoticeShape::Card {
             let id = self.id;
-            panel = panel
-                .w(width)
-                .max_h(theme::px(self.viewport.1 as f32, scale))
-                .child(
-                    div().flex().min_h_0().gap(icon_gap).child(icon_slot).child(
-                        widgets::scroll_area(
-                            div()
-                                .id("notice-body")
-                                .debug_selector(|| "notice-body".into())
-                                .child(
-                                    div()
-                                        .debug_selector(|| "notice-text".into())
-                                        .pr(theme::px(TRACK_WIDTH, scale))
-                                        .font_weight(gpui::FontWeight::BOLD)
-                                        .text_color(theme.colors.text)
-                                        .child(title),
-                                )
-                                .when_some(self.detail.clone(), |body, detail| {
-                                    body.child(
-                                        div()
-                                            .debug_selector(|| format!("notice-detail:{detail}"))
-                                            .pr(theme::px(TRACK_WIDTH, scale))
-                                            .text_size(theme.px(theme::TEXT_SUB, scale))
-                                            .text_color(theme.colors.muted_text)
-                                            .child(keep_all(&detail)),
-                                    )
-                                }),
-                            &self.scroll,
-                            "notice",
-                            scale,
+            let gap = theme.px(theme::GAP, scale);
+            let title_gap = theme.px(14., scale);
+            let inline = single_line.is_some_and(|text_width| {
+                let mut needed = text_width + title_gap;
+                for (index, action) in self.actions.iter().enumerate() {
+                    if index > 0 {
+                        needed += gap;
+                    }
+                    needed += measure(
+                        action.label().into(),
+                        theme::TEXT_SUB,
+                        gpui::FontWeight::MEDIUM,
+                    ) + theme.px(theme::BUTTON_PADDING_X, scale) * 2.;
+                    if matches!(action_button_kind(*action), ButtonKind::Normal) {
+                        needed += border * 2.;
+                    }
+                }
+                needed <= available
+            });
+            let buttons = div()
+                .flex()
+                .flex_shrink_0()
+                .flex_wrap()
+                .justify_end()
+                .gap(gap)
+                .children(self.actions.iter().enumerate().map(|(index, &action)| {
+                    let on_choice = self.on_choice.clone();
+                    widgets::button(action.label(), action_button_kind(action), theme, scale)
+                        .debug_selector(move || format!("notice-button:{}", action.label()))
+                        .pressable(
+                            ("notice-action", index),
+                            on_choice.is_some(),
+                            move |_, _, _| {
+                                if let Some(on_choice) = &on_choice {
+                                    on_choice(ChoiceClick { id, action });
+                                }
+                            },
                         )
-                        .flex_1()
-                        .min_w_0(),
-                    ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_shrink_0()
-                        .flex_wrap()
-                        .justify_end()
-                        .gap(theme.px(theme::GAP, scale))
-                        .children(self.actions.iter().enumerate().map(|(index, &action)| {
-                            let on_choice = self.on_choice.clone();
-                            widgets::button(
-                                action.label(),
-                                action_button_kind(action),
-                                theme,
+                }));
+            if inline {
+                panel = panel
+                    .flex_row()
+                    .items_center()
+                    .gap(icon_gap)
+                    .child(icon_slot)
+                    .child(
+                        div()
+                            .debug_selector(|| "notice-body".into())
+                            .mr(title_gap - icon_gap)
+                            .child(
+                                div()
+                                    .debug_selector(|| "notice-text".into())
+                                    .whitespace_nowrap()
+                                    .child(title),
+                            ),
+                    )
+                    .child(buttons);
+            } else {
+                panel = panel
+                    .w(width)
+                    .max_h(theme::px(self.viewport.1 as f32, scale))
+                    .child(
+                        div().flex().min_h_0().gap(icon_gap).child(icon_slot).child(
+                            widgets::scroll_area(
+                                div()
+                                    .id("notice-body")
+                                    .debug_selector(|| "notice-body".into())
+                                    .child(
+                                        div()
+                                            .debug_selector(|| "notice-text".into())
+                                            .pr(theme::px(TRACK_WIDTH, scale))
+                                            .text_color(theme.colors.text)
+                                            .child(title),
+                                    )
+                                    .when_some(self.detail.clone(), |body, detail| {
+                                        body.child(
+                                            div()
+                                                .debug_selector(|| {
+                                                    format!("notice-detail:{detail}")
+                                                })
+                                                .pr(theme::px(TRACK_WIDTH, scale))
+                                                .text_size(theme.px(theme::TEXT_SUB, scale))
+                                                .text_color(theme.colors.muted_text)
+                                                .child(keep_all(&detail)),
+                                        )
+                                    }),
+                                &self.scroll,
+                                "notice",
                                 scale,
                             )
-                            .debug_selector(move || format!("notice-button:{}", action.label()))
-                            .pressable(
-                                ("notice-action", index),
-                                on_choice.is_some(),
-                                move |_, _, _| {
-                                    if let Some(on_choice) = &on_choice {
-                                        on_choice(ChoiceClick { id, action });
-                                    }
-                                },
-                            )
-                        })),
-                );
+                            .flex_1()
+                            .min_w_0(),
+                        ),
+                    )
+                    .child(buttons);
+            }
         } else {
-            let available =
-                width - left - right - icon_width - icon_gap - theme::border_width(scale) * 2.;
-            let pill = self.shape == NoticeShape::Line
-                && self.detail.is_none()
-                && !title.contains('\n')
-                && {
-                    let mut run = window.text_style().to_run(title.len());
-                    run.font = theme.font();
-                    run.font.weight = gpui::FontWeight::BOLD;
-                    window
-                        .text_system()
-                        .shape_line(
-                            title.clone(),
-                            theme.px(theme::FONT_SIZE, scale),
-                            &[run],
-                            None,
-                        )
-                        .width()
-                        <= available
-                };
+            let pill = single_line.is_some_and(|text_width| text_width <= available);
             panel = panel
                 .when(pill, |panel| {
                     let height = theme.px(36., scale);
@@ -1100,7 +1127,9 @@ impl Render for NoticeView {
                                 .child(
                                     div()
                                         .debug_selector(|| "notice-text".into())
-                                        .font_weight(gpui::FontWeight::BOLD)
+                                        .when(large, |text| {
+                                            text.font_weight(gpui::FontWeight::BOLD)
+                                        })
                                         .text_color(theme.colors.text)
                                         .text_size(theme.px(
                                             if large {

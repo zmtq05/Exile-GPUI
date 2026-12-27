@@ -439,7 +439,6 @@ impl Render for AnointsView {
                     theme,
                     scale,
                 )
-                .h(theme.px(theme::CHIP_HEIGHT, scale))
                 .debug_selector(|| "anoints-cost".into())
                 .pressable(
                     "anoints-cost",
@@ -469,7 +468,7 @@ impl Render for AnointsView {
                 } else {
                     widgets::ChipState::on(included)
                 };
-                widgets::filter_chip(label, state, true, widgets::Surface::Overlay, theme, scale)
+                widgets::exclusion_chip(label, state, theme, scale)
                     .debug_selector(move || format!("anoints-keyword-{index}-{marker}"))
                     .pressable(
                         ("anoints-keyword", index),
@@ -490,7 +489,6 @@ impl Render for AnointsView {
             .when(!keywords.is_empty(), |bar| {
                 bar.child(
                     widgets::button("필터 해제", ButtonKind::Normal, theme, scale)
-                        .h(theme.px(theme::CHIP_HEIGHT, scale))
                         .debug_selector(|| "anoints-reset".into())
                         .pressable(
                             "anoints-reset",

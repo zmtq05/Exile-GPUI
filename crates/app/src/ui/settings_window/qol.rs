@@ -242,7 +242,7 @@ impl SettingsWindow {
 
     pub(super) fn memo_section(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        let sticky = widgets::settings_section(
+        let sticky = widgets::settings_key_section(
             feature::STICKY_NOTE,
             [
                 self.feature_key_row(SettingKey::ToggleNotepad, scale, cx),
@@ -251,7 +251,7 @@ impl SettingsWindow {
             theme,
             scale,
         );
-        let quick = widgets::settings_section(
+        let quick = widgets::settings_key_section(
             feature::QUICK_NOTE,
             [
                 self.feature_key_row(SettingKey::QuickNote, scale, cx),

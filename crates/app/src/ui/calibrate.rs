@@ -473,7 +473,6 @@ impl Render for CalibrateView {
             scale,
         )
         .px(theme.px(4., scale))
-        .text_size(theme.px(theme::TEXT_SUB, scale))
         .debug_selector(|| "calibrate-move".into())
         .pressable(
             "calibrate-move",

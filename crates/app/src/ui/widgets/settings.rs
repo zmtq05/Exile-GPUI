@@ -57,7 +57,14 @@ fn settings_control_look(
         .min_w(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
         .px(theme.px(10., scale))
         .rounded(theme.radius(Radius::Control, scale))
-        .when(kind.bold(), |button| button.font_weight(FontWeight::BOLD))
+        .when_some(kind.border(Surface::Settings, theme), |button, color| {
+            button.border(border_width(scale)).border_color(color)
+        })
+        .font_weight(if kind == ButtonKind::Primary {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::MEDIUM
+        })
         .whitespace_nowrap()
         .child(content);
     look.apply(button)
@@ -67,7 +74,7 @@ pub(crate) fn settings_add_label(label: &'static str, theme: &Theme, scale: f32)
     div()
         .flex()
         .items_center()
-        .gap(theme.px(4., scale))
+        .gap(theme.px(SETTINGS_GAP, scale))
         .child(icon(Icon::Plus, theme.px(14., scale)))
         .child(label)
 }
@@ -75,9 +82,7 @@ pub(crate) fn settings_add_label(label: &'static str, theme: &Theme, scale: f32)
 /// 목록 아래에서 하나를 더하는, 너비를 채운 단추(R12).
 pub(crate) fn settings_add(label: &'static str, enabled: bool, theme: &Theme, scale: f32) -> Div {
     let content = settings_add_label(label, theme, scale);
-    settings_control_content(content, ButtonKind::Normal.enabled(enabled), theme, scale)
-        .w_full()
-        .h(theme.px(30., scale))
+    settings_control_content(content, ButtonKind::Normal.enabled(enabled), theme, scale).w_full()
 }
 
 pub(crate) fn settings_control_hover(element: Div, selected: bool, theme: &Theme) -> Div {
@@ -162,26 +167,23 @@ pub(crate) fn color_swatch(rgb: u32, theme: &Theme, scale: f32) -> Div {
         .bg(gpui::rgb(rgb))
 }
 
-/// hover 색은 여기서 정하므로 부르는 쪽은 바탕을 더 칠하지 않는다.
 pub(crate) fn settings_toggle(checked: bool, theme: &Theme, scale: f32) -> Div {
-    const GROUP: &str = "settings-toggle";
     let track_height = theme.px(20., scale);
     let knob_size = theme.px(14., scale);
-    let (background, hover, knob) = if checked {
+    let (background, border, knob) = if checked {
         (
             theme.colors.accent,
-            theme.colors.accent.alpha(0.88),
+            theme.colors.accent,
             theme.colors.on_accent,
         )
     } else {
         (
-            theme.colors.settings_control,
             theme.colors.settings_control_hover,
+            theme.colors.line_strong,
             theme.colors.muted_text,
         )
     };
     div()
-        .group(GROUP)
         .flex()
         .items_center()
         .justify_center()
@@ -198,17 +200,12 @@ pub(crate) fn settings_toggle(checked: bool, theme: &Theme, scale: f32) -> Div {
                 .rounded(theme.radius(Radius::Pill(track_height), scale))
                 .p(theme.px(3., scale) - border_width(scale))
                 .border(border_width(scale))
-                .border_color(if checked {
-                    theme.colors.accent
-                } else {
-                    theme.colors.line_strong
-                })
+                .border_color(border)
                 .bg(background)
-                .group_hover(GROUP, move |track| track.bg(hover))
                 .child(
                     div()
                         .size(knob_size)
-                        .rounded(theme.radius(Radius::Pill(knob_size), scale))
+                        .rounded(theme.radius(Radius::Knob(knob_size), scale))
                         .bg(knob),
                 ),
         )
@@ -220,25 +217,25 @@ pub(crate) fn settings_stepper_button(
     theme: &Theme,
     scale: f32,
 ) -> Div {
+    // 글자 크기를 연속으로 바꿔도 버튼 중심이 반 픽셀씩 밀리지 않도록 짝수 물리 픽셀로 맞춘다.
+    let even = |base: f32| px(2. * whole_px(base * 0.5, theme.font_size) as f32, scale);
     div()
         .flex()
         .items_center()
         .justify_center()
         .flex_shrink_0()
-        .w(theme.px(28., scale))
-        .h(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
-        .rounded(theme.radius(Radius::Control, scale))
+        .w(even(34.))
+        .h(even(24.))
+        .rounded(theme.radius(Radius::Key, scale))
         .text_color(if enabled {
             theme.colors.muted_text
         } else {
             theme.colors.line_strong
         })
         .when(enabled, |button| {
-            button.cursor_pointer().hover(|style| {
-                style
-                    .bg(theme.colors.settings_control_hover)
-                    .text_color(theme.colors.text)
-            })
+            button
+                .cursor_pointer()
+                .hover(|style| style.text_color(theme.colors.text))
         })
         .child(icon(
             if increase { Icon::Plus } else { Icon::Minus },
@@ -251,8 +248,9 @@ pub(crate) fn settings_stepper_value(theme: &Theme, scale: f32) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .w(theme.px(56., scale))
-        .h(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
+        .w(theme.px(52., scale))
+        .h(theme.px(24., scale))
+        .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme.colors.text)
 }
 
@@ -269,99 +267,43 @@ pub(crate) fn number_stepper(
         .items_center()
         .flex_shrink_0()
         .rounded(theme.radius(Radius::Control, scale))
-        .overflow_hidden()
-        .bg(theme.colors.settings_control)
+        .p(theme.px(2., scale))
+        .border(border_width(scale))
+        .border_color(theme.colors.line_strong)
+        .bg(theme.colors.settings_inset)
         .child(minus)
         .child(value)
         .child(plus)
 }
 
-const SETTINGS_KEY_MIN_WIDTH: f32 = 120.;
-
-/// 단축키 칸이 보일 것.
 pub(crate) enum KeyFace<'a> {
-    /// 정한 키. 정하지 않았으면 `None`이다.
-    Key(Option<&'a str>),
-    /// 키를 기다린다. 받지 않은 키가 있으면 `refused`이고, 그 키를 알면 함께 보인다.
-    Recording {
-        refused: bool,
-        pressed: Option<&'a str>,
-    },
+    Key(&'a str),
+    Hint(&'static str),
 }
 
-/// 단축키 칸(R2, R5). 테두리 자리를 늘 두어 포커스와 오류가 크기를 바꾸지 않는다.
-pub(crate) fn settings_key(face: KeyFace<'_>, clearable: bool, theme: &Theme, scale: f32) -> Div {
-    let key = div()
+pub(crate) fn settings_key(face: KeyFace<'_>, theme: &Theme, scale: f32) -> Div {
+    match face {
+        KeyFace::Key(label) => super::key_combo(label, theme, scale)
+            .flex_wrap()
+            .flex_shrink(1.)
+            .min_w_0()
+            .justify_end()
+            .debug_selector(|| format!("settings-keycaps:{label}")),
+        KeyFace::Hint(hint) => settings_secondary(hint, theme, scale)
+            .whitespace_nowrap()
+            .debug_selector(move || format!("settings-key-hint:{hint}")),
+    }
+}
+
+/// 키캡 왼쪽에 지우기 자리를 둬서 마우스를 올려도 키캡이 움직이지 않는다.
+pub(crate) fn settings_key_clear(group: SharedString, theme: &Theme, scale: f32) -> Div {
+    div()
         .flex()
         .flex_shrink_0()
         .items_center()
         .justify_center()
-        .min_w(theme.px(SETTINGS_KEY_MIN_WIDTH, scale))
-        .h(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
-        // 지우기 단추는 글자를 가리지 않게 제 자리를 따로 둔다.
-        .px(theme.px(
-            match face {
-                KeyFace::Key(_) if clearable => KEY_CLEAR_WIDTH,
-                KeyFace::Key(_) | KeyFace::Recording { .. } => 8.,
-            },
-            scale,
-        ))
+        .size(theme.px(24., scale))
         .rounded(theme.radius(Radius::Key, scale))
-        .border(border_width(scale))
-        .border_color(gpui::transparent_black())
-        .whitespace_nowrap();
-    let caps = |label: &str, color: Rgba| {
-        let selector = format!("settings-keycaps:{label}");
-        div()
-            .min_w_0()
-            .truncate()
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(color)
-            .debug_selector(move || selector)
-            .child(label.to_owned())
-    };
-    let filled = |key: Div| {
-        ButtonKind::Normal
-            .look(Surface::Settings.fills(theme))
-            .apply(key)
-    };
-    match face {
-        KeyFace::Key(Some(label)) => filled(key).child(caps(label, theme.colors.text)),
-        KeyFace::Key(None) => filled(key)
-            .text_color(theme.colors.muted_text)
-            .child(crate::copy::status::NONE),
-        KeyFace::Recording { refused, pressed } => {
-            let (border, background) = if refused {
-                (theme.colors.danger, theme.colors.settings_refused)
-            } else {
-                (theme.colors.focus_border, theme.colors.settings_focus)
-            };
-            key.border_color(border)
-                .bg(background)
-                .text_color(theme.colors.text)
-                .child(match pressed {
-                    Some(label) => caps(label, theme.colors.danger_text),
-                    None => div().child(crate::copy::hotkey::PRESS),
-                })
-        }
-    }
-}
-
-const KEY_CLEAR_WIDTH: f32 = 24.;
-
-/// 단축키 칸 오른쪽 끝의 지우기 `×`. `group`에 포인터가 있거나 키보드 포커스를 받으면 보인다.
-pub(crate) fn settings_key_clear(group: SharedString, theme: &Theme, scale: f32) -> Div {
-    div()
-        .absolute()
-        .right_0()
-        .top_0()
-        .bottom_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .w(theme.px(KEY_CLEAR_WIDTH, scale))
-        .rounded(theme.radius(Radius::Key, scale))
-        .text_size(theme.px(TEXT_SUB, scale))
         .text_color(gpui::transparent_black())
         .group_hover(group, |style| style.text_color(theme.colors.muted_text))
         .hover(|style| style.text_color(theme.colors.text))
@@ -388,7 +330,7 @@ pub(crate) fn settings_card_row(theme: &Theme, scale: f32) -> Div {
         .flex()
         .flex_col()
         .flex_shrink_0()
-        .min_h(theme.px(34., scale))
+        .min_h(theme.px(36., scale))
         .py(theme.px(3., scale))
         .justify_center()
 }
@@ -418,6 +360,8 @@ pub(crate) fn settings_sub_rows(
 pub(crate) fn settings_title(label: impl Into<SharedString>, theme: &Theme, scale: f32) -> Div {
     section_title(label, theme, scale)
         .text_size(theme.px(FONT_SIZE, scale))
+        .line_height(theme.px(LINE_HEIGHT, scale))
+        .font_weight(FontWeight::BOLD)
         .text_color(theme.colors.text)
 }
 
@@ -430,8 +374,32 @@ pub(crate) fn settings_section(
 ) -> Div {
     settings_card(theme, scale)
         .flex_shrink_0()
-        .child(settings_title(title, theme, scale).mb(theme.px(2., scale)))
+        .child(settings_title(title, theme, scale).mb(theme.px(6., scale)))
         .children(rows)
+}
+
+/// 키 지정 행처럼 행 전체가 눌리고 각 행이 안쪽 여백을 그리는 묶음.
+pub(crate) fn settings_key_section(
+    title: &'static str,
+    rows: impl IntoIterator<Item = Div>,
+    theme: &Theme,
+    scale: f32,
+) -> Div {
+    let body = settings_box(theme, scale).p_0().children(rows);
+    settings_section(title, [body], theme, scale)
+}
+
+pub(crate) fn settings_card_section(
+    title: &'static str,
+    rows: impl IntoIterator<Item = Div>,
+    theme: &Theme,
+    scale: f32,
+) -> Div {
+    let body = settings_box(theme, scale)
+        .py_0()
+        .px(theme.px(14., scale))
+        .children(rows);
+    settings_section(title, [body], theme, scale)
 }
 
 /// 한 화면의 구역들. 구역은 선 대신 빈 자리로 나눈다.
@@ -519,7 +487,7 @@ pub(crate) fn settings_single_row(theme: &Theme, scale: f32) -> Div {
         .flex()
         .items_center()
         .justify_between()
-        .gap(theme.px(16., scale))
+        .gap(theme.px(12., scale))
 }
 
 fn settings_secondary_style(theme: &Theme, scale: f32) -> Div {
@@ -565,31 +533,32 @@ pub(crate) fn percent_slider(
     use std::rc::Rc;
     let track = Rc::new(std::cell::Cell::new(gpui::Bounds::<Pixels>::default()));
     let measured = track.clone();
-    let preferred_track_width = theme.px(124., scale);
-    let value_width = theme.px(44., scale);
+    let preferred_track_width = theme.px(200., scale);
+    let value_width = theme.px(42., scale);
+    let gap = theme.px(4., scale);
+    let knob_size = theme.px(14., scale);
     let fraction = value.saturating_sub(min) as f32 / (100 - min) as f32;
     let last = std::cell::Cell::new(value);
     let set: SetSlider = Rc::new(
         move |x: Pixels, window: &mut gpui::Window, cx: &mut gpui::App| {
             let bounds = track.get();
-            if bounds.size.width <= gpui::px(0.) {
+            let travel = bounds.size.width - knob_size;
+            if travel <= gpui::px(0.) {
                 return;
             }
-            let next = slider_value((x - bounds.left()) / bounds.size.width, min, step);
+            let next = slider_value((x - bounds.left() - knob_size * 0.5) / travel, min, step);
             if last.replace(next) != next {
                 change(&next, window, cx);
             }
         },
     );
     let press = set.clone();
-    let knob_half = theme.px(7., scale);
     let slider = div()
         .flex()
         .items_center()
         .flex_1()
         .min_w_0()
-        .px(knob_half)
-        .h(theme.px(28., scale))
+        .h(theme.px(20., scale))
         .cursor_pointer()
         .child(
             div()
@@ -598,7 +567,7 @@ pub(crate) fn percent_slider(
                 .h(theme.px(4., scale))
                 .debug_selector(move || format!("settings-{id}-slider"))
                 .rounded_full()
-                .bg(theme.colors.line_strong)
+                .bg(theme.colors.settings_control_hover)
                 .child(
                     div()
                         .h_full()
@@ -610,12 +579,12 @@ pub(crate) fn percent_slider(
                     div()
                         .absolute()
                         .left(gpui::relative(fraction))
-                        .ml(-knob_half)
+                        .ml(-knob_size * fraction)
                         .top(theme.px(-5., scale))
-                        .size(knob_half * 2.)
+                        .size(knob_size)
                         .debug_selector(move || format!("settings-{id}-thumb"))
-                        .rounded(theme.radius(Radius::Pill(knob_half * 2.), scale))
-                        .bg(theme.colors.accent_text),
+                        .rounded(theme.radius(Radius::Knob(knob_size), scale))
+                        .bg(theme.colors.accent),
                 ),
         )
         .on_children_prepainted(move |bounds, _, _| measured.set(bounds[0]))
@@ -630,10 +599,10 @@ pub(crate) fn percent_slider(
     div()
         .flex()
         .items_center()
-        .w(preferred_track_width + knob_half * 3. + value_width)
+        .w(preferred_track_width + gap + value_width)
         .max_w_full()
         .min_w_0()
-        .gap(knob_half)
+        .gap(gap)
         .child(slider)
         .child(
             div()
@@ -641,6 +610,7 @@ pub(crate) fn percent_slider(
                 .justify_end()
                 .w(value_width)
                 .flex_shrink_0()
+                .font_weight(FontWeight::BOLD)
                 .whitespace_nowrap()
                 .debug_selector(move || format!("settings-{id}-value:{value}%"))
                 .child(format!("{value}%")),

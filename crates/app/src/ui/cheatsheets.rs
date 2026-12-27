@@ -1166,10 +1166,6 @@ impl Render for CheatSheetView {
                 theme,
                 scale,
             )
-            .h(theme.px(24., scale))
-            .px(theme.px(8., scale))
-            .text_size(theme.px(theme::TEXT_SUB, scale))
-            .whitespace_nowrap()
             .debug_selector(|| "cheat-sheet-paste".into())
             .pressable(
                 "cheat-sheet-paste",
@@ -1457,8 +1453,7 @@ impl Render for CheatSheetView {
                     .any(|cell| cell.highlight == Highlight::Muted)
             });
         let reset_button = customized.then(|| {
-            let base = widgets::button("", ButtonKind::Danger, theme, scale)
-                .text_size(theme.px(theme::TEXT_SUB, scale));
+            let base = widgets::button("", ButtonKind::Danger, theme, scale);
             self.reset_hold.button(
                 base,
                 HoldButton {

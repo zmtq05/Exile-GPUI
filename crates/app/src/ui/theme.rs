@@ -57,6 +57,7 @@ pub struct Palette {
     pub scroll_thumb: Rgba,
     pub settings_chrome: Rgba,
     pub settings_inset: Rgba,
+    pub settings_warning: Rgba,
     pub focus_border: Rgba,
     pub settings_focus: Rgba,
     pub settings_refused: Rgba,
@@ -187,6 +188,7 @@ impl Palette {
             scroll_thumb: dim,
             settings_chrome: pick(0x0E0F11, 0x0D0C0B),
             settings_inset: pick(0x0A0B0C, 0x090807),
+            settings_warning: pick(0xF2B84B, 0xF0B552),
             focus_border: opacity(tint, focus),
             settings_focus: raised,
             settings_refused: pick(0x261618, 0x261712),
@@ -228,7 +230,9 @@ impl Palette {
 }
 
 pub(super) const SETTINGS_GAP: f32 = 6.;
-pub(super) const SETTINGS_GROUP_GAP: f32 = 16.;
+pub(super) const SETTINGS_GROUP_GAP: f32 = 14.;
+pub(crate) const SETTINGS_SELECT_WIDTH: f32 = 250.;
+pub(crate) const BUTTON_PADDING_X: f32 = 9.;
 pub(super) const SETTINGS_CONTROL_HEIGHT: f32 = 28.;
 pub(super) const SETTINGS_FIELD_PADDING: f32 = 8.;
 pub(super) const MENU_WIDTH: f32 = 248.;
@@ -236,8 +240,8 @@ pub(super) const MENU_WIDTH: f32 = 248.;
 pub(crate) const SETTINGS_FIELD_WIDTH: f32 = 220.;
 pub(super) const MENU_EDGE_MARGIN: f32 = 8.;
 /// 불투명도 미리보기에서 게임의 어두운 장면과 밝은 장면을 나타낸다.
-pub(super) const PREVIEW_DARK: Rgba = color(0x3A3D42);
-pub(super) const PREVIEW_LIGHT: Rgba = color(0xF1F1F1);
+pub(super) const PREVIEW_DARK: Rgba = color(0x3A3D43);
+pub(super) const PREVIEW_LIGHT: Rgba = color(0xF2F2F2);
 
 /// 상류 시세 흐름 막대: 마지막 날, 오름, 내림.
 pub const STASH_TREND_LAST: Rgba = color(0xB266FF);
@@ -294,8 +298,8 @@ pub(super) const TIMER_TEXT_SIZE: f32 = 36.;
 pub(crate) const LINE_HEIGHT: f32 = FONT_SIZE * 1.35;
 pub const BUTTON_HEIGHT: f32 = 26.;
 /// 필터 칩의 높이. 칩과 한 줄에 서는 단추도 이 높이를 쓴다.
-pub const CHIP_HEIGHT: f32 = 22.;
-pub(super) const OVERLAY_HEADER_HEIGHT: f32 = 30.;
+pub const CHIP_HEIGHT: f32 = 26.;
+pub(super) const OVERLAY_HEADER_HEIGHT: f32 = 32.;
 pub const PADDING: f32 = 7.;
 pub(super) const PANEL_PADDING_Y: f32 = 7.;
 pub const GAP: f32 = 8.;
@@ -309,6 +313,7 @@ pub enum Radius {
     Key,
     /// 실제 높이를 받아 반경을 정하는 토글과 슬라이더 손잡이.
     Pill(Pixels),
+    Knob(Pixels),
 }
 
 #[derive(Clone)]
@@ -453,10 +458,30 @@ impl Theme {
         font
     }
     pub fn background(&self) -> Rgba {
-        Rgba {
-            a: f32::from(self.overlay_opacity.clamp(20, 100)) / 100.,
-            ..self.colors.background
+        // 흰 게임 화면에서 설정 창과 같은 바탕으로 힘 젬 원색의 4.5:1을 지키는 하한은 90%다.
+        let surface = if self.overlay_opacity >= 90 {
+            self.colors.settings_chrome
+        } else {
+            self.colors.background
+        };
+        opacity(
+            surface,
+            f32::from(self.overlay_opacity.clamp(20, 100)) / 100.,
+        )
+    }
+
+    /// 기록 목록과 바닥줄에서만 원래 글자색을 읽을 수 있는 불투명도를 확보한다.
+    pub(super) fn history_surface(&self) -> (Self, Rgba) {
+        let base = self.background();
+        if base.a >= 0.88 {
+            return (self.clone(), gpui::transparent_black().into());
         }
+        // 두 면을 합성한 뒤 게임 화면이 12%만 비치도록 한다.
+        let layer = Rgba {
+            a: 1. - 0.12 / (1. - base.a),
+            ..base
+        };
+        (self.for_game(88), layer)
     }
 
     /// The overlay background with `amount` of `tint` mixed in, keeping the
@@ -477,6 +502,12 @@ impl Theme {
             Radius::Card => (12., 5.),
             Radius::Control => (8., 4.),
             Radius::Key => (6., 3.),
+            Radius::Knob(height) => {
+                return match self.preset {
+                    ThemePreset::Carbon => height * 0.5,
+                    ThemePreset::Obsidian => self.px(2., scale),
+                };
+            }
             Radius::Pill(height) => {
                 return match self.preset {
                     ThemePreset::Carbon => height * 0.5,
@@ -686,6 +717,26 @@ mod contrast_tests {
             theme.span_color(SpanKind::Hint),
             theme.span_color(SpanKind::Buy),
         ]
+    }
+
+    #[test]
+    fn align_opaque_overlay_and_preview_use_the_window_surface() {
+        for preset in ThemePreset::ALL {
+            let theme = Theme::new(
+                FONT_FAMILY.into(),
+                &DisplaySettings {
+                    theme_preset: preset,
+                    ..Default::default()
+                },
+            );
+            for opacity in 90..=100 {
+                let game = theme.for_game(opacity);
+                assert_eq!(
+                    game.background(),
+                    super::opacity(theme.colors.settings_chrome, f32::from(opacity) / 100.)
+                );
+            }
+        }
     }
 
     #[test]

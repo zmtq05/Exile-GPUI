@@ -96,6 +96,81 @@ struct ResultRow {
     label: &'static str,
 }
 
+impl ResultRow {
+    fn location(&self, game: Game) -> String {
+        use FinderLive::*;
+        use SettingKey::*;
+        let page = self.section.label(game);
+        let group = match self.hit {
+            Hit::Section(section) => {
+                return if SettingsSection::GROUPS[1].1.contains(&section) {
+                    SettingsSection::GROUPS[1].0
+                } else {
+                    SettingsSection::General.label(game)
+                }
+                .into();
+            }
+            Hit::Live(Theme | Font | Size | Opacity | AutoClose | Hold) => return page.into(),
+            Hit::Live(GuideFade | CampaignTimer | XpPenalty | ZoneLayouts | LabLayout) => "표시",
+            Hit::Live(SlotSwitch) => feature::SLOT,
+            Hit::Live(AutoRestart) => "데이터 팩",
+            Hit::Key(key) => match key {
+                GuideEnabled | MapInfoEnabled | MapTrackerEnabled | MapEventsEnabled
+                | CheatSheetsEnabled | NotepadEnabled | AlarmEnabled | RuneNinjaEnabled
+                | StashNinjaEnabled | AnointsEnabled | ChatMacrosEnabled | SearchStringsEnabled => {
+                    "사용 여부"
+                }
+                GuideHint | GuidePrev | GuideNext | ZoneLayout | GamePassiveTree | Universal
+                | ToggleGuide | ToggleGuideSelect | ToggleCheatSheet | ToggleAnoints
+                | ToggleNotepad | QuickNote | ToggleAlarm | ToggleMapTracker | PortalReminder
+                | MapInfoRecall | MapInfoRecallHold => "단축키",
+                Omni | ToggleSettings | MenuWidget => "앱",
+                LongPressMs | OmniLongPressMs | GuideHintHoldMs => "길게 누르는 시간",
+                HoldViewGuideHint | HoldViewZoneLayout | HoldViewFadedGuide | HoldViewNotepad
+                | HoldViewAlarm | HoldViewMapInfo | HoldViewMapTracker => feature::HOLD_VIEW,
+                PricesLeague | PricesLeaguePoe1 | PricesControllerMode => "게임",
+                LayoutScale | HintScale => "그림 크기",
+                VendorAlert | VendorAlertMaxLevel | LookaheadSteps => "진행",
+                MapInfoMinQuantity | MapInfoMinRarity | MapInfoMinPackSize => "기준",
+                MapTrackerHideWhenPaused
+                | MapTrackerTrackSideAreas
+                | MapTrackerUntrackedMechanics => "기록",
+                MapEventHideout | MapEventHideoutT1 | MapEventHideoutT2 | MapEventHideoutT3
+                | MapEventInfamous | MapEventGraftblood => "알림",
+                MapEventNoticeSecs
+                | CheatSheetsEssenceTooltip
+                | RuneNinjaFontSize
+                | RuneNinjaColorHigh
+                | RuneNinjaColorStack
+                | RuneNinjaColorUnknown
+                | StashNinjaFontSize
+                | StashNinjaTextColor
+                | StashNinjaBackgroundColor
+                | StashNinjaBookmarkTextColor
+                | StashNinjaBookmarkBackgroundColor => "표시",
+                RuneNinjaHoldCtrl
+                | RuneNinjaTroubleshoot
+                | RuneNinjaOcrLanguage
+                | StashNinjaHistory
+                | StashNinjaShowExalt => "시세",
+                RuneNinjaAutocorrect => "자동 교정",
+                StashNinjaOpenBreachTab
+                | StashNinjaOpenDeliriumTab
+                | StashNinjaOpenRitualTab
+                | StashNinjaOpenAbyssTab => "전용 탭",
+                ChatMacroGroups => "묶음",
+                GameDir | LogFile | GameExeNames => "게임 연결",
+                DatapackDir => "데이터 팩",
+                GuideDir => "가이드 파일",
+                CopyWaitMs | PasteDelayMs | WheelThrottleMs => "입력 간격",
+                Tolerance => "화면 감지",
+                Panel | ForceRedraw | SaveFailedCaptures | ToggleDebug => feature::DEBUG,
+            },
+        };
+        format!("{page} > {group}")
+    }
+}
+
 fn window_path(query: &str) -> bool {
     let Some((section, key)) = query.rsplit_once('.') else {
         return false;
@@ -112,10 +187,15 @@ fn matches(game: Game, query: &str) -> Vec<ResultRow> {
     let query = query.to_lowercase();
     let mut hits = Vec::new();
     let mut consider = |hit, section: SettingsSection, label: &'static str, paths: &[&str]| {
+        let row = ResultRow {
+            hit,
+            section,
+            label,
+        };
         let label_lower = label.to_lowercase();
         let rank = if query == label_lower
             || paths.contains(&query.as_str())
-            || (matches!(hit, Hit::Live(FinderLive::Windows)) && window_path(&query))
+            || (section == SettingsSection::Windows && window_path(&query))
         {
             0
         } else if contains_composed(&label_lower, &query) {
@@ -124,19 +204,13 @@ fn matches(game: Game, query: &str) -> Vec<ResultRow> {
             || (matches!(hit, Hit::Key(key) if key.section() == "hotkeys")
                 && contains_composed("단축키", &query))
             || contains_composed(&section.label(game).to_lowercase(), &query)
+            || contains_composed(&row.location(game).to_lowercase(), &query)
         {
             2
         } else {
             return;
         };
-        hits.push((
-            rank,
-            ResultRow {
-                hit,
-                section,
-                label,
-            },
-        ));
+        hits.push((rank, row));
     };
 
     use FinderLive::*;
@@ -149,11 +223,6 @@ fn matches(game: Game, query: &str) -> Vec<ResultRow> {
             AutoClose,
             "게임 종료 후 자동 종료",
             &["app.auto_close_minutes"],
-        ),
-        (
-            Windows,
-            "창별 설정",
-            &["ui.overlay_font_sizes", "ui.overlay_opacities"],
         ),
         (Hold, feature::HOLD_VIEW, &["hold_view"]),
         (GuideFade, "자동 숨김", &["guide.guide_fade_seconds"]),
@@ -176,7 +245,12 @@ fn matches(game: Game, query: &str) -> Vec<ResultRow> {
     for (_, sections) in SettingsSection::GROUPS {
         for &section in sections {
             if section.shown_in(game) {
-                consider(Hit::Section(section), section, section.label(game), &[]);
+                let paths: &[&str] = if section == SettingsSection::Windows {
+                    &["ui.overlay_font_sizes", "ui.overlay_opacities"]
+                } else {
+                    &[]
+                };
+                consider(Hit::Section(section), section, section.label(game), paths);
             }
         }
     }
@@ -207,12 +281,55 @@ impl SettingsWindow {
                 modifiers: Modifiers(Modifiers::CTRL),
                 key: KeyName::Letter(b'F'),
             });
+        let show_shortcut = empty && !closes_window;
+        let shortcut = widgets::key_combo("Ctrl+F", theme, scale)
+            .when_else(
+                show_shortcut,
+                |keys| keys.debug_selector(|| "settings-finder-shortcut".into()),
+                |keys| keys.invisible(),
+            )
+            .pressable(
+                "finder-focus",
+                show_shortcut,
+                cx.listener(|this, _, window, cx| this.finder.focus(window, cx)),
+            );
+        // 키캡의 실제 폭을 남겨 두고 같은 자리에 지우기 단추를 보인다.
+        let trailing = div()
+            .relative()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .child(shortcut)
+            .when(!empty, |slot| {
+                slot.child(
+                    widgets::settings_control_hover(
+                        widgets::settings_choice(false, theme, scale),
+                        false,
+                        theme,
+                    )
+                    .absolute()
+                    .right_0()
+                    .child(widgets::icon(widgets::Icon::Close, theme.px(14., scale)))
+                    .debug_selector(|| "settings-finder-clear".into())
+                    .pressable(
+                        "finder-clear",
+                        true,
+                        cx.listener(|this, _, window, cx| {
+                            this.finder.clear(cx);
+                            this.finder.focus(window, cx);
+                        }),
+                    ),
+                )
+            });
         widgets::settings_field(theme, scale)
             .flex_row()
             .flex_1()
             .min_w_0()
             .items_center()
-            .pr(theme.px(5., scale))
+            .h(theme.px(32., scale))
+            .pl(theme.px(10., scale))
+            .pr(theme.px(6., scale))
+            .border_color(theme.colors.line_strong)
             .when(self.finder.is_focused(window, cx), |row| {
                 row.border_color(theme.colors.focus_border)
             })
@@ -234,45 +351,10 @@ impl SettingsWindow {
                     theme,
                     scale,
                 )
+                .mx(theme.px(8., scale) - widgets::settings_field_inset(theme, scale))
                 .debug_selector(|| "settings-finder-input".into()),
             )
-            .when_else(
-                empty,
-                |row| {
-                    row.when(!closes_window, |row| {
-                        row.child(
-                            widgets::key_combo("Ctrl+F", true, theme, scale)
-                                .debug_selector(|| "settings-finder-shortcut".into())
-                                .pressable(
-                                    "finder-focus",
-                                    true,
-                                    cx.listener(|this, _, window, cx| {
-                                        this.finder.focus(window, cx);
-                                    }),
-                                ),
-                        )
-                    })
-                },
-                |row| {
-                    row.child(
-                        widgets::settings_control_hover(
-                            widgets::settings_choice(false, theme, scale),
-                            false,
-                            theme,
-                        )
-                        .child(widgets::icon(widgets::Icon::Close, theme.px(14., scale)))
-                        .debug_selector(|| "settings-finder-clear".into())
-                        .pressable(
-                            "finder-clear",
-                            true,
-                            cx.listener(|this, _, window, cx| {
-                                this.finder.clear(cx);
-                                this.finder.focus(window, cx);
-                            }),
-                        ),
-                    )
-                },
-            )
+            .child(trailing)
     }
 
     fn open_hit(&mut self, hit: Hit, window: &mut Window, cx: &mut Context<Self>) {
@@ -283,73 +365,75 @@ impl SettingsWindow {
         }
     }
 
-    pub(super) fn finder_results(&self, scale: f32, cx: &Context<Self>) -> Div {
+    pub(super) fn finder_results(&self, scale: f32, has_band: bool, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         let game = self.game();
         let rows = matches(game, self.finder.query(cx));
+        let results = if rows.is_empty() {
+            div()
+                .px(theme.px(14., scale))
+                .text_color(theme.colors.muted_text)
+                .text_size(theme.px(theme::TEXT_SUB, scale))
+                .child("맞는 설정이 없습니다")
+        } else {
+            widgets::settings_box(theme, scale)
+                .p_0()
+                .children(rows.into_iter().map(|row| {
+                    let location = row.location(game);
+                    let ResultRow {
+                        hit,
+                        section,
+                        label,
+                    } = row;
+                    let id = match hit {
+                        Hit::Section(section) => ("finder-section", section as usize),
+                        Hit::Live(field) => ("finder-live", field as usize),
+                        Hit::Key(key) => ("finder-field", key as usize),
+                    };
+                    widgets::settings_choice(false, theme, scale)
+                        .flex_shrink_0()
+                        .min_h(theme.px(36., scale))
+                        .px(theme.px(14., scale))
+                        .gap(theme.px(10., scale))
+                        .hover(|style| style.bg(theme.colors.settings_control))
+                        .child(widgets::section_icon(section, theme.px(16., scale)))
+                        .child(div().flex_1().min_w_0().truncate().child(label))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .max_w(gpui::relative(0.5))
+                                .truncate()
+                                .text_size(theme.px(theme::TEXT_SUB, scale))
+                                .text_color(theme.colors.muted_text)
+                                .child(location),
+                        )
+                        .debug_selector(move || match hit {
+                            Hit::Section(section) => {
+                                format!("settings-finder-section:{}", section.token())
+                            }
+                            Hit::Live(field) if section == SettingsSection::General => {
+                                format!("settings-finder-home:{field:?}")
+                            }
+                            Hit::Live(field) => format!("settings-finder-live:{field:?}"),
+                            Hit::Key(key) => format!("settings-finder-result:{key:?}"),
+                        })
+                        .pressable(
+                            id,
+                            true,
+                            cx.listener(move |this, _, window, cx| this.open_hit(hit, window, cx)),
+                        )
+                }))
+        };
         let list = div()
             .id("finder-list")
             .debug_selector(|| "settings-finder-results".into())
             .flex()
             .flex_col()
-            .gap(theme.px(2., scale))
-            .p(theme.px(12., scale))
-            .when(rows.is_empty(), |list| {
-                list.child(widgets::empty_state("맞는 설정이 없습니다", theme, scale))
-            })
-            .children(rows.into_iter().map(|row| {
-                let ResultRow {
-                    hit,
-                    section,
-                    label,
-                } = row;
-                let (id, location) = match hit {
-                    Hit::Section(section) => (("finder-section", section as usize), "화면 열기"),
-                    Hit::Live(field) => (("finder-live", field as usize), section.label(game)),
-                    Hit::Key(key) => {
-                        let role = if key.section() == "hotkeys" {
-                            "단축키"
-                        } else if self.main_switch(section) == Some(key) {
-                            "사용 여부"
-                        } else {
-                            section.label(game)
-                        };
-                        (("finder-field", key as usize), role)
-                    }
-                };
-                widgets::settings_control_hover(
-                    widgets::settings_choice(false, theme, scale),
-                    false,
-                    theme,
-                )
-                .flex_shrink_0()
-                .min_h(theme.px(38., scale))
-                .gap(theme.px(10., scale))
-                .child(widgets::section_icon(section, theme.px(16., scale)))
-                .child(div().flex_1().min_w_0().truncate().child(label))
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .text_size(theme.px(theme::TEXT_SUB, scale))
-                        .text_color(theme.colors.muted_text)
-                        .child(location),
-                )
-                .debug_selector(move || match hit {
-                    Hit::Section(section) => {
-                        format!("settings-finder-section:{}", section.token())
-                    }
-                    Hit::Live(field) if section == SettingsSection::General => {
-                        format!("settings-finder-home:{field:?}")
-                    }
-                    Hit::Live(field) => format!("settings-finder-live:{field:?}"),
-                    Hit::Key(key) => format!("settings-finder-result:{key:?}"),
-                })
-                .pressable(
-                    id,
-                    true,
-                    cx.listener(move |this, _, window, cx| this.open_hit(hit, window, cx)),
-                )
-            }));
+            .flex_1()
+            .px(theme.px(16., scale))
+            .pt(theme.px(2., scale))
+            .pb(self.page_bottom_padding(has_band, theme, scale))
+            .child(results);
         widgets::scroll_area(list, &self.finder.scroll, "settings-finder", scale)
             .flex_1()
             .min_h_0()

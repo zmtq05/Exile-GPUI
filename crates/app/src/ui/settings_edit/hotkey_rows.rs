@@ -9,6 +9,7 @@ use super::{
     super::{SettingsSection, SettingsWindow},
     APP_HOTKEYS, HOLD_TIMES,
     apply::key_section,
+    state::RefusedKey,
 };
 use crate::session::NoticeLevel;
 use crate::ui::{
@@ -24,12 +25,12 @@ impl SettingsWindow {
         cx: &Context<Self>,
     ) -> Div {
         let theme = cx.global::<Theme>();
-        let app = widgets::settings_section(
+        let app = widgets::settings_key_section(
             "앱",
             APP_HOTKEYS.into_iter().flat_map(|key| {
                 [
                     Some(self.key_row(key, scale, cx)),
-                    (key == Omni).then(|| self.omni_guide(scale, cx)),
+                    (key == Omni).then(|| self.omni_guide(scale, cx).mx(theme.px(14., scale))),
                 ]
                 .into_iter()
                 .flatten()
@@ -58,7 +59,7 @@ impl SettingsWindow {
             let off = self.feature_is_off(section);
             Some(
                 div().child(
-                    widgets::settings_section(section.label(self.game()), rows, theme, scale)
+                    widgets::settings_key_section(section.label(self.game()), rows, theme, scale)
                         .debug_selector(move || format!("settings-hotkeys-{}", section.token()))
                         .disabled(off),
                 ),
@@ -69,7 +70,7 @@ impl SettingsWindow {
             .flat_map(|(_, sections)| sections.iter().copied())
             .filter(|&section| section != SettingsSection::Advanced)
             .filter_map(section_card);
-        let hold_times = widgets::settings_section(
+        let hold_times = widgets::settings_card_section(
             "길게 누르는 시간",
             HOLD_TIMES
                 .iter()
@@ -152,20 +153,39 @@ impl SettingsWindow {
         )
     }
 
-    pub(in crate::ui::settings_window) fn universal_key_refused(&self) -> bool {
-        self.edits.recording.as_ref().is_some_and(|recording| {
-            recording.target == HotkeyTarget::Setting(Universal) && recording.refused.is_some()
-        })
+    /// 기록 중에는 툴팁을 열 수 없다. 다른 조작부가 있는 줄과 조합 키는 오류 띠를 쓴다.
+    pub(in crate::ui::settings_window) fn refused_key_in_band(&self) -> Option<HotkeyTarget> {
+        let recording = self.edits.recording.as_ref()?;
+        let shared = matches!(
+            (self.section.get(), recording.target),
+            (
+                SettingsSection::SearchStrings,
+                HotkeyTarget::Setting(Universal)
+            ) | (
+                SettingsSection::MapInfo,
+                HotkeyTarget::Setting(MapInfoRecall)
+            ) | (SettingsSection::ChatMacros, HotkeyTarget::ChatGroup(_))
+        );
+        let combo = match recording.refused.as_ref()? {
+            RefusedKey::Conflict { pressed, .. } => pressed.contains('+'),
+            RefusedKey::Unsupported => false,
+        };
+        (shared || combo).then_some(recording.target)
     }
 
-    /// 받지 않은 까닭을 정규식 화면의 아래 띠에 적는다.
-    pub(in crate::ui::settings_window) fn universal_key_band(
+    pub(in crate::ui::settings_window) fn refused_key_band(
         &self,
+        target: HotkeyTarget,
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
         let theme = cx.global::<Theme>();
         let look = widgets::notice_look(NoticeLevel::Error, theme);
+        let refused = self
+            .edits
+            .recording
+            .as_ref()
+            .and_then(|r| r.refused.as_ref());
         div()
             .flex()
             .w_full()
@@ -182,9 +202,16 @@ impl SettingsWindow {
                 theme,
             ))
             .children(
-                self.recording_message(HotkeyTarget::Setting(Universal), scale, cx)
+                self.recording_message(target, scale, cx)
                     .map(|message| message.justify_start()),
             )
+            .when_some(refused, |band, refused| match refused {
+                RefusedKey::Conflict { pressed, .. } => band.child(
+                    widgets::settings_key(widgets::KeyFace::Key(pressed), theme, scale)
+                        .max_w(gpui::relative(0.65)),
+                ),
+                RefusedKey::Unsupported => band,
+            })
     }
 
     /// 묶음 단축키 칸 왼쪽의 메시지.
@@ -195,7 +222,11 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> Option<gpui::Stateful<Div>> {
-        self.recording_message(HotkeyTarget::ChatGroup(index), scale, cx)
+        let target = HotkeyTarget::ChatGroup(index);
+        if self.refused_key_in_band() == Some(target) {
+            return None;
+        }
+        self.recording_message(target, scale, cx)
             .or_else(|| self.chat_group_game_key_note(index, value, scale, cx))
     }
 

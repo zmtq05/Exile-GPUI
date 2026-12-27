@@ -108,15 +108,25 @@ fn open_window(
 }
 
 #[test]
-fn theme_background_clamps_alpha_without_changing_rgb() {
+fn theme_background_clamps_alpha_and_uses_the_expected_surface() {
     let mut theme = Theme::new("Malgun Gothic".into(), &Default::default());
-    for (opacity, alpha) in [(0, 0.2), (20, 0.2), (55, 0.55), (100, 1.), (255, 1.)] {
+    let dark = theme.colors.background;
+    let chrome = theme.colors.settings_chrome;
+    for (opacity, alpha, surface) in [
+        (0, 0.2, dark),
+        (20, 0.2, dark),
+        (55, 0.55, dark),
+        (89, 0.89, dark),
+        (90, 0.9, chrome),
+        (100, 1., chrome),
+        (255, 1., chrome),
+    ] {
         theme.overlay_opacity = opacity;
         assert_eq!(
             theme.background(),
             gpui::Rgba {
                 a: alpha,
-                ..theme.colors.background
+                ..surface
             }
         );
     }
@@ -202,6 +212,22 @@ fn opacity_only_apply_refreshes_an_unsubscribed_overlay_window() {
             }));
         })
         .unwrap();
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn layout_shift_diagnostic_copy_keeps_the_button_under_the_pointer() {
+    let mut app = TestAppContext::single();
+    let (path, settings, session) = setup(&mut app, "copy-layout", |_| Ok(()));
+    let handle = open_window(&mut app, &settings, &session);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.run_until_parked();
+    let id = "settings-copy-diagnostics";
+    let before = cx.debug_bounds(id).unwrap();
+    cx.simulate_click(before.center(), Modifiers::default());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("settings-copy-diagnostics-done").is_some());
+    assert_eq!(cx.debug_bounds(id).unwrap(), before);
     std::fs::remove_file(path).unwrap();
 }
 
@@ -566,6 +592,52 @@ fn settings_sections_and_text_edits_share_the_same_viewport() {
         control.top() >= close.bottom() && control.bottom() <= short_viewport.height,
         "{control:?}"
     );
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn layout_shift_update_progress_and_status_keep_the_next_fields_in_place() {
+    let mut app = TestAppContext::single();
+    let (path, settings, session) = setup(&mut app, "update-layout", |_| Ok(()));
+    settings.update(&mut app, |model, _| {
+        model.track_updates(Arc::new(UpdateControl::new().0));
+        model.set_datapack_state(UpdateState::Checking);
+    });
+    let handle = open_window(&mut app, &settings, &session);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let scale = cx.update(|window, _| window.scale_factor());
+    for width in [780., 420.] {
+        cx.simulate_resize(size(px(width / scale), px(980. / scale)));
+        cx.run_until_parked();
+        let next = "settings-copy_wait_ms";
+        let before = cx.debug_bounds(next).unwrap();
+        for state in [
+            UpdateState::Downloading {
+                received: 1,
+                total: 2,
+            },
+            UpdateState::Installing,
+            UpdateState::Ready {
+                patch: "3.29.3.5".into(),
+            },
+            UpdateState::Failed("테스트 오류".into()),
+            UpdateState::Checking,
+        ] {
+            let downloading = state.fraction().is_some();
+            let status = state.text();
+            settings.update(cx, |model, cx| {
+                model.set_datapack_state(state);
+                cx.notify();
+            });
+            cx.run_until_parked();
+            assert_eq!(
+                cx.debug_bounds("settings-datapack-update-progress")
+                    .is_some(),
+                downloading
+            );
+            assert_eq!(cx.debug_bounds(next).unwrap(), before, "{width} {status}");
+        }
+    }
     std::fs::remove_file(path).unwrap();
 }
 
@@ -2098,6 +2170,29 @@ fn restart_to_apply_waits_for_the_search_name_save() {
     assert_eq!(STARTS.load(Ordering::Relaxed), 0);
     click(cx, "settings-apply");
     assert_eq!(STARTS.load(Ordering::Relaxed), 1);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn layout_shift_restart_keeps_apply_and_revert_in_place_while_saving() {
+    let mut app = TestAppContext::single();
+    let (path, settings, session) = setup(&mut app, "restart-layout", |_| Ok(()));
+    let lock = settings.read_with(&app, |store, _| store.file_write.clone());
+    let handle = open_window(&mut app, &settings, &session);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.run_until_parked();
+    click(cx, "settings-datapack_dir");
+    cx.simulate_input(RESTART_PACK);
+    cx.run_until_parked();
+    let apply = cx.debug_bounds("settings-apply").unwrap();
+    let revert = cx.debug_bounds("settings-revert").unwrap();
+    let gate = lock.try_lock().unwrap();
+    click(cx, "settings-apply");
+    assert!(settings.read_with(cx, |store, _| store.is_applying()));
+    assert_eq!(cx.debug_bounds("settings-revert"), Some(revert));
+    assert_eq!(cx.debug_bounds("settings-apply-disabled"), Some(apply));
+    drop(gate);
+    cx.run_until_parked();
     std::fs::remove_file(path).unwrap();
 }
 

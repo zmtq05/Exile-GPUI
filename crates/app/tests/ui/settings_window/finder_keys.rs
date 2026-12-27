@@ -177,6 +177,7 @@ fn finder_same_section_keeps_the_new_window_row_and_delete_undo() {
         .overlay_opacities
         .set(exile_core::settings::OverlayKind::Guide, Some(80));
     let (mut o, _dir) = open(settings);
+    o.open_section("windows");
     o.click("settings-window-remove-guide");
     o.click("settings-window-add");
     o.click("settings-menu-add-window-anoints");

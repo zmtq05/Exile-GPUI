@@ -384,7 +384,7 @@ impl Render for SearchMenu {
         )
         .gap(12.);
         if let Some(hotkey) = self.context.hotkey.as_deref() {
-            chrome = chrome.trailing(widgets::key_combo(hotkey, true, theme, scale));
+            chrome = chrome.trailing(widgets::key_combo(hotkey, theme, scale));
         }
         let context_bar = div()
             .debug_selector(|| "search-context".into())

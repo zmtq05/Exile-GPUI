@@ -55,7 +55,7 @@ pub(crate) fn hint_pair(
         .whitespace_nowrap()
         .children(inputs.iter().map(|input| {
             match *input {
-                HintInput::Key(key) => key_combo(key, true, theme, scale),
+                HintInput::Key(key) => key_combo(key, theme, scale),
                 HintInput::Mouse(part) => mouse_icon(part, theme, scale),
                 HintInput::Hold(part) => div()
                     .flex()

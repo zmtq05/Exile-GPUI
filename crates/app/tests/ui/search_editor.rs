@@ -2811,6 +2811,121 @@ fn a_later_delete_or_a_reload_drops_the_deleted_string() {
 }
 
 #[test]
+fn unselected_list_keeps_calibration_visible_and_clickable_under_the_pointer() {
+    let mut editor = Editor::open(Some(SOURCE));
+    editor.click("search-list-1");
+    let selected = editor.bounds("search-menu");
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let record = events.clone();
+    let _subscription = editor.cx.update(|_, cx| {
+        cx.subscribe(&editor.view, move |_, event: &SettingsEvent, _| {
+            if let SettingsEvent::Calibrate {
+                list_id,
+                test: false,
+            } = event
+            {
+                record.borrow_mut().push(list_id.clone());
+            }
+        })
+    });
+
+    editor.click("search-calibrate-0");
+    assert!(events.borrow().is_empty());
+    assert_eq!(editor.bounds("search-menu"), selected);
+
+    let (context, templates) = vendor_calibration();
+    editor.refresh_calibration(&templates, &context);
+    let row = editor.bounds("search-list-0");
+    let button = editor.bounds("search-calibrate-0");
+    for position in [row.center(), button.center()] {
+        editor
+            .cx
+            .simulate_mouse_move(position, None, Modifiers::default());
+        editor.cx.run_until_parked();
+    }
+    assert_eq!(editor.bounds("search-calibrate-0"), button);
+    editor.cx.update(|window, _| {
+        let bounds = button.scale(window.scale_factor());
+        assert!(
+            window.painted_quads().iter().any(|quad| {
+                quad.bounds == bounds
+                    && quad.background.as_solid().is_some_and(|color| color.a > 0.)
+            }),
+            "the calibration button lost its hover background"
+        );
+    });
+    editor.click("search-calibrate-0");
+    assert_eq!(*events.borrow(), ["vendor"]);
+    assert_eq!(editor.bounds("search-menu"), selected);
+}
+
+#[test]
+fn search_more_button_opens_disabled_actions_for_an_invalid_number() {
+    let mut editor = Editor::open(Some(SOURCE));
+    editor.click("search-entry-1");
+    editor.replace("search-n-start", "9999999999999");
+    editor.click("search-menu");
+    assert!(editor.shows("settings-menu-duplicate-disabled"));
+    assert!(editor.shows("settings-menu-delete-disabled"));
+    assert_eq!(editor.text("search-n-start"), "9999999999999");
+}
+
+#[test]
+fn search_tree_actions_allow_scrolling_the_list_underneath() {
+    for id in ["search-menu", "search-calibrate-0"] {
+        let mut editor = Editor::open_scrollable(&long_lists());
+        editor.click("search-list-0");
+        let before = editor.bounds("search-list-0");
+        let position = editor.bounds(id).center();
+        editor.cx.simulate_event(ScrollEvent {
+            position,
+            delta: ScrollDelta::Pixels(point(px(0.), px(-40.))),
+            ..Default::default()
+        });
+        editor.cx.run_until_parked();
+        assert!(editor.bounds("search-list-0").top() < before.top(), "{id}");
+    }
+}
+
+#[test]
+fn layout_shift_search_tree_keeps_list_target_fixed_when_calibration_hides() {
+    let mut editor = Editor::open(Some(SOURCE));
+    editor.click("search-list-0");
+    let before = editor.bounds("search-list-0");
+    let count = editor.bounds("search-list-0-count");
+    for enabled in [false, true] {
+        editor.click("search-list-enabled");
+        assert_eq!(editor.shows("search-calibrate-0"), enabled);
+        assert_eq!(editor.bounds("search-list-0"), before);
+        assert_eq!(editor.bounds("search-list-0-count"), count);
+    }
+}
+
+#[test]
+fn layout_shift_search_tree_keeps_list_and_entry_targets_fixed_when_the_menu_moves() {
+    let mut editor = Editor::open(Some(SOURCE));
+    let rows = ["search-list-0", "search-entry-0", "search-entry-1"];
+    editor.click(rows[0]);
+    let targets = [
+        rows[0],
+        rows[1],
+        rows[2],
+        "search-list-0-count",
+        "search-list-0-entry-0-count",
+        "search-list-0-entry-1-count",
+        "search-calibrate-0",
+    ];
+    let before = targets.map(|id| editor.bounds(id));
+    for id in [rows[1], rows[2], rows[0]] {
+        editor.click(id);
+        let selected = editor.bounds(id);
+        let menu = editor.bounds("search-menu");
+        assert_eq!(menu.center().y, selected.center().y, "{id}");
+        assert_eq!(targets.map(|row| editor.bounds(row)), before, "{id}");
+    }
+}
+
+#[test]
 fn search_lists_and_items_have_one_menu_behind_the_more_button_and_a_right_click() {
     let items = |editor: &mut Editor| {
         let found = [

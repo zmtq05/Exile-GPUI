@@ -171,8 +171,17 @@ impl SettingsWindow {
                 scale,
             ))
             .child(name_field)
-            .children(self.chat_group_key_message(group_index, group.key, scale, cx))
-            .child(self.chat_group_key_control(group_index, ready, scale, cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .justify_end()
+                    .gap(theme.px(6., scale))
+                    .children(self.chat_group_key_message(group_index, group.key, scale, cx))
+                    .child(self.chat_group_key_control(group_index, ready, scale, cx)),
+            )
             .child(Self::menu_button(
                 format!("settings-chat-group-{group_index}-menu"),
                 MenuTarget::ChatGroup(group_index),

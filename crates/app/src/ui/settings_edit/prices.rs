@@ -8,12 +8,13 @@ use crate::ui::{
     widgets::{self, Pressable as _},
 };
 use exile_core::{game::Game, rune_ninja::NinjaLeague, settings::SettingKey::*};
-use gpui::{Context, Div, SharedString, div, prelude::*};
+use gpui::{Context, Div, ScrollHandle, SharedString, Window, div, prelude::*};
 
 /// 앱이 마지막으로 받은 poe.ninja 리그 목록과 드롭다운 상태.
 #[derive(Default)]
 pub(in crate::ui::settings_window) struct PriceLeagues {
     list: Vec<NinjaLeague>,
+    scroll: ScrollHandle,
     loading: bool,
     loaded: bool,
     failed: bool,
@@ -51,6 +52,7 @@ impl SettingsWindow {
 
     pub(in crate::ui::settings_window) fn price_rows(
         &self,
+        window: &Window,
         scale: f32,
         cx: &Context<Self>,
     ) -> [Div; 2] {
@@ -125,10 +127,14 @@ impl SettingsWindow {
                     }),
                 )
             });
-            widgets::popup_panel(theme, scale)
-                .w(theme.px(200., scale))
+            widgets::select_panel(window, theme, scale)
                 .debug_selector(|| "price-leagues-popup".into())
-                .children(items)
+                .child(widgets::scroll_area(
+                    div().id("price-league-list").children(items),
+                    &leagues.scroll,
+                    "price-league-list",
+                    scale,
+                ))
                 .when(leagues.loading, |panel| {
                     panel.child(
                         div()
@@ -143,7 +149,7 @@ impl SettingsWindow {
                     )
                 })
         });
-        let dropdown = widgets::dropdown(button, panel, theme, scale).debug_selector({
+        let dropdown = widgets::select_dropdown(button, panel, theme, scale).debug_selector({
             let label = current_label;
             move || format!("price-league-selected:{label}")
         });

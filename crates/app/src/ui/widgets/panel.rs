@@ -10,7 +10,7 @@ use super::{
     interaction::Pressable,
     notice::{notice_icon, notice_look},
     scroll::{
-        RowCut, TRACK_WIDTH, scroll_area_bare, scroll_area_with, vertical_scrollbar,
+        TRACK_WIDTH, scroll_area_bare, scroll_area_with, vertical_scrollbar,
         vertical_scrollbar_in_gutter,
     },
 };
@@ -40,15 +40,6 @@ pub(crate) fn panel_frame(theme: &Theme, scale: f32) -> Div {
         .text_color(theme.colors.text)
 }
 
-pub(crate) fn ledger_header_sub(
-    title: impl Into<SharedString>,
-    sub: Option<SharedString>,
-    theme: &Theme,
-    scale: f32,
-) -> Div {
-    header_bar(None, title.into(), theme.colors.text, sub, theme, scale)
-}
-
 fn header_bar(
     level: Option<NoticeLevel>,
     title: SharedString,
@@ -61,18 +52,18 @@ fn header_bar(
         .flex()
         .flex_shrink_0()
         .items_center()
-        .gap(theme.px(10., scale))
-        .h(theme.px(38., scale))
+        .gap(theme.px(6., scale))
+        .h(theme.px(OVERLAY_HEADER_HEIGHT, scale))
+        .pt(theme.px(4., scale))
         .pl(theme.px(14., scale))
-        .pr(theme.px(10., scale))
-        .border_b(border_width(scale))
-        .border_color(theme.colors.line)
+        .pr(theme.px(6., scale))
         .children(level.map(|level| notice_icon(level, theme.px(FONT_SIZE, scale), theme)))
         .child(
             div()
                 .min_w_0()
                 .truncate()
-                .text_size(theme.px(FONT_SIZE, scale))
+                .text_size(theme.px(TEXT_HEAD, scale))
+                .font_weight(FontWeight::BOLD)
                 .text_color(title_color)
                 .child(title),
         )
@@ -348,7 +339,6 @@ pub(crate) struct OverlayScroll {
     padding: [f32; 4],
     extra_gutter: bool,
     gap: f32,
-    cut: Pixels,
 }
 
 impl OverlayScroll {
@@ -368,13 +358,22 @@ impl OverlayScroll {
             padding: [0., 0., 0., 0.],
             extra_gutter: false,
             gap: 0.,
-            cut: Pixels::ZERO,
         }
     }
 
     pub(crate) fn top(mut self, top: Div) -> Self {
         self.top = Some(Box::new(top));
         self
+    }
+
+    pub(crate) fn with_footer(self, footer: OverlayFooter, theme: &Theme, scale: f32) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .child(build_scroll_body(self, theme, scale))
+            .child(footer.0)
     }
 
     pub(crate) fn bottom(mut self, bottom: impl IntoElement) -> Self {
@@ -394,12 +393,6 @@ impl OverlayScroll {
 
     pub(crate) fn gap(mut self, gap: f32) -> Self {
         self.gap = gap;
-        self
-    }
-
-    /// `content`는 같은 [`RowCut`]의 `list`로 만든 것이어야 한다.
-    pub(crate) fn cut_rows(mut self, cut: &RowCut) -> Self {
-        self.cut = cut.get();
         self
     }
 }
@@ -478,7 +471,7 @@ fn build_scroll_body(scroll: OverlayScroll, theme: &Theme, scale: f32) -> Div {
             theme.px(pr, scale)
         })
         .pt(theme.px(pt, scale))
-        .pb(theme.px(pb, scale) + scroll.cut);
+        .pb(theme.px(pb, scale));
     if scroll.gap > 0. {
         wrapper = wrapper.gap(theme.px(scroll.gap, scale));
     }
@@ -517,7 +510,6 @@ pub(crate) fn overlay_panel(
                 level.map_or(theme.colors.text, |level| notice_look(level, theme).text)
             });
             let mut bar = header_bar(level, title, title_color, subtitle, theme, scale)
-                .h(theme.px(OVERLAY_HEADER_HEIGHT, scale))
                 .debug_selector(move || selector.into());
             if let Some(gap) = gap {
                 bar = bar.gap(theme.px(gap, scale));

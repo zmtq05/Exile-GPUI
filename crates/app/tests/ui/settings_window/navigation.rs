@@ -3,6 +3,7 @@ use gpui::{Modifiers, ScrollDelta, ScrollEvent, VisualTestContext, point, px};
 pub(crate) fn open_section(cx: &mut VisualTestContext, token: &str) {
     let selector = match token {
         "general" => "settings-section-general",
+        "windows" => "settings-section-windows",
         "hotkeys" => "settings-section-hotkeys",
         "advanced" => "settings-section-advanced",
         "guide" => "settings-section-guide",

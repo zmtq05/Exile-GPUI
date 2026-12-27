@@ -76,6 +76,36 @@ fn published_notes_reach_the_open_tracker_and_cancel_a_hold() {
 }
 
 #[test]
+fn layout_shift_tracker_window_keeps_its_screen_origin_as_history_height_changes() {
+    let size = TrackerSize::default();
+    let client = PhysicalRect {
+        x: -1920,
+        y: -300,
+        width: 1920,
+        height: 1080,
+    };
+    for font in [14, 21, 48] {
+        let limits = panel_rect(client, font);
+        for measured in [0, 260, 315, 440, 1400, 260] {
+            size.height.set(measured);
+            let rect = size.fitted_rect(limits);
+            assert_eq!(
+                (rect.x, rect.y, rect.width),
+                (limits.x, limits.y, limits.width)
+            );
+            assert_eq!(
+                rect.height,
+                if measured == 0 {
+                    limits.height
+                } else {
+                    measured.min(limits.height)
+                }
+            );
+        }
+    }
+}
+
+#[test]
 fn tracker_size_requests_redraw_only_for_changed_limits() {
     let size = TrackerSize::default();
     let mut rect = PhysicalRect {
@@ -402,15 +432,15 @@ fn history_chips_combine_follow_the_current_map_and_clear_together() {
     let notes = "map-tracker-notes-only";
     let same = "map-tracker-same-map";
     right_click(cx, notes);
-    assert!(cx.debug_bounds("최근 기록 4/4").is_some());
+    assert!(cx.debug_bounds("최근 4/4").is_some());
     click(cx, notes);
-    assert!(cx.debug_bounds("최근 기록 3/4").is_some());
+    assert!(cx.debug_bounds("최근 3/4").is_some());
     click(cx, "map-tracker-deaths-only");
-    assert!(cx.debug_bounds("최근 기록 2/4").is_some());
+    assert!(cx.debug_bounds("최근 2/4").is_some());
     click(cx, same);
-    assert!(cx.debug_bounds("최근 기록 1/4").is_some());
+    assert!(cx.debug_bounds("최근 1/4").is_some());
     assert!(cx.debug_bounds("map-deaths:1").is_some());
-    assert!(cx.debug_bounds("완료 4판").is_some());
+    assert!(cx.debug_bounds("완료 4").is_some());
 
     let current = snapshot.current.as_mut().unwrap();
     current.area_id = "MapSyntheticOther".into();
@@ -423,16 +453,16 @@ fn history_chips_combine_follow_the_current_map_and_clear_together() {
     snapshot.current.as_mut().unwrap().area_id = "MapSyntheticEmpty".into();
     cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot.clone(), cx)));
     cx.run_until_parked();
-    assert!(cx.debug_bounds("최근 기록 0/4").is_some());
+    assert!(cx.debug_bounds("최근 0/4").is_some());
     assert!(cx.debug_bounds("조건에 맞는 기록 없음").is_some());
 
     snapshot.current = None;
     cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot, cx)));
     cx.run_until_parked();
     assert!(cx.debug_bounds(same).is_none());
-    assert!(cx.debug_bounds("최근 기록 2/4").is_some());
+    assert!(cx.debug_bounds("최근 2/4").is_some());
     click(cx, "map-tracker-all");
-    assert!(cx.debug_bounds("최근 기록 4/4").is_some());
+    assert!(cx.debug_bounds("최근 4/4").is_some());
     assert!(cx.debug_bounds("map-tracker-run-3").is_some());
 }
 
@@ -739,7 +769,7 @@ fn reset_copy_scrollbar_and_close_fit_the_240px_viewport() {
         "map-tracker-scrollbar",
         "map-tracker-close",
         "map-tracker-copy",
-        "map-tracker-all",
+        "map-tracker-tab-recent",
         "map-tracker-notes-only",
         "map-tracker-deaths-only",
     ];
@@ -812,7 +842,8 @@ fn map_stats_tab_lists_every_saved_map_and_sorts_by_choice() {
     click(cx, "map-tracker-tab-maps");
     assert!(cx.debug_bounds("map-tracker-all").is_none());
     assert!(cx.debug_bounds("map-tracker-maps-header").is_some());
-    assert!(cx.debug_bounds("map-tracker-summary").is_none());
+    assert!(cx.debug_bounds("map-tracker-summary").is_some());
+    assert!(cx.debug_bounds("완료 0").is_some());
     assert!(cx.debug_bounds("누적 3종").is_some());
     assert!(cx.debug_bounds("6판").is_some());
     let order = |cx: &mut VisualTestContext, ids: [&str; 3]| {
@@ -850,7 +881,120 @@ fn map_stats_tab_lists_every_saved_map_and_sorts_by_choice() {
     assert!(cx.debug_bounds("map-tracker-maps-header").is_none());
     assert!(cx.debug_bounds("완료된 맵 기록이 없습니다").is_some());
     click(cx, "map-tracker-tab-recent");
-    assert!(cx.debug_bounds("map-tracker-all").is_some());
+    assert!(cx.debug_bounds("map-tracker-deaths-only").is_some());
+}
+
+#[test]
+fn layout_shift_tracker_filter_preserves_short_history_with_day_headers() {
+    let mut app = TestAppContext::single();
+    let (view, cx) = open(
+        &mut app,
+        MapTrackerSnapshot {
+            recent_runs: vec![
+                MapRunRecord {
+                    started_at: "2026-12-19T22:31:00+09:00".into(),
+                    deaths: 1,
+                    ..completed_run()
+                },
+                MapRunRecord {
+                    started_at: "2026-12-18T14:59:00Z".into(),
+                    deaths: 0,
+                    ..completed_run()
+                },
+            ],
+            ..Default::default()
+        },
+    );
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.now = || SystemTime::UNIX_EPOCH + Duration::from_secs(1_797_688_800);
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    let targets = |cx: &mut VisualTestContext| {
+        [
+            "map-tracker-actions",
+            "map-tracker-panel",
+            "map-tracker-runs",
+        ]
+        .map(|id| cx.debug_bounds(id).unwrap())
+    };
+    let before = targets(cx);
+    assert!(cx.debug_bounds("어제").is_some());
+    click(cx, "map-tracker-deaths-only");
+    assert!(cx.debug_bounds("어제").is_none());
+    assert_eq!(targets(cx), before);
+    click(cx, "map-tracker-notes-only");
+    assert!(cx.debug_bounds("최근 0/2").is_some());
+    assert_eq!(targets(cx), before);
+}
+
+#[test]
+fn layout_shift_tracker_repeated_day_groups_keep_unfiltered_height_at_each_scale() {
+    for scale in [1., 1.25, 1.5] {
+        let mut app = TestAppContext::single();
+        let today = "2026-12-19T22:31:00+09:00";
+        let yesterday = "2026-12-18T14:59:00Z";
+        let run = |started_at: &str, deaths, note: &str| MapRunRecord {
+            started_at: started_at.into(),
+            deaths,
+            note: note.into(),
+            ..completed_run()
+        };
+        let (view, cx) = open(
+            &mut app,
+            MapTrackerSnapshot {
+                recent_runs: vec![
+                    run(today, 1, ""),
+                    run(yesterday, 1, ""),
+                    run(today, 1, ""),
+                    run("2026-12-17T21:00:00+09:00", 0, "보스"),
+                    run("invalid", 0, "제단"),
+                ],
+                ..Default::default()
+            },
+        );
+        cx.simulate_scale_factor_change(scale);
+        cx.simulate_resize(size(px(432. / scale), px(640. / scale)));
+        view.update(cx, |view, cx| {
+            view.now = || SystemTime::UNIX_EPOCH + Duration::from_secs(1_797_688_800);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let bounds = |cx: &mut VisualTestContext| {
+            [
+                "map-tracker-runs",
+                "map-tracker-actions",
+                "map-tracker-panel",
+            ]
+            .map(|id| cx.debug_bounds(id).unwrap())
+        };
+        let before = bounds(cx);
+        let middle = cx.debug_bounds("map-tracker-run-1").unwrap();
+        let repeated = cx.debug_bounds("map-tracker-run-2").unwrap();
+        assert!(repeated.top() > middle.bottom());
+        assert_eq!(
+            before[0].bottom(),
+            cx.debug_bounds("map-tracker-run-4").unwrap().bottom()
+        );
+        click(cx, "map-tracker-deaths-only");
+        assert_eq!(bounds(cx), before, "scale={scale}");
+        assert_eq!(cx.debug_bounds("map-tracker-run-2"), Some(repeated));
+        assert!(cx.debug_bounds("이전").is_none());
+        click(cx, "map-tracker-notes-only");
+        assert_eq!(bounds(cx), before, "scale={scale}");
+        assert!(cx.debug_bounds("조건에 맞는 기록 없음").is_some());
+        click(cx, "map-tracker-deaths-only");
+        assert_eq!(bounds(cx), before, "scale={scale}");
+        assert!(cx.debug_bounds("이전").is_none());
+        assert_eq!(
+            cx.debug_bounds("map-tracker-run-0").unwrap().top(),
+            before[0].top()
+        );
+        click(cx, "map-tracker-notes-only");
+        assert_eq!(bounds(cx), before, "scale={scale}");
+    }
 }
 
 #[test]
@@ -880,15 +1024,30 @@ fn recent_runs_show_start_times_under_one_header_per_korean_day() {
     });
     cx.run_until_parked();
     let top = |cx: &mut VisualTestContext, selector| cx.debug_bounds(selector).unwrap().top();
+    cx.simulate_resize(size(px(380.), px(640.)));
+    cx.run_until_parked();
     let order = [
         "오늘",
-        "12/19 22:31",
-        "12/19 00:05",
+        "map-tracker-run-0",
+        "map-tracker-run-1",
         "어제",
-        "12/18 23:59",
+        "map-tracker-run-2",
         "이전",
-        "12/17 21:00",
+        "map-tracker-run-3",
     ]
     .map(|selector| top(cx, selector));
     assert!(order.is_sorted_by(|a, b| a < b), "{order:?}");
+    for (row, time) in [
+        ("map-tracker-run-0", "12/19 22:31"),
+        ("map-tracker-run-1", "12/19 00:05"),
+        ("map-tracker-run-2", "12/18 23:59"),
+        ("map-tracker-run-3", "12/17 21:00"),
+    ] {
+        let bounds = cx.debug_bounds(row).unwrap();
+        cx.simulate_mouse_move(bounds.center(), None, Modifiers::default());
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds(time).is_some(), "{row} {time}");
+    }
 }

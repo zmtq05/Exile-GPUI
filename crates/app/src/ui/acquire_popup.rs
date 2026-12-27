@@ -279,7 +279,7 @@ impl Render for AcquireView {
                     .when(show_key, |row| {
                         let key = ["1", "2", "3", "4", "5", "6", "7", "8", "9"][i];
                         row.child(
-                            widgets::keycap_sm(key, theme, scale)
+                            widgets::keycap(key, theme, scale)
                                 .debug_selector(move || format!("purchase-key-{key}")),
                         )
                     })

@@ -30,7 +30,7 @@ description: "Model-check Exile-GPUI search and vendor wheel paste, worker cance
 
 ## Coverage
 
-Sync commit `7bdb5598`.
+Sync commit `f0343fa2`.
 
 DigitRow::first(count)가 정하는 1~9번 선택 범위와 획득 창의 키 등록·회수 시점은 같다. 문자 키만 받는 앞 창이 뒷 창의 숫자 키를 가리지 않는지는 Rust에서 검사한다.
 

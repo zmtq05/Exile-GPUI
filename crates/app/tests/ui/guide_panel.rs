@@ -455,8 +455,7 @@ fn guide_selection_rows_inherit_the_configured_panel_font_size() {
     );
 }
 
-#[test]
-fn footer_shows_the_next_pob_milestone_level() {
+fn pob_session(elapsed: Option<u64>) -> Session {
     use exile_core::state::{Loaded, PobRaw, SlotState};
 
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
@@ -475,7 +474,7 @@ fn footer_shows_the_next_pob_milestone_level() {
             format!(r#"<Spec treeVersion="3_29" nodes="{nodes}" classId="2" ascendClassId="0"/>"#)
         })
         .concat();
-    let state = SlotState {
+    let mut state = SlotState {
         pob: Some(PobRaw {
             raw: format!(
                 r#"<PathOfBuilding><Build className="Ranger"/><Skills><SkillSet id="1"/></Skills><Tree>{trees}</Tree></PathOfBuilding>"#
@@ -484,15 +483,24 @@ fn footer_shows_the_next_pob_milestone_level() {
         }),
         ..Default::default()
     };
+    let mut settings = Settings::default();
+    if let Some(seconds) = elapsed {
+        settings.guide.campaign_timer = true;
+        state.campaign_timer.start(|| "synthetic".into());
+        state.campaign_timer.elapse(Duration::from_secs(seconds));
+    }
     let loaded = Loaded {
         value: state,
         writable: true,
         notices: Vec::new(),
     };
     let bank = SlotBank::new([(1, loaded)].into(), 1, &pack, &guide).unwrap();
-    let session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
+    Session::new(pack, guide, bank, &settings).unwrap()
+}
 
-    let (mut app, model) = clickable_app(session);
+#[test]
+fn footer_shows_the_next_pob_milestone_level() {
+    let (mut app, model) = clickable_app(pob_session(None));
     let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
     cx.run_until_parked();
     assert!(cx.debug_bounds("guide-next-pob").is_none());
@@ -513,6 +521,129 @@ fn footer_shows_the_next_pob_milestone_level() {
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("guide-next-pob").is_none());
+}
+
+#[test]
+fn layout_shift_guide_xp_changes_keep_pob_and_panel_in_place() {
+    let (mut app, model) = clickable_app(pob_session(None));
+    let sizes = Rc::new(RefCell::new(Vec::new()));
+    let seen = sizes.clone();
+    let (_, cx) = app.add_window_view(|_, cx| {
+        cx.subscribe(&cx.entity(), move |_, _, event: &GuidePanelEvent, _| {
+            if let GuidePanelEvent::ContentSize(size) = event {
+                seen.borrow_mut().push(*size);
+            }
+        })
+        .detach();
+        GuidePanel::new(model.clone(), cx)
+    });
+    model.update(cx, |model, cx| {
+        model.session.apply_log(
+            &LogEvent::LevelUp {
+                character: "FixtureCharacter".into(),
+                level: 10,
+            },
+            0,
+        );
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let pob = cx.debug_bounds("guide-next-pob").unwrap();
+    assert!(!sizes.take().is_empty());
+    for level in [10, 15, 25, 57, 10] {
+        model.update(cx, |model, cx| {
+            model.session.apply_log(
+                &LogEvent::AreaGenerated {
+                    area: "SyntheticCombatArea".into(),
+                    level,
+                    seed: None,
+                },
+                0,
+            );
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(cx.debug_bounds("guide-xp-badge").is_some(), level != 10);
+        if level == 57 {
+            let label = cx.debug_bounds("guide-xp-text:+44레벨").unwrap();
+            let amount = cx
+                .debug_bounds("guide-xp-amount")
+                .expect("숫자 폭을 단위와 분리");
+            let unit = cx.debug_bounds("guide-xp-unit").unwrap();
+            assert_eq!(amount.left(), label.left());
+            assert_eq!(amount.right(), unit.left());
+            assert_eq!(unit.right(), label.right());
+            assert!(unit.right() <= pob.left());
+        }
+        assert_eq!(cx.debug_bounds("guide-next-pob").unwrap(), pob, "{level}");
+        assert!(sizes.borrow().is_empty(), "{level}: {:?}", sizes.borrow());
+    }
+}
+
+#[test]
+fn layout_shift_guide_act_ten_keeps_xp_and_pob_in_place_without_timer() {
+    let mut session = pob_session(None);
+    session.apply_log(
+        &LogEvent::LevelUp {
+            character: "FixtureCharacter".into(),
+            level: 10,
+        },
+        0,
+    );
+    session.apply_log(
+        &LogEvent::AreaGenerated {
+            area: "SyntheticCombatArea".into(),
+            level: 25,
+            seed: None,
+        },
+        0,
+    );
+    let (mut app, model) = clickable_app(session);
+    let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
+    let mut positions_at = |act| {
+        model.update(cx, |model, cx| {
+            let mut page = guide("가");
+            page.files[0].meta.act = act;
+            model.session.reload_guide(page).unwrap();
+            assert_eq!(model.session.displayed().act, act);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("guide-campaign-timer").is_none());
+        [
+            cx.debug_bounds("guide-xp-badge").unwrap(),
+            cx.debug_bounds("guide-next-pob").unwrap(),
+        ]
+    };
+    assert_eq!(positions_at(9), positions_at(10));
+}
+
+#[test]
+fn layout_shift_guide_timer_rollovers_keep_pob_in_place() {
+    let session_at = |seconds| {
+        let mut session = pob_session(Some(seconds));
+        session.apply_log(
+            &LogEvent::LevelUp {
+                character: "FixtureCharacter".into(),
+                level: 10,
+            },
+            0,
+        );
+        session
+    };
+    let (mut app, model) = clickable_app(session_at(599));
+    let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
+    cx.run_until_parked();
+    let pob = cx.debug_bounds("guide-next-pob").unwrap();
+    assert!(cx.debug_bounds("guide-campaign-timer").is_some());
+    for seconds in [600, 3599, 3600] {
+        model.update(cx, |model, cx| {
+            model.session = session_at(seconds);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(cx.debug_bounds("guide-next-pob").unwrap(), pob, "{seconds}");
+    }
 }
 
 fn clickable_session(campaign_timer: bool) -> Session {
@@ -602,13 +733,8 @@ fn clicking_the_timer_button_asks_to_toggle_it() {
 }
 
 #[test]
-fn guide_footer_divider_touches_both_panel_edges() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
-    let pack = Arc::new(DataPack::load(&dir, exile_core::game::Game::Poe1).unwrap());
-    let guide = guide("짧은 가이드 한 줄");
-    let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
-    let session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
-    let (mut app, model) = clickable_app(session);
+fn align_guide_footer_follows_steps_without_a_divider() {
+    let (mut app, model) = clickable_app(clickable_session(false));
     let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
     cx.simulate_scale_factor_change(1.);
     cx.simulate_resize(size(px(440.), px(232.)));
@@ -628,11 +754,33 @@ fn guide_footer_divider_touches_both_panel_edges() {
             .map(|quad| (quad.bounds.origin.x.as_f32(), quad.bounds.right().as_f32()))
             .collect()
     });
-    assert_eq!(
-        dividers,
-        vec![(border, 440. - border)],
-        "guide footer divider must run edge to edge inside panel_frame"
-    );
+    assert!(dividers.is_empty(), "{dividers:?}");
+}
+
+#[test]
+fn align_guide_timeline_padding_and_footer_controls() {
+    let (mut app, model) = clickable_app(clickable_session(true));
+    model.update(&mut app, |model, _| {
+        model.session.reload_guide(two_line_guide(false)).unwrap();
+    });
+    let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
+    cx.simulate_scale_factor_change(1.);
+    cx.simulate_resize(size(px(440.), px(232.)));
+    cx.run_until_parked();
+    let first = cx.debug_bounds("guide-line-0").unwrap();
+    let second = cx.debug_bounds("guide-line-1").unwrap();
+    let dot = cx.debug_bounds("guide-dot-0").unwrap();
+    let handle = cx.debug_bounds("guide-drag-handle").unwrap();
+    let button = cx.debug_bounds("guide-timer-button").unwrap();
+    let timer = cx.debug_bounds("guide-campaign-timer").unwrap();
+    assert_eq!(first.left(), px(15.));
+    assert_eq!(first.top(), px(13.));
+    assert_eq!(dot.left() - first.left(), px(4.));
+    assert_eq!(second.top() - first.bottom(), px(8.));
+    assert_eq!(button.top() - second.bottom(), px(8.));
+    assert_eq!(button.size, size(px(20.), px(20.)));
+    assert_eq!(button.center().x - handle.center().x, px(28.));
+    assert_eq!(timer.left() - button.right(), px(8.));
 }
 
 fn two_line_guide(optional: bool) -> Guide {
@@ -643,6 +791,67 @@ fn two_line_guide(optional: bool) -> Guide {
     second.when.optionals = optional.then_some(true);
     lines.files[0].sections[0].pages[0].steps.push(second);
     lines
+}
+
+#[test]
+fn guide_connector_leaves_the_same_clearance_at_both_dots() {
+    let (mut app, model) = clickable_app(clickable_session(false));
+    let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
+    for sub in [vec![], vec!["첫 번째 설명".into(), "두 번째 설명".into()]] {
+        let mut guide = two_line_guide(false);
+        guide.files[0].sections[0].pages[0].steps[0].sub = sub;
+        model.update(cx, |model, cx| {
+            model.session.reload_guide(guide).unwrap();
+            cx.notify();
+        });
+        for scale in [1., 1.25, 1.5] {
+            cx.simulate_scale_factor_change(scale);
+            cx.simulate_resize(size(px(440. / scale), px(232. / scale)));
+            cx.run_until_parked();
+            let first = cx.debug_bounds("guide-dot-0").unwrap();
+            let next = cx.debug_bounds("guide-dot-1").unwrap();
+            let link = cx.debug_bounds("guide-link-0").unwrap();
+            let inset = px(2. / scale);
+            let tolerance = px(0.01);
+            assert!(
+                (link.top() - first.bottom() - inset).abs() < tolerance,
+                "{scale} {first:?} {link:?}"
+            );
+            assert!(
+                (next.top() - link.bottom() - inset).abs() < tolerance,
+                "{scale} {link:?} {next:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn guide_connector_keeps_both_sides_of_a_plus_clear() {
+    let (mut app, model) = clickable_app(clickable_session(false));
+    let mut guide = two_line_guide(true);
+    let steps = &mut guide.files[0].sections[0].pages[0].steps;
+    let mut last = steps[0].clone();
+    last.id.0 = "s3".into();
+    steps.push(last);
+    model.update(&mut app, |model, _| {
+        model
+            .session
+            .set_conditions(Conditions {
+                optionals: true,
+                ..Default::default()
+            })
+            .unwrap();
+        model.session.reload_guide(guide).unwrap();
+    });
+    let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
+    cx.simulate_scale_factor_change(1.);
+    cx.run_until_parked();
+    let plus = cx.debug_bounds("guide-plus-1").unwrap();
+    let above = cx.debug_bounds("guide-link-0").unwrap();
+    let below = cx.debug_bounds("guide-link-1").unwrap();
+    // 13px 아이콘 자체에 획 위아래 약 2px씩 여백이 있다.
+    assert_eq!(above.bottom(), plus.top());
+    assert_eq!(below.top(), plus.bottom());
 }
 
 #[test]
@@ -767,20 +976,24 @@ fn boxes_at(
 }
 
 #[test]
-fn the_timer_button_is_a_box_that_lights_up_under_the_pointer() {
+fn align_guide_timer_background_appears_only_under_the_pointer() {
     let (mut app, model) = clickable_app(clickable_session(true));
     let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
+    cx.simulate_scale_factor_change(1.);
     cx.run_until_parked();
     let drawn = cx.debug_bounds("guide-timer-button").unwrap();
+    let play = cx.debug_bounds("guide-play").unwrap();
+    assert_eq!(play.center(), drawn.center());
     let rest = boxes_at(cx, drawn);
-    assert!(
-        rest.iter()
-            .any(|(background, _)| background.as_solid().is_some_and(|fill| fill.a > 0.)),
-        "타이머 버튼의 면이 없습니다"
-    );
+    let painted = |boxes: &[(gpui::Background, f32)]| {
+        boxes
+            .iter()
+            .any(|(background, _)| background.as_solid().is_some_and(|fill| fill.a > 0.))
+    };
+    assert!(!painted(&rest));
     cx.simulate_mouse_move(drawn.center(), None, Default::default());
     cx.run_until_parked();
-    assert_ne!(boxes_at(cx, drawn), rest);
+    assert!(painted(&boxes_at(cx, drawn)));
 }
 
 #[test]
