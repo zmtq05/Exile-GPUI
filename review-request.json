@@ -1,9 +1,22 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "f2c15c617e92aaf4e89a2249fc280d76",
-  "pr_number": 372,
-  "head_sha": "c19ea438083c4a00058eafdb81d852a13625881c",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `c19ea43`\n\n독립 리뷰어 두 명이 검토했으며 신규 기술적 지적은 없습니다. 외부 아이콘의 재배포 권한은 확인되지 않았습니다.",
-  "comments": []
+  "request_id": "16218fe79677e40338c6c94c0d3a585c",
+  "pr_number": 377,
+  "head_sha": "4317883f6c6551e539b17c6ee8b1de3da548c666",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `4317883`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 2건입니다.",
+  "comments": [
+    {
+      "path": ".github/scripts/ci_policy.py",
+      "line": 62,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  형식 검증 경로가 바뀌어도 CI 선택 정책 시험이 실행되지 않습니다**\n\n`formal_coverage.py`만 변경하면 형식 검증 경로 자체의 시험만 선택됩니다. 이 파일을 직접 참조하는 `test_ci_policy.py`의 모델 선택 시험은 제외되므로, 이후 PR에서 모델을 잘못 선택하게 만드는 정책 변경도 해당 PR의 검사에서 놓칠 수 있습니다."
+    },
+    {
+      "path": ".github/scripts/ci_policy.py",
+      "line": 101,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  Rust 가격 분류가 변경되면 미러의 호환성 시험이 실행되지 않습니다**\n\n미러 시험은 Rust 보관함 탭의 가격 요청 분류와 미러의 지원 목록이 일치하는지 직접 확인합니다. 해당 Rust 파일만 변경하는 경우 새 선택 정책은 이 시험을 실행하지 않으므로, 실제 계약이 달라져도 main에서 전체 검사를 수행하기 전까지 발견되지 않을 수 있습니다."
+    }
+  ]
 }
