@@ -37,6 +37,9 @@ mod diagram;
 mod view;
 mod window;
 
+#[cfg(debug_assertions)]
+pub use view::{gallery, gallery_header};
+
 use view::TreeView;
 use window::{Drag, TreeWindow, overview_rect, rect_centering_start};
 

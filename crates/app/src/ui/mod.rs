@@ -190,5 +190,6 @@ pub mod gallery {
         lab::gallery as lab,
         rune_ninja::{gallery as rune_ninja, gallery_debug as rune_ninja_debug},
         stash_ninja::gallery as stash_ninja,
+        tree_view::{gallery as tree, gallery_header as tree_header},
     };
 }

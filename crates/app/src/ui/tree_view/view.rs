@@ -418,3 +418,31 @@ impl Render for TreeHeaderView {
             )
     }
 }
+
+#[cfg(debug_assertions)]
+fn gallery_tree(session: &Session, data: TreeData, client_height: u32) -> TreeView {
+    let (pair, tref) = super::selected_tree(session, None).expect("견본 PoB의 트리");
+    TreeView::new(session, pair, &tref, data.into(), 100, 100, client_height)
+}
+
+/// `tests/ui_shots.rs`가 게임 없이 그리는 패시브 트리.
+#[cfg(debug_assertions)]
+pub fn gallery(
+    session: &Session,
+    data: TreeData,
+    screen: TreeScreen,
+    client_height: u32,
+) -> impl Render + use<> {
+    let mut view = gallery_tree(session, data, client_height);
+    let shown = screen == TreeScreen::Main || view.hold(screen, ActionPhase::Press);
+    assert!(shown, "견본 PoB에 없는 화면: {screen:?}");
+    view
+}
+
+#[cfg(debug_assertions)]
+pub fn gallery_header(session: &Session, data: TreeData, cx: &mut App) -> impl Render + use<> {
+    let view = gallery_tree(session, data, 1080);
+    TreeHeaderView {
+        tree: cx.new(|_| view),
+    }
+}

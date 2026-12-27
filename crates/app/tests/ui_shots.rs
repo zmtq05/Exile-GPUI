@@ -1,5 +1,7 @@
 #![cfg(all(any(windows, target_os = "linux"), debug_assertions))]
 
+#[path = "ui_shots/extra.rs"]
+mod extra;
 #[path = "ui_shots/fixtures.rs"]
 mod fixtures;
 
@@ -450,13 +452,13 @@ fn capture_ui() -> Result<()> {
                 )
             })
         });
+        let extra_base = base.clone();
         let settings = cx.new(|_| {
             SettingsStore::new(base, home.path().join("settings.toml"), search_list, |_| {
                 Ok(())
             })
         });
         cx.spawn(async move |cx| {
-            let _home = home;
             let menu = |alarm| {
                 MenuWidget::new(WidgetModules {
                     guide: true,
@@ -2251,6 +2253,17 @@ fn capture_ui() -> Result<()> {
                     exile_app::ui::gallery::stash_ninja(stash_frame())
                 })
                 .await;
+            let extra = extra::Extra {
+                base: extra_base,
+                home: home.path(),
+                fixtures: &fixtures,
+                fonts: &fonts,
+                model: &model,
+                settings_size,
+            };
+            if let Err(error) = extra.capture(&mut gallery, cx).await {
+                gallery.report("extra", Err(error));
+            }
             for name in std::mem::take(&mut gallery.only) {
                 gallery.report(&name, Err(anyhow!("unknown screenshot name")));
             }
@@ -2514,6 +2527,12 @@ impl Gallery {
             })??;
             let mut visual = VisualTestContext::from_window(window.into(), &self.bounds_context);
             prepare(&view, &mut visual);
+            if name.ends_with("-tooltip") {
+                // 툴팁은 커서가 잠시 머문 뒤에 뜬다.
+                cx.background_executor()
+                    .timer(Duration::from_millis(800))
+                    .await;
+            }
             cx.update_window(window.into(), |_, window, cx| {
                 // A requested scroll lands in the next layout, so lay out once more.
                 window.draw(cx).clear(cx);

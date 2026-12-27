@@ -173,6 +173,81 @@ pub fn session(fixtures: &Path, settings: &Settings) -> Result<SessionModel> {
     })
 }
 
+/// PoE2에서만 보이는 설정을 여는 견본. 팩 자료는 PoE1 것을 빌린다.
+pub fn poe2_session(fixtures: &Path, settings: &Settings) -> Result<SessionModel> {
+    let mut pack = DataPack::load(&fixtures.join("datapack-mini"), Game::Poe1)?;
+    pack.meta.game = Game::Poe2;
+    let slot = SlotState {
+        character_name: "견본 캐릭터".into(),
+        last_level: Some(31),
+        ..Default::default()
+    };
+    slot_session(fixtures, settings, pack, slot)
+}
+
+/// 패시브 트리를 여러 단계로 짠 PoB를 담은 견본.
+pub fn tree_session(fixtures: &Path, settings: &Settings) -> Result<SessionModel> {
+    use exile_core::datapack::{Orbits, TreeIndex, TreeIndexEntry};
+
+    let mut pack = DataPack::load(&fixtures.join("datapack-mini"), Game::Poe1)?;
+    pack.dir = fixtures.to_owned();
+    pack.tree_index = Some(TreeIndex {
+        versions: [(
+            "3_29".into(),
+            TreeIndexEntry {
+                tag: "3.29.1".into(),
+                file: "data-3.29.1.json".into(),
+            },
+        )]
+        .into(),
+    });
+    let evenly = |slots: u16| (0..slots).map(|slot| 360. * f32::from(slot) / f32::from(slots));
+    pack.orbits = Some(Orbits {
+        o16: evenly(16).collect(),
+        o40: evenly(40).collect(),
+    });
+    let raw = std::fs::read_to_string(fixtures.join("pob/fixed_build.xml"))?;
+    let pob = exile_core::pob::parse(&raw, &pack).map_err(|error| anyhow!("{error}"))?;
+    let slot = SlotState {
+        skill_set_selection: exile_core::state::initial_skill_selection(&pob),
+        tree_selection: exile_core::state::initial_tree_selection(&pob),
+        tree_stage: 4,
+        pob: Some(PobRaw {
+            raw,
+            imported_at: "synthetic".into(),
+        }),
+        ..Default::default()
+    };
+    slot_session(fixtures, settings, pack, slot)
+}
+
+fn slot_session(
+    fixtures: &Path,
+    settings: &Settings,
+    pack: DataPack,
+    slot: SlotState,
+) -> Result<SessionModel> {
+    let guide = read_guide_files(&guide_files_in(&fixtures.join("guide/valid")))
+        .map_err(|errors| anyhow!("{errors:?}"))?;
+    let slots = [(
+        1,
+        Loaded {
+            value: slot,
+            writable: true,
+            notices: Vec::new(),
+        },
+    )]
+    .into();
+    let bank = SlotBank::new(slots, 1, &pack, &guide).map_err(|e| anyhow!(e))?;
+    let session = Session::new(Arc::new(pack), guide, bank, settings)
+        .map_err(|notice| anyhow!(notice.text))?;
+    Ok(SessionModel {
+        session,
+        debug: Default::default(),
+        force_redraw: false,
+    })
+}
+
 /// 보조 설명이 있는 단계와 선택 단계를 지나는 세로선을 함께 확인한다.
 pub fn timeline_guide(fixtures: &Path, settings: &Settings) -> Result<SessionModel> {
     let mut model = session(fixtures, settings)?;
@@ -533,4 +608,23 @@ pub fn calibration_templates(
         .into(),
     );
     (templates, context)
+}
+
+/// 이름과 메모가 창보다 긴 맵 기록.
+pub fn long_map_tracker() -> MapTrackerSnapshot {
+    let mut snapshot = map_tracker();
+    let long = "메아리치는 안개 속에 가려진 가시덤불 요새";
+    if let Some(current) = &mut snapshot.current {
+        current.name = long.into();
+        current.elapsed_secs = 5_025;
+        current.deaths = 12;
+        current.mechanics = exile_core::map_tracker::LeagueMechanic::ALL.to_vec();
+    }
+    for run in &mut snapshot.recent_runs {
+        run.name = long.into();
+        run.elapsed_secs += 3_600;
+        run.note = "북쪽 제단부터 돌고 보스는 마지막에 잡기, 남은 보관함도 확인".into();
+    }
+    snapshot.history = MapHistoryStats::from_oldest_first(snapshot.recent_runs.iter().rev());
+    snapshot
 }
