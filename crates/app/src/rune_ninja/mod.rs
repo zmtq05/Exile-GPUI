@@ -347,15 +347,8 @@ impl RuneNinjaController {
         let priced = self.price(&output.rows);
         if let Some(debug) = output.debug {
             self.close_debug_if_open(cx);
-            let window = RuneNinjaDebugWindow::open(
-                cx,
-                t.rect,
-                t.scale,
-                t.pid,
-                debug,
-                priced,
-                close.clone(),
-            )?;
+            let window =
+                RuneNinjaDebugWindow::open(cx, t, &self.settings, debug, priced, close.clone())?;
             let executor = cx.background_executor().clone();
             let esc = cx.background_executor().spawn(async move {
                 loop {

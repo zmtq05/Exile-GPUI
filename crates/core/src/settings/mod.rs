@@ -595,11 +595,14 @@ pub struct RuneNinjaSettings {
     pub ocr_language: String,
     #[serde(deserialize_with = "validate::rune_ninja_font_size")]
     pub font_size: u32,
-    #[serde(deserialize_with = "validate::hex_color")]
+    /// 구버전의 기본 강조색과 사용자가 직접 지정한 같은 RGB를 구분한다.
+    #[serde(default)]
+    pub theme_badges: bool,
+    #[serde(deserialize_with = "validate::theme_color")]
     pub color_high: String,
-    #[serde(deserialize_with = "validate::hex_color")]
+    #[serde(deserialize_with = "validate::theme_color")]
     pub color_stack: String,
-    #[serde(deserialize_with = "validate::hex_color")]
+    #[serde(deserialize_with = "validate::theme_color")]
     pub color_unknown: String,
     #[serde(deserialize_with = "validate::autocorrect")]
     pub autocorrect: Vec<String>,
@@ -612,9 +615,10 @@ impl Default for RuneNinjaSettings {
             troubleshoot: false,
             ocr_language: "auto".into(),
             font_size: 20,
-            color_high: "00FF00".into(),
-            color_stack: "FFFF00".into(),
-            color_unknown: "FF8000".into(),
+            theme_badges: true,
+            color_high: String::new(),
+            color_stack: String::new(),
+            color_unknown: String::new(),
             autocorrect: crate::rune_ninja::default_autocorrect_entries(),
         }
     }
@@ -655,14 +659,14 @@ pub struct StashNinjaSettings {
     #[serde(default)]
     pub theme_badges: bool,
     /// 빈 값은 현재 테마의 색을 따른다.
-    #[serde(deserialize_with = "validate::stash_color")]
+    #[serde(deserialize_with = "validate::theme_color")]
     pub text_color: String,
-    #[serde(deserialize_with = "validate::stash_color")]
+    #[serde(deserialize_with = "validate::theme_color")]
     pub background_color: String,
     /// 상류 배지 색 5·6: 북마크한 칸의 글자, 배경.
-    #[serde(deserialize_with = "validate::stash_color")]
+    #[serde(deserialize_with = "validate::theme_color")]
     pub bookmark_text_color: String,
-    #[serde(deserialize_with = "validate::stash_color")]
+    #[serde(deserialize_with = "validate::theme_color")]
     pub bookmark_background_color: String,
     /// PoE2 조각 탭과 겹치는 아이템을 커서 없이 길게 누르면 조각 탭 대신 이 전용 탭을 연다.
     pub open_breach_tab: bool,
@@ -953,6 +957,21 @@ impl Settings {
                 ignored_keys.push(path.to_string());
             })
             .map_err(diagnostic)?;
+
+        // 룬형성 강조색은 각각 독립적으로 설정한다. 예전 템플릿의 기본값만 옮긴다.
+        let rune = &mut settings.rune_ninja;
+        if !rune.theme_badges {
+            for (color, legacy) in [
+                (&mut rune.color_high, "00FF00"),
+                (&mut rune.color_stack, "FFFF00"),
+                (&mut rune.color_unknown, "FF8000"),
+            ] {
+                if color == legacy {
+                    color.clear();
+                }
+            }
+            rune.theme_badges = true;
+        }
 
         // 예전 템플릿과 정확히 같은 쌍만 테마로 옮긴다. 한쪽만 바꾼 조합도 보존한다.
         let stash = &mut settings.stash_ninja;

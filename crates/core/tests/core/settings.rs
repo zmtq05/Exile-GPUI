@@ -68,7 +68,62 @@ bookmark_background_color = "00CCCC"
         defaults
     );
     assert!(Settings::parse(&path, "[stash_ninja]\ntext_color = 'zz'").is_err());
-    assert!(Settings::parse(&path, "[rune_ninja]\ncolor_high = ''").is_err());
+}
+
+#[test]
+fn rune_colors_follow_the_theme_only_for_exact_legacy_defaults() {
+    let path = Path::new("settings.toml");
+    let defaults = RuneNinjaSettings::default();
+    assert!(defaults.color_high.is_empty());
+    assert!(defaults.color_stack.is_empty());
+    assert!(defaults.color_unknown.is_empty());
+    let old = r#"[rune_ninja]
+color_high = "00FF00"
+color_stack = "FFFF00"
+color_unknown = "FF8000"
+"#;
+    for source in ["", DEFAULT_SETTINGS_TOML, old] {
+        assert_eq!(Settings::parse(path, source).unwrap().rune_ninja, defaults);
+    }
+    for (key, custom) in [
+        (SettingKey::RuneNinjaColorHigh, "00ff00"),
+        (SettingKey::RuneNinjaColorStack, "#FFFF00"),
+        (SettingKey::RuneNinjaColorUnknown, "00FF00"),
+    ] {
+        let parse = |value: &str| {
+            Settings::parse(path, &format!("[rune_ninja]\n{} = '{value}'", key.name()))
+        };
+        assert_eq!(parse("").unwrap().rune_ninja, defaults);
+        assert_eq!(key.text(&parse(custom).unwrap()), custom);
+        assert!(parse("zzzzzz").is_err());
+    }
+}
+
+#[test]
+fn rune_colors_keep_an_explicit_legacy_rgb_after_a_partial_edit() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    let old = r##"[rune_ninja]
+color_high = "00FF00"
+color_stack = "FFFF00" # keep
+color_unknown = "#FF8000"
+"##;
+    fs::write(&path, old).unwrap();
+    let base = Settings::parse(&path, old).unwrap();
+    assert!(base.rune_ninja.color_high.is_empty());
+    assert!(base.rune_ninja.color_stack.is_empty());
+    assert_eq!(base.rune_ninja.color_unknown, "#FF8000");
+    let mut next = base.clone();
+    next.rune_ninja.color_high = "00FF00".into();
+    let saved = save_settings(&path, &base, &next, resolve).unwrap();
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(text.contains("# keep"));
+    assert_eq!(
+        Settings::parse(&path, &text).unwrap().rune_ninja,
+        next.rune_ninja
+    );
+    let reset = save_settings(&path, &saved, &base, resolve).unwrap();
+    assert_eq!(reset.rune_ninja, base.rune_ninja);
 }
 
 #[test]
