@@ -428,8 +428,12 @@ fn layout_shift_tracker_note_edit_and_clipboard_keep_their_targets() {
     assert_eq!(targets(cx), before);
     cx.simulate_click(delete.center(), Modifiers::default());
     cx.run_until_parked();
-    snapshot.notes.clear();
-    cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot, cx)));
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.notes_cleared(std::mem::take(&mut snapshot.notes), cx);
+            view.set_snapshot(snapshot, cx)
+        })
+    });
     cx.run_until_parked();
     assert_eq!(cx.debug_bounds("map-tracker-restore-notes"), Some(delete));
     assert_eq!(targets(cx), before);
@@ -972,8 +976,8 @@ fn map_tracker_shows_mechanics_and_notes_and_emits_note_actions() {
         [
             MapTrackerEvent::EditNotes,
             MapTrackerEvent::AttachClipboardNote { run: Some(1), seq },
-            MapTrackerEvent::ClearNotes,
-        ] if seq.wrapping_sub(before) <= after.wrapping_sub(before)
+            MapTrackerEvent::ClearNotes(notes),
+        ] if *notes == snapshot.notes && seq.wrapping_sub(before) <= after.wrapping_sub(before)
     ));
     snapshot.notes.clear();
     snapshot.current = None;
