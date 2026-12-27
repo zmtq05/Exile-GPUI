@@ -1,18 +1,18 @@
 {
   "version": 2,
   "mode": "publish",
-  "request_id": "28bcc82cc612b420b32786edbc8e6baf",
-  "pr_number": 383,
-  "head_sha": "8ab0d23a4781b378e6c9cd6fe5416ed726fa262b",
-  "base_ref": "ux/bookmark-summary",
-  "base_sha": "0353563de8364f3516e3e87a870cd7578adb32d7",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `8ab0d23`\n**검토 기준:** `ux/bookmark-summary` (`0353563`)\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 1건입니다.",
+  "request_id": "c779ea37cea3119ce45face2b3f70d02",
+  "pr_number": 384,
+  "head_sha": "3e67e3f2c470948b6eddf584c4628162c320b31d",
+  "base_ref": "ux/area-picker",
+  "base_sha": "8ab0d23a4781b378e6c9cd6fe5416ed726fa262b",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `3e67e3f`\n**검토 기준:** `ux/area-picker` (`8ab0d23`)\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 1건입니다.",
   "comments": [
     {
-      "path": "crates/app/src/ui/settings_edit/search/render/conditions.rs",
-      "line": 407,
+      "path": "crates/app/src/ui/settings_window/frame.rs",
+      "line": 340,
       "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  낮은 설정 창에서는 지역 목록이 가려질 수 있습니다**\n\n48px 글꼴과 800×320 작업 영역에서 10막 탭이 두 줄로 배치되면 고정된 상단 탭과 하단 버튼만으로 팝업의 최대 높이를 초과합니다. 중앙 지역 목록에 할당할 높이가 남지 않아 스크롤로도 지역을 선택하지 못할 수 있습니다."
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  Tab으로 이동한 스위치가 하단 알림에 가려질 수 있습니다**\n\n재시작 대기나 입력 오류로 하단 적용 띠가 표시된 상태에서 Tab으로 화면 밖의 스위치에 이동하면, 자동 스크롤은 적용 띠가 차지하는 영역까지 보이는 영역으로 계산합니다. 스위치가 가려진 채 포커스를 받을 수 있어 Space나 Enter로 화면에 보이지 않는 설정을 변경할 수 있습니다."
     }
   ]
 }
