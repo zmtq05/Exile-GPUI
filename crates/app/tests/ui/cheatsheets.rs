@@ -1282,3 +1282,33 @@ fn clearing_a_built_in_avoid_cell_removes_its_rank_mark() {
             .is_none()
     );
 }
+
+#[test]
+fn retry_reads_only_the_selected_user_picture_after_a_repair() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("배신 보상.png");
+    fs::write(&path, b"corrupt").unwrap();
+    let mut app = TestAppContext::single();
+    let (_, cx) = open_with_user_sheets(
+        &mut app,
+        Game::Poe1,
+        SheetTab::VendorRecipes,
+        scan_user_sheets(dir.path()),
+    );
+    for trigger in ["cheatsheet-user-retry", "cheat-sheet-user-tab-0"] {
+        let tab = cx.debug_bounds("cheat-sheet-user-tab-0").unwrap().center();
+        cx.simulate_click(tab, Modifiers::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("cheatsheet-user-error").is_some());
+        image::RgbImage::new(80, 40).save(&path).unwrap();
+        let pos = cx.debug_bounds(trigger).expect(trigger).center();
+        cx.simulate_click(pos, Modifiers::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("cheatsheet-user-image").is_some());
+        assert!(cx.debug_bounds("cheatsheet-user-error").is_none());
+        fs::write(&path, b"broken again").unwrap();
+        let first = cx.debug_bounds("cheat-sheet-tab-배신").unwrap().center();
+        cx.simulate_click(first, Modifiers::default());
+        cx.run_until_parked();
+    }
+}
