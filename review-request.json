@@ -1,18 +1,18 @@
 {
   "version": 2,
   "mode": "publish",
-  "request_id": "c779ea37cea3119ce45face2b3f70d02",
-  "pr_number": 384,
-  "head_sha": "3e67e3f2c470948b6eddf584c4628162c320b31d",
-  "base_ref": "ux/area-picker",
-  "base_sha": "8ab0d23a4781b378e6c9cd6fe5416ed726fa262b",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `3e67e3f`\n**검토 기준:** `ux/area-picker` (`8ab0d23`)\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 1건입니다.",
+  "request_id": "f060da6ddadc256119318377bdc8e5f2",
+  "pr_number": 385,
+  "head_sha": "bc36aabedd5d1d1403ba9a6e635584e22ed9a97b",
+  "base_ref": "ux/settings-switch-focus",
+  "base_sha": "3e67e3f2c470948b6eddf584c4628162c320b31d",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `bc36aab`\n**검토 기준:** `ux/settings-switch-focus` (`3e67e3f`)\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 1건입니다.",
   "comments": [
     {
-      "path": "crates/app/src/ui/settings_window/frame.rs",
-      "line": 340,
+      "path": "crates/app/src/ui/notepad.rs",
+      "line": 1142,
       "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  Tab으로 이동한 스위치가 하단 알림에 가려질 수 있습니다**\n\n재시작 대기나 입력 오류로 하단 적용 띠가 표시된 상태에서 Tab으로 화면 밖의 스위치에 이동하면, 자동 스크롤은 적용 띠가 차지하는 영역까지 보이는 영역으로 계산합니다. 스위치가 가려진 채 포커스를 받을 수 있어 Space나 Enter로 화면에 보이지 않는 설정을 변경할 수 있습니다."
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  긴 알람 이름이 툴팁에서도 잘릴 수 있습니다**\n\n큰 글꼴이나 좁은 게임 창에서 알람 이름과 여백의 너비가 창보다 크면, 새 이름 툴팁도 줄바꿈이나 창 너비 제한 없이 한 줄로 표시됩니다. 목록에서 잘린 이름을 마우스로 확인하더라도 끝부분까지 확인하지 못할 수 있습니다."
     }
   ]
 }
