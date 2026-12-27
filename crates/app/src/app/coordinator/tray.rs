@@ -2,7 +2,7 @@ use std::time::Instant;
 
 use exile_core::settings::MapTrackerSettings;
 use exile_platform::{
-    instance::{open_folder, reveal_file_or_folder},
+    instance::{message_box, open_folder, reveal_file_or_folder},
     keys::last_input_age,
 };
 use gpui::AsyncApp;
@@ -18,7 +18,7 @@ use crate::{
         windows::calibration_notice,
     },
     copy::notice,
-    session::{NoticeLevel, UiNotice},
+    session::NoticeLevel,
     tray::{Tray, TrayCommand, TrayFacts, TrayState},
     ui::settings_window::SettingsSection,
 };
@@ -41,6 +41,20 @@ fn cancel_map_tracker_open_for_pause<W>(
         slot.cancel_queued();
     }
     hidden
+}
+
+fn open_tray_folder(
+    cx: &AsyncApp,
+    failure: &'static str,
+    open: impl FnOnce() -> Result<(), String> + Send + 'static,
+) {
+    cx.background_executor()
+        .spawn(async move {
+            if open().is_err() {
+                message_box(failure);
+            }
+        })
+        .detach();
 }
 
 impl Coordinator {
@@ -148,22 +162,17 @@ impl Coordinator {
                 self.open_settings(cx, self.settings_door.last_section(), None);
             }
             TrayCommand::OpenSettingsFolder => {
-                if open_folder(&self.dirs.home).is_err() {
-                    self.windows.notices.push(UiNotice::new(
-                        "open-folder",
-                        "설정 폴더를 열지 못했습니다",
-                        NoticeLevel::Error,
-                    ));
-                }
+                let home = self.dirs.home.clone();
+                open_tray_folder(cx, notice::SETTINGS_FOLDER_OPEN_FAILED, move || {
+                    open_folder(&home)
+                });
             }
             TrayCommand::OpenMapRunsFolder => {
-                if reveal_file_or_folder(&self.map.runs_file, &self.dirs.game_home).is_err() {
-                    self.windows.notices.push(UiNotice::new(
-                        "open-map-folder",
-                        "맵 기록 폴더를 열지 못했습니다",
-                        NoticeLevel::Error,
-                    ));
-                }
+                let file = self.map.runs_file.clone();
+                let fallback = self.dirs.game_home.clone();
+                open_tray_folder(cx, notice::MAP_FOLDER_OPEN_FAILED, move || {
+                    reveal_file_or_folder(&file, &fallback)
+                });
             }
             TrayCommand::Calibrate => {
                 if self.attached.is_none() {
