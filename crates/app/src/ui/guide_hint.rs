@@ -656,25 +656,45 @@ impl GuideHintWindow {
         } else {
             target.hint_scale
         };
+        let mut low = 0;
+        let mut high = target.client.height;
         let mut height = 0;
-        loop {
-            let plan = picture_column_rect(
+        let mut best = None;
+        while low < high {
+            if let Some(mut plan) = picture_column_rect(
                 target.client,
                 target.guide,
                 layouts,
                 percent as f32 / 100.,
                 sizes,
                 height as f32,
-            )?;
-            // 키 줄이 늘면 그림이 작아져 한 줄에 들어가는 칸도 줄어들 수 있다.
-            let needed = keys.map_or(0, |(count, size)| {
-                key_grid(plan.rect.width, count, size).height
-            });
-            if needed <= height {
-                return Some(plan);
+            ) {
+                let needed = keys.map_or(0, |(count, size)| {
+                    key_grid(plan.rect.width, count, size).height
+                });
+                if needed == height {
+                    return Some(plan);
+                }
+                // 보통은 필요한 높이로 한 번만 다시 배치한다.
+                if needed > height {
+                    low = height + 1;
+                    height = if needed < high {
+                        needed
+                    } else {
+                        low.midpoint(high)
+                    };
+                    continue;
+                }
+                // 그림 폭에 맞춰 안내 글자까지 작아졌다면 남는 높이를 그림에 돌려준다.
+                let extra = height - needed;
+                plan.rect.height -= extra;
+                plan.rect.y = plan.rect.y.saturating_add((extra / 2) as i32);
+                best = Some(plan);
             }
-            height = needed;
+            high = height;
+            height = low.midpoint(high);
         }
+        best
     }
 
     fn key_rows(cx: &mut AsyncApp, count: usize) -> Option<(usize, u8)> {
@@ -1210,6 +1230,24 @@ mod tests {
             layout_scale: 50,
             hint_scale: 100,
         };
+        let sizes = pictures.sizes();
+        let large = GuideHintWindow::plan(
+            &sizes,
+            true,
+            Some((pictures.key_count(), 48)),
+            HintTarget {
+                layout_scale: 100,
+                ..target
+            },
+        )
+        .unwrap();
+        let keys = key_grid(large.rect.width, pictures.key_count(), 48);
+        let shown = sizes.iter().map(|size| size.1).sum::<f32>() * large.factor
+            + large.gap * sizes.len() as f32
+            + keys.height as f32;
+        assert_eq!(large.rect.height, shown.round() as u32, "{large:?}");
+        assert!(large.rect.width > 160, "{large:?}");
+
         let mut app = TestAppContext::single();
         theme::install_test_theme(&app, "Malgun Gothic", 14);
         let row = Some((pictures.key_count(), 14));
