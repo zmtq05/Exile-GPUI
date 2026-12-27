@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "e23a7960bc3c29849f8fcb84b40f4053",
-  "pr_number": 413,
-  "head_sha": "b560261f1f1969c2157ff27bed16926cbf644798",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `b560261`\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다. 실험 설계와 보고된 수치의 계산은 검토했지만, 원본 세션 기록이나 실험 결과를 독립 재현하지 않았습니다.",
+  "request_id": "45dba5d40c3d38f6e625692b88464c5b",
+  "pr_number": 414,
+  "head_sha": "db1b959a1a8a9b8334b456699230b822eb075c1a",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `db1b959`\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다. 기존 레벨 알림 및 선택 동작이 유지되는 것을 확인했습니다. 벤치마크 속도 향상 배수는 독립 재현하지 않았습니다.",
   "comments": []
 }
