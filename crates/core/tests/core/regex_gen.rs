@@ -755,3 +755,29 @@ fn lilly_targets_cover_every_act_and_class_but_not_skipped_or_unsold_gems() {
     assert!(!targets.contains(&other));
     assert_eq!(targets.len(), all.len() - 2);
 }
+
+#[test]
+fn lilly_targets_follow_vendor_edits_without_replanning() {
+    let mut pack = pack();
+    let (slot, pob) = first_set(&pack);
+    let plan = acquire::plan(&slot, &pob, &pack);
+    let mut complete = plan.clone();
+    for (i, gem) in complete.gems.values_mut().enumerate() {
+        gem.acquired = i.is_multiple_of(2);
+        gem.skipped = !gem.acquired;
+    }
+    assert!(complete.lilly_targets(&pack).is_empty());
+
+    let all = plan.lilly_targets(&pack);
+    assert!(all.len() > 2 && all.is_sorted());
+
+    let rewards = &mut pack.vendor.as_mut().unwrap().rewards;
+    let row = |id: &GemId| rewards.iter().find(|r| &r.gem == id).unwrap().clone();
+    *rewards = vec![row(&all[1]), row(&all[0]), row(&all[1])];
+    assert_eq!(plan.lilly_targets(&pack), all[..2]);
+
+    pack.vendor.as_mut().unwrap().rewards.clear();
+    assert!(plan.lilly_targets(&pack).is_empty());
+    pack.vendor = None;
+    assert!(plan.lilly_targets(&pack).is_empty());
+}

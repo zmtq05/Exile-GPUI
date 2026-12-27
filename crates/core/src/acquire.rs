@@ -203,15 +203,26 @@ impl BuildPlan {
     /// limits, chosen acts and reward capacity do not apply; skipped and acquired
     /// gems stay out, and drop-only gems (no vendor row) are left out.
     pub fn lilly_targets(&self, pack: &DataPack) -> Vec<GemId> {
-        let Some(vendor) = &pack.vendor else {
+        let Some(vendor) = pack.vendor.as_ref().filter(|v| !v.rewards.is_empty()) else {
             return Vec::new();
         };
-        let sold: BTreeSet<_> = vendor.rewards.iter().map(|reward| &reward.gem).collect();
-        self.gems
+        let mut wanted = self
+            .gems
             .iter()
-            .filter(|(id, gem)| !gem.skipped && !gem.acquired && sold.contains(id))
-            .map(|(id, _)| id.clone())
-            .collect()
+            .filter(|(_, gem)| !gem.skipped && !gem.acquired)
+            .map(|(id, _)| id)
+            .peekable();
+        if wanted.peek().is_none() {
+            return Vec::new();
+        }
+        let sold = pack.indexes().vendor_gems.get_or_init(|| {
+            // 직업과 막마다 같은 젬이 반복되므로 중복을 없앤 뒤 ID를 복사한다.
+            let mut sold: Vec<_> = vendor.rewards.iter().map(|row| &row.gem).collect();
+            sold.sort_unstable();
+            sold.dedup();
+            sold.into_iter().cloned().collect()
+        });
+        wanted.filter(|id| sold.contains(*id)).cloned().collect()
     }
 }
 
