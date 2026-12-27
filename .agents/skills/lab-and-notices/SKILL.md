@@ -1,6 +1,6 @@
 ---
 name: lab-and-notices
-description: "Model-check Exile-GPUI Lab import, room tracking, guide-copy notices, and search-template reload ordering with TLA+/TLC. Use when changing Lab import tokens or snapshots, NoticeQueue reconciliation, or watcher and calibration template reloads."
+description: "TLC for Lab import tokens and snapshots, room tracking, NoticeQueue reconciliation and watcher/calibration template reloads."
 ---
 
 # Lab, Notices, and Template Reloads
