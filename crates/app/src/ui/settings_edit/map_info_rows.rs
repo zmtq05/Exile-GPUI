@@ -60,9 +60,7 @@ impl SettingsWindow {
             .iter()
             .filter(|rule| effective_danger(rule, overrides) != rule.default_danger)
             .count();
-        let count_label = |n: usize| format!("변경한 위험도 {n}개");
-        let count = count_label(customized);
-        let selector = format!("settings-map_info-override-count:{count}");
+        let selector = format!("settings-map_info-override-count:변경한 위험도 {customized}개");
         let search = div()
             .flex()
             .flex_shrink_0()
@@ -79,9 +77,14 @@ impl SettingsWindow {
                     .gap(theme.px(6., scale))
                     .debug_selector(|| "settings-map_info-override-count".into())
                     .child(changed_dot())
-                    .child(widgets::stable_label(
-                        widgets::settings_secondary(count_label(game_rules.len()), theme, scale),
-                        widgets::settings_secondary(count, theme, scale),
+                    .child(widgets::settings_secondary_box(
+                        div()
+                            .flex()
+                            .child("변경한 위험도 ")
+                            .child(widgets::stable_count(customized, game_rules.len()))
+                            .child("개"),
+                        theme,
+                        scale,
                     )),
             );
         let hint = widgets::input_hint(

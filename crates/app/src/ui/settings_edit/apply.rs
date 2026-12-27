@@ -131,14 +131,13 @@ impl SettingsWindow {
         };
         let control = widgets::settings_control_content(
             widgets::stable_label(
+                saving,
+                div()
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .child(status::RESTARTING),
                 div()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(action::RESTART_TO_APPLY),
-                if saving {
-                    status::RESTARTING
-                } else {
-                    action::RESTART_TO_APPLY
-                },
             ),
             button_kind(enabled, true),
             theme,

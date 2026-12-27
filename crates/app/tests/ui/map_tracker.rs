@@ -358,6 +358,25 @@ fn layout_shift_tracker_tabs_stay_under_the_pointer() {
 }
 
 #[test]
+fn layout_shift_tracker_tabs_stay_fixed_as_the_history_gains_a_digit() {
+    let mut app = TestAppContext::single();
+    let mut snapshot = active_snapshot();
+    let run = snapshot.recent_runs[0].clone();
+    snapshot.recent_runs.resize(9, run.clone());
+    let (view, cx) = open(&mut app, snapshot.clone());
+    let tabs = |cx: &mut VisualTestContext| {
+        ["map-tracker-tab-recent", "map-tracker-tab-maps"].map(|id| cx.debug_bounds(id).unwrap())
+    };
+    let before = tabs(cx);
+    assert!(cx.debug_bounds("최근 9/9").is_some());
+    snapshot.recent_runs.push(run);
+    cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot, cx)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("최근 10/10").is_some());
+    assert_eq!(tabs(cx), before);
+}
+
+#[test]
 fn layout_shift_tracker_other_filters_stay_in_place_after_finishing() {
     let mut app = TestAppContext::single();
     let mut snapshot = active_snapshot();

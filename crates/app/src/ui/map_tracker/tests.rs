@@ -931,6 +931,73 @@ fn layout_shift_tracker_filter_preserves_short_history_with_day_headers() {
 }
 
 #[test]
+fn layout_shift_tracker_repeated_day_groups_keep_unfiltered_height_at_each_scale() {
+    for scale in [1., 1.25, 1.5] {
+        let mut app = TestAppContext::single();
+        let today = "2026-12-19T22:31:00+09:00";
+        let yesterday = "2026-12-18T14:59:00Z";
+        let run = |started_at: &str, deaths, note: &str| MapRunRecord {
+            started_at: started_at.into(),
+            deaths,
+            note: note.into(),
+            ..completed_run()
+        };
+        let (view, cx) = open(
+            &mut app,
+            MapTrackerSnapshot {
+                recent_runs: vec![
+                    run(today, 1, ""),
+                    run(yesterday, 1, ""),
+                    run(today, 1, ""),
+                    run("2026-12-17T21:00:00+09:00", 0, "보스"),
+                    run("invalid", 0, "제단"),
+                ],
+                ..Default::default()
+            },
+        );
+        cx.simulate_scale_factor_change(scale);
+        cx.simulate_resize(size(px(432. / scale), px(640. / scale)));
+        view.update(cx, |view, cx| {
+            view.now = || SystemTime::UNIX_EPOCH + Duration::from_secs(1_797_688_800);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let bounds = |cx: &mut VisualTestContext| {
+            [
+                "map-tracker-runs",
+                "map-tracker-actions",
+                "map-tracker-panel",
+            ]
+            .map(|id| cx.debug_bounds(id).unwrap())
+        };
+        let before = bounds(cx);
+        let middle = cx.debug_bounds("map-tracker-run-1").unwrap();
+        let repeated = cx.debug_bounds("map-tracker-run-2").unwrap();
+        assert!(repeated.top() > middle.bottom());
+        assert_eq!(
+            before[0].bottom(),
+            cx.debug_bounds("map-tracker-run-4").unwrap().bottom()
+        );
+        click(cx, "map-tracker-deaths-only");
+        assert_eq!(bounds(cx), before, "scale={scale}");
+        assert_eq!(cx.debug_bounds("map-tracker-run-2"), Some(repeated));
+        assert!(cx.debug_bounds("이전").is_none());
+        click(cx, "map-tracker-notes-only");
+        assert_eq!(bounds(cx), before, "scale={scale}");
+        assert!(cx.debug_bounds("조건에 맞는 기록 없음").is_some());
+        click(cx, "map-tracker-deaths-only");
+        assert_eq!(bounds(cx), before, "scale={scale}");
+        assert!(cx.debug_bounds("이전").is_none());
+        assert_eq!(
+            cx.debug_bounds("map-tracker-run-0").unwrap().top(),
+            before[0].top()
+        );
+        click(cx, "map-tracker-notes-only");
+        assert_eq!(bounds(cx), before, "scale={scale}");
+    }
+}
+
+#[test]
 fn recent_runs_show_start_times_under_one_header_per_korean_day() {
     let mut app = TestAppContext::single();
     let run = |started_at: &str| MapRunRecord {

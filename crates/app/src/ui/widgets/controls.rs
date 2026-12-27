@@ -12,17 +12,73 @@ pub(crate) fn selected_label(el: Div, theme: &Theme) -> Div {
         .font_weight(FontWeight::SEMIBOLD)
 }
 
-/// 가장 긴 문구로 자리를 잡고, 상태에 따라 바뀌는 문구를 그 가운데 그린다.
-pub(crate) fn stable_label(reference: impl IntoElement, label: impl IntoElement) -> Div {
+// 같은 격자 칸에서 숨은 문구도 너비와 높이 계산에 참여한다.
+fn label_stack() -> Div {
     div()
-        .relative()
-        .flex()
+        .grid()
+        .grid_cols_max_content(1)
+        .grid_rows_max_content(1)
         .flex_shrink_0()
+        .whitespace_nowrap()
+}
+
+fn label_layer(visible: bool, content: impl IntoElement) -> Div {
+    div()
+        .row_start(1)
+        .col_start(1)
+        .flex()
         .items_center()
         .justify_center()
-        .whitespace_nowrap()
-        .child(div().invisible().child(reference))
-        .child(div().absolute().child(label))
+        .when(!visible, |el| el.invisible())
+        .child(content)
+}
+
+pub(crate) fn stable_label(
+    show_first: bool,
+    first: impl IntoElement,
+    second: impl IntoElement,
+) -> Div {
+    label_stack()
+        .child(label_layer(show_first, first))
+        .child(label_layer(!show_first, second))
+}
+
+fn count_columns(
+    value: usize,
+    limit: usize,
+    align_left: bool,
+) -> impl Iterator<Item = [(&'static str, bool); 10]> {
+    let width = limit.to_string().len();
+    let digits = if align_left {
+        format!("{value:<width$}")
+    } else {
+        format!("{value:width$}")
+    };
+    digits.into_bytes().into_iter().map(|active| {
+        ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
+            .map(|digit| (digit, digit.as_bytes()[0] == active))
+    })
+}
+
+/// 비례폭 글꼴과 숫자 조합에 관계없이 각 자리에 가장 넓은 숫자만큼 확보한다.
+pub(crate) fn stable_count(value: usize, limit: usize) -> Div {
+    count_field(value, limit, false)
+}
+
+/// 분자와 분모를 빗금에 붙이고, 빈 자리는 양쪽 끝에 둔다.
+pub(crate) fn stable_fraction(value: usize, total: usize, limit: usize) -> Div {
+    stable_count(value, limit)
+        .child("/")
+        .child(count_field(total, limit, true))
+}
+
+fn count_field(value: usize, limit: usize, align_left: bool) -> Div {
+    div()
+        .flex()
+        .flex_shrink_0()
+        .children(count_columns(value, limit, align_left).map(|choices| {
+            label_stack().children(choices.map(|(digit, visible)| label_layer(visible, digit)))
+        }))
 }
 
 /// 부품이 놓인 바탕. 설정 창은 불투명하고, 오버레이의 면은 오버레이 불투명도를 따른다(R2).
@@ -755,6 +811,76 @@ pub(crate) fn key_combo(label: &str, theme: &Theme, scale: f32) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn layout_shift_count_reserves_every_digit_and_paints_only_the_value() {
+        for (value, limit, align_left, expected) in [
+            (0, 0, false, "0"),
+            (9, 10, false, " 9"),
+            (9, 10, true, "9 "),
+            (10, 10, true, "10"),
+            (19, 100, false, " 19"),
+            (100, 100, false, "100"),
+        ] {
+            let mut visible = String::new();
+            for column in count_columns(value, limit, align_left) {
+                assert_eq!(column.map(|(digit, _)| digit).concat(), "0123456789");
+                let shown = column
+                    .into_iter()
+                    .filter_map(|(digit, on)| on.then_some(digit))
+                    .collect::<String>();
+                assert!(shown.len() <= 1);
+                visible.push_str(if shown.is_empty() { " " } else { &shown });
+            }
+            assert_eq!(visible, expected);
+        }
+    }
+
+    #[test]
+    fn layout_shift_label_fits_both_states_regardless_of_order() {
+        use gpui::{Context, TestAppContext, Window, px};
+
+        struct Labels;
+        impl Render for Labels {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let short = || div().w(px(36.)).h(px(18.)).bg(gpui::red());
+                let long = || div().w(px(88.)).h(px(24.)).bg(gpui::blue());
+                let row = |label: Div, id: &'static str| {
+                    div().flex().child(label).child(
+                        div()
+                            .w(px(10.))
+                            .h(px(10.))
+                            .debug_selector(move || id.into()),
+                    )
+                };
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(row(stable_label(false, short(), long()), "after-long"))
+                    .child(row(stable_label(true, short(), long()), "after-short"))
+            }
+        }
+        let mut app = TestAppContext::single();
+        let (_, cx) = app.add_window_view(|_, _| Labels);
+        cx.run_until_parked();
+        let first = cx.debug_bounds("after-long").unwrap();
+        let second = cx.debug_bounds("after-short").unwrap();
+        assert_eq!(first.left(), px(88.));
+        assert_eq!(second.left(), first.left());
+        assert_eq!(second.top() - first.top(), px(24.));
+        cx.update(|window, _| {
+            let painted = window.painted_quads();
+            for (color, x, y) in [(gpui::blue(), 0., 0.), (gpui::red(), 26., 27.)] {
+                let positions: Vec<_> = painted
+                    .iter()
+                    .filter(|quad| quad.background == gpui::Background::from(color))
+                    .map(|quad| (quad.bounds.origin.x.as_f32(), quad.bounds.origin.y.as_f32()))
+                    .collect();
+                let scale = window.scale_factor();
+                assert_eq!(positions, [(x * scale, y * scale)]);
+            }
+        });
+    }
 
     fn theme(overlay_opacity: u8) -> Theme {
         Theme::new(

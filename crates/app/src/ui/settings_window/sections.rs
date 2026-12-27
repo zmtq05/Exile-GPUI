@@ -715,13 +715,13 @@ impl SettingsWindow {
         ));
         let copy_label = "진단 정보 복사";
         let copied = self.diagnostics_feedback.copied();
-        let feedback = if copied {
+        let feedback = widgets::stable_label(
+            copied,
             div()
                 .text_color(theme.colors.positive_text)
-                .child(status::COPIED)
-        } else {
-            div().child(copy_label)
-        };
+                .child(status::COPIED),
+            copy_label,
+        );
         let diagnostics = widgets::settings_card_row(theme, scale).child(
             div()
                 .flex()
@@ -735,7 +735,7 @@ impl SettingsWindow {
                         })
                         .child(Self::bind_button(
                             widgets::settings_control_content(
-                                widgets::stable_label(copy_label, feedback),
+                                feedback,
                                 ButtonKind::Normal,
                                 theme,
                                 scale,

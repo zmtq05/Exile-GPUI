@@ -6,8 +6,8 @@ use exile_core::{
     game::Game,
     geometry::{PhysicalRect, physical_height_ceil},
     map_tracker::{
-        LeagueMechanic, MapAreaStat, MapNote, MapRunRecord, MapSessionStats, MapTrackerSnapshot,
-        RunDay, estimated_waystone_tier, mechanic_stats, run_time_label,
+        LeagueMechanic, MAX_RECENT_RUNS, MapAreaStat, MapNote, MapRunRecord, MapSessionStats,
+        MapTrackerSnapshot, RunDay, estimated_waystone_tier, mechanic_stats, run_time_label,
     },
     settings::OverlayKind,
     timer::format_time,
@@ -317,14 +317,6 @@ impl MapTrackerView {
             )
     }
 
-    fn visible_runs(&self) -> impl Iterator<Item = &MapRunRecord> + Clone {
-        let area = current_area(&self.snapshot);
-        self.snapshot
-            .recent_runs
-            .iter()
-            .filter(move |run| self.filters.matches(run, area))
-    }
-
     fn notes_row(&self, theme: &Theme, scale: f32, cx: &Context<Self>) -> Div {
         let notes = &self.snapshot.notes;
         let run = current_run(&self.snapshot);
@@ -376,46 +368,38 @@ impl MapTrackerView {
                 scale,
                 cx,
             ))
-            .map(|row| match self.clear_notes_button(theme, scale, cx) {
-                Some(button) => row.child(button),
-                None => row.child(
-                    widgets::button(action::REVERT, ButtonKind::Normal, theme, scale).invisible(),
-                ),
-            })
+            .child(self.clear_notes_button(theme, scale, cx))
     }
 
     /// 지우고 나면 같은 자리에서 되돌린다.
-    fn clear_notes_button(
-        &self,
-        theme: &Theme,
-        scale: f32,
-        cx: &Context<Self>,
-    ) -> Option<Stateful<Div>> {
+    fn clear_notes_button(&self, theme: &Theme, scale: f32, cx: &Context<Self>) -> Stateful<Div> {
         let clears = !self.snapshot.notes.is_empty();
-        if !clears && self.cleared_notes.is_empty() {
-            return None;
-        }
-        let (text, id) = if clears {
-            (action::DELETE, "map-tracker-clear-notes")
+        let visible = clears || !self.cleared_notes.is_empty();
+        let id = if clears {
+            "map-tracker-clear-notes"
         } else {
-            (action::REVERT, "map-tracker-restore-notes")
+            "map-tracker-restore-notes"
         };
-        Some(
-            note_button_look("", id, theme, scale)
-                .child(widgets::stable_label(action::REVERT, text))
-                .pressable(
-                    id,
-                    true,
-                    cx.listener(|view, _, _, cx| {
-                        cx.emit(if view.snapshot.notes.is_empty() {
-                            MapTrackerEvent::RestoreNotes(view.cleared_notes.clone())
-                        } else {
-                            view.cleared_notes.clone_from(&view.snapshot.notes);
-                            MapTrackerEvent::ClearNotes
-                        });
-                    }),
-                ),
-        )
+        widgets::button("", ButtonKind::Normal, theme, scale)
+            .child(widgets::stable_label(
+                clears,
+                action::DELETE,
+                action::REVERT,
+            ))
+            .when(visible, |button| button.debug_selector(move || id.into()))
+            .when(!visible, |button| button.invisible())
+            .pressable(
+                id,
+                visible,
+                cx.listener(|view, _, _, cx| {
+                    cx.emit(if view.snapshot.notes.is_empty() {
+                        MapTrackerEvent::RestoreNotes(view.cleared_notes.clone())
+                    } else {
+                        view.cleared_notes.clone_from(&view.snapshot.notes);
+                        MapTrackerEvent::ClearNotes
+                    });
+                }),
+            )
     }
 }
 
@@ -696,13 +680,54 @@ fn session_totals(
 }
 
 const DAY_PADDING: f32 = 6.;
+const RUN_HEIGHT: f32 = 30.;
 
-fn day_header(day: RunDay, theme: &Theme, scale: f32) -> Div {
-    label(day.label())
-        .pt(theme.px(DAY_PADDING, scale))
-        .text_size(theme.px(theme::TEXT_SUB, scale))
-        .font_weight(FontWeight::BOLD)
-        .text_color(theme.colors.muted_text)
+enum RecentRow<'a> {
+    Day(RunDay),
+    Run(usize, &'a MapRunRecord),
+}
+
+impl RecentRow<'_> {
+    fn height(&self, theme: &Theme, scale: f32) -> gpui::Pixels {
+        match self {
+            Self::Day(_) => theme.px(theme::LINE_HEIGHT, scale) + theme.px(DAY_PADDING, scale),
+            Self::Run(..) => theme.px(RUN_HEIGHT, scale),
+        }
+    }
+
+    fn render(self, stats: &MapSessionStats, theme: &Theme, scale: f32) -> gpui::AnyElement {
+        let height = self.height(theme, scale);
+        match self {
+            Self::Day(day) => label(day.label())
+                .h(height)
+                .flex()
+                .flex_col()
+                .justify_end()
+                .text_size(theme.px(theme::TEXT_SUB, scale))
+                .font_weight(FontWeight::BOLD)
+                .text_color(theme.colors.muted_text)
+                .into_any_element(),
+            Self::Run(idx, run) => run_row(idx, run, stats, theme, scale)
+                .h(height)
+                .into_any_element(),
+        }
+    }
+}
+
+/// 한 날짜뿐이면 머리글을 생략한다. 입력 순서대로 날짜가 바뀔 때마다 새 묶음을 연다.
+fn recent_rows<'a>(
+    runs: impl Iterator<Item = (RunDay, &'a MapRunRecord)> + Clone,
+) -> impl Iterator<Item = RecentRow<'a>> {
+    let mut days = runs.clone().map(|(day, _)| day);
+    let multiple_days = days
+        .next()
+        .is_some_and(|first| days.any(|day| day != first));
+    let mut previous = None;
+    runs.enumerate().flat_map(move |(idx, (day, run))| {
+        let header =
+            (multiple_days && previous.replace(day) != Some(day)).then_some(RecentRow::Day(day));
+        header.into_iter().chain([RecentRow::Run(idx, run)])
+    })
 }
 
 fn delta_color(diff: i64, theme: &Theme) -> gpui::Rgba {
@@ -713,7 +738,6 @@ fn delta_color(diff: i64, theme: &Theme) -> gpui::Rgba {
     }
 }
 
-const RUN_HEIGHT: f32 = 30.;
 const FOOTER_TOP: f32 = 8.;
 const FOOTER_BOTTOM: f32 = 12.;
 
@@ -805,7 +829,6 @@ fn run_row(
         .flex()
         .items_center()
         .gap(theme.px(8., scale))
-        .h(theme.px(RUN_HEIGHT, scale))
         .flex_shrink_0()
         .child(
             label(format!("{:02}", idx + 1))
@@ -966,16 +989,19 @@ impl Render for MapTrackerView {
         let scale = window.scale_factor();
         let theme = &cx.global::<Theme>().for_overlay(OverlayKind::MapTracker);
         let stats = &self.snapshot.stats;
-        let visible_runs = self.visible_runs();
-        let run_count = visible_runs.clone().count();
         let today = (self.now)();
-        let mut days = visible_runs
-            .clone()
-            .map(|run| RunDay::of(&run.started_at, today));
-        let multiple_days = days
-            .next()
-            .is_some_and(|first| days.any(|day| day != first));
-        let mut shown_day = None;
+        let dated_runs: Vec<_> = self
+            .snapshot
+            .recent_runs
+            .iter()
+            .map(|run| (RunDay::of(&run.started_at, today), run))
+            .collect();
+        let area = current_area(&self.snapshot);
+        let visible_runs = dated_runs
+            .iter()
+            .copied()
+            .filter(|(_, run)| self.filters.matches(run, area));
+        let run_count = visible_runs.clone().count();
         let mechanics = mechanic_stats(&self.snapshot.recent_runs);
         if self.hold.is_animating(cx.background_executor().now()) {
             window.request_animation_frame();
@@ -1014,20 +1040,27 @@ impl Render for MapTrackerView {
                 }),
             )
         };
-        let tab = |text: SharedString, id: &'static str, choice: HistoryTab| {
-            let selector = text.to_string();
+        let tab = |id: &'static str, choice: HistoryTab| {
+            let (selector, content) = match choice {
+                HistoryTab::Recent => {
+                    let total = self.snapshot.recent_runs.len();
+                    (
+                        format!("최근 {run_count}/{total}"),
+                        div().flex().child("최근 ").child(widgets::stable_fraction(
+                            run_count,
+                            total,
+                            MAX_RECENT_RUNS,
+                        )),
+                    )
+                }
+                HistoryTab::Maps => ("맵별".to_owned(), div().child("맵별")),
+            };
             div()
                 .flex_shrink_0()
                 .debug_selector(move || selector)
                 .child(
                     widgets::filter_chip_content(
-                        match choice {
-                            HistoryTab::Recent => {
-                                let total = self.snapshot.recent_runs.len();
-                                widgets::stable_label(format!("최근 {total}/{total}"), text)
-                            }
-                            HistoryTab::Maps => div().child(text),
-                        },
+                        content,
                         widgets::ChipState::on(self.tab == choice),
                         true,
                         widgets::Surface::Overlay,
@@ -1133,13 +1166,8 @@ impl Render for MapTrackerView {
                         div()
                             .flex()
                             .flex_shrink_0()
-                            .child(tab(
-                                format!("최근 {run_count}/{}", self.snapshot.recent_runs.len())
-                                    .into(),
-                                "map-tracker-tab-recent",
-                                HistoryTab::Recent,
-                            ))
-                            .child(tab("맵별".into(), "map-tracker-tab-maps", HistoryTab::Maps)),
+                            .child(tab("map-tracker-tab-recent", HistoryTab::Recent))
+                            .child(tab("map-tracker-tab-maps", HistoryTab::Maps)),
                     )
                     .child(div().flex_1())
                     .when(recent, |row| {
@@ -1248,23 +1276,11 @@ impl Render for MapTrackerView {
             .flex_1()
             .when(self.tab == HistoryTab::Recent, |list| {
                 // 필터가 기록을 줄여도 창 높이와 바닥줄 위치는 필터 전 목록을 기준으로 한다.
-                list.when(run_count < self.snapshot.recent_runs.len(), |list| {
-                    let runs = &self.snapshot.recent_runs;
-                    let headers = runs
-                        .windows(2)
-                        .filter(|pair| {
-                            RunDay::of(&pair[0].started_at, today)
-                                != RunDay::of(&pair[1].started_at, today)
-                        })
-                        .count();
-                    let header_height = if headers > 0 {
-                        (theme.px(theme::LINE_HEIGHT, scale) + theme.px(DAY_PADDING, scale))
-                            * (headers + 1) as f32
-                    } else {
-                        gpui::px(0.)
-                    };
-                    list.flex_initial()
-                        .h(theme.px(RUN_HEIGHT, scale) * runs.len() as f32 + header_height)
+                list.when(run_count < dated_runs.len(), |list| {
+                    let height: gpui::Pixels = recent_rows(dated_runs.iter().copied())
+                        .map(|row| row.height(theme, scale))
+                        .sum();
+                    list.flex_initial().h(height)
                 })
                 .when(run_count == 0, |list| {
                     list.child(if self.snapshot.recent_runs.is_empty() {
@@ -1276,15 +1292,7 @@ impl Render for MapTrackerView {
                             * 0.5)
                     })
                 })
-                .children(visible_runs.enumerate().flat_map(|(idx, run)| {
-                    let day = RunDay::of(&run.started_at, today);
-                    let header = (multiple_days && shown_day.replace(day) != Some(day))
-                        .then(|| day_header(day, theme, scale));
-                    header
-                        .into_iter()
-                        .map(IntoElement::into_any_element)
-                        .chain([run_row(idx, run, stats, theme, scale).into_any_element()])
-                }))
+                .children(recent_rows(visible_runs).map(|row| row.render(stats, theme, scale)))
             })
             .when(self.tab == HistoryTab::Maps, |list| {
                 if history.is_empty() {

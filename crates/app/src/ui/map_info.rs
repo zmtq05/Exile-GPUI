@@ -512,15 +512,12 @@ impl Render for MapInfoView {
                 )
             })
             .when(can_filter_mods, |risk| {
-                let all: SharedString = format!("모든 모드 ({})", report.mods.len()).into();
-                let label: SharedString = if compact {
-                    all.clone()
-                } else {
-                    "위험 모드만".into()
-                };
+                let all = format!("모든 모드 ({})", report.mods.len());
+                let danger = "위험 모드만";
+                let label = if compact { all.clone() } else { danger.into() };
                 risk.child(
                     widgets::button("", ButtonKind::Normal, theme, scale)
-                        .child(widgets::stable_label(all, label.clone()))
+                        .child(widgets::stable_label(compact, all, danger))
                         .debug_selector(move || format!("map-info-toggle-mods:{label}"))
                         .pressable(
                             "map-info-toggle-mods",
