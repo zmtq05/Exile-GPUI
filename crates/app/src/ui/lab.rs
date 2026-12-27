@@ -55,6 +55,14 @@ pub(crate) struct Snapshot {
 }
 
 impl Snapshot {
+    fn poelab_label(&self) -> &'static str {
+        match self.availability {
+            Availability::Missing => "Poelab 열기 (오늘 배치도 필요)",
+            Availability::ImageOnly => "Poelab 열기 (배치도만 표시)",
+            Availability::Tracking => "Poelab 열기 (위치 추적 가능)",
+        }
+    }
+
     pub(crate) fn new(
         image: Option<Arc<RenderImage>>,
         compass: Option<&Compass>,
@@ -112,20 +120,21 @@ impl Snapshot {
     }
 }
 
-struct PoelabHint(&'static str);
+struct PoelabHint(gpui::Entity<LabView>);
 
 impl Render for PoelabHint {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
         let theme = &cx.global::<Theme>().for_overlay(OverlayKind::Lab);
+        let label = self.0.read(cx).snapshot.poelab_label();
         // 툴팁은 루트 뷰 바깥 레이어에서 그려지므로 글꼴을 직접 지정한다.
         widgets::panel(theme, scale)
             .font(theme.font())
-            .debug_selector(|| "lab-poelab-hint".into())
+            .debug_selector(move || format!("lab-poelab-hint:{label}"))
             .text_size(theme.px(theme::TEXT_SUB, scale))
             .text_color(theme.colors.muted_text)
             .whitespace_nowrap()
-            .child(self.0)
+            .child(label)
     }
 }
 
@@ -142,24 +151,21 @@ impl Render for LabView {
         let theme = &cx.global::<Theme>().for_overlay(OverlayKind::Lab);
         let dpi = window.scale_factor();
         let scale = self.physical_width as f32 / lab::LAYOUT_WIDTH / dpi;
-        let (icon_color, mark, status, label) = match self.snapshot.availability {
+        let (icon_color, mark, status) = match self.snapshot.availability {
             Availability::Missing => (
                 theme::LAB_MISSING,
                 widgets::Icon::Close,
                 "lab-status-missing",
-                "오늘 배치도 필요 · Poelab 열기",
             ),
             Availability::ImageOnly => (
                 theme::LAB_IMAGE_ONLY,
                 widgets::Icon::Minus,
                 "lab-status-image",
-                "배치도만 표시 · Poelab 열기",
             ),
             Availability::Tracking => (
                 theme::LAB_TRACKING,
                 widgets::Icon::Check,
                 "lab-status-tracking",
-                "위치 추적 가능 · Poelab 열기",
             ),
         };
         let now = cx.background_executor().now();
@@ -345,7 +351,7 @@ impl Render for LabView {
                             .absolute()
                             .right_0()
                             .bottom_0()
-                            .rounded_full()
+                            .rounded(theme.radius(theme::Radius::Control, dpi))
                             .bg(theme.colors.settings_chrome)
                             .text_color(theme.colors.text)
                             .debug_selector(move || status.into())
@@ -365,9 +371,10 @@ impl Render for LabView {
                         }),
                     )
                     .role(gpui::Role::Button)
-                    .aria_label(label)
+                    .aria_label(self.snapshot.poelab_label())
                     .when(self.snapshot.image.is_some(), |button| {
-                        button.tooltip(move |_, cx| cx.new(|_| PoelabHint(label)).into())
+                        let lab = cx.entity();
+                        button.tooltip(move |_, cx| cx.new(|_| PoelabHint(lab.clone())).into())
                     }),
             )
     }
@@ -714,7 +721,26 @@ mod tests {
         cx.run_until_parked();
         cx.executor().advance_clock(Duration::from_secs(1));
         cx.run_until_parked();
-        assert!(cx.debug_bounds("lab-poelab-hint").is_some());
+        assert!(
+            cx.debug_bounds("lab-poelab-hint:Poelab 열기 (위치 추적 가능)")
+                .is_some()
+        );
+        cx.update(|window, cx| {
+            window
+                .root::<LabView>()
+                .flatten()
+                .unwrap()
+                .update(cx, |view, cx| {
+                    view.snapshot.availability = Availability::ImageOnly;
+                    cx.notify();
+                })
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("lab-status-image").is_some());
+        assert!(
+            cx.debug_bounds("lab-poelab-hint:Poelab 열기 (배치도만 표시)")
+                .is_some()
+        );
     }
 
     #[test]
