@@ -15,7 +15,7 @@ pub enum PendingValue {
 pub(super) enum FieldMut<'a> {
     Text(&'a mut String),
     Strings(&'a mut Vec<String>),
-    ChatGroups(&'a mut Vec<ChatGroup>),
+    ChatGroups,
     Hotkey(&'a mut Hotkey),
     OptionalHotkey(&'a mut Option<Hotkey>),
     VendorAlert(&'a mut VendorAlert),
@@ -69,7 +69,7 @@ impl SettingKey {
             (
                 FieldMut::Text(_)
                 | FieldMut::Strings(_)
-                | FieldMut::ChatGroups(_)
+                | FieldMut::ChatGroups
                 | FieldMut::Hotkey(_)
                 | FieldMut::OptionalHotkey(_)
                 | FieldMut::VendorAlert(_)
@@ -102,40 +102,6 @@ impl SettingKey {
             | SettingValue::VendorAlert(_)
             | SettingValue::Number(_)
             | SettingValue::Flag(_) => false,
-        }
-    }
-
-    pub fn copy(self, from: &Settings, to: &mut Settings) {
-        match (self.field_mut(to), self.value(from)) {
-            (FieldMut::Text(to), SettingValue::Text(from)) => from.clone_into(to),
-            (FieldMut::Strings(to), SettingValue::Strings(from)) => from.clone_into(to),
-            (FieldMut::ChatGroups(to), SettingValue::ChatGroups(from)) => {
-                to.clear();
-                to.extend_from_slice(from);
-            }
-            (FieldMut::Hotkey(to), SettingValue::Hotkey(from)) => *to = *from,
-            (FieldMut::OptionalHotkey(to), SettingValue::OptionalHotkey(from)) => *to = *from,
-            (FieldMut::VendorAlert(to), SettingValue::VendorAlert(from)) => *to = *from,
-            (FieldMut::Number(to), SettingValue::Number(from)) => *to = *from,
-            (FieldMut::Flag(to), SettingValue::Flag(from)) => *to = *from,
-            (
-                FieldMut::Text(_)
-                | FieldMut::Strings(_)
-                | FieldMut::ChatGroups(_)
-                | FieldMut::Hotkey(_)
-                | FieldMut::OptionalHotkey(_)
-                | FieldMut::VendorAlert(_)
-                | FieldMut::Number(_)
-                | FieldMut::Flag(_),
-                SettingValue::Text(_)
-                | SettingValue::Strings(_)
-                | SettingValue::ChatGroups(_)
-                | SettingValue::Hotkey(_)
-                | SettingValue::OptionalHotkey(_)
-                | SettingValue::VendorAlert(_)
-                | SettingValue::Number(_)
-                | SettingValue::Flag(_),
-            ) => unreachable!("같은 키의 값은 형이 같다"),
         }
     }
 

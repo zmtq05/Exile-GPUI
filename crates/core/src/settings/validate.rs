@@ -409,11 +409,8 @@ fn validate_for_game(
     use SettingKey::*;
 
     let mut errors = Vec::new();
-    for (key, value) in [
-        (LayoutScale, pending.guide.layout_scale),
-        (HintScale, pending.guide.hint_scale),
-    ] {
-        if !valid_picture_scale(value) {
+    for key in [LayoutScale, HintScale] {
+        if !valid_picture_scale(key.number(pending)) {
             errors.push(FieldError {
                 key: Some(key),
                 message: SCALE_ERROR.into(),
@@ -421,66 +418,22 @@ fn validate_for_game(
             });
         }
     }
-    for (key, value, range) in [
-        (
-            MapInfoMinQuantity,
-            pending.map_info.min_quantity,
-            MAP_ROLL_THRESHOLD_RANGE,
-        ),
-        (
-            MapInfoMinRarity,
-            pending.map_info.min_rarity,
-            MAP_ROLL_THRESHOLD_RANGE,
-        ),
-        (
-            MapInfoMinPackSize,
-            pending.map_info.min_pack_size,
-            MAP_ROLL_THRESHOLD_RANGE,
-        ),
-        (
-            LongPressMs,
-            pending.timing.long_press_ms,
-            LONG_PRESS_MS_RANGE,
-        ),
-        (
-            OmniLongPressMs,
-            pending.timing.omni_long_press_ms,
-            LONG_PRESS_MS_RANGE,
-        ),
-        (
-            GuideHintHoldMs,
-            pending.timing.guide_hint_hold_ms,
-            LONG_PRESS_MS_RANGE,
-        ),
-        (CopyWaitMs, pending.timing.copy_wait_ms, COPY_WAIT_MS_RANGE),
-        (
-            PasteDelayMs,
-            pending.timing.paste_delay_ms,
-            PASTE_DELAY_MS_RANGE,
-        ),
-        (
-            WheelThrottleMs,
-            pending.timing.wheel_throttle_ms,
-            WHEEL_THROTTLE_MS_RANGE,
-        ),
-        (
-            LookaheadSteps,
-            pending.progress.lookahead_steps,
-            LOOKAHEAD_STEPS_RANGE,
-        ),
-        (Tolerance, pending.capture.tolerance, TOLERANCE_RANGE),
-        (
-            MapEventNoticeSecs,
-            pending.map_events.notice_secs,
-            MAP_EVENT_NOTICE_SECS_RANGE,
-        ),
-        (
-            VendorAlertMaxLevel,
-            pending.vendor_alert_max_level,
-            VENDOR_ALERT_MAX_LEVEL_RANGE,
-        ),
+    for (key, range) in [
+        (MapInfoMinQuantity, MAP_ROLL_THRESHOLD_RANGE),
+        (MapInfoMinRarity, MAP_ROLL_THRESHOLD_RANGE),
+        (MapInfoMinPackSize, MAP_ROLL_THRESHOLD_RANGE),
+        (LongPressMs, LONG_PRESS_MS_RANGE),
+        (OmniLongPressMs, LONG_PRESS_MS_RANGE),
+        (GuideHintHoldMs, LONG_PRESS_MS_RANGE),
+        (CopyWaitMs, COPY_WAIT_MS_RANGE),
+        (PasteDelayMs, PASTE_DELAY_MS_RANGE),
+        (WheelThrottleMs, WHEEL_THROTTLE_MS_RANGE),
+        (LookaheadSteps, LOOKAHEAD_STEPS_RANGE),
+        (Tolerance, TOLERANCE_RANGE),
+        (MapEventNoticeSecs, MAP_EVENT_NOTICE_SECS_RANGE),
+        (VendorAlertMaxLevel, VENDOR_ALERT_MAX_LEVEL_RANGE),
     ] {
-        if !range.contains(&value) {
+        if !range.contains(&key.number(pending)) {
             errors.push(FieldError {
                 key: Some(key),
                 message: range_message(&range),
