@@ -63,6 +63,30 @@ fn anoint_clipboard_uses_pack_base_names_and_stack_labels() {
 }
 
 #[test]
+fn tier_names_keep_the_first_id_per_game_and_follow_catalog_edits() {
+    use exile_core::anoints::tier_names;
+
+    let mut pack = pack_with_bases();
+    let mut first = pack.items.bases["ClearOil"].clone();
+    first.ko = "  ".into();
+    pack.items
+        .bases
+        .insert("BeforeClearOil".into(), first.clone());
+    first.en = "clear Oil".into();
+    first.ko = "다른 대소문자".into();
+    pack.items.bases.insert("A".into(), first.clone());
+    first.ko.clear();
+    pack.items.bases.insert("DistilledEmotion1".into(), first);
+    assert_eq!(tier_names(&pack, Game::Poe1)[0], "Clear");
+    assert_eq!(tier_names(&pack, Game::Poe2)[0], "Ire");
+
+    pack.items.bases.get_mut("BeforeClearOil").unwrap().ko = "  새 성유  ".into();
+    pack.items.bases.get_mut("DistilledEmotion1").unwrap().ko = "  액체 분노  ".into();
+    assert_eq!(tier_names(&pack, Game::Poe2)[0], "분노");
+    assert_eq!(tier_names(&pack, Game::Poe1)[0], "새 성유");
+}
+
+#[test]
 fn notable_titles_use_pack_names_and_keep_the_english_name() {
     use exile_core::anoints::notable_title;
 

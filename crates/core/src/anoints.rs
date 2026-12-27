@@ -48,30 +48,42 @@ pub fn tiers(game: Game) -> &'static [&'static str] {
 /// PoE2 emotions use the last word of their base name (`희석된 액체 진노` → `진노`), since one
 /// tier is one emotion. A tier the pack does not name keeps its English tier word.
 pub fn tier_names(pack: &DataPack, game: Game) -> Vec<String> {
-    tiers(game)
-        .iter()
-        .enumerate()
-        .map(|(index, &tier)| {
-            let ko = match game {
-                Game::Poe1 => {
-                    let en = format!("{tier} Oil");
-                    pack.items
-                        .bases
-                        .values()
-                        .find(|base| base.en == en)
-                        .map(|base| base.ko.trim())
-                }
-                Game::Poe2 => pack
-                    .items
-                    .bases
-                    .iter()
-                    .find(|(id, _)| poe2_emotion_tier(id) == Some(index))
-                    .and_then(|(_, base)| base.ko.split_whitespace().next_back()),
+    cached_tier_names(pack, game).to_vec()
+}
+
+fn cached_tier_names(pack: &DataPack, game: Game) -> &[String] {
+    let cache = match game {
+        Game::Poe1 => &pack.indexes().oil_names,
+        Game::Poe2 => &pack.indexes().emotion_names,
+    };
+    cache.get_or_init(|| {
+        let tiers = tiers(game);
+        let mut names = vec![None; tiers.len()];
+        for (id, base) in &pack.items.bases {
+            let index = match game {
+                Game::Poe1 => base
+                    .en
+                    .strip_suffix(" Oil")
+                    .and_then(|word| tiers.iter().position(|&tier| tier == word)),
+                Game::Poe2 => poe2_emotion_tier(id),
             };
-            ko.filter(|ko| !ko.is_empty())
-                .map_or_else(|| tier.to_owned(), str::to_owned)
-        })
-        .collect()
+            if let Some(index) = index {
+                // 첫 베이스의 번역이 비어 있어도 뒤의 동명 베이스로 바꾸지 않는다.
+                names[index].get_or_insert(base.ko.as_str());
+            }
+        }
+        names
+            .into_iter()
+            .zip(tiers)
+            .map(|(name, &tier)| {
+                let ko = match game {
+                    Game::Poe1 => name.map(str::trim),
+                    Game::Poe2 => name.and_then(|ko| ko.split_whitespace().next_back()),
+                };
+                ko.filter(|ko| !ko.is_empty()).unwrap_or(tier).to_owned()
+            })
+            .collect()
+    })
 }
 
 /// Amulet recipe title: the notable's client name with the English name its stats and wiki use,
@@ -590,7 +602,7 @@ pub fn anoint_notes(recipes: &[&AnointRecipe], pack: &DataPack) -> Vec<String> {
         return Vec::new();
     }
     let game = pack.meta.game;
-    let names = tier_names(pack, game);
+    let names = cached_tier_names(pack, game);
     let label = match game {
         Game::Poe1 => "성유",
         Game::Poe2 => "감정",
