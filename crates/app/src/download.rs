@@ -303,10 +303,41 @@ pub(crate) fn file(
     ))
 }
 
-pub fn progress_text(received: u64, total: u64) -> String {
+/// 받은 용량과 전체 용량은 따로 배치하고, 툴팁과 화면 읽기 도구에는 한 문장으로 전한다.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UpdateText {
+    Message(String),
+    Download { received: String, total: String },
+}
+
+impl From<&str> for UpdateText {
+    fn from(text: &str) -> Self {
+        Self::Message(text.to_owned())
+    }
+}
+
+impl std::fmt::Display for UpdateText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Message(text) => f.write_str(text),
+            Self::Download { received, total } => {
+                write!(
+                    f,
+                    "{} {received}/{total} MB",
+                    crate::copy::notice::DOWNLOADING
+                )
+            }
+        }
+    }
+}
+
+pub fn progress_text(received: u64, total: u64) -> UpdateText {
     const MIB: f64 = 1024.0 * 1024.0;
     let mb = |bytes: u64| exile_core::number::decimal(bytes as f64 / MIB, 1);
-    format!("다운로드 중 {}/{} MB", mb(received), mb(total))
+    UpdateText::Download {
+        received: mb(received),
+        total: mb(total),
+    }
 }
 
 /// 0~1.
@@ -390,9 +421,18 @@ mod tests {
 
     #[test]
     fn progress_formats_received_and_total_independently() {
-        assert_eq!(progress_text(0, 12 << 20), "다운로드 중 0/12 MB");
-        assert_eq!(progress_text(6 << 20, 29 << 19), "다운로드 중 6/14.5 MB");
-        assert_eq!(progress_text(5 << 19, 12 << 20), "다운로드 중 2.5/12 MB");
+        assert_eq!(
+            progress_text(0, 12 << 20).to_string(),
+            "다운로드 중 0/12 MB"
+        );
+        assert_eq!(
+            progress_text(6 << 20, 29 << 19).to_string(),
+            "다운로드 중 6/14.5 MB"
+        );
+        assert_eq!(
+            progress_text(5 << 19, 12 << 20).to_string(),
+            "다운로드 중 2.5/12 MB"
+        );
     }
 
     #[test]

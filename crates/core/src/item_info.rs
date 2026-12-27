@@ -98,6 +98,8 @@ impl ItemStats {
 pub struct StatLine {
     pub label: String,
     pub value: String,
+    /// 퀄리티 20% 예상치. 현재 수치와 별도로 정렬한다.
+    pub q20: Option<String>,
     /// 가장 중요한 줄(무기의 전체 DPS)이다.
     pub emphasis: bool,
 }
@@ -107,7 +109,22 @@ impl StatLine {
         Self {
             label: label.to_owned(),
             value,
+            q20: None,
             emphasis: false,
+        }
+    }
+
+    fn with_q20(label: &str, value: f32, scale: Option<f32>, places: usize) -> Self {
+        Self {
+            q20: scale.map(|scale| decimal(value * scale, places)),
+            ..Self::new(label, decimal(value, places))
+        }
+    }
+
+    pub fn value_text(&self) -> String {
+        match &self.q20 {
+            Some(estimate) => format!("{} (Q20 {estimate})", self.value),
+            None => self.value.clone(),
         }
     }
 }
@@ -323,20 +340,11 @@ pub fn parse(clip: &str, pack: &DataPack) -> Option<ItemStats> {
     (!stats.is_empty()).then_some(stats)
 }
 
-/// 표시값 뒤에 퀄리티 20% 값을 붙인다.
-fn with_q20(value: f32, scale: Option<f32>, places: usize) -> String {
-    let shown = decimal(value, places);
-    match scale {
-        Some(scale) => format!("{shown} (Q20 {})", decimal(value * scale, places)),
-        None => shown,
-    }
-}
-
 /// 툴팁에 보일 요약 줄. 게임 툴팁에 이미 있는 값보다 계산해야 아는 값을 앞에 둔다.
 pub fn lines(stats: &ItemStats, item_level: Option<u32>) -> Vec<StatLine> {
     let mut lines = Vec::new();
     if let Some(total) = stats.total_dps() {
-        let kinds: Vec<(&str, String)> = [
+        let kinds: Vec<_> = [
             ("물리 DPS", stats.physical_dps(), stats.q20_scale),
             ("원소 DPS", stats.elemental_dps(), None),
             ("카오스 DPS", stats.chaos_dps(), None),
@@ -344,23 +352,15 @@ pub fn lines(stats: &ItemStats, item_level: Option<u32>) -> Vec<StatLine> {
         .into_iter()
         .filter_map(|(label, dps, q20_scale)| {
             let dps = dps.filter(|&dps| dps > 0.)?;
-            Some((label, with_q20(dps, q20_scale, 1)))
+            Some(StatLine::with_q20(label, dps, q20_scale, 1))
         })
         .collect();
         // 피해 유형이 하나뿐이면 합계 줄의 이름으로 유형을 알린다.
-        let (total_label, total) = match kinds.as_slice() {
-            [(label, dps)] => (*label, dps.clone()),
-            _ => ("DPS", decimal(total, 1)),
-        };
-        lines.push(StatLine {
-            emphasis: true,
-            ..StatLine::new(total_label, total)
-        });
-        if kinds.len() > 1 {
-            for (label, dps) in kinds {
-                lines.push(StatLine::new(label, dps));
-            }
+        if kinds.len() != 1 {
+            lines.push(StatLine::new("DPS", decimal(total, 1)));
         }
+        lines.extend(kinds);
+        lines[0].emphasis = true;
     }
     if let Some(block) = stats.block.filter(|&block| block > 0) {
         lines.push(StatLine::new("막기 확률", format!("{block}%")));
@@ -372,8 +372,7 @@ pub fn lines(stats: &ItemStats, item_level: Option<u32>) -> Vec<StatLine> {
         ("수호", stats.ward),
     ] {
         if let Some(value) = value.filter(|&value| value > 0) {
-            let value = with_q20(value as f32, stats.q20_scale, 0);
-            lines.push(StatLine::new(label, value));
+            lines.push(StatLine::with_q20(label, value as f32, stats.q20_scale, 0));
         }
     }
     if !lines.is_empty()

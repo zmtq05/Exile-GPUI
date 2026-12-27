@@ -585,7 +585,7 @@ fn background_states_read_as_settings_labels_and_notices() {
         ),
     ];
     for (state, label) in labels {
-        assert_eq!(state.text(), label);
+        assert_eq!(state.text().to_string(), label);
     }
     let notice = |state: UpdateState| state.notice().map(|notice| (notice.text, notice.level));
     assert_eq!(

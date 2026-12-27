@@ -8,7 +8,7 @@ use super::{
     super::{keep_all::keep_all, theme::*},
     icons::{Icon, icon},
 };
-use crate::session::NoticeLevel;
+use crate::{download::UpdateText, session::NoticeLevel};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct NoticeLook {
@@ -296,6 +296,63 @@ pub(crate) fn settings_field_message(
         theme,
         scale,
     )
+}
+
+pub(crate) fn download_line(
+    id: &'static str,
+    received: &str,
+    total: &str,
+    theme: &Theme,
+    scale: f32,
+) -> Div {
+    let digits = total.find('.').unwrap_or(total.len());
+    div()
+        .flex()
+        .items_center()
+        .whitespace_nowrap()
+        .min_w_0()
+        .overflow_hidden()
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .debug_selector(move || format!("{id}-download-label"))
+                .child(crate::copy::notice::DOWNLOADING),
+        )
+        .child(super::stable_decimal(received, digits).ml(theme.px(4., scale)))
+        .child(
+            div()
+                .flex_shrink_0()
+                .debug_selector(move || format!("{id}-download-total"))
+                .child(format!("/{total} MB")),
+        )
+}
+
+pub(crate) fn settings_update_message(
+    id: &'static str,
+    status: &UpdateText,
+    theme: &Theme,
+    scale: f32,
+) -> Stateful<Div> {
+    let field_id = SharedString::from(format!("{id}-status"));
+    match status {
+        UpdateText::Message(text) => {
+            settings_field_message(field_id, NoticeLevel::Info, text.clone(), theme, scale)
+        }
+        UpdateText::Download { received, total } => {
+            let full = SharedString::from(status.to_string());
+            field_message(
+                field_id,
+                NoticeLevel::Info,
+                full.clone(),
+                download_line(id, received, total, theme, scale),
+                theme,
+                scale,
+            )
+            .role(gpui::Role::Label)
+            .aria_label(full)
+        }
+    }
 }
 
 /// 좁은 줄에서는 설명을 먼저 줄이고 단축키는 한 줄에 둔다.

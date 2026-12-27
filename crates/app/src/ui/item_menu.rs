@@ -21,13 +21,7 @@ pub enum ItemMenuEvent {
     Close,
 }
 
-/// 아이템 정보 칸의 한 줄. 이름은 왼쪽, 값은 오른쪽에 놓는다.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StatRow {
-    pub label: SharedString,
-    pub value: SharedString,
-    pub emphasis: bool,
-}
+pub use exile_core::item_info::StatLine as StatRow;
 
 /// 옵션 칸의 한 줄. 속성 부여 하나의 첫 줄에만 종류·등급 표시가 붙는다.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -407,8 +401,29 @@ impl Render for ItemMenuWindow {
         let stats = (!self.stats.is_empty()).then(|| {
             block("item-stats").children(self.stats.iter().enumerate().map(|(index, stat)| {
                 let value = div()
+                    .id(("item-stat-value", index))
                     .debug_selector(move || format!("item-stat-value-{index}"))
                     .child(stat.value.clone())
+                    .when_some(stat.q20.as_ref(), |row, estimate| {
+                        row.role(gpui::Role::Label)
+                            .aria_label(stat.value_text())
+                            .flex()
+                            .items_center()
+                            .whitespace_nowrap()
+                            .child(
+                                div()
+                                    .ml(theme.px(4., scale))
+                                    .debug_selector(move || format!("item-q20-{index}"))
+                                    .child("(Q20"),
+                            )
+                            .child(
+                                // 9999.9까지 같은 폭을 쓰고, 그보다 긴 예상치는 자르지 않는다.
+                                widgets::stable_decimal(estimate, 4)
+                                    .ml(theme.px(3., scale))
+                                    .debug_selector(move || format!("item-q20-value-{index}")),
+                            )
+                            .child(")")
+                    })
                     .text_color(theme.colors.text)
                     .when(stat.emphasis, |value| value.font_weight(FontWeight::BOLD));
                 div()
@@ -609,6 +624,42 @@ mod tests {
         assert!(wrapped > 0);
     }
 
+    #[gpui::test]
+    fn layout_shift_q20_keeps_the_label_and_both_numbers_anchored(app: &mut gpui::TestAppContext) {
+        theme::install_test_theme(app, theme::FONT_FAMILY, 14);
+        for (scale, emphasis) in [(1., false), (1.5, true), (2., false)] {
+            let mut previous = None;
+            for (base, estimate) in [
+                ("180", "216"),
+                ("180.8", "216.9"),
+                ("900", "1080"),
+                ("1343.2", "1611.9"),
+            ] {
+                let row = StatRow {
+                    label: "물리 DPS".into(),
+                    value: base.into(),
+                    q20: Some(estimate.into()),
+                    emphasis,
+                };
+                let mut menu = ItemMenuWindow::new(vec!["위키".into()]).with_stats(vec![row]);
+                let (w, h) = app.update(|cx| menu.physical_size(cx, 640));
+                let (_, cx) = app.add_window_view(|_, _| menu);
+                cx.simulate_scale_factor_change(scale);
+                cx.simulate_resize(gpui::size(px(w as f32 / scale), px(h as f32 / scale)));
+                cx.run_until_parked();
+                let marker = cx.debug_bounds("item-q20-0").unwrap();
+                let value = cx.debug_bounds("item-q20-value-0").unwrap();
+                let row = cx.debug_bounds("item-stat-0").unwrap();
+                assert!(marker.right() <= value.left() && value.right() <= row.right());
+                let anchors = (marker, value, row);
+                if let Some(before) = previous {
+                    assert_eq!(anchors, before, "{estimate} at {scale}x");
+                }
+                previous = Some(anchors);
+            }
+        }
+    }
+
     #[test]
     fn stats_add_their_rows_and_divider_to_the_height() {
         let links = ItemMenuWindow::new(vec!["a".into(), "b".into()]);
@@ -616,6 +667,7 @@ mod tests {
         let info = ItemMenuWindow::new(vec!["a".into(), "b".into()]).with_stats(vec![StatRow {
             label: "DPS".into(),
             value: "1.0".into(),
+            q20: None,
             emphasis: true,
         }]);
         assert_eq!(info.title, ItemMenuWindow::INFO_TITLE);

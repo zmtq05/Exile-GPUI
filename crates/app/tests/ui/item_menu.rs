@@ -387,6 +387,7 @@ fn item_menu_window_shows_the_last_row_without_scrolling() {
         let stat = |label: &'static str| StatRow {
             label: label.into(),
             value: "1.0".into(),
+            q20: None,
             emphasis: false,
         };
         let row = |text: &str| ModRow {

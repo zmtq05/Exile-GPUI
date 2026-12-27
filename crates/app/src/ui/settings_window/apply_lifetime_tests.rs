@@ -611,10 +611,19 @@ fn layout_shift_update_progress_and_status_keep_the_next_fields_in_place() {
         cx.run_until_parked();
         let next = "settings-copy_wait_ms";
         let before = cx.debug_bounds(next).unwrap();
+        let mut anchors = None;
         for state in [
             UpdateState::Downloading {
-                received: 1,
-                total: 2,
+                received: 6 << 20,
+                total: 29 << 19,
+            },
+            UpdateState::Downloading {
+                received: 13 << 19,
+                total: 29 << 19,
+            },
+            UpdateState::Downloading {
+                received: 10 << 20,
+                total: 29 << 19,
             },
             UpdateState::Installing,
             UpdateState::Ready {
@@ -635,6 +644,18 @@ fn layout_shift_update_progress_and_status_keep_the_next_fields_in_place() {
                     .is_some(),
                 downloading
             );
+            if downloading {
+                let current = [
+                    "settings-datapack-update-download-label",
+                    "settings-datapack-update-download-total",
+                    "settings-datapack-update-cancel",
+                ]
+                .map(|id| cx.debug_bounds(id).expect(id));
+                if let Some(before) = anchors {
+                    assert_eq!(current, before, "{width} {status}");
+                }
+                anchors = Some(current);
+            }
             assert_eq!(cx.debug_bounds(next).unwrap(), before, "{width} {status}");
         }
     }

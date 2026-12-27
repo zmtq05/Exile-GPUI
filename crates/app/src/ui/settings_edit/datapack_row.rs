@@ -9,6 +9,7 @@ use crate::{
     app_update::AppUpdateState,
     copy::{action, notice},
     datapack_update::UpdateState,
+    download::UpdateText,
     session::NoticeLevel,
     ui::{
         theme::{self, Theme},
@@ -25,7 +26,7 @@ struct UpdateRow {
     id: &'static str,
     label: &'static str,
     help: &'static str,
-    status: String,
+    status: UpdateText,
     failed: bool,
     running: bool,
     /// 이 줄에서 재시작을 안내하는지. 둘 다 준비되면 앱 줄에만 둔다.
@@ -99,7 +100,9 @@ impl SettingsWindow {
                 "새 데이터 팩을 백그라운드에서 받아 두고 다음 시작 때 적용합니다."
             },
             status: if configured && let UpdateState::Ready { patch } = state {
-                format!("패치 {patch} 준비됨 | 적용하려면 폴더 경로를 비우세요")
+                UpdateText::Message(format!(
+                    "패치 {patch} 준비됨 | 적용하려면 폴더 경로를 비우세요"
+                ))
             } else {
                 state.text()
             },
@@ -122,17 +125,11 @@ impl SettingsWindow {
                 || self.has_note_input(cx)
                 || model.is_search_saving());
         let status = (!update.failed).then(|| {
-            widgets::settings_field_message(
-                gpui::SharedString::from(format!("{id}-status")),
-                NoticeLevel::Info,
-                update.status.clone(),
-                theme,
-                scale,
-            )
-            .text_size(theme.px(theme::FONT_SIZE, scale))
-            .line_height(theme.px(19., scale))
-            .text_color(theme.colors.text)
-            .debug_selector(move || format!("{id}-status"))
+            widgets::settings_update_message(id, &update.status, theme, scale)
+                .text_size(theme.px(theme::FONT_SIZE, scale))
+                .line_height(theme.px(19., scale))
+                .text_color(theme.colors.text)
+                .debug_selector(move || format!("{id}-status"))
         });
         let button = if update.running {
             Some(edit_button(
@@ -169,7 +166,7 @@ impl SettingsWindow {
             Some((
                 NoticeLevel::Error,
                 format!("{id}-status"),
-                update.status.clone(),
+                update.status.to_string(),
             ))
         } else if update.restart && model.update_restart_failed() {
             Some((

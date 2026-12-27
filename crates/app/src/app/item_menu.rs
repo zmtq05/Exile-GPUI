@@ -20,7 +20,7 @@ use super::{
 use crate::{
     overlay::{OverlayWindow, open_subscribed, place_overlay_and_measure},
     ui::{
-        item_menu::{ItemMenuEvent, ItemMenuWindow, MenuLayout, StatRow, mod_rows},
+        item_menu::{ItemMenuEvent, ItemMenuWindow, MenuLayout, mod_rows},
         theme,
     },
 };
@@ -172,18 +172,9 @@ impl OpenItemMenu {
             })
             .unzip();
         let notes = menu.notes.into_iter().map(SharedString::from).collect();
-        let stats = menu
-            .stats
-            .into_iter()
-            .map(|stat| StatRow {
-                label: stat.label.into(),
-                value: stat.value.into(),
-                emphasis: stat.emphasis,
-            })
-            .collect();
         let mods = mod_rows(&menu.mods);
         let window = ItemMenuWindow::new(labels)
-            .with_stats(stats)
+            .with_stats(menu.stats)
             .with_mods(mods)
             .with_notes(notes);
         Self::open(cx, window, choices, current, generation, tx)

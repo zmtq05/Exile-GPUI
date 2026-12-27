@@ -26,7 +26,7 @@ use exile_app::{
         guide_hint::{GuideHintPictures, LayoutRequest},
         guide_select::{self, GuideSelect},
         icon_set::IconSet,
-        item_menu::{ItemMenuWindow, StatRow, mod_rows},
+        item_menu::{ItemMenuWindow, mod_rows},
         map_info::{MapInfoView, MapRollThresholds},
         map_tracker::{LOG_PAUSED, MapTrackerView},
         menu_widget::{MenuWidget, WidgetActive, WidgetModules},
@@ -2671,20 +2671,12 @@ fn item_info_menu() -> ItemMenuWindow {
     let clip =
         "도끼\n--------\n물리 피해: 80-160\n원소 피해: 30-60\n초당 공격 횟수: 1.50\n--------\n";
     let stats = item_info::parse(clip, &pack).unwrap();
-    let rows = item_info::lines(&stats, Some(84))
-        .into_iter()
-        .map(|line| StatRow {
-            label: line.label.into(),
-            value: line.value.into(),
-            emphasis: line.emphasis,
-        })
-        .collect();
     ItemMenuWindow::new(vec![
         "위키(영문): 한손 도끼".into(),
         "PoEDB: 속성 부여".into(),
         "Craft of Exile".into(),
     ])
-    .with_stats(rows)
+    .with_stats(item_info::lines(&stats, Some(84)))
     .with_notes(vec!["성유 조합: 노랑 + 청록 + 검정".into()])
     .with_mods(mod_rows(&exile_core::item_info::mods(
         "{ 고정 속성 부여 }\n탄약 장전 또는 발사 불가\n--------\n\

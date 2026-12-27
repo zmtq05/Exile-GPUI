@@ -65,6 +65,16 @@ pub(crate) fn stable_count(value: usize, limit: usize) -> Div {
     count_field(value, limit, false)
 }
 
+/// 한 자리 소수가 붙어도 오른쪽의 문구가 밀리지 않도록 같은 글꼴에서 가장 넓은 폭을 쓴다.
+pub(crate) fn stable_decimal(value: &str, whole_digits: usize) -> Div {
+    label_stack()
+        .children(('0'..='9').map(|digit| {
+            let whole = digit.to_string().repeat(whole_digits);
+            label_layer(false, format!("{whole}.{digit}"))
+        }))
+        .child(label_layer(true, value.to_owned()).justify_end())
+}
+
 /// 분자와 분모를 빗금에 붙이고, 빈 자리는 양쪽 끝에 둔다.
 pub(crate) fn stable_fraction(value: usize, total: usize, limit: usize) -> Div {
     stable_count(value, limit)
