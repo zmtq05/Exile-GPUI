@@ -205,13 +205,23 @@ impl Ink {
         let columns = Resample::new(self.width, inner_width, scale_x);
         let lines = Resample::new(self.height, inner_height, scale_y);
         let mut wide = Vec::with_capacity(inner_width * self.height);
-        for y in 0..self.height {
+        let mut white = vec![false; self.height];
+        for (y, blank) in white.iter_mut().enumerate() {
             let line = &self.dark[y * self.width..][..self.width];
+            // 획으로 보지 않는 옅은 점도 보간 결과에 영향을 준다. 진하기가 모두 0인 줄만 건너뛴다.
+            if shape.gamma > 0. && line.iter().all(|&dark| dark == 0.) {
+                *blank = true;
+                wide.resize(wide.len() + inner_width, 0.);
+                continue;
+            }
             wide.extend((0..inner_width).map(|x| columns.at(x, |x| line[x])));
         }
         let (width, height) = (inner_width + 2 * PAD, inner_height + 2 * PAD);
         let mut bgra = vec![255; width * height * 4];
         for (y, &(from, [wa, wb, wc, wd])) in lines.0.iter().enumerate() {
+            if from.iter().all(|&i| white[i]) {
+                continue;
+            }
             // 가로 위치가 달라도 세로로 섞는 네 줄과 가중치는 같다.
             let [a, b, c, d] = from.map(|i| &wide[i * inner_width..][..inner_width]);
             let line = &mut bgra[((y + PAD) * width + PAD) * 4..][..inner_width * 4];
@@ -350,16 +360,32 @@ mod tests {
         let mut word = ink(&[".#...#.", "..###..", "#..##..", "..#..##"]);
         word.dark[9] = 0.27;
         word.dark[16] = 0.83;
+        assert_draw_matches_samples(&word);
+    }
+
+    #[test]
+    fn blank_rows_keep_faint_strokes_and_their_interpolated_edges() {
+        let mut word = ink(&["....."; 19]);
+        assert_draw_matches_samples(&word);
+        word.dark[4 * 5 + 1] = 0.03;
+        word.dark[13 * 5 + 4] = 1.;
+        assert_draw_matches_samples(&word);
+    }
+
+    fn assert_draw_matches_samples(word: &Ink) {
         for (scale, stretch, gamma) in [(3.5, 0.7, 1.), (1.3, 1., 0.5), (0.9, 1., 2.)] {
             let image = word.draw(Shape {
                 scale,
                 stretch,
                 gamma,
             });
-            let width = image.width as usize - 48;
-            let height = image.height as usize - 48;
+            let width = (word.width as f64 * (scale * stretch)) as usize;
+            let height = (word.height as f64 * scale) as usize;
+            assert_eq!(image.width as usize, width + 48);
+            assert_eq!(image.height as usize, height + 48);
             let columns = Resample::new(word.width, width, scale * stretch);
             let lines = Resample::new(word.height, height, scale);
+            let mut expected = vec![255; (width + 48) * (height + 48) * 4];
             for y in 0..height {
                 for x in 0..width {
                     let dark = lines.at(y, |row| {
@@ -367,9 +393,10 @@ mod tests {
                     });
                     let gray = 255 - (dark.clamp(0., 1.).powf(gamma) * 255.) as u8;
                     let i = ((y + 24) * (width + 48) + x + 24) * 4;
-                    assert_eq!(&image.bgra[i..i + 4], &[gray, gray, gray, 255]);
+                    expected[i..i + 4].copy_from_slice(&[gray, gray, gray, 255]);
                 }
             }
+            assert_eq!(image.bgra, expected);
         }
     }
 }
