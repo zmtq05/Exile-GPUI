@@ -1142,6 +1142,18 @@ impl CharacterSettings {
                         )
                     })
             };
+            let selection_row =
+                |i: usize,
+                 label: Div,
+                 selected: &[bool],
+                 enabled: bool,
+                 event: fn(usize, bool) -> CharacterEvent| {
+                    let checked = selected.get(i).copied().unwrap_or(false);
+                    let item = checkbox(label, checked, theme, scale).when(enabled, |item| {
+                        widgets::settings_control_hover(item, false, theme)
+                    });
+                    Self::action(item, event(i, !checked), generation, enabled, cx)
+                };
             let sets_enabled = writable && state.skill_set_selection.len() == pob.skill_sets.len();
             let sets = column()
                 .child(selection_header(
@@ -1151,27 +1163,17 @@ impl CharacterSettings {
                     CharacterEvent::SkillSetsAll,
                 ))
                 .children(pob.skill_sets.iter().enumerate().map(|(i, set)| {
-                    let checked = state.skill_set_selection.get(i).copied().unwrap_or(false);
-                    let item = checkbox(
+                    selection_row(
+                        i,
                         label(
                             &set.title,
                             pob.skill_set_start_level(set),
                             format!("스킬 세트 {}", i + 1),
                             format!("character-set-level-{i}"),
                         ),
-                        checked,
-                        theme,
-                        scale,
-                    )
-                    .when(sets_enabled, |item| {
-                        widgets::settings_control_hover(item, false, theme)
-                    });
-                    Self::action(
-                        item,
-                        CharacterEvent::SkillSet(i, !checked),
-                        generation,
+                        &state.skill_set_selection,
                         sets_enabled,
-                        cx,
+                        CharacterEvent::SkillSet,
                     )
                     .debug_selector(move || format!("character-set-{i}"))
                 }));
@@ -1191,27 +1193,17 @@ impl CharacterSettings {
                             CharacterEvent::TreesAll,
                         ))
                         .children(pob.specs.iter().enumerate().map(|(i, tree)| {
-                            let checked = selected.get(i).copied().unwrap_or(false);
-                            let item = checkbox(
+                            selection_row(
+                                i,
                                 label(
                                     &tree.title,
                                     tree.start_level,
                                     format!("트리 {}", i + 1),
                                     format!("character-tree-level-{i}"),
                                 ),
-                                checked,
-                                theme,
-                                scale,
-                            )
-                            .when(trees_enabled, |item| {
-                                widgets::settings_control_hover(item, false, theme)
-                            });
-                            Self::action(
-                                item,
-                                CharacterEvent::Tree(i, !checked),
-                                generation,
+                                selected,
                                 trees_enabled,
-                                cx,
+                                CharacterEvent::Tree,
                             )
                             .debug_selector(move || format!("character-tree-{i}"))
                         }));

@@ -57,29 +57,6 @@ impl SettingsWindow {
         }
     }
 
-    /// 홈 타일의 `키 없음`. 단축키 말고는 열 방법이 없는 기능에 키가 하나도 없을 때만 붙인다.
-    /// 만능 키, 빠른 메뉴, 화면 감지로도 여는 기능은 키가 없어도 쓸 수 있다.
-    pub(super) fn cannot_be_opened(&self, section: SettingsSection) -> bool {
-        match section {
-            SettingsSection::ChatMacros => self.chat_macros_missing_hotkey(),
-            SettingsSection::General
-            | SettingsSection::Hotkeys
-            | SettingsSection::Advanced
-            | SettingsSection::Windows
-            | SettingsSection::Guide
-            | SettingsSection::MapInfo
-            | SettingsSection::MapTracker
-            | SettingsSection::MapEvents
-            | SettingsSection::CheatSheets
-            | SettingsSection::Anoints
-            | SettingsSection::RuneNinja
-            | SettingsSection::StashNinja
-            | SettingsSection::Memo
-            | SettingsSection::Alarm
-            | SettingsSection::SearchStrings => false,
-        }
-    }
-
     pub(crate) fn select_external_section(
         &mut self,
         section: SettingsSection,

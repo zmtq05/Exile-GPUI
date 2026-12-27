@@ -261,13 +261,13 @@ fn matches(game: Game, query: &str) -> Vec<ResultRow> {
         }
     }
     for key in SettingKey::ALL {
-        if let Some(dest) = destination(game, key) {
+        if let Some(section) = destination(game, key) {
             let path = if key.section().is_empty() {
                 key.name().to_owned()
             } else {
                 format!("{}.{}", key.section(), key.name())
             };
-            consider(Hit::Key(key), dest.section, key.label(game), &[&path]);
+            consider(Hit::Key(key), section, key.label(game), &[&path]);
         }
     }
     hits.sort_by_key(|(rank, _)| *rank);

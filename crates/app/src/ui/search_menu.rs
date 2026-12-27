@@ -255,26 +255,6 @@ impl Render for SearchMenu {
             })
         };
         let narrow = window.viewport_size().width <= gpui::px(160.);
-        let row_base = |index: usize, category: &str| {
-            widgets::list_row(false, theme, scale)
-                .flex_shrink_0()
-                .h(theme.px(ROW_HEIGHT, scale))
-                .px(theme.px(10., scale))
-                .gap(theme.px(if narrow { 5. } else { 12. }, scale))
-                .debug_selector(move || format!("search-row-{index}"))
-                .when(!narrow, |row| {
-                    row.child(
-                        div()
-                            .w(theme.px(56., scale))
-                            .flex_shrink_0()
-                            .truncate()
-                            .text_size(theme.px(theme::TEXT_SUB, scale))
-                            .text_color(theme.colors.muted_text)
-                            .debug_selector(move || format!("search-row-category-{index}"))
-                            .child(SharedString::from(single_line(category))),
-                    )
-                })
-        };
         let label = |index, text: &str| {
             div()
                 .flex_1()
@@ -295,58 +275,79 @@ impl Render for SearchMenu {
                 .font_weight(FontWeight::BOLD)
                 .text_color(theme.colors.muted_text)
         };
-        let render_row = |(index, row): (usize, &MenuRow)| match row {
-            MenuRow::Header(name) => header()
-                .debug_selector(move || format!("search-header-{index}"))
-                .child(label(index, name))
-                .into_any_element(),
-            MenuRow::Separator => div()
-                .flex()
-                .items_center()
-                .flex_shrink_0()
-                .h(theme.px(SEPARATOR_HEIGHT, scale))
-                .child(widgets::divider(theme, scale))
-                .into_any_element(),
-            MenuRow::GuideSelect => row_base(index, "도구")
-                .child(label(index, feature::SLOT_SELECT))
-                .pressable(
-                    ("search-row", index),
-                    true,
-                    on_pick(SearchMenuEvent::GuideSelect {
-                        opening_id: self.opening_id,
-                    }),
-                )
-                .into_any_element(),
-            MenuRow::Calibrate => row_base(index, "도구")
-                .child(label(index, feature::CALIBRATION))
-                .pressable(
-                    ("search-row", index),
-                    true,
-                    on_pick(SearchMenuEvent::Calibrate {
-                        opening_id: Some(self.opening_id),
-                    }),
-                )
-                .into_any_element(),
-            MenuRow::Item {
-                list_id,
-                entry_index,
-                name,
-                category,
-            } => row_base(index, category)
-                .child(label(index, name))
-                .pressable(
-                    ("search-row", index),
-                    true,
-                    on_pick(SearchMenuEvent::Pick {
-                        opening_id: self.opening_id,
+        let opening_id = self.opening_id;
+        let render_row = |(index, row): (usize, &MenuRow)| {
+            let (category, name, action) = match row {
+                MenuRow::Header(name) => {
+                    return header()
+                        .debug_selector(move || format!("search-header-{index}"))
+                        .child(label(index, name))
+                        .into_any_element();
+                }
+                MenuRow::Separator => {
+                    return div()
+                        .flex()
+                        .items_center()
+                        .flex_shrink_0()
+                        .h(theme.px(SEPARATOR_HEIGHT, scale))
+                        .child(widgets::divider(theme, scale))
+                        .into_any_element();
+                }
+                MenuRow::GuideSelect => (
+                    "도구",
+                    feature::SLOT_SELECT,
+                    SearchMenuEvent::GuideSelect { opening_id },
+                ),
+                MenuRow::Calibrate => (
+                    "도구",
+                    feature::CALIBRATION,
+                    SearchMenuEvent::Calibrate {
+                        opening_id: Some(opening_id),
+                    },
+                ),
+                MenuRow::Item {
+                    list_id,
+                    entry_index,
+                    name,
+                    category,
+                } => (
+                    category.as_str(),
+                    name.as_str(),
+                    SearchMenuEvent::Pick {
+                        opening_id,
                         list_id: list_id.clone(),
                         entry_index: *entry_index,
-                    }),
-                )
-                .into_any_element(),
-            MenuRow::Target { id, name, needed } => row_base(index, "보정")
+                    },
+                ),
+                MenuRow::Target { id, name, .. } => (
+                    "보정",
+                    name.as_str(),
+                    SearchMenuEvent::CalibrateTarget {
+                        opening_id,
+                        id: id.clone(),
+                    },
+                ),
+            };
+            widgets::list_row(false, theme, scale)
+                .flex_shrink_0()
+                .h(theme.px(ROW_HEIGHT, scale))
+                .px(theme.px(10., scale))
+                .gap(theme.px(if narrow { 5. } else { 12. }, scale))
+                .debug_selector(move || format!("search-row-{index}"))
+                .when(!narrow, |row| {
+                    row.child(
+                        div()
+                            .w(theme.px(56., scale))
+                            .flex_shrink_0()
+                            .truncate()
+                            .text_size(theme.px(theme::TEXT_SUB, scale))
+                            .text_color(theme.colors.muted_text)
+                            .debug_selector(move || format!("search-row-category-{index}"))
+                            .child(SharedString::from(single_line(category))),
+                    )
+                })
                 .child(label(index, name))
-                .when(*needed, |row| {
+                .when(matches!(row, MenuRow::Target { needed: true, .. }), |row| {
                     row.child(
                         div()
                             .flex_shrink_0()
@@ -360,15 +361,8 @@ impl Render for SearchMenu {
                             .child("필요"),
                     )
                 })
-                .pressable(
-                    ("search-row", index),
-                    true,
-                    on_pick(SearchMenuEvent::CalibrateTarget {
-                        opening_id: self.opening_id,
-                        id: id.clone(),
-                    }),
-                )
-                .into_any_element(),
+                .pressable(("search-row", index), true, on_pick(action))
+                .into_any_element()
         };
         let footer_start = tools_start(&self.rows).unwrap_or(self.rows.len());
         let rows = self.rows.iter().enumerate();
@@ -376,9 +370,7 @@ impl Render for SearchMenu {
             feature::REGEX,
             widgets::CloseAction::new(
                 "search-menu-close",
-                on_pick(SearchMenuEvent::Close {
-                    opening_id: self.opening_id,
-                }),
+                on_pick(SearchMenuEvent::Close { opening_id }),
             )
             .with_id(("search-menu-close", row_revision)),
         )

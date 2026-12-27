@@ -336,13 +336,13 @@ pub(crate) fn settings_key_clear(group: SharedString, theme: &Theme, scale: f32)
         .child(icon(Icon::Close, theme.px(14., scale)))
 }
 
-pub(crate) fn settings_card(_theme: &Theme, _scale: f32) -> Div {
+pub(crate) fn settings_card() -> Div {
     div().flex().flex_col().min_w_0()
 }
 
 /// 한 묶음을 담는, 테두리 없이 채운 상자(R2).
 pub(crate) fn settings_box(theme: &Theme, scale: f32) -> Div {
-    settings_card(theme, scale)
+    settings_card()
         .flex_shrink_0()
         .px(theme.px(12., scale))
         .pt(theme.px(4., scale))
@@ -361,21 +361,14 @@ pub(crate) fn settings_card_row(theme: &Theme, scale: f32) -> Div {
         .justify_center()
 }
 
-pub(crate) fn settings_card_rows(
-    rows: impl IntoIterator<Item = Div>,
-    theme: &Theme,
-    scale: f32,
-) -> Div {
-    settings_card(theme, scale).children(rows)
-}
-
 /// 바로 위 줄에 딸린 옵션들. 들여쓰고 왼쪽 세로선으로 묶는다.
 pub(crate) fn settings_sub_rows(
     rows: impl IntoIterator<Item = Div>,
     theme: &Theme,
     scale: f32,
 ) -> Div {
-    settings_card_rows(rows, theme, scale)
+    settings_card()
+        .children(rows)
         .ml(theme.px(4., scale))
         .pl(theme.px(16., scale))
         .border_l(border_width(scale))
@@ -398,7 +391,7 @@ pub(crate) fn settings_section(
     theme: &Theme,
     scale: f32,
 ) -> Div {
-    settings_card(theme, scale)
+    settings_card()
         .flex_shrink_0()
         .child(settings_title(title, theme, scale).mb(theme.px(6., scale)))
         .children(rows)

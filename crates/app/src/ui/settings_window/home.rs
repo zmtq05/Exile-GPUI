@@ -64,6 +64,8 @@ impl SettingsWindow {
         let off = self.feature_is_off(section);
         let token = section.token();
         let switch = self.main_switch(section);
+        let missing_hotkey =
+            section == SettingsSection::ChatMacros && self.chat_macros_missing_hotkey();
         let border = theme::border_width(scale);
         let details = div()
             .flex()
@@ -108,7 +110,7 @@ impl SettingsWindow {
                     })
                     .child(section.label(self.game())),
             )
-            .when(self.cannot_be_opened(section), |row| {
+            .when(missing_hotkey, |row| {
                 row.child(
                     div()
                         .flex_shrink_0()
