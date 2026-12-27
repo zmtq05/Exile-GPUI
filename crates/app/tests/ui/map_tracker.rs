@@ -29,6 +29,7 @@ fn empty_snapshot() -> MapTrackerSnapshot {
         },
         recent_runs: Vec::new(),
         history: MapHistoryStats::default(),
+        notes_revision: 0,
         notes: Vec::new(),
     }
 }
@@ -78,6 +79,7 @@ fn active_snapshot() -> MapTrackerSnapshot {
             },
         ],
         history: MapHistoryStats::default(),
+        notes_revision: 0,
         notes: Vec::new(),
     }
 }
@@ -976,8 +978,8 @@ fn map_tracker_shows_mechanics_and_notes_and_emits_note_actions() {
         [
             MapTrackerEvent::EditNotes,
             MapTrackerEvent::AttachClipboardNote { run: Some(1), seq },
-            MapTrackerEvent::ClearNotes(notes),
-        ] if *notes == snapshot.notes && seq.wrapping_sub(before) <= after.wrapping_sub(before)
+            MapTrackerEvent::ClearNotes { revision, notes },
+        ] if *revision == snapshot.notes_revision && *notes == snapshot.notes && seq.wrapping_sub(before) <= after.wrapping_sub(before)
     ));
     snapshot.notes.clear();
     snapshot.current = None;

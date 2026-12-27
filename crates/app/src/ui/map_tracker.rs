@@ -45,7 +45,10 @@ pub enum MapTrackerEvent {
         seq: u32,
     },
     /// 누른 시점의 메모 전체. 처리할 때에도 순서와 남은 판 수까지 같아야 한다.
-    ClearNotes(Vec<MapNote>),
+    ClearNotes {
+        revision: u64,
+        notes: Vec<MapNote>,
+    },
     /// `ClearNotes`로 지운 메모를 되돌린다.
     RestoreNotes(Vec<MapNote>),
     /// 글자 입력은 포커스를 받는 설정 창에서 한다.
@@ -185,7 +188,7 @@ pub struct MapTrackerView {
     hold: HoldConfirm<()>,
     pointer_inside: bool,
     game_in_front: Box<dyn Fn(&App) -> bool>,
-    notes_revision: u64,
+    notes_button_generation: u64,
     /// 방금 한꺼번에 지운 메모. 메모를 더하거나 맵이 바뀔 때까지 되돌릴 수 있다.
     cleared_notes: Vec<MapNote>,
     filters: HistoryFilters,
@@ -217,7 +220,7 @@ impl MapTrackerView {
             hold: HoldConfirm::default(),
             pointer_inside: false,
             game_in_front: Box::new(|_| false),
-            notes_revision: 0,
+            notes_button_generation: 0,
             cleared_notes: Vec::new(),
             filters: HistoryFilters::default(),
             size: Rc::default(),
@@ -277,9 +280,10 @@ impl MapTrackerView {
             self.filters.same_map = self.snapshot.current.is_some();
             self.scroll.set_offset(gpui::Point::default());
         }
-        let notes_changed = previous.notes != self.snapshot.notes;
+        let notes_changed = previous.notes_revision != self.snapshot.notes_revision
+            || previous.notes != self.snapshot.notes;
         if notes_changed {
-            self.notes_revision = self.notes_revision.wrapping_add(1);
+            self.notes_button_generation = self.notes_button_generation.wrapping_add(1);
         }
         if current_run(&previous) != current_run(&self.snapshot)
             || (notes_changed && !self.snapshot.notes.is_empty())
@@ -445,7 +449,7 @@ impl MapTrackerView {
         let count = snapshot.notes.len();
         let clears = count > 0;
         let suffix: SharedString = format!("개 모두 {}", action::DELETE).into();
-        let revision = self.notes_revision;
+        let generation = self.notes_button_generation;
         let visible = clears || !self.cleared_notes.is_empty();
         let id = if clears {
             "map-tracker-clear-notes"
@@ -464,14 +468,17 @@ impl MapTrackerView {
             .when(!visible, |button| button.invisible())
             .pressable(
                 // 메모가 바뀌면 누르던 단추의 클릭을 이어받지 않는다.
-                (id, revision),
+                (id, generation),
                 visible,
                 cx.listener(move |view, _, _, cx| {
-                    if revision != view.notes_revision {
+                    if generation != view.notes_button_generation {
                         return;
                     }
                     if clears {
-                        cx.emit(MapTrackerEvent::ClearNotes(snapshot.notes.clone()));
+                        cx.emit(MapTrackerEvent::ClearNotes {
+                            revision: snapshot.notes_revision,
+                            notes: snapshot.notes.clone(),
+                        });
                     } else if !view.cleared_notes.is_empty() {
                         cx.emit(MapTrackerEvent::RestoreNotes(view.cleared_notes.clone()));
                     }

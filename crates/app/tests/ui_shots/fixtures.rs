@@ -420,6 +420,7 @@ pub fn map_tracker() -> MapTrackerSnapshot {
                 note: String::new(),
             }),
         ),
+        notes_revision: 0,
         notes: vec![
             exile_core::map_tracker::MapNote {
                 text: "북쪽 제단 확인".into(),

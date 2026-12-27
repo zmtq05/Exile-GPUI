@@ -763,6 +763,23 @@ fn clear_notes_cancels_on_removal_replacement_or_remaining_runs_change(app: &mut
 }
 
 #[gpui::test]
+fn clear_notes_cancels_if_a_note_was_reinserted_between_frames(app: &mut TestAppContext) {
+    let mut tracker = exile_core::map_tracker::MapTracker::new();
+    let note = MapNote::parse("fixture").unwrap();
+    assert!(tracker.add_note(note.clone()));
+    let (view, cx) = open(app, tracker.snapshot());
+    let events = events(&view, cx);
+    let center = press(cx, "map-tracker-clear-notes", 0);
+    assert!(tracker.remove_note(&note.text));
+    assert!(tracker.insert_note(0, note));
+    cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(tracker.snapshot(), cx)));
+    cx.run_until_parked();
+    cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    assert!(events.borrow().is_empty());
+}
+
+#[gpui::test]
 fn clear_notes_counts_and_restores_all_eight_across_a_tick(app: &mut TestAppContext) {
     let notes: Vec<_> = (1..=MAX_MAP_NOTES)
         .map(|i| MapNote::parse(&format!("{i}#fixture {i} {}", "x".repeat(90))).unwrap())
@@ -793,7 +810,7 @@ fn clear_notes_counts_and_restores_all_eight_across_a_tick(app: &mut TestAppCont
     cx.run_until_parked();
     cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
     cx.run_until_parked();
-    let MapTrackerEvent::ClearNotes(target) = events.try_recv().unwrap() else {
+    let MapTrackerEvent::ClearNotes { notes: target, .. } = events.try_recv().unwrap() else {
         panic!("삭제 요청이 필요합니다");
     };
     assert_eq!(target, notes);
@@ -853,7 +870,10 @@ fn deleted_notes_can_be_restored_until_a_note_is_added_or_the_map_changes() {
     assert_eq!(
         *events.borrow(),
         [
-            MapTrackerEvent::ClearNotes(notes.clone()),
+            MapTrackerEvent::ClearNotes {
+                revision: 0,
+                notes: notes.clone()
+            },
             MapTrackerEvent::RestoreNotes(notes.clone()),
         ]
     );

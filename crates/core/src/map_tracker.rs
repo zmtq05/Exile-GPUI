@@ -819,6 +819,8 @@ pub struct MapTrackerSnapshot {
     pub stats: MapSessionStats,
     pub recent_runs: Vec<MapRunRecord>,
     pub history: MapHistoryStats,
+    /// 메모가 바뀌었다가 같은 값으로 돌아와도 이전 삭제 요청을 구분한다.
+    pub notes_revision: u64,
     pub notes: Vec<MapNote>,
 }
 
@@ -867,6 +869,7 @@ pub struct MapTracker {
     history: MapHistoryStats,
     history_state: HistoryState,
     changes: MapRunChanges,
+    notes_revision: u64,
     notes: Vec<MapNote>,
 }
 
@@ -886,6 +889,7 @@ impl Default for MapTracker {
             history: MapHistoryStats::default(),
             history_state: HistoryState::Awaiting,
             changes: MapRunChanges::default(),
+            notes_revision: 0,
             notes: Vec::new(),
         }
     }
@@ -941,24 +945,25 @@ impl MapTracker {
         Some(mechanics)
     }
 
-    /// 같은 글의 메모가 있으면 남은 판 수만 바꾼다. 가득 차면 거부한다.
     /// 지금 재고 있는 맵의 번호.
     pub fn active_run(&self) -> Option<u64> {
         self.active.as_ref().map(|active| active.run_generation)
     }
 
+    /// 같은 글의 메모가 있으면 남은 판 수만 바꾼다. 가득 차면 거부한다.
     pub fn add_note(&mut self, note: MapNote) -> bool {
         if let Some(existing) = self.notes.iter_mut().find(|n| n.text == note.text) {
             if *existing == note {
                 return false;
             }
             *existing = note;
-            return true;
+        } else {
+            if self.notes.len() >= MAX_MAP_NOTES {
+                return false;
+            }
+            self.notes.push(note);
         }
-        if self.notes.len() >= MAX_MAP_NOTES {
-            return false;
-        }
-        self.notes.push(note);
+        self.notes_revision += 1;
         true
     }
 
@@ -987,6 +992,7 @@ impl MapTracker {
         let accepted = note.fits_in(&self.notes);
         if accepted {
             self.notes.insert(index.min(self.notes.len()), note);
+            self.notes_revision += 1;
         }
         accepted
     }
@@ -994,13 +1000,20 @@ impl MapTracker {
     pub fn remove_note(&mut self, text: &str) -> bool {
         let before = self.notes.len();
         self.notes.retain(|note| note.text != text);
-        self.notes.len() != before
+        let changed = self.notes.len() != before;
+        if changed {
+            self.notes_revision += 1;
+        }
+        changed
     }
 
-    pub fn clear_notes(&mut self) -> bool {
-        let changed = !self.notes.is_empty();
+    pub fn clear_notes_if_unchanged(&mut self, revision: u64, expected: &[MapNote]) -> bool {
+        if self.notes_revision != revision || expected.is_empty() || self.notes != expected {
+            return false;
+        }
         self.notes.clear();
-        changed
+        self.notes_revision += 1;
+        true
     }
 
     /// 최근 기록의 메모를 바꾼다. 빈 글은 메모를 지운다.
@@ -1338,13 +1351,18 @@ impl MapTracker {
                 .collect::<Vec<_>>()
                 .join(RUN_NOTE_SEPARATOR),
         };
+        let mut notes_changed = false;
         self.notes.retain_mut(|note| match &mut note.runs_left {
             Some(runs) => {
+                notes_changed = true;
                 *runs -= 1;
                 *runs > 0
             }
             None => true,
         });
+        if notes_changed {
+            self.notes_revision += 1;
+        }
         let stats = &mut self.stats;
         stats.completed_runs = stats.completed_runs.saturating_add(1);
         stats.total_secs = stats.total_secs.saturating_add(run.elapsed_secs);
@@ -1414,6 +1432,7 @@ impl MapTracker {
             stats: self.stats.clone(),
             recent_runs: self.recent_runs.clone(),
             history: self.history.clone(),
+            notes_revision: self.notes_revision,
             notes: self.notes.clone(),
         }
     }
