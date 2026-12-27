@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "0d3afbe6e60a4913ac44da7ba2cbfd0c",
-  "pr_number": 399,
-  "head_sha": "6eed8fce721b093772d5f19f0a14d9f21b344167",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `6eed8fc`\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다. 부분 디코딩과 기존 전체 디코딩의 결과 등가성을 코드와 테스트를 통해 검토했습니다. 벤치마크의 속도 향상 배수는 독립 재현하지 않았습니다.",
+  "request_id": "26ab1ce4f646b6eadd9574e7c2ca906c",
+  "pr_number": 400,
+  "head_sha": "2236476bd7fd6dd96fdc091628f07db36eb1e7fb",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `2236476`\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다. 허용 오차, 알파 채널 무시, 첫 일치 좌표의 기존 동작이 유지되는 것을 확인했습니다. 벤치마크 속도 향상 배수는 독립 재현하지 않았습니다.",
   "comments": []
 }
