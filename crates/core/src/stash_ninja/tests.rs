@@ -313,7 +313,7 @@ fn disabled_current_profile_falls_back_to_first_enabled() {
 fn badge_text_rounds_like_upstream() {
     let p = price([1234.56, 15.04, 0.123], &[3.5]);
     assert_eq!(badge_text(&p, Unit::Chaos), "1235");
-    assert_eq!(badge_text(&p, Unit::Exalted), "15.0");
+    assert_eq!(badge_text(&p, Unit::Exalted), "15");
     assert_eq!(badge_text(&p, Unit::Divine), "0.12");
     assert_eq!(badge_text(&p, Unit::Trend), "+3.5%");
 }
@@ -356,7 +356,7 @@ fn trend_gaps_survive_the_price_cache_and_show_a_dash() {
         serde_json::json!([0.0, null, -2.0, null])
     );
     assert_eq!(badge_text(&stone, Unit::Trend), view::NO_PRICE);
-    assert_eq!(badge_text(&stone, Unit::Chaos), "40.0");
+    assert_eq!(badge_text(&stone, Unit::Chaos), "40");
 }
 
 #[test]
@@ -364,7 +364,7 @@ fn trend_filter_distinguishes_missing_samples_from_zero() {
     let filter = Profile::new(None, Some(0.), Some(Unit::Trend));
     let zero = price([1.; 3], &[0.]);
     assert!(filter.passes(&zero));
-    assert_eq!(badge_text(&zero, Unit::Trend), "0.0%");
+    assert_eq!(badge_text(&zero, Unit::Trend), "0%");
     assert!(!filter.passes(&price([1.; 3], &[])));
     let mut gap = price([1.; 3], &[-1.]);
     gap.trend.push(None);
@@ -814,13 +814,14 @@ fn price_cache_tells_an_unlisted_slot_from_prices_not_fetched() {
 #[test]
 fn cheap_prices_keep_a_readable_digit_and_trends_carry_a_sign() {
     for (value, text) in [
-        (0., "0.00"),
+        (0., "0"),
         (0.0004, "<0.001"),
+        (0.001, "0.001"),
         (0.004, "0.004"),
         (0.0123, "0.012"),
         (0.05, "0.05"),
         (0.125, "0.13"),
-        (1234.5, "1234.50"),
+        (1234.5, "1234.5"),
     ] {
         assert_eq!(price_text(value), text, "{value}");
     }
@@ -833,7 +834,20 @@ fn cheap_prices_keep_a_readable_digit_and_trends_carry_a_sign() {
     };
     assert!(filter.passes(&cheap), "배지에 보이는 값으로 거른다");
     assert_eq!(badge_text(&cheap, Unit::Trend), "-3.5%");
-    assert_eq!(trend_text(-0.04), "0.0%");
+    assert_eq!(trend_text(-0.04), "0%");
+}
+
+#[test]
+fn price_and_trend_drop_only_fractional_zeros_after_rounding() {
+    assert_eq!(price_text(-0.), "0");
+    assert_eq!(price_text(0.90), "0.9");
+    assert_eq!(price_text(10.004), "10");
+    assert_eq!(price_text(10.01), "10.01");
+    assert_eq!(price_text(1200.), "1200");
+    assert_eq!(trend_text(9.96), "+10%");
+    assert_eq!(trend_text(-10.04), "-10%");
+    assert_eq!(trend_text(0.05), "+0.1%");
+    assert_eq!(trend_text(-0.05), "-0.1%");
 }
 
 #[test]

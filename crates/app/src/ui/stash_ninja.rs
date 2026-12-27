@@ -973,7 +973,7 @@ fn stash_detail_keeps_the_name_and_hint_inside_one_panel(app: &mut gpui::TestApp
                 x: 12,
                 y: 24,
                 name: "분노의 에센스".into(),
-                values: vec![(Unit::Chaos, "135 ".into()), (Unit::Divine, "0.90 ".into())],
+                values: vec![(Unit::Chaos, "135 ".into()), (Unit::Divine, "0.91 ".into())],
                 trend: vec![Some(-8.), Some(12.), Some(3.)],
                 missing: None,
                 essence_key: Some(exile_core::settings::Hotkey::parse("`").unwrap()),
@@ -1005,7 +1005,7 @@ fn stash_detail_keeps_the_name_and_hint_inside_one_panel(app: &mut gpui::TestApp
         let chart = cx.debug_bounds("stash-plot").unwrap();
         assert!(prices.bottom() <= trend.top() && trend.bottom() <= hint.top());
         assert!(hint.bottom() < panel.bottom());
-        for id in ["stash-latest:+3.0%", "stash-high:+12.0%", "stash-low:-8.0%"] {
+        for id in ["stash-latest:+3%", "stash-high:+12%", "stash-low:-8%"] {
             let label = cx.debug_bounds(id).expect(id);
             assert!(trend.contains(&label.center()));
             assert!(!chart.intersects(&label), "{id} {chart:?} {label:?}");
@@ -1030,12 +1030,84 @@ fn stash_detail_keeps_the_name_and_hint_inside_one_panel(app: &mut gpui::TestApp
 
 #[cfg(test)]
 #[gpui::test]
+fn stash_detail_keeps_price_and_trend_columns_still(app: &mut gpui::TestAppContext) {
+    theme::install_test_theme(app, theme::FONT_FAMILY, 14);
+    let pack = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(pack.path().join("icons")).unwrap();
+    let units = [Unit::Chaos, Unit::Exalted, Unit::Divine];
+    for unit in units {
+        let image = image::RgbaImage::from_pixel(8, 8, image::Rgba([255; 4]));
+        image
+            .save(pack.path().join(unit.icon_path().unwrap()))
+            .unwrap();
+    }
+    app.update(|cx| cx.set_global(IconSet::load(pack.path())));
+    for (scale, font) in [(1., 16.), (1.5, 14.), (2., 32.)] {
+        let mut previous = None;
+        for (amounts, trend, labels) in [
+            (
+                ["9", "3", "0.06"],
+                [-8., 12., 4.],
+                ["stash-low:-8%", "stash-high:+12%", "stash-latest:+4%"],
+            ),
+            (
+                ["135.75", "45.25", "0.91"],
+                [-8.7, 12.3, 4.6],
+                ["stash-low:-8.7%", "stash-high:+12.3%", "stash-latest:+4.6%"],
+            ),
+        ] {
+            let frame = Frame {
+                font,
+                bookmarks: None,
+                detail: Some(Detail {
+                    x: 8,
+                    y: 10,
+                    name: "완벽한 제왕의 오브".into(),
+                    values: units.into_iter().zip(amounts.map(String::from)).collect(),
+                    trend: trend.map(Some).to_vec(),
+                    missing: None,
+                    essence_key: None,
+                }),
+                ..test_frame()
+            };
+            let (_, cx) = app.add_window_view(|_, _| View {
+                frame,
+                scale,
+                on_copied: None,
+            });
+            cx.simulate_scale_factor_change(scale);
+            cx.simulate_resize(gpui::size(px(960.), px(540.)));
+            cx.run_until_parked();
+            let prices = [
+                "stash-price:Chaos",
+                "stash-price:Exalted",
+                "stash-price:Divine",
+            ]
+            .map(|id| cx.debug_bounds(id).expect(id));
+            assert!(
+                prices
+                    .windows(2)
+                    .all(|pair| pair[0].right() < pair[1].left()),
+                "{prices:?}"
+            );
+            let metrics = labels.map(|id| cx.debug_bounds(id).expect(id));
+            let columns = (prices, metrics);
+            if let Some(before) = previous {
+                assert_eq!(columns, before, "scale {scale}");
+            }
+            previous = Some(columns);
+        }
+    }
+}
+
+#[cfg(test)]
+#[gpui::test]
 fn stash_detail_distinguishes_a_flat_week_from_missing_days(app: &mut gpui::TestAppContext) {
     theme::install_test_theme(app, theme::FONT_FAMILY, 14);
     for (trend, latest, plot) in [
         (vec![], None, false),
         (vec![None; 7], None, false),
-        (vec![Some(0.); 7], Some("stash-latest:0.0%"), false),
+        (vec![Some(0.); 7], Some("stash-latest:0%"), false),
         (
             vec![Some(4.), None, Some(8.), None],
             Some("stash-latest:–"),
@@ -1056,9 +1128,9 @@ fn stash_detail_distinguishes_a_flat_week_from_missing_days(app: &mut gpui::Test
                 y: 10,
                 name: "완벽한 제왕의 오브".into(),
                 values: vec![
-                    (Unit::Chaos, "135.00 ".into()),
-                    (Unit::Exalted, "45.00 ".into()),
-                    (Unit::Divine, "0.90 ".into()),
+                    (Unit::Chaos, "135.75 ".into()),
+                    (Unit::Exalted, "45.25 ".into()),
+                    (Unit::Divine, "0.91 ".into()),
                 ],
                 trend,
                 missing: None,
@@ -1078,8 +1150,8 @@ fn stash_detail_distinguishes_a_flat_week_from_missing_days(app: &mut gpui::Test
             assert!(cx.debug_bounds(id).is_some(), "{id}");
         }
         if plot {
-            assert!(cx.debug_bounds("stash-low:+4.0%").is_some());
-            assert!(cx.debug_bounds("stash-high:+8.0%").is_some());
+            assert!(cx.debug_bounds("stash-low:+4%").is_some());
+            assert!(cx.debug_bounds("stash-high:+8%").is_some());
         }
         let chaos = cx.debug_bounds("stash-price:Chaos").unwrap();
         let divine = cx.debug_bounds("stash-price:Divine").unwrap();
@@ -1099,8 +1171,8 @@ fn stash_detail_keeps_long_key_combos_in_view_at_720p(app: &mut gpui::TestAppCon
             y: 585,
             name: "Deafening Essence of Contempt".into(),
             values: vec![
-                (Unit::Chaos, "135.00 ".into()),
-                (Unit::Divine, "0.90 ".into()),
+                (Unit::Chaos, "135.75 ".into()),
+                (Unit::Divine, "0.91 ".into()),
             ],
             trend: vec![Some(-8.), Some(12.), Some(4.6)],
             missing: None,
@@ -1183,9 +1255,9 @@ fn stash_detail_flips_away_from_the_hovered_badge_at_the_window_edge(
         "stash-plot",
         "stash-hint",
         "key-hold:long:`",
-        "stash-latest:-9.0%",
-        "stash-high:-1.0%",
-        "stash-low:-9.0%",
+        "stash-latest:-9%",
+        "stash-high:-1%",
+        "stash-low:-9%",
     ] {
         let child = cx.debug_bounds(id).expect(id);
         assert!(
@@ -1352,9 +1424,9 @@ fn bookmark_prices_keep_their_leading_digits_at_720p(app: &mut gpui::TestAppCont
         names: &str::to_owned,
     });
     let panel = frame.bookmarks.as_ref().unwrap();
-    assert_eq!(panel.rows[0].price, "1.50 ");
-    assert_eq!(panel.rows[1].price, "1200.00 ");
-    assert_eq!(panel.total.as_deref(), Some("1201.50 "));
+    assert_eq!(panel.rows[0].price, "1.5 ");
+    assert_eq!(panel.rows[1].price, "1200 ");
+    assert_eq!(panel.total.as_deref(), Some("1201.5 "));
     let action = panel.regex.unwrap();
     let top = panel.y as f32;
     let left = (panel.x + panel.width - panel.price_width) as f32 + theme::BORDER_WIDTH;
@@ -1401,11 +1473,13 @@ fn bookmark_prices_keep_their_leading_digits_at_720p(app: &mut gpui::TestAppCont
         assert!(line.bounds.left() >= line.content_mask.bounds.left());
         assert!(line.bounds.right() <= line.content_mask.bounds.right());
     }
-    // 짧은 값은 원래 크기를 유지하고 긴 두 값은 테두리 안쪽을 채운다.
-    assert_eq!(prices[0].bounds.size.width.0, 135.);
-    for line in &prices[1..] {
-        assert_eq!(line.bounds.size.width, line.content_mask.bounds.size.width);
-    }
+    // '1.5 '와 '1200 '은 원래 크기를 유지하고, 긴 합계만 테두리 안쪽을 채운다.
+    assert_eq!(prices[0].bounds.size.width.0, 108.);
+    assert_eq!(prices[1].bounds.size.width.0, 135.);
+    assert_eq!(
+        prices[2].bounds.size.width,
+        prices[2].content_mask.bounds.size.width
+    );
 }
 
 #[cfg(test)]

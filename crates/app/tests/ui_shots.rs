@@ -2799,6 +2799,8 @@ fn reward_rows() -> Vec<PricedRow> {
 
 /// 화폐 탭을 흉내 낸 장면. 좌표는 900×1080 창 기준이다.
 fn stash_frame() -> Frame {
+    use exile_core::stash_ninja::{Price, badge_text, price_text};
+
     let trend = [-8., -3., 2., 12., 9., 7., 4.6].map(Some).to_vec();
     let badges = (0..24)
         .map(|index| Badge {
@@ -2806,12 +2808,15 @@ fn stash_frame() -> Frame {
             y: 190 + (index / 6) * 72,
             width: 62,
             text: match index % 6 {
-                0 => "1.20 ".into(),
-                1 => "135.0 ".into(),
-                2 => "12.5 ".into(),
-                3 => "24.0 ".into(),
-                4 => "– ".into(),
-                _ => "0.02 ".into(),
+                4 => format!("{} ", exile_core::stash_ninja::view::NO_PRICE),
+                i => {
+                    let value = [1.20, 135., 12.5, 24., 0., 0.02][i as usize];
+                    let price = Price {
+                        units: [value, 0., 0.],
+                        ..Price::default()
+                    };
+                    format!("{} ", badge_text(&price, Unit::Chaos))
+                }
             },
             bookmarked: index % 6 == 3,
             missing: index % 6 == 4,
@@ -2854,11 +2859,14 @@ fn stash_frame() -> Frame {
             x: 194,
             y: 334,
             name: "완벽한 제왕의 오브".into(),
-            values: vec![
-                (Unit::Chaos, "135.00 ".into()),
-                (Unit::Exalted, "45.00 ".into()),
-                (Unit::Divine, "0.90 ".into()),
-            ],
+            values: [
+                (Unit::Chaos, 135.),
+                (Unit::Exalted, 45.),
+                (Unit::Divine, 0.9),
+            ]
+            .into_iter()
+            .map(|(unit, value)| (unit, format!("{} ", price_text(value))))
+            .collect(),
             trend,
             missing: None,
             essence_key: None,

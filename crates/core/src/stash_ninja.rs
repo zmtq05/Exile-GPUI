@@ -561,19 +561,21 @@ impl Price {
 /// 이보다 작은 시세는 `<0.001`로 적고, 시세 상자에서는 그 단위 줄을 뺀다.
 pub const SMALLEST_PRICE: f64 = 0.001;
 
-/// 소수 둘째 자리로 반올림한다. 0.1보다 싼 값은 0.00으로 사라지지 않게 셋째 자리까지 둔다.
+/// 소수 둘째 자리로 반올림한다. 0.1보다 싼 값은 0으로 사라지지 않게 셋째 자리까지 둔다.
 fn round_shown(value: f64) -> f64 {
     round_to(value, if value < 0.1 { 3 } else { 2 })
 }
 
-/// 시세 글자. 자릿수는 `round_shown`과 같다.
+/// 시세 글자. `round_shown`으로 반올림한 뒤 소수점 아래 끝자리 0은 생략한다.
 pub fn price_text(value: f64) -> String {
-    if value <= 0. || value >= 0.1 {
-        format!("{:.2}", round_shown(value))
-    } else if value < SMALLEST_PRICE {
-        format!("<{SMALLEST_PRICE}")
+    if value > 0. && value < SMALLEST_PRICE {
+        return format!("<{SMALLEST_PRICE}");
+    }
+    let value = round_shown(value);
+    if value == 0. {
+        "0".into()
     } else {
-        round_shown(value).to_string()
+        value.to_string()
     }
 }
 
@@ -581,13 +583,13 @@ pub fn price_text(value: f64) -> String {
 pub fn trend_text(value: f64) -> String {
     let value = round_to(value, 1);
     if value == 0. {
-        "0.0%".into()
+        "0%".into()
     } else {
-        format!("{value:+.1}%")
+        format!("{value:+}%")
     }
 }
 
-/// 상류 배지 글자: 1000 넘으면 정수, 10 넘으면 소수 한 자리, 아니면 `price_text`.
+/// 상류 배지 글자: 1000 넘으면 정수, 10 넘으면 소수 한 자리까지, 아니면 `price_text`.
 pub fn badge_text(price: &Price, unit: Unit) -> String {
     if !price.has_value(unit) {
         return view::NO_PRICE.into();
@@ -596,8 +598,8 @@ pub fn badge_text(price: &Price, unit: Unit) -> String {
     match unit {
         Unit::Trend => trend_text(value),
         // 거름망과 같게 반은 0에서 먼 쪽으로 올린다(`format!`은 반을 짝수 쪽으로 보낸다).
-        _ if value > 1000. => format!("{:.0}", round_to(value, 0)),
-        _ if value > 10. => format!("{:.1}", round_to(value, 1)),
+        _ if value > 1000. => round_to(value, 0).to_string(),
+        _ if value > 10. => round_to(value, 1).to_string(),
         Unit::Chaos | Unit::Exalted | Unit::Divine => price_text(value),
     }
 }

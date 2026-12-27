@@ -282,7 +282,7 @@ fn hovering_an_item_shows_only_its_badge_and_the_price_box() {
     assert_eq!(detail.x, frame.badges[0].x + frame.badges[0].width);
     let units: Vec<_> = detail.values.iter().map(|(u, _)| *u).collect();
     assert_eq!(units, [Unit::Chaos, Unit::Exalted, Unit::Divine]);
-    assert_eq!(detail.values[0].1, "40.00 ");
+    assert_eq!(detail.values[0].1, "40 ");
     assert_eq!(detail.trend, [Some(1.), None, Some(-2.), Some(5.)]);
 
     s.show_exalt = false;
@@ -778,10 +778,10 @@ fn zero_exalted_quote_counts_as_one_in_badges_and_totals() {
         hover: Some(index_of(&open, "exalted orb")),
         ..scene(&open, &profiles, &StashNinjaSettings::default())
     });
-    assert_eq!(f.badges[0].text.trim(), "1.00");
+    assert_eq!(f.badges[0].text.trim(), "1");
     let panel = f.bookmarks.unwrap();
-    assert_eq!(panel.rows[1].price.trim(), "3.00");
-    assert_eq!(panel.total.unwrap().trim(), "3.50");
+    assert_eq!(panel.rows[1].price.trim(), "3");
+    assert_eq!(panel.total.unwrap().trim(), "3.5");
 }
 
 #[test]
@@ -808,11 +808,11 @@ fn bookmark_panel_lists_counts_prices_and_total() {
     assert_eq!(
         rows,
         [
-            ("3x breach splinter", "1.50", false),
-            ("2x breachstone", "80.00", true),
+            ("3x breach splinter", "1.5", false),
+            ("2x breachstone", "80", true),
         ]
     );
-    assert_eq!(p.total.as_deref().map(str::trim), Some("81.50"));
+    assert_eq!(p.total.as_deref().map(str::trim), Some("81.5"));
     let regex = p.regex.unwrap();
     assert_eq!(regex.x + regex.width, p.x + p.width - p.price_width);
     assert_eq!(regex.y, p.y + f.line() + f.small_line() * 2);
@@ -839,7 +839,7 @@ fn bookmark_panel_lists_counts_prices_and_total() {
     });
     let p = f.bookmarks.clone().unwrap();
     let prices: Vec<_> = p.rows.iter().map(|r| r.price.trim().to_owned()).collect();
-    assert_eq!(prices, [NO_PRICE, "0.0%", "+5.0%"]);
+    assert_eq!(prices, [NO_PRICE, "0%", "+5%"]);
     assert_eq!(p.total.as_deref().map(str::trim), Some("+2.5%"));
 }
 
@@ -857,7 +857,7 @@ fn missing_latest_trend_shows_a_dash_and_keeps_currency_detail() {
     assert_eq!(f.badges[0].text.trim(), NO_PRICE);
     let detail = f.detail.unwrap();
     assert_eq!(detail.missing, None);
-    assert_eq!(detail.values[0].1, "40.00 ");
+    assert_eq!(detail.values[0].1, "40 ");
     assert_eq!(detail.trend, [Some(5.), None]);
 }
 
@@ -871,9 +871,10 @@ fn bookmark_prices_get_enough_width_for_large_fonts() {
     };
     let f = breach_frame(&open, Some(b), None, 48, english);
     let p = f.bookmarks.unwrap();
-    assert_eq!(p.total.as_deref(), Some("1201.50 "));
+    let total = p.total.unwrap();
+    assert_eq!(total, "1201.5 ");
     // 맑은 고딕 숫자 폭은 글자 크기의 약 0.55배다.
-    assert!(p.price_width as f32 >= 7. * 0.55 * 45.);
+    assert!(p.price_width as f32 >= total.chars().count() as f32 * 0.55 * 45.);
     let regex = p.regex.unwrap();
     assert_eq!(regex.x + regex.width, p.x + p.width - p.price_width);
     assert!(regex.x >= p.x);
@@ -967,7 +968,7 @@ fn bookmark_rows_and_detail_show_the_game_name_and_fall_back_to_english() {
     // 한국어 이름이 있으면 그것을, 없으면 영어 이름을 적는다. 가격은 영어 이름으로 찾는다.
     assert_eq!(labels, ["3x 균열 파편", "2x breachstone"]);
     let prices: Vec<_> = p.rows.iter().map(|r| r.price.trim()).collect();
-    assert_eq!(prices, ["1.50", "80.00"]);
+    assert_eq!(prices, ["1.5", "80"]);
 
     // 커서를 올린 칸의 시세 상자도 같은 이름을 쓴다(북마크라 프로필과 상관없이 보인다).
     for (item, shown) in [
@@ -1003,7 +1004,7 @@ fn slots_without_a_price_show_a_grey_dash_and_stay_out_of_totals() {
         })
     };
     let f = frame_at(None);
-    // 카오스 10 이상 프로필: 균열석은 통과하고, 시세 없는 칸은 "0.00" 대신 "–"로 남는다.
+    // 카오스 10 이상 프로필: 균열석은 통과하고, 시세 없는 칸은 "–"로 남는다.
     let item_slots = open
         .slots
         .iter()
@@ -1015,7 +1016,7 @@ fn slots_without_a_price_show_a_grey_dash_and_stay_out_of_totals() {
     for badge in &f.badges {
         if badge.x == stone.x && badge.y == stone.y + stone.height - f.small_line() {
             assert!(!badge.missing);
-            assert_eq!(badge.text, "40.0 ");
+            assert_eq!(badge.text, "40 ");
         } else {
             assert!(badge.missing);
             assert_eq!(badge.text, dash);
@@ -1023,8 +1024,8 @@ fn slots_without_a_price_show_a_grey_dash_and_stay_out_of_totals() {
     }
     let panel = f.bookmarks.unwrap();
     let rows: Vec<_> = panel.rows.iter().map(|r| r.price.as_str()).collect();
-    assert_eq!(rows, [dash.as_str(), "80.00 "]);
-    // 시세 있는 줄이 하나뿐이라 합계를 두지 않는다(예전에는 0을 더해 "80.00").
+    assert_eq!(rows, [dash.as_str(), "80 "]);
+    // 시세 있는 줄이 하나뿐이라 합계를 두지 않는다.
     assert_eq!(panel.total, None);
     // 정규식은 이름으로 만들므로 합계가 없어도 복사 칸은 남는다.
     assert!(panel.regex.is_some());
@@ -1054,7 +1055,7 @@ fn no_price_slot_does_not_pass_an_up_to_profile_as_zero() {
     assert!(
         f.badges
             .iter()
-            .all(|b| b.missing && !b.text.contains("0.00"))
+            .all(|b| b.missing && b.text.trim() == NO_PRICE)
     );
 }
 
@@ -1193,7 +1194,7 @@ fn price_box_drops_unit_rows_too_small_to_read() {
     assert_eq!(
         rows(1., 0.0123, 0.0004),
         [
-            (Unit::Chaos, "1.00 ".to_owned()),
+            (Unit::Chaos, "1 ".to_owned()),
             (Unit::Exalted, "0.012 ".to_owned())
         ]
     );

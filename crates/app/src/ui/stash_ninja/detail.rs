@@ -1,4 +1,4 @@
-use super::{Detail, IconSet, View, no_price_text, theme, widgets};
+use super::{Detail, IconSet, Unit, View, no_price_text, theme, unit_label, widgets};
 use crate::copy::{hotkey, stash_history as text};
 use exile_core::stash_ninja::{trend_text, view::line_height};
 use gpui::{
@@ -48,7 +48,7 @@ impl View {
             .flex()
             .flex_wrap()
             .items_center()
-            .gap_x(u(10.))
+            .gap_x(gap)
             .gap_y(u(2.))
             .when_some(d.missing, |body, reason| {
                 body.text_color(colors.muted_text)
@@ -60,23 +60,39 @@ impl View {
             .iter()
             .position(|(unit, _)| Some(*unit) == active)
             .unwrap_or(0);
+        let icon_row = row + row / 5;
         for (i, (unit, amount)) in d.values.iter().enumerate() {
             let main = i == primary;
-            let h = if main { row + (row / 5) } else { row };
+            let h = if main { icon_row } else { row };
+            let amount = amount.trim();
+            // 카오스에 한 자리 더 배정하고, 선택한 화폐의 그림이 커져도 옆 열은 고정한다.
+            let column = match unit {
+                Unit::Chaos => 54.,
+                Unit::Exalted => 45.,
+                Unit::Divine | Unit::Trend => 40.,
+            };
+            let size = if main { u(17.) } else { self.text(font) };
             prices = prices.child(
                 div()
+                    .id(("stash-price", i))
+                    .role(gpui::Role::Label)
+                    .aria_label(format!("{amount} {}", unit_label(*unit)))
                     .debug_selector(|| format!("stash-price:{unit:?}"))
                     .flex()
                     .flex_shrink_0()
                     .items_center()
-                    .gap(u(3.))
+                    .gap(u(2.))
+                    .whitespace_nowrap()
                     .line_height(self.px(h))
                     .text_size(self.text(font))
-                    .when(main, |price| {
-                        price.text_size(u(17.)).font_weight(FontWeight::SEMIBOLD)
-                    })
-                    .child(amount.trim().to_owned())
-                    .child(self.unit(icons, *unit, h)),
+                    .child(self.number(amount, column, size, main, theme, window))
+                    .child(
+                        div()
+                            .min_w(self.px(icon_row - 2))
+                            .flex()
+                            .justify_center()
+                            .child(self.unit(icons, *unit, h)),
+                    ),
             );
         }
         let panel = panel
@@ -101,7 +117,7 @@ impl View {
             .when_some(history, |panel, (lo, hi)| {
                 panel
                     .child(widgets::divider(theme, self.scale))
-                    .child(self.history(&d.trend, lo, hi, theme))
+                    .child(self.history(&d.trend, lo, hi, theme, window))
             })
             .when_some(d.essence_key, |panel, key| {
                 let label = key.label();
@@ -129,7 +145,38 @@ impl View {
             .into_any_element()
     }
 
-    fn history(&self, data: &[Option<f64>], lo: f64, hi: f64, theme: &theme::Theme) -> Div {
+    // 소수 자릿수가 바뀌어도 화폐 그림과 변동률 제목은 그대로 두고, 긴 숫자만 줄인다.
+    fn number(
+        &self,
+        label: &str,
+        column: f32,
+        size: Pixels,
+        bold: bool,
+        theme: &theme::Theme,
+        window: &Window,
+    ) -> Div {
+        let width = (column * f32::from(theme.font_size) / theme::FONT_SIZE).floor() as i32;
+        let mut face = theme.font();
+        if bold {
+            face.weight = FontWeight::SEMIBOLD;
+        }
+        div()
+            .w(self.px(width))
+            .text_right()
+            .whitespace_nowrap()
+            .text_size(Self::fit_font(size, self.scale, label, width, face, window))
+            .when(bold, |v| v.font_weight(FontWeight::SEMIBOLD))
+            .child(label.to_owned())
+    }
+
+    fn history(
+        &self,
+        data: &[Option<f64>],
+        lo: f64,
+        hi: f64,
+        theme: &theme::Theme,
+        window: &Window,
+    ) -> Div {
         let colors = theme.colors;
         let u = |n| theme.px(n, self.scale);
         let row = || {
@@ -145,6 +192,12 @@ impl View {
                 .map(trend_text)
                 .unwrap_or_else(|| exile_core::stash_ninja::view::NO_PRICE.into());
             let ink = value.map_or(colors.muted_text, |v| trend_color(v, &colors));
+            let latest = title == text::LATEST;
+            let (width, size) = if latest {
+                (48., u(14.))
+            } else {
+                (42., u(11.5))
+            };
             div()
                 .debug_selector(|| format!("stash-{id}:{label}"))
                 .flex()
@@ -152,13 +205,9 @@ impl View {
                 .gap(u(5.))
                 .child(title)
                 .child(
-                    div()
-                        .when(title == text::LATEST, |v| {
-                            v.text_size(u(14.)).line_height(u(18.))
-                        })
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(ink)
-                        .child(label),
+                    self.number(&label, width, size, true, theme, window)
+                        .when(latest, |v| v.line_height(u(18.)))
+                        .text_color(ink),
                 )
         };
         let last = data.last().copied().flatten();
