@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError
+from urllib.parse import quote
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
@@ -197,6 +198,12 @@ def outbox_request(reader, pickup, pickup_source):
 
 
 @dataclass(frozen=True)
+class StackBase:
+    ref: str
+    sha: str
+
+
+@dataclass(frozen=True)
 class ReviewRequest:
     mode: str
     request_id: str
@@ -204,9 +211,13 @@ class ReviewRequest:
     head_sha: str
     body: str
     comments: tuple[JsonObject, ...]
+    stack_base: StackBase | None = None
 
     @property
     def marker(self):
+        if self.stack_base is not None:
+            base = self.stack_base
+            return f"<!-- dot-pr-review-stack-complete:{self.head_sha}:{base.sha}:{quote(base.ref, safe='')} -->"
         return f"<!-- dot-pr-review-complete:{self.head_sha} -->"
 
     @property
@@ -246,15 +257,36 @@ def valid_path(value):
     )
 
 
+def valid_stack_ref(value):
+    return (
+        valid_path(value)
+        and value not in (DEFAULT_BRANCH, OUTBOX_BRANCH, "@")
+        and not value.startswith("-")
+        and not value.endswith(".")
+        and ".." not in value
+        and "@{" not in value
+        and not any(c.isspace() or c in "~^:?*[" for c in value)
+        and all(not part.startswith(".") and not part.endswith(".lock") for part in value.split("/"))
+    )
+
+
 def parse_request(raw):
     require(0 < len(raw) <= MAX_REQUEST_BYTES, "Review payload exceeds the size limit.")
     try:
         payload = json.loads(raw.decode(), object_pairs_hook=unique_object)
+        version = payload.get("version") if isinstance(payload, dict) else None
+        fields = {"version", "mode", "request_id", "pr_number", "head_sha", "body", "comments"}
+        if version == 2:
+            fields |= {"base_ref", "base_sha"}
         require(
             isinstance(payload, dict)
-            and payload.keys() == {"version", "mode", "request_id", "pr_number", "head_sha", "body", "comments"}
-            and type(payload["version"]) is int
-            and payload["version"] == 1
+            and type(version) is int
+            and version in (1, 2)
+            and payload.keys() == fields
+            and (version == 1 or (
+                valid_stack_ref(payload["base_ref"])
+                and has_format(payload["base_sha"], SHA)
+            ))
             and payload["mode"] in ("validate", "verify-app", "publish")
             and has_format(payload["request_id"], REQUEST_ID)
             and positive_int(payload["pr_number"])
@@ -285,19 +317,34 @@ def parse_request(raw):
         payload["head_sha"],
         payload["body"],
         tuple(payload["comments"]),
+        StackBase(payload["base_ref"], payload["base_sha"]) if version == 2 else None,
     )
 
 
 def require_current_pr(reader, request):
     pr = reader.request(request.pull)
+    stack = request.stack_base
+    base_ref = DEFAULT_BRANCH if stack is None else stack.ref
     require(
         matches(pr, number=request.number, state="open")
         and pr.get("draft") is False
         and matches(pr.get("head"), sha=request.head_sha)
-        and matches(pr.get("base"), ref=DEFAULT_BRANCH)
+        and matches(pr.get("base"), ref=base_ref)
         and repo_matches(pr["base"].get("repo")),
         "PR is not open and ready at the requested HEAD.",
     )
+    if stack is not None:
+        require(
+            repo_matches(pr["head"].get("repo"))
+            and matches(pr["base"], sha=stack.sha),
+            "Stacked PR is not in this repository at the requested base.",
+        )
+        live_ref = reader.request(f"{REPO_API}/git/ref/heads/{quote(stack.ref, safe='/')}")
+        require(
+            matches(live_ref, ref=f"refs/heads/{stack.ref}")
+            and matches(live_ref.get("object"), type="commit", sha=stack.sha),
+            "Stacked PR base ref moved.",
+        )
 
 
 def has_completion_marker(review, request):
