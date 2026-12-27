@@ -1,9 +1,11 @@
 {
-  "version": 1,
+  "version": 2,
   "mode": "publish",
-  "request_id": "4c1a82e7705dd2c145a67a0467c89f45",
-  "pr_number": 386,
-  "head_sha": "bc3fde5d9058dbef7a00d5bf2ea91c985af92c28",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `bc3fde5`\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
+  "request_id": "ede2afd347f1e72fe4ab1c094c23ee58",
+  "pr_number": 378,
+  "head_sha": "afbb3371ab6374e4e0bf2fcf058d543f1bfa2fa0",
+  "base_ref": "ux/keycap-hints",
+  "base_sha": "c4a0b275fdb77434386b8a71f110a1dfa850c224",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `afbb337`\n**검토 기준:** `ux/keycap-hints` (`c4a0b27`)\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
   "comments": []
 }
