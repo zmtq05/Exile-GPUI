@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "76c2dcd3aedfcdc6e40777a0470119da",
-  "pr_number": 398,
-  "head_sha": "de12353234792f3dfc54b2bc79b92d230d597bb4",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `de12353`\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다. 불필요한 할당 제거와 기존 검색 동작의 보존은 확인했지만, 벤치마크의 속도 향상 배수는 독립 재현하지 않았습니다.",
+  "request_id": "0d3afbe6e60a4913ac44da7ba2cbfd0c",
+  "pr_number": 399,
+  "head_sha": "6eed8fce721b093772d5f19f0a14d9f21b344167",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `6eed8fc`\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다. 부분 디코딩과 기존 전체 디코딩의 결과 등가성을 코드와 테스트를 통해 검토했습니다. 벤치마크의 속도 향상 배수는 독립 재현하지 않았습니다.",
   "comments": []
 }
