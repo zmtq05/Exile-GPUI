@@ -567,3 +567,30 @@ fn unreadable_stock_does_not_report_zero_in_a_tooltip() {
     strip.run_until_parked();
     assert!(strip.debug_bounds("anoints-stock-hint-locked").is_some());
 }
+
+#[test]
+fn stock_tooltip_fits_the_strip_at_maximum_font_size() {
+    let mut app = TestAppContext::single();
+    let cx = open(&mut app, Game::Poe1, AnointDatabase::default(), vec![3; 14]);
+    let anoints = cx.update(|window, _| window.root::<AnointsView>().flatten().unwrap());
+    app.update(|cx| {
+        cx.set_global(Theme::new(
+            theme::FONT_FAMILY.into(),
+            &exile_core::settings::DisplaySettings {
+                font_size: 48,
+                ..Default::default()
+            },
+        ))
+    });
+    let (_, strip) = app.add_window_view(|_, cx| StockStrip::new(anoints, cx));
+    strip.simulate_resize(size(px(411.), px(41.)));
+    strip.run_until_parked();
+    let center = strip.debug_bounds("anoints-stock-10:3").unwrap().center();
+    strip.simulate_mouse_move(center, None, Modifiers::default());
+    strip
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    strip.run_until_parked();
+    let hint = strip.debug_bounds("Opalescent 3개").unwrap();
+    assert!(hint.top() >= px(0.) && hint.bottom() <= px(41.), "{hint:?}");
+}

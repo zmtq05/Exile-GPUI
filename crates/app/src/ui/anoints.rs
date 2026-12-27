@@ -733,9 +733,13 @@ impl Render for StockHint {
         } else {
             "anoints-stock-hint-locked".into()
         };
-        widgets::panel(theme, scale)
+        let unit = window.viewport_size().height / STRIP_HEIGHT as f32;
+        widgets::panel_frame(theme, scale)
             .font(theme.font())
-            .text_size((window.viewport_size().height / STRIP_HEIGHT as f32) * 13.)
+            .px(unit * theme::PADDING)
+            .py(unit * theme::PANEL_PADDING_Y)
+            .line_height(unit * theme::LINE_HEIGHT)
+            .text_size(unit * 13.)
             .bg(theme.colors.settings_chrome)
             .text_color(theme.colors.text)
             .whitespace_nowrap()
