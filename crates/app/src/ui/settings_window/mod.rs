@@ -405,7 +405,7 @@ enum SizeBlur {
     ApplyOnRelease,
 }
 
-struct SwitchFocus {
+struct ControlFocus {
     handle: FocusHandle,
     bounds: Rc<Cell<Bounds<Pixels>>>,
 }
@@ -413,7 +413,7 @@ struct SwitchFocus {
 pub struct SettingsWindow {
     focus_handle: FocusHandle,
     feature_switch_focus: FocusHandle,
-    switch_focus: RefCell<HashMap<gpui::ElementId, SwitchFocus>>,
+    control_focus: RefCell<HashMap<gpui::ElementId, ControlFocus>>,
     finder: Finder,
     reveal: Option<(finder_routes::RevealTarget, gpui::ScrollAnchor)>,
     rendered_text_input: Option<Entity<TextInput>>,
@@ -784,7 +784,7 @@ impl SettingsWindow {
             page_hold_scroll_y: gpui::px(0.),
             focus_handle,
             feature_switch_focus: cx.focus_handle().tab_stop(true),
-            switch_focus: RefCell::default(),
+            control_focus: RefCell::default(),
             finder: Finder::new(window, cx),
             reveal: None,
             rendered_text_input: None,

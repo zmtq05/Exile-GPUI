@@ -205,6 +205,11 @@ impl Palette {
         }
     }
 
+    pub(super) fn overlay_foreground(&self, fg: Rgba) -> Rgba {
+        self.overlay_minimum
+            .map_or(fg, |minimum| brighten(fg, minimum))
+    }
+
     fn over_game(mut self, percent: u8) -> Self {
         if (60..88).contains(&percent) {
             let alpha = f32::from(percent) / 100.;
@@ -612,9 +617,7 @@ impl Theme {
             SpanKind::Gem(GemColor::Dex) => color(0x74C482),
             SpanKind::Gem(GemColor::Int) => color(0x7DA8E8),
         };
-        self.colors
-            .overlay_minimum
-            .map_or(fg, |minimum| brighten(fg, minimum))
+        self.colors.overlay_foreground(fg)
     }
 }
 
@@ -873,6 +876,37 @@ mod contrast_tests {
                     assert!(
                         ratio >= 4.5,
                         "{theme_preset:?} {overlay_opacity}% {ink:?} on {paper:?} {ratio}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn notice_icons_stay_distinct_on_bright_games() {
+        use crate::{session::NoticeLevel, ui::widgets::notice_look};
+        for theme_preset in ThemePreset::ALL {
+            for overlay_opacity in 60..=100 {
+                let theme = Theme::new(
+                    FONT_FAMILY.into(),
+                    &DisplaySettings {
+                        theme_preset,
+                        overlay_opacity,
+                        ..Default::default()
+                    },
+                )
+                .for_overlay(OverlayKind::Notices);
+                for level in [
+                    NoticeLevel::Error,
+                    NoticeLevel::Warning,
+                    NoticeLevel::Info,
+                    NoticeLevel::Success,
+                ] {
+                    let icon = notice_look(level, &theme).icon;
+                    let ratio = (luminance(icon) + 0.05) / (luminance(theme.over_white()) + 0.05);
+                    assert!(
+                        ratio >= 3.,
+                        "{theme_preset:?} {overlay_opacity}% {level:?}: {ratio}"
                     );
                 }
             }

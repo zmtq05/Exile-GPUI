@@ -1,0 +1,5 @@
+#!/bin/sh
+if command -v python >/dev/null 2>&1; then
+    exec python .github/scripts/check_privacy.py --staged
+fi
+exec python3 .github/scripts/check_privacy.py --staged

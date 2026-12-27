@@ -20,7 +20,7 @@ use crate::{
         PackJob, PackSource, UpdateProgress, UpdateState, UpdateWorker, apply_staged,
     },
     dirs::AppDirs,
-    overlay::OverlayWindow,
+    overlay::{OverlayHandle, OverlayWindow},
     pack_loader::{executable_directory, load_local_pack, load_when_unblocked, pack_load_failure},
     session::{NoticeLevel, UiNotice},
     ui::startup_window::{StartupInput, StartupState, StartupWindow},
@@ -178,19 +178,23 @@ where
         async_channel::Sender<StartupInput>,
     ) -> Result<OverlayWindow<StartupWindow>>,
 {
-    fn show(&mut self, cx: &mut AsyncApp, state: StartupState) -> Result<()> {
+    fn show(
+        &mut self,
+        cx: &mut AsyncApp,
+        state: StartupState,
+    ) -> Result<OverlayHandle<StartupWindow>> {
         if let Some(window) = &self.window {
-            return window
-                .handle()
-                .update(cx, |view, _, cx| view.set_state(state, cx));
+            let handle = window.handle();
+            handle.update(cx, |view, _, cx| view.set_state(state, cx))?;
+            return Ok(handle);
         }
         let view = StartupWindow::new(self.game, state, self.sender.clone());
         let closes = self.sender.clone();
-        self.window = Some(
-            (self.open)(cx, view, closes)
-                .context(PublicStartupError("시작 창을 표시하지 못했습니다".into()))?,
-        );
-        Ok(())
+        let window = (self.open)(cx, view, closes)
+            .context(PublicStartupError("시작 창을 표시하지 못했습니다".into()))?;
+        let handle = window.handle();
+        self.window = Some(window);
+        Ok(handle)
     }
 }
 
@@ -284,23 +288,33 @@ pub(super) async fn prepare(
         if let StartupState::Failed { message, .. } = &failed {
             log::error!("{message}");
         }
-        if let Err(window_error) = screen.show(cx, failed) {
+        let window = screen.show(cx, failed).map_err(|window_error| {
             // 버튼을 누를 창이 없으면 이유를 오류 대화상자로 알리고 끝낸다.
             log::error!("시작 창 표시 실패: {window_error:#}");
-            return Err(error);
-        }
+            error
+        })?;
         loop {
             match inputs.recv().await.context("시작 창 입력이 끊겼습니다")? {
                 StartupInput::Close => return Ok(None),
                 StartupInput::Retry => break,
                 StartupInput::OpenFolder => {
                     let home = source.home.clone();
-                    open_in_background(cx, "설정 폴더", move || open_folder(&home));
+                    window.update(cx, |view, _, cx| {
+                        view.open_link(
+                            notice::SETTINGS_FOLDER_OPEN_FAILED,
+                            move || open_folder(&home),
+                            cx,
+                        );
+                    })?;
                 }
                 StartupInput::OpenReleases => {
-                    open_in_background(cx, "다운로드 페이지", || {
-                        open_url(LATEST_RELEASE_URL)
-                    });
+                    window.update(cx, |view, _, cx| {
+                        view.open_link(
+                            notice::RELEASES_OPEN_FAILED,
+                            || open_url(LATEST_RELEASE_URL),
+                            cx,
+                        );
+                    })?;
                 }
             }
         }
@@ -315,20 +329,6 @@ pub(super) async fn prepare(
         };
         screen.show(cx, reading)?;
     }
-}
-
-fn open_in_background<E: Send + 'static>(
-    cx: &AsyncApp,
-    target: &'static str,
-    open: impl FnOnce() -> Result<(), E> + Send + 'static,
-) {
-    cx.background_executor()
-        .spawn(async move {
-            if open().is_err() {
-                log::warn!("{target}를 열지 못했습니다");
-            }
-        })
-        .detach();
 }
 
 fn working(event: &UpdateEvent) -> StartupState {

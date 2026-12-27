@@ -6,7 +6,7 @@ use gpui::{
 };
 
 use crate::copy::{feature, status};
-use crate::session::{Session, SlotSummary};
+use crate::session::{NoticeLevel, Session, SlotSummary};
 
 use super::{
     SessionModel,
@@ -28,7 +28,15 @@ const ROW_GAP: f32 = 2.;
 const TITLE_LINE: f32 = theme::FONT_SIZE * 1.35;
 const SUB_LINE: f32 = 15.;
 
-pub fn physical_size(font_size: u8, rows: usize) -> (u32, u32) {
+fn pause_hint(session: &Session) -> &'static str {
+    if session.campaign_timer_enabled() {
+        "슬롯을 골라 재개하세요. 타이머는 직접 시작하세요"
+    } else {
+        "슬롯을 고를 때까지 진행을 기록하지 않습니다"
+    }
+}
+
+pub fn physical_size(font_size: u8, rows: usize, paused: bool) -> (u32, u32) {
     let whole = |base: f32| theme::whole_px(base, font_size);
     let border = theme::BORDER_WIDTH as u32;
     let row = 2 * whole(ROW_PADDING_Y) + whole(TITLE_LINE) + whole(SUB_LINE);
@@ -37,13 +45,19 @@ pub fn physical_size(font_size: u8, rows: usize) -> (u32, u32) {
     } else {
         rows as u32 * row + (rows as u32 - 1) * whole(ROW_GAP)
     };
-    // 창 테두리, 제목 줄, 목록 위아래 여백, 아래 단추 칸(구분선, 여백, 단추 둘, 간격).
+    let notice = if paused {
+        whole(theme::BUTTON_HEIGHT) + whole(ROW_GAP)
+    } else {
+        0
+    };
+    // 창 테두리, 제목 줄, 목록 위아래 여백, 아래 안내와 단추 칸.
     let height = 2 * border
         + whole(theme::OVERLAY_HEADER_HEIGHT)
         + 2 * whole(4.)
         + list_height
         + border
         + whole(6.)
+        + notice
         + 2 * whole(theme::BUTTON_HEIGHT)
         + whole(ROW_GAP)
         + whole(8.);
@@ -110,11 +124,17 @@ impl Render for GuideSelect {
                 }
             })
         };
-        let close = widgets::OverlayTitleBar::new(
+        let mut close = widgets::OverlayTitleBar::new(
             feature::SLOT_SELECT,
             widgets::CloseAction::new("guide-close", send(GuideSelectEvent::Close)),
         )
         .subtitle(format!("{}/{SLOTS}", rows.len()));
+        if session.guide_paused() {
+            close = close.trailing(
+                widgets::ledger_tag("가이드 일시정지", theme.colors.warning_text, theme, scale)
+                    .debug_selector(|| "guide-select-paused".into()),
+            );
+        }
         let mut list = div()
             .id("guide-select-rows")
             .debug_selector(|| "guide-select-rows".into())
@@ -189,6 +209,13 @@ impl Render for GuideSelect {
                 .flex_col()
                 .items_stretch()
                 .gap(theme.px(ROW_GAP, scale))
+                .when(session.guide_paused(), |footer| {
+                    let message = widgets::OverlayMessage {
+                        level: NoticeLevel::Warning,
+                        text: pause_hint(session).into(),
+                    };
+                    footer.child(widgets::footer_line(Some(message), div(), theme, scale))
+                })
                 .child(footer_button(
                     "guide-add",
                     ADD_BLANK,
@@ -276,6 +303,13 @@ fn slot_row(
             line.child(faint(NO_POB, "no-pob"))
         })
         .child(div().flex_1())
+        .when(active, |line| {
+            line.child(
+                faint("활성 슬롯", "active")
+                    .text_color(theme.fg_on(base, theme.colors.accent_text))
+                    .font_weight(FontWeight::BOLD),
+            )
+        })
         .when_some(row.league, |line, league| {
             line.child(
                 div()

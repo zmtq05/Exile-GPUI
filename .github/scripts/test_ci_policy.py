@@ -73,6 +73,80 @@ def workflow_env(text):
 
 
 class CiPolicyTest(unittest.TestCase):
+    def test_pr_scope(self):
+        for paths, expected in [
+            (["README.md"], {"docs", "links"}),
+            (["AGENTS.md"], {"docs", "links"}),
+            ([".githooks/pre-commit"], {"python"}),
+            ([".github/scripts/ci_policy.py"], {"python"}),
+            (["tools/demo.ps1"], {"docs", "demo"}),
+            (["tools/release/publish-datapack.ps1"], {"publish"}),
+            (["tools/market-mirror/build_mirror.py"], {"market"}),
+            (["deny.toml"], {"license"}),
+            (["tools/extract/src/config.ts"], {"extract"}),
+            (["crates/app/src/main.rs"], {"app"}),
+            (["crates/platform/tests/unit/log_reader.rs"], {"app"}),
+            (["crates/app/src/tray.rs"], {"app", "docs", "links", "formal"}),
+            (["crates/core/src/names.rs"], {"rust", "app", "docs", "links"}),
+            (["crates/core/src/timer.rs"], {"rust", "app", "formal"}),
+            (["crates/core/src/stash_ninja/tab.rs"], {"rust", "app", "market"}),
+            (["crates/core/src/stash_ninja/view.rs"], {"rust", "app"}),
+            (["tools/datapack/build.toml"], {"rust"}),
+            (["tools/datapack/rune-rewards-poe2.txt"], {"rust", "app"}),
+            ([".github/workflows/datapack.yml"], {"python", "publish"}),
+            ([".agents/skills/gpui-test/SKILL.md"], set()),
+            ([".agents/skills/overlay-pipeline/spec/OverlayPipeline.cfg"], {"formal"}),
+            (["docs/usage.md", "tools/demo.ps1", "tools/extract/package.json"],
+             {"docs", "links", "demo", "extract"}),
+        ]:
+            with self.subTest(paths=paths):
+                scope = classify([p.encode() for p in paths])
+                self.assertEqual({k for k, v in scope.items() if k != "models" and v}, expected)
+
+    def test_python_tests_follow_their_inputs(self):
+        for path, suite in [
+            (b".githooks/pre-commit", "test_check_privacy"),
+            (b".github/scripts/ci_policy.py", "test_ci_policy"),
+            (b".github/scripts/formal_coverage.py", "test_ci_policy test_formal_coverage"),
+            (b".github/scripts/test_formal_coverage.py", "test_formal_coverage"),
+            (b".github/workflows/datapack.yml", "test_datapack_download"),
+            (b".github/scripts/new.py", "discover"),
+        ]:
+            self.assertEqual(classify([path])["python"], suite)
+        scope = classify([b".github/scripts/check_privacy.py", b".github/workflows/ui-shots.yml"])
+        self.assertEqual(set(scope["python"].split()), {"test_check_privacy", "test_ci_policy"})
+
+    def test_workflow_passes_scope_to_jobs_and_gate(self):
+        ci = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+        for job, flag in (("windows", "app"), ("ubuntu", "rust"), ("docs", "docs"),
+                          ("formal", "formal"), ("extract", "extract")):
+            self.assertIn(f"  {job}:\n    needs: changes\n    if: needs.changes.outputs.{flag} == 'true'", ci)
+        outputs = dict(re.findall(r"^      (\w+): \$\{\{ steps\.filter\.outputs\.(\w+) \}\}", ci, re.M))
+        for field in re.findall(r"needs\.changes\.outputs\.(\w+)", ci):
+            self.assertEqual(outputs.get(field), field)
+        self.assertEqual(set(re.findall(r"steps\.filter\.outputs\.(\w+)", ci)), classify([]).keys())
+
+    def test_ui_shots_pr_paths_exclude_unrelated_tests_and_datapack(self):
+        workflow = (WORKFLOWS / "ui-shots.yml").read_text(encoding="utf-8")
+        paths = workflow.split("  pull_request:", 1)[1].split("  push:", 1)[0]
+        self.assertNotIn("'crates/**'", paths)
+        for path in ("crates/app/src/**", "crates/core/src/**", "crates/platform/src/**",
+                     "crates/app/tests/ui_shots.rs", "crates/app/tests/ui_shots/**",
+                     "crates/core/tests/fixtures/**", "tools/datapack/rune-rewards-poe2.txt"):
+            self.assertIn(path, paths)
+
+    def test_formal_models_follow_all_covered_files_and_specs(self):
+        scope = classify([b"crates/core/src/map_tracker.rs",
+                          b".agents/skills/overlay-pipeline/spec/OverlayPipeline.tla"])
+        self.assertEqual(set(scope["models"].split()),
+                         {"log-campaign-map", "slot-persistence", "overlay-pipeline"})
+        for path in (b"tools/check-formal-models.sh", b".github/scripts/formal_coverage.py",
+                     b".agents/skills/unregistered/spec/New.tla"):
+            with self.subTest(path=path):
+                scope = classify([path])
+                self.assertTrue(scope["formal"])
+                self.assertEqual(scope["models"], "")
+
     def test_changed_files(self):
         for paths, expected in [
             ([b"docs/usage.md"], (False, False, False)),
@@ -83,13 +157,14 @@ class CiPolicyTest(unittest.TestCase):
             ([b"crates/datapack-build/tests/fixtures/cargo_page.json"], (True, False, False)),
             ([b"tools/extract/src/tables.ts"], (False, False, True)),
             ([b"tools/extract/vendor/db.json"], (True, True, True)),
-            ([b"crates/app/src/app.rs", b"docs/usage.md"], (True, True, False)),
+            ([b"crates/app/src/app.rs", b"docs/usage.md"], (False, True, False)),
             ([b"guide/x", b"crates/core/src/lib.rs"], (True, True, False)),
             ([b".github/workflows/ci.yml"], (True, True, True)),
             ([b"new-tool"], (True, True, False)),
         ]:
             with self.subTest(paths=paths):
-                self.assertEqual(classify(paths), dict(zip(("rust", "app", "extract"), expected)))
+                scope = classify(paths)
+                self.assertEqual((scope["rust"], scope["app"], scope["extract"]), expected)
 
     def test_datapack_build_code_selects_windows(self):
         for paths in [
@@ -99,18 +174,21 @@ class CiPolicyTest(unittest.TestCase):
             [b"crates/datapack-build/src/wiki/mod.rs", b"guide/route.json"],
         ]:
             with self.subTest(paths=paths):
-                self.assertEqual(classify(paths), {"rust": True, "app": True, "extract": False})
+                scope = classify(paths)
+                self.assertEqual((scope["rust"], scope["app"], scope["extract"]), (True, True, False))
         for paths in [[b"tools/datapack/config.toml"], [b"tools/replay/run.json"], [b"guide-poe2/acts.json"]]:
             with self.subTest(paths=paths):
-                self.assertEqual(classify(paths), {"rust": True, "app": False, "extract": False})
+                scope = classify(paths)
+                self.assertEqual((scope["rust"], scope["app"], scope["extract"]), (True, False, False))
 
-    def test_rename_from_app_to_docs_selects_windows(self):
+    def test_rename_selects_previous_path_and_checks_links(self):
         script = Path(__file__).resolve().with_name("ci_policy.py")
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             def git(*args):
                 return subprocess.check_output(
-                    ["git", "-c", "user.name=CI", "-c", "user.email=ci@example.invalid", *args],
+                    ["git", "-c", "user.name=CI", "-c", "user.email=ci@example.invalid",
+                     "-c", "commit.gpgsign=false", *args],
                     cwd=root, text=True,
                 ).strip()
 
@@ -119,23 +197,29 @@ class CiPolicyTest(unittest.TestCase):
             git("add", "app.rs")
             git("commit", "-qm", "base")
             base = git("rev-parse", "HEAD")
-            (root / "docs").mkdir()
-            git("mv", "app.rs", "docs/notes.md")
+            (root / "tools").mkdir()
+            git("mv", "app.rs", "tools/run.ps1")
             git("commit", "-qm", "move")
             selected = subprocess.check_output(
                 [sys.executable, script, "select"], cwd=root, text=True,
                 env=os.environ | {"GITHUB_EVENT_NAME": "pull_request", "BASE_SHA": base},
             )
-            self.assertEqual(set(selected.splitlines()), {"rust=true", "app=true", "extract=false"})
+            self.assertEqual({line for line in selected.splitlines() if line.endswith("=true")},
+                             {"rust=true", "app=true", "docs=true", "links=true"})
 
     def test_main_and_missing_base_run_all_checks(self):
+        full = classify([b".github/workflows/ci.yml"])
+        self.assertEqual(full.keys(), classify([]).keys())
+        self.assertEqual(full["models"], "")
+        self.assertEqual(full["python"], "discover")
+        self.assertTrue(all(v for k, v in full.items() if k != "models"))
         for event in ("push", "pull_request"):
-            with self.subTest(event=event):
-                self.assertEqual(select(event, None), {"rust": True, "app": True, "extract": True})
+            self.assertEqual(select(event, None), full)
 
     def test_gate_enforces_selected_jobs(self):
         needs = {
-            "changes": {"result": "success", "outputs": {"app": "true", "rust": "true", "extract": "false"}},
+            "changes": {"result": "success", "outputs": {
+                "app": "true", "rust": "true", "extract": "false", "docs": "true", "formal": "true"}},
             "docs": {"result": "success"},
             "formal": {"result": "success"},
             "windows": {"result": "success"},
@@ -155,18 +239,23 @@ class CiPolicyTest(unittest.TestCase):
         self.assertTrue(check_results(needs | {"extra": {"result": "skipped"}}, "false"))
 
     def test_docs_pr_still_requires_docs(self):
-        scope = dict.fromkeys(("app", "rust", "extract"), "false")
+        scope = dict.fromkeys(("app", "rust", "extract", "formal"), "false") | {"docs": "true"}
         needs = {job: {"result": "skipped"} for job in ("windows", "windows-release", "ubuntu", "extract")}
         needs["changes"] = {"result": "success", "outputs": scope}
         needs["docs"] = {"result": "success"}
-        needs["formal"] = {"result": "success"}
+        needs["formal"] = {"result": "skipped"}
         self.assertEqual(check_results(needs, "false"), [])
+        self.assertTrue(check_results(needs | {"formal": {"result": "success"}}, "false"))
+        scope["docs"] = "false"
         needs["docs"]["result"] = "skipped"
+        self.assertEqual(check_results(needs, "false"), [])
+        scope["docs"] = "true"
         self.assertTrue(check_results(needs, "false"))
 
     def test_evidence_names_both_revisions_even_when_a_required_job_is_skipped(self):
         needs = {
-            "changes": {"result": "success", "outputs": {"app": "true", "rust": "true", "extract": "false"}},
+            "changes": {"result": "success", "outputs": {
+                "app": "true", "rust": "true", "extract": "false", "docs": "true", "formal": "true"}},
             "docs": {"result": "success"},
             "formal": {"result": "success"},
             "windows": {"result": "skipped"},

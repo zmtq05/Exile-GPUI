@@ -64,14 +64,15 @@ impl SettingsWindow {
         let off = self.feature_is_off(section);
         let token = section.token();
         let switch = self.main_switch(section);
+        let border = theme::border_width(scale);
         let details = div()
             .flex()
             .flex_1()
             .min_w_0()
             .items_center()
             .gap(theme.px(10., scale))
-            .pl(theme.px(14., scale))
-            .pr(theme.px(8., scale))
+            .pl(theme.px(14., scale) - border)
+            .pr(theme.px(8., scale) - border)
             .font_weight(FontWeight::MEDIUM)
             .when_else(
                 switch.is_some(),
@@ -91,6 +92,8 @@ impl SettingsWindow {
                     this.select_section(section, window, cx);
                 }),
             )
+            .role(gpui::Role::Button)
+            .aria_label(format!("{} 상세 열기", section.label(self.game())))
             .child(
                 widgets::section_icon(section, theme.px(16., scale))
                     .text_color(theme.colors.muted_text),
@@ -128,7 +131,7 @@ impl SettingsWindow {
             .rounded(theme.radius(theme::Radius::Card, scale))
             .overflow_hidden()
             .bg(theme.colors.settings_box)
-            .child(details)
+            .child(self.focusable_control(details, scale, cx))
             .when_some(switch, |tile, key| {
                 tile.child(
                     div()

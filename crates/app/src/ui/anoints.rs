@@ -714,6 +714,43 @@ impl StockStrip {
     }
 }
 
+struct StockHint {
+    name: String,
+    stock: Option<(Entity<AnointsView>, usize)>,
+}
+
+impl Render for StockHint {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let scale = window.scale_factor();
+        let theme = &cx.global::<Theme>().for_overlay(OverlayKind::Anoints);
+        let count = self
+            .stock
+            .as_ref()
+            .map(|(view, tier)| view.read(cx).stock[*tier]);
+        let label = match count {
+            Some(count) => format!("{} {count}개", self.name),
+            None => format!("{} (재고 잠김)", self.name),
+        };
+        let selector = if count.is_some() {
+            label.clone()
+        } else {
+            "anoints-stock-hint-locked".into()
+        };
+        let unit = window.viewport_size().height / STRIP_HEIGHT as f32;
+        widgets::panel_frame(theme, scale)
+            .font(theme.font())
+            .px(unit * theme::PADDING)
+            .py(unit * theme::PANEL_PADDING_Y)
+            .line_height(unit * theme::LINE_HEIGHT)
+            .text_size(unit * 13.)
+            .bg(theme.colors.settings_chrome)
+            .text_color(theme.colors.text)
+            .whitespace_nowrap()
+            .debug_selector(move || selector.clone())
+            .child(label)
+    }
+}
+
 impl Render for StockStrip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // 게임 창고 제목은 화면 높이에 비례하므로 글자도 글꼴 설정이 아니라 줄 높이를 따른다.
@@ -730,6 +767,10 @@ impl Render for StockStrip {
             .zip(theme::oil_colors(view.game))
             .enumerate()
             .collect();
+        let gap = unit * 2.;
+        let cell_width = (window.viewport_size().width - gap) / cells.len().max(1) as f32 - gap;
+        let mut text = window.text_style();
+        text.font_family = theme.font_family.clone();
         div()
             .size_full()
             .flex()
@@ -756,8 +797,28 @@ impl Render for StockStrip {
                 )
             })
             .children(cells.into_iter().map(|(tier, ((name, count), color))| {
+                let width = window
+                    .text_system()
+                    .shape_line(
+                        name.clone().into(),
+                        unit * 12.,
+                        &[text.to_run(name.len())],
+                        None,
+                    )
+                    .width;
                 div()
                     .id(("anoints-stock", tier))
+                    .when(!writable || width > cell_width, |cell| {
+                        let name = name.clone();
+                        let stock = writable.then(|| (self.anoints.clone(), tier));
+                        cell.tooltip(move |_, cx| {
+                            cx.new(|_| StockHint {
+                                name: name.clone(),
+                                stock: stock.clone(),
+                            })
+                            .into()
+                        })
+                    })
                     .debug_selector(move || format!("anoints-stock-{tier}:{count}"))
                     .flex_1()
                     .min_w_0()

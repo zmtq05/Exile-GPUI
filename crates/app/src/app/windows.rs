@@ -471,7 +471,7 @@ impl Windows {
             notepad_rows: 0,
             quick_note: Default::default(),
             notices: NoticeWindows::default(),
-            select_size: guide_select::physical_size(14, 1),
+            select_size: guide_select::physical_size(14, 1, false),
             notes_size: None,
             guide_size: PhysicalSize {
                 width: 0,

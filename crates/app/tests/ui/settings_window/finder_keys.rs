@@ -1,6 +1,179 @@
 use super::*;
 
 #[test]
+fn finder_arrows_open_the_selected_result_and_reset_on_a_new_query() {
+    let (mut o, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
+    o.cx.simulate_keystrokes("ctrl-f");
+    o.cx.simulate_input("ui.overlay");
+    o.cx.simulate_keystrokes("down down up down enter");
+    assert!(o.shows("settings-window-add"));
+
+    o.cx.simulate_keystrokes("ctrl-f");
+    o.cx.simulate_input("ui.overlay");
+    o.cx.simulate_keystrokes("up alt-down");
+    assert!(o.shows("settings-finder-index:1/2"));
+    assert_key_consumed(&mut o, "down", false);
+    assert!(o.shows("settings-finder-index:2/2"));
+    o.cx.simulate_input("_opacity");
+    assert!(o.shows("settings-finder-index:1/1"));
+    o.cx.simulate_keystrokes("enter");
+    assert!(o.shows("settings-home-tiles"));
+    assert!(o.changes.borrow().is_empty());
+}
+
+#[test]
+fn finder_arrows_do_not_select_while_composing() {
+    let (o, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
+    o.cx.simulate_keystrokes("ctrl-f");
+    let input = o
+        .view
+        .read_with(o.cx, |view, _| view.rendered_text_input().unwrap().clone());
+    o.cx.update(|window, cx| {
+        input.update(cx, |input, cx| {
+            input.replace_and_mark_text_in_range(None, "맵", None, window, cx);
+        });
+    });
+    o.cx.run_until_parked();
+    let selected = "settings-finder-current";
+    let original = o.cx.debug_bounds(selected).unwrap();
+    o.cx.simulate_keystrokes("down");
+    assert_eq!(o.cx.debug_bounds(selected), Some(original));
+    o.cx.update(|window, cx| {
+        input.update(cx, |input, cx| input.unmark_text(window, cx));
+    });
+    o.cx.simulate_keystrokes("down");
+    assert!(o.cx.debug_bounds(selected).unwrap().top() > original.top());
+}
+
+#[test]
+fn finder_arrows_keep_the_selected_row_visible_in_a_short_window() {
+    let (mut o, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
+    let scale = o.cx.update(|window, _| window.scale_factor());
+    let size = gpui::size(gpui::px(390. / scale), gpui::px(300. / scale));
+    o.cx.simulate_resize(size);
+    o.cx.simulate_keystrokes("ctrl-f");
+    o.cx.simulate_input("단축키");
+    let first = "settings-finder-section:hotkeys";
+    let original = o.cx.debug_bounds(first).unwrap();
+    for _ in 0..9 {
+        assert_key_consumed(&mut o, "down", true);
+    }
+    let marker = o.cx.debug_bounds("settings-finder-current").unwrap();
+    assert!(marker.center().y + original.size.height / 2. <= size.height);
+    assert!(
+        o.cx.debug_bounds(first)
+            .is_none_or(|b| b.top() < original.top())
+    );
+    for _ in 0..9 {
+        assert_key_consumed(&mut o, "up", true);
+    }
+    let marker = o.cx.debug_bounds("settings-finder-current").unwrap();
+    let row = o.cx.debug_bounds(first).unwrap();
+    assert_eq!(marker.center().y, row.center().y);
+    assert!(row.top() >= o.cx.debug_bounds("settings-finder-input").unwrap().bottom());
+}
+
+#[test]
+fn finder_paste_before_redraw_replaces_the_queued_arrow_scroll() {
+    let (o, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
+    let scale = o.cx.update(|window, _| window.scale_factor());
+    o.cx.simulate_resize(gpui::size(gpui::px(390. / scale), gpui::px(300. / scale)));
+    o.cx.simulate_keystrokes("ctrl-f");
+    o.cx.simulate_input("hotkeys");
+    o.cx.simulate_keystrokes("ctrl-a");
+    let input = o
+        .view
+        .read_with(o.cx, |view, _| view.rendered_text_input().unwrap().clone());
+    // 키 이벤트를 한 번 더 보내면 GPUI가 먼저 그린다. 비동기 붙여넣기가 끝난
+    // 시점처럼 마지막 방향키 직후에 바로 선택한 글을 바꾼다.
+    o.cx.update(|window, cx| {
+        for _ in 0..9 {
+            window.dispatch_keystroke(key("down"), cx);
+        }
+        input.update(cx, |input, cx| {
+            input.replace_text_in_range(None, "단축키", window, cx);
+        });
+    });
+    o.cx.run_until_parked();
+
+    let first =
+        o.cx.debug_bounds("settings-finder-section:hotkeys")
+            .unwrap();
+    let selected = o.cx.debug_bounds("settings-finder-current").unwrap();
+    let viewport = o.cx.debug_bounds("settings-finder-scrollbar").unwrap();
+    assert_eq!(selected.center().y, first.center().y);
+    assert!(
+        first.top() >= viewport.top() && first.bottom() <= viewport.bottom(),
+        "{first:?} {viewport:?}"
+    );
+}
+
+#[test]
+fn finder_hints_exclude_the_users_close_key() {
+    for (binding, stroke, arrows, open) in [
+        ("Up", "up", "keycap:↓:↓", "keycap:Enter:Enter"),
+        ("Down", "down", "keycap:↑:↑", "keycap:Enter:Enter"),
+        ("Enter", "enter", "keycap:↑↓:↑↓", "hint-mouse-Left"),
+        (
+            "Shift+Down",
+            "shift-down",
+            "keycap:↑↓:↑↓",
+            "keycap:Enter:Enter",
+        ),
+    ] {
+        let (mut o, _dir, _) = open_pending(&format!("[hotkeys]\ntoggle_settings = '{binding}'\n"));
+        activate(&mut o);
+        o.cx.simulate_keystrokes("ctrl-f");
+        o.cx.simulate_input("단축키");
+        assert!(o.shows(arrows), "{binding}");
+        assert!(o.shows(open), "{binding}");
+        assert_eq!(o.shows("keycap:↑↓:↑↓"), arrows == "keycap:↑↓:↑↓");
+        assert_eq!(o.shows("keycap:Enter:Enter"), binding != "Enter");
+        assert_key_consumed(&mut o, stroke, false);
+        assert_eq!(
+            o.events.borrow().as_slice(),
+            [SettingsEvent::Close],
+            "{binding}"
+        );
+    }
+}
+
+#[test]
+fn finder_held_close_arrow_does_not_move_the_selection_after_a_warning() {
+    for (binding, stroke, held) in [
+        ("Down", "down", "down"),
+        ("Up", "up", "up"),
+        ("Ctrl+Down", "ctrl-down", "down"),
+    ] {
+        let source = format!("[hotkeys]\ntoggle_settings = '{binding}'\n");
+        let (mut o, _dir, _) = open_pending_on(&source, SettingsSection::Advanced);
+        activate(&mut o);
+        edit_path(&mut o, SettingKey::DatapackDir, "other-pack");
+        o.cx.simulate_keystrokes("ctrl-f");
+        o.cx.simulate_input("ui.overlay");
+        let selected = if held == "up" {
+            o.cx.simulate_keystrokes("down");
+            "settings-finder-index:2/2"
+        } else {
+            "settings-finder-index:1/2"
+        };
+        assert!(o.shows(selected));
+        assert_key_consumed(&mut o, stroke, false);
+        assert!(o.shows("settings-close-warning"));
+        assert_key_consumed(&mut o, held, true);
+        assert!(o.shows(selected), "{binding}");
+        assert!(o.events.borrow().is_empty());
+        o.cx.simulate_event(gpui::KeyUpEvent {
+            keystroke: key(held),
+        });
+        if binding == "Ctrl+Down" {
+            o.cx.simulate_keystrokes("down");
+            assert!(o.shows("settings-finder-index:2/2"));
+        }
+    }
+}
+
+#[test]
 fn finder_ctrl_f_records_a_hotkey_and_respects_the_users_close_key() {
     let (mut o, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
     assert!(o.shows("settings-finder-shortcut"));

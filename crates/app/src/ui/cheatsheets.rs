@@ -713,7 +713,13 @@ impl CheatSheetView {
 
     fn select_user_sheet(&mut self, index: usize, cx: &mut Context<Self>) {
         let tab = ActiveTab::User(index);
-        if self.active_tab == tab {
+        if self.active_tab == tab
+            && self.picture.as_ref().is_none_or(|result| {
+                result
+                    .as_ref()
+                    .is_ok_and(|picture| picture.width != 0 && picture.height != 0)
+            })
+        {
             return;
         }
         self.active_tab = tab;
@@ -739,7 +745,13 @@ impl CheatSheetView {
         cx.notify();
     }
 
-    fn user_sheet_body(&self, index: usize, window: &Window, theme: &Theme) -> Div {
+    fn user_sheet_body(
+        &self,
+        index: usize,
+        window: &Window,
+        theme: &Theme,
+        cx: &Context<Self>,
+    ) -> Div {
         let scale = window.scale_factor();
         let border = theme::border_width(scale);
         let padding = theme.px(14., scale);
@@ -759,6 +771,7 @@ impl CheatSheetView {
                 )
             }
             Some(result) => {
+                let list = self.sheet_list_id;
                 let message = result.as_ref().err().map_or_else(
                     || "사용자 시트 이미지 해석 실패".to_owned(),
                     ToString::to_string,
@@ -766,7 +779,26 @@ impl CheatSheetView {
                 div()
                     .text_color(theme.colors.danger_text)
                     .debug_selector(|| "cheatsheet-user-error".into())
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap(theme.px(8., scale))
                     .child(div().debug_selector(|| message.clone()).child(message))
+                    .child(
+                        widgets::button(action::RELOAD, ButtonKind::Normal, theme, scale)
+                            .debug_selector(|| "cheatsheet-user-retry".into())
+                            .pressable(
+                                ("cheatsheet-user-retry", index),
+                                true,
+                                cx.listener(move |view, _, _, cx| {
+                                    if view.sheet_list_id == list
+                                        && view.active_tab == ActiveTab::User(index)
+                                    {
+                                        view.select_user_sheet(index, cx);
+                                    }
+                                }),
+                            ),
+                    )
             }
             None => div()
                 .text_color(theme.colors.muted_text)
@@ -1232,7 +1264,7 @@ impl Render for CheatSheetView {
             });
             return widgets::overlay_panel(
                 close,
-                widgets::OverlayBody::Fixed(self.user_sheet_body(index, window, theme)),
+                widgets::OverlayBody::Fixed(self.user_sheet_body(index, window, theme, cx)),
                 Some(footer),
                 theme,
                 scale,

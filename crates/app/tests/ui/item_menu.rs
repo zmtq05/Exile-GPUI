@@ -442,3 +442,33 @@ fn item_menu_window_shows_the_last_row_without_scrolling() {
     }
     assert!(failures.is_empty(), "{}: {failures:#?}", failures.len());
 }
+
+#[test]
+fn travel_captions_identify_the_destination_before_a_click() {
+    let mut app = TestAppContext::single();
+    set_theme(&mut app);
+    let mut menu = ItemMenuWindow::new(vec!["/kingsmarch".into(), "/guild".into()]).with_icon_row();
+    let (w, h) = app.update(|cx| menu.physical_size(cx, 640));
+    let (_, cx) = app.add_window_view(move |_, _| menu);
+    cx.simulate_resize(size(px(w as f32), px(h as f32)));
+    cx.run_until_parked();
+    for (cmd, caption) in [("/kingsmarch", "킹스마치"), ("/guild", "길드 은신처")] {
+        let cell = cx.debug_bounds(cmd).unwrap();
+        let text = cx.debug_bounds(caption).expect(caption);
+        assert!(cell.contains(&text.center()) && text.bottom() <= cell.bottom());
+    }
+}
+
+#[test]
+fn travel_list_keeps_captions_without_changing_custom_macros() {
+    for (other, travel) in [("/kingsmarch", true), ("/whois Player", false)] {
+        let mut app = TestAppContext::single();
+        set_theme(&mut app);
+        let menu = ItemMenuWindow::new(vec!["/guild".into(), other.into()]).without_browser_icons();
+        let (_, cx) = app.add_window_view(move |_, _| menu);
+        cx.simulate_resize(size(px(280.), px(140.)));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("/guild").is_some());
+        assert_eq!(cx.debug_bounds("길드 은신처").is_some(), travel);
+    }
+}

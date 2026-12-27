@@ -279,6 +279,21 @@ fn capture_ui() -> Result<()> {
     let mut timed = base.clone();
     timed.guide.campaign_timer = true;
     let timer_model = fixtures::session(&fixtures, &timed)?;
+    let mut paused_model = fixtures::session(&fixtures, &timed)?;
+    for (slot, name) in [(1, "번개 화살 레인저"), (2, "맹독성 비 레인저")] {
+        paused_model
+            .session
+            .rename_slot(slot, name)
+            .map_err(|notice| anyhow!(notice.text))?;
+    }
+    paused_model.session.apply_log(
+        &LogEvent::AreaGenerated {
+            area: "1_1_1".into(),
+            level: 1,
+            seed: None,
+        },
+        0,
+    );
     let timeline_model = fixtures::timeline_guide(&fixtures, &timed)?;
     #[cfg(windows)]
     let work = {
@@ -1088,6 +1103,7 @@ fn capture_ui() -> Result<()> {
                     |_, cx| {
                         cx.simulate_keystrokes("ctrl-f");
                         cx.simulate_input("맵");
+                        cx.simulate_keystrokes("down");
                         cx.run_until_parked();
                         assert!(cx.debug_bounds("settings-finder-results").is_some());
                     },
@@ -1496,8 +1512,17 @@ fn capture_ui() -> Result<()> {
                 .shot(
                     cx,
                     "guide-select",
-                    guide_select::physical_size(FONT_SIZE, 2),
+                    guide_select::physical_size(FONT_SIZE, 2, false),
                     |_, cx| GuideSelect::new(model.clone(), cx),
+                )
+                .await;
+            let paused_model = cx.new(|_| paused_model);
+            gallery
+                .shot(
+                    cx,
+                    "guide-select-paused",
+                    guide_select::physical_size(FONT_SIZE, 2, true),
+                    |_, cx| GuideSelect::new(paused_model.clone(), cx),
                 )
                 .await;
             gallery
