@@ -251,7 +251,10 @@ impl Render for GuidePanel {
         } else {
             px(0.)
         };
-        for (index, line) in step.lines.into_iter().enumerate() {
+        // 표시 중심은 첫 줄 가운데다. 점에는 2px 여백을 두고, +는 아이콘 안쪽 여백을 쓴다.
+        let link_inset = |optional| theme.px(if optional { 3. } else { 4. }, scale);
+        let mut rows = step.lines.into_iter().enumerate().peekable();
+        while let Some((index, line)) = rows.next() {
             let marker = marked.then(|| {
                 let symbol = if line.optional {
                     widgets::icon(widgets::Icon::Plus, theme.px(13., scale))
@@ -280,14 +283,14 @@ impl Render for GuidePanel {
                     .max_w_full()
                     .flex()
                     .flex_col()
-                    .when(index + 1 < line_count, |row| {
+                    .when_some(rows.peek(), |row, (_, next)| {
                         row.child(
                             div()
                                 .debug_selector(move || format!("guide-link-{index}"))
                                 .absolute()
                                 .left((marker_width - stroke) / 2.)
-                                .top(theme.px(if line.optional { 18. } else { 15. }, scale))
-                                .bottom(theme.px(-4., scale))
+                                .top(line_height - link_inset(line.optional))
+                                .bottom(-gap - link_inset(next.optional))
                                 .w(stroke)
                                 .bg(theme.colors.muted_text),
                         )

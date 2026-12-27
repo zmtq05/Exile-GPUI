@@ -276,11 +276,10 @@ fn capture_ui() -> Result<()> {
             .map_err(|notice| anyhow!(notice.text))?;
         model
     };
-    let timer_model = {
-        let mut settings = base.clone();
-        settings.guide.campaign_timer = true;
-        fixtures::session(&fixtures, &settings)?
-    };
+    let mut timed = base.clone();
+    timed.guide.campaign_timer = true;
+    let timer_model = fixtures::session(&fixtures, &timed)?;
+    let timeline_model = fixtures::timeline_guide(&fixtures, &timed)?;
     #[cfg(windows)]
     let work = {
         exile_platform::dpi::enable_per_monitor_v2()?;
@@ -1465,6 +1464,12 @@ fn capture_ui() -> Result<()> {
                     .shot(cx, name, (440, 232), |_, cx| GuidePanel::new(xp_model, cx))
                     .await;
             }
+            gallery
+                .shot(cx, "guide-panel-timeline", (285, 202), |_, cx| {
+                    let model = cx.new(|_| timeline_model);
+                    GuidePanel::new(model, cx)
+                })
+                .await;
             let timer_model = cx.new(|_| timer_model);
             gallery
                 .shot(cx, "guide-panel-timer", (440, 232), |_, cx| {

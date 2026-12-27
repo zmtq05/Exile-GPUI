@@ -663,6 +663,67 @@ fn two_line_guide(optional: bool) -> Guide {
 }
 
 #[test]
+fn guide_connector_leaves_the_same_clearance_at_both_dots() {
+    let (mut app, model) = clickable_app(clickable_session(false));
+    let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
+    for sub in [vec![], vec!["첫 번째 설명".into(), "두 번째 설명".into()]] {
+        let mut guide = two_line_guide(false);
+        guide.files[0].sections[0].pages[0].steps[0].sub = sub;
+        model.update(cx, |model, cx| {
+            model.session.reload_guide(guide).unwrap();
+            cx.notify();
+        });
+        for scale in [1., 1.25, 1.5] {
+            cx.simulate_scale_factor_change(scale);
+            cx.simulate_resize(size(px(440. / scale), px(232. / scale)));
+            cx.run_until_parked();
+            let first = cx.debug_bounds("guide-dot-0").unwrap();
+            let next = cx.debug_bounds("guide-dot-1").unwrap();
+            let link = cx.debug_bounds("guide-link-0").unwrap();
+            let inset = px(2. / scale);
+            let tolerance = px(0.01);
+            assert!(
+                (link.top() - first.bottom() - inset).abs() < tolerance,
+                "{scale} {first:?} {link:?}"
+            );
+            assert!(
+                (next.top() - link.bottom() - inset).abs() < tolerance,
+                "{scale} {link:?} {next:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn guide_connector_keeps_both_sides_of_a_plus_clear() {
+    let (mut app, model) = clickable_app(clickable_session(false));
+    let mut guide = two_line_guide(true);
+    let steps = &mut guide.files[0].sections[0].pages[0].steps;
+    let mut last = steps[0].clone();
+    last.id.0 = "s3".into();
+    steps.push(last);
+    model.update(&mut app, |model, _| {
+        model
+            .session
+            .set_conditions(Conditions {
+                optionals: true,
+                ..Default::default()
+            })
+            .unwrap();
+        model.session.reload_guide(guide).unwrap();
+    });
+    let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
+    cx.simulate_scale_factor_change(1.);
+    cx.run_until_parked();
+    let plus = cx.debug_bounds("guide-plus-1").unwrap();
+    let above = cx.debug_bounds("guide-link-0").unwrap();
+    let below = cx.debug_bounds("guide-link-1").unwrap();
+    // 13px 아이콘 자체에 획 위아래 약 2px씩 여백이 있다.
+    assert_eq!(above.bottom(), plus.top());
+    assert_eq!(below.top(), plus.bottom());
+}
+
+#[test]
 fn guide_timeline_connects_steps_and_keeps_a_single_optional_plus() {
     let (mut app, model) = clickable_app(clickable_session(false));
     let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
