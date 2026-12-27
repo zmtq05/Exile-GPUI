@@ -110,6 +110,7 @@ class CiPolicyTest(unittest.TestCase):
             (b".githooks/pre-commit", "test_check_privacy"),
             (b".github/scripts/ci_policy.py", "test_ci_policy"),
             (b".github/scripts/formal_coverage.py", "test_ci_policy test_formal_coverage"),
+            (b".github/scripts/formal_coverage.toml", "test_ci_policy test_formal_coverage"),
             (b".github/scripts/test_formal_coverage.py", "test_formal_coverage"),
             (b".github/workflows/datapack.yml", "test_datapack_download"),
             (b".github/scripts/new.py", "discover"),
@@ -143,7 +144,7 @@ class CiPolicyTest(unittest.TestCase):
         self.assertEqual(set(scope["models"].split()),
                          {"log-campaign-map", "slot-persistence", "overlay-pipeline"})
         for path in (b"tools/check-formal-models.sh", b".github/scripts/formal_coverage.py",
-                     b".agents/skills/unregistered/spec/New.tla"):
+                     b".github/scripts/formal_coverage.toml", b".agents/skills/unregistered/spec/New.tla"):
             with self.subTest(path=path):
                 scope = classify([path])
                 self.assertTrue(scope["formal"])
