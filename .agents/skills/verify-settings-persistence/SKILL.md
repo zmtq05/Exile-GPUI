@@ -29,7 +29,7 @@ description: "Verify Exile-GPUI immediate settings saves, restart apply, search-
 
 ## Coverage Record
 
-- 기준 커밋은 `b2e7ae6e`이다.
+- 기준 커밋은 `89c37fc3`이다. 정규식 바닥줄의 유무는 알림 띠의 위치와 모서리에만 영향을 준다. 저장 및 재시도 순서는 같다.
 - 찾기에서 Enter를 누르면 클릭과 같은 경로로 이동한다. 가이드와 슬롯 전환, 업데이트 설정의 위치만 찾아가며 검색이나 이동으로 해당 값을 저장하지 않는다. 한글 조합 중 제출과 Esc 조합 키의 우선순위는 Rust 테스트에서 확인한다.
 - 홈의 스위치는 기존 편집 경로를 쓰고 글꼴과 불투명도는 update_live를 거쳐 apply_live로 보낸다. 설정 찾기의 확정된 검색어는 저장할 초안이 아니다. 한글 조합이나 붙여넣기가 끝나지 않았으면 닫기, 외부 재시작, 적용 완료 후 재시작에서 다시 확인한다. 개별 입력과 포커스 전환은 Rust에서 검사한다. 모델의 ApplySaved는 메모와 목록 초안만 구분한다.
 - 설정 창은 값을 바꿀 때마다 `settings_edit/state.rs`의 `commit_edits`로 저장할 수 있는 값을 `settings_window/persistence.rs`의 `SettingsStore::commit`에 맡긴다. 창에는 재시작이 필요한 폴더, 오류가 있는 값과 아직 제출하지 않은 입력이 남는다. `ui/pending_settings.rs`의 `committable`, `rebase`, `restore_restart_values`가 저장할 값과 남길 값을 나눈다.
