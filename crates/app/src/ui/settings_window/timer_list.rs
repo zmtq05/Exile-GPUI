@@ -352,6 +352,7 @@ impl Render for TimerList {
             .items_center()
             .gap(theme.px(6., scale))
             .pt(theme.px(6., scale))
+            .pb(theme.px(4., scale))
             .child(widgets::invalid_frame(
                 note_input(
                     "qol-timer-name-input",
@@ -405,7 +406,7 @@ impl Render for TimerList {
         ));
         widgets::settings_groups(
             [
-                widgets::settings_section("타이머 목록", rows, theme, scale),
+                widgets::settings_card_section("타이머 목록", rows, theme, scale),
                 restore,
             ],
             theme,

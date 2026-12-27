@@ -342,7 +342,7 @@ impl Render for MapNotes {
                 ),
                 "끝나는 맵 기록마다 붙습니다. 3#처럼 앞에 숫자를 붙이면 그 판 수만큼 기록한 뒤 지웁니다.",
             ));
-        widgets::settings_section(
+        widgets::settings_card_section(
             "맵 메모",
             [widgets::settings_card_row(theme, scale)
                 .gap(theme.px(6., scale))
