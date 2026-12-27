@@ -281,7 +281,7 @@ pub fn search_region(rect: PhysicalRect, client_size: (u32, u32)) -> PhysicalRec
 }
 
 /// B, G, R 차이가 모두 허용치 이하인 첫 위치를 행 우선으로 찾는다.
-/// 알파는 무시하고, 첫 픽셀 불일치에서 해당 후보를 버린다.
+/// 알파는 무시하고, 허용치를 넘는 픽셀이 하나라도 있으면 후보를 버린다.
 pub fn find(template: &Image, haystack: &Image, tolerance: u8) -> Option<PhysicalPoint> {
     find_view(
         template,
@@ -305,6 +305,34 @@ pub fn find_in(
     Ok(find_view(template, haystack.view(region)?, tolerance))
 }
 
+type Pixel = [u8; 4];
+
+fn differs([tb, tg, tr, _]: Pixel, [hb, hg, hr, _]: Pixel, tolerance: u8) -> bool {
+    tb.abs_diff(hb) > tolerance || tg.abs_diff(hg) > tolerance || tr.abs_diff(hr) > tolerance
+}
+
+// 네 픽셀씩 묶어 자리마다 가장 큰 차이를 구하고 알파를 빼고 비교한다.
+// 두 방향의 포화 뺄셈 중 큰 값이 절댓값 차이여서 16바이트를 한 번에 계산할 수 있다.
+fn row_matches(template: &[Pixel], frame: &[Pixel], tolerance: u8) -> bool {
+    let (a, tail_a) = template.as_chunks::<4>();
+    let (b, tail_b) = frame.as_chunks::<4>();
+    let mut largest = [0u8; 16];
+    for (left, right) in a.iter().zip(b) {
+        let left = left.as_flattened();
+        let right = right.as_flattened();
+        for i in 0..16 {
+            let (x, y) = (left[i], right[i]);
+            largest[i] = largest[i].max(x.saturating_sub(y)).max(y.saturating_sub(x));
+        }
+    }
+    let (deltas, _) = largest.as_chunks::<4>();
+    deltas.iter().all(|&d| !differs(d, [0; 4], tolerance))
+        && tail_a
+            .iter()
+            .zip(tail_b)
+            .all(|(&a, &b)| !differs(a, b, tolerance))
+}
+
 fn find_view(template: &Image, haystack: ImageView<'_>, tolerance: u8) -> Option<PhysicalPoint> {
     if template.width > haystack.width || template.height > haystack.height {
         return None;
@@ -312,26 +340,43 @@ fn find_view(template: &Image, haystack: ImageView<'_>, tolerance: u8) -> Option
     if template.width == 0 || template.height == 0 {
         return Some(PhysicalPoint { x: 0, y: 0 });
     }
-    let template_stride = template.width as usize * 4;
-    let haystack_stride = haystack.stride_pixels as usize * 4;
-    for y in 0..=haystack.height - template.height {
-        'candidate: for x in 0..=haystack.width - template.width {
-            let first = y as usize * haystack_stride + x as usize * 4;
-            for row in 0..template.height as usize {
-                let template_row = &template.bgra[row * template_stride..][..template_stride];
-                let haystack_row =
-                    &haystack.bgra[first + row * haystack_stride..][..template_stride];
-                let same = template_row
-                    .as_chunks::<4>()
-                    .0
+    let width = template.width as usize;
+    let height = template.height as usize;
+    let stride = haystack.stride_pixels as usize;
+    let needle = template.bgra.as_chunks::<4>().0;
+    let pixels = haystack.bgra.as_chunks::<4>().0;
+    let mut probe = needle[0];
+    let mut offset = 0;
+    let mut screen = None;
+    for y in 0..=haystack.height as usize - height {
+        'candidate: for x in 0..=haystack.width as usize - width {
+            let first = y * stride + x;
+            // 직전 후보에서 달랐던 보정 그림의 픽셀과 화면의 픽셀을 먼저 확인한다.
+            if differs(probe, pixels[first + offset], tolerance) {
+                continue;
+            }
+            if let Some((px, py, color)) = screen
+                && (x..x + width).contains(&px)
+                && (y..y + height).contains(&py)
+                && differs(needle[(py - y) * width + (px - x)], color, tolerance)
+            {
+                continue;
+            }
+            for row in 0..height {
+                let a = &needle[row * width..][..width];
+                let b = &pixels[first + row * stride..][..width];
+                // 첫 줄은 처음 몇 픽셀에서 자주 탈락한다. 그 뒤로는 다른 줄에서만 위치를 찾는다.
+                if row > 0 && row_matches(a, b, tolerance) {
+                    continue;
+                }
+                if let Some(column) = a
                     .iter()
-                    .zip(haystack_row.as_chunks::<4>().0)
-                    .all(|([tb, tg, tr, _], [hb, hg, hr, _])| {
-                        tb.abs_diff(*hb) <= tolerance
-                            && tg.abs_diff(*hg) <= tolerance
-                            && tr.abs_diff(*hr) <= tolerance
-                    });
-                if !same {
+                    .zip(b)
+                    .position(|(&a, &b)| differs(a, b, tolerance))
+                {
+                    probe = a[column];
+                    offset = row * stride + column;
+                    screen = Some((x + column, y + row, b[column]));
                     continue 'candidate;
                 }
             }
