@@ -531,7 +531,7 @@ impl SearchSection<'_, '_> {
             button.debug_selector(|| format!("search-calibrate-editor:{label}"))
         })
         .when_some(unavailable.filter(|_| compact), |button, reason| {
-            button.tooltip(move |_, cx| cx.new(|_| SettingHint(reason)).into())
+            button.tooltip(move |_, cx| cx.new(|_| SettingHint::Text(reason)).into())
         })
     }
 

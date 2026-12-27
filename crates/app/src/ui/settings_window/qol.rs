@@ -65,6 +65,20 @@ pub(super) fn page_button<V: 'static>(
         )
 }
 
+pub(super) fn enter_button<V: 'static>(
+    id: &'static str,
+    label: &'static str,
+    kind: ButtonKind,
+    scale: f32,
+    cx: &Context<V>,
+    action: impl Fn(&mut V, &mut Context<V>) + 'static,
+) -> Stateful<Div> {
+    let theme = cx.global::<Theme>();
+    page_button(id, label, kind, scale, cx, action)
+        .gap(theme.px(theme::SETTINGS_GAP, scale))
+        .child(widgets::key_combo("Enter", theme, scale))
+}
+
 pub(super) fn note_input(
     id: &'static str,
     input: &Entity<TextInput>,

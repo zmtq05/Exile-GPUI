@@ -624,3 +624,56 @@ fn league_load_failure_keeps_selected_league_and_shows_field_message() {
     let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(saved.prices.league(Game::Poe2), "Standard");
 }
+
+#[test]
+fn stash_help_uses_keycaps_for_the_actual_bindings() {
+    let (mut o, _dir, _) = open_pending_on(
+        "[hotkeys]\nomni = 'Ctrl+Shift+`'\n[stash_ninja]\nenabled = true\n",
+        SettingsSection::StashNinja,
+    );
+    o.cx.simulate_resize(gpui::size(gpui::px(1024.), gpui::px(1152.)));
+    set_config(&mut o, Ok(Some(Config::default())), None);
+    let hint = o.cx.debug_bounds("stash-tab-none").unwrap();
+    for key in ["keycap:Ctrl+Shift:Ctrl", "key-hold:long:`"] {
+        let cap = o.cx.debug_bounds(key).expect(key);
+        assert!(hint.contains(&cap.center()), "{key}");
+    }
+    set_config(&mut o, Ok(Some(Config::default())), Some((Tab::Ritual, 9)));
+    let target = o.cx.debug_bounds("settings-help-북마크").unwrap().center();
+    o.cx.simulate_mouse_move(target, None, Modifiers::default());
+    advance(&mut o, 600);
+    let tip = o.cx.debug_bounds("settings-hint").unwrap();
+    for key in [
+        "keycap:Space:Space",
+        "keycap:왼쪽 Alt:왼쪽 Alt",
+        "keycap:Shift:Shift",
+        "keycap:Ctrl:Ctrl",
+        "keycap:1:1",
+        "keycap:5:5",
+    ] {
+        let cap = o.cx.debug_bounds(key).expect(key);
+        assert!(tip.contains(&cap.center()), "{key}");
+    }
+}
+
+#[test]
+fn stash_open_hints_keep_the_working_key_after_a_failed_save() {
+    let (mut o, _dir, path) = open_pending_on(
+        "[hotkeys]\nomni = '`'\n[stash_ninja]\nenabled = true\n",
+        SettingsSection::Hotkeys,
+    );
+    std::fs::write(&path, "[broken").unwrap();
+    record(&mut o, "settings-omni", "f8");
+    o.cx.run_until_parked();
+    assert!(o.shows("settings-omni-value:F8"));
+    assert!(o.shows("settings-apply-error"));
+    o.open_section("stash-ninja");
+    set_config(&mut o, Ok(Some(Config::default())), None);
+    let hint = o.cx.debug_bounds("stash-tab-none").unwrap();
+    let key =
+        o.cx.debug_bounds("key-hold:long:`")
+            .expect("저장 전 만능 키");
+    assert!(hint.contains(&key.center()));
+    assert!(o.shows("settings-how-to-open:여는 방법: 보관함 고정 칸의 아이템 위에서 ` 길게"));
+    assert!(!o.shows("key-hold:long:F8"));
+}

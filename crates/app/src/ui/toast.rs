@@ -80,9 +80,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn first_connect_notice_shows_only_the_supplied_quick_menu_keycaps(
-        app: &mut gpui::TestAppContext,
-    ) {
+    fn notices_show_only_the_supplied_action_keycaps(app: &mut gpui::TestAppContext) {
         theme::install_test_theme(app, theme::FONT_FAMILY, 14);
         let connected = || {
             UiNotice::new("first-connect", "PoE2에 연결했습니다", NoticeLevel::Success)
@@ -102,6 +100,11 @@ mod tests {
                     .with_detail("Ctrl+F1을 누르면 빠른 메뉴가 열립니다")
                     .with_detail_key("Ctrl+F1"),
                 &["keycap:Ctrl+F1:Ctrl", "keycap:Ctrl+F1:F1"][..],
+                true,
+            ),
+            (
+                UiNotice::rune_ctrl_release_failed(),
+                &["keycap:왼쪽 Ctrl:왼쪽 Ctrl"][..],
                 true,
             ),
             (

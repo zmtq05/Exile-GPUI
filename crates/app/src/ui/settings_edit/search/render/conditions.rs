@@ -337,8 +337,10 @@ impl SearchSection<'_, '_> {
             .debug_selector(move || id)
             .when(!known, |chip| {
                 chip.tooltip(|_, cx| {
-                    cx.new(|_| SettingHint("데이터 팩에 없는 지역: 이 이름으로는 맞지 않습니다"))
-                        .into()
+                    cx.new(|_| {
+                        SettingHint::Text("데이터 팩에 없는 지역: 이 이름으로는 맞지 않습니다")
+                    })
+                    .into()
                 })
             })
     }

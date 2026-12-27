@@ -2847,6 +2847,7 @@ fn rune_debug_help_avoids_unavailable_alt_chords() {
         ("Tab", false),
         ("Alt+F8", false),
         ("F8", true),
+        ("`", true),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let mut settings = Settings::default();
@@ -2868,6 +2869,15 @@ fn rune_debug_help_avoids_unavailable_alt_chords() {
         )
         .leak();
         assert_eq!(o.shows(normal), available, "{key}");
+        assert!(o.shows("keycap:Ctrl:Ctrl"));
+        assert_eq!(
+            o.shows(format!("keycap:Alt+{key}:Alt").leak()),
+            available,
+            "{key}"
+        );
+        if available {
+            assert!(o.shows(format!("keycap:Alt+{key}:{key}").leak()));
+        }
         if !available {
             let target =
                 o.cx.debug_bounds("settings-help-문제 해결 모드")
@@ -2877,5 +2887,18 @@ fn rune_debug_help_avoids_unavailable_alt_chords() {
             advance(&mut o, 600);
             assert!(o.shows("settings-hint"));
         }
+    }
+}
+
+#[test]
+fn add_actions_show_the_enter_key_inside_the_button() {
+    for (section, button) in [
+        (SettingsSection::Alarm, "qol-add-timer"),
+        (SettingsSection::MapTracker, "settings-map-note-add"),
+    ] {
+        let (o, _dir) = open_tall(section);
+        let button = o.cx.debug_bounds(button).unwrap();
+        let cap = o.cx.debug_bounds("keycap:Enter:Enter").unwrap();
+        assert!(button.contains(&cap.center()));
     }
 }

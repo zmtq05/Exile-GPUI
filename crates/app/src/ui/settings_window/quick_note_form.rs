@@ -3,7 +3,7 @@ use gpui::{prelude::*, *};
 
 use super::{
     editing::with_help,
-    qol::{note_input, page_button},
+    qol::{enter_button, note_input, page_button},
 };
 use crate::{
     copy::{menu, notice},
@@ -11,7 +11,7 @@ use crate::{
         notepad::QolModel,
         text_input::{TextInput, TextInputEvent},
         theme::{SETTINGS_GAP, Theme},
-        widgets::{self, ButtonKind},
+        widgets::ButtonKind,
     },
 };
 
@@ -98,7 +98,7 @@ impl Render for QuickNoteForm {
                         cx,
                     ))
                     .child(with_help(
-                        page_button(
+                        enter_button(
                             "qol-show-quick-note",
                             menu::PIN,
                             ButtonKind::Normal,
@@ -106,8 +106,6 @@ impl Render for QuickNoteForm {
                             cx,
                             Self::show,
                         )
-                        .gap(theme.px(SETTINGS_GAP, scale))
-                        .child(widgets::key_combo("Enter", theme, scale))
                         .capture_any_mouse_down(cx.listener(
                             |this, event: &MouseDownEvent, window, cx| {
                                 if event.button == MouseButton::Left

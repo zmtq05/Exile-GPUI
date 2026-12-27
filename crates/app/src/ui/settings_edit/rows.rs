@@ -1246,17 +1246,10 @@ impl SettingsWindow {
                 .items_center()
                 .gap(theme.px(8., scale))
                 .children(label.map(|label| {
-                    let (label, help) = if key == RuneNinjaTroubleshoot
-                        && !self.rune_debug_available()
-                    {
-                        (
-                            "문제 해결 모드",
-                            Some("현재 만능 키로는 진단을 열 수 없습니다. 만능 키를 변경하세요."),
-                        )
-                    } else {
-                        (label, value_help(key, self.game()))
-                    };
-                    self.setting_label(label, help, theme, scale)
+                    if matches!(key, RuneNinjaHoldCtrl | RuneNinjaTroubleshoot) {
+                        return self.rune_key_label(key, scale, cx);
+                    }
+                    self.setting_label(label, value_help(key, self.game()), theme, scale)
                         .when(has_message, |label| label.flex_shrink_0())
                 }))
                 .children(message);
@@ -1406,7 +1399,9 @@ pub(super) fn value_help(key: SettingKey, game: Game) -> Option<&'static str> {
         GuidePrev => "길게 누르면 가이드 처음으로 돌아갑니다.",
         GuideNext => "길게 누르면 현재 페이지 뒤에서 현재 구역과 일치하는 첫 단계로 이동합니다.",
         LayoutScale | HintScale => "1080p 기준 원본 대비 비율이며 공간이 좁으면 더 작아집니다.",
-        RuneNinjaTroubleshoot => "켜고 Alt + 만능 키를 길게 누르면 인식 결과를 확인할 수 있습니다.",
+        RuneNinjaTroubleshoot => {
+            "켜고 표시된 조합을 길게 누르면 인식 원문과 교정 결과를 확인할 수 있습니다."
+        }
         ToggleNotepad => {
             "고정한 스티커 메모를 한꺼번에 보여 주거나 숨깁니다. 메모 탭을 우클릭해 ‘화면에 고정’을 선택하세요."
         }

@@ -210,6 +210,16 @@ impl UiNotice {
         self
     }
 
+    pub(crate) fn rune_ctrl_release_failed() -> Self {
+        Self::new(
+            "rune-ctrl",
+            "키를 자동으로 떼지 못했습니다",
+            NoticeLevel::Error,
+        )
+        .with_detail("왼쪽 Ctrl 키를 한 번 누르세요")
+        .with_detail_key("왼쪽 Ctrl")
+    }
+
     pub(crate) fn missing_gem_pob(guide_enabled: bool) -> Self {
         let mut notice = Self::new(GEM_POB_PROMPT_KEY, notice::NO_POB, NoticeLevel::Info);
         if guide_enabled {
