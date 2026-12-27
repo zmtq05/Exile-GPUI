@@ -1818,7 +1818,7 @@ mod tests {
 
     #[test]
     fn wheel_cancels_only_an_undecided_omni_hold() {
-        let mut app = gpui::TestAppContext::single();
+        let app = gpui::TestAppContext::single();
         let mut cx = app.to_async();
         let mut overlays = TransientOverlays::new(TreeOverlay::new(|_| {}));
         let input = |phase, at| OmniInput {
