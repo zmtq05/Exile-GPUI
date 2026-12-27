@@ -1,9 +1,22 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "8fcb5731e7f051945f5a7c2b4927ab18",
-  "pr_number": 376,
-  "head_sha": "e39ddf9e728ed8f408ea18e1f7eee13d71463f90",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `e39ddf9`\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
-  "comments": []
+  "request_id": "bf7ef8d1879261688d7beec504f31def",
+  "pr_number": 373,
+  "head_sha": "399274d72e185767092e680a44e32a027ed6974a",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `399274d`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 2건입니다.",
+  "comments": [
+    {
+      "path": "crates/app/src/ui/settings_window/finder.rs",
+      "line": 42,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  검색어가 바뀌어도 이전 결과의 스크롤 위치가 적용될 수 있습니다**\n\n검색어 붙여넣기를 기다리는 동안 방향키로 화면 밖의 검색 결과를 선택하고, 다시 그리기 전에 붙여넣기가 완료되면 새 검색은 첫 번째 항목과 스크롤 위치를 초기화합니다. 하지만 이전 선택 항목으로 이동하는 예약은 남아 있으므로, 첫 항목이 선택된 상태인데도 화면에는 이전 위치의 결과가 표시될 수 있습니다."
+    },
+    {
+      "path": "crates/app/src/ui/settings_window/finder.rs",
+      "line": 432,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  설정 닫기 키와 겹쳐도 방향키 이동 안내가 표시됩니다**\n\n설정 열기·닫기 단축키를 위 또는 아래 방향키로 지정한 경우에도 설정 찾기는 해당 방향키로 결과를 이동할 수 있다고 안내합니다. 실제로는 설정 닫기 단축키가 우선하므로 안내대로 키를 누르면 결과가 이동하는 대신 설정 창이 닫히거나 변경 취소 확인이 표시될 수 있습니다."
+    }
+  ]
 }
