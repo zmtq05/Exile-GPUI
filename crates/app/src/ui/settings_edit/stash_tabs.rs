@@ -372,6 +372,7 @@ impl StashTabs {
                     "프로필",
                     "프로필",
                     Some(SettingHint::Keys(&[&[
+                        Text("보관함 오버레이에서 "),
                         Keys("1"),
                         Text("–"),
                         Keys("5"),
