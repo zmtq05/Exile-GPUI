@@ -1,16 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "812aec0ab2645f02e06c3c8204eaf3c2",
+  "request_id": "7932f287065388fae5815ff371fb10bc",
   "pr_number": 375,
-  "head_sha": "6c9bb4bc8e901163add03067c3b0bafcf2fd5b02",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `6c9bb4b`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 1건입니다.",
+  "head_sha": "739d66ea5945e9ed202b36dcdc47852f1da6850b",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `739d66e`\n\n이전 지적은 일부 해결됐습니다. 단일 키를 길게 누르는 경우는 수정됐으며, 독립 리뷰어 두 명이 검토한 결과 다른 키가 겹치는 경로에 P3 지적 1건이 남아 있습니다.",
   "comments": [
     {
-      "path": "crates/app/src/ui/settings_edit/rows.rs",
-      "line": 589,
+      "path": "crates/app/src/ui/settings_window/frame.rs",
+      "line": 234,
       "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  설정 닫기 키를 길게 누르면 기능 설정도 바뀔 수 있습니다**\n\n설정 닫기 키를 Enter로 지정하고 기능 스위치에 포커스를 둔 상태에서 미저장 변경이 있으면, Enter를 처음 누를 때 닫기 경고가 표시되고 창은 열린 상태로 남습니다. 키를 계속 누르면 반복 입력은 닫기 검사에서 제외되지만 스위치의 키보드 클릭으로 처리될 수 있어, 설정을 닫으려던 입력으로 기능 값까지 변경하거나 저장할 수 있습니다."
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  닫기 키를 누른 채 다른 키를 누르면 반복 입력이 다시 전달될 수 있습니다**\n\n설정 닫기 키인 Enter를 누른 상태에서 닫기 경고가 표시되고 스위치에 포커스가 유지되면, 다른 키를 새로 누르는 것만으로 반복 입력 차단 상태가 해제됩니다. 계속 누르고 있던 Enter의 반복 입력과 해제가 스위치의 클릭으로 처리되어 기능 설정을 변경하거나 저장할 수 있습니다."
     }
   ]
 }
