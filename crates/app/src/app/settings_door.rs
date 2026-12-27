@@ -469,5 +469,5 @@ fn dpi_change_restores_settings_size_once() {
         })
         .unwrap();
     }
-    assert_eq!(resizes, [(1.0, (780, 620))]);
+    assert_eq!(resizes, [(1.0, (780, 680))]);
 }

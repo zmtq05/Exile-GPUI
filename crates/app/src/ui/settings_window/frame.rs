@@ -1,14 +1,14 @@
 use crate::ui::widgets::Pressable as _;
 use gpui::{
-    Context, EntityInputHandler as _, FontWeight, ModifiersChangedEvent, Render, Window,
-    WindowControlArea, canvas, div, point, prelude::*, px,
+    Context, EntityInputHandler as _, ModifiersChangedEvent, Render, Window, WindowControlArea,
+    canvas, div, point, prelude::*, px,
 };
 
 use super::{LocalKey, SettingsSection, SettingsWindow, closes_settings, layers::Layer};
 use crate::ui::{
     hotkey_record::{RecordOutcome, allows_esc, record_key},
     theme::{self, Theme},
-    widgets::{self, TRACK_WIDTH},
+    widgets,
 };
 
 impl SettingsWindow {
@@ -52,9 +52,9 @@ impl SettingsWindow {
         }
     }
 
-    /// 왼쪽 목록의 `키 없음`. 단축키 말고는 열 방법이 없는 기능에 키가 하나도 없을 때만 붙인다.
+    /// 홈 타일의 `키 없음`. 단축키 말고는 열 방법이 없는 기능에 키가 하나도 없을 때만 붙인다.
     /// 만능 키, 빠른 메뉴, 화면 감지로도 여는 기능은 키가 없어도 쓸 수 있다.
-    fn cannot_be_opened(&self, section: SettingsSection) -> bool {
+    pub(super) fn cannot_be_opened(&self, section: SettingsSection) -> bool {
         match section {
             SettingsSection::ChatMacros => self.chat_macros_missing_hotkey(),
             SettingsSection::General
@@ -98,6 +98,9 @@ impl SettingsWindow {
     ) {
         self.reveal = None;
         self.finder.clear(cx);
+        if self.section.get() == SettingsSection::General {
+            self.home_scroll_y = self.page_scroll_y();
+        }
         self.close_floating(window, cx);
         self.finish_preset_rename(cx);
         self.added_windows.clear();
@@ -112,7 +115,12 @@ impl SettingsWindow {
         if section == SettingsSection::RuneNinja {
             self.load_ocr_languages(cx);
         }
-        self.content_scroll.set_offset(point(px(0.), px(0.)));
+        let scroll_y = if section == SettingsSection::General {
+            self.home_scroll_y
+        } else {
+            px(0.)
+        };
+        self.content_scroll.set_offset(point(px(0.), scroll_y));
         if section == SettingsSection::SearchStrings {
             self.enter_search(cx);
         }
@@ -277,6 +285,121 @@ impl SettingsWindow {
             }
         }
     }
+
+    fn header(&self, window: &Window, scale: f32, cx: &Context<Self>) -> gpui::Div {
+        let theme = cx.global::<Theme>();
+        let compact = window.viewport_size().width < theme.px(720., scale);
+        let game = self.game();
+        let border = theme::border_width(scale);
+        let gap = theme.px(if compact { 6. } else { 8. }, scale);
+        let section_button = |section: SettingsSection| {
+            let selected = !self.is_finding(cx) && self.section.get() == section;
+            widgets::settings_control_hover(
+                widgets::settings_choice(selected, theme, scale),
+                selected,
+                theme,
+            )
+            .flex_shrink_0()
+            .h(theme.px(32., scale))
+            .whitespace_nowrap()
+            .border(border)
+            .border_color(if selected {
+                theme.colors.settings_focus
+            } else {
+                theme.colors.line_strong
+            })
+            .when(!selected, |button| button.bg(theme.colors.settings_box))
+            .child(section.label(game))
+            .debug_selector(move || format!("settings-section-{}", section.token()))
+            .pressable(
+                ("settings-header", section as usize),
+                true,
+                cx.listener(move |this, _, window, cx| {
+                    this.disarm_close(cx);
+                    this.select_external_section(section, window, cx);
+                }),
+            )
+        };
+        let row = || div().flex().items_center().gap(gap).min_w_0();
+        let primary = row()
+            .child(section_button(SettingsSection::General))
+            .child(
+                widgets::ledger_header_sub(
+                    if compact {
+                        "Exile-GPUI"
+                    } else {
+                        "Exile-GPUI 설정"
+                    },
+                    None,
+                    theme,
+                    scale,
+                )
+                .px_0()
+                .border_color(gpui::transparent_black())
+                .h(theme.px(32., scale))
+                .window_control_area(WindowControlArea::Drag),
+            )
+            .child(self.finder_bar(window, scale, cx));
+        let pack = &self.session.read(cx).session.pack().meta.patch;
+        let shortcuts = row()
+            .child(section_button(SettingsSection::Hotkeys))
+            .child(section_button(SettingsSection::Advanced))
+            .when(compact, |row| row.child(div().flex_1()))
+            .child(
+                widgets::ledger_tag(game.label(), theme.colors.text, theme, scale)
+                    .rounded(theme.radius(theme::Radius::Key, scale))
+                    .px(theme.px(6., scale))
+                    .border(border)
+                    .border_color(theme.colors.line_strong)
+                    .debug_selector(|| "settings-current-game".into()),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(theme.px(theme::TEXT_SUB, scale))
+                    .text_color(theme.colors.muted_text)
+                    .debug_selector(|| "settings-pack-version".into())
+                    .child(format!("데이터 팩 {pack}")),
+            );
+        let close = div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .flex_shrink_0()
+            .size(theme.px(32., scale))
+            .rounded(theme.radius(theme::Radius::Control, scale))
+            .text_color(theme.colors.muted_text)
+            .hover(|style| {
+                style
+                    .bg(theme.colors.danger_bg)
+                    .text_color(theme.colors.danger_text)
+            })
+            .child(widgets::icon(widgets::Icon::Close, theme.px(16., scale)))
+            .debug_selector(|| "settings-close".into())
+            .pressable(
+                "settings-close",
+                true,
+                cx.listener(|this, _, _, cx| {
+                    this.request_close(cx);
+                }),
+            );
+        let header = if compact {
+            div()
+                .flex()
+                .flex_col()
+                .gap(gap)
+                .child(primary.child(close))
+                .child(shortcuts)
+        } else {
+            primary.child(shortcuts).child(close)
+        };
+        header
+            .flex_shrink_0()
+            .px(theme.px(if compact { 8. } else { 16. }, scale))
+            .py(theme.px(if compact { 6. } else { 12. }, scale))
+    }
+
     fn page_content(
         &self,
         window: &Window,
@@ -326,12 +449,12 @@ impl SettingsWindow {
                 },
                 |content| {
                     content
-                        .px(theme.px(20., scale))
-                        .pt(theme.px(14., scale))
+                        .px(theme.px(16., scale))
+                        .pt(theme.px(2., scale))
                         .pb(bottom_padding)
                 },
             )
-            .child(
+            .children((selected_section != SettingsSection::General).then(|| {
                 div()
                     .flex()
                     .items_center()
@@ -354,8 +477,8 @@ impl SettingsWindow {
                     .children(
                         self.main_switch(selected_section)
                             .map(|key| self.switch(key, true, scale, cx)),
-                    ),
-            )
+                    )
+            }))
             .children(how_to_open.map(|line| line.mb(theme.px(10., scale))))
             .child(content);
         widgets::scroll_area(content, &self.content_scroll, "settings-content", scale)
@@ -407,135 +530,6 @@ impl Render for SettingsWindow {
             page
         };
         let theme = cx.global::<Theme>();
-        let border = theme::border_width(scale);
-        let session = &self.session.read(cx).session;
-        let subtitle = format!(
-            "v{} | {}",
-            env!("CARGO_PKG_VERSION"),
-            session.game().label()
-        );
-        let pack_version = format!("데이터 팩 {}", session.pack().meta.patch);
-        let game = self.game();
-        let mut nav = div()
-            .id("settings-nav")
-            .border_r(border)
-            .border_color(theme.colors.line)
-            .w(theme.px(184., scale))
-            .py(theme.px(12., scale))
-            .flex()
-            .flex_col()
-            .flex_shrink_0()
-            .min_h_0()
-            .gap(theme.px(2., scale));
-        for (index, (label, sections)) in SettingsSection::GROUPS.into_iter().enumerate() {
-            if index > 0 {
-                nav = nav.child(
-                    widgets::divider(theme, scale)
-                        .w_auto()
-                        .mx(theme.px(10., scale))
-                        .my(theme.px(8., scale))
-                        .bg(theme.colors.line),
-                );
-            }
-            nav = nav.child(
-                widgets::section_title(label, theme, scale)
-                    .font_weight(gpui::FontWeight::NORMAL)
-                    .flex()
-                    .items_center()
-                    .flex_shrink_0()
-                    .py(theme.px(4., scale))
-                    .px(theme.px(20., scale))
-                    .text_size(theme.px(theme::TEXT_SUB, scale))
-                    .line_height(theme.px(16., scale))
-                    .text_color(theme.colors.muted_text)
-                    .debug_selector(move || format!("settings-group-{label}")),
-            );
-            for &section in sections.iter().filter(|section| section.shown_in(game)) {
-                let selected = section == selected_section;
-                let off = self.feature_is_off(section);
-                let no_hotkey = self.cannot_be_opened(section);
-                nav = nav.child(
-                    div()
-                        .relative()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(theme.px(4., scale))
-                        .flex_shrink_0()
-                        .h(theme.px(28., scale))
-                        .mx(theme.px(8., scale))
-                        .pl(theme.px(10., scale))
-                        .pr(theme.px(6., scale) + theme::px(TRACK_WIDTH, scale))
-                        .rounded(theme.radius(theme::Radius::Control, scale))
-                        .whitespace_nowrap()
-                        .when(selected, |row| {
-                            widgets::selected_label(row.bg(theme.colors.settings_selected), theme)
-                        })
-                        .when(off, |row| row.text_color(theme.colors.muted_text))
-                        .when(!selected, |row| {
-                            row.hover(|style| {
-                                style
-                                    .bg(theme.colors.settings_control_hover)
-                                    .text_color(theme.colors.text)
-                            })
-                        })
-                        .debug_selector(move || format!("settings-section-{}", section.label(game)))
-                        .pressable(
-                            section.label(game),
-                            true,
-                            cx.listener(move |this, _, window, cx| {
-                                if this.section.get() == section {
-                                    return;
-                                }
-                                this.select_section(section, window, cx);
-                            }),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .min_w_0()
-                                .gap(theme.px(8., scale))
-                                .when(off, |label| {
-                                    label.debug_selector(move || {
-                                        format!("settings-section-{}-off", section.token())
-                                    })
-                                })
-                                .child(
-                                    widgets::section_icon(section, theme.px(16., scale))
-                                        .when(selected && !off, |icon| {
-                                            icon.text_color(theme.colors.accent)
-                                        }),
-                                )
-                                .child(div().min_w_0().truncate().child(section.label(game))),
-                        )
-                        .when(no_hotkey, |row| {
-                            row.child(
-                                div()
-                                    .flex_shrink_0()
-                                    .text_size(theme.px(theme::TEXT_SUB, scale))
-                                    .font_weight(FontWeight::NORMAL)
-                                    .text_color(theme.colors.warning_text)
-                                    .debug_selector(move || {
-                                        format!("settings-section-{}-no-hotkey", section.token())
-                                    })
-                                    .child("키 없음"),
-                            )
-                        }),
-                );
-            }
-        }
-        nav = nav.child(div().flex_1()).child(
-            div()
-                .flex_shrink_0()
-                .mx(theme.px(10., scale))
-                .pt(theme.px(8., scale))
-                .border_t(border)
-                .border_color(theme.colors.line)
-                .text_size(theme.px(theme::TEXT_SUB, scale))
-                .text_color(theme.colors.muted_text)
-                .child(pack_version),
-        );
         let frame = widgets::panel_frame(theme, scale)
             .rounded(theme.radius(theme::Radius::Window, scale))
             .size_full()
@@ -584,63 +578,13 @@ impl Render for SettingsWindow {
                 }),
             )
             .child(Self::press_tracker(cx))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .flex_shrink_0()
-                    .gap(theme.px(10., scale))
-                    .pr(theme.px(10., scale))
-                    .border_b(border)
-                    .border_color(theme.colors.line)
-                    .child(
-                        widgets::ledger_header_sub(
-                            "Exile-GPUI 설정",
-                            Some(subtitle.into()),
-                            theme,
-                            scale,
-                        )
-                        .min_w_0()
-                        .flex_shrink(1.)
-                        .border_color(gpui::transparent_black())
-                        .window_control_area(WindowControlArea::Drag),
-                    )
-                    .child(self.finder_bar(scale, cx))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size(theme.px(28., scale))
-                            .rounded(theme.radius(theme::Radius::Control, scale))
-                            .text_color(theme.colors.muted_text)
-                            .hover(|style| {
-                                style
-                                    .bg(theme.colors.danger_bg)
-                                    .text_color(theme.colors.danger_text)
-                            })
-                            .child(widgets::icon(widgets::Icon::Close, theme.px(16., scale)))
-                            .debug_selector(|| "settings-close".into())
-                            .pressable(
-                                "settings-close",
-                                true,
-                                cx.listener(|this, _, _, cx| {
-                                    this.request_close(cx);
-                                }),
-                            ),
-                    ),
-            )
+            .child(self.header(window, scale, cx))
             .child(
                 div()
                     .flex()
                     .flex_auto()
                     .min_h_0()
                     .capture_any_mouse_up(cx.listener(|this, _, _, cx| this.disarm_close(cx)))
-                    .child(
-                        widgets::scroll_area(nav, &self.nav_scroll, "settings-nav", scale)
-                            .flex_row()
-                            .flex_shrink_0(),
-                    )
                     .child(
                         div()
                             .relative()

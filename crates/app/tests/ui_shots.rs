@@ -295,8 +295,8 @@ fn capture_ui() -> Result<()> {
     };
     let settings_content = SettingsWindow::content_size(FONT_SIZE);
     ensure!(
-        settings_content == (780, 620),
-        "expected a 780×620 settings window, got {settings_content:?}",
+        settings_content == (780, 680),
+        "expected a 780×680 settings window, got {settings_content:?}",
     );
     let rect = settings_rect(work, settings_content, None);
     let settings_size = (rect.width, rect.height);
@@ -385,6 +385,16 @@ fn capture_ui() -> Result<()> {
                 .set(OverlayKind::PriceCheck, Some(90));
             SettingsStore::new(
                 windows,
+                home.path().join("settings.toml"),
+                search_list.clone(),
+                |_| Ok(()),
+            )
+        });
+        let mut large = base.clone();
+        large.ui.font_size = 48;
+        let large_settings = cx.new(|_| {
+            SettingsStore::new(
+                large,
                 home.path().join("settings.toml"),
                 search_list.clone(),
                 |_| Ok(()),
@@ -481,6 +491,43 @@ fn capture_ui() -> Result<()> {
                     )
                 })
                 .await;
+            let laptop = exile_core::geometry::PhysicalRect {
+                x: 0,
+                y: 0,
+                width: 1366,
+                height: 768,
+            };
+            let large_rect = settings_rect(laptop, SettingsWindow::content_size(48), None);
+            for (name, at_end) in [
+                ("settings-home-48px-1366", false),
+                ("settings-home-end-48px-1366", true),
+            ] {
+                gallery
+                    .interactive_shot(
+                        cx,
+                        name,
+                        (large_rect.width, large_rect.height),
+                        |window, cx| {
+                            let ui = &large_settings.read(cx).live().ui;
+                            let large_theme = Theme::new(default_theme.font_family.clone(), ui);
+                            cx.set_global(large_theme);
+                            SettingsWindow::new(
+                                large_settings.clone(),
+                                model.clone(),
+                                fonts.clone(),
+                                SettingsSection::General,
+                                window,
+                                cx,
+                            )
+                        },
+                        move |_, cx| {
+                            if at_end {
+                                scroll_down(cx);
+                            }
+                        },
+                    )
+                    .await;
+            }
             for preset in ThemePreset::ALL {
                 let name = format!("map-tracker-{}-60", preset.token());
                 gallery
@@ -983,6 +1030,7 @@ fn capture_ui() -> Result<()> {
                             )
                         },
                         move |view, cx| {
+                            scroll_down(cx);
                             click(cx, "settings-league_poe1");
                             let leagues = if failed {
                                 Vec::new()

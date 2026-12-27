@@ -178,7 +178,7 @@ const OTHER_NUMBERS: [NumberField; 8] = {
 };
 
 /// `단축키` 화면의 첫 구역 `앱`. 어느 한 기능에 속하지 않는 키다.
-const APP_HOTKEYS: [SettingKey; 4] = [Omni, MenuWidget, GuideHint, ToggleSettings];
+pub(super) const APP_HOTKEYS: [SettingKey; 4] = [Omni, MenuWidget, GuideHint, ToggleSettings];
 const GUIDE_HOTKEYS: [SettingKey; 7] = [
     GuidePrev,
     GuideNext,

@@ -105,7 +105,7 @@ fn rows_have_no_menu() {
     right_click(&mut opened, "settings-chat-group-0-cmd-0:/hideout");
     opened.cx.run_until_parked();
     assert!(!opened.shows("settings-menu"));
-    opened.click("settings-section-고급");
+    opened.open_section("advanced");
     right_click(&mut opened, "settings-game_exe_names-0");
     opened.cx.run_until_parked();
     assert!(!opened.shows("settings-menu"));

@@ -600,17 +600,20 @@ impl SettingsWindow {
         let auto_close =
             auto_close.children(self.reveal_anchor(RevealTarget::Home(FinderHome::AutoClose)));
         let [league, controller_mode] = self.price_rows(scale, cx);
+        let [features, hotkeys] = self.home_cards(window, scale, cx);
         widgets::settings_groups(
             [
                 self.display_card(window, scale, cx),
+                features,
+                hotkeys,
+                self.hold_view_card(scale, cx)
+                    .children(self.reveal_anchor(RevealTarget::Home(FinderHome::Hold))),
                 widgets::settings_section(
                     "게임",
                     [auto_close, league, controller_mode],
                     theme,
                     scale,
                 ),
-                self.hold_view_card(scale, cx)
-                    .children(self.reveal_anchor(RevealTarget::Home(FinderHome::Hold))),
                 self.window_overrides(scale, cx)
                     .children(self.reveal_anchor(RevealTarget::Home(FinderHome::Windows))),
             ],

@@ -47,6 +47,7 @@ mod finder;
 mod finder_routes;
 mod font_list;
 mod frame;
+mod home;
 mod layers;
 mod map_notes;
 mod messages;
@@ -209,16 +210,16 @@ impl SettingsSection {
             .find(|section| section.token() == token)
     }
 
-    /// 왼쪽 목록에 놓을지. 맵 이벤트 알림은 PoE1에만 있다.
+    /// 홈과 설정 찾기에 표시할 화면. 맵 이벤트 알림은 PoE1에만 있다.
     fn shown_in(self, game: Game) -> bool {
         self != Self::MapEvents || game == Game::Poe1
     }
 
     fn label(self, game: Game) -> &'static str {
         match self {
-            Self::General => "일반",
-            Self::Hotkeys => "단축키",
-            Self::Advanced => "고급",
+            Self::General => "홈",
+            Self::Hotkeys => "모든 단축키",
+            Self::Advanced => "고급 설정",
             Self::Guide => feature::ACT_GUIDE,
             Self::MapInfo => feature::MAP_INFO,
             Self::MapTracker => feature::MAP_TRACKER,
@@ -458,7 +459,7 @@ pub struct SettingsWindow {
     content_scroll: ScrollHandle,
     size_steps: [Rc<Cell<Bounds<Pixels>>>; 2],
     size_anchor: Option<SizeAnchor>,
-    nav_scroll: ScrollHandle,
+    home_scroll_y: Pixels,
     font_list: UniformListScrollHandle,
     edits: SettingsEdits,
     search: SearchEdits,
@@ -808,7 +809,7 @@ impl SettingsWindow {
             content_scroll: ScrollHandle::new(),
             size_steps: Default::default(),
             size_anchor: None,
-            nav_scroll: ScrollHandle::new(),
+            home_scroll_y: gpui::px(0.),
             font_list: UniformListScrollHandle::new(),
             edits,
             search,
@@ -1082,7 +1083,7 @@ impl SettingsWindow {
 
     pub fn content_size(font_size: u8) -> (u32, u32) {
         let scaled = |base: u32| (base * u32::from(font_size)).div_ceil(14);
-        (scaled(780), scaled(620))
+        (scaled(780), scaled(680))
     }
 
     fn finish_size_press(&mut self, window: &Window, cx: &mut Context<Self>) {

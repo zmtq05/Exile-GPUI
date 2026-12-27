@@ -3,12 +3,14 @@ use super::*;
 #[test]
 fn finder_ctrl_f_records_a_hotkey_and_respects_the_users_close_key() {
     let (mut o, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    assert!(o.shows("settings-finder-shortcut"));
     record(&mut o, "settings-guide_next", "ctrl-f");
     assert!(!o.shows("settings-recording"));
     assert!(o.shows("settings-guide_next-value:Ctrl+F"));
 
     let (mut o, _dir, _) = open_pending("[hotkeys]\ntoggle_settings = 'Ctrl+F'\n");
     activate(&mut o);
+    assert!(!o.shows("settings-finder-shortcut"));
     assert_key_consumed(&mut o, "ctrl-f", false);
     assert_eq!(o.events.borrow().as_slice(), [SettingsEvent::Close]);
 }
@@ -38,7 +40,7 @@ fn finder_does_not_steal_focus_from_a_popup_or_composing_field() {
     assert_eq!(o.input_text(), "Gulim");
     assert!(!o.shows("settings-finder-results"));
     o.cx.simulate_keystrokes("escape");
-    o.click("settings-section-고급");
+    o.open_section("advanced");
     o.click("settings-datapack_dir");
     let input = settings_edit_input(&mut o, SettingKey::DatapackDir);
     o.cx.update(|window, cx| {

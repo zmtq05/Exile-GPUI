@@ -102,7 +102,7 @@ impl SettingsWindow {
         let content = ui
             .column()
             .flex_1()
-            .min_h(ui.px(260.))
+            .min_h_0()
             .debug_selector(|| "search-editor".into());
         let content = match &self.search.state {
             LoadState::Loading(None) => content.child(
@@ -160,7 +160,8 @@ impl SettingsWindow {
             .flex()
             .flex_col()
             .flex_1()
-            .min_h_0()
+            // 큰 글꼴에서 본문 스크롤 범위에 편집기와 목록의 끝까지 포함한다.
+            .min_h(ui.px(260.))
             .child(content.disabled(self.feature_is_off(SettingsSection::SearchStrings)))
     }
     pub(in crate::ui::settings_window) fn search_footer(

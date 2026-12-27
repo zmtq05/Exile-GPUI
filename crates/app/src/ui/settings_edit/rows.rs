@@ -633,9 +633,12 @@ impl SettingsWindow {
             } else {
                 !self.feature_is_off(super::apply::key_section(key))
             };
-        let control = self.key_box(HotkeyTarget::Setting(key), KeyBox::Row, ready, scale, cx);
+        let compact = self.section.get() == SettingsSection::General && key != GuideHint;
+        let size = if compact { KeyBox::Narrow } else { KeyBox::Row };
+        let control = self.key_box(HotkeyTarget::Setting(key), size, ready, scale, cx);
         let control = div()
             .min_w_0()
+            .when(compact, |slot| slot.w(theme.px(112., scale)))
             .debug_selector(move || format!("settings-{}", key.name()))
             .child(control);
         let control = div()
@@ -1057,7 +1060,7 @@ impl SettingsWindow {
         cx: &Context<Self>,
     ) -> Div {
         let theme = cx.global::<Theme>();
-        let message = self
+        let mut message = self
             .recording_message(HotkeyTarget::Setting(key), scale, cx)
             .or_else(|| {
                 self.edits
@@ -1066,6 +1069,14 @@ impl SettingsWindow {
                     .map(|error| field_issue(error, theme, scale))
             })
             .or(extra);
+        // 홈의 단축키 카드는 한 줄에 키와 오류를 함께 놓기엔 좁다.
+        let below = if self.section.get() == SettingsSection::General
+            && super::APP_HOTKEYS.contains(&key)
+        {
+            message.take()
+        } else {
+            None
+        };
         let control = if matches!(
             key,
             GameExeNames | MapTrackerUntrackedMechanics | RuneNinjaAutocorrect
@@ -1133,7 +1144,8 @@ impl SettingsWindow {
             widgets::settings_card_row(theme, scale)
                 .justify_center()
                 .gap(theme.px(3., scale))
-                .child(control),
+                .child(control)
+                .children(below),
         )
     }
 }

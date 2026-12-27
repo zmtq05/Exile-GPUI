@@ -93,7 +93,7 @@ fn context_regression_preset_draft_allows_a_menu_on_another_page() {
     let (mut opened, _dir, _) = open_pending_on(MAP_SETTINGS, SettingsSection::MapInfo);
     menu_click(&mut opened, "map", "default", "rename");
     assert!(opened.shows("settings-preset-map-name"));
-    opened.click("settings-section-채팅 명령");
+    opened.open_section("chat-macros");
     right_click(&mut opened, "settings-chat-group-0-name");
     assert!(opened.shows("settings-menu-delete-hold"));
 }
@@ -234,7 +234,7 @@ fn closing_with_search_edits_warns_on_each_tab_and_search_actions_disarm_close()
     assert!(opened.shows("settings-close-warning"));
     assert!(opened.events.borrow().is_empty());
 
-    opened.click("settings-section-일반");
+    opened.open_section("general");
     assert!(!opened.shows("settings-close-warning"));
     opened.click("settings-close");
     assert!(opened.shows("settings-close-warning"));
@@ -363,7 +363,6 @@ fn regex_switch_turns_the_whole_page_off_but_keeps_the_footer() {
     o.click("settings-search_strings-enabled");
     let saved = Settings::parse(&settings, &std::fs::read_to_string(&settings).unwrap()).unwrap();
     assert!(!saved.search_strings.enabled);
-    assert!(o.shows("settings-section-search-strings-off"));
     // 꺼 둔 목록도 화면과 함께 한 번만 흐려진다.
     assert_eq!(color(&mut o), dimmed_list);
     for control in [
@@ -388,6 +387,9 @@ fn regex_switch_turns_the_whole_page_off_but_keeps_the_footer() {
     assert!(!o.shows("search-string-input-2"));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
 
+    o.open_section("general");
+    assert!(o.shows("settings-section-search-strings-off"));
+    o.open_section("search-strings");
     // 파일을 다시 읽는 일은 스위치와 상관없다.
     std::fs::write(&path, source.replace("Second", "External")).unwrap();
     o.click("search-reload");
@@ -445,9 +447,9 @@ fn universal_key_that_clashes_in_the_file_is_named_in_the_band() {
     let source = "[hotkeys]\nuniversal = 'F3'\n";
     let (mut o, _dir, _) = open_pending_on(source, SettingsSection::SearchStrings);
     let shown = o.shows("settings-apply-band");
-    o.click("settings-section-단축키");
+    o.open_section("hotkeys");
     let error = o.shows("settings-universal-error:이전 단계와 같은 키입니다");
     assert_eq!((shown, error), (true, true));
-    o.click("settings-section-정규식");
+    o.open_section("search-strings");
     assert!(o.shows("settings-universal-error:이전 단계와 같은 키입니다"));
 }

@@ -184,7 +184,7 @@ fn applying_the_current_value_again_emits_nothing() {
 fn an_edit_writes_only_its_key_and_applies_without_restart() {
     let source = "# 설정 보존\n[timing]\ncopy_wait_ms = 100 # 대기\npaste_delay_ms = 100\n";
     let (mut opened, _dir, path) = open_pending(source);
-    opened.click("settings-section-고급");
+    opened.open_section("advanced");
     opened.click("settings-copy_wait_ms-plus");
     assert!(opened.events.borrow().is_empty());
     assert_eq!(
@@ -201,11 +201,11 @@ fn unrelated_save_keeps_the_command_draft_of_an_unchanged_group() {
     opened.click("settings-chat-group-0-cmd-input");
     opened.cx.simulate_input("/oos");
     std::fs::write(&path, CHAT_MACRO_SETTINGS.replace("사용자", "외부 변경")).unwrap();
-    opened.click("settings-section-고급");
+    opened.open_section("advanced");
     opened.click("settings-copy_wait_ms-plus");
     assert_eq!(opened.outcomes.take(), [ApplyResult::Applied]);
 
-    opened.click("settings-section-채팅 명령");
+    opened.open_section("chat-macros");
     assert!(opened.shows("settings-chat-group-1-name-value:외부 변경"));
     assert!(opened.shows("settings-chat-group-0-cmd-value:/oos"));
     opened.click("settings-close");
@@ -229,9 +229,9 @@ fn command_drafts_follow_only_unique_groups_after_an_external_reorder() {
         opened.click(CMD_INPUT);
         opened.cx.simulate_input("/exit");
         std::fs::write(&path, groups(changed)).unwrap();
-        opened.click("settings-section-고급");
+        opened.open_section("advanced");
         opened.click("settings-copy_wait_ms-plus");
-        opened.click("settings-section-채팅 명령");
+        opened.open_section("chat-macros");
         assert!(opened.shows("settings-chat-group-0-cmd-value:"));
         assert!(opened.shows("settings-chat-group-1-cmd-value:/oos"));
         if changed == "BAB" {
@@ -266,17 +266,17 @@ fn restart_waits_for_unsubmitted_list_entries() {
     opened.click(EXE_ADD);
     assert!(opened.shows("settings-apply"));
 
-    opened.click("settings-section-채팅 명령");
+    opened.open_section("chat-macros");
     opened.click(CMD_INPUT);
     opened.cx.simulate_input("  /oos  ");
-    opened.click("settings-section-고급");
+    opened.open_section("advanced");
     assert!(opened.shows("settings-apply-disabled"));
     assert!(opened.shows("settings-apply-list-dirty"));
     opened.click("settings-apply-disabled");
     opened.cx.run_until_parked();
     let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(saved.paths.datapack_dir, "");
-    opened.click("settings-section-채팅 명령");
+    opened.open_section("chat-macros");
     assert!(opened.shows("settings-chat-group-1-cmd-value:  /oos  "));
     opened.click(CMD_ADD);
     assert!(opened.shows("settings-apply"));
@@ -285,7 +285,7 @@ fn restart_waits_for_unsubmitted_list_entries() {
 #[test]
 fn a_failed_save_shows_its_error_and_can_be_retried() {
     let (mut opened, _dir, path) = open_pending(DEFAULT_SETTINGS_TOML);
-    opened.click("settings-section-고급");
+    opened.open_section("advanced");
     std::fs::write(&path, "[broken").unwrap();
     let row = opened
         .cx
@@ -388,7 +388,7 @@ fn a_failed_restart_keeps_saving_edits_and_can_be_retried() {
 #[test]
 fn closing_discards_only_the_unsaved_restart_value() {
     let (mut opened, _dir, path) = open_pending(DEFAULT_SETTINGS_TOML);
-    opened.click("settings-section-액트 가이드");
+    opened.open_section("guide");
     opened.click("settings-guide-tab-general");
     record(&mut opened, "settings-guide_next", "f6");
     edit_path(&mut opened, SettingKey::DatapackDir, "other-pack");
@@ -484,7 +484,7 @@ fn restart_apply_accepts_a_press_before_composition_redraw() {
 #[test]
 fn client_path_input_accepts_composition() {
     let (mut opened, _dir, path) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
-    opened.click("settings-section-고급");
+    opened.open_section("advanced");
     edit_path(&mut opened, SettingKey::DatapackDir, "other-pack");
     assert!(!opened.shows("settings-apply-disabled"));
     opened.click("settings-log_file");
@@ -521,11 +521,11 @@ fn client_path_input_accepts_composition() {
     input.update_in(opened.cx, |input, window, cx| {
         input.replace_and_mark_text_in_range(None, "끝", None, window, cx);
     });
-    opened.click("settings-section-일반");
+    opened.open_section("general");
     assert!(!opened.shows("settings-log_file"));
     assert!(!input.read_with(opened.cx, |input, _| input.is_composing()));
     assert!(!opened.shows("settings-apply-disabled"));
-    opened.click("settings-section-고급");
+    opened.open_section("advanced");
     input.read_with(opened.cx, |input, _| {
         assert!(!input.is_composing());
         assert_eq!(input.text(), "게임.log끝");
@@ -720,7 +720,7 @@ fn custom_guide_folder_is_optional_until_the_poe1_guide_is_enabled() {
             );
             assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
 
-            opened.click("settings-section-고급");
+            opened.open_section("advanced");
             edit_path(&mut opened, SettingKey::GuideDir, "");
             opened.click("settings-apply");
             opened.cx.run_until_parked();
@@ -1100,9 +1100,9 @@ fn external_command_append_preserves_the_draft_and_close_warning() {
         CHAT_MACRO_SETTINGS.replace("'/dnd'", "'/dnd', '/afk'"),
     )
     .unwrap();
-    o.click("settings-section-고급");
+    o.open_section("advanced");
     o.click("settings-copy_wait_ms-plus");
-    o.click("settings-section-채팅 명령");
+    o.open_section("chat-macros");
     assert!(o.shows("settings-chat-group-1-cmd-value:/oos"));
     assert!(!o.cx.simulate_close());
     o.cx.run_until_parked();

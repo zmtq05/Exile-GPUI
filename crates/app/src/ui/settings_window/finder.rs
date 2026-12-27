@@ -1,4 +1,8 @@
-use exile_core::{game::Game, settings::SettingKey, typed_text::contains_composed};
+use exile_core::{
+    game::Game,
+    settings::{Hotkey, KeyName, Modifiers, SettingKey},
+    typed_text::contains_composed,
+};
 use gpui::{
     App, Context, Div, Entity, Focusable, ScrollHandle, Subscription, Window, div, point,
     prelude::*, px,
@@ -25,7 +29,7 @@ pub(super) struct Finder {
 
 impl Finder {
     pub(super) fn new(window: &mut Window, cx: &mut Context<SettingsWindow>) -> Self {
-        let input = cx.new(|cx| TextInput::new("", cx));
+        let input = cx.new(|cx| TextInput::new("", cx).frameless());
         let mut last = String::new();
         // 검색만으로 설정 저장을 예약하지 않도록 창만 다시 그린다.
         let updates = cx.observe_in(&input, window, move |this, input, window, cx| {
@@ -146,18 +150,33 @@ impl SettingsWindow {
         !self.finder.query(cx).is_empty()
     }
 
-    pub(super) fn finder_bar(&self, scale: f32, cx: &Context<Self>) -> Div {
+    pub(super) fn finder_bar(&self, window: &Window, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         let empty = self.finder.input.read(cx).text().is_empty();
-        div()
-            .flex()
+        let closes_window = self.settings.read(cx).running().hotkeys.toggle_settings
+            == Some(Hotkey {
+                modifiers: Modifiers(Modifiers::CTRL),
+                key: KeyName::Letter(b'F'),
+            });
+        widgets::settings_field(theme, scale)
+            .flex_row()
             .flex_1()
             .min_w_0()
             .items_center()
-            .gap(theme.px(6., scale))
+            .pr(theme.px(5., scale))
+            .when(self.finder.is_focused(window, cx), |row| {
+                row.border_color(theme.colors.focus_border)
+            })
             .child(
                 widgets::icon(widgets::Icon::Search, theme.px(16., scale))
-                    .text_color(theme.colors.muted_text),
+                    .text_color(theme.colors.muted_text)
+                    .pressable(
+                        "finder-search",
+                        true,
+                        cx.listener(|this, _, window, cx| {
+                            this.finder.focus(window, cx);
+                        }),
+                    ),
             )
             .child(
                 widgets::input_with_placeholder(
@@ -170,7 +189,21 @@ impl SettingsWindow {
             )
             .when_else(
                 empty,
-                |row| row.child(widgets::key_combo("Ctrl+F", true, theme, scale)),
+                |row| {
+                    row.when(!closes_window, |row| {
+                        row.child(
+                            widgets::key_combo("Ctrl+F", true, theme, scale)
+                                .debug_selector(|| "settings-finder-shortcut".into())
+                                .pressable(
+                                    "finder-focus",
+                                    true,
+                                    cx.listener(|this, _, window, cx| {
+                                        this.finder.focus(window, cx);
+                                    }),
+                                ),
+                        )
+                    })
+                },
                 |row| {
                     row.child(
                         widgets::settings_control_hover(

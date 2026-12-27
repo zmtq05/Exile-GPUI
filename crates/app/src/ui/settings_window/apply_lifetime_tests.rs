@@ -1,3 +1,6 @@
+#[path = "../../../tests/ui/settings_window/navigation.rs"]
+mod navigation;
+
 use std::{
     cell::Cell,
     io,
@@ -230,7 +233,10 @@ fn diagnostic_copy_reads_live_state_with_debug_panel_off() {
     let handle = open_window(&mut app, &settings, &session);
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
     cx.run_until_parked();
-    let advanced = cx.debug_bounds("settings-section-고급").unwrap().center();
+    let advanced = cx
+        .debug_bounds("settings-section-advanced")
+        .unwrap()
+        .center();
     cx.simulate_click(advanced, Modifiers::default());
     let copy = cx
         .debug_bounds("settings-copy-diagnostics")
@@ -328,7 +334,10 @@ fn diagnostic_copy_reports_background_failure_until_a_successful_retry() {
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
     cx.run_until_parked();
     let modifiers = Modifiers::default();
-    let advanced = cx.debug_bounds("settings-section-고급").unwrap().center();
+    let advanced = cx
+        .debug_bounds("settings-section-advanced")
+        .unwrap()
+        .center();
     cx.simulate_click(advanced, modifiers);
     let copy = cx
         .debug_bounds("settings-copy-diagnostics")
@@ -386,7 +395,10 @@ fn diagnostic_copy_acts_on_left_click_during_composition() {
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
     cx.run_until_parked();
     let modifiers = Modifiers::default();
-    let advanced = cx.debug_bounds("settings-section-고급").unwrap().center();
+    let advanced = cx
+        .debug_bounds("settings-section-advanced")
+        .unwrap()
+        .center();
     cx.simulate_click(advanced, modifiers);
     let position = cx
         .debug_bounds("settings-copy-diagnostics")
@@ -470,10 +482,10 @@ fn settings_size_scales_with_font_and_fits_the_work_area() {
         height: 600,
     };
     let base = SettingsWindow::content_size(14);
-    assert_eq!(base, (780, 620));
+    assert_eq!(base, (780, 680));
     let larger = SettingsWindow::content_size(16);
     assert!(larger.0 > base.0 && larger.1 > base.1);
-    assert_eq!(SettingsWindow::content_size(21), (1170, 930));
+    assert_eq!(SettingsWindow::content_size(21), (1170, 1020));
     assert_eq!(settings_rect(work, larger, None), work);
 }
 
@@ -512,23 +524,24 @@ fn settings_sections_and_text_edits_share_the_same_viewport() {
     assert_eq!(cx.debug_bounds("settings-close").unwrap(), close);
     assert!(cx.debug_bounds("settings-apply-band").unwrap().bottom() <= viewport.height);
 
-    let general = cx.debug_bounds("settings-section-일반").unwrap().center();
+    let general = cx
+        .debug_bounds("settings-section-general")
+        .unwrap()
+        .center();
     cx.simulate_click(general, Modifiers::default());
     cx.run_until_parked();
     assert_eq!(cx.debug_bounds("settings-close").unwrap(), close);
     assert!(cx.debug_bounds("settings-hotkeys-reset-disabled").is_none());
-    let hotkeys = cx.debug_bounds("settings-section-단축키").unwrap().center();
+    let hotkeys = cx
+        .debug_bounds("settings-section-hotkeys")
+        .unwrap()
+        .center();
     cx.simulate_click(hotkeys, Modifiers::default());
     cx.run_until_parked();
     let reset = cx.debug_bounds("settings-hotkeys-reset-disabled").unwrap();
     assert!(reset.right() <= viewport.width);
 
-    let guide = cx
-        .debug_bounds("settings-section-액트 가이드")
-        .unwrap()
-        .center();
-    cx.simulate_click(guide, Modifiers::default());
-    cx.run_until_parked();
+    navigation::open_section(cx, "guide");
     assert_eq!(cx.debug_bounds("settings-close").unwrap(), close);
     let character_tab = cx
         .debug_bounds("settings-guide-tab-character")
@@ -1875,7 +1888,7 @@ fn failed_overwrite_recovery_requires_fresh_confirmation(app: &mut TestAppContex
     let handle = open_window(app, &settings, &session);
     let cx = VisualTestContext::from_window(*handle, app).into_mut();
     cx.run_until_parked();
-    click(cx, "settings-section-정규식");
+    navigation::open_section(cx, "search-strings");
     assert!(cx.debug_bounds("search-entry-0").is_some());
     click(cx, "search-list-0-collapse");
     assert!(cx.debug_bounds("search-entry-0").is_none());
@@ -2066,7 +2079,7 @@ fn restart_to_apply_waits_for_the_search_name_save() {
     cx.run_until_parked();
     click(cx, "settings-datapack_dir");
     cx.simulate_input(RESTART_PACK);
-    click(cx, "settings-section-정규식");
+    navigation::open_section(cx, "search-strings");
     assert!(cx.debug_bounds("settings-apply").is_some());
     click(cx, "search-list-name");
     cx.simulate_keystrokes("ctrl-a");
@@ -2148,12 +2161,8 @@ fn restart_to_apply_keeps_text_typed_during_the_settings_write() {
 fn restart_to_apply_waits_for_a_paste_started_during_the_settings_write() {
     static STARTS: AtomicUsize = AtomicUsize::new(0);
     for (case, section, field) in [
-        ("alarm", "settings-section-알람", "qol-timer-name-input"),
-        (
-            "tracked",
-            "settings-section-액트 가이드",
-            "character-tracked",
-        ),
+        ("alarm", "alarm", "qol-timer-name-input"),
+        ("tracked", "guide", "character-tracked"),
     ] {
         let before = STARTS.load(Ordering::Relaxed);
         let mut app = TestAppContext::single();
@@ -2169,7 +2178,7 @@ fn restart_to_apply_waits_for_a_paste_started_during_the_settings_write() {
         cx.run_until_parked();
         click(cx, "settings-datapack_dir");
         cx.simulate_input(RESTART_PACK);
-        click(cx, section);
+        navigation::open_section(cx, section);
         let gate = lock.try_lock().unwrap();
         click(cx, "settings-apply");
         assert!(settings.read_with(cx, |store, _| store.is_applying()));
@@ -2182,7 +2191,7 @@ fn restart_to_apply_waits_for_a_paste_started_during_the_settings_write() {
         assert_eq!(STARTS.load(Ordering::Relaxed), before, "{case}");
 
         finish(cx, None);
-        click(cx, "settings-section-고급");
+        navigation::open_section(cx, "advanced");
         click(cx, "settings-apply");
         assert_eq!(STARTS.load(Ordering::Relaxed), before + 1, "{case}");
         std::fs::remove_file(path).unwrap();
@@ -2216,7 +2225,7 @@ fn restart_apply_blocks_search_edits_and_restores_them_on_save_failure() {
         cx.run_until_parked();
         click(cx, "settings-datapack_dir");
         cx.simulate_input(RESTART_PACK);
-        click(cx, "settings-section-정규식");
+        navigation::open_section(cx, "search-strings");
 
         let gate = lock.try_lock().unwrap();
         click(cx, "settings-apply");
@@ -2271,7 +2280,7 @@ fn reopening_during_apply_shows_the_saving_band() {
     assert!(cx.debug_bounds("settings-apply-disabled").is_some());
     assert!(cx.debug_bounds("settings-apply-error").is_none());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), SOURCE);
-    click(cx, "settings-section-맵 정보");
+    navigation::open_section(cx, "map-info");
     assert!(
         cx.debug_bounds("settings-preset-map-new-disabled")
             .is_some()
@@ -2808,7 +2817,7 @@ fn page_messages_keep_note_retry_available_on_an_unrelated_disabled_page() {
     cx.simulate_input("초안");
     assert_eq!(cx.debug_bounds("qol-title").unwrap(), row);
     assert!(cx.debug_bounds("qol-error").is_some());
-    click(cx, "settings-section-성유 조합");
+    navigation::open_section(cx, "anoints");
     if !handle
         .read_with(cx, |view, _| view.feature_is_off(SettingsSection::Anoints))
         .unwrap()
@@ -3068,7 +3077,7 @@ fn page_messages_a_blocked_restart_keeps_the_search_issue_button() {
     let handle = open_window(&mut app, &settings, &session);
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
     cx.run_until_parked();
-    click(cx, "settings-section-정규식");
+    navigation::open_section(cx, "search-strings");
     click(cx, "search-n-max");
     cx.simulate_keystrokes("ctrl-a");
     cx.simulate_input("0");
@@ -3359,7 +3368,7 @@ fn failed_note_edit_explains_why_a_ready_datapack_cannot_restart() {
     cx.run_until_parked();
     click(cx, "qol-body");
     cx.simulate_input("미저장");
-    click(cx, "settings-section-고급");
+    navigation::open_section(cx, "advanced");
     assert!(cx.debug_bounds("settings-apply-band").is_none());
     let restart = "settings-datapack-update-restart";
     let restarting = |cx: &mut VisualTestContext| {
@@ -3372,10 +3381,10 @@ fn failed_note_edit_explains_why_a_ready_datapack_cannot_restart() {
     let hint = "settings-datapack-update-unsaved:메모를 저장한 뒤 재시작하세요";
     assert!(cx.debug_bounds(hint).is_some());
 
-    click(cx, "settings-section-메모");
+    navigation::open_section(cx, "memo");
     allow_note_saves(handle, cx);
     click(cx, "qol-retry-note");
-    click(cx, "settings-section-고급");
+    navigation::open_section(cx, "advanced");
     assert!(cx.debug_bounds(hint).is_none());
     assert!(!restarting(cx));
     click(cx, restart);
@@ -3435,7 +3444,7 @@ fn failed_note_edits_retry_latest_text_without_rolling_back_alarms() {
     click(cx, "qol-add-tab");
     assert!(cx.debug_bounds("qol-tab-1").is_none());
     click(cx, "settings-notepad_enabled");
-    click(cx, "settings-section-알람");
+    navigation::open_section(cx, "alarm");
     click(cx, "settings-alarm_enabled");
 
     allow_note_saves(handle, cx);
@@ -3529,7 +3538,7 @@ fn pasting_a_picture_leaves_the_timer_form_usable() {
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
     cx.simulate_resize(size(px(1060.), px(1000.)));
     cx.run_until_parked();
-    click(cx, "settings-section-알람");
+    navigation::open_section(cx, "alarm");
     click(cx, "qol-timer-name-input");
     cx.simulate_input("A");
     click(cx, "qol-timer-time-input");
@@ -3574,7 +3583,7 @@ fn timer_name_trims_before_applying_the_limit() {
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
     cx.simulate_resize(size(px(1060.), px(1000.)));
     cx.run_until_parked();
-    click(cx, "settings-section-알람");
+    navigation::open_section(cx, "alarm");
     click(cx, "qol-timer-time-input");
     cx.simulate_input("10");
     click(cx, "qol-timer-name-input");
@@ -3605,7 +3614,7 @@ fn timer_enter_waits_for_a_successful_name_paste() {
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
     cx.simulate_resize(size(px(1060.), px(1000.)));
     cx.run_until_parked();
-    click(cx, "settings-section-알람");
+    navigation::open_section(cx, "alarm");
     click(cx, "qol-timer-time-input");
     cx.simulate_input("10");
     click(cx, "qol-timer-name-input");
@@ -3663,7 +3672,7 @@ fn timer_enter_waits_for_both_pastes_in_order() {
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
     cx.simulate_resize(size(px(1060.), px(1000.)));
     cx.run_until_parked();
-    click(cx, "settings-section-알람");
+    navigation::open_section(cx, "alarm");
     click(cx, "qol-timer-time-input");
     cx.simulate_input("10");
     click(cx, "qol-timer-name-input");
@@ -3791,7 +3800,7 @@ fn unfinished_note_and_timer_fields_block_external_restart() {
         "qol-timer-time-input",
     ] {
         if field == "qol-timer-name-input" {
-            click(cx, "settings-section-알람");
+            navigation::open_section(cx, "alarm");
         }
         click(cx, field);
         assert!(SettingsWindow::allow_external_restart(
@@ -3850,7 +3859,7 @@ fn undoing_a_deleted_timer_runs_its_alarm_again_unless_four_are_running() {
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
     cx.simulate_resize(size(px(1060.), px(1000.)));
     cx.run_until_parked();
-    click(cx, "settings-section-알람");
+    navigation::open_section(cx, "alarm");
     let timers = model.read_with(cx, |model, _| model.notes.timers.clone());
     let end = model.read_with(cx, |model, _| model.clock.active()[0].at);
     let delete = "qol-delete-timer-오니";
@@ -3934,7 +3943,7 @@ fn deleting_a_saved_timer_stops_only_its_alarm_after_a_successful_save() {
     cx.simulate_resize(size(px(1060.), px(1000.)));
     cx.run_until_parked();
 
-    click(cx, "settings-section-알람");
+    navigation::open_section(cx, "alarm");
     let delete = "qol-delete-timer-5분 알람";
     click(cx, delete);
     assert!(cx.debug_bounds("qol-error").is_some());
@@ -4070,10 +4079,10 @@ fn edit_note_during_restart(app: &mut TestAppContext, read_only: bool) {
     });
     let cx = VisualTestContext::from_window(*handle, app).into_mut();
     cx.run_until_parked();
-    click(cx, "settings-section-고급");
+    navigation::open_section(cx, "advanced");
     click(cx, "settings-datapack_dir");
     cx.simulate_input(RESTART_PACK);
-    click(cx, "settings-section-메모");
+    navigation::open_section(cx, "memo");
     let gate = lock.try_lock().unwrap();
     click(cx, "settings-apply");
     assert!(settings.read_with(cx, |store, _| store.is_applying()));
@@ -4189,7 +4198,7 @@ fn apply_band_jumps_to_the_page_with_a_blocking_field_error() {
     click(cx, "settings-guide-tab-general");
     assert!(cx.debug_bounds("settings-error-jump-guide").is_none());
 
-    click(cx, "settings-section-일반");
+    navigation::open_section(cx, "general");
     click(cx, "settings-error-jump-guide");
     handle
         .read_with(cx, |view, _| {
@@ -4224,8 +4233,8 @@ fn the_guide_page_opens_on_the_slot_tab() {
     assert!(slots(cx));
     click(cx, "settings-guide-tab-general");
     assert!(!slots(cx));
-    click(cx, "settings-section-일반");
-    click(cx, "settings-section-액트 가이드");
+    navigation::open_section(cx, "general");
+    navigation::open_section(cx, "guide");
     assert!(slots(cx));
     std::fs::remove_file(path).unwrap();
 }
@@ -4449,12 +4458,7 @@ fn an_open_preset_name_draft_blocks_an_external_restart_until_cancelled() {
     let cx = VisualTestContext::from_window(*handle, &app).into_mut();
     cx.simulate_resize(size(px(780.), px(620.)));
     cx.run_until_parked();
-    let click = |cx: &mut VisualTestContext, selector: &'static str| {
-        let center = cx.debug_bounds(selector).unwrap().center();
-        cx.simulate_click(center, Modifiers::default());
-        cx.run_until_parked();
-    };
-    click(cx, "settings-section-맵 정보");
+    navigation::open_section(cx, "map-info");
     assert!(SettingsWindow::allow_external_restart(
         &settings,
         Some(handle),
@@ -5845,15 +5849,9 @@ level = { min = 1, max = 21 }
     let view = handle.root(app).unwrap();
     let cx = VisualTestContext::from_window(*handle, app).into_mut();
     cx.run_until_parked();
-    for section in [
-        "settings-section-정규식",
-        "settings-section-액트 가이드",
-        "settings-guide-tab-character",
-    ] {
-        let position = cx.debug_bounds(section).unwrap().center();
-        cx.simulate_click(position, Modifiers::default());
-        cx.run_until_parked();
-    }
+    navigation::open_section(cx, "search-strings");
+    navigation::open_section(cx, "guide");
+    click(cx, "settings-guide-tab-character");
     let character = view.read_with(cx, |view, _| view.character.clone());
     character.update_in(cx, |character, window, cx| {
         character.start_rename(1, window, cx)
@@ -6017,7 +6015,7 @@ fn finder_external_navigation_reveals_the_current_section_without_resetting_the_
     let handle = open_window(app, &settings, &session);
     let cx = VisualTestContext::from_window(*handle, app).into_mut();
     cx.run_until_parked();
-    click(cx, "settings-section-액트 가이드");
+    navigation::open_section(cx, "guide");
     click(cx, "settings-guide-tab-general");
     assert!(cx.debug_bounds("settings-guide_next").is_some());
     for (target, selector) in [

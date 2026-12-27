@@ -63,7 +63,8 @@ impl SettingsWindow {
             if self.is_finding(cx) {
                 return false;
             }
-            current == SettingsSection::Hotkeys && key.section() == "hotkeys"
+            current == SettingsSection::General && super::APP_HOTKEYS.contains(&key)
+                || current == SettingsSection::Hotkeys && key.section() == "hotkeys"
                 || section == current
                     && (section != SettingsSection::Guide
                         || self.section.guide_tab == GuideTab::General)

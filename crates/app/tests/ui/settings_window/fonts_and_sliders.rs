@@ -181,8 +181,8 @@ fn opening_the_page_keeps_an_opacity_that_is_not_on_a_step() {
     let (mut opened, _dir, path) = open_pending_on(&source, SettingsSection::General);
     assert!(opened.shows("settings-opacity-hint"));
     assert!(opened.shows("settings-overlay-opacity-value:83%"));
-    opened.click("settings-section-고급");
-    opened.click("settings-section-일반");
+    opened.open_section("advanced");
+    opened.open_section("general");
     opened.settle();
     assert!(opened.shows("settings-overlay-opacity-value:83%"));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
@@ -292,8 +292,8 @@ fn window_rows_list_stored_values_and_drop_untouched_rows_on_leaving() {
         assert!(!opened.shows(listed), "{listed}");
     }
     opened.cx.simulate_keystrokes("escape");
-    opened.click("settings-section-고급");
-    opened.click("settings-section-일반");
+    opened.open_section("advanced");
+    opened.open_section("general");
     assert!(!opened.shows("settings-window-anoints"));
     assert!(opened.shows("settings-window-lab"));
     assert!(opened.changes().is_empty());
@@ -473,7 +473,7 @@ fn size_change_keeps_resolved_font_and_saves_configured_name() {
 fn opening_the_font_list_focuses_its_search() {
     let dir = tempfile::tempdir().unwrap();
     let mut opened = open_on_guide(live("Gulim", 14), dir.path().join("settings.toml"), None);
-    opened.click("settings-section-일반");
+    opened.open_section("general");
     open_font_list(&mut opened);
     opened.cx.simulate_keystrokes("ctrl-a");
     opened.cx.simulate_input("Batang");
@@ -699,7 +699,7 @@ fn opening_the_font_list_scrolls_the_current_font_into_view() {
         .cx
         .simulate_resize(gpui::size(gpui::px(600.), gpui::px(620.)));
     opened.cx.run_until_parked();
-    opened.click("settings-section-일반");
+    opened.open_section("general");
     open_font_list(&mut opened);
     let list = opened.cx.debug_bounds("settings-font-list").unwrap();
     let first = opened.cx.debug_bounds("settings-font-row:Fixture Font 00");
@@ -1013,7 +1013,7 @@ fn guide_picture_size_rows_fit_the_content_at_the_default_window_size() {
     let cx = opened.cx;
     let scale = cx.update(|window, _| window.scale_factor());
     let (width, height) = SettingsWindow::content_size(14);
-    assert_eq!((width, height), (780, 620));
+    assert_eq!((width, height), (780, 680));
     cx.simulate_resize(gpui::size(
         gpui::px(width as f32 / scale),
         gpui::px(height as f32 / scale),
@@ -1247,7 +1247,7 @@ fn the_font_list_moves_no_row_and_a_click_outside_only_closes_it() {
             .update(|window, cx| input.read(cx).focus_handle(cx).is_focused(window)),
         "Tab은 목록 뒤의 칸으로 가지 않는다"
     );
-    opened.click("settings-section-고급");
+    opened.open_section("advanced");
     assert!(!opened.shows("settings-font-popup"));
     assert!(opened.shows("settings-font-select"), "화면은 그대로다");
 }

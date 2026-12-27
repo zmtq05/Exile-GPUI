@@ -123,7 +123,7 @@ fn bonuses_modal_read_only_rows_emit_nothing() {
 #[test]
 fn zone_layouts_checkbox_starts_on_and_toggles_only_itself() {
     let (mut opened, _dir) = open(live("Gulim", 14));
-    opened.click("settings-section-액트 가이드");
+    opened.open_section("guide");
     opened.click("settings-guide-tab-general");
     opened.click("settings-zone-layouts");
     assert_eq!(
@@ -141,7 +141,7 @@ fn zone_layouts_checkbox_starts_on_and_toggles_only_itself() {
 #[test]
 fn lab_layout_checkbox_starts_off_and_toggles_only_itself() {
     let (mut opened, _dir) = open(live("Gulim", 14));
-    opened.click("settings-section-액트 가이드");
+    opened.open_section("guide");
     opened.click("settings-guide-tab-general");
     opened.click("settings-lab-layout");
     opened.click("settings-lab-layout");
@@ -170,7 +170,7 @@ fn guide_fade_zero_disables_and_plus_reenables() {
         ..live("Gulim", 14)
     };
     let (mut opened, _dir) = open(initial.clone());
-    opened.click("settings-section-액트 가이드");
+    opened.open_section("guide");
     opened.click("settings-guide-tab-general");
     assert!(!opened.shows("settings-guide-fade"));
     opened.click("settings-guide-fade-minus");
@@ -212,7 +212,7 @@ fn guide_toggles_require_a_matched_left_click_during_composition() {
     for (selector, toggle) in toggles {
         let initial = live("Gulim", 14);
         let (mut opened, _dir) = open(initial.clone());
-        opened.click("settings-section-액트 가이드");
+        opened.open_section("guide");
         opened.click("settings-guide-tab-general");
         let input = settings_edit_input(&mut opened, SettingKey::LookaheadSteps);
         assert_settings_button_guards(&mut opened, selector, &input, |opened| {
@@ -238,7 +238,7 @@ fn datapack_auto_restart_is_live_in_advanced_without_an_update() {
         .unwrap()
         .live_settings();
     let mut opened = open_with(initial.clone(), path.clone(), None);
-    opened.click("settings-section-고급");
+    opened.open_section("advanced");
     assert!(!opened.shows("settings-datapack-update-status"));
     assert!(
         opened
@@ -274,11 +274,11 @@ fn datapack_auto_restart_is_live_in_advanced_without_an_update() {
 #[test]
 fn campaign_records_and_guide_folder_are_in_advanced() {
     let (mut opened, _dir) = open(live("Gulim", 14));
-    opened.click("settings-section-액트 가이드");
+    opened.open_section("guide");
     opened.click("settings-guide-tab-general");
     assert!(!opened.shows("settings-open-campaign-runs"));
     assert!(!opened.shows("settings-open-guide-folder"));
-    opened.click("settings-section-고급");
+    opened.open_section("advanced");
     assert!(opened.shows("settings-open-campaign-runs"));
 }
 
@@ -288,7 +288,7 @@ fn cheatsheet_settings_scan_on_entry_and_refresh_on_click() {
     let sheets = dir.path().join("cheatsheets");
     std::fs::create_dir(&sheets).unwrap();
     std::fs::write(sheets.join("first.PNG"), []).unwrap();
-    opened.click("settings-section-치트시트");
+    opened.open_section("cheatsheets");
     assert!(opened.shows("settings-user-sheets"));
     assert!(opened.shows("settings-open-user-sheets"));
     assert!(opened.shows("settings-user-sheet-first.PNG"));
@@ -469,7 +469,7 @@ fn unavailable_guide_folder_shows_an_error_until_section_change() {
         opened.cx.debug_bounds("settings-copy_wait_ms").unwrap(),
         row
     );
-    opened.click("settings-section-일반");
+    opened.open_section("general");
     assert!(!opened.shows("settings-shortcut-error"));
 }
 
@@ -479,35 +479,36 @@ fn module_switches_save_the_disabled_state_and_keep_rows_visible() {
     let (mut opened, _dir, path) = open_pending(source);
     for (section, badge, switch, row) in [
         (
-            "settings-section-액트 가이드",
+            "guide",
             "settings-section-guide-off",
             "settings-guide-enabled",
             "character-active-guide",
         ),
         (
-            "settings-section-맵 기록",
+            "map-tracker",
             "settings-section-map-tracker-off",
             "settings-map_tracker-enabled",
             "settings-toggle_map_tracker",
         ),
         (
-            "settings-section-치트시트",
+            "cheatsheets",
             "settings-section-cheatsheets-off",
             "settings-cheatsheets-enabled",
             "settings-toggle_cheatsheet",
         ),
         (
-            "settings-section-채팅 명령",
+            "chat-macros",
             "settings-section-chat-macros-off",
             "settings-chat_macros-enabled",
             "settings-chat-group-0",
         ),
     ] {
-        opened.click(section);
         assert!(!opened.shows(badge));
+        opened.open_section(section);
         opened.click(switch);
-        assert!(opened.shows(badge));
         assert!(opened.shows(row));
+        opened.open_section("general");
+        assert!(opened.shows(badge));
     }
     let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
     assert!(!saved.guide.enabled);
@@ -562,24 +563,39 @@ fn enabling_modules_exposes_conflicts_on_their_hotkey_rows() {
 #[test]
 fn settings_sections_have_ordered_labels_and_round_trip_tokens() {
     let (opened, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
-    let positions = [
-        "settings-group-기본",
-        "settings-section-일반",
-        "settings-section-단축키",
-        "settings-section-고급",
-        "settings-group-기능",
-        "settings-section-액트 가이드",
-        "settings-section-맵 정보",
-        "settings-section-맵 기록",
-        "settings-section-맵 이벤트 알림",
-        "settings-section-치트시트",
-        "settings-section-성유 조합",
-        "settings-section-룬형성 시세",
-        "settings-section-채팅 명령",
-        "settings-section-정규식",
+    let header = [
+        "settings-section-general",
+        "settings-section-hotkeys",
+        "settings-section-advanced",
     ]
-    .map(|section| opened.cx.debug_bounds(section).unwrap().top());
-    assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
+    .map(|selector| opened.cx.debug_bounds(selector).unwrap());
+    let tiles = [
+        "settings-section-guide",
+        "settings-section-map-info",
+        "settings-section-map-tracker",
+        "settings-section-map-events",
+        "settings-section-cheatsheets",
+        "settings-section-anoints",
+        "settings-section-rune-ninja",
+        "settings-section-stash-ninja",
+        "settings-section-memo",
+        "settings-section-alarm",
+        "settings-section-chat-macros",
+        "settings-section-search-strings",
+    ]
+    .map(|selector| opened.cx.debug_bounds(selector).unwrap());
+    assert!(
+        header
+            .iter()
+            .all(|control| control.bottom() <= tiles[0].top())
+    );
+    assert!(
+        tiles.windows(2).all(|pair| {
+            pair[0].top() < pair[1].top()
+                || (pair[0].top() == pair[1].top() && pair[0].left() < pair[1].left())
+        }),
+        "{tiles:?}"
+    );
     for (section, token) in [
         (SettingsSection::General, "general"),
         (SettingsSection::Hotkeys, "hotkeys"),
@@ -591,6 +607,9 @@ fn settings_sections_have_ordered_labels_and_round_trip_tokens() {
         (SettingsSection::CheatSheets, "cheatsheets"),
         (SettingsSection::Anoints, "anoints"),
         (SettingsSection::RuneNinja, "rune-ninja"),
+        (SettingsSection::StashNinja, "stash-ninja"),
+        (SettingsSection::Memo, "memo"),
+        (SettingsSection::Alarm, "alarm"),
         (SettingsSection::ChatMacros, "chat-macros"),
         (SettingsSection::SearchStrings, "search-strings"),
     ] {
@@ -611,7 +630,7 @@ fn mixed_button_navigation_preserves_the_character_condition_draft() {
     let bandit = "character-condition-알리라";
     let nav = opened
         .cx
-        .debug_bounds("settings-section-고급")
+        .debug_bounds("settings-section-advanced")
         .unwrap()
         .center();
     let modifiers = Modifiers::default();
@@ -644,7 +663,7 @@ fn mixed_button_navigation_preserves_the_character_condition_draft() {
     }
     opened.cx.simulate_click(nav, modifiers);
     assert!(opened.shows("settings-game_exe_names"));
-    opened.click("settings-section-액트 가이드");
+    opened.open_section("guide");
     opened.click("settings-guide-tab-general");
     assert!(!opened.shows(bandit));
     opened.click("settings-guide-tab-character");
@@ -723,7 +742,7 @@ fn leaving_a_guide_rename_ends_its_composition() {
     opened.cx.run_until_parked();
     let advanced = opened
         .cx
-        .debug_bounds("settings-section-고급")
+        .debug_bounds("settings-section-advanced")
         .unwrap()
         .center();
     opened
@@ -910,7 +929,7 @@ fn guide_rename_is_discarded_when_its_slot_number_is_reused() {
     right_click(&mut opened, "character-slot-1");
     opened.click("settings-menu-rename");
     opened.cx.simulate_input("Old draft");
-    opened.click("settings-section-고급");
+    opened.open_section("advanced");
 
     opened.session.update(opened.cx, |model, cx| {
         let epoch = model.session.slot_epoch(1);
@@ -921,7 +940,7 @@ fn guide_rename_is_discarded_when_its_slot_number_is_reused() {
         assert_ne!(model.session.slot_epoch(1), epoch);
         cx.notify();
     });
-    opened.click("settings-section-액트 가이드");
+    opened.open_section("guide");
     opened.click("settings-guide-tab-character");
     assert!(
         !opened.shows("character-rename"),
@@ -1347,7 +1366,9 @@ fn closing_with_an_unsubmitted_timer_warns() {
     opened.click(name);
     opened.cx.simulate_input("Boss");
     opened.click("settings-alarm_enabled");
+    opened.open_section("general");
     assert!(opened.shows("settings-section-alarm-off"));
+    opened.open_section("alarm");
     assert!(!opened.shows("settings-apply-band"));
     // 알람은 즉시 저장된다. 재시작 버튼은 경로를 바꿔야 나타난다.
     edit_path(&mut opened, SettingKey::DatapackDir, "other-pack");
@@ -1683,7 +1704,7 @@ fn note_tabs_end_with_the_same_plus_tab_as_presets() {
     let (mut opened, _dir) = open_memo();
     let note = opened.cx.debug_bounds("qol-tab-0").unwrap();
     let add = opened.cx.debug_bounds("qol-add-tab").unwrap();
-    opened.click("settings-section-맵 정보");
+    opened.open_section("map-info");
     let preset = opened
         .cx
         .debug_bounds("settings-preset-map-chip-default")
@@ -1879,7 +1900,9 @@ fn named_alarm_timers_are_saved_updated_and_deleted() {
 #[test]
 fn memo_edits_tabs_and_blocks_them_while_off() {
     let (mut opened, _dir) = open_memo();
+    opened.open_section("general");
     assert!(!opened.shows("settings-section-memo-off"));
+    opened.open_section("memo");
 
     opened.click("qol-add-tab");
     opened.click("qol-title");
@@ -1901,8 +1924,10 @@ fn memo_edits_tabs_and_blocks_them_while_off() {
     assert!(opened.shows("qol-tab-1-pinned"));
 
     opened.click("settings-notepad_enabled");
+    opened.open_section("general");
     assert!(opened.shows("settings-section-memo-off"));
     assert!(!opened.shows("settings-section-alarm-off"));
+    opened.open_section("memo");
     opened.click("settings-toggle_notepad-value:(없음)");
     assert!(!opened.shows("settings-recording"));
     opened.click("qol-add-tab");
@@ -1918,7 +1943,9 @@ fn memo_edits_tabs_and_blocks_them_while_off() {
     assert!(opened.shows("qol-body-value:장비 확인\n보스"));
 
     opened.click("settings-notepad_enabled");
+    opened.open_section("general");
     assert!(!opened.shows("settings-section-memo-off"));
+    opened.open_section("memo");
     opened.click("qol-body");
     opened.cx.simulate_keystrokes("ctrl-a backspace");
     assert!(opened.shows("qol-body-value:"));
@@ -1959,8 +1986,8 @@ fn deleted_timers_leave_an_undo_row_and_defaults_need_a_hold() {
     opened.click("qol-delete-timer-secs-60");
     assert!(opened.shows("settings-deleted:1분"));
     assert!(!opened.shows("settings-deleted:오니"));
-    opened.click("settings-section-메모");
-    opened.click("settings-section-알람");
+    opened.open_section("memo");
+    opened.open_section("alarm");
     assert!(!opened.shows("settings-deleted:1분"));
 
     opened.click("qol-reset-timers");
@@ -1969,7 +1996,9 @@ fn deleted_timers_leave_an_undo_row_and_defaults_need_a_hold() {
     assert!(opened.shows("qol-delete-timer-secs-60"));
 
     opened.click("settings-alarm_enabled");
+    opened.open_section("general");
     assert!(opened.shows("settings-section-alarm-off"));
+    opened.open_section("alarm");
     opened.click("qol-delete-timer-secs-60");
     assert!(!opened.shows("settings-deleted:1분"));
 }
@@ -1996,9 +2025,9 @@ fn timer_input_errors_stay_on_the_alarm_page() {
         .simulate_input(&"가".repeat(exile_core::notepad::MAX_TIMER_NAME_CHARS + 1));
     opened.click("qol-add-timer");
     assert!(outlined(&mut opened, name));
-    opened.click("settings-section-메모");
+    opened.open_section("memo");
     assert!(!opened.shows("qol-error"));
-    opened.click("settings-section-알람");
+    opened.open_section("alarm");
     assert!(!opened.shows("qol-error"));
 }
 
@@ -2032,10 +2061,14 @@ fn anoints_settings_displays_loaded_recipe_count() {
 fn anoints_settings_switch_off_badge_hotkey_and_missing_recipes_status() {
     let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Anoints);
     assert!(opened.shows("settings-anoints-data:데이터 팩에 조합 자료가 없습니다"));
+    opened.open_section("general");
     assert!(!opened.shows("settings-section-anoints-off"));
+    opened.open_section("anoints");
     assert!(opened.shows("notice-icon:error"));
     opened.click("settings-anoints-enabled");
+    opened.open_section("general");
     assert!(opened.shows("settings-section-anoints-off"));
+    opened.open_section("anoints");
     opened.click("settings-toggle_anoints-value:(없음)");
     assert!(!opened.shows("settings-recording"));
     opened.click("settings-anoints-enabled");
@@ -2237,19 +2270,21 @@ fn rune_ninja_calibration_follows_mode_during_composition() {
         });
         o.cx.run_until_parked();
         assert!(o.shows("search-calibration-test-Found"));
-        o.click("settings-section-일반");
+        o.open_section("general");
         o.click("settings-controller_mode");
-        o.click("settings-section-룬형성 시세");
+        o.open_section("rune-ninja");
     }
 }
 
 #[test]
 fn map_events_have_their_own_page_only_in_poe1() {
-    let nav = "settings-section-맵 이벤트 알림";
+    let nav = "settings-section-map-events";
     let (mut o, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
-    o.click(nav);
+    assert!(o.shows(nav));
     assert!(o.shows("settings-section-map-events-off"));
+    o.open_section("map-events");
     o.click("settings-map_events-enabled");
+    o.open_section("general");
     assert!(!o.shows("settings-section-map-events-off"));
 
     let dir = tempfile::tempdir().unwrap();
@@ -2272,7 +2307,7 @@ fn map_events_have_their_own_page_only_in_poe1() {
 #[test]
 fn rune_ninja_poe1_only_shows_a_notice() {
     let (mut o, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
-    o.click("settings-section-룬형성 시세");
+    o.open_section("rune-ninja");
     assert!(o.shows("rune-poe2-only"));
     assert!(!o.shows("settings-rune_ninja-enabled"));
 }
@@ -2306,7 +2341,7 @@ fn page_messages_fresh_failure_shows_over_a_pending_restart_and_then_returns_it(
     opened.click("settings-open-guide-folder");
     assert!(opened.shows("settings-shortcut-error"));
     assert!(!opened.shows("settings-apply-band"));
-    opened.click("settings-section-일반");
+    opened.open_section("general");
     assert!(!opened.shows("settings-shortcut-error"));
     assert!(opened.shows("settings-apply-band"));
 }
@@ -2598,7 +2633,7 @@ fn a_refused_tracked_character_is_shown_with_the_refused_name_only() {
 #[test]
 fn slot_switch_starts_on_and_toggles_only_itself() {
     let (mut o, _dir) = open(live("Gulim", 14));
-    o.click("settings-section-액트 가이드");
+    o.open_section("guide");
     o.click("settings-guide-tab-character");
     o.click("character-slot-switch");
     assert_eq!(
@@ -2620,7 +2655,7 @@ fn gem_modal_sizes_to_content_with_a_maximum() {
     o.cx.simulate_scale_factor_change(1.);
     o.cx.simulate_resize(gpui::size(gpui::px(780.), gpui::px(820.)));
     o.cx.run_until_parked();
-    o.click("settings-section-액트 가이드");
+    o.open_section("guide");
     o.click("settings-guide-tab-character");
 
     let pack = exile_core::datapack::DataPack::load(
@@ -2762,7 +2797,7 @@ fn restart_explains_a_rejected_tracked_name_on_other_pages() {
     o.cx.simulate_keystrokes("ctrl-a backspace");
     o.cx.simulate_input("Bravo");
     o.cx.simulate_keystrokes("enter");
-    o.click("settings-section-고급");
+    o.open_section("advanced");
     assert!(o.shows("settings-apply-disabled"));
     o.click("settings-apply-tracked-dirty");
     assert!(o.shows("character-tracked-error"));
@@ -2789,7 +2824,7 @@ fn rune_debug_help_avoids_unavailable_alt_chords() {
             |_| Ok(()),
         );
         let mut o = open_configured_for_game(store, SettingsSection::General, Game::Poe2);
-        o.click("settings-section-룬형성 시세");
+        o.open_section("rune-ninja");
         let normal = format!(
             "settings-help-{}",
             SettingKey::RuneNinjaTroubleshoot.label(Game::Poe2)

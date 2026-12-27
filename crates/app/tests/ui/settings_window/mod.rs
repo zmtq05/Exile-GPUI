@@ -3,8 +3,10 @@ mod disabled;
 mod finder;
 mod finder_keys;
 mod fonts_and_sliders;
+mod home;
 mod hotkeys_and_macros;
 mod maps_and_presets;
+pub(super) mod navigation;
 mod search_and_menus;
 mod sections_and_guide;
 mod stash_ninja;
@@ -68,7 +70,7 @@ struct Opened {
 
 fn open_with(live: LiveSettings, path: PathBuf, hotkey: Option<Hotkey>) -> Opened {
     let mut opened = open_on_guide(live, path, hotkey);
-    opened.click("settings-section-일반");
+    opened.open_section("general");
     opened
 }
 
@@ -280,6 +282,10 @@ fn open(initial: LiveSettings) -> (Opened, TempDir) {
 }
 
 impl Opened {
+    fn open_section(&mut self, token: &str) {
+        navigation::open_section(self.cx, token);
+    }
+
     fn delete_twice_before_redraw(&mut self, selector: &'static str) {
         let position = self.cx.debug_bounds(selector).unwrap().center();
         self.cx.update(|window, cx| {
@@ -811,7 +817,7 @@ n = {{ start = 2, min = 1, max = 10 }}
         ),
     )
     .unwrap();
-    opened.click("settings-section-정규식");
+    opened.open_section("search-strings");
     opened.cx.run_until_parked();
     (opened, dir, path)
 }
@@ -829,8 +835,12 @@ fn cramp(opened: &mut Opened) -> gpui::Size<gpui::Pixels> {
 }
 
 fn scroll_page(opened: &mut Opened, size: gpui::Size<gpui::Pixels>) {
+    let page = opened
+        .cx
+        .debug_bounds("settings-content-scrollbar")
+        .unwrap();
     opened.cx.simulate_event(gpui::ScrollEvent {
-        position: gpui::point(size.width * 0.5, size.height * 0.2),
+        position: gpui::point(size.width * 0.5, page.top() + page.size.height * 0.1),
         delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-5000.))),
         ..Default::default()
     });
@@ -1070,7 +1080,7 @@ fn open_rune_settings() -> (Opened, TempDir, PathBuf) {
         .cx
         .simulate_resize(gpui::size(gpui::px(1100.), gpui::px(1450.)));
     opened.cx.run_until_parked();
-    opened.click("settings-section-룬형성 시세");
+    opened.open_section("rune-ninja");
     opened.click("settings-rune_ninja-enabled");
     (opened, dir, path)
 }
