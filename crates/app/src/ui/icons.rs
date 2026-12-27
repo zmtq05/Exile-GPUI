@@ -1,21 +1,2 @@
-pub fn tray_rgba() -> (Vec<u8>, u32, u32) {
-    let mut rgba = vec![0; 32 * 32 * 4];
-    for y in 0_i32..32 {
-        for x in 0_i32..32 {
-            let dx = x as f32 + 0.5 - 16.0;
-            let dy = y as f32 + 0.5 - 16.0;
-            if dx * dx + dy * dy <= 14.0 * 14.0 {
-                let arrow = ((7..=16).contains(&y) && (x - 16).abs() <= y - 7)
-                    || ((13..=19).contains(&x) && (16..=25).contains(&y));
-                let color = if arrow {
-                    [255, 255, 255, 255]
-                } else {
-                    [255, 204, 102, 255]
-                };
-                let offset = (y as usize * 32 + x as usize) * 4;
-                rgba[offset..offset + 4].copy_from_slice(&color);
-            }
-        }
-    }
-    (rgba, 32, 32)
-}
+/// GPUI의 Windows 창은 실행 파일의 1번 아이콘을 읽는다.
+pub const APP_ICON_ID: u16 = 1;

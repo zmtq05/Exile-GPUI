@@ -7,6 +7,13 @@
 앱에 [Pretendard 1.3.9](https://github.com/orioncactus/pretendard/tree/v1.3.9) Regular, SemiBold, Bold의 원본 OTF를 내장한다.
 저작권 표기와 SIL Open Font License 1.1 전문은 저장소의 `crates/app/assets/fonts/LICENSE.txt`와 배포본의 이 문서 끝에 있다.
 
+## Exile-GPUI 아이콘
+
+실행 파일과 트레이 아이콘(`crates/app/assets/mavens-writ.ico`)은 Path of Exile의 [메이븐의 문서(The Maven's Writ) 원화](https://web.poecdn.com/image/Art/2DItems/Currency/Atlas/MavenKey.png)를 16·32·48픽셀로 변환한 것입니다.
+원화의 권리는 Grinding Gear Games에 있습니다. Exile-GPUI 소스 코드의 MIT 또는 Apache-2.0 라이선스는 이 그림에 적용되지 않습니다.
+
+Exile-GPUI는 비공식 팬 프로젝트이며 Grinding Gear Games 및 카카오게임즈와 제휴하거나 공식 승인을 받은 바 없습니다.
+
 ## exile-leveling
 
 - 프로젝트: <https://github.com/HeartofPhos/exile-leveling>
