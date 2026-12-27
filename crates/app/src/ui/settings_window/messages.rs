@@ -293,11 +293,12 @@ impl SettingsWindow {
     pub(super) fn render_message_band(
         &self,
         message: PageMessage,
+        above_search_footer: bool,
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
         let theme = cx.global::<Theme>();
-        let left = if !self.is_finding(cx) && self.section.get() == SettingsSection::SearchStrings {
+        let left = if above_search_footer {
             theme.px(
                 SEARCH_PAGE_PADDING + SEARCH_TREE_WIDTH + SEARCH_COLUMN_GAP,
                 scale,
@@ -313,10 +314,12 @@ impl SettingsWindow {
                 ..
             }
         );
-        let radius = theme.radius(theme::Radius::Window, scale);
         let round_band = |band: Div| {
-            band.rounded_br(radius)
-                .when(left == gpui::px(0.), |band| band.rounded_bl(radius))
+            if above_search_footer {
+                band.rounded_none()
+            } else {
+                band.rounded_b(theme.radius(theme::Radius::Window, scale))
+            }
         };
         let content = self.render_page_message(message, scale, cx);
         let measured = self.message_band_height.clone();

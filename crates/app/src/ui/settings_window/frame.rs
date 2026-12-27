@@ -530,6 +530,11 @@ impl Render for SettingsWindow {
             }
             page
         };
+        let footer = if !finding && selected_section == SettingsSection::SearchStrings {
+            self.search_footer(scale, cx)
+        } else {
+            None
+        };
         let theme = cx.global::<Theme>();
         let frame = widgets::panel_frame(theme, scale)
             .rounded(theme.radius(theme::Radius::Window, scale))
@@ -593,22 +598,16 @@ impl Render for SettingsWindow {
                             .flex_auto()
                             .min_w_0()
                             .child(content)
-                            .children(
-                                page_message
-                                    .map(|message| self.render_message_band(message, scale, cx)),
-                            ),
+                            .children(page_message.map(|message| {
+                                self.render_message_band(message, footer.is_some(), scale, cx)
+                            })),
                     ),
             );
-        let frame = frame.when(
-            !finding && selected_section == SettingsSection::SearchStrings,
-            |frame| {
-                frame.when_some(self.search_footer(scale, cx), |frame, footer| {
-                    frame.child(footer.capture_any_mouse_up(cx.listener(|this, _, _, cx| {
-                        this.disarm_close(cx);
-                    })))
-                })
-            },
-        );
+        let frame = frame.when_some(footer, |frame, footer| {
+            frame.child(footer.capture_any_mouse_up(cx.listener(|this, _, _, cx| {
+                this.disarm_close(cx);
+            })))
+        });
         frame
             .children(self.character_modal(window, scale, cx))
             .children(self.layer_backdrop(cx))

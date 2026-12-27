@@ -64,7 +64,6 @@ impl SettingsWindow {
         let off = self.feature_is_off(section);
         let token = section.token();
         let switch = self.main_switch(section);
-        let radius = theme.radius(theme::Radius::Card, scale);
         let details = div()
             .flex()
             .flex_1()
@@ -74,8 +73,8 @@ impl SettingsWindow {
             .px(theme.px(12., scale))
             .when_else(
                 switch.is_some(),
-                |row| row.rounded_l(radius),
-                |row| row.rounded(radius),
+                |row| row.rounded_l(theme.radius(theme::Radius::Card, scale)),
+                |row| row.rounded(theme.radius(theme::Radius::Card, scale)),
             )
             .when(off, |row| row.text_color(theme.colors.muted_text))
             .hover(|style| {
@@ -116,7 +115,7 @@ impl SettingsWindow {
             .flex()
             .w_full()
             .min_h(theme.px(42., scale))
-            .rounded(radius)
+            .rounded(theme.radius(theme::Radius::Card, scale))
             .overflow_hidden()
             .bg(theme.colors.settings_box)
             .child(details)

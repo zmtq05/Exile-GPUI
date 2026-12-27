@@ -487,6 +487,18 @@ fn page_messages_search_band_leaves_the_footer_and_add_buttons_usable() {
     assert_eq!(editor.bounds("search-list-0-add"), add);
     assert!(band.bottom() <= footer.top(), "{band:?} {footer:?}");
     assert!(band.left() >= add.right(), "{band:?} {add:?}");
+    editor.cx.update(|window, _| {
+        let band = band.scale(window.scale_factor());
+        let mut found = false;
+        for quad in window.painted_quads() {
+            if quad.bounds == band && quad.content_mask.bounds.bottom() >= band.bottom() {
+                assert_eq!(quad.corner_radii.bottom_right.0, 0.);
+                assert_eq!(quad.corner_radii.bottom_left.0, 0.);
+                found = true;
+            }
+        }
+        assert!(found);
+    });
     // 띠가 없을 때에도 바닥줄 아래에 빈 자리를 남기지 않는다.
     let window = editor.cx.update(|window, _| window.viewport_size());
     assert!(
