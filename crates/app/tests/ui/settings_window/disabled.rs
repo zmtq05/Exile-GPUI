@@ -232,3 +232,57 @@ fn disabled_rows_dim_once_and_independent_controls_stay_live() {
     o.click("settings-menu-rename");
     assert!(o.shows("character-rename-input"));
 }
+
+#[test]
+fn feature_switch_shows_state_and_works_from_the_keyboard_and_label() {
+    let (mut o, _dir, path) =
+        open_pending_on("[map_info]\nenabled = false\n", SettingsSection::MapInfo);
+    let off = std::fs::read(&path).unwrap();
+    assert!(o.shows("settings-switch-state:끔"));
+    assert!(o.shows("settings-enable-hint"));
+    let switch = o.cx.debug_bounds("settings-map_info-enabled").unwrap();
+    let label = o.cx.debug_bounds("settings-switch-state:끔").unwrap();
+    assert!(switch.contains(&label.center()));
+    o.cx.simulate_keystrokes("tab");
+    o.cx.update(|window, cx| {
+        let focus = gpui::Hsla::from(cx.global::<Theme>().colors.focus_border);
+        assert!(window.painted_quads().iter().any(|quad| {
+            quad.bounds == switch.scale(window.scale_factor()) && quad.border_color == focus
+        }));
+    });
+    o.cx.simulate_keystrokes("enter");
+    o.cx.simulate_event(gpui::KeyUpEvent {
+        keystroke: key("enter"),
+    });
+    o.cx.run_until_parked();
+    assert!(!o.shows("settings-enable-hint"));
+    assert!(o.shows("settings-switch-state:켬"));
+    assert!(o.shows("settings-how-to-open:여는 방법: 지도 위에서 CapsLock"));
+    assert_ne!(std::fs::read(&path).unwrap(), off);
+    o.click("settings-switch-state:켬");
+    assert!(o.shows("settings-enable-hint"));
+    assert!(o.shows("settings-switch-state:끔"));
+    assert_eq!(std::fs::read(&path).unwrap(), off);
+}
+
+#[test]
+fn tab_reveals_an_offscreen_feature_switch() {
+    let (o, _dir, _) = open_pending_on("[map_info]\nenabled = false\n", SettingsSection::MapInfo);
+    o.cx.simulate_resize(size(px(780.), px(320.)));
+    o.cx.run_until_parked();
+    let id = "settings-map_info-enabled";
+    let before = o.cx.debug_bounds(id).unwrap();
+    o.cx.simulate_event(ScrollEvent {
+        position: gpui::point(px(160.), px(180.)),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-260.))),
+        ..Default::default()
+    });
+    o.cx.run_until_parked();
+    assert!(
+        o.cx.debug_bounds(id)
+            .is_none_or(|bounds| bounds.bottom() < before.top())
+    );
+    o.cx.simulate_keystrokes("tab");
+    o.cx.run_until_parked();
+    assert_eq!(o.cx.debug_bounds(id), Some(before));
+}
