@@ -75,7 +75,7 @@ fn badge_parts(row: &PricedRow) -> (Option<&'static str>, &str) {
     }
     let previous = row.display_price.strip_prefix("이전 ");
     let note = match (row.parsed.stack, previous.is_some()) {
-        (ParsedStack::Missing, true) => Some("개당 · 이전"),
+        (ParsedStack::Missing, true) => Some("이전 | 개당"),
         (ParsedStack::Missing, false) => Some("개당"),
         (ParsedStack::Count(_), true) => Some("이전"),
         (ParsedStack::Count(_), false) => (row.highlight == RowHighlight::High).then_some("최고"),
@@ -571,7 +571,7 @@ fn rune_badges_distinguish_highest_totals_from_unit_prices(app: &mut gpui::TestA
         display_price: price.into(),
         highlight,
     });
-    assert_eq!(badge_parts(&rows[4]), (Some("개당 · 이전"), "9.0"));
+    assert_eq!(badge_parts(&rows[4]), (Some("이전 | 개당"), "9.0"));
     assert_eq!(badge_parts(&rows[5]), (None, NO_PRICE));
     let (dimensions, badges) = gallery(rows.to_vec(), 1080);
     let (_, cx) = app.add_window_view(|_, _| badges);
@@ -581,7 +581,7 @@ fn rune_badges_distinguish_highest_totals_from_unit_prices(app: &mut gpui::TestA
         "rune-note-1:최고",
         "rune-note-2:최고",
         "rune-note-3:개당",
-        "rune-note-4:개당 · 이전",
+        "rune-note-4:이전 | 개당",
     ] {
         assert!(cx.debug_bounds(label).is_some(), "{label}");
     }
