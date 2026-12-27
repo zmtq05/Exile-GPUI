@@ -1,11 +1,11 @@
 {
   "version": 2,
   "mode": "publish",
-  "request_id": "37da79721cb8e9d259c71d4b0008d87f",
-  "pr_number": 381,
-  "head_sha": "eebbb6c28385024607022b0a93654906329bdb16",
-  "base_ref": "ux/rune-diagnostics",
-  "base_sha": "49a14d43e33adde17027bce6feaf7d1f999546a5",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `eebbb6c`\n**검토 기준:** `ux/rune-diagnostics` (`49a14d4`)\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
+  "request_id": "607bf636f74c6655f4edce7d99f081b6",
+  "pr_number": 382,
+  "head_sha": "0353563de8364f3516e3e87a870cd7578adb32d7",
+  "base_ref": "ux/layout-controls",
+  "base_sha": "eebbb6c28385024607022b0a93654906329bdb16",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `0353563`\n**검토 기준:** `ux/layout-controls` (`eebbb6c`)\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
   "comments": []
 }
