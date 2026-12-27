@@ -1,0 +1,72 @@
+--- a/crates/app/src/session/tests.rs
++++ b/crates/app/src/session/tests.rs
+@@ -1592,6 +1592,9 @@
+ Act 2
+ town</Notes></PathOfBuilding>"#
+         .replace("TREES", &(tree_spec("3 - Start", 13) + &tree_spec("", 40)));
++    let raw = raw.replace("<Notes>", &format!("<Items>{}</Items><Notes>",
++        (0..2048).map(|i| format!("<Item id=\"{i}\">Rarity: RARE\nSynthetic Item {i}\nIron Ring\n+20 to maximum Life\n+10% to Cold Resistance</Item>\n")).collect::<String>()));
++    println!("POB_BYTES {}", raw.len());
+     let state = SlotState {
+         character_name: "FixtureCharacter".into(),
+         pob: Some(exile_core::state::PobRaw {
+@@ -1630,7 +1633,11 @@
+     session.apply_log(&level_up(11), 0);
+     assert!(session.take_notices().is_empty());
+     assert_eq!(session.active_state().tree_stage, 0);
+-    session.apply_log(&level_up(12), 0);
++    let event = level_up(12);
++    let start = std::time::Instant::now();
++    session.apply_log(&event, 0);
++    let elapsed = start.elapsed().as_nanos();
++    println!("POB_NS {elapsed}");
+     let notices = session.take_notices();
+     assert_eq!(notices.len(), 1);
+     assert_eq!(notices[0].key, "pob-level");
+--- a/crates/app/tests/ui_shots.rs
++++ b/crates/app/tests/ui_shots.rs
+@@ -1101,11 +1101,41 @@
+                         )
+                     },
+                     |_, cx| {
++                        let record = |cx: &mut VisualTestContext, index| {
++                            if let Some(dir) = std::env::var_os("RECORD_FRAMES") {
++                                let frame = cx.update(|w, c| {
++                                    w.draw(c).clear(c);
++                                    w.render_to_image().unwrap()
++                                });
++                                frame.save(Path::new(&dir).join(format!("frame{index}.png"))).unwrap();
++                            }
++                        };
++                        record(cx, 0);
+                         cx.simulate_keystrokes("ctrl-f");
+-                        cx.simulate_input("맵");
+-                        cx.simulate_keystrokes("down");
++                        cx.simulate_input("ui.overlay");
+                         cx.run_until_parked();
+-                        assert!(cx.debug_bounds("settings-finder-results").is_some());
++                        assert!(cx.debug_bounds("settings-finder-index:1/2").is_some());
++                        record(cx, 1);
++                        let mut samples = Vec::new();
++                        for i in 0..24 {
++                            let (key, selected) = if i % 2 == 0 {
++                                ("down", "settings-finder-index:2/2")
++                            } else {
++                                ("up", "settings-finder-index:1/2")
++                            };
++                            let start = std::time::Instant::now();
++                            cx.simulate_keystrokes(key);
++                            cx.run_until_parked();
++                            let us = start.elapsed().as_micros();
++                            assert!(cx.debug_bounds(selected).is_some(), "{key} {i}");
++                            if i >= 4 { samples.push(us); }
++                            if i == 0 { record(cx, 2); }
++                        }
++                        println!("FINDER_US {samples:?}");
++                        cx.simulate_keystrokes("down enter");
++                        cx.run_until_parked();
++                        assert!(cx.debug_bounds("settings-window-add").is_some());
++                        record(cx, 3);
+                     },
+                 )
+                 .await;
