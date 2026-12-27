@@ -107,7 +107,8 @@ const MOD_BADGE_WIDTH: f32 = 52.;
 const MOD_GAP: f32 = 8.;
 /// 정보 칸과 링크 줄 사이 구분선의 위아래 여백.
 const STAT_GAP: f32 = 6.;
-const ICON_CELL: f32 = 34.;
+const ICON_CELL_WIDTH: f32 = 74.;
+const ICON_CELL_HEIGHT: f32 = 54.;
 const ICON_GAP: f32 = 2.;
 const ICON_PADDING: f32 = 4.;
 const ICON_SIZE: f32 = 28.;
@@ -142,7 +143,7 @@ impl ItemMenuWindow {
         self
     }
 
-    /// 줄 대신 빠른 이동 목적지 그림만 가로로 놓는다. 모든 목적지의 그림이 팩에 있을 때만 쓴다.
+    /// 줄 대신 빠른 이동 목적지 그림과 이름을 가로로 놓는다. 모든 목적지의 그림이 팩에 있을 때만 쓴다.
     pub fn with_icon_row(mut self) -> Self {
         self.icon_row = true;
         self
@@ -321,8 +322,8 @@ fn icon_row_size(count: usize, font_size: u8) -> (u32, u32) {
     let count = count as u32;
     let edge = 2 * (theme::BORDER_WIDTH as u32 + whole(ICON_PADDING));
     (
-        edge + count * whole(ICON_CELL) + count.saturating_sub(1) * whole(ICON_GAP),
-        edge + whole(ICON_CELL),
+        edge + count * whole(ICON_CELL_WIDTH) + count.saturating_sub(1) * whole(ICON_GAP),
+        edge + whole(ICON_CELL_HEIGHT),
     )
 }
 
@@ -451,8 +452,12 @@ impl Render for ItemMenuWindow {
                 }))
         });
         let notes = (!self.note_lines.is_empty()).then(|| block("item-notes").children(notes));
+        let travel = !self.browser_icons && exile_core::chat_macros::is_travel_menu(&self.labels);
         let rows = self.labels.iter().enumerate().map(|(index, label)| {
             let selector = label.clone();
+            let name = travel
+                .then(|| crate::copy::menu::travel_name(label))
+                .flatten();
             widgets::list_row(false, theme, scale)
                 .debug_selector(move || selector.to_string())
                 .h(theme.px(ROW_HEIGHT, scale))
@@ -468,7 +473,12 @@ impl Render for ItemMenuWindow {
                         .min_w_0()
                         .truncate()
                         .debug_selector(move || format!("item-link-label-{index}"))
-                        .child(SharedString::from(single_line(label))),
+                        .map(|row| match name {
+                            Some(name) => {
+                                row.child(div().debug_selector(move || name.into()).child(name))
+                            }
+                            None => row.child(SharedString::from(single_line(label))),
+                        }),
                 )
                 .when(self.browser_icons, |row| {
                     row.child(
@@ -527,9 +537,16 @@ impl ItemMenuWindow {
         let icons = cx.try_global::<IconSet>();
         let cells = self.labels.iter().enumerate().map(|(index, label)| {
             let selector = label.clone();
+            let name = crate::copy::menu::travel_name(label)
+                .map(SharedString::from)
+                .unwrap_or_else(|| label.clone());
+            let caption = name.clone();
             let cell = div()
                 .debug_selector(move || selector.to_string())
-                .size(theme.px(ICON_CELL, scale))
+                .w(theme.px(ICON_CELL_WIDTH, scale))
+                .h(theme.px(ICON_CELL_HEIGHT, scale))
+                .flex_col()
+                .gap(theme.px(2., scale))
                 .flex_shrink_0()
                 .flex()
                 .items_center()
@@ -543,14 +560,18 @@ impl ItemMenuWindow {
                         cx.emit(ItemMenuEvent::Picked(index));
                     }),
                 );
-            match icons.and_then(|icons| icons.travel(label, theme.px(ICON_SIZE, scale))) {
-                Some(icon) => cell.child(icon),
-                None => cell
-                    .text_size(theme.px(theme::TEXT_SUB, scale))
-                    .child(SharedString::from(
-                        label.chars().skip(1).take(3).collect::<String>(),
-                    )),
-            }
+            cell.role(gpui::Role::Button)
+                .aria_label(name.clone())
+                .children(icons.and_then(|icons| icons.travel(label, theme.px(ICON_SIZE, scale))))
+                .child(
+                    div()
+                        .debug_selector(move || caption.to_string())
+                        .text_size(theme.px(theme::TEXT_SUB, scale))
+                        .line_height(theme.px(16., scale))
+                        .text_color(theme.colors.text)
+                        .whitespace_nowrap()
+                        .child(name),
+                )
         });
         widgets::panel_frame(theme, scale)
             .size_full()
@@ -566,6 +587,15 @@ impl ItemMenuWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_travel_command_has_a_caption() {
+        for game in [exile_core::game::Game::Poe1, exile_core::game::Game::Poe2] {
+            for destination in exile_core::chat_macros::fast_travel_icon_destinations(game) {
+                assert!(crate::copy::menu::travel_name(&format!("/{destination}")).is_some());
+            }
+        }
+    }
 
     #[test]
     fn icon_row_falls_back_when_wider_than_the_game_window() {
