@@ -1,17 +1,15 @@
 ---
 name: gpui-test
-description: "Write, debug, or reproduce Exile-GPUI tests of GPUI code: #[gpui::test] arguments, TestAppContext/VisualTestContext, scheduler seeds, SEED/ITERATIONS reproduction, Parking forbidden failures, pending task traces, and leak checks. Adapted to the zed rev pinned in the workspace Cargo.toml."
+description: "Pinned GPUI tests: #[gpui::test], TestAppContext, VisualTestContext, SEED/ITERATIONS, Parking forbidden, pending traces and leak checks."
 ---
 
 # GPUI Test Debugging
 
 Adapted from `zed-industries/gpui` `.agents/skills/gpui-test` (b0c463b) and checked against the zed rev pinned in the root `Cargo.toml` (`05c93905…`, `crates/gpui`, `crates/gpui_macros`, `crates/scheduler`). When the pin moves, re-check the macro arguments, environment variables, and leak-detection notes below.
 
-Use this skill for `#[gpui::test]`, `TestAppContext` or `VisualTestContext` tests, GPUI seeds or iterations, deterministic scheduler failures, `Parking forbidden`, or a flaky GPUI test.
-
 ## Setup in this repository
 
-- Only `exile-app` may depend on GPUI. `tests/logic/invariants.rs` (`crate_dependency_boundaries`) fails if `exile-core`, `exile-platform`, or `datapack-build` gains `gpui` or `gpui_platform`.
+- Only `exile-app` may depend on GPUI. `crate_dependency_boundaries` checks regular and build dependencies, not dev-dependencies.
 - `crates/app/Cargo.toml` already enables `test-support` on the `gpui` **dev-dependency**, from the same workspace pin as the regular dependency. Keep `test-support` out of `[dependencies]`.
 - `#[gpui::test]` and `TestAppContext` run on GPUI's test platform and need no `gpui_platform`. The `gpui_platform` `test-support` dev-dependency serves `tests/ui_shots.rs`, which is not a `#[gpui::test]` suite: on Windows it opens real hidden windows through `gpui_platform::application()` (`tools/ui-shots.ps1`); on Linux it drives `gpui::HeadlessAppContext` with the wgpu headless renderer and needs only a Vulkan driver such as lavapipe and a CJK font (`tools/ui-shots.sh`, CI workflow `ui-shots.yml`). Off Windows, `exile-platform` compiles a no-op stand-in (`crates/platform/src/unsupported.rs`) so the UI builds; the app itself still runs only on Windows.
 - All Zed crates share one rev (`gpui_pinned_rev_matches_lockfile`). Do not bump the pin to get a test API.
@@ -91,24 +89,26 @@ Prefer environment variables over editing the test while narrowing a reproductio
 
 ## Reproducing a test
 
-Before building, follow `AGENTS.md`: stop only an `exile-gpui.exe` running from inside `target/`, never one installed elsewhere (for example `%LOCALAPPDATA%\Exile-GPUI`), do not bypass a locked binary with a separate `CARGO_TARGET_DIR`, and check free space on Z: before a full build.
+If the build output is locked, stop only an `exile-gpui.exe` running from `target/`, never an installed copy. Do not work around the lock with a separate `CARGO_TARGET_DIR`. Check free space on the build volume before a full build.
 
 1. Find the target and test name, then run the narrowest filter. Skip to 2 if a failing seed is known.
 
    ```powershell
-   cargo test -q -p exile-app --test ui <test_name> -- --nocapture
+   cargo test -q -p exile-app --test ui '<test_name>' -- --nocapture
    ```
 
 2. Re-run a known seed.
 
    ```powershell
-   $env:SEED=<seed>; cargo test -q -p exile-app --test ui <test_name> -- --nocapture
+   $env:SEED='<seed>'; $env:ITERATIONS=1
+   cargo test -q -p exile-app --test ui '<test_name>' -- --nocapture
    ```
 
 3. Sweep seeds when the failure is flaky and no seed is known. The test must be `#[gpui::test]`.
 
    ```powershell
-   $env:ITERATIONS=100; cargo test -q -p exile-app --test ui <test_name> -- --nocapture
+   $env:ITERATIONS=100
+   cargo test -q -p exile-app --test ui '<test_name>' -- --nocapture
    ```
 
    When it prints `failing seed: <seed>`, switch to `SEED=<seed>`.
@@ -116,7 +116,8 @@ Before building, follow `AGENTS.md`: stop only an `exile-gpui.exe` running from 
 4. On `Parking forbidden`, re-run with pending traces, with the seed if known.
 
    ```powershell
-   $env:SEED=<seed>; $env:PENDING_TRACES=1; cargo test -q -p exile-app --test ui <test_name> -- --nocapture
+   $env:SEED='<seed>'; $env:ITERATIONS=1; $env:PENDING_TRACES=1
+   cargo test -q -p exile-app --test ui '<test_name>' -- --nocapture
    ```
 
    Look for a task that was spawned but not awaited, detached, completed, or deliberately allowed to park.
@@ -166,7 +167,7 @@ Use the failing seed. Do not assume test order. Check globals (`Theme`, `IconSet
 - Prefer `#[gpui::test]` for new tests that need fake time, scheduler interleavings, or teardown checks. `TestAppContext::single()` is fine for a single synchronous render check, as in the existing UI tests.
 - Add `iterations = N` only when the test deliberately checks interleavings.
 - Use `StdRng` when randomized data should follow the scheduler seed (needs `rand`, see above).
-- If code must behave differently under test, branch on `cx.is_test()` at runtime rather than a cargo feature. Per `AGENTS.md`, do not add a single-implementation trait, wrapper, or large OS mock just for a test.
+- If code must behave differently under test, branch on `cx.is_test()` at runtime rather than a cargo feature. Do not add a single-implementation trait, wrapper, or large OS mock just for a test.
 - Leak checks: `cx.leak_detector_snapshot()` with `assert_no_new_leaks(&snapshot)`, or `WeakEntity::assert_released()`. `test-support` does not compile leak detection in: without it the snapshot pair checks nothing, and `assert_released` only checks that no strong handle remains, without listing handles. Turn it on by building with `$env:GPUI_LEAK_DETECTION=1` or by enabling gpui's `leak-detection` feature on the dev-dependency. Changing either rebuilds gpui. Add `LEAK_BACKTRACE=1` to see where each leaked handle was created.
 - Do not add or raise `retries` to make a test pass unless the owner asks, or the test already documents why tolerance is intended.
-- Use synthetic fixtures only. Never copy real game logs, character names, accounts, or chat into tests (`AGENTS.md`).
+- Use synthetic fixtures only. Never copy real game logs, character names, accounts, or chat into tests.

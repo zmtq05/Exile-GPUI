@@ -32,6 +32,7 @@ DOC_INPUTS = {
     b"crates/app/src/tray.rs", b"crates/app/src/copy.rs",
     b"crates/app/src/ui/widgets/hold_confirm.rs", b"crates/core/src/names.rs",
     b"crates/platform/src/hook/dispatch.rs", b"crates/core/src/settings/mod.rs",
+    b"crates/core/src/settings/hotkey.rs",
     b"crates/datapack-build/src/hints.rs", b"tools/datapack/hints/poe2/NOTICE-Exile-UI-hints.txt",
 }
 
@@ -82,6 +83,7 @@ def classify(paths, deleted=False):
     rust = [path for path in paths if not NO_RUST.search(path)]
     links = deleted or bool(paths & DOC_INPUTS) or any(
         p.startswith(b"docs/") or p in (b"README.md", b"AGENTS.md", b"THIRD_PARTY_NOTICES.md")
+        or re.fullmatch(rb"\.agents/skills/[^/]+/SKILL\.md", p)
         for p in paths
     )
     demo = bool(paths & {b"tools/demo.ps1", b"tools/tests/demo-reset.ps1"})
