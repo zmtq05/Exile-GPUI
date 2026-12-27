@@ -26,7 +26,7 @@ use exile_core::{
 use exile_platform::log_reader::LogStatus;
 
 use crate::{
-    copy::{notice, status},
+    copy::{hotkey, notice, status},
     slots::{RuntimeSlot, build_plan},
     watch::diagnostics_text,
 };
@@ -816,25 +816,30 @@ impl Session {
                 optional: step.when.optionals == Some(true),
             });
             if marker == Some(index) {
+                let mut text = vec![
+                    Span {
+                        kind: SpanKind::Icon(Icon::Buy),
+                        text: String::new(),
+                    },
+                    Span {
+                        kind: SpanKind::Buy,
+                        text: "젬 구매".into(),
+                    },
+                ];
+                for part in hotkey::hold_hint(&self.omni_label, "길게") {
+                    let (kind, label) = match part {
+                        hotkey::HintPart::Keys(key) => (SpanKind::Key, key),
+                        hotkey::HintPart::Text(text) => (SpanKind::Muted, text.trim()),
+                    };
+                    if !label.is_empty() {
+                        text.push(Span {
+                            kind,
+                            text: label.into(),
+                        });
+                    }
+                }
                 lines.push(DisplayedLine {
-                    text: vec![
-                        Span {
-                            kind: SpanKind::Icon(Icon::Buy),
-                            text: String::new(),
-                        },
-                        Span {
-                            kind: SpanKind::Buy,
-                            text: "젬 구매".into(),
-                        },
-                        Span {
-                            kind: SpanKind::Key,
-                            text: self.omni_label.clone(),
-                        },
-                        Span {
-                            kind: SpanKind::Muted,
-                            text: crate::copy::hotkey::omni_hold_suffix(&self.omni_label, "길게"),
-                        },
-                    ],
+                    text,
                     sub: Vec::new(),
                     skipped: false,
                     optional: false,

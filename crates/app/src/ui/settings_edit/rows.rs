@@ -805,7 +805,11 @@ impl SettingsWindow {
         let focus =
             move |style: gpui::StyleRefinement| style.border_color(theme.colors.focus_border);
         let border = theme::border_width(scale);
+        // 두 줄로 접히면 36px 행에 키캡 20px, 안내 14px, 테두리 2px이 들어간다.
+        let stacked = matches!(layout, KeyBox::Row(_))
+            && matches!(face, widgets::KeyFace::Hint(hotkey::PRESS));
         let face = widgets::settings_key(face, theme, scale)
+            .when(stacked, |face| face.line_height(theme.px(14., scale)))
             .flex_nowrap()
             .overflow_hidden();
         let slot = div().flex().min_w_0().map(|slot| match &layout {
@@ -832,7 +836,7 @@ impl SettingsWindow {
         {
             let hint = cancel_hint(key);
             Some(
-                widgets::settings_secondary(hint, theme, scale)
+                widgets::settings_key_hint(hint, theme, scale)
                     .flex_shrink_0()
                     .debug_selector(move || format!("settings-recording-hint:{hint}")),
             )
@@ -951,7 +955,7 @@ impl SettingsWindow {
             None => match target {
                 HotkeyTarget::Setting(_) => return None,
                 HotkeyTarget::ChatGroup(_) => {
-                    widgets::settings_secondary(hotkey::CANCEL, theme, scale)
+                    widgets::settings_key_hint(hotkey::CANCEL, theme, scale)
                         .id(ID)
                         .ml_auto()
                         .flex_shrink_0()

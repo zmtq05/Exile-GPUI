@@ -1182,7 +1182,7 @@ fn price_box_drops_unit_rows_too_small_to_read() {
 }
 
 #[test]
-fn essence_hint_names_the_bound_key_only_where_the_table_opens() {
+fn essence_key_follows_the_binding_only_where_the_table_opens() {
     let size = PhysicalSize {
         width: 1920,
         height: 1080,
@@ -1199,18 +1199,20 @@ fn essence_hint_names_the_bound_key_only_where_the_table_opens() {
     };
     let essences = open(&Layout::poe1(), Tab::Essences);
     let mut settings = Settings::default();
-    settings.hotkeys.omni = crate::settings::Hotkey::parse("F6").unwrap();
     let common = slot(&essences, "deafening essence of doubt");
-    assert_eq!(
-        essence_hint(&essences, common, &settings).as_deref(),
-        Some("F6 길게: 효과 표")
-    );
+    for label in ["F6", "`", "Ctrl+Shift+`", "NumAdd"] {
+        settings.hotkeys.omni = crate::settings::Hotkey::parse(label).unwrap();
+        assert_eq!(
+            essence_key(&essences, common, &settings),
+            Some(settings.hotkeys.omni)
+        );
+    }
     let special = slot(&essences, "essence of horror");
-    assert_eq!(essence_hint(&essences, special, &settings), None);
+    assert_eq!(essence_key(&essences, special, &settings), None);
 
     settings.cheatsheets.essence_tooltip = false;
-    assert_eq!(essence_hint(&essences, common, &settings), None);
+    assert_eq!(essence_key(&essences, common, &settings), None);
     settings.cheatsheets.essence_tooltip = true;
     settings.cheatsheets.enabled = false;
-    assert_eq!(essence_hint(&essences, common, &settings), None);
+    assert_eq!(essence_key(&essences, common, &settings), None);
 }

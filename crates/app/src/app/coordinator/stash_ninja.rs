@@ -573,7 +573,7 @@ impl Coordinator {
             names: &names,
         });
         if let (Some(detail), Some(slot)) = (&mut frame.detail, hover) {
-            detail.hint = view::essence_hint(open, slot, &self.settings);
+            detail.essence_key = view::essence_key(open, slot, &self.settings);
         }
         frame
     }

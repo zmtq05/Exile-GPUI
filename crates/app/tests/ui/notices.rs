@@ -256,6 +256,7 @@ fn choice(act: u8) -> UiNotice {
         key: format!("stale-copy-{act}"),
         text: "가이드 사본".into(),
         detail: None,
+        detail_key_len: 0,
         level: NoticeLevel::Info,
         actions: vec![
             NoticeAction::GuideCopy(CopyNoticeAction::ResetCopy { act }),

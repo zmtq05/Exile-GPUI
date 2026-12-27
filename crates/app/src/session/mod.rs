@@ -133,6 +133,8 @@ pub struct UiNotice {
     pub key: String,
     pub text: String,
     pub detail: Option<String>,
+    /// 상세 문장 앞에서 키캡으로 표시할 단축키의 바이트 수. 0이면 전체를 글자로 그린다.
+    pub detail_key_len: usize,
     pub level: NoticeLevel,
     pub actions: Vec<NoticeAction>,
     /// 커서 옆이 아니라 게임 화면 위쪽 가운데에 띄운다. 누를 버튼이 없는 알림에만 쓴다.
@@ -171,6 +173,7 @@ impl UiNotice {
             key: key.into(),
             text: text.into(),
             detail: None,
+            detail_key_len: 0,
             level,
             actions: Vec::new(),
             top_center: false,
@@ -182,6 +185,15 @@ impl UiNotice {
     pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
         let detail = detail.into();
         self.detail = (!detail.trim().is_empty()).then_some(detail);
+        self.detail_key_len = 0;
+        self
+    }
+
+    pub fn with_detail_key(mut self, key: &str) -> Self {
+        self.detail_key_len = match self.detail.as_deref() {
+            Some(text) if text.starts_with(key) => key.len(),
+            Some(_) | None => 0,
+        };
         self
     }
 

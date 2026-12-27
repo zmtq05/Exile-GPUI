@@ -2003,7 +2003,9 @@ fn capture_ui() -> Result<()> {
                         "PoE2에 연결했습니다",
                         NoticeLevel::Success,
                     )
-                    .with_detail("ESC를 길게 누르면 빠른 메뉴가 열립니다");
+                    .with_detail("ESC를 길게 누르면 빠른 메뉴가 열립니다")
+                    .with_detail_key("ESC")
+                    .at_top_center();
                     let id = NoticeQueue::default().push(notice.clone(), None);
                     NoticeView::new(id, &notice, None, (432, 72), Rc::default())
                 })
@@ -2862,7 +2864,7 @@ fn stash_frame() -> Frame {
             labels: trend_labels(trend_summary(&trend)),
             trend,
             missing: None,
-            hint: None,
+            essence_key: None,
         }),
         bookmarks: Some(BookmarkPanel {
             x: 20,

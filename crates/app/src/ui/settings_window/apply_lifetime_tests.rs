@@ -3054,6 +3054,43 @@ fn page_messages_update_row_hints_leave_the_rows_in_place() {
 }
 
 #[test]
+fn page_messages_only_empty_sheet_clipboard_shows_capture_keys() {
+    let mut app = TestAppContext::single();
+    let (path, handle) = open_section(&mut app, "sheet-clipboard", SettingsSection::CheatSheets);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.simulate_resize(size(px(700.), px(820.)));
+    let empty = crate::ui::cheatsheets::paste_user_sheet(&path, || Ok(None)).unwrap_err();
+    for (reason, capture) in [
+        (empty.as_str(), true),
+        ("그림이 너무 큽니다. 더 작은 영역을 캡처하세요", false),
+        ("Win+Shift+S.png 파일을 저장하지 못했습니다", false),
+    ] {
+        handle
+            .update(cx, |view, _, cx| {
+                view.shortcut_error = Some(super::feature_sections::sheet_paste_error(reason));
+                cx.notify();
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let band = cx.debug_bounds("settings-shortcut-error").unwrap();
+        assert!(cx.debug_bounds("notice-icon:error").is_some());
+        for selector in [
+            "keycap:Win+Shift+S:Win",
+            "keycap:Win+Shift+S:Shift",
+            "keycap:Win+Shift+S:S",
+        ] {
+            let cap = cx.debug_bounds(selector);
+            assert_eq!(cap.is_some(), capture, "{reason} {selector}");
+            if let Some(cap) = cap {
+                assert!(band.left() <= cap.left() && cap.right() <= band.right());
+                assert!(band.top() <= cap.top() && cap.bottom() <= band.bottom());
+            }
+        }
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn page_messages_tall_band_still_lets_the_last_row_scroll_above_it() {
     let mut app = TestAppContext::single();
     let (path, handle) = open_section(&mut app, "tall-band", SettingsSection::Advanced);
@@ -5850,6 +5887,72 @@ fn chat_macro_key_shows_which_game_key_takes_it() {
         cx.run_until_parked();
         assert_eq!(clash(cx), shown, "{keys:?}");
     }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[gpui::test]
+fn game_key_notes_show_the_effective_caps_without_moving_rows(app: &mut TestAppContext) {
+    let (path, handle) = open_section(app, "game-key-caps", SettingsSection::Hotkeys);
+    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    cx.simulate_resize(size(px(780.), px(1800.)));
+    cx.run_until_parked();
+    let read = |cx: &mut VisualTestContext, source: &str| {
+        let ini = GameIni {
+            dialogue_to_chat: true,
+            keys: exile_core::game_config::parse_game_keys(source),
+        };
+        handle
+            .update(cx, |view, _, cx| {
+                view.edits
+                    .pending
+                    .set(SettingKey::MapTrackerEnabled, PendingValue::Bool(true));
+                view.game_ini_read(Game::Poe1, Some(ini), cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+    };
+    let rows = |cx: &mut VisualTestContext| {
+        ["settings-game_passive_tree", "settings-portal_reminder"]
+            .map(|id| cx.debug_bounds(id).unwrap())
+    };
+    read(cx, "");
+    let before = rows(cx);
+    read(
+        cx,
+        "[ACTION_KEYS]\nopen_passive_skills_panel=79 2\nuse_portal_scroll=66\n",
+    );
+    assert_eq!(rows(cx), before);
+    for (id, keys, tooltip) in [
+        (
+            "settings-game_passive_tree-game-key-used",
+            &["keycap:Ctrl+O:Ctrl", "keycap:Ctrl+O:O"][..],
+            "settings-field-message-tooltip:게임 설정에서 읽은 키(Ctrl+O)를 대신 씁니다.",
+        ),
+        (
+            "settings-portal_reminder-game-key-used",
+            &["keycap:B:B"][..],
+            "settings-field-message-tooltip:게임 설정에서 읽은 키(B)를 씁니다.",
+        ),
+    ] {
+        let note = cx.debug_bounds(id).unwrap();
+        for &key in keys {
+            let cap = cx.debug_bounds(key).unwrap_or_else(|| panic!("{key}"));
+            assert!(note.left() <= cap.left() && cap.right() <= note.right());
+            assert!(note.top() <= cap.top() && cap.bottom() <= note.bottom());
+        }
+        cx.simulate_mouse_move(note.center(), None, Modifiers::default());
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds(tooltip).is_some(), "{tooltip}");
+    }
+    read(cx, "");
+    assert!(
+        cx.debug_bounds("settings-portal_reminder-game-key-missing")
+            .is_some()
+    );
+    assert!(cx.debug_bounds("keycap:B:B").is_none());
+    assert!(cx.debug_bounds("keycap:Ctrl+O:O").is_none());
     std::fs::remove_file(path).unwrap();
 }
 

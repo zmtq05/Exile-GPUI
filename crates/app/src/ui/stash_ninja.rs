@@ -3,6 +3,7 @@
 
 use super::{icon_set::IconSet, text_input::TextInputClipboard, theme, widgets};
 use crate::{
+    copy::hotkey,
     overlay::{OverlayWindow, WindowTheme, open_hidden_overlay, try_initial_show},
     poe_ninja,
 };
@@ -334,11 +335,16 @@ impl View {
             )
             .child(div().h(theme::border_width(self.scale)).bg(colors.line))
             .child(body)
-            .children(d.hint.clone().map(|hint| {
-                caption()
+            .children(d.essence_key.map(|key| {
+                let label = key.label();
+                let hint = hotkey::hold_hint(&label, hotkey::ESSENCE_HOLD);
+                let theme = theme::Theme {
+                    font_size: f.font as u8,
+                    ..theme.clone()
+                };
+                widgets::key_hint("stash-essence", &hint, &theme, self.scale)
                     .debug_selector(|| "stash-hint".into())
-                    .text_color(colors.muted_text)
-                    .child(hint)
+                    .max_w(theme.px(250., self.scale))
             }))
             .into_any_element()
     }
@@ -1107,7 +1113,7 @@ fn stash_detail_keeps_the_name_and_hint_inside_one_panel(app: &mut gpui::TestApp
                 trend: vec![-8., 12., 3.],
                 labels: ["12.0%".into(), "3.0%".into(), "-8.0%".into()],
                 missing: None,
-                hint: Some("` 길게: 효과 표".into()),
+                essence_key: Some(exile_core::settings::Hotkey::parse("`").unwrap()),
             }),
             ..test_frame()
         };
@@ -1124,6 +1130,10 @@ fn stash_detail_keeps_the_name_and_hint_inside_one_panel(app: &mut gpui::TestApp
         let title = cx.debug_bounds("stash-name").unwrap();
         let prices = cx.debug_bounds("stash-values").unwrap();
         let hint = cx.debug_bounds("stash-hint").unwrap();
+        let key = cx.debug_bounds("keycap:`:`").expect("설정된 만능 키");
+        assert!(hint.contains(&key.center()));
+        assert!(key.left() >= panel.left() && key.right() <= panel.right());
+        assert!(cx.debug_bounds("keycap:CapsLock:CapsLock").is_none());
         assert_eq!(panel.origin, gpui::point(px(12. / scale), px(24. / scale)));
         assert!(panel.top() < title.top() && title.bottom() <= prices.top());
         assert!(prices.bottom() <= hint.top() && hint.bottom() < panel.bottom());

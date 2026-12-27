@@ -1787,6 +1787,29 @@ fn the_note_help_stays_away_while_the_note_is_written() {
 }
 
 #[test]
+fn quick_note_enter_keycap_fits_the_pin_button_and_pins_the_note() {
+    let (mut opened, _dir) = open_memo();
+    for width in [780., 390.] {
+        opened
+            .cx
+            .simulate_resize(gpui::size(gpui::px(width), gpui::px(1000.)));
+        opened.cx.run_until_parked();
+        let input = opened.cx.debug_bounds("qol-quick-note-input").unwrap();
+        let pin = opened.cx.debug_bounds("qol-show-quick-note").unwrap();
+        let key = opened.cx.debug_bounds("keycap:Enter:Enter").unwrap();
+        let clear = opened.cx.debug_bounds("qol-clear-quick-note").unwrap();
+        assert!(input.size.width > pin.size.width && input.right() < pin.left());
+        assert!(pin.left() < key.left() && key.right() < pin.right());
+        assert!(pin.top() <= key.top() && key.bottom() <= pin.bottom());
+        assert!(pin.right() < clear.left() && clear.right() <= gpui::px(width));
+    }
+    opened.click("qol-quick-note-input");
+    opened.cx.simulate_input("포탈 열기");
+    opened.click("keycap:Enter:Enter");
+    assert!(opened.shows("qol-quick-note-shown:포탈 열기"));
+}
+
+#[test]
 fn quick_note_is_shown_with_enter_and_taken_down_again() {
     let (mut opened, _dir) = open_memo();
     assert!(opened.shows("qol-quick-note-none"));

@@ -820,6 +820,25 @@ impl CheatSheetView {
 
 impl EventEmitter<CheatSheetEvent> for CheatSheetView {}
 
+pub(crate) fn clipboard_image_hint(theme: &Theme, scale: f32, compact: bool) -> Div {
+    const CAPTURE_KEYS: &str = "Win+Shift+S";
+    let (reason, recovery) = if compact {
+        ("그림 없음", "캡처")
+    } else {
+        NO_CLIPBOARD_IMAGE
+            .split_once(CAPTURE_KEYS)
+            .unwrap_or((NO_CLIPBOARD_IMAGE, ""))
+    };
+    div()
+        .flex()
+        .min_w_0()
+        .items_center()
+        .gap(theme.px(4., scale))
+        .child(div().min_w_0().truncate().child(reason.trim_end()))
+        .child(widgets::key_combo(CAPTURE_KEYS, theme, scale))
+        .child(div().min_w_0().truncate().child(recovery))
+}
+
 fn user_sheet_hint(count: usize, theme: &Theme, scale: f32) -> Div {
     let keys = format!("1~{}", count.min(9));
     let pairs: [(&[HintInput<'_>], _); 2] = [
@@ -1182,21 +1201,33 @@ impl Render for CheatSheetView {
         )
         .middle(tabs)
         .trailing(div().flex_shrink_0().children(paste));
-        let paste_error = self.paste_error.clone().map(|error| OverlayMessage {
-            level: NoticeLevel::Error,
-            text: error.into(),
-        });
+        // 기본값 복원 버튼과 데이터 버전을 제외하고도 캡처 키 세 개가 들어가도록 한다.
+        let compact = window.viewport_size().width < theme.px(690., scale);
+        let paste_footer = |hint| {
+            let message = self.paste_error.clone().map(|error| OverlayMessage {
+                level: NoticeLevel::Error,
+                text: error.into(),
+            });
+            match message {
+                Some(error) if error.text.as_ref() == NO_CLIPBOARD_IMAGE => {
+                    widgets::footer_message(
+                        error,
+                        clipboard_image_hint(theme, scale, compact),
+                        theme,
+                        scale,
+                    )
+                }
+                _ => widgets::footer_line(message, hint, theme, scale),
+            }
+        };
         if let ActiveTab::User(index) = self.active_tab {
             let footer = widgets::OverlayFooter::row(theme, scale, |footer| {
                 footer
                     .px(theme.px(14., scale))
                     .debug_selector(|| "cheatsheet-user-footer".into())
-                    .child(widgets::footer_line(
-                        paste_error,
+                    .child(paste_footer(
                         user_sheet_hint(self.user_sheets.len(), theme, scale)
                             .debug_selector(|| "cheatsheet-user-hint".into()),
-                        theme,
-                        scale,
                     ))
             });
             return widgets::overlay_panel(
@@ -1526,7 +1557,7 @@ impl Render for CheatSheetView {
                 .text_size(theme.px(theme::TEXT_SUB, scale))
                 .text_color(theme.colors.muted_text)
                 .debug_selector(|| "cheatsheet-legend".into())
-                .child(widgets::footer_line(paste_error, legend, theme, scale))
+                .child(paste_footer(legend))
                 .children(reset_button)
                 .child(
                     div()

@@ -16,6 +16,11 @@ use crate::ui::{
 };
 
 pub(super) const DIALOGUE_TO_CHAT_OFF: &str = "게임 설정의 output_all_dialogue_to_chat이 꺼져 있어 콘텐츠를 감지하지 못합니다. 게임 설정 파일에서 true로 바꾸세요.";
+pub(super) const SHEET_PASTE_FAILURE: &str = "그림 붙여넣기 실패: ";
+
+pub(super) fn sheet_paste_error(reason: &str) -> String {
+    format!("{SHEET_PASTE_FAILURE}{reason}")
+}
 
 impl SettingsWindow {
     pub(super) fn map_tracker_section(&self, scale: f32, cx: &Context<Self>) -> Div {
@@ -153,7 +158,6 @@ impl SettingsWindow {
     }
 
     fn paste_user_sheet(&mut self, cx: &mut Context<Self>) {
-        const LABEL: &str = "그림 붙여넣기";
         if self.shortcut_task.is_some() {
             return;
         }
@@ -161,7 +165,7 @@ impl SettingsWindow {
         let dir = match self.game_home(cx) {
             Ok(home) => home.join("cheatsheets"),
             Err(reason) => {
-                self.shortcut_error = Some(format!("{LABEL} 실패: {reason}"));
+                self.shortcut_error = Some(sheet_paste_error(&reason));
                 return;
             }
         };
@@ -178,7 +182,7 @@ impl SettingsWindow {
                 if let Err(reason) = result
                     && view.section.get() == section
                 {
-                    view.shortcut_error = Some(format!("{LABEL} 실패: {reason}"));
+                    view.shortcut_error = Some(sheet_paste_error(&reason));
                 }
                 cx.notify();
             });

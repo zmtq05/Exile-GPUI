@@ -133,6 +133,7 @@ pub(crate) mod action {
 /// 단축키 칸.
 pub(crate) mod hotkey {
     pub const ASSIGN: &str = "단축키 지정";
+    pub const ESSENCE_HOLD: &str = "길게 눌러 효과 표 보기";
     pub const WHILE_HELD: &str = "누르는 동안 표시";
     pub const PRESS: &str = "키를 누르세요";
     pub const CANCEL: &str = "ESC 취소";
@@ -156,24 +157,20 @@ pub(crate) mod hotkey {
             .collect()
     }
 
-    /// 설정과 젬 구매 안내에서 Hotkey::label() 뒤에 붙인다. 숫자패드의 +는 NumAdd다.
-    pub fn hold_steps<'a>(label: &'a str, action: &'a str) -> Vec<HintPart<'a>> {
+    /// Hotkey::label()에서 누른 키와 바로 뗄 보조 키를 구분한다. 숫자패드의 +는 NumAdd다.
+    pub fn hold_hint<'a>(label: &'a str, action: &'a str) -> Vec<HintPart<'a>> {
         use HintPart::{Keys, Text};
-        match label.rsplit_once('+') {
-            Some((modifiers, key)) => vec![
-                Text("누른 뒤 "),
+        let mut parts = vec![Keys(label)];
+        if let Some((modifiers, key)) = label.rsplit_once('+') {
+            parts.extend([
+                Text(" 누른 뒤 "),
                 Keys(modifiers),
                 Text("만 바로 떼고 "),
                 Keys(key),
-                Text(" "),
-                Text(action),
-            ],
-            None => vec![Text(action)],
+            ]);
         }
-    }
-
-    pub fn omni_hold_suffix(label: &str, action: &str) -> String {
-        hint_text(&hold_steps(label, action))
+        parts.extend([Text(" "), Text(action)]);
+        parts
     }
 }
 

@@ -171,6 +171,10 @@ fn layout_shift_narrow_map_recall_keeps_the_controls_and_recording_text_visible(
             "{mode:?} {key:?} {row:?}"
         );
         opened.click("keycap:F2:F2");
+        assert_eq!(
+            opened.cx.debug_bounds("settings-map_info_recall"),
+            Some(row)
+        );
         check_recording_text(&mut opened, mode);
         assert_eq!(
             opened.cx.debug_bounds("settings-recall-toggle:false"),
@@ -251,7 +255,15 @@ fn resize_shortcut_page(opened: &mut Opened, width: f32, font_size: u8) {
 
 fn check_recording_text(opened: &mut Opened, sibling: gpui::Bounds<gpui::Pixels>) {
     assert!(opened.shows("settings-recording"));
-    let hint = check_key_text(opened, "settings-recording-hint:ESC 취소", "ESC 취소");
+    let hint = opened
+        .cx
+        .debug_bounds("settings-recording-hint:ESC 취소")
+        .unwrap();
+    let key = check_key_text(opened, "keycap:ESC:ESC", "ESC");
+    let cancel = check_key_text(opened, "settings-key-action:취소", "취소");
+    assert!(
+        hint.left() <= key.left() && key.right() < cancel.left() && cancel.right() <= hint.right()
+    );
     let press = check_key_text(opened, "settings-key-hint:키를 누르세요", "키를 누르세요");
     assert!(
         !hint.intersects(&sibling) && !press.intersects(&sibling) && !press.intersects(&hint),
@@ -1506,9 +1518,14 @@ fn stash_prices_explain_which_key_to_keep_holding() {
     ));
     opened.open_section("hotkeys");
     expand_omni_guide(&mut opened);
-    assert!(
-        opened.shows("settings-omni-guide-title:Ctrl+F8 누른 뒤 Ctrl만 바로 떼고 F8 길게 (1000ms)")
-    );
+    let title = opened
+        .cx
+        .debug_bounds("settings-omni-guide-title:Ctrl+F8 누른 뒤 Ctrl만 바로 떼고 F8 길게 (1000ms)")
+        .unwrap();
+    for id in ["keycap:Ctrl:Ctrl", "keycap:F8:F8"] {
+        let key = opened.cx.debug_bounds(id).expect(id);
+        assert!(title.contains(&key.center()), "{id} {key:?} {title:?}");
+    }
 }
 
 #[test]
@@ -1550,6 +1567,57 @@ fn recording_in_place_moves_no_other_row() {
     opened.click("settings-game_passive_tree");
     assert!(opened.shows("settings-recording-hint:바깥을 클릭하면 취소"));
     assert_eq!(rows(&mut opened), before);
+}
+
+#[test]
+fn settings_esc_hint_separates_the_quick_menu_hold_from_the_key() {
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Hotkeys);
+    let hint = opened
+        .cx
+        .debug_bounds("settings-key-hint:ESC 길게")
+        .unwrap();
+    let key = opened.cx.debug_bounds("keycap:ESC:ESC").expect("ESC 키캡");
+    assert!(hint.contains(&key.center()) && key.right() < hint.right());
+    opened.click("keycap:ESC:ESC");
+    assert!(opened.shows("settings-recording"));
+    opened.cx.simulate_keystrokes("f9");
+    assert!(opened.shows("settings-menu_widget-value:F9"));
+    assert!(!opened.shows("settings-key-hint:ESC 길게"));
+}
+
+#[test]
+fn settings_esc_hint_only_shows_a_cancel_key_when_escape_cancels() {
+    let guide = "[hotkeys]\nmenu_widget = 'F9'\n";
+    for (source, section, field) in [
+        (guide, SettingsSection::Guide, "settings-guide_next"),
+        (
+            CHAT_MACRO_SETTINGS,
+            SettingsSection::ChatMacros,
+            "settings-chat-group-0-key",
+        ),
+    ] {
+        let (mut opened, _dir, _) = open_pending_on(source, section);
+        let row = opened.cx.debug_bounds(field).unwrap();
+        opened.click(field);
+        let hint = opened
+            .cx
+            .debug_bounds("settings-recording-hint:ESC 취소")
+            .unwrap();
+        let key = opened.cx.debug_bounds("keycap:ESC:ESC").expect("ESC 키캡");
+        assert!(hint.contains(&key.center()) && key.right() < hint.right());
+        assert_eq!(
+            opened.cx.debug_bounds(field).unwrap().size.height,
+            row.size.height
+        );
+        opened.cx.simulate_keystrokes("escape");
+        assert!(!opened.shows("settings-recording"));
+    }
+    let (mut opened, _dir, _) = open_pending_on(guide, SettingsSection::Guide);
+    opened.click("settings-game_passive_tree");
+    assert!(opened.shows("settings-recording-hint:바깥을 클릭하면 취소"));
+    assert!(!opened.shows("keycap:ESC:ESC"));
+    opened.cx.simulate_keystrokes("escape");
+    assert!(opened.shows("settings-game_passive_tree-value:ESC"));
 }
 
 #[test]

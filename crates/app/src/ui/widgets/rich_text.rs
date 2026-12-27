@@ -7,7 +7,7 @@ use super::{
         keep_all::{keep_all, push_keep_all},
         theme::*,
     },
-    controls::keycap,
+    controls::key_combo,
     icons::{Icon, icon},
 };
 
@@ -112,7 +112,9 @@ pub(crate) fn rich_line(
     while let Some(next) = spans.peek() {
         match next.kind {
             SpanKind::Key => {
-                let key = keycap(spans.next().unwrap().text, theme, scale);
+                let key = key_combo(&spans.next().unwrap().text, theme, scale)
+                    .max_w_full()
+                    .flex_wrap();
                 row = row.child(if keep_text_spacing {
                     key.mx(theme.px(2., scale))
                 } else {
