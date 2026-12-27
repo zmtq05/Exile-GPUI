@@ -37,9 +37,12 @@ DOC_INPUTS = {
 }
 
 
+COVERAGE_INPUTS = {b".github/scripts/formal_coverage.py", b".github/scripts/formal_coverage.toml"}
+
+
 def formal_models(paths):
     # Empty arguments run every model. Always validate new or removed specs.
-    if paths & {b"tools/check-formal-models.sh", b".github/scripts/formal_coverage.py"}:
+    if b"tools/check-formal-models.sh" in paths or paths & COVERAGE_INPUTS:
         return True, ""
     models = {name for name, sources in COVERAGE.items() if any(p.encode() in paths for p in sources)}
     for path in paths:
@@ -55,14 +58,14 @@ def formal_models(paths):
 def python_tests(paths):
     suites = set()
     for path in paths:
-        if path.startswith(b".github/scripts/"):
+        if path in COVERAGE_INPUTS:
+            suites.update(("test_ci_policy", "test_formal_coverage"))
+        elif path.startswith(b".github/scripts/"):
             module = path.split(b"/")[-1].removeprefix(b"test_")
             if module not in (b"check_privacy.py", b"ci_policy.py", b"codex_review_publisher.py",
                               b"formal_coverage.py", b"datapack_download.py"):
                 return "discover"
             suites.add("test_" + module[:-3].decode())
-            if path == b".github/scripts/formal_coverage.py":
-                suites.add("test_ci_policy")
         elif path.startswith(b".githooks/"):
             suites.add("test_check_privacy")
         elif path in (b".github/workflows/release.yml", b".github/workflows/ui-shots.yml"):

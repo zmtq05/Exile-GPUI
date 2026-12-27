@@ -1,4 +1,4 @@
 - Code is truth.
 - Shift left.
 - First principles.
-- For Rust changes, use each skill mapped to the changed files by `COVERAGE` in `.github/scripts/formal_coverage.py`.
+- For Rust edits only, use every matching skill in `.github/scripts/formal_coverage.toml`. Paths omit `crates/<crate>/src/` and `.rs`.
