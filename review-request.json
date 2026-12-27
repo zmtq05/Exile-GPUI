@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "6cf48e2f50753d8f0510a45a9a4996bb",
-  "pr_number": 396,
-  "head_sha": "561187246e3068e5c94f3d68e2260731b389c741",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `5611872`\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
+  "request_id": "3ceaee5512a816a0767db5a67b4afac7",
+  "pr_number": 397,
+  "head_sha": "78714f3baed920185ea26d1dc6fe3ac19f4956fe",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `78714f3`\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다. 시간 복잡도 개선은 확인했지만, 벤치마크의 속도 향상 배수는 독립 재현하지 않았습니다.",
   "comments": []
 }
