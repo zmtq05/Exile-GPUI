@@ -187,12 +187,12 @@ pub(super) struct Candidate {
 /// 가까운 순서로 앞의 둘의 거리와 첫째의 이름.
 fn nearest(
     candidates: &[Candidate],
-    distance: impl Fn(&Candidate) -> f32,
+    distance: impl Fn(usize, &Candidate) -> f32,
 ) -> Option<(&str, f32, f32)> {
     let mut best: Option<(&str, f32)> = None;
     let mut second = f32::INFINITY;
-    for candidate in candidates {
-        let distance = distance(candidate);
+    for (i, candidate) in candidates.iter().enumerate() {
+        let distance = distance(i, candidate);
         match best {
             Some((_, first)) if distance >= first => second = second.min(distance),
             Some((_, first)) => {
@@ -203,6 +203,30 @@ fn nearest(
         }
     }
     best.map(|(name, first)| (name, first, second))
+}
+
+/// 한 화면에서 다시 읽힌 획의 후보별 거리. 한 줄을 읽는 여덟 가지 모양만큼만 남긴다.
+#[derive(Default)]
+pub(super) struct Distances(Vec<(Strokes, Vec<f32>)>);
+
+impl Distances {
+    fn measure(&mut self, strokes: &Strokes, candidates: &[Candidate]) -> &[f32] {
+        const KEEP: usize = 8;
+        let entry = if let Some(i) = self.0.iter().position(|(seen, _)| seen == strokes) {
+            self.0.remove(i)
+        } else {
+            if self.0.len() == KEEP {
+                self.0.remove(0);
+            }
+            let scores = candidates
+                .iter()
+                .map(|c| strokes.distance(&c.strokes))
+                .collect();
+            (strokes.clone(), scores)
+        };
+        self.0.push(entry);
+        &self.0.last().unwrap().1
+    }
 }
 
 /// 읽은 수량.
@@ -234,6 +258,7 @@ struct Reading {
 /// 줄 하나를 여러 번 읽은 것을 모은다.
 pub(super) struct Readings<'a> {
     names: RewardNames<'a>,
+    distances: &'a mut Distances,
     all: Vec<Reading>,
     /// 수량만 따로 읽은 것.
     counts: Vec<Count>,
@@ -252,9 +277,10 @@ pub struct RewardNames<'a> {
 }
 
 impl<'a> Readings<'a> {
-    pub fn new(names: RewardNames<'a>) -> Self {
+    pub fn new(names: RewardNames<'a>, distances: &'a mut Distances) -> Self {
         Self {
             names,
+            distances,
             all: Vec::new(),
             counts: Vec::new(),
             settled: None,
@@ -302,7 +328,8 @@ impl<'a> Readings<'a> {
             // 시세가 없는 이름을 비슷한 다른 보상으로 바꾸지 않는다.
             (None, Some((key, spaces(&name))))
         } else {
-            let guess = nearest(&index.candidates, |c| strokes.distance(&c.strokes))
+            let measured = self.distances.measure(&strokes, &index.candidates);
+            let guess = nearest(&index.candidates, |i, _| measured[i])
                 .filter(|(_, first, second)| *first <= CLEAR && second - first >= CLEAR_TIE)
                 .map(|(name, ..)| name.to_owned());
             (guess, None)
@@ -352,15 +379,15 @@ impl<'a> Readings<'a> {
         }
     }
     /// `룬`이 빠진 `폭풍 룬`도 다른 아이템의 이름이라 절반 넘게 똑같이 읽혀야 믿는다.
-    fn majority_name(&self) -> Option<&str> {
-        let names = || self.all.iter().filter_map(|r| r.known.as_ref());
+    fn majority_name(all: &[Reading]) -> Option<&str> {
+        let names = || all.iter().filter_map(|r| r.known.as_ref());
         names()
-            .find(|(key, _)| names().filter(|(k, _)| k == key).count() * 2 > self.all.len())
+            .find(|(key, _)| names().filter(|(k, _)| k == key).count() * 2 > all.len())
             .map(|(_, name)| name.as_str())
     }
     /// 화면에 적힌 대로 쓴 보상. 알아보지 못했으면 `None`이다.
-    pub fn reward(&self) -> Option<String> {
-        let majority = self.majority_name();
+    pub fn reward(&mut self) -> Option<String> {
+        let majority = Self::majority_name(&self.all);
         if majority.is_none() {
             let mut exact = self
                 .all
@@ -380,16 +407,23 @@ impl<'a> Readings<'a> {
             (Some(name), _) => (None, name),
             (None, Some((count, name))) => (count.filter(|c| !c.guessed), name.as_str()),
             (None, None) => {
-                let mean = |candidate: &Candidate| {
-                    let distance = |r: &Reading| r.strokes.distance(&candidate.strokes);
-                    let sum: f32 = self.all.iter().map(distance).sum();
-                    let prior = if candidate.listed { LISTED } else { 0. };
-                    sum / self.all.len() as f32 - prior
-                };
                 if self.all.is_empty() {
                     return None;
                 }
-                let (name, ..) = nearest(&self.names.index.candidates, mean)
+                // 같은 획을 여러 번 읽어도 합계에는 원래 읽은 순서대로 매번 더한다.
+                let candidates = &self.names.index.candidates;
+                let mut sums = vec![0_f32; candidates.len()];
+                for reading in &self.all {
+                    let measured = self.distances.measure(&reading.strokes, candidates);
+                    for (sum, distance) in sums.iter_mut().zip(measured) {
+                        *sum += distance;
+                    }
+                }
+                let mean = |i: usize, candidate: &Candidate| {
+                    let prior = if candidate.listed { LISTED } else { 0. };
+                    sums[i] / self.all.len() as f32 - prior
+                };
+                let (name, ..) = nearest(candidates, mean)
                     .filter(|(_, first, second)| *first <= FARTHEST && second - first >= TIE)?;
                 (None, name)
             }
@@ -522,11 +556,15 @@ mod tests {
     fn read(texts: &[&str], counts: &[(&str, bool)]) -> Option<String> {
         let index = PriceIndex::from_items(&Default::default(), &Items::default());
         let runes = RuneBook::default();
-        let mut readings = Readings::new(RewardNames {
-            runes: &runes,
-            index: &index,
-            rules: &[],
-        });
+        let mut distances = Distances::default();
+        let mut readings = Readings::new(
+            RewardNames {
+                runes: &runes,
+                index: &index,
+                rules: &[],
+            },
+            &mut distances,
+        );
         for text in texts {
             readings.add(text);
         }
@@ -579,6 +617,45 @@ mod tests {
         // 다르게 읽힌 것 중에 온전한 이름이 있으면 그것을 쓴다.
         let texts = ["2x 진화의", "2x상위진화의오브"];
         assert_eq!(read(&texts, &[]).as_deref(), Some("2x 상위 진화의 오브"));
+    }
+
+    #[test]
+    fn repeated_strokes_share_distances_but_not_votes_between_rows() {
+        let index = PriceIndex {
+            candidates: ["abcd", "abce"]
+                .into_iter()
+                .map(|name| Candidate {
+                    name: name.into(),
+                    key: name.into(),
+                    strokes: Strokes::new(name),
+                    listed: true,
+                })
+                .collect(),
+            ..PriceIndex::default()
+        };
+        let names = RewardNames {
+            runes: &RuneBook::default(),
+            index: &index,
+            rules: &[],
+        };
+        let mut distances = Distances::default();
+        let mut first = Readings::new(names, &mut distances);
+        for text in ["1x abcf", "3x abcf", "3x abcf"] {
+            assert!(!first.add(text));
+        }
+        assert_eq!(first.reward(), None);
+        assert!(!first.add("2x abcd"));
+        assert_eq!(first.reward().as_deref(), Some("3x abcd"));
+        assert_eq!(distances.0.len(), 2);
+
+        let mut second = Readings::new(names, &mut distances);
+        assert!(!second.add("4x abcf"));
+        assert_eq!(second.distances.0.len(), 2);
+        assert_eq!(second.reward(), None);
+        assert!(!second.add("4x abce"));
+        assert_eq!(second.reward().as_deref(), Some("4x abce"));
+        second.distances.0.clear();
+        assert_eq!(second.reward().as_deref(), Some("4x abce"));
     }
     #[test]
     fn tied_counts_leave_the_quantity_unknown() {

@@ -4,7 +4,7 @@ mod runes;
 
 use self::{
     ink::{Ink, Shape},
-    reading::{Candidate, Readings, Strokes},
+    reading::{Candidate, Distances, Readings, Strokes},
 };
 pub use self::{
     reading::RewardNames,
@@ -327,7 +327,7 @@ pub enum RowReward {
 }
 
 impl ScannedRow {
-    fn from_ocr(raw_text: String, readings: Readings<'_>, high_tier: bool) -> Self {
+    fn from_ocr(raw_text: String, mut readings: Readings<'_>, high_tier: bool) -> Self {
         Self {
             raw_text,
             reward: readings
@@ -354,6 +354,7 @@ fn read_row<'a, E>(
     cell: &Image,
     client_height: u32,
     names: RewardNames<'a>,
+    distances: &'a mut Distances,
     recognize: &mut impl FnMut(&Image) -> Result<String, E>,
 ) -> Result<(String, Readings<'a>), E> {
     let scaled = |px| RuneshapeGeometry::scaled(px, client_height);
@@ -361,7 +362,7 @@ fn read_row<'a, E>(
     let em = scaled(34.);
     let ink = Ink::new(cell);
     let close = ink.close_gaps(gap(8.));
-    let mut readings = Readings::new(names);
+    let mut readings = Readings::new(names, distances);
     let mut first = String::new();
     if close.is_empty() {
         return Ok((first, readings));
@@ -426,6 +427,7 @@ pub fn scan_rows<E>(
         f64::from,
     );
     let mut drop = 0.;
+    let mut distances = Distances::default();
     loop {
         // 화면에서 줄의 종류를 정하지 못했으면 한 줄짜리부터 읽어 본다.
         let kinds: &[bool] = match &lines {
@@ -465,7 +467,8 @@ pub fn scan_rows<E>(
             ) else {
                 break;
             };
-            let (raw_text, readings) = read_row(&cell, client_height, names, &mut recognize)?;
+            let (raw_text, readings) =
+                read_row(&cell, client_height, names, &mut distances, &mut recognize)?;
             let row = ScannedRow::from_ocr(raw_text, readings, high_tier);
             let found = matches!(row.reward, RowReward::Resolved(_));
             // 줄이 있는 것을 화면에서 봤으면 못 읽었어도 자리를 지켜 아래 줄을 마저 읽는다.
@@ -1105,10 +1108,16 @@ mod tests {
             }
         }
         let mut widths = Vec::new();
-        read_row(&cell, 1080, names(&rewards()), &mut |image| {
-            widths.push(image.width);
-            Ok::<_, ()>("엑잘티드 오브".into())
-        })
+        read_row(
+            &cell,
+            1080,
+            names(&rewards()),
+            &mut Distances::default(),
+            &mut |image| {
+                widths.push(image.width);
+                Ok::<_, ()>("엑잘티드 오브".into())
+            },
+        )
         .unwrap();
         let width = |span: u32| span * 70 / 17 + 48;
         assert_eq!(widths[widths.len() - 3], width(4 * 15 + 3 * 10));
@@ -1338,11 +1347,15 @@ mod tests {
     }
     /// 한 줄을 여러 번 읽은 글자에 표시할 시세.
     fn read_price(texts: &[&str], rules: &[AutocorrectRule], index: &PriceIndex) -> String {
-        let mut readings = Readings::new(RewardNames {
-            index,
-            rules,
-            ..names(index)
-        });
+        let mut distances = Distances::default();
+        let mut readings = Readings::new(
+            RewardNames {
+                index,
+                rules,
+                ..names(index)
+            },
+            &mut distances,
+        );
         for text in texts {
             readings.add(&clean_ocr_line(text));
         }
