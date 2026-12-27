@@ -45,6 +45,17 @@ impl Sink<'_> {
     }
 }
 
+fn combinations_for(
+    all: &[Conditions],
+    game: Game,
+    uses_optionals: bool,
+) -> impl Iterator<Item = &Conditions> + Clone {
+    all.iter().filter(move |c| {
+        (uses_optionals || !c.optionals)
+            && (game == Game::Poe1 || (c.bandit == Bandit::None && !c.library))
+    })
+}
+
 fn describe(c: &Conditions, game: Game, uses_optionals: bool) -> String {
     use std::fmt::Write as _;
 
@@ -370,6 +381,47 @@ pub fn check_with_build(guide: &Guide, pack: &DataPack, build: &BuildPlan) -> Ve
     check_impl(guide, pack, Some(build), None)
 }
 
+/// 획득 계획을 적용한 뒤 새 위치에서 생긴 페이지 길이 경고만 돌려준다.
+pub fn build_page_warnings(guide: &Guide, game: Game, build: &BuildPlan) -> Vec<Diagnostic> {
+    let all = all_combinations();
+    let uses_optionals = guide.uses_optionals();
+    let combos = combinations_for(&all, game, uses_optionals);
+    let mut pages = guide
+        .files
+        .iter()
+        .flat_map(|file| &file.sections)
+        .flat_map(|section| &section.pages);
+    // 획득 계획은 선택 보상 단계만 숨긴다. 각 페이지의 첫 표시 단계가 남으면
+    // 페이지 병합과 경고 위치가 그대로이고 줄 수는 늘지 않는다.
+    let optional_reward = |step: &Step| step.optional && !step.reward_offers.is_empty();
+    if !pages.any(|page| {
+        page.steps.iter().any(optional_reward)
+            && combos.clone().any(|c| {
+                page.steps
+                    .iter()
+                    .find(|step| step.when.matches(c))
+                    .is_some_and(optional_reward)
+            })
+    }) {
+        return Vec::new();
+    }
+
+    let describe = |c: &Conditions| describe(c, game, uses_optionals);
+    let mut warnings = Vec::new();
+    check_page_lengths(guide, Some(build), combos.clone(), describe, &mut warnings);
+    if warnings.is_empty() {
+        return warnings;
+    }
+    let mut baseline = Vec::new();
+    check_page_lengths(guide, None, combos, describe, &mut baseline);
+    let locations: HashSet<_> = baseline
+        .iter()
+        .map(|d| (&d.file, d.line, d.column))
+        .collect();
+    warnings.retain(|d| !locations.contains(&(&d.file, d.line, d.column)));
+    sorted_diagnostics(warnings)
+}
+
 pub(super) fn check_impl(
     guide: &Guide,
     pack: &DataPack,
@@ -396,10 +448,7 @@ pub(super) fn check_impl(
     let uses_optionals = guide.uses_optionals();
     let describe = |c: &Conditions| describe(c, game, uses_optionals);
     let all = all_combinations();
-    let combos = all.iter().filter(|c| {
-        (uses_optionals || !c.optionals)
-            && (game == Game::Poe1 || (c.bandit == Bandit::None && !c.library))
-    });
+    let combos = combinations_for(&all, game, uses_optionals);
     let combo_count = combos.clone().count();
     let mut acts: HashSet<u8> = HashSet::new();
     let mut step_ids: HashMap<&str, (&GuideFile, u32)> = HashMap::new();
@@ -561,7 +610,10 @@ pub(super) fn check_impl(
     }
 
     check_page_lengths(guide, build, combos, describe, &mut out);
+    sorted_diagnostics(out)
+}
 
+fn sorted_diagnostics(mut out: Vec<Diagnostic>) -> Vec<Diagnostic> {
     out.sort_by(|a, b| {
         (&a.file, a.line, a.column, a.kind as u8, &a.message).cmp(&(
             &b.file,

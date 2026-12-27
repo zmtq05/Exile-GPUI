@@ -7,12 +7,11 @@ use std::{
 };
 
 use exile_core::{
-    DiagnosticKind,
     acquire::{Candidate, Source},
     datapack::{DataPack, GemColor},
     game::Game,
     guide::{
-        Guide, Icon, Piece, Span, SpanKind, VisibleStep, check, check::check_with_build, page,
+        Guide, Icon, Piece, Span, SpanKind, VisibleStep, check::build_page_warnings, page,
         parse_template, purchase_marker, render_spans, view::page_starts, visible_steps,
     },
     ids::{AreaId, GemId, StepId},
@@ -168,21 +167,7 @@ impl Session {
         let Some(build) = self.build_plan() else {
             return;
         };
-        let mut warnings = check_with_build(&self.guide, &self.pack, build);
-        warnings.retain(|diagnostic| diagnostic.kind == DiagnosticKind::PageTooLong);
-        if warnings.is_empty() {
-            return;
-        }
-
-        let baseline = check(&self.guide, &self.pack);
-        warnings.retain(|warning| {
-            !baseline.iter().any(|diagnostic| {
-                diagnostic.kind == DiagnosticKind::PageTooLong
-                    && diagnostic.file == warning.file
-                    && diagnostic.line == warning.line
-                    && diagnostic.column == warning.column
-            })
-        });
+        let warnings = build_page_warnings(&self.guide, self.game(), build);
         if !warnings.is_empty() {
             self.notices.push(UiNotice::new(
                 KEY,

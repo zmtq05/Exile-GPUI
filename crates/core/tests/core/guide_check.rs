@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use exile_core::acquire::{AcquireLine, BuildPlan, Source};
 use exile_core::datapack::DataPack;
 use exile_core::game::Game;
-use exile_core::guide::check::{check, check_with_build};
+use exile_core::guide::check::{build_page_warnings, check, check_with_build};
 use exile_core::guide::view::{Guide, guide_files_in, read_guide_files};
 use exile_core::{Diagnostic, DiagnosticKind};
 
@@ -486,6 +486,7 @@ id = "last"
     assert_eq!(warning.kind, DiagnosticKind::PageTooLong);
     assert_eq!(warning.line, line_containing(&text, "id = \"x\""));
     assert!(warning.message.contains("10줄"), "{warning:?}");
+    assert_eq!(build_page_warnings(&guide, Game::Poe1, &build), diagnostics);
 
     build.lines_by_offer.insert(
         "a1q1".into(),
@@ -496,6 +497,69 @@ id = "last"
         }],
     );
     assert!(check_with_build(&guide, &pack, &build).is_empty());
+    assert!(build_page_warnings(&guide, Game::Poe1, &build).is_empty());
+}
+
+#[test]
+fn build_warnings_follow_the_first_visible_step_even_if_the_page_stays() {
+    let text = doc(
+        "3.29",
+        r#"text = "기본 안내"
+when = { optionals = false }
+
+[[section.page.step]]
+id = "reward"
+text = "젬 선택"
+when = { optionals = true }
+optional = true
+reward_offers = ["a1q1"]
+
+[[section.page.step]]
+id = "after"
+text = "이동"
+sub = ["a", "b", "c", "d", "e", "f", "g", "h"]"#,
+    );
+    let mut guide = inline(&text);
+    let build = BuildPlan::default();
+    let warnings = build_page_warnings(&guide, Game::Poe1, &build);
+    let [warning] = warnings.as_slice() else {
+        panic!("{warnings:?}");
+    };
+    assert_eq!(warning.line, line_containing(&text, "id = \"after\""));
+    assert!(warning.message.contains("9줄"));
+    assert!(warning.message.contains("optionals=true"));
+    assert!(check_with_build(&guide, &pack(), &build).contains(warning));
+
+    // 항상 첫 단계가 보이면 선택 보상을 건너뛰어도 원래 경고 위치와 같다.
+    guide.files[0].sections[0].pages[0].steps[0].when.optionals = None;
+    assert!(build_page_warnings(&guide, Game::Poe1, &build).is_empty());
+}
+
+#[test]
+fn build_warnings_match_full_check_order_and_deduplication_on_broken_copies() {
+    let text = doc(
+        "3.29",
+        r#"text = "젬 선택"
+optional = true
+reward_offers = ["a1q1"]
+
+[[section.page.step]]
+id = "after"
+text = "{@unknown}"
+sub = ["a", "b", "c", "d", "e", "f", "g", "h"]"#,
+    );
+    let mut guide = inline(&text);
+    let mut other = guide.files[0].clone();
+    other.path = "mem/copy/act-1.toml".into();
+    guide.files.insert(0, other.clone());
+    guide.files.push(other);
+    let build = BuildPlan::default();
+    let expected: Vec<_> = check_with_build(&guide, &pack(), &build)
+        .into_iter()
+        .filter(|d| d.kind == DiagnosticKind::PageTooLong)
+        .collect();
+    assert_eq!(expected.len(), 2);
+    assert_eq!(build_page_warnings(&guide, Game::Poe1, &build), expected);
 }
 
 #[test]
