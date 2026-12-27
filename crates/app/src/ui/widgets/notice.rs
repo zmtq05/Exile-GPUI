@@ -210,6 +210,29 @@ pub(crate) fn settings_notice(
         .child(div().flex_1().min_w_0().child(keep_all(text.as_ref())))
 }
 
+#[derive(gpui::IntoElement)]
+struct FieldMessageBody {
+    content: Div,
+    full: SharedString,
+}
+
+impl RenderOnce for FieldMessageBody {
+    fn render(self, window: &mut Window, cx: &mut gpui::App) -> impl IntoElement {
+        // GPUI는 포인터를 옮길 때까지 열린 툴팁을 재사용한다. 같은 칸의 본문과 함께 갱신한다.
+        let tooltip = window.use_state(cx, |_, _| FieldMessageTooltip(self.full.clone()));
+        tooltip.update(cx, |tip, _| tip.0 = self.full);
+        div()
+            .id("field-message-body")
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .justify_end()
+            .child(self.content)
+            .tooltip(move |_, _| tooltip.clone().into())
+    }
+}
+
 struct FieldMessageTooltip(SharedString);
 
 impl gpui::Render for FieldMessageTooltip {
@@ -332,8 +355,7 @@ fn field_message(
         .text_size(theme.px(TEXT_SUB, scale))
         .line_height(theme.px(16., scale))
         .text_color(look.text)
-        .child(content)
-        .tooltip(move |_, cx| cx.new(|_| FieldMessageTooltip(full.clone())).into())
+        .child(FieldMessageBody { content, full })
 }
 
 #[cfg(test)]

@@ -2009,6 +2009,24 @@ fn pack_waits_for_the_app_with_one_cancel_button(app: &mut TestAppContext) {
         cx.debug_bounds("settings-field-message-tooltip:대기 중 (앱 업데이트 후 확인)")
             .is_some()
     );
+    settings.update(cx, |model, cx| {
+        model.set_app_state(AppUpdateState::UpToDate);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("settings-field-message-tooltip:대기 중 (앱 업데이트 후 확인)")
+            .is_none()
+    );
+    assert!(
+        cx.debug_bounds("settings-field-message-tooltip:새 데이터 팩 확인 중")
+            .is_some()
+    );
+    settings.update(cx, |model, cx| {
+        model.set_app_state(AppUpdateState::Checking);
+        cx.notify();
+    });
+    cx.run_until_parked();
     click(cx, app_cancel);
     assert!(cancelled.requested());
 
