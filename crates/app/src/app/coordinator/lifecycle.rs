@@ -323,13 +323,6 @@ impl Coordinator {
             let prev_font_sizes = self.windows.font_sizes;
             let font_sizes = cx.update(|cx| cx.global::<theme::Theme>().font_sizes());
             self.windows.font_sizes = font_sizes;
-            let guide_font = font_sizes.of(OverlayKind::Guide);
-            let rows = self.model.read_with(cx, |m, _| m.session.occupied_slots());
-            let key = (guide_font, rows);
-            if select_size_key != Some(key) {
-                self.windows.select_size = guide_select::physical_size(guide_font, rows);
-                select_size_key = Some(key);
-            }
             let prev_guide_size = self.windows.guide_size;
             let prev_debug_height = self.windows.debug_height;
             self.poll_fallback_foreground(cx);
@@ -409,6 +402,15 @@ impl Coordinator {
             }
             self.sync_lab(cx);
             guide_client_changed |= self.poll_movers(cx);
+            let guide_font = font_sizes.of(OverlayKind::Guide);
+            let (rows, paused) = self.model.read_with(cx, |m, _| {
+                (m.session.occupied_slots(), m.session.guide_paused())
+            });
+            let key = (guide_font, rows, paused);
+            if select_size_key != Some(key) {
+                self.windows.select_size = guide_select::physical_size(guide_font, rows, paused);
+                select_size_key = Some(key);
+            }
             let (next_fade_check, item_menu_waiting) = self.sync_panels(
                 cx,
                 prev_select_size,
