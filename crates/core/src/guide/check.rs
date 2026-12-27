@@ -8,12 +8,23 @@ use super::view::{self, Guide, act_number};
 use crate::acquire::BuildPlan;
 use crate::datapack::{DataPack, Names};
 use crate::game::Game;
-use crate::ids::{OfferId, TypedRef};
+use crate::ids::{AreaId, OfferId, QuestId, TypedRef};
 use crate::patch::PatchVersion;
 use crate::{Diagnostic, DiagnosticKind};
 
 /// 단계와 `sub`만 포함하는 페이지당 가이드 파일 줄 상한.
 pub const MAX_PAGE_GUIDE_LINES: usize = 8;
+
+#[derive(PartialEq, Eq, Hash)]
+enum Missing<'a> {
+    Area(&'a AreaId),
+    Quest(&'a QuestId),
+    Offer(&'a OfferId),
+    // refs 원문에는 종류까지 들어 있다.
+    Reference(&'a str),
+}
+
+type FirstDiagnostic<'a> = HashMap<Missing<'a>, usize>;
 
 struct Sink<'a> {
     file: &'a GuideFile,
@@ -21,6 +32,29 @@ struct Sink<'a> {
 }
 
 impl Sink<'_> {
+    fn unknown<'a>(
+        &mut self,
+        first: &mut FirstDiagnostic<'a>,
+        key: Missing<'a>,
+        path: &str,
+        message: String,
+        find: impl FnOnce() -> Vec<String>,
+    ) {
+        // 검사 중에는 진단을 추가만 하므로 추천을 따로 저장할 필요가 없다.
+        // 서로 다른 오타가 많아도 색인은 한정된 수의 위치만 기억한다.
+        const LIMIT: usize = 128;
+        let suggestions = if let Some(&index) = first.get(&key) {
+            self.out[index].suggestions.clone()
+        } else {
+            if first.len() == LIMIT {
+                first.clear();
+            }
+            first.insert(key, self.out.len());
+            find()
+        };
+        self.push(path, DiagnosticKind::UnknownId, message, suggestions);
+    }
+
     fn push(
         &mut self,
         path: &str,
@@ -107,7 +141,13 @@ fn candidates<'a>(names: &'a Names, r: &TypedRef) -> Vec<(&'a str, &'a str, &'a 
     }
 }
 
-fn check_step(sink: &mut Sink<'_>, base: &str, step: &Step, pack: &DataPack) {
+fn check_step<'a>(
+    sink: &mut Sink<'_>,
+    first: &mut FirstDiagnostic<'a>,
+    base: &str,
+    step: &'a Step,
+    pack: &DataPack,
+) {
     let names = &pack.names;
 
     if step.id.as_str().is_empty() {
@@ -138,18 +178,20 @@ fn check_step(sink: &mut Sink<'_>, base: &str, step: &Step, pack: &DataPack) {
     if let Some(quest) = &step.quest
         && !names.quests.contains_key(quest)
     {
-        let hint = suggest(
-            quest.as_str(),
-            names
-                .quests
-                .iter()
-                .map(|(i, e)| (i.as_str(), &*e.en, &*e.ko)),
-        );
-        sink.push(
+        sink.unknown(
+            first,
+            Missing::Quest(quest),
             &format!("{base}.quest"),
-            DiagnosticKind::UnknownId,
             "알 수 없는 퀘스트 Id입니다".into(),
-            hint,
+            || {
+                suggest(
+                    quest.as_str(),
+                    names
+                        .quests
+                        .iter()
+                        .map(|(i, e)| (i.as_str(), &*e.en, &*e.ko)),
+                )
+            },
         );
     }
 
@@ -165,24 +207,21 @@ fn check_step(sink: &mut Sink<'_>, base: &str, step: &Step, pack: &DataPack) {
             continue;
         }
         if !pack.quest_rewards.offers.contains_key(offer) {
-            let rows: Vec<(&str, &str, &str)> = pack
-                .quest_rewards
-                .offers
-                .iter()
-                .map(|(i, o): (&OfferId, _)| {
-                    let (en, ko) = names
-                        .quests
-                        .get(&o.quest)
-                        .map_or((i.as_str(), i.as_str()), |q| (&*q.en, &*q.ko));
-                    (i.as_str(), en, ko)
-                })
-                .collect();
-            let hint = suggest(offer.as_str(), rows.into_iter());
-            sink.push(
+            sink.unknown(
+                first,
+                Missing::Offer(offer),
                 &format!("{base}.reward_offers[{n}]"),
-                DiagnosticKind::UnknownId,
                 "알 수 없는 보상 제안 Id입니다".into(),
-                hint,
+                || {
+                    let rows = pack.quest_rewards.offers.iter().map(|(i, o)| {
+                        let (en, ko) = names
+                            .quests
+                            .get(&o.quest)
+                            .map_or((i.as_str(), i.as_str()), |q| (&*q.en, &*q.ko));
+                        (i.as_str(), en, ko)
+                    });
+                    suggest(offer.as_str(), rows)
+                },
             );
         }
     }
@@ -197,12 +236,12 @@ fn check_step(sink: &mut Sink<'_>, base: &str, step: &Step, pack: &DataPack) {
                 Vec::new(),
             ),
             Ok(r) if !names.contains(&r) => {
-                let hint = suggest(r.id(), candidates(names, &r).into_iter());
-                sink.push(
+                sink.unknown(
+                    first,
+                    Missing::Reference(value),
                     &path,
-                    DiagnosticKind::UnknownId,
                     format!("알 수 없는 {} Id입니다", r.kind()),
-                    hint,
+                    || suggest(r.id(), candidates(names, &r).into_iter()),
                 );
             }
             Ok(_) => {}
@@ -296,7 +335,13 @@ fn check_step(sink: &mut Sink<'_>, base: &str, step: &Step, pack: &DataPack) {
     }
 }
 
-fn check_page(sink: &mut Sink<'_>, base: &str, page: &Page, names: &Names) {
+fn check_page<'a>(
+    sink: &mut Sink<'_>,
+    first: &mut FirstDiagnostic<'a>,
+    base: &str,
+    page: &'a Page,
+    names: &Names,
+) {
     if page.steps.is_empty() {
         sink.push(
             &format!("{base}.area"),
@@ -306,18 +351,20 @@ fn check_page(sink: &mut Sink<'_>, base: &str, page: &Page, names: &Names) {
         );
     }
     if !names.areas.contains_key(&page.area) {
-        let hint = suggest(
-            page.area.as_str(),
-            names
-                .areas
-                .iter()
-                .map(|(i, e)| (i.as_str(), &*e.en, &*e.ko)),
-        );
-        sink.push(
+        sink.unknown(
+            first,
+            Missing::Area(&page.area),
             &format!("{base}.area"),
-            DiagnosticKind::UnknownId,
             "알 수 없는 지역 Id입니다".into(),
-            hint,
+            || {
+                suggest(
+                    page.area.as_str(),
+                    names
+                        .areas
+                        .iter()
+                        .map(|(i, e)| (i.as_str(), &*e.en, &*e.ko)),
+                )
+            },
         );
     }
 }
@@ -452,6 +499,7 @@ pub(super) fn check_impl(
     let combo_count = combos.clone().count();
     let mut acts: HashSet<u8> = HashSet::new();
     let mut step_ids: HashMap<&str, (&GuideFile, u32)> = HashMap::new();
+    let mut suggestions = FirstDiagnostic::new();
 
     // 중복 오류가 사용자 사본을 가리키도록 검사할 때만 팩 원본을 먼저 본다.
     let pack_guide = pack.dir.join("guide");
@@ -540,7 +588,7 @@ pub(super) fn check_impl(
             }
             for (p, page) in section.pages.iter().enumerate() {
                 let pbase = format!("{sbase}.page[{p}]");
-                check_page(&mut sink, &pbase, page, &pack.names);
+                check_page(&mut sink, &mut suggestions, &pbase, page, &pack.names);
                 for (t, step) in page.steps.iter().enumerate() {
                     let base = format!("{pbase}.step[{t}]");
                     let here = file
@@ -572,7 +620,7 @@ pub(super) fn check_impl(
                             step_ids.insert(step.id.as_str(), (file, here));
                         }
                     }
-                    check_step(&mut sink, &base, step, pack);
+                    check_step(&mut sink, &mut suggestions, &base, step, pack);
                 }
             }
         }
