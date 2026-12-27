@@ -366,16 +366,6 @@ impl OverlayScroll {
         self
     }
 
-    pub(crate) fn with_footer(self, footer: OverlayFooter, theme: &Theme, scale: f32) -> Div {
-        div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .child(build_scroll_body(self, theme, scale))
-            .child(footer.0)
-    }
-
     pub(crate) fn bottom(mut self, bottom: impl IntoElement) -> Self {
         self.bottom = Some(bottom.into_any_element());
         self
@@ -405,6 +395,16 @@ pub(crate) enum OverlayBody {
 pub(crate) struct OverlayFooter(Div);
 
 impl OverlayFooter {
+    pub(crate) fn with_body(self, body: Div) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .child(body)
+            .child(self.0)
+    }
+
     pub(crate) fn row(theme: &Theme, scale: f32, build: impl FnOnce(Div) -> Div) -> Self {
         let base = div()
             .w_full()
