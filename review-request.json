@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "79f8591f565757456c8f07a50de7d9f5",
-  "pr_number": 401,
-  "head_sha": "92b52be66771ec1b64740156e7c577aaf217a2de",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `92b52be`\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다. 캐시 무효화와 기존 이름 매칭·시세 만료 동작의 보존을 확인했습니다. 벤치마크 속도 향상 배수는 독립 재현하지 않았습니다.",
+  "request_id": "8cd7465752aaa0169081e302b73becd6",
+  "pr_number": 402,
+  "head_sha": "4c65aaffcc9ce5844fe7c7f576cc85dc86a63801",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `4c65aaf`\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다. 경고 발생 조건과 기존 경고의 표시 순서 및 중복 제거 동작이 유지되는 것을 확인했습니다. 벤치마크 속도 향상 배수는 독립 재현하지 않았습니다.",
   "comments": []
 }
