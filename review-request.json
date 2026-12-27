@@ -1,9 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "2fcbe33248299d7c886813e36ed86ffb",
+  "request_id": "5e243b389ce6c942022cae9fdd02bb64",
   "pr_number": 371,
-  "head_sha": "56b46dc95034d407deedd47fc50918c9d4e36507",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `56b46dc`\n\n이전 P3 지적은 미해결입니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
-  "comments": []
+  "head_sha": "ff9e0954ffb279fc0def178ecee111487a78863d",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `ff9e095`\n\n이전 지적 1건 해결. 독립 리뷰어 두 명이 검토했으며 신규 P3 지적 1건입니다.",
+  "comments": [
+    {
+      "path": "crates/app/src/ui/settings_edit/search/render/tree.rs",
+      "line": 301,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  미선택 목록의 보정 버튼이 커서를 올리면 사라집니다**\n\n다른 정규식 목록을 선택한 상태에서 보정 가능한 목록의 버튼에 커서를 올리면, 새 버튼 영역이 부모 행의 마우스 감지를 차단합니다. 부모 행에 커서가 있다는 조건이 해제되어 버튼은 투명해지지만 클릭 영역은 남으므로, 보이지 않는 버튼을 눌러 보정을 시작할 수 있습니다."
+    }
+  ]
 }
