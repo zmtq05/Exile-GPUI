@@ -676,7 +676,11 @@ fn edit_settings_text(
     if let Some(old) = original {
         use super::SettingKey::*;
         for keys in [
-            &[RuneNinjaColorHigh, RuneNinjaColorStack, RuneNinjaColorUnknown][..],
+            &[
+                RuneNinjaColorHigh,
+                RuneNinjaColorStack,
+                RuneNinjaColorUnknown,
+            ][..],
             &[
                 StashNinjaTextColor,
                 StashNinjaBackgroundColor,
