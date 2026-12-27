@@ -1073,6 +1073,8 @@ impl Render for AlarmView {
                     ))
                 },
             );
+        // 게임 창이 알람 창보다 좁으면 긴 시각과 두 상태가 이름을 밀어내지 않게 한다.
+        let stack_alarm = window.viewport_size().width < theme.px(360., scale);
         let running = data.clock.active().iter().map(|alarm| {
             let id = alarm.id;
             let reading = alarm.reading(now);
@@ -1109,6 +1111,9 @@ impl Render for AlarmView {
                 .flex_shrink_0()
                 .items_center()
                 .gap(theme.px(10., scale))
+                .when(stack_alarm, |row| {
+                    row.flex_wrap().gap_y(theme.px(4., scale))
+                })
                 .px(theme.px(10., scale))
                 .py(theme.px(6., scale))
                 .rounded(theme.radius(theme::Radius::Control, scale))
@@ -1117,7 +1122,11 @@ impl Render for AlarmView {
                 .debug_selector(move || format!("alarm-row-{id}"))
                 .child(
                     div()
-                        .flex_1()
+                        .when_else(
+                            stack_alarm,
+                            |label| label.w_full().flex_none(),
+                            |label| label.flex_1(),
+                        )
                         .min_w_0()
                         .flex()
                         .items_center()
@@ -1145,6 +1154,7 @@ impl Render for AlarmView {
                 .child(
                     div()
                         .flex_shrink_0()
+                        .when(stack_alarm, |time| time.mr_auto())
                         .text_size(theme.px(theme::TEXT_HEAD, scale))
                         .font_weight(FontWeight::BOLD)
                         .text_color(time_color)
@@ -1257,7 +1267,7 @@ impl Render for AlarmView {
                 div()
                     .flex_1()
                     // 제목과 알람 한 줄은 늘 보인다.
-                    .min_h(theme.px(80., scale))
+                    .min_h(theme.px(if stack_alarm && active > 0 { 112. } else { 80. }, scale))
                     .mt(theme.px(2., scale))
                     .pt(theme.px(6., scale))
                     .border_t(theme::border_width(scale))

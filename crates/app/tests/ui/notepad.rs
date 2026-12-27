@@ -513,6 +513,70 @@ fn long_alarm_names_leave_both_states_visible_after_pausing() {
 }
 
 #[test]
+fn large_alarm_text_keeps_the_name_states_and_time_separate_in_a_narrow_window() {
+    use exile_core::notepad::{AlarmKind, MAX_ALARM_SECS};
+
+    let mut app = app();
+    app.update(|cx| cx.global_mut::<Theme>().font_size = 48);
+    let model = app.new(|_| {
+        let mut model = QolModel::default();
+        let now = std::time::Instant::now();
+        let id = model
+            .clock
+            .restart(
+                now,
+                AlarmKind::Countdown {
+                    total_secs: MAX_ALARM_SECS,
+                    repeat: true,
+                },
+                "보스 패턴 쿨타임 확인용 아주 긴 타이머01".into(),
+            )
+            .unwrap();
+        assert!(model.clock.toggle_pause(id, now));
+        model
+    });
+    let (_, cx) = app.add_window_view(move |_, cx| AlarmView::new(model, cx));
+    cx.simulate_scale_factor_change(1.);
+    for (width, height) in [(1024., 768.), (1280., 720.)] {
+        cx.simulate_resize(size(px(width), px(height)));
+        cx.run_until_parked();
+        cx.simulate_event(ScrollEvent {
+            position: point(px(200.), px(220.)),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-5000.))),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+        let row = cx.debug_bounds("alarm-row-1").unwrap();
+        let list = cx.debug_bounds("alarm-list").unwrap();
+        assert!(list.size.height >= row.size.height, "{list:?} {row:?}");
+        assert!(row.bottom() <= px(height) && row.top() >= px(0.), "{row:?}");
+        let parts = [
+            "alarm-label-1:보스 패턴 쿨타임 확인용 아주 긴 타이머01",
+            "alarm-state-1:반복",
+            "alarm-state-1:일시정지",
+            "alarm-time-1:12:00:00",
+            "alarm-pause-1",
+            "alarm-cancel-1",
+        ]
+        .map(|id| cx.debug_bounds(id).unwrap());
+        for (index, part) in parts.iter().enumerate() {
+            assert!(
+                part.left() >= row.left() && part.right() <= row.right(),
+                "{parts:?}"
+            );
+            assert!(
+                part.top() >= row.top() && part.bottom() <= row.bottom(),
+                "{parts:?}"
+            );
+            for other in &parts[..index] {
+                assert!(!part.intersects(other), "{parts:?}");
+            }
+        }
+        assert!(parts[0].size.width >= px(48.), "{parts:?}");
+    }
+}
+
+#[test]
 fn a_running_countdown_pauses_and_resumes_from_its_row() {
     use exile_core::notepad::Reading;
 
