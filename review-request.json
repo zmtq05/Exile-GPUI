@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "8c5bcd7f75958f77528e7cda0d4a57d6",
-  "pr_number": 373,
-  "head_sha": "fc2656b82e92b560df5c12e774ddb5061a119886",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `fc2656b`\n\n이전 수정이 유지됐고 동일 키 이름을 공유하는 키의 해제 과정에서 반복 입력 차단이 풀리는 문제도 수정됐습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
+  "request_id": "ddc6b8ff71e31e9b853652a5956b24ad",
+  "pr_number": 375,
+  "head_sha": "0fc4b18a5a1e3ac31556d6b4d2736b9e6fecc3ad",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `0fc4b18`\n\n이전 지적이 해결됐습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
   "comments": []
 }
