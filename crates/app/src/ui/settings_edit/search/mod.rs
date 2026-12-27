@@ -204,6 +204,9 @@ struct ReadyState {
     /// 저장을 맡긴 마지막 목록. 저장하지 못했으면 `saved`와 같다.
     submitted: Arc<SearchStrings>,
     draft: SearchStrings,
+    /// 현재 프레임의 표시 전용 검사 결과. 저장할 때는 초안을 직접 검사한다.
+    render_issues: Vec<exile_core::search_strings::Issue>,
+    render_composing: bool,
     disk: Option<Vec<u8>>,
     drops_comments: bool,
     selected_list: Option<usize>,
@@ -264,6 +267,8 @@ impl ReadyState {
         let opened = Arc::new(loaded.clone());
         let mut ready = Self {
             draft: loaded,
+            render_issues: Vec::new(),
+            render_composing: false,
             saved: opened.clone(),
             submitted: opened.clone(),
             opened,

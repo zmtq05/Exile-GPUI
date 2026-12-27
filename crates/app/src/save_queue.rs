@@ -13,6 +13,7 @@ use exile_core::{
         MAP_RUNS_CSV_HEADER, MapRunChanges, MapRunKey, apply_map_run_notes, map_run_row,
         parse_all_map_runs_csv,
     },
+    notepad::NotepadStore,
     state::store::{
         ConditionalSave, StoreError, recover_backup_if_missing, save_atomic_bytes,
         save_atomic_if_matches,
@@ -167,6 +168,7 @@ impl CsvBatch {
 
 enum Operation {
     Write(Vec<u8>),
+    Notepad(NotepadStore),
     AppendCsv(CsvBatch),
     Remove,
 }
@@ -323,7 +325,7 @@ impl Operation {
                 earlier.append_newer(later);
                 Self::AppendCsv(earlier)
             }
-            (Self::AppendCsv(_) | Self::Write(_) | Self::Remove, newer) => newer,
+            (Self::AppendCsv(_) | Self::Write(_) | Self::Notepad(_) | Self::Remove, newer) => newer,
         }
     }
 }
@@ -377,18 +379,22 @@ impl SaveQueue {
         let files = Arc::clone(&pending);
         let (ready, paths) = async_channel::unbounded::<PathBuf>();
         let worker = thread::spawn(move || {
-            let mut save = |path: &Path, generation, mut operation: Operation| {
-                let mut retry = false;
-                let result = match &mut operation {
-                    Operation::Write(bytes) => write(path, bytes).map_err(|_| {
-                        retry = true;
+            let mut save = |path: &Path, generation, operation: Operation| {
+                let mut retry = None;
+                let mut write_snapshot = |bytes: Vec<u8>| {
+                    write(path, &bytes).map_err(|_| {
+                        retry = Some(Operation::Write(bytes));
                         "파일 저장 실패".into()
-                    }),
-                    Operation::AppendCsv(batch) => match append_csv(path, batch) {
+                    })
+                };
+                let result = match operation {
+                    Operation::Write(bytes) => write_snapshot(bytes),
+                    Operation::Notepad(notes) => write_snapshot(notes.into_file_bytes()),
+                    Operation::AppendCsv(mut batch) => match append_csv(path, &mut batch) {
                         Ok(0) => Ok(()),
                         Ok(_) => Err(CSV_EDIT_SKIPPED.into()),
                         Err(_) => {
-                            retry = true;
+                            retry = Some(Operation::AppendCsv(batch));
                             Err("CSV 기록 실패".into())
                         }
                     },
@@ -396,7 +402,7 @@ impl SaveQueue {
                         Ok(()) => Ok(()),
                         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
                         Err(_) => {
-                            retry = true;
+                            retry = Some(Operation::Remove);
                             Err("파일 삭제 실패".into())
                         }
                     },
@@ -406,7 +412,7 @@ impl SaveQueue {
                     generation,
                     result,
                 });
-                retry.then_some(operation)
+                retry
             };
 
             // 실패한 작업은 이 스레드만 소유한다. 같은 경로에 새 요청이 오거나 종료할 때 다시 시도한다.
@@ -446,6 +452,10 @@ impl SaveQueue {
     /// Returns this path's monotonically increasing generation, starting at 1.
     pub fn request(&self, path: PathBuf, bytes: Vec<u8>) -> u64 {
         self.enqueue(path, Operation::Write(bytes))
+    }
+
+    pub(crate) fn save_notepad(&self, path: PathBuf, notes: NotepadStore) -> u64 {
+        self.enqueue(path, Operation::Notepad(notes))
     }
 
     pub(crate) fn append_csv(&self, path: PathBuf, csv: CampaignCsv) {

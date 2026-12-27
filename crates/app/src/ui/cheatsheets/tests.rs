@@ -161,7 +161,8 @@ fn queued_digit_cannot_select_a_new_image_after_pasting_reorders_the_tabs() {
         .handle()
         .update(&mut cx, |view, _, cx| {
             assert_eq!(view.user_sheets[1].name, "붙여넣기 03");
-            view.show_pasted(&saved, scan_user_sheets(dir.path()), cx);
+            let sheets = scan_user_sheets(dir.path());
+            view.show_pasted(&saved, sheets, view.selection_revision, cx);
             assert_eq!(view.user_sheets[1].name, "붙여넣기 02");
             view.user_digits()
         })
@@ -248,6 +249,19 @@ fn unmeasurable_move_clears_the_cheatsheet_digit_area() {
 }
 
 #[test]
+fn incomplete_directory_listing_is_only_usable_for_the_overlay() {
+    let dir = tempfile::tempdir().unwrap();
+    save_fixture(dir.path(), "a.png");
+    let entries = || {
+        std::iter::once(Err(std::io::Error::other("목록 읽기 실패")))
+            .chain(fs::read_dir(dir.path()).unwrap())
+    };
+    assert!(collect_user_sheets(entries(), SheetScan::Complete).is_err());
+    let visible = collect_user_sheets(entries(), SheetScan::BestEffort).unwrap();
+    assert_eq!(visible[0].name, "a");
+}
+
+#[test]
 fn builtin_paints_before_user_scan_and_keeps_its_tab_and_filter() {
     let dir = tempfile::tempdir().unwrap();
     save_fixture(dir.path(), "b.png");
@@ -301,19 +315,64 @@ fn leaving_a_user_sheet_releases_its_image_from_the_atlas() {
     }
 }
 
+fn clipboard_picture() -> Result<Option<ClipboardImage>, String> {
+    Ok(Some(ClipboardImage {
+        width: 4,
+        height: 2,
+        rgba: [200, 100, 50, 255].repeat(8),
+    }))
+}
+
+#[gpui::test]
+fn late_paste_adds_the_tab_without_interrupting_a_new_search(app: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (view, cx, _release) = open_with_initial_scan(app, dir.path().into(), clipboard_picture);
+    let id = view.update(cx, |view, cx| {
+        view.paste(cx);
+        view.select_tab(SheetTab::Betrayal, cx);
+        let id = view.start_typing(cx).unwrap();
+        view.type_key(id, TextKey::Char('e'), cx);
+        id
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("cheat-sheet-user-tab-0").is_some());
+    assert!(cx.debug_bounds("cheatsheet-search").is_some());
+    cx.read(|cx| {
+        let view = view.read(cx);
+        assert_eq!(view.active_tab(), SheetTab::Betrayal);
+        assert_eq!(view.typing(), Some(id));
+        assert!(!view.search.is_empty());
+    });
+}
+
+#[gpui::test]
+fn late_paste_keeps_the_chosen_image_when_its_tab_moves(app: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    save_fixture(dir.path(), "붙여넣기 02.png");
+    let (view, cx, release) = open_with_initial_scan(app, dir.path().into(), clipboard_picture);
+    assert!(release.try_send(scan_user_sheets(dir.path())).is_ok());
+    cx.run_until_parked();
+    view.update(cx, |view, cx| {
+        view.paste(cx);
+        view.select_user_digit(0, cx);
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("cheat-sheet-user-tab-1").is_some());
+    assert!(
+        cx.debug_bounds("cheatsheet-user-file:붙여넣기 02.png")
+            .is_some()
+    );
+    assert!(cx.debug_bounds("cheatsheet-user-image").is_some());
+}
+
 #[test]
 fn successful_paste_wins_over_the_pending_initial_scan() {
     let dir = tempfile::tempdir().unwrap();
     save_fixture(dir.path(), "a.png");
     let older_sheets = scan_user_sheets(dir.path());
     let mut app = TestAppContext::single();
-    let (view, cx, release) = open_with_initial_scan(&mut app, dir.path().into(), || {
-        Ok(Some(ClipboardImage {
-            width: 4,
-            height: 2,
-            rgba: [200, 100, 50, 255].repeat(8),
-        }))
-    });
+    let (view, cx, release) =
+        open_with_initial_scan(&mut app, dir.path().into(), clipboard_picture);
 
     click(cx, "cheat-sheet-paste");
     let _ = release.try_send(older_sheets);
@@ -328,6 +387,26 @@ fn successful_paste_wins_over_the_pending_initial_scan() {
         cx.read(|cx| view.read(cx).active_tab()),
         SheetTab::VendorRecipes
     );
+}
+
+#[test]
+fn missing_paste_in_the_new_listing_keeps_the_visible_picture() {
+    let dir = tempfile::tempdir().unwrap();
+    save_fixture(dir.path(), "a.png");
+    let mut app = TestAppContext::single();
+    let (view, cx, release) = open_with_initial_scan(&mut app, dir.path().into(), || Ok(None));
+    assert!(release.try_send(scan_user_sheets(dir.path())).is_ok());
+    cx.run_until_parked();
+    click(cx, "cheat-sheet-user-tab-0");
+    let saved = dir.path().join("붙여넣기 01.png");
+    view.update(cx, |view, cx| {
+        view.show_pasted(&saved, Vec::new(), view.selection_revision, cx);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("cheatsheet-user-file:a.png").is_some());
+    assert!(cx.debug_bounds("cheatsheet-user-image").is_some());
+    assert!(cx.debug_bounds("overlay-message").is_some());
 }
 
 #[test]

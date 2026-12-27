@@ -22,6 +22,28 @@ fn finder_arrows_open_the_selected_result_and_reset_on_a_new_query() {
 }
 
 #[test]
+fn finder_enter_after_replacing_the_query_opens_the_new_first_result() {
+    let (mut o, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    o.cx.simulate_keystrokes("ctrl-f");
+    o.cx.simulate_input("ui.overlay");
+    o.cx.simulate_keystrokes("down ctrl-a");
+    assert!(o.shows("settings-finder-index:2/2"));
+    let input = o
+        .view
+        .read_with(o.cx, |view, _| view.rendered_text_input().unwrap().clone());
+    o.cx.update(|window, cx| {
+        input.update(cx, |input, cx| {
+            input.replace_text_in_range(None, "테마", window, cx);
+        });
+        window.dispatch_keystroke(key("enter"), cx);
+    });
+    o.cx.run_until_parked();
+    assert!(o.shows("settings-theme-carbon"));
+    assert!(!o.shows("settings-finder-results"));
+    assert!(o.changes.borrow().is_empty());
+}
+
+#[test]
 fn finder_arrows_do_not_select_while_composing() {
     let (o, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
     o.cx.simulate_keystrokes("ctrl-f");

@@ -704,7 +704,12 @@ impl Render for SettingsWindow {
         {
             window.request_animation_frame();
         }
-        self.update_search_focus(window, cx);
+        let finding = self.is_finding(cx);
+        let show_search = !finding && self.section.get() == SettingsSection::SearchStrings;
+        if show_search {
+            self.update_search_focus(window, cx);
+            self.prepare_search_render(cx);
+        }
         let has_unsaved_edits = self.has_unsaved_edits(cx);
         self.close_armed &= has_unsaved_edits;
         self.restart_blocked = self.restart_blocked && self.blocks_external_restart(cx);
@@ -713,8 +718,6 @@ impl Render for SettingsWindow {
             self.message_band_height.set(px(0.));
         }
         self.drop_hidden_hold(page_message.as_ref());
-        let selected_section = self.section.get();
-        let finding = self.is_finding(cx);
         let content = if finding {
             self.finder_results(scale, page_message.is_some(), cx)
         } else {
@@ -725,7 +728,7 @@ impl Render for SettingsWindow {
             }
             page
         };
-        let footer = if !finding && selected_section == SettingsSection::SearchStrings {
+        let footer = if show_search {
             self.search_footer(scale, cx)
         } else {
             None
