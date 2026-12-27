@@ -247,6 +247,17 @@ impl SettingsWindow {
             }
             return;
         }
+        if layer.is_none()
+            && let LocalKey::Down { keystroke, .. } = key
+            && keystroke.modifiers == gpui::Modifiers::default()
+            && matches!(keystroke.key.as_str(), "up" | "down")
+            && self.finder.is_focused(window, cx)
+            && self.is_finding(cx)
+        {
+            cx.stop_propagation();
+            self.move_finder_selection(keystroke.key == "down", window, cx);
+            return;
+        }
         // 이 화면의 글쇠는 창이 먼저 받으므로, 끈 화면의 글쇠도 여기서 거른다.
         let search_page = self.section.get() == SettingsSection::SearchStrings
             && !self.is_finding(cx)

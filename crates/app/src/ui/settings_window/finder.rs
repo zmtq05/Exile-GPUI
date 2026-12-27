@@ -17,12 +17,13 @@ use crate::{
     ui::{
         text_input::{TextInput, TextInputEvent},
         theme::{self, Theme},
-        widgets::{self, Pressable as _},
+        widgets::{self, HintInput, Pressable as _},
     },
 };
 
 pub(super) struct Finder {
     pub(super) input: Entity<TextInput>,
+    selected: usize,
     scroll: ScrollHandle,
     _updates: Subscription,
     _submit: Subscription,
@@ -37,6 +38,7 @@ impl Finder {
             let query = input.read(cx).text();
             if query != last {
                 query.clone_into(&mut last);
+                this.finder.selected = 0;
                 this.finder.scroll.set_offset(point(px(0.), px(0.)));
             }
             window.refresh();
@@ -48,15 +50,17 @@ impl Finder {
                 TextInputEvent::Submit => {
                     if this.finder.is_focused(window, cx)
                         && this.is_finding(cx)
-                        && let Some(first) = matches(this.game(), this.finder.query(cx)).first()
+                        && let Some(row) =
+                            matches(this.game(), this.finder.query(cx)).get(this.finder.selected)
                     {
-                        this.open_hit(first.hit, window, cx);
+                        this.open_hit(row.hit, window, cx);
                     }
                 }
             },
         );
         Self {
             input,
+            selected: 0,
             scroll: ScrollHandle::new(),
             _updates: updates,
             _submit: submit,
@@ -273,6 +277,21 @@ impl SettingsWindow {
         !self.finder.query(cx).is_empty()
     }
 
+    pub(super) fn move_finder_selection(&mut self, down: bool, window: &mut Window, cx: &App) {
+        let count = matches(self.game(), self.finder.query(cx)).len();
+        if count == 0 {
+            return;
+        }
+        let selected = &mut self.finder.selected;
+        *selected = if down {
+            (*selected + 1).min(count - 1)
+        } else {
+            selected.saturating_sub(1)
+        };
+        self.finder.scroll.scroll_to_item(*selected);
+        window.refresh();
+    }
+
     pub(super) fn finder_bar(&self, window: &Window, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         let empty = self.finder.input.read(cx).text().is_empty();
@@ -369,74 +388,127 @@ impl SettingsWindow {
         let theme = cx.global::<Theme>();
         let game = self.game();
         let rows = matches(game, self.finder.query(cx));
-        let results = if rows.is_empty() {
-            div()
-                .px(theme.px(14., scale))
-                .text_color(theme.colors.muted_text)
-                .text_size(theme.px(theme::TEXT_SUB, scale))
-                .child("맞는 설정이 없습니다")
-        } else {
-            widgets::settings_box(theme, scale)
-                .p_0()
-                .children(rows.into_iter().map(|row| {
-                    let location = row.location(game);
-                    let ResultRow {
-                        hit,
-                        section,
-                        label,
-                    } = row;
-                    let id = match hit {
-                        Hit::Section(section) => ("finder-section", section as usize),
-                        Hit::Live(field) => ("finder-live", field as usize),
-                        Hit::Key(key) => ("finder-field", key as usize),
-                    };
-                    widgets::settings_choice(false, theme, scale)
-                        .flex_shrink_0()
-                        .min_h(theme.px(36., scale))
-                        .px(theme.px(14., scale))
-                        .gap(theme.px(10., scale))
-                        .hover(|style| style.bg(theme.colors.settings_control))
-                        .child(widgets::section_icon(section, theme.px(16., scale)))
-                        .child(div().flex_1().min_w_0().truncate().child(label))
-                        .child(
-                            div()
-                                .min_w_0()
-                                .max_w(gpui::relative(0.5))
-                                .truncate()
-                                .text_size(theme.px(theme::TEXT_SUB, scale))
-                                .text_color(theme.colors.muted_text)
-                                .child(location),
-                        )
-                        .debug_selector(move || match hit {
-                            Hit::Section(section) => {
-                                format!("settings-finder-section:{}", section.token())
-                            }
-                            Hit::Live(field) if section == SettingsSection::General => {
-                                format!("settings-finder-home:{field:?}")
-                            }
-                            Hit::Live(field) => format!("settings-finder-live:{field:?}"),
-                            Hit::Key(key) => format!("settings-finder-result:{key:?}"),
-                        })
-                        .pressable(
-                            id,
-                            true,
-                            cx.listener(move |this, _, window, cx| this.open_hit(hit, window, cx)),
-                        )
-                }))
-        };
-        let list = div()
-            .id("finder-list")
+        let total = rows.len();
+        let margin = theme.px(16., scale);
+        let page = div()
             .debug_selector(|| "settings-finder-results".into())
             .flex()
             .flex_col()
             .flex_1()
-            .px(theme.px(16., scale))
-            .pt(theme.px(2., scale))
-            .pb(self.page_bottom_padding(has_band, theme, scale))
-            .child(results);
-        widgets::scroll_area(list, &self.finder.scroll, "settings-finder", scale)
-            .flex_1()
             .min_h_0()
             .min_w_0()
+            .pt(theme.px(2., scale))
+            .pb(self.page_bottom_padding(has_band, theme, scale));
+        if rows.is_empty() {
+            return page.child(
+                widgets::settings_secondary("맞는 설정이 없습니다", theme, scale).mx(margin),
+            );
+        }
+        let current = self.finder.selected + 1;
+        let summary = div()
+            .flex()
+            .flex_shrink_0()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(theme.px(6., scale))
+            .mx(margin)
+            .mb(theme.px(8., scale))
+            .child(
+                widgets::settings_title("검색 결과", theme, scale)
+                    .flex()
+                    .items_center()
+                    .gap(theme.px(6., scale))
+                    .child(
+                        widgets::stable_fraction(current, total, total).debug_selector(move || {
+                            format!("settings-finder-index:{current}/{total}")
+                        }),
+                    ),
+            )
+            .child(
+                widgets::input_hint(
+                    None,
+                    &[
+                        (&[HintInput::Key("↑↓")], "선택"),
+                        (&[HintInput::Key("Enter")], "열기"),
+                        (&[HintInput::Key("ESC")], "취소"),
+                    ],
+                    theme,
+                    scale,
+                )
+                .flex_wrap(),
+            );
+        // scroll_to_item이 각 결과의 실제 영역을 알도록 목록 바로 아래에 행을 둔다.
+        let list = widgets::settings_box(theme, scale)
+            .id("finder-list")
+            .p_0()
+            .mx(margin)
+            .flex_initial()
+            .children(rows.into_iter().enumerate().map(|(index, row)| {
+                let selected = index == self.finder.selected;
+                let location = row.location(game);
+                let ResultRow {
+                    hit,
+                    section,
+                    label,
+                } = row;
+                let id = match hit {
+                    Hit::Section(section) => ("finder-section", section as usize),
+                    Hit::Live(field) => ("finder-live", field as usize),
+                    Hit::Key(key) => ("finder-field", key as usize),
+                };
+                widgets::settings_control_hover(
+                    widgets::settings_choice(selected, theme, scale),
+                    selected,
+                    theme,
+                )
+                .flex_shrink_0()
+                .min_h(theme.px(36., scale))
+                .px(theme.px(14., scale))
+                .gap(theme.px(10., scale))
+                .when(selected, |row| {
+                    row.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .rounded(theme.radius(theme::Radius::Control, scale))
+                            .border(theme::border_width(scale))
+                            .border_color(theme.colors.focus_border)
+                            .debug_selector(|| "settings-finder-current".into()),
+                    )
+                })
+                .child(widgets::section_icon(section, theme.px(16., scale)))
+                .child(div().flex_1().min_w_0().truncate().child(label))
+                .child(
+                    div()
+                        .min_w_0()
+                        .max_w(gpui::relative(0.5))
+                        .truncate()
+                        .text_size(theme.px(theme::TEXT_SUB, scale))
+                        .text_color(theme.colors.muted_text)
+                        .child(location),
+                )
+                .debug_selector(move || match hit {
+                    Hit::Section(section) => {
+                        format!("settings-finder-section:{}", section.token())
+                    }
+                    Hit::Live(field) if section == SettingsSection::General => {
+                        format!("settings-finder-home:{field:?}")
+                    }
+                    Hit::Live(field) => format!("settings-finder-live:{field:?}"),
+                    Hit::Key(key) => format!("settings-finder-result:{key:?}"),
+                })
+                .pressable(
+                    id,
+                    true,
+                    cx.listener(move |this, _, window, cx| this.open_hit(hit, window, cx)),
+                )
+            }));
+        page.child(summary).child(
+            widgets::scroll_area(list, &self.finder.scroll, "settings-finder", scale)
+                .flex_1()
+                .min_h_0()
+                .min_w_0(),
+        )
     }
 }
