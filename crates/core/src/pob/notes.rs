@@ -153,23 +153,19 @@ pub fn notes_text(xml: &[u8]) -> Option<String> {
 
 pub fn parse_notes(text: &str) -> Option<PobNotes> {
     let text: String = text.chars().take(MAX_NOTE_CHARS).collect();
-    let mut lines: Vec<NoteLine> = text
-        .replace("\r\n", "\n")
+    let text = text.replace("\r\n", "\n");
+    let lines = text
         .split(['\n', '\r'])
-        .map(|line| colored_spans(line.trim_end()))
-        .collect();
-    while lines
-        .first()
-        .is_some_and(|line| plain(line).trim().is_empty())
-    {
-        lines.remove(0);
-    }
-    if lines.is_empty() {
-        return None;
-    }
+        .map(str::trim_end)
+        .skip_while(|line| line.is_empty())
+        .map(colored_spans);
     let mut sections: Vec<NoteSection> = Vec::new();
     for line in lines {
-        let key = heading_key(&plain(&line));
+        let content = plain(&line);
+        if sections.is_empty() && content.trim().is_empty() {
+            continue;
+        }
+        let key = heading_key(&content);
         match sections.last_mut() {
             Some(section) if key.is_none() => section.lines.push(line),
             _ => sections.push(NoteSection {
@@ -187,7 +183,7 @@ pub fn parse_notes(text: &str) -> Option<PobNotes> {
             section.lines.pop();
         }
     }
-    Some(PobNotes { sections })
+    (!sections.is_empty()).then_some(PobNotes { sections })
 }
 
 pub(super) fn without_colors(text: &str) -> std::borrow::Cow<'_, str> {
@@ -348,6 +344,26 @@ fn heading_key(line: &str) -> Option<SectionKey> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn leading_color_codes_and_whitespace_leave_the_first_heading_in_place() {
+        let blanks = "\r\n ^2\t^7\r^x00aa00\n";
+        assert!(parse_notes(blanks).is_none());
+        let notes = parse_notes(&format!("{blanks}^4레벨 12^7\r\n\r\n내용\r^2^7\r\n")).unwrap();
+        assert_eq!(notes.sections.len(), 1);
+        let section = &notes.sections[0];
+        assert_eq!(section.key, Some(SectionKey::Level(12)));
+        assert_eq!(section.lines.len(), 3);
+        assert_eq!(section.lines[0][0].rgb, Some(0xff_ff00));
+        assert_eq!(section.lines[1][0].text, "");
+        assert_eq!(section.lines[2][0].text, "내용");
+    }
+
+    #[test]
+    fn leading_crlf_pairs_count_toward_the_character_limit() {
+        let blanks = "\r\n".repeat(MAX_NOTE_CHARS / 2 - 1);
+        assert_eq!(parse_notes(&format!("{blanks}가나다")), parse_notes("가나"));
+    }
 
     #[test]
     fn unordered_levels_select_the_last_heading_at_the_highest_reached_level() {
