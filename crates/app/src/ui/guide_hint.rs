@@ -19,7 +19,10 @@ use gpui::{
     SharedString, Styled, Window, div, img, prelude::*, px,
 };
 
-use crate::ui::theme::{self, Theme};
+use crate::ui::{
+    theme::{self, Theme},
+    widgets::{self, Pressable as _},
+};
 
 use crate::overlay::{
     LayoutPlan, OverlayWindow, WindowTheme, open_hidden_overlay, picture_column_rect,
@@ -296,21 +299,20 @@ impl GuideHintPictures {
         self.keys = self.keys.without(openers);
     }
 
-    /// 키를 적는 줄이 있는지. 배치도에 그려진 표식을 가리지 않게 그림 밖에 둔다.
-    fn has_key_row(&self) -> bool {
-        self.next.key.is_some() || self.key_labels().next().is_some()
+    /// 배치도의 표식을 가리지 않게 그림 밖에 둘 단추와 키 안내의 수.
+    fn key_count(&self) -> usize {
+        usize::from(self.next.key.is_some()) + self.key_labels().count()
     }
 
-    /// 보이는 배치도를 함께 바꾸는 키의 표시.
-    fn key_labels(&self) -> impl Iterator<Item = &'static str> {
+    fn key_labels(&self) -> impl Iterator<Item = (&'static str, &'static str)> {
         [
-            (MIRROR_KEY, "E 반전"),
-            (ROTATE_KEY, "R 회전"),
-            (RESET_KEY, "Q 처음부터"),
+            (MIRROR_KEY, "E", "반전"),
+            (ROTATE_KEY, "R", "회전"),
+            (RESET_KEY, "Q", "처음부터"),
         ]
         .into_iter()
-        .filter(|(key, _)| self.keys.contains(*key))
-        .map(|(_, label)| label)
+        .filter(|(key, _, _)| self.keys.contains(*key))
+        .map(|(_, key, action)| (key, action))
     }
 
     fn all_images(&self) -> impl Iterator<Item = &Arc<RenderImage>> {
@@ -367,10 +369,37 @@ fn key_pill(theme: &Theme, metrics: PillMetrics, label: impl Into<SharedString>)
 
 const PILL_PAD_Y: f32 = 1.;
 
-/// 키를 적는 줄의 높이(물리 픽셀). 창 배치와 그리기가 같은 값을 쓴다.
-fn badge_height(theme: &Theme) -> f32 {
-    let text = (theme::LINE_HEIGHT + 2. * PILL_PAD_Y) * f32::from(theme.font_size);
-    (text / theme::FONT_SIZE + 2. * theme::BORDER_WIDTH).ceil()
+const KEY_GAP: f32 = 4.;
+const KEY_CELL: f32 = 66.;
+
+struct KeyGrid {
+    columns: usize,
+    height: u32,
+    font_size: u8,
+}
+
+/// 그림 폭에 맞는 열 수와 조작 영역의 높이(물리 픽셀). 창 배치와 그리기에 함께 쓴다.
+fn key_grid(width: u32, count: usize, font_size: u8) -> KeyGrid {
+    // 키와 두 글자, 마지막 칸은 ‘처음부터’까지. 한 칸도 안 들어갈 때만 안내 글자를 줄인다.
+    let span = |n: usize| KEY_CELL * n as f32 + 2. * theme::TEXT_SUB + 2. * KEY_GAP;
+    let max_font = (width as f32 * theme::FONT_SIZE / span(1)) as u8;
+    let font_size = font_size.min(max_font.max(1));
+    let fits = |n| width >= theme::whole_px(span(n), font_size);
+    let columns = if fits(count) {
+        count
+    } else if fits(2) {
+        2
+    } else {
+        1
+    };
+    let rows = count.div_ceil(columns) as u32;
+    let height = rows * theme::whole_px(theme::BUTTON_HEIGHT, font_size)
+        + (rows + 1) * theme::whole_px(KEY_GAP, font_size);
+    KeyGrid {
+        columns,
+        height,
+        font_size,
+    }
 }
 
 /// 배치도와 그림 힌트의 그림. 오버레이 불투명도를 따른다.
@@ -464,29 +493,78 @@ impl Render for GuideHintPictures {
                     }))
             })
             .collect::<Vec<_>>();
-        let key_row = (interactive && self.has_key_row()).then(|| {
+        let key_count = self.key_count();
+        let key_row = (interactive && key_count != 0).then(|| {
+            let width = (f32::from(window.viewport_size().width) * scale).round() as u32;
+            let KeyGrid {
+                columns,
+                height,
+                font_size,
+            } = key_grid(width, key_count, theme.font_size);
+            let theme = &Theme {
+                font_size,
+                ..theme.clone()
+            };
+            let next = next_key.map(|key| {
+                widgets::button("다음", widgets::ButtonKind::Normal, theme, scale)
+                    .flex_row_reverse()
+                    .gap(theme.px(KEY_GAP, scale))
+                    .child(widgets::key_combo(&key.to_string(), theme, scale))
+                    .debug_selector(|| "layout-next-badge".into())
+                    .pressable(
+                        "layout-next-button",
+                        true,
+                        cx.listener(move |view, _, _, _| view.act(key)),
+                    )
+                    .into_any_element()
+            });
+            let hints = self.key_labels().map(|(key, action)| {
+                widgets::hint_pair(
+                    &[widgets::HintInput::Key(key)],
+                    div()
+                        .debug_selector(move || format!("layout-hint:{action}"))
+                        .child(action),
+                    theme,
+                    scale,
+                )
+                .into_any_element()
+            });
+            let mut controls = next
+                .into_iter()
+                .chain(hints)
+                .enumerate()
+                .map(|(i, control)| {
+                    if columns == 2 && key_count > 2 && i % 2 == 0 {
+                        div()
+                            .flex()
+                            .w(theme.px(KEY_CELL + KEY_GAP, scale))
+                            .child(control)
+                            .into_any_element()
+                    } else {
+                        control
+                    }
+                });
+            let gap = theme.px(KEY_GAP, scale);
             div()
                 .debug_selector(|| "layout-keys".into())
                 .flex()
+                .flex_col()
                 .flex_none()
-                .max_w_full()
-                .overflow_hidden()
-                .gap(metrics.inset)
-                .h(theme::px(badge_height(theme), scale))
-                .line_height(theme.px(theme::LINE_HEIGHT, scale))
-                .children(next_key.map(|key| {
-                    key_pill(theme, metrics, format!("{key} 다음"))
-                        .debug_selector(|| "layout-next-badge".into())
-                        .cursor_pointer()
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |view, _, _, _| view.act(key)),
-                        )
+                .gap(gap)
+                .p(gap)
+                .h(theme::px(height as f32, scale))
+                .rounded(theme.radius(theme::Radius::Control, scale))
+                .bg(theme.background())
+                .text_size(theme.px(theme::TEXT_SUB, scale))
+                .text_color(theme.colors.text)
+                .children((0..key_count.div_ceil(columns)).map(|_| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(gap * 2.)
+                        .h(theme.px(theme::BUTTON_HEIGHT, scale))
+                        .children(controls.by_ref().take(columns))
                 }))
-                .children(
-                    self.key_labels()
-                        .map(|label| key_pill(theme, metrics, label)),
-                )
         });
         let next = (!rows.is_empty()).then(|| {
             div()
@@ -551,7 +629,7 @@ pub(crate) struct GuideHintWindow {
     window: OverlayWindow<GuideHintPictures>,
     sizes: Vec<(f32, f32, usize)>,
     layouts: bool,
-    key_row: bool,
+    key_count: usize,
     keys: DigitRow,
     files: Vec<ZoneFile>,
     placed: PhysicalRect,
@@ -567,7 +645,7 @@ impl GuideHintWindow {
     fn plan(
         sizes: &[(f32, f32, usize)],
         layouts: bool,
-        badge_height: f32,
+        keys: Option<(usize, u8)>,
         target: HintTarget,
     ) -> Option<LayoutPlan> {
         if !layouts {
@@ -578,21 +656,52 @@ impl GuideHintWindow {
         } else {
             target.hint_scale
         };
-        picture_column_rect(
-            target.client,
-            target.guide,
-            layouts,
-            percent as f32 / 100.,
-            sizes,
-            badge_height,
-        )
+        let mut low = 0;
+        let mut high = target.client.height;
+        let mut height = 0;
+        let mut best = None;
+        while low < high {
+            if let Some(mut plan) = picture_column_rect(
+                target.client,
+                target.guide,
+                layouts,
+                percent as f32 / 100.,
+                sizes,
+                height as f32,
+            ) {
+                let needed = keys.map_or(0, |(count, size)| {
+                    key_grid(plan.rect.width, count, size).height
+                });
+                if needed == height {
+                    return Some(plan);
+                }
+                // 보통은 필요한 높이로 한 번만 다시 배치한다.
+                if needed > height {
+                    low = height + 1;
+                    height = if needed < high {
+                        needed
+                    } else {
+                        low.midpoint(high)
+                    };
+                    continue;
+                }
+                // 그림 폭에 맞춰 안내 글자까지 작아졌다면 남는 높이를 그림에 돌려준다.
+                let extra = height - needed;
+                plan.rect.height -= extra;
+                plan.rect.y = plan.rect.y.saturating_add((extra / 2) as i32);
+                best = Some(plan);
+            }
+            high = height;
+            height = low.midpoint(high);
+        }
+        best
     }
 
-    fn key_row_space(cx: &mut AsyncApp, key_row: bool) -> f32 {
-        if !key_row {
-            return 0.;
-        }
-        cx.update(|cx| badge_height(&cx.global::<Theme>().for_overlay(OverlayKind::Guide)))
+    fn key_rows(cx: &mut AsyncApp, count: usize) -> Option<(usize, u8)> {
+        (count != 0).then(|| {
+            let size = cx.update(|cx| cx.global::<Theme>().font_sizes().of(OverlayKind::Guide));
+            (count, size)
+        })
     }
 
     pub(crate) fn open(
@@ -607,11 +716,11 @@ impl GuideHintWindow {
         pictures.withhold(openers);
         let sizes = pictures.sizes();
         let layouts = pictures.layouts;
-        let key_row = pictures.has_key_row();
+        let key_count = pictures.key_count();
         let keys = pictures.keys;
         let files = std::mem::take(&mut pictures.files);
-        let badge_space = Self::key_row_space(cx, key_row);
-        let Some(plan) = Self::plan(&sizes, layouts, badge_space, target) else {
+        let key_rows = Self::key_rows(cx, key_count);
+        let Some(plan) = Self::plan(&sizes, layouts, key_rows, target) else {
             return Ok(None);
         };
         pictures.factor = plan.factor;
@@ -635,7 +744,7 @@ impl GuideHintWindow {
             window,
             sizes,
             layouts,
-            key_row,
+            key_count,
             keys,
             files,
             placed: plan.rect,
@@ -656,8 +765,8 @@ impl GuideHintWindow {
     }
 
     pub(crate) fn place(&mut self, cx: &mut AsyncApp, target: HintTarget) -> bool {
-        let badge_space = Self::key_row_space(cx, self.key_row);
-        let Some(plan) = Self::plan(&self.sizes, self.layouts, badge_space, target) else {
+        let key_rows = Self::key_rows(cx, self.key_count);
+        let Some(plan) = Self::plan(&self.sizes, self.layouts, key_rows, target) else {
             return false;
         };
         if plan.rect == self.placed {
@@ -722,8 +831,8 @@ mod tests {
             client,
             guide: Some(client),
         };
-        assert!(GuideHintWindow::plan(&[], false, 0., target).is_none());
-        assert!(GuideHintWindow::plan(&[], true, 0., target).is_none());
+        assert!(GuideHintWindow::plan(&[], false, None, target).is_none());
+        assert!(GuideHintWindow::plan(&[], true, None, target).is_none());
         let visible = HintTarget {
             guide: Some(PhysicalRect {
                 x: 350,
@@ -733,15 +842,15 @@ mod tests {
             ..target
         };
         for (layouts, width) in [(true, 60), (false, 80)] {
-            let plan = GuideHintWindow::plan(&[(180., 180., 0)], layouts, 0., visible).unwrap();
+            let plan = GuideHintWindow::plan(&[(180., 180., 0)], layouts, None, visible).unwrap();
             assert_eq!(plan.rect.width, width);
         }
         let hidden_guide = HintTarget {
             guide: None,
             ..target
         };
-        assert!(GuideHintWindow::plan(&[(100., 100., 0)], false, 0., hidden_guide).is_none());
-        assert!(GuideHintWindow::plan(&[(100., 100., 0)], true, 0., hidden_guide).is_some());
+        assert!(GuideHintWindow::plan(&[(100., 100., 0)], false, None, hidden_guide).is_none());
+        assert!(GuideHintWindow::plan(&[(100., 100., 0)], true, None, hidden_guide).is_some());
     }
 
     #[test]
@@ -791,7 +900,7 @@ mod tests {
             Self {
                 sizes: pictures.sizes(),
                 layouts: pictures.layouts,
-                key_row: pictures.has_key_row(),
+                key_count: pictures.key_count(),
                 keys: pictures.keys,
                 files: std::mem::take(&mut pictures.files),
                 window: OverlayWindow::test_window(
@@ -834,8 +943,14 @@ mod tests {
                     layout_scale,
                     hint_scale: 100,
                 };
-                let plan = GuideHintWindow::plan(&pictures.sizes(), true, 0., target).unwrap();
-                let badged = GuideHintWindow::plan(&pictures.sizes(), true, 30., target).unwrap();
+                let plan = GuideHintWindow::plan(&pictures.sizes(), true, None, target).unwrap();
+                let badged = GuideHintWindow::plan(
+                    &pictures.sizes(),
+                    true,
+                    Some((pictures.key_count(), 14)),
+                    target,
+                )
+                .unwrap();
                 // 번호 줄은 그림 배율과 무관하게 높이를 더하고, 높이가 모자라지 않으면 폭은 같다.
                 assert!(badged.rect.height > plan.rect.height, "{badged:?} {plan:?}");
                 assert_eq!(badged.rect.width, plan.rect.width);
@@ -875,14 +990,8 @@ mod tests {
                 layout_scale: 100,
                 hint_scale: 100,
             };
-            let badge = badge_height(&Theme::new(
-                "Malgun Gothic".into(),
-                &exile_core::settings::DisplaySettings {
-                    font_size,
-                    ..Default::default()
-                },
-            ));
-            let plan = GuideHintWindow::plan(&pictures.sizes(), true, badge, target).unwrap();
+            let keys = Some((pictures.key_count(), font_size));
+            let plan = GuideHintWindow::plan(&pictures.sizes(), true, keys, target).unwrap();
             let pictures = pictures.preview(plan.factor, plan.gap, |_| {});
             let mut app = TestAppContext::single();
             theme::install_test_theme(&app, "Malgun Gothic", font_size);
@@ -1092,6 +1201,126 @@ mod tests {
     }
 
     #[test]
+    fn rotated_layout_keeps_keycaps_and_only_pages_on_next() {
+        use gpui::{Modifiers, TestAppContext};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("clue.png");
+        image::RgbImage::new(600, 600).save(&path).unwrap();
+        // 단서를 고르기 전에 회전하면 다음 쪽과 처음부터가 함께 보인다.
+        let view = LayoutView {
+            shown: vec![
+                shown(false, Some(1), Orientation::default()),
+                shown(false, Some(2), Orientation::default()),
+                shown(true, None, Orientation::default()),
+            ],
+            next: vec![shown(false, None, Orientation::default()); 2],
+            next_key: Some(3),
+            changed: true,
+        };
+        let pictures = GuideHintPictures::layouts(&request(&path, view)).unwrap();
+        let target = HintTarget {
+            client: PhysicalRect {
+                x: 0,
+                y: 0,
+                width: 1280,
+                height: 720,
+            },
+            guide: None,
+            layout_scale: 50,
+            hint_scale: 100,
+        };
+        let sizes = pictures.sizes();
+        let large = GuideHintWindow::plan(
+            &sizes,
+            true,
+            Some((pictures.key_count(), 48)),
+            HintTarget {
+                layout_scale: 100,
+                ..target
+            },
+        )
+        .unwrap();
+        let keys = key_grid(large.rect.width, pictures.key_count(), 48);
+        let shown = sizes.iter().map(|size| size.1).sum::<f32>() * large.factor
+            + large.gap * sizes.len() as f32
+            + keys.height as f32;
+        assert_eq!(large.rect.height, shown.round() as u32, "{large:?}");
+        assert!(large.rect.width > 160, "{large:?}");
+
+        let mut app = TestAppContext::single();
+        theme::install_test_theme(&app, "Malgun Gothic", 14);
+        let row = Some((pictures.key_count(), 14));
+        let plan = GuideHintWindow::plan(&pictures.sizes(), true, row, target).unwrap();
+        assert_eq!(plan.rect.width, 200);
+        let actions = Arc::new(Mutex::new(Vec::new()));
+        let received = Arc::clone(&actions);
+        let pictures = pictures.preview(plan.factor, plan.gap, move |key| {
+            received.lock().unwrap().push(key)
+        });
+        let (_, cx) = app.add_window_view(|_, _| pictures);
+        cx.simulate_scale_factor_change(1.);
+        cx.simulate_resize(gpui::size(px(200.), px(plan.rect.height as f32)));
+        cx.run_until_parked();
+
+        let keys = cx.debug_bounds("layout-keys").unwrap();
+        let page = cx.debug_bounds("layout-next-badge").unwrap();
+        let thumbs = cx.debug_bounds("layout-next").unwrap();
+        assert!(cx.debug_bounds("layout-picture-2").unwrap().bottom() <= keys.top());
+        assert!(keys.bottom() <= thumbs.top());
+        assert!(thumbs.bottom() <= px(plan.rect.height as f32 + 1.));
+        assert_eq!(
+            cx.debug_bounds("keycap:E:E").unwrap().left(),
+            cx.debug_bounds("keycap:Q:Q").unwrap().left(),
+        );
+        for id in [
+            "keycap:E:E",
+            "layout-hint:반전",
+            "keycap:R:R",
+            "layout-hint:회전",
+            "keycap:Q:Q",
+            "layout-hint:처음부터",
+        ] {
+            let hint = cx.debug_bounds(id).unwrap_or_else(|| panic!("{id}"));
+            assert!(
+                hint.left() >= px(0.) && hint.right() <= px(200.),
+                "{id}: {hint:?}"
+            );
+            assert!(
+                hint.top() >= keys.top() && hint.bottom() <= keys.bottom(),
+                "{id}: {hint:?}"
+            );
+            assert!(!page.intersects(&hint));
+            cx.simulate_click(hint.center(), Modifiers::default());
+        }
+        assert!(actions.lock().unwrap().is_empty());
+        cx.simulate_click(page.center(), Modifiers::default());
+        assert_eq!(*actions.lock().unwrap(), [3]);
+
+        cx.simulate_resize(gpui::size(px(300.), px(plan.rect.height as f32)));
+        cx.run_until_parked();
+        let page = cx.debug_bounds("layout-next-badge").unwrap();
+        let reset = cx.debug_bounds("layout-hint:처음부터").unwrap();
+        assert!(page.top() <= reset.top() && reset.bottom() <= page.bottom());
+        assert!(reset.right() <= px(300.));
+
+        // 한 줄에 한 동작만 남아도 가장 긴 설명과 다음 버튼이 잘리지 않는다.
+        for (width, font_size) in [(200., 48), (76., 14)] {
+            cx.update(|_, cx| cx.global_mut::<Theme>().font_size = font_size);
+            cx.simulate_resize(gpui::size(px(width), px(1080.)));
+            cx.run_until_parked();
+            let keys = cx.debug_bounds("layout-keys").unwrap();
+            let page = cx.debug_bounds("layout-next-badge").unwrap();
+            let reset = cx.debug_bounds("layout-hint:처음부터").unwrap();
+            assert!(reset.right() <= px(width), "{width} {font_size}: {reset:?}");
+            assert!(page.right() <= px(width) && page.bottom() <= reset.top());
+            assert!(reset.bottom() <= keys.bottom());
+            assert!(keys.bottom() <= cx.debug_bounds("layout-next").unwrap().top());
+        }
+        assert!(cx.debug_bounds("keycap:3:3").is_some());
+    }
+
+    #[test]
     fn keys_that_open_a_layout_are_not_offered() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("z 1.png");
@@ -1104,10 +1333,10 @@ mod tests {
         pictures.withhold(DigitRow::default());
         assert_eq!(
             pictures.key_labels().collect::<Vec<_>>(),
-            ["E 반전", "R 회전"]
+            [("E", "반전"), ("R", "회전")]
         );
         pictures.withhold(DigitRow::from_iter([ROTATE_KEY]));
-        assert_eq!(pictures.key_labels().collect::<Vec<_>>(), ["E 반전"]);
+        assert_eq!(pictures.key_labels().collect::<Vec<_>>(), [("E", "반전")]);
         assert!(!pictures.keys.contains(ROTATE_KEY));
         assert!(pictures.keys.contains(MIRROR_KEY));
     }
@@ -1129,7 +1358,7 @@ mod tests {
                     changed: true,
                 };
                 let pictures = GuideHintPictures::layouts(&request(&path, view)).unwrap();
-                assert!(pictures.has_key_row());
+                assert_eq!(pictures.key_count(), 3);
                 let target = HintTarget {
                     client: PhysicalRect {
                         x: 0,
@@ -1143,7 +1372,7 @@ mod tests {
                 };
                 let mut app = TestAppContext::single();
                 theme::install_test_theme(&app, "Malgun Gothic", 14);
-                let row = app.update(|cx| badge_height(cx.global::<Theme>()));
+                let row = Some((pictures.key_count(), 14));
                 let plan = GuideHintWindow::plan(&pictures.sizes(), true, row, target).unwrap();
                 let pictures = pictures.preview(plan.factor, plan.gap, |_| {});
                 let (_, cx) = app.add_window_view(|_, _| pictures);
