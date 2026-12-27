@@ -462,6 +462,7 @@ pub struct SettingsWindow {
     map_mod_query: String,
     capslock: bool,
     consume_recorded_repeats: bool,
+    held_close_key: Option<(String, bool)>,
     section: SettingsNavigation,
     content_scroll: ScrollHandle,
     size_steps: [Rc<Cell<Bounds<Pixels>>>; 2],
@@ -809,6 +810,7 @@ impl SettingsWindow {
             map_mod_query: String::new(),
             capslock: window.capslock().on,
             consume_recorded_repeats: false,
+            held_close_key: None,
             section: SettingsNavigation {
                 section: Rc::new(Cell::new(section)),
                 guide_tab: GuideTab::default(),

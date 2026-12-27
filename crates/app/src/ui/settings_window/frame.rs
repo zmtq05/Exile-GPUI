@@ -140,14 +140,41 @@ impl SettingsWindow {
         cx.notify();
     }
 
+    // 수정키를 먼저 놓아도 같은 글쇠다. Windows에서 Shift+숫자·기호는 key()가 원래 글쇠를 준다.
+    fn matches_held_close_key(
+        &self,
+        keystroke: &gpui::Keystroke,
+        numpad: Option<bool>,
+        cx: &Context<Self>,
+    ) -> bool {
+        self.held_close_key.as_ref().is_some_and(|(name, pad)| {
+            numpad.is_none_or(|pressed| pressed == *pad)
+                && cx
+                    .keyboard_mapper()
+                    .map_key_equivalent(keystroke.clone(), false)
+                    .key()
+                    == name
+        })
+    }
+
     fn handle_key(&mut self, key: LocalKey<'_>, window: &mut Window, cx: &mut Context<Self>) {
-        if let LocalKey::Down { is_held, .. } = key {
-            if self.consume_recorded_repeats && is_held {
+        if let LocalKey::Down {
+            keystroke,
+            numpad,
+            is_held,
+        } = key
+        {
+            let closing = self.matches_held_close_key(keystroke, Some(numpad), cx);
+            if is_held && (self.consume_recorded_repeats || closing) {
                 cx.stop_propagation();
                 return;
             }
             if !is_held {
                 self.consume_recorded_repeats = false;
+                // 같은 키를 새로 눌러야 이전 닫기 입력의 반복이 끝난 것으로 본다.
+                if closing {
+                    self.held_close_key = None;
+                }
             }
         }
         if self
@@ -227,6 +254,15 @@ impl SettingsWindow {
             &shifted,
         ) {
             cx.stop_propagation();
+            if let LocalKey::Down {
+                keystroke, numpad, ..
+            } = key
+            {
+                let binding = cx
+                    .keyboard_mapper()
+                    .map_key_equivalent(keystroke.clone(), false);
+                self.held_close_key = Some((binding.key().to_owned(), numpad));
+            }
             self.request_close(cx);
             return;
         }
@@ -245,6 +281,17 @@ impl SettingsWindow {
             } else if self.section.get() != SettingsSection::General {
                 self.select_section(SettingsSection::General, window, cx);
             }
+            return;
+        }
+        if layer.is_none()
+            && let LocalKey::Down { keystroke, .. } = key
+            && keystroke.modifiers == gpui::Modifiers::default()
+            && matches!(keystroke.key.as_str(), "up" | "down")
+            && self.finder.is_focused(window, cx)
+            && self.is_finding(cx)
+        {
+            cx.stop_propagation();
+            self.move_finder_selection(keystroke.key == "down", window, cx);
             return;
         }
         // 이 화면의 글쇠는 창이 먼저 받으므로, 끈 화면의 글쇠도 여기서 거른다.
@@ -621,6 +668,12 @@ impl Render for SettingsWindow {
                     window,
                     cx,
                 );
+            }))
+            .capture_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, cx| {
+                // 일반 Enter와 숫자패드 Enter의 해제는 구별할 수 없어 여기서 반복 차단을 풀지 않는다.
+                if this.matches_held_close_key(&event.keystroke, None, cx) {
+                    cx.stop_propagation();
+                }
             }))
             .on_modifiers_changed(
                 cx.listener(|this, event: &ModifiersChangedEvent, window, cx| {
