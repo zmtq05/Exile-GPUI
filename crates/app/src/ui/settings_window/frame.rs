@@ -47,7 +47,8 @@ impl SettingsWindow {
             input.update(cx, |input, cx| input.unmark_text(window, cx));
         }
         if event.button == gpui::MouseButton::Left {
-            if self.feature_switch_focus.is_focused(window) {
+            if self.feature_switch_focus.is_focused(window) || self.focused_switch(window).is_some()
+            {
                 window.focus(&self.focus_handle, cx);
             }
             self.size_blur = super::SizeBlur::Pressed;
@@ -143,14 +144,41 @@ impl SettingsWindow {
         cx.notify();
     }
 
+    // 수정키를 먼저 놓아도 같은 글쇠다. Windows에서 Shift+숫자·기호는 key()가 원래 글쇠를 준다.
+    fn matches_held_close_key(
+        &self,
+        keystroke: &gpui::Keystroke,
+        numpad: Option<bool>,
+        cx: &Context<Self>,
+    ) -> bool {
+        self.held_close_key.as_ref().is_some_and(|(name, pad)| {
+            numpad.is_none_or(|pressed| pressed == *pad)
+                && cx
+                    .keyboard_mapper()
+                    .map_key_equivalent(keystroke.clone(), false)
+                    .key()
+                    == name
+        })
+    }
+
     fn handle_key(&mut self, key: LocalKey<'_>, window: &mut Window, cx: &mut Context<Self>) {
-        if let LocalKey::Down { is_held, .. } = key {
-            if self.consume_recorded_repeats && is_held {
+        if let LocalKey::Down {
+            keystroke,
+            numpad,
+            is_held,
+        } = key
+        {
+            let closing = self.matches_held_close_key(keystroke, Some(numpad), cx);
+            if is_held && (self.consume_recorded_repeats || closing) {
                 cx.stop_propagation();
                 return;
             }
             if !is_held {
                 self.consume_recorded_repeats = false;
+                // 같은 키를 새로 눌러야 이전 닫기 입력의 반복이 끝난 것으로 본다.
+                if closing {
+                    self.held_close_key = None;
+                }
             }
         }
         if self
@@ -230,6 +258,15 @@ impl SettingsWindow {
             &shifted,
         ) {
             cx.stop_propagation();
+            if let LocalKey::Down {
+                keystroke, numpad, ..
+            } = key
+            {
+                let binding = cx
+                    .keyboard_mapper()
+                    .map_key_equivalent(keystroke.clone(), false);
+                self.held_close_key = Some((binding.key().to_owned(), numpad));
+            }
             self.request_close(cx);
             return;
         }
@@ -281,7 +318,7 @@ impl SettingsWindow {
         };
         if let Some(modifiers) = tab {
             self.disarm_close(cx);
-            // 주 스위치와 단축키 칸 사이를 옮긴다. Ctrl·Alt·Win과 함께 누른 Tab은 넘기고, 위에 뜬 것이 있으면
+            // 스위치와 단축키 칸 사이를 옮긴다. Ctrl·Alt·Win과 함께 누른 Tab은 넘기고, 위에 뜬 것이 있으면
             // 그 뒤의 칸으로 가지 않는다.
             if self.top_layer().is_some() {
                 return;
@@ -297,8 +334,69 @@ impl SettingsWindow {
             if self.feature_switch_focus.is_focused(window) {
                 self.content_scroll.set_offset(point(px(0.), px(0.)));
                 window.refresh();
+            } else if let Some(bounds) = self.focused_switch(window) {
+                let viewport = self.content_scroll.bounds();
+                let bottom = viewport.bottom() - self.message_band_height.get();
+                let margin = cx.global::<Theme>().px(6., window.scale_factor());
+                let shift = (viewport.top() + margin - bounds.top()).max(px(0.))
+                    + (bottom - margin - bounds.bottom()).min(px(0.));
+                if shift != px(0.) {
+                    self.content_scroll
+                        .set_offset(self.content_scroll.offset() + point(px(0.), shift));
+                    window.refresh();
+                }
             }
         }
+    }
+
+    fn focused_switch(&self, window: &Window) -> Option<gpui::Bounds<gpui::Pixels>> {
+        self.switch_focus
+            .borrow()
+            .values()
+            .find(|slot| slot.handle.is_focused(window))
+            .map(|slot| slot.bounds.get())
+    }
+
+    /// 홈과 세부 옵션은 같은 화면에 여러 개가 있어 스위치별로 초점과 위치를 둔다.
+    pub(super) fn option_switch(
+        &self,
+        button: gpui::Stateful<gpui::Div>,
+        label: &'static str,
+        checked: bool,
+        enabled: bool,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let theme = cx.global::<Theme>();
+        let border = theme::border_width(scale);
+        let inset = theme.px(4., scale);
+        let color = theme.colors.focus_border;
+        button
+            .role(gpui::Role::Switch)
+            .aria_label(label)
+            .aria_toggled(checked.into())
+            .when(enabled, |button| {
+                let id = gpui::Element::id(&button).expect("스위치 단추의 ID");
+                let mut switches = self.switch_focus.borrow_mut();
+                let slot = switches.entry(id).or_insert_with(|| super::SwitchFocus {
+                    handle: cx.focus_handle().tab_stop(true),
+                    bounds: Default::default(),
+                });
+                let bounds = slot.bounds.clone();
+                button
+                    .track_focus(&slot.handle)
+                    .rounded(theme.radius(theme::Radius::Control, scale))
+                    .px(inset)
+                    .mx(-(inset + border))
+                    .border(border)
+                    .border_color(gpui::transparent_black())
+                    .focus_visible(move |style| style.border_color(color))
+                    .child(
+                        canvas(move |area, _, _| bounds.set(area), |_, (), _, _| {})
+                            .absolute()
+                            .inset_0(),
+                    )
+            })
     }
 
     fn navigation_button(
@@ -591,6 +689,9 @@ impl Render for SettingsWindow {
         self.close_armed &= has_unsaved_edits;
         self.restart_blocked = self.restart_blocked && self.blocks_external_restart(cx);
         let page_message = self.active_page_message(has_unsaved_edits, cx);
+        if page_message.is_none() {
+            self.message_band_height.set(px(0.));
+        }
         self.drop_hidden_hold(page_message.as_ref());
         let selected_section = self.section.get();
         let finding = self.is_finding(cx);
@@ -650,6 +751,12 @@ impl Render for SettingsWindow {
                     window,
                     cx,
                 );
+            }))
+            .capture_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, cx| {
+                // 일반 Enter와 숫자패드 Enter의 해제는 구별할 수 없어 여기서 반복 차단을 풀지 않는다.
+                if this.matches_held_close_key(&event.keystroke, None, cx) {
+                    cx.stop_propagation();
+                }
             }))
             .on_modifiers_changed(
                 cx.listener(|this, event: &ModifiersChangedEvent, window, cx| {

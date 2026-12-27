@@ -509,7 +509,7 @@ fn record(opened: &mut Opened, field: &'static str, stroke: &str) {
     opened.cx.simulate_keystrokes(stroke);
 }
 
-fn assert_key_consumed(opened: &mut Opened, stroke: &'static str, is_held: bool) {
+fn key_propagates(opened: &mut Opened, stroke: &'static str, is_held: bool) -> bool {
     let propagate = opened.cx.update(|window, cx| {
         window
             .dispatch_event(
@@ -523,8 +523,12 @@ fn assert_key_consumed(opened: &mut Opened, stroke: &'static str, is_held: bool)
             .propagate
     });
     opened.cx.run_until_parked();
+    propagate
+}
+
+fn assert_key_consumed(opened: &mut Opened, stroke: &'static str, is_held: bool) {
     assert!(
-        !propagate,
+        !key_propagates(opened, stroke, is_held),
         "{stroke} 키가 Windows 기본 키 처리기로 전달되면 안 된다"
     );
 }

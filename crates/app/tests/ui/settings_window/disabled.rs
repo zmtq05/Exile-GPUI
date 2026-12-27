@@ -266,6 +266,81 @@ fn feature_switch_shows_state_and_works_from_the_keyboard_and_label() {
 }
 
 #[test]
+fn held_close_key_does_not_toggle_the_focused_feature_after_a_warning() {
+    for (name, stroke, held, other) in [
+        ("Enter", "enter", "enter", "space"),
+        ("Space", "space", "space", "enter"),
+        ("Ctrl+Enter", "ctrl-enter", "enter", "space"),
+    ] {
+        let source = format!("[hotkeys]\ntoggle_settings = '{name}'\n[map_info]\nenabled = true\n");
+        let (mut o, _dir, path) = open_pending_on(&source, SettingsSection::MapInfo);
+        activate_window(o.cx);
+        let input = settings_edit_input(&mut o, SettingKey::MapInfoMinQuantity);
+        input.update(o.cx, |input, cx| input.set_text("1000", cx));
+        o.cx.run_until_parked();
+        o.cx.simulate_keystrokes("tab");
+        assert_key_consumed(&mut o, stroke, false);
+        assert!(o.shows("settings-close-warning"), "{name}");
+        assert_key_consumed(&mut o, stroke, true);
+        // 닫기 키는 그대로 누른 채 수정키를 놓고 다른 키를 눌렀다 뗀다.
+        o.cx.simulate_keystrokes("a");
+        o.cx.simulate_event(gpui::KeyUpEvent {
+            keystroke: key("a"),
+        });
+        o.cx.simulate_event(gpui::KeyDownEvent {
+            keystroke: key(held),
+            is_held: true,
+            prefer_character_input: false,
+        });
+        o.cx.simulate_event(gpui::KeyUpEvent {
+            keystroke: key(held),
+        });
+        o.cx.run_until_parked();
+        assert!(o.shows("settings-switch-state:켬"), "{name}");
+        assert!(o.shows("settings-close-warning"), "{name}");
+        assert!(o.events.borrow().is_empty());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+
+        o.cx.simulate_keystrokes(other);
+        o.cx.simulate_event(gpui::KeyUpEvent {
+            keystroke: key(other),
+        });
+        o.cx.run_until_parked();
+        assert!(o.shows("settings-switch-state:끔"), "{other}");
+    }
+}
+
+#[test]
+fn held_close_key_only_blocks_repeats_of_that_press() {
+    let (mut o, _dir, _) = open_pending_on(
+        "[hotkeys]\ntoggle_settings = 'Ctrl+Enter'\n[map_info]\nenabled = true\n",
+        SettingsSection::MapInfo,
+    );
+    let input = settings_edit_input(&mut o, SettingKey::MapInfoMinQuantity);
+    input.update(o.cx, |input, cx| input.set_text("1000", cx));
+    o.cx.run_until_parked();
+    assert!(key_propagates(&mut o, "ctrl-enter", false));
+    assert!(key_propagates(&mut o, "ctrl-enter", true));
+    assert!(!o.shows("settings-close-warning"));
+
+    activate_window(o.cx);
+    assert!(key_propagates(&mut o, "f3", false));
+    assert_key_consumed(&mut o, "ctrl-enter", false);
+    assert!(o.shows("settings-close-warning"));
+    assert!(key_propagates(&mut o, "f3", true));
+    assert_key_consumed(&mut o, "enter", true);
+    // 일반 Enter와 숫자패드 Enter는 같은 키 이름으로 전달된다.
+    // 한쪽을 놓아도 다른 쪽에서 계속 오는 반복은 닫기 동작의 일부다.
+    o.cx.simulate_event(gpui::KeyUpEvent {
+        keystroke: key("enter"),
+    });
+    assert_key_consumed(&mut o, "enter", true);
+    // 같은 키를 새로 누르면 그 입력과 반복은 정상 처리한다.
+    assert!(key_propagates(&mut o, "enter", false));
+    assert!(key_propagates(&mut o, "enter", true));
+}
+
+#[test]
 fn tab_reveals_an_offscreen_feature_switch() {
     let (o, _dir, _) = open_pending_on("[map_info]\nenabled = false\n", SettingsSection::MapInfo);
     o.cx.simulate_resize(size(px(780.), px(320.)));
@@ -285,4 +360,113 @@ fn tab_reveals_an_offscreen_feature_switch() {
     o.cx.simulate_keystrokes("tab");
     o.cx.run_until_parked();
     assert_eq!(o.cx.debug_bounds(id), Some(before));
+}
+
+fn assert_switch_focus(o: &mut Opened, id: &'static str) {
+    o.cx.run_until_parked();
+    let switch = o.cx.debug_bounds(id).expect(id);
+    o.cx.update(|window, cx| {
+        let focus = gpui::Hsla::from(cx.global::<Theme>().colors.focus_border);
+        assert!(
+            switch.top() >= px(0.) && switch.bottom() <= window.viewport_size().height,
+            "{id}"
+        );
+        assert!(
+            window.painted_quads().iter().any(|quad| {
+                quad.bounds == switch.scale(window.scale_factor()) && quad.border_color == focus
+            }),
+            "{id}에 초점 표시가 없습니다"
+        );
+    });
+}
+
+fn press_space(o: &mut Opened) {
+    o.cx.simulate_keystrokes("space");
+    o.cx.simulate_event(gpui::KeyUpEvent {
+        keystroke: key("space"),
+    });
+    o.cx.run_until_parked();
+}
+
+#[test]
+fn settings_switch_home_tab_reveals_and_toggles_without_opening_the_page() {
+    let (mut o, _dir, path) = open_pending("[map_info]\nenabled = false\n");
+    o.cx.simulate_resize(size(px(440.), px(320.)));
+    o.cx.run_until_parked();
+    o.cx.simulate_keystrokes("tab");
+    assert_switch_focus(&mut o, "settings-guide-enabled");
+    o.cx.simulate_keystrokes("tab");
+    assert_switch_focus(&mut o, "settings-map_info-enabled");
+    press_space(&mut o);
+    assert!(o.shows("settings-home-tiles"));
+    assert!(!o.shows("settings-section-map-info-off"));
+    assert!(
+        Settings::parse(&path, &std::fs::read_to_string(&path).unwrap())
+            .unwrap()
+            .map_info
+            .enabled
+    );
+    o.cx.simulate_keystrokes("shift-tab");
+    assert_switch_focus(&mut o, "settings-guide-enabled");
+}
+
+#[test]
+fn settings_switch_tab_reveals_focus_above_the_apply_band() {
+    let (mut o, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
+    edit_path(&mut o, SettingKey::DatapackDir, "restart-pack");
+    let id = "settings-guide-enabled";
+    o.cx.simulate_resize(size(px(440.), px(800.)));
+    o.cx.run_until_parked();
+    let height = o.cx.debug_bounds(id).unwrap().bottom();
+    o.cx.simulate_resize(size(px(440.), height));
+    o.cx.run_until_parked();
+    let band = o.cx.debug_bounds("settings-message-band").unwrap();
+    assert!(
+        o.cx.debug_bounds(id)
+            .is_none_or(|bounds| bounds.top() >= band.top())
+    );
+
+    o.cx.simulate_keystrokes("tab");
+    assert_switch_focus(&mut o, id);
+    let switch = o.cx.debug_bounds(id).unwrap();
+    assert!(switch.bottom() <= band.top(), "{switch:?} {band:?}");
+
+    edit_path(&mut o, SettingKey::DatapackDir, "");
+    assert!(!o.shows("settings-message-band"));
+    o.cx.simulate_keystrokes("tab tab tab");
+    let next = "settings-map_events-enabled";
+    assert_switch_focus(&mut o, next);
+    assert!(o.cx.debug_bounds(next).unwrap().bottom() > band.top());
+}
+
+#[test]
+fn settings_switch_detail_space_saves_and_tab_skips_disabled_children() {
+    let (mut o, _dir, path) = open_pending_on(
+        "[map_events]\nenabled = true\nhideout = true\ninfamous = true\n",
+        SettingsSection::MapEvents,
+    );
+    o.cx.simulate_keystrokes("tab tab");
+    assert_switch_focus(&mut o, "settings-hideout");
+    press_space(&mut o);
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(!saved.map_events.hideout);
+    assert!(saved.map_events.enabled);
+    o.cx.simulate_keystrokes("tab");
+    assert_switch_focus(&mut o, "settings-infamous");
+    o.cx.simulate_keystrokes("shift-tab");
+    assert_switch_focus(&mut o, "settings-hideout");
+}
+
+#[test]
+fn settings_switch_off_page_only_exposes_the_main_switch() {
+    let (mut o, _dir, _) = open_pending_on(
+        "[map_events]\nenabled = false\nhideout = true\n",
+        SettingsSection::MapEvents,
+    );
+    o.cx.simulate_keystrokes("tab tab");
+    assert_switch_focus(&mut o, "settings-map_events-enabled");
+    press_space(&mut o);
+    assert!(o.shows("settings-switch-state:켬"));
+    o.cx.simulate_keystrokes("tab");
+    assert_switch_focus(&mut o, "settings-hideout");
 }
