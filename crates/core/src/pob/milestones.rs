@@ -355,8 +355,34 @@ impl Pob {
         tree_selection: &[bool],
         skill_selection: &[bool],
     ) -> Option<u32> {
-        checked(&self.specs, tree_selection)
-            .filter_map(|(_, spec)| spec.start_level)
+        let trees = checked(&self.specs, tree_selection).filter_map(|(_, spec)| spec.start_level);
+        if self.game == Game::Poe1 {
+            // 스킬 세트의 시작 레벨은 짝인 트리에서만 온다. 가장 이른 트리를
+            // 이미 선택했으면 스킬 세트를 대조해도 그보다 앞당길 수 없다.
+            let mut next = trees.filter(|&start| start > level).min();
+            let earliest = self
+                .specs
+                .iter()
+                .filter_map(|spec| spec.start_level)
+                .filter(|&start| start > level)
+                .min();
+            for (_, set) in checked(&self.skill_sets, skill_selection) {
+                if next == earliest {
+                    break;
+                }
+                for spec in &self.specs {
+                    if let Some(start) = spec.start_level
+                        && start > level
+                        && next.is_none_or(|known| start < known)
+                        && same_loadout(&spec.title, &set.title)
+                    {
+                        next = Some(start);
+                    }
+                }
+            }
+            return next;
+        }
+        trees
             .chain(
                 checked(&self.skill_sets, skill_selection)
                     .flat_map(|(_, set)| self.skill_set_starts(set)),
