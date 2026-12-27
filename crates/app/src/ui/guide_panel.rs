@@ -38,6 +38,25 @@ pub enum GuidePanelEvent {
 
 const MAX_WIDTH: f32 = 640.;
 
+struct FooterWidths {
+    act: Pixels,
+    clock: Pixels,
+    xp: Pixels,
+}
+
+fn footer_widths(measure: impl Fn(&'static str) -> Pixels) -> FooterWidths {
+    // 숫자 고정폭(tnum)을 지원하지 않는 글꼴에서는 8이 가장 넓다는 보장이 없다.
+    let digits = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"].map(&measure);
+    let widest = digits.into_iter().fold(Pixels::ZERO, Pixels::max);
+    let tens = digits[..6].iter().copied().fold(Pixels::ZERO, Pixels::max);
+    let minute_or_second = measure(":") + tens + widest;
+    FooterWidths {
+        act: measure("10막").max(widest + measure("막")).ceil(),
+        clock: (widest * 2. + minute_or_second * 2.).ceil(),
+        xp: (measure("+").max(measure("-")) + widest * 2. + measure("레벨")).ceil(),
+    }
+}
+
 pub struct GuidePanel {
     session: Entity<SessionModel>,
     content_size: PhysicalSize,
@@ -316,15 +335,15 @@ impl Render for GuidePanel {
         }
         body = body.child(lines);
         // 창의 줄 배치 캐시를 사용한다. 더 긴 기록은 자르지 않고 필요한 만큼 늘어난다.
-        let footer_min_width = |sample: &'static str| {
+        let font = theme.font();
+        let widths = footer_widths(|sample| {
             let mut run = window.text_style().to_run(sample.len());
-            run.font = theme.font();
+            run.font = font.clone();
             window
                 .text_system()
                 .layout_line(sample, theme.px(theme::TEXT_SUB, scale), &[run], None)
                 .width
-                .ceil()
-        };
+        });
         let small = |color| {
             div()
                 .flex_shrink_0()
@@ -356,7 +375,6 @@ impl Render for GuidePanel {
             .opacity(icon_opacity)
             .debug_selector(|| "guide-drag-handle".into()),
         );
-        let act_width = footer_min_width("10막");
         let timer = model.session.campaign_timer_display();
         if let Some(timer) = &timer {
             let completed = match timer.status {
@@ -394,10 +412,9 @@ impl Render for GuidePanel {
                 Self::RESET_HOLD,
                 cx,
             ));
-            let clock_width = footer_min_width("88:88:88");
             let clock = |seconds| {
                 div()
-                    .min_w(clock_width)
+                    .min_w(widths.clock)
                     .text_center()
                     .child(format_time(seconds).to_string())
             };
@@ -406,7 +423,7 @@ impl Render for GuidePanel {
                     .debug_selector(|| "guide-campaign-timer".into())
                     .flex()
                     .gap(theme.px(3., scale))
-                    .child(div().min_w(act_width).child(timer.act))
+                    .child(div().min_w(widths.act).child(timer.act))
                     .child(clock(timer.current))
                     .child("|")
                     .child(clock(timer.total)),
@@ -426,7 +443,7 @@ impl Render for GuidePanel {
         } else {
             footer = footer.child(
                 small(theme.colors.muted_text)
-                    .min_w(act_width)
+                    .min_w(widths.act)
                     .child(format!("{}막", step.act)),
             );
         }
@@ -443,7 +460,7 @@ impl Render for GuidePanel {
                     safezone_diff,
                 )),
             };
-            let slot = div().flex_shrink_0().min_w(footer_min_width("+88레벨"));
+            let slot = div().flex_shrink_0().min_w(widths.xp);
             footer = footer.child(slot.when_some(
                 shown.filter(|&(_, _, diff)| diff != 0),
                 |slot, (color, selector, diff)| {
@@ -540,5 +557,40 @@ impl Render for GuidePanel {
             .size_full()
             .child(viewport)
             .child(widgets::hold_tracker(Self::RESET_HOLD, cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layout_shift_guide_footer_reserves_proportional_digits_and_both_signs() {
+        for (widest, sign) in [('3', '-'), ('9', '+')] {
+            let measure = |text: &str| {
+                px(text
+                    .chars()
+                    .map(|c| {
+                        if c == widest {
+                            9.
+                        } else if c == sign {
+                            7.
+                        } else {
+                            4.
+                        }
+                    })
+                    .sum())
+            };
+            let widths = footer_widths(measure);
+            for label in ["3:33:33", "33:33:33", "99:59:59"] {
+                assert!(widths.clock >= measure(label), "{label}");
+            }
+            for label in ["3막", "9막", "10막"] {
+                assert!(widths.act >= measure(label), "{label}");
+            }
+            for label in ["-33레벨", "+99레벨"] {
+                assert!(widths.xp >= measure(label), "{label}");
+            }
+        }
     }
 }
