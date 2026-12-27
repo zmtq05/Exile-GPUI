@@ -1,16 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "4e415ae4875eef62ab8c10d5b019a319",
-  "pr_number": 388,
-  "head_sha": "60c520100ce89fb98b823eee441b3241760b8750",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `60c5201`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 1건입니다.",
-  "comments": [
-    {
-      "path": "crates/app/src/ui/lab.rs",
-      "line": 370,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  배치 상태가 바뀌어도 툴팁에는 이전 상태가 표시됩니다**\n\nPoelab 버튼에 마우스를 올린 채 배치 조회 결과가 갱신되면 버튼의 상태 표시는 바뀌지만, 이미 열린 툴팁은 갱신 전 상태 문구를 유지합니다. 마우스를 다시 올리기 전까지 실제 배치 상태와 다른 안내를 볼 수 있습니다."
-    }
-  ]
+  "request_id": "9385fb3ab30e9ab783e0f2a67fa7be97",
+  "pr_number": 387,
+  "head_sha": "11d3c197a09f07a10ef2c3757f801bc511b74cdc",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `11d3c19`\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
+  "comments": []
 }
