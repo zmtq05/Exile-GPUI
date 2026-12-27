@@ -290,19 +290,22 @@ impl AnointsView {
         self.reset_scroll();
     }
 
+    fn stock_writable(&self) -> bool {
+        self.inventory
+            .as_ref()
+            .is_none_or(|(_, _, status)| status.writable())
+    }
+
     fn change_stock(&mut self, tier: usize, count: u32) -> bool {
-        if let Some((_, path, load_status)) = &self.inventory {
-            if !load_status.writable() {
-                return false;
-            }
-            self.stock[tier] = count;
-            if let Some(queue) = &self.queue
-                && let Some(queue) = queue.borrow().as_ref()
-            {
-                queue.request(path.clone(), to_json_bytes(&self.stock));
-            }
-        } else {
-            self.stock[tier] = count;
+        if !self.stock_writable() {
+            return false;
+        }
+        self.stock[tier] = count;
+        if let Some((_, path, _)) = &self.inventory
+            && let Some(queue) = &self.queue
+            && let Some(queue) = queue.borrow().as_ref()
+        {
+            queue.request(path.clone(), to_json_bytes(&self.stock));
         }
         true
     }
@@ -755,6 +758,7 @@ impl Render for StockStrip {
         let unit = window.viewport_size().height / STRIP_HEIGHT as f32;
         let theme = &cx.global::<Theme>().for_overlay(OverlayKind::Anoints);
         let view = self.anoints.read(cx);
+        let writable = view.stock_writable();
         let cells: Vec<_> = view
             .names
             .iter()
@@ -763,10 +767,6 @@ impl Render for StockStrip {
             .zip(theme::oil_colors(view.game))
             .enumerate()
             .collect();
-        let readable = view
-            .inventory
-            .as_ref()
-            .is_none_or(|(_, _, state)| state.writable());
         let gap = unit * 2.;
         let cell_width = (window.viewport_size().width - gap) / cells.len().max(1) as f32 - gap;
         let mut text = window.text_style();
@@ -779,6 +779,23 @@ impl Render for StockStrip {
             .bg(theme.background())
             .text_size(unit * 12.)
             .line_height(unit * 18.)
+            .when(!writable, |strip| {
+                strip.child(
+                    div()
+                        .debug_selector(|| "anoints-stock-locked".into())
+                        .flex()
+                        .flex_col()
+                        .flex_shrink_0()
+                        .items_center()
+                        .justify_center()
+                        .px(unit * 4.)
+                        .gap(unit * 3.)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.colors.warning_text)
+                        .child(widgets::icon(widgets::Icon::Alert, unit * 16.))
+                        .child(crate::copy::status::STOCK_LOCKED),
+                )
+            })
             .children(cells.into_iter().map(|(tier, ((name, count), color))| {
                 let width = window
                     .text_system()
@@ -791,9 +808,9 @@ impl Render for StockStrip {
                     .width;
                 div()
                     .id(("anoints-stock", tier))
-                    .when(!readable || width > cell_width, |cell| {
+                    .when(!writable || width > cell_width, |cell| {
                         let name = name.clone();
-                        let stock = readable.then(|| (self.anoints.clone(), tier));
+                        let stock = writable.then(|| (self.anoints.clone(), tier));
                         cell.tooltip(move |_, cx| {
                             cx.new(|_| StockHint {
                                 name: name.clone(),
@@ -810,16 +827,18 @@ impl Render for StockStrip {
                     .items_center()
                     .justify_between()
                     .rounded(theme.radius(theme::Radius::Control, scale))
-                    .cursor_pointer()
-                    .hover(|cell| cell.bg(theme.colors.fill_strong))
-                    .text_color(stock_text(theme, count > 0))
+                    .text_color(stock_text(theme, writable && count > 0))
                     .child(div().max_w_full().truncate().child(name))
                     .child(
                         div()
                             .text_size(unit * 18.)
                             .line_height(unit * 24.)
                             .font_weight(FontWeight::BOLD)
-                            .child(count.to_string()),
+                            .child(if writable {
+                                count.to_string()
+                            } else {
+                                "—".into()
+                            }),
                     )
                     .child(
                         div()
@@ -829,20 +848,24 @@ impl Render for StockStrip {
                             .border_color(theme.colors.line_strong)
                             .bg(gpui::rgb(*color)),
                     )
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |strip, _, _, cx| strip.step(tier, true, cx)),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |strip, _, _, cx| strip.step(tier, false, cx)),
-                    )
-                    .on_scroll(cx.listener(move |strip, event: &ScrollEvent, _, cx| {
-                        let delta = event.delta.pixel_delta(px(1.)).y;
-                        if delta != px(0.) {
-                            strip.step(tier, delta > px(0.), cx);
-                        }
-                    }))
+                    .when(writable, |cell| {
+                        cell.cursor_pointer()
+                            .hover(|cell| cell.bg(theme.colors.fill_strong))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |strip, _, _, cx| strip.step(tier, true, cx)),
+                            )
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |strip, _, _, cx| strip.step(tier, false, cx)),
+                            )
+                            .on_scroll(cx.listener(move |strip, event: &ScrollEvent, _, cx| {
+                                let delta = event.delta.pixel_delta(px(1.)).y;
+                                if delta != px(0.) {
+                                    strip.step(tier, delta > px(0.), cx);
+                                }
+                            }))
+                    })
             }))
     }
 }

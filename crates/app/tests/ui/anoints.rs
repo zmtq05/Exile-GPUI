@@ -479,6 +479,51 @@ fn recipes_are_divided_and_the_footer_says_what_right_click_does() {
 }
 
 #[test]
+fn stock_strip_only_locks_for_unwritable_inventory() {
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../core/tests/fixtures/datapack-mini");
+    let pack = Arc::new(exile_core::datapack::DataPack::load(&root, Game::Poe1).unwrap());
+    for status in [
+        StockLoadStatus::ReadError("권한 없음".into()),
+        StockLoadStatus::Corrupt {
+            backup_saved: false,
+            error: String::new(),
+        },
+        StockLoadStatus::Corrupt {
+            backup_saved: true,
+            error: String::new(),
+        },
+        StockLoadStatus::Missing,
+    ] {
+        let writable = status.writable();
+        let mut app = TestAppContext::single();
+        theme_for(&mut app);
+        let (view, _) = app.add_window_view(|_, _| {
+            AnointsView::new(
+                Game::Poe1,
+                (Default::default(), LoadStatus::Missing),
+                vec![],
+            )
+            .with_inventory(pack.clone(), "stock.json".into(), status)
+        });
+        let (_, strip) = app.add_window_view(|_, cx| StockStrip::new(view, cx));
+        strip.simulate_resize(size(px(616.), px(62.)));
+        strip.run_until_parked();
+        let cell = "anoints-stock-0:0";
+        let center = strip.debug_bounds(cell).unwrap().center();
+        strip.simulate_mouse_move(center, None, Modifiers::default());
+        strip.run_until_parked();
+        assert_eq!(painted_fill(strip, cell) > 0., writable);
+        assert_eq!(
+            strip.debug_bounds("anoints-stock-locked").is_some(),
+            !writable
+        );
+        click(strip, cell, MouseButton::Left);
+        assert_eq!(strip.debug_bounds("anoints-stock-0:1").is_some(), writable);
+    }
+}
+
+#[test]
 fn a_stock_load_error_is_a_warning() {
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../core/tests/fixtures/datapack-mini");

@@ -8,7 +8,7 @@ use super::{
     super::{keep_all::keep_all, theme::*},
     icons::{Icon, icon},
 };
-use crate::session::NoticeLevel;
+use crate::{download::UpdateText, session::NoticeLevel};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct NoticeLook {
@@ -143,16 +143,29 @@ pub(crate) fn footer_line(
     theme: &Theme,
     scale: f32,
 ) -> Div {
-    let line = div()
+    let Some(message) = message else {
+        return footer_slot(theme, scale).child(hint);
+    };
+    let text = div().truncate().child(super::single_line(&message.text));
+    footer_message(message, text, theme, scale)
+}
+
+fn footer_slot(theme: &Theme, scale: f32) -> Div {
+    div()
         .flex()
         .flex_1()
         .items_center()
         .min_w_0()
         .overflow_hidden()
-        .min_h(theme.px(BUTTON_HEIGHT, scale));
-    let Some(OverlayMessage { level, text }) = message else {
-        return line.child(hint);
-    };
+        .min_h(theme.px(BUTTON_HEIGHT, scale))
+}
+
+pub(crate) fn footer_message(
+    OverlayMessage { level, text }: OverlayMessage,
+    body: Div,
+    theme: &Theme,
+    scale: f32,
+) -> Div {
     let content = div()
         .flex()
         .min_w_0()
@@ -160,16 +173,22 @@ pub(crate) fn footer_line(
         .gap(theme.px(6., scale))
         .child(notice_icon(level, theme.px(TEXT_SUB, scale), theme))
         .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .debug_selector(|| "overlay-message-text".into())
-                .child(super::single_line(text.as_ref())),
+            body.min_w_0()
+                .debug_selector(|| "overlay-message-text".into()),
         );
-    line.child(
-        field_message("overlay-message", level, text, content, theme, scale)
-            .justify_start()
-            .debug_selector(|| "overlay-message".into()),
+    footer_slot(theme, scale).child(
+        field_message(
+            "overlay-message",
+            level,
+            text.clone(),
+            content,
+            theme,
+            scale,
+        )
+        .role(gpui::Role::Label)
+        .aria_label(text)
+        .justify_start()
+        .debug_selector(|| "overlay-message".into()),
     )
 }
 
@@ -184,6 +203,15 @@ pub(crate) fn level_label(level: impl Display, theme: &Theme, scale: f32) -> Div
 pub(crate) fn settings_notice(
     level: NoticeLevel,
     text: impl AsRef<str>,
+    theme: &Theme,
+    scale: f32,
+) -> Div {
+    settings_notice_body(level, keep_all(text.as_ref()), theme, scale)
+}
+
+pub(crate) fn settings_notice_body(
+    level: NoticeLevel,
+    body: impl IntoElement,
     theme: &Theme,
     scale: f32,
 ) -> Div {
@@ -207,7 +235,7 @@ pub(crate) fn settings_notice(
             theme.px(19., scale),
             theme,
         ))
-        .child(div().flex_1().min_w_0().child(keep_all(text.as_ref())))
+        .child(div().flex_1().min_w_0().child(body))
 }
 
 #[derive(gpui::IntoElement)]
@@ -286,6 +314,88 @@ pub(crate) fn settings_field_message(
         theme,
         scale,
     )
+}
+
+pub(crate) fn download_line(
+    id: &'static str,
+    received: &str,
+    total: &str,
+    theme: &Theme,
+    scale: f32,
+) -> Div {
+    let digits = total.find('.').unwrap_or(total.len());
+    div()
+        .flex()
+        .items_center()
+        .whitespace_nowrap()
+        .min_w_0()
+        .overflow_hidden()
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .debug_selector(move || format!("{id}-download-label"))
+                .child(crate::copy::notice::DOWNLOADING),
+        )
+        .child(
+            super::decimal_slot(digits, div().justify_end().child(received.to_owned()))
+                .ml(theme.px(4., scale)),
+        )
+        .child(
+            div()
+                .flex_shrink_0()
+                .debug_selector(move || format!("{id}-download-total"))
+                .child(format!("/{total} MB")),
+        )
+}
+
+pub(crate) fn settings_update_message(
+    id: &'static str,
+    status: &UpdateText,
+    theme: &Theme,
+    scale: f32,
+) -> Stateful<Div> {
+    let field_id = SharedString::from(format!("{id}-status"));
+    match status {
+        UpdateText::Message(text) => {
+            settings_field_message(field_id, NoticeLevel::Info, text.clone(), theme, scale)
+        }
+        UpdateText::Download { received, total } => {
+            let full = SharedString::from(status.to_string());
+            field_message(
+                field_id,
+                NoticeLevel::Info,
+                full.clone(),
+                download_line(id, received, total, theme, scale),
+                theme,
+                scale,
+            )
+            .role(gpui::Role::Label)
+            .aria_label(full)
+        }
+    }
+}
+
+/// 좁은 줄에서는 설명을 먼저 줄이고 단축키는 한 줄에 둔다.
+pub(crate) fn settings_key_field_message(
+    id: impl Into<ElementId>,
+    full: SharedString,
+    caption: &'static str,
+    key: &str,
+    theme: &Theme,
+    scale: f32,
+) -> Stateful<Div> {
+    let content = div()
+        .flex()
+        .items_center()
+        .min_w_0()
+        .overflow_hidden()
+        .gap(theme.px(4., scale))
+        .child(super::key_combo(key, theme, scale))
+        .child(div().min_w_0().truncate().child(caption));
+    field_message(id, NoticeLevel::Info, full.clone(), content, theme, scale)
+        .role(gpui::Role::Label)
+        .aria_label(full)
 }
 
 /// 겹친 단축키의 이름을 따로 돋보이게 하는 필드 메시지. `name` 뒤에 `rest`가 이어진다.

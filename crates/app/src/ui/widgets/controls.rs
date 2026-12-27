@@ -65,6 +65,16 @@ pub(crate) fn stable_count(value: usize, limit: usize) -> Div {
     count_field(value, limit, false)
 }
 
+/// 정수부와 소수 한 자리가 들어갈 폭을 잡는다. 숫자는 고정할 문구 쪽으로 정렬한다.
+pub(crate) fn decimal_slot(whole_digits: usize, content: Div) -> Div {
+    label_stack()
+        .children(('0'..='9').map(|digit| {
+            let whole = digit.to_string().repeat(whole_digits);
+            label_layer(false, format!("{whole}.{digit}"))
+        }))
+        .child(content.row_start(1).col_start(1).flex().items_center())
+}
+
 /// 분자와 분모를 빗금에 붙이고, 빈 자리는 양쪽 끝에 둔다.
 pub(crate) fn stable_fraction(value: usize, total: usize, limit: usize) -> Div {
     stable_count(value, limit)

@@ -9,11 +9,13 @@ use super::{
     editing::{
         PresetKind, SEARCH_COLUMN_GAP, SEARCH_PAGE_PADDING, SEARCH_TREE_WIDTH, SearchPageNotice,
     },
+    feature_sections::SHEET_PASTE_FAILURE,
 };
 use crate::{
     copy::action,
     session::NoticeLevel,
     ui::{
+        cheatsheets::{NO_CLIPBOARD_IMAGE, clipboard_image_hint},
         text_input::Overflow,
         theme::{self, Theme},
         widgets::{self, ButtonKind, HoldButton, HoldOwner},
@@ -353,9 +355,16 @@ impl SettingsWindow {
             })
     }
 
-    /// 길게 눌러 확정하는 버튼의 바탕.
     fn notice_band(level: NoticeLevel, text: impl AsRef<str>, theme: &Theme, scale: f32) -> Div {
-        widgets::settings_notice(level, text, theme, scale)
+        Self::frame_notice(
+            widgets::settings_notice(level, text, theme, scale),
+            theme,
+            scale,
+        )
+    }
+
+    fn frame_notice(notice: Div, theme: &Theme, scale: f32) -> Div {
+        notice
             .w_full()
             .items_center()
             .flex_wrap()
@@ -450,7 +459,24 @@ impl SettingsWindow {
             )
             .debug_selector(|| "settings-dialogue-to-chat-off".into()),
             PageMessage::ShortcutError(error) => {
-                Self::notice_band(NoticeLevel::Error, error.as_ref(), theme, scale)
+                let notice = if self.section.get() == SettingsSection::CheatSheets
+                    && error.strip_prefix(SHEET_PASTE_FAILURE) == Some(NO_CLIPBOARD_IMAGE)
+                {
+                    let hint = div()
+                        .id("settings-clipboard-image-hint")
+                        .role(gpui::Role::Label)
+                        .aria_label(error)
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(theme.px(4., scale))
+                        .child(SHEET_PASTE_FAILURE.trim_end())
+                        .child(clipboard_image_hint(theme, scale, false).flex_wrap());
+                    widgets::settings_notice_body(NoticeLevel::Error, hint, theme, scale)
+                } else {
+                    widgets::settings_notice(NoticeLevel::Error, error.as_ref(), theme, scale)
+                };
+                Self::frame_notice(notice, theme, scale)
                     .debug_selector(|| "settings-shortcut-error".into())
             }
             PageMessage::CharacterError(error) => {

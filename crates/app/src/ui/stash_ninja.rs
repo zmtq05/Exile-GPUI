@@ -1,7 +1,9 @@
 //! 창고 시세 오버레이: 게임 창 전체를 덮는 클릭 통과 창에 배지, 하위 탭 버튼, 프로필 막대,
 //! 리그 줄, 커서 아래 아이템의 시세 상자를 그린다(상류 `Stash`, `Stash_PriceInfo`).
 
-use super::{icon_set::IconSet, text_input::TextInputClipboard, theme};
+mod detail;
+
+use super::{icon_set::IconSet, text_input::TextInputClipboard, theme, widgets};
 use crate::{
     overlay::{OverlayWindow, WindowTheme, open_hidden_overlay, try_initial_show},
     poe_ninja,
@@ -17,9 +19,7 @@ use exile_core::{
     },
 };
 use exile_platform::window::WindowMode;
-use gpui::{
-    AnyElement, AsyncApp, Context, FontWeight, Rgba, Task, Window, div, prelude::*, px, rgb,
-};
+use gpui::{AnyElement, AsyncApp, Context, FontWeight, Task, Window, div, prelude::*, px};
 use std::{sync::Arc, time::Duration};
 
 /// 단위 이름. 데이터 팩에 화폐 그림이 없을 때(옛 팩, 변동률) 그림 대신 적는다.
@@ -113,28 +113,63 @@ impl View {
         }
     }
 
+    fn profiles(&self, icons: Option<&IconSet>, theme: &theme::Theme) -> gpui::Div {
+        let f = &self.frame;
+        let (x, y) = f.profile_bar;
+        let line = theme::border_width(self.scale);
+        div()
+            .debug_selector(|| "stash-profiles".into())
+            .absolute()
+            .left(self.px(x))
+            .top(self.px(y))
+            .w(self.px(f.profile_column * f.profiles.len() as i32))
+            .h(self.px(f.line() + f.profile_column))
+            .rounded(theme.radius(theme::Radius::Control, self.scale))
+            .bg(theme.background())
+            .flex()
+            .children(f.profiles.iter().enumerate().map(|(i, cell)| {
+                self.profile(icons, cell, theme).when(i > 0, |column| {
+                    column.child(
+                        div()
+                            .absolute()
+                            .top(self.px(3))
+                            .bottom(self.px(3))
+                            .left_0()
+                            .w(line)
+                            .bg(theme.colors.line),
+                    )
+                })
+            }))
+            .child(
+                div()
+                    .absolute()
+                    .size_full()
+                    .rounded(theme.radius(theme::Radius::Control, self.scale))
+                    .border(line)
+                    .border_color(theme.colors.line_strong),
+            )
+    }
+
     fn profile(
         &self,
         icons: Option<&IconSet>,
         cell: &ProfileCell,
-        x: i32,
-        y: i32,
-        w: i32,
-        background: Rgba,
-    ) -> AnyElement {
+        theme: &theme::Theme,
+    ) -> gpui::Div {
         let f = &self.frame;
-        let (text, fill) = if cell.active {
-            (rgb(f.text_color), rgb(f.fill_color))
-        } else {
-            (theme::STASH_WHITE, background)
-        };
+        let w = f.profile_column;
+        let number = cell.number;
+        let background = theme.background();
+        let colors = &theme.colors;
         let limit = |value: Option<f64>| {
             value.map(|v| {
                 div()
                     .px(self.px(2))
+                    .line_height(self.px(f.small_line()))
+                    .rounded(theme.radius(theme::Radius::Key, self.scale))
                     .bg(background)
                     .border(theme::border_width(self.scale))
-                    .border_color(theme::STASH_WHITE)
+                    .border_color(colors.line_strong)
                     .child(format!("{v}"))
             })
         };
@@ -149,27 +184,49 @@ impl View {
                 .justify_center()
                 .child(unit_label(cell.unit))
         };
+        // 보관함 전용 글자 크기는 공용 키캡의 기준 크기와 다를 수 있다.
+        let height = (f.line() - 4).max(9).min(w - 6);
+        let width = (height * 4 / 3).min(w - 6);
+        let size = f.font.min((height - 2) as f32).min((width - 4) as f32);
+        let key = widgets::keycap(number.to_string(), theme, self.scale)
+            .debug_selector(move || format!("keycap:{number}:{number}"))
+            .w(self.px(width))
+            .min_w_0()
+            .h(self.px(height))
+            .px_0()
+            .text_size(self.text(size))
+            .line_height(self.px(height - 2))
+            .text_color(colors.muted_text)
+            .when(cell.active, |key| {
+                let (ink, fill) = theme.stash_badge(f.text_color, f.fill_color);
+                key.bg(fill)
+                    .text_color(ink)
+                    .border_color(colors.accent_border)
+            });
         div()
-            .absolute()
-            .left(self.px(x))
-            .top(self.px(y))
+            .debug_selector(move || format!("stash-profile-{number}"))
+            .relative()
             .w(self.px(w))
+            .flex_shrink_0()
+            .when(cell.active, |column| {
+                column.child(
+                    div()
+                        .absolute()
+                        .inset(theme::border_width(self.scale))
+                        .rounded(theme.radius(theme::Radius::Control, self.scale))
+                        .bg(colors.accent_bg)
+                        .border(theme::border_width(self.scale))
+                        .border_color(colors.accent_border),
+                )
+            })
             .child(
                 div()
                     .h(self.px(f.line()))
+                    .pt(self.px((f.line() - height).min(4)))
                     .flex()
-                    .items_center()
                     .justify_center()
-                    .bg(Rgba {
-                        a: background.a,
-                        ..fill
-                    })
-                    .text_color(text)
-                    .border(theme::border_width(self.scale))
-                    .border_color(theme::STASH_WHITE)
-                    .font_weight(FontWeight::BOLD)
-                    .text_size(self.text(f.font))
-                    .child(cell.number.to_string()),
+                    .items_center()
+                    .child(key),
             )
             .child(
                 div()
@@ -179,9 +236,7 @@ impl View {
                     .flex_col()
                     .justify_between()
                     .items_start()
-                    .bg(background)
-                    .border(theme::border_width(self.scale))
-                    .border_color(theme::STASH_WHITE)
+                    .p(theme::border_width(self.scale))
                     .text_size(self.text(f.small_font()))
                     .children(icon.map(|icon| {
                         div()
@@ -198,131 +253,6 @@ impl View {
                     .child(center)
                     .child(limit(cell.bot).unwrap_or_else(div)),
             )
-            .into_any_element()
-    }
-
-    fn detail(&self, icons: Option<&IconSet>, d: &Detail, theme: &theme::Theme) -> AnyElement {
-        let background = theme.background();
-        let f = &self.frame;
-        let pad = (f.font * 0.6).round() as i32;
-        let row = f.line();
-        let values = div()
-            .flex()
-            .flex_col()
-            .children(d.values.iter().map(|(unit, text)| {
-                div()
-                    .h(self.px(row))
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .gap(self.px(pad / 2))
-                    .child(text.clone())
-                    .child(
-                        div()
-                            .text_color(theme.colors.muted_text)
-                            .child(self.unit(icons, *unit, row)),
-                    )
-            }));
-        let mut body = div()
-            .flex()
-            .gap(self.px(pad))
-            .p(self.px(pad))
-            .bg(background)
-            .border(theme::border_width(self.scale))
-            .border_color(theme::STASH_WHITE)
-            .child(values)
-            .when_some(d.missing, |body, missing| {
-                body.child(no_price_text(missing, f.league.failed))
-            });
-        if !d.trend.is_empty() {
-            let height = row * d.values.len() as i32 - pad;
-            body = body
-                .child(self.sparkline(&d.trend, height.max(row), pad))
-                .child(
-                    div().flex().flex_col().justify_between().children(
-                        d.labels
-                            .iter()
-                            .zip([
-                                theme::STASH_TREND_UP,
-                                theme::STASH_TREND_LAST,
-                                theme::STASH_TREND_DOWN,
-                            ])
-                            .map(|(label, color)| div().text_color(color).child(label.clone())),
-                    ),
-                );
-        }
-        div()
-            .absolute()
-            .left(self.px(d.x))
-            .top(self.px(d.y))
-            .flex()
-            .flex_col()
-            .text_color(theme::STASH_WHITE)
-            .text_size(self.text(f.font))
-            .child(body)
-            .child(
-                div()
-                    .flex()
-                    .justify_center()
-                    .bg(background)
-                    .border(theme::border_width(self.scale))
-                    .border_color(theme::STASH_WHITE)
-                    .text_size(self.text(f.small_font()))
-                    .child(d.name.clone()),
-            )
-            .children(d.hint.clone().map(|hint| {
-                div()
-                    .flex()
-                    .justify_center()
-                    .px(self.px(pad))
-                    .bg(background)
-                    .text_color(theme.colors.muted_text)
-                    .text_size(self.text(f.small_font()))
-                    .child(hint)
-            }))
-            .into_any_element()
-    }
-
-    /// 상류 `Stash_PriceHistory`: 가운데 흰 선 위아래로 변동률 막대를 그린다.
-    fn sparkline(&self, data: &[f64], height: i32, slice: i32) -> AnyElement {
-        let max = data.iter().fold(0f64, |m, v| m.max(v.abs())).max(1.);
-        let half = height / 2;
-        let scaled = f64::from(half) / max;
-        let last = data.len() - 1;
-        let bar = |i: usize, value: f64| -> AnyElement {
-            let h = (value.abs() * scaled).round() as i32;
-            let color: Rgba = if i == last {
-                theme::STASH_TREND_LAST
-            } else if value >= 0. {
-                theme::STASH_TREND_UP
-            } else {
-                theme::STASH_TREND_DOWN
-            };
-            let top = if value < 0. { half + 1 } else { half - h };
-            div()
-                .absolute()
-                .left(self.px(i as i32 * slice))
-                .top(self.px(top))
-                .w(self.px(slice))
-                .h(self.px(h))
-                .bg(color)
-                .into_any_element()
-        };
-        div()
-            .relative()
-            .w(self.px(data.len() as i32 * slice))
-            .h(self.px(height))
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .top(self.px(half - 1))
-                    .w_full()
-                    .h(self.px(2))
-                    .bg(theme::STASH_WHITE),
-            )
-            .children(data.iter().enumerate().map(|(i, &v)| bar(i, v)))
-            .into_any_element()
     }
 }
 
@@ -332,6 +262,7 @@ impl Render for View {
             .global::<theme::Theme>()
             .for_overlay(OverlayKind::PriceCheck);
         let background = theme.background();
+        let colors = &theme.colors;
         let font = theme.font();
         let icons = cx.try_global::<IconSet>();
         let f = &self.frame;
@@ -341,50 +272,56 @@ impl Render for View {
         let mut root = div()
             .size_full()
             .relative()
-            .text_color(theme::STASH_WHITE)
-            .text_size(self.text(f.small_font()));
+            .text_color(colors.text)
+            .text_size(self.text(f.small_font()))
+            .line_height(self.px(small));
+        let badge = theme.stash_badge(f.text_color, f.fill_color);
+        let bookmark = theme.stash_bookmark(f.bookmark_text_color, f.bookmark_fill_color);
         for b in &f.buttons {
             let inset = 4.min(b.width.min(b.height) / 4);
             root = root.child(
                 // 상류처럼 테두리 띠만 칠해 게임의 하위 탭 그림과 글자를 가리지 않는다.
                 self.boxed(b.x, b.y, b.width, b.height)
-                    .border_color(theme::STASH_WHITE)
+                    .border_color(if b.active {
+                        colors.accent_border
+                    } else {
+                        colors.line_strong
+                    })
                     .child(
                         div()
                             .size_full()
                             .border(theme::px(inset as f32, self.scale))
-                            .border_color(if b.active {
-                                Rgba {
-                                    a: background.a,
-                                    ..rgb(f.fill_color)
-                                }
-                            } else {
-                                background
-                            })
+                            .border_color(if b.active { badge.1 } else { background })
                             .child(
                                 div()
                                     .size_full()
                                     .border(theme::border_width(self.scale))
-                                    .border_color(theme::STASH_WHITE),
+                                    .border_color(colors.line_strong),
                             ),
                     ),
             );
         }
         for b in &f.badges {
             let (text, fill) = if b.bookmarked {
-                (rgb(f.bookmark_text_color), rgb(f.bookmark_fill_color))
+                bookmark
             } else if b.missing {
-                (theme::STASH_NO_PRICE_TEXT, theme::STASH_NO_PRICE_FILL)
+                (colors.muted_text, background)
             } else {
-                (rgb(f.text_color), rgb(f.fill_color))
+                badge
             };
+            // 아이템 칸은 정사각형이거나 세로로 길다. 큰 글씨도 칸 아랫변에 맞춘다.
+            let height = small.min(b.width);
+            let font_size = f.small_font() * height as f32 / small as f32;
             root = root.child(
-                self.boxed(b.x, b.y, b.width, small)
-                    .border_color(theme.colors.background)
-                    .bg(Rgba {
-                        a: background.a,
-                        ..fill
+                self.boxed(b.x, b.y + small - height, b.width, height)
+                    .line_height(self.px(height))
+                    .rounded(theme.radius(theme::Radius::Key, self.scale))
+                    .border_color(if b.missing {
+                        colors.line_strong
+                    } else {
+                        colors.background
                     })
+                    .bg(fill)
                     .text_color(text)
                     .flex()
                     .items_center()
@@ -392,7 +329,7 @@ impl Render for View {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_size(Self::fit_font(
-                        self.text(self.frame.small_font()),
+                        self.text(font_size),
                         self.scale,
                         &b.text,
                         b.width,
@@ -402,38 +339,35 @@ impl Render for View {
                     .child(b.text.clone()),
             );
         }
-        for (i, cell) in f.profiles.iter().enumerate() {
-            root = root.child(self.profile(
-                icons,
-                cell,
-                bar_x + i as i32 * column,
-                bar_y,
-                column,
-                background,
-            ));
+        if !f.profiles.is_empty() {
+            root = root.child(self.profiles(icons, &theme));
         }
         root = root.child(
             div()
                 .absolute()
                 .left(self.px(bar_x))
                 .top(self.px(bar_y + f.line() + column))
-                .px(self.px(4))
+                .px(self.px(6))
+                .rounded(theme.radius(theme::Radius::Key, self.scale))
+                .line_height(self.px(f.line()))
                 .bg(background)
                 .border(theme::border_width(self.scale))
-                .border_color(theme::STASH_WHITE)
+                .border_color(colors.line_strong)
                 .text_color(if f.league.failed {
                     theme.colors.warning_text
                 } else {
-                    theme::STASH_WHITE
+                    colors.muted_text
                 })
                 .text_size(self.text(f.font))
                 .child(f.league.text.clone()),
         );
         if let Some(panel) = &f.bookmarks {
-            root = root.children(self.bookmarks(panel, background, font, window));
+            root = root.children(self.bookmarks(panel, &theme, font, icons, window));
         }
         if let Some(detail) = &f.detail {
-            root = root.child(self.detail(icons, detail, &theme));
+            // 상세 뒤로 인접한 칸의 숫자가 비치면 두 가격을 구별하기 어렵다.
+            let (detail_theme, _) = theme.history_surface();
+            root = root.child(self.detail(icons, detail, &detail_theme, window));
         }
         root
     }
@@ -444,31 +378,54 @@ impl View {
     fn bookmarks(
         &self,
         p: &BookmarkPanel,
-        background: Rgba,
+        theme: &theme::Theme,
         font: gpui::Font,
+        icons: Option<&IconSet>,
         window: &Window,
     ) -> Vec<AnyElement> {
         let f = &self.frame;
+        let background = theme.background();
+        let colors = &theme.colors;
         let row = f.small_line();
         let cell = |x: i32, y: i32, w: i32| {
             self.boxed(x, y, w, row)
-                .border_color(theme::STASH_WHITE)
+                .border_color(colors.line)
                 .bg(background)
                 .flex()
                 .items_center()
                 .overflow_hidden()
                 .whitespace_nowrap()
         };
+        let trend = p.unit == Unit::Trend;
+        let unit = if trend {
+            crate::copy::stash_history::TITLE
+        } else {
+            unit_label(p.unit)
+        };
+        let heading = self.text(f.font.min(p.width as f32 / 12.));
+        let icon =
+            icons.and_then(|icons| icons.currency_in_price(p.unit, heading, self.px(f.line())));
         let mut out = vec![
             self.boxed(p.x, p.y, p.width, f.line())
-                .border_color(theme::STASH_WHITE)
-                .bg(background)
+                .border_color(colors.line_strong)
+                .rounded_t(theme.radius(theme::Radius::Control, self.scale))
+                .bg(theme.tint(colors.accent, 0.06))
                 .flex()
                 .items_center()
-                .justify_center()
-                .font_weight(FontWeight::BOLD)
-                .text_size(self.text(f.font))
+                .justify_between()
+                .px(heading * 0.4)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_size(heading)
                 .child(format!("북마크 {}", p.set))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(heading * 0.25)
+                        .text_size(heading * 0.85)
+                        .children(icon)
+                        .child(unit),
+                )
                 .into_any_element(),
         ];
         let label_width = p.width - p.price_width;
@@ -500,25 +457,46 @@ impl View {
                 ))
                 .child(text);
             if r.hovered {
-                label = label
-                    .bg(Rgba {
-                        a: background.a,
-                        ..rgb(f.bookmark_fill_color)
-                    })
-                    .text_color(rgb(f.bookmark_text_color));
+                let (ink, fill) =
+                    theme.stash_bookmark(f.bookmark_text_color, f.bookmark_fill_color);
+                label = label.bg(fill).text_color(ink);
             }
             out.push(label.into_any_element());
             out.push(price(y, &r.price));
             y += row;
         }
         if let Some(total) = &p.total {
+            let copy_width = p.regex.map_or(0, |rect| rect.width);
+            let width = label_width - copy_width;
+            let label = if trend {
+                crate::copy::stash_bookmark::AVERAGE
+            } else {
+                crate::copy::stash_bookmark::TOTAL
+            };
+            out.push(
+                cell(p.x + copy_width, y, width)
+                    .debug_selector(|| format!("stash-summary-{label}"))
+                    .justify_end()
+                    .text_color(colors.muted_text)
+                    .text_size(Self::fit_font(
+                        self.text(f.small_font()),
+                        self.scale,
+                        label,
+                        width - 4,
+                        font.clone(),
+                        window,
+                    ))
+                    .pr(self.px(3))
+                    .child(label)
+                    .into_any_element(),
+            );
             out.push(price(y, total));
         }
         // 갤러리는 창 하나에 그린다. 게임에서는 이 칸만 별도 입력 창에 그린다.
         if self.on_copied.is_none()
             && let Some(button) = self.button()
         {
-            out.push(button.element(background, font, window, true));
+            out.push(button.element(theme, window, true));
         }
         out
     }
@@ -531,8 +509,8 @@ impl View {
             done: self.on_copied.clone(),
             scale: self.scale,
             font: self.frame.small_font(),
-            fill: rgb(self.frame.bookmark_fill_color),
-            text: rgb(self.frame.bookmark_text_color),
+            fill: self.frame.bookmark_fill_color,
+            text: self.frame.bookmark_text_color,
         })
     }
 }
@@ -543,33 +521,23 @@ struct RegexButton {
     done: Option<Arc<dyn Fn(bool) + Send + Sync>>,
     scale: f32,
     font: f32,
-    fill: Rgba,
-    text: Rgba,
+    fill: Option<u32>,
+    text: Option<u32>,
 }
 
 impl RegexButton {
-    fn element(
-        &self,
-        background: Rgba,
-        font: gpui::Font,
-        window: &Window,
-        inline: bool,
-    ) -> AnyElement {
+    fn element(&self, theme: &theme::Theme, window: &Window, inline: bool) -> AnyElement {
         let r = self.rect;
         let logical = |v: i32| px(v as f32 / self.scale);
         let size = View::fit_font(
             px(self.font / self.scale),
             self.scale,
-            crate::copy::feature::REGEX,
+            crate::copy::action::COPY_REGEX,
             r.width,
-            font,
+            theme.font(),
             window,
         );
-        let hover = Rgba {
-            a: background.a,
-            ..self.fill
-        };
-        let text = self.text;
+        let (text, hover) = theme.stash_bookmark(self.text, self.fill);
         let rows = self.rows.clone();
         let done = self.done.clone();
         div()
@@ -578,9 +546,10 @@ impl RegexButton {
             .w(logical(r.width))
             .h(logical(r.height))
             .border(theme::border_width(self.scale))
-            .border_color(theme::STASH_WHITE)
-            .bg(background)
-            .text_color(theme::STASH_WHITE)
+            .border_color(theme.colors.line_strong)
+            .rounded(theme.radius(theme::Radius::Key, self.scale))
+            .bg(theme.background())
+            .text_color(theme.colors.accent_text)
             .flex()
             .items_center()
             .justify_center()
@@ -602,7 +571,7 @@ impl RegexButton {
                     .detach();
             })
             .text_size(size)
-            .child(crate::copy::feature::REGEX)
+            .child(crate::copy::action::COPY_REGEX)
             .into_any_element()
     }
 
@@ -626,7 +595,7 @@ impl Render for RegexButton {
         let theme = cx
             .global::<theme::Theme>()
             .for_overlay(OverlayKind::PriceCheck);
-        self.element(theme.background(), theme.font(), window, false)
+        self.element(&theme, window, false)
     }
 }
 
@@ -875,10 +844,10 @@ fn sub_tab_buttons_leave_their_middle_unpainted() {
         profile_bar: (333, 780),
         profile_column: 66,
         font: 14.,
-        text_color: 0,
-        fill_color: 0x00cc00,
-        bookmark_text_color: 0,
-        bookmark_fill_color: 0,
+        text_color: None,
+        fill_color: None,
+        bookmark_text_color: None,
+        bookmark_fill_color: None,
     };
     let (_, cx) = app.add_window_view(|window, _| View {
         on_copied: None,
@@ -899,6 +868,494 @@ fn sub_tab_buttons_leave_their_middle_unpainted() {
         assert!(painted(x - 24.), "테두리 띠");
         assert!(!painted(x), "가운데");
     }
+}
+
+#[cfg(test)]
+#[gpui::test]
+fn stash_profiles_share_one_frame_and_keep_their_number_keys(app: &mut gpui::TestAppContext) {
+    theme::install_test_theme(app, theme::FONT_FAMILY, 14);
+    let profiles = [
+        (1, "stash-profile-1"),
+        (3, "stash-profile-3"),
+        (5, "stash-profile-5"),
+    ];
+    for keys in [&profiles[..], &profiles[1..2], &[]] {
+        let frame = Frame {
+            profile_bar: (24, 36),
+            profile_column: 60,
+            profiles: keys
+                .iter()
+                .map(|&(number, _)| ProfileCell {
+                    number,
+                    unit: Unit::Chaos,
+                    top: None,
+                    bot: None,
+                    active: number == 3,
+                })
+                .collect(),
+            bookmarks: None,
+            ..test_frame()
+        };
+        let height = frame.line() + frame.profile_column;
+        let (_, cx) = app.add_window_view(|_, _| View {
+            frame,
+            scale: 1.5,
+            on_copied: None,
+        });
+        cx.simulate_scale_factor_change(1.5);
+        cx.run_until_parked();
+        let group = cx.debug_bounds("stash-profiles");
+        if keys.is_empty() {
+            assert!(group.is_none());
+            continue;
+        }
+        let group = group.unwrap();
+        assert_eq!(group.origin, gpui::point(px(16.), px(24.)));
+        assert_eq!(
+            group.size,
+            gpui::size(px(40. * keys.len() as f32), px(height as f32 / 1.5))
+        );
+        for (index, &(_, selector)) in keys.iter().enumerate() {
+            let cell = cx.debug_bounds(selector).unwrap();
+            assert_eq!(cell.left(), group.left() + px(index as f32 * 40.));
+            assert_eq!(cell.size.width, px(40.));
+        }
+        assert!(cx.debug_bounds("stash-profile-2").is_none());
+        cx.update(|window, _| {
+            assert!(
+                window
+                    .painted_quads()
+                    .iter()
+                    .any(|q| q.bounds == group.scale(1.5)
+                        && q.corner_radii.top_left.0 > 0.
+                        && q.corner_radii.bottom_right.0 > 0.)
+            );
+        });
+    }
+}
+
+#[cfg(test)]
+#[gpui::test]
+fn stash_digit_keycaps_fit_their_column_and_only_the_selection_is_framed(
+    app: &mut gpui::TestAppContext,
+) {
+    theme::install_test_theme(app, theme::FONT_FAMILY, 14);
+    for (font, scale) in [(8., 1.), (16., 1.5), (48., 2.)] {
+        let frame = Frame {
+            font,
+            profile_bar: (24, 36),
+            profile_column: 44,
+            profiles: [1, 5]
+                .into_iter()
+                .map(|number| ProfileCell {
+                    number,
+                    unit: Unit::Chaos,
+                    top: None,
+                    bot: None,
+                    active: number == 5,
+                })
+                .collect(),
+            bookmarks: None,
+            ..test_frame()
+        };
+        let line = frame.line() as f32;
+        let (_, cx) = app.add_window_view(|_, _| View {
+            frame,
+            scale,
+            on_copied: None,
+        });
+        cx.simulate_scale_factor_change(scale);
+        cx.run_until_parked();
+        for (column, key, selected) in [
+            ("stash-profile-1", "keycap:1:1", false),
+            ("stash-profile-5", "keycap:5:5", true),
+        ] {
+            let cell = cx.debug_bounds(column).unwrap();
+            let cap = cx.debug_bounds(key).expect("표시한 숫자키마다 키캡이 있다");
+            assert!(cap.left() > cell.left() && cap.right() < cell.right());
+            assert!(
+                cap.top() >= cell.top() && cap.bottom() <= cell.top() + px(line / scale + 0.01)
+            );
+            assert!((cap.center().x - cell.center().x).abs() < px(0.1));
+            cx.update(|window, _| {
+                let panel = cell.scale(scale).inset(gpui::ScaledPixels(1.));
+                let quads = window.painted_quads();
+                let mut layers = quads.iter().filter(|q| q.bounds == panel);
+                assert_eq!(
+                    layers.clone().any(|q| !q.background.is_transparent()),
+                    selected
+                );
+                assert_eq!(layers.any(|q| q.border_widths.top.0 > 0.), selected);
+            });
+        }
+        assert!(cx.debug_bounds("keycap:2:2").is_none());
+    }
+}
+
+#[cfg(test)]
+#[gpui::test]
+fn stash_detail_keeps_the_name_and_hint_inside_one_panel(app: &mut gpui::TestAppContext) {
+    use exile_core::settings::{DisplaySettings, ThemePreset};
+    for (preset, scale, font) in [
+        (ThemePreset::Carbon, 1., 16.),
+        (ThemePreset::Obsidian, 1.5, 48.),
+        (ThemePreset::Carbon, 2., 8.),
+    ] {
+        let theme = theme::Theme::new(
+            theme::FONT_FAMILY.into(),
+            &DisplaySettings {
+                theme_preset: preset,
+                ..Default::default()
+            },
+        );
+        app.update(|cx| cx.set_global(theme.clone()));
+        let theme = theme.for_overlay(OverlayKind::PriceCheck);
+        let frame = Frame {
+            font,
+            bookmarks: None,
+            detail: Some(Detail {
+                x: 12,
+                y: 24,
+                name: "분노의 에센스".into(),
+                values: vec![(Unit::Chaos, "135 ".into()), (Unit::Divine, "0.91 ".into())],
+                trend: vec![Some(-8.), Some(12.), Some(3.)],
+                missing: None,
+                essence_key: Some(exile_core::settings::Hotkey::parse("`").unwrap()),
+            }),
+            ..test_frame()
+        };
+        let small = frame.small_line() as f32;
+        let (_, cx) = app.add_window_view(|_, _| View {
+            frame,
+            scale,
+            on_copied: None,
+        });
+        cx.simulate_scale_factor_change(scale);
+        cx.simulate_resize(gpui::size(px(960.), px(540.)));
+        cx.run_until_parked();
+        let panel = cx.debug_bounds("stash-detail").unwrap();
+        let title = cx.debug_bounds("stash-name").unwrap();
+        let prices = cx.debug_bounds("stash-values").unwrap();
+        let hint = cx.debug_bounds("stash-hint").unwrap();
+        let key = cx.debug_bounds("keycap:`:`").expect("설정된 만능 키");
+        let edge = cx.debug_bounds("key-hold:long:`").expect("만능 키 진행선");
+        assert!(key.contains(&edge.center()));
+        assert!(hint.contains(&key.center()));
+        assert!(key.left() >= panel.left() && key.right() <= panel.right());
+        assert!(cx.debug_bounds("keycap:CapsLock:CapsLock").is_none());
+        assert_eq!(panel.origin, gpui::point(px(12. / scale), px(24. / scale)));
+        assert!(panel.top() < title.top() && title.bottom() <= prices.top());
+        let trend = cx.debug_bounds("stash-trend").unwrap();
+        let chart = cx.debug_bounds("stash-plot").unwrap();
+        assert!(prices.bottom() <= trend.top() && trend.bottom() <= hint.top());
+        assert!(hint.bottom() < panel.bottom());
+        for id in ["stash-latest:+3%", "stash-high:+12%", "stash-low:-8%"] {
+            let label = cx.debug_bounds(id).expect(id);
+            assert!(trend.contains(&label.center()));
+            assert!(!chart.intersects(&label), "{id} {chart:?} {label:?}");
+        }
+        for child in [prices, trend, chart, hint] {
+            assert!(
+                child.left() >= panel.left() && child.right() <= panel.right(),
+                "{child:?} {panel:?}"
+            );
+        }
+        assert!(title.size.height >= px((small - 1.) / scale));
+        cx.update(|window, _| {
+            assert!(window.painted_quads().iter().any(|q| {
+                q.bounds == panel.scale(scale)
+                    && q.border_color == gpui::Hsla::from(theme.colors.line_strong)
+                    && q.corner_radii.top_left.0
+                        == f32::from(theme.radius(theme::Radius::Card, scale)) * scale
+            }));
+        });
+    }
+}
+
+#[cfg(test)]
+#[gpui::test]
+fn stash_detail_keeps_price_and_trend_columns_still(app: &mut gpui::TestAppContext) {
+    theme::install_test_theme(app, theme::FONT_FAMILY, 14);
+    let pack = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(pack.path().join("icons")).unwrap();
+    let units = [Unit::Chaos, Unit::Exalted, Unit::Divine];
+    for unit in units {
+        let image = image::RgbaImage::from_pixel(8, 8, image::Rgba([255; 4]));
+        image
+            .save(pack.path().join(unit.icon_path().unwrap()))
+            .unwrap();
+    }
+    app.update(|cx| cx.set_global(IconSet::load(pack.path())));
+    for (scale, font) in [(1., 16.), (1.5, 14.), (2., 32.)] {
+        let mut previous = None;
+        for (amounts, trend, labels) in [
+            (
+                ["9", "3", "0.06"],
+                [-8., 12., 4.],
+                ["stash-low:-8%", "stash-high:+12%", "stash-latest:+4%"],
+            ),
+            (
+                ["135.75", "45.25", "0.91"],
+                [-8.7, 12.3, 4.6],
+                ["stash-low:-8.7%", "stash-high:+12.3%", "stash-latest:+4.6%"],
+            ),
+        ] {
+            let frame = Frame {
+                font,
+                bookmarks: None,
+                detail: Some(Detail {
+                    x: 8,
+                    y: 10,
+                    name: "완벽한 제왕의 오브".into(),
+                    values: units.into_iter().zip(amounts.map(String::from)).collect(),
+                    trend: trend.map(Some).to_vec(),
+                    missing: None,
+                    essence_key: None,
+                }),
+                ..test_frame()
+            };
+            let (_, cx) = app.add_window_view(|_, _| View {
+                frame,
+                scale,
+                on_copied: None,
+            });
+            cx.simulate_scale_factor_change(scale);
+            cx.simulate_resize(gpui::size(px(960.), px(540.)));
+            cx.run_until_parked();
+            let prices = [
+                "stash-price:Chaos",
+                "stash-price:Exalted",
+                "stash-price:Divine",
+            ]
+            .map(|id| cx.debug_bounds(id).expect(id));
+            assert!(
+                prices
+                    .windows(2)
+                    .all(|pair| pair[0].right() < pair[1].left()),
+                "{prices:?}"
+            );
+            let metrics = labels.map(|id| cx.debug_bounds(id).expect(id));
+            let columns = (prices, metrics);
+            if let Some(before) = previous {
+                assert_eq!(columns, before, "scale {scale}");
+            }
+            previous = Some(columns);
+        }
+    }
+}
+
+#[cfg(test)]
+#[gpui::test]
+fn stash_detail_distinguishes_a_flat_week_from_missing_days(app: &mut gpui::TestAppContext) {
+    theme::install_test_theme(app, theme::FONT_FAMILY, 14);
+    for (trend, latest, plot) in [
+        (vec![], None, false),
+        (vec![None; 7], None, false),
+        (vec![Some(0.); 7], Some("stash-latest:0%"), false),
+        (
+            vec![Some(4.), None, Some(8.), None],
+            Some("stash-latest:–"),
+            true,
+        ),
+    ] {
+        let frame = Frame {
+            bookmarks: None,
+            profiles: vec![ProfileCell {
+                number: 2,
+                unit: Unit::Divine,
+                top: None,
+                bot: None,
+                active: true,
+            }],
+            detail: Some(Detail {
+                x: 8,
+                y: 10,
+                name: "완벽한 제왕의 오브".into(),
+                values: vec![
+                    (Unit::Chaos, "135.75 ".into()),
+                    (Unit::Exalted, "45.25 ".into()),
+                    (Unit::Divine, "0.91 ".into()),
+                ],
+                trend,
+                missing: None,
+                essence_key: None,
+            }),
+            ..test_frame()
+        };
+        let (_, cx) = app.add_window_view(|_, _| View {
+            frame,
+            scale: 1.,
+            on_copied: None,
+        });
+        cx.run_until_parked();
+        assert_eq!(cx.debug_bounds("stash-trend").is_some(), latest.is_some());
+        assert_eq!(cx.debug_bounds("stash-plot").is_some(), plot);
+        if let Some(id) = latest {
+            assert!(cx.debug_bounds(id).is_some(), "{id}");
+        }
+        if plot {
+            assert!(cx.debug_bounds("stash-low:+4%").is_some());
+            assert!(cx.debug_bounds("stash-high:+8%").is_some());
+        }
+        let chaos = cx.debug_bounds("stash-price:Chaos").unwrap();
+        let divine = cx.debug_bounds("stash-price:Divine").unwrap();
+        assert!(divine.size.height > chaos.size.height);
+    }
+}
+
+#[cfg(test)]
+#[gpui::test]
+fn stash_detail_keeps_long_key_combos_in_view_at_720p(app: &mut gpui::TestAppContext) {
+    theme::install_test_theme(app, theme::FONT_FAMILY, 14);
+    let frame = Frame {
+        font: 48.,
+        bookmarks: None,
+        detail: Some(Detail {
+            x: 1262,
+            y: 585,
+            name: "Deafening Essence of Contempt".into(),
+            values: vec![
+                (Unit::Chaos, "135.75 ".into()),
+                (Unit::Divine, "0.91 ".into()),
+            ],
+            trend: vec![Some(-8.), Some(12.), Some(4.6)],
+            missing: None,
+            essence_key: Some(
+                exile_core::settings::Hotkey::parse("Ctrl+Shift+Alt+Win+F12").unwrap(),
+            ),
+        }),
+        ..test_frame()
+    };
+    let (_, cx) = app.add_window_view(|_, _| View {
+        frame,
+        scale: 1.,
+        on_copied: None,
+    });
+    cx.simulate_resize(gpui::size(px(1280.), px(720.)));
+    cx.run_until_parked();
+    for id in [
+        "stash-detail",
+        "stash-name",
+        "stash-hint",
+        "keycap:Ctrl+Shift+Alt+Win+F12:F12",
+    ] {
+        let b = cx.debug_bounds(id).expect(id);
+        assert!(b.top() >= px(0.) && b.bottom() <= px(720.), "{id} {b:?}");
+        assert!(b.left() >= px(0.) && b.right() <= px(1280.), "{id} {b:?}");
+    }
+}
+
+#[cfg(test)]
+#[gpui::test]
+fn stash_detail_flips_away_from_the_hovered_badge_at_the_window_edge(
+    app: &mut gpui::TestAppContext,
+) {
+    use exile_core::stash_ninja::view::Badge;
+    theme::install_test_theme(app, theme::FONT_FAMILY, 14);
+    let frame = Frame {
+        font: 16.,
+        bookmarks: None,
+        badges: vec![Badge {
+            x: 446,
+            y: 310,
+            width: 40,
+            text: "88.5 ".into(),
+            bookmarked: false,
+            missing: false,
+        }],
+        detail: Some(Detail {
+            x: 486,
+            y: 310,
+            name: "Deafening Essence of Contempt".into(),
+            values: vec![
+                (Unit::Chaos, "88.50 ".into()),
+                (Unit::Divine, "0.59 ".into()),
+            ],
+            trend: vec![Some(-1.), Some(-4.), Some(-9.)],
+            missing: None,
+            essence_key: Some(exile_core::settings::Hotkey::parse("Ctrl+Shift+`").unwrap()),
+        }),
+        ..test_frame()
+    };
+    let (_, cx) = app.add_window_view(|_, _| View {
+        frame,
+        scale: 1.,
+        on_copied: None,
+    });
+    cx.simulate_resize(gpui::size(px(500.), px(340.)));
+    cx.run_until_parked();
+    let panel = cx.debug_bounds("stash-detail").unwrap();
+    assert!(
+        panel.left() >= px(0.) && panel.right() <= px(446.),
+        "{panel:?}"
+    );
+    assert!(
+        panel.top() >= px(0.) && panel.bottom() <= px(340.),
+        "{panel:?}"
+    );
+    for id in [
+        "stash-name",
+        "stash-values",
+        "stash-plot",
+        "stash-hint",
+        "key-hold:long:`",
+        "stash-latest:-9%",
+        "stash-high:-1%",
+        "stash-low:-9%",
+    ] {
+        let child = cx.debug_bounds(id).expect(id);
+        assert!(
+            panel.contains(&child.origin) && panel.contains(&child.bottom_right()),
+            "{id} {child:?}"
+        );
+    }
+}
+
+#[cfg(test)]
+#[gpui::test]
+fn large_stash_prices_stay_within_adjacent_slots(app: &mut gpui::TestAppContext) {
+    use exile_core::stash_ninja::view::Badge;
+    theme::install_test_theme(app, theme::FONT_FAMILY, 14);
+    let mut frame = Frame {
+        font: 48.,
+        bookmarks: None,
+        fill_color: Some(0x244e72),
+        bookmark_fill_color: Some(0xffc670),
+        ..test_frame()
+    };
+    let line = frame.small_line();
+    frame.badges = [105, 138]
+        .into_iter()
+        .map(|top| Badge {
+            x: 60,
+            y: top + 30 - line,
+            width: 30,
+            text: "12.5 ".into(),
+            bookmarked: top == 138,
+            missing: false,
+        })
+        .collect();
+    let (_, cx) = app.add_window_view(|_, _| View {
+        frame,
+        scale: 1.,
+        on_copied: None,
+    });
+    cx.simulate_scale_factor_change(1.);
+    cx.run_until_parked();
+    cx.update(|window, _| {
+        for (top, rgb) in [(105., 0x244e72), (138., 0xffc670)] {
+            let quads = window.painted_quads();
+            let price = quads
+                .iter()
+                .find(|q| q.bounds.left().0 == 60. && q.bounds.top().0 == top)
+                .expect("시세 배지는 칸의 윗변을 넘지 않는다");
+            assert_eq!(price.bounds.bottom().0, top + 30.);
+            assert_eq!(
+                price.background.as_solid(),
+                Some(gpui::Hsla::from(gpui::rgb(rgb)))
+            );
+        }
+    });
 }
 
 #[cfg(test)]
@@ -1011,10 +1468,12 @@ fn bookmark_prices_keep_their_leading_digits_at_720p(app: &mut gpui::TestAppCont
         names: &str::to_owned,
     });
     let panel = frame.bookmarks.as_ref().unwrap();
-    assert_eq!(panel.rows[0].price, "1.50 ");
-    assert_eq!(panel.rows[1].price, "1200.00 ");
-    assert_eq!(panel.total.as_deref(), Some("1201.50 "));
+    assert_eq!(panel.rows[0].price, "1.5 ");
+    assert_eq!(panel.rows[1].price, "1200 ");
+    assert_eq!(panel.total.as_deref(), Some("1201.5 "));
     let action = panel.regex.unwrap();
+    assert_eq!(action.x, panel.x);
+    assert!(action.x + action.width < panel.x + panel.width - panel.price_width);
     let top = panel.y as f32;
     let left = (panel.x + panel.width - panel.price_width) as f32 + theme::BORDER_WIDTH;
     let cx = app.add_empty_window();
@@ -1060,11 +1519,13 @@ fn bookmark_prices_keep_their_leading_digits_at_720p(app: &mut gpui::TestAppCont
         assert!(line.bounds.left() >= line.content_mask.bounds.left());
         assert!(line.bounds.right() <= line.content_mask.bounds.right());
     }
-    // 짧은 값은 원래 크기를 유지하고 긴 두 값은 테두리 안쪽을 채운다.
-    assert_eq!(prices[0].bounds.size.width.0, 135.);
-    for line in &prices[1..] {
-        assert_eq!(line.bounds.size.width, line.content_mask.bounds.size.width);
-    }
+    // '1.5 '와 '1200 '은 원래 크기를 유지하고, 긴 합계만 테두리 안쪽을 채운다.
+    assert_eq!(prices[0].bounds.size.width.0, 108.);
+    assert_eq!(prices[1].bounds.size.width.0, 135.);
+    assert_eq!(
+        prices[2].bounds.size.width,
+        prices[2].content_mask.bounds.size.width
+    );
 }
 
 #[cfg(test)]
@@ -1076,6 +1537,7 @@ fn test_frame() -> Frame {
         league: Default::default(),
         detail: None,
         bookmarks: Some(BookmarkPanel {
+            unit: Unit::Chaos,
             x: 0,
             y: 0,
             width: 200,
@@ -1093,10 +1555,10 @@ fn test_frame() -> Frame {
         profile_bar: (333, 780),
         profile_column: 66,
         font: 14.,
-        text_color: 0,
-        fill_color: 0,
-        bookmark_text_color: 0,
-        bookmark_fill_color: 0,
+        text_color: None,
+        fill_color: None,
+        bookmark_text_color: None,
+        bookmark_fill_color: None,
     }
 }
 
@@ -1473,7 +1935,7 @@ fn the_regex_box_fills_under_the_pointer() {
     let (_, cx) = app.add_window_view(|_, _| View {
         on_copied: None,
         frame: Frame {
-            bookmark_fill_color: 0x336699,
+            bookmark_fill_color: Some(0x336699),
             ..test_frame()
         },
         scale: 1.,

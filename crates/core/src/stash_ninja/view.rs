@@ -5,7 +5,7 @@ use super::{config::Config, config::TabConfig, *};
 use crate::{
     geometry::{PhysicalRect, PhysicalSize, pillarbox_offset},
     rune_ninja::parse_hex_rgb,
-    settings::{Settings, StashNinjaSettings},
+    settings::{Hotkey, Settings, StashNinjaSettings},
 };
 use std::sync::Arc;
 
@@ -154,7 +154,7 @@ pub fn pick_tab(
         })
 }
 
-/// 시세 없는 칸의 배지와 북마크 줄 글자.
+/// 선택한 단위의 값이 없는 칸의 배지와 북마크 줄 글자.
 pub const NO_PRICE: &str = "–";
 
 /// 배지 하나. 좌표는 게임 창 왼쪽 위 기준 물리 픽셀이다.
@@ -166,7 +166,7 @@ pub struct Badge {
     pub text: String,
     /// 지금 북마크 묶음에 든 칸. 북마크 색으로 그린다.
     pub bookmarked: bool,
-    /// 시세 없는 칸. 북마크한 칸이 아니면 회색으로 그린다.
+    /// 선택한 단위의 값이 없는 칸. 북마크한 칸이 아니면 회색으로 그린다.
     pub missing: bool,
 }
 
@@ -181,6 +181,7 @@ pub struct Bookmarks<'a> {
 /// 왼쪽 아래 북마크 목록(상류 `Stash`의 bookmarking 부분). 좌표는 물리 픽셀이다.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BookmarkPanel {
+    pub unit: Unit,
     pub x: i32,
     /// 머리 줄("북마크 N")의 위쪽.
     pub y: i32,
@@ -245,12 +246,11 @@ pub struct Detail {
     pub y: i32,
     pub name: String,
     pub values: Vec<(Unit, String)>,
-    pub trend: Vec<f64>,
-    pub labels: [String; 3],
+    pub trend: Vec<Option<f64>>,
     /// 시세 없는 칸이면 그 까닭. 이때 `values`와 `trend`는 비어 있다.
     pub missing: Option<NoPrice>,
-    /// 상자 아래 조작 안내.
-    pub hint: Option<String>,
+    /// 효과 표를 열 때 누를 실제 만능 키.
+    pub essence_key: Option<Hotkey>,
 }
 
 /// 창에 그릴 한 장면.
@@ -265,12 +265,12 @@ pub struct Frame {
     pub profile_bar: (i32, i32),
     pub profile_column: i32,
     pub font: f32,
-    /// 상류 배지 색 1·2: 글자와 배경. 고른 하위 탭 버튼과 프로필 칸도 이 색을 쓴다.
-    pub text_color: u32,
-    pub fill_color: u32,
+    /// 일반 배지 글자와 배경. 지정하지 않은 색은 화면을 그릴 때 테마에서 고른다.
+    pub text_color: Option<u32>,
+    pub fill_color: Option<u32>,
     /// 상류 배지 색 5·6: 북마크한 칸과 목록에서 커서 아래 줄.
-    pub bookmark_text_color: u32,
-    pub bookmark_fill_color: u32,
+    pub bookmark_text_color: Option<u32>,
+    pub bookmark_fill_color: Option<u32>,
 }
 
 /// 오버레이가 보일 것.
@@ -371,10 +371,10 @@ pub fn frame(scene: Scene<'_>) -> Frame {
         profile_bar: (0, 0),
         profile_column: panel_width(open.height) / 10,
         font,
-        text_color: parse_hex_rgb(&s.text_color).unwrap_or_default(),
-        fill_color: parse_hex_rgb(&s.background_color).unwrap_or_default(),
-        bookmark_text_color: parse_hex_rgb(&s.bookmark_text_color).unwrap_or_default(),
-        bookmark_fill_color: parse_hex_rgb(&s.bookmark_background_color).unwrap_or_default(),
+        text_color: parse_hex_rgb(&s.text_color),
+        fill_color: parse_hex_rgb(&s.background_color),
+        bookmark_text_color: parse_hex_rgb(&s.bookmark_text_color),
+        bookmark_fill_color: parse_hex_rgb(&s.bookmark_background_color),
     };
     let marked = |name: &str| bookmarks.is_some_and(|b| b.items.contains_key(name));
     let shown = if numbers {
@@ -407,7 +407,7 @@ pub fn frame(scene: Scene<'_>) -> Frame {
                     width: slot.width,
                     text: format!("{text} "),
                     bookmarked: !numbers && marked(name),
-                    missing: !numbers && price.is_err(),
+                    missing: !numbers && !price.as_ref().is_ok_and(|p| p.has_value(unit)),
                 };
                 if !numbers && hover == Some(i) {
                     let exalt = open.game == Game::Poe2 && s.show_exalt;
@@ -477,21 +477,17 @@ fn bookmark_panel(
     };
     for (name, &count) in b.items {
         // 시세 없는 줄은 "–"로 적고 합계에서 뺀다.
-        let value =
-            ninja_id(name)
-                .map_or(Err(NoPrice::NotListed), prices)
-                .map(|price| match unit {
-                    Unit::Trend => price.trend_last(),
-                    unit @ (Unit::Chaos | Unit::Exalted | Unit::Divine) => {
-                        f64::from(count) * price.value(unit)
-                    }
-                });
-        let price = match value {
-            Ok(value) => {
-                values.push(value);
-                format!("{} ", text(value))
-            }
-            Err(_) => format!("{NO_PRICE} "),
+        let price = if let Some(price) = ninja_id(name).and_then(|id| prices(id).ok())
+            && price.has_value(unit)
+        {
+            let value = match unit {
+                Unit::Trend => price.trend_last(),
+                Unit::Chaos | Unit::Exalted | Unit::Divine => f64::from(count) * price.value(unit),
+            };
+            values.push(value);
+            format!("{} ", text(value))
+        } else {
+            format!("{NO_PRICE} ")
         };
         let local = names(name);
         rows.push(BookmarkRow {
@@ -507,7 +503,7 @@ fn bookmark_panel(
         }
     }
     let sum: f64 = values.iter().sum();
-    let total = (!full && sum != 0. && values.len() > 1).then(|| {
+    let total = (!full && values.len() > 1 && (unit == Unit::Trend || sum != 0.)).then(|| {
         let total = if unit == Unit::Trend {
             sum / values.len() as f64
         } else {
@@ -529,15 +525,18 @@ fn bookmark_panel(
         .max(width * 3 / 10);
     // 정규식은 이름으로 만들므로 합계와 상관없이 두 줄 이상이 다 보이면 둔다.
     let regex = (!full && rows.len() > 1).then(|| {
-        let regex_width = ((f.small_font() * 4.).round() as i32).min(width - price_width);
+        let room = width - price_width;
+        let limit = if total.is_some() { room * 2 / 3 } else { room };
+        let regex_width = ((f.small_font() * 6.5).round() as i32).min(limit);
         Rect {
-            x: x + width - price_width - regex_width,
+            x,
             y: y + f.line() + row * rows.len() as i32,
             width: regex_width,
             height: row,
         }
     });
     BookmarkPanel {
+        unit,
         x,
         y,
         width,
@@ -566,9 +565,8 @@ fn detail(
                 name: name.into(),
                 values: Vec::new(),
                 trend: Vec::new(),
-                labels: Default::default(),
                 missing: Some(*missing),
-                hint: None,
+                essence_key: None,
             };
         }
     };
@@ -596,15 +594,14 @@ fn detail(
         y: badge.y,
         name: name.into(),
         values,
-        labels: trend_labels(trend_summary(&trend)),
         trend,
         missing: None,
-        hint: None,
+        essence_key: None,
     }
 }
 
 /// 효과 표가 있는 PoE1 에센스 칸이면 표를 여는 방법. 표를 끈 설정에서는 안내하지 않는다.
-pub fn essence_hint(open: &OpenTab, slot: usize, settings: &Settings) -> Option<String> {
+pub fn essence_key(open: &OpenTab, slot: usize, settings: &Settings) -> Option<Hotkey> {
     let SlotKind::Item { name, .. } = &open.slots.get(slot)?.kind else {
         return None;
     };
@@ -612,7 +609,7 @@ pub fn essence_hint(open: &OpenTab, slot: usize, settings: &Settings) -> Option<
         && settings.cheatsheets.enabled
         && settings.cheatsheets.essence_tooltip
         && crate::essence::poe1_table_for(name).is_some())
-    .then(|| format!("{} 길게: 효과 표", settings.hotkeys.omni.label()))
+    .then_some(settings.hotkeys.omni)
 }
 
 /// 상류 `Stash_Hotkeys`: 켜진 프로필이고 지금과 다를 때만 바꾼다.

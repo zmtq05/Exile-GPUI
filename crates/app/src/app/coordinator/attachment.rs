@@ -64,20 +64,21 @@ fn game_switch_failed(_: io::Error) -> UiNotice {
 pub(super) const FIRST_CONNECT_NOTICE: &str = "first-connect";
 
 fn first_connect_notice(game: GameKind, menu_key: Option<&Hotkey>) -> UiNotice {
-    let detail = menu_key.map_or_else(
-        || notice::QUICK_MENU_BY_ESC.to_owned(),
-        |key| {
-            let key = key.label();
-            let particle = choose(&key, Particle::Eul);
-            format!("{key}{particle} 누르면 빠른 메뉴가 열립니다")
-        },
-    );
+    let menu_key = menu_key.map(Hotkey::label);
+    let (key, detail) = match menu_key.as_deref() {
+        None => ("ESC", notice::QUICK_MENU_BY_ESC.to_owned()),
+        Some(key) => {
+            let particle = choose(key, Particle::Eul);
+            (key, format!("{key}{particle} 누르면 빠른 메뉴가 열립니다"))
+        }
+    };
     UiNotice::new(
         FIRST_CONNECT_NOTICE,
         format!("{}에 연결했습니다", game.label()),
         NoticeLevel::Success,
     )
     .with_detail(detail)
+    .with_detail_key(key)
     .at_top_center()
 }
 
@@ -962,6 +963,7 @@ fn game_switch_restart_notice_omits_the_os_error() {
 fn first_connect_notice_names_the_game_and_the_quick_menu_key() {
     let default = first_connect_notice(GameKind::Poe2, None);
     assert_eq!(default.text, "PoE2에 연결했습니다");
+    assert_eq!(default.detail_key_len, "ESC".len());
     assert_eq!(
         default.detail.as_deref(),
         Some("ESC를 길게 누르면 빠른 메뉴가 열립니다")
@@ -976,6 +978,7 @@ fn first_connect_notice_names_the_game_and_the_quick_menu_key() {
         let key = Hotkey::parse(key).unwrap();
         let notice = first_connect_notice(GameKind::Poe1, Some(&key));
         assert_eq!(notice.text, "PoE1에 연결했습니다");
+        assert_eq!(notice.detail_key_len, key.label().len());
         assert_eq!(notice.detail.as_deref(), Some(detail));
     }
 }

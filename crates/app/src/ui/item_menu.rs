@@ -21,13 +21,7 @@ pub enum ItemMenuEvent {
     Close,
 }
 
-/// 아이템 정보 칸의 한 줄. 이름은 왼쪽, 값은 오른쪽에 놓는다.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StatRow {
-    pub label: SharedString,
-    pub value: SharedString,
-    pub emphasis: bool,
-}
+pub use exile_core::item_info::StatLine as StatRow;
 
 /// 옵션 칸의 한 줄. 속성 부여 하나의 첫 줄에만 종류·등급 표시가 붙는다.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -98,6 +92,8 @@ pub struct ItemMenuWindow {
 
 const ROW_HEIGHT: f32 = 34.;
 const STAT_ROW_HEIGHT: f32 = 24.;
+/// 네 자리 정수와 소수 한 자리, Q20 열과의 간격을 포함한 폭.
+const STAT_VALUE_WIDTH: f32 = 62.;
 /// 정보·옵션·설명·링크 줄의 좌우 안쪽 여백.
 const ROW_PADDING_X: f32 = 10.;
 /// 줄바꿈된 옵션 글의 줄 높이. 한 줄짜리 옵션은 위아래 여백을 더해 정보 칸 줄과 같은 높이다.
@@ -158,6 +154,10 @@ impl ItemMenuWindow {
         self
     }
 
+    fn has_q20(&self) -> bool {
+        self.stats.iter().any(|stat| stat.q20.is_some())
+    }
+
     /// 정보 칸 아래에 옵션 칸을 놓는다. 긴 옵션 글이 들어가도록 창이 넓어진다.
     pub fn with_mods(mut self, mods: Vec<ModRow>) -> Self {
         if !mods.is_empty() {
@@ -202,7 +202,7 @@ impl ItemMenuWindow {
             .collect();
         let extra = |lines: &[Vec<SharedString>]| lines.iter().map(|lines| lines.len() - 1).sum();
         MenuLayout::Rows {
-            stats: self.stats.len(),
+            stats: self.stats.len() + usize::from(self.has_q20()),
             mods: self.mods.len(),
             notes: self.notes.len(),
             rows: self.labels.len(),
@@ -406,27 +406,66 @@ impl Render for ItemMenuWindow {
             ))
         });
         let stats = (!self.stats.is_empty()).then(|| {
-            block("item-stats").children(self.stats.iter().enumerate().map(|(index, stat)| {
-                let value = div()
-                    .debug_selector(move || format!("item-stat-value-{index}"))
-                    .child(stat.value.clone())
-                    .text_color(theme.colors.text)
-                    .when(stat.emphasis, |value| value.font_weight(FontWeight::BOLD));
+            // 현재값은 항상 맨 오른쪽에 둔다. Q20은 예상치가 있는 항목끼리 같은 열을 쓴다.
+            let row = |name: Div, estimate: Option<Div>, current: Div| {
                 div()
-                    .debug_selector(move || format!("item-stat-{index}"))
                     .h(theme.px(STAT_ROW_HEIGHT, scale))
                     .flex()
                     .items_center()
-                    .justify_between()
+                    .whitespace_nowrap()
                     .px(theme.px(ROW_PADDING_X, scale))
                     .text_size(theme.px(theme::TEXT_SUB, scale))
+                    .text_color(theme.colors.muted_text)
+                    .child(name.flex_1().min_w_0().truncate())
+                    .children(estimate)
                     .child(
                         div()
-                            .text_color(theme.colors.muted_text)
-                            .child(stat.label.clone()),
+                            .flex()
+                            .justify_end()
+                            .min_w(theme.px(STAT_VALUE_WIDTH, scale))
+                            .pl(theme.px(8., scale))
+                            .child(current),
                     )
-                    .child(value)
-            }))
+            };
+            let header = self.has_q20().then(|| {
+                row(
+                    div().child("능력치"),
+                    Some(
+                        div()
+                            .debug_selector(|| "item-q20-header".into())
+                            .child("Q20"),
+                    ),
+                    div()
+                        .debug_selector(|| "item-current-header".into())
+                        .child("현재"),
+                )
+                .border_b(theme::border_width(scale))
+                .border_color(theme.colors.line)
+            });
+            block("item-stats")
+                .children(header)
+                .children(self.stats.iter().enumerate().map(|(index, stat)| {
+                    let estimate = stat.q20.as_ref().map(|value| {
+                        div()
+                            .debug_selector(move || format!("item-q20-digits-{index}"))
+                            .child(value.clone())
+                    });
+                    let current = div()
+                        .debug_selector(move || format!("item-stat-value-{index}"))
+                        .text_color(theme.colors.text)
+                        .when(stat.emphasis, |value| value.font_weight(FontWeight::BOLD))
+                        .child(stat.value.clone());
+                    row(div().child(stat.label.clone()), estimate, current)
+                        .id(("item-stat", index))
+                        .debug_selector(move || format!("item-stat-{index}"))
+                        .when(stat.q20.is_some(), |row| {
+                            row.role(gpui::Role::Label).aria_label(format!(
+                                "{} {}",
+                                stat.label,
+                                stat.value_text()
+                            ))
+                        })
+                }))
         });
         let notes = self.note_lines.iter().enumerate().map(|(index, lines)| {
             div()
@@ -639,6 +678,59 @@ mod tests {
         assert!(wrapped > 0);
     }
 
+    #[gpui::test]
+    fn layout_shift_q20_keeps_the_label_and_both_numbers_anchored(app: &mut gpui::TestAppContext) {
+        theme::install_test_theme(app, theme::FONT_FAMILY, 14);
+        for (scale, emphasis) in [(1., false), (1.5, true), (2., false)] {
+            let mut previous = None;
+            for (base, estimate) in [
+                ("50", "60"),
+                ("180", "216"),
+                ("180.8", "216.9"),
+                ("900", "1080"),
+                ("1343.2", "1611.9"),
+            ] {
+                let row = StatRow {
+                    label: "물리 DPS".into(),
+                    value: base.into(),
+                    q20: Some(estimate.into()),
+                    emphasis,
+                };
+                let level = StatRow {
+                    label: "아이템 레벨".into(),
+                    value: "84".into(),
+                    q20: None,
+                    emphasis: false,
+                };
+                let mut menu =
+                    ItemMenuWindow::new(vec!["위키".into()]).with_stats(vec![row, level]);
+                let (w, h) = app.update(|cx| menu.physical_size(cx, 640));
+                let (_, cx) = app.add_window_view(|_, _| menu);
+                cx.simulate_scale_factor_change(scale);
+                cx.simulate_resize(gpui::size(px(w as f32 / scale), px(h as f32 / scale)));
+                cx.run_until_parked();
+                let marker = cx.debug_bounds("item-q20-header").unwrap();
+                let current_header = cx.debug_bounds("item-current-header").unwrap();
+                let row = cx.debug_bounds("item-stat-0").unwrap();
+                let digits = cx.debug_bounds("item-q20-digits-0").unwrap();
+                let current = cx.debug_bounds("item-stat-value-0").unwrap();
+                let level = cx.debug_bounds("item-stat-value-1").unwrap();
+                let right = |bounds: gpui::Bounds<gpui::Pixels>| {
+                    (f32::from(bounds.right()) * scale).round()
+                };
+                assert_eq!(right(current), right(current_header));
+                assert_eq!(right(current), right(level), "DPS {base} at {scale}x");
+                assert_eq!(right(marker), right(digits), "Q20 {estimate} at {scale}x");
+                assert!(digits.right() < current.left());
+                let anchors = (marker, right(digits), right(current), row);
+                if let Some(before) = previous {
+                    assert_eq!(anchors, before, "{estimate} at {scale}x");
+                }
+                previous = Some(anchors);
+            }
+        }
+    }
+
     #[test]
     fn stats_add_their_rows_and_divider_to_the_height() {
         let links = ItemMenuWindow::new(vec!["a".into(), "b".into()]);
@@ -646,6 +738,7 @@ mod tests {
         let info = ItemMenuWindow::new(vec!["a".into(), "b".into()]).with_stats(vec![StatRow {
             label: "DPS".into(),
             value: "1.0".into(),
+            q20: None,
             emphasis: true,
         }]);
         assert_eq!(info.title, ItemMenuWindow::INFO_TITLE);

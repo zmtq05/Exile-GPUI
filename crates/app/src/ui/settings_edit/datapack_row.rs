@@ -9,6 +9,7 @@ use crate::{
     app_update::AppUpdateState,
     copy::{action, notice},
     datapack_update::UpdateState,
+    download::UpdateText,
     session::NoticeLevel,
     ui::{
         theme::{self, Theme},
@@ -25,7 +26,7 @@ struct UpdateRow {
     id: &'static str,
     label: &'static str,
     help: &'static str,
-    status: String,
+    status: UpdateText,
     failed: bool,
     cancel: Option<&'static str>,
     /// 이 줄에서 재시작을 안내하는지. 둘 다 준비되면 앱 줄에만 둔다.
@@ -37,25 +38,22 @@ struct UpdateRow {
 impl SettingsWindow {
     pub(super) fn datapack_auto_restart_row(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        let toggle =
-            widgets::settings_toggle(self.live(cx).app.datapack_auto_restart, theme, scale)
-                .debug_selector(|| "settings-datapack-auto-restart".into())
-                .pressable(
-                    "settings-datapack-auto-restart",
-                    true,
-                    cx.listener(|this, _, _, cx| {
-                        this.toggle_datapack_auto_restart(cx);
-                    }),
-                );
+        let label = "업데이트 자동 재시작";
+        let checked = self.live(cx).app.datapack_auto_restart;
+        let ready = !self.is_applying(cx);
+        let toggle = widgets::settings_toggle(checked, theme, scale)
+            .debug_selector(|| "settings-datapack-auto-restart".into())
+            .pressable(
+                "settings-datapack-auto-restart",
+                ready,
+                cx.listener(|this, _, _, cx| {
+                    this.toggle_datapack_auto_restart(cx);
+                }),
+            );
         let row = widgets::settings_card_row(theme, scale).child(
             widgets::settings_single_row(theme, scale)
-                .child(self.setting_label(
-                    "업데이트 자동 재시작",
-                    Some(AUTO_RESTART_HELP),
-                    theme,
-                    scale,
-                ))
-                .child(toggle),
+                .child(self.setting_label(label, Some(AUTO_RESTART_HELP), theme, scale))
+                .child(self.option_switch(toggle, label, checked, ready, scale, cx)),
         );
         self.live_row(FinderLive::AutoRestart, row)
     }
@@ -107,7 +105,9 @@ impl SettingsWindow {
                 "새 데이터 팩을 백그라운드에서 받아 두고 다음 시작 때 적용합니다."
             },
             status: if configured && let UpdateState::Ready { patch } = state {
-                format!("패치 {patch} 준비됨 | 적용하려면 폴더 경로를 비우세요")
+                UpdateText::Message(format!(
+                    "패치 {patch} 준비됨 | 적용하려면 폴더 경로를 비우세요"
+                ))
             } else {
                 state.text()
             },
@@ -137,17 +137,11 @@ impl SettingsWindow {
                 || self.has_note_input(cx)
                 || model.is_search_saving());
         let status = (!update.failed).then(|| {
-            widgets::settings_field_message(
-                gpui::SharedString::from(format!("{id}-status")),
-                NoticeLevel::Info,
-                update.status.clone(),
-                theme,
-                scale,
-            )
-            .text_size(theme.px(theme::FONT_SIZE, scale))
-            .line_height(theme.px(19., scale))
-            .text_color(theme.colors.text)
-            .debug_selector(move || format!("{id}-status"))
+            widgets::settings_update_message(id, &update.status, theme, scale)
+                .text_size(theme.px(theme::FONT_SIZE, scale))
+                .line_height(theme.px(19., scale))
+                .text_color(theme.colors.text)
+                .debug_selector(move || format!("{id}-status"))
         });
         let button = if let Some(cancel) = update.cancel {
             Some(edit_button(
@@ -184,7 +178,7 @@ impl SettingsWindow {
             Some((
                 NoticeLevel::Error,
                 format!("{id}-status"),
-                update.status.clone(),
+                update.status.to_string(),
             ))
         } else if update.restart && model.update_restart_failed() {
             Some((

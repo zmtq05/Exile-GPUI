@@ -13,7 +13,7 @@ use gpui::{Context, Div, SharedString, div, prelude::*};
 use super::super::{SettingsSection, SettingsWindow};
 use crate::copy::{
     feature,
-    hotkey::{self, HintPart},
+    hotkey::{self, HintPart, HoldKind},
 };
 use crate::omni::CalibrationNeed;
 use crate::ui::{
@@ -278,10 +278,6 @@ fn rows(game: Game, settings: &Settings, calibration: impl Fn(Option<&str>) -> S
     }
 }
 
-fn hold_instruction(label: &str, action: &str) -> String {
-    format!("{label} {}", hotkey::omni_hold_suffix(label, action))
-}
-
 /// 기능 화면 제목 아래에 적는 여는 방법. 단축키 칸이 이미 말하는 것은 다시 적지 않는다.
 fn how_to_open<'a>(
     section: SettingsSection,
@@ -297,7 +293,7 @@ fn how_to_open<'a>(
         if let Some(key) = menu_key {
             parts.extend([Text(" "), Keys(key)]);
         } else {
-            parts.extend([Text(" "), Keys("ESC"), Text(" 길게")]);
+            parts.extend([Text(" "), hotkey::MENU_HOLD, Text(" 길게")]);
         }
     };
     let poe1 = game == Game::Poe1;
@@ -331,15 +327,14 @@ fn how_to_open<'a>(
         }
         SettingsSection::RuneNinja if poe1 => return None,
         SettingsSection::RuneNinja | SettingsSection::StashNinja => {
-            let action = if section == SettingsSection::RuneNinja {
+            let (action, kind) = if section == SettingsSection::RuneNinja {
                 parts.extend([Text(RUNESHAPING), Text("에서 ")]);
-                WHILE_HELD
+                (WHILE_HELD, HoldKind::WhileHeld)
             } else {
                 parts.push(Text("보관함 고정 칸의 아이템 위에서 "));
-                "길게"
+                ("길게", HoldKind::Long)
             };
-            parts.extend([Keys(omni), Text(" ")]);
-            parts.extend(hotkey::hold_steps(omni, action));
+            parts.extend(hotkey::hold_hint(omni, action, kind));
         }
         SettingsSection::SearchStrings if no_search_targets => {
             parts.extend([
@@ -369,7 +364,7 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> Option<Div> {
-        let keys = &self.edits.pending.pending().hotkeys;
+        let keys = &self.settings.read(cx).running().hotkeys;
         let no_search_targets = section == SettingsSection::SearchStrings
             && self.feature_on(Feature::SearchStrings)
             && self.omni_calibration(None) == State::NoTargets;
@@ -384,28 +379,8 @@ impl SettingsWindow {
         )?;
         let theme = cx.global::<Theme>();
         let text = hotkey::hint_text(&parts);
-        let chunks =
-            parts.chunk_by(|a, b| matches!((a, b), (HintPart::Text(_), HintPart::Text(_))));
-        let row = div()
-            .id("settings-how-to-open")
-            .role(gpui::Role::Label)
-            .aria_label(text.clone())
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(theme.px(4., scale))
-            .debug_selector(move || format!("settings-how-to-open:{text}"))
-            .children(chunks.map(|chunk| {
-                match chunk[0] {
-                    HintPart::Keys(label) => widgets::key_combo(label, theme, scale)
-                        .max_w_full()
-                        .flex_wrap(),
-                    HintPart::Text(_) => {
-                        widgets::settings_secondary(hotkey::hint_text(chunk).trim(), theme, scale)
-                            .min_w_0()
-                    }
-                }
-            }));
+        let row = widgets::key_hint("settings-how-to-open", &parts, theme, scale)
+            .debug_selector(move || format!("settings-how-to-open:{text}"));
         Some(div().min_w_0().max_w_full().child(row))
     }
 
@@ -471,20 +446,37 @@ impl SettingsWindow {
             .any(|row| row.state == State::NeedsCalibration && row.section.is_none());
         let omni = settings.hotkeys.omni;
         let chord = (omni.modifiers != Modifiers(0)).then(|| omni.label());
-        let title = |action: &str| match &chord {
-            Some(label) => hold_instruction(label, action),
-            None => action.to_owned(),
-        };
         let ms = settings.timing.omni_long_press_ms;
-        let long = format!("{} ({ms}ms)", title("길게"));
-        let held = title(WHILE_HELD);
+        let long = format!("길게 ({ms}ms)");
+        let title = |action, kind| match &chord {
+            Some(label) => hotkey::hold_hint(label, action, kind),
+            None => vec![HintPart::Text(action)],
+        };
         column.child(
             widgets::settings_box(theme, scale)
                 .mt(theme.px(6., scale))
                 .debug_selector(|| "settings-omni-guide-list".into())
-                .children(self.omni_guide_group("짧게".into(), "short", rows.short, scale, cx))
-                .children(self.omni_guide_group(long, "long", rows.long, scale, cx))
-                .children(self.omni_guide_group(held, "held", rows.held, scale, cx))
+                .children(self.omni_guide_group(
+                    &[HintPart::Text("짧게")],
+                    "short",
+                    rows.short,
+                    scale,
+                    cx,
+                ))
+                .children(self.omni_guide_group(
+                    &title(&long, HoldKind::Long),
+                    "long",
+                    rows.long,
+                    scale,
+                    cx,
+                ))
+                .children(self.omni_guide_group(
+                    &title(WHILE_HELD, HoldKind::WhileHeld),
+                    "held",
+                    rows.held,
+                    scale,
+                    cx,
+                ))
                 .when(needs_menu, |list| {
                     list.child(
                         widgets::settings_secondary(CALIBRATE_IN_MENU, theme, scale)
@@ -498,7 +490,7 @@ impl SettingsWindow {
 
     fn omni_guide_group(
         &self,
-        title: String,
+        title: &[HintPart<'_>],
         press: &'static str,
         rows: Vec<Row>,
         scale: f32,
@@ -517,13 +509,19 @@ impl SettingsWindow {
         };
         // 그림이 하나도 없는 옛 데이터 팩에서는 빈 칸도 두지 않는다.
         let has_pictures = rows.iter().any(|row| picture(row.picture).is_some());
-        let title = widgets::settings_secondary(&title, theme, scale)
-            .debug_selector(move || format!("settings-omni-guide-title:{title}"))
-            .mt(theme.px(6., scale))
-            .mb(theme.px(2., scale))
-            .px(theme.px(4., scale))
-            .text_color(theme.colors.text)
-            .into_any_element();
+        let text = hotkey::hint_text(title);
+        let title = widgets::key_hint(
+            SharedString::from(format!("omni-title-{press}")),
+            title,
+            theme,
+            scale,
+        )
+        .debug_selector(move || format!("settings-omni-guide-title:{text}"))
+        .mt(theme.px(6., scale))
+        .mb(theme.px(2., scale))
+        .px(theme.px(4., scale))
+        .text_color(theme.colors.text)
+        .into_any_element();
         std::iter::once(title)
             .chain(rows.into_iter().map(|row| {
                 let name = format!("settings-omni-guide-{press}-{}", row.id);

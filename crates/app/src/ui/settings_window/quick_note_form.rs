@@ -3,14 +3,14 @@ use gpui::{prelude::*, *};
 
 use super::{
     editing::with_help,
-    qol::{note_input, page_button},
+    qol::{enter_button, note_input, page_button},
 };
 use crate::{
     copy::{menu, notice},
     ui::{
         notepad::QolModel,
         text_input::{TextInput, TextInputEvent},
-        theme::Theme,
+        theme::{SETTINGS_GAP, Theme},
         widgets::ButtonKind,
     },
 };
@@ -89,7 +89,7 @@ impl Render for QuickNoteForm {
                 div()
                     .flex()
                     .items_center()
-                    .gap(theme.px(6., scale))
+                    .gap(theme.px(SETTINGS_GAP, scale))
                     .child(note_input(
                         "qol-quick-note-input",
                         &self.input,
@@ -98,7 +98,7 @@ impl Render for QuickNoteForm {
                         cx,
                     ))
                     .child(with_help(
-                        page_button(
+                        enter_button(
                             "qol-show-quick-note",
                             menu::PIN,
                             ButtonKind::Normal,
@@ -116,7 +116,7 @@ impl Render for QuickNoteForm {
                                 }
                             },
                         )),
-                        "Enter를 눌러도 고정합니다. 재시작하면 사라집니다.",
+                        "앱을 재시작하면 고정한 메모가 사라집니다.",
                     ))
                     .child(page_button(
                         "qol-clear-quick-note",

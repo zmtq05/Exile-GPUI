@@ -1,6 +1,6 @@
 use crate::ui::widgets::Pressable as _;
 use exile_core::settings::{SettingKey, SettingKey::*};
-use gpui::{App, Context, Div, SharedString, Window, div, prelude::*};
+use gpui::{App, Context, Div, Focusable as _, SharedString, Window, div, prelude::*};
 
 use super::{
     super::{
@@ -57,7 +57,7 @@ impl SettingsWindow {
             })
     }
 
-    fn hidden_error_section(&self, cx: &App) -> Option<(SettingKey, SettingsSection, usize)> {
+    fn error_jump(&self, cx: &App) -> Option<(SettingKey, SettingsSection, String)> {
         let current = self.section.get();
         let on_screen = |key: SettingKey, section| {
             if self.is_finding(cx) {
@@ -73,11 +73,22 @@ impl SettingsWindow {
             .blocking_field_errors()
             .filter_map(|(key, _, section)| Some((key, section?)))
             .filter(|&(key, section)| !on_screen(key, section));
-        let (key, first) = hidden.next()?;
+        if let Some((key, first)) = hidden.next() {
+            let count = 1 + hidden.filter(|&(_, section)| section == first).count();
+            let label = format!("{} 오류 {count}개", first.label(self.game()));
+            return Some((key, first, label));
+        }
+        // 고급 설정은 같은 페이지에서도 입력칸이 스크롤 밖에 있을 수 있다.
+        if current != SettingsSection::Advanced {
+            return None;
+        }
+        let (key, message, _) = self.blocking_field_errors().find(|&(key, _, section)| {
+            section == Some(current) && self.edit_input(key).is_some()
+        })?;
         Some((
             key,
-            first,
-            1 + hidden.filter(|&(_, section)| section == first).count(),
+            current,
+            format!("{}  {message}", key.label(self.game())),
         ))
     }
 
@@ -222,19 +233,9 @@ impl SettingsWindow {
                         .debug_selector(|| "settings-apply-error".into()),
                 )
             })
-            .when_some(
-                self.hidden_error_section(cx),
-                |band, (key, section, count)| {
-                    band.child(
-                        issue(
-                            theme,
-                            format!(
-                                "{} 오류 {count}개 | 해당 설정으로 이동",
-                                section.label(self.game())
-                            )
-                            .into(),
-                            false,
-                        )
+            .when_some(self.error_jump(cx), |band, (key, section, label)| {
+                band.child(
+                    issue(theme, format!("{label} | 해당 설정으로 이동").into(), false)
                         .underline()
                         .debug_selector(move || format!("settings-error-jump-{}", section.token()))
                         .pressable_fill(
@@ -243,11 +244,17 @@ impl SettingsWindow {
                             theme,
                             cx.listener(move |this, _, window, cx| {
                                 this.open_finder_key(key, window, cx);
+                                if section == SettingsSection::Advanced
+                                    && !this.is_applying(cx)
+                                    && let Some(input) = this.edit_input(key)
+                                {
+                                    window.focus(&input.read(cx).focus_handle(cx), cx);
+                                    input.update(cx, |input, cx| input.select_all(cx));
+                                }
                             }),
                         ),
-                    )
-                },
-            )
+                )
+            })
             .when(
                 restart && self.character.read(cx).has_tracked_draft(cx),
                 |band| {

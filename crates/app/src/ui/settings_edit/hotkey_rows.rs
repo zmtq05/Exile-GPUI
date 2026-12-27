@@ -110,47 +110,44 @@ impl SettingsWindow {
             )
             .map_or_else(|_| GameKeys::default(), |(keys, _)| keys)
         };
-        let (kind, warning, text) = if key == GamePassiveTree {
-            match game.passive_tree.and_then(|_| effective().passive_tree) {
-                Some(read) => {
-                    let text = format!("게임 설정에서 읽은 키({})를 대신 씁니다.", read.label());
-                    ("used", false, text)
-                }
-                None => {
-                    let text = "게임 설정에서 쓸 수 있는 키를 찾지 못해 이 키를 씁니다.".into();
-                    ("missing", false, text)
-                }
-            }
+        let (read, missing_level, missing) = if key == GamePassiveTree {
+            (
+                game.passive_tree.and_then(|_| effective().passive_tree),
+                NoticeLevel::Info,
+                "게임 설정에서 쓸 수 있는 키를 찾지 못해 이 키를 씁니다.",
+            )
         } else if key == PortalReminder && value.is_none() && self.feature_on(Feature::MapTracker) {
-            match game.portal.and_then(|_| effective().portal) {
-                Some(read) => {
-                    let text = format!("게임 설정에서 읽은 키({})를 씁니다.", read.label());
-                    ("used", false, text)
-                }
-                None => {
-                    let text = "게임 설정에서 쓸 수 있는 포털 주문서 키를 찾지 못했습니다. 포털 리마인더를 쓰려면 키를 지정하세요.".into();
-                    ("missing", true, text)
-                }
-            }
+            (
+                game.portal.and_then(|_| effective().portal),
+                NoticeLevel::Warning,
+                "게임 설정에서 쓸 수 있는 포털 주문서 키를 찾지 못했습니다. 포털 리마인더를 쓰려면 키를 지정하세요.",
+            )
         } else {
             return None;
         };
-        let level = if warning {
-            NoticeLevel::Warning
-        } else {
-            NoticeLevel::Info
-        };
+        let theme = cx.global::<Theme>();
+        let kind = if read.is_some() { "used" } else { "missing" };
         let id = format!("settings-{}-game-key-{kind}", key.name());
-        Some(
-            widgets::settings_field_message(
-                gpui::SharedString::from(id.clone()),
-                level,
-                text,
-                cx.global::<Theme>(),
+        let message_id = gpui::SharedString::from(id.clone());
+        let message = if let Some(read) = read {
+            let label = read.label();
+            let (caption, action) = if key == GamePassiveTree {
+                ("게임 키 우선", "대신 씁니다.")
+            } else {
+                ("게임 키 사용", "씁니다.")
+            };
+            widgets::settings_key_field_message(
+                message_id,
+                format!("게임 설정에서 읽은 키({label})를 {action}").into(),
+                caption,
+                &label,
+                theme,
                 scale,
             )
-            .debug_selector(move || id),
-        )
+        } else {
+            widgets::settings_field_message(message_id, missing_level, missing, theme, scale)
+        };
+        Some(message.debug_selector(move || id))
     }
 
     /// 기록 중에는 툴팁을 열 수 없다. 다른 조작부가 있는 줄과 조합 키는 오류 띠를 쓴다.

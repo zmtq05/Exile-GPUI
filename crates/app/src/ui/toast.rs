@@ -23,6 +23,7 @@ use super::{
     widgets::{self, ButtonKind, TRACK_WIDTH, single_line},
 };
 use crate::{
+    copy::hotkey::{HintPart, MENU_HOLD},
     overlay::{OverlayWindow, TransientPlacement, WindowTheme, open_hidden_overlay},
     session::{CopyNoticeAction, NoticeAction, NoticeLevel, UiNotice},
 };
@@ -76,6 +77,64 @@ mod tests {
         queue.remove("pending");
         queue.remove("shown");
         assert_eq!(queue.keys(), ["other"]);
+    }
+
+    #[gpui::test]
+    fn notices_show_only_the_supplied_action_keycaps(app: &mut gpui::TestAppContext) {
+        theme::install_test_theme(app, theme::FONT_FAMILY, 14);
+        let connected = || {
+            UiNotice::new("first-connect", "PoE2에 연결했습니다", NoticeLevel::Success)
+                .at_top_center()
+        };
+        let esc = &["keycap:ESC:ESC"][..];
+        for (notice, keys, shown) in [
+            (
+                connected()
+                    .with_detail(crate::copy::notice::QUICK_MENU_BY_ESC)
+                    .with_detail_key("ESC"),
+                esc,
+                true,
+            ),
+            (
+                connected()
+                    .with_detail("Ctrl+F1을 누르면 빠른 메뉴가 열립니다")
+                    .with_detail_key("Ctrl+F1"),
+                &["keycap:Ctrl+F1:Ctrl", "keycap:Ctrl+F1:F1"][..],
+                true,
+            ),
+            (
+                UiNotice::rune_ctrl_release_failed(),
+                &["keycap:왼쪽 Ctrl:왼쪽 Ctrl"][..],
+                true,
+            ),
+            (
+                UiNotice::new("other", "안내", NoticeLevel::Info)
+                    .with_detail(crate::copy::notice::QUICK_MENU_BY_ESC),
+                esc,
+                false,
+            ),
+        ] {
+            let id = NoticeQueue::default().push(notice.clone(), None);
+            let (_, cx) = app.add_window_view(|_, _| {
+                NoticeView::new(id, &notice, None, (432, 72), Rc::default())
+            });
+            cx.run_until_parked();
+            assert_eq!(
+                cx.debug_bounds("key-hold:menu:ESC").is_some(),
+                shown && keys == esc
+            );
+            let title = cx.debug_bounds("notice-text").unwrap();
+            let mut left = title.left();
+            for &selector in keys {
+                let cap = cx.debug_bounds(selector);
+                assert_eq!(cap.is_some(), shown, "{selector}");
+                if let Some(cap) = cap {
+                    assert!(cap.top() >= title.bottom() && cap.bottom() <= gpui::px(72.));
+                    assert!(cap.left() >= left && cap.right() <= gpui::px(432.));
+                    left = cap.right();
+                }
+            }
+        }
     }
 
     #[test]
@@ -862,6 +921,7 @@ pub struct NoticeView {
     id: NoticeId,
     text: SharedString,
     detail: Option<String>,
+    detail_key_len: usize,
     pob_level: bool,
     shape: NoticeShape,
     level: NoticeLevel,
@@ -884,6 +944,7 @@ impl NoticeView {
             id,
             text: notice.text.clone().into(),
             detail: notice.detail.clone(),
+            detail_key_len: notice.detail_key_len,
             pob_level: notice.key == "pob-level",
             shape: NoticeShape::of(notice),
             level: notice.level,
@@ -1142,6 +1203,26 @@ impl Render for NoticeView {
                                         .child(title),
                                 )
                                 .when_some(self.detail.clone(), |column, detail| {
+                                    if self.detail_key_len > 0
+                                        && let Some((key, rest)) =
+                                            detail.split_at_checked(self.detail_key_len)
+                                    {
+                                        let cap =
+                                            if detail == crate::copy::notice::QUICK_MENU_BY_ESC {
+                                                MENU_HOLD
+                                            } else {
+                                                HintPart::Keys(key)
+                                            };
+                                        return column.child(
+                                            widgets::key_hint(
+                                                "notice-detail-key",
+                                                &[cap, HintPart::Text(rest)],
+                                                theme,
+                                                scale,
+                                            )
+                                            .debug_selector(|| format!("notice-detail:{detail}")),
+                                        );
+                                    }
                                     column.child(
                                         div()
                                             .debug_selector(|| format!("notice-detail:{detail}"))

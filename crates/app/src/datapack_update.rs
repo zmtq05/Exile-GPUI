@@ -201,10 +201,12 @@ impl UpdateState {
         )
     }
 
-    pub(crate) fn text(&self) -> String {
-        match self {
+    pub(crate) fn text(&self) -> download::UpdateText {
+        download::UpdateText::Message(match self {
             Self::Checking => "새 데이터 팩 확인 중".into(),
-            Self::Downloading { received, total } => download::progress_text(*received, *total),
+            Self::Downloading { received, total } => {
+                return download::progress_text(*received, *total);
+            }
             Self::Installing => "설치 중".into(),
             Self::UpToDate => "최신 데이터 팩을 사용 중입니다".into(),
             Self::Ready { patch } => format!("패치 {patch} 준비됨 | 재시작하면 적용됩니다"),
@@ -212,7 +214,7 @@ impl UpdateState {
             Self::Cancelled => "갱신을 취소했습니다. 기존 팩을 사용합니다".into(),
             Self::CheckFailed(reason) => format!("확인 실패: {reason}"),
             Self::Failed(reason) => format!("갱신 실패: {reason}. 기존 팩을 사용합니다"),
-        }
+        })
     }
 
     /// 0~1. 양을 모르는 단계는 `None`이다.

@@ -777,7 +777,23 @@ fn paste_without_a_picture_or_clipboard_reports_inline_and_saves_nothing() {
         let mut app = TestAppContext::single();
         let (view, cx) = open_with_clipboard(&mut app, dir.clone(), read);
         click_paste(cx);
-        assert!(cx.debug_bounds("overlay-message").is_some());
+        let message = cx.debug_bounds("overlay-message").unwrap();
+        let mut left = message.left();
+        for key in [
+            "keycap:Win+Shift+S:Win",
+            "keycap:Win+Shift+S:Shift",
+            "keycap:Win+Shift+S:S",
+        ] {
+            let cap = cx.debug_bounds(key);
+            if expected == NO_CLIPBOARD_IMAGE {
+                let cap = cap.unwrap_or_else(|| panic!("화면 캡처 키캡 {key}"));
+                assert!(cap.left() >= left && cap.right() <= message.right());
+                assert!(cap.top() >= message.top() && cap.bottom() <= message.bottom());
+                left = cap.right();
+            } else {
+                assert!(cap.is_none());
+            }
+        }
         assert_eq!(
             cx.read(|cx| view.read(cx).paste_error().map(str::to_owned)),
             Some(expected.to_owned())

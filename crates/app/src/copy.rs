@@ -116,11 +116,13 @@ pub(crate) mod action {
     pub const ADD: &str = "추가";
     pub const CLEAR: &str = "비우기";
     pub const START: &str = "시작";
+    pub const BACK: &str = "뒤로";
     pub const PAUSE: &str = "일시정지";
     pub const RESUME: &str = "계속";
     pub const TURN_OFF: &str = "끄기";
     pub const DELETE: &str = "삭제";
     pub const COPY: &str = "복사";
+    pub const COPY_REGEX: &str = "정규식 복사";
     /// 기록을 지운다. 기록을 지우지 않는 되돌리기는 `RESTORE_DEFAULTS`다.
     pub const RESET: &str = "초기화";
     pub const RESTORE_DEFAULTS: &str = "기본값으로 복원";
@@ -134,6 +136,7 @@ pub(crate) mod action {
 /// 단축키 칸.
 pub(crate) mod hotkey {
     pub const ASSIGN: &str = "단축키 지정";
+    pub const ESSENCE_HOLD: &str = "길게 눌러 효과 표 보기";
     pub const WHILE_HELD: &str = "누르는 동안 표시";
     pub const PRESS: &str = "키를 누르세요";
     pub const CANCEL: &str = "ESC 취소";
@@ -143,38 +146,64 @@ pub(crate) mod hotkey {
     /// 키를 정하지 않은 빠른 메뉴를 여는 방법.
     pub const ESC_HOLD: &str = "ESC 길게";
 
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum HoldKind {
+        Long,
+        WhileHeld,
+        Menu,
+    }
+
     pub enum HintPart<'a> {
         Text(&'a str),
         Keys(&'a str),
+        Hold {
+            key: &'a str,
+            binding: &'a str,
+            kind: HoldKind,
+        },
     }
+
+    pub const MENU_HOLD: HintPart<'static> = HintPart::Hold {
+        key: "ESC",
+        binding: "ESC",
+        kind: HoldKind::Menu,
+    };
 
     pub fn hint_text(parts: &[HintPart<'_>]) -> String {
         parts
             .iter()
             .map(|part| match part {
                 HintPart::Text(text) | HintPart::Keys(text) => *text,
+                HintPart::Hold { key, .. } => *key,
             })
             .collect()
     }
 
-    /// 설정과 젬 구매 안내에서 Hotkey::label() 뒤에 붙인다. 숫자패드의 +는 NumAdd다.
-    pub fn hold_steps<'a>(label: &'a str, action: &'a str) -> Vec<HintPart<'a>> {
-        use HintPart::{Keys, Text};
-        match label.rsplit_once('+') {
-            Some((modifiers, key)) => vec![
-                Text("누른 뒤 "),
+    /// Hotkey::label()에서 누른 키와 바로 뗄 보조 키를 구분한다. 숫자패드의 +는 NumAdd다.
+    pub fn hold_hint<'a>(label: &'a str, action: &'a str, kind: HoldKind) -> Vec<HintPart<'a>> {
+        use HintPart::{Hold, Keys, Text};
+        let mut parts = Vec::new();
+        let key = if let Some((modifiers, key)) = label.rsplit_once('+') {
+            parts.extend([
+                Keys(label),
+                Text(" 누른 뒤 "),
                 Keys(modifiers),
                 Text("만 바로 떼고 "),
-                Keys(key),
-                Text(" "),
-                Text(action),
-            ],
-            None => vec![Text(action)],
-        }
-    }
-
-    pub fn omni_hold_suffix(label: &str, action: &str) -> String {
-        hint_text(&hold_steps(label, action))
+            ]);
+            key
+        } else {
+            label
+        };
+        parts.extend([
+            Hold {
+                key,
+                binding: label,
+                kind,
+            },
+            Text(" "),
+            Text(action),
+        ]);
+        parts
     }
 }
 
@@ -185,6 +214,9 @@ pub(crate) mod status {
     pub const ON: &str = "켬";
     pub const OFF: &str = "끔";
     pub const NONE: &str = "없음";
+    pub const INPUT_STOPPED: &str = "입력 멈춤";
+    pub const STOCK_LOCKED: &str = "재고 잠김";
+    pub const REPEATING: &str = "반복";
     pub const READ_ERROR: &str = "읽기 오류";
     pub const FILE_MISSING: &str = "파일 없음";
     pub const SEARCH_UNAVAILABLE: &str = "지금은 검색어를 입력할 수 없습니다";
@@ -198,6 +230,7 @@ pub(crate) mod status {
 }
 
 pub(crate) mod notice {
+    pub(crate) const DOWNLOADING: &str = "다운로드 중";
     pub const SEARCH_LEVEL_UNKNOWN: &str = "캐릭터 레벨을 확인할 수 없습니다. 현재 캐릭터의 슬롯을 선택하세요. 레벨 기록이 없으면 다음 레벨업 뒤에 다시 시도하세요.";
     pub const MAP_NOTES_READ_ONLY: &str =
         "앱 상태를 저장할 수 없어 새 맵 메모를 추가할 수 없습니다";
@@ -233,6 +266,7 @@ pub(crate) mod notice {
     pub const NEEDS_RESTART: &str = "재시작해야 바뀌는 설정이 있습니다";
     pub const GAME_SWITCH_FAILED: &str = "게임 전환을 위해 재시작하지 못했습니다";
     pub const NOT_SAVED: &str = "저장하지 못한 설정이 있습니다";
+    pub const HEX_COLOR_FORMAT: &str = "16진수 6자리 입력\n예시 00FF00";
     pub const INVALID_NOT_SAVED: &str = "오류가 있는 설정은 저장하지 않았습니다. 고치면 저장됩니다";
     pub const CONDITIONAL_LIST_UNIVERSAL: &str = "조건이 있는 목록은 범용으로 복제할 수 없습니다";
     pub const FINISH_MAP_NOTE: &str = "맵 기록에서 입력한 메모를 추가하거나 지우세요";
@@ -333,4 +367,17 @@ pub(crate) mod preset {
     pub const NAME_PLACEHOLDER: &str = "프리셋 이름";
     pub const MAP_MODS_TITLE: &str = super::feature::MOD_RISK;
     pub const BETRAYAL_TITLE: &str = "배신 보상 순위 프리셋";
+}
+
+pub(crate) mod stash_history {
+    pub const TITLE: &str = "7일 변동률";
+    pub const LATEST: &str = "최근";
+    pub const HIGH: &str = "최고";
+    pub const LOW: &str = "최저";
+    pub const ZERO: &str = "0%";
+}
+
+pub(crate) mod stash_bookmark {
+    pub const AVERAGE: &str = "평균";
+    pub const TOTAL: &str = "합계";
 }

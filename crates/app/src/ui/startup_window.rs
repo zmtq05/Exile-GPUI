@@ -13,7 +13,7 @@ use super::{
         OverlayTitleBar, TRACK_WIDTH, button, overlay_panel, sentence,
     },
 };
-use crate::{copy, session::NoticeLevel};
+use crate::{copy, download::UpdateText, session::NoticeLevel};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StartupInput {
@@ -27,7 +27,7 @@ pub enum StartupInput {
 #[derive(Clone, Debug, PartialEq)]
 pub enum StartupState {
     Working {
-        text: String,
+        text: UpdateText,
         /// 0~1. 양을 모르는 단계는 `None`이다.
         progress: Option<f32>,
         can_cancel: bool,
@@ -159,6 +159,15 @@ impl Render for StartupWindow {
                 can_cancel,
             } => {
                 close = close.disabled(!can_cancel);
+                let line = match text {
+                    UpdateText::Message(text) => sentence(text).id("startup-message"),
+                    UpdateText::Download { received, total } => {
+                        super::widgets::download_line("startup", received, total, theme, scale)
+                            .id("startup-download")
+                            .role(gpui::Role::Label)
+                            .aria_label(text.to_string())
+                    }
+                };
                 (
                     format!("{game} 데이터 팩을 준비하고 있습니다"),
                     None,
@@ -166,7 +175,7 @@ impl Render for StartupWindow {
                         .flex()
                         .flex_col()
                         .gap(theme.px(GAP, scale))
-                        .child(sentence(text).debug_selector(|| "startup-body-text".into()))
+                        .child(line.debug_selector(|| "startup-body-text".into()))
                         .children(progress.map(|fraction| progress_bar(fraction, theme, scale))),
                     Vec::new(),
                 )
@@ -341,4 +350,38 @@ fn progress_bar(fraction: f32, theme: &Theme, scale: f32) -> Div {
                 .rounded(theme.radius(Radius::Pill(height), scale))
                 .bg(theme.colors.positive),
         )
+}
+
+#[cfg(test)]
+#[gpui::test]
+fn layout_shift_download_keeps_the_total_and_progress_track_still(app: &mut gpui::TestAppContext) {
+    install_test_theme(app, FONT_FAMILY, 14);
+    let total = 29 << 19;
+    let state = |received| StartupState::Working {
+        text: crate::download::progress_text(received, total),
+        progress: Some(crate::download::fraction(received, total)),
+        can_cancel: true,
+    };
+    let (tx, _rx) = async_channel::unbounded();
+    let (view, cx) = app.add_window_view(|_, _| StartupWindow::new(Game::Poe1, state(0), tx));
+    for scale in [1., 1.5, 2.] {
+        cx.simulate_scale_factor_change(scale);
+        cx.simulate_resize(gpui::size(gpui::px(480. / scale), gpui::px(200. / scale)));
+        cx.run_until_parked();
+        let anchors = |cx: &mut gpui::VisualTestContext| {
+            [
+                "startup-download-label",
+                "startup-download-total",
+                "startup-progress",
+                "startup-close",
+            ]
+            .map(|id| cx.debug_bounds(id).expect(id))
+        };
+        let before = anchors(cx);
+        for received in [6 << 20, 13 << 19, 10 << 20, total, 0] {
+            view.update(cx, |view, cx| view.set_state(state(received), cx));
+            cx.run_until_parked();
+            assert_eq!(anchors(cx), before, "{received} at {scale}x");
+        }
+    }
 }

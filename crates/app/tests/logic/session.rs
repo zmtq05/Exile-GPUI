@@ -725,8 +725,20 @@ fn purchase_marker_explains_when_to_release_multiple_modifiers() {
     action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
     let page = s.displayed();
     let buy = &page.lines[1].text;
-    assert_eq!(buy[2].text, "Ctrl+Shift+NumAdd");
-    assert_eq!(buy[3].text, "누른 뒤 Ctrl+Shift만 바로 떼고 NumAdd 길게");
+    assert_eq!(
+        buy[2..]
+            .iter()
+            .map(|s| (s.kind, s.text.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            (SpanKind::Key, "Ctrl+Shift+NumAdd"),
+            (SpanKind::Muted, "누른 뒤"),
+            (SpanKind::Key, "Ctrl+Shift"),
+            (SpanKind::Muted, "만 바로 떼고"),
+            (SpanKind::Key, "NumAdd"),
+            (SpanKind::Muted, "길게"),
+        ]
+    );
 }
 
 #[test]

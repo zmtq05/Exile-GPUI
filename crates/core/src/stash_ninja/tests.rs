@@ -279,7 +279,7 @@ fn price(units: [f64; 3], trend: &[f64]) -> Price {
     Price {
         name: String::new(),
         units,
-        trend: trend.to_vec(),
+        trend: trend.iter().copied().map(Some).collect(),
     }
 }
 
@@ -313,7 +313,7 @@ fn disabled_current_profile_falls_back_to_first_enabled() {
 fn badge_text_rounds_like_upstream() {
     let p = price([1234.56, 15.04, 0.123], &[3.5]);
     assert_eq!(badge_text(&p, Unit::Chaos), "1235");
-    assert_eq!(badge_text(&p, Unit::Exalted), "15.0");
+    assert_eq!(badge_text(&p, Unit::Exalted), "15");
     assert_eq!(badge_text(&p, Unit::Divine), "0.12");
     assert_eq!(badge_text(&p, Unit::Trend), "+3.5%");
 }
@@ -324,7 +324,7 @@ fn parse_overview_converts_primary_value_to_three_units() {
         "core": {"primary": "exalted", "rates": {"chaos": 0.5, "divine": 0.01}},
         "items": [{"id": "breachstone", "name": "Breachstone"}],
         "lines": [
-            {"id": "breachstone", "primaryValue": 200, "sparkline": {"data": [1.5, null, -2]}},
+            {"id": "breachstone", "primaryValue": 200, "sparkline": {"data": [1.5, 0, -2]}},
             {"id": "breach-splinter", "primaryValue": 2}
         ]
     }"#;
@@ -336,7 +336,65 @@ fn parse_overview_converts_primary_value_to_three_units() {
             ..price([100., 200., 2.], &[1.5, 0., -2.])
         }
     );
-    assert_eq!(prices["breach-splinter"].trend, vec![0.; 7]);
+    assert!(prices["breach-splinter"].trend.is_empty());
+}
+
+#[test]
+fn trend_gaps_survive_the_price_cache_and_show_a_dash() {
+    let json = r#"{"core":{"primary":"chaos"},"lines":[
+        {"id":"stone","primaryValue":40,"sparkline":{"data":[0,null,-2,null]}}
+    ]}"#;
+    let group = GroupId::Fragments;
+    let prices = parse_overview(json, Game::Poe2, group).unwrap();
+    let mut cache = PriceCache::default();
+    cache.store(group, "A", 10, prices);
+    let saved = serde_json::to_vec(&cache).unwrap();
+    let restored = PriceCache::from_json(&saved, Game::Poe2).unwrap();
+    let stone = restored.price(group, "A", "stone").unwrap();
+    assert_eq!(
+        serde_json::json!(stone.trend),
+        serde_json::json!([0.0, null, -2.0, null])
+    );
+    assert_eq!(badge_text(&stone, Unit::Trend), view::NO_PRICE);
+    assert_eq!(badge_text(&stone, Unit::Chaos), "40");
+}
+
+#[test]
+fn trend_filter_distinguishes_missing_samples_from_zero() {
+    let filter = Profile::new(None, Some(0.), Some(Unit::Trend));
+    let zero = price([1.; 3], &[0.]);
+    assert!(filter.passes(&zero));
+    assert_eq!(badge_text(&zero, Unit::Trend), "0%");
+    assert!(!filter.passes(&price([1.; 3], &[])));
+    let mut gap = price([1.; 3], &[-1.]);
+    gap.trend.push(None);
+    assert!(!filter.passes(&gap));
+}
+
+#[test]
+fn trend_without_samples_keeps_the_price_but_has_no_history() {
+    let json = r#"{"core":{"primary":"chaos"},"lines":[
+        {"id":"a","primaryValue":2,"sparkline":null},
+        {"id":"b","primaryValue":2,"sparkline":{}},
+        {"id":"c","primaryValue":2,"sparkline":{"data":null}},
+        {"id":"d","primaryValue":2,"sparkline":{"data":[]}}
+    ]}"#;
+    let prices = parse_overview(json, Game::Poe1, GroupId::Fragments).unwrap();
+    for id in ["a", "b", "c", "d"] {
+        assert_eq!(prices[id], price([2., 0., 0.], &[]));
+    }
+}
+
+#[test]
+fn trend_in_older_caches_can_be_numeric_or_absent() {
+    let saved = br#"{"groups":{"runes":{"league":"A","fetched_unix_secs":10,"prices":{
+        "a":{"name":"","units":[1,2,3],"trend":[0,1.5]},
+        "b":{"name":"","units":[1,2,3]}
+    }}}}"#;
+    let cache = PriceCache::from_json(saved, Game::Poe2).unwrap();
+    let quote = |id| cache.price(GroupId::Runes, "A", id).unwrap();
+    assert_eq!(quote("a"), price([1., 2., 3.], &[0., 1.5]));
+    assert_eq!(quote("b"), price([1., 2., 3.], &[]));
 }
 
 #[test]
@@ -541,15 +599,6 @@ fn hovering_an_item_hides_every_other_badge_and_the_buttons() {
         visible_slots(&slots, None, price, |_| false, None).len(),
         buttons
     );
-}
-
-#[test]
-fn trend_summary_matches_upstream_history_labels() {
-    assert_eq!(trend_summary(&[1.25, -3.04, 2.0]), [2.0, 2.0, -3.0]);
-    assert_eq!(trend_labels([2.0, 2.0, -3.0]), ["", "2.0%", "-3.0%"]);
-    assert_eq!(trend_summary(&[]), [0., 0., 0.]);
-    assert_eq!(trend_labels([0., 0., 0.]), ["", "0.0%", ""]);
-    assert_eq!(trend_labels([5., 1., -1.]), ["5.0%", "1.0%", "-1.0%"]);
 }
 
 #[test]
@@ -765,13 +814,14 @@ fn price_cache_tells_an_unlisted_slot_from_prices_not_fetched() {
 #[test]
 fn cheap_prices_keep_a_readable_digit_and_trends_carry_a_sign() {
     for (value, text) in [
-        (0., "0.00"),
+        (0., "0"),
         (0.0004, "<0.001"),
+        (0.001, "0.001"),
         (0.004, "0.004"),
         (0.0123, "0.012"),
         (0.05, "0.05"),
         (0.125, "0.13"),
-        (1234.5, "1234.50"),
+        (1234.5, "1234.5"),
     ] {
         assert_eq!(price_text(value), text, "{value}");
     }
@@ -784,7 +834,20 @@ fn cheap_prices_keep_a_readable_digit_and_trends_carry_a_sign() {
     };
     assert!(filter.passes(&cheap), "배지에 보이는 값으로 거른다");
     assert_eq!(badge_text(&cheap, Unit::Trend), "-3.5%");
-    assert_eq!(trend_text(-0.04), "0.0%");
+    assert_eq!(trend_text(-0.04), "0%");
+}
+
+#[test]
+fn price_and_trend_drop_only_fractional_zeros_after_rounding() {
+    assert_eq!(price_text(-0.), "0");
+    assert_eq!(price_text(0.90), "0.9");
+    assert_eq!(price_text(10.004), "10");
+    assert_eq!(price_text(10.01), "10.01");
+    assert_eq!(price_text(1200.), "1200");
+    assert_eq!(trend_text(9.96), "+10%");
+    assert_eq!(trend_text(-10.04), "-10%");
+    assert_eq!(trend_text(0.05), "+0.1%");
+    assert_eq!(trend_text(-0.05), "-0.1%");
 }
 
 #[test]

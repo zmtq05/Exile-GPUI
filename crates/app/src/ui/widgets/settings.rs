@@ -281,6 +281,32 @@ pub(crate) enum KeyFace<'a> {
     Hint(&'static str),
 }
 
+pub(crate) fn settings_key_hint(hint: &'static str, theme: &Theme, scale: f32) -> Div {
+    let Some(action) = hint.strip_prefix("ESC ") else {
+        return settings_secondary(hint, theme, scale);
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap(theme.px(4., scale))
+        .child(if hint == crate::copy::hotkey::ESC_HOLD {
+            super::key_hold::hold_key(
+                "ESC",
+                "ESC",
+                crate::copy::hotkey::HoldKind::Menu,
+                theme,
+                scale,
+            )
+        } else {
+            super::key_combo("ESC", theme, scale)
+        })
+        .child(
+            settings_secondary(action, theme, scale)
+                .whitespace_nowrap()
+                .debug_selector(move || format!("settings-key-action:{action}")),
+        )
+}
+
 pub(crate) fn settings_key(face: KeyFace<'_>, theme: &Theme, scale: f32) -> Div {
     match face {
         KeyFace::Key(label) => super::key_combo(label, theme, scale)
@@ -289,7 +315,7 @@ pub(crate) fn settings_key(face: KeyFace<'_>, theme: &Theme, scale: f32) -> Div 
             .min_w_0()
             .justify_end()
             .debug_selector(|| format!("settings-keycaps:{label}")),
-        KeyFace::Hint(hint) => settings_secondary(hint, theme, scale)
+        KeyFace::Hint(hint) => settings_key_hint(hint, theme, scale)
             .whitespace_nowrap()
             .debug_selector(move || format!("settings-key-hint:{hint}")),
     }

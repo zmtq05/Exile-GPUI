@@ -26,7 +26,7 @@ use exile_app::{
         guide_hint::{GuideHintPictures, LayoutRequest},
         guide_select::{self, GuideSelect},
         icon_set::IconSet,
-        item_menu::{ItemMenuWindow, StatRow, mod_rows},
+        item_menu::{ItemMenuWindow, mod_rows},
         map_info::{MapInfoView, MapRollThresholds},
         map_tracker::{LOG_PAUSED, MapTrackerView},
         menu_widget::{MenuWidget, WidgetActive, WidgetModules},
@@ -1438,7 +1438,7 @@ fn capture_ui() -> Result<()> {
                 match GuideHintPictures::layouts(&request) {
                     Ok(pictures) => {
                         gallery
-                            .shot(cx, name, (300, 910), |_, _| {
+                            .shot(cx, name, (300, 921), |_, _| {
                                 pictures.preview(0.5, 5., |_| {})
                             })
                             .await;
@@ -2028,7 +2028,9 @@ fn capture_ui() -> Result<()> {
                         "PoE2에 연결했습니다",
                         NoticeLevel::Success,
                     )
-                    .with_detail("ESC를 길게 누르면 빠른 메뉴가 열립니다");
+                    .with_detail("ESC를 길게 누르면 빠른 메뉴가 열립니다")
+                    .with_detail_key("ESC")
+                    .at_top_center();
                     let id = NoticeQueue::default().push(notice.clone(), None);
                     NoticeView::new(id, &notice, None, (432, 72), Rc::default())
                 })
@@ -2181,7 +2183,7 @@ fn capture_ui() -> Result<()> {
                 (
                     "startup-download",
                     StartupState::Working {
-                        text: "다운로드 중 6.0/14.5 MB".into(),
+                        text: exile_app::download::progress_text(6 << 20, 29 << 19),
                         progress: Some(0.41),
                         can_cancel: true,
                     },
@@ -2686,22 +2688,20 @@ impl gpui::PlatformHeadlessRenderer for WindowsShotRenderer {
 }
 
 fn item_info_menu() -> ItemMenuWindow {
-    let stat = |label: &'static str, value: &'static str, emphasis| StatRow {
-        label: label.into(),
-        value: value.into(),
-        emphasis,
-    };
+    use exile_core::{datapack::DataPack, game::Game, item_info};
+
+    let fixtures =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
+    let pack = DataPack::load(&fixtures, Game::Poe1).unwrap();
+    let clip =
+        "도끼\n--------\n물리 피해: 80-160\n원소 피해: 30-60\n초당 공격 횟수: 1.50\n--------\n";
+    let stats = item_info::parse(clip, &pack).unwrap();
     ItemMenuWindow::new(vec![
         "위키(영문): 한손 도끼".into(),
         "PoEDB: 속성 부여".into(),
         "Craft of Exile".into(),
     ])
-    .with_stats(vec![
-        stat("DPS", "247.5", true),
-        stat("물리 DPS", "180.0 (Q20 216.0)", false),
-        stat("원소 DPS", "67.5", false),
-        stat("아이템 레벨", "84", false),
-    ])
+    .with_stats(item_info::lines(&stats, Some(84)))
     .with_notes(vec!["성유 조합: 노랑 + 청록 + 검정".into()])
     .with_mods(mod_rows(&exile_core::item_info::mods(
         "{ 고정 속성 부여 }\n탄약 장전 또는 발사 불가\n--------\n\
@@ -2822,20 +2822,26 @@ fn reward_rows() -> Vec<PricedRow> {
 
 /// 화폐 탭을 흉내 낸 장면. 좌표는 900×1080 창 기준이다.
 fn stash_frame() -> Frame {
+    use exile_core::stash_ninja::{Price, badge_text, price_text};
+
+    let trend = [-8., -3., 2., 12., 9., 7., 4.6].map(Some).to_vec();
     let badges = (0..24)
         .map(|index| Badge {
             x: 60 + (index % 6) * 72,
             y: 190 + (index / 6) * 72,
             width: 62,
             text: match index % 6 {
-                0 => "1.2".into(),
-                1 => "135".into(),
-                2 => "-12.5".into(),
-                3 => "12345.6".into(),
-                4 => "–".into(),
-                _ => "0.02".into(),
+                4 => format!("{} ", exile_core::stash_ninja::view::NO_PRICE),
+                i => {
+                    let value = [1.20, 135., 12.5, 24., 0., 0.02][i as usize];
+                    let price = Price {
+                        units: [value, 0., 0.],
+                        ..Price::default()
+                    };
+                    format!("{} ", badge_text(&price, Unit::Chaos))
+                }
             },
-            bookmarked: index % 11 == 3,
+            bookmarked: index % 6 == 3,
             missing: index % 6 == 4,
         })
         .collect();
@@ -2854,8 +2860,8 @@ fn stash_frame() -> Frame {
         .map(|(index, unit)| ProfileCell {
             number: index + 1,
             unit,
-            top: (index == 0).then_some(100.),
-            bot: (index == 0).then_some(1.),
+            top: (index == 0).then_some(180.),
+            bot: (index == 0).then_some(0.01),
             active: index == 0,
         })
         .collect();
@@ -2873,45 +2879,48 @@ fn stash_frame() -> Frame {
         profiles,
         league,
         detail: Some(Detail {
-            x: 520,
-            y: 330,
-            name: "견본 오브".into(),
-            values: vec![
-                (Unit::Chaos, "135".into()),
-                (Unit::Divine, "0.9".into()),
-                (Unit::Trend, "+4".into()),
-            ],
-            trend: vec![-8., -3., 2., 6., 4., 9., 12.],
-            labels: ["+12%".into(), "+12%".into(), "-8%".into()],
+            x: 194,
+            y: 334,
+            name: "완벽한 제왕의 오브".into(),
+            values: [
+                (Unit::Chaos, 135.),
+                (Unit::Exalted, 45.),
+                (Unit::Divine, 0.9),
+            ]
+            .into_iter()
+            .map(|(unit, value)| (unit, format!("{} ", price_text(value))))
+            .collect(),
+            trend,
             missing: None,
-            hint: Some("견본 안내".into()),
+            essence_key: None,
         }),
         bookmarks: Some(BookmarkPanel {
+            unit: Unit::Chaos,
             x: 20,
             y: 880,
             width: 300,
             set: 1,
             rows: [
-                row(3, "견본 오브", "405", false),
-                row(12, "견본 조각", "288", true),
+                row(3, "완벽한 제왕의 오브", "405 ", true),
+                row(12, "상위 철 룬", "288 ", false),
             ]
             .into(),
             price_width: 80,
-            total: Some("693".into()),
+            total: Some("693 ".into()),
             regex: Some(Rect {
-                x: 160,
-                y: 957,
+                x: 20,
+                y: 935,
                 width: 80,
-                height: 22,
+                height: 17,
             }),
         }),
         profile_bar: (333, 777),
         profile_column: 66,
         font: 16.,
-        text_color: 0x000000,
-        fill_color: 0x00FF00,
-        bookmark_text_color: 0x000000,
-        bookmark_fill_color: 0xFFFF00,
+        text_color: None,
+        fill_color: None,
+        bookmark_text_color: None,
+        bookmark_fill_color: None,
     }
 }
 

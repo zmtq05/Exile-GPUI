@@ -48,7 +48,7 @@ impl SettingsWindow {
         }
         if event.button == gpui::MouseButton::Left {
             if self.feature_switch_focus.is_focused(window)
-                || self.focused_home_tile(window).is_some()
+                || self.focused_control(window).is_some()
             {
                 window.focus(&self.focus_handle, cx);
             }
@@ -345,7 +345,7 @@ impl SettingsWindow {
             if self.feature_switch_focus.is_focused(window) {
                 self.content_scroll.set_offset(point(px(0.), px(0.)));
                 window.refresh();
-            } else if let Some(bounds) = self.focused_home_tile(window) {
+            } else if let Some(bounds) = self.focused_control(window) {
                 let viewport = self.content_scroll.bounds();
                 let bottom = viewport.bottom() - self.message_band_height.get();
                 let margin = cx.global::<Theme>().px(6., window.scale_factor());
@@ -358,6 +358,65 @@ impl SettingsWindow {
                 }
             }
         }
+    }
+
+    fn focused_control(&self, window: &Window) -> Option<gpui::Bounds<gpui::Pixels>> {
+        self.control_focus
+            .borrow()
+            .values()
+            .find(|slot| slot.handle.is_focused(window))
+            .map(|slot| slot.bounds.get())
+    }
+
+    pub(super) fn option_switch(
+        &self,
+        button: gpui::Stateful<gpui::Div>,
+        label: &'static str,
+        checked: bool,
+        enabled: bool,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let theme = cx.global::<Theme>();
+        let border = theme::border_width(scale);
+        let inset = theme.px(4., scale);
+        button
+            .role(gpui::Role::Switch)
+            .aria_label(label)
+            .aria_toggled(checked.into())
+            .when(enabled, |button| {
+                let button = button
+                    .rounded(theme.radius(theme::Radius::Control, scale))
+                    .px(inset)
+                    .mx(-(inset + border));
+                self.focusable_control(button, scale, cx)
+            })
+    }
+
+    pub(super) fn focusable_control(
+        &self,
+        button: gpui::Stateful<gpui::Div>,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let color = cx.global::<Theme>().colors.focus_border;
+        let id = gpui::Element::id(&button).expect("설정 단추의 ID");
+        let mut controls = self.control_focus.borrow_mut();
+        let slot = controls.entry(id).or_insert_with(|| super::ControlFocus {
+            handle: cx.focus_handle().tab_stop(true),
+            bounds: Default::default(),
+        });
+        let bounds = slot.bounds.clone();
+        button
+            .track_focus(&slot.handle)
+            .border(theme::border_width(scale))
+            .border_color(gpui::transparent_black())
+            .focus_visible(move |style| style.border_color(color))
+            .child(
+                canvas(move |area, _, _| bounds.set(area), |_, (), _, _| {})
+                    .absolute()
+                    .inset_0(),
+            )
     }
 
     fn navigation_button(
@@ -541,7 +600,7 @@ impl SettingsWindow {
             SettingsSection::Alarm => self.alarm_section(scale, cx),
             SettingsSection::ChatMacros => self.chat_macro_section(scale, cx),
             SettingsSection::SearchStrings => {
-                self.search_section(has_band.then_some(bottom_padding), scale, cx)
+                self.search_section(window, has_band.then_some(bottom_padding), scale, cx)
             }
         };
         let main_switch = self.main_switch(selected_section);

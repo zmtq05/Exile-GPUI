@@ -131,6 +131,9 @@ fn brighten(fg: Rgba, minimum: f32) -> Rgba {
     mix(high)
 }
 
+const GOLD: u32 = 0xD6AE5A;
+const ON_GOLD: u32 = 0x171107;
+
 impl Palette {
     pub fn of(preset: ThemePreset) -> Self {
         let pick = |carbon, obsidian| {
@@ -139,7 +142,7 @@ impl Palette {
                 ThemePreset::Obsidian => obsidian,
             })
         };
-        let accent = pick(0xF4F4F5, 0xD6AE5A);
+        let accent = pick(0xF4F4F5, GOLD);
         // 흰 게임 화면 위 88%에서도 힘 젬 원색의 대비를 지킨다.
         let background = pick(0x08090B, 0x090807);
         let ink = pick(0xF4F4F5, 0xF5EEE1);
@@ -147,7 +150,7 @@ impl Palette {
         let card = pick(0x16171A, 0x171513);
         let raised = pick(0x222429, 0x25211C);
         let hover = pick(0x2E3036, 0x332D25);
-        let tint = pick(0xFFFFFF, 0xD6AE5A);
+        let tint = pick(0xFFFFFF, GOLD);
         let (line, focus, selected) = match preset {
             ThemePreset::Carbon => (0.16, 0.4, 0.12),
             ThemePreset::Obsidian => (0.30, 0.65, 0.16),
@@ -164,7 +167,7 @@ impl Palette {
             line_strong: opacity(tint, line),
             fill_strong: opacity(tint, 0.10),
             accent,
-            on_accent: pick(0x0E0F11, 0x171107),
+            on_accent: pick(0x0E0F11, ON_GOLD),
             accent_text: accent,
             accent_bg: opacity(tint, selected),
             accent_border: opacity(tint, 0.55),
@@ -248,15 +251,6 @@ pub(super) const MENU_EDGE_MARGIN: f32 = 8.;
 pub(super) const PREVIEW_DARK: Rgba = color(0x3A3D43);
 pub(super) const PREVIEW_LIGHT: Rgba = color(0xF2F2F2);
 
-/// 상류 시세 흐름 막대: 마지막 날, 오름, 내림.
-pub const STASH_TREND_LAST: Rgba = color(0xB266FF);
-pub const STASH_TREND_UP: Rgba = color(0x00FF00);
-pub const STASH_TREND_DOWN: Rgba = color(0xFF0000);
-pub const STASH_WHITE: Rgba = color(0xFFFFFF);
-/// 시세 없는 칸의 흐린 회색 배지: 바탕과 글자.
-pub const STASH_NO_PRICE_FILL: Rgba = color(0x5A5A5A);
-pub const STASH_NO_PRICE_TEXT: Rgba = color(0xD0D0D0);
-/// 원본 Exile-UI의 빠른 메모처럼 흰 바탕에 빨간 글자.
 /// 메모에서 바로 고르는 글자색. 검은 바탕에서 읽히는 밝기로 골랐다.
 pub const NOTE_TEXT_COLORS: [u32; 8] = [
     0xFF5555, 0xFF9933, 0xFFE04D, 0x55DD55, 0x55CCFF, 0x7799FF, 0xCC77FF, 0xAAAAAA,
@@ -265,7 +259,8 @@ pub const NOTE_TEXT_COLORS: [u32; 8] = [
 pub const NOTE_BACKGROUNDS: [u32; 8] = [
     0x4A1515, 0x4A3010, 0x45400F, 0x143D1C, 0x103A45, 0x14264D, 0x35184D, 0x333333,
 ];
-pub const QUICK_NOTE_TEXT: Rgba = color(0xFF0000);
+/// 원본 Exile-UI의 빠른 메모처럼 흰 바탕에 빨간 글자.
+pub const QUICK_NOTE_TEXT: Rgba = color(0xD00000);
 pub const QUICK_NOTE_BACKGROUND: Rgba = color(0xFFFFFF);
 /// 흰 바탕의 빠른 메모 입력칸에 쓰는 안내 글자.
 pub const QUICK_NOTE_HINT: Rgba = color(0x606060);
@@ -462,6 +457,32 @@ impl Theme {
         }
         font
     }
+    pub(super) fn stash_badge(&self, text: Option<u32>, fill: Option<u32>) -> (Rgba, Rgba) {
+        self.badge_pair(text, fill, self.colors.text, self.colors.settings_control)
+    }
+
+    pub(super) fn stash_bookmark(&self, text: Option<u32>, fill: Option<u32>) -> (Rgba, Rgba) {
+        self.badge_pair(text, fill, color(ON_GOLD), color(GOLD))
+    }
+
+    fn badge_pair(
+        &self,
+        text: Option<u32>,
+        fill: Option<u32>,
+        ink: Rgba,
+        surface: Rgba,
+    ) -> (Rgba, Rgba) {
+        let mut alpha = self.background().a;
+        // 테마 배지는 검은 화면의 금색과 흰 화면의 어두운 바탕 모두 글자 대비를 지킨다.
+        if text.is_none() && fill.is_none() && alpha >= 0.6 {
+            alpha = alpha.max(0.72);
+        }
+        (
+            text.map_or(ink, color),
+            opacity(fill.map_or(surface, color), alpha),
+        )
+    }
+
     pub fn background(&self) -> Rgba {
         // 흰 게임 화면에서 설정 창과 같은 바탕으로 힘 젬 원색의 4.5:1을 지키는 하한은 90%다.
         let surface = if self.overlay_opacity >= 90 {
@@ -475,7 +496,22 @@ impl Theme {
         )
     }
 
-    /// 기록 목록과 바닥줄에서만 원래 글자색을 읽을 수 있는 불투명도를 확보한다.
+    /// 흰 바탕이 60%보다 투명할 때 글자 아래만 보강한다.
+    pub(super) fn quick_note_backing(&self) -> Rgba {
+        let alpha = self.background().a;
+        if alpha >= 0.6 {
+            return gpui::transparent_black().into();
+        }
+        opacity(QUICK_NOTE_BACKGROUND, (0.6 - alpha) / (1. - alpha))
+    }
+
+    /// 흰 메모 바탕에 검은 게임 화면이 비칠수록 글자도 어둡게 한다. 불투명도 60%에서 원색 밝기의 절반이다.
+    pub(super) fn quick_note_ink(&self, ink: Rgba) -> Rgba {
+        let amount = ((1. - self.background().a) * 1.25).min(0.5);
+        ink.blend(opacity(color(0), amount))
+    }
+
+    /// 맵 기록과 보관함 상세에서 뒤쪽의 숫자와 글자가 섞이지 않도록 불투명도를 확보한다.
     pub(super) fn history_surface(&self) -> (Self, Rgba) {
         let base = self.background();
         if base.a >= 0.88 {
@@ -743,32 +779,65 @@ mod contrast_tests {
     }
 
     #[test]
-    fn notice_icons_stay_distinct_on_bright_games() {
-        use crate::{session::NoticeLevel, ui::widgets::notice_look};
-        for theme_preset in ThemePreset::ALL {
-            for overlay_opacity in 60..=100 {
-                let theme = Theme::new(
-                    FONT_FAMILY.into(),
-                    &DisplaySettings {
-                        theme_preset,
-                        overlay_opacity,
-                        ..Default::default()
-                    },
-                )
-                .for_overlay(OverlayKind::Notices);
-                for level in [
-                    NoticeLevel::Error,
-                    NoticeLevel::Warning,
-                    NoticeLevel::Info,
-                    NoticeLevel::Success,
+    fn quick_note_red_text_meets_normal_text_contrast() {
+        let theme = Theme::new(FONT_FAMILY.into(), &DisplaySettings::default());
+        for percent in 20..=100 {
+            let game = theme.for_game(percent);
+            let paper = opacity(QUICK_NOTE_BACKGROUND, game.background().a);
+            let backing = game.quick_note_backing();
+            for color in [QUICK_NOTE_TEXT, QUICK_NOTE_HINT] {
+                let ink = game.quick_note_ink(color);
+                let background = super::color(0).blend(paper).blend(backing);
+                let contrast = (luminance(background) + 0.05) / (luminance(ink) + 0.05);
+                assert!(
+                    contrast >= 4.5,
+                    "불투명도 {percent}%, {ink:?} 대비 {contrast}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn stash_theme_badges_keep_price_and_bookmark_contrast() {
+        for preset in ThemePreset::ALL {
+            let theme = Theme::new(
+                FONT_FAMILY.into(),
+                &DisplaySettings {
+                    theme_preset: preset,
+                    ..Default::default()
+                },
+            );
+            assert_eq!(
+                theme.stash_badge(None, None),
+                (theme.colors.text, theme.colors.settings_control)
+            );
+            assert_eq!(
+                theme.stash_bookmark(None, None),
+                (color(ON_GOLD), color(GOLD))
+            );
+            for opacity in 60..=100 {
+                let game = theme.for_game(opacity);
+                for (ink, fill) in [
+                    game.stash_badge(None, None),
+                    game.stash_bookmark(None, None),
                 ] {
-                    let icon = notice_look(level, &theme).icon;
-                    let ratio = (luminance(icon) + 0.05) / (luminance(theme.over_white()) + 0.05);
-                    assert!(
-                        ratio >= 3.,
-                        "{theme_preset:?} {overlay_opacity}% {level:?}: {ratio}"
-                    );
+                    for bg in [color(0), color(0xFFFFFF)] {
+                        let a = luminance(ink);
+                        let b = luminance(bg.blend(fill));
+                        assert!(
+                            (a.max(b) + 0.05) / (a.min(b) + 0.05) >= 4.5,
+                            "{preset:?} {opacity}% {ink:?} on {fill:?}"
+                        );
+                    }
                 }
+                let (ink, fill) = game.stash_badge(Some(0), Some(0x112233));
+                assert_eq!(
+                    (ink, fill),
+                    (
+                        color(0),
+                        super::opacity(color(0x112233), game.background().a)
+                    )
+                );
             }
         }
     }
@@ -807,6 +876,37 @@ mod contrast_tests {
                     assert!(
                         ratio >= 4.5,
                         "{theme_preset:?} {overlay_opacity}% {ink:?} on {paper:?} {ratio}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn notice_icons_stay_distinct_on_bright_games() {
+        use crate::{session::NoticeLevel, ui::widgets::notice_look};
+        for theme_preset in ThemePreset::ALL {
+            for overlay_opacity in 60..=100 {
+                let theme = Theme::new(
+                    FONT_FAMILY.into(),
+                    &DisplaySettings {
+                        theme_preset,
+                        overlay_opacity,
+                        ..Default::default()
+                    },
+                )
+                .for_overlay(OverlayKind::Notices);
+                for level in [
+                    NoticeLevel::Error,
+                    NoticeLevel::Warning,
+                    NoticeLevel::Info,
+                    NoticeLevel::Success,
+                ] {
+                    let icon = notice_look(level, &theme).icon;
+                    let ratio = (luminance(icon) + 0.05) / (luminance(theme.over_white()) + 0.05);
+                    assert!(
+                        ratio >= 3.,
+                        "{theme_preset:?} {overlay_opacity}% {level:?}: {ratio}"
                     );
                 }
             }

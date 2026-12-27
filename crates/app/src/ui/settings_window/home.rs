@@ -1,8 +1,5 @@
 use exile_core::settings::SettingKey;
-use gpui::{
-    Bounds, Context, Div, FocusHandle, FontWeight, Pixels, Window, canvas, div, prelude::*,
-};
-use std::{cell::Cell, rc::Rc};
+use gpui::{Context, Div, FontWeight, Window, div, prelude::*};
 
 use super::{SettingsSection, SettingsWindow, editing::APP_HOTKEYS};
 use crate::ui::{
@@ -25,34 +22,7 @@ fn home_hotkeys() -> impl Iterator<Item = SettingKey> {
         .filter(|&key| key != SettingKey::GuideHint)
 }
 
-pub(super) struct HomeTile {
-    section: SettingsSection,
-    focus: FocusHandle,
-    bounds: Rc<Cell<Bounds<Pixels>>>,
-}
-
-impl HomeTile {
-    pub(super) fn all(cx: &Context<SettingsWindow>) -> Vec<Self> {
-        SettingsSection::GROUPS[1]
-            .1
-            .iter()
-            .map(|&section| Self {
-                section,
-                focus: cx.focus_handle().tab_stop(true),
-                bounds: Default::default(),
-            })
-            .collect()
-    }
-}
-
 impl SettingsWindow {
-    pub(super) fn focused_home_tile(&self, window: &Window) -> Option<Bounds<Pixels>> {
-        self.home_tiles
-            .iter()
-            .find(|tile| tile.focus.is_focused(window))
-            .map(|tile| tile.bounds.get())
-    }
-
     pub(super) fn home_cards(&self, window: &Window, scale: f32, cx: &Context<Self>) -> [Div; 2] {
         let theme = cx.global::<Theme>();
         let width = window.viewport_size().width;
@@ -64,12 +34,12 @@ impl SettingsWindow {
             1
         };
         let grid = || div().grid().grid_cols(columns).gap(theme.px(6., scale));
-        let (title, _) = SettingsSection::GROUPS[1];
-        let tiles = self
-            .home_tiles
+        let (title, features) = SettingsSection::GROUPS[1];
+        let tiles = features
             .iter()
-            .filter(|tile| tile.section.shown_in(self.game()))
-            .map(|tile| self.home_tile(tile, scale, cx));
+            .copied()
+            .filter(|section| section.shown_in(self.game()))
+            .map(|section| self.home_tile(section, scale, cx));
         let keys = home_hotkeys().map(|key| {
             widgets::settings_box(theme, scale)
                 .w_full()
@@ -89,14 +59,11 @@ impl SettingsWindow {
         ]
     }
 
-    fn home_tile(&self, tile: &HomeTile, scale: f32, cx: &Context<Self>) -> Div {
-        let section = tile.section;
-        let bounds = tile.bounds.clone();
+    fn home_tile(&self, section: SettingsSection, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         let off = self.feature_is_off(section);
         let token = section.token();
         let switch = self.main_switch(section);
-        let focus = theme.colors.focus_border;
         let border = theme::border_width(scale);
         let details = div()
             .flex()
@@ -127,15 +94,6 @@ impl SettingsWindow {
             )
             .role(gpui::Role::Button)
             .aria_label(format!("{} 상세 열기", section.label(self.game())))
-            .track_focus(&tile.focus)
-            .border(border)
-            .border_color(gpui::transparent_black())
-            .focus_visible(move |style| style.border_color(focus))
-            .child(
-                canvas(move |area, _, _| bounds.set(area), |_, (), _, _| {})
-                    .absolute()
-                    .inset_0(),
-            )
             .child(
                 widgets::section_icon(section, theme.px(16., scale))
                     .text_color(theme.colors.muted_text),
@@ -173,7 +131,7 @@ impl SettingsWindow {
             .rounded(theme.radius(theme::Radius::Card, scale))
             .overflow_hidden()
             .bg(theme.colors.settings_box)
-            .child(details)
+            .child(self.focusable_control(details, scale, cx))
             .when_some(switch, |tile, key| {
                 tile.child(
                     div()

@@ -6,8 +6,10 @@ use gpui::{
 };
 
 use super::{
-    SettingsEvent, SettingsSection, SettingsWindow, TextInput, editing::with_help,
-    qol::page_button, undo::deleted_line,
+    SettingsEvent, SettingsSection, SettingsWindow, TextInput,
+    editing::with_help,
+    qol::{enter_button, page_button},
+    undo::deleted_line,
 };
 use crate::copy::action;
 use crate::ui::{
@@ -332,7 +334,7 @@ impl Render for MapNotes {
                 cx,
             ))
             .child(with_help(
-                page_button(
+                enter_button(
                     "settings-map-note-add",
                     action::ADD,
                     ButtonKind::Normal.enabled(enabled && self.addable_note(cx).is_some()),
@@ -342,7 +344,7 @@ impl Render for MapNotes {
                 ),
                 "끝나는 맵 기록마다 붙습니다. 3#처럼 앞에 숫자를 붙이면 그 판 수만큼 기록한 뒤 지웁니다.",
             ));
-        widgets::settings_section(
+        widgets::settings_card_section(
             "맵 메모",
             [widgets::settings_card_row(theme, scale)
                 .gap(theme.px(6., scale))

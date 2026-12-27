@@ -24,7 +24,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::controls::{Controls, MenuWatch, NewBindings};
 use super::dispatch::{
-    Dispatcher, EmptyHolds, EventRetry, HookEvent, HookStats, InputRecord, modifier_bits_from_sides,
+    Dispatcher, EmptyHolds, EscapeHold, EventRetry, HookEvent, HookStats, InputRecord,
+    modifier_bits_from_sides,
 };
 use super::foreground::{foreground_proc, watch_foreground, watchdog};
 use super::keyboard::{
@@ -104,6 +105,7 @@ pub struct HookInbox {
 pub struct HookHandle {
     guide_hint_hold_ms: Arc<AtomicU32>,
     empty_holds: Arc<EmptyHolds>,
+    escape_hold: Arc<EscapeHold>,
     thread_id: u32,
     initial_foreground: bool,
     stats: Arc<HookStats>,
@@ -135,6 +137,7 @@ impl HookThread {
         );
         let guide_hint_hold_ms = Arc::clone(&dispatcher.guide_hint_hold_ms);
         let empty_holds = Arc::clone(&dispatcher.empty_holds);
+        let escape_hold = Arc::clone(&dispatcher.escape_hold);
         let (ready_tx, ready_rx) = std::sync::mpsc::channel();
         // SAFETY: 이름과 보안 속성 없이 신호가 꺼진 수동 리셋 이벤트를 만든다.
         let event = unsafe { CreateEventW(None, true, false, None) }
@@ -187,6 +190,7 @@ impl HookThread {
                 HookHandle {
                     guide_hint_hold_ms,
                     empty_holds,
+                    escape_hold,
                     thread_id,
                     initial_foreground,
                     stats,
@@ -209,6 +213,11 @@ impl HookThread {
 }
 
 impl HookHandle {
+    /// 빠른 메뉴용 ESC를 길게 누르는 중이면 최초 누름의 Win32 시각을 돌려준다.
+    pub fn escape_pressed_at(&self) -> Option<u32> {
+        self.escape_hold.pressed_at()
+    }
+
     /// 전경 알림 훅 설치 직후 훅 스레드가 읽은 값이다.
     pub fn initial_foreground(&self) -> bool {
         self.initial_foreground
@@ -626,6 +635,7 @@ struct HookCleanup;
 impl Drop for HookCleanup {
     fn drop(&mut self) {
         if let Some(mut s) = STATE.with(|s| s.borrow_mut().take()) {
+            s.dispatcher.cancel_escape();
             // SAFETY: 모두 우리가 만든 핸들이고 한 번만 해제한다.
             unsafe {
                 if let Some(hook) = s.hook.take() {

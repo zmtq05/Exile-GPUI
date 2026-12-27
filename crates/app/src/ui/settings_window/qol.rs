@@ -65,6 +65,20 @@ pub(super) fn page_button<V: 'static>(
         )
 }
 
+pub(super) fn enter_button<V: 'static>(
+    id: &'static str,
+    label: &'static str,
+    kind: ButtonKind,
+    scale: f32,
+    cx: &Context<V>,
+    action: impl Fn(&mut V, &mut Context<V>) + 'static,
+) -> Stateful<Div> {
+    let theme = cx.global::<Theme>();
+    page_button(id, label, kind, scale, cx, action)
+        .gap(theme.px(theme::SETTINGS_GAP, scale))
+        .child(widgets::key_combo("Enter", theme, scale))
+}
+
 pub(super) fn note_input(
     id: &'static str,
     input: &Entity<TextInput>,
@@ -231,7 +245,21 @@ impl SettingsWindow {
         });
         let panel = widgets::popup_panel(theme, scale)
             .w(theme.px(120., scale))
-            .child(field);
+            .child(field)
+            .when(popup.invalid, |panel| {
+                let help = crate::copy::notice::HEX_COLOR_FORMAT;
+                panel.child(
+                    widgets::sentence(help)
+                        .id("qol-color-hex-error")
+                        .role(gpui::Role::Alert)
+                        .aria_label(help)
+                        .mt(theme.px(4., scale))
+                        .text_size(theme.px(theme::TEXT_SUB, scale))
+                        .line_height(theme.px(16., scale))
+                        .text_color(theme.colors.danger_text)
+                        .debug_selector(|| "qol-color-hex-error".into()),
+                )
+            });
         Some(widgets::popup(
             widgets::PopupAt::Pointer(popup.position),
             panel,
@@ -267,7 +295,9 @@ impl SettingsWindow {
         self.feature_page(
             SettingsSection::Alarm,
             [
-                self.feature_key_row(SettingKey::ToggleAlarm, scale, cx),
+                widgets::settings_box(cx.global::<Theme>(), scale)
+                    .p_0()
+                    .child(self.feature_key_row(SettingKey::ToggleAlarm, scale, cx)),
                 div().child(self.timers.clone()),
             ],
             scale,

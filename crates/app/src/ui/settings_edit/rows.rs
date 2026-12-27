@@ -572,7 +572,7 @@ impl SettingsWindow {
         let checked = key.flag(self.edits.pending.pending());
         let state = if checked { status::ON } else { status::OFF };
         let focus = theme.colors.focus_border;
-        self.switch(key, true, scale, cx)
+        self.bind_switch(key, !self.is_applying(cx), scale, cx)
             .role(gpui::Role::Switch)
             .aria_label(self.section.get().label(self.game()))
             .aria_toggled(checked.into())
@@ -597,7 +597,6 @@ impl SettingsWindow {
             )
     }
 
-    /// 켜고 끄는 스위치만. 기능 화면에서는 제목 줄에서 상태 문구를 덧붙인다.
     pub(in crate::ui::settings_window) fn switch(
         &self,
         key: SettingKey,
@@ -605,8 +604,25 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> gpui::Stateful<Div> {
+        let ready = enabled && !self.is_applying(cx) && !self.feature_is_off(self.section.get());
+        self.option_switch(
+            self.bind_switch(key, ready, scale, cx),
+            key.label(self.game()),
+            key.flag(self.edits.pending.pending()),
+            ready,
+            scale,
+            cx,
+        )
+    }
+
+    fn bind_switch(
+        &self,
+        key: SettingKey,
+        ready: bool,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         let theme = cx.global::<Theme>();
-        let ready = enabled && !self.is_applying(cx);
         let checked = key.flag(self.edits.pending.pending());
         Self::bind_button(
             widgets::settings_toggle(checked, theme, scale).debug_selector(move || {
@@ -805,7 +821,11 @@ impl SettingsWindow {
         let focus =
             move |style: gpui::StyleRefinement| style.border_color(theme.colors.focus_border);
         let border = theme::border_width(scale);
+        // 두 줄로 접히면 36px 행에 키캡 20px, 안내 14px, 테두리 2px이 들어간다.
+        let stacked = matches!(layout, KeyBox::Row(_))
+            && matches!(face, widgets::KeyFace::Hint(hotkey::PRESS));
         let face = widgets::settings_key(face, theme, scale)
+            .when(stacked, |face| face.line_height(theme.px(14., scale)))
             .flex_nowrap()
             .overflow_hidden();
         let slot = div().flex().min_w_0().map(|slot| match &layout {
@@ -832,7 +852,7 @@ impl SettingsWindow {
         {
             let hint = cancel_hint(key);
             Some(
-                widgets::settings_secondary(hint, theme, scale)
+                widgets::settings_key_hint(hint, theme, scale)
                     .flex_shrink_0()
                     .debug_selector(move || format!("settings-recording-hint:{hint}")),
             )
@@ -951,7 +971,7 @@ impl SettingsWindow {
             None => match target {
                 HotkeyTarget::Setting(_) => return None,
                 HotkeyTarget::ChatGroup(_) => {
-                    widgets::settings_secondary(hotkey::CANCEL, theme, scale)
+                    widgets::settings_key_hint(hotkey::CANCEL, theme, scale)
                         .id(ID)
                         .ml_auto()
                         .flex_shrink_0()
@@ -1242,17 +1262,10 @@ impl SettingsWindow {
                 .items_center()
                 .gap(theme.px(8., scale))
                 .children(label.map(|label| {
-                    let (label, help) = if key == RuneNinjaTroubleshoot
-                        && !self.rune_debug_available()
-                    {
-                        (
-                            "문제 해결 모드",
-                            Some("현재 만능 키로는 진단을 열 수 없습니다. 만능 키를 변경하세요."),
-                        )
-                    } else {
-                        (label, value_help(key, self.game()))
-                    };
-                    self.setting_label(label, help, theme, scale)
+                    if matches!(key, RuneNinjaHoldCtrl | RuneNinjaTroubleshoot) {
+                        return self.rune_key_label(key, scale, cx);
+                    }
+                    self.setting_label(label, value_help(key, self.game()), theme, scale)
                         .when(has_message, |label| label.flex_shrink_0())
                 }))
                 .children(message);
@@ -1402,7 +1415,9 @@ pub(super) fn value_help(key: SettingKey, game: Game) -> Option<&'static str> {
         GuidePrev => "길게 누르면 가이드 처음으로 돌아갑니다.",
         GuideNext => "길게 누르면 현재 페이지 뒤에서 현재 구역과 일치하는 첫 단계로 이동합니다.",
         LayoutScale | HintScale => "1080p 기준 원본 대비 비율이며 공간이 좁으면 더 작아집니다.",
-        RuneNinjaTroubleshoot => "켜고 Alt + 만능 키를 길게 누르면 인식 결과를 확인할 수 있습니다.",
+        RuneNinjaTroubleshoot => {
+            "켜고 표시된 조합을 길게 누르면 인식 원문과 교정 결과를 확인할 수 있습니다."
+        }
         ToggleNotepad => {
             "고정한 스티커 메모를 한꺼번에 보여 주거나 숨깁니다. 메모 탭을 우클릭해 ‘화면에 고정’을 선택하세요."
         }

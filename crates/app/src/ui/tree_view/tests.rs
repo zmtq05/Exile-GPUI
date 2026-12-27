@@ -208,11 +208,31 @@ fn tree_header_shows_only_available_stage_keys() {
     ] {
         let mut app = TestAppContext::single();
         let cx = open_header(&mut app, session, stage);
+        let viewport = cx.update(|window, cx| {
+            let scale = window.scale_factor();
+            let tree = header_tree(session, stage, 100);
+            let width = TreeHeaderView::content_width(&tree, window, cx, scale);
+            size(
+                px(width as f32 / scale),
+                px(tree_header_height(14) as f32 / scale),
+            )
+        });
+        cx.simulate_resize(viewport);
+        cx.run_until_parked();
         let counter = cx.debug_bounds("tree-header-counter").unwrap();
         let q = cx.debug_bounds("tree-header-prev");
         let e = cx.debug_bounds("tree-header-next");
         assert_eq!(q.is_some(), previous, "{stage:?}");
         assert_eq!(e.is_some(), next, "{stage:?}");
+        for (selector, cue) in [("keycap:Q:Q", q), ("keycap:E:E", e)] {
+            let cap = cx.debug_bounds(selector);
+            assert_eq!(cap.is_some(), cue.is_some(), "{selector} {stage:?}");
+            if let (Some(cap), Some(cue)) = (cap, cue) {
+                assert!(cap.left() >= cue.left() && cap.right() <= cue.right());
+                assert!(cap.top() >= px(0.) && cap.bottom() <= viewport.height);
+                assert!(cue.left() >= px(0.) && cue.right() <= viewport.width);
+            }
+        }
         if let Some(q) = q {
             assert!(q.right() <= counter.left());
         }
@@ -246,6 +266,8 @@ fn narrow_tree_header_keeps_the_counter_and_warning_counts() {
         cx.run_until_parked();
         assert!(cx.debug_bounds("tree-header-prev").is_none());
         assert!(cx.debug_bounds("tree-header-next").is_none());
+        assert!(cx.debug_bounds("keycap:Q:Q").is_none());
+        assert!(cx.debug_bounds("keycap:E:E").is_none());
         let title = cx.debug_bounds("tree-header-title");
         assert_eq!(title.is_some(), show_title);
         if let Some(title) = title {

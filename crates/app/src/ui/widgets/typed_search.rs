@@ -99,7 +99,10 @@ pub(crate) fn typed_search(
                                 })
                                 .child(text),
                         )
-                        .when(typing, |field| field.child(caret())),
+                        .when(typing, |field| {
+                            // 짧은 글은 왼쪽에 두고, 넘칠 때만 입력 끝을 따라간다.
+                            field.justify_end().child(caret()).child(div().flex_1())
+                        }),
                 }),
         )
         .debug_selector(move || id.into())
@@ -146,4 +149,42 @@ pub(crate) fn typed_search(
                 .debug_selector(move || format!("{id}-hint")),
             )
         })
+}
+
+#[test]
+fn typed_search_keeps_the_caret_visible_for_short_and_long_queries() {
+    use gpui::{Context, TestAppContext, px};
+
+    struct Search(usize);
+    impl Render for Search {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            typed_search(
+                "search",
+                Some("ㄱ".repeat(self.0)),
+                SearchInput::Typing(1),
+                |_, _, _| {},
+                |_, _, _| {},
+                cx.global::<Theme>(),
+                1.,
+            )
+        }
+    }
+
+    let mut app = TestAppContext::single();
+    theme::install_test_theme(&app, theme::FONT_FAMILY, 14);
+    let (view, cx) = app.add_window_view(|_, _| Search(1));
+    cx.run_until_parked();
+    let field = cx.debug_bounds("search").unwrap();
+    let caret = cx.debug_bounds("search-caret").unwrap();
+    assert!(caret.left() > field.left() && caret.right() < field.center().x);
+
+    // 테스트 글꼴은 한글도 0.6em이라 실제 한글 24자 폭을 40자로 재현한다.
+    view.update(cx, |view, cx| {
+        view.0 = 40;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let caret = cx.debug_bounds("search-caret").unwrap();
+    assert_eq!(cx.debug_bounds("search").unwrap(), field);
+    assert!(caret.left() > field.center().x && caret.right() <= field.right() - px(7.));
 }

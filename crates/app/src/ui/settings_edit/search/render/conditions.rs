@@ -23,6 +23,7 @@ impl SearchSection<'_, '_> {
         view: &SettingsWindow,
         ready: &ReadyState,
         when: &[Condition],
+        window: &gpui::Window,
     ) -> Div {
         let areas = ordered_areas(self.names);
         self.column()
@@ -43,11 +44,9 @@ impl SearchSection<'_, '_> {
                         Edit::AddCondition,
                     )),
             )
-            .children(
-                when.iter()
-                    .enumerate()
-                    .map(|(group, condition)| self.group(view, ready, &areas, group, condition)),
-            )
+            .children(when.iter().enumerate().map(|(group, condition)| {
+                self.group(view, ready, &areas, group, condition, window)
+            }))
     }
 
     fn group(
@@ -57,6 +56,7 @@ impl SearchSection<'_, '_> {
         areas: &Areas<'_>,
         group: usize,
         condition: &Condition,
+        window: &gpui::Window,
     ) -> Div {
         let empty = !self.composing && condition == &Condition::default();
         let header = self
@@ -106,7 +106,16 @@ impl SearchSection<'_, '_> {
                     .is_some_and(|fields| fields[0].entity.entity_id() == picker.row)
             })
             .map(|picker| picker.act);
-        let picker = picker.map(|act| self.picker(areas, group, condition, act));
+        let picker = picker.map(|act| {
+            self.picker(
+                areas,
+                group,
+                condition,
+                act,
+                &view.search.picker_scroll,
+                window,
+            )
+        });
         let previous = self.row_with_label(
             "직전 지역",
             !AreaField::Previous.names(condition).is_empty(),
@@ -337,27 +346,51 @@ impl SearchSection<'_, '_> {
             .debug_selector(move || id)
             .when(!known, |chip| {
                 chip.tooltip(|_, cx| {
-                    cx.new(|_| SettingHint("데이터 팩에 없는 지역: 이 이름으로는 맞지 않습니다"))
-                        .into()
+                    cx.new(|_| {
+                        SettingHint::Text("데이터 팩에 없는 지역: 이 이름으로는 맞지 않습니다")
+                    })
+                    .into()
                 })
             })
     }
 
-    fn picker(&self, areas: &Areas<'_>, group: usize, condition: &Condition, act: u8) -> Div {
+    fn picker(
+        &self,
+        areas: &Areas<'_>,
+        group: usize,
+        condition: &Condition,
+        act: u8,
+        scroll: &gpui::ScrollHandle,
+        window: &gpui::Window,
+    ) -> Div {
+        let viewport = window.viewport_size();
+        let margin = self.px(theme::MENU_EDGE_MARGIN) * 2.;
+        let width = self.px(360.).min(viewport.width - margin);
+        let max_height = viewport.height - margin;
+        let narrow = width < self.px(320.);
+        // 막 탭과 두 줄짜리 안내 사이에 지역 한 줄이 온전히 들어갈 자리를 남긴다.
+        let tab_rows = if narrow { 2. } else { 1. };
+        let compact = max_height
+            < self.px((tab_rows + 1.) * theme::CHIP_HEIGHT + 2. * 16. + 4. * 4.)
+                + theme::border_width(self.scale) * 4.;
+        let tab_width = if narrow && !compact { 0.2 } else { 0.1 };
+        let padding_y = self.px(if compact { 1. } else { 4. });
         let chosen = AreaField::Previous.names(condition);
         let mut seen = HashSet::new();
         let tabs = picker_acts(self.names).into_iter().map(|tab| {
             let selected = tab == act;
             let action = Edit::PickerAct(tab);
             let enabled = self.button_enabled(true, action);
+            let label = if compact && narrow {
+                tab.to_string()
+            } else {
+                format!("{tab}막")
+            };
             self.bind_button(
-                widgets::settings_tab(
-                    format!("{tab}막"),
-                    selected,
-                    enabled,
-                    self.theme,
-                    self.scale,
-                ),
+                widgets::settings_tab(label, selected, enabled, self.theme, self.scale)
+                    .px_0()
+                    .when(compact, |tab| tab.h(self.px(22.)))
+                    .w(gpui::relative(tab_width)),
                 format!("search-area-picker-act-{tab}").into(),
                 enabled,
                 action,
@@ -378,17 +411,59 @@ impl SearchSection<'_, '_> {
             });
         widgets::popup_panel(self.theme, self.scale)
             .p_0()
-            .w(self.px(360.))
+            .w(width)
+            .max_h(max_height)
             .debug_selector(|| "search-area-picker".into())
             .child(
                 div()
                     .flex()
-                    .items_end()
-                    .pl(self.px(4.))
-                    .pr(self.px(4.))
+                    .flex_shrink_0()
+                    .flex_wrap()
                     .border_b(theme::border_width(self.scale))
                     .border_color(self.theme.colors.line)
-                    .child(div().flex().flex_wrap().flex_1().min_w_0().children(tabs))
+                    .children(tabs),
+            )
+            .child(widgets::scroll_area(
+                div()
+                    .id("search-area-choices")
+                    .debug_selector(|| "search-area-choices".into())
+                    .flex()
+                    .flex_col()
+                    .pr(self.scroll_gutter())
+                    .child(
+                        self.chips()
+                            .flex_shrink_0()
+                            .gap(self.px(3.))
+                            .px(self.px(8.))
+                            .py(padding_y)
+                            .children(chips),
+                    ),
+                scroll,
+                "search-area-choices",
+                self.scale,
+            ))
+            .child(
+                self.row()
+                    .justify_between()
+                    .border_t(theme::border_width(self.scale))
+                    .border_color(self.theme.colors.line)
+                    .py(padding_y)
+                    .pl(self.px(8.))
+                    .pr(self.px(4.))
+                    .child(
+                        self.caption(
+                            if compact {
+                                format!("{}곳 고름", chosen.len())
+                            } else {
+                                format!("{}곳 고름 | 같은 이름은 함께 선택", chosen.len())
+                            },
+                            self.theme.colors.muted_text,
+                        )
+                        .flex_1()
+                        .min_w_0()
+                        .line_height(self.px(16.))
+                        .whitespace_normal(),
+                    )
                     .child(
                         self.button(
                             "search-area-picker-close",
@@ -398,24 +473,10 @@ impl SearchSection<'_, '_> {
                             Edit::Picker(None),
                         )
                         .h(self.px(22.))
-                        .mb(self.px(4.))
                         .text_size(self.px(theme::TEXT_SUB))
                         .gap(self.px(5.))
                         .child(widgets::key_combo("ESC", self.theme, self.scale)),
                     ),
-            )
-            .child(self.chips().gap(self.px(3.)).p(self.px(8.)).children(chips))
-            .child(
-                self.caption(
-                    format!(
-                        "{}곳 고름 | 같은 이름은 어느 막에서나 함께 켜짐",
-                        chosen.len()
-                    ),
-                    self.theme.colors.muted_text,
-                )
-                .whitespace_normal()
-                .px(self.px(8.))
-                .pb(self.px(6.)),
             )
     }
 

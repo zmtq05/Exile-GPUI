@@ -1465,8 +1465,12 @@ fn other_color_opens_a_popup_that_applies_a_hex_value_on_enter() {
     opened.cx.simulate_keystrokes("enter");
     opened.cx.run_until_parked();
     assert!(opened.shows("qol-color-hex-invalid"));
+    let field = opened.cx.debug_bounds("qol-color-hex-invalid").unwrap();
+    let help = opened.cx.debug_bounds("qol-color-hex-error").unwrap();
+    assert!(help.top() >= field.bottom());
     opened.cx.simulate_keystrokes("ctrl-a backspace");
     assert!(!opened.shows("qol-color-hex-invalid"));
+    assert!(!opened.shows("qol-color-hex-error"));
     opened.cx.simulate_input("ff8800");
     opened.cx.simulate_keystrokes("enter");
     opened.cx.run_until_parked();
@@ -1784,6 +1788,29 @@ fn the_note_help_stays_away_while_the_note_is_written() {
         .simulate_mouse_move(at, None, Modifiers::default());
     advance(&mut opened, 600);
     assert!(!opened.shows("settings-hint"));
+}
+
+#[test]
+fn quick_note_enter_keycap_fits_the_pin_button_and_pins_the_note() {
+    let (mut opened, _dir) = open_memo();
+    for width in [780., 390.] {
+        opened
+            .cx
+            .simulate_resize(gpui::size(gpui::px(width), gpui::px(1000.)));
+        opened.cx.run_until_parked();
+        let input = opened.cx.debug_bounds("qol-quick-note-input").unwrap();
+        let pin = opened.cx.debug_bounds("qol-show-quick-note").unwrap();
+        let key = opened.cx.debug_bounds("keycap:Enter:Enter").unwrap();
+        let clear = opened.cx.debug_bounds("qol-clear-quick-note").unwrap();
+        assert!(input.size.width > pin.size.width && input.right() < pin.left());
+        assert!(pin.left() < key.left() && key.right() < pin.right());
+        assert!(pin.top() <= key.top() && key.bottom() <= pin.bottom());
+        assert!(pin.right() < clear.left() && clear.right() <= gpui::px(width));
+    }
+    opened.click("qol-quick-note-input");
+    opened.cx.simulate_input("포탈 열기");
+    opened.click("keycap:Enter:Enter");
+    assert!(opened.shows("qol-quick-note-shown:포탈 열기"));
 }
 
 #[test]
@@ -2824,6 +2851,7 @@ fn rune_debug_help_avoids_unavailable_alt_chords() {
         ("Tab", false),
         ("Alt+F8", false),
         ("F8", true),
+        ("`", true),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let mut settings = Settings::default();
@@ -2845,6 +2873,15 @@ fn rune_debug_help_avoids_unavailable_alt_chords() {
         )
         .leak();
         assert_eq!(o.shows(normal), available, "{key}");
+        assert!(o.shows("keycap:Ctrl:Ctrl"));
+        assert_eq!(
+            o.shows(format!("keycap:Alt+{key}:Alt").leak()),
+            available,
+            "{key}"
+        );
+        if available {
+            assert!(o.shows(format!("keycap:Alt+{key}:{key}").leak()));
+        }
         if !available {
             let target =
                 o.cx.debug_bounds("settings-help-문제 해결 모드")
@@ -2854,5 +2891,18 @@ fn rune_debug_help_avoids_unavailable_alt_chords() {
             advance(&mut o, 600);
             assert!(o.shows("settings-hint"));
         }
+    }
+}
+
+#[test]
+fn add_actions_show_the_enter_key_inside_the_button() {
+    for (section, button) in [
+        (SettingsSection::Alarm, "qol-add-timer"),
+        (SettingsSection::MapTracker, "settings-map-note-add"),
+    ] {
+        let (o, _dir) = open_tall(section);
+        let button = o.cx.debug_bounds(button).unwrap();
+        let cap = o.cx.debug_bounds("keycap:Enter:Enter").unwrap();
+        assert!(button.contains(&cap.center()));
     }
 }

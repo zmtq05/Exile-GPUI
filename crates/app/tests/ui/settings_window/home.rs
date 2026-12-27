@@ -55,21 +55,8 @@ fn align_details_group_their_rows_on_a_common_card() {
         ),
     ] {
         let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, section);
-        let first = bounds(&mut opened, first);
-        let last = bounds(&mut opened, last);
-        assert!(first.bottom() <= last.top());
-        opened.cx.update(|window, cx| {
-            let scale = window.scale_factor();
-            let fill = gpui::Background::from(cx.global::<Theme>().colors.settings_box);
-            assert!(
-                window.painted_quads().iter().any(|q| {
-                    q.background == fill
-                        && q.bounds.contains(&first.center().scale(scale))
-                        && q.bounds.contains(&last.center().scale(scale))
-                }),
-                "{section:?}"
-            );
-        });
+        assert!(bounds(&mut opened, first).bottom() <= bounds(&mut opened, last).top());
+        assert_common_card(&mut opened, first, last);
     }
 }
 
@@ -341,6 +328,56 @@ fn home_shows_the_hold_key_in_its_card_and_reports_app_key_clashes_in_place() {
     );
 }
 
+fn assert_common_card(opened: &mut Opened, left: &'static str, right: &'static str) {
+    let a = bounds(opened, left);
+    let b = bounds(opened, right);
+    opened.cx.update(|window, cx| {
+        let scale = window.scale_factor();
+        let fill = gpui::Background::from(cx.global::<Theme>().colors.settings_box);
+        assert!(
+            window.painted_quads().iter().any(|q| {
+                q.background == fill
+                    && q.bounds.contains(&a.center().scale(scale))
+                    && q.bounds.contains(&b.center().scale(scale))
+            }),
+            "{left} / {right}"
+        );
+    });
+}
+
+#[test]
+fn common_card_groups_timer_fields_with_presets() {
+    let (mut o, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Alarm);
+    assert_common_card(&mut o, "qol-delete-timer-secs-60", "qol-timer-name-input");
+}
+
+#[test]
+fn common_card_groups_map_note_and_add_button() {
+    let (mut o, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapTracker);
+    assert_common_card(&mut o, "settings-map-note-input", "settings-map-note-add");
+}
+
+#[test]
+fn common_card_groups_rune_rules_and_editor() {
+    let (mut o, _dir, _) = open_rune_settings();
+    assert_common_card(&mut o, "rune-add", "rune-delete-0");
+}
+
+#[test]
+fn common_card_groups_stash_tab_controls() {
+    use exile_core::stash_ninja::{Tab, config::Config};
+    let (mut o, _dir, _) =
+        open_pending_on("[stash_ninja]\nenabled = true", SettingsSection::StashNinja);
+    o.cx.simulate_resize(size(px(1100.), px(1050.)));
+    o.cx.update(|_, cx| {
+        o.view.update(cx, |view, cx| {
+            view.set_stash_config(Ok(Some(Config::default())), Some((Tab::Ritual, 9)), cx)
+        })
+    });
+    o.cx.run_until_parked();
+    assert_common_card(&mut o, "stash-tab:ritual", "stash-gap-plus");
+}
+
 #[test]
 fn home_details_tab_reveals_the_label_and_opens_without_toggling() {
     let source = "[guide]\nenabled = false\n";
@@ -370,35 +407,6 @@ fn home_details_tab_reveals_the_label_and_opens_without_toggling() {
         assert!(o.shows("settings-enable-hint"));
         assert_eq!(saved_changes(source, &path), 0);
     }
-}
-
-#[test]
-fn home_details_tab_reveals_focus_above_the_apply_band() {
-    let (mut o, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
-    edit_path(&mut o, SettingKey::DatapackDir, "restart-pack");
-    let id = "settings-section-guide";
-    o.cx.simulate_resize(size(px(440.), px(800.)));
-    o.cx.run_until_parked();
-    let height = bounds(&mut o, id).bottom();
-    o.cx.simulate_resize(size(px(440.), height));
-    o.cx.run_until_parked();
-    let band = bounds(&mut o, "settings-message-band");
-    assert!(
-        o.cx.debug_bounds(id)
-            .is_none_or(|tile| tile.bottom() > band.top())
-    );
-
-    o.cx.simulate_keystrokes("tab");
-    o.cx.run_until_parked();
-    let tile = bounds(&mut o, id);
-    assert!(tile.bottom() <= band.top(), "{tile:?} {band:?}");
-
-    edit_path(&mut o, SettingKey::DatapackDir, "");
-    assert!(!o.shows("settings-message-band"));
-    o.cx.simulate_keystrokes("tab tab tab");
-    o.cx.run_until_parked();
-    let next = bounds(&mut o, "settings-section-map-events");
-    assert!(next.bottom() > band.top(), "{next:?} {band:?}");
 }
 
 #[test]

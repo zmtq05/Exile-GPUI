@@ -1,5 +1,12 @@
 use futures::lock::Mutex;
-use std::{cell::Cell, io, path::PathBuf, rc::Rc, sync::Arc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    io,
+    path::PathBuf,
+    rc::Rc,
+    sync::Arc,
+};
 
 use exile_core::{
     datapack::DataPack,
@@ -398,9 +405,15 @@ enum SizeBlur {
     ApplyOnRelease,
 }
 
+struct ControlFocus {
+    handle: FocusHandle,
+    bounds: Rc<Cell<Bounds<Pixels>>>,
+}
+
 pub struct SettingsWindow {
     focus_handle: FocusHandle,
     feature_switch_focus: FocusHandle,
+    control_focus: RefCell<HashMap<gpui::ElementId, ControlFocus>>,
     finder: Finder,
     reveal: Option<(finder_routes::RevealTarget, gpui::ScrollAnchor)>,
     rendered_text_input: Option<Entity<TextInput>>,
@@ -469,7 +482,6 @@ pub struct SettingsWindow {
     size_steps: [Rc<Cell<Bounds<Pixels>>>; 2],
     size_anchor: Option<SizeAnchor>,
     home_scroll_y: Pixels,
-    home_tiles: Vec<home::HomeTile>,
     font_list: UniformListScrollHandle,
     edits: SettingsEdits,
     search: SearchEdits,
@@ -772,6 +784,7 @@ impl SettingsWindow {
             page_hold_scroll_y: gpui::px(0.),
             focus_handle,
             feature_switch_focus: cx.focus_handle().tab_stop(true),
+            control_focus: RefCell::default(),
             finder: Finder::new(window, cx),
             reveal: None,
             rendered_text_input: None,
@@ -822,7 +835,6 @@ impl SettingsWindow {
             size_steps: Default::default(),
             size_anchor: None,
             home_scroll_y: gpui::px(0.),
-            home_tiles: home::HomeTile::all(cx),
             font_list: UniformListScrollHandle::new(),
             edits,
             search,

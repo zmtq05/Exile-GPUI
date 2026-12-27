@@ -105,14 +105,21 @@ fn badge_width(rows: &[PricedRow], font_size: u32, scale: f32) -> u32 {
     let sub = badge_sub_size(size);
     let gap = BADGE_GAP * size;
     let unit = (width(UNIT_LABEL) * sub).max(size) + gap;
+    // 소수점 유무로 엑잘 그림이 밀리지 않도록 숫자 다섯 칸을 남긴다.
+    let amount = width("999.9") * size;
     let widest = rows
         .iter()
         .map(|row| {
             let (note, value) = badge_parts(row);
             let tag = note.map_or(0., |label| width(label) * sub + 3. * gap);
-            tag + width(value) * size + row.total_price.map_or(0., |_| unit)
+            let text = width(value) * size;
+            tag + if row.total_price.is_some() {
+                text.max(amount) + unit
+            } else {
+                text
+            }
         })
-        .fold(3.5 * size, f32::max);
+        .fold(amount, f32::max);
     (widest + 2. * (BADGE_PADDING + 1.) * scale + 2.)
         .ceil()
         .max(64.) as u32
@@ -138,6 +145,78 @@ fn badge_spans(h: u32, rows: &[PricedRow]) -> Vec<(u32, u32)> {
         })
         .collect()
 }
+
+fn price_line(
+    index: usize,
+    row: &PricedRow,
+    color: gpui::Rgba,
+    font_size: f32,
+    icons: Option<&IconSet>,
+    theme: &theme::Theme,
+    scale: f32,
+) -> gpui::Stateful<gpui::Div> {
+    let (note, value) = badge_parts(row);
+    let priced = row.total_price.is_some();
+    let label = match (note, priced) {
+        (Some(note), _) => format!("{note} {value} {UNIT_LABEL}"),
+        (None, true) => format!("{value} {UNIT_LABEL}"),
+        (None, false) => value.to_owned(),
+    };
+    let size = theme::px(font_size, scale);
+    let sub = theme::px(badge_sub_size(font_size), scale);
+    let gap = size * BADGE_GAP;
+    let line_height = size * 1.25;
+    let unit = || match icons
+        .and_then(|icons| icons.currency_in_price(Unit::Exalted, size, line_height))
+    {
+        Some(icon) => icon
+            .debug_selector(move || format!("rune-unit-{index}:icon"))
+            .into_any_element(),
+        None => div()
+            .debug_selector(move || format!("rune-unit-{index}:{UNIT_LABEL}"))
+            .text_size(sub)
+            .text_color(theme.colors.muted_text)
+            .child(UNIT_LABEL)
+            .into_any_element(),
+    };
+    div()
+        .id(("rune-price", index))
+        .role(gpui::Role::Label)
+        .aria_label(label)
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_end()
+        .whitespace_nowrap()
+        .line_height(line_height)
+        .gap(gap)
+        .children(note.map(|label| {
+            let fill = theme.tint(color, 0.10);
+            let ink = theme.fg_on(theme.over_white().blend(fill), color);
+            widgets::ledger_tag(label, ink, theme, scale)
+                .debug_selector(move || format!("rune-note-{index}:{label}"))
+                .mr_auto()
+                .rounded(theme.radius(theme::Radius::Key, scale))
+                .bg(fill)
+                .px(gap)
+                .h(size * 1.2)
+                .text_size(sub)
+                .line_height(size * 1.2)
+        }))
+        .child(
+            div()
+                .debug_selector(|| format!("rune-value-{index}:{value}"))
+                .text_size(size)
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .when(!priced, |d| {
+                    d.text_size(sub)
+                        .text_color(theme.fg_on(theme.over_white(), color))
+                })
+                .child(value.to_owned()),
+        )
+        .children(priced.then(unit))
+}
+
 impl Render for Badges {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx
@@ -146,20 +225,6 @@ impl Render for Badges {
         let icons = cx.try_global::<IconSet>();
         let s = &self.settings;
         let font_size = badge_font(&self.rows, self.height, s.font_size) as f32;
-        let size = theme::px(font_size, self.scale);
-        let sub = theme::px(badge_sub_size(font_size), self.scale);
-        let gap = size * BADGE_GAP;
-        let line_height = size * 1.25;
-        let unit = || match icons
-            .and_then(|icons| icons.currency_in_price(Unit::Exalted, size, line_height))
-        {
-            Some(icon) => icon.into_any_element(),
-            None => div()
-                .text_size(sub)
-                .text_color(theme.colors.muted_text)
-                .child(UNIT_LABEL)
-                .into_any_element(),
-        };
         let spans = badge_spans(self.height, &self.rows);
         let rows = self.rows.iter().zip(spans).enumerate();
         div()
@@ -174,8 +239,6 @@ impl Render for Badges {
                 }
                 .map(theme::color)
                 .unwrap_or(theme.colors.text);
-                let (note, value) = badge_parts(row);
-                let priced = row.total_price.is_some();
                 widgets::panel_frame(&theme, self.scale)
                     .absolute()
                     .top(theme::px(top as f32, self.scale))
@@ -183,35 +246,11 @@ impl Render for Badges {
                     .h(theme::px(height as f32, self.scale))
                     .flex_row()
                     .items_center()
-                    .justify_end()
                     .px(px(BADGE_PADDING))
-                    .whitespace_nowrap()
-                    .line_height(line_height)
-                    .gap(gap)
-                    .children(note.map(|label| {
-                        let fill = theme.tint(color, 0.10);
-                        let ink = theme.fg_on(theme.over_white().blend(fill), color);
-                        widgets::ledger_tag(label, ink, &theme, self.scale)
-                            .debug_selector(move || format!("rune-note-{index}:{label}"))
-                            .mr_auto()
-                            .rounded(theme.radius(theme::Radius::Key, self.scale))
-                            .bg(fill)
-                            .px(gap)
-                            .h(size * 1.2)
-                            .text_size(sub)
-                            .line_height(size * 1.2)
-                    }))
                     .child(
-                        div()
-                            .text_size(size)
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .when(!priced, |d| {
-                                d.text_size(sub)
-                                    .text_color(theme.fg_on(theme.over_white(), color))
-                            })
-                            .child(value.to_owned()),
+                        price_line(index, row, color, font_size, icons, &theme, self.scale)
+                            .w_full(),
                     )
-                    .children(priced.then(unit))
             }))
     }
 }
@@ -279,6 +318,7 @@ impl Render for DebugView {
         let theme = &cx
             .global::<theme::Theme>()
             .for_overlay(OverlayKind::PriceCheck);
+        let icons = cx.try_global::<IconSet>();
         let close = self.close.clone();
         let header = widgets::OverlayTitleBar::new(
             format!("{} OCR 문제 해결", copy::feature::RUNE_PRICES),
@@ -303,6 +343,7 @@ impl Render for DebugView {
             })
             .children(self.images.iter().enumerate().map(|(i, image)| {
                 let mut line = div()
+                    .flex_shrink_0()
                     .py(theme.px(8., scale))
                     // 첫 줄 위에는 머리줄의 구분선이 이미 있다.
                     .when(i > 0, |line| {
@@ -320,16 +361,31 @@ impl Render for DebugView {
                         ParsedStack::Count(n) => n.to_string(),
                         ParsedStack::Missing => "?".into(),
                     };
+                    let color = match r.highlight {
+                        RowHighlight::High => theme.colors.positive_text,
+                        RowHighlight::StackIssue => theme.colors.warning_text,
+                        RowHighlight::Unknown => theme.colors.muted_text,
+                        RowHighlight::Normal => theme.colors.text,
+                    };
+                    let price =
+                        price_line(i, r, color, f32::from(theme.font_size), icons, theme, scale);
                     line = line
                         .child(format!("원문  {}", r.parsed.raw))
                         .child(format!("교정  {}", r.parsed.corrected))
-                        .child(format!(
-                            "{count} × {}    {}{}",
-                            r.parsed.item_name,
-                            r.display_price,
-                            r.total_price
-                                .map_or(String::new(), |_| format!(" {UNIT_LABEL}")),
-                        ));
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(theme.px(8., scale))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .child(format!("{count} × {}", r.parsed.item_name)),
+                                )
+                                .child(price),
+                        );
                 }
                 line
             }));
@@ -468,7 +524,7 @@ fn rune_price_transition_debug_preserves_ocr_and_row_order() {
                     parsed,
                     unit_price: Some(5.),
                     total_price: Some(5.),
-                    display_price: "5.0".into(),
+                    display_price: "5".into(),
                     highlight: RowHighlight::High,
                 })
                 .collect();
@@ -498,7 +554,7 @@ fn badges_cover_the_game_rows_from_first_to_last() {
         parsed: parse_reward_line("1x 철 룬", high_tier, &[]),
         unit_price: None,
         total_price: None,
-        display_price: "1.0".into(),
+        display_price: "1".into(),
         highlight: RowHighlight::Normal,
     };
     let rows = vec![row(false); 11];
@@ -553,6 +609,28 @@ fn rune_ninja_wider_prices() {
     debug.close(&mut cx);
 }
 
+#[cfg(test)]
+#[test]
+fn rune_badge_width_is_stable_for_integer_and_fractional_prices() {
+    for (size, scale) in [(10, 1.5), (20, 1.), (48, 2.)] {
+        let width = |price: &str| {
+            let value = price.parse().unwrap();
+            let row = PricedRow {
+                parsed: parse_reward_line("1x 철 룬", false, &[]),
+                unit_price: Some(value),
+                total_price: Some(value),
+                display_price: price.to_owned(),
+                highlight: RowHighlight::High,
+            };
+            badge_width(&[row], size, scale)
+        };
+        for price in ["9.5", "135", "135.7", "0.004"] {
+            assert_eq!(width("9"), width(price), "{price} at {scale}x");
+        }
+        assert!(width("12345678") > width("9"));
+    }
+}
+
 #[cfg(all(test, debug_assertions))]
 #[gpui::test]
 fn rune_badges_distinguish_highest_totals_from_unit_prices(app: &mut gpui::TestAppContext) {
@@ -560,11 +638,11 @@ fn rune_badges_distinguish_highest_totals_from_unit_prices(app: &mut gpui::TestA
 
     theme::install_test_theme(app, theme::FONT_FAMILY, 14);
     let prices = [
-        ("1x 철 룬", "5.0", Some(5.), RowHighlight::Normal),
-        ("1x 금 룬", "9.0", Some(9.), RowHighlight::High),
-        ("1x 불 룬", "9.0", Some(9.), RowHighlight::High),
-        ("x 얼음 룬", "5.0", Some(5.), RowHighlight::StackIssue),
-        ("x 번개 룬", "이전 9.0", Some(9.), RowHighlight::Unknown),
+        ("1x 철 룬", "5", Some(5.), RowHighlight::Normal),
+        ("1x 금 룬", "9", Some(9.), RowHighlight::High),
+        ("1x 불 룬", "9", Some(9.), RowHighlight::High),
+        ("x 얼음 룬", "5", Some(5.), RowHighlight::StackIssue),
+        ("x 번개 룬", "이전 9", Some(9.), RowHighlight::Unknown),
         ("x 미가공 정신력 젬", NO_PRICE, None, RowHighlight::Unknown),
     ];
     let rows = prices.map(|(raw, price, total, highlight)| PricedRow {
@@ -574,7 +652,7 @@ fn rune_badges_distinguish_highest_totals_from_unit_prices(app: &mut gpui::TestA
         display_price: price.into(),
         highlight,
     });
-    assert_eq!(badge_parts(&rows[4]), (Some("이전 | 개당"), "9.0"));
+    assert_eq!(badge_parts(&rows[4]), (Some("이전 | 개당"), "9"));
     assert_eq!(badge_parts(&rows[5]), (None, NO_PRICE));
     let (dimensions, badges) = gallery(rows.to_vec(), 1080);
     let (_, cx) = app.add_window_view(|_, _| badges);
@@ -621,7 +699,7 @@ fn rune_badges_share_the_overlay_frame_and_fit_short_game_rows(app: &mut gpui::T
             parsed: parse_reward_line("3x 철 룬", false, &[]),
             unit_price: Some(45.),
             total_price: Some(135.),
-            display_price: "135.0".into(),
+            display_price: "135".into(),
             highlight: RowHighlight::High,
         }];
         let (_, height) = badge_spans(720, &rows)[0];
@@ -674,7 +752,7 @@ fn rune_badges_use_theme_font(app: &mut gpui::TestAppContext) {
             parsed: parse_reward_line("1x Iron Rune", false, &[]),
             unit_price: Some(5.),
             total_price: Some(5.),
-            display_price: "5.0".into(),
+            display_price: "5".into(),
             highlight: RowHighlight::Normal,
         }],
         settings: Default::default(),
@@ -698,6 +776,62 @@ fn rune_badges_use_theme_font(app: &mut gpui::TestAppContext) {
         .unwrap();
     let font = app.read(|cx| cx.text_system().get_font_for_id(id));
     assert_eq!(font.map(|font| font.family), Some("Georgia".into()));
+}
+
+#[cfg(all(test, debug_assertions))]
+#[gpui::test]
+fn rune_debug_prices_match_badge_states_and_units(app: &mut gpui::TestAppContext) {
+    theme::install_test_theme(app, theme::FONT_FAMILY, 14);
+    let rows = [
+        ("x 철 룬", "24", Some(24.), RowHighlight::StackIssue),
+        ("1x 금 룬", "이전 8.5", Some(8.5), RowHighlight::Unknown),
+        ("x 불 룬", "이전 3", Some(3.), RowHighlight::Unknown),
+        ("??", "???", None, RowHighlight::Unknown),
+        ("미가공 정신력 젬", NO_PRICE, None, RowHighlight::Unknown),
+    ]
+    .map(|(raw, price, total, highlight)| PricedRow {
+        parsed: parse_reward_line(raw, false, &[]),
+        unit_price: total,
+        total_price: total,
+        display_price: price.into(),
+        highlight,
+    });
+    let pack = tempfile::tempdir().unwrap();
+    for with_icon in [false, true] {
+        if with_icon {
+            std::fs::create_dir_all(pack.path().join("icons")).unwrap();
+            image::RgbaImage::from_pixel(8, 8, image::Rgba([255; 4]))
+                .save(pack.path().join(Unit::Exalted.icon_path().unwrap()))
+                .unwrap();
+            app.update(|cx| cx.set_global(IconSet::load(pack.path())));
+        }
+        let images = vec![image::RgbaImage::new(8, 8); rows.len()];
+        let (_, cx) = app.add_window_view(|_, _| gallery_debug(images, rows.to_vec()));
+        cx.simulate_resize(gpui::size(px(670.), px(900.)));
+        cx.run_until_parked();
+        for label in [
+            "rune-note-0:개당",
+            "rune-note-1:이전",
+            "rune-note-2:이전 | 개당",
+            "rune-value-0:24",
+            "rune-value-1:8.5",
+            "rune-value-2:3",
+            "rune-value-3:이름 미확인",
+            "rune-value-4:시세 없음",
+        ] {
+            assert!(cx.debug_bounds(label).is_some(), "{label}");
+        }
+        assert_eq!(cx.debug_bounds("rune-unit-0:icon").is_some(), with_icon);
+        assert_eq!(cx.debug_bounds("rune-unit-0:엑잘").is_some(), !with_icon);
+        for label in [
+            "rune-unit-3:icon",
+            "rune-unit-3:엑잘",
+            "rune-unit-4:icon",
+            "rune-unit-4:엑잘",
+        ] {
+            assert!(cx.debug_bounds(label).is_none(), "{label}");
+        }
+    }
 }
 
 #[cfg(test)]

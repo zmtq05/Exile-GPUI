@@ -70,10 +70,12 @@ impl AppUpdateState {
         )
     }
 
-    pub(crate) fn text(&self) -> String {
-        match self {
+    pub(crate) fn text(&self) -> download::UpdateText {
+        download::UpdateText::Message(match self {
             Self::Checking => "새 앱 버전 확인 중".into(),
-            Self::Downloading { received, total } => download::progress_text(*received, *total),
+            Self::Downloading { received, total } => {
+                return download::progress_text(*received, *total);
+            }
             Self::Verifying => "받은 앱 확인 중".into(),
             Self::UpToDate => format!("최신 버전 {}을 사용 중입니다", env!("CARGO_PKG_VERSION")),
             Self::Ready { version } => format!("버전 {version} 준비됨 | 재시작하면 적용됩니다"),
@@ -83,7 +85,7 @@ impl AppUpdateState {
             Self::Cancelled => "업데이트를 취소했습니다".into(),
             Self::CheckFailed(reason) => format!("확인 실패: {reason}"),
             Self::Failed(reason) => format!("업데이트 실패: {reason}"),
-        }
+        })
     }
 
     /// 0~1. 양을 모르는 단계는 `None`이다.
@@ -275,7 +277,7 @@ pub(crate) enum UpdateEvent {
 }
 
 impl UpdateEvent {
-    pub(crate) fn text(&self) -> String {
+    pub(crate) fn text(&self) -> download::UpdateText {
         match self {
             Self::App(state) => state.text(),
             Self::Pack(state) => state.text(),

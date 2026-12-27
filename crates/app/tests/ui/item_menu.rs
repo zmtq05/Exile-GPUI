@@ -387,6 +387,7 @@ fn item_menu_window_shows_the_last_row_without_scrolling() {
         let stat = |label: &'static str| StatRow {
             label: label.into(),
             value: "1.0".into(),
+            q20: None,
             emphasis: false,
         };
         let row = |text: &str| ModRow {
@@ -398,10 +399,19 @@ fn item_menu_window_shows_the_last_row_without_scrolling() {
             .with_stats(vec![stat("DPS"), stat("품질"), stat("레벨")])
             .with_notes(vec!["안내".into(), long.clone().into()])
             .with_mods(vec![row("생명력 +10"), row(&long), row("저항 +5%")]);
+        let comparison = ItemMenuWindow::new(labels()).with_stats(vec![
+            StatRow {
+                value: "180.8".into(),
+                q20: Some("216.9".into()),
+                ..stat("물리 DPS")
+            },
+            stat("레벨"),
+        ]);
         let icons = ItemMenuWindow::new(labels()).with_icon_row();
         for (name, mut menu) in [
             ("links", ItemMenuWindow::new(labels())),
             ("full", full),
+            ("comparison", comparison),
             ("icons", icons),
         ] {
             let mut app = TestAppContext::single();
@@ -412,6 +422,10 @@ fn item_menu_window_shows_the_last_row_without_scrolling() {
             cx.simulate_scale_factor_change(scale);
             cx.simulate_resize(size(px(width as f32 / scale), px(height as f32 / scale)));
             cx.run_until_parked();
+            assert_eq!(
+                cx.debug_bounds("item-q20-header").is_some(),
+                name == "comparison"
+            );
             let last = cx.debug_bounds("Craft of Exile").unwrap();
             // 그림 줄은 창 아래 테두리 안쪽, 글자 목록은 스크롤 영역 안쪽에 들어가야 한다.
             let bottom = match cx.debug_bounds("item-menu-scrollbar") {

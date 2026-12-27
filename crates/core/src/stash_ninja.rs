@@ -5,6 +5,7 @@ use crate::{
     datapack::DataPack,
     game::Game,
     geometry::PhysicalPoint,
+    number::decimal,
     rune_ninja::{NinjaLeague, PRICE_GROUPS},
 };
 use serde::{Deserialize, Serialize, de::IntoDeserializer};
@@ -92,39 +93,16 @@ pub fn visible_slots(
                 hover_item.is_none_or(|h| h == i)
                     && (marked(name)
                         || profile.is_some_and(|p| {
-                            // 시세 없는 칸은 걸러지지 않고 회색 "–"로 남는다.
-                            price(ninja_id).ok().is_none_or(|price| p.passes(&price))
+                            // 선택한 단위의 값이 없으면 비교하지 않고 회색 "–"로 남긴다.
+                            price(ninja_id).ok().is_none_or(|price| {
+                                p.unit.is_some_and(|unit| !price.has_value(unit))
+                                    || p.passes(&price)
+                            })
                         }))
             }
         })
         .map(|(i, _)| i)
         .collect()
-}
-
-/// 상류 `Stash_PriceHistory`의 오른쪽 숫자: 최고 상승, 마지막 값, 최저 하락(소수 한 자리).
-/// 상승이 없으면 최고는 0, 하락이 없으면 최저는 0이다.
-pub fn trend_summary(trend: &[f64]) -> [f64; 3] {
-    let up = trend.iter().copied().fold(0., f64::max);
-    let down = trend.iter().copied().fold(0., f64::min);
-    let last = trend.last().copied().unwrap_or(0.);
-    [round_to(up, 1), round_to(last, 1), round_to(down, 1)]
-}
-
-/// 상류는 0.0%인 최고·최저와 마지막 값과 같은 최고·최저를 비워 둔다.
-pub fn trend_labels(summary: [f64; 3]) -> [String; 3] {
-    let [up, last, down] = summary;
-    let text = |v: f64, hide: bool| {
-        if hide {
-            String::new()
-        } else {
-            format!("{v:.1}%")
-        }
-    };
-    [
-        text(up, up == 0. || up == last),
-        format!("{last:.1}%"),
-        text(down, down == 0. || down == last),
-    ]
 }
 
 /// 상류 하위 탭 버튼 크기(너비, 높이). PoE2는 높이/20 정사각형이다. PoE1 화폐 탭 버튼은
@@ -487,7 +465,7 @@ impl Profile {
     /// 상류 `Stash`의 거름망. 상류는 둘째 자리로 반올림하지만 여기서는 값을 배지에 보이는 자리로 반올림하고, 빈 하한은 0(변동률은 -999),
     /// 빈 상한은 999999로 본다. 양 끝을 포함한다.
     pub fn passes(&self, price: &Price) -> bool {
-        let Some(unit) = self.unit else {
+        let Some(unit) = self.unit.filter(|&unit| price.has_value(unit)) else {
             return false;
         };
         let bot = self
@@ -557,12 +535,16 @@ pub struct Price {
     pub name: String,
     /// 카오스, 엑잘, 디바인.
     pub units: [f64; 3],
-    /// poe.ninja 7일 변동률(%).
+    /// poe.ninja 7일 변동률(%). 관측값이 없는 자리는 `None`으로 남긴다.
     #[serde(default)]
-    pub trend: Vec<f64>,
+    pub trend: Vec<Option<f64>>,
 }
 
 impl Price {
+    fn has_value(&self, unit: Unit) -> bool {
+        unit != Unit::Trend || matches!(self.trend.last(), Some(Some(_)))
+    }
+
     pub fn value(&self, unit: Unit) -> f64 {
         match unit {
             Unit::Chaos => self.units[0],
@@ -573,47 +555,44 @@ impl Price {
     }
 
     pub fn trend_last(&self) -> f64 {
-        self.trend.last().copied().unwrap_or(0.)
+        self.trend.last().copied().flatten().unwrap_or(0.)
     }
 }
 
 /// 이보다 작은 시세는 `<0.001`로 적고, 시세 상자에서는 그 단위 줄을 뺀다.
 pub const SMALLEST_PRICE: f64 = 0.001;
 
-/// 소수 둘째 자리로 반올림한다. 0.1보다 싼 값은 0.00으로 사라지지 않게 셋째 자리까지 둔다.
+/// 소수 둘째 자리로 반올림한다. 0.1보다 싼 값은 0으로 사라지지 않게 셋째 자리까지 둔다.
 fn round_shown(value: f64) -> f64 {
     round_to(value, if value < 0.1 { 3 } else { 2 })
 }
 
-/// 시세 글자. 자릿수는 `round_shown`과 같다.
+/// 시세 글자. `round_shown`으로 반올림한 뒤 소수점 아래 끝자리 0은 생략한다.
 pub fn price_text(value: f64) -> String {
-    if value <= 0. || value >= 0.1 {
-        format!("{:.2}", round_shown(value))
-    } else if value < SMALLEST_PRICE {
-        format!("<{SMALLEST_PRICE}")
-    } else {
-        round_shown(value).to_string()
+    if value > 0. && value < SMALLEST_PRICE {
+        return format!("<{SMALLEST_PRICE}");
     }
+    decimal(round_shown(value), 3)
 }
 
 /// 변동률 글자. 시세와 헷갈리지 않게 부호와 `%`를 붙인다.
 pub fn trend_text(value: f64) -> String {
     let value = round_to(value, 1);
-    if value == 0. {
-        "0.0%".into()
-    } else {
-        format!("{value:+.1}%")
-    }
+    let sign = if value > 0. { "+" } else { "" };
+    format!("{sign}{}%", decimal(value, 1))
 }
 
-/// 상류 배지 글자: 1000 넘으면 정수, 10 넘으면 소수 한 자리, 아니면 `price_text`.
+/// 상류 배지 글자: 1000 넘으면 정수, 10 넘으면 소수 한 자리까지, 아니면 `price_text`.
 pub fn badge_text(price: &Price, unit: Unit) -> String {
+    if !price.has_value(unit) {
+        return view::NO_PRICE.into();
+    }
     let value = price.value(unit);
     match unit {
         Unit::Trend => trend_text(value),
         // 거름망과 같게 반은 0에서 먼 쪽으로 올린다(`format!`은 반을 짝수 쪽으로 보낸다).
-        _ if value > 1000. => format!("{:.0}", round_to(value, 0)),
-        _ if value > 10. => format!("{:.1}", round_to(value, 1)),
+        _ if value > 1000. => decimal(round_to(value, 0), 0),
+        _ if value > 10. => decimal(round_to(value, 1), 1),
         Unit::Chaos | Unit::Exalted | Unit::Divine => price_text(value),
     }
 }
@@ -664,8 +643,7 @@ pub fn parse_overview(
     }
     #[derive(Deserialize)]
     struct Sparkline {
-        #[serde(default)]
-        data: Vec<Option<f64>>,
+        data: Option<Vec<Option<f64>>>,
     }
     let Overview { core, items, lines } = serde_json::from_str(json)?;
     let mut names: BTreeMap<_, _> = items.into_iter().map(|i| (i.id, i.name)).collect();
@@ -690,16 +668,7 @@ pub fn parse_overview(
     let mut prices: BTreeMap<_, _> = lines
         .into_iter()
         .map(|line| {
-            let trend = line
-                .sparkline
-                .map(|s| {
-                    s.data
-                        .into_iter()
-                        .map(|v| v.filter(|v| v.is_finite()).unwrap_or(0.))
-                        .collect::<Vec<_>>()
-                })
-                .filter(|t| !t.is_empty())
-                .unwrap_or_else(|| vec![0.; 7]);
+            let trend = line.sparkline.and_then(|s| s.data).unwrap_or_default();
             let price = Price {
                 name: names.remove(&line.id).unwrap_or_default(),
                 units: if game == Game::Poe2 && line.id == "exalted" && line.value == 0. {

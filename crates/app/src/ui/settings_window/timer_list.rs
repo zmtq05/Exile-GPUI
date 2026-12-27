@@ -3,7 +3,7 @@ use gpui::{prelude::*, *};
 
 use super::{
     page_hold::{PageHoldButton, hold_button},
-    qol::{note_input, page_button, save_notes},
+    qol::{enter_button, note_input, page_button, save_notes},
     undo::deleted_line,
 };
 use crate::{
@@ -352,6 +352,7 @@ impl Render for TimerList {
             .items_center()
             .gap(theme.px(6., scale))
             .pt(theme.px(6., scale))
+            .pb(theme.px(4., scale))
             .child(widgets::invalid_frame(
                 note_input(
                     "qol-timer-name-input",
@@ -380,7 +381,7 @@ impl Render for TimerList {
                 scale,
             ))
             .child(
-                page_button(
+                enter_button(
                     "qol-add-timer",
                     action::ADD,
                     ButtonKind::Normal,
@@ -405,7 +406,7 @@ impl Render for TimerList {
         ));
         widgets::settings_groups(
             [
-                widgets::settings_section("타이머 목록", rows, theme, scale),
+                widgets::settings_card_section("타이머 목록", rows, theme, scale),
                 restore,
             ],
             theme,

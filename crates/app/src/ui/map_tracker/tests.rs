@@ -206,8 +206,10 @@ fn session_summary_contains_only_the_four_aggregate_metrics() {
     };
     assert_eq!(
         session_summary(&snapshot.stats),
-        "완료 맵 2\n추적 시간 30:00\n속도 4.0맵/시간\n사망 3"
+        "완료 맵 2\n추적 시간 30:00\n속도 4맵/시간\n사망 3"
     );
+    snapshot.stats.total_secs = 1_500;
+    assert!(session_summary(&snapshot.stats).contains("속도 4.8맵/시간"));
     snapshot.stats.total_secs = 0;
     assert_eq!(
         session_summary(&snapshot.stats),
@@ -231,7 +233,7 @@ fn hourly_stat_reads_maps_per_hour_and_a_dash_before_the_first_map() {
             ..Default::default()
         },
     );
-    assert!(cx.debug_bounds("시간당 4.0").is_some());
+    assert!(cx.debug_bounds("시간당 4").is_some());
 
     let mut app = TestAppContext::single();
     let (_, cx) = open(

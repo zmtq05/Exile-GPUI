@@ -570,7 +570,7 @@ fn background_states_read_as_settings_labels_and_notices() {
                 received: 3 << 20,
                 total: 12 << 20,
             },
-            "다운로드 중 3.0/12.0 MB",
+            "다운로드 중 3/12 MB",
         ),
         (UpdateState::Installing, "설치 중"),
         (
@@ -585,7 +585,7 @@ fn background_states_read_as_settings_labels_and_notices() {
         ),
     ];
     for (state, label) in labels {
-        assert_eq!(state.text(), label);
+        assert_eq!(state.text().to_string(), label);
     }
     let notice = |state: UpdateState| state.notice().map(|notice| (notice.text, notice.level));
     assert_eq!(

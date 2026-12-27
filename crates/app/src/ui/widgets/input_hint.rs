@@ -1,3 +1,4 @@
+use crate::copy::hotkey::{HintPart, hint_text};
 use gpui::{Bounds, Div, IntoElement, Pixels, canvas, div, prelude::*};
 
 use super::{
@@ -38,6 +39,56 @@ fn mouse_icon(part: MousePart, theme: &Theme, scale: f32) -> Div {
             )
             .size_full(),
         )
+}
+
+/// 조작을 설명하는 문장. 조합키를 한 덩어리로 두고, 창보다 길 때에만 키 사이를 나눈다.
+pub(crate) fn key_hint(
+    id: impl Into<gpui::ElementId>,
+    parts: &[HintPart<'_>],
+    theme: &Theme,
+    scale: f32,
+) -> gpui::Stateful<Div> {
+    // 키와 그 뒤의 행동을 함께 줄바꿈해 조사가 다음 줄 첫머리에 떨어지지 않게 한다.
+    let chunks = parts.chunk_by(|_, next| matches!(next, HintPart::Text(_)));
+    div()
+        .id(id)
+        .role(gpui::Role::Label)
+        .aria_label(hint_text(parts))
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .min_w_0()
+        .gap(theme.px(4., scale))
+        .whitespace_normal()
+        .text_size(theme.px(TEXT_SUB, scale))
+        .line_height(theme.px(16., scale))
+        .text_color(theme.colors.muted_text)
+        .children(chunks.map(|chunk| {
+            let mut group = div()
+                .flex()
+                .flex_wrap()
+                .max_w_full()
+                .min_w_0()
+                .items_center()
+                .gap(theme.px(4., scale));
+            let keys = match chunk[0] {
+                HintPart::Keys(label) => Some(key_combo(label, theme, scale)),
+                HintPart::Hold { key, binding, kind } => {
+                    Some(super::key_hold::hold_key(key, binding, kind, theme, scale))
+                }
+                HintPart::Text(_) => None,
+            };
+            let words = if let Some(keys) = keys {
+                group = group.child(keys.max_w_full().flex_wrap());
+                &chunk[1..]
+            } else {
+                chunk
+            };
+            let text = hint_text(words);
+            group.when(!text.trim().is_empty(), |group| {
+                group.child(super::sentence(text.trim()).min_w_0())
+            })
+        }))
 }
 
 /// 입력과 하는 일 한 쌍. 입력이 둘이면 어느 쪽이든 같은 일을 한다.

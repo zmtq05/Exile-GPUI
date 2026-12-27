@@ -20,7 +20,7 @@ fn index_of(open: &OpenTab, name: &str) -> usize {
         .unwrap()
 }
 
-fn price(chaos: f64, exalt: f64, divine: f64, trend: &[f64]) -> Price {
+fn price(chaos: f64, exalt: f64, divine: f64, trend: &[Option<f64>]) -> Price {
     Price {
         name: String::new(),
         units: [chaos, exalt, divine],
@@ -62,7 +62,7 @@ fn scene<'a>(
 
 fn breach_prices(id: &str) -> Result<Price, NoPrice> {
     Ok(match id {
-        "breachstone" => price(40., 4., 2., &[1., 3., -2., 5.]),
+        "breachstone" => price(40., 4., 2., &[Some(1.), None, Some(-2.), Some(5.)]),
         "breach-splinter" => price(0.5, 0.05, 0.001, &[]),
         _ => Price::default(),
     })
@@ -282,12 +282,8 @@ fn hovering_an_item_shows_only_its_badge_and_the_price_box() {
     assert_eq!(detail.x, frame.badges[0].x + frame.badges[0].width);
     let units: Vec<_> = detail.values.iter().map(|(u, _)| *u).collect();
     assert_eq!(units, [Unit::Chaos, Unit::Exalted, Unit::Divine]);
-    assert_eq!(detail.values[0].1, "40.00 ");
-    assert_eq!(detail.trend, [1., 3., -2., 5.]);
-    assert_eq!(
-        detail.labels,
-        ["".to_string(), "5.0%".into(), "-2.0%".into()]
-    );
+    assert_eq!(detail.values[0].1, "40 ");
+    assert_eq!(detail.trend, [Some(1.), None, Some(-2.), Some(5.)]);
 
     s.show_exalt = false;
     s.history = false;
@@ -585,14 +581,17 @@ fn colors_come_from_the_settings() {
         mode: Mode::Prices(Some(0)),
         ..scene(&open, &profiles, &s)
     });
-    assert_eq!((f.text_color, f.fill_color), (0x000000, 0x00CC00));
+    assert_eq!((f.text_color, f.fill_color), (None, None));
     s.text_color = "FFFFFF".into();
     s.background_color = "#123456".into();
     let f = frame(Scene {
         mode: Mode::Prices(Some(0)),
         ..scene(&open, &profiles, &s)
     });
-    assert_eq!((f.text_color, f.fill_color), (0xFFFFFF, 0x123456));
+    assert_eq!(
+        (f.text_color, f.fill_color),
+        (Some(0xFFFFFF), Some(0x123456))
+    );
 }
 
 #[test]
@@ -720,10 +719,7 @@ fn bookmarked_slots_show_whatever_the_profile_and_use_bookmark_colors() {
     let badge = f.badges.iter().find(|b| b.x == splinter.x).unwrap();
     assert!(badge.bookmarked);
     assert!(f.badges.iter().filter(|b| b.bookmarked).count() == 1);
-    assert_eq!(
-        (f.bookmark_text_color, f.bookmark_fill_color),
-        (0x000000, 0x00CCCC)
-    );
+    assert_eq!((f.bookmark_text_color, f.bookmark_fill_color), (None, None));
     // 북마크를 켜지 않은 탭이면 프로필만 본다.
     let f = breach_frame(&open, None, None, 14, english);
     assert_eq!(f.badges.len(), 1);
@@ -782,10 +778,10 @@ fn zero_exalted_quote_counts_as_one_in_badges_and_totals() {
         hover: Some(index_of(&open, "exalted orb")),
         ..scene(&open, &profiles, &StashNinjaSettings::default())
     });
-    assert_eq!(f.badges[0].text.trim(), "1.00");
+    assert_eq!(f.badges[0].text.trim(), "1");
     let panel = f.bookmarks.unwrap();
-    assert_eq!(panel.rows[1].price.trim(), "3.00");
-    assert_eq!(panel.total.unwrap().trim(), "3.50");
+    assert_eq!(panel.rows[1].price.trim(), "3");
+    assert_eq!(panel.total.unwrap().trim(), "3.5");
 }
 
 #[test]
@@ -812,30 +808,58 @@ fn bookmark_panel_lists_counts_prices_and_total() {
     assert_eq!(
         rows,
         [
-            ("3x breach splinter", "1.50", false),
-            ("2x breachstone", "80.00", true),
+            ("3x breach splinter", "1.5", false),
+            ("2x breachstone", "80", true),
         ]
     );
-    assert_eq!(p.total.as_deref().map(str::trim), Some("81.50"));
+    assert_eq!(p.total.as_deref().map(str::trim), Some("81.5"));
     let regex = p.regex.unwrap();
-    assert_eq!(regex.x + regex.width, p.x + p.width - p.price_width);
+    assert_eq!(regex.x, p.x);
+    assert!(regex.x + regex.width < p.x + p.width - p.price_width);
     assert_eq!(regex.y, p.y + f.line() + f.small_line() * 2);
 
-    // 변동률 프로필이면 개수를 곱하지 않고 마지막 값, 합계는 평균이다.
+    // 변동률은 수량과 관계없이 마지막 값의 평균이다. 결측은 빼고 실제 0은 센다.
     let trend = [Profile {
         bot: None,
         top: None,
         unit: Some(Unit::Trend),
     }; 5];
+    let items = marks(&[
+        ("breach splinter", 3),
+        ("breachstone", 2),
+        ("breachlord sac", 1),
+    ]);
     let f = frame(Scene {
         mode: Mode::Prices(Some(0)),
-        bookmarks: Some(b),
+        bookmarks: Some(Bookmarks { items: &items, ..b }),
+        prices: &|id| match id {
+            "breachlord-sac" => Ok(price(1., 0., 0., &[Some(0.)])),
+            _ => breach_prices(id),
+        },
         ..scene(&open, &trend, &s)
     });
     let p = f.bookmarks.clone().unwrap();
     let prices: Vec<_> = p.rows.iter().map(|r| r.price.trim().to_owned()).collect();
-    assert_eq!(prices, ["0.0%", "+5.0%"]);
+    assert_eq!(prices, [NO_PRICE, "0%", "+5%"]);
     assert_eq!(p.total.as_deref().map(str::trim), Some("+2.5%"));
+}
+
+#[test]
+fn missing_latest_trend_shows_a_dash_and_keeps_currency_detail() {
+    let (_, open) = open(Tab::Breach);
+    let profiles = [Profile::new(Some(1.), None, Some(Unit::Trend)); 5];
+    let f = frame(Scene {
+        hover: Some(index_of(&open, "breachstone")),
+        prices: &|_| Ok(price(40., 4., 2., &[Some(5.), None])),
+        ..scene(&open, &profiles, &StashNinjaSettings::default())
+    });
+    assert_eq!(f.badges.len(), 1);
+    assert!(f.badges[0].missing);
+    assert_eq!(f.badges[0].text.trim(), NO_PRICE);
+    let detail = f.detail.unwrap();
+    assert_eq!(detail.missing, None);
+    assert_eq!(detail.values[0].1, "40 ");
+    assert_eq!(detail.trend, [Some(5.), None]);
 }
 
 #[test]
@@ -848,12 +872,13 @@ fn bookmark_prices_get_enough_width_for_large_fonts() {
     };
     let f = breach_frame(&open, Some(b), None, 48, english);
     let p = f.bookmarks.unwrap();
-    assert_eq!(p.total.as_deref(), Some("1201.50 "));
+    let total = p.total.unwrap();
+    assert_eq!(total, "1201.5 ");
     // 맑은 고딕 숫자 폭은 글자 크기의 약 0.55배다.
-    assert!(p.price_width as f32 >= 7. * 0.55 * 45.);
+    assert!(p.price_width as f32 >= total.chars().count() as f32 * 0.55 * 45.);
     let regex = p.regex.unwrap();
-    assert_eq!(regex.x + regex.width, p.x + p.width - p.price_width);
-    assert!(regex.x >= p.x);
+    assert_eq!(regex.x, p.x);
+    assert!(regex.x + regex.width < p.x + p.width - p.price_width);
 }
 
 #[test]
@@ -944,7 +969,7 @@ fn bookmark_rows_and_detail_show_the_game_name_and_fall_back_to_english() {
     // 한국어 이름이 있으면 그것을, 없으면 영어 이름을 적는다. 가격은 영어 이름으로 찾는다.
     assert_eq!(labels, ["3x 균열 파편", "2x breachstone"]);
     let prices: Vec<_> = p.rows.iter().map(|r| r.price.trim()).collect();
-    assert_eq!(prices, ["1.50", "80.00"]);
+    assert_eq!(prices, ["1.5", "80"]);
 
     // 커서를 올린 칸의 시세 상자도 같은 이름을 쓴다(북마크라 프로필과 상관없이 보인다).
     for (item, shown) in [
@@ -980,7 +1005,7 @@ fn slots_without_a_price_show_a_grey_dash_and_stay_out_of_totals() {
         })
     };
     let f = frame_at(None);
-    // 카오스 10 이상 프로필: 균열석은 통과하고, 시세 없는 칸은 "0.00" 대신 "–"로 남는다.
+    // 카오스 10 이상 프로필: 균열석은 통과하고, 시세 없는 칸은 "–"로 남는다.
     let item_slots = open
         .slots
         .iter()
@@ -992,7 +1017,7 @@ fn slots_without_a_price_show_a_grey_dash_and_stay_out_of_totals() {
     for badge in &f.badges {
         if badge.x == stone.x && badge.y == stone.y + stone.height - f.small_line() {
             assert!(!badge.missing);
-            assert_eq!(badge.text, "40.0 ");
+            assert_eq!(badge.text, "40 ");
         } else {
             assert!(badge.missing);
             assert_eq!(badge.text, dash);
@@ -1000,8 +1025,8 @@ fn slots_without_a_price_show_a_grey_dash_and_stay_out_of_totals() {
     }
     let panel = f.bookmarks.unwrap();
     let rows: Vec<_> = panel.rows.iter().map(|r| r.price.as_str()).collect();
-    assert_eq!(rows, [dash.as_str(), "80.00 "]);
-    // 시세 있는 줄이 하나뿐이라 합계를 두지 않는다(예전에는 0을 더해 "80.00").
+    assert_eq!(rows, [dash.as_str(), "80 "]);
+    // 시세 있는 줄이 하나뿐이라 합계를 두지 않는다.
     assert_eq!(panel.total, None);
     // 정규식은 이름으로 만들므로 합계가 없어도 복사 칸은 남는다.
     assert!(panel.regex.is_some());
@@ -1031,12 +1056,12 @@ fn no_price_slot_does_not_pass_an_up_to_profile_as_zero() {
     assert!(
         f.badges
             .iter()
-            .all(|b| b.missing && !b.text.contains("0.00"))
+            .all(|b| b.missing && b.text.trim() == NO_PRICE)
     );
 }
 
 #[test]
-fn regex_box_stays_when_the_total_is_zero() {
+fn opposite_bookmark_trends_show_a_zero_average_and_keep_copy() {
     let (_, open) = open(Tab::Breach);
     let s = StashNinjaSettings::default();
     let trend = Profile {
@@ -1047,8 +1072,8 @@ fn regex_box_stays_when_the_total_is_zero() {
     let profiles = [trend; 5];
     let prices = |id: &str| {
         Ok(match id {
-            "breachstone" => price(40., 4., 2., &[-5.]),
-            "breach-splinter" => price(0.5, 0.05, 0.001, &[5.]),
+            "breachstone" => price(40., 4., 2., &[Some(-5.)]),
+            "breach-splinter" => price(0.5, 0.05, 0.001, &[Some(5.)]),
             _ => Price::default(),
         })
     };
@@ -1063,8 +1088,7 @@ fn regex_box_stays_when_the_total_is_zero() {
         ..scene(&open, &profiles, &s)
     });
     let p = f.bookmarks.unwrap();
-    // 변동률 평균이 0이면 합계는 없지만 복사할 이름은 그대로다.
-    assert_eq!(p.total, None);
+    assert_eq!(p.total.as_deref().map(str::trim), Some("0%"));
     assert!(p.regex.is_some());
 }
 
@@ -1170,7 +1194,7 @@ fn price_box_drops_unit_rows_too_small_to_read() {
     assert_eq!(
         rows(1., 0.0123, 0.0004),
         [
-            (Unit::Chaos, "1.00 ".to_owned()),
+            (Unit::Chaos, "1 ".to_owned()),
             (Unit::Exalted, "0.012 ".to_owned())
         ]
     );
@@ -1182,7 +1206,7 @@ fn price_box_drops_unit_rows_too_small_to_read() {
 }
 
 #[test]
-fn essence_hint_names_the_bound_key_only_where_the_table_opens() {
+fn essence_key_follows_the_binding_only_where_the_table_opens() {
     let size = PhysicalSize {
         width: 1920,
         height: 1080,
@@ -1199,18 +1223,20 @@ fn essence_hint_names_the_bound_key_only_where_the_table_opens() {
     };
     let essences = open(&Layout::poe1(), Tab::Essences);
     let mut settings = Settings::default();
-    settings.hotkeys.omni = crate::settings::Hotkey::parse("F6").unwrap();
     let common = slot(&essences, "deafening essence of doubt");
-    assert_eq!(
-        essence_hint(&essences, common, &settings).as_deref(),
-        Some("F6 길게: 효과 표")
-    );
+    for label in ["F6", "`", "Ctrl+Shift+`", "NumAdd"] {
+        settings.hotkeys.omni = crate::settings::Hotkey::parse(label).unwrap();
+        assert_eq!(
+            essence_key(&essences, common, &settings),
+            Some(settings.hotkeys.omni)
+        );
+    }
     let special = slot(&essences, "essence of horror");
-    assert_eq!(essence_hint(&essences, special, &settings), None);
+    assert_eq!(essence_key(&essences, special, &settings), None);
 
     settings.cheatsheets.essence_tooltip = false;
-    assert_eq!(essence_hint(&essences, common, &settings), None);
+    assert_eq!(essence_key(&essences, common, &settings), None);
     settings.cheatsheets.essence_tooltip = true;
     settings.cheatsheets.enabled = false;
-    assert_eq!(essence_hint(&essences, common, &settings), None);
+    assert_eq!(essence_key(&essences, common, &settings), None);
 }
