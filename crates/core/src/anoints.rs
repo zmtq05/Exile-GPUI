@@ -316,78 +316,29 @@ pub fn recipe_cost(oils: &[u8]) -> u64 {
 #[derive(Debug)]
 pub struct Keyword {
     pub label: &'static str,
-    terms: &'static [&'static str],
+    extra_terms: &'static [&'static str],
 }
 
 pub static KEYWORDS: &[Keyword] = &[
-    Keyword {
-        label: "생명력",
-        terms: &["생명력"],
-    },
-    Keyword {
-        label: "방어도",
-        terms: &["방어도"],
-    },
-    Keyword {
-        label: "회피",
-        terms: &["회피"],
-    },
-    Keyword {
-        label: "에너지 보호막",
-        terms: &["에너지 보호막"],
-    },
-    Keyword {
-        label: "마나",
-        terms: &["마나"],
-    },
-    Keyword {
-        label: "저항",
-        terms: &["저항"],
-    },
-    Keyword {
-        label: "치명타",
-        terms: &["치명타"],
-    },
-    Keyword {
-        label: "공격 속도",
-        terms: &["공격 속도"],
-    },
-    Keyword {
-        label: "시전 속도",
-        terms: &["시전 속도"],
-    },
-    Keyword {
-        label: "이동 속도",
-        terms: &["이동 속도"],
-    },
-    Keyword {
-        label: "화염",
-        terms: &["화염"],
-    },
-    Keyword {
-        label: "냉기",
-        terms: &["냉기"],
-    },
-    Keyword {
-        label: "번개",
-        terms: &["번개"],
-    },
-    Keyword {
-        label: "카오스",
-        terms: &["카오스"],
-    },
-    Keyword {
-        label: "물리",
-        terms: &["물리"],
-    },
-    Keyword {
-        label: "소환수",
-        terms: &["소환수"],
-    },
+    Keyword::new("생명력"),
+    Keyword::new("방어도"),
+    Keyword::new("회피"),
+    Keyword::new("에너지 보호막"),
+    Keyword::new("마나"),
+    Keyword::new("저항"),
+    Keyword::new("치명타"),
+    Keyword::new("공격 속도"),
+    Keyword::new("시전 속도"),
+    Keyword::new("이동 속도"),
+    Keyword::new("화염"),
+    Keyword::new("냉기"),
+    Keyword::new("번개"),
+    Keyword::new("카오스"),
+    Keyword::new("물리"),
+    Keyword::new("소환수"),
     Keyword {
         label: "지속 피해",
-        terms: &[
-            "지속 피해",
+        extra_terms: &[
             "지속 화염 피해",
             "지속 냉기 피해",
             "지속 번개 피해",
@@ -395,41 +346,31 @@ pub static KEYWORDS: &[Keyword] = &[
             "지속 물리 피해",
         ],
     },
-    Keyword {
-        label: "효과 범위",
-        terms: &["효과 범위"],
-    },
-    Keyword {
-        label: "투사체",
-        terms: &["투사체"],
-    },
+    Keyword::new("효과 범위"),
+    Keyword::new("투사체"),
     Keyword {
         label: "막기",
-        terms: &["막기", "막아", "막는"],
+        extra_terms: &["막아", "막는"],
     },
-    Keyword {
-        label: "플라스크",
-        terms: &["플라스크"],
-    },
-    Keyword {
-        label: "토템",
-        terms: &["토템"],
-    },
-    Keyword {
-        label: "함성",
-        terms: &["함성"],
-    },
-    Keyword {
-        label: "탑",
-        terms: &["탑"],
-    },
+    Keyword::new("플라스크"),
+    Keyword::new("토템"),
+    Keyword::new("함성"),
+    Keyword::new("탑"),
 ];
 
 impl Keyword {
+    const fn new(label: &'static str) -> Self {
+        Self {
+            label,
+            extra_terms: &[],
+        }
+    }
+
     /// A term starts a word, so `긴급회피`(avoid) is not `회피`(evasion).
     fn matches(&self, stats: &[String]) -> bool {
         stats.iter().any(|stat| {
-            self.terms.iter().any(|term| {
+            let mut terms = std::iter::once(self.label).chain(self.extra_terms.iter().copied());
+            terms.any(|term| {
                 stat.match_indices(term).any(|(start, _)| {
                     !stat[..start]
                         .chars()

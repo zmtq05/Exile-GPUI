@@ -245,14 +245,10 @@ pub fn strip_markup(text: &str) -> String {
 
 fn field_for(name: &str, pack: &DataPack) -> Option<Field> {
     FIELDS.iter().find_map(|&(field, id, fallback)| {
-        let from_pack = pack
-            .names
-            .client_strings
-            .get(id)
-            .into_iter()
-            .flat_map(|entry| [strip_markup(&entry.ko), strip_markup(&entry.en)]);
-        let mut labels = from_pack.chain(fallback.iter().map(|&label| label.to_owned()));
-        labels.any(|label| label == name).then_some(field)
+        let from_pack = pack.names.client_strings.get(id).is_some_and(|entry| {
+            strip_markup(&entry.ko) == name || strip_markup(&entry.en) == name
+        });
+        (from_pack || fallback.contains(&name)).then_some(field)
     })
 }
 
@@ -271,21 +267,18 @@ fn whole(text: &str) -> Option<u32> {
     number(text).map(|value| value.round() as u32)
 }
 
-fn damage_ranges(value: &str) -> Vec<DamageRange> {
-    value
-        .split(", ")
-        .filter_map(|part| {
-            let range = part.split_whitespace().next()?;
-            let (min, max) = range
-                .split_once('-')
-                .or_else(|| part.split_once(" 또는 "))
-                .or_else(|| part.split_once(" or "))?;
-            Some(DamageRange {
-                min: number(min)?,
-                max: number(max)?,
-            })
+fn damage_ranges(value: &str) -> impl Iterator<Item = DamageRange> + '_ {
+    value.split(", ").filter_map(|part| {
+        let range = part.split_whitespace().next()?;
+        let (min, max) = range
+            .split_once('-')
+            .or_else(|| part.split_once(" 또는 "))
+            .or_else(|| part.split_once(" or "))?;
+        Some(DamageRange {
+            min: number(min)?,
+            max: number(max)?,
         })
-        .collect()
+    })
 }
 
 /// PoE1 3.25부터 퀄리티는 물리 피해와 로컬 방어 수치에 곱연산이다.
@@ -323,9 +316,9 @@ pub fn parse(clip: &str, pack: &DataPack) -> Option<ItemStats> {
         };
         match field_for(name, pack) {
             Some(Field::Quality) => stats.quality = whole(value),
-            Some(Field::Physical) => stats.physical = damage_ranges(value).into_iter().next(),
+            Some(Field::Physical) => stats.physical = damage_ranges(value).next(),
             Some(Field::Elemental) => stats.elemental.extend(damage_ranges(value)),
-            Some(Field::Chaos) => stats.chaos = damage_ranges(value).into_iter().next(),
+            Some(Field::Chaos) => stats.chaos = damage_ranges(value).next(),
             Some(Field::Critical) => stats.critical_chance = number(value),
             Some(Field::AttacksPerSecond) => stats.attacks_per_second = number(value),
             Some(Field::Block) => stats.block = whole(value),

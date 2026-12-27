@@ -186,11 +186,11 @@ pub fn parse_notes(text: &str) -> Option<PobNotes> {
     (!sections.is_empty()).then_some(PobNotes { sections })
 }
 
-pub(super) fn without_colors(text: &str) -> std::borrow::Cow<'_, str> {
+pub(super) fn without_colors(text: std::borrow::Cow<'_, str>) -> String {
     if text.contains('^') {
-        plain(&colored_spans(text)).into()
+        plain(&colored_spans(&text))
     } else {
-        text.into()
+        text.into_owned()
     }
 }
 
@@ -224,15 +224,12 @@ fn colored_spans(line: &str) -> NoteLine {
         let after = &rest[caret + 1..];
         let code = if let Some(digit) = after.chars().next().and_then(|ch| ch.to_digit(10)) {
             Some((digit_color(digit), 1))
-        } else if let Some(hex) = after
-            .strip_prefix(['x', 'X'])
-            .and_then(|hex| hex.get(..6))
-            .filter(|hex| hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
-        {
-            let rgb = u32::from_str_radix(hex, 16).expect("six hex digits");
-            Some(((rgb != 0xff_ffff && rgb != 0).then_some(rgb), 7))
         } else {
-            None
+            after
+                .strip_prefix(['x', 'X'])
+                .and_then(|hex| hex.get(..6))
+                .and_then(crate::colored_text::parse_rgb_digits)
+                .map(|rgb| ((rgb != 0xff_ffff && rgb != 0).then_some(rgb), 7))
         };
         match code {
             Some((next, len)) => {

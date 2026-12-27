@@ -245,7 +245,7 @@ impl Document {
                 attributes(element, |key, value| {
                     match key {
                         "id" => id = Some(number(&value)?),
-                        "title" => title = without_colors(&value).into_owned(),
+                        "title" => title = without_colors(value),
                         _ => {}
                     }
                     Ok(())
@@ -279,7 +279,7 @@ impl Document {
                         "enabled" => group.enabled = boolean(&value)?,
                         "active" if pack.meta.game == Game::Poe2 => active = boolean(&value)?,
                         "removed" if pack.meta.game == Game::Poe2 => removed = boolean(&value)?,
-                        "label" => group.label = without_colors(&value).into_owned(),
+                        "label" => group.label = without_colors(value),
                         "slot" => group.slot = Some(value.into_owned()),
                         "mainActiveSkill" => {
                             active_skill = value.parse().ok().filter(|&n| n > 0).unwrap_or(1)
@@ -450,7 +450,7 @@ fn spec(element: &BytesStart<'_>) -> FieldResult<TreeSpec> {
     let mut ascendancy_id = None;
     attributes(element, |key, value| {
         match key {
-            "title" => title = without_colors(&value).into_owned(),
+            "title" => title = without_colors(value),
             "treeVersion" => tree_version = value.into_owned(),
             "classId" => class_id = Some(number(&value)?),
             "ascendClassId" => ascendancy_id = Some(number(&value)?),
