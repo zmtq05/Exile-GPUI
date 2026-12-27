@@ -1314,37 +1314,12 @@ impl TextInput {
         wrap_width: Option<Pixels>,
         window: &Window,
     ) -> TextRows {
-        let colors = self.content.colors();
-        let marked = self.marked_range.clone().unwrap_or_default();
-        let mut cuts = vec![0, marked.start, marked.end, self.text().len()];
-        cuts.extend(
-            colors
-                .iter()
-                .flat_map(|(range, _)| [range.start, range.end]),
+        let runs = Self::text_runs(
+            self.text().len(),
+            self.content.colors(),
+            self.marked_range.clone().unwrap_or_default(),
+            style,
         );
-        cuts.sort_unstable();
-        cuts.dedup();
-        let runs = cuts
-            .windows(2)
-            .map(|cut| {
-                let color = colors
-                    .iter()
-                    .find(|(range, _)| range.contains(&cut[0]))
-                    .map_or(style.color, |&(_, color)| gpui::rgb(color).into());
-                TextRun {
-                    len: cut[1] - cut[0],
-                    font: style.font(),
-                    color,
-                    background_color: None,
-                    underline: marked.contains(&cut[0]).then_some(UnderlineStyle {
-                        color: Some(color),
-                        thickness: px(1.),
-                        wavy: false,
-                    }),
-                    strikethrough: None,
-                }
-            })
-            .collect::<Vec<_>>();
         TextRows::shape(
             self.text().to_owned().into(),
             style.font_size.to_pixels(window.rem_size()),
@@ -1353,6 +1328,51 @@ impl TextInput {
             line_height,
             window,
         )
+    }
+
+    fn text_runs(
+        len: usize,
+        colors: &[(Range<usize>, u32)],
+        marked: Range<usize>,
+        style: &TextStyle,
+    ) -> Vec<TextRun> {
+        let mut cuts = vec![0, marked.start, marked.end, len];
+        cuts.extend(
+            colors
+                .iter()
+                .flat_map(|(range, _)| [range.start, range.end]),
+        );
+        cuts.sort_unstable();
+        cuts.dedup();
+        // ColoredText의 색은 시작점 순서다. 자르는 위치가 앞으로만 가니 끝난 색은 건너뛴다.
+        let ordered = colors.is_sorted_by_key(|(range, _)| range.start);
+        let mut remaining = colors;
+        cuts.windows(2)
+            .map(|cut| {
+                let at = cut[0];
+                let color = if ordered {
+                    while remaining.first().is_some_and(|(range, _)| range.end <= at) {
+                        remaining = &remaining[1..];
+                    }
+                    remaining.first().filter(|(range, _)| range.start <= at)
+                } else {
+                    colors.iter().find(|(range, _)| range.contains(&at))
+                }
+                .map_or(style.color, |&(_, color)| gpui::rgb(color).into());
+                TextRun {
+                    len: cut[1] - at,
+                    font: style.font(),
+                    color,
+                    background_color: None,
+                    underline: marked.contains(&at).then_some(UnderlineStyle {
+                        color: Some(color),
+                        thickness: px(1.),
+                        wavy: false,
+                    }),
+                    strikethrough: None,
+                }
+            })
+            .collect()
     }
 }
 
@@ -1555,6 +1575,66 @@ fn reveal(scroll: &ScrollHandle, top: Pixels, height: Pixels) -> Pixels {
 mod tests {
     use super::*;
     use gpui::{TestAppContext, VisualTestContext};
+
+    #[test]
+    fn text_runs_split_at_ime_boundaries_and_use_the_color_under_the_mark() {
+        let style = TextStyle::default();
+        let text = "가🙂나\n글";
+        let colors = [(0..10, 0xFF0000), (11..14, 0x0000FF)];
+        let runs = TextInput::text_runs(text.len(), &colors, 3..11, &style);
+        let red = gpui::rgb(0xFF0000).into();
+        let blue = gpui::rgb(0x0000FF).into();
+        let run = |len, color, marked: bool| TextRun {
+            len,
+            color,
+            font: style.font(),
+            underline: marked.then_some(UnderlineStyle {
+                color: Some(color),
+                thickness: px(1.),
+                wavy: false,
+            }),
+            ..Default::default()
+        };
+        assert_eq!(
+            runs,
+            [
+                run(3, red, false),
+                run(7, red, true),
+                run(1, style.color, true),
+                run(3, blue, false),
+            ]
+        );
+        assert!(TextInput::text_runs(0, &[], 0..0, &style).is_empty());
+    }
+
+    #[test]
+    fn text_runs_use_the_first_matching_color_even_when_ranges_overlap() {
+        let style = TextStyle::default();
+        let red = 0xFF0000;
+        let blue = 0x0000FF;
+        for colors in [
+            [(1..4, red), (2..5, blue)],
+            [(1..4, red), (1..5, blue)],
+            [(2..4, red), (1..5, blue)],
+            [(1..5, red), (2..4, blue)],
+            [(1..2, red), (4..5, blue)],
+        ] {
+            let runs = TextInput::text_runs(6, &colors, 0..0, &style);
+            let actual: Vec<_> = runs
+                .iter()
+                .flat_map(|run| std::iter::repeat_n(run.color, run.len))
+                .collect();
+            let expected: Vec<_> = (0..6)
+                .map(|at| {
+                    colors
+                        .iter()
+                        .find(|(range, _)| range.contains(&at))
+                        .map_or(style.color, |&(_, rgb)| gpui::rgb(rgb).into())
+                })
+                .collect();
+            assert_eq!(actual, expected, "{colors:?}");
+        }
+    }
 
     fn assert_boundaries(text: &str) {
         let mut offset = 0;
