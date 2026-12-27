@@ -54,6 +54,247 @@ fn align_long_shortcut_in_the_list_header_shows_all_keys_on_hover() {
 }
 
 #[test]
+fn layout_shift_universal_conflict_keeps_list_rows_in_place() {
+    let source = "[hotkeys]\nguide_prev = 'Ctrl+Shift+Alt+Win+CapsLock'\nuniversal = 'Ctrl+F8'\n";
+    let (mut opened, _dir, _) = open_pending_on(source, SettingsSection::SearchStrings);
+    activate(&mut opened);
+    let below = |o: &mut Opened| o.cx.debug_bounds("search-universal-add").unwrap();
+    let first = below(&mut opened);
+    opened.click("settings-universal");
+    assert_eq!(below(&mut opened), first, "기록 시작");
+    record_modified_capslock(&mut opened);
+    assert_eq!(below(&mut opened), first, "긴 조합 충돌");
+    opened.cx.simulate_keystrokes("escape");
+    assert_eq!(below(&mut opened), first, "취소");
+    opened.click("settings-universal-clear");
+    assert_eq!(below(&mut opened), first, "지우기");
+}
+
+#[test]
+fn layout_shift_home_recording_and_conflict_keep_the_hold_card_in_place() {
+    let (mut opened, _dir, _) =
+        open_pending("[hotkeys]\nguide_prev = 'Ctrl+Shift+Alt+Win+CapsLock'\n");
+    let scale = opened.cx.update(|window, _| window.scale_factor());
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(780. / scale), gpui::px(680. / scale)));
+    activate(&mut opened);
+    let below = |o: &mut Opened| o.cx.debug_bounds("settings-hold-view-card").unwrap();
+    let first = below(&mut opened);
+    opened.click("settings-toggle_settings");
+    assert_eq!(below(&mut opened), first, "기록 시작");
+    record_modified_capslock(&mut opened);
+    assert_eq!(below(&mut opened), first, "긴 조합 충돌");
+    opened.cx.simulate_keystrokes("menu");
+    assert!(opened.shows("settings-unsupported-key"));
+    assert_eq!(below(&mut opened), first, "지원하지 않는 키");
+    opened.cx.simulate_keystrokes("escape");
+    assert_eq!(below(&mut opened), first, "취소");
+}
+
+#[test]
+fn layout_shift_clearing_long_shortcut_keeps_the_hold_card_in_place() {
+    let (mut opened, _dir, _) =
+        open_pending("[hotkeys]\ntoggle_settings = 'Ctrl+Shift+Alt+Win+CapsLock'\n");
+    let scale = opened.cx.update(|window, _| window.scale_factor());
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(780. / scale), gpui::px(680. / scale)));
+    activate(&mut opened);
+    let below = |o: &mut Opened| o.cx.debug_bounds("settings-hold-view-card").unwrap();
+    let first = below(&mut opened);
+    let keys = opened
+        .cx
+        .debug_bounds("settings-keycaps:Ctrl+Shift+Alt+Win+CapsLock")
+        .unwrap();
+    opened
+        .cx
+        .simulate_mouse_move(keys.center(), None, Modifiers::default());
+    advance(&mut opened, 600);
+    let tooltip = opened.cx.debug_bounds("settings-key-tooltip").unwrap();
+    check_modified_capslock(&mut opened, tooltip);
+    opened.click("settings-toggle_settings-clear");
+    assert!(opened.shows("settings-toggle_settings-value:(없음)"));
+    assert_eq!(below(&mut opened), first);
+}
+
+#[test]
+fn layout_shift_recording_keeps_the_chat_name_field_in_place() {
+    let (mut opened, _dir, _) = open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::ChatMacros);
+    let name = |o: &mut Opened| o.cx.debug_bounds("settings-chat-group-1-name").unwrap();
+    let before = name(&mut opened);
+    opened.click("settings-chat-group-1-key");
+    assert!(opened.shows("settings-recording"));
+    assert_eq!(name(&mut opened), before, "기록 시작");
+    opened.cx.simulate_keystrokes("f3");
+    assert!(opened.shows("settings-recording-conflict:이전 단계"));
+    assert_eq!(name(&mut opened), before, "중복 키");
+    opened.cx.simulate_keystrokes("f8");
+    assert!(opened.shows("settings-chat-group-1-key-value:F8"));
+    assert_eq!(name(&mut opened), before, "지정");
+    opened.click("settings-chat-group-1-clear");
+    assert_eq!(name(&mut opened), before, "지우기");
+}
+
+#[test]
+fn layout_shift_recording_keeps_map_recall_mode_in_place() {
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapInfo);
+    record(&mut opened, "settings-map_info_recall", "f2");
+    let mode = |o: &mut Opened| o.cx.debug_bounds("settings-recall-hold:true").unwrap();
+    let before = mode(&mut opened);
+    opened.click("settings-map_info_recall");
+    assert!(opened.shows("settings-recording"));
+    assert_eq!(mode(&mut opened), before, "기록 시작");
+    opened.cx.simulate_keystrokes("f3");
+    assert!(opened.shows("settings-recording-conflict:이전 단계"));
+    assert_eq!(mode(&mut opened), before, "중복 키");
+    opened.cx.simulate_keystrokes("escape");
+    assert_eq!(mode(&mut opened), before, "취소");
+}
+
+#[test]
+fn layout_shift_narrow_map_recall_keeps_the_controls_and_recording_text_visible() {
+    for (width, font_size) in [(420., 14), (1366., 48)] {
+        let (mut opened, _dir, _) = open_pending_on(
+            "[hotkeys]\nmap_info_recall = 'F2'\n",
+            SettingsSection::MapInfo,
+        );
+        resize_shortcut_page(&mut opened, width, font_size);
+        let row = opened.cx.debug_bounds("settings-map_info_recall").unwrap();
+        let mode = opened
+            .cx
+            .debug_bounds("settings-recall-toggle:false")
+            .unwrap();
+        let key = opened.cx.debug_bounds("keycap:F2:F2").unwrap();
+        assert!(
+            mode.right() <= key.left() && key.right() <= row.right(),
+            "{mode:?} {key:?} {row:?}"
+        );
+        opened.click("keycap:F2:F2");
+        check_recording_text(&mut opened, mode);
+        assert_eq!(
+            opened.cx.debug_bounds("settings-recall-toggle:false"),
+            Some(mode)
+        );
+        assert_eq!(
+            opened.cx.debug_bounds("settings-map_info_recall"),
+            Some(row)
+        );
+    }
+}
+
+#[test]
+fn layout_shift_narrow_chat_keeps_the_name_and_recording_text_visible() {
+    for (width, font_size) in [(420., 14), (1366., 48)] {
+        let (mut opened, _dir, _) =
+            open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::ChatMacros);
+        resize_shortcut_page(&mut opened, width, font_size);
+        let name = opened
+            .cx
+            .debug_bounds("settings-chat-group-0-name")
+            .unwrap();
+        opened.click("settings-chat-group-0-key");
+        check_recording_text(&mut opened, name);
+        assert_eq!(
+            opened.cx.debug_bounds("settings-chat-group-0-name"),
+            Some(name)
+        );
+    }
+}
+
+#[test]
+fn layout_shift_narrow_conflict_band_keeps_the_name_and_all_five_keys_visible() {
+    for (width, font_size, section, id) in [
+        (420., 14, SettingsSection::Hotkeys, "settings-omni"),
+        (1366., 48, SettingsSection::Hotkeys, "settings-omni"),
+        (
+            420.,
+            14,
+            SettingsSection::SearchStrings,
+            "settings-universal",
+        ),
+        (
+            1366.,
+            48,
+            SettingsSection::SearchStrings,
+            "settings-universal",
+        ),
+    ] {
+        let (mut opened, _dir, _) = open_pending_on(
+            "[hotkeys]\nguide_prev = 'Ctrl+Shift+Alt+Win+CapsLock'\n",
+            section,
+        );
+        resize_shortcut_page(&mut opened, width, font_size);
+        opened.click(id);
+        record_modified_capslock(&mut opened);
+        let band = opened.cx.debug_bounds("settings-message-band").unwrap();
+        check_modified_capslock(&mut opened, band);
+        check_key_text(
+            &mut opened,
+            "settings-recording-conflict:이전 단계",
+            "이전 단계와 같은 키",
+        );
+    }
+}
+
+fn resize_shortcut_page(opened: &mut Opened, width: f32, font_size: u8) {
+    opened.cx.simulate_scale_factor_change(1.);
+    opened.cx.update(|_, cx| {
+        cx.global_mut::<Theme>().font_size = font_size;
+        cx.refresh_windows();
+    });
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(width), gpui::px(1080.)));
+    activate(opened);
+}
+
+fn check_recording_text(opened: &mut Opened, sibling: gpui::Bounds<gpui::Pixels>) {
+    assert!(opened.shows("settings-recording"));
+    let hint = check_key_text(opened, "settings-recording-hint:ESC 취소", "ESC 취소");
+    let press = check_key_text(opened, "settings-key-hint:키를 누르세요", "키를 누르세요");
+    assert!(
+        !hint.intersects(&sibling) && !press.intersects(&sibling) && !press.intersects(&hint),
+        "{sibling:?} {hint:?} {press:?}"
+    );
+    opened.cx.simulate_keystrokes("f3");
+    let clash = check_key_text(
+        opened,
+        "settings-recording-conflict:이전 단계",
+        "이전 단계와 같은 키",
+    );
+    assert!(!clash.intersects(&sibling), "{sibling:?} {clash:?}");
+}
+
+fn check_key_text(
+    opened: &mut Opened,
+    id: &'static str,
+    text: &'static str,
+) -> gpui::Bounds<gpui::Pixels> {
+    let bounds = opened.cx.debug_bounds(id).expect(id);
+    opened.cx.update(|window, cx| {
+        let theme = cx.global::<Theme>();
+        let mut style = window.text_style();
+        style.font_family = theme.font_family.clone();
+        let width = window
+            .text_system()
+            .shape_line(
+                text.into(),
+                theme.px(exile_app::ui::theme::TEXT_SUB, window.scale_factor()),
+                &[style.to_run(text.len())],
+                None,
+            )
+            .width;
+        assert!(
+            bounds.size.width + gpui::px(1.) >= width
+                && bounds.right() <= window.viewport_size().width,
+            "{text} {bounds:?} width={width:?}"
+        );
+    });
+    bounds
+}
+
+#[test]
 fn align_universal_conflict_reveals_the_attempted_combo_and_keeps_recording() {
     let source = "[hotkeys]\nguide_prev = 'Ctrl+Shift+Alt+Win+CapsLock'\nuniversal = 'Ctrl+F8'\n";
     let (mut opened, _dir, path) = open_pending_on(source, SettingsSection::SearchStrings);
@@ -61,7 +302,8 @@ fn align_universal_conflict_reveals_the_attempted_combo_and_keeps_recording() {
     opened.click("settings-universal");
     record_modified_capslock(&mut opened);
     let field = opened.cx.debug_bounds("settings-universal").unwrap();
-    check_modified_capslock(&mut opened, field);
+    let band = opened.cx.debug_bounds("settings-message-band").unwrap();
+    check_modified_capslock(&mut opened, band);
     let below = opened.cx.debug_bounds("search-universal-add").unwrap();
     assert!(field.bottom() <= below.top(), "{field:?} {below:?}");
     assert!(opened.shows("settings-recording"));
@@ -71,7 +313,7 @@ fn align_universal_conflict_reveals_the_attempted_combo_and_keeps_recording() {
 }
 
 #[test]
-fn align_home_conflict_keeps_each_keycap_in_its_row() {
+fn align_home_conflict_keeps_each_keycap_visible_in_the_error_band() {
     let (mut opened, _dir, _) =
         open_pending("[hotkeys]\nguide_prev = 'Ctrl+Shift+Alt+Win+CapsLock'\n");
     let scale = opened.cx.update(|window, _| window.scale_factor());
@@ -81,8 +323,8 @@ fn align_home_conflict_keeps_each_keycap_in_its_row() {
     activate(&mut opened);
     opened.click("settings-toggle_settings");
     record_modified_capslock(&mut opened);
-    let row = opened.cx.debug_bounds("settings-toggle_settings").unwrap();
-    check_modified_capslock(&mut opened, row);
+    let band = opened.cx.debug_bounds("settings-message-band").unwrap();
+    check_modified_capslock(&mut opened, band);
 }
 
 fn record_modified_capslock(opened: &mut Opened) {

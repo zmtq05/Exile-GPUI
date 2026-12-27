@@ -713,6 +713,15 @@ impl SettingsWindow {
             ),
             "완료한 캠페인 시간 기록(CSV)을 확인하거나 백업합니다. 완료 기록이 없으면 파일이 아직 없을 수 있습니다.",
         ));
+        let copy_label = "진단 정보 복사";
+        let copied = self.diagnostics_feedback.copied();
+        let feedback = if copied {
+            div()
+                .text_color(theme.colors.positive_text)
+                .child(status::COPIED)
+        } else {
+            div().child(copy_label)
+        };
         let diagnostics = widgets::settings_card_row(theme, scale).child(
             div()
                 .flex()
@@ -721,26 +730,16 @@ impl SettingsWindow {
                 .min_w_0()
                 .child(
                     div()
-                        .when(self.diagnostics_feedback.copied(), |done| {
+                        .when(copied, |done| {
                             done.debug_selector(|| "settings-copy-diagnostics-done".into())
                         })
                         .child(Self::bind_button(
-                            if self.diagnostics_feedback.copied() {
-                                widgets::settings_control_toned(
-                                    status::COPIED,
-                                    ButtonKind::Normal,
-                                    theme.colors.positive_text,
-                                    theme,
-                                    scale,
-                                )
-                            } else {
-                                widgets::settings_control(
-                                    "진단 정보 복사",
-                                    ButtonKind::Normal,
-                                    theme,
-                                    scale,
-                                )
-                            }
+                            widgets::settings_control_content(
+                                widgets::stable_label(copy_label, feedback),
+                                ButtonKind::Normal,
+                                theme,
+                                scale,
+                            )
                             .debug_selector(|| "settings-copy-diagnostics".into()),
                             "settings-copy-diagnostics",
                             true,

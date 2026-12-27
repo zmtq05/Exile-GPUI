@@ -56,6 +56,38 @@ fn align_header_drag_areas_span_the_empty_space_around_controls() {
 }
 
 #[test]
+fn layout_shift_finder_keeps_its_text_area_when_typing_and_clearing() {
+    for (source, width) in [
+        (DEFAULT_SETTINGS_TOML, 780.),
+        ("[hotkeys]\ntoggle_settings = 'Ctrl+F'\n", 420.),
+    ] {
+        let (mut opened, _dir, _) = open_pending(source);
+        let scale = opened.cx.update(|window, _| window.scale_factor());
+        opened
+            .cx
+            .simulate_resize(size(px(width / scale), px(680. / scale)));
+        opened.cx.run_until_parked();
+        let bounds = |o: &mut Opened| {
+            [
+                "settings-finder-input",
+                "settings-section-hotkeys",
+                "settings-close",
+            ]
+            .map(|id| o.cx.debug_bounds(id).unwrap())
+        };
+        let before = bounds(&mut opened);
+        opened.click("settings-finder-input");
+        opened.cx.simulate_input("맵");
+        opened.cx.run_until_parked();
+        assert!(opened.shows("settings-finder-results"));
+        assert_eq!(bounds(&mut opened), before, "{width}");
+        opened.click("settings-finder-clear");
+        assert!(!opened.shows("settings-finder-results"));
+        assert_eq!(bounds(&mut opened), before, "{width}");
+    }
+}
+
+#[test]
 fn align_finder_groups_matches_in_one_card() {
     let (mut opened, _dir) = open(live("Gulim", 14));
     let scale = opened.cx.update(|window, _| window.scale_factor());

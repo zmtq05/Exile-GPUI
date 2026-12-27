@@ -651,21 +651,22 @@ impl SettingsWindow {
                 !self.feature_is_off(super::apply::key_section(key))
             };
         let target = HotkeyTarget::Setting(key);
-        let message = self
-            .recording_message(target, scale, cx)
-            .or_else(|| self.field_error(key, theme, scale))
-            .or_else(|| self.game_key_note(key, scale, cx));
+        let message = if self.refused_key_in_band() == Some(target) {
+            None
+        } else if self.edits.recording_target() == Some(target) {
+            self.recording_message(target, scale, cx)
+        } else {
+            self.field_error(key, theme, scale)
+                .or_else(|| self.game_key_note(key, scale, cx))
+        };
         let lead = div()
             .flex()
-            .flex_wrap()
+            .whitespace_nowrap()
             .items_center()
             .flex_auto()
             .min_w_0()
             .gap_x(theme.px(4., scale))
-            .child(super::plain_setting_label(
-                label,
-                value_help(key, self.game()),
-            ))
+            .child(super::plain_setting_label(label, value_help(key, self.game())).flex_shrink_0())
             .when(key == GuideHint, |lead| {
                 lead.child(widgets::settings_key(
                     widgets::KeyFace::Hint(hotkey::WHILE_HELD),
@@ -673,8 +674,8 @@ impl SettingsWindow {
                     scale,
                 ))
             })
-            .children(message.map(|message| message.min_w(theme.px(84., scale))))
-            .children(mode.map(|mode| mode.ml_auto()));
+            .children(mode.map(|mode| mode.ml(theme.px(8., scale))))
+            .children(message);
         let row = self.key_box(
             target,
             KeyBox::Row(lead.into_any_element()),
@@ -750,7 +751,7 @@ impl SettingsWindow {
             Some(Recording {
                 refused: Some(RefusedKey::Conflict { pressed, .. }),
                 ..
-            }) => widgets::KeyFace::Key(pressed),
+            }) if self.refused_key_in_band() != Some(target) => widgets::KeyFace::Key(pressed),
             Some(_) => widgets::KeyFace::Hint(hotkey::PRESS),
             None => match label.as_deref() {
                 Some(key) => widgets::KeyFace::Key(key),
@@ -769,10 +770,9 @@ impl SettingsWindow {
         let focus =
             move |style: gpui::StyleRefinement| style.border_color(theme.colors.focus_border);
         let border = theme::border_width(scale);
-        // 기록 중에는 바깥 클릭을 받는 막이 툴팁도 막으므로 긴 조합은 줄을 바꿔 모두 보인다.
-        let compact = matches!(layout, KeyBox::Narrow) && recording.is_none();
         let face = widgets::settings_key(face, theme, scale)
-            .when(compact, |keys| keys.flex_nowrap().overflow_hidden());
+            .flex_nowrap()
+            .overflow_hidden();
         let slot = div().flex().min_w_0().map(|slot| match &layout {
             KeyBox::Row(_) => slot.flex_grow(1.),
             KeyBox::Inline => slot,
@@ -790,23 +790,45 @@ impl SettingsWindow {
             .when(ready && recording.is_none(), |row| {
                 row.hover(|style| style.bg(theme.colors.settings_control))
             });
+        // 취소와 입력 안내는 36px 행 안에서만 두 줄로 나눌 수 있다.
+        let cancel = if let HotkeyTarget::Setting(key) = target
+            && matches!(layout, KeyBox::Row(_))
+            && recording.is_some_and(|r| r.refused.is_none())
+        {
+            let hint = cancel_hint(key);
+            Some(
+                widgets::settings_secondary(hint, theme, scale)
+                    .flex_shrink_0()
+                    .debug_selector(move || format!("settings-recording-hint:{hint}")),
+            )
+        } else {
+            None
+        };
         let row = match layout {
             KeyBox::Row(lead) => row
                 .flex_1()
                 .min_h(theme.px(36., scale))
                 .px(theme.px(14., scale) - border)
-                .flex_wrap()
                 .gap_x(theme.px(12., scale))
                 .child(lead),
             KeyBox::Inline => row.min_w(theme.px(96., scale)).min_h(theme.px(28., scale)),
             KeyBox::Narrow => row.w_full().min_h(theme.px(26., scale)).overflow_hidden(),
         };
         let value = div()
+            .id("shortcut-value")
             .flex()
             .items_center()
             .min_w_0()
+            .flex_shrink(1000.)
             .ml_auto()
             .debug_selector(move || selector)
+            .when_some(cancel, |value, cancel| {
+                value
+                    .flex_wrap()
+                    .justify_end()
+                    .gap_x(theme.px(12., scale))
+                    .child(cancel)
+            })
             .when(clear, |value| {
                 value.child(
                     widgets::settings_key_clear(group, theme, scale)
@@ -830,7 +852,11 @@ impl SettingsWindow {
                         }),
                 )
             })
-            .child(face);
+            .child(face)
+            .when_some(
+                label.filter(|key| recording.is_none() && key.contains('+')),
+                |value, key| value.tooltip(move |_, cx| cx.new(|_| KeyTooltip(key.clone())).into()),
+            );
         let button = row
             .child(value)
             .when_some(recording, |row, recording| {
@@ -856,13 +882,7 @@ impl SettingsWindow {
                     }
                 }),
             )
-            .when(ready, |key| key.tab_index(0).focus_visible(focus))
-            .when_some(
-                label.filter(|key| compact && key.contains('+')),
-                |button, key| {
-                    button.tooltip(move |_, cx| cx.new(|_| KeyTooltip(key.clone())).into())
-                },
-            );
+            .when(ready, |key| key.tab_index(0).focus_visible(focus));
         slot.child(button)
     }
 
@@ -893,17 +913,16 @@ impl SettingsWindow {
             .filter(|recording| recording.target == target)?;
         const ID: &str = "settings-recording-message";
         Some(match &recording.refused {
-            None => {
-                let hint = match target {
-                    HotkeyTarget::Setting(key) => cancel_hint(key),
-                    HotkeyTarget::ChatGroup(_) => hotkey::CANCEL,
-                };
-                widgets::settings_secondary(hint, theme, scale)
-                    .id(ID)
-                    .ml_auto()
-                    .flex_shrink_0()
-                    .debug_selector(move || format!("settings-recording-hint:{hint}"))
-            }
+            None => match target {
+                HotkeyTarget::Setting(_) => return None,
+                HotkeyTarget::ChatGroup(_) => {
+                    widgets::settings_secondary(hotkey::CANCEL, theme, scale)
+                        .id(ID)
+                        .ml_auto()
+                        .flex_shrink_0()
+                        .debug_selector(|| format!("settings-recording-hint:{}", hotkey::CANCEL))
+                }
+            },
             Some(RefusedKey::Unsupported) => widgets::settings_field_message(
                 ID,
                 NoticeLevel::Error,

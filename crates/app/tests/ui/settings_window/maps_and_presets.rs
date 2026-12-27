@@ -946,6 +946,34 @@ fn poe2_applies_unrelated_edits_and_preserves_map_thresholds() {
 }
 
 #[test]
+fn layout_shift_map_search_stays_fixed_when_override_count_gains_a_digit() {
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapInfo);
+    opened.cx.simulate_scale_factor_change(1.);
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(780.), gpui::px(1000.)));
+    opened.cx.run_until_parked();
+    for chip in [
+        MAP_MOD_PHYS,
+        MAP_MOD_ELE,
+        "map-mod-chip-void_on_death",
+        "map-mod-chip-no_regen",
+        "map-mod-chip-no_leech",
+        "map-mod-chip-less_leech_cap",
+        "map-mod-chip-less_recovery",
+        "map-mod-chip-max_res",
+        "map-mod-chip-less_aura",
+    ] {
+        opened.click(chip);
+    }
+    assert!(opened.shows("settings-map_info-override-count:변경한 위험도 9개"));
+    let before = opened.cx.debug_bounds(MAP_MOD_SEARCH).unwrap();
+    opened.click("map-mod-chip-less_block");
+    assert!(opened.shows("settings-map_info-override-count:변경한 위험도 10개"));
+    assert_eq!(opened.cx.debug_bounds(MAP_MOD_SEARCH).unwrap(), before);
+}
+
+#[test]
 fn map_mod_chips_cycle_independently_of_settings() {
     const REFLECT: &str = "map-mod-chip-reflect_phys";
     const REFLECT_CRITICAL: &str = "map-mod-chip-reflect_phys-badge:치명";
@@ -1282,6 +1310,55 @@ fn map_info_stays_reachable_at_max_font_size_on_a_small_screen() {
                 "{selector} {control:?}"
             );
         }
+    }
+}
+
+#[test]
+fn layout_shift_preset_rename_keeps_neighbors_and_add_button_in_place() {
+    let (mut opened, _dir, _) = open_pending_on(MAP_SETTINGS, SettingsSection::MapInfo);
+    opened.cx.simulate_scale_factor_change(1.);
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(780.), gpui::px(680.)));
+    opened.cx.run_until_parked();
+    add_preset(&mut opened, "map", "보스용");
+    for (target, neighbor) in [("default", "p1"), ("p1", "default")] {
+        let controls = [
+            preset_chip("map", neighbor),
+            "settings-preset-map-new",
+            MAP_MOD_SEARCH,
+        ];
+        let bounds = |o: &mut Opened| controls.map(|id| o.cx.debug_bounds(id).unwrap());
+        let before = bounds(&mut opened);
+        menu_click(&mut opened, "map", target, "rename");
+        assert!(opened.shows("settings-preset-map-name"));
+        assert_eq!(bounds(&mut opened), before, "편집 시작 {target}");
+        opened.cx.simulate_input("기존 이름보다 긴 새 이름");
+        assert_eq!(preset_name_text(&mut opened), "기존 이름보다 긴 새 이름");
+        assert_eq!(bounds(&mut opened), before, "입력 중 {target}");
+        opened.cx.simulate_keystrokes("escape");
+        assert!(!opened.shows("settings-preset-map-name"));
+        assert_eq!(bounds(&mut opened), before, "편집 취소 {target}");
+    }
+}
+
+#[test]
+fn layout_shift_preset_selection_keeps_each_tab_in_place() {
+    let (mut opened, _dir, _) = open_pending_on(MAP_SETTINGS, SettingsSection::MapInfo);
+    add_preset(&mut opened, "map", "보스용");
+    let first = "settings-preset-map-chip-default";
+    let second = "settings-preset-map-chip-p1";
+    let controls = [first, second, "settings-preset-map-new", MAP_MOD_SEARCH];
+    let before = controls.map(|id| opened.cx.debug_bounds(id).unwrap());
+    for target in [first, second] {
+        opened.click(target);
+        let chip = opened.cx.debug_bounds(target).unwrap();
+        let menu = opened.cx.debug_bounds("settings-preset-map-menu").unwrap();
+        assert!(chip.contains(&menu.center()));
+        assert_eq!(
+            controls.map(|id| opened.cx.debug_bounds(id).unwrap()),
+            before
+        );
     }
 }
 

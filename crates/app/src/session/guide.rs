@@ -358,6 +358,10 @@ impl Session {
         changed
     }
 
+    pub(crate) fn guide_xp_penalty_enabled(&self) -> bool {
+        self.guide_xp_penalty_enabled
+    }
+
     pub fn xp_status(&self) -> Option<XpStatus> {
         if !self.guide_xp_penalty_enabled {
             return None;

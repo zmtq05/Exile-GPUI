@@ -468,7 +468,7 @@ impl Render for AnointsView {
                 } else {
                     widgets::ChipState::on(included)
                 };
-                widgets::filter_chip(label, state, true, widgets::Surface::Overlay, theme, scale)
+                widgets::exclusion_chip(label, state, theme, scale)
                     .debug_selector(move || format!("anoints-keyword-{index}-{marker}"))
                     .pressable(
                         ("anoints-keyword", index),

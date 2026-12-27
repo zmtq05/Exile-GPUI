@@ -281,6 +281,46 @@ impl SettingsWindow {
                 modifiers: Modifiers(Modifiers::CTRL),
                 key: KeyName::Letter(b'F'),
             });
+        let show_shortcut = empty && !closes_window;
+        let shortcut = widgets::key_combo("Ctrl+F", theme, scale)
+            .when_else(
+                show_shortcut,
+                |keys| keys.debug_selector(|| "settings-finder-shortcut".into()),
+                |keys| keys.invisible(),
+            )
+            .pressable(
+                "finder-focus",
+                show_shortcut,
+                cx.listener(|this, _, window, cx| this.finder.focus(window, cx)),
+            );
+        // 키캡의 실제 폭을 남겨 두고 같은 자리에 지우기 단추를 보인다.
+        let trailing = div()
+            .relative()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .child(shortcut)
+            .when(!empty, |slot| {
+                slot.child(
+                    widgets::settings_control_hover(
+                        widgets::settings_choice(false, theme, scale),
+                        false,
+                        theme,
+                    )
+                    .absolute()
+                    .right_0()
+                    .child(widgets::icon(widgets::Icon::Close, theme.px(14., scale)))
+                    .debug_selector(|| "settings-finder-clear".into())
+                    .pressable(
+                        "finder-clear",
+                        true,
+                        cx.listener(|this, _, window, cx| {
+                            this.finder.clear(cx);
+                            this.finder.focus(window, cx);
+                        }),
+                    ),
+                )
+            });
         widgets::settings_field(theme, scale)
             .flex_row()
             .flex_1()
@@ -314,43 +354,7 @@ impl SettingsWindow {
                 .mx(theme.px(8., scale) - widgets::settings_field_inset(theme, scale))
                 .debug_selector(|| "settings-finder-input".into()),
             )
-            .when_else(
-                empty,
-                |row| {
-                    row.when(!closes_window, |row| {
-                        row.child(
-                            widgets::key_combo("Ctrl+F", theme, scale)
-                                .debug_selector(|| "settings-finder-shortcut".into())
-                                .pressable(
-                                    "finder-focus",
-                                    true,
-                                    cx.listener(|this, _, window, cx| {
-                                        this.finder.focus(window, cx);
-                                    }),
-                                ),
-                        )
-                    })
-                },
-                |row| {
-                    row.child(
-                        widgets::settings_control_hover(
-                            widgets::settings_choice(false, theme, scale),
-                            false,
-                            theme,
-                        )
-                        .child(widgets::icon(widgets::Icon::Close, theme.px(14., scale)))
-                        .debug_selector(|| "settings-finder-clear".into())
-                        .pressable(
-                            "finder-clear",
-                            true,
-                            cx.listener(|this, _, window, cx| {
-                                this.finder.clear(cx);
-                                this.finder.focus(window, cx);
-                            }),
-                        ),
-                    )
-                },
-            )
+            .child(trailing)
     }
 
     fn open_hit(&mut self, hit: Hit, window: &mut Window, cx: &mut Context<Self>) {

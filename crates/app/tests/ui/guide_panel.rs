@@ -455,8 +455,7 @@ fn guide_selection_rows_inherit_the_configured_panel_font_size() {
     );
 }
 
-#[test]
-fn footer_shows_the_next_pob_milestone_level() {
+fn pob_session(elapsed: Option<u64>) -> Session {
     use exile_core::state::{Loaded, PobRaw, SlotState};
 
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
@@ -475,7 +474,7 @@ fn footer_shows_the_next_pob_milestone_level() {
             format!(r#"<Spec treeVersion="3_29" nodes="{nodes}" classId="2" ascendClassId="0"/>"#)
         })
         .concat();
-    let state = SlotState {
+    let mut state = SlotState {
         pob: Some(PobRaw {
             raw: format!(
                 r#"<PathOfBuilding><Build className="Ranger"/><Skills><SkillSet id="1"/></Skills><Tree>{trees}</Tree></PathOfBuilding>"#
@@ -484,15 +483,24 @@ fn footer_shows_the_next_pob_milestone_level() {
         }),
         ..Default::default()
     };
+    let mut settings = Settings::default();
+    if let Some(seconds) = elapsed {
+        settings.guide.campaign_timer = true;
+        state.campaign_timer.start(|| "synthetic".into());
+        state.campaign_timer.elapse(Duration::from_secs(seconds));
+    }
     let loaded = Loaded {
         value: state,
         writable: true,
         notices: Vec::new(),
     };
     let bank = SlotBank::new([(1, loaded)].into(), 1, &pack, &guide).unwrap();
-    let session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
+    Session::new(pack, guide, bank, &settings).unwrap()
+}
 
-    let (mut app, model) = clickable_app(session);
+#[test]
+fn footer_shows_the_next_pob_milestone_level() {
+    let (mut app, model) = clickable_app(pob_session(None));
     let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
     cx.run_until_parked();
     assert!(cx.debug_bounds("guide-next-pob").is_none());
@@ -513,6 +521,118 @@ fn footer_shows_the_next_pob_milestone_level() {
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("guide-next-pob").is_none());
+}
+
+#[test]
+fn layout_shift_guide_xp_changes_keep_pob_and_panel_in_place() {
+    let (mut app, model) = clickable_app(pob_session(None));
+    let sizes = Rc::new(RefCell::new(Vec::new()));
+    let seen = sizes.clone();
+    let (_, cx) = app.add_window_view(|_, cx| {
+        cx.subscribe(&cx.entity(), move |_, _, event: &GuidePanelEvent, _| {
+            if let GuidePanelEvent::ContentSize(size) = event {
+                seen.borrow_mut().push(*size);
+            }
+        })
+        .detach();
+        GuidePanel::new(model.clone(), cx)
+    });
+    model.update(cx, |model, cx| {
+        model.session.apply_log(
+            &LogEvent::LevelUp {
+                character: "FixtureCharacter".into(),
+                level: 10,
+            },
+            0,
+        );
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let pob = cx.debug_bounds("guide-next-pob").unwrap();
+    assert!(!sizes.take().is_empty());
+    for level in [10, 15, 25, 10] {
+        model.update(cx, |model, cx| {
+            model.session.apply_log(
+                &LogEvent::AreaGenerated {
+                    area: "SyntheticCombatArea".into(),
+                    level,
+                    seed: None,
+                },
+                0,
+            );
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(cx.debug_bounds("guide-xp-badge").is_some(), level != 10);
+        assert_eq!(cx.debug_bounds("guide-next-pob").unwrap(), pob, "{level}");
+        assert!(sizes.borrow().is_empty(), "{level}: {:?}", sizes.borrow());
+    }
+}
+
+#[test]
+fn layout_shift_guide_act_ten_keeps_xp_and_pob_in_place_without_timer() {
+    let mut session = pob_session(None);
+    session.apply_log(
+        &LogEvent::LevelUp {
+            character: "FixtureCharacter".into(),
+            level: 10,
+        },
+        0,
+    );
+    session.apply_log(
+        &LogEvent::AreaGenerated {
+            area: "SyntheticCombatArea".into(),
+            level: 25,
+            seed: None,
+        },
+        0,
+    );
+    let (mut app, model) = clickable_app(session);
+    let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
+    let mut positions_at = |act| {
+        model.update(cx, |model, cx| {
+            let mut page = guide("가");
+            page.files[0].meta.act = act;
+            model.session.reload_guide(page).unwrap();
+            assert_eq!(model.session.displayed().act, act);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("guide-campaign-timer").is_none());
+        [
+            cx.debug_bounds("guide-xp-badge").unwrap(),
+            cx.debug_bounds("guide-next-pob").unwrap(),
+        ]
+    };
+    assert_eq!(positions_at(9), positions_at(10));
+}
+
+#[test]
+fn layout_shift_guide_timer_rollovers_keep_pob_in_place() {
+    let session_at = |seconds| {
+        let mut session = pob_session(Some(seconds));
+        session.apply_log(
+            &LogEvent::LevelUp {
+                character: "FixtureCharacter".into(),
+                level: 10,
+            },
+            0,
+        );
+        session
+    };
+    let (mut app, model) = clickable_app(session_at(599));
+    let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
+    cx.run_until_parked();
+    let pob = cx.debug_bounds("guide-next-pob").unwrap();
+    assert!(cx.debug_bounds("guide-campaign-timer").is_some());
+    for seconds in [600, 3599, 3600] {
+        model.update(cx, |model, cx| {
+            model.session = session_at(seconds);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(cx.debug_bounds("guide-next-pob").unwrap(), pob, "{seconds}");
+    }
 }
 
 fn clickable_session(campaign_timer: bool) -> Session {

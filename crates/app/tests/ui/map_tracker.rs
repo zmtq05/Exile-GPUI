@@ -171,7 +171,7 @@ fn align_tracker_hover_keeps_run_visible_and_shows_the_full_note_outside_it() {
     assert!(!tooltip.intersects(&row), "{tooltip:?} {row:?}");
     assert_eq!(cx.debug_bounds("map-tracker-run-0").unwrap(), row);
     assert_eq!(cx.debug_bounds("map-deaths:2").unwrap(), deaths);
-    for selector in ["01/01 09:02", note] {
+    for selector in ["최근 견본 지도", "01/01 09:02", note] {
         let text = cx.debug_bounds(selector).unwrap();
         assert!(tooltip.contains(&text.center()), "{selector}");
     }
@@ -337,6 +337,120 @@ fn align_tracker_fits_five_single_line_runs_and_orders_footer_actions() {
     let copy = cx.debug_bounds("map-tracker-copy").unwrap();
     let finish = cx.debug_bounds("map-tracker-finish-current").unwrap();
     assert!(copy.right() < finish.left());
+}
+
+#[test]
+fn layout_shift_tracker_tabs_stay_under_the_pointer() {
+    let mut app = TestAppContext::single();
+    let (_, cx) = open(&mut app, active_snapshot());
+    cx.simulate_scale_factor_change(1.);
+    cx.run_until_parked();
+    let tabs = |cx: &mut VisualTestContext| {
+        ["map-tracker-tab-recent", "map-tracker-tab-maps"].map(|id| cx.debug_bounds(id).unwrap())
+    };
+    let before = tabs(cx);
+    for i in [1, 0] {
+        cx.simulate_click(before[i].center(), Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(cx.debug_bounds("map-tracker-sort-runs").is_some(), i == 1);
+        assert_eq!(tabs(cx), before);
+    }
+}
+
+#[test]
+fn layout_shift_tracker_other_filters_stay_in_place_after_finishing() {
+    let mut app = TestAppContext::single();
+    let mut snapshot = active_snapshot();
+    let (view, cx) = open(&mut app, snapshot.clone());
+    let filters = |cx: &mut VisualTestContext| {
+        ["map-tracker-deaths-only", "map-tracker-notes-only"].map(|id| cx.debug_bounds(id).unwrap())
+    };
+    let before = filters(cx);
+    snapshot.current = None;
+    cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot, cx)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("map-tracker-same-map").is_none());
+    assert_eq!(filters(cx), before);
+}
+
+#[test]
+fn layout_shift_tracker_copy_does_not_move_under_a_finished_map_click() {
+    let mut app = TestAppContext::single();
+    let mut snapshot = active_snapshot();
+    let (view, cx) = open(&mut app, snapshot.clone());
+    let copy = cx.debug_bounds("map-tracker-copy").unwrap();
+    let finish = cx.debug_bounds("map-tracker-finish-current").unwrap();
+    snapshot.current = None;
+    cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot, cx)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("map-tracker-finish-current").is_none());
+    assert_eq!(cx.debug_bounds("map-tracker-copy"), Some(copy));
+    assert!(!copy.intersects(&finish));
+}
+
+#[test]
+fn layout_shift_tracker_note_edit_and_clipboard_keep_their_targets() {
+    let mut app = TestAppContext::single();
+    let mut snapshot = active_snapshot();
+    let (view, cx) = open(&mut app, snapshot.clone());
+    let targets = |cx: &mut VisualTestContext| {
+        [
+            "map-tracker-edit-notes",
+            "map-tracker-attach-note",
+            "map-tracker-runs",
+        ]
+        .map(|id| cx.debug_bounds(id).unwrap())
+    };
+    let before = targets(cx);
+    snapshot.notes.push(MapNote::parse("견본 메모").unwrap());
+    cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot.clone(), cx)));
+    cx.run_until_parked();
+    let delete = cx.debug_bounds("map-tracker-clear-notes").unwrap();
+    assert_eq!(targets(cx), before);
+    cx.simulate_click(delete.center(), Modifiers::default());
+    cx.run_until_parked();
+    snapshot.notes.clear();
+    cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot, cx)));
+    cx.run_until_parked();
+    assert_eq!(cx.debug_bounds("map-tracker-restore-notes"), Some(delete));
+    assert_eq!(targets(cx), before);
+}
+
+#[test]
+fn layout_shift_tracker_filters_keep_their_targets_when_counts_shrink() {
+    for width in [432., 380.] {
+        let mut app = TestAppContext::single();
+        let mut snapshot = active_snapshot();
+        let mut run = snapshot.recent_runs[0].clone();
+        run.deaths = 0;
+        snapshot.recent_runs.extend((0..10).map(|i| MapRunRecord {
+            area_id: format!("run-{i}"),
+            ..run.clone()
+        }));
+        let (_, cx) = open(&mut app, snapshot);
+        cx.simulate_scale_factor_change(1.);
+        cx.simulate_resize(size(px(width), px(440.)));
+        cx.run_until_parked();
+        let targets = |cx: &mut VisualTestContext| {
+            [
+                "map-tracker-tab-maps",
+                "map-tracker-deaths-only",
+                "map-tracker-notes-only",
+                "map-tracker-same-map",
+                "map-tracker-runs",
+            ]
+            .map(|id| cx.debug_bounds(id).unwrap())
+        };
+        let before = targets(cx);
+        cx.simulate_click(before[1].center(), Modifiers::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("최근 2/12").is_some());
+        assert_eq!(targets(cx), before, "width={width}");
+        cx.simulate_click(before[1].center(), Modifiers::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("최근 12/12").is_some());
+        assert_eq!(targets(cx), before);
+    }
 }
 
 #[test]
@@ -522,12 +636,10 @@ fn current_mechanics_are_separate_and_fit_both_history_tabs() {
         }
         let panel = cx.debug_bounds("map-tracker-panel").unwrap();
         let mechanics = cx.debug_bounds(group).unwrap();
-        if recent {
-            let portals = cx.debug_bounds("포털 4").unwrap();
-            assert!(mechanics.top() >= portals.bottom() || mechanics.left() > portals.right());
-        }
+        let portals = cx.debug_bounds("포털 4").unwrap();
+        assert!(mechanics.top() >= portals.bottom() || mechanics.left() > portals.right());
         assert!(mechanics.left() >= panel.left() && mechanics.right() <= panel.right());
-        assert_eq!(cx.debug_bounds("map-tracker-summary").is_some(), recent);
+        assert!(cx.debug_bounds("map-tracker-summary").is_some());
         for mechanic in LeagueMechanic::ALL {
             let name = cx.debug_bounds(mechanic.label()).unwrap();
             assert!(name.left() >= mechanics.left() && name.right() <= mechanics.right());

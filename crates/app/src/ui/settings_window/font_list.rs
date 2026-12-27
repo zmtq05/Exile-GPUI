@@ -199,17 +199,16 @@ impl SettingsWindow {
             .h(theme.px(254., scale))
             .gap(theme.px(4., scale))
             .child(search)
-            // 결과가 없으면 Enter 전부터 오류 한 줄을 비워 두어 '일치 없음'이 움직이지 않는다.
-            .when(self.filtered_fonts.is_empty() || self.font_error, |panel| {
+            .child(div().flex().flex_col().flex_1().min_h_0().child(list))
+            .when_some(error, |panel, error| {
                 panel.child(
                     div()
                         .flex()
                         .flex_shrink_0()
                         .h(theme.px(16., scale))
-                        .children(error),
+                        .child(error),
                 )
             })
-            .child(div().flex().flex_col().flex_1().min_h_0().child(list))
     }
 
     /// 이름은 앱 글꼴로, 견본은 그 줄의 글꼴로 쓴다. Symbol 같은 글꼴은 제 이름을 못 그린다.
@@ -224,6 +223,7 @@ impl SettingsWindow {
         let selected = self.is_current_font(name);
         let picked = name.clone();
         let selector = format!("settings-font-row:{name}");
+        let sample = name.clone();
         let highlight = theme.colors.settings_control_hover;
         widgets::settings_choice(false, theme, scale)
             .w_full()
@@ -239,15 +239,15 @@ impl SettingsWindow {
                 div()
                     .flex_shrink_0()
                     .font_family(name.clone())
+                    .debug_selector(move || format!("settings-font-sample:{sample}"))
                     .text_color(theme.colors.muted_text)
                     .child(SAMPLE),
             )
-            .when(selected, |row| {
-                row.child(
-                    widgets::icon(widgets::Icon::Check, theme.px(16., scale))
-                        .text_color(theme.colors.muted_text),
-                )
-            })
+            .child(
+                widgets::icon(widgets::Icon::Check, theme.px(16., scale))
+                    .text_color(theme.colors.muted_text)
+                    .when(!selected, |check| check.invisible()),
+            )
             .pressable(
                 name.clone(),
                 true,

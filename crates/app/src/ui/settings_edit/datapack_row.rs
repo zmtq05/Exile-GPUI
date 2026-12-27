@@ -11,7 +11,7 @@ use crate::{
     datapack_update::UpdateState,
     session::NoticeLevel,
     ui::{
-        theme::Theme,
+        theme::{self, Theme},
         widgets::{self},
     },
 };
@@ -122,10 +122,17 @@ impl SettingsWindow {
                 || self.has_note_input(cx)
                 || model.is_search_saving());
         let status = (!update.failed).then(|| {
-            div()
-                .min_w_0()
-                .debug_selector(move || format!("{id}-status"))
-                .child(update.status.clone())
+            widgets::settings_field_message(
+                gpui::SharedString::from(format!("{id}-status")),
+                NoticeLevel::Info,
+                update.status.clone(),
+                theme,
+                scale,
+            )
+            .text_size(theme.px(theme::FONT_SIZE, scale))
+            .line_height(theme.px(19., scale))
+            .text_color(theme.colors.text)
+            .debug_selector(move || format!("{id}-status"))
         });
         let button = if update.running {
             Some(edit_button(
@@ -205,39 +212,25 @@ impl SettingsWindow {
             .debug_selector(move || selector)
         });
         widgets::settings_card_row(theme, scale)
-            .gap(theme.px(3., scale))
+            .relative()
             .child(
                 widgets::settings_single_row(theme, scale)
                     .child(
-                        div()
-                            .flex()
-                            .flex_1()
-                            .min_w_0()
-                            .items_center()
-                            .gap(theme.px(8., scale))
-                            .child(self.setting_label(
-                                update.label,
-                                Some(update.help),
-                                theme,
-                                scale,
-                            ))
-                            .children(message),
+                        self.setting_label(update.label, Some(update.help), theme, scale)
+                            .flex_shrink_0(),
                     )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(theme.px(8., scale))
-                            .min_w_0()
-                            .children(status)
-                            .children(button),
-                    ),
+                    .children(message)
+                    .children(status)
+                    .children(button),
             )
             .when_some(update.progress, |row, progress| {
                 row.child(
                     div()
-                        .w_full()
-                        .h(theme.px(4., scale))
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .h(theme.px(3., scale))
                         .overflow_hidden()
                         .rounded_full()
                         .bg(theme.colors.settings_control)

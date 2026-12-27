@@ -209,7 +209,6 @@ impl Render for GuidePanel {
         }
         let model = self.session.read(cx);
         let step = model.session.displayed();
-        let xp = model.session.xp_status();
         let next_pob = model.session.next_pob_milestone();
         let theme = &cx.global::<Theme>().for_overlay(OverlayKind::Guide);
         let icons = cx.global::<IconSet>();
@@ -316,6 +315,16 @@ impl Render for GuidePanel {
             );
         }
         body = body.child(lines);
+        // 창의 줄 배치 캐시를 사용한다. 더 긴 기록은 자르지 않고 필요한 만큼 늘어난다.
+        let footer_min_width = |sample: &'static str| {
+            let mut run = window.text_style().to_run(sample.len());
+            run.font = theme.font();
+            window
+                .text_system()
+                .layout_line(sample, theme.px(theme::TEXT_SUB, scale), &[run], None)
+                .width
+                .ceil()
+        };
         let small = |color| {
             div()
                 .flex_shrink_0()
@@ -347,6 +356,7 @@ impl Render for GuidePanel {
             .opacity(icon_opacity)
             .debug_selector(|| "guide-drag-handle".into()),
         );
+        let act_width = footer_min_width("10막");
         let timer = model.session.campaign_timer_display();
         if let Some(timer) = &timer {
             let completed = match timer.status {
@@ -384,15 +394,22 @@ impl Render for GuidePanel {
                 Self::RESET_HOLD,
                 cx,
             ));
+            let clock_width = footer_min_width("88:88:88");
+            let clock = |seconds| {
+                div()
+                    .min_w(clock_width)
+                    .text_center()
+                    .child(format_time(seconds).to_string())
+            };
             footer = footer.child(
                 small(theme.colors.text)
                     .debug_selector(|| "guide-campaign-timer".into())
-                    .child(format!(
-                        "{} {} | {}",
-                        timer.act,
-                        format_time(timer.current),
-                        format_time(timer.total),
-                    )),
+                    .flex()
+                    .gap(theme.px(3., scale))
+                    .child(div().min_w(act_width).child(timer.act))
+                    .child(clock(timer.current))
+                    .child("|")
+                    .child(clock(timer.total)),
             );
             if let Some(target) = model.session.campaign_target() {
                 let behind = timer.total > target;
@@ -407,28 +424,36 @@ impl Render for GuidePanel {
                 );
             }
         } else {
-            footer = footer.child(small(theme.colors.muted_text).child(format!("{}막", step.act)));
+            footer = footer.child(
+                small(theme.colors.muted_text)
+                    .min_w(act_width)
+                    .child(format!("{}막", step.act)),
+            );
         }
-        if let Some(status) = xp {
+        if model.session.guide_xp_penalty_enabled() {
             use exile_core::xp::XpStatus;
-            let shown = match status {
-                XpStatus::Safe { .. } => None,
-                XpStatus::Penalty { safezone_diff, .. } => {
+            let shown = match model.session.xp_status() {
+                None | Some(XpStatus::Safe { .. }) => None,
+                Some(XpStatus::Penalty { safezone_diff, .. }) => {
                     Some((theme.colors.warning_text, "guide-xp-badge", safezone_diff))
                 }
-                XpStatus::UnderleveledNextHigher { safezone_diff, .. } => Some((
+                Some(XpStatus::UnderleveledNextHigher { safezone_diff, .. }) => Some((
                     theme.colors.xp_next_higher_text,
                     "guide-xp-badge-next-higher",
                     safezone_diff,
                 )),
             };
-            if let Some((color, selector, diff)) = shown.filter(|&(_, _, diff)| diff != 0) {
-                footer = footer.child(small(color).debug_selector(|| selector.into()).child({
-                    let text = format!("{diff:+}레벨");
-                    let selector = format!("guide-xp-text:{text}");
-                    div().debug_selector(move || selector).child(text)
-                }));
-            }
+            let slot = div().flex_shrink_0().min_w(footer_min_width("+88레벨"));
+            footer = footer.child(slot.when_some(
+                shown.filter(|&(_, _, diff)| diff != 0),
+                |slot, (color, selector, diff)| {
+                    slot.child(small(color).debug_selector(|| selector.into()).child({
+                        let text = format!("{diff:+}레벨");
+                        let selector = format!("guide-xp-text:{text}");
+                        div().debug_selector(move || selector).child(text)
+                    }))
+                },
+            ));
         }
         if let Some(level) = next_pob {
             footer = footer.child(

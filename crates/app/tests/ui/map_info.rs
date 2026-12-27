@@ -313,6 +313,40 @@ fn mixed_report_keeps_properties_and_risk_visible_when_compact() {
 }
 
 #[test]
+fn layout_shift_map_filter_keeps_its_click_target_and_summary_fixed() {
+    let mut app = TestAppContext::single();
+    let (_, cx) = open(
+        &mut app,
+        MapReport {
+            mods: modifiers().to_vec(),
+            ..report()
+        },
+        true,
+    );
+    cx.simulate_scale_factor_change(1.);
+    cx.run_until_parked();
+    let toggle = cx
+        .debug_bounds("map-info-toggle-mods:모든 모드 (4)")
+        .unwrap();
+    let qty = cx.debug_bounds("수량 +72%").unwrap();
+    let position = point(toggle.left() + px(2.), toggle.center().y);
+    cx.simulate_click(position, Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(
+        cx.debug_bounds("map-info-toggle-mods:위험 모드만").unwrap(),
+        toggle
+    );
+    assert_eq!(cx.debug_bounds("수량 +72%").unwrap(), qty);
+    cx.simulate_click(position, Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(
+        cx.debug_bounds("map-info-toggle-mods:모든 모드 (4)")
+            .unwrap(),
+        toggle
+    );
+}
+
+#[test]
 fn collapsing_a_scrolled_mixed_report_returns_to_the_top() {
     let mut app = TestAppContext::single();
     let [first, risky, info, safe] = modifiers();

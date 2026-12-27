@@ -76,6 +76,36 @@ fn published_notes_reach_the_open_tracker_and_cancel_a_hold() {
 }
 
 #[test]
+fn layout_shift_tracker_window_keeps_its_screen_origin_as_history_height_changes() {
+    let size = TrackerSize::default();
+    let client = PhysicalRect {
+        x: -1920,
+        y: -300,
+        width: 1920,
+        height: 1080,
+    };
+    for font in [14, 21, 48] {
+        let limits = panel_rect(client, font);
+        for measured in [0, 260, 315, 440, 1400, 260] {
+            size.height.set(measured);
+            let rect = size.fitted_rect(limits);
+            assert_eq!(
+                (rect.x, rect.y, rect.width),
+                (limits.x, limits.y, limits.width)
+            );
+            assert_eq!(
+                rect.height,
+                if measured == 0 {
+                    limits.height
+                } else {
+                    measured.min(limits.height)
+                }
+            );
+        }
+    }
+}
+
+#[test]
 fn tracker_size_requests_redraw_only_for_changed_limits() {
     let size = TrackerSize::default();
     let mut rect = PhysicalRect {
@@ -812,7 +842,8 @@ fn map_stats_tab_lists_every_saved_map_and_sorts_by_choice() {
     click(cx, "map-tracker-tab-maps");
     assert!(cx.debug_bounds("map-tracker-all").is_none());
     assert!(cx.debug_bounds("map-tracker-maps-header").is_some());
-    assert!(cx.debug_bounds("map-tracker-summary").is_none());
+    assert!(cx.debug_bounds("map-tracker-summary").is_some());
+    assert!(cx.debug_bounds("완료 0").is_some());
     assert!(cx.debug_bounds("누적 3종").is_some());
     assert!(cx.debug_bounds("6판").is_some());
     let order = |cx: &mut VisualTestContext, ids: [&str; 3]| {
@@ -851,6 +882,52 @@ fn map_stats_tab_lists_every_saved_map_and_sorts_by_choice() {
     assert!(cx.debug_bounds("완료된 맵 기록이 없습니다").is_some());
     click(cx, "map-tracker-tab-recent");
     assert!(cx.debug_bounds("map-tracker-deaths-only").is_some());
+}
+
+#[test]
+fn layout_shift_tracker_filter_preserves_short_history_with_day_headers() {
+    let mut app = TestAppContext::single();
+    let (view, cx) = open(
+        &mut app,
+        MapTrackerSnapshot {
+            recent_runs: vec![
+                MapRunRecord {
+                    started_at: "2026-12-19T22:31:00+09:00".into(),
+                    deaths: 1,
+                    ..completed_run()
+                },
+                MapRunRecord {
+                    started_at: "2026-12-18T14:59:00Z".into(),
+                    deaths: 0,
+                    ..completed_run()
+                },
+            ],
+            ..Default::default()
+        },
+    );
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.now = || SystemTime::UNIX_EPOCH + Duration::from_secs(1_797_688_800);
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    let targets = |cx: &mut VisualTestContext| {
+        [
+            "map-tracker-actions",
+            "map-tracker-panel",
+            "map-tracker-runs",
+        ]
+        .map(|id| cx.debug_bounds(id).unwrap())
+    };
+    let before = targets(cx);
+    assert!(cx.debug_bounds("어제").is_some());
+    click(cx, "map-tracker-deaths-only");
+    assert!(cx.debug_bounds("어제").is_none());
+    assert_eq!(targets(cx), before);
+    click(cx, "map-tracker-notes-only");
+    assert!(cx.debug_bounds("최근 0/2").is_some());
+    assert_eq!(targets(cx), before);
 }
 
 #[test]

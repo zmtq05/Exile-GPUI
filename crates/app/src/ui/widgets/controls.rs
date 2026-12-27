@@ -12,6 +12,19 @@ pub(crate) fn selected_label(el: Div, theme: &Theme) -> Div {
         .font_weight(FontWeight::SEMIBOLD)
 }
 
+/// 가장 긴 문구로 자리를 잡고, 상태에 따라 바뀌는 문구를 그 가운데 그린다.
+pub(crate) fn stable_label(reference: impl IntoElement, label: impl IntoElement) -> Div {
+    div()
+        .relative()
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .whitespace_nowrap()
+        .child(div().invisible().child(reference))
+        .child(div().absolute().child(label))
+}
+
 /// 부품이 놓인 바탕. 설정 창은 불투명하고, 오버레이의 면은 오버레이 불투명도를 따른다(R2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Surface {
@@ -389,6 +402,22 @@ pub(crate) fn filter_chip(
     filter_chip_content(label.into(), state, enabled, surface, theme, scale)
 }
 
+/// 제외할 수 있는 필터만 세 상태에서 빼기 기호의 자리를 비워 둔다.
+pub(crate) fn exclusion_chip(
+    label: impl Into<SharedString>,
+    state: ChipState,
+    theme: &Theme,
+    scale: f32,
+) -> Div {
+    let minus = icon(Icon::Minus, theme.px(12., scale))
+        .when(state != ChipState::Excluded, |minus| minus.invisible());
+    filter_chip_content(minus, state, true, Surface::Overlay, theme, scale)
+        .pl(theme.px(2., scale))
+        .pr(theme.px(7., scale))
+        .gap(theme.px(2., scale))
+        .child(label.into())
+}
+
 pub(crate) fn filter_chip_content(
     content: impl IntoElement,
     state: ChipState,
@@ -419,9 +448,6 @@ pub(crate) fn filter_chip_content(
             chip.font_weight(FontWeight::MEDIUM)
         })
         .whitespace_nowrap()
-        .when(state == ChipState::Excluded, |chip| {
-            chip.child(icon(Icon::Minus, theme.px(12., scale)))
-        })
         .child(content);
     chip_look(state, enabled, surface.fills(theme)).apply(chip)
 }
@@ -472,7 +498,7 @@ pub(crate) fn joined_cell(
         .px(theme.px(10., scale))
         .rounded(theme.radius(Radius::Key, scale))
         .whitespace_nowrap()
-        .when(selected, |cell| cell.font_weight(FontWeight::SEMIBOLD))
+        .font_weight(FontWeight::SEMIBOLD)
         .child(label.into());
     joined_look(selected, enabled, surface.fills(theme)).apply(cell)
 }
@@ -1088,6 +1114,17 @@ mod tests {
         let selected = joined_look(true, true, Surface::Settings.fills(&theme));
         assert_eq!(selected.rest.bg, theme.colors.accent);
         assert_eq!(selected.rest.text, theme.colors.on_accent);
+    }
+
+    #[test]
+    fn layout_shift_settings_segments_keep_their_font_metrics_when_selected() {
+        // GPUI 테스트 글꼴은 굵기를 무시하지만 Pretendard의 영문 글자 폭은 굵기에 따라 달라진다.
+        let theme = theme(100);
+        for label in ["Carbon", "Obsidian"] {
+            let mut off = joined_cell(label, false, true, Surface::Settings, &theme, 1.);
+            let mut on = joined_cell(label, true, true, Surface::Settings, &theme, 1.);
+            assert_eq!(off.style().text.font_weight, on.style().text.font_weight);
+        }
     }
 
     #[test]

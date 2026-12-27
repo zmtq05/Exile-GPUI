@@ -1548,6 +1548,17 @@ fn capture_ui() -> Result<()> {
                     (432, 440),
                     |_, _| MapTrackerView::new(fixtures::full_map_tracker()),
                     |_, cx| {
+                        // 실제 글꼴로 필터를 켜고 끌 때도 탭과 바닥줄이 제자리에 있어야 한다.
+                        let targets = |cx: &mut VisualTestContext| {
+                            ["map-tracker-tab-maps", "map-tracker-same-map", "map-tracker-actions"]
+                                .map(|id| cx.debug_bounds(id).unwrap())
+                        };
+                        let before = targets(cx);
+                        click(cx, "map-tracker-same-map");
+                        assert!(cx.debug_bounds("map-tracker-all").is_some());
+                        assert_eq!(targets(cx), before);
+                        click(cx, "map-tracker-all");
+                        assert_eq!(targets(cx), before);
                         let list = cx.debug_bounds("map-tracker-runs").unwrap();
                         cx.update(|window, cx| {
                             scroll_to_end(window, cx, list.center());

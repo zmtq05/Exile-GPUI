@@ -2811,6 +2811,44 @@ fn a_later_delete_or_a_reload_drops_the_deleted_string() {
 }
 
 #[test]
+fn layout_shift_search_tree_keeps_list_target_fixed_when_calibration_hides() {
+    let mut editor = Editor::open(Some(SOURCE));
+    editor.click("search-list-0");
+    let before = editor.bounds("search-list-0");
+    let count = editor.bounds("search-list-0-count");
+    for enabled in [false, true] {
+        editor.click("search-list-enabled");
+        assert_eq!(editor.shows("search-calibrate-0"), enabled);
+        assert_eq!(editor.bounds("search-list-0"), before);
+        assert_eq!(editor.bounds("search-list-0-count"), count);
+    }
+}
+
+#[test]
+fn layout_shift_search_tree_keeps_list_and_entry_targets_fixed_when_the_menu_moves() {
+    let mut editor = Editor::open(Some(SOURCE));
+    let rows = ["search-list-0", "search-entry-0", "search-entry-1"];
+    editor.click(rows[0]);
+    let targets = [
+        rows[0],
+        rows[1],
+        rows[2],
+        "search-list-0-count",
+        "search-list-0-entry-0-count",
+        "search-list-0-entry-1-count",
+        "search-calibrate-0",
+    ];
+    let before = targets.map(|id| editor.bounds(id));
+    for id in [rows[1], rows[2], rows[0]] {
+        editor.click(id);
+        let selected = editor.bounds(id);
+        let menu = editor.bounds("search-menu");
+        assert_eq!(menu.center().y, selected.center().y, "{id}");
+        assert_eq!(targets.map(|row| editor.bounds(row)), before, "{id}");
+    }
+}
+
+#[test]
 fn search_lists_and_items_have_one_menu_behind_the_more_button_and_a_right_click() {
     let items = |editor: &mut Editor| {
         let found = [
