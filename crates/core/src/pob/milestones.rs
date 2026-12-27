@@ -270,15 +270,21 @@ fn loadout_name(title: &str) -> &str {
 impl Pob {
     /// 스킬 세트를 쓰기 시작하는 레벨. PoE1은 짝인 트리마다 하나씩, PoE2는 제목에서 읽는다.
     fn skill_set_starts(&self, set: &SkillSet) -> impl Iterator<Item = u32> {
+        self.skill_set_starts_through(set, u32::MAX)
+    }
+
+    fn skill_set_starts_through(&self, set: &SkillSet, level: u32) -> impl Iterator<Item = u32> {
         let (specs, title) = match self.game {
             Game::Poe1 => (self.specs.as_slice(), None),
             Game::Poe2 => (&[][..], title_level(set.title.trim())),
         };
         specs
             .iter()
-            .filter(|spec| same_loadout(&spec.title, &set.title))
-            .filter_map(|spec| spec.start_level)
-            .chain(title)
+            .filter_map(move |spec| {
+                let start = spec.start_level?;
+                (start <= level && same_loadout(&spec.title, &set.title)).then_some(start)
+            })
+            .chain(title.filter(|&start| start <= level))
     }
 
     /// 같은 세트를 나중에 다시 쓰더라도 설정에는 첫 시작 레벨을 표시한다.
@@ -312,23 +318,43 @@ impl Pob {
         tree_selection: &'a [bool],
         skill_selection: &'a [bool],
     ) -> LevelMilestones<'a> {
-        let mut groups = Vec::new();
-        for (start, label) in self.group_starts(skill_selection) {
-            if start == level && !groups.contains(&label) {
-                groups.push(label);
-            }
-        }
-        LevelMilestones {
+        let mut milestones = LevelMilestones {
             trees: checked(&self.specs, tree_selection)
                 .filter(|(_, spec)| spec.start_level == Some(level))
                 .map(|(index, spec)| (index, spec.title.trim()))
                 .collect(),
-            skill_sets: checked(&self.skill_sets, skill_selection)
+            ..LevelMilestones::default()
+        };
+        let mut sets = checked(&self.skill_sets, skill_selection).peekable();
+        if sets.peek().is_none() {
+            return milestones;
+        }
+        if self.game == Game::Poe1 {
+            // 선택하지 않은 트리도 스킬 세트의 시작 레벨을 정한다.
+            let titles: Vec<_> = self
+                .specs
+                .iter()
+                .filter(|spec| spec.start_level == Some(level))
+                .map(|spec| spec.title.as_str())
+                .collect();
+            if !titles.is_empty() {
+                milestones.skill_sets = sets
+                    .filter(|(_, set)| titles.iter().any(|title| same_loadout(title, &set.title)))
+                    .map(|(index, set)| (index, set.title.trim()))
+                    .collect();
+            }
+        } else {
+            milestones.skill_sets = sets
                 .filter(|(_, set)| self.skill_set_starts(set).any(|start| start == level))
                 .map(|(index, set)| (index, set.title.trim()))
-                .collect(),
-            groups,
+                .collect();
+            for (start, label) in self.group_starts(skill_selection) {
+                if start == level && !milestones.groups.contains(&label) {
+                    milestones.groups.push(label);
+                }
+            }
         }
+        milestones
     }
 
     /// Document index of the checked tree in use at `level`: the latest that starts at or below it.
@@ -341,9 +367,12 @@ impl Pob {
 
     /// Document index of the checked skill set in use at `level`, like [`Self::tree_for_level`].
     pub fn skill_set_for_level(&self, level: u32, skill_selection: &[bool]) -> Option<usize> {
+        if skill_selection.len() == self.skill_sets.len() && !skill_selection.contains(&true) {
+            return None;
+        }
         latest_started(
             checked(&self.skill_sets, skill_selection)
-                .map(|(index, set)| (index, self.skill_set_start_at(set, level))),
+                .map(|(index, set)| (index, self.skill_set_starts_through(set, level).max())),
             level,
         )
     }
