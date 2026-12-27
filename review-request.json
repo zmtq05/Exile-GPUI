@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "fa150ea5e6ea79e37bf8bd87a430fcff",
+  "request_id": "5255a4c3e5d794ff1d1dda1c31a95986",
   "pr_number": 417,
-  "head_sha": "06b911d6485f0bb4ac4052154c59f112a3a8b702",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `06b911d`\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다. 기존 픽셀 처리 결과가 유지되는 것을 확인했습니다. 합성 벤치마크 속도 향상 배수는 독립 재현하지 않았습니다.",
+  "head_sha": "8c67db7651a7f7d3f4e6ab6a1d53852055b721e7",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `8c67db7`\n\nmain 반영 이후에도 기존 변경이 유지되는 것을 확인했습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
   "comments": []
 }
