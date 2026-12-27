@@ -243,14 +243,6 @@ pub(super) const MENU_EDGE_MARGIN: f32 = 8.;
 pub(super) const PREVIEW_DARK: Rgba = color(0x3A3D43);
 pub(super) const PREVIEW_LIGHT: Rgba = color(0xF2F2F2);
 
-/// 상류 시세 흐름 막대: 마지막 날, 오름, 내림.
-pub const STASH_TREND_LAST: Rgba = color(0xB266FF);
-pub const STASH_TREND_UP: Rgba = color(0x00FF00);
-pub const STASH_TREND_DOWN: Rgba = color(0xFF0000);
-pub const STASH_WHITE: Rgba = color(0xFFFFFF);
-/// 시세 없는 칸의 흐린 회색 배지: 바탕과 글자.
-pub const STASH_NO_PRICE_FILL: Rgba = color(0x5A5A5A);
-pub const STASH_NO_PRICE_TEXT: Rgba = color(0xD0D0D0);
 /// 원본 Exile-UI의 빠른 메모처럼 흰 바탕에 빨간 글자.
 /// 메모에서 바로 고르는 글자색. 검은 바탕에서 읽히는 밝기로 골랐다.
 pub const NOTE_TEXT_COLORS: [u32; 8] = [
@@ -470,7 +462,7 @@ impl Theme {
         )
     }
 
-    /// 기록 목록과 바닥줄에서만 원래 글자색을 읽을 수 있는 불투명도를 확보한다.
+    /// 맵 기록과 보관함 상세에서 뒤쪽의 숫자와 글자가 섞이지 않도록 불투명도를 확보한다.
     pub(super) fn history_surface(&self) -> (Self, Rgba) {
         let base = self.background();
         if base.a >= 0.88 {

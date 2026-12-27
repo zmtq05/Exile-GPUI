@@ -2797,20 +2797,23 @@ fn reward_rows() -> Vec<PricedRow> {
 
 /// 화폐 탭을 흉내 낸 장면. 좌표는 900×1080 창 기준이다.
 fn stash_frame() -> Frame {
+    use exile_core::stash_ninja::{trend_labels, trend_summary};
+
+    let trend = vec![-8., -3., 2., 12., 9., 7., 4.6];
     let badges = (0..24)
         .map(|index| Badge {
             x: 60 + (index % 6) * 72,
             y: 190 + (index / 6) * 72,
             width: 62,
             text: match index % 6 {
-                0 => "1.2".into(),
-                1 => "135".into(),
-                2 => "-12.5".into(),
-                3 => "12345.6".into(),
-                4 => "–".into(),
-                _ => "0.02".into(),
+                0 => "1.20 ".into(),
+                1 => "135.0 ".into(),
+                2 => "12.5 ".into(),
+                3 => "24.0 ".into(),
+                4 => "– ".into(),
+                _ => "0.02 ".into(),
             },
-            bookmarked: index % 11 == 3,
+            bookmarked: index % 6 == 3,
             missing: index % 6 == 4,
         })
         .collect();
@@ -2829,8 +2832,8 @@ fn stash_frame() -> Frame {
         .map(|(index, unit)| ProfileCell {
             number: index + 1,
             unit,
-            top: (index == 0).then_some(100.),
-            bot: (index == 0).then_some(1.),
+            top: (index == 0).then_some(180.),
+            bot: (index == 0).then_some(0.01),
             active: index == 0,
         })
         .collect();
@@ -2848,18 +2851,18 @@ fn stash_frame() -> Frame {
         profiles,
         league,
         detail: Some(Detail {
-            x: 520,
-            y: 330,
-            name: "견본 오브".into(),
+            x: 194,
+            y: 334,
+            name: "완벽한 제왕의 오브".into(),
             values: vec![
-                (Unit::Chaos, "135".into()),
-                (Unit::Divine, "0.9".into()),
-                (Unit::Trend, "+4".into()),
+                (Unit::Chaos, "135.00 ".into()),
+                (Unit::Exalted, "45.00 ".into()),
+                (Unit::Divine, "0.90 ".into()),
             ],
-            trend: vec![-8., -3., 2., 6., 4., 9., 12.],
-            labels: ["+12%".into(), "+12%".into(), "-8%".into()],
+            labels: trend_labels(trend_summary(&trend)),
+            trend,
             missing: None,
-            hint: Some("견본 안내".into()),
+            hint: None,
         }),
         bookmarks: Some(BookmarkPanel {
             x: 20,
@@ -2867,26 +2870,26 @@ fn stash_frame() -> Frame {
             width: 300,
             set: 1,
             rows: [
-                row(3, "견본 오브", "405", false),
-                row(12, "견본 조각", "288", true),
+                row(3, "완벽한 제왕의 오브", "405 ", true),
+                row(12, "상위 철 룬", "288 ", false),
             ]
             .into(),
             price_width: 80,
-            total: Some("693".into()),
+            total: Some("693 ".into()),
             regex: Some(Rect {
                 x: 160,
-                y: 957,
+                y: 935,
                 width: 80,
-                height: 22,
+                height: 17,
             }),
         }),
         profile_bar: (333, 777),
         profile_column: 66,
         font: 16.,
         text_color: 0x000000,
-        fill_color: 0x00FF00,
+        fill_color: 0x00CC00,
         bookmark_text_color: 0x000000,
-        bookmark_fill_color: 0xFFFF00,
+        bookmark_fill_color: 0x00CCCC,
     }
 }
 

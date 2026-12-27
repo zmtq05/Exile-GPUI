@@ -1,7 +1,7 @@
 //! 창고 시세 오버레이: 게임 창 전체를 덮는 클릭 통과 창에 배지, 하위 탭 버튼, 프로필 막대,
 //! 리그 줄, 커서 아래 아이템의 시세 상자를 그린다(상류 `Stash`, `Stash_PriceInfo`).
 
-use super::{icon_set::IconSet, text_input::TextInputClipboard, theme};
+use super::{icon_set::IconSet, text_input::TextInputClipboard, theme, widgets};
 use crate::{
     overlay::{OverlayWindow, WindowTheme, open_hidden_overlay, try_initial_show},
     poe_ninja,
@@ -120,21 +120,30 @@ impl View {
         x: i32,
         y: i32,
         w: i32,
-        background: Rgba,
+        theme: &theme::Theme,
     ) -> AnyElement {
         let f = &self.frame;
+        let background = theme.background();
+        let colors = &theme.colors;
+        let outline = if cell.active {
+            colors.accent_border
+        } else {
+            colors.line_strong
+        };
         let (text, fill) = if cell.active {
             (rgb(f.text_color), rgb(f.fill_color))
         } else {
-            (theme::STASH_WHITE, background)
+            (colors.text, theme.tint(colors.accent, 0.06))
         };
         let limit = |value: Option<f64>| {
             value.map(|v| {
                 div()
                     .px(self.px(2))
+                    .line_height(self.px(f.small_line()))
+                    .rounded(theme.radius(theme::Radius::Key, self.scale))
                     .bg(background)
                     .border(theme::border_width(self.scale))
-                    .border_color(theme::STASH_WHITE)
+                    .border_color(colors.line_strong)
                     .child(format!("{v}"))
             })
         };
@@ -157,6 +166,7 @@ impl View {
             .child(
                 div()
                     .h(self.px(f.line()))
+                    .rounded_t(theme.radius(theme::Radius::Control, self.scale))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -166,7 +176,7 @@ impl View {
                     })
                     .text_color(text)
                     .border(theme::border_width(self.scale))
-                    .border_color(theme::STASH_WHITE)
+                    .border_color(outline)
                     .font_weight(FontWeight::BOLD)
                     .text_size(self.text(f.font))
                     .child(cell.number.to_string()),
@@ -175,13 +185,14 @@ impl View {
                 div()
                     .relative()
                     .h(self.px(w))
+                    .rounded_b(theme.radius(theme::Radius::Control, self.scale))
                     .flex()
                     .flex_col()
                     .justify_between()
                     .items_start()
                     .bg(background)
                     .border(theme::border_width(self.scale))
-                    .border_color(theme::STASH_WHITE)
+                    .border_color(outline)
                     .text_size(self.text(f.small_font()))
                     .children(icon.map(|icon| {
                         div()
@@ -202,89 +213,97 @@ impl View {
     }
 
     fn detail(&self, icons: Option<&IconSet>, d: &Detail, theme: &theme::Theme) -> AnyElement {
-        let background = theme.background();
         let f = &self.frame;
         let pad = (f.font * 0.6).round() as i32;
+        let gap = self.px(pad / 2);
         let row = f.line();
-        let values = div()
-            .flex()
-            .flex_col()
-            .children(d.values.iter().map(|(unit, text)| {
-                div()
-                    .h(self.px(row))
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .gap(self.px(pad / 2))
-                    .child(text.clone())
-                    .child(
-                        div()
-                            .text_color(theme.colors.muted_text)
-                            .child(self.unit(icons, *unit, row)),
-                    )
-            }));
+        let small = self.px(f.small_line());
+        let colors = &theme.colors;
         let mut body = div()
+            .debug_selector(|| "stash-values".into())
             .flex()
+            .items_center()
             .gap(self.px(pad))
-            .p(self.px(pad))
-            .bg(background)
-            .border(theme::border_width(self.scale))
-            .border_color(theme::STASH_WHITE)
-            .child(values)
-            .when_some(d.missing, |body, missing| {
-                body.child(no_price_text(missing, f.league.failed))
+            .when_some(d.missing, |body, reason| {
+                body.text_color(colors.muted_text)
+                    .child(no_price_text(reason, f.league.failed))
             });
-        if !d.trend.is_empty() {
-            let height = row * d.values.len() as i32 - pad;
-            body = body
-                .child(self.sparkline(&d.trend, height.max(row), pad))
-                .child(
-                    div().flex().flex_col().justify_between().children(
-                        d.labels
-                            .iter()
-                            .zip([
-                                theme::STASH_TREND_UP,
-                                theme::STASH_TREND_LAST,
-                                theme::STASH_TREND_DOWN,
-                            ])
-                            .map(|(label, color)| div().text_color(color).child(label.clone())),
-                    ),
-                );
+        if !d.values.is_empty() {
+            let column = || div().flex().flex_col();
+            let amounts = column().items_end().children(
+                d.values
+                    .iter()
+                    .map(|(_, text)| div().h(self.px(row)).child(text.trim_end().to_owned())),
+            );
+            let units = column()
+                .items_center()
+                .text_color(colors.muted_text)
+                .children(d.values.iter().map(|(unit, _)| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .h(self.px(row))
+                        .child(self.unit(icons, *unit, row))
+                }));
+            body = body.child(div().flex().gap(gap).child(amounts).child(units));
         }
-        div()
+        if !d.trend.is_empty() {
+            let height = (row * d.values.len() as i32).max(f.small_line() * 3);
+            let labels = div()
+                .flex()
+                .flex_col()
+                .items_end()
+                .justify_between()
+                .h(self.px(height))
+                .text_size(self.text(f.small_font()))
+                .line_height(small)
+                .children(
+                    d.labels
+                        .iter()
+                        .zip([colors.faster_text, colors.positive_text, colors.danger_text])
+                        .map(|(label, color)| {
+                            div().h(small).text_color(color).child(label.clone())
+                        }),
+                );
+            body = body
+                .child(self.sparkline(&d.trend, height - pad, pad, theme))
+                .child(labels);
+        }
+        let caption = || {
+            div()
+                .text_size(self.text(f.small_font()))
+                .line_height(small)
+        };
+        widgets::panel_frame(theme, self.scale)
+            .debug_selector(|| "stash-detail".into())
             .absolute()
             .left(self.px(d.x))
             .top(self.px(d.y))
-            .flex()
-            .flex_col()
-            .text_color(theme::STASH_WHITE)
+            .px(self.px(pad))
+            .py(self.px(pad * 2 / 3))
+            .gap(gap)
             .text_size(self.text(f.font))
-            .child(body)
+            .line_height(self.px(row))
+            .whitespace_nowrap()
             .child(
-                div()
-                    .flex()
-                    .justify_center()
-                    .bg(background)
-                    .border(theme::border_width(self.scale))
-                    .border_color(theme::STASH_WHITE)
-                    .text_size(self.text(f.small_font()))
+                caption()
+                    .debug_selector(|| "stash-name".into())
+                    .font_weight(FontWeight::SEMIBOLD)
                     .child(d.name.clone()),
             )
+            .child(div().h(theme::border_width(self.scale)).bg(colors.line))
+            .child(body)
             .children(d.hint.clone().map(|hint| {
-                div()
-                    .flex()
-                    .justify_center()
-                    .px(self.px(pad))
-                    .bg(background)
-                    .text_color(theme.colors.muted_text)
-                    .text_size(self.text(f.small_font()))
+                caption()
+                    .debug_selector(|| "stash-hint".into())
+                    .text_color(colors.muted_text)
                     .child(hint)
             }))
             .into_any_element()
     }
 
-    /// 상류 `Stash_PriceHistory`: 가운데 흰 선 위아래로 변동률 막대를 그린다.
-    fn sparkline(&self, data: &[f64], height: i32, slice: i32) -> AnyElement {
+    /// 상류 `Stash_PriceHistory`: 가운데 기준선 위아래로 변동률 막대를 그린다.
+    fn sparkline(&self, data: &[f64], height: i32, slice: i32, theme: &theme::Theme) -> AnyElement {
         let max = data.iter().fold(0f64, |m, v| m.max(v.abs())).max(1.);
         let half = height / 2;
         let scaled = f64::from(half) / max;
@@ -292,18 +311,18 @@ impl View {
         let bar = |i: usize, value: f64| -> AnyElement {
             let h = (value.abs() * scaled).round() as i32;
             let color: Rgba = if i == last {
-                theme::STASH_TREND_LAST
+                theme.colors.positive_text
             } else if value >= 0. {
-                theme::STASH_TREND_UP
+                theme.colors.faster_text
             } else {
-                theme::STASH_TREND_DOWN
+                theme.colors.danger_text
             };
             let top = if value < 0. { half + 1 } else { half - h };
             div()
                 .absolute()
                 .left(self.px(i as i32 * slice))
                 .top(self.px(top))
-                .w(self.px(slice))
+                .w(self.px(slice - (slice / 5).max(1)))
                 .h(self.px(h))
                 .bg(color)
                 .into_any_element()
@@ -316,10 +335,10 @@ impl View {
                 div()
                     .absolute()
                     .left_0()
-                    .top(self.px(half - 1))
+                    .top(self.px(half))
                     .w_full()
-                    .h(self.px(2))
-                    .bg(theme::STASH_WHITE),
+                    .h(theme::border_width(self.scale))
+                    .bg(theme.colors.line_strong),
             )
             .children(data.iter().enumerate().map(|(i, &v)| bar(i, v)))
             .into_any_element()
@@ -332,6 +351,7 @@ impl Render for View {
             .global::<theme::Theme>()
             .for_overlay(OverlayKind::PriceCheck);
         let background = theme.background();
+        let colors = &theme.colors;
         let font = theme.font();
         let icons = cx.try_global::<IconSet>();
         let f = &self.frame;
@@ -341,14 +361,19 @@ impl Render for View {
         let mut root = div()
             .size_full()
             .relative()
-            .text_color(theme::STASH_WHITE)
-            .text_size(self.text(f.small_font()));
+            .text_color(colors.text)
+            .text_size(self.text(f.small_font()))
+            .line_height(self.px(small));
         for b in &f.buttons {
             let inset = 4.min(b.width.min(b.height) / 4);
             root = root.child(
                 // 상류처럼 테두리 띠만 칠해 게임의 하위 탭 그림과 글자를 가리지 않는다.
                 self.boxed(b.x, b.y, b.width, b.height)
-                    .border_color(theme::STASH_WHITE)
+                    .border_color(if b.active {
+                        colors.accent_border
+                    } else {
+                        colors.line_strong
+                    })
                     .child(
                         div()
                             .size_full()
@@ -365,7 +390,7 @@ impl Render for View {
                                 div()
                                     .size_full()
                                     .border(theme::border_width(self.scale))
-                                    .border_color(theme::STASH_WHITE),
+                                    .border_color(colors.line_strong),
                             ),
                     ),
             );
@@ -374,13 +399,22 @@ impl Render for View {
             let (text, fill) = if b.bookmarked {
                 (rgb(f.bookmark_text_color), rgb(f.bookmark_fill_color))
             } else if b.missing {
-                (theme::STASH_NO_PRICE_TEXT, theme::STASH_NO_PRICE_FILL)
+                (colors.muted_text, background)
             } else {
                 (rgb(f.text_color), rgb(f.fill_color))
             };
+            // 아이템 칸은 정사각형이거나 세로로 길다. 큰 글씨도 칸 아랫변에 맞춘다.
+            let height = small.min(b.width);
+            let font_size = f.small_font() * height as f32 / small as f32;
             root = root.child(
-                self.boxed(b.x, b.y, b.width, small)
-                    .border_color(theme.colors.background)
+                self.boxed(b.x, b.y + small - height, b.width, height)
+                    .line_height(self.px(height))
+                    .rounded(theme.radius(theme::Radius::Key, self.scale))
+                    .border_color(if b.missing {
+                        colors.line_strong
+                    } else {
+                        colors.background
+                    })
                     .bg(Rgba {
                         a: background.a,
                         ..fill
@@ -392,7 +426,7 @@ impl Render for View {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_size(Self::fit_font(
-                        self.text(self.frame.small_font()),
+                        self.text(font_size),
                         self.scale,
                         &b.text,
                         b.width,
@@ -409,7 +443,7 @@ impl Render for View {
                 bar_x + i as i32 * column,
                 bar_y,
                 column,
-                background,
+                &theme,
             ));
         }
         root = root.child(
@@ -417,23 +451,27 @@ impl Render for View {
                 .absolute()
                 .left(self.px(bar_x))
                 .top(self.px(bar_y + f.line() + column))
-                .px(self.px(4))
+                .px(self.px(6))
+                .rounded(theme.radius(theme::Radius::Key, self.scale))
+                .line_height(self.px(f.line()))
                 .bg(background)
                 .border(theme::border_width(self.scale))
-                .border_color(theme::STASH_WHITE)
+                .border_color(colors.line_strong)
                 .text_color(if f.league.failed {
                     theme.colors.warning_text
                 } else {
-                    theme::STASH_WHITE
+                    colors.muted_text
                 })
                 .text_size(self.text(f.font))
                 .child(f.league.text.clone()),
         );
         if let Some(panel) = &f.bookmarks {
-            root = root.children(self.bookmarks(panel, background, font, window));
+            root = root.children(self.bookmarks(panel, &theme, font, window));
         }
         if let Some(detail) = &f.detail {
-            root = root.child(self.detail(icons, detail, &theme));
+            // 상세 뒤로 인접한 칸의 숫자가 비치면 두 가격을 구별하기 어렵다.
+            let (detail_theme, _) = theme.history_surface();
+            root = root.child(self.detail(icons, detail, &detail_theme));
         }
         root
     }
@@ -444,15 +482,17 @@ impl View {
     fn bookmarks(
         &self,
         p: &BookmarkPanel,
-        background: Rgba,
+        theme: &theme::Theme,
         font: gpui::Font,
         window: &Window,
     ) -> Vec<AnyElement> {
         let f = &self.frame;
+        let background = theme.background();
+        let colors = &theme.colors;
         let row = f.small_line();
         let cell = |x: i32, y: i32, w: i32| {
             self.boxed(x, y, w, row)
-                .border_color(theme::STASH_WHITE)
+                .border_color(colors.line)
                 .bg(background)
                 .flex()
                 .items_center()
@@ -461,8 +501,9 @@ impl View {
         };
         let mut out = vec![
             self.boxed(p.x, p.y, p.width, f.line())
-                .border_color(theme::STASH_WHITE)
-                .bg(background)
+                .border_color(colors.line_strong)
+                .rounded_t(theme.radius(theme::Radius::Control, self.scale))
+                .bg(theme.tint(colors.accent, 0.06))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -518,7 +559,7 @@ impl View {
         if self.on_copied.is_none()
             && let Some(button) = self.button()
         {
-            out.push(button.element(background, font, window, true));
+            out.push(button.element(theme, window, true));
         }
         out
     }
@@ -548,13 +589,7 @@ struct RegexButton {
 }
 
 impl RegexButton {
-    fn element(
-        &self,
-        background: Rgba,
-        font: gpui::Font,
-        window: &Window,
-        inline: bool,
-    ) -> AnyElement {
+    fn element(&self, theme: &theme::Theme, window: &Window, inline: bool) -> AnyElement {
         let r = self.rect;
         let logical = |v: i32| px(v as f32 / self.scale);
         let size = View::fit_font(
@@ -562,11 +597,11 @@ impl RegexButton {
             self.scale,
             crate::copy::feature::REGEX,
             r.width,
-            font,
+            theme.font(),
             window,
         );
         let hover = Rgba {
-            a: background.a,
+            a: theme.background().a,
             ..self.fill
         };
         let text = self.text;
@@ -578,9 +613,10 @@ impl RegexButton {
             .w(logical(r.width))
             .h(logical(r.height))
             .border(theme::border_width(self.scale))
-            .border_color(theme::STASH_WHITE)
-            .bg(background)
-            .text_color(theme::STASH_WHITE)
+            .border_color(theme.colors.line_strong)
+            .rounded(theme.radius(theme::Radius::Key, self.scale))
+            .bg(theme.background())
+            .text_color(theme.colors.accent_text)
             .flex()
             .items_center()
             .justify_center()
@@ -626,7 +662,7 @@ impl Render for RegexButton {
         let theme = cx
             .global::<theme::Theme>()
             .for_overlay(OverlayKind::PriceCheck);
-        self.element(theme.background(), theme.font(), window, false)
+        self.element(&theme, window, false)
     }
 }
 
@@ -899,6 +935,114 @@ fn sub_tab_buttons_leave_their_middle_unpainted() {
         assert!(painted(x - 24.), "테두리 띠");
         assert!(!painted(x), "가운데");
     }
+}
+
+#[cfg(test)]
+#[gpui::test]
+fn stash_detail_keeps_the_name_and_hint_inside_one_panel(app: &mut gpui::TestAppContext) {
+    use exile_core::settings::{DisplaySettings, ThemePreset};
+    for (preset, scale, font) in [
+        (ThemePreset::Carbon, 1., 16.),
+        (ThemePreset::Obsidian, 1.5, 48.),
+        (ThemePreset::Carbon, 2., 8.),
+    ] {
+        let theme = theme::Theme::new(
+            theme::FONT_FAMILY.into(),
+            &DisplaySettings {
+                theme_preset: preset,
+                ..Default::default()
+            },
+        );
+        app.update(|cx| cx.set_global(theme.clone()));
+        let theme = theme.for_overlay(OverlayKind::PriceCheck);
+        let frame = Frame {
+            font,
+            bookmarks: None,
+            detail: Some(Detail {
+                x: 12,
+                y: 24,
+                name: "분노의 에센스".into(),
+                values: vec![(Unit::Chaos, "135 ".into()), (Unit::Divine, "0.90 ".into())],
+                trend: vec![-8., 12., 3.],
+                labels: ["12.0%".into(), "3.0%".into(), "-8.0%".into()],
+                missing: None,
+                hint: Some("` 길게: 효과 표".into()),
+            }),
+            ..test_frame()
+        };
+        let small = frame.small_line() as f32;
+        let (_, cx) = app.add_window_view(|_, _| View {
+            frame,
+            scale,
+            on_copied: None,
+        });
+        cx.simulate_scale_factor_change(scale);
+        cx.simulate_resize(gpui::size(px(960.), px(540.)));
+        cx.run_until_parked();
+        let panel = cx.debug_bounds("stash-detail").unwrap();
+        let title = cx.debug_bounds("stash-name").unwrap();
+        let prices = cx.debug_bounds("stash-values").unwrap();
+        let hint = cx.debug_bounds("stash-hint").unwrap();
+        assert_eq!(panel.origin, gpui::point(px(12. / scale), px(24. / scale)));
+        assert!(panel.top() < title.top() && title.bottom() <= prices.top());
+        assert!(prices.bottom() <= hint.top() && hint.bottom() < panel.bottom());
+        assert!(title.size.height >= px((small - 1.) / scale));
+        cx.update(|window, _| {
+            assert!(window.painted_quads().iter().any(|q| {
+                q.bounds == panel.scale(scale)
+                    && q.border_color == gpui::Hsla::from(theme.colors.line_strong)
+                    && q.corner_radii.top_left.0
+                        == f32::from(theme.radius(theme::Radius::Card, scale)) * scale
+            }));
+        });
+    }
+}
+
+#[cfg(test)]
+#[gpui::test]
+fn large_stash_prices_stay_within_adjacent_slots(app: &mut gpui::TestAppContext) {
+    use exile_core::stash_ninja::view::Badge;
+    theme::install_test_theme(app, theme::FONT_FAMILY, 14);
+    let mut frame = Frame {
+        font: 48.,
+        bookmarks: None,
+        fill_color: 0x244e72,
+        bookmark_fill_color: 0xffc670,
+        ..test_frame()
+    };
+    let line = frame.small_line();
+    frame.badges = [105, 138]
+        .into_iter()
+        .map(|top| Badge {
+            x: 60,
+            y: top + 30 - line,
+            width: 30,
+            text: "12.5 ".into(),
+            bookmarked: top == 138,
+            missing: false,
+        })
+        .collect();
+    let (_, cx) = app.add_window_view(|_, _| View {
+        frame,
+        scale: 1.,
+        on_copied: None,
+    });
+    cx.simulate_scale_factor_change(1.);
+    cx.run_until_parked();
+    cx.update(|window, _| {
+        for (top, rgb) in [(105., 0x244e72), (138., 0xffc670)] {
+            let quads = window.painted_quads();
+            let price = quads
+                .iter()
+                .find(|q| q.bounds.left().0 == 60. && q.bounds.top().0 == top)
+                .expect("시세 배지는 칸의 윗변을 넘지 않는다");
+            assert_eq!(price.bounds.bottom().0, top + 30.);
+            assert_eq!(
+                price.background.as_solid(),
+                Some(gpui::Hsla::from(gpui::rgb(rgb)))
+            );
+        }
+    });
 }
 
 #[cfg(test)]
