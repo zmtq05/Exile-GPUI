@@ -392,23 +392,28 @@ fn capture_ui() -> Result<()> {
         });
         let mut large = base.clone();
         large.ui.font_size = 48;
-        let large_settings = cx.new(|_| {
-            SettingsStore::new(
-                large,
-                home.path().join("settings.toml"),
-                search_list.clone(),
-                |_| Ok(()),
-            )
-        });
         let mut obsidian = base.clone();
         obsidian.ui.theme_preset = ThemePreset::Obsidian;
-        let obsidian_settings = cx.new(|_| {
-            SettingsStore::new(
-                obsidian,
-                home.path().join("settings.toml"),
-                search_list.clone(),
-                |_| Ok(()),
-            )
+        let mut translucent = base.clone();
+        translucent.ui.overlay_opacity = 60;
+        let mut custom = base.clone();
+        let tracker = exile_core::settings::OverlayKind::MapTracker;
+        custom.ui.overlay_opacities.set(tracker, Some(77));
+        custom.ui.overlay_font_sizes.set(tracker, Some(22));
+        let [
+            large_settings,
+            obsidian_settings,
+            translucent_settings,
+            custom_settings,
+        ] = [large, obsidian, translucent, custom].map(|values| {
+            cx.new(|_| {
+                SettingsStore::new(
+                    values,
+                    home.path().join("settings.toml"),
+                    search_list.clone(),
+                    |_| Ok(()),
+                )
+            })
         });
         let settings = cx.new(|_| {
             SettingsStore::new(base, home.path().join("settings.toml"), search_list, |_| {
@@ -476,21 +481,26 @@ fn capture_ui() -> Result<()> {
                         .await;
                 }
             }
-            gallery
-                .shot(cx, "settings-obsidian", settings_size, |window, cx| {
-                    let ui = &obsidian_settings.read(cx).live().ui;
-                    let obsidian_theme = Theme::new(default_theme.font_family.clone(), ui);
-                    cx.set_global(obsidian_theme);
-                    SettingsWindow::new(
-                        obsidian_settings,
-                        model.clone(),
-                        fonts.clone(),
-                        SettingsSection::General,
-                        window,
-                        cx,
-                    )
-                })
-                .await;
+            for (name, store) in [
+                ("settings-obsidian", obsidian_settings),
+                ("settings-home-60", translucent_settings),
+                ("settings-home-override", custom_settings),
+            ] {
+                gallery
+                    .shot(cx, name, settings_size, |window, cx| {
+                        let theme = Theme::new(default_theme.font_family.clone(), &store.read(cx).live().ui);
+                        cx.set_global(theme);
+                        SettingsWindow::new(
+                            store,
+                            model.clone(),
+                            fonts.clone(),
+                            SettingsSection::General,
+                            window,
+                            cx,
+                        )
+                    })
+                    .await;
+            }
             let laptop = exile_core::geometry::PhysicalRect {
                 x: 0,
                 y: 0,
@@ -498,9 +508,10 @@ fn capture_ui() -> Result<()> {
                 height: 768,
             };
             let large_rect = settings_rect(laptop, SettingsWindow::content_size(48), None);
-            for (name, at_end) in [
-                ("settings-home-48px-1366", false),
-                ("settings-home-end-48px-1366", true),
+            for (name, target) in [
+                ("settings-home-48px-1366", None),
+                ("settings-home-preview-48px-1366", Some("settings-map-preview")),
+                ("settings-home-end-48px-1366", Some("settings-window-add")),
             ] {
                 gallery
                     .interactive_shot(
@@ -521,8 +532,19 @@ fn capture_ui() -> Result<()> {
                             )
                         },
                         move |_, cx| {
-                            if at_end {
-                                scroll_down(cx);
+                            if let Some(selector) = target {
+                                let page = cx.debug_bounds("settings-content-scrollbar").unwrap();
+                                let at = cx.debug_bounds(selector).unwrap().center();
+                                cx.update(|window, cx| {
+                                    window.dispatch_event(
+                                        PlatformInput::Scroll(ScrollEvent {
+                                            position: point(at.x, page.center().y),
+                                            delta: ScrollDelta::Pixels(point(px(0.), page.center().y - at.y)),
+                                            ..Default::default()
+                                        }),
+                                        cx,
+                                    );
+                                });
                             }
                         },
                     )

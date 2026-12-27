@@ -235,6 +235,10 @@ pub(super) const MENU_WIDTH: f32 = 248.;
 /// 설정 줄의 이름 입력칸과 거기서 뜨는 목록.
 pub(crate) const SETTINGS_FIELD_WIDTH: f32 = 220.;
 pub(super) const MENU_EDGE_MARGIN: f32 = 8.;
+/// 불투명도 미리보기에서 게임의 어두운 장면과 밝은 장면을 나타낸다.
+pub(super) const PREVIEW_DARK: Rgba = color(0x3A3D42);
+pub(super) const PREVIEW_LIGHT: Rgba = color(0xF1F1F1);
+
 /// 상류 시세 흐름 막대: 마지막 날, 오름, 내림.
 pub const STASH_TREND_LAST: Rgba = color(0xB266FF);
 pub const STASH_TREND_UP: Rgba = color(0x00FF00);

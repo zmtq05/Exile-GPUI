@@ -54,6 +54,7 @@ mod messages;
 mod note_editor;
 mod page_hold;
 mod persistence;
+mod preview;
 mod qol;
 mod quick_note_form;
 mod sections;

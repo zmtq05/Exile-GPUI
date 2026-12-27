@@ -561,7 +561,11 @@ impl SettingsWindow {
             (FinderHome::Opacity, opacity),
         ]
         .map(|(home, row)| row.children(self.reveal_anchor(RevealTarget::Home(home))));
-        widgets::settings_section("표시", rows, theme, scale)
+        let controls = widgets::settings_card(theme, scale)
+            .px(theme.px(14., scale))
+            .py(theme.px(9., scale))
+            .children(rows);
+        super::preview::display_card(self.game(), controls, window, theme, scale)
             .debug_selector(|| "settings-display-card".into())
     }
 

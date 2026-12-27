@@ -7,6 +7,7 @@ mod home;
 mod hotkeys_and_macros;
 mod maps_and_presets;
 pub(super) mod navigation;
+mod preview;
 mod search_and_menus;
 mod sections_and_guide;
 mod stash_ninja;

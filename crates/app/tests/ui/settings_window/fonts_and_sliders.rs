@@ -52,7 +52,7 @@ fn theme_preset_click_repaints_and_saves_without_closing_settings() {
 }
 
 #[test]
-fn the_opacity_stepper_works_on_the_click_that_ends_a_composition() {
+fn the_opacity_slider_works_on_the_click_that_ends_a_composition() {
     let (mut opened, _dir) = open(live("Gulim", 14));
     opened.click("settings-size-input");
     let input = opened.view.read_with(opened.cx, |view, _| {
@@ -62,7 +62,7 @@ fn the_opacity_stepper_works_on_the_click_that_ends_a_composition() {
         input.replace_and_mark_text_in_range(None, "체", None, window, cx)
     });
     opened.cx.run_until_parked();
-    opened.click("settings-overlay-opacity-minus");
+    opened.click_slider(OPACITY_SLIDER, 15. / 16.);
     assert!(!input.read_with(opened.cx, |input, _| input.is_composing()));
     assert!(matches!(opened.changes().as_slice(), [live] if live.ui.overlay_opacity == 95));
 }
@@ -76,8 +76,8 @@ fn percent_controls_fit_narrow_content_at_max_font_size() {
             &[
                 "settings-theme-carbon",
                 "settings-theme-obsidian",
-                "settings-overlay-opacity-minus",
-                "settings-overlay-opacity-plus",
+                OPACITY_SLIDER,
+                "settings-overlay-opacity-thumb",
                 "settings-overlay-opacity-value:100%",
             ][..],
         ),
@@ -117,6 +117,132 @@ fn percent_controls_fit_narrow_content_at_max_font_size() {
     }
 }
 
+const OPACITY_SLIDER: &str = "settings-overlay-opacity-slider";
+
+#[test]
+fn shared_opacity_snaps_to_five_percent_steps_only_after_input() {
+    let (mut opened, _dir, path) = open_pending("[ui]\noverlay_opacity = 87\n");
+    assert!(opened.shows("settings-overlay-opacity-value:87%"));
+    assert!(!opened.shows("settings-overlay-opacity-minus"));
+    assert!(!opened.shows("settings-overlay-opacity-plus"));
+    assert!(opened.changes().is_empty());
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "[ui]\noverlay_opacity = 87\n"
+    );
+    for step in 0u8..=16 {
+        let fraction = f32::from(step) / 16.;
+        let expected = 20u8 + step * 5;
+        opened.click_slider(OPACITY_SLIDER, fraction);
+        opened.click_slider(OPACITY_SLIDER, fraction);
+        let changes = opened.changes();
+        assert_eq!(changes.len(), usize::from(step) + 1);
+        assert_eq!(changes.last().unwrap().ui.overlay_opacity, expected);
+        assert_eq!(
+            opened.cx.read(|cx| cx.global::<Theme>().overlay_opacity),
+            expected
+        );
+    }
+    opened.click_slider(OPACITY_SLIDER, 0.54);
+    assert!(opened.shows("settings-overlay-opacity-value:65%"));
+    opened.cx.run_until_parked();
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved.ui.overlay_opacity, 65);
+}
+
+#[test]
+fn opacity_drag_saves_the_release_position_after_the_last_move() {
+    let (mut opened, _dir, path) = open_pending(DEFAULT_SETTINGS_TOML);
+    let track = opened.cx.debug_bounds(OPACITY_SLIDER).unwrap();
+    let start = opened
+        .cx
+        .debug_bounds("settings-overlay-opacity-thumb")
+        .unwrap()
+        .center();
+    let m = Modifiers::default();
+    opened.cx.simulate_mouse_down(start, MouseButton::Left, m);
+    opened
+        .cx
+        .simulate_mouse_move(track.left_center(), MouseButton::Left, m);
+    assert!(opened.shows("settings-overlay-opacity-value:20%"));
+    opened
+        .cx
+        .simulate_mouse_move(track.right_center(), MouseButton::Left, m);
+    opened
+        .cx
+        .simulate_mouse_up(track.center(), MouseButton::Left, m);
+    opened.cx.run_until_parked();
+    assert!(opened.shows("settings-overlay-opacity-value:60%"));
+    assert_eq!(opened.changes().last().unwrap().ui.overlay_opacity, 60);
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    let mut expected = Settings::parse(&path, DEFAULT_SETTINGS_TOML).unwrap();
+    expected.ui.overlay_opacity = 60;
+    assert_eq!(saved, expected);
+}
+
+#[test]
+fn opacity_press_keeps_the_track_still_until_font_size_blur_finishes() {
+    let (mut opened, _dir, path) = open_pending(DEFAULT_SETTINGS_TOML);
+    activate_window(opened.cx);
+    opened.cx.run_until_parked();
+    type_font_size(&mut opened, "20");
+    let track = opened.cx.debug_bounds(OPACITY_SLIDER).unwrap();
+    let m = Modifiers::default();
+    opened
+        .cx
+        .simulate_mouse_down(track.center(), MouseButton::Left, m);
+    opened.cx.run_until_parked();
+    assert_eq!(opened.cx.debug_bounds(OPACITY_SLIDER).unwrap(), track);
+    assert!(opened.changes().iter().all(|live| live.ui.font_size != 20));
+    opened
+        .cx
+        .simulate_mouse_up(track.center(), MouseButton::Left, m);
+    opened.cx.run_until_parked();
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!((saved.ui.font_size, saved.ui.overlay_opacity), (20, 60));
+}
+
+#[test]
+fn shared_opacity_is_reachable_at_max_font_size() {
+    let (mut opened, _dir, _) = open_pending("[ui]\nfont_size = 48\n");
+    let cx = &mut *opened.cx;
+    let scale = cx.update(|window, cx| {
+        cx.global_mut::<Theme>().font_size = 48;
+        cx.refresh_windows();
+        window.scale_factor()
+    });
+    let size = gpui::size(gpui::px(1366. / scale), gpui::px(768. / scale));
+    cx.simulate_resize(size);
+    cx.run_until_parked();
+    let viewport = cx.debug_bounds("settings-content-scrollbar").unwrap();
+    let track = cx.debug_bounds(OPACITY_SLIDER).unwrap();
+    cx.simulate_event(gpui::ScrollEvent {
+        position: gpui::point(track.center().x, viewport.center().y),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(
+            gpui::px(0.),
+            viewport.center().y - track.center().y,
+        )),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    for id in [
+        OPACITY_SLIDER,
+        "settings-overlay-opacity-thumb",
+        "settings-overlay-opacity-value:100%",
+    ] {
+        let b = cx.debug_bounds(id).unwrap();
+        assert!(
+            b.top() >= viewport.top()
+                && b.bottom() <= viewport.bottom()
+                && b.left() >= gpui::px(0.)
+                && b.right() <= viewport.left(),
+            "{id} {b:?} {viewport:?}"
+        );
+    }
+    opened.click_slider(OPACITY_SLIDER, 0.5);
+    assert!(opened.shows("settings-overlay-opacity-value:60%"));
+}
+
 const LAYOUT_SLIDER: &str = "settings-layout_scale-slider";
 
 fn open_guide_pictures() -> (Opened, tempfile::TempDir) {
@@ -143,7 +269,7 @@ fn slider_clicks_and_drags_to_bounds() {
 }
 
 #[test]
-fn the_shared_opacity_steps_like_the_opacity_of_one_window() {
+fn one_window_opacity_still_steps_relative_to_the_inherited_value() {
     let step = |opacity: u8, press: &[&'static str]| {
         let (mut opened, _dir) = open(LiveSettings {
             ui: DisplaySettings {
@@ -152,6 +278,7 @@ fn the_shared_opacity_steps_like_the_opacity_of_one_window() {
             },
             ..LiveSettings::default()
         });
+        add_window(&mut opened, "settings-menu-add-window-guide");
         for selector in press {
             opened.click(selector);
         }
@@ -159,14 +286,20 @@ fn the_shared_opacity_steps_like_the_opacity_of_one_window() {
             opened
                 .changes()
                 .iter()
-                .map(|live| live.ui.overlay_opacity)
+                .map(|live| {
+                    assert_eq!(live.ui.overlay_opacity, opacity);
+                    live.ui
+                        .overlay_opacities
+                        .get(exile_core::settings::OverlayKind::Guide)
+                        .unwrap()
+                })
                 .collect()
         };
         opacities(&opened)
     };
     let (minus, plus) = (
-        "settings-overlay-opacity-minus",
-        "settings-overlay-opacity-plus",
+        "settings-window-opacity-minus-guide",
+        "settings-window-opacity-plus-guide",
     );
     assert_eq!(step(83, &[plus, plus]), [88, 93]);
     assert_eq!(step(83, &[minus]), [78]);
@@ -231,7 +364,7 @@ fn a_window_row_stores_only_the_value_that_was_changed() {
 
     // 바꾸지 않은 값은 계속 전체 값을 따른다.
     opened.click("settings-size-plus");
-    opened.click("settings-overlay-opacity-minus");
+    opened.click_slider(OPACITY_SLIDER, 10. / 16.);
     assert!(opened.shows("settings-window-font-size-guide:own:8"));
     assert!(opened.shows("settings-window-opacity-guide:shared:70"));
     opened.click("settings-window-opacity-plus-guide");
@@ -781,19 +914,13 @@ fn typed_font_size_applies_on_enter_and_rejects_other_values() {
     opened.cx.simulate_keystrokes("enter");
     assert_eq!(opened.changes(), [live("Gulim", 21)]);
 
-    let opacity = opened
-        .cx
-        .debug_bounds("settings-overlay-opacity-minus")
-        .unwrap();
+    let opacity = opened.cx.debug_bounds(OPACITY_SLIDER).unwrap();
     for bad in ["7", "49", "300", "1.5", "큰"] {
         type_font_size(&mut opened, bad);
         opened.cx.simulate_keystrokes("enter");
         assert!(opened.shows("settings-size-error"), "{bad}");
         assert_eq!(
-            opened
-                .cx
-                .debug_bounds("settings-overlay-opacity-minus")
-                .unwrap(),
+            opened.cx.debug_bounds(OPACITY_SLIDER).unwrap(),
             opacity,
             "{bad}"
         );
@@ -801,10 +928,7 @@ fn typed_font_size_applies_on_enter_and_rejects_other_values() {
         type_font_size(&mut opened, "2");
         assert!(!opened.shows("settings-size-error"), "{bad}");
         assert_eq!(
-            opened
-                .cx
-                .debug_bounds("settings-overlay-opacity-minus")
-                .unwrap(),
+            opened.cx.debug_bounds(OPACITY_SLIDER).unwrap(),
             opacity,
             "{bad}"
         );
@@ -1232,8 +1356,7 @@ fn the_font_list_moves_no_row_and_a_click_outside_only_closes_it() {
     let (mut opened, _dir) = open(live("Gulim", 14));
     let rows = |opened: &mut Opened| {
         opened.cx.run_until_parked();
-        ["settings-size-input", "settings-overlay-opacity-minus"]
-            .map(|row| opened.cx.debug_bounds(row).unwrap())
+        ["settings-size-input", OPACITY_SLIDER].map(|row| opened.cx.debug_bounds(row).unwrap())
     };
     let before = rows(&mut opened);
     open_font_list(&mut opened);

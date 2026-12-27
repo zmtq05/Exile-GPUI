@@ -227,33 +227,17 @@ impl SettingsWindow {
     pub(super) fn shared_opacity(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         let value = self.live(cx).ui.overlay_opacity;
-        let step = |this: &mut Self, delta, cx: &mut Context<Self>| {
-            this.update_live(cx, |live| {
-                live.ui.overlay_opacity = OPACITY.stepped(live.ui.overlay_opacity, delta);
-            });
-        };
-        widgets::number_stepper(
-            Self::step_button(
-                -OPACITY.step,
-                value > *OPACITY.range.start(),
-                "settings-overlay-opacity-minus",
-                step,
-                scale,
-                cx,
-            ),
-            widgets::settings_stepper_value(theme, scale)
-                .debug_selector(move || format!("settings-overlay-opacity-value:{value}%"))
-                .child(format!("{value}{}", OPACITY.unit)),
-            Self::step_button(
-                OPACITY.step,
-                value < *OPACITY.range.end(),
-                "settings-overlay-opacity-plus",
-                step,
-                scale,
-                cx,
-            ),
+        widgets::percent_slider(
+            "overlay-opacity",
+            u32::from(value),
+            u32::from(*OPACITY.range.start()),
+            OPACITY.step as u32,
             theme,
             scale,
+            cx.listener(|this, value: &u32, window, cx| {
+                window.focus(&this.focus_handle, cx);
+                this.update_live(cx, |live| live.ui.overlay_opacity = *value as u8);
+            }),
         )
     }
 

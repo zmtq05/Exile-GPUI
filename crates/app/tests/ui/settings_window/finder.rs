@@ -170,6 +170,16 @@ fn finder_home_results_scroll_to_the_named_control() {
             .debug_bounds(control)
             .unwrap_or_else(|| panic!("{query} -> {control}"));
         let header = opened.cx.debug_bounds("settings-finder-input").unwrap();
+        if result == "settings-finder-home:Opacity" {
+            let slider = opened
+                .cx
+                .debug_bounds("settings-overlay-opacity-slider")
+                .unwrap();
+            assert!(
+                slider.top() >= header.bottom() && slider.bottom() <= size.height,
+                "{slider:?}"
+            );
+        }
         assert!(
             bounds.center().y > header.bottom() && bounds.center().y < size.height,
             "{query} -> {control} {bounds:?}"
