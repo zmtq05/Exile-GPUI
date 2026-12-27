@@ -329,7 +329,13 @@ fn held_close_key_only_blocks_repeats_of_that_press() {
     assert!(o.shows("settings-close-warning"));
     assert!(key_propagates(&mut o, "f3", true));
     assert_key_consumed(&mut o, "enter", true);
-    // 포커스를 잃어 해제 이벤트를 놓쳐도 같은 키의 새 입력과 반복은 정상 처리한다.
+    // 일반 Enter와 숫자패드 Enter는 같은 키 이름으로 전달된다.
+    // 한쪽을 놓아도 다른 쪽에서 계속 오는 반복은 닫기 동작의 일부다.
+    o.cx.simulate_event(gpui::KeyUpEvent {
+        keystroke: key("enter"),
+    });
+    assert_key_consumed(&mut o, "enter", true);
+    // 같은 키를 새로 누르면 그 입력과 반복은 정상 처리한다.
     assert!(key_propagates(&mut o, "enter", false));
     assert!(key_propagates(&mut o, "enter", true));
 }
