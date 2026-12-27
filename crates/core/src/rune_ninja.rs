@@ -814,9 +814,8 @@ pub fn evaluate_rewards(
                 None if index.is_known(&parsed.item_name) => NO_PRICE.into(),
                 None => "???".into(),
                 Some((p, _)) if p >= 1000. => p.round().to_string(),
-                // 싼 보상이 0.0으로 보이지 않게 창고 시세처럼 작은 자리까지 적는다.
-                Some((0., exact)) if exact > 0. => crate::stash_ninja::price_text(exact),
-                Some((p, _)) => format!("{p:.1}"),
+                // 최고가 판정과 같은 합계를 표시하되, 0으로 반올림되는 소액은 원래 값을 쓴다.
+                Some((p, exact)) => crate::stash_ninja::price_text(if p == 0. { exact } else { p }),
             };
             let display_price = if stale {
                 format!("이전 {display_price}")
@@ -1291,7 +1290,7 @@ mod tests {
                 "{}",
                 row.parsed.raw
             );
-            assert_eq!(row.display_price, "24.0", "{}", row.parsed.raw);
+            assert_eq!(row.display_price, "24", "{}", row.parsed.raw);
         }
     }
     /// 한 줄을 여러 번 읽은 글자에 표시할 시세.
@@ -1337,7 +1336,7 @@ mod tests {
         for (index, texts, expected, after) in [
             (&index, [greater, lesser], "???", "???"),
             (&index, [lesser, greater], "???", "???"),
-            (&index, [greater; 2], "166.0", NO_PRICE),
+            (&index, [greater; 2], "166", NO_PRICE),
             (&english, en, "???", "???"),
             (&english, [en[1], en[0]], "???", "???"),
         ] {
@@ -1372,7 +1371,7 @@ mod tests {
         })
         .unwrap();
         let rows = evaluate_rows(&scan.rows, &index);
-        assert_eq!(rows[0].display_price, "24.0");
+        assert_eq!(rows[0].display_price, "24");
     }
     #[test]
     fn resolved_rewards_are_corrected_only_once() {
@@ -1386,31 +1385,31 @@ mod tests {
         let index = PriceIndex::from_items(&prices, &Items::default());
         let mut rules = default_rules();
         rules.push(AutocorrectRule::parse("1x 수호=>1x 수호 룬").unwrap());
-        assert_eq!(read_price(&["1x 수호"; 2], &rules, &index), "12.0");
+        assert_eq!(read_price(&["1x 수호"; 2], &rules, &index), "12");
         let rule = AutocorrectRule::parse("X 수호 룬=>1x 수호 룬").unwrap();
-        assert_eq!(read_price(&["X 수호 룬"; 2], &[rule], &index), "12.0");
+        assert_eq!(read_price(&["X 수호 룬"; 2], &[rule], &index), "12");
         let raw = parse_reward_line("1x 수호", false, &rules);
         assert_eq!(
             evaluate_rewards(std::iter::once(raw), &index)[0].display_price,
-            "12.0"
+            "12"
         );
         for text in [
             "1x 분해의 수호하는 룬",
             "1x 분해의수호하는룬",
             "1x 분해의 수호하는 른",
         ] {
-            assert_eq!(read_price(&[text; 2], &rules, &index), "30.0", "{text}");
+            assert_eq!(read_price(&[text; 2], &rules, &index), "30", "{text}");
         }
         let custom =
             AutocorrectRule::parse("분해의 수호하는 룬=>Warding Rune of Salvaging").unwrap();
         assert_eq!(
             read_price(&["1x 분해의수호하는룬"; 2], &[custom], &index),
-            "50.0"
+            "50"
         );
         let suffix = AutocorrectRule::parse("분해의 수호하는 룬=>분해의 수호하는 룬 룬").unwrap();
         assert_eq!(
             read_price(&["1x 분해의 수호하는 룬"; 2], &[suffix], &index),
-            "20.0"
+            "20"
         );
     }
     #[test]
@@ -1444,7 +1443,7 @@ mod tests {
             ("1x Lesser Jeweller's Orb", NO_PRICE),
             ("1x 하위 쥬일러 오브", NO_PRICE),
             ("1x 하위 쥬얼리 오브", NO_PRICE),
-            ("1x 상위 쥬일러 오브", "166.0"),
+            ("1x 상위 쥬일러 오브", "166"),
             ("1x 하위 쥬일리 오브", NO_PRICE),
             ("1x 하위 쥬온러 오브", NO_PRICE),
             // 앞이나 뒤가 빠져 여러 보상에 들어맞는다.
@@ -1468,14 +1467,14 @@ mod tests {
             ("1x 보라나의 은혜", NO_PRICE),
             ("1x 보라나의 영웅담", "???"),
             ("미가공 정신력 젬", NO_PRICE),
-            ("2)( 상위 쥬얼러 오브", "332.0"),
+            ("2)( 상위 쥬얼러 오브", "332"),
             // `1x`가 로마 숫자 한 글자로, `x`가 `>(`로 읽힌다.
-            ("ⅸ 상위 쥬일러 오브", "166.0"),
-            ("3>( 상위 쥬얼러 오브", "498.0"),
+            ("ⅸ 상위 쥬일러 오브", "166"),
+            ("3>( 상위 쥬얼러 오브", "498"),
             // 줄의 오른쪽 테두리가 글자로 읽힌다.
-            ("2x 상위 쥬얼러 오브 I", "332.0"),
-            ("2x 상위 쥬얼러 오브 4", "332.0"),
-            ("2x 상위 쥬얼러 오브」", "332.0"),
+            ("2x 상위 쥬얼러 오브 I", "332"),
+            ("2x 상위 쥬얼러 오브 4", "332"),
+            ("2x 상위 쥬얼러 오브」", "332"),
             ("1x 마석학 유동체 (19레벨) I", NO_PRICE),
             ("1x 마석학 유동체 (18레벨)", "???"),
         ] {
@@ -1538,6 +1537,28 @@ mod tests {
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
+    #[test]
+    fn prices_omit_fractional_zeros_for_totals_and_previous_unit_prices() {
+        let mut index = PriceIndex::default();
+        for (name, price, stale) in [
+            ("Iron Rune", 12.5, false),
+            ("Ice Rune", 8., true),
+            ("Fire Rune", 0.0004, false),
+        ] {
+            index.exact.insert(normalize(name), (price, stale));
+        }
+        let rewards = ["2x Iron Rune", "Iron Rune", "Ice Rune", "1x Fire Rune"]
+            .into_iter()
+            .map(|text| parse_reward_line(text, false, &[]));
+        let rows = evaluate_rewards(rewards, &index);
+        assert_eq!(rows[0].display_price, "25");
+        assert_eq!(rows[0].total_price, Some(25.));
+        assert_eq!(rows[0].highlight, RowHighlight::High);
+        assert_eq!(rows[1].display_price, "12.5");
+        assert_eq!(rows[2].display_price, "이전 8");
+        assert_eq!(rows[3].display_price, "<0.001");
+    }
+
     #[test]
     fn rounded_totals_determine_display_and_highlights() {
         use RowHighlight::{High, Normal, StackIssue};
@@ -1610,7 +1631,7 @@ mod tests {
         );
         assert_eq!(index.lookup("abc"), None);
         assert_eq!(read_price(&["1x abc"; 2], &[], &index), "???");
-        assert_eq!(read_price(&["1x Ab C"; 2], &[], &index), "2.0");
+        assert_eq!(read_price(&["1x Ab C"; 2], &[], &index), "2");
         assert_eq!(index.lookup("Wolf’s"), Some(2.));
         let rows = [
             "2x 철룬",

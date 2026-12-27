@@ -359,7 +359,7 @@ fn a_known_reward_shows_no_price_until_its_league_has_one() {
         PriceIndex::new(&[("Iron Rune".into(), 12.)].into(), &pack),
         pack.dir.clone(),
     );
-    assert_eq!(shown(&c), ["12.0", "12.0", NO_PRICE, "???"]);
+    assert_eq!(shown(&c), ["12", "12", NO_PRICE, "???"]);
 }
 
 impl RuneNinjaController {

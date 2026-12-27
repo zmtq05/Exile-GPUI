@@ -105,14 +105,21 @@ fn badge_width(rows: &[PricedRow], font_size: u32, scale: f32) -> u32 {
     let sub = badge_sub_size(size);
     let gap = BADGE_GAP * size;
     let unit = (width(UNIT_LABEL) * sub).max(size) + gap;
+    // 소수점 유무로 엑잘 그림이 밀리지 않도록 숫자 다섯 칸을 남긴다.
+    let amount = width("999.9") * size;
     let widest = rows
         .iter()
         .map(|row| {
             let (note, value) = badge_parts(row);
             let tag = note.map_or(0., |label| width(label) * sub + 3. * gap);
-            tag + width(value) * size + row.total_price.map_or(0., |_| unit)
+            let text = width(value) * size;
+            tag + if row.total_price.is_some() {
+                text.max(amount) + unit
+            } else {
+                text
+            }
         })
-        .fold(3.5 * size, f32::max);
+        .fold(amount, f32::max);
     (widest + 2. * (BADGE_PADDING + 1.) * scale + 2.)
         .ceil()
         .max(64.) as u32
@@ -468,7 +475,7 @@ fn rune_price_transition_debug_preserves_ocr_and_row_order() {
                     parsed,
                     unit_price: Some(5.),
                     total_price: Some(5.),
-                    display_price: "5.0".into(),
+                    display_price: "5".into(),
                     highlight: RowHighlight::High,
                 })
                 .collect();
@@ -498,7 +505,7 @@ fn badges_cover_the_game_rows_from_first_to_last() {
         parsed: parse_reward_line("1x 철 룬", high_tier, &[]),
         unit_price: None,
         total_price: None,
-        display_price: "1.0".into(),
+        display_price: "1".into(),
         highlight: RowHighlight::Normal,
     };
     let rows = vec![row(false); 11];
@@ -553,6 +560,28 @@ fn rune_ninja_wider_prices() {
     debug.close(&mut cx);
 }
 
+#[cfg(test)]
+#[test]
+fn rune_badge_width_is_stable_for_integer_and_fractional_prices() {
+    for (size, scale) in [(10, 1.5), (20, 1.), (48, 2.)] {
+        let width = |price: &str| {
+            let value = price.parse().unwrap();
+            let row = PricedRow {
+                parsed: parse_reward_line("1x 철 룬", false, &[]),
+                unit_price: Some(value),
+                total_price: Some(value),
+                display_price: price.to_owned(),
+                highlight: RowHighlight::High,
+            };
+            badge_width(&[row], size, scale)
+        };
+        for price in ["9.5", "135", "135.7", "0.004"] {
+            assert_eq!(width("9"), width(price), "{price} at {scale}x");
+        }
+        assert!(width("12345678") > width("9"));
+    }
+}
+
 #[cfg(all(test, debug_assertions))]
 #[gpui::test]
 fn rune_badges_distinguish_highest_totals_from_unit_prices(app: &mut gpui::TestAppContext) {
@@ -560,11 +589,11 @@ fn rune_badges_distinguish_highest_totals_from_unit_prices(app: &mut gpui::TestA
 
     theme::install_test_theme(app, theme::FONT_FAMILY, 14);
     let prices = [
-        ("1x 철 룬", "5.0", Some(5.), RowHighlight::Normal),
-        ("1x 금 룬", "9.0", Some(9.), RowHighlight::High),
-        ("1x 불 룬", "9.0", Some(9.), RowHighlight::High),
-        ("x 얼음 룬", "5.0", Some(5.), RowHighlight::StackIssue),
-        ("x 번개 룬", "이전 9.0", Some(9.), RowHighlight::Unknown),
+        ("1x 철 룬", "5", Some(5.), RowHighlight::Normal),
+        ("1x 금 룬", "9", Some(9.), RowHighlight::High),
+        ("1x 불 룬", "9", Some(9.), RowHighlight::High),
+        ("x 얼음 룬", "5", Some(5.), RowHighlight::StackIssue),
+        ("x 번개 룬", "이전 9", Some(9.), RowHighlight::Unknown),
         ("x 미가공 정신력 젬", NO_PRICE, None, RowHighlight::Unknown),
     ];
     let rows = prices.map(|(raw, price, total, highlight)| PricedRow {
@@ -574,7 +603,7 @@ fn rune_badges_distinguish_highest_totals_from_unit_prices(app: &mut gpui::TestA
         display_price: price.into(),
         highlight,
     });
-    assert_eq!(badge_parts(&rows[4]), (Some("이전 | 개당"), "9.0"));
+    assert_eq!(badge_parts(&rows[4]), (Some("이전 | 개당"), "9"));
     assert_eq!(badge_parts(&rows[5]), (None, NO_PRICE));
     let (dimensions, badges) = gallery(rows.to_vec(), 1080);
     let (_, cx) = app.add_window_view(|_, _| badges);
@@ -621,7 +650,7 @@ fn rune_badges_share_the_overlay_frame_and_fit_short_game_rows(app: &mut gpui::T
             parsed: parse_reward_line("3x 철 룬", false, &[]),
             unit_price: Some(45.),
             total_price: Some(135.),
-            display_price: "135.0".into(),
+            display_price: "135".into(),
             highlight: RowHighlight::High,
         }];
         let (_, height) = badge_spans(720, &rows)[0];
@@ -674,7 +703,7 @@ fn rune_badges_use_theme_font(app: &mut gpui::TestAppContext) {
             parsed: parse_reward_line("1x Iron Rune", false, &[]),
             unit_price: Some(5.),
             total_price: Some(5.),
-            display_price: "5.0".into(),
+            display_price: "5".into(),
             highlight: RowHighlight::Normal,
         }],
         settings: Default::default(),
