@@ -709,7 +709,25 @@ pub struct PriceGroup {
     /// 마지막 받기가 실패했으면 다시 받을 시각.
     #[serde(default)]
     pub retry_unix_secs: Option<u64>,
+    /// 다른 리그의 받기 실패는 마지막으로 성공한 리그의 시세와 별도로 둔다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other_failure: Option<(String, u64)>,
     pub prices: BTreeMap<String, Price>,
+}
+
+impl PriceGroup {
+    fn refresh_at(&self, league: &str) -> Option<u64> {
+        if self.league == league {
+            return Some(
+                self.retry_unix_secs
+                    .unwrap_or_else(|| self.fetched_unix_secs.saturating_add(PRICE_TTL_SECS)),
+            );
+        }
+        self.other_failure
+            .as_ref()
+            .filter(|(name, _)| name == league)
+            .map(|(_, at)| *at)
+    }
 }
 
 /// 오버레이의 리그 줄.
@@ -788,22 +806,22 @@ impl PriceCache {
 
     /// 리그가 다르거나, 받은 적 없거나, 61분이 지났으면 다시 받는다.
     pub fn stale(&self, group: GroupId, league: &str, now: u64) -> bool {
-        self.groups.get(&group).is_none_or(|g| {
-            g.league != league
-                || match g.retry_unix_secs {
-                    Some(at) => now >= at,
-                    None => now.saturating_sub(g.fetched_unix_secs) >= PRICE_TTL_SECS,
-                }
-        })
+        self.groups
+            .get(&group)
+            .and_then(|entry| entry.refresh_at(league))
+            .is_none_or(|at| now >= at)
     }
 
     /// `리그 이름(12분 전)`. 리그를 아직 모르거나 시세가 없으면 그 까닭을 적는다.
     pub fn league_line(&self, group: GroupId, league: &str, now: u64) -> LeagueLine {
         let group = self.groups.get(&group);
+        let other = group.and_then(|g| g.other_failure.as_ref());
         let league = if league.is_empty() {
             group
                 .filter(|g| g.retry_unix_secs.is_some() && g.prices.is_empty())
-                .map_or("", |g| g.league.as_str())
+                .map(|g| g.league.as_str())
+                .or_else(|| other.map(|(name, _)| name.as_str()))
+                .unwrap_or_default()
         } else {
             league
         };
@@ -814,7 +832,8 @@ impl PriceCache {
             };
         }
         let group = group.filter(|g| g.league == league);
-        let failed = group.is_some_and(|g| g.retry_unix_secs.is_some());
+        let failed = group.is_some_and(|g| g.retry_unix_secs.is_some())
+            || other.is_some_and(|(name, _)| name == league);
         let price_stamp = group.filter(|g| !g.prices.is_empty()).map(|g| PriceStamp {
             league: league.into(),
             fetched_unix_secs: g.fetched_unix_secs,
@@ -853,20 +872,22 @@ impl PriceCache {
             PriceGroup {
                 league: league.into(),
                 fetched_unix_secs: now,
-                retry_unix_secs: None,
                 prices,
+                ..Default::default()
             },
         );
     }
 
-    /// 실패하면 예전 시세는 두고 11분 뒤에 다시 받게 적는다. 리그가 바뀌었으면 예전 시세를 버린다.
+    /// 실패한 리그만 11분 뒤에 다시 받는다.
     pub fn failed(&mut self, group: GroupId, league: &str, now: u64) {
+        let retry = now + RETRY_SECS;
         let entry = self.groups.entry(group).or_default();
-        if entry.league != league {
-            entry.prices.clear();
+        if entry.league != league && !entry.prices.is_empty() {
+            entry.other_failure = Some((league.into(), retry));
+        } else {
+            entry.league = league.into();
+            entry.retry_unix_secs = Some(retry);
         }
-        entry.league = league.into();
-        entry.retry_unix_secs = Some(now + RETRY_SECS);
     }
 
     /// 이 리그의 시세만 돌려준다. 받은 묶음에 칸이 없으면 `NotListed`, 이 리그의 묶음을
@@ -881,11 +902,7 @@ impl PriceCache {
         prices.get(ninja_id).cloned().ok_or(NoPrice::NotListed)
     }
 
-    /// 자동 리그를 확인하기 전에는 두 화면이 같은 목록 또는 일치하는 캐시만 쓴다.
-    pub fn fallback_league(&self) -> Option<&str> {
-        if let Some(active) = self.leagues.first() {
-            return Some(&active.name);
-        }
+    fn cached_league(&self) -> Option<&str> {
         let mut groups = PRICE_GROUPS
             .iter()
             .filter_map(|id| self.groups.get(id))

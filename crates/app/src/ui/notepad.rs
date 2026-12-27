@@ -293,9 +293,10 @@ impl QolModel {
     ) -> Option<T> {
         let mut clock = self.clock.clone();
         let result = edit(&mut clock)?;
-        let mut notes = self.notes.clone();
-        notes.alarms = clock.saved(now, unix_now());
-        if let Err(error) = self.save(notes) {
+        let alarms = clock.saved(now, unix_now());
+        if self.notes.alarms != alarms
+            && let Err(error) = self.commit_notes(|notes| notes.alarms = alarms)
+        {
             log::warn!("알람 저장 실패: {error}");
             return None;
         }
@@ -308,14 +309,19 @@ impl QolModel {
         if self.notes == notes {
             return Ok(false);
         }
+        self.commit_notes(|current| *current = notes)?;
+        Ok(true)
+    }
+
+    fn commit_notes(&mut self, edit: impl FnOnce(&mut NotepadStore)) -> Result<(), StoreError> {
         if self.read_only
             && let Some(path) = &self.path
         {
             return Err(StoreError::NotWritable(path.clone()));
         }
-        self.notes = notes;
+        edit(&mut self.notes);
         self.enqueue_save();
-        Ok(true)
+        Ok(())
     }
 
     /// 만료 때 기록한 마감 시각은 그대로 두고, 표시한 알람만 확인 처리한다.
@@ -334,7 +340,7 @@ impl QolModel {
         if let Some(path) = &self.path
             && let Some(queue) = self.queue.borrow().as_ref()
         {
-            self.last_save = Some(queue.request(path.clone(), self.notes.to_file_bytes()));
+            self.last_save = Some(queue.save_notepad(path.clone(), self.notes.clone()));
         }
     }
 
@@ -1593,6 +1599,39 @@ pub(crate) mod persistence_tests {
             QolModel::load(path, Rc::default()).notes.tabs[0].title,
             "보스"
         );
+    }
+
+    #[test]
+    fn shutdown_retries_the_latest_notes_and_alarm_together() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(exile_core::notepad::FILE);
+        let (queue, saves) = save_queue();
+        let mut model = QolModel::load(path.clone(), Rc::clone(&queue));
+        std::fs::create_dir(&path).unwrap();
+
+        let mut notes = model.notes.clone();
+        notes.tabs[0].title = "보스\n공략".into();
+        model.save(notes).unwrap();
+        assert!(saves.recv_blocking().unwrap().result.is_err());
+
+        let now = Instant::now();
+        model
+            .update_alarms(now, |clock| clock.start(now, AlarmKind::Stopwatch, None))
+            .unwrap();
+        let failed = saves.recv_blocking().unwrap();
+        assert!(failed.result.is_err());
+        assert_eq!(model.notes.tabs[0].title, "보스\n공략");
+
+        std::fs::remove_dir(&path).unwrap();
+        queue.borrow_mut().take().unwrap().shutdown();
+        let retried = saves.recv_blocking().unwrap();
+        assert_eq!(retried.generation, failed.generation);
+        retried.result.unwrap();
+        let saved: exile_core::notepad::NotepadStore =
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(saved.tabs[0].title, "보스공략");
+        assert_eq!(saved.alarms, model.notes.alarms);
+        assert_eq!(saved.alarms[0].kind, AlarmKind::Stopwatch);
     }
 
     #[test]

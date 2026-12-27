@@ -622,7 +622,7 @@ impl Coordinator {
             self.close_map_tracker(cx);
         } else if let MapTrackerEvent::CopySession(seq) = event {
             self.worker.write(
-                session_summary(&self.map.tracker.snapshot().stats),
+                session_summary(self.map.tracker.session_stats()),
                 "세션 요약을",
                 seq,
             );

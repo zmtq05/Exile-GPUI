@@ -438,7 +438,7 @@ pub struct SettingsWindow {
     /// 게임 설정 파일이 있는 `문서` 폴더. 앱만 넘기므로 테스트는 사용자의 파일을 읽지 못한다.
     documents_dir: DocumentsDir,
     fonts: Vec<SharedString>,
-    font_search_keys: Vec<String>,
+    font_search_keys: Option<Vec<String>>,
     filtered_fonts: Vec<usize>,
     font_query: String,
     input: Entity<TextInput>,
@@ -456,6 +456,8 @@ pub struct SettingsWindow {
     shortcut_error: Option<String>,
     shortcut_task: Option<Task<()>>,
     user_sheets: Vec<super::cheatsheets::UserSheetEntry>,
+    user_sheet_scan: Option<Task<()>>,
+    user_sheet_scan_failed: bool,
     map_mod_search: Entity<TextInput>,
     presets: Entity<crate::presets::PresetModel>,
     preset_name: Entity<TextInput>,
@@ -617,8 +619,7 @@ impl SettingsWindow {
             ),
             cx.observe(&input, |this, input, cx| {
                 this.disarm_close(cx);
-                let text = input.read(cx).text().to_owned();
-                if this.update_font_filter(&text) || this.show_apply_band(cx) {
+                if this.update_font_filter(input.read(cx).text()) || this.show_apply_band(cx) {
                     cx.notify();
                 }
             }),
@@ -752,7 +753,6 @@ impl SettingsWindow {
         {
             fonts[..=index].rotate_right(1);
         }
-        let font_search_keys = fonts.iter().map(|font| font.to_lowercase()).collect();
         let filtered_fonts = (0..fonts.len()).collect();
         let view = cx.weak_entity();
         settings.update(cx, |store, _| store.window = Some(view.clone()));
@@ -806,7 +806,7 @@ impl SettingsWindow {
             _game_ini_read: Task::ready(()),
             documents_dir: || None,
             fonts,
-            font_search_keys,
+            font_search_keys: None,
             filtered_fonts,
             font_query: String::new(),
             input,
@@ -822,6 +822,8 @@ impl SettingsWindow {
             shortcut_error: None,
             shortcut_task: None,
             user_sheets: Vec::new(),
+            user_sheet_scan: None,
+            user_sheet_scan_failed: false,
             map_mod_search,
             map_mod_query: String::new(),
             capslock: window.capslock().on,

@@ -490,6 +490,15 @@ fn price_cache_refetches_after_61_minutes_league_change_or_failure() {
         cache.price(GroupId::Runes, "B", "x"),
         Err(NoPrice::NotFetched)
     );
+    let cache = PriceCache::from_json(&serde_json::to_vec(&cache).unwrap(), Game::Poe2).unwrap();
+    assert_eq!(
+        cache.price(GroupId::Runes, "A", "x").unwrap().units,
+        [1., 2., 3.]
+    );
+    assert!(cache.stale(GroupId::Runes, "A", 30_001));
+    assert!(!cache.stale(GroupId::Runes, "B", 30_000 + RETRY_SECS - 1));
+    assert!(cache.stale(GroupId::Runes, "B", 30_000 + RETRY_SECS));
+    assert!(cache.stale(GroupId::Runes, "C", 30_001));
 }
 
 #[test]
@@ -803,7 +812,7 @@ fn price_cache_tells_an_unlisted_slot_from_prices_not_fetched() {
         cache.price(GroupId::Runes, "B", "x"),
         Err(NoPrice::NotFetched)
     );
-    // 리그를 바꿔 받다 실패하면 옛 시세를 버리므로 받지 못한 것이다.
+    // 다른 리그의 시세를 대신 보여 주지 않는다.
     cache.failed(GroupId::Runes, "B", 20_000);
     assert_eq!(
         cache.price(GroupId::Runes, "B", "x"),
@@ -854,7 +863,7 @@ fn price_and_trend_drop_only_fractional_zeros_after_rounding() {
 fn offline_auto_reports_only_the_failed_group_without_selecting_a_league() {
     let mut cache = PriceCache::default();
     cache.failed(GroupId::Runes, "A", 100);
-    assert_eq!(cache.fallback_league(), None);
+    assert_eq!(view::Requests::default().fallback_league(&cache), None);
     let line = cache.league_line(GroupId::Runes, "", 101);
     assert_eq!(line.text, "A(받기 실패)");
     assert!(line.failed);
@@ -892,6 +901,9 @@ fn league_line_tells_the_real_age_of_the_prices() {
     assert_eq!(line(&cache, "A", 200_000), ("A(방금)".into(), false));
     cache.failed(GroupId::Runes, "B", 200_000);
     assert_eq!(line(&cache, "B", 200_000), ("B(받기 실패)".into(), true));
+    assert_eq!(line(&cache, "A", 200_060), ("A(1분 전)".into(), false));
+    assert!(!cache.stale(GroupId::Runes, "A", 200_060));
+    assert_eq!(line(&cache, "C", 200_060), ("C(받는 중…)".into(), false));
 }
 
 #[test]

@@ -1,6 +1,6 @@
 use crate::ui::widgets::Pressable as _;
 use exile_core::input::scene::{Surface, SurfaceKind};
-use std::{cell::Cell, rc::Rc, time::SystemTime};
+use std::{cell::Cell, rc::Rc, sync::Arc, time::SystemTime};
 
 use exile_core::{
     game::Game,
@@ -15,7 +15,8 @@ use exile_core::{
 use exile_platform::window::WindowMode;
 use gpui::{
     App, AsyncApp, ClickEvent, Context, Div, EventEmitter, FontWeight, MouseButton, Render,
-    ScrollHandle, SharedString, Stateful, Subscription, Window, WindowId, div, prelude::*,
+    ScrollHandle, ScrollStrategy, SharedString, Stateful, Subscription, UniformListScrollHandle,
+    Window, WindowId, div, prelude::*,
 };
 
 use super::{
@@ -115,19 +116,21 @@ enum MapSort {
 }
 
 impl MapSort {
-    fn sorted(self, areas: &[MapAreaStat]) -> Vec<&MapAreaStat> {
-        let mut sorted: Vec<_> = areas.iter().collect();
+    fn sort(self, order: &mut [usize], areas: &[MapAreaStat]) {
+        use std::cmp::Reverse;
+
+        // 동률이면 직전 정렬과 관계없이 파일에서 처음 나온 순서로 돌린다.
         match self {
-            Self::Runs => sorted.sort_by_key(|area| std::cmp::Reverse(area.runs)),
-            Self::Fastest => sorted.sort_by_key(|area| area.avg_secs()),
-            Self::DeathRate => sorted.sort_by_key(|area| {
+            Self::Runs => order.sort_unstable_by_key(|&i| (Reverse(areas[i].runs), i)),
+            Self::Fastest => order.sort_unstable_by_key(|&i| (areas[i].avg_secs(), i)),
+            Self::DeathRate => order.sort_unstable_by_key(|&i| {
                 (
-                    std::cmp::Reverse(area.death_rate_percent()),
-                    std::cmp::Reverse(area.runs),
+                    Reverse(areas[i].death_rate_percent()),
+                    Reverse(areas[i].runs),
+                    i,
                 )
             }),
         }
-        sorted
     }
 }
 
@@ -174,6 +177,9 @@ pub struct MapTrackerView {
     status: Option<&'static str>,
     top_scroll: ScrollHandle,
     scroll: ScrollHandle,
+    map_scroll: UniformListScrollHandle,
+    map_order: Vec<usize>,
+    map_total: MapAreaStat,
     hold: HoldConfirm<()>,
     pointer_inside: bool,
     game_in_front: Box<dyn Fn(&App) -> bool>,
@@ -202,6 +208,9 @@ impl MapTrackerView {
             status: None,
             top_scroll: ScrollHandle::new(),
             scroll: ScrollHandle::new(),
+            map_scroll: UniformListScrollHandle::new(),
+            map_order: Vec::new(),
+            map_total: MapAreaStat::default(),
             hold: HoldConfirm::default(),
             pointer_inside: false,
             game_in_front: Box::new(|_| false),
@@ -251,6 +260,9 @@ impl MapTrackerView {
             return false;
         }
         let mut previous = std::mem::replace(&mut self.snapshot, snapshot);
+        if !Arc::ptr_eq(&previous.history.areas, &self.snapshot.history.areas) {
+            self.map_order.clear();
+        }
         if self.filters.same_map && current_area(&previous) != current_area(&self.snapshot) {
             self.filters.same_map = self.snapshot.current.is_some();
             self.scroll.set_offset(gpui::Point::default());
@@ -274,6 +286,49 @@ impl MapTrackerView {
         }
         cx.notify();
         true
+    }
+
+    fn map_list(&mut self, theme: &Theme, scale: f32, cx: &Context<Self>) -> Div {
+        let history = &self.snapshot.history;
+        let count = history.areas.len();
+        if self.map_order.is_empty() {
+            self.map_order.extend(0..count);
+            self.sort.sort(&mut self.map_order, &history.areas);
+            self.map_total = history.total();
+        }
+        let row_height = theme::px(theme::whole_px(RUN_HEIGHT, theme.font_size) as f32, scale);
+        let theme = theme.clone();
+        widgets::uniform_scroll_area(
+            "map-tracker",
+            count + 1,
+            cx.processor(move |view, range: std::ops::Range<usize>, _, _| {
+                range
+                    .map(|row| {
+                        let (selector, name, stat) = if row == 0 {
+                            (
+                                "map-tracker-maps-total".into(),
+                                format!("누적 {count}종").into(),
+                                &view.map_total,
+                            )
+                        } else {
+                            let idx = row - 1;
+                            let area = &view.snapshot.history.areas[view.map_order[idx]];
+                            (
+                                format!("map-tracker-map-{idx}:{}", area.area_id),
+                                area.name.clone().into(),
+                                area,
+                            )
+                        };
+                        map_stat_row(selector, name, stat, row == 0, row == count, &theme, scale)
+                            .h(row_height)
+                    })
+                    .collect()
+            }),
+            &self.map_scroll,
+            scale,
+        )
+        .h(row_height * (count + 1) as f32)
+        .debug_selector(|| "map-tracker-runs".into())
     }
 
     fn reset_button(&self, theme: &Theme, scale: f32, cx: &Context<Self>) -> Div {
@@ -806,7 +861,7 @@ fn run_row(
         .chain((!run.note.is_empty()).then_some(run.note.as_str()))
         .collect::<Vec<_>>()
         .join(" | ");
-    let time = run_time_label(&run.started_at);
+    let started_at = run.started_at.clone();
     let name: SharedString = single_line(&run.name).into();
     let diff = run.elapsed_secs as i128 - stats.avg_secs as i128;
     let diff = diff.clamp(i64::MIN as i128, i64::MAX as i128) as i64;
@@ -820,7 +875,7 @@ fn run_row(
             move |_, cx| {
                 cx.new(|_| RunTooltip {
                     name: name.clone(),
-                    time: time.clone(),
+                    time: run_time_label(&started_at),
                     summary: summary.clone(),
                 })
                 .into()
@@ -971,7 +1026,7 @@ fn map_stat_row(
         scale,
     )
     .debug_selector(move || selector)
-    .min_h(theme.px(30., scale))
+    .pr(theme.px(6., scale))
     .py(theme.px(4., scale))
     .when(total, |row| row.font_weight(FontWeight::BOLD))
     .when(!last, |row| {
@@ -989,20 +1044,20 @@ impl Render for MapTrackerView {
         let scale = window.scale_factor();
         let theme = &cx.global::<Theme>().for_overlay(OverlayKind::MapTracker);
         let stats = &self.snapshot.stats;
-        let today = (self.now)();
-        let dated_runs: Vec<_> = self
-            .snapshot
-            .recent_runs
-            .iter()
-            .map(|run| (RunDay::of(&run.started_at, today), run))
-            .collect();
+        let runs = &self.snapshot.recent_runs;
         let area = current_area(&self.snapshot);
-        let visible_runs = dated_runs
-            .iter()
-            .copied()
-            .filter(|(_, run)| self.filters.matches(run, area));
-        let run_count = visible_runs.clone().count();
-        let mechanics = mechanic_stats(&self.snapshot.recent_runs);
+        let run_count = if self.filters == HistoryFilters::default() {
+            runs.len()
+        } else {
+            runs.iter()
+                .filter(|run| self.filters.matches(run, area))
+                .count()
+        };
+        let mechanics = if self.tab == HistoryTab::Maps {
+            mechanic_stats(runs)
+        } else {
+            Vec::new()
+        };
         if self.hold.is_animating(cx.background_executor().now()) {
             window.request_animation_frame();
         }
@@ -1082,7 +1137,14 @@ impl Render for MapTrackerView {
                         cx.listener(move |view, _, _, cx| {
                             if view.tab != choice {
                                 view.tab = choice;
-                                view.scroll.set_offset(gpui::Point::default());
+                                match choice {
+                                    HistoryTab::Recent => {
+                                        view.scroll.set_offset(gpui::Point::default());
+                                    }
+                                    HistoryTab::Maps => {
+                                        view.map_scroll.scroll_to_item(0, ScrollStrategy::Top);
+                                    }
+                                }
                                 cx.notify();
                             }
                         }),
@@ -1105,7 +1167,8 @@ impl Render for MapTrackerView {
                 cx.listener(move |view, _, _, cx| {
                     if view.sort != choice {
                         view.sort = choice;
-                        view.scroll.set_offset(gpui::Point::default());
+                        choice.sort(&mut view.map_order, &view.snapshot.history.areas);
+                        view.map_scroll.scroll_to_item(0, ScrollStrategy::Top);
                         cx.notify();
                     }
                 }),
@@ -1267,68 +1330,53 @@ impl Render for MapTrackerView {
             )
         };
 
-        let list = div()
-            .id("map-tracker-runs")
-            .debug_selector(|| "map-tracker-runs".into())
-            .pr(theme.px(6., scale))
-            .flex()
-            .flex_col()
-            .flex_1()
-            .when(self.tab == HistoryTab::Recent, |list| {
+        let padding = theme.px(14., scale);
+        let scroll = div().flex().flex_col().flex_1().min_h_0().pl(padding);
+        let scroll = if !recent && !history.is_empty() {
+            scroll
+                .pr(padding - theme::px(widgets::TRACK_WIDTH, scale))
+                .child(self.map_list(theme, scale, cx))
+        } else {
+            let list = div()
+                .id("map-tracker-runs")
+                .debug_selector(|| "map-tracker-runs".into())
+                .pr(theme.px(6., scale))
+                .flex()
+                .flex_col()
+                .flex_1();
+            let list = if recent && !runs.is_empty() {
+                let today = (self.now)();
+                let dated_runs: Vec<_> = runs
+                    .iter()
+                    .map(|run| (RunDay::of(&run.started_at, today), run))
+                    .collect();
+                let visible_runs = dated_runs
+                    .iter()
+                    .copied()
+                    .filter(|(_, run)| self.filters.matches(run, area));
                 // 필터가 기록을 줄여도 창 높이와 바닥줄 위치는 필터 전 목록을 기준으로 한다.
-                list.when(run_count < dated_runs.len(), |list| {
+                list.when(run_count < runs.len(), |list| {
                     let height: gpui::Pixels = recent_rows(dated_runs.iter().copied())
                         .map(|row| row.height(theme, scale))
                         .sum();
                     list.flex_initial().h(height)
                 })
                 .when(run_count == 0, |list| {
-                    list.child(if self.snapshot.recent_runs.is_empty() {
-                        no_runs_yet()
-                    } else {
-                        widgets::empty_state(self.filters.empty_message(), theme, scale).py((theme
-                            .px(RUN_HEIGHT, scale)
-                            - theme.px(theme::LINE_HEIGHT, scale))
-                            * 0.5)
-                    })
+                    list.child(
+                        widgets::empty_state(self.filters.empty_message(), theme, scale)
+                            .py((theme.px(RUN_HEIGHT, scale)
+                                - theme.px(theme::LINE_HEIGHT, scale))
+                                * 0.5),
+                    )
                 })
                 .children(recent_rows(visible_runs).map(|row| row.render(stats, theme, scale)))
-            })
-            .when(self.tab == HistoryTab::Maps, |list| {
-                if history.is_empty() {
-                    return list.child(no_runs_yet());
-                }
-                let areas = self.sort.sorted(&history.areas);
-                let total = history.total();
-                let count = areas.len();
-                list.child(map_stat_row(
-                    "map-tracker-maps-total".into(),
-                    format!("누적 {count}종").into(),
-                    &total,
-                    true,
-                    false,
-                    theme,
-                    scale,
-                ))
-                .children(areas.into_iter().enumerate().map(|(idx, area)| {
-                    map_stat_row(
-                        format!("map-tracker-map-{idx}:{}", area.area_id),
-                        area.name.clone().into(),
-                        area,
-                        false,
-                        idx + 1 == count,
-                        theme,
-                        scale,
-                    )
-                }))
-            });
-        let scroll = widgets::OverlayScroll::new(
-            list,
-            &self.scroll,
-            "map-tracker",
-            widgets::OverlayScrollbar::InGutter,
-        )
-        .padding(14., 0., 0.);
+            } else {
+                list.child(no_runs_yet())
+            };
+            scroll.pr(padding).child(
+                widgets::scroll_area_in_gutter(list, &self.scroll, "map-tracker", scale).flex_1(),
+            )
+        };
         let copy = widgets::button(action::COPY, ButtonKind::Normal, theme, scale)
             .debug_selector(|| "map-tracker-copy".into())
             .pressable(
@@ -1381,8 +1429,8 @@ impl Render for MapTrackerView {
             + theme.px(theme::BUTTON_HEIGHT, scale)
             + theme.px(FOOTER_BOTTOM, scale)
             + theme::border_width(scale);
-        let history = scroll
-            .with_footer(footer, theme, scale)
+        let history = footer
+            .with_body(scroll)
             .min_h(minimum)
             .bg(layer)
             .text_color(theme.colors.text)

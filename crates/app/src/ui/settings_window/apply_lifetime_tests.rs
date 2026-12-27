@@ -3144,6 +3144,136 @@ fn page_messages_update_row_hints_leave_the_rows_in_place() {
     std::fs::remove_file(path).unwrap();
 }
 
+#[gpui::test]
+fn cheatsheet_settings_keep_the_latest_list_across_reentry_and_read_errors(
+    app: &mut TestAppContext,
+) {
+    let (path, settings, session) = setup(app, "sheet-refresh", |_| Ok(()));
+    let home = tempfile::tempdir().unwrap();
+    settings.update(app, |settings, _| {
+        settings.search_strings_file = home.path().join("search_strings.toml");
+    });
+    let handle = open_window(app, &settings, &session);
+    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    cx.simulate_resize(size(px(780.), px(1100.)));
+    let hold_scan = |cx: &mut VisualTestContext| {
+        let (release, gate) = async_channel::bounded(1);
+        handle
+            .update(cx, |view, window, cx| {
+                view.select_section(SettingsSection::CheatSheets, window, cx);
+                let scan = cx
+                    .background_executor()
+                    .spawn(async move { gate.recv().await.ok() });
+                view.await_user_sheets(scan, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("settings-user-sheets-loading").is_some());
+        assert!(cx.debug_bounds("settings-user-sheets-empty").is_none());
+        release
+    };
+    let release = hold_scan(cx);
+
+    let sheets = home.path().join("cheatsheets");
+    std::fs::create_dir(&sheets).unwrap();
+    std::fs::write(sheets.join("first.png"), []).unwrap();
+    for section in [SettingsSection::Advanced, SettingsSection::CheatSheets] {
+        handle
+            .update(cx, |view, window, cx| {
+                view.select_section(section, window, cx)
+            })
+            .unwrap();
+        cx.run_until_parked();
+    }
+    let _ = release.try_send(Vec::new());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("settings-user-sheet-first.png").is_some());
+    assert!(cx.debug_bounds("settings-user-sheets-loading").is_none());
+
+    std::fs::remove_file(sheets.join("first.png")).unwrap();
+    std::fs::remove_dir(&sheets).unwrap();
+    std::fs::write(&sheets, []).unwrap();
+    click(cx, "settings-refresh-user-sheets");
+    assert!(cx.debug_bounds("settings-user-sheets-error").is_some());
+    assert!(cx.debug_bounds("settings-user-sheet-first.png").is_some());
+
+    std::fs::remove_file(&sheets).unwrap();
+    std::fs::create_dir(&sheets).unwrap();
+    click(cx, "settings-refresh-user-sheets");
+    assert!(cx.debug_bounds("settings-user-sheets-error").is_none());
+    assert!(cx.debug_bounds("settings-user-sheet-first.png").is_none());
+    assert!(cx.debug_bounds("settings-user-sheets-empty").is_some());
+
+    let release = hold_scan(cx);
+    cx.update(|window, _| window.remove_window());
+    app.run_until_parked();
+    std::fs::write(sheets.join("reopened.png"), []).unwrap();
+    let reopened = open_window(app, &settings, &session);
+    let cx = VisualTestContext::from_window(*reopened, app).into_mut();
+    cx.simulate_resize(size(px(780.), px(1100.)));
+    reopened
+        .update(cx, |view, window, cx| {
+            view.select_section(SettingsSection::CheatSheets, window, cx);
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let _ = release.try_send(Vec::new());
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("settings-user-sheet-reopened.png")
+            .is_some()
+    );
+    std::fs::remove_file(path).unwrap();
+}
+
+#[gpui::test]
+fn failed_sheet_paste_refreshes_an_externally_filled_folder(app: &mut TestAppContext) {
+    let (path, settings, session) = setup(app, "sheet-full", |_| Ok(()));
+    let home = tempfile::tempdir().unwrap();
+    settings.update(app, |settings, _| {
+        settings.search_strings_file = home.path().join("search_strings.toml");
+    });
+    let handle = open_window(app, &settings, &session);
+    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    cx.simulate_resize(size(px(780.), px(1100.)));
+    handle
+        .update(cx, |view, window, cx| {
+            view.select_section(SettingsSection::CheatSheets, window, cx);
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("settings-user-sheets-empty").is_some());
+
+    let sheets = home.path().join("cheatsheets");
+    std::fs::create_dir(&sheets).unwrap();
+    for n in 0..16 {
+        std::fs::write(sheets.join(format!("{n:02}.png")), []).unwrap();
+    }
+    handle
+        .update(cx, |view, _, cx| {
+            view.paste_user_sheet(
+                || {
+                    Ok(Some(exile_platform::clipboard::ClipboardImage {
+                        width: 1,
+                        height: 1,
+                        rgba: vec![0; 4],
+                    }))
+                },
+                cx,
+            );
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("settings-user-sheet-00.png").is_some());
+    assert!(cx.debug_bounds("settings-shortcut-error").is_some());
+    handle
+        .update(cx, |view, _, _| {
+            assert!(view.shortcut_error.as_deref().unwrap().contains("16개"));
+        })
+        .unwrap();
+    std::fs::remove_file(path).unwrap();
+}
+
 #[test]
 fn page_messages_only_empty_sheet_clipboard_shows_capture_keys() {
     let mut app = TestAppContext::single();

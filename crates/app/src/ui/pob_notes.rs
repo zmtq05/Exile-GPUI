@@ -1,13 +1,9 @@
 use crate::ui::widgets::Pressable as _;
-use std::{
-    cell::Cell,
-    hash::{DefaultHasher, Hash, Hasher},
-    rc::Rc,
-};
+use std::{cell::Cell, rc::Rc, sync::Arc};
 
 use exile_core::{
     geometry::PhysicalSize,
-    pob::notes::{NoteLine, PobNotes, notes_from_raw},
+    pob::notes::{NoteLine, PobNotes},
     settings::OverlayKind,
 };
 use gpui::{
@@ -42,9 +38,7 @@ pub enum PobNotesEvent {
 
 pub struct PobNotesView {
     session: Entity<SessionModel>,
-    view_generation: u64,
-    raw_hash: Option<u64>,
-    notes: Option<Rc<PobNotes>>,
+    notes: Option<Arc<PobNotes>>,
     current: Option<usize>,
     expanded: bool,
     limits: PhysicalSize,
@@ -68,8 +62,6 @@ impl PobNotesView {
             }),
             _theme_subscription: cx.observe_global::<Theme>(|_, cx| cx.notify()),
             session,
-            view_generation: 0,
-            raw_hash: None,
             notes: None,
             current: None,
             expanded: false,
@@ -98,26 +90,10 @@ impl PobNotesView {
 
     fn sync_notes(&mut self, cx: &Context<Self>) -> bool {
         let session = &self.session.read(cx).session;
-        let raw = session
-            .active_state()
-            .pob
-            .as_ref()
-            .map(|pob| pob.raw.as_str());
-        // 슬롯 선택과 빌드 가져오기는 세대를 올리지만 타이머 갱신은 올리지 않는다.
-        let raw_hash = if self.view_generation == session.view_generation() {
-            self.raw_hash
-        } else {
-            self.view_generation = session.view_generation();
-            raw.map(|raw| {
-                let mut hasher = DefaultHasher::new();
-                raw.hash(&mut hasher);
-                hasher.finish()
-            })
-        };
-        let changed = raw_hash != self.raw_hash;
+        let notes = session.active_pob_notes();
+        let changed = self.notes.as_ref().map(Arc::as_ptr) != notes.map(Arc::as_ptr);
         if changed {
-            self.raw_hash = raw_hash;
-            self.notes = raw.and_then(notes_from_raw).map(Rc::new);
+            self.notes = notes.cloned();
             self.current = None;
             self.scroll.set_offset(Point::default());
         }

@@ -1,6 +1,7 @@
 use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet},
+    sync::Arc,
     time::Instant,
 };
 
@@ -10,7 +11,7 @@ use exile_core::{
     game::Game,
     guide::{Guide, VisibleStep, validate_acquire_anchors, visible_steps},
     ids::{GemId, OfferId},
-    pob::{self, Pob},
+    pob::{self, Pob, PobError, notes::PobNotes},
     progress::{Progress, ProgressNotice},
     state::{
         Loaded, SlotState, initial_tree_selection, to_json_bytes, validate_skill_selection,
@@ -28,6 +29,7 @@ pub struct RuntimeSlot {
     pub(crate) follow_saved_area: bool,
     pub writable: bool,
     pub pob: Option<Pob>,
+    pub(crate) notes: Option<Arc<PobNotes>>,
     pub build: Option<BuildPlan>,
     pub dirty: bool,
     pub(crate) save_retry: Option<SaveRetry>,
@@ -134,6 +136,22 @@ pub struct ImportToken {
 pub struct ImportedPob {
     pub raw: String,
     pub pob: Pob,
+    pub(crate) notes: Option<Arc<PobNotes>>,
+}
+
+impl ImportedPob {
+    pub fn parse(raw: String, pack: &DataPack) -> Result<Self, PobError> {
+        let xml = pob::decode::decode(&raw)?;
+        Ok(Self {
+            raw,
+            pob: pob::xml::parse_xml(&xml, pack)?,
+            notes: notes_from_xml(&xml),
+        })
+    }
+}
+
+fn notes_from_xml(xml: &[u8]) -> Option<Arc<PobNotes>> {
+    pob::notes::parse_notes(&pob::notes::notes_text(xml)?).map(Arc::new)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -233,7 +251,7 @@ impl SlotBank {
             let runtime = RuntimeSlot::restore(
                 SlotState::default(),
                 true,
-                None,
+                (None, None),
                 pack,
                 guide,
                 guide_enabled,
@@ -350,7 +368,7 @@ impl SlotBank {
         let mut runtime = RuntimeSlot::restore(
             SlotState::default(),
             true,
-            None,
+            (None, None),
             pack,
             guide,
             guide_enabled,
@@ -398,7 +416,7 @@ impl SlotBank {
             campaign_timer: _,
             last_league: _,
         } = current.state.clone();
-        let pob = current.pob.clone();
+        let pob = (current.pob.clone(), current.notes.clone());
         let slot = self.free_slot()?;
         let state = SlotState {
             guide_name,
@@ -514,7 +532,7 @@ impl SlotBank {
                 RuntimeSlot::restore(
                     SlotState::default(),
                     true,
-                    None,
+                    (None, None),
                     pack,
                     guide,
                     guide_enabled,
@@ -595,7 +613,7 @@ impl RuntimeSlot {
     pub(crate) fn restore(
         mut state: SlotState,
         writable: bool,
-        pob: Option<Pob>,
+        (pob, notes): (Option<Pob>, Option<Arc<PobNotes>>),
         pack: &DataPack,
         guide: &Guide,
         guide_enabled: bool,
@@ -635,6 +653,7 @@ impl RuntimeSlot {
             follow_saved_area,
             writable,
             pob,
+            notes,
             build,
             dirty,
             save_retry: None,
@@ -706,23 +725,27 @@ pub(crate) fn read_only() -> UiNotice {
     )
 }
 
-pub(crate) fn saved_pob(
+fn saved_pob(
     slot: &SlotState,
     pack: &DataPack,
     notices: &mut Vec<UiNotice>,
-) -> Option<Pob> {
-    let raw = slot.pob.as_ref()?;
-    match pob::parse(&raw.raw, pack) {
-        Ok(pob) => Some(pob),
-        Err(error) => {
+) -> (Option<Pob>, Option<Arc<PobNotes>>) {
+    let Some(raw) = &slot.pob else {
+        return (None, None);
+    };
+    // 스킬 세트를 복원하지 못하는 옛 빌드도 노트는 읽을 수 있다.
+    let xml = pob::decode::decode(&raw.raw);
+    let notes = xml.as_deref().ok().and_then(notes_from_xml);
+    let pob = xml
+        .and_then(|xml| pob::xml::parse_xml(&xml, pack))
+        .inspect_err(|error| {
             notices.push(UiNotice::new(
                 "pob-parse",
                 error.to_string(),
                 NoticeLevel::Error,
             ));
-            None
-        }
-    }
+        });
+    (pob.ok(), notes)
 }
 
 pub(crate) fn build_plan(

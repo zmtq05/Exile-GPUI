@@ -11,7 +11,7 @@ use exile_core::{
     ids::GemId,
     input::{Action, ActionKey, ActionPhase},
     log::LogEvent,
-    pob::{self, PobError},
+    pob::PobError,
     settings::Settings,
     state::{GemChoice, Loaded, PobRaw, SlotState, load_or_default, slot_path},
 };
@@ -36,10 +36,7 @@ fn starting_slot() -> SlotState {
 
 fn imported() -> ImportedPob {
     let (pack, _) = fixtures();
-    ImportedPob {
-        raw: RAW.into(),
-        pob: pob::parse(RAW, &pack).unwrap(),
-    }
+    ImportedPob::parse(RAW.into(), &pack).unwrap()
 }
 
 fn add(s: &mut Session) -> u8 {

@@ -13,7 +13,7 @@ use std::{
 
 use anyhow::{Result, ensure};
 use exile_core::{
-    app_release::{AppFolder, AppRelease},
+    app_release::{AppFolder, AppRelease, PartialUpdate},
     datapack::install::InstallError,
 };
 use reqwest_client::ReqwestClient;
@@ -222,19 +222,23 @@ impl AppSource {
             |received| report(AppUpdateState::Downloading { received, total }),
         )?;
         report(AppUpdateState::Verifying);
-        update.unpack()?;
-        let reported = reported_version(&update.exe(), control)
-            .map_err(|_| local("받은 앱을 실행하지 못했습니다"))?;
-        ensure!(
-            reported.as_deref() == Some(version),
-            invalid("받은 앱의 버전이 릴리스와 다릅니다")
-        );
-        // 이미 취소했다면 표시를 남기지 않는다.
-        control.cancelled_first(Ok(()))?;
+        verify(&update, version, control)?;
         update
             .finish(version)
             .map_err(|_| local("받은 앱을 저장하지 못했습니다"))
     }
+}
+
+fn verify(update: &PartialUpdate, version: &str, control: &UpdateControl) -> Result<()> {
+    control.cancelled_first(Ok(()))?;
+    update.unpack()?;
+    let reported = reported_version(&update.exe(), control)
+        .map_err(|_| local("받은 앱을 실행하지 못했습니다"))?;
+    ensure!(
+        reported.as_deref() == Some(version),
+        invalid("받은 앱의 버전이 릴리스와 다릅니다")
+    );
+    control.cancelled_first(Ok(()))
 }
 
 fn is_cancelled(error: &anyhow::Error) -> bool {
@@ -243,6 +247,9 @@ fn is_cancelled(error: &anyhow::Error) -> bool {
 
 /// `exe --version`이 출력한 버전. 시간 안에 끝나지 않거나 취소되면 멈추고 `None`이다.
 fn reported_version(exe: &Path, control: &UpdateControl) -> io::Result<Option<String>> {
+    if control.cancel.is_cancelled() {
+        return Ok(None);
+    }
     let mut child = Command::new(exe)
         .arg("--version")
         .stdin(Stdio::null())
@@ -373,6 +380,19 @@ pub(crate) fn spawn_updates(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancelled_verification_needs_neither_the_archive_nor_the_executable() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = AppFolder::new(dir.path().join("exile-gpui.exe"));
+        let update = folder.begin().unwrap();
+        let (control, _) = UpdateControl::new();
+        assert!(control.cancel());
+
+        let error = verify(&update, "0.2.0", &control).unwrap_err();
+        assert_eq!(error.downcast_ref(), Some(&InstallError::Cancelled));
+        assert_eq!(reported_version(&update.exe(), &control).unwrap(), None);
+    }
 
     #[test]
     fn one_notice_names_everything_a_restart_applies() {

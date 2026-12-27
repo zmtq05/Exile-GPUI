@@ -35,6 +35,7 @@ use crate::{
         notepad::QolModel,
         settings_window::SettingsWindow,
         theme::Theme,
+        toast::PublishedNotice,
         widgets::single_line,
     },
 };
@@ -331,7 +332,6 @@ impl Coordinator {
         let mut popup = self.overlays.item_menu.take().expect("열린 아이템 링크");
         let choice = popup.choices.swap_remove(index);
         popup.close(cx, hook);
-        let poelab = matches!(&choice, ItemMenuChoice::Link(link) if link.urls.iter().any(|url| url == POELAB));
         let link = match choice {
             ItemMenuChoice::Link(link) => link,
             ItemMenuChoice::Chat(command) => {
@@ -339,8 +339,27 @@ impl Coordinator {
                 return;
             }
         };
+        let poelab = link.urls.iter().any(|url| url == POELAB);
+        let needs_clipboard = poelab || link.clipboard_after.is_some();
+        let open = move || {
+            link.open(open_url).map_err(|_| {
+                log::warn!("아이템 링크 열기 실패");
+                UiNotice::new("item-url", notice::OPEN_URL_FAILED, NoticeLevel::Error)
+            })
+        };
+        if !needs_clipboard {
+            let notices = self.notices.tx.clone();
+            cx.background_executor()
+                .spawn(async move {
+                    if let Err(notice) = open() {
+                        let _ = notices.try_send(PublishedNotice::capture(notice));
+                    }
+                })
+                .detach();
+            return;
+        }
         let launch_sequence = clipboard::sequence();
-        match link.open(open_url) {
+        match open() {
             Ok(level) => {
                 if let Some(level) = level {
                     self.worker.write(level, "아이템 레벨을", launch_sequence);
@@ -349,14 +368,7 @@ impl Coordinator {
                     self.start_lab_import(cx, launch_sequence);
                 }
             }
-            Err(_) => {
-                log::warn!("아이템 링크 열기 실패");
-                self.windows.notices.push(UiNotice::new(
-                    "item-url",
-                    notice::OPEN_URL_FAILED,
-                    NoticeLevel::Error,
-                ));
-            }
+            Err(notice) => self.windows.notices.push(notice),
         }
     }
 }
@@ -371,7 +383,7 @@ mod tests {
         game::Game,
         guide::{guide_files_in, read_guide_files},
         log::LogEvent,
-        pob::{PobError, PobWarning, xml::parse_xml},
+        pob::{PobError, PobWarning},
         settings::Settings,
     };
     use gpui::Task;
@@ -480,17 +492,14 @@ mod tests {
 
     fn imported(session: &Session, names: &[&str]) -> ImportedPob {
         let raw = r#"<PathOfBuilding><Build className="Witch"/><Skills activeSkillSet="1"><SkillSet id="1"/></Skills></PathOfBuilding>"#;
-        let mut pob = parse_xml(raw.as_bytes(), session.pack()).unwrap();
-        pob.warnings = names
+        let mut imported = ImportedPob::parse(raw.into(), session.pack()).unwrap();
+        imported.pob.warnings = names
             .iter()
             .map(|name| PobWarning {
                 name_spec: (*name).into(),
             })
             .collect();
-        ImportedPob {
-            raw: raw.into(),
-            pob,
-        }
+        imported
     }
 
     #[test]

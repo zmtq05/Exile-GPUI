@@ -2,7 +2,7 @@ use std::{pin::pin, sync::Arc, time::Duration};
 
 use exile_core::{
     datapack::DataPack,
-    pob::{self, NetworkFailure, PobError, PobbinRef, link},
+    pob::{NetworkFailure, PobError, PobbinRef, link},
 };
 use futures::{
     AsyncReadExt as _,
@@ -82,10 +82,7 @@ pub async fn import_text(
         text
     };
     executor
-        .spawn(async move {
-            let pob = pob::parse(&raw, &pack)?;
-            Ok(ImportedPob { raw, pob })
-        })
+        .spawn(async move { ImportedPob::parse(raw, &pack) })
         .await
 }
 

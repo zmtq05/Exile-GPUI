@@ -52,28 +52,57 @@ const PASTE_PREFIX: &str = "붙여넣기";
 pub const NO_CLIPBOARD_IMAGE: &str =
     "클립보드에 그림이 없습니다. Win+Shift+S로 캡처하거나 그림을 복사하세요";
 
+enum SheetScan {
+    BestEffort,
+    Complete,
+}
+
 pub fn scan_user_sheets(dir: &Path) -> Vec<UserSheetEntry> {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return Vec::new();
+    fs::read_dir(dir)
+        .and_then(|entries| collect_user_sheets(entries, SheetScan::BestEffort))
+        .unwrap_or_default()
+}
+
+pub(super) fn try_scan_user_sheets(dir: &Path) -> std::io::Result<Vec<UserSheetEntry>> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
     };
-    let mut paths: Vec<_> = entries
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.extension().is_some_and(|ext| {
-                ["png", "jpg", "jpeg"]
-                    .iter()
-                    .any(|allowed| ext.eq_ignore_ascii_case(allowed))
-            }) && fs::symlink_metadata(path)
-                .is_ok_and(|meta| meta.file_type().is_file() && meta.len() <= USER_SHEET_MAX_BYTES)
-        })
-        .collect();
+    collect_user_sheets(entries, SheetScan::Complete)
+}
+
+fn user_sheet_path(entry: fs::DirEntry) -> std::io::Result<Option<PathBuf>> {
+    let path = entry.path();
+    if !path.extension().is_some_and(|ext| {
+        ["png", "jpg", "jpeg"]
+            .iter()
+            .any(|allowed| ext.eq_ignore_ascii_case(allowed))
+    }) {
+        return Ok(None);
+    }
+    let meta = entry.metadata()?;
+    Ok((meta.is_file() && meta.len() <= USER_SHEET_MAX_BYTES).then_some(path))
+}
+
+fn collect_user_sheets(
+    entries: impl Iterator<Item = std::io::Result<fs::DirEntry>>,
+    mode: SheetScan,
+) -> std::io::Result<Vec<UserSheetEntry>> {
+    let mut paths = Vec::new();
+    for entry in entries {
+        match entry.and_then(user_sheet_path) {
+            Ok(Some(path)) => paths.push(path),
+            Err(error) if matches!(mode, SheetScan::Complete) => return Err(error),
+            _ => {}
+        }
+    }
     paths.sort_unstable_by(|a, b| {
         a.file_stem()
             .cmp(&b.file_stem())
             .then_with(|| a.file_name().cmp(&b.file_name()))
     });
-    paths
+    Ok(paths
         .into_iter()
         .take(MAX_USER_SHEETS)
         .map(|path| UserSheetEntry {
@@ -84,7 +113,7 @@ pub fn scan_user_sheets(dir: &Path) -> Vec<UserSheetEntry> {
                 .into_owned(),
             path,
         })
-        .collect()
+        .collect())
 }
 
 pub type ClipboardReader = fn() -> Result<Option<ClipboardImage>, String>;
@@ -122,7 +151,14 @@ pub fn save_user_sheet(
             "그림이 너무 큽니다({width}×{height}). {USER_SHEET_MAX_SIDE}×{USER_SHEET_MAX_SIDE} 이하로 캡처하세요"
         ));
     }
-    if scan_user_sheets(dir).len() >= MAX_USER_SHEETS {
+    let save_failed = |error| {
+        crate::startup_messages::report_error(
+            "그림을 저장하지 못했습니다. 이미지 폴더의 쓰기 권한과 여유 공간을 확인하세요",
+            error,
+        )
+        .to_owned()
+    };
+    if try_scan_user_sheets(dir).map_err(save_failed)?.len() >= MAX_USER_SHEETS {
         return Err(format!(
             "이미지는 {MAX_USER_SHEETS}개까지 표시됩니다. 폴더에서 안 쓰는 그림을 지우세요"
         ));
@@ -141,13 +177,6 @@ pub fn save_user_sheet(
     if png.len() as u64 > USER_SHEET_MAX_BYTES {
         return Err("그림 파일이 16MB를 넘습니다. 더 작게 캡처하세요".to_owned());
     }
-    let save_failed = |error| {
-        crate::startup_messages::report_error(
-            "그림을 저장하지 못했습니다. 이미지 폴더의 쓰기 권한과 여유 공간을 확인하세요",
-            error,
-        )
-        .to_owned()
-    };
     fs::create_dir_all(dir).map_err(save_failed)?;
     for n in 1..=99 {
         let stem = format!("{PASTE_PREFIX} {n:02}");
@@ -227,6 +256,7 @@ pub struct CheatSheetView {
     presets: Vec<crate::presets::PresetChip>,
     game: Game,
     active_tab: ActiveTab,
+    selection_revision: u64,
     last_builtin: SheetTab,
     user_sheets: Vec<UserSheetEntry>,
     initial_sheet_scan: Option<Task<()>>,
@@ -314,6 +344,7 @@ impl CheatSheetView {
             presets: Vec::new(),
             game,
             active_tab: ActiveTab::Builtin(initial_tab),
+            selection_revision: 0,
             last_builtin: initial_tab,
             user_sheets: Vec::new(),
             initial_sheet_scan: None,
@@ -418,6 +449,7 @@ impl CheatSheetView {
     /// 검색칸을 누른 것과 같다. 이미 받는 중이면 그 ID를 그대로 돌려준다.
     pub fn start_typing(&mut self, cx: &mut Context<Self>) -> Option<u64> {
         if self.input == widgets::SearchInput::Ready {
+            self.selection_revision += 1;
             self.input = widgets::SearchInput::Typing(super::next_digit_id());
             cx.emit(CheatSheetEvent::TextKeys(self.input.id()));
             cx.notify();
@@ -444,14 +476,12 @@ impl CheatSheetView {
             TextKey::Enter | TextKey::Escape => return self.stop_typing(cx),
             TextKey::Language => return,
         }
-        self.reset_scroll();
-        cx.notify();
+        self.rows_changed(cx);
     }
 
     fn clear_search(&mut self, cx: &mut Context<Self>) {
         self.search = TypedText::default();
-        self.reset_scroll();
-        cx.notify();
+        self.rows_changed(cx);
     }
 
     /// 커서가 창을 나가면 글쇠를 게임에 돌려준다.
@@ -635,6 +665,7 @@ impl CheatSheetView {
             return;
         }
         self.paste_error = None;
+        let selection = self.selection_revision;
         let read = self.clipboard;
         let save = cx.background_executor().spawn(async move {
             let saved = paste_user_sheet(&dir, read)?;
@@ -645,7 +676,7 @@ impl CheatSheetView {
             let _ = view.update(cx, |view, cx| {
                 view.paste_task = None;
                 match result {
-                    Ok((saved, sheets)) => view.show_pasted(&saved, sheets, cx),
+                    Ok((saved, sheets)) => view.show_pasted(&saved, sheets, selection, cx),
                     Err(error) => view.paste_error = Some(error),
                 }
                 cx.notify();
@@ -654,15 +685,33 @@ impl CheatSheetView {
         cx.notify();
     }
 
-    fn show_pasted(&mut self, saved: &Path, sheets: Vec<UserSheetEntry>, cx: &mut Context<Self>) {
+    fn show_pasted(
+        &mut self,
+        saved: &Path,
+        sheets: Vec<UserSheetEntry>,
+        selection: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = sheets.iter().position(|sheet| sheet.path == saved) else {
+            self.paste_error =
+                Some("그림을 저장했지만 목록에 없습니다. 이미지 폴더를 확인하세요".into());
+            return;
+        };
         // 저장 직후 다시 읽은 목록이 창을 열 때의 목록보다 최신이다.
         self.initial_sheet_scan = None;
-        let index = sheets.iter().position(|sheet| sheet.path == saved);
+        let open_saved = self.selection_revision == selection;
+        if !open_saved && let ActiveTab::User(current) = self.active_tab {
+            let path = &self.user_sheets[current].path;
+            if let Some(moved) = sheets.iter().position(|sheet| &sheet.path == path) {
+                self.active_tab = ActiveTab::User(moved);
+            } else {
+                self.select_tab(self.last_builtin, cx);
+            }
+        }
         self.replace_user_sheets(sheets);
-        self.active_tab = ActiveTab::Builtin(self.last_builtin);
-        match index {
-            Some(index) => self.select_user_sheet(index, cx),
-            None => self.clear_picture(cx),
+        if open_saved {
+            self.active_tab = ActiveTab::Builtin(self.last_builtin);
+            self.select_user_sheet(index, cx);
         }
     }
 
@@ -731,12 +780,15 @@ impl CheatSheetView {
 
         let path = self.user_sheets[index].path.clone();
         let decode = cx.background_executor().spawn(async move {
-            load_picture(&path, "사용자 시트 이미지", Some(user_sheet_limits()))
+            let picture = load_picture(&path, "사용자 시트 이미지", Some(user_sheet_limits()));
+            (path, picture)
         });
         self.picture_task = Some(cx.spawn(async move |view, cx| {
-            let picture = decode.await;
+            let (path, picture) = decode.await;
             let _ = view.update(cx, |view, cx| {
-                if view.active_tab == tab {
+                if let ActiveTab::User(index) = view.active_tab
+                    && view.user_sheets[index].path == path
+                {
                     view.picture = Some(picture);
                     cx.notify();
                 }
@@ -845,8 +897,10 @@ impl CheatSheetView {
             )
     }
 
-    fn reset_scroll(&mut self) {
+    fn rows_changed(&mut self, cx: &mut Context<Self>) {
+        self.selection_revision += 1;
         self.scroll.set_offset(point(px(0.), px(0.)));
+        cx.notify();
     }
 }
 
@@ -1398,8 +1452,7 @@ impl Render for CheatSheetView {
                             true,
                             cx.listener(|view, _, _, cx| {
                                 view.high_only = !view.high_only;
-                                view.reset_scroll();
-                                cx.notify();
+                                view.rows_changed(cx);
                             }),
                         ),
                     )
@@ -1421,8 +1474,7 @@ impl Render for CheatSheetView {
                                     cx.listener(move |view, _, _, cx| {
                                         if view.selected_filter != filter {
                                             view.selected_filter = filter;
-                                            view.reset_scroll();
-                                            cx.notify();
+                                            view.rows_changed(cx);
                                         }
                                     }),
                                 )

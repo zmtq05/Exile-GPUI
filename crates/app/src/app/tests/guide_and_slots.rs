@@ -122,18 +122,11 @@ fn gem_pob_prompt_tracks_import_and_slot_selection() {
     assert!(notices.get(prompt).is_some());
 
     let raw = include_str!("../../../../core/tests/fixtures/pob/fixed_build.xml");
-    let pob = exile_core::pob::parse(raw, session.pack()).unwrap();
+    let imported = ImportedPob::parse(raw.into(), session.pack()).unwrap();
     let token = session.begin_import(ImportTarget::Current).unwrap();
     notices.sync_gem_pob_help(session.gem_pob_help_available());
     assert!(notices.get(prompt).is_some(), "가져오기가 끝날 때까지 유지");
-    assert!(session.finish_import(
-        token,
-        Ok(ImportedPob {
-            raw: raw.into(),
-            pob
-        }),
-        "synthetic"
-    ));
+    assert!(session.finish_import(token, Ok(imported), "synthetic"));
     assert!(!SlotOverlay::default().open_for_missing_pob(
         &session,
         false,
@@ -259,16 +252,9 @@ fn disabled_poe1_guide_allows_startup_with_empty_or_invalid_files() {
         assert_eq!(omni_fallback(&session), omni::Fallback::Search);
 
         let raw = r#"<PathOfBuilding><Build className="Witch"/><Skills activeSkillSet="1"><SkillSet id="1"/></Skills></PathOfBuilding>"#;
-        let pob = exile_core::pob::xml::parse_xml(raw.as_bytes(), session.pack()).unwrap();
+        let imported = ImportedPob::parse(raw.into(), session.pack()).unwrap();
         let token = session.begin_import(ImportTarget::Current).unwrap();
-        assert!(session.finish_import(
-            token,
-            Ok(crate::slots::ImportedPob {
-                raw: raw.into(),
-                pob
-            }),
-            "fixture",
-        ));
+        assert!(session.finish_import(token, Ok(imported), "fixture"));
         assert!(session.build_plan().is_some());
         session.delete_slot(session.active_slot()).unwrap();
     }
@@ -1099,18 +1085,10 @@ fn late_guide_import_preserves_newer_selection() {
         assert_eq!(token.slot, 3, "{label}");
         resume(&mut session);
         let selected = session.active_state().clone();
-        let pob = exile_core::pob::xml::parse_xml(raw.as_bytes(), session.pack()).unwrap();
+        let imported = ImportedPob::parse(raw.into(), session.pack()).unwrap();
         assert!(
             imports
-                .finish_import(
-                    &mut session,
-                    token,
-                    Ok(ImportedPob {
-                        raw: raw.into(),
-                        pob
-                    }),
-                    "fixture"
-                )
+                .finish_import(&mut session, token, Ok(imported), "fixture")
                 .unwrap()
                 .is_some(),
             "{label}"
@@ -1205,17 +1183,9 @@ fn paused_picker_resumes_only_after_successful_guide_import() {
             )
             .unwrap();
         let raw = r#"<PathOfBuilding><Build className="Witch"/><Skills activeSkillSet="1"><SkillSet id="1"/></Skills></PathOfBuilding>"#;
-        let pob = exile_core::pob::xml::parse_xml(raw.as_bytes(), session.pack()).unwrap();
+        let imported = ImportedPob::parse(raw.into(), session.pack()).unwrap();
         let result = imports
-            .finish_import(
-                &mut session,
-                token,
-                Ok(ImportedPob {
-                    raw: raw.into(),
-                    pob,
-                }),
-                "fixture",
-            )
+            .finish_import(&mut session, token, Ok(imported), "fixture")
             .unwrap();
         assert!(result.is_some());
         let picked = origin == ImportOrigin::Guide;

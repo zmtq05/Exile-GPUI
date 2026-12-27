@@ -98,21 +98,23 @@ pub fn load_local_pack(
     launch_pack(pack, dir, game, origin).map(Some)
 }
 
-/// 백신 검사처럼 곧 풀리는 잠금은 기다렸다가 다시 읽는다.
+/// 백신 검사처럼 곧 풀리는 잠금은 기다렸다가 다시 읽는다. 기다리다 닫으면 `None`이다.
 pub(crate) fn load_when_unblocked(
     pack_dir: &Path,
     game: Game,
-    mut wait: impl FnMut(Duration),
-) -> Result<DataPack, LoadError> {
+    mut wait_for_retry: impl FnMut(Duration) -> bool,
+) -> Option<Result<DataPack, LoadError>> {
     let mut pack = DataPack::load(pack_dir, game);
     for delay in [100, 300, 600].map(Duration::from_millis) {
         if !pack.as_ref().is_err_and(LoadError::read_blocked) {
             break;
         }
-        wait(delay);
+        if !wait_for_retry(delay) {
+            return None;
+        }
         pack = DataPack::load(pack_dir, game);
     }
-    pack
+    Some(pack)
 }
 
 #[derive(Debug)]
@@ -128,7 +130,7 @@ impl PackJob<'_> {
     pub(crate) fn load_managed(
         &self,
         staged: Result<bool, UiNotice>,
-        mut wait: impl FnMut(Duration),
+        mut wait_for_retry: impl FnMut(Duration) -> bool,
     ) -> Result<Option<PreparedPack>> {
         let home = &self.source.home;
         let game = self.source.game;
@@ -148,7 +150,9 @@ impl PackJob<'_> {
             check_for_update = false;
         }
 
-        let mut pack = load_when_unblocked(&dir, game, &mut wait);
+        let Some(mut pack) = load_when_unblocked(&dir, game, &mut wait_for_retry) else {
+            return Ok(None);
+        };
         if pack.as_ref().is_err_and(LoadError::is_damaged) {
             let repair = match restore_backup(home, game)? {
                 true => Ok(Some(
@@ -168,7 +172,10 @@ impl PackJob<'_> {
             match repair {
                 Ok(Some(text)) => {
                     notices.push(UiNotice::new(UPDATE_NOTICE, text, NoticeLevel::Success));
-                    pack = load_when_unblocked(&dir, game, wait);
+                    let Some(reloaded) = load_when_unblocked(&dir, game, wait_for_retry) else {
+                        return Ok(None);
+                    };
+                    pack = reloaded;
                 }
                 Ok(None) => {}
                 Err(error) if error.downcast_ref() == Some(&install::InstallError::Cancelled) => {

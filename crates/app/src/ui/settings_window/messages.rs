@@ -237,7 +237,7 @@ impl SettingsWindow {
                 );
             }
             SettingsSection::SearchStrings => {
-                messages.extend(self.search_page_notices(cx).map(PageMessage::Search));
+                messages.extend(self.search_page_notices().map(PageMessage::Search));
             }
             SettingsSection::Anoints => {
                 let status = self.session.read(cx).session.anoints.1;
