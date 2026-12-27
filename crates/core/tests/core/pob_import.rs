@@ -1602,6 +1602,57 @@ fn poe1_unchecked_trees_are_not_stages() {
 }
 
 #[test]
+fn poe1_next_milestone_includes_unchecked_trees_paired_with_checked_skills() {
+    let mut pob = xml::parse_xml(&fixture("fixed_build.xml"), &tree_pack()).unwrap();
+    pob.specs.truncate(4);
+    pob.skill_sets.truncate(2);
+    pob.specs[1].title = "Tree {2}".into();
+    pob.specs[3].title = "Tree {1,3}".into();
+    pob.skill_sets[0].title = "Links {2,3}".into();
+    pob.skill_sets[1].title = "Other".into();
+    let hidden = [false; 4];
+    let linked = [true, false];
+    let later = [false, false, false, true];
+    for (level, trees, skills, expected) in [
+        (1, &hidden[..], &linked[..], Some(12)),
+        (12, &hidden, &linked, Some(34)),
+        (34, &hidden, &linked, None),
+        (1, &hidden, &[false, true], None),
+        (1, &later, &linked, Some(12)),
+        (1, &later, &[false; 2], Some(34)),
+        (1, &hidden, &[false], Some(12)),
+        (1, &[false], &[false; 2], Some(12)),
+        (1, &[], &[], Some(12)),
+    ] {
+        assert_eq!(
+            pob.next_milestone_level(level, trees, skills),
+            expected,
+            "{level} {trees:?} {skills:?}"
+        );
+    }
+}
+
+#[test]
+fn poe1_only_the_last_skill_set_is_checked_across_many_tree_stages() {
+    let mut pob = xml::parse_xml(&fixture("fixed_build.xml"), &tree_pack()).unwrap();
+    pob.specs.resize(99, pob.specs[0].clone());
+    for (index, spec) in pob.specs.iter_mut().enumerate() {
+        spec.start_level = Some(index as u32 + 1);
+        spec.title = format!("Tree {{{index}}}");
+    }
+    pob.skill_sets.resize(128, pob.skill_sets[0].clone());
+    let trees = [false; 99];
+    let mut skills = [false; 128];
+    skills[127] = true;
+    pob.skill_sets[0].title = "Unchecked {1}".into();
+    pob.skill_sets[127].title = "Unlinked".into();
+    assert_eq!(pob.next_milestone_level(1, &trees, &skills), None);
+    pob.skill_sets[127].title = "Links {98,54}".into();
+    assert_eq!(pob.next_milestone_level(1, &trees, &skills), Some(55));
+    assert_eq!(pob.next_milestone_level(55, &trees, &skills), Some(99));
+}
+
+#[test]
 fn poe1_skill_sets_pair_with_trees_like_pob_loadouts() {
     let mut pob = xml::parse_xml(&fixture("fixed_build.xml"), &tree_pack()).unwrap();
     for (tree, set, start) in [
