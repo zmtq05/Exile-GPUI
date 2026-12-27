@@ -60,6 +60,8 @@ def python_tests(paths):
                               b"formal_coverage.py", b"datapack_download.py"):
                 return "discover"
             suites.add("test_" + module[:-3].decode())
+            if path == b".github/scripts/formal_coverage.py":
+                suites.add("test_ci_policy")
         elif path.startswith(b".githooks/"):
             suites.add("test_check_privacy")
         elif path in (b".github/workflows/release.yml", b".github/workflows/ui-shots.yml"):
@@ -98,8 +100,11 @@ def classify(paths, deleted=False):
         "python": python_tests(paths),
         "publish": bool(paths & {b"tools/release/publish-datapack.ps1", b"tools/tests/publish-datapack.ps1",
                                  b".github/workflows/datapack.yml"}),
-        "market": any(p.startswith(b"tools/market-mirror/") or p == b".github/workflows/market-mirror.yml"
-                      for p in paths),
+        "market": any(
+            p.startswith(b"tools/market-mirror/")
+            or p in (b".github/workflows/market-mirror.yml", b"crates/core/src/stash_ninja/tab.rs")
+            for p in paths
+        ),
     }
 
 

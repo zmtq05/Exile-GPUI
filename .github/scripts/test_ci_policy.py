@@ -89,6 +89,8 @@ class CiPolicyTest(unittest.TestCase):
             (["crates/app/src/tray.rs"], {"app", "docs", "links", "formal"}),
             (["crates/core/src/names.rs"], {"rust", "app", "docs", "links"}),
             (["crates/core/src/timer.rs"], {"rust", "app", "formal"}),
+            (["crates/core/src/stash_ninja/tab.rs"], {"rust", "app", "market"}),
+            (["crates/core/src/stash_ninja/view.rs"], {"rust", "app"}),
             (["tools/datapack/build.toml"], {"rust"}),
             (["tools/datapack/rune-rewards-poe2.txt"], {"rust", "app"}),
             ([".github/workflows/datapack.yml"], {"python", "publish"}),
@@ -105,6 +107,8 @@ class CiPolicyTest(unittest.TestCase):
         for path, suite in [
             (b".githooks/pre-commit", "test_check_privacy"),
             (b".github/scripts/ci_policy.py", "test_ci_policy"),
+            (b".github/scripts/formal_coverage.py", "test_ci_policy test_formal_coverage"),
+            (b".github/scripts/test_formal_coverage.py", "test_formal_coverage"),
             (b".github/workflows/datapack.yml", "test_datapack_download"),
             (b".github/scripts/new.py", "discover"),
         ]:
