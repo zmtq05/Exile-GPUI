@@ -362,7 +362,7 @@ impl Render for View {
                 .child(f.league.text.clone()),
         );
         if let Some(panel) = &f.bookmarks {
-            root = root.children(self.bookmarks(panel, &theme, font, window));
+            root = root.children(self.bookmarks(panel, &theme, font, icons, window));
         }
         if let Some(detail) = &f.detail {
             // 상세 뒤로 인접한 칸의 숫자가 비치면 두 가격을 구별하기 어렵다.
@@ -380,6 +380,7 @@ impl View {
         p: &BookmarkPanel,
         theme: &theme::Theme,
         font: gpui::Font,
+        icons: Option<&IconSet>,
         window: &Window,
     ) -> Vec<AnyElement> {
         let f = &self.frame;
@@ -395,6 +396,15 @@ impl View {
                 .overflow_hidden()
                 .whitespace_nowrap()
         };
+        let trend = p.unit == Unit::Trend;
+        let unit = if trend {
+            crate::copy::stash_history::TITLE
+        } else {
+            unit_label(p.unit)
+        };
+        let heading = self.text(f.font.min(p.width as f32 / 12.));
+        let icon =
+            icons.and_then(|icons| icons.currency_in_price(p.unit, heading, self.px(f.line())));
         let mut out = vec![
             self.boxed(p.x, p.y, p.width, f.line())
                 .border_color(colors.line_strong)
@@ -402,10 +412,20 @@ impl View {
                 .bg(theme.tint(colors.accent, 0.06))
                 .flex()
                 .items_center()
-                .justify_center()
-                .font_weight(FontWeight::BOLD)
-                .text_size(self.text(f.font))
+                .justify_between()
+                .px(heading * 0.4)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_size(heading)
                 .child(format!("북마크 {}", p.set))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(heading * 0.25)
+                        .text_size(heading * 0.85)
+                        .children(icon)
+                        .child(unit),
+                )
                 .into_any_element(),
         ];
         let label_width = p.width - p.price_width;
@@ -446,6 +466,30 @@ impl View {
             y += row;
         }
         if let Some(total) = &p.total {
+            let copy_width = p.regex.map_or(0, |rect| rect.width);
+            let width = label_width - copy_width;
+            let label = if trend {
+                crate::copy::stash_bookmark::AVERAGE
+            } else {
+                crate::copy::stash_bookmark::TOTAL
+            };
+            out.push(
+                cell(p.x + copy_width, y, width)
+                    .debug_selector(|| format!("stash-summary-{label}"))
+                    .justify_end()
+                    .text_color(colors.muted_text)
+                    .text_size(Self::fit_font(
+                        self.text(f.small_font()),
+                        self.scale,
+                        label,
+                        width - 4,
+                        font.clone(),
+                        window,
+                    ))
+                    .pr(self.px(3))
+                    .child(label)
+                    .into_any_element(),
+            );
             out.push(price(y, total));
         }
         // 갤러리는 창 하나에 그린다. 게임에서는 이 칸만 별도 입력 창에 그린다.
@@ -488,7 +532,7 @@ impl RegexButton {
         let size = View::fit_font(
             px(self.font / self.scale),
             self.scale,
-            crate::copy::feature::REGEX,
+            crate::copy::action::COPY_REGEX,
             r.width,
             theme.font(),
             window,
@@ -527,7 +571,7 @@ impl RegexButton {
                     .detach();
             })
             .text_size(size)
-            .child(crate::copy::feature::REGEX)
+            .child(crate::copy::action::COPY_REGEX)
             .into_any_element()
     }
 
@@ -1428,6 +1472,8 @@ fn bookmark_prices_keep_their_leading_digits_at_720p(app: &mut gpui::TestAppCont
     assert_eq!(panel.rows[1].price, "1200 ");
     assert_eq!(panel.total.as_deref(), Some("1201.5 "));
     let action = panel.regex.unwrap();
+    assert_eq!(action.x, panel.x);
+    assert!(action.x + action.width < panel.x + panel.width - panel.price_width);
     let top = panel.y as f32;
     let left = (panel.x + panel.width - panel.price_width) as f32 + theme::BORDER_WIDTH;
     let cx = app.add_empty_window();
@@ -1491,6 +1537,7 @@ fn test_frame() -> Frame {
         league: Default::default(),
         detail: None,
         bookmarks: Some(BookmarkPanel {
+            unit: Unit::Chaos,
             x: 0,
             y: 0,
             width: 200,
