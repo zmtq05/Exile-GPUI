@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "0807029d4bd26fafee2895a078834cb6",
-  "pr_number": 371,
-  "head_sha": "a71344593f436ca504385119fabcef1063978730",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `a713445`\n\n이전 지적의 수정 상태가 유지됩니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
+  "request_id": "f2c15c617e92aaf4e89a2249fc280d76",
+  "pr_number": 372,
+  "head_sha": "c19ea438083c4a00058eafdb81d852a13625881c",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `c19ea43`\n\n독립 리뷰어 두 명이 검토했으며 신규 기술적 지적은 없습니다. 외부 아이콘의 재배포 권한은 확인되지 않았습니다.",
   "comments": []
 }
