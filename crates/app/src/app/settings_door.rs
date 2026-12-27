@@ -341,9 +341,7 @@ impl SettingsHost for NativeSettings<'_> {
 
     fn select(&mut self, open: &OpenSettings, section: SettingsSection) -> Result<()> {
         open.window.handle().update(self.cx, |view, window, cx| {
-            if view.section_handle().get() != section {
-                view.select_section(section, window, cx);
-            }
+            view.select_external_section(section, window, cx);
         })
     }
 

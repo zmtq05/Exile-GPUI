@@ -940,6 +940,29 @@ fn capture_ui() -> Result<()> {
                     },
                 )
                 .await;
+            gallery
+                .interactive_shot(
+                    cx,
+                    "settings-finder",
+                    settings_size,
+                    |window, cx| {
+                        SettingsWindow::new(
+                            settings.clone(),
+                            model.clone(),
+                            fonts.clone(),
+                            SettingsSection::General,
+                            window,
+                            cx,
+                        )
+                    },
+                    |_, cx| {
+                        cx.simulate_keystrokes("ctrl-f");
+                        cx.simulate_input("맵");
+                        cx.run_until_parked();
+                        assert!(cx.debug_bounds("settings-finder-results").is_some());
+                    },
+                )
+                .await;
             for (name, failed) in [
                 ("settings-general-league", false),
                 ("settings-general-league-error", true),

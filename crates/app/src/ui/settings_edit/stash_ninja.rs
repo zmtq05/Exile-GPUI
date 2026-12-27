@@ -1,3 +1,4 @@
+use super::super::finder_routes::{RevealTarget, shown_in_game};
 use super::{SettingsSection, SettingsWindow, rows::edit_button};
 use crate::ui::{pending_settings::PendingValue, text_input::TextInput, theme::Theme, widgets};
 use exile_core::{
@@ -66,7 +67,7 @@ impl SettingsWindow {
         };
         let mut toggles = vec![StashNinjaHistory];
         // 상류 PoE1은 엑잘 환산을 보이지 않는다.
-        if !self.poe1 {
+        if shown_in_game(self.game(), StashNinjaShowExalt) {
             toggles.push(StashNinjaShowExalt);
         }
         let rows: Vec<_> = toggles
@@ -163,7 +164,7 @@ impl SettingsWindow {
             );
         }
         // PoE2만 조각 탭과 전용 탭에 함께 있는 아이템이 있다. 꺼 두면 게임처럼 조각 탭을 연다.
-        let dedicated = (!self.poe1).then(|| {
+        let dedicated = shown_in_game(self.game(), StashNinjaOpenBreachTab).then(|| {
             let rows = [
                 StashNinjaOpenBreachTab,
                 StashNinjaOpenDeliriumTab,
@@ -175,7 +176,11 @@ impl SettingsWindow {
         });
         let tabs = Feature::StashNinja
             .is_on(self.edits.pending.base())
-            .then(|| div().child(self.stash.clone()));
+            .then(|| {
+                div()
+                    .children(self.reveal_anchor(RevealTarget::StashTabs))
+                    .child(self.stash.clone())
+            });
         self.feature_page(
             SettingsSection::StashNinja,
             [

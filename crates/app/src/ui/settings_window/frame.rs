@@ -74,12 +74,30 @@ impl SettingsWindow {
         }
     }
 
+    pub(crate) fn select_external_section(
+        &mut self,
+        section: SettingsSection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.section.get() != section {
+            self.select_section(section, window, cx);
+        } else {
+            self.finder.clear(cx);
+            if self.finder.is_focused(window, cx) {
+                window.focus(&self.focus_handle, cx);
+            }
+        }
+    }
+
     pub(crate) fn select_section(
         &mut self,
         section: SettingsSection,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.reveal = None;
+        self.finder.clear(cx);
         self.close_floating(window, cx);
         self.finish_preset_rename(cx);
         self.added_windows.clear();
@@ -118,19 +136,21 @@ impl SettingsWindow {
                 self.consume_recorded_repeats = false;
             }
         }
-        if let LocalKey::Down { keystroke, .. } = key
-            && (matches!(keystroke.key.as_str(), "enter" | "escape")
-                || (keystroke.modifiers.alt && matches!(keystroke.key.as_str(), "up" | "down")))
-            && self
-                .text_inputs(cx)
-                .any(|input| input.read(cx).is_composing())
+        if self
+            .text_inputs(cx)
+            .any(|input| input.read(cx).is_composing())
         {
             return;
         }
         let mapper = cx.keyboard_mapper().clone();
         let shifted = move |keystroke| mapper.map_key_equivalent(keystroke, false).inner().clone();
         let escape = matches!(key, LocalKey::Down { keystroke, .. } if keystroke.key == "escape");
-        match self.top_layer() {
+        let layer = self.top_layer();
+        if escape && matches!(key, LocalKey::Down { is_held: true, .. }) {
+            cx.stop_propagation();
+            return;
+        }
+        match layer {
             // 기록하는 동안의 ESC는 아래 `record_key`가 취소인지 키인지 정한다.
             Some(Layer::Recording) => {}
             Some(layer) if escape => {
@@ -175,8 +195,47 @@ impl SettingsWindow {
             cx.notify();
             return;
         }
+        if escape && !self.finder.input.read(cx).text().is_empty() {
+            cx.stop_propagation();
+            self.finder.clear(cx);
+            return;
+        }
+        if closes_settings(
+            self.settings
+                .read(cx)
+                .running()
+                .hotkeys
+                .toggle_settings
+                .as_ref(),
+            window.is_window_active(),
+            key,
+            &shifted,
+        ) {
+            cx.stop_propagation();
+            self.request_close(cx);
+            return;
+        }
+        if layer.is_none()
+            && matches!(key, LocalKey::Down { keystroke, .. }
+                if keystroke.key == "f" && keystroke.modifiers == gpui::Modifiers::control())
+        {
+            cx.stop_propagation();
+            self.finder.focus(window, cx);
+            return;
+        }
+        if escape {
+            cx.stop_propagation();
+            if !self.focus_handle.is_focused(window) {
+                window.focus(&self.focus_handle, cx);
+            } else if self.section.get() != SettingsSection::General {
+                self.select_section(SettingsSection::General, window, cx);
+            }
+            return;
+        }
         // 이 화면의 글쇠는 창이 먼저 받으므로, 끈 화면의 글쇠도 여기서 거른다.
         let search_page = self.section.get() == SettingsSection::SearchStrings
+            && !self.is_finding(cx)
+            && !self.finder.is_focused(window, cx)
             && !self.feature_is_off(SettingsSection::SearchStrings);
         if search_page
             && let LocalKey::Down { keystroke, .. } = key
@@ -202,20 +261,7 @@ impl SettingsWindow {
             LocalKey::Down { keystroke, .. } if keystroke.key == "tab" => Some(keystroke.modifiers),
             LocalKey::Down { .. } | LocalKey::Capslock { .. } => None,
         };
-        if closes_settings(
-            self.settings
-                .read(cx)
-                .running()
-                .hotkeys
-                .toggle_settings
-                .as_ref(),
-            window.is_window_active(),
-            key,
-            &shifted,
-        ) {
-            cx.stop_propagation();
-            self.request_close(cx);
-        } else if let Some(modifiers) = tab {
+        if let Some(modifiers) = tab {
             self.disarm_close(cx);
             // 단축키 칸 사이를 옮긴다. Ctrl·Alt·Win과 함께 누른 Tab은 넘기고, 위에 뜬 것이 있으면
             // 그 뒤의 칸으로 가지 않는다.
@@ -230,6 +276,92 @@ impl SettingsWindow {
                 cx.stop_propagation();
             }
         }
+    }
+    fn page_content(
+        &self,
+        window: &Window,
+        scale: f32,
+        has_band: bool,
+        cx: &Context<Self>,
+    ) -> gpui::Div {
+        let selected_section = self.section.get();
+        let theme = cx.global::<Theme>();
+        let bottom_padding = self.page_bottom_padding(has_band, theme, scale);
+        let content = match selected_section {
+            SettingsSection::General => self.general_section(window, scale, cx),
+            SettingsSection::Hotkeys => self.hotkeys_section(scale, cx),
+            SettingsSection::Advanced => self.advanced_section(scale, cx),
+            SettingsSection::Guide => self.guide_section(scale, cx),
+            SettingsSection::MapInfo => self.map_info_controls(scale, cx),
+            SettingsSection::MapTracker => self.map_tracker_section(scale, cx),
+            SettingsSection::MapEvents => self.map_events_section(scale, cx),
+            SettingsSection::CheatSheets => self.cheatsheets_section(scale, cx),
+            SettingsSection::RuneNinja => self.rune_section(scale, cx),
+            SettingsSection::StashNinja => self.stash_section(scale, cx),
+            SettingsSection::Anoints => self.anoints_section(scale, cx),
+            SettingsSection::Memo => self.memo_section(scale, cx),
+            SettingsSection::Alarm => self.alarm_section(scale, cx),
+            SettingsSection::ChatMacros => self.chat_macro_section(scale, cx),
+            SettingsSection::SearchStrings => {
+                self.search_section(has_band.then_some(bottom_padding), scale, cx)
+            }
+        };
+        let how_to_open = self.how_to_open_line(selected_section, scale, cx);
+        let content = div()
+            .id(selected_section.token())
+            .on_scroll(cx.listener(Self::on_page_scroll))
+            .flex()
+            .flex_col()
+            .flex_auto()
+            .min_w_0()
+            .min_h_0()
+            .when_else(
+                selected_section == SettingsSection::SearchStrings,
+                |content| {
+                    content
+                        .flex_1()
+                        .px(theme.px(super::editing::SEARCH_PAGE_PADDING, scale))
+                        .pt(theme.px(12., scale))
+                        .pb_0()
+                },
+                |content| {
+                    content
+                        .px(theme.px(20., scale))
+                        .pt(theme.px(14., scale))
+                        .pb(bottom_padding)
+                },
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .flex_shrink_0()
+                    .gap(theme.px(8., scale))
+                    .min_h(theme.px(theme::SETTINGS_CONTROL_HEIGHT, scale))
+                    .when(how_to_open.is_none(), |title| {
+                        title.mb(theme.px(10., scale))
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(theme.px(theme::TEXT_HEAD, scale))
+                            .line_height(theme.px(26., scale))
+                            .text_color(theme.colors.text)
+                            .debug_selector(|| "settings-page-title".into())
+                            .child(selected_section.label(self.game())),
+                    )
+                    .children(
+                        self.main_switch(selected_section)
+                            .map(|key| self.switch(key, true, scale, cx)),
+                    ),
+            )
+            .children(how_to_open.map(|line| line.mb(theme.px(10., scale))))
+            .child(content);
+        widgets::scroll_area(content, &self.content_scroll, "settings-content", scale)
+            .flex_row()
+            .flex_auto()
+            .min_w_0()
     }
 }
 
@@ -261,28 +393,20 @@ impl Render for SettingsWindow {
         let page_message = self.active_page_message(has_unsaved_edits, cx);
         self.drop_hidden_hold(page_message.as_ref());
         let selected_section = self.section.get();
-        let theme = cx.global::<Theme>();
-        let bottom_padding = self.page_bottom_padding(page_message.is_some(), theme, scale);
-        let content = match selected_section {
-            SettingsSection::General => self.general_section(window, scale, cx),
-            SettingsSection::Hotkeys => self.hotkeys_section(scale, cx),
-            SettingsSection::Advanced => self.advanced_section(scale, cx),
-            SettingsSection::Guide => self.guide_section(scale, cx),
-            SettingsSection::MapInfo => self.map_info_controls(scale, cx),
-            SettingsSection::MapTracker => self.map_tracker_section(scale, cx),
-            SettingsSection::MapEvents => self.map_events_section(scale, cx),
-            SettingsSection::CheatSheets => self.cheatsheets_section(scale, cx),
-            SettingsSection::RuneNinja => self.rune_section(scale, cx),
-            SettingsSection::StashNinja => self.stash_section(scale, cx),
-            SettingsSection::Anoints => self.anoints_section(scale, cx),
-            SettingsSection::Memo => self.memo_section(scale, cx),
-            SettingsSection::Alarm => self.alarm_section(scale, cx),
-            SettingsSection::ChatMacros => self.chat_macro_section(scale, cx),
-            SettingsSection::SearchStrings => {
-                self.search_section(page_message.is_some().then_some(bottom_padding), scale, cx)
+        let finding = self.is_finding(cx);
+        let content = if finding {
+            let padding =
+                self.page_bottom_padding(page_message.is_some(), cx.global::<Theme>(), scale);
+            self.finder_results(scale, cx).mb(padding)
+        } else {
+            let page = self.page_content(window, scale, page_message.is_some(), cx);
+            if let Some((_, anchor)) = self.reveal.take() {
+                anchor.scroll_to(window, cx);
+                window.on_next_frame(|window, _| window.refresh());
             }
+            page
         };
-        let how_to_open = self.how_to_open_line(selected_section, scale, cx);
+        let theme = cx.global::<Theme>();
         let border = theme::border_width(scale);
         let session = &self.session.read(cx).session;
         let subtitle = format!(
@@ -461,19 +585,27 @@ impl Render for SettingsWindow {
             )
             .child(Self::press_tracker(cx))
             .child(
-                widgets::ledger_header_sub("Exile-GPUI 설정", Some(subtitle.into()), theme, scale)
-                    .relative()
+                div()
+                    .flex()
+                    .items_center()
+                    .flex_shrink_0()
+                    .gap(theme.px(10., scale))
+                    .pr(theme.px(10., scale))
+                    .border_b(border)
                     .border_color(theme.colors.line)
-                    .child(div().flex_1())
                     .child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .bottom_0()
-                            .left_0()
-                            .right(theme.px(38., scale))
-                            .window_control_area(WindowControlArea::Drag),
+                        widgets::ledger_header_sub(
+                            "Exile-GPUI 설정",
+                            Some(subtitle.into()),
+                            theme,
+                            scale,
+                        )
+                        .min_w_0()
+                        .flex_shrink(1.)
+                        .border_color(gpui::transparent_black())
+                        .window_control_area(WindowControlArea::Drag),
                     )
+                    .child(self.finder_bar(scale, cx))
                     .child(
                         div()
                             .flex()
@@ -509,82 +641,21 @@ impl Render for SettingsWindow {
                             .flex_row()
                             .flex_shrink_0(),
                     )
-                    .child({
-                        let content = div()
-                            .id(selected_section.token())
-                            .on_scroll(cx.listener(Self::on_page_scroll))
-                            .flex()
-                            .flex_col()
-                            .flex_auto()
-                            .min_w_0()
-                            .min_h_0()
-                            .when_else(
-                                selected_section == SettingsSection::SearchStrings,
-                                |content| {
-                                    content
-                                        .flex_1()
-                                        .px(theme.px(super::editing::SEARCH_PAGE_PADDING, scale))
-                                        .pt(theme.px(12., scale))
-                                        .pb_0()
-                                },
-                                |content| {
-                                    content
-                                        .px(theme.px(20., scale))
-                                        .pt(theme.px(14., scale))
-                                        .pb(bottom_padding)
-                                },
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .flex_shrink_0()
-                                    .gap(theme.px(8., scale))
-                                    .min_h(theme.px(theme::SETTINGS_CONTROL_HEIGHT, scale))
-                                    .when(how_to_open.is_none(), |title| {
-                                        title.mb(theme.px(10., scale))
-                                    })
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .text_size(theme.px(theme::TEXT_HEAD, scale))
-                                            .line_height(theme.px(26., scale))
-                                            .text_color(theme.colors.text)
-                                            .debug_selector(|| "settings-page-title".into())
-                                            .child(selected_section.label(self.game())),
-                                    )
-                                    .children(
-                                        self.main_switch(selected_section)
-                                            .map(|key| self.switch(key, true, scale, cx)),
-                                    ),
-                            )
-                            .children(how_to_open.map(|line| line.mb(theme.px(10., scale))))
-                            .child(content);
+                    .child(
                         div()
                             .relative()
                             .flex()
                             .flex_auto()
                             .min_w_0()
-                            .child(
-                                widgets::scroll_area(
-                                    content,
-                                    &self.content_scroll,
-                                    "settings-content",
-                                    scale,
-                                )
-                                .flex_row()
-                                .flex_auto()
-                                .min_w_0(),
-                            )
+                            .child(content)
                             .children(
                                 page_message
                                     .map(|message| self.render_message_band(message, scale, cx)),
-                            )
-                    }),
+                            ),
+                    ),
             );
         let frame = frame.when(
-            selected_section == SettingsSection::SearchStrings,
+            !finding && selected_section == SettingsSection::SearchStrings,
             |frame| {
                 frame.when_some(self.search_footer(scale, cx), |frame, footer| {
                     frame.child(footer.capture_any_mouse_up(cx.listener(|this, _, _, cx| {

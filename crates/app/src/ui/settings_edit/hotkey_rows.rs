@@ -48,7 +48,7 @@ impl SettingsWindow {
                     .into_iter()
                     .filter(|key| key.section() == "hotkeys" && !APP_HOTKEYS.contains(key))
                     .filter(|&key| key_section(key) == section)
-                    .filter(|&key| self.poe1 || key != GamePassiveTree)
+                    .filter(|&key| super::super::finder_routes::shown_in_game(self.game(), key))
                     .map(|key| self.key_row(key, scale, cx))
                     .collect()
             };

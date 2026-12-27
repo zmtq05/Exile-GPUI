@@ -137,7 +137,7 @@ impl StashTabs {
             .map(|i| &i.entity)
     }
 
-    pub(super) fn any_bookmarking(&self) -> bool {
+    pub(in crate::ui::settings_window) fn any_bookmarking(&self) -> bool {
         self.config.as_ref().is_some_and(Config::any_bookmarking)
     }
 

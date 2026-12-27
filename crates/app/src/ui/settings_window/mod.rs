@@ -43,6 +43,8 @@ mod context_menu;
 #[path = "../settings_edit/mod.rs"]
 mod editing;
 mod feature_sections;
+mod finder;
+mod finder_routes;
 mod font_list;
 mod frame;
 mod layers;
@@ -62,6 +64,7 @@ pub(in crate::ui) use editing::setting_label;
 
 pub const LOOKAHEAD_HELP: &str = "다음 몇 페이지까지 새로 들어간 지역을 찾을지 정합니다. 현재 지역이 이어지는 페이지는 세지 않습니다. 마을은 바로 다음 페이지나 현재 지역이 끝난 직후의 페이지에서만 찾습니다. 0이면 자동 진행을 끕니다.";
 use editing::{PresetDraft, PresetKind, SearchEdits, SettingsEdits};
+use finder::Finder;
 use persistence::{Commit, SearchSaveMode};
 
 #[derive(Clone, Copy)]
@@ -293,6 +296,7 @@ struct UpdateStatus {
 
 /// 설정 창이 받은 키 입력. GPUI는 CapsLock을 키 누름이 아니라 잠금 상태 변화로만 알린다
 /// (고정 `gpui_windows/src/events.rs`의 `handle_key_event`, `VK_CAPITAL`).
+#[derive(Clone, Copy)]
 pub enum LocalKey<'a> {
     Down {
         keystroke: &'a Keystroke,
@@ -388,6 +392,8 @@ enum SizeBlur {
 
 pub struct SettingsWindow {
     focus_handle: FocusHandle,
+    finder: Finder,
+    reveal: Option<(finder_routes::RevealTarget, gpui::ScrollAnchor)>,
     rendered_text_input: Option<Entity<TextInput>>,
     settings: Entity<SettingsStore>,
     session: Entity<SessionModel>,
@@ -754,6 +760,8 @@ impl SettingsWindow {
             page_hold: Default::default(),
             page_hold_scroll_y: gpui::px(0.),
             focus_handle,
+            finder: Finder::new(window, cx),
+            reveal: None,
             rendered_text_input: None,
             character,
             character_modal: None,
@@ -994,7 +1002,11 @@ impl SettingsWindow {
 
     // 설정 적용으로 저장되지 않는 입력은 먼저 해당 화면에서 마무리한다.
     fn has_separate_drafts(&self, cx: &App) -> bool {
-        self.settings.read(cx).search_failed.is_some() || self.has_typed_drafts(cx)
+        let finder = self.finder.input.read(cx);
+        finder.is_composing()
+            || finder.is_pasting()
+            || self.settings.read(cx).search_failed.is_some()
+            || self.has_typed_drafts(cx)
     }
 
     /// 재시작하면 사라지는 글이 있거나, 붙여넣기와 한글 조합처럼 아직 칸에 들어가지 않은 글이 있다.

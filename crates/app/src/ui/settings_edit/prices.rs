@@ -56,11 +56,12 @@ impl SettingsWindow {
     ) -> [Div; 2] {
         let theme = cx.global::<Theme>();
         let ready = !self.is_applying(cx);
-        let (game, key) = if self.poe1 {
-            (Game::Poe1, PricesLeaguePoe1)
-        } else {
-            (Game::Poe2, PricesLeague)
-        };
+        let (game, key) =
+            if super::super::finder_routes::shown_in_game(self.game(), PricesLeaguePoe1) {
+                (Game::Poe1, PricesLeaguePoe1)
+            } else {
+                (Game::Poe2, PricesLeague)
+            };
         let chosen = self.edits.pending.pending().prices.league(game).trim();
         let leagues = &self.price_leagues;
         let current_label: SharedString = if chosen.is_empty() {

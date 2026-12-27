@@ -17,6 +17,7 @@ use exile_core::settings::{
 use exile_platform::instance::{open_folder, open_url, reveal_file_or_folder};
 use gpui::{ClickEvent, Context, Div, Window, canvas, div, prelude::*};
 
+use super::finder_routes::{FinderHome, RevealTarget, shown_in_game};
 use super::{GuideTab, SettingsSection, SettingsWindow, SizeAnchor, editing::with_help};
 use crate::copy::{action, display, feature, status};
 use crate::startup_messages::{LogDetail as _, NoPath, report_error};
@@ -553,7 +554,14 @@ impl SettingsWindow {
                 )
                 .debug_selector(|| "settings-opacity-hint".into()),
             );
-        widgets::settings_section("표시", [preset, font, size, opacity], theme, scale)
+        let rows = [
+            (FinderHome::Theme, preset),
+            (FinderHome::Font, font),
+            (FinderHome::Size, size),
+            (FinderHome::Opacity, opacity),
+        ]
+        .map(|(home, row)| row.children(self.reveal_anchor(RevealTarget::Home(home))));
+        widgets::settings_section("표시", rows, theme, scale)
             .debug_selector(|| "settings-display-card".into())
     }
 
@@ -589,6 +597,8 @@ impl SettingsWindow {
                     scale,
                 )),
         );
+        let auto_close =
+            auto_close.children(self.reveal_anchor(RevealTarget::Home(FinderHome::AutoClose)));
         let [league, controller_mode] = self.price_rows(scale, cx);
         widgets::settings_groups(
             [
@@ -599,8 +609,10 @@ impl SettingsWindow {
                     theme,
                     scale,
                 ),
-                self.hold_view_card(scale, cx),
-                self.window_overrides(scale, cx),
+                self.hold_view_card(scale, cx)
+                    .children(self.reveal_anchor(RevealTarget::Home(FinderHome::Hold))),
+                self.window_overrides(scale, cx)
+                    .children(self.reveal_anchor(RevealTarget::Home(FinderHome::Windows))),
             ],
             theme,
             scale,
@@ -936,7 +948,7 @@ impl SettingsWindow {
             )
         }));
         let progress_rows = [self.guide_progress_row(scale, cx)].into_iter().chain(
-            (!self.poe1)
+            shown_in_game(self.game(), SettingKey::VendorAlert)
                 .then(|| self.vendor_alert_rows(scale, cx))
                 .into_iter()
                 .flatten(),

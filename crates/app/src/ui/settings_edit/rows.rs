@@ -1,3 +1,4 @@
+use crate::ui::settings_window::finder_routes::shown_in_game;
 use crate::ui::settings_window::{ButtonPress, page_hold::PageHold, undo::TextList};
 use crate::ui::widgets::Pressable as _;
 use exile_core::game::Game;
@@ -240,12 +241,12 @@ impl SettingsWindow {
             Self::step_button(delta, enabled, id, Self::step_vendor_alert_level, scale, cx)
         };
         [
-            widgets::settings_card_row(theme, scale).child(
+            self.finder_row(VendorAlert, widgets::settings_card_row(theme, scale).child(
                 widgets::settings_single_row(theme, scale)
                     .child(self.setting_label("상인 알림 시점", Some("새 레벨이 상한 이하일 때만 레벨 업 직후 또는 레벨 업 후 처음 마을에 들어갈 때 상인 알림 배지를 표시합니다."), theme, scale))
                     .child(choices),
-            ),
-            widgets::settings_card_row(theme, scale).child(
+            )),
+            self.finder_row(VendorAlertMaxLevel, widgets::settings_card_row(theme, scale).child(
                 widgets::settings_single_row(theme, scale)
                     .child(self.setting_label("상인 알림 레벨 상한", Some("캐릭터가 이 레벨 이하일 때만 상인 알림 배지를 표시합니다."), theme, scale))
                     .child(
@@ -266,7 +267,7 @@ impl SettingsWindow {
                                 "settings-vendor-alert-level-plus",
                             ), theme, scale),
                     ).disabled(!enabled),
-            ),
+            )),
         ]
     }
 
@@ -316,7 +317,7 @@ impl SettingsWindow {
     ) -> impl Iterator<Item = Div> {
         fields
             .iter()
-            .filter(move |&&key| self.poe1 || key != GamePassiveTree)
+            .filter(move |&&key| shown_in_game(self.game(), key))
             .map(move |&key| self.key_row(key, scale, cx))
     }
 
@@ -1127,10 +1128,13 @@ impl SettingsWindow {
                 .child(lead)
                 .child(control.min_w_0())
         };
-        widgets::settings_card_row(theme, scale)
-            .justify_center()
-            .gap(theme.px(3., scale))
-            .child(control)
+        self.finder_row(
+            key,
+            widgets::settings_card_row(theme, scale)
+                .justify_center()
+                .gap(theme.px(3., scale))
+                .child(control),
+        )
     }
 }
 

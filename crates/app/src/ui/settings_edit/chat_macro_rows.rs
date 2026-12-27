@@ -64,6 +64,7 @@ impl SettingsWindow {
                 Self::add_chat_group,
             ))
             .children(group_issue);
+        let add = self.finder_row(ChatMacroGroups, add);
         let groups = (0..groups.len())
             .map(|index| self.chat_group_card(index, scale, cx))
             .chain([add]);

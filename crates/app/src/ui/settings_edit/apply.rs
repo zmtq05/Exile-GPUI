@@ -3,7 +3,10 @@ use exile_core::settings::{SettingKey, SettingKey::*};
 use gpui::{App, Context, Div, SharedString, Window, div, prelude::*};
 
 use super::{
-    super::{Commit, GuideTab, SettingsSection, SettingsStore, SettingsWindow},
+    super::{
+        Commit, GuideTab, SettingsSection, SettingsStore, SettingsWindow,
+        finder_routes::destination,
+    },
     button_kind, issue,
 };
 use crate::copy::{action, notice, status};
@@ -49,15 +52,17 @@ impl SettingsWindow {
             .filter(|error| !error.warning)
             .filter_map(|error| {
                 let key = error.key?;
-                let section = key_section(key);
-                let shown = !self.poe1 || !matches!(key, VendorAlert | VendorAlertMaxLevel);
-                Some((key, error.message.as_str(), shown.then_some(section)))
+                let section = destination(self.game(), key).map(|dest| dest.section);
+                Some((key, error.message.as_str(), section))
             })
     }
 
-    fn hidden_error_section(&self) -> Option<(SettingsSection, usize)> {
+    fn hidden_error_section(&self, cx: &App) -> Option<(SettingKey, SettingsSection, usize)> {
         let current = self.section.get();
         let on_screen = |key: SettingKey, section| {
+            if self.is_finding(cx) {
+                return false;
+            }
             current == SettingsSection::Hotkeys && key.section() == "hotkeys"
                 || section == current
                     && (section != SettingsSection::Guide
@@ -66,12 +71,12 @@ impl SettingsWindow {
         let mut hidden = self
             .blocking_field_errors()
             .filter_map(|(key, _, section)| Some((key, section?)))
-            .filter(|&(key, section)| !on_screen(key, section))
-            .map(|(_, section)| section);
-        let first = hidden.next()?;
+            .filter(|&(key, section)| !on_screen(key, section));
+        let (key, first) = hidden.next()?;
         Some((
+            key,
             first,
-            1 + hidden.filter(|&section| section == first).count(),
+            1 + hidden.filter(|&(_, section)| section == first).count(),
         ))
     }
 
@@ -182,7 +187,9 @@ impl SettingsWindow {
             .children(
                 self.blocking_field_errors()
                     .filter(|&(key, ..)| {
-                        key == Universal && self.section.get() == SettingsSection::SearchStrings
+                        key == Universal
+                            && !self.is_finding(cx)
+                            && self.section.get() == SettingsSection::SearchStrings
                     })
                     .map(|(key, message, _)| {
                         let selector = format!("settings-{}-error:{message}", key.name());
@@ -210,30 +217,32 @@ impl SettingsWindow {
                         .debug_selector(|| "settings-apply-error".into()),
                 )
             })
-            .when_some(self.hidden_error_section(), |band, (section, count)| {
-                band.child(
-                    issue(
-                        theme,
-                        format!(
-                            "{} 오류 {count}개 | 해당 설정으로 이동",
-                            section.label(self.game())
+            .when_some(
+                self.hidden_error_section(cx),
+                |band, (key, section, count)| {
+                    band.child(
+                        issue(
+                            theme,
+                            format!(
+                                "{} 오류 {count}개 | 해당 설정으로 이동",
+                                section.label(self.game())
+                            )
+                            .into(),
+                            false,
                         )
-                        .into(),
-                        false,
+                        .underline()
+                        .debug_selector(move || format!("settings-error-jump-{}", section.token()))
+                        .pressable_fill(
+                            "settings-error-jump",
+                            true,
+                            theme,
+                            cx.listener(move |this, _, window, cx| {
+                                this.open_finder_key(key, window, cx);
+                            }),
+                        ),
                     )
-                    .underline()
-                    .debug_selector(move || format!("settings-error-jump-{}", section.token()))
-                    .pressable_fill(
-                        "settings-error-jump",
-                        true,
-                        theme,
-                        cx.listener(move |this, _, window, cx| {
-                            this.select_section(section, window, cx);
-                            this.section.guide_tab = GuideTab::General;
-                        }),
-                    ),
-                )
-            })
+                },
+            )
             .when(
                 restart && self.character.read(cx).has_tracked_draft(cx),
                 |band| {
@@ -381,7 +390,7 @@ impl SettingsWindow {
     }
 }
 
-pub(super) fn key_section(key: SettingKey) -> SettingsSection {
+pub(in crate::ui::settings_window) fn key_section(key: SettingKey) -> SettingsSection {
     match key {
         GuideHint | HoldViewGuideHint | HoldViewZoneLayout | HoldViewFadedGuide
         | HoldViewNotepad | HoldViewAlarm | HoldViewMapInfo | HoldViewMapTracker | PricesLeague

@@ -5873,7 +5873,9 @@ level = { min = 1, max = 21 }
         assert_eq!(view.notes.read(cx).inputs().len(), 2);
         assert!(inputs.contains(&view.note_color_input));
     });
-    for (index, field) in inputs.iter().enumerate() {
+    let finder = view.read_with(cx, |view, _| view.finder.input.clone());
+    assert!(inputs.contains(&finder));
+    for (index, field) in inputs.iter().filter(|input| **input != finder).enumerate() {
         let before = field.read_with(cx, |input, _| input.text().to_owned());
         field.update_in(cx, |input, window, cx| {
             let end = before.encode_utf16().count();
@@ -5898,5 +5900,216 @@ level = { min = 1, max = 21 }
         });
         assert_eq!(general, index % 2 == 0, "{index}");
     }
+    // 찾기에서 조합하면 탭 대신 검색 결과가 나타난다. 결과 여백을 눌러 조합을 확정한다.
+    finder.update_in(cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(None, "한", None, window, cx);
+        assert!(input.is_composing());
+    });
+    cx.run_until_parked();
+    let results = cx.debug_bounds("settings-finder-results").unwrap();
+    assert!(cx.debug_bounds("settings-guide-tab-general").is_none());
+    cx.simulate_click(
+        results.origin + gpui::point(px(1.), px(1.)),
+        Modifiers::default(),
+    );
+    finder.read_with(cx, |input, _| {
+        assert!(!input.is_composing());
+        assert_eq!(input.text(), "한");
+    });
+    click(cx, "settings-finder-clear");
+    assert!(cx.debug_bounds("settings-guide-tab-general").is_some());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn finder_only_protects_unfinished_input_on_close_and_external_restart() {
+    let mut app = TestAppContext::single();
+    let (path, settings, session) = setup(&mut app, "finder-close", |_| Ok(()));
+    let finish = delayed_paste(&mut app);
+    let handle = open_window(&mut app, &settings, &session);
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.run_until_parked();
+    cx.simulate_keystrokes("ctrl-f");
+    cx.simulate_input("알람");
+    let input = handle
+        .read_with(cx, |view, _| view.rendered_text_input().unwrap().clone())
+        .unwrap();
+    let check = |cx: &mut VisualTestContext, blocked: bool| {
+        assert_eq!(
+            handle
+                .update(cx, |view, _, cx| view.warn_before_close(cx))
+                .unwrap(),
+            blocked,
+        );
+        cx.run_until_parked();
+        assert_eq!(cx.debug_bounds("settings-close-warning").is_some(), blocked);
+        assert_eq!(
+            SettingsWindow::allow_external_restart(&settings, Some(handle), cx),
+            !blocked
+        );
+        settings.read_with(cx, |store, _| {
+            assert!(matches!(store.apply_state, super::ApplyState::Idle));
+            assert!(store.saving.is_none() && !store.is_search_saving());
+        });
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), SOURCE);
+    };
+    check(cx, false);
+    input.update_in(cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(None, "ㄱ", None, window, cx);
+    });
+    check(cx, true);
+    input.update_in(cx, |input, window, cx| input.unmark_text(window, cx));
+    check(cx, false);
+
+    cx.simulate_keystrokes("ctrl-a ctrl-c ctrl-v");
+    assert!(
+        handle
+            .read_with(cx, SettingsWindow::has_retained_input)
+            .unwrap()
+    );
+    check(cx, true);
+    finish(cx, Some((2, "지도".into())));
+    assert!(
+        !handle
+            .read_with(cx, SettingsWindow::has_retained_input)
+            .unwrap()
+    );
+    assert_eq!(
+        input.read_with(cx, |input, _| input.text().to_owned()),
+        "지도"
+    );
+    check(cx, false);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[gpui::test]
+fn finder_keeps_the_original_settings_save_deadline(app: &mut TestAppContext) {
+    let (path, settings, session) = setup(app, "finder-save-deadline", |_| Ok(()));
+    let handle = open_window(app, &settings, &session);
+    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    cx.run_until_parked();
+    let input = handle
+        .read_with(cx, |view, _| {
+            view.edit_input(SettingKey::CopyWaitMs).unwrap().clone()
+        })
+        .unwrap();
+    input.update(cx, |input, cx| input.set_text("170", cx));
+    cx.run_until_parked();
+    let half_pause = std::time::Duration::from_millis(250);
+    cx.executor().advance_clock(half_pause);
+    cx.simulate_keystrokes("ctrl-f");
+    cx.simulate_input("알람");
+    assert!(cx.debug_bounds("settings-finder-results").is_some());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), SOURCE);
+    cx.executor().advance_clock(half_pause);
+    cx.run_until_parked();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(saved, SOURCE.replace("100", "170"));
+    assert!(cx.debug_bounds("settings-finder-results").is_some());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[gpui::test]
+fn finder_external_navigation_reveals_the_current_section_without_resetting_the_tab(
+    app: &mut TestAppContext,
+) {
+    let (path, settings, session) = setup(app, "finder-external-navigation", |_| Ok(()));
+    let handle = open_window(app, &settings, &session);
+    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    cx.run_until_parked();
+    click(cx, "settings-section-액트 가이드");
+    click(cx, "settings-guide-tab-general");
+    assert!(cx.debug_bounds("settings-guide_next").is_some());
+    for (target, selector) in [
+        (SettingsSection::Guide, "settings-guide_next"),
+        (SettingsSection::Advanced, "settings-datapack_dir"),
+    ] {
+        cx.simulate_keystrokes("ctrl-f");
+        cx.simulate_input("알람");
+        assert!(cx.debug_bounds("settings-finder-results").is_some());
+        handle
+            .update(cx, |view, window, cx| {
+                view.select_external_section(target, window, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("settings-finder-results").is_none());
+        assert!(cx.debug_bounds(selector).is_some());
+        assert!(
+            handle
+                .read_with(cx, |view, _| view.rendered_text_input().is_none())
+                .unwrap()
+        );
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn finder_rechecks_composition_and_paste_when_apply_finishes() {
+    static STARTS: AtomicUsize = AtomicUsize::new(0);
+    for case in ["confirmed", "ime", "paste"] {
+        let before = STARTS.load(Ordering::Relaxed);
+        let mut app = TestAppContext::single();
+        let (path, settings, session) = setup(&mut app, &format!("finder-{case}"), |_| {
+            STARTS.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        });
+        let finish = delayed_paste(&mut app);
+        let lock = settings.read_with(&app, |store, _| store.file_write.clone());
+        let handle = open_window(&mut app, &settings, &session);
+        let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+        cx.run_until_parked();
+        click(cx, "settings-datapack_dir");
+        cx.simulate_input(RESTART_PACK);
+        let gate = lock.try_lock().unwrap();
+        click(cx, "settings-apply");
+        assert!(settings.read_with(cx, |store, _| store.is_applying()));
+        cx.simulate_keystrokes("ctrl-f");
+        cx.simulate_input("알람");
+        assert!(cx.debug_bounds("settings-finder-results").is_some());
+        let input = handle
+            .read_with(cx, |view, _| view.rendered_text_input().unwrap().clone())
+            .unwrap();
+        if case == "ime" {
+            input.update_in(cx, |input, window, cx| {
+                input.replace_and_mark_text_in_range(None, "ㄱ", None, window, cx);
+            });
+        } else if case == "paste" {
+            cx.simulate_keystrokes("ctrl-a ctrl-c ctrl-v");
+            assert!(input.read_with(cx, |input, _| input.is_pasting()));
+        }
+        drop(gate);
+        cx.run_until_parked();
+        assert_eq!(
+            STARTS.load(Ordering::Relaxed),
+            before + usize::from(case == "confirmed"),
+            "{case}"
+        );
+        settings.read_with(cx, |store, _| {
+            assert_eq!(store.base.paths.datapack_dir, RESTART_PACK)
+        });
+        if case == "paste" {
+            finish(cx, Some((2, "지도".into())));
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
+#[test]
+fn finder_keeps_the_apply_error_and_jumps_back_to_the_hidden_field() {
+    let mut app = TestAppContext::single();
+    let (path, handle) = open_guide_with_key_conflict(&mut app, "finder-error-jump");
+    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    cx.run_until_parked();
+    click(cx, "settings-guide-tab-general");
+    assert!(cx.debug_bounds("settings-error-jump-guide").is_none());
+    cx.simulate_keystrokes("ctrl-f");
+    cx.simulate_input("알람");
+    assert!(cx.debug_bounds("settings-finder-results").is_some());
+    assert!(cx.debug_bounds("settings-guide_next").is_none());
+    click(cx, "settings-error-jump-guide");
+    assert!(cx.debug_bounds("settings-finder-results").is_none());
+    assert!(cx.debug_bounds("settings-guide_next").is_some());
+    assert!(cx.debug_bounds("settings-apply-band").is_some());
     std::fs::remove_file(path).unwrap();
 }

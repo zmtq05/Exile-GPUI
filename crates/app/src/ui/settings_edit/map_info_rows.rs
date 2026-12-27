@@ -1,7 +1,7 @@
 use crate::ui::settings_window::ButtonPress;
 use exile_core::{
     map_info::{ModDanger, build_dependent_rules, cycle_danger, effective_danger, rules},
-    settings::{Feature, SettingKey::*},
+    settings::Feature,
 };
 use gpui::{Context, Div, MouseButton, TextRun, container_query, div, prelude::*};
 
@@ -26,7 +26,7 @@ impl SettingsWindow {
         let game = self.edits.pending.game();
         let thresholds = super::MAP_THRESHOLDS
             .iter()
-            .filter(|field| game == exile_core::game::Game::Poe1 || field.key != MapInfoMinQuantity)
+            .filter(|field| super::super::finder_routes::shown_in_game(game, field.key))
             .map(|field| {
                 let control = self.number_control(field, enabled, scale, cx);
                 self.field_row(field.key, Some(field.label), control, scale, cx)

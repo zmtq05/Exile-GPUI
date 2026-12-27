@@ -36,6 +36,7 @@ mod search;
 mod state;
 
 pub(super) use self::{
+    apply::key_section,
     chat_macro_rows::chat_group_title,
     preset_bar::{PresetDraft, PresetKind},
     reorder::move_item,
@@ -282,6 +283,10 @@ impl SettingsWindow {
 
     /// 화면 제목 줄에 놓는 주 스위치. PoE1에는 룬형성 시세가 없다.
     pub(super) fn main_switch(&self, section: SettingsSection) -> Option<SettingKey> {
+        Self::section_switch(section, self.game())
+    }
+
+    pub(super) fn section_switch(section: SettingsSection, game: Game) -> Option<SettingKey> {
         match section {
             SettingsSection::Guide => Some(GuideEnabled),
             SettingsSection::MapInfo => Some(MapInfoEnabled),
@@ -290,7 +295,10 @@ impl SettingsWindow {
             SettingsSection::CheatSheets => Some(CheatSheetsEnabled),
             SettingsSection::Memo => Some(NotepadEnabled),
             SettingsSection::Alarm => Some(AlarmEnabled),
-            SettingsSection::RuneNinja => (!self.poe1).then_some(RuneNinjaEnabled),
+            SettingsSection::RuneNinja => {
+                super::finder_routes::shown_in_game(game, RuneNinjaEnabled)
+                    .then_some(RuneNinjaEnabled)
+            }
             SettingsSection::StashNinja => Some(StashNinjaEnabled),
             SettingsSection::Anoints => Some(AnointsEnabled),
             SettingsSection::ChatMacros => Some(ChatMacrosEnabled),

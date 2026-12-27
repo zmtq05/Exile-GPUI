@@ -138,7 +138,9 @@ impl SettingsWindow {
                 .as_deref()
                 .map(|error| PageMessage::ShortcutError(text(error))),
         );
-        self.section_messages(&mut messages, cx);
+        if !self.is_finding(cx) {
+            self.section_messages(&mut messages, cx);
+        }
         messages.into_iter().min_by_key(PageMessage::rank)
     }
 
@@ -295,7 +297,7 @@ impl SettingsWindow {
         cx: &Context<Self>,
     ) -> Div {
         let theme = cx.global::<Theme>();
-        let left = if self.section.get() == SettingsSection::SearchStrings {
+        let left = if !self.is_finding(cx) && self.section.get() == SettingsSection::SearchStrings {
             theme.px(
                 SEARCH_PAGE_PADDING + SEARCH_TREE_WIDTH + SEARCH_COLUMN_GAP,
                 scale,

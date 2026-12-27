@@ -1,5 +1,7 @@
 mod apply_and_close;
 mod disabled;
+mod finder;
+mod finder_keys;
 mod fonts_and_sliders;
 mod hotkeys_and_macros;
 mod maps_and_presets;
