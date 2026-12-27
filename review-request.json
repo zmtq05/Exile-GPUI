@@ -1,9 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "93423818bfe4c74c6a5632eb885d38e7",
-  "pr_number": 374,
-  "head_sha": "2ac4cd6e8635362a52ef3a157e22968241b4a8fb",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `2ac4cd6`\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
-  "comments": []
+  "request_id": "812aec0ab2645f02e06c3c8204eaf3c2",
+  "pr_number": 375,
+  "head_sha": "6c9bb4bc8e901163add03067c3b0bafcf2fd5b02",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `6c9bb4b`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 1건입니다.",
+  "comments": [
+    {
+      "path": "crates/app/src/ui/settings_edit/rows.rs",
+      "line": 589,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  설정 닫기 키를 길게 누르면 기능 설정도 바뀔 수 있습니다**\n\n설정 닫기 키를 Enter로 지정하고 기능 스위치에 포커스를 둔 상태에서 미저장 변경이 있으면, Enter를 처음 누를 때 닫기 경고가 표시되고 창은 열린 상태로 남습니다. 키를 계속 누르면 반복 입력은 닫기 검사에서 제외되지만 스위치의 키보드 클릭으로 처리될 수 있어, 설정을 닫으려던 입력으로 기능 값까지 변경하거나 저장할 수 있습니다."
+    }
+  ]
 }
