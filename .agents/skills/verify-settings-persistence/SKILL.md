@@ -1,6 +1,6 @@
 ---
 name: verify-settings-persistence
-description: "Verify Exile-GPUI immediate settings saves, restart apply, search-list saves, close warnings, stale close messages, quit draining, and hold-to-discard with TLA+/TLC."
+description: "TLC for immediate settings saves, restart apply, search lists, close warnings, stale messages, quit draining and hold-to-discard."
 ---
 
 # Verify Settings Persistence

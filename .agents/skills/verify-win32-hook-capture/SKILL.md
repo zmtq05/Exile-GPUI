@@ -1,6 +1,6 @@
 ---
 name: verify-win32-hook-capture
-description: "Formally verify Exile-GPUI's Win32 cross-thread MenuWatch RwLock rect read, Dispatcher key disposition, Mode::Wheel modified-wheel pass-through, Mode::Default wheel decided by one published Scene (scene lock + flag publication, last scene on a busy lock, front windows, gem-links sets and paged notes), calibration key ownership (Dispatcher::calibration_press, Press::Calibration), EventRetry redelivery of Omni endings under a full hook queue and across Wheel mode's cancel_omni, and WgcCapturer closed-session handling with TLA+/TLC. Use whenever changing crates/platform/src/hook/{controls,dispatch,foreground,keyboard,mode,mouse,state,thread,wheel}.rs, crates/platform/src/capture/wgc.rs, crates/core/src/input/scene.rs, crates/app/src/ui/gem_links.rs (wheel/surface), or crates/app/src/app/coordinator/panels.rs (publish_scene)."
+description: "TLC for Win32 hook input, MenuWatch locking, Dispatcher and calibration keys, wheel routing, Scene publication, gem links, paged notes, Omni EventRetry and WgcCapturer shutdown."
 ---
 
 # Verify Win32 Hook MenuWatch, Key Disposition, Wheel, Calibration Keys, Omni Retry, and WGC Session

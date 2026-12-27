@@ -1,6 +1,6 @@
 ---
 name: startup-datapack
-description: "Formally verify Exile-GPUI's restart token handoff, single-instance lock, staged app exe swap and rollback, managed datapack ensure/repair download budget, atomic swap/rollback, startup-window cancel-vs-commit race, the app update a pack requires, and failure-screen retry with TLA+/TLC. Use whenever changing crates/app/src/restart.rs, crates/app/src/app/{mod,startup,pack_startup}.rs, crates/app/src/pack_loader.rs, crates/app/src/{datapack_update,app_update,download}.rs, crates/core/src/{app_release,datapack/install}.rs, or crates/platform/src/{instance,process}.rs."
+description: "TLC for startup, restart tokens, single-instance locks, app/datapack downloads, install, repair, rollback, cancel vs commit and retry."
 ---
 
 # Startup, Restart Handoff, and Datapack Install/Rollback Verification

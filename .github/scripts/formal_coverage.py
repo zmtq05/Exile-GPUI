@@ -285,8 +285,12 @@ def find_drift(
         touched = sorted(path for path in covered if path in changed_set)
         if not touched:
             continue
-        skill_prefix = f".agents/skills/{skill}/"
-        if any(path.startswith(skill_prefix) for path in changed_paths):
+        root = f".agents/skills/{skill}"
+        spec_dir = f"{root}/spec"
+        if f"{root}/SKILL.md" in changed_set or any(
+            path.endswith((".tla", ".cfg")) and path.rpartition("/")[0] == spec_dir
+            for path in changed_paths
+        ):
             continue
         drifted.append((skill, touched))
     return drifted
@@ -294,16 +298,18 @@ def find_drift(
 
 def changed_files_from_git(repo_root: Path, base: str) -> list[str] | None:
     diff = subprocess.run(
-        ["git", "diff", "--no-renames", "--name-only", "-z", base, "HEAD", "--"],
+        ["git", "diff", "--no-renames", "--name-status", "-z", base, "HEAD", "--"],
         cwd=repo_root,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
     if diff.returncode != 0:
         return None
+    fields = iter(diff.stdout.split(b"\0")[:-1])
     return [
-        entry.decode("utf-8", errors="replace")
-        for entry in diff.stdout.split(b"\0")[:-1]
+        path.decode("utf-8", errors="replace")
+        for status, path in zip(fields, fields, strict=True)
+        if status != b"D" or not path.startswith(b".agents/skills/")
     ]
 
 
@@ -311,7 +317,8 @@ def write_drift_summary(summary_path: str, drifted: list[tuple[str, list[str]]])
     lines = [
         "### Formal model drift notice",
         "",
-        "Covered Rust files changed without updating the matching TLA+ skill. "
+        "Covered Rust files changed without updating the matching skill's "
+        "`SKILL.md`, `spec/*.tla`, or `spec/*.cfg`. "
         "Review with `/maintain-formal-verification-skill` if modeled transitions changed.",
         "",
         "| Formal skill | Changed covered files |",
@@ -350,7 +357,8 @@ def main(argv: list[str]) -> int:
                 file_list = ", ".join(files)
                 print(
                     f"::warning title=Formal model drift ({skill})::"
-                    f"Covered files changed without updating .agents/skills/{skill}/: {file_list}"
+                    "Covered files changed without updating SKILL.md, spec/*.tla, or "
+                    f"spec/*.cfg under .agents/skills/{skill}/: {file_list}"
                 )
             if summary_path := os.getenv("GITHUB_STEP_SUMMARY"):
                 write_drift_summary(summary_path, drifted)
