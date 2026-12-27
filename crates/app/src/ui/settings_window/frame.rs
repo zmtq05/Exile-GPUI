@@ -140,14 +140,41 @@ impl SettingsWindow {
         cx.notify();
     }
 
+    // 수정키를 먼저 놓아도 같은 글쇠다. Windows에서 Shift+숫자·기호는 key()가 원래 글쇠를 준다.
+    fn matches_held_close_key(
+        &self,
+        keystroke: &gpui::Keystroke,
+        numpad: Option<bool>,
+        cx: &Context<Self>,
+    ) -> bool {
+        self.held_close_key.as_ref().is_some_and(|(name, pad)| {
+            numpad.is_none_or(|pressed| pressed == *pad)
+                && cx
+                    .keyboard_mapper()
+                    .map_key_equivalent(keystroke.clone(), false)
+                    .key()
+                    == name
+        })
+    }
+
     fn handle_key(&mut self, key: LocalKey<'_>, window: &mut Window, cx: &mut Context<Self>) {
-        if let LocalKey::Down { is_held, .. } = key {
-            if self.consume_recorded_repeats && is_held {
+        if let LocalKey::Down {
+            keystroke,
+            numpad,
+            is_held,
+        } = key
+        {
+            let closing = self.matches_held_close_key(keystroke, Some(numpad), cx);
+            if is_held && (self.consume_recorded_repeats || closing) {
                 cx.stop_propagation();
                 return;
             }
             if !is_held {
                 self.consume_recorded_repeats = false;
+                // 창이 비활성일 때 키를 놓아 해제 이벤트를 놓친 경우.
+                if closing {
+                    self.held_close_key = None;
+                }
             }
         }
         if self
@@ -227,6 +254,15 @@ impl SettingsWindow {
             &shifted,
         ) {
             cx.stop_propagation();
+            if let LocalKey::Down {
+                keystroke, numpad, ..
+            } = key
+            {
+                let binding = cx
+                    .keyboard_mapper()
+                    .map_key_equivalent(keystroke.clone(), false);
+                self.held_close_key = Some((binding.key().to_owned(), numpad));
+            }
             self.request_close(cx);
             return;
         }
@@ -632,6 +668,13 @@ impl Render for SettingsWindow {
                     window,
                     cx,
                 );
+            }))
+            .capture_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, cx| {
+                // 해제 시점에는 숫자패드가 눌려 있는지로 키를 구분할 수 없다.
+                if this.matches_held_close_key(&event.keystroke, None, cx) {
+                    this.held_close_key = None;
+                    cx.stop_propagation();
+                }
             }))
             .on_modifiers_changed(
                 cx.listener(|this, event: &ModifiersChangedEvent, window, cx| {

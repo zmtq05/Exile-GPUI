@@ -139,6 +139,41 @@ fn finder_hints_exclude_the_users_close_key() {
 }
 
 #[test]
+fn finder_held_close_arrow_does_not_move_the_selection_after_a_warning() {
+    for (binding, stroke, held) in [
+        ("Down", "down", "down"),
+        ("Up", "up", "up"),
+        ("Ctrl+Down", "ctrl-down", "down"),
+    ] {
+        let source = format!("[hotkeys]\ntoggle_settings = '{binding}'\n");
+        let (mut o, _dir, _) = open_pending_on(&source, SettingsSection::Advanced);
+        activate(&mut o);
+        edit_path(&mut o, SettingKey::DatapackDir, "other-pack");
+        o.cx.simulate_keystrokes("ctrl-f");
+        o.cx.simulate_input("ui.overlay");
+        let selected = if held == "up" {
+            o.cx.simulate_keystrokes("down");
+            "settings-finder-index:2/2"
+        } else {
+            "settings-finder-index:1/2"
+        };
+        assert!(o.shows(selected));
+        assert_key_consumed(&mut o, stroke, false);
+        assert!(o.shows("settings-close-warning"));
+        assert_key_consumed(&mut o, held, true);
+        assert!(o.shows(selected), "{binding}");
+        assert!(o.events.borrow().is_empty());
+        o.cx.simulate_event(gpui::KeyUpEvent {
+            keystroke: key(held),
+        });
+        if binding == "Ctrl+Down" {
+            o.cx.simulate_keystrokes("down");
+            assert!(o.shows("settings-finder-index:2/2"));
+        }
+    }
+}
+
+#[test]
 fn finder_ctrl_f_records_a_hotkey_and_respects_the_users_close_key() {
     let (mut o, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
     assert!(o.shows("settings-finder-shortcut"));
