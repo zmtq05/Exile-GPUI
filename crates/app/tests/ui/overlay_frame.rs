@@ -363,6 +363,7 @@ fn every_public_title_bar_overlay_has_a_working_close_button() {
             stats: MapSessionStats::default(),
             recent_runs: Vec::new(),
             history: MapHistoryStats::default(),
+            notes_revision: 0,
             notes: Vec::new(),
         };
         let (view, cx) = app.add_window_view(|_, _| MapTrackerView::new(snapshot));
@@ -990,6 +991,7 @@ fn tracker_snapshot(count: usize) -> MapTrackerSnapshot {
         },
         history: MapHistoryStats::from_oldest_first(&runs),
         recent_runs: runs,
+        notes_revision: 0,
         notes: Vec::new(),
     }
 }

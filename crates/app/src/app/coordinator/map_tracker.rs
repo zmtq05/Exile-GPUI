@@ -257,24 +257,26 @@ fn tracker_event_allowed(
 
 fn apply_tracker_action(
     tracker: &mut MapTracker,
-    event: MapTrackerEvent,
+    event: &MapTrackerEvent,
     now: Instant,
     input_age: Option<Duration>,
 ) -> bool {
     match event {
         MapTrackerEvent::FinishCurrent(run_generation) => {
-            tracker.finish_active_generation(run_generation, now, true, input_age)
+            tracker.finish_active_generation(*run_generation, now, true, input_age)
         }
         MapTrackerEvent::ResetSession => {
             tracker.reset_session(now, true, input_age);
             true
         }
-        MapTrackerEvent::ClearNotes => tracker.clear_notes(),
+        MapTrackerEvent::ClearNotes { revision, notes } => {
+            tracker.clear_notes_if_unchanged(*revision, notes)
+        }
         MapTrackerEvent::RestoreNotes(notes) => {
             // 그사이 새로 적은 메모가 있으면 섞지 않는다.
             let restores = tracker.notes().is_empty();
             if restores {
-                tracker.restore_notes(&notes);
+                tracker.restore_notes(notes);
             }
             restores
         }
@@ -645,19 +647,25 @@ impl Coordinator {
                 })
                 .detach();
         } else {
-            if matches!(
-                event,
-                MapTrackerEvent::ClearNotes | MapTrackerEvent::RestoreNotes(_)
-            ) {
-                self.map.clipboard_note.cancel();
-            }
-            if apply_tracker_action(
+            let clearing = matches!(event, MapTrackerEvent::ClearNotes { .. });
+            let applied = apply_tracker_action(
                 &mut self.map.tracker,
-                event,
+                &event,
                 Instant::now(),
                 last_input_age(),
-            ) {
+            );
+            if applied {
+                if clearing || matches!(event, MapTrackerEvent::RestoreNotes(_)) {
+                    self.map.clipboard_note.cancel();
+                }
+                if let MapTrackerEvent::ClearNotes { notes, .. } = event
+                    && let Some(popup) = self.overlays.map_tracker.as_ref()
+                {
+                    popup.notes_cleared(cx, notes);
+                }
                 self.flush_map_tracker(cx);
+            }
+            if applied || clearing {
                 cx.update(|cx| self.map.publish(cx, self.settings.map_tracker.enabled));
             }
         }
@@ -1201,7 +1209,10 @@ mod tests {
             MapTrackerEvent::ResetSession,
             MapTrackerEvent::CopySession(5),
             MapTrackerEvent::AttachClipboardNote { run: None, seq: 5 },
-            MapTrackerEvent::ClearNotes,
+            MapTrackerEvent::ClearNotes {
+                revision: 1,
+                notes: vec![MapNote::parse("fixture").unwrap()],
+            },
             MapTrackerEvent::RestoreNotes(Vec::new()),
             MapTrackerEvent::EditNotes,
         ] {
@@ -1351,7 +1362,7 @@ mod tests {
         let generation = tracker.snapshot().current.unwrap().generation;
         assert!(apply_tracker_action(
             &mut tracker,
-            MapTrackerEvent::FinishCurrent(generation),
+            &MapTrackerEvent::FinishCurrent(generation),
             now,
             Some(Duration::ZERO),
         ));
@@ -1372,25 +1383,170 @@ mod tests {
         );
     }
 
+    fn clear_request(tracker: &MapTracker) -> MapTrackerEvent {
+        let snapshot = tracker.snapshot();
+        MapTrackerEvent::ClearNotes {
+            revision: snapshot.notes_revision,
+            notes: snapshot.notes,
+        }
+    }
+
+    fn click_clear(app: &mut gpui::TestAppContext, tracker: &MapTracker) -> MapTrackerEvent {
+        use crate::ui::theme;
+        theme::install_test_theme(app, theme::FONT_FAMILY, 14);
+        let (view, cx) = app.add_window_view(|_, _| {
+            MapTrackerView::new(tracker.snapshot()).with_game_in_front(|_| true)
+        });
+        let mut events = cx.events(&view);
+        cx.run_until_parked();
+        let center = cx.debug_bounds("map-tracker-clear-notes").unwrap().center();
+        cx.simulate_click(center, gpui::Modifiers::default());
+        cx.run_until_parked();
+        let queued = events.try_recv().unwrap();
+        assert_eq!(queued, clear_request(tracker));
+        queued
+    }
+
+    #[gpui::test]
+    fn queued_clear_notes_rechecks_the_list_before_deleting(app: &mut gpui::TestAppContext) {
+        let mut tracker = MapTracker::new();
+        let original = ["first", "3#second"].map(|raw| MapNote::parse(raw).unwrap());
+        tracker.restore_notes(&original);
+        let queued = click_clear(app, &tracker);
+
+        for latest in [
+            vec!["first", "3#second", "third"],
+            vec!["first"],
+            vec!["first", "3#other"],
+            vec!["first", "2#second"],
+            vec!["3#second", "first"],
+            vec![],
+        ] {
+            let mut tracker = MapTracker::new();
+            for raw in latest {
+                assert!(tracker.add_note(MapNote::parse(raw).unwrap()));
+            }
+            let before = tracker.notes().to_vec();
+            assert!(
+                !apply_tracker_action(&mut tracker, &queued, Instant::now(), None),
+                "{before:?}"
+            );
+            assert_eq!(tracker.notes(), before);
+        }
+        assert!(apply_tracker_action(
+            &mut tracker,
+            &queued,
+            Instant::now(),
+            None
+        ));
+        assert!(tracker.notes().is_empty());
+        assert!(!apply_tracker_action(
+            &mut tracker,
+            &queued,
+            Instant::now(),
+            None
+        ));
+    }
+
+    fn tracker_with_note(raw: &str) -> MapTracker {
+        let mut tracker = MapTracker::new();
+        tracker.on_log(
+            &LogEvent::AreaGenerated {
+                level: 80,
+                area: "MapSyntheticRefresh".into(),
+                seed: None,
+            },
+            &Names::default(),
+            Instant::now(),
+            true,
+            None,
+            String::new,
+        );
+        assert!(tracker.add_note(MapNote::parse(raw).unwrap()));
+        tracker
+    }
+
+    #[gpui::test]
+    fn queued_clear_notes_rejects_edits_that_return_to_the_same_list(
+        app: &mut gpui::TestAppContext,
+    ) {
+        let edits: [fn(&mut MapTracker); 4] = [
+            |tracker| {
+                assert!(tracker.add_note(MapNote::parse("3#fixture").unwrap()));
+                assert!(tracker.finish_active(Instant::now(), true, None));
+            },
+            |tracker| {
+                assert!(tracker.remove_note("fixture"));
+                assert!(tracker.insert_note(0, MapNote::parse("2#fixture").unwrap()));
+            },
+            |tracker| {
+                assert!(tracker.add_note(MapNote::parse("3#fixture").unwrap()));
+                assert!(tracker.add_note(MapNote::parse("2#fixture").unwrap()));
+            },
+            |tracker| {
+                assert!(tracker.add_note(MapNote::parse("temporary").unwrap()));
+                assert!(tracker.remove_note("temporary"));
+            },
+        ];
+        for edit in edits {
+            let mut tracker = tracker_with_note("2#fixture");
+            let original = tracker.notes().to_vec();
+            let queued = click_clear(app, &tracker);
+            edit(&mut tracker);
+            assert_eq!(tracker.notes(), original);
+            assert!(!apply_tracker_action(
+                &mut tracker,
+                &queued,
+                Instant::now(),
+                None
+            ));
+            assert_eq!(tracker.notes(), original);
+        }
+    }
+
+    #[gpui::test]
+    fn queued_clear_notes_accepts_unchanged_notes(app: &mut gpui::TestAppContext) {
+        let unchanged: [fn(&mut MapTracker); 3] = [
+            |_| {},
+            |tracker| assert!(!tracker.add_note(MapNote::parse("fixture").unwrap())),
+            |tracker| assert!(tracker.finish_active(Instant::now(), true, None)),
+        ];
+        for action in unchanged {
+            let mut tracker = tracker_with_note("fixture");
+            let queued = click_clear(app, &tracker);
+            action(&mut tracker);
+            assert!(apply_tracker_action(
+                &mut tracker,
+                &queued,
+                Instant::now(),
+                None
+            ));
+            assert!(tracker.notes().is_empty());
+        }
+    }
+
     #[test]
     fn deleted_notes_return_together_unless_a_new_note_was_written() {
         let mut tracker = MapTracker::new();
-        let act = |tracker: &mut MapTracker, event| {
+        let act = |tracker: &mut MapTracker, event: &MapTrackerEvent| {
             apply_tracker_action(tracker, event, Instant::now(), Some(Duration::ZERO))
         };
         for raw in ["하나", "3#둘"] {
             assert!(tracker.add_note(MapNote::parse(raw).unwrap()));
         }
         let notes = tracker.notes().to_vec();
+        let clear = clear_request(&tracker);
         let restore = MapTrackerEvent::RestoreNotes(notes.clone());
-        assert!(act(&mut tracker, MapTrackerEvent::ClearNotes));
-        assert!(act(&mut tracker, restore.clone()));
+        assert!(act(&mut tracker, &clear));
+        assert!(act(&mut tracker, &restore));
         assert_eq!(tracker.notes(), notes);
 
-        assert!(act(&mut tracker, MapTrackerEvent::ClearNotes));
+        assert!(!act(&mut tracker, &clear));
+        let clear = clear_request(&tracker);
+        assert!(act(&mut tracker, &clear));
         let new = MapNote::parse("새 메모").unwrap();
         assert!(tracker.add_note(new.clone()));
-        assert!(!act(&mut tracker, restore));
+        assert!(!act(&mut tracker, &restore));
         assert_eq!(tracker.notes(), [new]);
     }
 
@@ -1426,7 +1582,7 @@ mod tests {
 
         assert!(!apply_tracker_action(
             &mut tracker,
-            queued,
+            &queued,
             now + Duration::from_secs(1),
             Some(Duration::ZERO),
         ));
@@ -1484,8 +1640,17 @@ mod tests {
             assert!(tracker.finish_active(now, true, None));
             tracker.snapshot().recent_runs[0].note.clone()
         };
+        let queued = clear_request(&tracker);
         assert_eq!(finish(&mut tracker), "키락 모드; 보스");
         assert!(save(&mut state, &tracker));
+        assert!(!apply_tracker_action(
+            &mut tracker,
+            &queued,
+            Instant::now(),
+            None
+        ));
+        assert!(!save(&mut state, &tracker));
+        assert_eq!(restored_tracker(&start()).notes(), tracker.notes());
 
         let mut tracker = restored_tracker(&start());
         assert_eq!(finish(&mut tracker), "키락 모드; 보스");

@@ -1553,6 +1553,30 @@ fn a_deleted_note_returns_to_its_place_unless_it_would_repeat_another() {
 }
 
 #[test]
+fn clear_notes_requires_the_same_revision_but_ignores_ticks_and_rejected_edits() {
+    let mut tracker = MapTracker::new();
+    let now = Instant::now();
+    log(&mut tracker, &Names::default(), now, area(MAP, None));
+    let note = MapNote::parse("fixture").unwrap();
+    assert!(tracker.add_note(note.clone()));
+    let first = tracker.snapshot();
+    assert!(tracker.remove_note(&note.text));
+    assert!(tracker.insert_note(0, note.clone()));
+    assert_eq!(tracker.notes(), first.notes);
+    assert!(!tracker.clear_notes_if_unchanged(first.notes_revision, &first.notes));
+
+    let fresh = tracker.snapshot();
+    assert!(!tracker.add_note(note.clone()));
+    assert!(!tracker.insert_note(0, note));
+    assert!(!tracker.remove_note("missing"));
+    assert!(tracker.sample(now + Duration::from_secs(1), true, INPUT));
+    assert!(tracker.clear_notes_if_unchanged(fresh.notes_revision, &fresh.notes));
+    let empty = tracker.snapshot();
+    assert_ne!(empty.notes_revision, fresh.notes_revision);
+    assert!(!tracker.clear_notes_if_unchanged(empty.notes_revision, &[]));
+}
+
+#[test]
 fn notes_apply_to_every_run_until_removed_or_their_runs_run_out() {
     let names = Names::default();
     let mut tracker = MapTracker::new();

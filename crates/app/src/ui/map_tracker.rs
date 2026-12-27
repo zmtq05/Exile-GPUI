@@ -6,8 +6,9 @@ use exile_core::{
     game::Game,
     geometry::{PhysicalRect, physical_height_ceil},
     map_tracker::{
-        LeagueMechanic, MAX_RECENT_RUNS, MapAreaStat, MapNote, MapRunRecord, MapSessionStats,
-        MapTrackerSnapshot, RunDay, estimated_waystone_tier, mechanic_stats, run_time_label,
+        LeagueMechanic, MAX_MAP_NOTES, MAX_RECENT_RUNS, MapAreaStat, MapNote, MapRunRecord,
+        MapSessionStats, MapTrackerSnapshot, RunDay, estimated_waystone_tier, mechanic_stats,
+        run_time_label,
     },
     settings::OverlayKind,
     timer::format_time,
@@ -43,7 +44,11 @@ pub enum MapTrackerEvent {
         run: Option<u64>,
         seq: u32,
     },
-    ClearNotes,
+    /// 누른 시점의 메모 전체. 처리할 때에도 순서와 남은 판 수까지 같아야 한다.
+    ClearNotes {
+        revision: u64,
+        notes: Vec<MapNote>,
+    },
     /// `ClearNotes`로 지운 메모를 되돌린다.
     RestoreNotes(Vec<MapNote>),
     /// 글자 입력은 포커스를 받는 설정 창에서 한다.
@@ -183,6 +188,7 @@ pub struct MapTrackerView {
     hold: HoldConfirm<()>,
     pointer_inside: bool,
     game_in_front: Box<dyn Fn(&App) -> bool>,
+    notes_button_generation: u64,
     /// 방금 한꺼번에 지운 메모. 메모를 더하거나 맵이 바뀔 때까지 되돌릴 수 있다.
     cleared_notes: Vec<MapNote>,
     filters: HistoryFilters,
@@ -214,6 +220,7 @@ impl MapTrackerView {
             hold: HoldConfirm::default(),
             pointer_inside: false,
             game_in_front: Box::new(|_| false),
+            notes_button_generation: 0,
             cleared_notes: Vec::new(),
             filters: HistoryFilters::default(),
             size: Rc::default(),
@@ -250,6 +257,12 @@ impl MapTrackerView {
         }
     }
 
+    /// 삭제가 확정된 뒤에만 되돌릴 메모를 바꾼다.
+    pub fn notes_cleared(&mut self, notes: Vec<MapNote>, cx: &mut Context<Self>) {
+        self.cleared_notes = notes;
+        cx.notify();
+    }
+
     pub fn set_snapshot(
         &mut self,
         snapshot: impl Into<Rc<MapTrackerSnapshot>>,
@@ -267,9 +280,13 @@ impl MapTrackerView {
             self.filters.same_map = self.snapshot.current.is_some();
             self.scroll.set_offset(gpui::Point::default());
         }
+        let notes_changed = previous.notes_revision != self.snapshot.notes_revision
+            || previous.notes != self.snapshot.notes;
+        if notes_changed {
+            self.notes_button_generation = self.notes_button_generation.wrapping_add(1);
+        }
         if current_run(&previous) != current_run(&self.snapshot)
-            || (!self.snapshot.notes.is_empty()
-                && (previous.notes.is_empty() || self.snapshot.notes != self.cleared_notes))
+            || (notes_changed && !self.snapshot.notes.is_empty())
         {
             self.cleared_notes.clear();
         }
@@ -428,7 +445,11 @@ impl MapTrackerView {
 
     /// 지우고 나면 같은 자리에서 되돌린다.
     fn clear_notes_button(&self, theme: &Theme, scale: f32, cx: &Context<Self>) -> Stateful<Div> {
-        let clears = !self.snapshot.notes.is_empty();
+        let snapshot = self.snapshot.clone();
+        let count = snapshot.notes.len();
+        let clears = count > 0;
+        let suffix: SharedString = format!("개 모두 {}", action::DELETE).into();
+        let generation = self.notes_button_generation;
         let visible = clears || !self.cleared_notes.is_empty();
         let id = if clears {
             "map-tracker-clear-notes"
@@ -438,21 +459,29 @@ impl MapTrackerView {
         widgets::button("", ButtonKind::Normal, theme, scale)
             .child(widgets::stable_label(
                 clears,
-                action::DELETE,
+                widgets::stable_count(count, MAX_MAP_NOTES)
+                    .child(suffix.clone())
+                    .debug_selector(move || format!("{count}{suffix}")),
                 action::REVERT,
             ))
             .when(visible, |button| button.debug_selector(move || id.into()))
             .when(!visible, |button| button.invisible())
             .pressable(
-                id,
+                // 메모가 바뀌면 누르던 단추의 클릭을 이어받지 않는다.
+                (id, generation),
                 visible,
-                cx.listener(|view, _, _, cx| {
-                    cx.emit(if view.snapshot.notes.is_empty() {
-                        MapTrackerEvent::RestoreNotes(view.cleared_notes.clone())
-                    } else {
-                        view.cleared_notes.clone_from(&view.snapshot.notes);
-                        MapTrackerEvent::ClearNotes
-                    });
+                cx.listener(move |view, _, _, cx| {
+                    if generation != view.notes_button_generation {
+                        return;
+                    }
+                    if clears {
+                        cx.emit(MapTrackerEvent::ClearNotes {
+                            revision: snapshot.notes_revision,
+                            notes: snapshot.notes.clone(),
+                        });
+                    } else if !view.cleared_notes.is_empty() {
+                        cx.emit(MapTrackerEvent::RestoreNotes(view.cleared_notes.clone()));
+                    }
                 }),
             )
     }
@@ -1592,6 +1621,13 @@ impl MapTrackerWindow {
         }
         self.placement
             .place_in_foreground(self.window.hwnd(), rect, foreground)
+    }
+
+    pub(crate) fn notes_cleared(&self, cx: &mut AsyncApp, notes: Vec<MapNote>) {
+        let _ = self
+            .window
+            .handle()
+            .update(cx, |view, _, cx| view.notes_cleared(notes, cx));
     }
 
     pub fn sync_status(&self, cx: &mut AsyncApp, status: Option<&'static str>) {

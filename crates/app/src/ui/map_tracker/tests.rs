@@ -693,6 +693,147 @@ fn a_hold_survives_the_clock_but_not_a_changed_record() {
     assert!(cx.debug_bounds("map-tracker-finish-current").is_none());
 }
 
+#[gpui::test]
+fn clear_notes_does_not_expand_from_one_to_eight_during_a_click(app: &mut TestAppContext) {
+    let mut snapshot = MapTrackerSnapshot {
+        notes: vec![MapNote::parse("fixture 1").unwrap()],
+        ..Default::default()
+    };
+    let (view, cx) = open(app, snapshot.clone());
+    let events = events(&view, cx);
+    assert!(cx.debug_bounds("1개 모두 삭제").is_some());
+    let center = press(cx, "map-tracker-clear-notes", 0);
+    for i in 2..=MAX_MAP_NOTES {
+        snapshot
+            .notes
+            .push(MapNote::parse(&format!("fixture {i}")).unwrap());
+    }
+    cx.update(|_, cx| {
+        cx.set_global(MapDisplay {
+            snapshot: Rc::new(snapshot.clone()),
+            ..Default::default()
+        })
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("8개 모두 삭제").is_some());
+    cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+
+    assert!(events.borrow().is_empty(), "{:?}", events.borrow());
+    cx.read(|cx| {
+        let view = view.read(cx);
+        assert_eq!(view.snapshot().notes, snapshot.notes);
+        assert!(view.cleared_notes.is_empty());
+    });
+}
+
+#[gpui::test]
+fn clear_notes_cancels_on_removal_replacement_or_remaining_runs_change(app: &mut TestAppContext) {
+    let mut snapshot = MapTrackerSnapshot {
+        notes: vec![
+            MapNote::parse("first").unwrap(),
+            MapNote::parse("3#second").unwrap(),
+        ],
+        ..Default::default()
+    };
+    let (view, cx) = open(app, snapshot.clone());
+    let events = events(&view, cx);
+    for latest in [
+        vec!["first", "2#second"],
+        vec!["first", "2#other"],
+        vec!["first"],
+        vec![],
+    ] {
+        let center = press(cx, "map-tracker-clear-notes", 0);
+        snapshot.notes = latest
+            .iter()
+            .map(|raw| MapNote::parse(raw).unwrap())
+            .collect();
+        cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot.clone(), cx)));
+        cx.run_until_parked();
+        cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
+        cx.run_until_parked();
+        assert!(events.borrow().is_empty(), "{latest:?}");
+        assert_eq!(
+            cx.read(|cx| view.read(cx).snapshot().notes.clone()),
+            snapshot.notes
+        );
+    }
+    assert!(cx.debug_bounds("map-tracker-restore-notes").is_none());
+}
+
+#[gpui::test]
+fn clear_notes_cancels_if_a_note_was_reinserted_between_frames(app: &mut TestAppContext) {
+    let mut tracker = exile_core::map_tracker::MapTracker::new();
+    let note = MapNote::parse("fixture").unwrap();
+    assert!(tracker.add_note(note.clone()));
+    let (view, cx) = open(app, tracker.snapshot());
+    let events = events(&view, cx);
+    let center = press(cx, "map-tracker-clear-notes", 0);
+    assert!(tracker.remove_note(&note.text));
+    assert!(tracker.insert_note(0, note));
+    cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(tracker.snapshot(), cx)));
+    cx.run_until_parked();
+    cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    assert!(events.borrow().is_empty());
+}
+
+#[gpui::test]
+fn clear_notes_counts_and_restores_all_eight_across_a_tick(app: &mut TestAppContext) {
+    let notes: Vec<_> = (1..=MAX_MAP_NOTES)
+        .map(|i| MapNote::parse(&format!("{i}#fixture {i} {}", "x".repeat(90))).unwrap())
+        .collect();
+    let mut snapshot = MapTrackerSnapshot {
+        current: Some(current_map()),
+        notes: notes.clone(),
+        ..Default::default()
+    };
+    let (view, cx) = open(app, snapshot.clone());
+    let mut events = cx.events(&view);
+    cx.simulate_scale_factor_change(1.);
+    cx.simulate_resize(size(px(240.), px(440.)));
+    cx.run_until_parked();
+    let button = cx.debug_bounds("map-tracker-clear-notes").unwrap();
+    let scope = cx.debug_bounds("8개 모두 삭제").unwrap();
+    assert!(
+        button.left() >= px(0.) && button.right() <= px(240.),
+        "{button:?}"
+    );
+    assert!(
+        scope.left() >= button.left() && scope.right() <= button.right(),
+        "{scope:?}"
+    );
+    let center = press(cx, "map-tracker-clear-notes", 0);
+    snapshot.current.as_mut().unwrap().elapsed_secs += 1;
+    cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot.clone(), cx)));
+    cx.run_until_parked();
+    cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    let MapTrackerEvent::ClearNotes { notes: target, .. } = events.try_recv().unwrap() else {
+        panic!("삭제 요청이 필요합니다");
+    };
+    assert_eq!(target, notes);
+    assert!(cx.read(|cx| view.read(cx).cleared_notes.is_empty()));
+
+    snapshot.notes.clear();
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.notes_cleared(target, cx);
+            view.set_snapshot(snapshot.clone(), cx);
+        })
+    });
+    // 뒤늦은 중복 삭제가 거절되어 빈 목록을 다시 받아도 직전 되돌리기는 남는다.
+    snapshot.current.as_mut().unwrap().elapsed_secs += 1;
+    cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot, cx)));
+    cx.run_until_parked();
+    click(cx, "map-tracker-restore-notes");
+    assert_eq!(
+        events.try_recv().unwrap(),
+        MapTrackerEvent::RestoreNotes(notes)
+    );
+}
+
 #[test]
 fn deleted_notes_can_be_restored_until_a_note_is_added_or_the_map_changes() {
     let mut app = TestAppContext::single();
@@ -715,26 +856,38 @@ fn deleted_notes_can_be_restored_until_a_note_is_added_or_the_map_changes() {
         cx.run_until_parked();
     };
     let (delete, restore) = ("map-tracker-clear-notes", "map-tracker-restore-notes");
+    let clear = |cx: &mut VisualTestContext| {
+        click(cx, delete);
+        cx.update(|_, cx| view.update(cx, |view, cx| view.notes_cleared(notes.clone(), cx)));
+        publish(cx, with(&[], 1));
+    };
     let place = cx.debug_bounds(delete).unwrap().top_right();
 
-    click(cx, delete);
-    publish(cx, with(&[], 1));
+    clear(cx);
     assert!(cx.debug_bounds(delete).is_none());
     assert_eq!(cx.debug_bounds(restore).unwrap().top_right(), place);
     click(cx, restore);
     assert_eq!(
         *events.borrow(),
         [
-            MapTrackerEvent::ClearNotes,
+            MapTrackerEvent::ClearNotes {
+                revision: 0,
+                notes: notes.clone()
+            },
             MapTrackerEvent::RestoreNotes(notes.clone()),
         ]
     );
     publish(cx, with(&notes, 1));
 
     // 새 메모를 적은 뒤에는 그 메모까지 없어져도 옛 메모를 되살리지 않는다.
-    click(cx, delete);
-    publish(cx, with(&[], 1));
+    clear(cx);
     publish(cx, with(&notes[..1], 1));
+    publish(cx, with(&[], 1));
+    assert!(cx.debug_bounds(restore).is_none());
+
+    // 요청이 거절되면 다른 곳에서 전부 지운 메모를 되살리지 않는다.
+    publish(cx, with(&notes, 1));
+    click(cx, delete);
     publish(cx, with(&[], 1));
     assert!(cx.debug_bounds(restore).is_none());
 
@@ -746,8 +899,7 @@ fn deleted_notes_can_be_restored_until_a_note_is_added_or_the_map_changes() {
     assert!(cx.debug_bounds(restore).is_none());
 
     publish(cx, with(&notes, 1));
-    click(cx, delete);
-    publish(cx, with(&[], 1));
+    clear(cx);
     assert!(cx.debug_bounds(restore).is_some());
     publish(cx, with(&[], 2));
     assert!(cx.debug_bounds(restore).is_none());
