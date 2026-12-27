@@ -175,6 +175,7 @@ pub(crate) struct Indexes {
     pub(crate) en_exact: HashMap<String, GemId>,
     pub(crate) en_support: HashMap<String, GemId>,
     pub(crate) ko_exact: HashMap<String, Vec<GemId>>,
+    pub(crate) vendor_gems: OnceLock<HashSet<GemId>>,
 }
 
 impl Indexes {
@@ -284,6 +285,7 @@ impl Indexes {
             en_exact,
             en_support,
             ko_exact,
+            vendor_gems: OnceLock::new(),
         }
     }
 }
