@@ -471,7 +471,12 @@ impl SearchSection<'_, '_> {
             .child(line(format!("{id}-add-number"), "숫자", EntryKind::Number))
     }
 
-    pub(super) fn editor(&self, view: &SettingsWindow, ready: &ReadyState) -> Div {
+    pub(super) fn editor(
+        &self,
+        view: &SettingsWindow,
+        ready: &ReadyState,
+        window: &gpui::Window,
+    ) -> Div {
         let panel = self.column().flex_shrink_0();
         if ready.adding_list {
             let error = ready.new_list_id_error();
@@ -561,7 +566,7 @@ impl SearchSection<'_, '_> {
                     }
                 })
                 .when(list.id != UNIVERSAL_ID, |panel| {
-                    panel.child(self.conditions(view, ready, &entry.when))
+                    panel.child(self.conditions(view, ready, &entry.when, window))
                 });
         }
         let need = self.calibration_need(view, &list.id);

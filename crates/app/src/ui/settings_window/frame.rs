@@ -482,7 +482,7 @@ impl SettingsWindow {
             SettingsSection::Alarm => self.alarm_section(scale, cx),
             SettingsSection::ChatMacros => self.chat_macro_section(scale, cx),
             SettingsSection::SearchStrings => {
-                self.search_section(has_band.then_some(bottom_padding), scale, cx)
+                self.search_section(window, has_band.then_some(bottom_padding), scale, cx)
             }
         };
         let main_switch = self.main_switch(selected_section);

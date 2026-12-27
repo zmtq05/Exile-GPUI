@@ -103,6 +103,7 @@ impl SettingsWindow {
             levels_ui: &mut self.search.level_inputs,
             deleted_row: &mut self.deleted_row,
             editor_scroll: &self.search.editor_scroll,
+            picker_scroll: &self.search.picker_scroll,
             names: &pack.names,
             focus_handle: &self.focus_handle,
         };
@@ -212,6 +213,7 @@ struct DraftEditor<'a> {
     levels_ui: &'a mut Vec<[SearchInput; 2]>,
     deleted_row: &'a mut Option<DeletedRow>,
     editor_scroll: &'a ScrollHandle,
+    picker_scroll: &'a ScrollHandle,
     names: &'a Names,
     focus_handle: &'a FocusHandle,
 }
@@ -707,6 +709,7 @@ impl DraftEditor<'_> {
     }
 
     fn toggle_picker(&mut self, group: Option<usize>) -> Option<bool> {
+        reset_scroll(self.picker_scroll);
         self.ready.picker = group.and_then(|group| {
             let row = self.levels_ui.get(group)?[0].entity.entity_id();
             if self.ready.picker.is_some_and(|open| open.row == row) {
@@ -724,6 +727,7 @@ impl DraftEditor<'_> {
     fn pick_act(&mut self, act: u8) -> Option<bool> {
         if let Some(picker) = &mut self.ready.picker {
             picker.act = act;
+            reset_scroll(self.picker_scroll);
         }
         Some(false)
     }

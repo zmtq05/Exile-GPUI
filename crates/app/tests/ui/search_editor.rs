@@ -86,6 +86,14 @@ impl Editor {
     }
 
     fn open_for_game(source: Option<&str>, game: Game) -> Self {
+        Self::open_with_pack(source, game, |_| {})
+    }
+
+    fn open_with_pack(
+        source: Option<&str>,
+        game: Game,
+        prepare: impl FnOnce(&mut DataPack),
+    ) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("search_strings.toml");
         if let Some(source) = source {
@@ -105,6 +113,7 @@ impl Editor {
         let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
         let mut pack = DataPack::load(&fixtures.join("datapack-mini"), Game::Poe1).unwrap();
         pack.meta.game = game;
+        prepare(&mut pack);
         let pack = Arc::new(pack);
         let guide = read_guide_files(&guide_files_in(&fixtures.join("guide/valid"))).unwrap();
         let bank = exile_app::slots::SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
@@ -2979,4 +2988,74 @@ fn search_lists_and_items_have_one_menu_behind_the_more_button_and_a_right_click
         editor.right_click(thing);
         assert_eq!(items(&mut editor), expected, "{thing} 우클릭");
     }
+}
+
+#[test]
+fn area_picker_keeps_close_and_choices_inside_a_small_window() {
+    let mut editor = Editor::open_with_pack(Some(CONDITIONS), Game::Poe1, |pack| {
+        for act in 3..=10 {
+            let mut area = pack
+                .names
+                .areas
+                .values()
+                .find(|area| !area.is_town)
+                .unwrap()
+                .clone();
+            area.act = act;
+            area.ko = format!("{act}막 지역");
+            pack.names
+                .areas
+                .insert(exile_core::ids::AreaId(format!("act-{act}")), area);
+        }
+    });
+    editor.click("search-condition-0-previous-add");
+    editor.click("search-area-picker-act-2");
+    editor.cx.simulate_scale_factor_change(1.);
+    editor
+        .cx
+        .update(|_, cx| cx.global_mut::<Theme>().font_size = 48);
+    for (width, height) in [(1152., 768.), (780., 500.)] {
+        let viewport = gpui::size(px(width), px(height));
+        editor.cx.simulate_resize(viewport);
+        editor.cx.run_until_parked();
+        let panel = editor.bounds("search-area-picker");
+        let close = editor.bounds("search-area-picker-close");
+        let area = editor.bounds("search-area-남쪽 숲");
+        let choices = editor.bounds("search-area-choices");
+        assert!(
+            choices.top() <= area.top() && choices.bottom() >= area.bottom(),
+            "{choices:?} {area:?}"
+        );
+        for rect in [
+            panel,
+            close,
+            area,
+            editor.bounds("search-area-picker-act-10"),
+        ] {
+            assert!(
+                rect.left() >= px(0.) && rect.right() <= viewport.width,
+                "{rect:?}"
+            );
+            assert!(
+                rect.top() >= px(0.) && rect.bottom() <= viewport.height,
+                "{rect:?}"
+            );
+        }
+        editor.cx.simulate_event(ScrollEvent {
+            position: area.center(),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-1500.))),
+            ..Default::default()
+        });
+        editor.cx.run_until_parked();
+        assert_eq!(editor.bounds("search-area-picker-close"), close);
+        let last = editor.bounds("search-area-몰락한 성소 유적");
+        assert!(last.bottom() <= choices.bottom(), "{last:?} {choices:?}");
+        assert!(last.top() >= choices.top(), "{last:?} {choices:?}");
+        editor.click("search-area-picker-act-10");
+        assert!(editor.shows("search-area-10막 지역"));
+        editor.click("search-area-picker-act-2");
+        assert_eq!(editor.bounds("search-area-남쪽 숲"), area);
+    }
+    editor.click("search-area-picker-close");
+    assert!(!editor.shows("search-area-picker"));
 }
