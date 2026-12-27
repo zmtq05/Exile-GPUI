@@ -1,18 +1,11 @@
 {
   "version": 2,
   "mode": "publish",
-  "request_id": "6aa3e1bacc721f6a8f7853978d5e63e0",
-  "pr_number": 379,
-  "head_sha": "bf9de3c37c49b716c639fb906ea41d5b24e07d8f",
-  "base_ref": "ux/settings-cards",
-  "base_sha": "afbb3371ab6374e4e0bf2fcf058d543f1bfa2fa0",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `bf9de3c`\n**검토 기준:** `ux/settings-cards` (`afbb337`)\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 1건입니다.",
-  "comments": [
-    {
-      "path": "crates/app/src/ui/settings_edit/stash_tabs.rs",
-      "line": 378,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  프로필 선택 숫자 키가 동작하는 화면의 안내가 빠져 있습니다**\n\n이전 안내는 숫자 1~5가 보관함 오버레이에서 프로필을 선택한다고 명시했습니다. 새 설정 화면 안내에는 이 조건이 없어 설정 창에서도 작동하는 것으로 읽히지만, 설정 창이 전경이면 보관함 오버레이의 입력 처리는 중단되어 숫자 키로 프로필을 선택할 수 없습니다."
-    }
-  ]
+  "request_id": "672ca46f73e775a947a4dcce7da17b5c",
+  "pr_number": 380,
+  "head_sha": "49a14d43e33adde17027bce6feaf7d1f999546a5",
+  "base_ref": "ux/desktop-keycaps",
+  "base_sha": "bf9de3c37c49b716c639fb906ea41d5b24e07d8f",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `49a14d4`\n**검토 기준:** `ux/desktop-keycaps` (`bf9de3c`)\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
+  "comments": []
 }
