@@ -211,11 +211,19 @@ impl Ink {
         }
         let (width, height) = (inner_width + 2 * PAD, inner_height + 2 * PAD);
         let mut bgra = vec![255; width * height * 4];
-        for y in 0..inner_height {
+        for (y, &(from, [wa, wb, wc, wd])) in lines.0.iter().enumerate() {
+            // 가로 위치가 달라도 세로로 섞는 네 줄과 가중치는 같다.
+            let [a, b, c, d] = from.map(|i| &wide[i * inner_width..][..inner_width]);
             let line = &mut bgra[((y + PAD) * width + PAD) * 4..][..inner_width * 4];
             for (x, pixel) in line.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-                let dark = lines.at(y, |y| wide[y * inner_width + x]).clamp(0., 1.);
-                pixel[..3].fill(255 - (dark.powf(shape.gamma) * 255.) as u8);
+                let dark = (a[x] * wa + b[x] * wb + c[x] * wc + d[x] * wd).clamp(0., 1.);
+                let dark = if shape.gamma == 1. {
+                    dark
+                } else {
+                    dark.powf(shape.gamma)
+                };
+                let gray = 255 - (dark * 255.) as u8;
+                *pixel = [gray, gray, gray, 255];
             }
         }
         Image {
@@ -335,5 +343,33 @@ mod tests {
         assert_eq!(at(0, 0), 255);
         assert!(at(24 + 6, 24 + 6) < 60);
         assert!(at(24 + 14, 24 + 6) > 240);
+    }
+
+    #[test]
+    fn drawing_matches_separate_horizontal_and_vertical_samples() {
+        let mut word = ink(&[".#...#.", "..###..", "#..##..", "..#..##"]);
+        word.dark[9] = 0.27;
+        word.dark[16] = 0.83;
+        for (scale, stretch, gamma) in [(3.5, 0.7, 1.), (1.3, 1., 0.5), (0.9, 1., 2.)] {
+            let image = word.draw(Shape {
+                scale,
+                stretch,
+                gamma,
+            });
+            let width = image.width as usize - 48;
+            let height = image.height as usize - 48;
+            let columns = Resample::new(word.width, width, scale * stretch);
+            let lines = Resample::new(word.height, height, scale);
+            for y in 0..height {
+                for x in 0..width {
+                    let dark = lines.at(y, |row| {
+                        columns.at(x, |col| word.dark[row * word.width + col])
+                    });
+                    let gray = 255 - (dark.clamp(0., 1.).powf(gamma) * 255.) as u8;
+                    let i = ((y + 24) * (width + 48) + x + 24) * 4;
+                    assert_eq!(&image.bgra[i..i + 4], &[gray, gray, gray, 255]);
+                }
+            }
+        }
     }
 }
