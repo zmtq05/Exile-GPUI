@@ -550,7 +550,7 @@ fn layout_shift_guide_xp_changes_keep_pob_and_panel_in_place() {
     cx.run_until_parked();
     let pob = cx.debug_bounds("guide-next-pob").unwrap();
     assert!(!sizes.take().is_empty());
-    for level in [10, 15, 25, 10] {
+    for level in [10, 15, 25, 57, 10] {
         model.update(cx, |model, cx| {
             model.session.apply_log(
                 &LogEvent::AreaGenerated {
@@ -564,6 +564,17 @@ fn layout_shift_guide_xp_changes_keep_pob_and_panel_in_place() {
         });
         cx.run_until_parked();
         assert_eq!(cx.debug_bounds("guide-xp-badge").is_some(), level != 10);
+        if level == 57 {
+            let label = cx.debug_bounds("guide-xp-text:+44레벨").unwrap();
+            let amount = cx
+                .debug_bounds("guide-xp-amount")
+                .expect("숫자 폭을 단위와 분리");
+            let unit = cx.debug_bounds("guide-xp-unit").unwrap();
+            assert_eq!(amount.left(), label.left());
+            assert_eq!(amount.right(), unit.left());
+            assert_eq!(unit.right(), label.right());
+            assert!(unit.right() <= pob.left());
+        }
         assert_eq!(cx.debug_bounds("guide-next-pob").unwrap(), pob, "{level}");
         assert!(sizes.borrow().is_empty(), "{level}: {:?}", sizes.borrow());
     }

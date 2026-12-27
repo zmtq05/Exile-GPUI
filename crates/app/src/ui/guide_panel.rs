@@ -37,6 +37,7 @@ pub enum GuidePanelEvent {
 }
 
 const MAX_WIDTH: f32 = 640.;
+const LEVEL_UNIT: &str = "레벨";
 
 struct FooterWidths {
     act: Pixels,
@@ -53,7 +54,7 @@ fn footer_widths(measure: impl Fn(&'static str) -> Pixels) -> FooterWidths {
     FooterWidths {
         act: measure("10막").max(widest + measure("막")).ceil(),
         clock: (widest * 2. + minute_or_second * 2.).ceil(),
-        xp: (measure("+").max(measure("-")) + widest * 2. + measure("레벨")).ceil(),
+        xp: (measure("+").max(measure("-")) + widest * 2.).ceil() + measure(LEVEL_UNIT).ceil(),
     }
 }
 
@@ -464,11 +465,22 @@ impl Render for GuidePanel {
             footer = footer.child(slot.when_some(
                 shown.filter(|&(_, _, diff)| diff != 0),
                 |slot, (color, selector, diff)| {
-                    slot.child(small(color).debug_selector(|| selector.into()).child({
-                        let text = format!("{diff:+}레벨");
-                        let selector = format!("guide-xp-text:{text}");
-                        div().debug_selector(move || selector).child(text)
-                    }))
+                    // 한글과 한 번에 그리면 DirectWrite에서 숫자 고정폭이 풀리는 글꼴이 있다.
+                    let amount = format!("{diff:+}");
+                    let label = div()
+                        .flex()
+                        .debug_selector(|| format!("guide-xp-text:{amount}{LEVEL_UNIT}"))
+                        .child(
+                            div()
+                                .debug_selector(|| "guide-xp-amount".into())
+                                .child(amount),
+                        )
+                        .child(
+                            div()
+                                .debug_selector(|| "guide-xp-unit".into())
+                                .child(LEVEL_UNIT),
+                        );
+                    slot.child(small(color).debug_selector(|| selector.into()).child(label))
                 },
             ));
         }
