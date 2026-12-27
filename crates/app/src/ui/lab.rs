@@ -112,7 +112,7 @@ impl Snapshot {
     }
 }
 
-struct PoelabHint;
+struct PoelabHint(&'static str);
 
 impl Render for PoelabHint {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -125,7 +125,7 @@ impl Render for PoelabHint {
             .text_size(theme.px(theme::TEXT_SUB, scale))
             .text_color(theme.colors.muted_text)
             .whitespace_nowrap()
-            .child("Poelab 열기")
+            .child(self.0)
     }
 }
 
@@ -142,10 +142,25 @@ impl Render for LabView {
         let theme = &cx.global::<Theme>().for_overlay(OverlayKind::Lab);
         let dpi = window.scale_factor();
         let scale = self.physical_width as f32 / lab::LAYOUT_WIDTH / dpi;
-        let icon_color = match self.snapshot.availability {
-            Availability::Missing => theme::LAB_MISSING,
-            Availability::ImageOnly => theme::LAB_IMAGE_ONLY,
-            Availability::Tracking => theme::LAB_TRACKING,
+        let (icon_color, mark, status, label) = match self.snapshot.availability {
+            Availability::Missing => (
+                theme::LAB_MISSING,
+                widgets::Icon::Close,
+                "lab-status-missing",
+                "오늘 배치도 필요 · Poelab 열기",
+            ),
+            Availability::ImageOnly => (
+                theme::LAB_IMAGE_ONLY,
+                widgets::Icon::Minus,
+                "lab-status-image",
+                "배치도만 표시 · Poelab 열기",
+            ),
+            Availability::Tracking => (
+                theme::LAB_TRACKING,
+                widgets::Icon::Check,
+                "lab-status-tracking",
+                "위치 추적 가능 · Poelab 열기",
+            ),
         };
         let now = cx.background_executor().now();
         let held = self.pressed.map(|(index, start)| {
@@ -325,6 +340,17 @@ impl Render for LabView {
                             .text_color(theme.colors.text)
                             .debug_selector(|| "lab-poelab-icon".into()),
                     )
+                    .child(
+                        div()
+                            .absolute()
+                            .right_0()
+                            .bottom_0()
+                            .rounded_full()
+                            .bg(theme.colors.settings_chrome)
+                            .text_color(theme.colors.text)
+                            .debug_selector(move || status.into())
+                            .child(widgets::icon(mark, theme::px(13., dpi))),
+                    )
                     .cursor_pointer()
                     .hover(|button| button.border_color(theme.colors.text))
                     // 그림이 없으면 창이 단추 크기뿐이라 툴팁이 단추를 덮는다.
@@ -338,8 +364,10 @@ impl Render for LabView {
                             );
                         }),
                     )
+                    .role(gpui::Role::Button)
+                    .aria_label(label)
                     .when(self.snapshot.image.is_some(), |button| {
-                        button.tooltip(|_, cx| cx.new(|_| PoelabHint).into())
+                        button.tooltip(move |_, cx| cx.new(|_| PoelabHint(label)).into())
                     }),
             )
     }
@@ -626,6 +654,37 @@ mod tests {
         cx.executor().advance_clock(Duration::from_millis(125));
         cx.simulate_mouse_up(center, MouseButton::Left, modifiers);
         assert!(matches!(placed.borrow().as_slice(), [Action::Place(0)]));
+    }
+
+    #[test]
+    fn poelab_status_mark_fits_each_button_without_relying_on_color() {
+        let mut app = TestAppContext::single();
+        theme::install_test_theme(&app, theme::FONT_FAMILY, 14);
+        let (view, cx) = app.add_window_view(|_, _| LabView {
+            snapshot: Snapshot::new(None, None, None, None, 0),
+            physical_width: ICON_SIZE,
+            hovered: None,
+            pressed: None,
+            on_action: Rc::new(|_, _| {}),
+        });
+        for (availability, status) in [
+            (Availability::Missing, "lab-status-missing"),
+            (Availability::ImageOnly, "lab-status-image"),
+            (Availability::Tracking, "lab-status-tracking"),
+        ] {
+            view.update(cx, |v, cx| {
+                v.snapshot.availability = availability;
+                cx.notify();
+            });
+            cx.run_until_parked();
+            let button = cx.debug_bounds("lab-poelab").unwrap();
+            let mark = cx.debug_bounds(status).expect(status);
+            assert!(
+                mark.size.width > px(0.)
+                    && mark.right() <= button.right()
+                    && mark.bottom() <= button.bottom()
+            );
+        }
     }
 
     #[test]
