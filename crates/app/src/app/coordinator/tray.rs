@@ -5,7 +5,7 @@ use exile_platform::{
     instance::{message_box, open_folder, reveal_file_or_folder},
     keys::last_input_age,
 };
-use gpui::AsyncApp;
+use gpui::{AsyncApp, Task};
 
 use super::{
     Coordinator, LOG_TARGET,
@@ -45,16 +45,18 @@ fn cancel_map_tracker_open_for_pause<W>(
 
 fn open_tray_folder(
     cx: &AsyncApp,
-    failure: &'static str,
+    task: &mut Task<()>,
     open: impl FnOnce() -> Result<(), String> + Send + 'static,
+    show_failure: impl Future<Output = ()> + Send + 'static,
 ) {
-    cx.background_executor()
-        .spawn(async move {
-            if open().is_err() {
-                message_box(failure);
-            }
-        })
-        .detach();
+    if !task.is_ready() {
+        return;
+    }
+    *task = cx.background_executor().spawn(async move {
+        if open().is_err() {
+            show_failure.await;
+        }
+    });
 }
 
 impl Coordinator {
@@ -163,16 +165,22 @@ impl Coordinator {
             }
             TrayCommand::OpenSettingsFolder => {
                 let home = self.dirs.home.clone();
-                open_tray_folder(cx, notice::SETTINGS_FOLDER_OPEN_FAILED, move || {
-                    open_folder(&home)
-                });
+                open_tray_folder(
+                    cx,
+                    &mut self.settings_folder_task,
+                    move || open_folder(&home),
+                    async { message_box(notice::SETTINGS_FOLDER_OPEN_FAILED) },
+                );
             }
             TrayCommand::OpenMapRunsFolder => {
                 let file = self.map.runs_file.clone();
                 let fallback = self.dirs.game_home.clone();
-                open_tray_folder(cx, notice::MAP_FOLDER_OPEN_FAILED, move || {
-                    reveal_file_or_folder(&file, &fallback)
-                });
+                open_tray_folder(
+                    cx,
+                    &mut self.map_runs_folder_task,
+                    move || reveal_file_or_folder(&file, &fallback),
+                    async { message_box(notice::MAP_FOLDER_OPEN_FAILED) },
+                );
             }
             TrayCommand::Calibrate => {
                 if self.attached.is_none() {
@@ -290,6 +298,37 @@ impl Coordinator {
 mod tests {
     use super::*;
     use crate::tray::OverlayMenuState;
+
+    #[gpui::test]
+    fn tray_folder_ignores_repeats_until_dialog_closes(cx: &mut gpui::TestAppContext) {
+        let mut settings = Task::ready(());
+        let mut maps = Task::ready(());
+        let (shown, dialogs) = async_channel::unbounded();
+        let (close, closed) = async_channel::unbounded();
+        let click = |task: &mut Task<()>| {
+            let shown = shown.clone();
+            let closed = closed.clone();
+            open_tray_folder(&cx.to_async(), task, || Err(String::new()), async move {
+                shown.try_send(()).unwrap();
+                closed.recv().await.unwrap();
+            });
+        };
+
+        click(&mut settings);
+        cx.run_until_parked();
+        assert_eq!(dialogs.len(), 1);
+        click(&mut settings);
+        click(&mut maps);
+        cx.run_until_parked();
+        assert_eq!(dialogs.len(), 2);
+
+        close.try_send(()).unwrap();
+        close.try_send(()).unwrap();
+        cx.run_until_parked();
+        click(&mut settings);
+        cx.run_until_parked();
+        assert_eq!(dialogs.len(), 3);
+    }
 
     #[test]
     fn queued_tray_open_can_be_canceled_without_probing_foreground() {
