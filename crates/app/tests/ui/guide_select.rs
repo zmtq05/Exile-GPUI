@@ -125,6 +125,53 @@ fn picker_model(app: &mut TestAppContext, session: Session) -> gpui::Entity<Sess
 }
 
 #[test]
+fn guide_select_explains_the_pause_until_a_slot_is_chosen() {
+    let (session, _) = fixture(
+        [
+            (1, named_slot("견본하나", true)),
+            (2, named_slot("견본둘", true)),
+        ]
+        .into(),
+    );
+    let mut app = TestAppContext::single();
+    let model = picker_model(&mut app, session);
+    let (view, cx) = app.add_window_view(|_, cx| GuideSelect::new(model.clone(), cx));
+    let mut events = cx.events(&view);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("guide-select-paused").is_none());
+    model.update(cx, |model, cx| {
+        model.session.apply_log(
+            &exile_core::log::LogEvent::AreaGenerated {
+                area: "1_1_1".into(),
+                level: 1,
+                seed: None,
+            },
+            0,
+        );
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let banner = cx
+        .debug_bounds("guide-select-paused")
+        .expect("가이드 일시정지 안내");
+    assert!(banner.bottom() <= cx.debug_bounds("guide-slot-1").unwrap().top());
+    assert!(cx.debug_bounds("guide-slot-1-active").is_some());
+    assert!(cx.debug_bounds("guide-slot-2-active").is_none());
+
+    let next = cx.debug_bounds("guide-slot-2").unwrap().center();
+    cx.simulate_click(next, Modifiers::default());
+    assert_eq!(events.try_recv().ok(), Some(GuideSelectEvent::Select(2)));
+    model.update(cx, |model, cx| {
+        model.session.select_slot(2).unwrap();
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("guide-select-paused").is_none());
+    assert!(cx.debug_bounds("guide-slot-1-active").is_none());
+    assert!(cx.debug_bounds("guide-slot-2-active").is_some());
+}
+
+#[test]
 fn guide_select_lists_occupied_slots_and_targets_the_first_vacancy() {
     let (session, _) = fixture([(1, named_slot("", true)), (8, named_slot("", true))].into());
     let mut app = TestAppContext::single();
@@ -412,7 +459,7 @@ fn guide_select_marks_only_indistinguishable_builds_and_keeps_their_click_target
             app.global_mut::<exile_app::ui::theme::Theme>().font_size = font_size;
             window.refresh();
         });
-        let (w, h) = exile_app::ui::guide_select::physical_size(font_size, 9);
+        let (w, h) = exile_app::ui::guide_select::physical_size(font_size, 9, false);
         cx.simulate_scale_factor_change(scale);
         cx.simulate_resize(size(px(w as f32 / scale), px(h as f32 / scale)));
         cx.run_until_parked();
@@ -933,7 +980,7 @@ fn selector_size_fits_its_rows_at_each_font_size() {
             debug: DebugState::default(),
             force_redraw: false,
         });
-        let (width, height) = exile_app::ui::guide_select::physical_size(font_size, 2);
+        let (width, height) = exile_app::ui::guide_select::physical_size(font_size, 2, false);
         let (_, cx) = app.add_window_view(|_, cx| GuideSelect::new(model.clone(), cx));
         cx.simulate_scale_factor_change(1.);
         cx.simulate_resize(gpui::size(gpui::px(width as f32), gpui::px(height as f32)));
@@ -976,17 +1023,27 @@ fn guide_select_shows_that_pasting_is_still_running() {
 fn guide_select_window_shows_the_last_row_without_scrolling() {
     let mut failures = Vec::new();
     for (font_size, scale) in crate::font_scale_sweep() {
-        for count in [1u8, 3, 9] {
-            let (session, _) = fixture(
+        for (count, paused) in [(1u8, false), (3, false), (9, false), (3, true)] {
+            let (mut session, _) = fixture(
                 (1..=count)
                     .map(|number| (number, named_slot("Synthetic", true)))
                     .collect(),
             );
+            if paused {
+                session.apply_log(
+                    &exile_core::log::LogEvent::AreaGenerated {
+                        area: "1_1_1".into(),
+                        level: 1,
+                        seed: None,
+                    },
+                    0,
+                );
+            }
             let mut app = TestAppContext::single();
             let model = picker_model(&mut app, session);
             app.update(|cx| cx.global_mut::<exile_app::ui::theme::Theme>().font_size = font_size);
             let (width, height) =
-                exile_app::ui::guide_select::physical_size(font_size, usize::from(count));
+                exile_app::ui::guide_select::physical_size(font_size, usize::from(count), paused);
             let (_, cx) = app.add_window_view(|_, cx| GuideSelect::new(model.clone(), cx));
             cx.simulate_scale_factor_change(scale);
             cx.simulate_resize(size(px(width as f32 / scale), px(height as f32 / scale)));
@@ -1001,7 +1058,7 @@ fn guide_select_window_shows_the_last_row_without_scrolling() {
             let over = f32::from(last.bottom() - view.bottom()) * scale;
             if over.abs() > 0.01 {
                 failures.push(format!(
-                    "font {font_size} scale {scale} rows {count}: {over}px over"
+                    "font {font_size} scale {scale} rows {count} paused {paused}: {over}px over"
                 ));
             }
         }

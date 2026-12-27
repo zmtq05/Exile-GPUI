@@ -27,8 +27,18 @@ const ROW_PADDING_Y: f32 = 5.;
 const ROW_GAP: f32 = 2.;
 const TITLE_LINE: f32 = theme::FONT_SIZE * 1.35;
 const SUB_LINE: f32 = 15.;
+const PAUSE_LINE: f32 = 17.;
+const PAUSE_GAP: f32 = 4.;
 
-pub fn physical_size(font_size: u8, rows: usize) -> (u32, u32) {
+fn pause_hint(session: &Session) -> &'static str {
+    if session.campaign_timer_enabled() {
+        "가이드 일시정지 · 슬롯을 골라 재개하세요\n캠페인 타이머는 직접 시작하세요"
+    } else {
+        "가이드 일시정지 · 슬롯을 골라 재개하세요\n창을 닫아도 기록은 멈춰 있습니다"
+    }
+}
+
+pub fn physical_size(font_size: u8, rows: usize, paused: bool) -> (u32, u32) {
     let whole = |base: f32| theme::whole_px(base, font_size);
     let border = theme::BORDER_WIDTH as u32;
     let row = 2 * whole(ROW_PADDING_Y) + whole(TITLE_LINE) + whole(SUB_LINE);
@@ -37,9 +47,15 @@ pub fn physical_size(font_size: u8, rows: usize) -> (u32, u32) {
     } else {
         rows as u32 * row + (rows as u32 - 1) * whole(ROW_GAP)
     };
-    // 창 테두리, 제목 줄, 목록 위아래 여백, 아래 단추 칸(구분선, 여백, 단추 둘, 간격).
+    let notice = if paused {
+        2 * (whole(PAUSE_LINE) + whole(4.) + border) + whole(PAUSE_GAP)
+    } else {
+        0
+    };
+    // 창 테두리, 제목 줄, 일시정지 안내, 목록 위아래 여백, 아래 단추 칸.
     let height = 2 * border
         + whole(theme::OVERLAY_HEADER_HEIGHT)
+        + notice
         + 2 * whole(4.)
         + list_height
         + border
@@ -140,15 +156,23 @@ impl Render for GuideSelect {
                 send(GuideSelectEvent::Select(number)),
             ));
         }
-        let body = widgets::OverlayBody::Scroll(
-            widgets::OverlayScroll::new(
-                list,
-                &self.scroll,
-                "guide-select",
-                widgets::OverlayScrollbar::InGutter,
-            )
-            .padding(8., 4., 4.),
-        );
+        let mut scroll = widgets::OverlayScroll::new(
+            list,
+            &self.scroll,
+            "guide-select",
+            widgets::OverlayScrollbar::InGutter,
+        )
+        .padding(8., 4., 4.);
+        if session.guide_paused() {
+            scroll = scroll
+                .top(
+                    widgets::warning_banner(pause_hint(session), theme, scale)
+                        .debug_selector(|| "guide-select-paused".into())
+                        .line_height(theme.px(PAUSE_LINE, scale)),
+                )
+                .gap(PAUSE_GAP);
+        }
+        let body = widgets::OverlayBody::Scroll(scroll);
         let enabled = !importing && !full;
         let footer_button = |id: &'static str, label: &'static str, enabled: bool, event| {
             let look = ButtonKind::Quiet
@@ -276,6 +300,13 @@ fn slot_row(
             line.child(faint(NO_POB, "no-pob"))
         })
         .child(div().flex_1())
+        .when(active, |line| {
+            line.child(
+                faint("활성 슬롯", "active")
+                    .text_color(theme.fg_on(base, theme.colors.accent_text))
+                    .font_weight(FontWeight::BOLD),
+            )
+        })
         .when_some(row.league, |line, league| {
             line.child(
                 div()
