@@ -211,24 +211,19 @@ pub(crate) fn settings_notice(
 }
 
 #[derive(gpui::IntoElement)]
-struct FieldMessageBody {
-    content: Div,
+struct FieldMessageTooltipTarget {
     full: SharedString,
 }
 
-impl RenderOnce for FieldMessageBody {
+impl RenderOnce for FieldMessageTooltipTarget {
     fn render(self, window: &mut Window, cx: &mut gpui::App) -> impl IntoElement {
         // GPUI는 포인터를 옮길 때까지 열린 툴팁을 재사용한다. 같은 칸의 본문과 함께 갱신한다.
         let tooltip = window.use_state(cx, |_, _| FieldMessageTooltip(self.full.clone()));
         tooltip.update(cx, |tip, _| tip.0 = self.full);
         div()
-            .id("field-message-body")
-            .flex()
-            .flex_1()
-            .min_w_0()
-            .items_center()
-            .justify_end()
-            .child(self.content)
+            .id("field-message-tooltip-target")
+            .absolute()
+            .inset_0()
             .tooltip(move |_, _| tooltip.clone().into())
     }
 }
@@ -347,6 +342,7 @@ fn field_message(
     let look = notice_look(level, theme);
     div()
         .id(id.into())
+        .relative()
         .flex()
         .items_center()
         .justify_end()
@@ -355,7 +351,8 @@ fn field_message(
         .text_size(theme.px(TEXT_SUB, scale))
         .line_height(theme.px(16., scale))
         .text_color(look.text)
-        .child(FieldMessageBody { content, full })
+        .child(content)
+        .child(FieldMessageTooltipTarget { full })
 }
 
 #[cfg(test)]
@@ -449,6 +446,51 @@ mod tests {
             });
             assert_eq!(bg, Some(gpui::Background::from(expected_bg)));
             assert_eq!(border, Some(gpui::Hsla::from(expected_border)));
+        }
+    }
+
+    struct ShortMessage {
+        align_start: bool,
+    }
+
+    impl Render for ShortMessage {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let scale = window.scale_factor();
+            let theme = cx.global::<Theme>();
+            let content = div()
+                .w(theme.px(60., scale))
+                .debug_selector(|| "content".into())
+                .child("오류");
+            let message = field_message(
+                "field",
+                NoticeLevel::Error,
+                "오류".into(),
+                content,
+                theme,
+                scale,
+            )
+            .when(self.align_start, |field| field.justify_start())
+            .debug_selector(|| "field".into());
+            div().flex().w(theme.px(300., scale)).child(message)
+        }
+    }
+
+    #[test]
+    fn field_message_respects_start_alignment_and_defaults_to_end() {
+        for align_start in [true, false] {
+            let mut app = TestAppContext::single();
+            install_test_theme(&app, FONT_FAMILY, 14);
+            let (_, cx) = app.add_window_view(|_, _| ShortMessage { align_start });
+            cx.run_until_parked();
+
+            let field = cx.debug_bounds("field").unwrap();
+            let content = cx.debug_bounds("content").unwrap();
+            assert!(content.size.width < field.size.width);
+            if align_start {
+                assert_eq!(content.left(), field.left());
+            } else {
+                assert_eq!(content.right(), field.right());
+            }
         }
     }
 
