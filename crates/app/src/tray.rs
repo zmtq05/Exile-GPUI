@@ -12,7 +12,7 @@ use tray_icon::{
 };
 
 use crate::copy::{action, feature, overlay_toggle, status};
-use crate::ui::icons::tray_rgba;
+use crate::ui::icons::APP_ICON_ID;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayCommand {
@@ -187,8 +187,7 @@ pub struct Tray {
 
 impl Tray {
     pub fn create(game: Game) -> anyhow::Result<Tray> {
-        let (rgba, _, _) = tray_rgba();
-        let icon = Icon::from_rgba(rgba, 32, 32).context("알림 영역 아이콘 변환 실패")?;
+        let icon = Icon::from_resource(APP_ICON_ID, None).context("알림 영역 아이콘 로드 실패")?;
         let status_item = MenuItem::with_id(STATUS_ID, TrayStatus::Waiting.text(), false, None);
         let status_separator = PredefinedMenuItem::separator();
         let settings = MenuItem::new(feature::SETTINGS, true, None);

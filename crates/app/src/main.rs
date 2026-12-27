@@ -44,6 +44,11 @@ mod tests {
     use exile_core::{datapack::DATAPACK_FORMAT, game::Game};
 
     #[test]
+    fn tray_can_load_the_embedded_window_icon() {
+        tray_icon::Icon::from_resource(exile_app::ui::icons::APP_ICON_ID, None).unwrap();
+    }
+
+    #[test]
     fn pack_startup_failures_report_distinct_redacted_recovery_instructions() {
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path().join("private-home");
