@@ -230,6 +230,8 @@ impl SettingsWindow {
             &shifted,
         ) {
             cx.stop_propagation();
+            // 닫기 경고가 남아도 반복된 Enter나 Space가 스위치를 누르지 않게 한다.
+            self.consume_recorded_repeats = true;
             self.request_close(cx);
             return;
         }
