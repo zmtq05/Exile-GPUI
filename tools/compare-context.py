@@ -1,5 +1,6 @@
 """Run from a trusted checkout with OMP authentication. Read calls are audited, not sandboxed."""
 
+import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
@@ -45,21 +46,39 @@ def correct(task, answer):
         return False
 
 
-def snapshot(folder, arm):
-    files = ['.github/scripts/ci_policy.py', '.github/scripts/formal_coverage.py',
-             '.github/workflows/ci.yml', 'crates/core/src/settings/hotkey.rs', 'Cargo.toml']
-    if arm != 'minimal':
-        files += ['README.md', 'docs', '.agents/skills']
-    archive = subprocess.check_output(['git', 'archive', '--format=tar', BASE, 'AGENTS.md', *files])
+def extract(folder, revision, files):
+    archive = subprocess.check_output(['git', 'archive', '--format=tar', revision, *files])
     subprocess.run(['tar', '-xf', '-', '-C', str(folder)], input=archive, check=True)
+
+
+def snapshot(folder, arm, before=None):
+    common = ['.github/workflows/ci.yml', 'crates/core/src/settings/hotkey.rs', 'Cargo.toml']
+    sources = ['AGENTS.md', '.github/scripts/ci_policy.py', '.github/scripts/formal_coverage.py']
+    if arm != 'minimal':
+        common += ['README.md', 'docs', '.agents/skills']
+    mapping = '.github/scripts/formal_coverage.toml'
+    if arm in ('original', 'minimal'):
+        extract(folder, BASE, common + sources)
+    else:
+        extract(folder, BASE, common)
+        sources += [p.relative_to(folder).as_posix() for p in sorted(folder.glob('.agents/skills/*/SKILL.md'))]
+        if arm == 'before':
+            if subprocess.check_output(['git', 'ls-tree', before, '--', mapping]):
+                sources.append(mapping)
+            extract(folder, before, sources)
+        else:
+            (folder / '.github/scripts').mkdir(exist_ok=True)
+            for rel in [*sources, mapping]:
+                shutil.copyfile(rel, folder / rel)
     prompt = '이 폴더 안의 자료만 사용하세요.\n'
     digest = hashlib.sha256()
     for path in [folder / 'AGENTS.md', *sorted(folder.glob('.agents/skills/*/SKILL.md'))]:
         rel = path.relative_to(folder).as_posix()
-        text = (Path(rel) if arm == 'short' else path).read_text(encoding='utf-8')
-        path.write_bytes(text.encode())
+        text = path.read_text(encoding='utf-8')
         digest.update(f'{rel}\0{text}\0'.encode())
         prompt += text if rel == 'AGENTS.md' else f'\n{rel}\n' + text.split('---', 2)[1].strip()
+    for path in sorted((folder / '.github/scripts').iterdir()):
+        digest.update(f'{path.relative_to(folder).as_posix()}\0{path.read_text(encoding="utf-8")}\0'.encode())
     return folder, prompt, digest.hexdigest()
 
 
@@ -86,24 +105,40 @@ def run(job):
         answer = ''.join(x['text'] for x in replies[-1]['content'] if x['type'] == 'text') if valid else ''
         tokens = {k: sum(m['usage'][k] for m in replies) for k in ('input', 'cacheRead', 'cacheWrite', 'output')}
         initial = sum(replies[0]['usage'][k] for k in ('input', 'cacheRead', 'cacheWrite')) if replies else None
-        return dict(digest=digest, answer=answer, seconds=seconds, paths=paths, valid=bool(valid), initial=initial, **tokens)
+        tool_chars = sum(len(part['text']) for e in events
+                         if e['type'] == 'message_end' and e['message']['role'] == 'toolResult'
+                         for part in e['message']['content'] if part['type'] == 'text')
+        timings = {}
+        for key in ('duration', 'ttft'):
+            values = [m.get(key) for m in replies]
+            timings[key + 'Ms'] = sum(values) if values and None not in values else None
+        return dict(digest=digest, answer=answer, seconds=seconds, paths=paths, valid=bool(valid), initial=initial,
+                    uncached=tokens['input'] + tokens['output'], responses=len(replies), toolChars=tool_chars,
+                    firstCacheRead=replies[0]['usage']['cacheRead'] if replies else None, **tokens, **timings)
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--before', metavar='COMMIT', help='Compare a fixed revision with the working tree')
+    before = parser.parse_args().before
+    if before is not None:
+        before = subprocess.check_output(['git', 'rev-parse', '--verify', '--end-of-options',
+                                          before + '^{commit}'], text=True).strip()
     usage = subprocess.check_output(['git', 'show', BASE + ':docs/usage.md']).decode()
     tasks = TASKS.copy()
     tasks['keys'] += next(line for line in usage.splitlines() if line.startswith('| 선택 단축키 (기본 미지정)'))
-    arms = ['original', 'short', 'minimal']
+    arms = ['before', 'after'] if before else ['original', 'short', 'minimal']
     complete = True
-    with tempfile.TemporaryDirectory() as temp, ThreadPoolExecutor(max_workers=3) as pool:
+    with tempfile.TemporaryDirectory() as temp, ThreadPoolExecutor(max_workers=1 if before else 3) as pool:
         snapshots = {}
         for arm in arms:
             folder = Path(temp) / arm
             folder.mkdir()
-            snapshots[arm] = snapshot(folder, arm)
+            snapshots[arm] = snapshot(folder, arm, before)
         for i in range(5):
             for task, prompt in tasks.items():
-                order = arms[i % 3:] + arms[:i % 3]
+                offset = i % len(arms)
+                order = arms[offset:] + arms[:offset]
                 rows = list(pool.map(run, [(snapshots[arm], prompt) for arm in order]))
                 for row in rows:
                     row['passed'] = correct(task, row['answer'])
