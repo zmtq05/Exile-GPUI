@@ -6,7 +6,7 @@ use gpui::{
 };
 
 use crate::copy::{feature, status};
-use crate::session::{Session, SlotSummary};
+use crate::session::{NoticeLevel, Session, SlotSummary};
 
 use super::{
     SessionModel,
@@ -27,14 +27,12 @@ const ROW_PADDING_Y: f32 = 5.;
 const ROW_GAP: f32 = 2.;
 const TITLE_LINE: f32 = theme::FONT_SIZE * 1.35;
 const SUB_LINE: f32 = 15.;
-const PAUSE_LINE: f32 = 17.;
-const PAUSE_GAP: f32 = 4.;
 
 fn pause_hint(session: &Session) -> &'static str {
     if session.campaign_timer_enabled() {
-        "가이드 일시정지 · 슬롯을 골라 재개하세요\n캠페인 타이머는 직접 시작하세요"
+        "슬롯을 골라 재개하세요. 타이머는 직접 시작하세요"
     } else {
-        "가이드 일시정지 · 슬롯을 골라 재개하세요\n창을 닫아도 기록은 멈춰 있습니다"
+        "슬롯을 고를 때까지 진행을 기록하지 않습니다"
     }
 }
 
@@ -48,18 +46,18 @@ pub fn physical_size(font_size: u8, rows: usize, paused: bool) -> (u32, u32) {
         rows as u32 * row + (rows as u32 - 1) * whole(ROW_GAP)
     };
     let notice = if paused {
-        2 * (whole(PAUSE_LINE) + whole(4.) + border) + whole(PAUSE_GAP)
+        whole(theme::BUTTON_HEIGHT) + whole(ROW_GAP)
     } else {
         0
     };
-    // 창 테두리, 제목 줄, 일시정지 안내, 목록 위아래 여백, 아래 단추 칸.
+    // 창 테두리, 제목 줄, 목록 위아래 여백, 아래 안내와 단추 칸.
     let height = 2 * border
         + whole(theme::OVERLAY_HEADER_HEIGHT)
-        + notice
         + 2 * whole(4.)
         + list_height
         + border
         + whole(6.)
+        + notice
         + 2 * whole(theme::BUTTON_HEIGHT)
         + whole(ROW_GAP)
         + whole(8.);
@@ -126,11 +124,17 @@ impl Render for GuideSelect {
                 }
             })
         };
-        let close = widgets::OverlayTitleBar::new(
+        let mut close = widgets::OverlayTitleBar::new(
             feature::SLOT_SELECT,
             widgets::CloseAction::new("guide-close", send(GuideSelectEvent::Close)),
         )
         .subtitle(format!("{}/{SLOTS}", rows.len()));
+        if session.guide_paused() {
+            close = close.trailing(
+                widgets::ledger_tag("가이드 일시정지", theme.colors.warning_text, theme, scale)
+                    .debug_selector(|| "guide-select-paused".into()),
+            );
+        }
         let mut list = div()
             .id("guide-select-rows")
             .debug_selector(|| "guide-select-rows".into())
@@ -156,23 +160,15 @@ impl Render for GuideSelect {
                 send(GuideSelectEvent::Select(number)),
             ));
         }
-        let mut scroll = widgets::OverlayScroll::new(
-            list,
-            &self.scroll,
-            "guide-select",
-            widgets::OverlayScrollbar::InGutter,
-        )
-        .padding(8., 4., 4.);
-        if session.guide_paused() {
-            scroll = scroll
-                .top(
-                    widgets::warning_banner(pause_hint(session), theme, scale)
-                        .debug_selector(|| "guide-select-paused".into())
-                        .line_height(theme.px(PAUSE_LINE, scale)),
-                )
-                .gap(PAUSE_GAP);
-        }
-        let body = widgets::OverlayBody::Scroll(scroll);
+        let body = widgets::OverlayBody::Scroll(
+            widgets::OverlayScroll::new(
+                list,
+                &self.scroll,
+                "guide-select",
+                widgets::OverlayScrollbar::InGutter,
+            )
+            .padding(8., 4., 4.),
+        );
         let enabled = !importing && !full;
         let footer_button = |id: &'static str, label: &'static str, enabled: bool, event| {
             let look = ButtonKind::Quiet
@@ -213,6 +209,13 @@ impl Render for GuideSelect {
                 .flex_col()
                 .items_stretch()
                 .gap(theme.px(ROW_GAP, scale))
+                .when(session.guide_paused(), |footer| {
+                    let message = widgets::OverlayMessage {
+                        level: NoticeLevel::Warning,
+                        text: pause_hint(session).into(),
+                    };
+                    footer.child(widgets::footer_line(Some(message), div(), theme, scale))
+                })
                 .child(footer_button(
                     "guide-add",
                     ADD_BLANK,

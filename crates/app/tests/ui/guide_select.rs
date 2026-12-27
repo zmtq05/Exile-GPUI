@@ -155,6 +155,9 @@ fn guide_select_explains_the_pause_until_a_slot_is_chosen() {
         .debug_bounds("guide-select-paused")
         .expect("가이드 일시정지 안내");
     assert!(banner.bottom() <= cx.debug_bounds("guide-slot-1").unwrap().top());
+    let hint = cx.debug_bounds("overlay-message-text").unwrap();
+    assert!(hint.top() >= cx.debug_bounds("guide-slot-2").unwrap().bottom());
+    assert!(hint.bottom() <= cx.debug_bounds("guide-add").unwrap().top());
     assert!(cx.debug_bounds("guide-slot-1-active").is_some());
     assert!(cx.debug_bounds("guide-slot-2-active").is_none());
 
@@ -167,6 +170,7 @@ fn guide_select_explains_the_pause_until_a_slot_is_chosen() {
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("guide-select-paused").is_none());
+    assert!(cx.debug_bounds("overlay-message-text").is_none());
     assert!(cx.debug_bounds("guide-slot-1-active").is_none());
     assert!(cx.debug_bounds("guide-slot-2-active").is_some());
 }
