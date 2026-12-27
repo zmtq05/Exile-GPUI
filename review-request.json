@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "8cd7465752aaa0169081e302b73becd6",
-  "pr_number": 402,
-  "head_sha": "4c65aaffcc9ce5844fe7c7f576cc85dc86a63801",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `4c65aaf`\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다. 경고 발생 조건과 기존 경고의 표시 순서 및 중복 제거 동작이 유지되는 것을 확인했습니다. 벤치마크 속도 향상 배수는 독립 재현하지 않았습니다.",
+  "request_id": "1e9687ca90b9763a52235c5f2cc0b20d",
+  "pr_number": 403,
+  "head_sha": "ddefd4305c8771da9fa10f281b66ecd44ae5845e",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `ddefd43`\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다. 색상 범위의 우선순위와 IME·선택 영역 처리 동작이 유지되는 것을 확인했습니다. 합성 렌더링 벤치마크의 속도 향상 배수는 독립 재현하지 않았습니다.",
   "comments": []
 }
