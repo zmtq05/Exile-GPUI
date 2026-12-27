@@ -1,4 +1,4 @@
-use exile_core::{datapack::DataPack, pob::notes::notes_from_raw};
+use exile_core::datapack::DataPack;
 
 use crate::slots::RuntimeSlot;
 
@@ -17,10 +17,10 @@ pub(super) fn pob_level_up(
         &state.tree_selection,
         &state.skill_set_selection,
     );
-    let note = state
-        .pob
+    let note = runtime
+        .notes
         .as_ref()
-        .and_then(|pob| notes_from_raw(&pob.raw)?.level_heading(level));
+        .and_then(|notes| notes.level_heading(level));
     let stage = milestones
         .trees
         .first()

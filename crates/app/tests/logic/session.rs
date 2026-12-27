@@ -806,8 +806,7 @@ fn reward_navigation_rejects_only_the_superseded_import() {
         let (pack, _, slot) = acquisition_fixture();
         let imported = || {
             let raw = slot.pob.as_ref().unwrap().raw.clone();
-            let pob = exile_core::pob::parse(&raw, &pack).unwrap();
-            ImportedPob { raw, pob }
+            ImportedPob::parse(raw, &pack).unwrap()
         };
         if automatic {
             s.apply_log(&generated("1_1_2", 4), 3000);

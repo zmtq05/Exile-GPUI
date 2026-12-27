@@ -312,10 +312,7 @@ fn game_specific_pob_heading_and_guide_controls() {
                 </Skill></SkillSet></Skills></PathOfBuilding2>"#
             }
         };
-        let imported = ImportedPob {
-            raw: raw.into(),
-            pob: exile_core::pob::parse(raw, &pack).unwrap(),
-        };
+        let imported = ImportedPob::parse(raw.into(), &pack).unwrap();
         let mut session = Session::new(pack, guide.clone(), bank, &Settings::default()).unwrap();
         let token = session.begin_import(ImportTarget::Current).unwrap();
         assert!(session.finish_import(token, Ok(imported), "synthetic"));
@@ -366,7 +363,6 @@ fn skill_and_tree_lists_are_independent_columns() {
     use exile_core::{
         datapack::DataPack,
         guide::{guide_files_in, read_guide_files},
-        pob,
         settings::Settings,
     };
     use gpui::{AppContext as _, Modifiers, TestAppContext};
@@ -382,10 +378,7 @@ fn skill_and_tree_lists_are_independent_columns() {
     let guide = read_guide_files(&guide_files_in(&root.join("guide/valid"))).unwrap();
     let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
     let raw = include_str!("../../../core/tests/fixtures/pob/fixed_build.xml");
-    let imported = ImportedPob {
-        raw: raw.into(),
-        pob: pob::parse(raw, &pack).unwrap(),
-    };
+    let imported = ImportedPob::parse(raw.into(), &pack).unwrap();
     let mut session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
     let token = session.begin_import(ImportTarget::Current).unwrap();
     assert!(session.finish_import(token, Ok(imported), "synthetic"));
@@ -663,10 +656,7 @@ fn pob_card_shows_title_gems_and_actions_or_full_width_paste() {
         let mut session =
             Session::new(pack.clone(), guide.clone(), bank, &Settings::default()).unwrap();
         if let Some(raw) = raw {
-            let imported = ImportedPob {
-                raw: raw.into(),
-                pob: exile_core::pob::parse(raw, &pack).unwrap(),
-            };
+            let imported = ImportedPob::parse(raw.into(), &pack).unwrap();
             let token = session.begin_import(ImportTarget::Current).unwrap();
             assert!(session.finish_import(token, Ok(imported), "synthetic"));
             if let Some(gem) = acquired_gem {

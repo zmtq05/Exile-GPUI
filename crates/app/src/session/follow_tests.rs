@@ -775,9 +775,9 @@ fn import(session: &mut Session, bandit: &str, gem: &str) {
     let raw = format!(
         r#"<PathOfBuilding><Build className="Shadow" bandit="{bandit}"/><Skills activeSkillSet="9"><SkillSet id="9"><Skill><Gem nameSpec="{gem}"/></Skill></SkillSet></Skills></PathOfBuilding>"#
     );
-    let pob = exile_core::pob::xml::parse_xml(raw.as_bytes(), session.pack()).unwrap();
+    let imported = ImportedPob::parse(raw, session.pack()).unwrap();
     let token = session.begin_import(ImportTarget::Current).unwrap();
-    assert!(session.finish_import(token, Ok(ImportedPob { raw, pob }), "fixture"));
+    assert!(session.finish_import(token, Ok(imported), "fixture"));
 }
 
 /// 되돌린 슬롯은 다시 접속하지 않고, 곧 사본 없이, 같은 PoB를 불러온 슬롯과 같다.

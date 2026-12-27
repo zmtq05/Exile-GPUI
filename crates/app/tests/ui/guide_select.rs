@@ -49,10 +49,7 @@ fn fixture(loaded: BTreeMap<u8, Loaded<SlotState>>) -> (Session, Arc<DataPack>) 
 }
 
 fn imported(raw: &str, pack: &DataPack) -> ImportedPob {
-    ImportedPob {
-        raw: raw.into(),
-        pob: pob::parse(raw, pack).unwrap(),
-    }
+    ImportedPob::parse(raw.into(), pack).unwrap()
 }
 
 fn named_slot(name: &str, writable: bool) -> Loaded<SlotState> {

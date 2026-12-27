@@ -155,12 +155,10 @@ fn import_distinguishes_available_gems_from_acquired_gems() {
         <Skill><Gem nameSpec="Flame Dash"/></Skill>
         </SkillSet></Skills></PathOfBuilding>"#
         .to_owned();
-    let pob = exile_core::pob::parse(&raw, session.pack()).unwrap();
+    let imported = ImportedPob::parse(raw, session.pack()).unwrap();
     let token = session.begin_import(ImportTarget::Current).unwrap();
     let job = session.bank.take_import(token).unwrap();
-    let summary = session
-        .apply_import(job, Ok(ImportedPob { raw, pob }), "fixture")
-        .unwrap();
+    let summary = session.apply_import(job, Ok(imported), "fixture").unwrap();
     assert_eq!(
         summary.text,
         "PoB를 불러왔습니다 | 젬 1개(획득 가능 1, 획득 불가 0, 미상 0)"
@@ -1036,9 +1034,9 @@ fn import_trees(session: &mut Session, [a, b, c]: [u32; 3]) {
     let raw = format!(
         r#"<PathOfBuilding><Build className="Witch"/><Skills activeSkillSet="1"><SkillSet id="1"/></Skills><Tree>{trees}</Tree></PathOfBuilding>"#
     );
-    let pob = exile_core::pob::parse(&raw, session.pack()).unwrap();
+    let imported = ImportedPob::parse(raw, session.pack()).unwrap();
     let token = session.begin_import(ImportTarget::Current).unwrap();
-    assert!(session.finish_import(token, Ok(ImportedPob { raw, pob }), "fixture"));
+    assert!(session.finish_import(token, Ok(imported), "fixture"));
 }
 
 #[test]
@@ -1575,6 +1573,30 @@ fn act_four_tattoo_alternatives_and_manual_shark_fin_can_be_checked() {
             .permanent_bonuses
             .contains("shark-fin")
     );
+}
+
+#[test]
+fn level_notes_survive_a_failed_import_but_not_a_replacement_without_notes() {
+    let mut session = import_session(mini_pack());
+    let raw = r#"<PathOfBuilding><Build className="Ranger"/><Skills><SkillSet id="1"/></Skills><Notes>Level 12</Notes></PathOfBuilding>"#;
+    let imported = ImportedPob::parse(raw.into(), session.pack()).unwrap();
+    let token = session.begin_import(ImportTarget::Current).unwrap();
+    assert!(session.finish_import(token, Ok(imported), "fixture"));
+    session.duplicate_slot(1).unwrap();
+    let token = session.begin_import(ImportTarget::Current).unwrap();
+    assert!(!session.finish_import(token, Err(PobError::InvalidLink), "fixture"));
+    session.take_notices();
+    session.apply_log(&level_event("FixtureCharacter", 12), 0);
+    assert!(session.take_notices().iter().any(|notice| {
+        notice.key == "pob-level" && notice.detail.as_deref() == Some("노트\u{a0}「Level\u{a0}12」")
+    }));
+
+    let imported = ImportedPob::parse(raw.replace("Level 12", ""), session.pack()).unwrap();
+    let token = session.begin_import(ImportTarget::Current).unwrap();
+    assert!(session.finish_import(token, Ok(imported), "fixture"));
+    session.take_notices();
+    session.apply_log(&level_event("FixtureCharacter", 12), 0);
+    assert!(!session.take_notices().iter().any(|n| n.key == "pob-level"));
 }
 
 #[test]

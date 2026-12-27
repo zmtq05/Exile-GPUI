@@ -388,15 +388,8 @@ fn apply(s: &mut Session, event: Event, target: u8) {
                 })
                 .unwrap();
             assert_eq!(token.slot, target);
-            let pob = exile_core::pob::xml::parse_xml(RAW.as_bytes(), s.pack()).unwrap();
-            assert!(s.finish_import(
-                token,
-                Ok(ImportedPob {
-                    raw: RAW.into(),
-                    pob
-                }),
-                "fixture"
-            ));
+            let imported = ImportedPob::parse(RAW.into(), s.pack()).unwrap();
+            assert!(s.finish_import(token, Ok(imported), "fixture"));
             if new {
                 s.track_character(target, &name(target)).unwrap();
             }
