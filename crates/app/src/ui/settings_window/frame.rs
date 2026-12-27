@@ -47,7 +47,9 @@ impl SettingsWindow {
             input.update(cx, |input, cx| input.unmark_text(window, cx));
         }
         if event.button == gpui::MouseButton::Left {
-            if self.feature_switch_focus.is_focused(window) {
+            if self.feature_switch_focus.is_focused(window)
+                || self.focused_home_tile(window).is_some()
+            {
                 window.focus(&self.focus_handle, cx);
             }
             self.size_blur = super::SizeBlur::Pressed;
@@ -328,8 +330,7 @@ impl SettingsWindow {
         };
         if let Some(modifiers) = tab {
             self.disarm_close(cx);
-            // 주 스위치와 단축키 칸 사이를 옮긴다. Ctrl·Alt·Win과 함께 누른 Tab은 넘기고, 위에 뜬 것이 있으면
-            // 그 뒤의 칸으로 가지 않는다.
+            // Ctrl·Alt·Win과 함께 누른 Tab은 넘기고, 위에 뜬 것이 있으면 그 뒤로 가지 않는다.
             if self.top_layer().is_some() {
                 return;
             }
@@ -344,6 +345,17 @@ impl SettingsWindow {
             if self.feature_switch_focus.is_focused(window) {
                 self.content_scroll.set_offset(point(px(0.), px(0.)));
                 window.refresh();
+            } else if let Some(bounds) = self.focused_home_tile(window) {
+                let viewport = self.content_scroll.bounds();
+                let bottom = viewport.bottom() - self.message_band_height.get();
+                let margin = cx.global::<Theme>().px(6., window.scale_factor());
+                let shift = (viewport.top() + margin - bounds.top()).max(px(0.))
+                    + (bottom - margin - bounds.bottom()).min(px(0.));
+                if shift != px(0.) {
+                    self.content_scroll
+                        .set_offset(self.content_scroll.offset() + point(px(0.), shift));
+                    window.refresh();
+                }
             }
         }
     }
@@ -638,6 +650,9 @@ impl Render for SettingsWindow {
         self.close_armed &= has_unsaved_edits;
         self.restart_blocked = self.restart_blocked && self.blocks_external_restart(cx);
         let page_message = self.active_page_message(has_unsaved_edits, cx);
+        if page_message.is_none() {
+            self.message_band_height.set(px(0.));
+        }
         self.drop_hidden_hold(page_message.as_ref());
         let selected_section = self.section.get();
         let finding = self.is_finding(cx);

@@ -340,3 +340,77 @@ fn home_shows_the_hold_key_in_its_card_and_reports_app_key_clashes_in_place() {
         opened.shows("settings-error-jump-hotkeys") || opened.shows("settings-error-jump-general")
     );
 }
+
+#[test]
+fn home_details_tab_reveals_the_label_and_opens_without_toggling() {
+    let source = "[guide]\nenabled = false\n";
+    for stroke in ["enter", "space"] {
+        let (mut o, _dir, path) = open_pending(source);
+        o.cx.simulate_resize(size(px(440.), px(320.)));
+        o.cx.run_until_parked();
+        scroll_home(&mut o, px(-1200.));
+        o.cx.simulate_keystrokes("tab tab shift-tab");
+        o.cx.run_until_parked();
+        let tile = bounds(&mut o, "settings-section-guide");
+        let track = bounds(&mut o, "settings-content-scrollbar");
+        assert!(tile.top() >= track.top() && tile.bottom() <= track.bottom());
+        o.cx.update(|window, cx| {
+            let focus = gpui::Hsla::from(cx.global::<Theme>().colors.focus_border);
+            assert!(window.painted_quads().iter().any(|quad| {
+                quad.bounds == tile.scale(window.scale_factor()) && quad.border_color == focus
+            }));
+        });
+        o.cx.simulate_keystrokes(stroke);
+        o.cx.simulate_event(gpui::KeyUpEvent {
+            keystroke: key(stroke),
+        });
+        o.cx.run_until_parked();
+        assert!(!o.shows("settings-home-tiles"));
+        assert!(o.shows("settings-guide-enabled"));
+        assert!(o.shows("settings-enable-hint"));
+        assert_eq!(saved_changes(source, &path), 0);
+    }
+}
+
+#[test]
+fn home_details_tab_reveals_focus_above_the_apply_band() {
+    let (mut o, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
+    edit_path(&mut o, SettingKey::DatapackDir, "restart-pack");
+    let id = "settings-section-guide";
+    o.cx.simulate_resize(size(px(440.), px(800.)));
+    o.cx.run_until_parked();
+    let height = bounds(&mut o, id).bottom();
+    o.cx.simulate_resize(size(px(440.), height));
+    o.cx.run_until_parked();
+    let band = bounds(&mut o, "settings-message-band");
+    assert!(
+        o.cx.debug_bounds(id)
+            .is_none_or(|tile| tile.bottom() > band.top())
+    );
+
+    o.cx.simulate_keystrokes("tab");
+    o.cx.run_until_parked();
+    let tile = bounds(&mut o, id);
+    assert!(tile.bottom() <= band.top(), "{tile:?} {band:?}");
+
+    edit_path(&mut o, SettingKey::DatapackDir, "");
+    assert!(!o.shows("settings-message-band"));
+    o.cx.simulate_keystrokes("tab tab tab");
+    o.cx.run_until_parked();
+    let next = bounds(&mut o, "settings-section-map-events");
+    assert!(next.bottom() > band.top(), "{next:?} {band:?}");
+}
+
+#[test]
+fn home_details_respects_the_configured_close_key() {
+    let (mut o, _dir, _) = open_pending("[hotkeys]\ntoggle_settings = 'Enter'\n");
+    activate_window(o.cx);
+    o.cx.simulate_keystrokes("tab");
+    assert_key_consumed(&mut o, "enter", false);
+    o.cx.simulate_event(gpui::KeyUpEvent {
+        keystroke: key("enter"),
+    });
+    o.cx.run_until_parked();
+    assert_eq!(o.events.borrow().as_slice(), [SettingsEvent::Close]);
+    assert!(o.shows("settings-home-tiles"));
+}
