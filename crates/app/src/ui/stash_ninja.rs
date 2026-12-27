@@ -105,8 +105,9 @@ impl View {
     }
 
     /// 단위 그림(상류 `img/GUI/currency/`), 없으면 단위 이름.
-    fn unit(&self, icons: Option<&IconSet>, unit: Unit, size: i32) -> AnyElement {
-        match icons.and_then(|icons| icons.currency(unit, self.px(size))) {
+    fn unit(&self, icons: Option<&IconSet>, unit: Unit, row: i32) -> AnyElement {
+        match icons.and_then(|icons| icons.currency_in_price(unit, self.px(row - 2), self.px(row)))
+        {
             Some(icon) => icon.into_any_element(),
             None => div().child(unit_label(unit)).into_any_element(),
         }
@@ -138,7 +139,7 @@ impl View {
             })
         };
         // 상류는 칸 너비만 한 화폐 그림을 깔고 한도 글자를 배경색 상자로 얹는다.
-        let icon = icons.and_then(|icons| icons.currency(cell.unit, self.px(w - 2)));
+        let icon = icons.and_then(|icons| icons.currency_in_cell(cell.unit, self.px(w - 2)));
         let center = if icon.is_some() {
             div()
         } else {
@@ -216,11 +217,11 @@ impl View {
                     .justify_end()
                     .gap(self.px(pad / 2))
                     .child(text.clone())
-                    .child(div().text_color(theme.colors.muted_text).child(self.unit(
-                        icons,
-                        *unit,
-                        row - 2,
-                    )))
+                    .child(
+                        div()
+                            .text_color(theme.colors.muted_text)
+                            .child(self.unit(icons, *unit, row)),
+                    )
             }));
         let mut body = div()
             .flex()

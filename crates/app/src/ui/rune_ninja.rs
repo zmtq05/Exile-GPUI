@@ -149,7 +149,10 @@ impl Render for Badges {
         let size = theme::px(font_size, self.scale);
         let sub = theme::px(badge_sub_size(font_size), self.scale);
         let gap = size * BADGE_GAP;
-        let unit = || match icons.and_then(|icons| icons.currency(Unit::Exalted, size)) {
+        let line_height = size * 1.25;
+        let unit = || match icons
+            .and_then(|icons| icons.currency_in_price(Unit::Exalted, size, line_height))
+        {
             Some(icon) => icon.into_any_element(),
             None => div()
                 .text_size(sub)
@@ -183,7 +186,7 @@ impl Render for Badges {
                     .justify_end()
                     .px(px(BADGE_PADDING))
                     .whitespace_nowrap()
-                    .line_height(size * 1.25)
+                    .line_height(line_height)
                     .gap(gap)
                     .children(note.map(|label| {
                         let fill = theme.tint(color, 0.10);

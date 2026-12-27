@@ -7,13 +7,44 @@ use exile_core::{
     item_icons,
     stash_ninja::Unit,
 };
-use gpui::{Global, Img, ObjectFit, Pixels, Styled, StyledImage as _, img};
+use gpui::{Global, Img, ObjectFit, Pixels, Styled, StyledImage as _, img, px};
 
 pub struct IconSet {
     guide: HashMap<&'static str, Arc<Path>>,
     travel: HashMap<&'static str, Arc<Path>>,
-    currency: Vec<(Unit, Arc<Path>)>,
+    currency: Vec<CurrencyIcon>,
     items: HashMap<&'static str, Arc<Path>>,
+}
+
+struct CurrencyIcon {
+    unit: Unit,
+    path: Arc<Path>,
+    offset: f32,
+}
+
+// 어두운 가격 배경에서 밝게 보이는 면의 중심을 구한다. 팩을 열 때만 계산한다.
+fn currency_offset(path: &Path) -> Option<f32> {
+    let mut reader = image::ImageReader::open(path).ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(512);
+    limits.max_image_height = Some(512);
+    reader.limits(limits);
+    let image = reader.decode().ok()?.into_luma_alpha8();
+    let mut weight = 0.;
+    let mut moment = 0.;
+    for (_, y, pixel) in image.enumerate_pixels() {
+        let [light, alpha] = pixel.0;
+        let visible = f64::from(light) * f64::from(alpha);
+        weight += visible;
+        moment += (f64::from(y) + 0.5) * visible;
+    }
+    if weight == 0. {
+        return None;
+    }
+    // 정사각형 안에 긴 변을 맞춘다. 빛이 한쪽에 몰려도 20px에서 약 1px만 옮긴다.
+    let delta = f64::from(image.height()) / 2. - moment / weight;
+    let side = f64::from(image.width().max(image.height()));
+    Some((delta / side).clamp(-0.06, 0.06) as f32)
 }
 
 impl Global for IconSet {}
@@ -46,7 +77,11 @@ impl IconSet {
                 .into_iter()
                 .filter_map(|unit| {
                     let path = pack_dir.join(unit.icon_path()?);
-                    path.is_file().then(|| (unit, Arc::from(path)))
+                    path.is_file().then(|| CurrencyIcon {
+                        unit,
+                        offset: currency_offset(&path).unwrap_or_default(),
+                        path: Arc::from(path),
+                    })
                 })
                 .collect(),
             items: [Game::Poe1, Game::Poe2]
@@ -70,17 +105,26 @@ impl IconSet {
         })
     }
 
-    /// 창고 시세 단위의 화폐 그림. 그림이 없는 옛 팩이나 변동률은 `None`.
-    pub fn currency(&self, unit: Unit, size: Pixels) -> Option<Img> {
-        self.currency
-            .iter()
-            .find(|(u, _)| *u == unit)
-            .map(|(_, source)| {
-                img(source.clone())
-                    .size(size)
-                    .aspect_square()
-                    .flex_shrink_0()
-            })
+    /// 그림이 없는 옛 팩이나 변동률은 단위 이름을 쓰도록 `None`을 돌려준다.
+    fn currency(&self, unit: Unit, size: Pixels) -> Option<(Img, f32)> {
+        let icon = self.currency.iter().find(|icon| icon.unit == unit)?;
+        let image = img(icon.path.clone())
+            .size(size)
+            .aspect_square()
+            .flex_shrink_0();
+        Some((image, icon.offset))
+    }
+
+    /// 프로필, 단위 버튼, 안내 그림은 칸의 정중앙에 둔다.
+    pub fn currency_in_cell(&self, unit: Unit, size: Pixels) -> Option<Img> {
+        self.currency(unit, size).map(|(image, _)| image)
+    }
+
+    /// 숫자 옆에서만 그림의 밝은 면을 줄 중앙에 맞춘다. 이웃 줄은 침범하지 않는다.
+    pub fn currency_in_price(&self, unit: Unit, size: Pixels, line_height: Pixels) -> Option<Img> {
+        let (image, offset) = self.currency(unit, size)?;
+        let margin = (line_height - size).max(px(0.)) * 0.5;
+        Some(image.relative().top((size * offset).clamp(-margin, margin)))
     }
 
     pub fn has_travel(&self, destination: &str) -> bool {

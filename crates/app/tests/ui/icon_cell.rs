@@ -61,3 +61,56 @@ fn tall_inline_icon_uses_the_picture_ratio_at_the_given_height(cx: &mut TestAppC
     assert_eq!(size.height, px(19.));
     assert!((f32::from(size.width) - 10.).abs() < 1., "{size:?}");
 }
+
+#[gpui::test]
+fn currency_alignment_follows_the_art_and_stays_inside_the_price_row(cx: &mut TestAppContext) {
+    use exile_core::stash_ninja::Unit;
+
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    std::fs::create_dir_all(dir.join("icons")).unwrap();
+    for (unit, bright_row) in [(Unit::Exalted, 0), (Unit::Chaos, 13), (Unit::Divine, 12)] {
+        image::RgbaImage::from_fn(25, 25, |_, y| {
+            if y == bright_row {
+                image::Rgba([255; 4])
+            } else if y == 1 {
+                image::Rgba([255, 255, 255, 0])
+            } else {
+                image::Rgba([0, 0, 0, 255])
+            }
+        })
+        .save(dir.join(unit.icon_path().unwrap()))
+        .unwrap();
+    }
+
+    let mut top = |image: fn(&IconSet) -> Option<Img>| {
+        let bounds = Rc::new(RefCell::new(Vec::new()));
+        let (_, cx) = cx.add_window_view(|_, _| Cell {
+            set: IconSet::load(dir),
+            image,
+            bounds: bounds.clone(),
+        });
+        cx.run_until_parked();
+        let icon = bounds.borrow()[0];
+        assert_eq!(icon.size, size(px(50.), px(50.)));
+        icon.top()
+    };
+    let center = top(|set| set.currency_in_cell(Unit::Exalted, px(50.)));
+    assert_eq!(center, px(0.));
+    assert_eq!(
+        top(|set| set.currency_in_price(Unit::Exalted, px(50.), px(64.))),
+        center + px(3.)
+    );
+    assert_eq!(
+        top(|set| set.currency_in_price(Unit::Chaos, px(50.), px(64.))),
+        center - px(2.)
+    );
+    assert_eq!(
+        top(|set| set.currency_in_price(Unit::Divine, px(50.), px(64.))),
+        center
+    );
+    assert_eq!(
+        top(|set| set.currency_in_price(Unit::Exalted, px(50.), px(52.))),
+        center + px(1.)
+    );
+}
