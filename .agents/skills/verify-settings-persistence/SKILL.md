@@ -29,8 +29,8 @@ description: "Verify Exile-GPUI immediate settings saves, restart apply, search-
 
 ## Coverage Record
 
-- 기준 커밋은 `f0343fa2`이다. 같은 화면의 찾기 결과를 열면 슬롯 편집과 새 창별 설정 행, 삭제한 항목의 되돌리기가 유지된다. 화면을 떠날 때만 이 상태를 정리한다. 저장과 재시도 순서는 같다. 이 탐색 동작은 모델 범위 밖이며 `finder_keys.rs`의 `finder_same_section_*` 테스트에서 확인한다.
-- 창별 설정은 별도 화면에서 기존 즉시 저장과 삭제 되돌리기를 사용한다. 단축키를 지정할 때 충돌한 조합의 줄바꿈은 표시만 바꾸며 저장 경로는 그대로다.
+- 기준 커밋은 `5d76dcbf`이다. 같은 화면의 찾기 결과를 열면 슬롯 편집과 새 창별 설정 행, 삭제한 항목의 되돌리기가 유지된다. 화면을 떠날 때만 이 상태를 정리한다. 저장과 재시도 순서는 같다. 이 탐색 동작은 모델 범위 밖이며 `finder_keys.rs`의 `finder_same_section_*` 테스트에서 확인한다.
+- 창별 설정은 별도 화면에서 기존 즉시 저장과 삭제 되돌리기를 사용한다. 단축키를 지정할 때 한 줄에 넣기 어려운 충돌 안내는 하단 띠에 표시한다. 저장 경로는 그대로다.
 - 찾기에서 Enter를 누르면 클릭과 같은 경로로 이동한다. 가이드와 슬롯 전환, 업데이트 설정의 위치만 찾아가며 검색이나 이동으로 해당 값을 저장하지 않는다. 한글 조합 중 제출과 Esc 조합 키의 우선순위는 Rust 테스트에서 확인한다.
 - 홈의 스위치는 기존 편집 경로를 쓰고 글꼴과 불투명도는 update_live를 거쳐 apply_live로 보낸다. 설정 찾기의 확정된 검색어는 저장할 초안이 아니다. 한글 조합이나 붙여넣기가 끝나지 않았으면 닫기, 외부 재시작, 적용 완료 후 재시작에서 다시 확인한다. 개별 입력과 포커스 전환은 Rust에서 검사한다. 모델의 ApplySaved는 메모와 목록 초안만 구분한다.
 - 설정 창은 값을 바꿀 때마다 `settings_edit/state.rs`의 `commit_edits`로 저장할 수 있는 값을 `settings_window/persistence.rs`의 `SettingsStore::commit`에 맡긴다. 창에는 재시작이 필요한 폴더, 오류가 있는 값과 아직 제출하지 않은 입력이 남는다. `ui/pending_settings.rs`의 `committable`, `rebase`, `restore_restart_values`가 저장할 값과 남길 값을 나눈다.
