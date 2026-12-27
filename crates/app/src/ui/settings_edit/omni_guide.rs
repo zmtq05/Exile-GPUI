@@ -5,13 +5,16 @@ use exile_core::{
     item_icons,
     rune_ninja::{RUNESHAPING_CONTROLLER_ID, RUNESHAPING_ID},
     search_strings::{BETRAYAL_ID, PASSIVE_TREE_ID},
-    settings::{Feature, Hotkeys, Modifiers, Settings},
+    settings::{Feature, Modifiers, Settings},
     stash_ninja::Unit,
 };
 use gpui::{Context, Div, SharedString, div, prelude::*};
 
 use super::super::{SettingsSection, SettingsWindow};
-use crate::copy::{feature, hotkey};
+use crate::copy::{
+    feature,
+    hotkey::{self, HintPart},
+};
 use crate::omni::CalibrationNeed;
 use crate::ui::{
     icon_set::IconSet,
@@ -280,54 +283,82 @@ fn hold_instruction(label: &str, action: &str) -> String {
 }
 
 /// 기능 화면 제목 아래에 적는 여는 방법. 단축키 칸이 이미 말하는 것은 다시 적지 않는다.
-fn how_to_open(
+fn how_to_open<'a>(
     section: SettingsSection,
     game: Game,
-    keys: &Hotkeys,
+    omni: &'a str,
+    menu_key: Option<&'a str>,
     no_search_targets: bool,
-) -> Option<String> {
-    let omni = keys.omni.label();
-    let menu = keys
-        .menu_widget
-        .as_ref()
-        .map_or_else(|| hotkey::ESC_HOLD.to_owned(), |key| key.label());
-    let menu = format!("{} ({menu})", feature::QUICK_MENU);
+) -> Option<Vec<HintPart<'a>>> {
+    use HintPart::{Keys, Text};
+    let mut parts = vec![Text("여는 방법: ")];
+    let menu = |parts: &mut Vec<HintPart<'a>>| {
+        parts.push(Text(feature::QUICK_MENU));
+        if let Some(key) = menu_key {
+            parts.extend([Text(" "), Keys(key)]);
+        } else {
+            parts.extend([Text(" "), Keys("ESC"), Text(" 길게")]);
+        }
+    };
     let poe1 = game == Game::Poe1;
-    let text = match section {
+    match section {
         SettingsSection::Guide
         | SettingsSection::MapTracker
         | SettingsSection::Memo
-        | SettingsSection::Alarm => menu,
-        SettingsSection::MapInfo if poe1 => format!("지도 위에서 {omni}"),
-        SettingsSection::MapInfo => format!("경로석 위에서 {omni}"),
-        SettingsSection::Anoints if poe1 => format!("성유 위에서 {omni} | {menu}"),
-        SettingsSection::Anoints => format!("감정 위에서 {omni} | {menu}"),
-        SettingsSection::CheatSheets if poe1 => {
-            format!("{menu} | 보정한 배신 화면에서 {omni}")
+        | SettingsSection::Alarm => menu(&mut parts),
+        SettingsSection::MapInfo => {
+            let target = if poe1 {
+                "지도 위에서 "
+            } else {
+                "경로석 위에서 "
+            };
+            parts.extend([Text(target), Keys(omni)]);
         }
-        SettingsSection::CheatSheets => menu,
+        SettingsSection::Anoints => {
+            let target = if poe1 {
+                "성유 위에서 "
+            } else {
+                "감정 위에서 "
+            };
+            parts.extend([Text(target), Keys(omni), Text(" | ")]);
+            menu(&mut parts);
+        }
+        SettingsSection::CheatSheets => {
+            menu(&mut parts);
+            if poe1 {
+                parts.extend([Text(" | 보정한 배신 화면에서 "), Keys(omni)]);
+            }
+        }
         SettingsSection::RuneNinja if poe1 => return None,
-        SettingsSection::RuneNinja => {
-            format!("{RUNESHAPING}에서 {}", hold_instruction(&omni, WHILE_HELD))
-        }
-        SettingsSection::StashNinja => {
-            format!(
-                "보관함 고정 칸의 아이템 위에서 {}",
-                hold_instruction(&omni, "길게")
-            )
+        SettingsSection::RuneNinja | SettingsSection::StashNinja => {
+            let action = if section == SettingsSection::RuneNinja {
+                parts.extend([Text(RUNESHAPING), Text("에서 ")]);
+                WHILE_HELD
+            } else {
+                parts.push(Text("보관함 고정 칸의 아이템 위에서 "));
+                "길게"
+            };
+            parts.extend([Keys(omni), Text(" ")]);
+            parts.extend(hotkey::hold_steps(omni, action));
         }
         SettingsSection::SearchStrings if no_search_targets => {
-            format!("빈 곳에서 {omni} (고를 정규식이 있을 때)")
+            parts.extend([
+                Text("빈 곳에서 "),
+                Keys(omni),
+                Text(" (고를 정규식이 있을 때)"),
+            ]);
         }
-        SettingsSection::SearchStrings => format!("보정한 상점이나 보관함 화면에서 {omni}"),
+        SettingsSection::SearchStrings => {
+            parts.extend([Text("보정한 상점이나 보관함 화면에서 "), Keys(omni)]);
+        }
         SettingsSection::MapEvents
         | SettingsSection::ChatMacros
         | SettingsSection::General
         | SettingsSection::Hotkeys
         | SettingsSection::Windows
         | SettingsSection::Advanced => return None,
-    };
-    Some(format!("여는 방법: {text}"))
+    }
+    Some(parts)
 }
 
 impl SettingsWindow {
@@ -342,12 +373,40 @@ impl SettingsWindow {
         let no_search_targets = section == SettingsSection::SearchStrings
             && self.feature_on(Feature::SearchStrings)
             && self.omni_calibration(None) == State::NoTargets;
-        let text = how_to_open(section, self.game(), keys, no_search_targets)?;
-        Some(
-            widgets::settings_secondary(&text, cx.global::<Theme>(), scale)
-                .flex_shrink_0()
-                .debug_selector(|| format!("settings-how-to-open:{text}")),
-        )
+        let omni = keys.omni.label();
+        let menu = keys.menu_widget.as_ref().map(|key| key.label());
+        let parts = how_to_open(
+            section,
+            self.game(),
+            &omni,
+            menu.as_deref(),
+            no_search_targets,
+        )?;
+        let theme = cx.global::<Theme>();
+        let text = hotkey::hint_text(&parts);
+        let chunks =
+            parts.chunk_by(|a, b| matches!((a, b), (HintPart::Text(_), HintPart::Text(_))));
+        let row = div()
+            .id("settings-how-to-open")
+            .role(gpui::Role::Label)
+            .aria_label(text.clone())
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(theme.px(4., scale))
+            .debug_selector(move || format!("settings-how-to-open:{text}"))
+            .children(chunks.map(|chunk| {
+                match chunk[0] {
+                    HintPart::Keys(label) => widgets::key_combo(label, theme, scale)
+                        .max_w_full()
+                        .flex_wrap(),
+                    HintPart::Text(_) => {
+                        widgets::settings_secondary(hotkey::hint_text(chunk).trim(), theme, scale)
+                            .min_w_0()
+                    }
+                }
+            }));
+        Some(div().min_w_0().max_w_full().child(row))
     }
 
     /// 특정 화면이 없으면 정규식 목록 중 하나라도 보정되었는지 본다.
