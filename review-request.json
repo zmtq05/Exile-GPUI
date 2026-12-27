@@ -1,18 +1,16 @@
 {
-  "version": 2,
+  "version": 1,
   "mode": "publish",
-  "request_id": "f060da6ddadc256119318377bdc8e5f2",
-  "pr_number": 385,
-  "head_sha": "bc36aabedd5d1d1403ba9a6e635584e22ed9a97b",
-  "base_ref": "ux/settings-switch-focus",
-  "base_sha": "3e67e3f2c470948b6eddf584c4628162c320b31d",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `bc36aab`\n**검토 기준:** `ux/settings-switch-focus` (`3e67e3f`)\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 1건입니다.",
+  "request_id": "4e415ae4875eef62ab8c10d5b019a319",
+  "pr_number": 388,
+  "head_sha": "60c520100ce89fb98b823eee441b3241760b8750",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `60c5201`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 1건입니다.",
   "comments": [
     {
-      "path": "crates/app/src/ui/notepad.rs",
-      "line": 1142,
+      "path": "crates/app/src/ui/lab.rs",
+      "line": 370,
       "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  긴 알람 이름이 툴팁에서도 잘릴 수 있습니다**\n\n큰 글꼴이나 좁은 게임 창에서 알람 이름과 여백의 너비가 창보다 크면, 새 이름 툴팁도 줄바꿈이나 창 너비 제한 없이 한 줄로 표시됩니다. 목록에서 잘린 이름을 마우스로 확인하더라도 끝부분까지 확인하지 못할 수 있습니다."
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  배치 상태가 바뀌어도 툴팁에는 이전 상태가 표시됩니다**\n\nPoelab 버튼에 마우스를 올린 채 배치 조회 결과가 갱신되면 버튼의 상태 표시는 바뀌지만, 이미 열린 툴팁은 갱신 전 상태 문구를 유지합니다. 마우스를 다시 올리기 전까지 실제 배치 상태와 다른 안내를 볼 수 있습니다."
     }
   ]
 }
