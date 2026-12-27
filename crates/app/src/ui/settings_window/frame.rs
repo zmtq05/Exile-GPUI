@@ -171,7 +171,7 @@ impl SettingsWindow {
             }
             if !is_held {
                 self.consume_recorded_repeats = false;
-                // 창이 비활성일 때 키를 놓아 해제 이벤트를 놓친 경우.
+                // 같은 키를 새로 눌러야 이전 닫기 입력의 반복이 끝난 것으로 본다.
                 if closing {
                     self.held_close_key = None;
                 }
@@ -670,9 +670,8 @@ impl Render for SettingsWindow {
                 );
             }))
             .capture_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, cx| {
-                // 해제 시점에는 숫자패드가 눌려 있는지로 키를 구분할 수 없다.
+                // 일반 Enter와 숫자패드 Enter의 해제는 구별할 수 없어 여기서 반복 차단을 풀지 않는다.
                 if this.matches_held_close_key(&event.keystroke, None, cx) {
-                    this.held_close_key = None;
                     cx.stop_propagation();
                 }
             }))
