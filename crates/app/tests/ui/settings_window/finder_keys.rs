@@ -74,6 +74,71 @@ fn finder_arrows_keep_the_selected_row_visible_in_a_short_window() {
 }
 
 #[test]
+fn finder_paste_before_redraw_replaces_the_queued_arrow_scroll() {
+    let (o, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
+    let scale = o.cx.update(|window, _| window.scale_factor());
+    o.cx.simulate_resize(gpui::size(gpui::px(390. / scale), gpui::px(300. / scale)));
+    o.cx.simulate_keystrokes("ctrl-f");
+    o.cx.simulate_input("hotkeys");
+    o.cx.simulate_keystrokes("ctrl-a");
+    let input = o
+        .view
+        .read_with(o.cx, |view, _| view.rendered_text_input().unwrap().clone());
+    // 키 이벤트를 한 번 더 보내면 GPUI가 먼저 그린다. 비동기 붙여넣기가 끝난
+    // 시점처럼 마지막 방향키 직후에 바로 선택한 글을 바꾼다.
+    o.cx.update(|window, cx| {
+        for _ in 0..9 {
+            window.dispatch_keystroke(key("down"), cx);
+        }
+        input.update(cx, |input, cx| {
+            input.replace_text_in_range(None, "단축키", window, cx);
+        });
+    });
+    o.cx.run_until_parked();
+
+    let first =
+        o.cx.debug_bounds("settings-finder-section:hotkeys")
+            .unwrap();
+    let selected = o.cx.debug_bounds("settings-finder-current").unwrap();
+    let viewport = o.cx.debug_bounds("settings-finder-scrollbar").unwrap();
+    assert_eq!(selected.center().y, first.center().y);
+    assert!(
+        first.top() >= viewport.top() && first.bottom() <= viewport.bottom(),
+        "{first:?} {viewport:?}"
+    );
+}
+
+#[test]
+fn finder_hints_exclude_the_users_close_key() {
+    for (binding, stroke, arrows, open) in [
+        ("Up", "up", "keycap:↓:↓", "keycap:Enter:Enter"),
+        ("Down", "down", "keycap:↑:↑", "keycap:Enter:Enter"),
+        ("Enter", "enter", "keycap:↑↓:↑↓", "hint-mouse-Left"),
+        (
+            "Shift+Down",
+            "shift-down",
+            "keycap:↑↓:↑↓",
+            "keycap:Enter:Enter",
+        ),
+    ] {
+        let (mut o, _dir, _) = open_pending(&format!("[hotkeys]\ntoggle_settings = '{binding}'\n"));
+        activate(&mut o);
+        o.cx.simulate_keystrokes("ctrl-f");
+        o.cx.simulate_input("단축키");
+        assert!(o.shows(arrows), "{binding}");
+        assert!(o.shows(open), "{binding}");
+        assert_eq!(o.shows("keycap:↑↓:↑↓"), arrows == "keycap:↑↓:↑↓");
+        assert_eq!(o.shows("keycap:Enter:Enter"), binding != "Enter");
+        assert_key_consumed(&mut o, stroke, false);
+        assert_eq!(
+            o.events.borrow().as_slice(),
+            [SettingsEvent::Close],
+            "{binding}"
+        );
+    }
+}
+
+#[test]
 fn finder_ctrl_f_records_a_hotkey_and_respects_the_users_close_key() {
     let (mut o, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
     assert!(o.shows("settings-finder-shortcut"));

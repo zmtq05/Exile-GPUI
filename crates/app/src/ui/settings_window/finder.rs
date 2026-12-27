@@ -40,6 +40,8 @@ impl Finder {
                 query.clone_into(&mut last);
                 this.finder.selected = 0;
                 this.finder.scroll.set_offset(point(px(0.), px(0.)));
+                // 다시 그리기 전이라면 이전 검색에서 방향키로 예약한 이동도 바꾼다.
+                this.finder.scroll.scroll_to_item(0);
             }
             window.refresh();
         });
@@ -404,6 +406,22 @@ impl SettingsWindow {
                 widgets::settings_secondary("맞는 설정이 없습니다", theme, scale).mx(margin),
             );
         }
+        let close = self.settings.read(cx).running().hotkeys.toggle_settings;
+        let plain_close = close
+            .filter(|hotkey| hotkey.modifiers == Modifiers(0))
+            .map(|hotkey| hotkey.key);
+        let arrows = if plain_close == Some(KeyName::Up) {
+            "↓"
+        } else if plain_close == Some(KeyName::Down) {
+            "↑"
+        } else {
+            "↑↓"
+        };
+        let open = if plain_close == Some(KeyName::Enter) {
+            HintInput::Mouse(widgets::MousePart::Left)
+        } else {
+            HintInput::Key("Enter")
+        };
         let current = self.finder.selected + 1;
         let summary = div()
             .flex()
@@ -429,8 +447,8 @@ impl SettingsWindow {
                 widgets::input_hint(
                     None,
                     &[
-                        (&[HintInput::Key("↑↓")], "선택"),
-                        (&[HintInput::Key("Enter")], "열기"),
+                        (&[HintInput::Key(arrows)], "선택"),
+                        (&[open], "열기"),
                         (&[HintInput::Key("ESC")], "취소"),
                     ],
                     theme,
