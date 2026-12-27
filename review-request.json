@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "00e7bba3c09b065bc4ea86763b1eab0c",
-  "pr_number": 375,
-  "head_sha": "e7ba43e8608dcbd1d1205396077f6284f2827863",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `e7ba43e`\n\n직전 지적은 일부 해결됐습니다. 다른 키가 겹치는 일반적인 경우는 수정됐지만, 일반 Enter와 숫자 키패드 Enter를 함께 누르면 반복 입력 차단이 먼저 해제될 수 있습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
+  "request_id": "4f2634a2e20b86dcbd5348fb66ea0133",
+  "pr_number": 373,
+  "head_sha": "d582c51e25cc3cd79998452e7100f5f84be73e4c",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `d582c51`\n\n이전 지적의 일반적인 발생 경로는 모두 해결됐습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
   "comments": []
 }
