@@ -117,6 +117,69 @@ fn walk_skips_trip_without_same_act_town() {
 }
 
 #[test]
+fn walk_uses_first_town_in_area_id_order_until_act_changes() {
+    let (mut guide, mut pack) = fixture("progress");
+    guide.files[0].sections[0].pages.truncate(1);
+    let mut second = guide.files[0].clone();
+    second.meta.act = 2;
+    second.sections[0].pages[0].area = "1_2_1".into();
+    second.sections[0].pages[0].steps[0].id = "act2".into();
+    guide.files.push(second);
+    pack.names.areas.get_mut(&"1_2_town".into()).unwrap().act = 1;
+    let view = visible_steps(&guide, &Conditions::default(), None);
+    assert_eq!(
+        guide_walk(&view, &pack.names.areas, Variant::TownRoundTrip),
+        ["1_1_1", "1_1_town", "1_1_1", "1_2_1"].map(event)
+    );
+}
+
+#[test]
+fn replay_matches_full_view_progress_with_hidden_and_duplicate_ids() {
+    let (mut guide, pack) = fixture("progress");
+    let pages = &mut guide.files[0].sections[0].pages;
+    pages[1].steps[1].when.optionals = Some(true);
+    pages[2].steps[0].id = "s3".into();
+    pages[1].steps[0]
+        .refs
+        .insert("next".into(), "area:1_1_3".into());
+    let areas = &pack.names.areas;
+    for lookahead in [0, 1, 3] {
+        let mut expected = Vec::new();
+        for conditions in all_combinations() {
+            let view = visible_steps(&guide, &conditions, None);
+            for variant in VARIANTS {
+                let events = guide_walk(&view, areas, variant);
+                let mut progress = Progress::start(&view);
+                let mut now = 0;
+                let mut failures = Vec::new();
+                for event in &events {
+                    let LogEvent::AreaGenerated { area, .. } = event else {
+                        panic!("지역 생성 이벤트여야 합니다");
+                    };
+                    now += 10_000;
+                    progress.on_area(area, now, &view, areas, lookahead);
+                    let step = &progress.display.step;
+                    let i = view.iter().position(|v| &v.step.id == step).unwrap();
+                    let detour = variant == Variant::TownRoundTrip
+                        && (areas[area].is_town || view[..=i].iter().any(|v| &v.page.area == area));
+                    if &view[i].page.area != area && !detour {
+                        failures.push(ReplayFailure {
+                            variant,
+                            step: step.clone(),
+                            area: area.clone(),
+                        });
+                    }
+                }
+                assert_eq!(replay(&events, &view, areas, lookahead, variant), failures);
+                expected.extend(failures.into_iter().map(|failure| (conditions, failure)));
+            }
+        }
+        assert!(!expected.is_empty());
+        assert_eq!(replay_all(&guide, &pack, lookahead), expected);
+    }
+}
+
+#[test]
 fn replay_ignores_non_area_events_and_reports_display_step() {
     let (guide, pack) = fixture("progress");
     let view = visible_steps(&guide, &Conditions::default(), None);
