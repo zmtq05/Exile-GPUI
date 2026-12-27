@@ -1,16 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "9051f13a212341b8f5ca327228b55b11",
-  "pr_number": 373,
-  "head_sha": "84e6c1614cbf8a3defaac75d6a34478888de930f",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `84e6c16`\n\n이전 지적 2건 해결. 독립 리뷰어 두 명이 검토했으며 신규 P3 지적 1건입니다.",
-  "comments": [
-    {
-      "path": "crates/app/src/ui/settings_window/frame.rs",
-      "line": 251,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  설정 닫기 키를 길게 누르면 검색 결과 선택도 바뀔 수 있습니다**\n\n설정 닫기 키로 방향키를 지정한 상태에서 미저장 변경 때문에 닫기가 보류되면, 설정 찾기의 포커스는 유지됩니다. 계속 누른 키의 반복 입력은 닫기 검사에서 제외되지만 검색 결과 이동에는 사용되어, 닫으려던 입력으로 선택 항목과 스크롤 위치가 바뀔 수 있습니다."
-    }
-  ]
+  "request_id": "00e7bba3c09b065bc4ea86763b1eab0c",
+  "pr_number": 375,
+  "head_sha": "e7ba43e8608dcbd1d1205396077f6284f2827863",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `e7ba43e`\n\n직전 지적은 일부 해결됐습니다. 다른 키가 겹치는 일반적인 경우는 수정됐지만, 일반 Enter와 숫자 키패드 Enter를 함께 누르면 반복 입력 차단이 먼저 해제될 수 있습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
+  "comments": []
 }
