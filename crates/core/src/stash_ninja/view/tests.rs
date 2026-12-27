@@ -20,7 +20,7 @@ fn index_of(open: &OpenTab, name: &str) -> usize {
         .unwrap()
 }
 
-fn price(chaos: f64, exalt: f64, divine: f64, trend: &[f64]) -> Price {
+fn price(chaos: f64, exalt: f64, divine: f64, trend: &[Option<f64>]) -> Price {
     Price {
         name: String::new(),
         units: [chaos, exalt, divine],
@@ -62,7 +62,7 @@ fn scene<'a>(
 
 fn breach_prices(id: &str) -> Result<Price, NoPrice> {
     Ok(match id {
-        "breachstone" => price(40., 4., 2., &[1., 3., -2., 5.]),
+        "breachstone" => price(40., 4., 2., &[Some(1.), None, Some(-2.), Some(5.)]),
         "breach-splinter" => price(0.5, 0.05, 0.001, &[]),
         _ => Price::default(),
     })
@@ -283,11 +283,7 @@ fn hovering_an_item_shows_only_its_badge_and_the_price_box() {
     let units: Vec<_> = detail.values.iter().map(|(u, _)| *u).collect();
     assert_eq!(units, [Unit::Chaos, Unit::Exalted, Unit::Divine]);
     assert_eq!(detail.values[0].1, "40.00 ");
-    assert_eq!(detail.trend, [1., 3., -2., 5.]);
-    assert_eq!(
-        detail.labels,
-        ["".to_string(), "5.0%".into(), "-2.0%".into()]
-    );
+    assert_eq!(detail.trend, [Some(1.), None, Some(-2.), Some(5.)]);
 
     s.show_exalt = false;
     s.history = false;
@@ -821,21 +817,48 @@ fn bookmark_panel_lists_counts_prices_and_total() {
     assert_eq!(regex.x + regex.width, p.x + p.width - p.price_width);
     assert_eq!(regex.y, p.y + f.line() + f.small_line() * 2);
 
-    // 변동률 프로필이면 개수를 곱하지 않고 마지막 값, 합계는 평균이다.
+    // 변동률은 수량과 관계없이 마지막 값의 평균이다. 결측은 빼고 실제 0은 센다.
     let trend = [Profile {
         bot: None,
         top: None,
         unit: Some(Unit::Trend),
     }; 5];
+    let items = marks(&[
+        ("breach splinter", 3),
+        ("breachstone", 2),
+        ("breachlord sac", 1),
+    ]);
     let f = frame(Scene {
         mode: Mode::Prices(Some(0)),
-        bookmarks: Some(b),
+        bookmarks: Some(Bookmarks { items: &items, ..b }),
+        prices: &|id| match id {
+            "breachlord-sac" => Ok(price(1., 0., 0., &[Some(0.)])),
+            _ => breach_prices(id),
+        },
         ..scene(&open, &trend, &s)
     });
     let p = f.bookmarks.clone().unwrap();
     let prices: Vec<_> = p.rows.iter().map(|r| r.price.trim().to_owned()).collect();
-    assert_eq!(prices, ["0.0%", "+5.0%"]);
+    assert_eq!(prices, [NO_PRICE, "0.0%", "+5.0%"]);
     assert_eq!(p.total.as_deref().map(str::trim), Some("+2.5%"));
+}
+
+#[test]
+fn missing_latest_trend_shows_a_dash_and_keeps_currency_detail() {
+    let (_, open) = open(Tab::Breach);
+    let profiles = [Profile::new(Some(1.), None, Some(Unit::Trend)); 5];
+    let f = frame(Scene {
+        hover: Some(index_of(&open, "breachstone")),
+        prices: &|_| Ok(price(40., 4., 2., &[Some(5.), None])),
+        ..scene(&open, &profiles, &StashNinjaSettings::default())
+    });
+    assert_eq!(f.badges.len(), 1);
+    assert!(f.badges[0].missing);
+    assert_eq!(f.badges[0].text.trim(), NO_PRICE);
+    let detail = f.detail.unwrap();
+    assert_eq!(detail.missing, None);
+    assert_eq!(detail.values[0].1, "40.00 ");
+    assert_eq!(detail.trend, [Some(5.), None]);
 }
 
 #[test]
@@ -1047,8 +1070,8 @@ fn regex_box_stays_when_the_total_is_zero() {
     let profiles = [trend; 5];
     let prices = |id: &str| {
         Ok(match id {
-            "breachstone" => price(40., 4., 2., &[-5.]),
-            "breach-splinter" => price(0.5, 0.05, 0.001, &[5.]),
+            "breachstone" => price(40., 4., 2., &[Some(-5.)]),
+            "breach-splinter" => price(0.5, 0.05, 0.001, &[Some(5.)]),
             _ => Price::default(),
         })
     };

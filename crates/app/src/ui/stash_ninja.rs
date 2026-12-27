@@ -1,9 +1,10 @@
 //! 창고 시세 오버레이: 게임 창 전체를 덮는 클릭 통과 창에 배지, 하위 탭 버튼, 프로필 막대,
 //! 리그 줄, 커서 아래 아이템의 시세 상자를 그린다(상류 `Stash`, `Stash_PriceInfo`).
 
+mod detail;
+
 use super::{icon_set::IconSet, text_input::TextInputClipboard, theme, widgets};
 use crate::{
-    copy::hotkey,
     overlay::{OverlayWindow, WindowTheme, open_hidden_overlay, try_initial_show},
     poe_ninja,
 };
@@ -18,7 +19,7 @@ use exile_core::{
     },
 };
 use exile_platform::window::WindowMode;
-use gpui::{AnyElement, AsyncApp, Context, FontWeight, Rgba, Task, Window, div, prelude::*, px};
+use gpui::{AnyElement, AsyncApp, Context, FontWeight, Task, Window, div, prelude::*, px};
 use std::{sync::Arc, time::Duration};
 
 /// 단위 이름. 데이터 팩에 화폐 그림이 없을 때(옛 팩, 변동률) 그림 대신 적는다.
@@ -253,143 +254,6 @@ impl View {
                     .child(limit(cell.bot).unwrap_or_else(div)),
             )
     }
-
-    fn detail(&self, icons: Option<&IconSet>, d: &Detail, theme: &theme::Theme) -> AnyElement {
-        let f = &self.frame;
-        let pad = (f.font * 0.6).round() as i32;
-        let gap = self.px(pad / 2);
-        let row = f.line();
-        let small = self.px(f.small_line());
-        let colors = &theme.colors;
-        let mut body = div()
-            .debug_selector(|| "stash-values".into())
-            .flex()
-            .items_center()
-            .gap(self.px(pad))
-            .when_some(d.missing, |body, reason| {
-                body.text_color(colors.muted_text)
-                    .child(no_price_text(reason, f.league.failed))
-            });
-        if !d.values.is_empty() {
-            let column = || div().flex().flex_col();
-            let amounts = column().items_end().children(
-                d.values
-                    .iter()
-                    .map(|(_, text)| div().h(self.px(row)).child(text.trim_end().to_owned())),
-            );
-            let units = column()
-                .items_center()
-                .text_color(colors.muted_text)
-                .children(d.values.iter().map(|(unit, _)| {
-                    div()
-                        .flex()
-                        .items_center()
-                        .h(self.px(row))
-                        .child(self.unit(icons, *unit, row))
-                }));
-            body = body.child(div().flex().gap(gap).child(amounts).child(units));
-        }
-        if !d.trend.is_empty() {
-            let height = (row * d.values.len() as i32).max(f.small_line() * 3);
-            let labels = div()
-                .flex()
-                .flex_col()
-                .items_end()
-                .justify_between()
-                .h(self.px(height))
-                .text_size(self.text(f.small_font()))
-                .line_height(small)
-                .children(
-                    d.labels
-                        .iter()
-                        .zip([colors.faster_text, colors.positive_text, colors.danger_text])
-                        .map(|(label, color)| {
-                            div().h(small).text_color(color).child(label.clone())
-                        }),
-                );
-            body = body
-                .child(self.sparkline(&d.trend, height - pad, pad, theme))
-                .child(labels);
-        }
-        let caption = || {
-            div()
-                .text_size(self.text(f.small_font()))
-                .line_height(small)
-        };
-        widgets::panel_frame(theme, self.scale)
-            .debug_selector(|| "stash-detail".into())
-            .absolute()
-            .left(self.px(d.x))
-            .top(self.px(d.y))
-            .px(self.px(pad))
-            .py(self.px(pad * 2 / 3))
-            .gap(gap)
-            .text_size(self.text(f.font))
-            .line_height(self.px(row))
-            .whitespace_nowrap()
-            .child(
-                caption()
-                    .debug_selector(|| "stash-name".into())
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(d.name.clone()),
-            )
-            .child(div().h(theme::border_width(self.scale)).bg(colors.line))
-            .child(body)
-            .children(d.essence_key.map(|key| {
-                let label = key.label();
-                let hint = hotkey::hold_hint(&label, hotkey::ESSENCE_HOLD, hotkey::HoldKind::Long);
-                let theme = theme::Theme {
-                    font_size: f.font as u8,
-                    ..theme.clone()
-                };
-                widgets::key_hint("stash-essence", &hint, &theme, self.scale)
-                    .debug_selector(|| "stash-hint".into())
-                    .max_w(theme.px(250., self.scale))
-            }))
-            .into_any_element()
-    }
-
-    /// 상류 `Stash_PriceHistory`: 가운데 기준선 위아래로 변동률 막대를 그린다.
-    fn sparkline(&self, data: &[f64], height: i32, slice: i32, theme: &theme::Theme) -> AnyElement {
-        let max = data.iter().fold(0f64, |m, v| m.max(v.abs())).max(1.);
-        let half = height / 2;
-        let scaled = f64::from(half) / max;
-        let last = data.len() - 1;
-        let bar = |i: usize, value: f64| -> AnyElement {
-            let h = (value.abs() * scaled).round() as i32;
-            let color: Rgba = if i == last {
-                theme.colors.positive_text
-            } else if value >= 0. {
-                theme.colors.faster_text
-            } else {
-                theme.colors.danger_text
-            };
-            let top = if value < 0. { half + 1 } else { half - h };
-            div()
-                .absolute()
-                .left(self.px(i as i32 * slice))
-                .top(self.px(top))
-                .w(self.px(slice - (slice / 5).max(1)))
-                .h(self.px(h))
-                .bg(color)
-                .into_any_element()
-        };
-        div()
-            .relative()
-            .w(self.px(data.len() as i32 * slice))
-            .h(self.px(height))
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .top(self.px(half))
-                    .w_full()
-                    .h(theme::border_width(self.scale))
-                    .bg(theme.colors.line_strong),
-            )
-            .children(data.iter().enumerate().map(|(i, &v)| bar(i, v)))
-            .into_any_element()
-    }
 }
 
 impl Render for View {
@@ -503,7 +367,7 @@ impl Render for View {
         if let Some(detail) = &f.detail {
             // 상세 뒤로 인접한 칸의 숫자가 비치면 두 가격을 구별하기 어렵다.
             let (detail_theme, _) = theme.history_surface();
-            root = root.child(self.detail(icons, detail, &detail_theme));
+            root = root.child(self.detail(icons, detail, &detail_theme, window));
         }
         root
     }
@@ -1110,8 +974,7 @@ fn stash_detail_keeps_the_name_and_hint_inside_one_panel(app: &mut gpui::TestApp
                 y: 24,
                 name: "분노의 에센스".into(),
                 values: vec![(Unit::Chaos, "135 ".into()), (Unit::Divine, "0.90 ".into())],
-                trend: vec![-8., 12., 3.],
-                labels: ["12.0%".into(), "3.0%".into(), "-8.0%".into()],
+                trend: vec![Some(-8.), Some(12.), Some(3.)],
                 missing: None,
                 essence_key: Some(exile_core::settings::Hotkey::parse("`").unwrap()),
             }),
@@ -1138,7 +1001,21 @@ fn stash_detail_keeps_the_name_and_hint_inside_one_panel(app: &mut gpui::TestApp
         assert!(cx.debug_bounds("keycap:CapsLock:CapsLock").is_none());
         assert_eq!(panel.origin, gpui::point(px(12. / scale), px(24. / scale)));
         assert!(panel.top() < title.top() && title.bottom() <= prices.top());
-        assert!(prices.bottom() <= hint.top() && hint.bottom() < panel.bottom());
+        let trend = cx.debug_bounds("stash-trend").unwrap();
+        let chart = cx.debug_bounds("stash-plot").unwrap();
+        assert!(prices.bottom() <= trend.top() && trend.bottom() <= hint.top());
+        assert!(hint.bottom() < panel.bottom());
+        for id in ["stash-latest:+3.0%", "stash-high:+12.0%", "stash-low:-8.0%"] {
+            let label = cx.debug_bounds(id).expect(id);
+            assert!(trend.contains(&label.center()));
+            assert!(!chart.intersects(&label), "{id} {chart:?} {label:?}");
+        }
+        for child in [prices, trend, chart, hint] {
+            assert!(
+                child.left() >= panel.left() && child.right() <= panel.right(),
+                "{child:?} {panel:?}"
+            );
+        }
         assert!(title.size.height >= px((small - 1.) / scale));
         cx.update(|window, _| {
             assert!(window.painted_quads().iter().any(|q| {
@@ -1148,6 +1025,173 @@ fn stash_detail_keeps_the_name_and_hint_inside_one_panel(app: &mut gpui::TestApp
                         == f32::from(theme.radius(theme::Radius::Card, scale)) * scale
             }));
         });
+    }
+}
+
+#[cfg(test)]
+#[gpui::test]
+fn stash_detail_distinguishes_a_flat_week_from_missing_days(app: &mut gpui::TestAppContext) {
+    theme::install_test_theme(app, theme::FONT_FAMILY, 14);
+    for (trend, latest, plot) in [
+        (vec![], None, false),
+        (vec![None; 7], None, false),
+        (vec![Some(0.); 7], Some("stash-latest:0.0%"), false),
+        (
+            vec![Some(4.), None, Some(8.), None],
+            Some("stash-latest:–"),
+            true,
+        ),
+    ] {
+        let frame = Frame {
+            bookmarks: None,
+            profiles: vec![ProfileCell {
+                number: 2,
+                unit: Unit::Divine,
+                top: None,
+                bot: None,
+                active: true,
+            }],
+            detail: Some(Detail {
+                x: 8,
+                y: 10,
+                name: "완벽한 제왕의 오브".into(),
+                values: vec![
+                    (Unit::Chaos, "135.00 ".into()),
+                    (Unit::Exalted, "45.00 ".into()),
+                    (Unit::Divine, "0.90 ".into()),
+                ],
+                trend,
+                missing: None,
+                essence_key: None,
+            }),
+            ..test_frame()
+        };
+        let (_, cx) = app.add_window_view(|_, _| View {
+            frame,
+            scale: 1.,
+            on_copied: None,
+        });
+        cx.run_until_parked();
+        assert_eq!(cx.debug_bounds("stash-trend").is_some(), latest.is_some());
+        assert_eq!(cx.debug_bounds("stash-plot").is_some(), plot);
+        if let Some(id) = latest {
+            assert!(cx.debug_bounds(id).is_some(), "{id}");
+        }
+        if plot {
+            assert!(cx.debug_bounds("stash-low:+4.0%").is_some());
+            assert!(cx.debug_bounds("stash-high:+8.0%").is_some());
+        }
+        let chaos = cx.debug_bounds("stash-price:Chaos").unwrap();
+        let divine = cx.debug_bounds("stash-price:Divine").unwrap();
+        assert!(divine.size.height > chaos.size.height);
+    }
+}
+
+#[cfg(test)]
+#[gpui::test]
+fn stash_detail_keeps_long_key_combos_in_view_at_720p(app: &mut gpui::TestAppContext) {
+    theme::install_test_theme(app, theme::FONT_FAMILY, 14);
+    let frame = Frame {
+        font: 48.,
+        bookmarks: None,
+        detail: Some(Detail {
+            x: 1262,
+            y: 585,
+            name: "Deafening Essence of Contempt".into(),
+            values: vec![
+                (Unit::Chaos, "135.00 ".into()),
+                (Unit::Divine, "0.90 ".into()),
+            ],
+            trend: vec![Some(-8.), Some(12.), Some(4.6)],
+            missing: None,
+            essence_key: Some(
+                exile_core::settings::Hotkey::parse("Ctrl+Shift+Alt+Win+F12").unwrap(),
+            ),
+        }),
+        ..test_frame()
+    };
+    let (_, cx) = app.add_window_view(|_, _| View {
+        frame,
+        scale: 1.,
+        on_copied: None,
+    });
+    cx.simulate_resize(gpui::size(px(1280.), px(720.)));
+    cx.run_until_parked();
+    for id in [
+        "stash-detail",
+        "stash-name",
+        "stash-hint",
+        "keycap:Ctrl+Shift+Alt+Win+F12:F12",
+    ] {
+        let b = cx.debug_bounds(id).expect(id);
+        assert!(b.top() >= px(0.) && b.bottom() <= px(720.), "{id} {b:?}");
+        assert!(b.left() >= px(0.) && b.right() <= px(1280.), "{id} {b:?}");
+    }
+}
+
+#[cfg(test)]
+#[gpui::test]
+fn stash_detail_flips_away_from_the_hovered_badge_at_the_window_edge(
+    app: &mut gpui::TestAppContext,
+) {
+    use exile_core::stash_ninja::view::Badge;
+    theme::install_test_theme(app, theme::FONT_FAMILY, 14);
+    let frame = Frame {
+        font: 16.,
+        bookmarks: None,
+        badges: vec![Badge {
+            x: 446,
+            y: 310,
+            width: 40,
+            text: "88.5 ".into(),
+            bookmarked: false,
+            missing: false,
+        }],
+        detail: Some(Detail {
+            x: 486,
+            y: 310,
+            name: "Deafening Essence of Contempt".into(),
+            values: vec![
+                (Unit::Chaos, "88.50 ".into()),
+                (Unit::Divine, "0.59 ".into()),
+            ],
+            trend: vec![Some(-1.), Some(-4.), Some(-9.)],
+            missing: None,
+            essence_key: Some(exile_core::settings::Hotkey::parse("Ctrl+Shift+`").unwrap()),
+        }),
+        ..test_frame()
+    };
+    let (_, cx) = app.add_window_view(|_, _| View {
+        frame,
+        scale: 1.,
+        on_copied: None,
+    });
+    cx.simulate_resize(gpui::size(px(500.), px(340.)));
+    cx.run_until_parked();
+    let panel = cx.debug_bounds("stash-detail").unwrap();
+    assert!(
+        panel.left() >= px(0.) && panel.right() <= px(446.),
+        "{panel:?}"
+    );
+    assert!(
+        panel.top() >= px(0.) && panel.bottom() <= px(340.),
+        "{panel:?}"
+    );
+    for id in [
+        "stash-name",
+        "stash-values",
+        "stash-plot",
+        "stash-hint",
+        "key-hold:long:`",
+        "stash-latest:-9.0%",
+        "stash-high:-1.0%",
+        "stash-low:-9.0%",
+    ] {
+        let child = cx.debug_bounds(id).expect(id);
+        assert!(
+            panel.contains(&child.origin) && panel.contains(&child.bottom_right()),
+            "{id} {child:?}"
+        );
     }
 }
 

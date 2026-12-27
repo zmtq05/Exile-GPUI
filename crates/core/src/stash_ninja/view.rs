@@ -154,7 +154,7 @@ pub fn pick_tab(
         })
 }
 
-/// 시세 없는 칸의 배지와 북마크 줄 글자.
+/// 선택한 단위의 값이 없는 칸의 배지와 북마크 줄 글자.
 pub const NO_PRICE: &str = "–";
 
 /// 배지 하나. 좌표는 게임 창 왼쪽 위 기준 물리 픽셀이다.
@@ -166,7 +166,7 @@ pub struct Badge {
     pub text: String,
     /// 지금 북마크 묶음에 든 칸. 북마크 색으로 그린다.
     pub bookmarked: bool,
-    /// 시세 없는 칸. 북마크한 칸이 아니면 회색으로 그린다.
+    /// 선택한 단위의 값이 없는 칸. 북마크한 칸이 아니면 회색으로 그린다.
     pub missing: bool,
 }
 
@@ -245,8 +245,7 @@ pub struct Detail {
     pub y: i32,
     pub name: String,
     pub values: Vec<(Unit, String)>,
-    pub trend: Vec<f64>,
-    pub labels: [String; 3],
+    pub trend: Vec<Option<f64>>,
     /// 시세 없는 칸이면 그 까닭. 이때 `values`와 `trend`는 비어 있다.
     pub missing: Option<NoPrice>,
     /// 효과 표를 열 때 누를 실제 만능 키.
@@ -407,7 +406,7 @@ pub fn frame(scene: Scene<'_>) -> Frame {
                     width: slot.width,
                     text: format!("{text} "),
                     bookmarked: !numbers && marked(name),
-                    missing: !numbers && price.is_err(),
+                    missing: !numbers && !price.as_ref().is_ok_and(|p| p.has_value(unit)),
                 };
                 if !numbers && hover == Some(i) {
                     let exalt = open.game == Game::Poe2 && s.show_exalt;
@@ -477,21 +476,17 @@ fn bookmark_panel(
     };
     for (name, &count) in b.items {
         // 시세 없는 줄은 "–"로 적고 합계에서 뺀다.
-        let value =
-            ninja_id(name)
-                .map_or(Err(NoPrice::NotListed), prices)
-                .map(|price| match unit {
-                    Unit::Trend => price.trend_last(),
-                    unit @ (Unit::Chaos | Unit::Exalted | Unit::Divine) => {
-                        f64::from(count) * price.value(unit)
-                    }
-                });
-        let price = match value {
-            Ok(value) => {
-                values.push(value);
-                format!("{} ", text(value))
-            }
-            Err(_) => format!("{NO_PRICE} "),
+        let price = if let Some(price) = ninja_id(name).and_then(|id| prices(id).ok())
+            && price.has_value(unit)
+        {
+            let value = match unit {
+                Unit::Trend => price.trend_last(),
+                Unit::Chaos | Unit::Exalted | Unit::Divine => f64::from(count) * price.value(unit),
+            };
+            values.push(value);
+            format!("{} ", text(value))
+        } else {
+            format!("{NO_PRICE} ")
         };
         let local = names(name);
         rows.push(BookmarkRow {
@@ -566,7 +561,6 @@ fn detail(
                 name: name.into(),
                 values: Vec::new(),
                 trend: Vec::new(),
-                labels: Default::default(),
                 missing: Some(*missing),
                 essence_key: None,
             };
@@ -596,7 +590,6 @@ fn detail(
         y: badge.y,
         name: name.into(),
         values,
-        labels: trend_labels(trend_summary(&trend)),
         trend,
         missing: None,
         essence_key: None,

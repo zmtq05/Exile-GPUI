@@ -340,3 +340,11 @@ pub(crate) mod preset {
     pub const MAP_MODS_TITLE: &str = super::feature::MOD_RISK;
     pub const BETRAYAL_TITLE: &str = "배신 보상 순위 프리셋";
 }
+
+pub(crate) mod stash_history {
+    pub const TITLE: &str = "7일 변동률";
+    pub const LATEST: &str = "최근";
+    pub const HIGH: &str = "최고";
+    pub const LOW: &str = "최저";
+    pub const ZERO: &str = "0%";
+}

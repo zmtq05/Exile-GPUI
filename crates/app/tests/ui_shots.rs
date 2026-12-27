@@ -2799,9 +2799,7 @@ fn reward_rows() -> Vec<PricedRow> {
 
 /// 화폐 탭을 흉내 낸 장면. 좌표는 900×1080 창 기준이다.
 fn stash_frame() -> Frame {
-    use exile_core::stash_ninja::{trend_labels, trend_summary};
-
-    let trend = vec![-8., -3., 2., 12., 9., 7., 4.6];
+    let trend = [-8., -3., 2., 12., 9., 7., 4.6].map(Some).to_vec();
     let badges = (0..24)
         .map(|index| Badge {
             x: 60 + (index % 6) * 72,
@@ -2861,7 +2859,6 @@ fn stash_frame() -> Frame {
                 (Unit::Exalted, "45.00 ".into()),
                 (Unit::Divine, "0.90 ".into()),
             ],
-            labels: trend_labels(trend_summary(&trend)),
             trend,
             missing: None,
             essence_key: None,
