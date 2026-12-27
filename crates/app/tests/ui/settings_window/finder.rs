@@ -3,6 +3,44 @@ use exile_core::stash_ninja::{Tab, config::Config};
 use gpui::{px, size};
 
 #[test]
+fn advanced_error_jump_reveals_and_selects_the_invalid_value() {
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
+    opened.cx.simulate_scale_factor_change(1.);
+    let viewport = size(px(780.), px(680.));
+    opened.cx.simulate_resize(viewport);
+    opened.cx.run_until_parked();
+    scroll_page(&mut opened, viewport);
+    opened.click("settings-copy_wait_ms");
+    opened.cx.simulate_keystrokes("ctrl-a");
+    opened.cx.simulate_input("99999");
+    opened.cx.run_until_parked();
+    opened.cx.simulate_event(gpui::ScrollEvent {
+        position: gpui::point(px(410.), px(320.)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(5000.))),
+        ..Default::default()
+    });
+    opened.cx.run_until_parked();
+
+    assert!(opened.shows("settings-error-jump-advanced"));
+    opened.click("settings-error-jump-advanced");
+    opened
+        .cx
+        .update(|window, cx| window.simulate_next_frame(cx));
+    opened.cx.run_until_parked();
+    let field = opened.cx.debug_bounds("settings-copy_wait_ms").unwrap();
+    let page = opened
+        .cx
+        .debug_bounds("settings-content-scrollbar")
+        .unwrap();
+    assert!(field.top() >= page.top() && field.bottom() <= page.bottom());
+    opened.cx.simulate_input("170");
+    opened.cx.run_until_parked();
+    let input = settings_edit_input(&mut opened, SettingKey::CopyWaitMs);
+    input.read_with(opened.cx, |input, _| assert_eq!(input.text(), "170"));
+    assert!(!opened.shows("settings-error-jump-advanced"));
+}
+
+#[test]
 fn align_home_title_sits_next_to_the_finder() {
     let (opened, _dir) = open(live("Gulim", 14));
     let scale = opened.cx.update(|window, _| window.scale_factor());

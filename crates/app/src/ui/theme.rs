@@ -246,7 +246,6 @@ pub(super) const MENU_EDGE_MARGIN: f32 = 8.;
 pub(super) const PREVIEW_DARK: Rgba = color(0x3A3D43);
 pub(super) const PREVIEW_LIGHT: Rgba = color(0xF2F2F2);
 
-/// 원본 Exile-UI의 빠른 메모처럼 흰 바탕에 빨간 글자.
 /// 메모에서 바로 고르는 글자색. 검은 바탕에서 읽히는 밝기로 골랐다.
 pub const NOTE_TEXT_COLORS: [u32; 8] = [
     0xFF5555, 0xFF9933, 0xFFE04D, 0x55DD55, 0x55CCFF, 0x7799FF, 0xCC77FF, 0xAAAAAA,
@@ -255,7 +254,8 @@ pub const NOTE_TEXT_COLORS: [u32; 8] = [
 pub const NOTE_BACKGROUNDS: [u32; 8] = [
     0x4A1515, 0x4A3010, 0x45400F, 0x143D1C, 0x103A45, 0x14264D, 0x35184D, 0x333333,
 ];
-pub const QUICK_NOTE_TEXT: Rgba = color(0xFF0000);
+/// 원본 Exile-UI의 빠른 메모처럼 흰 바탕에 빨간 글자.
+pub const QUICK_NOTE_TEXT: Rgba = color(0xD00000);
 pub const QUICK_NOTE_BACKGROUND: Rgba = color(0xFFFFFF);
 /// 흰 바탕의 빠른 메모 입력칸에 쓰는 안내 글자.
 pub const QUICK_NOTE_HINT: Rgba = color(0x606060);
@@ -489,6 +489,21 @@ impl Theme {
             surface,
             f32::from(self.overlay_opacity.clamp(20, 100)) / 100.,
         )
+    }
+
+    /// 흰 바탕이 60%보다 투명할 때 글자 아래만 보강한다.
+    pub(super) fn quick_note_backing(&self) -> Rgba {
+        let alpha = self.background().a;
+        if alpha >= 0.6 {
+            return gpui::transparent_black().into();
+        }
+        opacity(QUICK_NOTE_BACKGROUND, (0.6 - alpha) / (1. - alpha))
+    }
+
+    /// 흰 메모 바탕에 검은 게임 화면이 비칠수록 글자도 어둡게 한다. 불투명도 60%에서 원색 밝기의 절반이다.
+    pub(super) fn quick_note_ink(&self, ink: Rgba) -> Rgba {
+        let amount = ((1. - self.background().a) * 1.25).min(0.5);
+        ink.blend(opacity(color(0), amount))
     }
 
     /// 맵 기록과 보관함 상세에서 뒤쪽의 숫자와 글자가 섞이지 않도록 불투명도를 확보한다.
@@ -755,6 +770,25 @@ mod contrast_tests {
                 assert_eq!(
                     game.background(),
                     super::opacity(theme.colors.settings_chrome, f32::from(opacity) / 100.)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn quick_note_red_text_meets_normal_text_contrast() {
+        let theme = Theme::new(FONT_FAMILY.into(), &DisplaySettings::default());
+        for percent in 20..=100 {
+            let game = theme.for_game(percent);
+            let paper = opacity(QUICK_NOTE_BACKGROUND, game.background().a);
+            let backing = game.quick_note_backing();
+            for color in [QUICK_NOTE_TEXT, QUICK_NOTE_HINT] {
+                let ink = game.quick_note_ink(color);
+                let background = super::color(0).blend(paper).blend(backing);
+                let contrast = (luminance(background) + 0.05) / (luminance(ink) + 0.05);
+                assert!(
+                    contrast >= 4.5,
+                    "불투명도 {percent}%, {ink:?} 대비 {contrast}"
                 );
             }
         }

@@ -115,6 +115,7 @@ pub(crate) mod action {
     pub const ADD: &str = "추가";
     pub const CLEAR: &str = "비우기";
     pub const START: &str = "시작";
+    pub const BACK: &str = "뒤로";
     pub const PAUSE: &str = "일시정지";
     pub const RESUME: &str = "계속";
     pub const TURN_OFF: &str = "끄기";
@@ -212,6 +213,9 @@ pub(crate) mod status {
     pub const ON: &str = "켬";
     pub const OFF: &str = "끔";
     pub const NONE: &str = "없음";
+    pub const INPUT_STOPPED: &str = "입력 멈춤";
+    pub const STOCK_LOCKED: &str = "재고 잠김";
+    pub const REPEATING: &str = "반복";
     pub const READ_ERROR: &str = "읽기 오류";
     pub const FILE_MISSING: &str = "파일 없음";
     pub const SEARCH_UNAVAILABLE: &str = "지금은 검색어를 입력할 수 없습니다";
@@ -261,6 +265,7 @@ pub(crate) mod notice {
     pub const NEEDS_RESTART: &str = "재시작해야 바뀌는 설정이 있습니다";
     pub const GAME_SWITCH_FAILED: &str = "게임 전환을 위해 재시작하지 못했습니다";
     pub const NOT_SAVED: &str = "저장하지 못한 설정이 있습니다";
+    pub const HEX_COLOR_FORMAT: &str = "16진수 6자리 입력\n예시 00FF00";
     pub const INVALID_NOT_SAVED: &str = "오류가 있는 설정은 저장하지 않았습니다. 고치면 저장됩니다";
     pub const CONDITIONAL_LIST_UNIVERSAL: &str = "조건이 있는 목록은 범용으로 복제할 수 없습니다";
     pub const FINISH_MAP_NOTE: &str = "맵 기록에서 입력한 메모를 추가하거나 지우세요";

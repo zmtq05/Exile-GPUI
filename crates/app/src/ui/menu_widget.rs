@@ -310,16 +310,24 @@ impl Render for MenuWidget {
                         ButtonKind::Normal
                     };
                     let look = kind.look(Surface::Overlay.fills(theme));
+                    let returning = command.is_none() && !self.selecting_submenu();
+                    let title = if returning { action::BACK } else { label };
+                    let icon_size = theme.px(16., scale);
+                    let icon = if returning {
+                        widgets::icon(Icon::Left, icon_size)
+                    } else {
+                        item.icon(icon_size)
+                    };
                     let caption = div()
                         .flex()
                         .items_center()
                         .gap(theme.px(1., scale))
                         .child(
                             div()
-                                .debug_selector(move || format!("menu-label-{label}"))
-                                .child(label),
+                                .debug_selector(move || format!("menu-label-{title}"))
+                                .child(title),
                         )
-                        .when(parent_submenu.is_some(), |row| {
+                        .when(parent_submenu.is_some() && !returning, |row| {
                             row.child(
                                 widgets::icon(Icon::Forward, theme.px(10., scale))
                                     .debug_selector(move || format!("menu-chevron-{label}")),
@@ -341,10 +349,7 @@ impl Render for MenuWidget {
                         .text_size(theme.px(theme::TEXT_SUB, scale))
                         .line_height(theme.px(16., scale))
                         .whitespace_nowrap()
-                        .child(
-                            item.icon(theme.px(16., scale))
-                                .debug_selector(move || format!("menu-icon-{label}")),
-                        )
+                        .child(icon.debug_selector(move || format!("menu-icon-{label}")))
                         .child(caption)
                         .debug_selector(move || label.into());
                     slot.child(match command {
@@ -635,6 +640,7 @@ mod tests {
             cx.executor().advance_clock(HOLD_TIME);
             cx.run_until_parked();
             cx.read(|cx| assert!(view.read(cx).selecting_submenu()));
+            assert!(cx.debug_bounds("menu-label-뒤로").is_none());
             let release = if pick {
                 cx.debug_bounds("종료").unwrap().center()
             } else {

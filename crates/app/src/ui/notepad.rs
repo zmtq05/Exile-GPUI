@@ -533,6 +533,7 @@ impl Render for QuickNoteView {
         let model = self.model.read(cx);
         let draft = model.quick_draft.as_ref();
         let note = model.quick_note.clone().unwrap_or_default();
+        let backing = theme.quick_note_backing();
         div()
             .size_full()
             .overflow_hidden()
@@ -544,9 +545,22 @@ impl Render for QuickNoteView {
                 a: theme.background().a,
                 ..theme::QUICK_NOTE_BACKGROUND
             })
-            .text_color(theme::QUICK_NOTE_TEXT)
+            .text_color(theme.quick_note_ink(theme::QUICK_NOTE_TEXT))
             .text_size(theme.px(theme::TEXT_HEAD, scale))
             .px(theme.px(QUICK_NOTE_PADDING, scale))
+            .when(backing.a > 0., |panel| {
+                let inset = theme.px(QUICK_NOTE_PADDING * 0.5, scale);
+                panel.relative().child(
+                    div()
+                        .absolute()
+                        .top(inset)
+                        .bottom(inset)
+                        .left(inset)
+                        .right(inset)
+                        .rounded(theme.radius(theme::Radius::Control, scale))
+                        .bg(backing),
+                )
+            })
             .map(|panel| match draft {
                 Some(draft) => panel.child(quick_draft(draft, theme, scale)),
                 None => panel
@@ -563,12 +577,17 @@ fn quick_draft(draft: &QuickDraft, theme: &Theme, scale: f32) -> Div {
     let draft = &draft.text;
     let text = draft.text();
     let language = if draft.is_latin() { "A" } else { "한" };
+    let status = if typing {
+        language
+    } else {
+        crate::copy::status::INPUT_STOPPED
+    };
     let caret = div()
         .flex_shrink_0()
         .when(!text.is_empty(), |caret| caret.ml(theme.px(3., scale)))
         .w(theme::px(1., scale))
         .h(theme.px(16., scale))
-        .bg(theme::QUICK_NOTE_TEXT)
+        .bg(theme.quick_note_ink(theme::QUICK_NOTE_TEXT))
         .debug_selector(|| "quick-draft-caret".into());
     div()
         .size_full()
@@ -579,10 +598,15 @@ fn quick_draft(draft: &QuickDraft, theme: &Theme, scale: f32) -> Div {
         .child(
             div()
                 .flex_shrink_0()
-                .w(theme.px(18., scale))
+                .when(typing, |label| label.w(theme.px(18., scale)))
+                .when(!typing, |label| {
+                    label
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .debug_selector(move || format!("quick-draft-stopped:{status}"))
+                })
                 .text_size(theme.px(theme::TEXT_SUB, scale))
-                .text_color(theme::QUICK_NOTE_HINT)
-                .child(language),
+                .text_color(theme.quick_note_ink(theme::QUICK_NOTE_HINT))
+                .child(status),
         )
         .child(
             div()
@@ -615,7 +639,7 @@ fn quick_draft(draft: &QuickDraft, theme: &Theme, scale: f32) -> Div {
                             theme,
                             scale,
                         )
-                        .text_color(theme::QUICK_NOTE_HINT)
+                        .text_color(theme.quick_note_ink(theme::QUICK_NOTE_HINT))
                         .debug_selector(|| "quick-draft-hint".into()),
                     )
                 })),
@@ -682,7 +706,7 @@ const DRAFT_CELLS: [DraftCell; 5] = [
     DraftCell::Secs,
 ];
 
-/// 단추에서 잘린 타이머 이름 전체.
+/// 단추나 실행 중인 행에서 잘린 타이머 이름 전체.
 struct TimerHint(SharedString);
 
 impl Render for TimerHint {
@@ -1063,13 +1087,17 @@ impl Render for AlarmView {
                 ),
             };
             let paused = matches!(reading, Reading::Paused(_));
-            let mut label = alarm.label.clone();
-            if matches!(alarm.kind, AlarmKind::Countdown { repeat: true, .. }) {
-                label.push_str(" | 반복");
-            }
-            if paused {
-                label.push_str(" | 일시정지");
-            }
+            let repeating = matches!(alarm.kind, AlarmKind::Countdown { repeat: true, .. });
+            let label: SharedString = alarm.label.clone().into();
+            let state = |label: &'static str, color| {
+                let fill = theme.tint(color, 0.08);
+                let ink = theme.fg_on(theme.over_white().blend(fill), color);
+                widgets::ledger_tag(label, ink, theme, scale)
+                    .debug_selector(move || format!("alarm-state-{id}:{label}"))
+                    .rounded(theme.radius(theme::Radius::Key, scale))
+                    .bg(fill)
+                    .px(theme.px(4., scale))
+            };
             let pausable = paused || matches!(reading, Reading::Remaining(_));
             let stop_label = if pausable {
                 action::CANCEL
@@ -1091,13 +1119,28 @@ impl Render for AlarmView {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .truncate()
-                        .text_color(theme.colors.muted_text)
-                        .debug_selector({
-                            let label = label.clone();
-                            move || format!("alarm-label-{id}:{label}")
+                        .flex()
+                        .items_center()
+                        .gap(theme.px(4., scale))
+                        .child(
+                            div()
+                                .id(("alarm-name", id as usize))
+                                .min_w_0()
+                                .truncate()
+                                .text_color(theme.colors.muted_text)
+                                .debug_selector(|| format!("alarm-label-{id}:{label}"))
+                                .child(label.clone())
+                                .tooltip(move |_, cx| cx.new(|_| TimerHint(label.clone())).into()),
+                        )
+                        .when(repeating, |row| {
+                            row.child(state(
+                                crate::copy::status::REPEATING,
+                                theme.colors.muted_text,
+                            ))
                         })
-                        .child(label),
+                        .when(paused, |row| {
+                            row.child(state(action::PAUSE, theme.colors.info_text))
+                        }),
                 )
                 .child(
                     div()

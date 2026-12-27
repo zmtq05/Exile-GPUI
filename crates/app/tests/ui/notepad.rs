@@ -382,10 +382,8 @@ fn alarm_window_builds_custom_repeating_countdowns_and_stopwatches() {
         assert_eq!(watch.kind, AlarmKind::Stopwatch);
         assert_eq!(watch.label, "스톱워치");
     });
-    assert!(
-        cx.debug_bounds("alarm-label-1:1분 21초 알람 | 반복")
-            .is_some()
-    );
+    assert!(cx.debug_bounds("alarm-label-1:1분 21초 알람").is_some());
+    assert!(cx.debug_bounds("alarm-state-1:반복").is_some());
 
     // 00:59에서 1초를 올리면 01:00으로 받아올림하고, 다시 내리면 00:59로 돌아온다.
     for _ in 0..5 {
@@ -478,6 +476,43 @@ fn the_wheel_steps_only_the_digit_under_the_cursor() {
 }
 
 #[test]
+fn long_alarm_names_leave_both_states_visible_after_pausing() {
+    use exile_core::notepad::AlarmKind;
+
+    let mut app = app();
+    let model = app.new(|_| {
+        let mut model = QolModel::default();
+        model
+            .clock
+            .restart(
+                std::time::Instant::now(),
+                AlarmKind::Countdown {
+                    total_secs: 300,
+                    repeat: true,
+                },
+                "보스 패턴 쿨타임 확인용 아주 긴 타이머01".into(),
+            )
+            .unwrap();
+        model
+    });
+    let (_, cx) = app.add_window_view(move |_, cx| AlarmView::new(model, cx));
+    cx.simulate_resize(size(px(420.), px(360.)));
+    cx.run_until_parked();
+    let pause = cx.debug_bounds("alarm-pause-1").unwrap().center();
+    cx.simulate_click(pause, Modifiers::default());
+    cx.run_until_parked();
+    let name = cx
+        .debug_bounds("alarm-label-1:보스 패턴 쿨타임 확인용 아주 긴 타이머01")
+        .unwrap();
+    let repeat = cx.debug_bounds("alarm-state-1:반복").unwrap();
+    let paused = cx.debug_bounds("alarm-state-1:일시정지").unwrap();
+    assert!(name.size.width > px(0.) && name.right() <= repeat.left());
+    assert!(repeat.right() <= paused.left());
+    assert!(paused.right() <= cx.debug_bounds("alarm-pause-1").unwrap().left());
+    assert!(cx.debug_bounds("alarm-cancel-1").unwrap().right() <= px(420.));
+}
+
+#[test]
 fn a_running_countdown_pauses_and_resumes_from_its_row() {
     use exile_core::notepad::Reading;
 
@@ -505,12 +540,11 @@ fn a_running_countdown_pauses_and_resumes_from_its_row() {
     assert!(cx.debug_bounds("alarm-pause-2").is_none());
     click(cx, "alarm-pause-1");
     assert!(paused(cx));
-    assert!(
-        cx.debug_bounds("alarm-label-1:5분 알람 | 일시정지")
-            .is_some()
-    );
+    assert!(cx.debug_bounds("alarm-label-1:5분 알람").is_some());
+    assert!(cx.debug_bounds("alarm-state-1:일시정지").is_some());
     click(cx, "alarm-pause-1");
     assert!(!paused(cx));
+    assert!(cx.debug_bounds("alarm-state-1:일시정지").is_none());
     assert!(cx.debug_bounds("alarm-label-1:5분 알람").is_some());
     click(cx, "alarm-pause-1");
     click(cx, "alarm-cancel-1");
@@ -1026,6 +1060,8 @@ fn a_stopped_quick_note_keeps_its_draft_and_takes_no_keys() {
         }
         assert!(cx.debug_bounds("quick-draft:한:퐅").is_some());
         assert!(cx.debug_bounds("quick-draft-caret").is_none());
+        let stopped = cx.debug_bounds("quick-draft-stopped:입력 멈춤").unwrap();
+        assert!(stopped.right() <= cx.debug_bounds("quick-draft-text").unwrap().left());
         // 전경을 거듭 잃어도 글은 그대로다.
         assert!(!edit(cx, &QolModel::stop_quick_draft));
         assert!(cx.debug_bounds("quick-draft:한:퐅").is_some());
@@ -1033,6 +1069,8 @@ fn a_stopped_quick_note_keeps_its_draft_and_takes_no_keys() {
         edit(cx, &QolModel::toggle_quick_draft);
         let second = id(cx).unwrap();
         assert_ne!(first, second);
+        assert!(cx.debug_bounds("quick-draft-stopped:입력 멈춤").is_none());
+        assert!(cx.debug_bounds("quick-draft-caret").is_some());
         edit(cx, &|model| {
             model.type_quick_note(second, TextKey::Char('k'))
         });

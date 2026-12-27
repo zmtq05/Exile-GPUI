@@ -678,22 +678,25 @@ impl Render for MapInfoView {
                 )
             });
 
-        let hint_row = widgets::input_hint(
-            Some("커서를 둔 모드"),
-            &[
-                (&[HintInput::Key("1")], status::RISK_CRITICAL),
-                (&[HintInput::Key("2")], status::RISK_WARN),
-                (&[HintInput::Key("3")], status::RISK_INFO),
-                (&[HintInput::Key("4")], status::RISK_SAFE),
-                (&[HintInput::Mouse(MousePart::Right)], "기본값"),
-            ],
-            theme,
-            scale,
-        )
-        .flex_shrink_0()
-        .h(theme.px(28., scale))
-        .gap(theme.px(7., scale))
-        .debug_selector(|| "map-info-rank-hint".into());
+        let can_rank = !listed_mods.is_empty();
+        let hint_row = || {
+            widgets::input_hint(
+                Some("커서를 둔 모드"),
+                &[
+                    (&[HintInput::Key("1")], status::RISK_CRITICAL),
+                    (&[HintInput::Key("2")], status::RISK_WARN),
+                    (&[HintInput::Key("3")], status::RISK_INFO),
+                    (&[HintInput::Key("4")], status::RISK_SAFE),
+                    (&[HintInput::Mouse(MousePart::Right)], "기본값"),
+                ],
+                theme,
+                scale,
+            )
+            .flex_shrink_0()
+            .h(theme.px(28., scale))
+            .gap(theme.px(7., scale))
+            .debug_selector(|| "map-info-rank-hint".into())
+        };
         let metrics_row = div()
             .flex()
             .flex_shrink_0()
@@ -742,24 +745,20 @@ impl Render for MapInfoView {
                                     }),
                                 )
                         }));
-                widgets::OverlayBody::Scroll(
-                    widgets::OverlayScroll::new(
-                        list,
-                        &self.scroll,
-                        "map-info",
-                        widgets::OverlayScrollbar::InGutter,
-                    )
-                    .top(top)
-                    .bottom(hint_row)
-                    .padding(14., 0., 0.),
+                let mut scroll = widgets::OverlayScroll::new(
+                    list,
+                    &self.scroll,
+                    "map-info",
+                    widgets::OverlayScrollbar::InGutter,
                 )
+                .top(top)
+                .padding(14., 0., 0.);
+                if can_rank {
+                    scroll = scroll.bottom(hint_row());
+                }
+                widgets::OverlayBody::Scroll(scroll)
             } else {
-                widgets::OverlayBody::Fixed(
-                    top.flex_1()
-                        .min_h_0()
-                        .px(theme.px(14., scale))
-                        .child(hint_row),
-                )
+                widgets::OverlayBody::Fixed(top.flex_1().min_h_0().px(theme.px(14., scale)))
             };
 
         let footer = widgets::OverlayFooter::row(theme, scale, |footer| {
