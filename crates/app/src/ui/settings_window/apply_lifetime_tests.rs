@@ -1982,6 +1982,58 @@ fn ready_datapack(model: &mut SettingsStore, cx: &mut gpui::Context<SettingsStor
 }
 
 #[gpui::test]
+fn pack_waits_for_the_app_with_one_cancel_button(app: &mut TestAppContext) {
+    let (path, settings, session) = setup(app, "queued-pack", |_| Ok(()));
+    let (control, cancelled) = UpdateControl::new();
+    settings.update(app, |model, _| {
+        model.track_updates(Arc::new(control));
+        model.set_datapack_state(UpdateState::Checking);
+        model.set_app_state(AppUpdateState::Downloading {
+            received: 6 << 20,
+            total: 14 << 20,
+        });
+    });
+    let handle = open_window(app, &settings, &session);
+    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    cx.simulate_resize(size(px(780.), px(980.)));
+    cx.run_until_parked();
+    let pack_cancel = "settings-datapack-update-cancel";
+    let app_cancel = "settings-app-update-cancel";
+    assert!(cx.debug_bounds(pack_cancel).is_none());
+    let pack = cx.debug_bounds("settings-datapack-update-status").unwrap();
+    cx.simulate_mouse_move(pack.center(), None, Modifiers::default());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("settings-field-message-tooltip:대기 중 · 앱 업데이트 후 확인")
+            .is_some()
+    );
+    click(cx, app_cancel);
+    assert!(cancelled.requested());
+
+    settings.update(cx, |model, cx| {
+        model.track_updates(Arc::new(UpdateControl::new().0));
+        model.set_app_state(AppUpdateState::UpToDate);
+        model.set_datapack_state(UpdateState::Checking);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds(app_cancel).is_none());
+    assert!(cx.debug_bounds(pack_cancel).is_some());
+    settings.update(cx, |model, cx| {
+        model.set_app_state(AppUpdateState::Ready {
+            version: "0.2.0".into(),
+        });
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("settings-app-update-restart").is_none());
+    assert!(cx.debug_bounds(pack_cancel).is_some());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[gpui::test]
 fn app_and_pack_updates_share_one_restart_button(app: &mut TestAppContext) {
     static RESTARTS: AtomicUsize = AtomicUsize::new(0);
     let (path, settings, session) = setup(app, "app-update", |_| {
