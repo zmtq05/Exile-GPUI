@@ -3,7 +3,7 @@ use std::fmt::Write;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::thread;
 
 use serde::de::DeserializeOwned;
@@ -166,6 +166,7 @@ pub(crate) struct Indexes {
     /// 소문자로 바꾼 영어 이름 → 한국어 이름. 같은 이름이 여럿이면 ID가 앞선 것이다.
     /// 창고 시세만 쓰므로 처음 찾을 때 만든다.
     ko_by_en: OnceLock<HashMap<String, String>>,
+    pub(crate) rune_names: OnceLock<Arc<crate::rune_ninja::PriceNames>>,
     bases_by_class: HashMap<ItemClassId, ClassBases>,
     pub(crate) emotion_tier_by_en: BTreeMap<String, usize>,
     unique_index_by_ko: BTreeMap<String, usize>,
@@ -272,6 +273,7 @@ impl Indexes {
         Self {
             base_by_ko,
             ko_by_en: OnceLock::new(),
+            rune_names: OnceLock::new(),
             bases_by_class,
             emotion_tier_by_en,
             unique_index_by_ko,

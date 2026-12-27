@@ -12,7 +12,7 @@ pub use self::{
 };
 pub use crate::search_strings::{RUNESHAPING_CONTROLLER_ID, RUNESHAPING_ID};
 use crate::{
-    datapack::{DataPack, Items},
+    datapack::{DataPack, Items, Names},
     detect::Image,
     geometry::{PhysicalPoint, PhysicalRect, pillarbox_offset},
     stash_ninja::GroupId,
@@ -20,9 +20,9 @@ use crate::{
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fmt,
-    sync::LazyLock,
+    sync::{Arc, LazyLock},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -622,19 +622,77 @@ fn normalize(name: &str) -> String {
 fn compact(name: &str) -> String {
     name.replace([' ', '\''], "")
 }
+
+/// 룬형성 시세를 처음 볼 때 만든다. 리그와 시세가 바뀌어도 팩의 이름은 같다.
+#[derive(Debug)]
+pub(crate) struct PriceNames {
+    known: Arc<HashSet<String>>,
+    aliases: HashMap<String, Vec<String>>,
+}
+
+impl PriceNames {
+    fn for_pack(pack: &DataPack) -> &Self {
+        pack.indexes()
+            .rune_names
+            .get_or_init(|| Arc::new(Self::build(&pack.items, &pack.names)))
+    }
+
+    fn build(items: &Items, names: &Names) -> Self {
+        let count = items.bases.len() + items.uniques.len();
+        let mut known = HashSet::with_capacity(2 * (count + names.gems.len()) + 1);
+        let mut aliases = HashMap::with_capacity(count);
+        let mut record = |name: &str| {
+            let name = normalize(name);
+            let key = compact(&name);
+            if !key.is_empty() {
+                known.insert(key);
+            }
+            name
+        };
+        for (en, ko) in items
+            .bases
+            .values()
+            .map(|i| (&i.en, &i.ko))
+            .chain(items.uniques.iter().map(|i| (&i.en, &i.ko)))
+        {
+            let en = record(en);
+            let ko = record(ko);
+            if !ko.is_empty() {
+                aliases
+                    .entry(en)
+                    .or_insert_with(|| Vec::with_capacity(1))
+                    .push(ko);
+            }
+        }
+        // 젬은 이름만 등록한다. 영어 시세를 한국어 이름에 연결하는 건 아이템뿐이다.
+        for gem in names.gems.values() {
+            record(&gem.en);
+            record(&gem.ko);
+        }
+        record(DISINTEGRATION);
+        Self {
+            known: Arc::new(known),
+            aliases,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct PriceIndex {
     exact: BTreeMap<String, (f64, bool)>,
     compact: BTreeMap<String, Option<String>>,
     /// 시세가 없어도 게임 데이터에 있는 이름.
-    known: HashSet<String>,
+    known: Arc<HashSet<String>>,
     /// 잘못 읽은 글자와 견줄 이름.
     candidates: Vec<Candidate>,
 }
 impl PriceIndex {
     /// `prices`는 영어 이름마다 엑잘티드 오브로 적은 시세다.
     pub fn new(prices: &BTreeMap<String, f64>, pack: &DataPack) -> Self {
-        Self::from_items(prices, &pack.items).with_gems(pack)
+        Self::build(
+            prices.iter().map(|(name, value)| (name, *value, false)),
+            PriceNames::for_pack(pack),
+        )
     }
 
     pub fn from_quotes(
@@ -646,54 +704,31 @@ impl PriceIndex {
             prices
                 .iter()
                 .map(|(name, q)| (name, q.value, now >= q.expires)),
-            &pack.items,
+            PriceNames::for_pack(pack),
         )
-        .with_gems(pack)
     }
 
-    fn with_gems(mut self, pack: &DataPack) -> Self {
-        for gem in pack.names.gems.values() {
-            self.know(&gem.en);
-            self.know(&gem.ko);
-        }
-        self
-    }
-    fn know(&mut self, name: &str) {
-        let key = compact(&normalize(name));
-        if !key.is_empty() {
-            self.known.insert(key);
-        }
-    }
     pub fn knows(&self, name: &str) -> bool {
         self.known.contains(&compact(&normalize(name)))
     }
+    #[cfg(test)]
     fn from_items(prices: &BTreeMap<String, f64>, items: &Items) -> Self {
         Self::build(
             prices.iter().map(|(name, value)| (name, *value, false)),
-            items,
+            &PriceNames::build(items, &Names::default()),
         )
     }
-    fn build<'a>(prices: impl Iterator<Item = (&'a String, f64, bool)>, items: &Items) -> Self {
-        let mut index = Self::default();
-        let mut aliases: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for (en, ko) in items
-            .bases
-            .values()
-            .map(|i| (&i.en, &i.ko))
-            .chain(items.uniques.iter().map(|i| (&i.en, &i.ko)))
-        {
-            index.know(en);
-            index.know(ko);
-            if !ko.trim().is_empty() {
-                aliases
-                    .entry(normalize(en))
-                    .or_default()
-                    .push(normalize(ko));
-            }
-        }
+    fn build<'a>(
+        prices: impl Iterator<Item = (&'a String, f64, bool)>,
+        names: &PriceNames,
+    ) -> Self {
+        let mut index = Self {
+            known: Arc::clone(&names.known),
+            ..Self::default()
+        };
         for (name, price, stale) in prices {
             let en = normalize(name);
-            for key in std::iter::once(&en).chain(aliases.get(&en).into_iter().flatten()) {
+            for key in std::iter::once(&en).chain(names.aliases.get(&en).into_iter().flatten()) {
                 index.exact.insert(key.clone(), (price, stale));
                 index
                     .compact
@@ -706,22 +741,30 @@ impl PriceIndex {
                     .or_insert_with(|| Some(en.clone()));
             }
         }
-        index.know(DISINTEGRATION);
+        // 목록의 이름이 먼저 오므로 같은 이름은 목록의 것이 남는다.
+        let mut seen = HashSet::with_capacity(index.exact.len());
         index.candidates = listed_rewards()
             // 이름이 겹쳐 교정 규칙으로 알아보는 보상이라 목록에는 없다.
             .chain([WARDING_KO])
             .map(|name| (name, true))
             .chain(index.exact.keys().map(|name| (name.as_str(), false)))
-            .map(|(name, listed)| Candidate {
-                name: name.to_owned(),
-                key: compact(&normalize(name)),
-                strokes: Strokes::new(name),
-                listed,
+            .filter_map(|(name, listed)| {
+                let key = if listed {
+                    compact(&normalize(name))
+                } else {
+                    compact(name)
+                };
+                if !seen.insert(key.clone()) {
+                    return None;
+                }
+                Some(Candidate {
+                    name: name.to_owned(),
+                    key,
+                    strokes: Strokes::new(name),
+                    listed,
+                })
             })
             .collect();
-        // 목록의 이름이 먼저 오므로 같은 이름은 목록의 것이 남는다.
-        let mut seen = HashSet::new();
-        index.candidates.retain(|c| seen.insert(c.key.clone()));
         index
     }
     /// 시세나 게임 데이터에 있거나, 거래소에 없는 줄 아는 보상.
@@ -1604,6 +1647,65 @@ mod tests {
                 assert_eq!((row.display_price.as_str(), row.highlight), expected);
             }
         }
+    }
+    fn price_pack(items: &[(&str, &str)]) -> DataPack {
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/datapack-mini");
+        let mut pack = DataPack::load(&dir, crate::game::Game::Poe1).unwrap();
+        pack.items.uniques = items
+            .iter()
+            .map(|&(en, ko)| crate::datapack::NameEntry {
+                en: en.into(),
+                ko: ko.into(),
+            })
+            .collect();
+        pack
+    }
+
+    #[test]
+    fn changing_the_pack_rebuilds_reward_names_but_expiry_only_changes_prices() {
+        let pack = price_pack(&[("Wolf’s\tRune", "시험  룬")]);
+        let quote = crate::stash_ninja::RuneQuote {
+            value: 2.,
+            expires: 10,
+        };
+        let quotes = [("Wolf's Rune".into(), quote)].into();
+        let fresh = PriceIndex::from_quotes(&quotes, &pack, 9);
+        let expired = PriceIndex::from_quotes(&quotes, &pack, 10);
+        assert!(Arc::ptr_eq(&fresh.known, &expired.known));
+        assert_eq!(fresh.quote("시험룬"), Some((2., false)));
+        assert_eq!(expired.quote("시험 룬"), Some((2., true)));
+        assert!(fresh.knows("화염구"));
+
+        let mut edited = pack.clone();
+        edited.items.uniques[0].ko = "새 이름".into();
+        edited.names.gems.clear();
+        let rebuilt = PriceIndex::new(&[("Wolf's Rune".into(), 5.)].into(), &edited);
+        assert_eq!(rebuilt.lookup("새 이름"), Some(5.));
+        assert_eq!(rebuilt.lookup("시험룬"), None);
+        assert!(!rebuilt.knows("화염구"));
+        let original = PriceIndex::from_quotes(&quotes, &pack, 9);
+        assert_eq!(original.lookup("시험룬"), Some(2.));
+        assert!(!original.knows("새 이름"));
+    }
+    #[test]
+    fn compact_alias_collisions_depend_on_the_current_quotes() {
+        let pack = price_pack(&[
+            ("First", "시험용 룬"),
+            ("First", "다른 이름"),
+            ("Second", "시험 용룬"),
+        ]);
+        let mut prices = BTreeMap::from([("First".to_owned(), 1.), ("Second".to_owned(), 2.)]);
+        let both = PriceIndex::new(&prices, &pack);
+        assert_eq!(both.lookup("시험용 룬"), Some(1.));
+        assert_eq!(both.lookup("다른 이름"), Some(1.));
+        assert_eq!(both.lookup("시험 용룬"), Some(2.));
+        assert_eq!(both.lookup("시험용룬"), None);
+        prices.remove("Second");
+        let first = PriceIndex::new(&prices, &pack);
+        assert_eq!(first.lookup("시험용룬"), Some(1.));
+        assert!(first.knows("Second"));
+        assert_eq!(first.lookup("Second"), None);
     }
     #[test]
     fn prices() {
