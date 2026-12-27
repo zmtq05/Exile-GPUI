@@ -843,3 +843,22 @@ fn a_newer_pack_title_carries_the_caution_icon(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("notice-icon:warning").is_some());
     assert!(cx.debug_bounds("notice-icon:error").is_none());
 }
+
+#[gpui::test]
+async fn missing_settings_folder_shows_an_error_in_place_until_retry(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let (task, attempts) = start(cx, &home.path().join("missing"));
+    let (_, events) = attempts.next(cx);
+    events
+        .try_send(failure("데이터 팩을 읽지 못했습니다"))
+        .unwrap();
+    click(cx, "startup-folder");
+    assert!(shows(cx, "startup-link-failed"));
+    assert!(shows(cx, "startup-body-text"));
+    click(cx, "startup-retry");
+    let (_, events) = attempts.next(cx);
+    assert!(!shows(cx, "startup-link-failed"));
+    click(cx, "startup-close");
+    drop(events);
+    assert!(task.await.unwrap().is_none());
+}

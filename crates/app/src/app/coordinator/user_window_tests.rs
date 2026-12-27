@@ -159,6 +159,8 @@ pub(super) fn coordinator(app: &mut TestAppContext) -> Coordinator {
         dirs,
         shown: Default::default(),
         settings_door: SettingsDoor::new(),
+        settings_folder_task: Task::ready(()),
+        map_runs_folder_task: Task::ready(()),
         health: AttachmentHealth::default(),
         schedule: TickSchedule {
             next_fullscreen_check: now,

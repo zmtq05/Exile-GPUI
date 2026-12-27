@@ -260,6 +260,12 @@ pub(crate) mod notice {
     pub const CALIBRATION_NEEDS_LIST: &str = "목록을 켜야 보정 가능";
     pub const CAPTURE_FAILED: &str =
         "게임 화면을 캡처하지 못했습니다. 게임 창을 활성화하고 다시 시도하세요";
+    pub const SETTINGS_FOLDER_OPEN_FAILED: &str =
+        "설정 폴더를 열지 못했습니다. 폴더 접근 권한을 확인하세요.";
+    pub const MAP_FOLDER_OPEN_FAILED: &str =
+        "맵 기록 폴더를 열지 못했습니다. 폴더 접근 권한을 확인하세요.";
+    pub const RELEASES_OPEN_FAILED: &str =
+        "릴리스 페이지를 열지 못했습니다. 기본 브라우저 설정을 확인하세요.";
     pub const SETTINGS_OPEN_FAILED: &str = "설정 창을 열지 못했습니다. 다시 시도하세요";
     pub const SETTINGS_UPDATE_PAUSED: &str =
         "설정을 읽지 못해 데이터 팩 갱신을 보류했습니다. settings.toml을 고친 뒤 다시 시도하세요";

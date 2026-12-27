@@ -2,10 +2,10 @@ use std::time::Instant;
 
 use exile_core::settings::MapTrackerSettings;
 use exile_platform::{
-    instance::{open_folder, reveal_file_or_folder},
+    instance::{message_box, open_folder, reveal_file_or_folder},
     keys::last_input_age,
 };
-use gpui::AsyncApp;
+use gpui::{AsyncApp, Task};
 
 use super::{
     Coordinator, LOG_TARGET,
@@ -18,7 +18,7 @@ use crate::{
         windows::calibration_notice,
     },
     copy::notice,
-    session::{NoticeLevel, UiNotice},
+    session::NoticeLevel,
     tray::{Tray, TrayCommand, TrayFacts, TrayState},
     ui::settings_window::SettingsSection,
 };
@@ -41,6 +41,22 @@ fn cancel_map_tracker_open_for_pause<W>(
         slot.cancel_queued();
     }
     hidden
+}
+
+fn open_tray_folder(
+    cx: &AsyncApp,
+    task: &mut Task<()>,
+    open: impl FnOnce() -> Result<(), String> + Send + 'static,
+    show_failure: impl Future<Output = ()> + Send + 'static,
+) {
+    if !task.is_ready() {
+        return;
+    }
+    *task = cx.background_executor().spawn(async move {
+        if open().is_err() {
+            show_failure.await;
+        }
+    });
 }
 
 impl Coordinator {
@@ -148,22 +164,23 @@ impl Coordinator {
                 self.open_settings(cx, self.settings_door.last_section(), None);
             }
             TrayCommand::OpenSettingsFolder => {
-                if open_folder(&self.dirs.home).is_err() {
-                    self.windows.notices.push(UiNotice::new(
-                        "open-folder",
-                        "설정 폴더를 열지 못했습니다",
-                        NoticeLevel::Error,
-                    ));
-                }
+                let home = self.dirs.home.clone();
+                open_tray_folder(
+                    cx,
+                    &mut self.settings_folder_task,
+                    move || open_folder(&home),
+                    async { message_box(notice::SETTINGS_FOLDER_OPEN_FAILED) },
+                );
             }
             TrayCommand::OpenMapRunsFolder => {
-                if reveal_file_or_folder(&self.map.runs_file, &self.dirs.game_home).is_err() {
-                    self.windows.notices.push(UiNotice::new(
-                        "open-map-folder",
-                        "맵 기록 폴더를 열지 못했습니다",
-                        NoticeLevel::Error,
-                    ));
-                }
+                let file = self.map.runs_file.clone();
+                let fallback = self.dirs.game_home.clone();
+                open_tray_folder(
+                    cx,
+                    &mut self.map_runs_folder_task,
+                    move || reveal_file_or_folder(&file, &fallback),
+                    async { message_box(notice::MAP_FOLDER_OPEN_FAILED) },
+                );
             }
             TrayCommand::Calibrate => {
                 if self.attached.is_none() {
@@ -281,6 +298,37 @@ impl Coordinator {
 mod tests {
     use super::*;
     use crate::tray::OverlayMenuState;
+
+    #[gpui::test]
+    fn tray_folder_ignores_repeats_until_dialog_closes(cx: &mut gpui::TestAppContext) {
+        let mut settings = Task::ready(());
+        let mut maps = Task::ready(());
+        let (shown, dialogs) = async_channel::unbounded();
+        let (close, closed) = async_channel::unbounded();
+        let click = |task: &mut Task<()>| {
+            let shown = shown.clone();
+            let closed = closed.clone();
+            open_tray_folder(&cx.to_async(), task, || Err(String::new()), async move {
+                shown.try_send(()).unwrap();
+                closed.recv().await.unwrap();
+            });
+        };
+
+        click(&mut settings);
+        cx.run_until_parked();
+        assert_eq!(dialogs.len(), 1);
+        click(&mut settings);
+        click(&mut maps);
+        cx.run_until_parked();
+        assert_eq!(dialogs.len(), 2);
+
+        close.try_send(()).unwrap();
+        close.try_send(()).unwrap();
+        cx.run_until_parked();
+        click(&mut settings);
+        cx.run_until_parked();
+        assert_eq!(dialogs.len(), 3);
+    }
 
     #[test]
     fn queued_tray_open_can_be_canceled_without_probing_foreground() {

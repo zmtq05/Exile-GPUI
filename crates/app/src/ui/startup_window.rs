@@ -38,11 +38,18 @@ pub enum StartupState {
     },
 }
 
+enum LinkState {
+    Idle,
+    Opening,
+    Failed(&'static str),
+}
+
 pub struct StartupWindow {
     game: Game,
     state: StartupState,
     /// 상태를 바꿀 때마다 늘어난다. 그리기 전에 이전 프레임에서 눌린 버튼을 가려낸다.
     screen: u64,
+    link: LinkState,
     inputs: async_channel::Sender<StartupInput>,
     scroll: ScrollHandle,
 }
@@ -66,6 +73,7 @@ impl StartupWindow {
             game,
             state,
             screen: 0,
+            link: LinkState::Idle,
             inputs,
             scroll: ScrollHandle::new(),
         }
@@ -73,8 +81,36 @@ impl StartupWindow {
 
     pub(crate) fn set_state(&mut self, state: StartupState, cx: &mut Context<Self>) {
         self.state = state;
+        self.link = LinkState::Idle;
         self.screen += 1;
         cx.notify();
+    }
+
+    pub(crate) fn open_link(
+        &self,
+        failure: &'static str,
+        open: impl FnOnce() -> Result<(), String> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let screen = self.screen;
+        let opened = cx
+            .background_executor()
+            .spawn(async move { open().is_ok() });
+        cx.spawn(async move |view, cx| {
+            let result = if opened.await {
+                LinkState::Idle
+            } else {
+                log::warn!("{failure}");
+                LinkState::Failed(failure)
+            };
+            let _ = view.update(cx, |view, cx| {
+                if view.screen == screen {
+                    view.link = result;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     fn input_button(
@@ -87,13 +123,20 @@ impl StartupWindow {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         // GPUI는 ID가 같은 버튼의 누른 상태를 다음 프레임으로 넘긴다. 화면마다 ID를 바꿔 끊는다.
+        let link = matches!(input, StartupInput::OpenFolder | StartupInput::OpenReleases);
+        let enabled = !link || !matches!(self.link, LinkState::Opening);
+        let kind = if enabled { kind } else { ButtonKind::Disabled };
         button(label, kind, cx.global::<Theme>(), scale)
             .debug_selector(move || id.into())
-            .pressable((id, self.screen), true, {
+            .pressable((id, self.screen), enabled, {
                 let drawn = self.screen;
-                cx.listener(move |view, _, _, _| {
-                    if view.screen == drawn {
-                        let _ = view.inputs.try_send(input);
+                cx.listener(move |view, _, _, cx| {
+                    if view.screen != drawn || (link && matches!(view.link, LinkState::Opening)) {
+                        return;
+                    }
+                    if view.inputs.try_send(input).is_ok() && link {
+                        view.link = LinkState::Opening;
+                        cx.notify();
                     }
                 })
             })
@@ -185,22 +228,101 @@ impl Render for StartupWindow {
                     .children(buttons)
             })
         });
-        overlay_panel(
-            title,
-            OverlayBody::Scroll(OverlayScroll::new(
-                body,
-                &self.scroll,
-                "startup",
-                OverlayScrollbar::Overlay,
-            )),
-            footer,
-            theme,
-            scale,
-        )
-        .size_full()
-        // 둥근 패널 안쪽만 오버레이 불투명도와 관계없이 불투명하게 칠한다.
-        .bg(theme.colors.background)
+        let body = OverlayScroll::new(body, &self.scroll, "startup", OverlayScrollbar::Overlay);
+        let body = match self.link {
+            LinkState::Idle => body,
+            LinkState::Opening => body.bottom(
+                sentence("여는 중…")
+                    .px(padding)
+                    .pb(theme.px(GAP, scale))
+                    .text_color(theme.colors.muted_text)
+                    .debug_selector(|| "startup-link-pending".into()),
+            ),
+            LinkState::Failed(reason) => body.bottom(
+                div().px(padding).pb(theme.px(GAP, scale)).child(
+                    super::widgets::settings_notice(NoticeLevel::Error, reason, theme, scale)
+                        .debug_selector(|| "startup-link-failed".into()),
+                ),
+            ),
+        };
+        overlay_panel(title, OverlayBody::Scroll(body), footer, theme, scale)
+            .size_full()
+            // 둥근 패널 안쪽만 오버레이 불투명도와 관계없이 불투명하게 칠한다.
+            .bg(theme.colors.background)
     }
+}
+
+#[cfg(test)]
+#[gpui::test]
+fn waiting_for_a_recovery_link_keeps_retry_available_without_reopening_it(
+    cx: &mut gpui::TestAppContext,
+) {
+    install_test_theme(cx, FONT_FAMILY, 14);
+    let (sender, inputs) = async_channel::unbounded();
+    let (view, cx) = cx.add_window_view(|_, _| {
+        StartupWindow::new(
+            Game::Poe1,
+            StartupState::Failed {
+                message: "데이터 팩을 읽지 못했습니다".into(),
+                needs_newer_app: true,
+            },
+            sender,
+        )
+    });
+    for link in ["startup-folder", "startup-releases"] {
+        let center = cx.debug_bounds(link).unwrap().center();
+        cx.simulate_click(center, gpui::Modifiers::default());
+        cx.run_until_parked();
+    }
+    assert_eq!(inputs.try_recv(), Ok(StartupInput::OpenFolder));
+    assert!(inputs.is_empty());
+    assert!(cx.debug_bounds("startup-link-pending").is_some());
+    let retry = cx.debug_bounds("startup-retry").unwrap().center();
+    cx.simulate_click(retry, gpui::Modifiers::default());
+    assert_eq!(inputs.try_recv(), Ok(StartupInput::Retry));
+    view.update(cx, |view, cx| {
+        view.set_state(
+            StartupState::Working {
+                text: "데이터 팩을 읽는 중".into(),
+                progress: None,
+                can_cancel: true,
+            },
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("startup-link-pending").is_none());
+}
+
+#[cfg(test)]
+#[gpui::test]
+fn only_failed_links_on_the_current_screen_show_a_recovery_notice(cx: &mut gpui::TestAppContext) {
+    install_test_theme(cx, FONT_FAMILY, 14);
+    let state = StartupState::Failed {
+        message: "앱을 최신 버전으로 업데이트하세요".into(),
+        needs_newer_app: true,
+    };
+    let (view, cx) = cx.add_window_view(|_, _| {
+        StartupWindow::new(Game::Poe1, state.clone(), async_channel::unbounded().0)
+    });
+    let message = copy::notice::RELEASES_OPEN_FAILED;
+    view.update(cx, |view, cx| {
+        view.open_link(message, || Err("셸 오류".into()), cx);
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("startup-link-failed").is_some());
+    assert!(cx.debug_bounds("startup-body-text").is_some());
+    view.update(cx, |view, cx| {
+        view.open_link(message, || Ok(()), cx);
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("startup-link-failed").is_none());
+    view.update(cx, |view, cx| {
+        view.open_link(message, || Err("이전 화면".into()), cx);
+        view.set_state(state, cx);
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("startup-link-failed").is_none());
 }
 
 fn progress_bar(fraction: f32, theme: &Theme, scale: f32) -> Div {
