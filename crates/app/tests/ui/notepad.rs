@@ -513,6 +513,46 @@ fn long_alarm_names_leave_both_states_visible_after_pausing() {
 }
 
 #[test]
+fn long_alarm_name_tooltip_wraps_inside_a_narrow_window() {
+    use exile_core::notepad::AlarmKind;
+
+    let mut app = app();
+    app.update(|cx| cx.global_mut::<Theme>().font_size = 48);
+    let model = app.new(|_| {
+        let mut model = QolModel::default();
+        model
+            .clock
+            .restart(
+                std::time::Instant::now(),
+                AlarmKind::Stopwatch,
+                "WWWW WWWW WWWW WWWW WWWW".into(),
+            )
+            .unwrap();
+        model
+    });
+    let (_, cx) = app.add_window_view(move |_, cx| AlarmView::new(model, cx));
+    cx.simulate_scale_factor_change(1.);
+    cx.simulate_resize(size(px(560.), px(1280.)));
+    cx.run_until_parked();
+    let name = cx
+        .debug_bounds("alarm-label-1:WWWW WWWW WWWW WWWW WWWW")
+        .unwrap();
+    cx.simulate_mouse_move(name.center(), None, Modifiers::default());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+    let hint = cx.debug_bounds("alarm-timer-hint").unwrap();
+    assert!(
+        hint.left() >= px(0.) && hint.right() <= px(560.),
+        "{hint:?}"
+    );
+    assert!(
+        hint.size.height >= name.size.height * 2.,
+        "{hint:?} {name:?}"
+    );
+}
+
+#[test]
 fn large_alarm_text_keeps_the_name_states_and_time_separate_in_a_narrow_window() {
     use exile_core::notepad::{AlarmKind, MAX_ALARM_SECS};
 

@@ -714,11 +714,29 @@ impl Render for TimerHint {
         let scale = window.scale_factor();
         let theme = &cx.global::<Theme>().for_overlay(OverlayKind::Notepad);
         // 툴팁은 창의 뿌리 바깥에 그려져 글꼴을 물려받지 않는다.
+        let text = super::keep_all::keep_all(&self.0);
+        let mut run = window.text_style().to_run(text.len());
+        run.font = theme.font();
+        let text_width = window
+            .text_system()
+            .shape_line(
+                text.clone(),
+                theme.px(theme::FONT_SIZE, scale),
+                &[run],
+                None,
+            )
+            .width;
+        let inset = theme.px(theme::PADDING, scale) + theme::border_width(scale);
+        let width = window.viewport_size().width;
         widgets::panel(theme, scale)
             .font(theme.font())
-            .whitespace_nowrap()
+            .when_else(
+                text_width + inset * 2. > width,
+                |panel| panel.w(width),
+                |panel| panel.whitespace_nowrap(),
+            )
             .debug_selector(|| "alarm-timer-hint".into())
-            .child(self.0.clone())
+            .child(text)
     }
 }
 
