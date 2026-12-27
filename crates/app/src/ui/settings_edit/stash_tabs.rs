@@ -282,7 +282,7 @@ impl StashTabs {
         let theme = cx.global::<Theme>();
         let icon = unit
             .zip(cx.try_global::<IconSet>())
-            .and_then(|(unit, icons)| icons.currency(unit, theme.px(18., scale)));
+            .and_then(|(unit, icons)| icons.currency_in_cell(unit, theme.px(18., scale)));
         let (name, label) = match unit {
             None => ("Off", "끔"),
             Some(Unit::Chaos) => ("Chaos", "카오스"),

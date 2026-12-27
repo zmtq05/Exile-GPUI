@@ -66,9 +66,14 @@ fn stash_ninja_units_use_currency_icons_when_the_pack_has_them() {
             .unwrap();
     }
     let set = IconSet::load(dir);
-    assert!(set.currency(Unit::Chaos, gpui::px(20.)).is_some());
-    assert!(set.currency(Unit::Divine, gpui::px(20.)).is_some());
+    assert!(set.currency_in_cell(Unit::Chaos, gpui::px(20.)).is_some());
+    assert!(set.currency_in_cell(Unit::Divine, gpui::px(20.)).is_some());
     // 옛 팩에 없는 그림과 변동률은 글자로 대신 적는다.
-    assert!(set.currency(Unit::Exalted, gpui::px(20.)).is_none());
-    assert!(set.currency(Unit::Trend, gpui::px(20.)).is_none());
+    for unit in [Unit::Exalted, Unit::Trend] {
+        assert!(set.currency_in_cell(unit, gpui::px(20.)).is_none());
+        assert!(
+            set.currency_in_price(unit, gpui::px(20.), gpui::px(25.))
+                .is_none()
+        );
+    }
 }

@@ -512,7 +512,7 @@ impl SettingsWindow {
         let size = theme.px(20., scale);
         let picture = |picture| match picture {
             Picture::Item(kind) => icons?.item(kind, size),
-            Picture::Currency(unit) => icons?.currency(unit, size),
+            Picture::Currency(unit) => icons?.currency_in_cell(unit, size),
             Picture::Screen => None,
         };
         // 그림이 하나도 없는 옛 데이터 팩에서는 빈 칸도 두지 않는다.
