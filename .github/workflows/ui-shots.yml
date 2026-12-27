@@ -9,7 +9,19 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, labeled, unlabeled]
     paths:
-      - 'crates/**'
+      - 'crates/app/src/**'
+      - 'crates/app/assets/**'
+      - crates/app/build.rs
+      - crates/app/Cargo.toml
+      - crates/app/tests/ui_shots.rs
+      - 'crates/app/tests/ui_shots/**'
+      - 'crates/core/src/**'
+      - 'crates/core/data/**'
+      - crates/core/Cargo.toml
+      - 'crates/core/tests/fixtures/**'
+      - 'crates/platform/src/**'
+      - crates/platform/Cargo.toml
+      - tools/datapack/rune-rewards-poe2.txt
       - Cargo.lock
       - Cargo.toml
       - rust-toolchain.toml

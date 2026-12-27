@@ -21,6 +21,21 @@ cargo test --workspace
 cargo build -p exile-app --release
 ```
 
+### 커밋 전 개인정보 검사
+
+Python 3.8 이상이 필요합니다. 새 작업 트리에서 아래 명령으로 훅을 켭니다. 기존 `core.hooksPath` 설정이 있다면 먼저 확인하세요.
+
+```powershell
+git config --worktree core.hooksPath .githooks
+git hook run pre-commit
+```
+
+커밋할 때 [검사 스크립트](../.github/scripts/check_privacy.py)가 스테이징한 파일명과 추가한 줄을 검사합니다. CI는 PR과 main 푸시에 포함된 각 커밋을 검사하므로 중간 커밋에만 남은 내용도 차단합니다.
+
+- `KakaoClient*.txt`와 `Client.txt`는 커밋에서 제외하세요.
+- 게임 로그 예제는 더미 게임처럼 `Client 1`과 가상 이름으로 새로 만드세요. 다른 숫자가 들어간 `[INFO Client …]` 등의 헤더와 16자 이상의 세션 ID로 보이는 `POESESSID` 값을 검사합니다.
+- 헤더 없는 이름·계정·채팅과 이미지 내용은 탐지하지 못합니다. 커밋 전에 직접 확인하세요.
+
 ### 로컬 실행 (빌드·시험과 병행)
 
 Windows에서 `target/`의 실행 파일을 직접 켜 두면 빌드와 시험이 파일 잠금 때문에 실패할 수 있습니다. `tools/run.ps1`은 빌드한 앱을 `%LOCALAPPDATA%\Exile-GPUI\exile-gpui.exe`에 설치하고 실행합니다.
@@ -238,15 +253,19 @@ pwsh -File tools/release/publish-datapack.ps1 -Zip <팩 ZIP> -DryRun
 
 ## CI 보호 규칙과 의존성 점검
 
-`main`으로 머지하려면 [ci.yml](../.github/workflows/ci.yml)의 `ci-ok`가 통과해야 합니다. `ci-ok`는 라이선스·정책 검사를 하는 `changes`, `docs`, `formal`, 변경 경로에 따라 실행하는 `windows`·`ubuntu`·`extract`, `main` 푸시에서 실행하는 `windows-release`의 결과를 확인합니다. 문서만 바꾸면 Windows 빌드는 생략하고 문서 검사는 실행합니다. `skip-ci` 라벨은 참고용 [UI 스크린샷](../.github/workflows/ui-shots.yml)만 끕니다.
+`main`으로 머지하려면 [ci.yml](../.github/workflows/ci.yml)의 `ci-ok`가 통과해야 합니다. 모든 PR에서 `changes`가 개인정보를 검사하고 [변경 경로](../.github/scripts/ci_policy.py)에 따라 필요한 검사를 합칩니다. `ci-ok`는 선택한 작업이 성공하고 나머지는 건너뛰었는지 확인합니다.
+
+- 문서만 바꾸면 문서 검사만 추가합니다. 파일을 삭제하거나 옮기면 링크도 검사합니다. 데모 초기화, 라이선스 목록, CI 스크립트, 시세 미러, 데이터 팩 배포 테스트는 관련 입력이 바뀔 때 실행합니다.
+- 앱·플랫폼은 Windows에서, 코어와 데이터 팩 Rust 코드는 Windows와 Ubuntu에서 검사합니다. 추출 도구는 `extract`에서 검사합니다. `skip-ci` 라벨은 참고용 [UI 스크린샷](../.github/workflows/ui-shots.yml)만 끕니다.
+- `ci.yml`을 바꾸거나 변경 범위를 구하지 못하면 PR 검사 전체를 선택합니다. `main` 푸시에서는 전체 검사와 `windows-release`를 실행합니다.
 
 새 필수 작업을 추가하면 `ci-ok`의 `needs`와 결과 검사에 포함합니다. 앱의 경계 테스트는 Cargo가 해석한 직접 실행·빌드 의존성을 실제 패키지명으로 검사합니다. 플랫폼별 선언과 별칭도 포함하며 테스트 전용 의존성은 제외합니다.
 
-`.agents/skills/` 아래의 모든 TLA+ 형식 검증 모델은 Linux의 `formal` 작업에서 검사합니다. 커버리지 목록(`.github/scripts/formal_coverage.py`)과 PR 드리프트 경고도 같은 작업에서 확인합니다. 로컬에서는 `bash tools/check-formal-models.sh`를 실행합니다(특정 스킬만 돌리려면 스킬 이름을 인수로 넘깁니다). 모델을 검사하는 작업이므로 Windows나 게임을 띄우지는 않습니다.
+`formal`은 변경한 Rust 파일을 다루는 [TLA+ 모델](../.github/scripts/formal_coverage.py)과 명세·설정이 바뀐 모델을 검사합니다. 모델 목록과 소스 변경 경고도 확인합니다. 목록이나 실행 스크립트를 바꾸면 전체 모델을 검사합니다. 로컬에서는 `bash tools/check-formal-models.sh`를 실행합니다. 특정 모델만 검사하려면 스킬 이름을 인수로 넘깁니다.
 
 Windows의 기본 테스트는 별도로 시험 창이 올바른 프로세스에 속하고 닫힌 창은 버리는지 확인합니다. 입력 경로에는 전경을 잃었다가 돌아오는 경우의 키 이벤트를 재생합니다. 실제 게임과 화면의 픽셀 내용은 수동 플랫폼 시험과 [소유자 게임 점검](owner-checks-todo.md)으로 확인합니다.
 
-PR을 검토할 때 CI 실행 요약의 **PR head**와 **PR base**가 현재 PR의 변경 커밋과 대상 커밋에 각각 맞는지 확인합니다. **Tested revision**은 CI가 검사한 임시 병합 커밋입니다. 요약 표에서 필수 작업이 실제로 성공했는지 보고, 실패한 단계는 **Job logs**에서 재현합니다. [자동 리뷰](../.github/workflows/claude-review.yml) 또는 별도 리뷰어의 결과도 같은 PR 커밋에서 확인합니다. 두 커밋 중 하나라도 달라지면 이전 결과를 그대로 쓰지 않습니다.
+PR을 검토할 때 CI 실행 요약의 **PR head**와 **PR base**가 현재 PR의 변경 커밋과 대상 커밋에 각각 맞는지 확인합니다. **Tested revision**은 CI가 검사한 임시 병합 커밋입니다. 요약 표에서 필수 작업이 실제로 성공했는지 보고, 실패한 단계는 **Job logs**에서 재현합니다. 리뷰 결과도 같은 PR 커밋에서 확인합니다. 두 커밋 중 하나라도 달라지면 이전 결과를 그대로 쓰지 않습니다.
 
 [deny.yml](../.github/workflows/deny.yml)은 매주 월요일과 의존성이 바뀐 PR에서 [deny.toml](../deny.toml) 기준으로 취약점·라이선스·출처를 검사합니다. Dependabot은 매주 Actions 업데이트 PR을 엽니다.
 
