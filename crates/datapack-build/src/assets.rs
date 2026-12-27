@@ -5,7 +5,7 @@ use std::path::{Component, Path};
 use std::thread;
 
 use anyhow::{Context, ensure};
-use dds::{ColorFormat, Decoder, Format, ImageViewMut, header::Header};
+use dds::{ColorFormat, Decoder, Format, ImageViewMut, Offset, Size, header::Header};
 use image::{GenericImageView, Rgba, RgbaImage, imageops};
 use serde::Deserialize;
 
@@ -171,10 +171,40 @@ pub fn run(build_dir: &Path, cfg: &BuildConfig, source_patch: &str) -> anyhow::R
 
 fn build_sheet(icons_dir: &Path, staging: &Path, icons: &[Icon]) -> anyhow::Result<()> {
     let path = icons_dir.join(&icons[0].sheet);
-    let sheet = decode_sheet(&path).with_context(|| format!("{} DDS 해제 실패", path.display()))?;
-    for icon in icons {
-        let sprite = crop(&sheet, icon)
-            .with_context(|| format!("{}: {} 아이콘 자르기 실패", path.display(), icon.kind))?;
+    let decode_error = || format!("{} DDS 해제 실패", path.display());
+    let mut decoder = open_sheet(&path).with_context(decode_error)?;
+    let size = decoder.main_size();
+    // BC7 부분 읽기도 가로 한 줄의 블록은 모두 읽는다. 겹쳐 읽는 줄까지 세어
+    // 시트 전체보다 적을 때만 아이콘별로 푼다.
+    let block_rows: u64 = icons
+        .iter()
+        .map(|icon| (u64::from(icon.y % 4) + u64::from(icon.height)).div_ceil(4))
+        .sum();
+    let sparse =
+        decoder.format() == Format::BC7_UNORM && block_rows < u64::from(size.height.div_ceil(4));
+    let sheet = if sparse {
+        None
+    } else {
+        Some(decode(&mut decoder, None).with_context(decode_error)?)
+    };
+    for (index, icon) in icons.iter().enumerate() {
+        let crop_error = || format!("{}: {} 아이콘 자르기 실패", path.display(), icon.kind);
+        check_rect(size, icon).with_context(crop_error)?;
+        let sprite = if let Some(sheet) = &sheet {
+            trim(
+                sheet.view(icon.x, icon.y, icon.width, icon.height),
+                &icon.kind,
+            )
+        } else {
+            if index != 0 {
+                decoder
+                    .rewind_to_previous_surface()
+                    .with_context(decode_error)?;
+            }
+            let region = decode(&mut decoder, Some(icon)).with_context(decode_error)?;
+            trim(region.view(0, 0, icon.width, icon.height), &icon.kind)
+        }
+        .with_context(crop_error)?;
         if let Some(points) = icon.points {
             for step in DIRECTION_STEPS {
                 save_direction(
@@ -225,10 +255,10 @@ fn validate_icons(icons: &[Icon], game: Game) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn decode_sheet(path: &Path) -> anyhow::Result<RgbaImage> {
+fn open_sheet(path: &Path) -> anyhow::Result<Decoder<BufReader<File>>> {
     let file = File::open(path)?;
     let file_len = file.metadata()?.len();
-    let mut decoder = Decoder::new(BufReader::new(file))?;
+    let decoder = Decoder::new(BufReader::new(file))?;
     ensure!(decoder.layout().is_texture(), "단일 DDS 텍스처가 아닙니다");
     // UI 시트는 BC7, 아이템 그림(`Art/2DItems/`)은 압축하지 않은 RGBA다.
     ensure!(
@@ -245,35 +275,48 @@ fn decode_sheet(path: &Path) -> anyhow::Result<RgbaImage> {
         first_mip.data_len() <= file_len.saturating_sub(header_len),
         "DDS 첫 밉 데이터가 잘렸습니다"
     );
-    let size = first_mip.size();
+    Ok(decoder)
+}
+
+fn decode(
+    decoder: &mut Decoder<BufReader<File>>,
+    icon: Option<&Icon>,
+) -> anyhow::Result<RgbaImage> {
+    let size = icon.map_or_else(|| decoder.main_size(), |i| Size::new(i.width, i.height));
     let mut pixels = RgbaImage::new(size.width, size.height);
     let view =
         ImageViewMut::new(&mut pixels, size, ColorFormat::RGBA_U8).context("잘못된 DDS 크기")?;
-    decoder.read_surface(view)?;
+    match icon {
+        Some(i) => decoder.read_surface_rect(view, Offset::new(i.x, i.y))?,
+        None => decoder.read_surface(view)?,
+    }
     Ok(pixels)
 }
 
-fn crop(sheet: &RgbaImage, icon: &Icon) -> anyhow::Result<RgbaImage> {
+fn check_rect(size: Size, icon: &Icon) -> anyhow::Result<()> {
     ensure!(
         icon.width > 0
             && icon.height > 0
             && icon
                 .x
                 .checked_add(icon.width)
-                .is_some_and(|x| x <= sheet.width())
+                .is_some_and(|x| x <= size.width)
             && icon
                 .y
                 .checked_add(icon.height)
-                .is_some_and(|y| y <= sheet.height()),
+                .is_some_and(|y| y <= size.height),
         "DDS 사각형이 시트 범위를 벗어났습니다"
     );
-    let view = sheet.view(icon.x, icon.y, icon.width, icon.height);
+    Ok(())
+}
+
+fn trim(view: image::SubImage<&RgbaImage>, kind: &str) -> anyhow::Result<RgbaImage> {
     let (x, y, w, h) = alpha_bounds(&*view).context("보이는 픽셀이 없습니다")?;
     // 앱은 룬이 칸 안 어디에 있는지까지 견주므로 룬 그림의 여백은 자르지 않는다.
-    if is_rune_kind(&icon.kind) {
+    if is_rune_kind(kind) {
         return Ok(view.to_image());
     }
-    Ok(imageops::crop_imm(sheet, icon.x + x, icon.y + y, w, h).to_image())
+    Ok(view.view(x, y, w, h).to_image())
 }
 
 fn alpha_bounds(image: &impl GenericImageView<Pixel = Rgba<u8>>) -> Option<(u32, u32, u32, u32)> {

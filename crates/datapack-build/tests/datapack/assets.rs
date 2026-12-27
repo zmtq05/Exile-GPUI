@@ -278,6 +278,84 @@ fn first_mip_is_cropped_and_trimmed_without_changing_rgba() {
 }
 
 #[test]
+fn overlapping_unaligned_bc7_regions_both_use_the_first_mip() {
+    let build = Build::new();
+    let sheet = "sheets/regions.dds";
+    fs::write(build.raw().join("icons").join(sheet), dds(98)).unwrap();
+    let mut manifest = manifest();
+    manifest["icons"][0] = json!({
+        "kind":"quest","sheet":sheet,"x":5,"y":5,"width":6,"height":6
+    });
+    manifest["icons"][1] = json!({
+        "kind":"waypoint","sheet":sheet,"x":9,"y":7,"width":5,"height":3
+    });
+    build.write_manifest(&manifest);
+    build.stage();
+    for (kind, height, top) in [("quest", 6, 3), ("waypoint", 3, 1)] {
+        let png = build.png(kind);
+        assert_eq!(png.dimensions(), (3, height));
+        for (_, y, pixel) in png.enumerate_pixels() {
+            assert_eq!(pixel.0, if y < top { TOP } else { BOTTOM });
+        }
+    }
+}
+
+#[test]
+fn single_mip_bc7_regions_reach_the_partial_bottom_right_block() {
+    let build = Build::new();
+    let sheet = "sheets/edges.dds";
+    let mut bytes = dds(98);
+    // 39×27도 10×7 블록이다. 첫 밉만 남기고 오른쪽 아래 세 블록을 구별한다.
+    bytes.truncate(148 + 10 * 7 * 16);
+    let fields = [(8, 0x81007_u32), (12, 27), (16, 39), (28, 1), (108, 0x1000)];
+    for (offset, value) in fields {
+        bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    for (x, y, color) in [(9, 5, TOP), (8, 6, BOTTOM), (9, 6, TIP)] {
+        let start = 148 + (y * 10 + x) * 16;
+        bytes[start..start + 16].copy_from_slice(&solid_bc7(color));
+    }
+    fs::write(build.raw().join("icons").join(sheet), bytes).unwrap();
+    let mut manifest = manifest();
+    manifest["icons"][0] = json!({
+        "kind":"quest","sheet":sheet,"x":35,"y":26,"width":4,"height":1
+    });
+    manifest["icons"][1] = json!({
+        "kind":"waypoint","sheet":sheet,"x":38,"y":23,"width":1,"height":4
+    });
+    build.write_manifest(&manifest);
+    build.stage();
+    for (kind, size, first) in [("quest", (4, 1), BOTTOM), ("waypoint", (1, 4), TOP)] {
+        let png = build.png(kind);
+        assert_eq!(png.dimensions(), size);
+        let pixels: Vec<_> = png.pixels().map(|p| p.0).collect();
+        assert_eq!(pixels, [first, TIP, TIP, TIP]);
+    }
+}
+
+#[test]
+fn sparse_bc7_regions_reject_invalid_crops_and_truncated_sheets() {
+    let build = Build::new();
+    let sheet = "sheets/partial.dds";
+    let path = build.raw().join("icons").join(sheet);
+    let bytes = dds(98);
+    fs::write(&path, &bytes).unwrap();
+    let mut manifest = manifest();
+    manifest["icons"][0]["sheet"] = json!(sheet);
+    manifest["icons"][0]["width"] = json!(u32::MAX);
+    build.write_manifest(&manifest);
+    build.assert_rejected("quest");
+    manifest["icons"][0]["width"] = json!(4);
+    build.write_manifest(&manifest);
+    build.assert_rejected("보이는 픽셀이 없습니다");
+    manifest["icons"][0]["width"] = json!(8);
+    build.write_manifest(&manifest);
+    // 아이콘이 있는 줄 뒤에서 첫 밉의 마지막 바이트만 모자라도 거부한다.
+    fs::write(path, &bytes[..148 + 10 * 7 * 16 - 1]).unwrap();
+    build.assert_rejected("DDS 첫 밉 데이터가 잘렸습니다");
+}
+
+#[test]
 fn direction_compensates_for_source_angle_and_keeps_transparent_edges() {
     let build = Build::new();
     build.stage();
@@ -426,6 +504,10 @@ fn rune_icons_keep_their_margins_and_only_go_into_the_poe2_pack() {
     poe2["icons"].as_array_mut().unwrap().push(
         json!({"kind":"rune_fire","sheet":"sheets/rune.dds","x":0,"y":0,"width":3,"height":2}),
     );
+    fs::write(build.raw().join("icons/sheets/cold.dds"), dds(98)).unwrap();
+    poe2["icons"].as_array_mut().unwrap().push(
+        json!({"kind":"rune_cold","sheet":"sheets/cold.dds","x":5,"y":5,"width":6,"height":6}),
+    );
     let cfg = datapack_build::config::BuildConfig {
         game: Game::Poe2,
         patch: PATCH.into(),
@@ -438,10 +520,15 @@ fn rune_icons_keep_their_margins_and_only_go_into_the_poe2_pack() {
     stage().unwrap();
     let got: Vec<_> = build.png("rune_fire").pixels().map(|p| p.0).collect();
     assert_eq!(got, pixels);
+    let cold = build.png("rune_cold");
+    assert_eq!(cold.dimensions(), (6, 6));
+    assert_eq!(cold.get_pixel(0, 0).0, CLEAR);
+    assert_eq!(cold.get_pixel(5, 5).0, BOTTOM);
     // 목록에서 뺀 룬의 그림은 다시 만들 때 사라진다.
     build.write_manifest(&without_runes);
     stage().unwrap();
     assert!(!build.staging().join("icons/rune_fire.png").exists());
+    assert!(!build.staging().join("icons/rune_cold.png").exists());
 }
 
 #[test]
