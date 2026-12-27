@@ -700,6 +700,46 @@ fn unknown_ref_has_suggestions() {
 }
 
 #[test]
+fn repeated_unknown_ids_keep_each_location_and_suggest_only_from_their_kind() {
+    let body = r#"text = "{a} {n} {q}"
+refs = { a = "area:1_1_31", n = "npc:1_1_31", q = "quest:a1q4bx" }
+quest = "a1q4bx"
+reward_offers = ["a1q4bx", "a1q4bx"]"#;
+    let first = doc("3.29", body).replace("\"1_1_1\"", "\"1_1_31\"");
+    let guide = inline(&format!(
+        r#"{first}
+[[section.page]]
+area = "1_1_31"
+[[section.page.step]]
+id = "y"
+{body}"#
+    ));
+    let mut pack = pack();
+    let issues = check(&guide, &pack);
+    assert_eq!(issues.len(), 14, "{issues:?}");
+    assert!(issues.is_sorted_by(|a, b| (a.line, a.column) < (b.line, b.column)));
+    for page in issues.as_chunks::<7>().0 {
+        assert!(
+            page[..6]
+                .iter()
+                .all(|d| d.kind == DiagnosticKind::UnknownId)
+        );
+        assert_eq!(page[0].suggestions, page[1].suggestions);
+        assert!(page[0].suggestions.iter().any(|id| id == "1_1_3"));
+        assert!(page[2].suggestions.is_empty());
+        assert_eq!(page[3].suggestions, page[4].suggestions);
+        assert!(!page[4].suggestions.iter().any(|id| id == "a1q4b"));
+        assert_eq!(page[5].suggestions[0], "a1q4b");
+        assert_eq!(page[6].kind, DiagnosticKind::DuplicateRewardOffer);
+    }
+
+    pack.names.areas.clear();
+    let rechecked = check(&guide, &pack);
+    assert!(rechecked[0].suggestions.is_empty());
+    assert!(rechecked[1].suggestions.is_empty());
+}
+
+#[test]
 fn template_parse_failure_in_text() {
     let text = doc("3.29", "text = \"{a\"");
     let d = check_inline(&text);
