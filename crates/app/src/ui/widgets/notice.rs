@@ -319,7 +319,10 @@ pub(crate) fn download_line(
                 .debug_selector(move || format!("{id}-download-label"))
                 .child(crate::copy::notice::DOWNLOADING),
         )
-        .child(super::stable_decimal(received, digits).ml(theme.px(4., scale)))
+        .child(
+            super::decimal_slot(digits, div().justify_end().child(received.to_owned()))
+                .ml(theme.px(4., scale)),
+        )
         .child(
             div()
                 .flex_shrink_0()

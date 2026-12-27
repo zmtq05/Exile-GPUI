@@ -405,6 +405,9 @@ impl Render for ItemMenuWindow {
                     .debug_selector(move || format!("item-stat-value-{index}"))
                     .child(stat.value.clone())
                     .when_some(stat.q20.as_ref(), |row, estimate| {
+                        let digits = div()
+                            .debug_selector(move || format!("item-q20-digits-{index}"))
+                            .child(estimate.clone());
                         row.role(gpui::Role::Label)
                             .aria_label(stat.value_text())
                             .flex()
@@ -412,17 +415,17 @@ impl Render for ItemMenuWindow {
                             .whitespace_nowrap()
                             .child(
                                 div()
-                                    .ml(theme.px(4., scale))
+                                    .ml(theme.px(10., scale))
+                                    .text_color(theme.colors.muted_text)
                                     .debug_selector(move || format!("item-q20-{index}"))
-                                    .child("(Q20"),
+                                    .child("Q20"),
                             )
                             .child(
                                 // 9999.9까지 같은 폭을 쓰고, 그보다 긴 예상치는 자르지 않는다.
-                                widgets::stable_decimal(estimate, 4)
+                                widgets::decimal_slot(4, div().justify_start().child(digits))
                                     .ml(theme.px(3., scale))
                                     .debug_selector(move || format!("item-q20-value-{index}")),
                             )
-                            .child(")")
                     })
                     .text_color(theme.colors.text)
                     .when(stat.emphasis, |value| value.font_weight(FontWeight::BOLD));
@@ -630,6 +633,7 @@ mod tests {
         for (scale, emphasis) in [(1., false), (1.5, true), (2., false)] {
             let mut previous = None;
             for (base, estimate) in [
+                ("50", "60"),
                 ("180", "216"),
                 ("180.8", "216.9"),
                 ("900", "1080"),
@@ -651,6 +655,10 @@ mod tests {
                 let value = cx.debug_bounds("item-q20-value-0").unwrap();
                 let row = cx.debug_bounds("item-stat-0").unwrap();
                 assert!(marker.right() <= value.left() && value.right() <= row.right());
+                let digits = cx.debug_bounds("item-q20-digits-0").unwrap();
+                assert_eq!(digits.left(), value.left(), "Q20 {estimate} at {scale}x");
+                let gap = f32::from(digits.left() - marker.right()) * scale;
+                assert!((2.0..=4.0).contains(&gap), "Q20 {estimate} gap {gap}px");
                 let anchors = (marker, value, row);
                 if let Some(before) = previous {
                     assert_eq!(anchors, before, "{estimate} at {scale}x");
