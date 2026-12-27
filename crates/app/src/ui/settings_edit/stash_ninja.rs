@@ -3,7 +3,7 @@ use super::{SettingsSection, SettingsWindow, rows::edit_button};
 use crate::ui::{pending_settings::PendingValue, text_input::TextInput, theme::Theme, widgets};
 use exile_core::{
     rune_ninja::parse_hex_rgb,
-    settings::{Feature, SettingKey::*, StashNinjaSettings},
+    settings::{Feature, SettingKey::*},
     stash_ninja::{
         Tab,
         config::{Config, Field},
@@ -50,16 +50,14 @@ impl SettingsWindow {
         let s = &self.edits.pending.pending().stash_ninja;
         let enabled = self.feature_on(Feature::StashNinja);
         let ready = enabled && !self.is_applying(cx);
-        let field = |key, placeholder| {
+        let field = |key| {
+            let automatic = crate::copy::display::THEME;
             if enabled {
-                self.text_field(key, placeholder, scale, cx)
+                self.text_field(key, Some(automatic), scale, cx)
             } else {
+                let value = self.edit_input(key).expect("입력 칸").read(cx).text();
                 div().flex_1().min_w_0().child(widgets::read_only_field(
-                    self.edit_input(key)
-                        .expect("입력 칸")
-                        .read(cx)
-                        .text()
-                        .to_owned(),
+                    if value.is_empty() { automatic } else { value }.to_owned(),
                     theme,
                     scale,
                 ))
@@ -105,31 +103,26 @@ impl SettingsWindow {
                 cx,
             ),
         ];
-        let defaults = StashNinjaSettings::default();
+        let (ink, fill) = theme.stash_badge(
+            parse_hex_rgb(&s.text_color),
+            parse_hex_rgb(&s.background_color),
+        );
         let mut colors = vec![
-            (StashNinjaTextColor, &s.text_color, defaults.text_color),
-            (
-                StashNinjaBackgroundColor,
-                &s.background_color,
-                defaults.background_color,
-            ),
+            (StashNinjaTextColor, ink),
+            (StashNinjaBackgroundColor, fill),
         ];
         // 상류처럼 북마크를 켠 탭이 있을 때만 북마크 색을 보인다.
         if self.stash.read(cx).any_bookmarking() {
+            let (ink, fill) = theme.stash_bookmark(
+                parse_hex_rgb(&s.bookmark_text_color),
+                parse_hex_rgb(&s.bookmark_background_color),
+            );
             colors.extend([
-                (
-                    StashNinjaBookmarkTextColor,
-                    &s.bookmark_text_color,
-                    defaults.bookmark_text_color,
-                ),
-                (
-                    StashNinjaBookmarkBackgroundColor,
-                    &s.bookmark_background_color,
-                    defaults.bookmark_background_color,
-                ),
+                (StashNinjaBookmarkTextColor, ink),
+                (StashNinjaBookmarkBackgroundColor, fill),
             ]);
         }
-        for (key, value, default) in colors {
+        for (key, color) in colors {
             display.push(
                 self.field_row(
                     key,
@@ -139,12 +132,8 @@ impl SettingsWindow {
                         .items_center()
                         .gap(theme.px(6., scale))
                         .w(theme.px(215., scale))
-                        .child(widgets::color_swatch(
-                            parse_hex_rgb(value).unwrap_or_default(),
-                            theme,
-                            scale,
-                        ))
-                        .child(field(key, Some("RRGGBB")))
+                        .child(widgets::color_swatch(u32::from(color) >> 8, theme, scale))
+                        .child(field(key))
                         .child(edit_button(
                             "기본값",
                             format!("stash-reset-{}", key.name()),
@@ -153,8 +142,8 @@ impl SettingsWindow {
                             scale,
                             cx,
                             move |this, cx| {
-                                this.edits.field_mut(key).reset(default.clone(), cx);
-                                this.edits.set(key, PendingValue::Text(default.clone()));
+                                this.edits.field_mut(key).reset(String::new(), cx);
+                                this.edits.set(key, PendingValue::Text(String::new()));
                                 cx.notify();
                             },
                         )),

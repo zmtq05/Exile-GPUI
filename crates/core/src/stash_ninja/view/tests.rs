@@ -585,14 +585,17 @@ fn colors_come_from_the_settings() {
         mode: Mode::Prices(Some(0)),
         ..scene(&open, &profiles, &s)
     });
-    assert_eq!((f.text_color, f.fill_color), (0x000000, 0x00CC00));
+    assert_eq!((f.text_color, f.fill_color), (None, None));
     s.text_color = "FFFFFF".into();
     s.background_color = "#123456".into();
     let f = frame(Scene {
         mode: Mode::Prices(Some(0)),
         ..scene(&open, &profiles, &s)
     });
-    assert_eq!((f.text_color, f.fill_color), (0xFFFFFF, 0x123456));
+    assert_eq!(
+        (f.text_color, f.fill_color),
+        (Some(0xFFFFFF), Some(0x123456))
+    );
 }
 
 #[test]
@@ -720,10 +723,7 @@ fn bookmarked_slots_show_whatever_the_profile_and_use_bookmark_colors() {
     let badge = f.badges.iter().find(|b| b.x == splinter.x).unwrap();
     assert!(badge.bookmarked);
     assert!(f.badges.iter().filter(|b| b.bookmarked).count() == 1);
-    assert_eq!(
-        (f.bookmark_text_color, f.bookmark_fill_color),
-        (0x000000, 0x00CCCC)
-    );
+    assert_eq!((f.bookmark_text_color, f.bookmark_fill_color), (None, None));
     // 북마크를 켜지 않은 탭이면 프로필만 본다.
     let f = breach_frame(&open, None, None, 14, english);
     assert_eq!(f.badges.len(), 1);

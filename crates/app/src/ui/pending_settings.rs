@@ -79,6 +79,7 @@ impl PendingSettings {
                 | SettingKey::StashNinjaBookmarkTextColor
                 | SettingKey::StashNinjaBookmarkBackgroundColor
         ) && let PendingValue::Text(text) = &value
+            && !(key.section() == "stash_ninja" && text.is_empty())
             && exile_core::rune_ninja::parse_hex_rgb(text).is_none()
         {
             self.set_invalid_text(key, "색은 6자리 16진수여야 합니다".into());

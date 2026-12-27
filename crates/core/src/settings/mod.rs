@@ -651,15 +651,18 @@ pub struct StashNinjaSettings {
     pub font_size: u32,
     pub history: bool,
     pub show_exalt: bool,
-    /// 상류 배지 색 1·2(글자, 배경).
-    #[serde(deserialize_with = "validate::hex_color")]
+    /// 예전 템플릿과 같은 RGB를 사용자가 다시 지정한 경우를 구분한다.
+    #[serde(default)]
+    pub theme_badges: bool,
+    /// 빈 값은 현재 테마의 색을 따른다.
+    #[serde(deserialize_with = "validate::stash_color")]
     pub text_color: String,
-    #[serde(deserialize_with = "validate::hex_color")]
+    #[serde(deserialize_with = "validate::stash_color")]
     pub background_color: String,
     /// 상류 배지 색 5·6: 북마크한 칸의 글자, 배경.
-    #[serde(deserialize_with = "validate::hex_color")]
+    #[serde(deserialize_with = "validate::stash_color")]
     pub bookmark_text_color: String,
-    #[serde(deserialize_with = "validate::hex_color")]
+    #[serde(deserialize_with = "validate::stash_color")]
     pub bookmark_background_color: String,
     /// PoE2 조각 탭과 겹치는 아이템을 커서 없이 길게 누르면 조각 탭 대신 이 전용 탭을 연다.
     pub open_breach_tab: bool,
@@ -701,10 +704,11 @@ impl Default for StashNinjaSettings {
             font_size: 0,
             history: true,
             show_exalt: true,
-            text_color: "000000".into(),
-            background_color: "00CC00".into(),
-            bookmark_text_color: "000000".into(),
-            bookmark_background_color: "00CCCC".into(),
+            theme_badges: true,
+            text_color: String::new(),
+            background_color: String::new(),
+            bookmark_text_color: String::new(),
+            bookmark_background_color: String::new(),
             open_breach_tab: false,
             open_delirium_tab: false,
             open_ritual_tab: false,
@@ -950,6 +954,20 @@ impl Settings {
             })
             .map_err(diagnostic)?;
 
+        // 예전 템플릿과 정확히 같은 쌍만 테마로 옮긴다. 한쪽만 바꾼 조합도 보존한다.
+        let stash = &mut settings.stash_ninja;
+        if !stash.theme_badges {
+            if stash.text_color == "000000" && stash.background_color == "00CC00" {
+                stash.text_color.clear();
+                stash.background_color.clear();
+            }
+            if stash.bookmark_text_color == "000000" && stash.bookmark_background_color == "00CCCC"
+            {
+                stash.bookmark_text_color.clear();
+                stash.bookmark_background_color.clear();
+            }
+            stash.theme_badges = true;
+        }
         // 예전에는 두 키가 같을 때만 모아 보기에 배치도를 넣었다. 아직 고르지 않은 파일은 그대로 둔다.
         if !hold_layout_explicit
             && layout_explicit

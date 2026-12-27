@@ -265,12 +265,12 @@ pub struct Frame {
     pub profile_bar: (i32, i32),
     pub profile_column: i32,
     pub font: f32,
-    /// 상류 배지 색 1·2: 글자와 배경. 고른 하위 탭 버튼과 프로필 칸도 이 색을 쓴다.
-    pub text_color: u32,
-    pub fill_color: u32,
+    /// 일반 배지 글자와 배경. 지정하지 않은 색은 화면을 그릴 때 테마에서 고른다.
+    pub text_color: Option<u32>,
+    pub fill_color: Option<u32>,
     /// 상류 배지 색 5·6: 북마크한 칸과 목록에서 커서 아래 줄.
-    pub bookmark_text_color: u32,
-    pub bookmark_fill_color: u32,
+    pub bookmark_text_color: Option<u32>,
+    pub bookmark_fill_color: Option<u32>,
 }
 
 /// 오버레이가 보일 것.
@@ -371,10 +371,10 @@ pub fn frame(scene: Scene<'_>) -> Frame {
         profile_bar: (0, 0),
         profile_column: panel_width(open.height) / 10,
         font,
-        text_color: parse_hex_rgb(&s.text_color).unwrap_or_default(),
-        fill_color: parse_hex_rgb(&s.background_color).unwrap_or_default(),
-        bookmark_text_color: parse_hex_rgb(&s.bookmark_text_color).unwrap_or_default(),
-        bookmark_fill_color: parse_hex_rgb(&s.bookmark_background_color).unwrap_or_default(),
+        text_color: parse_hex_rgb(&s.text_color),
+        fill_color: parse_hex_rgb(&s.background_color),
+        bookmark_text_color: parse_hex_rgb(&s.bookmark_text_color),
+        bookmark_fill_color: parse_hex_rgb(&s.bookmark_background_color),
     };
     let marked = |name: &str| bookmarks.is_some_and(|b| b.items.contains_key(name));
     let shown = if numbers {

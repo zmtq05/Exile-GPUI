@@ -17,9 +17,7 @@ use exile_core::{
     },
 };
 use exile_platform::window::WindowMode;
-use gpui::{
-    AnyElement, AsyncApp, Context, FontWeight, Rgba, Task, Window, div, prelude::*, px, rgb,
-};
+use gpui::{AnyElement, AsyncApp, Context, FontWeight, Rgba, Task, Window, div, prelude::*, px};
 use std::{sync::Arc, time::Duration};
 
 /// 단위 이름. 데이터 팩에 화폐 그림이 없을 때(옛 팩, 변동률) 그림 대신 적는다.
@@ -184,37 +182,49 @@ impl View {
                 .justify_center()
                 .child(unit_label(cell.unit))
         };
+        // 보관함 전용 글자 크기는 공용 키캡의 기준 크기와 다를 수 있다.
+        let height = (f.line() - 4).max(9).min(w - 6);
+        let width = (height * 4 / 3).min(w - 6);
+        let size = f.font.min((height - 2) as f32).min((width - 4) as f32);
+        let key = widgets::keycap(number.to_string(), theme, self.scale)
+            .debug_selector(move || format!("keycap:{number}:{number}"))
+            .w(self.px(width))
+            .min_w_0()
+            .h(self.px(height))
+            .px_0()
+            .text_size(self.text(size))
+            .line_height(self.px(height - 2))
+            .text_color(colors.muted_text)
+            .when(cell.active, |key| {
+                let (ink, fill) = theme.stash_badge(f.text_color, f.fill_color);
+                key.bg(fill)
+                    .text_color(ink)
+                    .border_color(colors.accent_border)
+            });
         div()
             .debug_selector(move || format!("stash-profile-{number}"))
             .relative()
             .w(self.px(w))
             .flex_shrink_0()
+            .when(cell.active, |column| {
+                column.child(
+                    div()
+                        .absolute()
+                        .inset(theme::border_width(self.scale))
+                        .rounded(theme.radius(theme::Radius::Control, self.scale))
+                        .bg(colors.accent_bg)
+                        .border(theme::border_width(self.scale))
+                        .border_color(colors.accent_border),
+                )
+            })
             .child(
                 div()
                     .h(self.px(f.line()))
-                    .px(self.px(3))
-                    .pt(self.px(2))
-                    .child(
-                        div()
-                            .size_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_color(colors.muted_text)
-                            .when(cell.active, |key| {
-                                key.rounded(theme.radius(theme::Radius::Key, self.scale))
-                                    .border(theme::border_width(self.scale))
-                                    .border_color(colors.accent_border)
-                                    .bg(Rgba {
-                                        a: background.a,
-                                        ..rgb(f.fill_color)
-                                    })
-                                    .text_color(rgb(f.text_color))
-                            })
-                            .font_weight(FontWeight::BOLD)
-                            .text_size(self.text(f.font))
-                            .child(number.to_string()),
-                    ),
+                    .pt(self.px((f.line() - height).min(4)))
+                    .flex()
+                    .justify_center()
+                    .items_center()
+                    .child(key),
             )
             .child(
                 div()
@@ -395,6 +405,8 @@ impl Render for View {
             .text_color(colors.text)
             .text_size(self.text(f.small_font()))
             .line_height(self.px(small));
+        let badge = theme.stash_badge(f.text_color, f.fill_color);
+        let bookmark = theme.stash_bookmark(f.bookmark_text_color, f.bookmark_fill_color);
         for b in &f.buttons {
             let inset = 4.min(b.width.min(b.height) / 4);
             root = root.child(
@@ -409,14 +421,7 @@ impl Render for View {
                         div()
                             .size_full()
                             .border(theme::px(inset as f32, self.scale))
-                            .border_color(if b.active {
-                                Rgba {
-                                    a: background.a,
-                                    ..rgb(f.fill_color)
-                                }
-                            } else {
-                                background
-                            })
+                            .border_color(if b.active { badge.1 } else { background })
                             .child(
                                 div()
                                     .size_full()
@@ -428,11 +433,11 @@ impl Render for View {
         }
         for b in &f.badges {
             let (text, fill) = if b.bookmarked {
-                (rgb(f.bookmark_text_color), rgb(f.bookmark_fill_color))
+                bookmark
             } else if b.missing {
                 (colors.muted_text, background)
             } else {
-                (rgb(f.text_color), rgb(f.fill_color))
+                badge
             };
             // 아이템 칸은 정사각형이거나 세로로 길다. 큰 글씨도 칸 아랫변에 맞춘다.
             let height = small.min(b.width);
@@ -446,10 +451,7 @@ impl Render for View {
                     } else {
                         colors.background
                     })
-                    .bg(Rgba {
-                        a: background.a,
-                        ..fill
-                    })
+                    .bg(fill)
                     .text_color(text)
                     .flex()
                     .items_center()
@@ -565,12 +567,9 @@ impl View {
                 ))
                 .child(text);
             if r.hovered {
-                label = label
-                    .bg(Rgba {
-                        a: background.a,
-                        ..rgb(f.bookmark_fill_color)
-                    })
-                    .text_color(rgb(f.bookmark_text_color));
+                let (ink, fill) =
+                    theme.stash_bookmark(f.bookmark_text_color, f.bookmark_fill_color);
+                label = label.bg(fill).text_color(ink);
             }
             out.push(label.into_any_element());
             out.push(price(y, &r.price));
@@ -596,8 +595,8 @@ impl View {
             done: self.on_copied.clone(),
             scale: self.scale,
             font: self.frame.small_font(),
-            fill: rgb(self.frame.bookmark_fill_color),
-            text: rgb(self.frame.bookmark_text_color),
+            fill: self.frame.bookmark_fill_color,
+            text: self.frame.bookmark_text_color,
         })
     }
 }
@@ -608,8 +607,8 @@ struct RegexButton {
     done: Option<Arc<dyn Fn(bool) + Send + Sync>>,
     scale: f32,
     font: f32,
-    fill: Rgba,
-    text: Rgba,
+    fill: Option<u32>,
+    text: Option<u32>,
 }
 
 impl RegexButton {
@@ -624,11 +623,7 @@ impl RegexButton {
             theme.font(),
             window,
         );
-        let hover = Rgba {
-            a: theme.background().a,
-            ..self.fill
-        };
-        let text = self.text;
+        let (text, hover) = theme.stash_bookmark(self.text, self.fill);
         let rows = self.rows.clone();
         let done = self.done.clone();
         div()
@@ -935,10 +930,10 @@ fn sub_tab_buttons_leave_their_middle_unpainted() {
         profile_bar: (333, 780),
         profile_column: 66,
         font: 14.,
-        text_color: 0,
-        fill_color: 0x00cc00,
-        bookmark_text_color: 0,
-        bookmark_fill_color: 0,
+        text_color: None,
+        fill_color: None,
+        bookmark_text_color: None,
+        bookmark_fill_color: None,
     };
     let (_, cx) = app.add_window_view(|window, _| View {
         on_copied: None,
@@ -1027,6 +1022,64 @@ fn stash_profiles_share_one_frame_and_keep_their_number_keys(app: &mut gpui::Tes
 
 #[cfg(test)]
 #[gpui::test]
+fn stash_digit_keycaps_fit_their_column_and_only_the_selection_is_framed(
+    app: &mut gpui::TestAppContext,
+) {
+    theme::install_test_theme(app, theme::FONT_FAMILY, 14);
+    for (font, scale) in [(8., 1.), (16., 1.5), (48., 2.)] {
+        let frame = Frame {
+            font,
+            profile_bar: (24, 36),
+            profile_column: 44,
+            profiles: [1, 5]
+                .into_iter()
+                .map(|number| ProfileCell {
+                    number,
+                    unit: Unit::Chaos,
+                    top: None,
+                    bot: None,
+                    active: number == 5,
+                })
+                .collect(),
+            bookmarks: None,
+            ..test_frame()
+        };
+        let line = frame.line() as f32;
+        let (_, cx) = app.add_window_view(|_, _| View {
+            frame,
+            scale,
+            on_copied: None,
+        });
+        cx.simulate_scale_factor_change(scale);
+        cx.run_until_parked();
+        for (column, key, selected) in [
+            ("stash-profile-1", "keycap:1:1", false),
+            ("stash-profile-5", "keycap:5:5", true),
+        ] {
+            let cell = cx.debug_bounds(column).unwrap();
+            let cap = cx.debug_bounds(key).expect("표시한 숫자키마다 키캡이 있다");
+            assert!(cap.left() > cell.left() && cap.right() < cell.right());
+            assert!(
+                cap.top() >= cell.top() && cap.bottom() <= cell.top() + px(line / scale + 0.01)
+            );
+            assert!((cap.center().x - cell.center().x).abs() < px(0.1));
+            cx.update(|window, _| {
+                let panel = cell.scale(scale).inset(gpui::ScaledPixels(1.));
+                let quads = window.painted_quads();
+                let mut layers = quads.iter().filter(|q| q.bounds == panel);
+                assert_eq!(
+                    layers.clone().any(|q| !q.background.is_transparent()),
+                    selected
+                );
+                assert_eq!(layers.any(|q| q.border_widths.top.0 > 0.), selected);
+            });
+        }
+        assert!(cx.debug_bounds("keycap:2:2").is_none());
+    }
+}
+
+#[cfg(test)]
+#[gpui::test]
 fn stash_detail_keeps_the_name_and_hint_inside_one_panel(app: &mut gpui::TestAppContext) {
     use exile_core::settings::{DisplaySettings, ThemePreset};
     for (preset, scale, font) in [
@@ -1094,8 +1147,8 @@ fn large_stash_prices_stay_within_adjacent_slots(app: &mut gpui::TestAppContext)
     let mut frame = Frame {
         font: 48.,
         bookmarks: None,
-        fill_color: 0x244e72,
-        bookmark_fill_color: 0xffc670,
+        fill_color: Some(0x244e72),
+        bookmark_fill_color: Some(0xffc670),
         ..test_frame()
     };
     let line = frame.small_line();
@@ -1325,10 +1378,10 @@ fn test_frame() -> Frame {
         profile_bar: (333, 780),
         profile_column: 66,
         font: 14.,
-        text_color: 0,
-        fill_color: 0,
-        bookmark_text_color: 0,
-        bookmark_fill_color: 0,
+        text_color: None,
+        fill_color: None,
+        bookmark_text_color: None,
+        bookmark_fill_color: None,
     }
 }
 
@@ -1705,7 +1758,7 @@ fn the_regex_box_fills_under_the_pointer() {
     let (_, cx) = app.add_window_view(|_, _| View {
         on_copied: None,
         frame: Frame {
-            bookmark_fill_color: 0x336699,
+            bookmark_fill_color: Some(0x336699),
             ..test_frame()
         },
         scale: 1.,

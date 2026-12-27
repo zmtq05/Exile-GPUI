@@ -131,6 +131,9 @@ fn brighten(fg: Rgba, minimum: f32) -> Rgba {
     mix(high)
 }
 
+const GOLD: u32 = 0xD6AE5A;
+const ON_GOLD: u32 = 0x171107;
+
 impl Palette {
     pub fn of(preset: ThemePreset) -> Self {
         let pick = |carbon, obsidian| {
@@ -139,7 +142,7 @@ impl Palette {
                 ThemePreset::Obsidian => obsidian,
             })
         };
-        let accent = pick(0xF4F4F5, 0xD6AE5A);
+        let accent = pick(0xF4F4F5, GOLD);
         // 흰 게임 화면 위 88%에서도 힘 젬 원색의 대비를 지킨다.
         let background = pick(0x08090B, 0x090807);
         let ink = pick(0xF4F4F5, 0xF5EEE1);
@@ -147,7 +150,7 @@ impl Palette {
         let card = pick(0x16171A, 0x171513);
         let raised = pick(0x222429, 0x25211C);
         let hover = pick(0x2E3036, 0x332D25);
-        let tint = pick(0xFFFFFF, 0xD6AE5A);
+        let tint = pick(0xFFFFFF, GOLD);
         let (line, focus, selected) = match preset {
             ThemePreset::Carbon => (0.16, 0.4, 0.12),
             ThemePreset::Obsidian => (0.30, 0.65, 0.16),
@@ -164,7 +167,7 @@ impl Palette {
             line_strong: opacity(tint, line),
             fill_strong: opacity(tint, 0.10),
             accent,
-            on_accent: pick(0x0E0F11, 0x171107),
+            on_accent: pick(0x0E0F11, ON_GOLD),
             accent_text: accent,
             accent_bg: opacity(tint, selected),
             accent_border: opacity(tint, 0.55),
@@ -449,6 +452,32 @@ impl Theme {
         }
         font
     }
+    pub(super) fn stash_badge(&self, text: Option<u32>, fill: Option<u32>) -> (Rgba, Rgba) {
+        self.badge_pair(text, fill, self.colors.text, self.colors.settings_control)
+    }
+
+    pub(super) fn stash_bookmark(&self, text: Option<u32>, fill: Option<u32>) -> (Rgba, Rgba) {
+        self.badge_pair(text, fill, color(ON_GOLD), color(GOLD))
+    }
+
+    fn badge_pair(
+        &self,
+        text: Option<u32>,
+        fill: Option<u32>,
+        ink: Rgba,
+        surface: Rgba,
+    ) -> (Rgba, Rgba) {
+        let mut alpha = self.background().a;
+        // 테마 배지는 검은 화면의 금색과 흰 화면의 어두운 바탕 모두 글자 대비를 지킨다.
+        if text.is_none() && fill.is_none() && alpha >= 0.6 {
+            alpha = alpha.max(0.72);
+        }
+        (
+            text.map_or(ink, color),
+            opacity(fill.map_or(surface, color), alpha),
+        )
+    }
+
     pub fn background(&self) -> Rgba {
         // 흰 게임 화면에서 설정 창과 같은 바탕으로 힘 젬 원색의 4.5:1을 지키는 하한은 90%다.
         let surface = if self.overlay_opacity >= 90 {
@@ -726,6 +755,51 @@ mod contrast_tests {
                 assert_eq!(
                     game.background(),
                     super::opacity(theme.colors.settings_chrome, f32::from(opacity) / 100.)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn stash_theme_badges_keep_price_and_bookmark_contrast() {
+        for preset in ThemePreset::ALL {
+            let theme = Theme::new(
+                FONT_FAMILY.into(),
+                &DisplaySettings {
+                    theme_preset: preset,
+                    ..Default::default()
+                },
+            );
+            assert_eq!(
+                theme.stash_badge(None, None),
+                (theme.colors.text, theme.colors.settings_control)
+            );
+            assert_eq!(
+                theme.stash_bookmark(None, None),
+                (color(ON_GOLD), color(GOLD))
+            );
+            for opacity in 60..=100 {
+                let game = theme.for_game(opacity);
+                for (ink, fill) in [
+                    game.stash_badge(None, None),
+                    game.stash_bookmark(None, None),
+                ] {
+                    for bg in [color(0), color(0xFFFFFF)] {
+                        let a = luminance(ink);
+                        let b = luminance(bg.blend(fill));
+                        assert!(
+                            (a.max(b) + 0.05) / (a.min(b) + 0.05) >= 4.5,
+                            "{preset:?} {opacity}% {ink:?} on {fill:?}"
+                        );
+                    }
+                }
+                let (ink, fill) = game.stash_badge(Some(0), Some(0x112233));
+                assert_eq!(
+                    (ink, fill),
+                    (
+                        color(0),
+                        super::opacity(color(0x112233), game.background().a)
+                    )
                 );
             }
         }

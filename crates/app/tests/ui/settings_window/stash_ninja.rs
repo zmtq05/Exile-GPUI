@@ -374,6 +374,29 @@ fn set_setting_text(opened: &mut Opened, key: SettingKey, text: &str) {
 }
 
 #[test]
+fn stash_color_reset_returns_to_the_theme() {
+    let (mut opened, dir) = open_stash();
+    let saved = || {
+        let path = dir.path().join("settings.toml");
+        Settings::parse(&path, &std::fs::read_to_string(&path).unwrap())
+            .unwrap()
+            .stash_ninja
+            .text_color
+    };
+    assert!(opened.shows("settings-text_color-value:"));
+    set_setting_text(&mut opened, SettingKey::StashNinjaTextColor, "#112233");
+    opened.click("settings-text_color");
+    opened.cx.simulate_keystrokes("enter");
+    opened.settle();
+    assert_eq!(saved(), "#112233");
+    opened.click("stash-reset-text_color");
+    opened.settle();
+    assert!(opened.shows("settings-text_color-value:"));
+    assert!(!opened.shows("settings-apply-band"));
+    assert_eq!(saved(), "");
+}
+
+#[test]
 fn stash_font_reset_clears_invalid_input_and_hides_the_band() {
     let (mut opened, _dir) = open_stash();
     set_setting_text(&mut opened, SettingKey::StashNinjaFontSize, "7");

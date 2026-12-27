@@ -9,6 +9,69 @@ use std::{
 };
 
 #[test]
+fn stash_colors_follow_the_theme_without_overwriting_custom_pairs() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    let old = r#"[stash_ninja]
+text_color = "000000"
+background_color = "00CC00" # keep
+bookmark_text_color = "000000"
+bookmark_background_color = "00CCCC"
+"#;
+    let defaults = StashNinjaSettings::default();
+    assert!(defaults.text_color.is_empty() && defaults.background_color.is_empty());
+    assert!(
+        defaults.bookmark_text_color.is_empty() && defaults.bookmark_background_color.is_empty()
+    );
+    for source in ["", DEFAULT_SETTINGS_TOML, old] {
+        assert_eq!(
+            Settings::parse(&path, source).unwrap().stash_ninja,
+            defaults
+        );
+    }
+    for (value, custom) in [("00CC00", "#00cc00"), ("00CCCC", "012ABC")] {
+        let s = Settings::parse(&path, &old.replace(value, custom))
+            .unwrap()
+            .stash_ninja;
+        if value == "00CC00" {
+            assert_eq!(
+                (s.text_color.as_str(), s.background_color.as_str()),
+                ("000000", custom)
+            );
+            assert!(s.bookmark_background_color.is_empty());
+        } else {
+            assert_eq!(
+                (
+                    s.bookmark_text_color.as_str(),
+                    s.bookmark_background_color.as_str()
+                ),
+                ("000000", custom)
+            );
+            assert!(s.background_color.is_empty());
+        }
+    }
+    fs::write(&path, old).unwrap();
+    let base = Settings::parse(&path, old).unwrap();
+    let mut next = base.clone();
+    next.stash_ninja.text_color = "123456".into();
+    let saved = save_settings(&path, &base, &next, resolve).unwrap();
+    assert_eq!(saved.stash_ninja, next.stash_ninja);
+    assert!(fs::read_to_string(&path).unwrap().contains("# keep"));
+    next.stash_ninja.text_color = "000000".into();
+    next.stash_ninja.background_color = "00CC00".into();
+    let custom = save_settings(&path, &saved, &next, resolve).unwrap();
+    assert_eq!(custom.stash_ninja, next.stash_ninja);
+    assert_eq!(
+        save_settings(&path, &custom, &base, resolve)
+            .unwrap()
+            .stash_ninja,
+        defaults
+    );
+    assert!(Settings::parse(&path, "[stash_ninja]\ntext_color = 'zz'").is_err());
+    assert!(Settings::parse(&path, "[rune_ninja]\ncolor_high = ''").is_err());
+}
+
+#[test]
 fn guide_picture_scales_default_validate_and_save_independently() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("settings.toml");

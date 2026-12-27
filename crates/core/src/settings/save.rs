@@ -161,10 +161,11 @@ enabled = false
 font_size = 0       # 0이면 앱 글자 크기
 history = true      # 7일 시세 흐름
 show_exalt = true   # 엑잘티드 오브 환산
-text_color = "000000"
-background_color = "00CC00"
-bookmark_text_color = "000000"
-bookmark_background_color = "00CCCC"
+theme_badges = true     # 빈 색상 값은 현재 테마를 따름
+text_color = ""
+background_color = ""
+bookmark_text_color = ""
+bookmark_background_color = ""
 open_breach_tab = false     # 조각 탭과 겹치는 아이템을 균열 탭으로 열기 (PoE2)
 open_delirium_tab = false   # 환영 탭으로 열기
 open_ritual_tab = false     # 의식 탭으로 열기
@@ -669,6 +670,42 @@ fn edit_settings_text(
             key: "enabled",
             value: Value::from(s.map_events.enabled),
         });
+    // 처음 색을 편집할 때 옛 기본 쌍의 반대쪽 값이 다시 살아나지 않게 한다.
+    let mut stash_edits = Vec::new();
+    let stash_field = |key: &str| document.get("stash_ninja")?.get(key)?.as_value();
+    if let Some(old) = original.map(|s| &s.stash_ninja)
+        && edits
+            .iter()
+            .any(|e| e.section == "stash_ninja" && e.key.ends_with("_color"))
+        && stash_field("theme_badges").and_then(Value::as_bool) != Some(true)
+    {
+        stash_edits.push(SettingEdit {
+            section: "stash_ninja",
+            key: "theme_badges",
+            value: Value::from(true),
+        });
+        for (key, color) in [
+            ("text_color", &old.text_color),
+            ("background_color", &old.background_color),
+            ("bookmark_text_color", &old.bookmark_text_color),
+            ("bookmark_background_color", &old.bookmark_background_color),
+        ] {
+            if color.is_empty()
+                && stash_field(key)
+                    .and_then(Value::as_str)
+                    .is_some_and(|v| !v.is_empty())
+                && !edits
+                    .iter()
+                    .any(|e| e.section == "stash_ninja" && e.key == key)
+            {
+                stash_edits.push(SettingEdit {
+                    section: "stash_ninja",
+                    key,
+                    value: Value::from(""),
+                });
+            }
+        }
+    }
     let (_, newline) = adjacent_line_end(text, text.len());
     let mut patches = Vec::with_capacity(edits.len());
     let mut replacement = String::new();
@@ -683,6 +720,7 @@ fn edit_settings_text(
         .chain(clear_equal_layout.iter())
         .chain(pinned_hold_layout.iter())
         .chain(pinned_map_events.iter())
+        .chain(stash_edits.iter())
     {
         let item = if edit.section.is_empty() {
             Some(document.as_item())

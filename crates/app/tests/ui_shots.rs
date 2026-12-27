@@ -2886,10 +2886,10 @@ fn stash_frame() -> Frame {
         profile_bar: (333, 777),
         profile_column: 66,
         font: 16.,
-        text_color: 0x000000,
-        fill_color: 0x00CC00,
-        bookmark_text_color: 0x000000,
-        bookmark_fill_color: 0x00CCCC,
+        text_color: None,
+        fill_color: None,
+        bookmark_text_color: None,
+        bookmark_fill_color: None,
     }
 }
 
