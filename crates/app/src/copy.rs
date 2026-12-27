@@ -289,6 +289,20 @@ pub(crate) mod overlay_toggle {
 
 /// 이름을 붙인 것의 메뉴에 나오는 항목 이름.
 pub(crate) mod menu {
+    pub fn travel_name(command: &str) -> Option<&'static str> {
+        Some(match command {
+            "/hideout" => "은신처",
+            "/kingsmarch" => "킹스마치",
+            "/monastery" => "수도원",
+            "/menagerie" => "야수관",
+            "/heist" => "도둑 항구",
+            "/sanctum" => "금지된 성역",
+            "/delve" => "광산 야영지",
+            "/guild" => "길드 은신처",
+            _ => return None,
+        })
+    }
+
     pub const MOVE_UP: &str = "위로 이동";
     pub const MOVE_DOWN: &str = "아래로 이동";
     pub const PIN_NOTE: &str = "화면에 고정";
