@@ -1047,6 +1047,8 @@ impl Settings {
 }
 
 macro_rules! setting_keys {
+    (@mut ChatGroups, $field:expr) => { FieldMut::ChatGroups };
+    (@mut $kind:ident, $field:expr) => { FieldMut::$kind(&mut $field) };
     (
         root { $($root_key:ident => $root_field:ident: $root_value:ident),+ $(,)? },
         $($section:ident { $($key:ident => $field:ident: $value:ident),+ $(,)? }),+ $(,)?
@@ -1074,10 +1076,17 @@ macro_rules! setting_keys {
                 }
             }
 
+            pub fn copy(self, from: &Settings, to: &mut Settings) {
+                match self {
+                    $(Self::$root_key => to.$root_field.clone_from(&from.$root_field),)+
+                    $($( Self::$key => to.$section.$field.clone_from(&from.$section.$field), )+)+
+                }
+            }
+
             fn field_mut(self, settings: &mut Settings) -> FieldMut<'_> {
                 match self {
-                    $(Self::$root_key => FieldMut::$root_value(&mut settings.$root_field),)+
-                    $($( Self::$key => FieldMut::$value(&mut settings.$section.$field), )+)+
+                    $(Self::$root_key => setting_keys!(@mut $root_value, settings.$root_field),)+
+                    $($( Self::$key => setting_keys!(@mut $value, settings.$section.$field), )+)+
                 }
             }
 

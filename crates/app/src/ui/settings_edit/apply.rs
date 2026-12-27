@@ -52,7 +52,7 @@ impl SettingsWindow {
             .filter(|error| !error.warning)
             .filter_map(|error| {
                 let key = error.key?;
-                let section = destination(self.game(), key).map(|dest| dest.section);
+                let section = destination(self.game(), key);
                 Some((key, error.message.as_str(), section))
             })
     }

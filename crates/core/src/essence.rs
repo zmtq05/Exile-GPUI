@@ -221,13 +221,18 @@ pub fn poe1_table(item: &ItemText, pack: &DataPack) -> Option<EssenceTable> {
     }
 }
 
+fn poe1_tier_family(lower: &str) -> Option<(usize, &str)> {
+    let (tier, family) = lower.split_once(" essence of ")?;
+    let index = TIERS
+        .iter()
+        .position(|label| label.eq_ignore_ascii_case(tier))?;
+    Some((index, family))
+}
+
 /// 영어 이름(`Wailing Essence of Hatred`)으로 표를 찾는다.
 pub fn poe1_table_for(english: &str) -> Option<EssenceTable> {
     let lower = english.trim().to_ascii_lowercase();
-    let (tier, family) = lower.split_once(" essence of ")?;
-    let tier = TIERS
-        .iter()
-        .position(|label| label.eq_ignore_ascii_case(tier))?;
+    let (tier, family) = poe1_tier_family(&lower)?;
     let lines = POE1_TABLE
         .lines()
         .skip_while(|line| {
@@ -237,27 +242,21 @@ pub fn poe1_table_for(english: &str) -> Option<EssenceTable> {
         })
         .skip(1)
         .take_while(|line| !line.starts_with('@'));
-    let text = |fields: &[&str], index: usize| {
-        fields
-            .get(index + 1)
-            .filter(|text| !text.is_empty())
-            .map(|text| (*text).to_owned())
-    };
-    let rows: Vec<EssenceRow> = lines
+    let text = |value: &str| (!value.is_empty()).then(|| value.to_owned());
+    // 상류처럼 지금 등급 줄을 먼저, 다음 등급에만 있는 줄을 그 뒤에 둔다.
+    let (mut rows, added): (Vec<_>, Vec<_>) = lines
         .filter_map(|line| {
-            let fields: Vec<&str> = line.split('|').collect();
-            let current = text(&fields, tier);
-            let next = text(&fields, tier + 1);
+            let mut fields = line.split('|');
+            let label = fields.next()?;
+            let current = fields.nth(tier).and_then(text);
+            let next = fields.next().and_then(text);
             (current.is_some() || next.is_some()).then(|| EssenceRow {
-                label: fields[0].to_owned(),
+                label: label.to_owned(),
                 current,
                 next,
             })
         })
-        .collect();
-    // 상류처럼 지금 등급 줄을 먼저, 다음 등급에만 있는 줄을 그 뒤에 둔다.
-    let (mut rows, added): (Vec<_>, Vec<_>) =
-        rows.into_iter().partition(|row| row.current.is_some());
+        .partition(|row| row.current.is_some());
     rows.extend(added);
     (!rows.is_empty()).then_some(EssenceTable {
         tier: (tier + 1) as u8,
@@ -293,13 +292,7 @@ pub fn notes(item: &ItemText, pack: &DataPack) -> Vec<String> {
         return vec!["에센스 몬스터 타락으로 얻는 특수 에센스입니다.".into()];
     }
     let english = name.to_ascii_lowercase();
-    let Some((tier, family)) = english.split_once(" essence of ") else {
-        return Vec::new();
-    };
-    let Some(index) = TIERS
-        .iter()
-        .position(|label| label.eq_ignore_ascii_case(tier))
-    else {
+    let Some((index, family)) = poe1_tier_family(&english) else {
         return Vec::new();
     };
     // 등급 낱말은 카카오 아이템 이름에 이미 보이므로 영어 등급 이름 대신 순번만 적는다.

@@ -726,18 +726,18 @@ impl Session {
             .iter()
             .position(|&start| start == range.start)
             .unwrap_or(0);
-        let guide_label = self
-            .guide_slot_summaries()
-            .into_iter()
-            .find(|slot| slot.number == self.active_slot() && slot.occupied)
-            .and_then(|slot| {
-                let label = slot
-                    .label
+        let guide_label = runtime.pob.as_ref().and_then(|pob| {
+            let profession = self.profession(pob)?;
+            let label = if self.guide_missing() && profession.ends_with('막') {
+                profession
                     .strip_suffix(&format!(" | {}막", runtime.state.progress.display.act))
-                    .unwrap_or(&slot.label)
-                    .trim();
-                (!label.is_empty() && label != "—").then(|| label.to_owned())
-            });
+                    .unwrap_or(profession)
+            } else {
+                profession
+            };
+            let label = label.trim();
+            (!label.is_empty() && label != "—").then(|| label.to_owned())
+        });
         let hint = exile_core::guide::view::first_picture_hint(steps)
             .and_then(exile_core::guide::schema::hint_pack_path)
             .map(|path| self.pack.dir.join(path));

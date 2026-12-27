@@ -132,9 +132,6 @@ fn key_name(piece: &str) -> Option<KeyName> {
 
 impl Hotkey {
     pub fn parse(s: &str) -> Result<Hotkey, HotkeyError> {
-        if s.is_empty() {
-            return Err(HotkeyError::Empty);
-        }
         let mut modifiers = 0u8;
         let mut key = None;
         for piece in s.split('+') {

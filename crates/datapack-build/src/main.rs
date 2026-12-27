@@ -118,12 +118,31 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: Cli) -> anyhow::Result<()> {
+    let build_dir = || {
+        let mut dir = cli.build_dir;
+        if cli.game == Game::Poe2 {
+            dir.push(cli.game.token());
+        }
+        dir
+    };
+    let load_config = || -> anyhow::Result<_> {
+        let mut cfg = config::load(&cli.repo, cli.game)?;
+        cfg.patch = match cli.patch {
+            Some(patch) if patch != "latest" => patch,
+            _ => {
+                let latest = patch_server::latest_patch(cli.game)?;
+                println!("최신 패치: {latest}");
+                latest
+            }
+        };
+        exile_core::patch::PatchVersion::parse(&cfg.patch)
+            .map_err(|e| anyhow::anyhow!("잘못된 패치 번호 {:?}: {e}", cfg.patch))?;
+        Ok(cfg)
+    };
+
     match cli.command {
         Command::Layouts { published } => {
-            let build_dir = match cli.game {
-                Game::Poe1 => cli.build_dir.clone(),
-                Game::Poe2 => cli.build_dir.join(cli.game.token()),
-            };
+            let build_dir = build_dir();
             match layouts::run(&build_dir, cli.game, published.as_deref())? {
                 layouts::Outcome::Synced(report) => println!(
                     "지역 배치 그림 버전 {}: {}장 중 {}장을 새로 받았습니다",
@@ -138,10 +157,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             Ok(())
         }
         Command::Hints { published } => {
-            let build_dir = match cli.game {
-                Game::Poe1 => cli.build_dir.clone(),
-                Game::Poe2 => cli.build_dir.join(cli.game.token()),
-            };
+            let build_dir = build_dir();
             let report = hints::run(&build_dir, &cli.repo, cli.game, published.as_deref())?;
             println!(
                 "그림 힌트 {}장 중 {}장을 새로 받았습니다",
@@ -201,97 +217,71 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             file.write_all(text.as_bytes())?;
             Ok(())
         }
-        command @ (Command::Tables
-        | Command::Assets { .. }
-        | Command::Wiki
-        | Command::Tree
-        | Command::ConvertRoute
-        | Command::Pack) => {
-            if cli.game == Game::Poe2 && matches!(command, Command::Wiki | Command::ConvertRoute) {
-                anyhow::bail!("PoE2에서는 상인 자료와 exile-leveling 가이드를 만들지 않습니다");
+        Command::Wiki | Command::ConvertRoute if cli.game == Game::Poe2 => {
+            anyhow::bail!("PoE2에서는 상인 자료와 exile-leveling 가이드를 만들지 않습니다");
+        }
+        Command::Tables => {
+            let cfg = load_config()?;
+            let build_dir = build_dir();
+            let raw_dir = build_dir.join("raw").join(&cfg.patch);
+            let out_dir = build_dir.join("pack-staging").join(&cfg.patch);
+            let report = match cfg.game {
+                Game::Poe1 => {
+                    let ex = exceptions::load(&cli.repo)?;
+                    tables::run(&raw_dir, &cfg, &ex, &out_dir)?
+                }
+                Game::Poe2 => tables::run_poe2(&raw_dir, &cfg, &out_dir)?,
+            };
+            println!("{report}");
+            println!("출력: {}", out_dir.display());
+            Ok(())
+        }
+        Command::Assets { from } => {
+            let cfg = load_config()?;
+            if let Some(source) = &from {
+                exile_core::patch::PatchVersion::parse(source)
+                    .map_err(|e| anyhow::anyhow!("잘못된 에셋 원본 패치 번호 {source:?}: {e}"))?;
             }
-            if cli.game == Game::Poe2 && matches!(command, Command::Tree) {
+            assets::run(&build_dir(), &cfg, from.as_deref().unwrap_or(&cfg.patch))
+        }
+        Command::Wiki => {
+            let report = wiki::run(&build_dir(), &cli.repo, &load_config()?)?;
+            println!(
+                "server_count={:?} rows={} duplicate_rows={} requests={} wiki_gems={} matched_gems={} P0-5={}",
+                report.server_count,
+                report.rows,
+                report.duplicate_rows,
+                report.requests,
+                report.wiki_gems,
+                report.matched_gems,
+                report.passes_p05()
+            );
+            anyhow::ensure!(
+                report.passes_p05(),
+                "P0-5 실패: 서버 COUNT 일치·중복 0·고유 젬 95% 조건을 확인하세요"
+            );
+            Ok(())
+        }
+        Command::Tree => {
+            if cli.game == Game::Poe2 {
                 anyhow::bail!(
                     "PoE2는 패시브 트리 자료를 만들지 않습니다. 게임 안 빌드 플래너를 사용하세요"
                 );
             }
-            let mut cfg = config::load(&cli.repo, cli.game)?;
-            let build_dir = match cli.game {
-                Game::Poe1 => cli.build_dir.clone(),
-                Game::Poe2 => cli.build_dir.join(cli.game.token()),
-            };
-            cfg.patch = match cli.patch {
-                Some(patch) if patch != "latest" => patch,
-                _ => {
-                    let latest = patch_server::latest_patch(cli.game)?;
-                    println!("최신 패치: {latest}");
-                    latest
-                }
-            };
-            exile_core::patch::PatchVersion::parse(&cfg.patch)
-                .map_err(|e| anyhow::anyhow!("잘못된 패치 번호 {:?}: {e}", cfg.patch))?;
-            match command {
-                Command::Tables => {
-                    let raw_dir = build_dir.join("raw").join(&cfg.patch);
-                    let out_dir = build_dir.join("pack-staging").join(&cfg.patch);
-                    let report = match cfg.game {
-                        Game::Poe1 => {
-                            let ex = exceptions::load(&cli.repo)?;
-                            tables::run(&raw_dir, &cfg, &ex, &out_dir)?
-                        }
-                        Game::Poe2 => tables::run_poe2(&raw_dir, &cfg, &out_dir)?,
-                    };
-                    println!("{report}");
-                    println!("출력: {}", out_dir.display());
-                }
-                Command::Assets { from } => {
-                    if let Some(source) = &from {
-                        exile_core::patch::PatchVersion::parse(source).map_err(|e| {
-                            anyhow::anyhow!("잘못된 에셋 원본 패치 번호 {source:?}: {e}")
-                        })?;
-                    }
-                    assets::run(&build_dir, &cfg, from.as_deref().unwrap_or(&cfg.patch))?;
-                }
-                Command::Wiki => {
-                    let report = wiki::run(&build_dir, &cli.repo, &cfg)?;
-                    println!(
-                        "server_count={:?} rows={} duplicate_rows={} requests={} wiki_gems={} matched_gems={} P0-5={}",
-                        report.server_count,
-                        report.rows,
-                        report.duplicate_rows,
-                        report.requests,
-                        report.wiki_gems,
-                        report.matched_gems,
-                        report.passes_p05()
-                    );
-                    anyhow::ensure!(
-                        report.passes_p05(),
-                        "P0-5 실패: 서버 COUNT 일치·중복 0·고유 젬 95% 조건을 확인하세요"
-                    );
-                }
-                Command::Tree => {
-                    let report = tree::run(&build_dir, &cfg)?;
-                    for (tag, bytes) in report.tags.iter().zip(&report.bytes) {
-                        println!("트리 태그: {tag} ({bytes} 바이트)");
-                    }
-                }
-                Command::ConvertRoute => {
-                    let ex = exceptions::load(&cli.repo)?;
-                    convert_route::run(&build_dir, &cli.repo, &cfg, &ex)?;
-                }
-                Command::Pack => {
-                    let output = pack::run(&build_dir, &cli.repo, &cfg)?;
-                    println!("출력: {}", output.display());
-                }
-                Command::LatestPatch
-                | Command::Check { .. }
-                | Command::Diff { .. }
-                | Command::Replay { .. }
-                | Command::ReplayLog { .. }
-                | Command::AnonymizeLog { .. }
-                | Command::Layouts { .. }
-                | Command::Hints { .. } => unreachable!("설정이 필요 없는 명령은 위에서 처리한다"),
+            let report = tree::run(&build_dir(), &load_config()?)?;
+            for (tag, bytes) in report.tags.iter().zip(&report.bytes) {
+                println!("트리 태그: {tag} ({bytes} 바이트)");
             }
+            Ok(())
+        }
+        Command::ConvertRoute => {
+            let cfg = load_config()?;
+            let ex = exceptions::load(&cli.repo)?;
+            convert_route::run(&build_dir(), &cli.repo, &cfg, &ex)
+        }
+        Command::Pack => {
+            let output = pack::run(&build_dir(), &cli.repo, &load_config()?)?;
+            println!("출력: {}", output.display());
             Ok(())
         }
     }

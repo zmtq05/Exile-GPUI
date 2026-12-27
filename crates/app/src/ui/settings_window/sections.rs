@@ -391,32 +391,10 @@ impl SettingsWindow {
         self.update_live(cx, |live| live.ui.font_size = size);
     }
 
-    fn toggle_campaign_timer(&mut self, cx: &mut Context<Self>) {
-        self.update_live(cx, |live| {
-            live.guide.campaign_timer = !live.guide.campaign_timer
-        });
-    }
-
-    fn toggle_guide_xp_penalty(&mut self, cx: &mut Context<Self>) {
-        self.update_live(cx, |live| {
-            live.guide.guide_xp_penalty = !live.guide.guide_xp_penalty
-        });
-    }
-
     pub(super) fn toggle_datapack_auto_restart(&mut self, cx: &mut Context<Self>) {
         self.update_live(cx, |live| {
             live.app.datapack_auto_restart = !live.app.datapack_auto_restart
         });
-    }
-
-    fn toggle_zone_layouts(&mut self, cx: &mut Context<Self>) {
-        self.update_live(cx, |live| {
-            live.guide.zone_layouts = !live.guide.zone_layouts
-        });
-    }
-
-    fn toggle_lab_layout(&mut self, cx: &mut Context<Self>) {
-        self.update_live(cx, |live| live.guide.lab_layout = !live.guide.lab_layout);
     }
 
     fn step_guide_fade_seconds(&mut self, delta: i8, cx: &mut Context<Self>) {
@@ -564,7 +542,7 @@ impl SettingsWindow {
             (FinderLive::Opacity, opacity),
         ]
         .map(|(field, row)| self.live_row(field, row));
-        let controls = widgets::settings_card(theme, scale)
+        let controls = widgets::settings_card()
             .px(theme.px(14., scale))
             .py(theme.px(8., scale))
             .children(rows);
@@ -889,24 +867,22 @@ impl SettingsWindow {
             format!("{seconds}초")
         };
         let ready = !self.feature_is_off(SettingsSection::Guide) && !self.is_applying(cx);
-        let toggle_row =
-            |field, label, checked, id: &'static str, action: fn(&mut Self, &mut Context<Self>)| {
-                let switch = Self::bind_button(
-                    widgets::settings_toggle(checked, theme, scale)
-                        .debug_selector(move || id.into()),
-                    id,
-                    ready,
-                    ButtonPress::Action,
-                    cx,
-                    action,
-                );
-                let row = widgets::settings_card_row(theme, scale).child(
-                    widgets::settings_single_row(theme, scale)
-                        .child(label)
-                        .child(self.option_switch(switch, label, checked, ready, scale, cx)),
-                );
-                self.live_row(field, row)
-            };
+        let toggle_row = |field, label, checked, id: &'static str, edit: fn(&mut LiveSettings)| {
+            let switch = Self::bind_button(
+                widgets::settings_toggle(checked, theme, scale).debug_selector(move || id.into()),
+                id,
+                ready,
+                ButtonPress::Action,
+                cx,
+                move |this, cx| this.update_live(cx, edit),
+            );
+            let row = widgets::settings_card_row(theme, scale).child(
+                widgets::settings_single_row(theme, scale)
+                    .child(label)
+                    .child(self.option_switch(switch, label, checked, ready, scale, cx)),
+            );
+            self.live_row(field, row)
+        };
         let step = |delta, enabled, id| {
             Self::step_button(delta, enabled, id, Self::step_guide_fade_seconds, scale, cx)
         };
@@ -940,21 +916,21 @@ impl SettingsWindow {
                 "캠페인 타이머",
                 self.live(cx).guide.campaign_timer,
                 "settings-campaign-timer",
-                Self::toggle_campaign_timer,
+                |live| live.guide.campaign_timer = !live.guide.campaign_timer,
             ),
             toggle_row(
                 FinderLive::XpPenalty,
                 "경험치 패널티",
                 self.live(cx).guide.guide_xp_penalty,
                 "settings-guide-xp-penalty",
-                Self::toggle_guide_xp_penalty,
+                |live| live.guide.guide_xp_penalty = !live.guide.guide_xp_penalty,
             ),
             toggle_row(
                 FinderLive::ZoneLayouts,
                 feature::ZONE_LAYOUT,
                 self.live(cx).guide.zone_layouts,
                 "settings-zone-layouts",
-                Self::toggle_zone_layouts,
+                |live| live.guide.zone_layouts = !live.guide.zone_layouts,
             ),
         ]
         .into_iter()
@@ -964,7 +940,7 @@ impl SettingsWindow {
                 "미궁 배치 오버레이",
                 self.live(cx).guide.lab_layout,
                 "settings-lab-layout",
-                Self::toggle_lab_layout,
+                |live| live.guide.lab_layout = !live.guide.lab_layout,
             )
         }));
         let progress_rows = [self.guide_progress_row(scale, cx)].into_iter().chain(

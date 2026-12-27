@@ -178,11 +178,7 @@ pub fn default_reward_ranks() -> RewardRanks {
         .iter()
         .flat_map(|row| {
             row.cells.iter().filter_map(move |cell| {
-                let rank = match cell.highlight {
-                    Highlight::High => RewardRank::First,
-                    Highlight::Muted => RewardRank::Avoid,
-                    Highlight::Normal => return None,
-                };
+                let rank = cell_rank(SheetTab::Betrayal, None, row, cell)?;
                 Some((reward_key(row, cell), rank))
             })
         })
@@ -297,7 +293,6 @@ pub fn filter_tab_rows(
     category_query: Option<&str>,
     ranks: Option<&RewardRanks>,
 ) -> Vec<&'static SheetRow> {
-    let ranks = ranks.filter(|_| tab == SheetTab::Betrayal);
     let ranked = |row: &SheetRow, cell: &SheetColumn| {
         cell_rank(tab, ranks, row, cell).is_some_and(RewardRank::is_recommended)
     };

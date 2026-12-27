@@ -14,10 +14,11 @@ use crate::exceptions::Exceptions;
 use crate::staging;
 
 use super::items::build_items;
-use super::raw::{Pair, Tables, validate_quest_rows};
+use super::raw::{Tables, validate_quest_rows};
 use super::{
-    Ctx, PASSIVE_NAMES_FILE, TablesReport, act, add_class_names, add_client_strings, anoints,
-    areas_by_act, check_extract_meta, check_korean, duplicate_gem_names, passive_names, write_json,
+    Ctx, PASSIVE_NAMES_FILE, TablesReport, act, add_class_names, add_client_strings,
+    add_item_class_names, areas_by_act, build_passives, check_extract_meta, check_korean,
+    common_rows, duplicate_gem_names, write_json,
 };
 
 const CONFIRM_AREA_KO: &str = "라이온아이 초소";
@@ -76,17 +77,7 @@ pub fn run(
     validate_quest_rows(&t)?;
     let mut ctx = Ctx::default();
 
-    let mut names = Names {
-        areas: BTreeMap::new(),
-        quests: BTreeMap::new(),
-        npcs: BTreeMap::new(),
-        gems: BTreeMap::new(),
-        item_classes: BTreeMap::new(),
-        characters: BTreeMap::new(),
-        ascendancies: BTreeMap::new(),
-        monsters: BTreeMap::new(),
-        client_strings: BTreeMap::new(),
-    };
+    let mut names = Names::default();
     let mut gems = Gems::new();
     let mut area_bosses: BTreeMap<AreaId, Vec<MonsterId>> = BTreeMap::new();
 
@@ -219,25 +210,8 @@ pub fn run(
         gem_by_base.insert(base.index, id);
     }
 
-    for (e, k) in t
-        .item_classes
-        .rows()
-        .filter(|(_, k)| !k.Name.trim().is_empty())
-    {
-        let entry = NameEntry {
-            en: e.Name.clone(),
-            ko: k.Name.clone(),
-        };
-        ctx.insert(
-            "ItemClasses",
-            &mut names.item_classes,
-            ItemClassId::from(e.Id.as_str()),
-            entry,
-        );
-    }
-
+    add_item_class_names(&t.item_classes, &mut names, &mut ctx);
     add_class_names(&t.characters, &t.ascendancy, &mut names, &mut ctx);
-
     add_client_strings(&t.client_strings, cfg, &mut names, &mut ctx);
 
     let mut offer_meta: Vec<(OfferId, QuestId)> = Vec::new();
@@ -328,11 +302,6 @@ pub fn run(
             });
             continue;
         }
-        let in_quest: Vec<OfferId> = pending
-            .iter()
-            .filter(|(_, p)| p.quest == rule.quest)
-            .map(|(id, _)| id.clone())
-            .collect();
         let Some(target) = &rule.target_offer else {
             continue;
         };
@@ -350,26 +319,17 @@ pub fn run(
             ));
             continue;
         }
-        let mut moved: Vec<(GemId, Classes)> = Vec::new();
-        for id in in_quest.iter().filter(|id| *id != target) {
-            let Some(p) = pending.get_mut(id) else {
-                continue;
-            };
-            let picked: Vec<GemId> = p
-                .choices
-                .keys()
-                .filter(|g| rule.gems.is_empty() || rule.gems.contains(g))
-                .cloned()
-                .collect();
-            for g in picked {
-                if let Some(c) = p.choices.remove(&g) {
-                    moved.push((g, c));
-                }
+        let mut moved = Vec::new();
+        pending.retain(|id, p| {
+            if id == target || p.quest != rule.quest {
+                return true;
             }
-            if p.choices.is_empty() {
-                pending.remove(id);
-            }
-        }
+            moved.extend(
+                p.choices
+                    .extract_if(.., |gem, _| rule.gems.is_empty() || rule.gems.contains(gem)),
+            );
+            !p.choices.is_empty()
+        });
         if moved.is_empty() {
             continue;
         }
@@ -454,34 +414,9 @@ pub fn run(
     }
     check_korean(&names, CONFIRM_AREA_KO, &mut ctx)?;
     let duplicate_gem_names = duplicate_gem_names(&names);
-    let passive_skills = Pair::load(raw_dir, "PassiveSkills")?;
-    let passives = passive_names(&passive_skills);
-    let anoints = anoints::build(
-        raw_dir,
-        cfg.game,
-        &passive_skills.en,
-        &mut ctx.english_fallback,
-    )?;
-
-    let rows = BTreeMap::from([
-        ("WorldAreas".to_owned(), names.areas.len()),
-        ("Quest".to_owned(), names.quests.len()),
-        ("NPCs".to_owned(), names.npcs.len()),
-        ("BaseItemTypes".to_owned(), names.gems.len()),
-        ("ItemClasses".to_owned(), names.item_classes.len()),
-        ("Characters".to_owned(), names.characters.len()),
-        ("Ascendancy".to_owned(), names.ascendancies.len()),
-        ("MonsterVarieties".to_owned(), names.monsters.len()),
-        ("ClientStrings".to_owned(), names.client_strings.len()),
-        ("QuestRewards".to_owned(), rewards.offers.len()),
-        ("items.bases".to_owned(), items.bases.len()),
-        ("items.uniques".to_owned(), items.uniques.len()),
-        ("PassiveSkills".to_owned(), passives.len()),
-        (
-            "anoints".into(),
-            anoints.amulets.len() + anoints.rings.len(),
-        ),
-    ]);
+    let (passives, anoints) = build_passives(raw_dir, cfg.game, &mut ctx)?;
+    let mut rows = common_rows(&names, &items, &passives, &anoints);
+    rows.insert("QuestRewards".into(), rewards.offers.len());
 
     let regex_ko: BTreeSet<&GemId> = ex
         .korean_search_gem

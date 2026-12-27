@@ -259,6 +259,18 @@ impl CalibrateView {
         }
         self.render_image = image;
     }
+    fn released(
+        &mut self,
+        event: &gpui::MouseUpEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(state) = &mut self.state {
+            state.drag_to(physical_point(event.position, window.scale_factor()));
+            state.end_drag();
+            cx.notify();
+        }
+    }
     pub fn end_drag(&mut self, cx: &mut Context<Self>) {
         if let Some(state) = &mut self.state {
             state.end_drag();
@@ -301,26 +313,8 @@ impl Render for CalibrateView {
                     }
                 }),
             )
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|view, event: &gpui::MouseUpEvent, window, cx| {
-                    if let Some(state) = &mut view.state {
-                        state.drag_to(physical_point(event.position, window.scale_factor()));
-                        state.end_drag();
-                        cx.notify();
-                    }
-                }),
-            )
-            .on_mouse_up_out(
-                MouseButton::Left,
-                cx.listener(|view, event: &gpui::MouseUpEvent, window, cx| {
-                    if let Some(state) = &mut view.state {
-                        state.drag_to(physical_point(event.position, window.scale_factor()));
-                        state.end_drag();
-                        cx.notify();
-                    }
-                }),
-            );
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::released))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::released));
         let (Some(state), Some(image)) = (&self.state, &self.render_image) else {
             return root;
         };

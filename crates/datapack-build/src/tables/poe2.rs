@@ -16,8 +16,9 @@ use crate::staging;
 use super::items::{unambiguous_names, unique_names};
 use super::raw::{self, Pair, load_rows};
 use super::{
-    Ctx, PASSIVE_NAMES_FILE, TablesReport, act, add_class_names, add_client_strings, anoints,
-    areas_by_act, check_extract_meta, check_korean, duplicate_gem_names, passive_names, write_json,
+    Ctx, PASSIVE_NAMES_FILE, TablesReport, act, add_class_names, add_client_strings,
+    add_item_class_names, areas_by_act, build_passives, check_extract_meta, check_korean,
+    common_rows, duplicate_gem_names, write_json,
 };
 
 const CONFIRM_POE2_AREA_KO: &str = "클리어펠 야영지";
@@ -76,17 +77,7 @@ pub fn run_poe2(raw_dir: &Path, cfg: &BuildConfig, out_dir: &Path) -> anyhow::Re
         );
     }
     add_guide_names(raw_dir, &mut names, &mut ctx)?;
-    for (e, k) in classes.rows().filter(|(_, k)| !k.Name.trim().is_empty()) {
-        ctx.insert(
-            "ItemClasses",
-            &mut names.item_classes,
-            ItemClassId::from(e.Id.as_str()),
-            NameEntry {
-                en: e.Name.clone(),
-                ko: k.Name.clone(),
-            },
-        );
-    }
+    add_item_class_names(&classes, &mut names, &mut ctx);
     let mut gem_types = BTreeMap::new();
     let mut gems = Gems::new();
     let mut tiers = BTreeMap::new();
@@ -216,34 +207,10 @@ pub fn run_poe2(raw_dir: &Path, cfg: &BuildConfig, out_dir: &Path) -> anyhow::Re
     add_class_names(&characters, &ascendancy, &mut names, &mut ctx);
     add_client_strings(&strings, cfg, &mut names, &mut ctx);
     check_korean(&names, CONFIRM_POE2_AREA_KO, &mut ctx)?;
-    let passive_skills = Pair::load(raw_dir, "PassiveSkills")?;
-    let passives = passive_names(&passive_skills);
-    let anoints = anoints::build(
-        raw_dir,
-        cfg.game,
-        &passive_skills.en,
-        &mut ctx.english_fallback,
-    )?;
+    let (passives, anoints) = build_passives(raw_dir, cfg.game, &mut ctx)?;
     let runeshapes = runeshapes(raw_dir, &bases)?;
-    let rows = BTreeMap::from([
-        ("WorldAreas".into(), names.areas.len()),
-        ("NPCs".into(), names.npcs.len()),
-        ("MonsterVarieties".into(), names.monsters.len()),
-        ("Quest".into(), names.quests.len()),
-        ("BaseItemTypes".into(), names.gems.len()),
-        ("ItemClasses".into(), names.item_classes.len()),
-        ("Characters".into(), names.characters.len()),
-        ("Ascendancy".into(), names.ascendancies.len()),
-        ("ClientStrings".into(), names.client_strings.len()),
-        ("items.bases".into(), items.bases.len()),
-        ("items.uniques".into(), items.uniques.len()),
-        ("PassiveSkills".into(), passives.len()),
-        (
-            "anoints".into(),
-            anoints.amulets.len() + anoints.rings.len(),
-        ),
-        ("runeshapes".into(), runeshapes.len()),
-    ]);
+    let mut rows = common_rows(&names, &items, &passives, &anoints);
+    rows.insert("runeshapes".into(), runeshapes.len());
     staging::publish_tables(out_dir, || {
         write_json(&out_dir.join("game/names.json"), &names)?;
         write_json(&out_dir.join("game/gems.json"), &gems)?;

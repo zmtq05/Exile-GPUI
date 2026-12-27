@@ -4,6 +4,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::notepad::{hex_label, parse_hex};
 
+pub(crate) fn parse_rgb_digits(text: &str) -> Option<u32> {
+    if text.len() != 6 || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    u32::from_str_radix(text, 16).ok()
+}
+
 /// 글과 그 글에 칠한 색. 색은 글자에 섞지 않고 바이트 범위로 따로 둔다.
 ///
 /// 범위는 비어 있거나 겹치지 않고 앞에서부터 놓이며, 맞닿은 같은 색은 하나로 잇는다. 줄바꿈은

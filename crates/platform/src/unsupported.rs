@@ -129,33 +129,9 @@ pub mod fonts {
 
 pub mod game {
     use std::io;
-    use std::path::{Path, PathBuf};
 
-    use exile_core::game::Game as GameKind;
-    use exile_core::paths::install_game;
-
+    pub use crate::types::{Game, exe_name_matches};
     use crate::{Hwnd, PhysicalRect};
-
-    #[derive(Clone, Debug, PartialEq, Eq)]
-    pub struct Game {
-        pub pid: u32,
-        pub hwnd: Hwnd,
-        pub exe_path: PathBuf,
-    }
-
-    impl Game {
-        pub fn install_game_guess(&self) -> Option<GameKind> {
-            self.exe_path.parent().and_then(install_game)
-        }
-    }
-
-    pub fn exe_name_matches(path: &Path, names: &[String]) -> bool {
-        path.file_name().is_some_and(|file| {
-            names
-                .iter()
-                .any(|name| file.eq_ignore_ascii_case(name.as_str()))
-        })
-    }
 
     pub fn find_game(_exe_names: &[String]) -> Option<Game> {
         None

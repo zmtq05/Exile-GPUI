@@ -46,11 +46,7 @@ impl OcrLanguage {
     }
 }
 pub fn parse_hex_rgb(s: &str) -> Option<u32> {
-    let s = s.strip_prefix('#').unwrap_or(s);
-    if s.len() != 6 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return None;
-    }
-    u32::from_str_radix(s, 16).ok()
+    crate::colored_text::parse_rgb_digits(s.strip_prefix('#').unwrap_or(s))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

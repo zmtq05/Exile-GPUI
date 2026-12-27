@@ -49,16 +49,7 @@ async function main(): Promise<void> {
   const files = getRouteFiles(sources);
   if (files.length !== ACTS) throw new Error(`expected ${ACTS} sections, got ${files.length}`);
 
-  const conds = sources.map((s) => lineConditions(s));
-  const stepLines = sources.map((s) => {
-    const out: number[] = [];
-    s.split(/\r\n|\r|\n/g).forEach((raw, i) => {
-      const t = raw.trimStart();
-      if (t === "" || (t.startsWith("#") && !t.startsWith("#sub"))) return;
-      out.push(i + 1);
-    });
-    return out;
-  });
+  const sourceLines = sources.map(lineConditions);
 
   const perAct: Line[][][] = Array.from({ length: ACTS }, () => []);
   for (const defs of combos()) {
@@ -87,7 +78,8 @@ async function main(): Promise<void> {
   let subs = 0;
   for (let i = 0; i < ACTS; i++) {
     const act = i + 1;
-    const merged = mergeCombos(act, perAct[i], conds[i], stepLines[i]);
+    const { conds, stepLines } = sourceLines[i];
+    const merged = mergeCombos(act, perAct[i], conds, stepLines);
     const s = merged.filter((l) => l.kind === "step").length;
     const u = merged.length - s;
     steps += s;

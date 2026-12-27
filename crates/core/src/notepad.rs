@@ -88,6 +88,22 @@ pub struct SavedTimer {
     pub total_secs: u64,
 }
 
+impl SavedTimer {
+    fn new(name: &str, total_secs: u64) -> Option<Self> {
+        valid_alarm_secs(total_secs).then(|| Self {
+            name: timer_name(name),
+            total_secs,
+        })
+    }
+
+    fn duplicate_in(&self, timers: &[Self]) -> Option<usize> {
+        timers.iter().position(|other| {
+            self.name == other.name
+                && (!self.name.is_empty() || self.total_secs == other.total_secs)
+        })
+    }
+}
+
 fn readable_alarms<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Vec<SavedAlarm>, D::Error> {
@@ -181,10 +197,7 @@ impl Default for NotepadStore {
 /// `RRGGBB`(앞의 `#`은 있어도 됨)를 읽는다.
 pub fn parse_hex(text: &str) -> Option<u32> {
     let text = text.trim();
-    let text = text.strip_prefix('#').unwrap_or(text);
-    (text.len() == 6 && text.bytes().all(|b| b.is_ascii_hexdigit()))
-        .then(|| u32::from_str_radix(text, 16).ok())
-        .flatten()
+    crate::colored_text::parse_rgb_digits(text.strip_prefix('#').unwrap_or(text))
 }
 
 pub fn hex_label(rgb: u32) -> String {
@@ -332,24 +345,21 @@ impl NotepadStore {
                 .map(timer_name)
                 .filter(|name| !name.is_empty());
         }
-        for timer in &mut self.timers {
-            timer.name = timer_name(&timer.name);
-        }
-        let mut seen: Vec<(String, u64)> = Vec::new();
-        self.timers.retain(|timer| {
-            let duplicate = if timer.name.is_empty() {
-                seen.iter()
-                    .any(|(name, secs)| name.is_empty() && *secs == timer.total_secs)
-            } else {
-                seen.iter().any(|(name, _)| name == &timer.name)
+        let mut kept = 0;
+        for index in 0..self.timers.len() {
+            let timer = &self.timers[index];
+            let Some(timer) = SavedTimer::new(&timer.name, timer.total_secs) else {
+                continue;
             };
-            let keep = valid_alarm_secs(timer.total_secs) && !duplicate;
-            if keep {
-                seen.push((timer.name.clone(), timer.total_secs));
+            if timer.duplicate_in(&self.timers[..kept]).is_none() {
+                self.timers[kept] = timer;
+                kept += 1;
+                if kept == MAX_SAVED_TIMERS {
+                    break;
+                }
             }
-            keep
-        });
-        self.timers.truncate(MAX_SAVED_TIMERS);
+        }
+        self.timers.truncate(kept);
     }
 
     pub fn add_tab(&mut self) {
@@ -414,27 +424,21 @@ impl NotepadStore {
     /// 타이머를 저장한다. 이름이 있으면 같은 이름의 시간을 덮어쓰고, 이름이 비면 같은 시간의
     /// 이름 없는 타이머와 중복을 막는다.
     pub fn save_timer(&mut self, name: &str, total_secs: u64) -> bool {
-        let name = timer_name(name);
-        if !valid_alarm_secs(total_secs) {
+        let Some(timer) = SavedTimer::new(name, total_secs) else {
             return false;
-        }
-        if name.is_empty() {
-            if self
-                .timers
-                .iter()
-                .any(|timer| timer.name.is_empty() && timer.total_secs == total_secs)
-            {
-                return false;
+        };
+        match timer.duplicate_in(&self.timers) {
+            Some(_) if timer.name.is_empty() => false,
+            Some(index) => {
+                self.timers[index].total_secs = total_secs;
+                true
             }
-        } else if let Some(timer) = self.timers.iter_mut().find(|timer| timer.name == name) {
-            timer.total_secs = total_secs;
-            return true;
+            None if self.timers.len() >= MAX_SAVED_TIMERS => false,
+            None => {
+                self.timers.push(timer);
+                true
+            }
         }
-        if self.timers.len() >= MAX_SAVED_TIMERS {
-            return false;
-        }
-        self.timers.push(SavedTimer { name, total_secs });
-        true
     }
 
     pub fn delete_timer(&mut self, index: usize) -> Option<SavedTimer> {
@@ -451,11 +455,7 @@ impl NotepadStore {
 
     /// 목록이 가득 찼거나 같은 타이머가 있으면 받지 않는다.
     pub fn accepts_timer(&self, timer: &SavedTimer) -> bool {
-        self.timers.len() < MAX_SAVED_TIMERS
-            && !self.timers.iter().any(|other| {
-                other.name == timer.name
-                    && (!timer.name.is_empty() || other.total_secs == timer.total_secs)
-            })
+        self.timers.len() < MAX_SAVED_TIMERS && timer.duplicate_in(&self.timers).is_none()
     }
 
     /// 방금 지운 타이머를 있던 자리에 되돌린다. 넣었으면 true.
