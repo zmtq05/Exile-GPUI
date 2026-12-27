@@ -24,15 +24,7 @@ const RECIPES: &str = r#"{
 }"#;
 
 fn theme_for(app: &mut TestAppContext) {
-    app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: theme::FONT_FAMILY.into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        })
-    });
+    app.update(|cx| cx.set_global(Theme::new(theme::FONT_FAMILY.into(), &Default::default())));
 }
 
 fn open(
@@ -116,10 +108,10 @@ fn excluded_anoint_chip_keeps_its_red_under_the_pointer() {
             let theme = cx
                 .global::<Theme>()
                 .for_overlay(exile_core::settings::OverlayKind::Anoints);
-            gpui::Background::from(theme.tint(theme::DANGER, amount))
+            gpui::Background::from(theme.tint(theme.colors.danger, amount))
         })
     };
-    let (rest, hover) = (red(cx, 0.24), red(cx, 0.34));
+    let (rest, hover) = (red(cx, 0.18), red(cx, 0.26));
 
     let outside = point(px(1.), px(1.));
     for _ in 0..2 {
@@ -218,15 +210,7 @@ fn invalid_recipes_show_a_read_error_instead_of_missing_data() {
 #[test]
 fn anoints_set_stock_overwrites_tier_and_updates_craftable_results() {
     let mut app = TestAppContext::single();
-    app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: theme::FONT_FAMILY.into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        })
-    });
+    app.update(|cx| cx.set_global(Theme::new(theme::FONT_FAMILY.into(), &Default::default())));
     let (view, cx) = app.add_window_view(|_, _| {
         AnointsView::new(
             Game::Poe1,
@@ -345,15 +329,7 @@ fn typed_search_narrows_by_name_or_effect() {
         pack.passive_names.insert(en.into(), ko.into());
     }
     let mut app = TestAppContext::single();
-    app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: theme::FONT_FAMILY.into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        })
-    });
+    app.update(|cx| cx.set_global(Theme::new(theme::FONT_FAMILY.into(), &Default::default())));
     let db = Arc::new(AnointDatabase::parse(Game::Poe1, RECIPES).unwrap());
     let dir = tempfile::tempdir().unwrap();
     let (view, cx) = app.add_window_view(|_, _| {

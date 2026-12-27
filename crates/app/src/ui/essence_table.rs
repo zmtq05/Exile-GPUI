@@ -136,7 +136,7 @@ impl EssenceTableView {
                 .py(theme.px(2., scale))
                 .when(index > 0, |cell| cell.border_t(border))
                 .when(right_col, |cell| cell.border_l(border))
-                .border_color(theme::LINE)
+                .border_color(theme.colors.line)
         };
         let Some(current) = row.current.as_deref() else {
             let next = row.next.as_deref().unwrap_or_default();
@@ -145,12 +145,12 @@ impl EssenceTableView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_color(theme::DIM_TEXT)
+                    .text_color(theme.colors.muted_text)
                     .child(keep_all(&row.label))
                     .into_any_element(),
                 cell(true)
                     .debug_selector(move || format!("essence-value-{index}"))
-                    .text_color(theme::DIM_TEXT)
+                    .text_color(theme.colors.muted_text)
                     .child(keep_all(next))
                     .into_any_element(),
             ];
@@ -160,7 +160,7 @@ impl EssenceTableView {
             .flex()
             .items_center()
             .justify_center()
-            .when(expanded, |cell| cell.bg(theme::FILL_STRONG))
+            .when(expanded, |cell| cell.bg(theme.colors.fill_strong))
             .child(keep_all(&row.label));
         let label = if row.next.is_some() {
             label
@@ -180,7 +180,7 @@ impl EssenceTableView {
             .debug_selector(move || format!("essence-value-{index}"))
             .flex()
             .flex_col()
-            .when(expanded, |cell| cell.bg(theme::FILL_STRONG))
+            .when(expanded, |cell| cell.bg(theme.colors.fill_strong))
             .child(keep_all(current))
             .when_some(row.next.as_deref().filter(|_| expanded), |value, next| {
                 value.child(
@@ -195,15 +195,15 @@ impl EssenceTableView {
                                 .flex_shrink_0()
                                 .whitespace_nowrap()
                                 .debug_selector(move || format!("essence-next-tier-{index}"))
-                                .text_size(theme.px(theme::TEXT_SM, scale))
-                                .text_color(theme::MUTED_TEXT)
+                                .text_size(theme.px(theme::TEXT_SUB, scale))
+                                .text_color(theme.colors.muted_text)
                                 .child(next_tier_label),
                         )
                         .child(
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .text_color(theme::BONE)
+                                .text_color(theme.colors.text)
                                 .child(keep_all(next)),
                         ),
                 )
@@ -220,7 +220,7 @@ impl Render for EssenceTableView {
             .grid()
             .grid_cols_max_content(2)
             .border(theme::border_width(scale))
-            .border_color(theme::LINE)
+            .border_color(theme.colors.line)
             .children(
                 self.rows
                     .iter()
@@ -545,7 +545,7 @@ mod tests {
             assert!(cx.debug_bounds("essence-row-1").is_some());
             assert!(cx.debug_bounds("essence-value-1").is_some());
 
-            let line = gpui::Hsla::from(theme::LINE);
+            let line = cx.update(|_, cx| gpui::Hsla::from(cx.global::<theme::Theme>().colors.line));
             let seam = |window: &gpui::Window, vertical: bool, coord: f32, sample_other: f32| {
                 let mut total = 0f32;
                 for quad in window.painted_quads() {

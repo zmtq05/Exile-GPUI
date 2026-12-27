@@ -36,6 +36,7 @@ mod search;
 mod state;
 
 pub(super) use self::{
+    apply::key_section,
     chat_macro_rows::chat_group_title,
     preset_bar::{PresetDraft, PresetKind},
     reorder::move_item,
@@ -177,7 +178,7 @@ const OTHER_NUMBERS: [NumberField; 8] = {
 };
 
 /// `단축키` 화면의 첫 구역 `앱`. 어느 한 기능에 속하지 않는 키다.
-const APP_HOTKEYS: [SettingKey; 4] = [Omni, MenuWidget, GuideHint, ToggleSettings];
+pub(super) const APP_HOTKEYS: [SettingKey; 4] = [Omni, MenuWidget, GuideHint, ToggleSettings];
 const GUIDE_HOTKEYS: [SettingKey; 7] = [
     GuidePrev,
     GuideNext,
@@ -218,8 +219,8 @@ impl gpui::Render for SettingHint {
         widgets::panel(theme, scale)
             .font(theme.font())
             .debug_selector(|| "settings-hint".into())
-            .bg(theme::SETTINGS_CHROME)
-            .border_color(theme::LINE_STRONG)
+            .bg(theme.colors.settings_chrome)
+            .border_color(theme.colors.line_strong)
             .map(|panel| {
                 if wraps {
                     panel.w(max_width)
@@ -241,8 +242,8 @@ fn dashed_underline(group: &'static str, theme: &Theme, scale: f32) -> Div {
         .bottom_0()
         .w_full()
         .h(theme::border_width(scale))
-        .text_color(theme::LINE_STRONG)
-        .group_hover(group, |style| style.text_color(theme::MUTED_TEXT))
+        .text_color(theme.colors.line_strong)
+        .group_hover(group, |style| style.text_color(theme.colors.muted_text))
         .child(
             canvas(
                 |_, _, _| (),
@@ -282,6 +283,10 @@ impl SettingsWindow {
 
     /// 화면 제목 줄에 놓는 주 스위치. PoE1에는 룬형성 시세가 없다.
     pub(super) fn main_switch(&self, section: SettingsSection) -> Option<SettingKey> {
+        Self::section_switch(section, self.game())
+    }
+
+    pub(super) fn section_switch(section: SettingsSection, game: Game) -> Option<SettingKey> {
         match section {
             SettingsSection::Guide => Some(GuideEnabled),
             SettingsSection::MapInfo => Some(MapInfoEnabled),
@@ -290,7 +295,10 @@ impl SettingsWindow {
             SettingsSection::CheatSheets => Some(CheatSheetsEnabled),
             SettingsSection::Memo => Some(NotepadEnabled),
             SettingsSection::Alarm => Some(AlarmEnabled),
-            SettingsSection::RuneNinja => (!self.poe1).then_some(RuneNinjaEnabled),
+            SettingsSection::RuneNinja => {
+                super::finder_routes::shown_in_game(game, RuneNinjaEnabled)
+                    .then_some(RuneNinjaEnabled)
+            }
             SettingsSection::StashNinja => Some(StashNinjaEnabled),
             SettingsSection::Anoints => Some(AnointsEnabled),
             SettingsSection::ChatMacros => Some(ChatMacrosEnabled),
@@ -369,13 +377,13 @@ fn button_kind(enabled: bool, primary: bool) -> ButtonKind {
     }
 }
 
-pub(super) fn issue(message: SharedString, warning: bool) -> Div {
+pub(super) fn issue(theme: &Theme, message: SharedString, warning: bool) -> Div {
     widgets::sentence(message.as_ref())
         .min_w_0()
         .text_color(if warning {
-            theme::WARNING_TEXT
+            theme.colors.warning_text
         } else {
-            theme::DANGER_TEXT
+            theme.colors.danger_text
         })
 }
 
@@ -385,8 +393,12 @@ mod tests {
 
     #[test]
     fn warning_issue_uses_warning_text_color() {
-        let mut warning = issue("주의".into(), true);
-        assert_eq!(warning.style().text.color, Some(theme::WARNING_TEXT.into()));
+        let theme = Theme::new(theme::FONT_FAMILY.into(), &Default::default());
+        let mut warning = issue(&theme, "주의".into(), true);
+        assert_eq!(
+            warning.style().text.color,
+            Some(theme.colors.warning_text.into())
+        );
     }
 
     #[test]

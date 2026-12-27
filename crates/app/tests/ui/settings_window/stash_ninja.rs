@@ -433,14 +433,14 @@ fn poe1_stash_settings_use_their_own_league_and_drop_exalted() {
     // 상류 PoE1 프로필은 엑잘 단위가 없다.
     assert!(opened.shows("stash-unit-1-Chaos:false"));
     assert!(!opened.shows("stash-unit-1-Exalted:false"));
-    opened.click("settings-section-일반");
+    opened.open_section("general");
     assert!(opened.shows("settings-league_poe1"));
     assert!(!opened.shows("settings-league"));
 
     let (mut opened, _dir) = open_stash();
     assert!(!opened.shows("settings-league"));
     assert!(opened.shows("settings-show_exalt"));
-    opened.click("settings-section-일반");
+    opened.open_section("general");
     assert!(opened.shows("settings-league"));
 }
 
@@ -455,12 +455,12 @@ fn league_dropdown_and_controller_live_under_general_game_and_load_once() {
     // 룬형성 시세와 보관함 시세에는 리그와 컨트롤러 화면이 없다.
     assert!(!opened.shows("settings-league"));
     assert!(!opened.shows("settings-controller_mode"));
-    opened.click("settings-section-보관함 시세");
+    opened.open_section("stash-ninja");
     assert!(!opened.shows("settings-league"));
     assert!(!opened.shows("settings-controller_mode"));
 
     // 일반 > 게임에 한 번만 나온다.
-    opened.click("settings-section-일반");
+    opened.open_section("general");
     assert!(opened.shows("settings-league"));
     assert!(opened.shows("settings-controller_mode"));
     assert!(opened.shows("price-league-selected:자동"));
@@ -544,7 +544,7 @@ fn league_dropdown_and_controller_live_under_general_game_and_load_once() {
     let (mut poe1, _poe1_dir) = open_stash_for(Game::Poe1);
     assert!(!poe1.shows("settings-league_poe1"));
     assert!(!poe1.shows("settings-controller_mode"));
-    poe1.click("settings-section-일반");
+    poe1.open_section("general");
     assert!(poe1.shows("settings-league_poe1"));
     assert!(!poe1.shows("settings-league"));
     assert!(poe1.shows("settings-controller_mode"));

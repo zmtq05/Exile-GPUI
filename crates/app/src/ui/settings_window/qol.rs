@@ -218,10 +218,10 @@ impl SettingsWindow {
             theme,
             scale,
         )
-        .rounded(theme::radius(scale))
+        .rounded(theme.radius(theme::Radius::Card, scale))
         .border(theme::border_width(scale))
         .border_color(if popup.invalid {
-            theme::DANGER.into()
+            theme.colors.danger.into()
         } else {
             gpui::transparent_black()
         })

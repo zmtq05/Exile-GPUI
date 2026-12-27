@@ -8,33 +8,38 @@ impl SettingsWindow {
         &'a self,
         cx: &'a App,
     ) -> impl Iterator<Item = &'a Entity<TextInput>> {
-        [&self.input, &self.size_input, &self.map_mod_search]
-            .into_iter()
-            .chain(self.edits.inputs.iter().map(|field| &field.entity))
-            .chain(
-                self.edits
-                    .chat_group_inputs
-                    .iter()
-                    .flat_map(|group| [&group.name, &group.command_draft]),
-            )
-            .chain(
-                self.edits
-                    .unassigned_commands
-                    .iter()
-                    .map(|group| &group.command_draft),
-            )
-            .chain(self.search.inputs())
-            .chain(self.notes.read(cx).inputs())
-            .chain([
-                &self.note_color_input,
-                self.quick_note.read(cx).input(),
-                &self.preset_name,
-            ])
-            .chain(self.timers.read(cx).inputs())
-            .chain(self.map_notes.read(cx).inputs())
-            .chain(self.stash.read(cx).inputs())
-            .chain([self.character.read(cx).tracked_input()])
-            .chain(self.character.read(cx).rename_input())
+        [
+            &self.input,
+            &self.size_input,
+            &self.map_mod_search,
+            &self.finder.input,
+        ]
+        .into_iter()
+        .chain(self.edits.inputs.iter().map(|field| &field.entity))
+        .chain(
+            self.edits
+                .chat_group_inputs
+                .iter()
+                .flat_map(|group| [&group.name, &group.command_draft]),
+        )
+        .chain(
+            self.edits
+                .unassigned_commands
+                .iter()
+                .map(|group| &group.command_draft),
+        )
+        .chain(self.search.inputs())
+        .chain(self.notes.read(cx).inputs())
+        .chain([
+            &self.note_color_input,
+            self.quick_note.read(cx).input(),
+            &self.preset_name,
+        ])
+        .chain(self.timers.read(cx).inputs())
+        .chain(self.map_notes.read(cx).inputs())
+        .chain(self.stash.read(cx).inputs())
+        .chain([self.character.read(cx).tracked_input()])
+        .chain(self.character.read(cx).rename_input())
     }
 
     pub(in crate::ui::settings_window) fn cancel_text_selections(&self, cx: &mut Context<Self>) {

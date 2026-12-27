@@ -47,13 +47,7 @@ use gpui::{AppContext, Modifiers, TestAppContext, VisualTestContext, point, px, 
 
 fn install_theme(app: &mut TestAppContext) {
     app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: theme::FONT_FAMILY.into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        });
+        cx.set_global(Theme::new(theme::FONT_FAMILY.into(), &Default::default()));
     });
 }
 

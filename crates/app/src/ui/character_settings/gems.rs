@@ -1,6 +1,6 @@
 use super::super::{
     icon_set::IconSet,
-    theme::{self, Theme},
+    theme::Theme,
     widgets::{self, Disable},
 };
 use crate::copy::status;
@@ -57,12 +57,13 @@ pub(crate) fn list(
     cx: &gpui::App,
     bind: impl Fn(Div, CharacterEvent, gpui::ElementId) -> gpui::Stateful<Div>,
 ) -> Div {
-    let list = div().flex().flex_col().text_color(theme::BODY_TEXT);
+    let theme = cx.global::<Theme>();
+    let list = div().flex().flex_col().text_color(theme.colors.muted_text);
     let Some(plan) = session.active_plan().filter(|plan| !plan.gems.is_empty()) else {
-        return widgets::empty_state("획득할 젬 없음", cx.global::<Theme>(), scale)
+        return widgets::empty_state("획득할 젬 없음", theme, scale)
             .py_0()
             .text_left()
-            .text_color(theme::BODY_TEXT);
+            .text_color(theme.colors.muted_text);
     };
     let mut visible = plan
         .gems
@@ -70,7 +71,7 @@ pub(crate) fn list(
         .filter(|gem| !unacquired_only || !gem.acquired)
         .peekable();
     if visible.peek().is_none() {
-        return widgets::empty_state(status::NONE, cx.global::<Theme>(), scale)
+        return widgets::empty_state(status::NONE, theme, scale)
             .py_0()
             .text_left()
             .debug_selector(|| "character-gems-unacquired-empty".into());
@@ -140,7 +141,7 @@ fn gem_row(
     header = header
         .child(
             div()
-                .text_color(theme::span_color(SpanKind::Gem(color)))
+                .text_color(theme.span_color(SpanKind::Gem(color)))
                 .child(name.to_owned()),
         )
         .children(required.map(|level| {
@@ -148,7 +149,11 @@ fn gem_row(
             widgets::level_label(level, theme, scale)
                 .debug_selector(move || format!("character-gem-level-{}:{level}", id.as_str()))
         }))
-        .children(source.map(|s| div().text_color(theme::MUTED_TEXT).child(format!("| {s}"))));
+        .children(source.map(|s| {
+            div()
+                .text_color(theme.colors.muted_text)
+                .child(format!("| {s}"))
+        }));
     let choose = |label: String, value| {
         let selected = session.active_state().gem_choices.get(&gem.gem).copied() == value;
         let item = widgets::joined_cell(

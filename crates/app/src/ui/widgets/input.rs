@@ -27,7 +27,7 @@ pub(crate) fn input_with_placeholder(
                     .right(inset)
                     .truncate()
                     .debug_selector(move || format!("placeholder:{placeholder}"))
-                    .text_color(DIM_TEXT)
+                    .text_color(theme.colors.muted_text)
                     .child(placeholder),
             )
         })
@@ -37,6 +37,6 @@ pub(crate) fn read_only_field(text: impl Into<SharedString>, theme: &Theme, scal
     settings_field(theme, scale)
         .flex_1()
         .min_w_0()
-        .text_color(MUTED_TEXT)
+        .text_color(theme.colors.muted_text)
         .child(div().truncate().child(text.into()))
 }

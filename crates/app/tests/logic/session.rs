@@ -192,14 +192,14 @@ fn log_health_warning_takes_precedence_until_the_reader_recovers() {
         assert_eq!(s.log_status_label(), label);
         assert_eq!(
             s.guide_warning().as_deref(),
-            Some("게임 로그를 읽지 못합니다. 설정 > 고급의 로그 파일을 확인하세요"),
+            Some("게임 로그를 읽지 못합니다. 설정 > 고급 설정 > 로그 파일을 확인하세요"),
         );
     }
     s.apply_log_status(LogStatus::Stale { path });
     assert_eq!(s.log_status_label(), "오래된 파일");
     assert_eq!(
         s.guide_warning().as_deref(),
-        Some("게임 로그가 갱신되지 않습니다. 설정 > 고급의 로그 파일을 확인하세요"),
+        Some("게임 로그가 갱신되지 않습니다. 설정 > 고급 설정 > 로그 파일을 확인하세요"),
     );
     s.apply_log_status(LogStatus::Healthy);
     assert_eq!(s.log_status_label(), "정상");
@@ -242,7 +242,7 @@ fn log_status_messages_omit_the_user_path_and_operating_system_error() {
     ] {
         assert!(s.apply_log_status(status));
         let warning = s.guide_warning().unwrap();
-        assert!(warning.contains("설정 > 고급의 로그 파일"));
+        assert!(warning.contains("설정 > 고급 설정 > 로그 파일"));
         assert!(!warning.contains("private-sentinel-dir"));
         assert!(!warning.contains("private-sentinel-os-reason"));
     }

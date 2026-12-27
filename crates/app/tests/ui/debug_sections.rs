@@ -104,14 +104,14 @@ fn key_watch_status_is_green_when_connected_and_red_when_install_failed() {
     let failed = row(&disconnected[0].rows, "키 입력 감시");
     assert_eq!(
         (failed.value.as_str(), failed.tone),
-        ("● 연결 실패 (오류 1428)", DebugTone::Error)
+        ("연결 실패 (오류 1428)", DebugTone::Error)
     );
     fixture.hook = Some(stats());
     let sections = debug_sections(&fixture.inputs());
     let watch = row(&sections[0].rows, "키 입력 감시");
     assert_eq!(
         (watch.value.as_str(), watch.tone),
-        ("● 연결됨", DebugTone::Good)
+        ("연결됨", DebugTone::Good)
     );
     assert!(
         sections
@@ -128,7 +128,7 @@ fn key_watch_status_is_green_when_connected_and_red_when_install_failed() {
     let watch = row(&sections[0].rows, "키 입력 감시");
     assert_eq!(
         (watch.value.as_str(), watch.tone),
-        ("● 연결 실패 (오류 1428)", DebugTone::Error)
+        ("연결 실패 (오류 1428)", DebugTone::Error)
     );
 
     fixture.hook = Some(StatsSnapshot {
@@ -139,7 +139,7 @@ fn key_watch_status_is_green_when_connected_and_red_when_install_failed() {
     let watch = row(&sections[0].rows, "키 입력 감시");
     assert_eq!(
         (watch.value.as_str(), watch.tone),
-        ("● 연결됨", DebugTone::Good)
+        ("연결됨", DebugTone::Good)
     );
 }
 
@@ -710,15 +710,7 @@ fn panel_height_fits_the_content_and_stops_growing_at_twenty_inputs() {
     let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
     let session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
     let mut app = TestAppContext::single();
-    app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: "Malgun Gothic".into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        })
-    });
+    app.update(|cx| cx.set_global(Theme::new("Malgun Gothic".into(), &Default::default())));
     let model = app.new(|_| SessionModel {
         session,
         debug: DebugState::default(),

@@ -835,6 +835,9 @@ pub fn run() -> Result<()> {
     hold_instance(instance, |worker_slot| {
         gpui_platform::application().run(move |cx| {
             cx.set_http_client(http_client);
+            if let Err(error) = fonts::register_bundled(cx) {
+                log::warn!("내장 글꼴을 등록하지 못했습니다. {error}");
+            }
             fonts::install(&settings.ui, cx);
             cx.set_global(TextInputClipboard::platform());
             cx.spawn(async move |cx| {

@@ -1,3 +1,4 @@
+use crate::ui::settings_window::finder_routes::shown_in_game;
 use crate::ui::settings_window::{ButtonPress, page_hold::PageHold, undo::TextList};
 use crate::ui::widgets::Pressable as _;
 use exile_core::game::Game;
@@ -8,7 +9,7 @@ use exile_core::settings::{
 use gpui::{Context, Div, SharedString, Stateful, div, prelude::*};
 
 use super::{
-    super::{SettingsSection, SettingsWindow, section_icon::section_icon},
+    super::{SettingsSection, SettingsWindow},
     CAPTURE_TOLERANCE, CLIENT_PATHS, DEBUG_FLAGS, GAME_EXE_NAMES_LABEL, GUIDE_HOTKEYS, GUIDE_PATH,
     LOOKAHEAD, NumberField, SAVE_FAILED_CAPTURE_LABEL, TIMINGS, button_kind, chat_group_title,
     reorder::{self, DraggedRow},
@@ -102,7 +103,7 @@ impl SettingsWindow {
                     scale,
                 )
                 .gap(theme.px(5., scale))
-                .child(section_icon(section, theme.px(14., scale)))
+                .child(widgets::section_icon(section, theme.px(14., scale)))
                 .child(label)
                 .debug_selector(move || format!("settings-hold-view-{}:{checked}", key.name())),
                 (gpui::ElementId::from(key.section()), key.name()),
@@ -121,7 +122,7 @@ impl SettingsWindow {
             .gap(theme.px(6., scale))
             .child(
                 self.key_row(GuideHint, scale, cx)
-                    .text_color(theme::BONE)
+                    .text_color(theme.colors.text)
                     .font_weight(gpui::FontWeight::SEMIBOLD),
             )
             .children((!chips.is_empty()).then(|| {
@@ -240,12 +241,12 @@ impl SettingsWindow {
             Self::step_button(delta, enabled, id, Self::step_vendor_alert_level, scale, cx)
         };
         [
-            widgets::settings_card_row(theme, scale).child(
+            self.finder_row(VendorAlert, widgets::settings_card_row(theme, scale).child(
                 widgets::settings_single_row(theme, scale)
                     .child(self.setting_label("상인 알림 시점", Some("새 레벨이 상한 이하일 때만 레벨 업 직후 또는 레벨 업 후 처음 마을에 들어갈 때 상인 알림 배지를 표시합니다."), theme, scale))
                     .child(choices),
-            ),
-            widgets::settings_card_row(theme, scale).child(
+            )),
+            self.finder_row(VendorAlertMaxLevel, widgets::settings_card_row(theme, scale).child(
                 widgets::settings_single_row(theme, scale)
                     .child(self.setting_label("상인 알림 레벨 상한", Some("캐릭터가 이 레벨 이하일 때만 상인 알림 배지를 표시합니다."), theme, scale))
                     .child(
@@ -255,7 +256,7 @@ impl SettingsWindow {
                                 "settings-vendor-alert-level-minus",
                             ),widgets::settings_stepper_value(theme, scale)
                                     .when(!enabled, |value| {
-                                        value.text_color(theme::DIM_TEXT)
+                                        value.text_color(theme.colors.muted_text)
                                     })
                                     .debug_selector(move || {
                                         format!("settings-vendor-alert-level:{level}")
@@ -264,9 +265,9 @@ impl SettingsWindow {
                                 1,
                                 enabled && level < *VENDOR_ALERT_MAX_LEVEL_RANGE.end(),
                                 "settings-vendor-alert-level-plus",
-                            ), scale),
+                            ), theme, scale),
                     ).disabled(!enabled),
-            ),
+            )),
         ]
     }
 
@@ -316,7 +317,7 @@ impl SettingsWindow {
     ) -> impl Iterator<Item = Div> {
         fields
             .iter()
-            .filter(move |&&key| self.poe1 || key != GamePassiveTree)
+            .filter(move |&&key| shown_in_game(self.game(), key))
             .map(move |&key| self.key_row(key, scale, cx))
     }
 
@@ -632,9 +633,12 @@ impl SettingsWindow {
             } else {
                 !self.feature_is_off(super::apply::key_section(key))
             };
-        let control = self.key_box(HotkeyTarget::Setting(key), KeyBox::Row, ready, scale, cx);
+        let compact = self.section.get() == SettingsSection::General && key != GuideHint;
+        let size = if compact { KeyBox::Narrow } else { KeyBox::Row };
+        let control = self.key_box(HotkeyTarget::Setting(key), size, ready, scale, cx);
         let control = div()
             .min_w_0()
+            .when(compact, |slot| slot.w(theme.px(112., scale)))
             .debug_selector(move || format!("settings-{}", key.name()))
             .child(control);
         let control = div()
@@ -730,14 +734,15 @@ impl SettingsWindow {
         let current = move |view: &Self| {
             group_id.is_none_or(|id| view.edits.pending.pending().chat_macros.group(id).is_some())
         };
-        let focus = move |style: gpui::StyleRefinement| style.border_color(theme::FOCUS_BORDER);
+        let focus =
+            move |style: gpui::StyleRefinement| style.border_color(theme.colors.focus_border);
         let narrow = size == KeyBox::Narrow;
         let key = widgets::settings_key(face, may_be_empty(target), theme, scale)
             .when(narrow, |key| {
                 key.w_full()
                     .min_w_0()
                     .h(theme.px(24., scale))
-                    .text_size(theme.px(theme::TEXT_MD, scale))
+                    .text_size(theme.px(theme::TEXT_SUB, scale))
                     .when(recording.is_none(), |key| key.pl(theme.px(8., scale)))
             })
             .when(recording.is_some(), |key| {
@@ -781,9 +786,9 @@ impl SettingsWindow {
                         .border(theme::border_width(scale))
                         .border_color(gpui::transparent_black())
                         .when(ready, |clear| {
-                            clear
-                                .tab_index(0)
-                                .focus_visible(move |style| focus(style).text_color(theme::BONE))
+                            clear.tab_index(0).focus_visible(move |style| {
+                                focus(style).text_color(theme.colors.text)
+                            })
                         }),
                 )
             })
@@ -968,12 +973,13 @@ impl SettingsWindow {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .bg(theme::SETTINGS_CONTROL)
+                            .bg(theme.colors.settings_control)
                             .debug_selector(move || format!("settings-{}-off", key.name()))
                             .child(status::OFF),
                     )
                 }),
             button("plus", ready && value < *field.range.end(), field.step),
+            theme,
             scale,
         )
     }
@@ -1024,6 +1030,7 @@ impl SettingsWindow {
                     scale,
                 ),
                 invalid,
+                theme,
                 scale,
             )
             .when(key != GameExeNames, |field| {
@@ -1053,7 +1060,7 @@ impl SettingsWindow {
         cx: &Context<Self>,
     ) -> Div {
         let theme = cx.global::<Theme>();
-        let message = self
+        let mut message = self
             .recording_message(HotkeyTarget::Setting(key), scale, cx)
             .or_else(|| {
                 self.edits
@@ -1062,6 +1069,14 @@ impl SettingsWindow {
                     .map(|error| field_issue(error, theme, scale))
             })
             .or(extra);
+        // 홈의 단축키 카드는 한 줄에 키와 오류를 함께 놓기엔 좁다.
+        let below = if self.section.get() == SettingsSection::General
+            && super::APP_HOTKEYS.contains(&key)
+        {
+            message.take()
+        } else {
+            None
+        };
         let control = if matches!(
             key,
             GameExeNames | MapTrackerUntrackedMechanics | RuneNinjaAutocorrect
@@ -1124,10 +1139,14 @@ impl SettingsWindow {
                 .child(lead)
                 .child(control.min_w_0())
         };
-        widgets::settings_card_row(theme, scale)
-            .justify_center()
-            .gap(theme.px(3., scale))
-            .child(control)
+        self.finder_row(
+            key,
+            widgets::settings_card_row(theme, scale)
+                .justify_center()
+                .gap(theme.px(3., scale))
+                .child(control)
+                .children(below),
+        )
     }
 }
 
@@ -1218,7 +1237,7 @@ pub(super) fn value_help(key: SettingKey, game: Game) -> Option<&'static str> {
             "설정, 메모, 치트시트 등을 여는 메뉴입니다. 키를 정하면 그 키로 열고 닫으며, ESC 길게 누르기로는 열리지 않습니다."
         }
         GuideHint => {
-            "누르는 동안 ‘설정 > 일반’에서 고른 창을 보여 줍니다. 짧게 누르거나 보일 것이 없으면 키를 게임에 넘깁니다."
+            "누르는 동안 ‘설정 > 홈 > 모아 보기’에서 고른 창을 보여 줍니다. 짧게 누르거나 보일 것이 없으면 키를 게임에 넘깁니다."
         }
         HoldViewGuideHint => "현재 단계의 그림 힌트를 보여 줍니다.",
         HoldViewZoneLayout => "현재 지역의 배치도와 미궁 배치를 보여 줍니다.",

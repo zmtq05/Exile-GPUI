@@ -45,6 +45,17 @@ class FormalCoverageTest(unittest.TestCase):
         drifted = find_drift(["crates/platform/src/hook/wheel.rs"])
         self.assertEqual(drifted, [("verify-win32-hook-capture", ["crates/platform/src/hook/wheel.rs"])])
 
+    def test_settings_coverage_tracks_input_and_live_edits(self):
+        paths = [
+            "crates/app/src/ui/settings_edit/focus.rs",
+            "crates/app/src/ui/settings_window/finder.rs",
+            "crates/app/src/ui/settings_window/finder_routes.rs",
+            "crates/app/src/ui/settings_window/font_list.rs",
+            "crates/app/src/ui/settings_window/home.rs",
+            "crates/app/src/ui/settings_window/window_overrides.rs",
+        ]
+        self.assertEqual(dict(find_drift(paths)).get("verify-settings-persistence"), paths)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -9,9 +9,6 @@ use super::theme::{self, Theme};
 use super::widgets;
 use super::{LastLogLineChanged, SessionModel};
 
-const GOOD_TEXT: Rgba = theme::POSITIVE_TEXT;
-const ERROR_TEXT: Rgba = theme::DANGER_TEXT;
-const HEADER_TEXT: Rgba = theme::DIM_TEXT;
 const NAME_WIDTH: f32 = 112.;
 const COLUMN_GAP: f32 = 12.;
 /// 입력 표의 열 너비. 마지막 열은 남은 폭을 쓴다. 첫 열은 위 이름 열과 같아야 값 열과 맞는다.
@@ -44,11 +41,11 @@ impl DebugPanel {
     }
 }
 
-fn tone_color(tone: DebugTone) -> Option<Rgba> {
+fn tone_color(tone: DebugTone, theme: &Theme) -> Option<Rgba> {
     match tone {
         DebugTone::Normal => None,
-        DebugTone::Good => Some(GOOD_TEXT),
-        DebugTone::Error => Some(ERROR_TEXT),
+        DebugTone::Good => Some(theme.colors.positive_text),
+        DebugTone::Error => Some(theme.colors.danger_text),
     }
 }
 
@@ -58,7 +55,7 @@ fn rows_block(rows: &[DebugRow], theme: &Theme, scale: f32) -> Div {
         .flex_col()
         .flex_shrink_0()
         .w(theme.px(NAME_WIDTH, scale))
-        .text_color(theme::MUTED_TEXT);
+        .text_color(theme.colors.muted_text);
     let mut values = div().flex().flex_col().min_w_0();
     for row in rows {
         names = names.child(div().whitespace_nowrap().child(row.label));
@@ -66,8 +63,15 @@ fn rows_block(rows: &[DebugRow], theme: &Theme, scale: f32) -> Div {
         let value = div()
             .debug_selector(move || format!("debug-value-{label}"))
             .whitespace_nowrap()
+            .when(row.status_dot, |value| {
+                value
+                    .flex()
+                    .items_center()
+                    .gap(theme.px(4., scale))
+                    .child(widgets::icon(widgets::Icon::Dot, theme.px(12., scale)))
+            })
             .child(row.value.clone());
-        let value = match tone_color(row.tone) {
+        let value = match tone_color(row.tone, theme) {
             Some(color) => value.text_color(color),
             None => value,
         };
@@ -96,7 +100,7 @@ fn table_block(table: &InputTable, theme: &Theme, scale: f32) -> Div {
                 .child(
                     div()
                         .pb(theme.px(4., scale))
-                        .text_color(HEADER_TEXT)
+                        .text_color(theme.colors.muted_text)
                         .child(*title),
                 )
         })
@@ -106,7 +110,7 @@ fn table_block(table: &InputTable, theme: &Theme, scale: f32) -> Div {
             *column = std::mem::replace(column, div()).child(
                 div()
                     .whitespace_nowrap()
-                    .text_color(theme::MUTED_TEXT)
+                    .text_color(theme.colors.muted_text)
                     .child(cell.clone()),
             );
         }
@@ -114,7 +118,7 @@ fn table_block(table: &InputTable, theme: &Theme, scale: f32) -> Div {
     let grid = div()
         .flex()
         .gap_x(theme.px(COLUMN_GAP, scale))
-        .text_size(theme.px(theme::TEXT_MD, scale))
+        .text_size(theme.px(theme::TEXT_SUB, scale))
         .line_height(theme.px(12. * 1.35, scale))
         .children(columns);
     if table.rows.is_empty() {
@@ -122,7 +126,7 @@ fn table_block(table: &InputTable, theme: &Theme, scale: f32) -> Div {
             widgets::empty_state("기록 없음", theme, scale)
                 .py_0()
                 .text_left()
-                .text_size(theme.px(theme::TEXT_MD, scale)),
+                .text_size(theme.px(theme::TEXT_SUB, scale)),
         )
     } else {
         grid
@@ -132,7 +136,8 @@ fn table_block(table: &InputTable, theme: &Theme, scale: f32) -> Div {
 impl Render for DebugPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
-        let theme = cx.global::<Theme>();
+        let global = cx.global::<Theme>();
+        let theme = &global.for_game(global.overlay_opacity);
         let model = self.model.read(cx);
         let session = &model.session;
         let (max_step, step) = session.max_and_display();
@@ -169,7 +174,7 @@ impl Render for DebugPanel {
         for section in debug_sections(&inputs) {
             body = body
                 .child(rows_block(&section.rows, theme, scale))
-                .child(widgets::divider(scale).my(theme.px(3., scale)));
+                .child(widgets::divider(theme, scale).my(theme.px(3., scale)));
         }
         body = body.child(table_block(&recent_inputs(&inputs), theme, scale));
         let view = cx.weak_entity();
@@ -199,6 +204,58 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn debug_labels_follow_global_overlay_opacity() {
+        use std::{path::Path, sync::Arc};
+
+        use crate::{session::Session, slots::SlotBank};
+        use exile_core::{
+            datapack::DataPack,
+            game::Game,
+            guide::{guide_files_in, read_guide_files},
+            settings::OverlayKind,
+        };
+
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+        let pack = Arc::new(DataPack::load(&fixtures.join("datapack-mini"), Game::Poe1).unwrap());
+        let guide = read_guide_files(&guide_files_in(&fixtures.join("guide/valid"))).unwrap();
+        let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
+        let mut app = TestAppContext::single();
+        theme::install_test_theme(&app, theme::FONT_FAMILY, 14);
+        let model = app.new(|_| SessionModel {
+            session: Session::new(pack, guide, bank, &Default::default()).unwrap(),
+            debug: Default::default(),
+            force_redraw: false,
+        });
+        let cx = app.add_empty_window();
+        for opacity in [60, 88] {
+            let expected = cx.update(|_, cx| {
+                let theme = cx.global_mut::<Theme>();
+                theme.overlay_opacity = opacity;
+                gpui::Hsla::from(theme.for_overlay(OverlayKind::Guide).colors.muted_text)
+            });
+            // 색을 지정하지 않은 밑줄은 실제 글자색을 물려받는다.
+            cx.draw(
+                Default::default(),
+                gpui::size(gpui::px(640.), gpui::px(720.)),
+                |_, cx| {
+                    div()
+                        .size_full()
+                        .underline()
+                        .child(cx.new(|cx| DebugPanel::new(model.clone(), cx)))
+                },
+            );
+            let (scale, lines) =
+                cx.update(|window, _| (window.scale_factor(), window.painted_underlines()));
+            let column = cx.debug_bounds("debug-column-0").unwrap().scale(scale);
+            let label = lines
+                .iter()
+                .find(|line| column.contains(&line.bounds.center()))
+                .expect("최근 입력 표의 첫 열 제목");
+            assert_eq!(label.color, expected, "{opacity}%");
+        }
+    }
+
     struct Blocks(Vec<[String; 5]>);
 
     impl Render for Blocks {
@@ -209,6 +266,7 @@ mod tests {
                 label: "지역",
                 value: "1_1_1".into(),
                 tone: DebugTone::Normal,
+                status_dot: false,
             }];
             let table = InputTable {
                 columns: ["시각", "키", "", "막음", "동작"],

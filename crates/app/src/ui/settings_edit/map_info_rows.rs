@@ -1,7 +1,7 @@
 use crate::ui::settings_window::ButtonPress;
 use exile_core::{
     map_info::{ModDanger, build_dependent_rules, cycle_danger, effective_danger, rules},
-    settings::{Feature, SettingKey::*},
+    settings::Feature,
 };
 use gpui::{Context, Div, MouseButton, TextRun, container_query, div, prelude::*};
 
@@ -26,7 +26,7 @@ impl SettingsWindow {
         let game = self.edits.pending.game();
         let thresholds = super::MAP_THRESHOLDS
             .iter()
-            .filter(|field| game == exile_core::game::Game::Poe1 || field.key != MapInfoMinQuantity)
+            .filter(|field| super::super::finder_routes::shown_in_game(game, field.key))
             .map(|field| {
                 let control = self.number_control(field, enabled, scale, cx);
                 self.field_row(field.key, Some(field.label), control, scale, cx)
@@ -59,7 +59,7 @@ impl SettingsWindow {
                 .flex_shrink_0()
                 .size(theme.px(6., scale))
                 .rounded_full()
-                .bg(theme::MUTED_TEXT)
+                .bg(theme.colors.muted_text)
         };
         let customized = game_rules
             .iter()
@@ -138,11 +138,11 @@ impl SettingsWindow {
             let id = rule.id;
             let label = rule.label;
             let danger = effective_danger(rule, overrides);
-            let (badge, rail, text) = match danger {
-                ModDanger::Critical => (status::RISK_CRITICAL, theme::DANGER, theme::DANGER_TEXT),
-                ModDanger::Warn => (status::RISK_WARN, theme::WARNING, theme::WARNING_TEXT),
-                ModDanger::Info => (status::RISK_INFO, theme::INFO, theme::INFO_TEXT),
-                ModDanger::Safe => (status::RISK_SAFE, theme::DIM_TEXT, theme::MUTED_TEXT),
+            let (badge, text) = match danger {
+                ModDanger::Critical => (status::RISK_CRITICAL, theme.colors.danger_text),
+                ModDanger::Warn => (status::RISK_WARN, theme.colors.warning_text),
+                ModDanger::Info => (status::RISK_INFO, theme.colors.info_text),
+                ModDanger::Safe => (status::RISK_SAFE, theme.colors.muted_text),
             };
             Self::bind_button(
                 div()
@@ -155,20 +155,13 @@ impl SettingsWindow {
                     .gap(theme.px(8., scale))
                     .h(theme.px(34., scale))
                     .px(theme.px(10., scale))
-                    .bg(theme::SETTINGS_CONTROL)
-                    .rounded(theme::radius(scale))
+                    .bg(theme.colors.settings_control)
+                    .rounded(theme.radius(theme::Radius::Control, scale))
                     .overflow_hidden()
-                    .when(ready, |chip| widgets::settings_control_hover(chip, false))
+                    .when(ready, |chip| {
+                        widgets::settings_control_hover(chip, false, theme)
+                    })
                     .debug_selector(move || format!("map-mod-chip-{id}"))
-                    .child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .bottom_0()
-                            .left_0()
-                            .w(theme::px(3., scale))
-                            .bg(rail),
-                    )
                     .child(
                         container_query(move |bounds, window, cx| {
                             let theme = cx.global::<Theme>();
@@ -190,7 +183,7 @@ impl SettingsWindow {
                                 .w_full()
                                 .truncate()
                                 .text_size(if width > bounds.width {
-                                    theme.px(13., scale)
+                                    theme.px(theme::TEXT_SUB, scale)
                                 } else {
                                     normal
                                 })
@@ -241,8 +234,8 @@ impl SettingsWindow {
                     widgets::empty_state("검색 결과 없음", theme, scale)
                         .py_0()
                         .text_left()
-                        .text_color(theme::MUTED_TEXT)
-                        .text_size(theme.px(theme::TEXT_MD, scale))
+                        .text_color(theme.colors.muted_text)
+                        .text_size(theme.px(theme::TEXT_SUB, scale))
                         .line_height(theme.px(16., scale))
                         .debug_selector(|| "settings-map_info-search-empty".into()),
                 )

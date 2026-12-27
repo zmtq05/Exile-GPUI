@@ -109,13 +109,10 @@ fn empty_or_reserved_slot_cannot_be_selected() {
 
 fn picker_model(app: &mut TestAppContext, session: Session) -> gpui::Entity<SessionModel> {
     app.update(|cx| {
-        cx.set_global(exile_app::ui::theme::Theme {
-            font_family: "Malgun Gothic".into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        })
+        cx.set_global(exile_app::ui::theme::Theme::new(
+            "Malgun Gothic".into(),
+            &Default::default(),
+        ))
     });
     app.new(|_| SessionModel {
         session,
@@ -325,13 +322,10 @@ fn guide_select_rows_name_the_build_then_the_character() {
     );
     let mut app = TestAppContext::single();
     app.update(|cx| {
-        cx.set_global(exile_app::ui::theme::Theme {
-            font_family: "Malgun Gothic".into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        })
+        cx.set_global(exile_app::ui::theme::Theme::new(
+            "Malgun Gothic".into(),
+            &Default::default(),
+        ))
     });
     let model = app.new(|_| SessionModel {
         session,
@@ -491,13 +485,10 @@ fn scrollbar_reaches_the_last_slot_and_reopening_or_replacing_slots_resets_to_to
     let (session, _) = fixture((1..=8).map(|slot| (slot, named_slot("", true))).collect());
     let mut app = TestAppContext::single();
     app.update(|cx| {
-        cx.set_global(exile_app::ui::theme::Theme {
-            font_family: "Malgun Gothic".into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        })
+        cx.set_global(exile_app::ui::theme::Theme::new(
+            "Malgun Gothic".into(),
+            &Default::default(),
+        ))
     });
     let model = app.new(|_| SessionModel {
         session,
@@ -929,13 +920,13 @@ fn selector_size_fits_its_rows_at_each_font_size() {
         let (session, _) = fixture([(1, named_slot("", true)), (8, named_slot("", true))].into());
         let mut app = TestAppContext::single();
         app.update(|cx| {
-            cx.set_global(exile_app::ui::theme::Theme {
-                font_family: "Malgun Gothic".into(),
-                font_size,
-                overlay_opacity: 100,
-                overlay_opacities: Default::default(),
-                overlay_font_sizes: Default::default(),
-            })
+            cx.set_global(exile_app::ui::theme::Theme::new(
+                "Malgun Gothic".into(),
+                &exile_core::settings::DisplaySettings {
+                    font_size,
+                    ..Default::default()
+                },
+            ))
         });
         let model = app.new(|_| SessionModel {
             session,

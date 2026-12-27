@@ -498,6 +498,9 @@ fn disallowed_methods_exemptions_are_strictly_allowlisted() {
     );
 }
 
+static SETTINGS_HOVER: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| regex::Regex::new(r"\.\s*settings_control_hover\b").unwrap());
+
 #[test]
 fn overlay_window_kinds_and_win32_style_invariants() {
     let root = repo_root();
@@ -525,8 +528,8 @@ fn overlay_window_kinds_and_win32_style_invariants() {
             && !rel.starts_with("crates/app/src/ui/settings_window/")
         {
             assert!(
-                !code.contains("SETTINGS_CONTROL_HOVER"),
-                "{rel}: do not use hover color SETTINGS_CONTROL_HOVER in overlays; use widgets::rail_row or widgets::settings_choice for selection state"
+                !SETTINGS_HOVER.is_match(&code),
+                "{rel}: use widgets::settings_choice for selection instead of the settings_control_hover color"
             );
         }
     }
@@ -962,13 +965,12 @@ fn check_ui_literals(path: &Path, source: &str, excluded: &mut Vec<PathBuf>) -> 
         if check_glyph {
             for c in value.chars() {
                 let name = match c {
-                    '✕' => "CLOSE",
-                    '▸' => "COLLAPSED",
-                    '▾' => "EXPANDED",
-                    '◆' => "MARK",
-                    '◇' => "MARK_OFF",
-                    '✓' => "DONE",
-                    '⌕' => "SEARCH",
+                    '✕' => "Close",
+                    '▸' => "Forward",
+                    '▾' => "Expand",
+                    '◆' | '◇' => "Mark",
+                    '✓' => "Check",
+                    '⌕' => "Search",
                     '↗' if path == Path::new("crates/app/src/ui/widgets/rich_text.rs")
                         && value == "↗"
                         && code[pos + 2..].trim_start().starts_with("=>") =>
@@ -976,25 +978,35 @@ fn check_ui_literals(path: &Path, source: &str, excluded: &mut Vec<PathBuf>) -> 
                         continue;
                     }
                     '↗' => {
-                        hits.push(format!("{}: {text} → widgets::browser_icon 사용", line()));
+                        hits.push(format!("{}: {text} → widgets::Icon::Browser 사용", line()));
                         continue;
                     }
-                    '−' => "MINUS",
-                    '↵' => "ENTER",
-                    '†' => "DEATHS",
-                    // 가이드 파일의 방향 글자를 굵은 화살표로 바꾸는 곳.
-                    '→' if path == Path::new("crates/app/src/ui/widgets/rich_text.rs") => {
+                    '−' => "Minus",
+                    '↵' => {
+                        hits.push(format!("{}: {text} → widgets::input_hint 사용", line()));
                         continue;
                     }
-                    '→' => "ARROW",
-                    '⋮' => "GRIP",
+                    '†' => "Skull",
+                    // 가이드 파일의 방향 글자는 Icon으로 변환할 때만 허용한다.
+                    '→' if path == Path::new("crates/app/src/ui/widgets/rich_text.rs")
+                        && value == "→"
+                        && code[pos + 2..].trim_start().starts_with("=>") =>
+                    {
+                        continue;
+                    }
+                    '→' => "Right",
+                    '⋮' => "Grip",
+                    '●' => "Dot",
+                    '⬆' | '⬈' | '➡' | '⬊' | '⬇' | '⬋' | '⬅' | '⬉' => {
+                        "Up 등 방향 아이콘"
+                    }
                     '☑' | '☐' => {
                         hits.push(format!("{}: {text} → widgets::checkbox 사용", line()));
                         continue;
                     }
                     _ => continue,
                 };
-                hits.push(format!("{}: {text} → theme::glyph::{name} 사용", line()));
+                hits.push(format!("{}: {text} → widgets::Icon::{name} 사용", line()));
             }
         }
     }
@@ -1218,6 +1230,14 @@ fn settings_rows_explain_themselves_in_tooltips() {
         ),
         ["고릅니다.", "나옵니다."]
     );
+    assert!(
+        written_out_sentences(r#"setting_label("테마", Some("화면이 바뀝니다."), theme, scale)"#)
+            .is_empty()
+    );
+    assert_eq!(
+        written_out_sentences(r#"widgets::settings_secondary("화면이 바뀝니다.", theme, scale)"#),
+        ["화면이 바뀝니다."]
+    );
     let mut written: Vec<_> = settings_sources()
         .iter()
         .flat_map(|(file, source)| {
@@ -1227,7 +1247,7 @@ fn settings_rows_explain_themselves_in_tooltips() {
         })
         .collect();
     written.sort();
-    // 남은 문장은 지금 상태를 알린다. 줄을 설명하는 문장은 그 줄의 툴팁에 적는다.
+    // 현재 상태와 조작 전에 알아야 하는 가독성 경고만 드러낸다. 설정 설명은 툴팁에 적는다.
     assert_eq!(
         written,
         [
@@ -1240,18 +1260,22 @@ fn settings_rows_explain_themselves_in_tooltips() {
             "settings_window/character_modal.rs: 읽기 전용 슬롯입니다",
             "settings_window/character_modal.rs: 읽기 전용 슬롯입니다",
             "settings_window/feature_sections.rs: .png, .jpg, .jpeg 파일을 폴더에 넣거나 캡처한 그림을 붙여넣으면 치트시트 탭에 표시됩니다",
+            "settings_window/sections.rs: 60% 아래에서는 밝은 화면에서 글자가 흐릴 수 있습니다",
         ]
     );
 }
 
+static ERROR_OUTLINE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(r"\.border_color\(\s*(?:\w+\s*\.\s*)+danger\w*\b|\.\s*danger_border\b")
+        .unwrap()
+});
+
 #[test]
 fn settings_error_outlines_come_from_the_shared_frame() {
     for (file, source) in settings_sources() {
-        let code: String = strip_comments_strings_and_tests(&source)
-            .split_whitespace()
-            .collect();
+        let code = strip_comments_strings_and_tests(&source);
         assert!(
-            !code.contains("border_color(theme::DANGER") && !code.contains("theme::DANGER_BORDER"),
+            !ERROR_OUTLINE.is_match(&code),
             "{file}: 오류 테두리는 widgets::invalid_frame으로 그리세요"
         );
     }
@@ -1280,15 +1304,17 @@ fn glyph_scanner() {
     let hits = ui_hits("crates/app/src/ui/menu.rs", src);
     assert_eq!(hits.len(), 18);
     assert!(hits.iter().all(|h| h.starts_with("2:")
-        && (h.contains("theme::glyph::")
+        && (h.contains("widgets::Icon::")
             || h.contains("widgets::checkbox")
-            || h.contains("widgets::browser_icon")
+            || h.contains("widgets::input_hint")
             || h.contains("widgets::select_box"))));
     assert!(ui_hits("crates/app/src/ui/theme.rs", src).is_empty());
     assert_eq!(ui_hits("crates/app/src/copy.rs", src).len(), 2);
     let rich = "crates/app/src/ui/widgets/rich_text.rs";
-    assert!(ui_hits(rich, r#""↗"=>"⬈","#).is_empty());
-    assert_eq!(ui_hits(rich, r#""↗✓→""#).len(), 2);
+    assert!(ui_hits(rich, r#""↗"=>Icon::UpRight,"→"=>Icon::Right,"#).is_empty());
+    assert_eq!(ui_hits(rich, r#""↗"=>"⬈","#).len(), 1);
+    assert_eq!(ui_hits(rich, r#""↗✓→""#).len(), 3);
+    assert_eq!(ui_hits(rich, r#""●""#).len(), 1);
 }
 
 #[test]
@@ -1332,13 +1358,21 @@ fn border_scale_scanner() {
     );
 }
 
-/// 둥근 점과 각진 모서리(`rounded_full`, `rounded_none`)를 뺀 `rounded_*`. 크기나 방향을 고르는 GPUI 메서드는 이름이 무엇이든 여기 걸린다.
-fn preset_corners(code: &str) -> Vec<&str> {
+/// 상태 점과 직각을 제외한 모서리는 테마가 정한다. 공백을 제거한 소스를 받는다.
+fn loose_corners(code: &str) -> Vec<&str> {
     static CALL: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r"\.rounded_\w+\(").unwrap());
+        std::sync::LazyLock::new(|| regex::Regex::new(r"\.rounded(?:_\w+)?\(").unwrap());
     CALL.find_iter(code)
+        .filter(|call| match call.as_str() {
+            ".rounded_full(" | ".rounded_none(" => false,
+            ".rounded(" | ".rounded_t(" | ".rounded_b(" | ".rounded_l(" | ".rounded_r("
+            | ".rounded_tl(" | ".rounded_tr(" | ".rounded_bl(" | ".rounded_br(" => {
+                let arg = &code[call.end()..];
+                !arg.starts_with("theme.radius(") && !arg.starts_with("self.theme.radius(")
+            }
+            _ => true,
+        })
         .map(|call| call.as_str())
-        .filter(|call| ![".rounded_full(", ".rounded_none("].contains(call))
         .collect()
 }
 
@@ -1358,14 +1392,27 @@ fn loose_borders(code: &str) -> Vec<&str> {
 #[test]
 fn corner_and_border_scanners_see_every_direction() {
     for bad in [
+        ".rounded(px(4.))",
+        ".rounded(radius(scale))",
+        ".rounded(theme::radius(scale))",
+        ".rounded(metrics.radius)",
+        ".rounded_bl(theme::radius(scale))",
         ".rounded_md()",
         ".rounded_tl_md()",
         ".rounded_b(px(3.))",
         ".rounded_t_none()",
     ] {
-        assert_eq!(preset_corners(bad).len(), 1, "{bad}");
+        assert_eq!(loose_corners(bad).len(), 1, "{bad}");
     }
-    assert!(preset_corners(".rounded_full().rounded_none().rounded(r)").is_empty());
+    for good in [
+        ".rounded_full().rounded_none()",
+        ".rounded(theme.radius(Radius::Key,scale))",
+        ".rounded_t(theme.radius(Radius::Window,scale))",
+        ".rounded_bl(theme.radius(Radius::Card,scale))",
+        ".rounded(self.theme.radius(theme::Radius::Control,self.scale))",
+    ] {
+        assert!(loose_corners(good).is_empty(), "{good}");
+    }
     for bad in [
         ".border_1()",
         ".border_x_1()",
@@ -1381,7 +1428,7 @@ fn corner_and_border_scanners_see_every_direction() {
     for good in [
         ".border_x(theme::border_width(scale))",
         ".border_l(theme::px(2., scale))",
-        ".border_color(theme::LINE)",
+        ".border_color(theme.colors.line)",
         ".border_dashed()",
         ".border_0()",
     ] {
@@ -1400,29 +1447,12 @@ fn ui_corners_and_borders_follow_r3_and_physical_border_width() {
     let mut rounded_full = Vec::new();
     let mut bad_borders = Vec::new();
 
-    static ROUNDED_CALL: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r"\.rounded\(([^)]*)\)").unwrap());
-
     for file in files {
         let rel = rel_path(&ui, &file);
         let code = strip_comments_strings_and_tests(&fs::read_to_string(&file).unwrap());
         let compact: String = code.split_whitespace().collect();
 
-        for cap in ROUNDED_CALL.captures_iter(&compact) {
-            let arg = &cap[1];
-            let shared = arg.starts_with("theme::radius(") || arg.starts_with("radius(");
-            if !shared && arg != "metrics.radius" {
-                bad_rounded.push(format!("{rel}: .rounded({arg})"));
-            }
-        }
-        // `metrics.radius`를 만드는 자리도 글자 크기를 따르지 않는다.
-        for line in compact
-            .split(',')
-            .filter(|part| part.contains("radius:theme.px("))
-        {
-            bad_rounded.push(format!("{rel}: {line}"));
-        }
-        for name in preset_corners(&compact) {
+        for name in loose_corners(&compact) {
             bad_rounded.push(format!("{rel}: {name}"));
         }
         for _ in compact.matches(".rounded_full()") {
@@ -1435,7 +1465,7 @@ fn ui_corners_and_borders_follow_r3_and_physical_border_width() {
 
     assert!(
         bad_rounded.is_empty(),
-        "R3 위반: 모서리 반지름은 theme::radius(scale)만 씁니다:\n{}",
+        "R3 위반: 모서리 반지름은 theme.radius(단계, scale)만 씁니다:\n{}",
         bad_rounded.join("\n")
     );
     rounded_full.sort();
@@ -1443,7 +1473,7 @@ fn ui_corners_and_borders_follow_r3_and_physical_border_width() {
         rounded_full,
         [
             "gem_links.rs",
-            "map_tracker.rs",
+            "guide_panel.rs",
             "settings_edit/datapack_row.rs",
             "settings_edit/map_info_rows.rs",
             "settings_edit/search/render/tree.rs",
@@ -1479,6 +1509,86 @@ fn overlay_messages_go_to_the_footer_line() {
     assert_eq!(used, ["guide_panel.rs", "map_info.rs", "notepad.rs"]);
 }
 
+fn base_text_colors(code: &str) -> impl Iterator<Item = regex::Match<'_>> {
+    static BASE_TEXT_COLOR: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r"\.text_color\(\s*(?:if [^{}]*\{\s*(?:[^{}]*\}\s*else\s*\{\s*)?)?(?:\w+\s*\.\s*)+(danger|warning|info|accent|positive)\b",
+        )
+        .unwrap()
+    });
+    BASE_TEXT_COLOR.find_iter(code).filter(|m| {
+        let call: String = m.as_str().split_whitespace().collect();
+        !(code[..m.start()].trim_end().ends_with("icon")
+            && call == ".text_color(theme.colors.accent")
+    })
+}
+
+#[test]
+fn palette_scanners_distinguish_fields_from_helpers_and_text_colors() {
+    assert!(SETTINGS_HOVER.is_match(".bg(theme.colors.settings_control_hover)"));
+    assert!(!SETTINGS_HOVER.is_match("widgets::settings_control_hover(row, selected, theme)"));
+    for bad in [
+        ".border_color(theme.colors.danger)",
+        ".border_color(\n colors.danger_text)",
+        "let outline = colors.danger_border;",
+    ] {
+        assert!(ERROR_OUTLINE.is_match(bad), "{bad}");
+    }
+    assert!(!ERROR_OUTLINE.is_match(".border_color(theme.colors.line)"));
+    for bad in [
+        ".text_color(theme.colors.warning)",
+        ".text_color(colors.info)",
+        ".text_color(if active { colors.positive } else { colors.text })",
+        ".text_color(if ok { theme.colors.text } else { theme.colors.danger })",
+        ".text_color(theme.colors.accent)",
+        ".text_color(if active { theme.colors.accent } else { theme.colors.text }).child(label)",
+    ] {
+        assert_eq!(base_text_colors(bad).count(), 1, "{bad}");
+    }
+    for good in [
+        ".text_color(theme.colors.warning_text)",
+        "icon.text_color(theme.colors.accent)",
+    ] {
+        assert_eq!(base_text_colors(good).count(), 0, "{good}");
+    }
+}
+
+fn left_accent(code: &str) -> bool {
+    static LEFT_ACCENT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(concat!(
+            r"\bselection_rail\b",
+            r"|\.border_l(?:_\d+)?\([^;{}]*\.border_color\((?:\w+\.)*(?:accent|settings_selected|warning|danger|rail)(?:_\w+)?\b",
+            r"|\.left_0\(\)[^;{}]*\.w\((?:theme::|theme\.)?px\((?:[1-4]\.?|(?:\w+::)*\w+_W),",
+            r"[^;{}]*?\.bg\((?:\w+\.)*(?:accent|rail)\b",
+        )).unwrap()
+    });
+    LEFT_ACCENT.is_match(&code.split_whitespace().collect::<String>())
+}
+
+#[test]
+fn left_accent_scanner_allows_columns_and_indentation() {
+    for bad in [
+        "widgets::selection_rail(theme, scale)",
+        ".border_l(theme::border_width(scale))\n .border_color(theme.colors.accent)",
+        ".border_l(px(2., scale)).border_color(look.rail)",
+        ".left_0().top_0().bottom_0().w(theme::px(3., scale)).bg(colors.accent)",
+        ".left_0().top_0().bottom_0().w(theme::px(3., scale)).bg(rail)",
+        ".left_0().top_0().bottom_0().w(theme::px(theme::TOAST_BAR_W, scale)).bg(look.rail)",
+    ] {
+        assert!(left_accent(bad), "{bad}");
+    }
+    for good in [
+        ".when(right_col, |cell| cell.border_l(border)).border_color(theme.colors.line)",
+        "cell.border_l(theme::border_width(scale)).border_color(theme.colors.line)",
+        ".pl(theme.px(16., scale)).border_l(border_width(scale)).border_color(theme.colors.line_strong)",
+        ".border_l(line).border_r(line).border_color(gpui::transparent_black())",
+        ".left_0().w(relative(fill)).bg(theme.colors.accent)",
+        ".border_b(px(2., scale)).border_color(theme.colors.accent)",
+    ] {
+        assert!(!left_accent(good), "{good}");
+    }
+}
+
 #[test]
 fn ui_text_colors_and_palette_follow_design_tokens() {
     let root = repo_root();
@@ -1486,12 +1596,6 @@ fn ui_text_colors_and_palette_follow_design_tokens() {
     let mut files = Vec::new();
     collect_rs_files(&ui, &mut files);
 
-    static BASE_TEXT_COLOR: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(
-            r"\.text_color\(\s*(?:if [^{}]*\{\s*(?:[^{}]*\}\s*else\s*\{\s*)?)?(?:theme::)?(DANGER|WARNING|INFO|ACCENT|POSITIVE)\b",
-        )
-        .unwrap()
-    });
     static SCALED_RAIL: std::sync::LazyLock<regex::Regex> =
         std::sync::LazyLock::new(|| regex::Regex::new(r"\.w\(\s*theme\.px\(\s*3\.").unwrap());
     // 다른 색 이름을 그대로 옮긴 상수.
@@ -1503,21 +1607,20 @@ fn ui_text_colors_and_palette_follow_design_tokens() {
     for file in files {
         let rel = rel_path(&ui, &file);
         let code = strip_comments_strings_and_tests(&fs::read_to_string(&file).unwrap());
-        for m in BASE_TEXT_COLOR.find_iter(&code) {
+        for m in base_text_colors(&code) {
             let line = code[..m.start()].bytes().filter(|&b| b == b'\n').count() + 1;
-            let ctx = code[m.start().saturating_sub(40)..m.end()].trim();
-            // 아이콘과 마름모는 글자가 아니다.
-            if ctx.contains("icon.text_color(theme::ACCENT") || ctx.ends_with("if active { ACCENT")
-            {
-                continue;
-            }
             violations.push(format!(
-                "{rel}:{line}: 글자에는 *_TEXT 색을 씁니다: {}",
+                "{rel}:{line}: 글자에는 *_text 색을 씁니다: {}",
                 m.as_str()
             ));
         }
         if code.contains("gpui::white()") {
             violations.push(format!("{rel}: gpui::white() 대신 팔레트 색을 씁니다"));
+        }
+        if left_accent(&code) {
+            violations.push(format!(
+                "{rel}: 선택한 항목은 왼쪽 막대 대신 면과 글자 굵기로 구분합니다"
+            ));
         }
         if SCALED_RAIL.is_match(&code) {
             violations.push(format!(

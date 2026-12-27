@@ -337,11 +337,18 @@ fn hotkey_errors() {
 }
 
 #[test]
-fn default_text_equals_default_struct() {
+fn new_settings_use_pretendard_without_changing_legacy_defaults() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let mut expected = Settings::default();
+    assert_eq!(expected.ui.font_family, "Malgun Gothic");
+    expected.ui.font_family = "Pretendard".into();
     assert_eq!(
-        Settings::parse(Path::new("settings.toml"), DEFAULT_SETTINGS_TOML).unwrap(),
-        Settings::default(),
+        Settings::parse(&file, DEFAULT_SETTINGS_TOML).unwrap(),
+        expected
     );
+    assert_eq!(save_edits(&file, &[]).unwrap(), expected);
+    assert_eq!(fs::read_to_string(&file).unwrap(), DEFAULT_SETTINGS_TOML);
 }
 
 #[test]
@@ -676,6 +683,37 @@ fn invalid_universal_reports_line() {
 }
 
 #[test]
+fn theme_preset_defaults_to_carbon_and_reports_invalid_values_at_their_line() {
+    let file = Path::new("settings.toml");
+    let legacy = Settings::parse(file, "[ui]\nfont_size = 14\n").unwrap();
+    assert_eq!(legacy.ui.theme_preset, ThemePreset::Carbon);
+    assert!(DEFAULT_SETTINGS_TOML.contains("theme_preset = \"carbon\""));
+    let error =
+        Settings::parse(file, "[ui]\nfont_size = 14\ntheme_preset = 'obsidan'\n").unwrap_err();
+    assert_eq!((error.line, error.kind), (3, DiagnosticKind::Parse));
+}
+
+#[test]
+fn theme_preset_live_changes_preserve_comments_and_line_endings() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let before = "[ui]\r\ntheme_preset = \"carbon\" # 테마\r\nfont_size = 21 # 유지\r\n";
+    let after = before.replace("carbon", "obsidian");
+    fs::write(&file, before).unwrap();
+    let base = Settings::parse(&file, before).unwrap().live_settings();
+    let mut next = base.clone();
+    next.ui.theme_preset = ThemePreset::Obsidian;
+    save_live_settings(&file, &base, &next).unwrap();
+    assert_eq!(fs::read_to_string(&file).unwrap(), after);
+    assert_eq!(
+        Settings::parse(&file, &after).unwrap().live_settings(),
+        next
+    );
+    save_live_settings(&file, &next, &base).unwrap();
+    assert_eq!(fs::read_to_string(&file).unwrap(), before);
+}
+
+#[test]
 fn missing_ui_fields_use_physical_font_defaults() {
     let path = Path::new("settings.toml");
     let legacy_text = "[debug]\npanel = true\n";
@@ -684,6 +722,7 @@ fn missing_ui_fields_use_physical_font_defaults() {
         settings.live_settings(),
         LiveSettings {
             ui: DisplaySettings {
+                theme_preset: ThemePreset::Carbon,
                 font_family: "Malgun Gothic".into(),
                 font_size: 14,
                 overlay_opacity: 100,
@@ -993,6 +1032,7 @@ fn cheatsheet_tab_tokens_round_trip_and_restore_only_tabs_for_the_game() {
 fn custom_live() -> LiveSettings {
     LiveSettings {
         ui: DisplaySettings {
+            theme_preset: ThemePreset::Carbon,
             font_family: "Malgun Gothic".into(),
             font_size: 21,
             overlay_opacity: 100,
@@ -1090,7 +1130,7 @@ fn save_live_settings_creates_full_default_file_with_selected_font() {
         saved,
         DEFAULT_SETTINGS_TOML
             .replace(
-                "font_family = \"Malgun Gothic\"",
+                "font_family = \"Pretendard\"",
                 "font_family = \"Spoqa Han Sans Neo\""
             )
             .replace("font_size = 14", "font_size = 21")
@@ -2570,6 +2610,7 @@ fn first_run_dpi_default_font_size_scales_and_preserves_existing_file() {
     Settings::ensure_file_with_font_size(&file, 21).unwrap();
     let created = Settings::parse(&file, &fs::read_to_string(&file).unwrap()).unwrap();
     assert_eq!(created.ui.font_size, 21);
+    assert_eq!(created.ui.font_family, "Pretendard");
 
     Settings::ensure_file_with_font_size(&file, 28).unwrap();
     let preserved = Settings::parse(&file, &fs::read_to_string(&file).unwrap()).unwrap();

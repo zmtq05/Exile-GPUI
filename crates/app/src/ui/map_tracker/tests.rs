@@ -16,13 +16,7 @@ fn open(
     snapshot: MapTrackerSnapshot,
 ) -> (gpui::Entity<MapTrackerView>, &mut VisualTestContext) {
     app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: theme::FONT_FAMILY.into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        });
+        cx.set_global(Theme::new(theme::FONT_FAMILY.into(), &Default::default()));
     });
     let (view, cx) = app.add_window_view(|_, cx| {
         MapTrackerView::observe_display(cx);
@@ -31,6 +25,29 @@ fn open(
     cx.simulate_resize(size(px(380.), px(460.)));
     cx.run_until_parked();
     (view, cx)
+}
+
+#[test]
+fn run_delta_distinguishes_faster_equal_and_slower_in_both_presets() {
+    use exile_core::settings::{DisplaySettings, ThemePreset};
+
+    for (theme_preset, faster, slower) in [
+        (ThemePreset::Carbon, 0x5FD39A, 0xF2B84B),
+        (ThemePreset::Obsidian, 0x83C98F, 0xF0B552),
+    ] {
+        let theme = Theme::new(
+            theme::FONT_FAMILY.into(),
+            &DisplaySettings {
+                theme_preset,
+                overlay_opacity: 100,
+                ..Default::default()
+            },
+        )
+        .for_overlay(OverlayKind::MapTracker);
+        assert_eq!(delta_color(0, &theme), theme.colors.muted_text);
+        assert_eq!(delta_color(-1, &theme), theme::color(faster));
+        assert_eq!(delta_color(1, &theme), theme::color(slower));
+    }
 }
 
 #[test]
@@ -392,7 +409,7 @@ fn history_chips_combine_follow_the_current_map_and_clear_together() {
     assert!(cx.debug_bounds("최근 기록 2/4").is_some());
     click(cx, same);
     assert!(cx.debug_bounds("최근 기록 1/4").is_some());
-    assert!(cx.debug_bounds("†1").is_some());
+    assert!(cx.debug_bounds("map-deaths:1").is_some());
     assert!(cx.debug_bounds("완료 4판").is_some());
 
     let current = snapshot.current.as_mut().unwrap();
@@ -400,8 +417,8 @@ fn history_chips_combine_follow_the_current_map_and_clear_together() {
     current.generation += 1;
     cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot.clone(), cx)));
     cx.run_until_parked();
-    assert!(cx.debug_bounds("†2").is_some());
-    assert!(cx.debug_bounds("†1").is_none());
+    assert!(cx.debug_bounds("map-deaths:2").is_some());
+    assert!(cx.debug_bounds("map-deaths:1").is_none());
 
     snapshot.current.as_mut().unwrap().area_id = "MapSyntheticEmpty".into();
     cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot.clone(), cx)));
@@ -452,7 +469,7 @@ fn deaths_only_filters_recent_runs_and_resets_scroll() {
     cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot, cx)));
     cx.run_until_parked();
     assert!(cx.debug_bounds("사망 기록 없음").is_none());
-    assert!(cx.debug_bounds("†2").is_some());
+    assert!(cx.debug_bounds("map-deaths:2").is_some());
     assert!(cx.debug_bounds("map-tracker-run-1").is_none());
 
     click(cx, "map-tracker-deaths-only");

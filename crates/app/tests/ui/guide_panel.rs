@@ -433,15 +433,7 @@ fn guide_selection_rows_inherit_the_configured_panel_font_size() {
     let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
     let session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
     let mut app = TestAppContext::single();
-    app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: "Malgun Gothic".into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        })
-    });
+    app.update(|cx| cx.set_global(Theme::new("Malgun Gothic".into(), &Default::default())));
     let model = app.new(|_| SessionModel {
         session,
         debug: DebugState::default(),
@@ -537,13 +529,7 @@ fn clickable_app(session: Session) -> (TestAppContext, gpui::Entity<SessionModel
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
     let mut app = TestAppContext::single();
     app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: "Malgun Gothic".into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        });
+        cx.set_global(Theme::new("Malgun Gothic".into(), &Default::default()));
         cx.set_global(IconSet::load(&dir));
     });
     let model = app.new(|_| SessionModel {
@@ -629,7 +615,7 @@ fn guide_footer_divider_touches_both_panel_edges() {
     cx.run_until_parked();
 
     let border = exile_app::ui::theme::BORDER_WIDTH;
-    let line = gpui::Background::from(exile_app::ui::theme::LINE);
+    let line = gpui::Background::from(exile_app::ui::theme::Palette::of(Default::default()).line);
     let dividers: Vec<_> = cx.update(|window, _| {
         window
             .painted_quads()
@@ -660,9 +646,10 @@ fn two_line_guide(optional: bool) -> Guide {
 }
 
 #[test]
-fn step_markers_appear_only_when_there_is_more_than_one_step() {
+fn guide_timeline_connects_steps_and_keeps_a_single_optional_plus() {
     let (mut app, model) = clickable_app(clickable_session(false));
     let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
+    cx.simulate_scale_factor_change(1.);
     cx.run_until_parked();
     assert!(cx.debug_bounds("guide-line-0").is_some());
     assert!(cx.debug_bounds("guide-marker-0").is_none());
@@ -685,6 +672,13 @@ fn step_markers_appear_only_when_there_is_more_than_one_step() {
         cx.run_until_parked();
         assert!(cx.debug_bounds("guide-marker-0").is_some(), "{optional}");
         assert!(cx.debug_bounds("guide-marker-1").is_some(), "{optional}");
+        let dot = cx.debug_bounds("guide-dot-0").unwrap();
+        let link = cx.debug_bounds("guide-link-0").unwrap();
+        assert_eq!(link.size.width, px(1.));
+        assert!(link.top() >= dot.bottom());
+        assert!(link.size.height > px(0.));
+        assert!(cx.debug_bounds("guide-link-1").is_none());
+        assert_eq!(cx.debug_bounds("guide-plus-1").is_some(), optional);
     }
 
     let mut only_optional = guide("선택");
@@ -698,9 +692,57 @@ fn step_markers_appear_only_when_there_is_more_than_one_step() {
     cx.run_until_parked();
     assert!(cx.debug_bounds("guide-line-1").is_none());
     assert!(
-        cx.debug_bounds("guide-marker-0").is_some(),
+        cx.debug_bounds("guide-plus-0").is_some(),
         "한 줄뿐이어도 선택 단계의 +는 남는다"
     );
+}
+
+#[test]
+fn guide_hover_brightens_grip_without_resizing_or_moving_click_targets() {
+    let (mut app, model) = clickable_app(clickable_session(true));
+    let sizes = Rc::new(RefCell::new(Vec::new()));
+    let seen = sizes.clone();
+    let (panel, cx) = app.add_window_view(|_, cx| {
+        cx.subscribe(&cx.entity(), move |_, _, event: &GuidePanelEvent, _| {
+            if let GuidePanelEvent::ContentSize(size) = event {
+                seen.borrow_mut().push(*size);
+            }
+        })
+        .detach();
+        GuidePanel::new(model.clone(), cx)
+    });
+    cx.simulate_scale_factor_change(1.);
+    cx.run_until_parked();
+    assert!(!sizes.take().is_empty());
+    let areas = panel.read_with(cx, |panel, _| panel.hit_areas());
+    let targets = areas.iter().collect::<Vec<_>>();
+    assert_eq!(targets.len(), 2);
+    let grip = cx.debug_bounds("guide-drag-handle").unwrap();
+    let alpha = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, _| {
+            window
+                .painted_quads()
+                .into_iter()
+                .filter(|quad| {
+                    quad.bounds.origin.x.as_f32() >= grip.left().as_f32()
+                        && quad.bounds.right().as_f32() <= grip.right().as_f32()
+                        && quad.bounds.origin.y.as_f32() >= grip.top().as_f32()
+                        && quad.bounds.bottom().as_f32() <= grip.bottom().as_f32()
+                })
+                .filter_map(|quad| quad.background.as_solid().map(|fill| fill.a))
+                .reduce(f32::max)
+                .unwrap()
+        })
+    };
+    let rest = alpha(cx);
+    for over in [true, false] {
+        areas.pointer_over.set(over);
+        panel.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert_eq!(areas.iter().collect::<Vec<_>>(), targets);
+        assert!(sizes.borrow().is_empty());
+        assert_eq!(alpha(cx) > rest, over);
+    }
 }
 
 /// 그 자리에 겹쳐 그려진 상자들의 바탕과 테두리 굵기. GPUI는 바탕과 테두리를 따로 그린다.

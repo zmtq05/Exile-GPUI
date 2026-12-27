@@ -20,7 +20,7 @@
 //! - 단축키 라벨에는 동사가 없다. 기능 화면에서는 `단축키`, `단축키` 화면과 충돌 안내에서는 기능 이름이다.
 //! - 창과 폴더는 `열기` / `닫기`, 게임 화면의 메모는 `고정` / `고정 해제`다. `표시 전환`, `보이기`, `띄우기`, `내리기`는 쓰지 않는다.
 //! - 안내는 합니다체와 `~하세요`로 쓴다. `~해요`와 `~해 주세요`는 쓰지 않는다.
-//! - 앱이 떠 있으면 설정 파일 키 대신 `설정 > 고급의 데이터 팩`처럼 화면 위치를 안내한다.
+//! - 앱이 떠 있으면 설정 파일 키 대신 `설정 > 고급 설정 > 데이터 팩`처럼 화면 위치를 안내한다.
 //! - 복사 결과는 버튼 자리에서 `복사됨`, 알림과 문장에서 `복사했습니다`로 쓴다.
 
 use exile_core::game::Game;
@@ -38,6 +38,20 @@ pub(crate) mod feature {
     pub const ESSENCE_TABLE: &str = "에센스 표";
     pub const CALIBRATION: &str = "화면 보정";
     pub const DEBUG: &str = "디버그";
+}
+
+pub(crate) mod display {
+    use exile_core::settings::ThemePreset;
+
+    pub const THEME: &str = "테마";
+    pub const OPACITY: &str = "전체 불투명도";
+
+    pub fn preset_name(preset: ThemePreset) -> &'static str {
+        match preset {
+            ThemePreset::Carbon => "Carbon",
+            ThemePreset::Obsidian => "Obsidian",
+        }
+    }
 }
 
 /// 창 묶음이 함께 바꾸는 창들.

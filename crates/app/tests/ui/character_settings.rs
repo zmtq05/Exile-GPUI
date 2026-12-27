@@ -120,13 +120,7 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
 
     let mut app = TestAppContext::single();
     app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: "Malgun Gothic".into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        });
+        cx.set_global(Theme::new("Malgun Gothic".into(), &Default::default()));
         cx.set_global(IconSet::load(&root.join("datapack-mini")));
     });
     let model = app.new(|_| SessionModel {
@@ -169,8 +163,8 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
 
     let first_status = "character-slot-status-1:캐릭터 없음 | 2막";
     let read_only = "character-slot-status-2:캐릭터 없음 | 읽기 전용 | 1막";
-    assert!(cx.debug_bounds("character-slot-rail-1").is_some());
-    assert!(cx.debug_bounds("character-slot-rail-2").is_none());
+    assert!(cx.debug_bounds("character-slot-selected-1").is_some());
+    assert!(cx.debug_bounds("character-slot-selected-2").is_none());
     assert!(cx.debug_bounds(first_status).is_some());
     assert!(cx.debug_bounds(read_only).is_some());
     assert!(cx.debug_bounds("character-slot-3").is_none());
@@ -205,9 +199,9 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
     let slot = cx.debug_bounds("character-slot-1").unwrap();
     cx.simulate_mouse_move(slot.center(), None, modifiers);
     cx.run_until_parked();
-    let rail = cx.debug_bounds("character-slot-rail-1").unwrap();
-    assert_eq!(rail.left(), slot.left());
-    assert!(rail.size.height > px(0.));
+    let selected = cx.debug_bounds("character-slot-selected-1").unwrap();
+    assert!(selected.contains(&slot.center()));
+    assert!(selected.size.width >= slot.size.width);
 
     let second_row = cx.debug_bounds("character-slot-2").unwrap().center();
     for (down, up) in [
@@ -227,7 +221,7 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
     cx.simulate_click(second_row, modifiers);
     assert_eq!(&*events.borrow(), &[2]);
     cx.run_until_parked();
-    assert!(cx.debug_bounds("character-slot-rail-1").is_none());
+    assert!(cx.debug_bounds("character-slot-selected-1").is_none());
     assert!(
         cx.debug_bounds("character-active-guide-name:2. 이름 없음")
             .is_some()
@@ -236,7 +230,7 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
         cx.debug_bounds("character-active-guide-status:읽기 전용 | 1막")
             .is_some()
     );
-    assert!(cx.debug_bounds("character-slot-rail-2").is_some());
+    assert!(cx.debug_bounds("character-slot-selected-2").is_some());
     assert!(cx.debug_bounds(first_status).is_some());
     assert!(cx.debug_bounds(read_only).is_some());
 
@@ -278,7 +272,7 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
         cx.debug_bounds("character-slot-status-2:캐릭터 없음 | 읽기 전용")
             .is_some()
     );
-    assert!(cx.debug_bounds("character-slot-rail-2").is_some());
+    assert!(cx.debug_bounds("character-slot-selected-2").is_some());
 }
 
 #[test]
@@ -326,13 +320,7 @@ fn game_specific_pob_heading_and_guide_controls() {
         let token = session.begin_import(ImportTarget::Current).unwrap();
         assert!(session.finish_import(token, Ok(imported), "synthetic"));
         app.update(|cx| {
-            cx.set_global(Theme {
-                font_family: "Malgun Gothic".into(),
-                font_size: 14,
-                overlay_opacity: 100,
-                overlay_opacities: Default::default(),
-                overlay_font_sizes: Default::default(),
-            });
+            cx.set_global(Theme::new("Malgun Gothic".into(), &Default::default()));
             cx.set_global(IconSet::load(&root.join("datapack-mini")));
         });
         let model = app.new(|_| SessionModel {
@@ -409,13 +397,7 @@ fn skill_and_tree_lists_are_independent_columns() {
         .unwrap();
     let mut app = TestAppContext::single();
     app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: "Malgun Gothic".into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        });
+        cx.set_global(Theme::new("Malgun Gothic".into(), &Default::default()));
         cx.set_global(IconSet::load(&root.join("datapack-mini")));
     });
     let model = app.new(|_| SessionModel {
@@ -548,13 +530,7 @@ fn add_guide_and_enter_in_the_rename_input_update_the_saved_guides() {
 
     let mut app = TestAppContext::single();
     app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: "Malgun Gothic".into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        });
+        cx.set_global(Theme::new("Malgun Gothic".into(), &Default::default()));
         cx.set_global(IconSet::load(&root.join("datapack-mini")));
     });
     let model = app.new(|_| SessionModel {
@@ -699,13 +675,7 @@ fn pob_card_shows_title_gems_and_actions_or_full_width_paste() {
         }
         let mut app = TestAppContext::single();
         app.update(|cx| {
-            cx.set_global(Theme {
-                font_family: "Malgun Gothic".into(),
-                font_size: 14,
-                overlay_opacity: 100,
-                overlay_opacities: Default::default(),
-                overlay_font_sizes: Default::default(),
-            });
+            cx.set_global(Theme::new("Malgun Gothic".into(), &Default::default()));
             cx.set_global(IconSet::load(&root.join("datapack-mini")));
         });
         let model = app.new(|_| SessionModel {

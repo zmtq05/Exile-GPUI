@@ -28,6 +28,20 @@ fn theme_uses_the_configured_system_font_or_malgun_gothic() {
     assert_eq!(theme.font_family.as_ref(), "Spoqa Han Sans Neo");
     let theme = resolve_theme(&ui, &[]);
     assert_eq!(theme.font_family.as_ref(), "Malgun Gothic");
+    let bundled = DisplaySettings {
+        font_family: "Pretendard".into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        resolve_theme(&bundled, &[]).font_family.as_str(),
+        "Malgun Gothic"
+    );
+    assert_eq!(
+        resolve_theme(&bundled, &["Pretendard".into()])
+            .font_family
+            .as_str(),
+        "Pretendard"
+    );
     let custom = DisplaySettings {
         font_family: "Custom".into(),
         font_size: 28,

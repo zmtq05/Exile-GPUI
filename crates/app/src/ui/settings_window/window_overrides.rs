@@ -10,7 +10,7 @@ use super::{ButtonPress, SettingsWindow, context_menu::MenuTarget, undo::Deleted
 use crate::copy::{overlay_name, scope_help};
 use crate::ui::{
     theme::{self, Theme},
-    widgets::{self, ButtonKind, Pressable as _},
+    widgets::{self, Pressable as _},
 };
 
 /// 전체 값 하나와 창별 값을 함께 두는 설정.
@@ -138,10 +138,10 @@ impl SettingsWindow {
                 .flex_shrink_0()
                 .items_center()
                 .h(theme.px(24., scale))
-                .text_size(theme.px(theme::TEXT_SM, scale))
-                .text_color(theme::MUTED_TEXT)
+                .text_size(theme.px(theme::TEXT_SUB, scale))
+                .text_color(theme.colors.muted_text)
                 .border_b(theme::border_width(scale))
-                .border_color(theme::LINE)
+                .border_color(theme.colors.line)
                 .child(div().flex_1())
                 .child(header("글자 크기"))
                 .child(header("불투명도"))
@@ -152,28 +152,22 @@ impl SettingsWindow {
             let drawn = bounds.clone();
             let id = "settings-window-add";
             widgets::settings_card_row(theme, scale).child(
-                widgets::settings_control(
-                    format!("{} 창 추가", theme::glyph::PLUS),
-                    ButtonKind::Normal,
-                    theme,
-                    scale,
-                )
-                .relative()
-                .w_full()
-                .child(
-                    canvas(move |at, _, _| drawn.set(at), |_, (), _, _| ())
-                        .absolute()
-                        .inset_0(),
-                )
-                .debug_selector(move || id.into())
-                .pressable(
-                    id,
-                    true,
-                    cx.listener(move |this, _, window, cx| {
-                        let position = bounds.get().bottom_left();
-                        this.open_menu(MenuTarget::AddWindow, position, window, cx);
-                    }),
-                ),
+                widgets::settings_add("창 추가", true, theme, scale)
+                    .relative()
+                    .child(
+                        canvas(move |at, _, _| drawn.set(at), |_, (), _, _| ())
+                            .absolute()
+                            .inset_0(),
+                    )
+                    .debug_selector(move || id.into())
+                    .pressable(
+                        id,
+                        true,
+                        cx.listener(move |this, _, window, cx| {
+                            let position = bounds.get().bottom_left();
+                            this.open_menu(MenuTarget::AddWindow, position, window, cx);
+                        }),
+                    ),
             )
         });
         widgets::settings_section(
@@ -233,32 +227,17 @@ impl SettingsWindow {
     pub(super) fn shared_opacity(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         let value = self.live(cx).ui.overlay_opacity;
-        let step = |this: &mut Self, delta, cx: &mut Context<Self>| {
-            this.update_live(cx, |live| {
-                live.ui.overlay_opacity = OPACITY.stepped(live.ui.overlay_opacity, delta);
-            });
-        };
-        widgets::number_stepper(
-            Self::step_button(
-                -OPACITY.step,
-                value > *OPACITY.range.start(),
-                "settings-overlay-opacity-minus",
-                step,
-                scale,
-                cx,
-            ),
-            widgets::settings_stepper_value(theme, scale)
-                .debug_selector(move || format!("settings-overlay-opacity-value:{value}%"))
-                .child(format!("{value}{}", OPACITY.unit)),
-            Self::step_button(
-                OPACITY.step,
-                value < *OPACITY.range.end(),
-                "settings-overlay-opacity-plus",
-                step,
-                scale,
-                cx,
-            ),
+        widgets::percent_slider(
+            "overlay-opacity",
+            u32::from(value),
+            u32::from(*OPACITY.range.start()),
+            OPACITY.step as u32,
+            theme,
             scale,
+            cx.listener(|this, value: &u32, window, cx| {
+                window.focus(&this.focus_handle, cx);
+                this.update_live(cx, |live| live.ui.overlay_opacity = *value as u8);
+            }),
         )
     }
 
@@ -297,7 +276,7 @@ impl SettingsWindow {
         widgets::number_stepper(
             button("minus", -value.step, *value.range.start()),
             widgets::settings_stepper_value(theme, scale)
-                .when(!own, |shown| shown.text_color(theme::DIM_TEXT))
+                .when(!own, |shown| shown.text_color(theme.colors.muted_text))
                 .debug_selector(move || {
                     let state = if own { "own" } else { "shared" };
                     format!(
@@ -308,6 +287,7 @@ impl SettingsWindow {
                 })
                 .child(format!("{current}{}", value.unit)),
             button("plus", value.step, *value.range.end()),
+            theme,
             scale,
         )
     }

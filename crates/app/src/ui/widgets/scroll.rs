@@ -99,7 +99,7 @@ pub fn vertical_scrollbar(handle: &ScrollHandle, prefix: &'static str, scale: f3
         .child(
             canvas(
                 |_, _, _| (),
-                move |bounds: Bounds<Pixels>, (), window, _cx| {
+                move |bounds: Bounds<Pixels>, (), window, cx| {
                     let max_y = f32::from(handle.max_offset().y);
                     let viewport_h = f32::from(handle.bounds().size.height);
                     let offset_y = f32::from(handle.offset().y);
@@ -117,6 +117,7 @@ pub fn vertical_scrollbar(handle: &ScrollHandle, prefix: &'static str, scale: f3
 
                     let thumb_x = bounds.origin.x + (bounds.size.width - thumb_w) * 0.5;
                     let radius = thumb_w * 0.5;
+                    let theme = cx.global::<theme::Theme>();
                     let track_bounds = Bounds {
                         origin: point(thumb_x, px(metrics.track_top)),
                         size: size(thumb_w, px(metrics.track_height)),
@@ -126,10 +127,12 @@ pub fn vertical_scrollbar(handle: &ScrollHandle, prefix: &'static str, scale: f3
                         size: size(thumb_w, px(metrics.thumb_height)),
                     };
                     window.paint_quad(
-                        fill(track_bounds, theme::SCROLL_TRACK).corner_radii(Corners::all(radius)),
+                        fill(track_bounds, theme.colors.scroll_track)
+                            .corner_radii(Corners::all(radius)),
                     );
                     window.paint_quad(
-                        fill(thumb_bounds, theme::SCROLL_THUMB).corner_radii(Corners::all(radius)),
+                        fill(thumb_bounds, theme.colors.scroll_thumb)
+                            .corner_radii(Corners::all(radius)),
                     );
 
                     let down_handle = handle.clone();

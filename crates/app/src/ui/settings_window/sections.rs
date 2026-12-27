@@ -12,13 +12,14 @@ use exile_core::state::store::utc_civil;
 
 use exile_core::settings::{
     AUTO_CLOSE_MINUTES_RANGE, FONT_SIZE_RANGE, Feature, GUIDE_FADE_SECONDS_RANGE, LiveSettings,
-    SettingKey,
+    SettingKey, ThemePreset,
 };
 use exile_platform::instance::{open_folder, open_url, reveal_file_or_folder};
-use gpui::{ClickEvent, Context, Div, canvas, div, prelude::*};
+use gpui::{ClickEvent, Context, Div, Window, canvas, div, prelude::*};
 
+use super::finder_routes::{FinderLive, shown_in_game};
 use super::{GuideTab, SettingsSection, SettingsWindow, SizeAnchor, editing::with_help};
-use crate::copy::{action, feature, status};
+use crate::copy::{action, display, feature, status};
 use crate::startup_messages::{LogDetail as _, NoPath, report_error};
 use crate::ui::{
     text_input::{COPY_ERROR, TextInputClipboard},
@@ -268,11 +269,11 @@ impl SettingsWindow {
                 .h(theme.px(22., scale))
                 .px(theme.px(4., scale))
                 .gap(theme.px(5., scale))
-                .text_size(theme.px(theme::TEXT_MD, scale))
-                .child(widgets::browser_icon(
-                    theme.px(14., scale),
-                    theme::MUTED_TEXT,
-                ))
+                .text_size(theme.px(theme::TEXT_SUB, scale))
+                .child(
+                    widgets::icon(widgets::Icon::Browser, theme.px(14., scale))
+                        .text_color(theme.colors.muted_text),
+                )
                 .debug_selector(|| "settings-open-poe-re".into()),
             "settings-open-poe-re",
             true,
@@ -461,27 +462,46 @@ impl SettingsWindow {
         )
     }
 
-    pub(super) fn general_section(&self, scale: f32, cx: &Context<Self>) -> Div {
+    pub(super) fn display_card(&self, window: &Window, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
+        let selected = self.live(cx).ui.theme_preset;
+        let choices = widgets::joined_group(widgets::Surface::Settings, theme, scale)
+            .p(theme.px(1., scale))
+            .border(theme::border_width(scale))
+            .border_color(theme.colors.line_strong)
+            .bg(theme.colors.settings_inset)
+            .children(ThemePreset::ALL.map(|preset| {
+                Self::bind_button(
+                    widgets::preset_cell(
+                        display::preset_name(preset),
+                        preset == selected,
+                        theme,
+                        scale,
+                    )
+                    .debug_selector(move || format!("settings-theme-{}", preset.token())),
+                    preset.token(),
+                    true,
+                    ButtonPress::Action,
+                    cx,
+                    move |this, cx| this.update_live(cx, |live| live.ui.theme_preset = preset),
+                )
+            }));
+        let preset = widgets::settings_card_row(theme, scale).child(
+            widgets::settings_single_row(theme, scale)
+                .child(self.setting_label(
+                    display::THEME,
+                    Some("설정 창과 오버레이의 색과 모서리 모양을 함께 바꿉니다."),
+                    theme,
+                    scale,
+                ))
+                .child(choices),
+        );
         let font = widgets::settings_card_row(theme, scale)
             .gap(theme.px(theme::SETTINGS_GAP, scale))
             .child(
                 widgets::settings_single_row(theme, scale)
                     .child(self.setting_label("글꼴", None, theme, scale))
-                    .child(
-                        widgets::select_box(
-                            self.live(cx).ui.font_family.clone(),
-                            None,
-                            theme,
-                            scale,
-                        )
-                        .debug_selector(|| "settings-font-select".into())
-                        .pressable(
-                            "settings-font-select",
-                            true,
-                            cx.listener(|this, _, window, cx| this.open_font_modal(window, cx)),
-                        ),
-                    ),
+                    .child(self.font_dropdown(window, scale, cx)),
             );
         let size = widgets::settings_card_row(theme, scale).child(
             widgets::settings_single_row(theme, scale)
@@ -520,11 +540,37 @@ impl SettingsWindow {
                 )
                 .child(self.font_size_control(scale, cx)),
         );
-        let opacity = widgets::settings_card_row(theme, scale).child(
-            widgets::settings_single_row(theme, scale)
-                .child(self.setting_label("불투명도", None, theme, scale))
-                .child(self.shared_opacity(scale, cx)),
-        );
+        let opacity = widgets::settings_card_row(theme, scale)
+            .child(
+                widgets::settings_single_row(theme, scale)
+                    .child(self.setting_label(display::OPACITY, None, theme, scale))
+                    .child(self.shared_opacity(scale, cx)),
+            )
+            .child(
+                widgets::settings_secondary(
+                    "60% 아래에서는 밝은 화면에서 글자가 흐릴 수 있습니다",
+                    theme,
+                    scale,
+                )
+                .debug_selector(|| "settings-opacity-hint".into()),
+            );
+        let rows = [
+            (FinderLive::Theme, preset),
+            (FinderLive::Font, font),
+            (FinderLive::Size, size),
+            (FinderLive::Opacity, opacity),
+        ]
+        .map(|(field, row)| self.live_row(field, row));
+        let controls = widgets::settings_card(theme, scale)
+            .px(theme.px(14., scale))
+            .py(theme.px(9., scale))
+            .children(rows);
+        super::preview::display_card(self.game(), controls, window, theme, scale)
+            .debug_selector(|| "settings-display-card".into())
+    }
+
+    pub(super) fn general_section(&self, window: &Window, scale: f32, cx: &Context<Self>) -> Div {
+        let theme = cx.global::<Theme>();
         let minutes = self.live(cx).app.auto_close_minutes;
         let auto_close = widgets::settings_card_row(theme, scale).child(
             widgets::settings_single_row(theme, scale)
@@ -551,22 +597,26 @@ impl SettingsWindow {
                         scale,
                         cx,
                     ),
+                    theme,
                     scale,
                 )),
         );
+        let auto_close = self.live_row(FinderLive::AutoClose, auto_close);
         let [league, controller_mode] = self.price_rows(scale, cx);
+        let [features, hotkeys] = self.home_cards(window, scale, cx);
         widgets::settings_groups(
             [
-                widgets::settings_section("표시", [font, size, opacity], theme, scale)
-                    .debug_selector(|| "settings-display-card".into()),
+                self.display_card(window, scale, cx),
+                features,
+                hotkeys,
+                self.live_row(FinderLive::Hold, self.hold_view_card(scale, cx)),
                 widgets::settings_section(
                     "게임",
                     [auto_close, league, controller_mode],
                     theme,
                     scale,
                 ),
-                self.hold_view_card(scale, cx),
-                self.window_overrides(scale, cx),
+                self.live_row(FinderLive::Windows, self.window_overrides(scale, cx)),
             ],
             theme,
             scale,
@@ -608,9 +658,11 @@ impl SettingsWindow {
                 .child(widgets::invalid_frame(
                     div().flex().size_full().child(self.size_input.clone()),
                     self.size_error,
+                    theme,
                     scale,
                 )),
             button("settings-size-plus", 1, 1, *FONT_SIZE_RANGE.end()),
+            theme,
             scale,
         )
     }
@@ -669,7 +721,7 @@ impl SettingsWindow {
                                 widgets::settings_control_toned(
                                     status::COPIED,
                                     ButtonKind::Normal,
-                                    theme::POSITIVE_TEXT,
+                                    theme.colors.positive_text,
                                     theme,
                                     scale,
                                 )
@@ -786,7 +838,7 @@ impl SettingsWindow {
                     .flex()
                     .gap(theme.px(theme::SETTINGS_GAP, scale))
                     .border_b(theme::border_width(scale))
-                    .border_color(theme::LINE)
+                    .border_color(theme.colors.line)
                     .children(tabs.into_iter().map(|(tab, label, id)| {
                         widgets::ledger_tab(label, selected == tab, true, theme, scale)
                             .debug_selector(move || id.into())
@@ -834,12 +886,13 @@ impl SettingsWindow {
                 toggle,
             )
         };
-        let toggle_row = |label, checked, id, action| {
-            widgets::settings_card_row(theme, scale).child(
+        let toggle_row = |field, label, checked, id, action| {
+            let row = widgets::settings_card_row(theme, scale).child(
                 widgets::settings_single_row(theme, scale)
                     .child(label)
                     .child(toggle(checked, id, action)),
-            )
+            );
+            self.live_row(field, row)
         };
         let step = |delta, enabled, id| {
             Self::step_button(delta, enabled, id, Self::step_guide_fade_seconds, scale, cx)
@@ -863,35 +916,38 @@ impl SettingsWindow {
                         seconds < *GUIDE_FADE_SECONDS_RANGE.end(),
                         "settings-guide-fade-plus",
                     ),
+                    theme,
                     scale,
                 )),
         );
         let display_rows = [
-            fade,
+            self.live_row(FinderLive::GuideFade, fade),
             toggle_row(
+                FinderLive::CampaignTimer,
                 "캠페인 타이머",
                 self.live(cx).guide.campaign_timer,
                 "settings-campaign-timer",
                 Self::toggle_campaign_timer,
             ),
-        ]
-        .into_iter()
-        .chain([
             toggle_row(
+                FinderLive::XpPenalty,
                 "경험치 패널티",
                 self.live(cx).guide.guide_xp_penalty,
                 "settings-guide-xp-penalty",
                 Self::toggle_guide_xp_penalty,
             ),
             toggle_row(
+                FinderLive::ZoneLayouts,
                 feature::ZONE_LAYOUT,
                 self.live(cx).guide.zone_layouts,
                 "settings-zone-layouts",
                 Self::toggle_zone_layouts,
             ),
-        ])
+        ]
+        .into_iter()
         .chain(self.poe1.then(|| {
             toggle_row(
+                FinderLive::LabLayout,
                 "미궁 배치 오버레이",
                 self.live(cx).guide.lab_layout,
                 "settings-lab-layout",
@@ -899,7 +955,7 @@ impl SettingsWindow {
             )
         }));
         let progress_rows = [self.guide_progress_row(scale, cx)].into_iter().chain(
-            (!self.poe1)
+            shown_in_game(self.game(), SettingKey::VendorAlert)
                 .then(|| self.vendor_alert_rows(scale, cx))
                 .into_iter()
                 .flatten(),

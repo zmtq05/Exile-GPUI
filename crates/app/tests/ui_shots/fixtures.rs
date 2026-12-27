@@ -13,10 +13,13 @@ use exile_core::{
     detect::Image,
     game::Game,
     geometry::PhysicalPoint,
-    guide::{guide_files_in, read_guide_files},
+    guide::{Conditions, guide_files_in, read_guide_files},
     ids::StepId,
     map_info::{MapReport, MatchedMod, ModCategory, ModDanger},
-    map_tracker::{ActiveMapSnapshot, MapRunRecord, MapSessionStats, MapTrackerSnapshot},
+    map_tracker::{
+        ActiveMapSnapshot, MAX_RECENT_RUNS, MapHistoryStats, MapRunRecord, MapSessionStats,
+        MapTrackerSnapshot,
+    },
     progress::StepPos,
     settings::Settings,
     state::{Loaded, PobRaw, SlotState},
@@ -170,6 +173,27 @@ pub fn session(fixtures: &Path, settings: &Settings) -> Result<SessionModel> {
     })
 }
 
+pub fn optional_guide(fixtures: &Path, settings: &Settings) -> Result<SessionModel> {
+    let mut model = session(fixtures, settings)?;
+    let mut guide = read_guide_files(&guide_files_in(&fixtures.join("guide/valid")))
+        .map_err(|errors| anyhow!("{errors:?}"))?;
+    let steps = &mut guide.files[0].sections[0].pages[0].steps;
+    steps.retain(|step| step.id.0 == "a1-002");
+    let line = steps.first_mut().context("선택 단계 견본")?;
+    line.text = "해안을 따라 {area}까지 이동합니다.".into();
+    line.sub.clear();
+    line.when.optionals = Some(true);
+    model
+        .session
+        .set_conditions(Conditions {
+            optionals: true,
+            ..Default::default()
+        })
+        .and_then(|()| model.session.reload_guide(guide))
+        .map_err(|notice| anyhow!(notice.text))?;
+    Ok(model)
+}
+
 pub fn purchase(model: &SessionModel) -> Result<Rc<Purchase>> {
     let mut paste = PasteState::default();
     let id = paste
@@ -232,6 +256,16 @@ pub fn map_report() -> MapReport {
         mods: mods.to_vec(),
         unknown_mods: Vec::new(),
     }
+}
+
+pub fn uncertain_map_report() -> MapReport {
+    let mut report = map_report();
+    report.title = "메아리치는 안개 속에 가려진 가시덤불 숲의 오래된 지하 사원 지도".into();
+    report.mods[0].label = "몬스터가 플레이어가 주는 원소 피해의 일부를 반사";
+    report
+        .unknown_mods
+        .push("견본 지역에 정체불명의 안개가 깔림".into());
+    report
 }
 
 /// 카카오 1.0 경로석 글의 형식(등급 줄 없음)을 따른 견본이다.
@@ -328,7 +362,7 @@ pub fn map_tracker() -> MapTrackerSnapshot {
             },
         )
         .collect(),
-        history: exile_core::map_tracker::MapHistoryStats::from_oldest_first(
+        history: MapHistoryStats::from_oldest_first(
             &[
                 ("sample-temple", "견본 사원", 312, 0),
                 ("sample-forest", "견본 숲", 254, 1),
@@ -366,6 +400,32 @@ pub fn map_tracker() -> MapTrackerSnapshot {
             },
         ],
     }
+}
+
+pub fn full_map_tracker() -> MapTrackerSnapshot {
+    let mut snapshot = map_tracker();
+    let runs = &mut snapshot.recent_runs;
+    *runs = runs
+        .iter()
+        .cycle()
+        .take(MAX_RECENT_RUNS)
+        .cloned()
+        .zip((0..MAX_RECENT_RUNS).rev())
+        .map(|(mut run, index)| {
+            run.started_at = format!("2000-01-01T{:02}:{:02}:00Z", index / 10, index % 10 * 6);
+            run
+        })
+        .collect();
+    let total_secs = runs.iter().map(|run| run.elapsed_secs).sum::<u64>();
+    snapshot.stats = MapSessionStats {
+        completed_runs: runs.len() as u32,
+        total_secs,
+        avg_secs: total_secs / runs.len() as u64,
+        total_deaths: runs.iter().map(|run| run.deaths).sum(),
+        total_portals: runs.iter().map(|run| run.portals).sum(),
+    };
+    snapshot.history = MapHistoryStats::from_oldest_first(runs.iter().rev());
+    snapshot
 }
 
 pub fn calibrate(_: &mut gpui::Window, cx: &mut gpui::Context<CalibrateView>) -> CalibrateView {

@@ -362,6 +362,7 @@ impl Render for CalibrateView {
                 .h(theme::px(state.image.height as f32, scale))
                 .object_fit(ObjectFit::Fill),
         );
+        let theme = cx.global::<Theme>();
         let selection = state.selection();
         let bounds = PhysicalRect {
             x: 0,
@@ -390,13 +391,12 @@ impl Render for CalibrateView {
                     .w(theme::px(rect.width as f32, scale))
                     .h(theme::px(rect.height as f32, scale))
                     .border(theme::px(2.0, scale))
-                    .border_color(theme::ACCENT)
+                    .border_color(theme.colors.accent)
                     .debug_selector(|| "calibrate-selection".into()),
             );
         }
         let can_save = state.can_save();
         let hint = selection_hint(state.drag.is_some(), selection);
-        let theme = cx.global::<Theme>();
         let inset = theme::px(12., scale);
         let viewport = window.viewport_size();
         let width = theme
@@ -473,7 +473,7 @@ impl Render for CalibrateView {
             scale,
         )
         .px(theme.px(4., scale))
-        .text_size(theme.px(theme::TEXT_SM, scale))
+        .text_size(theme.px(theme::TEXT_SUB, scale))
         .debug_selector(|| "calibrate-move".into())
         .pressable(
             "calibrate-move",
@@ -512,8 +512,8 @@ impl Render for CalibrateView {
                             .flex_shrink_0()
                             .h(hint_height)
                             .line_height(hint_height)
-                            .text_size(theme.px(theme::TEXT_SM, scale))
-                            .text_color(theme::DIM_TEXT)
+                            .text_size(theme.px(theme::TEXT_SUB, scale))
+                            .text_color(theme.colors.muted_text)
                             .child("그림처럼 글자만 감싸세요"),
                     )
             })
@@ -525,9 +525,9 @@ impl Render for CalibrateView {
                         .h(size_height)
                         .truncate()
                         .text_color(if too_small {
-                            theme::WARNING_TEXT
+                            theme.colors.warning_text
                         } else {
-                            theme::MUTED_TEXT
+                            theme.colors.muted_text
                         })
                         .child(if too_small {
                             format!("{}×{} (<{MIN_SELECTION_PX})", rect.width, rect.height)
@@ -554,8 +554,8 @@ impl Render for CalibrateView {
                 SelectionHint::Next(text) => div()
                     .h(keys_height)
                     .line_height(hint_height)
-                    .text_size(theme.px(theme::TEXT_SM, scale))
-                    .text_color(theme::DIM_TEXT)
+                    .text_size(theme.px(theme::TEXT_SUB, scale))
+                    .text_color(theme.colors.muted_text)
                     .child(text),
                 SelectionHint::Keys => div()
                     .flex()
@@ -580,7 +580,7 @@ impl Render for CalibrateView {
             });
         root.child(
             widgets::overlay_panel(close, widgets::OverlayBody::Fixed(body), None, theme, scale)
-                .bg(theme::BACKGROUND)
+                .bg(theme.colors.background)
                 .id("calibrate-controls")
                 .absolute()
                 .debug_selector(|| "calibrate-controls".into())
@@ -768,6 +768,29 @@ mod tests {
             assert!(controls.contains(&save.center()), "{id}");
         }
         (app, view)
+    }
+
+    #[test]
+    fn calibration_panel_stays_opaque_at_low_global_overlay_opacity() {
+        let (app, _view) = shown("vendor", (1280, 720));
+        app.update(|cx| {
+            cx.global_mut::<Theme>().overlay_opacity = 60;
+            cx.refresh_windows();
+        });
+        let cx = gpui::VisualTestContext::from_window(app.windows()[0], &app).into_mut();
+        cx.run_until_parked();
+        let panel = cx.debug_bounds("calibrate-controls").unwrap();
+        cx.update(|window, cx| {
+            let bounds = panel.scale(window.scale_factor());
+            let background = cx.global::<Theme>().colors.background;
+            assert_eq!(background.a, 1.);
+            assert!(
+                window
+                    .painted_quads()
+                    .iter()
+                    .any(|quad| quad.bounds == bounds && quad.background == background.into())
+            );
+        });
     }
 
     #[test]

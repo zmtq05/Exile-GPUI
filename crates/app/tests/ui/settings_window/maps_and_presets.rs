@@ -531,11 +531,11 @@ fn hold_view_chips_list_only_features_that_are_on_and_save() {
     assert!(saved.hold_view.alarm && saved.hold_view.notepad && saved.hold_view.map_info);
     assert!(!saved.hold_view.map_tracker && !saved.hold_view.zone_layout);
 
-    opened.click("settings-section-액트 가이드");
+    opened.open_section("guide");
 
     opened.click("settings-guide-tab-general");
     opened.click("settings-guide-enabled");
-    opened.click("settings-section-일반");
+    opened.open_section("general");
     assert!(!opened.shows("settings-hold-view-guide_hint:true"));
 }
 
@@ -766,7 +766,7 @@ fn map_info_threshold_steppers_stack_and_save() {
 #[test]
 fn map_tracker_section_records_and_clears_its_hotkey() {
     let (mut opened, _dir, path) = open_pending(DEFAULT_SETTINGS_TOML);
-    opened.click("settings-section-맵 기록");
+    opened.open_section("map-tracker");
     assert!(opened.shows("settings-toggle_map_tracker-value:(없음)"));
     record(&mut opened, "settings-toggle_map_tracker", "f8");
     assert!(opened.shows("settings-toggle_map_tracker-value:F8"));
@@ -798,7 +798,9 @@ fn map_mod_controls_list_the_current_games_rules_and_poe2_saves_preserve_map_inf
             |_| Ok(()),
         );
         let mut opened = open_configured_for_game(settings, SettingsSection::MapInfo, game);
-        assert!(opened.shows("settings-section-맵 정보"));
+        opened.open_section("general");
+        assert!(opened.shows("settings-section-map-info"));
+        opened.open_section("map-info");
         assert!(opened.shows("settings-map_info-enabled"));
         assert!(opened.shows(MAP_MOD_SEARCH));
         assert_eq!(opened.shows("settings-min_quantity"), poe1);
@@ -808,10 +810,10 @@ fn map_mod_controls_list_the_current_games_rules_and_poe2_saves_preserve_map_inf
         assert!(!opened.shows("settings-apply-band"));
 
         if game == Game::Poe2 {
-            opened.click("settings-section-일반");
+            opened.open_section("general");
             assert!(opened.shows("settings-font-select"));
             assert!(!opened.shows("settings-font-input"));
-            opened.click("settings-section-고급");
+            opened.open_section("advanced");
             opened.click("settings-panel");
             assert_eq!(opened.outcomes.borrow().as_slice(), [ApplyResult::Applied]);
             assert_eq!(
@@ -919,7 +921,7 @@ fn map_mod_chips_cycle_independently_of_settings() {
 #[test]
 fn returning_to_fonts_preserves_map_mod_search_composition_and_requires_a_left_click() {
     let (mut opened, _dir, _) = open_pending(MAP_SETTINGS);
-    open_font_modal(&mut opened);
+    open_font_list(&mut opened);
     let font_row = "settings-font-row:굴림";
     let position = opened.cx.debug_bounds(font_row).unwrap().center();
     let modifiers = Modifiers::default();
@@ -933,12 +935,12 @@ fn returning_to_fonts_preserves_map_mod_search_composition_and_requires_a_left_c
         assert!(opened.changes().is_empty());
     }
 
-    opened.click("settings-font-close");
-    opened.click("settings-section-맵 정보");
+    opened.cx.simulate_keystrokes("escape");
+    opened.open_section("map-info");
     opened.click(MAP_MOD_SEARCH);
     let position = opened
         .cx
-        .debug_bounds("settings-section-일반")
+        .debug_bounds("settings-section-general")
         .unwrap()
         .center();
     let search = opened.view.read_with(opened.cx, |view, _| {
@@ -975,7 +977,7 @@ fn returning_to_fonts_preserves_map_mod_search_composition_and_requires_a_left_c
             .simulate_mouse_up(position, MouseButton::Left, modifiers);
         assert!(!opened.shows(MAP_MOD_SEARCH));
         assert!(opened.changes().is_empty());
-        opened.click("settings-section-맵 정보");
+        opened.open_section("map-info");
         assert!(opened.shows(MAP_MOD_SEARCH_EMPTY));
         search.update_in(opened.cx, |input, _, cx| {
             assert_eq!(input.text(), mark);
@@ -984,14 +986,14 @@ fn returning_to_fonts_preserves_map_mod_search_composition_and_requires_a_left_c
         opened.click(MAP_MOD_SEARCH);
     }
     opened.cx.update(start_composition);
-    right_click(&mut opened, "settings-section-일반");
+    right_click(&mut opened, "settings-section-general");
     assert!(opened.shows(MAP_MOD_SEARCH));
     search.read_with(opened.cx, |input, _| {
         assert!(!input.is_composing());
         assert_eq!(input.text(), mark);
     });
-    opened.click("settings-section-일반");
-    open_font_modal(&mut opened);
+    opened.open_section("general");
+    open_font_list(&mut opened);
     opened.click(font_row);
     assert!(matches!(opened.changes().as_slice(), [live] if live.ui.font_family == "굴림"));
 }
@@ -1406,12 +1408,16 @@ fn a_full_preset_book_disables_new_and_duplicate() {
 
 #[test]
 fn closing_or_leaving_the_page_keeps_the_typed_preset_name() {
-    for leave in ["settings-close", "settings-section-치트시트"] {
+    for close in [true, false] {
         let (mut opened, _dir, _) = open_pending_on(MAP_SETTINGS, SettingsSection::MapInfo);
         menu_click(&mut opened, "map", "default", "rename");
         opened.cx.run_until_parked();
         opened.cx.simulate_input("바꾼 이름");
-        opened.click(leave);
+        if close {
+            opened.click("settings-close");
+        } else {
+            opened.open_section("cheatsheets");
+        }
         assert!(!opened.shows("settings-close-warning"));
         assert_eq!(
             opened
@@ -1420,7 +1426,7 @@ fn closing_or_leaving_the_page_keeps_the_typed_preset_name() {
             ["바꾼 이름"]
         );
         let closed = opened.events.borrow().as_slice() == [SettingsEvent::Close];
-        assert_eq!(closed, leave == "settings-close");
+        assert_eq!(closed, close);
     }
 }
 

@@ -200,7 +200,8 @@ impl View {
             .into_any_element()
     }
 
-    fn detail(&self, icons: Option<&IconSet>, d: &Detail, background: Rgba) -> AnyElement {
+    fn detail(&self, icons: Option<&IconSet>, d: &Detail, theme: &theme::Theme) -> AnyElement {
+        let background = theme.background();
         let f = &self.frame;
         let pad = (f.font * 0.6).round() as i32;
         let row = f.line();
@@ -215,7 +216,7 @@ impl View {
                     .justify_end()
                     .gap(self.px(pad / 2))
                     .child(text.clone())
-                    .child(div().text_color(theme::MUTED_TEXT).child(self.unit(
+                    .child(div().text_color(theme.colors.muted_text).child(self.unit(
                         icons,
                         *unit,
                         row - 2,
@@ -274,7 +275,7 @@ impl View {
                     .justify_center()
                     .px(self.px(pad))
                     .bg(background)
-                    .text_color(theme::MUTED_TEXT)
+                    .text_color(theme.colors.muted_text)
                     .text_size(self.text(f.small_font()))
                     .child(hint)
             }))
@@ -378,7 +379,7 @@ impl Render for View {
             };
             root = root.child(
                 self.boxed(b.x, b.y, b.width, small)
-                    .border_color(theme::BACKGROUND)
+                    .border_color(theme.colors.background)
                     .bg(Rgba {
                         a: background.a,
                         ..fill
@@ -420,7 +421,7 @@ impl Render for View {
                 .border(theme::border_width(self.scale))
                 .border_color(theme::STASH_WHITE)
                 .text_color(if f.league.failed {
-                    theme::WARNING_TEXT
+                    theme.colors.warning_text
                 } else {
                     theme::STASH_WHITE
                 })
@@ -431,7 +432,7 @@ impl Render for View {
             root = root.children(self.bookmarks(panel, background, font, window));
         }
         if let Some(detail) = &f.detail {
-            root = root.child(self.detail(icons, detail, background));
+            root = root.child(self.detail(icons, detail, &theme));
         }
         root
     }

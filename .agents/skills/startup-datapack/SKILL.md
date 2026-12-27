@@ -26,7 +26,8 @@ description: "Formally verify Exile-GPUI's restart token handoff, single-instanc
 
 ## Coverage Record
 
-- **Coverage baseline:** `59d55676`.
+- **Coverage baseline:** `7bdb5598`.
+- 중복 실행 시 기존 창에 보내는 알림과 글꼴 등록은 모델 범위 밖이다. 인스턴스 잠금과 재시작 인계, 실행 파일과 팩 교체 및 복구, 시작 창의 취소와 재시도 순서는 같다.
 - **Covered files:**
   - `crates/app/src/restart.rs` (`RestartRequest`, `RESTART_ENV`, `take_from_env`, `may_check_single_instance`, `spawn_updated`, `spawn_without_settings`)
   - `crates/app/src/app/mod.rs` (`run`, `switch_to_staged`, `swap_failed`, `hold_instance`, `load_startup`, `single_instance`, `startup_error`)

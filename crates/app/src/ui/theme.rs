@@ -1,7 +1,7 @@
 use exile_core::{
     datapack::GemColor,
     guide::SpanKind,
-    settings::{OverlayFontSizes, OverlayKind, OverlayOpacities},
+    settings::{DisplaySettings, OverlayFontSizes, OverlayKind, OverlayOpacities, ThemePreset},
 };
 use gpui::{Global, Pixels, Rgba, SharedString};
 
@@ -14,79 +14,219 @@ pub(super) const fn color(hex: u32) -> Rgba {
     }
 }
 
-pub const BACKGROUND: Rgba = color(0x000000);
-pub const BONE: Rgba = color(0xE2E4E7);
-pub const TEXT: Rgba = Rgba { a: 0.92, ..BONE };
-pub const BODY_TEXT: Rgba = Rgba { a: 0.72, ..BONE };
-pub const MUTED_TEXT: Rgba = Rgba { a: 0.62, ..BONE };
-/// Hints and placeholders: the faintest text that still reads (about 4.6:1 on black).
-pub const DIM_TEXT: Rgba = Rgba { a: 0.52, ..BONE };
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Palette {
+    /// 반투명 게임 패널에 그리는 글자의 최소 휘도. 불투명한 설정 창은 원색을 쓴다.
+    overlay_minimum: Option<f32>,
+    /// 게임 위에서 합성하기 전의 바탕. 설정 창은 불투명한 settings_chrome을 쓴다.
+    pub background: Rgba,
+    pub text: Rgba,
+    pub muted_text: Rgba,
+    pub line: Rgba,
+    pub line_strong: Rgba,
+    pub fill_strong: Rgba,
+    /// 선택, 현재 위치, 켜진 토글과 주 동작에 쓰는 프리셋 강조색.
+    pub accent: Rgba,
+    /// 밝은 강조 면 위의 어두운 글자. 오버레이 전경 보정에서 제외한다.
+    pub on_accent: Rgba,
+    pub accent_text: Rgba,
+    pub accent_bg: Rgba,
+    pub accent_border: Rgba,
+    pub settings_selected: Rgba,
+    /// 진행·성공·맵 기준 달성은 파랑, 주의·기준 미달은 황색으로 유지한다.
+    pub positive: Rgba,
+    pub positive_text: Rgba,
+    /// 이번 세션 평균보다 빠른 맵 기록은 초록, 느린 기록은 황색으로 구분한다.
+    pub faster_text: Rgba,
+    pub slower_text: Rgba,
+    pub warning: Rgba,
+    pub warning_text: Rgba,
+    pub warning_bg: Rgba,
+    pub warning_border: Rgba,
+    /// 다음 목표 지역이 더 높은 저레벨 경험치 경고.
+    pub xp_next_higher_text: Rgba,
+    /// 오류·치명·삭제 표시. 선택 상태와 구별한다.
+    pub danger: Rgba,
+    pub danger_text: Rgba,
+    pub danger_bg: Rgba,
+    pub danger_border: Rgba,
+    /// 별도 조치가 필요 없는 안내와 알림.
+    pub info: Rgba,
+    pub info_text: Rgba,
+    pub scroll_track: Rgba,
+    pub scroll_thumb: Rgba,
+    pub settings_chrome: Rgba,
+    pub settings_inset: Rgba,
+    pub focus_border: Rgba,
+    pub settings_focus: Rgba,
+    pub settings_refused: Rgba,
+    pub settings_key_background: Rgba,
+    pub settings_key_border: Rgba,
+    pub settings_popup: Rgba,
+    pub settings_box: Rgba,
+    pub settings_control: Rgba,
+    pub settings_control_hover: Rgba,
+    pub settings_selected_hover: Rgba,
+}
 
-pub const LINE: Rgba = Rgba { a: 0.20, ..BONE };
-pub const LINE_STRONG: Rgba = Rgba { a: 0.36, ..BONE };
-pub const FILL_STRONG: Rgba = Rgba { a: 0.10, ..BONE };
+fn opacity(rgb: Rgba, a: f32) -> Rgba {
+    Rgba { a, ..rgb }
+}
 
-// 색만 보고 뜻을 알 수 있게, 아래 역할 밖에서는 해당 색을 쓰지 않는다.
-// 기록·비교 수치(최고 기록, 목표 대비 등)는 색 없이 밝기(BONE/TEXT/MUTED/DIM)로만 구분한다.
+fn luminance(c: Rgba) -> f32 {
+    let linear = |v: f32| {
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b)
+}
 
-/// 선택(라임): 고른 탭·행·칩, 현재 위치, 켜진 토글. 이 밖에는 쓰지 않는다.
-pub const ACCENT: Rgba = color(0x4CD44C);
-pub const ACCENT_TEXT: Rgba = color(0x74E074);
-pub const ACCENT_BG: Rgba = Rgba { a: 0.12, ..ACCENT };
-pub const ACCENT_BORDER: Rgba = Rgba { a: 0.55, ..ACCENT };
-/// 설정 창에서 고른 칩과 묶음 칸의 면.
-pub const SETTINGS_SELECTED: Rgba = Rgba { a: 0.18, ..ACCENT };
+/// 밝은 글자는 게임 화면이 흰색일 때 가장 읽기 어렵다.
+fn min_luminance(bg: Rgba) -> f32 {
+    // 투명 창에서 알파와 알파를 곱한 RGB를 각각 8비트로 반올림한다.
+    // 흰 배경 위에서는 두 오차가 같은 방향으로 더해져 한 단계 밝아질 수 있다.
+    let over_white = |v: f32| (v * bg.a + (1. - bg.a) + 1. / 255.).min(1.);
+    let backing = Rgba {
+        r: over_white(bg.r),
+        g: over_white(bg.g),
+        b: over_white(bg.b),
+        a: 1.,
+    };
+    4.5 * (luminance(backing) + 0.05) - 0.05
+}
 
-/// 진행·성공(파랑): 진행 중 표시, 진행 막대, 달성·완료·복사됨.
-pub const POSITIVE: Rgba = color(0x5AA8F0);
-pub const POSITIVE_TEXT: Rgba = color(0x86BEF4);
+fn brighten(fg: Rgba, minimum: f32) -> Rgba {
+    // 전경은 8비트로 내림해도 읽을 수 있는 밝기까지만 보정한다.
+    let ink = |c: Rgba| {
+        let lower = |v: f32| (v * 255.).floor() / 255.;
+        luminance(Rgba {
+            r: lower(c.r),
+            g: lower(c.g),
+            b: lower(c.b),
+            ..c
+        })
+    };
+    if ink(fg) >= minimum {
+        return fg;
+    }
+    let mix = |a: f32| Rgba {
+        r: fg.r + (1. - fg.r) * a,
+        g: fg.g + (1. - fg.g) * a,
+        b: fg.b + (1. - fg.b) * a,
+        ..fg
+    };
+    let (mut low, mut high) = (0., 1.);
+    for _ in 0..10 {
+        let mid = (low + high) * 0.5;
+        if ink(mix(mid)) < minimum {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    mix(high)
+}
 
-/// 경고(황토): 사용자가 손봐야 하는 주의. 단축키 없음, 위험도 주의, 기준 미달.
-pub const WARNING: Rgba = color(0xC4A870);
-pub const WARNING_TEXT: Rgba = color(0xD6BC88);
-pub const WARNING_BG: Rgba = Rgba { a: 0.11, ..WARNING };
-pub const WARNING_BORDER: Rgba = Rgba { a: 0.30, ..WARNING };
-/// 다음 목표 지역이 더 높은 저레벨 경험치 경고(Exile-UI Fuchsia).
-pub const XP_NEXT_HIGHER_TEXT: Rgba = color(0xE47AE4);
+impl Palette {
+    pub fn of(preset: ThemePreset) -> Self {
+        let pick = |carbon, obsidian| {
+            color(match preset {
+                ThemePreset::Carbon => carbon,
+                ThemePreset::Obsidian => obsidian,
+            })
+        };
+        let accent = pick(0xF4F4F5, 0xD6AE5A);
+        // 흰 게임 화면 위 88%에서도 힘 젬 원색의 대비를 지킨다.
+        let background = pick(0x08090B, 0x090807);
+        let ink = pick(0xF4F4F5, 0xF5EEE1);
+        let dim = pick(0xA6A9B0, 0xB5A994);
+        let card = pick(0x16171A, 0x171513);
+        let raised = pick(0x222429, 0x25211C);
+        let hover = pick(0x2E3036, 0x332D25);
+        let tint = pick(0xFFFFFF, 0xD6AE5A);
+        let (line, focus, selected) = match preset {
+            ThemePreset::Carbon => (0.16, 0.4, 0.12),
+            ThemePreset::Obsidian => (0.30, 0.65, 0.16),
+        };
+        // 게임 정보의 의미색은 프리셋 전환과 무관하다.
+        let warning = color(0xC4A870);
+        let danger = color(0xCC6666);
+        Self {
+            overlay_minimum: None,
+            background,
+            text: ink,
+            muted_text: dim,
+            line: opacity(tint, 0.10),
+            line_strong: opacity(tint, line),
+            fill_strong: opacity(tint, 0.10),
+            accent,
+            on_accent: pick(0x0E0F11, 0x171107),
+            accent_text: accent,
+            accent_bg: opacity(tint, selected),
+            accent_border: opacity(tint, 0.55),
+            settings_selected: opacity(tint, selected),
+            positive: color(0x5AA8F0),
+            positive_text: color(0x86BEF4),
+            faster_text: pick(0x5FD39A, 0x83C98F),
+            slower_text: pick(0xF2B84B, 0xF0B552),
+            warning,
+            warning_text: color(0xD6BC88),
+            warning_bg: opacity(warning, 0.11),
+            warning_border: opacity(warning, 0.30),
+            xp_next_higher_text: color(0xE47AE4),
+            danger,
+            danger_text: color(0xE29494),
+            danger_bg: opacity(danger, 0.12),
+            danger_border: opacity(danger, 0.34),
+            info: color(0x7FAAB5),
+            info_text: color(0x9CC0C9),
+            scroll_track: raised,
+            scroll_thumb: dim,
+            settings_chrome: pick(0x0E0F11, 0x0D0C0B),
+            settings_inset: pick(0x0A0B0C, 0x090807),
+            focus_border: opacity(tint, focus),
+            settings_focus: raised,
+            settings_refused: pick(0x261618, 0x261712),
+            settings_key_background: raised,
+            settings_key_border: opacity(tint, line),
+            settings_popup: card,
+            settings_box: card,
+            settings_control: raised,
+            settings_control_hover: hover,
+            settings_selected_hover: opacity(tint, selected + 0.04),
+        }
+    }
 
-/// 위험(빨강): 오류, 치명, 삭제.
-pub const DANGER: Rgba = color(0xCC6666);
-pub const DANGER_TEXT: Rgba = color(0xE29494);
-pub const DANGER_BG: Rgba = Rgba { a: 0.12, ..DANGER };
-pub const DANGER_BORDER: Rgba = Rgba { a: 0.34, ..DANGER };
+    fn over_game(mut self, percent: u8) -> Self {
+        if (60..88).contains(&percent) {
+            let alpha = f32::from(percent) / 100.;
+            let minimum = min_luminance(opacity(self.background, alpha));
+            self.overlay_minimum = Some(minimum);
+            for fill in [&mut self.fill_strong, &mut self.warning_bg] {
+                *fill = opacity(self.background.blend(*fill), alpha);
+            }
+            for fg in [
+                &mut self.text,
+                &mut self.muted_text,
+                &mut self.accent_text,
+                &mut self.positive_text,
+                &mut self.faster_text,
+                &mut self.slower_text,
+                &mut self.warning_text,
+                &mut self.xp_next_higher_text,
+                &mut self.danger_text,
+                &mut self.info_text,
+            ] {
+                *fg = brighten(*fg, minimum);
+            }
+        }
+        self
+    }
+}
 
-/// 안내(청회색): 참고 문장, 알림. 행동을 요구하지 않는다.
-pub const INFO: Rgba = color(0x7FAAB5);
-pub const INFO_TEXT: Rgba = color(0x9CC0C9);
-
-pub const SCROLL_TRACK: Rgba = Rgba {
-    a: 0x48 as f32 / 255.,
-    ..BACKGROUND
-};
-pub const SCROLL_THUMB: Rgba = Rgba {
-    a: 0xbb as f32 / 255.,
-    ..color(0x6E7580)
-};
-
-pub(super) const SETTINGS_CHROME: Rgba = color(0x0A0A0A);
-/// 글자를 치는 칸. 누르는 것은 면으로, 치는 것은 가는 테두리로 구분한다(R2).
-pub(super) const SETTINGS_INSET: Rgba = color(0x0B0C0D);
-/// 포커스는 초록이 아니라 밝은 회색이다(R5).
-pub const FOCUS_BORDER: Rgba = color(0xA9ACB1);
-pub(super) const SETTINGS_FOCUS: Rgba = color(0x17191C);
-/// 받지 않은 키를 보이는 단축키 칸.
-pub(super) const SETTINGS_REFUSED: Rgba = color(0x1D1212);
-pub(super) const SETTINGS_CHOICE: Rgba = color(0x1C1C1C);
-pub(super) const SETTINGS_KEY_BACKGROUND: Rgba = color(0x1A1A1A);
-pub(super) const SETTINGS_KEY_BORDER: Rgba = color(0x3A3A3A);
-/// 떠 있는 목록의 바탕.
-pub(super) const SETTINGS_POPUP: Rgba = color(0x1A1D20);
-/// 부품을 담는 상자. 누르는 것보다 어둡다.
-pub(super) const SETTINGS_BOX: Rgba = color(0x0E0F11);
-/// 누르는 것의 면: 평소와 포인터 아래(R2).
-pub const SETTINGS_CONTROL: Rgba = color(0x212428);
-pub(super) const SETTINGS_CONTROL_HOVER: Rgba = color(0x2C3035);
-pub(super) const SETTINGS_SELECTED_HOVER: Rgba = color(0x2A2A2A);
 pub(super) const SETTINGS_GAP: f32 = 6.;
 pub(super) const SETTINGS_GROUP_GAP: f32 = 16.;
 pub(super) const SETTINGS_CONTROL_HEIGHT: f32 = 28.;
@@ -95,6 +235,10 @@ pub(super) const MENU_WIDTH: f32 = 248.;
 /// 설정 줄의 이름 입력칸과 거기서 뜨는 목록.
 pub(crate) const SETTINGS_FIELD_WIDTH: f32 = 220.;
 pub(super) const MENU_EDGE_MARGIN: f32 = 8.;
+/// 불투명도 미리보기에서 게임의 어두운 장면과 밝은 장면을 나타낸다.
+pub(super) const PREVIEW_DARK: Rgba = color(0x3A3D42);
+pub(super) const PREVIEW_LIGHT: Rgba = color(0xF1F1F1);
+
 /// 상류 시세 흐름 막대: 마지막 날, 오름, 내림.
 pub const STASH_TREND_LAST: Rgba = color(0xB266FF);
 pub const STASH_TREND_UP: Rgba = color(0x00FF00);
@@ -131,57 +275,22 @@ pub const LAB_VISITED: Rgba = Rgba {
     ..color(0x33BD64)
 };
 pub const FONT_FAMILY: &str = "Malgun Gothic";
-pub const SYMBOL_FONT: &str = "Segoe UI Symbol";
 
-/// 앱 전체가 함께 쓰는 기호. 창마다 문자를 따로 적지 말고 여기 이름을 쓴다.
-/// 새 뜻이 필요하면 기호를 하나 늘리기 전에 여기 있는 것으로 되는지 먼저 본다.
+/// 문장 안에서 쓰는 부호와 키 이름. 버튼 그림은 widgets::Icon을 쓴다.
 pub mod glyph {
-    /// 지금 자리·우선 항목 같은 눈에 띄게 할 표시. 빈 자리는 `MARK_OFF`.
-    pub const MARK: &str = "◆";
-    pub const MARK_OFF: &str = "◇";
-    /// 피할 항목.
-    pub const AVOID: &str = "■";
-    /// 끝남·성공·켜짐.
-    pub const PINNED: &str = "◆";
-    pub const DONE: &str = "✓";
-    /// 오류·주의.
-    pub const ALERT: &str = "!";
-    /// 상태 점(연결됨, 지금 탭, 문제 줄).
-    pub const DOT: &str = "●";
-    /// 앞의 것에서 뒤의 것으로.
     pub const ARROW: &str = "→";
-    /// 방향키 네 개를 한 키캡에 적을 때.
     pub const ARROW_KEYS: &str = "↑↓←→";
     pub const SHIFT_ARROW_KEYS: &str = "Shift+↑↓←→";
-    pub const ENTER: &str = "↵";
-    /// 죽은 횟수.
-    pub const DEATHS: &str = "†";
-    /// 검색 칸.
-    pub const SEARCH: &str = "⌕";
-    /// 닫기·지우기.
-    pub const CLOSE: &str = "✕";
     pub const MINUS: &str = "−";
     pub const PLUS: &str = "+";
-    /// 펼침 목록이 닫힘·열림.
-    pub const DROPDOWN: &str = "▼";
-    pub const DROPUP: &str = "▲";
-    /// 접힌·펼친 트리 줄.
-    pub const COLLAPSED: &str = "▸";
-    pub const EXPANDED: &str = "▾";
-    /// 순서 바꾸기 손잡이.
-    pub const GRIP: &str = "⋮⋮";
 }
-/// Captions, badges and narrow column labels.
-pub const TEXT_XS: f32 = 10.;
-/// Secondary lines: sub-headers, meta and hints.
-pub const TEXT_SM: f32 = 11.;
-/// Controls and compact content: buttons, chips, section labels.
-pub const TEXT_MD: f32 = 12.;
-/// Body text and panel headers.
+/// 짧은 설명, 배지와 키캡.
+pub const TEXT_SUB: f32 = 12.;
+/// 본문 글자 크기와 창 배율의 기준.
 pub const FONT_SIZE: f32 = 14.;
-/// Window and page titles, headline numbers.
-pub const TEXT_LG: f32 = 18.;
-pub(super) const STAT_VALUE_SIZE: f32 = 24.;
+/// 제목과 주요 통계값.
+pub const TEXT_HEAD: f32 = 16.;
+pub(super) const TIMER_TEXT_SIZE: f32 = 36.;
 pub(crate) const LINE_HEIGHT: f32 = FONT_SIZE * 1.35;
 pub const BUTTON_HEIGHT: f32 = 26.;
 /// 필터 칩의 높이. 칩과 한 줄에 서는 단추도 이 높이를 쓴다.
@@ -191,14 +300,21 @@ pub const PADDING: f32 = 7.;
 pub(super) const PANEL_PADDING_Y: f32 = 7.;
 pub const GAP: f32 = 8.;
 pub const BORDER_WIDTH: f32 = 1.;
-/// 크기를 직접 읽지 않는다. [`radius`]를 쓴다.
-const RADIUS: f32 = 2.;
-pub(super) const TOAST_BAR_W: f32 = 4.;
-pub(super) const TOAST_ICON: f32 = 32.;
-pub(super) const LIFE_BAR_H: f32 = 2.;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Radius {
+    Window,
+    Card,
+    Control,
+    Key,
+    /// 실제 높이를 받아 반경을 정하는 토글과 슬라이더 손잡이.
+    Pill(Pixels),
+}
 
 #[derive(Clone)]
 pub struct Theme {
+    pub preset: ThemePreset,
+    pub colors: Palette,
     pub font_family: SharedString,
     pub font_size: u8,
     pub overlay_opacity: u8,
@@ -239,17 +355,29 @@ pub(crate) fn oil_colors(game: exile_core::game::Game) -> &'static [u32] {
 #[cfg(test)]
 pub(crate) fn install_test_theme(app: &gpui::TestAppContext, family: &'static str, size: u8) {
     app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: family.into(),
-            font_size: size,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        });
+        cx.set_global(Theme::new(
+            family.into(),
+            &DisplaySettings {
+                font_size: size,
+                ..Default::default()
+            },
+        ));
     });
 }
 
 impl Theme {
+    pub fn new(family: SharedString, ui: &DisplaySettings) -> Self {
+        Self {
+            preset: ui.theme_preset,
+            colors: Palette::of(ui.theme_preset),
+            font_family: family,
+            font_size: ui.font_size,
+            overlay_opacity: ui.overlay_opacity,
+            overlay_opacities: ui.overlay_opacities,
+            overlay_font_sizes: ui.overlay_font_sizes,
+        }
+    }
+
     pub fn font_sizes(&self) -> FontSizes {
         FontSizes {
             global: self.font_size,
@@ -257,21 +385,32 @@ impl Theme {
         }
     }
 
+    pub(crate) fn for_game(&self, overlay_opacity: u8) -> Theme {
+        Self {
+            colors: Palette::of(self.preset).over_game(overlay_opacity),
+            overlay_opacity,
+            ..self.clone()
+        }
+    }
+
     pub fn for_overlay(&self, kind: OverlayKind) -> Theme {
-        Theme {
-            font_family: self.font_family.clone(),
+        let overlay_opacity = self
+            .overlay_opacities
+            .get(kind)
+            .unwrap_or(self.overlay_opacity);
+        Self {
             font_size: self.font_sizes().of(kind),
-            overlay_opacity: self
-                .overlay_opacities
-                .get(kind)
-                .unwrap_or(self.overlay_opacity),
-            overlay_opacities: self.overlay_opacities,
-            overlay_font_sizes: self.overlay_font_sizes,
+            ..self.for_game(overlay_opacity)
         }
     }
 
     pub(crate) fn font(&self) -> gpui::Font {
+        static TABULAR_DIGITS: std::sync::LazyLock<gpui::FontFeatures> =
+            std::sync::LazyLock::new(|| {
+                gpui::FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)]))
+            });
         let mut font = gpui::font(self.font_family.clone());
+        font.features = TABULAR_DIGITS.clone();
         let name = self.font_family.to_ascii_lowercase();
         if name.contains("sans serif") || name.contains("sans-serif") {
             return font;
@@ -316,7 +455,7 @@ impl Theme {
     pub fn background(&self) -> Rgba {
         Rgba {
             a: f32::from(self.overlay_opacity.clamp(20, 100)) / 100.,
-            ..BACKGROUND
+            ..self.colors.background
         }
     }
 
@@ -329,6 +468,40 @@ impl Theme {
             g: background.g + (tint.g - background.g) * amount,
             b: background.b + (tint.b - background.b) * amount,
             a: background.a,
+        }
+    }
+
+    pub fn radius(&self, step: Radius, scale: f32) -> Pixels {
+        let (carbon, obsidian) = match step {
+            Radius::Window => (16., 6.),
+            Radius::Card => (12., 5.),
+            Radius::Control => (8., 4.),
+            Radius::Key => (6., 3.),
+            Radius::Pill(height) => {
+                return match self.preset {
+                    ThemePreset::Carbon => height * 0.5,
+                    ThemePreset::Obsidian => self.px(4., scale),
+                };
+            }
+        };
+        self.px(
+            match self.preset {
+                ThemePreset::Carbon => carbon,
+                ThemePreset::Obsidian => obsidian,
+            },
+            scale,
+        )
+    }
+
+    pub(super) fn over_white(&self) -> Rgba {
+        color(0xFFFFFF).blend(self.background())
+    }
+
+    pub(crate) fn fg_on(&self, bg: Rgba, fg: Rgba) -> Rgba {
+        if (60..88).contains(&self.overlay_opacity) {
+            brighten(fg, min_luminance(bg))
+        } else {
+            fg
         }
     }
 
@@ -352,44 +525,45 @@ pub fn border_width(scale: f32) -> gpui::Pixels {
     px(BORDER_WIDTH, scale)
 }
 
-/// 모서리 반지름(R3). 글자 크기를 따르지 않는 물리 2px.
-pub fn radius(scale: f32) -> gpui::Pixels {
-    px(RADIUS, scale)
-}
-
-pub fn span_color(kind: SpanKind) -> Rgba {
-    match kind {
-        SpanKind::Plain | SpanKind::Key | SpanKind::Icon(_) | SpanKind::Gem(GemColor::White) => {
-            TEXT
-        }
-        SpanKind::Muted => MUTED_TEXT,
-        SpanKind::Area => color(0xDFBC8A),
-        SpanKind::Quest => color(0xDFC978),
-        SpanKind::QuestItem => color(0x7EB589),
-        SpanKind::Hint => color(0x7FAAB5),
-        SpanKind::Npc => BONE,
-        SpanKind::Monster => color(0xDE9664),
-        SpanKind::Buy => color(0xC28FE0),
-        SpanKind::Direction => color(0xDFBC8A),
-        SpanKind::Gem(GemColor::Str) => color(0xD96D66),
-        SpanKind::Gem(GemColor::Dex) => color(0x74C482),
-        SpanKind::Gem(GemColor::Int) => color(0x7DA8E8),
+impl Theme {
+    pub fn span_color(&self, kind: SpanKind) -> Rgba {
+        let fg = match kind {
+            SpanKind::Plain
+            | SpanKind::Key
+            | SpanKind::Icon(_)
+            | SpanKind::Gem(GemColor::White) => self.colors.text,
+            SpanKind::Muted => self.colors.muted_text,
+            SpanKind::Area => color(0xDFBC8A),
+            SpanKind::Quest => color(0xDFC978),
+            SpanKind::QuestItem => color(0x7EB589),
+            SpanKind::Hint => color(0x7FAAB5),
+            SpanKind::Npc => color(0xE2E4E7),
+            SpanKind::Monster => color(0xDE9664),
+            SpanKind::Buy => color(0xC28FE0),
+            SpanKind::Direction => color(0xDFBC8A),
+            SpanKind::Gem(GemColor::Str) => color(0xD96D66),
+            SpanKind::Gem(GemColor::Dex) => color(0x74C482),
+            SpanKind::Gem(GemColor::Int) => color(0x7DA8E8),
+        };
+        self.colors
+            .overlay_minimum
+            .map_or(fg, |minimum| brighten(fg, minimum))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{OverlayKind, Theme};
+    use super::{DisplaySettings, OverlayKind, Theme};
 
     #[test]
     fn overlay_background_uses_its_override_or_global_opacity() {
-        let mut theme = Theme {
-            font_family: "Malgun Gothic".into(),
-            font_size: 14,
-            overlay_opacity: 75,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        };
+        let mut theme = Theme::new(
+            "Malgun Gothic".into(),
+            &DisplaySettings {
+                overlay_opacity: 75,
+                ..Default::default()
+            },
+        );
         assert_eq!(theme.for_overlay(OverlayKind::Guide).background().a, 0.75);
         theme.overlay_opacities.set(OverlayKind::Guide, Some(40));
         assert_eq!(theme.for_overlay(OverlayKind::Guide).background().a, 0.4);
@@ -398,13 +572,7 @@ mod tests {
 
     #[test]
     fn overlay_text_uses_its_override_or_global_size() {
-        let mut theme = Theme {
-            font_family: super::FONT_FAMILY.into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        };
+        let mut theme = Theme::new(super::FONT_FAMILY.into(), &Default::default());
         theme.overlay_font_sizes.set(OverlayKind::Guide, Some(28));
         let guide = theme.for_overlay(OverlayKind::Guide);
         assert_eq!(guide.px(10., 1.), gpui::px(20.));
@@ -418,15 +586,15 @@ mod tests {
     #[test]
     fn tint_keeps_overlay_opacity() {
         for overlay_opacity in [20, 65, 100] {
-            let theme = Theme {
-                font_family: "Malgun Gothic".into(),
-                font_size: 14,
-                overlay_opacity,
-                overlay_opacities: Default::default(),
-                overlay_font_sizes: Default::default(),
-            };
+            let theme = Theme::new(
+                "Malgun Gothic".into(),
+                &DisplaySettings {
+                    overlay_opacity,
+                    ..Default::default()
+                },
+            );
             for amount in [0.12, 0.22] {
-                for tint in [super::ACCENT, super::BONE] {
+                for tint in [theme.colors.accent, theme.colors.text] {
                     let fill = theme.tint(tint, amount);
                     assert_eq!(fill.a, theme.background().a, "{overlay_opacity} {amount}");
                     assert!(fill.g > theme.background().g);
@@ -436,17 +604,24 @@ mod tests {
     }
 
     #[test]
+    fn tabular_digits_apply_to_all_font_families() {
+        for name in [
+            "Pretendard",
+            "Georgia",
+            "Microsoft Sans Serif",
+            "Sans-Serif",
+        ] {
+            let font = Theme::new(name.into(), &Default::default()).font();
+            assert!(
+                font.features.tag_value_list().contains(&("tnum".into(), 1)),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
     fn serif_fallbacks_follow_selected_family() {
-        let make = |name: &str| {
-            Theme {
-                font_family: name.to_owned().into(),
-                font_size: 14,
-                overlay_opacity: 100,
-                overlay_opacities: Default::default(),
-                overlay_font_sizes: Default::default(),
-            }
-            .font()
-        };
+        let make = |name: &str| Theme::new(name.to_owned().into(), &Default::default()).font();
         for name in ["Georgia", "Batang", "Noto Serif KR"] {
             let selected = make(name);
             assert_eq!(selected.family.as_ref(), name);
@@ -456,6 +631,173 @@ mod tests {
         }
         for name in ["Malgun Gothic", "Microsoft Sans Serif", "Sans-Serif"] {
             assert!(make(name).fallbacks.is_none(), "{name}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod contrast_tests {
+    use super::*;
+
+    #[test]
+    fn opaque_settings_keep_the_gem_colors_when_the_game_overlay_fades() {
+        for theme_preset in ThemePreset::ALL {
+            let settings = Theme::new(
+                FONT_FAMILY.into(),
+                &DisplaySettings {
+                    theme_preset,
+                    overlay_opacity: 60,
+                    ..Default::default()
+                },
+            );
+            let overlay = settings.for_overlay(OverlayKind::Guide);
+            for (gem, rgb) in [
+                (GemColor::Str, 0xD96D66),
+                (GemColor::Dex, 0x74C482),
+                (GemColor::Int, 0x7DA8E8),
+            ] {
+                assert_eq!(settings.span_color(SpanKind::Gem(gem)), color(rgb));
+                assert_ne!(overlay.span_color(SpanKind::Gem(gem)), color(rgb));
+            }
+        }
+    }
+
+    fn overlay_foregrounds(theme: &Theme) -> [Rgba; 20] {
+        let colors = theme.colors;
+        [
+            colors.text,
+            colors.muted_text,
+            colors.accent_text,
+            colors.positive_text,
+            colors.faster_text,
+            colors.slower_text,
+            colors.warning_text,
+            colors.danger_text,
+            colors.info_text,
+            colors.xp_next_higher_text,
+            theme.span_color(SpanKind::Gem(GemColor::Str)),
+            theme.span_color(SpanKind::Gem(GemColor::Dex)),
+            theme.span_color(SpanKind::Gem(GemColor::Int)),
+            theme.span_color(SpanKind::Area),
+            theme.span_color(SpanKind::Npc),
+            theme.span_color(SpanKind::Quest),
+            theme.span_color(SpanKind::QuestItem),
+            theme.span_color(SpanKind::Monster),
+            theme.span_color(SpanKind::Hint),
+            theme.span_color(SpanKind::Buy),
+        ]
+    }
+
+    #[test]
+    fn overlay_text_reads_after_eight_bit_compositing() {
+        for theme_preset in ThemePreset::ALL {
+            for overlay_opacity in 60..=100 {
+                let theme = Theme::new(
+                    FONT_FAMILY.into(),
+                    &DisplaySettings {
+                        theme_preset,
+                        overlay_opacity,
+                        ..Default::default()
+                    },
+                )
+                .for_overlay(OverlayKind::Guide);
+                // 투명 창의 RGB와 알파는 따로 반올림된 뒤 게임 화면과 합성된다.
+                let byte = |v: f32| (v * 255.).round() / 255.;
+                let bg = theme.background();
+                let channel = |v: f32| byte(v * bg.a) + (1. - byte(bg.a));
+                let paper = Rgba {
+                    r: channel(bg.r),
+                    g: channel(bg.g),
+                    b: channel(bg.b),
+                    a: 1.,
+                };
+                for fg in overlay_foregrounds(&theme) {
+                    let ink = Rgba {
+                        r: byte(fg.r),
+                        g: byte(fg.g),
+                        b: byte(fg.b),
+                        a: 1.,
+                    };
+                    let ratio = (luminance(ink) + 0.05) / (luminance(paper) + 0.05);
+                    assert!(
+                        ratio >= 4.5,
+                        "{theme_preset:?} {overlay_opacity}% {ink:?} on {paper:?} {ratio}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn guide_and_warning_colors_survive_a_preset_change() {
+        for preset in ThemePreset::ALL {
+            for opacity in [20, 55, 88, 100] {
+                let theme = Theme::new(
+                    FONT_FAMILY.into(),
+                    &DisplaySettings {
+                        theme_preset: preset,
+                        overlay_opacity: opacity,
+                        ..Default::default()
+                    },
+                )
+                .for_overlay(OverlayKind::Guide);
+                for (kind, rgb) in [
+                    (SpanKind::Npc, 0xE2E4E7),
+                    (SpanKind::Area, 0xDFBC8A),
+                    (SpanKind::Direction, 0xDFBC8A),
+                    (SpanKind::Quest, 0xDFC978),
+                    (SpanKind::QuestItem, 0x7EB589),
+                    (SpanKind::Hint, 0x7FAAB5),
+                    (SpanKind::Monster, 0xDE9664),
+                    (SpanKind::Buy, 0xC28FE0),
+                    (SpanKind::Gem(GemColor::Str), 0xD96D66),
+                    (SpanKind::Gem(GemColor::Dex), 0x74C482),
+                    (SpanKind::Gem(GemColor::Int), 0x7DA8E8),
+                ] {
+                    assert_eq!(theme.span_color(kind), color(rgb), "{preset:?} {opacity}%");
+                }
+                assert_eq!(theme.colors.xp_next_higher_text, color(0xE47AE4));
+            }
+        }
+    }
+
+    #[test]
+    fn preset_foregrounds_read_over_bright_games_without_recoloring_badges() {
+        for (preset, accent) in [
+            (ThemePreset::Carbon, 0xF4F4F5),
+            (ThemePreset::Obsidian, 0xD6AE5A),
+        ] {
+            let original = Palette::of(preset);
+            assert_eq!(original.accent, color(accent));
+            for opacity in (60..=100).chain([20, 55]) {
+                let theme = Theme::new(
+                    FONT_FAMILY.into(),
+                    &DisplaySettings {
+                        theme_preset: preset,
+                        overlay_opacity: opacity,
+                        ..Default::default()
+                    },
+                )
+                .for_overlay(OverlayKind::Guide);
+                let c = theme.colors;
+                if !(60..88).contains(&opacity) {
+                    assert_eq!(c, original);
+                }
+                assert_eq!(c.accent, original.accent);
+                assert_eq!(c.on_accent, original.on_accent);
+                if opacity < 60 {
+                    continue;
+                }
+                for fg in overlay_foregrounds(&theme) {
+                    let bg = theme.background();
+                    let channel = |v: f32| v * bg.a + 1. - bg.a;
+                    let lin = |v: f32| ((v + 0.055) / 1.055).powf(2.4);
+                    let light = |r, g, b| 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+                    let ratio = (light(fg.r, fg.g, fg.b) + 0.05)
+                        / (light(channel(bg.r), channel(bg.g), channel(bg.b)) + 0.05);
+                    assert!(ratio >= 4.5, "{preset:?} {opacity} {fg:?} {ratio}");
+                }
+            }
         }
     }
 }

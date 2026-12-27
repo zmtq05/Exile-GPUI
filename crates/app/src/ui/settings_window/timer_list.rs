@@ -11,7 +11,7 @@ use crate::{
     ui::{
         notepad::{QolModel, unix_now},
         text_input::{TextInput, TextInputEvent},
-        theme::{self, Theme},
+        theme::Theme,
         widgets::{self, ButtonKind, HoldConfirm, HoldOwner, Pressable as _},
     },
 };
@@ -243,7 +243,7 @@ impl TimerList {
         let (id, name) = if timer.name.is_empty() {
             (
                 format!("qol-delete-timer-secs-{}", timer.total_secs),
-                div().text_color(theme::DIM_TEXT).child("이름 없음"),
+                div().text_color(theme.colors.muted_text).child("이름 없음"),
             )
         } else {
             (
@@ -361,9 +361,10 @@ impl Render for TimerList {
                     cx,
                 ),
                 refused == Some(TimerField::Name),
+                theme,
                 scale,
             ))
-            .children(read_time("timer-time", read))
+            .children(read_time("timer-time", read, theme))
             .child(widgets::invalid_frame(
                 note_input(
                     "qol-timer-time-input",
@@ -375,6 +376,7 @@ impl Render for TimerList {
                 .flex_none()
                 .w(theme.px(150., scale)),
                 refused == Some(TimerField::Time),
+                theme,
                 scale,
             ))
             .child(
@@ -413,12 +415,12 @@ impl Render for TimerList {
 }
 
 /// 입력칸 옆에 보이는, 앱이 읽은 시간.
-fn read_time(id: &'static str, secs: Option<u64>) -> Option<Div> {
+fn read_time(id: &'static str, secs: Option<u64>, theme: &Theme) -> Option<Div> {
     let label = format!("= {}", notepad::duration_label(secs?));
     Some(
         div()
             .flex_shrink_0()
-            .text_color(theme::MUTED_TEXT)
+            .text_color(theme.colors.muted_text)
             .debug_selector(|| format!("qol-{id}-read:{label}"))
             .child(label),
     )

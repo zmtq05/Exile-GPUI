@@ -122,8 +122,8 @@ impl Render for PoelabHint {
         widgets::panel(theme, scale)
             .font(theme.font())
             .debug_selector(|| "lab-poelab-hint".into())
-            .text_size(theme.px(theme::TEXT_MD, scale))
-            .text_color(theme::BODY_TEXT)
+            .text_size(theme.px(theme::TEXT_SUB, scale))
+            .text_color(theme.colors.muted_text)
             .whitespace_nowrap()
             .child("Poelab 열기")
     }
@@ -164,7 +164,7 @@ impl Render for LabView {
             .size_full()
             .overflow_hidden()
             .text_size(theme.px(theme::FONT_SIZE, dpi))
-            .text_color(theme::TEXT)
+            .text_color(theme.colors.text)
             .children(self.snapshot.image.iter().map(|image| {
                 img(Arc::clone(image))
                     .size_full()
@@ -192,13 +192,13 @@ impl Render for LabView {
                                     .bottom_0()
                                     .h(theme::px(HOLD_BAR, dpi))
                                     .w(relative(fill))
-                                    .bg(theme::POSITIVE)
+                                    .bg(theme.colors.positive)
                             }))
                             .when(
                                 self.snapshot.highlight_candidates && marker.matches_area,
                                 |room| {
                                     room.border(theme::px(2., dpi))
-                                        .border_color(theme::ACCENT)
+                                        .border_color(theme.colors.accent)
                                         .debug_selector(move || {
                                             format!("lab-candidate-room-{index}")
                                         })
@@ -206,7 +206,7 @@ impl Render for LabView {
                             )
                             .hover(move |room| {
                                 room.border(theme::border_width(dpi))
-                                    .border_color(theme::BONE)
+                                    .border_color(theme.colors.text)
                             })
                             .on_hover(cx.listener(move |view, hovered: &bool, _, cx| {
                                 if *hovered {
@@ -286,7 +286,7 @@ impl Render for LabView {
                                     .px(theme.px(6., dpi))
                                     .py(theme.px(2., dpi))
                                     .when(marker.matches_area, |label| {
-                                        label.text_color(theme::ACCENT_TEXT)
+                                        label.text_color(theme.colors.accent_text)
                                     })
                                     .child(marker.name.clone())
                                     .when(marker.matches_area, |label| {
@@ -316,16 +316,17 @@ impl Render for LabView {
                         ..icon_color
                     })
                     .border(theme::border_width(dpi))
-                    .border_color(theme::LINE_STRONG)
+                    .border_color(theme.colors.line_strong)
                     .flex()
                     .items_center()
                     .justify_center()
                     .child(
-                        widgets::browser_icon(theme::px(LINK_ICON, dpi), theme::BONE)
+                        widgets::icon(widgets::Icon::Browser, theme::px(LINK_ICON, dpi))
+                            .text_color(theme.colors.text)
                             .debug_selector(|| "lab-poelab-icon".into()),
                     )
                     .cursor_pointer()
-                    .hover(|button| button.border_color(theme::BONE))
+                    .hover(|button| button.border_color(theme.colors.text))
                     // 그림이 없으면 창이 단추 크기뿐이라 툴팁이 단추를 덮는다.
                     .pressable(
                         "lab-poelab",

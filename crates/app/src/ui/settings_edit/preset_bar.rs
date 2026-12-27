@@ -311,7 +311,7 @@ impl SettingsWindow {
             .flex_shrink_0()
             .gap_x(theme.px(4., scale))
             .border_b(theme::border_width(scale))
-            .border_color(theme::LINE)
+            .border_color(theme.colors.line)
             .debug_selector(move || format!("settings-preset-{slug}-tabs"))
             .children(tabs)
             .child(div().flex().flex_grow(1.).child(add));

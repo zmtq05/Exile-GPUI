@@ -1,8 +1,13 @@
 mod apply_and_close;
 mod disabled;
+mod finder;
+mod finder_keys;
 mod fonts_and_sliders;
+mod home;
 mod hotkeys_and_macros;
 mod maps_and_presets;
+pub(super) mod navigation;
+mod preview;
 mod search_and_menus;
 mod sections_and_guide;
 mod stash_ninja;
@@ -66,7 +71,7 @@ struct Opened {
 
 fn open_with(live: LiveSettings, path: PathBuf, hotkey: Option<Hotkey>) -> Opened {
     let mut opened = open_on_guide(live, path, hotkey);
-    opened.click("settings-section-일반");
+    opened.open_section("general");
     opened
 }
 
@@ -137,13 +142,7 @@ fn open_with_slots(
         cx.set_global(exile_app::ui::icon_set::IconSet::load(
             &root.join("datapack-mini"),
         ));
-        cx.set_global(Theme {
-            font_family: "Malgun Gothic".into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        })
+        cx.set_global(Theme::new("Malgun Gothic".into(), &Default::default()))
     });
     let settings = app.new(|_| settings);
     let model = settings.clone();
@@ -271,7 +270,7 @@ fn bonuses_window(writable: bool) -> Opened {
     o
 }
 
-fn open_font_modal(opened: &mut Opened) {
+fn open_font_list(opened: &mut Opened) {
     assert!(!opened.shows("settings-font-input"));
     opened.click("settings-font-select");
     assert!(opened.shows("settings-font-input"));
@@ -284,6 +283,10 @@ fn open(initial: LiveSettings) -> (Opened, TempDir) {
 }
 
 impl Opened {
+    fn open_section(&mut self, token: &str) {
+        navigation::open_section(self.cx, token);
+    }
+
     fn delete_twice_before_redraw(&mut self, selector: &'static str) {
         let position = self.cx.debug_bounds(selector).unwrap().center();
         self.cx.update(|window, cx| {
@@ -373,7 +376,7 @@ impl Opened {
 
 fn assert_composing_font_click_applies_once(before_redraw: bool) {
     let (mut opened, _dir) = open(live("Gulim", 14));
-    open_font_modal(&mut opened);
+    open_font_list(&mut opened);
     opened.type_name("굴림");
     // 끝 글자를 조합하는 동안 목록은 이미 걸러져 있어 줄이 움직이지 않는다.
     opened.input.update_in(opened.cx, |input, window, cx| {
@@ -815,7 +818,7 @@ n = {{ start = 2, min = 1, max = 10 }}
         ),
     )
     .unwrap();
-    opened.click("settings-section-정규식");
+    opened.open_section("search-strings");
     opened.cx.run_until_parked();
     (opened, dir, path)
 }
@@ -833,8 +836,12 @@ fn cramp(opened: &mut Opened) -> gpui::Size<gpui::Pixels> {
 }
 
 fn scroll_page(opened: &mut Opened, size: gpui::Size<gpui::Pixels>) {
+    let page = opened
+        .cx
+        .debug_bounds("settings-content-scrollbar")
+        .unwrap();
     opened.cx.simulate_event(gpui::ScrollEvent {
-        position: gpui::point(size.width * 0.5, size.height * 0.2),
+        position: gpui::point(size.width * 0.5, page.top() + page.size.height * 0.1),
         delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-5000.))),
         ..Default::default()
     });
@@ -1074,7 +1081,7 @@ fn open_rune_settings() -> (Opened, TempDir, PathBuf) {
         .cx
         .simulate_resize(gpui::size(gpui::px(1100.), gpui::px(1450.)));
     opened.cx.run_until_parked();
-    opened.click("settings-section-룬형성 시세");
+    opened.open_section("rune-ninja");
     opened.click("settings-rune_ninja-enabled");
     (opened, dir, path)
 }

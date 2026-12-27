@@ -20,6 +20,7 @@ use exile_app::{
         acquire_popup::AcquireView,
         cheatsheets::CheatSheetView,
         essence_table::EssenceTableView,
+        fonts,
         gem_cut::GemCutView,
         gem_links::GemLinksView,
         guide_hint::{GuideHintPictures, LayoutRequest},
@@ -44,7 +45,7 @@ use exile_core::{
     layouts::{LayoutPick, ZoneFile, zone_files},
     log::LogEvent,
     rune_ninja::{ParsedReward, ParsedStack, PricedRow, RowHighlight},
-    settings::{Hotkey, SettingKey, Settings},
+    settings::{DisplaySettings, Hotkey, SettingKey, Settings, ThemePreset},
     stash_ninja::{
         Unit,
         view::{Badge, BookmarkPanel, BookmarkRow, Detail, Frame, ProfileCell, Rect, TabButton},
@@ -60,6 +61,21 @@ use gpui::{
 
 const FONT_SIZE: u8 = 14;
 
+fn set_display_scale(cx: &mut VisualTestContext, (width, height): (u32, u32), percent: u16) {
+    // 모니터를 옮겨도 앱 창은 물리 크기를 유지한다.
+    let scale = f32::from(percent) / 100.;
+    let logical = gpui::size(
+        theme::px(width as f32, scale),
+        theme::px(height as f32, scale),
+    );
+    cx.simulate_scale_factor_change(scale);
+    cx.simulate_resize(logical);
+    cx.update(|window, _| {
+        assert_eq!(window.scale_factor(), scale);
+        assert_eq!(window.viewport_size(), logical);
+    });
+}
+
 fn click(cx: &mut VisualTestContext, selector: &'static str) {
     let position = cx
         .debug_bounds(selector)
@@ -71,15 +87,19 @@ fn click(cx: &mut VisualTestContext, selector: &'static str) {
 fn scroll_down(cx: &mut VisualTestContext) {
     cx.update(|window, cx| {
         let size = window.viewport_size();
-        window.dispatch_event(
-            PlatformInput::Scroll(ScrollEvent {
-                position: point(size.width * 0.6, size.height * 0.5),
-                delta: ScrollDelta::Pixels(point(px(0.), px(-5000.))),
-                ..Default::default()
-            }),
-            cx,
-        );
+        scroll_to_end(window, cx, point(size.width * 0.6, size.height * 0.5));
     });
+}
+
+fn scroll_to_end(window: &mut Window, cx: &mut App, position: gpui::Point<gpui::Pixels>) {
+    window.dispatch_event(
+        PlatformInput::Scroll(ScrollEvent {
+            position,
+            delta: ScrollDelta::Pixels(point(px(0.), px(-5000.))),
+            ..Default::default()
+        }),
+        cx,
+    );
 }
 
 fn right_click(cx: &mut VisualTestContext, selector: &'static str) {
@@ -180,6 +200,8 @@ fn capture_ui() -> Result<()> {
         .save(user_sheets.join("유물 시세.png"))?;
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
     let mut base = Settings::default();
+    base.ui.font_size = FONT_SIZE;
+    base.ui.font_family = "Pretendard".into();
     base.hotkeys.universal = Some(Hotkey::parse("Ctrl+F3")?);
     base.chat_macros.groups[0].commands.truncate(3);
     base.map_events.enabled = true;
@@ -193,6 +215,7 @@ fn capture_ui() -> Result<()> {
             commands: vec!["/exit".into()],
         });
     let model = fixtures::session(&fixtures, &base)?;
+    let optional_model = fixtures::optional_guide(&fixtures, &base)?;
     let xp_models = [("guide-panel-xp-safe", 8), ("guide-panel-xp-penalty", 15)]
         .into_iter()
         .map(|(name, level)| {
@@ -272,8 +295,8 @@ fn capture_ui() -> Result<()> {
     };
     let settings_content = SettingsWindow::content_size(FONT_SIZE);
     ensure!(
-        settings_content == (780, 620),
-        "expected a 780×620 settings window, got {settings_content:?}",
+        settings_content == (780, 680),
+        "expected a 780×680 settings window, got {settings_content:?}",
     );
     let rect = settings_rect(work, settings_content, None);
     let settings_size = (rect.width, rect.height);
@@ -287,14 +310,11 @@ fn capture_ui() -> Result<()> {
             only,
             failed: 0,
         };
+        fonts::register_bundled(cx).expect("갤러리에 내장 글꼴 등록");
         let fonts = cx.text_system().all_font_names();
-        cx.set_global(Theme {
-            font_family: font_family(&fonts).into(),
-            font_size: FONT_SIZE,
-            overlay_opacity: base.ui.overlay_opacity,
-            overlay_opacities: base.ui.overlay_opacities,
-            overlay_font_sizes: base.ui.overlay_font_sizes,
-        });
+        let theme = fonts::resolve_theme(&base.ui, &fonts);
+        assert_eq!(theme.font_family.as_str(), base.ui.font_family);
+        cx.set_global(theme);
         // 시험용 팩에는 그림이 없다.
         cx.set_global(IconSet::load(home.path()));
         let model = cx.new(|_| model);
@@ -370,6 +390,31 @@ fn capture_ui() -> Result<()> {
                 |_| Ok(()),
             )
         });
+        let mut large = base.clone();
+        large.ui.font_size = 48;
+        let mut obsidian = base.clone();
+        obsidian.ui.theme_preset = ThemePreset::Obsidian;
+        let mut translucent = base.clone();
+        translucent.ui.overlay_opacity = 60;
+        let mut custom = base.clone();
+        let tracker = exile_core::settings::OverlayKind::MapTracker;
+        custom.ui.overlay_opacities.set(tracker, Some(77));
+        custom.ui.overlay_font_sizes.set(tracker, Some(22));
+        let [
+            large_settings,
+            obsidian_settings,
+            translucent_settings,
+            custom_settings,
+        ] = [large, obsidian, translucent, custom].map(|values| {
+            cx.new(|_| {
+                SettingsStore::new(
+                    values,
+                    home.path().join("settings.toml"),
+                    search_list.clone(),
+                    |_| Ok(()),
+                )
+            })
+        });
         let settings = cx.new(|_| {
             SettingsStore::new(base, home.path().join("settings.toml"), search_list, |_| {
                 Ok(())
@@ -377,7 +422,7 @@ fn capture_ui() -> Result<()> {
         });
         cx.spawn(async move |cx| {
             let _home = home;
-            gallery.shot(cx, "menu-widget", MenuWidget::physical_size(FONT_SIZE), |_, _| {
+            let menu = || {
                 MenuWidget::new(WidgetModules {
                     guide: true,
                     notepad: true,
@@ -390,21 +435,163 @@ fn capture_ui() -> Result<()> {
                     map_tracker: true,
                     ..Default::default()
                 })
-            }).await;
-            for section in SETTINGS {
-                let name = format!("settings-{}", section.token());
+            };
+            gallery
+                .shot(cx, "menu-widget", MenuWidget::physical_size(FONT_SIZE), |_, _| menu())
+                .await;
+            for (name, parent, child) in [
+                ("menu-widget-settings", "설정", "재시작"),
+                ("menu-widget-guide", "액트 가이드", "슬롯 선택"),
+            ] {
                 gallery
-                    .shot(cx, &name, settings_size, |window, cx| {
+                    .interactive_shot(
+                        cx,
+                        name,
+                        MenuWidget::physical_size(FONT_SIZE),
+                        |_, _| menu(),
+                        |_, cx| {
+                            right_click(cx, parent);
+                            assert!(cx.debug_bounds(child).is_some(), "{name}");
+                        },
+                    )
+                    .await;
+            }
+            let default_theme = cx.update(|cx| cx.global::<Theme>().clone());
+            for (font_size, scales) in [
+                (8, &[100, 125, 150][..]),
+                (FONT_SIZE, &[150]),
+                (28, &[100, 150]),
+                (48, &[100, 125, 150]),
+            ] {
+                let size = MenuWidget::physical_size(font_size);
+                for &percent in scales {
+                    let name = format!("menu-widget-{font_size}px-{percent}");
+                    gallery
+                        .interactive_shot(
+                            cx,
+                            &name,
+                            size,
+                            |_, cx| {
+                                let ui = DisplaySettings { font_size, ..Default::default() };
+                                cx.set_global(Theme::new(default_theme.font_family.clone(), &ui));
+                                menu()
+                            },
+                            |_, cx| set_display_scale(cx, size, percent),
+                        )
+                        .await;
+                }
+            }
+            for (name, store) in [
+                ("settings-obsidian", obsidian_settings),
+                ("settings-home-60", translucent_settings),
+                ("settings-home-override", custom_settings),
+            ] {
+                gallery
+                    .shot(cx, name, settings_size, |window, cx| {
+                        let theme = Theme::new(default_theme.font_family.clone(), &store.read(cx).live().ui);
+                        cx.set_global(theme);
                         SettingsWindow::new(
-                            settings.clone(),
+                            store,
                             model.clone(),
                             fonts.clone(),
-                            section,
+                            SettingsSection::General,
                             window,
                             cx,
                         )
                     })
                     .await;
+            }
+            let laptop = exile_core::geometry::PhysicalRect {
+                x: 0,
+                y: 0,
+                width: 1366,
+                height: 768,
+            };
+            let large_rect = settings_rect(laptop, SettingsWindow::content_size(48), None);
+            for (name, target) in [
+                ("settings-home-48px-1366", None),
+                ("settings-home-preview-48px-1366", Some("settings-map-preview")),
+                ("settings-home-end-48px-1366", Some("settings-window-add")),
+            ] {
+                gallery
+                    .interactive_shot(
+                        cx,
+                        name,
+                        (large_rect.width, large_rect.height),
+                        |window, cx| {
+                            let ui = &large_settings.read(cx).live().ui;
+                            let large_theme = Theme::new(default_theme.font_family.clone(), ui);
+                            cx.set_global(large_theme);
+                            SettingsWindow::new(
+                                large_settings.clone(),
+                                model.clone(),
+                                fonts.clone(),
+                                SettingsSection::General,
+                                window,
+                                cx,
+                            )
+                        },
+                        move |_, cx| {
+                            if let Some(selector) = target {
+                                let page = cx.debug_bounds("settings-content-scrollbar").unwrap();
+                                let at = cx.debug_bounds(selector).unwrap().center();
+                                cx.update(|window, cx| {
+                                    window.dispatch_event(
+                                        PlatformInput::Scroll(ScrollEvent {
+                                            position: point(at.x, page.center().y),
+                                            delta: ScrollDelta::Pixels(point(px(0.), page.center().y - at.y)),
+                                            ..Default::default()
+                                        }),
+                                        cx,
+                                    );
+                                });
+                            }
+                        },
+                    )
+                    .await;
+            }
+            for preset in ThemePreset::ALL {
+                let name = format!("map-tracker-{}-60", preset.token());
+                gallery
+                    .shot(cx, &name, (432, 460), |_, cx| {
+                        let ui = DisplaySettings {
+                            theme_preset: preset,
+                            font_size: FONT_SIZE,
+                            overlay_opacity: 60,
+                            ..Default::default()
+                        };
+                        cx.set_global(Theme::new(default_theme.font_family.clone(), &ui));
+                        MapTrackerView::new(fixtures::map_tracker())
+                    })
+                    .await;
+            }
+            cx.update(|cx| cx.set_global(default_theme));
+            for section in SETTINGS {
+                let name = format!("settings-{}", section.token());
+                let open = |window: &mut Window, cx: &mut Context<SettingsWindow>| {
+                    SettingsWindow::new(
+                        settings.clone(),
+                        model.clone(),
+                        fonts.clone(),
+                        section,
+                        window,
+                        cx,
+                    )
+                };
+                gallery.shot(cx, &name, settings_size, open).await;
+                if section == SettingsSection::General {
+                    for percent in [125, 150] {
+                        gallery
+                            .interactive_shot(
+                                cx,
+                                &format!("{name}-{percent}"),
+                                settings_size,
+                                open,
+                                |_, cx| set_display_scale(cx, settings_size, percent),
+                            )
+                            .await;
+                    }
+                }
             }
             for section in [
                 SettingsSection::General,
@@ -812,7 +999,37 @@ fn capture_ui() -> Result<()> {
                             cx,
                         )
                     },
-                    |_, cx| click(cx, "settings-font-select"),
+                    |_, cx| {
+                        click(cx, "settings-font-select");
+                        let popup = cx.debug_bounds("settings-font-popup").unwrap();
+                        let size = cx.update(|window, _| window.viewport_size());
+                        assert!(popup.left() >= px(0.) && popup.right() <= size.width);
+                        assert!(popup.top() >= px(0.) && popup.bottom() <= size.height);
+                        assert!(cx.debug_bounds("settings-font-input").is_some());
+                    },
+                )
+                .await;
+            gallery
+                .interactive_shot(
+                    cx,
+                    "settings-finder",
+                    settings_size,
+                    |window, cx| {
+                        SettingsWindow::new(
+                            settings.clone(),
+                            model.clone(),
+                            fonts.clone(),
+                            SettingsSection::General,
+                            window,
+                            cx,
+                        )
+                    },
+                    |_, cx| {
+                        cx.simulate_keystrokes("ctrl-f");
+                        cx.simulate_input("맵");
+                        cx.run_until_parked();
+                        assert!(cx.debug_bounds("settings-finder-results").is_some());
+                    },
                 )
                 .await;
             for (name, failed) in [
@@ -835,6 +1052,7 @@ fn capture_ui() -> Result<()> {
                             )
                         },
                         move |view, cx| {
+                            scroll_down(cx);
                             click(cx, "settings-league_poe1");
                             let leagues = if failed {
                                 Vec::new()
@@ -1128,6 +1346,21 @@ fn capture_ui() -> Result<()> {
                     GuidePanel::new(model.clone(), cx)
                 })
                 .await;
+            gallery
+                .interactive_shot(
+                    cx,
+                    "guide-panel-optional",
+                    (440, 84),
+                    |_, cx| {
+                        let model = cx.new(|_| optional_model);
+                        GuidePanel::new(model, cx)
+                    },
+                    |_, cx| {
+                        assert!(cx.debug_bounds("guide-marker-0").is_some());
+                        assert!(cx.debug_bounds("guide-line-1").is_none());
+                    },
+                )
+                .await;
             for (name, xp_model) in xp_models {
                 let xp_model = cx.new(|_| xp_model);
                 gallery
@@ -1170,6 +1403,19 @@ fn capture_ui() -> Result<()> {
                 })
                 .await;
             gallery
+                .interactive_shot(
+                    cx,
+                    "map-info-long-uncertain",
+                    (400, 480),
+                    |_, _| MapInfoView::new(fixtures::uncertain_map_report(), true),
+                    |_, cx| {
+                        let hint = cx.debug_bounds("map-info-rank-hint").unwrap();
+                        let reset = cx.debug_bounds("hint:기본값").unwrap();
+                        assert!(reset.right() <= hint.right(), "{reset:?} {hint:?}");
+                    },
+                )
+                .await;
+            gallery
                 .shot(cx, "map-info-waystone", (520, 430), |_, _| {
                     MapInfoView::new(fixtures::waystone_report(), true)
                 })
@@ -1178,6 +1424,23 @@ fn capture_ui() -> Result<()> {
                 .shot(cx, "map-tracker", (432, 460), |_, _| {
                     MapTrackerView::new(fixtures::map_tracker())
                 })
+                .await;
+            gallery
+                .interactive_shot(
+                    cx,
+                    "map-tracker-50",
+                    (432, 460),
+                    |_, _| MapTrackerView::new(fixtures::full_map_tracker()),
+                    |_, cx| {
+                        let list = cx.debug_bounds("map-tracker-runs").unwrap();
+                        cx.update(|window, cx| {
+                            scroll_to_end(window, cx, list.center());
+                            window.draw(cx).clear(cx);
+                        });
+                        let last = cx.debug_bounds("map-tracker-run-49").unwrap();
+                        assert!(last.top() < list.bottom() && last.bottom() > list.top());
+                    },
+                )
                 .await;
             gallery
                 .shot(cx, "map-tracker-paused", (432, 460), |_, _| {
@@ -1666,23 +1929,69 @@ fn capture_ui() -> Result<()> {
                 })
                 .await;
             gallery
-                .shot(cx, "toast-search-empty", (432, 96), |_, _| {
-                    let mut notice = UiNotice::new(
-                        "search-empty",
-                        "상인에 항목이 없습니다",
-                        NoticeLevel::Info,
-                    );
-                    notice.actions = vec![NoticeAction::OpenRegexSettings];
-                    let id = NoticeQueue::default().push(notice.clone(), None);
-                    NoticeView::new(
-                        id,
-                        &notice,
-                        Some(Rc::new(|_| {})),
-                        (432, 96),
-                        Rc::default(),
-                    )
-                })
+                .interactive_shot(
+                    cx,
+                    "toast-long",
+                    (432, 96),
+                    |_, _| {
+                        let notice = UiNotice::new(
+                            "sample-long",
+                            "가이드에 필요한 지역 정보가 데이터 팩에 없습니다. 최신 데이터 팩을 설치한 뒤 가이드를 다시 불러오세요.",
+                            NoticeLevel::Warning,
+                        );
+                        let id = NoticeQueue::default().push(notice.clone(), None);
+                        NoticeView::new(id, &notice, None, (432, 96), Rc::default())
+                    },
+                    |_, cx| {
+                        let text = cx.debug_bounds("notice-text").unwrap();
+                        assert!(text.size.height > px(24.) && text.bottom() <= px(96.));
+                    },
+                )
                 .await;
+            for (name, hover) in [("toast-search-empty", false), ("toast-search-hover", true)] {
+                let clicked = Rc::new(Cell::new(None));
+                let choice = clicked.clone();
+                gallery
+                    .interactive_shot(
+                        cx,
+                        name,
+                        (432, 96),
+                        |_, _| {
+                            let mut notice = UiNotice::new(
+                                "search-empty",
+                                "상인에 항목이 없습니다",
+                                NoticeLevel::Info,
+                            );
+                            notice.actions = vec![NoticeAction::OpenRegexSettings];
+                            let id = NoticeQueue::default().push(notice.clone(), None);
+                            NoticeView::new(
+                                id,
+                                &notice,
+                                Some(Rc::new(move |event| choice.set(Some(event.action())))),
+                                (432, 96),
+                                Rc::default(),
+                            )
+                        },
+                        |_, cx| {
+                            if hover {
+                                let button = "notice-button:설정에서 추가";
+                                click(cx, button);
+                                assert_eq!(clicked.get(), Some(NoticeAction::OpenRegexSettings));
+                                let position = cx.debug_bounds(button).unwrap().center();
+                                cx.update(|window, cx| {
+                                    window.dispatch_event(
+                                        PlatformInput::MouseMove(MouseMoveEvent {
+                                            position,
+                                            ..Default::default()
+                                        }),
+                                        cx,
+                                    );
+                                });
+                            }
+                        },
+                    )
+                    .await;
+            }
             gallery
                 .shot(cx, "toast-warning", (432, 56), |_, _| {
                     let notice = UiNotice::new(
@@ -1870,7 +2179,6 @@ fn layout_fixture(home: &Path) -> Result<Vec<ZoneFile>> {
     Ok(zone_files(&dir, "g9_1"))
 }
 
-/// The settings font. Linux runners lack Malgun Gothic, so use the Korean Noto Sans CJK face.
 /// 게임 그림 대신 쓰는 빠른 이동 핀. 가운데 칸 무늬로 목적지를 구별한다.
 fn draw_travel_icons(pack: &Path) -> Result<()> {
     use exile_core::chat_macros::{FAST_TRAVEL_DESTINATIONS, fast_travel_icon_path};
@@ -1893,14 +2201,7 @@ fn draw_travel_icons(pack: &Path) -> Result<()> {
     Ok(())
 }
 
-fn font_family(installed: &[String]) -> &'static str {
-    if cfg!(windows) || installed.iter().any(|font| font == theme::FONT_FAMILY) {
-        theme::FONT_FAMILY
-    } else {
-        LINUX_FONT_FAMILY
-    }
-}
-
+#[cfg(not(windows))]
 const LINUX_FONT_FAMILY: &str = "Noto Sans CJK KR";
 
 fn run_headless(
@@ -2081,6 +2382,16 @@ impl Gallery {
                 .any(|pixel| pixel[3] != 0 && *pixel != image[(0, 0)]),
             "rendered image is blank"
         );
+        if name.starts_with("startup-") {
+            // WindowsShotRenderer는 투명한 창을, Linux의 WgpuHeadlessRenderer는 검은 바탕을 쓴다.
+            // https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui_wgpu/src/wgpu_renderer.rs#L2378
+            let clear = if cfg!(windows) {
+                image::Rgba([0; 4])
+            } else {
+                image::Rgba([0, 0, 0, 255])
+            };
+            check_startup_pixels(&image, clear)?;
+        }
         let path = self.out.join(format!("{name}.png"));
         let output = path.clone();
         cx.background_executor()
@@ -2091,6 +2402,48 @@ impl Gallery {
             })
             .await?;
         Ok(path)
+    }
+}
+
+fn check_startup_pixels(image: &image::RgbaImage, clear: image::Rgba<u8>) -> Result<()> {
+    let (width, height) = image.dimensions();
+    let corners = [
+        (0, 0),
+        (width - 1, 0),
+        (0, height - 1),
+        (width - 1, height - 1),
+    ];
+    for point in corners {
+        let pixel = image[point];
+        ensure!(
+            pixel == clear,
+            "시작 창 모서리 {point:?}의 색이 {pixel:?}입니다. 기대한 바탕색은 {clear:?}입니다"
+        );
+    }
+    let center = image[(width / 2, height / 2)];
+    ensure!(
+        center[3] == 255 && center != clear,
+        "시작 창 가운데가 불투명한 패널 색이어야 합니다. 실제 색은 {center:?}입니다"
+    );
+    Ok(())
+}
+
+#[test]
+fn startup_panel_leaves_the_renderers_clear_color_outside_its_corners() {
+    let panel = image::Rgba([8, 9, 11, 255]);
+    for clear in [image::Rgba([0; 4]), image::Rgba([0, 0, 0, 255])] {
+        let mut shot = image::RgbaImage::from_pixel(5, 3, clear);
+        shot[(2, 1)] = panel;
+        check_startup_pixels(&shot, clear).unwrap();
+        for point in [(0, 0), (4, 0), (0, 2), (4, 2)] {
+            shot[point] = panel;
+            assert!(check_startup_pixels(&shot, clear).is_err());
+            shot[point] = clear;
+        }
+        shot[(2, 1)] = clear;
+        assert!(check_startup_pixels(&shot, clear).is_err());
+        shot[(2, 1)] = image::Rgba([8, 9, 11, 128]);
+        assert!(check_startup_pixels(&shot, clear).is_err());
     }
 }
 

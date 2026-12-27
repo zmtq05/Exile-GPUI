@@ -59,15 +59,7 @@ type Opened<'a> = (
 );
 
 fn open<'a>(app: &'a mut TestAppContext, notes: &str) -> Opened<'a> {
-    app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: theme::FONT_FAMILY.into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        })
-    });
+    app.update(|cx| cx.set_global(Theme::new(theme::FONT_FAMILY.into(), &Default::default())));
     let model = app.new(|_| SessionModel {
         session: session(notes),
         debug: DebugState::default(),
@@ -121,6 +113,7 @@ fn tab_opens_notes_at_the_current_act_section() {
     let current = cx.debug_bounds("pob-notes-current").unwrap();
     let act_two = cx.debug_bounds("pob-notes-section-2").unwrap();
     assert!(act_two.contains(&current.center()));
+    assert_eq!(current.size.width, act_two.size.width);
     let panel = cx.debug_bounds("pob-notes-panel").unwrap();
     assert!(
         act_two.origin.y - panel.origin.y < px(80.),

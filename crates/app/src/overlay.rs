@@ -469,7 +469,7 @@ impl<V: 'static + Render> Render for OverlayRoot<V> {
             .font(theme.font())
             .text_size(theme.px(theme::FONT_SIZE, scale))
             .line_height(theme.px(theme::LINE_HEIGHT, scale))
-            .text_color(theme::TEXT)
+            .text_color(theme.colors.text)
             .child(self.view.clone())
     }
 }

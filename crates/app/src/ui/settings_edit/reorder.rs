@@ -81,8 +81,8 @@ impl Render for DraggedRow {
             div()
                 .flex_shrink_0()
                 .whitespace_nowrap()
-                .text_size(theme.px(theme::TEXT_SM, scale))
-                .text_color(theme::DIM_TEXT)
+                .text_size(theme.px(theme::TEXT_SUB, scale))
+                .text_color(theme.colors.muted_text)
                 .child(text)
         };
         let base = widgets::settings_choice(true, theme, scale)
@@ -97,7 +97,7 @@ impl Render for DraggedRow {
         .mt(self.shift.y)
         .font(theme.font())
         .text_size(theme.px(theme::FONT_SIZE, scale))
-        .text_color(theme::BONE)
+        .text_color(theme.colors.text)
         .opacity(0.9)
         .children(self.prefix.clone().map(caption))
         .child(
@@ -141,17 +141,19 @@ pub(super) fn grip(
         .flex_shrink_0()
         .w(theme.px(GRIP_WIDTH, scale))
         .self_stretch()
-        .text_size(theme.px(theme::TEXT_XS, scale))
         .text_color(if selected {
-            theme::BODY_TEXT
+            theme.colors.text
         } else {
-            theme::MUTED_TEXT
+            theme.colors.muted_text
         })
-        .child(crate::ui::widgets::symbol(theme::glyph::GRIP))
-        .group_hover(row_group, |style| style.text_color(theme::BODY_TEXT))
+        .child(widgets::icon(
+            widgets::Icon::Grip,
+            theme.px(GRIP_WIDTH, scale),
+        ))
         .when(enabled, |grip| {
             grip.cursor_grab()
-                .hover(|style| style.text_color(theme::BONE))
+                .group_hover(row_group, |style| style.text_color(theme.colors.text))
+                .hover(|style| style.text_color(theme.colors.text))
                 .on_drag(row, start_drag)
         })
 }
@@ -184,11 +186,11 @@ pub(super) fn drop_target(
     };
     row.group(format!("{group}-{index}-row"))
         .border_color(gpui::transparent_black())
-        .drag_over::<DraggedRow>(move |style, dragged, _, _| {
+        .drag_over::<DraggedRow>(move |style, dragged, _, cx| {
             if dragged.group != group || dragged.index == index {
                 return style;
             }
-            let style = style.border_color(theme::ACCENT);
+            let style = style.border_color(cx.global::<Theme>().colors.accent);
             let zero = gpui::px(0.);
             match (vertical, dragged.index < index) {
                 (true, true) => style.border_t(zero).pt(line),

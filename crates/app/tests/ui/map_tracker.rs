@@ -86,15 +86,7 @@ fn open(
     app: &mut TestAppContext,
     snapshot: MapTrackerSnapshot,
 ) -> (Entity<MapTrackerView>, &mut VisualTestContext) {
-    app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: theme::FONT_FAMILY.into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        })
-    });
+    app.update(|cx| cx.set_global(Theme::new(theme::FONT_FAMILY.into(), &Default::default())));
     let (view, cx) =
         app.add_window_view(|_, _| MapTrackerView::new(snapshot).with_game_in_front(|_| true));
     cx.simulate_resize(size(px(432.), px(460.)));
@@ -226,7 +218,10 @@ fn full_window_shows_four_detailed_runs() {
     let mut app = TestAppContext::single();
     let mut snapshot = active_snapshot();
     let mechanics = vec![exile_core::map_tracker::LeagueMechanic::Blight];
-    snapshot.current.as_mut().unwrap().mechanics = mechanics.clone();
+    snapshot.current.as_mut().unwrap().mechanics = vec![
+        exile_core::map_tracker::LeagueMechanic::Blight,
+        exile_core::map_tracker::LeagueMechanic::Expedition,
+    ];
     snapshot.notes = vec![MapNote {
         text: "보스".into(),
         runs_left: None,
@@ -244,6 +239,49 @@ fn full_window_shows_four_detailed_runs() {
     let fourth = cx.debug_bounds("map-tracker-run-3").unwrap();
     let actions = cx.debug_bounds("map-tracker-actions").unwrap();
     assert!(fourth.bottom() <= actions.top());
+}
+
+#[test]
+fn current_mechanics_stay_labelled_and_fit_both_history_tabs() {
+    use exile_core::map_tracker::LeagueMechanic;
+
+    let mut app = TestAppContext::single();
+    let mut snapshot = active_snapshot();
+    let (view, cx) = open(&mut app, snapshot.clone());
+    let scale = cx.update(|window, _| window.scale_factor());
+    cx.simulate_resize(size(px(432. / scale), px(460. / scale)));
+    cx.run_until_parked();
+    let group = "map-tracker-current-mechanics";
+    assert!(cx.debug_bounds(group).is_none());
+    assert!(cx.debug_bounds("현재 맵").is_none());
+
+    snapshot.current.as_mut().unwrap().mechanics = LeagueMechanic::ALL.to_vec();
+    cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot.clone(), cx)));
+    cx.run_until_parked();
+    for recent in [true, false] {
+        if !recent {
+            let tab = cx.debug_bounds("map-tracker-tab-maps").unwrap().center();
+            cx.simulate_click(tab, Modifiers::default());
+            cx.run_until_parked();
+        }
+        let panel = cx.debug_bounds("map-tracker-panel").unwrap();
+        let mechanics = cx.debug_bounds(group).unwrap();
+        let caption = cx.debug_bounds("현재 맵").expect("현재 맵 기믹 라벨");
+        assert!(mechanics.contains(&caption.center()));
+        assert!(mechanics.left() >= panel.left() && mechanics.right() <= panel.right());
+        assert_eq!(cx.debug_bounds("map-tracker-summary").is_some(), recent);
+        for mechanic in LeagueMechanic::ALL {
+            let name = cx.debug_bounds(mechanic.label()).unwrap();
+            assert!(!caption.intersects(&name));
+            assert!(name.left() >= mechanics.left() && name.right() <= mechanics.right());
+            assert!(name.top() >= mechanics.top() && name.bottom() <= mechanics.bottom());
+        }
+    }
+    snapshot.current.as_mut().unwrap().mechanics.clear();
+    cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot, cx)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds(group).is_none());
+    assert!(cx.debug_bounds("현재 맵").is_none());
 }
 
 #[test]
@@ -319,10 +357,9 @@ fn renders_current_summary_and_recent_runs_after_snapshot_update() {
     for selector in [
         "map-tracker-current-name",
         "Lv.83",
-        "진행 중",
         "map-tracker-current-time",
         "01:13",
-        "| 사망 4",
+        "map-deaths:4",
         "| 입장 5회",
         "map-tracker-summary",
         "완료 2판",
@@ -332,16 +369,18 @@ fn renders_current_summary_and_recent_runs_after_snapshot_update() {
         "포털 4",
         "Lv.82",
         "01:34",
-        "†2",
+        "map-deaths:2",
         "+0:29",
         "Lv.81",
         "00:36",
-        "†1",
+        "map-deaths:1",
         "−0:29",
     ] {
         assert!(cx.debug_bounds(selector).is_some(), "{selector}");
     }
     assert!(cx.debug_bounds("map-tracker-empty-current").is_none());
+    assert!(cx.debug_bounds("진행 중").is_none());
+    assert!(cx.debug_bounds("대기").is_none());
     assert!(cx.debug_bounds("완료된 맵 기록이 없습니다").is_none());
     let first = cx.debug_bounds("map-tracker-run-0").unwrap();
     let second = cx.debug_bounds("map-tracker-run-1").unwrap();
@@ -360,6 +399,25 @@ fn renders_current_summary_and_recent_runs_after_snapshot_update() {
     assert_eq!(notifications.get(), 2);
     assert!(cx.debug_bounds("대기").is_some());
     assert!(cx.debug_bounds("진행 중").is_none());
+}
+
+#[test]
+fn clock_sits_left_of_three_session_metrics_above_totals() {
+    let mut app = TestAppContext::single();
+    let (_, cx) = open(&mut app, active_snapshot());
+    let clock = cx.debug_bounds("map-tracker-current-time").unwrap();
+    let mut bottom = clock.top();
+    for selector in ["완료 2판", "평균 01:05", "시간당"] {
+        let metric = cx.debug_bounds(selector).unwrap();
+        assert!(clock.right() < metric.left(), "{selector}");
+        assert!(bottom <= metric.top(), "{selector}");
+        bottom = metric.bottom();
+    }
+    assert!(bottom <= cx.debug_bounds("총 2:10").unwrap().top());
+    let panel = cx.debug_bounds("map-tracker-panel").unwrap();
+    cx.simulate_mouse_move(panel.center(), None, Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(cx.debug_bounds("map-tracker-panel").unwrap(), panel);
 }
 
 #[test]
@@ -457,6 +515,15 @@ fn recording_warning_appears_in_the_footer_and_clears() {
         cx.run_until_parked();
         let warning = cx.debug_bounds("overlay-message");
         assert_eq!(warning.is_some(), status.is_some());
+        let actions = cx.debug_bounds("map-tracker-actions").unwrap();
+        let highlighted = cx.update(|window, _| {
+            let border = theme::Palette::of(Default::default()).warning;
+            window.painted_quads().iter().any(|quad| {
+                quad.bounds == actions.scale(window.scale_factor())
+                    && quad.border_color == border.into()
+            })
+        });
+        assert_eq!(highlighted, status.is_some());
         if let Some(warning) = warning {
             assert!(warning.left() > cx.debug_bounds("map-tracker-reset").unwrap().right());
             assert_eq!(notifications.get(), 1);

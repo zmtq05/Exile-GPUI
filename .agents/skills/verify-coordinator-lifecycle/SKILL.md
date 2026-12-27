@@ -27,7 +27,8 @@ description: "Formally verify Exile-GPUI's game attachment lifecycle, AutoCloseT
 
 ## Coverage Record
 
-- **Sync commit:** `59d55676`
+- **Sync commit:** `7bdb5598`
+- 외부에서 설정 화면을 지정하면 찾기를 닫고 같은 창에서 전환한다. 보정할 때 돌려줄 창, 게임 연결, 자동 종료와 정리 순서는 같다. 중복 실행 알림과 트레이 입력 사이의 순서는 모델 밖이다.
 - **Covered files:**
   - `crates/app/src/app/coordinator/lifecycle.rs` (`AutoCloseTimer`, `auto_close_blocked`, blocker and attachment reliability sampling in `run`, `close_transient_overlays`)
   - `crates/app/src/app/coordinator/attachment.rs` (`record_hook_exit`, `blocks_reliable_attachment`, `poll_attachment`, `detach_game`, `allow_game_switch`, `restart_for_game_switch`, `attach_game`). `settings_apply.rs` (`apply_saved_settings`) also calls `detach_game` when the attached executable leaves the game list

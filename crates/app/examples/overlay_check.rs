@@ -1,3 +1,4 @@
+use exile_app::ui::theme::{self, Radius, Theme};
 use exile_app::ui::widgets::Pressable as _;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -37,6 +38,7 @@ struct Panel {
 impl Render for Panel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
+        let theme = cx.global::<Theme>();
         let base = div()
             .size_full()
             .flex()
@@ -52,7 +54,7 @@ impl Render for Panel {
                     .px_4()
                     .py_2()
                     .bg(rgb(0x2255aa))
-                    .rounded(exile_app::ui::theme::radius(scale))
+                    .rounded(theme.radius(Radius::Control, scale))
                     .child(format!("버튼 {}", self.clicks))
                     .pressable(
                         "button",
@@ -64,7 +66,7 @@ impl Render for Panel {
                     ),
             ),
             Content::Schematic => base
-                .border(exile_app::ui::theme::border_width(scale))
+                .border(theme::border_width(scale))
                 .border_color(rgb(0x00ff00))
                 .child("도식 크기 창"),
         }
@@ -266,6 +268,7 @@ fn main() -> ExitCode {
     let duration = args.duration;
 
     application().run(move |cx| {
+        cx.set_global(Theme::new(theme::FONT_FAMILY.into(), &Default::default()));
         let opened = (|| -> anyhow::Result<[Hwnd; 3]> {
             let passive = open_overlay(
                 cx,

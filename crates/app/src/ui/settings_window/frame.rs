@@ -1,17 +1,14 @@
 use crate::ui::widgets::Pressable as _;
 use gpui::{
-    Context, EntityInputHandler as _, FontWeight, ModifiersChangedEvent, Render, Window,
-    WindowControlArea, canvas, div, point, prelude::*, px,
+    Context, EntityInputHandler as _, ModifiersChangedEvent, Render, Window, WindowControlArea,
+    canvas, div, point, prelude::*, px,
 };
 
-use super::{
-    LocalKey, SettingsSection, SettingsWindow, closes_settings, layers::Layer,
-    section_icon::section_icon,
-};
+use super::{LocalKey, SettingsSection, SettingsWindow, closes_settings, layers::Layer};
 use crate::ui::{
     hotkey_record::{RecordOutcome, allows_esc, record_key},
     theme::{self, Theme},
-    widgets::{self, TRACK_WIDTH},
+    widgets,
 };
 
 impl SettingsWindow {
@@ -55,9 +52,9 @@ impl SettingsWindow {
         }
     }
 
-    /// 왼쪽 목록의 `키 없음`. 단축키 말고는 열 방법이 없는 기능에 키가 하나도 없을 때만 붙인다.
+    /// 홈 타일의 `키 없음`. 단축키 말고는 열 방법이 없는 기능에 키가 하나도 없을 때만 붙인다.
     /// 만능 키, 빠른 메뉴, 화면 감지로도 여는 기능은 키가 없어도 쓸 수 있다.
-    fn cannot_be_opened(&self, section: SettingsSection) -> bool {
+    pub(super) fn cannot_be_opened(&self, section: SettingsSection) -> bool {
         match section {
             SettingsSection::ChatMacros => self.chat_macros_missing_hotkey(),
             SettingsSection::General
@@ -77,27 +74,58 @@ impl SettingsWindow {
         }
     }
 
+    pub(crate) fn select_external_section(
+        &mut self,
+        section: SettingsSection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.section.get() != section {
+            self.select_section(section, window, cx);
+        } else {
+            self.finder.clear(cx);
+            if self.finder.is_focused(window, cx) {
+                window.focus(&self.focus_handle, cx);
+            }
+        }
+    }
+
     pub(crate) fn select_section(
         &mut self,
         section: SettingsSection,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.reveal = None;
+        self.finder.clear(cx);
+        if self.section.get() == SettingsSection::General {
+            self.home_scroll_y = self.page_scroll_y();
+        }
         self.close_floating(window, cx);
         self.finish_preset_rename(cx);
-        self.added_windows.clear();
         self.conditions_hold.clear();
         self.page_hold.clear();
-        self.timers.update(cx, |timers, _| timers.leave());
-        self.map_notes.update(cx, |notes, _| notes.leave());
-        self.deleted_row = None;
-        self.character
-            .update(cx, |view, _| view.reset_view_drafts());
+        // 찾기 결과가 같은 화면을 가리키면 편집 중인 줄과 되돌리기를 유지한다.
+        if self.section.get() != section {
+            self.added_windows.clear();
+            self.timers.update(cx, |timers, _| timers.leave());
+            self.map_notes.update(cx, |notes, _| notes.leave());
+            self.deleted_row = None;
+            self.character
+                .update(cx, |view, _| view.reset_view_drafts());
+        } else if section == SettingsSection::Alarm {
+            self.timers.update(cx, |timers, _| timers.cancel_hold());
+        }
         self.section.set(section);
         if section == SettingsSection::RuneNinja {
             self.load_ocr_languages(cx);
         }
-        self.content_scroll.set_offset(point(px(0.), px(0.)));
+        let scroll_y = if section == SettingsSection::General {
+            self.home_scroll_y
+        } else {
+            px(0.)
+        };
+        self.content_scroll.set_offset(point(px(0.), scroll_y));
         if section == SettingsSection::SearchStrings {
             self.enter_search(cx);
         }
@@ -121,19 +149,22 @@ impl SettingsWindow {
                 self.consume_recorded_repeats = false;
             }
         }
-        if let LocalKey::Down { keystroke, .. } = key
-            && (matches!(keystroke.key.as_str(), "enter" | "escape")
-                || (keystroke.modifiers.alt && matches!(keystroke.key.as_str(), "up" | "down")))
-            && self
-                .text_inputs(cx)
-                .any(|input| input.read(cx).is_composing())
+        if self
+            .text_inputs(cx)
+            .any(|input| input.read(cx).is_composing())
         {
             return;
         }
         let mapper = cx.keyboard_mapper().clone();
         let shifted = move |keystroke| mapper.map_key_equivalent(keystroke, false).inner().clone();
-        let escape = matches!(key, LocalKey::Down { keystroke, .. } if keystroke.key == "escape");
-        match self.top_layer() {
+        let escape = matches!(key, LocalKey::Down { keystroke, .. }
+            if keystroke.key == "escape" && keystroke.modifiers == gpui::Modifiers::default());
+        let layer = self.top_layer();
+        if escape && matches!(key, LocalKey::Down { is_held: true, .. }) {
+            cx.stop_propagation();
+            return;
+        }
+        match layer {
             // 기록하는 동안의 ESC는 아래 `record_key`가 취소인지 키인지 정한다.
             Some(Layer::Recording) => {}
             Some(layer) if escape => {
@@ -146,7 +177,7 @@ impl SettingsWindow {
                 Layer::Menu
                 | Layer::AreaPicker
                 | Layer::CharacterModal
-                | Layer::FontModal
+                | Layer::FontList
                 | Layer::NoteColor
                 | Layer::PriceLeagues
                 | Layer::PresetDraft,
@@ -178,8 +209,47 @@ impl SettingsWindow {
             cx.notify();
             return;
         }
+        if escape && !self.finder.input.read(cx).text().is_empty() {
+            cx.stop_propagation();
+            self.finder.clear(cx);
+            return;
+        }
+        if closes_settings(
+            self.settings
+                .read(cx)
+                .running()
+                .hotkeys
+                .toggle_settings
+                .as_ref(),
+            window.is_window_active(),
+            key,
+            &shifted,
+        ) {
+            cx.stop_propagation();
+            self.request_close(cx);
+            return;
+        }
+        if layer.is_none()
+            && matches!(key, LocalKey::Down { keystroke, .. }
+                if keystroke.key == "f" && keystroke.modifiers == gpui::Modifiers::control())
+        {
+            cx.stop_propagation();
+            self.finder.focus(window, cx);
+            return;
+        }
+        if escape {
+            cx.stop_propagation();
+            if !self.focus_handle.is_focused(window) {
+                window.focus(&self.focus_handle, cx);
+            } else if self.section.get() != SettingsSection::General {
+                self.select_section(SettingsSection::General, window, cx);
+            }
+            return;
+        }
         // 이 화면의 글쇠는 창이 먼저 받으므로, 끈 화면의 글쇠도 여기서 거른다.
         let search_page = self.section.get() == SettingsSection::SearchStrings
+            && !self.is_finding(cx)
+            && !self.finder.is_focused(window, cx)
             && !self.feature_is_off(SettingsSection::SearchStrings);
         if search_page
             && let LocalKey::Down { keystroke, .. } = key
@@ -205,20 +275,7 @@ impl SettingsWindow {
             LocalKey::Down { keystroke, .. } if keystroke.key == "tab" => Some(keystroke.modifiers),
             LocalKey::Down { .. } | LocalKey::Capslock { .. } => None,
         };
-        if closes_settings(
-            self.settings
-                .read(cx)
-                .running()
-                .hotkeys
-                .toggle_settings
-                .as_ref(),
-            window.is_window_active(),
-            key,
-            &shifted,
-        ) {
-            cx.stop_propagation();
-            self.request_close(cx);
-        } else if let Some(modifiers) = tab {
+        if let Some(modifiers) = tab {
             self.disarm_close(cx);
             // 단축키 칸 사이를 옮긴다. Ctrl·Alt·Win과 함께 누른 Tab은 넘기고, 위에 뜬 것이 있으면
             // 그 뒤의 칸으로 가지 않는다.
@@ -233,6 +290,207 @@ impl SettingsWindow {
                 cx.stop_propagation();
             }
         }
+    }
+
+    fn header(&self, window: &Window, scale: f32, cx: &Context<Self>) -> gpui::Div {
+        let theme = cx.global::<Theme>();
+        let compact = window.viewport_size().width < theme.px(720., scale);
+        let game = self.game();
+        let border = theme::border_width(scale);
+        let gap = theme.px(if compact { 6. } else { 8. }, scale);
+        let section_button = |section: SettingsSection| {
+            let selected = !self.is_finding(cx) && self.section.get() == section;
+            widgets::settings_control_hover(
+                widgets::settings_choice(selected, theme, scale),
+                selected,
+                theme,
+            )
+            .flex_shrink_0()
+            .h(theme.px(32., scale))
+            .whitespace_nowrap()
+            .border(border)
+            .border_color(if selected {
+                theme.colors.settings_focus
+            } else {
+                theme.colors.line_strong
+            })
+            .when(!selected, |button| button.bg(theme.colors.settings_box))
+            .child(section.label(game))
+            .debug_selector(move || format!("settings-section-{}", section.token()))
+            .pressable(
+                ("settings-header", section as usize),
+                true,
+                cx.listener(move |this, _, window, cx| {
+                    this.disarm_close(cx);
+                    this.select_external_section(section, window, cx);
+                }),
+            )
+        };
+        let row = || div().flex().items_center().gap(gap).min_w_0();
+        let primary = row()
+            .child(section_button(SettingsSection::General))
+            .child(
+                widgets::ledger_header_sub(
+                    if compact {
+                        "Exile-GPUI"
+                    } else {
+                        "Exile-GPUI 설정"
+                    },
+                    None,
+                    theme,
+                    scale,
+                )
+                .px_0()
+                .border_color(gpui::transparent_black())
+                .h(theme.px(32., scale))
+                .window_control_area(WindowControlArea::Drag),
+            )
+            .child(self.finder_bar(window, scale, cx));
+        let pack = &self.session.read(cx).session.pack().meta.patch;
+        let shortcuts = row()
+            .child(section_button(SettingsSection::Hotkeys))
+            .child(section_button(SettingsSection::Advanced))
+            .when(compact, |row| row.child(div().flex_1()))
+            .child(
+                widgets::ledger_tag(game.label(), theme.colors.text, theme, scale)
+                    .rounded(theme.radius(theme::Radius::Key, scale))
+                    .px(theme.px(6., scale))
+                    .border(border)
+                    .border_color(theme.colors.line_strong)
+                    .debug_selector(|| "settings-current-game".into()),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(theme.px(theme::TEXT_SUB, scale))
+                    .text_color(theme.colors.muted_text)
+                    .debug_selector(|| "settings-pack-version".into())
+                    .child(format!("데이터 팩 {pack}")),
+            );
+        let close = div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .flex_shrink_0()
+            .size(theme.px(32., scale))
+            .rounded(theme.radius(theme::Radius::Control, scale))
+            .text_color(theme.colors.muted_text)
+            .hover(|style| {
+                style
+                    .bg(theme.colors.danger_bg)
+                    .text_color(theme.colors.danger_text)
+            })
+            .child(widgets::icon(widgets::Icon::Close, theme.px(16., scale)))
+            .debug_selector(|| "settings-close".into())
+            .pressable(
+                "settings-close",
+                true,
+                cx.listener(|this, _, _, cx| {
+                    this.request_close(cx);
+                }),
+            );
+        let header = if compact {
+            div()
+                .flex()
+                .flex_col()
+                .gap(gap)
+                .child(primary.child(close))
+                .child(shortcuts)
+        } else {
+            primary.child(shortcuts).child(close)
+        };
+        header
+            .flex_shrink_0()
+            .px(theme.px(if compact { 8. } else { 16. }, scale))
+            .py(theme.px(if compact { 6. } else { 12. }, scale))
+    }
+
+    fn page_content(
+        &self,
+        window: &Window,
+        scale: f32,
+        has_band: bool,
+        cx: &Context<Self>,
+    ) -> gpui::Div {
+        let selected_section = self.section.get();
+        let theme = cx.global::<Theme>();
+        let bottom_padding = self.page_bottom_padding(has_band, theme, scale);
+        let content = match selected_section {
+            SettingsSection::General => self.general_section(window, scale, cx),
+            SettingsSection::Hotkeys => self.hotkeys_section(scale, cx),
+            SettingsSection::Advanced => self.advanced_section(scale, cx),
+            SettingsSection::Guide => self.guide_section(scale, cx),
+            SettingsSection::MapInfo => self.map_info_controls(scale, cx),
+            SettingsSection::MapTracker => self.map_tracker_section(scale, cx),
+            SettingsSection::MapEvents => self.map_events_section(scale, cx),
+            SettingsSection::CheatSheets => self.cheatsheets_section(scale, cx),
+            SettingsSection::RuneNinja => self.rune_section(scale, cx),
+            SettingsSection::StashNinja => self.stash_section(scale, cx),
+            SettingsSection::Anoints => self.anoints_section(scale, cx),
+            SettingsSection::Memo => self.memo_section(scale, cx),
+            SettingsSection::Alarm => self.alarm_section(scale, cx),
+            SettingsSection::ChatMacros => self.chat_macro_section(scale, cx),
+            SettingsSection::SearchStrings => {
+                self.search_section(has_band.then_some(bottom_padding), scale, cx)
+            }
+        };
+        let how_to_open = self.how_to_open_line(selected_section, scale, cx);
+        let content = div()
+            .id(selected_section.token())
+            .on_scroll(cx.listener(Self::on_page_scroll))
+            .flex()
+            .flex_col()
+            .flex_auto()
+            .min_w_0()
+            .min_h_0()
+            .when_else(
+                selected_section == SettingsSection::SearchStrings,
+                |content| {
+                    content
+                        .flex_1()
+                        .px(theme.px(super::editing::SEARCH_PAGE_PADDING, scale))
+                        .pt(theme.px(12., scale))
+                        .pb_0()
+                },
+                |content| {
+                    content
+                        .px(theme.px(16., scale))
+                        .pt(theme.px(2., scale))
+                        .pb(bottom_padding)
+                },
+            )
+            .children((selected_section != SettingsSection::General).then(|| {
+                div()
+                    .flex()
+                    .items_center()
+                    .flex_shrink_0()
+                    .gap(theme.px(8., scale))
+                    .min_h(theme.px(theme::SETTINGS_CONTROL_HEIGHT, scale))
+                    .when(how_to_open.is_none(), |title| {
+                        title.mb(theme.px(10., scale))
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(theme.px(theme::TEXT_HEAD, scale))
+                            .line_height(theme.px(26., scale))
+                            .text_color(theme.colors.text)
+                            .debug_selector(|| "settings-page-title".into())
+                            .child(selected_section.label(self.game())),
+                    )
+                    .children(
+                        self.main_switch(selected_section)
+                            .map(|key| self.switch(key, true, scale, cx)),
+                    )
+            }))
+            .children(how_to_open.map(|line| line.mb(theme.px(10., scale))))
+            .child(content);
+        widgets::scroll_area(content, &self.content_scroll, "settings-content", scale)
+            .flex_row()
+            .flex_auto()
+            .min_w_0()
     }
 }
 
@@ -264,165 +522,32 @@ impl Render for SettingsWindow {
         let page_message = self.active_page_message(has_unsaved_edits, cx);
         self.drop_hidden_hold(page_message.as_ref());
         let selected_section = self.section.get();
-        let theme = cx.global::<Theme>();
-        let bottom_padding = self.page_bottom_padding(page_message.is_some(), theme, scale);
-        let content = match selected_section {
-            SettingsSection::General => self.general_section(scale, cx),
-            SettingsSection::Hotkeys => self.hotkeys_section(scale, cx),
-            SettingsSection::Advanced => self.advanced_section(scale, cx),
-            SettingsSection::Guide => self.guide_section(scale, cx),
-            SettingsSection::MapInfo => self.map_info_controls(scale, cx),
-            SettingsSection::MapTracker => self.map_tracker_section(scale, cx),
-            SettingsSection::MapEvents => self.map_events_section(scale, cx),
-            SettingsSection::CheatSheets => self.cheatsheets_section(scale, cx),
-            SettingsSection::RuneNinja => self.rune_section(scale, cx),
-            SettingsSection::StashNinja => self.stash_section(scale, cx),
-            SettingsSection::Anoints => self.anoints_section(scale, cx),
-            SettingsSection::Memo => self.memo_section(scale, cx),
-            SettingsSection::Alarm => self.alarm_section(scale, cx),
-            SettingsSection::ChatMacros => self.chat_macro_section(scale, cx),
-            SettingsSection::SearchStrings => {
-                self.search_section(page_message.is_some().then_some(bottom_padding), scale, cx)
+        let finding = self.is_finding(cx);
+        let content = if finding {
+            let padding =
+                self.page_bottom_padding(page_message.is_some(), cx.global::<Theme>(), scale);
+            self.finder_results(scale, cx).mb(padding)
+        } else {
+            let page = self.page_content(window, scale, page_message.is_some(), cx);
+            if let Some((_, anchor)) = self.reveal.take() {
+                anchor.scroll_to(window, cx);
+                window.on_next_frame(|window, _| window.refresh());
             }
+            page
         };
-        let how_to_open = self.how_to_open_line(selected_section, scale, cx);
-        let border = theme::border_width(scale);
-        let session = &self.session.read(cx).session;
-        let subtitle = format!(
-            "v{} | {}",
-            env!("CARGO_PKG_VERSION"),
-            session.game().label()
-        );
-        let pack_version = format!("데이터 팩 {}", session.pack().meta.patch);
-        let game = self.game();
-        let mut nav = div()
-            .id("settings-nav")
-            .bg(theme::SETTINGS_CHROME)
-            .border_r(border)
-            .border_color(theme::LINE)
-            .w(theme.px(184., scale))
-            .py(theme.px(12., scale))
-            .flex()
-            .flex_col()
-            .flex_shrink_0()
-            .min_h_0()
-            .gap(theme.px(2., scale));
-        for (index, (label, sections)) in SettingsSection::GROUPS.into_iter().enumerate() {
-            if index > 0 {
-                nav = nav.child(
-                    widgets::divider(scale)
-                        .w_auto()
-                        .mx(theme.px(10., scale))
-                        .my(theme.px(8., scale))
-                        .bg(theme::LINE),
-                );
-            }
-            nav = nav.child(
-                widgets::section_title(label, theme, scale)
-                    .font_weight(gpui::FontWeight::NORMAL)
-                    .flex()
-                    .items_center()
-                    .flex_shrink_0()
-                    .py(theme.px(4., scale))
-                    .px(theme.px(20., scale))
-                    .text_size(theme.px(theme::TEXT_XS, scale))
-                    .line_height(theme.px(16., scale))
-                    .text_color(theme::DIM_TEXT)
-                    .debug_selector(move || format!("settings-group-{label}")),
-            );
-            for &section in sections.iter().filter(|section| section.shown_in(game)) {
-                let selected = section == selected_section;
-                let off = self.feature_is_off(section);
-                let no_hotkey = self.cannot_be_opened(section);
-                nav = nav.child(
-                    div()
-                        .relative()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(theme.px(4., scale))
-                        .flex_shrink_0()
-                        .h(theme.px(28., scale))
-                        .mx(theme.px(8., scale))
-                        .pl(theme.px(10., scale))
-                        .pr(theme.px(6., scale) + theme::px(TRACK_WIDTH, scale))
-                        .rounded(theme::radius(scale))
-                        .whitespace_nowrap()
-                        .when(selected, |row| {
-                            widgets::selected_label(row.bg(theme::SETTINGS_CHOICE))
-                                .child(widgets::selection_rail(scale))
-                        })
-                        .when(off, |row| row.text_color(theme::DIM_TEXT))
-                        .when(!selected, |row| {
-                            row.hover(|style| {
-                                style
-                                    .bg(theme::SETTINGS_CONTROL_HOVER)
-                                    .text_color(theme::BONE)
-                            })
-                        })
-                        .debug_selector(move || format!("settings-section-{}", section.label(game)))
-                        .pressable(
-                            section.label(game),
-                            true,
-                            cx.listener(move |this, _, window, cx| {
-                                if this.section.get() == section {
-                                    return;
-                                }
-                                this.select_section(section, window, cx);
-                            }),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .min_w_0()
-                                .gap(theme.px(8., scale))
-                                .when(off, |label| {
-                                    label.debug_selector(move || {
-                                        format!("settings-section-{}-off", section.token())
-                                    })
-                                })
-                                .child(
-                                    section_icon(section, theme.px(16., scale))
-                                        .when(selected && !off, |icon| {
-                                            icon.text_color(theme::ACCENT)
-                                        }),
-                                )
-                                .child(div().min_w_0().truncate().child(section.label(game))),
-                        )
-                        .when(no_hotkey, |row| {
-                            row.child(
-                                div()
-                                    .flex_shrink_0()
-                                    .text_size(theme.px(theme::TEXT_SM, scale))
-                                    .font_weight(FontWeight::NORMAL)
-                                    .text_color(theme::WARNING_TEXT)
-                                    .debug_selector(move || {
-                                        format!("settings-section-{}-no-hotkey", section.token())
-                                    })
-                                    .child("키 없음"),
-                            )
-                        }),
-                );
-            }
-        }
-        nav = nav.child(div().flex_1()).child(
-            div()
-                .flex_shrink_0()
-                .mx(theme.px(10., scale))
-                .pt(theme.px(8., scale))
-                .border_t(border)
-                .border_color(theme::LINE)
-                .text_size(theme.px(theme::TEXT_XS, scale))
-                .text_color(theme::DIM_TEXT)
-                .child(pack_version),
-        );
+        let footer = if !finding && selected_section == SettingsSection::SearchStrings {
+            self.search_footer(scale, cx)
+        } else {
+            None
+        };
+        let theme = cx.global::<Theme>();
         let frame = widgets::panel_frame(theme, scale)
+            .rounded(theme.radius(theme::Radius::Window, scale))
             .size_full()
             .gap_0()
-            .bg(theme::BACKGROUND)
-            .border_color(theme::LINE_STRONG)
-            .text_color(theme::TEXT)
+            .bg(theme.colors.settings_chrome)
+            .border_color(theme.colors.line_strong)
+            .text_color(theme.colors.text)
             .line_height(theme.px(19., scale))
             .track_focus(&self.focus_handle)
             .on_drag_move::<widgets::SliderDrag>(|event, window, cx| {
@@ -464,44 +589,7 @@ impl Render for SettingsWindow {
                 }),
             )
             .child(Self::press_tracker(cx))
-            .child(
-                widgets::ledger_header_sub("Exile-GPUI 설정", Some(subtitle.into()), theme, scale)
-                    .relative()
-                    .bg(theme::SETTINGS_CHROME)
-                    .border_color(theme::LINE)
-                    .child(div().flex_1())
-                    .child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .bottom_0()
-                            .left_0()
-                            .right(theme.px(38., scale))
-                            .window_control_area(WindowControlArea::Drag),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size(theme.px(28., scale))
-                            .pb(theme.px(1., scale))
-                            .rounded(theme::radius(scale))
-                            .text_color(theme::MUTED_TEXT)
-                            .hover(|style| {
-                                style.bg(theme::DANGER_BG).text_color(theme::DANGER_TEXT)
-                            })
-                            .child(widgets::symbol(theme::glyph::CLOSE))
-                            .debug_selector(|| "settings-close".into())
-                            .pressable(
-                                "settings-close",
-                                true,
-                                cx.listener(|this, _, _, cx| {
-                                    this.request_close(cx);
-                                }),
-                            ),
-                    ),
-            )
+            .child(self.header(window, scale, cx))
             .child(
                 div()
                     .flex()
@@ -509,97 +597,24 @@ impl Render for SettingsWindow {
                     .min_h_0()
                     .capture_any_mouse_up(cx.listener(|this, _, _, cx| this.disarm_close(cx)))
                     .child(
-                        widgets::scroll_area(nav, &self.nav_scroll, "settings-nav", scale)
-                            .flex_row()
-                            .flex_shrink_0(),
-                    )
-                    .child({
-                        let content = div()
-                            .id(selected_section.token())
-                            .on_scroll(cx.listener(Self::on_page_scroll))
-                            .flex()
-                            .flex_col()
-                            .flex_auto()
-                            .min_w_0()
-                            .min_h_0()
-                            .when_else(
-                                selected_section == SettingsSection::SearchStrings,
-                                |content| {
-                                    content
-                                        .flex_1()
-                                        .px(theme.px(super::editing::SEARCH_PAGE_PADDING, scale))
-                                        .pt(theme.px(12., scale))
-                                        .pb_0()
-                                },
-                                |content| {
-                                    content
-                                        .px(theme.px(20., scale))
-                                        .pt(theme.px(14., scale))
-                                        .pb(bottom_padding)
-                                },
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .flex_shrink_0()
-                                    .gap(theme.px(8., scale))
-                                    .min_h(theme.px(theme::SETTINGS_CONTROL_HEIGHT, scale))
-                                    .when(how_to_open.is_none(), |title| {
-                                        title.mb(theme.px(10., scale))
-                                    })
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .text_size(theme.px(theme::TEXT_LG, scale))
-                                            .line_height(theme.px(26., scale))
-                                            .text_color(theme::BONE)
-                                            .debug_selector(|| "settings-page-title".into())
-                                            .child(selected_section.label(self.game())),
-                                    )
-                                    .children(
-                                        self.main_switch(selected_section)
-                                            .map(|key| self.switch(key, true, scale, cx)),
-                                    ),
-                            )
-                            .children(how_to_open.map(|line| line.mb(theme.px(10., scale))))
-                            .child(content);
                         div()
                             .relative()
                             .flex()
                             .flex_auto()
                             .min_w_0()
-                            .child(
-                                widgets::scroll_area(
-                                    content,
-                                    &self.content_scroll,
-                                    "settings-content",
-                                    scale,
-                                )
-                                .flex_row()
-                                .flex_auto()
-                                .min_w_0(),
-                            )
-                            .children(
-                                page_message
-                                    .map(|message| self.render_message_band(message, scale, cx)),
-                            )
-                    }),
+                            .child(content)
+                            .children(page_message.map(|message| {
+                                self.render_message_band(message, footer.is_some(), scale, cx)
+                            })),
+                    ),
             );
-        let frame = frame.when(
-            selected_section == SettingsSection::SearchStrings,
-            |frame| {
-                frame.when_some(self.search_footer(scale, cx), |frame, footer| {
-                    frame.child(footer.capture_any_mouse_up(cx.listener(|this, _, _, cx| {
-                        this.disarm_close(cx);
-                    })))
-                })
-            },
-        );
+        let frame = frame.when_some(footer, |frame, footer| {
+            frame.child(footer.capture_any_mouse_up(cx.listener(|this, _, _, cx| {
+                this.disarm_close(cx);
+            })))
+        });
         frame
             .children(self.character_modal(window, scale, cx))
-            .children(self.font_modal(window, scale, cx))
             .children(self.layer_backdrop(cx))
             .children(context_menu)
             .children(self.render_note_color_popup(scale, cx))

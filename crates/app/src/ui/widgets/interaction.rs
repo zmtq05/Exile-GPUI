@@ -2,7 +2,7 @@ use gpui::{
     App, ClickEvent, CursorStyle, Div, ElementId, MouseButton, Stateful, Window, prelude::*,
 };
 
-use super::super::theme::FILL_STRONG;
+use super::super::theme::Theme;
 
 /// 누를 수 있는 것은 모두 여기를 거친다. `on_click`은 `clippy.toml`이 막는다.
 ///
@@ -22,6 +22,7 @@ pub trait Pressable: Sized {
         self,
         id: impl Into<ElementId>,
         enabled: bool,
+        theme: &Theme,
         action: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Stateful<Div>;
 }
@@ -53,10 +54,11 @@ impl Pressable for Div {
         self,
         id: impl Into<ElementId>,
         enabled: bool,
+        theme: &Theme,
         action: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Stateful<Div> {
         self.when(enabled, |element| {
-            element.hover(|style| style.bg(FILL_STRONG))
+            element.hover(|style| style.bg(theme.colors.fill_strong))
         })
         .pressable(id, enabled, action)
     }
@@ -76,7 +78,7 @@ pub(crate) fn is_press(event: &ClickEvent) -> bool {
 #[cfg(test)]
 mod tests {
     use super::Pressable;
-    use crate::ui::theme::FILL_STRONG;
+    use crate::ui::theme::{self, Theme};
     use gpui::{
         Context, CursorStyle, FocusHandle, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers,
         MouseButton, TestAppContext, Window, div, point, prelude::*, px,
@@ -90,16 +92,19 @@ mod tests {
     }
 
     impl Render for Press {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let presses = self.presses.clone();
             div().child(
                 div()
                     .size(px(40.))
                     .track_focus(&self.focus)
                     .debug_selector(|| "press".into())
-                    .pressable_fill("press", self.enabled, move |_, _, _| {
-                        presses.set(presses.get() + 1)
-                    })
+                    .pressable_fill(
+                        "press",
+                        self.enabled,
+                        cx.global::<Theme>(),
+                        move |_, _, _| presses.set(presses.get() + 1),
+                    )
                     .on_aux_click(|_, _, _| {}),
             )
         }
@@ -107,6 +112,7 @@ mod tests {
 
     #[gpui::test]
     fn press_takes_left_click_and_keyboard_only_when_enabled(cx: &mut TestAppContext) {
+        theme::install_test_theme(cx, theme::FONT_FAMILY, 14);
         let os = cx.read(|cx| cx.platform_info().os);
         let presses = Rc::new(Cell::new(0));
         let shared = presses.clone();
@@ -131,11 +137,11 @@ mod tests {
                 cx.run_until_parked();
             }
             let fill = |cx: &mut gpui::VisualTestContext| {
-                cx.update(|window, _| {
-                    window
-                        .painted_quads()
-                        .iter()
-                        .any(|quad| quad.background.as_solid() == Some(FILL_STRONG.into()))
+                cx.update(|window, cx| {
+                    let theme = cx.global::<Theme>();
+                    window.painted_quads().iter().any(|quad| {
+                        quad.background.as_solid() == Some(theme.colors.fill_strong.into())
+                    })
                 })
             };
             assert!(!fill(cx), "enabled={enabled}: hover without a pointer");

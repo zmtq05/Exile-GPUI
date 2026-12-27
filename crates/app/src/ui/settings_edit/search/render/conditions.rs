@@ -32,13 +32,13 @@ impl SearchSection<'_, '_> {
                     .child(widgets::settings_title("조건", self.theme, self.scale).flex_1())
                     .when(when.is_empty(), |row| {
                         row.child(
-                            self.caption("항상", theme::DIM_TEXT)
+                            self.caption("항상", self.theme.colors.muted_text)
                                 .debug_selector(|| "search-always".into()),
                         )
                     })
                     .child(self.button(
                         "search-add-condition",
-                        format!("{} 추가", theme::glyph::PLUS),
+                        self.add_label(action::ADD),
                         ButtonKind::Normal,
                         true,
                         Edit::AddCondition,
@@ -67,14 +67,14 @@ impl SearchSection<'_, '_> {
             .pr(self.px(4.))
             .child(
                 div()
-                    .text_size(self.px(theme::TEXT_MD))
+                    .text_size(self.px(theme::TEXT_SUB))
                     .font_weight(FontWeight::BOLD)
-                    .text_color(theme::BODY_TEXT)
+                    .text_color(self.theme.colors.muted_text)
                     .child(format!("조건 묶음 {}", group + 1)),
             )
             .when(empty, |row| {
                 row.child(
-                    self.caption("조건 없음", theme::DANGER_TEXT)
+                    self.caption("조건 없음", self.theme.colors.danger_text)
                         .flex_shrink_0(),
                 )
             })
@@ -134,12 +134,12 @@ impl SearchSection<'_, '_> {
         let card = div()
             .flex()
             .flex_col()
-            .rounded(theme::radius(self.scale))
-            .bg(theme::SETTINGS_BOX)
+            .rounded(self.theme.radius(theme::Radius::Control, self.scale))
+            .bg(self.theme.colors.settings_box)
             .debug_selector(move || format!("search-condition-{group}"))
             .child(header)
             .child(body);
-        let card = widgets::invalid_frame(card, empty, self.scale);
+        let card = widgets::invalid_frame(card, empty, self.theme, self.scale);
         div()
             .flex()
             .flex_col()
@@ -161,11 +161,11 @@ impl SearchSection<'_, '_> {
                         .flex_shrink_0()
                         .w(self.px(LABEL_WIDTH))
                         .min_h(self.px(28.))
-                        .text_size(self.px(theme::TEXT_MD))
+                        .text_size(self.px(theme::TEXT_SUB))
                         .text_color(if active {
-                            theme::TEXT
+                            self.theme.colors.text
                         } else {
-                            theme::MUTED_TEXT
+                            self.theme.colors.muted_text
                         })
                         .child(label),
                 )
@@ -176,14 +176,14 @@ impl SearchSection<'_, '_> {
     fn connector(&self) -> Div {
         self.row()
             .h(self.px(16.))
-            .text_size(self.px(theme::TEXT_XS))
-            .text_color(theme::DIM_TEXT)
+            .text_size(self.px(theme::TEXT_SUB))
+            .text_color(self.theme.colors.muted_text)
             .child("그리고")
     }
 
     fn or_label(&self) -> Div {
         self.row().h(self.px(26.)).justify_center().child(
-            self.caption("또는", theme::MUTED_TEXT)
+            self.caption("또는", self.theme.colors.muted_text)
                 .font_weight(FontWeight::BOLD),
         )
     }
@@ -240,14 +240,14 @@ impl SearchSection<'_, '_> {
             }))
             .child(widgets::dropdown(
                 self.bind_button(
-                    widgets::settings_control(
-                        format!("{} 추가", theme::glyph::PLUS),
+                    widgets::settings_control_content(
+                        self.add_label(action::ADD),
                         ButtonKind::Normal.enabled(enabled),
                         self.theme,
                         self.scale,
                     )
                     .h(self.px(CHIP_HEIGHT))
-                    .text_size(self.px(theme::TEXT_MD)),
+                    .text_size(self.px(theme::TEXT_SUB)),
                     format!("search-condition-{group}-previous-add").into(),
                     enabled,
                     action,
@@ -277,15 +277,15 @@ impl SearchSection<'_, '_> {
         )
         .h(self.px(CHIP_HEIGHT))
         .gap(self.px(5.))
-        .text_size(self.px(theme::TEXT_MD))
+        .text_size(self.px(theme::TEXT_SUB))
         .when_some(level, |chip, level| {
             chip.child(
                 widgets::level_label(level, self.theme, self.scale)
-                    .text_size(self.px(theme::TEXT_XS))
+                    .text_size(self.px(theme::TEXT_SUB))
                     .text_color(if selected {
-                        theme::BODY_TEXT
+                        self.theme.colors.text
                     } else {
-                        theme::DIM_TEXT
+                        self.theme.colors.muted_text
                     }),
             )
         });
@@ -302,9 +302,9 @@ impl SearchSection<'_, '_> {
     ) -> Stateful<Div> {
         let id = format!("search-condition-{group}-{}-{index}", field.token());
         let (background, text) = if known {
-            (theme::SETTINGS_CONTROL, theme::TEXT)
+            (self.theme.colors.settings_control, self.theme.colors.text)
         } else {
-            (theme::WARNING_BG, theme::WARNING_TEXT)
+            (self.theme.colors.warning_bg, self.theme.colors.warning_text)
         };
         let action = Edit::RemoveArea(group, field, index);
         let remove = div()
@@ -314,7 +314,7 @@ impl SearchSection<'_, '_> {
             .w(self.px(20.))
             .h_full()
             .text_color(text)
-            .child(widgets::symbol(theme::glyph::CLOSE));
+            .child(widgets::icon(widgets::Icon::Close, self.px(12.)));
         let enabled = self.button_enabled(true, action);
         div()
             .flex()
@@ -322,16 +322,16 @@ impl SearchSection<'_, '_> {
             .flex_shrink_0()
             .h(self.px(CHIP_HEIGHT))
             .pl(self.px(8.))
-            .rounded(theme::radius(self.scale))
+            .rounded(self.theme.radius(theme::Radius::Control, self.scale))
             .bg(background)
-            .text_size(self.px(theme::TEXT_MD))
+            .text_size(self.px(theme::TEXT_SUB))
             .text_color(text)
             .child(name.to_owned())
             .child(self.bind_button(
                 remove.when(enabled, |remove| {
                     remove
                         .cursor_pointer()
-                        .hover(|style| style.text_color(theme::BONE))
+                        .hover(|style| style.text_color(self.theme.colors.text))
                 }),
                 format!("{id}-remove").into(),
                 enabled,
@@ -391,7 +391,7 @@ impl SearchSection<'_, '_> {
                     .pl(self.px(4.))
                     .pr(self.px(4.))
                     .border_b(theme::border_width(self.scale))
-                    .border_color(theme::LINE)
+                    .border_color(self.theme.colors.line)
                     .child(div().flex().flex_wrap().flex_1().min_w_0().children(tabs))
                     .child(
                         self.button(
@@ -403,7 +403,7 @@ impl SearchSection<'_, '_> {
                         )
                         .h(self.px(22.))
                         .mb(self.px(4.))
-                        .text_size(self.px(theme::TEXT_MD))
+                        .text_size(self.px(theme::TEXT_SUB))
                         .gap(self.px(5.))
                         .child(widgets::key_combo("ESC", true, self.theme, self.scale)),
                     ),
@@ -415,7 +415,7 @@ impl SearchSection<'_, '_> {
                         "{}곳 고름 | 같은 이름은 어느 막에서나 함께 켜짐",
                         chosen.len()
                     ),
-                    theme::DIM_TEXT,
+                    self.theme.colors.muted_text,
                 )
                 .whitespace_normal()
                 .px(self.px(8.))
@@ -459,6 +459,7 @@ impl SearchSection<'_, '_> {
                         inverted || !self.composing && fields[bound].invalid_level(),
                     )),
                 step(1, value.is_none_or(|value| value < MAX_LEVEL)),
+                self.theme,
                 self.scale,
             )
         };
@@ -473,7 +474,7 @@ impl SearchSection<'_, '_> {
         self.row()
             .min_w_0()
             .child(bound(0))
-            .child(self.caption("~", theme::MUTED_TEXT))
+            .child(self.caption("~", self.theme.colors.muted_text))
             .child(bound(1))
             .when_some(level_error, |row, (text, is_invalid)| {
                 let error_id = format!("search-level-{group}-error");
@@ -508,11 +509,12 @@ impl SearchSection<'_, '_> {
                 self.scale,
             ),
             invalid,
+            self.theme,
             self.scale,
         )
         .debug_selector(move || id)
         .when(empty, |field| {
-            field.text_size(self.px(theme::TEXT_MD)).text_center()
+            field.text_size(self.px(theme::TEXT_SUB)).text_center()
         })
         .capture_any_mouse_down(self.cx.listener(SettingsWindow::guard_search_input))
     }

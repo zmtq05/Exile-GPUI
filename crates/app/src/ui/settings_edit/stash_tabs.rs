@@ -137,7 +137,7 @@ impl StashTabs {
             .map(|i| &i.entity)
     }
 
-    pub(super) fn any_bookmarking(&self) -> bool {
+    pub(in crate::ui::settings_window) fn any_bookmarking(&self) -> bool {
         self.config.as_ref().is_some_and(Config::any_bookmarking)
     }
 
@@ -356,6 +356,7 @@ impl StashTabs {
                             scale,
                         ),
                         !valid,
+                        theme,
                         scale,
                     ),
                 ))
@@ -490,7 +491,7 @@ impl StashTabs {
                         .debug_selector(move || format!("stash-gap:{gap}"))
                         .child(gap.to_string()),
                     step("stash-gap-plus", true),
-                    scale,
+                    theme, scale,
                 );
                 tab_rows.push(Self::row(
                     "칸 간격 (px)",

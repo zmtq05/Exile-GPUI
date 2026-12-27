@@ -96,13 +96,7 @@ impl Editor {
 
         let mut app = TestAppContext::single();
         app.update(|cx| {
-            cx.set_global(Theme {
-                font_family: "Malgun Gothic".into(),
-                font_size: 14,
-                overlay_opacity: 100,
-                overlay_opacities: Default::default(),
-                overlay_font_sizes: Default::default(),
-            });
+            cx.set_global(Theme::new("Malgun Gothic".into(), &Default::default()));
         });
         let base = Settings {
             game,
@@ -493,6 +487,18 @@ fn page_messages_search_band_leaves_the_footer_and_add_buttons_usable() {
     assert_eq!(editor.bounds("search-list-0-add"), add);
     assert!(band.bottom() <= footer.top(), "{band:?} {footer:?}");
     assert!(band.left() >= add.right(), "{band:?} {add:?}");
+    editor.cx.update(|window, _| {
+        let band = band.scale(window.scale_factor());
+        let mut found = false;
+        for quad in window.painted_quads() {
+            if quad.bounds == band && quad.content_mask.bounds.bottom() >= band.bottom() {
+                assert_eq!(quad.corner_radii.bottom_right.0, 0.);
+                assert_eq!(quad.corner_radii.bottom_left.0, 0.);
+                found = true;
+            }
+        }
+        assert!(found);
+    });
     // 띠가 없을 때에도 바닥줄 아래에 빈 자리를 남기지 않는다.
     let window = editor.cx.update(|window, _| window.viewport_size());
     assert!(
@@ -663,7 +669,7 @@ fn reloading_needs_a_hold_when_only_the_add_list_form_has_text() {
 #[test]
 fn advanced_calibration_summary_distinguishes_pending_and_empty_status() {
     let mut editor = Editor::open(Some(SOURCE));
-    editor.click("settings-section-고급");
+    crate::settings_window::navigation::open_section(editor.cx, "advanced");
     assert!(editor.shows("settings-calibration-summary:정규식에서 확인"));
 
     let view = editor.view.clone();
@@ -693,7 +699,7 @@ fn restart_apply_waits_until_search_changes_are_saved_or_reverted() {
     let mut editor = Editor::open(Some(SOURCE));
     editor.cx.simulate_resize(gpui::size(px(780.), px(620.)));
     editor.cx.run_until_parked();
-    editor.click("settings-section-고급");
+    crate::settings_window::navigation::open_section(editor.cx, "advanced");
     editor.replace("settings-datapack_dir", "test-pack");
     assert!(editor.shows("settings-apply"));
     editor.click("settings-open-search-calibration");
@@ -748,9 +754,9 @@ fn reverting_unsaved_edits_needs_a_hold() {
 #[test]
 fn reverting_a_hidden_add_list_draft_unblocks_settings_apply() {
     let mut editor = Editor::open(Some(SOURCE));
-    editor.click("settings-section-고급");
+    crate::settings_window::navigation::open_section(editor.cx, "advanced");
     editor.replace("settings-datapack_dir", "test-pack");
-    editor.click("settings-section-정규식");
+    crate::settings_window::navigation::open_section(editor.cx, "search-strings");
     editor.click("search-add-list");
     editor.replace("search-new-id", "custom");
     editor.click("search-list-1");
@@ -843,22 +849,22 @@ fn new_list_preedit_stays_in_the_form_until_added() {
 #[test]
 fn search_composition_survives_tab_navigation_and_global_revert() {
     let mut editor = Editor::open(Some(SOURCE));
-    editor.click("settings-section-고급");
+    crate::settings_window::navigation::open_section(editor.cx, "advanced");
     editor.replace("settings-datapack_dir", "test-pack");
-    editor.click("settings-section-정규식");
+    crate::settings_window::navigation::open_section(editor.cx, "search-strings");
     editor.click("search-value");
     let input = editor.input("search-value");
-    for selector in ["settings-section-고급", "settings-revert"] {
+    for selector in ["settings-section-advanced", "settings-revert"] {
         input.update_in(editor.cx, |input, window, cx| {
             input.replace_and_mark_text_in_range(Some(0..7), "검", None, window, cx);
         });
         editor.cx.run_until_parked();
         editor.click(selector);
         assert!(!input.read_with(editor.cx, |input, _| input.is_composing()));
-        if selector == "settings-section-고급" {
+        if selector == "settings-section-advanced" {
             assert!(!editor.shows("search-editor"));
             assert!(editor.shows("settings-apply-band"));
-            editor.click("settings-section-정규식");
+            crate::settings_window::navigation::open_section(editor.cx, "search-strings");
         } else {
             assert!(!editor.shows("settings-apply-band"));
         }

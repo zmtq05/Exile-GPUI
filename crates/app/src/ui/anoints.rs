@@ -53,6 +53,14 @@ fn search_fields(recipes: &[AnointRecipe], pack: Option<&DataPack>) -> Vec<Vec<T
         .collect()
 }
 
+fn stock_text(theme: &Theme, available: bool) -> gpui::Rgba {
+    if available {
+        theme.colors.text
+    } else {
+        theme.colors.muted_text
+    }
+}
+
 fn short_names(names: impl Iterator<Item = String>) -> Vec<String> {
     names
         .map(|name| match name.strip_suffix(" 성유") {
@@ -403,7 +411,7 @@ impl Render for AnointsView {
                     div()
                         .w(theme::border_width(scale))
                         .h(theme.px(16., scale))
-                        .bg(theme::LINE_STRONG),
+                        .bg(theme.colors.line_strong),
                 )
             })
             .child(control(
@@ -456,11 +464,6 @@ impl Render for AnointsView {
                     "off"
                 };
                 let label = KEYWORDS[index].label;
-                let label = if excluded {
-                    format!("{} {label}", theme::glyph::MINUS)
-                } else {
-                    label.to_owned()
-                };
                 let state = if excluded {
                     widgets::ChipState::Excluded
                 } else {
@@ -558,7 +561,7 @@ impl Render for AnointsView {
                     _ => key.clone(),
                 };
                 let divider = (index > 0).then(|| {
-                    widgets::divider(scale)
+                    widgets::divider(theme, scale)
                         .debug_selector(move || format!("anoints-divider-{index}"))
                         .into_any_element()
                 });
@@ -568,7 +571,7 @@ impl Render for AnointsView {
                     .gap(theme.px(4., scale))
                     .flex_shrink_0()
                     .p(theme.px(7., scale))
-                    .rounded(theme::radius(scale))
+                    .rounded(theme.radius(theme::Radius::Card, scale))
                     .debug_selector(move || format!("anoints-recipe-{key}"))
                     .on_mouse_down(
                         MouseButton::Right,
@@ -584,14 +587,10 @@ impl Render for AnointsView {
                     .child(
                         wrap(theme, scale).children(oils.into_iter().map(|(oil, missing)| {
                             div()
-                                .bg(theme::FILL_STRONG)
-                                .text_color(if missing {
-                                    theme::DIM_TEXT
-                                } else {
-                                    theme::BODY_TEXT
-                                })
+                                .bg(theme.colors.fill_strong)
+                                .text_color(stock_text(theme, !missing))
                                 .px(theme.px(5., scale))
-                                .rounded(theme::radius(scale))
+                                .rounded(theme.radius(theme::Radius::Key, scale))
                                 .child(oil)
                         })),
                     )
@@ -612,11 +611,11 @@ impl Render for AnointsView {
             .flex_1()
             .p(theme.px(12., scale))
             .gap(theme.px(7., scale))
-            .text_size(theme.px(theme::TEXT_MD, scale))
+            .text_size(theme.px(theme::TEXT_SUB, scale))
             .child(options)
             .child(search)
             .child(chips)
-            .child(widgets::divider(scale))
+            .child(widgets::divider(theme, scale))
             .child(
                 wrap(theme, scale)
                     .child(
@@ -719,10 +718,7 @@ impl Render for StockStrip {
         // 게임 창고 제목은 화면 높이에 비례하므로 글자도 글꼴 설정이 아니라 줄 높이를 따른다.
         let scale = window.scale_factor();
         let unit = window.viewport_size().height / STRIP_HEIGHT as f32;
-        let background = cx
-            .global::<Theme>()
-            .for_overlay(OverlayKind::Anoints)
-            .background();
+        let theme = &cx.global::<Theme>().for_overlay(OverlayKind::Anoints);
         let view = self.anoints.read(cx);
         let cells: Vec<_> = view
             .names
@@ -737,7 +733,7 @@ impl Render for StockStrip {
             .flex()
             .p(unit * 2.)
             .gap(unit * 2.)
-            .bg(background)
+            .bg(theme.background())
             .text_size(unit * 12.)
             .line_height(unit * 18.)
             .children(cells.into_iter().map(|(tier, ((name, count), color))| {
@@ -750,14 +746,10 @@ impl Render for StockStrip {
                     .flex_col()
                     .items_center()
                     .justify_between()
-                    .rounded(theme::radius(scale))
+                    .rounded(theme.radius(theme::Radius::Control, scale))
                     .cursor_pointer()
-                    .hover(|cell| cell.bg(theme::FILL_STRONG))
-                    .text_color(if count > 0 {
-                        theme::BODY_TEXT
-                    } else {
-                        theme::DIM_TEXT
-                    })
+                    .hover(|cell| cell.bg(theme.colors.fill_strong))
+                    .text_color(stock_text(theme, count > 0))
                     .child(div().max_w_full().truncate().child(name))
                     .child(
                         div()
@@ -771,7 +763,7 @@ impl Render for StockStrip {
                             .w_full()
                             .h(unit * 5.)
                             .border(theme::border_width(scale))
-                            .border_color(theme::LINE_STRONG)
+                            .border_color(theme.colors.line_strong)
                             .bg(gpui::rgb(*color)),
                     )
                     .on_mouse_down(
@@ -1153,6 +1145,30 @@ mod tests {
         };
         let rect = super::strip_rect(client);
         assert_eq!((rect.x, rect.y, rect.width, rect.height), (0, 0, 616, 62));
+    }
+
+    #[test]
+    fn available_oils_stand_out_from_missing_oils() {
+        use exile_core::settings::{DisplaySettings, ThemePreset};
+
+        for theme_preset in ThemePreset::ALL {
+            for overlay_opacity in [60, 87, 88, 100] {
+                let theme = Theme::new(
+                    theme::FONT_FAMILY.into(),
+                    &DisplaySettings {
+                        theme_preset,
+                        overlay_opacity,
+                        ..Default::default()
+                    },
+                )
+                .for_overlay(OverlayKind::Anoints);
+                let available = stock_text(&theme, true);
+                let missing = stock_text(&theme, false);
+                assert_ne!(available, missing, "{theme_preset:?} {overlay_opacity}");
+                assert_eq!(available, theme.colors.text);
+                assert_eq!(missing, theme.colors.muted_text);
+            }
+        }
     }
 
     #[test]

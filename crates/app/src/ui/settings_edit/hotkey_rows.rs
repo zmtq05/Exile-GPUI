@@ -48,7 +48,7 @@ impl SettingsWindow {
                     .into_iter()
                     .filter(|key| key.section() == "hotkeys" && !APP_HOTKEYS.contains(key))
                     .filter(|&key| key_section(key) == section)
-                    .filter(|&key| self.poe1 || key != GamePassiveTree)
+                    .filter(|&key| super::super::finder_routes::shown_in_game(self.game(), key))
                     .map(|key| self.key_row(key, scale, cx))
                     .collect()
             };
@@ -165,7 +165,7 @@ impl SettingsWindow {
         cx: &Context<Self>,
     ) -> Div {
         let theme = cx.global::<Theme>();
-        let look = widgets::notice_look(NoticeLevel::Error);
+        let look = widgets::notice_look(NoticeLevel::Error, theme);
         div()
             .flex()
             .w_full()
@@ -175,11 +175,11 @@ impl SettingsWindow {
             .py(theme.px(8., scale))
             .bg(look.bg)
             .border_t(theme::border_width(scale))
-            .border_l(theme::px(2., scale))
-            .border_color(look.rail)
+            .border_color(look.border)
             .child(widgets::notice_icon(
                 NoticeLevel::Error,
                 theme.px(14., scale),
+                theme,
             ))
             .children(
                 self.recording_message(HotkeyTarget::Setting(Universal), scale, cx)

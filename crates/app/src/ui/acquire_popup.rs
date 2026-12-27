@@ -17,6 +17,7 @@ use exile_core::input::{
     scene::{DigitRow, DigitTarget, Digits, Surface, SurfaceKind},
 };
 use exile_core::{
+    datapack::GemColor,
     geometry::{PhysicalPoint, PhysicalRect, clamp_into, drag_into, physical_height_ceil},
     guide::SpanKind,
     settings::{KeyName, Modifiers, OverlayKind, Settings},
@@ -106,10 +107,31 @@ impl Drag {
 
 struct Label {
     text: SharedString,
-    color: gpui::Rgba,
+    color: GemColor,
     carry_start: Option<usize>,
     checked: bool,
 }
+
+impl Label {
+    fn name(&self, theme: &Theme) -> gpui::Div {
+        let mut text = gpui::StyledText::new(self.text.clone());
+        if let Some(start) = self.carry_start {
+            text = text.with_highlights([(
+                start..self.text.len(),
+                gpui::HighlightStyle {
+                    color: Some(theme.colors.muted_text.into()),
+                    ..Default::default()
+                },
+            )]);
+        }
+        div()
+            .min_w_0()
+            .flex_1()
+            .text_color(theme.span_color(SpanKind::Gem(self.color)))
+            .child(text)
+    }
+}
+
 pub struct AcquireView {
     purchase: Rc<Purchase>,
     labels: Vec<Label>,
@@ -159,7 +181,7 @@ impl AcquireView {
                 };
                 Label {
                     text,
-                    color: theme::span_color(SpanKind::Gem(pack.gems[&row.gem].color)),
+                    color: pack.gems[&row.gem].color,
                     carry_start,
                     checked: purchase.auto_acquire(),
                 }
@@ -233,7 +255,7 @@ impl Render for AcquireView {
             });
         for (i, label) in self.labels.iter().enumerate() {
             if i > 0 {
-                let divider = widgets::divider(scale);
+                let divider = widgets::divider(theme, scale);
                 body = body.child(
                     if label.carry_start.is_some() && self.labels[i - 1].carry_start.is_none() {
                         divider.my(theme.px(3., scale))
@@ -243,22 +265,6 @@ impl Render for AcquireView {
                 );
             }
             let input = Rc::clone(&self.input);
-            let mut text = gpui::StyledText::new(label.text.clone());
-            if let Some(start) = label.carry_start {
-                text = text.with_highlights([(
-                    start..label.text.len(),
-                    gpui::HighlightStyle {
-                        color: Some(theme::MUTED_TEXT.into()),
-                        ..Default::default()
-                    },
-                )]);
-            }
-            let name = div()
-                .min_w_0()
-                .flex_1()
-                .text_color(label.color)
-                .when(label.checked, |name| name.opacity(0.55))
-                .child(text);
             let show_key = i < 9 && !self.hold_digits.contains(&Some(i + 1));
             body = body.child(
                 div()
@@ -269,7 +275,7 @@ impl Render for AcquireView {
                     .gap(theme.px(6., scale))
                     .px(theme.px(4., scale))
                     .py(theme.px(2., scale))
-                    .rounded(theme::radius(scale))
+                    .rounded(theme.radius(theme::Radius::Key, scale))
                     .when(show_key, |row| {
                         let key = ["1", "2", "3", "4", "5", "6", "7", "8", "9"][i];
                         row.child(
@@ -278,9 +284,10 @@ impl Render for AcquireView {
                         )
                     })
                     .child(widgets::checkbox(label.checked, theme, scale))
-                    .child(name)
+                    .child(label.name(theme))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .pressable_fill(("purchase-row", i), true, move |_, _, _| {
+                    .hover(|style| style.bg(widgets::Surface::Overlay.fills(theme).rest))
+                    .pressable(("purchase-row", i), true, move |_, _, _| {
                         input(id, Input::Toggle(i));
                     }),
             );
@@ -300,12 +307,12 @@ impl Render for AcquireView {
         let close = Rc::clone(&self.input);
         let count_badge = div()
             .debug_selector(move || format!("acquire-header-count:{checked}/{total}"))
-            .text_size(theme.px(theme::TEXT_SM, scale))
+            .text_size(theme.px(theme::TEXT_SUB, scale))
             .font_weight(gpui::FontWeight::BOLD)
             .text_color(if checked == total && total > 0 {
-                theme::BONE
+                theme.colors.text
             } else {
-                theme::MUTED_TEXT
+                theme.colors.muted_text
             })
             .child(format!("{checked}/{total}"));
         let close = widgets::OverlayTitleBar::new(
@@ -316,10 +323,10 @@ impl Render for AcquireView {
         .middle(
             // 누름은 배경으로 번져 창을 끌기 시작한다.
             div().flex().flex_1().justify_center().child(
-                drag_handle(&self.grip, theme::MUTED_TEXT, theme, scale, |_, _| {})
+                drag_handle(&self.grip, theme.colors.muted_text, theme, scale, |_, _| {})
                     // ID가 없으면 커서가 드나들어도 다시 그리지 않는다.
                     .id("purchase-grip")
-                    .hover(|grip| grip.bg(theme::FILL_STRONG))
+                    .hover(|grip| grip.bg(theme.colors.fill_strong))
                     .debug_selector(|| "purchase-grip".into()),
             ),
         )
@@ -337,8 +344,8 @@ impl Render for AcquireView {
                 div()
                     .min_w_0()
                     .truncate()
-                    .text_color(theme::MUTED_TEXT)
-                    .text_size(theme.px(theme::TEXT_SM, scale))
+                    .text_color(theme.colors.muted_text)
+                    .text_size(theme.px(theme::TEXT_SUB, scale))
                     .debug_selector(|| format!("gem-attributes-{summary}"))
                     .child(summary),
             );
@@ -654,6 +661,28 @@ impl AcquireWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn purchase_gem_keeps_attribute_color_when_checked() {
+        let theme = Theme::new(theme::FONT_FAMILY.into(), &Default::default())
+            .for_overlay(OverlayKind::Acquire);
+        for color in [GemColor::Str, GemColor::Dex, GemColor::Int, GemColor::White] {
+            for checked in [false, true] {
+                let label = Label {
+                    text: "화염구 | 1막".into(),
+                    color,
+                    carry_start: Some("화염구".len()),
+                    checked,
+                };
+                assert_eq!(
+                    label.name(&theme).style().text.color,
+                    Some(theme.span_color(SpanKind::Gem(color)).into()),
+                    "{color:?}, checked={checked}"
+                );
+            }
+        }
+    }
+
     #[cfg(windows)]
     #[test]
     fn native_visibility_edges_observe_new_digit_ownership() {

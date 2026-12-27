@@ -664,13 +664,13 @@ fn non_default_font_reaches_the_root_of_every_overlay_kind() {
         if let Some(size) = override_size {
             overlay_font_sizes.set(kind, Some(size));
         }
-        let installed = Theme {
-            font_family: "Georgia".into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes,
-        };
+        let installed = Theme::new(
+            "Georgia".into(),
+            &exile_core::settings::DisplaySettings {
+                overlay_font_sizes,
+                ..Default::default()
+            },
+        );
         let expected = installed.for_overlay(kind);
         app.update(|cx| cx.set_global(installed));
 
@@ -696,7 +696,7 @@ fn non_default_font_reaches_the_root_of_every_overlay_kind() {
             expected.px(theme::LINE_HEIGHT, scale).into(),
             "{kind:?}"
         );
-        assert_eq!(style.color, theme::TEXT.into(), "{kind:?}");
+        assert_eq!(style.color, expected.colors.text.into(), "{kind:?}");
 
         let id = gpui::NoopTextSystem
             .font_id(&gpui::font("Georgia"))
@@ -730,13 +730,13 @@ fn global_window_theme_ignores_overlay_font_sizes_and_tracks_theme_updates() {
     let mut app = gpui::TestAppContext::single();
     let mut overlay_font_sizes = exile_core::settings::OverlayFontSizes::default();
     overlay_font_sizes.set(OverlayKind::Guide, Some(28));
-    let initial = Theme {
-        font_family: "Georgia".into(),
-        font_size: 14,
-        overlay_opacity: 100,
-        overlay_opacities: Default::default(),
-        overlay_font_sizes,
-    };
+    let initial = Theme::new(
+        "Georgia".into(),
+        &exile_core::settings::DisplaySettings {
+            overlay_font_sizes,
+            ..Default::default()
+        },
+    );
     app.update(|cx| cx.set_global(initial.clone()));
 
     let seen = Rc::new(RefCell::new(None));
@@ -749,11 +749,14 @@ fn global_window_theme_ignores_overlay_font_sizes_and_tracks_theme_updates() {
     assert_eq!(style.font_family.as_ref(), "Georgia");
     assert_eq!(style.font_size, initial.px(theme::FONT_SIZE, scale).into());
 
-    let updated = Theme {
-        font_family: "Batang".into(),
-        font_size: 18,
-        ..initial
-    };
+    let updated = Theme::new(
+        "Batang".into(),
+        &exile_core::settings::DisplaySettings {
+            font_size: 18,
+            overlay_font_sizes,
+            ..Default::default()
+        },
+    );
     app.update(|cx| cx.set_global(updated.clone()));
     cx.run_until_parked();
 

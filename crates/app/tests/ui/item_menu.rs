@@ -41,15 +41,7 @@ fn item_menu_window_follows_its_own_font_size() {
 }
 
 fn set_theme(app: &mut TestAppContext) {
-    app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: "Malgun Gothic".into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        })
-    });
+    app.update(|cx| cx.set_global(Theme::new("Malgun Gothic".into(), &Default::default())));
 }
 
 fn open(app: &mut TestAppContext) -> (Entity<ItemMenuWindow>, &mut VisualTestContext) {
@@ -301,13 +293,13 @@ fn wrapped_mods_fit_without_scrolling_at_a_fractional_scale() {
     );
     let mut app = TestAppContext::single();
     app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: "Malgun Gothic".into(),
-            font_size: 17,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        })
+        cx.set_global(Theme::new(
+            "Malgun Gothic".into(),
+            &exile_core::settings::DisplaySettings {
+                font_size: 17,
+                ..Default::default()
+            },
+        ))
     });
     let scale = 1.25;
     let (width, height) = app.update(|cx| menu.physical_size(cx, 1920));
@@ -374,10 +366,11 @@ fn notes_are_divided_from_the_links_and_the_window_fits_the_line() {
     let notes = cx.debug_bounds("item-notes").expect("설명 칸");
     let lined = cx.update(|window, _| {
         let bounds = notes.scale(window.scale_factor());
-        window
-            .painted_quads()
-            .iter()
-            .any(|quad| quad.bounds == bounds && quad.border_color == gpui::Hsla::from(theme::LINE))
+        window.painted_quads().iter().any(|quad| {
+            quad.bounds == bounds
+                && quad.border_color
+                    == gpui::Hsla::from(theme::Palette::of(Default::default()).line)
+        })
     });
     assert!(lined, "설명 아래 구분선");
     assert!(notes.bottom() < cx.debug_bounds("wiki").unwrap().top());

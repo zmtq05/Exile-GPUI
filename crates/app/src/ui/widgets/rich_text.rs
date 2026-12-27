@@ -1,5 +1,5 @@
 use exile_core::guide::{Span, SpanKind};
-use gpui::{Div, FontWeight, HighlightStyle, Pixels, StyledText, div, prelude::*};
+use gpui::{Div, HighlightStyle, Pixels, StyledText, div, prelude::*};
 
 use super::{
     super::{
@@ -8,6 +8,7 @@ use super::{
         theme::*,
     },
     controls::keycap,
+    icons::{Icon, icon},
 };
 
 /// 한글 단어가 중간에서 끊기지 않게 감싼 문장.
@@ -15,20 +16,20 @@ pub(crate) fn sentence(text: impl AsRef<str>) -> Div {
     div().child(keep_all(text.as_ref()))
 }
 
-fn span_highlight(kind: SpanKind, muted: bool) -> Option<HighlightStyle> {
+fn span_highlight(kind: SpanKind, muted: bool, theme: &Theme) -> Option<HighlightStyle> {
     (kind != SpanKind::Plain && (!muted || kind == SpanKind::Hint)).then(|| HighlightStyle {
-        color: Some(span_color(kind).into()),
+        color: Some(theme.span_color(kind).into()),
         ..Default::default()
     })
 }
 
-fn styled_run(spans: impl Iterator<Item = Span>, muted: bool) -> StyledText {
+fn styled_run(spans: impl Iterator<Item = Span>, muted: bool, theme: &Theme) -> StyledText {
     let mut text = String::new();
     let mut highlights = Vec::new();
     for span in spans {
         let start = text.len();
         push_keep_all(&mut text, &span.text);
-        if let Some(style) = span_highlight(span.kind, muted) {
+        if let Some(style) = span_highlight(span.kind, muted, theme) {
             highlights.push((start..text.len(), style));
         }
     }
@@ -40,16 +41,16 @@ fn styled_run(spans: impl Iterator<Item = Span>, muted: bool) -> StyledText {
     }
 }
 
-fn direction_glyph(thin: &str) -> &'static str {
+fn direction_icon(thin: &str) -> Icon {
     match thin {
-        "↑" => "⬆",
-        "↗" => "⬈",
-        "→" => "➡",
-        "↘" => "⬊",
-        "↓" => "⬇",
-        "↙" => "⬋",
-        "←" => "⬅",
-        "↖" => "⬉",
+        "↑" => Icon::Up,
+        "↗" => Icon::UpRight,
+        "→" => Icon::Right,
+        "↘" => Icon::DownRight,
+        "↓" => Icon::Down,
+        "↙" => Icon::DownLeft,
+        "←" => Icon::Left,
+        "↖" => Icon::UpLeft,
         _ => unreachable!("unexpected direction span: {thin:?}"),
     }
 }
@@ -79,15 +80,16 @@ pub(crate) fn rich_line(
     theme: &Theme,
     scale: f32,
 ) -> Div {
-    let font_size = f32::from(theme.font_size) - if sub { 2. } else { 0. };
-    let line_height = px(font_size * (LINE_HEIGHT / FONT_SIZE), scale);
+    let font_size = theme.px(if sub { TEXT_SUB } else { FONT_SIZE }, scale);
+    let line_height = font_size * (LINE_HEIGHT / FONT_SIZE);
     let row = div()
         .min_w_0()
-        .when(muted, |row| row.opacity(0.55))
-        .when(sub, |row| {
-            row.text_size(px(font_size, scale)).line_height(line_height)
-        })
-        .text_color(if muted { MUTED_TEXT } else { TEXT });
+        .when(sub, |row| row.text_size(font_size).line_height(line_height))
+        .text_color(if muted {
+            theme.colors.muted_text
+        } else {
+            theme.colors.text
+        });
     let is_inline = |span: &Span| {
         matches!(
             span.kind,
@@ -95,7 +97,7 @@ pub(crate) fn rich_line(
         )
     };
     let Some(first_inline) = spans.iter().position(is_inline) else {
-        return row.child(styled_run(spans.into_iter(), muted));
+        return row.child(styled_run(spans.into_iter(), muted, theme));
     };
     let keep_text_spacing = spans[first_inline..]
         .iter()
@@ -120,12 +122,8 @@ pub(crate) fn rich_line(
             SpanKind::Direction => {
                 let arrow = spans.next().unwrap();
                 row = row.child(
-                    div()
-                        .flex_shrink_0()
-                        .font_family(SYMBOL_FONT)
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(span_color(SpanKind::Direction))
-                        .child(direction_glyph(&arrow.text)),
+                    icon(direction_icon(&arrow.text), font_size)
+                        .text_color(theme.span_color(SpanKind::Direction)),
                 );
             }
             SpanKind::Icon(icon) => {
@@ -140,7 +138,7 @@ pub(crate) fn rich_line(
                     let text = keep_all(&span.text[..end]);
                     let len = text.len();
                     let mut word = StyledText::new(text);
-                    if let Some(style) = span_highlight(span.kind, muted) {
+                    if let Some(style) = span_highlight(span.kind, muted, theme) {
                         word = word.with_highlights([(0..len, style)]);
                     }
                     if end == span.text.len() {
@@ -172,7 +170,7 @@ pub(crate) fn rich_line(
             | SpanKind::Buy
             | SpanKind::Gem(_) => {
                 let run = std::iter::from_fn(|| spans.next_if(|span| !is_inline(span)));
-                row = row.child(div().min_w_0().child(styled_run(run, muted)));
+                row = row.child(div().min_w_0().child(styled_run(run, muted, theme)));
             }
         }
     }
@@ -185,21 +183,21 @@ pub(crate) fn single_line(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{direction_glyph, icon_word_end};
+    use super::{Icon, direction_icon, icon_word_end};
 
     #[test]
-    fn direction_glyph_preserves_all_eight_headings() {
-        for (thin, bold) in [
-            ("↑", "⬆"),
-            ("↗", "⬈"),
-            ("→", "➡"),
-            ("↘", "⬊"),
-            ("↓", "⬇"),
-            ("↙", "⬋"),
-            ("←", "⬅"),
-            ("↖", "⬉"),
+    fn direction_icon_preserves_all_eight_headings() {
+        for (thin, expected) in [
+            ("↑", Icon::Up),
+            ("↗", Icon::UpRight),
+            ("→", Icon::Right),
+            ("↘", Icon::DownRight),
+            ("↓", Icon::Down),
+            ("↙", Icon::DownLeft),
+            ("←", Icon::Left),
+            ("↖", Icon::UpLeft),
         ] {
-            assert_eq!(direction_glyph(thin), bold);
+            assert_eq!(direction_icon(thin), expected);
         }
     }
 

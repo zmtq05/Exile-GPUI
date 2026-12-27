@@ -2,6 +2,11 @@
 
 이 저장소는 아래 프로젝트의 코드를 가져와 고쳐 쓰거나 값을 참고한다. 데이터 고지는 데이터 팩의 `NOTICE-GGG.txt`, `NOTICE-exile-leveling.txt`에 있다. 팩커는 Wiki 판매 자료를 포함할 때 그 고지를 데이터 팩의 `vendor/LICENSE-vendor-data`에 두며, Wiki 데이터 고지는 [데이터 출처 및 라이선스 고지](docs/notices.md)에도 있다.
 
+## Pretendard
+
+앱에 [Pretendard 1.3.9](https://github.com/orioncactus/pretendard/tree/v1.3.9) Regular, SemiBold, Bold의 원본 OTF를 내장한다.
+저작권 표기와 SIL Open Font License 1.1 전문은 저장소의 `crates/app/assets/fonts/LICENSE.txt`와 배포본의 이 문서 끝에 있다.
+
 ## exile-leveling
 
 - 프로젝트: <https://github.com/HeartofPhos/exile-leveling>

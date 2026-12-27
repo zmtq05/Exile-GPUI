@@ -246,9 +246,29 @@ pub const AUTO_CLOSE_MINUTES_RANGE: RangeInclusive<u16> = 0..=120;
 
 pub const GUIDE_FADE_SECONDS_RANGE: RangeInclusive<u8> = 0..=60;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemePreset {
+    #[default]
+    Carbon,
+    Obsidian,
+}
+
+impl ThemePreset {
+    pub const ALL: [Self; 2] = [Self::Carbon, Self::Obsidian];
+
+    pub const fn token(self) -> &'static str {
+        match self {
+            Self::Carbon => "carbon",
+            Self::Obsidian => "obsidian",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub struct DisplaySettings {
+    pub theme_preset: ThemePreset,
     pub font_family: String,
     #[serde(deserialize_with = "font_size")]
     pub font_size: u8,
@@ -261,6 +281,8 @@ pub struct DisplaySettings {
 impl Default for DisplaySettings {
     fn default() -> Self {
         Self {
+            theme_preset: ThemePreset::default(),
+            // 글꼴을 지정하지 않은 기존 파일은 처음 설치할 때 쓰는 글꼴과 구분한다.
             font_family: "Malgun Gothic".into(),
             font_size: 14,
             overlay_opacity: 100,

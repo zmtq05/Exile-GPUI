@@ -56,11 +56,12 @@ impl SettingsWindow {
     ) -> [Div; 2] {
         let theme = cx.global::<Theme>();
         let ready = !self.is_applying(cx);
-        let (game, key) = if self.poe1 {
-            (Game::Poe1, PricesLeaguePoe1)
-        } else {
-            (Game::Poe2, PricesLeague)
-        };
+        let (game, key) =
+            if super::super::finder_routes::shown_in_game(self.game(), PricesLeaguePoe1) {
+                (Game::Poe1, PricesLeaguePoe1)
+            } else {
+                (Game::Poe2, PricesLeague)
+            };
         let chosen = self.edits.pending.pending().prices.league(game).trim();
         let leagues = &self.price_leagues;
         let current_label: SharedString = if chosen.is_empty() {
@@ -110,6 +111,7 @@ impl SettingsWindow {
                 widgets::settings_control_hover(
                     widgets::settings_choice(selected, theme, scale),
                     selected,
+                    theme,
                 )
                 .debug_selector(move || selector)
                 .child(div().min_w_0().truncate().child(label))
@@ -134,8 +136,8 @@ impl SettingsWindow {
                             .items_center()
                             .min_h(theme.px(28., scale))
                             .px(theme.px(8., scale))
-                            .text_size(theme.px(theme::TEXT_SM, scale))
-                            .text_color(theme::MUTED_TEXT)
+                            .text_size(theme.px(theme::TEXT_SUB, scale))
+                            .text_color(theme.colors.muted_text)
                             .debug_selector(|| "price-leagues-loading".into())
                             .child("불러오는 중…"),
                     )

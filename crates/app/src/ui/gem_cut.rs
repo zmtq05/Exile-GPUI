@@ -3,7 +3,7 @@ use exile_core::input::scene::{Surface, SurfaceKind};
 use std::rc::{Rc, Weak};
 
 use exile_core::{
-    datapack::{DataPack, GemKind},
+    datapack::{DataPack, GemColor, GemKind},
     gem_cut,
     geometry::PhysicalRect,
     guide::SpanKind,
@@ -15,8 +15,8 @@ use exile_core::{
 };
 use exile_platform::{hook::HookHandle, send, window::WindowMode};
 use gpui::{
-    AsyncApp, Context, Div, Entity, EventEmitter, FontWeight, Render, Rgba, ScrollHandle,
-    SharedString, Subscription, Window, WindowId, div, point, prelude::*, px,
+    AsyncApp, Context, Div, Entity, EventEmitter, FontWeight, Render, ScrollHandle, SharedString,
+    Subscription, Window, WindowId, div, point, prelude::*, px,
 };
 
 use super::{
@@ -31,8 +31,6 @@ use crate::overlay::{
 use crate::session::{NoticeLevel, Session};
 
 pub(super) fn attribute_summary_text(summary: &gem_cut::AttributeSummary) -> Option<SharedString> {
-    use exile_core::datapack::GemColor;
-
     let levels = [
         ("힘", &summary.strength),
         ("민", &summary.dexterity),
@@ -74,12 +72,27 @@ pub(super) fn attribute_summary_text(summary: &gem_cut::AttributeSummary) -> Opt
 struct GemRow {
     id: Option<GemId>,
     name: SharedString,
-    color: Rgba,
+    color: GemColor,
     acquired: bool,
     cuttable: bool,
 }
 
 impl GemRow {
+    fn item(&self, can_toggle: bool, theme: &Theme, scale: f32) -> Div {
+        div()
+            .debug_selector(|| format!("gem-cut-gem-{}", self.name))
+            .max_w_full()
+            .text_color(theme.span_color(SpanKind::Gem(self.color)))
+            .when(self.cuttable, |item| item.font_weight(FontWeight::SEMIBOLD))
+            .flex()
+            .items_center()
+            .gap(theme.px(4., scale))
+            .when_some(self.checkbox_state(can_toggle), |item, checked| {
+                item.child(widgets::checkbox(checked, theme, scale))
+            })
+            .child(div().min_w_0().child(self.name.clone()))
+    }
+
     fn checkbox_state(&self, can_toggle: bool) -> Option<bool> {
         can_toggle.then_some(self.acquired)
     }
@@ -205,7 +218,7 @@ impl GemCutView {
                         .map(|gem| GemRow {
                             id: gem.id.cloned(),
                             name: gem.name.into(),
-                            color: theme::span_color(SpanKind::Gem(gem.color)),
+                            color: gem.color,
                             acquired: gem.acquired,
                             cuttable: gem.cuttable,
                         })
@@ -354,19 +367,20 @@ impl GemCutView {
             .when_some(first_batch_label(batch_count), |heading, suffix| {
                 heading.child(
                     div()
-                        .text_size(theme.px(theme::TEXT_SM, scale))
-                        .text_color(theme::MUTED_TEXT)
+                        .text_size(theme.px(theme::TEXT_SUB, scale))
+                        .text_color(theme.colors.muted_text)
                         .child(suffix),
                 )
             });
         let preview = preview
             .when(batch_count == 0, |preview| {
-                preview.text_color(theme::MUTED_TEXT)
+                preview.text_color(theme.colors.muted_text)
             })
-            .rounded(theme::radius(scale))
+            .rounded(theme.radius(theme::Radius::Control, scale))
             .pressable_fill(
                 "search",
                 batch_count != 0,
+                theme,
                 cx.listener(move |view, _, window, _| view.search(window, revision, group, 0)),
             );
         div()
@@ -377,7 +391,7 @@ impl GemCutView {
             .flex_shrink_0()
             .gap(theme.px(4., scale))
             .border_t(theme::border_width(scale))
-            .border_color(theme::LINE)
+            .border_color(theme.colors.line)
             .pt(theme.px(4., scale))
             .child(preview)
             .when(!gems.is_empty(), |row| {
@@ -390,22 +404,13 @@ impl GemCutView {
                         .children(gems.iter().enumerate().map(|(index, gem)| {
                             let toggle_id = gem.id.as_ref().filter(|_| self.model.is_some());
                             let id = toggle_id.cloned();
-                            div()
-                                .debug_selector(|| format!("gem-cut-gem-{}", gem.name))
-                                .max_w_full()
-                                .text_color(gem.color)
-                                .when(!gem.cuttable, |item| item.opacity(0.6))
-                                .flex()
-                                .items_center()
-                                .gap(theme.px(4., scale))
-                                .when_some(
-                                    gem.checkbox_state(toggle_id.is_some()),
-                                    |item, checked| {
-                                        item.child(widgets::checkbox(checked, theme, scale))
-                                    },
-                                )
-                                .child(div().min_w_0().child(gem.name.clone()))
-                                .pressable_fill(
+                            gem.item(toggle_id.is_some(), theme, scale)
+                                .when(toggle_id.is_some(), |item| {
+                                    item.hover(|style| {
+                                        style.bg(widgets::Surface::Overlay.fills(theme).rest)
+                                    })
+                                })
+                                .pressable(
                                     ("gem-acquired", index),
                                     toggle_id.is_some(),
                                     cx.listener(move |view, event: &gpui::ClickEvent, _, cx| {
@@ -572,8 +577,8 @@ impl Render for GemCutView {
                             div()
                                 .min_w_0()
                                 .truncate()
-                                .text_color(theme::MUTED_TEXT)
-                                .text_size(theme.px(theme::TEXT_SM, scale))
+                                .text_color(theme.colors.muted_text)
+                                .text_size(theme.px(theme::TEXT_SUB, scale))
                                 .debug_selector(|| format!("gem-attributes-{summary}"))
                                 .child(summary),
                         )
@@ -766,15 +771,7 @@ pub(crate) mod tests {
 
     fn test_app() -> TestAppContext {
         let app = TestAppContext::single();
-        app.update(|cx| {
-            cx.set_global(Theme {
-                font_family: theme::FONT_FAMILY.into(),
-                font_size: 14,
-                overlay_opacity: 100,
-                overlay_opacities: Default::default(),
-                overlay_font_sizes: Default::default(),
-            })
-        });
+        app.update(|cx| cx.set_global(Theme::new(theme::FONT_FAMILY.into(), &Default::default())));
         app
     }
 
@@ -1705,11 +1702,36 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn cut_gem_keeps_attribute_color_when_unavailable() {
+        let theme = Theme::new(theme::FONT_FAMILY.into(), &Default::default())
+            .for_overlay(OverlayKind::GemCut);
+        for color in [GemColor::Str, GemColor::Dex, GemColor::Int, GemColor::White] {
+            let mut gem = GemRow {
+                id: Some("gem-id".into()),
+                name: "화염구".into(),
+                color,
+                acquired: false,
+                cuttable: true,
+            };
+            let mut available = gem.item(true, &theme, 1.);
+            gem.cuttable = false;
+            let mut unavailable = gem.item(true, &theme, 1.);
+            let expected = Some(theme.span_color(SpanKind::Gem(color)).into());
+            assert_eq!(available.style().text.color, expected);
+            assert_eq!(unavailable.style().text.color, expected);
+            assert_ne!(
+                available.style().text.font_weight,
+                unavailable.style().text.font_weight
+            );
+        }
+    }
+
+    #[test]
     fn read_only_gem_name_has_no_checkbox() {
         let mut gem = GemRow {
             id: Some("gem-id".into()),
             name: "화염구".into(),
-            color: theme::BODY_TEXT,
+            color: GemColor::White,
             acquired: false,
             cuttable: false,
         };
@@ -1722,7 +1744,6 @@ pub(crate) mod tests {
 
     #[test]
     fn cut_view_distinguishes_the_same_gems_base_and_pob_target_levels() {
-        use exile_core::datapack::GemColor;
         const ID: &str = "Metadata/Items/Gems/SkillGemArcanistBrand";
         let root =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");

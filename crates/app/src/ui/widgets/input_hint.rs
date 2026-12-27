@@ -1,7 +1,7 @@
 use gpui::{Bounds, Div, IntoElement, Pixels, canvas, div, prelude::*};
 
 use super::{
-    super::theme::{BODY_TEXT, MUTED_TEXT, TEXT_SM, Theme},
+    super::theme::{TEXT_SUB, Theme},
     controls::key_combo,
     icons::paint_mouse_icon,
 };
@@ -23,6 +23,8 @@ pub(crate) enum HintInput<'a> {
 }
 
 fn mouse_icon(part: MousePart, theme: &Theme, scale: f32) -> Div {
+    let fill = theme.colors.text;
+    let stroke = theme.colors.muted_text;
     div()
         .flex_shrink_0()
         .size(theme.px(14., scale))
@@ -31,7 +33,7 @@ fn mouse_icon(part: MousePart, theme: &Theme, scale: f32) -> Div {
             canvas(
                 |_, _, _| (),
                 move |bounds: Bounds<Pixels>, (), window, _| {
-                    paint_mouse_icon(part, bounds, window);
+                    paint_mouse_icon(part, bounds, fill, stroke, window);
                 },
             )
             .size_full(),
@@ -80,9 +82,14 @@ pub(crate) fn input_hint(
         .overflow_hidden()
         .gap(theme.px(9., scale))
         .whitespace_nowrap()
-        .text_size(theme.px(TEXT_SM, scale))
-        .text_color(MUTED_TEXT)
-        .children(subject.map(|subject| div().flex_shrink_0().text_color(BODY_TEXT).child(subject)))
+        .text_size(theme.px(TEXT_SUB, scale))
+        .text_color(theme.colors.muted_text)
+        .children(subject.map(|subject| {
+            div()
+                .flex_shrink_0()
+                .text_color(theme.colors.muted_text)
+                .child(subject)
+        }))
         .children(pairs.iter().map(|&(inputs, action)| {
             hint_pair(inputs, action, theme, scale).debug_selector(move || format!("hint:{action}"))
         }))

@@ -1659,15 +1659,7 @@ mod view {
         Rc<RefCell<Vec<String>>>,
         gpui::Subscription,
     ) {
-        app.update(|cx| {
-            cx.set_global(Theme {
-                font_family: "Malgun Gothic".into(),
-                font_size: 14,
-                overlay_opacity: 100,
-                overlay_opacities: Default::default(),
-                overlay_font_sizes: Default::default(),
-            })
-        });
+        app.update(|cx| cx.set_global(Theme::new("Malgun Gothic".into(), &Default::default())));
         let (view, cx) = app.add_window_view(|_, _| SearchMenu::default());
         let events = Rc::new(RefCell::new(Vec::new()));
         let received = events.clone();
@@ -1733,7 +1725,9 @@ mod view {
         });
         assert_eq!(
             background,
-            Some(gpui::Background::from(exile_app::ui::theme::WARNING_BG))
+            Some(gpui::Background::from(
+                exile_app::ui::theme::Palette::of(Default::default()).warning_bg
+            ))
         );
     }
 
@@ -2263,13 +2257,13 @@ fn search_menu_window_shows_the_last_row_without_scrolling() {
         for (rows, last_listed, last) in &cases {
             let mut app = TestAppContext::single();
             app.update(|cx| {
-                cx.set_global(exile_app::ui::theme::Theme {
-                    font_family: "Malgun Gothic".into(),
-                    font_size,
-                    overlay_opacity: 100,
-                    overlay_opacities: Default::default(),
-                    overlay_font_sizes: Default::default(),
-                })
+                cx.set_global(exile_app::ui::theme::Theme::new(
+                    "Malgun Gothic".into(),
+                    &exile_core::settings::DisplaySettings {
+                        font_size,
+                        ..Default::default()
+                    },
+                ))
             });
             let width = menu_width(font_size, 1920) as f32;
             let height = window_height(rows, font_size) as f32;

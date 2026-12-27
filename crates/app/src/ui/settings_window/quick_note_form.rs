@@ -10,7 +10,7 @@ use crate::{
     ui::{
         notepad::QolModel,
         text_input::{TextInput, TextInputEvent},
-        theme::{self, Theme},
+        theme::Theme,
         widgets::ButtonKind,
     },
 };
@@ -131,13 +131,13 @@ impl Render for QuickNoteForm {
                 form.child(
                     div()
                         .debug_selector(|| "qol-quick-note-too-long".into())
-                        .text_color(theme::WARNING_TEXT)
+                        .text_color(theme.colors.warning_text)
                         .child(notice::quick_note_limit()),
                 )
             })
             .child(
                 div()
-                    .text_color(theme::MUTED_TEXT)
+                    .text_color(theme.colors.muted_text)
                     .debug_selector({
                         let shown = shown.clone();
                         move || match shown {

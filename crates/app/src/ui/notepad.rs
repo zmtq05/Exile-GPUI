@@ -418,7 +418,7 @@ impl Render for PinnedNotepadView {
             .relative()
             .size_full()
             .overflow_hidden()
-            .text_color(theme::TEXT)
+            .text_color(theme.colors.text)
             .text_size(theme.px(theme::FONT_SIZE, scale))
             .line_height(theme.px(20., scale))
             .children(pages.into_iter().enumerate().map(|(index, tab)| {
@@ -428,8 +428,14 @@ impl Render for PinnedNotepadView {
                 });
                 div()
                     .px(pad)
-                    .when(index == 0, |tab| tab.pt(pad))
-                    .when(index + 1 == pinned, |tab| tab.pb(pad))
+                    .when(index == 0, |tab| {
+                        tab.pt(pad)
+                            .rounded_t(theme.radius(theme::Radius::Card, scale))
+                    })
+                    .when(index + 1 == pinned, |tab| {
+                        tab.pb(pad)
+                            .rounded_b(theme.radius(theme::Radius::Card, scale))
+                    })
                     .bg(background.unwrap_or(default_background))
                     .when(background.is_some(), |tab| {
                         tab.debug_selector(|| "pinned-note-background".to_owned())
@@ -447,7 +453,7 @@ impl Render for PinnedNotepadView {
                                             .min_w_0()
                                             .truncate()
                                             .text_size(theme.px(theme::FONT_SIZE, scale))
-                                            .text_color(theme::BONE)
+                                            .text_color(theme.colors.text)
                                             .debug_selector(|| {
                                                 format!("pinned-note:{}", tab.title)
                                             }),
@@ -458,7 +464,7 @@ impl Render for PinnedNotepadView {
                                         title.child(
                                             drag_handle(
                                                 &self.areas,
-                                                theme::DIM_TEXT,
+                                                theme.colors.muted_text,
                                                 theme,
                                                 scale,
                                                 move |event, cx| {
@@ -500,9 +506,9 @@ impl Render for PinnedNotepadView {
                 div()
                     .absolute()
                     .inset_0()
-                    .rounded(theme::radius(scale))
+                    .rounded(theme.radius(theme::Radius::Card, scale))
                     .border(theme::border_width(scale))
-                    .border_color(theme::LINE_STRONG)
+                    .border_color(theme.colors.line_strong)
                     .debug_selector(|| "pinned-frame".into()),
             )
     }
@@ -533,12 +539,13 @@ impl Render for QuickNoteView {
             .flex()
             .items_center()
             .justify_center()
+            .rounded(theme.radius(theme::Radius::Card, scale))
             .bg(Rgba {
                 a: theme.background().a,
                 ..theme::QUICK_NOTE_BACKGROUND
             })
             .text_color(theme::QUICK_NOTE_TEXT)
-            .text_size(theme.px(theme::TEXT_LG, scale))
+            .text_size(theme.px(theme::TEXT_HEAD, scale))
             .px(theme.px(QUICK_NOTE_PADDING, scale))
             .map(|panel| match draft {
                 Some(draft) => panel.child(quick_draft(draft, theme, scale)),
@@ -573,7 +580,7 @@ fn quick_draft(draft: &QuickDraft, theme: &Theme, scale: f32) -> Div {
             div()
                 .flex_shrink_0()
                 .w(theme.px(18., scale))
-                .text_size(theme.px(theme::TEXT_SM, scale))
+                .text_size(theme.px(theme::TEXT_SUB, scale))
                 .text_color(theme::QUICK_NOTE_HINT)
                 .child(language),
         )
@@ -695,10 +702,10 @@ fn pause_button_kind(read_only: bool) -> ButtonKind {
     ButtonKind::Normal.enabled(!read_only)
 }
 
-fn alarm_row_border(reading: Reading) -> Rgba {
+fn alarm_row_border(reading: Reading, colors: &theme::Palette) -> Rgba {
     match reading {
-        Reading::Overtime(_) => theme::WARNING_BORDER,
-        Reading::Remaining(_) | Reading::Paused(_) | Reading::Elapsed(_) => theme::LINE,
+        Reading::Overtime(_) => colors.warning_border,
+        Reading::Remaining(_) | Reading::Paused(_) | Reading::Elapsed(_) => colors.line,
     }
 }
 /// Pixels of a smooth scroll that count as one wheel line.
@@ -857,8 +864,8 @@ impl Render for AlarmView {
                             .h(theme.px(22., scale))
                             .px(theme.px(8., scale))
                             .max_w(theme.px(126., scale))
-                            .rounded(theme::radius(scale))
-                            .text_size(theme.px(theme::TEXT_MD, scale))
+                            .rounded(theme.radius(theme::Radius::Control, scale))
+                            .text_size(theme.px(theme::TEXT_SUB, scale))
                             .line_height(theme.px(14., scale))
                             .child(
                                 div()
@@ -890,15 +897,19 @@ impl Render for AlarmView {
             })
             .collect::<Vec<_>>();
         let draft = self.draft_secs;
+        let cell_bg = widgets::Surface::Overlay.fills(theme).rest;
+        let parent = theme.over_white();
+        let draft_color = if draft == 0 {
+            theme.colors.muted_text
+        } else {
+            theme.colors.text
+        };
+        let draft_color = theme.fg_on(parent.blend(cell_bg), draft_color);
         let draft_text = |text: String| {
             div()
-                .text_size(theme.px(theme::TEXT_LG, scale))
+                .text_size(theme.px(theme::TEXT_HEAD, scale))
                 .font_weight(FontWeight::BOLD)
-                .text_color(if draft == 0 {
-                    theme::MUTED_TEXT
-                } else {
-                    theme::TEXT
-                })
+                .text_color(draft_color)
                 .child(text)
         };
         let cells = DRAFT_CELLS.map(|cell| {
@@ -930,8 +941,8 @@ impl Render for AlarmView {
                         .flex()
                         .flex_col()
                         .items_center()
-                        .rounded(theme::radius(scale))
-                        .bg(widgets::Surface::Overlay.fills(theme).rest)
+                        .rounded(theme.radius(theme::Radius::Control, scale))
+                        .bg(cell_bg)
                         .on_scroll(cx.listener(move |this, event: &ScrollEvent, _, cx| {
                             if event.modifiers.modified() {
                                 return;
@@ -940,14 +951,11 @@ impl Render for AlarmView {
                             cx.stop_propagation();
                         }))
                         .child(arrow(true))
-                        .child(
-                            draft_text(digit.to_string())
-                                .line_height(theme.px(theme::TEXT_LG, scale)),
-                        )
+                        .child(draft_text(digit.to_string()).line_height(theme.px(18., scale)))
                         .child(arrow(false)),
                 )
                 .when(!suffix.is_empty(), |cell| {
-                    cell.child(div().text_color(theme::BODY_TEXT).child(suffix))
+                    cell.child(div().text_color(theme.colors.muted_text).child(suffix))
                 })
         });
         let draft_row = div()
@@ -996,13 +1004,17 @@ impl Render for AlarmView {
                     .items_center()
                     .gap(theme.px(6., scale))
                     .whitespace_nowrap()
-                    .rounded(theme::radius(scale))
-                    .text_color(theme::BODY_TEXT)
+                    .rounded(theme.radius(theme::Radius::Control, scale))
+                    .text_color(theme.fg_on(
+                        parent.blend(theme.colors.fill_strong),
+                        theme.colors.muted_text,
+                    ))
                     .child(widgets::checkbox(repeat, theme, scale))
                     .child("끝나면 반복")
                     .pressable_fill(
                         "alarm-repeat",
                         true,
+                        theme,
                         cx.listener(|this, _, _, cx| {
                             this.repeat = !this.repeat;
                             cx.notify();
@@ -1042,12 +1054,13 @@ impl Render for AlarmView {
             let reading = alarm.reading(now);
             let (time, time_color) = match reading {
                 Reading::Remaining(secs) | Reading::Elapsed(secs) => {
-                    (format_clock(secs), theme::TEXT)
+                    (format_clock(secs), theme.colors.text)
                 }
-                Reading::Paused(secs) => (format_clock(secs), theme::MUTED_TEXT),
-                Reading::Overtime(secs) => {
-                    (format!("+{}", format_clock(secs)), theme::WARNING_TEXT)
-                }
+                Reading::Paused(secs) => (format_clock(secs), theme.colors.muted_text),
+                Reading::Overtime(secs) => (
+                    format!("+{}", format_clock(secs)),
+                    theme.colors.warning_text,
+                ),
             };
             let paused = matches!(reading, Reading::Paused(_));
             let mut label = alarm.label.clone();
@@ -1070,16 +1083,16 @@ impl Render for AlarmView {
                 .gap(theme.px(10., scale))
                 .px(theme.px(10., scale))
                 .py(theme.px(6., scale))
-                .rounded(theme::radius(scale))
+                .rounded(theme.radius(theme::Radius::Control, scale))
                 .border(theme::border_width(scale))
-                .border_color(alarm_row_border(reading))
+                .border_color(alarm_row_border(reading, &theme.colors))
                 .debug_selector(move || format!("alarm-row-{id}"))
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_color(theme::BODY_TEXT)
+                        .text_color(theme.colors.muted_text)
                         .debug_selector({
                             let label = label.clone();
                             move || format!("alarm-label-{id}:{label}")
@@ -1089,7 +1102,7 @@ impl Render for AlarmView {
                 .child(
                     div()
                         .flex_shrink_0()
-                        .text_size(theme.px(theme::TEXT_LG, scale))
+                        .text_size(theme.px(theme::TEXT_HEAD, scale))
                         .font_weight(FontWeight::BOLD)
                         .text_color(time_color)
                         .debug_selector({
@@ -1149,7 +1162,7 @@ impl Render for AlarmView {
         let view = cx.weak_entity();
         let handle = drag_handle(
             &self.areas,
-            theme::DIM_TEXT,
+            theme.colors.muted_text,
             theme,
             scale,
             move |event, cx| {
@@ -1190,7 +1203,7 @@ impl Render for AlarmView {
                     body.child(
                         div()
                             .flex_shrink_0()
-                            .text_color(theme::MUTED_TEXT)
+                            .text_color(theme.colors.muted_text)
                             .child("설정 > 알람에서 타이머를 추가하세요."),
                     )
                 },
@@ -1205,7 +1218,7 @@ impl Render for AlarmView {
                     .mt(theme.px(2., scale))
                     .pt(theme.px(6., scale))
                     .border_t(theme::border_width(scale))
-                    .border_color(theme::LINE)
+                    .border_color(theme.colors.line)
                     .flex()
                     .flex_col()
                     .gap(theme.px(6., scale))
@@ -1237,9 +1250,9 @@ impl Render for AlarmView {
                                 .child(
                                     widgets::section_title(count.clone(), theme, scale)
                                         .text_color(if read_only {
-                                            theme::WARNING_TEXT
+                                            theme.colors.warning_text
                                         } else {
-                                            theme::MUTED_TEXT
+                                            theme.colors.muted_text
                                         })
                                         .debug_selector(move || {
                                             format!("alarm-running-count:{count}")
@@ -1658,29 +1671,25 @@ mod view_tests {
 
     #[test]
     fn resume_button_is_normal_and_overtime_row_uses_warning_border() {
+        let colors = theme::Palette::of(Default::default());
         assert_eq!(pause_button_kind(false), ButtonKind::Normal);
         assert_eq!(pause_button_kind(true), ButtonKind::Disabled);
         assert_eq!(
-            alarm_row_border(Reading::Overtime(1)),
-            theme::WARNING_BORDER
+            alarm_row_border(Reading::Overtime(1), &colors),
+            colors.warning_border
         );
-        assert_eq!(alarm_row_border(Reading::Remaining(1)), theme::LINE);
-        assert_eq!(alarm_row_border(Reading::Paused(1)), theme::LINE);
-        assert_eq!(alarm_row_border(Reading::Elapsed(1)), theme::LINE);
+        assert_eq!(
+            alarm_row_border(Reading::Remaining(1), &colors),
+            colors.line
+        );
+        assert_eq!(alarm_row_border(Reading::Paused(1), &colors), colors.line);
+        assert_eq!(alarm_row_border(Reading::Elapsed(1), &colors), colors.line);
     }
 
     #[test]
     fn read_only_alarm_window_says_alarms_cannot_start_or_change() {
         let mut app = TestAppContext::single();
-        app.update(|cx| {
-            cx.set_global(Theme {
-                font_family: "Malgun Gothic".into(),
-                font_size: 14,
-                overlay_opacity: 100,
-                overlay_opacities: Default::default(),
-                overlay_font_sizes: Default::default(),
-            })
-        });
+        app.update(|cx| cx.set_global(Theme::new("Malgun Gothic".into(), &Default::default())));
         let model = app.new(|_| QolModel {
             read_only: true,
             ..QolModel::default()
@@ -1728,15 +1737,7 @@ mod view_tests {
     #[test]
     fn named_timer_button_starts_and_restarts_its_countdown_even_when_full() {
         let mut app = TestAppContext::single();
-        app.update(|cx| {
-            cx.set_global(Theme {
-                font_family: "Malgun Gothic".into(),
-                font_size: 14,
-                overlay_opacity: 100,
-                overlay_opacities: Default::default(),
-                overlay_font_sizes: Default::default(),
-            })
-        });
+        app.update(|cx| cx.set_global(Theme::new("Malgun Gothic".into(), &Default::default())));
         let mut notes = exile_core::notepad::NotepadStore::default();
         assert!(notes.save_timer("오니", 90));
         let model = app.new(|_| QolModel {

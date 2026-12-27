@@ -3,9 +3,10 @@ use gpui::{App, ClickEvent, Div, Window, div, prelude::*};
 
 use super::{
     super::theme::{self, Theme},
-    ChipState, HintInput, Surface, filter_chip, input_hint,
+    ChipState, HintInput, Surface, filter_chip,
+    icons::{Icon, icon},
+    input_hint,
     interaction::Pressable,
-    symbol,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -51,7 +52,7 @@ pub(crate) fn typed_search(
             .flex_shrink_0()
             .w(theme::px(1., scale))
             .h(theme.px(14., scale))
-            .bg(theme::TEXT)
+            .bg(theme.colors.text)
             .debug_selector(move || format!("{id}-caret"))
     };
     let has_text = text.is_some();
@@ -62,16 +63,16 @@ pub(crate) fn typed_search(
         .h(theme.px(22., scale))
         .px(theme.px(7., scale))
         .gap(theme.px(4., scale))
-        .rounded(theme::radius(scale))
+        .rounded(theme.radius(theme::Radius::Control, scale))
         .border(theme::border_width(scale))
         .border_color(if typing {
-            theme::FOCUS_BORDER
+            theme.colors.focus_border
         } else {
-            theme::LINE
+            theme.colors.line
         })
-        .text_size(theme.px(theme::TEXT_MD, scale))
+        .text_size(theme.px(theme::TEXT_SUB, scale))
         .line_height(theme.px(14., scale))
-        .child(symbol(theme::glyph::SEARCH).text_color(theme::MUTED_TEXT))
+        .child(icon(Icon::Search, theme.px(14., scale)).text_color(theme.colors.muted_text))
         .child(
             div()
                 .flex()
@@ -83,7 +84,7 @@ pub(crate) fn typed_search(
                     None => field.when(typing, |field| field.child(caret())).child(
                         div()
                             .truncate()
-                            .text_color(theme::DIM_TEXT)
+                            .text_color(theme.colors.muted_text)
                             .child("검색 (초성 가능)"),
                     ),
                     Some(text) => field
@@ -91,7 +92,7 @@ pub(crate) fn typed_search(
                             div()
                                 .flex_shrink_0()
                                 .whitespace_nowrap()
-                                .text_color(theme::TEXT)
+                                .text_color(theme.colors.text)
                                 .debug_selector({
                                     let text = text.clone();
                                     move || format!("{id}-text:{text}")
@@ -102,7 +103,7 @@ pub(crate) fn typed_search(
                 }),
         )
         .debug_selector(move || id.into())
-        .pressable_fill(id, input != SearchInput::Unavailable, on_start);
+        .pressable_fill(id, input != SearchInput::Unavailable, theme, on_start);
     div()
         .flex()
         .items_center()
@@ -111,7 +112,7 @@ pub(crate) fn typed_search(
         .when(input == SearchInput::Unavailable, |search| {
             search.child(
                 div()
-                    .text_color(theme::MUTED_TEXT)
+                    .text_color(theme.colors.muted_text)
                     .debug_selector(move || format!("{id}-unavailable"))
                     .child(crate::copy::status::SEARCH_UNAVAILABLE),
             )

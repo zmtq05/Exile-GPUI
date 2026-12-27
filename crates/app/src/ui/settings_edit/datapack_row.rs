@@ -1,14 +1,17 @@
 use crate::ui::widgets::Pressable as _;
 use gpui::{Context, Div, div, prelude::*};
 
-use super::{super::SettingsWindow, rows::edit_button};
+use super::{
+    super::{SettingsWindow, finder_routes::FinderLive},
+    rows::edit_button,
+};
 use crate::{
     app_update::AppUpdateState,
     copy::{action, notice},
     datapack_update::UpdateState,
     session::NoticeLevel,
     ui::{
-        theme::{self, Theme},
+        theme::Theme,
         widgets::{self},
     },
 };
@@ -44,7 +47,7 @@ impl SettingsWindow {
                         this.toggle_datapack_auto_restart(cx);
                     }),
                 );
-        widgets::settings_card_row(theme, scale).child(
+        let row = widgets::settings_card_row(theme, scale).child(
             widgets::settings_single_row(theme, scale)
                 .child(self.setting_label(
                     "업데이트 자동 재시작",
@@ -53,7 +56,8 @@ impl SettingsWindow {
                     scale,
                 ))
                 .child(toggle),
-        )
+        );
+        self.live_row(FinderLive::AutoRestart, row)
     }
 
     pub(super) fn app_update_row(&self, scale: f32, cx: &Context<Self>) -> Option<Div> {
@@ -236,13 +240,13 @@ impl SettingsWindow {
                         .h(theme.px(4., scale))
                         .overflow_hidden()
                         .rounded_full()
-                        .bg(theme::SETTINGS_CONTROL)
+                        .bg(theme.colors.settings_control)
                         .debug_selector(move || format!("{id}-progress"))
                         .child(
                             div()
                                 .h_full()
                                 .w(gpui::relative(progress))
-                                .bg(theme::POSITIVE),
+                                .bg(theme.colors.positive),
                         ),
                 )
             })

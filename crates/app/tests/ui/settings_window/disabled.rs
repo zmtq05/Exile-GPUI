@@ -211,18 +211,18 @@ fn disabled_rows_dim_once_and_independent_controls_stay_live() {
     let event = "settings-infamous";
     let on = toggle_alpha(&mut o, row);
     assert!(!o.shows(event));
-    o.click("settings-section-맵 이벤트 알림");
+    o.open_section("map-events");
     o.click("settings-map_events-enabled");
     let bright = toggle_alpha(&mut o, event);
-    o.click("settings-section-맵 기록");
+    o.open_section("map-tracker");
     o.click("settings-map_tracker-enabled");
     assert_eq!(toggle_alpha(&mut o, row), on * 0.55);
-    o.click("settings-section-맵 이벤트 알림");
+    o.open_section("map-events");
     assert_eq!(toggle_alpha(&mut o, event), bright);
     o.click(event);
     // 맵 기록, 알림 전체 스위치, 함께 고른 세 알림 중 다시 끈 용병을 뺀 둘.
     assert_eq!(saved_changes(DEFAULT_SETTINGS_TOML, &path), 4);
-    o.click("settings-section-액트 가이드");
+    o.open_section("guide");
     o.click("settings-guide-tab-general");
     o.click("settings-guide-enabled");
     o.click("settings-guide-tab-character");

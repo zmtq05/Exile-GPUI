@@ -64,6 +64,7 @@ impl SettingsWindow {
                 Self::add_chat_group,
             ))
             .children(group_issue);
+        let add = self.finder_row(ChatMacroGroups, add);
         let groups = (0..groups.len())
             .map(|index| self.chat_group_card(index, scale, cx))
             .chain([add]);
@@ -232,7 +233,7 @@ impl SettingsWindow {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .when(!available, |label| label.text_color(theme::DIM_TEXT))
+                            .when(!available, |label| label.text_color(theme.colors.muted_text))
                             .debug_selector({
                                 let cmd = cmd.clone();
                                 move || {
@@ -294,6 +295,7 @@ impl SettingsWindow {
                                         scale,
                                     ),
                                     cmd_error.is_some(),
+                                    theme,
                                     scale,
                                 )
                                 .debug_selector({

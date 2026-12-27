@@ -257,9 +257,9 @@ impl NoteEditor {
             div()
                 .p(theme::px(1., scale))
                 .border(theme::px(2., scale))
-                .rounded(theme::radius(scale))
+                .rounded(theme.radius(theme::Radius::Key, scale))
                 .border_color(if marked {
-                    theme::ACCENT.into()
+                    theme.colors.accent.into()
                 } else {
                     gpui::transparent_black()
                 })
@@ -272,15 +272,15 @@ impl NoteEditor {
                 .items_center()
                 .justify_center()
                 .h(theme.px(20., scale))
-                .rounded(theme::radius(scale))
-                .bg(theme::SETTINGS_CONTROL)
-                .text_size(theme.px(theme::TEXT_MD, scale))
+                .rounded(theme.radius(theme::Radius::Key, scale))
+                .bg(theme.colors.settings_control)
+                .text_size(theme.px(theme::TEXT_SUB, scale))
         };
         let word = |label: &'static str| {
             cell()
                 .px(theme.px(6., scale))
-                .text_color(theme::MUTED_TEXT)
-                .hover(|style| style.bg(theme::SETTINGS_CONTROL_HOVER))
+                .text_color(theme.colors.muted_text)
+                .hover(|style| style.bg(theme.colors.settings_control_hover))
                 .child(label)
         };
         let default_id = format!("qol-{slug}-color-default");
@@ -324,7 +324,7 @@ impl NoteEditor {
                 div()
                     .w(theme.px(56., scale))
                     .flex_shrink_0()
-                    .text_color(theme::MUTED_TEXT)
+                    .text_color(theme.colors.muted_text)
                     .child(setting_label(label, help, theme, scale)),
             )
             .child(mark(default, "default", current == Some(None)))
@@ -363,7 +363,7 @@ impl NoteEditor {
             .flex_wrap()
             .gap_x(theme.px(4., scale))
             .border_b(theme::border_width(scale))
-            .border_color(theme::LINE)
+            .border_color(theme.colors.line)
             .children(notes.tabs.iter().enumerate().map(|(index, tab)| {
                 let title = note_tab_title(&tab.title);
                 let id = SharedString::from(format!("qol-tab-{index}"));
@@ -374,12 +374,19 @@ impl NoteEditor {
                             .child(div().debug_selector(move || format!("qol-tab-{index}-pinned")))
                     })
                     .child(
-                        widgets::ledger_tab(
-                            if tab.pinned {
-                                format!("{} {title}", theme::glyph::PINNED)
-                            } else {
-                                title.to_owned()
-                            },
+                        widgets::ledger_tab_content(
+                            div()
+                                .flex()
+                                .items_center()
+                                .min_w_0()
+                                .gap(theme.px(4., scale))
+                                .when(tab.pinned, |row| {
+                                    row.child(widgets::icon(
+                                        widgets::Icon::Mark,
+                                        theme.px(12., scale),
+                                    ))
+                                })
+                                .child(div().min_w_0().truncate().child(title.to_owned())),
                             index == notes.active_tab,
                             true,
                             theme,

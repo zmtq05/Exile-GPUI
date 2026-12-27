@@ -785,6 +785,10 @@ impl SearchEdits {
                 .count()
     }
 
+    pub(in crate::ui::settings_window) fn reveal_universal(&self) {
+        reset_scroll(&self.lists_scroll);
+    }
+
     pub(in crate::ui::settings_window) fn enter(
         &mut self,
         store: &Entity<SettingsStore>,

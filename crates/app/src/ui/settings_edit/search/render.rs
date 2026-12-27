@@ -102,18 +102,20 @@ impl SettingsWindow {
         let content = ui
             .column()
             .flex_1()
-            .min_h(ui.px(260.))
+            .min_h_0()
             .debug_selector(|| "search-editor".into());
         let content = match &self.search.state {
             LoadState::Loading(None) => content.child(
                 div()
-                    .text_color(theme::MUTED_TEXT)
+                    .text_color(ui.theme.colors.muted_text)
                     .debug_selector(|| "search-saving".into())
                     .child("저장 중…"),
             ),
-            LoadState::Idle | LoadState::Loading(Some(_)) => {
-                content.child(div().text_color(theme::MUTED_TEXT).child("정규식 읽는 중…"))
-            }
+            LoadState::Idle | LoadState::Loading(Some(_)) => content.child(
+                div()
+                    .text_color(ui.theme.colors.muted_text)
+                    .child("정규식 읽는 중…"),
+            ),
             LoadState::Broken { message } => content
                 .child(
                     div().debug_selector(|| "search-broken".into()).child(
@@ -158,7 +160,8 @@ impl SettingsWindow {
             .flex()
             .flex_col()
             .flex_1()
-            .min_h_0()
+            // 큰 글꼴에서 본문 스크롤 범위에 편집기와 목록의 끝까지 포함한다.
+            .min_h(ui.px(260.))
             .child(content.disabled(self.feature_is_off(SettingsSection::SearchStrings)))
     }
     pub(in crate::ui::settings_window) fn search_footer(
@@ -255,10 +258,14 @@ impl SearchSection<'_, '_> {
             .when(height.is_some(), |view| view.flex_shrink_0())
     }
 
+    fn add_label(&self, label: &'static str) -> Div {
+        widgets::settings_add_label(label, self.theme, self.scale).flex_shrink_0()
+    }
+
     fn button(
         &self,
         id: impl Into<SharedString>,
-        label: impl Into<SharedString>,
+        label: impl IntoElement,
         kind: ButtonKind,
         valid: bool,
         action: impl Into<Action>,
@@ -266,7 +273,7 @@ impl SearchSection<'_, '_> {
         let action = action.into();
         let enabled = self.button_enabled(valid, action);
         self.bind_button(
-            widgets::settings_control(label, kind.enabled(enabled), self.theme, self.scale),
+            widgets::settings_control_content(label, kind.enabled(enabled), self.theme, self.scale),
             id.into(),
             enabled,
             action,
@@ -352,7 +359,7 @@ impl SearchSection<'_, '_> {
                 )
                 .border_dashed()
                 .debug_selector(move || format!("{id}-read-only"))
-                .text_size(self.px(theme::TEXT_SM));
+                .text_size(self.px(theme::TEXT_SUB));
             }
             return self
                 .column()
@@ -369,7 +376,7 @@ impl SearchSection<'_, '_> {
                 )
                 .child(
                     div()
-                        .text_color(theme::MUTED_TEXT)
+                        .text_color(self.theme.colors.muted_text)
                         .child("줄바꿈, 탭 등 제어 문자가 들어 있어 파일에서 직접 편집해야 합니다"),
                 );
         }
@@ -414,14 +421,12 @@ impl SearchSection<'_, '_> {
         let enabled = self.button_enabled(true, action);
         let row = widgets::settings_choice(selected, self.theme, self.scale)
             .when(enabled, |row| {
-                widgets::settings_control_hover(row, selected)
+                widgets::settings_control_hover(row, selected, self.theme)
             })
-            .text_color(if !enabled {
-                theme::DIM_TEXT
-            } else if selected {
-                theme::BONE
+            .text_color(if enabled {
+                self.theme.colors.text
             } else {
-                theme::BODY_TEXT
+                self.theme.colors.muted_text
             })
             .pl(self.theme.px(6., self.scale))
             .pr(self.theme.px(4., self.scale))
@@ -577,7 +582,7 @@ impl SearchSection<'_, '_> {
         div()
             .flex_shrink_0()
             .whitespace_nowrap()
-            .text_size(self.theme.px(theme::TEXT_SM, self.scale))
+            .text_size(self.theme.px(theme::TEXT_SUB, self.scale))
             .text_color(color)
             .child(text.into())
     }
@@ -695,6 +700,7 @@ impl SearchSection<'_, '_> {
                                     Some("게임 검색창에 붙여넣을 문자열"),
                                 ),
                                 value_level(ready, &issues, index).filter(|_| !field.composing),
+                                self.theme,
                                 self.scale,
                             )),
                     )
@@ -702,9 +708,9 @@ impl SearchSection<'_, '_> {
                         self.caption(
                             length,
                             if !field.composing && too_long {
-                                theme::WARNING_TEXT
+                                self.theme.colors.warning_text
                             } else {
-                                theme::DIM_TEXT
+                                self.theme.colors.muted_text
                             },
                         )
                         .min_w(self.px(44.))
@@ -754,7 +760,7 @@ impl SearchSection<'_, '_> {
             .child(
                 self.button(
                     "search-add-string",
-                    format!("{} 문자열 추가", theme::glyph::PLUS),
+                    self.add_label("문자열 추가"),
                     ButtonKind::Normal,
                     true,
                     Edit::AddString,
@@ -762,7 +768,7 @@ impl SearchSection<'_, '_> {
                 .w_full(),
             )
             .child(
-                self.wheel_line(order.clone(), theme::MUTED_TEXT, turns)
+                self.wheel_line(order.clone(), self.theme.colors.muted_text, turns)
                     .debug_selector(move || format!("search-order:{order}")),
             )
     }
@@ -829,6 +835,7 @@ impl SearchSection<'_, '_> {
                                         self.field(view, Field::Value, Some("{n}을 포함한 정규식")),
                                         value_level(ready, &ready.draft.issues(None), 0)
                                             .filter(|_| !self.composing),
+                                        self.theme,
                                         self.scale,
                                     )),
                             )
@@ -879,6 +886,7 @@ impl SearchSection<'_, '_> {
                                 widgets::invalid_frame(
                                     self.field(view, field, None),
                                     invalid || outside,
+                                    self.theme,
                                     self.scale,
                                 )
                                 .flex_initial(),
@@ -889,9 +897,9 @@ impl SearchSection<'_, '_> {
             .child(self.wheel_line(
                 preview,
                 if too_long {
-                    theme::WARNING_TEXT
+                    self.theme.colors.warning_text
                 } else {
-                    theme::MUTED_TEXT
+                    self.theme.colors.muted_text
                 },
                 turns,
             ))
@@ -937,7 +945,7 @@ impl SearchSection<'_, '_> {
                 } else {
                     NoticeLevel::Warning
                 };
-                let look = widgets::notice_look(level);
+                let look = widgets::notice_look(level, self.theme);
                 let notices =
                     self.column()
                         .gap(self.px(4.))
@@ -956,9 +964,9 @@ impl SearchSection<'_, '_> {
                             let action = Edit::Select(issue.list, issue.entry);
                             let enabled = self.button_enabled(true, action);
                             let tone = if issue.warning {
-                                theme::WARNING_TEXT
+                                self.theme.colors.warning_text
                             } else {
-                                theme::DANGER_TEXT
+                                self.theme.colors.danger_text
                             };
                             self.bind_button(
                                 widgets::settings_control_toned(
@@ -974,15 +982,18 @@ impl SearchSection<'_, '_> {
                             )
                             .justify_start()
                             .gap(self.px(8.))
-                            .child(div().min_w_0().truncate().child(format!(
-                                "{} {position}: {}",
-                                theme::glyph::DOT,
-                                issue.message
-                            )))
+                            .child(widgets::icon(widgets::Icon::Dot, self.px(12.)))
                             .child(
                                 div()
-                                    .flex_shrink_0()
-                                    .child(format!("이동 {}", theme::glyph::ARROW)),
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(format!("{position}: {}", issue.message)),
+                            )
+                            .child(
+                                self.row()
+                                    .gap(self.px(4.))
+                                    .child("이동")
+                                    .child(widgets::icon(widgets::Icon::Right, self.px(14.))),
                             )
                         }));
                 div()
@@ -994,15 +1005,18 @@ impl SearchSection<'_, '_> {
                     .py(self.theme.px(6., self.scale))
                     .bg(look.bg)
                     .border_t(theme::border_width(self.scale))
-                    .border_l(theme::px(2., self.scale))
-                    .border_color(look.rail)
+                    .border_color(look.border)
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .h(self.theme.px(28., self.scale))
                             .flex_shrink_0()
-                            .child(widgets::notice_icon(level, self.theme.px(14., self.scale))),
+                            .child(widgets::notice_icon(
+                                level,
+                                self.theme.px(14., self.scale),
+                                self.theme,
+                            )),
                     )
                     .child(
                         self.scroll("search-issues", Some(58.), self.issues_scroll, notices)
@@ -1047,16 +1061,15 @@ impl SearchSection<'_, '_> {
             .px(self.theme.px(20., self.scale))
             .py(self.theme.px(8., self.scale))
             .border_t(theme::border_width(self.scale))
-            .border_color(theme::LINE)
-            .bg(theme::SETTINGS_CHROME)
+            .border_color(self.theme.colors.line)
             .child(
                 div()
                     .flex()
                     .flex_1()
                     .min_w_0()
                     .items_center()
-                    .text_size(self.theme.px(theme::TEXT_MD, self.scale))
-                    .text_color(theme::DIM_TEXT)
+                    .text_size(self.theme.px(theme::TEXT_SUB, self.scale))
+                    .text_color(self.theme.colors.muted_text)
                     .when(dirty, |status| {
                         status.child(
                             div()
@@ -1080,7 +1093,10 @@ impl SearchSection<'_, '_> {
                     }),
             )
             .when(!self.composing && errors > 0, |row| {
-                row.child(self.caption(format!("오류 {errors}개 | 저장 안 됨"), theme::DANGER_TEXT))
+                row.child(self.caption(
+                    format!("오류 {errors}개 | 저장 안 됨"),
+                    self.theme.colors.danger_text,
+                ))
             })
             .child(discard(
                 PageHold::ReloadSearch,

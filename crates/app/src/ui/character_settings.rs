@@ -74,6 +74,7 @@ pub struct CharacterMenuRequest {
 pub struct CharacterSettings {
     model: Entity<SessionModel>,
     settings: Entity<SettingsStore>,
+    pub(super) slot_switch_anchor: Option<gpui::ScrollAnchor>,
     tracked: Entity<TextInput>,
     /// 거절된 이름과 그 까닭. 입력칸의 글이 달라지면 보이지 않는다.
     tracked_error: Option<(String, UiNotice)>,
@@ -214,6 +215,7 @@ impl CharacterSettings {
         Self {
             model,
             settings,
+            slot_switch_anchor: None,
             tracked,
             tracked_error: None,
             tracked_blur: None,
@@ -279,6 +281,8 @@ impl CharacterSettings {
         let on = self.settings.read(cx).live().guide.slot_switch;
         widgets::settings_card_row(theme, scale).child(
             widgets::settings_single_row(theme, scale)
+                .id("slot-switch-row")
+                .anchor_scroll(self.slot_switch_anchor.clone())
                 .child(setting_label(
                     "레벨업하면 슬롯 전환",
                     Some("다른 슬롯의 추적 캐릭터가 레벨업하거나 사망하거나 PoE2 영구 보상을 얻으면 그 슬롯으로 바꿉니다."),
@@ -289,6 +293,7 @@ impl CharacterSettings {
                     widgets::settings_control_hover(
                         widgets::settings_toggle(on, theme, scale),
                         false,
+                        theme,
                     )
                     .debug_selector(|| "character-slot-switch".into())
                     .pressable(
@@ -358,7 +363,7 @@ impl CharacterSettings {
                                 .w(theme.px(theme::SETTINGS_FIELD_WIDTH, scale))
                                 .overflow_hidden()
                                 .when(self.tracked_focused, |field| {
-                                    field.border_color(theme::FOCUS_BORDER)
+                                    field.border_color(theme.colors.focus_border)
                                 })
                                 .debug_selector(|| "character-tracked".into())
                                 .child(widgets::input_with_placeholder(
@@ -386,6 +391,7 @@ impl CharacterSettings {
                                 ),
                         ),
                         error.is_some(),
+                        theme,
                         scale,
                     )),
             )
@@ -616,12 +622,12 @@ impl CharacterSettings {
                     .min_w_0()
                     .max_w(gpui::relative(0.5))
                     .whitespace_nowrap()
-                    .text_size(theme.px(theme::TEXT_SM, scale))
+                    .text_size(theme.px(theme::TEXT_SUB, scale))
                     .font_weight(FontWeight::NORMAL)
                     .text_color(if selected {
-                        theme::BODY_TEXT
+                        theme.colors.text
                     } else {
-                        theme::MUTED_TEXT
+                        theme.colors.muted_text
                     })
                     .debug_selector({
                         let shown = format!("{character}{status}");
@@ -641,18 +647,15 @@ impl CharacterSettings {
                             .child(status),
                     ),
             );
-        let base = widgets::settings_choice(false, theme, scale);
-        widgets::settings_control_hover(base, selected)
+        let base = widgets::settings_choice(selected, theme, scale);
+        widgets::settings_control_hover(base, selected, theme)
             .pl_0()
             .pr_0()
             .w_full()
             .min_w_0()
             .gap_0()
             .when(selected, |row| {
-                widgets::selected_label(row.bg(theme::SETTINGS_CHOICE)).child(
-                    widgets::selection_rail(scale)
-                        .debug_selector(move || format!("character-slot-rail-{number}")),
-                )
+                row.debug_selector(move || format!("character-slot-selected-{number}"))
             })
             .on_mouse_down(
                 MouseButton::Right,
@@ -756,7 +759,7 @@ fn condition_toggle(
         .child(div().flex_1().min_w_0().truncate().child(label))
         .child(widgets::settings_toggle(checked, theme, scale));
     if writable {
-        widgets::settings_control_hover(toggle, false)
+        widgets::settings_control_hover(toggle, false, theme)
     } else {
         toggle
     }
@@ -833,7 +836,7 @@ impl CharacterSettings {
                         .min_w_0()
                         .truncate()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme::BONE)
+                        .text_color(theme.colors.text)
                         .debug_selector({
                             let title = title.clone();
                             move || format!("character-pob-title:{title}")
@@ -843,15 +846,15 @@ impl CharacterSettings {
             if let Some(counts) = gems {
                 info = info.child(match counts {
                     Some((acquired, total)) => div()
-                        .text_size(theme.px(theme::TEXT_MD, scale))
-                        .text_color(theme::DIM_TEXT)
+                        .text_size(theme.px(theme::TEXT_SUB, scale))
+                        .text_color(theme.colors.muted_text)
                         .debug_selector(move || {
                             format!("character-gems-summary:{acquired}/{total}")
                         })
                         .child(format!("젬 {acquired}/{total} 획득")),
                     None => div()
-                        .text_size(theme.px(theme::TEXT_MD, scale))
-                        .text_color(theme::DIM_TEXT)
+                        .text_size(theme.px(theme::TEXT_SUB, scale))
+                        .text_color(theme.colors.muted_text)
                         .debug_selector(|| "character-gems-empty".into())
                         .child("획득할 젬 없음"),
                 });
@@ -864,8 +867,8 @@ impl CharacterSettings {
                 .min_w_0()
                 .px(theme.px(12., scale))
                 .py(theme.px(10., scale))
-                .rounded(theme::radius(scale))
-                .bg(theme::SETTINGS_BOX)
+                .rounded(theme.radius(theme::Radius::Card, scale))
+                .bg(theme.colors.settings_box)
                 .debug_selector(|| "character-pob-card".into())
                 .child(info)
                 .when(gems.flatten().is_some(), |card| {
@@ -925,15 +928,16 @@ impl CharacterSettings {
                                     move || format!("character-active-guide-name:{label}")
                                 })
                                 .child(active_label),
+                            theme,
                         ))
                         .when(!status.is_empty(), |group| {
                             group.child(
                                 div()
                                     .flex_shrink_0()
                                     .whitespace_nowrap()
-                                    .text_size(theme.px(theme::TEXT_SM, scale))
+                                    .text_size(theme.px(theme::TEXT_SUB, scale))
                                     .font_weight(FontWeight::NORMAL)
-                                    .text_color(theme::BODY_TEXT)
+                                    .text_color(theme.colors.muted_text)
                                     .debug_selector(|| {
                                         format!("character-active-guide-status:{status}")
                                     })
@@ -964,7 +968,7 @@ impl CharacterSettings {
                                 ))
                                 .child(
                                 div()
-                                    .text_color(theme::MUTED_TEXT)
+                                    .text_color(theme.colors.muted_text)
                                     .debug_selector(move || {
                                         format!("character-bonuses-summary:{checked}/{total}")
                                     })
@@ -1089,7 +1093,7 @@ impl CharacterSettings {
                     .whitespace_nowrap()
                     .child(
                         widgets::settings_title(title, theme, scale)
-                            .text_color(theme::BODY_TEXT)
+                            .text_color(theme.colors.muted_text)
                             .flex_1(),
                     )
                     .child(
@@ -1133,7 +1137,7 @@ impl CharacterSettings {
                     .when_some(start, |label, level| {
                         label.child(
                             widgets::level_label(level, theme, scale)
-                                .text_color(theme::DIM_TEXT)
+                                .text_color(theme.colors.muted_text)
                                 .debug_selector(move || selector),
                         )
                     })
@@ -1160,7 +1164,7 @@ impl CharacterSettings {
                         scale,
                     )
                     .when(sets_enabled, |item| {
-                        widgets::settings_control_hover(item, false)
+                        widgets::settings_control_hover(item, false, theme)
                     });
                     Self::action(
                         item,
@@ -1200,7 +1204,7 @@ impl CharacterSettings {
                                 scale,
                             )
                             .when(trees_enabled, |item| {
-                                widgets::settings_control_hover(item, false)
+                                widgets::settings_control_hover(item, false, theme)
                             });
                             Self::action(
                                 item,
@@ -1249,6 +1253,7 @@ impl Render for CharacterSettings {
             .flex_shrink_0()
             .child(self.character_section(session, writable, generation, scale, cx))
             .pb(theme.px(10., scale));
+        self.slot_switch_anchor = None;
         div().relative().child(content)
     }
 }

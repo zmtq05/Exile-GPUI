@@ -36,9 +36,9 @@ impl SearchSection<'_, '_> {
                 .min()
                 .map(|warning| {
                     if warning {
-                        theme::WARNING
+                        self.theme.colors.warning
                     } else {
-                        theme::DANGER_TEXT
+                        self.theme.colors.danger_text
                     }
                 });
             color.map(|color| {
@@ -115,7 +115,7 @@ impl SearchSection<'_, '_> {
                     .child(
                         self.button(
                             "search-add-list",
-                            format!("{} 목록 추가", theme::glyph::PLUS),
+                            self.add_label("목록 추가"),
                             ButtonKind::Normal,
                             true,
                             Edit::AddForm(true),
@@ -141,11 +141,14 @@ impl SearchSection<'_, '_> {
         let collapsed = ready.collapsed.contains(&ready.draft.lists[index].id);
         self.button(
             format!("search-list-{index}-collapse"),
-            if collapsed {
-                theme::glyph::COLLAPSED
-            } else {
-                theme::glyph::EXPANDED
-            },
+            widgets::icon(
+                if collapsed {
+                    widgets::Icon::Forward
+                } else {
+                    widgets::Icon::Expand
+                },
+                self.px(14.),
+            ),
             ButtonKind::Quiet,
             true,
             Edit::ToggleCollapsed(index),
@@ -154,7 +157,6 @@ impl SearchSection<'_, '_> {
         .min_w_0()
         .h(self.px(24.))
         .px_0()
-        .font_family(theme::SYMBOL_FONT)
     }
 
     /// 범용 제목 줄. 범용만 여는 단축키 칸이 함께 있고, 기록하는 동안에는 칸이 줄 전체를 덮는다.
@@ -217,7 +219,12 @@ impl SearchSection<'_, '_> {
                     )
                     .children(dot)
                     .when(!universal, |row| {
-                        row.child(self.caption(list.entries.len().to_string(), theme::DIM_TEXT))
+                        row.child(
+                            self.caption(
+                                list.entries.len().to_string(),
+                                self.theme.colors.muted_text,
+                            ),
+                        )
                     }),
                 selected,
                 Edit::Select(index, None),
@@ -286,7 +293,7 @@ impl SearchSection<'_, '_> {
                         .w(self.px(4.))
                         .h(self.px(4.))
                         .rounded_full()
-                        .bg(theme::WARNING)
+                        .bg(self.theme.colors.warning)
                         .group_hover(row_group.clone(), |style| style.opacity(0.)),
                 )
             })
@@ -296,7 +303,7 @@ impl SearchSection<'_, '_> {
                     .right_0()
                     .h(self.px(22.))
                     .px(self.px(3.))
-                    .text_size(self.px(theme::TEXT_XS))
+                    .text_size(self.px(theme::TEXT_SUB))
                     .when(!selected, |button| {
                         button
                             .opacity(0.)
@@ -343,7 +350,7 @@ impl SearchSection<'_, '_> {
                             .child(single_line(&entry.name)),
                     )
                     .children(dot)
-                    .child(self.caption(badge, theme::DIM_TEXT)),
+                    .child(self.caption(badge, self.theme.colors.muted_text)),
                 selected,
                 Edit::Select(list_index, Some(entry_index)),
             )
@@ -410,10 +417,10 @@ impl SearchSection<'_, '_> {
             AddTo::Universal => "search-universal".to_owned(),
             AddTo::List(index) => format!("search-list-{index}"),
         };
-        let line = |id: String, label: &str, kind| {
+        let line = |id: String, label: &'static str, kind| {
             self.button(
                 id,
-                format!("{} {label}", theme::glyph::PLUS),
+                self.add_label(label),
                 ButtonKind::Quiet,
                 true,
                 Edit::AddEntry(to, kind),
@@ -472,6 +479,7 @@ impl SearchSection<'_, '_> {
                 .child(widgets::invalid_frame(
                     self.field(view, Field::NewId, None),
                     error.is_some() && !self.composing,
+                    self.theme,
                     self.scale,
                 ));
             return panel
@@ -481,7 +489,7 @@ impl SearchSection<'_, '_> {
                     } else {
                         "새 목록"
                     },
-                    theme::MUTED_TEXT,
+                    self.theme.colors.muted_text,
                 ))
                 .child(id_field)
                 .child(self.labeled_field(view, Field::NewName, "목록 이름", None))
@@ -548,7 +556,7 @@ impl SearchSection<'_, '_> {
                 panel.child(
                     self.caption(
                         self.calibration_label(view, &list.id, need),
-                        theme::MUTED_TEXT,
+                        self.theme.colors.muted_text,
                     )
                     .whitespace_normal()
                     .debug_selector(move || format!("search-calibration-{need:?}")),

@@ -3,7 +3,10 @@ use exile_core::settings::{SettingKey, SettingKey::*};
 use gpui::{App, Context, Div, SharedString, Window, div, prelude::*};
 
 use super::{
-    super::{Commit, GuideTab, SettingsSection, SettingsStore, SettingsWindow},
+    super::{
+        Commit, GuideTab, SettingsSection, SettingsStore, SettingsWindow,
+        finder_routes::destination,
+    },
     button_kind, issue,
 };
 use crate::copy::{action, notice, status};
@@ -49,16 +52,19 @@ impl SettingsWindow {
             .filter(|error| !error.warning)
             .filter_map(|error| {
                 let key = error.key?;
-                let section = key_section(key);
-                let shown = !self.poe1 || !matches!(key, VendorAlert | VendorAlertMaxLevel);
-                Some((key, error.message.as_str(), shown.then_some(section)))
+                let section = destination(self.game(), key).map(|dest| dest.section);
+                Some((key, error.message.as_str(), section))
             })
     }
 
-    fn hidden_error_section(&self) -> Option<(SettingsSection, usize)> {
+    fn hidden_error_section(&self, cx: &App) -> Option<(SettingKey, SettingsSection, usize)> {
         let current = self.section.get();
         let on_screen = |key: SettingKey, section| {
-            current == SettingsSection::Hotkeys && key.section() == "hotkeys"
+            if self.is_finding(cx) {
+                return false;
+            }
+            current == SettingsSection::General && super::APP_HOTKEYS.contains(&key)
+                || current == SettingsSection::Hotkeys && key.section() == "hotkeys"
                 || section == current
                     && (section != SettingsSection::Guide
                         || self.section.guide_tab == GuideTab::General)
@@ -66,12 +72,12 @@ impl SettingsWindow {
         let mut hidden = self
             .blocking_field_errors()
             .filter_map(|(key, _, section)| Some((key, section?)))
-            .filter(|&(key, section)| !on_screen(key, section))
-            .map(|(_, section)| section);
-        let first = hidden.next()?;
+            .filter(|&(key, section)| !on_screen(key, section));
+        let (key, first) = hidden.next()?;
         Some((
+            key,
             first,
-            1 + hidden.filter(|&section| section == first).count(),
+            1 + hidden.filter(|&(_, section)| section == first).count(),
         ))
     }
 
@@ -115,7 +121,7 @@ impl SettingsWindow {
         } else {
             NoticeLevel::Warning
         };
-        let look = widgets::notice_look(level);
+        let look = widgets::notice_look(level, theme);
         let summary = if self.edits.has_visible_errors() {
             notice::INVALID_NOT_SAVED
         } else if restart || saving {
@@ -165,23 +171,30 @@ impl SettingsWindow {
             .py(theme.px(8., scale))
             .bg(look.bg)
             .border_t(theme::border_width(scale))
-            .border_l(theme::px(2., scale))
-            .border_color(look.rail)
+            .border_color(look.border)
             .children(
                 self.edits
                     .visible_errors()
                     .filter(|error| error.key.is_none())
-                    .map(|error| issue(SharedString::from(error.message.as_str()), error.warning)),
+                    .map(|error| {
+                        issue(
+                            theme,
+                            SharedString::from(error.message.as_str()),
+                            error.warning,
+                        )
+                    }),
             )
             // 범용의 좁은 단축키 칸 옆에는 적을 자리가 없다.
             .children(
                 self.blocking_field_errors()
                     .filter(|&(key, ..)| {
-                        key == Universal && self.section.get() == SettingsSection::SearchStrings
+                        key == Universal
+                            && !self.is_finding(cx)
+                            && self.section.get() == SettingsSection::SearchStrings
                     })
                     .map(|(key, message, _)| {
                         let selector = format!("settings-{}-error:{message}", key.name());
-                        issue(SharedString::from(message.to_owned()), false)
+                        issue(theme, SharedString::from(message.to_owned()), false)
                             .debug_selector(move || selector)
                     }),
             )
@@ -190,6 +203,7 @@ impl SettingsWindow {
                     .filter(|(.., section)| section.is_none())
                     .map(|(key, message, _)| {
                         issue(
+                            theme,
                             format!("settings.toml의 {} 값은 {message}", key.name()).into(),
                             false,
                         )
@@ -200,37 +214,42 @@ impl SettingsWindow {
                 band.child(
                     widgets::sentence(message)
                         .min_w_0()
-                        .text_color(theme::DANGER_TEXT)
+                        .text_color(theme.colors.danger_text)
                         .debug_selector(|| "settings-apply-error".into()),
                 )
             })
-            .when_some(self.hidden_error_section(), |band, (section, count)| {
-                band.child(
-                    issue(
-                        format!(
-                            "{} 오류 {count}개 | 해당 설정으로 이동",
-                            section.label(self.game())
+            .when_some(
+                self.hidden_error_section(cx),
+                |band, (key, section, count)| {
+                    band.child(
+                        issue(
+                            theme,
+                            format!(
+                                "{} 오류 {count}개 | 해당 설정으로 이동",
+                                section.label(self.game())
+                            )
+                            .into(),
+                            false,
                         )
-                        .into(),
-                        false,
+                        .underline()
+                        .debug_selector(move || format!("settings-error-jump-{}", section.token()))
+                        .pressable_fill(
+                            "settings-error-jump",
+                            true,
+                            theme,
+                            cx.listener(move |this, _, window, cx| {
+                                this.open_finder_key(key, window, cx);
+                            }),
+                        ),
                     )
-                    .underline()
-                    .debug_selector(move || format!("settings-error-jump-{}", section.token()))
-                    .pressable_fill(
-                        "settings-error-jump",
-                        true,
-                        cx.listener(move |this, _, window, cx| {
-                            this.select_section(section, window, cx);
-                            this.section.guide_tab = GuideTab::General;
-                        }),
-                    ),
-                )
-            })
+                },
+            )
             .when(
                 restart && self.character.read(cx).has_tracked_draft(cx),
                 |band| {
                     band.child(
                         issue(
+                            theme,
                             "추적 캐릭터 이름을 확인하세요 | 해당 설정으로 이동".into(),
                             false,
                         )
@@ -239,6 +258,7 @@ impl SettingsWindow {
                         .pressable_fill(
                             "settings-apply-tracked-dirty",
                             true,
+                            theme,
                             cx.listener(|this, _, window, cx| {
                                 this.select_section(SettingsSection::Guide, window, cx);
                                 this.section.guide_tab = GuideTab::Character;
@@ -251,25 +271,25 @@ impl SettingsWindow {
                 let section = key_section(key).label(self.game());
                 let message = format!("{section}에서 입력한 내용을 목록에 추가하거나 지우세요");
                 band.child(
-                    issue(message.into(), false)
+                    issue(theme, message.into(), false)
                         .debug_selector(|| "settings-apply-list-dirty".into()),
                 )
             })
             // 재시작을 막았다는 알림은 푸는 단추를 가리지 않게 이 띠 안의 한 줄로 보인다.
             .when(self.restart_blocked, |band| {
                 band.child(
-                    issue(super::super::messages::RESTART_BLOCKED.into(), true)
+                    issue(theme, super::super::messages::RESTART_BLOCKED.into(), true)
                         .debug_selector(|| "settings-restart-blocked".into()),
                 )
             })
             .when(restart && self.has_unsaved_notes(cx), |band| {
-                band.child(issue("메모를 먼저 저장하세요".into(), false))
+                band.child(issue(theme, "메모를 먼저 저장하세요".into(), false))
             })
             .when(
                 restart && self.map_notes.read(cx).has_unsaved_changes(cx),
                 |band| {
                     band.child(
-                        issue(notice::FINISH_MAP_NOTE.into(), false)
+                        issue(theme, notice::FINISH_MAP_NOTE.into(), false)
                             .debug_selector(|| "settings-apply-map-note-dirty".into()),
                     )
                 },
@@ -277,6 +297,7 @@ impl SettingsWindow {
             .when(restart && self.search_blocks_apply(cx), |band| {
                 band.child(
                     issue(
+                        theme,
                         "정규식 변경 사항을 먼저 저장하거나 되돌리세요".into(),
                         false,
                     )
@@ -297,11 +318,11 @@ impl SettingsWindow {
                             .flex_auto()
                             .min_w_0()
                             .gap(theme.px(8., scale))
-                            .child(widgets::notice_icon(level, theme.px(14., scale)))
+                            .child(widgets::notice_icon(level, theme.px(14., scale), theme))
                             .child(
                                 widgets::sentence(summary)
                                     .min_w_0()
-                                    .text_size(theme.px(theme::TEXT_MD, scale))
+                                    .text_size(theme.px(theme::TEXT_SUB, scale))
                                     .line_height(theme.px(16., scale))
                                     .text_color(look.text)
                                     .debug_selector(move || {
@@ -370,7 +391,7 @@ impl SettingsWindow {
     }
 }
 
-pub(super) fn key_section(key: SettingKey) -> SettingsSection {
+pub(in crate::ui::settings_window) fn key_section(key: SettingKey) -> SettingsSection {
     match key {
         GuideHint | HoldViewGuideHint | HoldViewZoneLayout | HoldViewFadedGuide
         | HoldViewNotepad | HoldViewAlarm | HoldViewMapInfo | HoldViewMapTracker | PricesLeague

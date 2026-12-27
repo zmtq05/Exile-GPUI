@@ -38,15 +38,7 @@ fn open_view(
     app: &mut TestAppContext,
     view: MapInfoView,
 ) -> (Entity<MapInfoView>, &mut VisualTestContext) {
-    app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: theme::FONT_FAMILY.into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        })
-    });
+    app.update(|cx| cx.set_global(Theme::new(theme::FONT_FAMILY.into(), &Default::default())));
     let (view, cx) = app.add_window_view(|_, _| view);
     cx.simulate_resize(size(px(400.), px(480.)));
     cx.run_until_parked();
@@ -72,6 +64,102 @@ fn modifiers() -> [MatchedMod; 4] {
         danger,
         raw_line: format!("Test map modifier {id}"),
     })
+}
+
+#[test]
+fn danger_badges_keep_their_color_on_opaque_backings() {
+    use exile_core::settings::{DisplaySettings, ThemePreset};
+    for preset in ThemePreset::ALL {
+        let mut app = TestAppContext::single();
+        let theme = Theme::new(
+            theme::FONT_FAMILY.into(),
+            &DisplaySettings {
+                theme_preset: preset,
+                overlay_opacity: 60,
+                ..Default::default()
+            },
+        );
+        let colors = theme.colors;
+        app.update(|cx| cx.set_global(theme));
+        let (_, cx) = app.add_window_view(|_, _| {
+            MapInfoView::new(
+                MapReport {
+                    mods: modifiers().to_vec(),
+                    ..report()
+                },
+                false,
+            )
+        });
+        cx.simulate_resize(size(px(400.), px(600.)));
+        cx.run_until_parked();
+        for (label, expected) in [
+            ("타락", colors.danger_text),
+            ("치명", colors.danger_text),
+            ("주의", colors.warning_text),
+        ] {
+            let bounds = cx.debug_bounds(label).unwrap();
+            cx.update(|window, _| {
+                let bounds = bounds.scale(window.scale_factor());
+                let quads = window.painted_quads();
+                assert!(
+                    quads.iter().any(|q| q.bounds == bounds
+                        && q.background.as_solid() == Some(colors.background.into())),
+                    "{preset:?} {label}"
+                );
+                assert!(
+                    quads
+                        .iter()
+                        .any(|q| q.bounds == bounds && q.border_color == expected.into()),
+                    "{preset:?} {label}"
+                );
+            });
+        }
+    }
+}
+
+#[test]
+fn map_roll_thresholds_paint_met_blue_and_below_yellow() {
+    use exile_core::settings::{DisplaySettings, ThemePreset};
+    use gpui::{AppContext, ParentElement, Styled, div, rgb};
+
+    for preset in ThemePreset::ALL {
+        let mut app = TestAppContext::single();
+        let theme = Theme::new(
+            theme::FONT_FAMILY.into(),
+            &DisplaySettings {
+                theme_preset: preset,
+                overlay_opacity: 100,
+                ..Default::default()
+            },
+        );
+        app.update(|cx| cx.set_global(theme));
+        let cx = app.add_empty_window();
+        let view = MapInfoView::new(report(), false).with_thresholds(MapRollThresholds {
+            min_quantity: 72,
+            min_rarity: 1,
+            min_pack_size: 20,
+        });
+        // GPUI는 밑줄 색을 따로 지정하지 않으면 해당 글자의 색으로 그린다.
+        cx.draw(Default::default(), size(px(400.), px(480.)), |_, cx| {
+            div().size_full().underline().child(cx.new(|_| view))
+        });
+        let (scale, lines) =
+            cx.update(|window, _| (window.scale_factor(), window.painted_underlines()));
+        for (selector, expected) in [
+            ("map-info-threshold-희귀도-below", rgb(0xD6BC88)),
+            ("map-info-threshold-수량-met", rgb(0x86BEF4)),
+            ("map-info-threshold-무리 규모-met", rgb(0x86BEF4)),
+        ] {
+            let bounds = cx.debug_bounds(selector).unwrap().scale(scale);
+            // 숫자 뒤의 % 단위는 별도 색으로 표시한다.
+            let number = lines
+                .iter()
+                .filter(|line| bounds.contains(&line.bounds.center()))
+                .min_by_key(|line| line.bounds.left())
+                .expect("맵 수치의 밑줄");
+            assert_eq!(number.color, expected.into(), "{preset:?} {selector}");
+        }
+    }
 }
 
 #[test]
@@ -156,8 +244,7 @@ fn mixed_report_keeps_properties_and_risk_visible_when_compact() {
         "map-info-risk",
         "치명 1",
         "주의 1",
-        "위험도 미확인",
-        "map-info-difficulty:치명 1 주의 1 참고 1 무해 1 미확인 2",
+        "map-info-lead-Critical-피해 반사",
         "몬스터",
         "플레이어",
         "map-info-uncertain",
@@ -312,7 +399,13 @@ fn shows_uncertain_risk_when_a_map_is_unidentified_or_has_unknown_modifiers() {
             },
             false,
         );
-        assert!(cx.debug_bounds("위험도 미확인").is_some());
+        assert!(cx.debug_bounds("미확인").is_some());
+        assert!(cx.debug_bounds("위험도 미확인").is_none());
+        assert_eq!(
+            cx.debug_bounds("map-info-lead-Critical-피해 반사")
+                .is_some(),
+            !unidentified
+        );
         assert!(cx.debug_bounds("위험 모드 없음").is_none());
         assert!(cx.debug_bounds("아틀라스 획득물 +15%").is_none());
         assert!(cx.debug_bounds("수량 +72%").is_some());
@@ -641,20 +734,61 @@ fn many_long_preset_chips_wrap_inside_the_panel() {
 }
 
 #[test]
-fn difficulty_bar_has_one_cell_per_mod_without_unknown_mods() {
+fn lead_prefers_first_critical_then_first_warning_even_before_sorting() {
+    let [critical, warn, info, safe] = modifiers();
+    let mut map = MapReport {
+        mods: vec![info, safe],
+        ..report()
+    };
+    assert!(map.lead().is_none());
+    map.mods.push(warn.clone());
+    map.mods.push(MatchedMod {
+        id: "later-warning",
+        ..warn
+    });
+    assert_eq!(map.lead().unwrap().id, "regen");
+    map.mods.push(critical.clone());
+    map.mods.push(MatchedMod {
+        id: "later-critical",
+        ..critical
+    });
+    assert_eq!(map.lead().unwrap().id, "reflect");
+}
+
+#[test]
+fn long_map_title_keeps_tier_and_corruption_visible_at_cursor_width() {
     let mut app = TestAppContext::single();
-    let (_, cx) = open(
-        &mut app,
-        MapReport {
-            mods: modifiers().to_vec(),
-            ..report()
-        },
-        false,
-    );
-    assert!(
-        cx.debug_bounds("map-info-difficulty:치명 1 주의 1 참고 1 무해 1")
-            .is_some()
-    );
+    let map = MapReport {
+        title: "안개에 가려진 오래된 숲의 지하 사원 지도 ".repeat(6),
+        ..report()
+    };
+    let (_, cx) = open(&mut app, map, false);
+    let title = cx.debug_bounds("map-info-title").unwrap();
+    let tier = cx.debug_bounds("T16").unwrap();
+    let corrupted = cx.debug_bounds("타락").unwrap();
+    assert!(title.left() >= px(0.) && title.size.width > px(0.));
+    assert!(title.right() <= tier.left() && tier.right() <= corrupted.left());
+    assert!(corrupted.right() <= px(400.));
+    for label in [tier, corrupted] {
+        assert!(title.top() <= label.center().y && label.center().y <= title.bottom());
+    }
+}
+
+#[test]
+fn long_lead_leaves_room_for_uncertainty_at_cursor_width() {
+    let mut app = TestAppContext::single();
+    let [_, mut warn, _, _] = modifiers();
+    warn.label = "생명력, 마나 및 에너지 보호막을 재생할 수 없는 아주 긴 위험 모드 이름";
+    let map = MapReport {
+        mods: vec![warn],
+        unknown_mods: vec!["Unknown".into()],
+        ..report()
+    };
+    let (_, cx) = open(&mut app, map, false);
+    let lead = cx.debug_bounds("map-info-lead-Warn-생명력, 마나 및 에너지 보호막을 재생할 수 없는 아주 긴 위험 모드 이름").unwrap();
+    let badge = cx.debug_bounds("미확인").unwrap();
+    assert!(lead.right() <= badge.left() && badge.right() <= px(400.));
+    assert!(lead.top() <= badge.center().y && badge.center().y <= lead.bottom());
 }
 
 #[test]
@@ -707,7 +841,7 @@ fn rank_keys_follow_screen_order_and_five_does_nothing() {
 }
 
 #[test]
-fn map_info_places_hint_with_hidden_count_and_metrics_below_mods() {
+fn map_info_keeps_all_rank_controls_on_one_line_and_hidden_count_by_filter() {
     let mut app = TestAppContext::single();
     let (_, cx) = open(
         &mut app,
@@ -719,28 +853,31 @@ fn map_info_places_hint_with_hidden_count_and_metrics_below_mods() {
     );
     let title = cx.debug_bounds("map-info-title").unwrap();
     let risk = cx.debug_bounds("map-info-risk").unwrap();
-    let bar = cx
-        .debug_bounds("map-info-difficulty:치명 1 주의 1 참고 1 무해 1")
-        .unwrap();
+    let lead = cx.debug_bounds("map-info-lead-Critical-피해 반사").unwrap();
     let mods = cx.debug_bounds("map-info-mods").unwrap();
     let hint = cx.debug_bounds("map-info-rank-hint").unwrap();
     let hidden = cx
         .debug_bounds("map-info-hidden-mods:2")
-        .expect("고정 안내 줄 오른쪽 끝에 숨긴 모드 수가 있어야 합니다");
+        .expect("모드 필터 옆에 숨긴 모드 수가 있어야 합니다");
+    let toggle = cx
+        .debug_bounds("map-info-toggle-mods:모든 모드 (4)")
+        .unwrap();
     let qty = cx.debug_bounds("수량 +72%").unwrap();
     let copy = cx.debug_bounds("map-info-copy").unwrap();
 
-    assert!(title.bottom() <= risk.top());
-    assert!(risk.bottom() <= bar.top());
-    assert!(bar.bottom() <= mods.top());
+    assert!(title.bottom() <= lead.top());
+    assert!(lead.bottom() <= risk.top());
+    assert!(risk.bottom() <= mods.top());
     assert!(mods.bottom() <= hint.top());
-    assert!(hint.right() <= hidden.left());
+    assert!(risk.contains(&hidden.center()));
+    assert!(hidden.right() <= toggle.left());
     for icon in ["hint-mouse-Left", "hint-mouse-Wheel"] {
         assert!(cx.debug_bounds(icon).is_none(), "{icon}");
     }
     let mouse = cx.debug_bounds("hint-mouse-Right").unwrap();
     let reset = cx.debug_bounds("hint:기본값").unwrap();
     assert!(reset.left() <= mouse.left() && mouse.right() < reset.right());
+    assert!(mouse.right() <= hint.right());
     let mut left = hint.left();
     for pair in [
         "hint:치명",
@@ -750,6 +887,7 @@ fn map_info_places_hint_with_hidden_count_and_metrics_below_mods() {
         "hint:기본값",
     ] {
         let bounds = cx.debug_bounds(pair).unwrap();
+        assert!(bounds.top() <= hint.center().y && hint.center().y <= bounds.bottom());
         assert!(bounds.left() > left, "{pair}");
         assert!(
             bounds.right() <= hint.right(),
@@ -757,7 +895,7 @@ fn map_info_places_hint_with_hidden_count_and_metrics_below_mods() {
         );
         left = bounds.right();
     }
-    assert!((hint.center().y - hidden.center().y).abs() <= px(4.));
+    assert!(hint.right() <= px(400.));
     assert!(hint.bottom() <= qty.top());
     assert!(qty.bottom() <= copy.top());
 }
@@ -798,7 +936,7 @@ fn mod_row_highlights_with_fill_strong_on_hover() {
     cx.simulate_mouse_move(row.center(), None, Modifiers::default());
     cx.run_until_parked();
 
-    let expected = gpui::Hsla::from(theme::FILL_STRONG);
+    let expected = gpui::Hsla::from(theme::Palette::of(Default::default()).fill_strong);
     let has_hover_bg = cx.update(|window, _| {
         let scaled = row.scale(window.scale_factor());
         window

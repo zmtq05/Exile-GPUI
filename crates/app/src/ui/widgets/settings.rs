@@ -2,8 +2,8 @@ use gpui::{Div, FontWeight, Pixels, Rgba, SharedString, div, prelude::*};
 
 use super::{
     super::{keep_all::keep_all, theme::*},
-    controls::{ButtonKind, Look, Surface, selected_label, selection_rail},
-    icons::{copy_icon, more_icon, trash_icon},
+    controls::{ButtonKind, Look, Surface, selected_label},
+    icons::{Icon, icon},
     notice::notice_icon,
     panel::section_title,
 };
@@ -15,8 +15,17 @@ pub(crate) fn settings_control(
     theme: &Theme,
     scale: f32,
 ) -> Div {
+    settings_control_content(label.into(), kind, theme, scale)
+}
+
+pub(crate) fn settings_control_content(
+    content: impl IntoElement,
+    kind: ButtonKind,
+    theme: &Theme,
+    scale: f32,
+) -> Div {
     let look = kind.look(Surface::Settings.fills(theme));
-    settings_control_look(label, kind, look, theme, scale)
+    settings_control_look(content, kind, look, theme, scale)
 }
 
 /// A settings button whose text carries a severity `tone`, such as a warning
@@ -29,11 +38,11 @@ pub(crate) fn settings_control_toned(
     scale: f32,
 ) -> Div {
     let look = kind.look(Surface::Settings.fills(theme)).toned(tone);
-    settings_control_look(label, kind, look, theme, scale)
+    settings_control_look(label.into(), kind, look, theme, scale)
 }
 
 fn settings_control_look(
-    label: impl Into<SharedString>,
+    content: impl IntoElement,
     kind: ButtonKind,
     look: Look,
     theme: &Theme,
@@ -47,27 +56,36 @@ fn settings_control_look(
         .h(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
         .min_w(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
         .px(theme.px(10., scale))
-        .rounded(radius(scale))
+        .rounded(theme.radius(Radius::Control, scale))
         .when(kind.bold(), |button| button.font_weight(FontWeight::BOLD))
         .whitespace_nowrap()
-        .child(label.into());
+        .child(content);
     look.apply(button)
 }
 
+pub(crate) fn settings_add_label(label: &'static str, theme: &Theme, scale: f32) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(theme.px(4., scale))
+        .child(icon(Icon::Plus, theme.px(14., scale)))
+        .child(label)
+}
+
 /// 목록 아래에서 하나를 더하는, 너비를 채운 단추(R12).
-pub(crate) fn settings_add(label: &str, enabled: bool, theme: &Theme, scale: f32) -> Div {
-    let label = format!("{} {label}", glyph::PLUS);
-    settings_control(label, ButtonKind::Normal.enabled(enabled), theme, scale)
+pub(crate) fn settings_add(label: &'static str, enabled: bool, theme: &Theme, scale: f32) -> Div {
+    let content = settings_add_label(label, theme, scale);
+    settings_control_content(content, ButtonKind::Normal.enabled(enabled), theme, scale)
         .w_full()
         .h(theme.px(30., scale))
 }
 
-pub(crate) fn settings_control_hover(element: Div, selected: bool) -> Div {
+pub(crate) fn settings_control_hover(element: Div, selected: bool, theme: &Theme) -> Div {
     element.cursor_pointer().hover(move |style| {
         style.bg(if selected {
-            SETTINGS_SELECTED_HOVER
+            theme.colors.settings_selected_hover
         } else {
-            SETTINGS_CONTROL_HOVER
+            theme.colors.settings_control_hover
         })
     })
 }
@@ -78,10 +96,10 @@ pub(crate) fn settings_choice(selected: bool, theme: &Theme, scale: f32) -> Div 
         .flex()
         .items_center()
         .min_h(theme.px(28., scale))
-        .rounded(radius(scale))
+        .rounded(theme.radius(Radius::Control, scale))
         .px(theme.px(8., scale))
         .when(selected, |row| {
-            selected_label(row.bg(SETTINGS_CHOICE)).child(selection_rail(scale))
+            selected_label(row.bg(theme.colors.settings_selected), theme)
         })
 }
 
@@ -92,10 +110,10 @@ pub(crate) fn settings_field(theme: &Theme, scale: f32) -> Div {
         .justify_center()
         .min_h(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
         .px(theme.px(SETTINGS_FIELD_PADDING, scale))
-        .bg(SETTINGS_INSET)
-        .rounded(radius(scale))
+        .bg(theme.colors.settings_inset)
+        .rounded(theme.radius(Radius::Control, scale))
         .border(border_width(scale))
-        .border_color(LINE)
+        .border_color(theme.colors.line)
 }
 
 pub(crate) fn settings_field_inset(theme: &Theme, scale: f32) -> Pixels {
@@ -103,12 +121,17 @@ pub(crate) fn settings_field_inset(theme: &Theme, scale: f32) -> Pixels {
 }
 
 /// 저장을 막는 틀린 값의 빨간 테두리.
-pub(crate) fn invalid_frame(field: Div, invalid: bool, scale: f32) -> Div {
-    level_frame(field, invalid.then_some(NoticeLevel::Error), scale)
+pub(crate) fn invalid_frame(field: Div, invalid: bool, theme: &Theme, scale: f32) -> Div {
+    level_frame(field, invalid.then_some(NoticeLevel::Error), theme, scale)
 }
 
 /// 값의 문제를 단계의 색으로 두른다. 포커스 테두리 위에 겹쳐서 고치는 동안에도 남는다(R5).
-pub(crate) fn level_frame(field: Div, level: Option<NoticeLevel>, scale: f32) -> Div {
+pub(crate) fn level_frame(
+    field: Div,
+    level: Option<NoticeLevel>,
+    theme: &Theme,
+    scale: f32,
+) -> Div {
     field.relative().when_some(level, |field, level| {
         let selector = match level {
             NoticeLevel::Success => "input-success",
@@ -120,9 +143,9 @@ pub(crate) fn level_frame(field: Div, level: Option<NoticeLevel>, scale: f32) ->
             div()
                 .absolute()
                 .inset_0()
-                .rounded(radius(scale))
+                .rounded(theme.radius(Radius::Control, scale))
                 .border(border_width(scale))
-                .border_color(super::notice_look(level).rail)
+                .border_color(super::notice_look(level, theme).settings_border)
                 .debug_selector(move || selector.into()),
         )
     })
@@ -133,23 +156,29 @@ pub(crate) fn color_swatch(rgb: u32, theme: &Theme, scale: f32) -> Div {
     div()
         .size(theme.px(20., scale))
         .flex_shrink_0()
-        .rounded(radius(scale))
+        .rounded(theme.radius(Radius::Key, scale))
         .border(border_width(scale))
-        .border_color(LINE_STRONG)
+        .border_color(theme.colors.line_strong)
         .bg(gpui::rgb(rgb))
 }
 
 /// hover 색은 여기서 정하므로 부르는 쪽은 바탕을 더 칠하지 않는다.
 pub(crate) fn settings_toggle(checked: bool, theme: &Theme, scale: f32) -> Div {
     const GROUP: &str = "settings-toggle";
+    let track_height = theme.px(20., scale);
+    let knob_size = theme.px(14., scale);
     let (background, hover, knob) = if checked {
         (
-            Rgba { a: 0.24, ..ACCENT },
-            Rgba { a: 0.34, ..ACCENT },
-            ACCENT,
+            theme.colors.accent,
+            theme.colors.accent.alpha(0.88),
+            theme.colors.on_accent,
         )
     } else {
-        (SETTINGS_CONTROL, SETTINGS_CONTROL_HOVER, MUTED_TEXT)
+        (
+            theme.colors.settings_control,
+            theme.colors.settings_control_hover,
+            theme.colors.muted_text,
+        )
     };
     div()
         .group(GROUP)
@@ -164,16 +193,22 @@ pub(crate) fn settings_toggle(checked: bool, theme: &Theme, scale: f32) -> Div {
                 .flex_shrink_0()
                 .items_center()
                 .when(checked, |track| track.justify_end())
-                .w(theme.px(40., scale))
-                .h(theme.px(22., scale))
-                .rounded(radius(scale))
-                .p(theme.px(3., scale))
+                .w(theme.px(36., scale))
+                .h(track_height)
+                .rounded(theme.radius(Radius::Pill(track_height), scale))
+                .p(theme.px(3., scale) - border_width(scale))
+                .border(border_width(scale))
+                .border_color(if checked {
+                    theme.colors.accent
+                } else {
+                    theme.colors.line_strong
+                })
                 .bg(background)
                 .group_hover(GROUP, move |track| track.bg(hover))
                 .child(
                     div()
-                        .size(theme.px(16., scale))
-                        .rounded(radius(scale))
+                        .size(knob_size)
+                        .rounded(theme.radius(Radius::Pill(knob_size), scale))
                         .bg(knob),
                 ),
         )
@@ -192,17 +227,23 @@ pub(crate) fn settings_stepper_button(
         .flex_shrink_0()
         .w(theme.px(28., scale))
         .h(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
-        .text_color(if enabled { MUTED_TEXT } else { LINE_STRONG })
-        .when(enabled, |button| {
-            button
-                .cursor_pointer()
-                .hover(|style| style.bg(SETTINGS_CONTROL_HOVER).text_color(BONE))
-        })
-        .child(super::controls::symbol(if increase {
-            glyph::PLUS
+        .rounded(theme.radius(Radius::Control, scale))
+        .text_color(if enabled {
+            theme.colors.muted_text
         } else {
-            glyph::MINUS
-        }))
+            theme.colors.line_strong
+        })
+        .when(enabled, |button| {
+            button.cursor_pointer().hover(|style| {
+                style
+                    .bg(theme.colors.settings_control_hover)
+                    .text_color(theme.colors.text)
+            })
+        })
+        .child(icon(
+            if increase { Icon::Plus } else { Icon::Minus },
+            theme.px(14., scale),
+        ))
 }
 
 pub(crate) fn settings_stepper_value(theme: &Theme, scale: f32) -> Div {
@@ -212,12 +253,7 @@ pub(crate) fn settings_stepper_value(theme: &Theme, scale: f32) -> Div {
         .justify_center()
         .w(theme.px(56., scale))
         .h(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
-        .text_color(BONE)
-        // 값이 바뀌어도 숫자가 흔들리지 않게 폭이 같은 숫자를 쓴다.
-        .font_features(gpui::FontFeatures(std::sync::Arc::new(vec![(
-            "tnum".into(),
-            1,
-        )])))
+        .text_color(theme.colors.text)
 }
 
 /// 빼기, 값, 더하기를 한 면에 붙인다.
@@ -225,15 +261,16 @@ pub(crate) fn number_stepper(
     minus: impl IntoElement,
     value: impl IntoElement,
     plus: impl IntoElement,
+    theme: &Theme,
     scale: f32,
 ) -> Div {
     div()
         .flex()
         .items_center()
         .flex_shrink_0()
-        .rounded(radius(scale))
+        .rounded(theme.radius(Radius::Control, scale))
         .overflow_hidden()
-        .bg(SETTINGS_CONTROL)
+        .bg(theme.colors.settings_control)
         .child(minus)
         .child(value)
         .child(plus)
@@ -269,7 +306,7 @@ pub(crate) fn settings_key(face: KeyFace<'_>, clearable: bool, theme: &Theme, sc
             },
             scale,
         ))
-        .rounded(radius(scale))
+        .rounded(theme.radius(Radius::Key, scale))
         .border(border_width(scale))
         .border_color(gpui::transparent_black())
         .whitespace_nowrap();
@@ -289,21 +326,21 @@ pub(crate) fn settings_key(face: KeyFace<'_>, clearable: bool, theme: &Theme, sc
             .apply(key)
     };
     match face {
-        KeyFace::Key(Some(label)) => filled(key).child(caps(label, BONE)),
+        KeyFace::Key(Some(label)) => filled(key).child(caps(label, theme.colors.text)),
         KeyFace::Key(None) => filled(key)
-            .text_color(MUTED_TEXT)
+            .text_color(theme.colors.muted_text)
             .child(crate::copy::status::NONE),
         KeyFace::Recording { refused, pressed } => {
             let (border, background) = if refused {
-                (DANGER, SETTINGS_REFUSED)
+                (theme.colors.danger, theme.colors.settings_refused)
             } else {
-                (FOCUS_BORDER, SETTINGS_FOCUS)
+                (theme.colors.focus_border, theme.colors.settings_focus)
             };
             key.border_color(border)
                 .bg(background)
-                .text_color(BONE)
+                .text_color(theme.colors.text)
                 .child(match pressed {
-                    Some(label) => caps(label, DANGER_TEXT),
+                    Some(label) => caps(label, theme.colors.danger_text),
                     None => div().child(crate::copy::hotkey::PRESS),
                 })
         }
@@ -323,12 +360,12 @@ pub(crate) fn settings_key_clear(group: SharedString, theme: &Theme, scale: f32)
         .items_center()
         .justify_center()
         .w(theme.px(KEY_CLEAR_WIDTH, scale))
-        .rounded(radius(scale))
-        .text_size(theme.px(TEXT_MD, scale))
+        .rounded(theme.radius(Radius::Key, scale))
+        .text_size(theme.px(TEXT_SUB, scale))
         .text_color(gpui::transparent_black())
-        .group_hover(group, |style| style.text_color(MUTED_TEXT))
-        .hover(|style| style.text_color(BONE))
-        .child(super::controls::symbol(glyph::CLOSE))
+        .group_hover(group, |style| style.text_color(theme.colors.muted_text))
+        .hover(|style| style.text_color(theme.colors.text))
+        .child(icon(Icon::Close, theme.px(14., scale)))
 }
 
 pub(crate) fn settings_card(_theme: &Theme, _scale: f32) -> Div {
@@ -342,8 +379,8 @@ pub(crate) fn settings_box(theme: &Theme, scale: f32) -> Div {
         .px(theme.px(12., scale))
         .pt(theme.px(4., scale))
         .pb(theme.px(10., scale))
-        .rounded(radius(scale))
-        .bg(SETTINGS_BOX)
+        .rounded(theme.radius(Radius::Card, scale))
+        .bg(theme.colors.settings_box)
 }
 
 pub(crate) fn settings_card_row(theme: &Theme, scale: f32) -> Div {
@@ -374,14 +411,14 @@ pub(crate) fn settings_sub_rows(
         .ml(theme.px(4., scale))
         .pl(theme.px(16., scale))
         .border_l(border_width(scale))
-        .border_color(LINE_STRONG)
+        .border_color(theme.colors.line_strong)
 }
 
 /// 설정 화면의 구역 제목.
 pub(crate) fn settings_title(label: impl Into<SharedString>, theme: &Theme, scale: f32) -> Div {
     section_title(label, theme, scale)
         .text_size(theme.px(FONT_SIZE, scale))
-        .text_color(BONE)
+        .text_color(theme.colors.text)
 }
 
 /// 제목과 그 아래 줄로 된 한 구역. 줄 사이에 선을 긋지 않는다.
@@ -424,8 +461,12 @@ fn row_icon_button(
         .justify_center()
         .flex_shrink_0()
         .size(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
-        .rounded(radius(scale))
-        .text_color(if enabled { MUTED_TEXT } else { LINE_STRONG })
+        .rounded(theme.radius(Radius::Control, scale))
+        .text_color(if enabled {
+            theme.colors.muted_text
+        } else {
+            theme.colors.line_strong
+        })
         .when(enabled, |button| {
             button.hover(|style| style.bg(hover.0).text_color(hover.1))
         })
@@ -434,25 +475,43 @@ fn row_icon_button(
 
 /// 목록에서 한 줄을 지우는 휴지통 버튼.
 pub(crate) fn trash_button(enabled: bool, theme: &Theme, scale: f32) -> Div {
-    let icon = trash_icon(theme.px(16., scale));
-    row_icon_button(icon, enabled, (DANGER_BG, DANGER_TEXT), theme, scale)
+    let icon = icon(Icon::Trash, theme.px(16., scale));
+    row_icon_button(
+        icon,
+        enabled,
+        (theme.colors.danger_bg, theme.colors.danger_text),
+        theme,
+        scale,
+    )
 }
 
 /// 이름을 붙인 것의 메뉴를 여는 `⋯`.
 pub(crate) fn more_button(theme: &Theme, scale: f32) -> Div {
-    let icon = more_icon(theme.px(16., scale));
-    row_icon_button(icon, true, (SETTINGS_CONTROL_HOVER, BONE), theme, scale)
+    let icon = icon(Icon::More, theme.px(16., scale));
+    row_icon_button(
+        icon,
+        true,
+        (theme.colors.settings_control_hover, theme.colors.text),
+        theme,
+        scale,
+    )
 }
 
 /// 한 줄을 복사하는 버튼. 복사하면 그 자리에서 체크로 바뀐다.
 pub(crate) fn copy_button(copied: bool, enabled: bool, theme: &Theme, scale: f32) -> Div {
     let size = theme.px(16., scale);
     let icon = if copied {
-        notice_icon(NoticeLevel::Success, size)
+        notice_icon(NoticeLevel::Success, size, theme)
     } else {
-        copy_icon(size)
+        icon(Icon::Copy, size)
     };
-    row_icon_button(icon, enabled, (SETTINGS_CONTROL_HOVER, BONE), theme, scale)
+    row_icon_button(
+        icon,
+        enabled,
+        (theme.colors.settings_control_hover, theme.colors.text),
+        theme,
+        scale,
+    )
 }
 
 pub(crate) fn settings_single_row(theme: &Theme, scale: f32) -> Div {
@@ -465,8 +524,8 @@ pub(crate) fn settings_single_row(theme: &Theme, scale: f32) -> Div {
 
 fn settings_secondary_style(theme: &Theme, scale: f32) -> Div {
     div()
-        .text_color(MUTED_TEXT)
-        .text_size(theme.px(TEXT_MD, scale))
+        .text_color(theme.colors.muted_text)
+        .text_size(theme.px(TEXT_SUB, scale))
         .line_height(theme.px(16., scale))
 }
 
@@ -523,7 +582,7 @@ pub(crate) fn percent_slider(
         },
     );
     let press = set.clone();
-    let knob_half = theme.px(6., scale);
+    let knob_half = theme.px(7., scale);
     let slider = div()
         .flex()
         .items_center()
@@ -539,24 +598,24 @@ pub(crate) fn percent_slider(
                 .h(theme.px(4., scale))
                 .debug_selector(move || format!("settings-{id}-slider"))
                 .rounded_full()
-                .bg(LINE_STRONG)
+                .bg(theme.colors.line_strong)
                 .child(
                     div()
                         .h_full()
                         .w(gpui::relative(fraction))
                         .rounded_full()
-                        .bg(ACCENT),
+                        .bg(theme.colors.accent),
                 )
                 .child(
                     div()
                         .absolute()
                         .left(gpui::relative(fraction))
                         .ml(-knob_half)
-                        .top(theme.px(-4., scale))
+                        .top(theme.px(-5., scale))
                         .size(knob_half * 2.)
                         .debug_selector(move || format!("settings-{id}-thumb"))
-                        .rounded(radius(scale))
-                        .bg(ACCENT_TEXT),
+                        .rounded(theme.radius(Radius::Pill(knob_half * 2.), scale))
+                        .bg(theme.colors.accent_text),
                 ),
         )
         .on_children_prepainted(move |bounds, _, _| measured.set(bounds[0]))

@@ -163,6 +163,11 @@ fn short_notices_stay_inside_the_client_at_the_captured_cursor() {
             (180, 24),
             rect(-1100, 676, 180, 24),
         ),
+        (
+            PhysicalPoint { x: -950, y: 325 },
+            (180, 900),
+            rect(-950, 100, 180, 600),
+        ),
     ] {
         let mut queue = NoticeQueue::default();
         let id = queue.push(notice("info", NoticeLevel::Info), Some(cursor));
@@ -317,13 +322,10 @@ fn open_notice<'a>(
     width: u32,
 ) -> (&'a mut VisualTestContext, MeasuredSize, Clicks) {
     app.update(|cx| {
-        cx.set_global(exile_app::ui::theme::Theme {
-            font_family: "Malgun Gothic".into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        })
+        cx.set_global(exile_app::ui::theme::Theme::new(
+            "Malgun Gothic".into(),
+            &Default::default(),
+        ))
     });
     let mut queue = NoticeQueue::default();
     let id = queue.push(notice.clone(), None);
@@ -427,26 +429,55 @@ fn rendered_notice_reports_its_wrapped_physical_size() {
 }
 
 #[test]
-fn passive_notice_renders_detail_and_life_shrinks_after_first_show() {
+fn toast_uses_pill_only_for_single_line_notices() {
+    let mut card = notice("shortcut", NoticeLevel::Info).banner(7);
+    card.actions.push(NoticeAction::OpenRegexSettings);
+    for (item, radius) in [
+        (notice("short", NoticeLevel::Success), 18.),
+        (
+            UiNotice::new("break", "첫 줄\n다음 줄", NoticeLevel::Info),
+            12.,
+        ),
+        (
+            UiNotice::new("long", "긴 알림 ".repeat(12), NoticeLevel::Info),
+            12.,
+        ),
+        (notice("banner", NoticeLevel::Warning).banner(7), 12.),
+        (card, 12.),
+    ] {
+        let mut app = TestAppContext::single();
+        let (cx, measured, _) = open_notice(&mut app, &item, 240);
+        cx.simulate_scale_factor_change(1.);
+        cx.run_until_parked();
+        let (width, height) = measured.get().unwrap();
+        let corner = cx.update(|window, _| {
+            window
+                .painted_quads()
+                .into_iter()
+                .find(|q| q.bounds.size.width.0 == width as f32 && q.border_color.a > 0.)
+                .unwrap()
+                .corner_radii
+                .top_left
+                .0
+        });
+        assert_eq!(corner, radius, "{}", item.key);
+        match item.key.as_str() {
+            "short" => assert_eq!(height, 36),
+            "long" | "break" => {
+                assert!(cx.debug_bounds("notice-text").unwrap().size.height > px(19.))
+            }
+            "shortcut" => assert!(cx.debug_bounds("notice-body").is_some()),
+            "banner" => assert!(height > 36),
+            _ => unreachable!(),
+        }
+    }
+}
+
+#[test]
+fn passive_notice_keeps_detail_without_life_bar() {
     let notice = notice("guide", NoticeLevel::Info).with_detail("1막 | 현재 해안지대");
-    let mut queue = NoticeQueue::default();
-    let id = queue.push(notice.clone(), None);
-    let life = queue.life(id).unwrap();
     let mut app = TestAppContext::single();
-    app.update(|cx| {
-        cx.set_global(exile_app::ui::theme::Theme {
-            font_family: "Malgun Gothic".into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        })
-    });
-    let (_, cx) = app.add_window_view(|_, _| {
-        NoticeView::new(id, &notice, None, (440, 120), Rc::default()).with_life(life.clone())
-    });
-    cx.simulate_scale_factor_change(1.);
-    cx.run_until_parked();
+    let (cx, _, _) = open_notice(&mut app, &notice, 440);
     let title = cx.debug_bounds("notice-text").unwrap();
     let detail = cx
         .debug_bounds("notice-detail:1막 | 현재 해안지대")
@@ -457,18 +488,8 @@ fn passive_notice_renders_detail_and_life_shrinks_after_first_show() {
             .into_iter()
             .all(|selector| cx.debug_bounds(selector).is_none())
     );
-    let full = cx.debug_bounds("notice-life").unwrap();
-    let now = Instant::now();
-    queue.first_shown(id, now - Duration::from_secs(3));
-    assert_eq!(
-        life.get(),
-        Some((now - Duration::from_secs(3), Duration::from_secs(6)))
-    );
-    cx.update(|window, _| window.refresh());
-    cx.run_until_parked();
-    let partial = cx.debug_bounds("notice-life").unwrap();
-    assert_eq!(partial.left(), full.left());
-    assert!(partial.size.width > px(0.) && partial.size.width <= full.size.width * 0.5);
+    assert!(cx.debug_bounds("notice-life").is_none());
+    assert_eq!(cx.update(|window, cx| window.simulate_next_frame(cx)), 0);
 }
 
 #[test]
@@ -552,17 +573,15 @@ fn file_diagnostic_is_shown_once_per_appearance() {
 }
 
 #[test]
-fn toast_renders_level_rail_life_bar_and_icon_in_both_branches() {
-    use exile_app::ui::theme;
-
+fn toast_renders_level_icons_without_rail_or_life_bar() {
     let cases = [
-        (NoticeLevel::Success, "notice-icon:success", theme::POSITIVE),
-        (NoticeLevel::Info, "notice-icon:info", theme::LINE_STRONG),
-        (NoticeLevel::Warning, "notice-icon:warning", theme::WARNING),
-        (NoticeLevel::Error, "notice-icon:error", theme::DANGER),
+        (NoticeLevel::Success, "notice-icon:success"),
+        (NoticeLevel::Info, "notice-icon:info"),
+        (NoticeLevel::Warning, "notice-icon:warning"),
+        (NoticeLevel::Error, "notice-icon:error"),
     ];
     for interactive in [false, true] {
-        for (level, icon_selector, expected_rail) in cases {
+        for (level, icon_selector) in cases {
             let mut item = notice("level-check", level);
             if interactive {
                 item.actions = vec![
@@ -583,41 +602,8 @@ fn toast_renders_level_rail_life_bar_and_icon_in_both_branches() {
                 "{icon_selector} must have visible size"
             );
 
-            let rail_bounds = cx
-                .debug_bounds("notice-rail")
-                .expect("toast rail must render in both branches");
-            let rail_bg = cx.update(|window, _| {
-                let bounds = rail_bounds.scale(window.scale_factor());
-                window
-                    .painted_quads()
-                    .into_iter()
-                    .find(|quad| quad.bounds == bounds)
-                    .map(|quad| quad.background)
-            });
-            assert_eq!(
-                rail_bg,
-                Some(gpui::Background::from(expected_rail)),
-                "wrong rail color for {level:?} (interactive={interactive})"
-            );
-
-            if !interactive {
-                let life_bounds = cx
-                    .debug_bounds("notice-life")
-                    .expect("plain toast life bar");
-                let life_bg = cx.update(|window, _| {
-                    let bounds = life_bounds.scale(window.scale_factor());
-                    window
-                        .painted_quads()
-                        .into_iter()
-                        .find(|quad| quad.bounds == bounds)
-                        .map(|quad| quad.background)
-                });
-                assert_eq!(
-                    life_bg,
-                    Some(gpui::Background::from(expected_rail)),
-                    "wrong life bar color for {level:?}"
-                );
-            }
+            assert!(cx.debug_bounds("notice-rail").is_none());
+            assert!(cx.debug_bounds("notice-life").is_none());
         }
     }
 }

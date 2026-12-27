@@ -32,15 +32,7 @@ fn ko(pack: &DataPack, id: &str) -> String {
 }
 
 fn open(app: &mut TestAppContext, view: GemLinksView, height: f32) -> &mut VisualTestContext {
-    app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: theme::FONT_FAMILY.into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        })
-    });
+    app.update(|cx| cx.set_global(Theme::new(theme::FONT_FAMILY.into(), &Default::default())));
     let (_, cx) = app.add_window_view(|_, _| view);
     cx.simulate_resize(size(px(400.), px(height)));
     cx.run_until_parked();
@@ -369,15 +361,7 @@ fn step_set_moves_one_set_clamps_and_resets_body_scroll() {
         .with_max_height(300);
     let seen = view.seen();
     let mut app = TestAppContext::single();
-    app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: theme::FONT_FAMILY.into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        })
-    });
+    app.update(|cx| cx.set_global(Theme::new(theme::FONT_FAMILY.into(), &Default::default())));
     let (view, cx) = app.add_window_view(|_, _| view);
     cx.simulate_resize(size(px(400.), px(300.)));
     cx.run_until_parked();
@@ -458,15 +442,7 @@ fn max_height_shrinks_and_grows_at_a_fixed_width_and_keeps_the_last_row_reachabl
         .with_width(400)
         .with_max_height(600);
     let mut app = TestAppContext::single();
-    app.update(|cx| {
-        cx.set_global(Theme {
-            font_family: theme::FONT_FAMILY.into(),
-            font_size: 14,
-            overlay_opacity: 100,
-            overlay_opacities: Default::default(),
-            overlay_font_sizes: Default::default(),
-        })
-    });
+    app.update(|cx| cx.set_global(Theme::new(theme::FONT_FAMILY.into(), &Default::default())));
     let (view, cx) = app.add_window_view(|_, _| view);
     let fit = |cx: &mut VisualTestContext, height: f32| {
         view.update(cx, |view, cx| view.set_max_height(Some(height as u32), cx));
@@ -580,7 +556,9 @@ fn each_gem_starts_with_a_dot_in_its_color() {
     );
     for id in [ORB_OF_STORMS, POWER_CHARGE, ARCANE_SURGE, FLAME_DASH] {
         let name = ko(&pack, id);
-        let color = theme::span_color(SpanKind::Gem(pack.gems[&GemId::from(id)].color));
+        let color = cx
+            .read(|cx| cx.global::<Theme>().clone())
+            .span_color(SpanKind::Gem(pack.gems[&GemId::from(id)].color));
         let dot = part(cx, "dot", &name).unwrap_or_else(|| panic!("{name} 점"));
         let row = gem_row(cx, &name);
         assert!(
@@ -617,7 +595,10 @@ fn one_line_joins_every_gem_of_a_group() {
     assert_eq!(segments.last().unwrap().bottom(), dots[3].center().y);
     for segment in &segments {
         assert_eq!(segment.left(), x);
-        assert!(paints(cx, *segment, theme::LINE), "{segment:?}");
+        assert!(
+            paints(cx, *segment, theme::Palette::of(Default::default()).line),
+            "{segment:?}"
+        );
     }
     for pair in segments.windows(2) {
         assert!(pair[0].bottom() >= pair[1].top(), "{pair:?}");
@@ -627,7 +608,11 @@ fn one_line_joins_every_gem_of_a_group() {
         let branch = part(cx, "branch", &names[index]).expect("가지");
         assert_eq!(branch.left(), x);
         assert_eq!(branch.right(), dots[index].left());
-        assert!(paints(cx, branch, theme::LINE));
+        assert!(paints(
+            cx,
+            branch,
+            theme::Palette::of(Default::default()).line
+        ));
     }
     assert!(part(cx, "branch", &names[3]).is_none());
     assert_eq!(dots[3].left(), dots[0].left());
@@ -669,11 +654,14 @@ fn the_searched_gem_is_filled_without_a_green_bar() {
         600.,
     );
     let row = gem_row(cx, &ko(&pack, ARCANE_SURGE));
-    assert!(paints(cx, row, theme::FILL_STRONG));
+    let theme = cx.read(|cx| {
+        cx.global::<Theme>()
+            .for_overlay(exile_core::settings::OverlayKind::ItemMenu)
+    });
+    assert!(paints(cx, row, theme.tint(theme.colors.text, 0.09)));
     assert!(
-        quads_at(cx, row)
-            .iter()
-            .all(|&(_, border)| border != gpui::Hsla::from(theme::ACCENT))
+        quads_at(cx, row).iter().all(|&(_, border)| border
+            != gpui::Hsla::from(theme::Palette::of(Default::default()).accent))
     );
 }
 
@@ -688,9 +676,7 @@ fn a_line_separates_the_set_tabs_from_the_gems() {
         600.,
     );
     let tabs = cx.debug_bounds("gem-links-sets").unwrap();
-    assert!(
-        quads_at(cx, tabs)
-            .iter()
-            .any(|&(_, border)| border == gpui::Hsla::from(theme::LINE))
-    );
+    assert!(quads_at(cx, tabs).iter().any(
+        |&(_, border)| border == gpui::Hsla::from(theme::Palette::of(Default::default()).line)
+    ));
 }

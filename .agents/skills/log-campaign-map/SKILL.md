@@ -5,7 +5,9 @@ description: "Check Exile-GPUI log framing, campaign timing, and map-run identit
 
 # Log, Campaign Timer, and Map Tracker
 
-기준 커밋은 `59d55676`이다. 다시 동기화할 때는 `/maintain-formal-verification-skill`로 Rust 전이를 먼저 확인한다.
+기준 커밋은 `7bdb5598`이다. 다시 동기화할 때는 `/maintain-formal-verification-skill`로 Rust 전이를 먼저 확인한다.
+
+가이드의 포인터 진입과 이탈은 다시 그리기만 요청한다. 로그 줄 분리, 캠페인 시간 계산, 맵 식별과 일시 정지 중 쌓인 사건의 재생 순서는 같다.
 
 ## Run
 

@@ -138,7 +138,9 @@ impl SettingsWindow {
                 .as_deref()
                 .map(|error| PageMessage::ShortcutError(text(error))),
         );
-        self.section_messages(&mut messages, cx);
+        if !self.is_finding(cx) {
+            self.section_messages(&mut messages, cx);
+        }
         messages.into_iter().min_by_key(PageMessage::rank)
     }
 
@@ -291,11 +293,12 @@ impl SettingsWindow {
     pub(super) fn render_message_band(
         &self,
         message: PageMessage,
+        above_search_footer: bool,
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
         let theme = cx.global::<Theme>();
-        let left = if self.section.get() == SettingsSection::SearchStrings {
+        let left = if above_search_footer {
             theme.px(
                 SEARCH_PAGE_PADDING + SEARCH_TREE_WIDTH + SEARCH_COLUMN_GAP,
                 scale,
@@ -311,15 +314,22 @@ impl SettingsWindow {
                 ..
             }
         );
+        let round_band = |band: Div| {
+            if above_search_footer {
+                band.rounded_none()
+            } else {
+                band.rounded_b(theme.radius(theme::Radius::Window, scale))
+            }
+        };
         let content = self.render_page_message(message, scale, cx);
         let measured = self.message_band_height.clone();
         let view = cx.weak_entity();
-        div()
+        round_band(div())
             .absolute()
             .left(left)
             .right_0()
             .bottom_0()
-            .bg(theme::BACKGROUND)
+            .bg(theme.colors.settings_chrome)
             .block_mouse_except_scroll()
             .debug_selector(|| "settings-message-band".into())
             .when(!is_close_warning, |band| {
@@ -338,7 +348,7 @@ impl SettingsWindow {
                     });
                 }
             })
-            .child(content)
+            .child(round_band(content))
             .when(needs_hold_tracker, |band| {
                 band.child(widgets::hold_tracker(Self::CONDITIONS_HOLD, cx))
             })
@@ -497,6 +507,7 @@ impl SettingsWindow {
                             enabled: writable,
                         },
                         Self::CONDITIONS_HOLD,
+                        theme,
                         scale,
                         cx,
                     )

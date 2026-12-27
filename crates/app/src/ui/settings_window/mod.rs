@@ -43,17 +43,20 @@ mod context_menu;
 #[path = "../settings_edit/mod.rs"]
 mod editing;
 mod feature_sections;
-mod font_modal;
+mod finder;
+mod finder_routes;
+mod font_list;
 mod frame;
+mod home;
 mod layers;
 mod map_notes;
 mod messages;
 mod note_editor;
 mod page_hold;
 mod persistence;
+mod preview;
 mod qol;
 mod quick_note_form;
-mod section_icon;
 mod sections;
 mod timer_list;
 mod undo;
@@ -63,6 +66,7 @@ pub(in crate::ui) use editing::setting_label;
 
 pub const LOOKAHEAD_HELP: &str = "다음 몇 페이지까지 새로 들어간 지역을 찾을지 정합니다. 현재 지역이 이어지는 페이지는 세지 않습니다. 마을은 바로 다음 페이지나 현재 지역이 끝난 직후의 페이지에서만 찾습니다. 0이면 자동 진행을 끕니다.";
 use editing::{PresetDraft, PresetKind, SearchEdits, SettingsEdits};
+use finder::Finder;
 use persistence::{Commit, SearchSaveMode};
 
 #[derive(Clone, Copy)]
@@ -207,16 +211,16 @@ impl SettingsSection {
             .find(|section| section.token() == token)
     }
 
-    /// 왼쪽 목록에 놓을지. 맵 이벤트 알림은 PoE1에만 있다.
+    /// 홈과 설정 찾기에 표시할 화면. 맵 이벤트 알림은 PoE1에만 있다.
     fn shown_in(self, game: Game) -> bool {
         self != Self::MapEvents || game == Game::Poe1
     }
 
     fn label(self, game: Game) -> &'static str {
         match self {
-            Self::General => "일반",
-            Self::Hotkeys => "단축키",
-            Self::Advanced => "고급",
+            Self::General => "홈",
+            Self::Hotkeys => "모든 단축키",
+            Self::Advanced => "고급 설정",
             Self::Guide => feature::ACT_GUIDE,
             Self::MapInfo => feature::MAP_INFO,
             Self::MapTracker => feature::MAP_TRACKER,
@@ -294,6 +298,7 @@ struct UpdateStatus {
 
 /// 설정 창이 받은 키 입력. GPUI는 CapsLock을 키 누름이 아니라 잠금 상태 변화로만 알린다
 /// (고정 `gpui_windows/src/events.rs`의 `handle_key_event`, `VK_CAPITAL`).
+#[derive(Clone, Copy)]
 pub enum LocalKey<'a> {
     Down {
         keystroke: &'a Keystroke,
@@ -389,6 +394,8 @@ enum SizeBlur {
 
 pub struct SettingsWindow {
     focus_handle: FocusHandle,
+    finder: Finder,
+    reveal: Option<(finder_routes::RevealTarget, gpui::ScrollAnchor)>,
     rendered_text_input: Option<Entity<TextInput>>,
     settings: Entity<SettingsStore>,
     session: Entity<SessionModel>,
@@ -415,7 +422,7 @@ pub struct SettingsWindow {
     filtered_fonts: Vec<usize>,
     font_query: String,
     input: Entity<TextInput>,
-    font_modal: bool,
+    font_list_open: bool,
     /// 지금 글꼴의 모든 지역화 이름. 목록에는 그중 하나만 있다.
     current_font_names: Vec<String>,
     font_error: bool,
@@ -453,7 +460,7 @@ pub struct SettingsWindow {
     content_scroll: ScrollHandle,
     size_steps: [Rc<Cell<Bounds<Pixels>>>; 2],
     size_anchor: Option<SizeAnchor>,
-    nav_scroll: ScrollHandle,
+    home_scroll_y: Pixels,
     font_list: UniformListScrollHandle,
     edits: SettingsEdits,
     search: SearchEdits,
@@ -580,9 +587,13 @@ impl SettingsWindow {
         let search = SearchEdits::new(window, cx);
         let focus_handle = cx.focus_handle();
         let subscriptions = vec![
-            cx.subscribe(&input, |this, _, event: &TextInputEvent, cx| match event {
-                TextInputEvent::Submit => this.apply_typed(cx),
-            }),
+            cx.subscribe_in(
+                &input,
+                window,
+                |this, _, event: &TextInputEvent, window, cx| match event {
+                    TextInputEvent::Submit => this.apply_typed(window, cx),
+                },
+            ),
             cx.observe(&input, |this, input, cx| {
                 this.disarm_close(cx);
                 let text = input.read(cx).text().to_owned();
@@ -714,6 +725,12 @@ impl SettingsWindow {
         let mut fonts: Vec<SharedString> = fonts.into_iter().map(SharedString::from).collect();
         fonts.sort_unstable();
         fonts.dedup();
+        if let Some(index) = fonts
+            .iter()
+            .position(|name| name.eq_ignore_ascii_case(super::fonts::BUNDLED_FAMILY))
+        {
+            fonts[..=index].rotate_right(1);
+        }
         let font_search_keys = fonts.iter().map(|font| font.to_lowercase()).collect();
         let filtered_fonts = (0..fonts.len()).collect();
         let view = cx.weak_entity();
@@ -745,6 +762,8 @@ impl SettingsWindow {
             page_hold: Default::default(),
             page_hold_scroll_y: gpui::px(0.),
             focus_handle,
+            finder: Finder::new(window, cx),
+            reveal: None,
             rendered_text_input: None,
             character,
             character_modal: None,
@@ -768,7 +787,7 @@ impl SettingsWindow {
             filtered_fonts,
             font_query: String::new(),
             input,
-            font_modal: false,
+            font_list_open: false,
             current_font_names: Vec::new(),
             font_error: false,
             size_input,
@@ -791,7 +810,7 @@ impl SettingsWindow {
             content_scroll: ScrollHandle::new(),
             size_steps: Default::default(),
             size_anchor: None,
-            nav_scroll: ScrollHandle::new(),
+            home_scroll_y: gpui::px(0.),
             font_list: UniformListScrollHandle::new(),
             edits,
             search,
@@ -985,7 +1004,11 @@ impl SettingsWindow {
 
     // 설정 적용으로 저장되지 않는 입력은 먼저 해당 화면에서 마무리한다.
     fn has_separate_drafts(&self, cx: &App) -> bool {
-        self.settings.read(cx).search_failed.is_some() || self.has_typed_drafts(cx)
+        let finder = self.finder.input.read(cx);
+        finder.is_composing()
+            || finder.is_pasting()
+            || self.settings.read(cx).search_failed.is_some()
+            || self.has_typed_drafts(cx)
     }
 
     /// 재시작하면 사라지는 글이 있거나, 붙여넣기와 한글 조합처럼 아직 칸에 들어가지 않은 글이 있다.
@@ -1061,7 +1084,7 @@ impl SettingsWindow {
 
     pub fn content_size(font_size: u8) -> (u32, u32) {
         let scaled = |base: u32| (base * u32::from(font_size)).div_ceil(14);
-        (scaled(780), scaled(620))
+        (scaled(780), scaled(680))
     }
 
     fn finish_size_press(&mut self, window: &Window, cx: &mut Context<Self>) {

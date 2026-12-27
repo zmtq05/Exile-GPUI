@@ -200,7 +200,7 @@ fn settings_secondary_keeps_korean_words_whole_at_narrow_width() {
     let mut app = TestAppContext::single();
     let cx = open_probe(&mut app, |window, theme| {
         let scale = window.scale_factor();
-        let w = mid_word_trap_width(theme::TEXT_MD, window, theme);
+        let w = mid_word_trap_width(theme::TEXT_SUB, window, theme);
         div()
             .w(w)
             .child(settings_secondary(SAMPLE, theme, scale).debug_selector(|| "probe".into()))
@@ -264,7 +264,7 @@ fn warning_banner_keeps_korean_words_whole_at_narrow_width() {
     let mut app = TestAppContext::single();
     let cx = open_probe(&mut app, |window, theme| {
         let scale = window.scale_factor();
-        let text_w = mid_word_trap_width(theme::TEXT_MD, window, theme);
+        let text_w = mid_word_trap_width(theme::TEXT_SUB, window, theme);
         // warning_banner: px(8) * 2 + border(1) * 2
         let box_w = text_w + theme.px(16., scale) + theme::border_width(scale) * 2.;
         div()
@@ -292,7 +292,7 @@ fn empty_state_and_hint_keep_korean_words_whole_without_leaking_joiner_into_sele
     let cx = open_probe(&mut app, |window, theme| {
         let scale = window.scale_factor();
         let main_w = mid_word_trap_width(theme::FONT_SIZE, window, theme);
-        let hint_w = mid_word_trap_width(theme::TEXT_SM, window, theme);
+        let hint_w = mid_word_trap_width(theme::TEXT_SUB, window, theme);
         div()
             .flex()
             .flex_col()
