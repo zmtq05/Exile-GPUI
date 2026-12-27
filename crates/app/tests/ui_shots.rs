@@ -2383,17 +2383,14 @@ impl Gallery {
             "rendered image is blank"
         );
         if name.starts_with("startup-") {
-            let corners = [
-                (0, 0),
-                (width - 1, 0),
-                (0, height - 1),
-                (width - 1, height - 1),
-            ];
-            ensure!(
-                corners.into_iter().all(|point| image[point][3] == 0)
-                    && image[(width / 2, height / 2)][3] == 255,
-                "시작 창은 모서리 바깥만 투명해야 합니다"
-            );
+            // WindowsShotRenderer는 투명한 창을, Linux의 WgpuHeadlessRenderer는 검은 바탕을 쓴다.
+            // https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui_wgpu/src/wgpu_renderer.rs#L2378
+            let clear = if cfg!(windows) {
+                image::Rgba([0; 4])
+            } else {
+                image::Rgba([0, 0, 0, 255])
+            };
+            check_startup_pixels(&image, clear)?;
         }
         let path = self.out.join(format!("{name}.png"));
         let output = path.clone();
@@ -2405,6 +2402,48 @@ impl Gallery {
             })
             .await?;
         Ok(path)
+    }
+}
+
+fn check_startup_pixels(image: &image::RgbaImage, clear: image::Rgba<u8>) -> Result<()> {
+    let (width, height) = image.dimensions();
+    let corners = [
+        (0, 0),
+        (width - 1, 0),
+        (0, height - 1),
+        (width - 1, height - 1),
+    ];
+    for point in corners {
+        let pixel = image[point];
+        ensure!(
+            pixel == clear,
+            "시작 창 모서리 {point:?}의 색이 {pixel:?}입니다. 기대한 바탕색은 {clear:?}입니다"
+        );
+    }
+    let center = image[(width / 2, height / 2)];
+    ensure!(
+        center[3] == 255 && center != clear,
+        "시작 창 가운데가 불투명한 패널 색이어야 합니다. 실제 색은 {center:?}입니다"
+    );
+    Ok(())
+}
+
+#[test]
+fn startup_panel_leaves_the_renderers_clear_color_outside_its_corners() {
+    let panel = image::Rgba([8, 9, 11, 255]);
+    for clear in [image::Rgba([0; 4]), image::Rgba([0, 0, 0, 255])] {
+        let mut shot = image::RgbaImage::from_pixel(5, 3, clear);
+        shot[(2, 1)] = panel;
+        check_startup_pixels(&shot, clear).unwrap();
+        for point in [(0, 0), (4, 0), (0, 2), (4, 2)] {
+            shot[point] = panel;
+            assert!(check_startup_pixels(&shot, clear).is_err());
+            shot[point] = clear;
+        }
+        shot[(2, 1)] = clear;
+        assert!(check_startup_pixels(&shot, clear).is_err());
+        shot[(2, 1)] = image::Rgba([8, 9, 11, 128]);
+        assert!(check_startup_pixels(&shot, clear).is_err());
     }
 }
 
