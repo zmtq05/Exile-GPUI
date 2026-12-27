@@ -47,7 +47,8 @@ impl SettingsWindow {
             input.update(cx, |input, cx| input.unmark_text(window, cx));
         }
         if event.button == gpui::MouseButton::Left {
-            if self.feature_switch_focus.is_focused(window) {
+            if self.feature_switch_focus.is_focused(window) || self.focused_switch(window).is_some()
+            {
                 window.focus(&self.focus_handle, cx);
             }
             self.size_blur = super::SizeBlur::Pressed;
@@ -281,7 +282,7 @@ impl SettingsWindow {
         };
         if let Some(modifiers) = tab {
             self.disarm_close(cx);
-            // 주 스위치와 단축키 칸 사이를 옮긴다. Ctrl·Alt·Win과 함께 누른 Tab은 넘기고, 위에 뜬 것이 있으면
+            // 스위치와 단축키 칸 사이를 옮긴다. Ctrl·Alt·Win과 함께 누른 Tab은 넘기고, 위에 뜬 것이 있으면
             // 그 뒤의 칸으로 가지 않는다.
             if self.top_layer().is_some() {
                 return;
@@ -297,8 +298,68 @@ impl SettingsWindow {
             if self.feature_switch_focus.is_focused(window) {
                 self.content_scroll.set_offset(point(px(0.), px(0.)));
                 window.refresh();
+            } else if let Some(bounds) = self.focused_switch(window) {
+                let viewport = self.content_scroll.bounds();
+                let margin = cx.global::<Theme>().px(6., window.scale_factor());
+                let shift = (viewport.top() + margin - bounds.top()).max(px(0.))
+                    + (viewport.bottom() - margin - bounds.bottom()).min(px(0.));
+                if shift != px(0.) {
+                    self.content_scroll
+                        .set_offset(self.content_scroll.offset() + point(px(0.), shift));
+                    window.refresh();
+                }
             }
         }
+    }
+
+    fn focused_switch(&self, window: &Window) -> Option<gpui::Bounds<gpui::Pixels>> {
+        self.switch_focus
+            .borrow()
+            .values()
+            .find(|slot| slot.handle.is_focused(window))
+            .map(|slot| slot.bounds.get())
+    }
+
+    /// 홈과 세부 옵션은 같은 화면에 여러 개가 있어 스위치별로 초점과 위치를 둔다.
+    pub(super) fn option_switch(
+        &self,
+        button: gpui::Stateful<gpui::Div>,
+        label: &'static str,
+        checked: bool,
+        enabled: bool,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let theme = cx.global::<Theme>();
+        let border = theme::border_width(scale);
+        let inset = theme.px(4., scale);
+        let color = theme.colors.focus_border;
+        button
+            .role(gpui::Role::Switch)
+            .aria_label(label)
+            .aria_toggled(checked.into())
+            .when(enabled, |button| {
+                let id = gpui::Element::id(&button).expect("스위치 단추의 ID");
+                let mut switches = self.switch_focus.borrow_mut();
+                let slot = switches.entry(id).or_insert_with(|| super::SwitchFocus {
+                    handle: cx.focus_handle().tab_stop(true),
+                    bounds: Default::default(),
+                });
+                let bounds = slot.bounds.clone();
+                button
+                    .track_focus(&slot.handle)
+                    .rounded(theme.radius(theme::Radius::Control, scale))
+                    .px(inset)
+                    .mx(-(inset + border))
+                    .border(border)
+                    .border_color(gpui::transparent_black())
+                    .focus_visible(move |style| style.border_color(color))
+                    .child(
+                        canvas(move |area, _, _| bounds.set(area), |_, (), _, _| {})
+                            .absolute()
+                            .inset_0(),
+                    )
+            })
     }
 
     fn navigation_button(

@@ -286,3 +286,83 @@ fn tab_reveals_an_offscreen_feature_switch() {
     o.cx.run_until_parked();
     assert_eq!(o.cx.debug_bounds(id), Some(before));
 }
+
+fn assert_switch_focus(o: &mut Opened, id: &'static str) {
+    o.cx.run_until_parked();
+    let switch = o.cx.debug_bounds(id).expect(id);
+    o.cx.update(|window, cx| {
+        let focus = gpui::Hsla::from(cx.global::<Theme>().colors.focus_border);
+        assert!(
+            switch.top() >= px(0.) && switch.bottom() <= window.viewport_size().height,
+            "{id}"
+        );
+        assert!(
+            window.painted_quads().iter().any(|quad| {
+                quad.bounds == switch.scale(window.scale_factor()) && quad.border_color == focus
+            }),
+            "{id}에 초점 표시가 없습니다"
+        );
+    });
+}
+
+fn press_space(o: &mut Opened) {
+    o.cx.simulate_keystrokes("space");
+    o.cx.simulate_event(gpui::KeyUpEvent {
+        keystroke: key("space"),
+    });
+    o.cx.run_until_parked();
+}
+
+#[test]
+fn settings_switch_home_tab_reveals_and_toggles_without_opening_the_page() {
+    let (mut o, _dir, path) = open_pending("[map_info]\nenabled = false\n");
+    o.cx.simulate_resize(size(px(440.), px(320.)));
+    o.cx.run_until_parked();
+    o.cx.simulate_keystrokes("tab");
+    assert_switch_focus(&mut o, "settings-guide-enabled");
+    o.cx.simulate_keystrokes("tab");
+    assert_switch_focus(&mut o, "settings-map_info-enabled");
+    press_space(&mut o);
+    assert!(o.shows("settings-home-tiles"));
+    assert!(!o.shows("settings-section-map-info-off"));
+    assert!(
+        Settings::parse(&path, &std::fs::read_to_string(&path).unwrap())
+            .unwrap()
+            .map_info
+            .enabled
+    );
+    o.cx.simulate_keystrokes("shift-tab");
+    assert_switch_focus(&mut o, "settings-guide-enabled");
+}
+
+#[test]
+fn settings_switch_detail_space_saves_and_tab_skips_disabled_children() {
+    let (mut o, _dir, path) = open_pending_on(
+        "[map_events]\nenabled = true\nhideout = true\ninfamous = true\n",
+        SettingsSection::MapEvents,
+    );
+    o.cx.simulate_keystrokes("tab tab");
+    assert_switch_focus(&mut o, "settings-hideout");
+    press_space(&mut o);
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(!saved.map_events.hideout);
+    assert!(saved.map_events.enabled);
+    o.cx.simulate_keystrokes("tab");
+    assert_switch_focus(&mut o, "settings-infamous");
+    o.cx.simulate_keystrokes("shift-tab");
+    assert_switch_focus(&mut o, "settings-hideout");
+}
+
+#[test]
+fn settings_switch_off_page_only_exposes_the_main_switch() {
+    let (mut o, _dir, _) = open_pending_on(
+        "[map_events]\nenabled = false\nhideout = true\n",
+        SettingsSection::MapEvents,
+    );
+    o.cx.simulate_keystrokes("tab tab");
+    assert_switch_focus(&mut o, "settings-map_events-enabled");
+    press_space(&mut o);
+    assert!(o.shows("settings-switch-state:켬"));
+    o.cx.simulate_keystrokes("tab");
+    assert_switch_focus(&mut o, "settings-hideout");
+}

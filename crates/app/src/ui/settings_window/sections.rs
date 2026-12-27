@@ -888,24 +888,25 @@ impl SettingsWindow {
         } else {
             format!("{seconds}초")
         };
-        let toggle = |checked, id: &'static str, toggle: fn(&mut Self, &mut Context<Self>)| {
-            Self::bind_button(
-                widgets::settings_toggle(checked, theme, scale).debug_selector(move || id.into()),
-                id,
-                true,
-                ButtonPress::Action,
-                cx,
-                toggle,
-            )
-        };
-        let toggle_row = |field, label, checked, id, action| {
-            let row = widgets::settings_card_row(theme, scale).child(
-                widgets::settings_single_row(theme, scale)
-                    .child(label)
-                    .child(toggle(checked, id, action)),
-            );
-            self.live_row(field, row)
-        };
+        let ready = !self.feature_is_off(SettingsSection::Guide) && !self.is_applying(cx);
+        let toggle_row =
+            |field, label, checked, id: &'static str, action: fn(&mut Self, &mut Context<Self>)| {
+                let switch = Self::bind_button(
+                    widgets::settings_toggle(checked, theme, scale)
+                        .debug_selector(move || id.into()),
+                    id,
+                    ready,
+                    ButtonPress::Action,
+                    cx,
+                    action,
+                );
+                let row = widgets::settings_card_row(theme, scale).child(
+                    widgets::settings_single_row(theme, scale)
+                        .child(label)
+                        .child(self.option_switch(switch, label, checked, ready, scale, cx)),
+                );
+                self.live_row(field, row)
+            };
         let step = |delta, enabled, id| {
             Self::step_button(delta, enabled, id, Self::step_guide_fade_seconds, scale, cx)
         };

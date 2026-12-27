@@ -572,7 +572,7 @@ impl SettingsWindow {
         let checked = key.flag(self.edits.pending.pending());
         let state = if checked { status::ON } else { status::OFF };
         let focus = theme.colors.focus_border;
-        self.switch(key, true, scale, cx)
+        self.bind_switch(key, !self.is_applying(cx), scale, cx)
             .role(gpui::Role::Switch)
             .aria_label(self.section.get().label(self.game()))
             .aria_toggled(checked.into())
@@ -597,7 +597,6 @@ impl SettingsWindow {
             )
     }
 
-    /// 켜고 끄는 스위치만. 기능 화면에서는 제목 줄에서 상태 문구를 덧붙인다.
     pub(in crate::ui::settings_window) fn switch(
         &self,
         key: SettingKey,
@@ -605,8 +604,25 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> gpui::Stateful<Div> {
+        let ready = enabled && !self.is_applying(cx) && !self.feature_is_off(self.section.get());
+        self.option_switch(
+            self.bind_switch(key, ready, scale, cx),
+            key.label(self.game()),
+            key.flag(self.edits.pending.pending()),
+            ready,
+            scale,
+            cx,
+        )
+    }
+
+    fn bind_switch(
+        &self,
+        key: SettingKey,
+        ready: bool,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         let theme = cx.global::<Theme>();
-        let ready = enabled && !self.is_applying(cx);
         let checked = key.flag(self.edits.pending.pending());
         Self::bind_button(
             widgets::settings_toggle(checked, theme, scale).debug_selector(move || {

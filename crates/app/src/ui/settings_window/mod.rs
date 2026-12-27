@@ -1,5 +1,12 @@
 use futures::lock::Mutex;
-use std::{cell::Cell, io, path::PathBuf, rc::Rc, sync::Arc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    io,
+    path::PathBuf,
+    rc::Rc,
+    sync::Arc,
+};
 
 use exile_core::{
     datapack::DataPack,
@@ -398,9 +405,15 @@ enum SizeBlur {
     ApplyOnRelease,
 }
 
+struct SwitchFocus {
+    handle: FocusHandle,
+    bounds: Rc<Cell<Bounds<Pixels>>>,
+}
+
 pub struct SettingsWindow {
     focus_handle: FocusHandle,
     feature_switch_focus: FocusHandle,
+    switch_focus: RefCell<HashMap<gpui::ElementId, SwitchFocus>>,
     finder: Finder,
     reveal: Option<(finder_routes::RevealTarget, gpui::ScrollAnchor)>,
     rendered_text_input: Option<Entity<TextInput>>,
@@ -770,6 +783,7 @@ impl SettingsWindow {
             page_hold_scroll_y: gpui::px(0.),
             focus_handle,
             feature_switch_focus: cx.focus_handle().tab_stop(true),
+            switch_focus: RefCell::default(),
             finder: Finder::new(window, cx),
             reveal: None,
             rendered_text_input: None,

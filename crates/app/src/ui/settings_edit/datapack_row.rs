@@ -38,25 +38,22 @@ struct UpdateRow {
 impl SettingsWindow {
     pub(super) fn datapack_auto_restart_row(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        let toggle =
-            widgets::settings_toggle(self.live(cx).app.datapack_auto_restart, theme, scale)
-                .debug_selector(|| "settings-datapack-auto-restart".into())
-                .pressable(
-                    "settings-datapack-auto-restart",
-                    true,
-                    cx.listener(|this, _, _, cx| {
-                        this.toggle_datapack_auto_restart(cx);
-                    }),
-                );
+        let label = "업데이트 자동 재시작";
+        let checked = self.live(cx).app.datapack_auto_restart;
+        let ready = !self.is_applying(cx);
+        let toggle = widgets::settings_toggle(checked, theme, scale)
+            .debug_selector(|| "settings-datapack-auto-restart".into())
+            .pressable(
+                "settings-datapack-auto-restart",
+                ready,
+                cx.listener(|this, _, _, cx| {
+                    this.toggle_datapack_auto_restart(cx);
+                }),
+            );
         let row = widgets::settings_card_row(theme, scale).child(
             widgets::settings_single_row(theme, scale)
-                .child(self.setting_label(
-                    "업데이트 자동 재시작",
-                    Some(AUTO_RESTART_HELP),
-                    theme,
-                    scale,
-                ))
-                .child(toggle),
+                .child(self.setting_label(label, Some(AUTO_RESTART_HELP), theme, scale))
+                .child(self.option_switch(toggle, label, checked, ready, scale, cx)),
         );
         self.live_row(FinderLive::AutoRestart, row)
     }
