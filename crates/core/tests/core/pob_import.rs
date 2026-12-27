@@ -1675,6 +1675,54 @@ fn poe1_skill_sets_pair_with_trees_like_pob_loadouts() {
 }
 
 #[test]
+fn poe1_level_notices_keep_set_order_and_use_hidden_trees_only_once() {
+    let mut pob = xml::parse_xml(&fixture("fixed_build.xml"), &tree_pack()).unwrap();
+    pob.specs.truncate(4);
+    pob.skill_sets.truncate(3);
+    pob.specs[1].title = "First {a}".into();
+    pob.specs[2].title = "Variant {b}".into();
+    pob.skill_sets[0].title = "Both {a,b}".into();
+    pob.skill_sets[1].title = "Second {b}".into();
+    pob.skill_sets[2].title = "First {a}".into();
+    let hidden = [false; 4];
+    assert_eq!(pob.skill_set_start_level(&pob.skill_sets[1]), None);
+    let notices = pob.level_milestones(12, &hidden, &[]);
+    assert!(notices.trees.is_empty());
+    assert_eq!(notices.skill_sets, [(0, "Both {a,b}"), (2, "First {a}")]);
+
+    pob.specs[2].start_level = Some(12);
+    let all = pob.level_milestones(12, &hidden, &[false]);
+    assert_eq!(
+        all.skill_sets,
+        [(0, "Both {a,b}"), (1, "Second {b}"), (2, "First {a}")]
+    );
+    let trees_only = pob.level_milestones(12, &[], &[false; 3]);
+    assert_eq!(trees_only.trees, [(1, "First {a}"), (2, "Variant {b}")]);
+    assert!(trees_only.skill_sets.is_empty());
+}
+
+#[test]
+fn poe1_link_selection_uses_the_latest_reached_start_even_for_reused_sets() {
+    let mut pob = xml::parse_xml(&fixture("fixed_build.xml"), &tree_pack()).unwrap();
+    pob.specs.truncate(4);
+    pob.skill_sets.truncate(2);
+    pob.specs[1].title = "First {a}".into();
+    pob.specs[3].title = "Later {b}".into();
+    pob.skill_sets[0].title = "Both {a,b}".into();
+    pob.skill_sets[1].title = "Also {a}".into();
+    let set = &pob.skill_sets[0];
+    assert_eq!(pob.skill_set_start_level(set), Some(12));
+    assert_eq!(pob.skill_set_start_at(set, 1), Some(12));
+    assert_eq!(pob.skill_set_start_at(set, 34), Some(34));
+    assert_eq!(
+        [1, 12, 33, 34].map(|level| pob.skill_set_for_level(level, &[])),
+        [None, Some(1), Some(1), Some(0)]
+    );
+    assert_eq!(pob.skill_set_for_level(34, &[false, true]), Some(1));
+    assert_eq!(pob.skill_set_for_level(34, &[false; 2]), None);
+}
+
+#[test]
 fn poe1_without_tree_data_has_no_stages() {
     let pob = xml::parse_xml(&fixture("fixed_build.xml"), &pack()).unwrap();
     assert_eq!(pob.tree_for_level(50, &[]), None);
