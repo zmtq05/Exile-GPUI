@@ -142,12 +142,38 @@ pub(crate) mod hotkey {
     /// 키를 정하지 않은 빠른 메뉴를 여는 방법.
     pub const ESC_HOLD: &str = "ESC 길게";
 
+    pub enum HintPart<'a> {
+        Text(&'a str),
+        Keys(&'a str),
+    }
+
+    pub fn hint_text(parts: &[HintPart<'_>]) -> String {
+        parts
+            .iter()
+            .map(|part| match part {
+                HintPart::Text(text) | HintPart::Keys(text) => *text,
+            })
+            .collect()
+    }
+
     /// 설정과 젬 구매 안내에서 Hotkey::label() 뒤에 붙인다. 숫자패드의 +는 NumAdd다.
-    pub fn omni_hold_suffix(label: &str, action: &str) -> String {
+    pub fn hold_steps<'a>(label: &'a str, action: &'a str) -> Vec<HintPart<'a>> {
+        use HintPart::{Keys, Text};
         match label.rsplit_once('+') {
-            Some((modifiers, key)) => format!("누른 뒤 {modifiers}만 바로 떼고 {key} {action}"),
-            None => action.to_owned(),
+            Some((modifiers, key)) => vec![
+                Text("누른 뒤 "),
+                Keys(modifiers),
+                Text("만 바로 떼고 "),
+                Keys(key),
+                Text(" "),
+                Text(action),
+            ],
+            None => vec![Text(action)],
         }
+    }
+
+    pub fn omni_hold_suffix(label: &str, action: &str) -> String {
+        hint_text(&hold_steps(label, action))
     }
 }
 

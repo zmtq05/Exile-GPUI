@@ -1419,9 +1419,66 @@ fn rune_prices_are_shown_while_held_outside_the_timed_group() {
     }
     assert!(held < top("settings-omni-guide-held-rune"));
     opened.click("settings-omni-guide-held-rune");
+    assert!(opened.shows("keycap:CapsLock:CapsLock"));
     assert!(
         opened.shows("settings-how-to-open:여는 방법: 보정한 룬형성 화면에서 CapsLock 누르는 동안")
     );
+}
+
+#[test]
+fn opening_hint_distinguishes_a_backtick_from_text_and_a_hold_from_a_key() {
+    let (mut opened, _dir, _) = open_pending_on(
+        "[hotkeys]\nomni = '`'\n[map_info]\nenabled = false\n",
+        SettingsSection::MapInfo,
+    );
+    let hint = opened
+        .cx
+        .debug_bounds("settings-how-to-open:여는 방법: 지도 위에서 `")
+        .unwrap();
+    let key = opened.cx.debug_bounds("keycap:`:`").expect("백틱 키캡");
+    assert!(hint.contains(&key.center()));
+    assert!(key.size.width >= key.size.height);
+    assert!(!opened.shows("keycap:CapsLock:CapsLock"));
+
+    opened.open_section("alarm");
+    let menu = opened
+        .cx
+        .debug_bounds("settings-how-to-open:여는 방법: 빠른 메뉴 ESC 길게")
+        .unwrap();
+    assert!(menu.contains(&opened.cx.debug_bounds("keycap:ESC:ESC").unwrap().center()));
+    assert!(!opened.shows("keycap:ESC 길게:ESC 길게"));
+}
+
+#[test]
+fn opening_hint_wraps_the_chord_and_its_hold_steps_inside_a_narrow_window() {
+    let (opened, _dir, _) = open_pending_on(
+        "[hotkeys]\nomni = 'Ctrl+Shift+`'\n[stash_ninja]\nenabled = false\n",
+        SettingsSection::StashNinja,
+    );
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(390.), gpui::px(580.)));
+    opened.cx.run_until_parked();
+    let hint = opened.cx.debug_bounds(
+        "settings-how-to-open:여는 방법: 보관함 고정 칸의 아이템 위에서 Ctrl+Shift+` 누른 뒤 Ctrl+Shift만 바로 떼고 ` 길게"
+    ).unwrap();
+    assert!(hint.right() <= gpui::px(390.));
+    for id in [
+        "keycap:Ctrl+Shift+`:Ctrl",
+        "keycap:Ctrl+Shift+`:Shift",
+        "keycap:Ctrl+Shift+`:`",
+        "keycap:Ctrl+Shift:Ctrl",
+        "keycap:Ctrl+Shift:Shift",
+        "keycap:`:`",
+    ] {
+        let key = opened.cx.debug_bounds(id).expect(id);
+        assert!(
+            hint.contains(&key.origin)
+                && key.right() <= hint.right()
+                && key.bottom() <= hint.bottom(),
+            "{id}: {key:?} outside {hint:?}"
+        );
+    }
 }
 
 #[test]
@@ -1430,7 +1487,10 @@ fn feature_pages_say_how_to_open_with_the_current_keys() {
         "[hotkeys]\nomni = 'F6'\nmenu_widget = 'F7'\n[anoints]\nenabled = false\n",
         SettingsSection::Anoints,
     );
-    assert!(opened.shows("settings-how-to-open:여는 방법: 성유 위에서 F6 | 빠른 메뉴 (F7)"));
+    assert!(opened.shows("settings-how-to-open:여는 방법: 성유 위에서 F6 | 빠른 메뉴 F7"));
+    assert!(opened.shows("keycap:F6:F6"));
+    assert!(opened.shows("keycap:F7:F7"));
+    assert!(!opened.shows("keycap:ESC:ESC"));
     opened.open_section("stash-ninja");
     assert!(opened.shows("settings-how-to-open:여는 방법: 보관함 고정 칸의 아이템 위에서 F6 길게"));
 }
