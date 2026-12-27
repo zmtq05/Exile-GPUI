@@ -267,7 +267,9 @@ impl SettingsWindow {
         self.feature_page(
             SettingsSection::Alarm,
             [
-                self.feature_key_row(SettingKey::ToggleAlarm, scale, cx),
+                widgets::settings_box(cx.global::<Theme>(), scale)
+                    .p_0()
+                    .child(self.feature_key_row(SettingKey::ToggleAlarm, scale, cx)),
                 div().child(self.timers.clone()),
             ],
             scale,

@@ -288,7 +288,7 @@ impl SettingsWindow {
         let mut rules = vec![
             self.field_row_with_message(
                 key,
-                Some(key.label(self.game())),
+                None,
                 row()
                     .child(field(key, Some("원문1,원문2=>치환문")))
                     .child(edit_button(
@@ -353,7 +353,7 @@ impl SettingsWindow {
                 card(feature::CALIBRATION, vec![calibration]),
                 card("시세", basic),
                 card("표시", display),
-                widgets::settings_card_rows(rules, theme, scale),
+                card(key.label(self.game()), rules),
             ],
             scale,
             cx,

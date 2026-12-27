@@ -419,7 +419,7 @@ impl StashTabs {
     /// 상류 `Settings_stash`의 아래쪽: 공통 프로필과 열린 탭 설정. 고치는 즉시 반영한다.
     fn card(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        let card = |rows: Vec<Div>| widgets::settings_section("탭 설정", rows, theme, scale);
+        let card = |rows: Vec<Div>| widgets::settings_card_section("탭 설정", rows, theme, scale);
         if self.error.is_some() {
             return card(vec![
                 widgets::settings_card_row(theme, scale)
@@ -540,7 +540,7 @@ impl StashTabs {
         }
         widgets::settings_groups(
             [
-                widgets::settings_section("프로필", common, theme, scale),
+                widgets::settings_card_section("프로필", common, theme, scale),
                 card(tab_rows),
             ],
             theme,
