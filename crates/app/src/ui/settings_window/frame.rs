@@ -103,14 +103,19 @@ impl SettingsWindow {
         }
         self.close_floating(window, cx);
         self.finish_preset_rename(cx);
-        self.added_windows.clear();
         self.conditions_hold.clear();
         self.page_hold.clear();
-        self.timers.update(cx, |timers, _| timers.leave());
-        self.map_notes.update(cx, |notes, _| notes.leave());
-        self.deleted_row = None;
-        self.character
-            .update(cx, |view, _| view.reset_view_drafts());
+        // 찾기 결과가 같은 화면을 가리키면 편집 중인 줄과 되돌리기를 유지한다.
+        if self.section.get() != section {
+            self.added_windows.clear();
+            self.timers.update(cx, |timers, _| timers.leave());
+            self.map_notes.update(cx, |notes, _| notes.leave());
+            self.deleted_row = None;
+            self.character
+                .update(cx, |view, _| view.reset_view_drafts());
+        } else if section == SettingsSection::Alarm {
+            self.timers.update(cx, |timers, _| timers.cancel_hold());
+        }
         self.section.set(section);
         if section == SettingsSection::RuneNinja {
             self.load_ocr_languages(cx);

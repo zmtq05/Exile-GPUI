@@ -119,6 +119,94 @@ fn finder_cancel_restores_character_draft_then_escape_blurs_and_goes_home() {
 }
 
 #[test]
+fn finder_same_section_keeps_slot_conditions_until_leaving_the_guide() {
+    let (mut o, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    o.cx.simulate_resize(gpui::size(gpui::px(1060.), gpui::px(820.)));
+    o.cx.run_until_parked();
+    o.click("settings-guide-tab-character");
+    o.click("character-condition-알리라");
+    assert!(o.shows("character-conditions-cancel"));
+    o.cx.simulate_keystrokes("ctrl-f");
+    o.cx.simulate_input("레벨업하면 슬롯 전환");
+    o.click("settings-finder-live:SlotSwitch");
+    assert!(o.shows("character-slot-switch"));
+    assert!(o.shows("character-conditions-cancel"));
+
+    o.cx.simulate_keystrokes("ctrl-f");
+    o.cx.simulate_input("guide.campaign_timer");
+    o.cx.simulate_keystrokes("enter");
+    assert!(o.shows("settings-campaign-timer"));
+    o.click("settings-guide-tab-character");
+    assert!(o.shows("character-conditions-cancel"));
+
+    o.open_section("advanced");
+    o.cx.simulate_keystrokes("ctrl-f");
+    o.cx.simulate_input("guide.slot_switch");
+    o.cx.simulate_keystrokes("enter");
+    assert!(o.shows("character-slot-switch"));
+    assert!(!o.shows("character-conditions-cancel"));
+}
+
+#[test]
+fn finder_same_section_keeps_the_slot_rename_editor() {
+    let (mut o, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    o.click("settings-guide-tab-character");
+    right_click(&mut o, "character-slot-1");
+    o.click("settings-menu-rename");
+    o.cx.simulate_keystrokes("ctrl-a");
+    o.cx.simulate_input("새 가이드");
+    o.cx.simulate_keystrokes("ctrl-f");
+    o.cx.simulate_input("guide.slot_switch");
+    o.cx.simulate_keystrokes("enter");
+    assert!(o.shows("character-slot-switch"));
+    assert!(o.shows("character-rename-input"));
+    o.click("character-rename-input");
+    o.view.read_with(o.cx, |view, cx| {
+        assert_eq!(
+            view.rendered_text_input().unwrap().read(cx).text(),
+            "새 가이드"
+        );
+    });
+}
+
+#[test]
+fn finder_same_section_keeps_the_new_window_row_and_delete_undo() {
+    let mut settings = LiveSettings::default();
+    settings
+        .ui
+        .overlay_opacities
+        .set(exile_core::settings::OverlayKind::Guide, Some(80));
+    let (mut o, _dir) = open(settings);
+    o.click("settings-window-remove-guide");
+    o.click("settings-window-add");
+    o.click("settings-menu-add-window-anoints");
+    assert!(o.shows("settings-undo"));
+    assert!(o.shows("settings-window-anoints"));
+    o.cx.simulate_keystrokes("ctrl-f");
+    o.cx.simulate_input("창별 설정");
+    o.cx.simulate_keystrokes("enter");
+    assert!(o.shows("settings-window-add"));
+    assert!(o.shows("settings-window-anoints"));
+    o.click("settings-undo");
+    assert!(o.shows("settings-window-guide"));
+}
+
+#[test]
+fn finder_same_section_keeps_timer_undo() {
+    let (mut o, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Alarm);
+    o.cx.simulate_resize(gpui::size(gpui::px(1060.), gpui::px(1000.)));
+    o.cx.run_until_parked();
+    o.click("qol-delete-timer-secs-300");
+    assert!(o.shows("settings-deleted:5분"));
+    o.cx.simulate_keystrokes("ctrl-f");
+    o.cx.simulate_input("알람");
+    o.click("settings-finder-section:alarm");
+    assert!(o.shows("settings-deleted:5분"));
+    o.click("settings-undo");
+    assert!(o.shows("qol-delete-timer-secs-300"));
+}
+
+#[test]
 fn finder_results_leave_the_page_scroll_untouched() {
     let (mut o, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapInfo);
     o.cx.simulate_resize(gpui::size(gpui::px(780.), gpui::px(680.)));
