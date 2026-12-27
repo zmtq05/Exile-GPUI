@@ -373,6 +373,35 @@ fn home_details_tab_reveals_the_label_and_opens_without_toggling() {
 }
 
 #[test]
+fn home_details_tab_reveals_focus_above_the_apply_band() {
+    let (mut o, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
+    edit_path(&mut o, SettingKey::DatapackDir, "restart-pack");
+    let id = "settings-section-guide";
+    o.cx.simulate_resize(size(px(440.), px(800.)));
+    o.cx.run_until_parked();
+    let height = bounds(&mut o, id).bottom();
+    o.cx.simulate_resize(size(px(440.), height));
+    o.cx.run_until_parked();
+    let band = bounds(&mut o, "settings-message-band");
+    assert!(
+        o.cx.debug_bounds(id)
+            .is_none_or(|tile| tile.bottom() > band.top())
+    );
+
+    o.cx.simulate_keystrokes("tab");
+    o.cx.run_until_parked();
+    let tile = bounds(&mut o, id);
+    assert!(tile.bottom() <= band.top(), "{tile:?} {band:?}");
+
+    edit_path(&mut o, SettingKey::DatapackDir, "");
+    assert!(!o.shows("settings-message-band"));
+    o.cx.simulate_keystrokes("tab tab tab");
+    o.cx.run_until_parked();
+    let next = bounds(&mut o, "settings-section-map-events");
+    assert!(next.bottom() > band.top(), "{next:?} {band:?}");
+}
+
+#[test]
 fn home_details_respects_the_configured_close_key() {
     let (mut o, _dir, _) = open_pending("[hotkeys]\ntoggle_settings = 'Enter'\n");
     activate_window(o.cx);

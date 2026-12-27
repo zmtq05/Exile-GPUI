@@ -347,9 +347,10 @@ impl SettingsWindow {
                 window.refresh();
             } else if let Some(bounds) = self.focused_home_tile(window) {
                 let viewport = self.content_scroll.bounds();
+                let bottom = viewport.bottom() - self.message_band_height.get();
                 let margin = cx.global::<Theme>().px(6., window.scale_factor());
                 let shift = (viewport.top() + margin - bounds.top()).max(px(0.))
-                    + (viewport.bottom() - margin - bounds.bottom()).min(px(0.));
+                    + (bottom - margin - bounds.bottom()).min(px(0.));
                 if shift != px(0.) {
                     self.content_scroll
                         .set_offset(self.content_scroll.offset() + point(px(0.), shift));
@@ -649,6 +650,9 @@ impl Render for SettingsWindow {
         self.close_armed &= has_unsaved_edits;
         self.restart_blocked = self.restart_blocked && self.blocks_external_restart(cx);
         let page_message = self.active_page_message(has_unsaved_edits, cx);
+        if page_message.is_none() {
+            self.message_band_height.set(px(0.));
+        }
         self.drop_hidden_hold(page_message.as_ref());
         let selected_section = self.section.get();
         let finding = self.is_finding(cx);
