@@ -504,3 +504,93 @@ fn a_stock_load_error_is_a_warning() {
     cx.run_until_parked();
     assert!(cx.debug_bounds("notice-icon:warning").is_some());
 }
+
+#[test]
+fn stock_tooltip_reveals_only_clipped_names_and_their_quantity() {
+    let mut app = TestAppContext::single();
+    let cx = open(&mut app, Game::Poe1, AnointDatabase::default(), vec![3; 14]);
+    let anoints = cx.update(|window, _| window.root::<AnointsView>().flatten().unwrap());
+    let (_, strip) = app.add_window_view(|_, cx| StockStrip::new(anoints.clone(), cx));
+    strip.simulate_resize(size(px(616.), px(62.)));
+    strip.run_until_parked();
+    for (target, hint, clipped) in [
+        ("anoints-stock-10:3", "Opalescent 3개", true),
+        ("anoints-stock-4:3", "Teal 3개", false),
+    ] {
+        let center = strip.debug_bounds(target).unwrap().center();
+        strip.simulate_mouse_move(center, None, Modifiers::default());
+        strip
+            .executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        strip.run_until_parked();
+        assert_eq!(strip.debug_bounds(hint).is_some(), clipped, "{hint}");
+        if clipped {
+            anoints.update(strip, |view, cx| {
+                view.set_stock(10, 4).unwrap();
+                cx.notify();
+            });
+            strip.run_until_parked();
+            assert!(strip.debug_bounds("anoints-stock-10:4").is_some());
+            assert!(strip.debug_bounds("Opalescent 4개").is_some());
+            assert!(strip.debug_bounds(hint).is_none());
+        }
+    }
+}
+
+#[test]
+fn unreadable_stock_does_not_report_zero_in_a_tooltip() {
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../core/tests/fixtures/datapack-mini");
+    let pack = Arc::new(exile_core::datapack::DataPack::load(&root, Game::Poe1).unwrap());
+    let mut app = TestAppContext::single();
+    theme_for(&mut app);
+    let (view, _) = app.add_window_view(|_, _| {
+        AnointsView::new(
+            Game::Poe1,
+            (Arc::new(AnointDatabase::default()), LoadStatus::Missing),
+            vec![0; 14],
+        )
+        .with_inventory(
+            pack,
+            "stock.json".into(),
+            StockLoadStatus::ReadError(String::new()),
+        )
+    });
+    let (_, strip) = app.add_window_view(|_, cx| StockStrip::new(view, cx));
+    strip.simulate_resize(size(px(420.), px(62.)));
+    strip.run_until_parked();
+    let center = strip.debug_bounds("anoints-stock-10:0").unwrap().center();
+    strip.simulate_mouse_move(center, None, Modifiers::default());
+    strip
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    strip.run_until_parked();
+    assert!(strip.debug_bounds("anoints-stock-hint-locked").is_some());
+}
+
+#[test]
+fn stock_tooltip_fits_the_strip_at_maximum_font_size() {
+    let mut app = TestAppContext::single();
+    let cx = open(&mut app, Game::Poe1, AnointDatabase::default(), vec![3; 14]);
+    let anoints = cx.update(|window, _| window.root::<AnointsView>().flatten().unwrap());
+    app.update(|cx| {
+        cx.set_global(Theme::new(
+            theme::FONT_FAMILY.into(),
+            &exile_core::settings::DisplaySettings {
+                font_size: 48,
+                ..Default::default()
+            },
+        ))
+    });
+    let (_, strip) = app.add_window_view(|_, cx| StockStrip::new(anoints, cx));
+    strip.simulate_resize(size(px(411.), px(41.)));
+    strip.run_until_parked();
+    let center = strip.debug_bounds("anoints-stock-10:3").unwrap().center();
+    strip.simulate_mouse_move(center, None, Modifiers::default());
+    strip
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    strip.run_until_parked();
+    let hint = strip.debug_bounds("Opalescent 3개").unwrap();
+    assert!(hint.top() >= px(0.) && hint.bottom() <= px(41.), "{hint:?}");
+}
