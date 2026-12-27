@@ -1,4 +1,9 @@
-use super::{super::SettingsStore, setting_label};
+use super::{super::SettingsStore, SettingHint, hint_label};
+use crate::copy::hotkey::{
+    self,
+    HintPart::{Keys, Text},
+    HoldKind,
+};
 use crate::ui::{
     icon_set::IconSet,
     settings_window::SettingsEvent,
@@ -252,7 +257,7 @@ impl StashTabs {
 
     fn row(
         label: &'static str,
-        help: Option<&'static str>,
+        help: Option<SettingHint>,
         control: impl IntoElement,
         scale: f32,
         cx: &Context<Self>,
@@ -260,7 +265,7 @@ impl StashTabs {
         let theme = cx.global::<Theme>();
         widgets::settings_card_row(theme, scale).child(
             widgets::settings_single_row(theme, scale)
-                .child(setting_label(label, help, theme, scale))
+                .child(hint_label(label, label, help, theme, scale))
                 .child(control),
         )
     }
@@ -363,9 +368,15 @@ impl StashTabs {
         };
         let header = widgets::settings_secondary_box(
             row()
-                .child(div().w(number_width).child(setting_label(
+                .child(div().w(number_width).child(hint_label(
                     "프로필",
-                    Some("오버레이에서 숫자키 1~5로 프로필을 고릅니다."),
+                    "프로필",
+                    Some(SettingHint::Keys(&[&[
+                        Keys("1"),
+                        Text("–"),
+                        Keys("5"),
+                        Text(" 프로필 선택"),
+                    ]])),
                     theme,
                     scale,
                 )))
@@ -394,7 +405,11 @@ impl StashTabs {
                     .map(|i| input(i, composing || !text.invalid(field)))
             });
             row()
-                .child(div().w(number_width).child((index + 1).to_string()))
+                .child(div().w(number_width).child(widgets::key_combo(
+                    &(index + 1).to_string(),
+                    theme,
+                    scale,
+                )))
                 .child(div().flex_1().flex().min_w_0().child(
                     widgets::joined_group(widgets::Surface::Settings, theme, scale).children(units),
                 ))
@@ -461,14 +476,16 @@ impl StashTabs {
         }
         let mut tab_rows = Vec::new();
         match self.tab {
-            None => tab_rows.push(
-                Self::stash_note(
-                    "열린 탭: 없음. 보관함 탭의 아이템 위에서 만능 키를 길게 누르면 그 탭 설정이 여기 나옵니다.",
-                    theme,
-                    scale,
-                )
-                .debug_selector(|| "stash-tab-none".into()),
-            ),
+            None => {
+                let omni = self.settings.read(cx).wanted().hotkeys.omni.label();
+                let mut parts = vec![Text("열린 탭 없음 · 보관함 아이템 위에서 ")];
+                parts.extend(hotkey::hold_hint(&omni, "길게", HoldKind::Long));
+                tab_rows.push(
+                    widgets::settings_card_row(theme, scale)
+                        .debug_selector(|| "stash-tab-none".into())
+                        .child(widgets::key_hint("stash-open-tab", &parts, theme, scale)),
+                );
+            }
             Some((id, gap)) => {
                 let tab = config.tab(id);
                 tab_rows.push(
@@ -477,13 +494,13 @@ impl StashTabs {
                         .child(format!("열린 탭: {}", tab_label(config.game, id))),
                 );
                 let step = |name: &'static str, wider| {
-                    let edit = Edit::Gap {
-                        tab: id,
-                        wider,
-                    };
+                    let edit = Edit::Gap { tab: id, wider };
                     Self::edit(
                         widgets::settings_stepper_button(wider, true, theme, scale),
- name, edit, cx)
+                        name,
+                        edit,
+                        cx,
+                    )
                 };
                 let stepper = widgets::number_stepper(
                     step("stash-gap-minus", false),
@@ -491,11 +508,12 @@ impl StashTabs {
                         .debug_selector(move || format!("stash-gap:{gap}"))
                         .child(gap.to_string()),
                     step("stash-gap-plus", true),
-                    theme, scale,
+                    theme,
+                    scale,
                 );
                 tab_rows.push(Self::row(
                     "칸 간격 (px)",
-                    Some("간격을 바꾸면 게임으로 돌아갔을 때 칸마다 번호가 보입니다. 커서를 칸 위로 옮기면 시세로 돌아갑니다."),
+                    Some(SettingHint::Text("간격을 바꾸면 게임으로 돌아갔을 때 칸마다 번호가 보입니다. 커서를 칸 위로 옮기면 시세로 돌아갑니다.")),
                     div()
                         .flex()
                         .items_center()
@@ -528,7 +546,21 @@ impl StashTabs {
                 );
                 tab_rows.push(Self::row(
                     "북마크",
-                    Some("칸 위에서 Space로 더하고 왼쪽 Alt로 뺍니다. Shift나 Ctrl과 1~5로 묶음을 고르고, 목록의 정규식 칸을 누르면 검색어를 복사합니다."),
+                    Some(SettingHint::Keys(&[
+                        &[Keys("Space"), Text(" 칸 추가")],
+                        &[Keys("왼쪽 Alt"), Text(" 칸 제거")],
+                        &[
+                            Keys("Shift"),
+                            Text(" 또는 "),
+                            Keys("Ctrl"),
+                            Text(" + "),
+                            Keys("1"),
+                            Text("–"),
+                            Keys("5"),
+                            Text(" 묶음 선택"),
+                        ],
+                        &[Text("목록의 정규식을 누르면 검색어를 복사합니다.")],
+                    ])),
                     bookmarking,
                     scale,
                     cx,

@@ -3,7 +3,7 @@ use gpui::{prelude::*, *};
 
 use super::{
     page_hold::{PageHoldButton, hold_button},
-    qol::{note_input, page_button, save_notes},
+    qol::{enter_button, note_input, page_button, save_notes},
     undo::deleted_line,
 };
 use crate::{
@@ -381,7 +381,7 @@ impl Render for TimerList {
                 scale,
             ))
             .child(
-                page_button(
+                enter_button(
                     "qol-add-timer",
                     action::ADD,
                     ButtonKind::Normal,

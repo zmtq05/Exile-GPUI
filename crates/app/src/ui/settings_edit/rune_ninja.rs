@@ -109,6 +109,52 @@ impl SettingsWindow {
         )
     }
 
+    pub(super) fn rune_key_label(&self, key: SettingKey, scale: f32, cx: &Context<Self>) -> Div {
+        let theme = cx.global::<Theme>();
+        let omni = self.edits.pending.pending().hotkeys.omni.label();
+        let row = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(theme.px(5., scale));
+        if key == RuneNinjaHoldCtrl {
+            return row
+                .child(
+                    widgets::key_combo(&omni, theme, scale)
+                        .flex_wrap()
+                        .max_w_full(),
+                )
+                .child("누르는 동안")
+                .child(widgets::key_combo("Ctrl", theme, scale))
+                .child("유지");
+        }
+        if !self.rune_debug_available() {
+            return self.setting_label(
+                "문제 해결 모드",
+                Some("현재 만능 키로는 진단을 열 수 없습니다. 만능 키를 변경하세요."),
+                theme,
+                scale,
+            );
+        }
+        let title = "문제 해결 모드";
+        super::hint_label(
+            key.label(self.game()),
+            title,
+            super::rows::value_help(key, self.game()).map(super::SettingHint::Text),
+            theme,
+            scale,
+        )
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(theme.px(6., scale))
+        .child(
+            widgets::key_combo(&format!("Alt+{omni}"), theme, scale)
+                .flex_wrap()
+                .max_w_full(),
+        )
+    }
+
     pub(in crate::ui::settings_window) fn rune_section(
         &self,
         scale: f32,

@@ -845,11 +845,9 @@ impl Coordinator {
                     .rune_ninja
                     .retry_release(cx, id, exile_platform::send::release_lcontrol)
                 {
-                    self.windows.notices.push(UiNotice::new(
-                        "rune-ctrl",
-                        "왼쪽 Ctrl 키를 떼지 못했습니다. 왼쪽 Ctrl을 한 번 누르세요",
-                        NoticeLevel::Error,
-                    ));
+                    self.windows
+                        .notices
+                        .push(UiNotice::rune_ctrl_release_failed());
                 }
             }
             RuneInput::Scanned(result) => {

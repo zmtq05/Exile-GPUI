@@ -188,13 +188,36 @@ const DEBUG_FLAGS: [(SettingKey, &str); 2] = [
     (ForceRedraw, "이벤트별 화면 갱신"),
 ];
 const SAVE_FAILED_CAPTURE_LABEL: &str = "실패 캡처 저장";
-struct SettingHint(&'static str);
+#[derive(Clone, Copy)]
+enum SettingHint {
+    Text(&'static str),
+    Keys(&'static [&'static [crate::copy::hotkey::HintPart<'static>]]),
+}
 
 impl gpui::Render for SettingHint {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
         let theme = cx.global::<Theme>();
-        let text = crate::ui::keep_all::keep_all(self.0);
+        let panel = widgets::panel(theme, scale)
+            .font(theme.font())
+            .debug_selector(|| "settings-hint".into())
+            .bg(theme.colors.settings_chrome)
+            .border_color(theme.colors.line_strong);
+        let max_width = theme.px(280., scale);
+        let text = match self {
+            Self::Text(text) => crate::ui::keep_all::keep_all(text),
+            Self::Keys(rows) => {
+                return panel
+                    .w(max_width)
+                    .flex()
+                    .flex_col()
+                    .gap(theme.px(6., scale))
+                    .children(rows.iter().enumerate().map(|(i, line)| {
+                        widgets::key_hint(("settings-hint-row", i), line, theme, scale)
+                            .text_color(theme.colors.text)
+                    }));
+            }
+        };
         let mut style = window.text_style();
         style.font_family = theme.font_family.clone();
         let text_width = window
@@ -206,16 +229,10 @@ impl gpui::Render for SettingHint {
                 None,
             )
             .width;
-        let max_width = theme.px(280., scale);
         // GPUI lays tooltips out at min-content width, where text measures as one line. With only
         // a max width the box keeps that height, so wrapped text needs a definite width.
         let wraps = text_width > max_width - theme.px(theme::PADDING * 2., scale);
-        // 툴팁은 루트 뷰 바깥 레이어에서 그려지므로 글꼴을 직접 지정한다.
-        widgets::panel(theme, scale)
-            .font(theme.font())
-            .debug_selector(|| "settings-hint".into())
-            .bg(theme.colors.settings_chrome)
-            .border_color(theme.colors.line_strong)
+        panel
             .map(|panel| {
                 if wraps {
                     panel.w(max_width)
@@ -358,8 +375,18 @@ pub(in crate::ui) fn setting_label(
     theme: &Theme,
     scale: f32,
 ) -> Div {
+    hint_label(label, label, help.map(SettingHint::Text), theme, scale)
+}
+
+fn hint_label(
+    label: &'static str,
+    content: impl IntoElement,
+    hint: Option<SettingHint>,
+    theme: &Theme,
+    scale: f32,
+) -> Div {
     let row = div().min_w_0();
-    if let Some(help) = help {
+    if let Some(hint) = hint {
         row.flex().child(
             div()
                 .id(label)
@@ -367,18 +394,18 @@ pub(in crate::ui) fn setting_label(
                 .group(label)
                 .relative()
                 .pb(theme::border_width(scale))
-                .child(label)
+                .child(content)
                 .child(dashed_underline(label, theme, scale))
-                .tooltip(move |_, cx| cx.new(|_| SettingHint(help)).into()),
+                .tooltip(move |_, cx| cx.new(|_| hint).into()),
         )
     } else {
-        row.child(label)
+        row.child(content)
     }
 }
 
 /// 이름이 없는 줄에서는 그 줄의 단추가 설명을 보인다.
 pub(super) fn with_help(button: Stateful<Div>, help: &'static str) -> Stateful<Div> {
-    button.tooltip(move |_, cx| cx.new(|_| SettingHint(help)).into())
+    button.tooltip(move |_, cx| cx.new(|_| SettingHint::Text(help)).into())
 }
 
 fn button_kind(enabled: bool, primary: bool) -> ButtonKind {

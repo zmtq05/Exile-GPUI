@@ -6,8 +6,10 @@ use gpui::{
 };
 
 use super::{
-    SettingsEvent, SettingsSection, SettingsWindow, TextInput, editing::with_help,
-    qol::page_button, undo::deleted_line,
+    SettingsEvent, SettingsSection, SettingsWindow, TextInput,
+    editing::with_help,
+    qol::{enter_button, page_button},
+    undo::deleted_line,
 };
 use crate::copy::action;
 use crate::ui::{
@@ -332,7 +334,7 @@ impl Render for MapNotes {
                 cx,
             ))
             .child(with_help(
-                page_button(
+                enter_button(
                     "settings-map-note-add",
                     action::ADD,
                     ButtonKind::Normal.enabled(enabled && self.addable_note(cx).is_some()),

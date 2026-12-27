@@ -16,10 +16,11 @@ use gpui::{
 };
 
 use super::{TreeScreen, diagram::Diagram};
-use crate::ui::widgets::single_line;
+use crate::ui::widgets::{key_combo, single_line};
 use crate::{overlay::tree_physical_scale, session::Session, ui::theme};
 
 const HEADER_PADDING: f32 = 8.;
+const STAGE_CUE_WIDTH: f32 = 40.;
 const OVERVIEW_PADDING: f32 = 6.;
 
 impl TreeScreen {
@@ -51,7 +52,7 @@ pub(super) struct StageDiagram {
     pub(super) main: Rc<Diagram>,
     title: SharedString,
     pub(super) counter: SharedString,
-    navigation: [Option<&'static str>; 2],
+    navigation: [bool; 2],
     replacement: Option<SharedString>,
     warnings: [Option<SharedString>; 3],
 }
@@ -135,10 +136,7 @@ impl TreeView {
                 cur.title.as_str().into()
             },
             counter: format!("{}/{}", pair.position + 1, pair.count).into(),
-            navigation: [
-                (pair.position > 0).then_some("Q ‹"),
-                (pair.position + 1 < pair.count).then_some("› E"),
-            ],
+            navigation: [pair.position > 0, pair.position + 1 < pair.count],
             replacement: tref.legacy.as_deref().map(|legacy| {
                 format!(
                     "{} {} {}",
@@ -230,7 +228,13 @@ pub(super) struct TreeHeaderView {
     pub(super) tree: Entity<TreeView>,
 }
 
-type HeaderLabel = (&'static str, SharedString, Option<Rgba>);
+enum HeaderPart {
+    Text(SharedString),
+    Previous,
+    Next,
+}
+
+type HeaderLabel = (&'static str, HeaderPart, Option<Rgba>);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum HeaderLayout {
@@ -253,6 +257,8 @@ impl TreeHeaderView {
         layout: HeaderLayout,
         colors: &theme::Palette,
     ) -> impl Iterator<Item = HeaderLabel> {
+        use HeaderPart::{Next, Previous, Text};
+
         let mode = match tree.screen() {
             TreeScreen::Main => None,
             TreeScreen::Overview => Some("전체"),
@@ -264,22 +270,23 @@ impl TreeHeaderView {
         let cues = layout == HeaderLayout::Full;
         let [prev, next] = tree.stage.navigation;
         let [missing, changed, legacy] = &tree.stage.warnings;
-        let muted = |id, text| (id, text, Some(colors.muted_text));
-        let warning = |id, text: &SharedString| (id, text.clone(), Some(colors.warning_text));
+        let muted = |id, part| (id, part, Some(colors.muted_text));
+        let warning = |id, text: &SharedString| (id, Text(text.clone()), Some(colors.warning_text));
         [
             mode.filter(|_| context)
-                .map(|text| muted("tree-header-mode", text.into())),
-            context.then(|| ("tree-header-title", tree.stage.title.clone(), None)),
+                .map(|text| muted("tree-header-mode", Text(text.into()))),
+            context.then(|| ("tree-header-title", Text(tree.stage.title.clone()), None)),
             tree.stage
                 .replacement
                 .as_ref()
                 .filter(|_| context)
-                .map(|text| muted("tree-header-replacement", text.clone())),
-            prev.filter(|_| cues)
-                .map(|text| muted("tree-header-prev", text.into())),
-            Some(muted("tree-header-counter", tree.stage.counter.clone())),
-            next.filter(|_| cues)
-                .map(|text| muted("tree-header-next", text.into())),
+                .map(|text| muted("tree-header-replacement", Text(text.clone()))),
+            (prev && cues).then(|| muted("tree-header-prev", Previous)),
+            Some(muted(
+                "tree-header-counter",
+                Text(tree.stage.counter.clone()),
+            )),
+            (next && cues).then(|| muted("tree-header-next", Next)),
             missing
                 .as_ref()
                 .map(|text| warning("tree-header-missing", text)),
@@ -329,10 +336,14 @@ impl TreeHeaderView {
             underline: None,
             strikethrough: None,
         };
-        for (index, (_, text, color)) in Self::labels(tree, layout, &theme.colors).enumerate() {
+        for (index, (_, part, color)) in Self::labels(tree, layout, &theme.colors).enumerate() {
             if index != 0 {
                 width += gap;
             }
+            let HeaderPart::Text(text) = part else {
+                width += theme.px(STAGE_CUE_WIDTH, scale);
+                continue;
+            };
             if !text.is_empty() && (color.is_some() || layout == HeaderLayout::Full) {
                 run.len = text.len();
                 width += window
@@ -352,7 +363,7 @@ impl Render for TreeHeaderView {
         let theme = &cx.global::<theme::Theme>().for_game(tree.opacity);
         let scale = window.scale_factor();
         let width = window.viewport_size().width;
-        let layout = if tree.stage.navigation.iter().any(Option::is_some)
+        let layout = if tree.stage.navigation.contains(&true)
             && Self::measure_width(tree, window, theme, scale, HeaderLayout::Full) <= width
         {
             HeaderLayout::Full
@@ -368,6 +379,14 @@ impl Render for TreeHeaderView {
         } else {
             (Self::gap(tree), HEADER_PADDING)
         };
+        let cue = || {
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .w(theme.px(STAGE_CUE_WIDTH, scale))
+                .gap(theme.px(4., scale))
+        };
         div()
             .size_full()
             .overflow_hidden()
@@ -382,8 +401,15 @@ impl Render for TreeHeaderView {
             .text_color(theme.colors.text)
             .whitespace_nowrap()
             .children(
-                Self::labels(tree, layout, &theme.colors).map(|(id, text, color)| {
-                    let label = div().debug_selector(move || id.into()).child(text);
+                Self::labels(tree, layout, &theme.colors).map(|(id, part, color)| {
+                    let label = match part {
+                        HeaderPart::Text(text) => div().child(text),
+                        HeaderPart::Previous => {
+                            cue().child(key_combo("Q", theme, scale)).child("‹")
+                        }
+                        HeaderPart::Next => cue().child("›").child(key_combo("E", theme, scale)),
+                    }
+                    .debug_selector(move || id.into());
                     match color {
                         Some(color) => label.flex_shrink_0().text_color(color),
                         None => label.flex_1().min_w_0().truncate(),
