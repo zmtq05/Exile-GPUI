@@ -411,6 +411,35 @@ fn settings_switch_home_tab_reveals_and_toggles_without_opening_the_page() {
 }
 
 #[test]
+fn settings_switch_tab_reveals_focus_above_the_apply_band() {
+    let (mut o, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
+    edit_path(&mut o, SettingKey::DatapackDir, "restart-pack");
+    let id = "settings-guide-enabled";
+    o.cx.simulate_resize(size(px(440.), px(800.)));
+    o.cx.run_until_parked();
+    let height = o.cx.debug_bounds(id).unwrap().bottom();
+    o.cx.simulate_resize(size(px(440.), height));
+    o.cx.run_until_parked();
+    let band = o.cx.debug_bounds("settings-message-band").unwrap();
+    assert!(
+        o.cx.debug_bounds(id)
+            .is_none_or(|bounds| bounds.top() >= band.top())
+    );
+
+    o.cx.simulate_keystrokes("tab");
+    assert_switch_focus(&mut o, id);
+    let switch = o.cx.debug_bounds(id).unwrap();
+    assert!(switch.bottom() <= band.top(), "{switch:?} {band:?}");
+
+    edit_path(&mut o, SettingKey::DatapackDir, "");
+    assert!(!o.shows("settings-message-band"));
+    o.cx.simulate_keystrokes("tab tab tab");
+    let next = "settings-map_events-enabled";
+    assert_switch_focus(&mut o, next);
+    assert!(o.cx.debug_bounds(next).unwrap().bottom() > band.top());
+}
+
+#[test]
 fn settings_switch_detail_space_saves_and_tab_skips_disabled_children() {
     let (mut o, _dir, path) = open_pending_on(
         "[map_events]\nenabled = true\nhideout = true\ninfamous = true\n",
