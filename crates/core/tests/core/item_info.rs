@@ -61,12 +61,21 @@ fn poe1_weapon_dps_sums_every_damage_range() {
         shown(&lines(&stats, Some(84))),
         [
             ("DPS", "247.5"),
-            ("물리 DPS", "180.0"),
+            ("물리 DPS", "180"),
             ("원소 DPS", "67.5"),
             ("아이템 레벨", "84"),
         ]
     );
     assert!(lines(&stats, None)[0].emphasis);
+}
+
+#[test]
+fn dps_keeps_one_decimal_rounding_before_dropping_zeros() {
+    let clip = "활\n--------\n물리 피해: 9-9\n초당 공격 횟수: 1.25\n--------\n";
+    assert_eq!(
+        q20_shown(Game::Poe1, clip),
+        owned(&[("물리 DPS", "11.2 (Q20 13.5)")])
+    );
 }
 
 #[test]
@@ -101,7 +110,7 @@ Quarterstaff\r\n\
     );
     assert_eq!(
         shown(&lines(&stats, None)),
-        [("DPS", "98.0"), ("원소 DPS", "91.0"), ("카오스 DPS", "7.0")]
+        [("DPS", "98"), ("원소 DPS", "91"), ("카오스 DPS", "7")]
     );
 }
 
@@ -113,18 +122,14 @@ fn poe2_weapon_dps_averages_min_or_max_damage() {
     let ko = "창\n--------\n\
 번개 피해: 1 또는 99 (augmented)\n초당 공격 횟수: 2.00\n--------\n";
     let stats = parse(ko, &pack).unwrap();
-    assert_eq!(shown(&lines(&stats, None)), [("원소 DPS", "100.0")]);
+    assert_eq!(shown(&lines(&stats, None)), [("원소 DPS", "100")]);
 
     let en = "Spear\n--------\n\
 Physical Damage: 10-20\nLightning Damage: 1 or 99\nAttacks per Second: 2.00\n--------\n";
     let stats = parse(en, &pack).unwrap();
     assert_eq!(
         shown(&lines(&stats, None)),
-        [
-            ("DPS", "130.0"),
-            ("물리 DPS", "30.0"),
-            ("원소 DPS", "100.0")
-        ]
+        [("DPS", "130"), ("물리 DPS", "30"), ("원소 DPS", "100")]
     );
 }
 
@@ -170,11 +175,11 @@ fn single_damage_type_names_the_total_row() {
     let physical = parse(&clip("물리 피해: 10-20"), &pack()).unwrap();
     assert_eq!(
         shown(&lines(&physical, None)),
-        [("물리 DPS", "30.0 (Q20 36.0)")]
+        [("물리 DPS", "30 (Q20 36)")]
     );
     let chaos = parse(&clip("카오스 피해: 5-15"), &pack()).unwrap();
     let chaos = lines(&chaos, None);
-    assert_eq!(shown(&chaos), [("카오스 DPS", "20.0")]);
+    assert_eq!(shown(&chaos), [("카오스 DPS", "20")]);
     assert!(chaos[0].emphasis);
 }
 
@@ -348,20 +353,20 @@ fn poe1_q20_scales_physical_dps_but_not_elemental_chaos_or_total() {
         q20_shown(Game::Poe1, clip),
         owned(&[
             ("DPS", "217.5"),
-            ("물리 DPS", "180.0 (Q20 216.0)"),
+            ("물리 DPS", "180 (Q20 216)"),
             ("원소 DPS", "22.5"),
-            ("카오스 DPS", "15.0"),
+            ("카오스 DPS", "15"),
         ])
     );
     let physical_only = "활\n--------\n물리 피해: 10-20\n초당 공격 횟수: 2.00\n--------\n";
     assert_eq!(
         q20_shown(Game::Poe1, physical_only),
-        owned(&[("물리 DPS", "30.0 (Q20 36.0)")])
+        owned(&[("물리 DPS", "30 (Q20 36)")])
     );
     let elemental_only = "활\n--------\n원소 피해: 10-20\n초당 공격 횟수: 2.00\n--------\n";
     assert_eq!(
         q20_shown(Game::Poe1, elemental_only),
-        owned(&[("원소 DPS", "30.0")])
+        owned(&[("원소 DPS", "30")])
     );
 }
 

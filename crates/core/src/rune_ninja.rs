@@ -813,7 +813,7 @@ pub fn evaluate_rewards(
             let display_price = match total_price.zip(exact) {
                 None if index.is_known(&parsed.item_name) => NO_PRICE.into(),
                 None => "???".into(),
-                Some((p, _)) if p >= 1000. => p.round().to_string(),
+                Some((p, _)) if p >= 1000. => crate::number::decimal(p.round(), 0),
                 // 최고가 판정과 같은 합계를 표시하되, 0으로 반올림되는 소액은 원래 값을 쓴다.
                 Some((p, exact)) => crate::stash_ninja::price_text(if p == 0. { exact } else { p }),
             };

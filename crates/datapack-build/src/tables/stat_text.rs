@@ -233,10 +233,7 @@ fn fill(text: &str, values: &[f64], decimals: &[usize]) -> anyhow::Result<String
             index < values.len(),
             "값 자리 {slot:?}가 능력치 수를 넘습니다: {text:?}"
         );
-        let mut number = format!("{:.*}", decimals[index], values[index]);
-        if number.contains('.') {
-            number.truncate(number.trim_end_matches('0').trim_end_matches('.').len());
-        }
+        let number = exile_core::number::decimal(values[index], decimals[index]);
         out.push_str(before);
         if format.starts_with('+') && values[index] >= 0. {
             out.push('+');
@@ -337,6 +334,19 @@ description
         assert_eq!(
             render(text, &[("armour", -20)]).unwrap().0,
             ["-20 to Armour"]
+        );
+    }
+
+    #[test]
+    fn stat_text_preserves_integer_zeros_and_omits_negative_zero() {
+        assert_eq!(
+            fill(
+                "{0:+d}% / {1} / {2} / {3}",
+                &[120., 1.20, -0.001, 50.],
+                &[2, 2, 2, 0]
+            )
+            .unwrap(),
+            "+120% / 1.2 / 0 / 50"
         );
     }
 

@@ -538,7 +538,7 @@ fn maps_per_hour(completed_runs: u32, total_secs: u64) -> Option<String> {
         return None;
     }
     let mph = f64::from(completed_runs) * 3600.0 / total_secs as f64;
-    Some(format!("{mph:.1}"))
+    Some(exile_core::number::decimal(mph, 1))
 }
 
 pub(crate) fn session_summary(stats: &MapSessionStats) -> String {

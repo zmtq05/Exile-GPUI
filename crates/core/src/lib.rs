@@ -31,6 +31,7 @@ pub mod map_regex;
 pub mod map_tracker;
 pub mod names;
 pub mod notepad;
+pub mod number;
 pub mod patch;
 pub mod paths;
 pub mod permanent_bonuses;

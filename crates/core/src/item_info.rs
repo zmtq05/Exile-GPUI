@@ -6,6 +6,7 @@ use regex::Regex;
 
 use crate::datapack::DataPack;
 use crate::game::Game;
+use crate::number::decimal;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DamageRange {
@@ -322,15 +323,11 @@ pub fn parse(clip: &str, pack: &DataPack) -> Option<ItemStats> {
     (!stats.is_empty()).then_some(stats)
 }
 
-fn one_decimal(value: f32) -> String {
-    format!("{value:.1}")
-}
-
 /// 표시값 뒤에 퀄리티 20% 값을 붙인다.
-fn with_q20(value: f32, scale: Option<f32>, format: fn(f32) -> String) -> String {
-    let shown = format(value);
+fn with_q20(value: f32, scale: Option<f32>, places: usize) -> String {
+    let shown = decimal(value, places);
     match scale {
-        Some(scale) => format!("{shown} (Q20 {})", format(value * scale)),
+        Some(scale) => format!("{shown} (Q20 {})", decimal(value * scale, places)),
         None => shown,
     }
 }
@@ -347,13 +344,13 @@ pub fn lines(stats: &ItemStats, item_level: Option<u32>) -> Vec<StatLine> {
         .into_iter()
         .filter_map(|(label, dps, q20_scale)| {
             let dps = dps.filter(|&dps| dps > 0.)?;
-            Some((label, with_q20(dps, q20_scale, one_decimal)))
+            Some((label, with_q20(dps, q20_scale, 1)))
         })
         .collect();
         // 피해 유형이 하나뿐이면 합계 줄의 이름으로 유형을 알린다.
         let (total_label, total) = match kinds.as_slice() {
             [(label, dps)] => (*label, dps.clone()),
-            _ => ("DPS", one_decimal(total)),
+            _ => ("DPS", decimal(total, 1)),
         };
         lines.push(StatLine {
             emphasis: true,
@@ -375,7 +372,7 @@ pub fn lines(stats: &ItemStats, item_level: Option<u32>) -> Vec<StatLine> {
         ("수호", stats.ward),
     ] {
         if let Some(value) = value.filter(|&value| value > 0) {
-            let value = with_q20(value as f32, stats.q20_scale, |value| format!("{value:.0}"));
+            let value = with_q20(value as f32, stats.q20_scale, 0);
             lines.push(StatLine::new(label, value));
         }
     }

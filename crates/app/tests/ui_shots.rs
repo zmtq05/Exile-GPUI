@@ -2158,7 +2158,7 @@ fn capture_ui() -> Result<()> {
                 (
                     "startup-download",
                     StartupState::Working {
-                        text: "다운로드 중 6.0/14.5 MB".into(),
+                        text: exile_app::download::progress_text(6 << 20, 29 << 19),
                         progress: Some(0.41),
                         can_cancel: true,
                     },
@@ -2663,22 +2663,28 @@ impl gpui::PlatformHeadlessRenderer for WindowsShotRenderer {
 }
 
 fn item_info_menu() -> ItemMenuWindow {
-    let stat = |label: &'static str, value: &'static str, emphasis| StatRow {
-        label: label.into(),
-        value: value.into(),
-        emphasis,
-    };
+    use exile_core::{datapack::DataPack, game::Game, item_info};
+
+    let fixtures =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
+    let pack = DataPack::load(&fixtures, Game::Poe1).unwrap();
+    let clip =
+        "도끼\n--------\n물리 피해: 80-160\n원소 피해: 30-60\n초당 공격 횟수: 1.50\n--------\n";
+    let stats = item_info::parse(clip, &pack).unwrap();
+    let rows = item_info::lines(&stats, Some(84))
+        .into_iter()
+        .map(|line| StatRow {
+            label: line.label.into(),
+            value: line.value.into(),
+            emphasis: line.emphasis,
+        })
+        .collect();
     ItemMenuWindow::new(vec![
         "위키(영문): 한손 도끼".into(),
         "PoEDB: 속성 부여".into(),
         "Craft of Exile".into(),
     ])
-    .with_stats(vec![
-        stat("DPS", "247.5", true),
-        stat("물리 DPS", "180.0 (Q20 216.0)", false),
-        stat("원소 DPS", "67.5", false),
-        stat("아이템 레벨", "84", false),
-    ])
+    .with_stats(rows)
     .with_notes(vec!["성유 조합: 노랑 + 청록 + 검정".into()])
     .with_mods(mod_rows(&exile_core::item_info::mods(
         "{ 고정 속성 부여 }\n탄약 장전 또는 발사 불가\n--------\n\

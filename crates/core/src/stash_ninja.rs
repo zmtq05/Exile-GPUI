@@ -5,6 +5,7 @@ use crate::{
     datapack::DataPack,
     game::Game,
     geometry::PhysicalPoint,
+    number::decimal,
     rune_ninja::{NinjaLeague, PRICE_GROUPS},
 };
 use serde::{Deserialize, Serialize, de::IntoDeserializer};
@@ -571,22 +572,14 @@ pub fn price_text(value: f64) -> String {
     if value > 0. && value < SMALLEST_PRICE {
         return format!("<{SMALLEST_PRICE}");
     }
-    let value = round_shown(value);
-    if value == 0. {
-        "0".into()
-    } else {
-        value.to_string()
-    }
+    decimal(round_shown(value), 3)
 }
 
 /// 변동률 글자. 시세와 헷갈리지 않게 부호와 `%`를 붙인다.
 pub fn trend_text(value: f64) -> String {
     let value = round_to(value, 1);
-    if value == 0. {
-        "0%".into()
-    } else {
-        format!("{value:+}%")
-    }
+    let sign = if value > 0. { "+" } else { "" };
+    format!("{sign}{}%", decimal(value, 1))
 }
 
 /// 상류 배지 글자: 1000 넘으면 정수, 10 넘으면 소수 한 자리까지, 아니면 `price_text`.
@@ -598,8 +591,8 @@ pub fn badge_text(price: &Price, unit: Unit) -> String {
     match unit {
         Unit::Trend => trend_text(value),
         // 거름망과 같게 반은 0에서 먼 쪽으로 올린다(`format!`은 반을 짝수 쪽으로 보낸다).
-        _ if value > 1000. => round_to(value, 0).to_string(),
-        _ if value > 10. => round_to(value, 1).to_string(),
+        _ if value > 1000. => decimal(round_to(value, 0), 0),
+        _ if value > 10. => decimal(round_to(value, 1), 1),
         Unit::Chaos | Unit::Exalted | Unit::Divine => price_text(value),
     }
 }

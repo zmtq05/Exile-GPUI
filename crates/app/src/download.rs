@@ -303,13 +303,10 @@ pub(crate) fn file(
     ))
 }
 
-pub(crate) fn progress_text(received: u64, total: u64) -> String {
+pub fn progress_text(received: u64, total: u64) -> String {
     const MIB: f64 = 1024.0 * 1024.0;
-    format!(
-        "다운로드 중 {:.1}/{:.1} MB",
-        received as f64 / MIB,
-        total as f64 / MIB
-    )
+    let mb = |bytes: u64| exile_core::number::decimal(bytes as f64 / MIB, 1);
+    format!("다운로드 중 {}/{} MB", mb(received), mb(total))
 }
 
 /// 0~1.
@@ -390,6 +387,13 @@ mod tests {
     use super::*;
     use futures::FutureExt as _;
     use rustls::{CertificateError, pki_types::ServerName};
+
+    #[test]
+    fn progress_formats_received_and_total_independently() {
+        assert_eq!(progress_text(0, 12 << 20), "다운로드 중 0/12 MB");
+        assert_eq!(progress_text(6 << 20, 29 << 19), "다운로드 중 6/14.5 MB");
+        assert_eq!(progress_text(5 << 19, 12 << 20), "다운로드 중 2.5/12 MB");
+    }
 
     #[test]
     fn transport_failures_name_safe_causes_and_retry_only_temporary_ones() {
