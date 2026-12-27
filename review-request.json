@@ -1,9 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "8c0663c022abc9d8c7c343b6f8eea843",
-  "pr_number": 369,
-  "head_sha": "b9a0c3f085f88b1523016d0d2357db9bbae28984",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `b9a0c3f`\n\n남아 있던 지적 해결. 이전 수정도 유지됩니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
-  "comments": []
+  "request_id": "08cc6ebdf6737a0c45deaefbd8dda7e5",
+  "pr_number": 370,
+  "head_sha": "3b79bd0d309f079eb982696e526601d739f596ec",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `3b79bd0`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 1건입니다.",
+  "comments": [
+    {
+      "path": "crates/app/src/ui/settings_window/finder_routes.rs",
+      "line": 144,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  같은 슬롯 화면에서 설정 찾기 결과를 선택하면 편집 초안이 사라집니다**\n\n슬롯의 보상 조건이나 이름을 편집 중에 설정 찾기로 `레벨업하면 슬롯 전환`을 선택하면 현재와 같은 슬롯 화면으로 이동합니다. 이때 화면 선택 처리가 다시 실행되면서 편집 초안이 초기화되므로, 사용자는 화면을 바꾸지 않았는데도 작성 중이던 내용을 잃을 수 있습니다."
+    }
+  ]
 }
