@@ -11,7 +11,7 @@ use exile_core::{
     game::Game,
     guide::{Conditions, Guide, visible_steps},
     ids::AreaId,
-    pob::{Pob, PobError},
+    pob::{Pob, PobError, notes::PobNotes},
     progress::Progress,
     settings::Settings,
     state::{PobRaw, SlotState, initial_skill_selection, initial_tree_selection},
@@ -706,6 +706,10 @@ impl Session {
         self.bank.current().pob.as_ref()
     }
 
+    pub(crate) fn active_pob_notes(&self) -> Option<&Arc<PobNotes>> {
+        self.bank.current().notes.as_ref()
+    }
+
     pub fn raw_pob(&self, slot: u8) -> Option<&str> {
         self.bank
             .get(slot)?
@@ -943,7 +947,7 @@ impl Session {
         let runtime = RuntimeSlot::restore(
             state,
             true,
-            Some(imported.pob),
+            (Some(imported.pob), imported.notes),
             &self.pack,
             &self.guide,
             self.guide_enabled(),

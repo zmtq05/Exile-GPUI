@@ -36,6 +36,10 @@ pub enum AnointsEvent {
     TextKeys(Option<u64>),
 }
 
+fn recipe_tab(db: &AnointDatabase, rings: bool) -> &[AnointRecipe] {
+    if rings { &db.rings } else { &db.amulets }
+}
+
 /// 조합마다 검색할 글: 한국어 이름, 영어 이름, 효과.
 fn search_fields(recipes: &[AnointRecipe], pack: Option<&DataPack>) -> Vec<Vec<TypedField>> {
     recipes
@@ -92,8 +96,7 @@ pub struct AnointsView {
     inventory: Option<(Arc<DataPack>, PathBuf, anoints::StockLoadStatus)>,
     queue: Option<Rc<RefCell<Option<SaveQueue>>>>,
     search: AnointsSearch,
-    /// 목걸이와 반지 조합의 검색할 글. `db`의 조합과 순서가 같다.
-    fields: [Vec<Vec<TypedField>>; 2],
+    fields: [Option<Vec<Vec<TypedField>>>; 2],
     input: widgets::SearchInput,
     pointer_inside: bool,
     keywords: [Vec<usize>; 2],
@@ -115,12 +118,11 @@ impl AnointsView {
             anoints::available_keywords(&db.amulets),
             anoints::available_keywords(&db.rings),
         ];
-        let fields = [&db.amulets, &db.rings].map(|recipes| search_fields(recipes, None));
         Self {
             game,
             db,
             recipe_status,
-            fields,
+            fields: Default::default(),
             input: widgets::SearchInput::Ready,
             pointer_inside: false,
             names: short_names(anoints::tiers(game).iter().map(|&tier| tier.to_owned())),
@@ -147,8 +149,7 @@ impl AnointsView {
         status: anoints::StockLoadStatus,
     ) -> Self {
         self.names = short_names(anoints::tier_names(&pack, self.game).into_iter());
-        self.fields =
-            [&self.db.amulets, &self.db.rings].map(|recipes| search_fields(recipes, Some(&pack)));
+        self.fields = Default::default();
         self.inventory = Some((pack, path, status));
         self
     }
@@ -163,27 +164,30 @@ impl AnointsView {
         self.save_failed = failed;
     }
 
-    fn results(&self) -> Vec<&AnointRecipe> {
+    fn results(&mut self) -> (Reading, Vec<usize>) {
         let search = &self.search;
-        let recipes = if search.rings {
-            &self.db.rings
+        let recipes = recipe_tab(&self.db, search.rings);
+        let fields = if search.typed.is_blank() {
+            None
         } else {
-            &self.db.amulets
+            let pack = self.inventory.as_ref().map(|(pack, _, _)| pack.as_ref());
+            let fields = self.fields[usize::from(search.rings)]
+                .get_or_insert_with(|| search_fields(recipes, pack));
+            Some(fields.as_slice())
         };
-        let reading = self.reading();
-        let mut rows: Vec<_> = recipes
-            .iter()
-            .zip(&self.fields[usize::from(search.rings)])
-            .filter(|(_, fields)| {
-                search.typed.is_blank()
-                    || fields
-                        .iter()
-                        .any(|field| reading.matches(field, &search.typed))
-            })
-            .map(|(recipe, _)| recipe)
-            .filter(|recipe| {
+        let reading = fields.map_or(Reading::Hangul, |fields| {
+            Reading::of(fields.iter().flatten(), &search.typed)
+        });
+        let mut rows: Vec<_> = (0..recipes.len())
+            .filter(|&index| {
+                let recipe = &recipes[index];
                 !search.hidden.contains(recipe)
                     && anoints::matches_keywords(recipe, &search.include, &search.exclude)
+                    && fields.is_none_or(|fields| {
+                        fields[index]
+                            .iter()
+                            .any(|field| reading.matches(field, &search.typed))
+                    })
                     && (!search.stock_only
                         || anoints::can_craft(
                             &recipe.oils,
@@ -193,20 +197,15 @@ impl AnointsView {
                         ))
             })
             .collect();
-        rows.sort_by_key(|recipe| {
-            let cost = anoints::recipe_cost(&recipe.oils);
+        rows.sort_by_cached_key(|&index| {
+            let cost = anoints::recipe_cost(&recipes[index].oils);
             if search.descending {
                 u64::MAX - cost
             } else {
                 cost
             }
         });
-        rows
-    }
-
-    fn reading(&self) -> Reading {
-        let fields = &self.fields[usize::from(self.search.rings)];
-        Reading::of(fields.iter().flatten(), &self.search.typed)
+        (reading, rows)
     }
 
     pub fn set_search_input(
@@ -362,6 +361,7 @@ fn wrap(theme: &Theme, scale: f32) -> Div {
 impl Render for AnointsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_typing(window, cx);
+        let (reading, rows) = self.results();
         let scale = window.scale_factor();
         let theme = &cx.global::<Theme>().for_overlay(OverlayKind::Anoints);
         let tiers = &self.names;
@@ -390,6 +390,7 @@ impl Render for AnointsView {
             )
         };
         let rings = self.search.rings;
+        let recipes = recipe_tab(&self.db, rings);
         let options = wrap(theme, scale)
             .when(self.game == Game::Poe1, |bar| {
                 bar.child(control(
@@ -498,7 +499,6 @@ impl Render for AnointsView {
                             true,
                             cx.listener(|view, _, _, cx| {
                                 view.reset_keywords();
-                                view.reset_scroll();
                                 cx.notify();
                             }),
                         ),
@@ -506,7 +506,7 @@ impl Render for AnointsView {
             });
         let search = widgets::typed_search(
             "anoints-search",
-            (!self.search.typed.is_empty()).then(|| self.reading().label(&self.search.typed)),
+            (!self.search.typed.is_empty()).then(|| reading.label(&self.search.typed)),
             self.input,
             cx.listener(|view, _, _, cx| {
                 view.start_typing(cx);
@@ -519,9 +519,8 @@ impl Render for AnointsView {
             theme,
             scale,
         );
-        let rows = self.results();
         let track_stock = self.stock.iter().any(|&count| count > 0);
-        let pack = self.inventory.as_ref().map(|(pack, _, _)| pack.clone());
+        let pack = self.inventory.as_ref().map(|(pack, _, _)| pack.as_ref());
         let result_header = if self.db.amulets.is_empty() && self.db.rings.is_empty() {
             self.recipe_status.label()
         } else if rows.is_empty() {
@@ -536,19 +535,16 @@ impl Render for AnointsView {
             .gap(theme.px(5., scale))
             .flex_1()
             .pr(theme::px(widgets::TRACK_WIDTH, scale))
-            .children(rows.into_iter().enumerate().flat_map(|(index, recipe)| {
-                let missing = if track_stock {
-                    anoints::missing_oils(&recipe.oils, &self.stock)
-                } else {
-                    vec![false; recipe.oils.len()]
-                };
+            .children(rows.into_iter().enumerate().flat_map(|(index, id)| {
+                let recipe = &recipes[id];
+                let missing = track_stock.then(|| anoints::missing_oils(&recipe.oils, &self.stock));
                 let oils: Vec<_> = recipe
                     .oils
                     .iter()
-                    .zip(missing)
-                    .filter_map(|(&tier, missing)| {
+                    .enumerate()
+                    .filter_map(|(i, &tier)| {
                         let name = tiers.get(usize::from(tier.saturating_sub(1)))?.clone();
-                        Some((name, missing))
+                        Some((name, missing.as_ref().is_some_and(|missing| missing[i])))
                     })
                     .collect();
                 let key = recipe.name.clone().unwrap_or_else(|| {
@@ -557,7 +553,7 @@ impl Render for AnointsView {
                         .collect::<Vec<_>>()
                         .join(" + ")
                 });
-                let title = match (&recipe.name, &pack) {
+                let title = match (&recipe.name, pack) {
                     (Some(en), Some(pack)) => anoints::notable_title(en, pack),
                     _ => key.clone(),
                 };
@@ -576,12 +572,10 @@ impl Render for AnointsView {
                     .debug_selector(move || format!("anoints-recipe-{key}"))
                     .on_mouse_down(
                         MouseButton::Right,
-                        cx.listener({
-                            let recipe = recipe.clone();
-                            move |view, _, _, cx| {
-                                view.search.hidden.push(recipe.clone());
-                                cx.notify();
-                            }
+                        cx.listener(move |view, _, _, cx| {
+                            let recipe = &recipe_tab(&view.db, rings)[id];
+                            view.search.hidden.push(recipe.clone());
+                            cx.notify();
                         }),
                     )
                     .child(div().font_weight(FontWeight::BOLD).child(title))
@@ -1081,6 +1075,44 @@ impl AnointsWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn typed_search_and_hiding_follow_the_recipe_across_tabs(app: &mut gpui::TestAppContext) {
+        theme::install_test_theme(app, theme::FONT_FAMILY, 14);
+        let recipes = r#"{
+            "amulets":[{"name":"Ward","oils":[1,1,1],"stats":["마나"]}],
+            "rings":[
+                {"oils":[1,1],"stats":["방어도"]},
+                {"oils":[1,2],"stats":["마나"]}
+            ]
+        }"#;
+        let db = Arc::new(AnointDatabase::parse(Game::Poe1, recipes).unwrap());
+        let (view, cx) = app.add_window_view(|_, _| {
+            AnointsView::new(Game::Poe1, (db, anoints::LoadStatus::Loaded(3)), vec![])
+        });
+        cx.simulate_resize(gpui::size(px(780.), px(620.)));
+        view.update(cx, |view, cx| {
+            let id = view.start_typing(cx).unwrap();
+            for key in "aksk".chars() {
+                view.type_key(id, TextKey::Char(key), cx);
+            }
+            view.type_key(id, TextKey::Enter, cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("anoints-recipe-Ward").is_some());
+        let click = |cx: &mut gpui::VisualTestContext, id: &'static str, button| {
+            let center = cx.debug_bounds(id).unwrap().center();
+            cx.simulate_mouse_down(center, button, Default::default());
+            cx.simulate_mouse_up(center, button, Default::default());
+            cx.run_until_parked();
+        };
+        click(cx, "anoints-rings", MouseButton::Left);
+        assert!(cx.debug_bounds("anoints-recipe-Clear + Clear").is_none());
+        click(cx, "anoints-recipe-Clear + Sepia", MouseButton::Right);
+        assert!(cx.debug_bounds("anoints-recipe-Clear + Sepia").is_none());
+        click(cx, "anoints-amulets", MouseButton::Left);
+        assert!(cx.debug_bounds("anoints-recipe-Ward").is_some());
+    }
 
     #[test]
     fn reopening_anoints_keeps_the_search() {

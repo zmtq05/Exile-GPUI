@@ -324,6 +324,21 @@ fn missing_release_only_fails_the_check() {
 }
 
 #[test]
+fn cancelling_at_verification_discards_the_download_and_keeps_the_current_app() {
+    let app = Install::new();
+    let server = Server::start(Release::new("0.2.0", package(b"not an exe")));
+    let (control, cancelled) = UpdateControl::new();
+    let source = app.source(&server);
+    let state = source.stage_update(&control, &cancelled, &|state| {
+        if state == AppUpdateState::Verifying {
+            assert!(control.cancel());
+        }
+    });
+    assert_eq!(state, AppUpdateState::Cancelled);
+    app.assert_untouched();
+}
+
+#[test]
 fn cancelling_a_stalled_download_leaves_nothing_behind() {
     let app = Install::new();
     let mut release = Release::new("0.2.0", package(b"new"));

@@ -35,17 +35,19 @@ impl SettingsWindow {
         }
         self.font_error = false;
         text.clone_into(&mut self.font_query);
-        let query = self.font_query.to_lowercase();
         self.filtered_fonts.clear();
-        self.filtered_fonts
-            .extend(
-                self.font_search_keys
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(index, name)| {
-                        exile_core::typed_text::contains_composed(name, &query).then_some(index)
-                    }),
-            );
+        if text.is_empty() {
+            self.filtered_fonts.extend(0..self.fonts.len());
+        } else {
+            let query = text.to_lowercase();
+            let keys = self
+                .font_search_keys
+                .get_or_insert_with(|| self.fonts.iter().map(|font| font.to_lowercase()).collect());
+            self.filtered_fonts
+                .extend(keys.iter().enumerate().filter_map(|(index, name)| {
+                    exile_core::typed_text::contains_composed(name, &query).then_some(index)
+                }));
+        }
         if !self.filtered_fonts.is_empty() {
             self.font_list.scroll_to_item(0, ScrollStrategy::Top);
         }

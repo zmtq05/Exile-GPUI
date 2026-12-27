@@ -301,16 +301,9 @@ fn first_run_default_slot_choice_survives_a_crash() {
         }),
         ("import", |session| {
             let raw = r#"<PathOfBuilding><Build className="Witch"/><Skills activeSkillSet="1"><SkillSet id="1"/></Skills></PathOfBuilding>"#;
-            let pob = exile_core::pob::xml::parse_xml(raw.as_bytes(), session.pack()).unwrap();
+            let imported = ImportedPob::parse(raw.into(), session.pack()).unwrap();
             let token = session.begin_import(ImportTarget::New).unwrap();
-            assert!(session.finish_import(
-                token,
-                Ok(ImportedPob {
-                    raw: raw.into(),
-                    pob
-                }),
-                "fixture",
-            ));
+            assert!(session.finish_import(token, Ok(imported), "fixture"));
             session.select_slot(token.slot).unwrap();
         }),
     ];

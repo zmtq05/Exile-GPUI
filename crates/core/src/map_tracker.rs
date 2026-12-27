@@ -1,6 +1,7 @@
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     ops::Range,
+    sync::Arc,
     time::{Duration, Instant, SystemTime},
 };
 
@@ -537,15 +538,31 @@ pub fn parse_all_map_runs_csv(text: &str) -> Vec<MapRunRecord> {
 /// 통계에는 모든 유효한 기록을 반영하고 최근 목록만 최신순으로 보관한다.
 pub fn parse_map_history_csv(text: &str) -> (Vec<MapRunRecord>, MapHistoryStats) {
     let mut recent = VecDeque::new();
-    let mut stats = MapHistoryStats::default();
+    let mut areas = Vec::new();
+    // 파일을 읽는 동안만 색인을 두고 표시 순서는 처음 나온 순서로 유지한다.
+    let mut indices = HashMap::new();
     for (_, run) in map_run_rows(text.as_bytes()) {
-        stats.add(&run);
+        let index = match indices.get(&run.area_id) {
+            Some(&index) => index,
+            None => {
+                let index = areas.len();
+                areas.push(MapAreaStat::new(&run.area_id));
+                indices.insert(run.area_id.clone(), index);
+                index
+            }
+        };
+        areas[index].add(&run);
         if recent.len() == MAX_RECENT_RUNS {
             recent.pop_back();
         }
         recent.push_front(run);
     }
-    (recent.into(), stats)
+    (
+        recent.into(),
+        MapHistoryStats {
+            areas: Arc::new(areas),
+        },
+    )
 }
 
 /// 오래된 기록부터 읽는다. 범위는 원문에서 줄바꿈을 제외한 메모 칸이고, 이전 7열 행이면 행 끝의 빈 범위다.
@@ -729,10 +746,7 @@ impl MapAreaStat {
         }
     }
 
-    fn merge(&mut self, newer: &Self) {
-        if !newer.name.is_empty() {
-            self.name.clone_from(&newer.name);
-        }
+    fn merge_counts(&mut self, newer: &Self) {
         self.runs = self.runs.saturating_add(newer.runs);
         self.total_secs = self.total_secs.saturating_add(newer.total_secs);
         self.best_secs = match (self.best_secs, newer.best_secs) {
@@ -747,7 +761,7 @@ impl MapAreaStat {
 /// Per-map totals over every saved run, kept in first-seen order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MapHistoryStats {
-    pub areas: Vec<MapAreaStat>,
+    pub areas: Arc<Vec<MapAreaStat>>,
 }
 
 impl MapHistoryStats {
@@ -769,29 +783,33 @@ impl MapHistoryStats {
 
     /// Folds in totals recorded after `self`, so newer names win.
     pub fn merge(&mut self, newer: &Self) {
-        for area in &newer.areas {
-            self.entry(&area.area_id).merge(area);
+        for area in newer.areas.iter() {
+            let previous = self.entry(&area.area_id);
+            if !area.name.is_empty() {
+                previous.name.clone_from(&area.name);
+            }
+            previous.merge_counts(area);
         }
     }
 
     pub fn total(&self) -> MapAreaStat {
         let mut total = MapAreaStat::default();
-        for area in &self.areas {
-            total.merge(area);
+        for area in self.areas.iter() {
+            total.merge_counts(area);
         }
-        total.name.clear();
         total
     }
 
     fn entry(&mut self, area_id: &str) -> &mut MapAreaStat {
-        let index = match self.areas.iter().position(|area| area.area_id == area_id) {
+        let areas = Arc::make_mut(&mut self.areas);
+        let index = match areas.iter().position(|area| area.area_id == area_id) {
             Some(index) => index,
             None => {
-                self.areas.push(MapAreaStat::new(area_id));
-                self.areas.len() - 1
+                areas.push(MapAreaStat::new(area_id));
+                areas.len() - 1
             }
         };
-        &mut self.areas[index]
+        &mut areas[index]
     }
 }
 
@@ -1374,6 +1392,10 @@ impl MapTracker {
 
     pub fn take_run_changes(&mut self) -> MapRunChanges {
         std::mem::take(&mut self.changes)
+    }
+
+    pub fn session_stats(&self) -> &MapSessionStats {
+        &self.stats
     }
 
     pub fn snapshot(&self) -> MapTrackerSnapshot {

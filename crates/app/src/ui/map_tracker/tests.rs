@@ -887,6 +887,99 @@ fn map_stats_tab_lists_every_saved_map_and_sorts_by_choice() {
 }
 
 #[test]
+fn large_history_reaches_the_last_map_and_refreshes_sorted_totals_after_a_finish() {
+    use std::fmt::Write as _;
+
+    let mut csv = String::new();
+    for i in 0..16_384 {
+        let area = i % 1024;
+        let secs = if area == 1022 { 10 } else { 100 };
+        let deaths = u32::from(area == 1023);
+        writeln!(
+            csv,
+            "2026-12-19T22:31:00+09:00,Map{area},아주 긴 지도 이름 Long Map Name \
+             매우 긴 지도 이름 Long Map Name {area},80,{secs},{deaths},1,,"
+        )
+        .unwrap();
+    }
+    let (recent_runs, history) = exile_core::map_tracker::parse_map_history_csv(&csv);
+    let mut snapshot = MapTrackerSnapshot {
+        current: Some(current_map()),
+        recent_runs,
+        history,
+        ..Default::default()
+    };
+    let mut app = TestAppContext::single();
+    let (view, cx) = open(&mut app, snapshot.clone());
+    click(cx, "map-tracker-deaths-only");
+    assert!(cx.debug_bounds("최근 1/50").is_some());
+    click(cx, "map-tracker-tab-maps");
+    assert!(cx.debug_bounds("누적 1024종").is_some());
+    assert!(cx.debug_bounds("16384판").is_some());
+    assert!(cx.debug_bounds("map-tracker-map-0:Map0").is_some());
+
+    let last = "map-tracker-map-1023:Map1023";
+    let scroll_last = |cx: &mut VisualTestContext| {
+        let footer = cx.debug_bounds("map-tracker-actions").unwrap();
+        let first = cx.debug_bounds("map-tracker-maps-total").unwrap();
+        let track = cx.debug_bounds("map-tracker-scrollbar").unwrap();
+        cx.simulate_click(
+            point(track.center().x, track.bottom() - px(1.)),
+            Modifiers::default(),
+        );
+        cx.run_until_parked();
+        let row = cx.debug_bounds(last).unwrap();
+        assert!(row.top() >= track.top() && row.bottom() <= footer.top() + px(0.5));
+        assert!((row.size.height - first.size.height).abs() <= px(0.5));
+        assert_eq!(cx.debug_bounds("map-tracker-actions"), Some(footer));
+        (row, footer)
+    };
+    let (row, footer) = scroll_last(cx);
+
+    snapshot.current.as_mut().unwrap().elapsed_secs += 1;
+    cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot.clone(), cx)));
+    cx.run_until_parked();
+    assert_eq!(cx.debug_bounds(last), Some(row));
+
+    click(cx, "map-tracker-sort-fastest");
+    assert!(cx.debug_bounds("map-tracker-map-0:Map1022").is_some());
+    click(cx, "map-tracker-sort-deaths");
+    assert!(cx.debug_bounds("map-tracker-map-0:Map1023").is_some());
+    click(cx, "map-tracker-sort-runs");
+    assert!(cx.debug_bounds("map-tracker-map-0:Map0").is_some());
+
+    snapshot.history.add(&MapRunRecord {
+        area_id: "Map511".into(),
+        name: "새 지도 이름".into(),
+        ..completed_run()
+    });
+    cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot, cx)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("map-tracker-map-0:Map511").is_some());
+    assert!(cx.debug_bounds("새 지도 이름").is_some());
+    assert!(cx.debug_bounds("16385판").is_some());
+    assert_eq!(cx.debug_bounds("map-tracker-actions"), Some(footer));
+    click(cx, "map-tracker-tab-recent");
+    assert!(cx.debug_bounds("최근 1/50").is_some());
+
+    cx.simulate_scale_factor_change(1.25);
+    cx.simulate_resize(size(px(720.), px(672.)));
+    cx.update(|window, cx| {
+        cx.set_global(Theme::new(
+            theme::FONT_FAMILY.into(),
+            &exile_core::settings::DisplaySettings {
+                font_size: 24,
+                ..Default::default()
+            },
+        ));
+        window.refresh();
+    });
+    cx.run_until_parked();
+    click(cx, "map-tracker-tab-maps");
+    scroll_last(cx);
+}
+
+#[test]
 fn layout_shift_tracker_filter_preserves_short_history_with_day_headers() {
     let mut app = TestAppContext::single();
     let (view, cx) = open(

@@ -2,14 +2,17 @@ use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, WAIT_OBJECT_0,
+    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, RPC_E_CHANGED_MODE, WAIT_OBJECT_0,
 };
-use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::System::Com::{
+    COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoTaskMemFree, CoUninitialize,
+};
 use windows::Win32::System::Threading::{
     CreateEventW, CreateMutexW, EVENT_MODIFY_STATE, OpenEventW, SetEvent, WaitForSingleObject,
 };
 use windows::Win32::UI::Shell::{
-    FOLDERID_Documents, KF_FLAG_DEFAULT, SHGetKnownFolderPath, ShellExecuteW,
+    FOLDERID_Documents, KF_FLAG_DEFAULT, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW,
+    SHGetKnownFolderPath, ShellExecuteExW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     MB_ICONINFORMATION, MB_OK, MessageBoxW, SW_SHOWNORMAL,
@@ -119,8 +122,8 @@ pub fn message_box(text: &str) {
 pub fn open_folder(path: &Path) -> Result<(), String> {
     let path_w = folder_target(path)
         .map_err(|error| format!("폴더를 열지 못했습니다 ({}): {error}", path.display()))?;
-    shell_open(w!("explore"), &path_w, None)
-        .map_err(|code| format!("폴더를 열지 못했습니다 ({}): 코드 {code}", path.display()))
+    shell_open(ShellVerb::Explore, &path_w, None)
+        .map_err(|error| format!("폴더를 열지 못했습니다 ({}): {error}", path.display()))
 }
 
 /// 탐색기에서 파일을 선택하고, 파일이 아직 없으면 지정한 폴더를 연다.
@@ -138,12 +141,8 @@ pub fn reveal_file_or_folder(file: &Path, fallback_dir: &Path) -> Result<(), Str
     let parameters = std::path::absolute(file)
         .and_then(|path| explorer_select_parameters(&path))
         .map_err(|error| format!("파일을 표시하지 못했습니다 ({}): {error}", file.display()))?;
-    shell_open(w!("open"), &wide("explorer.exe"), Some(&parameters)).map_err(|code| {
-        format!(
-            "파일을 표시하지 못했습니다 ({}): 코드 {code}",
-            file.display()
-        )
-    })
+    shell_open(ShellVerb::Open, &wide("explorer.exe"), Some(&parameters))
+        .map_err(|error| format!("파일을 표시하지 못했습니다 ({}): {error}", file.display()))
 }
 
 fn explorer_select_parameters(path: &Path) -> std::io::Result<Vec<u16>> {
@@ -176,8 +175,8 @@ pub fn open_url(url: &str) -> Result<(), String> {
     if !valid_https_url(url) {
         return Err("HTTPS 주소가 아닙니다".into());
     }
-    shell_open(w!("open"), &wide(url), None)
-        .map_err(|code| format!("주소를 열지 못했습니다: 코드 {code}"))
+    shell_open(ShellVerb::Open, &wide(url), None)
+        .map_err(|error| format!("주소를 열지 못했습니다: {error}"))
 }
 
 fn valid_https_url(url: &str) -> bool {
@@ -230,22 +229,61 @@ fn valid_https_url(url: &str) -> bool {
     }
 }
 
-fn shell_open(verb: PCWSTR, target: &[u16], parameters: Option<&[u16]>) -> Result<(), isize> {
-    let parameters = parameters.map_or(PCWSTR::null(), |value| PCWSTR(value.as_ptr()));
-    // SAFETY: 호출부의 문자열은 NUL로 끝나며 호출 동안 살아 있다.
-    let result = unsafe {
-        ShellExecuteW(
-            None,
-            verb,
-            PCWSTR(target.as_ptr()),
-            parameters,
-            PCWSTR::null(),
-            SW_SHOWNORMAL,
-        )
+enum ShellVerb {
+    Open,
+    Explore,
+}
+
+fn shell_open(verb: ShellVerb, target: &[u16], parameters: Option<&[u16]>) -> Result<(), String> {
+    with_shell_sta(|| {
+        let mut info = SHELLEXECUTEINFOW {
+            cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+            // 작업자에는 메시지 루프가 없으므로 셸이 요청을 인수할 때까지 기다린다.
+            fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+            lpVerb: match verb {
+                ShellVerb::Open => w!("open"),
+                ShellVerb::Explore => w!("explore"),
+            },
+            lpFile: PCWSTR(target.as_ptr()),
+            lpParameters: parameters.map_or(PCWSTR::null(), |value| PCWSTR(value.as_ptr())),
+            nShow: SW_SHOWNORMAL.0,
+            ..Default::default()
+        };
+        // SAFETY: 호출부의 문자열은 NUL로 끝나며 동기 호출 동안 살아 있다.
+        unsafe { ShellExecuteExW(&mut info) }.map_err(|error| error.to_string())
+    })
+}
+
+fn with_shell_sta(open: impl FnOnce() -> Result<(), String> + Send) -> Result<(), String> {
+    struct Apartment;
+    impl Drop for Apartment {
+        fn drop(&mut self) {
+            // SAFETY: S_OK와 S_FALSE 모두 초기화한 스레드에서 한 번 해제한다.
+            unsafe { CoUninitialize() };
+        }
+    }
+
+    // SAFETY: 셸 확장이 요구하는 STA를 요청한다. 성공한 경우에만 가드를 만든다.
+    let initialize =
+        || unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
+    let run = move |status: windows::core::HRESULT| {
+        status.ok().map_err(|error| error.to_string())?;
+        let _apartment = Apartment;
+        open()
     };
-    // 32 이하는 실패 코드다.
-    let code = result.0 as isize;
-    if code > 32 { Ok(()) } else { Err(code) }
+    let status = initialize();
+    if status != RPC_E_CHANGED_MODE {
+        return run(status);
+    }
+
+    // 캡처 등으로 MTA인 작업자는 전환할 수 없다. 이 경우에만 새 STA를 쓴다.
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .spawn_scoped(scope, move || run(initialize()))
+            .map_err(|error| error.to_string())?
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
 }
 
 #[cfg(test)]
@@ -297,6 +335,46 @@ mod tests {
                 ErrorKind::InvalidInput
             );
         }
+    }
+
+    #[test]
+    fn shell_extensions_run_in_sta_without_changing_the_callers_apartment() {
+        use windows::Win32::System::Com::{
+            APTTYPE_CURRENT, APTTYPE_MAINSTA, APTTYPE_MTA, APTTYPE_STA, COINIT_MULTITHREADED,
+            CoGetApartmentType,
+        };
+
+        fn apartment() -> windows::Win32::System::Com::APTTYPE {
+            let mut kind = APTTYPE_CURRENT;
+            // SAFETY: 두 출력값은 호출 동안 유효하다.
+            unsafe { CoGetApartmentType(&mut kind, &mut Default::default()) }.unwrap();
+            kind
+        }
+        std::thread::spawn(|| {
+            let check = || {
+                assert!(matches!(apartment(), APTTYPE_STA | APTTYPE_MAINSTA));
+                Ok(())
+            };
+            with_shell_sta(|| with_shell_sta(check)).unwrap();
+            // SAFETY: 셸 호출이 모두 끝난 새 스레드에서 MTA를 시작한다.
+            unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }
+                .ok()
+                .unwrap();
+            with_shell_sta(check).unwrap();
+            assert_eq!(apartment(), APTTYPE_MTA);
+            // SAFETY: 같은 스레드에서 위의 MTA 초기화를 해제한다.
+            unsafe { CoUninitialize() };
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
+    fn missing_shell_target_reports_failure_without_opening_a_dialog() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing.txt");
+        let target = wide(missing.to_str().unwrap());
+        assert!(shell_open(ShellVerb::Open, &target, None).is_err());
     }
 
     #[test]

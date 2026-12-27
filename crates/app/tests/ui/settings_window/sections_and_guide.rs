@@ -961,10 +961,13 @@ fn guide_rename_survives_a_pob_import_into_the_same_slot() {
     let pack =
         exile_core::datapack::DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap();
     let raw = include_str!("../../../../core/tests/fixtures/pob/fixed_build.xml");
-    let mut pob = exile_core::pob::parse(raw, &pack).unwrap();
-    pob.bandit = Bandit::Alira;
+    let mut imported = ImportedPob::parse(raw.into(), &pack).unwrap();
+    imported.pob.bandit = Bandit::Alira;
     let token = opened.session.update(opened.cx, |model, _| {
-        assert_ne!(model.session.active_state().conditions.bandit, pob.bandit);
+        assert_ne!(
+            model.session.active_state().conditions.bandit,
+            imported.pob.bandit
+        );
         model.session.begin_import(ImportTarget::Current).unwrap()
     });
     opened.click("settings-guide-tab-character");
@@ -974,14 +977,11 @@ fn guide_rename_survives_a_pob_import_into_the_same_slot() {
 
     opened.session.update(opened.cx, |model, cx| {
         let epoch = model.session.slot_epoch(1);
-        assert!(model.session.finish_import(
-            token,
-            Ok(ImportedPob {
-                raw: raw.into(),
-                pob
-            }),
-            "synthetic"
-        ));
+        assert!(
+            model
+                .session
+                .finish_import(token, Ok(imported), "synthetic")
+        );
         assert_eq!(model.session.slot_epoch(1), epoch);
         cx.notify();
     });
@@ -1082,10 +1082,7 @@ fn guide_slot_menu_cancels_clear_hold_when_background_import_changes_it_to_delet
     let pack =
         exile_core::datapack::DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap();
     let raw = include_str!("../../../../core/tests/fixtures/pob/fixed_build.xml");
-    let imported = ImportedPob {
-        raw: raw.into(),
-        pob: exile_core::pob::parse(raw, &pack).unwrap(),
-    };
+    let imported = ImportedPob::parse(raw.into(), &pack).unwrap();
     let (token, generation) = opened.session.update(opened.cx, |model, cx| {
         model.session.rename_slot(1, "Synthetic guide").unwrap();
         let token = model.session.begin_import(ImportTarget::New).unwrap();
@@ -1136,10 +1133,7 @@ fn guide_tabs_preserve_the_condition_draft_and_gem_filter() {
         exile_core::datapack::DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap();
     opened.session.update(opened.cx, |model, cx| {
         let raw = include_str!("../../../../core/tests/fixtures/pob/fixed_build.xml");
-        let imported = ImportedPob {
-            raw: raw.into(),
-            pob: exile_core::pob::parse(raw, &pack).unwrap(),
-        };
+        let imported = ImportedPob::parse(raw.into(), &pack).unwrap();
         let token = model.session.begin_import(ImportTarget::Current).unwrap();
         assert!(
             model
@@ -2709,10 +2703,7 @@ fn gem_modal_sizes_to_content_with_a_maximum() {
             <Gem gemId="Metadata/Items/Gems/SupportGemAddedLightningDamage" nameSpec="Added Lightning Damage" enabled="true"/>
         </Skill></SkillSet></Skills></PathOfBuilding>"#;
     o.session.update(o.cx, |model, cx| {
-        let imported = exile_app::slots::ImportedPob {
-            raw: two_gems.into(),
-            pob: exile_core::pob::parse(two_gems, &pack).unwrap(),
-        };
+        let imported = exile_app::slots::ImportedPob::parse(two_gems.into(), &pack).unwrap();
         let token = model
             .session
             .begin_import(exile_app::slots::ImportTarget::Current)
@@ -2742,10 +2733,7 @@ fn gem_modal_sizes_to_content_with_a_maximum() {
     // 젬 40줄짜리 PoB: 최대 높이를 넘지 않고 바닥 닫기 단추가 보인다.
     let many_gems = include_str!("../../../../core/tests/fixtures/pob/fixed_build.xml");
     o.session.update(o.cx, |model, cx| {
-        let imported = exile_app::slots::ImportedPob {
-            raw: many_gems.into(),
-            pob: exile_core::pob::parse(many_gems, &pack).unwrap(),
-        };
+        let imported = exile_app::slots::ImportedPob::parse(many_gems.into(), &pack).unwrap();
         let token = model
             .session
             .begin_import(exile_app::slots::ImportTarget::Current)

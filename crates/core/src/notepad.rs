@@ -302,9 +302,13 @@ impl NotepadStore {
 
     /// 파일에 쓸 내용.
     pub fn to_file_bytes(&self) -> Vec<u8> {
-        let mut value = self.clone();
-        value.normalize();
-        store::to_json_bytes(&value)
+        self.clone().into_file_bytes()
+    }
+
+    /// 저장용 사본을 다시 복제하지 않고 정규화한다.
+    pub fn into_file_bytes(mut self) -> Vec<u8> {
+        self.normalize();
+        store::to_json_bytes(&self)
     }
 
     pub fn normalize(&mut self) {

@@ -309,6 +309,33 @@ fn reset_existing_backup_preserves_backup_copy_and_metadata() {
 }
 
 #[test]
+fn reset_without_copy_or_entry_does_not_create_metadata() {
+    let temp = Temp::new("reset-empty");
+    assert!(!temp.reset(3).unwrap());
+    assert!(!temp.copies_file().try_exists().unwrap());
+}
+
+#[test]
+fn reset_without_copy_or_entry_leaves_other_metadata_byte_for_byte() {
+    let temp = Temp::new("reset-unrelated");
+    temp.put("pack/guide/act-2.toml", "abc");
+    temp.copy(2).unwrap();
+    let metadata = serde_json::to_string(&temp.copies()).unwrap();
+    temp.put("guide_copies.json", &metadata);
+
+    assert!(!temp.reset(3).unwrap());
+    assert_eq!(fs::read_to_string(temp.copies_file()).unwrap(), metadata);
+}
+
+#[test]
+fn reset_without_copy_still_reports_unreadable_metadata() {
+    let temp = Temp::new("reset-unreadable");
+    fs::create_dir(temp.copies_file()).unwrap();
+    assert!(temp.reset(3).unwrap_err().contains("읽기 전용 상태 파일"));
+    assert!(temp.copies_file().is_dir());
+}
+
+#[test]
 fn reset_without_copy_clears_entry_and_returns_false() {
     let temp = Temp::new("reset-no-copy");
     temp.put("pack/guide/act-3.toml", "abc");

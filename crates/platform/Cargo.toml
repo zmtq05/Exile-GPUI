@@ -43,6 +43,7 @@ windows = { workspace = true, features = [
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",
     "Win32_System_Ole",
+    "Win32_System_Registry",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
     "Win32_System_WinRT",
@@ -61,7 +62,6 @@ image.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 windows = { workspace = true, features = [
-    "Win32_System_Registry",
     "Win32_System_StationsAndDesktops",
     "Win32_UI_Shell_Common",
 ] }

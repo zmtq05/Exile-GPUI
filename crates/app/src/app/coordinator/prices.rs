@@ -61,6 +61,8 @@ struct Batch {
     groups: Vec<(GroupId, Arc<str>)>,
     /// 비었으면 활성 리그를 먼저 찾는다.
     league: String,
+    /// 활성 리그가 캐시와 같을 때 다시 받을 필요가 없는 묶음.
+    cached: BTreeMap<String, Vec<GroupId>>,
     /// 활성 리그를 찾지 못했을 때 쓸 리그.
     fallback: String,
 }
@@ -71,19 +73,27 @@ impl PriceState {
         self.issued_revision
     }
 
-    fn accept_prices(&mut self, group: GroupId, incoming: PriceGroup, now: u64) {
-        let league = incoming.league.clone();
-        if !self.cache.groups.get(&group).is_some_and(|cached| {
-            cached.league == league
-                && !cached.prices.is_empty()
-                && cached.fetched_unix_secs > incoming.fetched_unix_secs
-        }) {
-            self.cache.groups.insert(group, incoming);
+    fn accept_prices(
+        &mut self,
+        group: GroupId,
+        league: &str,
+        incoming: Option<PriceGroup>,
+        now: u64,
+    ) {
+        if let Some(incoming) = incoming {
+            if !self.cache.groups.get(&group).is_some_and(|cached| {
+                cached.league == league
+                    && !cached.prices.is_empty()
+                    && cached.fetched_unix_secs > incoming.fetched_unix_secs
+            }) {
+                self.cache.groups.insert(group, incoming);
+            }
+            // 이미 갱신 주기를 넘긴 미러 시세는 즉시 다시 요청하지 않는다.
+            if self.cache.stale(group, league, now) {
+                self.cache.failed(group, league, now);
+            }
         }
-        // 이미 갱신 주기를 넘긴 미러 시세는 즉시 다시 요청하지 않는다.
-        if self.cache.stale(group, &league, now) {
-            self.cache.failed(group, &league, now);
-        }
+        self.requests.use_prices(group, league, &self.cache);
     }
 
     /// 새 창이 열렸으면 이전 조회가 목록까지 되돌리지 못하게 한다.
@@ -167,15 +177,19 @@ impl PriceState {
         true
     }
 
-    fn accept_disk(&mut self, disk: PriceCache) {
+    /// 설정 창에서 목록이 먼저 도착한 경우 합쳐진 캐시를 저장한다.
+    fn accept_disk(&mut self, disk: PriceCache) -> bool {
         // 읽는 중 도착한 시세가 우선이다.
         for (group, entry) in disk.groups {
             self.cache.groups.entry(group).or_insert(entry);
         }
+        self.disk = Disk::Ready;
         if self.cache.leagues.is_empty() {
             self.cache.leagues = disk.leagues;
+            false
+        } else {
+            self.cache.leagues != disk.leagues
         }
-        self.disk = Disk::Ready;
     }
 
     /// 상류 `Stash_PriceFetch`: 61분이 지났거나 리그가 바뀐 묶음만 다시 받는다.
@@ -185,30 +199,46 @@ impl PriceState {
         }
         self.requests.cancel_other_leagues(setting);
         let league = self.requests.league(setting);
-        let groups: Vec<_> = groups
-            .iter()
-            .filter(|&&group| {
-                if league.is_empty() {
-                    !self.requests.waiting(group, now)
-                } else {
-                    self.cache.stale(group, &league, now)
+        let mut pending = Vec::new();
+        for &group in groups {
+            let needed = if league.is_empty() {
+                !self.requests.waiting(group, now)
+            } else {
+                self.cache.stale(group, &league, now)
+            };
+            if needed && let Some(token) = self.requests.begin(group, setting) {
+                pending.push((group, token));
+            }
+        }
+        if pending.is_empty() {
+            return None;
+        }
+        let mut cached = BTreeMap::<String, Vec<GroupId>>::new();
+        let mut fallback = String::new();
+        if league.is_empty() {
+            fallback = self
+                .requests
+                .fallback_league(&self.cache)
+                .unwrap_or("Standard")
+                .to_owned();
+            for &(group, _) in &pending {
+                let Some(entry) = self.cache.groups.get(&group) else {
+                    continue;
+                };
+                if !self.cache.stale(group, &entry.league, now) {
+                    cached.entry(entry.league.clone()).or_default().push(group);
                 }
-            })
-            .copied()
-            .collect();
-        let groups: Vec<_> = groups
-            .into_iter()
-            .filter_map(|group| Some((group, self.requests.begin(group, setting)?)))
-            .collect();
-        // 목록을 못 받아도 저장해 둔 활성 리그의 시세를 Standard 시세로 덮지 않는다.
-        let fallback = self
-            .cache
-            .fallback_league()
-            .unwrap_or("Standard")
-            .to_owned();
-        (!groups.is_empty()).then_some(Batch {
-            groups,
+                if let Some((name, retry)) = &entry.other_failure
+                    && now < *retry
+                {
+                    cached.entry(name.clone()).or_default().push(group);
+                }
+            }
+        }
+        Some(Batch {
+            groups: pending,
             league,
+            cached,
             fallback,
         })
     }
@@ -216,7 +246,10 @@ impl PriceState {
     fn display_league(&self, setting: &str) -> String {
         let league = self.requests.league(setting);
         if league.is_empty() {
-            self.cache.fallback_league().unwrap_or_default().to_owned()
+            self.requests
+                .fallback_league(&self.cache)
+                .unwrap_or_default()
+                .to_owned()
         } else {
             league
         }
@@ -266,7 +299,9 @@ impl Coordinator {
     pub(super) fn handle_price_input(&mut self, cx: &mut AsyncApp, input: PriceInput) {
         match input {
             PriceInput::Disk(cache) => {
-                self.prices.accept_disk(cache);
+                if self.prices.accept_disk(cache) {
+                    self.save_prices(cx);
+                }
                 self.sync_price_leagues(cx, None);
                 self.refresh_open_stash_prices(cx);
                 self.update_rune_index(cx);
@@ -291,7 +326,9 @@ impl Coordinator {
                             self.refresh_open_stash_prices(cx);
                             self.start_rune_prices(cx);
                         }
-                        self.save_prices(cx);
+                        if self.prices.disk != Disk::Loading {
+                            self.save_prices(cx);
+                        }
                         false
                     }
                 };
@@ -302,12 +339,7 @@ impl Coordinator {
 
     pub(super) fn refresh_prices(&mut self, cx: &AsyncApp, groups: &[GroupId], notify: bool) {
         let setting = self.price_league_setting().to_owned();
-        let Some(Batch {
-            groups,
-            league: known,
-            fallback,
-        }) = self.prices.begin(groups, &setting, poe_ninja::unix())
-        else {
+        let Some(batch) = self.prices.begin(groups, &setting, poe_ninja::unix()) else {
             return;
         };
         if notify {
@@ -322,8 +354,9 @@ impl Coordinator {
         let tx = self.menu_tx.clone();
         cx.background_executor()
             .spawn(async move {
-                let leagues = if known.is_empty() {
-                    poe_ninja::fetch_leagues(game)
+                let mut mirror = None;
+                let mut leagues = if batch.league.is_empty() {
+                    poe_ninja::fetch_leagues(game, &mut mirror)
                         .inspect_err(|e| log::warn!("poe.ninja 리그 목록: {e}"))
                         .ok()
                 } else {
@@ -331,17 +364,25 @@ impl Coordinator {
                 };
                 let league = match leagues.as_ref().and_then(|list| list.leagues.first()) {
                     Some(league) => league.name.clone(),
-                    None if known.is_empty() => fallback,
-                    None => known,
+                    None if batch.league.is_empty() => batch.fallback,
+                    None => batch.league,
                 };
-                let names: Vec<_> = groups.iter().map(|&(group, _)| group).collect();
-                let results = poe_ninja::fetch_groups(game, &names, &league);
-                let _ = tx.try_send(MenuInput::Prices(PriceInput::Fetched {
-                    groups,
-                    league,
-                    leagues: leagues.map(|list| (revision, list)),
-                    results,
-                }));
+                let cached = batch.cached.get(&league).map_or(&[][..], Vec::as_slice);
+                poe_ninja::fetch_groups(
+                    game,
+                    batch.groups,
+                    &league,
+                    cached,
+                    mirror,
+                    |groups, results| {
+                        let _ = tx.try_send(MenuInput::Prices(PriceInput::Fetched {
+                            groups,
+                            league: league.clone(),
+                            leagues: leagues.take().map(|list| (revision, list)),
+                            results,
+                        }));
+                    },
+                );
             })
             .detach();
     }
@@ -358,16 +399,20 @@ impl Coordinator {
         let setting = self.price_league_setting().to_owned();
         let visible = self.open_stash_group();
         let previous_league = self.display_price_league();
-        let mut replies = Vec::new();
+        let mut replies = Vec::with_capacity(groups.len());
+        let mut prices_changed = false;
         for ((group, request), result) in groups.into_iter().zip(results) {
             let reply =
                 self.prices
                     .finish_request(group, request, &setting, league, leagues.as_ref(), now);
             if reply.accepted() {
+                prices_changed |= !matches!(result, Ok(None));
                 match result {
                     Ok(prices) => {
-                        self.prices.accept_prices(group, prices, now);
-                        self.windows.notices.remove(&error_notice(group));
+                        if prices.is_some() {
+                            self.windows.notices.remove(&error_notice(group));
+                        }
+                        self.prices.accept_prices(group, league, prices, now);
                     }
                     Err(e) => {
                         log::warn!("poe.ninja 시세 {group}: {e}");
@@ -386,6 +431,7 @@ impl Coordinator {
             replies.push((group, reply));
         }
         if replies.iter().any(|(_, reply)| reply.accepted()) {
+            let mut save = prices_changed;
             // 버린 요청의 목록이 다음 자동 선택의 기준을 덮지 않게 한다.
             if let Some((revision, list)) = leagues
                 && (list.confirmed || self.prices.requests.league("").is_empty())
@@ -394,9 +440,14 @@ impl Coordinator {
                     .discovered_leagues(revision, list.leagues, &replies)
             {
                 self.sync_price_leagues(cx, None);
+                save = true;
             }
-            self.save_prices(cx);
-            self.update_rune_index(cx);
+            if save {
+                self.save_prices(cx);
+            }
+            if prices_changed || previous_league != self.display_price_league() {
+                self.update_rune_index(cx);
+            }
         }
         if visible.is_some_and(|visible| {
             previous_league != self.display_price_league()
@@ -455,7 +506,7 @@ impl Coordinator {
         let tx = self.menu_tx.clone();
         cx.background_executor()
             .spawn(async move {
-                let leagues = poe_ninja::fetch_leagues(game)
+                let leagues = poe_ninja::fetch_leagues(game, &mut None)
                     .inspect_err(|e| log::warn!("poe.ninja 리그 목록: {e}"))
                     .ok();
                 let _ = tx.try_send(MenuInput::Prices(PriceInput::Leagues(id, leagues)));
@@ -531,12 +582,12 @@ mod tests {
             prices: prices("old"),
             ..Default::default()
         };
-        state.accept_prices(group, old.clone(), 10_000);
+        state.accept_prices(group, "A", Some(old.clone()), 10_000);
         assert_eq!(state.cache.groups[&group].prices, prices("new"));
         assert_eq!(state.cache.groups[&group].fetched_unix_secs, 200);
         assert!(!state.cache.stale(group, "A", 10_001));
         state.cache.store(group, "B", 300, prices("other"));
-        state.accept_prices(group, old, 10_000);
+        state.accept_prices(group, "A", Some(old), 10_000);
         assert_eq!(state.cache.groups[&group].prices, prices("old"));
         assert_eq!(state.cache.groups[&group].fetched_unix_secs, 100);
         assert!(!state.cache.stale(group, "A", 10_001));
@@ -814,6 +865,107 @@ mod tests {
     }
 
     #[test]
+    fn auto_lookup_reuses_only_matching_fresh_prices_and_retry_delays() {
+        let mut state = PriceState::default();
+        let groups = [GroupId::Runes, GroupId::Idols, GroupId::Currency];
+        state.cache.leagues = vec![league("A")];
+        state
+            .cache
+            .store(groups[0], "A", 10_000, prices("Iron Rune"));
+        state.cache.failed(groups[1], "A", 10_000);
+        state
+            .cache
+            .store(groups[2], "B", 10_000, prices("Chaos Orb"));
+
+        let batch = state.begin(&groups, "", 10_001).unwrap();
+        assert_eq!(batch.cached["A"], groups[..2]);
+        assert_eq!(batch.cached["B"], groups[2..]);
+        assert!(state.begin(&groups, "", 10_002).is_none());
+        for (group, request) in batch.groups {
+            assert!(
+                state
+                    .finish_request(group, request, "", "A", None, 10_002)
+                    .accepted()
+            );
+        }
+        let retry = state.begin(&groups, "", 10_002 + 11 * 60).unwrap();
+        assert_eq!(retry.cached["A"], groups[..1]);
+        assert!(state.rune_prices("").contains_key("Iron Rune"));
+        assert!(!state.rune_prices("").contains_key("Chaos Orb"));
+    }
+
+    #[test]
+    fn reused_prices_keep_the_earlier_cache_or_discovery_deadline() {
+        let mut state = PriceState::default();
+        let groups = [
+            GroupId::Runes,
+            GroupId::Idols,
+            GroupId::Currency,
+            GroupId::Ritual,
+        ];
+        let [expiring, failed, other, fresh] = groups;
+        state.cache.leagues = vec![league("A")];
+        state.cache.store(expiring, "A", 1000, prices("Iron Rune"));
+        state.cache.failed(failed, "A", 4000);
+        state.cache.store(other, "B", 4000, prices("Chaos Orb"));
+        state.cache.failed(other, "A", 4000);
+        state.cache.store(fresh, "A", 4000, prices("Ritual"));
+        let batch = state.begin(&groups, "", 4600).unwrap();
+        assert_eq!(batch.cached["A"], groups);
+        for (group, token) in batch.groups {
+            assert!(
+                state
+                    .finish_request(group, token, "", "A", None, 4601)
+                    .accepted()
+            );
+            state.accept_prices(group, "A", None, 4601);
+        }
+        assert!(state.begin(&groups, "", 4659).is_none());
+        let due = state.begin(&groups, "", 4660).unwrap();
+        assert_eq!(names(&due), [expiring, failed, other]);
+        assert!(!due.cached.contains_key("A"));
+        assert!(state.begin(&[fresh], "", 5260).is_none());
+        assert!(state.begin(&[fresh], "", 5261).is_some());
+    }
+
+    #[test]
+    fn successful_fallback_shows_only_its_league_until_a_list_arrives() {
+        let mut state = PriceState::default();
+        let groups = [GroupId::Runes, GroupId::Currency];
+        state.cache.store(groups[0], "Standard", 100, prices("Old"));
+        state.cache.store(groups[1], "B", 4000, prices("Chaos Orb"));
+        let batch = state.begin(&groups, "", 4000).unwrap();
+        assert_eq!(batch.fallback, "Standard");
+        assert!(state.rune_prices("").is_empty());
+        for (group, token) in batch.groups {
+            assert!(
+                state
+                    .finish_request(group, token, "", "Standard", None, 4001)
+                    .accepted()
+            );
+            if group == groups[0] {
+                let incoming = PriceGroup {
+                    league: "Standard".into(),
+                    fetched_unix_secs: 4001,
+                    prices: prices("Iron Rune"),
+                    ..Default::default()
+                };
+                state.accept_prices(group, "Standard", Some(incoming), 4001);
+            } else {
+                state.cache.failed(group, "Standard", 4001);
+            }
+        }
+        assert_eq!(state.display_league(""), "Standard");
+        let visible = state.rune_prices("");
+        assert!(visible.contains_key("Iron Rune"));
+        assert!(!visible.contains_key("Chaos Orb"));
+        assert!(state.discovered_leagues(1, vec![league("B")], &[]));
+        let visible = state.rune_prices("");
+        assert!(visible.contains_key("Chaos Orb"));
+        assert!(!visible.contains_key("Iron Rune"));
+    }
+
+    #[test]
     fn the_first_auto_league_reply_settles_the_whole_batch() {
         let mut state = PriceState::default();
         let batch = state
@@ -831,6 +983,81 @@ mod tests {
             .collect();
         assert_eq!(replies, [PriceReply::LeagueSelected, PriceReply::Accepted]);
         assert_eq!(state.display_league(""), "Fate");
+    }
+
+    #[test]
+    fn auto_selection_shows_primary_prices_while_the_mirror_is_pending() {
+        let mut state = PriceState::default();
+        let groups = [GroupId::Currency, GroupId::Runes];
+        state.cache.store(groups[1], "A", 100, prices("Iron Rune"));
+        let batch = state.begin(&groups, "", 10_000).unwrap();
+        let mut requests = batch.groups.into_iter();
+        let (currency, first) = requests.next().unwrap();
+        let (runes, late) = requests.next().unwrap();
+        let discovery = (state.next_revision(), primary(vec![league("A")]).unwrap());
+        let reply = state.finish_request(currency, first, "", "A", Some(&discovery), 10_001);
+        assert_eq!(reply, PriceReply::LeagueSelected);
+        state.accept_prices(
+            currency,
+            "A",
+            Some(PriceGroup {
+                league: "A".into(),
+                prices: prices("Chaos Orb"),
+                fetched_unix_secs: 10_001,
+                ..Default::default()
+            }),
+            10_001,
+        );
+        assert!(state.discovered_leagues(discovery.0, discovery.1.leagues, &[(currency, reply)]));
+        let visible = state.rune_prices("");
+        assert!(visible["Chaos Orb"].expires > 10_001);
+        assert!(visible["Iron Rune"].expires < 10_001);
+        assert!(state.begin(&groups, "", 10_001).is_none());
+        assert_eq!(
+            state.finish_request(runes, late, "", "A", None, 10_010),
+            PriceReply::Accepted
+        );
+        state.cache.failed(runes, "A", 10_010);
+        let visible = state.rune_prices("");
+        assert!(visible["Chaos Orb"].expires > 10_010);
+        assert_eq!(visible["Iron Rune"].expires, 0);
+        assert!(state.cache.league_line(runes, "A", 10_010).failed);
+        assert!(!state.cache.league_line(currency, "A", 10_010).failed);
+        assert!(state.begin(&groups, "", 10_011).is_none());
+        assert_eq!(
+            names(&state.begin(&groups, "", 10_010 + 11 * 60).unwrap()),
+            [runes]
+        );
+    }
+
+    #[test]
+    fn a_late_mirror_cannot_complete_a_reopened_or_switched_request() {
+        for setting in ["", "B"] {
+            let mut state = PriceState::default();
+            let groups = [GroupId::Currency, GroupId::Runes];
+            let batch = state.begin(&groups, "", 100).unwrap();
+            let mut requests = batch.groups.into_iter();
+            let (currency, first) = requests.next().unwrap();
+            let (runes, late) = requests.next().unwrap();
+            let discovery = (state.next_revision(), primary(vec![league("A")]).unwrap());
+            assert_eq!(
+                state.finish_request(currency, first, "", "A", Some(&discovery), 101),
+                PriceReply::LeagueSelected
+            );
+            if setting.is_empty() {
+                state.cancel(&mut NoticeWindows::default());
+            }
+            let current = request(&mut state, runes, setting, 102).unwrap();
+            assert_eq!(
+                state.finish_request(runes, late, setting, "A", None, 103),
+                PriceReply::Stale
+            );
+            let selected = state.display_league(setting);
+            assert_eq!(
+                state.finish_request(runes, current, setting, &selected, None, 104),
+                PriceReply::Accepted
+            );
+        }
     }
 
     #[test]
@@ -1081,6 +1308,27 @@ mod tests {
     }
 
     #[test]
+    fn a_faster_settings_lookup_saves_the_new_list_with_disk_prices() {
+        let mut state = PriceState {
+            disk: Disk::Loading,
+            ..Default::default()
+        };
+        let mut disk = PriceCache {
+            leagues: vec![league("Old")],
+            ..Default::default()
+        };
+        disk.store(GroupId::Runes, "A", 100, prices("Iron Rune"));
+        assert_eq!(
+            state.finish_leagues(1, 1, "", primary(vec![league("A")])),
+            LeagueLookup::Updated { refresh: true }
+        );
+        assert!(state.accept_disk(disk));
+        assert_eq!(state.cache.leagues, [league("A")]);
+        assert!(state.rune_prices("").contains_key("Iron Rune"));
+        assert!(state.begin(&[GroupId::Runes], "", 101).is_none());
+    }
+
+    #[test]
     fn disk_prices_merge_before_the_first_request() {
         let mut state = PriceState {
             disk: Disk::Loading,
@@ -1094,10 +1342,12 @@ mod tests {
         disk.failed(GroupId::Runes, "A", 10_000);
         disk.store(GroupId::Currency, "A", 10_000, prices("x"));
         disk.store(GroupId::Fragments, "A", 9_900, prices("x"));
+        disk.failed(GroupId::Fragments, "B", 9_901);
         state
             .cache
             .store(GroupId::Fragments, "A", 10_000, prices("x"));
-        state.accept_disk(disk);
+        assert!(!state.accept_disk(disk));
+        assert!(state.cache.stale(GroupId::Fragments, "B", 10_001));
         assert_eq!(state.cache.leagues, [league("A")]);
         // 리그 목록을 다시 받지 못하면 저장해 둔 활성 리그로 받는다.
         assert_eq!(

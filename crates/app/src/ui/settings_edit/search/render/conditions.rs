@@ -25,7 +25,11 @@ impl SearchSection<'_, '_> {
         when: &[Condition],
         window: &gpui::Window,
     ) -> Div {
-        let areas = ordered_areas(self.names);
+        let areas = if when.is_empty() {
+            Vec::new()
+        } else {
+            ordered_areas(self.names)
+        };
         self.column()
             .child(
                 self.row()

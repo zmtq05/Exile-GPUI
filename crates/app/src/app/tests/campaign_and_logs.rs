@@ -1053,10 +1053,7 @@ fn reconnect_keeps_observed_town_after_conditions_reset() {
 fn reconnect_keeps_observed_town_after_current_slot_import() {
     check_reconnect_after_slot_edit(|session| {
         let raw = include_str!("../../../../core/tests/fixtures/pob/fixed_build.xml");
-        let imported = ImportedPob {
-            raw: raw.into(),
-            pob: exile_core::pob::parse(raw, session.pack()).unwrap(),
-        };
+        let imported = ImportedPob::parse(raw.into(), session.pack()).unwrap();
         let before = session.last_area().cloned();
         let token = session.begin_import(ImportTarget::Current).unwrap();
         assert!(session.finish_import(token, Ok(imported), "synthetic"));

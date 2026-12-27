@@ -12,6 +12,7 @@ use reqwest_client::ReqwestClient;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
+    sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -69,9 +70,12 @@ pub(crate) struct LeagueList {
     pub confirmed: bool,
 }
 
-pub(crate) fn fetch_leagues(game: Game) -> Result<LeagueList, String> {
+pub(crate) fn fetch_leagues(
+    game: Game,
+    mirror: &mut Option<Result<(MarketMirror, u64), String>>,
+) -> Result<LeagueList, String> {
     primary_leagues(game).or_else(|primary_err| {
-        if let Ok((mirror, _)) = fetch_mirror(game)
+        if let Ok((mirror, _)) = mirror.get_or_insert_with(|| fetch_mirror(game))
             && let Ok(leagues) = mirror.leagues()
             && !leagues.is_empty()
         {
@@ -101,43 +105,90 @@ fn primary_leagues(game: Game) -> Result<LeagueList, String> {
 }
 
 /// 묶음마다의 시세. 여러 묶음이 함께 쓰는 종류는 한 번만 받는다.
-pub(crate) fn fetch_groups(game: Game, groups: &[GroupId], league: &str) -> Vec<GroupResult> {
-    let kinds: BTreeSet<_> = groups
+pub(crate) fn fetch_groups(
+    game: Game,
+    groups: Vec<(GroupId, Arc<str>)>,
+    league: &str,
+    cached: &[GroupId],
+    mirror: Option<Result<(MarketMirror, u64), String>>,
+    mut send: impl FnMut(Vec<(GroupId, Arc<str>)>, Vec<GroupResult>),
+) {
+    if cached.len() == groups.len() {
+        let results = vec![Ok(None); groups.len()];
+        return send(groups, results);
+    }
+    let kinds = groups
         .iter()
-        .flat_map(|group| group.fetch_types(game))
+        .filter(|(group, _)| !cached.contains(group))
+        .flat_map(|(group, _)| group.fetch_types(game))
         .copied()
         .collect();
     let responses = fetch_kinds(game, kinds, league);
     let fetched_unix_secs = unix();
     let results = groups
         .iter()
-        .map(|group| match &responses {
-            Ok(responses) => collect_group(game, *group, responses).map(|prices| PriceGroup {
+        .map(|(group, _)| {
+            if cached.contains(group) {
+                return Ok(None);
+            }
+            let responses = responses.as_ref().map_err(Clone::clone)?;
+            let prices = collect_group(game, *group, responses)?;
+            Ok(Some(PriceGroup {
                 league: league.into(),
                 fetched_unix_secs,
-                retry_unix_secs: None,
                 prices,
-            }),
-            Err(e) => Err(e.clone()),
+                ..Default::default()
+            }))
         })
         .collect();
-    resolve_groups(game, groups, league, results, || fetch_mirror(game))
+    resolve_groups(
+        game,
+        groups,
+        league,
+        results,
+        mirror,
+        || fetch_mirror(game),
+        send,
+    );
 }
 
-pub(crate) type GroupResult = Result<PriceGroup, String>;
+/// `Ok(None)`이면 리그만 확인했다. 캐시의 시세 시각과 재시도 시각을 그대로 쓴다.
+pub(crate) type GroupResult = Result<Option<PriceGroup>, String>;
 
 fn resolve_groups(
     game: Game,
-    groups: &[GroupId],
+    mut groups: Vec<(GroupId, Arc<str>)>,
     league: &str,
     mut results: Vec<GroupResult>,
+    mirror: Option<Result<(MarketMirror, u64), String>>,
     load: impl FnOnce() -> Result<(MarketMirror, u64), String>,
-) -> Vec<GroupResult> {
+    mut send: impl FnMut(Vec<(GroupId, Arc<str>)>, Vec<GroupResult>),
+) {
     if results.iter().all(Result::is_ok) {
-        return results;
+        return send(groups, results);
     }
-    if let Ok((mirror, now)) = load() {
-        for (&group, result) in groups.iter().zip(&mut results) {
+    // 리그 확인 때 미러까지 시도했다면 성공·실패 모두 그대로 쓴다.
+    // 새로 받아야 할 때만 원본에서 끝난 묶음을 먼저 보낸다.
+    if mirror.is_none() && results.iter().any(Result::is_ok) {
+        let mut ready = Vec::new();
+        let mut prices = Vec::new();
+        let mut pending = Vec::new();
+        let mut errors = Vec::new();
+        for (request, result) in groups.into_iter().zip(results) {
+            if result.is_ok() {
+                ready.push(request);
+                prices.push(result);
+            } else {
+                pending.push(request);
+                errors.push(result);
+            }
+        }
+        send(ready, prices);
+        groups = pending;
+        results = errors;
+    }
+    if let Ok((mirror, now)) = mirror.unwrap_or_else(load) {
+        for (&(group, _), result) in groups.iter().zip(&mut results) {
             if let Err(primary_err) = result
                 && let Ok(prices) = mirror.collect_price_group(game, group, league, now)
             {
@@ -145,11 +196,11 @@ fn resolve_groups(
                     "{} {group} 시세를 미러에서 복구: {primary_err}",
                     game.token()
                 );
-                *result = Ok(prices);
+                *result = Ok(Some(prices));
             }
         }
     }
-    results
+    send(groups, results);
 }
 
 fn fetch_kinds(
@@ -201,14 +252,64 @@ mod tests {
 
     #[test]
     fn primary_success_skips_mirror() {
-        let results = resolve_groups(
+        let group = GroupId::Currency;
+        let prices = PriceGroup {
+            league: "Test".into(),
+            fetched_unix_secs: 123,
+            ..Default::default()
+        };
+        let mut delivered = Vec::new();
+        resolve_groups(
             Game::Poe2,
-            &[GroupId::Currency],
+            vec![(group, Arc::from("Test"))],
             "Test",
-            vec![Ok(PriceGroup::default())],
+            vec![Ok(Some(prices.clone()))],
+            None,
             || panic!("unexpected mirror request"),
+            |_, results| delivered.extend(results),
         );
-        assert!(results[0].is_ok());
+        assert_eq!(delivered, [Ok(Some(prices))]);
+    }
+
+    #[test]
+    fn primary_prices_arrive_before_the_mirror_with_the_original_requests() {
+        let runes = Arc::<str>::from("");
+        let currency = Arc::<str>::from("");
+        let prices = PriceGroup {
+            league: "Test".into(),
+            fetched_unix_secs: 123,
+            ..Default::default()
+        };
+        let mirror_started = std::cell::Cell::new(false);
+        let mut replies = Vec::new();
+        resolve_groups(
+            Game::Poe2,
+            vec![
+                (GroupId::Runes, Arc::clone(&runes)),
+                (GroupId::Currency, Arc::clone(&currency)),
+            ],
+            "Test",
+            vec![Err("timeout".into()), Ok(Some(prices.clone()))],
+            None,
+            || {
+                mirror_started.set(true);
+                Err("404".into())
+            },
+            |requests, results| replies.push((mirror_started.get(), requests, results)),
+        );
+        assert_eq!(replies.len(), 2);
+        let (started, requests, results) = &replies[0];
+        assert!(!*started);
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].0, GroupId::Currency);
+        assert!(Arc::ptr_eq(&requests[0].1, &currency));
+        assert_eq!(results, &[Ok(Some(prices))]);
+        let (started, requests, results) = &replies[1];
+        assert!(*started);
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].0, GroupId::Runes);
+        assert!(Arc::ptr_eq(&requests[0].1, &runes));
+        assert_eq!(results, &[Err("timeout".into())]);
     }
 
     #[test]
@@ -226,32 +327,48 @@ mod tests {
             index_state: None,
             leagues: BTreeMap::from([("Test".into(), entries)]),
         };
-        let results = resolve_groups(
+        let mut delivered = Vec::new();
+        resolve_groups(
             Game::Poe2,
-            &[GroupId::Runes, GroupId::Currency, GroupId::Idols],
+            [
+                GroupId::Runes,
+                GroupId::Currency,
+                GroupId::Idols,
+                GroupId::Abyss,
+            ]
+            .map(|group| (group, Arc::from("Test")))
+            .into(),
             "Test",
             vec![
                 Err("timeout".into()),
-                Ok(PriceGroup::default()),
+                Ok(Some(PriceGroup::default())),
                 Err("503".into()),
+                Ok(None),
             ],
-            || Ok((mirror, 200)),
+            Some(Ok((mirror, 200))),
+            || panic!("리그 확인 때 받은 미러를 다시 요청함"),
+            |_, results| delivered.extend(results),
         );
-        assert_eq!(results[0].as_ref().unwrap().prices["rune"].units[0], 2.);
-        assert_eq!(results[0].as_ref().unwrap().fetched_unix_secs, 100);
-        assert!(results[1].as_ref().unwrap().prices.is_empty());
-        assert_eq!(results[2].as_ref().unwrap_err(), "503");
+        let recovered = delivered[0].as_ref().unwrap().as_ref().unwrap();
+        assert_eq!(recovered.prices["rune"].units[0], 2.);
+        assert_eq!(recovered.fetched_unix_secs, 100);
+        assert_eq!(delivered[1], Ok(Some(PriceGroup::default())));
+        assert_eq!(delivered[2].as_ref().unwrap_err(), "503");
+        assert_eq!(delivered[3], Ok(None));
     }
 
     #[test]
     fn unavailable_mirror_preserves_primary_error() {
-        let results = resolve_groups(
+        let mut delivered = Vec::new();
+        resolve_groups(
             Game::Poe2,
-            &[GroupId::Runes],
+            vec![(GroupId::Runes, Arc::from("Test"))],
             "Test",
             vec![Err("timeout".into())],
-            || Err("404".into()),
+            Some(Err("404".into())),
+            || panic!("이미 실패한 미러를 다시 요청함"),
+            |_, results| delivered.extend(results),
         );
-        assert_eq!(results[0].as_ref().unwrap_err(), "timeout");
+        assert_eq!(delivered, [Err("timeout".into())]);
     }
 }

@@ -38,32 +38,43 @@ pub(in crate::ui::settings_window) enum SearchPageNotice {
     Issues,
 }
 
+impl ReadyState {
+    fn visible_issues(&self) -> &[exile_core::search_strings::Issue] {
+        if self.render_composing {
+            &[]
+        } else {
+            &self.render_issues
+        }
+    }
+}
+
 impl SettingsWindow {
+    pub(in crate::ui::settings_window) fn prepare_search_render(&mut self, cx: &gpui::App) {
+        let composing = self
+            .search
+            .inputs()
+            .any(|input| input.read(cx).is_composing());
+        if let LoadState::Ready(ready) = &mut self.search.state {
+            // 지역 이름은 경고만 추가한다. 조합 중에도 다른 문자열의 테두리와 저장 가능 여부는 갱신한다.
+            let names = (!composing).then(|| &self.session.read(cx).session.pack().names);
+            ready.render_composing = composing;
+            ready.render_issues = ready.draft.issues(names);
+        }
+    }
+
     /// 지금 알릴 것 모두. 어느 것을 보일지는 `PageMessage::rank`가 정한다.
     pub(in crate::ui::settings_window) fn search_page_notices(
         &self,
-        cx: &gpui::App,
     ) -> impl Iterator<Item = SearchPageNotice> {
         let notices = match &self.search.state {
-            LoadState::Ready(ready) => {
-                let composing = self
-                    .search
-                    .inputs()
-                    .any(|input| input.read(cx).is_composing());
-                let has_issues = !composing
-                    && !ready
-                        .draft
-                        .issues(Some(&self.session.read(cx).session.pack().names))
-                        .is_empty();
-                [
-                    ready.status.is_some().then_some(SearchPageNotice::Status),
-                    ready
-                        .copy_feedback
-                        .failed()
-                        .then_some(SearchPageNotice::CopyError),
-                    has_issues.then_some(SearchPageNotice::Issues),
-                ]
-            }
+            LoadState::Ready(ready) => [
+                ready.status.is_some().then_some(SearchPageNotice::Status),
+                ready
+                    .copy_feedback
+                    .failed()
+                    .then_some(SearchPageNotice::CopyError),
+                (!ready.visible_issues().is_empty()).then_some(SearchPageNotice::Issues),
+            ],
             LoadState::Idle | LoadState::Loading(_) | LoadState::Broken { .. } => [None; 3],
         };
         notices.into_iter().flatten()
@@ -190,10 +201,7 @@ impl SettingsWindow {
             editor_scroll: &self.search.editor_scroll,
             issues_scroll: &self.search.issues_scroll,
             busy: self.search_busy(cx),
-            composing: self
-                .search
-                .inputs()
-                .any(|input| input.read(cx).is_composing()),
+            composing: matches!(&self.search.state, LoadState::Ready(ready) if ready.render_composing),
             number_errors: self.search.number_errors(),
         }
     }
@@ -648,7 +656,6 @@ impl SearchSection<'_, '_> {
         strings: &[String],
         turns: bool,
     ) -> Div {
-        let issues = ready.draft.issues(None);
         let mut rows: Vec<Div> = strings
             .iter()
             .zip(&view.search.string_inputs)
@@ -700,7 +707,7 @@ impl SearchSection<'_, '_> {
                                     format!("search-string-input-{index}"),
                                     Some("게임 검색창에 붙여넣을 문자열"),
                                 ),
-                                value_level(ready, &issues, index).filter(|_| !field.composing),
+                                value_level(ready, index).filter(|_| !field.composing),
                                 self.theme,
                                 self.scale,
                             )),
@@ -834,8 +841,7 @@ impl SearchSection<'_, '_> {
                                     .debug_selector(|| "search-template".into())
                                     .child(widgets::level_frame(
                                         self.field(view, Field::Value, Some("{n}을 포함한 정규식")),
-                                        value_level(ready, &ready.draft.issues(None), 0)
-                                            .filter(|_| !self.composing),
+                                        value_level(ready, 0).filter(|_| !self.composing),
                                         self.theme,
                                         self.scale,
                                     )),
@@ -906,14 +912,6 @@ impl SearchSection<'_, '_> {
             ))
     }
 
-    fn visible_issues(&self, ready: &ReadyState) -> Vec<exile_core::search_strings::Issue> {
-        if self.composing {
-            Vec::new()
-        } else {
-            ready.draft.issues(Some(self.names))
-        }
-    }
-
     fn render_page_notice(&self, notice: SearchPageNotice, ready: &ReadyState) -> Div {
         let band = |level: NoticeLevel, text: &str| {
             widgets::settings_notice(level, text, self.theme, self.scale)
@@ -937,7 +935,7 @@ impl SearchSection<'_, '_> {
             SearchPageNotice::CopyError => band(NoticeLevel::Error, COPY_ERROR)
                 .debug_selector(|| "search-copy-expression-error".into()),
             SearchPageNotice::Issues => {
-                let issues = self.visible_issues(ready);
+                let issues = ready.visible_issues();
                 if issues.is_empty() {
                     return div();
                 }
@@ -950,7 +948,7 @@ impl SearchSection<'_, '_> {
                 let notices =
                     self.column()
                         .gap(self.px(4.))
-                        .children(issues.into_iter().enumerate().map(|(index, issue)| {
+                        .children(issues.iter().enumerate().map(|(index, issue)| {
                             let list = &ready.draft.lists[issue.list];
                             let position = issue.entry.map_or_else(
                                 || single_line(&list.name),
@@ -1032,8 +1030,7 @@ impl SearchSection<'_, '_> {
         let dirty = ready.dirty();
         let stale = matches!(ready.status, Some(SearchStatus::Stale));
         let errors = ready
-            .draft
-            .issues(None)
+            .render_issues
             .iter()
             .filter(|issue| !issue.warning)
             .count()
@@ -1145,13 +1142,10 @@ impl SearchSection<'_, '_> {
 }
 
 /// 고른 항목의 `value`번째 값에 달린 가장 무거운 문제의 단계.
-fn value_level(
-    ready: &ReadyState,
-    issues: &[exile_core::search_strings::Issue],
-    value: usize,
-) -> Option<NoticeLevel> {
+fn value_level(ready: &ReadyState, value: usize) -> Option<NoticeLevel> {
     let place = ready.selected_list.zip(ready.selected_entry)?;
-    issues
+    ready
+        .render_issues
         .iter()
         .filter(|issue| {
             Some(place) == issue.entry.map(|entry| (issue.list, entry))

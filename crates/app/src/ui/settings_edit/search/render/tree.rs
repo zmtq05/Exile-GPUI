@@ -26,7 +26,7 @@ const CALIBRATION_WIDTH: f32 = 30.;
 
 impl SearchSection<'_, '_> {
     pub(super) fn tree(&self, view: &SettingsWindow, ready: &ReadyState) -> Div {
-        let issues = self.visible_issues(ready);
+        let issues = ready.visible_issues();
         let dot = |list: usize, entry: Option<usize>| {
             let matches = |issue: &&exile_core::search_strings::Issue| {
                 issue.list == list && entry.is_none_or(|index| issue.entry == Some(index))

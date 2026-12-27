@@ -23,6 +23,8 @@ use crate::{
 
 pub(super) struct Finder {
     pub(super) input: Entity<TextInput>,
+    text: String,
+    rows: Vec<ResultRow>,
     selected: usize,
     scroll: ScrollHandle,
     _updates: Subscription,
@@ -32,17 +34,9 @@ pub(super) struct Finder {
 impl Finder {
     pub(super) fn new(window: &mut Window, cx: &mut Context<SettingsWindow>) -> Self {
         let input = cx.new(|cx| TextInput::new("", cx).frameless());
-        let mut last = String::new();
         // 검색만으로 설정 저장을 예약하지 않도록 창만 다시 그린다.
-        let updates = cx.observe_in(&input, window, move |this, input, window, cx| {
-            let query = input.read(cx).text();
-            if query != last {
-                query.clone_into(&mut last);
-                this.finder.selected = 0;
-                this.finder.scroll.set_offset(point(px(0.), px(0.)));
-                // 다시 그리기 전이라면 이전 검색에서 방향키로 예약한 이동도 바꾼다.
-                this.finder.scroll.scroll_to_item(0);
-            }
+        let updates = cx.observe_in(&input, window, |this, _, window, cx| {
+            this.refresh_finder(cx);
             window.refresh();
         });
         let submit = cx.subscribe_in(
@@ -50,18 +44,19 @@ impl Finder {
             window,
             |this, _, event: &TextInputEvent, window, cx| match event {
                 TextInputEvent::Submit => {
-                    if this.finder.is_focused(window, cx)
-                        && this.is_finding(cx)
-                        && let Some(row) =
-                            matches(this.game(), this.finder.query(cx)).get(this.finder.selected)
-                    {
-                        this.open_hit(row.hit, window, cx);
+                    if this.finder.is_focused(window, cx) {
+                        this.refresh_finder(cx);
+                        if let Some(row) = this.finder.rows.get(this.finder.selected) {
+                            this.open_hit(row.hit, window, cx);
+                        }
                     }
                 }
             },
         );
         Self {
             input,
+            text: String::new(),
+            rows: Vec::new(),
             selected: 0,
             scroll: ScrollHandle::new(),
             _updates: updates,
@@ -100,14 +95,15 @@ struct ResultRow {
     hit: Hit,
     section: SettingsSection,
     label: &'static str,
+    location: gpui::SharedString,
 }
 
-impl ResultRow {
-    fn location(&self, game: Game) -> String {
+impl Hit {
+    fn location(self, section: SettingsSection, game: Game) -> gpui::SharedString {
         use FinderLive::*;
         use SettingKey::*;
-        let page = self.section.label(game);
-        let group = match self.hit {
+        let page = section.label(game);
+        let group = match self {
             Hit::Section(section) => {
                 return if SettingsSection::GROUPS[1].1.contains(&section) {
                     SettingsSection::GROUPS[1].0
@@ -173,7 +169,7 @@ impl ResultRow {
                 Panel | ForceRedraw | SaveFailedCaptures | ToggleDebug => feature::DEBUG,
             },
         };
-        format!("{page} > {group}")
+        format!("{page} > {group}").into()
     }
 }
 
@@ -192,12 +188,8 @@ fn window_path(query: &str) -> bool {
 fn matches(game: Game, query: &str) -> Vec<ResultRow> {
     let query = query.to_lowercase();
     let mut hits = Vec::new();
-    let mut consider = |hit, section: SettingsSection, label: &'static str, paths: &[&str]| {
-        let row = ResultRow {
-            hit,
-            section,
-            label,
-        };
+    let mut consider = |hit: Hit, section: SettingsSection, label: &'static str, paths: &[&str]| {
+        let location = hit.location(section, game);
         let label_lower = label.to_lowercase();
         let rank = if query == label_lower
             || paths.contains(&query.as_str())
@@ -210,13 +202,21 @@ fn matches(game: Game, query: &str) -> Vec<ResultRow> {
             || (matches!(hit, Hit::Key(key) if key.section() == "hotkeys")
                 && contains_composed("단축키", &query))
             || contains_composed(&section.label(game).to_lowercase(), &query)
-            || contains_composed(&row.location(game).to_lowercase(), &query)
+            || contains_composed(&location.to_lowercase(), &query)
         {
             2
         } else {
             return;
         };
-        hits.push((rank, row));
+        hits.push((
+            rank,
+            ResultRow {
+                hit,
+                section,
+                label,
+                location,
+            },
+        ));
     };
 
     use FinderLive::*;
@@ -279,8 +279,28 @@ impl SettingsWindow {
         !self.finder.query(cx).is_empty()
     }
 
+    // 입력 알림이나 다음 그리기보다 먼저 방향키·Enter가 올 수 있다.
+    fn refresh_finder(&mut self, cx: &App) {
+        let text = self.finder.input.read(cx).text();
+        if text == self.finder.text {
+            return;
+        }
+        text.clone_into(&mut self.finder.text);
+        let query = text.trim();
+        self.finder.rows = if query.is_empty() {
+            Vec::new()
+        } else {
+            matches(self.game(), query)
+        };
+        self.finder.selected = 0;
+        self.finder.scroll.set_offset(point(px(0.), px(0.)));
+        // 다시 그리기 전이라면 이전 검색에서 방향키로 예약한 이동도 바꾼다.
+        self.finder.scroll.scroll_to_item(0);
+    }
+
     pub(super) fn move_finder_selection(&mut self, down: bool, window: &mut Window, cx: &App) {
-        let count = matches(self.game(), self.finder.query(cx)).len();
+        self.refresh_finder(cx);
+        let count = self.finder.rows.len();
         if count == 0 {
             return;
         }
@@ -386,10 +406,10 @@ impl SettingsWindow {
         }
     }
 
-    pub(super) fn finder_results(&self, scale: f32, has_band: bool, cx: &Context<Self>) -> Div {
+    pub(super) fn finder_results(&mut self, scale: f32, has_band: bool, cx: &Context<Self>) -> Div {
+        self.refresh_finder(cx);
         let theme = cx.global::<Theme>();
-        let game = self.game();
-        let rows = matches(game, self.finder.query(cx));
+        let rows = &self.finder.rows;
         let total = rows.len();
         let margin = theme.px(16., scale);
         let page = div()
@@ -464,13 +484,13 @@ impl SettingsWindow {
             .p_0()
             .mx(margin)
             .flex_initial()
-            .children(rows.into_iter().enumerate().map(|(index, row)| {
+            .children(rows.iter().enumerate().map(|(index, row)| {
                 let selected = index == self.finder.selected;
-                let location = row.location(game);
-                let ResultRow {
+                let &ResultRow {
                     hit,
                     section,
                     label,
+                    ref location,
                 } = row;
                 let id = match hit {
                     Hit::Section(section) => ("finder-section", section as usize),
@@ -525,7 +545,7 @@ impl SettingsWindow {
                 )
                 .role(gpui::Role::ListBoxOption)
                 .aria_label(label)
-                .aria_description(location)
+                .aria_description(location.clone())
                 .aria_selected(selected)
                 .aria_position_in_set(index + 1)
                 .aria_size_of_set(total)

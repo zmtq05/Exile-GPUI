@@ -73,9 +73,13 @@ fn prepare_pack(
     } else {
         None
     };
+    let wait_for_retry = |delay| job.wait_for_retry(delay);
     if let Some(message) = paused {
         let dir = home.join(datapack_dir_name(*game));
-        let pack = load_when_unblocked(&dir, *game, std::thread::sleep).map_err(|error| {
+        let Some(pack) = load_when_unblocked(&dir, *game, wait_for_retry) else {
+            return Ok(None);
+        };
+        let pack = pack.map_err(|error| {
             if matches!(error, LoadError::NewerFormat { .. }) {
                 return crate::datapack_update::needs_newer_app();
             }
@@ -93,7 +97,7 @@ fn prepare_pack(
             check_for_update: false,
         }));
     }
-    job.load_managed(apply_staged(home, *game), std::thread::sleep)
+    job.load_managed(apply_staged(home, *game), wait_for_retry)
 }
 
 /// 같은 스레드에서 재시도 설정과 팩, 세션까지 읽는다. 팩이 새 앱을 요구하면 앱을 먼저 업데이트한다. 작업이 끝날 때까지 시작 창은 닫기를 받는다.
