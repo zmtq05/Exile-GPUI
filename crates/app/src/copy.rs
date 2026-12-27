@@ -102,6 +102,7 @@ pub(crate) mod action {
     pub const QUIT: &str = "종료";
 
     pub const CANCEL: &str = "취소";
+    pub const CANCEL_ALL: &str = "모두 취소";
     pub const RELEASES: &str = "릴리스 페이지";
     pub const CLOSE: &str = "닫기";
     pub const DONE: &str = "완료";

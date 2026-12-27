@@ -27,7 +27,7 @@ struct UpdateRow {
     help: &'static str,
     status: String,
     failed: bool,
-    running: bool,
+    cancel: Option<&'static str>,
     /// 이 줄에서 재시작을 안내하는지. 둘 다 준비되면 앱 줄에만 둔다.
     restart: bool,
     configured_pack: bool,
@@ -61,7 +61,8 @@ impl SettingsWindow {
     }
 
     pub(super) fn app_update_row(&self, scale: f32, cx: &Context<Self>) -> Option<Div> {
-        let state = self.settings.read(cx).app_state()?;
+        let model = self.settings.read(cx);
+        let state = model.app_state()?;
         let row = UpdateRow {
             id: "settings-app-update",
             label: "앱 업데이트",
@@ -75,8 +76,15 @@ impl SettingsWindow {
                 state,
                 AppUpdateState::Failed(_) | AppUpdateState::CheckFailed(_)
             ),
-            running: state.is_running(),
-            restart: matches!(state, AppUpdateState::Ready { .. }),
+            cancel: state.is_running().then_some(
+                if matches!(model.datapack_state(), Some(UpdateState::Checking)) {
+                    action::CANCEL_ALL
+                } else {
+                    action::CANCEL
+                },
+            ),
+            restart: matches!(state, AppUpdateState::Ready { .. })
+                && !model.datapack_state().is_some_and(UpdateState::is_running),
             configured_pack: false,
             progress: state.fraction(),
         };
@@ -88,7 +96,7 @@ impl SettingsWindow {
         let model = self.settings.read(cx);
         let state = model.datapack_state()?;
         let app_ready = matches!(model.app_state(), Some(AppUpdateState::Ready { .. }));
-        let row = UpdateRow {
+        let mut row = UpdateRow {
             id: "settings-datapack-update",
             label: "데이터 팩 갱신",
             help: if configured {
@@ -104,11 +112,18 @@ impl SettingsWindow {
                 state.text()
             },
             failed: matches!(state, UpdateState::Failed(_) | UpdateState::CheckFailed(_)),
-            running: state.is_running(),
+            cancel: state.is_running().then_some(action::CANCEL),
             restart: matches!(state, UpdateState::Ready { .. }) && !app_ready,
             configured_pack: configured,
             progress: state.fraction(),
         };
+        // spawn_updates는 앱을 받기 전에 팩도 Checking으로 알린다.
+        if matches!(state, UpdateState::Checking)
+            && model.app_state().is_some_and(AppUpdateState::is_running)
+        {
+            row.status = "대기 중 (앱 업데이트 후 확인)".into();
+            row.cancel = None;
+        }
         Some(self.update_row(row, scale, cx))
     }
 
@@ -134,9 +149,9 @@ impl SettingsWindow {
             .text_color(theme.colors.text)
             .debug_selector(move || format!("{id}-status"))
         });
-        let button = if update.running {
+        let button = if let Some(cancel) = update.cancel {
             Some(edit_button(
-                action::CANCEL,
+                cancel,
                 format!("{id}-cancel"),
                 true,
                 theme,
