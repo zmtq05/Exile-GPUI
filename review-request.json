@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "26ab1ce4f646b6eadd9574e7c2ca906c",
-  "pr_number": 400,
-  "head_sha": "2236476bd7fd6dd96fdc091628f07db36eb1e7fb",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `2236476`\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다. 허용 오차, 알파 채널 무시, 첫 일치 좌표의 기존 동작이 유지되는 것을 확인했습니다. 벤치마크 속도 향상 배수는 독립 재현하지 않았습니다.",
+  "request_id": "79f8591f565757456c8f07a50de7d9f5",
+  "pr_number": 401,
+  "head_sha": "92b52be66771ec1b64740156e7c577aaf217a2de",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `92b52be`\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다. 캐시 무효화와 기존 이름 매칭·시세 만료 동작의 보존을 확인했습니다. 벤치마크 속도 향상 배수는 독립 재현하지 않았습니다.",
   "comments": []
 }
