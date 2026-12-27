@@ -2006,7 +2006,7 @@ fn pack_waits_for_the_app_with_one_cancel_button(app: &mut TestAppContext) {
         .advance_clock(std::time::Duration::from_secs(1));
     cx.run_until_parked();
     assert!(
-        cx.debug_bounds("settings-field-message-tooltip:대기 중 · 앱 업데이트 후 확인")
+        cx.debug_bounds("settings-field-message-tooltip:대기 중 (앱 업데이트 후 확인)")
             .is_some()
     );
     click(cx, app_cancel);

@@ -121,7 +121,7 @@ impl SettingsWindow {
         if matches!(state, UpdateState::Checking)
             && model.app_state().is_some_and(AppUpdateState::is_running)
         {
-            row.status = "대기 중 · 앱 업데이트 후 확인".into();
+            row.status = "대기 중 (앱 업데이트 후 확인)".into();
             row.cancel = None;
         }
         Some(self.update_row(row, scale, cx))
