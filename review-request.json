@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "0b2b892ea35a5840845c4563ce3371dc",
+  "request_id": "6cd0db6ba876d8b3f7f88e15d4ba8fc7",
   "pr_number": 406,
-  "head_sha": "9d0d03c5fce5db1f3cf940c329b9cc16334c8fdb",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `9d0d03c`\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다. 기존 픽셀 보간 동작의 보존을 확인했습니다. 합성 전처리 벤치마크의 속도 향상 배수는 독립 재현하지 않았으며, 실제 OCR 엔진의 성능은 이 측정 범위에 포함되지 않습니다.",
+  "head_sha": "6bba9bb7459b27d2509f4c813835a256226a1d09",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `6bba9bb`\n\n상류 브랜치 변경 이후에도 기존 수정 내용이 유지되는 것을 확인했습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
   "comments": []
 }
