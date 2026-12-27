@@ -55,6 +55,57 @@ fn near_miss_before_genuine_match_is_skipped() {
 }
 
 #[test]
+fn matching_the_previous_mismatch_still_checks_the_whole_template() {
+    let mut template = solid(8, 4, [40, 40, 40, 255]);
+    let last_red = template.bgra.len() - 2;
+    template.bgra[last_red] = 180;
+    let mut frame = solid(32, 4, [40, 40, 40, 0]);
+    // 첫 후보는 마지막 픽셀만 다르고 다음 그림은 첫 픽셀만 다르다.
+    let mut near = template.clone();
+    near.bgra[0] = 24;
+    paste(&mut frame, &near, 9, 0);
+    assert_eq!(find(&template, &frame, 15), None);
+    frame.bgra[(3 * 32 + 31) * 4 + 2] = 165;
+    assert_eq!(
+        find(&template, &frame, 15),
+        Some(PhysicalPoint { x: 24, y: 0 })
+    );
+}
+
+#[test]
+fn search_matches_every_two_color_patch_in_a_strided_region() {
+    let square = |side: u32, bits: u16| {
+        let pixels = (0..side * side)
+            .flat_map(|i| {
+                if bits & (1 << i) == 0 {
+                    [0; 4]
+                } else {
+                    [255; 4]
+                }
+            })
+            .collect();
+        Image::new(side, side, pixels).unwrap()
+    };
+    let region = rectangle((1, 1, 3, 3));
+    let mut frame = solid(5, 5, [100; 4]);
+    for image_bits in 0..512 {
+        let image = square(3, image_bits);
+        paste(&mut frame, &image, 1, 1);
+        for template_bits in 0..16 {
+            let template = square(2, template_bits);
+            let expected = [(0, 0), (1, 0), (0, 1), (1, 1)]
+                .into_iter()
+                .find_map(|(x, y)| {
+                    let patch = image.crop(rectangle((x, y, 2, 2))).unwrap();
+                    (patch == template).then_some(PhysicalPoint { x, y })
+                });
+            assert_eq!(find(&template, &image, 0), expected);
+            assert_eq!(find_in(&template, &frame, region, 0).unwrap(), expected);
+        }
+    }
+}
+
+#[test]
 fn tolerance_is_inclusive() {
     let template = solid(1, 1, [50, 50, 50, 255]);
     let haystack = solid(1, 1, [50, 65, 50, 255]);
@@ -350,5 +401,30 @@ fn known_screens_suggest_a_region_scaled_by_the_client_height() {
         (RUNESHAPING_ID, (300, 1080), None),
     ] {
         assert_eq!(suggested_region(id, size), expected, "{id} {size:?}");
+    }
+}
+
+#[test]
+fn a_screen_pixel_rejects_only_candidates_that_contain_it() {
+    // 두 묶음 뒤에 0~3픽셀이 남는다. 모든 색 차이는 허용치와 같고 알파만 다르다.
+    for width in 8..12 {
+        let template = solid(width, 3, [100; 4]);
+        let mut frame = solid(width + 4, 7, [115, 85, 115, 0]);
+        let region = rectangle((1, 1, width + 2, 5));
+        let locate = |image: &Image| find_in(&template, image, region, 15).unwrap();
+        assert_eq!(locate(&frame), Some(PhysicalPoint { x: 0, y: 0 }));
+        for column in 0..width {
+            // 세로로는 모든 후보에 겹친다. 첫 두 열의 점만 오른쪽으로 옮기면 벗어난다.
+            let expected = (column < 2).then_some(PhysicalPoint {
+                x: column as i32 + 1,
+                y: 0,
+            });
+            for (channel, value) in [116, 84, 116].into_iter().enumerate() {
+                let i = ((3 * frame.width + 1 + column) * 4) as usize + channel;
+                let old = std::mem::replace(&mut frame.bgra[i], value);
+                assert_eq!(locate(&frame), expected, "{width} {column} {channel}");
+                frame.bgra[i] = old;
+            }
+        }
     }
 }
