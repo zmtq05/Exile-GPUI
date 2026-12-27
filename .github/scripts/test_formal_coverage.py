@@ -1,8 +1,9 @@
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 
-from formal_coverage import find_drift, validate
+from formal_coverage import changed_files_from_git, find_drift, validate
 
 
 class FormalCoverageTest(unittest.TestCase):
@@ -41,9 +42,57 @@ class FormalCoverageTest(unittest.TestCase):
         paths.append(".agents/skills/b/SKILL.md")
         self.assertEqual(find_drift(paths, coverage), [])
 
+    def test_removing_a_config_does_not_acknowledge_a_source_change(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", "-c", "user.name=CI", "-c", "user.email=ci@example.invalid",
+                     "-c", "commit.gpgsign=false", *args], cwd=root, text=True,
+                ).strip()
+
+            git("init", "-q")
+            config = root / ".agents/skills/demo/spec/Flow.cfg"
+            config.parent.mkdir(parents=True)
+            config.write_text("SPECIFICATION Spec")
+            git("add", ".")
+            git("commit", "-qm", "base")
+            config.unlink()
+            (root / "source.rs").write_text("fn changed() {}")
+            git("add", "-A")
+            git("commit", "-qm", "change source and remove chart config")
+            paths = changed_files_from_git(root, "HEAD^")
+            self.assertEqual(find_drift(paths, {"demo": ("source.rs",)}), [("demo", ["source.rs"])])
+
     def test_win32_hook_coverage_includes_wheel(self):
         drifted = find_drift(["crates/platform/src/hook/wheel.rs"])
         self.assertEqual(drifted, [("verify-win32-hook-capture", ["crates/platform/src/hook/wheel.rs"])])
+
+    def test_find_drift_only_accepts_the_matching_review_or_spec_files(self):
+        source = "crates/platform/src/hook/wheel.rs"
+        skill = "verify-win32-hook-capture"
+        root = f".agents/skills/{skill}"
+        for path in (
+            f"{root}/spec/view.mjs",
+            f"{root}/notes/SKILL.md",
+            f"{root}/SKILL.md.bak",
+            f"{root}/spec/archive/Win32HookCapture.tla",
+            f"{root}/spec-old/Win32HookCapture.tla",
+            f"{root}/spec/Win32HookCapture.cfg.bak",
+            f"{root}-old/SKILL.md",
+            ".agents/skills/verify-settings-persistence/spec/Settings.tla",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(find_drift([source, path]), [(skill, [source])])
+
+        for path in (
+            f"{root}/SKILL.md",
+            f"{root}/spec/Win32HookCapture.tla",
+            f"{root}/spec/Win32HookCapture.cfg",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(find_drift([source, path]), [])
 
     def test_settings_coverage_tracks_input_and_live_edits(self):
         paths = [

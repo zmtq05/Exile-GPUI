@@ -1,6 +1,6 @@
 ---
 name: verify-coordinator-lifecycle
-description: "Formally verify Exile-GPUI's game attachment lifecycle, AutoCloseTimer countdown and liveness check, settings-window calibration handoff, and queued overlay cleanup with TLA+/TLC. Use when changing these behaviors in crates/app/src/app/coordinator."
+description: "TLC for coordinator attachment, AutoCloseTimer liveness, settings calibration handoff and queued overlay cleanup."
 ---
 
 # Verify Coordinator Lifecycle, Auto-Close, and Calibration Handoff

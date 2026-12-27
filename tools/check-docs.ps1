@@ -94,20 +94,38 @@ if (Test-Path -LiteralPath $docsDir) {
     }
 }
 
-# Check 1 & 2: Relative link existence and archive/review isolation in living docs
+# Check 1 & 2: PowerShell 예시 구문과 현행 문서의 링크 및 본문 검사
 $inlineLinkRegex = [regex]'\[[^\]]*\]\(([^)\r\n]+?)(?:\s+"[^"]*")?\)'
 $refDefRegex = [regex]'^\s*\[[^\]]+\]:\s*(\S+)'
 
-foreach ($docPath in $livingDocs) {
-    $lines = [System.IO.File]::ReadAllLines($docPath, [System.Text.Encoding]::UTF8)
-    $inFence = $false
+function Test-Markdown {
+    param(
+        [string]$DocPath,
+        [string[]]$Lines = [System.IO.File]::ReadAllLines($DocPath, [System.Text.Encoding]::UTF8),
+        [switch]$FencesOnly
+    )
     for ($i = 0; $i -lt $lines.Length; $i++) {
         $line = $lines[$i]
-        if ($line -match '^\s*(```|~~~)') {
-            $inFence = -not $inFence
+        if ($line -match '^\s*(`{3,}|~{3,})\s*(\S*)') {
+            $fence = $Matches[1]
+            $language = $Matches[2]
+            $closing = '^\s*' + $fence[0] + '{' + $fence.Length + ',}\s*$'
+            $first = $i + 1
+            $i = $first
+            while ($i -lt $lines.Length -and $lines[$i] -notmatch $closing) { $i++ }
+
+            if ($language -in 'powershell', 'pwsh', 'ps1') {
+                $code = [string]::Join("`n", $lines, $first, ($i - $first))
+                $parseErrors = $null
+                $null = [System.Management.Automation.Language.Parser]::ParseInput($code, [ref]$null, [ref]$parseErrors)
+                foreach ($issue in $parseErrors) {
+                    $lineNumber = $first + $issue.Extent.StartLineNumber
+                    Add-CheckError "$(ConvertTo-RepoRelative $docPath):${lineNumber}: PowerShell $($issue.ErrorId): $($issue.Message)"
+                }
+            }
             continue
         }
-        if ($inFence) { continue }
+        if ($FencesOnly) { continue }
 
         $refMatch = $refDefRegex.Match($line)
         if ($refMatch.Success) {
@@ -126,6 +144,16 @@ foreach ($docPath in $livingDocs) {
         if ($line -match '[A-Za-z]:\\Users\\[A-Za-z0-9._-]+\\') {
             Add-CheckError "$(ConvertTo-RepoRelative $docPath):$($i + 1): living doc must not include personal user profile paths"
         }
+    }
+}
+
+foreach ($docPath in $livingDocs) { Test-Markdown $docPath }
+
+$skillsDir = Join-Path $repoRoot '.agents/skills'
+if (Test-Path -LiteralPath $skillsDir) {
+    foreach ($dir in (Get-ChildItem -LiteralPath $skillsDir -Directory -Force)) {
+        $skill = Join-Path $dir.FullName 'SKILL.md'
+        if (Test-Path -LiteralPath $skill -PathType Leaf) { Test-Markdown $skill -FencesOnly }
     }
 }
 
@@ -296,6 +324,35 @@ if ($timerSection -match '빠른 메뉴[^.\r\n]*(타이머|초기화)' -or
     $timerSection -notmatch "(?<![\d.])$([regex]::Escape($seconds))초") {
     Add-CheckError "${usageRel}: 빠른 메뉴의 초기화 안내를 지우고 타이머 버튼의 우클릭 ${seconds}초 조작을 안내하세요."
 }
+
+$hotkeyRel = 'crates/core/src/settings/hotkey.rs'
+$hotkeyText = Read-RepoText $hotkeyRel
+function Test-OptionalHotkeys([string]$HotkeyText, [string]$Row) {
+    $impl = Get-CodeMatch $hotkeyRel $HotkeyText '(?ms)^impl Default for Hotkeys\s*\{(.*?)^\}' 'impl Default for Hotkeys'
+    if (-not $impl) { return }
+    $fields = Get-CodeMatch $hotkeyRel $impl '(?m)^[ \t]+(?:Hotkeys|Self)\s*\{([^{}]+)\}' 'Hotkeys default fields'
+    if (-not $fields) { return }
+    $optional = [regex]::Matches($fields, '(?m)^\s*(\w+)\s*:\s*None\s*(?:,|$)')
+    if (-not $optional.Count) {
+        Add-CheckError "${hotkeyRel}: no None fields found in Hotkeys::default"
+        return
+    }
+
+    $list = Get-CodeMatch $usageRel $Row '`\[hotkeys\]`에서\s+(`\w+`(?:,\s*`\w+`)*)(?:을|를)\s' '선택 단축키 목록'
+    if (-not $list) { return }
+    $remaining = [System.Collections.Generic.HashSet[string]]::new()
+    foreach ($field in $optional) { [void]$remaining.Add($field.Groups[1].Value) }
+    foreach ($key in ($list.Replace('`', '') -split ',\s*')) {
+        if (-not $remaining.Remove($key)) {
+            Add-CheckError "${usageRel}: unexpected or duplicate optional hotkey '$key'"
+        }
+    }
+    foreach ($key in $remaining) {
+        Add-CheckError "${usageRel}: missing optional hotkey '$key' from $hotkeyRel"
+    }
+}
+$optionalRow = Get-CodeMatch $usageRel $usageText '(?m)^\|\s*선택 단축키 \(기본 미지정\)\s*\|([^\r\n|]+)\|' '선택 단축키'
+if ($optionalRow) { Test-OptionalHotkeys $hotkeyText $optionalRow }
 
 # Check 5: SSoT document bloat and sprawl guards
 foreach ($forbiddenDir in @('docs\archive', 'docs\plans')) {

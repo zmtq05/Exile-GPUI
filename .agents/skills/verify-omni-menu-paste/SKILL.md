@@ -1,6 +1,6 @@
 ---
 name: verify-omni-menu-paste
-description: "Check the Exile-GPUI Omni copy/capture/hold join, capture routing, search dismissal, and shared MenuWatch handoffs with TLC. Use when changing the files in the Coverage Record, or when changing how settings edits or finished async work reach the coordinator."
+description: "TLC for Omni copy/capture/hold, capture routing, search dismissal, MenuWatch handoffs and coordinator delivery of settings and async results."
 ---
 
 # Verify Omni, search, and menu dismissal

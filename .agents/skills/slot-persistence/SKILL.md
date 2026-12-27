@@ -1,6 +1,6 @@
 ---
 name: slot-persistence
-description: "Model-check Exile-GPUI slot imports, dirty snapshots, save acknowledgements, slot deletion and reuse, and SaveQueue shutdown and partial CSV retries. Use when changing SlotBank, Session slot edits or imports, enqueue_slots, SaveTracker, SaveQueue, graceful_quit, or the slot file format (SlotState fields and their serde readers)."
+description: "TLC for SlotBank, Session edits/imports, SlotState format, deletion/reuse, enqueue_slots, SaveTracker acknowledgements, SaveQueue CSV retries and graceful_quit."
 ---
 
 # Slot persistence

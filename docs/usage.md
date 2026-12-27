@@ -617,7 +617,7 @@ PoE2 표는 1.0 기준이며 엔드게임 콘텐츠 표의 실게임 확인은 [
 | `Q` / `E`, `1`~`4`, `W`, 우클릭·가운데 클릭·휠 | [패시브 트리 도식](#패시브-트리-도식poe1)이 열려 있을 때 조작 |
 | 윗줄 `1`~`9` | [젬 획득](#젬) 팝업에 번호가 표시된 줄의 체크를 바꿉니다. |
 | 알림 영역(트레이) 메뉴 | 맨 위에 게임 연결 상태가 표시됩니다. 설정 · 설정 폴더 열기, 맵 기록 폴더 열기 · 치트시트, 성유 조합(PoE2 감정 조합), 스티커 메모, 알람, 맵 기록 · 화면 보정, 디버그, 로그 멈춤 · 재시작, 종료 (·는 메뉴 구분선). 치트시트·성유 조합·알람·맵 기록에는 상태에 따라 `(열기 취소)`나 `(닫기)`가 붙습니다. |
-| 선택 단축키 (기본 미지정) | 설정 또는 `settings.toml`의 `[hotkeys]`에서 `universal`, `toggle_guide`, `toggle_guide_select`, `toggle_settings`, `menu_widget`, `toggle_debug`, `toggle_cheatsheet`, `toggle_anoints`, `toggle_notepad`, `quick_note`, `toggle_alarm`, `toggle_map_tracker`, `map_info_recall`, `portal_reminder`를 지정할 수 있습니다. `portal_reminder`를 비워 두면 게임 설정 파일의 포털 주문서 키(`use_portal_scroll`)를 읽습니다. |
+| 선택 단축키 (기본 미지정) | 설정 또는 `settings.toml`의 `[hotkeys]`에서 `zone_layout`, `universal`, `toggle_guide`, `toggle_guide_select`, `toggle_settings`, `menu_widget`, `toggle_debug`, `toggle_cheatsheet`, `toggle_anoints`, `toggle_notepad`, `quick_note`, `toggle_alarm`, `toggle_map_tracker`, `map_info_recall`, `portal_reminder`를 지정할 수 있습니다. `portal_reminder`를 비워 두면 게임 설정 파일의 포털 주문서 키(`use_portal_scroll`)를 읽습니다. |
 
 ### 빠른 메뉴와 ESC
 

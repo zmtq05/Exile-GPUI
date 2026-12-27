@@ -1,3 +1,4 @@
 - Code is truth.
 - Shift left.
 - First principles.
+- For Rust changes, use each skill mapped to the changed files by `COVERAGE` in `.github/scripts/formal_coverage.py`.

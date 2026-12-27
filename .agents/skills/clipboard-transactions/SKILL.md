@@ -1,6 +1,6 @@
 ---
 name: clipboard-transactions
-description: "Model-check Exile-GPUI's clipboard transactions with TLA+/TLC: snapshot, private publish, synthetic Ctrl+V/Ctrl+C delivery to the game, held-key release, conditional restore, game-copy polling, and TextInput delayed cut/paste revision checks. Use when changing crates/platform/src/clipboard/{mod,win32,transaction,snapshot}.rs, crates/platform/src/send.rs, crates/app/src/paste.rs, the clipboard parts of crates/app/src/ui/text_input.rs, or any new caller of set_private_text*/restore_if_*."
+description: "TLC for clipboard snapshots, set_private_text*/restore_if_* callers, synthetic copy/paste, held keys, game-copy polling and delayed TextInput edits."
 ---
 
 # Clipboard transactions (XB-8)

@@ -1,6 +1,6 @@
 ---
 name: overlay-pipeline
-description: "Model-check Exile-GPUI's hidden HWND creation, native adopt, deferred placement, first show, and tray reconciliation. Use when changing overlay.rs, platform window placement, PanelVisibility, transient overlay placement, or tray labels and tooltip retries."
+description: "TLC for overlay.rs, HWND creation and adoption, deferred and transient window placement, PanelVisibility, first show, tray labels and tooltip retries."
 ---
 
 # Overlay pipeline

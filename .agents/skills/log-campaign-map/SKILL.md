@@ -1,6 +1,6 @@
 ---
 name: log-campaign-map
-description: "Check Exile-GPUI log framing, campaign timing, and map-run identity with TLA+ and TLC. Use when changing LogReader or TailState, campaign timing, the login copy and held campaign run, tracker pause and replay, or MapTracker area identity, respawn and login handling, and name attribution."
+description: "TLC for LogReader/TailState framing, campaign timing, login and held runs, pause/replay, MapTracker area identity, respawn and attribution."
 ---
 
 # Log, Campaign Timer, and Map Tracker
