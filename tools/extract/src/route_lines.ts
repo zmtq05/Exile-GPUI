@@ -1,6 +1,5 @@
 // 경로 원문 줄별 조건과 조합별 결과 병합. 해석기(vendor)에 의존하지 않는 순수 함수다.
 // `Line.line`과 `stepLines`는 1부터(편집기에 보이는 번호, 막 파일의 첫 줄 `#section`이 1번)다.
-// `lineConditions`와 `conds`는 배열이라 0부터(줄 번호 - 1)다.
 
 export type Cond = { symbol: string; negate: boolean } | null;
 
@@ -13,33 +12,23 @@ export type Line = {
 };
 
 /** 원문 각 줄의 맨 위 `#ifdef/#ifndef` 조건. 지시어 줄은 바깥 조건을 가진다. 중첩은 오류. */
-export function lineConditions(text: string): Cond[] {
-  const lines = text.split(/\r\n|\r|\n/g);
-  const result: Cond[] = [];
+export function lineConditions(text: string): { conds: Cond[]; stepLines: number[] } {
+  const stepLines: number[] = [];
   let top: Cond = null;
-  let open = false;
-  for (let i = 0; i < lines.length; i++) {
-    const trimmed = lines[i].trimStart();
+  const conds = text.split(/\r\n|\r|\n/g).map((raw, i): Cond => {
+    const trimmed = raw.trimStart();
     const m = /^#(ifdef|ifndef)\b *(.*)$/.exec(trimmed);
     if (m) {
-      if (open) throw new Error(`nested condition at line ${i + 1}`);
-      result.push(null);
+      if (top !== null) throw new Error(`nested condition at line ${i + 1}`);
       const symbol = m[2].trim();
-      if (symbol) {
-        open = true;
-        top = { symbol, negate: m[1] === "ifndef" };
-      }
-      continue;
+      if (symbol) top = { symbol, negate: m[1] === "ifndef" };
+      return null;
     }
-    if (/^#endif\b/.test(trimmed)) {
-      result.push(null);
-      open = false;
-      top = null;
-      continue;
-    }
-    result.push(top);
-  }
-  return result;
+    if (/^#endif\b/.test(trimmed)) top = null;
+    else if (trimmed && (!trimmed.startsWith("#") || trimmed.startsWith("#sub"))) stepLines.push(i + 1);
+    return top;
+  });
+  return { conds, stepLines };
 }
 
 /**

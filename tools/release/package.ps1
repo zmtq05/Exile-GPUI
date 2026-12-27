@@ -58,11 +58,10 @@ try {
 }
 Compress-Archive -LiteralPath $pdb -DestinationPath (Join-Path $OutDir $symbolsZip) -Force
 
-$checksums = foreach ($zip in $windowsZip, $symbolsZip) {
-    $hash = Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $OutDir $zip)
-    "$($hash.Hash.ToLowerInvariant())  $zip"
+$windowsHash, $symbolsHash = foreach ($zip in $windowsZip, $symbolsZip) {
+    (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $OutDir $zip)).Hash.ToLowerInvariant()
 }
-Set-Content -LiteralPath (Join-Path $OutDir 'SHA256SUMS.txt') -NoNewline -Value (($checksums -join "`n") + "`n")
+Set-Content -LiteralPath (Join-Path $OutDir 'SHA256SUMS.txt') -NoNewline -Value "$windowsHash  $windowsZip`n$symbolsHash  $symbolsZip`n"
 
 # 앱이 자동 업데이트 때 읽는다. 형식은 crates/core/src/app_release.rs의 AppRelease와 맞춘다.
 $windowsZipFile = Get-Item -LiteralPath (Join-Path $OutDir $windowsZip)
@@ -71,7 +70,7 @@ $windowsZipFile = Get-Item -LiteralPath (Join-Path $OutDir $windowsZip)
     version          = $Version
     file             = $windowsZip
     size             = $windowsZipFile.Length
-    sha256           = (Get-FileHash -Algorithm SHA256 -LiteralPath $windowsZipFile.FullName).Hash.ToLowerInvariant()
+    sha256           = $windowsHash
 } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $OutDir 'app-manifest.json') -Encoding ascii
 
 # 저장 형식이 바뀐 뒤 첫 릴리스에만 싣는다. 그 릴리스를 낸 뒤 지운다.

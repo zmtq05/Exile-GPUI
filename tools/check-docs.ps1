@@ -272,19 +272,16 @@ if ($hintsSha -and $hintsNoticeSha -and $hintsSha -ne $hintsNoticeSha) {
     Add-CheckError "${hintsNoticeRel}: reference commit $hintsNoticeSha does not match $hintsRel ($hintsSha)"
 }
 
-# 4d. Values owned by config files are not copied into living docs
-$ownedValues = @(
-    @{ Source = 'rust-toolchain.toml'; Pattern = '(?m)^channel\s*=\s*"([^"]+)"'; What = 'toolchain channel' }
-)
-foreach ($owned in $ownedValues) {
-    $value = Get-CodeMatch $owned.Source (Read-RepoText $owned.Source) $owned.Pattern $owned.What
-    if (-not $value) { continue }
-    $valuePattern = '(?<![0-9.])' + [regex]::Escape($value) + '(?![0-9])'
+# 4d. Toolchain channel in living docs
+$toolchainRel = 'rust-toolchain.toml'
+$channel = Get-CodeMatch $toolchainRel (Read-RepoText $toolchainRel) '(?m)^channel\s*=\s*"([^"]+)"' 'toolchain channel'
+if ($channel) {
+    $valuePattern = '(?<![0-9.])' + [regex]::Escape($channel) + '(?![0-9])'
     foreach ($docPath in $livingDocs) {
         $lines = [System.IO.File]::ReadAllLines($docPath, [System.Text.Encoding]::UTF8)
         for ($i = 0; $i -lt $lines.Length; $i++) {
             if ($lines[$i] -match $valuePattern) {
-                Add-CheckError "$(ConvertTo-RepoRelative $docPath):$($i + 1): restates $($owned.What) '$value'; link to $($owned.Source) instead"
+                Add-CheckError "$(ConvertTo-RepoRelative $docPath):$($i + 1): restates toolchain channel '$channel'; link to $toolchainRel instead"
             }
         }
     }
