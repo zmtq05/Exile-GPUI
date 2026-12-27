@@ -267,7 +267,11 @@ fn feature_switch_shows_state_and_works_from_the_keyboard_and_label() {
 
 #[test]
 fn held_close_key_does_not_toggle_the_focused_feature_after_a_warning() {
-    for (name, stroke, other) in [("Enter", "enter", "space"), ("Space", "space", "enter")] {
+    for (name, stroke, held, other) in [
+        ("Enter", "enter", "enter", "space"),
+        ("Space", "space", "space", "enter"),
+        ("Ctrl+Enter", "ctrl-enter", "enter", "space"),
+    ] {
         let source = format!("[hotkeys]\ntoggle_settings = '{name}'\n[map_info]\nenabled = true\n");
         let (mut o, _dir, path) = open_pending_on(&source, SettingsSection::MapInfo);
         activate_window(o.cx);
@@ -277,13 +281,19 @@ fn held_close_key_does_not_toggle_the_focused_feature_after_a_warning() {
         o.cx.simulate_keystrokes("tab");
         assert_key_consumed(&mut o, stroke, false);
         assert!(o.shows("settings-close-warning"), "{name}");
+        assert_key_consumed(&mut o, stroke, true);
+        // 닫기 키는 그대로 누른 채 수정키를 놓고 다른 키를 눌렀다 뗀다.
+        o.cx.simulate_keystrokes("a");
+        o.cx.simulate_event(gpui::KeyUpEvent {
+            keystroke: key("a"),
+        });
         o.cx.simulate_event(gpui::KeyDownEvent {
-            keystroke: key(stroke),
+            keystroke: key(held),
             is_held: true,
             prefer_character_input: false,
         });
         o.cx.simulate_event(gpui::KeyUpEvent {
-            keystroke: key(stroke),
+            keystroke: key(held),
         });
         o.cx.run_until_parked();
         assert!(o.shows("settings-switch-state:켬"), "{name}");
@@ -298,6 +308,30 @@ fn held_close_key_does_not_toggle_the_focused_feature_after_a_warning() {
         o.cx.run_until_parked();
         assert!(o.shows("settings-switch-state:끔"), "{other}");
     }
+}
+
+#[test]
+fn held_close_key_only_blocks_repeats_of_that_press() {
+    let (mut o, _dir, _) = open_pending_on(
+        "[hotkeys]\ntoggle_settings = 'Ctrl+Enter'\n[map_info]\nenabled = true\n",
+        SettingsSection::MapInfo,
+    );
+    let input = settings_edit_input(&mut o, SettingKey::MapInfoMinQuantity);
+    input.update(o.cx, |input, cx| input.set_text("1000", cx));
+    o.cx.run_until_parked();
+    assert!(key_propagates(&mut o, "ctrl-enter", false));
+    assert!(key_propagates(&mut o, "ctrl-enter", true));
+    assert!(!o.shows("settings-close-warning"));
+
+    activate_window(o.cx);
+    assert!(key_propagates(&mut o, "f3", false));
+    assert_key_consumed(&mut o, "ctrl-enter", false);
+    assert!(o.shows("settings-close-warning"));
+    assert!(key_propagates(&mut o, "f3", true));
+    assert_key_consumed(&mut o, "enter", true);
+    // 포커스를 잃어 해제 이벤트를 놓쳐도 같은 키의 새 입력과 반복은 정상 처리한다.
+    assert!(key_propagates(&mut o, "enter", false));
+    assert!(key_propagates(&mut o, "enter", true));
 }
 
 #[test]
