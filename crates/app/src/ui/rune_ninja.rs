@@ -61,8 +61,17 @@ const BADGE_PADDING: f32 = 8.;
 /// 그림이 없는 옛 데이터 팩에서 엑잘티드 오브 그림 대신 적는다.
 const UNIT_LABEL: &str = "엑잘";
 
-/// 시세 글자와 단위 사이. 글자 크기에 곱한다.
-const UNIT_GAP: f32 = 0.2;
+/// 배지 안 글자와 단위 사이. 글자 크기에 곱한다.
+const BADGE_GAP: f32 = 0.2;
+
+fn badge_note(row: &PricedRow) -> Option<&'static str> {
+    row.total_price?;
+    // 이전 시세는 수량을 못 읽어도 Unknown으로 분류된다.
+    match row.parsed.stack {
+        ParsedStack::Missing => Some("개당"),
+        ParsedStack::Count(_) => (row.highlight == RowHighlight::High).then_some("최고"),
+    }
+}
 
 fn badge_width(rows: &[PricedRow], font_size: u32, scale: f32) -> u32 {
     // 숫자와 기호는 글자 크기의 0.7배, 한글은 1배 폭으로 잡는다.
@@ -72,10 +81,14 @@ fn badge_width(rows: &[PricedRow], font_size: u32, scale: f32) -> u32 {
             .sum()
     };
     // 단위는 그림이면 1배, 글자면 2배 폭이다. 팩이 바뀌어도 맞게 늘 글자 폭을 잡는다.
-    let unit = tenths(UNIT_LABEL) + (UNIT_GAP * 10.) as u32;
+    let gap = (BADGE_GAP * 10.) as u32;
+    let unit = tenths(UNIT_LABEL) + gap;
     let widest = rows
         .iter()
-        .map(|r| tenths(&r.display_price) + r.total_price.map_or(0, |_| unit))
+        .map(|r| {
+            let note = badge_note(r).map_or(0, |label| tenths(label) + gap);
+            note + tenths(&r.display_price) + r.total_price.map_or(0, |_| unit)
+        })
         .max();
     (widest.unwrap_or(0).max(35) * font_size / 10
         + (2. * (BADGE_PADDING + 1.) * scale).ceil() as u32
@@ -116,10 +129,11 @@ impl Render for Badges {
             None => div().child(UNIT_LABEL).into_any_element(),
         };
         let spans = badge_spans(self.height, &self.rows);
+        let rows = self.rows.iter().zip(spans).enumerate();
         div()
             .relative()
             .size_full()
-            .children(self.rows.iter().zip(spans).map(|(row, (top, height))| {
+            .children(rows.map(|(index, (row, (top, height)))| {
                 let color = match row.highlight {
                     RowHighlight::High => parse_hex_rgb(&s.color_high),
                     RowHighlight::StackIssue => parse_hex_rgb(&s.color_stack),
@@ -143,7 +157,14 @@ impl Render for Badges {
                     .border_color(color)
                     .text_color(color)
                     .text_size(size)
-                    .gap(size * UNIT_GAP)
+                    .gap(size * BADGE_GAP)
+                    .children(badge_note(row).map(|label| {
+                        div()
+                            .mr_auto()
+                            .text_color(theme.colors.text)
+                            .debug_selector(move || format!("rune-note-{index}:{label}"))
+                            .child(label)
+                    }))
                     .child(row.display_price.clone())
                     .children(row.total_price.map(|_| unit()))
             }))
@@ -484,6 +505,52 @@ fn rune_ninja_wider_prices() {
     }
     window.close(&mut cx);
     debug.close(&mut cx);
+}
+
+#[cfg(all(test, debug_assertions))]
+#[gpui::test]
+fn rune_badges_distinguish_highest_totals_from_unit_prices(app: &mut gpui::TestAppContext) {
+    use gpui::size;
+
+    theme::install_test_theme(app, theme::FONT_FAMILY, 14);
+    let prices = [
+        ("1x 철 룬", "5.0", Some(5.), RowHighlight::Normal),
+        ("1x 금 룬", "9.0", Some(9.), RowHighlight::High),
+        ("1x 불 룬", "9.0", Some(9.), RowHighlight::High),
+        ("x 얼음 룬", "5.0", Some(5.), RowHighlight::StackIssue),
+        ("x 번개 룬", "이전 9.0", Some(9.), RowHighlight::Unknown),
+        ("x 미가공 정신력 젬", NO_PRICE, None, RowHighlight::Unknown),
+    ];
+    let rows = prices.map(|(raw, price, total, highlight)| PricedRow {
+        parsed: parse_reward_line(raw, false, &[]),
+        unit_price: total,
+        total_price: total,
+        display_price: price.into(),
+        highlight,
+    });
+    let (dimensions, badges) = gallery(rows.to_vec(), 1080);
+    let (_, cx) = app.add_window_view(|_, _| badges);
+    cx.simulate_resize(size(px(dimensions.0 as f32), px(dimensions.1 as f32)));
+    cx.run_until_parked();
+    for label in [
+        "rune-note-1:최고",
+        "rune-note-2:최고",
+        "rune-note-3:개당",
+        "rune-note-4:개당",
+    ] {
+        assert!(cx.debug_bounds(label).is_some(), "{label}");
+    }
+    for label in ["rune-note-0:최고", "rune-note-0:개당", "rune-note-5:개당"] {
+        assert!(cx.debug_bounds(label).is_none(), "{label}");
+    }
+    for (scale, font_size) in [(1., 20), (1.5, 10), (2., 48)] {
+        let width =
+            |index: usize| badge_width(std::slice::from_ref(&rows[index]), font_size, scale);
+        for index in [1, 3] {
+            assert!(width(index) >= width(0) + font_size, "표시 공간 부족");
+        }
+        assert!(width(4) > width(3), "이전 시세 표시 공간 부족");
+    }
 }
 
 #[cfg(test)]

@@ -44,7 +44,7 @@ use exile_core::{
     lab::{Compass, Room, Tracker},
     layouts::{LayoutPick, ZoneFile, zone_files},
     log::LogEvent,
-    rune_ninja::{ParsedReward, ParsedStack, PricedRow, RowHighlight},
+    rune_ninja::{PriceIndex, PricedRow, evaluate_rewards, parse_reward_line},
     settings::{DisplaySettings, Hotkey, SettingKey, Settings, ThemePreset},
     stash_ninja::{
         Unit,
@@ -2766,34 +2766,33 @@ fn lab_picture(compass: &Compass, width: u32, height: u32) -> image::RgbaImage {
 }
 
 fn reward_rows() -> Vec<PricedRow> {
-    [
-        ("3x 견본 오브", 3, "135", Some(135.), RowHighlight::High),
-        (
-            "12x 견본 조각",
-            12,
-            "24",
-            Some(24.),
-            RowHighlight::StackIssue,
-        ),
-        ("견본 룬", 1, "2.5", None, RowHighlight::Normal),
-        ("견본 젬", 1, "시세 없음", None, RowHighlight::Normal),
-        ("??", 1, "???", None, RowHighlight::Unknown),
+    use exile_core::{datapack::DataPack, game::Game, stash_ninja::RuneQuote};
+
+    let fixtures =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
+    let pack = DataPack::load(&fixtures, Game::Poe1).unwrap();
+    let quotes = [
+        ("완벽한 제왕의 오브", 45., 120),
+        ("상위 철 룬", 24., 120),
+        ("카오스 오브", 2.5, 120),
+        ("미가공 스킬 젬 (19레벨)", 8.5, 90),
     ]
-    .into_iter()
-    .map(|(raw, count, price, total, highlight)| PricedRow {
-        parsed: ParsedReward {
-            raw: raw.into(),
-            corrected: raw.into(),
-            stack: ParsedStack::Count(count),
-            item_name: raw.split_once("x ").map_or(raw, |(_, name)| name).into(),
-            high_tier: false,
-        },
-        unit_price: total,
-        total_price: total,
-        display_price: price.into(),
-        highlight,
-    })
-    .collect()
+    .map(|(name, value, expires)| (name.into(), RuneQuote { value, expires }));
+    let index = PriceIndex::from_quotes(&quotes.into(), &pack, 100);
+    let rewards = [
+        "3x 완벽한 제왕의 오브",
+        "x 상위 철 룬",
+        "5x 카오스 오브",
+        "1x 미가공 스킬 젬 (19레벨)",
+        "미가공 정신력 젬",
+        "??",
+    ];
+    evaluate_rewards(
+        rewards
+            .into_iter()
+            .map(|raw| parse_reward_line(raw, false, &[])),
+        &index,
+    )
 }
 
 /// 화폐 탭을 흉내 낸 장면. 좌표는 900×1080 창 기준이다.
