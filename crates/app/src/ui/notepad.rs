@@ -533,6 +533,7 @@ impl Render for QuickNoteView {
         let model = self.model.read(cx);
         let draft = model.quick_draft.as_ref();
         let note = model.quick_note.clone().unwrap_or_default();
+        let backing = theme.quick_note_backing();
         div()
             .size_full()
             .overflow_hidden()
@@ -544,9 +545,22 @@ impl Render for QuickNoteView {
                 a: theme.background().a,
                 ..theme::QUICK_NOTE_BACKGROUND
             })
-            .text_color(theme::QUICK_NOTE_TEXT)
+            .text_color(theme.quick_note_ink(theme::QUICK_NOTE_TEXT))
             .text_size(theme.px(theme::TEXT_HEAD, scale))
             .px(theme.px(QUICK_NOTE_PADDING, scale))
+            .when(backing.a > 0., |panel| {
+                let inset = theme.px(QUICK_NOTE_PADDING * 0.5, scale);
+                panel.relative().child(
+                    div()
+                        .absolute()
+                        .top(inset)
+                        .bottom(inset)
+                        .left(inset)
+                        .right(inset)
+                        .rounded(theme.radius(theme::Radius::Control, scale))
+                        .bg(backing),
+                )
+            })
             .map(|panel| match draft {
                 Some(draft) => panel.child(quick_draft(draft, theme, scale)),
                 None => panel
@@ -563,12 +577,17 @@ fn quick_draft(draft: &QuickDraft, theme: &Theme, scale: f32) -> Div {
     let draft = &draft.text;
     let text = draft.text();
     let language = if draft.is_latin() { "A" } else { "한" };
+    let status = if typing {
+        language
+    } else {
+        crate::copy::status::INPUT_STOPPED
+    };
     let caret = div()
         .flex_shrink_0()
         .when(!text.is_empty(), |caret| caret.ml(theme.px(3., scale)))
         .w(theme::px(1., scale))
         .h(theme.px(16., scale))
-        .bg(theme::QUICK_NOTE_TEXT)
+        .bg(theme.quick_note_ink(theme::QUICK_NOTE_TEXT))
         .debug_selector(|| "quick-draft-caret".into());
     div()
         .size_full()
@@ -579,10 +598,15 @@ fn quick_draft(draft: &QuickDraft, theme: &Theme, scale: f32) -> Div {
         .child(
             div()
                 .flex_shrink_0()
-                .w(theme.px(18., scale))
+                .when(typing, |label| label.w(theme.px(18., scale)))
+                .when(!typing, |label| {
+                    label
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .debug_selector(move || format!("quick-draft-stopped:{status}"))
+                })
                 .text_size(theme.px(theme::TEXT_SUB, scale))
-                .text_color(theme::QUICK_NOTE_HINT)
-                .child(language),
+                .text_color(theme.quick_note_ink(theme::QUICK_NOTE_HINT))
+                .child(status),
         )
         .child(
             div()
@@ -615,7 +639,7 @@ fn quick_draft(draft: &QuickDraft, theme: &Theme, scale: f32) -> Div {
                             theme,
                             scale,
                         )
-                        .text_color(theme::QUICK_NOTE_HINT)
+                        .text_color(theme.quick_note_ink(theme::QUICK_NOTE_HINT))
                         .debug_selector(|| "quick-draft-hint".into()),
                     )
                 })),
@@ -682,7 +706,7 @@ const DRAFT_CELLS: [DraftCell; 5] = [
     DraftCell::Secs,
 ];
 
-/// 단추에서 잘린 타이머 이름 전체.
+/// 단추나 실행 중인 행에서 잘린 타이머 이름 전체.
 struct TimerHint(SharedString);
 
 impl Render for TimerHint {
@@ -690,11 +714,29 @@ impl Render for TimerHint {
         let scale = window.scale_factor();
         let theme = &cx.global::<Theme>().for_overlay(OverlayKind::Notepad);
         // 툴팁은 창의 뿌리 바깥에 그려져 글꼴을 물려받지 않는다.
+        let text = super::keep_all::keep_all(&self.0);
+        let mut run = window.text_style().to_run(text.len());
+        run.font = theme.font();
+        let text_width = window
+            .text_system()
+            .shape_line(
+                text.clone(),
+                theme.px(theme::FONT_SIZE, scale),
+                &[run],
+                None,
+            )
+            .width;
+        let inset = theme.px(theme::PADDING, scale) + theme::border_width(scale);
+        let width = window.viewport_size().width;
         widgets::panel(theme, scale)
             .font(theme.font())
-            .whitespace_nowrap()
+            .when_else(
+                text_width + inset * 2. > width,
+                |panel| panel.w(width),
+                |panel| panel.whitespace_nowrap(),
+            )
             .debug_selector(|| "alarm-timer-hint".into())
-            .child(self.0.clone())
+            .child(text)
     }
 }
 
@@ -1049,6 +1091,8 @@ impl Render for AlarmView {
                     ))
                 },
             );
+        // 게임 창이 알람 창보다 좁으면 긴 시각과 두 상태가 이름을 밀어내지 않게 한다.
+        let stack_alarm = window.viewport_size().width < theme.px(360., scale);
         let running = data.clock.active().iter().map(|alarm| {
             let id = alarm.id;
             let reading = alarm.reading(now);
@@ -1063,13 +1107,17 @@ impl Render for AlarmView {
                 ),
             };
             let paused = matches!(reading, Reading::Paused(_));
-            let mut label = alarm.label.clone();
-            if matches!(alarm.kind, AlarmKind::Countdown { repeat: true, .. }) {
-                label.push_str(" | 반복");
-            }
-            if paused {
-                label.push_str(" | 일시정지");
-            }
+            let repeating = matches!(alarm.kind, AlarmKind::Countdown { repeat: true, .. });
+            let label: SharedString = alarm.label.clone().into();
+            let state = |label: &'static str, color| {
+                let fill = theme.tint(color, 0.08);
+                let ink = theme.fg_on(theme.over_white().blend(fill), color);
+                widgets::ledger_tag(label, ink, theme, scale)
+                    .debug_selector(move || format!("alarm-state-{id}:{label}"))
+                    .rounded(theme.radius(theme::Radius::Key, scale))
+                    .bg(fill)
+                    .px(theme.px(4., scale))
+            };
             let pausable = paused || matches!(reading, Reading::Remaining(_));
             let stop_label = if pausable {
                 action::CANCEL
@@ -1081,6 +1129,9 @@ impl Render for AlarmView {
                 .flex_shrink_0()
                 .items_center()
                 .gap(theme.px(10., scale))
+                .when(stack_alarm, |row| {
+                    row.flex_wrap().gap_y(theme.px(4., scale))
+                })
                 .px(theme.px(10., scale))
                 .py(theme.px(6., scale))
                 .rounded(theme.radius(theme::Radius::Control, scale))
@@ -1089,19 +1140,39 @@ impl Render for AlarmView {
                 .debug_selector(move || format!("alarm-row-{id}"))
                 .child(
                     div()
-                        .flex_1()
+                        .when_else(
+                            stack_alarm,
+                            |label| label.w_full().flex_none(),
+                            |label| label.flex_1(),
+                        )
                         .min_w_0()
-                        .truncate()
-                        .text_color(theme.colors.muted_text)
-                        .debug_selector({
-                            let label = label.clone();
-                            move || format!("alarm-label-{id}:{label}")
+                        .flex()
+                        .items_center()
+                        .gap(theme.px(4., scale))
+                        .child(
+                            div()
+                                .id(("alarm-name", id as usize))
+                                .min_w_0()
+                                .truncate()
+                                .text_color(theme.colors.muted_text)
+                                .debug_selector(|| format!("alarm-label-{id}:{label}"))
+                                .child(label.clone())
+                                .tooltip(move |_, cx| cx.new(|_| TimerHint(label.clone())).into()),
+                        )
+                        .when(repeating, |row| {
+                            row.child(state(
+                                crate::copy::status::REPEATING,
+                                theme.colors.muted_text,
+                            ))
                         })
-                        .child(label),
+                        .when(paused, |row| {
+                            row.child(state(action::PAUSE, theme.colors.info_text))
+                        }),
                 )
                 .child(
                     div()
                         .flex_shrink_0()
+                        .when(stack_alarm, |time| time.mr_auto())
                         .text_size(theme.px(theme::TEXT_HEAD, scale))
                         .font_weight(FontWeight::BOLD)
                         .text_color(time_color)
@@ -1214,7 +1285,7 @@ impl Render for AlarmView {
                 div()
                     .flex_1()
                     // 제목과 알람 한 줄은 늘 보인다.
-                    .min_h(theme.px(80., scale))
+                    .min_h(theme.px(if stack_alarm && active > 0 { 112. } else { 80. }, scale))
                     .mt(theme.px(2., scale))
                     .pt(theme.px(6., scale))
                     .border_t(theme::border_width(scale))

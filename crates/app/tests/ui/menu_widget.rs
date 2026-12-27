@@ -63,11 +63,14 @@ fn only_buttons_with_right_click_actions_have_trailing_chevrons() {
         (tile!("액트 가이드"), &[tile!("슬롯 선택")][..]),
     ] {
         for pinned in [false, true] {
-            check(cx, parent, true);
             if pinned {
+                check(cx, (parent.0, parent.1, "menu-label-뒤로", parent.3), false);
                 for &child in children {
                     check(cx, child, false);
                 }
+            } else {
+                check(cx, parent, true);
+                assert!(cx.debug_bounds("menu-label-뒤로").is_none());
             }
             let label = parent.0;
             let center = cx.debug_bounds(label).unwrap().center();

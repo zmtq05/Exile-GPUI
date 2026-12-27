@@ -414,6 +414,33 @@ fn single_danger_group_shows_every_row_without_a_toggle() {
 }
 
 #[test]
+fn map_rank_hint_needs_a_recognized_modifier() {
+    for waystone in [None, Some(Default::default())] {
+        for unidentified in [true, false] {
+            let mut app = TestAppContext::single();
+            let (_, cx) = open(
+                &mut app,
+                MapReport {
+                    waystone: waystone.clone(),
+                    unidentified,
+                    unknown_mods: if unidentified {
+                        vec![]
+                    } else {
+                        vec!["미인식 모드".into()]
+                    },
+                    ..report()
+                },
+                true,
+            );
+            assert!(cx.debug_bounds("map-info-uncertain").is_some());
+            assert!(cx.debug_bounds("map-info-rank-hint").is_none());
+            assert!(cx.debug_bounds("map-info-copy").is_some());
+            assert!(cx.debug_bounds("map-info-item-links").is_some());
+        }
+    }
+}
+
+#[test]
 fn shows_uncertain_risk_when_a_map_is_unidentified_or_has_unknown_modifiers() {
     for unidentified in [true, false] {
         let mut app = TestAppContext::single();

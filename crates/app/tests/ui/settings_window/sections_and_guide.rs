@@ -1465,8 +1465,12 @@ fn other_color_opens_a_popup_that_applies_a_hex_value_on_enter() {
     opened.cx.simulate_keystrokes("enter");
     opened.cx.run_until_parked();
     assert!(opened.shows("qol-color-hex-invalid"));
+    let field = opened.cx.debug_bounds("qol-color-hex-invalid").unwrap();
+    let help = opened.cx.debug_bounds("qol-color-hex-error").unwrap();
+    assert!(help.top() >= field.bottom());
     opened.cx.simulate_keystrokes("ctrl-a backspace");
     assert!(!opened.shows("qol-color-hex-invalid"));
+    assert!(!opened.shows("qol-color-hex-error"));
     opened.cx.simulate_input("ff8800");
     opened.cx.simulate_keystrokes("enter");
     opened.cx.run_until_parked();

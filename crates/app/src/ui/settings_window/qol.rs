@@ -245,7 +245,21 @@ impl SettingsWindow {
         });
         let panel = widgets::popup_panel(theme, scale)
             .w(theme.px(120., scale))
-            .child(field);
+            .child(field)
+            .when(popup.invalid, |panel| {
+                let help = crate::copy::notice::HEX_COLOR_FORMAT;
+                panel.child(
+                    widgets::sentence(help)
+                        .id("qol-color-hex-error")
+                        .role(gpui::Role::Alert)
+                        .aria_label(help)
+                        .mt(theme.px(4., scale))
+                        .text_size(theme.px(theme::TEXT_SUB, scale))
+                        .line_height(theme.px(16., scale))
+                        .text_color(theme.colors.danger_text)
+                        .debug_selector(|| "qol-color-hex-error".into()),
+                )
+            });
         Some(widgets::popup(
             widgets::PopupAt::Pointer(popup.position),
             panel,
