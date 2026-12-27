@@ -6,52 +6,122 @@ import re
 import subprocess
 import sys
 
+from formal_coverage import COVERAGE
 
-# Files not used by Rust builds or tests. Keep extract/vendor, guide*, tools/replay
-# and tools/datapack out of this list: Rust tests read them.
+
+# Rust tests read extract/vendor, guide*, tools/replay and tools/datapack.
 NO_RUST = re.compile(
-    rb"\.md\Z|^docs/|^\.agents/|^LICENSE-|^\.github/workflows/(release|deny|claude-review)\.yml\Z"
-    rb"|^\.github/dependabot\.yml\Z|^deny\.toml\Z|^tools/[^/]+\.ps1\Z"
-    rb"|^tools/extract/(src/|package(-lock)?\.json\Z|tsconfig[^/]*\.json\Z)"
+    rb"\.md\Z|^docs/|^\.agents/|^LICENSE-|^\.github/|^\.githooks/"
+    rb"|^(deny\.toml|about\.toml|about\.hbs|paseo\.json|\.gitignore|\.rgignore)\Z"
+    rb"|^tools/(tests/|release/|market-mirror/|essences/|map-mods/|[^/]+\.(ps1|sh|py)\Z)"
+    rb"|^tools/extract/(src/|schema/|package(-lock)?\.json\Z|tsconfig[^/]*\.json\Z)"
 )
 # datapack-build/Cargo.toml is checked by the app's invariant tests.
 DATAPACK_ONLY = re.compile(
-    rb"^crates/datapack-build/(src|tests)/(?!(?s:.*)\.rs\Z)|^tools/(datapack|replay)/"
+    rb"^crates/datapack-build/(src|tests)/(?!(?s:.*)\.rs\Z)|^tools/replay/"
+    # Core embeds this reward list in the app.
+    rb"|^tools/datapack/(?!rune-rewards-poe2\.txt\Z)"
     # 앱의 오리아나 경험치 경고 테스트가 6장 가이드를 읽는다.
     rb"|^guide/|^guide-poe2/(?!act-6\.toml\Z)"
-    rb"|^tools/release/publish-datapack\.ps1\Z|^\.github/workflows/datapack\.yml\Z"
 )
 
+# Inputs read by tools/check-docs.ps1 in addition to Markdown and local link targets.
+DOC_INPUTS = {
+    b"Cargo.toml", b"Cargo.lock", b"rust-toolchain.toml",
+    b"tools/check-docs.ps1", b"tools/tests/check-docs.ps1",
+    b"crates/app/src/tray.rs", b"crates/app/src/copy.rs",
+    b"crates/app/src/ui/widgets/hold_confirm.rs", b"crates/core/src/names.rs",
+    b"crates/platform/src/hook/dispatch.rs", b"crates/core/src/settings/mod.rs",
+    b"crates/datapack-build/src/hints.rs", b"tools/datapack/hints/poe2/NOTICE-Exile-UI-hints.txt",
+}
 
-def classify(paths):
+
+def formal_models(paths):
+    # Empty arguments run every model. Always validate new or removed specs.
+    if paths & {b"tools/check-formal-models.sh", b".github/scripts/formal_coverage.py"}:
+        return True, ""
+    models = {name for name, sources in COVERAGE.items() if any(p.encode() in paths for p in sources)}
+    for path in paths:
+        match = re.fullmatch(rb"\.agents/skills/([^/]+)/spec/[^/]+\.(tla|cfg)", path)
+        if match:
+            skill = match[1].decode(errors="replace")
+            if skill not in COVERAGE:
+                return True, ""
+            models.add(skill)
+    return bool(models), " ".join(sorted(models))
+
+
+def python_tests(paths):
+    suites = set()
+    for path in paths:
+        if path.startswith(b".github/scripts/"):
+            module = path.split(b"/")[-1].removeprefix(b"test_")
+            if module not in (b"check_privacy.py", b"ci_policy.py", b"codex_review_publisher.py",
+                              b"formal_coverage.py", b"datapack_download.py"):
+                return "discover"
+            suites.add("test_" + module[:-3].decode())
+        elif path.startswith(b".githooks/"):
+            suites.add("test_check_privacy")
+        elif path in (b".github/workflows/release.yml", b".github/workflows/ui-shots.yml"):
+            suites.add("test_ci_policy")
+        elif path.startswith(b".github/workflows/codex-review-"):
+            suites.add("test_codex_review_publisher")
+        elif path == b".github/workflows/datapack.yml" or path.startswith(b"crates/app/assets/screen-checks/"):
+            suites.add("test_datapack_download")
+    return " ".join(sorted(suites))
+
+
+def classify(paths, deleted=False):
+    if paths is None or b".github/workflows/ci.yml" in paths:
+        checks = ("rust", "app", "extract", "docs", "links", "demo", "formal", "license", "publish", "market")
+        return dict.fromkeys(checks, True) | {"models": "", "python": "discover"}
+
+    paths = set(paths)
     rust = [path for path in paths if not NO_RUST.search(path)]
+    links = deleted or bool(paths & DOC_INPUTS) or any(
+        p.startswith(b"docs/") or p in (b"README.md", b"AGENTS.md", b"THIRD_PARTY_NOTICES.md")
+        for p in paths
+    )
+    demo = bool(paths & {b"tools/demo.ps1", b"tools/tests/demo-reset.ps1"})
+    formal, models = formal_models(paths)
     return {
-        "rust": bool(rust),
+        # Ubuntu builds core and datapack-build only. Windows tests the whole workspace.
+        "rust": any(not p.startswith((b"crates/app/", b"crates/platform/")) for p in rust),
         "app": any(not DATAPACK_ONLY.match(path) for path in rust),
-        "extract": any(
-            path.startswith(b"tools/extract/") or path == b".github/workflows/ci.yml"
-            for path in paths
-        ),
+        "extract": any(p.startswith(b"tools/extract/") for p in paths),
+        "docs": links or demo,
+        "links": links,
+        "demo": demo,
+        "formal": formal,
+        "models": models,
+        "license": bool(paths & {b"about.toml", b"deny.toml", b"tools/check-license-lists.py"}),
+        "python": python_tests(paths),
+        "publish": bool(paths & {b"tools/release/publish-datapack.ps1", b"tools/tests/publish-datapack.ps1",
+                                 b".github/workflows/datapack.yml"}),
+        "market": any(p.startswith(b"tools/market-mirror/") or p == b".github/workflows/market-mirror.yml"
+                      for p in paths),
     }
 
 
 def select(event, base):
     if event == "pull_request" and base:
         diff = subprocess.run(
-            ["git", "diff", "--no-renames", "--name-only", "-z", base, "HEAD", "--"],
+            ["git", "diff", "--no-renames", "--name-status", "-z", base, "HEAD", "--"],
             stdout=subprocess.PIPE,
         )
         if diff.returncode == 0:
-            return classify(diff.stdout.split(b"\0")[:-1])
-    return {"rust": True, "app": True, "extract": True}
+            # Treat a rename as deletion + addition. Any deletion can break a local doc link.
+            fields = diff.stdout.split(b"\0")[:-1]
+            return classify(fields[1::2], deleted=b"D" in fields[::2])
+    return classify(None)
 
 
 def job_results(needs, release):
     scope = needs.get("changes", {}).get("outputs", {})
     required = {
         "changes": "true",
-        "docs": "true",
-        "formal": "true",
+        "docs": scope.get("docs"),
+        "formal": scope.get("formal"),
         "windows": scope.get("app"),
         "ubuntu": scope.get("rust"),
         "extract": scope.get("extract"),
@@ -96,7 +166,7 @@ def write_summary(path, results):
 if __name__ == "__main__":
     if sys.argv[1:] == ["select"]:
         for name, enabled in select(os.environ["GITHUB_EVENT_NAME"], os.getenv("BASE_SHA")).items():
-            print(f"{name}={str(enabled).lower()}")
+            print(f"{name}={str(enabled).lower() if isinstance(enabled, bool) else enabled}")
     elif sys.argv[1:] == ["check"]:
         needs = json.loads(os.environ["NEEDS"])
         release = os.environ["RELEASE"]
