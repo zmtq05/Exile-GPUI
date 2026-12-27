@@ -1,16 +1,22 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "8cf72c4e17aa00b6b82c6f71b040dd6b",
-  "pr_number": 393,
-  "head_sha": "b1d8b6d542ab274ab079889f99250ff50e442331",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `b1d8b6d`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 1건입니다.",
+  "request_id": "37f25af7e80ead583a28fb7efb8c80e8",
+  "pr_number": 394,
+  "head_sha": "822012974d76987352a2d601047465b8e6e57157",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `8220129`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 2건입니다.",
   "comments": [
     {
-      "path": "crates/app/src/app/coordinator/tray.rs",
-      "line": 54,
+      "path": "crates/app/src/ui/settings_window/frame.rs",
+      "line": 352,
       "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  트레이 폴더 열기 오류 창이 중복될 수 있습니다**\n\n폴더 열기가 실패해 오류 창이 떠 있는 동안 같은 트레이 명령을 다시 실행하면 실패할 때마다 별도의 오류 창이 생성됩니다. 이전에는 동일한 오류 알림이 하나로 갱신됐지만, 이제는 중복된 오류 창을 각각 닫아야 할 수 있습니다."
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  Tab으로 이동한 기능이 하단 적용 띠에 가려질 수 있습니다**\n\n설정 홈에 적용 대기나 저장 실패 안내가 남은 채 Tab으로 아래 기능에 이동하면, 전체 스크롤 영역을 기준으로 포커스 위치가 계산됩니다. 하단 적용 띠에 기능 이름이나 포커스 표시가 가려진 상태에서도 키보드로 상세 화면을 열 수 있습니다."
+    },
+    {
+      "path": "docs/usage.md",
+      "line": 709,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  설정 닫기 단축키의 우선순위가 안내에 빠져 있습니다**\n\n설정 닫기 키를 Enter로 지정한 사용자가 홈의 기능 이름에 포커스를 두고 새 안내대로 Enter를 누르면, 상세 화면 열기보다 설정 닫기가 먼저 처리됩니다."
     }
   ]
 }
