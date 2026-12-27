@@ -1,16 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "5732fd9a02601e4c5cb281984ddb2737",
-  "pr_number": 411,
-  "head_sha": "5f690ebb3c0e9696fda872c98975d0994580b61c",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `5f690eb`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 1건입니다.",
-  "comments": [
-    {
-      "path": "crates/app/src/app/coordinator/map_tracker.rs",
-      "line": 273,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  메모가 변경 후 원래 값으로 돌아오면 삭제가 취소되지 않습니다**\n\n삭제 요청을 처리하기 전에 같은 메모의 남은 판 수가 2에서 3으로 갱신되고 맵 기록 완료로 다시 2가 되면, 최종 목록이 같다는 이유로 삭제가 진행됩니다. 사용자가 새로 갱신한 메모까지 삭제될 수 있어 목록 변경 시 삭제를 취소한다는 안내와 다른 동작입니다."
-    }
-  ]
+  "request_id": "fe804efc8bbc3a20e129fed20749d5b1",
+  "pr_number": 412,
+  "head_sha": "45b7477312f575bac9c4a171c6b1887037916e13",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `45b7477`\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다. 기존 가이드 재생 동작과 실패 순서가 유지되며, 실제 앱의 진행 처리에는 변경이 없습니다. CLI 벤치마크 속도 향상 배수는 독립 재현하지 않았습니다.",
+  "comments": []
 }
