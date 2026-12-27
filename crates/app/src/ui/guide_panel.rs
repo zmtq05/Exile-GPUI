@@ -273,7 +273,7 @@ impl Render for GuidePanel {
         if model.session.guide_missing() {
             body = body.child(
                 widgets::sentence(
-                    "가이드 파일을 찾지 못했습니다. 설정 > 고급의 사용자 가이드 폴더를 확인하세요",
+                    "가이드 파일을 찾지 못했습니다. 설정 > 고급 설정 > 사용자 가이드 폴더를 확인하세요",
                 )
                 .text_color(theme.colors.muted_text),
             );

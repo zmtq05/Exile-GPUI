@@ -56,10 +56,10 @@ impl TrayStatus {
             Self::Waiting => "대기 중: 게임 실행 시 자동 감지",
             Self::Elevated => "게임이 관리자 권한입니다. Exile-GPUI도 관리자 권한으로 실행하세요",
             Self::HookFailed => {
-                "단축키 입력 감시를 시작하지 못했습니다. 설정 > 단축키를 확인하세요"
+                "단축키 입력 감시를 시작하지 못했습니다. 설정 > 모든 단축키를 확인하세요"
             }
             Self::LogUnreadable => {
-                "게임 로그를 읽지 못했습니다. 설정 > 고급의 로그 파일을 확인하세요"
+                "게임 로그를 읽지 못했습니다. 설정 > 고급 설정 > 로그 파일을 확인하세요"
             }
             Self::LogStale => crate::ui::map_tracker::LOG_STALE,
             Self::ExclusiveFullscreen => {

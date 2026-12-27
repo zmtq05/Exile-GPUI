@@ -934,10 +934,10 @@ impl Session {
     pub fn guide_warning(&self) -> Option<Cow<'static, str>> {
         let warning = match self.log_status {
             LogStatus::Unreadable { .. } => {
-                "게임 로그를 읽지 못합니다. 설정 > 고급의 로그 파일을 확인하세요"
+                "게임 로그를 읽지 못합니다. 설정 > 고급 설정 > 로그 파일을 확인하세요"
             }
             LogStatus::Stale { .. } => {
-                "게임 로그가 갱신되지 않습니다. 설정 > 고급의 로그 파일을 확인하세요"
+                "게임 로그가 갱신되지 않습니다. 설정 > 고급 설정 > 로그 파일을 확인하세요"
             }
             LogStatus::Healthy => {
                 return matches!(self.patch, PatchState::DifferentMinor { .. })

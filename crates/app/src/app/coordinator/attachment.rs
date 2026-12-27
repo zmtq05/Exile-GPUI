@@ -143,7 +143,7 @@ pub(super) fn game_key_tables(
         let reason = exile_core::settings::SettingsSaveError::Binding(error, settings.game);
         UiNotice::new(
             "bindings",
-            format!("{reason}. 설정 > 단축키에서 확인하세요"),
+            format!("{reason}. 설정 > 모든 단축키에서 확인하세요"),
             NoticeLevel::Error,
         )
     })
