@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "cc626ec7d99b10080384e4af716852ac",
-  "pr_number": 411,
-  "head_sha": "e4b20d8701e511f12f45511ec0a9aa49f0125bab",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `e4b20d8`\n\n이전 지적이 해결됐습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다. 이후 main 변경과 검토 범위가 겹치지 않는 것을 확인했습니다.",
+  "request_id": "e23a7960bc3c29849f8fcb84b40f4053",
+  "pr_number": 413,
+  "head_sha": "b560261f1f1969c2157ff27bed16926cbf644798",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `b560261`\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다. 실험 설계와 보고된 수치의 계산은 검토했지만, 원본 세션 기록이나 실험 결과를 독립 재현하지 않았습니다.",
   "comments": []
 }
