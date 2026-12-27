@@ -266,6 +266,41 @@ fn feature_switch_shows_state_and_works_from_the_keyboard_and_label() {
 }
 
 #[test]
+fn held_close_key_does_not_toggle_the_focused_feature_after_a_warning() {
+    for (name, stroke, other) in [("Enter", "enter", "space"), ("Space", "space", "enter")] {
+        let source = format!("[hotkeys]\ntoggle_settings = '{name}'\n[map_info]\nenabled = true\n");
+        let (mut o, _dir, path) = open_pending_on(&source, SettingsSection::MapInfo);
+        activate_window(o.cx);
+        let input = settings_edit_input(&mut o, SettingKey::MapInfoMinQuantity);
+        input.update(o.cx, |input, cx| input.set_text("1000", cx));
+        o.cx.run_until_parked();
+        o.cx.simulate_keystrokes("tab");
+        assert_key_consumed(&mut o, stroke, false);
+        assert!(o.shows("settings-close-warning"), "{name}");
+        o.cx.simulate_event(gpui::KeyDownEvent {
+            keystroke: key(stroke),
+            is_held: true,
+            prefer_character_input: false,
+        });
+        o.cx.simulate_event(gpui::KeyUpEvent {
+            keystroke: key(stroke),
+        });
+        o.cx.run_until_parked();
+        assert!(o.shows("settings-switch-state:켬"), "{name}");
+        assert!(o.shows("settings-close-warning"), "{name}");
+        assert!(o.events.borrow().is_empty());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+
+        o.cx.simulate_keystrokes(other);
+        o.cx.simulate_event(gpui::KeyUpEvent {
+            keystroke: key(other),
+        });
+        o.cx.run_until_parked();
+        assert!(o.shows("settings-switch-state:끔"), "{other}");
+    }
+}
+
+#[test]
 fn tab_reveals_an_offscreen_feature_switch() {
     let (o, _dir, _) = open_pending_on("[map_info]\nenabled = false\n", SettingsSection::MapInfo);
     o.cx.simulate_resize(size(px(780.), px(320.)));
