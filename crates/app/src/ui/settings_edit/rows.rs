@@ -562,7 +562,42 @@ impl SettingsWindow {
             })
     }
 
-    /// 켜고 끄는 스위치만. 기능의 주 스위치는 화면 제목 줄 오른쪽 끝에 이름 없이 놓인다.
+    pub(in crate::ui::settings_window) fn page_switch(
+        &self,
+        key: SettingKey,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let theme = cx.global::<Theme>();
+        let checked = key.flag(self.edits.pending.pending());
+        let state = if checked { status::ON } else { status::OFF };
+        let focus = theme.colors.focus_border;
+        self.switch(key, true, scale, cx)
+            .role(gpui::Role::Switch)
+            .aria_label(self.section.get().label(self.game()))
+            .aria_toggled(checked.into())
+            .flex_row_reverse()
+            .gap(theme.px(8., scale))
+            .px(theme.px(10., scale))
+            .min_h(theme.px(32., scale))
+            .rounded(theme.radius(theme::Radius::Control, scale))
+            .bg(theme.colors.settings_box)
+            .border(theme::border_width(scale))
+            .border_color(theme.colors.line_strong)
+            .when(!self.is_applying(cx), |button| {
+                button
+                    .track_focus(&self.feature_switch_focus)
+                    .focus_visible(move |style| style.border_color(focus))
+                    .hover(|style| style.bg(theme.colors.settings_control))
+            })
+            .child(
+                div()
+                    .debug_selector(move || format!("settings-switch-state:{state}"))
+                    .child(state),
+            )
+    }
+
+    /// 켜고 끄는 스위치만. 기능 화면에서는 제목 줄에서 상태 문구를 덧붙인다.
     pub(in crate::ui::settings_window) fn switch(
         &self,
         key: SettingKey,

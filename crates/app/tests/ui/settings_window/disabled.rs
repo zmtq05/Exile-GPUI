@@ -232,3 +232,132 @@ fn disabled_rows_dim_once_and_independent_controls_stay_live() {
     o.click("settings-menu-rename");
     assert!(o.shows("character-rename-input"));
 }
+
+#[test]
+fn feature_switch_shows_state_and_works_from_the_keyboard_and_label() {
+    let (mut o, _dir, path) =
+        open_pending_on("[map_info]\nenabled = false\n", SettingsSection::MapInfo);
+    let off = std::fs::read(&path).unwrap();
+    assert!(o.shows("settings-switch-state:끔"));
+    assert!(o.shows("settings-enable-hint"));
+    let switch = o.cx.debug_bounds("settings-map_info-enabled").unwrap();
+    let label = o.cx.debug_bounds("settings-switch-state:끔").unwrap();
+    assert!(switch.contains(&label.center()));
+    o.cx.simulate_keystrokes("tab");
+    o.cx.update(|window, cx| {
+        let focus = gpui::Hsla::from(cx.global::<Theme>().colors.focus_border);
+        assert!(window.painted_quads().iter().any(|quad| {
+            quad.bounds == switch.scale(window.scale_factor()) && quad.border_color == focus
+        }));
+    });
+    o.cx.simulate_keystrokes("enter");
+    o.cx.simulate_event(gpui::KeyUpEvent {
+        keystroke: key("enter"),
+    });
+    o.cx.run_until_parked();
+    assert!(!o.shows("settings-enable-hint"));
+    assert!(o.shows("settings-switch-state:켬"));
+    assert!(o.shows("settings-how-to-open:여는 방법: 지도 위에서 CapsLock"));
+    assert_ne!(std::fs::read(&path).unwrap(), off);
+    o.click("settings-switch-state:켬");
+    assert!(o.shows("settings-enable-hint"));
+    assert!(o.shows("settings-switch-state:끔"));
+    assert_eq!(std::fs::read(&path).unwrap(), off);
+}
+
+#[test]
+fn held_close_key_does_not_toggle_the_focused_feature_after_a_warning() {
+    for (name, stroke, held, other) in [
+        ("Enter", "enter", "enter", "space"),
+        ("Space", "space", "space", "enter"),
+        ("Ctrl+Enter", "ctrl-enter", "enter", "space"),
+    ] {
+        let source = format!("[hotkeys]\ntoggle_settings = '{name}'\n[map_info]\nenabled = true\n");
+        let (mut o, _dir, path) = open_pending_on(&source, SettingsSection::MapInfo);
+        activate_window(o.cx);
+        let input = settings_edit_input(&mut o, SettingKey::MapInfoMinQuantity);
+        input.update(o.cx, |input, cx| input.set_text("1000", cx));
+        o.cx.run_until_parked();
+        o.cx.simulate_keystrokes("tab");
+        assert_key_consumed(&mut o, stroke, false);
+        assert!(o.shows("settings-close-warning"), "{name}");
+        assert_key_consumed(&mut o, stroke, true);
+        // 닫기 키는 그대로 누른 채 수정키를 놓고 다른 키를 눌렀다 뗀다.
+        o.cx.simulate_keystrokes("a");
+        o.cx.simulate_event(gpui::KeyUpEvent {
+            keystroke: key("a"),
+        });
+        o.cx.simulate_event(gpui::KeyDownEvent {
+            keystroke: key(held),
+            is_held: true,
+            prefer_character_input: false,
+        });
+        o.cx.simulate_event(gpui::KeyUpEvent {
+            keystroke: key(held),
+        });
+        o.cx.run_until_parked();
+        assert!(o.shows("settings-switch-state:켬"), "{name}");
+        assert!(o.shows("settings-close-warning"), "{name}");
+        assert!(o.events.borrow().is_empty());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+
+        o.cx.simulate_keystrokes(other);
+        o.cx.simulate_event(gpui::KeyUpEvent {
+            keystroke: key(other),
+        });
+        o.cx.run_until_parked();
+        assert!(o.shows("settings-switch-state:끔"), "{other}");
+    }
+}
+
+#[test]
+fn held_close_key_only_blocks_repeats_of_that_press() {
+    let (mut o, _dir, _) = open_pending_on(
+        "[hotkeys]\ntoggle_settings = 'Ctrl+Enter'\n[map_info]\nenabled = true\n",
+        SettingsSection::MapInfo,
+    );
+    let input = settings_edit_input(&mut o, SettingKey::MapInfoMinQuantity);
+    input.update(o.cx, |input, cx| input.set_text("1000", cx));
+    o.cx.run_until_parked();
+    assert!(key_propagates(&mut o, "ctrl-enter", false));
+    assert!(key_propagates(&mut o, "ctrl-enter", true));
+    assert!(!o.shows("settings-close-warning"));
+
+    activate_window(o.cx);
+    assert!(key_propagates(&mut o, "f3", false));
+    assert_key_consumed(&mut o, "ctrl-enter", false);
+    assert!(o.shows("settings-close-warning"));
+    assert!(key_propagates(&mut o, "f3", true));
+    assert_key_consumed(&mut o, "enter", true);
+    // 일반 Enter와 숫자패드 Enter는 같은 키 이름으로 전달된다.
+    // 한쪽을 놓아도 다른 쪽에서 계속 오는 반복은 닫기 동작의 일부다.
+    o.cx.simulate_event(gpui::KeyUpEvent {
+        keystroke: key("enter"),
+    });
+    assert_key_consumed(&mut o, "enter", true);
+    // 같은 키를 새로 누르면 그 입력과 반복은 정상 처리한다.
+    assert!(key_propagates(&mut o, "enter", false));
+    assert!(key_propagates(&mut o, "enter", true));
+}
+
+#[test]
+fn tab_reveals_an_offscreen_feature_switch() {
+    let (o, _dir, _) = open_pending_on("[map_info]\nenabled = false\n", SettingsSection::MapInfo);
+    o.cx.simulate_resize(size(px(780.), px(320.)));
+    o.cx.run_until_parked();
+    let id = "settings-map_info-enabled";
+    let before = o.cx.debug_bounds(id).unwrap();
+    o.cx.simulate_event(ScrollEvent {
+        position: gpui::point(px(160.), px(180.)),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-260.))),
+        ..Default::default()
+    });
+    o.cx.run_until_parked();
+    assert!(
+        o.cx.debug_bounds(id)
+            .is_none_or(|bounds| bounds.bottom() < before.top())
+    );
+    o.cx.simulate_keystrokes("tab");
+    o.cx.run_until_parked();
+    assert_eq!(o.cx.debug_bounds(id), Some(before));
+}
