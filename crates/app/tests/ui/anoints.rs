@@ -510,12 +510,12 @@ fn stock_tooltip_reveals_only_clipped_names_and_their_quantity() {
     let mut app = TestAppContext::single();
     let cx = open(&mut app, Game::Poe1, AnointDatabase::default(), vec![3; 14]);
     let anoints = cx.update(|window, _| window.root::<AnointsView>().flatten().unwrap());
-    let (_, strip) = app.add_window_view(|_, cx| StockStrip::new(anoints, cx));
+    let (_, strip) = app.add_window_view(|_, cx| StockStrip::new(anoints.clone(), cx));
     strip.simulate_resize(size(px(616.), px(62.)));
     strip.run_until_parked();
     for (target, hint, clipped) in [
-        ("anoints-stock-10:3", "Opalescent · 3개", true),
-        ("anoints-stock-4:3", "Teal · 3개", false),
+        ("anoints-stock-10:3", "Opalescent 3개", true),
+        ("anoints-stock-4:3", "Teal 3개", false),
     ] {
         let center = strip.debug_bounds(target).unwrap().center();
         strip.simulate_mouse_move(center, None, Modifiers::default());
@@ -524,6 +524,16 @@ fn stock_tooltip_reveals_only_clipped_names_and_their_quantity() {
             .advance_clock(std::time::Duration::from_secs(1));
         strip.run_until_parked();
         assert_eq!(strip.debug_bounds(hint).is_some(), clipped, "{hint}");
+        if clipped {
+            anoints.update(strip, |view, cx| {
+                view.set_stock(10, 4).unwrap();
+                cx.notify();
+            });
+            strip.run_until_parked();
+            assert!(strip.debug_bounds("anoints-stock-10:4").is_some());
+            assert!(strip.debug_bounds("Opalescent 4개").is_some());
+            assert!(strip.debug_bounds(hint).is_none());
+        }
     }
 }
 

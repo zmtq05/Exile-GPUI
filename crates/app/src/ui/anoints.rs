@@ -713,18 +713,22 @@ impl StockStrip {
 
 struct StockHint {
     name: String,
-    count: Option<u32>,
+    stock: Option<(Entity<AnointsView>, usize)>,
 }
 
 impl Render for StockHint {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
         let theme = &cx.global::<Theme>().for_overlay(OverlayKind::Anoints);
-        let label = match self.count {
-            Some(count) => format!("{} · {count}개", self.name),
-            None => format!("{} · 재고 잠김", self.name),
+        let count = self
+            .stock
+            .as_ref()
+            .map(|(view, tier)| view.read(cx).stock[*tier]);
+        let label = match count {
+            Some(count) => format!("{} {count}개", self.name),
+            None => format!("{} (재고 잠김)", self.name),
         };
-        let selector = if self.count.is_some() {
+        let selector = if count.is_some() {
             label.clone()
         } else {
             "anoints-stock-hint-locked".into()
@@ -785,10 +789,11 @@ impl Render for StockStrip {
                     .id(("anoints-stock", tier))
                     .when(!readable || width > cell_width, |cell| {
                         let name = name.clone();
+                        let stock = readable.then(|| (self.anoints.clone(), tier));
                         cell.tooltip(move |_, cx| {
                             cx.new(|_| StockHint {
                                 name: name.clone(),
-                                count: readable.then_some(count),
+                                stock: stock.clone(),
                             })
                             .into()
                         })
