@@ -23,7 +23,7 @@ pub(crate) fn notice_look(level: NoticeLevel, theme: &Theme) -> NoticeLook {
     match level {
         NoticeLevel::Success => NoticeLook {
             settings_border: theme.colors.positive,
-            icon: theme.colors.positive,
+            icon: theme.colors.overlay_foreground(theme.colors.positive),
             text: theme.colors.positive_text,
             bg: Rgba {
                 a: 0.12,
@@ -36,7 +36,7 @@ pub(crate) fn notice_look(level: NoticeLevel, theme: &Theme) -> NoticeLook {
         },
         NoticeLevel::Info => NoticeLook {
             settings_border: theme.colors.line_strong,
-            icon: theme.colors.info,
+            icon: theme.colors.overlay_foreground(theme.colors.info),
             text: theme.colors.info_text,
             bg: Rgba {
                 a: 0.11,
@@ -49,14 +49,14 @@ pub(crate) fn notice_look(level: NoticeLevel, theme: &Theme) -> NoticeLook {
         },
         NoticeLevel::Warning => NoticeLook {
             settings_border: theme.colors.warning,
-            icon: theme.colors.warning,
+            icon: theme.colors.overlay_foreground(theme.colors.warning),
             text: theme.colors.warning_text,
             bg: theme.colors.warning_bg,
             border: theme.colors.warning_border,
         },
         NoticeLevel::Error => NoticeLook {
             settings_border: theme.colors.danger,
-            icon: theme.colors.danger,
+            icon: theme.colors.overlay_foreground(theme.colors.danger),
             text: theme.colors.danger_text,
             bg: theme.colors.danger_bg,
             border: theme.colors.danger_border,
