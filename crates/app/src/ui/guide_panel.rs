@@ -138,52 +138,20 @@ fn timer_button(
     if status == TimerStatus::Completed {
         look.hover = None;
     }
-    let color = look.rest.text;
-    let height = theme.px(9., scale);
+    let side = theme.px(14., scale);
     let glyph = match status {
-        TimerStatus::Running => {
-            let bar = || div().w(theme.px(2.5, scale)).h(height).bg(color);
-            div()
-                .flex()
-                .gap(theme.px(2., scale))
-                .child(bar())
-                .child(bar())
-                .into_any_element()
+        TimerStatus::Running => widgets::icon(widgets::Icon::Pause, side),
+        TimerStatus::Stopped => {
+            widgets::icon(widgets::Icon::Play, side).debug_selector(|| "guide-play".into())
         }
-        TimerStatus::Completed => div()
-            .flex()
-            .items_center()
-            .h(height)
-            .child(div().size(theme.px(7., scale)).bg(color))
-            .into_any_element(),
-        TimerStatus::Stopped => gpui::canvas(
-            |_, _, _| (),
-            move |bounds, _, window, _| {
-                let mut path = gpui::PathBuilder::fill();
-                path.move_to(bounds.origin);
-                path.line_to(bounds.bottom_left());
-                path.line_to(gpui::point(
-                    bounds.right(),
-                    bounds.top() + bounds.size.height / 2.,
-                ));
-                path.close();
-                match path.build() {
-                    Ok(path) => window.paint_path(path, color),
-                    Err(error) => log::warn!("타이머 버튼을 그리지 못했습니다: {error}"),
-                }
-            },
-        )
-        .w(theme.px(7., scale))
-        .h(height)
-        .into_any_element(),
+        TimerStatus::Completed => div().size(theme.px(7., scale)).bg(look.rest.text),
     };
     let button = div()
         .flex()
         .flex_shrink_0()
         .items_center()
         .justify_center()
-        .w(theme.px(18., scale))
-        .h(theme.px(15., scale))
+        .size(theme.px(20., scale))
         .rounded(theme.radius(theme::Radius::Key, scale))
         .relative()
         .overflow_hidden()
@@ -198,14 +166,7 @@ fn timer_button(
                 .bg(theme.colors.danger_bg)
                 .debug_selector(|| "guide-timer-fill".into())
         }))
-        .child(
-            div()
-                .relative()
-                .flex()
-                .w(theme.px(7., scale))
-                .opacity(icon_opacity)
-                .child(glyph),
-        );
+        .child(glyph.relative().opacity(icon_opacity));
     // id가 없으면 GPUI가 호버가 바뀌어도 다시 그리지 않는다.
     // 커서가 떠난 것을 GPUI가 못 볼 수 있어, 벗어날 때마다 ID를 바꿔 툴팁을 닫는다.
     look.apply(button).id(("guide-timer", exits))
@@ -252,9 +213,8 @@ impl Render for GuidePanel {
         let next_pob = model.session.next_pob_milestone();
         let theme = &cx.global::<Theme>().for_overlay(OverlayKind::Guide);
         let icons = cx.global::<IconSet>();
-        let pad_x = theme.px(10., scale);
-        let pad_y = theme.px(8., scale);
-        let gap = theme.px(6., scale);
+        let pad_x = theme.px(14., scale);
+        let gap = theme.px(8., scale);
         let upper_width = Rc::new(Cell::new(Pixels::ZERO));
         let footer_width = Rc::new(Cell::new(Pixels::ZERO));
         let mut body = div()
@@ -264,7 +224,7 @@ impl Render for GuidePanel {
             .w(theme.px(MAX_WIDTH, scale))
             .flex_shrink_0()
             .px(pad_x)
-            .pt(pad_y)
+            .pt(theme.px(12., scale))
             .pb(gap)
             .gap(gap);
         if let Some(warning) = model.session.guide_warning() {
@@ -278,18 +238,23 @@ impl Render for GuidePanel {
                 .text_color(theme.colors.muted_text),
             );
         }
-        let marker_width = theme.px(13., scale);
+        let marker_width = theme.px(15., scale);
+        let marker_gap = theme.px(7., scale);
         let line_height = theme.px(theme::LINE_HEIGHT, scale);
         let stroke = theme::border_width(scale);
         let line_count = step.lines.len();
         let mut lines = div().max_w_full().flex().flex_col().items_start().gap(gap);
         // 어느 줄까지 했는지는 모르므로 표시는 모두 같다. 한 줄뿐이면 선택 단계의 `+`만 그린다.
         let marked = line_count > 1 || step.lines.iter().any(|line| line.optional);
-        let sub_indent = if marked { marker_width + gap } else { px(0.) };
+        let sub_indent = if marked {
+            marker_width + marker_gap
+        } else {
+            px(0.)
+        };
         for (index, line) in step.lines.into_iter().enumerate() {
             let marker = marked.then(|| {
                 let symbol = if line.optional {
-                    widgets::icon(widgets::Icon::Plus, marker_width)
+                    widgets::icon(widgets::Icon::Plus, theme.px(13., scale))
                         .debug_selector(move || format!("guide-plus-{index}"))
                         .text_color(theme.colors.muted_text)
                 } else {
@@ -331,7 +296,7 @@ impl Render for GuidePanel {
                         div()
                             .flex()
                             .items_start()
-                            .gap(gap)
+                            .gap(marker_gap)
                             .children(marker.map(|marker| {
                                 marker
                                     .debug_selector(move || format!("guide-marker-{index}"))
@@ -356,18 +321,31 @@ impl Render for GuidePanel {
                 .line_height(theme.px(15., scale))
                 .text_color(color)
         };
-        let mut footer = div().flex().items_center().gap(gap);
         let icon_opacity = if self.areas.pointer_over.get() {
             1.
         } else {
             0.4
         };
+        let handle_tx = cx.weak_entity();
+        let mut footer = div().flex().items_center().gap(gap).child(
+            drag_handle(
+                &self.areas,
+                theme.colors.text,
+                theme,
+                scale,
+                move |event, cx| {
+                    let _ = handle_tx.update(cx, |_, cx| {
+                        cx.emit(GuidePanelEvent::Handle(event));
+                    });
+                },
+            )
+            .mx(theme.px(-2., scale))
+            .my_0()
+            .opacity(icon_opacity)
+            .debug_selector(|| "guide-drag-handle".into()),
+        );
         let timer = model.session.campaign_timer_display();
         if let Some(timer) = &timer {
-            let color = match timer.status {
-                TimerStatus::Running | TimerStatus::Completed => theme.colors.text,
-                TimerStatus::Stopped => theme.colors.muted_text,
-            };
             let completed = match timer.status {
                 TimerStatus::Running | TimerStatus::Stopped => false,
                 TimerStatus::Completed => true,
@@ -404,7 +382,7 @@ impl Render for GuidePanel {
                 cx,
             ));
             footer = footer.child(
-                small(color)
+                small(theme.colors.text)
                     .debug_selector(|| "guide-campaign-timer".into())
                     .child(format!(
                         "{} {} | {}",
@@ -451,7 +429,7 @@ impl Render for GuidePanel {
         }
         if let Some(level) = next_pob {
             footer = footer.child(
-                small(theme.colors.muted_text)
+                small(theme.colors.text)
                     .debug_selector(|| "guide-next-pob".into())
                     .child(format!("PoB Lv.{level}")),
             );
@@ -474,28 +452,11 @@ impl Render for GuidePanel {
         }
         let areas = Rc::clone(&self.areas);
         let timer_button_shown = timer.is_some();
-        let handle_tx = cx.weak_entity();
-        footer = footer
-            .child(
-                drag_handle(
-                    &self.areas,
-                    theme.colors.muted_text,
-                    theme,
-                    scale,
-                    move |event, cx| {
-                        let _ = handle_tx.update(cx, |_, cx| {
-                            cx.emit(GuidePanelEvent::Handle(event));
-                        });
-                    },
-                )
-                .opacity(icon_opacity)
-                .debug_selector(|| "guide-drag-handle".into()),
-            )
-            .on_children_prepainted(move |bounds, window, _| {
-                let scale = window.scale_factor();
-                let timer = bounds.first().filter(|_| timer_button_shown);
-                areas.timer.set(timer.map(|&b| inner_physical(b, scale)));
-            });
+        footer = footer.on_children_prepainted(move |bounds, window, _| {
+            let scale = window.scale_factor();
+            let timer = bounds.get(1).filter(|_| timer_button_shown);
+            areas.timer.set(timer.map(|&b| inner_physical(b, scale)));
+        });
         let measured_upper = upper_width.clone();
         body = body.on_children_prepainted(move |bounds, _, _| {
             let Some(left) = bounds.iter().map(|b| b.left()).reduce(Pixels::min) else {
@@ -512,8 +473,7 @@ impl Render for GuidePanel {
             .w(theme.px(MAX_WIDTH, scale))
             .flex_shrink_0()
             .px(pad_x)
-            .pt(gap)
-            .pb(pad_y)
+            .pb(gap)
             .on_children_prepainted(move |bounds, _, _| {
                 if let Some(footer) = bounds.first() {
                     measured_footer.set(footer.size.width);
@@ -528,7 +488,6 @@ impl Render for GuidePanel {
                 .w_full()
                 .flex_shrink_0()
                 .child(body)
-                .child(widgets::divider(theme, scale))
                 .child(footer_row),
             move |bounds, window, cx| {
                 let scale = window.scale_factor();

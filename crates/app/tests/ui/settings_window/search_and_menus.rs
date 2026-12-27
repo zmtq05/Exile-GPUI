@@ -1,6 +1,70 @@
 use super::*;
 
 #[test]
+fn align_narrow_selects_leave_room_for_their_labels_at_max_font_size() {
+    let (mut opened, _dir, _) = open_rune_settings();
+    opened.open_section("general");
+    opened.cx.simulate_scale_factor_change(1.);
+    opened.cx.update(|_, cx| {
+        cx.global_mut::<Theme>().font_size = 48;
+        cx.refresh_windows();
+    });
+    for width in [1024., 800.] {
+        opened
+            .cx
+            .simulate_resize(gpui::size(gpui::px(width), gpui::px(768.)));
+        opened.cx.run_until_parked();
+        let card = opened.cx.debug_bounds("settings-display-card").unwrap();
+        for selector in ["settings-font-select", "settings-league"] {
+            let button = opened.cx.debug_bounds(selector).unwrap();
+            assert!(
+                button.size.width > gpui::px(0.)
+                    && button.left() >= card.left() + gpui::px(2. * 48.)
+                    && button.right() <= card.right().min(gpui::px(width)),
+                "{selector} {button:?} {card:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn align_font_menu_with_select_and_show_seven_rows() {
+    let (mut opened, _dir) = open(live("Gulim", 14));
+    opened.cx.simulate_scale_factor_change(1.);
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(960.), gpui::px(900.)));
+    opened.cx.run_until_parked();
+    open_font_list(&mut opened);
+    let button = opened.cx.debug_bounds("settings-font-select").unwrap();
+    let panel = opened.cx.debug_bounds("settings-font-popup").unwrap();
+    let input = opened.cx.debug_bounds("settings-font-input").unwrap();
+    let list = opened.cx.debug_bounds("settings-font-list").unwrap();
+    let row = opened.cx.debug_bounds("settings-font-row:Gulim").unwrap();
+    assert_eq!(panel.size.width, gpui::px(250.));
+    assert_eq!(panel.size.width, button.size.width);
+    assert_eq!(panel.left(), button.left());
+    assert_eq!(panel.top(), button.bottom() + gpui::px(4.));
+    assert_eq!(input.size.height, gpui::px(30.));
+    assert_eq!(row.size.height, gpui::px(30.));
+    assert_eq!(list.size.height, row.size.height * 7.);
+}
+
+#[test]
+fn align_league_menu_with_select() {
+    let (mut opened, _dir, _) = open_rune_settings();
+    opened.cx.simulate_scale_factor_change(1.);
+    opened.open_section("general");
+    opened.click("settings-league");
+    let button = opened.cx.debug_bounds("settings-league").unwrap();
+    let panel = opened.cx.debug_bounds("price-leagues-popup").unwrap();
+    assert_eq!(panel.size.width, gpui::px(250.));
+    assert_eq!(panel.size.width, button.size.width);
+    assert_eq!(panel.left(), button.left());
+    assert_eq!(panel.top(), button.bottom() + gpui::px(4.));
+}
+
+#[test]
 fn scrolling_the_entry_editor_cancels_condition_deletion() {
     let group = "[[list.entry.when]]\nlevel = { min = 1, max = 21 }\n";
     let (mut opened, _dir, _) = open_search_with(&group.repeat(6));
@@ -341,12 +405,12 @@ fn regex_switch_turns_the_whole_page_off_but_keeps_the_footer() {
     let (mut o, _dir, path) = open_search_with(OFF_LISTS);
     let settings = path.with_file_name("settings.toml");
     let source = std::fs::read_to_string(&path).unwrap();
+    record(&mut o, "settings-universal", "f8");
+    o.settle();
     o.click("search-entry-1");
     o.click("search-string-1");
     let color = |o: &mut Opened| {
-        let key =
-            o.cx.debug_bounds("settings-universal-value:(없음)")
-                .unwrap();
+        let key = o.cx.debug_bounds("keycap:F8:F8").unwrap();
         o.cx.update(|window, _| {
             window
                 .painted_quads()

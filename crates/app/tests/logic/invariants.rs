@@ -1260,6 +1260,7 @@ fn settings_rows_explain_themselves_in_tooltips() {
             "settings_window/character_modal.rs: 읽기 전용 슬롯입니다",
             "settings_window/character_modal.rs: 읽기 전용 슬롯입니다",
             "settings_window/feature_sections.rs: .png, .jpg, .jpeg 파일을 폴더에 넣거나 캡처한 그림을 붙여넣으면 치트시트 탭에 표시됩니다",
+            "settings_window/finder.rs: 맞는 설정이 없습니다",
             "settings_window/sections.rs: 60% 아래에서는 밝은 화면에서 글자가 흐릴 수 있습니다",
         ]
     );

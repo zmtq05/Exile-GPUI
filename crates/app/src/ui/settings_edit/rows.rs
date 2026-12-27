@@ -11,7 +11,8 @@ use gpui::{Context, Div, SharedString, Stateful, div, prelude::*};
 use super::{
     super::{SettingsSection, SettingsWindow},
     CAPTURE_TOLERANCE, CLIENT_PATHS, DEBUG_FLAGS, GAME_EXE_NAMES_LABEL, GUIDE_HOTKEYS, GUIDE_PATH,
-    LOOKAHEAD, NumberField, SAVE_FAILED_CAPTURE_LABEL, TIMINGS, button_kind, chat_group_title,
+    LOOKAHEAD, NumberField, PACK_PATH, SAVE_FAILED_CAPTURE_LABEL, TIMINGS, button_kind,
+    chat_group_title,
     reorder::{self, DraggedRow},
     state::{ListDraft, Recording, RefusedKey},
     with_help,
@@ -25,13 +26,26 @@ use crate::ui::{
     widgets::{self, Disable, single_line},
 };
 
-/// 단축키 칸의 크기.
-#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum KeyBox {
-    /// 설정 줄의 오른쪽 칸.
-    Row,
-    /// 목록 제목 줄에 드는 칸. 폭은 둘레가 정하고 긴 키는 줄인다.
+    /// 설정 이름과 안내를 포함한 줄 전체가 단추다.
+    Row(gpui::AnyElement),
+    /// 채팅 묶음 이름 입력칸 옆에 놓는다.
+    Inline,
+    /// 정규식 목록의 머리글이 폭을 정한다.
     Narrow,
+}
+
+struct KeyTooltip(String);
+
+impl Render for KeyTooltip {
+    fn render(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.global::<Theme>();
+        let scale = window.scale_factor();
+        widgets::panel(theme, scale)
+            .font(theme.font())
+            .debug_selector(|| "settings-key-tooltip".into())
+            .child(widgets::key_combo(&self.0, theme, scale))
+    }
 }
 
 impl SettingsWindow {
@@ -94,17 +108,19 @@ impl SettingsWindow {
         .map(|(key, label, section)| {
             let checked = key.flag(self.edits.pending.pending());
             Self::bind_button(
-                widgets::filter_chip(
-                    "",
+                widgets::filter_chip_content(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(theme.px(5., scale))
+                        .child(widgets::section_icon(section, theme.px(14., scale)))
+                        .child(label),
                     widgets::ChipState::on(checked),
                     ready,
                     widgets::Surface::Settings,
                     theme,
                     scale,
                 )
-                .gap(theme.px(5., scale))
-                .child(widgets::section_icon(section, theme.px(14., scale)))
-                .child(label)
                 .debug_selector(move || format!("settings-hold-view-{}:{checked}", key.name())),
                 (gpui::ElementId::from(key.section()), key.name()),
                 ready,
@@ -119,17 +135,17 @@ impl SettingsWindow {
         })
         .collect();
         widgets::settings_box(theme, scale)
-            .gap(theme.px(6., scale))
-            .child(
-                self.key_row(GuideHint, scale, cx)
-                    .text_color(theme.colors.text)
-                    .font_weight(gpui::FontWeight::SEMIBOLD),
-            )
+            .p_0()
+            .pb(theme.px(12., scale))
+            .gap(theme.px(2., scale))
+            .child(self.key_row(GuideHint, scale, cx))
             .children((!chips.is_empty()).then(|| {
                 div()
                     .flex()
                     .flex_wrap()
+                    .mx(theme.px(14., scale))
                     .gap(theme.px(6., scale))
+                    .debug_selector(|| "settings-hold-view-chips".into())
                     .children(chips)
             }))
             .debug_selector(|| "settings-hold-view-card".into())
@@ -162,6 +178,7 @@ impl SettingsWindow {
                         ButtonPress::Edit,
                         cx,
                         move |this, cx| {
+                            cx.stop_propagation();
                             this.edits.set(MapInfoRecallHold, PendingValue::Bool(value));
                             cx.notify();
                         },
@@ -169,7 +186,7 @@ impl SettingsWindow {
                 }),
             )
         });
-        self.labeled_key_row(MapInfoRecall, "단축키", mode, scale, cx)
+        self.labeled_key_row(MapInfoRecall, feature::MAP_RECALL, mode, scale, cx)
     }
 
     fn step_vendor_alert_level(&mut self, delta: i8, cx: &mut Context<Self>) {
@@ -347,24 +364,28 @@ impl SettingsWindow {
         cx: &Context<Self>,
     ) -> [Div; 2] {
         let theme = cx.global::<Theme>();
+        let (key, label, placeholder) = PACK_PATH;
         [
-            widgets::settings_section(
-                "게임 파일",
+            widgets::settings_card_section(
+                "데이터 팩",
+                [
+                    self.path_row(key, label, placeholder, scale, cx),
+                    self.datapack_auto_restart_row(scale, cx),
+                ]
+                .into_iter()
+                .chain(self.app_update_row(scale, cx))
+                .chain(self.datapack_update_row(scale, cx)),
+                theme,
+                scale,
+            ),
+            widgets::settings_card_section(
+                "게임 연결",
                 CLIENT_PATHS
                     .iter()
                     .map(|&(key, label, placeholder)| {
                         self.path_row(key, label, placeholder, scale, cx)
                     })
                     .chain([self.game_exe_names_row(scale, cx)]),
-                theme,
-                scale,
-            ),
-            widgets::settings_section(
-                "업데이트",
-                [self.datapack_auto_restart_row(scale, cx)]
-                    .into_iter()
-                    .chain(self.app_update_row(scale, cx))
-                    .chain(self.datapack_update_row(scale, cx)),
                 theme,
                 scale,
             ),
@@ -496,7 +517,7 @@ impl SettingsWindow {
         let control = self
             .text_field(key, placeholder, scale, cx)
             .flex_initial()
-            .w(theme.px(300., scale));
+            .w(theme.px(330., scale));
         self.field_row(key, Some(label), control, scale, cx)
     }
 
@@ -609,18 +630,14 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
-        let lead = (key == GuideHint).then(|| {
-            widgets::settings_secondary("Hold", cx.global::<Theme>(), scale)
-                .font_weight(gpui::FontWeight::NORMAL)
-        });
-        self.labeled_key_row(key, binding_label(key.name(), self.game()), lead, scale, cx)
+        self.labeled_key_row(key, binding_label(key.name(), self.game()), None, scale, cx)
     }
 
     fn labeled_key_row(
         &self,
         key: SettingKey,
         label: &'static str,
-        lead: Option<Div>,
+        mode: Option<Div>,
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
@@ -633,25 +650,47 @@ impl SettingsWindow {
             } else {
                 !self.feature_is_off(super::apply::key_section(key))
             };
-        let compact = self.section.get() == SettingsSection::General && key != GuideHint;
-        let size = if compact { KeyBox::Narrow } else { KeyBox::Row };
-        let control = self.key_box(HotkeyTarget::Setting(key), size, ready, scale, cx);
-        let control = div()
-            .min_w_0()
-            .when(compact, |slot| slot.w(theme.px(112., scale)))
-            .debug_selector(move || format!("settings-{}", key.name()))
-            .child(control);
-        let control = div()
+        let target = HotkeyTarget::Setting(key);
+        let message = self
+            .recording_message(target, scale, cx)
+            .or_else(|| self.field_error(key, theme, scale))
+            .or_else(|| self.game_key_note(key, scale, cx));
+        let lead = div()
             .flex()
+            .flex_wrap()
             .items_center()
-            .gap(theme.px(theme::SETTINGS_GAP, scale))
-            .children(lead)
-            .child(control);
-        let note = self.game_key_note(key, scale, cx);
-        self.field_row_with_message(key, Some(label), control, note, scale, cx)
-            .when(!ready, |row| {
-                div().flex_shrink_0().child(row.disabled(true))
+            .flex_auto()
+            .min_w_0()
+            .gap_x(theme.px(4., scale))
+            .child(super::plain_setting_label(
+                label,
+                value_help(key, self.game()),
+            ))
+            .when(key == GuideHint, |lead| {
+                lead.child(widgets::settings_key(
+                    widgets::KeyFace::Hint(hotkey::WHILE_HELD),
+                    theme,
+                    scale,
+                ))
             })
+            .children(message.map(|message| message.min_w(theme.px(84., scale))))
+            .children(mode.map(|mode| mode.ml_auto()));
+        let row = self.key_box(
+            target,
+            KeyBox::Row(lead.into_any_element()),
+            ready,
+            scale,
+            cx,
+        );
+        self.finder_row(
+            key,
+            widgets::settings_card_row(theme, scale)
+                .py_0()
+                .child(row.debug_selector(move || format!("settings-{}", key.name()))),
+        )
+        .when(!ready, |row| {
+            div().flex_shrink_0().child(row.disabled(true))
+        })
     }
 
     pub(super) fn chat_group_key_control(
@@ -661,23 +700,20 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
-        div()
-            .min_w_0()
-            .debug_selector(move || format!("settings-chat-group-{index}-key"))
-            .child(self.key_box(
-                HotkeyTarget::ChatGroup(index),
-                KeyBox::Row,
-                ready,
-                scale,
-                cx,
-            ))
+        self.key_box(
+            HotkeyTarget::ChatGroup(index),
+            KeyBox::Inline,
+            ready,
+            scale,
+            cx,
+        )
+        .debug_selector(move || format!("settings-chat-group-{index}-key"))
     }
 
-    /// 누르면 그 자리에서 키를 받는 칸. 비울 수 있는 키는 오른쪽 끝 `×`로 지운다.
     pub(super) fn key_box(
         &self,
         target: HotkeyTarget,
-        size: KeyBox,
+        layout: KeyBox,
         ready: bool,
         scale: f32,
         cx: &Context<Self>,
@@ -710,23 +746,19 @@ impl SettingsWindow {
             .as_ref()
             .filter(|recording| recording.target == target);
         let clear = value.is_some() && recording.is_none() && may_be_empty(target);
-        let face = match recording.map(|recording| &recording.refused) {
-            Some(None) => widgets::KeyFace::Recording {
-                refused: false,
-                pressed: None,
+        let face = match recording {
+            Some(Recording {
+                refused: Some(RefusedKey::Conflict { pressed, .. }),
+                ..
+            }) => widgets::KeyFace::Key(pressed),
+            Some(_) => widgets::KeyFace::Hint(hotkey::PRESS),
+            None => match label.as_deref() {
+                Some(key) => widgets::KeyFace::Key(key),
+                None if target == HotkeyTarget::Setting(MenuWidget) => {
+                    widgets::KeyFace::Hint(hotkey::ESC_HOLD)
+                }
+                None => widgets::KeyFace::Hint(hotkey::ASSIGN),
             },
-            Some(Some(RefusedKey::Unsupported)) => widgets::KeyFace::Recording {
-                refused: true,
-                pressed: None,
-            },
-            Some(Some(RefusedKey::Conflict { pressed, .. })) => widgets::KeyFace::Recording {
-                refused: true,
-                pressed: Some(pressed),
-            },
-            None if target == HotkeyTarget::Setting(MenuWidget) => {
-                widgets::KeyFace::Key(Some(label.as_deref().unwrap_or(hotkey::ESC_HOLD)))
-            }
-            None => widgets::KeyFace::Key(label.as_deref()),
         };
         let group = SharedString::from(format!("key-box-{name}"));
         // 누른 뒤 그룹이 바뀌면 새 칸이 누름을 이어받지 않게 한다. 다시 그리기 전의 클릭도 거른다.
@@ -736,54 +768,60 @@ impl SettingsWindow {
         };
         let focus =
             move |style: gpui::StyleRefinement| style.border_color(theme.colors.focus_border);
-        let narrow = size == KeyBox::Narrow;
-        let key = widgets::settings_key(face, may_be_empty(target), theme, scale)
-            .when(narrow, |key| {
-                key.w_full()
-                    .min_w_0()
-                    .h(theme.px(24., scale))
-                    .text_size(theme.px(theme::TEXT_SUB, scale))
-                    .when(recording.is_none(), |key| key.pl(theme.px(8., scale)))
-            })
-            .when(recording.is_some(), |key| {
-                key.child(
-                    div()
-                        .absolute()
-                        .debug_selector(|| "settings-recording".into()),
-                )
-            })
-            .debug_selector(move || selector)
-            .pressable(
-                id.clone(),
-                ready,
-                cx.listener(move |this, _, window, cx| {
-                    if current(this) {
-                        this.record_hotkey(target, window, cx);
-                    }
-                }),
-            )
-            .when(ready, |key| key.tab_index(0).focus_visible(focus));
-        div()
-            .relative()
-            .when(narrow, |key| key.w_full())
+        let border = theme::border_width(scale);
+        // 기록 중에는 바깥 클릭을 받는 막이 툴팁도 막으므로 긴 조합은 줄을 바꿔 모두 보인다.
+        let compact = matches!(layout, KeyBox::Narrow) && recording.is_none();
+        let face = widgets::settings_key(face, theme, scale)
+            .when(compact, |keys| keys.flex_nowrap().overflow_hidden());
+        let slot = div().flex().min_w_0().map(|slot| match &layout {
+            KeyBox::Row(_) => slot.flex_grow(1.),
+            KeyBox::Inline => slot,
+            KeyBox::Narrow => slot.w_full(),
+        });
+        let row = div()
+            .flex()
+            .items_center()
+            .justify_end()
+            .min_w_0()
+            .rounded(theme.radius(theme::Radius::Control, scale))
+            .border(border)
+            .border_color(gpui::transparent_black())
             .group(group.clone())
-            .child(key)
-            .when(clear, |key| {
-                key.child(
+            .when(ready && recording.is_none(), |row| {
+                row.hover(|style| style.bg(theme.colors.settings_control))
+            });
+        let row = match layout {
+            KeyBox::Row(lead) => row
+                .flex_1()
+                .min_h(theme.px(36., scale))
+                .px(theme.px(14., scale) - border)
+                .flex_wrap()
+                .gap_x(theme.px(12., scale))
+                .child(lead),
+            KeyBox::Inline => row.min_w(theme.px(96., scale)).min_h(theme.px(28., scale)),
+            KeyBox::Narrow => row.w_full().min_h(theme.px(26., scale)).overflow_hidden(),
+        };
+        let value = div()
+            .flex()
+            .items_center()
+            .min_w_0()
+            .ml_auto()
+            .debug_selector(move || selector)
+            .when(clear, |value| {
+                value.child(
                     widgets::settings_key_clear(group, theme, scale)
                         .debug_selector(move || format!("settings-{name}-clear"))
                         .pressable(
                             format!("{id}-clear"),
                             ready,
                             cx.listener(move |this, _, _, cx| {
-                                // 아래 칸까지 눌려 기록이 시작되지 않게 한다.
                                 cx.stop_propagation();
                                 if current(this) {
                                     this.clear_hotkey(target, cx);
                                 }
                             }),
                         )
-                        .border(theme::border_width(scale))
+                        .border(border)
                         .border_color(gpui::transparent_black())
                         .when(ready, |clear| {
                             clear.tab_index(0).focus_visible(move |style| {
@@ -792,6 +830,40 @@ impl SettingsWindow {
                         }),
                 )
             })
+            .child(face);
+        let button = row
+            .child(value)
+            .when_some(recording, |row, recording| {
+                let row = row.debug_selector(|| "settings-recording".into());
+                if recording.refused.is_some() {
+                    widgets::invalid_frame(
+                        row.bg(theme.colors.settings_refused),
+                        true,
+                        theme,
+                        scale,
+                    )
+                } else {
+                    row.bg(theme.colors.settings_focus)
+                        .border_color(theme.colors.focus_border)
+                }
+            })
+            .pressable(
+                id,
+                ready,
+                cx.listener(move |this, _, window, cx| {
+                    if current(this) {
+                        this.record_hotkey(target, window, cx);
+                    }
+                }),
+            )
+            .when(ready, |key| key.tab_index(0).focus_visible(focus))
+            .when_some(
+                label.filter(|key| compact && key.contains('+')),
+                |button, key| {
+                    button.tooltip(move |_, cx| cx.new(|_| KeyTooltip(key.clone())).into())
+                },
+            );
+        slot.child(button)
     }
 
     fn clear_hotkey(&mut self, target: HotkeyTarget, cx: &mut Context<Self>) {
@@ -869,10 +941,17 @@ impl SettingsWindow {
             .gap(theme.px(8., scale))
             .child(div().min_w_0().truncate().child(title))
             .children(self.chat_group_key_message(index, group.key, scale, cx));
-        let row = widgets::settings_single_row(theme, scale)
-            .child(lead)
-            .child(self.chat_group_key_control(index, ready, scale, cx));
+        let row = self
+            .key_box(
+                HotkeyTarget::ChatGroup(index),
+                KeyBox::Row(lead.into_any_element()),
+                ready,
+                scale,
+                cx,
+            )
+            .debug_selector(move || format!("settings-chat-group-{index}-key"));
         widgets::settings_card_row(theme, scale)
+            .py_0()
             .child(row)
             .when(!ready, |row| {
                 div().flex_shrink_0().child(row.disabled(true))
@@ -973,7 +1052,7 @@ impl SettingsWindow {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .bg(theme.colors.settings_control)
+                            .bg(theme.colors.settings_inset)
                             .debug_selector(move || format!("settings-{}-off", key.name()))
                             .child(status::OFF),
                     )
@@ -1050,6 +1129,13 @@ impl SettingsWindow {
         self.field_row_with_message(key, label, control, None, scale, cx)
     }
 
+    fn field_error(&self, key: SettingKey, theme: &Theme, scale: f32) -> Option<Stateful<Div>> {
+        self.edits
+            .visible_errors()
+            .find(|error| error.key == Some(key))
+            .map(|error| field_issue(error, theme, scale))
+    }
+
     pub(super) fn field_row_with_message(
         &self,
         key: SettingKey,
@@ -1060,23 +1146,7 @@ impl SettingsWindow {
         cx: &Context<Self>,
     ) -> Div {
         let theme = cx.global::<Theme>();
-        let mut message = self
-            .recording_message(HotkeyTarget::Setting(key), scale, cx)
-            .or_else(|| {
-                self.edits
-                    .visible_errors()
-                    .find(|error| error.key == Some(key))
-                    .map(|error| field_issue(error, theme, scale))
-            })
-            .or(extra);
-        // 홈의 단축키 카드는 한 줄에 키와 오류를 함께 놓기엔 좁다.
-        let below = if self.section.get() == SettingsSection::General
-            && super::APP_HOTKEYS.contains(&key)
-        {
-            message.take()
-        } else {
-            None
-        };
+        let message = self.field_error(key, theme, scale).or(extra);
         let control = if matches!(
             key,
             GameExeNames | MapTrackerUntrackedMechanics | RuneNinjaAutocorrect
@@ -1144,8 +1214,7 @@ impl SettingsWindow {
             widgets::settings_card_row(theme, scale)
                 .justify_center()
                 .gap(theme.px(3., scale))
-                .child(control)
-                .children(below),
+                .child(control),
         )
     }
 }

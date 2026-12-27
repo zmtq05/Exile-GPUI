@@ -273,6 +273,7 @@ impl SettingsWindow {
             SettingsSection::General
             | SettingsSection::Hotkeys
             | SettingsSection::Advanced
+            | SettingsSection::Windows
             | SettingsSection::Guide
             | SettingsSection::RuneNinja
             | SettingsSection::StashNinja => {}

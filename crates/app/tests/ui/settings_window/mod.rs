@@ -331,8 +331,11 @@ impl Opened {
 
     fn click_slider(&mut self, selector: &'static str, fraction: f32) {
         let bounds = self.cx.debug_bounds(selector).unwrap();
+        let knob = self
+            .cx
+            .update(|window, cx| cx.global::<Theme>().px(14., window.scale_factor()));
         let mut position = bounds.center();
-        position.x = bounds.left() + bounds.size.width * fraction;
+        position.x = bounds.left() + knob * 0.5 + (bounds.size.width - knob) * fraction;
         self.cx.simulate_click(position, Modifiers::default());
     }
 

@@ -24,12 +24,12 @@ impl SettingsWindow {
         cx: &Context<Self>,
     ) -> Div {
         let theme = cx.global::<Theme>();
-        let app = widgets::settings_section(
+        let app = widgets::settings_key_section(
             "앱",
             APP_HOTKEYS.into_iter().flat_map(|key| {
                 [
                     Some(self.key_row(key, scale, cx)),
-                    (key == Omni).then(|| self.omni_guide(scale, cx)),
+                    (key == Omni).then(|| self.omni_guide(scale, cx).mx(theme.px(14., scale))),
                 ]
                 .into_iter()
                 .flatten()
@@ -58,7 +58,7 @@ impl SettingsWindow {
             let off = self.feature_is_off(section);
             Some(
                 div().child(
-                    widgets::settings_section(section.label(self.game()), rows, theme, scale)
+                    widgets::settings_key_section(section.label(self.game()), rows, theme, scale)
                         .debug_selector(move || format!("settings-hotkeys-{}", section.token()))
                         .disabled(off),
                 ),
@@ -69,7 +69,7 @@ impl SettingsWindow {
             .flat_map(|(_, sections)| sections.iter().copied())
             .filter(|&section| section != SettingsSection::Advanced)
             .filter_map(section_card);
-        let hold_times = widgets::settings_section(
+        let hold_times = widgets::settings_card_section(
             "길게 누르는 시간",
             HOLD_TIMES
                 .iter()

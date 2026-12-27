@@ -13,10 +13,11 @@ use super::{
 use crate::copy::{action, feature};
 
 const HOLD_TIME: Duration = Duration::from_millis(250);
-const CELL_WIDTH: f32 = 90.;
-const CELL_HEIGHT: f32 = 54.;
+// 296×188 카드에서 양쪽 테두리·여백과 두 간격을 뺀 세 칸의 합.
+const TILES_WIDTH: f32 = 272.;
+const TILES_HEIGHT: f32 = 164.;
 const CELL_GAP: f32 = 4.;
-const CARD_PAD: f32 = 8.;
+const CARD_PAD: f32 = 7.;
 
 #[derive(Clone, Copy)]
 pub(crate) enum WidgetCommand {
@@ -152,8 +153,8 @@ impl MenuWidget {
 
     pub fn physical_size(font_size: u8) -> (u32, u32) {
         let whole = |base| theme::whole_px(base, font_size);
-        let size = |cell| 3 * whole(cell) + 2 * (whole(CELL_GAP) + whole(CARD_PAD) + 1);
-        (size(CELL_WIDTH), size(CELL_HEIGHT))
+        let size = |tiles| whole(tiles) + 2 * (whole(CELL_GAP) + whole(CARD_PAD) + 1);
+        (size(TILES_WIDTH), size(TILES_HEIGHT))
     }
 
     pub(crate) fn selecting_submenu(&self) -> bool {
@@ -212,6 +213,14 @@ impl Render for MenuWidget {
         let scale = window.scale_factor();
         let length = |base| theme::px(theme::whole_px(base, theme.font_size) as f32, scale);
         let gap = length(CELL_GAP);
+        // 세 칸에 똑같이 나눌 수 없는 1px은 중앙 칸에서 조정해 설정을 커서에 맞춘다.
+        let split = |base| {
+            let total = theme::whole_px(base, theme.font_size);
+            let side = (total + 1) / 3;
+            [side, total - 2 * side, side].map(|px| theme::px(px as f32, scale))
+        };
+        let widths = split(TILES_WIDTH);
+        let heights = split(TILES_HEIGHT);
         let submenu = self.submenu.map(|state| match state {
             SubmenuState::Held(submenu) | SubmenuState::Pinned(submenu) => submenu,
         });
@@ -264,14 +273,15 @@ impl Render for MenuWidget {
                 None,
             ],
         };
-        let rows = cells.as_chunks::<3>().0.iter().map(|row| {
+        let grid = cells.as_chunks::<3>().0;
+        let rows = grid.iter().zip(heights).map(|(row, height)| {
             div()
                 .flex()
                 .flex_none()
-                .h(length(CELL_HEIGHT))
+                .h(height)
                 .gap(gap)
-                .children(row.iter().map(|cell| {
-                    let slot = div().flex_none().w(length(CELL_WIDTH));
+                .children(row.iter().zip(widths).map(|(cell, width)| {
+                    let slot = div().flex_none().w(width);
                     let Some((label, item)) = *cell else {
                         return slot;
                     };
@@ -297,12 +307,9 @@ impl Render for MenuWidget {
                     let kind = if on {
                         ButtonKind::On
                     } else {
-                        ButtonKind::Quiet
+                        ButtonKind::Normal
                     };
-                    let mut look = kind.look(Surface::Overlay.fills(theme));
-                    if !on {
-                        look.rest.text = theme.colors.muted_text;
-                    }
+                    let look = kind.look(Surface::Overlay.fills(theme));
                     let caption = div()
                         .flex()
                         .items_center()
@@ -329,7 +336,7 @@ impl Render for MenuWidget {
                         .rounded(theme.radius(theme::Radius::Control, scale))
                         .when(on, |el| {
                             el.border(theme::border_width(scale))
-                                .border_color(theme.colors.accent_border)
+                                .border_color(theme.colors.accent)
                         })
                         .text_size(theme.px(theme::TEXT_SUB, scale))
                         .line_height(theme.px(16., scale))

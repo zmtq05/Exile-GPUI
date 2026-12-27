@@ -906,41 +906,51 @@ fn the_cheat_sheet_footer_keeps_its_height_with_and_without_the_restore_button()
 }
 
 #[test]
-fn the_map_record_shows_no_cut_off_row_above_its_footer() {
-    for (height, scale) in [(460., 1.), (445., 1.), (430., 1.25), (410., 1.)] {
+fn align_map_history_scroll_is_clipped_above_interactive_footer() {
+    for (height, scale) in [(440., 1.), (445., 1.), (430., 1.25), (410., 1.)] {
         let mut app = TestAppContext::single();
         install_theme(&mut app);
-        let (_, cx) = app.add_window_view(|_, _| MapTrackerView::new(tracker_snapshot(20)));
+        let (view, cx) = app.add_window_view(|_, _| MapTrackerView::new(tracker_snapshot(20)));
+        let copies = Rc::new(Cell::new(0));
+        let received = copies.clone();
+        let _subscription = cx.update(|_, cx| {
+            cx.subscribe(&view, move |_, event: &MapTrackerEvent, _| {
+                if matches!(event, MapTrackerEvent::CopySession(_)) {
+                    received.set(received.get() + 1);
+                }
+            })
+        });
         cx.simulate_scale_factor_change(scale);
         cx.simulate_resize(size(px(432. / scale), px(height / scale)));
         cx.run_until_parked();
         let panel = cx.debug_bounds("map-tracker-panel").unwrap();
-        for (tab, row) in [
-            ("map-tracker-tab-recent", "map-tracker-run-"),
-            ("map-tracker-tab-maps", "map-tracker-map-"),
+        for (tab, last) in [
+            ("map-tracker-tab-recent", "map-tracker-run-19"),
+            ("map-tracker-tab-maps", "map-tracker-map-19:area-19"),
         ] {
             click(cx, tab);
             let list = cx.debug_bounds("map-tracker-runs").unwrap();
-            let mut whole = 0;
-            for i in 0..20 {
-                let name = if row.ends_with("run-") {
-                    format!("{row}{i}")
-                } else {
-                    format!("{row}{i}:area-{i}")
-                };
-                let Some(bounds) = cx.debug_bounds(Box::leak(name.into_boxed_str())) else {
-                    continue;
-                };
-                if bounds.top() < list.bottom() - px(0.5) {
-                    assert!(
-                        bounds.bottom() <= list.bottom() + px(0.5),
-                        "{height} {tab}: {i}번 줄 {bounds:?}이 {list:?}에서 잘린다"
-                    );
-                    whole += 1;
-                }
+            let footer = cx.debug_bounds("map-tracker-actions").unwrap();
+            assert!(
+                (list.bottom() - footer.top()).abs() <= px(0.5),
+                "{height} {tab} {list:?} {footer:?}"
+            );
+            if height == 440. && tab == "map-tracker-tab-recent" {
+                let sixth = cx.debug_bounds("map-tracker-run-5").unwrap();
+                assert!(
+                    sixth.top() < list.bottom() && sixth.bottom() > list.bottom(),
+                    "{sixth:?} {list:?}"
+                );
             }
-            assert!(whole > 1, "{height} {tab}");
+            scroll_to_bottom(cx, "map-tracker-scrollbar");
+            let last = cx.debug_bounds(last).unwrap();
+            assert!(
+                last.top() >= list.top() && last.bottom() <= footer.top() + px(0.5),
+                "{height} {tab} {last:?}"
+            );
+            click(cx, "map-tracker-copy");
         }
+        assert_eq!(copies.get(), 2);
         assert_eq!(cx.debug_bounds("map-tracker-panel").unwrap(), panel);
     }
 }

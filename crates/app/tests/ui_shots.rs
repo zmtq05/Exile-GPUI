@@ -27,7 +27,7 @@ use exile_app::{
         guide_select::{self, GuideSelect},
         icon_set::IconSet,
         item_menu::{ItemMenuWindow, StatRow, mod_rows},
-        map_info::MapInfoView,
+        map_info::{MapInfoView, MapRollThresholds},
         map_tracker::{LOG_PAUSED, MapTrackerView},
         menu_widget::{MenuWidget, WidgetActive, WidgetModules},
         pob_notes::PobNotesView,
@@ -368,28 +368,39 @@ fn capture_ui() -> Result<()> {
                 |_| Ok(()),
             )
         });
-        let window_settings = cx.new(|_| {
-            use exile_core::settings::OverlayKind;
-            let mut windows = base.clone();
-            windows
-                .ui
-                .overlay_font_sizes
-                .set(OverlayKind::Notepad, Some(16));
-            windows
-                .ui
-                .overlay_opacities
-                .set(OverlayKind::MapInfo, Some(80));
-            windows
-                .ui
-                .overlay_opacities
-                .set(OverlayKind::PriceCheck, Some(90));
-            SettingsStore::new(
-                windows,
-                home.path().join("settings.toml"),
-                search_list.clone(),
-                |_| Ok(()),
-            )
+        let [window_settings, large_window_settings] = [base.ui.font_size, 48].map(|size| {
+            cx.new(|_| {
+                use exile_core::settings::OverlayKind;
+                let mut windows = base.clone();
+                windows.ui.font_size = size;
+                windows
+                    .ui
+                    .overlay_font_sizes
+                    .set(OverlayKind::Notepad, Some(16));
+                windows
+                    .ui
+                    .overlay_opacities
+                    .set(OverlayKind::MapInfo, Some(80));
+                windows
+                    .ui
+                    .overlay_opacities
+                    .set(OverlayKind::PriceCheck, Some(90));
+                SettingsStore::new(
+                    windows,
+                    home.path().join("settings.toml"),
+                    search_list.clone(),
+                    |_| Ok(()),
+                )
+            })
         });
+        let mut reference = base.clone();
+        reference.map_events.enabled = false;
+        reference.qol.alarm_enabled = false;
+        for group in &mut reference.chat_macros.groups {
+            group.key = None;
+        }
+        let mut reference_dark = reference.clone();
+        reference_dark.ui.theme_preset = ThemePreset::Obsidian;
         let mut large = base.clone();
         large.ui.font_size = 48;
         let mut obsidian = base.clone();
@@ -401,11 +412,21 @@ fn capture_ui() -> Result<()> {
         custom.ui.overlay_opacities.set(tracker, Some(77));
         custom.ui.overlay_font_sizes.set(tracker, Some(22));
         let [
+            reference_settings,
+            reference_dark_settings,
             large_settings,
             obsidian_settings,
             translucent_settings,
             custom_settings,
-        ] = [large, obsidian, translucent, custom].map(|values| {
+        ] = [
+            reference,
+            reference_dark,
+            large,
+            obsidian,
+            translucent,
+            custom,
+        ]
+        .map(|values| {
             cx.new(|_| {
                 SettingsStore::new(
                     values,
@@ -422,11 +443,11 @@ fn capture_ui() -> Result<()> {
         });
         cx.spawn(async move |cx| {
             let _home = home;
-            let menu = || {
+            let menu = |alarm| {
                 MenuWidget::new(WidgetModules {
                     guide: true,
                     notepad: true,
-                    alarm: true,
+                    alarm,
                     cheatsheets: true,
                     anoints: Some(exile_core::game::Game::Poe1),
                     map_tracker: true,
@@ -437,7 +458,10 @@ fn capture_ui() -> Result<()> {
                 })
             };
             gallery
-                .shot(cx, "menu-widget", MenuWidget::physical_size(FONT_SIZE), |_, _| menu())
+                .shot(cx, "menu-widget", MenuWidget::physical_size(FONT_SIZE), |_, _| menu(true))
+                .await;
+            gallery
+                .shot(cx, "menu-widget-mock", MenuWidget::physical_size(FONT_SIZE), |_, _| menu(false))
                 .await;
             for (name, parent, child) in [
                 ("menu-widget-settings", "설정", "재시작"),
@@ -448,7 +472,7 @@ fn capture_ui() -> Result<()> {
                         cx,
                         name,
                         MenuWidget::physical_size(FONT_SIZE),
-                        |_, _| menu(),
+                        |_, _| menu(true),
                         |_, cx| {
                             right_click(cx, parent);
                             assert!(cx.debug_bounds(child).is_some(), "{name}");
@@ -474,14 +498,26 @@ fn capture_ui() -> Result<()> {
                             |_, cx| {
                                 let ui = DisplaySettings { font_size, ..Default::default() };
                                 cx.set_global(Theme::new(default_theme.font_family.clone(), &ui));
-                                menu()
+                                menu(true)
                             },
                             |_, cx| set_display_scale(cx, size, percent),
                         )
                         .await;
                 }
             }
+            for percent in [125, 150] {
+                gallery.interactive_shot(
+                    cx, &format!("settings-mock-carbon-{percent}"), settings_size,
+                    |window, cx| {
+                        cx.set_global(default_theme.clone());
+                        SettingsWindow::new(reference_settings.clone(), model.clone(), fonts.clone(), SettingsSection::General, window, cx)
+                    },
+                    |_, cx| set_display_scale(cx, settings_size, percent),
+                ).await;
+            }
             for (name, store) in [
+                ("settings-mock-carbon", reference_settings),
+                ("settings-mock-obsidian", reference_dark_settings),
                 ("settings-obsidian", obsidian_settings),
                 ("settings-home-60", translucent_settings),
                 ("settings-home-override", custom_settings),
@@ -508,10 +544,16 @@ fn capture_ui() -> Result<()> {
                 height: 768,
             };
             let large_rect = settings_rect(laptop, SettingsWindow::content_size(48), None);
+            gallery.shot(cx, "settings-windows-48px-1152", (1152, 768), |window, cx| {
+                let ui = &large_window_settings.read(cx).live().ui;
+                let theme = Theme::new(default_theme.font_family.clone(), ui);
+                cx.set_global(theme);
+                SettingsWindow::new(large_window_settings, model.clone(), fonts.clone(), SettingsSection::Windows, window, cx)
+            }).await;
             for (name, target) in [
                 ("settings-home-48px-1366", None),
                 ("settings-home-preview-48px-1366", Some("settings-map-preview")),
-                ("settings-home-end-48px-1366", Some("settings-window-add")),
+                ("settings-home-end-48px-1366", Some("settings-section-windows")),
             ] {
                 gallery
                     .interactive_shot(
@@ -553,7 +595,7 @@ fn capture_ui() -> Result<()> {
             for preset in ThemePreset::ALL {
                 let name = format!("map-tracker-{}-60", preset.token());
                 gallery
-                    .shot(cx, &name, (432, 460), |_, cx| {
+                    .shot(cx, &name, (432, 440), |_, cx| {
                         let ui = DisplaySettings {
                             theme_preset: preset,
                             font_size: FONT_SIZE,
@@ -565,6 +607,26 @@ fn capture_ui() -> Result<()> {
                     })
                     .await;
             }
+            let tracker_rect = exile_app::ui::map_tracker::panel_rect(laptop, 48);
+            gallery
+                .interactive_shot(
+                    cx,
+                    "map-tracker-48px-1366",
+                    (tracker_rect.width, tracker_rect.height),
+                    |_, cx| {
+                        let ui = DisplaySettings { font_size: 48, ..Default::default() };
+                        cx.set_global(Theme::new(default_theme.font_family.clone(), &ui));
+                        MapTrackerView::new(fixtures::map_tracker())
+                    },
+                    |_, cx| {
+                        let panel = cx.debug_bounds("map-tracker-panel").unwrap();
+                        let footer = cx.debug_bounds("map-tracker-actions").unwrap();
+                        let first = cx.debug_bounds("map-tracker-run-0").unwrap();
+                        assert!(footer.bottom() <= panel.bottom(), "{footer:?} {panel:?}");
+                        assert!(first.bottom() <= footer.top(), "{first:?} {footer:?}");
+                    },
+                )
+                .await;
             cx.update(|cx| cx.set_global(default_theme));
             for section in SETTINGS {
                 let name = format!("settings-{}", section.token());
@@ -887,7 +949,7 @@ fn capture_ui() -> Result<()> {
                                 window_settings.clone(),
                                 model.clone(),
                                 fonts.clone(),
-                                SettingsSection::General,
+                                SettingsSection::Windows,
                                 window,
                                 cx,
                             )
@@ -1255,6 +1317,42 @@ fn capture_ui() -> Result<()> {
                     )
                     .await;
             }
+            gallery
+                .interactive_shot(
+                    cx,
+                    "settings-hotkey-clear-focus",
+                    settings_size,
+                    |window, cx| {
+                        SettingsWindow::new(
+                            settings.clone(),
+                            model.clone(),
+                            fonts.clone(),
+                            SettingsSection::Hotkeys,
+                            window,
+                            cx,
+                        )
+                    },
+                    |_, cx| {
+                        let clear = cx.debug_bounds("settings-guide_hint-clear").unwrap();
+                        // 포커스 테두리를 제외하고, 단추 중앙에 ×가 그려졌는지 확인한다.
+                        let has_cross = |cx: &mut VisualTestContext| {
+                            cx.update(|window, cx| {
+                                window.draw(cx).clear(cx);
+                                let image = window.render_to_image().unwrap();
+                                let center = clear.center();
+                                let x = (f32::from(center.x) * window.scale_factor()) as u32;
+                                let y = (f32::from(center.y) * window.scale_factor()) as u32;
+                                (y - 6..y + 6)
+                                    .any(|y| (x - 6..x + 6).any(|x| image[(x, y)][0] > 120))
+                            })
+                        };
+                        cx.simulate_keystrokes("tab tab tab");
+                        assert!(!has_cross(cx), "키 행에 포커스가 있으면 ×는 숨긴다");
+                        cx.simulate_keystrokes("tab");
+                        assert!(has_cross(cx), "지우기 단추에 포커스가 있으면 ×를 보인다");
+                    },
+                )
+                .await;
             for (name, key, press) in [
                 (
                     "settings-hotkey-record",
@@ -1405,6 +1503,19 @@ fn capture_ui() -> Result<()> {
             gallery
                 .interactive_shot(
                     cx,
+                    "map-info-mock",
+                    (400, 365),
+                    |_, _| MapInfoView::new(fixtures::map_report(), true).with_thresholds(MapRollThresholds {
+                        min_quantity: 60,
+                        min_rarity: 20,
+                        min_pack_size: 20,
+                    }),
+                    |_, cx| click(cx, "map-info-toggle-mods:모든 모드 (3)"),
+                )
+                .await;
+            gallery
+                .interactive_shot(
+                    cx,
                     "map-info-long-uncertain",
                     (400, 480),
                     |_, _| MapInfoView::new(fixtures::uncertain_map_report(), true),
@@ -1421,7 +1532,7 @@ fn capture_ui() -> Result<()> {
                 })
                 .await;
             gallery
-                .shot(cx, "map-tracker", (432, 460), |_, _| {
+                .shot(cx, "map-tracker", (432, 440), |_, _| {
                     MapTrackerView::new(fixtures::map_tracker())
                 })
                 .await;
@@ -1429,7 +1540,7 @@ fn capture_ui() -> Result<()> {
                 .interactive_shot(
                     cx,
                     "map-tracker-50",
-                    (432, 460),
+                    (432, 440),
                     |_, _| MapTrackerView::new(fixtures::full_map_tracker()),
                     |_, cx| {
                         let list = cx.debug_bounds("map-tracker-runs").unwrap();
@@ -1443,7 +1554,7 @@ fn capture_ui() -> Result<()> {
                 )
                 .await;
             gallery
-                .shot(cx, "map-tracker-paused", (432, 460), |_, _| {
+                .shot(cx, "map-tracker-paused", (432, 440), |_, _| {
                     MapTrackerView::new(fixtures::map_tracker()).of_game(
                         exile_core::game::Game::Poe1,
                         Some(LOG_PAUSED),
@@ -1454,7 +1565,7 @@ fn capture_ui() -> Result<()> {
                 .interactive_shot(
                     cx,
                     "map-tracker-stats",
-                    (432, 460),
+                    (432, 440),
                     |_, _| MapTrackerView::new(fixtures::map_tracker()),
                     |_, cx| {
                         click(cx, "map-tracker-tab-maps");

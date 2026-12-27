@@ -151,7 +151,7 @@ fn map_roll_thresholds_paint_met_blue_and_below_yellow() {
             ("map-info-threshold-무리 규모-met", rgb(0x86BEF4)),
         ] {
             let bounds = cx.debug_bounds(selector).unwrap().scale(scale);
-            // 숫자 뒤의 % 단위는 별도 색으로 표시한다.
+            // 기준값 앞에 표시되는 실제 수치의 색을 검사한다.
             let number = lines
                 .iter()
                 .filter(|line| bounds.contains(&line.bounds.center()))
@@ -841,7 +841,7 @@ fn rank_keys_follow_screen_order_and_five_does_nothing() {
 }
 
 #[test]
-fn map_info_keeps_all_rank_controls_on_one_line_and_hidden_count_by_filter() {
+fn align_map_info_keeps_all_rank_controls_on_one_line_and_hidden_count_by_filter() {
     let mut app = TestAppContext::single();
     let (_, cx) = open(
         &mut app,
@@ -867,7 +867,8 @@ fn map_info_keeps_all_rank_controls_on_one_line_and_hidden_count_by_filter() {
 
     assert!(title.bottom() <= lead.top());
     assert!(lead.bottom() <= risk.top());
-    assert!(risk.bottom() <= mods.top());
+    assert!(risk.bottom() <= qty.top());
+    assert!(qty.bottom() <= mods.top());
     assert!(mods.bottom() <= hint.top());
     assert!(risk.contains(&hidden.center()));
     assert!(hidden.right() <= toggle.left());
@@ -896,8 +897,52 @@ fn map_info_keeps_all_rank_controls_on_one_line_and_hidden_count_by_filter() {
         left = bounds.right();
     }
     assert!(hint.right() <= px(400.));
-    assert!(hint.bottom() <= qty.top());
-    assert!(qty.bottom() <= copy.top());
+    assert!(hint.bottom() <= copy.top());
+}
+
+#[test]
+fn align_map_info_groups_title_badges_and_centers_compact_rows() {
+    let mut app = TestAppContext::single();
+    let (_, cx) = open(
+        &mut app,
+        MapReport {
+            mods: modifiers().to_vec(),
+            ..report()
+        },
+        true,
+    );
+    cx.simulate_scale_factor_change(1.);
+    for width in [400., 520.] {
+        cx.simulate_resize(size(px(width), px(480.)));
+        cx.run_until_parked();
+        let title = cx.debug_bounds("map-info-title").unwrap();
+        let tier = cx.debug_bounds("T16").unwrap();
+        let corrupted = cx.debug_bounds("타락").unwrap();
+        let subtitle = cx.debug_bounds("map-info-subtitle").unwrap();
+        assert!(tier.left() >= title.right() && tier.right() <= corrupted.left());
+        assert!(corrupted.right() <= subtitle.left() && subtitle.right() <= px(width));
+        assert!(subtitle.top() <= title.center().y && title.center().y <= subtitle.bottom());
+        let qty = cx.debug_bounds("수량 +72%").unwrap();
+        let row = cx.debug_bounds("map-info-mod-Critical-reflect").unwrap();
+        let badge = cx.debug_bounds("치명").unwrap();
+        let category = cx.debug_bounds("몬스터").unwrap();
+        assert_eq!(title.left(), qty.left());
+        assert_eq!(qty.left(), badge.left());
+        assert_eq!(row.size.height, px(46.));
+        assert_eq!(
+            row.bottom(),
+            cx.debug_bounds("map-info-mod-Warn-regen").unwrap().top()
+        );
+        for item in [badge, category] {
+            assert!((item.center().y - row.center().y).abs() <= px(1.));
+        }
+        let hint = cx.debug_bounds("map-info-rank-hint").unwrap();
+        assert_eq!(hint.left(), title.left());
+        assert_eq!(hint.size.height, px(28.));
+        let copy = cx.debug_bounds("map-info-copy").unwrap();
+        let links = cx.debug_bounds("map-info-item-links").unwrap();
+        assert!(copy.right() < links.left() && links.right() <= px(width));
+    }
 }
 
 #[test]

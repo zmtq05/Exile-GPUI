@@ -148,6 +148,7 @@ pub enum SettingsSection {
     General,
     Hotkeys,
     Advanced,
+    Windows,
     Guide,
     MapInfo,
     MapTracker,
@@ -164,7 +165,10 @@ pub enum SettingsSection {
 
 impl SettingsSection {
     const GROUPS: [(&str, &[Self]); 2] = [
-        ("기본", &[Self::General, Self::Hotkeys, Self::Advanced]),
+        (
+            "기본",
+            &[Self::General, Self::Hotkeys, Self::Advanced, Self::Windows],
+        ),
         (
             "기능",
             &[
@@ -189,6 +193,7 @@ impl SettingsSection {
             Self::General => "general",
             Self::Hotkeys => "hotkeys",
             Self::Advanced => "advanced",
+            Self::Windows => "windows",
             Self::Guide => "guide",
             Self::MapInfo => "map-info",
             Self::MapTracker => "map-tracker",
@@ -221,6 +226,7 @@ impl SettingsSection {
             Self::General => "홈",
             Self::Hotkeys => "모든 단축키",
             Self::Advanced => "고급 설정",
+            Self::Windows => "창별 설정",
             Self::Guide => feature::ACT_GUIDE,
             Self::MapInfo => feature::MAP_INFO,
             Self::MapTracker => feature::MAP_TRACKER,
@@ -575,7 +581,7 @@ impl SettingsWindow {
         let character = cx.new(|cx| CharacterSettings::new(session.clone(), settings.clone(), cx));
         let ui = &settings.read(cx).live().ui;
         let size = ui.font_size.to_string();
-        let input = cx.new(|cx| TextInput::new("", cx));
+        let input = cx.new(|cx| TextInput::new("", cx).frameless());
         let size_input = cx.new(|cx| TextInput::new(size, cx).with_stepper_style(true));
         let size_focus = size_input.read(cx).focus_handle(cx);
         let map_mod_search = cx.new(|cx| TextInput::new("", cx));

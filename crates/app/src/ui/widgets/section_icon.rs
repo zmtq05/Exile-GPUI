@@ -22,7 +22,7 @@ fn paint(section: SettingsSection, bounds: Bounds<Pixels>, window: &mut Window) 
     let mut stroke = grid.stroke();
     let path = &mut stroke;
     match section {
-        SettingsSection::General => {
+        SettingsSection::General | SettingsSection::Windows => {
             grid.line(path, (1.8, 4.6), (4.3, 4.6));
             grid.circle(path, 6.2, 4.6, 1.9);
             grid.line(path, (8.1, 4.6), (14.2, 4.6));

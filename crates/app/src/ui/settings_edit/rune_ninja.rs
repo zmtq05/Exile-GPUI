@@ -124,7 +124,8 @@ impl SettingsWindow {
         let enabled = self.feature_on(Feature::RuneNinja);
         let ready = enabled && !self.is_applying(cx);
         let row = || div().flex().items_center().gap(theme.px(6., scale));
-        let card = |title, rows: Vec<Div>| widgets::settings_section(title, rows, theme, scale);
+        let card =
+            |title, rows: Vec<Div>| widgets::settings_card_section(title, rows, theme, scale);
         let field = |key, placeholder| {
             if enabled {
                 self.text_field(key, placeholder, scale, cx)

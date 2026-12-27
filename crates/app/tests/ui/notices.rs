@@ -366,6 +366,35 @@ fn render_notice(notice: &UiNotice, width: u32) -> ((u32, u32), Clicks) {
 }
 
 #[test]
+fn align_toast_fits_short_actions_inline_and_stacks_when_narrow() {
+    let item = choice(3);
+    for width in [432, 180] {
+        let mut app = TestAppContext::single();
+        let (cx, measured, clicks) = open_notice(&mut app, &item, width);
+        cx.simulate_scale_factor_change(1.);
+        cx.run_until_parked();
+        let (actual_width, height) = measured.get().unwrap();
+        let icon = cx.debug_bounds("notice-icon:info").unwrap();
+        let title = cx.debug_bounds("notice-text").unwrap();
+        let [last, first] = CHOICE_BUTTONS.map(|name| cx.debug_bounds(name).unwrap());
+        assert!(actual_width <= width && last.right() <= px(actual_width as f32 - 12.));
+        assert_eq!(last.left() - first.right(), px(8.));
+        if width == 432 {
+            assert_eq!(height, 48);
+            assert!(actual_width < width);
+            assert_eq!(icon.left(), px(15.));
+            assert_eq!(title.left() - icon.right(), px(8.));
+            assert_eq!(first.left() - title.right(), px(14.));
+            assert!((title.center().y - first.center().y).abs() <= px(1.));
+        } else {
+            assert!(first.top() >= title.bottom());
+        }
+        cx.simulate_click(last.center(), Modifiers::default());
+        assert_eq!(*clicks.borrow(), [item.actions[1]]);
+    }
+}
+
+#[test]
 fn choice_scrolls_its_explanation_while_the_actions_stay_visible() {
     let mut long = choice(3);
     long.text = format!("{}마지막 안내", "긴 안내\n".repeat(15));
@@ -609,7 +638,7 @@ fn toast_renders_level_icons_without_rail_or_life_bar() {
 }
 
 #[test]
-fn toast_dismiss_and_close_buttons_use_quiet_style() {
+fn align_toast_dismiss_and_close_buttons_use_quiet_style() {
     let cases = [
         (
             NoticeAction::RestartToUpdate,
@@ -638,27 +667,25 @@ fn toast_dismiss_and_close_buttons_use_quiet_style() {
         cx.simulate_scale_factor_change(1.);
         cx.run_until_parked();
 
-        let fill = |cx: &mut VisualTestContext, selector: &'static str| {
+        let has_border = |cx: &mut VisualTestContext, selector: &'static str| {
             let bounds = cx.debug_bounds(selector).expect(selector);
             cx.update(|window, _| {
                 let bounds = bounds.scale(window.scale_factor());
-                window
-                    .painted_quads()
-                    .into_iter()
-                    .find(|quad| quad.bounds == bounds)
-                    .and_then(|quad| quad.background.as_solid())
-                    .filter(|fill| fill.a > 0.)
+                window.painted_quads().into_iter().any(|quad| {
+                    quad.bounds == bounds
+                        && quad.border_color.a > 0.
+                        && quad.border_widths.top.0 == 1.
+                })
             })
         };
 
         assert!(
-            fill(cx, normal_selector).is_some(),
-            "{normal_action:?} should be filled (ButtonKind::Normal)"
+            has_border(cx, normal_selector),
+            "{normal_action:?} should be outlined (ButtonKind::Normal)"
         );
-        assert_eq!(
-            fill(cx, quiet_selector),
-            None,
-            "{quiet_action:?} should not paint a rest fill (ButtonKind::Quiet)"
+        assert!(
+            !has_border(cx, quiet_selector),
+            "{quiet_action:?} should not paint a border (ButtonKind::Quiet)"
         );
     }
 }

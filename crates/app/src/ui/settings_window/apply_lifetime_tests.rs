@@ -108,15 +108,25 @@ fn open_window(
 }
 
 #[test]
-fn theme_background_clamps_alpha_without_changing_rgb() {
+fn theme_background_clamps_alpha_and_uses_the_expected_surface() {
     let mut theme = Theme::new("Malgun Gothic".into(), &Default::default());
-    for (opacity, alpha) in [(0, 0.2), (20, 0.2), (55, 0.55), (100, 1.), (255, 1.)] {
+    let dark = theme.colors.background;
+    let chrome = theme.colors.settings_chrome;
+    for (opacity, alpha, surface) in [
+        (0, 0.2, dark),
+        (20, 0.2, dark),
+        (55, 0.55, dark),
+        (89, 0.89, dark),
+        (90, 0.9, chrome),
+        (100, 1., chrome),
+        (255, 1., chrome),
+    ] {
         theme.overlay_opacity = opacity;
         assert_eq!(
             theme.background(),
             gpui::Rgba {
                 a: alpha,
-                ..theme.colors.background
+                ..surface
             }
         );
     }

@@ -20,9 +20,10 @@ pub(super) const DIALOGUE_TO_CHAT_OFF: &str = "게임 설정의 output_all_dialo
 impl SettingsWindow {
     pub(super) fn map_tracker_section(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        let keys = widgets::settings_card_rows(
+        let keys = widgets::settings_key_section(
+            "단축키",
             [
-                self.feature_key_row(SettingKey::ToggleMapTracker, scale, cx),
+                self.key_row(SettingKey::ToggleMapTracker, scale, cx),
                 self.key_row(SettingKey::PortalReminder, scale, cx),
             ],
             theme,
@@ -38,7 +39,7 @@ impl SettingsWindow {
             scale,
             cx,
         ));
-        let record = widgets::settings_section(
+        let record = widgets::settings_card_section(
             "기록",
             [
                 SettingKey::MapTrackerHideWhenPaused,
@@ -69,7 +70,8 @@ impl SettingsWindow {
         ]
         .map(|(key, label)| self.toggle_row_enabled(key, label, events.hideout, scale, cx));
         let hideout_tiers = widgets::settings_sub_rows(hideout_tiers, theme, scale);
-        let rows = widgets::settings_card_rows(
+        let rows = widgets::settings_card_section(
+            "알림",
             [self.toggle_row(SettingKey::MapEventHideout, "은신처", scale, cx)]
                 .into_iter()
                 .chain([hideout_tiers])
@@ -80,7 +82,7 @@ impl SettingsWindow {
             theme,
             scale,
         );
-        let shown = widgets::settings_section(
+        let shown = widgets::settings_card_section(
             "표시",
             [self.map_event_secs_row(events.enabled, scale, cx)],
             theme,
@@ -200,8 +202,9 @@ impl SettingsWindow {
                 None
             }
         };
-        let body = widgets::settings_card_rows(
-            [self.feature_key_row(SettingKey::ToggleAnoints, scale, cx)]
+        let body = widgets::settings_key_section(
+            "단축키",
+            [self.key_row(SettingKey::ToggleAnoints, scale, cx)]
                 .into_iter()
                 .chain(data_row),
             theme,
@@ -263,9 +266,15 @@ impl SettingsWindow {
             |this, cx| this.refresh_user_sheets(cx),
         );
 
-        let sheets = widgets::settings_card_rows(
+        let keys = widgets::settings_key_section(
+            "단축키",
+            [self.key_row(SettingKey::ToggleCheatSheet, scale, cx)],
+            theme,
+            scale,
+        );
+        let sheets = widgets::settings_card_section(
+            "표시",
             [
-                self.feature_key_row(SettingKey::ToggleCheatSheet, scale, cx),
                 widgets::settings_card_row(theme, scale)
                     .child(widgets::settings_secondary(sheets, theme, scale)),
                 self.toggle_row_enabled(
@@ -282,7 +291,7 @@ impl SettingsWindow {
         let betrayal = (self.edits.pending.game() == Game::Poe1)
             .then(|| self.preset_card(super::PresetKind::Betrayal, [], scale, cx));
         let images =
-                widgets::settings_section(
+                widgets::settings_card_section(
                     "이미지",
                         [
                             widgets::settings_card_row(theme, scale)
@@ -330,7 +339,7 @@ impl SettingsWindow {
                 .debug_selector(|| "settings-user-sheets".into());
         self.feature_page(
             SettingsSection::CheatSheets,
-            [sheets].into_iter().chain(betrayal).chain([images]),
+            [keys, sheets].into_iter().chain(betrayal).chain([images]),
             scale,
             cx,
         )

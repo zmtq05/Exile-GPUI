@@ -14,7 +14,6 @@ use crate::ui::theme::{self};
 use crate::ui::widgets::{self, ButtonKind};
 
 const LABEL_WIDTH: f32 = 56.;
-const CHIP_HEIGHT: f32 = 24.;
 
 type Areas<'a> = [(usize, &'a AreaEntry)];
 
@@ -246,7 +245,7 @@ impl SearchSection<'_, '_> {
                         self.theme,
                         self.scale,
                     )
-                    .h(self.px(CHIP_HEIGHT))
+                    .h(self.px(theme::CHIP_HEIGHT))
                     .text_size(self.px(theme::TEXT_SUB)),
                     format!("search-condition-{group}-previous-add").into(),
                     enabled,
@@ -275,9 +274,6 @@ impl SearchSection<'_, '_> {
             self.theme,
             self.scale,
         )
-        .h(self.px(CHIP_HEIGHT))
-        .gap(self.px(5.))
-        .text_size(self.px(theme::TEXT_SUB))
         .when_some(level, |chip, level| {
             chip.child(
                 widgets::level_label(level, self.theme, self.scale)
@@ -320,7 +316,7 @@ impl SearchSection<'_, '_> {
             .flex()
             .items_center()
             .flex_shrink_0()
-            .h(self.px(CHIP_HEIGHT))
+            .h(self.px(theme::CHIP_HEIGHT))
             .pl(self.px(8.))
             .rounded(self.theme.radius(theme::Radius::Control, self.scale))
             .bg(background)
@@ -355,7 +351,7 @@ impl SearchSection<'_, '_> {
             let action = Edit::PickerAct(tab);
             let enabled = self.button_enabled(true, action);
             self.bind_button(
-                widgets::ledger_tab(
+                widgets::settings_tab(
                     format!("{tab}막"),
                     selected,
                     enabled,
@@ -405,7 +401,7 @@ impl SearchSection<'_, '_> {
                         .mb(self.px(4.))
                         .text_size(self.px(theme::TEXT_SUB))
                         .gap(self.px(5.))
-                        .child(widgets::key_combo("ESC", true, self.theme, self.scale)),
+                        .child(widgets::key_combo("ESC", self.theme, self.scale)),
                     ),
             )
             .child(self.chips().gap(self.px(3.)).p(self.px(8.)).children(chips))

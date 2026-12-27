@@ -602,13 +602,8 @@ fn clicking_the_timer_button_asks_to_toggle_it() {
 }
 
 #[test]
-fn guide_footer_divider_touches_both_panel_edges() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
-    let pack = Arc::new(DataPack::load(&dir, exile_core::game::Game::Poe1).unwrap());
-    let guide = guide("짧은 가이드 한 줄");
-    let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
-    let session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
-    let (mut app, model) = clickable_app(session);
+fn align_guide_footer_follows_steps_without_a_divider() {
+    let (mut app, model) = clickable_app(clickable_session(false));
     let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
     cx.simulate_scale_factor_change(1.);
     cx.simulate_resize(size(px(440.), px(232.)));
@@ -628,11 +623,33 @@ fn guide_footer_divider_touches_both_panel_edges() {
             .map(|quad| (quad.bounds.origin.x.as_f32(), quad.bounds.right().as_f32()))
             .collect()
     });
-    assert_eq!(
-        dividers,
-        vec![(border, 440. - border)],
-        "guide footer divider must run edge to edge inside panel_frame"
-    );
+    assert!(dividers.is_empty(), "{dividers:?}");
+}
+
+#[test]
+fn align_guide_timeline_padding_and_footer_controls() {
+    let (mut app, model) = clickable_app(clickable_session(true));
+    model.update(&mut app, |model, _| {
+        model.session.reload_guide(two_line_guide(false)).unwrap();
+    });
+    let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
+    cx.simulate_scale_factor_change(1.);
+    cx.simulate_resize(size(px(440.), px(232.)));
+    cx.run_until_parked();
+    let first = cx.debug_bounds("guide-line-0").unwrap();
+    let second = cx.debug_bounds("guide-line-1").unwrap();
+    let dot = cx.debug_bounds("guide-dot-0").unwrap();
+    let handle = cx.debug_bounds("guide-drag-handle").unwrap();
+    let button = cx.debug_bounds("guide-timer-button").unwrap();
+    let timer = cx.debug_bounds("guide-campaign-timer").unwrap();
+    assert_eq!(first.left(), px(15.));
+    assert_eq!(first.top(), px(13.));
+    assert_eq!(dot.left() - first.left(), px(4.));
+    assert_eq!(second.top() - first.bottom(), px(8.));
+    assert_eq!(button.top() - second.bottom(), px(8.));
+    assert_eq!(button.size, size(px(20.), px(20.)));
+    assert_eq!(button.center().x - handle.center().x, px(28.));
+    assert_eq!(timer.left() - button.right(), px(8.));
 }
 
 fn two_line_guide(optional: bool) -> Guide {
@@ -767,20 +784,24 @@ fn boxes_at(
 }
 
 #[test]
-fn the_timer_button_is_a_box_that_lights_up_under_the_pointer() {
+fn align_guide_timer_background_appears_only_under_the_pointer() {
     let (mut app, model) = clickable_app(clickable_session(true));
     let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
+    cx.simulate_scale_factor_change(1.);
     cx.run_until_parked();
     let drawn = cx.debug_bounds("guide-timer-button").unwrap();
+    let play = cx.debug_bounds("guide-play").unwrap();
+    assert_eq!(play.center(), drawn.center());
     let rest = boxes_at(cx, drawn);
-    assert!(
-        rest.iter()
-            .any(|(background, _)| background.as_solid().is_some_and(|fill| fill.a > 0.)),
-        "타이머 버튼의 면이 없습니다"
-    );
+    let painted = |boxes: &[(gpui::Background, f32)]| {
+        boxes
+            .iter()
+            .any(|(background, _)| background.as_solid().is_some_and(|fill| fill.a > 0.))
+    };
+    assert!(!painted(&rest));
     cx.simulate_mouse_move(drawn.center(), None, Default::default());
     cx.run_until_parked();
-    assert_ne!(boxes_at(cx, drawn), rest);
+    assert!(painted(&boxes_at(cx, drawn)));
 }
 
 #[test]

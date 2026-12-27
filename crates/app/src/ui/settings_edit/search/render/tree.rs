@@ -171,7 +171,7 @@ impl SearchSection<'_, '_> {
         let row = self
             .row()
             .gap_0()
-            .h(self.px(28.) + theme::px(4., self.scale));
+            .min_h(self.px(28.) + theme::px(4., self.scale));
         if recording {
             return row.child(key.w_full());
         }

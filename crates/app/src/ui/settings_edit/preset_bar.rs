@@ -220,6 +220,7 @@ impl SettingsWindow {
             SettingsSection::General
             | SettingsSection::Hotkeys
             | SettingsSection::Advanced
+            | SettingsSection::Windows
             | SettingsSection::Guide
             | SettingsSection::MapTracker
             | SettingsSection::MapEvents
@@ -255,7 +256,7 @@ impl SettingsWindow {
             .map(|draft| draft.id.as_str());
         let height = theme.px(theme::SETTINGS_CONTROL_HEIGHT, scale);
         let tabs = view.chips.iter().map(|chip| {
-            let tab = widgets::ledger_tab(chip.name.clone(), chip.active, true, theme, scale)
+            let tab = widgets::settings_tab(chip.name.clone(), chip.active, true, theme, scale)
                 .h(height)
                 .max_w_full();
             if renaming == Some(chip.id.as_str()) {

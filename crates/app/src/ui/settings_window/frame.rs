@@ -1,7 +1,7 @@
 use crate::ui::widgets::Pressable as _;
 use gpui::{
-    Context, EntityInputHandler as _, ModifiersChangedEvent, Render, Window, WindowControlArea,
-    canvas, div, point, prelude::*, px,
+    Context, EntityInputHandler as _, FontWeight, ModifiersChangedEvent, Render, Window,
+    WindowControlArea, canvas, div, point, prelude::*, px,
 };
 
 use super::{LocalKey, SettingsSection, SettingsWindow, closes_settings, layers::Layer};
@@ -60,6 +60,7 @@ impl SettingsWindow {
             SettingsSection::General
             | SettingsSection::Hotkeys
             | SettingsSection::Advanced
+            | SettingsSection::Windows
             | SettingsSection::Guide
             | SettingsSection::MapInfo
             | SettingsSection::MapTracker
@@ -292,71 +293,101 @@ impl SettingsWindow {
         }
     }
 
-    fn header(&self, window: &Window, scale: f32, cx: &Context<Self>) -> gpui::Div {
+    fn navigation_button(
+        &self,
+        section: SettingsSection,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
         let theme = cx.global::<Theme>();
-        let compact = window.viewport_size().width < theme.px(720., scale);
-        let game = self.game();
-        let border = theme::border_width(scale);
-        let gap = theme.px(if compact { 6. } else { 8. }, scale);
-        let section_button = |section: SettingsSection| {
-            let selected = !self.is_finding(cx) && self.section.get() == section;
-            widgets::settings_control_hover(
-                widgets::settings_choice(selected, theme, scale),
-                selected,
-                theme,
-            )
-            .flex_shrink_0()
-            .h(theme.px(32., scale))
-            .whitespace_nowrap()
-            .border(border)
-            .border_color(if selected {
-                theme.colors.settings_focus
-            } else {
-                theme.colors.line_strong
+        let home = section == SettingsSection::General;
+        let selected = !self.is_finding(cx) && self.section.get() == section;
+        let kind = if selected {
+            widgets::ButtonKind::On
+        } else {
+            widgets::ButtonKind::Normal
+        };
+        let label = div()
+            .flex()
+            .items_center()
+            .gap(theme.px(6., scale))
+            .when(home, |button| {
+                button.child(widgets::icon(widgets::Icon::Left, theme.px(16., scale)))
             })
-            .when(!selected, |button| button.bg(theme.colors.settings_box))
-            .child(section.label(game))
-            .debug_selector(move || format!("settings-section-{}", section.token()))
+            .child(section.label(self.game()));
+        widgets::settings_control_content(label, kind, theme, scale)
+            .h(theme.px(32., scale))
+            .debug_selector(move || {
+                if home {
+                    "settings-page-home".into()
+                } else {
+                    format!("settings-section-{}", section.token())
+                }
+            })
             .pressable(
-                ("settings-header", section as usize),
+                ("settings-navigation", section as usize),
                 true,
                 cx.listener(move |this, _, window, cx| {
                     this.disarm_close(cx);
                     this.select_external_section(section, window, cx);
                 }),
             )
-        };
+    }
+
+    fn header(&self, window: &Window, scale: f32, cx: &Context<Self>) -> gpui::Div {
+        let theme = cx.global::<Theme>();
+        let compact = window.viewport_size().width < theme.px(720., scale);
+        let game = self.game();
+        let border = theme::border_width(scale);
+        let gap = theme.px(if compact { 6. } else { 8. }, scale);
+        let home = self.section.get() == SettingsSection::General && !self.is_finding(cx);
+        let title = div()
+            .flex()
+            .items_center()
+            .flex_shrink_0()
+            .h(theme.px(32., scale))
+            .mr(theme.px(4., scale))
+            .text_size(theme.px(theme::TEXT_HEAD, scale))
+            .font_weight(FontWeight::BOLD)
+            .whitespace_nowrap()
+            .child(if compact {
+                "Exile-GPUI"
+            } else {
+                "Exile-GPUI 설정"
+            })
+            .debug_selector(|| "settings-section-general".into())
+            .when(home, |title| {
+                title.window_control_area(WindowControlArea::Drag)
+            })
+            .pressable(
+                "settings-title",
+                !home,
+                cx.listener(|this, _, window, cx| {
+                    this.disarm_close(cx);
+                    this.select_external_section(SettingsSection::General, window, cx);
+                }),
+            );
         let row = || div().flex().items_center().gap(gap).min_w_0();
-        let primary = row()
-            .child(section_button(SettingsSection::General))
-            .child(
-                widgets::ledger_header_sub(
-                    if compact {
-                        "Exile-GPUI"
-                    } else {
-                        "Exile-GPUI 설정"
-                    },
-                    None,
-                    theme,
-                    scale,
-                )
-                .px_0()
-                .border_color(gpui::transparent_black())
-                .h(theme.px(32., scale))
-                .window_control_area(WindowControlArea::Drag),
-            )
-            .child(self.finder_bar(window, scale, cx));
+        let primary = row().child(title).child(self.finder_bar(window, scale, cx));
         let pack = &self.session.read(cx).session.pack().meta.patch;
         let shortcuts = row()
-            .child(section_button(SettingsSection::Hotkeys))
-            .child(section_button(SettingsSection::Advanced))
-            .when(compact, |row| row.child(div().flex_1()))
+            .child(self.navigation_button(SettingsSection::Hotkeys, scale, cx))
+            .child(self.navigation_button(SettingsSection::Advanced, scale, cx))
+            .when(compact, |row| {
+                row.child(
+                    div()
+                        .flex_1()
+                        .h(theme.px(32., scale))
+                        .window_control_area(WindowControlArea::Drag),
+                )
+            })
             .child(
                 widgets::ledger_tag(game.label(), theme.colors.text, theme, scale)
                     .rounded(theme.radius(theme::Radius::Key, scale))
                     .px(theme.px(6., scale))
                     .border(border)
-                    .border_color(theme.colors.line_strong)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .border_color(theme.colors.text)
                     .debug_selector(|| "settings-current-game".into()),
             )
             .child(
@@ -365,6 +396,7 @@ impl SettingsWindow {
                     .truncate()
                     .text_size(theme.px(theme::TEXT_SUB, scale))
                     .text_color(theme.colors.muted_text)
+                    .window_control_area(WindowControlArea::Drag)
                     .debug_selector(|| "settings-pack-version".into())
                     .child(format!("데이터 팩 {pack}")),
             );
@@ -378,8 +410,8 @@ impl SettingsWindow {
             .text_color(theme.colors.muted_text)
             .hover(|style| {
                 style
-                    .bg(theme.colors.danger_bg)
-                    .text_color(theme.colors.danger_text)
+                    .bg(theme.colors.settings_control)
+                    .text_color(theme.colors.text)
             })
             .child(widgets::icon(widgets::Icon::Close, theme.px(16., scale)))
             .debug_selector(|| "settings-close".into())
@@ -400,10 +432,19 @@ impl SettingsWindow {
         } else {
             primary.child(shortcuts).child(close)
         };
-        header
+        let drag_strip = |selector: &'static str| {
+            div()
+                .h(theme.px(if compact { 6. } else { 12. }, scale))
+                .window_control_area(WindowControlArea::Drag)
+                .debug_selector(move || selector.into())
+        };
+        div()
+            .flex()
+            .flex_col()
             .flex_shrink_0()
-            .px(theme.px(if compact { 8. } else { 16. }, scale))
-            .py(theme.px(if compact { 6. } else { 12. }, scale))
+            .child(drag_strip("settings-drag-top"))
+            .child(header.px(theme.px(if compact { 8. } else { 16. }, scale)))
+            .child(drag_strip("settings-drag-bottom"))
     }
 
     fn page_content(
@@ -420,6 +461,7 @@ impl SettingsWindow {
             SettingsSection::General => self.general_section(window, scale, cx),
             SettingsSection::Hotkeys => self.hotkeys_section(scale, cx),
             SettingsSection::Advanced => self.advanced_section(scale, cx),
+            SettingsSection::Windows => self.window_overrides(window, scale, cx),
             SettingsSection::Guide => self.guide_section(scale, cx),
             SettingsSection::MapInfo => self.map_info_controls(scale, cx),
             SettingsSection::MapTracker => self.map_tracker_section(scale, cx),
@@ -465,16 +507,16 @@ impl SettingsWindow {
                     .flex()
                     .items_center()
                     .flex_shrink_0()
-                    .gap(theme.px(8., scale))
-                    .min_h(theme.px(theme::SETTINGS_CONTROL_HEIGHT, scale))
-                    .when(how_to_open.is_none(), |title| {
-                        title.mb(theme.px(10., scale))
-                    })
+                    .gap(theme.px(10., scale))
+                    .min_h(theme.px(32., scale))
+                    .mb(theme.px(theme::SETTINGS_GROUP_GAP, scale))
+                    .child(self.navigation_button(SettingsSection::General, scale, cx))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .text_size(theme.px(theme::TEXT_HEAD, scale))
+                            .font_weight(FontWeight::BOLD)
                             .line_height(theme.px(26., scale))
                             .text_color(theme.colors.text)
                             .debug_selector(|| "settings-page-title".into())
@@ -485,7 +527,7 @@ impl SettingsWindow {
                             .map(|key| self.switch(key, true, scale, cx)),
                     )
             }))
-            .children(how_to_open.map(|line| line.mb(theme.px(10., scale))))
+            .children(how_to_open.map(|line| line.mb(theme.px(theme::SETTINGS_GROUP_GAP, scale))))
             .child(content);
         widgets::scroll_area(content, &self.content_scroll, "settings-content", scale)
             .flex_row()
@@ -524,9 +566,7 @@ impl Render for SettingsWindow {
         let selected_section = self.section.get();
         let finding = self.is_finding(cx);
         let content = if finding {
-            let padding =
-                self.page_bottom_padding(page_message.is_some(), cx.global::<Theme>(), scale);
-            self.finder_results(scale, cx).mb(padding)
+            self.finder_results(scale, page_message.is_some(), cx)
         } else {
             let page = self.page_content(window, scale, page_message.is_some(), cx);
             if let Some((_, anchor)) = self.reveal.take() {

@@ -439,7 +439,6 @@ impl Render for AnointsView {
                     theme,
                     scale,
                 )
-                .h(theme.px(theme::CHIP_HEIGHT, scale))
                 .debug_selector(|| "anoints-cost".into())
                 .pressable(
                     "anoints-cost",
@@ -490,7 +489,6 @@ impl Render for AnointsView {
             .when(!keywords.is_empty(), |bar| {
                 bar.child(
                     widgets::button("필터 해제", ButtonKind::Normal, theme, scale)
-                        .h(theme.px(theme::CHIP_HEIGHT, scale))
                         .debug_selector(|| "anoints-reset".into())
                         .pressable(
                             "anoints-reset",

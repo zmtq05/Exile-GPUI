@@ -1,36 +1,154 @@
 use super::*;
 
 #[test]
-fn hotkey_controls_share_a_minimum_width_and_right_edge() {
+fn align_hotkey_rows_show_individual_keycaps() {
     let (opened, _dir, _) = open_pending_on(
         "[hotkeys]\nguide_next = '`'\ntoggle_guide = 'Ctrl+Shift+Q'\nguide_hint = ''\n",
         SettingsSection::Guide,
     );
     let cx = opened.cx;
-    let min_width = cx.update(|window, cx| cx.global::<Theme>().px(120., window.scale_factor()));
-    let unset = cx.debug_bounds("settings-guide_hint-value:(없음)").unwrap();
-    assert_eq!(unset.size.width, min_width);
-    for (button, caps) in [
-        ("settings-guide_next-value:`", "settings-keycaps:`"),
-        (
-            "settings-toggle_guide-value:Ctrl+Shift+Q",
-            "settings-keycaps:Ctrl+Shift+Q",
-        ),
+    let [height, gap] = cx
+        .update(|window, cx| [20., 4.].map(|n| cx.global::<Theme>().px(n, window.scale_factor())));
+    let combo = cx.debug_bounds("settings-keycaps:Ctrl+Shift+Q").unwrap();
+    let single = cx.debug_bounds("settings-keycaps:`").unwrap();
+    assert_eq!(combo.size.height, height);
+    assert_eq!(single.size.height, height);
+    assert_eq!(combo.right(), single.right());
+    let [ctrl, shift, q] = [
+        "keycap:Ctrl+Shift+Q:Ctrl",
+        "keycap:Ctrl+Shift+Q:Shift",
+        "keycap:Ctrl+Shift+Q:Q",
+    ]
+    .map(|id| cx.debug_bounds(id).expect("조합의 각 키를 키캡으로 표시"));
+    assert_eq!(ctrl.left(), combo.left());
+    assert_eq!(shift.left() - ctrl.right(), gap);
+    assert_eq!(q.left() - shift.right(), gap);
+    assert_eq!(q.right(), combo.right());
+    let unset = cx.debug_bounds("settings-key-hint:단축키 지정").unwrap();
+    assert_eq!(unset.right(), single.right());
+    cx.simulate_mouse_move(q.center(), None, Modifiers::default());
+    assert_eq!(
+        cx.debug_bounds("settings-keycaps:Ctrl+Shift+Q"),
+        Some(combo)
+    );
+}
+
+#[test]
+fn align_long_shortcut_in_the_list_header_shows_all_keys_on_hover() {
+    let (mut opened, _dir, _) = open_pending_on(
+        "[hotkeys]\nuniversal = 'Ctrl+Alt+Shift+F12'\n",
+        SettingsSection::SearchStrings,
+    );
+    let field = opened.cx.debug_bounds("settings-universal").unwrap();
+    opened
+        .cx
+        .simulate_mouse_move(field.center(), None, Modifiers::default());
+    advance(&mut opened, 600);
+    let full = opened.cx.debug_bounds("settings-key-tooltip").unwrap();
+    for id in [
+        "keycap:Ctrl+Shift+Alt+F12:Ctrl",
+        "keycap:Ctrl+Shift+Alt+F12:F12",
     ] {
-        let control = cx.debug_bounds(button).unwrap();
-        let keys = cx.debug_bounds(caps).unwrap();
-        assert!(control.size.width >= min_width);
-        assert_eq!(control.right(), unset.right());
-        assert_eq!(control.size.height, unset.size.height);
-        let off = control.center() - keys.center();
-        assert!(
-            off.x.abs() <= gpui::px(1.) && off.y.abs() <= gpui::px(1.),
-            "{off:?}"
-        );
-        assert!(control.left() < keys.left() && keys.right() < control.right());
-        cx.simulate_mouse_move(keys.center(), None, Modifiers::default());
-        assert_eq!(cx.debug_bounds(caps), Some(keys));
+        assert!(full.contains(&opened.cx.debug_bounds(id).unwrap().center()));
     }
+}
+
+#[test]
+fn align_universal_conflict_reveals_the_attempted_combo_and_keeps_recording() {
+    let source = "[hotkeys]\nguide_prev = 'Ctrl+Shift+Alt+Win+CapsLock'\nuniversal = 'Ctrl+F8'\n";
+    let (mut opened, _dir, path) = open_pending_on(source, SettingsSection::SearchStrings);
+    activate(&mut opened);
+    opened.click("settings-universal");
+    record_modified_capslock(&mut opened);
+    let field = opened.cx.debug_bounds("settings-universal").unwrap();
+    check_modified_capslock(&mut opened, field);
+    let below = opened.cx.debug_bounds("search-universal-add").unwrap();
+    assert!(field.bottom() <= below.top(), "{field:?} {below:?}");
+    assert!(opened.shows("settings-recording"));
+    opened.cx.simulate_keystrokes("escape");
+    assert!(opened.shows("settings-universal-value:Ctrl+F8"));
+    assert_eq!(saved_changes(source, &path), 0);
+}
+
+#[test]
+fn align_home_conflict_keeps_each_keycap_in_its_row() {
+    let (mut opened, _dir, _) =
+        open_pending("[hotkeys]\nguide_prev = 'Ctrl+Shift+Alt+Win+CapsLock'\n");
+    let scale = opened.cx.update(|window, _| window.scale_factor());
+    opened
+        .cx
+        .simulate_resize(gpui::size(gpui::px(780. / scale), gpui::px(680. / scale)));
+    activate(&mut opened);
+    opened.click("settings-toggle_settings");
+    record_modified_capslock(&mut opened);
+    let row = opened.cx.debug_bounds("settings-toggle_settings").unwrap();
+    check_modified_capslock(&mut opened, row);
+}
+
+fn record_modified_capslock(opened: &mut Opened) {
+    assert!(opened.shows("settings-recording"));
+    opened.cx.simulate_event(flip(
+        true,
+        Modifiers {
+            control: true,
+            shift: true,
+            alt: true,
+            platform: true,
+            ..Default::default()
+        },
+    ));
+    opened.cx.run_until_parked();
+    assert!(opened.shows("settings-recording-conflict:이전 단계"));
+}
+
+fn check_modified_capslock(opened: &mut Opened, area: gpui::Bounds<gpui::Pixels>) {
+    for id in [
+        "keycap:Ctrl+Shift+Alt+Win+CapsLock:Ctrl",
+        "keycap:Ctrl+Shift+Alt+Win+CapsLock:Shift",
+        "keycap:Ctrl+Shift+Alt+Win+CapsLock:Alt",
+        "keycap:Ctrl+Shift+Alt+Win+CapsLock:Win",
+        "keycap:Ctrl+Shift+Alt+Win+CapsLock:CapsLock",
+    ] {
+        let cap = opened.cx.debug_bounds(id).expect(id);
+        assert!(
+            area.left() <= cap.left()
+                && cap.right() <= area.right()
+                && area.top() <= cap.top()
+                && cap.bottom() <= area.bottom(),
+            "{id} {cap:?} {area:?}"
+        );
+    }
+}
+
+#[test]
+fn align_clicking_the_shortcut_label_starts_recording() {
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Hotkeys);
+    let app = opened.cx.debug_bounds("settings-hotkeys-app").unwrap();
+    let mut label = opened.cx.debug_bounds("settings-omni").unwrap().center();
+    label.x = app.left() + gpui::px(28.);
+    opened.cx.simulate_click(label, Modifiers::default());
+    assert!(opened.shows("settings-recording"));
+    opened.cx.simulate_keystrokes("f8");
+    assert!(opened.shows("settings-omni-value:F8"));
+}
+
+#[test]
+fn align_hold_view_hint_sits_by_the_label_above_the_chips() {
+    let (opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::General);
+    let cx = opened.cx;
+    let card = cx.debug_bounds("settings-hold-view-card").unwrap();
+    let hint = cx
+        .debug_bounds("settings-key-hint:누르는 동안 표시")
+        .unwrap();
+    let caps = cx.debug_bounds("settings-keycaps:Tab").unwrap();
+    let chips = cx.debug_bounds("settings-hold-view-chips").unwrap();
+    let [side, bottom] = cx
+        .update(|window, cx| [14., 12.].map(|n| cx.global::<Theme>().px(n, window.scale_factor())));
+    assert!(hint.right() < card.center().x && hint.bottom() <= chips.top());
+    assert!((hint.center().y - caps.center().y).abs() <= gpui::px(1.));
+    assert_eq!(chips.left() - card.left(), side);
+    assert_eq!(card.right() - chips.right(), side);
+    assert_eq!(card.bottom() - chips.bottom(), bottom);
 }
 
 #[test]
@@ -1141,14 +1259,15 @@ fn the_quick_menu_box_shows_the_esc_hold_until_a_key_replaces_it() {
             .hotkeys
             .menu_widget
     };
-    assert!(opened.shows("settings-keycaps:ESC 길게"));
+    assert!(opened.shows("settings-key-hint:ESC 길게"));
+    assert!(!opened.shows("settings-keycaps:ESC 길게"));
     assert!(!opened.shows("settings-menu_widget-clear"));
     record(&mut opened, "settings-menu_widget", "f9");
     assert!(opened.shows("settings-keycaps:F9"));
-    assert!(!opened.shows("settings-keycaps:ESC 길게"));
+    assert!(!opened.shows("settings-key-hint:ESC 길게"));
     assert_eq!(saved(&path), Some(Hotkey::parse("F9").unwrap()));
     opened.click("settings-menu_widget-clear");
-    assert!(opened.shows("settings-keycaps:ESC 길게"));
+    assert!(opened.shows("settings-key-hint:ESC 길게"));
     assert_eq!(saved(&path), None);
 }
 
@@ -1229,17 +1348,37 @@ fn the_keyboard_reaches_a_key_box_and_its_clear_button() {
         });
         opened.cx.run_until_parked();
     };
+    let clear_focused = |opened: &mut Opened| {
+        let clear = opened
+            .cx
+            .debug_bounds("settings-toggle_settings-clear")
+            .unwrap();
+        opened.cx.update(|window, cx| {
+            let focus = gpui::Hsla::from(cx.global::<Theme>().colors.focus_border);
+            window.painted_quads().iter().any(|quad| {
+                quad.bounds == clear.scale(window.scale_factor()) && quad.border_color == focus
+            })
+        })
+    };
     // 만능 키, 빠른 메뉴, 모아 보기와 지우기, 설정 창과 지우기 차례다.
     press(&mut opened, "tab");
     press(&mut opened, "enter");
     assert!(opened.shows("settings-recording"));
     assert!(opened.shows("settings-recording-hint:ESC 취소"));
     press(&mut opened, "escape");
-    for _ in 0..6 {
+    for _ in 0..5 {
         press(&mut opened, "tab");
     }
+    assert!(!clear_focused(&mut opened));
+    press(&mut opened, "tab");
+    assert!(clear_focused(&mut opened));
+    press(&mut opened, "shift-tab");
+    assert!(!clear_focused(&mut opened));
+    press(&mut opened, "tab");
+    assert!(clear_focused(&mut opened));
     assert!(opened.shows("settings-toggle_settings-value:F10"));
     press(&mut opened, "enter");
     assert!(opened.shows("settings-toggle_settings-value:(없음)"));
+    assert!(!opened.shows("settings-toggle_settings-clear"));
     assert!(!opened.shows("settings-recording"));
 }

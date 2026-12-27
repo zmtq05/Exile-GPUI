@@ -163,8 +163,8 @@ pub struct MapTrackerView {
     sort: MapSort,
     snapshot: Rc<MapTrackerSnapshot>,
     status: Option<&'static str>,
+    top_scroll: ScrollHandle,
     scroll: ScrollHandle,
-    row_cut: widgets::RowCut,
     hold: HoldConfirm<()>,
     pointer_inside: bool,
     game_in_front: Box<dyn Fn(&App) -> bool>,
@@ -191,8 +191,8 @@ impl MapTrackerView {
             sort: MapSort::default(),
             snapshot: snapshot.into(),
             status: None,
+            top_scroll: ScrollHandle::new(),
             scroll: ScrollHandle::new(),
-            row_cut: widgets::RowCut::default(),
             hold: HoldConfirm::default(),
             pointer_inside: false,
             game_in_front: Box::new(|_| false),
@@ -269,11 +269,10 @@ impl MapTrackerView {
 
     fn reset_button(&self, theme: &Theme, scale: f32, cx: &Context<Self>) -> Div {
         self.hold.button(
-            widgets::button("", ButtonKind::Danger, theme, scale)
-                .text_size(theme.px(theme::TEXT_SUB, scale)),
+            widgets::button("", ButtonKind::Danger, theme, scale),
             HoldButton {
                 target: (),
-                label: action::RESET.into(),
+                label: "길게 눌러 초기화".into(),
                 id: "map-tracker-reset".into(),
                 selector: "map-tracker-reset".into(),
                 fill_selector: "map-tracker-reset-fill".into(),
@@ -294,7 +293,7 @@ impl MapTrackerView {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let id = "map-tracker-finish-current";
-        tracker_button("현재 맵 완료", theme, scale)
+        widgets::button("현재 맵 완료", ButtonKind::Normal, theme, scale)
             .debug_selector(move || id.into())
             .pressable(
                 // 누른 사이에 맵이 바뀌면 다른 단추가 되어 클릭이 이어지지 않는다.
@@ -328,7 +327,8 @@ impl MapTrackerView {
         metrics_row(theme, scale)
             .flex_shrink_0()
             .items_center()
-            .gap(theme.px(4., scale))
+            .gap(theme.px(6., scale))
+            .pb(theme.px(6., scale))
             .child(
                 div()
                     .flex_1()
@@ -401,12 +401,18 @@ impl MapTrackerView {
     }
 }
 
-pub(in crate::ui) fn clock_block(
-    game: Game,
-    snapshot: &MapTrackerSnapshot,
-    theme: &Theme,
-    scale: f32,
-) -> Div {
+pub(in crate::ui) fn clock_label(seconds: u64, theme: &Theme, scale: f32) -> Div {
+    div()
+        .debug_selector(|| "map-tracker-current-time".into())
+        .flex_shrink_0()
+        .font_weight(FontWeight::BOLD)
+        .text_size(theme.px(theme::TIMER_TEXT_SIZE, scale))
+        .line_height(theme.px(41.4, scale))
+        .text_color(theme.colors.text)
+        .child(label(clock_time(seconds)))
+}
+
+fn clock_block(game: Game, snapshot: &MapTrackerSnapshot, theme: &Theme, scale: f32) -> Div {
     let Some(current) = &snapshot.current else {
         return div()
             .flex_1()
@@ -431,16 +437,7 @@ pub(in crate::ui) fn clock_block(
         .flex_col()
         .flex_1()
         .min_w_0()
-        .child(
-            div()
-                .debug_selector(|| "map-tracker-current-time".into())
-                .flex_shrink_0()
-                .font_weight(FontWeight::BOLD)
-                .text_size(theme.px(theme::TIMER_TEXT_SIZE, scale))
-                .line_height(theme.px(38., scale))
-                .text_color(theme.colors.text)
-                .child(label(clock_time(current.elapsed_secs))),
-        )
+        .child(clock_label(current.elapsed_secs, theme, scale))
         .child(
             div()
                 .truncate()
@@ -484,14 +481,6 @@ fn death_count(deaths: u32, theme: &Theme, scale: f32) -> Div {
 
 const TRACKER_GROUP: &str = "map-tracker-panel";
 
-fn tracker_button(text: &'static str, theme: &Theme, scale: f32) -> Div {
-    let rest = widgets::Surface::Overlay.fills(theme).rest;
-    widgets::button(text, ButtonKind::Normal, theme, scale)
-        .text_color(theme.fg_on(theme.over_white().blend(rest), theme.colors.muted_text))
-        .group_hover(TRACKER_GROUP, |button| button.text_color(theme.colors.text))
-        .text_size(theme.px(theme::TEXT_SUB, scale))
-}
-
 fn note_button(
     text: &'static str,
     id: &'static str,
@@ -510,9 +499,7 @@ fn note_button(
 }
 
 fn note_button_look(text: &'static str, id: &'static str, theme: &Theme, scale: f32) -> Div {
-    tracker_button(text, theme, scale)
-        .px(theme.px(8., scale))
-        .debug_selector(move || id.into())
+    widgets::button(text, ButtonKind::Normal, theme, scale).debug_selector(move || id.into())
 }
 
 impl EventEmitter<MapTrackerEvent> for MapTrackerView {}
@@ -601,26 +588,43 @@ fn session_stat(caption: &'static str, value: String, theme: &Theme, scale: f32)
         )
 }
 
-fn session_rates(stats: &MapSessionStats, theme: &Theme, scale: f32) -> Div {
+fn session_rates(stats: &MapSessionStats, compact: bool, theme: &Theme, scale: f32) -> Div {
     let per_hour =
         maps_per_hour(stats.completed_runs, stats.total_secs).unwrap_or_else(|| "—".into());
     div()
         .flex()
         .flex_col()
         .flex_shrink_0()
-        .min_w(theme.px(116., scale))
-        .pl(theme.px(12., scale))
+        .min_w(theme.px(if compact { 90. } else { 133. }, scale))
+        .pl(theme.px(if compact { 6. } else { 14. }, scale))
+        .justify_evenly()
         .border_l(theme::border_width(scale))
         .border_color(theme.colors.line)
         .text_size(theme.px(theme::TEXT_SUB, scale))
         .text_color(theme.colors.muted_text)
         .children(
             [
-                ("완료", format!("{}판", stats.completed_runs)),
+                ("완료", stats.completed_runs.to_string()),
                 ("평균", clock_time(stats.avg_secs)),
                 ("시간당", per_hour),
             ]
-            .map(|(caption, value)| session_stat(caption, value, theme, scale).justify_between()),
+            .map(|(caption, value)| {
+                let selector = format!("{caption} {value}");
+                div()
+                    .flex()
+                    .items_baseline()
+                    .justify_between()
+                    .gap(theme.px(3., scale))
+                    .debug_selector(move || selector)
+                    .child(label(caption))
+                    .child(
+                        label(value)
+                            .font_weight(FontWeight::BOLD)
+                            .text_size(theme.px(theme::TEXT_HEAD, scale))
+                            .line_height(theme.px(22., scale))
+                            .text_color(theme.colors.text),
+                    )
+            }),
         )
 }
 
@@ -636,7 +640,8 @@ fn session_totals(
     Some(
         metrics_row(theme, scale)
             .flex_shrink_0()
-            .py(theme.px(3., scale))
+            .py(theme.px(5., scale))
+            .gap_x(theme.px(12., scale))
             .border_t(theme::border_width(scale))
             .border_b(theme::border_width(scale))
             .border_color(theme.colors.line)
@@ -644,7 +649,6 @@ fn session_totals(
             .text_color(theme.colors.muted_text)
             .when_some(stats, |row, stats| {
                 row.debug_selector(|| "map-tracker-summary".into())
-                    .child(label("이번 세션"))
                     .children(
                         [
                             ("총", format_time(stats.total_secs).to_string()),
@@ -661,14 +665,15 @@ fn session_totals(
                         .max_w_full()
                         .min_w_0()
                         .gap_x(theme.px(5., scale))
-                        .when(stats.is_some(), |group| {
-                            group
-                                .border_l(theme::border_width(scale))
-                                .border_color(theme.colors.line_strong)
-                                .pl(theme.px(8., scale))
-                        })
-                        .child(label("현재 맵").text_color(theme.colors.text))
-                        .children(mechanics.iter().map(|mechanic| label(mechanic.label()))),
+                        .when(stats.is_some(), |group| group.ml_auto())
+                        .children(mechanics.iter().enumerate().map(|(i, mechanic)| {
+                            let name = mechanic.label();
+                            if i + 1 == mechanics.len() {
+                                label(name)
+                            } else {
+                                label(format!("{name},")).debug_selector(move || name.into())
+                            }
+                        })),
                 )
             }),
     )
@@ -690,14 +695,60 @@ fn delta_color(diff: i64, theme: &Theme) -> gpui::Rgba {
     }
 }
 
+const RUN_HEIGHT: f32 = 30.;
+const FOOTER_TOP: f32 = 8.;
+const FOOTER_BOTTOM: f32 = 12.;
+
+struct RunTooltip {
+    time: Option<String>,
+    summary: SharedString,
+}
+
+impl Render for RunTooltip {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let scale = window.scale_factor();
+        let theme = &cx.global::<Theme>().for_overlay(OverlayKind::MapTracker);
+        let viewport = window.viewport_size();
+        let width = viewport.width.min(theme.px(360., scale));
+        let clearance = theme.px(RUN_HEIGHT, scale);
+        // 커서 위아래 중 넓은 쪽에 행 하나를 비우고도 들어가는 줄 수만 보여 준다.
+        let inset =
+            clearance + theme.px(theme::PANEL_PADDING_Y, scale) + theme::border_width(scale);
+        let room = viewport.height * 0.5 - inset * 2. - gpui::px(2.);
+        let lines = (room / theme.px(theme::LINE_HEIGHT, scale)) as usize;
+        let note_lines = lines
+            .saturating_sub(usize::from(self.time.is_some()))
+            .max(1);
+        div().py(clearance).child(
+            widgets::panel(theme, scale)
+                .debug_selector(|| "map-run-tooltip".into())
+                .font(theme.font())
+                .bg(theme.colors.background)
+                .gap_0()
+                .text_size(theme.px(theme::TEXT_SUB, scale))
+                .max_w(width)
+                .when(!self.summary.is_empty(), |panel| panel.w(width))
+                .children(self.time.clone().map(label))
+                .when(!self.summary.is_empty(), |panel| {
+                    panel.child(
+                        div()
+                            .debug_selector(|| self.summary.to_string())
+                            .line_clamp(note_lines)
+                            .text_ellipsis()
+                            .child(self.summary.clone()),
+                    )
+                }),
+        )
+    }
+}
+
 fn run_row(
     idx: usize,
     run: &MapRunRecord,
     stats: &MapSessionStats,
-    last: bool,
     theme: &Theme,
     scale: f32,
-) -> Div {
+) -> Stateful<Div> {
     let summary = run
         .mechanics
         .iter()
@@ -708,77 +759,67 @@ fn run_row(
     let time = run_time_label(&run.started_at);
     let diff = run.elapsed_secs as i128 - stats.avg_secs as i128;
     let diff = diff.clamp(i64::MIN as i128, i64::MAX as i128) as i64;
+    let summary: SharedString = single_line(&summary).into();
     div()
         .debug_selector(move || format!("map-tracker-run-{idx}"))
+        .id(format!("map-run-{idx}-{}-{}", run.started_at, run.area_id))
+        .when(time.is_some() || !summary.is_empty(), |row| {
+            let summary = summary.clone();
+            row.tooltip(move |_, cx| {
+                cx.new(|_| RunTooltip {
+                    time: time.clone(),
+                    summary: summary.clone(),
+                })
+                .into()
+            })
+        })
         .flex()
         .items_center()
         .gap(theme.px(8., scale))
-        .min_h(theme.px(30., scale))
-        .py(theme.px(3., scale))
+        .h(theme.px(RUN_HEIGHT, scale))
         .flex_shrink_0()
-        .when(!last, |row| {
-            row.border_b(theme::border_width(scale))
-                .border_color(theme.colors.line)
-        })
         .child(
             label(format!("{:02}", idx + 1))
-                .w(theme.px(20., scale))
                 .text_size(theme.px(theme::TEXT_SUB, scale))
                 .text_color(theme.colors.muted_text),
         )
         .child(
             div()
                 .flex()
-                .flex_col()
+                .items_center()
                 .flex_1()
                 .min_w_0()
+                .overflow_hidden()
+                .gap(theme.px(5., scale))
                 .child(
                     div()
-                        .flex()
-                        .items_baseline()
-                        .gap(theme.px(4., scale))
-                        .child(
-                            div()
-                                .truncate()
-                                .min_w_0()
-                                .text_color(theme.colors.muted_text)
-                                .child(single_line(&run.name)),
-                        )
-                        .when(run.deaths > 0, |name| {
-                            name.child(death_count(run.deaths, theme, scale))
-                        }),
+                        .truncate()
+                        .min_w_0()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(single_line(&run.name)),
                 )
-                .when(time.is_some() || !summary.is_empty(), |details| {
+                .when(run.deaths > 0, |details| {
+                    details.child(death_count(run.deaths, theme, scale))
+                })
+                .when(!summary.is_empty(), |details| {
                     details.child(
                         div()
-                            .flex()
-                            .gap(theme.px(6., scale))
+                            .truncate()
+                            .min_w_0()
                             .text_size(theme.px(theme::TEXT_SUB, scale))
-                            .line_height(theme.px(14., scale))
-                            .children(
-                                time.map(|time| label(time).text_color(theme.colors.muted_text)),
-                            )
-                            .when(!summary.is_empty(), |line| {
-                                line.child(
-                                    label(summary)
-                                        .flex_1()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_color(theme.colors.muted_text),
-                                )
-                            }),
+                            .text_color(theme.colors.muted_text)
+                            .child(summary),
                     )
                 }),
         )
         .child(
             label(format!("Lv.{}", run.level))
-                .w(theme.px(44., scale))
                 .text_size(theme.px(theme::TEXT_SUB, scale))
                 .text_color(theme.colors.muted_text),
         )
         .child(
             label(clock_time(run.elapsed_secs))
-                .w(theme.px(48., scale))
+                .w(theme.px(44., scale))
                 .text_right()
                 .font_weight(FontWeight::BOLD)
                 .text_color(theme.colors.text),
@@ -789,6 +830,7 @@ fn run_row(
                 .flex_shrink_0()
                 .text_right()
                 .text_size(theme.px(theme::TEXT_SUB, scale))
+                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(delta_color(diff, theme))
                 .when(stats.completed_runs >= 2, |delta| {
                     delta.child(label(format_delta(diff)))
@@ -897,6 +939,12 @@ impl Render for MapTrackerView {
         let visible_runs = self.visible_runs();
         let run_count = visible_runs.clone().count();
         let today = (self.now)();
+        let mut days = visible_runs
+            .clone()
+            .map(|run| RunDay::of(&run.started_at, today));
+        let multiple_days = days
+            .next()
+            .is_some_and(|first| days.any(|day| day != first));
         let mut shown_day = None;
         let mechanics = mechanic_stats(&self.snapshot.recent_runs);
         if self.hold.is_animating(cx.background_executor().now()) {
@@ -906,17 +954,6 @@ impl Render for MapTrackerView {
             "map-tracker-close",
             cx.listener(|_, _, _, cx| cx.emit(MapTrackerEvent::Close)),
         );
-        let copy = tracker_button(action::COPY, theme, scale)
-            .debug_selector(|| "map-tracker-copy".into())
-            .pressable(
-                "map-tracker-copy",
-                true,
-                cx.listener(|_, _, _, cx| {
-                    cx.emit(MapTrackerEvent::CopySession(
-                        exile_platform::clipboard::sequence(),
-                    ));
-                }),
-            );
         let chip = |text: &'static str,
                     id: &'static str,
                     active: bool,
@@ -929,7 +966,6 @@ impl Render for MapTrackerView {
                 theme,
                 scale,
             )
-            .px(theme.px(6., scale))
             .debug_selector(move || id.into())
             .pressable(
                 id,
@@ -948,6 +984,14 @@ impl Render for MapTrackerView {
                 .debug_selector(move || selector)
                 .child(
                     widgets::ledger_tab(text, self.tab == choice, true, theme, scale)
+                        .map(|tab| match choice {
+                            HistoryTab::Recent => tab
+                                .rounded_none()
+                                .rounded_l(theme.radius(theme::Radius::Control, scale)),
+                            HistoryTab::Maps => tab
+                                .rounded_none()
+                                .rounded_r(theme.radius(theme::Radius::Control, scale)),
+                        })
                         .debug_selector(move || id.into())
                         .pressable(
                             id,
@@ -971,7 +1015,6 @@ impl Render for MapTrackerView {
                 theme,
                 scale,
             )
-            .px(theme.px(6., scale))
             .debug_selector(move || id.into())
             .pressable(
                 id,
@@ -986,18 +1029,6 @@ impl Render for MapTrackerView {
             )
         };
         let history = &self.snapshot.history;
-        let no_runs_yet = || {
-            widgets::empty_state_with_hint(
-                "완료된 맵 기록이 없습니다",
-                if self.snapshot.current.is_some() {
-                    "다음 맵에 들어가거나 ‘현재 맵 완료’를 누르세요"
-                } else {
-                    "첫 맵을 완료하면 기록이 표시됩니다"
-                },
-                theme,
-                scale,
-            )
-        };
         let active = self
             .snapshot
             .current
@@ -1019,6 +1050,7 @@ impl Render for MapTrackerView {
             );
         }
         let recent = self.tab == HistoryTab::Recent;
+        let compact = window.viewport_size().width < theme.px(300., scale);
         let current_mechanics = self
             .snapshot
             .current
@@ -1028,15 +1060,17 @@ impl Render for MapTrackerView {
         let top = div()
             .flex()
             .flex_col()
-            .gap(theme.px(5., scale))
+            .gap(theme.px(6., scale))
             .child(
                 div()
                     .flex()
-                    .items_start()
+                    .items_stretch()
                     .flex_shrink_0()
-                    .gap(theme.px(8., scale))
+                    .gap(theme.px(if compact { 6. } else { 14. }, scale))
                     .child(clock_block(self.game, &self.snapshot, theme, scale))
-                    .when(recent, |row| row.child(session_rates(stats, theme, scale))),
+                    .when(recent, |row| {
+                        row.child(session_rates(stats, compact, theme, scale))
+                    }),
             )
             .children(session_totals(
                 recent.then_some(stats),
@@ -1051,25 +1085,26 @@ impl Render for MapTrackerView {
                     .flex_wrap()
                     .flex_shrink_0()
                     .items_center()
-                    .gap(theme.px(4., scale))
-                    .child(tab(
-                        format!("최근 기록 {run_count}/{}", self.snapshot.recent_runs.len()).into(),
-                        "map-tracker-tab-recent",
-                        HistoryTab::Recent,
-                    ))
-                    .child(tab(
-                        "맵별 누적".into(),
-                        "map-tracker-tab-maps",
-                        HistoryTab::Maps,
-                    ))
+                    .gap(theme.px(5., scale))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_shrink_0()
+                            .child(tab(
+                                format!("최근 {run_count}/{}", self.snapshot.recent_runs.len())
+                                    .into(),
+                                "map-tracker-tab-recent",
+                                HistoryTab::Recent,
+                            ))
+                            .child(tab("맵별".into(), "map-tracker-tab-maps", HistoryTab::Maps)),
+                    )
                     .child(div().flex_1())
                     .when(self.tab == HistoryTab::Recent, |row| {
-                        row.child(chip(
-                            "전체",
-                            "map-tracker-all",
-                            self.filters == HistoryFilters::default(),
-                            |f| *f = HistoryFilters::default(),
-                        ))
+                        row.when(self.filters != HistoryFilters::default(), |row| {
+                            row.child(chip("전체", "map-tracker-all", false, |f| {
+                                *f = HistoryFilters::default()
+                            }))
+                        })
                         .child(chip(
                             "사망만",
                             "map-tracker-deaths-only",
@@ -1077,7 +1112,7 @@ impl Render for MapTrackerView {
                             |f| f.deaths_only = !f.deaths_only,
                         ))
                         .child(chip(
-                            "메모 있음",
+                            "메모만",
                             "map-tracker-notes-only",
                             self.filters.notes_only,
                             |f| f.notes_only = !f.notes_only,
@@ -1132,12 +1167,37 @@ impl Render for MapTrackerView {
             .when(
                 self.tab == HistoryTab::Maps && !history.is_empty(),
                 |body| body.child(map_stat_header(theme, scale)),
-            );
-        let list = self
-            .row_cut
-            .list(&self.scroll)
+            )
+            .pb(theme.px(6., scale))
+            .px(theme.px(14., scale))
+            .border_b(theme::border_width(scale))
+            .border_color(theme.colors.line_strong);
+        let top = widgets::scroll_area(
+            top.id("map-tracker-top"),
+            &self.top_scroll,
+            "map-tracker-top",
+            scale,
+        );
+        let overlay_theme = theme;
+        let (history_theme, layer) = overlay_theme.history_surface();
+        let theme = &history_theme;
+        let no_runs_yet = || {
+            widgets::empty_state_with_hint(
+                "완료된 맵 기록이 없습니다",
+                if self.snapshot.current.is_some() {
+                    "다음 맵에 들어가거나 ‘현재 맵 완료’를 누르세요"
+                } else {
+                    "첫 맵을 완료하면 기록이 표시됩니다"
+                },
+                theme,
+                scale,
+            )
+        };
+
+        let list = div()
             .id("map-tracker-runs")
             .debug_selector(|| "map-tracker-runs".into())
+            .pr(theme.px(6., scale))
             .flex()
             .flex_col()
             .flex_1()
@@ -1151,12 +1211,12 @@ impl Render for MapTrackerView {
                 })
                 .children(visible_runs.enumerate().flat_map(|(idx, run)| {
                     let day = RunDay::of(&run.started_at, today);
-                    let header = (shown_day.replace(day) != Some(day))
+                    let header = (multiple_days && shown_day.replace(day) != Some(day))
                         .then(|| day_header(day, theme, scale));
-                    let last = idx + 1 == run_count;
                     header
                         .into_iter()
-                        .chain([run_row(idx, run, stats, last, theme, scale)])
+                        .map(IntoElement::into_any_element)
+                        .chain([run_row(idx, run, stats, theme, scale).into_any_element()])
                 }))
             })
             .when(self.tab == HistoryTab::Maps, |list| {
@@ -1187,22 +1247,36 @@ impl Render for MapTrackerView {
                     )
                 }))
             });
-        let body = widgets::OverlayBody::Scroll(
-            widgets::OverlayScroll::new(
-                list,
-                &self.scroll,
-                "map-tracker",
-                widgets::OverlayScrollbar::InGutter,
-            )
-            .top(top)
-            .padding(12., 10., 10.)
-            .gap(8.)
-            .cut_rows(&self.row_cut),
-        );
+        let scroll = widgets::OverlayScroll::new(
+            list,
+            &self.scroll,
+            "map-tracker",
+            widgets::OverlayScrollbar::InGutter,
+        )
+        .padding(14., 0., 0.);
+        let copy = widgets::button(action::COPY, ButtonKind::Normal, theme, scale)
+            .debug_selector(|| "map-tracker-copy".into())
+            .pressable(
+                "map-tracker-copy",
+                true,
+                cx.listener(|_, event: &ClickEvent, _, cx| {
+                    // 맵 완료 후 복사가 그 자리로 이동해도 두 번째 클릭을 받지 않는다.
+                    if event.click_count() == 1 {
+                        cx.emit(MapTrackerEvent::CopySession(
+                            exile_platform::clipboard::sequence(),
+                        ));
+                    }
+                }),
+            );
         let footer = widgets::OverlayFooter::row(theme, scale, |footer| {
             footer
-                .gap(theme.px(4., scale))
+                .flex_wrap()
+                .gap(theme.px(6., scale))
+                .px(theme.px(14., scale))
+                .pt(theme.px(FOOTER_TOP, scale))
+                .pb(theme.px(FOOTER_BOTTOM, scale))
                 .debug_selector(|| "map-tracker-actions".into())
+                .border_color(gpui::transparent_black())
                 .when(self.status.is_some(), |row| {
                     row.border_color(theme.colors.warning)
                 })
@@ -1216,15 +1290,36 @@ impl Render for MapTrackerView {
                     theme,
                     scale,
                 ))
+                .child(copy)
                 .children(
                     self.snapshot
                         .current
                         .as_ref()
                         .map(|current| Self::finish_button(current.generation, theme, scale, cx)),
                 )
-                .child(copy)
         });
-        let panel = widgets::overlay_panel(close, body, Some(footer), theme, scale)
+        // 기록 한 줄과 바닥줄 자리를 남기고, 상단이 남은 높이를 넘으면 따로 스크롤한다.
+        let minimum = theme.px(RUN_HEIGHT, scale)
+            + theme.px(FOOTER_TOP, scale)
+            + theme.px(theme::BUTTON_HEIGHT, scale)
+            + theme.px(FOOTER_BOTTOM, scale)
+            + theme::border_width(scale);
+        let history = scroll
+            .with_footer(footer, theme, scale)
+            .min_h(minimum)
+            .bg(layer)
+            .text_color(theme.colors.text)
+            .rounded_b(theme.radius(theme::Radius::Card, scale) - theme::border_width(scale));
+        let body = widgets::OverlayBody::Fixed(
+            div()
+                .flex()
+                .flex_col()
+                .min_h_0()
+                .flex_1()
+                .child(top)
+                .child(history),
+        );
+        let panel = widgets::overlay_panel(close, body, None, overlay_theme, scale)
             .group(TRACKER_GROUP)
             .debug_selector(|| "map-tracker-panel".into())
             .flex_shrink_0()
@@ -1257,7 +1352,7 @@ pub fn panel_rect(client: PhysicalRect, font_size: u8) -> PhysicalRect {
     let margin = scaled(12);
     let padding = margin.saturating_mul(2);
     let width = scaled(432).min(client.width.saturating_sub(padding));
-    let height = scaled(460).min(client.height.saturating_sub(padding));
+    let height = scaled(440).min(client.height.saturating_sub(padding));
     PhysicalRect {
         x: client
             .x

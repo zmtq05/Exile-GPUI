@@ -79,7 +79,7 @@ fn only_buttons_with_right_click_actions_have_trailing_chevrons() {
 }
 
 #[gpui::test]
-fn menu_card_matches_physical_size_and_centers_settings(app: &mut TestAppContext) {
+fn align_menu_card_matches_physical_size_and_centers_settings(app: &mut TestAppContext) {
     for font_size in [8, 14, 28, 48] {
         app.update(|cx| {
             let mut theme = Theme::new("Malgun Gothic".into(), &Default::default());
@@ -110,7 +110,17 @@ fn menu_card_matches_physical_size_and_centers_settings(app: &mut TestAppContext
             let last = cx.debug_bounds("맵 기록").unwrap();
             let px = |v: gpui::Pixels| (f32::from(v) * scale).round() as u32;
             let whole = |base: f32| (base * f32::from(font_size) / 14.).round() as u32;
-            let edge = whole(8.) + 1;
+            let edge = whole(7.) + 1;
+            if font_size == 14 {
+                assert_eq!((w, h), (296, 188));
+                assert_eq!((px(first.size.width), px(first.size.height)), (91, 55));
+                assert_eq!(
+                    (px(settings.size.width), px(settings.size.height)),
+                    (90, 54)
+                );
+            }
+            assert_eq!(px(first.size.width), px(last.size.width));
+            assert_eq!(px(first.size.height), px(last.size.height));
             for inset in [
                 first.left() - card.left(),
                 first.top() - card.top(),
@@ -126,5 +136,44 @@ fn menu_card_matches_physical_size_and_centers_settings(app: &mut TestAppContext
             assert!((f32::from(card.center().x - settings.center().x) * scale).abs() < 0.01);
             assert!((f32::from(card.center().y - settings.center().y) * scale).abs() < 0.01);
         }
+    }
+}
+
+#[gpui::test]
+fn align_menu_only_active_tiles_keep_accent_border_on_hover(app: &mut TestAppContext) {
+    app.update(|cx| cx.set_global(Theme::new("Malgun Gothic".into(), &Default::default())));
+    let (_, cx) = app.add_window_view(|_, _| {
+        MenuWidget::new(
+            WidgetModules {
+                guide: true,
+                ..Default::default()
+            },
+            WidgetActive {
+                guide: true,
+                ..Default::default()
+            },
+        )
+    });
+    cx.simulate_scale_factor_change(1.);
+    cx.simulate_resize(gpui::size(gpui::px(296.), gpui::px(188.)));
+    cx.run_until_parked();
+    let guide = cx.debug_bounds("액트 가이드").unwrap();
+    let settings = cx.debug_bounds("설정").unwrap();
+    for tile in [settings, guide] {
+        cx.simulate_mouse_move(tile.center(), None, Modifiers::default());
+        cx.run_until_parked();
+        cx.update(|window, _| {
+            let accent = exile_app::ui::theme::Palette::of(Default::default()).accent;
+            let quads = window.painted_quads();
+            for (bounds, active) in [(guide, true), (settings, false)] {
+                assert_eq!(
+                    quads
+                        .iter()
+                        .any(|q| q.bounds == bounds.scale(window.scale_factor())
+                            && q.border_color == gpui::Hsla::from(accent)),
+                    active
+                );
+            }
+        });
     }
 }

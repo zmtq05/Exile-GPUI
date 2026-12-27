@@ -118,13 +118,11 @@ impl SettingsWindow {
         let panel = self
             .font_list_open
             .then(|| self.font_panel(window, scale, cx));
-        widgets::dropdown(button, panel, theme, scale)
+        widgets::select_dropdown(button, panel, theme, scale)
     }
 
     fn font_panel(&self, window: &Window, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        let viewport = window.viewport_size();
-        let margin = theme.px(theme::MENU_EDGE_MARGIN, scale) * 2.;
         let row_height = theme.px(30., scale);
         let list = if self.filtered_fonts.is_empty() {
             widgets::empty_state("일치 없음", theme, scale)
@@ -151,21 +149,40 @@ impl SettingsWindow {
             .flex_1()
             .into_any_element()
         };
-        let empty = self.input.read(cx).text().is_empty();
-        let search = div().flex().flex_shrink_0().child(
-            widgets::invalid_frame(
+        let input = self.input.read(cx);
+        let search = widgets::settings_field(theme, scale)
+            .flex_row()
+            .flex_shrink_0()
+            .items_center()
+            .h(row_height)
+            .pl(theme.px(10., scale))
+            .pr(theme.px(6., scale))
+            .border_color(theme.colors.line_strong)
+            .when(input.focus_handle(cx).is_focused(window), |field| {
+                field.border_color(theme.colors.focus_border)
+            })
+            .child(
+                widgets::icon(widgets::Icon::Search, theme.px(16., scale))
+                    .text_color(theme.colors.muted_text)
+                    .pressable(
+                        "font-search",
+                        true,
+                        cx.listener(|this, _, window, cx| {
+                            window.focus(&this.input.read(cx).focus_handle(cx), cx);
+                        }),
+                    ),
+            )
+            .child(
                 widgets::input_with_placeholder(
                     self.input.clone(),
-                    empty.then_some("글꼴 검색"),
+                    input.text().is_empty().then_some("글꼴 검색"),
                     theme,
                     scale,
-                ),
-                self.font_error,
-                theme,
-                scale,
-            )
-            .debug_selector(|| "settings-font-input".into()),
-        );
+                )
+                .debug_selector(|| "settings-font-editor".into()),
+            );
+        let search = widgets::invalid_frame(search, self.font_error, theme, scale)
+            .debug_selector(|| "settings-font-input".into());
         let error = self.font_error.then(|| {
             widgets::settings_field_message(
                 "settings-font-error",
@@ -177,10 +194,9 @@ impl SettingsWindow {
             .justify_start()
             .debug_selector(|| "settings-font-error".into())
         });
-        widgets::popup_panel(theme, scale)
+        widgets::select_panel(window, theme, scale)
             .debug_selector(|| "settings-font-popup".into())
-            .w(theme.px(200., scale).min(viewport.width - margin))
-            .h(theme.px(254., scale).min(viewport.height - margin))
+            .h(theme.px(254., scale))
             .gap(theme.px(4., scale))
             .child(search)
             // 결과가 없으면 Enter 전부터 오류 한 줄을 비워 두어 '일치 없음'이 움직이지 않는다.
@@ -208,27 +224,34 @@ impl SettingsWindow {
         let selected = self.is_current_font(name);
         let picked = name.clone();
         let selector = format!("settings-font-row:{name}");
-        widgets::settings_control_hover(
-            widgets::settings_choice(selected, theme, scale),
-            selected,
-            theme,
-        )
-        .w_full()
-        .h(height)
-        .gap(theme.px(10., scale))
-        .debug_selector(move || selector)
-        .child(div().flex_1().min_w_0().truncate().child(name.clone()))
-        .child(
-            div()
-                .flex_shrink_0()
-                .font_family(name.clone())
-                .text_color(theme.colors.muted_text)
-                .child(SAMPLE),
-        )
-        .pressable(
-            name.clone(),
-            true,
-            cx.listener(move |this, _, window, cx| this.apply_font(&picked, window, cx)),
-        )
+        let highlight = theme.colors.settings_control_hover;
+        widgets::settings_choice(false, theme, scale)
+            .w_full()
+            .h(height)
+            .rounded(theme.radius(theme::Radius::Key, scale))
+            .cursor_pointer()
+            .when(selected, |row| row.bg(highlight))
+            .hover(move |row| row.bg(highlight))
+            .gap(theme.px(8., scale))
+            .debug_selector(move || selector)
+            .child(div().flex_1().min_w_0().truncate().child(name.clone()))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .font_family(name.clone())
+                    .text_color(theme.colors.muted_text)
+                    .child(SAMPLE),
+            )
+            .when(selected, |row| {
+                row.child(
+                    widgets::icon(widgets::Icon::Check, theme.px(16., scale))
+                        .text_color(theme.colors.muted_text),
+                )
+            })
+            .pressable(
+                name.clone(),
+                true,
+                cx.listener(move |this, _, window, cx| this.apply_font(&picked, window, cx)),
+            )
     }
 }

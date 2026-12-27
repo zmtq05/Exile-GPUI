@@ -4,11 +4,8 @@ use super::super::theme::*;
 
 use super::icons::{Icon, icon};
 
-// 탭(창 안에서 보기 전환): 밑줄 — `ledger_tab`.
-// 칩(여럿 고르기): 떨어진 면 — `filter_chip`. 묶음(하나 고르기): 붙은 면 — `joined_group`.
-// 목록에서 고른 줄은 면과 글자 굵기로 구분한다.
-// 탭과 목록의 고른 글자는 `selected_label`이다. 고른 칩, 묶음 칸, 켜진 `ButtonKind::On`은 옅은
-// 강조 면에 강조 글자를 굵게 쓴다. 바탕 없이 강조 글자만으로 선택을 나타내지 않는다.
+// 탭과 필터 칩은 테두리와 옅은 면으로 선택을 표시한다.
+// 설정에서 하나만 고르는 묶음은 한 테두리 안에서 선택한 칸의 글자와 면을 반전한다.
 
 pub(crate) fn selected_label(el: Div, theme: &Theme) -> Div {
     el.text_color(theme.colors.text)
@@ -22,13 +19,14 @@ pub(crate) enum Surface {
     Overlay,
 }
 
-/// 누르는 것의 면. 테두리 대신 면으로 누를 수 있음을 보인다.
+/// 눌러서 조작하는 부품의 면.
 #[derive(Clone, Copy)]
 pub(crate) struct Fills<'a> {
     theme: &'a Theme,
     /// 흰 게임 화면까지 합성한 부모 면. 설정 창은 불투명하므로 보정하지 않는다.
     parent: Option<Rgba>,
     pub(crate) rest: Rgba,
+    button: Rgba,
     pub(crate) hover: Rgba,
     pub(crate) selected: Rgba,
     pub(crate) selected_hover: Rgba,
@@ -44,8 +42,9 @@ impl Surface {
             Self::Settings => Fills {
                 theme,
                 parent: None,
-                rest: colors.settings_control,
-                hover: colors.settings_control_hover,
+                rest: colors.settings_inset,
+                button: colors.settings_box,
+                hover: colors.settings_control,
                 selected: colors.settings_selected,
                 selected_hover: colors.settings_selected_hover,
                 danger: colors.danger.alpha(0.14),
@@ -55,7 +54,8 @@ impl Surface {
                 theme,
                 parent: Some(theme.over_white()),
                 rest: theme.tint(colors.text, 0.09),
-                hover: theme.tint(colors.text, 0.13),
+                button: clear(colors),
+                hover: theme.tint(colors.accent, 0.08),
                 selected: theme.tint(colors.accent, selected),
                 selected_hover: theme.tint(colors.accent, selected + 0.06),
                 danger: theme.tint(colors.danger, 0.18),
@@ -64,10 +64,10 @@ impl Surface {
         }
     }
 
-    fn chip_height(self) -> f32 {
+    fn selected_border(self, theme: &Theme) -> Rgba {
         match self {
-            Self::Settings => SETTINGS_CONTROL_HEIGHT,
-            Self::Overlay => CHIP_HEIGHT,
+            Self::Settings => theme.colors.focus_border,
+            Self::Overlay => theme.colors.accent,
         }
     }
 }
@@ -154,29 +154,39 @@ pub(crate) fn select_box(
     theme: &Theme,
     scale: f32,
 ) -> Div {
-    let look = ButtonKind::Normal.look(Surface::Settings.fills(theme));
-    look.apply(
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(theme.px(8., scale))
-            .w(theme.px(200., scale))
-            .h(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
-            .px(theme.px(10., scale))
-            .rounded(theme.radius(Radius::Control, scale)),
-    )
-    .child(div().flex_1().min_w_0().truncate().child(label.into()))
-    .children(open.map(|open| {
-        div()
-            .flex_shrink_0()
-            .text_size(theme.px(TEXT_SUB, scale))
-            .text_color(theme.colors.muted_text)
-            .child(icon(
-                if open { Icon::Collapse } else { Icon::Expand },
-                theme.px(14., scale),
-            ))
-    }))
+    let colors = &theme.colors;
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(theme.px(8., scale))
+        .w(theme.px(SETTINGS_SELECT_WIDTH, scale))
+        .max_w_full()
+        .h(theme.px(SETTINGS_CONTROL_HEIGHT, scale))
+        .pl(theme.px(10., scale))
+        .pr(theme.px(8., scale))
+        .rounded(theme.radius(Radius::Control, scale))
+        .bg(colors.settings_inset)
+        .text_color(colors.text)
+        .border(border_width(scale))
+        .border_color(if open == Some(true) {
+            colors.focus_border
+        } else {
+            colors.line_strong
+        })
+        .cursor_pointer()
+        .hover(|field| field.border_color(colors.focus_border))
+        .child(div().flex_1().min_w_0().truncate().child(label.into()))
+        .children(open.map(|open| {
+            div()
+                .flex_shrink_0()
+                .text_size(theme.px(TEXT_SUB, scale))
+                .text_color(colors.muted_text)
+                .child(icon(
+                    if open { Icon::Collapse } else { Icon::Expand },
+                    theme.px(14., scale),
+                ))
+        }))
 }
 
 /// 입력칸 오른쪽 끝에서 고를 이름의 목록을 여는 화살표.
@@ -220,27 +230,24 @@ pub(crate) fn step_arrow(up: bool, enabled: bool, theme: &Theme, scale: f32) -> 
         ))
 }
 
-/// A tab that is not `enabled` keeps its colors and shows no hover.
-pub(crate) fn tab_look(active: bool, enabled: bool, theme: &Theme) -> Look {
-    if active {
-        Look::new(
-            theme.colors.fill_strong,
-            theme.colors.text,
-            theme.colors.fill_strong,
-            theme.colors.text,
-        )
-    } else {
-        Look::new(
-            clear(&theme.colors),
-            theme.colors.muted_text,
-            theme.colors.fill_strong,
-            theme.colors.text,
-        )
-    }
-    .enabled(enabled)
+pub(crate) fn ledger_tab(
+    label: impl Into<SharedString>,
+    active: bool,
+    enabled: bool,
+    theme: &Theme,
+    scale: f32,
+) -> Div {
+    filter_chip_content(
+        div().min_w_0().truncate().child(label.into()),
+        ChipState::on(active),
+        enabled,
+        Surface::Overlay,
+        theme,
+        scale,
+    )
 }
 
-pub(crate) fn ledger_tab(
+pub(crate) fn settings_tab(
     label: impl Into<SharedString>,
     active: bool,
     enabled: bool,
@@ -263,25 +270,14 @@ pub(crate) fn ledger_tab_content(
     theme: &Theme,
     scale: f32,
 ) -> Div {
-    let tab = div()
-        .flex()
-        .items_center()
-        .justify_center()
-        .flex_shrink_0()
-        .h(theme.px(24., scale))
-        .px(theme.px(10., scale))
-        .rounded(theme.radius(Radius::Control, scale))
-        .text_size(theme.px(TEXT_SUB, scale))
-        // 이름을 자르는 칸이 줄 높이까지만 그리므로, 더 낮으면 `g`의 꼬리가 잘린다.
-        .line_height(theme.px(18., scale))
-        .child(content);
-    tab_look(active, enabled, theme)
-        .apply(tab)
-        .when(active, |tab| {
-            selected_label(tab, theme)
-                .border_b(px(2., scale))
-                .border_color(theme.colors.accent)
-        })
+    filter_chip_content(
+        content,
+        ChipState::on(active),
+        enabled,
+        Surface::Settings,
+        theme,
+        scale,
+    )
 }
 
 /// 늘릴 수 있는 탭 목록의 끝에 놓는 `+`(R4).
@@ -363,32 +359,40 @@ impl ChipState {
     }
 }
 
-/// A chip that is not `enabled` keeps its colors and shows no hover.
-pub(crate) fn chip_look(state: ChipState, enabled: bool, fills: Fills<'_>) -> Look {
+/// 비활성 필터도 현재 상태는 유지한다.
+fn chip_look(state: ChipState, enabled: bool, fills: Fills<'_>) -> Look {
     let colors = &fills.theme.colors;
     match state {
-        ChipState::On => Look::new(
-            fills.selected,
-            colors.accent_text,
-            fills.selected_hover,
-            colors.accent_text,
-        ),
-        ChipState::Off => Look::new(fills.rest, colors.muted_text, fills.hover, colors.text),
+        ChipState::On => ButtonKind::On.look(fills),
+        ChipState::Off => {
+            Look::new(clear(colors), colors.muted_text, fills.hover, colors.text).over(fills)
+        }
         ChipState::Excluded => Look::new(
             fills.danger,
             colors.danger_text,
             fills.danger_hover,
             colors.danger_text,
-        ),
+        )
+        .over(fills),
     }
     .enabled(enabled)
-    .over(fills)
 }
 
-fn chip_box(
-    label: SharedString,
+pub(crate) fn filter_chip(
+    label: impl Into<SharedString>,
     state: ChipState,
-    look: Look,
+    enabled: bool,
+    surface: Surface,
+    theme: &Theme,
+    scale: f32,
+) -> Div {
+    filter_chip_content(label.into(), state, enabled, surface, theme, scale)
+}
+
+pub(crate) fn filter_chip_content(
+    content: impl IntoElement,
+    state: ChipState,
+    enabled: bool,
     surface: Surface,
     theme: &Theme,
     scale: f32,
@@ -398,49 +402,47 @@ fn chip_box(
         .items_center()
         .justify_center()
         .flex_shrink_0()
-        .h(theme.px(surface.chip_height(), scale))
-        .px(theme.px(9., scale))
+        .h(theme.px(CHIP_HEIGHT, scale))
+        .px(theme.px(BUTTON_PADDING_X, scale))
+        .gap(theme.px(5., scale))
+        .rounded(theme.radius(Radius::Control, scale))
+        .border(border_width(scale))
+        .border_color(match state {
+            ChipState::Off => theme.colors.line_strong,
+            ChipState::On => surface.selected_border(theme),
+            ChipState::Excluded => theme.colors.danger_border,
+        })
+        .text_size(theme.px(TEXT_SUB, scale))
+        // 이름을 자르는 칸은 줄 높이까지만 그리므로 더 낮으면 g의 꼬리가 잘린다.
+        .line_height(theme.px(18., scale))
         .when(surface == Surface::Overlay, |chip| {
-            chip.text_size(theme.px(TEXT_SUB, scale))
-                .line_height(theme.px(14., scale))
+            chip.font_weight(FontWeight::MEDIUM)
         })
         .whitespace_nowrap()
-        .when(state == ChipState::On, |chip| {
-            chip.font_weight(FontWeight::SEMIBOLD)
-        })
         .when(state == ChipState::Excluded, |chip| {
-            chip.gap(theme.px(3., scale))
-                .child(icon(Icon::Minus, theme.px(12., scale)))
+            chip.child(icon(Icon::Minus, theme.px(12., scale)))
         })
-        .child(label);
-    look.apply(chip)
+        .child(content);
+    chip_look(state, enabled, surface.fills(theme)).apply(chip)
 }
 
-/// 여럿을 고르는 떨어진 칩.
-pub(crate) fn filter_chip(
-    label: impl Into<SharedString>,
-    state: ChipState,
-    enabled: bool,
-    surface: Surface,
-    theme: &Theme,
-    scale: f32,
-) -> Div {
-    let look = chip_look(state, enabled, surface.fills(theme));
-    chip_box(label.into(), state, look, surface, theme, scale)
-        .rounded(theme.radius(Radius::Control, scale))
-}
-
-/// 하나만 고르는 묶음의 면(R4).
 pub(crate) fn joined_group(surface: Surface, theme: &Theme, scale: f32) -> Div {
-    div()
+    let group = div()
         .flex()
         .flex_wrap()
         .flex_shrink_0()
         .items_center()
-        .max_w_full()
-        .rounded(theme.radius(Radius::Control, scale))
-        .bg(surface.fills(theme).rest)
-        .overflow_hidden()
+        .max_w_full();
+    match surface {
+        Surface::Settings => group
+            .p(theme.px(2., scale))
+            .rounded(theme.radius(Radius::Control, scale))
+            .border(border_width(scale))
+            .border_color(theme.colors.line_strong)
+            .bg(theme.colors.settings_inset)
+            .overflow_hidden(),
+        Surface::Overlay => group.gap(theme.px(5., scale)),
+    }
 }
 
 pub(crate) fn joined_cell(
@@ -451,47 +453,38 @@ pub(crate) fn joined_cell(
     theme: &Theme,
     scale: f32,
 ) -> Div {
-    let look = joined_look(selected, enabled, surface.fills(theme));
-    chip_box(
-        label.into(),
-        ChipState::on(selected),
-        look,
-        surface,
-        theme,
-        scale,
-    )
-    .rounded(theme.radius(Radius::Control, scale))
+    if surface == Surface::Overlay {
+        return filter_chip(
+            label,
+            ChipState::on(selected),
+            enabled,
+            surface,
+            theme,
+            scale,
+        );
+    }
+    let cell = div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_shrink_0()
+        .h(theme.px(24., scale))
+        .px(theme.px(10., scale))
+        .rounded(theme.radius(Radius::Key, scale))
+        .whitespace_nowrap()
+        .when(selected, |cell| cell.font_weight(FontWeight::SEMIBOLD))
+        .child(label.into());
+    joined_look(selected, enabled, surface.fills(theme)).apply(cell)
 }
 
-pub(crate) fn preset_cell(label: &'static str, selected: bool, theme: &Theme, scale: f32) -> Div {
-    let colors = &theme.colors;
-    let look = if selected {
-        Look::new(
-            colors.accent,
-            colors.on_accent,
-            colors.accent,
-            colors.on_accent,
-        )
+fn joined_look(selected: bool, enabled: bool, fills: Fills<'_>) -> Look {
+    let colors = &fills.theme.colors;
+    if selected {
+        ButtonKind::Primary.look(fills)
     } else {
         Look::new(clear(colors), colors.muted_text, clear(colors), colors.text)
-    };
-    chip_box(
-        label.into(),
-        ChipState::on(selected),
-        look,
-        Surface::Settings,
-        theme,
-        scale,
-    )
-    .h(theme.px(24., scale))
-    .px(theme.px(10., scale))
-    .rounded(theme.radius(Radius::Key, scale))
-}
-
-fn joined_look(selected: bool, enabled: bool, mut fills: Fills<'_>) -> Look {
-    fills.parent = fills.parent.map(|parent| parent.blend(fills.rest));
-    fills.rest = clear(&fills.theme.colors);
-    chip_look(ChipState::on(selected), enabled, fills)
+    }
+    .enabled(enabled)
 }
 
 /// 버튼 종류. 같은 뜻의 버튼은 어느 창에서나 같은 종류를 쓴다.
@@ -507,11 +500,11 @@ fn joined_look(selected: bool, enabled: bool, mut fills: Fills<'_>) -> Look {
 /// - 오버레이 닫기: `overlay_panel`의 `OverlayTitleBar`가 머리줄 오른쪽 끝에 둔다.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ButtonKind {
-    /// Everyday action: gray fill.
+    /// 기본 동작. 설정에서는 카드색, 오버레이에서는 투명한 바탕이다.
     Normal,
     /// The one confirming action of a window: accent fill.
     Primary,
-    /// A toggle that is on right now: tinted fill, bold accent text.
+    /// 켜진 토글. 강조 테두리와 옅은 강조 면을 쓴다.
     On,
     /// Cancel, close or move, nothing erased: text only.
     Quiet,
@@ -537,42 +530,60 @@ impl ButtonKind {
         !matches!(self, Self::Disabled | Self::Inert)
     }
 
-    pub(super) fn bold(self) -> bool {
-        matches!(self, Self::Primary | Self::On)
+    pub(super) fn border(self, surface: Surface, theme: &Theme) -> Option<Rgba> {
+        match self {
+            Self::Normal | Self::Danger => Some(theme.colors.line_strong),
+            Self::Disabled => Some(match surface {
+                Surface::Settings => theme.colors.line,
+                // 밝은 게임 위에서는 대비 보정으로 글자색이 비슷해져도 테두리로 구분한다.
+                // 투명한 선을 남겨 활성 상태와 같은 공간을 차지한다.
+                Surface::Overlay => clear(&theme.colors),
+            }),
+            Self::Primary => Some(theme.colors.accent),
+            Self::On => Some(surface.selected_border(theme)),
+            Self::Quiet | Self::Inert => None,
+        }
     }
 
     pub(crate) fn look(self, fills: Fills<'_>) -> Look {
         let colors = &fills.theme.colors;
         match self {
-            Self::Normal => Look::new(fills.rest, colors.text, fills.hover, colors.text),
+            Self::Normal => Look::new(fills.button, colors.muted_text, fills.hover, colors.text),
             // 밝은 면 위의 반전 글자에는 어두운 면용 보정을 적용하지 않는다.
             Self::Primary => {
                 return Look::new(
                     colors.accent,
                     colors.on_accent,
-                    colors.accent.blend(color(0xFFFFFF).alpha(0.12)),
+                    colors.accent,
                     colors.on_accent,
                 );
             }
             Self::On => Look::new(
                 fills.selected,
-                colors.accent_text,
+                colors.text,
                 fills.selected_hover,
-                colors.accent_text,
+                colors.text,
             ),
             Self::Quiet => Look::new(clear(colors), colors.text, fills.hover, colors.text),
             Self::Danger => Look::new(
-                fills.rest,
+                fills.button,
                 colors.danger_text,
-                fills.hover,
+                // 오버레이의 초기화 단추는 길게 누르는 동안만 진행 면을 그린다.
+                if fills.parent.is_some() {
+                    fills.button
+                } else {
+                    fills.hover
+                },
                 colors.danger_text,
             ),
             Self::Disabled => {
                 let bg = Rgba {
-                    a: fills.rest.a * 0.55,
-                    ..fills.rest
+                    a: fills.button.a * 0.55,
+                    ..fills.button
                 };
-                Look::new(bg, colors.muted_text, bg, colors.muted_text)
+                // 글자를 불투명하게 유지해야 아래의 대비 보정이 흰 게임 화면에서도 유효하다.
+                let text = colors.muted_text.blend(colors.background.alpha(0.14));
+                Look::new(bg, text, bg, text)
             }
             Self::Inert => Look::new(
                 clear(colors),
@@ -589,6 +600,9 @@ impl ButtonKind {
 pub fn button(label: impl Into<SharedString>, kind: ButtonKind, theme: &Theme, scale: f32) -> Div {
     let look = kind.look(Surface::Overlay.fills(theme));
     styled_button(label, kind, look, theme, scale)
+        .when_some(kind.border(Surface::Overlay, theme), |button, color| {
+            button.border(border_width(scale)).border_color(color)
+        })
 }
 
 fn tile_look(kind: ButtonKind, theme: &Theme) -> Look {
@@ -600,20 +614,14 @@ fn tile_look(kind: ButtonKind, theme: &Theme) -> Look {
     } else {
         fills.rest.a
     };
-    fills.rest = theme.background();
+    fills.button = theme.background();
     fills.hover.a = alpha;
     fills.selected.a = alpha;
     fills.selected_hover.a = alpha;
-    let mut look = kind.look(fills);
-    if kind == ButtonKind::On
-        && let Some(hover) = &mut look.hover
-    {
-        hover.text = theme.fg_on(hover.bg, theme.colors.text);
-    }
-    look
+    kind.look(fills)
 }
 
-/// 패널 없이 게임 화면 위에 바로 서는 버튼. 그래서 이것만 테두리를 남긴다(R2).
+/// 패널 없이 게임 화면 위에 바로 서는 버튼.
 pub fn tile_button(
     label: impl Into<SharedString>,
     kind: ButtonKind,
@@ -647,9 +655,15 @@ fn styled_button(
         .justify_center()
         .flex_shrink_0()
         .h(theme.px(BUTTON_HEIGHT, scale))
-        .px(theme.px(12., scale))
+        .px(theme.px(BUTTON_PADDING_X, scale))
         .rounded(theme.radius(Radius::Control, scale))
-        .when(kind.bold(), |b| b.font_weight(FontWeight::BOLD))
+        .text_size(theme.px(TEXT_SUB, scale))
+        .font_weight(if kind == ButtonKind::Primary {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::MEDIUM
+        })
+        .whitespace_nowrap()
         .child(label.into());
     look.apply(el)
 }
@@ -682,13 +696,12 @@ pub fn keycap(label: impl Into<SharedString>, theme: &Theme, scale: f32) -> Div 
         .items_center()
         .justify_center()
         .flex_shrink_0()
-        .h(theme.px(22., scale))
-        .min_w(theme.px(24., scale))
+        .h(theme.px(20., scale))
+        .min_w(theme.px(20., scale))
         .px(theme.px(6., scale))
         .rounded(theme.radius(Radius::Key, scale))
         .bg(theme.colors.settings_key_background)
         .border(border_width(scale))
-        .border_b(px(BORDER_WIDTH * 2., scale))
         .border_color(theme.colors.settings_key_border)
         .text_size(theme.px(TEXT_SUB, scale))
         .line_height(theme.px(14., scale))
@@ -697,61 +710,18 @@ pub fn keycap(label: impl Into<SharedString>, theme: &Theme, scale: f32) -> Div 
         .child(label.into())
 }
 
-pub(crate) fn keycap_sm(label: impl Into<SharedString>, theme: &Theme, scale: f32) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .justify_center()
-        .flex_shrink_0()
-        .h(theme.px(18., scale))
-        .min_w(theme.px(20., scale))
-        .px(theme.px(5., scale))
-        .rounded(theme.radius(Radius::Key, scale))
-        .bg(theme.colors.settings_key_background)
-        .border(border_width(scale))
-        .border_b(px(BORDER_WIDTH * 2., scale))
-        .border_color(theme.colors.settings_key_border)
-        .text_size(theme.px(TEXT_SUB, scale))
-        .line_height(theme.px(12., scale))
-        .text_color(theme.colors.text)
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(label.into())
-}
-
-pub(crate) fn key_combo(label: &str, small: bool, theme: &Theme, scale: f32) -> Div {
+pub(crate) fn key_combo(label: &str, theme: &Theme, scale: f32) -> Div {
     let mut row = div()
         .flex()
         .flex_shrink_0()
         .items_center()
         .gap(theme.px(4., scale));
-    let parts: Vec<&str> = if label.trim() == "+" {
-        vec!["+"]
-    } else {
-        label
-            .split('+')
-            .map(str::trim)
-            .filter(|part| !part.is_empty())
-            .collect()
-    };
-    if parts.is_empty() {
-        return row;
+    if label.trim() == "+" {
+        return row.child(keycap("+", theme, scale));
     }
-    for (index, part) in parts.into_iter().enumerate() {
-        if index > 0 {
-            row = row.child(
-                div()
-                    .flex_shrink_0()
-                    .text_size(theme.px(TEXT_SUB, scale))
-                    .text_color(theme.colors.muted_text)
-                    .child("+"),
-            );
-        }
-        let cap = if small {
-            keycap_sm(part.to_string(), theme, scale)
-        } else {
-            keycap(part.to_string(), theme, scale)
-        };
-        row = row.child(cap);
+    for part in label.split('+').map(str::trim).filter(|s| !s.is_empty()) {
+        let cap = keycap(part.to_string(), theme, scale);
+        row = row.child(cap.debug_selector(|| format!("keycap:{label}:{part}")));
     }
     row
 }
@@ -838,9 +808,11 @@ mod tests {
         for state in [ChipState::Off, ChipState::On, ChipState::Excluded] {
             check_look(chip_look(state, true, fills), parent);
         }
-        for selected in [false, true] {
-            check_look(joined_look(selected, true, fills), over(fills.rest, parent));
-            check_look(tab_look(selected, true, theme), parent);
+        // 탭과 오버레이 묶음은 위의 칩과 같은 색을 쓴다.
+        if surface == Surface::Settings {
+            for selected in [false, true] {
+                check_look(joined_look(selected, true, fills), over(fills.rest, parent));
+            }
         }
         if surface == Surface::Overlay {
             for active in [false, true] {
@@ -918,6 +890,62 @@ mod tests {
     }
 
     #[test]
+    fn align_danger_hover_raises_settings_buttons_and_keeps_overlay_holds_clear() {
+        let theme = theme(100);
+        let settings = ButtonKind::Danger.look(Surface::Settings.fills(&theme));
+        let hover = settings.hover.unwrap();
+        assert_eq!(hover.bg, theme.colors.settings_control);
+        assert_ne!(hover.bg, settings.rest.bg);
+        assert_eq!(hover.text, theme.colors.danger_text);
+        let overlay = ButtonKind::Danger.look(Surface::Overlay.fills(&theme));
+        assert_eq!(overlay.hover.unwrap().bg.a, 0.);
+    }
+
+    #[test]
+    fn align_disabled_buttons_stay_readable_and_distinct_from_normal() {
+        use exile_core::settings::{DisplaySettings, ThemePreset};
+
+        let check = |surface: Surface, theme: &Theme| {
+            let fills = surface.fills(theme);
+            let parent = fills.parent.unwrap_or(theme.colors.settings_box);
+            let normal = ButtonKind::Normal.look(fills).rest;
+            let disabled = ButtonKind::Normal.enabled(false);
+            let look = disabled.look(fills);
+            assert!(look.hover.is_none());
+            let ratio = |paint: Paint| contrast(paint.text, over(paint.bg, parent));
+            let context = (surface, theme.preset, theme.overlay_opacity);
+            assert!(ratio(look.rest) >= 4.5, "{context:?}: {look:?}");
+            if surface == Surface::Settings || theme.overlay_opacity >= 88 {
+                assert_eq!(normal.text, theme.colors.muted_text);
+                assert!(
+                    ratio(look.rest) < ratio(normal),
+                    "{context:?}: {normal:?} vs {look:?}"
+                );
+            } else if ratio(look.rest) >= ratio(normal) {
+                assert!(
+                    disabled
+                        .border(surface, theme)
+                        .is_none_or(|color| color.a == 0.),
+                    "{context:?}"
+                );
+            }
+        };
+        for preset in ThemePreset::ALL {
+            let theme = Theme::new(
+                FONT_FAMILY.into(),
+                &DisplaySettings {
+                    theme_preset: preset,
+                    ..Default::default()
+                },
+            );
+            check(Surface::Settings, &theme);
+            for opacity in 60..=100 {
+                check(Surface::Overlay, &theme.for_game(opacity));
+            }
+        }
+    }
+
+    #[test]
     fn quiet_and_inert_are_distinct_before_hover() {
         use exile_core::settings::{DisplaySettings, OverlayKind, ThemePreset};
 
@@ -927,7 +955,7 @@ mod tests {
                 let paint = kind.look(fills).rest;
                 let base = fills.parent.unwrap_or(theme.colors.settings_box);
                 let bg = paint_8bit(paint.bg, base);
-                (bg, paint_8bit(paint.text, bg), kind.bold())
+                (bg, paint_8bit(paint.text, bg))
             };
             assert_ne!(
                 appearance(ButtonKind::Quiet),
@@ -1006,29 +1034,95 @@ mod tests {
     }
 
     #[test]
-    fn joined_cells_follow_the_group_corners() {
+    fn align_select_box_keeps_its_size_and_marks_open_state() {
         let theme = theme(100);
-        for surface in [Surface::Settings, Surface::Overlay] {
-            let mut group = joined_group(surface, &theme, 1.);
-            for selected in [false, true] {
-                let mut cell = joined_cell("A", selected, true, surface, &theme, 1.);
-                assert_eq!(cell.style().corner_radii, group.style().corner_radii);
+        for open in [false, true] {
+            let mut field = select_box("A", Some(open), &theme, 1.);
+            let mut expected = div().w(theme.px(250., 1.)).h(theme.px(28., 1.));
+            assert_eq!(field.style().size, expected.style().size);
+            assert_eq!(
+                field.style().background,
+                Some(theme.colors.settings_inset.into())
+            );
+            let border = if open {
+                theme.colors.focus_border
+            } else {
+                theme.colors.line_strong
+            };
+            assert_eq!(field.style().border_color, Some(border.into()));
+        }
+    }
+
+    #[test]
+    fn align_overlay_controls_and_filter_chips_have_one_physical_pixel_frames() {
+        let theme = theme(100);
+        for scale in [1., 1.5] {
+            let mut expected = div().border(px(1., scale)).h(theme.px(26., scale));
+            for mut control in [
+                button("A", ButtonKind::Normal, &theme, scale),
+                button("A", ButtonKind::Danger, &theme, scale),
+                ledger_tab("A", true, true, &theme, scale),
+                filter_chip("A", ChipState::Off, true, Surface::Overlay, &theme, scale),
+                filter_chip("A", ChipState::On, true, Surface::Settings, &theme, scale),
+            ] {
+                assert_eq!(
+                    control.style().border_widths,
+                    expected.style().border_widths
+                );
+                assert_eq!(control.style().size.height, expected.style().size.height);
             }
         }
     }
 
     #[test]
-    fn a_control_is_filled_and_gets_lighter_under_the_pointer() {
+    fn align_settings_segments_share_one_inset_and_invert_the_selected_label() {
+        let theme = theme(100);
+        let mut group = joined_group(Surface::Settings, &theme, 1.);
+        let mut expected = div().p(theme.px(2., 1.)).border(px(1., 1.));
+        assert_eq!(group.style().padding, expected.style().padding);
+        assert_eq!(group.style().border_widths, expected.style().border_widths);
+        assert_eq!(
+            group.style().background,
+            Some(theme.colors.settings_inset.into())
+        );
+        let selected = joined_look(true, true, Surface::Settings.fills(&theme));
+        assert_eq!(selected.rest.bg, theme.colors.accent);
+        assert_eq!(selected.rest.text, theme.colors.on_accent);
+    }
+
+    #[test]
+    fn joined_cells_fit_inside_the_settings_frame_and_stand_alone_on_overlays() {
+        let theme = theme(100);
+        for (surface, radius) in [
+            (Surface::Settings, Radius::Key),
+            (Surface::Overlay, Radius::Control),
+        ] {
+            let mut expected = div().rounded(theme.radius(radius, 1.));
+            for selected in [false, true] {
+                let mut cell = joined_cell("A", selected, true, surface, &theme, 1.);
+                assert_eq!(cell.style().corner_radii, expected.style().corner_radii);
+                assert_eq!(
+                    cell.style().border_color.is_some(),
+                    surface == Surface::Overlay
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn normal_controls_and_chips_get_lighter_under_the_pointer() {
         let theme = theme(60);
         for surface in [Surface::Settings, Surface::Overlay] {
             let fills = surface.fills(&theme);
-            for look in [
-                ButtonKind::Normal.look(fills),
-                chip_look(ChipState::Off, true, fills),
-                chip_look(ChipState::On, true, fills),
-            ] {
+            let normal = ButtonKind::Normal.look(fills);
+            let off = chip_look(ChipState::Off, true, fills);
+            let on = chip_look(ChipState::On, true, fills);
+            assert_eq!(normal.rest.bg.a > 0., surface == Surface::Settings);
+            assert_eq!(off.rest.bg.a, 0.);
+            assert!(on.rest.bg.a > 0.);
+            for look in [normal, off, on] {
                 let hover = look.hover.expect("an enabled control responds");
-                assert!(look.rest.bg.a > 0., "{surface:?}");
+                assert!(hover.bg.a > 0., "{surface:?}");
                 assert!(
                     over(hover.bg, theme.colors.background).g
                         > over(look.rest.bg, theme.colors.background).g,
@@ -1063,10 +1157,10 @@ mod tests {
             assert_eq!(disabled.hover, None, "{state:?}");
         }
         for active in [false, true] {
-            let disabled = tab_look(active, false, &theme);
+            let disabled = joined_look(active, false, fills);
             assert_eq!(
                 disabled.rest,
-                tab_look(active, true, &theme).rest,
+                joined_look(active, true, fills).rest,
                 "{active}"
             );
             assert_eq!(disabled.hover, None, "{active}");
@@ -1074,25 +1168,30 @@ mod tests {
     }
 
     #[test]
-    fn tab_look_hover_background_is_visible() {
+    fn tabs_show_the_selected_border_for_their_surface() {
         let theme = theme(100);
-        for active in [false, true] {
-            let hover = tab_look(active, true, &theme)
-                .hover
-                .expect("enabled tab must have hover paint");
-            assert!(
-                hover.bg.a > 0.,
-                "tab_look(active={active}) hover bg alpha must be > 0, got {}",
-                hover.bg.a
+        for enabled in [true, false] {
+            let mut overlay = ledger_tab("A", true, enabled, &theme, 1.);
+            let mut settings = settings_tab("A", true, enabled, &theme, 1.);
+            assert_eq!(
+                overlay.style().border_color,
+                Some(theme.colors.accent.into())
+            );
+            assert_eq!(
+                settings.style().border_color,
+                Some(theme.colors.focus_border.into())
             );
         }
     }
 
     #[test]
-    fn a_button_that_is_on_reads_as_strongly_as_a_selected_row() {
+    fn toggling_an_overlay_button_changes_the_frame_without_changing_weight() {
         let theme = theme(100);
         let mut on = button("켜짐", ButtonKind::On, &theme, 1.);
-        assert_eq!(on.style().text.font_weight, Some(FontWeight::BOLD));
+        let mut off = button("꺼짐", ButtonKind::Normal, &theme, 1.);
+        assert_eq!(on.style().text.font_weight, Some(FontWeight::MEDIUM));
+        assert_eq!(on.style().text.font_weight, off.style().text.font_weight);
+        assert_ne!(on.style().border_color, off.style().border_color);
     }
 
     #[test]

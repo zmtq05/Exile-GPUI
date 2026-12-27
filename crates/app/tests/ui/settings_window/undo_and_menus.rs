@@ -166,6 +166,7 @@ fn a_deleted_window_row_returns_with_its_values() {
     live.ui.overlay_opacities.set(Guide, Some(80));
     live.ui.overlay_opacities.set(Lab, Some(70));
     let (mut opened, _dir) = open(live.clone());
+    opened.open_section("windows");
     let below = "settings-window-lab";
     let place = opened.cx.debug_bounds(below).unwrap();
     let row = opened.cx.debug_bounds("settings-window-guide").unwrap();

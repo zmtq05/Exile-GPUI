@@ -49,17 +49,12 @@ pub(super) use self::{
 
 type PathField = (SettingKey, &'static str, Option<&'static str>);
 const GUIDE_PATH: PathField = (GuideDir, "사용자 가이드 폴더", Some("자동"));
-const CLIENT_PATHS: [PathField; 3] = [
-    (LogFile, "로그 파일", Some("자동")),
+const PACK_PATH: PathField = (DatapackDir, "데이터 팩", Some("자동"));
+const CLIENT_PATHS: [PathField; 2] = [
     (GameDir, "게임 폴더", Some("자동")),
-    (DatapackDir, "데이터 팩", Some("자동")),
+    (LogFile, "로그 파일", Some("자동")),
 ];
-const PATHS: [PathField; 4] = [
-    CLIENT_PATHS[0],
-    CLIENT_PATHS[1],
-    CLIENT_PATHS[2],
-    GUIDE_PATH,
-];
+const PATHS: [PathField; 4] = [PACK_PATH, GUIDE_PATH, CLIENT_PATHS[0], CLIENT_PATHS[1]];
 const GAME_EXE_NAMES_LABEL: &str = "실행 파일";
 
 struct NumberField {
@@ -303,7 +298,10 @@ impl SettingsWindow {
             SettingsSection::Anoints => Some(AnointsEnabled),
             SettingsSection::ChatMacros => Some(ChatMacrosEnabled),
             SettingsSection::SearchStrings => Some(SearchStringsEnabled),
-            SettingsSection::General | SettingsSection::Hotkeys | SettingsSection::Advanced => None,
+            SettingsSection::General
+            | SettingsSection::Hotkeys
+            | SettingsSection::Advanced
+            | SettingsSection::Windows => None,
         }
     }
 
@@ -321,9 +319,10 @@ impl SettingsWindow {
             SettingsSection::Anoints => !self.feature_on(Feature::Anoints),
             SettingsSection::ChatMacros => !self.feature_on(Feature::ChatMacros),
             SettingsSection::SearchStrings => !self.feature_on(Feature::SearchStrings),
-            SettingsSection::General | SettingsSection::Hotkeys | SettingsSection::Advanced => {
-                false
-            }
+            SettingsSection::General
+            | SettingsSection::Hotkeys
+            | SettingsSection::Advanced
+            | SettingsSection::Windows => false,
         }
     }
 
@@ -336,6 +335,21 @@ impl SettingsWindow {
     ) -> Div {
         setting_label(label, help, theme, scale)
     }
+}
+
+pub(in crate::ui) fn plain_setting_label(label: &'static str, help: Option<&'static str>) -> Div {
+    div()
+        .flex()
+        .min_w_0()
+        .child(
+            div()
+                .id(label)
+                .child(label)
+                .when_some(help, |label_view, help| {
+                    with_help(label_view, help)
+                        .debug_selector(move || format!("settings-help-{label}"))
+                }),
+        )
 }
 
 pub(in crate::ui) fn setting_label(

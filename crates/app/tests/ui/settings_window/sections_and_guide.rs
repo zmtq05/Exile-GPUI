@@ -639,7 +639,7 @@ fn mixed_button_navigation_preserves_the_character_condition_draft() {
         opened.cx.update(|window, _| {
             let center = center.scale(window.scale_factor());
             let selected = gpui::Background::from(
-                exile_app::ui::theme::Palette::of(Default::default()).settings_selected,
+                exile_app::ui::theme::Palette::of(Default::default()).accent,
             );
             window
                 .painted_quads()
@@ -2370,6 +2370,20 @@ fn page_messages_calibration_state_leaves_the_rows_in_place() {
     o.cx.run_until_parked();
     assert!(!o.shows("rune-disconnected"));
     assert_eq!(o.cx.debug_bounds("rune-ocr-auto").unwrap(), row);
+}
+
+#[test]
+fn align_detail_hint_has_the_same_gap_as_other_sections() {
+    let (opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapInfo);
+    let home = opened.cx.debug_bounds("settings-page-home").unwrap();
+    let hint = opened
+        .cx
+        .debug_bounds("settings-how-to-open:여는 방법: 지도 위에서 CapsLock")
+        .unwrap();
+    let gap = opened
+        .cx
+        .update(|window, cx| cx.global::<Theme>().px(14., window.scale_factor()));
+    assert_eq!(hint.top() - home.bottom(), gap);
 }
 
 /// 주 스위치는 이름 없이 화면 제목 줄의 오른쪽 끝에 있다.

@@ -1250,6 +1250,7 @@ impl Render for TextInput {
             .overflow_hidden()
             .when(self.stepper_style, |field| {
                 field
+                    .min_h(theme.px(24., scale))
                     .rounded_none()
                     .px(theme.px(3., scale))
                     .bg(gpui::transparent_black())

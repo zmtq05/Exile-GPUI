@@ -746,7 +746,7 @@ impl SettingsWindow {
                         .debug_selector(move || selector)
                         .child(div().flex_1().min_w_0().truncate().child(label))
                         .children(key.map(|key| {
-                            widgets::key_combo(key, true, theme, scale)
+                            widgets::key_combo(key, theme, scale)
                                 .debug_selector(|| format!("settings-menu-{slug}:{key}"))
                         }))
                         .when(checked, |row| {

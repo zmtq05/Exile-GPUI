@@ -1,6 +1,6 @@
 use gpui::{App, ClickEvent, Div, Window, div, prelude::*, rgba};
 
-use super::{super::theme::*, controls::keycap_sm, interaction::is_press};
+use super::{super::theme::*, controls::keycap, interaction::is_press};
 
 pub(crate) fn modal_frame(
     card: Div,
@@ -51,5 +51,5 @@ pub(crate) fn modal_card(theme: &Theme, scale: f32) -> Div {
 pub(crate) fn with_esc_keycap(button: Div, theme: &Theme, scale: f32) -> Div {
     button
         .gap(theme.px(5., scale))
-        .child(keycap_sm("ESC", theme, scale).text_color(theme.colors.muted_text))
+        .child(keycap("ESC", theme, scale).text_color(theme.colors.muted_text))
 }

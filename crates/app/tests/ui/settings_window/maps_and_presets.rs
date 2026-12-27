@@ -1,6 +1,80 @@
 use super::*;
 
 #[test]
+fn align_window_controls_fit_at_max_font_and_undo_keeps_the_row() {
+    use gpui::{px, size};
+
+    let (mut opened, _dir, _) = open_pending_on(
+        "[ui]\nfont_size = 48\n[ui.overlay_opacities]\nguide = 80\nlab = 70\n",
+        SettingsSection::Windows,
+    );
+    opened.cx.simulate_scale_factor_change(1.);
+    opened.cx.update(|_, cx| {
+        cx.global_mut::<Theme>().font_size = 48;
+        cx.refresh_windows();
+    });
+    for (width, height) in [(1152., 768.), (1366., 768.), (1024., 1080.)] {
+        let viewport = size(px(width), px(height));
+        opened.cx.simulate_resize(viewport);
+        opened.cx.run_until_parked();
+        let [name, smaller, larger, dimmer, brighter, remove] = [
+            "settings-help-액트 가이드",
+            "settings-window-font-size-minus-guide",
+            "settings-window-font-size-plus-guide",
+            "settings-window-opacity-minus-guide",
+            "settings-window-opacity-plus-guide",
+            "settings-window-remove-guide",
+        ]
+        .map(|id| opened.cx.debug_bounds(id).unwrap());
+        for rect in [name, smaller, larger, dimmer, brighter, remove] {
+            assert!(
+                rect.left() >= px(0.)
+                    && rect.right() <= viewport.width
+                    && rect.top() >= px(0.)
+                    && rect.bottom() <= viewport.height,
+                "{width} {rect:?}"
+            );
+        }
+        assert!(
+            name.size.width > px(0.)
+                && name.size.height < px(2. * 48.)
+                && name.right() <= remove.left()
+                && (name.right() <= smaller.left() || name.bottom() <= smaller.top()),
+            "{width} {name:?} {smaller:?}"
+        );
+        assert!(smaller.right() < larger.left() && dimmer.right() < brighter.left());
+        assert!(larger.right() <= dimmer.left() || larger.bottom() <= dimmer.top());
+        assert!(brighter.right() <= remove.left() || remove.bottom() <= brighter.top());
+        let row = opened.cx.debug_bounds("settings-window-guide").unwrap();
+        let below = opened.cx.debug_bounds("settings-window-lab").unwrap();
+        opened.click("settings-window-remove-guide");
+        assert_eq!(
+            opened.cx.debug_bounds("settings-deleted:액트 가이드"),
+            Some(row)
+        );
+        assert_eq!(opened.cx.debug_bounds("settings-window-lab"), Some(below));
+        opened.click("settings-undo");
+        assert_eq!(opened.cx.debug_bounds("settings-window-guide"), Some(row));
+    }
+}
+
+#[test]
+fn align_window_overrides_open_from_game_and_return_to_home() {
+    let (mut opened, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
+    assert!(
+        !opened.shows("settings-window-add"),
+        "홈에 창별 편집기가 표시됨"
+    );
+    opened.open_section("windows");
+    assert!(opened.shows("settings-window-add"));
+    assert!(!opened.shows("settings-home-tiles"));
+    opened.cx.simulate_keystrokes("escape");
+    assert!(opened.shows("settings-home-tiles"));
+    assert!(opened.shows("settings-section-windows"));
+    assert!(!opened.shows("settings-window-add"));
+}
+
+#[test]
 fn map_tracker_display_and_tracking_toggles_save() {
     let (mut opened, _dir, path) =
         open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapTracker);
@@ -631,7 +705,7 @@ fn map_info_threshold_error_sits_beside_its_own_input() {
     ] {
         let (mut opened, _dir, _) =
             open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapInfo);
-        let below = opened.cx.debug_bounds("settings-map_info_recall").unwrap();
+        let below = opened.cx.debug_bounds("section-title:모드 위험도").unwrap();
         settings_edit_input(&mut opened, key)
             .update(opened.cx, |input, cx| input.set_text("1000", cx));
         opened.cx.run_until_parked();
@@ -641,7 +715,7 @@ fn map_info_threshold_error_sits_beside_its_own_input() {
         assert!(error.right() <= input.left(), "{field}");
         assert!(error.top() <= input.center().y && input.center().y <= error.bottom());
         assert_eq!(
-            opened.cx.debug_bounds("settings-map_info_recall").unwrap(),
+            opened.cx.debug_bounds("section-title:모드 위험도").unwrap(),
             below
         );
     }
@@ -668,7 +742,7 @@ fn a_zero_threshold_reads_as_off_until_it_is_edited() {
 }
 
 #[test]
-fn mod_danger_comes_first_and_the_page_scrolls_as_one() {
+fn map_shortcut_and_thresholds_precede_danger_and_the_page_scrolls_as_one() {
     let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapInfo);
     let (width, height) = SettingsWindow::content_size(14);
     let scale = opened.cx.update(|window, _| window.scale_factor());
@@ -689,10 +763,11 @@ fn mod_danger_comes_first_and_the_page_scrolls_as_one() {
     assert!(visible >= 8, "only {visible} mods are visible");
 
     let order = [
+        "section-title:단축키",
+        "settings-map_info_recall",
+        "section-title:기준",
         "section-title:모드 위험도",
         MAP_MOD_PHYS,
-        "section-title:최소 수치",
-        "section-title:마지막 맵 다시 보기",
     ];
     let tops = |opened: &mut Opened| order.map(|id| opened.cx.debug_bounds(id).unwrap().top());
     let before = tops(&mut opened);
@@ -706,6 +781,22 @@ fn mod_danger_comes_first_and_the_page_scrolls_as_one() {
     });
     opened.cx.run_until_parked();
     assert_eq!(tops(&mut opened), before.map(|top| top - gpui::px(60.)));
+}
+
+#[test]
+fn align_map_threshold_off_uses_the_same_surface_as_the_stepper() {
+    let (opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapInfo);
+    let off = opened.cx.debug_bounds("settings-min_quantity-off").unwrap();
+    opened.cx.update(|window, cx| {
+        let off = off.scale(window.scale_factor());
+        let inset = gpui::Background::from(cx.global::<Theme>().colors.settings_inset);
+        assert!(
+            window
+                .painted_quads()
+                .iter()
+                .any(|quad| { quad.bounds == off && quad.background == inset })
+        );
+    });
 }
 
 #[test]

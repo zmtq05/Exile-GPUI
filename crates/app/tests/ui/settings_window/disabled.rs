@@ -75,7 +75,7 @@ fn main_switch_blocks_input_but_still_turns_back_on() {
                 open_pending_on("[map_events]\nenabled = true\ngraftblood = true\n", section)
             }
             Guide | MapInfo | MapTracker | CheatSheets | ChatMacros | Anoints | Memo | Alarm
-            | General | Hotkeys | Advanced | SearchStrings => {
+            | General | Hotkeys | Advanced | Windows | SearchStrings => {
                 open_pending_on(DEFAULT_SETTINGS_TOML, section)
             }
         };

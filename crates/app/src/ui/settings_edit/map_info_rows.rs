@@ -9,7 +9,7 @@ use super::{
     super::{SettingsWindow, context_menu::MenuTarget},
     PresetKind, SettingsSection,
 };
-use crate::copy::{feature, status};
+use crate::copy::status;
 use crate::ui::{
     theme::{self, Theme},
     widgets::{self, Disable as _, HintInput, MousePart},
@@ -32,14 +32,9 @@ impl SettingsWindow {
                 self.field_row(field.key, Some(field.label), control, scale, cx)
             });
         let sections = [
+            widgets::settings_key_section("단축키", [self.map_recall_row(scale, cx)], theme, scale),
+            widgets::settings_card_section("기준", thresholds, theme, scale),
             self.preset_card(PresetKind::MapMods, self.map_mod_rows(scale, cx), scale, cx),
-            widgets::settings_section("최소 수치", thresholds, theme, scale),
-            widgets::settings_section(
-                feature::MAP_RECALL,
-                [self.map_recall_row(scale, cx)],
-                theme,
-                scale,
-            ),
         ];
         self.feature_page(SettingsSection::MapInfo, sections, scale, cx)
     }
@@ -153,7 +148,7 @@ impl SettingsWindow {
                     .items_center()
                     .justify_between()
                     .gap(theme.px(8., scale))
-                    .h(theme.px(34., scale))
+                    .h(theme.px(theme::SETTINGS_CONTROL_HEIGHT, scale))
                     .px(theme.px(10., scale))
                     .bg(theme.colors.settings_control)
                     .rounded(theme.radius(theme::Radius::Control, scale))
@@ -222,7 +217,7 @@ impl SettingsWindow {
             )
         };
         let empty = sections.iter().all(|(_, rules)| rules.is_empty());
-        let gap = theme.px(6., scale);
+        let gap = theme.px(4., scale);
         let list = div()
             .debug_selector(|| "settings-map-mod-list".into())
             .flex()

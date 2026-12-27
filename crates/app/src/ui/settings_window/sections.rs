@@ -18,7 +18,10 @@ use exile_platform::instance::{open_folder, open_url, reveal_file_or_folder};
 use gpui::{ClickEvent, Context, Div, Window, canvas, div, prelude::*};
 
 use super::finder_routes::{FinderLive, shown_in_game};
-use super::{GuideTab, SettingsSection, SettingsWindow, SizeAnchor, editing::with_help};
+use super::{
+    GuideTab, SettingsSection, SettingsWindow, SizeAnchor,
+    editing::{plain_setting_label, with_help},
+};
 use crate::copy::{action, display, feature, status};
 use crate::startup_messages::{LogDetail as _, NoPath, report_error};
 use crate::ui::{
@@ -465,16 +468,14 @@ impl SettingsWindow {
     pub(super) fn display_card(&self, window: &Window, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         let selected = self.live(cx).ui.theme_preset;
-        let choices = widgets::joined_group(widgets::Surface::Settings, theme, scale)
-            .p(theme.px(1., scale))
-            .border(theme::border_width(scale))
-            .border_color(theme.colors.line_strong)
-            .bg(theme.colors.settings_inset)
-            .children(ThemePreset::ALL.map(|preset| {
+        let choices = widgets::joined_group(widgets::Surface::Settings, theme, scale).children(
+            ThemePreset::ALL.map(|preset| {
                 Self::bind_button(
-                    widgets::preset_cell(
+                    widgets::joined_cell(
                         display::preset_name(preset),
                         preset == selected,
+                        true,
+                        widgets::Surface::Settings,
                         theme,
                         scale,
                     )
@@ -485,14 +486,13 @@ impl SettingsWindow {
                     cx,
                     move |this, cx| this.update_live(cx, |live| live.ui.theme_preset = preset),
                 )
-            }));
+            }),
+        );
         let preset = widgets::settings_card_row(theme, scale).child(
             widgets::settings_single_row(theme, scale)
-                .child(self.setting_label(
+                .child(plain_setting_label(
                     display::THEME,
                     Some("설정 창과 오버레이의 색과 모서리 모양을 함께 바꿉니다."),
-                    theme,
-                    scale,
                 ))
                 .child(choices),
         );
@@ -513,14 +513,15 @@ impl SettingsWindow {
                         .items_center()
                         .gap(theme.px(8., scale))
                         .child(
-                            self.setting_label(
-                                "글자 크기",
-                                Some("오버레이 전체에 적용"),
-                                theme,
-                                scale,
-                            )
-                            .flex_shrink_0(),
+                            plain_setting_label("글자 크기", Some("오버레이 전체에 적용"))
+                                .flex_shrink_0(),
                         )
+                        .when(!self.size_error, |row| {
+                            row.child(
+                                widgets::settings_secondary("오버레이 전체에 적용", theme, scale)
+                                    .truncate(),
+                            )
+                        })
                         .when(self.size_error, |row| {
                             row.child(
                                 widgets::settings_field_message(
@@ -541,8 +542,10 @@ impl SettingsWindow {
                 .child(self.font_size_control(scale, cx)),
         );
         let opacity = widgets::settings_card_row(theme, scale)
+            .py_0()
             .child(
                 widgets::settings_single_row(theme, scale)
+                    .min_h(theme.px(36., scale))
                     .child(self.setting_label(display::OPACITY, None, theme, scale))
                     .child(self.shared_opacity(scale, cx)),
             )
@@ -563,9 +566,9 @@ impl SettingsWindow {
         .map(|(field, row)| self.live_row(field, row));
         let controls = widgets::settings_card(theme, scale)
             .px(theme.px(14., scale))
-            .py(theme.px(9., scale))
+            .py(theme.px(8., scale))
             .children(rows);
-        super::preview::display_card(self.game(), controls, window, theme, scale)
+        super::preview::display_card(controls, window, theme, scale)
             .debug_selector(|| "settings-display-card".into())
     }
 
@@ -602,21 +605,26 @@ impl SettingsWindow {
                 )),
         );
         let auto_close = self.live_row(FinderLive::AutoClose, auto_close);
-        let [league, controller_mode] = self.price_rows(scale, cx);
+        let [league, controller_mode] = self.price_rows(window, scale, cx);
+        let windows = self.window_settings_link(scale, cx);
         let [features, hotkeys] = self.home_cards(window, scale, cx);
         widgets::settings_groups(
             [
                 self.display_card(window, scale, cx),
                 features,
-                hotkeys,
-                self.live_row(FinderLive::Hold, self.hold_view_card(scale, cx)),
-                widgets::settings_section(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_shrink_0()
+                    .gap(theme.px(6., scale))
+                    .child(hotkeys)
+                    .child(self.live_row(FinderLive::Hold, self.hold_view_card(scale, cx))),
+                widgets::settings_card_section(
                     "게임",
-                    [auto_close, league, controller_mode],
+                    [auto_close, league, controller_mode, windows],
                     theme,
                     scale,
                 ),
-                self.live_row(FinderLive::Windows, self.window_overrides(scale, cx)),
             ],
             theme,
             scale,
@@ -755,7 +763,7 @@ impl SettingsWindow {
                     )
                 }),
         );
-        let guide = widgets::settings_section(
+        let guide = widgets::settings_card_section(
             "가이드 파일",
             [
                 self.guide_folder_row(scale, cx),
@@ -780,9 +788,14 @@ impl SettingsWindow {
             scale,
         );
         let others = [
-            widgets::settings_section("기록", [campaign], theme, scale),
-            widgets::settings_section("입력 간격", self.timing_fields(scale, cx), theme, scale),
-            widgets::settings_section(
+            widgets::settings_card_section("기록", [campaign], theme, scale),
+            widgets::settings_card_section(
+                "입력 간격",
+                self.timing_fields(scale, cx),
+                theme,
+                scale,
+            ),
+            widgets::settings_card_section(
                 "화면 감지",
                 self.screen_fields(scale, cx)
                     .into_iter()
@@ -790,7 +803,7 @@ impl SettingsWindow {
                 theme,
                 scale,
             ),
-            widgets::settings_section(
+            widgets::settings_card_section(
                 feature::DEBUG,
                 self.debug_flags(scale, cx).chain([
                     self.key_row(SettingKey::ToggleDebug, scale, cx),
@@ -800,10 +813,10 @@ impl SettingsWindow {
                 scale,
             ),
         ];
+        let [pack, client] = self.client_groups(scale, cx);
         widgets::settings_groups(
-            self.client_groups(scale, cx)
+            [pack, guide, client]
                 .into_iter()
-                .chain([guide])
                 .chain(others)
                 .chain([settings_folder]),
             theme,
@@ -840,7 +853,7 @@ impl SettingsWindow {
                     .border_b(theme::border_width(scale))
                     .border_color(theme.colors.line)
                     .children(tabs.into_iter().map(|(tab, label, id)| {
-                        widgets::ledger_tab(label, selected == tab, true, theme, scale)
+                        widgets::settings_tab(label, selected == tab, true, theme, scale)
                             .debug_selector(move || id.into())
                             .pressable(
                                 id,
@@ -962,21 +975,21 @@ impl SettingsWindow {
         );
         widgets::settings_groups(
             [
-                widgets::settings_section(
+                widgets::settings_key_section(
                     "단축키",
                     self.guide_hotkey_rows(scale, cx),
                     theme,
                     scale,
                 ),
-                widgets::settings_section("표시", display_rows, theme, scale),
-                widgets::settings_section(
+                widgets::settings_card_section("표시", display_rows, theme, scale),
+                widgets::settings_card_section(
                     "그림 크기",
                     self.picture_size_rows(scale, cx),
                     theme,
                     scale,
                 )
                 .debug_selector(|| "settings-picture-card".into()),
-                widgets::settings_section("진행", progress_rows, theme, scale),
+                widgets::settings_card_section("진행", progress_rows, theme, scale),
             ],
             theme,
             scale,

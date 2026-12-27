@@ -274,8 +274,7 @@ fn stat_cell(
         || format!("{label} —"),
         |value| format!("{label} {value:+}%"),
     );
-    let unit = value.map(|_| "%");
-    let number = value.map_or_else(|| "—".into(), |value| format!("{value:+}"));
+    let number = value.map_or_else(|| "—".into(), |value| format!("{value:+}%"));
     let (tone, state) = if threshold > 0 {
         if value.is_some_and(|v| v >= threshold as i32) {
             (StatTone::Met, Some("met"))
@@ -293,17 +292,18 @@ fn stat_cell(
         .flex_col()
         .flex_1()
         .min_w_0()
-        .px(theme.px(6., scale))
-        .py(theme.px(5., scale))
-        .when(!first, |cell| {
-            cell.border_l(theme::border_width(scale))
-                .border_color(theme.colors.line)
-        })
         .child(
-            widgets::stat_value(number, unit, tone, theme, scale)
+            widgets::stat_value(number, None, tone, theme, scale)
                 .items_baseline()
+                .gap(theme.px(4., scale))
                 .when_some(state, |stat, state| {
                     stat.debug_selector(move || format!("map-info-threshold-{label}-{state}"))
+                        .child(
+                            div()
+                                .text_size(theme.px(theme::TEXT_SUB, scale))
+                                .text_color(theme.colors.muted_text)
+                                .child(format!("≥{threshold}")),
+                        )
                 }),
         )
         .child(
@@ -311,10 +311,7 @@ fn stat_cell(
                 .text_size(theme.px(theme::TEXT_SUB, scale))
                 .line_height(theme.px(14., scale))
                 .text_color(theme.colors.muted_text)
-                .child(state.map_or_else(
-                    || short_label.to_owned(),
-                    |_| format!("{short_label} ≥{threshold}%"),
-                )),
+                .child(short_label),
         )
 }
 
@@ -333,18 +330,14 @@ fn mod_row(modifier: &MatchedMod, colors: &theme::Palette, theme: &Theme, scale:
         .relative()
         .overflow_hidden()
         .flex()
-        .items_start()
+        .items_center()
         .gap(theme.px(10., scale))
-        .mb(theme.px(4., scale))
-        .px(theme.px(12., scale))
-        .py(theme.px(10., scale))
-        .border_b(theme::border_width(scale))
-        .border_color(theme.colors.line)
+        .min_h(theme.px(46., scale))
+        .py(theme.px(5., scale))
         .child(
             div()
-                .w(theme.px(46., scale))
+                .w(theme.px(52., scale))
                 .flex_shrink_0()
-                .pt(theme.px(1., scale))
                 .flex()
                 .child(severity),
         )
@@ -357,6 +350,7 @@ fn mod_row(modifier: &MatchedMod, colors: &theme::Palette, theme: &Theme, scale:
                         .font_weight(FontWeight::BOLD)
                         .text_color(theme.colors.text)
                         .text_size(theme.px(theme::FONT_SIZE, scale))
+                        .line_height(theme.px(19., scale))
                         .child(keep_all(modifier.label)),
                 )
                 .child(
@@ -372,7 +366,6 @@ fn mod_row(modifier: &MatchedMod, colors: &theme::Palette, theme: &Theme, scale:
             div()
                 .debug_selector(move || cat_label.to_owned())
                 .flex_shrink_0()
-                .pt(theme.px(1., scale))
                 .text_size(theme.px(theme::TEXT_SUB, scale))
                 .text_color(theme.colors.muted_text)
                 .child(cat_label),
@@ -382,6 +375,7 @@ fn mod_row(modifier: &MatchedMod, colors: &theme::Palette, theme: &Theme, scale:
 fn risk_headline(report: &MapReport, theme: &Theme, scale: f32) -> Div {
     let row = div()
         .flex()
+        .min_h(theme.px(28., scale))
         .items_center()
         .gap(theme.px(6., scale))
         .text_size(theme.px(theme::TEXT_HEAD, scale))
@@ -431,7 +425,7 @@ impl Render for MapInfoView {
         );
         let pack_cell = (
             "무리 규모",
-            "몬스터 무리 규모",
+            "무리 규모",
             report.pack_size,
             self.thresholds.min_pack_size,
         );
@@ -481,30 +475,27 @@ impl Render for MapInfoView {
                     .flex()
                     .items_center()
                     .flex_wrap()
-                    .gap(theme.px(12., scale))
+                    .gap(theme.px(3., scale))
                     .text_size(theme.px(theme::TEXT_SUB, scale))
+                    .text_color(theme.colors.muted_text)
                     .children(
                         [
-                            Some((status::RISK_CRITICAL, critical, theme.colors.danger_text)),
-                            Some((status::RISK_WARN, warn, theme.colors.warning_text)),
-                            (info > 0).then_some((status::RISK_INFO, info, theme.colors.info_text)),
-                            Some((status::RISK_SAFE, report.safe_count(), theme.colors.text)),
+                            Some((status::RISK_CRITICAL, critical)),
+                            Some((status::RISK_WARN, warn)),
+                            (info > 0).then_some((status::RISK_INFO, info)),
+                            Some((status::RISK_SAFE, report.safe_count())),
                         ]
                         .into_iter()
                         .flatten()
-                        .map(|(label, count, color)| {
+                        .enumerate()
+                        .map(|(index, (label, count))| {
                             div()
                                 .debug_selector(move || format!("{label} {count}"))
                                 .flex()
                                 .items_baseline()
                                 .gap(theme.px(3., scale))
-                                .child(
-                                    div()
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(color)
-                                        .child(count.to_string()),
-                                )
-                                .child(div().text_color(theme.colors.muted_text).child(label))
+                                .when(index > 0, |pair| pair.child("|"))
+                                .child(format!("{label} {count}"))
                         }),
                     ),
             )
@@ -528,7 +519,6 @@ impl Render for MapInfoView {
                 };
                 risk.child(
                     widgets::button(label.clone(), ButtonKind::Normal, theme, scale)
-                        .text_size(theme.px(theme::TEXT_SUB, scale))
                         .debug_selector(move || format!("map-info-toggle-mods:{label}"))
                         .pressable(
                             "map-info-toggle-mods",
@@ -604,23 +594,25 @@ impl Render for MapInfoView {
         let top = div()
             .flex()
             .flex_col()
-            .gap(theme.px(6., scale))
             .children(preset_row)
             .child(
                 div()
                     .flex()
                     .flex_shrink_0()
                     .items_center()
-                    .flex_wrap()
+                    .when(
+                        window.viewport_size().width < theme.px(320., scale),
+                        |row| row.flex_wrap(),
+                    )
                     .gap(theme.px(6., scale))
                     .child(
                         div()
                             .debug_selector(|| "map-info-title".into())
-                            .flex_1()
                             .min_w(theme.px(theme::TEXT_HEAD * 3., scale))
                             .truncate()
-                            .text_size(theme.px(theme::TEXT_HEAD, scale))
-                            .line_height(theme.px(24., scale))
+                            .font_weight(FontWeight::BOLD)
+                            .text_size(theme.px(theme::FONT_SIZE, scale))
+                            .line_height(theme.px(20., scale))
                             .text_color(theme.colors.text)
                             .child(report.title.clone()),
                     )
@@ -641,17 +633,19 @@ impl Render for MapInfoView {
                     })
                     .when(report.corrupted, |row| {
                         row.child(risk_badge("타락", badge_colors.danger_text, theme, scale))
+                    })
+                    .when(!subtitle.is_empty(), |row| {
+                        row.child(
+                            div()
+                                .debug_selector(|| "map-info-subtitle".into())
+                                .ml_auto()
+                                .flex_shrink_0()
+                                .text_size(theme.px(theme::TEXT_SUB, scale))
+                                .text_color(theme.colors.muted_text)
+                                .child(subtitle),
+                        )
                     }),
             )
-            .when(!subtitle.is_empty(), |body| {
-                body.child(
-                    div()
-                        .flex_shrink_0()
-                        .text_size(theme.px(theme::TEXT_SUB, scale))
-                        .text_color(theme.colors.muted_text)
-                        .child(subtitle),
-                )
-            })
             .child(risk_headline(report, theme, scale).when(uncertain, |row| {
                 row.child(risk_badge(
                     "미확인",
@@ -698,25 +692,22 @@ impl Render for MapInfoView {
             scale,
         )
         .flex_shrink_0()
+        .h(theme.px(28., scale))
+        .gap(theme.px(7., scale))
         .debug_selector(|| "map-info-rank-hint".into());
         let metrics_row = div()
             .flex()
             .flex_shrink_0()
-            .pt(theme.px(4., scale))
-            .border_t(theme::border_width(scale))
+            .pt(theme.px(2., scale))
+            .pb(theme.px(6., scale))
+            .border_b(theme::border_width(scale))
             .border_color(theme.colors.line)
             .children(metric_values.into_iter().enumerate().map(
                 |(idx, (label, short, value, threshold))| {
                     stat_cell(label, short, value, threshold, idx == 0, theme, scale)
                 },
             ));
-        let bottom = div()
-            .flex()
-            .flex_col()
-            .flex_shrink_0()
-            .gap(theme.px(4., scale))
-            .child(hint_row)
-            .child(metrics_row);
+        let top = top.child(metrics_row);
 
         let body =
             if !report.mods.is_empty() || !report.unknown_mods.is_empty() {
@@ -760,29 +751,29 @@ impl Render for MapInfoView {
                         widgets::OverlayScrollbar::InGutter,
                     )
                     .top(top)
-                    .bottom(bottom)
-                    .padding(12., 7., 7.)
-                    .gap(6.),
+                    .bottom(hint_row)
+                    .padding(14., 0., 0.),
                 )
             } else {
                 widgets::OverlayBody::Fixed(
                     top.flex_1()
                         .min_h_0()
-                        .px(theme.px(12., scale))
-                        .py(theme.px(7., scale))
-                        .child(bottom),
+                        .px(theme.px(14., scale))
+                        .child(hint_row),
                 )
             };
 
         let footer = widgets::OverlayFooter::row(theme, scale, |footer| {
             footer
+                .border_t(gpui::Pixels::ZERO)
+                .px(theme.px(14., scale))
+                .pt(theme.px(4., scale))
+                .pb(theme.px(10., scale))
                 .gap(theme.px(6., scale))
                 .flex_wrap()
                 .justify_end()
                 .child(
                     widgets::button(action::COPY, ButtonKind::Normal, theme, scale)
-                        .px(theme.px(8., scale))
-                        .text_size(theme.px(theme::TEXT_SUB, scale))
                         .debug_selector(|| "map-info-copy".into())
                         .pressable(
                             "map-info-copy",
@@ -795,8 +786,6 @@ impl Render for MapInfoView {
                 .when(self.has_item_links, |footer| {
                     footer.child(
                         widgets::button("아이템 링크 열기", ButtonKind::Normal, theme, scale)
-                            .px(theme.px(8., scale))
-                            .text_size(theme.px(theme::TEXT_SUB, scale))
                             .debug_selector(|| "map-info-item-links".into())
                             .pressable(
                                 "map-info-item-links",

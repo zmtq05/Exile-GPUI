@@ -694,10 +694,10 @@ fn focus_input_order_is_unique() {
     assert_eq!(
         keys,
         [
-            LogFile,
-            GameDir,
             DatapackDir,
             GuideDir,
+            GameDir,
+            LogFile,
             RuneNinjaColorHigh,
             RuneNinjaColorStack,
             RuneNinjaColorUnknown,

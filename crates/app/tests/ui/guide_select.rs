@@ -944,7 +944,7 @@ fn selector_size_fits_its_rows_at_each_font_size() {
         let import = cx.debug_bounds("guide-import").unwrap();
         let track = cx.debug_bounds("guide-select-scrollbar").unwrap();
         let ratio = f32::from(font_size) / 14.;
-        const SINGLE_FOOTER_TWO_ROW_HEIGHT: f32 = 168.5;
+        const SINGLE_FOOTER_TWO_ROW_HEIGHT: f32 = 170.5;
         const FOOTER_GAP: f32 = 2.;
         let borders = 2. * exile_app::ui::theme::BORDER_WIDTH;
         let expected_height = (borders

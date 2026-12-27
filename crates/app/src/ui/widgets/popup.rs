@@ -1,4 +1,4 @@
-use gpui::{Div, Pixels, Point, anchored, deferred, div, prelude::*};
+use gpui::{Div, Pixels, Point, Window, anchored, deferred, div, prelude::*};
 
 use super::super::theme::*;
 
@@ -43,6 +43,30 @@ pub(crate) fn popup_panel(theme: &Theme, scale: f32) -> Div {
         .overflow_hidden()
 }
 
+/// 선택칸 너비로 열되 창 가장자리 여백을 지킨다.
+pub(crate) fn select_panel(window: &Window, theme: &Theme, scale: f32) -> Div {
+    let viewport = window.viewport_size();
+    let margin = theme.px(MENU_EDGE_MARGIN, scale) * 2.;
+    popup_panel(theme, scale)
+        .w(theme
+            .px(SETTINGS_SELECT_WIDTH, scale)
+            .min(viewport.width - margin))
+        .max_h(viewport.height - margin)
+        .bg(theme.colors.settings_control)
+}
+
+/// 좁은 설정 행에서는 왼쪽 이름과 간격에 최소 1/3을 남긴다.
+pub(crate) fn select_dropdown(
+    button: impl IntoElement,
+    panel: Option<Div>,
+    theme: &Theme,
+    scale: f32,
+) -> Div {
+    dropdown(button, panel, theme, scale)
+        .w(theme.px(SETTINGS_SELECT_WIDTH, scale))
+        .max_w(gpui::relative(2. / 3.))
+}
+
 /// 누르면 바로 아래에 `panel`이 뜨는 단추.
 pub(crate) fn dropdown(
     button: impl IntoElement,
@@ -59,7 +83,7 @@ pub(crate) fn dropdown(
                 .absolute()
                 .top_full()
                 .left_0()
-                .pt(theme.px(2., scale))
+                .pt(theme.px(4., scale))
                 .child(popup(PopupAt::Here, panel, theme, scale))
         }))
 }

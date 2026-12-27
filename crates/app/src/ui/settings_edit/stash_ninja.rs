@@ -172,7 +172,7 @@ impl SettingsWindow {
                 StashNinjaOpenAbyssTab,
             ]
             .map(|key| self.toggle_row_enabled(key, key.label(self.game()), enabled, scale, cx));
-            widgets::settings_section("겹치는 아이템을 전용 탭으로 열기", rows, theme, scale)
+            widgets::settings_card_section("겹치는 아이템을 전용 탭으로 열기", rows, theme, scale)
         });
         let tabs = Feature::StashNinja
             .is_on(self.edits.pending.base())
@@ -184,8 +184,8 @@ impl SettingsWindow {
         self.feature_page(
             SettingsSection::StashNinja,
             [
-                widgets::settings_section("시세", rows, theme, scale),
-                widgets::settings_section("표시", display, theme, scale),
+                widgets::settings_card_section("시세", rows, theme, scale),
+                widgets::settings_card_section("표시", display, theme, scale),
             ]
             .into_iter()
             .chain(dedicated)
