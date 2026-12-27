@@ -120,6 +120,7 @@ pub(crate) mod action {
     pub const TURN_OFF: &str = "끄기";
     pub const DELETE: &str = "삭제";
     pub const COPY: &str = "복사";
+    pub const COPY_REGEX: &str = "정규식 복사";
     /// 기록을 지운다. 기록을 지우지 않는 되돌리기는 `RESTORE_DEFAULTS`다.
     pub const RESET: &str = "초기화";
     pub const RESTORE_DEFAULTS: &str = "기본값으로 복원";

@@ -181,6 +181,7 @@ pub struct Bookmarks<'a> {
 /// 왼쪽 아래 북마크 목록(상류 `Stash`의 bookmarking 부분). 좌표는 물리 픽셀이다.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BookmarkPanel {
+    pub unit: Unit,
     pub x: i32,
     /// 머리 줄("북마크 N")의 위쪽.
     pub y: i32,
@@ -502,7 +503,7 @@ fn bookmark_panel(
         }
     }
     let sum: f64 = values.iter().sum();
-    let total = (!full && sum != 0. && values.len() > 1).then(|| {
+    let total = (!full && values.len() > 1 && (unit == Unit::Trend || sum != 0.)).then(|| {
         let total = if unit == Unit::Trend {
             sum / values.len() as f64
         } else {
@@ -524,15 +525,18 @@ fn bookmark_panel(
         .max(width * 3 / 10);
     // 정규식은 이름으로 만들므로 합계와 상관없이 두 줄 이상이 다 보이면 둔다.
     let regex = (!full && rows.len() > 1).then(|| {
-        let regex_width = ((f.small_font() * 4.).round() as i32).min(width - price_width);
+        let room = width - price_width;
+        let limit = if total.is_some() { room * 2 / 3 } else { room };
+        let regex_width = ((f.small_font() * 6.5).round() as i32).min(limit);
         Rect {
-            x: x + width - price_width - regex_width,
+            x,
             y: y + f.line() + row * rows.len() as i32,
             width: regex_width,
             height: row,
         }
     });
     BookmarkPanel {
+        unit,
         x,
         y,
         width,

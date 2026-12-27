@@ -2870,6 +2870,7 @@ fn stash_frame() -> Frame {
             essence_key: None,
         }),
         bookmarks: Some(BookmarkPanel {
+            unit: Unit::Chaos,
             x: 20,
             y: 880,
             width: 300,
@@ -2882,7 +2883,7 @@ fn stash_frame() -> Frame {
             price_width: 80,
             total: Some("693 ".into()),
             regex: Some(Rect {
-                x: 160,
+                x: 20,
                 y: 935,
                 width: 80,
                 height: 17,

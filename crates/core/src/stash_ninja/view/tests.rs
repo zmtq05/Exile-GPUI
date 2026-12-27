@@ -814,7 +814,8 @@ fn bookmark_panel_lists_counts_prices_and_total() {
     );
     assert_eq!(p.total.as_deref().map(str::trim), Some("81.5"));
     let regex = p.regex.unwrap();
-    assert_eq!(regex.x + regex.width, p.x + p.width - p.price_width);
+    assert_eq!(regex.x, p.x);
+    assert!(regex.x + regex.width < p.x + p.width - p.price_width);
     assert_eq!(regex.y, p.y + f.line() + f.small_line() * 2);
 
     // 변동률은 수량과 관계없이 마지막 값의 평균이다. 결측은 빼고 실제 0은 센다.
@@ -876,8 +877,8 @@ fn bookmark_prices_get_enough_width_for_large_fonts() {
     // 맑은 고딕 숫자 폭은 글자 크기의 약 0.55배다.
     assert!(p.price_width as f32 >= total.chars().count() as f32 * 0.55 * 45.);
     let regex = p.regex.unwrap();
-    assert_eq!(regex.x + regex.width, p.x + p.width - p.price_width);
-    assert!(regex.x >= p.x);
+    assert_eq!(regex.x, p.x);
+    assert!(regex.x + regex.width < p.x + p.width - p.price_width);
 }
 
 #[test]
@@ -1060,7 +1061,7 @@ fn no_price_slot_does_not_pass_an_up_to_profile_as_zero() {
 }
 
 #[test]
-fn regex_box_stays_when_the_total_is_zero() {
+fn opposite_bookmark_trends_show_a_zero_average_and_keep_copy() {
     let (_, open) = open(Tab::Breach);
     let s = StashNinjaSettings::default();
     let trend = Profile {
@@ -1087,8 +1088,7 @@ fn regex_box_stays_when_the_total_is_zero() {
         ..scene(&open, &profiles, &s)
     });
     let p = f.bookmarks.unwrap();
-    // 변동률 평균이 0이면 합계는 없지만 복사할 이름은 그대로다.
-    assert_eq!(p.total, None);
+    assert_eq!(p.total.as_deref().map(str::trim), Some("0%"));
     assert!(p.regex.is_some());
 }
 
