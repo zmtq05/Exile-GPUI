@@ -193,7 +193,8 @@ fn matches(game: Game, query: &str) -> Vec<ResultRow> {
     let mut consider = |hit: Hit, section: SettingsSection, label: &'static str, paths: &[&str]| {
         let location = hit.location(section, game);
         let label_lower = label.to_lowercase();
-        let alias = aliases::former_name(hit);
+        let former = aliases::former_label(&label_lower);
+        let alias = former.as_deref();
         let rank = if query == label_lower
             || alias == Some(query.as_str())
             || paths.contains(&query.as_str())
@@ -208,7 +209,12 @@ fn matches(game: Game, query: &str) -> Vec<ResultRow> {
             || (matches!(hit, Hit::Key(key) if key.section() == "hotkeys")
                 && contains_composed("단축키", &query))
             || contains_composed(&section.label(game).to_lowercase(), &query)
-            || contains_composed(&location.to_lowercase(), &query)
+            || {
+                let location = location.to_lowercase();
+                contains_composed(&location, &query)
+                    || aliases::former_label(&location)
+                        .is_some_and(|name| contains_composed(&name, &query))
+            }
         {
             2
         } else {
@@ -585,6 +591,22 @@ mod tests {
                 ("빠른 메뉴", "빠른 메ㄴ", SettingKey::MenuWidget),
                 ("빠른 메모", "빠른 메ㅁ", SettingKey::QuickNote),
                 ("그림 힌트", "그림 힌ㅌ", SettingKey::HoldViewGuideHint),
+                ("그림 힌트 크기", "그림 힌트 ㅋ", SettingKey::HintScale),
+                (
+                    "모아 보기 (ms)",
+                    "모아 보기 (m",
+                    SettingKey::GuideHintHoldMs,
+                ),
+                (
+                    "모아 보기: 그림 힌트",
+                    "모아 보기: 그림 힌ㅌ",
+                    SettingKey::HoldViewGuideHint,
+                ),
+                (
+                    "만능 키 길게 누르기 (ms)",
+                    "만능 키 길게 ㄴ",
+                    SettingKey::OmniLongPressMs,
+                ),
             ] {
                 for query in [name, composing] {
                     assert!(
