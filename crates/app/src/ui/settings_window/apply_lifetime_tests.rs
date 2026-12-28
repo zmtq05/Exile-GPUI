@@ -1,5 +1,7 @@
 #[path = "../../../tests/ui/settings_window/navigation.rs"]
 mod navigation;
+#[path = "../../../tests/ui/text_commit.rs"]
+mod text_commit;
 
 use std::{
     cell::Cell,
@@ -3514,13 +3516,13 @@ fn quick_note_keeps_all_200_characters_and_leaves_longer_input_editable() {
 
     let note = format!("{}10", "가".repeat(198));
     click(cx, "qol-quick-note-input");
-    cx.simulate_input(&format!(" {note}"));
+    text_commit::commit_text(cx, &format!(" {note}"));
     cx.simulate_keystrokes("enter");
     assert_eq!(state(cx), (Some(note.clone()), String::new()));
 
     let next = format!("{}10", "나".repeat(198));
     let oversized = format!(" {next}1");
-    cx.simulate_input(&oversized);
+    text_commit::commit_text(cx, &oversized);
     cx.simulate_keystrokes("enter");
     cx.run_frame();
     let unchanged = (Some(note), oversized);
@@ -3970,7 +3972,7 @@ fn timer_name_trims_before_applying_the_limit() {
     click(cx, "qol-timer-time-input");
     cx.simulate_input("10");
     click(cx, "qol-timer-name-input");
-    cx.simulate_input(&format!("{}AB", " ".repeat(199)));
+    text_commit::commit_text(cx, &format!("{}AB", " ".repeat(199)));
     cx.simulate_keystrokes("enter");
     assert!(
         saved_notes(handle, cx)

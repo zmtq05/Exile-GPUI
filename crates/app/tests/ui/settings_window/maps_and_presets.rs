@@ -1342,7 +1342,7 @@ fn layout_shift_preset_rename_keeps_neighbors_and_add_button_in_place() {
             assert_eq!(frame.border_widths.right.as_f32(), 0., "{target}");
         });
         assert_eq!(bounds(&mut opened), before, "편집 시작 {target}");
-        opened.cx.simulate_input("기존 이름보다 긴 새 이름");
+        opened.commit_text("기존 이름보다 긴 새 이름");
         assert_eq!(preset_name_text(&mut opened), "기존 이름보다 긴 새 이름");
         assert_eq!(bounds(&mut opened), before, "입력 중 {target}");
         opened.cx.simulate_keystrokes("escape");
