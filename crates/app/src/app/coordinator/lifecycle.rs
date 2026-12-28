@@ -548,7 +548,7 @@ impl Coordinator {
                     self.windows.notices.push(UiNotice::new(
                         "campaign-save",
                         format!(
-                            "캠페인 기록을 저장하지 못했습니다(다음 기록 때 다시 시도): {reason}"
+                            "캠페인 기록을 저장하지 못했습니다. 다음 기록 때 다시 시도합니다. {reason}"
                         ),
                         NoticeLevel::Error,
                     ));
@@ -563,13 +563,15 @@ impl Coordinator {
                 {
                     self.windows.notices.push(UiNotice::new(
                         "map-tracker-run-note",
-                        "일부 메모를 파일에 저장하지 못했습니다. 맵 기록 파일에서 고칠 기록 행을 하나로 찾지 못했습니다. 그 메모는 재시작하면 파일 내용으로 돌아갑니다",
+                        "어느 맵 기록에 저장할지 확인할 수 없어 일부 메모를 저장하지 못했습니다. 앱을 재시작하면 해당 메모는 파일에 저장된 내용으로 돌아갑니다",
                         NoticeLevel::Error,
                     ));
                 } else if let Err(reason) = done.result {
                     self.windows.notices.push(UiNotice::new(
                         "map-tracker-save",
-                        format!("맵 기록을 저장하지 못했습니다(다음 기록 때 다시 시도): {reason}"),
+                        format!(
+                            "맵 기록을 저장하지 못했습니다. 다음 기록 때 다시 시도합니다. {reason}"
+                        ),
                         NoticeLevel::Error,
                     ));
                 }
@@ -590,7 +592,7 @@ impl Coordinator {
                 if failed && self.settings_door.open.is_none() {
                     self.windows.notices.push(UiNotice::new(
                         "qol-save",
-                        "메모와 알람을 저장하지 못했습니다(다음 변경 때 다시 시도)",
+                        "메모와 알람을 저장하지 못했습니다. 다음에 변경하면 다시 시도합니다",
                         NoticeLevel::Error,
                     ));
                 }
@@ -604,7 +606,7 @@ impl Coordinator {
                 } else if failed {
                     self.windows.notices.push(UiNotice::new(
                         "anoints-stock",
-                        "재고를 저장하지 못했습니다(다음 변경 때 다시 시도)",
+                        "재고를 저장하지 못했습니다. 다음에 변경하면 다시 시도합니다",
                         NoticeLevel::Error,
                     ));
                 }
@@ -615,7 +617,7 @@ impl Coordinator {
                     self.windows.notices.push(UiNotice::new(
                         "stash-config-save",
                         format!(
-                            "보관함 시세 설정과 북마크를 저장하지 못했습니다(다음 변경 때 다시 시도): {reason}"
+                            "보관함 시세 설정과 북마크를 저장하지 못했습니다. 다음에 변경하면 다시 시도합니다. {reason}"
                         ),
                         NoticeLevel::Error,
                     ));

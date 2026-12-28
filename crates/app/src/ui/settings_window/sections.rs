@@ -119,13 +119,13 @@ impl SettingsWindow {
                     GUIDE_EXPORT,
                     "settings-guide-export",
                     false,
-                    "지금 쓰는 가이드 전체를 복사합니다.",
+                    "현재 가이드 전체를 복사합니다.",
                 ))
                 .child(button(
                     GUIDE_IMPORT,
                     "settings-guide-import",
                     true,
-                    "복사한 가이드를 검사해 저장합니다. 덮어쓴 파일은 backup 폴더에 남습니다.",
+                    "복사한 가이드를 검사해 저장하고 기존 파일은 backup 폴더에 보관합니다.",
                 ))
                 .children(self.guide_transfer_done.clone().map(|done| {
                     widgets::settings_field_message(
@@ -689,7 +689,7 @@ impl SettingsWindow {
                 scale,
                 cx,
             ),
-            "완료한 캠페인 시간 기록(CSV)을 확인하거나 백업합니다. 완료 기록이 없으면 파일이 아직 없을 수 있습니다.",
+            "캠페인 완료 시간 CSV를 확인하거나 백업하세요. 완료 기록이 없으면 파일이 없을 수 있습니다.",
         ));
         let copy_label = "진단 정보 복사";
         let copied = self.diagnostics_feedback.copied();
@@ -890,7 +890,7 @@ impl SettingsWindow {
             widgets::settings_single_row(theme, scale)
                 .child(self.setting_label(
                     "자동 숨김",
-                    Some("끔(0초)으로 설정하면 가이드가 계속 표시됩니다."),
+                    Some("0초로 설정하면 자동으로 숨기지 않습니다."),
                     theme,
                     scale,
                 ))

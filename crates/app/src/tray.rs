@@ -52,9 +52,9 @@ impl TrayStatus {
     pub(crate) fn text(self) -> &'static str {
         match self {
             Self::HookDead => "단축키 입력이 멈췄습니다. 앱을 재시작하세요",
-            Self::RestartFailed => "게임 전환 재시작에 실패했습니다. 앱을 직접 재시작하세요",
+            Self::RestartFailed => "게임 전환 중 재시작 실패. 앱을 직접 재시작하세요",
             Self::Waiting => "대기 중: 게임 실행 시 자동 감지",
-            Self::Elevated => "게임이 관리자 권한입니다. Exile-GPUI도 관리자 권한으로 실행하세요",
+            Self::Elevated => "게임이 관리자 권한으로 실행 중입니다. 앱도 같은 권한으로 실행하세요",
             Self::HookFailed => {
                 "단축키 입력 감시를 시작하지 못했습니다. 설정 > 모든 단축키를 확인하세요"
             }
@@ -65,7 +65,7 @@ impl TrayStatus {
             Self::ExclusiveFullscreen => {
                 "게임이 독점 전체 화면이라 오버레이가 가려질 수 있습니다. 테두리 없는 전체 화면으로 바꾸세요"
             }
-            Self::LogPaused => "로그 멈춤 중입니다. 가이드와 맵 기록이 진행되지 않습니다",
+            Self::LogPaused => "로그 읽기와 가이드 진행, 맵 기록을 멈췄습니다",
             Self::Connected => status::CONNECTED,
         }
     }

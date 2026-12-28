@@ -364,7 +364,7 @@ impl SearchSection<'_, '_> {
         if let Some(value) = &field.read_only {
             if id.starts_with("search-string-input-") {
                 return widgets::read_only_field(
-                    "제어 문자 포함: 파일에서 직접 편집하세요",
+                    "제어 문자 포함: search_strings.toml에서 편집하세요",
                     self.theme,
                     self.scale,
                 )
@@ -388,7 +388,7 @@ impl SearchSection<'_, '_> {
                 .child(
                     div()
                         .text_color(self.theme.colors.muted_text)
-                        .child("줄바꿈, 탭 등 제어 문자가 들어 있어 파일에서 직접 편집해야 합니다"),
+                        .child("줄바꿈이나 탭 같은 제어 문자가 있어 search_strings.toml에서 직접 편집해야 합니다"),
                 );
         }
         let input = &field.entity;
@@ -929,7 +929,7 @@ impl SearchSection<'_, '_> {
         match notice {
             SearchPageNotice::Status => match ready.status.as_ref() {
                 Some(SearchStatus::Stale) => {
-                    band(NoticeLevel::Error, "파일이 바깥에서 바뀌었습니다")
+                    band(NoticeLevel::Error, "편집 중에 정규식 파일이 바뀌었습니다")
                         .debug_selector(|| "search-stale".into())
                 }
                 Some(SearchStatus::Error(message)) => {

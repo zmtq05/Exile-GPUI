@@ -116,7 +116,7 @@ impl Render for QuickNoteForm {
                                 }
                             },
                         )),
-                        "앱을 재시작하면 고정한 메모가 사라집니다.",
+                        "빠른 메모는 앱을 재시작하면 사라집니다.",
                     ))
                     .child(page_button(
                         "qol-clear-quick-note",

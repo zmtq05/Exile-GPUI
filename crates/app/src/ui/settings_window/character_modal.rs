@@ -252,7 +252,7 @@ impl SettingsWindow {
                             .text_size(small)
                             .text_color(theme.colors.muted_text)
                             .debug_selector(move || format!("character-bonus-group-{group}"))
-                            .child(format!("{} | 택1", items[0].source)),
+                            .child(format!("{} | 하나만 선택", items[0].source)),
                     );
                 }
                 for bonus in items {

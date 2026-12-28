@@ -67,7 +67,7 @@ campaign_timer = false  # 캠페인 타이머
 guide_xp_penalty = true  # 경험치 패널티
 zone_layouts = true     # 지역 배치도
 lab_layout = false      # 미궁 배치 오버레이(PoE1)
-slot_switch = true      # 레벨업하면 슬롯 전환
+slot_switch = true      # 자동 추적
 
 [chat_macros]
 enabled = true

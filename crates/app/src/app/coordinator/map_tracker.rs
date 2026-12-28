@@ -305,7 +305,7 @@ const HISTORY_NOTICE: &str = "map-history-unread";
 fn history_unread_notice() -> UiNotice {
     UiNotice::new(
         HISTORY_NOTICE,
-        "저장한 맵 기록을 읽지 못해 이번 실행의 판만 보입니다. 파일 접근 권한을 확인한 뒤 앱을 재시작하세요",
+        "이전 맵 기록을 읽지 못해 앱을 실행한 뒤의 기록만 표시합니다. 파일 접근 권한을 확인한 뒤 앱을 재시작하세요",
         NoticeLevel::Info,
     )
 }
@@ -427,7 +427,7 @@ impl Coordinator {
         } else if self.cancel_map_tracker_open_for_pause(cx) {
             self.windows.notices.push(UiNotice::new(
                 "map-tracker-paused",
-                "로그 멈춤 중입니다. 맵을 기록하려면 트레이에서 해제하세요",
+                "맵을 기록하려면 트레이 메뉴에서 ‘로그 멈춤’을 해제하세요",
                 NoticeLevel::Info,
             ));
         } else {
@@ -544,7 +544,7 @@ impl Coordinator {
         } else if matches!(action, MapNoteAction::EditRun { .. }) {
             self.windows.notices.push(UiNotice::new(
                 "map-tracker-run-note",
-                "고칠 기록을 하나로 찾지 못해 메모를 바꾸지 않았습니다. 같은 시각에 시작한 기록이 여럿일 수 있습니다",
+                "어느 맵 기록인지 확인할 수 없어 메모를 바꾸지 않았습니다. 같은 시각에 시작한 기록이 여럿일 수 있습니다",
                 NoticeLevel::Info,
             ));
         }
@@ -696,7 +696,7 @@ impl Coordinator {
                     cx.update(|cx| self.map.publish(cx, true));
                     return;
                 }
-                "메모가 가득 찼거나 이미 있습니다. 메모 입력에서 정리하세요"
+                "메모가 가득 찼거나 같은 메모가 있습니다. 메모 입력에서 확인하세요"
             }
             Ok(None) => "클립보드에 메모로 사용할 텍스트가 없습니다",
             Err(message) => message,

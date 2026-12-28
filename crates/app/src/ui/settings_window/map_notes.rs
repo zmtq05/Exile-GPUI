@@ -335,7 +335,7 @@ impl Render for MapNotes {
                     cx,
                     Self::add,
                 ),
-                "끝나는 맵 기록마다 붙습니다. 3#처럼 앞에 숫자를 붙이면 그 판 수만큼 기록한 뒤 지웁니다.",
+                "맵마다 메모를 붙입니다. 앞에 3#을 쓰면 세 판 뒤 지웁니다. 1~99판까지 가능합니다.",
             ));
         widgets::settings_card_section(
             "맵 메모",

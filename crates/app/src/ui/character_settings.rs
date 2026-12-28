@@ -9,7 +9,7 @@ use super::{
 };
 use crate::ui::widgets::Pressable as _;
 use crate::{
-    copy::{action, feature, status},
+    copy::{action, display, feature, status},
     session::{Session, SlotSummary, UiNotice},
     slots::ImportTarget,
 };
@@ -284,8 +284,8 @@ impl CharacterSettings {
                 .id("slot-switch-row")
                 .anchor_scroll(self.slot_switch_anchor.clone())
                 .child(setting_label(
-                    "레벨업하면 슬롯 전환",
-                    Some("다른 슬롯의 추적 캐릭터가 레벨업하거나 사망하거나 PoE2 영구 보상을 얻으면 그 슬롯으로 바꿉니다."),
+                    display::SLOT_SWITCH,
+                    Some("추적 캐릭터가 레벨업하거나 사망하면 그 캐릭터의 슬롯으로 전환합니다. PoE2에서는 영구 보상을 받을 때도 전환합니다."),
                     theme,
                     scale,
                 ))

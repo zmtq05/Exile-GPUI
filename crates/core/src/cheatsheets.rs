@@ -429,7 +429,7 @@ static BETRAYAL: CheatSheet = CheatSheet {
     data_version: "3.30",
     tab: SheetTab::Betrayal,
     title: "불멸자 연합",
-    summary: "3.30 안전가옥 보상은 대원 등급에 따라 달라집니다. 모양과 색으로 표시된 배치 순위는 칸 위에서 1~4 키로 바꿉니다. 순위는 현재 프리셋에 저장되며 같은 프리셋을 쓰는 모든 캐릭터가 공유합니다.",
+    summary: "3.30 안전가옥 보상은 대원 등급에 따라 다릅니다. 칸 위에서 1~4 키로 순위(모양과 색)를 바꾸세요. 순위는 현재 프리셋에 저장되며 같은 프리셋의 모든 캐릭터가 공유합니다.",
     rows: &[
         member!(
             "그라비시우스",
@@ -657,7 +657,7 @@ static INCURSION: CheatSheet = CheatSheet {
     data_version: "3.30",
     tab: SheetTab::Incursion,
     title: "앗조아틀의 사원",
-    summary: "알바의 기습에서 방을 강화하고 통로를 이어 최종 사원에서 보상 장치에 접근합니다.",
+    summary: "알바의 기습에서 방을 강화하고 통로를 이어 최종 사원의 보상 장치로 가세요.",
     rows: &[
         room!(
             "타락의 현장",
@@ -759,7 +759,7 @@ static VENDOR_RECIPES: CheatSheet = CheatSheet {
     data_version: "3.30",
     tab: SheetTab::VendorRecipes,
     title: "상인 레시피",
-    summary: "재료를 상점 판매 창에 한꺼번에 올리고, 거래를 확정하기 전에 미리보기에서 결과를 확인합니다.",
+    summary: "재료를 상점 판매 창에 함께 올리고 거래 확정 전에 미리보기로 결과를 확인하세요.",
     rows: &[
         recipe!(
             "카오스 세트",
@@ -865,7 +865,7 @@ static HEIST_EXPEDITION: CheatSheet = CheatSheet {
     data_version: "3.30",
     tab: SheetTab::HeistExpedition,
     title: "강탈 / 탐험",
-    summary: "탐험 유물은 담당 상인에게 사용합니다. 강탈은 계약, 도면이 요구하는 직업 레벨을 보고 도둑을 고릅니다.",
+    summary: "탐험 유물은 담당 상인에게 쓰세요. 강탈은 계약과 도면의 직업 레벨에 맞춰 도둑을 고르세요.",
     rows: &[
         heist_entry!(
             "투젠",
@@ -1049,7 +1049,7 @@ const POE2_TRIALS: CheatSheet = CheatSheet {
     data_version: "1.0",
     tab: SheetTab::AscendancyTrials,
     title: "전직 시련",
-    summary: "전직이 목표라면 생존과 완료 조건을 보상보다 먼저 확인 | 1.0 기준",
+    summary: "전직할 때는 보상보다 생존과 완료 조건이 우선입니다. | 1.0 기준",
     rows: &[
         row(
             "명예 회복 금지",
@@ -1144,7 +1144,7 @@ const POE2_ENDGAME: CheatSheet = CheatSheet {
     data_version: "1.0",
     tab: SheetTab::EndgameMechanics,
     title: "엔드게임 콘텐츠",
-    summary: "서판은 지도에 해당 콘텐츠를 1개 추가하며 10회 사용 | 1.0 기준",
+    summary: "서판은 10회 쓰며 지도에 콘텐츠를 1개씩 더합니다. | 1.0 기준",
     rows: &[
         row(
             "균열",
@@ -1254,7 +1254,7 @@ const POE2_CAMPAIGN: CheatSheet = CheatSheet {
     data_version: "1.0",
     tab: SheetTab::CampaignRewards,
     title: "캠페인 선택 보상 비교",
-    summary: "1~5막 영구 보상과 변경 가능 여부 (6막은 패시브 포인트뿐). 독액 영약, 상어 지느러미, 4막 문신 3종의 보상은 패시브 스킬 화면에서 바꿀 수 있습니다. | 1.0 기준",
+    summary: "1~5막 영구 보상 중 독액 영약, 상어 지느러미, 4막 문신 3종은 패시브 스킬 화면에서 바꿀 수 있습니다. 6막은 패시브 포인트만 줍니다. | 1.0 기준",
     rows: &[
         row(
             "초반 고정 보상",

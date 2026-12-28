@@ -2577,7 +2577,7 @@ fn cancelled_paste_warns_once_when_clipboard_restore_fails() {
         assert_eq!(rx.try_recv().unwrap(), PasteOutcome::Cancelled { id: 1 });
         assert_eq!(
             rx.try_recv().unwrap(),
-            post_send_warning("클립보드를 원래 내용으로 되돌리지 못했습니다")
+            post_send_warning("클립보드 내용을 복원하지 못했습니다")
         );
         assert_eq!(rx.try_recv(), Err(async_channel::TryRecvError::Closed));
     }
@@ -2604,7 +2604,7 @@ fn cancelled_chat_keeps_restore_warning_even_after_opening_chat() {
         }
         assert_eq!(
             rx.try_recv().unwrap(),
-            post_send_warning("클립보드를 원래 내용으로 되돌리지 못했습니다")
+            post_send_warning("클립보드 내용을 복원하지 못했습니다")
         );
         assert_eq!(rx.try_recv(), Err(async_channel::TryRecvError::Closed));
     }

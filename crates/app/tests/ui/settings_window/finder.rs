@@ -348,7 +348,7 @@ fn finder_home_results_scroll_to_the_named_control() {
 fn finder_live_results_reveal_the_control_by_label_and_toml_path() {
     let fields = [
         (
-            "레벨업하면 슬롯 전환",
+            "자동 추적",
             "guide.slot_switch",
             "settings-finder-live:SlotSwitch",
             "character-slot-switch",

@@ -43,6 +43,7 @@ pub(crate) mod feature {
 pub(crate) mod display {
     use exile_core::settings::ThemePreset;
 
+    pub const SLOT_SWITCH: &str = "자동 추적";
     pub const THEME: &str = "테마";
     pub const OPACITY: &str = "전체 불투명도";
 
@@ -244,10 +245,8 @@ pub(crate) mod notice {
 
     pub fn no_map_info(game: Game) -> &'static str {
         match game {
-            Game::Poe1 => "다시 볼 지도가 없습니다. 지도에 만능 키를 눌러 먼저 확인하세요.",
-            Game::Poe2 => {
-                "다시 볼 경로석이 없습니다. 경로석 위에서 만능 키를 눌러 먼저 확인하세요."
-            }
+            Game::Poe1 => "다시 볼 지도가 없습니다. 먼저 지도 위에서 만능 키를 누르세요.",
+            Game::Poe2 => "다시 볼 경로석이 없습니다. 먼저 경로석 위에서 만능 키를 누르세요.",
         }
     }
 
@@ -261,10 +260,9 @@ pub(crate) mod notice {
     pub fn list_changed(label: &str) -> String {
         format!("settings.toml에서 ‘{label}’ 목록이 바뀌어 저장하지 않았습니다")
     }
-    pub const FILE_CHANGED_AGAIN: &str =
-        "파일이 다시 바뀌어 편집을 유지했습니다. 다시 저장해 변경 내용을 확인하세요";
-    pub const NEEDS_RESTART: &str = "재시작해야 바뀌는 설정이 있습니다";
-    pub const GAME_SWITCH_FAILED: &str = "게임 전환을 위해 재시작하지 못했습니다";
+    pub const FILE_CHANGED_AGAIN: &str = "설정 파일이 다시 바뀌었습니다. 편집 내용은 그대로입니다. 다시 저장해 변경 내용을 확인하세요";
+    pub const NEEDS_RESTART: &str = "일부 설정은 재시작 후 적용됩니다";
+    pub const GAME_SWITCH_FAILED: &str = "게임을 전환하려 했지만 앱을 재시작하지 못했습니다";
     pub const NOT_SAVED: &str = "저장하지 못한 설정이 있습니다";
     pub const HEX_COLOR_FORMAT: &str = "16진수 6자리 입력\n예시 00FF00";
     pub const INVALID_NOT_SAVED: &str = "오류가 있는 설정은 저장하지 않았습니다. 고치면 저장됩니다";
@@ -274,7 +272,7 @@ pub(crate) mod notice {
     /// 무엇을 복사하다 실패했든 이 문구 하나만 쓴다.
     pub const COPY_FAILED: &str = "클립보드에 복사하지 못했습니다";
     pub const CLIPBOARD_READ_FAILED: &str = "클립보드를 읽지 못했습니다. 다시 시도하세요";
-    pub const RESTORE_FAILED: &str = "클립보드를 원래 내용으로 되돌리지 못했습니다";
+    pub const RESTORE_FAILED: &str = "클립보드 내용을 복원하지 못했습니다";
     pub const RETRY_CLIPBOARD_NOTE: &str =
         "메모를 붙이지 않았습니다. 잠시 후 원하는 글을 다시 복사하고 누르세요";
     pub const STACK_COUNT_UNREAD: &str = "중첩 개수를 읽지 못해 재고를 바꾸지 않았습니다";

@@ -245,7 +245,7 @@ fn number_text_not_a_number_is_error() {
         model.errors(),
         &[FieldError {
             key: Some(SettingKey::CopyWaitMs),
-            message: "숫자 입력".into(),
+            message: "숫자를 입력하세요".into(),
             warning: false,
         }]
     );

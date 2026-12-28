@@ -31,7 +31,7 @@ pub enum LoadError {
         kind: ErrorKind,
         message: String,
     },
-    #[error("데이터 팩 JSON이 깨졌습니다: {}:{line}:{column} ({message})", file.display())]
+    #[error("데이터 팩 JSON을 읽을 수 없습니다: {}:{line}:{column} ({message})", file.display())]
     Parse {
         file: PathBuf,
         line: u32,

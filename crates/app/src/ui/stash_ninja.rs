@@ -36,7 +36,7 @@ fn unit_label(unit: Unit) -> &'static str {
 fn no_price_text(missing: NoPrice, failed: bool) -> &'static str {
     match missing {
         NoPrice::NotListed => "시세 없음 (poe.ninja에 없음)",
-        NoPrice::NotFetched if failed => "시세 없음 (받기 실패)",
+        NoPrice::NotFetched if failed => "시세 불러오기 실패",
         NoPrice::NotFetched => "시세 확인 중…",
     }
 }
@@ -47,7 +47,7 @@ fn cold_stash_does_not_report_a_failed_fetch() {
     assert_eq!(no_price_text(NoPrice::NotFetched, false), "시세 확인 중…");
     assert_eq!(
         no_price_text(NoPrice::NotFetched, true),
-        "시세 없음 (받기 실패)"
+        "시세 불러오기 실패"
     );
 }
 
