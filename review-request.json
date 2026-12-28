@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "1cea4e7dceb3527d9866118f20d61dae",
+  "request_id": "78e54d7ca2cee815e7ea06d23bc2a87f",
   "pr_number": 429,
-  "head_sha": "ec21615af9d9b6b72ea3c57bf0a8a4ff9cf1ff16",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `ec21615`\n\n이전 지적은 일부 해결됐습니다. 기존 기능명 6개의 검색은 복구됐지만, 해당 명칭이 포함된 일부 기존 개별 설정명은 여전히 검색되지 않습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
+  "head_sha": "bcf508aa25636a7d944b7e87079affdfa007f957",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `bcf508a`\n\n이전 지적의 남은 검색 호환성 문제가 해결됐습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
   "comments": []
 }
