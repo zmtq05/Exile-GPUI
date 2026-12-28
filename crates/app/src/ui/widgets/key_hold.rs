@@ -148,10 +148,10 @@ mod tests {
         assert_eq!(read(app, HoldKind::Long, "Ctrl"), None);
         assert_eq!(read(app, HoldKind::WhileHeld, binding), Some(1.));
         assert_eq!(read(app, HoldKind::Menu, "ESC"), Some(0.));
-        app.executor().advance_clock(Duration::from_millis(80));
+        app.advance_clock(Duration::from_millis(80));
         app.update(|cx| active.publish(cx, 100));
         assert_eq!(read(app, HoldKind::Long, binding), Some(0.6));
-        app.executor().advance_clock(Duration::from_millis(200));
+        app.advance_clock(Duration::from_millis(200));
         assert_eq!(read(app, HoldKind::Long, binding), Some(1.));
         assert_eq!(read(app, HoldKind::Menu, "ESC"), Some(1.));
         assert_eq!(read(app, HoldKind::WhileHeld, binding), Some(1.));
@@ -172,11 +172,11 @@ mod tests {
             }
         }
         theme::install_test_theme(app, theme::FONT_FAMILY, 14);
-        let (_, cx) = app.add_window_view(|_, _| Hint);
+        let (_, ref mut cx) = app.add_window_view(|_, _| Hint);
         cx.simulate_resize(size(px(180.), px(60.)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let frames = |cx: &mut gpui::VisualTestContext| {
-            cx.update(|window, cx| window.simulate_next_frame(cx))
+            cx.update(|window, cx| window.run_next_frame_callbacks(cx))
         };
         frames(cx);
         let active = KeyHolds {
@@ -184,23 +184,23 @@ mod tests {
             ..Default::default()
         };
         cx.update(|_, cx| active.publish(cx, 100));
-        cx.run_until_parked();
-        cx.executor().advance_clock(Duration::from_millis(100));
+        cx.run_until_parked_with_frame();
+        cx.advance_clock(Duration::from_millis(100));
         assert!(frames(cx) > 0);
-        cx.run_until_parked();
-        cx.executor().advance_clock(Duration::from_millis(100));
+        cx.run_until_parked_with_frame();
+        cx.advance_clock(Duration::from_millis(100));
         assert!(frames(cx) > 0);
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert_eq!(frames(cx), 0);
         cx.update(|_, cx| KeyHolds::default().publish(cx, 301));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert_eq!(frames(cx), 0);
 
         cx.update(|_, cx| {
             cx.set_reduce_motion(true);
             active.publish(cx, 100);
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert_eq!(frames(cx), 0);
     }
 }

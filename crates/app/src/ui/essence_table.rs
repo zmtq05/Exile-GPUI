@@ -354,7 +354,7 @@ impl EssenceTableWindow {
     }
 
     /// 표를 열고 바로 보인다. 커서를 둔 칸을 알아야 하므로 마우스를 받는 창이다.
-    pub(crate) fn open(
+    pub(crate) async fn open(
         cx: &mut AsyncApp,
         view: EssenceTableView,
         client: PhysicalRect,
@@ -370,15 +370,14 @@ impl EssenceTableWindow {
         view.resized = Some(Rc::new(resized));
         let measured = Rc::clone(&view.measured);
         let placed = Rc::clone(&view.placed);
-        let opened = cx.update(|cx| {
-            open_hidden_overlay(
-                cx,
-                WindowTheme::Overlay(OverlayKind::EssenceTable),
-                client,
-                scale,
-                |_, _| view,
-            )
-        })?;
+        let opened = open_hidden_overlay(
+            cx,
+            WindowTheme::Overlay(OverlayKind::EssenceTable),
+            client,
+            scale,
+            move |_, _| view,
+        )
+        .await?;
         let hwnd = opened.hwnd();
         let show = || -> anyhow::Result<()> {
             adopt_overlay(hwnd, WindowMode::Interactive, Some(SurfaceKind::Essence))?;
@@ -446,9 +445,10 @@ mod tests {
     fn table_wider_than_the_game_wraps_its_values_inside_the_width_cap() {
         let mut app = large_font_app();
         let table = poe1_table_for("Shrieking Essence of Contempt").unwrap();
-        let (_, cx) = app.add_window_view(|_, _| EssenceTableView::new(table).with_max_size(MAX));
+        let (_, mut cx) =
+            app.add_window_view(|_, _| EssenceTableView::new(table).with_max_size(MAX));
         cx.simulate_resize(size(px(1200.), px(800.)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let panel = cx.debug_bounds("essence-table").unwrap();
         assert!(panel.size.width <= px(600.));
         // 가장 긴 값(방어구 줄)도 패널 안에서 줄바꿈된다.
@@ -463,9 +463,10 @@ mod tests {
         assert_eq!(table.rows.len(), 11);
         let last = "essence-value-10";
         let mut app = app;
-        let (_, cx) = app.add_window_view(|_, _| EssenceTableView::new(table).with_max_size(MAX));
+        let (_, ref mut cx) =
+            app.add_window_view(|_, _| EssenceTableView::new(table).with_max_size(MAX));
         cx.simulate_resize(size(px(1200.), px(800.)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let panel = cx.debug_bounds("essence-table").unwrap();
         let list = cx.debug_bounds("essence-table-scroll").unwrap();
         let track = cx.debug_bounds("essence-table-scrollbar").unwrap();
@@ -481,7 +482,7 @@ mod tests {
             point(track.center().x, track.bottom() - px(1.)),
             Modifiers::default(),
         );
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert!(is_visible(cx));
     }
 
@@ -510,7 +511,7 @@ mod tests {
             initial,
         )));
         let (_, cx) = app.add_window_view(|_, _| view);
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let requested = resized_rect(CLIENT, initial, measured.get());
         assert_ne!(requested, initial);
         assert_ne!(placed.get().unwrap().rect, requested);
@@ -535,10 +536,10 @@ mod tests {
             let mut app = TestAppContext::single();
             theme::install_test_theme(&app, theme::FONT_FAMILY, 14);
             let table = poe1_table_for("Shrieking Essence of Contempt").unwrap();
-            let (_, cx) = app.add_window_view(|_, _| EssenceTableView::new(table));
+            let (_, mut cx) = app.add_window_view(|_, _| EssenceTableView::new(table));
             cx.simulate_scale_factor_change(scale);
             cx.simulate_resize(size(px(800.), px(600.)));
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
 
             let row0 = cx.debug_bounds("essence-row-0").expect("essence-row-0");
             let val0 = cx.debug_bounds("essence-value-0").expect("essence-value-0");
@@ -640,20 +641,20 @@ mod tests {
         let mut app = TestAppContext::single();
         theme::install_test_theme(&app, theme::FONT_FAMILY, 14);
         let table = poe1_table_for("Wailing Essence of Hatred").unwrap();
-        let (view, cx) = app.add_window_view(|_, _| EssenceTableView::new(table));
+        let (view, ref mut cx) = app.add_window_view(|_, _| EssenceTableView::new(table));
         cx.simulate_scale_factor_change(1.);
         cx.simulate_resize(size(px(800.), px(600.)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
 
         view.update(cx, |view, cx| view.hover(2, true, cx));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert!(
             cx.debug_bounds("essence-next-tier-2").is_some(),
             "호버 확장 줄에 다음 등급 라벨이 보여야 합니다"
         );
         let width_1x = cx.debug_bounds("essence-table").unwrap().size.width;
         cx.simulate_scale_factor_change(2.);
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let width_2x = cx.debug_bounds("essence-table").unwrap().size.width;
         assert!(
             width_2x < width_1x * 0.75,

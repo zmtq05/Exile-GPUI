@@ -340,7 +340,7 @@ SOFTWARE.
 ## GPUI(Zed)
 
 *   프로젝트: <https://github.com/zed-industries/zed>
-*   커밋: 가져올 때 `b54cc1d0acc8fe3f7581721ee1195516e7581f9d`. 현재 고정 커밋 `05c93905c57a70f4177a59281dd096ddcaf4a3fd`의 같은 예제와도 대조했다.
+*   가져온 커밋: `b54cc1d0acc8fe3f7581721ee1195516e7581f9d`. 현재 사용하는 [독립 GPUI 저장소](https://github.com/zed-industries/gpui)의 커밋은 루트 `Cargo.toml`의 `gpui` 항목에 있다.
 *   라이선스: Apache-2.0 (전문은 위 [Apache License 2.0](#apache-license-20)과 같다. 원본 `LICENSE-APACHE`, `crates/gpui/Cargo.toml`의 `license`). Zed 저장소에는 `NOTICE` 파일이 없다.
 *   저작권: Copyright 2022 - 2025 Zed Industries, Inc.
 

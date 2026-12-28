@@ -81,19 +81,20 @@ impl Render for ProbeView {
 fn open_probe(
     app: &mut TestAppContext,
     build: impl Fn(&Window, &Theme) -> Div + 'static,
-) -> &mut VisualTestContext {
+) -> VisualTestContext {
     init_theme(app);
     let (_, cx) = app.add_window_view(move |_, _| ProbeView {
         build: Box::new(build),
     });
     cx.simulate_resize(size(px(600.), px(400.)));
+    cx.run_frame();
     cx
 }
 
 #[test]
 fn word_joiner_keeps_measured_width_unchanged_and_prevents_mid_word_wrap() {
     let mut app = TestAppContext::single();
-    let cx = open_probe(&mut app, |_, _| div());
+    let mut cx = open_probe(&mut app, |_, _| div());
     cx.update(|window, cx| {
         let theme = cx.global::<Theme>();
         let scale = window.scale_factor();
@@ -198,7 +199,7 @@ fn word_joiner_keeps_measured_width_unchanged_and_prevents_mid_word_wrap() {
 #[test]
 fn settings_secondary_keeps_korean_words_whole_at_narrow_width() {
     let mut app = TestAppContext::single();
-    let cx = open_probe(&mut app, |window, theme| {
+    let mut cx = open_probe(&mut app, |window, theme| {
         let scale = window.scale_factor();
         let w = mid_word_trap_width(theme::TEXT_SUB, window, theme);
         div()
@@ -217,7 +218,7 @@ fn settings_secondary_keeps_korean_words_whole_at_narrow_width() {
 #[test]
 fn settings_notice_keeps_korean_words_whole_plain_and_with_mixed_children() {
     let mut app = TestAppContext::single();
-    let cx = open_probe(&mut app, |window, theme| {
+    let mut cx = open_probe(&mut app, |window, theme| {
         let scale = window.scale_factor();
         let text_w = mid_word_trap_width(theme::FONT_SIZE, window, theme);
         // settings_notice: px(10) * 2 + border_l(2)
@@ -262,7 +263,7 @@ fn settings_notice_keeps_korean_words_whole_plain_and_with_mixed_children() {
 #[test]
 fn warning_banner_keeps_korean_words_whole_at_narrow_width() {
     let mut app = TestAppContext::single();
-    let cx = open_probe(&mut app, |window, theme| {
+    let mut cx = open_probe(&mut app, |window, theme| {
         let scale = window.scale_factor();
         let text_w = mid_word_trap_width(theme::TEXT_SUB, window, theme);
         // warning_banner: px(8) * 2 + border(1) * 2
@@ -289,7 +290,7 @@ fn warning_banner_keeps_korean_words_whole_at_narrow_width() {
 #[test]
 fn empty_state_and_hint_keep_korean_words_whole_without_leaking_joiner_into_selector() {
     let mut app = TestAppContext::single();
-    let cx = open_probe(&mut app, |window, theme| {
+    let mut cx = open_probe(&mut app, |window, theme| {
         let scale = window.scale_factor();
         let main_w = mid_word_trap_width(theme::FONT_SIZE, window, theme);
         let hint_w = mid_word_trap_width(theme::TEXT_SUB, window, theme);
@@ -343,7 +344,7 @@ fn rich_line_keeps_korean_words_whole_at_narrow_width() {
 
     let mut app = TestAppContext::single();
     let icons_for_view = icons.clone();
-    let cx = open_probe(&mut app, move |window, theme| {
+    let mut cx = open_probe(&mut app, move |window, theme| {
         let scale = window.scale_factor();
         let text_w = mid_word_trap_width(theme::FONT_SIZE, window, theme);
         let plain_spans = vec![
@@ -420,7 +421,8 @@ fn startup_window_working_and_failed_bodies_keep_korean_words_whole() {
         let mut app = TestAppContext::single();
         init_theme(&mut app);
         let (tx, _rx) = async_channel::unbounded();
-        let (_, cx) = app.add_window_view(move |_, _| StartupWindow::new(Game::Poe1, state, tx));
+        let (_, mut cx) =
+            app.add_window_view(move |_, _| StartupWindow::new(Game::Poe1, state, tx));
         let (window_w, threshold) = cx.update(|window, cx| {
             let theme = cx.global::<Theme>();
             let scale = window.scale_factor();
@@ -431,6 +433,7 @@ fn startup_window_working_and_failed_bodies_keep_korean_words_whole() {
             (w, h)
         });
         cx.simulate_resize(size(window_w, px(300.)));
+        cx.run_frame();
         let body_text = cx.debug_bounds("startup-body-text").unwrap();
         assert!(
             body_text.size.height > threshold,

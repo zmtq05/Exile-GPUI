@@ -20,7 +20,7 @@ use exile_platform::{
 use gpui::{AsyncApp, Context, RenderImage, ScrollHandle, Window, div, img, prelude::*, px};
 use std::sync::Arc;
 
-fn open<V: Render + 'static>(
+async fn open<V: Render + 'static>(
     cx: &mut AsyncApp,
     rect: PhysicalRect,
     scale: f32,
@@ -28,15 +28,14 @@ fn open<V: Render + 'static>(
     mode: WindowMode,
     view: V,
 ) -> anyhow::Result<OverlayWindow<V>> {
-    let window = cx.update(|cx| {
-        open_hidden_overlay(
-            cx,
-            WindowTheme::Overlay(OverlayKind::PriceCheck),
-            rect,
-            scale,
-            |_, _| view,
-        )
-    })?;
+    let window = open_hidden_overlay(
+        cx,
+        WindowTheme::Overlay(OverlayKind::PriceCheck),
+        rect,
+        scale,
+        move |_, _| view,
+    )
+    .await?;
     let hwnd = window.hwnd();
     let show = || -> anyhow::Result<()> {
         adopt_overlay(hwnd, mode, None)?;
@@ -289,7 +288,7 @@ impl Render for Badges {
 }
 pub(crate) struct RuneNinjaOverlayWindow(OverlayWindow<Badges>);
 impl RuneNinjaOverlayWindow {
-    pub fn open(
+    pub async fn open(
         cx: &mut AsyncApp,
         client: PhysicalRect,
         scale: f32,
@@ -320,6 +319,7 @@ impl RuneNinjaOverlayWindow {
                 scale,
             },
         )
+        .await
         .map(Self)
     }
     pub fn update_rows(&self, cx: &mut AsyncApp, rows: Vec<PricedRow>) {
@@ -443,7 +443,7 @@ impl RuneNinjaDebugWindow {
         });
     }
 
-    pub fn open(
+    pub async fn open(
         cx: &mut AsyncApp,
         target: Target,
         settings: &RuneNinjaSettings,
@@ -483,6 +483,7 @@ impl RuneNinjaDebugWindow {
                 scroll: ScrollHandle::new(),
             },
         )
+        .await
         .map(Self)
     }
     pub fn close(self, cx: &mut AsyncApp) {
@@ -733,9 +734,9 @@ fn rune_badges_distinguish_highest_totals_from_unit_prices(app: &mut gpui::TestA
     assert_eq!(badge_parts(&rows[4]), (Some("이전 | 개당"), "9"));
     assert_eq!(badge_parts(&rows[5]), (None, NO_PRICE));
     let (dimensions, badges) = gallery(rows.to_vec(), 1080);
-    let (_, cx) = app.add_window_view(|_, _| badges);
+    let (_, mut cx) = app.add_window_view(|_, _| badges);
     cx.simulate_resize(size(px(dimensions.0 as f32), px(dimensions.1 as f32)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     for label in [
         "rune-note-1:최고",
         "rune-note-2:최고",
@@ -786,7 +787,7 @@ fn rune_badges_share_the_overlay_frame_and_fit_short_game_rows(app: &mut gpui::T
             ..Default::default()
         };
         let width = badge_width(&rows, badge_font(&rows, 720, settings.font_size), 1.);
-        let (_, cx) = app.add_window_view(|_, _| Badges {
+        let (_, mut cx) = app.add_window_view(|_, _| Badges {
             rect: PhysicalRect {
                 x: 0,
                 y: 0,
@@ -800,7 +801,7 @@ fn rune_badges_share_the_overlay_frame_and_fit_short_game_rows(app: &mut gpui::T
         });
         let dimensions = size(px(width as f32), px(height as f32));
         cx.simulate_resize(dimensions);
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         cx.update(|window, _| {
             let border = gpui::Hsla::from(theme.colors.line_strong);
             assert!(
@@ -847,7 +848,7 @@ fn rune_badges_use_theme_font(app: &mut gpui::TestAppContext) {
         OverlayWindow::test_window(app, WindowTheme::Overlay(OverlayKind::PriceCheck), badges);
     let cx = VisualTestContext::from_window(window.handle().into(), app);
     cx.simulate_resize(size(px(120.), px(60.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 
     let id = gpui::NoopTextSystem
         .font_id(&gpui::font("Georgia"))
@@ -884,9 +885,9 @@ fn rune_debug_prices_match_badge_states_and_units(app: &mut gpui::TestAppContext
             app.update(|cx| cx.set_global(IconSet::load(pack.path())));
         }
         let images = vec![image::RgbaImage::new(8, 8); rows.len()];
-        let (_, cx) = app.add_window_view(|_, _| gallery_debug(images, rows.to_vec()));
+        let (_, mut cx) = app.add_window_view(|_, _| gallery_debug(images, rows.to_vec()));
         cx.simulate_resize(gpui::size(px(670.), px(900.)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         for label in [
             "rune-note-0:개당",
             "rune-note-1:이전",
@@ -930,7 +931,7 @@ fn rune_debug_view_uses_theme_font(app: &mut gpui::TestAppContext) {
         OverlayWindow::test_window(app, WindowTheme::Overlay(OverlayKind::PriceCheck), debug);
     let cx = VisualTestContext::from_window(window.handle().into(), app);
     cx.simulate_resize(size(px(400.), px(300.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 
     let id = gpui::NoopTextSystem
         .font_id(&gpui::font("Georgia"))
@@ -964,7 +965,7 @@ fn rune_debug_view_closes_with_header_close_button() {
     );
     let mut cx = VisualTestContext::from_window(window.handle().into(), &app);
     cx.simulate_resize(size(px(400.), px(300.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 
     let close = cx
         .debug_bounds("rune-ocr-close")

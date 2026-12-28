@@ -27,7 +27,7 @@ use crate::{
 };
 
 impl Coordinator {
-    pub(super) fn open_menu_widget(&mut self, cx: &mut AsyncApp, generation: u64) {
+    pub(super) async fn open_menu_widget(&mut self, cx: &mut AsyncApp, generation: u64) {
         if self.overlays.menu_widget.is_none()
             && self.overlays.item_menu.is_none()
             && self.overlays.gem_cut.is_none()
@@ -71,7 +71,9 @@ impl Coordinator {
                 },
                 active,
                 self.menu_tx.clone(),
-            ) {
+            )
+            .await
+            {
                 Ok(popup) => self.overlays.menu_widget = Some(popup),
                 Err(error) => {
                     let name = crate::startup_messages::report_error(feature::QUICK_MENU, error);
@@ -121,7 +123,7 @@ impl Coordinator {
         }
     }
 
-    pub(super) fn handle_menu_widget_pick(
+    pub(super) async fn handle_menu_widget_pick(
         &mut self,
         cx: &mut AsyncApp,
         window: WindowId,
@@ -140,24 +142,24 @@ impl Coordinator {
             && self.attached.as_ref().is_some_and(Attached::in_foreground)
             && let Some(command) = command
         {
-            return self.handle_widget_command(cx, command);
+            return self.handle_widget_command(cx, command).await;
         }
         false
     }
 
-    pub(super) fn handle_foreground_gained(&mut self, cx: &mut AsyncApp, generation: u64) {
+    pub(super) async fn handle_foreground_gained(&mut self, cx: &mut AsyncApp, generation: u64) {
         let foreground = self.foreground_epoch.accepts(generation)
             && self.attached.as_ref().is_some_and(Attached::in_foreground);
         if self.settings.cheatsheets.enabled && self.overlays.cheatsheet.take_queued(|| foreground)
         {
-            self.open_cheatsheet(cx);
+            self.open_cheatsheet(cx).await;
         }
         if self.settings.anoints.enabled && self.overlays.anoints.take_queued(|| foreground) {
-            self.open_anoints(cx);
+            self.open_anoints(cx).await;
         }
         if foreground {
-            self.sync_pending_map_tracker_open(cx);
-            self.resume_stash(cx);
+            self.sync_pending_map_tracker_open(cx).await;
+            self.resume_stash(cx).await;
         }
     }
 
@@ -215,7 +217,7 @@ impl Coordinator {
         }
     }
 
-    pub(super) fn recall_map_info(
+    pub(super) async fn recall_map_info(
         &mut self,
         cx: &mut AsyncApp,
         phase: ActionPhase,
@@ -230,7 +232,7 @@ impl Coordinator {
             ActionPhase::Press if recalled && !hold => {
                 self.overlays.close_map_info(cx);
             }
-            ActionPhase::Press => self.show_map_info(cx, MapInfoOrigin::Recall),
+            ActionPhase::Press => self.show_map_info(cx, MapInfoOrigin::Recall).await,
             ActionPhase::Release if recalled && hold => {
                 self.overlays.close_map_info(cx);
             }
@@ -318,7 +320,7 @@ impl Coordinator {
         }
     }
 
-    pub(super) fn handle_digit(&mut self, cx: &mut AsyncApp, row: u8, target: DigitTarget) {
+    pub(super) async fn handle_digit(&mut self, cx: &mut AsyncApp, row: u8, target: DigitTarget) {
         let Some(index) = row.checked_sub(1).map(usize::from) else {
             return;
         };
@@ -333,7 +335,7 @@ impl Coordinator {
                     popup.select_user_digit(cx, list, index);
                 }
             }
-            DigitTarget::Stash(id) => self.handle_stash_digit(cx, id, index),
+            DigitTarget::Stash(id) => self.handle_stash_digit(cx, id, index).await,
         }
     }
 

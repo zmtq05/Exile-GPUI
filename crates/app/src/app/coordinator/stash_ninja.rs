@@ -273,7 +273,7 @@ impl Coordinator {
             .detach();
     }
 
-    pub(super) fn handle_stash_disk(
+    pub(super) async fn handle_stash_disk(
         &mut self,
         cx: &mut AsyncApp,
         id: u64,
@@ -290,7 +290,7 @@ impl Coordinator {
             ));
         }
         if let Some(tab) = self.stash.open_tab() {
-            self.show_stash_tab(cx, tab);
+            self.show_stash_tab(cx, tab).await;
         }
         self.sync_stash_settings(cx);
     }
@@ -300,15 +300,15 @@ impl Coordinator {
     }
 
     /// 열린 탭의 시세가 낡았으면 받고, 바뀐 시세로 다시 그린다.
-    pub(super) fn refresh_open_stash_prices(&mut self, cx: &mut AsyncApp) {
+    pub(super) async fn refresh_open_stash_prices(&mut self, cx: &mut AsyncApp) {
         if let Some(group) = self.open_stash_group() {
             self.refresh_prices(cx, &[group], false);
-            self.redraw_stash(cx);
+            self.redraw_stash(cx).await;
         }
     }
 
     /// 옴니키를 길게 누른 곳의 탭을 연다. `cursor`는 화면 물리 좌표다.
-    pub(super) fn open_stash(
+    pub(super) async fn open_stash(
         &mut self,
         cx: &mut AsyncApp,
         name: &str,
@@ -339,7 +339,7 @@ impl Coordinator {
             Some(index) => {
                 self.stash.numbers = false;
                 let raised = None;
-                self.show_stash_tab(cx, StashTab { index, raised });
+                self.show_stash_tab(cx, StashTab { index, raised }).await;
                 if let Some(open) = self.stash.surface() {
                     exile_platform::window::count_open(open.id.kind);
                 }
@@ -348,20 +348,30 @@ impl Coordinator {
         }
     }
 
-    fn show_stash_tab(&mut self, cx: &mut AsyncApp, tab: StashTab) {
-        self.replace_stash_tab(cx, tab, None);
+    async fn show_stash_tab(&mut self, cx: &mut AsyncApp, tab: StashTab) {
+        self.replace_stash_tab(cx, tab, None).await;
     }
 
-    fn replace_stash_tab(&mut self, cx: &mut AsyncApp, tab: StashTab, previous_watch: Option<u64>) {
+    async fn replace_stash_tab(
+        &mut self,
+        cx: &mut AsyncApp,
+        tab: StashTab,
+        previous_watch: Option<u64>,
+    ) {
         self.close_stash_window(cx, previous_watch.is_some());
         self.stash.suspended = None;
-        self.open_stash_tab(cx, tab, previous_watch);
+        self.open_stash_tab(cx, tab, previous_watch).await;
         if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_deref()) {
             hook.watch_stash_tabs(self.stash.open.as_ref().and_then(|o| o.watch));
         }
     }
 
-    fn open_stash_tab(&mut self, cx: &mut AsyncApp, tab: StashTab, previous_watch: Option<u64>) {
+    async fn open_stash_tab(
+        &mut self,
+        cx: &mut AsyncApp,
+        tab: StashTab,
+        previous_watch: Option<u64>,
+    ) {
         let Some((rect, scale)) = self
             .attached
             .as_ref()
@@ -389,6 +399,7 @@ impl Coordinator {
         };
         let window =
             match StashNinjaWindow::open(cx, rect, scale, frame, tab.raised, foreground, on_copied)
+                .await
             {
                 Ok(Some(window)) => window,
                 Ok(None) => {
@@ -451,7 +462,7 @@ impl Coordinator {
         })
     }
 
-    pub(super) fn handle_stash_cursor(
+    pub(super) async fn handle_stash_cursor(
         &mut self,
         cx: &mut AsyncApp,
         id: u64,
@@ -487,17 +498,22 @@ impl Coordinator {
             if !first {
                 self.stash.numbers = false;
             }
-            self.redraw_stash(cx);
+            self.redraw_stash(cx).await;
         }
         if fallback
             && let (Some(point), Some(watch)) = (point, watch)
             && self.scene(cx).stash_uncovered(point)
         {
-            self.handle_stash_press(cx, watch, point);
+            self.handle_stash_press(cx, watch, point).await;
         }
     }
 
-    pub(super) fn handle_stash_press(&mut self, cx: &mut AsyncApp, id: u64, point: PhysicalPoint) {
+    pub(super) async fn handle_stash_press(
+        &mut self,
+        cx: &mut AsyncApp,
+        id: u64,
+        point: PhysicalPoint,
+    ) {
         let Some(open) = &self.stash.open else {
             return;
         };
@@ -506,12 +522,13 @@ impl Coordinator {
             && let Some(shown) = self.stash.open_tab()
         {
             self.stash.numbers = false;
-            self.replace_stash_tab(cx, StashTab { index, ..shown }, Some(id));
+            self.replace_stash_tab(cx, StashTab { index, ..shown }, Some(id))
+                .await;
         }
     }
 
     /// 상류 `Stash_Hotkeys`의 숫자키 1~5.
-    pub(super) fn handle_stash_digit(&mut self, cx: &mut AsyncApp, id: u64, index: usize) {
+    pub(super) async fn handle_stash_digit(&mut self, cx: &mut AsyncApp, id: u64, index: usize) {
         let Some(tab) = self
             .stash
             .open
@@ -530,7 +547,7 @@ impl Coordinator {
                 .profiles
                 .insert(self.stash.config.scope(tab), next);
             self.stash.numbers = false;
-            self.redraw_stash(cx);
+            self.redraw_stash(cx).await;
         }
     }
 
@@ -578,15 +595,17 @@ impl Coordinator {
         frame
     }
 
-    fn redraw_stash(&mut self, cx: &mut AsyncApp) {
+    async fn redraw_stash(&mut self, cx: &mut AsyncApp) {
         let Some(open) = &self.stash.open else {
             return;
         };
         let frame = self.stash_frame(cx, &open.tab, open.hover);
         if let Some(open) = &mut self.stash.open {
-            open.window.update(cx, frame, || {
-                self.attached.as_ref().is_some_and(|a| a.in_foreground())
-            });
+            open.window
+                .update(cx, frame, || {
+                    self.attached.as_ref().is_some_and(|a| a.in_foreground())
+                })
+                .await;
         }
     }
 
@@ -596,7 +615,7 @@ impl Coordinator {
 
     /// Shift/Ctrl+1~5는 북마크 묶음을 고르고, Space와 왼쪽 Alt는 커서 아래 아이템을 더하고 뺀다.
     /// `cursor`는 키를 누른 때의 커서다. 마지막 커서 확인 뒤에 칸을 옮겼어도 누른 칸을 고친다.
-    pub(super) fn handle_stash_key(
+    pub(super) async fn handle_stash_key(
         &mut self,
         cx: &mut AsyncApp,
         id: u64,
@@ -633,7 +652,7 @@ impl Coordinator {
                 self.save_stash_config();
             }
         }
-        self.redraw_stash(cx);
+        self.redraw_stash(cx).await;
     }
 
     pub(super) fn handle_stash_regex_copied(&mut self, copied: bool) {
@@ -692,7 +711,7 @@ impl Coordinator {
 
     /// 상류 `Settings_stash2`: 고치는 즉시 저장하고 오버레이를 다시 그린다.
     /// 간격을 고치면 칸마다 번호를 적어 맞는지 보게 한다.
-    pub(super) fn handle_stash_edit(&mut self, cx: &mut AsyncApp, edit: &Edit) {
+    pub(super) async fn handle_stash_edit(&mut self, cx: &mut AsyncApp, edit: &Edit) {
         if !self.stash.can_edit() {
             return;
         }
@@ -706,7 +725,7 @@ impl Coordinator {
             self.stash.numbers = true;
         }
         if let Some(tab) = self.stash.open_tab() {
-            self.show_stash_tab(cx, tab);
+            self.show_stash_tab(cx, tab).await;
         } else {
             self.sync_stash_settings(cx);
         }
@@ -736,14 +755,14 @@ impl Coordinator {
         }
     }
 
-    pub(super) fn resume_stash(&mut self, cx: &mut AsyncApp) {
+    pub(super) async fn resume_stash(&mut self, cx: &mut AsyncApp) {
         if let Some(tab) = self.stash.suspended.take() {
-            self.show_stash_tab(cx, tab);
+            self.show_stash_tab(cx, tab).await;
         }
     }
 
     /// 설정이 바뀌면 끄거나, 연 탭을 새 설정으로 다시 그린다.
-    pub(super) fn apply_stash_ninja(
+    pub(super) async fn apply_stash_ninja(
         &mut self,
         cx: &mut AsyncApp,
         previous: &exile_core::settings::Settings,
@@ -765,7 +784,7 @@ impl Coordinator {
             self.load_stash(cx);
         }
         if let Some(tab) = self.stash.open_tab() {
-            self.show_stash_tab(cx, tab);
+            self.show_stash_tab(cx, tab).await;
         }
     }
 }
@@ -805,10 +824,10 @@ mod tests {
 
     /// `show_stash_tab`이 하듯 떠 있던 창을 닫고 `tab`의 창을 새로 띄운다.
     #[cfg(windows)]
-    fn show(app: &mut gpui::TestAppContext, state: &mut StashState, tab: StashTab) -> TestHwnd {
-        state.close_window(&mut app.to_async());
+    async fn show(cx: &mut AsyncApp, state: &mut StashState, tab: StashTab) -> TestHwnd {
+        state.close_window(cx);
         let native = TestHwnd::hidden();
-        let window = StashNinjaWindow::test_open(app, native.hwnd(), CLIENT, tab.raised);
+        let window = StashNinjaWindow::test_open(cx, native.hwnd(), CLIENT, tab.raised).await;
         let layout = sn::layout(Game::Poe1);
         let open = OpenTab::new(
             layout,
@@ -823,19 +842,21 @@ mod tests {
     }
 
     #[cfg(windows)]
-    #[test]
-    fn user_window_stash_counts_across_suspension_until_closed() {
-        let mut app = gpui::TestAppContext::single();
-        let mut c = super::super::user_window_tests::coordinator(&mut app);
+    #[gpui::test]
+    async fn user_window_stash_counts_across_suspension_until_closed(
+        app: &mut gpui::TestAppContext,
+    ) {
+        let mut c = super::super::user_window_tests::coordinator(app);
         let mut cx = app.to_async();
         let _stash = show(
-            &mut app,
+            &mut cx,
             &mut c.stash,
             StashTab {
                 index: 0,
                 raised: None,
             },
-        );
+        )
+        .await;
         assert!(c.any_user_window(&cx, true));
         c.stash.suspend(&mut cx);
         assert!(c.open_stash_group().is_none());
@@ -845,22 +866,18 @@ mod tests {
     }
 
     #[cfg(windows)]
-    fn stash_app() -> gpui::TestAppContext {
-        let app = gpui::TestAppContext::single();
-        theme::install_test_theme(&app, theme::FONT_FAMILY, 14);
-        app
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn a_replaced_or_resumed_stash_stays_behind_the_sheet_opened_over_it() {
-        let mut app = stash_app();
+    #[gpui::test]
+    async fn a_replaced_or_resumed_stash_stays_behind_the_sheet_opened_over_it(
+        app: &mut gpui::TestAppContext,
+    ) {
+        theme::install_test_theme(app, theme::FONT_FAMILY, 14);
+        let mut cx = app.to_async();
         let mut state = StashState::new(Game::Poe1);
         let fresh = |index| StashTab {
             index,
             raised: None,
         };
-        let first = show(&mut app, &mut state, fresh(0));
+        let first = show(&mut cx, &mut state, fresh(0)).await;
         let native_sheet = TestHwnd::hidden();
         window::adopt(
             native_sheet.hwnd(),
@@ -906,39 +923,42 @@ mod tests {
         let mut natives = Vec::new();
         for index in [1, 2] {
             let tab = state.open_tab().unwrap();
-            let next = show(&mut app, &mut state, StashTab { index, ..tab });
+            let next = show(&mut cx, &mut state, StashTab { index, ..tab }).await;
             check("하위 탭", &state, &next, true);
             natives.push(next);
         }
 
-        assert!(state.suspend(&mut app.to_async()));
+        assert!(state.suspend(&mut cx));
         assert!(state.surface().is_none());
         let resumed = state.suspended.take().unwrap();
         assert_eq!(resumed.index, 2);
-        let back = show(&mut app, &mut state, resumed);
+        let back = show(&mut cx, &mut state, resumed).await;
         check("복귀", &state, &back, true);
 
-        let opened = show(&mut app, &mut state, fresh(1));
+        let opened = show(&mut cx, &mut state, fresh(1)).await;
         check("새로 엶", &state, &opened, false);
     }
 
     #[cfg(windows)]
-    #[test]
-    fn an_escape_followed_by_alt_tab_does_not_bring_the_stash_back() {
+    #[gpui::test]
+    async fn an_escape_followed_by_alt_tab_does_not_bring_the_stash_back(
+        app: &mut gpui::TestAppContext,
+    ) {
         use crate::app::{TrackingInput, tests::pump_hooks};
         use exile_platform::hook::HookEvent;
 
-        let mut app = stash_app();
+        theme::install_test_theme(app, theme::FONT_FAMILY, 14);
+        let cx = &mut app.to_async();
         let mut state = StashState::new(Game::Poe1);
         let tab = StashTab {
             index: 0,
             raised: None,
         };
-        let _native = show(&mut app, &mut state, tab);
+        let _native = show(cx, &mut state, tab).await;
         let stash = state.surface().unwrap().id;
         let (hooks, hook_rx) = async_channel::unbounded();
         let (menus, menu_rx) = async_channel::unbounded();
-        let _pump = pump_hooks(&mut app, hook_rx, menus);
+        let _pump = pump_hooks(app, hook_rx, menus);
         for event in [
             HookEvent::Close(stash),
             HookEvent::Foreground(false),
@@ -948,7 +968,6 @@ mod tests {
         }
         app.run_until_parked();
 
-        let cx = &mut app.to_async();
         while let Ok(input) = menu_rx.try_recv() {
             if let MenuInput::Hook {
                 event: HookEvent::Close(id),
@@ -964,7 +983,7 @@ mod tests {
         assert_eq!(state.suspended, None);
         assert!(state.surface().is_none());
 
-        let _again = show(&mut app, &mut state, tab);
+        let _again = show(cx, &mut state, tab).await;
         let reopened = Scene::new(state.surface().into_iter().collect());
         assert!(
             !reopened.contains(stash),

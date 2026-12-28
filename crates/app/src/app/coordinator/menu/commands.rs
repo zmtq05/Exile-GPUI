@@ -123,9 +123,13 @@ impl Coordinator {
         ) && !self.qol.model.read_with(cx, |model, _| model.has_unsaved())
     }
 
-    pub(in crate::app::coordinator) fn handle_manual_restart(&mut self, cx: &mut AsyncApp) -> bool {
+    pub(in crate::app::coordinator) async fn handle_manual_restart(
+        &mut self,
+        cx: &mut AsyncApp,
+    ) -> bool {
         if !self.allow_external_restart(cx) {
-            self.open_settings(cx, self.settings_door.last_section(), None);
+            self.open_settings(cx, self.settings_door.last_section(), None)
+                .await;
             return false;
         }
         match restart::spawn_without_settings() {
@@ -137,14 +141,14 @@ impl Coordinator {
         }
     }
 
-    pub(super) fn toggle_cheatsheet(&mut self, cx: &mut AsyncApp) {
+    pub(super) async fn toggle_cheatsheet(&mut self, cx: &mut AsyncApp) {
         if !self.settings.cheatsheets.enabled {
             return;
         }
         if self.overlays.cheatsheet.is_open() {
             self.close_cheatsheet(cx);
         } else {
-            self.open_cheatsheet(cx);
+            self.open_cheatsheet(cx).await;
         }
     }
 
@@ -166,34 +170,34 @@ impl Coordinator {
         }
     }
 
-    pub(super) fn handle_widget_command(
+    pub(super) async fn handle_widget_command(
         &mut self,
         cx: &mut AsyncApp,
         command: WidgetCommand,
     ) -> bool {
         match command {
-            WidgetCommand::Settings => self.settings_command(cx, None),
+            WidgetCommand::Settings => self.settings_command(cx, None).await,
             WidgetCommand::Guide => self.toggle_window(cx, SavedWindow::Guide),
             WidgetCommand::GuideSelect => self.select_guide(cx, GuideSelectInput::Toggle),
-            WidgetCommand::CheatSheet => self.toggle_cheatsheet(cx),
+            WidgetCommand::CheatSheet => self.toggle_cheatsheet(cx).await,
             WidgetCommand::Notepad => self.toggle_window(cx, SavedWindow::Notepad),
             WidgetCommand::Alarm => {
                 if self.settings.qol.alarm_enabled {
-                    self.toggle_alarm(cx);
+                    self.toggle_alarm(cx).await;
                 }
             }
-            WidgetCommand::Anoints => self.toggle_anoints(cx),
-            WidgetCommand::MapTracker => self.toggle_map_tracker(cx),
+            WidgetCommand::Anoints => self.toggle_anoints(cx).await,
+            WidgetCommand::MapTracker => self.toggle_map_tracker(cx).await,
             WidgetCommand::Calibrate => {
-                return self.handle_tray_command(cx, TrayCommand::Calibrate);
+                return self.handle_tray_command(cx, TrayCommand::Calibrate).await;
             }
-            WidgetCommand::Quit => return self.handle_tray_command(cx, TrayCommand::Quit),
+            WidgetCommand::Quit => return self.handle_tray_command(cx, TrayCommand::Quit).await,
             WidgetCommand::QuickNote => {
                 if Feature::Notepad.is_on(&self.settings) {
                     self.edit_quick_note(cx, QolModel::toggle_quick_draft);
                 }
             }
-            WidgetCommand::Restart => return self.handle_manual_restart(cx),
+            WidgetCommand::Restart => return self.handle_manual_restart(cx).await,
         }
         false
     }
@@ -246,7 +250,12 @@ impl Coordinator {
         }
     }
 
-    pub(super) fn handle_chat_macro(&mut self, cx: &mut AsyncApp, action: Action, generation: u64) {
+    pub(super) async fn handle_chat_macro(
+        &mut self,
+        cx: &mut AsyncApp,
+        action: Action,
+        generation: u64,
+    ) {
         if !self.settings.chat_macros.enabled {
             return;
         }
@@ -316,7 +325,9 @@ impl Coordinator {
             current,
             generation,
             self.menu_tx.clone(),
-        ) {
+        )
+        .await
+        {
             Ok(popup) => self.overlays.item_menu = Some(popup),
             Err(_) => {
                 log::warn!("채팅 명령 메뉴 열기 실패");

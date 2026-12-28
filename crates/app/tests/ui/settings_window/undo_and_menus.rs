@@ -2,7 +2,7 @@ use super::*;
 
 /// 메뉴에 나올 수 있는 항목. 끝의 상태까지 있어야 같은 메뉴다.
 fn menu_items(opened: &mut Opened) -> Vec<String> {
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     assert!(opened.shows("settings-menu"));
     let mut items: Vec<_> = [
         "rename",
@@ -90,11 +90,9 @@ fn renaming_a_note_tab_selects_it_and_replaces_its_title() {
     opened.cx.simulate_input("첫째");
     opened.click("qol-add-tab");
     right_click(&mut opened, "qol-tab-0");
-    opened.cx.run_until_parked();
     opened.click("settings-menu-rename");
-    opened.cx.run_until_parked();
     opened.cx.simulate_input("바뀜");
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     assert!(opened.shows("qol-tab-title:바뀜"));
     assert!(!opened.shows("qol-tab-title:첫째"));
 }
@@ -103,11 +101,9 @@ fn renaming_a_note_tab_selects_it_and_replaces_its_title() {
 fn rows_have_no_menu() {
     let (mut opened, _dir, _) = open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::ChatMacros);
     right_click(&mut opened, "settings-chat-group-0-cmd-0:/hideout");
-    opened.cx.run_until_parked();
     assert!(!opened.shows("settings-menu"));
     opened.open_section("advanced");
     right_click(&mut opened, "settings-game_exe_names-0");
-    opened.cx.run_until_parked();
     assert!(!opened.shows("settings-menu"));
 }
 
@@ -183,9 +179,7 @@ fn a_deleted_window_row_returns_with_its_values() {
 
     // 값을 정하지 않은 줄도 되돌린다.
     opened.click("settings-window-add");
-    opened.cx.run_until_parked();
     opened.click("settings-menu-add-window-anoints");
-    opened.cx.run_until_parked();
     opened.click("settings-window-remove-anoints");
     opened.click("settings-undo");
     assert!(opened.shows("settings-window-anoints"));
@@ -193,9 +187,7 @@ fn a_deleted_window_row_returns_with_its_values() {
     // 지운 창을 다시 넣었으면 되돌릴 것이 없다.
     opened.click("settings-window-remove-guide");
     opened.click("settings-window-add");
-    opened.cx.run_until_parked();
     opened.click("settings-menu-add-window-guide");
-    opened.cx.run_until_parked();
     assert!(opened.shows("settings-window-opacity-guide:shared:100"));
     assert!(!opened.shows("settings-undo"));
 }
@@ -206,7 +198,6 @@ fn a_menu_ends_the_name_being_typed_so_escape_has_one_layer_to_close() {
     opened.click("settings-preset-map-new");
     assert!(opened.shows("settings-preset-map-name"));
     right_click(&mut opened, preset_chip("map", "default"));
-    opened.cx.run_until_parked();
     assert!(opened.shows("settings-menu"));
     assert!(!opened.shows("settings-preset-map-name"));
     opened.cx.simulate_keystrokes("escape");

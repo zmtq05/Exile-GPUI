@@ -5,12 +5,12 @@ description: "Pinned GPUI tests: #[gpui::test], TestAppContext, VisualTestContex
 
 # GPUI tests
 
-Adapted from `zed-industries/gpui` at `b0c463b`. When the workspace Zed pin (`05c93905…`) changes, recheck the runner, macros and leak checks in `crates/{gpui,gpui_macros,scheduler}`. Don't change the pin to get a test API (`gpui_pinned_rev_matches_lockfile`).
+Adapted from `zed-industries/gpui` at `b0c463b`. Use the `gpui` revision in the root `Cargo.toml`. When it changes, recheck `crates/gpui/src/{test.rs,seeds.rs,app/test_context.rs,app/entity_map.rs}`, `crates/gpui/build.rs`, `crates/gpui_macros/src/test.rs` and `crates/gpui_scheduler/src/test_scheduler.rs` in that checkout. Don't change the pin to get a test API (`gpui_pinned_rev_matches_lockfile`).
 
 ## Choose a test
 
-- `TestAppContext::single()` suits synchronous rendering. Seed 0, no environment overrides or automatic teardown. Use `app.add_window_view(...)` and `cx.run_until_parked()` explicitly.
-- Use `#[gpui::test]` for fake time, interleavings or teardown checks. Convert `single()` to a `cx: &mut TestAppContext` argument before sweeping seeds. The macro emits a normal `#[test]` for cargo or nextest. At teardown it drains work, forbids parking, quits and drains again.
+- `TestAppContext::single()` uses `SEED` or 0 and ignores `ITERATIONS`. Use `TestAppContext::builder().with_seed(n).build()` for a fixed seed. `let (view, mut cx) = app.add_window_view(...);` returns an owned `VisualTestContext`. `cx.run_until_parked()` drains ready tasks without advancing time or drawing a frame. Use `cx.run_until_parked_with_frame()` to deliver one scheduled display tick too.
+- Use `#[gpui::test]` for seed sweeps or teardown checks. Replace `single()` with a `cx: &mut TestAppContext` argument. The macro emits a normal `#[test]` for cargo or nextest. After the test returns, it drains work, forbids parking, quits and drains again. `TestRuntime::finish()` cancels pending tasks and checks for nondeterminism. Dropping a standalone runtime cancels tasks without that check.
 - Both sync and async accept `&mut TestAppContext`, `&TestAppContext` and `StdRng`. Only sync accepts `&mut App` or `&App`; only async accepts `BackgroundExecutor`. `StdRng` uses the scheduler seed; add a `rand` dev-dependency matching GPUI's lockfile version only if needed.
 
 ## Seeds and failures
@@ -32,10 +32,10 @@ cargo test -q -p exile-app --test ui '<test_name>' -- --nocapture
 ```
 
 - Unknown flaky seed: unset `SEED`, set `$env:ITERATIONS=100`, then isolate the failing seed. Keep scheduler-sensitive awaits and record any randomized scenario as you minimize it.
-- `Parking forbidden`: set `$env:PENDING_TRACES=1` (or `true`). Check dropped tasks, missing awaits or detaches, waiting receivers and timers. Drain async work with `cx.run_until_parked()`. Use `cx.background_executor().timer(duration).await` and `cx.executor().advance_clock(duration)` or `VisualTestContext::advance_clock`, not wall-clock sleeps or external timers.
+- `Parking forbidden`: set `$env:PENDING_TRACES=1` (or `true`). Check dropped tasks, missing awaits or detaches, waiting receivers and timers. Drain async work with `cx.run_until_parked()`. Use `cx.background_executor().timer(duration).await` and `cx.advance_clock(duration)`, not wall-clock sleeps or external timers.
 - Wrong thread or nondeterminism: keep threads, other runtimes and Win32 workers outside the scheduler path. For sweep-only failures check globals (`Theme`, `IconSet`, settings), leaked entities and state left by earlier tests.
 - Diagnostics: `GPUI_RUN_UNTIL_PARKED_LOG=1` logs parking, `DEBUG_SCHEDULER=1` logs clock and timers. Use `RUST_BACKTRACE=1` or `full`, and `RUST_LOG` if logging is initialized.
-- Leaks: build with `$env:GPUI_LEAK_DETECTION=1` or the `leak-detection` dev feature (rebuilds GPUI). Without it `cx.leak_detector_snapshot()` / `assert_no_new_leaks(&snapshot)` checks nothing and `WeakEntity::assert_released()` only checks strong references. `LEAK_BACKTRACE=1` traces handle creation.
+- Leaks: build with `$env:GPUI_LEAK_DETECTION=1` or GPUI's `leak-detection` feature. Without it `App::leak_detector_snapshot()` and `App::assert_no_new_leaks(&snapshot)` check nothing and `WeakEntity::assert_released()` only checks strong references. With detection enabled, `LEAK_BACKTRACE=1` traces handle creation.
 
 ## Regression checks
 

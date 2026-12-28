@@ -306,7 +306,7 @@ fn open_acquire_view(
     app: &mut TestAppContext,
     measured: Rc<Cell<(u32, u32)>>,
     input: impl Fn(u64, Input) + 'static,
-) -> (u64, &mut VisualTestContext) {
+) -> (u64, VisualTestContext) {
     let (paste, _, _, cx) = open_purchase(app, fixture(2), 240, measured, input);
     (paste.popup.unwrap().generation, cx)
 }
@@ -321,7 +321,7 @@ fn open_purchase(
     PasteState,
     Entity<SessionModel>,
     Entity<AcquireView>,
-    &mut VisualTestContext,
+    VisualTestContext,
 ) {
     let mut paste = PasteState::default();
     let id = paste.purchase(&session).unwrap().id;
@@ -338,7 +338,7 @@ fn open_purchase(
         AcquireView::new(model.clone(), purchase, width, measured, Rc::new(input), cx)
     });
     cx.simulate_resize(size(px(width as f32), px(100.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     (paste, model, view, cx)
 }
 
@@ -347,7 +347,7 @@ fn reserved_hold_digits_hide_only_their_keycaps_and_keep_row_clicks() {
     let mut app = TestAppContext::single();
     let events = Rc::new(RefCell::new(Vec::new()));
     let captured = Rc::clone(&events);
-    let (_, _, view, cx) =
+    let (_, _, view, ref mut cx) =
         open_purchase(&mut app, fixture(2), 240, Rc::default(), move |_, input| {
             captured.borrow_mut().push(input);
         });
@@ -357,7 +357,7 @@ fn reserved_hold_digits_hide_only_their_keycaps_and_keep_row_clicks() {
     settings.hotkeys.toggle_settings = Some(Hotkey::parse("6").unwrap());
     settings.hotkeys.guide_hint = Some(Hotkey::parse("7").unwrap());
     view.update(cx, |view, cx| view.set_hold_keys(&settings, cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("purchase-key-4").is_some());
     assert!(cx.debug_bounds("purchase-key-5").is_none());
     assert!(cx.debug_bounds("purchase-key-7").is_none());
@@ -371,14 +371,14 @@ fn reserved_hold_digits_hide_only_their_keycaps_and_keep_row_clicks() {
 
     settings.hotkeys.zone_layout = Some(Hotkey::parse("Ctrl+5").unwrap());
     view.update(cx, |view, cx| view.set_hold_keys(&settings, cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("purchase-key-5").is_some());
     assert!(cx.debug_bounds("purchase-key-7").is_none());
 
     settings.guide.enabled = false;
     settings.hotkeys.zone_layout = Some(Hotkey::parse("5").unwrap());
     view.update(cx, |view, cx| view.set_hold_keys(&settings, cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("purchase-key-5").is_some());
     assert!(cx.debug_bounds("purchase-key-7").is_none());
 
@@ -387,14 +387,14 @@ fn reserved_hold_digits_hide_only_their_keycaps_and_keep_row_clicks() {
     settings.hold_view.map_info = false;
     settings.hold_view.map_tracker = false;
     view.update(cx, |view, cx| view.set_hold_keys(&settings, cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("purchase-key-7").is_some());
 }
 
 #[test]
 fn first_act_acquire_header_starts_at_zero_and_reflects_a_checked_row() {
     let mut app = TestAppContext::single();
-    let (paste, model, view, cx) =
+    let (paste, model, view, mut cx) =
         open_purchase(&mut app, fixture(1), 240, Rc::default(), |_, _| {});
     let id = paste.popup.as_ref().unwrap().generation;
     assert!(cx.debug_bounds("acquire-header-count:0/1").is_some());
@@ -404,7 +404,7 @@ fn first_act_acquire_header_starts_at_zero_and_reflects_a_checked_row() {
         }));
         view.update(cx, |view, cx| view.toggle_row(0, cx));
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("acquire-header-count:0/1").is_none());
     assert!(cx.debug_bounds("acquire-header-count:1/1").is_some());
 }
@@ -415,7 +415,7 @@ fn scrolling_keeps_row_click_targets_and_fixed_top_controls() {
     let events = Rc::new(RefCell::new(Vec::new()));
     let captured = Rc::clone(&events);
     let measured = Rc::new(Cell::new((0, 0)));
-    let (id, cx) = open_acquire_view(&mut app, Rc::clone(&measured), move |id, input| {
+    let (id, mut cx) = open_acquire_view(&mut app, Rc::clone(&measured), move |id, input| {
         captured.borrow_mut().push((id, input));
     });
     assert!(measured.get().1 > 100);
@@ -432,7 +432,7 @@ fn scrolling_keeps_row_click_targets_and_fixed_top_controls() {
         delta: ScrollDelta::Pixels(point(px(0.), px(-1000.))),
         ..Default::default()
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let last = cx.debug_bounds("purchase-row-11").unwrap().center();
     assert!(last.y < px(100.) && last.y > px(0.));
     cx.simulate_click(last, Default::default());
@@ -457,7 +457,7 @@ fn narrow_acquire_header_shows_the_full_count_while_scrolling_and_toggling() {
     let captured = Rc::clone(&events);
     let measured = Rc::new(Cell::new((0, 0)));
     let width = 184;
-    let (paste, model, view, cx) = open_purchase(
+    let (paste, model, view, ref mut cx) = open_purchase(
         &mut app,
         fixture(2),
         width,
@@ -487,7 +487,7 @@ fn narrow_acquire_header_shows_the_full_count_while_scrolling_and_toggling() {
         point(track.center().x, track.bottom() - px(1.)),
         Modifiers::default(),
     );
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(is_visible(cx));
     assert_eq!(
         cx.debug_bounds("acquire-header-count:12/12").unwrap(),
@@ -504,7 +504,7 @@ fn narrow_acquire_header_shows_the_full_count_while_scrolling_and_toggling() {
     ] {
         cx.simulate_mouse_down(target, down_button, modifiers);
         cx.simulate_mouse_up(target, up_button, modifiers);
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert!(events.borrow().is_empty());
         assert_eq!(
             cx.debug_bounds("acquire-header-count:12/12").unwrap(),
@@ -532,7 +532,7 @@ fn narrow_acquire_header_shows_the_full_count_while_scrolling_and_toggling() {
     };
     assert!(toggle(cx, generation, row));
     assert!(!toggle(cx, id + 1, 0));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("acquire-header-count:11/12").is_some());
     assert!(cx.debug_bounds("acquire-header-count:12/12").is_none());
     assert_eq!(cx.debug_bounds(last).unwrap(), at_bottom);
@@ -540,11 +540,11 @@ fn narrow_acquire_header_shows_the_full_count_while_scrolling_and_toggling() {
     let first = cx.debug_bounds("purchase-row-0").unwrap();
     assert!(!list.contains(&first.center()));
     assert!(toggle(cx, id, 0));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let count = cx.debug_bounds("acquire-header-count:10/12").unwrap();
     assert_eq!(cx.debug_bounds(last).unwrap(), at_bottom);
     cx.simulate_click(point(track.center().x, track.top() + px(1.)), modifiers);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds(last).unwrap().top() > at_bottom.top());
     assert_eq!(
         cx.debug_bounds("acquire-header-count:10/12").unwrap(),
@@ -553,7 +553,7 @@ fn narrow_acquire_header_shows_the_full_count_while_scrolling_and_toggling() {
 
     let (width, height) = measured.get();
     cx.simulate_resize(size(px(width as f32), px(height as f32)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let list = cx.debug_bounds("purchase-scroll").unwrap();
     assert_eq!(cx.debug_bounds("purchase-row-0").unwrap().top(), list.top());
     assert!(cx.debug_bounds(last).unwrap().bottom() <= list.bottom());
@@ -564,7 +564,7 @@ fn purchase_row_and_close_require_left_down_and_left_up() {
     let mut app = TestAppContext::single();
     let events = Rc::new(RefCell::new(Vec::new()));
     let captured = Rc::clone(&events);
-    let (id, cx) = open_acquire_view(&mut app, Rc::default(), move |id, input| {
+    let (id, mut cx) = open_acquire_view(&mut app, Rc::default(), move |id, input| {
         captured.borrow_mut().push((id, input));
     });
     let modifiers = Modifiers::default();
@@ -651,7 +651,7 @@ fn acquire_view_distinguishes_the_same_gems_base_and_pob_target_levels() {
         (19, "gem-attributes-Lv. 요구/젬 목표: 지 38/19"),
     ] {
         let mut app = TestAppContext::single();
-        let (_, _, _, cx) = open_purchase(
+        let (_, _, _, mut cx) = open_purchase(
             &mut app,
             fixture_with(2, "1_1_town", Some(level)),
             240,
@@ -667,7 +667,7 @@ fn the_popup_shows_a_grip_and_pressing_it_starts_one_drag() {
     let mut app = TestAppContext::single();
     let drags = Rc::new(Cell::new(0));
     let count = Rc::clone(&drags);
-    let (_, cx) = open_acquire_view(&mut app, Rc::default(), move |_, input| {
+    let (_, ref mut cx) = open_acquire_view(&mut app, Rc::default(), move |_, input| {
         if matches!(input, Input::Drag(_)) {
             count.set(count.get() + 1);
         }
@@ -686,7 +686,7 @@ fn the_popup_shows_a_grip_and_pressing_it_starts_one_drag() {
     };
     let rest = fills(cx);
     cx.simulate_mouse_move(grip.center(), None, Modifiers::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_ne!(fills(cx), rest, "커서를 올리면 손잡이 바탕이 보인다");
     cx.simulate_mouse_down(grip.center(), MouseButton::Left, Modifiers::default());
     cx.run_until_parked();

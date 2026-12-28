@@ -30,7 +30,10 @@ use futures::{
     channel::oneshot,
     future::{BoxFuture, pending},
 };
-use gpui::{BackgroundExecutor, Task, TestAppContext, TestDispatcher};
+use gpui::{
+    BackgroundExecutor, ForegroundExecutor, Task, TestAppContext,
+    scheduler::{TestRuntime, TestSchedulerConfig},
+};
 use http_client::{
     AsyncBody, HttpClient, Method, RedirectPolicy, Request, Response, Url, http::HeaderValue,
 };
@@ -102,28 +105,24 @@ fn delayed() -> (
 }
 
 struct Clock {
-    dispatcher: Arc<TestDispatcher>,
+    runtime: TestRuntime,
     executor: BackgroundExecutor,
 }
 
 impl Clock {
     fn new() -> Self {
-        let dispatcher = Arc::new(TestDispatcher::new(10));
-        let executor = BackgroundExecutor::new(dispatcher.clone());
-        Self {
-            dispatcher,
-            executor,
-        }
+        let runtime = TestRuntime::new(TestSchedulerConfig::with_seed(10));
+        let executor =
+            ForegroundExecutor::from(runtime.scheduler().foreground()).background_executor();
+        Self { runtime, executor }
     }
 
-    // Deliberately do not call BackgroundExecutor::run_until_parked: that helper
-    // advances to future timers in this pinned revision.
     fn drain(&self) {
-        self.dispatcher.run_until_parked();
+        self.runtime.scheduler().run();
     }
 
     fn advance(&self, duration: Duration) {
-        self.dispatcher.advance_clock(duration);
+        self.runtime.scheduler().advance_clock(duration);
         self.drain();
     }
 
@@ -155,7 +154,7 @@ impl Clock {
 
 fn completed<T>(task: impl Future<Output = T>) -> T {
     task.now_or_never()
-        .expect("manual dispatcher should have completed the operation")
+        .expect("manual scheduler should have completed the operation")
 }
 
 fn session(pack: Arc<DataPack>, guide: Guide, loaded: BTreeMap<u8, Loaded<SlotState>>) -> Session {
@@ -217,7 +216,9 @@ fn reader(length: usize, stall: bool, fail: bool) -> BodyReader {
 #[test]
 fn normal_and_user_raw_url_use_registered_client() {
     let clock = Clock::new();
-    let cx = TestAppContext::build((*clock.dispatcher).clone(), None);
+    let cx = TestAppContext::builder()
+        .with_scheduler(clock.runtime.scheduler().clone())
+        .build();
     let canonical = "https://pobb.in/Ab_12-/raw";
     let cases = [
         ("https://pobb.in/Ab_12-", canonical),
@@ -271,6 +272,7 @@ fn normal_and_user_raw_url_use_registered_client() {
     }
     assert_eq!(fake.count(), cases.len());
     cx.quit();
+    cx.run_until_parked();
 }
 
 #[test]

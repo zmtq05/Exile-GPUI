@@ -575,8 +575,8 @@ impl RegexButton {
             .into_any_element()
     }
 
-    fn open(
-        cx: &mut gpui::App,
+    async fn open(
+        cx: &mut AsyncApp,
         rect: PhysicalRect,
         button: Self,
     ) -> anyhow::Result<OverlayWindow<Self>> {
@@ -585,8 +585,9 @@ impl RegexButton {
             WindowTheme::Overlay(OverlayKind::PriceCheck),
             rect,
             button.scale,
-            |_, _| button,
+            move |_, _| button,
         )
+        .await
     }
 }
 
@@ -652,7 +653,7 @@ impl StashNinjaWindow {
 
     /// `client`는 게임 창 바깥 화면 물리 좌표다. 창은 정규식 칸 위가 아니면 클릭을 통과시킨다.
     /// `raised`는 먼저 떠 있던 시세 창의 순서다. 표시 직전에 게임이 전경이 아니면 창을 닫고 `None`을 돌려준다.
-    pub fn open(
+    pub async fn open(
         cx: &mut AsyncApp,
         client: PhysicalRect,
         scale: f32,
@@ -661,55 +662,47 @@ impl StashNinjaWindow {
         foreground: impl Fn() -> bool,
         on_copied: impl Fn(bool) + Send + Sync + 'static,
     ) -> anyhow::Result<Option<Self>> {
-        let window = cx.update(|cx| {
-            open_hidden_overlay(
-                cx,
-                WindowTheme::Overlay(OverlayKind::PriceCheck),
-                client,
-                scale,
-                |_, _| View {
-                    on_copied: Some(Arc::new(on_copied)),
-                    frame,
-                    scale,
-                },
-            )
-        })?;
-        Self::new(window, cx, poe_ninja::unix).show(
+        let window = open_hidden_overlay(
             cx,
+            WindowTheme::Overlay(OverlayKind::PriceCheck),
             client,
-            raised,
-            foreground,
-            RegexButton::open,
+            scale,
+            move |_, _| View {
+                on_copied: Some(Arc::new(on_copied)),
+                frame,
+                scale,
+            },
         )
+        .await?;
+        Self::new(window, cx, poe_ninja::unix)
+            .show(cx, client, raised, foreground, RegexButton::open)
+            .await
     }
 
-    fn show(
+    async fn show(
         mut self,
         cx: &mut AsyncApp,
         client: PhysicalRect,
         raised: Option<u64>,
         foreground: impl Fn() -> bool,
-        open: impl FnOnce(
-            &mut gpui::App,
+        open: impl AsyncFnOnce(
+            &mut AsyncApp,
             PhysicalRect,
             RegexButton,
         ) -> anyhow::Result<OverlayWindow<RegexButton>>,
     ) -> anyhow::Result<Option<Self>> {
-        match try_initial_show(
+        let result = match try_initial_show(
             self.window.hwnd(),
             SurfaceKind::Stash,
             WindowMode::Passive,
             client,
             raised,
             &foreground,
-        )
-        .and_then(|shown| {
-            if shown {
-                self.sync_button(cx, client, foreground, open)
-            } else {
-                Ok(false)
-            }
-        }) {
+        ) {
+            Ok(true) => self.sync_button(cx, client, foreground, open).await,
+            other => other,
+        };
+        match result {
             Ok(true) => Ok(Some(self)),
             result => {
                 self.close(cx);
@@ -719,8 +712,8 @@ impl StashNinjaWindow {
     }
 
     #[cfg(all(test, windows))]
-    pub(crate) fn test_open(
-        app: &mut gpui::TestAppContext,
+    pub(crate) async fn test_open(
+        cx: &mut AsyncApp,
         hwnd: exile_platform::Hwnd,
         client: PhysicalRect,
         raised: Option<u64>,
@@ -730,24 +723,29 @@ impl StashNinjaWindow {
             frame: test_frame(),
             scale: 1.,
         };
-        let window =
-            OverlayWindow::test_window(app, WindowTheme::Overlay(OverlayKind::PriceCheck), view)
-                .with_test_hwnd(hwnd);
-        let cx = &mut app.to_async();
+        let window = OverlayWindow::open_async_test_window(
+            cx,
+            WindowTheme::Overlay(OverlayKind::PriceCheck),
+            move |_, _| view,
+        )
+        .await
+        .unwrap()
+        .with_test_hwnd(hwnd);
         let window = Self::new(window, cx, poe_ninja::unix);
         window
             .show(cx, client, raised, || true, RegexButton::open)
+            .await
             .unwrap()
             .unwrap()
     }
 
-    fn sync_button(
+    async fn sync_button(
         &mut self,
         cx: &mut AsyncApp,
         client: PhysicalRect,
         foreground: impl FnOnce() -> bool,
-        open: impl FnOnce(
-            &mut gpui::App,
+        open: impl AsyncFnOnce(
+            &mut AsyncApp,
             PhysicalRect,
             RegexButton,
         ) -> anyhow::Result<OverlayWindow<RegexButton>>,
@@ -778,7 +776,7 @@ impl StashNinjaWindow {
         if let Some(old) = self.button.take() {
             old.close(cx);
         }
-        let target = cx.update(|cx| open(cx, rect, button))?;
+        let target = open(cx, rect, button).await?;
         // 시세 창 위로 연 창보다 앞에 나오지 않게 시세 창의 순서를 잇는다.
         let raised = self.surface().map(|surface| surface.raised);
         match try_initial_show(
@@ -800,7 +798,12 @@ impl StashNinjaWindow {
         }
     }
 
-    pub fn update(&mut self, cx: &mut AsyncApp, frame: Frame, foreground: impl FnOnce() -> bool) {
+    pub async fn update(
+        &mut self,
+        cx: &mut AsyncApp,
+        frame: Frame,
+        foreground: impl FnOnce() -> bool,
+    ) {
         let _ = self.window.handle().update(cx, |view, _, cx| {
             if view.frame != frame {
                 view.frame = frame;
@@ -808,7 +811,9 @@ impl StashNinjaWindow {
             }
         });
         if let Some(surface) = self.surface()
-            && let Err(error) = self.sync_button(cx, surface.rect, foreground, RegexButton::open)
+            && let Err(error) = self
+                .sync_button(cx, surface.rect, foreground, RegexButton::open)
+                .await
         {
             log::warn!("북마크 정규식 창: {error:#}");
         }
@@ -849,7 +854,7 @@ fn sub_tab_buttons_leave_their_middle_unpainted() {
         bookmark_text_color: None,
         bookmark_fill_color: None,
     };
-    let (_, cx) = app.add_window_view(|window, _| View {
+    let (_, mut cx) = app.add_window_view(|window, _| View {
         on_copied: None,
         frame,
         scale: window.scale_factor(),
@@ -897,13 +902,13 @@ fn stash_profiles_share_one_frame_and_keep_their_number_keys(app: &mut gpui::Tes
             ..test_frame()
         };
         let height = frame.line() + frame.profile_column;
-        let (_, cx) = app.add_window_view(|_, _| View {
+        let (_, mut cx) = app.add_window_view(|_, _| View {
             frame,
             scale: 1.5,
             on_copied: None,
         });
         cx.simulate_scale_factor_change(1.5);
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let group = cx.debug_bounds("stash-profiles");
         if keys.is_empty() {
             assert!(group.is_none());
@@ -959,13 +964,13 @@ fn stash_digit_keycaps_fit_their_column_and_only_the_selection_is_framed(
             ..test_frame()
         };
         let line = frame.line() as f32;
-        let (_, cx) = app.add_window_view(|_, _| View {
+        let (_, mut cx) = app.add_window_view(|_, _| View {
             frame,
             scale,
             on_copied: None,
         });
         cx.simulate_scale_factor_change(scale);
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         for (column, key, selected) in [
             ("stash-profile-1", "keycap:1:1", false),
             ("stash-profile-5", "keycap:5:5", true),
@@ -1025,14 +1030,14 @@ fn stash_detail_keeps_the_name_and_hint_inside_one_panel(app: &mut gpui::TestApp
             ..test_frame()
         };
         let small = frame.small_line() as f32;
-        let (_, cx) = app.add_window_view(|_, _| View {
+        let (_, mut cx) = app.add_window_view(|_, _| View {
             frame,
             scale,
             on_copied: None,
         });
         cx.simulate_scale_factor_change(scale);
         cx.simulate_resize(gpui::size(px(960.), px(540.)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let panel = cx.debug_bounds("stash-detail").unwrap();
         let title = cx.debug_bounds("stash-name").unwrap();
         let prices = cx.debug_bounds("stash-values").unwrap();
@@ -1114,14 +1119,14 @@ fn stash_detail_keeps_price_and_trend_columns_still(app: &mut gpui::TestAppConte
                 }),
                 ..test_frame()
             };
-            let (_, cx) = app.add_window_view(|_, _| View {
+            let (_, mut cx) = app.add_window_view(|_, _| View {
                 frame,
                 scale,
                 on_copied: None,
             });
             cx.simulate_scale_factor_change(scale);
             cx.simulate_resize(gpui::size(px(960.), px(540.)));
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
             let prices = [
                 "stash-price:Chaos",
                 "stash-price:Exalted",
@@ -1182,12 +1187,12 @@ fn stash_detail_distinguishes_a_flat_week_from_missing_days(app: &mut gpui::Test
             }),
             ..test_frame()
         };
-        let (_, cx) = app.add_window_view(|_, _| View {
+        let (_, mut cx) = app.add_window_view(|_, _| View {
             frame,
             scale: 1.,
             on_copied: None,
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert_eq!(cx.debug_bounds("stash-trend").is_some(), latest.is_some());
         assert_eq!(cx.debug_bounds("stash-plot").is_some(), plot);
         if let Some(id) = latest {
@@ -1226,13 +1231,13 @@ fn stash_detail_keeps_long_key_combos_in_view_at_720p(app: &mut gpui::TestAppCon
         }),
         ..test_frame()
     };
-    let (_, cx) = app.add_window_view(|_, _| View {
+    let (_, mut cx) = app.add_window_view(|_, _| View {
         frame,
         scale: 1.,
         on_copied: None,
     });
     cx.simulate_resize(gpui::size(px(1280.), px(720.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     for id in [
         "stash-detail",
         "stash-name",
@@ -1277,13 +1282,13 @@ fn stash_detail_flips_away_from_the_hovered_badge_at_the_window_edge(
         }),
         ..test_frame()
     };
-    let (_, cx) = app.add_window_view(|_, _| View {
+    let (_, mut cx) = app.add_window_view(|_, _| View {
         frame,
         scale: 1.,
         on_copied: None,
     });
     cx.simulate_resize(gpui::size(px(500.), px(340.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let panel = cx.debug_bounds("stash-detail").unwrap();
     assert!(
         panel.left() >= px(0.) && panel.right() <= px(446.),
@@ -1335,13 +1340,13 @@ fn large_stash_prices_stay_within_adjacent_slots(app: &mut gpui::TestAppContext)
             missing: false,
         })
         .collect();
-    let (_, cx) = app.add_window_view(|_, _| View {
+    let (_, mut cx) = app.add_window_view(|_, _| View {
         frame,
         scale: 1.,
         on_copied: None,
     });
     cx.simulate_scale_factor_change(1.);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.update(|window, _| {
         for (top, rgb) in [(105., 0x244e72), (138., 0xffc670)] {
             let quads = window.painted_quads();
@@ -1364,7 +1369,7 @@ fn large_badge_keeps_the_minus_sign_in_a_monospace_font(app: &mut gpui::TestAppC
     use exile_core::stash_ninja::view::Badge;
 
     theme::install_test_theme(app, "Courier New", 14);
-    let cx = app.add_empty_window();
+    let mut cx = app.add_empty_window();
     let mut draw = |text: &str, width, scale| {
         let frame = Frame {
             font: 22.,
@@ -1476,7 +1481,7 @@ fn bookmark_prices_keep_their_leading_digits_at_720p(app: &mut gpui::TestAppCont
     assert!(action.x + action.width < panel.x + panel.width - panel.price_width);
     let top = panel.y as f32;
     let left = (panel.x + panel.width - panel.price_width) as f32 + theme::BORDER_WIDTH;
-    let cx = app.add_empty_window();
+    let mut cx = app.add_empty_window();
     let size = gpui::size(px(1280.), px(720.));
     cx.simulate_scale_factor_change(1.);
     cx.simulate_resize(size);
@@ -1657,19 +1662,19 @@ fn stationary_stash_window_updates_league_age(app: &mut gpui::TestAppContext) {
     };
     assert_eq!(label(), "Mirage(방금)");
     now.set(160);
-    app.executor().advance_clock(Duration::from_secs(1));
+    app.advance_clock(Duration::from_secs(1));
     app.run_until_parked();
     assert_eq!(label(), "Mirage(1분 전)");
     assert_eq!(ticks.get(), 1);
     now.set(161);
-    app.executor().advance_clock(Duration::from_secs(1));
+    app.advance_clock(Duration::from_secs(1));
     app.run_until_parked();
     assert_eq!(ticks.get(), 1);
 
     let total_reads = reads.get();
     window.close(&mut cx);
     now.set(220);
-    app.executor().advance_clock(Duration::from_secs(60));
+    app.advance_clock(Duration::from_secs(60));
     app.run_until_parked();
     assert_eq!(reads.get(), total_reads);
 }
@@ -1679,12 +1684,12 @@ fn stationary_stash_window_updates_league_age(app: &mut gpui::TestAppContext) {
 fn window_takes_the_mouse_only_over_the_regex_box() {
     let mut app = gpui::TestAppContext::single();
     theme::install_test_theme(&app, theme::FONT_FAMILY, 14);
-    let (_, cx) = app.add_window_view(|_, _| View {
+    let (_, mut cx) = app.add_window_view(|_, _| View {
         frame: test_frame(),
         scale: 1.,
         on_copied: None,
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let cell = cx.debug_bounds("stash-regex").unwrap();
     let at = |x| gpui::point(px(x), px(21.));
     assert!(!cell.contains(&at(9.)));
@@ -1700,6 +1705,7 @@ fn window_takes_the_mouse_only_over_the_regex_box() {
         gpui::MouseButton::Left,
         gpui::Modifiers::default(),
     );
+    cx.run_frame();
     assert!(!cell.contains(&at(200.)));
     assert_eq!(cx.debug_bounds("stash-regex"), Some(cell));
 }
@@ -1709,26 +1715,25 @@ fn window_takes_the_mouse_only_over_the_regex_box() {
 fn redraw_removes_old_regex_copy_target() {
     let mut app = gpui::TestAppContext::single();
     theme::install_test_theme(&app, theme::FONT_FAMILY, 14);
-    let (view, cx) = app.add_window_view(|_, _| View {
+    let (view, ref mut cx) = app.add_window_view(|_, _| View {
         frame: test_frame(),
         scale: 1.,
         on_copied: None,
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("stash-regex").is_some());
     view.update(cx, |view, cx| {
         view.frame.bookmarks = None;
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("stash-regex").is_none());
 }
 
 #[cfg(all(test, windows))]
-#[test]
-fn regex_has_a_native_target_before_the_first_poll() {
-    let mut app = gpui::TestAppContext::single();
-    theme::install_test_theme(&app, theme::FONT_FAMILY, 14);
+#[gpui::test]
+async fn regex_has_a_native_target_before_the_first_poll(app: &mut gpui::TestAppContext) {
+    theme::install_test_theme(app, theme::FONT_FAMILY, 14);
     let mut cx = app.to_async();
     let native = crate::overlay::TestHwnd::hidden();
     let rect = PhysicalRect {
@@ -1737,15 +1742,17 @@ fn regex_has_a_native_target_before_the_first_poll() {
         width: 400,
         height: 300,
     };
-    let window = OverlayWindow::test_window(
-        &mut app,
+    let window = OverlayWindow::open_async_test_window(
+        &mut cx,
         WindowTheme::Overlay(OverlayKind::PriceCheck),
-        View {
+        |_, _| View {
             frame: test_frame(),
             scale: 1.,
             on_copied: Some(Arc::new(|_| {})),
         },
     )
+    .await
+    .unwrap()
     .with_test_hwnd(native.hwnd());
     let target = crate::overlay::TestHwnd::hidden();
     let sheet = crate::overlay::TestHwnd::hidden();
@@ -1764,15 +1771,17 @@ fn regex_has_a_native_target_before_the_first_poll() {
             rect,
             raised,
             || true,
-            |cx, _, button| {
-                Ok(OverlayWindow::open_test_window(
+            async |cx, _, button| {
+                Ok(OverlayWindow::open_async_test_window(
                     cx,
                     WindowTheme::Overlay(OverlayKind::PriceCheck),
-                    |_, _| button,
-                )?
+                    move |_, _| button,
+                )
+                .await?
                 .with_test_hwnd(target.hwnd()))
             },
         )
+        .await
         .unwrap()
         .unwrap();
     assert_eq!(app.windows().len(), 2, "정규식 칸 전용 입력 창");
@@ -1814,7 +1823,7 @@ fn regex_has_a_native_target_before_the_first_poll() {
     }
     let mut frame = test_frame();
     frame.bookmarks = None;
-    window.update(&mut cx, frame, || true);
+    window.update(&mut cx, frame, || true).await;
     assert!(window.button_surface().is_none());
     assert_eq!(app.windows().len(), 1);
     window.close(&mut cx);
@@ -1822,8 +1831,12 @@ fn regex_has_a_native_target_before_the_first_poll() {
 }
 
 #[cfg(all(test, windows))]
-#[test]
-fn stash_window_shows_only_at_the_requested_rect_in_foreground() {
+#[gpui::test]
+async fn stash_window_shows_only_at_the_requested_rect_in_foreground(
+    app: &mut gpui::TestAppContext,
+) {
+    app.update(|cx| cx.set_global(super::fonts::resolve_theme(&Default::default(), &[])));
+    let mut cx = app.to_async();
     let rect = PhysicalRect {
         x: 0,
         y: 0,
@@ -1840,34 +1853,30 @@ fn stash_window_shows_only_at_the_requested_rect_in_foreground() {
         (unplaceable, true, None),
         (rect, false, Some(false)),
     ] {
-        let mut app = gpui::TestAppContext::single();
-        let view = View {
-            on_copied: None,
-            frame: test_frame(),
-            scale: 1.,
-        };
-        app.update(|cx| cx.set_global(super::fonts::resolve_theme(&Default::default(), &[])));
         let native = crate::overlay::TestHwnd::hidden();
-        let window = OverlayWindow::test_window(
-            &mut app,
-            WindowTheme::Overlay(OverlayKind::PriceCheck),
-            view,
-        )
-        .with_test_hwnd(native.hwnd());
-
-        let mut cx = app.to_async();
-        let shown = StashNinjaWindow::new(window, &mut cx, poe_ninja::unix).show(
+        let window = OverlayWindow::open_async_test_window(
             &mut cx,
-            client,
-            None,
-            || foreground,
-            RegexButton::open,
-        );
+            WindowTheme::Overlay(OverlayKind::PriceCheck),
+            |_, _| View {
+                on_copied: None,
+                frame: test_frame(),
+                scale: 1.,
+            },
+        )
+        .await
+        .unwrap()
+        .with_test_hwnd(native.hwnd());
+        let shown = StashNinjaWindow::new(window, &mut cx, poe_ninja::unix)
+            .show(&mut cx, client, None, || foreground, RegexButton::open)
+            .await;
 
         let visible = native.is_visible();
-        assert_eq!(shown.map(|window| window.is_some()).ok(), expected);
+        assert_eq!(shown.as_ref().map(|window| window.is_some()).ok(), expected);
         assert_eq!(visible, expected == Some(true));
         assert_eq!(app.windows().len(), usize::from(visible));
+        if let Ok(Some(window)) = shown {
+            window.close(&mut cx);
+        }
     }
 }
 
@@ -1910,7 +1919,7 @@ fn quick_regex_click_copies_the_visible_set_once(app: &mut gpui::TestAppContext)
         OverlayWindow::test_window(app, WindowTheme::Overlay(OverlayKind::PriceCheck), button);
     let handle = overlay.handle();
     let mut cx = gpui::VisualTestContext::from_window(*handle, app);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let cell = cx.debug_bounds("stash-regex").unwrap();
     // 새 묶음을 아직 그리지 않았다. 화면에 남은 칸을 누르면 그 칸의 목록이 복사된다.
     handle
@@ -1918,7 +1927,25 @@ fn quick_regex_click_copies_the_visible_set_once(app: &mut gpui::TestAppContext)
             view.rows = [row("다른 오브"), row("다른 조각")].into();
         })
         .unwrap();
-    cx.simulate_click(cell.center(), gpui::Modifiers::default());
+    cx.update(|window, cx| {
+        let position = cell.center();
+        window.dispatch_event(
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                position,
+                click_count: 1,
+                ..Default::default()
+            }),
+            cx,
+        );
+        window.dispatch_event(
+            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                position,
+                click_count: 1,
+                ..Default::default()
+            }),
+            cx,
+        );
+    });
 
     app.run_until_parked();
     assert_eq!(rx.try_recv().unwrap(), "^(견본.오브|견본.조각)$");
@@ -1932,7 +1959,7 @@ fn quick_regex_click_copies_the_visible_set_once(app: &mut gpui::TestAppContext)
 fn the_regex_box_fills_under_the_pointer() {
     let mut app = gpui::TestAppContext::single();
     theme::install_test_theme(&app, theme::FONT_FAMILY, 14);
-    let (_, cx) = app.add_window_view(|_, _| View {
+    let (_, ref mut cx) = app.add_window_view(|_, _| View {
         on_copied: None,
         frame: Frame {
             bookmark_fill_color: Some(0x336699),
@@ -1940,7 +1967,7 @@ fn the_regex_box_fills_under_the_pointer() {
         },
         scale: 1.,
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let bounds = cx.debug_bounds("stash-regex").unwrap();
     let fill = |cx: &mut gpui::VisualTestContext| {
         cx.update(|window, _| {
@@ -1955,14 +1982,14 @@ fn the_regex_box_fills_under_the_pointer() {
     };
     let rest = fill(cx);
     cx.simulate_mouse_move(bounds.center(), None, gpui::Modifiers::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_ne!(fill(cx), rest);
     cx.simulate_mouse_move(
         gpui::point(px(200.), px(200.)),
         None,
         gpui::Modifiers::default(),
     );
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(fill(cx), rest);
 }
 

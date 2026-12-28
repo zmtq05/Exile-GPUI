@@ -46,7 +46,7 @@ impl Coordinator {
                     }
                 });
                 if on {
-                    self.handle_foreground_gained(cx, generation);
+                    self.handle_foreground_gained(cx, generation).await;
                 } else {
                     self.dismiss_item_menu(cx, HookEvent::Foreground(on));
                     self.handle_foreground_lost(cx);
@@ -101,7 +101,8 @@ impl Coordinator {
             let result = self
                 .overlays
                 .tree
-                .on_level_up(cx, &self.model, before, &target);
+                .on_level_up(cx, &self.model, before, &target)
+                .await;
             self.finish_tree_request(cx, result);
         }
         if matches!(event, LogEvent::LevelUp { .. })

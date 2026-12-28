@@ -24,6 +24,7 @@ pub(crate) fn open_section(cx: &mut VisualTestContext, token: &str) {
         if cx.debug_bounds(selector).is_none() {
             let home = cx.debug_bounds("settings-section-general").unwrap();
             cx.simulate_click(home.center(), Modifiers::default());
+            cx.run_until_parked_with_frame();
         }
         let tile = cx
             .debug_bounds(selector)
@@ -37,7 +38,7 @@ pub(crate) fn open_section(cx: &mut VisualTestContext, token: &str) {
                 delta: ScrollDelta::Pixels(point(px(0.), position.y - y)),
                 ..Default::default()
             });
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
             let y = cx.debug_bounds(selector).unwrap().center().y;
             assert!(
                 viewport.top() < y && y < viewport.bottom(),
@@ -49,5 +50,5 @@ pub(crate) fn open_section(cx: &mut VisualTestContext, token: &str) {
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("{selector} is not rendered"));
     cx.simulate_click(target.center(), Modifiers::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }

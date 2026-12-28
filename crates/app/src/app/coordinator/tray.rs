@@ -73,23 +73,26 @@ impl Coordinator {
         )
     }
 
-    pub(super) fn open_settings(
+    pub(super) async fn open_settings(
         &mut self,
         cx: &mut AsyncApp,
         section: SettingsSection,
         startup_game: Option<&exile_platform::game::Game>,
     ) {
         let (door, mut host) = self.settings_host(cx, startup_game);
-        if let Err(error) = door.open(&mut host, section) {
+        if let Err(error) = door.open(&mut host, section).await {
             self.windows.notices.push(settings_open_failed(error));
         }
         self.sync_opened_settings(cx);
     }
 
-    pub(super) fn poll_tray(&mut self, cx: &mut AsyncApp, tray: &Tray) -> bool {
-        tray.poll()
-            .into_iter()
-            .any(|command| self.handle_tray_command(cx, command))
+    pub(super) async fn poll_tray(&mut self, cx: &mut AsyncApp, tray: &Tray) -> bool {
+        for command in tray.poll() {
+            if self.handle_tray_command(cx, command).await {
+                return true;
+            }
+        }
+        false
     }
 
     pub(super) fn sync_tray(&mut self, cx: &mut AsyncApp, tray: &mut Tray) {
@@ -150,7 +153,11 @@ impl Coordinator {
         }
     }
 
-    pub(super) fn handle_tray_command(&mut self, cx: &mut AsyncApp, command: TrayCommand) -> bool {
+    pub(super) async fn handle_tray_command(
+        &mut self,
+        cx: &mut AsyncApp,
+        command: TrayCommand,
+    ) -> bool {
         let foreground = || {
             self.attached.as_ref().map(|current| {
                 current.in_foreground()
@@ -161,7 +168,8 @@ impl Coordinator {
         };
         match command {
             TrayCommand::OpenSettings => {
-                self.open_settings(cx, self.settings_door.last_section(), None);
+                self.open_settings(cx, self.settings_door.last_section(), None)
+                    .await;
             }
             TrayCommand::OpenSettingsFolder => {
                 let home = self.dirs.home.clone();
@@ -201,14 +209,14 @@ impl Coordinator {
                 log::info!(target: LOG_TARGET, "debug visible={on}");
             }
             TrayCommand::ToggleNotepad => self.toggle_window(cx, SavedWindow::Notepad),
-            TrayCommand::ToggleAlarm => self.toggle_alarm(cx),
+            TrayCommand::ToggleAlarm => self.toggle_alarm(cx).await,
             TrayCommand::ToggleAnoints => {
                 if !self.settings.anoints.enabled {
                     return false;
                 }
                 match self.overlays.anoints.request_tray_toggle(foreground) {
                     OverlayToggle::Close => self.close_anoints(cx),
-                    OverlayToggle::OpenNow => self.open_anoints(cx),
+                    OverlayToggle::OpenNow => self.open_anoints(cx).await,
                     OverlayToggle::None => {}
                 }
             }
@@ -218,7 +226,7 @@ impl Coordinator {
                 }
                 match self.overlays.cheatsheet.request_tray_toggle(foreground) {
                     OverlayToggle::Close => self.close_cheatsheet(cx),
-                    OverlayToggle::OpenNow => self.open_cheatsheet(cx),
+                    OverlayToggle::OpenNow => self.open_cheatsheet(cx).await,
                     OverlayToggle::None => {}
                 }
             }
@@ -233,7 +241,7 @@ impl Coordinator {
                 }
                 match self.overlays.map_tracker.request_tray_toggle(foreground) {
                     OverlayToggle::Close => self.close_map_tracker(cx),
-                    OverlayToggle::OpenNow => self.open_map_tracker(cx),
+                    OverlayToggle::OpenNow => self.open_map_tracker(cx).await,
                     OverlayToggle::None => {}
                 }
             }
@@ -249,7 +257,7 @@ impl Coordinator {
                         input_age: last_input_age(),
                     }));
             }
-            TrayCommand::Restart => return self.handle_manual_restart(cx),
+            TrayCommand::Restart => return self.handle_manual_restart(cx).await,
             TrayCommand::Quit => {
                 if let Some((_, open)) = &self.settings_door.open
                     && open

@@ -21,10 +21,10 @@ use exile_core::{
     settings::Settings,
     state::{Loaded, PobRaw, SlotState, initial_skill_selection},
 };
-use futures::{FutureExt as _, channel::oneshot};
+use futures::{FutureExt as _, StreamExt as _, channel::oneshot};
 use gpui::{
-    AppContext as _, BackgroundExecutor, Modifiers, MouseButton, TestAppContext, TestDispatcher,
-    VisualTestContext, WindowVisibility, point, px, size,
+    AppContext as _, Modifiers, MouseButton, TestAppContext, VisualTestContext, WindowVisibility,
+    point, px, size,
 };
 
 const XML: &str = r#"<PathOfBuilding>
@@ -132,9 +132,9 @@ fn guide_select_explains_the_pause_until_a_slot_is_chosen() {
     );
     let mut app = TestAppContext::single();
     let model = picker_model(&mut app, session);
-    let (view, cx) = app.add_window_view(|_, cx| GuideSelect::new(model.clone(), cx));
+    let (view, ref mut cx) = app.add_window_view(|_, cx| GuideSelect::new(model.clone(), cx));
     let mut events = cx.events(&view);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("guide-select-paused").is_none());
     model.update(cx, |model, cx| {
         model.session.apply_log(
@@ -147,7 +147,7 @@ fn guide_select_explains_the_pause_until_a_slot_is_chosen() {
         );
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let banner = cx
         .debug_bounds("guide-select-paused")
         .expect("가이드 일시정지 안내");
@@ -160,12 +160,15 @@ fn guide_select_explains_the_pause_until_a_slot_is_chosen() {
 
     let next = cx.debug_bounds("guide-slot-2").unwrap().center();
     cx.simulate_click(next, Modifiers::default());
-    assert_eq!(events.try_recv().ok(), Some(GuideSelectEvent::Select(2)));
+    assert_eq!(
+        events.next().now_or_never().flatten(),
+        Some(GuideSelectEvent::Select(2))
+    );
     model.update(cx, |model, cx| {
         model.session.select_slot(2).unwrap();
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("guide-select-paused").is_none());
     assert!(cx.debug_bounds("overlay-message-text").is_none());
     assert!(cx.debug_bounds("guide-slot-1-active").is_none());
@@ -177,7 +180,7 @@ fn guide_select_lists_occupied_slots_and_targets_the_first_vacancy() {
     let (session, _) = fixture([(1, named_slot("", true)), (8, named_slot("", true))].into());
     let mut app = TestAppContext::single();
     let model = picker_model(&mut app, session);
-    let (view, cx) = app.add_window_view(|_, cx| GuideSelect::new(model.clone(), cx));
+    let (view, mut cx) = app.add_window_view(|_, cx| GuideSelect::new(model.clone(), cx));
     let events = Rc::new(RefCell::new(Vec::new()));
     let received = events.clone();
     let _subscription = cx.update(|_, app| {
@@ -208,7 +211,7 @@ fn guide_select_lists_occupied_slots_and_targets_the_first_vacancy() {
             GuideSelectEvent::Close
         ]
     );
-    model.update(cx, |m, _| {
+    model.update(&mut cx, |m, _| {
         assert_eq!(m.session.begin_import(ImportTarget::New).unwrap().slot, 2)
     });
 }
@@ -255,7 +258,7 @@ fn guide_select_marks_read_only_slots_without_claiming_missing_data() {
     );
     let mut app = TestAppContext::single();
     let model = picker_model(&mut app, session);
-    let (view, cx) = app.add_window_view(|_, cx| GuideSelect::new(model.clone(), cx));
+    let (view, mut cx) = app.add_window_view(|_, cx| GuideSelect::new(model.clone(), cx));
     let events = Rc::new(RefCell::new(Vec::new()));
     let received = events.clone();
     let _subscription = cx.update(|_, app| {
@@ -263,7 +266,7 @@ fn guide_select_marks_read_only_slots_without_claiming_missing_data() {
             received.borrow_mut().push(*event)
         })
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     for id in [
         "guide-slot-1-no-pob",
         "guide-slot-1-no-character",
@@ -307,8 +310,8 @@ fn guide_select_distinguishes_invalid_saved_pob_from_absence() {
     assert_eq!(session.raw_pob(2), Some("synthetic invalid export"));
     let mut app = TestAppContext::single();
     let model = picker_model(&mut app, session);
-    let (_view, cx) = app.add_window_view(|_, cx| GuideSelect::new(model.clone(), cx));
-    cx.run_until_parked();
+    let (_view, mut cx) = app.add_window_view(|_, cx| GuideSelect::new(model.clone(), cx));
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("guide-slot-2-pob-error").is_some());
     assert!(cx.debug_bounds("guide-slot-1-no-pob").is_some());
     for id in [
@@ -380,8 +383,8 @@ fn guide_select_rows_name_the_build_then_the_character() {
         debug: DebugState::default(),
         force_redraw: false,
     });
-    let (_view, cx) = app.add_window_view(|_, cx| GuideSelect::new(model.clone(), cx));
-    cx.run_until_parked();
+    let (_view, mut cx) = app.add_window_view(|_, cx| GuideSelect::new(model.clone(), cx));
+    cx.run_until_parked_with_frame();
     // A slot without a PoB is titled by its character, so line two shows only the level.
     for shown in [
         "guide-slot-1-title",
@@ -432,9 +435,9 @@ fn guide_select_marks_only_indistinguishable_builds_and_keeps_their_click_target
 
     let mut app = TestAppContext::single();
     let model = picker_model(&mut app, session);
-    let (view, cx) = app.add_window_view(|_, cx| GuideSelect::new(model.clone(), cx));
+    let (view, mut cx) = app.add_window_view(|_, cx| GuideSelect::new(model.clone(), cx));
     let mut events = cx.events(&view);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(
         cx.debug_bounds("guide-slot-2-hint:구분 A").is_some(),
         "missing 구분 A for the first matching row"
@@ -451,7 +454,7 @@ fn guide_select_marks_only_indistinguishable_builds_and_keeps_their_click_target
         assert!(cx.debug_bounds(plain).is_none(), "{plain}");
     }
 
-    model.update(cx, |model, cx| {
+    model.update(&mut cx, |model, cx| {
         assert_eq!(model.session.duplicate_slot(4).unwrap(), 3);
         cx.notify();
     });
@@ -463,7 +466,7 @@ fn guide_select_marks_only_indistinguishable_builds_and_keeps_their_click_target
         let (w, h) = exile_app::ui::guide_select::physical_size(font_size, 9, false);
         cx.simulate_scale_factor_change(scale);
         cx.simulate_resize(size(px(w as f32 / scale), px(h as f32 / scale)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         for (slot, row, selector) in [
             (2, "guide-slot-2", "guide-slot-2-hint:구분 A"),
             (3, "guide-slot-3", "guide-slot-3-hint:구분 B"),
@@ -479,7 +482,10 @@ fn guide_select_marks_only_indistinguishable_builds_and_keeps_their_click_target
                     && hint.right() <= bounds.right()
             );
             cx.simulate_click(hint.center(), Modifiers::default());
-            assert_eq!(events.try_recv().ok(), Some(GuideSelectEvent::Select(slot)));
+            assert_eq!(
+                events.next().now_or_never().flatten(),
+                Some(GuideSelectEvent::Select(slot))
+            );
         }
     }
 }
@@ -502,8 +508,8 @@ fn guide_select_labels_the_progress_basis_when_it_distinguishes_the_rows() {
     let (session, _) = fixture([(1, build_slot("Shared", "", None, None)), (5, advanced)].into());
     let mut app = TestAppContext::single();
     let model = picker_model(&mut app, session);
-    let (_, cx) = app.add_window_view(|_, cx| GuideSelect::new(model, cx));
-    cx.run_until_parked();
+    let (_, mut cx) = app.add_window_view(|_, cx| GuideSelect::new(model, cx));
+    cx.run_until_parked_with_frame();
     assert!(
         cx.debug_bounds("guide-slot-1-hint:진행 기준 1막").is_some(),
         "missing progress-basis act for same-title builds"
@@ -516,16 +522,16 @@ fn guide_select_disables_paste_when_all_nine_slots_are_used() {
     let (session, _) = fixture((1..=9).map(|n| (n, named_slot("", true))).collect());
     let mut app = TestAppContext::single();
     let model = picker_model(&mut app, session);
-    let (view, cx) = app.add_window_view(|_, cx| GuideSelect::new(model.clone(), cx));
+    let (view, mut cx) = app.add_window_view(|_, cx| GuideSelect::new(model.clone(), cx));
     let mut events = cx.events(&view);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("guide-import-full").is_some());
     assert!(cx.debug_bounds("guide-add-full").is_some());
     let pos = cx.debug_bounds("guide-add").unwrap().center();
     cx.simulate_click(pos, Modifiers::default());
     let pos = cx.debug_bounds("guide-import").unwrap().center();
     cx.simulate_click(pos, Modifiers::default());
-    assert_eq!(events.try_recv().ok(), None);
+    assert_eq!(events.next().now_or_never().flatten(), None);
 }
 
 #[test]
@@ -543,10 +549,10 @@ fn scrollbar_reaches_the_last_slot_and_reopening_or_replacing_slots_resets_to_to
         debug: DebugState::default(),
         force_redraw: false,
     });
-    let (view, cx) = app.add_window_view(|_, cx| GuideSelect::new(model.clone(), cx));
+    let (view, ref mut cx) = app.add_window_view(|_, cx| GuideSelect::new(model.clone(), cx));
     cx.simulate_scale_factor_change(1.);
     cx.simulate_resize(size(px(250.), px(188.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 
     let list = cx.debug_bounds("guide-select-rows").unwrap();
     let track = cx.debug_bounds("guide-select-scrollbar").unwrap();
@@ -554,6 +560,7 @@ fn scrollbar_reaches_the_last_slot_and_reopening_or_replacing_slots_resets_to_to
     assert_eq!(track.bottom(), list.bottom());
     let click_track = |cx: &mut VisualTestContext, y| {
         cx.simulate_click(point(track.center().x, y), Modifiers::default());
+        cx.run_frame();
     };
     let top = cx.debug_bounds("guide-slot-1").unwrap().top();
     assert!(cx.debug_bounds("guide-slot-8").unwrap().bottom() > list.bottom());
@@ -571,7 +578,7 @@ fn scrollbar_reaches_the_last_slot_and_reopening_or_replacing_slots_resets_to_to
         cx.notify();
     });
     cx.simulate_visibility_change(WindowVisibility::Visible);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(cx.debug_bounds("guide-slot-1").unwrap().top(), top);
 
     click_track(cx, track.bottom() - px(1.));
@@ -586,7 +593,7 @@ fn scrollbar_reaches_the_last_slot_and_reopening_or_replacing_slots_resets_to_to
         model.session = replacement;
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("guide-slot-2").is_none());
     assert!(cx.debug_bounds("guide-slot-9").is_some());
     assert_eq!(cx.debug_bounds("guide-slot-1").unwrap().top(), top);
@@ -700,7 +707,7 @@ fn guide_import_button_tracks_only_the_live_picker_request() {
     let mut app = TestAppContext::single();
     let model = picker_model(&mut app, session);
     let picker_slots = Rc::clone(&slots);
-    let (view, cx) = app.add_window_view(|_, cx| {
+    let (view, ref mut cx) = app.add_window_view(|_, cx| {
         GuideSelect::new(model.clone(), cx).with_import_pending(move |session| {
             picker_slots
                 .borrow()
@@ -710,10 +717,10 @@ fn guide_import_button_tracks_only_the_live_picker_request() {
     });
     let mut events = cx.events(&view);
     let mut click = |cx: &mut VisualTestContext, selector| {
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let pos = cx.debug_bounds(selector).unwrap().center();
         cx.simulate_click(pos, Modifiers::default());
-        events.try_recv().ok()
+        events.next().now_or_never().flatten()
     };
 
     assert_eq!(click(cx, "guide-add"), None);
@@ -782,8 +789,8 @@ fn only_a_successful_picker_import_selects_and_closes() {
 #[test]
 fn closing_slots_cancels_job_and_reservation() {
     let (mut session, _) = fixture(BTreeMap::new());
-    let dispatcher = Arc::new(TestDispatcher::new(11));
-    let executor = BackgroundExecutor::new(dispatcher.clone());
+    let app = TestAppContext::builder().with_seed(11).build();
+    let executor = app.background_executor();
     let (started, did_start) = oneshot::channel();
     let (resume, wait) = oneshot::channel::<()>();
     let mut slots = SlotOverlay::default();
@@ -796,7 +803,7 @@ fn closing_slots_cancels_job_and_reservation() {
             })
         })
         .unwrap();
-    dispatcher.run_until_parked();
+    app.run_until_parked();
     assert_eq!(did_start.now_or_never(), Some(Ok(())));
     assert!(
         !panel_visibility(PanelVisibilityInput {
@@ -810,7 +817,7 @@ fn closing_slots_cancels_job_and_reservation() {
     );
     assert!(!resume.is_canceled());
     slots.close(&mut session);
-    dispatcher.run_until_parked();
+    app.run_until_parked();
     assert!(!slots.is_open());
     assert!(resume.is_canceled(), "close must drop the waiting receiver");
     assert_eq!(
@@ -822,8 +829,8 @@ fn closing_slots_cancels_job_and_reservation() {
 #[test]
 fn private_or_empty_clipboard_releases_reservation() {
     let (mut session, _) = fixture(BTreeMap::new());
-    let dispatcher = Arc::new(TestDispatcher::new(12));
-    let executor = BackgroundExecutor::new(dispatcher.clone());
+    let app = TestAppContext::builder().with_seed(12).build();
+    let executor = app.background_executor();
     let mut slots = SlotOverlay::default();
     open_slots(&mut slots);
 
@@ -850,7 +857,7 @@ fn private_or_empty_clipboard_releases_reservation() {
                 })
             })
             .unwrap();
-        dispatcher.run_until_parked();
+        app.run_until_parked();
         let output = result.now_or_never().unwrap().unwrap();
         let notice = slots
             .finish_import(&mut session, token, output, "synthetic")
@@ -878,8 +885,8 @@ fn selection_does_not_retarget_pending_clipboard_import() {
         (1, named_slot("", true)),
         (2, named_slot("", true)),
     ]));
-    let dispatcher = Arc::new(TestDispatcher::new(13));
-    let executor = BackgroundExecutor::new(dispatcher.clone());
+    let app = TestAppContext::builder().with_seed(13).build();
+    let executor = app.background_executor();
     let (send_result, result) = oneshot::channel();
     let background = executor.clone();
     let mut slots = SlotOverlay::default();
@@ -900,7 +907,7 @@ fn selection_does_not_retarget_pending_clipboard_import() {
         )
         .unwrap();
     session.select_slot(2).unwrap();
-    dispatcher.run_until_parked();
+    app.run_until_parked();
     let output = result.now_or_never().unwrap().unwrap();
     let summary = slots
         .finish_import(&mut session, token, output, "synthetic")
@@ -919,8 +926,8 @@ fn selection_does_not_retarget_pending_clipboard_import() {
 #[test]
 fn new_replace_request_drops_only_the_superseded_job() {
     let (mut session, _) = fixture(BTreeMap::new());
-    let dispatcher = Arc::new(TestDispatcher::new(14));
-    let executor = BackgroundExecutor::new(dispatcher.clone());
+    let app = TestAppContext::builder().with_seed(14).build();
+    let executor = app.background_executor();
     let mut slots = SlotOverlay::default();
     open_slots(&mut slots);
     let (old_tx, old_rx) = oneshot::channel::<()>();
@@ -944,7 +951,7 @@ fn new_replace_request_drops_only_the_superseded_job() {
             })
         })
         .unwrap();
-    dispatcher.run_until_parked();
+    app.run_until_parked();
     let latest = slots
         .start_import(
             &mut session,
@@ -953,7 +960,7 @@ fn new_replace_request_drops_only_the_superseded_job() {
             |_| executor.spawn(future::pending::<()>()),
         )
         .unwrap();
-    dispatcher.run_until_parked();
+    app.run_until_parked();
     assert_eq!(old.slot, latest.slot);
     assert_ne!(old.request, latest.request);
     assert_eq!(added.slot, 2);
@@ -982,10 +989,10 @@ fn selector_size_fits_its_rows_at_each_font_size() {
             force_redraw: false,
         });
         let (width, height) = exile_app::ui::guide_select::physical_size(font_size, 2, false);
-        let (_, cx) = app.add_window_view(|_, cx| GuideSelect::new(model.clone(), cx));
+        let (_, mut cx) = app.add_window_view(|_, cx| GuideSelect::new(model.clone(), cx));
         cx.simulate_scale_factor_change(1.);
         cx.simulate_resize(gpui::size(gpui::px(width as f32), gpui::px(height as f32)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let first = cx.debug_bounds("guide-slot-1").unwrap();
         let close = cx.debug_bounds("guide-close").unwrap();
         let add = cx.debug_bounds("guide-add").unwrap();
@@ -1014,9 +1021,9 @@ fn guide_select_shows_that_pasting_is_still_running() {
     let (session, _) = fixture([(1, named_slot("Synthetic", true))].into());
     let mut app = TestAppContext::single();
     let model = picker_model(&mut app, session);
-    let (_, cx) =
+    let (_, mut cx) =
         app.add_window_view(|_, cx| GuideSelect::new(model, cx).with_import_pending(|_| true));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("guide-import-label:붙여넣는 중…").is_some());
 }
 
@@ -1045,10 +1052,10 @@ fn guide_select_window_shows_the_last_row_without_scrolling() {
             app.update(|cx| cx.global_mut::<exile_app::ui::theme::Theme>().font_size = font_size);
             let (width, height) =
                 exile_app::ui::guide_select::physical_size(font_size, usize::from(count), paused);
-            let (_, cx) = app.add_window_view(|_, cx| GuideSelect::new(model.clone(), cx));
+            let (_, mut cx) = app.add_window_view(|_, cx| GuideSelect::new(model.clone(), cx));
             cx.simulate_scale_factor_change(scale);
             cx.simulate_resize(size(px(width as f32 / scale), px(height as f32 / scale)));
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
             let last = match count {
                 1 => "guide-slot-1",
                 3 => "guide-slot-3",

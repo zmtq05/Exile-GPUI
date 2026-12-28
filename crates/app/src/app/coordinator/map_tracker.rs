@@ -418,7 +418,7 @@ impl Coordinator {
         }
     }
 
-    pub(super) fn toggle_map_tracker(&mut self, cx: &mut AsyncApp) {
+    pub(super) async fn toggle_map_tracker(&mut self, cx: &mut AsyncApp) {
         if !self.settings.map_tracker.enabled {
             return;
         }
@@ -431,7 +431,7 @@ impl Coordinator {
                 NoticeLevel::Info,
             ));
         } else {
-            self.open_map_tracker(cx);
+            self.open_map_tracker(cx).await;
         }
     }
 
@@ -447,7 +447,7 @@ impl Coordinator {
         }
     }
 
-    pub(super) fn open_map_tracker(&mut self, cx: &mut AsyncApp) {
+    pub(super) async fn open_map_tracker(&mut self, cx: &mut AsyncApp) {
         if self.cancel_map_tracker_open_for_pause(cx) {
             return;
         }
@@ -487,7 +487,9 @@ impl Coordinator {
                     window_id, generation, event,
                 )));
             },
-        ) {
+        )
+        .await
+        {
             Ok(popup) => self.overlays.map_tracker.set_open(popup),
             Err(_) => {
                 log::warn!("맵 기록 창 열기 실패");
@@ -504,7 +506,7 @@ impl Coordinator {
         }
     }
 
-    pub(super) fn sync_pending_map_tracker_open(&mut self, cx: &mut AsyncApp) {
+    pub(super) async fn sync_pending_map_tracker_open(&mut self, cx: &mut AsyncApp) {
         if !self.settings.map_tracker.enabled {
             return;
         }
@@ -513,7 +515,7 @@ impl Coordinator {
             .map_tracker
             .take_queued(|| self.attached.as_ref().is_some_and(Attached::in_foreground))
         {
-            self.open_map_tracker(cx);
+            self.open_map_tracker(cx).await;
         }
     }
 
@@ -600,7 +602,7 @@ impl Coordinator {
         cx.update(|cx| self.map.publish(cx, self.settings.map_tracker.enabled));
     }
 
-    pub(super) fn handle_map_tracker_event(
+    pub(super) async fn handle_map_tracker_event(
         &mut self,
         cx: &mut AsyncApp,
         window_id: WindowId,
@@ -629,7 +631,8 @@ impl Coordinator {
                 seq,
             );
         } else if event == MapTrackerEvent::EditNotes {
-            self.open_settings(cx, SettingsSection::MapTracker, None);
+            self.open_settings(cx, SettingsSection::MapTracker, None)
+                .await;
             if let Some((_, settings)) = self.settings_door.open.as_ref() {
                 let _ = settings
                     .handle()
@@ -1393,16 +1396,17 @@ mod tests {
 
     fn click_clear(app: &mut gpui::TestAppContext, tracker: &MapTracker) -> MapTrackerEvent {
         use crate::ui::theme;
+        use futures::{FutureExt as _, StreamExt as _};
         theme::install_test_theme(app, theme::FONT_FAMILY, 14);
-        let (view, cx) = app.add_window_view(|_, _| {
+        let (view, mut cx) = app.add_window_view(|_, _| {
             MapTrackerView::new(tracker.snapshot()).with_game_in_front(|_| true)
         });
         let mut events = cx.events(&view);
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let center = cx.debug_bounds("map-tracker-clear-notes").unwrap().center();
         cx.simulate_click(center, gpui::Modifiers::default());
         cx.run_until_parked();
-        let queued = events.try_recv().unwrap();
+        let queued = events.next().now_or_never().flatten().unwrap();
         assert_eq!(queued, clear_request(tracker));
         queued
     }

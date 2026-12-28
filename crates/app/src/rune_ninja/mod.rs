@@ -318,7 +318,7 @@ impl RuneNinjaController {
             window.update_rows(cx, self.price(rows))
         }
     }
-    pub fn on_scanned(
+    pub async fn on_scanned(
         &mut self,
         cx: &mut AsyncApp,
         target: Option<Target>,
@@ -348,7 +348,8 @@ impl RuneNinjaController {
         if let Some(debug) = output.debug {
             self.close_debug_if_open(cx);
             let window =
-                RuneNinjaDebugWindow::open(cx, t, &self.settings, debug, priced, close.clone())?;
+                RuneNinjaDebugWindow::open(cx, t, &self.settings, debug, priced, close.clone())
+                    .await?;
             let executor = cx.background_executor().clone();
             let esc = cx.background_executor().spawn(async move {
                 loop {
@@ -379,6 +380,7 @@ impl RuneNinjaController {
             RuneshapeGeometry::overlay_origin(t.rect, scan.controller_mode, output.first_row),
             priced,
         )
+        .await
         .inspect_err(|_| self.release_ctrl(cx))?;
         self.hold = RuneNinjaHoldState::Showing {
             scan,

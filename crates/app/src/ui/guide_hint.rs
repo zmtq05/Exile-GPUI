@@ -704,7 +704,7 @@ impl GuideHintWindow {
         })
     }
 
-    pub(crate) fn open(
+    pub(crate) async fn open(
         cx: &mut AsyncApp,
         mut pictures: GuideHintPictures,
         target: HintTarget,
@@ -725,21 +725,20 @@ impl GuideHintWindow {
         };
         pictures.factor = plan.factor;
         pictures.gap = plan.gap;
-        let window = cx.update(|cx| {
-            open_hidden_overlay(
-                cx,
-                WindowTheme::Overlay(OverlayKind::Guide),
-                plan.rect,
-                scale,
-                |window, _| {
-                    if layouts {
-                        let id = window.window_handle().window_id().as_u64();
-                        pictures.on_action = Some(Arc::new(move |key| on_layout_key(id, key)));
-                    }
-                    pictures
-                },
-            )
-        })?;
+        let window = open_hidden_overlay(
+            cx,
+            WindowTheme::Overlay(OverlayKind::Guide),
+            plan.rect,
+            scale,
+            move |window, _| {
+                if layouts {
+                    let id = window.window_handle().window_id().as_u64();
+                    pictures.on_action = Some(Arc::new(move |key| on_layout_key(id, key)));
+                }
+                pictures
+            },
+        )
+        .await?;
         let hint = Self {
             window,
             sizes,
@@ -995,13 +994,13 @@ mod tests {
             let pictures = pictures.preview(plan.factor, plan.gap, |_| {});
             let mut app = TestAppContext::single();
             theme::install_test_theme(&app, "Malgun Gothic", font_size);
-            let (_, cx) = app.add_window_view(|_, _| pictures);
+            let (_, mut cx) = app.add_window_view(|_, _| pictures);
             cx.simulate_scale_factor_change(1.);
             cx.simulate_resize(gpui::size(
                 gpui::px(plan.rect.width as f32),
                 gpui::px(plan.rect.height as f32),
             ));
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
             let badge = cx.debug_bounds("layout-next-badge").unwrap();
             let first = cx.debug_bounds("layout-thumb-0").unwrap();
             let last = cx.debug_bounds("layout-thumb-8").unwrap();
@@ -1033,8 +1032,8 @@ mod tests {
         let mut app = TestAppContext::single();
         theme::install_test_theme(&app, "Malgun Gothic", 14);
         app.update(|cx| cx.global_mut::<Theme>().overlay_opacity = 50);
-        let (_, cx) = app.add_window_view(|_, _| pictures);
-        cx.run_until_parked();
+        let (_, mut cx) = app.add_window_view(|_, _| pictures);
+        cx.run_until_parked_with_frame();
         let alphas: Vec<f32> = cx.update(|window, _| {
             window
                 .painted_quads()
@@ -1192,7 +1191,7 @@ mod tests {
             pictures.preview(1., 4., move |action| received.lock().unwrap().push(action));
         let mut app = TestAppContext::single();
         theme::install_test_theme(&app, "Malgun Gothic", 14);
-        let (_, cx) = app.add_window_view(|_, _| pictures);
+        let (_, mut cx) = app.add_window_view(|_, _| pictures);
         let modifiers = Modifiers::default();
         let next_clues = cx.debug_bounds("layout-next").unwrap();
         let second_row = point(gpui::px(3.), next_clues.bottom() - gpui::px(2.));
@@ -1258,10 +1257,10 @@ mod tests {
         let pictures = pictures.preview(plan.factor, plan.gap, move |key| {
             received.lock().unwrap().push(key)
         });
-        let (_, cx) = app.add_window_view(|_, _| pictures);
+        let (_, mut cx) = app.add_window_view(|_, _| pictures);
         cx.simulate_scale_factor_change(1.);
         cx.simulate_resize(gpui::size(px(200.), px(plan.rect.height as f32)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
 
         let keys = cx.debug_bounds("layout-keys").unwrap();
         let page = cx.debug_bounds("layout-next-badge").unwrap();
@@ -1298,7 +1297,7 @@ mod tests {
         assert_eq!(*actions.lock().unwrap(), [3]);
 
         cx.simulate_resize(gpui::size(px(300.), px(plan.rect.height as f32)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let page = cx.debug_bounds("layout-next-badge").unwrap();
         let reset = cx.debug_bounds("layout-hint:처음부터").unwrap();
         assert!(page.top() <= reset.top() && reset.bottom() <= page.bottom());
@@ -1308,7 +1307,7 @@ mod tests {
         for (width, font_size) in [(200., 48), (76., 14)] {
             cx.update(|_, cx| cx.global_mut::<Theme>().font_size = font_size);
             cx.simulate_resize(gpui::size(px(width), px(1080.)));
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
             let keys = cx.debug_bounds("layout-keys").unwrap();
             let page = cx.debug_bounds("layout-next-badge").unwrap();
             let reset = cx.debug_bounds("layout-hint:처음부터").unwrap();
@@ -1375,13 +1374,13 @@ mod tests {
                 let row = Some((pictures.key_count(), 14));
                 let plan = GuideHintWindow::plan(&pictures.sizes(), true, row, target).unwrap();
                 let pictures = pictures.preview(plan.factor, plan.gap, |_| {});
-                let (_, cx) = app.add_window_view(|_, _| pictures);
+                let (_, mut cx) = app.add_window_view(|_, _| pictures);
                 cx.simulate_scale_factor_change(1.);
                 cx.simulate_resize(gpui::size(
                     px(plan.rect.width as f32),
                     px(plan.rect.height as f32),
                 ));
-                cx.run_until_parked();
+                cx.run_until_parked_with_frame();
                 let keys = cx.debug_bounds("layout-keys").unwrap();
                 let last = ["layout-picture-0", "layout-picture-1", "layout-picture-2"][count - 1];
                 let picture = cx.debug_bounds(last).unwrap();

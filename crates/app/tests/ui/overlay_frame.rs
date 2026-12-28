@@ -113,7 +113,7 @@ fn click(cx: &mut VisualTestContext, selector: &'static str) {
         .unwrap_or_else(|| panic!("닫기/조작 요소를 찾지 못함: {selector}"))
         .center();
     cx.simulate_click(center, Modifiers::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 fn scroll_to_bottom(cx: &mut VisualTestContext, track_selector: &'static str) {
@@ -124,7 +124,7 @@ fn scroll_to_bottom(cx: &mut VisualTestContext, track_selector: &'static str) {
         point(track.center().x, track.bottom() - px(1.)),
         Modifiers::default(),
     );
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 #[test]
@@ -143,7 +143,7 @@ fn every_public_title_bar_overlay_has_a_working_close_button() {
         });
         let closed = Rc::new(Cell::new(false));
         let flag = Rc::clone(&closed);
-        let (_, cx) = app.add_window_view(|_, cx| {
+        let (_, mut cx) = app.add_window_view(|_, cx| {
             AcquireView::new(
                 model,
                 purchase,
@@ -158,8 +158,8 @@ fn every_public_title_bar_overlay_has_a_working_close_button() {
             )
         });
         cx.simulate_resize(size(px(220.), px(200.)));
-        cx.run_until_parked();
-        click(cx, "purchase-close");
+        cx.run_until_parked_with_frame();
+        click(&mut cx, "purchase-close");
         assert!(closed.get(), "AcquireView close");
     }
 
@@ -174,7 +174,7 @@ fn every_public_title_bar_overlay_has_a_working_close_button() {
             r#"{"amulets":[{"name":"Ward","oils":[1,1,1],"stats":["생명력 5%"]}],"rings":[]}"#,
         )
         .unwrap();
-        let (view, cx) = app.add_window_view(|_, _| {
+        let (view, mut cx) = app.add_window_view(|_, _| {
             AnointsView::new(Game::Poe1, (Arc::new(db), LoadStatus::Loaded(1)), vec![])
         });
         let _sub = cx.update(|_, app| {
@@ -185,8 +185,8 @@ fn every_public_title_bar_overlay_has_a_working_close_button() {
             })
         });
         cx.simulate_resize(size(px(480.), px(420.)));
-        cx.run_until_parked();
-        click(cx, "anoints-close");
+        cx.run_until_parked_with_frame();
+        click(&mut cx, "anoints-close");
         assert!(closed.get(), "AnointsView close");
     }
 
@@ -196,7 +196,7 @@ fn every_public_title_bar_overlay_has_a_working_close_button() {
         install_theme(&mut app);
         let closed = Rc::new(Cell::new(false));
         let flag = Rc::clone(&closed);
-        let (view, cx) = app.add_window_view(|_, _| CalibrateView::default());
+        let (view, ref mut cx) = app.add_window_view(|_, _| CalibrateView::default());
         let _sub = cx.update(|_, app| {
             app.subscribe(&view, move |_, event, _| {
                 if matches!(event, CalibrateEvent::Cancel) {
@@ -215,7 +215,7 @@ fn every_public_title_bar_overlay_has_a_working_close_button() {
             );
         });
         cx.simulate_resize(size(px(320.), px(240.)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         click(cx, "calibrate-close");
         assert!(closed.get(), "CalibrateView close");
     }
@@ -226,7 +226,7 @@ fn every_public_title_bar_overlay_has_a_working_close_button() {
         install_theme(&mut app);
         let closed = Rc::new(Cell::new(false));
         let flag = Rc::clone(&closed);
-        let (view, cx) =
+        let (view, mut cx) =
             app.add_window_view(|_, _| CheatSheetView::new(Game::Poe1, SheetTab::Betrayal));
         let _sub = cx.update(|_, app| {
             app.subscribe(&view, move |_, event, _| {
@@ -236,8 +236,8 @@ fn every_public_title_bar_overlay_has_a_working_close_button() {
             })
         });
         cx.simulate_resize(size(px(760.), px(540.)));
-        cx.run_until_parked();
-        click(cx, "cheat-sheet-close");
+        cx.run_until_parked_with_frame();
+        click(&mut cx, "cheat-sheet-close");
         assert!(closed.get(), "CheatSheetView close");
     }
 
@@ -261,7 +261,7 @@ fn every_public_title_bar_overlay_has_a_working_close_button() {
                 }],
             }],
         }];
-        let (view, cx) =
+        let (view, mut cx) =
             app.add_window_view(|_, _| GemLinksView::new(&pack, &target, sets).with_width(360));
         let _sub = cx.update(|_, app| {
             app.subscribe(&view, move |_, event, _| {
@@ -271,8 +271,8 @@ fn every_public_title_bar_overlay_has_a_working_close_button() {
             })
         });
         cx.simulate_resize(size(px(360.), px(300.)));
-        cx.run_until_parked();
-        click(cx, "gem-links-close");
+        cx.run_until_parked_with_frame();
+        click(&mut cx, "gem-links-close");
         assert!(closed.get(), "GemLinksView close");
     }
 
@@ -283,7 +283,7 @@ fn every_public_title_bar_overlay_has_a_working_close_button() {
         let model = session_model(&mut app);
         let closed = Rc::new(Cell::new(false));
         let flag = Rc::clone(&closed);
-        let (view, cx) = app.add_window_view(|_, cx| GuideSelect::new(model, cx));
+        let (view, mut cx) = app.add_window_view(|_, cx| GuideSelect::new(model, cx));
         let _sub = cx.update(|_, app| {
             app.subscribe(&view, move |_, event, _| {
                 if matches!(event, GuideSelectEvent::Close) {
@@ -292,8 +292,8 @@ fn every_public_title_bar_overlay_has_a_working_close_button() {
             })
         });
         cx.simulate_resize(size(px(360.), px(360.)));
-        cx.run_until_parked();
-        click(cx, "guide-close");
+        cx.run_until_parked_with_frame();
+        click(&mut cx, "guide-close");
         assert!(closed.get(), "GuideSelect close");
     }
 
@@ -303,7 +303,7 @@ fn every_public_title_bar_overlay_has_a_working_close_button() {
         install_theme(&mut app);
         let closed = Rc::new(Cell::new(false));
         let flag = Rc::clone(&closed);
-        let (view, cx) = app.add_window_view(|_, _| ItemMenuWindow::new(vec!["위키".into()]));
+        let (view, mut cx) = app.add_window_view(|_, _| ItemMenuWindow::new(vec!["위키".into()]));
         let _sub = cx.update(|_, app| {
             app.subscribe(&view, move |_, event, _| {
                 if matches!(event, ItemMenuEvent::Close) {
@@ -312,8 +312,8 @@ fn every_public_title_bar_overlay_has_a_working_close_button() {
             })
         });
         cx.simulate_resize(size(px(280.), px(200.)));
-        cx.run_until_parked();
-        click(cx, "item-menu-close");
+        cx.run_until_parked_with_frame();
+        click(&mut cx, "item-menu-close");
         assert!(closed.get(), "ItemMenuWindow close");
     }
 
@@ -338,7 +338,7 @@ fn every_public_title_bar_overlay_has_a_working_close_button() {
             mods: Vec::new(),
             unknown_mods: Vec::new(),
         };
-        let (view, cx) = app.add_window_view(|_, _| MapInfoView::new(report, false));
+        let (view, mut cx) = app.add_window_view(|_, _| MapInfoView::new(report, false));
         let _sub = cx.update(|_, app| {
             app.subscribe(&view, move |_, event, _| {
                 if matches!(event, MapInfoEvent::Close) {
@@ -347,8 +347,8 @@ fn every_public_title_bar_overlay_has_a_working_close_button() {
             })
         });
         cx.simulate_resize(size(px(400.), px(420.)));
-        cx.run_until_parked();
-        click(cx, "map-info-close");
+        cx.run_until_parked_with_frame();
+        click(&mut cx, "map-info-close");
         assert!(closed.get(), "MapInfoView close");
     }
 
@@ -366,7 +366,7 @@ fn every_public_title_bar_overlay_has_a_working_close_button() {
             notes_revision: 0,
             notes: Vec::new(),
         };
-        let (view, cx) = app.add_window_view(|_, _| MapTrackerView::new(snapshot));
+        let (view, mut cx) = app.add_window_view(|_, _| MapTrackerView::new(snapshot));
         let _sub = cx.update(|_, app| {
             app.subscribe(&view, move |_, event, _| {
                 if matches!(event, MapTrackerEvent::Close) {
@@ -375,8 +375,8 @@ fn every_public_title_bar_overlay_has_a_working_close_button() {
             })
         });
         cx.simulate_resize(size(px(432.), px(460.)));
-        cx.run_until_parked();
-        click(cx, "map-tracker-close");
+        cx.run_until_parked_with_frame();
+        click(&mut cx, "map-tracker-close");
         assert!(closed.get(), "MapTrackerView close");
     }
 
@@ -387,7 +387,7 @@ fn every_public_title_bar_overlay_has_a_working_close_button() {
         let closed = Rc::new(Cell::new(false));
         let flag = Rc::clone(&closed);
         let qol = app.new(|_| QolModel::default());
-        let (view, cx) = app.add_window_view(|_, cx| AlarmView::new(qol, cx));
+        let (view, mut cx) = app.add_window_view(|_, cx| AlarmView::new(qol, cx));
         let _sub = cx.update(|_, app| {
             app.subscribe(&view, move |_, event, _| {
                 if matches!(event, AlarmEvent::Close) {
@@ -396,8 +396,8 @@ fn every_public_title_bar_overlay_has_a_working_close_button() {
             })
         });
         cx.simulate_resize(size(px(420.), px(420.)));
-        cx.run_until_parked();
-        click(cx, "alarm-close");
+        cx.run_until_parked_with_frame();
+        click(&mut cx, "alarm-close");
         assert!(closed.get(), "AlarmView close");
     }
 
@@ -406,9 +406,9 @@ fn every_public_title_bar_overlay_has_a_working_close_button() {
         let mut app = TestAppContext::single();
         install_theme(&mut app);
         let model = session_model(&mut app);
-        let (view, cx) = app.add_window_view(|_, cx| PobNotesView::new(model, cx));
+        let (view, ref mut cx) = app.add_window_view(|_, cx| PobNotesView::new(model, cx));
         cx.simulate_resize(size(px(500.), px(400.)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         click(cx, "pob-notes-toggle");
         assert!(view.read_with(cx, |v, _| v.expanded()));
         click(cx, "pob-notes-toggle");
@@ -424,7 +424,7 @@ fn every_public_title_bar_overlay_has_a_working_close_button() {
         install_theme(&mut app);
         let closed = Rc::new(Cell::new(false));
         let flag = Rc::clone(&closed);
-        let (view, cx) = app.add_window_view(|_, cx| {
+        let (view, mut cx) = app.add_window_view(|_, cx| {
             let mut view = SearchMenu::default();
             view.set_context(
                 SearchContext {
@@ -453,8 +453,8 @@ fn every_public_title_bar_overlay_has_a_working_close_button() {
             })
         });
         cx.simulate_resize(size(px(360.), px(280.)));
-        cx.run_until_parked();
-        click(cx, "search-menu-close");
+        cx.run_until_parked_with_frame();
+        click(&mut cx, "search-menu-close");
         assert!(closed.get(), "SearchMenu close");
     }
 
@@ -463,7 +463,7 @@ fn every_public_title_bar_overlay_has_a_working_close_button() {
         let mut app = TestAppContext::single();
         install_theme(&mut app);
         let (tx, rx) = async_channel::unbounded();
-        let (_, cx) = app.add_window_view(|_, _| {
+        let (_, mut cx) = app.add_window_view(|_, _| {
             StartupWindow::new(
                 Game::Poe1,
                 StartupState::Working {
@@ -475,8 +475,8 @@ fn every_public_title_bar_overlay_has_a_working_close_button() {
             )
         });
         cx.simulate_resize(size(px(480.), px(200.)));
-        cx.run_until_parked();
-        click(cx, "startup-close");
+        cx.run_until_parked_with_frame();
+        click(&mut cx, "startup-close");
         assert_eq!(rx.try_recv().ok(), Some(StartupInput::Close));
     }
 }
@@ -494,18 +494,18 @@ fn cheatsheet_header_keeps_fixed_height_and_centers_user_tabs_with_edge_to_edge_
     // 1. Header height must not change when user sheets are present vs absent.
     let mut app_empty = TestAppContext::single();
     install_theme(&mut app_empty);
-    let (_, cx_empty) = app_empty.add_window_view(|_, _| {
+    let (_, mut cx_empty) = app_empty.add_window_view(|_, _| {
         CheatSheetView::new(Game::Poe1, SheetTab::Betrayal).with_user_dir(temp.path().join("empty"))
     });
     cx_empty.simulate_scale_factor_change(1.);
     cx_empty.simulate_resize(size(px(760.), px(540.)));
-    cx_empty.run_until_parked();
+    cx_empty.run_until_parked_with_frame();
     let empty_close = cx_empty.debug_bounds("cheat-sheet-close").unwrap();
     let empty_filter = cx_empty.debug_bounds("cheatsheet-filter-high").unwrap();
 
     let mut app_loaded = TestAppContext::single();
     install_theme(&mut app_loaded);
-    let (_, cx_loaded) = app_loaded.add_window_view(|_, _| {
+    let (_, mut cx_loaded) = app_loaded.add_window_view(|_, _| {
         CheatSheetView::new(Game::Poe1, SheetTab::Betrayal)
             .with_user_dir(temp.path().to_path_buf())
             .with_user_sheets(sheets)
@@ -513,7 +513,7 @@ fn cheatsheet_header_keeps_fixed_height_and_centers_user_tabs_with_edge_to_edge_
     });
     cx_loaded.simulate_scale_factor_change(1.);
     cx_loaded.simulate_resize(size(px(760.), px(540.)));
-    cx_loaded.run_until_parked();
+    cx_loaded.run_until_parked_with_frame();
     let loaded_close = cx_loaded.debug_bounds("cheat-sheet-close").unwrap();
     let loaded_builtin_tab = cx_loaded.debug_bounds("cheat-sheet-tab-배신").unwrap();
     let loaded_user_tab = cx_loaded.debug_bounds("cheat-sheet-user-tab-0").unwrap();
@@ -551,7 +551,7 @@ fn cheatsheet_header_keeps_fixed_height_and_centers_user_tabs_with_edge_to_edge_
     );
 
     // 3. paste_error renders with the error icon.
-    click(cx_loaded, "cheat-sheet-paste");
+    click(&mut cx_loaded, "cheat-sheet-paste");
     assert!(cx_loaded.debug_bounds("overlay-message").is_some());
     assert!(
         cx_loaded.debug_bounds("notice-icon:error").is_some(),
@@ -565,12 +565,12 @@ fn last_body_row_scrolls_fully_above_footer_in_scrollable_overlays() {
     {
         let mut app = TestAppContext::single();
         install_theme(&mut app);
-        let (_, cx) =
+        let (_, mut cx) =
             app.add_window_view(|_, _| CheatSheetView::new(Game::Poe1, SheetTab::Betrayal));
         cx.simulate_scale_factor_change(1.);
         cx.simulate_resize(size(px(760.), px(360.)));
-        cx.run_until_parked();
-        scroll_to_bottom(cx, "cheatsheet-scrollbar");
+        cx.run_until_parked_with_frame();
+        scroll_to_bottom(&mut cx, "cheatsheet-scrollbar");
         let last = cx.debug_bounds("cheat-sheet-row-힐록").unwrap();
         let footer = cx.debug_bounds("cheatsheet-legend").unwrap();
         assert!(
@@ -607,11 +607,11 @@ fn last_body_row_scrolls_fully_above_footer_in_scrollable_overlays() {
             mods,
             unknown_mods: Vec::new(),
         };
-        let (_, cx) = app.add_window_view(|_, _| MapInfoView::new(report, true));
+        let (_, mut cx) = app.add_window_view(|_, _| MapInfoView::new(report, true));
         cx.simulate_scale_factor_change(1.);
         cx.simulate_resize(size(px(520.), px(430.)));
-        cx.run_until_parked();
-        scroll_to_bottom(cx, "map-info-scrollbar");
+        cx.run_until_parked_with_frame();
+        scroll_to_bottom(&mut cx, "map-info-scrollbar");
         let last = cx.debug_bounds("map-info-mod-Warn-mod-17").unwrap();
         let footer = cx.debug_bounds("map-info-copy").unwrap();
         let list = cx.debug_bounds("map-info-mods").unwrap();
@@ -625,10 +625,10 @@ fn last_body_row_scrolls_fully_above_footer_in_scrollable_overlays() {
     {
         let mut app = TestAppContext::single();
         install_theme(&mut app);
-        let (_, cx) = app.add_window_view(|_, _| MapTrackerView::new(tracker_snapshot(20)));
+        let (_, ref mut cx) = app.add_window_view(|_, _| MapTrackerView::new(tracker_snapshot(20)));
         cx.simulate_scale_factor_change(1.);
         cx.simulate_resize(size(px(432.), px(460.)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
 
         scroll_to_bottom(cx, "map-tracker-scrollbar");
         let last_run = cx.debug_bounds("map-tracker-run-19").unwrap();
@@ -654,7 +654,7 @@ fn last_body_row_scrolls_fully_above_footer_in_scrollable_overlays() {
     {
         let mut app = TestAppContext::single();
         install_theme(&mut app);
-        let (_, cx) = app.add_window_view(|_, cx| {
+        let (_, mut cx) = app.add_window_view(|_, cx| {
             let mut view = SearchMenu::default();
             view.set_context(
                 SearchContext {
@@ -679,8 +679,8 @@ fn last_body_row_scrolls_fully_above_footer_in_scrollable_overlays() {
         });
         cx.simulate_scale_factor_change(1.);
         cx.simulate_resize(size(px(360.), px(260.)));
-        cx.run_until_parked();
-        scroll_to_bottom(cx, "search-menu-scrollbar");
+        cx.run_until_parked_with_frame();
+        scroll_to_bottom(&mut cx, "search-menu-scrollbar");
         let last = cx.debug_bounds("search-row-19").unwrap();
         let list = cx.debug_bounds("search-menu-rows").unwrap();
         assert!(
@@ -694,10 +694,10 @@ fn last_body_row_scrolls_fully_above_footer_in_scrollable_overlays() {
 fn calibrate_controls_header_divider_spans_full_panel_width() {
     let mut app = TestAppContext::single();
     install_theme(&mut app);
-    let (view, cx) = app.add_window_view(|_, _| CalibrateView::default());
+    let (view, mut cx) = app.add_window_view(|_, _| CalibrateView::default());
     cx.simulate_scale_factor_change(1.);
     cx.simulate_resize(size(px(640.), px(480.)));
-    view.update_in(cx, |view, _, cx| {
+    view.update_in(&mut cx, |view, _, cx| {
         view.set_image(
             Image::new(640, 480, vec![0; 640 * 480 * 4]).unwrap(),
             &CalibrationTarget {
@@ -707,7 +707,7 @@ fn calibrate_controls_header_divider_spans_full_panel_width() {
             cx,
         );
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 
     let controls = cx.debug_bounds("calibrate-controls").unwrap();
     let header = cx
@@ -734,7 +734,7 @@ fn essence_table_scrollbar_gutter_does_not_crowd_table_or_border() {
     let mut app = TestAppContext::single();
     install_theme(&mut app);
     let table = poe1_table_for("Shrieking Essence of Zeal").unwrap();
-    let (_, cx) = app.add_window_view(|_, _| {
+    let (_, mut cx) = app.add_window_view(|_, _| {
         EssenceTableView::new(table).with_max_size(PhysicalSize {
             width: 320,
             height: 150,
@@ -742,7 +742,7 @@ fn essence_table_scrollbar_gutter_does_not_crowd_table_or_border() {
     });
     cx.simulate_scale_factor_change(1.);
     cx.simulate_resize(size(px(640.), px(400.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 
     let panel = cx.debug_bounds("essence-table").unwrap();
     let value = cx.debug_bounds("essence-value-0").unwrap();
@@ -773,7 +773,7 @@ fn assert_message_stays_in_the_footer(
     let before = bounds(cx);
     assert!(cx.debug_bounds("overlay-message").is_none());
     show(cx);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let message = cx.debug_bounds("overlay-message").expect("message");
     assert_eq!(bounds(cx), before, "메시지가 줄을 밀었다");
     let (_, footer) = before.last().unwrap();
@@ -794,7 +794,7 @@ fn a_message_never_pushes_the_content_of_an_overlay() {
     let mut app = TestAppContext::single();
     install_theme(&mut app);
     let sheets = scan_user_sheets(temp.path());
-    let (_, cx) = app.add_window_view(|_, _| {
+    let (_, ref mut cx) = app.add_window_view(|_, _| {
         CheatSheetView::new(Game::Poe1, SheetTab::Betrayal)
             .with_user_dir(temp.path().to_path_buf())
             .with_user_sheets(sheets)
@@ -802,7 +802,7 @@ fn a_message_never_pushes_the_content_of_an_overlay() {
     });
     cx.simulate_scale_factor_change(1.);
     cx.simulate_resize(size(px(760.), px(540.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_message_stays_in_the_footer(
         cx,
         &[
@@ -824,7 +824,7 @@ fn a_message_never_pushes_the_content_of_an_overlay() {
     // 성유 조합: 폴더를 파일 자리에 두면 재고를 쓸 수 없다.
     let mut app = TestAppContext::single();
     install_theme(&mut app);
-    let (view, cx) = app.add_window_view(|_, _| {
+    let (view, mut cx) = app.add_window_view(|_, _| {
         let db = AnointDatabase::parse(
             Game::Poe1,
             r#"{"amulets":[{"name":"Ward","oils":[2,1,1],"stats":["생명력"]}],"rings":[]}"#,
@@ -838,9 +838,9 @@ fn a_message_never_pushes_the_content_of_an_overlay() {
     });
     cx.simulate_scale_factor_change(1.);
     cx.simulate_resize(size(px(600.), px(700.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_message_stays_in_the_footer(
-        cx,
+        &mut cx,
         &[
             "anoints-stock-only",
             "anoints-search",
@@ -858,10 +858,10 @@ fn a_message_never_pushes_the_content_of_an_overlay() {
     // 맵 기록
     let mut app = TestAppContext::single();
     install_theme(&mut app);
-    let (view, cx) = app.add_window_view(|_, _| MapTrackerView::new(tracker_snapshot(2)));
+    let (view, ref mut cx) = app.add_window_view(|_, _| MapTrackerView::new(tracker_snapshot(2)));
     cx.simulate_scale_factor_change(1.);
     cx.simulate_resize(size(px(432.), px(460.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_message_stays_in_the_footer(
         cx,
         &[
@@ -879,7 +879,7 @@ fn a_message_never_pushes_the_content_of_an_overlay() {
         view.update(cx, |view, cx| view.set_status(Some(status), cx));
         let [narrow, wide] = [432., 900.].map(|width| {
             cx.simulate_resize(size(px(width), px(460.)));
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
             cx.debug_bounds("overlay-message-text").unwrap().size.width
         });
         assert_eq!(narrow, wide, "{status}");
@@ -891,12 +891,12 @@ fn the_cheat_sheet_footer_keeps_its_height_with_and_without_the_restore_button()
     let heights = [None, Some(Default::default())].map(|ranks| {
         let mut app = TestAppContext::single();
         install_theme(&mut app);
-        let (_, cx) = app.add_window_view(|_, _| {
+        let (_, mut cx) = app.add_window_view(|_, _| {
             CheatSheetView::new(Game::Poe1, SheetTab::Betrayal).with_betrayal_ranks(ranks.clone())
         });
         cx.simulate_scale_factor_change(1.);
         cx.simulate_resize(size(px(760.), px(540.)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert_eq!(
             cx.debug_bounds("cheatsheet-rank-reset").is_some(),
             ranks.is_some()
@@ -911,7 +911,8 @@ fn align_map_history_scroll_is_clipped_above_interactive_footer() {
     for (height, scale) in [(440., 1.), (445., 1.), (430., 1.25), (410., 1.)] {
         let mut app = TestAppContext::single();
         install_theme(&mut app);
-        let (view, cx) = app.add_window_view(|_, _| MapTrackerView::new(tracker_snapshot(20)));
+        let (view, ref mut cx) =
+            app.add_window_view(|_, _| MapTrackerView::new(tracker_snapshot(20)));
         let copies = Rc::new(Cell::new(0));
         let received = copies.clone();
         let _subscription = cx.update(|_, cx| {
@@ -923,7 +924,7 @@ fn align_map_history_scroll_is_clipped_above_interactive_footer() {
         });
         cx.simulate_scale_factor_change(scale);
         cx.simulate_resize(size(px(432. / scale), px(height / scale)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let panel = cx.debug_bounds("map-tracker-panel").unwrap();
         for (tab, last) in [
             ("map-tracker-tab-recent", "map-tracker-run-19"),

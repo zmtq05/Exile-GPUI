@@ -1655,12 +1655,12 @@ mod view {
         app: &mut TestAppContext,
         rows: Vec<MenuRow>,
     ) -> (
-        &mut gpui::VisualTestContext,
+        gpui::VisualTestContext,
         Rc<RefCell<Vec<String>>>,
         gpui::Subscription,
     ) {
         app.update(|cx| cx.set_global(Theme::new("Malgun Gothic".into(), &Default::default())));
-        let (view, cx) = app.add_window_view(|_, _| SearchMenu::default());
+        let (view, mut cx) = app.add_window_view(|_, _| SearchMenu::default());
         let events = Rc::new(RefCell::new(Vec::new()));
         let received = events.clone();
         let subscription = cx.update(|_, app| {
@@ -1668,8 +1668,8 @@ mod view {
                 received.borrow_mut().push(describe(event))
             })
         });
-        view.update_in(cx, |view, _, cx| view.set_rows(rows, cx));
-        cx.run_until_parked();
+        view.update_in(&mut cx, |view, _, cx| view.set_rows(rows, cx));
+        cx.run_until_parked_with_frame();
         (cx, events, subscription)
     }
 
@@ -1696,9 +1696,9 @@ mod view {
             },
         ];
         let mut app = TestAppContext::single();
-        let (cx, _, _subscription) = open(&mut app, rows);
+        let (mut cx, _, _subscription) = open(&mut app, rows);
         cx.simulate_resize(gpui::size(gpui::px(160.), gpui::px(180.)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         for (row, label) in [
             ("search-header-0", "search-row-label-0"),
             ("search-row-1", "search-row-label-1"),
@@ -1743,7 +1743,7 @@ mod view {
             },
         ];
         let mut app = TestAppContext::single();
-        let (cx, _, _subscription) = open(&mut app, rows);
+        let (mut cx, _, _subscription) = open(&mut app, rows);
         for (row, label) in [
             ("search-header-0", "search-row-label-0"),
             ("search-row-1", "search-row-label-1"),
@@ -1762,6 +1762,7 @@ mod view {
     ) {
         let bounds = cx.debug_bounds(row(index)).unwrap();
         cx.simulate_mouse_move(bounds.center(), None, Modifiers::default());
+        cx.run_frame();
         let category = cx.debug_bounds(category).unwrap();
         let label = cx.debug_bounds(label).unwrap();
         assert!(bounds.contains(&category.center()));
@@ -1794,7 +1795,7 @@ mod view {
         });
         assert_eq!(rows.len(), 6);
         let mut app = TestAppContext::single();
-        let (cx, events, _subscription) = open(&mut app, rows);
+        let (mut cx, events, _subscription) = open(&mut app, rows);
         let context = cx.debug_bounds("search-context").unwrap();
         // 도구 줄까지 고를 수 있어 결과 수는 보이지 않는다.
         assert!(cx.debug_bounds("search-context-count").is_none());
@@ -1808,7 +1809,7 @@ mod view {
             (4, "search-row-category-4", "search-row-label-4"),
             (5, "search-row-category-5", "search-row-label-5"),
         ] {
-            click_row_without_keycap(cx, index, category, label);
+            click_row_without_keycap(&mut cx, index, category, label);
         }
         assert!(cx.debug_bounds(row(3)).is_none());
         assert_eq!(
@@ -1834,14 +1835,14 @@ mod view {
             &|id| id == "passive_tree",
         );
         let mut app = TestAppContext::single();
-        let (cx, events, _subscription) = open(&mut app, rows);
+        let (mut cx, events, _subscription) = open(&mut app, rows);
         assert!(cx.debug_bounds(needed(0)).is_none());
         let marker = cx.debug_bounds(needed(1)).unwrap();
         let target_row = cx.debug_bounds(row(1)).unwrap();
         assert!(target_row.contains(&marker.center()));
         assert!(marker.center().x > target_row.center().x);
         cx.simulate_click(target_row.center(), Modifiers::default());
-        click_row_without_keycap(cx, 0, "search-row-category-0", "search-row-label-0");
+        click_row_without_keycap(&mut cx, 0, "search-row-category-0", "search-row-label-0");
         assert_eq!(*events.borrow(), ["target passive_tree", "target vendor"]);
     }
 
@@ -1855,7 +1856,7 @@ mod view {
             true,
             &|_| false,
         );
-        let (cx, events, _subscription) = open(&mut app, rows);
+        let (mut cx, events, _subscription) = open(&mut app, rows);
         let center = cx.debug_bounds(row(0)).unwrap().center();
         let modifiers = Modifiers::default();
         cx.simulate_mouse_down(center, MouseButton::Left, modifiers);
@@ -1893,14 +1894,14 @@ mod view {
                 (rows("첫 목록"), rows("새 목록"), 3, "calibrate"),
             ] {
                 let mut app = TestAppContext::single();
-                let (cx, events, _subscription) = open(&mut app, old);
+                let (mut cx, events, _subscription) = open(&mut app, old);
                 let view = cx.update(|window, _| window.root::<SearchMenu>().flatten().unwrap());
                 let center = cx.debug_bounds(row(index)).unwrap().center();
                 let modifiers = Modifiers::default();
                 cx.simulate_mouse_down(center, MouseButton::Left, modifiers);
                 if repaint {
-                    view.update_in(cx, |view, _, cx| view.set_rows(new, cx));
-                    cx.run_until_parked();
+                    view.update_in(&mut cx, |view, _, cx| view.set_rows(new, cx));
+                    cx.run_until_parked_with_frame();
                     if index == 0 {
                         assert!(cx.debug_bounds("search-header-1").is_some());
                     } else {
@@ -1922,7 +1923,7 @@ mod view {
                     });
                 }
                 assert!(events.borrow().is_empty(), "{expected}: repaint={repaint}");
-                cx.run_until_parked();
+                cx.run_until_parked_with_frame();
                 let next = cx.debug_bounds(row(index)).unwrap().center();
                 if index != 0 {
                     assert_eq!(next, center);
@@ -1944,10 +1945,10 @@ mod view {
             })
             .collect();
         let mut app = TestAppContext::single();
-        let (cx, events, _subscription) = open(&mut app, rows);
+        let (mut cx, events, _subscription) = open(&mut app, rows);
         let scale = cx.update(|window, _| window.scale_factor());
         cx.simulate_resize(size(px(360. / scale), px(480. / scale)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let list = cx.debug_bounds("search-menu-rows").unwrap();
         assert!(list.size.height <= px(480. / scale));
         let before = cx.debug_bounds("search-row-39").unwrap();
@@ -1960,6 +1961,7 @@ mod view {
             point(track.center().x, track.bottom() - px(1. / scale)),
             Modifiers::default(),
         );
+        cx.run_frame();
         let last = cx.debug_bounds("search-row-39").unwrap();
         assert!(last.top() >= list.top() && last.bottom() <= list.bottom() + px(1.));
         cx.simulate_click(last.center(), Modifiers::default());
@@ -1968,6 +1970,7 @@ mod view {
             point(track.center().x, track.top() + px(1. / scale)),
             Modifiers::default(),
         );
+        cx.run_frame();
         assert_eq!(cx.debug_bounds("search-row-0").unwrap(), first);
 
         cx.simulate_event(ScrollEvent {
@@ -1975,7 +1978,7 @@ mod view {
             delta: ScrollDelta::Pixels(point(px(0.), px(-5000.))),
             ..Default::default()
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let last = cx.debug_bounds("search-row-39").unwrap();
         assert!(last.origin.y + last.size.height <= list.origin.y + list.size.height + px(1.));
     }
@@ -1991,11 +1994,11 @@ mod view {
         );
         let height = window_height(&rows, 14) as f32;
         let mut app = TestAppContext::single();
-        let (cx, events, _subscription) = open(&mut app, rows);
+        let (mut cx, events, _subscription) = open(&mut app, rows);
         let scale = cx.update(|window, _| window.scale_factor());
         let viewport = size(px(120. / scale), px(height / scale));
         cx.simulate_resize(viewport);
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
 
         let list = cx.debug_bounds("search-menu-rows").unwrap();
         let footer = cx.debug_bounds("search-menu-footer").unwrap();
@@ -2027,6 +2030,7 @@ mod view {
             point(track.center().x, track.bottom() - px(1. / scale)),
             Modifiers::default(),
         );
+        cx.run_frame();
         let last = cx.debug_bounds("search-row-39").unwrap();
         assert!(last.top() >= list.top() && last.bottom() <= list.bottom() + px(1.));
         assert_eq!(cx.debug_bounds("search-menu-footer"), Some(footer));
@@ -2050,6 +2054,7 @@ mod view {
             point(track.center().x, track.top() + px(1. / scale)),
             Modifiers::default(),
         );
+        cx.run_frame();
         assert_eq!(cx.debug_bounds("search-row-0"), Some(first));
         assert_eq!(cx.debug_bounds("search-menu-footer"), Some(footer));
     }
@@ -2057,7 +2062,7 @@ mod view {
     #[test]
     fn header_close_emits_close_only_for_a_left_click() {
         let mut app = TestAppContext::single();
-        let (cx, events, _subscription) = open(&mut app, vec![MenuRow::GuideSelect]);
+        let (mut cx, events, _subscription) = open(&mut app, vec![MenuRow::GuideSelect]);
         let center = cx.debug_bounds("search-menu-close").unwrap().center();
         let modifiers = Modifiers::default();
         cx.simulate_mouse_down(center, MouseButton::Right, modifiers);
@@ -2079,7 +2084,7 @@ mod view {
             );
             let index = if count == 0 { 0 } else { count + 1 };
             let mut app = TestAppContext::single();
-            let (cx, events, _subscription) = open(&mut app, rows);
+            let (mut cx, events, _subscription) = open(&mut app, rows);
             let footer = cx.debug_bounds("search-menu-footer").unwrap();
             let button = cx.debug_bounds(row(index)).unwrap();
             assert!(button.top() >= footer.top() && button.bottom() <= footer.bottom());
@@ -2098,7 +2103,7 @@ mod view {
             &|_| false,
         );
         let mut app = TestAppContext::single();
-        let (cx, events, _subscription) = open(&mut app, rows);
+        let (mut cx, events, _subscription) = open(&mut app, rows);
         let modifiers = Modifiers::default();
         for (index, expected) in [(0, "guide"), (1, "calibrate")] {
             let center = cx.debug_bounds(row(index)).unwrap().center();
@@ -2129,10 +2134,10 @@ mod view {
             let height = window_height(&rows, 14);
             assert_eq!(height, 210);
             let mut app = TestAppContext::single();
-            let (cx, events, _subscription) = open(&mut app, rows);
+            let (mut cx, events, _subscription) = open(&mut app, rows);
             let scale = cx.update(|window, _| window.scale_factor());
             cx.simulate_resize(size(px(120. / scale), px(height as f32 / scale)));
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
             assert!(cx.debug_bounds("search-context").is_some());
             for absent in ["search-menu-footer", "search-header-0", "search-row-2"] {
                 assert!(cx.debug_bounds(absent).is_none());
@@ -2156,10 +2161,10 @@ mod view {
         });
         let height = window_height(&rows, 14);
         let mut app = TestAppContext::single();
-        let (cx, _events, _subscription) = open(&mut app, rows.clone());
+        let (mut cx, _events, _subscription) = open(&mut app, rows.clone());
         let scale = cx.update(|window, _| window.scale_factor());
         cx.simulate_resize(size(px(360. / scale), px(height as f32 / scale)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let list = cx.debug_bounds("search-menu-rows").unwrap();
         let footer = cx.debug_bounds("search-menu-footer").unwrap();
         let last = cx.debug_bounds(row(1)).unwrap();
@@ -2168,6 +2173,7 @@ mod view {
             point(track.center().x, track.bottom() - px(1. / scale)),
             Modifiers::default(),
         );
+        cx.run_frame();
         assert_eq!(cx.debug_bounds(row(1)), Some(last));
         let needed = (34. * 2.) / scale;
         let list_height = f32::from(list.size.height);
@@ -2267,11 +2273,11 @@ fn search_menu_window_shows_the_last_row_without_scrolling() {
             });
             let width = menu_width(font_size, 1920) as f32;
             let height = window_height(rows, font_size) as f32;
-            let (view, cx) = app.add_window_view(|_, _| SearchMenu::default());
-            view.update_in(cx, |view, _, cx| view.set_rows(rows.clone(), cx));
+            let (view, mut cx) = app.add_window_view(|_, _| SearchMenu::default());
+            view.update_in(&mut cx, |view, _, cx| view.set_rows(rows.clone(), cx));
             cx.simulate_scale_factor_change(scale);
             cx.simulate_resize(size(px(width / scale), px(height / scale)));
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
             let view = cx.debug_bounds("search-menu-scrollbar").unwrap();
             let listed = cx.debug_bounds(last_listed).unwrap();
             let last = cx.debug_bounds(last).unwrap();

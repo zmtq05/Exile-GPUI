@@ -580,13 +580,13 @@ mod tests {
     fn header_close_hover_background_is_visible() {
         let mut app = TestAppContext::single();
         install_test_theme(&app, FONT_FAMILY, 14);
-        let (_, cx) = app.add_window_view(|_, _| CloseHarness);
+        let (_, mut cx) = app.add_window_view(|_, _| CloseHarness);
         cx.simulate_scale_factor_change(1.);
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
 
         let bounds = cx.debug_bounds("close-btn").expect("close-btn");
         cx.simulate_mouse_move(bounds.center(), None, Modifiers::default());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
 
         let alpha = cx.update(|window, _| {
             let scaled = bounds.scale(window.scale_factor());

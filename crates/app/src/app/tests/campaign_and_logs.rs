@@ -471,7 +471,7 @@ fn log_timestamp_invalidates_only_debug_unless_status_changes() {
     cx.run_until_parked();
     assert_eq!(counts(), (2, 4));
     timestamp(5);
-    cx.executor().advance_clock(Duration::from_millis(16));
+    cx.advance_clock(Duration::from_millis(16));
     cx.run_until_parked();
     assert_eq!(counts(), (2, 4));
 }
@@ -893,7 +893,7 @@ fn fresh_hook_uses_saved_area_before_first_log() {
 #[test]
 fn pausing_the_log_stops_library_purchases_until_a_new_area() {
     let mut session = reconnect_session(slot_with_gem_to_buy("1_3_17_1"));
-    let now = gpui::TestAppContext::single().executor().now();
+    let now = gpui::TestAppContext::single().background_executor().now();
     session.toggle_log_pause(now, None);
     assert_eq!(hook_profile(&session), OmniProfile::Immediate);
     session.toggle_log_pause(now, None);

@@ -59,20 +59,23 @@ fn source(home: &Path) -> PackSource {
     }
 }
 
-fn open_test_window(
+async fn open_test_window(
     cx: &mut AsyncApp,
     view: StartupWindow,
     inputs: async_channel::Sender<StartupInput>,
 ) -> Result<OverlayWindow<StartupWindow>> {
-    cx.update(|cx| {
-        OverlayWindow::open_test_window(cx, crate::overlay::WindowTheme::Global, |window, cx| {
+    OverlayWindow::open_async_test_window(
+        cx,
+        crate::overlay::WindowTheme::Global,
+        move |window, cx| {
             window.on_window_should_close(cx, move |_, _| {
                 let _ = inputs.try_send(StartupInput::Close);
                 false
             });
             view
-        })
-    })
+        },
+    )
+    .await
 }
 
 fn start(cx: &mut TestAppContext, home: &Path) -> (Outcome, Attempts) {
@@ -82,7 +85,7 @@ fn start(cx: &mut TestAppContext, home: &Path) -> (Outcome, Attempts) {
 fn start_with(
     cx: &mut TestAppContext,
     home: &Path,
-    open: impl FnMut(
+    open: impl AsyncFnMut(
         &mut AsyncApp,
         StartupWindow,
         async_channel::Sender<StartupInput>,
@@ -100,9 +103,9 @@ fn start_with(
     let recorded = attempts.clone();
     let restarts = Arc::clone(&attempts.2);
     let source = source(home);
-    let task = cx.spawn(async move |cx| {
+    let task = cx.spawn(async move |mut cx| {
         prepare(
-            &mut cx.clone(),
+            &mut cx,
             &source,
             open,
             || {
@@ -151,7 +154,7 @@ fn failure(message: &str) -> PackEvent {
 }
 
 fn window(cx: &mut TestAppContext) -> VisualTestContext {
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let windows = cx.windows();
     assert_eq!(windows.len(), 1);
     VisualTestContext::from_window(windows[0], cx)
@@ -671,9 +674,9 @@ fn a_click_that_started_on_an_earlier_screen_answers_only_with_close(cx: &mut Te
     };
     let (sender, inputs) = async_channel::unbounded();
     let handle = cx.add_window(|_, _| StartupWindow::new(Game::Poe1, failed("첫 실패"), sender));
-    let view = handle.root(cx).unwrap();
+    let view = handle.entity(cx).unwrap();
     let mut cx = VisualTestContext::from_window(handle.into(), cx);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let [retry, close] =
         ["startup-retry", "startup-close"].map(|id| cx.debug_bounds(id).unwrap().center());
 
@@ -688,7 +691,7 @@ fn a_click_that_started_on_an_earlier_screen_answers_only_with_close(cx: &mut Te
         assert_eq!(inputs.try_recv(), Ok(StartupInput::Close));
     });
 
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.update(|window, cx| dispatch_click(window, cx, retry));
     assert_eq!(inputs.try_recv(), Ok(StartupInput::Retry));
 
@@ -696,7 +699,7 @@ fn a_click_that_started_on_an_earlier_screen_answers_only_with_close(cx: &mut Te
     for (button, expected) in [(retry, None), (close, Some(StartupInput::Close))] {
         cx.simulate_mouse_down(button, gpui::MouseButton::Left, Modifiers::default());
         view.update(&mut cx, |view, cx| view.set_state(failed("또 실패"), cx));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         cx.simulate_mouse_up(button, gpui::MouseButton::Left, Modifiers::default());
         assert_eq!(inputs.try_recv().ok(), expected);
     }
@@ -756,7 +759,8 @@ async fn startup_ends_with_the_reason_when_its_window_cannot_be_shown(cx: &mut T
             "시작 창을 표시하지 못했습니다",
         ),
     ] {
-        let (task, attempts) = start_with(cx, home.path(), |_, _, _| Err(anyhow!("표시 실패")));
+        let (task, attempts) =
+            start_with(cx, home.path(), async |_, _, _| Err(anyhow!("표시 실패")));
         let (_, events) = attempts.next(cx);
         events.try_send(event).unwrap();
         cx.run_until_parked();
@@ -791,7 +795,7 @@ fn show_state(
     let (sender, inputs) = async_channel::unbounded();
     let handle = cx.add_window(|_, _| StartupWindow::new(Game::Poe1, state, sender));
     let cx = VisualTestContext::from_window(handle.into(), cx);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     (cx, inputs)
 }
 

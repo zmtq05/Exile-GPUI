@@ -66,7 +66,7 @@ struct Opened {
     events: Rc<RefCell<Vec<SettingsEvent>>>,
     changes: Rc<RefCell<Vec<LiveSettings>>>,
     outcomes: Rc<RefCell<Vec<ApplyResult>>>,
-    cx: &'static mut VisualTestContext,
+    cx: VisualTestContext,
 }
 
 fn open_with(live: LiveSettings, path: PathBuf, hotkey: Option<Hotkey>) -> Opened {
@@ -191,16 +191,14 @@ fn open_with_slots(
             *sink.borrow_mut() = Some(cx.entity());
         })
     });
-    let handle = app.add_window(move |window, cx| {
+    let (view, mut cx) = app.add_window_view(move |window, cx| {
         SettingsWindow::new(model, window_session, fonts, section, window, cx)
     });
-    let view = handle.root(&mut app).unwrap();
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
     let events = Rc::new(RefCell::new(Vec::new()));
     let sink = Rc::clone(&events);
     let changes = Rc::new(RefCell::new(Vec::new()));
     let changed = changes.clone();
-    let mut previous = settings.read_with(cx, |s, _| s.live().clone());
+    let mut previous = settings.read_with(&cx, |s, _| s.live().clone());
     let outcomes = Rc::new(RefCell::new(Vec::new()));
     let applied = Rc::clone(&outcomes);
     cx.update(|_, cx| {
@@ -224,8 +222,8 @@ fn open_with_slots(
         })
         .detach()
     });
-    cx.run_until_parked();
-    let input = view.read_with(cx, |view, _| view.input().clone());
+    cx.run_until_parked_with_frame();
+    let input = view.read_with(&cx, |view, _| view.input().clone());
     let mut opened = Opened {
         character: character.take().unwrap(),
         view,
@@ -260,7 +258,7 @@ fn bonuses_window(writable: bool) -> Opened {
         writable,
     );
     o.cx.simulate_resize(gpui::size(gpui::px(850.), gpui::px(720.)));
-    o.cx.run_until_parked();
+    o.cx.run_until_parked_with_frame();
     o.click("settings-guide-tab-character");
     assert!(o.shows("character-bonuses-summary:0/29"));
     assert!(!o.shows("character-build-section"));
@@ -284,7 +282,7 @@ fn open(initial: LiveSettings) -> (Opened, TempDir) {
 
 impl Opened {
     fn open_section(&mut self, token: &str) {
-        navigation::open_section(self.cx, token);
+        navigation::open_section(&mut self.cx, token);
     }
 
     fn delete_twice_before_redraw(&mut self, selector: &'static str) {
@@ -312,7 +310,7 @@ impl Opened {
                 );
             }
         });
-        self.cx.run_until_parked();
+        self.cx.run_until_parked_with_frame();
     }
 
     fn click(&mut self, selector: &'static str) {
@@ -322,6 +320,7 @@ impl Opened {
             .unwrap_or_else(|| panic!("{selector} is not rendered"));
         self.cx
             .simulate_click(bounds.center(), Modifiers::default());
+        self.cx.run_until_parked_with_frame();
     }
 
     /// 입력칸의 글이 멈추기를 기다려 바로 저장까지 마친다.
@@ -337,6 +336,7 @@ impl Opened {
         let mut position = bounds.center();
         position.x = bounds.left() + knob * 0.5 + (bounds.size.width - knob) * fraction;
         self.cx.simulate_click(position, Modifiers::default());
+        self.cx.run_until_parked_with_frame();
     }
 
     fn shows(&mut self, selector: &'static str) -> bool {
@@ -358,7 +358,7 @@ impl Opened {
         self.cx
             .simulate_mouse_move(end, MouseButton::Left, modifiers);
         self.cx.simulate_mouse_up(end, MouseButton::Left, modifiers);
-        self.cx.run_until_parked();
+        self.cx.run_until_parked_with_frame();
     }
 
     fn type_name(&mut self, name: &str) {
@@ -373,7 +373,7 @@ impl Opened {
 
     fn input_text(&mut self) -> String {
         self.input
-            .read_with(self.cx, |input, _| input.text().to_owned())
+            .read_with(&self.cx, |input, _| input.text().to_owned())
     }
 }
 
@@ -382,10 +382,10 @@ fn assert_composing_font_click_applies_once(before_redraw: bool) {
     open_font_list(&mut opened);
     opened.type_name("굴림");
     // 끝 글자를 조합하는 동안 목록은 이미 걸러져 있어 줄이 움직이지 않는다.
-    opened.input.update_in(opened.cx, |input, window, cx| {
+    opened.input.update_in(&mut opened.cx, |input, window, cx| {
         input.replace_and_mark_text_in_range(None, "ㅊ", None, window, cx);
     });
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     let position = opened
         .cx
         .debug_bounds("settings-font-row:굴림체")
@@ -412,13 +412,14 @@ fn assert_composing_font_click_applies_once(before_redraw: bool) {
         opened.cx.simulate_event(down);
     }
 
-    input.read_with(opened.cx, |input, _| {
+    input.read_with(&opened.cx, |input, _| {
         assert!(!input.is_composing());
         assert_eq!(input.text(), "굴림체");
     });
     opened
         .cx
         .simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+    opened.cx.run_until_parked_with_frame();
     assert!(!opened.shows("settings-font-error"));
     assert_eq!(opened.changes(), [live("굴림체", 14)]);
 }
@@ -522,7 +523,7 @@ fn key_propagates(opened: &mut Opened, stroke: &'static str, is_held: bool) -> b
             )
             .propagate
     });
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     propagate
 }
 
@@ -555,11 +556,11 @@ const CUSTOM_TIMING_AND_MACROS: &str = concat!(
 fn settings_edit_input(opened: &mut Opened, key: SettingKey) -> Entity<TextInput> {
     opened
         .view
-        .read_with(opened.cx, |view, _| view.edit_input(key).unwrap().clone())
+        .read_with(&opened.cx, |view, _| view.edit_input(key).unwrap().clone())
 }
 
 fn chat_command_input(opened: &mut Opened, group: usize) -> Entity<TextInput> {
-    opened.view.read_with(opened.cx, |view, _| {
+    opened.view.read_with(&opened.cx, |view, _| {
         view.chat_command_input(group).unwrap().clone()
     })
 }
@@ -579,29 +580,30 @@ fn assert_settings_button_guards(
     ] {
         opened.cx.simulate_mouse_down(position, down, modifiers);
         opened.cx.simulate_mouse_up(position, up, modifiers);
+        opened.cx.run_until_parked_with_frame();
         assert_unchanged(opened);
     }
 
-    input.update_in(opened.cx, |input, window, cx| {
+    input.update_in(&mut opened.cx, |input, window, cx| {
         let text = input.text().to_owned();
         input.replace_and_mark_text_in_range(Some(0..0), "명", None, window, cx);
         assert_eq!(input.text(), format!("명{text}"));
     });
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     opened
         .cx
         .simulate_mouse_down(position, MouseButton::Right, modifiers);
-    input.read_with(opened.cx, |input, _| {
+    input.read_with(&opened.cx, |input, _| {
         assert!(!input.is_composing());
         assert!(input.text().starts_with('명'));
     });
     opened
         .cx
         .simulate_mouse_up(position, MouseButton::Right, modifiers);
-    input.update_in(opened.cx, |input, window, cx| {
+    input.update_in(&mut opened.cx, |input, window, cx| {
         input.replace_text_in_range(Some(0..1), "", window, cx)
     });
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     assert_unchanged(opened);
 }
 
@@ -617,7 +619,7 @@ fn assert_composing_macro_click_adds_once(before_redraw: bool) {
         click_count: 1,
         first_mouse: false,
     };
-    let draft = opened.view.read_with(opened.cx, |view, _| {
+    let draft = opened.view.read_with(&opened.cx, |view, _| {
         view.chat_command_input(1).unwrap().clone()
     });
     opened.cx.update(|window, cx| {
@@ -630,7 +632,7 @@ fn assert_composing_macro_click_adds_once(before_redraw: bool) {
         }
     });
     if !before_redraw {
-        opened.cx.run_until_parked();
+        opened.cx.run_until_parked_with_frame();
         assert!(opened.shows(CMD_ADD));
         opened.cx.update(|window, cx| {
             let result = window.dispatch_event(PlatformInput::MouseDown(down), cx);
@@ -638,17 +640,18 @@ fn assert_composing_macro_click_adds_once(before_redraw: bool) {
         });
     }
 
-    assert!(!draft.read_with(opened.cx, |input, _| input.is_composing()));
-    opened.cx.run_until_parked();
+    assert!(!draft.read_with(&opened.cx, |input, _| input.is_composing()));
+    opened.cx.run_until_parked_with_frame();
     assert!(opened.shows(CMD_ADD));
     opened
         .cx
         .simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+    opened.cx.run_until_parked_with_frame();
     assert!(opened.shows("settings-chat-group-1-cmd-0:/exit"));
     assert!(opened.shows("settings-chat-group-1-cmd-1:/dnd"));
     assert!(opened.shows("settings-chat-group-1-cmd-2:/oos명"));
     assert!(!opened.shows("settings-chat-group-1-cmd-3:/oos명"));
-    assert!(draft.read_with(opened.cx, |input, _| input.text().is_empty()));
+    assert!(draft.read_with(&opened.cx, |input, _| input.text().is_empty()));
     assert!(!opened.shows("settings-apply-band"));
 }
 
@@ -660,6 +663,7 @@ fn right_click(opened: &mut Opened, selector: &'static str) {
     opened
         .cx
         .simulate_mouse_up(position, MouseButton::Right, Modifiers::default());
+    opened.cx.run_until_parked_with_frame();
 }
 
 fn preset_chip(kind: &str, id: &str) -> &'static str {
@@ -676,7 +680,6 @@ fn preset_chip(kind: &str, id: &str) -> &'static str {
 
 fn open_preset_menu(opened: &mut Opened, kind: &str, id: &str) {
     right_click(opened, preset_chip(kind, id));
-    opened.cx.run_until_parked();
 }
 
 fn menu_click(opened: &mut Opened, kind: &str, id: &str, slug: &str) {
@@ -690,7 +693,7 @@ fn menu_click(opened: &mut Opened, kind: &str, id: &str, slug: &str) {
 }
 
 fn menu_hold(opened: &mut Opened, kind: &str, id: &str, slug: &str, ms: u64) {
-    activate_window(opened.cx);
+    activate_window(&mut opened.cx);
     open_preset_menu(opened, kind, id);
     let selector = match slug {
         "reset" => "settings-menu-reset-hold",
@@ -702,8 +705,8 @@ fn menu_hold(opened: &mut Opened, kind: &str, id: &str, slug: &str, ms: u64) {
 
 /// 길게 누르기는 활성 창에서만 받는다.
 fn activate(opened: &mut Opened) {
-    activate_window(opened.cx);
-    opened.cx.run_until_parked();
+    activate_window(&mut opened.cx);
+    opened.cx.run_until_parked_with_frame();
 }
 
 fn hold_open_menu(opened: &mut Opened, selector: &'static str, ms: u64) {
@@ -716,7 +719,7 @@ fn hold_open_menu(opened: &mut Opened, selector: &'static str, ms: u64) {
     opened
         .cx
         .simulate_mouse_up(position, MouseButton::Left, modifiers);
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
 }
 
 fn scroll_during_hold(opened: &mut Opened, button: &'static str, fill: &'static str, height: f32) {
@@ -732,17 +735,21 @@ fn scroll_during_hold(opened: &mut Opened, button: &'static str, fill: &'static 
     opened
         .cx
         .simulate_event(scroll(point(px(740.), px(height / 2.)), -5000.));
+    opened.cx.run_until_parked_with_frame();
     let row = opened.cx.debug_bounds(button).unwrap();
     let center = row.center();
     opened.cx.simulate_event(scroll(center, 100.));
+    opened.cx.run_until_parked_with_frame();
     assert!(!opened.cx.debug_bounds(button).unwrap().contains(&center));
     opened.cx.simulate_event(scroll(center, -100.));
+    opened.cx.run_until_parked_with_frame();
     assert_eq!(opened.cx.debug_bounds(button), Some(row));
     opened
         .cx
         .simulate_mouse_down(center, MouseButton::Left, Modifiers::default());
     advance(opened, 100);
     opened.cx.simulate_event(scroll(center, -100.));
+    opened.cx.run_until_parked_with_frame();
     assert!(
         opened.shows(fill),
         "a wheel event at the bottom must keep the hold"
@@ -753,13 +760,14 @@ fn scroll_during_hold(opened: &mut Opened, button: &'static str, fill: &'static 
             window.dispatch_event(PlatformInput::Scroll(scroll(center, dy)), cx);
         }
     });
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     assert_eq!(opened.cx.debug_bounds(button), Some(row));
     assert!(!opened.shows(fill));
     advance(opened, 401);
     opened
         .cx
         .simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
+    opened.cx.run_until_parked_with_frame();
 }
 
 fn close_menu(opened: &mut Opened) {
@@ -826,7 +834,7 @@ n = {{ start = 2, min = 1, max = 10 }}
     )
     .unwrap();
     opened.open_section("search-strings");
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     (opened, dir, path)
 }
 
@@ -838,7 +846,7 @@ fn cramp(opened: &mut Opened) -> gpui::Size<gpui::Pixels> {
     });
     let size = gpui::size(gpui::px(1920. / scale), gpui::px(1040. / scale));
     opened.cx.simulate_resize(size);
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     size
 }
 
@@ -852,35 +860,34 @@ fn scroll_page(opened: &mut Opened, size: gpui::Size<gpui::Pixels>) {
         delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-5000.))),
         ..Default::default()
     });
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
 }
 
 fn search_input(opened: &mut Opened, id: &str) -> Entity<TextInput> {
     opened
         .view
-        .read_with(opened.cx, |view, _| view.search_input(id).unwrap().clone())
+        .read_with(&opened.cx, |view, _| view.search_input(id).unwrap().clone())
 }
 
 fn edit_search(opened: &mut Opened, id: &str, value: &str) {
     let input = search_input(opened, id);
-    input.update(opened.cx, |input, cx| input.set_text(value, cx));
-    opened.cx.run_until_parked();
+    input.update(&mut opened.cx, |input, cx| input.set_text(value, cx));
+    opened.cx.run_until_parked_with_frame();
 }
 
 fn edit_path(opened: &mut Opened, key: SettingKey, path: &str) {
     let input = opened
         .view
-        .read_with(opened.cx, |view, _| view.edit_input(key).unwrap().clone());
-    input.update(opened.cx, |input, cx| input.set_text(path.to_owned(), cx));
-    opened.cx.run_until_parked();
+        .read_with(&opened.cx, |view, _| view.edit_input(key).unwrap().clone());
+    input.update(&mut opened.cx, |input, cx| {
+        input.set_text(path.to_owned(), cx)
+    });
+    opened.cx.run_until_parked_with_frame();
 }
 
 fn advance(opened: &mut Opened, ms: u64) {
-    opened
-        .cx
-        .executor()
-        .advance_clock(Duration::from_millis(ms));
-    opened.cx.run_until_parked();
+    opened.cx.advance_clock(Duration::from_millis(ms));
+    opened.cx.run_until_parked_with_frame();
 }
 
 fn write_guide_pack_fixture(dir: &std::path::Path) {
@@ -912,17 +919,17 @@ fn assert_press_focuses_target_immediately(draw_before_platform_frame: bool) {
         assert!(!window.is_window_active());
         window.focused(cx).unwrap()
     });
-    let [source, target] = opened.view.read_with(opened.cx, |view, _| {
+    let [source, target] = opened.view.read_with(&opened.cx, |view, _| {
         [SettingKey::CopyWaitMs, SettingKey::PasteDelayMs]
             .map(|key| view.edit_input(key).unwrap().clone())
     });
     assert_eq!(
-        target.read_with(opened.cx, |input, _| input.text().to_owned()),
+        target.read_with(&opened.cx, |input, _| input.text().to_owned()),
         "100"
     );
 
     opened.click("settings-copy_wait_ms");
-    source.update_in(opened.cx, |input, window, cx| {
+    source.update_in(&mut opened.cx, |input, window, cx| {
         assert!(input.focus_handle(cx).is_focused(window));
         input.replace_and_mark_text_in_range(Some(0..3), "120", None, window, cx);
     });
@@ -945,26 +952,26 @@ fn assert_press_focuses_target_immediately(draw_before_platform_frame: bool) {
         assert!(target.read(cx).focus_handle(cx).is_focused(window));
         assert!(!source.read(cx).is_composing());
         if !draw_before_platform_frame {
-            window.simulate_next_frame(cx);
+            window.run_next_frame_callbacks(cx);
             assert!(target.read(cx).focus_handle(cx).is_focused(window));
         }
     });
     opened.cx.run_until_parked();
     opened.cx.simulate_input("9");
-    source.read_with(opened.cx, |input, _| {
+    source.read_with(&opened.cx, |input, _| {
         assert_eq!(input.text(), "120");
         assert!(!input.is_composing());
     });
     opened.cx.update(|window, cx| {
         if draw_before_platform_frame {
-            window.simulate_next_frame(cx);
+            window.run_next_frame_callbacks(cx);
         }
         assert!(target.read(cx).focus_handle(cx).is_focused(window));
     });
     opened
         .cx
         .simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
-    target.read_with(opened.cx, |input, _| {
+    target.read_with(&opened.cx, |input, _| {
         assert_eq!(input.text(), "1900");
         assert!(!input.is_composing());
     });
@@ -983,7 +990,7 @@ struct OnScreen {
 
 impl OnScreen {
     fn new(font_size: u8, work: PhysicalRect) -> Self {
-        let (opened, dir) = open(live("Gulim", font_size));
+        let (mut opened, dir) = open(live("Gulim", font_size));
         let scale = opened.cx.update(|window, cx| {
             cx.global_mut::<Theme>().font_size = font_size;
             cx.refresh_windows();
@@ -1006,7 +1013,7 @@ impl OnScreen {
             gpui::px(self.window.width as f32 / self.scale),
             gpui::px(self.window.height as f32 / self.scale),
         ));
-        self.opened.cx.run_until_parked();
+        self.opened.cx.run_until_parked_with_frame();
     }
 
     fn button(&mut self, selector: &'static str) -> [f32; 4] {
@@ -1031,8 +1038,8 @@ impl OnScreen {
         let font_size = self
             .opened
             .settings
-            .read_with(self.opened.cx, |s, _| s.live().ui.font_size);
-        let (anchor, size) = self.opened.view.update(self.opened.cx, |view, _| {
+            .read_with(&self.opened.cx, |s, _| s.live().ui.font_size);
+        let (anchor, size) = self.opened.view.update(&mut self.opened.cx, |view, _| {
             (
                 view.take_size_anchor().expect("the click must hit a step"),
                 SettingsWindow::content_size(font_size),
@@ -1047,11 +1054,11 @@ impl OnScreen {
 }
 
 fn preset_name_text(opened: &mut Opened) -> String {
-    opened.cx.run_until_parked();
-    let input = opened.view.read_with(opened.cx, |view, _| {
+    opened.cx.run_until_parked_with_frame();
+    let input = opened.view.read_with(&opened.cx, |view, _| {
         view.rendered_text_input().unwrap().clone()
     });
-    input.read_with(opened.cx, |input, _| input.text().to_owned())
+    input.read_with(&opened.cx, |input, _| input.text().to_owned())
 }
 
 fn type_preset_name(opened: &mut Opened, name: &str) {
@@ -1061,7 +1068,7 @@ fn type_preset_name(opened: &mut Opened, name: &str) {
         opened.cx.simulate_input(name);
     }
     opened.cx.simulate_keystrokes("enter");
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
 }
 
 fn add_preset(opened: &mut Opened, kind: &str, name: &str) {
@@ -1087,7 +1094,7 @@ fn open_rune_settings() -> (Opened, TempDir, PathBuf) {
     opened
         .cx
         .simulate_resize(gpui::size(gpui::px(1100.), gpui::px(1450.)));
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     opened.open_section("rune-ninja");
     opened.click("settings-rune_ninja-enabled");
     (opened, dir, path)

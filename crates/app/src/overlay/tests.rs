@@ -681,7 +681,7 @@ fn non_default_font_reaches_the_root_of_every_overlay_kind() {
             FontProbe(Rc::clone(&seen)),
         );
         let cx = gpui::VisualTestContext::from_window(window.handle().into(), &app);
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
 
         let (style, scale) = seen.borrow().clone().expect("루트 뷰가 그려져야 한다");
         assert_eq!(style.font_family.as_ref(), "Georgia", "{kind:?}");
@@ -743,7 +743,7 @@ fn global_window_theme_ignores_overlay_font_sizes_and_tracks_theme_updates() {
     let window =
         OverlayWindow::test_window(&mut app, WindowTheme::Global, FontProbe(Rc::clone(&seen)));
     let cx = gpui::VisualTestContext::from_window(window.handle().into(), &app);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 
     let (style, scale) = seen.borrow().clone().unwrap();
     assert_eq!(style.font_family.as_ref(), "Georgia");
@@ -758,7 +758,7 @@ fn global_window_theme_ignores_overlay_font_sizes_and_tracks_theme_updates() {
         },
     );
     app.update(|cx| cx.set_global(updated.clone()));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 
     let (style, scale) = seen.borrow().clone().unwrap();
     assert_eq!(style.font_family.as_ref(), "Batang");

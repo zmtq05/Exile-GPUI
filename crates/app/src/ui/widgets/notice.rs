@@ -520,9 +520,9 @@ mod tests {
         ] {
             let mut app = TestAppContext::single();
             install_test_theme(&app, FONT_FAMILY, 14);
-            let (_, cx) = app.add_window_view(|_, _| BannerHarness { level, banner });
+            let (_, mut cx) = app.add_window_view(|_, _| BannerHarness { level, banner });
             cx.simulate_scale_factor_change(1.);
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
 
             let icon_bounds = cx.debug_bounds(icon).expect(icon);
             assert!(
@@ -590,8 +590,8 @@ mod tests {
         for align_start in [true, false] {
             let mut app = TestAppContext::single();
             install_test_theme(&app, FONT_FAMILY, 14);
-            let (_, cx) = app.add_window_view(|_, _| ShortMessage { align_start });
-            cx.run_until_parked();
+            let (_, mut cx) = app.add_window_view(|_, _| ShortMessage { align_start });
+            cx.run_until_parked_with_frame();
 
             let field = cx.debug_bounds("field").unwrap();
             let content = cx.debug_bounds("content").unwrap();
@@ -625,15 +625,15 @@ mod tests {
         app.update(|cx| {
             cx.set_global(Theme::new("Malgun Gothic".into(), &Default::default()));
         });
-        let (_, cx) = app.add_window_view(|_, _| LongMessage);
-        cx.run_until_parked();
+        let (_, mut cx) = app.add_window_view(|_, _| LongMessage);
+        cx.run_until_parked_with_frame();
         let message = cx.debug_bounds("long").unwrap();
         assert!(message.size.height <= gpui::px(20.), "{message:?}");
         assert!(message.size.width <= gpui::px(101.), "{message:?}");
         cx.simulate_mouse_move(message.center(), None, gpui::Modifiers::default());
-        cx.executor()
-            .advance_clock(std::time::Duration::from_secs(1));
-        cx.run_until_parked();
+        cx.run_frame();
+        cx.advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked_with_frame();
         let full: &'static str = format!("settings-field-message-tooltip:{LONG}").leak();
         assert!(cx.debug_bounds(full).is_some());
     }

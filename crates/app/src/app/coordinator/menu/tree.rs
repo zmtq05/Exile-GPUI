@@ -17,7 +17,7 @@ impl Coordinator {
         }
     }
 
-    pub(super) fn handle_tree_loaded(&mut self, cx: &mut AsyncApp, data: TreeLoaded) {
+    pub(super) async fn handle_tree_loaded(&mut self, cx: &mut AsyncApp, data: TreeLoaded) {
         let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
         let font_size = self
             .settings_store
@@ -29,14 +29,18 @@ impl Coordinator {
                 self.foreground_epoch.current(),
             )
         }) {
-            let result = self.overlays.tree.loaded(cx, &self.model, data, &target);
+            let result = self
+                .overlays
+                .tree
+                .loaded(cx, &self.model, data, &target)
+                .await;
             self.finish_tree_request(cx, result);
         } else {
             self.overlays.tree.close(cx, hook);
         }
     }
 
-    pub(super) fn handle_tree_action(
+    pub(super) async fn handle_tree_action(
         &mut self,
         cx: &mut AsyncApp,
         action: Action,
@@ -51,7 +55,11 @@ impl Coordinator {
                 .as_ref()
                 .and_then(|a| a.tree_target(&self.app_state.saved.value, font_size, generation))
             {
-                let result = self.overlays.tree.action(cx, &self.model, action, &target);
+                let result = self
+                    .overlays
+                    .tree
+                    .action(cx, &self.model, action, &target)
+                    .await;
                 self.finish_tree_request(cx, result);
             }
         }

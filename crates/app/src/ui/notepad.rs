@@ -775,6 +775,10 @@ pub struct AlarmView {
 
 impl AlarmView {
     pub fn new(model: Entity<QolModel>, cx: &mut Context<Self>) -> Self {
+        Self::with_areas(model, Rc::default(), cx)
+    }
+
+    fn with_areas(model: Entity<QolModel>, areas: Rc<HitAreas>, cx: &mut Context<Self>) -> Self {
         cx.observe(&model, |_, _, cx| cx.notify()).detach();
         Self {
             model,
@@ -783,7 +787,7 @@ impl AlarmView {
             draft_secs: 0,
             wheel_lines: 0.,
             repeat: false,
-            areas: Rc::default(),
+            areas,
         }
     }
 
@@ -797,7 +801,7 @@ impl AlarmView {
     /// One wheel notch arrives as several lines, so a step takes whatever was gathered.
     fn wheel_draft(&mut self, unit: u64, delta: ScrollDelta, cx: &mut Context<Self>) {
         self.wheel_lines += match delta {
-            ScrollDelta::Lines(lines) => lines.y,
+            ScrollDelta::Lines(steps) | ScrollDelta::Pages(steps) => steps.y,
             ScrollDelta::Pixels(pixels) => f32::from(pixels.y) / WHEEL_LINE_PX,
         };
         if self.wheel_lines.abs() >= 1. {
@@ -1396,32 +1400,30 @@ impl AlarmWindow {
         self.window.surface()
     }
 
-    pub(crate) fn open(
+    pub(crate) async fn open(
         cx: &mut AsyncApp,
         model: Entity<QolModel>,
         client: PhysicalRect,
         scale: f32,
         on_event: impl Fn(WindowId, AlarmEvent) + 'static,
     ) -> anyhow::Result<Self> {
-        let mut areas = None;
+        let areas = Rc::default();
+        let mover = WindowMover::always_clickable(Rc::clone(&areas));
         let (window, subscription, _) = open_subscribed(
             cx,
             OverlayKind::Notepad,
             SurfaceKind::Alarm,
             scale,
-            |font| alarm_rect(client, None, font),
-            |cx| {
-                let view = AlarmView::new(model, cx);
-                areas = Some(Rc::clone(&view.areas));
-                view
-            },
+            move |font| alarm_rect(client, None, font),
+            move |cx| AlarmView::with_areas(model, areas, cx),
             move |id, event: &AlarmEvent| on_event(id, *event),
-        )?;
+        )
+        .await?;
         Ok(Self {
             window,
             _close_subscription: subscription,
             placement: TransientPlacement::Hidden,
-            mover: WindowMover::always_clickable(areas.expect("알람 창 클릭 영역")),
+            mover,
             preview: None,
         })
     }
@@ -1796,6 +1798,27 @@ mod view_tests {
         assert_eq!(alarm_row_border(Reading::Elapsed(1), &colors), colors.line);
     }
 
+    #[gpui::test]
+    fn a_full_page_of_wheel_input_steps_the_alarm_digit_once(app: &mut TestAppContext) {
+        theme::install_test_theme(app, theme::FONT_FAMILY, 14);
+        let model = app.new(|_| QolModel::default());
+        let (_, mut cx) = app.add_window_view(|_, cx| AlarmView::new(model, cx));
+        let minutes = cx.debug_bounds("alarm-draft-cell-60").unwrap().center();
+        for (pages, expected) in [
+            (0.5, "alarm-draft:00:00"),
+            (0.5, "alarm-draft:01:00"),
+            (-1., "alarm-draft:00:00"),
+        ] {
+            cx.simulate_event(gpui::ScrollEvent {
+                position: minutes,
+                delta: gpui::ScrollDelta::Pages(gpui::point(0., pages)),
+                ..Default::default()
+            });
+            cx.run_frame();
+            assert!(cx.debug_bounds(expected).is_some(), "{expected}");
+        }
+    }
+
     #[test]
     fn read_only_alarm_window_says_alarms_cannot_start_or_change() {
         let mut app = TestAppContext::single();
@@ -1805,8 +1828,9 @@ mod view_tests {
             ..QolModel::default()
         });
         let source = model.clone();
-        let (_, cx) = app.add_window_view(move |_, cx| AlarmView::new(source, cx));
+        let (_, mut cx) = app.add_window_view(move |_, cx| AlarmView::new(source, cx));
         cx.simulate_resize(size(px(420.), px(360.)));
+        cx.run_frame();
         assert!(
             cx.debug_bounds("알람 파일을 저장할 수 없어 새로 시작할 수 없습니다")
                 .is_some()
@@ -1817,10 +1841,9 @@ mod view_tests {
         );
         let preset = cx.debug_bounds("alarm-start-5").unwrap().center();
         cx.simulate_click(preset, Modifiers::default());
-        cx.run_until_parked();
-        assert!(model.read_with(cx, |data, _| data.clock.active().is_empty()));
+        assert!(model.read_with(&cx, |data, _| data.clock.active().is_empty()));
 
-        model.update(cx, |data, cx| {
+        model.update(&mut cx, |data, cx| {
             data.clock.start(
                 Instant::now(),
                 AlarmKind::Countdown {
@@ -1831,7 +1854,7 @@ mod view_tests {
             );
             cx.notify();
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert!(
             cx.debug_bounds(
                 "alarm-running-count:진행 중 1/4 | 알람 파일을 저장할 수 없어 바꿀 수 없습니다"
@@ -1840,8 +1863,7 @@ mod view_tests {
         );
         let cancel = cx.debug_bounds("alarm-cancel-1").unwrap().center();
         cx.simulate_click(cancel, Modifiers::default());
-        cx.run_until_parked();
-        assert_eq!(model.read_with(cx, |data, _| data.clock.active().len()), 1);
+        assert_eq!(model.read_with(&cx, |data, _| data.clock.active().len()), 1);
     }
 
     #[test]
@@ -1855,12 +1877,12 @@ mod view_tests {
             ..QolModel::default()
         });
         let source = model.clone();
-        let (_, cx) = app.add_window_view(move |_, cx| AlarmView::new(source, cx));
+        let (_, mut cx) = app.add_window_view(move |_, cx| AlarmView::new(source, cx));
         cx.simulate_resize(size(px(420.), px(360.)));
+        cx.run_frame();
         let timer = cx.debug_bounds("alarm-timer-오니").unwrap().center();
         cx.simulate_click(timer, Modifiers::default());
-        cx.run_until_parked();
-        let first = model.read_with(cx, |data, _| {
+        let first = model.read_with(&cx, |data, _| {
             let [alarm] = data.clock.active() else {
                 panic!("one alarm runs");
             };
@@ -1868,17 +1890,16 @@ mod view_tests {
             alarm.id
         });
 
-        model.update(cx, |data, cx| {
+        model.update(&mut cx, |data, cx| {
             for _ in 1..MAX_ACTIVE_ALARMS {
                 data.clock.start(Instant::now(), AlarmKind::Stopwatch, None);
             }
             cx.notify();
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let timer = cx.debug_bounds("alarm-timer-오니").unwrap().center();
         cx.simulate_click(timer, Modifiers::default());
-        cx.run_until_parked();
-        model.read_with(cx, |data, _| {
+        model.read_with(&cx, |data, _| {
             let named = data
                 .clock
                 .active()

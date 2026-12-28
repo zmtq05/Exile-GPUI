@@ -1411,9 +1411,10 @@ fn queued_tools_belong_to_the_menu_that_rendered_them() {
         search_menu::{MenuRow, SearchMenu},
         theme::install_test_theme,
     };
+    use futures::{FutureExt as _, StreamExt as _};
     let mut app = gpui::TestAppContext::single();
     install_test_theme(&app, "Malgun Gothic", 14);
-    let (view, cx) = app.add_window_view(|_, _| SearchMenu::default());
+    let (view, ref mut cx) = app.add_window_view(|_, _| SearchMenu::default());
     let mut picks = cx.events(&view);
     for row in [
         MenuRow::Calibrate,
@@ -1428,10 +1429,10 @@ fn queued_tools_belong_to_the_menu_that_rendered_them() {
             view.set_opening_id(41);
             view.set_rows(vec![row], cx);
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let center = cx.debug_bounds("search-row-0").unwrap().center();
         cx.simulate_click(center, gpui::Modifiers::default());
-        let queued = picks.try_recv().unwrap();
+        let queued = picks.next().now_or_never().flatten().unwrap();
         assert!(!queued.accepts_opening(Some(42)));
         assert!(!queued.accepts_opening(None));
         assert!(queued.accepts_opening(Some(41)));
@@ -1444,6 +1445,7 @@ fn queued_vendor_pick_leaves_the_new_universal_menu_open() {
         search_menu::{SearchMenu, rows_for},
         theme::install_test_theme,
     };
+    use futures::{FutureExt as _, StreamExt as _};
 
     let data = SearchStrings::parse(
         std::path::Path::new("search_strings.toml"),
@@ -1461,7 +1463,7 @@ entry = [{name = "첫째", strings = ["first"]}, {name = "둘째", strings = ["s
     .unwrap();
     let mut app = gpui::TestAppContext::single();
     install_test_theme(&app, "Malgun Gothic", 14);
-    let (view, cx) = app.add_window_view(|_, _| SearchMenu::default());
+    let (view, ref mut cx) = app.add_window_view(|_, _| SearchMenu::default());
     let mut picks = cx.events(&view);
     let mut menu = MenuState::default();
     let mut paste = PasteState::default();
@@ -1473,7 +1475,7 @@ entry = [{name = "첫째", strings = ["first"]}, {name = "둘째", strings = ["s
             view.set_opening_id(id);
             view.set_rows(rows, cx);
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let center = cx.debug_bounds("search-row-0").unwrap().center();
         cx.simulate_click(center, gpui::Modifiers::default());
     };
@@ -1494,7 +1496,7 @@ entry = [{name = "첫째", strings = ["first"]}, {name = "둘째", strings = ["s
             opening_id,
             list_id,
             entry_index,
-        } = picks.try_recv().unwrap()
+        } = picks.next().now_or_never().flatten().unwrap()
         else {
             panic!("검색 항목을 선택해야 합니다");
         };

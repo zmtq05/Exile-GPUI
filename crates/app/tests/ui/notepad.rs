@@ -38,17 +38,18 @@ fn pinned_view_renders_only_pinned_tabs_and_updates_on_edits() {
         model
     });
     let source = model.clone();
-    let (_, cx) = app.add_window_view(move |_, cx| PinnedNotepadView::new(source, cx));
+    let (_, mut cx) = app.add_window_view(move |_, cx| PinnedNotepadView::new(source, cx));
     cx.simulate_resize(size(px(300.), px(100.)));
+    cx.run_frame();
     assert!(cx.debug_bounds("pinned-note:목표").is_some());
     assert!(cx.debug_bounds("pinned-line:저항 확인").is_some());
     assert!(cx.debug_bounds("pinned-note:개인 메모").is_none());
-    model.update(cx, |model, cx| {
+    model.update(&mut cx, |model, cx| {
         model.notes.select_tab(0);
         model.notes.set_body("보상 확인");
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("pinned-line:보상 확인").is_some());
     assert!(cx.debug_bounds("pinned-line:저항 확인").is_none());
 }
@@ -66,15 +67,16 @@ fn pinned_note_uses_its_tab_colors_and_painted_text() {
         model
     });
     let source = model.clone();
-    let (_, cx) = app.add_window_view(move |_, cx| PinnedNotepadView::new(source, cx));
+    let (_, mut cx) = app.add_window_view(move |_, cx| PinnedNotepadView::new(source, cx));
     cx.simulate_resize(size(px(300.), px(100.)));
+    cx.run_frame();
     assert!(cx.debug_bounds("pinned-line-colored").is_some());
     assert!(cx.debug_bounds("pinned-note-background").is_none());
-    model.update(cx, |model, cx| {
+    model.update(&mut cx, |model, cx| {
         model.notes.set_tab_background(Some(0x202020));
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("pinned-note-background").is_some());
 }
 
@@ -94,8 +96,9 @@ fn pinned_note_shows_one_page_at_a_time_and_the_wheel_turns_it() {
         model
     });
     let source = model.clone();
-    let (_, cx) = app.add_window_view(move |_, cx| PinnedNotepadView::new(source, cx));
+    let (_, ref mut cx) = app.add_window_view(move |_, cx| PinnedNotepadView::new(source, cx));
     cx.simulate_resize(size(px(300.), px(200.)));
+    cx.run_frame();
     assert!(cx.debug_bounds("pinned-line:1막").is_some());
     assert!(cx.debug_bounds("pinned-line:2막").is_none());
     assert!(cx.debug_bounds("pinned-line:#").is_none());
@@ -108,7 +111,7 @@ fn pinned_note_shows_one_page_at_a_time_and_the_wheel_turns_it() {
             cx.notify();
             turned
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         turned
     };
     assert!(turn(cx, false));
@@ -135,7 +138,7 @@ fn deleting_a_tab_keeps_each_remaining_note_on_its_own_page() {
         model
     });
     let source = model.clone();
-    let (_, cx) = app.add_window_view(move |_, cx| PinnedNotepadView::new(source, cx));
+    let (_, ref mut cx) = app.add_window_view(move |_, cx| PinnedNotepadView::new(source, cx));
     cx.simulate_resize(size(px(300.), px(300.)));
     let first = model.read_with(cx, |model, _| model.notes.tabs.len() - 2);
     // 가만 2쪽으로 넘긴 뒤 가를 지우면 나는 1쪽에 남는다.
@@ -145,7 +148,7 @@ fn deleting_a_tab_keeps_each_remaining_note_on_its_own_page() {
         model.forget_tab_page(first);
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("pinned-line:나1").is_some());
     assert!(cx.debug_bounds("pinned-line:나2").is_none());
 
@@ -161,7 +164,7 @@ fn deleting_a_tab_keeps_each_remaining_note_on_its_own_page() {
         model.forget_tab_page(second);
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("pinned-line:다2").is_some());
     assert!(cx.debug_bounds("pinned-line:다1").is_none());
 }
@@ -171,21 +174,21 @@ fn quick_note_view_shows_the_single_line_it_was_given() {
     let mut app = app();
     let model = app.new(|_| QolModel::default());
     let source = model.clone();
-    let (_, cx) = app.add_window_view(move |_, cx| QuickNoteView::new(source, cx));
+    let (_, ref mut cx) = app.add_window_view(move |_, cx| QuickNoteView::new(source, cx));
     cx.simulate_resize(size(px(300.), px(40.)));
     model.update(cx, |model, cx| {
         assert!(model.set_quick_note("포탈\r\n 열기 "));
         assert!(!model.set_quick_note("포탈 열기"));
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("quick-note:포탈 열기").is_some());
     model.update(cx, |model, cx| {
         assert!(model.set_quick_note("   "));
         assert_eq!(model.quick_note, None);
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("quick-note:포탈 열기").is_none());
 }
 
@@ -194,7 +197,7 @@ fn quick_note_is_typed_in_the_game_and_shown_taken_down_or_kept() {
     let mut app = app();
     let model = app.new(|_| QolModel::default());
     let source = model.clone();
-    let (_, cx) = app.add_window_view(move |_, cx| QuickNoteView::new(source, cx));
+    let (_, ref mut cx) = app.add_window_view(move |_, cx| QuickNoteView::new(source, cx));
     cx.simulate_resize(size(px(460.), px(40.)));
     let open = |cx: &mut gpui::VisualTestContext| {
         let id = model.update(cx, |model, cx| {
@@ -202,7 +205,7 @@ fn quick_note_is_typed_in_the_game_and_shown_taken_down_or_kept() {
             cx.notify();
             model.quick_draft_id()
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         id
     };
     let press = |cx: &mut gpui::VisualTestContext, id: u64, keys: &[TextKey]| {
@@ -212,7 +215,7 @@ fn quick_note_is_typed_in_the_game_and_shown_taken_down_or_kept() {
             }
             cx.notify();
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     };
     let chars = |text: &str| text.chars().map(TextKey::Char).collect::<Vec<_>>();
 
@@ -254,13 +257,14 @@ fn alarm_preset_click_starts_countdown_and_cancel_removes_alarm() {
     let mut app = app();
     let model = app.new(|_| QolModel::default());
     let source = model.clone();
-    let (_, cx) = app.add_window_view(move |_, cx| AlarmView::new(source, cx));
+    let (_, mut cx) = app.add_window_view(move |_, cx| AlarmView::new(source, cx));
     cx.simulate_scale_factor_change(1.);
     cx.simulate_resize(size(px(420.), px(360.)));
+    cx.run_frame();
     let preset = cx.debug_bounds("alarm-start-5").unwrap().center();
     cx.simulate_click(preset, Modifiers::default());
-    cx.run_until_parked();
-    model.read_with(cx, |data, _| {
+    cx.run_until_parked_with_frame();
+    model.read_with(&cx, |data, _| {
         let active = data.clock.active();
         assert_eq!(active.len(), 1);
         assert_eq!(
@@ -274,8 +278,8 @@ fn alarm_preset_click_starts_countdown_and_cancel_removes_alarm() {
     });
     let cancel = cx.debug_bounds("alarm-cancel-1").unwrap().center();
     cx.simulate_click(cancel, Modifiers::default());
-    cx.run_until_parked();
-    assert!(model.read_with(cx, |data, _| data.clock.active().is_empty()));
+    cx.run_until_parked_with_frame();
+    assert!(model.read_with(&cx, |data, _| data.clock.active().is_empty()));
     assert!(cx.debug_bounds("alarm-cancel-1").is_none());
 }
 
@@ -284,19 +288,20 @@ fn alarm_window_shows_an_empty_state_and_counts_running_alarms() {
     let mut app = app();
     let model = app.new(|_| QolModel::default());
     let source = model.clone();
-    let (_, cx) = app.add_window_view(move |_, cx| AlarmView::new(source, cx));
+    let (_, mut cx) = app.add_window_view(move |_, cx| AlarmView::new(source, cx));
     cx.simulate_scale_factor_change(1.);
     cx.simulate_resize(size(px(420.), px(360.)));
+    cx.run_frame();
     assert!(cx.debug_bounds("진행 중인 알람 없음").is_some());
     assert!(cx.debug_bounds("alarm-running-count:진행 중 1/4").is_none());
 
     let preset = cx.debug_bounds("alarm-start-5").unwrap().center();
     cx.simulate_click(preset, Modifiers::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("진행 중인 알람 없음").is_none());
     assert!(cx.debug_bounds("alarm-running-count:진행 중 1/4").is_some());
 
-    model.update(cx, |data, cx| {
+    model.update(&mut cx, |data, cx| {
         let now = std::time::Instant::now();
         for mins in [1, 10, 30] {
             let kind = exile_core::notepad::AlarmKind::Countdown {
@@ -307,7 +312,7 @@ fn alarm_window_shows_an_empty_state_and_counts_running_alarms() {
         }
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("alarm-running-count:진행 중 1/4").is_none());
     assert!(cx.debug_bounds("alarm-running-count:진행 중 4/4").is_some());
     assert!(cx.debug_bounds("alarm-stopwatch").is_none());
@@ -321,13 +326,14 @@ fn alarm_window_builds_custom_repeating_countdowns_and_stopwatches() {
     let mut app = app();
     let model = app.new(|_| QolModel::default());
     let source = model.clone();
-    let (_, cx) = app.add_window_view(move |_, cx| AlarmView::new(source, cx));
+    let (_, ref mut cx) = app.add_window_view(move |_, cx| AlarmView::new(source, cx));
     cx.simulate_scale_factor_change(1.);
     cx.simulate_resize(size(px(420.), px(360.)));
+    cx.run_frame();
     let click = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
         let at = cx.debug_bounds(selector).unwrap().center();
         cx.simulate_click(at, Modifiers::default());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     };
 
     for selector in [
@@ -417,7 +423,7 @@ fn alarm_window_builds_custom_repeating_countdowns_and_stopwatches() {
         cx.notify();
         id
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let reading = model.read_with(cx, |data, _| {
         data.clock.active()[0].reading(std::time::Instant::now())
     });
@@ -431,9 +437,10 @@ fn alarm_window_builds_custom_repeating_countdowns_and_stopwatches() {
 fn the_wheel_steps_only_the_digit_under_the_cursor() {
     let mut app = app();
     let model = app.new(|_| QolModel::default());
-    let (_, cx) = app.add_window_view(move |_, cx| AlarmView::new(model, cx));
+    let (_, ref mut cx) = app.add_window_view(move |_, cx| AlarmView::new(model, cx));
     // 본문이 넘치는 높이에서도 숫자 위의 휠은 본문을 밀지 않는다.
     cx.simulate_resize(size(px(420.), px(64.)));
+    cx.run_frame();
     let top = cx.debug_bounds("alarm-start-5").unwrap().top();
     let wheel = |cx: &mut gpui::VisualTestContext, selector: &'static str, delta, modifiers| {
         let position = cx.debug_bounds(selector).unwrap().center();
@@ -443,7 +450,7 @@ fn the_wheel_steps_only_the_digit_under_the_cursor() {
             modifiers,
             ..Default::default()
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     };
     let lines = |y| ScrollDelta::Lines(point(0., y));
     let pixels = |y| ScrollDelta::Pixels(point(px(0.), px(y)));
@@ -495,12 +502,12 @@ fn long_alarm_names_leave_both_states_visible_after_pausing() {
             .unwrap();
         model
     });
-    let (_, cx) = app.add_window_view(move |_, cx| AlarmView::new(model, cx));
+    let (_, mut cx) = app.add_window_view(move |_, cx| AlarmView::new(model, cx));
     cx.simulate_resize(size(px(420.), px(360.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let pause = cx.debug_bounds("alarm-pause-1").unwrap().center();
     cx.simulate_click(pause, Modifiers::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let name = cx
         .debug_bounds("alarm-label-1:보스 패턴 쿨타임 확인용 아주 긴 타이머01")
         .unwrap();
@@ -530,17 +537,16 @@ fn long_alarm_name_tooltip_wraps_inside_a_narrow_window() {
             .unwrap();
         model
     });
-    let (_, cx) = app.add_window_view(move |_, cx| AlarmView::new(model, cx));
+    let (_, mut cx) = app.add_window_view(move |_, cx| AlarmView::new(model, cx));
     cx.simulate_scale_factor_change(1.);
     cx.simulate_resize(size(px(560.), px(1280.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let name = cx
         .debug_bounds("alarm-label-1:WWWW WWWW WWWW WWWW WWWW")
         .unwrap();
     cx.simulate_mouse_move(name.center(), None, Modifiers::default());
-    cx.executor()
-        .advance_clock(std::time::Duration::from_secs(1));
-    cx.run_until_parked();
+    cx.advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked_with_frame();
     let hint = cx.debug_bounds("alarm-timer-hint").unwrap();
     assert!(
         hint.left() >= px(0.) && hint.right() <= px(560.),
@@ -575,17 +581,17 @@ fn large_alarm_text_keeps_the_name_states_and_time_separate_in_a_narrow_window()
         assert!(model.clock.toggle_pause(id, now));
         model
     });
-    let (_, cx) = app.add_window_view(move |_, cx| AlarmView::new(model, cx));
+    let (_, mut cx) = app.add_window_view(move |_, cx| AlarmView::new(model, cx));
     cx.simulate_scale_factor_change(1.);
     for (width, height) in [(1024., 768.), (1280., 720.)] {
         cx.simulate_resize(size(px(width), px(height)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         cx.simulate_event(ScrollEvent {
             position: point(px(200.), px(220.)),
             delta: ScrollDelta::Pixels(point(px(0.), px(-5000.))),
             ..Default::default()
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let row = cx.debug_bounds("alarm-row-1").unwrap();
         let list = cx.debug_bounds("alarm-list").unwrap();
         assert!(list.size.height >= row.size.height, "{list:?} {row:?}");
@@ -623,12 +629,13 @@ fn a_running_countdown_pauses_and_resumes_from_its_row() {
     let mut app = app();
     let model = app.new(|_| QolModel::default());
     let source = model.clone();
-    let (_, cx) = app.add_window_view(move |_, cx| AlarmView::new(source, cx));
+    let (_, ref mut cx) = app.add_window_view(move |_, cx| AlarmView::new(source, cx));
     cx.simulate_resize(size(px(420.), px(400.)));
+    cx.run_frame();
     let click = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
         let at = cx.debug_bounds(selector).unwrap().center();
         cx.simulate_click(at, Modifiers::default());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     };
     let paused = |cx: &mut gpui::VisualTestContext| {
         model.read_with(cx, |data, _| {
@@ -674,10 +681,10 @@ fn notepad_scrollbar_click_moves_only_the_alarm_list() {
         }
         model
     });
-    let (_, cx) = app.add_window_view(move |_, cx| AlarmView::new(model, cx));
+    let (_, mut cx) = app.add_window_view(move |_, cx| AlarmView::new(model, cx));
     cx.simulate_scale_factor_change(1.);
     cx.simulate_resize(size(px(420.), px(360.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 
     let preset_top = cx.debug_bounds("alarm-start-5").unwrap().top();
     let draft_top = cx.debug_bounds("alarm-draft-cell-1").unwrap().top();
@@ -699,7 +706,7 @@ fn notepad_scrollbar_click_moves_only_the_alarm_list() {
         gpui::point(track.center().x, track.bottom() - px(1.)),
         Modifiers::default(),
     );
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(
         cx.debug_bounds(row).unwrap().top() < row_top,
         "alarm list did not scroll: {track:?} {row_top:?}"
@@ -733,7 +740,7 @@ fn notepad_scrollbar_click_moves_only_the_alarm_list() {
         window.refresh();
     });
     cx.simulate_resize(size(px(330.), px(283.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let small_track = cx.debug_bounds("alarm-scrollbar").unwrap();
     let small_cancel = cx.debug_bounds("alarm-cancel-1").unwrap();
     assert!(
@@ -761,10 +768,10 @@ fn alarm_capacity_notice_replaces_stopwatch_without_moving_rows_below() {
         }
         model
     });
-    let (_, cx) = app.add_window_view(move |_, cx| AlarmView::new(model, cx));
+    let (_, mut cx) = app.add_window_view(move |_, cx| AlarmView::new(model, cx));
     cx.simulate_scale_factor_change(1.);
     cx.simulate_resize(size(px(420.), px(360.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 
     let repeat_before = cx.debug_bounds("alarm-repeat:false").unwrap();
     let stopwatch_before = cx.debug_bounds("alarm-stopwatch").unwrap();
@@ -779,7 +786,7 @@ fn alarm_capacity_notice_replaces_stopwatch_without_moving_rows_below() {
 
     // 4번째 알람으로 스톱워치를 시작하면 기존 카운트다운 3개 뒤에 붙고 정원 안내가 스톱워치 자리에 뜬다.
     cx.simulate_click(stopwatch_before.center(), Modifiers::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 
     assert!(cx.debug_bounds("alarm-stopwatch").is_none());
     let notice = cx.debug_bounds("alarm-capacity-notice").unwrap();
@@ -812,7 +819,7 @@ fn alarm_capacity_notice_replaces_stopwatch_without_moving_rows_below() {
 
     // 4개가 가득 차 있어도 반복 체크는 계속 눌린다.
     cx.simulate_click(repeat_after.center(), Modifiers::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("alarm-repeat:true").is_some());
 }
 
@@ -893,23 +900,22 @@ fn alarm_window_with_twelve_long_timers_and_four_alarms_keeps_list_usable() {
         model.clock.start(now, AlarmKind::Stopwatch, None);
         model
     });
-    let (_, cx) = app.add_window_view(move |_, cx| AlarmView::new(model, cx));
+    let (_, mut cx) = app.add_window_view(move |_, cx| AlarmView::new(model, cx));
     cx.simulate_scale_factor_change(1.);
     cx.simulate_resize(size(px(420.), px(360.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 
     let timers_box = cx.debug_bounds("alarm-timers").unwrap();
     let first = cx.debug_bounds(LONG_TIMERS[0].1).unwrap().center();
     cx.simulate_mouse_move(first, None, Modifiers::default());
-    cx.executor()
-        .advance_clock(std::time::Duration::from_secs(1));
-    cx.run_until_parked();
+    cx.advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked_with_frame();
     let hint = cx
         .debug_bounds("alarm-timer-hint")
         .expect("잘린 이름은 커서를 올리면 모두 보인다");
     assert!(hint.size.width > cx.debug_bounds(LONG_TIMERS[0].1).unwrap().size.width);
     cx.simulate_mouse_move(gpui::point(px(1.), px(1.)), None, Modifiers::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(timers_box.right() <= px(420.));
     for &(_, selector) in &LONG_TIMERS {
         let bounds = cx
@@ -958,7 +964,7 @@ fn alarm_window_with_twelve_long_timers_and_four_alarms_keeps_list_usable() {
         gpui::point(track.center().x, track.bottom() - px(1.)),
         Modifiers::default(),
     );
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let fourth_row = cx.debug_bounds("alarm-row-4").unwrap();
     assert!(
         fourth_row.bottom() <= list.bottom() + px(1.),
@@ -992,7 +998,7 @@ fn pinned_notes_share_one_handle_that_keeps_every_row_in_place() {
     });
     let events = Rc::new(RefCell::new(Vec::new()));
     let seen = events.clone();
-    let (view, cx) = app.add_window_view(move |_, cx| {
+    let (view, ref mut cx) = app.add_window_view(move |_, cx| {
         cx.subscribe(&cx.entity(), move |_, _, event: &HandleEvent, _| {
             seen.borrow_mut().push(*event);
         })
@@ -1000,6 +1006,7 @@ fn pinned_notes_share_one_handle_that_keeps_every_row_in_place() {
         PinnedNotepadView::new(model, cx)
     });
     cx.simulate_resize(size(px(300.), px(100.)));
+    cx.run_frame();
     let scale = cx.update(|window, _| window.scale_factor());
     let top = |cx: &mut gpui::VisualTestContext, name| cx.debug_bounds(name).unwrap().top();
     let first = top(cx, "pinned-note:가");
@@ -1063,7 +1070,7 @@ fn alarm_handle_resets_the_position_without_closing_the_window() {
     let model = app.new(|_| QolModel::default());
     let events = Rc::new(RefCell::new(Vec::new()));
     let seen = events.clone();
-    let (_, cx) = app.add_window_view(move |_, cx| {
+    let (_, mut cx) = app.add_window_view(move |_, cx| {
         cx.subscribe(&cx.entity(), move |_, _, event: &AlarmEvent, _| {
             seen.borrow_mut().push(*event);
         })
@@ -1071,10 +1078,11 @@ fn alarm_handle_resets_the_position_without_closing_the_window() {
         AlarmView::new(model, cx)
     });
     cx.simulate_resize(size(px(420.), px(360.)));
+    cx.run_frame();
     let handle = cx.debug_bounds("alarm-drag-handle").unwrap();
     let close = cx.debug_bounds("alarm-close").unwrap();
     assert!(handle.right() <= close.left());
-    right_click(cx, "alarm-drag-handle");
+    right_click(&mut cx, "alarm-drag-handle");
     cx.simulate_click(close.center(), Modifiers::default());
     assert_eq!(
         *events.borrow(),
@@ -1103,25 +1111,25 @@ fn alarms_stay_reachable_when_saved_timers_fill_the_window() {
         model
     });
     let source = model.clone();
-    let (_, cx) = app.add_window_view(move |_, cx| AlarmView::new(source, cx));
+    let (_, mut cx) = app.add_window_view(move |_, cx| AlarmView::new(source, cx));
     cx.simulate_scale_factor_change(1.);
     let window = size(px(420.), px(360.));
     cx.simulate_resize(window);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 
     cx.simulate_event(ScrollEvent {
         position: gpui::point(px(200.), px(80.)),
         delta: ScrollDelta::Pixels(gpui::point(px(0.), px(-5000.))),
         ..Default::default()
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let row = cx.debug_bounds("alarm-row-1").unwrap();
     let list = cx.debug_bounds("alarm-list").unwrap();
     assert!(row.bottom() <= window.height, "{row:?}");
     assert!(list.size.height >= row.size.height, "{list:?} {row:?}");
     let cancel = cx.debug_bounds("alarm-cancel-1").unwrap().center();
     cx.simulate_click(cancel, Modifiers::default());
-    assert!(model.read_with(cx, |data, _| data.clock.active().is_empty()));
+    assert!(model.read_with(&cx, |data, _| data.clock.active().is_empty()));
 }
 
 #[test]
@@ -1132,14 +1140,14 @@ fn a_stopped_quick_note_keeps_its_draft_and_takes_no_keys() {
         let mut app = app();
         let model = app.new(|_| QolModel::default());
         let source = model.clone();
-        let (_, cx) = app.add_window_view(move |_, cx| QuickNoteView::new(source, cx));
+        let (_, ref mut cx) = app.add_window_view(move |_, cx| QuickNoteView::new(source, cx));
         cx.simulate_resize(size(px(460.), px(40.)));
         let edit = |cx: &mut gpui::VisualTestContext, edit: &dyn Fn(&mut QolModel) -> bool| {
             let changed = model.update(cx, |model, cx| {
                 cx.notify();
                 edit(model)
             });
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
             changed
         };
         let id = |cx: &mut gpui::VisualTestContext| {

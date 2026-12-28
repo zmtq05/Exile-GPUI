@@ -115,10 +115,10 @@ mod tests {
             ),
         ] {
             let id = NoticeQueue::default().push(notice.clone(), None);
-            let (_, cx) = app.add_window_view(|_, _| {
+            let (_, mut cx) = app.add_window_view(|_, _| {
                 NoticeView::new(id, &notice, None, (432, 72), Rc::default())
             });
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
             assert_eq!(
                 cx.debug_bounds("key-hold:menu:ESC").is_some(),
                 shown && keys == esc
@@ -721,7 +721,7 @@ impl NoticeWindows {
         }
     }
 
-    pub(crate) fn sync(
+    pub(crate) async fn sync(
         &mut self,
         cx: &mut AsyncApp,
         client: Option<(PhysicalRect, f32, u32)>,
@@ -751,18 +751,21 @@ impl NoticeWindows {
             self.hide();
             return;
         }
-        self.queue.items.retain_mut(|entry| {
-            if self.windows.iter().any(|overlay| overlay.id == entry.id) {
-                return true;
-            }
-            match NoticeWindow::open(cx, entry, client, width, scale, on_choice) {
-                Ok(overlay) => {
-                    self.windows.push(overlay);
-                    true
+        let mut index = 0;
+        while let Some(entry) = self.queue.items.get_mut(index) {
+            if !self.windows.iter().any(|overlay| overlay.id == entry.id) {
+                match NoticeWindow::open(cx, entry, client, width, scale, on_choice).await {
+                    Ok(overlay) => self.windows.push(overlay),
+                    Err(error) => {
+                        if entry.record_open_failure(error) {
+                            self.queue.items.remove(index);
+                            continue;
+                        }
+                    }
                 }
-                Err(error) => !entry.record_open_failure(error),
             }
-        });
+            index += 1;
+        }
         self.queue.layout(
             client,
             font_size,
@@ -836,7 +839,7 @@ struct NoticeWindow {
 }
 
 impl NoticeWindow {
-    fn open(
+    async fn open(
         cx: &mut AsyncApp,
         entry: &Entry,
         client: PhysicalRect,
@@ -853,19 +856,18 @@ impl NoticeWindow {
             (width, client.height),
             Rc::clone(&measured),
         );
-        let opened = cx.update(|cx| {
-            open_hidden_overlay(
-                cx,
-                WindowTheme::Overlay(OverlayKind::Notices),
-                PhysicalRect {
-                    width,
-                    height: 1,
-                    ..client
-                },
-                scale,
-                |_, _| view,
-            )
-        })?;
+        let opened = open_hidden_overlay(
+            cx,
+            WindowTheme::Overlay(OverlayKind::Notices),
+            PhysicalRect {
+                width,
+                height: 1,
+                ..client
+            },
+            scale,
+            move |_, _| view,
+        )
+        .await?;
         let opened = Self::adopt(opened, cx, interactive)?;
         Ok(Self {
             id: entry.id,

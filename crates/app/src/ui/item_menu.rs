@@ -705,10 +705,10 @@ mod tests {
                 let mut menu =
                     ItemMenuWindow::new(vec!["위키".into()]).with_stats(vec![row, level]);
                 let (w, h) = app.update(|cx| menu.physical_size(cx, 640));
-                let (_, cx) = app.add_window_view(|_, _| menu);
+                let (_, mut cx) = app.add_window_view(|_, _| menu);
                 cx.simulate_scale_factor_change(scale);
                 cx.simulate_resize(gpui::size(px(w as f32 / scale), px(h as f32 / scale)));
-                cx.run_until_parked();
+                cx.run_until_parked_with_frame();
                 let marker = cx.debug_bounds("item-q20-header").unwrap();
                 let current_header = cx.debug_bounds("item-current-header").unwrap();
                 let row = cx.debug_bounds("item-stat-0").unwrap();

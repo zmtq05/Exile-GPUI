@@ -80,8 +80,8 @@ mod tests {
     use super::Pressable;
     use crate::ui::theme::{self, Theme};
     use gpui::{
-        Context, CursorStyle, FocusHandle, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers,
-        MouseButton, TestAppContext, Window, div, point, prelude::*, px,
+        Context, CursorStyle, FocusHandle, Modifiers, MouseButton, TestAppContext, Window, div,
+        point, prelude::*, px,
     };
     use std::{cell::Cell, rc::Rc};
 
@@ -113,10 +113,9 @@ mod tests {
     #[gpui::test]
     fn press_takes_left_click_and_keyboard_only_when_enabled(cx: &mut TestAppContext) {
         theme::install_test_theme(cx, theme::FONT_FAMILY, 14);
-        let os = cx.read(|cx| cx.platform_info().os);
         let presses = Rc::new(Cell::new(0));
         let shared = presses.clone();
-        let (view, cx) = cx.add_window_view(|window, cx| {
+        let (view, ref mut cx) = cx.add_window_view(|window, cx| {
             let focus = cx.focus_handle();
             window.focus(&focus, cx);
             Press {
@@ -134,7 +133,7 @@ mod tests {
             // 첫 프레임의 포인터 자리(0,0)를 벗어난다.
             for position in [inside, point(px(100.), px(100.))] {
                 cx.simulate_mouse_move(position, None, Modifiers::default());
-                cx.run_until_parked();
+                cx.run_until_parked_with_frame();
             }
             let fill = |cx: &mut gpui::VisualTestContext| {
                 cx.update(|window, cx| {
@@ -146,7 +145,7 @@ mod tests {
             };
             assert!(!fill(cx), "enabled={enabled}: hover without a pointer");
             cx.simulate_mouse_move(inside, None, Modifiers::default());
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
             assert_eq!(fill(cx), enabled, "enabled={enabled}: hover");
 
             let before = presses.get();
@@ -163,13 +162,7 @@ mod tests {
                 usize::from(enabled),
                 "mixed buttons"
             );
-            let keystroke = Keystroke::parse_with_os("enter", os).unwrap();
-            cx.simulate_event(KeyDownEvent {
-                keystroke: keystroke.clone(),
-                is_held: false,
-                prefer_character_input: false,
-            });
-            cx.simulate_event(KeyUpEvent { keystroke });
+            cx.simulate_keystrokes("enter");
             assert_eq!(presses.get() - before, 2 * usize::from(enabled), "keyboard");
         }
     }

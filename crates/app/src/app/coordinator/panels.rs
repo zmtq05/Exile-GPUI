@@ -93,7 +93,7 @@ impl Coordinator {
         }
     }
 
-    pub(super) fn toggle_anoints(&mut self, cx: &mut AsyncApp) {
+    pub(super) async fn toggle_anoints(&mut self, cx: &mut AsyncApp) {
         if !self.settings.anoints.enabled {
             return;
         }
@@ -101,11 +101,11 @@ impl Coordinator {
         if self.overlays.anoints.is_open() {
             self.close_anoints(cx);
         } else {
-            self.open_anoints(cx);
+            self.open_anoints(cx).await;
         }
     }
 
-    pub(super) fn open_anoints(&mut self, cx: &mut AsyncApp) {
+    pub(super) async fn open_anoints(&mut self, cx: &mut AsyncApp) {
         if !self.settings.anoints.enabled || self.overlays.anoints.is_open() {
             return;
         }
@@ -140,7 +140,9 @@ impl Coordinator {
                     window_id, generation, event,
                 )));
             },
-        ) {
+        )
+        .await
+        {
             Ok(popup) => {
                 self.overlays.anoints.set_open(popup);
             }
@@ -163,10 +165,10 @@ impl Coordinator {
     }
 
     /// 배신 화면에서 누른 Omni. 배신 탭이 이미 보이면 닫는다.
-    pub(super) fn toggle_betrayal_sheet(&mut self, cx: &mut AsyncApp) {
+    pub(super) async fn toggle_betrayal_sheet(&mut self, cx: &mut AsyncApp) {
         let Some(popup) = self.overlays.cheatsheet.as_ref() else {
             self.qol.last_cheatsheet_tab = SheetTab::Betrayal;
-            self.open_cheatsheet(cx);
+            self.open_cheatsheet(cx).await;
             return;
         };
         if !popup.show_tab(cx, SheetTab::Betrayal) {
@@ -174,7 +176,7 @@ impl Coordinator {
         }
     }
 
-    pub(super) fn open_cheatsheet(&mut self, cx: &mut AsyncApp) {
+    pub(super) async fn open_cheatsheet(&mut self, cx: &mut AsyncApp) {
         if !self.settings.cheatsheets.enabled {
             return;
         }
@@ -215,7 +217,9 @@ impl Coordinator {
                     window_id, generation, event,
                 )));
             },
-        ) {
+        )
+        .await
+        {
             Ok(popup) => self.overlays.cheatsheet.set_open(popup),
             Err(_) => {
                 log::warn!("치트시트 창 열기 실패");
@@ -473,7 +477,7 @@ impl Coordinator {
         })
     }
 
-    pub(super) fn sync_panels(
+    pub(super) async fn sync_panels(
         &mut self,
         cx: &mut AsyncApp,
         prev_select_size: (u32, u32),
@@ -657,21 +661,24 @@ impl Coordinator {
         let placed = self.place_menus(cx, foreground);
         raise_notices |= placed.raised;
         item_menu_waiting |= placed.waiting;
-        raise_notices |= self.sync_guide_hint(cx, previous.guide);
+        raise_notices |= self.sync_guide_hint(cx, previous.guide).await;
         self.publish_empty_holds(cx);
         let notice_target = self
             .attached
             .as_ref()
             .filter(|_| foreground)
             .map(|current| (current.rect, current.scale, current.game.pid));
-        self.windows.notices.sync(
-            cx,
-            notice_target,
-            gem_pob_help_available,
-            self.windows.font_sizes.of(OverlayKind::Notices),
-            raise_notices,
-            &self.notices.on_choice,
-        );
+        self.windows
+            .notices
+            .sync(
+                cx,
+                notice_target,
+                gem_pob_help_available,
+                self.windows.font_sizes.of(OverlayKind::Notices),
+                raise_notices,
+                &self.notices.on_choice,
+            )
+            .await;
         self.qol.model.update(cx, |model, _| {
             super::qol::acknowledge_shown_alarms(model, &self.windows.notices);
         });

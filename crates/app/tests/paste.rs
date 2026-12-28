@@ -30,7 +30,7 @@ use exile_core::{
 };
 use exile_platform::clipboard::{ClipboardError, Restore};
 use exile_platform::send::{ChatRun, SendRun, Step, chat_steps, copy_steps, paste_steps};
-use gpui::PlatformDispatcher as _;
+use gpui::scheduler::{TestRuntime, TestSchedulerConfig};
 
 #[derive(Debug, PartialEq)]
 enum Call {
@@ -126,7 +126,10 @@ impl Fake {
             privacy_mark: Arc::default(),
             private_saved: false,
             set_restored: None,
-            now: gpui::TestDispatcher::new(0).now(),
+            now: TestRuntime::new(TestSchedulerConfig::with_seed(0))
+                .scheduler()
+                .background()
+                .now(),
             rendered_on_save: 0,
             replace_after_save: false,
             replace_after_publish: false,

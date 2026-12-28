@@ -13,7 +13,7 @@ fn align_narrow_selects_leave_room_for_their_labels_at_max_font_size() {
         opened
             .cx
             .simulate_resize(gpui::size(gpui::px(width), gpui::px(768.)));
-        opened.cx.run_until_parked();
+        opened.cx.run_until_parked_with_frame();
         let card = opened.cx.debug_bounds("settings-display-card").unwrap();
         for selector in ["settings-font-select", "settings-league"] {
             let button = opened.cx.debug_bounds(selector).unwrap();
@@ -34,7 +34,7 @@ fn align_font_menu_with_select_and_show_seven_rows() {
     opened
         .cx
         .simulate_resize(gpui::size(gpui::px(960.), gpui::px(900.)));
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     open_font_list(&mut opened);
     let button = opened.cx.debug_bounds("settings-font-select").unwrap();
     let panel = opened.cx.debug_bounds("settings-font-popup").unwrap();
@@ -86,7 +86,7 @@ name = "Survivor"
 strings = ["keep"]
 "#,
     );
-    activate_window(opened.cx);
+    activate_window(&mut opened.cx);
     opened.click("search-list-0");
     edit_search(&mut opened, "search-list-name", "List draft");
     right_click(&mut opened, "search-entry-0");
@@ -94,8 +94,9 @@ strings = ["keep"]
     assert!(!opened.shows("search-entry-1"));
     assert!(opened.shows("search-list-name"));
     assert!(!opened.shows("search-entry-name"));
-    search_input(&mut opened, "search-list-name")
-        .read_with(opened.cx, |input, _| assert_eq!(input.text(), "List draft"));
+    search_input(&mut opened, "search-list-name").read_with(&opened.cx, |input, _| {
+        assert_eq!(input.text(), "List draft")
+    });
 }
 
 #[test]
@@ -122,7 +123,7 @@ strings = ["first string", "active string"]
     opened.click("search-add-list-submit");
     assert!(opened.shows("search-list-2"));
     assert!(opened.shows("search-entry-editor"));
-    search_input(&mut opened, "search-entry-name").read_with(opened.cx, |input, _| {
+    search_input(&mut opened, "search-entry-name").read_with(&opened.cx, |input, _| {
         assert_eq!(input.text(), "Active draft")
     });
     assert_eq!(
@@ -148,7 +149,7 @@ fn context_regression_add_list_draft_disables_duplicate() {
         ("search-new-name", "Custom draft"),
     ] {
         search_input(&mut opened, field)
-            .read_with(opened.cx, |input, _| assert_eq!(input.text(), expected));
+            .read_with(&opened.cx, |input, _| assert_eq!(input.text(), expected));
     }
 }
 
@@ -165,7 +166,7 @@ fn context_regression_preset_draft_allows_a_menu_on_another_page() {
 #[test]
 fn context_regression_deactivation_closes_search_menu_after_composition() {
     let (mut opened, _dir, _) = open_search();
-    activate_window(opened.cx);
+    activate_window(&mut opened.cx);
     opened.click("search-list-0");
     opened.click("search-list-name");
     let input = search_input(&mut opened, "search-list-name");
@@ -188,10 +189,11 @@ fn context_regression_deactivation_closes_search_menu_after_composition() {
         assert!(!input.read(cx).is_composing());
         assert!(input.read(cx).text().contains("draft"));
     });
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     assert!(opened.shows("settings-menu"));
     opened.cx.deactivate_window();
-    activate_window(opened.cx);
+    opened.cx.run_until_parked_with_frame();
+    activate_window(&mut opened.cx);
     advance(&mut opened, 100);
     advance(&mut opened, 100);
     assert!(!opened.shows("settings-menu"));
@@ -201,7 +203,7 @@ fn context_regression_deactivation_closes_search_menu_after_composition() {
 
 #[gpui::test]
 fn search_editor_remains_visible_at_max_font_size() {
-    let (opened, _dir, _path) = open_search();
+    let (mut opened, _dir, _path) = open_search();
     let scale = opened.cx.update(|window, cx| {
         cx.global_mut::<Theme>().font_size = 48;
         cx.refresh_windows();
@@ -212,7 +214,7 @@ fn search_editor_remains_visible_at_max_font_size() {
         gpui::px(width as f32 / scale),
         gpui::px(height as f32 / scale),
     ));
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     let content = opened.cx.debug_bounds("search-editor").unwrap();
     let editor = opened.cx.debug_bounds("search-entry-editor").unwrap();
     assert!(
@@ -250,8 +252,7 @@ fn clean_search_reload_reads_external_changes_on_the_first_click() {
     let source = std::fs::read_to_string(&path).unwrap();
     std::fs::write(&path, source.replace("Original", "External")).unwrap();
     opened.click("search-reload");
-    opened.cx.run_until_parked();
-    name.read_with(opened.cx, |input, _| assert_eq!(input.text(), "External"));
+    name.read_with(&opened.cx, |input, _| assert_eq!(input.text(), "External"));
 }
 
 #[test]
@@ -263,9 +264,9 @@ fn dirty_search_reload_keeps_edits_until_held() {
     edit_search(&mut opened, "search-list-name", "Draft");
     opened.click("search-reload");
     opened.click("search-reload");
-    name.read_with(opened.cx, |input, _| assert_eq!(input.text(), "Draft"));
+    name.read_with(&opened.cx, |input, _| assert_eq!(input.text(), "Draft"));
     hold_open_menu(&mut opened, "search-reload", 500);
-    name.read_with(opened.cx, |input, _| assert_eq!(input.text(), "Original"));
+    name.read_with(&opened.cx, |input, _| assert_eq!(input.text(), "Original"));
 }
 
 #[test]
@@ -276,9 +277,9 @@ fn invalid_search_number_needs_a_hold_to_reload_even_with_a_clean_draft() {
     assert!(!opened.shows("search-dirty"));
     activate(&mut opened);
     opened.click("search-reload");
-    start.read_with(opened.cx, |input, _| assert_eq!(input.text(), "-"));
+    start.read_with(&opened.cx, |input, _| assert_eq!(input.text(), "-"));
     hold_open_menu(&mut opened, "search-reload", 500);
-    start.read_with(opened.cx, |input, _| assert_eq!(input.text(), "2"));
+    start.read_with(&opened.cx, |input, _| assert_eq!(input.text(), "2"));
 }
 
 #[test]
@@ -291,7 +292,6 @@ fn closing_with_search_edits_warns_on_each_tab_and_search_actions_disarm_close()
     assert!(opened.events.borrow().is_empty());
 
     right_click(&mut opened, "search-list-0");
-    opened.cx.run_until_parked();
     assert!(!opened.shows("settings-close-warning"));
     close_menu(&mut opened);
     opened.click("settings-close");
@@ -316,20 +316,19 @@ fn inactive_notepad_tab_menu_keeps_the_active_editor() {
     opened
         .cx
         .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(1000.)));
-    activate_window(opened.cx);
+    activate_window(&mut opened.cx);
+    opened.cx.run_until_parked_with_frame();
     opened.click("qol-add-tab");
     opened.click("qol-body");
     opened.cx.simulate_input("Active text");
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
 
     right_click(&mut opened, "qol-tab-0");
-    opened.cx.run_until_parked();
     opened.click("settings-menu-pin");
     assert!(opened.shows("qol-tab-0-pinned"));
     assert!(opened.shows("qol-body-value:Active text"));
 
     right_click(&mut opened, "qol-tab-0");
-    opened.cx.run_until_parked();
     hold_open_menu(&mut opened, "settings-menu-delete-hold", 500);
     assert!(!opened.shows("qol-tab-1"));
     assert!(!opened.shows("qol-tab-0-pinned"));
@@ -357,11 +356,11 @@ fn vendor_wheel_hint_follows_the_current_level() {
             character: "Fixture".into(),
             level,
         };
-        opened.session.update(opened.cx, |model, cx| {
+        opened.session.update(&mut opened.cx, |model, cx| {
             model.session.apply_log(&event, 0);
             cx.notify();
         });
-        opened.cx.run_until_parked();
+        opened.cx.run_until_parked_with_frame();
     };
 
     level_up(&mut opened, 10);
@@ -457,11 +456,10 @@ fn regex_switch_turns_the_whole_page_off_but_keeps_the_footer() {
     // 파일을 다시 읽는 일은 스위치와 상관없다.
     std::fs::write(&path, source.replace("Second", "External")).unwrap();
     o.click("search-reload");
-    o.cx.run_until_parked();
     o.click("settings-search_strings-enabled");
     o.click("search-entry-1");
     search_input(&mut o, "search-entry-name")
-        .read_with(o.cx, |input, _| assert_eq!(input.text(), "External"));
+        .read_with(&o.cx, |input, _| assert_eq!(input.text(), "External"));
 }
 
 #[test]
@@ -495,7 +493,7 @@ fn universal_key_records_over_its_row_and_reports_refusals_in_the_band() {
         assert_eq!(bounds(&mut o, "search-universal-add"), below);
     }
     o.cx.simulate_keystrokes("escape");
-    o.cx.run_until_parked();
+    o.cx.run_until_parked_with_frame();
     assert!(!o.shows("settings-message-band"));
     assert_eq!(bounds(&mut o, "settings-universal"), resting);
     assert_eq!(saved_changes(source, &path), 0);

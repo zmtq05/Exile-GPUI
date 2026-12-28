@@ -166,7 +166,10 @@ impl Coordinator {
             // 앞 입력이 연 창을, 다음 입력이 기다리는 동안에도 ESC로 닫을 수 있게 한다.
             self.publish_scene(cx);
             if let Some(result) = completed.take() {
-                if let Some(effect) = self.handle_worker_result(cx, result, guide_client_changed) {
+                if let Some(effect) = self
+                    .handle_worker_result(cx, result, guide_client_changed)
+                    .await
+                {
                     self.apply_menu_effect(cx, effect, None, refresh_targets)
                         .await;
                 }
@@ -206,12 +209,12 @@ impl Coordinator {
                 MenuInput::Guide(event) => self.guide_event(cx, event, guide_client_changed),
                 MenuInput::CoastEntered => self.select_guide(cx, GuideSelectInput::Start),
                 MenuInput::Settings(id, event) => match event {
-                    SettingsEvent::Close => self.settings_command(cx, Some(id)),
+                    SettingsEvent::Close => self.settings_command(cx, Some(id)).await,
                     SettingsEvent::GameKeysRead { game, keys } => {
                         self.apply_game_keys(cx, game, keys)
                     }
                     SettingsEvent::LoadPriceLeagues => self.load_price_leagues(cx, id),
-                    SettingsEvent::StashNinja(edit) => self.handle_stash_edit(cx, &edit),
+                    SettingsEvent::StashNinja(edit) => self.handle_stash_edit(cx, &edit).await,
                     SettingsEvent::MapNote(action) => self.handle_map_note(cx, &action),
                     SettingsEvent::Calibrate { list_id, test } => {
                         let handoff = if test {
@@ -258,7 +261,7 @@ impl Coordinator {
                 } => self.overlays.guide_hint.loaded(cx, layout, request, result),
                 MenuInput::LabLoaded { token, assets } => self.lab_loaded(token, assets),
                 MenuInput::LabImport { token, update } => self.lab_import_update(token, update),
-                MenuInput::TreeLoaded(data) => self.handle_tree_loaded(cx, data),
+                MenuInput::TreeLoaded(data) => self.handle_tree_loaded(cx, data).await,
                 MenuInput::SlotImport { token, result } => {
                     self.handle_slot_import(cx, token, result)
                 }
@@ -295,7 +298,7 @@ impl Coordinator {
                         }
                     }
                     OverlayInput::Widget(window, command) => {
-                        if self.handle_menu_widget_pick(cx, window, command) {
+                        if self.handle_menu_widget_pick(cx, window, command).await {
                             return true;
                         }
                     }
@@ -304,6 +307,7 @@ impl Coordinator {
                     }
                     OverlayInput::MapTracker(window, generation, event) => {
                         self.handle_map_tracker_event(cx, window, generation, event)
+                            .await
                     }
                     OverlayInput::CheatSheet(window, generation, event) => {
                         self.handle_cheatsheet_event(cx, window, generation, event)
@@ -325,13 +329,13 @@ impl Coordinator {
                         }
                     }
                 },
-                MenuInput::Rune(id, input) => self.rune_input(cx, id, input),
-                MenuInput::Prices(input) => self.handle_price_input(cx, input),
+                MenuInput::Rune(id, input) => self.rune_input(cx, id, input).await,
+                MenuInput::Prices(input) => self.handle_price_input(cx, input).await,
                 MenuInput::Stash(input) => match input {
-                    StashInput::Disk(id, config) => self.handle_stash_disk(cx, id, *config),
+                    StashInput::Disk(id, config) => self.handle_stash_disk(cx, id, *config).await,
                     StashInput::RegexCopied(result) => self.handle_stash_regex_copied(result),
                     StashInput::Cursor { id, point, down } => {
-                        self.handle_stash_cursor(cx, id, point, down)
+                        self.handle_stash_cursor(cx, id, point, down).await
                     }
                 },
                 MenuInput::UpdateReady(update) => {
@@ -349,7 +353,7 @@ impl Coordinator {
                     }
                 }
                 MenuInput::NoticeChoice { click, generation } => {
-                    if self.notice_choice(cx, click, generation) {
+                    if self.notice_choice(cx, click, generation).await {
                         return true;
                     }
                 }
@@ -428,7 +432,7 @@ impl Coordinator {
                 match action.key {
                     ToggleGuide => self.toggle_window(cx, SavedWindow::Guide),
                     ToggleGuideSelect => self.select_guide(cx, GuideSelectInput::Toggle),
-                    ToggleSettings => self.settings_command(cx, None),
+                    ToggleSettings => self.settings_command(cx, None).await,
                     ToggleDebug => {
                         self.app_state
                             .toggle_debug(self.attached.as_ref().and_then(|a| a.hook.as_deref()));
@@ -444,22 +448,22 @@ impl Coordinator {
                             if let Some(popup) = self.overlays.gem_cut.take() {
                                 popup.close(cx, hook);
                             }
-                            self.open_menu_widget(cx, generation);
+                            self.open_menu_widget(cx, generation).await;
                         }
                     }
                     ToggleNotepad => self.toggle_window(cx, SavedWindow::Notepad),
                     QuickNote => {
                         self.edit_quick_note(cx, crate::ui::notepad::QolModel::toggle_quick_draft)
                     }
-                    ToggleAlarm => self.toggle_alarm(cx),
-                    ToggleAnoints => self.toggle_anoints(cx),
-                    ToggleCheatSheet => self.toggle_cheatsheet(cx),
-                    ToggleMapTracker => self.toggle_map_tracker(cx),
+                    ToggleAlarm => self.toggle_alarm(cx).await,
+                    ToggleAnoints => self.toggle_anoints(cx).await,
+                    ToggleCheatSheet => self.toggle_cheatsheet(cx).await,
+                    ToggleMapTracker => self.toggle_map_tracker(cx).await,
                     PortalReminder => self.remind_portal(),
                     GuidePrev | GuideNext => self.navigate_guide(cx, action).await,
                     GuideHint | ZoneLayout => {
                         if action.key == GuideHint {
-                            self.hold_view_key(cx, action.phase, generation);
+                            self.hold_view_key(cx, action.phase, generation).await;
                         }
                         if !self.model.read_with(cx, |m, _| m.session.guide_paused()) {
                             self.overlays
@@ -467,10 +471,10 @@ impl Coordinator {
                                 .key(cx, action.key, action.phase, generation);
                         }
                     }
-                    ChatMacro(_) => self.handle_chat_macro(cx, action, generation),
-                    MapInfoRecall => self.recall_map_info(cx, action.phase, generation),
+                    ChatMacro(_) => self.handle_chat_macro(cx, action, generation).await,
+                    MapInfoRecall => self.recall_map_info(cx, action.phase, generation).await,
                     TreePrev | TreeNext | TreeAscendancy(_) | TreeOverview | TreeHide
-                    | TreeClose => self.handle_tree_action(cx, action, generation),
+                    | TreeClose => self.handle_tree_action(cx, action, generation).await,
                     Omni | RuneNinjaDebug => {
                         self.dismiss_item_menu(cx, event);
                         return self.handle_omni_input(
@@ -503,12 +507,12 @@ impl Coordinator {
             HookEvent::Foreground(_) => unreachable!("전경 변경은 시간 표본으로 전달한다"),
             HookEvent::Digit { row, target } => {
                 if self.current_input(cx, generation) {
-                    self.handle_digit(cx, row, target);
+                    self.handle_digit(cx, row, target).await;
                 }
             }
             HookEvent::StashKey { id, key, cursor } => {
                 if self.current_input(cx, generation) {
-                    self.handle_stash_key(cx, id, key, cursor);
+                    self.handle_stash_key(cx, id, key, cursor).await;
                 }
             }
             HookEvent::Text { target, key } => {
@@ -535,7 +539,7 @@ impl Coordinator {
             HookEvent::EscapeLongPress => {
                 // ESC를 누른 뒤에 열린 창이 있으면 그 창을 닫으려던 것이다.
                 if self.scene(cx).escape(false).is_none() {
-                    self.open_menu_widget(cx, generation)
+                    self.open_menu_widget(cx, generation).await
                 }
             }
             HookEvent::ClickOutsideWidget { id } => self.handle_dismiss_escape_menu(cx, id),
@@ -566,7 +570,7 @@ impl Coordinator {
             HookEvent::Mouse(mouse) => match mouse {
                 MouseEvent::StashPress { id, point } => {
                     if self.current_input(cx, generation) {
-                        self.handle_stash_press(cx, id, point);
+                        self.handle_stash_press(cx, id, point).await;
                     }
                 }
                 MouseEvent::Button {
@@ -671,11 +675,11 @@ impl Coordinator {
         );
     }
 
-    fn settings_command(&mut self, cx: &mut AsyncApp, close: Option<u64>) {
+    async fn settings_command(&mut self, cx: &mut AsyncApp, close: Option<u64>) {
         let (door, mut host) = self.settings_host(cx, None);
         if let Some(id) = close {
             door.finish_close(&mut host, Some(id), true);
-        } else if let Err(error) = door.toggle(&mut host) {
+        } else if let Err(error) = door.toggle(&mut host).await {
             self.windows.notices.push(settings_open_failed(error));
         }
         self.sync_opened_settings(cx);
@@ -765,7 +769,7 @@ impl Coordinator {
         }
     }
 
-    fn notice_choice(
+    async fn notice_choice(
         &mut self,
         cx: &mut AsyncApp,
         click: crate::ui::toast::ChoiceClick,
@@ -784,7 +788,7 @@ impl Coordinator {
                         let _ = pump.tx.try_send(CopyNoticeInput::Action(copy));
                     }
                 }
-                NoticeAction::RestartToUpdate if self.handle_manual_restart(cx) => {
+                NoticeAction::RestartToUpdate if self.handle_manual_restart(cx).await => {
                     return true;
                 }
                 NoticeAction::OpenReleases => {
@@ -816,10 +820,12 @@ impl Coordinator {
                     }
                 }
                 NoticeAction::OpenAdvancedSettings => {
-                    self.open_settings(cx, SettingsSection::Advanced, None);
+                    self.open_settings(cx, SettingsSection::Advanced, None)
+                        .await;
                 }
                 NoticeAction::OpenRegexSettings => {
-                    self.open_settings(cx, SettingsSection::SearchStrings, None);
+                    self.open_settings(cx, SettingsSection::SearchStrings, None)
+                        .await;
                 }
                 NoticeAction::ResetBrokenGuide => {
                     if let Some(pump) = &self.copy_pump {
@@ -838,7 +844,7 @@ impl Coordinator {
         false
     }
 
-    fn rune_input(&mut self, cx: &mut AsyncApp, id: u64, input: RuneInput) {
+    async fn rune_input(&mut self, cx: &mut AsyncApp, id: u64, input: RuneInput) {
         match input {
             RuneInput::RetryCtrl => {
                 if self
@@ -856,7 +862,9 @@ impl Coordinator {
                     .rune_ninja
                     .on_scanned(cx, self.rune_target(), id, result, move || {
                         let _ = tx.try_send(MenuInput::Rune(id, RuneInput::DebugClose));
-                    }) {
+                    })
+                    .await
+                {
                     Ok(true) => self.refresh_rune_prices(cx, true),
                     Ok(false) => {}
                     Err(error) => self.windows.notices.push(UiNotice::failure(

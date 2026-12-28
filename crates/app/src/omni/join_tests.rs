@@ -1770,7 +1770,7 @@ name='Legacy2'",
                 },
                 move |token, result| tx.send((token, result)).unwrap(),
             );
-            app.executor().run_until_parked();
+            app.run_until_parked();
             let (token, result) = rx.try_recv().unwrap();
             assert_eq!(token, request);
             if !exile_platform::ocr::available_languages().is_empty() {
