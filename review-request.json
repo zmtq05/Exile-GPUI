@@ -1,9 +1,22 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "78e54d7ca2cee815e7ea06d23bc2a87f",
-  "pr_number": 429,
-  "head_sha": "bcf508aa25636a7d944b7e87079affdfa007f957",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `bcf508a`\n\n이전 지적의 남은 검색 호환성 문제가 해결됐습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
-  "comments": []
+  "request_id": "760bc3a6087029525d0b68e64a45c95b",
+  "pr_number": 430,
+  "head_sha": "72905e6e69ba7c63b43f4f1ab42bddf70bf3436c",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `72905e6`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 2건입니다.",
+  "comments": [
+    {
+      "path": "renovate.json",
+      "line": 4,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  함께 갱신해야 하는 GPUI 의존성이 개별 PR로 생성됩니다**\n\n현재 세 GPUI 의존성은 같은 Git 커밋에 고정되어 있으며 서로 GPUI 타입을 공유합니다. Renovate의 예상 업데이트는 이를 세 개의 개별 PR로 생성하므로, 일부만 갱신된 PR에서는 Cargo의 의존성 식별이나 타입 불일치로 빌드가 실패할 수 있습니다."
+    },
+    {
+      "path": "renovate.json",
+      "line": 4,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  기존 Dependabot과 업데이트 대상이 중복됩니다**\n\n현재 Dependabot도 GitHub Actions 의존성을 정기적으로 갱신합니다. Renovate의 예상 업데이트에 동일한 Actions 의존성이 포함되어 있어 두 봇이 같은 변경의 PR을 생성하고 중복 리뷰와 CI 실행을 발생시킬 수 있습니다."
+    }
+  ]
 }
