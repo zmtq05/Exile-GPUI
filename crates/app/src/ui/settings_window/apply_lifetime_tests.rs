@@ -5324,6 +5324,7 @@ fn slot_fixture(app: &mut TestAppContext, case: &str) -> SlotFixture {
                     CharacterEvent::Rename { slot, name } => {
                         session.rename_slot(*slot, name).unwrap()
                     }
+                    CharacterEvent::MoveSlot { slot, to } => session.move_slot(*slot, *to),
                     CharacterEvent::Delete(slot) => session.delete_slot(*slot).unwrap(),
                     CharacterEvent::ResetProgress(slot) => session.reset_progress(*slot).unwrap(),
                     CharacterEvent::Select(slot) => session.select_slot(*slot).unwrap(),
@@ -5576,6 +5577,37 @@ fn resetting_conflicting_slot_clears_tracked_error_and_preserves_draft(app: &mut
     cx.simulate_keystrokes("enter");
     fixture.session.read_with(cx, |model, _| {
         assert_eq!(model.session.active_state().character_name, "FixtureThird");
+    });
+    std::fs::remove_file(&fixture.path).unwrap();
+}
+
+#[gpui::test]
+fn slot_menu_moves_guides_without_switching_characters(app: &mut TestAppContext) {
+    let fixture = slot_fixture(app, "slot-menu-order");
+    let cx = &mut VisualTestContext::from_window(*fixture.handle, app);
+    let before = fixture.untouched(cx);
+    right_click(cx, slot_row(3));
+    assert!(
+        cx.debug_bounds("settings-menu-move-down-disabled")
+            .is_some()
+    );
+    click(cx, "settings-menu-move-up");
+    assert!(
+        cx.debug_bounds("character-slot-name-3:2. FixtureThird")
+            .is_some()
+    );
+    right_click(cx, slot_row(3));
+    assert!(
+        cx.debug_bounds("settings-menu-title:2. FixtureThird")
+            .is_some()
+    );
+    click(cx, "settings-menu-move-up");
+    right_click(cx, slot_row(3));
+    assert!(cx.debug_bounds("settings-menu-move-up-disabled").is_some());
+    click(cx, "settings-menu-move-down");
+    assert_eq!(fixture.untouched(cx), before);
+    fixture.session.read_with(cx, |model, _| {
+        assert_eq!(model.session.slot_order(), &[1, 3, 2])
     });
     std::fs::remove_file(&fixture.path).unwrap();
 }

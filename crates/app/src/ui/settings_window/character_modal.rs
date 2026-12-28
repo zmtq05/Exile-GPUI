@@ -136,7 +136,11 @@ impl SettingsWindow {
                     .truncate()
                     .text_size(theme.px(theme::TEXT_SUB, scale))
                     .text_color(theme.colors.muted_text)
-                    .child(format!("{}. {}", slot.number, single_line(&slot.label))),
+                    .child(format!(
+                        "{}. {}",
+                        session.slot_rank(slot.number),
+                        single_line(&slot.label)
+                    )),
             )
             .when(!writable, |header| {
                 header.child(
@@ -204,11 +208,11 @@ impl SettingsWindow {
                             .child(format!("{checked}/{total}")),
                     ),
             )
-            .child(
-                div()
-                    .truncate()
-                    .child(format!("{}. {}", slot.number, single_line(&slot.label))),
-            )
+            .child(div().truncate().child(format!(
+                "{}. {}",
+                session.slot_rank(slot.number),
+                single_line(&slot.label)
+            )))
             .when(!writable, |header| {
                 header.child(
                     div()

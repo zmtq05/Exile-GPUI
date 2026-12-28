@@ -36,6 +36,8 @@ fn right_click_opens_management_menus_without_more_buttons() {
             "character-slot-menu",
             "character-slot-1",
             &[
+                "move-up-disabled",
+                "move-down-disabled",
                 "rename",
                 "duplicate",
                 "copy-pob-disabled",

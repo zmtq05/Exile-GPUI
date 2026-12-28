@@ -74,10 +74,11 @@ fn inactive_import_target(session: &Session, token: ImportToken) -> Option<Strin
     }
     // Only the target's authored name can appear in the result.
     let name = single_line(session.slot_state(slot)?.guide_name.trim());
+    let rank = session.slot_rank(slot);
     Some(if name.is_empty() {
-        format!("{slot}번 슬롯")
+        format!("{rank}번 슬롯")
     } else {
-        format!("{name} ({slot}번)")
+        format!("{name} ({rank}번)")
     })
 }
 

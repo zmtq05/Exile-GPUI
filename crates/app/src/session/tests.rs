@@ -665,6 +665,21 @@ fn renaming_saves_the_guide_name_and_keeps_the_character_binding() {
 }
 
 #[test]
+fn relocated_slot_notice_uses_the_restored_display_number() {
+    let mut session = import_session(mini_pack());
+    session.add_slot().unwrap();
+    session.add_slot().unwrap();
+    session.restore_slot_order(&[3, 1, 2]);
+    session.take_slot_saves();
+    session.bank.slot_mut(3).unwrap().dirty = true;
+
+    let notice = session.protect_relocated().unwrap();
+    assert!(notice.text.contains("1번 슬롯"), "{}", notice.text);
+    assert!(!session.bank.get(3).unwrap().writable);
+    assert!(session.bank.get(1).unwrap().writable);
+}
+
+#[test]
 fn adding_a_guide_selects_a_new_empty_guide_until_nine_are_saved() {
     let pack = Arc::new(mini_pack());
     let guide = valid_guide();

@@ -304,6 +304,7 @@ pub struct Session {
     display_cache: RefCell<Option<guide::CachedDisplay>>,
     template_cache: RefCell<guide::ParsedTemplates>,
     pub(crate) bank: SlotBank,
+    slot_order: Vec<u8>,
     view_generation: u64,
     guide_page_generation: u64,
     area_generation: u64,
@@ -439,6 +440,7 @@ impl Session {
             },
             display_cache: RefCell::default(),
             template_cache: RefCell::default(),
+            slot_order: bank.residents().map(|(id, _)| id).collect(),
             bank,
             view_generation: 1,
             guide_page_generation: 0,
@@ -513,6 +515,56 @@ impl Session {
 
     pub fn active_slot(&self) -> u8 {
         self.bank.active
+    }
+
+    /// 설정을 읽지 못하면 사용자 가이드 폴더도 몰라 다른 가이드에 진도를 맞춘다. 복원 직후 그렇게
+    /// 옮겨진(`dirty`) 슬롯은 이번 실행에 저장하지 않아 설정을 고치면 원래 위치로 돌아온다.
+    pub(crate) fn protect_relocated(&mut self) -> Option<UiNotice> {
+        let mut slots = Vec::new();
+        for (index, &slot) in self.slot_order.iter().enumerate() {
+            let runtime = self.bank.slot_mut(slot).expect("occupied slot");
+            if runtime.dirty {
+                runtime.writable = false;
+                slots.push((index + 1).to_string());
+            }
+        }
+        (!slots.is_empty()).then(|| {
+            UiNotice::new(
+                "settings-read-only-slots",
+                format!(
+                    "설정을 읽지 못해 {}번 슬롯은 이번 실행에서 읽기 전용입니다. 저장된 진도는 그대로입니다",
+                    slots.join(", ")
+                ),
+                NoticeLevel::Error,
+            )
+        })
+    }
+
+    pub(crate) fn slot_order(&self) -> &[u8] {
+        &self.slot_order
+    }
+
+    pub(crate) fn restore_slot_order(&mut self, saved: &[u8]) {
+        self.slot_order
+            .sort_by_key(|id| saved.iter().position(|n| n == id).unwrap_or(usize::MAX));
+    }
+
+    pub(crate) fn slot_rank(&self, slot: u8) -> u8 {
+        self.slot_order
+            .iter()
+            .position(|&id| id == slot)
+            .expect("occupied slot") as u8
+            + 1
+    }
+
+    pub(crate) fn move_slot(&mut self, slot: u8, to: usize) {
+        let Some(from) = self.slot_order.iter().position(|&id| id == slot) else {
+            return;
+        };
+        if to < self.slot_order.len() && from.abs_diff(to) == 1 {
+            self.slot_order.swap(from, to);
+            self.advance_view();
+        }
     }
 
     pub(crate) fn occupied_slots(&self) -> usize {
@@ -786,7 +838,7 @@ impl Session {
                 self.notices.push(
                     UiNotice::new(
                         "guide-slot-selected",
-                        format!("{slot}번 슬롯을 선택했습니다"),
+                        format!("{}번 슬롯을 선택했습니다", self.slot_rank(slot)),
                         NoticeLevel::Info,
                     )
                     .with_detail(detail),
@@ -811,6 +863,7 @@ impl Session {
         let slot = self
             .bank
             .create(&self.pack, &self.guide, self.guide_enabled())?;
+        self.slot_order.push(slot);
         self.select_slot(slot)?;
         Ok(slot)
     }
@@ -821,6 +874,7 @@ impl Session {
         let slot = self
             .bank
             .duplicate(source, &self.pack, &self.guide, self.guide_enabled())?;
+        self.slot_order.push(slot);
         if source == self.bank.active {
             self.select_slot(slot)?;
         }
@@ -961,6 +1015,7 @@ impl Session {
         runtime.save_retry = previous.and_then(|slot| slot.save_retry);
         if token.is_new {
             self.bank.install_new(token.slot, runtime);
+            self.slot_order.push(token.slot);
         } else {
             self.bank.install(token.slot, runtime);
         }
@@ -980,6 +1035,10 @@ impl Session {
         let clearing_last = self.occupied_slots() == 1;
         self.bank
             .delete(slot, &self.pack, &self.guide, self.guide_enabled())?;
+        self.slot_order.retain(|&id| id != slot);
+        if clearing_last {
+            self.slot_order.push(self.bank.active);
+        }
         if deleting_active {
             self.begin_login();
             self.bank.revoke_auto_select();
