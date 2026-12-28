@@ -438,11 +438,23 @@ fn unreadable_settings_suspend_staged_updates() {
         format!("[paths]\nguide_dir = '{}'\nbroken =", guide.display()),
     )
     .unwrap();
-    let (_worker, progress) = spawn_prepare(source(home.path()), None, None, false);
-    assert!(matches!(
-        progress.states.recv_blocking().unwrap(),
-        PackEvent::Finished(Ok(Some(_)))
-    ));
+    // 재시도 시에는 실행 중인 게임을 다시 감지하므로, 첫 시작처럼 팩과 같은 게임을 지정한다.
+    let source = source(home.path());
+    let mut notices = Vec::new();
+    let mut settings = load_settings(&dirs.settings_file, &mut notices);
+    settings.game = source.game;
+    let (_worker, progress) = spawn_prepare(source, None, Some((settings, notices)), false);
+    let PackEvent::Finished(Ok(Some(startup))) = progress.states.recv_blocking().unwrap() else {
+        panic!("설정을 읽지 못해도 기존 데이터 팩으로 시작해야 합니다");
+    };
+    assert!(!startup.check_for_update);
+    assert!(
+        startup
+            .files
+            .notices
+            .iter()
+            .any(|notice| notice.text == notice::SETTINGS_UPDATE_PAUSED)
+    );
     assert_eq!(fs::read(guide.join("act-1.toml")).unwrap(), b"mine");
     assert!(
         home.path()
