@@ -1,9 +1,22 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "5255a4c3e5d794ff1d1dda1c31a95986",
-  "pr_number": 417,
-  "head_sha": "8c67db7651a7f7d3f4e6ab6a1d53852055b721e7",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `8c67db7`\n\nmain 반영 이후에도 기존 변경이 유지되는 것을 확인했습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
-  "comments": []
+  "request_id": "30d5d429879d59366086156ea5720fa3",
+  "pr_number": 418,
+  "head_sha": "a111d257517ef834a3fc673e2a0e2c271fc47b8f",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `a111d25`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 2건입니다.",
+  "comments": [
+    {
+      "path": "crates/app/src/app/coordinator/menu/overlay_inputs.rs",
+      "line": 155,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  전경 복귀 중 대기하던 오버레이 요청이 사라질 수 있습니다**\n\n게임이 전경으로 돌아와 대기 중인 치트시트 창을 생성하는 동안 다시 비전경으로 전환되면, 이전 전경 상태를 기준으로 성유창이나 보관함의 표시 요청을 소비합니다. 실제 표시 함수는 비전경 상태에서 반환하므로 다음 전경 복귀에도 해당 오버레이가 표시되지 않을 수 있습니다."
+    },
+    {
+      "path": "crates/app/src/ui/stash_ninja.rs",
+      "line": 702,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  보관함이 표시된 뒤에도 탭 변경 감시가 등록되지 않은 구간이 생깁니다**\n\nPoE2 보관함의 하위 탭과 여러 북마크 행을 표시할 때 보관함 창은 먼저 나타나고 버튼 생성은 비동기로 진행됩니다. 기존에도 짧게 존재하던 탭 감시 등록 전 구간이 이 대기 시간까지 이어집니다. 이때 게임에서 탭을 변경하면 오버레이가 변경을 놓쳐 이전 탭의 시세나 북마크를 표시할 수 있습니다."
+    }
+  ]
 }
