@@ -381,7 +381,7 @@ fn tab_frame(theme: &Theme, scale: f32) -> Div {
         .text_size(theme.px(TEXT_SUB, scale))
         .line_height(theme.px(18., scale))
         .whitespace_nowrap()
-        .border_b(theme.px(2., scale))
+        .border_b(px(2., scale))
 }
 
 /// 늘릴 수 있는 탭 목록의 끝에 놓는 `+`(R4).
@@ -395,8 +395,11 @@ pub(crate) fn add_tab(enabled: bool, theme: &Theme, scale: f32) -> Div {
             colors.line_strong
         })
         .when(enabled, |tab| {
-            tab.cursor_pointer()
-                .hover(|style| style.text_color(colors.accent).border_color(colors.accent))
+            tab.cursor_pointer().hover(|style| {
+                style
+                    .text_color(colors.accent_text)
+                    .border_color(colors.accent)
+            })
         })
         .child(icon(Icon::Plus, theme.px(14., scale)))
 }
@@ -1373,7 +1376,7 @@ mod tests {
     fn tabs_reserve_the_same_underline_in_both_states() {
         let theme = theme(100);
         for scale in [1., 1.5] {
-            let mut expected = div().border_b(theme.px(2., scale));
+            let mut expected = div().border_b(px(2., scale));
             for enabled in [true, false] {
                 let mut add = add_tab(enabled, &theme, scale);
                 assert_eq!(add.style().border_widths, expected.style().border_widths);

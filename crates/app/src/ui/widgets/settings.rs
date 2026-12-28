@@ -137,7 +137,7 @@ pub(crate) fn stepper_error(field: Div, invalid: bool, theme: &Theme, scale: f32
             div()
                 .absolute()
                 .inset_0()
-                .border_b(theme.px(2., scale))
+                .border_b(px(2., scale))
                 .border_color(super::notice_look(NoticeLevel::Error, theme).settings_border)
                 .debug_selector(|| "input-invalid".into()),
         )
@@ -574,8 +574,8 @@ pub(crate) fn percent_slider(
         },
     );
     let press = set.clone();
-    let knob_radius = theme.radius(Radius::Knob(knob_size), scale);
     let halo = theme.px(3., scale);
+    let halo_size = knob_size + halo * 2.;
     let slider = div()
         .group(id)
         .flex()
@@ -607,18 +607,16 @@ pub(crate) fn percent_slider(
                         .top(theme.px(-5., scale))
                         .size(knob_size)
                         .debug_selector(move || format!("settings-{id}-thumb"))
-                        .rounded(knob_radius)
+                        .rounded(theme.radius(Radius::Knob(knob_size), scale))
                         .bg(theme.colors.accent)
                         .child(
                             div()
                                 .absolute()
                                 .top(-halo)
                                 .left(-halo)
-                                .size(knob_size + halo * 2.)
-                                .rounded(knob_radius + halo)
-                                .bg(theme.colors.accent)
-                                .opacity(0.)
-                                .group_hover(id, |style| style.opacity(0.28)),
+                                .size(halo_size)
+                                .rounded(theme.radius(Radius::Knob(halo_size), scale))
+                                .group_hover(id, |style| style.bg(theme.colors.focus_border)),
                         ),
                 ),
         )
