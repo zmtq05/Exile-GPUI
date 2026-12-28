@@ -1550,7 +1550,9 @@ fn renaming_a_tab_in_a_full_row_moves_nothing_below() {
         for id in ["default", "p1", "p2"].into_iter().take(index + 2) {
             let below = opened.cx.debug_bounds(MAP_MOD_SEARCH).unwrap();
             menu_click(&mut opened, "map", id, "rename");
-            opened.cx.simulate_input("훨씬 더 길게 고쳐 쓰는 이름");
+            let name = "훨씬 더 길게 고쳐 쓰는 이름";
+            opened.commit_text(name);
+            assert_eq!(preset_name_text(&mut opened), name);
             assert!(opened.shows("settings-preset-map-name"));
             assert_eq!(
                 opened.cx.debug_bounds(MAP_MOD_SEARCH).unwrap(),
