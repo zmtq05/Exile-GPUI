@@ -148,17 +148,28 @@ impl Coordinator {
     }
 
     pub(super) async fn handle_foreground_gained(&mut self, cx: &mut AsyncApp, generation: u64) {
-        let foreground = self.foreground_epoch.accepts(generation)
-            && self.attached.as_ref().is_some_and(Attached::in_foreground);
-        if self.settings.cheatsheets.enabled && self.overlays.cheatsheet.take_queued(|| foreground)
+        if self.settings.cheatsheets.enabled
+            && self.overlays.cheatsheet.take_queued(|| {
+                self.foreground_epoch.accepts(generation)
+                    && self.attached.as_ref().is_some_and(Attached::in_foreground)
+            })
         {
             self.open_cheatsheet(cx).await;
         }
-        if self.settings.anoints.enabled && self.overlays.anoints.take_queued(|| foreground) {
+        if self.settings.anoints.enabled
+            && self.overlays.anoints.take_queued(|| {
+                self.foreground_epoch.accepts(generation)
+                    && self.attached.as_ref().is_some_and(Attached::in_foreground)
+            })
+        {
             self.open_anoints(cx).await;
         }
-        if foreground {
+        if self.foreground_epoch.accepts(generation) {
             self.sync_pending_map_tracker_open(cx).await;
+        }
+        if self.foreground_epoch.accepts(generation)
+            && self.attached.as_ref().is_some_and(Attached::in_foreground)
+        {
             self.resume_stash(cx).await;
         }
     }
