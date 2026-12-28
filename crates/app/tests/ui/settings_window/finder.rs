@@ -260,8 +260,7 @@ fn assert_finder_target(
     height: gpui::Pixels,
 ) {
     opened.click("settings-finder-input");
-    opened.cx.simulate_input(query);
-    opened.cx.run_until_parked_with_frame();
+    opened.commit_text(query);
     assert!(opened.shows(result), "{query} -> {result}");
     opened.click(result);
     opened.cx.run_until_parked_with_frame();
@@ -340,9 +339,7 @@ fn finder_home_results_scroll_to_the_named_control() {
         }
     }
     opened.click("settings-finder-input");
-    opened
-        .cx
-        .simulate_input("ui.overlay_font_sizes.price_check");
+    opened.commit_text("ui.overlay_font_sizes.price_check");
     assert!(!opened.shows("settings-finder-section:windows"));
     assert!(opened.changes.borrow().is_empty());
 }
@@ -412,7 +409,7 @@ fn finder_live_results_reveal_the_control_by_label_and_toml_path() {
             for query in [path, label] {
                 if game == Game::Poe2 && path == "guide.lab_layout" {
                     opened.click("settings-finder-input");
-                    opened.cx.simulate_input(query);
+                    opened.commit_text(query);
                     assert!(!opened.shows(result), "{query}");
                     opened.cx.simulate_keystrokes("escape");
                 } else {
@@ -421,7 +418,7 @@ fn finder_live_results_reveal_the_control_by_label_and_toml_path() {
             }
         }
         opened.click("settings-finder-input");
-        opened.cx.simulate_input("액트 가이드");
+        opened.commit_text("액트 가이드");
         assert!(opened.shows("settings-finder-live:CampaignTimer"));
         assert!(opened.shows("settings-finder-live:SlotSwitch"));
         assert!(opened.changes.borrow().is_empty());

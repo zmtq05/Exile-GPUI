@@ -1634,7 +1634,7 @@ fn color_swatches_paint_the_picked_text_and_keep_the_editor_ready() {
     // 색은 200자 한도에 들지 않는다.
     let long = "가".repeat(200);
     opened.cx.simulate_keystrokes("ctrl-a");
-    opened.cx.simulate_input(&long);
+    opened.commit_text(&long);
     opened.cx.simulate_keystrokes("ctrl-a");
     opened.click("qol-text-color-FF5555");
     assert!(opened.shows(format!("qol-body-value:{long}|FF5555:{long}").leak()));
@@ -2023,7 +2023,7 @@ fn named_alarm_timers_are_saved_updated_and_deleted() {
     // 24자를 넘긴 이름은 잘라 저장하지 않고 거절한다.
     let long = "가".repeat(25);
     opened.click("qol-timer-name-input");
-    opened.cx.simulate_input(&long);
+    opened.commit_text(&long);
     opened.click("qol-timer-time-input");
     opened.cx.simulate_input("90");
     opened.click("qol-add-timer");
@@ -2151,9 +2151,7 @@ fn timer_input_errors_stay_on_the_alarm_page() {
     opened.cx.simulate_input("5");
     assert!(outlined(&mut opened, time));
     opened.click(name);
-    opened
-        .cx
-        .simulate_input(&"가".repeat(exile_core::notepad::MAX_TIMER_NAME_CHARS + 1));
+    opened.commit_text(&"가".repeat(exile_core::notepad::MAX_TIMER_NAME_CHARS + 1));
     opened.click("qol-add-timer");
     assert!(outlined(&mut opened, name));
     opened.open_section("memo");

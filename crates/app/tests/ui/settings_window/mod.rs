@@ -323,17 +323,8 @@ impl Opened {
         self.cx.run_until_parked_with_frame();
     }
 
-    /// 완성된 값만 검사할 때는 글자마다 화면을 다시 그리지 않고 한 번에 입력한다.
     fn commit_text(&mut self, text: &str) {
-        let keystroke = Keystroke {
-            modifiers: Modifiers::default(),
-            key: "unidentified".into(),
-            key_char: Some(text.into()),
-        };
-        self.cx.update(|window, cx| {
-            assert!(window.dispatch_keystroke(keystroke, cx));
-        });
-        self.cx.run_until_parked_with_frame();
+        crate::text_commit::commit_text(&mut self.cx, text);
     }
 
     /// 입력칸의 글이 멈추기를 기다려 바로 저장까지 마친다.
@@ -832,7 +823,7 @@ fn filter_map_mods(opened: &mut Opened, query: &str) {
     opened.click(MAP_MOD_SEARCH);
     opened.cx.simulate_keystrokes("ctrl-a backspace");
     if !query.is_empty() {
-        opened.cx.simulate_input(query);
+        opened.commit_text(query);
     }
 }
 

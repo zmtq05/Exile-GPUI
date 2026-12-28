@@ -269,11 +269,21 @@ impl Editor {
             .read_with(&self.cx, |input, _| input.text().to_owned())
     }
 
-    fn replace(&mut self, id: &'static str, value: &str) {
+    fn clear_field(&mut self, id: &'static str) {
         self.click(id);
         self.cx.simulate_keystrokes("ctrl-a backspace");
+    }
+
+    fn replace(&mut self, id: &'static str, value: &str) {
+        self.clear_field(id);
         self.cx.simulate_input(value);
         self.cx.run_until_parked_with_frame();
+    }
+
+    fn replace_search_value(&mut self, value: &str) {
+        self.clear_field("search-value");
+        crate::text_commit::commit_text(&mut self.cx, value);
+        assert_eq!(self.text("search-value"), value);
     }
 
     /// 치던 글의 저장까지 끝낸다. 주석이 있는 파일의 첫 저장은 버튼을 누른다.
@@ -454,7 +464,7 @@ fn fields_that_block_saving_are_outlined() {
 fn too_long_strings_and_templates_warn_and_can_be_saved() {
     let mut editor = Editor::open(Some(SOURCE));
     let long = "가".repeat(MAX_STRING_CHARS + 1);
-    editor.replace("search-value", &long);
+    editor.replace_search_value(&long);
     assert_eq!(
         editor.bounds("input-warning"),
         editor.bounds("search-value")
@@ -465,7 +475,7 @@ fn too_long_strings_and_templates_warn_and_can_be_saved() {
     editor.click("search-entry-1");
     assert!(!editor.shows("input-warning"));
     let template = format!("{long}{{n}}");
-    editor.replace("search-value", &template);
+    editor.replace_search_value(&template);
     assert_eq!(
         editor.bounds("input-warning"),
         editor.bounds("search-template")
@@ -1338,7 +1348,7 @@ fn copy_expression_is_disabled_without_a_renderable_value() {
     let disabled = "search-copy-expression-2-disabled";
     editor.click(disabled);
     assert_eq!(editor.clipboard_text().as_deref(), Some("기존"));
-    editor.replace("search-value", &"가".repeat(MAX_STRING_CHARS + 1));
+    editor.replace_search_value(&"가".repeat(MAX_STRING_CHARS + 1));
     editor.click(disabled);
     assert_eq!(editor.clipboard_text().as_deref(), Some("기존"));
 

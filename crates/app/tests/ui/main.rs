@@ -20,6 +20,7 @@ mod pob_notes;
 mod search_editor;
 mod search_menu;
 mod settings_window;
+mod text_commit;
 mod text_input;
 
 /// GPUI 시험 창은 비활성으로 열려 길게 누르기나 포커스 잃음을 처리하지 않는다.
