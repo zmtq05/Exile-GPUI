@@ -333,20 +333,15 @@ mod tests {
             debug: DebugState::default(),
             force_redraw: false,
         });
-        let window = app
-            .update(|cx| {
-                OverlayWindow::open_test_window(
-                    cx,
-                    crate::overlay::WindowTheme::Overlay(
-                        exile_core::settings::OverlayKind::PobNotes,
-                    ),
-                    |_, cx| PobNotesView::new(model, cx),
-                )
-            })
-            .unwrap();
+        let window = OverlayWindow::open_test_window(
+            app,
+            crate::overlay::WindowTheme::Overlay(exile_core::settings::OverlayKind::PobNotes),
+            |_, cx| PobNotesView::new(model, cx),
+        )
+        .unwrap();
         let mut cx = VisualTestContext::from_window(window.handle().into(), app);
         cx.simulate_resize(size(px(300.), px(200.)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert!(cx.debug_bounds("pob-notes-toggle").is_some());
 
         let id = gpui::NoopTextSystem

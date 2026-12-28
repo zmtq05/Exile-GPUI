@@ -1,4 +1,4 @@
-use std::cell::Cell;
+use std::{cell::Cell, rc::Rc};
 
 use crate::ui::{
     startup_window::{StartupInput, StartupWindow},
@@ -623,16 +623,36 @@ impl<V: 'static + Render> OverlayWindow<V> {
     }
 
     #[cfg(test)]
-    #[expect(clippy::disallowed_methods, reason = "시험 플랫폼에는 HWND가 없다")]
     pub(crate) fn open_test_window(
-        cx: &mut App,
+        app: &gpui::TestAppContext,
         theme: WindowTheme,
         build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
     ) -> Result<Self> {
-        let handle = cx.open_window(Default::default(), |window, cx| {
-            let view = cx.new(|cx| build(window, cx));
-            cx.new(|cx| OverlayRoot::new(theme, view, cx))
-        })?;
+        let handle = app
+            .application_handle()
+            .open_window(Default::default(), |window, cx| {
+                let view = cx.new(|cx| build(window, cx));
+                cx.new(|cx| OverlayRoot::new(theme, view, cx))
+            })?;
+        Ok(Self {
+            handle: OverlayHandle(handle),
+            hwnd: Hwnd(0),
+        })
+    }
+
+    #[cfg(test)]
+    #[expect(clippy::disallowed_methods, reason = "시험 플랫폼에는 HWND가 없다")]
+    pub(crate) async fn open_async_test_window(
+        cx: &mut AsyncApp,
+        theme: WindowTheme,
+        build: impl FnOnce(&mut Window, &mut Context<V>) -> V + 'static,
+    ) -> Result<Self> {
+        let handle = cx
+            .open_window(Default::default(), move |window, cx| {
+                let view = cx.new(|cx| build(window, cx));
+                cx.new(|cx| OverlayRoot::new(theme, view, cx))
+            })
+            .await?;
         Ok(Self {
             handle: OverlayHandle(handle),
             hwnd: Hwnd(0),
@@ -669,97 +689,95 @@ impl<V: 'static + Render> OverlayWindow<V> {
     }
 }
 
-/// `overlay_check`용 창을 열고 전경 작업에서 `adopt` → 배치를 한다.
-/// `show`가 true일 때만 이어서 보인다. 이 함수는 `App` 대여 아래(GPUI 콜백, `update`)에서 불리므로,
-/// 창 프로시저로 메시지를 동기로 보내는 `window` 호출을 여기서 직접 하지 않는다.
-/// `adopt`가 실패하면 그 작업이 로그를 남기고 창을 닫는다. `rect`는 화면 물리 픽셀이고
-/// `scale`(DPI 배율)로 GPUI의 논리 픽셀로 바꾼다. 반환 시점에는 아직 `adopt`가 끝나지 않았다.
-pub fn open_overlay<V: 'static + Render>(
-    cx: &mut App,
+/// `overlay_check`용 창을 열고 물리 픽셀 좌표에 배치한다.
+pub async fn open_overlay<V: 'static + Render>(
+    cx: &mut AsyncApp,
     mode: WindowMode,
     rect: PhysicalRect,
     scale: f32,
     show: bool,
-    build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
+    build: impl FnOnce(&mut Window, &mut Context<V>) -> V + 'static,
 ) -> Result<OverlayWindow<V>> {
-    let opened = open_hidden_overlay(cx, WindowTheme::Global, rect, scale, build)?;
+    let opened = open_hidden_overlay(cx, WindowTheme::Global, rect, scale, build).await?;
+    let opened = opened.adopt(cx, mode, None)?;
     let hwnd = opened.hwnd();
-    let handle = opened.handle();
-    cx.spawn(async move |cx| {
-        if let Err(error) = adopt_overlay(hwnd, mode, None) {
-            log::error!("adopt({hwnd:?}) failed: {error}");
-            OverlayWindow { handle, hwnd }.close(cx);
-            return;
-        }
-        place_overlay_and_measure(hwnd, rect);
-        if show && let Err(error) = window::try_show(hwnd) {
-            log::warn!("SetWindowPos(topmost, {hwnd:?}) failed: {error}");
-        }
-    })
-    .detach();
+    place_overlay_and_measure(hwnd, rect);
+    if show && let Err(error) = window::try_show(hwnd) {
+        opened.close(cx);
+        return Err(error.into());
+    }
     Ok(opened)
 }
 
-pub(crate) fn open_hidden_overlay<V: 'static + Render>(
-    cx: &mut App,
+pub(crate) async fn open_hidden_overlay<V: 'static + Render>(
+    cx: &mut AsyncApp,
     theme: WindowTheme,
     rect: PhysicalRect,
     scale: f32,
-    build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
+    build: impl FnOnce(&mut Window, &mut Context<V>) -> V + 'static,
 ) -> Result<OverlayWindow<V>> {
-    open_hidden(cx, theme, overlay_options(rect, scale), build)
+    let (opened, ()) = open_hidden_overlay_with(cx, theme, rect, scale, move |window, cx| {
+        (build(window, cx), ())
+    })
+    .await?;
+    Ok(opened)
 }
 
-pub(crate) fn open_subscribed<V, E>(
+pub(crate) async fn open_hidden_overlay_with<V: 'static + Render, T: 'static>(
+    cx: &mut AsyncApp,
+    theme: WindowTheme,
+    rect: PhysicalRect,
+    scale: f32,
+    build: impl FnOnce(&mut Window, &mut Context<V>) -> (V, T) + 'static,
+) -> Result<(OverlayWindow<V>, T)> {
+    open_hidden(cx, theme, overlay_options(rect, scale), build).await
+}
+
+pub(crate) async fn open_subscribed<V, E>(
     cx: &mut AsyncApp,
     kind: OverlayKind,
     surface: SurfaceKind,
     scale: f32,
     rect: impl FnOnce(u8) -> PhysicalRect,
-    build: impl FnOnce(&mut Context<V>) -> V,
+    build: impl FnOnce(&mut Context<V>) -> V + 'static,
     mut on_event: impl FnMut(gpui::WindowId, &E) + 'static,
 ) -> Result<(OverlayWindow<V>, gpui::Subscription, u8)>
 where
     V: 'static + Render + gpui::EventEmitter<E>,
     E: 'static,
 {
-    let mut subscription = None;
-    let (opened, font_size) = cx.update(|cx| {
-        let font_size = cx.global::<Theme>().font_sizes().of(kind);
-        open_hidden_overlay(
-            cx,
-            WindowTheme::Overlay(kind),
-            rect(font_size),
-            scale,
-            |window, cx| {
-                let id = Window::window_handle(window).window_id();
-                subscription =
-                    Some(cx.subscribe(&cx.entity(), move |_, _, event, _| on_event(id, event)));
-                build(cx)
-            },
-        )
-        .map(|opened| (opened, font_size))
-    })?;
+    let font_size = cx.read_app(|cx| cx.global::<Theme>().font_sizes().of(kind));
+    let (opened, subscription) = open_hidden_overlay_with(
+        cx,
+        WindowTheme::Overlay(kind),
+        rect(font_size),
+        scale,
+        move |window, cx| {
+            let id = Window::window_handle(window).window_id();
+            let subscription =
+                cx.subscribe(&cx.entity(), move |_, _, event, _| on_event(id, event));
+            (build(cx), subscription)
+        },
+    )
+    .await?;
     let opened = opened.adopt(cx, WindowMode::Interactive, Some(surface))?;
-    Ok((
-        opened,
-        subscription.expect("오버레이 이벤트 구독"),
-        font_size,
-    ))
+    Ok((opened, subscription, font_size))
 }
 
-pub(crate) fn open_settings_window<V: 'static + Render>(
-    cx: &mut App,
+pub(crate) async fn open_settings_window<V: 'static + Render>(
+    cx: &mut AsyncApp,
     rect: PhysicalRect,
     scale: f32,
-    build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
+    build: impl FnOnce(&mut Window, &mut Context<V>) -> V + 'static,
 ) -> Result<OverlayWindow<V>> {
-    open_hidden(
+    let (opened, ()) = open_hidden(
         cx,
         WindowTheme::Global,
         settings_options(rect, scale),
-        build,
+        move |window, cx| (build(window, cx), ()),
     )
+    .await?;
+    Ok(opened)
 }
 
 /// DPI 반올림으로 요청과 몇 픽셀 다른 것은 받아들이고, 창 전체가 작업 영역 안에 있는지만 본다.
@@ -813,7 +831,7 @@ fn hidden_options(rect: PhysicalRect, scale: f32) -> WindowOptions {
 /// 본 UI보다 먼저 뜨는 창. 다른 오버레이처럼 게임 전경과 작업 표시줄을 건드리지 않고 게임 위에 보인다.
 /// 닫기는 입력으로만 전하고 창은 그대로 둔다. 시작 흐름이 이 창의 입력을 기다리므로, 보이지 못하면
 /// 창을 닫고 오류를 돌려준다. `near`는 같은 모니터에 띄울 게임 창이다.
-pub(crate) fn open_startup_window(
+pub(crate) async fn open_startup_window(
     cx: &mut AsyncApp,
     view: StartupWindow,
     inputs: async_channel::Sender<StartupInput>,
@@ -831,15 +849,14 @@ pub(crate) fn open_startup_window(
         },
         area,
     );
-    let opened = cx.update(|cx| {
-        open_hidden_overlay(cx, WindowTheme::Global, rect, scale, |window, cx| {
-            window.on_window_should_close(cx, move |_, _| {
-                let _ = inputs.try_send(StartupInput::Close);
-                false
-            });
-            view
-        })
-    })?;
+    let opened = open_hidden_overlay(cx, WindowTheme::Global, rect, scale, move |window, cx| {
+        window.on_window_should_close(cx, move |_, _| {
+            let _ = inputs.try_send(StartupInput::Close);
+            false
+        });
+        view
+    })
+    .await?;
     let hwnd = opened.hwnd();
     let shown = adopt_overlay(hwnd, WindowMode::Interactive, None).and_then(|()| {
         check_startup_placement(place_overlay_and_measure(hwnd, rect), area)?;
@@ -856,33 +873,37 @@ pub(crate) fn open_startup_window(
     clippy::disallowed_methods,
     reason = "유일한 창 생성 진입점: 숨김 PopUp 정책과 루트 글꼴을 한 곳에서 강제한다"
 )]
-fn open_hidden<V: 'static + Render>(
-    cx: &mut App,
+async fn open_hidden<V: 'static + Render, T: 'static>(
+    cx: &mut AsyncApp,
     theme: WindowTheme,
     options: WindowOptions,
-    build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
-) -> Result<OverlayWindow<V>> {
-    let mut hwnd = None;
-    let handle = cx.open_window(options, |window, cx| {
-        hwnd = Some(hwnd_of(window));
-        let view = cx.new(|cx| build(window, cx));
-        cx.new(|cx| OverlayRoot::new(theme, view, cx))
-    })?;
-    let hwnd = match hwnd {
-        Some(Ok(hwnd)) => hwnd,
-        Some(Err(error)) => {
-            close_window(cx, &handle, None);
-            return Err(error);
-        }
-        None => bail!("open_window did not build the root view"),
-    };
+    build: impl FnOnce(&mut Window, &mut Context<V>) -> (V, T) + 'static,
+) -> Result<(OverlayWindow<V>, T)> {
+    let result = Rc::new(Cell::new(None));
+    let built = Rc::clone(&result);
+    let handle = cx
+        .open_window(options, move |window, cx| {
+            let hwnd = hwnd_of(window);
+            let view = cx.new(|cx| {
+                let (view, extra) = build(window, cx);
+                built.set(Some((hwnd, extra)));
+                view
+            });
+            cx.new(|cx| OverlayRoot::new(theme, view, cx))
+        })
+        .await?;
+    let (hwnd, extra) = result.take().expect("GPUI 창 루트 생성");
+    let hwnd = hwnd.inspect_err(|_| close_window(cx, &handle, None))?;
 
     // GPUI applies the initial rect only on its activation path when show is
     // false. The caller must place the native window before it is shown.
-    Ok(OverlayWindow {
-        handle: OverlayHandle(handle),
-        hwnd,
-    })
+    Ok((
+        OverlayWindow {
+            handle: OverlayHandle(handle),
+            hwnd,
+        },
+        extra,
+    ))
 }
 
 pub(crate) fn adopt_overlay(hwnd: Hwnd, mode: WindowMode, kind: Option<SurfaceKind>) -> Result<()> {

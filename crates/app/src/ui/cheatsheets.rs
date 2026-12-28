@@ -629,7 +629,7 @@ impl CheatSheetView {
     fn on_tabs_wheel(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
         // 한 칸은 보통 여러 줄로 오므로 한 줄 이상 모이면 한 탭만 넘기고 나머지는 버린다.
         self.wheel_lines += match event.delta {
-            ScrollDelta::Lines(lines) => lines.y,
+            ScrollDelta::Lines(steps) | ScrollDelta::Pages(steps) => steps.y,
             ScrollDelta::Pixels(pixels) => f32::from(pixels.y) / WHEEL_LINE_PX,
         };
         let steps: isize = if self.wheel_lines >= 1. {
@@ -1689,7 +1689,7 @@ impl CheatSheetWindow {
         })
     }
 
-    pub fn open(
+    pub async fn open(
         cx: &mut AsyncApp,
         mut view: CheatSheetView,
         client: PhysicalRect,
@@ -1702,13 +1702,14 @@ impl CheatSheetWindow {
             OverlayKind::CheatSheet,
             SurfaceKind::CheatSheet,
             scale,
-            |font| cheat_sheet_rect(client, font),
-            |cx| {
+            move |font| cheat_sheet_rect(client, font),
+            move |cx| {
                 view.start_initial_sheet_scan(cx);
                 view
             },
             move |id, event: &CheatSheetEvent| on_event(id, event.clone()),
-        )?;
+        )
+        .await?;
         Ok(Self {
             window: opened,
             rank_hover: None,

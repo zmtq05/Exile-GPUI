@@ -22,7 +22,7 @@ fn open(
     app: &mut TestAppContext,
     game: Game,
     initial_tab: SheetTab,
-) -> (Entity<CheatSheetView>, &mut VisualTestContext) {
+) -> (Entity<CheatSheetView>, VisualTestContext) {
     open_with_user_sheets(app, game, initial_tab, Vec::new())
 }
 
@@ -35,12 +35,12 @@ fn open_with_user_sheets(
     game: Game,
     initial_tab: SheetTab,
     sheets: Vec<UserSheetEntry>,
-) -> (Entity<CheatSheetView>, &mut VisualTestContext) {
+) -> (Entity<CheatSheetView>, VisualTestContext) {
     set_theme(app);
     let (view, cx) =
         app.add_window_view(|_, _| CheatSheetView::new(game, initial_tab).with_user_sheets(sheets));
     cx.simulate_resize(size(px(760.), px(540.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     (view, cx)
 }
 
@@ -54,14 +54,14 @@ fn the_paste_button_and_the_open_tab_stay_visible_with_many_sheets() {
         })
         .collect();
     set_theme(&mut app);
-    let (_, cx) = app.add_window_view(|_, _| {
+    let (_, mut cx) = app.add_window_view(|_, _| {
         CheatSheetView::new(Game::Poe2, SheetTab::SocketAugments)
             .with_user_sheets(sheets)
             .with_user_dir("sheets".into())
     });
     let scale = cx.update(|window, _| window.scale_factor());
     cx.simulate_resize(size(px(760. / scale), px(540. / scale)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let paste = cx.debug_bounds("cheat-sheet-paste").unwrap();
     assert!(paste.right() < cx.debug_bounds("cheat-sheet-close").unwrap().left());
     let first = cx.debug_bounds("cheat-sheet-user-tab-0").unwrap();
@@ -72,7 +72,7 @@ fn the_paste_button_and_the_open_tab_stay_visible_with_many_sheets() {
             ..Default::default()
         });
     }
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let last = cx.debug_bounds("cheat-sheet-user-tab-15").unwrap();
     assert!(last.right() <= paste.left(), "{last:?} {paste:?}");
     assert!(last.size.width >= px(34. / scale), "{last:?}");
@@ -87,13 +87,12 @@ fn a_cut_off_sheet_tab_shows_its_whole_name_in_a_tooltip() {
             path: format!("{n}.png").into(),
         })
         .collect();
-    let (_, cx) = open_with_user_sheets(&mut app, Game::Poe1, SheetTab::Betrayal, sheets);
+    let (_, mut cx) = open_with_user_sheets(&mut app, Game::Poe1, SheetTab::Betrayal, sheets);
     let tab = cx.debug_bounds("cheat-sheet-user-tab-6").unwrap().center();
     cx.simulate_mouse_move(tab, None, Modifiers::default());
-    cx.run_until_parked();
-    cx.executor()
-        .advance_clock(std::time::Duration::from_secs(1));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
+    cx.advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("cheatsheet-tooltip:붙여넣기 07").is_some());
 }
 
@@ -181,7 +180,7 @@ fn user_tabs_decode_images_and_keep_the_last_builtin_tab() {
     }
     fs::write(temp.path().join("broken.png"), b"corrupt").unwrap();
     let mut app = TestAppContext::single();
-    let (view, cx) = open_with_user_sheets(
+    let (view, ref mut cx) = open_with_user_sheets(
         &mut app,
         Game::Poe1,
         SheetTab::VendorRecipes,
@@ -190,7 +189,7 @@ fn user_tabs_decode_images_and_keep_the_last_builtin_tab() {
     let click = |cx: &mut VisualTestContext, selector| {
         let center = cx.debug_bounds(selector).unwrap().center();
         cx.simulate_click(center, Modifiers::default());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     };
     click(cx, "cheat-sheet-tab-배신");
     click(cx, "cheat-sheet-user-tab-0");
@@ -229,7 +228,7 @@ fn rapid_user_tab_switch_keeps_the_last_image_and_reselection_refreshes_changed_
         .save(&b_path)
         .unwrap();
     let mut app = TestAppContext::single();
-    let (_, cx) = open_with_user_sheets(
+    let (_, ref mut cx) = open_with_user_sheets(
         &mut app,
         Game::Poe1,
         SheetTab::VendorRecipes,
@@ -244,12 +243,12 @@ fn rapid_user_tab_switch_keeps_the_last_image_and_reselection_refreshes_changed_
 
     cx.simulate_click(a, modifiers);
     cx.simulate_click(b, modifiers);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let original = size(px(80. / scale), px(40. / scale));
     assert_eq!(image_size(cx), original);
 
     cx.simulate_click(a, modifiers);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(image_size(cx), size(px(24. / scale), px(16. / scale)));
 
     let metadata = fs::metadata(&b_path).unwrap();
@@ -262,7 +261,7 @@ fn rapid_user_tab_switch_keeps_the_last_image_and_reselection_refreshes_changed_
         .set_times(fs::FileTimes::new().set_modified(metadata.modified().unwrap()))
         .unwrap();
     cx.simulate_click(b, modifiers);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(image_size(cx), original);
 
     image::RgbImage::from_pixel(160, 96, image::Rgb([72, 36, 18]))
@@ -270,16 +269,16 @@ fn rapid_user_tab_switch_keeps_the_last_image_and_reselection_refreshes_changed_
         .unwrap();
     assert_ne!(fs::metadata(&b_path).unwrap().len(), original_len);
     cx.simulate_click(a, modifiers);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.simulate_click(b, modifiers);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(image_size(cx), size(px(160. / scale), px(96. / scale)));
 }
 
 #[test]
 fn clicks_all_four_tabs_and_displays_the_selected_sheet() {
     let mut app = TestAppContext::single();
-    let (view, cx) = open(&mut app, Game::Poe1, SheetTab::HeistExpedition);
+    let (view, mut cx) = open(&mut app, Game::Poe1, SheetTab::HeistExpedition);
     let mut previous = "cheat-sheet-row-투젠";
     assert_eq!(
         cx.read(|cx| view.read(cx).active_tab()),
@@ -311,7 +310,7 @@ fn clicks_all_four_tabs_and_displays_the_selected_sheet() {
     ] {
         let center = cx.debug_bounds(button).unwrap().center();
         cx.simulate_click(center, Modifiers::default());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert_eq!(cx.read(|cx| view.read(cx).active_tab()), tab);
         assert!(cx.debug_bounds(previous).is_none(), "{previous}");
         let bounds = cx.debug_bounds(row).unwrap();
@@ -323,13 +322,13 @@ fn clicks_all_four_tabs_and_displays_the_selected_sheet() {
 #[test]
 fn scrollbar_track_clicks_scroll_and_switching_tabs_resets_to_top() {
     let mut app = TestAppContext::single();
-    let (_, cx) = open(&mut app, Game::Poe1, SheetTab::VendorRecipes);
+    let (_, ref mut cx) = open(&mut app, Game::Poe1, SheetTab::VendorRecipes);
     cx.simulate_resize(size(px(760.), px(320.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let click = |cx: &mut VisualTestContext, selector| {
         let center = cx.debug_bounds(selector).unwrap().center();
         cx.simulate_click(center, Modifiers::default());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     };
     let first_recipe = "cheat-sheet-row-카오스 세트";
     let recipe_top = cx.debug_bounds(first_recipe).unwrap().origin.y;
@@ -343,18 +342,18 @@ fn scrollbar_track_clicks_scroll_and_switching_tabs_resets_to_top() {
     let modifiers = Modifiers::default();
     cx.simulate_mouse_down(down, MouseButton::Right, modifiers);
     cx.simulate_mouse_up(down, MouseButton::Right, modifiers);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(cx.debug_bounds(first_member).unwrap().origin.y, member_top);
 
     cx.simulate_click(down, modifiers);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds(first_member).unwrap().origin.y < member_top);
     cx.simulate_click(up, modifiers);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(cx.debug_bounds(first_member).unwrap().origin.y, member_top);
 
     cx.simulate_click(down, modifiers);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds(first_member).unwrap().origin.y < member_top);
     click(cx, "cheat-sheet-tab-상인 레시피");
     assert_eq!(cx.debug_bounds(first_recipe).unwrap().origin.y, recipe_top);
@@ -363,13 +362,13 @@ fn scrollbar_track_clicks_scroll_and_switching_tabs_resets_to_top() {
 #[test]
 fn toggling_filters_resets_scroll_to_top() {
     let mut app = TestAppContext::single();
-    let (_, cx) = open(&mut app, Game::Poe1, SheetTab::Betrayal);
+    let (_, mut cx) = open(&mut app, Game::Poe1, SheetTab::Betrayal);
     cx.simulate_resize(size(px(760.), px(320.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let click = |cx: &mut VisualTestContext, selector| {
         let center = cx.debug_bounds(selector).unwrap().center();
         cx.simulate_click(center, Modifiers::default());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     };
     let first_member = "cheat-sheet-row-그라비시우스";
     let top = cx.debug_bounds(first_member).unwrap().origin.y;
@@ -385,12 +384,12 @@ fn toggling_filters_resets_scroll_to_top() {
             point(track.center().x, track.bottom() - px(1.)),
             Modifiers::default(),
         );
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert!(
             cx.debug_bounds(first_member).unwrap().origin.y < top,
             "{filter}"
         );
-        click(cx, filter);
+        click(&mut cx, filter);
         assert_eq!(
             cx.debug_bounds(first_member).unwrap().origin.y,
             top,
@@ -402,7 +401,7 @@ fn toggling_filters_resets_scroll_to_top() {
 #[test]
 fn close_button_emits_close() {
     let mut app = TestAppContext::single();
-    let (view, cx) = open(&mut app, Game::Poe1, SheetTab::VendorRecipes);
+    let (view, mut cx) = open(&mut app, Game::Poe1, SheetTab::VendorRecipes);
     let events = Rc::new(RefCell::new(Vec::new()));
     let received = Rc::clone(&events);
     let _subscription = cx.update(|_, app| {
@@ -422,11 +421,11 @@ fn close_button_emits_close() {
 #[test]
 fn recommendation_and_quick_filter_chips_filter_rows() {
     let mut app = TestAppContext::single();
-    let (_, cx) = open(&mut app, Game::Poe1, SheetTab::HeistExpedition);
+    let (_, ref mut cx) = open(&mut app, Game::Poe1, SheetTab::HeistExpedition);
     let click = |cx: &mut VisualTestContext, selector| {
         let center = cx.debug_bounds(selector).unwrap().center();
         cx.simulate_click(center, Modifiers::default());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     };
     let recommended_expedition = "cheat-sheet-row-투젠";
     let regular_expedition = "cheat-sheet-row-그위넨";
@@ -456,7 +455,7 @@ fn recommendation_and_quick_filter_chips_filter_rows() {
 #[test]
 fn chaos_trial_warnings_are_important_without_being_recommended() {
     let mut app = TestAppContext::single();
-    let (_, cx) = open(&mut app, Game::Poe2, SheetTab::AscendancyTrials);
+    let (_, ref mut cx) = open(&mut app, Game::Poe2, SheetTab::AscendancyTrials);
     click_left(cx, "cheatsheet-filter-1");
     assert!(cx.debug_bounds("cheat-sheet-row-명예 회복 금지").is_none());
     click_left(cx, "cheatsheet-filter-high");
@@ -471,7 +470,7 @@ fn chaos_trial_warnings_are_important_without_being_recommended() {
     assert!(cx.debug_bounds("cheatsheet-legend-중요:star").is_some());
     assert!(cx.debug_bounds("cheatsheet-filter:중요 항목만").is_some());
 
-    let (_, cx) = open(&mut app, Game::Poe1, SheetTab::Betrayal);
+    let (_, mut cx) = open(&mut app, Game::Poe1, SheetTab::Betrayal);
     assert!(cx.debug_bounds("cheatsheet-legend-1순위:star").is_some());
     assert!(cx.debug_bounds("cheatsheet-filter:추천만").is_some());
 }
@@ -479,7 +478,7 @@ fn chaos_trial_warnings_are_important_without_being_recommended() {
 #[test]
 fn game_switch_falls_back_and_poe2_slot_filters_hide_unrelated_rows() {
     let mut app = TestAppContext::single();
-    let (view, cx) = open(&mut app, Game::Poe2, SheetTab::HeistExpedition);
+    let (view, mut cx) = open(&mut app, Game::Poe2, SheetTab::HeistExpedition);
     assert_eq!(
         cx.read(|cx| view.read(cx).active_tab()),
         SheetTab::SocketAugments
@@ -487,7 +486,7 @@ fn game_switch_falls_back_and_poe2_slot_filters_hide_unrelated_rows() {
     assert!(cx.debug_bounds("cheat-sheet-tab-강탈 / 탐험").is_none());
     let boots = cx.debug_bounds("cheatsheet-filter-5").unwrap().center();
     cx.simulate_click(boots, Modifiers::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(
         cx.debug_bounds("cheat-sheet-row-에스타준티의 요양의 영혼 핵")
             .is_some()
@@ -511,11 +510,11 @@ fn game_switch_falls_back_and_poe2_slot_filters_hide_unrelated_rows() {
 #[test]
 fn betrayal_division_focus_hides_other_columns_and_resets_on_all() {
     let mut app = TestAppContext::single();
-    let (_, cx) = open(&mut app, Game::Poe1, SheetTab::Betrayal);
+    let (_, ref mut cx) = open(&mut app, Game::Poe1, SheetTab::Betrayal);
     let click = |cx: &mut VisualTestContext, selector| {
         let center = cx.debug_bounds(selector).unwrap().center();
         cx.simulate_click(center, Modifiers::default());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     };
     let research = "cheatsheet-column-연구";
     let transport = "cheatsheet-column-수송";
@@ -545,18 +544,18 @@ fn betrayal_division_focus_hides_other_columns_and_resets_on_all() {
 #[test]
 fn socket_focus_shows_only_matching_effects_and_recovers_from_empty_recommendations() {
     let mut app = TestAppContext::single();
-    let (_, cx) = open(&mut app, Game::Poe2, SheetTab::SocketAugments);
+    let (_, ref mut cx) = open(&mut app, Game::Poe2, SheetTab::SocketAugments);
     let click = |cx: &mut VisualTestContext, selector| {
         let center = cx.debug_bounds(selector).unwrap().center();
         cx.simulate_click(center, Modifiers::default());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     };
     let weapon = "cheatsheet-cell-철 룬-무도 무기";
     let armour = "cheatsheet-cell-철 룬-방어구";
     let body_rune = "cheat-sheet-row-육신 룬";
     let hint = "추천 항목이 없습니다. ‘추천만’을 끄세요.";
     cx.simulate_resize(size(px(440.), px(540.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let last_chip = cx.debug_bounds("cheatsheet-filter-8").unwrap();
     assert!(last_chip.right() <= px(440.));
     assert!(last_chip.bottom() <= cx.debug_bounds(weapon).unwrap().top());
@@ -588,7 +587,7 @@ fn socket_focus_shows_only_matching_effects_and_recovers_from_empty_recommendati
 #[test]
 fn betrayal_columns_align_and_legend_stays_below_the_table() {
     let mut app = TestAppContext::single();
-    let (_, cx) = open(&mut app, Game::Poe1, SheetTab::Betrayal);
+    let (_, mut cx) = open(&mut app, Game::Poe1, SheetTab::Betrayal);
     let header = cx.debug_bounds("cheatsheet-matrix-header").unwrap();
     let legend = cx.debug_bounds("cheatsheet-legend").unwrap();
     let mut left = header.left();
@@ -665,7 +664,7 @@ fn digits_pick_user_images_and_tab_wheel_steps_through_all_tabs() {
             .unwrap();
     }
     let mut app = TestAppContext::single();
-    let (view, cx) = open_with_user_sheets(
+    let (view, ref mut cx) = open_with_user_sheets(
         &mut app,
         Game::Poe2,
         SheetTab::for_game(Game::Poe2)[0],
@@ -676,11 +675,11 @@ fn digits_pick_user_images_and_tab_wheel_steps_through_all_tabs() {
         cx.debug_bounds(selector).is_some() && cx.debug_bounds("cheatsheet-user-image").is_some()
     };
     cx.update(|_, app| view.update(app, |view, cx| view.select_user_digit(1, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(shown(cx, "b.png"));
     assert!(cx.debug_bounds("cheatsheet-user-hint").is_some());
     cx.update(|_, app| view.update(app, |view, cx| view.select_user_digit(5, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(shown(cx, "b.png"));
 
     let wheel = |cx: &mut VisualTestContext, lines: f32| {
@@ -690,7 +689,7 @@ fn digits_pick_user_images_and_tab_wheel_steps_through_all_tabs() {
             delta: ScrollDelta::Lines(point(0., lines)),
             ..Default::default()
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     };
     wheel(cx, -3.);
     assert!(shown(cx, "b.png"));
@@ -709,7 +708,7 @@ fn open_with_clipboard(
     app: &mut TestAppContext,
     dir: std::path::PathBuf,
     read: ClipboardReader,
-) -> (Entity<CheatSheetView>, &mut VisualTestContext) {
+) -> (Entity<CheatSheetView>, VisualTestContext) {
     app.update(|cx| cx.set_global(Theme::new(theme::FONT_FAMILY.into(), &Default::default())));
     let (view, cx) = app.add_window_view(|_, _| {
         CheatSheetView::new(Game::Poe1, SheetTab::Betrayal)
@@ -718,26 +717,26 @@ fn open_with_clipboard(
             .with_clipboard(read)
     });
     cx.simulate_resize(size(px(760.), px(540.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     (view, cx)
 }
 
 fn click_paste(cx: &mut VisualTestContext) {
     let center = cx.debug_bounds("cheat-sheet-paste").unwrap().center();
     cx.simulate_click(center, Modifiers::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 #[test]
 fn paste_button_saves_the_clipboard_picture_and_opens_its_tab() {
     let mut app = TestAppContext::single();
-    let (_, cx) = open(&mut app, Game::Poe1, SheetTab::Betrayal);
+    let (_, mut cx) = open(&mut app, Game::Poe1, SheetTab::Betrayal);
     assert!(cx.debug_bounds("cheat-sheet-paste").is_none());
 
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path().join("cheatsheets");
     let mut app = TestAppContext::single();
-    let (view, cx) = open_with_clipboard(&mut app, dir.clone(), || {
+    let (view, ref mut cx) = open_with_clipboard(&mut app, dir.clone(), || {
         Ok(Some(ClipboardImage {
             width: 40,
             height: 20,
@@ -775,8 +774,8 @@ fn paste_without_a_picture_or_clipboard_reports_inline_and_saves_nothing() {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path().join("cheatsheets");
         let mut app = TestAppContext::single();
-        let (view, cx) = open_with_clipboard(&mut app, dir.clone(), read);
-        click_paste(cx);
+        let (view, mut cx) = open_with_clipboard(&mut app, dir.clone(), read);
+        click_paste(&mut cx);
         let message = cx.debug_bounds("overlay-message").unwrap();
         let mut left = message.left();
         for key in [
@@ -801,7 +800,7 @@ fn paste_without_a_picture_or_clipboard_reports_inline_and_saves_nothing() {
         assert!(scan_user_sheets(&dir).is_empty());
         let tab = cx.debug_bounds("cheat-sheet-tab-침공").unwrap().center();
         cx.simulate_click(tab, Modifiers::default());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert!(cx.debug_bounds("overlay-message").is_none());
     }
 }
@@ -809,7 +808,7 @@ fn paste_without_a_picture_or_clipboard_reports_inline_and_saves_nothing() {
 fn open_ranked(
     app: &mut TestAppContext,
     ranks: Option<RewardRanks>,
-) -> (Entity<CheatSheetView>, &mut VisualTestContext) {
+) -> (Entity<CheatSheetView>, VisualTestContext) {
     open_sheet_view(
         app,
         CheatSheetView::new(Game::Poe1, SheetTab::Betrayal)
@@ -821,11 +820,11 @@ fn open_ranked(
 fn open_sheet_view(
     app: &mut TestAppContext,
     view: CheatSheetView,
-) -> (Entity<CheatSheetView>, &mut VisualTestContext) {
+) -> (Entity<CheatSheetView>, VisualTestContext) {
     app.update(|cx| cx.set_global(Theme::new(theme::FONT_FAMILY.into(), &Default::default())));
     let (view, cx) = app.add_window_view(|_, _| view);
     cx.simulate_resize(size(px(760.), px(540.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     (view, cx)
 }
 
@@ -833,8 +832,7 @@ fn hold_left(cx: &mut VisualTestContext, selector: &'static str, ms: u64) {
     let center = cx.debug_bounds(selector).unwrap().center();
     cx.simulate_mouse_down(center, MouseButton::Left, Modifiers::default());
     cx.run_until_parked();
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(ms));
+    cx.advance_clock(std::time::Duration::from_millis(ms));
     cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
     cx.run_until_parked();
 }
@@ -847,7 +845,7 @@ fn betrayal_cells_show_the_character_ranking_instead_of_the_built_in_marks() {
         ("Tora/research".into(), RewardRank::Second),
         ("Hillock/intervention".into(), RewardRank::Avoid),
     ]);
-    let (view, cx) = open_ranked(&mut app, Some(ranks));
+    let (view, mut cx) = open_ranked(&mut app, Some(ranks));
     assert!(cx.debug_bounds("cheatsheet-rank-아이슬링-개입-3").is_some());
     assert!(
         cx.debug_bounds("cheatsheet-rank-shape-아이슬링-개입-circle")
@@ -876,7 +874,7 @@ fn betrayal_cells_show_the_character_ranking_instead_of_the_built_in_marks() {
 
     let high = cx.debug_bounds("cheatsheet-filter-high").unwrap().center();
     cx.simulate_click(high, Modifiers::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("cheat-sheet-row-그라비시우스").is_none());
     assert!(
         cx.debug_bounds("cheat-sheet-row-힐록").is_none(),
@@ -891,14 +889,14 @@ fn betrayal_cells_show_the_character_ranking_instead_of_the_built_in_marks() {
             received.borrow_mut().push(event.clone())
         })
     });
-    hold_left(cx, "cheatsheet-rank-reset", 500);
+    hold_left(&mut cx, "cheatsheet-rank-reset", 500);
     assert_eq!(
         *events.borrow(),
         [CheatSheetEvent::ResetRanks { revision: 0 }]
     );
 
     cx.update(|_, app| view.update(app, |view, cx| view.set_betrayal_ranks(None, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("cheatsheet-rank-reset").is_none());
     assert!(
         cx.debug_bounds("cheatsheet-rank-그라비시우스-수송-1")
@@ -919,7 +917,7 @@ fn betrayal_cells_show_the_character_ranking_instead_of_the_built_in_marks() {
 #[test]
 fn right_clicking_a_betrayal_reward_clears_its_rank() {
     let mut app = TestAppContext::single();
-    let (view, cx) = open_ranked(&mut app, None);
+    let (view, mut cx) = open_ranked(&mut app, None);
     let events = Rc::new(RefCell::new(Vec::new()));
     let received = Rc::clone(&events);
     let _subscription = cx.update(|_, app| {
@@ -953,18 +951,18 @@ fn a_reward_hidden_by_its_rank_being_cleared_stops_taking_the_rank_keys() {
     let mut app = TestAppContext::single();
     let tora_research = RankCell { row: 2, col: 2 };
     let ranks = RewardRanks::from([("Tora/research".into(), RewardRank::First)]);
-    let (view, cx) = open_ranked(&mut app, Some(ranks));
+    let (view, mut cx) = open_ranked(&mut app, Some(ranks));
     let high = cx.debug_bounds("cheatsheet-filter-high").unwrap().center();
     cx.simulate_click(high, Modifiers::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let cell = cx
         .debug_bounds("cheatsheet-cell-토라-연구")
         .unwrap()
         .center();
     cx.simulate_mouse_move(cell, None, Modifiers::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(
-        view.read_with(cx, |view, _| view.rank_target()),
+        view.read_with(&cx, |view, _| view.rank_target()),
         Some(tora_research)
     );
 
@@ -973,9 +971,9 @@ fn a_reward_hidden_by_its_rank_being_cleared_stops_taking_the_rank_keys() {
             view.set_betrayal_ranks(Some(RewardRanks::new()), cx);
         })
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("cheat-sheet-row-토라").is_none());
-    assert_eq!(view.read_with(cx, |view, _| view.rank_target()), None);
+    assert_eq!(view.read_with(&cx, |view, _| view.rank_target()), None);
 }
 
 fn betrayal_chips(count: usize) -> Vec<PresetChip> {
@@ -997,7 +995,7 @@ fn open_with_presets(
     game: Game,
     tab: SheetTab,
     presets: Vec<PresetChip>,
-) -> (Entity<CheatSheetView>, &mut VisualTestContext) {
+) -> (Entity<CheatSheetView>, VisualTestContext) {
     open_sheet_view(
         app,
         CheatSheetView::new(game, tab)
@@ -1014,7 +1012,7 @@ fn betrayal_resets_distinguish_a_preset_switch_and_return() {
         .with_game_in_front(|_| true)
         .with_presets(betrayal_chips(2), 0)
         .with_betrayal_ranks(Some(ranks));
-    let (view, cx) = open_sheet_view(&mut app, view);
+    let (view, mut cx) = open_sheet_view(&mut app, view);
     let events = Rc::new(RefCell::new(Vec::new()));
     let received = Rc::clone(&events);
     let _subscription = cx.update(|_, app| {
@@ -1034,7 +1032,7 @@ fn betrayal_resets_distinguish_a_preset_switch_and_return() {
                     cx.notify();
                 })
             });
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
         }
         let cell = cx
             .debug_bounds("cheatsheet-cell-그라비시우스-수송")
@@ -1042,7 +1040,7 @@ fn betrayal_resets_distinguish_a_preset_switch_and_return() {
             .center();
         cx.simulate_mouse_down(cell, MouseButton::Right, Modifiers::default());
         cx.simulate_mouse_up(cell, MouseButton::Right, Modifiers::default());
-        hold_left(cx, "cheatsheet-rank-reset", 500);
+        hold_left(&mut cx, "cheatsheet-rank-reset", 500);
         assert_eq!(
             events.take(),
             [
@@ -1066,7 +1064,7 @@ fn betrayal_preset_chips_show_only_on_the_poe1_betrayal_tab_with_two_or_more_pre
         (Game::Poe1, SheetTab::Incursion, 3, false),
         (Game::Poe2, SheetTab::for_game(Game::Poe2)[0], 3, false),
     ] {
-        let (_, cx) = open_with_presets(&mut app, game, tab, betrayal_chips(count));
+        let (_, mut cx) = open_with_presets(&mut app, game, tab, betrayal_chips(count));
         assert_eq!(
             cx.debug_bounds("betrayal-preset-default").is_some(),
             shown,
@@ -1078,7 +1076,8 @@ fn betrayal_preset_chips_show_only_on_the_poe1_betrayal_tab_with_two_or_more_pre
 #[test]
 fn clicking_a_betrayal_preset_chip_selects_only_an_inactive_one_with_the_left_button() {
     let mut app = TestAppContext::single();
-    let (view, cx) = open_with_presets(&mut app, Game::Poe1, SheetTab::Betrayal, betrayal_chips(3));
+    let (view, mut cx) =
+        open_with_presets(&mut app, Game::Poe1, SheetTab::Betrayal, betrayal_chips(3));
     let events = Rc::new(RefCell::new(Vec::new()));
     let received = Rc::clone(&events);
     let _subscription = cx.update(|_, app| {
@@ -1102,13 +1101,13 @@ fn clicking_a_betrayal_preset_chip_selects_only_an_inactive_one_with_the_left_bu
 fn click_left(cx: &mut VisualTestContext, selector: &'static str) {
     let center = cx.debug_bounds(selector).unwrap().center();
     cx.simulate_click(center, Modifiers::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 #[test]
 fn clicking_the_search_field_takes_keys_until_enter_and_filters_rows() {
     let mut app = TestAppContext::single();
-    let (view, cx) = open(&mut app, Game::Poe1, SheetTab::Betrayal);
+    let (view, ref mut cx) = open(&mut app, Game::Poe1, SheetTab::Betrayal);
     let events = Rc::new(RefCell::new(Vec::new()));
     let seen = Rc::clone(&events);
     let _subscription = cx.update(|_, cx| {
@@ -1120,7 +1119,7 @@ fn clicking_the_search_field_takes_keys_until_enter_and_filters_rows() {
     });
     let press = |cx: &mut VisualTestContext, id, key| {
         view.update(cx, |view, cx| view.type_key(id, key, cx));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     };
     let other = "cheat-sheet-row-토라";
     assert!(cx.debug_bounds(other).is_some());
@@ -1150,7 +1149,7 @@ fn clicking_the_search_field_takes_keys_until_enter_and_filters_rows() {
 fn cheatsheet_search_stops_when_the_tree_or_quick_note_takes_keys() {
     use exile_core::input::Mode;
     let mut app = TestAppContext::single();
-    let (view, cx) = open(&mut app, Game::Poe1, SheetTab::Betrayal);
+    let (view, ref mut cx) = open(&mut app, Game::Poe1, SheetTab::Betrayal);
     for (mode, note) in [
         (Some(Mode::Tree), false),
         (Some(Mode::Wheel), false),
@@ -1160,15 +1159,15 @@ fn cheatsheet_search_stops_when_the_tree_or_quick_note_takes_keys() {
         view.update(cx, |view, cx| {
             view.set_search_input(Some(Mode::Default), false, cx)
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         click_left(cx, "cheatsheet-search");
         let id = view.read_with(cx, |view, _| view.typing()).unwrap();
         view.update(cx, |view, cx| view.set_search_input(mode, note, cx));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert_eq!(view.read_with(cx, |view, _| view.typing()), None);
         click_left(cx, "cheatsheet-search");
         view.update(cx, |view, cx| view.type_key(id, TextKey::Char('e'), cx));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert!(cx.debug_bounds("cheatsheet-search-caret").is_none());
         assert!(cx.debug_bounds("cheatsheet-search-clear").is_none());
         assert!(cx.debug_bounds("cheatsheet-search-unavailable").is_some());
@@ -1178,13 +1177,13 @@ fn cheatsheet_search_stops_when_the_tree_or_quick_note_takes_keys() {
 #[test]
 fn switching_tabs_ends_typing_and_clears_the_search() {
     let mut app = TestAppContext::single();
-    let (view, cx) = open(&mut app, Game::Poe1, SheetTab::Betrayal);
+    let (view, ref mut cx) = open(&mut app, Game::Poe1, SheetTab::Betrayal);
     click_left(cx, "cheatsheet-search");
     view.update(cx, |view, cx| {
         let id = view.typing().unwrap();
         view.type_key(id, TextKey::Char('z'), cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     click_left(cx, "cheat-sheet-tab-침공");
     assert_eq!(view.read_with(cx, |view, _| view.typing()), None);
     assert!(cx.debug_bounds("cheatsheet-search-clear").is_none());
@@ -1194,7 +1193,7 @@ fn switching_tabs_ends_typing_and_clears_the_search() {
 fn betrayal_reset_requires_hold_and_filters_use_joined_group_with_info_icon() {
     let mut app = TestAppContext::single();
     let ranks = RewardRanks::from([("Gravicius/transportation".into(), RewardRank::First)]);
-    let (view, cx) = open_ranked(&mut app, Some(ranks));
+    let (view, ref mut cx) = open_ranked(&mut app, Some(ranks));
 
     assert!(
         cx.debug_bounds("cheatsheet-filter-group").is_some(),
@@ -1246,7 +1245,7 @@ fn betrayal_reset_hold_checks_game_in_front_instead_of_window_activation() {
     let view = CheatSheetView::new(Game::Poe1, SheetTab::Betrayal)
         .with_betrayal_ranks(Some(ranks))
         .with_game_in_front(move |_| check.get());
-    let (view, cx) = open_sheet_view(&mut app, view);
+    let (view, ref mut cx) = open_sheet_view(&mut app, view);
 
     let events = Rc::new(RefCell::new(Vec::new()));
     let received = Rc::clone(&events);
@@ -1265,8 +1264,7 @@ fn betrayal_reset_hold_checks_game_in_front_instead_of_window_activation() {
     let center = cx.debug_bounds("cheatsheet-rank-reset").unwrap().center();
     cx.simulate_mouse_down(center, MouseButton::Left, Modifiers::default());
     cx.run_until_parked();
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(500));
+    cx.advance_clock(std::time::Duration::from_millis(500));
     in_front.set(false);
     cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
     cx.run_until_parked();
@@ -1284,7 +1282,7 @@ fn betrayal_reset_hold_checks_game_in_front_instead_of_window_activation() {
 #[test]
 fn clearing_a_built_in_avoid_cell_removes_its_rank_mark() {
     let mut app = TestAppContext::single();
-    let (view, cx) = open_ranked(&mut app, None);
+    let (view, mut cx) = open_ranked(&mut app, None);
     assert!(
         cx.debug_bounds("cheatsheet-rank-그라비시우스-개입-4")
             .is_some()
@@ -1292,7 +1290,7 @@ fn clearing_a_built_in_avoid_cell_removes_its_rank_mark() {
     let mut ranks = exile_core::cheatsheets::default_reward_ranks();
     ranks.remove("Gravicius/intervention");
     cx.update(|_, app| view.update(app, |view, cx| view.set_betrayal_ranks(Some(ranks), cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(
         cx.debug_bounds("cheatsheet-rank-그라비시우스-개입-4")
             .is_none()
@@ -1305,7 +1303,7 @@ fn retry_reads_only_the_selected_user_picture_after_a_repair() {
     let path = dir.path().join("배신 보상.png");
     fs::write(&path, b"corrupt").unwrap();
     let mut app = TestAppContext::single();
-    let (_, cx) = open_with_user_sheets(
+    let (_, mut cx) = open_with_user_sheets(
         &mut app,
         Game::Poe1,
         SheetTab::VendorRecipes,
@@ -1314,17 +1312,17 @@ fn retry_reads_only_the_selected_user_picture_after_a_repair() {
     for trigger in ["cheatsheet-user-retry", "cheat-sheet-user-tab-0"] {
         let tab = cx.debug_bounds("cheat-sheet-user-tab-0").unwrap().center();
         cx.simulate_click(tab, Modifiers::default());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert!(cx.debug_bounds("cheatsheet-user-error").is_some());
         image::RgbImage::new(80, 40).save(&path).unwrap();
         let pos = cx.debug_bounds(trigger).expect(trigger).center();
         cx.simulate_click(pos, Modifiers::default());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert!(cx.debug_bounds("cheatsheet-user-image").is_some());
         assert!(cx.debug_bounds("cheatsheet-user-error").is_none());
         fs::write(&path, b"broken again").unwrap();
         let first = cx.debug_bounds("cheat-sheet-tab-배신").unwrap().center();
         cx.simulate_click(first, Modifiers::default());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     }
 }

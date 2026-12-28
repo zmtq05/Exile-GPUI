@@ -202,9 +202,9 @@ impl AcquireView {
         }
     }
 
-    pub fn set_hold_keys(&mut self, settings: &Settings, cx: &mut Context<Self>) {
+    fn hold_digits(settings: &Settings) -> [Option<usize>; 2] {
         // 띄울 창이 없어도 길게 누르는 키는 젬 체크에 쓰이지 않는다.
-        let digits = [
+        [
             (ActionKey::GuideHint, settings.hotkeys.guide_hint),
             (ActionKey::ZoneLayout, settings.hotkeys.zone_layout),
         ]
@@ -215,7 +215,11 @@ impl AcquireView {
             };
             (key.modifiers == Modifiers(0) && action.enabled(settings))
                 .then_some(usize::from(digit))
-        });
+        })
+    }
+
+    pub fn set_hold_keys(&mut self, settings: &Settings, cx: &mut Context<Self>) {
+        let digits = Self::hold_digits(settings);
         if self.hold_digits != digits {
             self.hold_digits = digits;
             cx.notify();
@@ -472,20 +476,17 @@ impl AcquireWindow {
         let measured = Rc::default();
         let digits = purchase.rows.len() as u8;
         let generation = purchase.generation;
-        let window = app
-            .update(|cx| {
-                OverlayWindow::open_test_window(cx, WindowTheme::Global, |_, cx| {
-                    AcquireView::new(
-                        model,
-                        purchase,
-                        640,
-                        Rc::clone(&measured),
-                        Rc::new(|_, _| {}),
-                        cx,
-                    )
-                })
-            })
-            .unwrap();
+        let window = OverlayWindow::open_test_window(app, WindowTheme::Global, |_, cx| {
+            AcquireView::new(
+                model,
+                purchase,
+                640,
+                Rc::clone(&measured),
+                Rc::new(|_, _| {}),
+                cx,
+            )
+        })
+        .unwrap();
         Self {
             window,
             digits,
@@ -507,7 +508,7 @@ impl AcquireWindow {
         )
     }
 
-    pub fn open(
+    pub async fn open(
         cx: &mut AsyncApp,
         model: &Entity<SessionModel>,
         purchase: Rc<Purchase>,
@@ -519,30 +520,27 @@ impl AcquireWindow {
         let generation = purchase.generation;
         let digits = purchase.rows.len().min(9) as u8;
         let measured = Rc::new(Cell::new((0, 0)));
-        let opened = cx.update(|cx| {
-            open_hidden_overlay(
-                cx,
-                WindowTheme::Overlay(OverlayKind::Acquire),
-                PhysicalRect {
-                    width: 240.min(client.width),
-                    height: 1,
-                    ..client
-                },
-                scale,
-                |_, cx| {
-                    let mut view = AcquireView::new(
-                        model.clone(),
-                        purchase,
-                        client.width,
-                        Rc::clone(&measured),
-                        Rc::clone(input),
-                        cx,
-                    );
-                    view.set_hold_keys(settings, cx);
-                    view
-                },
-            )
-        })?;
+        let model = model.clone();
+        let input = Rc::clone(input);
+        let view_measured = Rc::clone(&measured);
+        let hold_digits = AcquireView::hold_digits(settings);
+        let opened = open_hidden_overlay(
+            cx,
+            WindowTheme::Overlay(OverlayKind::Acquire),
+            PhysicalRect {
+                width: 240.min(client.width),
+                height: 1,
+                ..client
+            },
+            scale,
+            move |_, cx| {
+                let mut view =
+                    AcquireView::new(model, purchase, client.width, view_measured, input, cx);
+                view.hold_digits = hold_digits;
+                view
+            },
+        )
+        .await?;
         let opened = opened.adopt(cx, WindowMode::Interactive, Some(SurfaceKind::Acquire))?;
         if measured.get().1 == 0 {
             opened.close(cx);

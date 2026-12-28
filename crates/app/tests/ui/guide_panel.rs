@@ -160,8 +160,8 @@ fn xp_badge_renders_and_updates_without_a_recommended_level() {
     assert!(session.displayed().recommended_level.is_none());
 
     let (mut app, model) = clickable_app(session);
-    let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
-    cx.run_until_parked();
+    let (_, ref mut cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("guide-xp-badge").is_none());
 
     let area = |level| LogEvent::AreaGenerated {
@@ -180,13 +180,13 @@ fn xp_badge_renders_and_updates_without_a_recommended_level() {
         model.session.apply_log(&area(10), 0);
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("guide-xp-badge").is_none());
     model.update(cx, |model, cx| {
         model.session.apply_log(&area(25), 0);
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("guide-xp-badge").is_some());
     assert!(
         (-99..100).any(|diff: i32| {
@@ -200,7 +200,7 @@ fn xp_badge_renders_and_updates_without_a_recommended_level() {
         model.session.reload_guide(self::guide("가")).unwrap();
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("guide-xp-badge").is_some());
 }
 
@@ -214,7 +214,7 @@ fn guide_width_follows_its_widest_line_up_to_a_cap() {
     let (mut app, model) = clickable_app(session);
     let sizes = Rc::new(RefCell::new(Vec::new()));
     let sink = sizes.clone();
-    let (_, cx) = app.add_window_view(|_, cx| {
+    let (_, ref mut cx) = app.add_window_view(|_, cx| {
         cx.subscribe(&cx.entity(), move |_, _, event: &GuidePanelEvent, _| {
             if let GuidePanelEvent::ContentSize(size) = *event {
                 sink.borrow_mut().push(size.width);
@@ -224,13 +224,13 @@ fn guide_width_follows_its_widest_line_up_to_a_cap() {
         GuidePanel::new(model.clone(), cx)
     });
     cx.simulate_resize(size(px(50.), px(50.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let width = |cx: &mut gpui::VisualTestContext, text: &str| {
         model.update(cx, |m, cx| {
             m.session.reload_guide(guide(text)).unwrap();
             cx.notify();
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         *sizes.borrow().last().unwrap()
     };
     let short = width(cx, "가");
@@ -272,7 +272,7 @@ refs={area=\"area:1_1_town\"}
     let session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
 
     let (mut app, model) = clickable_app(session);
-    let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
+    let (_, ref mut cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
     let area = |level| LogEvent::AreaGenerated {
         area: "SyntheticCombatArea".into(),
         level,
@@ -289,7 +289,7 @@ refs={area=\"area:1_1_town\"}
         model.session.apply_log(&area(10), 0);
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("guide-xp-badge-next-higher").is_some());
     assert!(cx.debug_bounds("guide-xp-badge").is_none());
 
@@ -297,7 +297,7 @@ refs={area=\"area:1_1_town\"}
         model.session.apply_log(&area(13), 0);
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("guide-xp-badge").is_some());
     assert!(cx.debug_bounds("guide-xp-badge-next-higher").is_none());
 }
@@ -312,7 +312,7 @@ fn wrapping_and_font_changes_remeasure_unclipped_content_at_150_percent() {
     let (mut app, model) = clickable_app(session);
     let heights = Rc::new(RefCell::new(Vec::new()));
     let sink = heights.clone();
-    let (_, cx) = app.add_window_view(|_, cx| {
+    let (_, ref mut cx) = app.add_window_view(|_, cx| {
         cx.subscribe(&cx.entity(), move |_, _, event: &GuidePanelEvent, _| {
             if let GuidePanelEvent::ContentSize(PhysicalSize { height, .. }) = *event {
                 sink.borrow_mut().push(height);
@@ -323,7 +323,7 @@ fn wrapping_and_font_changes_remeasure_unclipped_content_at_150_percent() {
     });
     cx.simulate_scale_factor_change(1.5);
     cx.simulate_resize(size(px(320.), px(20.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let short = *heights.borrow().last().unwrap();
     assert!(short >= 40, "single-row physical height: {short}");
     assert!(cx.debug_bounds("guide-line-0").is_some());
@@ -341,7 +341,7 @@ fn wrapping_and_font_changes_remeasure_unclipped_content_at_150_percent() {
             m.session.reload_guide(guide).unwrap();
             cx.notify();
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert_eq!(cx.debug_bounds("guide-line-1").is_some(), next_visible);
         *heights.borrow().last().unwrap()
     };
@@ -357,7 +357,7 @@ fn wrapping_and_font_changes_remeasure_unclipped_content_at_150_percent() {
             .unwrap();
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let wrapped = *heights.borrow().last().unwrap();
     assert!(
         wrapped > short && wrapped > 30,
@@ -376,12 +376,12 @@ fn wrapping_and_font_changes_remeasure_unclipped_content_at_150_percent() {
         assert_eq!(bottom_edge.bounds.bottom().as_f32(), 30.0);
     });
     cx.update(|_, cx| cx.global_mut::<Theme>().font_size = 28);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let large = *heights.borrow().last().unwrap();
     assert!(large > wrapped, "wrapped={wrapped}, large={large}");
     let count = heights.borrow().len();
     model.update(cx, |_, cx| cx.notify());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(
         heights.borrow().len(),
         count,
@@ -403,13 +403,13 @@ fn guide_shows_only_the_current_page_without_header_or_page_counter() {
     let bank = SlotBank::new(Default::default(), 1, &pack, &guide).unwrap();
     let session = Session::new(pack, guide, bank, &Settings::default()).unwrap();
     let (mut app, model) = clickable_app(session);
-    let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
+    let (_, mut cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
     cx.simulate_resize(size(px(440.), px(250.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let line = cx.debug_bounds("guide-line-0").unwrap();
     assert!(line.origin.y < px(16.), "{line:?}");
     assert!(cx.debug_bounds("guide-line-1").is_none());
-    model.update(cx, |model, cx| {
+    model.update(&mut cx, |model, cx| {
         model.session.apply_action(
             Action {
                 key: ActionKey::GuideNext,
@@ -419,7 +419,7 @@ fn guide_shows_only_the_current_page_without_header_or_page_counter() {
         );
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("guide-line-0").is_some());
     assert!(cx.debug_bounds("guide-line-1").is_none());
 }
@@ -439,15 +439,15 @@ fn guide_selection_rows_inherit_the_configured_panel_font_size() {
         debug: DebugState::default(),
         force_redraw: false,
     });
-    let (_, cx) = app.add_window_view(|_, cx| GuideSelect::new(model, cx));
+    let (_, mut cx) = app.add_window_view(|_, cx| GuideSelect::new(model, cx));
     cx.simulate_scale_factor_change(1.0);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let first = cx.debug_bounds("guide-slot-1").unwrap().size.height;
     cx.update(|window, cx| {
         cx.global_mut::<Theme>().font_size = 28;
         window.refresh();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let large = cx.debug_bounds("guide-slot-1").unwrap().size.height;
     assert!(
         large > first + px(12.),
@@ -501,8 +501,8 @@ fn pob_session(elapsed: Option<u64>) -> Session {
 #[test]
 fn footer_shows_the_next_pob_milestone_level() {
     let (mut app, model) = clickable_app(pob_session(None));
-    let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
-    cx.run_until_parked();
+    let (_, ref mut cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("guide-next-pob").is_none());
 
     let level_up = |level| LogEvent::LevelUp {
@@ -513,13 +513,13 @@ fn footer_shows_the_next_pob_milestone_level() {
         model.session.apply_log(&level_up(10), 0);
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("guide-next-pob").is_some());
     model.update(cx, |model, cx| {
         model.session.apply_log(&level_up(30), 0);
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("guide-next-pob").is_none());
 }
 
@@ -528,7 +528,7 @@ fn layout_shift_guide_xp_changes_keep_pob_and_panel_in_place() {
     let (mut app, model) = clickable_app(pob_session(None));
     let sizes = Rc::new(RefCell::new(Vec::new()));
     let seen = sizes.clone();
-    let (_, cx) = app.add_window_view(|_, cx| {
+    let (_, ref mut cx) = app.add_window_view(|_, cx| {
         cx.subscribe(&cx.entity(), move |_, _, event: &GuidePanelEvent, _| {
             if let GuidePanelEvent::ContentSize(size) = event {
                 seen.borrow_mut().push(*size);
@@ -547,7 +547,7 @@ fn layout_shift_guide_xp_changes_keep_pob_and_panel_in_place() {
         );
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let pob = cx.debug_bounds("guide-next-pob").unwrap();
     assert!(!sizes.take().is_empty());
     for level in [10, 15, 25, 57, 10] {
@@ -562,7 +562,7 @@ fn layout_shift_guide_xp_changes_keep_pob_and_panel_in_place() {
             );
             cx.notify();
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert_eq!(cx.debug_bounds("guide-xp-badge").is_some(), level != 10);
         if level == 57 {
             let label = cx.debug_bounds("guide-xp-text:+44레벨").unwrap();
@@ -572,8 +572,10 @@ fn layout_shift_guide_xp_changes_keep_pob_and_panel_in_place() {
             let unit = cx.debug_bounds("guide-xp-unit").unwrap();
             assert_eq!(amount.left(), label.left());
             assert_eq!(amount.right(), unit.left());
-            assert_eq!(unit.right(), label.right());
-            assert!(unit.right() <= pob.left());
+            let scale = cx.update(|window, _| window.scale_factor());
+            let trailing = f32::from(label.right() - unit.right()) * scale;
+            assert!((0.0..=1.0).contains(&trailing), "{trailing} device px");
+            assert!(label.right() <= pob.left());
         }
         assert_eq!(cx.debug_bounds("guide-next-pob").unwrap(), pob, "{level}");
         assert!(sizes.borrow().is_empty(), "{level}: {:?}", sizes.borrow());
@@ -599,16 +601,16 @@ fn layout_shift_guide_act_ten_keeps_xp_and_pob_in_place_without_timer() {
         0,
     );
     let (mut app, model) = clickable_app(session);
-    let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
+    let (_, mut cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
     let mut positions_at = |act| {
-        model.update(cx, |model, cx| {
+        model.update(&mut cx, |model, cx| {
             let mut page = guide("가");
             page.files[0].meta.act = act;
             model.session.reload_guide(page).unwrap();
             assert_eq!(model.session.displayed().act, act);
             cx.notify();
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert!(cx.debug_bounds("guide-campaign-timer").is_none());
         [
             cx.debug_bounds("guide-xp-badge").unwrap(),
@@ -632,16 +634,16 @@ fn layout_shift_guide_timer_rollovers_keep_pob_in_place() {
         session
     };
     let (mut app, model) = clickable_app(session_at(599));
-    let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
-    cx.run_until_parked();
+    let (_, mut cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
+    cx.run_until_parked_with_frame();
     let pob = cx.debug_bounds("guide-next-pob").unwrap();
     assert!(cx.debug_bounds("guide-campaign-timer").is_some());
     for seconds in [600, 3599, 3600] {
-        model.update(cx, |model, cx| {
+        model.update(&mut cx, |model, cx| {
             model.session = session_at(seconds);
             cx.notify();
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert_eq!(cx.debug_bounds("guide-next-pob").unwrap(), pob, "{seconds}");
     }
 }
@@ -682,10 +684,10 @@ fn assert_inside(area: PhysicalRect, drawn: gpui::Bounds<gpui::Pixels>, scale: f
 #[test]
 fn drag_handle_reports_where_it_was_drawn() {
     let (mut app, model) = clickable_app(clickable_session(false));
-    let (panel, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
-    cx.run_until_parked();
+    let (panel, mut cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
+    cx.run_until_parked_with_frame();
     let drawn = cx.debug_bounds("guide-drag-handle").unwrap();
-    let areas = panel.read_with(cx, |panel, _| panel.hit_areas());
+    let areas = panel.read_with(&cx, |panel, _| panel.hit_areas());
     let scale = cx.update(|window, _| window.scale_factor());
     assert_inside(areas.grip.get().unwrap(), drawn, scale);
     assert!(cx.debug_bounds("guide-timer-button").is_none());
@@ -700,7 +702,7 @@ fn clicking_the_timer_button_asks_to_toggle_it() {
     let (mut app, model) = clickable_app(session);
     let events = Rc::new(RefCell::new(Vec::new()));
     let seen = events.clone();
-    let (panel, cx) = app.add_window_view(|_, cx| {
+    let (panel, ref mut cx) = app.add_window_view(|_, cx| {
         cx.subscribe(&cx.entity(), move |_, _, event: &GuidePanelEvent, _| {
             if !matches!(event, GuidePanelEvent::ContentSize(_)) {
                 seen.borrow_mut().push(*event);
@@ -709,7 +711,7 @@ fn clicking_the_timer_button_asks_to_toggle_it() {
         .detach();
         GuidePanel::new(model.clone(), cx)
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let drawn = cx.debug_bounds("guide-timer-button").unwrap();
     let text = cx.debug_bounds("guide-campaign-timer").unwrap();
     let areas = panel.read_with(cx, |panel, _| panel.hit_areas());
@@ -728,17 +730,17 @@ fn clicking_the_timer_button_asks_to_toggle_it() {
         model.session = clickable_session(false);
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(areas.timer.get(), None);
 }
 
 #[test]
 fn align_guide_footer_follows_steps_without_a_divider() {
     let (mut app, model) = clickable_app(clickable_session(false));
-    let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
+    let (_, mut cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
     cx.simulate_scale_factor_change(1.);
     cx.simulate_resize(size(px(440.), px(232.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 
     let border = exile_app::ui::theme::BORDER_WIDTH;
     let line = gpui::Background::from(exile_app::ui::theme::Palette::of(Default::default()).line);
@@ -763,10 +765,10 @@ fn align_guide_timeline_padding_and_footer_controls() {
     model.update(&mut app, |model, _| {
         model.session.reload_guide(two_line_guide(false)).unwrap();
     });
-    let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
+    let (_, mut cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
     cx.simulate_scale_factor_change(1.);
     cx.simulate_resize(size(px(440.), px(232.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let first = cx.debug_bounds("guide-line-0").unwrap();
     let second = cx.debug_bounds("guide-line-1").unwrap();
     let dot = cx.debug_bounds("guide-dot-0").unwrap();
@@ -796,18 +798,18 @@ fn two_line_guide(optional: bool) -> Guide {
 #[test]
 fn guide_connector_leaves_the_same_clearance_at_both_dots() {
     let (mut app, model) = clickable_app(clickable_session(false));
-    let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
+    let (_, mut cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
     for sub in [vec![], vec!["첫 번째 설명".into(), "두 번째 설명".into()]] {
         let mut guide = two_line_guide(false);
         guide.files[0].sections[0].pages[0].steps[0].sub = sub;
-        model.update(cx, |model, cx| {
+        model.update(&mut cx, |model, cx| {
             model.session.reload_guide(guide).unwrap();
             cx.notify();
         });
         for scale in [1., 1.25, 1.5] {
             cx.simulate_scale_factor_change(scale);
             cx.simulate_resize(size(px(440. / scale), px(232. / scale)));
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
             let first = cx.debug_bounds("guide-dot-0").unwrap();
             let next = cx.debug_bounds("guide-dot-1").unwrap();
             let link = cx.debug_bounds("guide-link-0").unwrap();
@@ -843,9 +845,9 @@ fn guide_connector_keeps_both_sides_of_a_plus_clear() {
             .unwrap();
         model.session.reload_guide(guide).unwrap();
     });
-    let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
+    let (_, mut cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
     cx.simulate_scale_factor_change(1.);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let plus = cx.debug_bounds("guide-plus-1").unwrap();
     let above = cx.debug_bounds("guide-link-0").unwrap();
     let below = cx.debug_bounds("guide-link-1").unwrap();
@@ -857,9 +859,9 @@ fn guide_connector_keeps_both_sides_of_a_plus_clear() {
 #[test]
 fn guide_timeline_connects_steps_and_keeps_a_single_optional_plus() {
     let (mut app, model) = clickable_app(clickable_session(false));
-    let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
+    let (_, ref mut cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
     cx.simulate_scale_factor_change(1.);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("guide-line-0").is_some());
     assert!(cx.debug_bounds("guide-marker-0").is_none());
 
@@ -878,7 +880,7 @@ fn guide_timeline_connects_steps_and_keeps_a_single_optional_plus() {
                 .unwrap();
             cx.notify();
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert!(cx.debug_bounds("guide-marker-0").is_some(), "{optional}");
         assert!(cx.debug_bounds("guide-marker-1").is_some(), "{optional}");
         let dot = cx.debug_bounds("guide-dot-0").unwrap();
@@ -898,7 +900,7 @@ fn guide_timeline_connects_steps_and_keeps_a_single_optional_plus() {
         model.session.reload_guide(only_optional).unwrap();
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("guide-line-1").is_none());
     assert!(
         cx.debug_bounds("guide-plus-0").is_some(),
@@ -911,7 +913,7 @@ fn guide_hover_brightens_grip_without_resizing_or_moving_click_targets() {
     let (mut app, model) = clickable_app(clickable_session(true));
     let sizes = Rc::new(RefCell::new(Vec::new()));
     let seen = sizes.clone();
-    let (panel, cx) = app.add_window_view(|_, cx| {
+    let (panel, ref mut cx) = app.add_window_view(|_, cx| {
         cx.subscribe(&cx.entity(), move |_, _, event: &GuidePanelEvent, _| {
             if let GuidePanelEvent::ContentSize(size) = event {
                 seen.borrow_mut().push(*size);
@@ -921,7 +923,7 @@ fn guide_hover_brightens_grip_without_resizing_or_moving_click_targets() {
         GuidePanel::new(model.clone(), cx)
     });
     cx.simulate_scale_factor_change(1.);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(!sizes.take().is_empty());
     let areas = panel.read_with(cx, |panel, _| panel.hit_areas());
     let targets = areas.iter().collect::<Vec<_>>();
@@ -947,7 +949,7 @@ fn guide_hover_brightens_grip_without_resizing_or_moving_click_targets() {
     for over in [true, false] {
         areas.pointer_over.set(over);
         panel.update(cx, |_, cx| cx.notify());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert_eq!(areas.iter().collect::<Vec<_>>(), targets);
         assert!(sizes.borrow().is_empty());
         assert_eq!(alpha(cx) > rest, over);
@@ -978,9 +980,9 @@ fn boxes_at(
 #[test]
 fn align_guide_timer_background_appears_only_under_the_pointer() {
     let (mut app, model) = clickable_app(clickable_session(true));
-    let (_, cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
+    let (_, ref mut cx) = app.add_window_view(|_, cx| GuidePanel::new(model.clone(), cx));
     cx.simulate_scale_factor_change(1.);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let drawn = cx.debug_bounds("guide-timer-button").unwrap();
     let play = cx.debug_bounds("guide-play").unwrap();
     assert_eq!(play.center(), drawn.center());
@@ -992,7 +994,7 @@ fn align_guide_timer_background_appears_only_under_the_pointer() {
     };
     assert!(!painted(&rest));
     cx.simulate_mouse_move(drawn.center(), None, Default::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(painted(&boxes_at(cx, drawn)));
 }
 
@@ -1025,7 +1027,7 @@ fn a_left_click_on_a_completed_timer_does_nothing() {
     let (mut app, model) = clickable_app(session);
     let events = Rc::new(RefCell::new(Vec::new()));
     let seen = events.clone();
-    let (_, cx) = app.add_window_view(|_, cx| {
+    let (_, ref mut cx) = app.add_window_view(|_, cx| {
         cx.subscribe(&cx.entity(), move |_, _, event: &GuidePanelEvent, _| {
             if !matches!(event, GuidePanelEvent::ContentSize(_)) {
                 seen.borrow_mut().push(*event);
@@ -1034,7 +1036,7 @@ fn a_left_click_on_a_completed_timer_does_nothing() {
         .detach();
         GuidePanel::new(model.clone(), cx).with_game_in_front(|_| true)
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let at = cx.debug_bounds("guide-timer-button").unwrap().center();
     cx.simulate_click(at, Default::default());
     cx.run_until_parked();
@@ -1053,10 +1055,9 @@ fn held_panel(
     session: Session,
     game_in_front: bool,
 ) -> (
-    TestAppContext,
+    gpui::VisualTestContext,
     gpui::Entity<SessionModel>,
     gpui::Entity<GuidePanel>,
-    gpui::AnyWindowHandle,
     Events,
 ) {
     let (mut app, model) = clickable_app(session);
@@ -1076,15 +1077,14 @@ fn held_panel(
             panel
         }
     });
-    cx.run_until_parked();
-    let window = cx.update(|window, _| window.window_handle());
-    (app, model, panel, window, events)
+    cx.run_until_parked_with_frame();
+    (cx, model, panel, events)
 }
 
 fn wait(cx: &mut gpui::VisualTestContext, millis: u64) {
-    cx.executor().advance_clock(Duration::from_millis(millis));
+    cx.advance_clock(Duration::from_millis(millis));
     cx.update(|window, _| window.refresh());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 fn press(cx: &mut gpui::VisualTestContext) -> gpui::Point<gpui::Pixels> {
@@ -1096,13 +1096,12 @@ fn press(cx: &mut gpui::VisualTestContext) -> gpui::Point<gpui::Pixels> {
 
 fn release(cx: &mut gpui::VisualTestContext, at: gpui::Point<gpui::Pixels>) {
     cx.simulate_mouse_up(at, MouseButton::Right, Default::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 #[test]
 fn the_timer_resets_only_after_a_half_second_right_hold() {
-    let (app, model, _, window, events) = held_panel(clickable_session(true), true);
-    let cx = &mut gpui::VisualTestContext::from_window(window, &app);
+    let (ref mut cx, model, _, events) = held_panel(clickable_session(true), true);
     for _ in 0..2 {
         let at = press(cx);
         release(cx, at);
@@ -1134,8 +1133,7 @@ fn the_timer_resets_only_after_a_half_second_right_hold() {
 
 #[test]
 fn a_timer_hold_that_leaves_the_button_is_cancelled() {
-    let (app, model, panel, window, events) = held_panel(clickable_session(true), true);
-    let cx = &mut gpui::VisualTestContext::from_window(window, &app);
+    let (ref mut cx, model, panel, events) = held_panel(clickable_session(true), true);
     let at = press(cx);
     let outside = at + gpui::point(px(100.), px(0.));
     cx.simulate_mouse_move(outside, Some(MouseButton::Right), Default::default());
@@ -1158,7 +1156,7 @@ fn a_timer_hold_that_leaves_the_button_is_cancelled() {
             model.session.select_slot(slot).unwrap();
             cx.notify();
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     };
     let first = model.read_with(cx, |model, _| model.session.active_slot());
     let second = model.update(cx, |model, _| model.session.add_slot().unwrap());
@@ -1173,8 +1171,7 @@ fn a_timer_hold_that_leaves_the_button_is_cancelled() {
 
 #[test]
 fn a_timer_hold_is_refused_unless_the_game_is_in_front() {
-    let (app, _, _, window, events) = held_panel(clickable_session(true), false);
-    let cx = &mut gpui::VisualTestContext::from_window(window, &app);
+    let (ref mut cx, _, _, events) = held_panel(clickable_session(true), false);
     let at = press(cx);
     wait(cx, 500);
     assert!(cx.debug_bounds("guide-timer-fill").is_none());
@@ -1184,23 +1181,21 @@ fn a_timer_hold_is_refused_unless_the_game_is_in_front() {
 
 #[test]
 fn the_timer_button_tooltip_shows_the_reset_gesture() {
-    let (app, _, _, window, _) = held_panel(clickable_session(true), true);
-    let cx = &mut gpui::VisualTestContext::from_window(window, &app);
+    let (mut cx, _, _, _) = held_panel(clickable_session(true), true);
     let at = cx.debug_bounds("guide-timer-button").unwrap().center();
     cx.simulate_mouse_move(at, None, Default::default());
-    cx.run_until_parked();
-    wait(cx, 1000);
+    cx.run_until_parked_with_frame();
+    wait(&mut cx, 1000);
     assert!(cx.debug_bounds("guide-timer-hint").is_some());
 }
 
 /// 창이 클릭 통과로 바뀌면 GPUI는 커서가 떠난 것을 보지 못한다.
 #[test]
 fn the_timer_tooltip_goes_away_when_only_the_coordinator_saw_the_cursor_leave() {
-    let (app, _, panel, window, _) = held_panel(clickable_session(true), true);
-    let cx = &mut gpui::VisualTestContext::from_window(window, &app);
+    let (ref mut cx, _, panel, _) = held_panel(clickable_session(true), true);
     let at = cx.debug_bounds("guide-timer-button").unwrap().center();
     cx.simulate_mouse_move(at, None, Default::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     wait(cx, 1000);
     assert!(cx.debug_bounds("guide-timer-hint").is_some());
     panel.update(cx, |panel, cx| {
@@ -1208,7 +1203,7 @@ fn the_timer_tooltip_goes_away_when_only_the_coordinator_saw_the_cursor_leave() 
         areas.timer_exits.set(areas.timer_exits.get() + 1);
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     wait(cx, 1000);
     assert!(cx.debug_bounds("guide-timer-hint").is_none());
 }

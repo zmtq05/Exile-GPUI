@@ -21,7 +21,7 @@ fn open_stash_for(game: Game) -> (Opened, tempfile::TempDir) {
     let opened = open_configured_for_game(settings, SettingsSection::StashNinja, game);
     let size = gpui::size(gpui::px(1400.), gpui::px(2400.));
     opened.cx.simulate_resize(size);
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     (opened, dir)
 }
 
@@ -34,7 +34,7 @@ fn set_config(
     opened
         .cx
         .update(|_, cx| view.update(cx, |view, cx| view.set_stash_config(config, tab, cx)));
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
 }
 
 fn edits(opened: &Opened) -> Vec<Edit> {
@@ -88,7 +88,6 @@ fn stash_tab_buttons_send_edits() {
     opened.click("stash-in-folder:false");
     opened.click("stash-bookmarking:false");
     opened.click("stash-use-global:false");
-    opened.cx.run_until_parked();
     let tab = || Tab::Ritual;
     assert_eq!(
         edits(&opened),
@@ -125,7 +124,7 @@ fn type_into(opened: &mut Opened, selector: &'static str, value: &str) {
     opened.click(selector);
     opened.cx.simulate_keystrokes("ctrl-a backspace");
     opened.cx.simulate_input(value);
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
 }
 
 #[test]
@@ -326,15 +325,15 @@ fn stash_profile_sends_composition_and_reconciles_a_reply() {
         Ok(Some(Config::default())),
         Some((Tab::Ritual, 9)),
     );
-    let input = opened.view.read_with(opened.cx, |view, cx| {
+    let input = opened.view.read_with(&opened.cx, |view, cx| {
         view.stash_profile_input(1, Field::Top, cx).unwrap().clone()
     });
     opened.click("stash-profile-2-Top");
-    input.update_in(opened.cx, |input, window, cx| {
+    input.update_in(&mut opened.cx, |input, window, cx| {
         input.replace_and_mark_text_in_range(None, "15", None, window, cx);
     });
     opened.cx.run_until_parked();
-    assert!(input.read_with(opened.cx, |input, _| input.is_composing()));
+    assert!(input.read_with(&opened.cx, |input, _| input.is_composing()));
     let expected = Edit::Profile {
         scope: Scope::Tab(Tab::Ritual),
         index: 1,
@@ -345,7 +344,9 @@ fn stash_profile_sends_composition_and_reconciles_a_reply() {
     applied.tabs.entry(Tab::Ritual).or_default().profiles[1].top = Some(20.);
     set_config(&mut opened, Ok(Some(applied)), Some((Tab::Ritual, 9)));
     assert_eq!(edits(&opened), [expected.clone(), expected.clone()]);
-    input.update_in(opened.cx, |input, window, cx| input.unmark_text(window, cx));
+    input.update_in(&mut opened.cx, |input, window, cx| {
+        input.unmark_text(window, cx)
+    });
     opened.cx.run_until_parked();
     assert_eq!(edits(&opened), [expected.clone(), expected]);
 }
@@ -369,8 +370,8 @@ fn stash_bookmark_colors_show_once_a_tab_bookmarks() {
 }
 
 fn set_setting_text(opened: &mut Opened, key: SettingKey, text: &str) {
-    settings_edit_input(opened, key).update(opened.cx, |input, cx| input.set_text(text, cx));
-    opened.cx.run_until_parked();
+    settings_edit_input(opened, key).update(&mut opened.cx, |input, cx| input.set_text(text, cx));
+    opened.cx.run_until_parked_with_frame();
 }
 
 #[test]
@@ -420,7 +421,7 @@ fn disabling_stash_prices_drops_invalid_display_drafts() {
     assert!(!opened.shows("settings-apply-band"));
     assert_eq!(
         settings_edit_input(&mut opened, SettingKey::StashNinjaTextColor)
-            .read_with(opened.cx, |input, _| input.text().to_owned()),
+            .read_with(&opened.cx, |input, _| input.text().to_owned()),
         exile_core::settings::StashNinjaSettings::default().text_color
     );
 }
@@ -505,7 +506,7 @@ fn league_dropdown_and_controller_live_under_general_game_and_load_once() {
     );
     // ESC로 닫고, 받는 동안 다시 열어도 중복 요청하지 않는다.
     opened.cx.simulate_keystrokes("escape");
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     assert!(!opened.shows("price-leagues-popup"));
     opened.click("settings-league");
     assert!(opened.shows("price-leagues-popup"));
@@ -519,17 +520,17 @@ fn league_dropdown_and_controller_live_under_general_game_and_load_once() {
         name: name.into(),
         display_name: display.into(),
     });
-    opened.view.update(opened.cx, |view, cx| {
+    opened.view.update(&mut opened.cx, |view, cx| {
         view.set_cached_price_leagues(vec![leagues[1].clone()], cx);
     });
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     assert!(opened.shows("price-league-1"));
     assert!(!opened.shows("price-league-2"));
     assert!(opened.shows("price-leagues-loading"));
-    opened.view.update(opened.cx, |view, cx| {
+    opened.view.update(&mut opened.cx, |view, cx| {
         view.set_price_leagues(leagues.to_vec(), false, cx)
     });
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     assert!(!opened.shows("price-leagues-loading"));
     assert!(!opened.shows("price-leagues-error"));
 
@@ -538,7 +539,7 @@ fn league_dropdown_and_controller_live_under_general_game_and_load_once() {
         gpui::point(gpui::px(5.), gpui::px(5.)),
         Modifiers::default(),
     );
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     assert!(!opened.shows("price-leagues-popup"));
     opened.click("settings-league");
     assert!(opened.shows("price-leagues-popup"));
@@ -591,7 +592,7 @@ fn league_load_failure_keeps_selected_league_and_shows_field_message() {
     opened
         .cx
         .simulate_resize(gpui::size(gpui::px(780.), gpui::px(620.)));
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
 
     assert!(opened.shows("price-league-selected:Standard"));
     let controller_before = opened
@@ -603,10 +604,10 @@ fn league_load_failure_keeps_selected_league_and_shows_field_message() {
         opened.events.borrow_mut().pop(),
         Some(SettingsEvent::LoadPriceLeagues)
     );
-    opened.view.update(opened.cx, |view, cx| {
+    opened.view.update(&mut opened.cx, |view, cx| {
         view.set_price_leagues(Vec::new(), true, cx);
     });
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
 
     // 불러오기 실패는 선택한 리그를 유지하고 같은 줄 옆에 오류를 보인다.
     assert!(opened.shows("price-league-selected:Standard"));
@@ -664,7 +665,7 @@ fn stash_open_hints_keep_the_working_key_after_a_failed_save() {
     );
     std::fs::write(&path, "[broken").unwrap();
     record(&mut o, "settings-omni", "f8");
-    o.cx.run_until_parked();
+    o.cx.run_until_parked_with_frame();
     assert!(o.shows("settings-omni-value:F8"));
     assert!(o.shows("settings-apply-error"));
     o.open_section("stash-ninja");

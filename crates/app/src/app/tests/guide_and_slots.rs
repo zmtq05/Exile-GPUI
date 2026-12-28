@@ -690,38 +690,37 @@ fn start_area_log_opens_guide_select_once_per_entry_and_keeps_it_open_on_departu
 
 #[test]
 fn closing_the_selector_cancels_only_guide_imports_and_closing_settings_only_its_own() {
-    use gpui::TestDispatcher;
-    let dispatcher = Arc::new(TestDispatcher::new(21));
-    let executor = BackgroundExecutor::new(dispatcher.clone());
+    let imports = gpui::TestAppContext::builder().with_seed(21).build();
+    let executor = imports.background_executor();
     let mut session = empty_session();
     let mut slots = SlotOverlay::default();
 
     let (guide, settings, guide_token, settings_token) =
-        start_origin_jobs(&mut slots, &mut session, &executor);
-    dispatcher.run_until_parked();
+        start_origin_jobs(&mut slots, &mut session, executor);
+    imports.run_until_parked();
     slots.close(&mut session);
-    dispatcher.run_until_parked();
+    imports.run_until_parked();
     assert!(guide.is_canceled(), "the selector's import ends with it");
     assert!(!settings.is_canceled(), "a settings import survives");
     assert!(!session.import_is_current(guide_token));
     assert!(session.import_is_current(settings_token));
     slots.close(&mut session);
-    dispatcher.run_until_parked();
+    imports.run_until_parked();
     assert!(!settings.is_canceled());
 
     let mut session = empty_session();
     let mut slots = SlotOverlay::default();
     let (guide, settings, guide_token, settings_token) =
-        start_origin_jobs(&mut slots, &mut session, &executor);
-    dispatcher.run_until_parked();
+        start_origin_jobs(&mut slots, &mut session, executor);
+    imports.run_until_parked();
     slots.cancel_origin(&mut session, ImportOrigin::Settings(8));
-    dispatcher.run_until_parked();
+    imports.run_until_parked();
     assert!(
         !guide.is_canceled() && !settings.is_canceled(),
         "another window's id"
     );
     slots.cancel_origin(&mut session, ImportOrigin::Settings(7));
-    dispatcher.run_until_parked();
+    imports.run_until_parked();
     assert!(settings.is_canceled());
     assert!(
         !guide.is_canceled(),
@@ -777,7 +776,7 @@ fn guide_select_inputs_need_attachment_current_epoch_foreground_and_no_calibrati
 fn confirmed_slot_edit_cancels_only_its_stale_import() {
     use exile_core::guide::{Conditions, guide_files_in, read_guide_files};
     use futures::channel::oneshot;
-    use gpui::{AppContext as _, TestAppContext, TestDispatcher};
+    use gpui::{AppContext as _, TestAppContext};
 
     let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
     let pack = Arc::new(DataPack::load(&fixtures.join("datapack-mini"), Game::Poe1).unwrap());
@@ -793,8 +792,8 @@ fn confirmed_slot_edit_cancels_only_its_stale_import() {
         },
         force_redraw: false,
     });
-    let dispatcher = Arc::new(TestDispatcher::new(15));
-    let executor = BackgroundExecutor::new(dispatcher.clone());
+    let imports = TestAppContext::builder().with_seed(15).build();
+    let executor = imports.background_executor();
     let (edited, pending_edit) = oneshot::channel::<()>();
     let (other, pending_other) = oneshot::channel::<()>();
     let (events, _) = async_channel::unbounded();
@@ -825,7 +824,7 @@ fn confirmed_slot_edit_cancels_only_its_stale_import() {
             )
             .unwrap();
     });
-    dispatcher.run_until_parked();
+    imports.run_until_parked();
     assert!(!edited.is_canceled());
     assert!(!other.is_canceled());
 
@@ -849,7 +848,7 @@ fn confirmed_slot_edit_cancels_only_its_stale_import() {
             3
         );
     });
-    dispatcher.run_until_parked();
+    imports.run_until_parked();
     assert!(edited.is_canceled());
     assert!(!other.is_canceled());
 }
@@ -1263,7 +1262,7 @@ fn paused_guide_hides_both_panels_and_add_click_selects_new_slot(app: &mut gpui:
         },
         force_redraw: false,
     });
-    let (view, cx) = app.add_window_view(|_, cx| GuideSelect::new(model.clone(), cx));
+    let (view, ref mut cx) = app.add_window_view(|_, cx| GuideSelect::new(model.clone(), cx));
     let weak = model.downgrade();
     let picker = slots.clone();
     let (tx, _rx) = async_channel::unbounded();
@@ -1276,7 +1275,7 @@ fn paused_guide_hides_both_panels_and_add_click_selects_new_slot(app: &mut gpui:
             .unwrap();
         })
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let pos = cx.debug_bounds("guide-add").unwrap().center();
     cx.simulate_click(pos, gpui::Modifiers::default());
     assert!(!slots.borrow().is_open());

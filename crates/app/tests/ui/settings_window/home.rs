@@ -15,7 +15,7 @@ fn scroll_home(opened: &mut Opened, dy: Pixels) {
         delta: ScrollDelta::Pixels(point(px(0.), dy)),
         ..Default::default()
     });
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
 }
 
 #[test]
@@ -23,7 +23,7 @@ fn align_home_cards_follow_the_mockup_at_default_size() {
     let (mut o, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
     o.cx.simulate_scale_factor_change(1.);
     o.cx.simulate_resize(size(px(780.), px(680.)));
-    o.cx.run_until_parked();
+    o.cx.run_until_parked_with_frame();
     let card = bounds(&mut o, "settings-display-card");
     let grid = bounds(&mut o, "settings-home-tiles");
     let preview = bounds(&mut o, "settings-map-preview");
@@ -136,7 +136,7 @@ fn home_tiles_and_switches_follow_the_game() {
 fn home_tile_hover_rounds_only_the_outer_corners() {
     let (mut opened, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
     opened.cx.simulate_resize(size(px(1200.), px(1200.)));
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     for (tile, has_switch) in [
         ("settings-section-guide", true),
         ("settings-section-rune-ninja", false),
@@ -145,7 +145,7 @@ fn home_tile_hover_rounds_only_the_outer_corners() {
         opened
             .cx
             .simulate_mouse_move(rect.center(), None, Modifiers::default());
-        opened.cx.run_until_parked();
+        opened.cx.run_until_parked_with_frame();
         opened.cx.update(|window, cx| {
             let rect = rect.scale(window.scale_factor());
             let colors = &cx.global::<Theme>().colors;
@@ -181,8 +181,8 @@ fn home_switch_clears_an_invalid_threshold_and_disabled_tile_opens_without_toggl
     );
     let input = settings_edit_input(&mut opened, SettingKey::MapInfoMinQuantity);
     for value in ["72", "1000"] {
-        input.update(opened.cx, |input, cx| input.set_text(value, cx));
-        opened.cx.run_until_parked();
+        input.update(&mut opened.cx, |input, cx| input.set_text(value, cx));
+        opened.cx.run_until_parked_with_frame();
     }
     assert!(opened.shows("settings-min_quantity-error:0~999 사이여야 합니다"));
     opened.open_section("general");
@@ -194,6 +194,7 @@ fn home_switch_clears_an_invalid_threshold_and_disabled_tile_opens_without_toggl
     let position = bounds(&mut opened, switch).center();
     assert!(track.top() < position.y && position.y < track.bottom());
     opened.cx.simulate_click(position, Modifiers::default());
+    opened.cx.run_until_parked_with_frame();
     assert!(opened.shows("settings-home-tiles"));
     assert!(!opened.shows("settings-apply-band"));
     assert!(opened.shows("settings-section-map-info-off"));
@@ -205,7 +206,7 @@ fn home_switch_clears_an_invalid_threshold_and_disabled_tile_opens_without_toggl
     assert!(!opened.shows("settings-home-tiles"));
     assert!(opened.shows("settings-min_quantity-plus-disabled"));
     assert_eq!(
-        input.read_with(opened.cx, |input, _| input.text().to_owned()),
+        input.read_with(&opened.cx, |input, _| input.text().to_owned()),
         "72"
     );
     assert_eq!(std::fs::read_to_string(path).unwrap(), saved);
@@ -217,7 +218,7 @@ fn home_header_stays_fixed_and_returning_from_details_restores_the_scroll_positi
     let scale = opened.cx.update(|window, _| window.scale_factor());
     let viewport = size(px(780. / scale), px(680. / scale));
     opened.cx.simulate_resize(viewport);
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     let header = [
         "settings-finder-input",
         "settings-section-hotkeys",
@@ -264,7 +265,7 @@ fn home_compact_header_keeps_both_shortcuts_and_search_reachable() {
         });
         let viewport = size(px(width / scale), px(height / scale));
         opened.cx.simulate_resize(viewport);
-        opened.cx.run_until_parked();
+        opened.cx.run_until_parked_with_frame();
         let top = bounds(&mut opened, "settings-content-scrollbar").top();
         assert!(top < viewport.height);
         for id in [
@@ -374,7 +375,7 @@ fn common_card_groups_stash_tab_controls() {
             view.set_stash_config(Ok(Some(Config::default())), Some((Tab::Ritual, 9)), cx)
         })
     });
-    o.cx.run_until_parked();
+    o.cx.run_until_parked_with_frame();
     assert_common_card(&mut o, "stash-tab:ritual", "stash-gap-plus");
 }
 
@@ -384,10 +385,10 @@ fn home_details_tab_reveals_the_label_and_opens_without_toggling() {
     for stroke in ["enter", "space"] {
         let (mut o, _dir, path) = open_pending(source);
         o.cx.simulate_resize(size(px(440.), px(320.)));
-        o.cx.run_until_parked();
+        o.cx.run_until_parked_with_frame();
         scroll_home(&mut o, px(-1200.));
         o.cx.simulate_keystrokes("tab tab shift-tab");
-        o.cx.run_until_parked();
+        o.cx.run_until_parked_with_frame();
         let tile = bounds(&mut o, "settings-section-guide");
         let track = bounds(&mut o, "settings-content-scrollbar");
         assert!(tile.top() >= track.top() && tile.bottom() <= track.bottom());
@@ -398,10 +399,7 @@ fn home_details_tab_reveals_the_label_and_opens_without_toggling() {
             }));
         });
         o.cx.simulate_keystrokes(stroke);
-        o.cx.simulate_event(gpui::KeyUpEvent {
-            keystroke: key(stroke),
-        });
-        o.cx.run_until_parked();
+        o.cx.run_until_parked_with_frame();
         assert!(!o.shows("settings-home-tiles"));
         assert!(o.shows("settings-guide-enabled"));
         assert!(o.shows("settings-enable-hint"));
@@ -412,7 +410,7 @@ fn home_details_tab_reveals_the_label_and_opens_without_toggling() {
 #[test]
 fn home_details_respects_the_configured_close_key() {
     let (mut o, _dir, _) = open_pending("[hotkeys]\ntoggle_settings = 'Enter'\n");
-    activate_window(o.cx);
+    activate_window(&mut o.cx);
     o.cx.simulate_keystrokes("tab");
     assert_key_consumed(&mut o, "enter", false);
     o.cx.simulate_event(gpui::KeyUpEvent {

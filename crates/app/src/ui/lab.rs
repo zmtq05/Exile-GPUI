@@ -418,7 +418,7 @@ impl LabWindow {
         self.window.surface()
     }
 
-    pub(crate) fn open(
+    pub(crate) async fn open(
         cx: &mut AsyncApp,
         client: PhysicalRect,
         dpi: f32,
@@ -429,21 +429,20 @@ impl LabWindow {
     ) -> anyhow::Result<Option<Self>> {
         let has_image = snapshot.image.is_some();
         let rect = lab_rect(client, has_image);
-        let window = cx.update(|cx| {
-            open_hidden_overlay(
-                cx,
-                WindowTheme::Overlay(OverlayKind::Lab),
-                rect,
-                dpi,
-                |_, _| LabView {
-                    snapshot,
-                    physical_width: rect.width,
-                    hovered: None,
-                    pressed: None,
-                    on_action: Rc::new(on_action),
-                },
-            )
-        })?;
+        let window = open_hidden_overlay(
+            cx,
+            WindowTheme::Overlay(OverlayKind::Lab),
+            rect,
+            dpi,
+            move |_, _| LabView {
+                snapshot,
+                physical_width: rect.width,
+                hovered: None,
+                pressed: None,
+                on_action: Rc::new(on_action),
+            },
+        )
+        .await?;
         let lab = Self {
             window,
             placed: rect,
@@ -597,7 +596,7 @@ mod tests {
 
     type Placed = Rc<RefCell<Vec<Action>>>;
 
-    fn show_lab(app: &mut TestAppContext) -> (&mut VisualTestContext, Placed) {
+    fn show_lab(app: &mut TestAppContext) -> (VisualTestContext, Placed) {
         theme::install_test_theme(app, theme::FONT_FAMILY, 14);
         let compass = one_room();
         let tracker = Tracker::start(&compass, "labyrinth", Some("Candidate"), Some(0));
@@ -621,7 +620,7 @@ mod tests {
             on_action: Rc::new(move |_, action| actions.borrow_mut().push(action)),
         });
         cx.simulate_resize(gpui::size(px(470.), px(222.)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         (cx, placed)
     }
 
@@ -635,30 +634,30 @@ mod tests {
     #[test]
     fn the_placing_hold_follows_the_scheduler_clock_and_shows_progress() {
         let mut app = TestAppContext::single();
-        let (cx, placed) = show_lab(&mut app);
+        let (ref mut cx, placed) = show_lab(&mut app);
         let center = room_center(cx);
         let modifiers = Modifiers::default();
         assert!(cx.debug_bounds("lab-hold").is_none());
 
         cx.simulate_mouse_down(center, MouseButton::Left, modifiers);
         cx.run_until_parked();
-        cx.executor().advance_clock(Duration::from_millis(249));
+        cx.advance_clock(Duration::from_millis(249));
         cx.update(|window, _| window.refresh());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let nearly = cx.debug_bounds("lab-hold").expect("누르는 동안 진행 막대");
         cx.simulate_mouse_up(center, MouseButton::Left, modifiers);
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert!(placed.borrow().is_empty());
         assert!(cx.debug_bounds("lab-hold").is_none());
 
         cx.simulate_mouse_down(center, MouseButton::Left, modifiers);
         cx.run_until_parked();
-        cx.executor().advance_clock(Duration::from_millis(125));
+        cx.advance_clock(Duration::from_millis(125));
         cx.update(|window, _| window.refresh());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let half = cx.debug_bounds("lab-hold").unwrap();
         assert!(half.size.width < nearly.size.width);
-        cx.executor().advance_clock(Duration::from_millis(125));
+        cx.advance_clock(Duration::from_millis(125));
         cx.simulate_mouse_up(center, MouseButton::Left, modifiers);
         assert!(matches!(placed.borrow().as_slice(), [Action::Place(0)]));
     }
@@ -667,7 +666,7 @@ mod tests {
     fn poelab_status_mark_fits_each_button_without_relying_on_color() {
         let mut app = TestAppContext::single();
         theme::install_test_theme(&app, theme::FONT_FAMILY, 14);
-        let (view, cx) = app.add_window_view(|_, _| LabView {
+        let (view, ref mut cx) = app.add_window_view(|_, _| LabView {
             snapshot: Snapshot::new(None, None, None, None, 0),
             physical_width: ICON_SIZE,
             hovered: None,
@@ -683,7 +682,7 @@ mod tests {
                 v.snapshot.availability = availability;
                 cx.notify();
             });
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
             let button = cx.debug_bounds("lab-poelab").unwrap();
             let mark = cx.debug_bounds(status).expect(status);
             assert!(
@@ -697,7 +696,7 @@ mod tests {
     #[test]
     fn the_poelab_button_answers_the_pointer_with_a_hint() {
         let mut app = TestAppContext::single();
-        let (cx, _) = show_lab(&mut app);
+        let (ref mut cx, _) = show_lab(&mut app);
         let bounds = cx.debug_bounds("lab-poelab").unwrap();
         let edge = |cx: &mut VisualTestContext| {
             cx.update(|window, _| {
@@ -711,16 +710,16 @@ mod tests {
             })
         };
         cx.simulate_mouse_move(bounds.center(), None, Modifiers::default());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let hovered = edge(cx);
         let outside = gpui::point(px(200.), px(100.));
         cx.simulate_mouse_move(outside, None, Modifiers::default());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert_ne!(edge(cx), hovered);
         cx.simulate_mouse_move(bounds.center(), None, Modifiers::default());
-        cx.run_until_parked();
-        cx.executor().advance_clock(Duration::from_secs(1));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
+        cx.advance_clock(Duration::from_secs(1));
+        cx.run_until_parked_with_frame();
         assert!(
             cx.debug_bounds("lab-poelab-hint:Poelab 열기 (위치 추적 가능)")
                 .is_some()
@@ -735,7 +734,7 @@ mod tests {
                     cx.notify();
                 })
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert!(cx.debug_bounds("lab-status-image").is_some());
         assert!(
             cx.debug_bounds("lab-poelab-hint:Poelab 열기 (배치도만 표시)")
@@ -784,7 +783,7 @@ mod tests {
         theme::install_test_theme(&app, theme::FONT_FAMILY, 14);
         let placed = Rc::new(RefCell::new(Vec::new()));
         let actions = Rc::clone(&placed);
-        let (view, cx) = app.add_window_view(|_, _| LabView {
+        let (view, mut cx) = app.add_window_view(|_, _| LabView {
             snapshot: snapshot(&tracker, Some("Candidate")),
             physical_width: 470,
             hovered: None,
@@ -792,7 +791,7 @@ mod tests {
             on_action: Rc::new(move |_, action| actions.borrow_mut().push(action)),
         });
         cx.simulate_resize(gpui::size(px(470.), px(222.)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert!(cx.debug_bounds("lab-candidate-room-0").is_some());
         let second = cx.debug_bounds("lab-candidate-room-1").unwrap().center();
         assert!(cx.debug_bounds("lab-candidate-room-2").is_none());
@@ -800,7 +799,7 @@ mod tests {
 
         let modifiers = Modifiers::default();
         cx.simulate_mouse_down(second, MouseButton::Left, modifiers);
-        cx.executor().advance_clock(Duration::from_millis(250));
+        cx.advance_clock(Duration::from_millis(250));
         cx.simulate_mouse_up(second, MouseButton::Left, modifiers);
         assert!(matches!(placed.borrow().as_slice(), [Action::Place(1)]));
         assert!(tracker.place(&compass, 1, "Candidate"));
@@ -810,7 +809,7 @@ mod tests {
                 cx.notify();
             });
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert!(cx.debug_bounds("lab-candidate-room-0").is_none());
         assert!(cx.debug_bounds("lab-candidate-room-1").is_none());
     }
@@ -896,7 +895,7 @@ mod tests {
         theme::install_test_theme(&app, "Malgun Gothic", 14);
         let actions = Rc::new(RefCell::new(Vec::new()));
         let received = Rc::clone(&actions);
-        let (_, cx) = app.add_window_view(|_, _| LabView {
+        let (_, mut cx) = app.add_window_view(|_, _| LabView {
             snapshot: Snapshot::new(None, None, None, None, 0),
             physical_width: ICON_SIZE,
             hovered: None,
@@ -909,6 +908,7 @@ mod tests {
         cx.simulate_mouse_down(center, MouseButton::Right, modifiers);
         cx.simulate_mouse_up(center, MouseButton::Right, modifiers);
         cx.simulate_mouse_up(center, MouseButton::Left, modifiers);
+        cx.run_frame();
         assert!(actions.borrow().is_empty());
 
         let icon = cx.debug_bounds("lab-poelab-icon").expect("브라우저 아이콘");

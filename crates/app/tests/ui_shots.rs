@@ -82,6 +82,7 @@ fn click(cx: &mut VisualTestContext, selector: &'static str) {
         .unwrap_or_else(|| panic!("missing click target {selector}"))
         .center();
     cx.update(|window, cx| dispatch_click(window, cx, position));
+    cx.run_until_parked_with_frame();
 }
 
 fn scroll_down(cx: &mut VisualTestContext) {
@@ -89,6 +90,7 @@ fn scroll_down(cx: &mut VisualTestContext) {
         let size = window.viewport_size();
         scroll_to_end(window, cx, point(size.width * 0.6, size.height * 0.5));
     });
+    cx.run_until_parked_with_frame();
 }
 
 fn scroll_to_end(window: &mut Window, cx: &mut App, position: gpui::Point<gpui::Pixels>) {
@@ -108,6 +110,7 @@ fn right_click(cx: &mut VisualTestContext, selector: &'static str) {
         .unwrap_or_else(|| panic!("missing click target {selector}"))
         .center();
     cx.update(|window, cx| dispatch_button(window, cx, position, MouseButton::Right));
+    cx.run_until_parked_with_frame();
 }
 
 fn dispatch_click(window: &mut Window, cx: &mut App, position: gpui::Point<gpui::Pixels>) {
@@ -960,6 +963,7 @@ fn capture_ui() -> Result<()> {
                             click(cx, "search-value");
                             cx.simulate_keystrokes("ctrl-a");
                             cx.simulate_input(&value);
+                            cx.run_until_parked_with_frame();
                             assert!(cx.debug_bounds("input-warning").is_some());
                         },
                     )
@@ -1158,7 +1162,7 @@ fn capture_ui() -> Result<()> {
                         cx.simulate_keystrokes("ctrl-f");
                         cx.simulate_input("맵");
                         cx.simulate_keystrokes("down");
-                        cx.run_until_parked();
+                        cx.run_until_parked_with_frame();
                         assert!(cx.debug_bounds("settings-finder-results").is_some());
                     },
                 )
@@ -1200,10 +1204,10 @@ fn capture_ui() -> Result<()> {
                                 .to_vec()
                             };
                             view.update(cx, |view, cx| view.set_price_leagues(leagues, failed, cx));
-                            cx.run_until_parked();
+                            cx.run_until_parked_with_frame();
                             if failed {
                                 cx.simulate_keystrokes("escape");
-                                cx.run_until_parked();
+                                cx.run_until_parked_with_frame();
                                 assert!(cx.debug_bounds("price-leagues-error").is_some());
                             } else {
                                 assert!(cx.debug_bounds("price-leagues-popup").is_some());
@@ -1380,6 +1384,7 @@ fn capture_ui() -> Result<()> {
                                 cx.simulate_keystrokes("ctrl-a backspace");
                                 cx.simulate_input("견본둘");
                                 cx.simulate_keystrokes("enter");
+                                cx.run_until_parked_with_frame();
                                 assert!(cx.debug_bounds("character-tracked-error").is_some());
                             }
                         },
@@ -1411,8 +1416,12 @@ fn capture_ui() -> Result<()> {
                                 let center = clear.center();
                                 let x = (f32::from(center.x) * window.scale_factor()) as u32;
                                 let y = (f32::from(center.y) * window.scale_factor()) as u32;
-                                (y - 6..y + 6)
-                                    .any(|y| (x - 6..x + 6).any(|x| image[(x, y)][0] > 120))
+                                let stride = image.size().width.0 as usize;
+                                let pixels = image.pixels();
+                                (y - 6..y + 6).any(|y| {
+                                    let row = y as usize * stride;
+                                    (x - 6..x + 6).any(|x| pixels[row + x as usize][2] > 120)
+                                })
                             })
                         };
                         cx.simulate_keystrokes("tab tab tab");
@@ -2416,10 +2425,9 @@ fn run_headless(
     start: impl FnOnce(&mut App, TestAppContext),
     finished: &Cell<Option<usize>>,
 ) -> Result<()> {
-    use std::{collections::HashSet, sync::Arc};
-
     #[cfg(not(windows))]
-    let text_system = Arc::new(gpui_wgpu::CosmicTextSystem::new(LINUX_FONT_FAMILY));
+    let text_system =
+        std::sync::Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new(LINUX_FONT_FAMILY));
     #[cfg(windows)]
     let platform = gpui_platform::current_platform(false);
     #[cfg(windows)]
@@ -2433,20 +2441,16 @@ fn run_headless(
     #[cfg(not(windows))]
     let renderer = gpui_platform::current_headless_renderer;
 
-    let mut cx = gpui::HeadlessAppContext::with_platform(text_system, Arc::new(()), renderer);
-    let mut bounds_context = TestAppContext::single();
-    bounds_context.app = cx.app.clone();
+    let cx = TestAppContext::builder()
+        .with_text_system(text_system)
+        .with_renderer_factory(renderer)
+        .build();
+    let bounds_context = cx.clone();
     cx.update(|cx| start(cx, bounds_context));
-    let mut scaled = HashSet::new();
     for _ in 0..100_000 {
         cx.run_until_parked();
         if finished.get().is_some() {
             return Ok(());
-        }
-        for window in cx.update(|cx| cx.windows()) {
-            if scaled.insert(window.window_id()) {
-                cx.simulate_window_scale_factor_change(window, 1.0);
-            }
         }
         cx.advance_clock(Duration::from_millis(16));
         std::thread::sleep(Duration::from_millis(1));
@@ -2532,30 +2536,26 @@ impl Gallery {
             origin: point(px(0.), px(0.)),
             size: gpui::size(px(width as f32), px(height as f32)),
         }));
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "오프스크린 UI 스냅샷 캡처 테스트 전용"
-        )]
-        let window = cx.update(|cx| {
-            cx.open_window(
-                WindowOptions {
-                    kind: WindowKind::PopUp,
-                    show: false,
-                    focus: false,
-                    is_resizable: false,
-                    is_movable: false,
-                    is_minimizable: false,
-                    titlebar: None,
-                    window_background: WindowBackgroundAppearance::Transparent,
-                    window_bounds,
-                    ..Default::default()
-                },
-                |window, cx| {
-                    let view = cx.new(|cx| build(window, cx));
-                    cx.new(|cx| OverlayRoot::new(WindowTheme::Global, view, cx))
-                },
-            )
-        })?;
+        let window = self.bounds_context.application_handle().open_window(
+            WindowOptions {
+                kind: WindowKind::PopUp,
+                show: false,
+                focus: false,
+                is_resizable: false,
+                is_movable: false,
+                is_minimizable: false,
+                titlebar: None,
+                window_background: WindowBackgroundAppearance::Transparent,
+                window_bounds,
+                ..Default::default()
+            },
+            |window, cx| {
+                let view = cx.new(|cx| build(window, cx));
+                cx.new(|cx| OverlayRoot::new(WindowTheme::Global, view, cx))
+            },
+        )?;
+        let mut visual = VisualTestContext::from_window(window.into(), &self.bounds_context);
+        visual.simulate_scale_factor_change(1.0);
         let captured = async {
             cx.background_executor()
                 .timer(Duration::from_millis(64))
@@ -2566,7 +2566,6 @@ impl Gallery {
                     .map(|root| root.read(cx).view().clone())
                     .map_err(|_| anyhow!("unexpected root view"))
             })??;
-            let mut visual = VisualTestContext::from_window(window.into(), &self.bounds_context);
             prepare(&view, &mut visual);
             cx.update_window(window.into(), |_, window, cx| {
                 // A requested scroll lands in the next layout, so lay out once more.
@@ -2579,11 +2578,13 @@ impl Gallery {
         cx.update_window(window.into(), |_, window, _| window.remove_window())?;
         let image = captured?;
         ensure!(
-            image.dimensions() == (width, height),
+            image.size().width.0 as u32 == width && image.size().height.0 as u32 == height,
             "expected {width}×{height} client pixels, got {}×{}",
-            image.width(),
-            image.height()
+            image.size().width.0,
+            image.size().height.0
         );
+        let image = image::RgbaImage::from_raw_bgra(width, height, image.into_bytes())
+            .context("invalid GPUI screenshot buffer")?;
         ensure!(
             image
                 .pixels()
@@ -2592,7 +2593,7 @@ impl Gallery {
         );
         if name.starts_with("startup-") {
             // WindowsShotRenderer는 투명한 창을, Linux의 WgpuHeadlessRenderer는 검은 바탕을 쓴다.
-            // https://github.com/zed-industries/zed/blob/05c93905c57a70f4177a59281dd096ddcaf4a3fd/crates/gpui_wgpu/src/wgpu_renderer.rs#L2378
+            // https://github.com/zed-industries/gpui/blob/dae5f99965b8da7f845223060411f6ad9058de72/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs#L2838
             let clear = if cfg!(windows) {
                 image::Rgba([0; 4])
             } else {
@@ -2669,10 +2670,10 @@ impl WindowsShotRenderer {
         let window = platform.open_window(
             handle.into(),
             gpui::WindowParams {
-                bounds: gpui::Bounds {
+                window_bounds: gpui::WindowBounds::Windowed(gpui::Bounds {
                     origin: point(px(0.), px(0.)),
                     size: gpui::size(px(1.), px(1.)),
-                },
+                }),
                 kind: WindowKind::PopUp,
                 titlebar: None,
                 is_movable: false,
@@ -2698,7 +2699,7 @@ impl gpui::PlatformHeadlessRenderer for WindowsShotRenderer {
         &mut self,
         scene: &gpui::Scene,
         size: gpui::Size<gpui::DevicePixels>,
-    ) -> Result<image::RgbaImage> {
+    ) -> Result<gpui::BgraImage> {
         use exile_platform::{Hwnd, window as native_window};
         use raw_window_handle::RawWindowHandle;
 
@@ -2721,22 +2722,32 @@ impl gpui::PlatformHeadlessRenderer for WindowsShotRenderer {
         }
         let image = self.0.render_to_image(scene)?;
         let (width, height) = (u32::try_from(size.width.0)?, u32::try_from(size.height.0)?);
+        let surface = image.size();
         ensure!(
-            image.width() >= width && image.height() >= height,
+            surface.width >= size.width && surface.height >= size.height,
             "DirectX surface is smaller than the GPUI viewport"
         );
-        if image.dimensions() == (width, height) {
+        if surface == size {
             return Ok(image);
         }
         // Windows can clamp the backing window to a minimum size.
-        Ok(image::imageops::crop_imm(&image, 0, 0, width, height).to_image())
+        let stride = surface.width.0 as usize * 4;
+        let row = width as usize * 4;
+        let mut pixels = image.into_bytes();
+        if stride != row {
+            for y in 1..height as usize {
+                pixels.copy_within(y * stride..y * stride + row, y * row);
+            }
+        }
+        pixels.truncate(row * height as usize);
+        gpui::BgraImage::from_bgra(width, height, pixels)
     }
 
     fn render_scene(&mut self, _: &gpui::Scene, _: gpui::Size<gpui::DevicePixels>) -> Result<()> {
         Ok(())
     }
 
-    fn sprite_atlas(&self) -> std::sync::Arc<dyn gpui::PlatformAtlas> {
+    fn sprite_atlas(&self) -> Rc<dyn gpui::PlatformAtlas> {
         self.0.sprite_atlas()
     }
 }

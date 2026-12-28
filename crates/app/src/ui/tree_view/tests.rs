@@ -131,11 +131,11 @@ fn header_tree(session: &Session, stage: Option<u32>, opacity: u8) -> TreeView {
     TreeView::new(session, pair, &tref, Arc::new(data), opacity, 100, 2160)
 }
 
-fn open_header<'a>(
-    app: &'a mut TestAppContext,
+fn open_header(
+    app: &mut TestAppContext,
     session: &Session,
     stage: Option<u32>,
-) -> &'a mut VisualTestContext {
+) -> VisualTestContext {
     app.update(|cx| {
         cx.set_global(crate::ui::theme::Theme::new(
             crate::ui::theme::FONT_FAMILY.into(),
@@ -154,7 +154,7 @@ fn tree_header_uses_tree_opacity_for_the_background_and_keeps_labels_opaque() {
     let mut app = TestAppContext::single();
     theme::install_test_theme(&app, theme::FONT_FAMILY, 14);
     app.update(|cx| cx.global_mut::<theme::Theme>().overlay_opacity = 65);
-    let cx = app.add_empty_window();
+    let mut cx = app.add_empty_window();
     let viewport = size(px(2400.), px(32.));
     cx.simulate_resize(viewport);
     for opacity in [20, 59, 60, 87, 88, 100] {
@@ -207,7 +207,7 @@ fn tree_header_shows_only_available_stage_keys() {
         (&multiple, Some(4), true, false),
     ] {
         let mut app = TestAppContext::single();
-        let cx = open_header(&mut app, session, stage);
+        let mut cx = open_header(&mut app, session, stage);
         let viewport = cx.update(|window, cx| {
             let scale = window.scale_factor();
             let tree = header_tree(session, stage, 100);
@@ -218,7 +218,7 @@ fn tree_header_shows_only_available_stage_keys() {
             )
         });
         cx.simulate_resize(viewport);
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let counter = cx.debug_bounds("tree-header-counter").unwrap();
         let q = cx.debug_bounds("tree-header-prev");
         let e = cx.debug_bounds("tree-header-next");
@@ -246,10 +246,10 @@ fn tree_header_shows_only_available_stage_keys() {
 fn narrow_tree_header_keeps_the_counter_and_warning_counts() {
     let session = session_for("header-warnings");
     let mut app = TestAppContext::single();
-    let cx = open_header(&mut app, &session, Some(3));
+    let mut cx = open_header(&mut app, &session, Some(3));
     let scale = cx.update(|window, _| window.scale_factor());
     cx.simulate_resize(size(px(2400. / scale), px(32. / scale)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("tree-header-prev").is_some());
     assert!(cx.debug_bounds("tree-header-next").is_some());
 
@@ -263,7 +263,7 @@ fn narrow_tree_header_keeps_the_counter_and_warning_counts() {
     for (width, show_title) in [(340., true), (120., false)] {
         let viewport = size(px(width / scale), px(32. / scale));
         cx.simulate_resize(viewport);
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert!(cx.debug_bounds("tree-header-prev").is_none());
         assert!(cx.debug_bounds("tree-header-next").is_none());
         assert!(cx.debug_bounds("keycap:Q:Q").is_none());
@@ -327,8 +327,8 @@ impl TreeInput for Input {
     }
 }
 
-#[test]
-fn rejected_open_and_stale_completion_never_publish_window_or_mode() {
+#[gpui::test]
+async fn rejected_open_and_stale_completion_never_publish_window_or_mode(app: &mut TestAppContext) {
     for (case, message) in [
         ("pob", "PoB가 없습니다"),
         ("selection", "트리 선택이 PoB와 맞지 않습니다"),
@@ -340,7 +340,6 @@ fn rejected_open_and_stale_completion_never_publish_window_or_mode() {
         ("level-up", "트리 버전"),
         ("closed", ""),
     ] {
-        let mut app = gpui::TestAppContext::single();
         let model = app.new(|_| SessionModel {
             session: {
                 let mut session = session_for(case);
@@ -361,6 +360,7 @@ fn rejected_open_and_stale_completion_never_publish_window_or_mode() {
         let mut cx = app.to_async();
         let mut notices: Vec<_> = overlay
             .open(&mut cx, &model, &target, 0)
+            .await
             .err()
             .into_iter()
             .collect();
@@ -373,14 +373,21 @@ fn rejected_open_and_stale_completion_never_publish_window_or_mode() {
                 debug: Default::default(),
                 force_redraw: false,
             });
-            assert_eq!(overlay.open(&mut cx, &other, &target, 0).unwrap(), None);
+            assert_eq!(
+                overlay.open(&mut cx, &other, &target, 0).await.unwrap(),
+                None
+            );
             app.run_until_parked();
             let middle = rx.try_recv().unwrap();
-            assert_eq!(overlay.open(&mut cx, &model, &target, 0).unwrap(), None);
+            assert_eq!(
+                overlay.open(&mut cx, &model, &target, 0).await.unwrap(),
+                None
+            );
             for old in [stale, middle] {
                 assert!(
                     overlay
                         .loaded(&mut cx, &model, old, &target)
+                        .await
                         .unwrap()
                         .is_none()
                 );
@@ -388,7 +395,7 @@ fn rejected_open_and_stale_completion_never_publish_window_or_mode() {
             }
         }
         if case == "level-up" {
-            crate::ui::theme::install_test_theme(&app, crate::ui::theme::FONT_FAMILY, 14);
+            theme::install_test_theme(app, theme::FONT_FAMILY, 14);
             assert!(overlay.active());
             model.update(&mut cx, |model, _| {
                 let session = &mut model.session;
@@ -408,7 +415,7 @@ fn rejected_open_and_stale_completion_never_publish_window_or_mode() {
         }
         app.run_until_parked();
         for loaded in rx.try_iter() {
-            notices.extend(overlay.loaded(&mut cx, &model, loaded, &target).err());
+            notices.extend(overlay.loaded(&mut cx, &model, loaded, &target).await.err());
         }
         assert!(!overlay.active() && app.windows().is_empty(), "{case}");
         if case == "closed" {
@@ -431,10 +438,9 @@ fn level_up(level: u32) -> LogEvent {
     }
 }
 
-#[test]
-fn open_tree_follows_level_up_before_the_next_key() {
-    let mut app = TestAppContext::single();
-    theme::install_test_theme(&app, theme::FONT_FAMILY, 14);
+#[gpui::test]
+async fn open_tree_follows_level_up_before_the_next_key(app: &mut TestAppContext) {
+    theme::install_test_theme(app, theme::FONT_FAMILY, 14);
     let input = Input::default();
     let target = input.target();
     let mut session = session_for("level-up");
@@ -449,7 +455,7 @@ fn open_tree_follows_level_up_before_the_next_key() {
     let mastery = position(&data.nodes[&40271], &data, orbits).unwrap().point;
     let height = target.client.height;
     let view = TreeView::new(&session, pair, &tref, data.clone(), 100, 100, height);
-    let window = TreeWindow::test_open(&mut app, view, &target);
+    let window = TreeWindow::test_open(app, view, &target);
     let handle = window.window.handle();
     let scale = window.layout().scale;
     let before = tree_anchor_screen(window.rect, window.bounds.unwrap(), scale, start);
@@ -464,7 +470,7 @@ fn open_tree_follows_level_up_before_the_next_key() {
     let mut cx = app.to_async();
     let stage = || {
         handle
-            .read_with(&app, |view, _| {
+            .read_with(app, |view, _| {
                 (view.stage.counter.clone(), view.stage.main.clone())
             })
             .unwrap()
@@ -476,6 +482,7 @@ fn open_tree_follows_level_up_before_the_next_key() {
     model.update(&mut cx, |m, _| m.session.apply_log(&level_up(12), 0));
     let moved = overlay
         .on_level_up(&mut cx, &model, (1, 0), &target)
+        .await
         .unwrap()
         .unwrap();
     let (counter, second) = stage();
@@ -492,23 +499,25 @@ fn open_tree_follows_level_up_before_the_next_key() {
     };
     overlay
         .action(&mut cx, &model, press(ActionKey::TreeNext), &target)
+        .await
         .unwrap();
     assert_eq!(stage().0.as_str(), "3/3");
     model.update(&mut cx, |m, _| m.session.apply_log(&level_up(12), 0));
     let unchanged = overlay
         .on_level_up(&mut cx, &model, (1, 2), &target)
+        .await
         .unwrap();
     assert_eq!(unchanged, None);
     assert_eq!(stage().0.as_str(), "3/3");
     overlay
         .action(&mut cx, &model, press(ActionKey::TreePrev), &target)
+        .await
         .unwrap();
     assert_eq!(stage().0.as_str(), "2/3");
 }
 
-#[test]
-fn level_up_retargets_a_pending_open() {
-    let mut app = TestAppContext::single();
+#[gpui::test]
+async fn level_up_retargets_a_pending_open(app: &mut TestAppContext) {
     let model = app.new(|_| SessionModel {
         session: session_for("level-up"),
         debug: Default::default(),
@@ -518,13 +527,14 @@ fn level_up_retargets_a_pending_open() {
     let input = Input::default();
     let target = input.target();
     let mut overlay = TreeOverlay::new(|_| {});
-    overlay.open(&mut cx, &model, &target, 0).unwrap();
+    overlay.open(&mut cx, &model, &target, 0).await.unwrap();
     let load = overlay.pending.as_ref().unwrap();
     assert_eq!(load.request.pair.cur, 0);
     let identity = Arc::clone(&load.identity);
     model.update(&mut cx, |m, _| m.session.apply_log(&level_up(12), 0));
     overlay
         .on_level_up(&mut cx, &model, (1, 0), &target)
+        .await
         .unwrap();
     let load = overlay.pending.as_ref().unwrap();
     assert!(Arc::ptr_eq(&identity, &load.identity));

@@ -7,11 +7,11 @@ edition = "2024"
 license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
-gpui = { git = "https://github.com/zed-industries/zed", rev = "05c93905c57a70f4177a59281dd096ddcaf4a3fd" }
-gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "05c93905c57a70f4177a59281dd096ddcaf4a3fd" }
-gpui_wgpu = { git = "https://github.com/zed-industries/zed", rev = "05c93905c57a70f4177a59281dd096ddcaf4a3fd" }
-reqwest_client = { git = "https://github.com/zed-industries/zed", rev = "05c93905c57a70f4177a59281dd096ddcaf4a3fd" }
-http_client = { git = "https://github.com/zed-industries/zed", rev = "05c93905c57a70f4177a59281dd096ddcaf4a3fd" }
+gpui = { git = "https://github.com/zed-industries/gpui", rev = "dae5f99965b8da7f845223060411f6ad9058de72" }
+gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "dae5f99965b8da7f845223060411f6ad9058de72" }
+gpui_renderer_wgpu = { git = "https://github.com/zed-industries/gpui", rev = "dae5f99965b8da7f845223060411f6ad9058de72" }
+http_client = { package = "gpui_http_client", version = "=0.3.0" }
+reqwest_client = { git = "https://github.com/zed-industries/zed", rev = "653d9b9fb1201edc55902db5996e190e260f720c" }
 windows = "0.62"
 raw-window-handle = { version = "0.6", features = ["std"] }
 serde = { version = "1", features = ["derive"] }
@@ -44,6 +44,10 @@ same-file = "1"
 strsim = "0.11"
 tempfile = "3"
 url = "2.5"
+
+# Zed의 reqwest_client와 GPUI가 서로 다른 커밋의 HttpClient 트레이트를 쓰지 않도록 한다.
+[patch."https://github.com/zed-industries/gpui"]
+gpui_http_client = "=0.3.0"
 
 [workspace.lints.clippy]
 undocumented_unsafe_blocks = "warn"

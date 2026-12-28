@@ -51,7 +51,7 @@ windows = { workspace = true, features = ["Win32_UI_WindowsAndMessaging"] }
 # 게임 없는 UI 스크린샷(`tests/ui_shots.rs`)의 오프스크린 렌더러와 글꼴 셰이핑.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 gpui_platform = { workspace = true, features = ["test-support"] }
-gpui_wgpu.workspace = true
+gpui_renderer_wgpu.workspace = true
 
 [[bin]]
 name = "exile-gpui"

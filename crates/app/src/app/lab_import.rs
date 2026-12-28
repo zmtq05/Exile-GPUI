@@ -431,7 +431,7 @@ pub(super) mod tests {
         >,
     ) -> Vec<MenuInput> {
         let dir = tempfile::tempdir().unwrap();
-        let executor = BackgroundExecutor::new(Arc::new(gpui::TestDispatcher::new(21)));
+        let app = gpui::TestAppContext::builder().with_seed(21).build();
         let (tx, rx) = async_channel::unbounded();
         let files = Arc::new(LabFiles::new(dir.path()));
         files.set_import_token(1);
@@ -445,7 +445,7 @@ pub(super) mod tests {
         };
         let mut observations = [Some(sequence), None].into_iter();
         futures::executor::block_on(job.watch(
-            &executor,
+            app.background_executor(),
             None,
             || observations.next().unwrap(),
             read_image,

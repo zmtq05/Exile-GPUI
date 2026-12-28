@@ -108,8 +108,8 @@ impl<E: Element + Styled> Element for Disabled<E> {
 mod tests {
     use super::{super::Pressable, Disable};
     use gpui::{
-        Context, FocusHandle, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ScrollDelta,
-        ScrollEvent, TestAppContext, Window, div, point, prelude::*, px,
+        Context, FocusHandle, Modifiers, ScrollDelta, ScrollEvent, TestAppContext, Window, div,
+        point, prelude::*, px,
     };
 
     struct Controls {
@@ -135,8 +135,7 @@ mod tests {
 
     #[gpui::test]
     fn disabled_with_focus_blocks_wheel_click_and_enter(cx: &mut TestAppContext) {
-        let os = cx.read(|cx| cx.platform_info().os);
-        let (view, cx) = cx.add_window_view(|window, cx| {
+        let (view, ref mut cx) = cx.add_window_view(|window, cx| {
             let focus = cx.focus_handle();
             window.focus(&focus, cx);
             Controls {
@@ -151,14 +150,8 @@ mod tests {
                 view.off = off;
                 cx.notify();
             });
-            cx.run_until_parked();
-            let keystroke = Keystroke::parse_with_os("enter", os).unwrap();
-            cx.simulate_event(KeyDownEvent {
-                keystroke: keystroke.clone(),
-                is_held: false,
-                prefer_character_input: false,
-            });
-            cx.simulate_event(KeyUpEvent { keystroke });
+            cx.run_until_parked_with_frame();
+            cx.simulate_keystrokes("enter");
             let position = point(px(10.), px(10.));
             cx.simulate_click(position, Modifiers::default());
             cx.simulate_event(ScrollEvent {

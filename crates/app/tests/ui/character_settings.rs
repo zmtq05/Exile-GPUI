@@ -128,7 +128,7 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
         debug: Default::default(),
         force_redraw: false,
     });
-    let (view, cx) =
+    let (view, ref mut cx) =
         app.add_window_view(|_, cx| CharacterSettings::new(model.clone(), settings_store(cx), cx));
     cx.simulate_resize(size(px(1060.), px(820.)));
     let events = Rc::new(RefCell::new(Vec::new()));
@@ -159,7 +159,7 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
             },
         )
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 
     let first_status = "character-slot-status-1:캐릭터 없음 | 2막";
     let read_only = "character-slot-status-2:캐릭터 없음 | 읽기 전용 | 1막";
@@ -198,7 +198,7 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
     let modifiers = Modifiers::default();
     let slot = cx.debug_bounds("character-slot-1").unwrap();
     cx.simulate_mouse_move(slot.center(), None, modifiers);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let selected = cx.debug_bounds("character-slot-selected-1").unwrap();
     assert!(selected.contains(&slot.center()));
     assert!(selected.size.width >= slot.size.width);
@@ -220,7 +220,7 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
     );
     cx.simulate_click(second_row, modifiers);
     assert_eq!(&*events.borrow(), &[2]);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("character-slot-selected-1").is_none());
     assert!(
         cx.debug_bounds("character-active-guide-name:2. 이름 없음")
@@ -235,7 +235,7 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
     assert!(cx.debug_bounds(read_only).is_some());
 
     let cells = |cx: &mut gpui::VisualTestContext| {
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         [
             "character-slot-1",
             "character-slot-character-1",
@@ -263,7 +263,7 @@ fn slot_rows_show_status_and_only_select_on_left_click() {
         model.session.reload_guide(Guide::new(Vec::new())).unwrap();
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(
         cx.debug_bounds("character-slot-status-1:캐릭터 없음")
             .is_some()
@@ -325,10 +325,10 @@ fn game_specific_pob_heading_and_guide_controls() {
             debug: Default::default(),
             force_redraw: false,
         });
-        let (_view, cx) = app
+        let (_view, mut cx) = app
             .add_window_view(|_, cx| CharacterSettings::new(model.clone(), settings_store(cx), cx));
         cx.simulate_resize(size(px(1060.), px(820.)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let section = cx.debug_bounds("character-build-section").unwrap();
         let title = match game {
             Game::Poe1 => "section-title:PoB 스킬 세트 / 트리",
@@ -415,7 +415,7 @@ fn skill_and_tree_lists_are_independent_columns() {
         }
     }
     let view = app.new(|cx| CharacterSettings::new(model.clone(), settings_store(cx), cx));
-    let (_, cx) = app.add_window_view(|_, _| Host(view.clone()));
+    let (_, mut cx) = app.add_window_view(|_, _| Host(view.clone()));
     cx.simulate_scale_factor_change(1.);
     cx.simulate_resize(size(px(1060.), px(1040.)));
     let events = Rc::new(RefCell::new(Vec::new()));
@@ -425,7 +425,7 @@ fn skill_and_tree_lists_are_independent_columns() {
             sink.borrow_mut().push(e.clone())
         })
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let set = cx.debug_bounds("character-set-8").unwrap();
     let tree = cx.debug_bounds("character-tree-8").unwrap();
     assert!(cx.debug_bounds("character-gems-summary:1/40").is_some());
@@ -471,7 +471,7 @@ fn skill_and_tree_lists_are_independent_columns() {
         window.refresh();
     });
     cx.simulate_resize(size(px(1000.), px(320.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let set = cx.debug_bounds("character-set-8").unwrap();
     assert!(set.center().y >= px(320.));
     cx.simulate_event(gpui::ScrollEvent {
@@ -479,7 +479,7 @@ fn skill_and_tree_lists_are_independent_columns() {
         delta: gpui::ScrollDelta::Pixels(point(px(0.), px(140.) - set.center().y)),
         ..Default::default()
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     for selector in ["character-set-8", "character-tree-8"] {
         let pos = cx.debug_bounds(selector).unwrap().center();
         assert!((px(0.)..px(320.)).contains(&pos.y), "{selector}: {pos:?}");
@@ -531,7 +531,7 @@ fn add_guide_and_enter_in_the_rename_input_update_the_saved_guides() {
         debug: Default::default(),
         force_redraw: false,
     });
-    let (view, cx) =
+    let (view, ref mut cx) =
         app.add_window_view(|_, cx| CharacterSettings::new(model.clone(), settings_store(cx), cx));
     cx.simulate_resize(size(px(1060.), px(820.)));
     let edits = model.clone();
@@ -564,13 +564,13 @@ fn add_guide_and_enter_in_the_rename_input_update_the_saved_guides() {
             });
         })
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let click = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
         let bounds = cx
             .debug_bounds(selector)
             .unwrap_or_else(|| panic!("{selector} is not rendered"));
         cx.simulate_click(bounds.center(), Modifiers::default());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     };
 
     click(cx, "character-add-guide");
@@ -585,7 +585,7 @@ fn add_guide_and_enter_in_the_rename_input_update_the_saved_guides() {
 
     let start_rename = |cx: &mut gpui::VisualTestContext| {
         cx.update(|window, cx| view.update(cx, |view, cx| view.start_rename(2, window, cx)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     };
     start_rename(cx);
     assert!(cx.debug_bounds("character-rename").is_some());
@@ -595,7 +595,7 @@ fn add_guide_and_enter_in_the_rename_input_update_the_saved_guides() {
     );
     cx.simulate_input("리그 시작");
     cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("character-rename").is_none());
     assert!(
         cx.debug_bounds("character-slot-name-2:2. 리그 시작")
@@ -673,11 +673,11 @@ fn pob_card_shows_title_gems_and_actions_or_full_width_paste() {
             debug: Default::default(),
             force_redraw: false,
         });
-        let (_view, cx) = app
+        let (_view, mut cx) = app
             .add_window_view(|_, cx| CharacterSettings::new(model.clone(), settings_store(cx), cx));
         cx.simulate_resize(size(px(780.), px(820.)));
-        cx.run_until_parked();
-        check(cx);
+        cx.run_until_parked_with_frame();
+        check(&mut cx);
     };
 
     // 1) PoB가 없으면 전체 폭 `+ PoB 붙여넣기` 단추 하나만 보인다.

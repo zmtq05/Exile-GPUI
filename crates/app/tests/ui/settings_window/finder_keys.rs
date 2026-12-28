@@ -30,14 +30,14 @@ fn finder_enter_after_replacing_the_query_opens_the_new_first_result() {
     assert!(o.shows("settings-finder-index:2/2"));
     let input = o
         .view
-        .read_with(o.cx, |view, _| view.rendered_text_input().unwrap().clone());
+        .read_with(&o.cx, |view, _| view.rendered_text_input().unwrap().clone());
     o.cx.update(|window, cx| {
         input.update(cx, |input, cx| {
             input.replace_text_in_range(None, "테마", window, cx);
         });
         window.dispatch_keystroke(key("enter"), cx);
     });
-    o.cx.run_until_parked();
+    o.cx.run_until_parked_with_frame();
     assert!(o.shows("settings-theme-carbon"));
     assert!(!o.shows("settings-finder-results"));
     assert!(o.changes.borrow().is_empty());
@@ -45,17 +45,17 @@ fn finder_enter_after_replacing_the_query_opens_the_new_first_result() {
 
 #[test]
 fn finder_arrows_do_not_select_while_composing() {
-    let (o, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
+    let (mut o, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
     o.cx.simulate_keystrokes("ctrl-f");
     let input = o
         .view
-        .read_with(o.cx, |view, _| view.rendered_text_input().unwrap().clone());
+        .read_with(&o.cx, |view, _| view.rendered_text_input().unwrap().clone());
     o.cx.update(|window, cx| {
         input.update(cx, |input, cx| {
             input.replace_and_mark_text_in_range(None, "맵", None, window, cx);
         });
     });
-    o.cx.run_until_parked();
+    o.cx.run_until_parked_with_frame();
     let selected = "settings-finder-current";
     let original = o.cx.debug_bounds(selected).unwrap();
     o.cx.simulate_keystrokes("down");
@@ -97,7 +97,7 @@ fn finder_arrows_keep_the_selected_row_visible_in_a_short_window() {
 
 #[test]
 fn finder_paste_before_redraw_replaces_the_queued_arrow_scroll() {
-    let (o, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
+    let (mut o, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
     let scale = o.cx.update(|window, _| window.scale_factor());
     o.cx.simulate_resize(gpui::size(gpui::px(390. / scale), gpui::px(300. / scale)));
     o.cx.simulate_keystrokes("ctrl-f");
@@ -105,7 +105,7 @@ fn finder_paste_before_redraw_replaces_the_queued_arrow_scroll() {
     o.cx.simulate_keystrokes("ctrl-a");
     let input = o
         .view
-        .read_with(o.cx, |view, _| view.rendered_text_input().unwrap().clone());
+        .read_with(&o.cx, |view, _| view.rendered_text_input().unwrap().clone());
     // 키 이벤트를 한 번 더 보내면 GPUI가 먼저 그린다. 비동기 붙여넣기가 끝난
     // 시점처럼 마지막 방향키 직후에 바로 선택한 글을 바꾼다.
     o.cx.update(|window, cx| {
@@ -116,7 +116,7 @@ fn finder_paste_before_redraw_replaces_the_queued_arrow_scroll() {
             input.replace_text_in_range(None, "단축키", window, cx);
         });
     });
-    o.cx.run_until_parked();
+    o.cx.run_until_parked_with_frame();
 
     let first =
         o.cx.debug_bounds("settings-finder-section:hotkeys")
@@ -243,7 +243,7 @@ fn finder_enter_opens_the_first_result_only_after_composition() {
     o.cx.simulate_keystrokes("ctrl-f");
     let input = o
         .view
-        .read_with(o.cx, |view, _| view.rendered_text_input().unwrap().clone());
+        .read_with(&o.cx, |view, _| view.rendered_text_input().unwrap().clone());
     o.cx.update(|window, cx| {
         input.update(cx, |input, cx| {
             input.replace_and_mark_text_in_range(None, "테마", None, window, cx);
@@ -293,7 +293,7 @@ fn finder_does_not_steal_focus_from_a_popup_or_composing_field() {
 fn finder_cancel_restores_character_draft_then_escape_blurs_and_goes_home() {
     let (mut o, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
     o.cx.simulate_resize(gpui::size(gpui::px(1060.), gpui::px(820.)));
-    o.cx.run_until_parked();
+    o.cx.run_until_parked_with_frame();
     o.click("settings-guide-tab-character");
     o.click("character-condition-알리라");
     assert!(o.shows("character-conditions-cancel"));
@@ -307,7 +307,7 @@ fn finder_cancel_restores_character_draft_then_escape_blurs_and_goes_home() {
     assert!(o.shows("character-conditions-cancel"));
     assert!(
         o.view
-            .read_with(o.cx, |view, _| view.rendered_text_input().is_none())
+            .read_with(&o.cx, |view, _| view.rendered_text_input().is_none())
     );
     o.cx.simulate_keystrokes("escape");
     assert!(o.shows("settings-font-select"));
@@ -317,7 +317,7 @@ fn finder_cancel_restores_character_draft_then_escape_blurs_and_goes_home() {
 fn finder_same_section_keeps_slot_conditions_until_leaving_the_guide() {
     let (mut o, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
     o.cx.simulate_resize(gpui::size(gpui::px(1060.), gpui::px(820.)));
-    o.cx.run_until_parked();
+    o.cx.run_until_parked_with_frame();
     o.click("settings-guide-tab-character");
     o.click("character-condition-알리라");
     assert!(o.shows("character-conditions-cancel"));
@@ -356,7 +356,7 @@ fn finder_same_section_keeps_the_slot_rename_editor() {
     assert!(o.shows("character-slot-switch"));
     assert!(o.shows("character-rename-input"));
     o.click("character-rename-input");
-    o.view.read_with(o.cx, |view, cx| {
+    o.view.read_with(&o.cx, |view, cx| {
         assert_eq!(
             view.rendered_text_input().unwrap().read(cx).text(),
             "새 가이드"
@@ -391,7 +391,7 @@ fn finder_same_section_keeps_the_new_window_row_and_delete_undo() {
 fn finder_same_section_keeps_timer_undo() {
     let (mut o, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Alarm);
     o.cx.simulate_resize(gpui::size(gpui::px(1060.), gpui::px(1000.)));
-    o.cx.run_until_parked();
+    o.cx.run_until_parked_with_frame();
     o.click("qol-delete-timer-secs-300");
     assert!(o.shows("settings-deleted:5분"));
     o.cx.simulate_keystrokes("ctrl-f");
@@ -406,14 +406,14 @@ fn finder_same_section_keeps_timer_undo() {
 fn finder_results_leave_the_page_scroll_untouched() {
     let (mut o, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapInfo);
     o.cx.simulate_resize(gpui::size(gpui::px(780.), gpui::px(680.)));
-    o.cx.run_until_parked();
+    o.cx.run_until_parked_with_frame();
     let original = o.cx.debug_bounds(MAP_MOD_PHYS).unwrap();
     o.cx.simulate_event(gpui::ScrollEvent {
         position: original.center(),
         delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-60.))),
         ..Default::default()
     });
-    o.cx.run_until_parked();
+    o.cx.run_until_parked_with_frame();
     let scrolled = o.cx.debug_bounds(MAP_MOD_PHYS).unwrap();
     assert!(scrolled.top() < original.top());
     o.cx.simulate_keystrokes("ctrl-f");
@@ -437,10 +437,10 @@ fn finder_blocks_regex_keys_while_focused_or_showing_results() {
     assert!(o.shows("settings-finder-results"));
     assert!(!o.shows("search-save"));
     o.cx.update(|window, cx| window.blur(cx));
-    o.cx.run_until_parked();
+    o.cx.run_until_parked_with_frame();
     assert!(
         o.view
-            .read_with(o.cx, |view, _| view.rendered_text_input().is_none())
+            .read_with(&o.cx, |view, _| view.rendered_text_input().is_none())
     );
     o.cx.simulate_keystrokes("alt-up enter escape");
     assert!(o.shows("search-save"));

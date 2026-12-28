@@ -26,7 +26,7 @@ use super::{
 };
 use crate::copy::feature;
 use crate::overlay::{
-    OverlayWindow, TransientPlacement, WindowTheme, gem_cut_rect, open_hidden_overlay,
+    OverlayWindow, TransientPlacement, WindowTheme, gem_cut_rect, open_hidden_overlay_with,
 };
 use crate::session::{NoticeLevel, Session};
 
@@ -645,7 +645,7 @@ impl GemCutWindow {
         self.window.surface()
     }
 
-    pub(crate) fn open(
+    pub(crate) async fn open(
         cx: &mut AsyncApp,
         view: GemCutView,
         client: PhysicalRect,
@@ -654,26 +654,23 @@ impl GemCutWindow {
         generation: u64,
         on_close: impl Fn(WindowId) + 'static,
     ) -> anyhow::Result<Self> {
-        let mut subscription = None;
-        let (window, font_size) = cx.update(|cx| {
-            let font_size = cx.global::<Theme>().font_sizes().of(OverlayKind::GemCut);
-            open_hidden_overlay(
-                cx,
-                WindowTheme::Overlay(OverlayKind::GemCut),
-                gem_cut_rect(client, font_size),
-                scale,
-                |window, cx| {
-                    let id = window.window_handle().window_id();
-                    subscription = Some(view.subscribe(id, on_close, cx));
-                    view
-                },
-            )
-            .map(|window| (window, font_size))
-        })?;
+        let font_size = cx.update(|cx| cx.global::<Theme>().font_sizes().of(OverlayKind::GemCut));
+        let (window, subscription) = open_hidden_overlay_with(
+            cx,
+            WindowTheme::Overlay(OverlayKind::GemCut),
+            gem_cut_rect(client, font_size),
+            scale,
+            move |window, cx| {
+                let id = window.window_handle().window_id();
+                let subscription = view.subscribe(id, on_close, cx);
+                (view, subscription)
+            },
+        )
+        .await?;
         let window = window.adopt(cx, WindowMode::Interactive, Some(SurfaceKind::GemCut))?;
         Ok(Self {
             window,
-            _subscription: subscription.expect("젬 세공 창 구독"),
+            _subscription: subscription,
             hook: Rc::downgrade(hook),
             font_size,
             placement: TransientPlacement::Hidden,
@@ -873,7 +870,7 @@ pub(crate) mod tests {
             let picked = Rc::new(RefCell::new(Vec::new()));
             let callback = Rc::clone(&picked);
             let mut app = test_app();
-            let (_, cx) = app.add_window_view(|_, _| GemCutView {
+            let (_, mut cx) = app.add_window_view(|_, _| GemCutView {
                 sets: vec![Set {
                     title: "세트 1".into(),
                     attribute_summary: None,
@@ -903,7 +900,7 @@ pub(crate) mod tests {
                 on_search: Box::new(move |_, pattern| callback.borrow_mut().push(pattern)),
             });
             cx.simulate_resize(size(px(360.), px(360.)));
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
 
             let mut check_click = |selector, expected: Option<&str>| {
                 let center = cx.debug_bounds(selector).unwrap().center();
@@ -958,7 +955,7 @@ pub(crate) mod tests {
         let picked = Rc::new(RefCell::new(Vec::new()));
         let callback = Rc::clone(&picked);
         let mut app = test_app();
-        let (_, cx) = app.add_window_view(|_, _| GemCutView {
+        let (_, ref mut cx) = app.add_window_view(|_, _| GemCutView {
             sets: vec![Set {
                 title: "세트 1".into(),
                 attribute_summary: None,
@@ -982,7 +979,7 @@ pub(crate) mod tests {
             on_search: Box::new(move |_, pattern| callback.borrow_mut().push(pattern)),
         });
         cx.simulate_resize(size(px(130.), px(120.)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let list = cx.debug_bounds("gem-cut-scroll").unwrap();
         let track = cx.debug_bounds("gem-cut-scrollbar").unwrap();
         let down = point(track.center().x, track.bottom() - px(1.));
@@ -1000,17 +997,17 @@ pub(crate) mod tests {
         assert!(!is_visible(cx));
 
         cx.simulate_click(down, Modifiers::default());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert!(is_visible(cx));
         assert_eq!(cx.debug_bounds("gem-cut-scrollbar").unwrap(), track);
         let target = cx.debug_bounds(last).unwrap().center();
         cx.simulate_click(target, Modifiers::default());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert_eq!(*picked.borrow(), ["^batch 24$"]);
 
         let last_at_bottom = cx.debug_bounds(last).unwrap();
         cx.simulate_click(up, Modifiers::default());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert!(cx.debug_bounds(last).unwrap().top() > last_at_bottom.top());
     }
 
@@ -1053,14 +1050,14 @@ pub(crate) mod tests {
         };
 
         let mut app = test_app();
-        let (_, cx) = app.add_window_view(|_, _| open(&state));
+        let (_, mut cx) = app.add_window_view(|_, _| open(&state));
         cx.simulate_resize(size(px(360.), px(440.)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let search = "gem-cut-search-모든 보조 젬";
         for selector in [search, "gem-cut-set-0", search] {
             let center = cx.debug_bounds(selector).unwrap().center();
             cx.simulate_click(center, Modifiers::default());
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
         }
         assert_eq!(
             *picked.borrow(),
@@ -1163,7 +1160,7 @@ pub(crate) mod tests {
         };
 
         let mut app = test_app();
-        let (_, cx) = app.add_window_view(|_, _| {
+        let (_, mut cx) = app.add_window_view(|_, _| {
             GemCutView::new(
                 &pob,
                 &state,
@@ -1176,7 +1173,7 @@ pub(crate) mod tests {
             .unwrap()
         });
         cx.simulate_resize(size(px(360.), px(440.)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert_eq!(
             (
                 cx.debug_bounds("필터로 젬이 모두 숨겨졌습니다").is_some(),
@@ -1226,7 +1223,7 @@ pub(crate) mod tests {
         let picked = Rc::new(RefCell::new(Vec::new()));
         let callback = Rc::clone(&picked);
         let mut app = test_app();
-        let (_, cx) = app.add_window_view(|_, _| {
+        let (_, ref mut cx) = app.add_window_view(|_, _| {
             GemCutView::new(
                 &pob,
                 &SlotState {
@@ -1244,14 +1241,14 @@ pub(crate) mod tests {
             .unwrap()
         });
         cx.simulate_resize(size(px(360.), px(440.)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert!(cx.debug_bounds("gem-cut-search-화염구 묶음").is_none());
         let modifiers = Modifiers::default();
         let mismatched_click = |cx: &mut VisualTestContext, selector| {
             let center = cx.debug_bounds(selector).unwrap().center();
             cx.simulate_mouse_down(center, MouseButton::Left, modifiers);
             cx.simulate_mouse_up(center, MouseButton::Right, modifiers);
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
         };
         mismatched_click(cx, "gem-cut-search-위상 질주 묶음");
         assert!(picked.borrow().is_empty());
@@ -1281,11 +1278,11 @@ pub(crate) mod tests {
             <Skill label="B" enabled="true"><Gem nameSpec="Phase Run" gemId="Metadata/Items/Gems/SkillGemPhaseRun"/></Skill>
             </SkillSet></Skills></PathOfBuilding2>"#;
 
-    fn bound_cut<'a>(
-        app: &'a mut TestAppContext,
+    fn bound_cut(
+        app: &mut TestAppContext,
         raw: &str,
         picked: &Rc<RefCell<Vec<String>>>,
-    ) -> (Entity<SessionModel>, u64, &'a mut VisualTestContext) {
+    ) -> (Entity<SessionModel>, u64, VisualTestContext) {
         use crate::{session::Session, slots::SlotBank, ui::DebugState};
         use exile_core::{
             guide::Guide,
@@ -1354,7 +1351,7 @@ pub(crate) mod tests {
             view
         });
         cx.simulate_resize(size(px(380.), px(440.)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         (model, generation, cx)
     }
 
@@ -1363,7 +1360,7 @@ pub(crate) mod tests {
             .debug_bounds(selector)
             .unwrap_or_else(|| panic!("missing {selector}"));
         cx.simulate_click(bounds.center(), Modifiers::default());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     }
 
     fn click_events(position: Point<Pixels>, click_count: usize) -> [PlatformInput; 2] {
@@ -1381,13 +1378,14 @@ pub(crate) mod tests {
         ]
     }
 
-    // simulate_click은 이벤트마다 다시 그리므로 한 프레임의 입력을 한 번에 보낸다.
+    // 같은 프레임에 들어온 입력을 모두 처리한 뒤에만 다시 그린다.
     fn dispatch(cx: &mut VisualTestContext, events: impl IntoIterator<Item = PlatformInput>) {
         cx.update(|window, cx| {
             for event in events {
                 window.dispatch_event(event, cx);
             }
         });
+        cx.run_frame();
     }
 
     fn queued_click(cx: &mut VisualTestContext, first: &'static str, second: &'static str) {
@@ -1406,7 +1404,7 @@ pub(crate) mod tests {
         ] {
             let mut app = test_app();
             let picked = Rc::new(RefCell::new(Vec::new()));
-            let (_, _, cx) = bound_cut(&mut app, SEPARATE_GEMS, &picked);
+            let (_, _, ref mut cx) = bound_cut(&mut app, SEPARATE_GEMS, &picked);
             // 필터를 끈 상태에서는 획득해도 같은 자리에서 같은 검색을 할 수 있다.
             queued_click(cx, "gem-cut-gem-화염구", selector);
             assert_eq!(picked.take(), [expected], "{selector}");
@@ -1423,7 +1421,7 @@ pub(crate) mod tests {
     fn filter_change_rejects_gem_clicks_started_on_the_old_list() {
         let mut app = test_app();
         let picked = Rc::new(RefCell::new(Vec::new()));
-        let (_, _, cx) = bound_cut(&mut app, SEPARATE_GEMS, &picked);
+        let (_, _, ref mut cx) = bound_cut(&mut app, SEPARATE_GEMS, &picked);
         click(cx, "gem-cut-gem-화염구");
         queued_click(cx, "gem-cut-eligible-gems", "gem-cut-gem-화염구");
         assert!(cx.debug_bounds("gem-cut-gem-화염구").is_none());
@@ -1445,7 +1443,7 @@ pub(crate) mod tests {
     fn filtered_double_click_acquires_only_the_first_gem() {
         let mut app = test_app();
         let picked = Rc::new(RefCell::new(Vec::new()));
-        let (model, _, cx) = bound_cut(&mut app, LINKED_GEMS, &picked);
+        let (model, _, ref mut cx) = bound_cut(&mut app, LINKED_GEMS, &picked);
         click(cx, "gem-cut-eligible-gems");
         let position = cx.debug_bounds("gem-cut-gem-화염구").unwrap().center();
         dispatch(cx, click_events(position, 1));
@@ -1469,7 +1467,7 @@ pub(crate) mod tests {
     fn unconfirmed_cut_can_show_all_and_search_without_editing_the_slot() {
         let mut app = test_app();
         let picked = Rc::new(RefCell::new(Vec::new()));
-        let (model, _, cx) = bound_cut(&mut app, LINKED_GEMS, &picked);
+        let (model, _, ref mut cx) = bound_cut(&mut app, LINKED_GEMS, &picked);
         click(cx, "gem-cut-eligible-gems");
         click(cx, "gem-cut-gem-화염구");
         click(cx, "gem-cut-gem-위상 질주");
@@ -1492,12 +1490,12 @@ pub(crate) mod tests {
     #[test]
     fn reopening_filtered_cut_before_confirmation_shows_the_previous_characters_gems() {
         let mut app = test_app();
-        let (model, _, cx) = bound_cut(&mut app, LINKED_GEMS, &Rc::default());
+        let (model, _, ref mut cx) = bound_cut(&mut app, LINKED_GEMS, &Rc::default());
         click(cx, "gem-cut-eligible-gems");
         click(cx, "gem-cut-gem-화염구");
         assert!(cx.debug_bounds("gem-cut-gem-화염구").is_none());
         model.update(cx, |model, _| model.session.pause_guide());
-        let (_, cx) = app.add_window_view(|_, cx| {
+        let (_, mut cx) = app.add_window_view(|_, cx| {
             let session = &model.read(cx).session;
             GemCutView::new(
                 session.active_pob().unwrap(),
@@ -1511,7 +1509,7 @@ pub(crate) mod tests {
             .unwrap()
         });
         cx.simulate_resize(size(px(380.), px(440.)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert!(cx.debug_bounds("gem-cut-gem-화염구").is_some());
     }
 
@@ -1528,7 +1526,7 @@ pub(crate) mod tests {
     fn check_stale_cut(confirm: bool) {
         use exile_core::log::LogEvent;
         let mut app = test_app();
-        let (model, _, cx) = bound_cut(&mut app, LINKED_GEMS, &Rc::default());
+        let (model, _, ref mut cx) = bound_cut(&mut app, LINKED_GEMS, &Rc::default());
         click(cx, "gem-cut-gem-화염구");
         let event = if confirm {
             model.update(cx, |model, _| {
@@ -1567,9 +1565,9 @@ pub(crate) mod tests {
         let popup = GemCutWindow::test_popup(&mut app, view, PLACEMENT_CLIENT, move |_| {
             requested.set(true)
         });
-        let cx = VisualTestContext::from_window(popup.test_handle(), &app).into_mut();
+        let cx = &mut VisualTestContext::from_window(popup.test_handle(), &app);
         cx.simulate_resize(size(px(380.), px(440.)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         model.update(cx, |model, cx| {
             model.session.apply_log(&event, 1);
             assert!(!model.session.character_unconfirmed());
@@ -1584,7 +1582,7 @@ pub(crate) mod tests {
     fn consecutive_acquired_clicks_keep_the_same_cut_view_and_refresh_search() {
         let mut app = test_app();
         let picked = Rc::new(RefCell::new(Vec::new()));
-        let (model, generation, cx) = bound_cut(&mut app, LINKED_GEMS, &picked);
+        let (model, generation, ref mut cx) = bound_cut(&mut app, LINKED_GEMS, &picked);
         click(cx, "gem-cut-eligible-gems");
         click(cx, "gem-cut-gem-화염구");
         click(cx, "gem-cut-search-모든 스킬 젬");
@@ -1606,7 +1604,7 @@ pub(crate) mod tests {
             (GemKind::Support, EMPTY, FILTERED),
             (GemKind::Skill, FILTERED, EMPTY),
         ] {
-            let (_, cx) = app.add_window_view(|_, cx| {
+            let (_, ref mut cx) = app.add_window_view(|_, cx| {
                 let session = &model.read(cx).session;
                 let mut view = GemCutView::new(
                     session.active_pob().unwrap(),
@@ -1622,7 +1620,7 @@ pub(crate) mod tests {
                 view
             });
             cx.simulate_resize(size(px(380.), px(440.)));
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
             assert!(cx.debug_bounds(expected).is_some());
             assert!(cx.debug_bounds(absent).is_none());
             if kind == GemKind::Skill {
@@ -1653,7 +1651,7 @@ pub(crate) mod tests {
         }
 
         app.update(|cx| model.update(cx, |model, _| model.session.select_slot(1).unwrap()));
-        let (_, cx) = app.add_window_view(|_, cx| {
+        let (_, ref mut cx) = app.add_window_view(|_, cx| {
             let session = &model.read(cx).session;
             let mut view = GemCutView::new(
                 session.active_pob().unwrap(),
@@ -1669,7 +1667,7 @@ pub(crate) mod tests {
             view
         });
         cx.simulate_resize(size(px(380.), px(440.)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let generation = cx.read(|cx| model.read(cx).session.view_generation());
         // 안내 글은 누르는 것이 아니고, 아래 버튼이 필터를 끈다.
         click(cx, FILTERED);
@@ -1761,7 +1759,7 @@ pub(crate) mod tests {
             );
             let pob = exile_core::pob::parse(&raw, &pack).unwrap();
             let mut app = test_app();
-            let (_, cx) = app.add_window_view(|_, _| {
+            let (_, mut cx) = app.add_window_view(|_, _| {
                 GemCutView::new(
                     &pob,
                     &SlotState {
@@ -1777,7 +1775,7 @@ pub(crate) mod tests {
                 .unwrap()
             });
             cx.simulate_resize(size(px(380.), px(440.)));
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
             assert!(cx.debug_bounds(selector).is_some());
         }
     }
@@ -1787,7 +1785,7 @@ pub(crate) mod tests {
         let mut app = test_app();
         let closed = Rc::new(std::cell::Cell::new(false));
         let flag = Rc::clone(&closed);
-        let (view, cx) = app.add_window_view(|_, _| GemCutView {
+        let (view, mut cx) = app.add_window_view(|_, _| GemCutView {
             sets: vec![],
             selected: 0,
             list_revision: 0,
@@ -1808,7 +1806,7 @@ pub(crate) mod tests {
             })
         });
         cx.simulate_resize(size(px(360.), px(300.)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let close = cx
             .debug_bounds("gem-cut-close")
             .expect("GemCutView must render gem-cut-close");

@@ -13,7 +13,6 @@ use exile_core::{
     settings::OverlayKind,
     timer::format_time,
 };
-use exile_platform::window::WindowMode;
 use gpui::{
     App, AsyncApp, ClickEvent, Context, Div, EventEmitter, FontWeight, MouseButton, Render,
     ScrollHandle, ScrollStrategy, SharedString, Stateful, Subscription, UniformListScrollHandle,
@@ -25,9 +24,7 @@ use super::{
     widgets::{self, ButtonKind, HoldButton, HoldConfirm, HoldOwner, OverlayMessage, single_line},
 };
 use crate::copy::{action, feature};
-use crate::overlay::{
-    OverlayWindow, TransientPlacement, WindowTheme, adopt_overlay, open_hidden_overlay,
-};
+use crate::overlay::{OverlayWindow, TransientPlacement, open_subscribed};
 use crate::session::NoticeLevel;
 
 /// 바닥줄의 단추 사이에 잘리지 않고 들어가야 하는 글.
@@ -1517,7 +1514,7 @@ impl MapTrackerWindow {
         self.window.surface()
     }
 
-    pub fn open(
+    pub async fn open(
         cx: &mut AsyncApp,
         view: MapTrackerView,
         client: PhysicalRect,
@@ -1525,47 +1522,27 @@ impl MapTrackerWindow {
         generation: u64,
         on_event: impl Fn(WindowId, MapTrackerEvent) + 'static,
     ) -> anyhow::Result<Self> {
-        let size = Rc::new(TrackerSize::default());
-        let mut subscription = None;
-        let opened = cx.update(|cx| {
-            let rect = panel_rect(
-                client,
-                cx.global::<Theme>()
-                    .font_sizes()
-                    .of(OverlayKind::MapTracker),
-            );
-            size.resize(rect);
-            open_hidden_overlay(
-                cx,
-                WindowTheme::Overlay(OverlayKind::MapTracker),
-                rect,
-                scale,
-                |window, cx| {
-                    let id = window.window_handle().window_id();
-                    subscription = Some(
-                        cx.subscribe(&cx.entity(), move |_, _, event: &MapTrackerEvent, _| {
-                            on_event(id, event.clone())
-                        }),
-                    );
-                    MapTrackerView::observe_display(cx);
-                    MapTrackerView {
-                        size: size.clone(),
-                        ..view
-                    }
-                },
-            )
-        })?;
-        if let Err(error) = adopt_overlay(
-            opened.hwnd(),
-            WindowMode::Interactive,
-            Some(SurfaceKind::MapTracker),
-        ) {
-            opened.close(cx);
-            return Err(error);
-        }
+        let size = Rc::clone(&view.size);
+        let (window, subscription, _) = open_subscribed(
+            cx,
+            OverlayKind::MapTracker,
+            SurfaceKind::MapTracker,
+            scale,
+            |font| {
+                let rect = panel_rect(client, font);
+                size.resize(rect);
+                rect
+            },
+            move |cx| {
+                MapTrackerView::observe_display(cx);
+                view
+            },
+            move |id, event: &MapTrackerEvent| on_event(id, event.clone()),
+        )
+        .await?;
         Ok(Self {
-            window: opened,
-            subscription,
+            window,
+            subscription: Some(subscription),
             placement: TransientPlacement::Hidden,
             generation,
             size,
@@ -1577,7 +1554,7 @@ impl MapTrackerWindow {
         Self {
             window: OverlayWindow::test_window(
                 app,
-                WindowTheme::Overlay(OverlayKind::MapTracker),
+                crate::overlay::WindowTheme::Overlay(OverlayKind::MapTracker),
                 MapTrackerView::new(MapTrackerSnapshot::default()),
             ),
             subscription: None,

@@ -9,7 +9,7 @@ use exile_core::{
     state::{PobRaw, SlotState, load_or_default},
 };
 use exile_platform::hook::TextKey;
-use gpui::{Modifiers, TestAppContext, VisualContext as _, VisualTestContext};
+use gpui::{Modifiers, TestAppContext, VisualTestContext, WindowContext as _};
 use std::{cell::Cell, rc::Rc, time::Duration};
 
 const CLIENT: PhysicalRect = PhysicalRect {
@@ -234,12 +234,12 @@ fn tray_quit_warns_before_discarding_a_map_note() {
     let settings = OpenSettings::test_open(&mut app, c.settings_store.clone(), c.model.clone());
     let handle = settings.handle();
     c.settings_door.open = Some((1, settings));
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.simulate_resize(gpui::size(gpui::px(1000.), gpui::px(1100.)));
     handle
         .update(cx, |view, window, cx| view.show_map_notes(window, cx))
         .unwrap();
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let input = cx.debug_bounds("settings-map-note-input").unwrap().center();
     cx.simulate_click(input, Modifiers::default());
     cx.simulate_input("초안");
@@ -251,24 +251,37 @@ fn tray_quit_warns_before_discarding_a_map_note() {
             cx
         )
     );
-    assert!(!c.handle_tray_command(&mut app.to_async(), TrayCommand::Quit));
-    cx.run_until_parked();
+    assert!(
+        !app.foreground_executor()
+            .block_on(c.handle_tray_command(&mut app.to_async(), TrayCommand::Quit))
+    );
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("settings-close-warning").is_some());
     cx.simulate_keystrokes("ctrl-a backspace");
     cx.run_until_parked();
-    assert!(c.handle_tray_command(&mut app.to_async(), TrayCommand::Quit));
+    assert!(
+        app.foreground_executor()
+            .block_on(c.handle_tray_command(&mut app.to_async(), TrayCommand::Quit))
+    );
 
     assert!(c.allow_game_switch(&mut app.to_async()));
     cx.simulate_input("남은 초안");
     cx.run_until_parked();
-    assert!(!c.handle_tray_command(&mut app.to_async(), TrayCommand::Quit));
+    assert!(
+        !app.foreground_executor()
+            .block_on(c.handle_tray_command(&mut app.to_async(), TrayCommand::Quit))
+    );
+    cx.run_until_parked_with_frame();
     let toggle = cx
         .debug_bounds("settings-map_tracker-enabled")
         .unwrap()
         .center();
     cx.simulate_click(toggle, Modifiers::default());
     cx.run_until_parked();
-    assert!(c.handle_tray_command(&mut app.to_async(), TrayCommand::Quit));
+    assert!(
+        app.foreground_executor()
+            .block_on(c.handle_tray_command(&mut app.to_async(), TrayCommand::Quit))
+    );
     assert!(
         crate::ui::settings_window::SettingsWindow::allow_external_restart(
             &c.settings_store,
@@ -413,7 +426,7 @@ fn expanded_notes_return_with_the_guide_after_focus_loss_past_timeout() {
     let mut c = coordinator(&mut app);
     c.attached = Some(attached());
     let mut visual = VisualTestContext::from_window(c.guide_window, &app);
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     let toggle = visual.debug_bounds("pob-notes-toggle").unwrap().center();
     visual.simulate_click(toggle, Modifiers::default());
     visual.run_until_parked();

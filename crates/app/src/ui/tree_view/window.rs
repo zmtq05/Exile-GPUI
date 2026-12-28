@@ -16,9 +16,9 @@ use super::{
     view::{TreeHeaderView, TreeView},
 };
 use crate::overlay::{
-    OverlayWindow, WindowTheme, adopt_overlay, open_hidden_overlay, place_overlay_and_measure,
-    tree_drag_rect, tree_header_height, tree_header_rect, tree_physical_scale,
-    tree_rect_for_anchor, tree_rect_for_size, tree_window_size,
+    OverlayWindow, WindowTheme, adopt_overlay, open_hidden_overlay, open_hidden_overlay_with,
+    place_overlay_and_measure, tree_drag_rect, tree_header_height, tree_header_rect,
+    tree_physical_scale, tree_rect_for_anchor, tree_rect_for_size, tree_window_size,
 };
 
 pub(super) struct Drag {
@@ -129,7 +129,7 @@ impl TreeWindow {
         }
     }
 
-    pub(super) fn open(
+    pub(super) async fn open(
         cx: &mut AsyncApp,
         view: TreeView,
         target: &TreeTarget<'_>,
@@ -140,33 +140,26 @@ impl TreeWindow {
         let phys_scale = tree_physical_scale(target.client.height, target.tree_scale);
         let size = tree_window_size(bounds, phys_scale);
         let rect = tree_rect_for_size(target.client, target.saved, size);
-        let opened = cx.update(|cx| {
-            open_hidden_overlay(cx, WindowTheme::Global, rect, target.scale, |_, _| view)
-        })?;
-        let header = opened
-            .handle()
-            .update(cx, |tree, window, cx| {
-                (
-                    cx.entity(),
-                    TreeHeaderView::content_width(tree, window, cx, target.scale),
-                )
+        let scale = target.scale;
+        let (opened, (tree, header_width)) =
+            open_hidden_overlay_with(cx, WindowTheme::Global, rect, scale, move |window, cx| {
+                let width = TreeHeaderView::content_width(&view, window, cx, scale);
+                (view, (cx.entity(), width))
             })
-            .and_then(|(tree, width)| {
-                let rect = tree_header_rect(target.client, width, target.font_size);
-                cx.update(|cx| {
-                    open_hidden_overlay(cx, WindowTheme::Global, rect, target.scale, |_, _| {
-                        TreeHeaderView { tree }
-                    })
-                })
-                .map(|header| (header, width, rect))
-            });
-        let (header, header_width, header_rect) = match header {
-            Ok(header) => header,
-            Err(error) => {
-                opened.close(cx);
-                return Err(error);
-            }
-        };
+            .await?;
+        let header_rect = tree_header_rect(target.client, header_width, target.font_size);
+        let header =
+            match open_hidden_overlay(cx, WindowTheme::Global, header_rect, scale, move |_, _| {
+                TreeHeaderView { tree }
+            })
+            .await
+            {
+                Ok(header) => header,
+                Err(error) => {
+                    opened.close(cx);
+                    return Err(error);
+                }
+            };
         let mut tree = Self {
             window: opened,
             header,

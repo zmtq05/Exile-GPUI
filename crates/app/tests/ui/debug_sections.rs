@@ -718,7 +718,7 @@ fn panel_height_fits_the_content_and_stops_growing_at_twenty_inputs() {
     });
     let heights = Rc::new(RefCell::new(Vec::new()));
     let sink = heights.clone();
-    let (_, cx) = app.add_window_view(|_, cx| {
+    let (_, ref mut cx) = app.add_window_view(|_, cx| {
         cx.subscribe(&cx.entity(), move |_, _, event: &DebugPanelEvent, _| {
             let DebugPanelEvent::ContentHeight(height) = *event;
             sink.borrow_mut().push(height);
@@ -728,7 +728,7 @@ fn panel_height_fits_the_content_and_stops_growing_at_twenty_inputs() {
     });
     cx.simulate_scale_factor_change(1.5);
     cx.simulate_resize(size(px(640.), px(20.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let empty = *heights.borrow().last().expect("내용 높이를 알린다");
     assert!(empty > 60, "세 묶음과 표 머리글은 보인다: {empty}");
     let value_left = [
@@ -746,7 +746,7 @@ fn panel_height_fits_the_content_and_stops_growing_at_twenty_inputs() {
             }
             cx.notify();
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     };
     push(cx, 10);
     let ten = *heights.borrow().last().unwrap();

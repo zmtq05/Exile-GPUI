@@ -18,9 +18,7 @@ use super::{
     windows::Attached,
 };
 use crate::{
-    overlay::{
-        OverlayWindow, WindowTheme, adopt_overlay, open_hidden_overlay, place_overlay_and_measure,
-    },
+    overlay::{OverlayWindow, WindowTheme, open_hidden_overlay_with, place_overlay_and_measure},
     ui::{
         menu_widget::{MenuWidget, WidgetActive, WidgetEvent, WidgetModules},
         theme::Theme,
@@ -51,7 +49,7 @@ impl OpenMenuWidget {
         self.window.surface()
     }
 
-    pub(super) fn open(
+    pub(super) async fn open(
         cx: &mut AsyncApp,
         current: &Attached,
         generation: u64,
@@ -65,52 +63,38 @@ impl OpenMenuWidget {
             .context("빠른 메뉴용 훅이 없습니다")?;
         let monitor = window::monitor_rect(current.game.hwnd)?;
         let cursor = cursor_physical().unwrap_or_else(|| current.rect.center());
-        let mut subscription = None;
-        let (window, rect) = cx.update(|cx| {
-            let (width, height) = MenuWidget::physical_size(
-                cx.global::<Theme>().font_sizes().of(OverlayKind::ItemMenu),
-            );
-            let rect = clamp_into(
-                PhysicalRect {
-                    x: cursor.x.saturating_sub((width / 2) as i32),
-                    y: cursor.y.saturating_sub((height / 2) as i32),
-                    width,
-                    height,
-                },
-                monitor,
-            );
-            let window = open_hidden_overlay(
-                cx,
-                WindowTheme::Overlay(OverlayKind::ItemMenu),
-                rect,
-                current.scale,
-                |window, cx| {
-                    let window = window.window_handle().window_id();
-                    subscription = Some(cx.subscribe(
-                        &cx.entity(),
-                        move |_, _, &WidgetEvent(command), _| {
-                            let _ = tx.try_send(MenuInput::Overlay(OverlayInput::Widget(
-                                window, command,
-                            )));
-                        },
-                    ));
-                    MenuWidget::new(modules, active)
-                },
-            )?;
-            Ok::<_, anyhow::Error>((window, rect))
-        })?;
-        if let Err(error) = adopt_overlay(
-            window.hwnd(),
-            WindowMode::Interactive,
-            Some(SurfaceKind::MenuWidget),
-        ) {
-            window.close(cx);
-            return Err(error);
-        }
+        let font_size = cx.update(|cx| cx.global::<Theme>().font_sizes().of(OverlayKind::ItemMenu));
+        let (width, height) = MenuWidget::physical_size(font_size);
+        let rect = clamp_into(
+            PhysicalRect {
+                x: cursor.x.saturating_sub((width / 2) as i32),
+                y: cursor.y.saturating_sub((height / 2) as i32),
+                width,
+                height,
+            },
+            monitor,
+        );
+        let (window, subscription) = open_hidden_overlay_with(
+            cx,
+            WindowTheme::Overlay(OverlayKind::ItemMenu),
+            rect,
+            current.scale,
+            move |window, cx| {
+                let window = window.window_handle().window_id();
+                let subscription =
+                    cx.subscribe(&cx.entity(), move |_, _, &WidgetEvent(command), _| {
+                        let _ =
+                            tx.try_send(MenuInput::Overlay(OverlayInput::Widget(window, command)));
+                    });
+                (MenuWidget::new(modules, active), subscription)
+            },
+        )
+        .await?;
+        let window = window.adopt(cx, WindowMode::Interactive, Some(SurfaceKind::MenuWidget))?;
         hook.prepare_escape_menu(window.handle().window_id().as_u64());
         Ok(Self {
             window,
-            _subscription: subscription.expect("빠른 메뉴 구독"),
+            _subscription: subscription,
             rect,
             placed: None,
             generation,

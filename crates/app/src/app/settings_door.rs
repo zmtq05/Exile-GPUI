@@ -30,7 +30,7 @@ use crate::{
 
 pub(super) trait SettingsHost {
     type Window;
-    fn open(
+    async fn open(
         &mut self,
         id: u64,
         section: SettingsSection,
@@ -76,7 +76,7 @@ impl<W> SettingsDoor<W> {
         self.open.is_some()
     }
 
-    pub(super) fn open(
+    pub(super) async fn open(
         &mut self,
         host: &mut impl SettingsHost<Window = W>,
         section: SettingsSection,
@@ -88,7 +88,7 @@ impl<W> SettingsDoor<W> {
             }
         } else {
             self.last_id += 1;
-            let (window, section) = host.open(self.last_id, section)?;
+            let (window, section) = host.open(self.last_id, section).await?;
             self.last_section = section;
             self.open = Some((self.last_id, window));
         }
@@ -103,11 +103,11 @@ impl<W> SettingsDoor<W> {
         self.finish_close(host, id, false);
     }
 
-    pub(super) fn toggle(&mut self, host: &mut impl SettingsHost<Window = W>) -> Result<()> {
+    pub(super) async fn toggle(&mut self, host: &mut impl SettingsHost<Window = W>) -> Result<()> {
         if self.is_open(host) {
             self.request_close(host)
         } else {
-            self.open(host, self.last_section())
+            self.open(host, self.last_section()).await
         }
     }
 
@@ -180,24 +180,21 @@ impl OpenSettings {
         settings: Entity<SettingsStore>,
         model: Entity<SessionModel>,
     ) -> Self {
-        let window = app
-            .update(|cx| {
-                OverlayWindow::open_test_window(
+        let window = OverlayWindow::open_test_window(
+            app,
+            crate::overlay::WindowTheme::Global,
+            |window, cx| {
+                SettingsWindow::new(
+                    settings,
+                    model,
+                    vec![],
+                    SettingsSection::General,
+                    window,
                     cx,
-                    crate::overlay::WindowTheme::Global,
-                    |window, cx| {
-                        SettingsWindow::new(
-                            settings,
-                            model,
-                            vec![],
-                            SettingsSection::General,
-                            window,
-                            cx,
-                        )
-                    },
                 )
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         Self {
             character: window
                 .handle()
@@ -233,31 +230,37 @@ pub(super) struct NativeSettings<'a> {
 impl SettingsHost for NativeSettings<'_> {
     type Window = OpenSettings;
 
-    fn open(
+    async fn open(
         &mut self,
         id: u64,
         section: SettingsSection,
     ) -> Result<(OpenSettings, Rc<Cell<SettingsSection>>)> {
         let (work, scale) = window::settings_work_area(self.game.map(|game| game.hwnd))?;
         let close_requested = Rc::new(Cell::new(false));
-        let (open, character, events, section, font_size) = self.cx.update(|cx| -> Result<_> {
-            let font_size = self.settings.read(cx).live().ui.font_size;
-            let rect = settings_rect(work, SettingsWindow::content_size(font_size), None);
+        let font_size = self
+            .settings
+            .read_with(self.cx, |store, _| store.live().ui.font_size);
+        let rect = settings_rect(work, SettingsWindow::content_size(font_size), None);
+        let settings = self.settings.clone();
+        let model = self.model.clone();
+        let presets = self.presets.clone();
+        let qol = self.qol.clone();
+        let open = open_settings_window(self.cx, rect, scale, move |window, cx| {
             let fonts = cx.text_system().all_font_names();
-            let open = open_settings_window(cx, rect, scale, |window, cx| {
-                SettingsWindow::new(
-                    self.settings.clone(),
-                    self.model.clone(),
-                    fonts,
-                    section,
-                    window,
-                    cx,
-                )
-                .with_presets(self.presets.clone(), cx)
-                .with_qol(self.qol.clone(), window, cx)
+            SettingsWindow::new(settings, model, fonts, section, window, cx)
+                .with_presets(presets, cx)
+                .with_qol(qol, window, cx)
                 .with_game_config(exile_platform::instance::documents_dir, cx)
-            })?;
-            let view = open.handle().update(cx, |_, _, cx| cx.entity())?;
+        })
+        .await?;
+        let view = match open.handle().update(self.cx, |_, _, cx| cx.entity()) {
+            Ok(view) => view,
+            Err(error) => {
+                open.close(self.cx);
+                return Err(error);
+            }
+        };
+        let (character, events, section) = self.cx.update(|cx| {
             let events = cx.subscribe(
                 &view,
                 settings_events(self.tx.clone(), id, close_requested.clone()),
@@ -282,8 +285,8 @@ impl SettingsHost for NativeSettings<'_> {
                     view.set_error(result.err().map(|n| n.text), cx)
                 });
             });
-            Ok((open, character, [events, edits], section, font_size))
-        })?;
+            (character, [events, edits], section)
+        });
         let hwnd = open.hwnd();
         let handle = open.handle();
         if let Err(error) =

@@ -31,11 +31,11 @@ fn ko(pack: &DataPack, id: &str) -> String {
     pack.names.gems[&GemId::from(id)].ko.clone()
 }
 
-fn open(app: &mut TestAppContext, view: GemLinksView, height: f32) -> &mut VisualTestContext {
+fn open(app: &mut TestAppContext, view: GemLinksView, height: f32) -> VisualTestContext {
     app.update(|cx| cx.set_global(Theme::new(theme::FONT_FAMILY.into(), &Default::default())));
     let (_, cx) = app.add_window_view(|_, _| view);
     cx.simulate_resize(size(px(400.), px(height)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx
 }
 
@@ -95,7 +95,7 @@ fn wheel(cx: &mut VisualTestContext, selector: &'static str, delta: ScrollDelta)
         delta,
         ..Default::default()
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 fn lines(y: f32) -> ScrollDelta {
@@ -125,7 +125,7 @@ fn transfigured_gem_has_its_own_row_beside_the_base_gem() {
         assert_eq!(sets[0].groups.len(), 2);
         assert!(sets[0].groups.iter().all(|group| group.gems[0].target));
         let mut app = TestAppContext::single();
-        let cx = open(
+        let cx = &mut open(
             &mut app,
             GemLinksView::new(&pack, &target, sets).with_width(400),
             600.,
@@ -143,7 +143,7 @@ fn boots_tree_keeps_pob_order_and_indents_only_supports() {
     assert_eq!(sets[0].groups.len(), 1);
 
     let mut app = TestAppContext::single();
-    let cx = open(
+    let mut cx = open(
         &mut app,
         GemLinksView::new(&pack, &target, sets).with_width(400),
         600.,
@@ -153,7 +153,7 @@ fn boots_tree_keeps_pob_order_and_indents_only_supports() {
     assert!(cx.debug_bounds("gem-links-scrollbar").is_none());
 
     let rows = [ORB_OF_STORMS, POWER_CHARGE, ARCANE_SURGE, FLAME_DASH]
-        .map(|id| gem_row(cx, &ko(&pack, id)));
+        .map(|id| gem_row(&mut cx, &ko(&pack, id)));
     assert!(rows.windows(2).all(|pair| pair[0].top() < pair[1].top()));
     let [orb, power, surge, dash] = rows;
     assert_eq!(orb.left(), dash.left());
@@ -178,7 +178,7 @@ fn headings_keep_only_the_written_label_and_single_set_omits_tabs() {
     )];
     let target = LinkTarget::Cut(ARCANE_SURGE.into());
     let mut app = TestAppContext::single();
-    let cx = open(
+    let cx = &mut open(
         &mut app,
         GemLinksView::new(&pack, &target, sets).with_width(400),
         600.,
@@ -208,7 +208,7 @@ fn tabs_show_one_set_and_switch_on_click() {
     let seen = view.seen();
     assert_eq!(seen.get(), 5);
     let mut app = TestAppContext::single();
-    let cx = open(&mut app, view, 600.);
+    let cx = &mut open(&mut app, view, 600.);
 
     let tabs = [0, 1, 2].map(|index| {
         cx.debug_bounds(format!("gem-links-set-{index}").leak())
@@ -221,12 +221,12 @@ fn tabs_show_one_set_and_switch_on_click() {
     assert_eq!(visible(cx, &pack), [false, true, false]);
 
     cx.simulate_click(tabs[2].center(), Modifiers::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(visible(cx, &pack), [false, false, true]);
     assert_eq!(seen.get(), 7);
 
     cx.simulate_click(tabs[0].center(), Modifiers::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(visible(cx, &pack), [true, false, false]);
     assert_eq!(seen.get(), 2);
 }
@@ -238,7 +238,7 @@ fn wheel_over_tabs_steps_sets_and_clamps_at_the_ends() {
     let view = GemLinksView::new(&pack, &target, three_sets()).with_width(400);
     let seen = view.seen();
     let mut app = TestAppContext::single();
-    let cx = open(&mut app, view, 600.);
+    let cx = &mut open(&mut app, view, 600.);
     assert_eq!(visible(cx, &pack), [true, false, false]);
 
     wheel(cx, "gem-links-sets", lines(1.));
@@ -275,7 +275,7 @@ fn body_wheel_scrolls_only_the_selected_set_and_tab_switch_resets_it() {
     ];
     let target = LinkTarget::Cut(ARCANE_SURGE.into());
     let mut app = TestAppContext::single();
-    let cx = open(
+    let cx = &mut open(
         &mut app,
         GemLinksView::new(&pack, &target, sets)
             .with_width(400)
@@ -297,7 +297,7 @@ fn body_wheel_scrolls_only_the_selected_set_and_tab_switch_resets_it() {
 
     let short = cx.debug_bounds("gem-links-set-1").unwrap();
     cx.simulate_click(short.center(), Modifiers::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("gem-links-group-묶음 0").is_none());
     let dash = gem_row(cx, &ko(&pack, FLAME_DASH));
     assert!(dash.top() >= tabs.bottom(), "{dash:?}");
@@ -306,7 +306,7 @@ fn body_wheel_scrolls_only_the_selected_set_and_tab_switch_resets_it() {
 
     let long = cx.debug_bounds("gem-links-set-0").unwrap();
     cx.simulate_click(long.center(), Modifiers::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(cx.debug_bounds("gem-links-group-묶음 0").unwrap(), heading);
 }
 
@@ -323,7 +323,7 @@ fn without_max_height_the_body_is_not_scrollable() {
         .collect();
     let target = LinkTarget::Cut(ARCANE_SURGE.into());
     let mut app = TestAppContext::single();
-    let cx = open(
+    let mut cx = open(
         &mut app,
         GemLinksView::new(&pack, &target, vec![set(0, "세트", groups)]).with_width(400),
         2400.,
@@ -362,12 +362,12 @@ fn step_set_moves_one_set_clamps_and_resets_body_scroll() {
     let seen = view.seen();
     let mut app = TestAppContext::single();
     app.update(|cx| cx.set_global(Theme::new(theme::FONT_FAMILY.into(), &Default::default())));
-    let (view, cx) = app.add_window_view(|_, _| view);
+    let (view, ref mut cx) = app.add_window_view(|_, _| view);
     cx.simulate_resize(size(px(400.), px(300.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let step = |cx: &mut VisualTestContext, delta: isize| {
         view.update(cx, |view, cx| view.step_set(delta, cx));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     };
     let heading = cx.debug_bounds("gem-links-group-묶음 0").unwrap();
 
@@ -401,7 +401,7 @@ fn ctrl_wheel_over_tabs_keeps_the_selected_set() {
     let view = GemLinksView::new(&pack, &target, three_sets()).with_width(400);
     let seen = view.seen();
     let mut app = TestAppContext::single();
-    let cx = open(&mut app, view, 600.);
+    let cx = &mut open(&mut app, view, 600.);
     let position = cx.debug_bounds("gem-links-sets").unwrap().center();
     cx.simulate_event(ScrollEvent {
         position,
@@ -409,7 +409,7 @@ fn ctrl_wheel_over_tabs_keeps_the_selected_set() {
         modifiers: Modifiers::control(),
         ..Default::default()
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(visible(cx, &pack), [true, false, false]);
     assert_eq!(seen.get(), 2);
 
@@ -443,11 +443,11 @@ fn max_height_shrinks_and_grows_at_a_fixed_width_and_keeps_the_last_row_reachabl
         .with_max_height(600);
     let mut app = TestAppContext::single();
     app.update(|cx| cx.set_global(Theme::new(theme::FONT_FAMILY.into(), &Default::default())));
-    let (view, cx) = app.add_window_view(|_, _| view);
+    let (view, ref mut cx) = app.add_window_view(|_, _| view);
     let fit = |cx: &mut VisualTestContext, height: f32| {
         view.update(cx, |view, cx| view.set_max_height(Some(height as u32), cx));
         cx.simulate_resize(size(px(400.), px(height)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         for _ in 0..20 {
             wheel(cx, "gem-links-scroll", lines(-10.));
         }
@@ -482,7 +482,7 @@ fn gems_above_the_character_level_show_their_required_level() {
     };
 
     let mut app = TestAppContext::single();
-    let cx = open(
+    let mut cx = open(
         &mut app,
         GemLinksView::new(&pack, &target, sets())
             .with_width(400)
@@ -493,7 +493,7 @@ fn gems_above_the_character_level_show_their_required_level() {
     assert!(cx.debug_bounds("gem-links-required-5").is_none());
 
     let mut app = TestAppContext::single();
-    let cx = open(
+    let mut cx = open(
         &mut app,
         GemLinksView::new(&pack, &target, sets()).with_width(400),
         600.,
@@ -549,7 +549,7 @@ fn each_gem_starts_with_a_dot_in_its_color() {
     }
     let (target, sets) = boots(&pack);
     let mut app = TestAppContext::single();
-    let cx = open(
+    let cx = &mut open(
         &mut app,
         GemLinksView::new(&pack, &target, sets).with_width(400),
         600.,
@@ -574,7 +574,7 @@ fn one_line_joins_every_gem_of_a_group() {
     let pack = pack();
     let (target, sets) = boots(&pack);
     let mut app = TestAppContext::single();
-    let cx = open(
+    let cx = &mut open(
         &mut app,
         GemLinksView::new(&pack, &target, sets).with_width(400),
         600.,
@@ -631,7 +631,7 @@ fn lines_do_not_cross_groups_and_a_lone_gem_has_none() {
     )];
     let target = LinkTarget::Cut(ARCANE_SURGE.into());
     let mut app = TestAppContext::single();
-    let cx = open(
+    let cx = &mut open(
         &mut app,
         GemLinksView::new(&pack, &target, sets).with_width(400),
         600.,
@@ -648,7 +648,7 @@ fn the_searched_gem_is_filled_without_a_green_bar() {
     let pack = pack();
     let (target, sets) = boots(&pack);
     let mut app = TestAppContext::single();
-    let cx = open(
+    let cx = &mut open(
         &mut app,
         GemLinksView::new(&pack, &target, sets).with_width(400),
         600.,
@@ -670,13 +670,13 @@ fn a_line_separates_the_set_tabs_from_the_gems() {
     let pack = pack();
     let target = LinkTarget::Cut(ARCANE_SURGE.into());
     let mut app = TestAppContext::single();
-    let cx = open(
+    let mut cx = open(
         &mut app,
         GemLinksView::new(&pack, &target, three_sets()).with_width(400),
         600.,
     );
     let tabs = cx.debug_bounds("gem-links-sets").unwrap();
-    assert!(quads_at(cx, tabs).iter().any(
+    assert!(quads_at(&mut cx, tabs).iter().any(
         |&(_, border)| border == gpui::Hsla::from(theme::Palette::of(Default::default()).line)
     ));
 }

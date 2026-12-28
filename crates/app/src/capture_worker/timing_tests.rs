@@ -20,6 +20,18 @@ impl log::Log for Recorder {
 
 #[test]
 fn only_opted_in_omni_jobs_emit_anonymous_stage_times() {
+    // GPUI 시험 실행기도 프로세스 전역 로거를 설치한다.
+    const CHILD: &str = "EXILE_TEST_CAPTURE_LOG";
+    if std::env::var_os(CHILD).is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", thread::current().name().unwrap()])
+            .env(CHILD, "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+
     struct Source(usize);
     impl CaptureSource for Source {
         fn capture(&mut self, rect: PhysicalRect) -> Result<Image, String> {

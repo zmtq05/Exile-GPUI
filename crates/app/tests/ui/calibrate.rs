@@ -247,7 +247,7 @@ mod view {
     #[test]
     fn controls_show_the_target_and_save_only_with_a_region() {
         let mut app = test_app();
-        let (view, cx) = app.add_window_view(|_, _| CalibrateView::default());
+        let (view, ref mut cx) = app.add_window_view(|_, _| CalibrateView::default());
         let events = Rc::new(RefCell::new(Vec::new()));
         let received = events.clone();
         let _subscription = cx.update(|_, app| {
@@ -262,7 +262,7 @@ mod view {
             .map(|n| (n % 251 + 1) as u8)
             .collect::<Vec<_>>();
         show_image(&view, cx, Image::new(64, 48, source.clone()).unwrap());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert_eq!(
             view.read_with(cx, |view, _| view.target_name().to_owned()),
             "상인"
@@ -278,7 +278,7 @@ mod view {
         cx.simulate_mouse_down(at(8., 8.), MouseButton::Left, Modifiers::default());
         cx.simulate_mouse_move(at(30., 30.), MouseButton::Left, Modifiers::default());
         cx.simulate_mouse_up(at(48., 48.), MouseButton::Left, Modifiers::default());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let (rect, template) = view.read_with(cx, |view, _| {
             let state = view.state.as_ref().unwrap();
             (state.rect, state.template().unwrap())
@@ -307,7 +307,7 @@ mod view {
     #[test]
     fn controls_move_off_the_selection_and_align_the_header_buttons() {
         let mut app = test_app();
-        let (view, cx) = app.add_window_view(|_, _| CalibrateView::default());
+        let (view, ref mut cx) = app.add_window_view(|_, _| CalibrateView::default());
         cx.simulate_scale_factor_change(1.);
         cx.simulate_resize(gpui::size(px(640.), px(480.)));
         show_image(
@@ -315,12 +315,12 @@ mod view {
             cx,
             Image::new(640, 480, vec![0; 640 * 480 * 4]).unwrap(),
         );
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let original = cx.debug_bounds("calibrate-controls").unwrap();
         let modifiers = Modifiers::default();
         cx.simulate_mouse_down(point(px(320.), px(140.)), MouseButton::Left, modifiers);
         cx.simulate_mouse_move(point(px(635.), px(8.)), MouseButton::Left, modifiers);
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
 
         let selection = cx.debug_bounds("calibrate-selection").unwrap();
         assert!(original.intersects(&selection));
@@ -334,24 +334,26 @@ mod view {
         };
         assert_controls_clear(cx);
         cx.simulate_mouse_up(point(px(635.), px(8.)), MouseButton::Left, modifiers);
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert_controls_clear(cx);
     }
 
     #[test]
     fn dragging_outside_the_window_updates_and_finishes_the_selection() {
         let mut app = test_app();
-        let (view, cx) = app.add_window_view(|_, _| CalibrateView::default());
+        let (view, ref mut cx) = app.add_window_view(|_, _| CalibrateView::default());
         show_image(&view, cx, Image::new(64, 48, vec![0; 64 * 48 * 4]).unwrap());
         cx.simulate_resize(gpui::size(px(240.), px(160.)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let scale = cx.update(|window, _| window.scale_factor());
         let at = |x: f32, y: f32| point(px(x / scale), px(y / scale));
         let outside = point(px(300.), px(200.));
         cx.simulate_mouse_down(at(8., 8.), MouseButton::Left, Modifiers::default());
         cx.simulate_mouse_move(at(30., 30.), MouseButton::Left, Modifiers::default());
+        cx.run_frame();
         let preview = cx.debug_bounds("calibrate-selection").unwrap();
         cx.simulate_mouse_move(outside, MouseButton::Left, Modifiers::default());
+        cx.run_frame();
         let selected = PhysicalRect {
             x: 8,
             y: 8,
@@ -378,10 +380,10 @@ mod view {
     #[test]
     fn releasing_outside_the_window_commits_clamped_selection() {
         let mut app = test_app();
-        let (view, cx) = app.add_window_view(|_, _| CalibrateView::default());
+        let (view, ref mut cx) = app.add_window_view(|_, _| CalibrateView::default());
         show_image(&view, cx, Image::new(64, 48, vec![0; 64 * 48 * 4]).unwrap());
         cx.simulate_resize(gpui::size(px(240.), px(160.)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let scale = cx.update(|window, _| window.scale_factor());
         let at = |x: f32, y: f32| point(px(x / scale), px(y / scale));
         cx.simulate_mouse_down(at(8., 8.), MouseButton::Left, Modifiers::default());
@@ -413,12 +415,12 @@ mod view {
     #[test]
     fn the_screen_is_dimmed_outside_the_region_and_the_region_gets_an_accent_frame() {
         let mut app = test_app();
-        let (view, cx) = app.add_window_view(|_, _| CalibrateView::default());
+        let (view, ref mut cx) = app.add_window_view(|_, _| CalibrateView::default());
         let source = (0..64 * 48 * 4)
             .map(|n| (n % 251 + 1) as u8)
             .collect::<Vec<_>>();
         show_image(&view, cx, Image::new(64, 48, source).unwrap());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let scale = cx.update(|window, _| window.scale_factor());
         let logical = |rect: PhysicalRect| {
             [
@@ -453,7 +455,7 @@ mod view {
         let at = |x: f32, y: f32| point(px(x / scale), px(y / scale));
         cx.simulate_mouse_down(at(8., 8.), MouseButton::Left, Modifiers::default());
         cx.simulate_mouse_move(at(40., 30.), MouseButton::Left, Modifiers::default());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let check = |cx: &mut gpui::VisualTestContext, selected: PhysicalRect| {
             let expected = outside_mask(image, Some(selected));
             assert_eq!(expected.len(), 4);
@@ -482,7 +484,7 @@ mod view {
         check(cx, dragging);
         cx.simulate_mouse_move(at(50., 44.), MouseButton::Left, Modifiers::default());
         cx.simulate_mouse_up(at(50., 44.), MouseButton::Left, Modifiers::default());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         check(
             cx,
             PhysicalRect {

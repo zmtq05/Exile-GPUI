@@ -158,7 +158,7 @@ impl Coordinator {
         })
     }
 
-    pub(super) fn handle_paste_outcome(&mut self, cx: &mut AsyncApp, outcome: PasteOutcome) {
+    pub(super) async fn handle_paste_outcome(&mut self, cx: &mut AsyncApp, outcome: PasteOutcome) {
         if self.model.read_with(cx, |model, _| {
             self.paste_state
                 .completed_vendor_search(&outcome, &model.session)
@@ -192,6 +192,7 @@ impl Coordinator {
                 current.scale,
                 &self.acquire_input,
             )
+            .await
             .map_err(acquire_popup_open_failed)
             {
                 Ok(window) => self.overlays.acquire = Some(window),

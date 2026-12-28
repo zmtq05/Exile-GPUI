@@ -6,7 +6,7 @@ fn align_hotkey_rows_show_individual_keycaps() {
         "[hotkeys]\nguide_next = '`'\ntoggle_guide = 'Ctrl+Shift+Q'\nguide_hint = ''\n",
         SettingsSection::Guide,
     );
-    let cx = opened.cx;
+    let mut cx = opened.cx;
     let [height, gap] = cx
         .update(|window, cx| [20., 4.].map(|n| cx.global::<Theme>().px(n, window.scale_factor())));
     let combo = cx.debug_bounds("settings-keycaps:Ctrl+Shift+Q").unwrap();
@@ -27,6 +27,7 @@ fn align_hotkey_rows_show_individual_keycaps() {
     let unset = cx.debug_bounds("settings-key-hint:단축키 지정").unwrap();
     assert_eq!(unset.right(), single.right());
     cx.simulate_mouse_move(q.center(), None, Modifiers::default());
+    cx.run_until_parked_with_frame();
     assert_eq!(
         cx.debug_bounds("settings-keycaps:Ctrl+Shift+Q"),
         Some(combo)
@@ -351,7 +352,7 @@ fn record_modified_capslock(opened: &mut Opened) {
             ..Default::default()
         },
     ));
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     assert!(opened.shows("settings-recording-conflict:이전 단계"));
 }
 
@@ -381,6 +382,7 @@ fn align_clicking_the_shortcut_label_starts_recording() {
     let mut label = opened.cx.debug_bounds("settings-omni").unwrap().center();
     label.x = app.left() + gpui::px(28.);
     opened.cx.simulate_click(label, Modifiers::default());
+    opened.cx.run_until_parked_with_frame();
     assert!(opened.shows("settings-recording"));
     opened.cx.simulate_keystrokes("f8");
     assert!(opened.shows("settings-omni-value:F8"));
@@ -389,7 +391,7 @@ fn align_clicking_the_shortcut_label_starts_recording() {
 #[test]
 fn align_hold_view_hint_sits_by_the_label_above_the_chips() {
     let (opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::General);
-    let cx = opened.cx;
+    let mut cx = opened.cx;
     let card = cx.debug_bounds("settings-hold-view-card").unwrap();
     let hint = cx
         .debug_bounds("settings-key-hint:누르는 동안 표시")
@@ -659,7 +661,7 @@ fn restoring_hotkeys_cancels_recording_and_saves_the_defaults() {
 #[test]
 fn executable_rows_are_indented_and_hover_only_on_the_drag_area() {
     let (opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
-    let cx = opened.cx;
+    let mut cx = opened.cx;
     let group = cx
         .debug_bounds("settings-finder-target:GameExeNames")
         .unwrap();
@@ -670,7 +672,7 @@ fn executable_rows_are_indented_and_hover_only_on_the_drag_area() {
     assert_eq!(input.left(), name.left());
     for (target, highlighted) in [(name, true), (delete, false), (input, false)] {
         cx.simulate_mouse_move(target.center(), None, Modifiers::default());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         cx.update(|window, cx| {
             let hover = gpui::Background::from(cx.global::<Theme>().colors.settings_control_hover);
             let center = name.center().scale(window.scale_factor());
@@ -715,11 +717,11 @@ fn enter_in_the_executable_input_adds_it_like_the_add_button() {
     opened.click("settings-game_exe_names");
     opened.cx.simulate_input("  ");
     opened.cx.simulate_keystrokes("enter");
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     assert!(!opened.shows("settings-game_exe_names-1"));
     opened.cx.simulate_input("second.exe");
     opened.cx.simulate_keystrokes("enter");
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     assert!(opened.shows("settings-game_exe_names-1"));
     assert!(opened.shows(EXE_ADD_DISABLED));
 }
@@ -743,7 +745,7 @@ fn deleting_the_last_executable_is_not_saved_and_revert_clears_the_add_input() {
     assert!(opened.shows(EXE_ADD_DISABLED));
     assert!(!opened.shows("settings-apply-band"));
     let input = settings_edit_input(&mut opened, SettingKey::GameExeNames);
-    assert!(input.read_with(opened.cx, |input, _| input.text().is_empty()));
+    assert!(input.read_with(&opened.cx, |input, _| input.text().is_empty()));
 }
 
 #[test]
@@ -763,16 +765,16 @@ fn executable_list_deletes_and_allows_drag_during_composition() {
             input.replace_and_mark_text_in_range(Some(9..9), "명", None, window, cx);
         });
     });
-    opened.cx.run_until_parked();
-    assert!(input.read_with(opened.cx, |input, _| input.is_composing()));
+    opened.cx.run_until_parked_with_frame();
+    assert!(input.read_with(&opened.cx, |input, _| input.is_composing()));
     opened.click("settings-game_exe_names-0-delete");
-    assert!(!input.read_with(opened.cx, |input, _| input.is_composing()));
+    assert!(!input.read_with(&opened.cx, |input, _| input.is_composing()));
     opened.click("settings-undo");
-    input.update_in(opened.cx, |input, window, cx| {
+    input.update_in(&mut opened.cx, |input, window, cx| {
         input.replace_and_mark_text_in_range(None, "칭", None, window, cx);
     });
     opened.drag("settings-game_exe_names-1", "settings-game_exe_names-0");
-    input.read_with(opened.cx, |input, _| {
+    input.read_with(&opened.cx, |input, _| {
         assert!(!input.is_composing());
         assert_eq!(input.text(), "draft.exe명칭");
     });
@@ -805,7 +807,7 @@ fn hotkey_restore_ignores_non_left_clicks_during_composition() {
     assert!(opened.shows("settings-chat-group-1-cmd-0:/afk test"));
     assert_eq!(std::fs::read_to_string(path).unwrap(), source);
     opened.open_section("hotkeys");
-    input.update_in(opened.cx, |input, window, cx| {
+    input.update_in(&mut opened.cx, |input, window, cx| {
         input.replace_and_mark_text_in_range(None, "명", None, window, cx);
     });
     activate(&mut opened);
@@ -816,7 +818,7 @@ fn hotkey_restore_ignores_non_left_clicks_during_composition() {
     );
     hold_open_menu(&mut opened, HOTKEY_RESET, 500);
     assert!(opened.shows("settings-hotkeys-reset-disabled"));
-    input.read_with(opened.cx, |input, _| {
+    input.read_with(&opened.cx, |input, _| {
         assert!(!input.is_composing());
         assert_eq!(input.text(), "명");
     });
@@ -837,7 +839,7 @@ fn chat_macro_rows_label_the_short_press_and_the_menu_entries() {
 fn right_release_during_left_drag_keeps_chat_command_order() {
     let (mut opened, _dir, path) =
         open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::ChatMacros);
-    let cx = &mut *opened.cx;
+    let cx = &mut opened.cx;
     let start = cx
         .debug_bounds("settings-chat-group-0-cmd-1:/guild")
         .unwrap()
@@ -853,7 +855,7 @@ fn right_release_during_left_drag_keeps_chat_command_order() {
     cx.simulate_mouse_down(end, MouseButton::Right, modifiers);
     cx.simulate_mouse_up(end, MouseButton::Right, modifiers);
     cx.simulate_mouse_up(gpui::Point::default(), MouseButton::Left, modifiers);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(opened.shows("settings-chat-group-0-cmd-0:/hideout"));
     let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(
@@ -865,7 +867,7 @@ fn right_release_during_left_drag_keeps_chat_command_order() {
 #[test]
 fn chat_commands_are_nested_and_drag_regions_highlight_independently() {
     let (opened, _dir, _) = open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::ChatMacros);
-    let cx = opened.cx;
+    let mut cx = opened.cx;
     let name = cx.debug_bounds("settings-chat-group-0-name").unwrap();
     let heading = cx.debug_bounds("settings-chat-group-0-heading").unwrap();
     let command = cx
@@ -875,7 +877,7 @@ fn chat_commands_are_nested_and_drag_regions_highlight_independently() {
     assert!(command.left() > name.left() && input.left() > name.left());
     for target in [heading, command, name, input] {
         cx.simulate_mouse_move(target.center(), None, Modifiers::default());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         cx.update(|window, cx| {
             let hover = gpui::Background::from(cx.global::<Theme>().colors.settings_control_hover);
             for region in [heading, command] {
@@ -899,6 +901,7 @@ fn moving_a_command_or_a_group_saves_the_new_order() {
     opened
         .cx
         .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(1400.)));
+    opened.cx.run_until_parked_with_frame();
     opened.drag(
         "settings-chat-group-0-cmd-1:/guild",
         "settings-chat-group-0-cmd-2:/heist",
@@ -930,6 +933,7 @@ fn a_chat_group_can_be_added_named_keyed_filled_and_deleted() {
     opened
         .cx
         .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(1400.)));
+    opened.cx.run_until_parked_with_frame();
     let add = opened.cx.debug_bounds("settings-chat-group-add").unwrap();
     let card = opened.cx.debug_bounds("settings-chat-group-1").unwrap();
     assert_eq!((add.left(), add.right()), (card.left(), card.right()));
@@ -959,7 +963,6 @@ fn a_chat_group_can_be_added_named_keyed_filled_and_deleted() {
 
 fn delete_group(opened: &mut Opened, name: &'static str) {
     right_click(opened, name);
-    opened.cx.run_until_parked();
     opened.click("settings-menu-delete-hold");
     assert!(
         opened.shows("settings-menu"),
@@ -991,7 +994,6 @@ fn a_deleted_command_follows_its_place_and_its_group() {
     opened.settle();
     opened.drag(moved, "settings-chat-group-0-cmd-0:/hideout");
     right_click(&mut opened, "settings-chat-group-0-name");
-    opened.cx.run_until_parked();
     opened.click("settings-menu-move-down");
     assert!(opened.shows("settings-deleted:/guild"));
     opened.click("settings-undo");
@@ -1015,6 +1017,7 @@ fn chat_group_add_stops_at_nine_groups() {
     opened
         .cx
         .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(2400.)));
+    opened.cx.run_until_parked_with_frame();
     for _ in 0..9 {
         opened.click("settings-chat-group-add");
     }
@@ -1041,7 +1044,7 @@ fn travel_commands_keep_their_pack_icons() {
         cx.set_global(icons);
         window.refresh();
     });
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     assert!(opened.shows("settings-chat-group-0-cmd-0-icon"));
     assert!(opened.shows("settings-chat-group-0-cmd-1-icon"));
     assert!(!opened.shows("settings-chat-group-1-cmd-0-icon"));
@@ -1084,7 +1087,7 @@ fn enter_in_the_custom_macro_input_adds_the_command() {
     opened.click(CMD_INPUT);
     opened.cx.simulate_input("  /oos  ");
     opened.cx.simulate_keystrokes("enter");
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     assert!(opened.shows("settings-chat-group-1-cmd-2:/oos"));
     assert!(opened.shows("settings-chat-group-1-cmd-value:"));
 }
@@ -1099,6 +1102,7 @@ fn custom_macro_add_is_disabled_for_blank_drafts_and_at_nine_commands() {
     opened
         .cx
         .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(1400.)));
+    opened.cx.run_until_parked_with_frame();
     const ADD_DISABLED: &str = "settings-chat-group-1-cmd-add-disabled";
     assert!(opened.shows(ADD_DISABLED));
     assert!(!opened.shows("settings-chat-group-1-cmd-error"));
@@ -1207,7 +1211,7 @@ fn hotkey_controls_and_numeric_steppers_require_a_left_click_during_composition(
             opened.click("settings-guide-tab-general");
         }
         assert_settings_button_guards(&mut opened, selector, &input, |opened| {
-            input.read_with(opened.cx, |input, _| {
+            input.read_with(&opened.cx, |input, _| {
                 assert!(!input.is_composing());
                 assert_eq!(input.text(), "100");
             });
@@ -1309,7 +1313,7 @@ fn app_keys_come_first_on_the_hotkeys_page_and_are_on_home() {
 
 #[test]
 fn debug_keys_come_after_every_feature_and_hold_times_on_the_hotkeys_page() {
-    let (opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Hotkeys);
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Hotkeys);
     let mut top = |selector: &'static str| opened.cx.debug_bounds(selector).unwrap().top();
     let order = [
         "settings-hotkeys-app",
@@ -1353,7 +1357,7 @@ fn omni_key_list_unfolds_and_leads_to_the_feature_that_is_off() {
     opened
         .cx
         .simulate_resize(gpui::size(gpui::px(1200.), gpui::px(1800.)));
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     opened.click("settings-omni-guide-long-stash");
     assert!(opened.shows("settings-stash_ninja-enabled"));
 
@@ -1366,7 +1370,7 @@ fn expand_omni_guide(opened: &mut Opened) {
     opened
         .cx
         .simulate_resize(gpui::size(gpui::px(1200.), gpui::px(1800.)));
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     opened.click("settings-omni-guide:false");
 }
 
@@ -1413,10 +1417,10 @@ fn omni_key_list_reads_the_saved_tree_and_betrayal_calibration() {
     );
     let saved = SearchStrings::parse(&path.with_file_name("search_strings.toml"), "").unwrap();
     let view = opened.view.clone();
-    view.update(opened.cx, |view, cx| {
+    view.update(&mut opened.cx, |view, cx| {
         view.update_search_calibration(&saved, &templates, true, true, Some(&context), cx)
     });
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     assert!(!opened.shows(tree));
     assert!(opened.shows(betrayal));
     assert!(opened.shows("settings-omni-guide-short-regex:대상 없음"));
@@ -1447,10 +1451,10 @@ fn omni_regex_warns_only_when_an_enabled_list_needs_calibration() {
     let mut saved = SearchStrings::parse(&path, source).unwrap();
     let templates = TemplateCache::default();
     let refresh = |opened: &mut Opened, saved: &SearchStrings| {
-        opened.view.update(opened.cx, |view, cx| {
+        opened.view.update(&mut opened.cx, |view, cx| {
             view.update_search_calibration(saved, &templates, true, true, None, cx)
         });
-        opened.cx.run_until_parked();
+        opened.cx.run_until_parked_with_frame();
     };
     refresh(&mut opened, &saved);
     assert!(opened.shows(empty));
@@ -1541,7 +1545,7 @@ fn opening_hint_wraps_the_chord_and_its_hold_steps_inside_a_narrow_window() {
     opened
         .cx
         .simulate_resize(gpui::size(gpui::px(390.), gpui::px(580.)));
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     let hint = opened.cx.debug_bounds(
         "settings-how-to-open:여는 방법: 보관함 고정 칸의 아이템 위에서 Ctrl+Shift+` 누른 뒤 Ctrl+Shift만 바로 떼고 ` 길게"
     ).unwrap();
@@ -1622,7 +1626,7 @@ fn a_click_outside_a_recording_key_box_only_cancels() {
 fn recording_in_place_moves_no_other_row() {
     let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
     let rows = |opened: &mut Opened| {
-        opened.cx.run_until_parked();
+        opened.cx.run_until_parked_with_frame();
         [
             "settings-guide_prev",
             "settings-toggle_guide",
@@ -1758,6 +1762,7 @@ fn external_group_reorder_cancels_pending_hotkey_recording() {
             opened
                 .cx
                 .simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+            opened.cx.run_until_parked_with_frame();
             if !release_after_save {
                 assert!(opened.shows("settings-recording"));
                 opened.settle();
@@ -1795,10 +1800,7 @@ fn the_keyboard_reaches_a_key_box_and_its_clear_button() {
     );
     let press = |opened: &mut Opened, stroke: &'static str| {
         opened.cx.simulate_keystrokes(stroke);
-        opened.cx.simulate_event(gpui::KeyUpEvent {
-            keystroke: key(stroke),
-        });
-        opened.cx.run_until_parked();
+        opened.cx.run_until_parked_with_frame();
     };
     let clear_focused = |opened: &mut Opened| {
         let clear = opened

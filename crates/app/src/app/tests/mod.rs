@@ -205,7 +205,11 @@ struct VanishedSettings(Vec<u64>);
 impl SettingsHost for VanishedSettings {
     type Window = u64;
 
-    fn open(&mut self, _: u64, _: SettingsSection) -> Result<(u64, Rc<Cell<SettingsSection>>)> {
+    async fn open(
+        &mut self,
+        _: u64,
+        _: SettingsSection,
+    ) -> Result<(u64, Rc<Cell<SettingsSection>>)> {
         unreachable!("the vanished window was not opened by the test")
     }
 
@@ -294,7 +298,7 @@ struct RecordingSettings(Vec<String>, Option<RequestSettingsClose>);
 impl SettingsHost for RecordingSettings {
     type Window = (u64, Rc<Cell<SettingsSection>>);
 
-    fn open(
+    async fn open(
         &mut self,
         id: u64,
         section: SettingsSection,

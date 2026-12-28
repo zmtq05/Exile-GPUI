@@ -473,13 +473,13 @@ mod tests {
         let center = cx.debug_bounds(label).unwrap().center();
         cx.simulate_mouse_down(center, button, Modifiers::default());
         cx.simulate_mouse_up(center, button, Modifiers::default());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     }
 
     #[test]
     fn left_click_runs_primary_immediately() {
         let mut app = test_app();
-        let (view, cx) = app.add_window_view(|_, _| {
+        let (view, ref mut cx) = app.add_window_view(|_, _| {
             MenuWidget::new(WidgetModules::default(), WidgetActive::default())
         });
         for label in [
@@ -518,7 +518,7 @@ mod tests {
             notepad: true,
             ..WidgetActive::default()
         };
-        let (_view, cx) = app.add_window_view(|_, _| MenuWidget::new(modules, active));
+        let (_view, mut cx) = app.add_window_view(|_, _| MenuWidget::new(modules, active));
         for selector in [
             "menu-on-액트 가이드",
             "menu-on-맵 기록",
@@ -541,7 +541,7 @@ mod tests {
     #[test]
     fn right_click_pins_submenu_and_left_click_runs_its_command() {
         let mut app = test_app();
-        let (view, cx) = app.add_window_view(|_, _| {
+        let (view, ref mut cx) = app.add_window_view(|_, _| {
             MenuWidget::new(WidgetModules::default(), WidgetActive::default())
         });
         let (commands, _subscription) = track_commands(&view, cx);
@@ -564,7 +564,7 @@ mod tests {
     fn tiles_follow_the_enabled_features_in_grid_order() {
         for (notepad, alarm) in [(true, true), (true, false), (false, true)] {
             let mut app = test_app();
-            let (_view, cx) = app.add_window_view(|_, _| {
+            let (_view, ref mut cx) = app.add_window_view(|_, _| {
                 MenuWidget::new(
                     WidgetModules {
                         guide: true,
@@ -604,7 +604,7 @@ mod tests {
     fn note_tiles_run_their_own_commands() {
         for (label, quick) in [("스티커 메모", false), ("빠른 메모", true)] {
             let mut app = test_app();
-            let (view, cx) = app.add_window_view(|_, _| {
+            let (view, ref mut cx) = app.add_window_view(|_, _| {
                 MenuWidget::new(
                     WidgetModules {
                         notepad: true,
@@ -630,7 +630,7 @@ mod tests {
     #[test]
     fn either_button_on_pinned_parent_returns_to_main_grid() {
         let mut app = test_app();
-        let (view, cx) = app.add_window_view(|_, _| {
+        let (view, ref mut cx) = app.add_window_view(|_, _| {
             MenuWidget::new(WidgetModules::default(), WidgetActive::default())
         });
         let (commands, _subscription) = track_commands(&view, cx);
@@ -648,15 +648,15 @@ mod tests {
     fn left_hold_release_picks_a_submenu_command_or_dismisses() {
         for pick in [true, false] {
             let mut app = test_app();
-            let (view, cx) = app.add_window_view(|_, _| {
+            let (view, ref mut cx) = app.add_window_view(|_, _| {
                 MenuWidget::new(WidgetModules::default(), WidgetActive::default())
             });
             let (commands, _subscription) = track_commands(&view, cx);
             let center = cx.debug_bounds("설정").unwrap().center();
             let mods = Modifiers::default();
             cx.simulate_mouse_down(center, MouseButton::Left, mods);
-            cx.executor().advance_clock(HOLD_TIME);
-            cx.run_until_parked();
+            cx.advance_clock(HOLD_TIME);
+            cx.run_until_parked_with_frame();
             cx.read(|cx| assert!(view.read(cx).selecting_submenu()));
             assert!(cx.debug_bounds("menu-label-뒤로").is_none());
             let release = if pick {

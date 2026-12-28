@@ -35,7 +35,7 @@ use crate::{
 };
 
 impl Coordinator {
-    pub(in crate::app::coordinator) fn show_map_info(
+    pub(in crate::app::coordinator) async fn show_map_info(
         &mut self,
         cx: &mut AsyncApp,
         origin: MapInfoOrigin,
@@ -88,7 +88,8 @@ impl Coordinator {
                     window_id, generation, event,
                 )));
             },
-        );
+        )
+        .await;
         match finish_map_info_open(
             opened,
             &mut self.menu_state,
@@ -333,25 +334,24 @@ impl Coordinator {
                     Ok((slot, fingerprint, view)) => {
                         let current = self.attached.as_ref().expect("연결");
                         let close_tx = self.menu_tx.clone();
-                        let opened = self.overlays.gem_links_seen.open_with(
+                        let opened = self.overlays.gem_links_seen.record_open(
                             slot,
                             fingerprint,
                             view.seen(),
-                            || {
-                                GemLinksWindow::open(
-                                    cx,
-                                    view,
-                                    &self.model,
-                                    current.rect,
-                                    current.scale,
-                                    cursor,
-                                    move |window| {
-                                        let _ = close_tx.try_send(MenuInput::Overlay(
-                                            OverlayInput::GemLinksClose(window),
-                                        ));
-                                    },
-                                )
-                            },
+                            GemLinksWindow::open(
+                                cx,
+                                view,
+                                &self.model,
+                                current.rect,
+                                current.scale,
+                                cursor,
+                                move |window| {
+                                    let _ = close_tx.try_send(MenuInput::Overlay(
+                                        OverlayInput::GemLinksClose(window),
+                                    ));
+                                },
+                            )
+                            .await,
                         );
                         match opened {
                             Ok(popup) => self.overlays.gem_links = Some(popup),
@@ -391,7 +391,9 @@ impl Coordinator {
                     move || {
                         let _ = tx.try_send(MenuInput::Overlay(OverlayInput::EssenceResized));
                     },
-                ) {
+                )
+                .await
+                {
                     Ok(popup) => self.overlays.essence_table = Some(popup),
                     Err(error) => {
                         log::warn!("에센스 표 열기 실패: {error}");
@@ -491,7 +493,9 @@ impl Coordinator {
                             let _ = close_tx
                                 .try_send(MenuInput::Overlay(OverlayInput::GemCutClose(window)));
                         },
-                    ) {
+                    )
+                    .await
+                    {
                         Ok(popup) => self.overlays.gem_cut = Some(popup),
                         Err(_) => {
                             log::warn!("젬 세공 패널 열기 실패");
@@ -505,11 +509,11 @@ impl Coordinator {
             }
             MenuEffect::OpenAnoints => {
                 self.overlays.close_map_info(cx);
-                self.open_anoints(cx);
+                self.open_anoints(cx).await;
             }
             MenuEffect::AnointsStock { tier, count } => {
                 self.overlays.close_map_info(cx);
-                self.open_anoints(cx);
+                self.open_anoints(cx).await;
                 if let Some(popup) = self.overlays.anoints.as_ref() {
                     match popup.set_stock(cx, tier, count) {
                         Some(Ok(stock)) => {
@@ -535,7 +539,9 @@ impl Coordinator {
                     current,
                     self.foreground_epoch.current(),
                     self.menu_tx.clone(),
-                ) {
+                )
+                .await
+                {
                     Ok(popup) => self.overlays.item_menu = Some(popup),
                     Err(_) => {
                         log::warn!("아이템 링크 열기 실패");
@@ -547,7 +553,7 @@ impl Coordinator {
             }
             MenuEffect::MapInfo { report, links } => {
                 self.overlays.last_map_info = Some((report, links));
-                self.show_map_info(cx, MapInfoOrigin::Omni);
+                self.show_map_info(cx, MapInfoOrigin::Omni).await;
             }
             MenuEffect::GuideSelect => self
                 .slots
@@ -559,7 +565,7 @@ impl Coordinator {
                 if std::mem::take(&mut self.shown.search) {
                     window::hide(self.menu_hwnd);
                 }
-                self.open_stash(cx, &name, cursor);
+                self.open_stash(cx, &name, cursor).await;
             }
             MenuEffect::RuneNinja { id, capture } => {
                 self.paste_state.clear();
@@ -607,11 +613,15 @@ impl Coordinator {
                     )
                 }) && let Some(ticket) = self.omni_target.mode_ticket.take()
                 {
-                    let result = self.overlays.tree.open(cx, &self.model, &target, ticket);
+                    let result = self
+                        .overlays
+                        .tree
+                        .open(cx, &self.model, &target, ticket)
+                        .await;
                     self.finish_tree_request(cx, result);
                 }
             }
-            MenuEffect::BetrayalSheet => self.toggle_betrayal_sheet(cx),
+            MenuEffect::BetrayalSheet => self.toggle_betrayal_sheet(cx).await,
             MenuEffect::Notice(notice) => self.windows.notices.push(notice),
             MenuEffect::Close | MenuEffect::None => {}
         }

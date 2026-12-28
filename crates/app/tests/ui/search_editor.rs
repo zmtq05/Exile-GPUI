@@ -22,9 +22,10 @@ use exile_core::{
     settings::{DEFAULT_SETTINGS_TOML, Settings},
 };
 use gpui::{
-    AppContext as _, Bounds, ClipboardItem, Entity, EntityInputHandler as _, FocusHandle,
-    Focusable as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, PlatformInput,
-    ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px,
+    AppContext as _, Bounds, ClipboardItem, ClipboardKind, Entity, EntityInputHandler as _,
+    FocusHandle, Focusable as _, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Platform as _, PlatformInput, ScrollDelta, ScrollEvent, TestAppContext,
+    VisualTestContext, point, px,
 };
 use tempfile::TempDir;
 
@@ -74,7 +75,7 @@ fn long_lists() -> String {
 
 struct Editor {
     view: Entity<SettingsWindow>,
-    cx: &'static mut VisualTestContext,
+    cx: VisualTestContext,
     root_focus: FocusHandle,
     path: PathBuf,
     _dir: TempDir,
@@ -124,7 +125,7 @@ impl Editor {
         });
         let settings =
             app.new(|_| SettingsStore::new(base, settings_path, path.clone(), |_| Ok(())));
-        let handle = app.add_window(move |window, cx| {
+        let (view, mut cx) = app.add_window_view(move |window, cx| {
             SettingsWindow::new(
                 settings,
                 session,
@@ -134,9 +135,7 @@ impl Editor {
                 cx,
             )
         });
-        let view = handle.root(&mut app).unwrap();
-        let cx = VisualTestContext::from_window(*handle, &app).into_mut();
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let root_focus = cx.update(|window, cx| window.focused(cx).unwrap());
         Self {
             view,
@@ -150,7 +149,7 @@ impl Editor {
     fn open_scrollable(source: &str) -> Self {
         let editor = Self::open(Some(source));
         editor.cx.simulate_resize(gpui::size(px(800.), px(235.)));
-        editor.cx.run_until_parked();
+        editor.cx.run_until_parked_with_frame();
         editor
     }
 
@@ -158,7 +157,7 @@ impl Editor {
         let bounds = self.bounds(selector);
         self.cx
             .simulate_click(bounds.center(), Modifiers::default());
-        self.cx.run_until_parked();
+        self.cx.run_until_parked_with_frame();
     }
 
     fn click_twice_before_redraw(&mut self, selector: &'static str) {
@@ -177,7 +176,7 @@ impl Editor {
                 );
             }
         });
-        self.cx.run_until_parked();
+        self.cx.run_until_parked_with_frame();
     }
 
     fn right_click(&mut self, selector: &'static str) {
@@ -187,7 +186,7 @@ impl Editor {
             .simulate_mouse_down(position, MouseButton::Right, modifiers);
         self.cx
             .simulate_mouse_up(position, MouseButton::Right, modifiers);
-        self.cx.run_until_parked();
+        self.cx.run_until_parked_with_frame();
     }
 
     fn hold_menu_delete(&mut self, millis: u64) {
@@ -196,24 +195,23 @@ impl Editor {
 
     /// 길게 누르기는 활성 창에서만 받는다.
     fn hold(&mut self, selector: &'static str, millis: u64) {
-        activate_window(self.cx);
-        self.cx.run_until_parked();
+        activate_window(&mut self.cx);
+        self.cx.run_until_parked_with_frame();
         let position = self.bounds(selector).center();
         let modifiers = Modifiers::default();
         self.cx
             .simulate_mouse_down(position, MouseButton::Left, modifiers);
         self.cx
-            .executor()
             .advance_clock(std::time::Duration::from_millis(millis));
         self.cx.run_until_parked();
         self.cx
             .simulate_mouse_up(position, MouseButton::Left, modifiers);
-        self.cx.run_until_parked();
+        self.cx.run_until_parked_with_frame();
     }
 
     fn keys(&mut self, keystrokes: &str) {
         self.cx.simulate_keystrokes(keystrokes);
-        self.cx.run_until_parked();
+        self.cx.run_until_parked_with_frame();
     }
 
     fn drag(&mut self, from: &'static str, to: &'static str) {
@@ -225,7 +223,7 @@ impl Editor {
         self.cx
             .simulate_mouse_move(end, MouseButton::Left, modifiers);
         self.cx.simulate_mouse_up(end, MouseButton::Left, modifiers);
-        self.cx.run_until_parked();
+        self.cx.run_until_parked_with_frame();
     }
 
     fn bounds(&mut self, selector: &'static str) -> Bounds<Pixels> {
@@ -241,7 +239,7 @@ impl Editor {
             delta: ScrollDelta::Pixels(point(px(0.), delta)),
             ..Default::default()
         });
-        self.cx.run_until_parked();
+        self.cx.run_until_parked_with_frame();
     }
 
     fn entries_offset(&mut self) -> Pixels {
@@ -263,27 +261,25 @@ impl Editor {
 
     fn input(&mut self, id: &str) -> Entity<TextInput> {
         self.view
-            .read_with(self.cx, |view, _| view.search_input(id).unwrap().clone())
+            .read_with(&self.cx, |view, _| view.search_input(id).unwrap().clone())
     }
 
     fn text(&mut self, id: &str) -> String {
         self.input(id)
-            .read_with(self.cx, |input, _| input.text().to_owned())
+            .read_with(&self.cx, |input, _| input.text().to_owned())
     }
 
     fn replace(&mut self, id: &'static str, value: &str) {
         self.click(id);
         self.cx.simulate_keystrokes("ctrl-a backspace");
         self.cx.simulate_input(value);
-        self.cx.run_until_parked();
+        self.cx.run_until_parked_with_frame();
     }
 
     /// 치던 글의 저장까지 끝낸다. 주석이 있는 파일의 첫 저장은 버튼을 누른다.
     fn save(&mut self) {
-        self.cx
-            .executor()
-            .advance_clock(std::time::Duration::from_millis(500));
-        self.cx.run_until_parked();
+        self.cx.advance_clock(std::time::Duration::from_millis(500));
+        self.cx.run_until_parked_with_frame();
         if self.shows("search-save") {
             self.click("search-save");
         }
@@ -295,14 +291,17 @@ impl Editor {
 
     fn refresh_calibration(&mut self, templates: &TemplateCache, context: &CaptureContext) {
         let saved = self.parsed_disk();
-        self.view.update(self.cx, |view, cx| {
+        self.view.update(&mut self.cx, |view, cx| {
             view.update_search_calibration(&saved, templates, true, true, Some(context), cx)
         });
-        self.cx.run_until_parked();
+        self.cx.run_until_parked_with_frame();
     }
 
     fn clipboard_text(&self) -> Option<String> {
-        self.cx.read_from_clipboard().and_then(|item| item.text())
+        self.cx
+            .platform()
+            .read_clipboard(ClipboardKind::Standard)
+            .and_then(|item| item.text())
     }
 
     fn root_is_focused(&mut self) -> bool {
@@ -523,7 +522,7 @@ fn page_messages_search_last_row_scrolls_above_the_band() {
     editor.click("search-add-condition");
     editor.click("search-add-condition");
     editor.cx.simulate_resize(gpui::size(px(780.), px(360.)));
-    editor.cx.run_until_parked();
+    editor.cx.run_until_parked_with_frame();
     let top = editor.bounds("settings-message-band").top();
     let position = editor.bounds("search-entry-editor").center();
     let scroll = |editor: &mut Editor, by: f32| {
@@ -532,7 +531,7 @@ fn page_messages_search_last_row_scrolls_above_the_band() {
             delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(by))),
             ..Default::default()
         });
-        editor.cx.run_until_parked();
+        editor.cx.run_until_parked_with_frame();
     };
     // 조건을 더하면 끝으로 스크롤되므로 위로 올려 끝 줄이 띠 아래에 있는 것부터 확인한다.
     scroll(&mut editor, 10000.);
@@ -609,7 +608,7 @@ fn mixed_mouse_buttons_do_not_confirm_stale_overwrite() {
     editor
         .cx
         .simulate_mouse_up(position, MouseButton::Right, modifiers);
-    editor.cx.run_until_parked();
+    editor.cx.run_until_parked_with_frame();
     assert_eq!(fs::read(&editor.path).unwrap(), external.as_bytes());
     assert!(editor.shows("search-overwrite"));
 
@@ -678,11 +677,11 @@ fn reloading_needs_a_hold_when_only_the_add_list_form_has_text() {
 #[test]
 fn advanced_calibration_summary_distinguishes_pending_and_empty_status() {
     let mut editor = Editor::open(Some(SOURCE));
-    crate::settings_window::navigation::open_section(editor.cx, "advanced");
+    crate::settings_window::navigation::open_section(&mut editor.cx, "advanced");
     assert!(editor.shows("settings-calibration-summary:정규식에서 확인"));
 
     let view = editor.view.clone();
-    view.update(editor.cx, |view, cx| {
+    view.update(&mut editor.cx, |view, cx| {
         view.update_search_calibration(
             &SearchStrings::parse(&editor.path, "").unwrap(),
             &Default::default(),
@@ -692,14 +691,14 @@ fn advanced_calibration_summary_distinguishes_pending_and_empty_status() {
             cx,
         );
     });
-    editor.cx.run_until_parked();
+    editor.cx.run_until_parked_with_frame();
     assert!(editor.shows("settings-calibration-summary:보정 대상 없음"));
 
     let saved = editor.parsed_disk();
-    view.update(editor.cx, |view, cx| {
+    view.update(&mut editor.cx, |view, cx| {
         view.update_search_calibration(&saved, &Default::default(), true, true, None, cx);
     });
-    editor.cx.run_until_parked();
+    editor.cx.run_until_parked_with_frame();
     assert!(editor.shows("settings-calibration-summary:보정 완료 0/2"));
 }
 
@@ -707,8 +706,8 @@ fn advanced_calibration_summary_distinguishes_pending_and_empty_status() {
 fn restart_apply_waits_until_search_changes_are_saved_or_reverted() {
     let mut editor = Editor::open(Some(SOURCE));
     editor.cx.simulate_resize(gpui::size(px(780.), px(620.)));
-    editor.cx.run_until_parked();
-    crate::settings_window::navigation::open_section(editor.cx, "advanced");
+    editor.cx.run_until_parked_with_frame();
+    crate::settings_window::navigation::open_section(&mut editor.cx, "advanced");
     editor.replace("settings-datapack_dir", "test-pack");
     assert!(editor.shows("settings-apply"));
     editor.click("settings-open-search-calibration");
@@ -763,9 +762,9 @@ fn reverting_unsaved_edits_needs_a_hold() {
 #[test]
 fn reverting_a_hidden_add_list_draft_unblocks_settings_apply() {
     let mut editor = Editor::open(Some(SOURCE));
-    crate::settings_window::navigation::open_section(editor.cx, "advanced");
+    crate::settings_window::navigation::open_section(&mut editor.cx, "advanced");
     editor.replace("settings-datapack_dir", "test-pack");
-    crate::settings_window::navigation::open_section(editor.cx, "search-strings");
+    crate::settings_window::navigation::open_section(&mut editor.cx, "search-strings");
     editor.click("search-add-list");
     editor.replace("search-new-id", "custom");
     editor.click("search-list-1");
@@ -783,14 +782,14 @@ fn save_button_commits_preedit_before_saving() {
     let mut editor = Editor::open(Some(SOURCE));
     editor.click("search-value");
     let input = editor.input("search-value");
-    input.update_in(editor.cx, |input, window, cx| {
+    input.update_in(&mut editor.cx, |input, window, cx| {
         input.replace_and_mark_text_in_range(Some(0..7), "검", None, window, cx);
     });
-    editor.cx.run_until_parked();
+    editor.cx.run_until_parked_with_frame();
     assert!(editor.shows("search-dirty"));
     assert_eq!(fs::read_to_string(&editor.path).unwrap(), SOURCE);
     editor.click("search-save");
-    assert!(!input.read_with(editor.cx, |input, _| input.is_composing()));
+    assert!(!input.read_with(&editor.cx, |input, _| input.is_composing()));
     assert_eq!(
         editor.parsed_disk().lists[0].entries[0].body,
         EntryBody::Strings(vec!["검".into(), "level".into()])
@@ -803,12 +802,12 @@ fn quick_add_preserves_preedit_when_switching_lists() {
     let mut editor = Editor::open(Some(SOURCE));
     editor.click("search-value");
     let input = editor.input("search-value");
-    input.update_in(editor.cx, |input, window, cx| {
+    input.update_in(&mut editor.cx, |input, window, cx| {
         input.replace_and_mark_text_in_range(Some(0..7), "검색", None, window, cx);
     });
-    editor.cx.run_until_parked();
+    editor.cx.run_until_parked_with_frame();
     editor.click("search-universal-add");
-    assert!(!input.read_with(editor.cx, |input, _| input.is_composing()));
+    assert!(!input.read_with(&editor.cx, |input, _| input.is_composing()));
     editor.cx.simulate_input("universal");
     editor.cx.run_until_parked();
     editor.save();
@@ -830,14 +829,14 @@ fn new_list_preedit_stays_in_the_form_until_added() {
     editor.replace("search-new-id", "custom");
     editor.click("search-new-name");
     let input = editor.input("search-new-name");
-    input.update_in(editor.cx, |input, window, cx| {
+    input.update_in(&mut editor.cx, |input, window, cx| {
         input.replace_and_mark_text_in_range(None, "새 목록", None, window, cx);
     });
-    editor.cx.run_until_parked();
+    editor.cx.run_until_parked_with_frame();
 
     // 다른 항목을 더해도 적던 폼은 숨기기만 한다.
     editor.click("search-universal-add");
-    assert!(!input.read_with(editor.cx, |input, _| input.is_composing()));
+    assert!(!input.read_with(&editor.cx, |input, _| input.is_composing()));
     assert!(!editor.shows("search-new-id"));
     assert_eq!(editor.text("search-value"), "");
     editor.click("search-add-list");
@@ -858,22 +857,22 @@ fn new_list_preedit_stays_in_the_form_until_added() {
 #[test]
 fn search_composition_survives_tab_navigation_and_global_revert() {
     let mut editor = Editor::open(Some(SOURCE));
-    crate::settings_window::navigation::open_section(editor.cx, "advanced");
+    crate::settings_window::navigation::open_section(&mut editor.cx, "advanced");
     editor.replace("settings-datapack_dir", "test-pack");
-    crate::settings_window::navigation::open_section(editor.cx, "search-strings");
+    crate::settings_window::navigation::open_section(&mut editor.cx, "search-strings");
     editor.click("search-value");
     let input = editor.input("search-value");
     for selector in ["settings-section-advanced", "settings-revert"] {
-        input.update_in(editor.cx, |input, window, cx| {
+        input.update_in(&mut editor.cx, |input, window, cx| {
             input.replace_and_mark_text_in_range(Some(0..7), "검", None, window, cx);
         });
-        editor.cx.run_until_parked();
+        editor.cx.run_until_parked_with_frame();
         editor.click(selector);
-        assert!(!input.read_with(editor.cx, |input, _| input.is_composing()));
+        assert!(!input.read_with(&editor.cx, |input, _| input.is_composing()));
         if selector == "settings-section-advanced" {
             assert!(!editor.shows("search-editor"));
             assert!(editor.shows("settings-apply-band"));
-            crate::settings_window::navigation::open_section(editor.cx, "search-strings");
+            crate::settings_window::navigation::open_section(&mut editor.cx, "search-strings");
         } else {
             assert!(!editor.shows("settings-apply-band"));
         }
@@ -893,7 +892,7 @@ fn composition_transfers_mouse_focus_directly() {
     editor.click("search-value");
     let source = editor.input("search-value");
     let target = editor.input("search-entry-name");
-    source.update_in(editor.cx, |input, window, cx| {
+    source.update_in(&mut editor.cx, |input, window, cx| {
         assert!(input.focus_handle(cx).is_focused(window));
         input.replace_and_mark_text_in_range(Some(0..7), "검색", None, window, cx);
     });
@@ -913,7 +912,7 @@ fn composition_transfers_mouse_focus_directly() {
     editor.cx.run_until_parked();
     editor.cx.simulate_input("9");
     editor.cx.update(|window, cx| {
-        window.simulate_next_frame(cx);
+        window.run_next_frame_callbacks(cx);
         assert!(!editor.root_focus.is_focused(window));
         assert!(target.read(cx).focus_handle(cx).is_focused(window));
         assert!(!source.read(cx).is_composing());
@@ -942,7 +941,7 @@ fn hiding_focused_number_or_add_form_moves_focus_to_root() {
     assert!(
         editor
             .view
-            .read_with(editor.cx, |view, _| view.rendered_text_input().is_none())
+            .read_with(&editor.cx, |view, _| view.rendered_text_input().is_none())
     );
     editor.click("search-add-list");
     editor.click("search-new-id");
@@ -1214,9 +1213,10 @@ fn copy_icon_copies_its_own_string_without_moving_the_cursor() {
 fn copy_expression_reports_background_failure_until_a_successful_retry() {
     let mut editor = Editor::open(Some(SOURCE));
     editor.click("search-entry-1");
-    editor
-        .cx
-        .write_to_clipboard(ClipboardItem::new_string("sentinel".into()));
+    editor.cx.platform().write_clipboard(
+        ClipboardKind::Standard,
+        ClipboardItem::new_string("sentinel".into()),
+    );
     let (release, gate) = async_channel::bounded(1);
     let (started, attempts) = async_channel::unbounded();
     let (written, writes) = async_channel::unbounded();
@@ -1252,7 +1252,7 @@ fn copy_expression_reports_background_failure_until_a_successful_retry() {
         assert!(writes.is_empty());
         assert_eq!(editor.clipboard_text().as_deref(), Some("sentinel"));
         release.try_send(succeeds).unwrap();
-        editor.cx.run_until_parked();
+        editor.cx.run_until_parked_with_frame();
         assert_eq!(editor.shows(error), !succeeds);
         assert_eq!(editor.shows(copied), succeeds);
         assert_eq!(editor.cx.debug_bounds(copy).unwrap().size, button_size);
@@ -1276,7 +1276,7 @@ fn copy_expression_reports_background_failure_until_a_successful_retry() {
     assert_eq!(editor.text("search-entry-name"), "등급");
     assert!(editor.shows("search-dirty"));
     release.try_send(true).unwrap();
-    editor.cx.run_until_parked();
+    editor.cx.run_until_parked_with_frame();
     assert_eq!(writes.try_recv().unwrap(), "tier:2");
     assert!(!editor.shows(copied));
     assert!(!editor.shows(error));
@@ -1286,7 +1286,7 @@ fn copy_expression_reports_background_failure_until_a_successful_retry() {
     assert!(!editor.shows(copied));
     editor.replace("search-value", "바뀐:{n}");
     release.try_send(true).unwrap();
-    editor.cx.run_until_parked();
+    editor.cx.run_until_parked_with_frame();
     assert_eq!(writes.try_recv().unwrap(), "tier:2");
     assert!(!editor.shows(copied));
     assert!(!editor.shows(error));
@@ -1314,9 +1314,10 @@ fn copy_expression_expands_the_draft_template_and_keeps_focus() {
 #[test]
 fn copy_expression_is_disabled_without_a_renderable_value() {
     let mut editor = Editor::open(Some(SOURCE));
-    editor
-        .cx
-        .write_to_clipboard(ClipboardItem::new_string("기존".into()));
+    editor.cx.platform().write_clipboard(
+        ClipboardKind::Standard,
+        ClipboardItem::new_string("기존".into()),
+    );
     let disabled = "search-copy-expression-0-disabled";
 
     editor.click("search-entry-1");
@@ -1349,9 +1350,10 @@ fn copy_expression_is_disabled_without_a_renderable_value() {
 #[test]
 fn copy_expression_ignores_non_left_clicks_and_commits_preedit() {
     let mut editor = Editor::open(Some(SOURCE));
-    editor
-        .cx
-        .write_to_clipboard(ClipboardItem::new_string("기존".into()));
+    editor.cx.platform().write_clipboard(
+        ClipboardKind::Standard,
+        ClipboardItem::new_string("기존".into()),
+    );
     editor.click("search-value");
     let input = editor.input("search-value");
     let position = editor
@@ -1379,7 +1381,7 @@ fn copy_expression_ignores_non_left_clicks_and_commits_preedit() {
     editor
         .cx
         .simulate_mouse_up(position, MouseButton::Left, modifiers);
-    assert!(!input.read_with(editor.cx, |input, _| input.is_composing()));
+    assert!(!input.read_with(&editor.cx, |input, _| input.is_composing()));
     assert_eq!(editor.clipboard_text().as_deref(), Some("검"));
 }
 
@@ -1460,7 +1462,7 @@ fn search_children_are_indented_and_the_string_count_is_a_drag_target() {
     editor
         .cx
         .simulate_mouse_move(count, None, Modifiers::default());
-    editor.cx.run_until_parked();
+    editor.cx.run_until_parked_with_frame();
     editor.cx.update(|window, cx| {
         let hover = gpui::Background::from(cx.global::<Theme>().colors.settings_control_hover);
         assert!(window.painted_quads().iter().any(
@@ -1655,7 +1657,7 @@ fn save_button_stays_pinned_while_entries_scroll() {
     assert_eq!(editor.bounds("search-save"), save);
 
     editor.cx.simulate_resize(gpui::size(px(800.), px(350.)));
-    editor.cx.run_until_parked();
+    editor.cx.run_until_parked_with_frame();
     let save = editor.bounds("search-save");
     assert!(save.bottom() <= px(350.));
     assert!(save.top() >= editor.bounds("search-entries").bottom());
@@ -1681,21 +1683,26 @@ fn dragging_at_the_entries_edge_scrolls_until_the_limit_or_drop() {
         editor
             .cx
             .simulate_mouse_move(edge, MouseButton::Left, modifiers);
-        editor.cx.run_until_parked();
+        editor.cx.run_until_parked_with_frame();
         editor.cx.update(|_, cx| assert!(cx.has_active_drag()));
     };
     let frame = |editor: &mut Editor| {
-        editor.cx.update(|window, cx| {
-            window.simulate_next_frame(cx);
-        });
-        editor.cx.run_until_parked();
+        editor.cx.run_until_parked_with_frame();
         editor.entries_offset()
     };
     let drop_at_edge = |editor: &mut Editor, edge| {
-        editor
-            .cx
-            .simulate_mouse_up(edge, MouseButton::Left, modifiers);
-        editor.cx.run_until_parked();
+        editor.cx.update(|window, cx| {
+            window.dispatch_event(
+                PlatformInput::MouseUp(MouseUpEvent {
+                    position: edge,
+                    button: MouseButton::Left,
+                    modifiers,
+                    click_count: 1,
+                }),
+                cx,
+            );
+        });
+        editor.cx.run_until_parked_with_frame();
         editor.cx.update(|_, cx| assert!(!cx.has_active_drag()));
     };
 
@@ -1733,16 +1740,23 @@ fn dragging_at_the_entries_edge_scrolls_until_the_limit_or_drop() {
     let before_frame = editor.entries_offset();
     let offset = frame(&mut editor);
     assert!(offset < before_frame && offset > limit);
-    editor
-        .cx
-        .simulate_mouse_move(viewport.center(), MouseButton::Left, modifiers);
-    editor.cx.run_until_parked();
+    // 다음 자동 스크롤 프레임이 오기 전에 가장자리를 벗어난다.
+    editor.cx.update(|window, cx| {
+        window.dispatch_event(
+            PlatformInput::MouseMove(MouseMoveEvent {
+                position: viewport.center(),
+                pressed_button: Some(MouseButton::Left),
+                modifiers,
+            }),
+            cx,
+        );
+    });
     assert_eq!(frame(&mut editor), offset);
 
     editor
         .cx
         .simulate_mouse_move(edge, MouseButton::Left, modifiers);
-    editor.cx.run_until_parked();
+    editor.cx.run_until_parked_with_frame();
     assert!(frame(&mut editor) < offset);
     drop_at_edge(&mut editor, edge);
     let after_drop = editor.entries_offset();
@@ -1832,6 +1846,7 @@ fn incomplete_entry_clicks_leave_the_entries_offset_and_draft_untouched() {
         editor
             .cx
             .simulate_mouse_up(position, MouseButton::Right, modifiers);
+        editor.cx.run_until_parked_with_frame();
         assert_eq!(editor.entries_offset(), offset);
         assert!(!editor.shows("search-entry-16"));
         assert!(!editor.shows("search-dirty"));
@@ -1847,13 +1862,14 @@ fn incomplete_entry_clicks_leave_the_entries_offset_and_draft_untouched() {
         assert!(result.default_prevented);
         assert!(input.read(cx).focus_handle(cx).is_focused(window));
     });
-    input.update_in(editor.cx, |input, window, cx| {
+    input.update_in(&mut editor.cx, |input, window, cx| {
         assert!(!input.is_composing());
         input.replace_text_in_range(Some(0..2), "Row 0", window, cx);
     });
     editor
         .cx
         .simulate_mouse_up(position, MouseButton::Right, modifiers);
+    editor.cx.run_until_parked_with_frame();
     assert_eq!(editor.entries_offset(), offset);
     assert_eq!(editor.text("search-entry-name"), "Row 0");
     assert!(!editor.shows("search-entry-16"));
@@ -2109,13 +2125,13 @@ fn duplicate_list_skips_deleted_calibrations_even_before_attachment() {
         assert!(templates.get_for("vendor_copy", &context).is_some());
         if attached {
             let saved = editor.parsed_disk();
-            editor.view.update(editor.cx, |view, cx| {
+            editor.view.update(&mut editor.cx, |view, cx| {
                 view.update_search_calibration(&saved, &templates, true, true, Some(&context), cx);
             });
         } else {
             editor.click("search-reload");
         }
-        editor.cx.run_until_parked();
+        editor.cx.run_until_parked_with_frame();
         editor.right_click("search-list-0");
         editor.click("settings-menu-duplicate");
         assert_eq!(editor.text("search-new-id"), "vendor_copy2");
@@ -2132,7 +2148,7 @@ fn adding_a_string_keeps_the_input_visible_above_many_conditions() {
     let source = CONDITIONS.replace(group, &group.repeat(12));
     let mut editor = Editor::open(Some(&source));
     editor.cx.simulate_resize(gpui::size(px(960.), px(620.)));
-    editor.cx.run_until_parked();
+    editor.cx.run_until_parked_with_frame();
     assert!(editor.shows("search-condition-3"));
 
     editor.click("search-add-string");
@@ -2289,17 +2305,17 @@ fn calibration_requires_connection_and_saved_enabled_list() {
     assert!(events.borrow().is_empty());
 
     let view = editor.view.clone();
-    view.update(editor.cx, |view, cx| {
+    view.update(&mut editor.cx, |view, cx| {
         view.update_search_calibration(&saved, &Default::default(), true, false, None, cx)
     });
-    editor.cx.run_until_parked();
+    editor.cx.run_until_parked_with_frame();
     editor.click("search-calibrate-editor");
     assert!(events.borrow().is_empty());
 
-    view.update(editor.cx, |view, cx| {
+    view.update(&mut editor.cx, |view, cx| {
         view.update_search_calibration(&saved, &Default::default(), true, true, None, cx)
     });
-    editor.cx.run_until_parked();
+    editor.cx.run_until_parked_with_frame();
     editor.click("search-calibrate-editor");
     assert_eq!(*events.borrow(), ["vendor"]);
     editor.click("search-list-enabled");
@@ -2330,7 +2346,7 @@ fn changing_dpi_clears_the_previous_calibration_result() {
     editor.click("search-list-0");
     assert!(editor.shows("search-calibration-test"));
     let view = editor.view.clone();
-    view.update(editor.cx, |view, cx| {
+    view.update(&mut editor.cx, |view, cx| {
         view.set_calibration_test("vendor".into(), CalibrationTestResult::Found, cx)
     });
     editor.refresh_calibration(&templates, &original);
@@ -2374,17 +2390,17 @@ fn calibration_test_button_needs_a_ready_list_and_shows_the_result() {
             "search-calibration-test-NotFound",
         ),
     ] {
-        view.update(editor.cx, |view, cx| {
+        view.update(&mut editor.cx, |view, cx| {
             view.set_calibration_test("vendor".into(), result, cx)
         });
-        editor.cx.run_until_parked();
+        editor.cx.run_until_parked_with_frame();
         assert!(editor.shows(selector));
     }
-    view.update(editor.cx, |view, cx| view.clear_calibration_test(cx));
-    editor.cx.run_until_parked();
+    view.update(&mut editor.cx, |view, cx| view.clear_calibration_test(cx));
+    editor.cx.run_until_parked_with_frame();
     assert!(!editor.shows("search-calibration-test-NotFound"));
 
-    view.update(editor.cx, |view, cx| {
+    view.update(&mut editor.cx, |view, cx| {
         view.set_calibration_test("vendor".into(), CalibrationTestResult::NotFound, cx)
     });
     editor.cx.run_until_parked();
@@ -2628,13 +2644,13 @@ fn search_right_click_commits_preedit_before_opening_menu() {
     let mut editor = Editor::open(Some(SOURCE));
     editor.click("search-value");
     let input = editor.input("search-value");
-    input.update_in(editor.cx, |input, window, cx| {
+    input.update_in(&mut editor.cx, |input, window, cx| {
         input.replace_and_mark_text_in_range(Some(0..7), "검", None, window, cx);
     });
-    editor.cx.run_until_parked();
+    editor.cx.run_until_parked_with_frame();
     editor.right_click("search-list-1");
     assert!(editor.shows("settings-menu-title:예비"));
-    assert!(!input.read_with(editor.cx, |input, _| input.is_composing()));
+    assert!(!input.read_with(&editor.cx, |input, _| input.is_composing()));
     assert_eq!(editor.text("search-value"), "검");
 }
 
@@ -2654,7 +2670,6 @@ fn edits_are_saved_without_a_save_button() {
     assert_eq!(fs::read_to_string(&editor.path).unwrap(), formatted());
     editor
         .cx
-        .executor()
         .advance_clock(std::time::Duration::from_millis(500));
     editor.cx.run_until_parked();
     assert_eq!(
@@ -2678,7 +2693,6 @@ fn edits_are_saved_without_a_save_button() {
 fn an_edit_with_an_error_is_saved_once_it_is_corrected() {
     let mut editor = Editor::open(Some(&formatted()));
     editor.click("search-add-string");
-    editor.cx.run_until_parked();
     assert_eq!(fs::read_to_string(&editor.path).unwrap(), formatted());
     editor.click("settings-close");
     assert!(editor.shows("settings-close-warning"));
@@ -2753,10 +2767,10 @@ fn composition_keeps_invalid_number_quiet_and_blocks_saving_until_corrected() {
     editor.click("search-entry-1");
     editor.click("search-n-start");
     let input = editor.input("search-n-start");
-    input.update_in(editor.cx, |input, window, cx| {
+    input.update_in(&mut editor.cx, |input, window, cx| {
         input.replace_and_mark_text_in_range(Some(0..1), "한", None, window, cx);
     });
-    editor.cx.run_until_parked();
+    editor.cx.run_until_parked_with_frame();
     assert!(!editor.shows("search-n-start-error"));
     editor.click("search-entry-0");
     assert!(editor.shows("search-n-start-error"));
@@ -2886,7 +2900,7 @@ fn unselected_list_keeps_calibration_visible_and_clickable_under_the_pointer() {
         editor
             .cx
             .simulate_mouse_move(position, None, Modifiers::default());
-        editor.cx.run_until_parked();
+        editor.cx.run_until_parked_with_frame();
     }
     assert_eq!(editor.bounds("search-calibrate-0"), button);
     editor.cx.update(|window, _| {
@@ -2927,7 +2941,7 @@ fn search_tree_actions_allow_scrolling_the_list_underneath() {
             delta: ScrollDelta::Pixels(point(px(0.), px(-40.))),
             ..Default::default()
         });
-        editor.cx.run_until_parked();
+        editor.cx.run_until_parked_with_frame();
         assert!(editor.bounds("search-list-0").top() < before.top(), "{id}");
     }
 }
@@ -3070,7 +3084,7 @@ fn area_picker_keeps_close_and_choices_inside_a_small_window() {
     for (width, height) in [(1152., 768.), (780., 500.), (800., 320.)] {
         let viewport = gpui::size(px(width), px(height));
         editor.cx.simulate_resize(viewport);
-        editor.cx.run_until_parked();
+        editor.cx.run_until_parked_with_frame();
         let panel = editor.bounds("search-area-picker");
         let close = editor.bounds("search-area-picker-close");
         let area = editor.bounds("search-area-남쪽 숲");
@@ -3099,7 +3113,7 @@ fn area_picker_keeps_close_and_choices_inside_a_small_window() {
             delta: ScrollDelta::Pixels(point(px(0.), px(-1500.))),
             ..Default::default()
         });
-        editor.cx.run_until_parked();
+        editor.cx.run_until_parked_with_frame();
         assert_eq!(editor.bounds("search-area-picker-close"), close);
         let last = editor.bounds("search-area-몰락한 성소 유적");
         assert!(last.bottom() <= choices.bottom(), "{last:?} {choices:?}");

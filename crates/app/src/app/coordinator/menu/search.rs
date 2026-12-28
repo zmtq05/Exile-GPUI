@@ -242,14 +242,14 @@ impl Coordinator {
         }
     }
 
-    pub(super) fn handle_worker_result(
+    pub(super) async fn handle_worker_result(
         &mut self,
         cx: &mut AsyncApp,
         result: WorkerResult,
         guide_client_changed: &mut bool,
     ) -> Option<MenuEffect> {
         match result {
-            WorkerResult::Paste(outcome) => self.handle_paste_result(cx, outcome),
+            WorkerResult::Paste(outcome) => self.handle_paste_result(cx, outcome).await,
             WorkerResult::Capture { id, result } => {
                 let epoch = self.foreground_epoch.current();
                 if let Some(reply) = self.calibration.phase.take_reply(id, epoch) {
@@ -269,7 +269,7 @@ impl Coordinator {
         }
     }
 
-    fn handle_paste_result(
+    async fn handle_paste_result(
         &mut self,
         cx: &mut AsyncApp,
         outcome: PasteOutcome,
@@ -319,7 +319,8 @@ impl Coordinator {
             }
             PasteOutcome::InputBlocked { id, notice } => {
                 if let Some(id) = id {
-                    self.handle_paste_outcome(cx, PasteOutcome::Cancelled { id });
+                    self.handle_paste_outcome(cx, PasteOutcome::Cancelled { id })
+                        .await;
                 }
                 self.windows.notices.push(notice);
                 None
@@ -340,7 +341,7 @@ impl Coordinator {
             | PasteOutcome::ModifiersHeld { .. }
             | PasteOutcome::Cancelled { .. }
             | PasteOutcome::Failed { .. }) => {
-                self.handle_paste_outcome(cx, outcome);
+                self.handle_paste_outcome(cx, outcome).await;
                 None
             }
         }

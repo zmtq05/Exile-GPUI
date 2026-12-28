@@ -269,53 +269,38 @@ fn main() -> ExitCode {
 
     application().run(move |cx| {
         cx.set_global(Theme::new(theme::FONT_FAMILY.into(), &Default::default()));
-        let opened = (|| -> anyhow::Result<[Hwnd; 3]> {
-            let passive = open_overlay(
-                cx,
-                WindowMode::Passive,
-                passive_rect,
-                scale,
-                true,
-                |_, _| Panel {
-                    content: Content::Sentence,
-                    clicks: 0,
-                },
-            )?;
-            let interactive = open_overlay(
-                cx,
-                WindowMode::Interactive,
-                interactive_rect,
-                scale,
-                true,
-                |_, _| Panel {
-                    content: Content::Button,
-                    clicks: 0,
-                },
-            )?;
-            let schematic = open_overlay(
-                cx,
-                WindowMode::Passive,
-                schematic_rect,
-                scale,
-                true,
-                |_, _| Panel {
-                    content: Content::Schematic,
-                    clicks: 0,
-                },
-            )?;
-            Ok([passive.hwnd(), interactive.hwnd(), schematic.hwnd()])
-        })();
-        let [passive, interactive, schematic] = match opened {
-            Ok(hwnds) => hwnds,
-            Err(error) => {
-                println!("FAIL opening overlay windows: {error:#}");
-                FAILED.store(true, Ordering::Relaxed);
-                cx.quit();
-                return;
-            }
-        };
-
         cx.spawn(async move |cx| {
+            let open = async |cx: &mut AsyncApp, mode, rect, content| {
+                open_overlay(cx, mode, rect, scale, true, move |_, _| Panel {
+                    content,
+                    clicks: 0,
+                })
+                .await
+            };
+            let opened: anyhow::Result<[Hwnd; 3]> = async {
+                let passive =
+                    open(cx, WindowMode::Passive, passive_rect, Content::Sentence).await?;
+                let interactive = open(
+                    cx,
+                    WindowMode::Interactive,
+                    interactive_rect,
+                    Content::Button,
+                )
+                .await?;
+                let schematic =
+                    open(cx, WindowMode::Passive, schematic_rect, Content::Schematic).await?;
+                Ok([passive.hwnd(), interactive.hwnd(), schematic.hwnd()])
+            }
+            .await;
+            let [passive, interactive, schematic] = match opened {
+                Ok(hwnds) => hwnds,
+                Err(error) => {
+                    println!("FAIL opening overlay windows: {error:#}");
+                    FAILED.store(true, Ordering::Relaxed);
+                    cx.update(|cx| cx.quit());
+                    return;
+                }
+            };
             cx.background_executor()
                 .timer(Duration::from_millis(500))
                 .await;

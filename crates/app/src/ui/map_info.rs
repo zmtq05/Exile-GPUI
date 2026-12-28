@@ -870,7 +870,7 @@ impl MapInfoWindow {
             .ok()
     }
 
-    pub fn open(
+    pub async fn open(
         cx: &mut AsyncApp,
         view: MapInfoView,
         client: PhysicalRect,
@@ -891,9 +891,10 @@ impl MapInfoWindow {
                 size.limits.set(Some((initial.width, initial.height)));
                 initial
             },
-            |_| view,
+            move |_| view,
             move |id, event: &MapInfoEvent| on_event(id, event.clone()),
-        )?;
+        )
+        .await?;
         if size.height.get() == 0 {
             opened.close(cx);
             anyhow::bail!("맵 정보 창의 내용 높이를 측정하지 못했습니다");
@@ -1114,11 +1115,11 @@ mod tests {
             modifier("a", ModDanger::Critical),
             modifier("b", ModDanger::Critical),
         );
-        let (view, cx) = app.add_window_view(|_, _| {
+        let (view, ref mut cx) = app.add_window_view(|_, _| {
             super::MapInfoView::new(report(vec![a.clone(), b.clone()]), false)
         });
         cx.simulate_resize(size(px(400.), px(480.)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let first = cx.debug_bounds("map-info-mod-Critical-a").unwrap().center();
         cx.simulate_mouse_move(first, None, Modifiers::default());
         assert_eq!(view.read_with(cx, |view, _| view.row_hover), Some("a"));
@@ -1127,7 +1128,7 @@ mod tests {
             view.set_presets(Vec::new(), 0, report(vec![b, a]));
             cx.notify();
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert_eq!(view.read_with(cx, |view, _| view.row_hover), Some("b"));
     }
 
@@ -1162,36 +1163,33 @@ mod tests {
             active: true,
         }];
         let presets = chips.clone();
-        let (view, cx) = app.add_window_view(|_, _| {
+        let (view, ref mut cx) = app.add_window_view(|_, _| {
             super::MapInfoView::new(report(ModDanger::Critical), false).with_presets(presets, 0)
         });
         cx.simulate_resize(size(px(400.), px(480.)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert!(cx.debug_bounds("map-info-lead-Critical-a").is_some());
         let row = cx.debug_bounds("map-info-mod-Critical-a").unwrap().center();
         cx.simulate_mouse_move(row, None, Modifiers::default());
-        // 시험 창은 창 호버를 알리지 않으므로 그리기가 하는 호출을 직접 한다.
-        let armed = |view: &gpui::Entity<super::MapInfoView>, cx: &mut gpui::VisualTestContext| {
-            view.update(cx, |view, cx| {
-                view.sync_digits(true, cx);
-                view.rank_digit_id()
-            })
-        };
-        let first = armed(&view, cx).unwrap();
+        cx.run_frame();
+        let first = view.read_with(cx, |view, _| view.rank_digit_id()).unwrap();
         view.update(cx, |view, cx| {
             view.set_presets(chips, 1, report(ModDanger::Warn));
             assert_eq!(view.resolve_rank_digit(first, "p", 1), None);
             cx.notify();
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert!(cx.debug_bounds("map-info-lead-Critical-a").is_none());
         assert!(cx.debug_bounds("map-info-lead-Warn-a").is_some());
-        let next = armed(&view, cx).expect("커서가 그대로인 줄은 다음 숫자도 받아야 합니다");
+        let next = view
+            .read_with(cx, |view, _| view.rank_digit_id())
+            .expect("커서가 그대로인 줄은 다음 숫자도 받아야 합니다");
         view.read_with(cx, |view, _| {
             assert_eq!(view.resolve_rank_digit(first, "p", 1), None);
             assert_eq!(view.resolve_rank_digit(next, "p", 1), Some("a"));
         });
-        view.update(cx, |view, cx| view.sync_digits(false, cx));
+        cx.simulate_event(gpui::MouseExitEvent::default());
+        cx.run_frame();
         view.read_with(cx, |view, _| {
             assert_eq!((view.claimed_digits, view.rank_digit_id()), (None, None));
         });
@@ -1199,7 +1197,8 @@ mod tests {
         // 줄 밖이어도 창 위면 키를 막지만 어느 모드도 바꾸지 않는다.
         let title = cx.debug_bounds("map-info-title").unwrap().center();
         cx.simulate_mouse_move(title, None, Modifiers::default());
-        assert_eq!(armed(&view, cx), None);
+        cx.run_frame();
+        assert_eq!(view.read_with(cx, |view, _| view.rank_digit_id()), None);
         view.read_with(cx, |view, _| {
             let idle = view.claimed_digits.unwrap();
             assert_eq!(view.resolve_rank_digit(idle, "p", 1), None);

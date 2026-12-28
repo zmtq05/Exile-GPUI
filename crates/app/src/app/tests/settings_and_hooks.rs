@@ -180,16 +180,19 @@ fn attachment_stop_closes_open_map_info_before_joining_hook_and_allows_reconnect
     exile_platform::dpi::enable_per_monitor_v2().unwrap();
     gpui_platform::application().run(move |cx| {
         cx.set_global(Theme::new("Malgun Gothic".into(), &Default::default()));
-        let host = crate::overlay::open_hidden_overlay(
-            cx,
-            crate::overlay::WindowTheme::Overlay(exile_core::settings::OverlayKind::MapInfo),
-            rect,
-            1.,
-            |_, _| MapInfoView::new(map_report(), false),
-        )
-        .unwrap();
         cx.spawn(async move |cx| {
             let outcome = AssertUnwindSafe(async {
+                let _host = crate::overlay::open_hidden_overlay(
+                    cx,
+                    crate::overlay::WindowTheme::Overlay(
+                        exile_core::settings::OverlayKind::MapInfo,
+                    ),
+                    rect,
+                    1.,
+                    |_, _| MapInfoView::new(map_report(), false),
+                )
+                .await
+                .unwrap();
                 let start = || {
                     HookThread::start(
                         GameTarget {
@@ -212,6 +215,7 @@ fn attachment_stop_closes_open_map_info_before_joining_hook_and_allows_reconnect
                     None,
                     |_, _| {},
                 )
+                .await
                 .unwrap();
                 popup.watch(Rc::clone(&hook));
                 let deadline = Instant::now() + Duration::from_secs(2);
@@ -259,7 +263,6 @@ fn attachment_stop_closes_open_map_info_before_joining_hook_and_allows_reconnect
             .await;
             *test_result.borrow_mut() = Some(outcome);
             cx.update(|cx| cx.quit());
-            let _ = host;
         })
         .detach();
     });
@@ -578,36 +581,42 @@ fn map_info_setting_edits_preserve_cheatsheet_binding() {
     assert!(settings.pending().map_info.enabled);
 }
 
-#[test]
-fn settings_door_reopens_the_last_section_and_shutdown_does_not_activate() {
+#[gpui::test]
+async fn settings_door_reopens_the_last_section_and_shutdown_does_not_activate() {
     let mut door = SettingsDoor::new();
     let mut host = RecordingSettings::default();
-    door.open(&mut host, SettingsSection::Advanced).unwrap();
+    door.open(&mut host, SettingsSection::Advanced)
+        .await
+        .unwrap();
     assert_eq!(host.0, ["open 1 advanced", "show 1"]);
     let (_, window) = door.open.as_ref().unwrap();
     window.1.set(SettingsSection::Guide);
     door.close(&mut host, None);
-    door.open(&mut host, door.last_section()).unwrap();
+    door.open(&mut host, door.last_section()).await.unwrap();
     assert_eq!(host.0[2..], ["close 1", "open 2 guide", "show 2"]);
 }
 
-#[test]
-fn opening_a_section_moves_the_open_settings_window_to_it() {
+#[gpui::test]
+async fn opening_a_section_moves_the_open_settings_window_to_it() {
     let mut door = SettingsDoor::new();
     let mut host = RecordingSettings::default();
-    door.open(&mut host, SettingsSection::Advanced).unwrap();
+    door.open(&mut host, SettingsSection::Advanced)
+        .await
+        .unwrap();
     door.open(&mut host, SettingsSection::SearchStrings)
+        .await
         .unwrap();
     assert_eq!(host.0[2..], ["select 1 search-strings", "show 1"]);
     assert_eq!(door.last_section(), SettingsSection::SearchStrings);
     host.0.clear();
     door.open(&mut host, SettingsSection::SearchStrings)
+        .await
         .unwrap();
     assert_eq!(host.0, ["show 1"]);
 }
 
-#[test]
-fn in_game_settings_toggle_confirms_each_kind_of_draft_before_game_handoff() {
+#[gpui::test]
+async fn in_game_settings_toggle_confirms_each_kind_of_draft_before_game_handoff() {
     use gpui::{Modifiers, TestAppContext, VisualTestContext};
 
     use crate::ui::settings_window::SettingsEvent;
@@ -653,7 +662,7 @@ fn in_game_settings_toggle_confirms_each_kind_of_draft_before_game_handoff() {
         let handle = app.add_window(|window, cx| {
             SettingsWindow::new(settings.clone(), model, Vec::new(), section, window, cx)
         });
-        let view = handle.root(&mut app).unwrap();
+        let view = handle.entity(&app).unwrap();
         let (tx, rx) = async_channel::unbounded();
         let close_requested = Rc::new(Cell::new(false));
         let mut forward = settings_events(tx, 1, close_requested.clone());
@@ -675,29 +684,29 @@ fn in_game_settings_toggle_confirms_each_kind_of_draft_before_game_handoff() {
             })),
         );
         let mut door = SettingsDoor::new();
-        door.open(&mut host, section).unwrap();
+        door.open(&mut host, section).await.unwrap();
         host.0.clear();
 
-        let cx = VisualTestContext::from_window(*handle, &app).into_mut();
-        cx.run_until_parked();
+        let mut cx = VisualTestContext::from_window(*handle, &app);
+        cx.run_until_parked_with_frame();
         if let Some((field, dirty)) = draft {
             let center = cx.debug_bounds(field).unwrap().center();
             cx.simulate_click(center, Modifiers::default());
             cx.simulate_keystrokes("ctrl-a backspace");
             cx.simulate_input("Synthetic draft");
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
             assert!(cx.debug_bounds(dirty).is_some());
         }
 
-        door.toggle(&mut host).unwrap();
+        door.toggle(&mut host).await.unwrap();
         if draft.is_some() {
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
             assert!(cx.debug_bounds("settings-close-warning").is_some());
             assert!(door.open.is_some());
             assert!(rx.is_empty());
             assert_eq!(std::mem::take(&mut host.0), ["request close 1", "show 1"]);
-            door.toggle(&mut host).unwrap();
-            cx.run_until_parked();
+            door.toggle(&mut host).await.unwrap();
+            cx.run_until_parked_with_frame();
             assert!(cx.debug_bounds("settings-close-warning").is_some());
             assert!(rx.is_empty());
             assert_eq!(std::mem::take(&mut host.0), ["request close 1", "show 1"]);
@@ -724,8 +733,8 @@ fn in_game_settings_toggle_confirms_each_kind_of_draft_before_game_handoff() {
     }
 }
 
-#[test]
-fn active_settings_closes_on_its_own_hotkey() {
+#[gpui::test]
+async fn active_settings_closes_on_its_own_hotkey() {
     use exile_core::input::Action;
     use gpui::{Modifiers, TestAppContext, VisualTestContext};
 
@@ -764,7 +773,7 @@ fn active_settings_closes_on_its_own_hotkey() {
     });
     let mut door = SettingsDoor::new();
     let mut host = RecordingSettings::default();
-    let mut drain = |app: &TestAppContext, host: &mut RecordingSettings| {
+    let mut drain = async |app: &TestAppContext, host: &mut RecordingSettings| {
         app.run_until_parked();
         let foreground = model.read_with(app, |m, _| m.debug.game_foreground);
         while let Ok(event) = menu_rx.try_recv() {
@@ -785,7 +794,7 @@ fn active_settings_closes_on_its_own_hotkey() {
                         || foreground,
                     ) =>
                 {
-                    door.toggle(host).unwrap()
+                    door.toggle(host).await.unwrap()
                 }
                 MenuInput::Settings(id, SettingsEvent::Close) => {
                     door.finish_close(host, Some(id), true)
@@ -820,42 +829,42 @@ fn active_settings_closes_on_its_own_hotkey() {
             cx,
         )
     });
-    let view = handle.root(&mut app).unwrap();
+    let view = handle.entity(&app).unwrap();
     let _events =
         app.update(|cx| cx.subscribe(&view, settings_events(menus.clone(), 1, Rc::default())));
-    let window = VisualTestContext::from_window(*handle, &app).into_mut();
-    window.run_until_parked();
+    let mut window = VisualTestContext::from_window(*handle, &app);
     let mut click = |selector| {
+        window.run_until_parked_with_frame();
         let bounds = window.debug_bounds(selector).unwrap();
         window.simulate_click(bounds.center(), Modifiers::default());
     };
 
     hooks.try_send(HookEvent::Foreground(true)).unwrap();
-    assert!(drain(&app, &mut host).is_empty());
+    assert!(drain(&app, &mut host).await.is_empty());
     hooks.try_send(toggle(ActionPhase::Press)).unwrap();
-    assert_eq!(drain(&app, &mut host), ["open 1 general", "show 1"]);
+    assert_eq!(drain(&app, &mut host).await, ["open 1 general", "show 1"]);
     hooks.try_send(toggle(ActionPhase::Release)).unwrap();
-    assert!(drain(&app, &mut host).is_empty());
+    assert!(drain(&app, &mut host).await.is_empty());
 
     hooks.try_send(HookEvent::Foreground(false)).unwrap();
     hooks.try_send(toggle(ActionPhase::Press)).unwrap();
-    assert!(drain(&app, &mut host).is_empty());
+    assert!(drain(&app, &mut host).await.is_empty());
     click("settings-size-plus");
     assert_eq!(app.read(|cx| cx.global::<Theme>().font_size), 15);
     click("settings-close");
-    assert_eq!(drain(&app, &mut host), ["activate game", "close 1"]);
+    assert_eq!(drain(&app, &mut host).await, ["activate game", "close 1"]);
 
     hooks.try_send(HookEvent::Foreground(true)).unwrap();
     hooks.try_send(toggle(ActionPhase::Press)).unwrap();
-    assert_eq!(drain(&app, &mut host), ["open 2 general", "show 2"]);
+    assert_eq!(drain(&app, &mut host).await, ["open 2 general", "show 2"]);
     hooks.try_send(HookEvent::Foreground(false)).unwrap();
     hooks.try_send(HookEvent::Foreground(true)).unwrap();
     hooks.try_send(toggle(ActionPhase::Press)).unwrap();
-    assert_eq!(drain(&app, &mut host), ["request close 2"]);
+    assert_eq!(drain(&app, &mut host).await, ["request close 2"]);
     menus
         .try_send(MenuInput::Settings(2, SettingsEvent::Close))
         .unwrap();
-    assert_eq!(drain(&app, &mut host), ["activate game", "close 2"]);
+    assert_eq!(drain(&app, &mut host).await, ["activate game", "close 2"]);
 
     menus
         .try_send(MenuInput::Hook {
@@ -863,12 +872,12 @@ fn active_settings_closes_on_its_own_hotkey() {
             generation: epoch.current().wrapping_sub(1),
         })
         .unwrap();
-    assert!(drain(&app, &mut host).is_empty());
+    assert!(drain(&app, &mut host).await.is_empty());
     hooks.try_send(toggle(ActionPhase::Press)).unwrap();
-    assert_eq!(drain(&app, &mut host), ["open 3 general", "show 3"]);
+    assert_eq!(drain(&app, &mut host).await, ["open 3 general", "show 3"]);
     click("settings-close");
-    assert!(drain(&app, &mut host).is_empty());
-    door.open(&mut host, door.last_section()).unwrap();
+    assert!(drain(&app, &mut host).await.is_empty());
+    door.open(&mut host, door.last_section()).await.unwrap();
     assert_eq!(std::mem::take(&mut host.0), ["show 3"]);
     let _ = std::fs::remove_dir_all(dir);
 }

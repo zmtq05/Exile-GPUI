@@ -23,7 +23,7 @@ use super::{
     widgets::{self},
 };
 use crate::overlay::{
-    OverlayWindow, TransientPlacement, WindowTheme, item_tooltip_rect, open_hidden_overlay,
+    OverlayWindow, TransientPlacement, WindowTheme, item_tooltip_rect, open_hidden_overlay_with,
 };
 
 struct GemLabel {
@@ -315,9 +315,9 @@ impl GemLinksView {
 
     fn wheel_tabs(&mut self, delta: ScrollDelta, cx: &mut Context<Self>) {
         let step = match delta {
-            ScrollDelta::Lines(lines) => {
+            ScrollDelta::Lines(steps) | ScrollDelta::Pages(steps) => {
                 self.wheel = 0.;
-                let y = if lines.y != 0. { lines.y } else { lines.x };
+                let y = if steps.y != 0. { steps.y } else { steps.x };
                 -y.signum() as isize * (y != 0.) as isize
             }
             ScrollDelta::Pixels(pixels) => {
@@ -515,7 +515,7 @@ impl GemLinksWindow {
         Subscription::join(close, level)
     }
 
-    pub fn open(
+    pub async fn open(
         cx: &mut AsyncApp,
         mut view: GemLinksView,
         model: &Entity<SessionModel>,
@@ -526,24 +526,21 @@ impl GemLinksWindow {
     ) -> anyhow::Result<Self> {
         let measured = Rc::clone(&view.measured);
         let many_sets = view.sets.len() >= 2;
-        let mut subscription = None;
-        let (opened, font_size, width) = cx.update(|cx| {
-            let font_size = cx.global::<Theme>().font_sizes().of(OverlayKind::ItemMenu);
-            let initial = item_tooltip_rect(client, font_size, 1, cursor);
-            view.width = initial.width;
-            open_hidden_overlay(
-                cx,
-                WindowTheme::Overlay(OverlayKind::ItemMenu),
-                initial,
-                scale,
-                |window, cx| {
-                    let id = window.window_handle().window_id();
-                    subscription = Some(Self::subscribe(cx, model, id, on_close));
-                    view
-                },
-            )
-            .map(|opened| (opened, font_size, initial.width))
-        })?;
+        let font_size = cx.update(|cx| cx.global::<Theme>().font_sizes().of(OverlayKind::ItemMenu));
+        let initial = item_tooltip_rect(client, font_size, 1, cursor);
+        view.width = initial.width;
+        let model = model.clone();
+        let (opened, subscription) = open_hidden_overlay_with(
+            cx,
+            WindowTheme::Overlay(OverlayKind::ItemMenu),
+            initial,
+            scale,
+            move |window, cx| {
+                let id = window.window_handle().window_id();
+                (view, Self::subscribe(cx, &model, id, on_close))
+            },
+        )
+        .await?;
         let opened = opened.adopt(cx, WindowMode::Interactive, Some(SurfaceKind::GemLinks))?;
         if measured.get().height == 0 {
             opened.close(cx);
@@ -551,11 +548,11 @@ impl GemLinksWindow {
         }
         Ok(Self {
             window: opened,
-            _subscription: subscription.expect("젬 링크 창 구독"),
+            _subscription: subscription,
             measured,
             font_size,
             cursor,
-            width,
+            width: initial.width,
             applied_max_height: None,
             many_sets,
             placement: TransientPlacement::Hidden,

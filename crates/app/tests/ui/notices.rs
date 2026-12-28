@@ -317,11 +317,11 @@ fn oversized_first_choice_moves_up_and_releases_the_next_choice() {
 
 type Clicks = Rc<RefCell<Vec<NoticeAction>>>;
 
-fn open_notice<'a>(
-    app: &'a mut TestAppContext,
+fn open_notice(
+    app: &mut TestAppContext,
     notice: &UiNotice,
     width: u32,
-) -> (&'a mut VisualTestContext, MeasuredSize, Clicks) {
+) -> (VisualTestContext, MeasuredSize, Clicks) {
     app.update(|cx| {
         cx.set_global(exile_app::ui::theme::Theme::new(
             "Malgun Gothic".into(),
@@ -338,7 +338,7 @@ fn open_notice<'a>(
     let size = Rc::clone(&measured);
     let (_, cx) =
         app.add_window_view(|_, _| NoticeView::new(id, notice, on_choice, (width, 120), size));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     (cx, measured, clicks)
 }
 
@@ -346,7 +346,7 @@ const CHOICE_BUTTONS: [&str; 2] = ["notice-button:유지", "notice-button:기본
 
 fn render_notice(notice: &UiNotice, width: u32) -> ((u32, u32), Clicks) {
     let mut app = TestAppContext::single();
-    let (cx, measured, clicks) = open_notice(&mut app, notice, width);
+    let (mut cx, measured, clicks) = open_notice(&mut app, notice, width);
     for (clicks_before, selector) in CHOICE_BUTTONS.into_iter().enumerate() {
         match cx.debug_bounds(selector) {
             Some(bounds) => {
@@ -371,9 +371,9 @@ fn align_toast_fits_short_actions_inline_and_stacks_when_narrow() {
     let item = choice(3);
     for width in [432, 180] {
         let mut app = TestAppContext::single();
-        let (cx, measured, clicks) = open_notice(&mut app, &item, width);
+        let (mut cx, measured, clicks) = open_notice(&mut app, &item, width);
         cx.simulate_scale_factor_change(1.);
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let (actual_width, height) = measured.get().unwrap();
         let icon = cx.debug_bounds("notice-icon:info").unwrap();
         let title = cx.debug_bounds("notice-text").unwrap();
@@ -400,10 +400,10 @@ fn choice_scrolls_its_explanation_while_the_actions_stay_visible() {
     let mut long = choice(3);
     long.text = format!("{}마지막 안내", "긴 안내\n".repeat(15));
     let mut app = TestAppContext::single();
-    let (cx, _, clicks) = open_notice(&mut app, &long, 300);
+    let (mut cx, _, clicks) = open_notice(&mut app, &long, 300);
     cx.simulate_scale_factor_change(1.);
     cx.simulate_resize(size(px(300.), px(120.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 
     let body = cx.debug_bounds("notice-body").unwrap();
     let text = cx.debug_bounds("notice-text").unwrap();
@@ -419,6 +419,7 @@ fn choice_scrolls_its_explanation_while_the_actions_stay_visible() {
         point(track.center().x, track.bottom() - px(1.)),
         Modifiers::default(),
     );
+    cx.run_frame();
     let scrolled = cx.debug_bounds("notice-text").unwrap();
     assert!(scrolled.top() < text.top() && scrolled.bottom() <= body.bottom() + px(0.01));
     assert_eq!(
@@ -430,6 +431,7 @@ fn choice_scrolls_its_explanation_while_the_actions_stay_visible() {
         point(track.center().x, track.top() + px(1.)),
         Modifiers::default(),
     );
+    cx.run_frame();
     assert_eq!(cx.debug_bounds("notice-text"), Some(text));
     assert_eq!(
         CHOICE_BUTTONS.map(|selector| cx.debug_bounds(selector).unwrap()),
@@ -476,9 +478,9 @@ fn toast_uses_pill_only_for_single_line_notices() {
         (card, 12.),
     ] {
         let mut app = TestAppContext::single();
-        let (cx, measured, _) = open_notice(&mut app, &item, 240);
+        let (mut cx, measured, _) = open_notice(&mut app, &item, 240);
         cx.simulate_scale_factor_change(1.);
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let (width, height) = measured.get().unwrap();
         let corner = cx.update(|window, _| {
             window
@@ -507,7 +509,7 @@ fn toast_uses_pill_only_for_single_line_notices() {
 fn passive_notice_keeps_detail_without_life_bar() {
     let notice = notice("guide", NoticeLevel::Info).with_detail("1막 | 현재 해안지대");
     let mut app = TestAppContext::single();
-    let (cx, _, _) = open_notice(&mut app, &notice, 440);
+    let (mut cx, _, _) = open_notice(&mut app, &notice, 440);
     let title = cx.debug_bounds("notice-text").unwrap();
     let detail = cx
         .debug_bounds("notice-detail:1막 | 현재 해안지대")
@@ -519,7 +521,10 @@ fn passive_notice_keeps_detail_without_life_bar() {
             .all(|selector| cx.debug_bounds(selector).is_none())
     );
     assert!(cx.debug_bounds("notice-life").is_none());
-    assert_eq!(cx.update(|window, cx| window.simulate_next_frame(cx)), 0);
+    assert_eq!(
+        cx.update(|window, cx| window.run_next_frame_callbacks(cx)),
+        0
+    );
 }
 
 #[test]
@@ -620,9 +625,9 @@ fn toast_renders_level_icons_without_rail_or_life_bar() {
                 ];
             }
             let mut app = TestAppContext::single();
-            let (cx, _, _) = open_notice(&mut app, &item, 360);
+            let (mut cx, _, _) = open_notice(&mut app, &item, 360);
             cx.simulate_scale_factor_change(1.);
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
 
             let icon_bounds = cx
                 .debug_bounds(icon_selector)
@@ -664,9 +669,9 @@ fn align_toast_dismiss_and_close_buttons_use_quiet_style() {
         let mut item = notice("buttons", NoticeLevel::Error);
         item.actions = vec![normal_action, quiet_action];
         let mut app = TestAppContext::single();
-        let (cx, _, _) = open_notice(&mut app, &item, 360);
+        let (ref mut cx, _, _) = open_notice(&mut app, &item, 360);
         cx.simulate_scale_factor_change(1.);
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
 
         let has_border = |cx: &mut VisualTestContext, selector: &'static str| {
             let bounds = cx.debug_bounds(selector).expect(selector);

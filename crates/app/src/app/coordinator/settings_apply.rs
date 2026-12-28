@@ -75,7 +75,7 @@ impl Coordinator {
             self.prices.requests.cancel_other_leagues(league);
         }
         self.apply_rune_ninja(cx, &previous);
-        self.apply_stash_ninja(cx, &previous);
+        self.apply_stash_ninja(cx, &previous).await;
         self.worker
             .set_paste_delay_ms(self.settings.timing.paste_delay_ms);
         // 다른 설정만 바꿨으면 단축키나 트레이로 바꾼 표시 상태를 그대로 둔다.

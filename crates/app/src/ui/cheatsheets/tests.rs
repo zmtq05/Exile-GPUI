@@ -8,7 +8,7 @@ fn open_with_initial_scan(
     clipboard: ClipboardReader,
 ) -> (
     Entity<CheatSheetView>,
-    &mut VisualTestContext,
+    VisualTestContext,
     async_channel::Sender<Vec<UserSheetEntry>>,
 ) {
     app.update(|cx| cx.set_global(Theme::new(theme::FONT_FAMILY.into(), &Default::default())));
@@ -24,14 +24,14 @@ fn open_with_initial_scan(
         view
     });
     cx.simulate_resize(size(px(760.), px(540.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     (view, cx, release)
 }
 
 fn click(cx: &mut VisualTestContext, selector: &'static str) {
     let center = cx.debug_bounds(selector).unwrap().center();
     cx.simulate_click(center, Modifiers::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 fn save_fixture(dir: &Path, filename: &str) {
@@ -90,18 +90,16 @@ fn hovering_a_reward_keeps_the_fifth_image_key_out_of_the_game() {
     let handle = popup.window.handle();
     let mut ui = VisualTestContext::from_window(handle.into(), &app);
     ui.simulate_resize(size(px(760.), px(540.)));
-    ui.run_until_parked();
+    ui.run_until_parked_with_frame();
     let cell = ui
         .debug_bounds("cheatsheet-cell-그라비시우스-수송")
         .unwrap()
         .center();
     ui.simulate_mouse_move(cell, None, Modifiers::default());
-    // 시험 창은 셀 호버만 알리고 창 호버는 알리지 않는다.
+    ui.run_frame();
     let id = handle
-        .update(&mut cx, |view, _, _| {
-            view.arm_rank_digit(view.rank_target());
-            view.rank_digit_id().unwrap()
-        })
+        .read_with(&cx, |view, _| view.rank_digit_id())
+        .unwrap()
         .unwrap();
     popup.hover_rank(&mut cx, Some(id));
     let keys = popup.digit_keys().unwrap();
@@ -121,7 +119,7 @@ fn hovering_a_reward_keeps_the_fifth_image_key_out_of_the_game() {
 fn leaving_betrayal_cancels_rank_reset_without_a_mouse_move() {
     let mut app = TestAppContext::single();
     theme::install_test_theme(&app, theme::FONT_FAMILY, 14);
-    let (view, cx) = app.add_window_view(|_, _| {
+    let (view, mut cx) = app.add_window_view(|_, _| {
         CheatSheetView::new(Game::Poe1, SheetTab::Betrayal)
             .with_betrayal_ranks(Some(RewardRanks::from([(
                 "Tora/research".into(),
@@ -130,17 +128,18 @@ fn leaving_betrayal_cancels_rank_reset_without_a_mouse_move() {
             .with_game_in_front(|_| true)
     });
     cx.simulate_resize(size(px(760.), px(540.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let center = cx.debug_bounds("cheatsheet-rank-reset").unwrap().center();
+    cx.simulate_mouse_move(center, None, Modifiers::default());
     cx.simulate_mouse_down(center, MouseButton::Left, Modifiers::default());
-    cx.run_until_parked();
-    view.update(cx, |view, cx| {
-        assert_eq!(view.reset_hold.target(), Some(()));
-        // 시험 창은 항상 포인터가 밖에 있다. 직전 프레임은 안에 있었다.
-        view.pointer_inside = true;
-        cx.notify();
+    cx.run_until_parked_with_frame();
+    assert_eq!(cx.read(|cx| view.read(cx).reset_hold.target()), Some(()));
+    cx.simulate_event(gpui::MouseExitEvent {
+        position: center,
+        pressed_button: Some(MouseButton::Left),
+        ..Default::default()
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(cx.read(|cx| view.read(cx).reset_hold.target()), None);
 }
 
@@ -267,7 +266,8 @@ fn builtin_paints_before_user_scan_and_keeps_its_tab_and_filter() {
     save_fixture(dir.path(), "b.png");
     save_fixture(dir.path(), "a.png");
     let mut app = TestAppContext::single();
-    let (view, cx, release) = open_with_initial_scan(&mut app, dir.path().into(), || Ok(None));
+    let (view, ref mut cx, release) =
+        open_with_initial_scan(&mut app, dir.path().into(), || Ok(None));
 
     assert!(cx.debug_bounds("cheat-sheet-row-카오스 세트").is_some());
     assert!(cx.debug_bounds("cheat-sheet-user-tab-0").is_none());
@@ -276,7 +276,7 @@ fn builtin_paints_before_user_scan_and_keeps_its_tab_and_filter() {
     assert!(cx.debug_bounds("cheatsheet-column-수송").is_none());
 
     assert!(release.try_send(scan_user_sheets(dir.path())).is_ok());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("cheat-sheet-user-tab-0").is_some());
     assert!(cx.debug_bounds("cheat-sheet-user-tab-1").is_some());
     assert!(cx.debug_bounds("cheatsheet-column-연구").is_some());
@@ -284,7 +284,7 @@ fn builtin_paints_before_user_scan_and_keeps_its_tab_and_filter() {
     assert_eq!(cx.read(|cx| view.read(cx).active_tab()), SheetTab::Betrayal);
 
     cx.update(|_, cx| view.update(cx, |view, cx| view.select_user_digit(0, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("cheatsheet-user-file:a.png").is_some());
     assert!(cx.debug_bounds("cheatsheet-user-image").is_some());
     click(cx, "cheat-sheet-user-tab-1");
@@ -297,9 +297,10 @@ fn leaving_a_user_sheet_releases_its_image_from_the_atlas() {
     save_fixture(dir.path(), "a.png");
     save_fixture(dir.path(), "b.png");
     let mut app = TestAppContext::single();
-    let (view, cx, release) = open_with_initial_scan(&mut app, dir.path().into(), || Ok(None));
+    let (view, ref mut cx, release) =
+        open_with_initial_scan(&mut app, dir.path().into(), || Ok(None));
     assert!(release.try_send(scan_user_sheets(dir.path())).is_ok());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 
     for next in ["cheat-sheet-user-tab-1", "cheat-sheet-tab-배신"] {
         click(cx, "cheat-sheet-user-tab-0");
@@ -326,7 +327,8 @@ fn clipboard_picture() -> Result<Option<ClipboardImage>, String> {
 #[gpui::test]
 fn late_paste_adds_the_tab_without_interrupting_a_new_search(app: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
-    let (view, cx, _release) = open_with_initial_scan(app, dir.path().into(), clipboard_picture);
+    let (view, ref mut cx, _release) =
+        open_with_initial_scan(app, dir.path().into(), clipboard_picture);
     let id = view.update(cx, |view, cx| {
         view.paste(cx);
         view.select_tab(SheetTab::Betrayal, cx);
@@ -334,7 +336,7 @@ fn late_paste_adds_the_tab_without_interrupting_a_new_search(app: &mut TestAppCo
         view.type_key(id, TextKey::Char('e'), cx);
         id
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("cheat-sheet-user-tab-0").is_some());
     assert!(cx.debug_bounds("cheatsheet-search").is_some());
     cx.read(|cx| {
@@ -349,14 +351,15 @@ fn late_paste_adds_the_tab_without_interrupting_a_new_search(app: &mut TestAppCo
 fn late_paste_keeps_the_chosen_image_when_its_tab_moves(app: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     save_fixture(dir.path(), "붙여넣기 02.png");
-    let (view, cx, release) = open_with_initial_scan(app, dir.path().into(), clipboard_picture);
+    let (view, ref mut cx, release) =
+        open_with_initial_scan(app, dir.path().into(), clipboard_picture);
     assert!(release.try_send(scan_user_sheets(dir.path())).is_ok());
     cx.run_until_parked();
     view.update(cx, |view, cx| {
         view.paste(cx);
         view.select_user_digit(0, cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("cheat-sheet-user-tab-1").is_some());
     assert!(
         cx.debug_bounds("cheatsheet-user-file:붙여넣기 02.png")
@@ -371,12 +374,12 @@ fn successful_paste_wins_over_the_pending_initial_scan() {
     save_fixture(dir.path(), "a.png");
     let older_sheets = scan_user_sheets(dir.path());
     let mut app = TestAppContext::single();
-    let (view, cx, release) =
+    let (view, ref mut cx, release) =
         open_with_initial_scan(&mut app, dir.path().into(), clipboard_picture);
 
     click(cx, "cheat-sheet-paste");
     let _ = release.try_send(older_sheets);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("cheat-sheet-user-tab-1").is_some());
     assert!(
         cx.debug_bounds("cheatsheet-user-file:붙여넣기 01.png")
@@ -394,16 +397,17 @@ fn missing_paste_in_the_new_listing_keeps_the_visible_picture() {
     let dir = tempfile::tempdir().unwrap();
     save_fixture(dir.path(), "a.png");
     let mut app = TestAppContext::single();
-    let (view, cx, release) = open_with_initial_scan(&mut app, dir.path().into(), || Ok(None));
+    let (view, ref mut cx, release) =
+        open_with_initial_scan(&mut app, dir.path().into(), || Ok(None));
     assert!(release.try_send(scan_user_sheets(dir.path())).is_ok());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     click(cx, "cheat-sheet-user-tab-0");
     let saved = dir.path().join("붙여넣기 01.png");
     view.update(cx, |view, cx| {
         view.show_pasted(&saved, Vec::new(), view.selection_revision, cx);
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("cheatsheet-user-file:a.png").is_some());
     assert!(cx.debug_bounds("cheatsheet-user-image").is_some());
     assert!(cx.debug_bounds("overlay-message").is_some());
@@ -414,13 +418,13 @@ fn failed_paste_keeps_the_pending_initial_scan_and_its_error() {
     let dir = tempfile::tempdir().unwrap();
     save_fixture(dir.path(), "a.png");
     let mut app = TestAppContext::single();
-    let (_, cx, release) = open_with_initial_scan(&mut app, dir.path().into(), || Ok(None));
+    let (_, ref mut cx, release) = open_with_initial_scan(&mut app, dir.path().into(), || Ok(None));
 
     click(cx, "cheat-sheet-paste");
     assert!(cx.debug_bounds("overlay-message").is_some());
     assert!(cx.debug_bounds("cheat-sheet-user-tab-0").is_none());
     assert!(release.try_send(scan_user_sheets(dir.path())).is_ok());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("cheat-sheet-user-tab-0").is_some());
     assert!(cx.debug_bounds("overlay-message").is_some());
 }
@@ -432,7 +436,7 @@ fn reopening_does_not_receive_the_closed_windows_scan() {
     let new_dir = tempfile::tempdir().unwrap();
     save_fixture(new_dir.path(), "new.png");
     let mut app = TestAppContext::single();
-    let (old_view, cx, old_release) =
+    let (old_view, mut cx, old_release) =
         open_with_initial_scan(&mut app, old_dir.path().into(), || Ok(None));
     let closed = old_view.downgrade();
     cx.update(|window, _| window.remove_window());
@@ -441,19 +445,19 @@ fn reopening_does_not_receive_the_closed_windows_scan() {
     assert!(closed.upgrade().is_none());
 
     let new_path = new_dir.path().to_owned();
-    let (_, cx) = app.add_window_view(move |_, cx| {
+    let (_, ref mut cx) = app.add_window_view(move |_, cx| {
         let mut view =
             CheatSheetView::new(Game::Poe1, SheetTab::VendorRecipes).with_user_dir(new_path);
         view.start_initial_sheet_scan(cx);
         view
     });
     cx.simulate_resize(size(px(760.), px(540.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     click(cx, "cheat-sheet-user-tab-0");
     assert!(cx.debug_bounds("cheatsheet-user-file:new.png").is_some());
 
     let _ = old_release.try_send(scan_user_sheets(old_dir.path()));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("cheat-sheet-user-tab-1").is_none());
     assert!(cx.debug_bounds("cheatsheet-user-file:new.png").is_some());
     assert!(cx.debug_bounds("cheatsheet-user-file:old.png").is_none());

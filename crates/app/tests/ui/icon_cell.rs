@@ -36,14 +36,14 @@ fn measure_tall_icon(
         .unwrap();
     let bounds = Rc::new(RefCell::new(Vec::new()));
     let set = IconSet::load(dir);
-    let (_, cx) = cx.add_window_view(|_, _| Cell {
+    let (_, mut cx) = cx.add_window_view(|_, _| Cell {
         set,
         image,
         bounds: bounds.clone(),
     });
     cx.run_until_parked();
     cx.update(|window, _| window.refresh());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     bounds.borrow()[0].size
 }
 
@@ -90,7 +90,7 @@ fn currency_alignment_follows_the_art_and_stays_inside_the_price_row(cx: &mut Te
             image,
             bounds: bounds.clone(),
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let icon = bounds.borrow()[0];
         assert_eq!(icon.size, size(px(50.), px(50.)));
         icon.top()

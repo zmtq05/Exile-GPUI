@@ -8,25 +8,22 @@ fn advanced_error_jump_reveals_and_selects_the_invalid_value() {
     opened.cx.simulate_scale_factor_change(1.);
     let viewport = size(px(780.), px(680.));
     opened.cx.simulate_resize(viewport);
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     scroll_page(&mut opened, viewport);
     opened.click("settings-copy_wait_ms");
     opened.cx.simulate_keystrokes("ctrl-a");
     opened.cx.simulate_input("99999");
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     opened.cx.simulate_event(gpui::ScrollEvent {
         position: gpui::point(px(410.), px(320.)),
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(5000.))),
         ..Default::default()
     });
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
 
     assert!(opened.shows("settings-error-jump-advanced"));
     opened.click("settings-error-jump-advanced");
-    opened
-        .cx
-        .update(|window, cx| window.simulate_next_frame(cx));
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     let field = opened.cx.debug_bounds("settings-copy_wait_ms").unwrap();
     let page = opened
         .cx
@@ -34,20 +31,20 @@ fn advanced_error_jump_reveals_and_selects_the_invalid_value() {
         .unwrap();
     assert!(field.top() >= page.top() && field.bottom() <= page.bottom());
     opened.cx.simulate_input("170");
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     let input = settings_edit_input(&mut opened, SettingKey::CopyWaitMs);
-    input.read_with(opened.cx, |input, _| assert_eq!(input.text(), "170"));
+    input.read_with(&opened.cx, |input, _| assert_eq!(input.text(), "170"));
     assert!(!opened.shows("settings-error-jump-advanced"));
 }
 
 #[test]
 fn align_home_title_sits_next_to_the_finder() {
-    let (opened, _dir) = open(live("Gulim", 14));
+    let (mut opened, _dir) = open(live("Gulim", 14));
     let scale = opened.cx.update(|window, _| window.scale_factor());
     opened
         .cx
         .simulate_resize(size(px(780. / scale), px(680. / scale)));
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     let title = opened.cx.debug_bounds("settings-section-general").unwrap();
     let input = opened.cx.debug_bounds("placeholder:설정 찾기").unwrap();
     // 제목 옆 12px, 검색창 테두리와 왼쪽 여백, 아이콘과 간격.
@@ -64,12 +61,12 @@ fn align_header_drag_areas_span_the_empty_space_around_controls() {
     for (width, padding) in [(780., 12.), (420., 6.)] {
         let viewport = size(px(width / scale), px(680. / scale));
         opened.cx.simulate_resize(viewport);
-        opened.cx.run_until_parked();
+        opened.cx.run_until_parked_with_frame();
         for finding in [false, true] {
             if finding {
                 opened.click("settings-finder-input");
                 opened.cx.simulate_input("맵");
-                opened.cx.run_until_parked();
+                opened.cx.run_until_parked_with_frame();
             }
             let title = opened.cx.debug_bounds("settings-section-general").unwrap();
             let last = opened.cx.debug_bounds("settings-section-advanced").unwrap();
@@ -104,7 +101,7 @@ fn layout_shift_finder_keeps_its_text_area_when_typing_and_clearing() {
         opened
             .cx
             .simulate_resize(size(px(width / scale), px(680. / scale)));
-        opened.cx.run_until_parked();
+        opened.cx.run_until_parked_with_frame();
         let bounds = |o: &mut Opened| {
             [
                 "settings-finder-input",
@@ -116,7 +113,7 @@ fn layout_shift_finder_keeps_its_text_area_when_typing_and_clearing() {
         let before = bounds(&mut opened);
         opened.click("settings-finder-input");
         opened.cx.simulate_input("맵");
-        opened.cx.run_until_parked();
+        opened.cx.run_until_parked_with_frame();
         assert!(opened.shows("settings-finder-results"));
         assert_eq!(bounds(&mut opened), before, "{width}");
         opened.click("settings-finder-clear");
@@ -131,7 +128,7 @@ fn align_finder_groups_matches_in_one_card() {
     let scale = opened.cx.update(|window, _| window.scale_factor());
     opened.click("settings-finder-input");
     opened.cx.simulate_input("ui.overlay");
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     let [opacity, windows] = [
         "settings-finder-home:Opacity",
         "settings-finder-section:windows",
@@ -150,7 +147,7 @@ fn route_query(opened: &mut Opened, key: SettingKey) {
     };
     opened.click("settings-finder-input");
     opened.cx.simulate_input(&query);
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
 }
 
 #[test]
@@ -197,12 +194,12 @@ fn finder_routes_each_game_to_its_rendered_controls() {
         let mut opened = open_configured_for_game(store, SettingsSection::Guide, game);
         let mut config = Config::new(game);
         config.tabs.entry(Tab::Ritual).or_default().bookmarking = true;
-        opened.view.update(opened.cx, |view, cx| {
+        opened.view.update(&mut opened.cx, |view, cx| {
             view.set_stash_config(Ok(Some(config)), Some((Tab::Ritual, 9)), cx);
         });
         let size = gpui::size(gpui::px(900.), gpui::px(620.));
         opened.cx.simulate_resize(size);
-        opened.cx.run_until_parked();
+        opened.cx.run_until_parked_with_frame();
         opened.click("settings-guide-tab-character");
         for (key, result, target) in selectors {
             route_query(&mut opened, key);
@@ -235,10 +232,7 @@ fn finder_routes_each_game_to_its_rendered_controls() {
                 continue;
             }
             opened.click(result);
-            opened
-                .cx
-                .update(|window, cx| window.simulate_next_frame(cx));
-            opened.cx.run_until_parked();
+            opened.cx.run_until_parked_with_frame();
             if opened.shows(result) {
                 failures.push(format!("{game:?} {key:?} result still open"));
                 opened.cx.simulate_keystrokes("escape");
@@ -268,13 +262,10 @@ fn assert_finder_target(
 ) {
     opened.click("settings-finder-input");
     opened.cx.simulate_input(query);
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     assert!(opened.shows(result), "{query} -> {result}");
     opened.click(result);
-    opened
-        .cx
-        .update(|window, cx| window.simulate_next_frame(cx));
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     assert!(!opened.shows(result), "{query}");
     let bounds = opened
         .cx
@@ -302,7 +293,7 @@ fn finder_home_results_scroll_to_the_named_control() {
     let (mut opened, _dir) = open(live("Gulim", 14));
     let size = gpui::size(gpui::px(900.), gpui::px(230.));
     opened.cx.simulate_resize(size);
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     for (queries, result, control) in [
         (
             ["창별", "ui.overlay_font_sizes.guide"],
@@ -417,7 +408,7 @@ fn finder_live_results_reveal_the_control_by_label_and_toml_path() {
         let mut opened = open_configured_for_game(store, SettingsSection::General, game);
         let size = gpui::size(gpui::px(900.), gpui::px(400.));
         opened.cx.simulate_resize(size);
-        opened.cx.run_until_parked();
+        opened.cx.run_until_parked_with_frame();
         for (label, path, result, control) in fields {
             for query in [path, label] {
                 if game == Game::Poe2 && path == "guide.lab_layout" {

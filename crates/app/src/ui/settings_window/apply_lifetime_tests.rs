@@ -23,9 +23,9 @@ use exile_core::{
 };
 use exile_platform::log_reader::LogStatus;
 use gpui::{
-    AppContext, ClipboardItem, Entity, EntityInputHandler as _, Modifiers, MouseButton,
-    MouseDownEvent, PlatformInput, ScrollDelta, ScrollEvent, TestAppContext, TestDispatcher,
-    VisualTestContext, point, px, size,
+    AppContext, ClipboardItem, ClipboardKind, Entity, EntityInputHandler as _, Modifiers,
+    MouseButton, MouseDownEvent, Platform as _, PlatformInput, ScrollDelta, ScrollEvent,
+    TestAppContext, VisualTestContext, point, px, size,
 };
 
 use super::{Commit, GameIni, SettingsSection, SettingsStore, SettingsWindow};
@@ -91,20 +91,18 @@ fn open_window(
     settings: &Entity<SettingsStore>,
     session: &Entity<SessionModel>,
 ) -> OverlayHandle<SettingsWindow> {
-    app.update(|cx| {
-        OverlayWindow::open_test_window(cx, WindowTheme::Global, |window, cx| {
-            SettingsWindow::new(
-                settings.clone(),
-                session.clone(),
-                Vec::new(),
-                SettingsSection::Advanced,
-                window,
-                cx,
-            )
-        })
-        .unwrap()
-        .handle()
+    OverlayWindow::open_test_window(app, WindowTheme::Global, |window, cx| {
+        SettingsWindow::new(
+            settings.clone(),
+            session.clone(),
+            Vec::new(),
+            SettingsSection::Advanced,
+            window,
+            cx,
+        )
     })
+    .unwrap()
+    .handle()
 }
 
 #[test]
@@ -149,7 +147,7 @@ fn per_overlay_opacity_only_apply_repaints_quick_note() {
             .set(OverlayKind::Notepad, Some(40));
         settings.apply_live(live, cx);
     });
-    app.run_until_parked();
+    app.run_until_parked_with_frame();
     handle
         .update(&mut app, |_, window, _| {
             let expected = gpui::Rgba {
@@ -196,7 +194,7 @@ fn opacity_only_apply_refreshes_an_unsubscribed_overlay_window() {
         settings.apply_live(live, cx);
         assert_eq!(cx.global::<Theme>().overlay_opacity, 45);
     });
-    app.run_until_parked();
+    app.run_until_parked_with_frame();
     assert_eq!(rendered.get(), 45);
     handle
         .update(&mut app, |_, window, cx| {
@@ -220,12 +218,12 @@ fn layout_shift_diagnostic_copy_keeps_the_button_under_the_pointer() {
     let mut app = TestAppContext::single();
     let (path, settings, session) = setup(&mut app, "copy-layout", |_| Ok(()));
     let handle = open_window(&mut app, &settings, &session);
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let mut cx = VisualTestContext::from_window(*handle, &app);
     cx.run_until_parked();
     let id = "settings-copy-diagnostics";
     let before = cx.debug_bounds(id).unwrap();
     cx.simulate_click(before.center(), Modifiers::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("settings-copy-diagnostics-done").is_some());
     assert_eq!(cx.debug_bounds(id).unwrap(), before);
     std::fs::remove_file(path).unwrap();
@@ -257,20 +255,21 @@ fn diagnostic_copy_reads_live_state_with_debug_panel_off() {
     });
     assert!(!settings.read_with(&app, |settings, _| settings.base.debug.panel));
     let handle = open_window(&mut app, &settings, &session);
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.run_until_parked();
     let advanced = cx
         .debug_bounds("settings-section-advanced")
         .unwrap()
         .center();
     cx.simulate_click(advanced, Modifiers::default());
+    cx.run_frame();
     let copy = cx
         .debug_bounds("settings-copy-diagnostics")
         .unwrap()
         .center();
     cx.simulate_click(copy, Modifiers::default());
     assert_eq!(
-        cx.read_from_clipboard()
+        cx.platform().read_clipboard(ClipboardKind::Standard)
             .and_then(|item| item.text())
             .as_deref(),
         Some(format!(
@@ -287,7 +286,7 @@ fn diagnostic_copy_reads_live_state_with_debug_panel_off() {
     });
     cx.simulate_click(copy, Modifiers::default());
     assert_eq!(
-        cx.read_from_clipboard()
+        cx.platform().read_clipboard(ClipboardKind::Standard)
             .and_then(|item| item.text())
             .as_deref(),
         Some(format!(
@@ -313,7 +312,7 @@ fn diagnostic_copy_reads_live_state_with_debug_panel_off() {
     });
     cx.simulate_click(copy, Modifiers::default());
     assert_eq!(
-        cx.read_from_clipboard()
+        cx.platform().read_clipboard(ClipboardKind::Standard)
             .and_then(|item| item.text())
             .as_deref(),
         Some(format!(
@@ -357,7 +356,7 @@ fn diagnostic_copy_reports_background_failure_until_a_successful_retry() {
         ));
     });
     let handle = open_window(&mut app, &settings, &session);
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let mut cx = VisualTestContext::from_window(*handle, &app);
     cx.run_until_parked();
     let modifiers = Modifiers::default();
     let advanced = cx
@@ -365,11 +364,15 @@ fn diagnostic_copy_reports_background_failure_until_a_successful_retry() {
         .unwrap()
         .center();
     cx.simulate_click(advanced, modifiers);
+    cx.run_frame();
     let copy = cx
         .debug_bounds("settings-copy-diagnostics")
         .unwrap()
         .center();
-    cx.write_to_clipboard(ClipboardItem::new_string("sentinel".into()));
+    cx.platform().write_clipboard(
+        ClipboardKind::Standard,
+        ClipboardItem::new_string("sentinel".into()),
+    );
     let error = "settings-copy-diagnostics-error";
     let done = "settings-copy-diagnostics-done";
     assert!(cx.debug_bounds(error).is_none());
@@ -377,11 +380,12 @@ fn diagnostic_copy_reports_background_failure_until_a_successful_retry() {
 
     for succeeds in [false, true] {
         cx.simulate_click(copy, modifiers);
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         attempts.try_recv().unwrap();
         assert!(writes.is_empty());
         assert_eq!(
-            cx.read_from_clipboard()
+            cx.platform()
+                .read_clipboard(ClipboardKind::Standard)
                 .and_then(|item| item.text())
                 .as_deref(),
             Some("sentinel")
@@ -389,7 +393,7 @@ fn diagnostic_copy_reports_background_failure_until_a_successful_retry() {
         assert!(cx.debug_bounds(error).is_none());
         assert!(cx.debug_bounds(done).is_none());
         release.try_send(succeeds).unwrap();
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert_eq!(cx.debug_bounds(error).is_some(), !succeeds);
         assert_eq!(cx.debug_bounds(done).is_some(), succeeds);
         let feedback = cx
@@ -418,7 +422,7 @@ fn diagnostic_copy_acts_on_left_click_during_composition() {
     let (path, settings, session) = setup(&mut app, "diagnostic-copy-ime", |_| Ok(()));
     let handle = open_window(&mut app, &settings, &session);
     let view = handle.root(&mut app).unwrap();
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.run_until_parked();
     let modifiers = Modifiers::default();
     let advanced = cx
@@ -426,18 +430,23 @@ fn diagnostic_copy_acts_on_left_click_during_composition() {
         .unwrap()
         .center();
     cx.simulate_click(advanced, modifiers);
+    cx.run_frame();
     let position = cx
         .debug_bounds("settings-copy-diagnostics")
         .unwrap()
         .center();
     let input = view.read_with(cx, |view, _| view.input().clone());
     let sentinel = "synthetic clipboard sentinel";
-    cx.write_to_clipboard(ClipboardItem::new_string(sentinel.into()));
+    cx.platform().write_clipboard(
+        ClipboardKind::Standard,
+        ClipboardItem::new_string(sentinel.into()),
+    );
     for button in [MouseButton::Right, MouseButton::Middle] {
         cx.simulate_mouse_down(position, button, modifiers);
         cx.simulate_mouse_up(position, button, modifiers);
         assert_eq!(
-            cx.read_from_clipboard()
+            cx.platform()
+                .read_clipboard(ClipboardKind::Standard)
                 .and_then(|item| item.text())
                 .as_deref(),
             Some(sentinel)
@@ -452,7 +461,10 @@ fn diagnostic_copy_acts_on_left_click_during_composition() {
         first_mouse: false,
     };
     for before_redraw in [true, false] {
-        cx.write_to_clipboard(ClipboardItem::new_string(sentinel.into()));
+        cx.platform().write_clipboard(
+            ClipboardKind::Standard,
+            ClipboardItem::new_string(sentinel.into()),
+        );
         cx.update(|window, cx| {
             input.update(cx, |input, cx| {
                 input.replace_and_mark_text_in_range(None, "명", None, window, cx);
@@ -464,7 +476,7 @@ fn diagnostic_copy_acts_on_left_click_during_composition() {
             }
         });
         if !before_redraw {
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
             cx.update(|window, cx| {
                 let result = window.dispatch_event(PlatformInput::MouseDown(down.clone()), cx);
                 assert!(result.default_prevented);
@@ -474,23 +486,28 @@ fn diagnostic_copy_acts_on_left_click_during_composition() {
         cx.simulate_mouse_up(position, MouseButton::Left, modifiers);
         assert!(!input.read_with(cx, |input, _| input.is_composing()));
         assert!(
-            cx.read_from_clipboard()
+            cx.platform()
+                .read_clipboard(ClipboardKind::Standard)
                 .unwrap()
                 .text()
                 .unwrap()
                 .starts_with("version=")
         );
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     }
 
-    cx.write_to_clipboard(ClipboardItem::new_string(sentinel.into()));
+    cx.platform().write_clipboard(
+        ClipboardKind::Standard,
+        ClipboardItem::new_string(sentinel.into()),
+    );
     cx.simulate_mouse_down(position, MouseButton::Left, modifiers);
     input.update_in(cx, |input, window, cx| {
         input.replace_and_mark_text_in_range(None, "명", None, window, cx);
     });
     cx.simulate_mouse_up(position, MouseButton::Left, modifiers);
     assert!(
-        cx.read_from_clipboard()
+        cx.platform()
+            .read_clipboard(ClipboardKind::Standard)
             .unwrap()
             .text()
             .unwrap()
@@ -529,10 +546,10 @@ fn settings_sections_and_text_edits_share_the_same_viewport() {
             cx,
         )
     });
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     let viewport = size(px(420.), px(380.));
     cx.simulate_resize(viewport);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let close = cx.debug_bounds("settings-close").unwrap();
     for selector in [
         "settings-game_exe_names-0-delete",
@@ -546,7 +563,7 @@ fn settings_sections_and_text_edits_share_the_same_viewport() {
     let field = cx.debug_bounds("settings-datapack_dir").unwrap().center();
     cx.simulate_click(field, Modifiers::default());
     cx.simulate_input("log.txt");
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(cx.debug_bounds("settings-close").unwrap(), close);
     assert!(cx.debug_bounds("settings-apply-band").unwrap().bottom() <= viewport.height);
 
@@ -555,7 +572,7 @@ fn settings_sections_and_text_edits_share_the_same_viewport() {
         .unwrap()
         .center();
     cx.simulate_click(general, Modifiers::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(cx.debug_bounds("settings-close").unwrap(), close);
     assert!(cx.debug_bounds("settings-hotkeys-reset-disabled").is_none());
     let hotkeys = cx
@@ -563,7 +580,7 @@ fn settings_sections_and_text_edits_share_the_same_viewport() {
         .unwrap()
         .center();
     cx.simulate_click(hotkeys, Modifiers::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let reset = cx.debug_bounds("settings-hotkeys-reset-disabled").unwrap();
     assert!(reset.right() <= viewport.width);
 
@@ -574,10 +591,10 @@ fn settings_sections_and_text_edits_share_the_same_viewport() {
         .unwrap()
         .center();
     cx.simulate_click(character_tab, Modifiers::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let short_viewport = size(viewport.width, px(160.));
     cx.simulate_resize(short_viewport);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let selector = "character-condition-league-start";
     let control = cx.debug_bounds(selector).unwrap();
     assert!(control.top() >= short_viewport.height, "{control:?}");
@@ -586,7 +603,7 @@ fn settings_sections_and_text_edits_share_the_same_viewport() {
         delta: ScrollDelta::Pixels(point(px(0.), px(100.) - control.center().y)),
         ..Default::default()
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let control = cx.debug_bounds(selector).unwrap();
     assert!(
         control.top() >= close.bottom() && control.bottom() <= short_viewport.height,
@@ -604,11 +621,11 @@ fn layout_shift_update_progress_and_status_keep_the_next_fields_in_place() {
         model.set_datapack_state(UpdateState::Checking);
     });
     let handle = open_window(&mut app, &settings, &session);
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     let scale = cx.update(|window, _| window.scale_factor());
     for width in [780., 420.] {
         cx.simulate_resize(size(px(width / scale), px(980. / scale)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let next = "settings-copy_wait_ms";
         let before = cx.debug_bounds(next).unwrap();
         let mut anchors = None;
@@ -638,7 +655,7 @@ fn layout_shift_update_progress_and_status_keep_the_next_fields_in_place() {
                 model.set_datapack_state(state);
                 cx.notify();
             });
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
             assert_eq!(
                 cx.debug_bounds("settings-datapack-update-progress")
                     .is_some(),
@@ -675,10 +692,10 @@ fn datapack_progress_updates_and_restart_preserves_unsaved_settings() {
     let control = Arc::new(control);
     settings.update(&mut app, |model, _| model.track_updates(control));
     let handle = open_window(&mut app, &settings, &session);
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let mut cx = VisualTestContext::from_window(*handle, &app);
     let viewport = size(px(780.), px(620.));
     cx.simulate_resize(viewport);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 
     let track = "settings-datapack-update-progress";
     assert!(cx.debug_bounds(track).is_none());
@@ -689,7 +706,7 @@ fn datapack_progress_updates_and_restart_preserves_unsaved_settings() {
         });
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let bar = cx.debug_bounds(track).unwrap();
     assert!(bar.size.width > px(0.) && bar.right() <= viewport.width);
     let cancel = cx
@@ -697,6 +714,7 @@ fn datapack_progress_updates_and_restart_preserves_unsaved_settings() {
         .unwrap()
         .center();
     cx.simulate_click(cancel, Modifiers::default());
+    cx.run_frame();
     assert!(cancelled.requested());
 
     let field = cx.debug_bounds("settings-copy_wait_ms").unwrap().center();
@@ -713,7 +731,7 @@ fn datapack_progress_updates_and_restart_preserves_unsaved_settings() {
         });
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds(track).is_none());
     assert!(
         cx.debug_bounds(
@@ -725,15 +743,15 @@ fn datapack_progress_updates_and_restart_preserves_unsaved_settings() {
     let restart = "settings-datapack-update-restart";
     let button = cx.debug_bounds(restart).unwrap().center();
     cx.simulate_click(button, Modifiers::default());
+    cx.run_frame();
     assert_eq!(RESTARTS.load(Ordering::Relaxed), 0);
 
     let field = cx.debug_bounds("settings-copy_wait_ms").unwrap().center();
     cx.simulate_click(field, Modifiers::default());
     cx.simulate_keystrokes("ctrl-a");
     cx.simulate_input("100");
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(500));
-    cx.run_until_parked();
+    cx.advance_clock(std::time::Duration::from_millis(500));
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("settings-restart-blocked").is_none());
     assert!(SettingsWindow::allow_external_restart(
         &settings,
@@ -780,7 +798,7 @@ fn shell_shortcut_runs_in_background_and_reports_failure() {
 
 /// 재시작이 필요한 데이터 팩 폴더를 바꿔 적용한 뒤 창을 닫는다.
 fn submit_and_close(handle: OverlayHandle<SettingsWindow>, app: &TestAppContext) {
-    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, app);
     cx.run_until_parked();
     handle
         .update(cx, |view, _, cx| {
@@ -788,7 +806,7 @@ fn submit_and_close(handle: OverlayHandle<SettingsWindow>, app: &TestAppContext)
             input.update(cx, |input, cx| input.set_text(RESTART_PACK, cx));
         })
         .unwrap();
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let center = cx.debug_bounds("settings-apply").unwrap().center();
     cx.simulate_click(center, Modifiers::default());
     cx.update(|window, _| window.remove_window());
@@ -867,8 +885,8 @@ fn closing_during_apply_restarts_once_and_quit_drains_the_writer() {
         });
         if !quit {
             let reopened = open_window(&mut app, &settings, &session);
-            let cx = VisualTestContext::from_window(*reopened, &app).into_mut();
-            cx.run_until_parked();
+            let cx = &mut VisualTestContext::from_window(*reopened, &app);
+            cx.run_until_parked_with_frame();
             assert!(cx.debug_bounds("settings-apply-band").is_some());
             assert!(cx.debug_bounds("settings-apply-error").is_some());
             reopened
@@ -904,7 +922,7 @@ fn failed_save_after_close_reopens_with_the_unsaved_value() {
             }
         })
     });
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.run_until_parked();
     click(cx, "settings-copy_wait_ms-plus");
     click(cx, "settings-close");
@@ -914,8 +932,8 @@ fn failed_save_after_close_reopens_with_the_unsaved_value() {
     drop(gate);
     app.run_until_parked();
     let reopened = open_window(&mut app, &settings, &session);
-    let cx = VisualTestContext::from_window(*reopened, &app).into_mut();
-    cx.run_until_parked();
+    let cx = &mut VisualTestContext::from_window(*reopened, &app);
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("settings-apply-error").is_some());
     assert!(cx.debug_bounds("settings-copy_wait_ms-value:110").is_some());
     assert!(cx.debug_bounds("settings-save-retry").is_some());
@@ -952,7 +970,7 @@ fn external_restart_waits_for_failed_opacity_save_and_retry(app: &mut TestAppCon
     ));
 
     let handle = open_window(app, &settings, &session);
-    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, app);
     cx.run_until_parked();
     let lock = settings.read_with(app, |store, _| store.file_write.clone());
     let gate = lock.try_lock().unwrap();
@@ -962,9 +980,10 @@ fn external_restart_waits_for_failed_opacity_save_and_retry(app: &mut TestAppCon
     ));
     click(cx, "settings-datapack_dir");
     cx.simulate_input(RESTART_PACK);
+    cx.run_frame();
     assert!(cx.debug_bounds("settings-apply-disabled").is_some());
     drop(gate);
-    app.run_until_parked();
+    app.run_until_parked_with_frame();
     let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(saved.ui.overlay_opacity, 45);
     assert!(cx.debug_bounds("settings-apply").is_some());
@@ -1030,8 +1049,7 @@ fn a_superseded_live_write_failure_keeps_the_previous_file_baseline(app: &mut Te
 
 #[test]
 fn a_live_request_equal_to_a_failed_write_is_saved_again() {
-    let dispatcher = TestDispatcher::new(0);
-    let mut app = TestAppContext::build(dispatcher.clone(), None);
+    let mut app = TestAppContext::builder().with_seed(0).build();
     let (path, settings, _) = setup(&mut app, "live-equal-retry", |_| Ok(()));
     let lock = settings.read_with(&app, |s, _| s.file_write.clone());
     let gate = lock.try_lock().unwrap();
@@ -1050,7 +1068,7 @@ fn a_live_request_equal_to_a_failed_write_is_saved_again() {
     std::fs::write(&path, "[invalid").unwrap();
     drop(gate);
     // 백그라운드 작업만 돌려, 첫 저장이 실패한 뒤 그 결과를 받기 전에 파일을 되돌린다.
-    while dispatcher.tick(true) {}
+    while app.scheduler().tick_background_only() {}
     std::fs::write(&path, SOURCE).unwrap();
     app.run_until_parked();
 
@@ -1245,7 +1263,7 @@ fn list_edit_order_preserves_the_file_running_values_and_draft(app: &mut TestApp
 fn list_conflict_choices_keep_other_edits_and_reject_stale_reads(app: &mut TestAppContext) {
     let (path, settings, session) = setup(app, "list-choice", |_| Ok(()));
     let handle = open_window(app, &settings, &session);
-    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, app);
     cx.run_until_parked();
     let outside = format!("{SOURCE}[rune_ninja]\nautocorrect = ['a=>b']\n");
     std::fs::write(&path, &outside).unwrap();
@@ -1432,7 +1450,7 @@ fn add_autocorrect_rule(
 fn quitting_with_a_list_conflict_keeps_the_other_edits(app: &mut TestAppContext) {
     let (path, settings, session) = setup(app, "list-quit", |_| Ok(()));
     let handle = open_window(app, &settings, &session);
-    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, app);
     cx.run_until_parked();
     let outside = format!("{SOURCE}[rune_ninja]\nautocorrect = ['a=>b']\n");
     std::fs::write(&path, &outside).unwrap();
@@ -1488,7 +1506,7 @@ fn a_list_conflict_stops_the_restart_but_saves_the_folder(app: &mut TestAppConte
         Ok(())
     });
     let handle = open_window(app, &settings, &session);
-    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, app);
     cx.run_until_parked();
     let outside = format!("{SOURCE}[rune_ninja]\nautocorrect = ['a=>b']\n");
     std::fs::write(&path, &outside).unwrap();
@@ -1521,7 +1539,7 @@ fn a_list_conflict_stops_the_restart_but_saves_the_folder(app: &mut TestAppConte
 fn undoing_a_blocked_list_edit_shows_the_list_in_use(app: &mut TestAppContext) {
     let (path, settings, session) = setup(app, "list-undone", |_| Ok(()));
     let handle = open_window(app, &settings, &session);
-    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, app);
     cx.run_until_parked();
     let edit_names = |cx: &mut VisualTestContext, names: Vec<String>| {
         handle
@@ -1560,7 +1578,7 @@ fn undoing_a_blocked_list_edit_shows_the_list_in_use(app: &mut TestAppContext) {
 fn the_file_list_can_be_used_after_other_keys_change(app: &mut TestAppContext) {
     let (path, settings, session) = setup(app, "list-other-keys", |_| Ok(()));
     let handle = open_window(app, &settings, &session);
-    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, app);
     cx.run_until_parked();
     let outside = format!("{SOURCE}[rune_ninja]\nautocorrect = ['a=>b']\n");
     std::fs::write(&path, &outside).unwrap();
@@ -1697,8 +1715,7 @@ fn blocked_group_edit(app: &mut TestAppContext, resolved_during_a_save: bool) {
 #[test]
 fn quit_after_background_save_prevents_restart() {
     static STARTS: AtomicUsize = AtomicUsize::new(0);
-    let dispatcher = TestDispatcher::new(0);
-    let mut app = TestAppContext::build(dispatcher.clone(), None);
+    let mut app = TestAppContext::builder().with_seed(0).build();
     let (path, settings, session) = setup(&mut app, "before-restart", |_| {
         STARTS.fetch_add(1, Ordering::Relaxed);
         Ok(())
@@ -1712,8 +1729,8 @@ fn quit_after_background_save_prevents_restart() {
         assert!(settings.commit(&base, &pending, restart, pack, cx));
     });
 
-    assert!(dispatcher.tick(false));
-    while dispatcher.tick(true) {}
+    assert!(app.tick());
+    while app.scheduler().tick_background_only() {}
     let saved = std::fs::read_to_string(&path).unwrap();
     let saves = settings.update(&mut app, |store, cx| store.begin_quit(cx));
     app.update(|cx| cx.spawn(async move |_| saves.await).detach());
@@ -1729,7 +1746,7 @@ fn invalid_prefix_during_save_preserves_submitted_number() {
     let mut app = TestAppContext::single();
     let (path, settings, session) = setup(&mut app, "invalid-during-save", |_| Ok(()));
     let handle = open_window(&mut app, &settings, &session);
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     let lock = settings.read_with(cx, |s, _| s.file_write.clone());
     let gate = lock.try_lock().unwrap();
     let input = handle
@@ -1739,8 +1756,7 @@ fn invalid_prefix_during_save_preserves_submitted_number() {
         .unwrap();
     input.update(cx, |input, cx| input.set_text("170", cx));
     cx.run_until_parked();
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(500));
+    cx.advance_clock(std::time::Duration::from_millis(500));
     cx.run_until_parked();
     assert!(settings.read_with(cx, |s, _| matches!(
         s.apply_state,
@@ -1752,8 +1768,7 @@ fn invalid_prefix_during_save_preserves_submitted_number() {
     }
     drop(gate);
     cx.run_until_parked();
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(500));
+    cx.advance_clock(std::time::Duration::from_millis(500));
     cx.run_until_parked();
     let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(saved.timing.copy_wait_ms, 170);
@@ -1766,7 +1781,7 @@ fn invalid_prefix_color_stays_out_of_the_file() {
     let mut app = TestAppContext::single();
     let (path, settings, session) = setup(&mut app, "invalid-color", |_| Ok(()));
     let handle = open_window(&mut app, &settings, &session);
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     let key = SettingKey::RuneNinjaColorHigh;
     let input = handle
         .read_with(cx, |view, _| view.edit_input(key).unwrap().clone())
@@ -1775,8 +1790,7 @@ fn invalid_prefix_color_stays_out_of_the_file() {
         input.update(cx, |input, cx| input.set_text(text, cx));
         cx.run_until_parked();
     }
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(500));
+    cx.advance_clock(std::time::Duration::from_millis(500));
     cx.run_until_parked();
     let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(key.text(&saved), key.text(&Settings::default()));
@@ -1886,8 +1900,7 @@ fn typing_during_a_save_still_waits_for_a_pause(app: &mut TestAppContext) {
         (ms, strings.lists[0].name.clone())
     };
     assert_eq!(saved(), (170, "first".to_owned()));
-    app.executor()
-        .advance_clock(std::time::Duration::from_millis(500));
+    app.advance_clock(std::time::Duration::from_millis(500));
     app.run_until_parked();
     assert_eq!(saved(), (180, "typing".to_owned()));
     std::fs::remove_file(path).unwrap();
@@ -1932,8 +1945,8 @@ fn a_search_edit_that_fails_after_closing_comes_back_when_reopened(app: &mut Tes
             cx,
         )
     });
-    let cx = VisualTestContext::from_window(*handle, app).into_mut();
-    cx.run_until_parked();
+    let cx = &mut VisualTestContext::from_window(*handle, app);
+    cx.run_until_parked_with_frame();
     let name = |cx: &VisualTestContext| {
         handle
             .read_with(cx, |view, cx| {
@@ -1948,7 +1961,7 @@ fn a_search_edit_that_fails_after_closing_comes_back_when_reopened(app: &mut Tes
     click(cx, "search-reload");
     assert_eq!(name(cx), "mine");
     activate(cx);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     hold(cx, "search-reload", 500);
     assert_eq!(name(cx), "external");
     assert!(cx.debug_bounds("search-stale").is_none());
@@ -1979,8 +1992,8 @@ fn failed_overwrite_recovery_requires_fresh_confirmation(app: &mut TestAppContex
     std::fs::remove_dir(&search).unwrap();
     std::fs::write(&search, &external).unwrap();
     let handle = open_window(app, &settings, &session);
-    let cx = VisualTestContext::from_window(*handle, app).into_mut();
-    cx.run_until_parked();
+    let cx = &mut VisualTestContext::from_window(*handle, app);
+    cx.run_until_parked_with_frame();
     navigation::open_section(cx, "search-strings");
     assert!(cx.debug_bounds("search-entry-0").is_some());
     click(cx, "search-list-0-collapse");
@@ -2015,17 +2028,16 @@ fn pack_waits_for_the_app_with_one_cancel_button(app: &mut TestAppContext) {
         });
     });
     let handle = open_window(app, &settings, &session);
-    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, app);
     cx.simulate_resize(size(px(780.), px(980.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let pack_cancel = "settings-datapack-update-cancel";
     let app_cancel = "settings-app-update-cancel";
     assert!(cx.debug_bounds(pack_cancel).is_none());
     let pack = cx.debug_bounds("settings-datapack-update-status").unwrap();
     cx.simulate_mouse_move(pack.center(), None, Modifiers::default());
-    cx.executor()
-        .advance_clock(std::time::Duration::from_secs(1));
-    cx.run_until_parked();
+    cx.advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked_with_frame();
     assert!(
         cx.debug_bounds("settings-field-message-tooltip:대기 중 (앱 업데이트 후 확인)")
             .is_some()
@@ -2034,7 +2046,7 @@ fn pack_waits_for_the_app_with_one_cancel_button(app: &mut TestAppContext) {
         model.set_app_state(AppUpdateState::UpToDate);
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(
         cx.debug_bounds("settings-field-message-tooltip:대기 중 (앱 업데이트 후 확인)")
             .is_none()
@@ -2047,7 +2059,7 @@ fn pack_waits_for_the_app_with_one_cancel_button(app: &mut TestAppContext) {
         model.set_app_state(AppUpdateState::Checking);
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     click(cx, app_cancel);
     assert!(cancelled.requested());
 
@@ -2057,7 +2069,7 @@ fn pack_waits_for_the_app_with_one_cancel_button(app: &mut TestAppContext) {
         model.set_datapack_state(UpdateState::Checking);
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds(app_cancel).is_none());
     assert!(cx.debug_bounds(pack_cancel).is_some());
     settings.update(cx, |model, cx| {
@@ -2066,7 +2078,7 @@ fn pack_waits_for_the_app_with_one_cancel_button(app: &mut TestAppContext) {
         });
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("settings-app-update-restart").is_none());
     assert!(cx.debug_bounds(pack_cancel).is_some());
     std::fs::remove_file(path).unwrap();
@@ -2089,8 +2101,8 @@ fn app_and_pack_updates_share_one_restart_button(app: &mut TestAppContext) {
         cx.notify();
     });
     let handle = open_window(app, &settings, &session);
-    let cx = VisualTestContext::from_window(*handle, app).into_mut();
-    cx.run_until_parked();
+    let cx = &mut VisualTestContext::from_window(*handle, app);
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("settings-app-update-progress").is_some());
     assert!(
         cx.debug_bounds("settings-datapack-update-status").is_none(),
@@ -2108,7 +2120,7 @@ fn app_and_pack_updates_share_one_restart_button(app: &mut TestAppContext) {
         });
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(
         cx.debug_bounds("settings-datapack-update-status").is_some()
             && cx
@@ -2125,12 +2137,12 @@ fn explicit_pack_folder_does_not_promise_to_apply_the_staged_update(app: &mut Te
     let (path, settings, session) = setup(app, "explicit-pack", |_| Ok(()));
     settings.update(app, ready_datapack);
     let handle = open_window(app, &settings, &session);
-    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, app);
     cx.run_until_parked();
     let current = session.read_with(cx, |m, _| m.session.pack().dir.display().to_string());
     click(cx, "settings-datapack_dir");
     cx.simulate_input(&current);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let explained = cx
         .debug_bounds(
             "settings-datapack-update-unsaved:지정한 폴더의 팩을 사용하므로 받아 둔 팩은 적용되지 않습니다",
@@ -2163,7 +2175,7 @@ fn an_edit_is_saved_at_once_without_restarting_and_reports_applied() {
         })
     });
     let handle = open_window(&mut app, &settings, &session);
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.run_until_parked();
     click(cx, "settings-copy_wait_ms-plus");
     cx.run_until_parked();
@@ -2196,7 +2208,7 @@ fn an_edit_is_saved_at_once_without_restarting_and_reports_applied() {
 fn open_editor_follows_the_store_when_apply_starts(app: &mut TestAppContext) {
     let (path, settings, session) = setup(app, "editor-apply", |_| Ok(()));
     let handle = open_window(app, &settings, &session);
-    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, app);
     cx.run_until_parked();
     let lock = settings.read_with(app, |s, _| s.file_write.clone());
     let gate = lock.try_lock().unwrap();
@@ -2208,7 +2220,7 @@ fn open_editor_follows_the_store_when_apply_starts(app: &mut TestAppContext) {
         let restart = Commit::Restart(SettingsSection::Advanced);
         assert!(store.commit(&base, &draft, restart, pack, cx));
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("settings-apply-disabled").is_some());
     click(cx, "settings-close");
     assert!(cx.debug_bounds("settings-close-warning").is_none());
@@ -2238,7 +2250,7 @@ fn restart_to_apply_waits_for_the_search_name_save() {
         store.file_write.clone()
     });
     let handle = open_window(&mut app, &settings, &session);
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.run_until_parked();
     click(cx, "settings-datapack_dir");
     cx.simulate_input(RESTART_PACK);
@@ -2247,12 +2259,12 @@ fn restart_to_apply_waits_for_the_search_name_save() {
     click(cx, "search-list-name");
     cx.simulate_keystrokes("ctrl-a");
     cx.simulate_input("새 이름");
+    cx.run_frame();
     assert!(settings.read_with(cx, |store, _| store.is_search_saving()));
     assert!(cx.debug_bounds("settings-apply-disabled").is_some());
     let gate = lock.try_lock().unwrap();
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(500));
-    cx.run_until_parked();
+    cx.advance_clock(std::time::Duration::from_millis(500));
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("settings-apply-disabled").is_some());
     drop(gate);
     cx.run_until_parked();
@@ -2270,11 +2282,11 @@ fn layout_shift_restart_keeps_apply_and_revert_in_place_while_saving() {
     let (path, settings, session) = setup(&mut app, "restart-layout", |_| Ok(()));
     let lock = settings.read_with(&app, |store, _| store.file_write.clone());
     let handle = open_window(&mut app, &settings, &session);
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.run_until_parked();
     click(cx, "settings-datapack_dir");
     cx.simulate_input(RESTART_PACK);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let apply = cx.debug_bounds("settings-apply").unwrap();
     let revert = cx.debug_bounds("settings-revert").unwrap();
     let gate = lock.try_lock().unwrap();
@@ -2309,7 +2321,7 @@ fn restart_to_apply_keeps_text_typed_during_the_settings_write() {
         });
         let lock = settings.read_with(&app, |store, _| store.file_write.clone());
         let handle = open_window(&mut app, &settings, &session);
-        let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+        let cx = &mut VisualTestContext::from_window(*handle, &app);
         cx.run_until_parked();
         click(cx, "settings-datapack_dir");
         cx.simulate_input(RESTART_PACK);
@@ -2359,9 +2371,9 @@ fn restart_to_apply_waits_for_a_paste_started_during_the_settings_write() {
         let finish = delayed_paste(&mut app);
         let lock = settings.read_with(&app, |store, _| store.file_write.clone());
         let handle = open_window(&mut app, &settings, &session);
-        let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+        let cx = &mut VisualTestContext::from_window(*handle, &app);
         cx.simulate_resize(size(px(1060.), px(1000.)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         click(cx, "settings-datapack_dir");
         cx.simulate_input(RESTART_PACK);
         navigation::open_section(cx, section);
@@ -2407,7 +2419,7 @@ fn restart_apply_blocks_search_edits_and_restores_them_on_save_failure() {
             store.file_write.clone()
         });
         let handle = open_window(&mut app, &settings, &session);
-        let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+        let cx = &mut VisualTestContext::from_window(*handle, &app);
         cx.run_until_parked();
         click(cx, "settings-datapack_dir");
         cx.simulate_input(RESTART_PACK);
@@ -2436,12 +2448,13 @@ fn restart_apply_blocks_search_edits_and_restores_them_on_save_failure() {
             std::fs::write(&path, "[invalid").unwrap();
         }
         drop(gate);
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert_eq!(STARTS.load(Ordering::Relaxed), before + usize::from(!fail));
         if fail {
             assert!(cx.debug_bounds("settings-apply-error").is_some());
             click(cx, "search-entry-name");
             cx.simulate_input("수정");
+            cx.run_frame();
             assert!(cx.debug_bounds("search-dirty").is_some());
         }
         std::fs::remove_file(path).unwrap();
@@ -2460,8 +2473,8 @@ fn reopening_during_apply_shows_the_saving_band() {
     submit_and_close(handle, &app);
 
     let reopened = open_window(&mut app, &settings, &session);
-    let cx = VisualTestContext::from_window(*reopened, &app).into_mut();
-    cx.run_until_parked();
+    let cx = &mut VisualTestContext::from_window(*reopened, &app);
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("settings-apply-band").is_some());
     assert!(cx.debug_bounds("settings-apply-disabled").is_some());
     assert!(cx.debug_bounds("settings-apply-error").is_none());
@@ -2478,10 +2491,11 @@ fn reopening_during_apply_shows_the_saving_band() {
     );
     assert!(cx.debug_bounds("settings-menu-rename-disabled").is_some());
     cx.simulate_keystrokes("escape");
+    cx.run_frame();
     assert!(cx.debug_bounds("settings-menu").is_none());
 
     drop(gate);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("settings-apply-error").is_some());
     assert!(cx.debug_bounds("settings-preset-map-new").is_some());
     std::fs::remove_file(path).unwrap();
@@ -2522,9 +2536,9 @@ fn a_reopened_window_allows_restart_only_after_the_search_save_finishes(app: &mu
         assert!(!store.is_applying());
     });
     let handle = open_window(app, &settings, &session);
-    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, app);
     cx.simulate_resize(size(px(780.), px(620.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let restart = "settings-datapack-update-restart";
     click(cx, restart);
     assert!(!settings.read_with(app, |model, _| model.is_applying()));
@@ -2559,24 +2573,22 @@ fn closing_during_search_save_keeps_the_writer_and_quit_drains_it() {
     });
     let gate = lock.try_lock().unwrap();
     let open_search = |app: &mut TestAppContext| {
-        app.update(|cx| {
-            OverlayWindow::open_test_window(cx, WindowTheme::Global, |window, cx| {
-                SettingsWindow::new(
-                    settings.clone(),
-                    session.clone(),
-                    Vec::new(),
-                    SettingsSection::SearchStrings,
-                    window,
-                    cx,
-                )
-            })
-            .unwrap()
-            .handle()
+        OverlayWindow::open_test_window(app, WindowTheme::Global, |window, cx| {
+            SettingsWindow::new(
+                settings.clone(),
+                session.clone(),
+                Vec::new(),
+                SettingsSection::SearchStrings,
+                window,
+                cx,
+            )
         })
+        .unwrap()
+        .handle()
     };
     let handle = open_search(&mut app);
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
-    cx.run_until_parked();
+    let mut cx = VisualTestContext::from_window(*handle, &app);
+    cx.run_until_parked_with_frame();
     let name = cx.debug_bounds("search-list-name").unwrap().center();
     cx.simulate_click(name, Modifiers::default());
     cx.simulate_keystrokes("ctrl-a backspace");
@@ -2588,8 +2600,8 @@ fn closing_during_search_save_keeps_the_writer_and_quit_drains_it() {
     ));
 
     let reopened = open_search(&mut app);
-    let cx = VisualTestContext::from_window(*reopened, &app).into_mut();
-    cx.run_until_parked();
+    let cx = &mut VisualTestContext::from_window(*reopened, &app);
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("search-saving").is_some());
     assert!(!SettingsWindow::allow_external_restart(
         &settings,
@@ -2620,7 +2632,7 @@ fn closing_during_search_save_keeps_the_writer_and_quit_drains_it() {
     assert!(!drained.get());
     assert!(!path.exists());
     drop(gate);
-    app.run_until_parked();
+    app.run_until_parked_with_frame();
 
     assert!(drained.get());
     assert!(!settings.read_with(&app, |settings, _| settings.is_search_saving()));
@@ -2654,18 +2666,18 @@ fn dirty_close_waits_for_an_explicit_discard() {
             }
         })
     });
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.run_until_parked();
     let click = |cx: &mut VisualTestContext, id: &'static str| {
         let center = cx.debug_bounds(id).unwrap().center();
         cx.simulate_click(center, Modifiers::default());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     };
     let request_close = |cx: &mut VisualTestContext| {
         handle
             .update(cx, |view, _, cx| view.request_close(cx))
             .unwrap();
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     };
     let set_pack = |cx: &mut VisualTestContext, text: &str| {
         handle
@@ -2674,7 +2686,7 @@ fn dirty_close_waits_for_an_explicit_discard() {
                 input.update(cx, |input, cx| input.set_text(text, cx));
             })
             .unwrap();
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     };
     let row = cx.debug_bounds("settings-copy_wait_ms").unwrap();
     set_pack(cx, RESTART_PACK);
@@ -2709,14 +2721,13 @@ fn dirty_close_waits_for_an_explicit_discard() {
 #[gpui::test]
 fn choosing_file_groups_after_a_blocked_move_keeps_only_matching_inputs(app: &mut TestAppContext) {
     let (path, handle) = open_section(app, "group-conflict-move", SettingsSection::ChatMacros);
-    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, app);
     cx.simulate_resize(size(px(1060.), px(1400.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     click(cx, "settings-chat-group-add");
     click(cx, "settings-chat-group-1-name");
     cx.simulate_input("second");
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(500));
+    cx.advance_clock(std::time::Duration::from_millis(500));
     cx.run_until_parked();
     let outside = format!(
         "{SOURCE}[chat_macros]\ngroups = [{{ name = 'outside' }}, {{ name = 'second' }}, {{}}]\n"
@@ -2735,7 +2746,7 @@ fn choosing_file_groups_after_a_blocked_move_keeps_only_matching_inputs(app: &mu
             assert!(view.edits.pending.has_errors());
         })
         .unwrap();
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(
         cx.debug_bounds("settings-chat-group-1-name-value:빠른 이동")
             .is_some()
@@ -2756,7 +2767,7 @@ fn close_warns_for_nonempty_list_drafts() {
     let mut app = TestAppContext::single();
     let (path, settings, session) = setup(&mut app, "list-draft-close", |_| Ok(()));
     let handle = open_window(&mut app, &settings, &session);
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.run_until_parked();
     let command = handle
         .read_with(cx, |view, _| view.chat_command_input(0).unwrap().clone())
@@ -2772,13 +2783,13 @@ fn close_warns_for_nonempty_list_drafts() {
         handle
             .update(cx, |view, _, cx| view.request_close(cx))
             .unwrap();
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert!(
             cx.debug_bounds("settings-close-warning").is_some(),
             "{text}"
         );
         input.update(cx, |input, cx| input.set_text("   ", cx));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert!(
             cx.debug_bounds("settings-close-warning").is_none(),
             "{text}"
@@ -2802,12 +2813,12 @@ fn clean_close_emits_close_at_once() {
             }
         })
     });
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.run_until_parked();
     handle
         .update(cx, |view, _, cx| view.request_close(cx))
         .unwrap();
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(closed.get(), 1);
     assert!(cx.debug_bounds("settings-close-warning").is_none());
     std::fs::remove_file(path).unwrap();
@@ -2819,13 +2830,11 @@ fn open_section(
     section: SettingsSection,
 ) -> (PathBuf, OverlayHandle<SettingsWindow>) {
     let (path, settings, session) = setup(app, case, |_| Ok(()));
-    let handle = app.update(|cx| {
-        OverlayWindow::open_test_window(cx, WindowTheme::Global, |window, cx| {
-            SettingsWindow::new(settings, session, Vec::new(), section, window, cx)
-        })
-        .unwrap()
-        .handle()
-    });
+    let handle = OverlayWindow::open_test_window(app, WindowTheme::Global, |window, cx| {
+        SettingsWindow::new(settings, session, Vec::new(), section, window, cx)
+    })
+    .unwrap()
+    .handle();
     (path, handle)
 }
 
@@ -2838,31 +2847,30 @@ fn open_guide_with_key_conflict(
         let hotkeys = &mut Arc::make_mut(&mut settings.draft.to).hotkeys;
         hotkeys.guide_next = hotkeys.guide_prev;
     });
-    let handle = app.update(|cx| {
-        OverlayWindow::open_test_window(cx, WindowTheme::Global, |window, cx| {
-            SettingsWindow::new(
-                settings,
-                session,
-                Vec::new(),
-                SettingsSection::Guide,
-                window,
-                cx,
-            )
-        })
-        .unwrap()
-        .handle()
-    });
+    let handle = OverlayWindow::open_test_window(app, WindowTheme::Global, |window, cx| {
+        SettingsWindow::new(
+            settings,
+            session,
+            Vec::new(),
+            SettingsSection::Guide,
+            window,
+            cx,
+        )
+    })
+    .unwrap()
+    .handle();
     (path, handle)
 }
 
 fn right_click(cx: &mut VisualTestContext, id: &'static str) {
+    cx.run_frame();
     let center = cx
         .debug_bounds(id)
         .unwrap_or_else(|| panic!("{id} is not rendered"))
         .center();
     cx.simulate_mouse_down(center, MouseButton::Right, Modifiers::default());
     cx.simulate_mouse_up(center, MouseButton::Right, Modifiers::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 fn map_chip(id: &str) -> &'static str {
@@ -2888,12 +2896,13 @@ fn preset_menu_click(cx: &mut VisualTestContext, chip: &str, slug: &str) {
 }
 
 fn click(cx: &mut VisualTestContext, id: &'static str) {
+    cx.run_frame();
     let center = cx
         .debug_bounds(id)
         .unwrap_or_else(|| panic!("{id} is not rendered"))
         .center();
     cx.simulate_click(center, Modifiers::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 /// 메모 파일이 읽기 전용이라 고친 내용을 받아들이지 못하는 설정 창.
@@ -2904,21 +2913,19 @@ fn read_only_note_window(app: &mut TestAppContext, case: &str) -> OverlayHandle<
         model.set_read_only(true);
         model
     });
-    let handle = app.update(|cx| {
-        OverlayWindow::open_test_window(cx, WindowTheme::Global, |window, cx| {
-            SettingsWindow::new(
-                settings,
-                session,
-                Vec::new(),
-                SettingsSection::Memo,
-                window,
-                cx,
-            )
-            .with_qol(model, window, cx)
-        })
-        .unwrap()
-        .handle()
-    });
+    let handle = OverlayWindow::open_test_window(app, WindowTheme::Global, |window, cx| {
+        SettingsWindow::new(
+            settings,
+            session,
+            Vec::new(),
+            SettingsSection::Memo,
+            window,
+            cx,
+        )
+        .with_qol(model, window, cx)
+    })
+    .unwrap()
+    .handle();
     std::fs::remove_file(path).unwrap();
     handle
 }
@@ -2945,9 +2952,9 @@ fn page_messages_leave_the_rows_in_place_and_reveal_the_next_blocker() {
     let mut app = TestAppContext::single();
     let (path, settings, session) = setup(&mut app, "band-order", |_| Ok(()));
     let handle = open_window(&mut app, &settings, &session);
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.simulate_resize(size(px(780.), px(620.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let id = "settings-paste_delay_ms-plus";
     let row = cx.debug_bounds(id).unwrap();
     handle
@@ -2956,14 +2963,14 @@ fn page_messages_leave_the_rows_in_place_and_reveal_the_next_blocker() {
             input.update(cx, |input, cx| input.set_text("초안", cx));
         })
         .unwrap();
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(cx.debug_bounds(id).unwrap(), row);
     assert!(!SettingsWindow::allow_external_restart(
         &settings,
         Some(handle),
         cx
     ));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(cx.debug_bounds(id).unwrap(), row);
     assert!(cx.debug_bounds("settings-restart-blocked").is_some());
     click(cx, "settings-close");
@@ -2979,7 +2986,7 @@ fn page_messages_leave_the_rows_in_place_and_reveal_the_next_blocker() {
         })
         .unwrap();
     cx.update(|window, _| window.refresh());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let band = cx.debug_bounds("settings-restart-blocked").unwrap();
     assert!(band.bottom() >= px(618.));
     assert!(
@@ -2995,12 +3002,13 @@ fn page_messages_leave_the_rows_in_place_and_reveal_the_next_blocker() {
 fn page_messages_keep_note_retry_available_on_an_unrelated_disabled_page() {
     let mut app = TestAppContext::single();
     let handle = read_only_note_window(&mut app, "retry-disabled");
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.simulate_resize(size(px(780.), px(820.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let row = cx.debug_bounds("qol-title").unwrap();
     click(cx, "qol-body");
     cx.simulate_input("초안");
+    cx.run_frame();
     assert_eq!(cx.debug_bounds("qol-title").unwrap(), row);
     assert!(cx.debug_bounds("qol-error").is_some());
     navigation::open_section(cx, "anoints");
@@ -3028,7 +3036,7 @@ fn page_messages_keep_the_note_retry_reachable_while_a_restart_is_blocked() {
     let settings = handle
         .read_with(&app, |view, _| view.settings.clone())
         .unwrap();
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.run_until_parked();
     click(cx, "qol-body");
     cx.simulate_input("초안");
@@ -3037,7 +3045,7 @@ fn page_messages_keep_the_note_retry_reachable_while_a_restart_is_blocked() {
         Some(handle),
         cx
     ));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("qol-retry-note").is_some());
 }
 
@@ -3045,9 +3053,9 @@ fn page_messages_keep_the_note_retry_reachable_while_a_restart_is_blocked() {
 fn page_messages_state_notes_leave_the_rows_in_place() {
     let mut app = TestAppContext::single();
     let (path, handle) = open_section(&mut app, "state-notes", SettingsSection::ChatMacros);
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.simulate_resize(size(px(780.), px(1400.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let change = |cx: &mut VisualTestContext, change: &dyn Fn(&mut SettingsWindow)| {
         handle
             .update(cx, |view, _, cx| {
@@ -3055,7 +3063,7 @@ fn page_messages_state_notes_leave_the_rows_in_place() {
                 cx.notify();
             })
             .unwrap();
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     };
     let ini = |dialogue_to_chat, portal| {
         Some(GameIni {
@@ -3118,22 +3126,22 @@ fn page_messages_update_row_hints_leave_the_rows_in_place() {
     let control = Arc::new(control);
     settings.update(&mut app, |model, _| model.track_updates(control));
     let handle = open_window(&mut app, &settings, &session);
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.simulate_resize(size(px(780.), px(1400.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     settings.update(cx, |model, cx| {
         model.set_datapack_state(UpdateState::Ready {
             patch: "3.29.3.5".into(),
         });
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let below = "settings-copy-diagnostics";
     let row = cx.debug_bounds(below).unwrap();
     click(cx, "settings-copy_wait_ms");
     cx.simulate_keystrokes("ctrl-a");
     cx.simulate_input("999999");
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(
         cx.debug_bounds(
             "settings-datapack-update-unsaved:저장하지 못한 설정을 고친 뒤 재시작하세요"
@@ -3154,7 +3162,7 @@ fn cheatsheet_settings_keep_the_latest_list_across_reentry_and_read_errors(
         settings.search_strings_file = home.path().join("search_strings.toml");
     });
     let handle = open_window(app, &settings, &session);
-    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, app);
     cx.simulate_resize(size(px(780.), px(1100.)));
     let hold_scan = |cx: &mut VisualTestContext| {
         let (release, gate) = async_channel::bounded(1);
@@ -3167,7 +3175,7 @@ fn cheatsheet_settings_keep_the_latest_list_across_reentry_and_read_errors(
                 view.await_user_sheets(scan, cx);
             })
             .unwrap();
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert!(cx.debug_bounds("settings-user-sheets-loading").is_some());
         assert!(cx.debug_bounds("settings-user-sheets-empty").is_none());
         release
@@ -3183,10 +3191,10 @@ fn cheatsheet_settings_keep_the_latest_list_across_reentry_and_read_errors(
                 view.select_section(section, window, cx)
             })
             .unwrap();
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     }
     let _ = release.try_send(Vec::new());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("settings-user-sheet-first.png").is_some());
     assert!(cx.debug_bounds("settings-user-sheets-loading").is_none());
 
@@ -3209,16 +3217,16 @@ fn cheatsheet_settings_keep_the_latest_list_across_reentry_and_read_errors(
     app.run_until_parked();
     std::fs::write(sheets.join("reopened.png"), []).unwrap();
     let reopened = open_window(app, &settings, &session);
-    let cx = VisualTestContext::from_window(*reopened, app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*reopened, app);
     cx.simulate_resize(size(px(780.), px(1100.)));
     reopened
         .update(cx, |view, window, cx| {
             view.select_section(SettingsSection::CheatSheets, window, cx);
         })
         .unwrap();
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let _ = release.try_send(Vec::new());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(
         cx.debug_bounds("settings-user-sheet-reopened.png")
             .is_some()
@@ -3234,14 +3242,14 @@ fn failed_sheet_paste_refreshes_an_externally_filled_folder(app: &mut TestAppCon
         settings.search_strings_file = home.path().join("search_strings.toml");
     });
     let handle = open_window(app, &settings, &session);
-    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, app);
     cx.simulate_resize(size(px(780.), px(1100.)));
     handle
         .update(cx, |view, window, cx| {
             view.select_section(SettingsSection::CheatSheets, window, cx);
         })
         .unwrap();
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("settings-user-sheets-empty").is_some());
 
     let sheets = home.path().join("cheatsheets");
@@ -3263,7 +3271,7 @@ fn failed_sheet_paste_refreshes_an_externally_filled_folder(app: &mut TestAppCon
             );
         })
         .unwrap();
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("settings-user-sheet-00.png").is_some());
     assert!(cx.debug_bounds("settings-shortcut-error").is_some());
     handle
@@ -3278,7 +3286,7 @@ fn failed_sheet_paste_refreshes_an_externally_filled_folder(app: &mut TestAppCon
 fn page_messages_only_empty_sheet_clipboard_shows_capture_keys() {
     let mut app = TestAppContext::single();
     let (path, handle) = open_section(&mut app, "sheet-clipboard", SettingsSection::CheatSheets);
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.simulate_resize(size(px(700.), px(820.)));
     let empty = crate::ui::cheatsheets::paste_user_sheet(&path, || Ok(None)).unwrap_err();
     for (reason, capture) in [
@@ -3292,7 +3300,7 @@ fn page_messages_only_empty_sheet_clipboard_shows_capture_keys() {
                 cx.notify();
             })
             .unwrap();
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let band = cx.debug_bounds("settings-shortcut-error").unwrap();
         assert!(cx.debug_bounds("notice-icon:error").is_some());
         for selector in [
@@ -3315,20 +3323,22 @@ fn page_messages_only_empty_sheet_clipboard_shows_capture_keys() {
 fn page_messages_tall_band_still_lets_the_last_row_scroll_above_it() {
     let mut app = TestAppContext::single();
     let (path, handle) = open_section(&mut app, "tall-band", SettingsSection::Advanced);
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.update(|window, cx| {
         cx.global_mut::<Theme>().font_size = 28;
         window.refresh();
     });
     cx.simulate_resize(size(px(700.), px(900.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     handle
         .update(cx, |view, _, cx| {
             view.shortcut_error = Some("긴 오류 문구입니다 ".repeat(40));
             cx.notify();
         })
         .unwrap();
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
+    // 첫 프레임에서 잰 메시지 높이를 다음 프레임의 스크롤 여백에 반영한다.
+    cx.run_frame();
     handle
         .update(cx, |view, _, cx| {
             let max = view.content_scroll.max_offset().y;
@@ -3336,7 +3346,7 @@ fn page_messages_tall_band_still_lets_the_last_row_scroll_above_it() {
             cx.notify();
         })
         .unwrap();
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let band = cx.debug_bounds("settings-shortcut-error").unwrap();
     assert!(band.size.height > px(120.), "{band:?}");
     let last = cx.debug_bounds("settings-copy-diagnostics").unwrap();
@@ -3349,9 +3359,9 @@ fn page_messages_tall_band_still_lets_the_last_row_scroll_above_it() {
 fn page_messages_a_character_error_keeps_the_condition_buttons_reachable() {
     let mut app = TestAppContext::single();
     let (path, handle) = open_section(&mut app, "condition-error", SettingsSection::Guide);
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.simulate_resize(size(px(780.), px(820.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     click(cx, "settings-guide-tab-character");
     click(cx, "character-condition-library");
     handle
@@ -3361,7 +3371,7 @@ fn page_messages_a_character_error_keeps_the_condition_buttons_reachable() {
             });
         })
         .unwrap();
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("notice-icon:error").is_some());
     assert!(
         cx.debug_bounds(
@@ -3381,9 +3391,9 @@ fn page_messages_a_character_error_keeps_the_condition_buttons_reachable() {
 fn page_messages_a_hidden_confirm_band_drops_the_hold() {
     let mut app = TestAppContext::single();
     let (path, handle) = open_section(&mut app, "condition-hold", SettingsSection::Guide);
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.simulate_resize(size(px(780.), px(820.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     click(cx, "settings-guide-tab-character");
     click(cx, "character-condition-library");
     let apply = cx
@@ -3406,7 +3416,7 @@ fn page_messages_a_hidden_confirm_band_drops_the_hold() {
                 cx.notify();
             })
             .unwrap();
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     }
     assert!(cx.debug_bounds("character-conditions-apply").is_some());
     assert!(!held(cx));
@@ -3428,20 +3438,20 @@ fn page_messages_a_blocked_restart_keeps_the_search_issue_button() {
     .unwrap();
     settings.update(&mut app, |store, _| store.search_strings_file = search);
     let handle = open_window(&mut app, &settings, &session);
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.run_until_parked();
     navigation::open_section(cx, "search-strings");
     click(cx, "search-n-max");
     cx.simulate_keystrokes("ctrl-a");
     cx.simulate_input("0");
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("search-issue-0").is_some());
     assert!(!SettingsWindow::allow_external_restart(
         &settings,
         Some(handle),
         cx
     ));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("settings-restart-blocked").is_some());
     assert!(cx.debug_bounds("search-issue-0").is_some());
 }
@@ -3450,9 +3460,9 @@ fn page_messages_a_blocked_restart_keeps_the_search_issue_button() {
 fn page_messages_character_errors_and_progress_reset_leave_conditions_in_place() {
     let mut app = TestAppContext::single();
     let (path, handle) = open_section(&mut app, "condition-band", SettingsSection::Guide);
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.simulate_resize(size(px(780.), px(820.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     click(cx, "settings-guide-tab-character");
     let id = "character-condition-library";
     let row = cx.debug_bounds(id).unwrap();
@@ -3463,7 +3473,7 @@ fn page_messages_character_errors_and_progress_reset_leave_conditions_in_place()
                     .update(cx, |character, cx| character.set_error(message, cx));
             })
             .unwrap();
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     };
     error(cx, Some("오류".into()));
     assert_eq!(cx.debug_bounds(id).unwrap(), row);
@@ -3489,7 +3499,7 @@ fn quick_note_keeps_all_200_characters_and_leaves_longer_input_editable() {
     let handle = read_only_note_window(&mut app, "quick-note-limit");
     let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.simulate_resize(size(px(1060.), px(1000.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let state = |cx: &VisualTestContext| {
         handle
             .read_with(cx, |view, cx| {
@@ -3512,6 +3522,7 @@ fn quick_note_keeps_all_200_characters_and_leaves_longer_input_editable() {
     let oversized = format!(" {next}1");
     cx.simulate_input(&oversized);
     cx.simulate_keystrokes("enter");
+    cx.run_frame();
     let unchanged = (Some(note), oversized);
     assert_eq!(state(cx), unchanged);
     assert!(cx.debug_bounds("qol-quick-note-too-long").is_some());
@@ -3519,6 +3530,7 @@ fn quick_note_keeps_all_200_characters_and_leaves_longer_input_editable() {
     assert_eq!(state(cx), unchanged);
     click(cx, "qol-quick-note-input");
     cx.simulate_keystrokes("end backspace");
+    cx.run_frame();
     assert!(cx.debug_bounds("qol-quick-note-too-long").is_none());
     click(cx, "qol-show-quick-note");
     assert_eq!(state(cx), (Some(next), String::new()));
@@ -3531,9 +3543,9 @@ fn disabling_notepad_dismisses_quick_note_and_rejects_late_submit() {
 
     let mut app = TestAppContext::single();
     let handle = read_only_note_window(&mut app, "quick-note-off");
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.simulate_resize(size(px(1060.), px(1000.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let (model, input) = handle
         .read_with(cx, |view, cx| {
             (view.qol.clone(), view.quick_note.read(cx).input().clone())
@@ -3574,7 +3586,7 @@ fn full_note_edits_keep_unselected_text_and_caret() {
     let mut app = TestAppContext::single();
     let handle = read_only_note_window(&mut app, "note-limit");
     allow_note_saves(handle, &mut app);
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.run_until_parked();
 
     let tail = format!("{}Z", "가".repeat(notepad::MAX_NOTE_LINE_CHARS - 3));
@@ -3594,12 +3606,18 @@ fn full_note_edits_keep_unselected_text_and_caret() {
             assert_eq!([tab.title.as_str(), tab.lines[0].text()][index], full);
         };
 
-        cx.write_to_clipboard(ClipboardItem::new_string(full.clone()));
+        cx.platform().write_clipboard(
+            ClipboardKind::Standard,
+            ClipboardItem::new_string(full.clone()),
+        );
         cx.simulate_keystrokes("ctrl-a ctrl-v home");
         cx.simulate_input("x");
         assert_unchanged(cx, 0);
 
-        cx.write_to_clipboard(ClipboardItem::new_string("😀끝".into()));
+        cx.platform().write_clipboard(
+            ClipboardKind::Standard,
+            ClipboardItem::new_string("😀끝".into()),
+        );
         cx.simulate_keystrokes("right ctrl-v");
         assert_unchanged(cx, 3);
 
@@ -3625,14 +3643,17 @@ fn rejected_composition_keeps_the_selection_and_saved_note() {
     let mut app = TestAppContext::single();
     let handle = read_only_note_window(&mut app, "note-ime-limit");
     allow_note_saves(handle, &mut app);
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.run_until_parked();
     click(cx, "qol-body");
     let input = handle
         .read_with(cx, |view, cx| view.notes.read(cx).inputs()[1].clone())
         .unwrap();
     let body = format!("보스\n{}", "가".repeat(notepad::MAX_NOTE_LINE_CHARS));
-    cx.write_to_clipboard(ClipboardItem::new_string(body.clone()));
+    cx.platform().write_clipboard(
+        ClipboardKind::Standard,
+        ClipboardItem::new_string(body.clone()),
+    );
     cx.simulate_keystrokes("ctrl-a ctrl-v ctrl-home shift-end shift-right");
 
     let assert_unchanged = |cx: &VisualTestContext| {
@@ -3667,26 +3688,34 @@ fn pasted_note_lines_are_saved_and_lines_over_the_limit_are_reported() {
     let mut app = TestAppContext::single();
     let handle = read_only_note_window(&mut app, "note-paste");
     allow_note_saves(handle, &mut app);
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.run_until_parked();
 
     click(cx, "qol-body");
-    cx.write_to_clipboard(ClipboardItem::new_string("1막\r\n#\r\n2막".into()));
+    cx.platform().write_clipboard(
+        ClipboardKind::Standard,
+        ClipboardItem::new_string("1막\r\n#\r\n2막".into()),
+    );
     cx.simulate_keystrokes("ctrl-v");
+    cx.run_frame();
     assert!(cx.debug_bounds("qol-body-overflow").is_none());
     let saved = saved_notes(handle, cx);
     assert_eq!(saved.tabs[0].body().text(), "1막\n#\n2막");
     assert_eq!(saved.tabs[0].pages().len(), 2);
 
-    cx.write_to_clipboard(ClipboardItem::new_string(
-        vec!["줄"; notepad::MAX_NOTE_LINES].join("\n"),
-    ));
+    cx.platform().write_clipboard(
+        ClipboardKind::Standard,
+        ClipboardItem::new_string(vec!["줄"; notepad::MAX_NOTE_LINES].join("\n")),
+    );
     cx.simulate_keystrokes("ctrl-a ctrl-v");
+    cx.run_frame();
     let hint = cx.debug_bounds("settings-quick_note").unwrap();
     cx.simulate_keystrokes("ctrl-z");
     let long = vec!["줄"; notepad::MAX_NOTE_LINES + 2].join("\n");
-    cx.write_to_clipboard(ClipboardItem::new_string(long));
+    cx.platform()
+        .write_clipboard(ClipboardKind::Standard, ClipboardItem::new_string(long));
     cx.simulate_keystrokes("ctrl-a ctrl-v");
+    cx.run_frame();
     assert!(cx.debug_bounds("qol-body-overflow").is_some());
     assert_eq!(cx.debug_bounds("settings-quick_note").unwrap(), hint);
     let saved = saved_notes(handle, cx);
@@ -3696,6 +3725,7 @@ fn pasted_note_lines_are_saved_and_lines_over_the_limit_are_reported() {
     );
 
     cx.simulate_keystrokes("ctrl-z");
+    cx.run_frame();
     assert!(cx.debug_bounds("qol-body-overflow").is_none());
     let saved = saved_notes(handle, cx);
     assert_eq!(saved.tabs[0].body().text(), "1막\n#\n2막");
@@ -3705,7 +3735,7 @@ fn pasted_note_lines_are_saved_and_lines_over_the_limit_are_reported() {
 fn failed_note_edit_explains_why_a_ready_datapack_cannot_restart() {
     let mut app = TestAppContext::single();
     let handle = read_only_note_window(&mut app, "note-datapack");
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.simulate_resize(size(px(780.), px(620.)));
     handle
         .update(cx, |view, _, cx| {
@@ -3718,7 +3748,7 @@ fn failed_note_edit_explains_why_a_ready_datapack_cannot_restart() {
             });
         })
         .unwrap();
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     click(cx, "qol-body");
     cx.simulate_input("미저장");
     navigation::open_section(cx, "advanced");
@@ -3757,7 +3787,7 @@ fn failed_note_edit_survives_reselection_and_requires_explicit_discard() {
             }
         })
     });
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.run_until_parked();
     click(cx, "qol-body");
     cx.simulate_input("저장 전");
@@ -3785,9 +3815,9 @@ fn failed_note_edit_survives_reselection_and_requires_explicit_discard() {
 fn failed_note_edits_retry_latest_text_without_rolling_back_alarms() {
     let mut app = TestAppContext::single();
     let handle = read_only_note_window(&mut app, "note-retry");
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.simulate_resize(size(px(1060.), px(1000.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     click(cx, "qol-title");
     cx.simulate_keystrokes("ctrl-a");
     cx.simulate_input("준비");
@@ -3835,9 +3865,9 @@ fn pin_waits_for_the_replacement_paste() {
     let mut app = TestAppContext::single();
     let handle = read_only_note_window(&mut app, "pin-paste");
     let finish = delayed_paste(&mut app);
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.simulate_resize(size(px(1060.), px(1000.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     click(cx, "qol-quick-note-input");
     cx.simulate_input("기존");
     cx.simulate_keystrokes("ctrl-a ctrl-c enter ctrl-v");
@@ -3888,16 +3918,16 @@ fn pasting_a_picture_leaves_the_timer_form_usable() {
             |_| async { Some(1) },
         ));
     });
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.simulate_resize(size(px(1060.), px(1000.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     navigation::open_section(cx, "alarm");
     click(cx, "qol-timer-name-input");
     cx.simulate_input("A");
     click(cx, "qol-timer-time-input");
     cx.simulate_input("10");
     cx.simulate_keystrokes("ctrl-v");
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("qol-error").is_none());
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
@@ -3912,7 +3942,7 @@ fn note_newline_follows_paste_and_keeps_the_selection_on_failure() {
     let handle = read_only_note_window(&mut app, "newline-paste");
     allow_note_saves(handle, &mut app);
     let finish = delayed_paste(&mut app);
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.run_until_parked();
     click(cx, "qol-body");
     cx.simulate_input("원문");
@@ -3933,9 +3963,9 @@ fn timer_name_trims_before_applying_the_limit() {
     let mut app = TestAppContext::single();
     let handle = read_only_note_window(&mut app, "timer-spaces");
     allow_note_saves(handle, &mut app);
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.simulate_resize(size(px(1060.), px(1000.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     navigation::open_section(cx, "alarm");
     click(cx, "qol-timer-time-input");
     cx.simulate_input("10");
@@ -3964,9 +3994,9 @@ fn timer_enter_waits_for_a_successful_name_paste() {
         model.notes.timers.clone_from(&expected)
     });
     let finish = delayed_paste(&mut app);
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.simulate_resize(size(px(1060.), px(1000.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     navigation::open_section(cx, "alarm");
     click(cx, "qol-timer-time-input");
     cx.simulate_input("10");
@@ -3986,7 +4016,7 @@ fn timer_enter_waits_for_a_successful_name_paste() {
         is_held: true,
         prefer_character_input: false,
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(saved_notes(handle, cx).timers, expected);
 
     assert!(cx.debug_bounds("qol-error").is_some());
@@ -4022,9 +4052,9 @@ fn timer_enter_waits_for_both_pastes_in_order() {
     let handle = read_only_note_window(&mut app, "timer-two-pastes");
     allow_note_saves(handle, &mut app);
     let finish = delayed_paste(&mut app);
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.simulate_resize(size(px(1060.), px(1000.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     navigation::open_section(cx, "alarm");
     click(cx, "qol-timer-time-input");
     cx.simulate_input("10");
@@ -4048,9 +4078,9 @@ fn game_switch_waits_for_unsubmitted_note_color() {
     let mut app = TestAppContext::single();
     let handle = read_only_note_window(&mut app, "note-color-switch");
     allow_note_saves(handle, &mut app);
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.simulate_resize(size(px(1060.), px(1000.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     click(cx, "qol-bg-color-other");
     cx.simulate_input("123456");
     let retained = |cx: &VisualTestContext| {
@@ -4111,12 +4141,12 @@ fn game_switch_waits_for_a_run_note_paste_but_not_saved_text() {
             .into(),
         })
     });
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.simulate_resize(size(px(1060.), px(1000.)));
     handle
         .update(cx, |view, window, cx| view.show_map_notes(window, cx))
         .unwrap();
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     click(cx, "settings-map-run-edit-0");
     click(cx, "settings-map-run-input");
     let retained = |cx: &VisualTestContext| {
@@ -4144,9 +4174,9 @@ fn unfinished_note_and_timer_fields_block_external_restart() {
     let settings = handle
         .read_with(&app, |view, _| view.settings.clone())
         .unwrap();
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.simulate_resize(size(px(1060.), px(1000.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     for field in [
         "qol-quick-note-input",
         "qol-timer-name-input",
@@ -4209,9 +4239,9 @@ fn undoing_a_deleted_timer_runs_its_alarm_again_unless_four_are_running() {
             .restart(now, countdown(3600), "오니".into())
             .unwrap();
     });
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.simulate_resize(size(px(1060.), px(1000.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     navigation::open_section(cx, "alarm");
     let timers = model.read_with(cx, |model, _| model.notes.timers.clone());
     let end = model.read_with(cx, |model, _| model.clock.active()[0].at);
@@ -4248,7 +4278,7 @@ fn undoing_a_deleted_timer_runs_its_alarm_again_unless_four_are_running() {
 fn a_deleted_command_is_not_offered_back_after_an_outside_change() {
     let mut app = TestAppContext::single();
     let (path, handle) = open_section(&mut app, "macro-outside", SettingsSection::ChatMacros);
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.run_until_parked();
     let commit = |cx: &mut VisualTestContext, change: &dyn Fn(&mut Settings)| {
         handle
@@ -4262,7 +4292,7 @@ fn a_deleted_command_is_not_offered_back_after_an_outside_change() {
                 });
             })
             .unwrap();
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     };
     click(cx, "settings-chat-group-0-cmd-1-delete");
     commit(cx, &|to| to.timing.copy_wait_ms = 170);
@@ -4292,9 +4322,9 @@ fn deleting_a_saved_timer_stops_only_its_alarm_after_a_successful_save() {
             .unwrap();
         model.notes.alarms = model.clock.saved(now, 1_000);
     });
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.simulate_resize(size(px(1060.), px(1000.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 
     navigation::open_section(cx, "alarm");
     let delete = "qol-delete-timer-5분 알람";
@@ -4348,19 +4378,20 @@ fn a_failed_background_note_save_blocks_a_restart_until_the_retry_is_written(
                 cx.notify();
             }
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     };
     let can_restart = |cx: &mut VisualTestContext| {
         SettingsWindow::allow_external_restart(&settings, Some(handle), cx)
     };
     std::fs::create_dir(&file).unwrap();
-    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, app);
     cx.run_until_parked();
     click(cx, "qol-body");
     cx.simulate_input("보");
+    cx.run_frame();
     assert!(cx.debug_bounds("qol-retry-note").is_none());
     assert!(!can_restart(cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("settings-restart-blocked").is_some());
     finish(cx, saves.recv_blocking().unwrap());
     assert!(cx.debug_bounds("qol-retry-note").is_some());
@@ -4396,7 +4427,7 @@ fn a_failed_background_note_save_blocks_a_restart_until_the_retry_is_written(
     cx.simulate_input("전");
     finish(cx, earlier);
     assert!(!can_restart(cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("qol-retry-note").is_none());
     assert!(cx.debug_bounds("settings-restart-blocked").is_some());
     finish(cx, saves.recv_blocking().unwrap());
@@ -4430,7 +4461,7 @@ fn edit_note_during_restart(app: &mut TestAppContext, read_only: bool) {
         store.path = dir.path().join("settings.toml");
         store.file_write.clone()
     });
-    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, app);
     cx.run_until_parked();
     navigation::open_section(cx, "advanced");
     click(cx, "settings-datapack_dir");
@@ -4451,7 +4482,7 @@ fn edit_note_during_restart(app: &mut TestAppContext, read_only: bool) {
         assert_eq!(saved_notes(handle, cx).tabs[0].body().text(), "글");
     }
     drop(gate);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     settings.read_with(cx, |store, _| {
         assert_eq!(store.base.paths.datapack_dir, RESTART_PACK);
         assert!(!store.is_applying());
@@ -4472,7 +4503,7 @@ fn edit_note_during_restart(app: &mut TestAppContext, read_only: bool) {
         assert!(model.finish_save(&done));
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("settings-apply").is_some());
     click(cx, "settings-apply");
     assert!(settings.read_with(cx, |store, _| store.is_applying()));
@@ -4482,11 +4513,12 @@ fn edit_note_during_restart(app: &mut TestAppContext, read_only: bool) {
 fn failed_note_edit_can_be_undone_or_saved_on_tab_change() {
     let mut app = TestAppContext::single();
     let handle = read_only_note_window(&mut app, "note-tab");
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.run_until_parked();
     click(cx, "qol-body");
     cx.simulate_input("취소");
     cx.simulate_keystrokes("ctrl-a backspace");
+    cx.run_frame();
     assert!(cx.debug_bounds("qol-retry-note").is_none());
     cx.simulate_input("다음 지도");
     allow_note_saves(handle, cx);
@@ -4500,7 +4532,7 @@ fn failed_note_edit_can_be_undone_or_saved_on_tab_change() {
 fn deleting_a_chat_group_command_removes_only_that_command() {
     let mut app = TestAppContext::single();
     let (path, handle) = open_section(&mut app, "macro-delete", SettingsSection::ChatMacros);
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.run_until_parked();
     let list = |cx: &mut VisualTestContext| {
         handle
@@ -4525,7 +4557,7 @@ fn deleting_a_chat_group_command_removes_only_that_command() {
 fn deleted_macro_undo_survives_a_failed_save() {
     let mut app = TestAppContext::single();
     let (path, handle) = open_section(&mut app, "macro-undo-save", SettingsSection::ChatMacros);
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.run_until_parked();
     let row = "settings-chat-group-0-cmd-1:/kingsmarch";
     let delete = "settings-chat-group-0-cmd-1-delete";
@@ -4546,7 +4578,7 @@ fn deleted_macro_undo_survives_a_failed_save() {
 fn apply_band_jumps_to_the_page_with_a_blocking_field_error() {
     let mut app = TestAppContext::single();
     let (path, handle) = open_guide_with_key_conflict(&mut app, "error-jump");
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.run_until_parked();
     click(cx, "settings-guide-tab-general");
     assert!(cx.debug_bounds("settings-error-jump-guide").is_none());
@@ -4567,7 +4599,7 @@ fn apply_band_jumps_to_the_page_with_a_blocking_field_error() {
 fn apply_band_jumps_from_guide_character_to_general() {
     let mut app = TestAppContext::single();
     let (path, handle) = open_guide_with_key_conflict(&mut app, "guide-tab-error");
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.run_until_parked();
     click(cx, "settings-guide-tab-character");
     click(cx, "settings-error-jump-guide");
@@ -4580,7 +4612,7 @@ fn apply_band_jumps_from_guide_character_to_general() {
 fn the_guide_page_opens_on_the_slot_tab() {
     let mut app = TestAppContext::single();
     let (path, handle) = open_section(&mut app, "guide-first-tab", SettingsSection::Guide);
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.run_until_parked();
     let slots = |cx: &mut VisualTestContext| cx.debug_bounds("character-active-guide").is_some();
     assert!(slots(cx));
@@ -4596,7 +4628,7 @@ fn the_guide_page_opens_on_the_slot_tab() {
 fn a_read_only_preset_file_dims_the_tabs_and_the_grid_once() {
     let mut app = TestAppContext::single();
     let fixture = menu_fixture(&mut app, "preset-read-only");
-    let cx = VisualTestContext::from_window(*fixture.handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*fixture.handle, &app);
     let fill = |cx: &mut VisualTestContext, id: &'static str| {
         let bounds = cx.debug_bounds(id).unwrap();
         cx.update(|window, _| {
@@ -4624,7 +4656,7 @@ fn a_read_only_preset_file_dims_the_tabs_and_the_grid_once() {
         assert!(!model.map_mod_writable());
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(fill(cx, chip), on * 0.55);
     right_click(cx, "settings-preset-map-chip-default");
     assert!(cx.debug_bounds("settings-menu").is_none());
@@ -4633,7 +4665,7 @@ fn a_read_only_preset_file_dims_the_tabs_and_the_grid_once() {
     // 모드를 찾는 일은 파일을 바꾸지 않는다.
     click(cx, "settings-map_info-search");
     cx.simulate_input("반사");
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("map-mod-chip-reflect_phys").is_some());
     click(cx, "settings-map_info-enabled");
     assert_eq!(fill(cx, chip), on * 0.55);
@@ -4650,8 +4682,8 @@ fn visible_error_does_not_hide_jump_to_another_section() {
         base.progress.lookahead_steps = u32::MAX;
     });
     let handle = open_window(&mut app, &settings, &session);
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
-    cx.run_until_parked();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
+    cx.run_until_parked_with_frame();
     assert!(
         cx.debug_bounds("settings-copy_wait_ms-value:2001")
             .is_some()
@@ -4682,8 +4714,8 @@ fn apply_band_shows_error_for_a_field_unavailable_in_this_game() {
             }
         })
     });
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
-    cx.run_until_parked();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
+    cx.run_until_parked_with_frame();
     assert!(
         cx.debug_bounds("settings-apply-file-error-vendor_alert_max_level")
             .is_some()
@@ -4714,9 +4746,9 @@ fn preset_card_refreshes_on_failure_and_success_without_user_input() {
         )
         .with_presets(presets.clone(), cx)
     });
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.simulate_resize(size(px(850.), px(800.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let (tx, rx) = async_channel::unbounded();
     let queue = SaveQueue::start(tx);
     let now = Instant::now();
@@ -4727,7 +4759,7 @@ fn preset_card_refreshes_on_failure_and_success_without_user_input() {
     let mut done = rx.recv_blocking().unwrap();
     done.result = Err("failed".into());
     presets.update(cx, |p, cx| p.finish_and_notify(&done, now, cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let selector = "settings-preset-map-error:failed";
     assert!(cx.debug_bounds(selector).is_some());
     let row = cx.debug_bounds("settings-map_info-search").unwrap();
@@ -4737,7 +4769,7 @@ fn preset_card_refreshes_on_failure_and_success_without_user_input() {
     let done = rx.try_recv().unwrap();
     assert!(done.result.is_ok());
     presets.update(cx, |p, cx| p.finish_and_notify(&done, due, cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds(selector).is_none());
     assert_eq!(cx.debug_bounds("settings-map_info-search").unwrap(), row);
     std::fs::remove_file(path).unwrap();
@@ -4761,9 +4793,9 @@ fn tray_quit_keeps_the_typed_preset_name() {
         )
         .with_presets(presets.clone(), cx)
     });
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.simulate_resize(size(px(850.), px(800.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     preset_menu_click(cx, "default", "rename");
     cx.simulate_input("보스용");
     let _drain = settings.update(cx, |store, cx| store.begin_quit(cx));
@@ -4780,16 +4812,16 @@ fn tray_quit_keeps_the_typed_preset_name() {
 fn restart_to_apply_first_keeps_the_typed_preset_name() {
     let mut app = TestAppContext::single();
     let (path, handle) = open_section(&mut app, "preset-apply", SettingsSection::MapInfo);
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.simulate_resize(size(px(850.), px(800.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     handle
         .update(cx, |view, _, cx| {
             let input = view.edit_input(SettingKey::DatapackDir).unwrap().clone();
             input.update(cx, |input, cx| input.set_text(RESTART_PACK, cx));
         })
         .unwrap();
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     preset_menu_click(cx, "default", "rename");
     cx.simulate_input("보존");
     click(cx, "settings-apply");
@@ -4807,9 +4839,9 @@ fn an_open_preset_name_draft_blocks_an_external_restart_until_cancelled() {
     let mut app = TestAppContext::single();
     let (path, settings, session) = setup(&mut app, "preset-draft-restart", |_| Ok(()));
     let handle = open_window(&mut app, &settings, &session);
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.simulate_resize(size(px(780.), px(620.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     navigation::open_section(cx, "map-info");
     assert!(SettingsWindow::allow_external_restart(
         &settings,
@@ -4822,6 +4854,7 @@ fn an_open_preset_name_draft_blocks_an_external_restart_until_cancelled() {
         Some(handle),
         &mut app
     ));
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("settings-restart-blocked").is_some());
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
@@ -4839,10 +4872,9 @@ fn hold(cx: &mut VisualTestContext, id: &'static str, ms: u64) {
         .unwrap_or_else(|| panic!("{id} is not rendered"))
         .center();
     cx.simulate_mouse_down(center, MouseButton::Left, Modifiers::default());
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(ms));
+    cx.advance_clock(std::time::Duration::from_millis(ms));
     cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 struct MenuFixture {
@@ -4854,7 +4886,7 @@ struct MenuFixture {
 /// 지도 모드 구역에 기본 프리셋과 위험도를 바꾼 `p1`, 바꾸지 않은 `p2`가 있고 기본이 활성인 창.
 fn menu_fixture(app: &mut TestAppContext, case: &str) -> MenuFixture {
     let (path, handle) = open_section(app, case, SettingsSection::MapInfo);
-    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, app);
     cx.simulate_resize(size(px(850.), px(800.)));
     activate(cx);
     let presets = handle
@@ -4869,7 +4901,7 @@ fn menu_fixture(app: &mut TestAppContext, case: &str) -> MenuFixture {
         model.map_mods.select("default").unwrap();
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     MenuFixture {
         path,
         handle,
@@ -4897,7 +4929,7 @@ impl MenuFixture {
 fn menu_acts_on_inactive_presets_and_only_duplicating_the_active_one_switches() {
     let mut app = TestAppContext::single();
     let fixture = menu_fixture(&mut app, "menu-inactive");
-    let cx = VisualTestContext::from_window(*fixture.handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*fixture.handle, &app);
 
     preset_menu_click(cx, "p1", "rename");
     cx.simulate_keystrokes("ctrl-a backspace");
@@ -4955,14 +4987,16 @@ fn escape_closes_only_the_menu_and_other_keys_close_it_too() {
             })
         })
         .unwrap();
-    let cx = VisualTestContext::from_window(*fixture.handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*fixture.handle, &app);
     right_click(cx, map_chip("p1"));
     assert!(cx.debug_bounds("settings-menu").is_some());
     cx.simulate_keystrokes("escape");
+    cx.run_frame();
     assert!(cx.debug_bounds("settings-menu").is_none());
     assert_eq!(closed.get(), 0);
     right_click(cx, map_chip("p1"));
     cx.simulate_keystrokes("x");
+    cx.run_frame();
     assert!(cx.debug_bounds("settings-menu").is_none());
     std::fs::remove_file(&fixture.path).unwrap();
 }
@@ -4971,7 +5005,7 @@ fn escape_closes_only_the_menu_and_other_keys_close_it_too() {
 fn outside_clicks_close_the_menu_without_reaching_the_chip_underneath() {
     let mut app = TestAppContext::single();
     let fixture = menu_fixture(&mut app, "menu-outside");
-    let cx = VisualTestContext::from_window(*fixture.handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*fixture.handle, &app);
     let chip = "map-mod-chip-reflect_phys";
     let overridden = |fixture: &MenuFixture, cx: &VisualTestContext| {
         fixture
@@ -5007,7 +5041,7 @@ fn outside_clicks_close_the_menu_without_reaching_the_chip_underneath() {
     );
 
     cx.simulate_resize(size(px(850.), px(420.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     right_click(cx, map_chip("p1"));
     let before = cx.debug_bounds(chip).unwrap();
     cx.simulate_event(ScrollEvent {
@@ -5015,7 +5049,7 @@ fn outside_clicks_close_the_menu_without_reaching_the_chip_underneath() {
         delta: ScrollDelta::Pixels(point(px(0.), px(-120.))),
         ..Default::default()
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(
         cx.debug_bounds(chip).unwrap(),
         before,
@@ -5028,14 +5062,14 @@ fn outside_clicks_close_the_menu_without_reaching_the_chip_underneath() {
 fn the_danger_menu_resets_a_map_mod_only_after_a_choice() {
     let mut app = TestAppContext::single();
     let fixture = menu_fixture(&mut app, "menu-chip-right");
-    let cx = VisualTestContext::from_window(*fixture.handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*fixture.handle, &app);
     fixture.presets.update(cx, |model, cx| {
         model
             .set_active_map_mod_danger("reflect_phys", Some(exile_core::map_info::ModDanger::Safe))
             .unwrap();
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(
         cx.debug_bounds("map-mod-chip-reflect_phys-badge:무해")
             .is_some()
@@ -5058,7 +5092,7 @@ fn the_danger_menu_resets_a_map_mod_only_after_a_choice() {
 fn the_menu_stays_inside_the_window_near_the_bottom_right_corner() {
     let mut app = TestAppContext::single();
     let fixture = menu_fixture(&mut app, "menu-corner");
-    let cx = VisualTestContext::from_window(*fixture.handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*fixture.handle, &app);
     cx.simulate_scale_factor_change(1.);
     let viewport = cx.update(|window, _| window.viewport_size());
     fixture
@@ -5077,7 +5111,7 @@ fn the_menu_stays_inside_the_window_near_the_bottom_right_corner() {
             );
         })
         .unwrap();
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let menu = cx.debug_bounds("settings-menu").unwrap();
     assert!(menu.left() >= px(0.) && menu.top() >= px(0.), "{menu:?}");
     assert!(
@@ -5105,20 +5139,20 @@ fn the_menu_stays_inside_the_window_near_the_bottom_right_corner() {
 fn deactivating_the_window_cancels_a_menu_hold() {
     let mut app = TestAppContext::single();
     let fixture = menu_fixture(&mut app, "menu-deactivate");
-    let cx = VisualTestContext::from_window(*fixture.handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*fixture.handle, &app);
     right_click(cx, map_chip("p1"));
     let center = cx
         .debug_bounds("settings-menu-reset-hold")
         .unwrap()
         .center();
     cx.simulate_mouse_down(center, MouseButton::Left, Modifiers::default());
+    cx.run_frame();
     assert!(cx.debug_bounds("settings-menu-reset-fill").is_some());
     cx.deactivate_window();
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("settings-menu").is_none());
     activate(cx);
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(500));
+    cx.advance_clock(std::time::Duration::from_millis(500));
     cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
     cx.run_until_parked();
     assert!(
@@ -5140,6 +5174,7 @@ fn menu_hold_stays_canceled_after_the_pointer_returns() {
     assert_reset_hold_canceled("menu-hold-pointer", |cx, center| {
         let outside = point(gpui::px(0.), gpui::px(0.));
         cx.simulate_mouse_move(outside, MouseButton::Left, Modifiers::default());
+        cx.run_frame();
         assert!(cx.debug_bounds("settings-menu-reset-fill").is_none());
         cx.simulate_mouse_move(center, MouseButton::Left, Modifiers::default());
     });
@@ -5151,18 +5186,19 @@ fn assert_reset_hold_canceled(
 ) {
     let mut app = TestAppContext::single();
     let fixture = menu_fixture(&mut app, case);
-    let cx = VisualTestContext::from_window(*fixture.handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*fixture.handle, &app);
     right_click(cx, map_chip("p1"));
     let center = cx
         .debug_bounds("settings-menu-reset-hold")
         .unwrap()
         .center();
     cx.simulate_mouse_down(center, MouseButton::Left, Modifiers::default());
+    cx.run_frame();
     assert!(cx.debug_bounds("settings-menu-reset-fill").is_some());
     cancel(cx, center);
+    cx.run_frame();
     assert!(cx.debug_bounds("settings-menu-reset-fill").is_none());
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(500));
+    cx.advance_clock(std::time::Duration::from_millis(500));
     cx.run_until_parked();
     cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
     assert!(fixture.book(cx).2);
@@ -5242,25 +5278,22 @@ fn slot_fixture(app: &mut TestAppContext, case: &str) -> SlotFixture {
         debug: Default::default(),
         force_redraw: false,
     });
-    let handle = app.update(|cx| {
-        let session = session.clone();
-        OverlayWindow::open_test_window(cx, WindowTheme::Global, move |window, cx| {
-            SettingsWindow::new(
-                settings,
-                session,
-                Vec::new(),
-                SettingsSection::Guide,
-                window,
-                cx,
-            )
-        })
-        .unwrap()
-        .handle()
-    });
+    let handle = OverlayWindow::open_test_window(app, WindowTheme::Global, |window, cx| {
+        SettingsWindow::new(
+            settings,
+            session.clone(),
+            Vec::new(),
+            SettingsSection::Guide,
+            window,
+            cx,
+        )
+    })
+    .unwrap()
+    .handle();
     let character = handle
         .read_with(app, |view, _| view.character.clone())
         .unwrap();
-    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, app);
     cx.simulate_resize(size(px(850.), px(900.)));
     activate(cx);
     session.update(cx, |model, cx| {
@@ -5352,7 +5385,7 @@ impl SlotFixture {
 #[gpui::test]
 fn large_slot_menu_scrolls_to_the_delete_hold(app: &mut TestAppContext) {
     let fixture = slot_fixture(app, "slot-menu-large");
-    let cx = VisualTestContext::from_window(*fixture.handle, app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*fixture.handle, app);
     let delete = scroll_large_slot_menu_to_delete(&fixture, cx);
     hold(cx, delete, 500);
     assert!(cx.debug_bounds("settings-menu").is_none());
@@ -5365,7 +5398,7 @@ fn large_slot_menu_scrolls_to_the_delete_hold(app: &mut TestAppContext) {
 #[gpui::test]
 fn scrolling_away_and_back_cancels_the_slot_delete_hold(app: &mut TestAppContext) {
     let fixture = slot_fixture(app, "slot-menu-hold-scroll");
-    let cx = VisualTestContext::from_window(*fixture.handle, app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*fixture.handle, app);
     let delete = scroll_large_slot_menu_to_delete(&fixture, cx);
     let row = cx.debug_bounds(delete).unwrap();
     let center = row.center();
@@ -5383,6 +5416,7 @@ fn scrolling_away_and_back_cancels_the_slot_delete_hold(app: &mut TestAppContext
         delta: ScrollDelta::Pixels(point(px(0.), px(-540.))),
         ..Default::default()
     });
+    cx.run_frame();
     assert!(held(cx), "scrolling at the bottom must preserve the hold");
     assert_eq!(cx.debug_bounds(delete).unwrap(), row);
 
@@ -5407,17 +5441,16 @@ fn scrolling_away_and_back_cancels_the_slot_delete_hold(app: &mut TestAppContext
             );
         })
         .unwrap();
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert_eq!(
             cx.debug_bounds(delete).unwrap().contains(&center),
             delta < 0.
         );
     }
     assert_eq!(cx.debug_bounds(delete).unwrap(), row);
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(501));
+    cx.advance_clock(std::time::Duration::from_millis(501));
     cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     fixture.session.read_with(cx, |model, _| {
         assert!(
             model.session.slot_state(3).is_some(),
@@ -5455,7 +5488,7 @@ fn scroll_large_slot_menu_to_delete(
                 .px(crate::ui::theme::MENU_EDGE_MARGIN, window.scale_factor())
         })
         .unwrap();
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 
     let panel = cx.debug_bounds("settings-menu").unwrap();
     assert!(panel.left() >= px(0.) && panel.top() >= px(0.), "{panel:?}");
@@ -5483,7 +5516,7 @@ fn scroll_large_slot_menu_to_delete(
         delta: ScrollDelta::Pixels(point(px(0.), -viewport.height)),
         ..Default::default()
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let row = cx.debug_bounds(delete).unwrap();
     let scrollbar = cx.debug_bounds("settings-menu-scrollbar").unwrap();
     assert!(row.left() >= scroll.left() && row.right() <= scrollbar.left());
@@ -5500,7 +5533,7 @@ fn scroll_large_slot_menu_to_delete(
 #[gpui::test]
 fn resetting_conflicting_slot_clears_tracked_error_and_preserves_draft(app: &mut TestAppContext) {
     let fixture = slot_fixture(app, "slot-menu-tracked");
-    let cx = VisualTestContext::from_window(*fixture.handle, app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*fixture.handle, app);
     // 예전 저장 파일에는 같은 이름을 추적하는 슬롯이 여럿 있을 수 있다.
     fixture.session.update(cx, |model, cx| {
         let session = &mut model.session;
@@ -5508,20 +5541,20 @@ fn resetting_conflicting_slot_clears_tracked_error_and_preserves_draft(app: &mut
         session.bank.slot_mut(fourth).unwrap().state.character_name = "FixtureThird".into();
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     click(cx, "character-tracked");
     cx.simulate_keystrokes("ctrl-a backspace");
     cx.simulate_input("FixtureThird");
     cx.simulate_keystrokes("enter");
+    cx.run_frame();
     assert!(cx.debug_bounds("character-tracked-error").is_some());
 
     right_click(cx, slot_row(3));
     hold(cx, "settings-menu-new-character-hold", 500);
     let warning = cx.debug_bounds("character-tracked-error").unwrap();
     cx.simulate_mouse_move(warning.center(), None, Modifiers::default());
-    cx.executor()
-        .advance_clock(std::time::Duration::from_secs(1));
-    cx.run_until_parked();
+    cx.advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked_with_frame();
     assert!(
         cx.debug_bounds("settings-field-message-tooltip:4번 슬롯에서 추적 중")
             .is_some()
@@ -5549,7 +5582,7 @@ fn resetting_conflicting_slot_clears_tracked_error_and_preserves_draft(app: &mut
 fn slot_menu_acts_on_inactive_slots_without_touching_the_active_one() {
     let mut app = TestAppContext::single();
     let fixture = slot_fixture(&mut app, "slot-menu-inactive");
-    let cx = VisualTestContext::from_window(*fixture.handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*fixture.handle, &app);
     let before = fixture.untouched(cx);
     assert_eq!(before.active_slot, 1);
     assert!(before.timer_running && !before.guide_paused);
@@ -5611,7 +5644,7 @@ fn slot_menu_acts_on_inactive_slots_without_touching_the_active_one() {
 fn slot_menu_gates_items_and_resetting_the_active_slot_drops_the_condition_draft() {
     let mut app = TestAppContext::single();
     let fixture = slot_fixture(&mut app, "slot-menu-gates");
-    let cx = VisualTestContext::from_window(*fixture.handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*fixture.handle, &app);
 
     right_click(cx, slot_row(2));
     for slug in [
@@ -5650,22 +5683,22 @@ fn slot_menu_gates_items_and_resetting_the_active_slot_drops_the_condition_draft
 fn a_view_generation_change_closes_the_slot_menu_and_cancels_its_hold() {
     let mut app = TestAppContext::single();
     let fixture = slot_fixture(&mut app, "slot-menu-stale");
-    let cx = VisualTestContext::from_window(*fixture.handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*fixture.handle, &app);
     right_click(cx, slot_row(3));
     let center = cx
         .debug_bounds("settings-menu-delete-hold")
         .unwrap()
         .center();
     cx.simulate_mouse_down(center, MouseButton::Left, Modifiers::default());
+    cx.run_frame();
     assert!(cx.debug_bounds("settings-menu-delete-fill").is_some());
     fixture.session.update(cx, |model, cx| {
         model.session.select_slot(2).unwrap();
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("settings-menu").is_none());
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(500));
+    cx.advance_clock(std::time::Duration::from_millis(500));
     cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
     cx.run_until_parked();
     fixture.session.read_with(cx, |model, _| {
@@ -5678,7 +5711,7 @@ fn a_view_generation_change_closes_the_slot_menu_and_cancels_its_hold() {
         model.session.select_slot(1).unwrap();
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("settings-menu").is_none());
     std::fs::remove_file(&fixture.path).unwrap();
 }
@@ -5700,13 +5733,13 @@ fn inactive_notepad_menu_actions_leave_failed_text_drafts_pending() {
             view.notes.update(cx, |notes, cx| notes.refresh_inputs(cx));
         })
         .unwrap();
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.simulate_resize(size(px(1060.), px(1000.)));
     activate(cx);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     click(cx, "qol-body");
     cx.simulate_input("Pending text");
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     allow_note_saves(handle, cx);
 
     right_click(cx, "qol-tab-0");
@@ -5725,8 +5758,7 @@ fn inactive_notepad_menu_actions_leave_failed_text_drafts_pending() {
         .unwrap()
         .center();
     cx.simulate_mouse_down(position, MouseButton::Left, Modifiers::default());
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(500));
+    cx.advance_clock(std::time::Duration::from_millis(500));
     cx.run_until_parked();
     cx.simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
     handle
@@ -5777,7 +5809,10 @@ fn guide_import_refuses_a_folder_the_pack_update_deletes() {
             )
         });
         let handle = open_window(&mut app, &settings, &session);
-        app.write_to_clipboard(ClipboardItem::new_string(format!("{act}\n# edited\n")));
+        app.platform().write_clipboard(
+            ClipboardKind::Standard,
+            ClipboardItem::new_string(format!("{act}\n# edited\n")),
+        );
         handle
             .update(&mut app, |view, _, cx| view.transfer_guide(true, cx))
             .unwrap();
@@ -5802,7 +5837,10 @@ fn guide_import_distinguishes_open_failure_from_empty_clipboard() {
     let mut app = TestAppContext::single();
     let (path, settings, session) = setup(&mut app, "guide-import-open", |_| Ok(()));
     let handle = open_window(&mut app, &settings, &session);
-    app.write_to_clipboard(ClipboardItem::new_string(String::new()));
+    app.platform().write_clipboard(
+        ClipboardKind::Standard,
+        ClipboardItem::new_string(String::new()),
+    );
     for (failed, message) in [
         (false, "클립보드에 가이드가 없습니다"),
         (true, "클립보드를 읽지 못했습니다. 다시 시도하세요"),
@@ -5893,7 +5931,10 @@ fn guide_transfer_imports_the_clipboard_guide_and_exports_it_back() {
     )
     .unwrap();
     let transfer = |app: &mut TestAppContext, clipboard: &str, import: bool| {
-        app.write_to_clipboard(ClipboardItem::new_string(clipboard.into()));
+        app.platform().write_clipboard(
+            ClipboardKind::Standard,
+            ClipboardItem::new_string(clipboard.into()),
+        );
         handle
             .update(app, |view, _, cx| view.transfer_guide(import, cx))
             .unwrap();
@@ -5920,7 +5961,8 @@ fn guide_transfer_imports_the_clipboard_guide_and_exports_it_back() {
         (Some("가이드를 클립보드에 복사했습니다"), None)
     );
     let exported = app
-        .read_from_clipboard()
+        .platform()
+        .read_clipboard(ClipboardKind::Standard)
         .and_then(|item| item.text())
         .unwrap();
     assert!(exported.contains(act2.trim_end()));
@@ -5960,7 +6002,10 @@ fn guide_import_rejects_a_saved_managed_folder() {
         )
     });
     let handle = open_window(&mut app, &settings, &session);
-    app.write_to_clipboard(ClipboardItem::new_string(format!("# 수정본\n{original}")));
+    app.platform().write_clipboard(
+        ClipboardKind::Standard,
+        ClipboardItem::new_string(format!("# 수정본\n{original}")),
+    );
     handle
         .update(&mut app, |view, _, cx| view.transfer_guide(true, cx))
         .unwrap();
@@ -5992,7 +6037,7 @@ fn dialogue_to_chat_warning_shows_only_when_the_game_turned_it_off() {
             cx,
         )
     });
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.run_until_parked();
     for (state, shown) in [(None, false), (Some(true), false), (Some(false), true)] {
         handle
@@ -6004,7 +6049,7 @@ fn dialogue_to_chat_warning_shows_only_when_the_game_turned_it_off() {
                 cx.notify();
             })
             .unwrap();
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert_eq!(
             cx.debug_bounds("settings-dialogue-to-chat-off").is_some(),
             shown,
@@ -6018,7 +6063,7 @@ fn dialogue_to_chat_warning_shows_only_when_the_game_turned_it_off() {
 fn map_events_page_warns_about_dialogue_only_while_the_mercenary_notice_is_on() {
     let mut app = TestAppContext::single();
     let (path, handle) = open_section(&mut app, "map-events-dialogue", SettingsSection::MapEvents);
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     for (key, shown) in [
         (SettingKey::MapEventInfamous, false),
         (SettingKey::MapEventsEnabled, true),
@@ -6033,7 +6078,7 @@ fn map_events_page_warns_about_dialogue_only_while_the_mercenary_notice_is_on() 
                 cx.notify();
             })
             .unwrap();
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert_eq!(
             cx.debug_bounds("settings-dialogue-to-chat-off").is_some(),
             shown,
@@ -6047,7 +6092,7 @@ fn map_events_page_warns_about_dialogue_only_while_the_mercenary_notice_is_on() 
 fn chat_macro_key_shows_which_game_key_takes_it() {
     let mut app = TestAppContext::single();
     let (path, handle) = open_section(&mut app, "macro-key-clash", SettingsSection::ChatMacros);
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.run_until_parked();
     let f = |n| {
         Some(Hotkey {
@@ -6104,7 +6149,7 @@ fn chat_macro_key_shows_which_game_key_takes_it() {
                 cx.notify();
             })
             .unwrap();
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert_eq!(clash(cx), shown, "{keys:?}");
     }
     std::fs::remove_file(path).unwrap();
@@ -6113,9 +6158,9 @@ fn chat_macro_key_shows_which_game_key_takes_it() {
 #[gpui::test]
 fn game_key_notes_show_the_effective_caps_without_moving_rows(app: &mut TestAppContext) {
     let (path, handle) = open_section(app, "game-key-caps", SettingsSection::Hotkeys);
-    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, app);
     cx.simulate_resize(size(px(780.), px(1800.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let read = |cx: &mut VisualTestContext, source: &str| {
         let ini = GameIni {
             dialogue_to_chat: true,
@@ -6129,7 +6174,7 @@ fn game_key_notes_show_the_effective_caps_without_moving_rows(app: &mut TestAppC
                 view.game_ini_read(Game::Poe1, Some(ini), cx);
             })
             .unwrap();
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     };
     let rows = |cx: &mut VisualTestContext| {
         ["settings-game_passive_tree", "settings-portal_reminder"]
@@ -6161,9 +6206,8 @@ fn game_key_notes_show_the_effective_caps_without_moving_rows(app: &mut TestAppC
             assert!(note.top() <= cap.top() && cap.bottom() <= note.bottom());
         }
         cx.simulate_mouse_move(note.center(), None, Modifiers::default());
-        cx.executor()
-            .advance_clock(std::time::Duration::from_secs(1));
-        cx.run_until_parked();
+        cx.advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked_with_frame();
         assert!(cx.debug_bounds(tooltip).is_some(), "{tooltip}");
     }
     read(cx, "");
@@ -6180,7 +6224,7 @@ fn game_key_notes_show_the_effective_caps_without_moving_rows(app: &mut TestAppC
 fn hotkeys_page_shows_which_game_key_is_used() {
     let mut app = TestAppContext::single();
     let (path, handle) = open_section(&mut app, "game-key-note", SettingsSection::Hotkeys);
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     let f5 = Some(Hotkey {
         modifiers: HotkeyModifiers(0),
         key: KeyName::F(5),
@@ -6233,7 +6277,7 @@ fn hotkeys_page_shows_which_game_key_is_used() {
                 cx.notify();
             })
             .unwrap();
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert_eq!(
             selectors.map(|selector| cx.debug_bounds(selector).is_some()),
             shown,
@@ -6265,7 +6309,7 @@ level = { min = 1, max = 21 }
     settings.update(app, |store, _| store.search_strings_file = search);
     let handle = open_window(app, &settings, &session);
     let view = handle.root(app).unwrap();
-    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, app);
     cx.run_until_parked();
     navigation::open_section(cx, "search-strings");
     navigation::open_section(cx, "guide");
@@ -6298,7 +6342,7 @@ level = { min = 1, max = 21 }
             input.replace_and_mark_text_in_range(Some(end..end), "한", None, window, cx);
             assert!(input.is_composing(), "{index}");
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         field.read_with(cx, |input, _| {
             assert!(input.is_composing(), "{index}");
             assert_eq!(input.text(), format!("{before}한"), "{index}");
@@ -6321,7 +6365,7 @@ level = { min = 1, max = 21 }
         input.replace_and_mark_text_in_range(None, "한", None, window, cx);
         assert!(input.is_composing());
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let results = cx.debug_bounds("settings-finder-results").unwrap();
     assert!(cx.debug_bounds("settings-guide-tab-general").is_none());
     cx.simulate_click(
@@ -6343,10 +6387,11 @@ fn finder_only_protects_unfinished_input_on_close_and_external_restart() {
     let (path, settings, session) = setup(&mut app, "finder-close", |_| Ok(()));
     let finish = delayed_paste(&mut app);
     let handle = open_window(&mut app, &settings, &session);
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.run_until_parked();
     cx.simulate_keystrokes("ctrl-f");
     cx.simulate_input("알람");
+    cx.run_frame();
     let input = handle
         .read_with(cx, |view, _| view.rendered_text_input().unwrap().clone())
         .unwrap();
@@ -6357,7 +6402,7 @@ fn finder_only_protects_unfinished_input_on_close_and_external_restart() {
                 .unwrap(),
             blocked,
         );
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert_eq!(cx.debug_bounds("settings-close-warning").is_some(), blocked);
         assert_eq!(
             SettingsWindow::allow_external_restart(&settings, Some(handle), cx),
@@ -6402,7 +6447,7 @@ fn finder_only_protects_unfinished_input_on_close_and_external_restart() {
 fn finder_keeps_the_original_settings_save_deadline(app: &mut TestAppContext) {
     let (path, settings, session) = setup(app, "finder-save-deadline", |_| Ok(()));
     let handle = open_window(app, &settings, &session);
-    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, app);
     cx.run_until_parked();
     let input = handle
         .read_with(cx, |view, _| {
@@ -6412,13 +6457,14 @@ fn finder_keeps_the_original_settings_save_deadline(app: &mut TestAppContext) {
     input.update(cx, |input, cx| input.set_text("170", cx));
     cx.run_until_parked();
     let half_pause = std::time::Duration::from_millis(250);
-    cx.executor().advance_clock(half_pause);
+    cx.advance_clock(half_pause);
     cx.simulate_keystrokes("ctrl-f");
     cx.simulate_input("알람");
+    cx.run_frame();
     assert!(cx.debug_bounds("settings-finder-results").is_some());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), SOURCE);
-    cx.executor().advance_clock(half_pause);
-    cx.run_until_parked();
+    cx.advance_clock(half_pause);
+    cx.run_until_parked_with_frame();
     let saved = std::fs::read_to_string(&path).unwrap();
     assert_eq!(saved, SOURCE.replace("100", "170"));
     assert!(cx.debug_bounds("settings-finder-results").is_some());
@@ -6431,7 +6477,7 @@ fn finder_external_navigation_reveals_the_current_section_without_resetting_the_
 ) {
     let (path, settings, session) = setup(app, "finder-external-navigation", |_| Ok(()));
     let handle = open_window(app, &settings, &session);
-    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, app);
     cx.run_until_parked();
     navigation::open_section(cx, "guide");
     click(cx, "settings-guide-tab-general");
@@ -6442,13 +6488,14 @@ fn finder_external_navigation_reveals_the_current_section_without_resetting_the_
     ] {
         cx.simulate_keystrokes("ctrl-f");
         cx.simulate_input("알람");
+        cx.run_frame();
         assert!(cx.debug_bounds("settings-finder-results").is_some());
         handle
             .update(cx, |view, window, cx| {
                 view.select_external_section(target, window, cx);
             })
             .unwrap();
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert!(cx.debug_bounds("settings-finder-results").is_none());
         assert!(cx.debug_bounds(selector).is_some());
         assert!(
@@ -6473,7 +6520,7 @@ fn finder_rechecks_composition_and_paste_when_apply_finishes() {
         let finish = delayed_paste(&mut app);
         let lock = settings.read_with(&app, |store, _| store.file_write.clone());
         let handle = open_window(&mut app, &settings, &session);
-        let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+        let cx = &mut VisualTestContext::from_window(*handle, &app);
         cx.run_until_parked();
         click(cx, "settings-datapack_dir");
         cx.simulate_input(RESTART_PACK);
@@ -6482,6 +6529,7 @@ fn finder_rechecks_composition_and_paste_when_apply_finishes() {
         assert!(settings.read_with(cx, |store, _| store.is_applying()));
         cx.simulate_keystrokes("ctrl-f");
         cx.simulate_input("알람");
+        cx.run_frame();
         assert!(cx.debug_bounds("settings-finder-results").is_some());
         let input = handle
             .read_with(cx, |view, _| view.rendered_text_input().unwrap().clone())
@@ -6515,12 +6563,13 @@ fn finder_rechecks_composition_and_paste_when_apply_finishes() {
 fn finder_keeps_the_apply_error_and_jumps_back_to_the_hidden_field() {
     let mut app = TestAppContext::single();
     let (path, handle) = open_guide_with_key_conflict(&mut app, "finder-error-jump");
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
     cx.run_until_parked();
     click(cx, "settings-guide-tab-general");
     assert!(cx.debug_bounds("settings-error-jump-guide").is_none());
     cx.simulate_keystrokes("ctrl-f");
     cx.simulate_input("알람");
+    cx.run_frame();
     assert!(cx.debug_bounds("settings-finder-results").is_some());
     assert!(cx.debug_bounds("settings-guide_next").is_none());
     click(cx, "settings-error-jump-guide");

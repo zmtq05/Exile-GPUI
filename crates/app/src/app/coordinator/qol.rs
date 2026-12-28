@@ -118,7 +118,7 @@ impl Coordinator {
                 .read_with(cx, |model, _| model.debug.game_foreground)
     }
 
-    pub(super) fn toggle_alarm(&mut self, cx: &mut AsyncApp) {
+    pub(super) async fn toggle_alarm(&mut self, cx: &mut AsyncApp) {
         if let Some(alarm) = self.overlays.alarm.take_open() {
             alarm.close(cx);
         } else if self.overlays.alarm.is_queued()
@@ -129,7 +129,7 @@ impl Coordinator {
             } else {
                 self.overlays.alarm.queue();
             }
-            self.sync_alarm_foreground(cx);
+            self.sync_alarm_foreground(cx).await;
         }
     }
 
@@ -143,7 +143,7 @@ impl Coordinator {
         }
     }
 
-    pub(super) fn sync_alarm_foreground(&mut self, cx: &mut AsyncApp) {
+    pub(super) async fn sync_alarm_foreground(&mut self, cx: &mut AsyncApp) {
         let foreground = self.alarm_foreground(cx);
         for notice in
             deliver_alarm_notices(&mut self.qol.pending_alarm_notices, Vec::new(), foreground)
@@ -169,7 +169,9 @@ impl Coordinator {
                 move |window_id, event| {
                     let _ = tx.try_send(MenuInput::Overlay(OverlayInput::Alarm(window_id, event)));
                 },
-            ) {
+            )
+            .await
+            {
                 Ok(popup) => self.overlays.alarm.set_open(popup),
                 Err(error) => self.windows.notices.push(UiNotice::failure(
                     "alarm-window",
@@ -358,7 +360,7 @@ mod tests {
 
     #[gpui::test]
     fn stopwatch_counts_immediately_after_clock_rollback(cx: &mut gpui::TestAppContext) {
-        let now = cx.executor().now();
+        let now = cx.background_executor().now();
         let mut clock = AlarmClock::default();
         clock.start(now, AlarmKind::Stopwatch, None).unwrap();
         let mut restored = AlarmClock::default();
@@ -373,7 +375,7 @@ mod tests {
 
     #[gpui::test]
     fn clock_rollback_preserves_a_paused_countdown_on_disk(cx: &mut gpui::TestAppContext) {
-        let now = cx.executor().now();
+        let now = cx.background_executor().now();
         let mut clock = AlarmClock::default();
         clock.start(now, mins(5), None).unwrap();
         let mut model = QolModel::default();
@@ -393,7 +395,7 @@ mod tests {
 
     #[gpui::test]
     fn unshown_alarm_survives_a_save_without_shutdown(cx: &mut gpui::TestAppContext) {
-        let now = cx.executor().now();
+        let now = cx.background_executor().now();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(exile_core::notepad::FILE);
         let (queue, saves) = crate::ui::notepad::persistence_tests::save_queue();
@@ -442,7 +444,7 @@ mod tests {
 
     #[gpui::test]
     fn rollback_correction_is_written_before_the_next_restart(cx: &mut gpui::TestAppContext) {
-        let now = cx.executor().now();
+        let now = cx.background_executor().now();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(exile_core::notepad::FILE);
         let mut model = QolModel::default();
@@ -469,7 +471,7 @@ mod tests {
 
     #[gpui::test]
     fn background_expiration_survives_manual_restart(cx: &mut gpui::TestAppContext) {
-        let now = cx.executor().now();
+        let now = cx.background_executor().now();
         let mut model = QolModel::default();
         model.clock.start(now, mins(2), None).unwrap();
         model.clock.start(now, mins(1), None).unwrap();
