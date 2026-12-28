@@ -350,7 +350,7 @@ fn check_reconnect_after_slot_edit(edit: impl FnOnce(&mut Session)) {
 
     let session = reconnect_session(SlotState::default());
     assert_eq!(session.active_slot(), 1);
-    // 슬롯마다 살 젬이 다르므로 만능 키가 보는 지역만 확인한다.
+    // 슬롯마다 살 젬이 다르므로 스마트키가 보는 지역만 확인한다.
     let area_profile = |session: &Session| {
         omni::omni_profile(
             session.game(),

@@ -57,10 +57,7 @@ impl OpenMenuWidget {
         active: WidgetActive,
         tx: async_channel::Sender<MenuInput>,
     ) -> Result<Self> {
-        let hook = current
-            .hook
-            .as_deref()
-            .context("빠른 메뉴용 훅이 없습니다")?;
+        let hook = current.hook.as_deref().context("퀵메뉴용 훅이 없습니다")?;
         let monitor = window::monitor_rect(current.game.hwnd)?;
         let cursor = cursor_physical().unwrap_or_else(|| current.rect.center());
         let font_size = cx.update(|cx| cx.global::<Theme>().font_sizes().of(OverlayKind::ItemMenu));

@@ -87,7 +87,7 @@ enum Command {
         #[arg(long)]
         published: Option<PathBuf>,
     },
-    /// 고정된 Exile-UI 커밋에서 그림 힌트를 받아 `<build-dir>/hints/`에 둔다.
+    /// 고정된 Exile-UI 커밋에서 이미지 가이드를 받아 `<build-dir>/hints/`에 둔다.
     Hints {
         /// 공개 팩을 푼 폴더. 해시가 맞는 그림은 받지 않고 거기서 가져온다.
         #[arg(long)]
@@ -160,7 +160,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             let build_dir = build_dir();
             let report = hints::run(&build_dir, &cli.repo, cli.game, published.as_deref())?;
             println!(
-                "그림 힌트 {}장 중 {}장을 새로 받았습니다",
+                "이미지 가이드 {}장 중 {}장을 새로 받았습니다",
                 report.total, report.downloaded
             );
             println!("출력: {}", hints::cache_dir(&build_dir).display());

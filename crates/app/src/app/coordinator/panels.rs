@@ -451,7 +451,7 @@ impl Coordinator {
             None
         };
         let tab = self.overlays.hold_view.as_ref();
-        // 모아 보기나 전용 키로 띄운 그림은 보이는 가이드만 붙잡는다.
+        // 퀵뷰나 전용 키로 띄운 그림은 보이는 가이드만 붙잡는다.
         let user_window_open = fade_timeout.is_some()
             && (self.shown.guide || tab.is_none())
             && self.any_user_window(cx, self.shown.guide);
@@ -953,7 +953,7 @@ impl Coordinator {
                     .overlays
                     .menu_widget
                     .take()
-                    .expect("열린 빠른 메뉴")
+                    .expect("열린 퀵메뉴")
                     .close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref())),
                 ItemMenuPlacement::Waiting | ItemMenuPlacement::Unchanged => {}
             }

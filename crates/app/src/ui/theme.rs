@@ -259,10 +259,10 @@ pub const NOTE_TEXT_COLORS: [u32; 8] = [
 pub const NOTE_BACKGROUNDS: [u32; 8] = [
     0x4A1515, 0x4A3010, 0x45400F, 0x143D1C, 0x103A45, 0x14264D, 0x35184D, 0x333333,
 ];
-/// 원본 Exile-UI의 빠른 메모처럼 흰 바탕에 빨간 글자.
+/// 원본 Exile-UI의 퀵메모처럼 흰 바탕에 빨간 글자.
 pub const QUICK_NOTE_TEXT: Rgba = color(0xD00000);
 pub const QUICK_NOTE_BACKGROUND: Rgba = color(0xFFFFFF);
-/// 흰 바탕의 빠른 메모 입력칸에 쓰는 안내 글자.
+/// 흰 바탕의 퀵메모 입력칸에 쓰는 안내 글자.
 pub const QUICK_NOTE_HINT: Rgba = color(0x606060);
 pub const TREE_ADD: Rgba = color(0x7EB589);
 /// 미궁 나침반 단추의 바탕: 그림 없음, 그림만 있음, 위치를 따라감.

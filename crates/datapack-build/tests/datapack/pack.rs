@@ -1549,7 +1549,7 @@ hint = "road+sign"
     let hints = repo.0.join("tools/datapack/hints/poe2");
     fs::create_dir_all(&hints).unwrap();
     let hints_notice = "NOTICE-Exile-UI-hints.txt";
-    fs::write(hints.join(hints_notice), "그림 힌트 고지").unwrap();
+    fs::write(hints.join(hints_notice), "이미지 가이드 고지").unwrap();
     let hash: String = Sha256::digest(HINT_JPEG)
         .iter()
         .map(|byte| format!("{byte:02x}"))
@@ -1563,7 +1563,7 @@ hint = "road+sign"
     fs::create_dir_all(&cache).unwrap();
     fs::write(cache.join("unlisted.jpg"), HINT_JPEG).unwrap();
     let error = pack::run(&build, &repo.0, &cfg).unwrap_err();
-    assert!(format!("{error:#}").contains("그림 힌트 캐시가 불완전합니다"));
+    assert!(format!("{error:#}").contains("이미지 가이드 캐시가 불완전합니다"));
     fs::write(cache.join("road+sign.jpg"), HINT_JPEG).unwrap();
     let folder = pack::run(&build, &repo.0, &cfg).unwrap();
     assert_eq!(
@@ -1583,7 +1583,7 @@ hint = "road+sign"
     assert!(!folder.join("hints/files.sha256").exists());
     assert_eq!(
         fs::read_to_string(folder.join(hints_notice)).unwrap(),
-        "그림 힌트 고지"
+        "이미지 가이드 고지"
     );
     let pack = DataPack::load(&folder, Game::Poe2).unwrap();
     assert!(pack.meta.files.contains_key("hints/road+sign.jpg"));
@@ -1592,7 +1592,7 @@ hint = "road+sign"
 
     fs::write(folder.join("hints/road+sign.jpg"), b"invalid JPEG").unwrap();
     let error = check::run(&folder, Game::Poe2).unwrap_err();
-    assert!(error.to_string().contains("그림 힌트 JPEG 검사 실패"));
+    assert!(error.to_string().contains("이미지 가이드 JPEG 검사 실패"));
     assert!(error.to_string().contains("road+sign.jpg"));
 
     fs::remove_file(folder.join("hints/road+sign.jpg")).unwrap();

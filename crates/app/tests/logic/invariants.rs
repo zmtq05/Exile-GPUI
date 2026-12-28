@@ -783,12 +783,17 @@ const RETIRED: &[(&str, &str)] = &[
     ("범용 문자열", "범용 정규식"),
     ("아이템 메뉴", "names::ITEM_MENU_GROUP (메뉴 / 젬 링크)"),
     ("아이템 링크 메뉴", "names::ITEM_LINK (아이템 링크)"),
-    ("Omni 키", "names::OMNI_KEY (만능 키)"),
-    ("omni 키", "names::OMNI_KEY (만능 키)"),
-    ("옴니 키", "names::OMNI_KEY (만능 키)"),
-    ("omni-key", "names::OMNI_KEY (만능 키)"),
-    ("길게 눌러 보기", "names::HOLD_VIEW (모아 보기)"),
-    ("함께 보기", "names::HOLD_VIEW (모아 보기)"),
+    ("만능 키", "names::OMNI_KEY (스마트키)"),
+    ("모아 보기", "names::HOLD_VIEW (퀵뷰)"),
+    ("빠른 메뉴", "names::QUICK_MENU (퀵메뉴)"),
+    ("빠른 메모", "names::QUICK_NOTE (퀵메모)"),
+    ("그림 힌트", "names::GUIDE_HINT (이미지 가이드)"),
+    ("Omni 키", "names::OMNI_KEY (스마트키)"),
+    ("omni 키", "names::OMNI_KEY (스마트키)"),
+    ("옴니 키", "names::OMNI_KEY (스마트키)"),
+    ("omni-key", "names::OMNI_KEY (스마트키)"),
+    ("길게 눌러 보기", "names::HOLD_VIEW (퀵뷰)"),
+    ("함께 보기", "names::HOLD_VIEW (퀵뷰)"),
     ("거르는", "names::MOD_RISK (모드 위험도)"),
     ("맵모드", "names::MOD_RISK (모드 위험도)"),
     ("지도 모드 위험", "names::MOD_RISK (모드 위험도)"),
@@ -801,8 +806,9 @@ const RETIRED: &[(&str, &str)] = &[
     ("고정 메모", "names::STICKY_NOTE (스티커 메모)"),
     ("성유 / 감정", "names::anoints (성유 조합, 감정 조합)"),
     ("감정 / 성유", "names::anoints (성유 조합, 감정 조합)"),
-    ("룬 닌자", "names::RUNE_PRICES (룬형성 시세)"),
-    ("룬 시세", "names::RUNE_PRICES (룬형성 시세)"),
+    ("룬 닌자", "names::RUNE_PRICES (탐험 시세)"),
+    ("룬형성 시세", "names::RUNE_PRICES (탐험 시세)"),
+    ("룬 시세", "names::RUNE_PRICES (탐험 시세)"),
     ("창고 시세", "names::STASH_PRICES (보관함 시세)"),
     ("창고 탭", "보관함"),
     ("창고의", "보관함"),
@@ -969,6 +975,8 @@ fn check_ui_literals(path: &Path, source: &str, excluded: &mut Vec<PathBuf>) -> 
             }
             if !GAME_TERMS.contains(&value.as_ref())
                 && let Some((old, new)) = RETIRED.iter().find(|(old, _)| value.contains(old))
+                && !(path == Path::new("crates/app/src/ui/settings_window/finder/aliases.rs")
+                    && value == *old)
             {
                 hits.push(format!("{}: {text} → 옛 이름 '{old}' 대신 {new}", line()));
             }

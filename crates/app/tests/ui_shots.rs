@@ -2091,7 +2091,7 @@ fn capture_ui() -> Result<()> {
                         "PoE2에 연결했습니다",
                         NoticeLevel::Success,
                     )
-                    .with_detail("ESC를 길게 누르면 빠른 메뉴가 열립니다")
+                    .with_detail("ESC를 길게 누르면 퀵메뉴가 열립니다")
                     .with_detail_key("ESC")
                     .at_top_center();
                     let id = NoticeQueue::default().push(notice.clone(), None);

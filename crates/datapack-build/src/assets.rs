@@ -56,7 +56,7 @@ fn icon_kinds(game: Game) -> impl Iterator<Item = String> {
     )
 }
 
-/// 없어도 팩을 만드는 그림(창고 시세 화폐, 만능 키 안내의 아이템). `-AssetsFrom`으로 이 그림을
+/// 없어도 팩을 만드는 그림(창고 시세 화폐, 스마트키 안내의 아이템). `-AssetsFrom`으로 이 그림을
 /// 뽑기 전의 에셋을 다시 쓸 수 있고, 앱은 그림이 없으면 이름만 적는다.
 fn optional_icon_kinds(game: Game) -> impl Iterator<Item = &'static str> {
     Unit::ALL

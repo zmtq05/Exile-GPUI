@@ -306,16 +306,16 @@ fn editing_a_guide_key_keeps_what_the_hold_view_showed() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("settings.toml");
     for (hotkeys, new_hint, new_layout, expected) in [
-        // 같은 키를 쓰던 파일에서 모아 보기 키만 바꾼다.
+        // 같은 키를 쓰던 파일에서 퀵뷰 키만 바꾼다.
         (
             "guide_hint = 'Tab'\nzone_layout = 'Tab'",
             Some("F7"),
             None,
             true,
         ),
-        // 따로 쓰던 배치도 키를 나중에 해제해도 모아 보기에 끼어들지 않는다.
+        // 따로 쓰던 배치도 키를 나중에 해제해도 퀵뷰에 끼어들지 않는다.
         ("zone_layout = 'F8'", None, Some(""), false),
-        // 키를 적지 않은 파일에서 배치도 키를 따로 지정해도 모아 보기에 남는다.
+        // 키를 적지 않은 파일에서 배치도 키를 따로 지정해도 퀵뷰에 남는다.
         ("guide_hint = 'F6'", None, Some("F8"), true),
     ] {
         let source = format!("[hotkeys]\n{hotkeys}\n");

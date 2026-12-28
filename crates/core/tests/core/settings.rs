@@ -403,7 +403,7 @@ fn regex_switch_defaults_on_for_todays_file_and_blocks_only_its_own_key() {
     let off = Settings::parse(&path, &saved).unwrap();
     assert_eq!(off, pending);
     assert!(!bound(&off).contains(&ActionKey::Universal));
-    // 만능 키는 아이템 정보와 화면 감지도 열므로 그대로 둔다.
+    // 스마트키는 아이템 정보와 화면 감지도 열므로 그대로 둔다.
     assert!(bound(&off).contains(&ActionKey::Omni));
     assert!(!ActionKey::Universal.enabled(&off));
 }
@@ -425,7 +425,7 @@ fn disabled_module_tab_keeps_the_implicit_guide_hint_until_reenabled() {
     settings.cheatsheets.enabled = true;
     let errors = validate(&settings, Some(SettingKey::ToggleCheatSheet), resolve);
     assert!(errors.iter().any(|error| {
-        error.key == Some(SettingKey::ToggleCheatSheet) && error.message.contains("모아 보기")
+        error.key == Some(SettingKey::ToggleCheatSheet) && error.message.contains("퀵뷰")
     }));
 }
 
@@ -527,11 +527,11 @@ fn settings_and_hotkeys_share_feature_names() {
         (SettingKey::ChatMacroGroups, "채팅 명령 묶음"),
         (SettingKey::NotepadEnabled, "메모"),
         (SettingKey::ToggleNotepad, "스티커 메모"),
-        (SettingKey::QuickNote, "빠른 메모"),
-        (SettingKey::Omni, "만능 키"),
+        (SettingKey::QuickNote, "퀵메모"),
+        (SettingKey::Omni, "스마트키"),
         (SettingKey::Universal, "범용 정규식"),
         (SettingKey::MapInfoRecall, "마지막 맵 다시 보기"),
-        (SettingKey::HoldViewNotepad, "모아 보기: 스티커 메모"),
+        (SettingKey::HoldViewNotepad, "퀵뷰: 스티커 메모"),
     ] {
         assert_eq!(key.label(Game::Poe1), label);
     }
@@ -2955,7 +2955,7 @@ fn hotkey_conflict_names_the_other_binding_with_its_particle() {
                 resolve
             )
             .map(|conflict| conflict.label),
-        Some("모아 보기".to_owned())
+        Some("퀵뷰".to_owned())
     );
 }
 

@@ -302,7 +302,7 @@ fn configured_hotkeys<'a>(
     fixed.chain(chat_groups)
 }
 
-/// 모아 보기 키가 기존 단축키를 덮어쓰지 않게 한다.
+/// 퀵뷰 키가 기존 단축키를 덮어쓰지 않게 한다.
 pub(crate) fn conflicts_with_hint(settings: &Settings, hint: Hotkey) -> bool {
     hint == WHEEL_EXIT_KEY
         || settings.hotkeys.game_passive_tree == hint

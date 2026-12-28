@@ -1128,7 +1128,7 @@ fn resolve_search(request: OmniJoin) -> MenuEffect {
     )
 }
 
-/// 정규식을 끄면 만능 키는 목록 화면을 찾지도, 정규식 창을 열지도 않는다. 나머지 일은 그대로 한다.
+/// 정규식을 끄면 스마트키는 목록 화면을 찾지도, 정규식 창을 열지도 않는다. 나머지 일은 그대로 한다.
 #[test]
 fn regex_switch_keeps_the_omni_key_from_opening_the_window() {
     let search = SearchStrings::parse(

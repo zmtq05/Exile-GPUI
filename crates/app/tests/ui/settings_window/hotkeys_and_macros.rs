@@ -1288,7 +1288,7 @@ fn the_hotkeys_page_shows_a_clash_in_place_without_a_jump_link() {
         opened.shows("settings-error-jump-guide") || opened.shows("settings-error-jump-general")
     );
     opened.open_section("hotkeys");
-    assert!(opened.shows("settings-guide_prev-error:만능 키와 같은 키입니다"));
+    assert!(opened.shows("settings-guide_prev-error:스마트키와 같은 키입니다"));
     assert!(opened.shows("settings-omni-error:이전 단계와 같은 키입니다"));
     assert!(!opened.shows("settings-error-jump-guide"));
     assert!(!opened.shows("settings-error-jump-general"));
@@ -1547,7 +1547,7 @@ fn opening_hint_distinguishes_a_backtick_from_text_and_a_hold_from_a_key() {
     opened.open_section("alarm");
     let menu = opened
         .cx
-        .debug_bounds("settings-how-to-open:여는 방법: 빠른 메뉴 ESC 길게")
+        .debug_bounds("settings-how-to-open:여는 방법: 퀵메뉴 ESC 길게")
         .unwrap();
     assert!(menu.contains(&opened.cx.debug_bounds("keycap:ESC:ESC").unwrap().center()));
     assert!(!opened.shows("keycap:ESC 길게:ESC 길게"));
@@ -1600,7 +1600,7 @@ fn feature_pages_say_how_to_open_with_the_current_keys() {
         "[hotkeys]\nomni = 'F6'\nmenu_widget = 'F7'\n[anoints]\nenabled = false\n",
         SettingsSection::Anoints,
     );
-    assert!(opened.shows("settings-how-to-open:여는 방법: 성유 위에서 F6 | 빠른 메뉴 F7"));
+    assert!(opened.shows("settings-how-to-open:여는 방법: 성유 위에서 F6 | 퀵메뉴 F7"));
     assert!(opened.shows("keycap:F6:F6"));
     assert!(opened.shows("keycap:F7:F7"));
     assert!(!opened.shows("keycap:ESC:ESC"));
@@ -1832,7 +1832,7 @@ fn the_keyboard_reaches_a_key_box_and_its_clear_button() {
             })
         })
     };
-    // 만능 키, 빠른 메뉴, 모아 보기와 지우기, 설정 창과 지우기 차례다.
+    // 스마트키, 퀵메뉴, 퀵뷰와 지우기, 설정 창과 지우기 차례다.
     press(&mut opened, "tab");
     press(&mut opened, "enter");
     assert!(opened.shows("settings-recording"));

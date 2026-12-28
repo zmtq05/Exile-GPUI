@@ -44,7 +44,7 @@ pub struct QolModel {
     pub(crate) load_warning: Option<String>,
     /// 게임 위 가운데 위쪽에 띄우는 빠른 한 줄 메모. 원본처럼 저장하지 않는다.
     pub quick_note: Option<String>,
-    /// 게임 안에서 적는 빠른 메모. 저장하지 않는다.
+    /// 게임 안에서 적는 퀵메모. 저장하지 않는다.
     quick_draft: Option<QuickDraft>,
     /// 탭 순번별로 지금 보이는 고정 메모 페이지(0부터). 원본처럼 실행 중에만 기억하고,
     /// 탭을 지우면 `forget_tab_page`로 순번을 옮긴다.
@@ -57,7 +57,7 @@ struct QuickDraft {
     text: TypedNote,
 }
 
-/// 빠른 메모 창이 지금 보여 줄 것.
+/// 퀵메모 창이 지금 보여 줄 것.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum QuickPanel {
     #[default]
@@ -91,7 +91,7 @@ impl PinnedPage<'_> {
 }
 
 impl QolModel {
-    /// 빈 글이면 빠른 메모를 내린다. 바뀌었으면 true.
+    /// 빈 글이면 퀵메모를 내린다. 바뀌었으면 true.
     pub fn set_quick_note(&mut self, text: &str) -> bool {
         let next = Some(single_line(text.trim())).filter(|line| !line.is_empty());
         // 멈춘 메모가 새로 띄운 메모를 가리지 않게 한다.
@@ -520,7 +520,7 @@ impl Render for PinnedNotepadView {
     }
 }
 
-/// 원본 Exile-UI의 빠른 메모처럼 흰 바탕에 빨간 글자로 한 줄을 보여 준다.
+/// 원본 Exile-UI의 퀵메모처럼 흰 바탕에 빨간 글자로 한 줄을 보여 준다.
 pub struct QuickNoteView {
     model: Entity<QolModel>,
 }
@@ -577,7 +577,7 @@ impl Render for QuickNoteView {
     }
 }
 
-/// 적고 있는 빠른 메모. 칸보다 긴 글은 커서가 있는 끝을 보인다.
+/// 적고 있는 퀵메모. 칸보다 긴 글은 커서가 있는 끝을 보인다.
 fn quick_draft(draft: &QuickDraft, theme: &Theme, scale: f32) -> Div {
     let typing = draft.typing.is_some();
     let draft = &draft.text;
@@ -652,7 +652,7 @@ fn quick_draft(draft: &QuickDraft, theme: &Theme, scale: f32) -> Div {
         )
 }
 
-/// 빠른 메모 좌우 여백(14px 글꼴 기준).
+/// 퀵메모 좌우 여백(14px 글꼴 기준).
 pub(crate) const QUICK_NOTE_PADDING: f32 = 12.;
 /// 적는 동안의 창 폭(14px 글꼴 기준). 글쇠마다 창 크기가 바뀌지 않게 고정한다.
 pub(crate) const QUICK_DRAFT_WIDTH: u32 = 460;

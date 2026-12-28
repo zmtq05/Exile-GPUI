@@ -27,7 +27,7 @@ pub(crate) fn lock_and_recover_cache(build_dir: &Path) -> anyhow::Result<staging
     staging::LockedCache::open(
         cache_dir(build_dir),
         &build_dir.join(".hints-lock"),
-        "그림 힌트",
+        "이미지 가이드",
         |path| Ok(staging::metadata_if_present(path)?.is_some()),
     )
 }
@@ -80,7 +80,7 @@ fn parse_manifest(contents: &str) -> anyhow::Result<Vec<Entry<'_>>> {
     let mut entries = Vec::new();
     let mut names = HashSet::new();
     for (index, line) in contents.lines().enumerate() {
-        let invalid = || format!("그림 힌트 files.sha256의 {}행 형식 오류", index + 1);
+        let invalid = || format!("이미지 가이드 files.sha256의 {}행 형식 오류", index + 1);
         let (hash, name) = line.split_once("  ").with_context(invalid)?;
         ensure!(
             hash.len() == 64 && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
@@ -94,7 +94,10 @@ fn parse_manifest(contents: &str) -> anyhow::Result<Vec<Entry<'_>>> {
         );
         entries.push(Entry { hash, name });
     }
-    ensure!(!entries.is_empty(), "그림 힌트 files.sha256이 비었습니다");
+    ensure!(
+        !entries.is_empty(),
+        "이미지 가이드 files.sha256이 비었습니다"
+    );
     Ok(entries)
 }
 
@@ -123,7 +126,7 @@ fn download(agent: &ureq::Agent, url: &str) -> anyhow::Result<Vec<u8>> {
             .limit(MAX_IMAGE_BYTES)
             .read_to_vec()?)
     })();
-    result.with_context(|| format!("그림 힌트를 받지 못했습니다: {url}"))
+    result.with_context(|| format!("이미지 가이드를 받지 못했습니다: {url}"))
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -139,7 +142,7 @@ fn read_picture(path: &Path) -> anyhow::Result<Option<Vec<u8>>> {
     }
     fs::read(path)
         .map(Some)
-        .with_context(|| format!("그림 힌트 읽기 실패: {}", path.display()))
+        .with_context(|| format!("이미지 가이드 읽기 실패: {}", path.display()))
 }
 
 fn run_with(
@@ -181,7 +184,7 @@ fn run_with(
                     let bytes = download(&agent, &url)?;
                     ensure!(
                         sha256_hex(&bytes) == *hash,
-                        "그림 힌트 SHA-256 불일치: {url}"
+                        "이미지 가이드 SHA-256 불일치: {url}"
                     );
                     downloaded += 1;
                     bytes
@@ -190,7 +193,7 @@ fn run_with(
             let path = temporary.join(name);
             fs::File::create_new(&path)
                 .and_then(|mut file| file.write_all(&bytes))
-                .with_context(|| format!("그림 힌트 쓰기 실패: {}", path.display()))?;
+                .with_context(|| format!("이미지 가이드 쓰기 실패: {}", path.display()))?;
         }
 
         Ok(Report {
@@ -211,7 +214,7 @@ pub(crate) fn read_cache(cache: &Path, source: &Path) -> anyhow::Result<Option<V
         let path = cache.join(name);
         ensure!(
             read_picture(&path)?.is_some_and(|bytes| sha256_hex(&bytes) == hash),
-            "그림 힌트 캐시가 불완전합니다: {}. `datapack-build hints`를 다시 실행하세요",
+            "이미지 가이드 캐시가 불완전합니다: {}. `datapack-build hints`를 다시 실행하세요",
             path.display()
         );
         names.push(name.to_owned());

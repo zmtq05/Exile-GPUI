@@ -213,7 +213,7 @@ impl HookThread {
 }
 
 impl HookHandle {
-    /// 빠른 메뉴용 ESC를 길게 누르는 중이면 최초 누름의 Win32 시각을 돌려준다.
+    /// 퀵메뉴용 ESC를 길게 누르는 중이면 최초 누름의 Win32 시각을 돌려준다.
     pub fn escape_pressed_at(&self) -> Option<u32> {
         self.escape_hold.pressed_at()
     }

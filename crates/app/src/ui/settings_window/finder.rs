@@ -21,6 +21,8 @@ use crate::{
     },
 };
 
+mod aliases;
+
 pub(super) struct Finder {
     pub(super) input: Entity<TextInput>,
     text: String,
@@ -191,18 +193,28 @@ fn matches(game: Game, query: &str) -> Vec<ResultRow> {
     let mut consider = |hit: Hit, section: SettingsSection, label: &'static str, paths: &[&str]| {
         let location = hit.location(section, game);
         let label_lower = label.to_lowercase();
+        let former = aliases::former_label(&label_lower);
+        let alias = former.as_deref();
         let rank = if query == label_lower
+            || alias == Some(query.as_str())
             || paths.contains(&query.as_str())
             || (section == SettingsSection::Windows && window_path(&query))
         {
             0
-        } else if contains_composed(&label_lower, &query) {
+        } else if contains_composed(&label_lower, &query)
+            || alias.is_some_and(|name| contains_composed(name, &query))
+        {
             1
         } else if paths.iter().any(|path| contains_composed(path, &query))
             || (matches!(hit, Hit::Key(key) if key.section() == "hotkeys")
                 && contains_composed("단축키", &query))
             || contains_composed(&section.label(game).to_lowercase(), &query)
-            || contains_composed(&location.to_lowercase(), &query)
+            || {
+                let location = location.to_lowercase();
+                contains_composed(&location, &query)
+                    || aliases::former_label(&location)
+                        .is_some_and(|name| contains_composed(&name, &query))
+            }
         {
             2
         } else {
@@ -564,5 +576,65 @@ impl SettingsWindow {
                 .min_h_0()
                 .min_w_0(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn former_feature_names_find_current_settings_while_composing() {
+        for game in [Game::Poe1, Game::Poe2] {
+            for (name, composing, key) in [
+                ("만능 키", "만능 ㅋ", SettingKey::Omni),
+                ("빠른 메뉴", "빠른 메ㄴ", SettingKey::MenuWidget),
+                ("빠른 메모", "빠른 메ㅁ", SettingKey::QuickNote),
+                ("그림 힌트", "그림 힌ㅌ", SettingKey::HoldViewGuideHint),
+                ("그림 힌트 크기", "그림 힌트 ㅋ", SettingKey::HintScale),
+                (
+                    "모아 보기 (ms)",
+                    "모아 보기 (m",
+                    SettingKey::GuideHintHoldMs,
+                ),
+                (
+                    "모아 보기: 그림 힌트",
+                    "모아 보기: 그림 힌ㅌ",
+                    SettingKey::HoldViewGuideHint,
+                ),
+                (
+                    "만능 키 길게 누르기 (ms)",
+                    "만능 키 길게 ㄴ",
+                    SettingKey::OmniLongPressMs,
+                ),
+            ] {
+                for query in [name, composing] {
+                    assert!(
+                        matches(game, query)
+                            .iter()
+                            .any(|row| matches!(row.hit, Hit::Key(found) if found == key)),
+                        "{game:?} {query}"
+                    );
+                }
+            }
+            for query in ["모아 보기", "모아 보ㄱ"] {
+                assert!(matches!(
+                    matches(game, query).first().map(|row| row.hit),
+                    Some(Hit::Live(FinderLive::Hold))
+                ));
+            }
+            for query in ["룬형성 시세", "룬형성 시ㅅ"] {
+                let rows = matches(game, query);
+                assert!(matches!(
+                    rows.first().map(|row| row.hit),
+                    Some(Hit::Section(SettingsSection::RuneNinja))
+                ));
+                assert_eq!(
+                    rows.iter()
+                        .any(|row| matches!(row.hit, Hit::Key(SettingKey::RuneNinjaEnabled))),
+                    game == Game::Poe2
+                );
+            }
+        }
     }
 }

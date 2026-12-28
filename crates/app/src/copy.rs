@@ -14,7 +14,7 @@
 //! - 맵 완료를 재는 기능과 그 기록은 `맵 기록`이다.
 //! - 지도 아이템을 읽는 창은 `맵 정보`, 모드별 판정은 `모드 위험도`다. `지도`는 아이템에만 쓴다.
 //! - 검색 기능, 그 창, 항목 하나는 `정규식`이다. 채팅 명령은 키 하나와 그 명령이 `묶음`, 한 줄이 `명령`이다.
-//! - ESC를 길게 눌러 여는 격자 창은 `빠른 메뉴`다.
+//! - ESC를 길게 눌러 여는 격자 창은 `퀵메뉴`다.
 //! - 키를 길게 누르는 동작은 설정 이름에서 `길게 누르기`로 쓴다. 버튼과 메뉴의 `길게`는 widgets가 그린다.
 //! - 누르는 동안 여는 것은 `Hold`, 눌러서 열고 닫는 것은 `Toggle`이다.
 //! - 단축키 라벨에는 동사가 없다. 기능 화면에서는 `단축키`, `단축키` 화면과 충돌 안내에서는 기능 이름이다.
@@ -58,8 +58,8 @@ pub(crate) mod display {
 /// 창 묶음이 함께 바꾸는 창들.
 pub fn scope_help(kind: OverlayKind) -> Option<&'static str> {
     match kind {
-        OverlayKind::ItemMenu => Some("빠른 메뉴, 젬 링크, 채팅 명령 메뉴에도 적용"),
-        OverlayKind::Guide => Some("슬롯 선택, 그림 힌트, 지역 배치도에도 적용"),
+        OverlayKind::ItemMenu => Some("퀵메뉴, 젬 링크, 채팅 명령 메뉴에도 적용"),
+        OverlayKind::Guide => Some("슬롯 선택, 이미지 가이드, 지역 배치도에도 적용"),
         OverlayKind::PobNotes
         | OverlayKind::Notepad
         | OverlayKind::Search
@@ -144,7 +144,7 @@ pub(crate) mod hotkey {
     /// ESC도 받는 칸에서.
     pub const CANCEL_OUTSIDE: &str = "바깥을 클릭하면 취소";
     pub const UNSUPPORTED: &str = "지원하지 않는 키";
-    /// 키를 정하지 않은 빠른 메뉴를 여는 방법.
+    /// 키를 정하지 않은 퀵메뉴를 여는 방법.
     pub const ESC_HOLD: &str = "ESC 길게";
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -245,8 +245,8 @@ pub(crate) mod notice {
 
     pub fn no_map_info(game: Game) -> &'static str {
         match game {
-            Game::Poe1 => "다시 볼 지도가 없습니다. 먼저 지도 위에서 만능 키를 누르세요.",
-            Game::Poe2 => "다시 볼 경로석이 없습니다. 먼저 경로석 위에서 만능 키를 누르세요.",
+            Game::Poe1 => "다시 볼 지도가 없습니다. 먼저 지도 위에서 스마트키를 누르세요.",
+            Game::Poe2 => "다시 볼 경로석이 없습니다. 먼저 경로석 위에서 스마트키를 누르세요.",
         }
     }
 
@@ -304,13 +304,13 @@ pub(crate) mod notice {
     pub const GUIDE_UPDATE_PAUSED: &str = "데이터 팩 갱신을 보류했습니다. 가이드와 백업을 데이터 팩 밖으로 옮긴 뒤 settings.toml의 guide_dir 또는 기본 폴더 연결을 확인하세요";
     pub const GUIDE_IN_DATAPACK: &str = "사용자 가이드 폴더는 데이터 팩 밖에 지정하세요. 팩을 갱신하면 가이드와 백업이 지워질 수 있습니다";
     pub const INPUT_HOOK_UNAVAILABLE: &str = "키 입력 감시를 쓸 수 없음";
-    /// 첫 연결 알림에서, 빠른 메뉴 키를 정하지 않았을 때.
-    pub const QUICK_MENU_BY_ESC: &str = "ESC를 길게 누르면 빠른 메뉴가 열립니다";
+    /// 첫 연결 알림에서, 퀵메뉴 키를 정하지 않았을 때.
+    pub const QUICK_MENU_BY_ESC: &str = "ESC를 길게 누르면 퀵메뉴가 열립니다";
     pub const OPEN_URL_FAILED: &str = "주소를 열지 못했습니다";
 
     pub fn quick_note_limit() -> String {
         format!(
-            "빠른 메모는 {}자까지 쓸 수 있습니다.",
+            "퀵메모는 {}자까지 쓸 수 있습니다.",
             exile_core::notepad::MAX_NOTE_LINE_CHARS
         )
     }

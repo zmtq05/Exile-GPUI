@@ -485,7 +485,7 @@ mod tests {
         for label in [
             "액트 가이드",
             "스티커 메모",
-            "빠른 메모",
+            "퀵메모",
             "알람",
             "치트시트",
             "맵 기록",
@@ -527,7 +527,7 @@ mod tests {
             assert!(cx.debug_bounds(selector).is_some(), "{selector}");
         }
         for selector in [
-            "menu-on-빠른 메모",
+            "menu-on-퀵메모",
             "menu-on-알람",
             "menu-on-치트시트",
             "menu-on-성유 조합",
@@ -582,7 +582,7 @@ mod tests {
             let calibrate = cx.debug_bounds("화면 보정").unwrap();
             for (label, shown, below) in [
                 ("스티커 메모", notepad, guide),
-                ("빠른 메모", notepad, settings),
+                ("퀵메모", notepad, settings),
                 ("알람", alarm, calibrate),
             ] {
                 let tile = cx.debug_bounds(label);
@@ -594,7 +594,7 @@ mod tests {
             }
             assert!(cx.debug_bounds("타이머").is_none());
             click(cx, "설정", MouseButton::Right);
-            for label in ["스티커 메모", "빠른 메모", "알람"] {
+            for label in ["스티커 메모", "퀵메모", "알람"] {
                 assert!(cx.debug_bounds(label).is_none(), "{label}");
             }
         }
@@ -602,7 +602,7 @@ mod tests {
 
     #[test]
     fn note_tiles_run_their_own_commands() {
-        for (label, quick) in [("스티커 메모", false), ("빠른 메모", true)] {
+        for (label, quick) in [("스티커 메모", false), ("퀵메모", true)] {
             let mut app = test_app();
             let (view, ref mut cx) = app.add_window_view(|_, _| {
                 MenuWidget::new(

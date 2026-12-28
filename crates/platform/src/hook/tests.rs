@@ -2694,7 +2694,7 @@ fn escape_the_text_field_could_not_take_closes_the_tree_like_any_other() {
         width: 60_000,
         height: 60_000,
     };
-    // 검색칸은 기본 모드에서만, 빠른 메모는 모든 모드에서 키를 받는다.
+    // 검색칸은 기본 모드에서만, 퀵메모는 모든 모드에서 키를 받는다.
     for (note, tree) in [(false, false), (true, false), (true, true)] {
         let (controls, _) = if tree {
             tree_keyboard()
@@ -2715,7 +2715,7 @@ fn escape_the_text_field_could_not_take_closes_the_tree_like_any_other() {
         assert_ne!(
             controls.mode.load(Ordering::Acquire),
             ticket,
-            "빠른 메모 {note}, 트리 모드 {tree}"
+            "퀵메모 {note}, 트리 모드 {tree}"
         );
         assert_eq!(load_mode(&controls.mode), Mode::Default);
         assert!(!key_input(ESC_SCAN, false, 101));

@@ -155,7 +155,7 @@ fn status_rows(inputs: &DebugInputs) -> Vec<DebugRow> {
         ),
     };
     let omni = plain(
-        "만능 키 방식",
+        "스마트키 방식",
         match inputs.omni_profile {
             OmniProfile::ShortLong => "길게 구분",
             OmniProfile::Immediate => "바로",

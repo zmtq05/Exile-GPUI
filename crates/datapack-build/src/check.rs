@@ -62,7 +62,7 @@ pub(crate) fn check_pack_guide(pack_dir: &Path, pack: &DataPack) -> anyhow::Resu
         for hint in hints {
             let path = pack_dir.join(hint_pack_path(hint).expect("검사를 통과한 그림 이름"));
             image::open(&path)
-                .with_context(|| format!("그림 힌트 JPEG 검사 실패: {}", path.display()))?;
+                .with_context(|| format!("이미지 가이드 JPEG 검사 실패: {}", path.display()))?;
         }
     }
     check_layouts(pack_dir, pack)

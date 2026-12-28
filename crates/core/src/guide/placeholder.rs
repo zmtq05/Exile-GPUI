@@ -88,7 +88,7 @@ pub enum TemplateError {
     StrayClose { at: usize },
     #[error("퀘스트 물품 이름이 비었습니다 (위치 {at})")]
     EmptyQuestItem { at: usize },
-    #[error("그림 힌트 강조가 비었습니다 (위치 {at})")]
+    #[error("이미지 가이드 강조가 비었습니다 (위치 {at})")]
     EmptyHint { at: usize },
 }
 

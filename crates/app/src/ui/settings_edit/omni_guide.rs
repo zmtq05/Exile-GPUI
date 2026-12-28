@@ -1,4 +1,4 @@
-//! 만능 키로 무엇이 열리는지 적는 곳. 기능 화면 제목 아래의 한 줄과 `단축키` 화면의 접힌 목록이다.
+//! 스마트키로 무엇이 열리는지 적는 곳. 기능 화면 제목 아래의 한 줄과 `단축키` 화면의 접힌 목록이다.
 
 use exile_core::{
     game::Game,
@@ -23,13 +23,13 @@ use crate::ui::{
     widgets::{self, Pressable as _, dimmed},
 };
 
-const TITLE: &str = "만능 키로 여는 것";
+const TITLE: &str = "스마트키로 여는 것";
 const WHILE_HELD: &str = "누르는 동안";
 const RUNESHAPING: &str = "보정한 룬형성 화면";
 const TURNED_OFF: &str = "꺼짐";
 const NEEDS_CALIBRATION: &str = "보정 필요";
 const CALIBRATE_IN_MENU: &str =
-    "패시브 트리와 배신 화면은 게임에서 그 화면을 열고 빠른 메뉴의 화면 보정으로 보정하세요.";
+    "패시브 트리와 배신 화면은 게임에서 그 화면을 열고 퀵메뉴의 화면 보정으로 보정하세요.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Picture {
@@ -66,7 +66,7 @@ struct Rows {
     held: Vec<Row>,
 }
 
-/// 지금 설정에서 만능 키가 실제로 여는 것. `omni::press::decide_by`의 판정을 따른다.
+/// 지금 설정에서 스마트키가 실제로 여는 것. `omni::press::decide_by`의 판정을 따른다.
 fn rows(game: Game, settings: &Settings, calibration: impl Fn(Option<&str>) -> State) -> Rows {
     let feature_row = |id, picture, target, opens, feature: Feature, section| Row {
         id,
@@ -403,7 +403,7 @@ impl SettingsWindow {
         }
     }
 
-    /// `만능 키` 칸 아래의 접힌 목록.
+    /// `스마트키` 칸 아래의 접힌 목록.
     pub(super) fn omni_guide(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         let open = self.omni_guide_open;

@@ -991,7 +991,7 @@ impl Settings {
             }
             stash.theme_badges = true;
         }
-        // 예전에는 두 키가 같을 때만 모아 보기에 배치도를 넣었다. 아직 고르지 않은 파일은 그대로 둔다.
+        // 예전에는 두 키가 같을 때만 퀵뷰에 배치도를 넣었다. 아직 고르지 않은 파일은 그대로 둔다.
         if !hold_layout_explicit
             && layout_explicit
             && (settings.hotkeys.zone_layout.is_none()
@@ -1003,7 +1003,7 @@ impl Settings {
         if !map_events_explicit {
             settings.map_events.enabled = settings.map_events.any();
         }
-        // 이전 기본 템플릿은 두 키에 모두 Tab을 썼다. 같으면 별도 배치도 키를 비워 모아 보기만 남긴다.
+        // 이전 기본 템플릿은 두 키에 모두 Tab을 썼다. 같으면 별도 배치도 키를 비워 퀵뷰만 남긴다.
         if settings.hotkeys.zone_layout.is_some()
             && settings.hotkeys.zone_layout == settings.hotkeys.guide_hint
         {
@@ -1024,7 +1024,7 @@ impl Settings {
                 .enabled
                 .then_some("기존 F5 단축키를 유지하기 위해 빠른 이동에는 키를 배정하지 않았습니다");
         }
-        // 모아 보기가 없던 버전에서는 가이드를 끄면 힌트 키를 다른 기능에 쓸 수 있었다.
+        // 퀵뷰가 없던 버전에서는 가이드를 끄면 힌트 키를 다른 기능에 쓸 수 있었다.
         let hint_warning = if (!hint_explicit || (legacy && !settings.guide.enabled))
             && crate::input::ActionKey::GuideHint.enabled(&settings)
             && let Some(hint) = settings.hotkeys.guide_hint
@@ -1033,9 +1033,9 @@ impl Settings {
             settings.hotkeys.guide_hint = None;
             Some(
                 if hint.key == KeyName::Tab && hint.modifiers == Modifiers(0) {
-                    "기존 Tab 단축키를 유지하기 위해 모아 보기 키를 배정하지 않았습니다"
+                    "기존 Tab 단축키를 유지하기 위해 퀵뷰 키를 배정하지 않았습니다"
                 } else {
-                    "기존 단축키와 겹쳐 모아 보기 키를 배정하지 않았습니다"
+                    "기존 단축키와 겹쳐 퀵뷰 키를 배정하지 않았습니다"
                 },
             )
         } else {

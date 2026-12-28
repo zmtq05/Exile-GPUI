@@ -256,7 +256,7 @@ impl Scene {
     }
 
     pub fn text(&self, cursor: impl FnOnce() -> Option<PhysicalPoint>) -> Option<TextTarget> {
-        // 빠른 메모는 커서 위치와 무관하게 입력을 받는다.
+        // 퀵메모는 커서 위치와 무관하게 입력을 받는다.
         let mut field = false;
         for target in self.front_to_back().filter_map(|s| s.text) {
             match target {

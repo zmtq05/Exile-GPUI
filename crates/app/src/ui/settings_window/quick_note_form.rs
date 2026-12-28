@@ -15,7 +15,7 @@ use crate::{
     },
 };
 
-/// 설정 `메모`의 빠른 메모 입력.
+/// 설정 `메모`의 퀵메모 입력.
 pub(super) struct QuickNoteForm {
     model: Entity<QolModel>,
     input: Entity<TextInput>,
@@ -116,7 +116,7 @@ impl Render for QuickNoteForm {
                                 }
                             },
                         )),
-                        "빠른 메모는 앱을 재시작하면 사라집니다.",
+                        "퀵메모는 앱을 재시작하면 사라집니다.",
                     ))
                     .child(page_button(
                         "qol-clear-quick-note",

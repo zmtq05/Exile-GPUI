@@ -249,7 +249,7 @@ pub struct Detail {
     pub trend: Vec<Option<f64>>,
     /// 시세 없는 칸이면 그 까닭. 이때 `values`와 `trend`는 비어 있다.
     pub missing: Option<NoPrice>,
-    /// 효과 표를 열 때 누를 실제 만능 키.
+    /// 효과 표를 열 때 누를 실제 스마트키.
     pub essence_key: Option<Hotkey>,
 }
 

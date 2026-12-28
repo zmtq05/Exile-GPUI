@@ -34,7 +34,7 @@ export const ICONS: Icons = {
   currency_chaos: { file: "Art/2DItems/Currency/CurrencyRerollRare.dds" },
   currency_exalted: { file: "Art/2DItems/Currency/CurrencyAddModToRare.dds" },
   currency_divine: { file: "Art/2DItems/Currency/CurrencyModValues.dds" },
-  // 설정의 만능 키 안내에 놓는 대표 아이템 그림. 이름은 crates/core/src/item_icons.rs와 같다.
+  // 설정의 스마트키 안내에 놓는 대표 아이템 그림. 이름은 crates/core/src/item_icons.rs와 같다.
   item_oil: { file: "Art/2DItems/Currency/Oils/GoldenOil.dds", game: "poe1", optional: true },
   // 지역마다 다른 문양을 얹기 전의 지도 바탕이다.
   item_map: { file: "Art/2DItems/Maps/Atlas2Maps/New/Base.dds", game: "poe1", optional: true },
