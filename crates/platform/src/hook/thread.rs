@@ -753,7 +753,9 @@ pub(super) fn next_key_tap(
                 }
                 return Some(scan);
             }
-            _ => log::debug!("키 재생 직전에 입력 상태가 달라 재생하지 않습니다"),
+            PendingTap::Key(_) | PendingTap::Stash { .. } => {
+                log::debug!("키 재생 직전에 입력 상태가 달라 재생하지 않습니다");
+            }
         }
     }
     None
