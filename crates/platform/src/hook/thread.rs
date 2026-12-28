@@ -462,6 +462,7 @@ pub(super) fn take_bindings(s: &mut State, now: u32) {
             s.emit_action(action, now);
         }
         rearm_deadline(s);
+        sync_mode(s);
     }
 }
 

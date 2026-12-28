@@ -54,12 +54,16 @@ pub enum OmniProfile {
 /// 512 키 × 수정키 조합 16개. 만들 때 한 번만 힙에 잡고 조회는 할당하지 않는다.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Bindings {
+    pub stash_wheel: bool,
+    pub stash_wheel_reverse: bool,
     slots: Box<[[Option<Binding>; MODIFIER_SETS]]>,
 }
 
 impl Bindings {
     pub fn empty() -> Self {
         Bindings {
+            stash_wheel: false,
+            stash_wheel_reverse: false,
             slots: vec![[None; MODIFIER_SETS]; KEYS].into_boxed_slice(),
         }
     }
@@ -422,6 +426,8 @@ pub(crate) fn build_tables_for(
         Ok(())
     };
     let mut default = Bindings::empty();
+    default.stash_wheel = settings.qol.stash_wheel;
+    default.stash_wheel_reverse = settings.qol.stash_wheel_reverse;
     let (hotkeys, read) = match scope {
         BindingScope::Runtime(hotkeys, read) => (hotkeys, Some(read)),
         BindingScope::All | BindingScope::Target(_) | BindingScope::Changes(_) => {

@@ -12,13 +12,15 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_RBUTTONDOWN, WM_RBUTTONUP, WM_XBUTTONDOWN,
 };
 
-use super::dispatch::HookEvent;
+use super::dispatch::{HookEvent, ReplayTap};
 use super::foreground::refresh_foreground;
+use super::keyboard::queue_key_tap;
 use super::mode::{end_mode, load_mode, mode_from_token, refresh_wheel, wheel_epoch};
 use super::state::{State, with_state};
 use super::thread::tick_ms;
 use super::wheel::{MouseButton, MouseEvent, TreeMouse};
 use crate::INPUT_MARK;
+use exile_core::settings::Modifiers;
 
 pub(super) fn publish_mouse_state(s: &State) {
     let bits = u8::from(s.mouse_hook.is_some()) | (u8::from(s.wheel.is_some()) << 1);
@@ -36,7 +38,8 @@ fn wheel_watch_needs_mouse(s: &State) -> bool {
 
 pub(super) fn overlay_needs_mouse(s: &State) -> bool {
     wheel_watch_needs_mouse(s)
-        || (s.game_foreground && s.controls.stash_tabs.load(Ordering::Acquire) != 0)
+        || (s.game_foreground
+            && (s.dispatcher.stash_wheel() || s.controls.stash_tabs.load(Ordering::Acquire) != 0))
 }
 
 pub(super) fn remove_mouse_hook(s: &mut State) {
@@ -193,6 +196,24 @@ pub(super) fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
                     return;
                 }
             }
+        }
+        if message == WM_MOUSEWHEEL
+            && mode != Mode::Tree
+            && s.game_foreground
+            && s.dispatcher.stash_wheel()
+        {
+            let delta = (mouse.mouseData >> 16) as u16 as i16;
+            let scan = s.dispatcher.stash_arrow(delta > 0);
+            if delta != 0 && s.dispatcher.is_fresh(scan) {
+                consumed = queue_key_tap(
+                    s,
+                    ReplayTap {
+                        scan,
+                        modifiers: Modifiers::CTRL,
+                    },
+                );
+            }
+            return;
         }
         if message == WM_MOUSEWHEEL && mode == Mode::Default && wheel_watch_needs_mouse(s) {
             let delta = (mouse.mouseData >> 16) as u16 as i16;

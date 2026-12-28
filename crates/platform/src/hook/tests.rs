@@ -3773,6 +3773,103 @@ fn mouse_wheel_blocks_and_throttles_but_marked_input_passes() {
 }
 
 #[test]
+fn stash_wheel_only_needs_a_hook_while_the_game_has_ctrl() {
+    let (mut state, _rx) = wheel_state();
+    store_mode(&state.controls.mode, Mode::Default);
+    mock_foreground(&mut state, true);
+    state.unhook_mouse = |_| {};
+    state.dispatcher.sync_modifiers([2, 0, 0, 0]);
+    assert!(!overlay_needs_mouse(&state));
+    let mut settings = Settings::default();
+    settings.qol.stash_wheel = true;
+    state.dispatcher.replace_bindings(
+        build_tables(&settings, crate::keys::resolve).unwrap(),
+        1000,
+        200,
+        200,
+    );
+    sync_mode_at(&mut state, 100, || Ok(HHOOK(std::ptr::dangling_mut())));
+    assert!(state.mouse_hook.is_some());
+    mock_foreground(&mut state, false);
+    assert!(!overlay_needs_mouse(&state));
+    mock_foreground(&mut state, true);
+    STATE.with(|slot| *slot.borrow_mut() = Some(state));
+    assert!(!key_input(0x11d, false, 101));
+    let state = STATE.with(|slot| slot.borrow_mut().take().unwrap());
+    assert!(state.mouse_hook.is_none());
+}
+
+#[test]
+fn stash_wheel_queues_one_arrow_only_for_ctrl_and_releases_the_hook() {
+    let (mut state, rx) = wheel_state();
+    mock_foreground(&mut state, true);
+    store_mode(&state.controls.mode, Mode::Default);
+    let mut settings = Settings::default();
+    settings.qol.stash_wheel = true;
+    state.dispatcher = Dispatcher::new(
+        build_tables(&settings, crate::keys::resolve).unwrap(),
+        1000,
+        200,
+        200,
+    );
+    state.mouse_hook = Some(HHOOK(std::ptr::dangling_mut()));
+    state.unhook_mouse = |_| {};
+    STATE.with(|slot| *slot.borrow_mut() = Some(state));
+    let wheel = |delta: i16| {
+        let mouse = MSLLHOOKSTRUCT {
+            mouseData: u32::from(delta as u16) << 16,
+            ..Default::default()
+        };
+        handle_mouse(
+            WPARAM(WM_MOUSEWHEEL as usize),
+            LPARAM(&mouse as *const _ as isize),
+        )
+    };
+    assert!(!wheel(120));
+    assert!(!key_input(0x1d, true, 100));
+    with_state(|s| assert!(overlay_needs_mouse(s)));
+    assert!(!wheel(0));
+    assert!(wheel(120));
+    assert!(wheel(-120));
+    with_state(|s| {
+        for scan in [0x14b, 0x14d] {
+            assert_eq!(
+                s.pending_key_taps.pop_front(),
+                Some(ReplayTap {
+                    scan,
+                    modifiers: exile_core::settings::Modifiers::CTRL
+                })
+            );
+        }
+        assert!(s.pending_key_taps.is_empty());
+        settings.qol.stash_wheel_reverse = true;
+        publish_bindings(&s.controls, &settings, 200);
+        take_bindings(s, 101);
+    });
+    assert!(wheel(120));
+    assert!(wheel(-120));
+    with_state(|s| {
+        assert_eq!(s.pending_key_taps.pop_front().unwrap().scan, 0x14d);
+        assert_eq!(s.pending_key_taps.pop_front().unwrap().scan, 0x14b);
+        store_mode(&s.controls.mode, Mode::Tree);
+    });
+    assert!(wheel(120));
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(HookEvent::Mouse(MouseEvent::TreeWheel { .. }))
+    ));
+    with_state(|s| {
+        store_mode(&s.controls.mode, Mode::Default);
+    });
+    assert!(!key_input(0x2a, true, 101));
+    assert!(!wheel(120));
+    assert!(!key_input(0x1d, false, 102));
+    let state = STATE.with(|slot| slot.borrow_mut().take().unwrap());
+    assert!(state.mouse_hook.is_none());
+    assert!(state.pending_key_taps.is_empty());
+}
+
+#[test]
 fn modified_wheel_passes_in_wheel_mode_and_plain_wheel_is_consumed_after_release() {
     // Ctrl, Shift, Alt를 누른 휠은 게임의 창고 탭 전환 등으로 넘긴다.
     for modifier in [0x1d, 0x2a, 0x38] {

@@ -1349,6 +1349,12 @@ pub(super) fn value_help(key: SettingKey, game: Game) -> Option<&'static str> {
             "클립보드 변경 대기와 읽기 재시도를 합친 최대 시간입니다. 아이템 정보가 복사되면 바로 읽습니다."
         }
         PasteDelayMs => "정규식을 붙여넣을 때 다음 입력 전까지 기다리는 시간입니다.",
+        StashWheel => {
+            "게임에서 Ctrl을 누르고 휠을 돌리면 좌우 방향키를 보냅니다. 보관함이 닫혀 있어도 동작합니다."
+        }
+        StashWheelReverse => {
+            "기본은 휠을 위로 돌리면 왼쪽, 아래로 돌리면 오른쪽으로 이동합니다. 켜면 두 방향이 바뀝니다."
+        }
         WheelThrottleMs => "연달아 돌린 휠을 새 붙여넣기로 처리하는 최소 간격입니다.",
         GuideHintHoldMs => {
             "모아 보기와 지역 배치도가 열릴 때까지 키를 누르는 시간입니다 (1~60000ms). 다음 누름부터 적용됩니다."

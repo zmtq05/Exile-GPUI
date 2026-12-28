@@ -486,6 +486,8 @@ pub struct CheatSheetsSettings {
 pub struct QolSettings {
     pub notepad_enabled: bool,
     pub alarm_enabled: bool,
+    pub stash_wheel: bool,
+    pub stash_wheel_reverse: bool,
 }
 
 impl Default for QolSettings {
@@ -493,6 +495,8 @@ impl Default for QolSettings {
         Self {
             notepad_enabled: true,
             alarm_enabled: true,
+            stash_wheel: false,
+            stash_wheel_reverse: false,
         }
     }
 }
@@ -1060,7 +1064,7 @@ macro_rules! setting_keys {
         }
 
         impl SettingKey {
-            pub const ALL: [Self; 97] = [$(Self::$root_key,)+ $($( Self::$key, )+)+];
+            pub const ALL: [Self; 99] = [$(Self::$root_key,)+ $($( Self::$key, )+)+];
 
             pub const fn section(self) -> &'static str {
                 match self {
@@ -1199,6 +1203,8 @@ RuneNinjaAutocorrect => autocorrect: Strings,
     qol {
         NotepadEnabled => notepad_enabled: Flag,
         AlarmEnabled => alarm_enabled: Flag,
+        StashWheel => stash_wheel: Flag,
+        StashWheelReverse => stash_wheel_reverse: Flag,
     },
     hold_view {
         HoldViewGuideHint => guide_hint: Flag,
@@ -1296,6 +1302,8 @@ impl SettingKey {
             Self::MapEventNoticeSecs => "알림 표시 시간 (초)",
             Self::NotepadEnabled => names::MEMO,
             Self::AlarmEnabled => names::ALARM,
+            Self::StashWheel => "Ctrl + 휠로 보관함 탭 전환",
+            Self::StashWheelReverse => "보관함 탭 전환 방향 반전",
             Self::HoldViewGuideHint => concat!(names::hold_view!(), ": ", names::guide_hint!()),
             Self::HoldViewZoneLayout => concat!(names::hold_view!(), ": ", names::zone_layout!()),
             Self::HoldViewFadedGuide => concat!(names::hold_view!(), ": 숨은 가이드"),

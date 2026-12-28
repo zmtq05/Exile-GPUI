@@ -411,9 +411,8 @@ pub(in crate::ui::settings_window) fn key_section(key: SettingKey) -> SettingsSe
         | WheelThrottleMs | Tolerance | Panel | ForceRedraw | SaveFailedCaptures | ToggleDebug => {
             SettingsSection::Advanced
         }
-        Omni | ToggleSettings | MenuWidget | LongPressMs | OmniLongPressMs | GuideHintHoldMs => {
-            SettingsSection::Hotkeys
-        }
+        Omni | ToggleSettings | MenuWidget | StashWheel | StashWheelReverse | LongPressMs
+        | OmniLongPressMs | GuideHintHoldMs => SettingsSection::Hotkeys,
         GuidePrev | GuideNext | ZoneLayout | GamePassiveTree | ToggleGuide | ToggleGuideSelect
         | GuideEnabled | LayoutScale | HintScale | LookaheadSteps | VendorAlert
         | VendorAlertMaxLevel => SettingsSection::Guide,

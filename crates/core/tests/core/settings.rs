@@ -278,8 +278,12 @@ fn qol_hotkeys_round_trip_and_each_disabled_module_omits_its_binding() {
     fs::write(&path, "").unwrap();
     let base = Settings::parse(&path, "").unwrap();
     assert!(base.qol.notepad_enabled && base.qol.alarm_enabled);
+    assert!(!base.qol.stash_wheel);
+    assert!(!base.qol.stash_wheel_reverse);
     assert!(base.hotkeys.toggle_notepad.is_none() && base.hotkeys.toggle_alarm.is_none());
     let mut pending = base.clone();
+    pending.qol.stash_wheel = true;
+    pending.qol.stash_wheel_reverse = true;
     pending.hotkeys.toggle_notepad = Some(Hotkey::parse("F11").unwrap());
     pending.hotkeys.toggle_alarm = Some(Hotkey::parse("F12").unwrap());
     pending.hotkeys.quick_note = Some(Hotkey::parse("F7").unwrap());
@@ -290,6 +294,8 @@ fn qol_hotkeys_round_trip_and_each_disabled_module_omits_its_binding() {
         pending.hotkeys.toggle_notepad
     );
     assert_eq!(loaded.hotkeys.toggle_alarm, pending.hotkeys.toggle_alarm);
+    assert!(loaded.qol.stash_wheel);
+    assert!(loaded.qol.stash_wheel_reverse);
     let note = resolve(&loaded.hotkeys.toggle_notepad.unwrap()).unwrap();
     let alarm = resolve(&loaded.hotkeys.toggle_alarm.unwrap()).unwrap();
     let quick = resolve(&loaded.hotkeys.quick_note.unwrap()).unwrap();

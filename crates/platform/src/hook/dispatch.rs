@@ -834,6 +834,15 @@ impl Dispatcher {
         self.sides = sides;
     }
 
+    pub(super) fn stash_wheel(&self) -> bool {
+        self.tables[Mode::Default as usize].stash_wheel && self.modifier_bits() == Modifiers::CTRL
+    }
+
+    pub(super) fn stash_arrow(&self, up: bool) -> u16 {
+        let left = up != self.tables[Mode::Default as usize].stash_wheel_reverse;
+        if left { 0x14b } else { 0x14d }
+    }
+
     pub(super) fn modifier_bits(&self) -> u8 {
         modifier_bits_from_sides(self.sides)
     }
