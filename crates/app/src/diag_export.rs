@@ -24,6 +24,21 @@ pub fn collect_bundle(
     game_dirs: &[PathBuf],
     max_log_lines: usize,
 ) -> String {
+    let ctx = RedactionContext {
+        user_profile: std::env::var("USERPROFILE").ok(),
+        username: std::env::var("USERNAME").ok(),
+        ..Default::default()
+    };
+    collect_with_context(dirs, game, game_dirs, max_log_lines, ctx)
+}
+
+fn collect_with_context(
+    dirs: &AppDirs,
+    game: Game,
+    game_dirs: &[PathBuf],
+    max_log_lines: usize,
+    mut ctx: RedactionContext,
+) -> String {
     let input = DiagnosticInput {
         app_version: env!("CARGO_PKG_VERSION").into(),
         build_commit: BUILD_COMMIT.into(),
@@ -34,15 +49,11 @@ pub fn collect_bundle(
         prev_log: read_optional(dirs.logs.join("exile-gpui.log.1")),
         current_log: read_optional(dirs.logs.join("exile-gpui.log")),
     };
-    let ctx = RedactionContext {
-        home_dir: Some(dirs.home.to_string_lossy().into_owned()),
-        user_profile: std::env::var("USERPROFILE").ok(),
-        username: std::env::var("USERNAME").ok(),
-        game_dirs: game_dirs
-            .iter()
-            .map(|path| path.to_string_lossy().into_owned())
-            .collect(),
-    };
+    ctx.home_dir = Some(dirs.home.to_string_lossy().into_owned());
+    ctx.game_dirs = game_dirs
+        .iter()
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect();
     format_bundle(&input, &ctx, max_log_lines)
 }
 
@@ -70,7 +81,7 @@ mod tests {
         )
         .unwrap();
         fs::create_dir(dirs.logs.join("exile-gpui.log.1")).unwrap();
-        let report = collect_bundle(&dirs, Game::Poe1, &[], 10);
+        let report = collect_with_context(&dirs, Game::Poe1, &[], 10, RedactionContext::default());
         assert!(report.contains("before\n� POESESSID=<REDACTED>\nafter"));
         assert!(report.contains("[exile-gpui.log.1 (tail)]\n(unreadable)"));
         assert!(report.contains("[safety.json]\n(missing)"));
@@ -93,7 +104,13 @@ mod tests {
         )
         .unwrap();
         fs::write(dirs.state.join("safety.json"), r#"{"sends":42}"#).unwrap();
-        let report = collect_bundle(&dirs, Game::Poe1, &[PathBuf::from(r"D:\PrivateGame")], 10);
+        let report = collect_with_context(
+            &dirs,
+            Game::Poe1,
+            &[PathBuf::from(r"D:\PrivateGame")],
+            10,
+            RedactionContext::default(),
+        );
         for sensitive in ["fake-home", "FakeUser", "PrivateGame", "secret"] {
             assert!(!report.contains(sensitive));
         }

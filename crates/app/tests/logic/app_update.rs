@@ -226,14 +226,16 @@ fn version_of(exe: &Path) -> String {
 
 #[test]
 fn verified_release_replaces_a_running_exe() {
+    // 복사본은 부모가 표준 입력을 닫을 때까지 실행 중인 구버전 역할을 한다.
+    let test_exe = std::env::current_exe().unwrap();
+    if test_exe.ends_with("exile-gpui.exe") {
+        std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink()).unwrap();
+        return;
+    }
     let app = Install::new();
-    // 이름을 바꿀 때 옛 exe가 실제로 실행 중이어야 한다.
-    fs::copy(
-        PathBuf::from(std::env::var_os("ComSpec").unwrap()),
-        &app.exe,
-    )
-    .unwrap();
+    fs::copy(test_exe, &app.exe).unwrap();
     let mut running = Command::new(&app.exe)
+        .args(["--exact", thread::current().name().unwrap()])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .spawn()
@@ -259,7 +261,7 @@ fn verified_release_replaces_a_running_exe() {
     assert!(folder.apply_staged(NEW).unwrap().is_none());
 
     drop(running.stdin.take());
-    running.wait().unwrap();
+    assert!(running.wait().unwrap().success());
     folder.discard_previous().unwrap();
     assert!(!folder.was_updated());
 }

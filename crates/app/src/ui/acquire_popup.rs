@@ -138,6 +138,7 @@ pub struct AcquireView {
     attribute_summary: Option<SharedString>,
     scroll: ScrollHandle,
     background_pressed: bool,
+    cursor: fn() -> Option<PhysicalPoint>,
     grip: Rc<HitAreas>,
     client_width: u32,
     hold_digits: [Option<usize>; 2],
@@ -193,6 +194,7 @@ impl AcquireView {
             attribute_summary,
             scroll: ScrollHandle::new(),
             background_pressed: false,
+            cursor: cursor_physical,
             grip: Rc::default(),
             client_width,
             hold_digits: [None; 2],
@@ -200,6 +202,11 @@ impl AcquireView {
             input,
             _theme: cx.observe_global::<Theme>(|_, cx| cx.notify()),
         }
+    }
+
+    pub fn with_cursor(mut self, cursor: fn() -> Option<PhysicalPoint>) -> Self {
+        self.cursor = cursor;
+        self
     }
 
     fn hold_digits(settings: &Settings) -> [Option<usize>; 2] {
@@ -233,7 +240,7 @@ impl AcquireView {
 
     fn released(&mut self, _: &gpui::MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
         if std::mem::take(&mut self.background_pressed)
-            && let Some(p) = cursor_physical()
+            && let Some(p) = (self.cursor)()
         {
             (self.input)(self.purchase.generation, Input::Release(p));
         }
@@ -374,7 +381,7 @@ impl Render for AcquireView {
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |view, _, _, _| {
-                if let Some(point) = cursor_physical() {
+                if let Some(point) = (view.cursor)() {
                     view.background_pressed = true;
                     (view.input)(id, Input::Drag(point));
                 }

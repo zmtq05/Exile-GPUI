@@ -11,7 +11,7 @@ use exile_app::{
 };
 use exile_core::{
     datapack::{Classes, DataPack},
-    geometry::PhysicalRect,
+    geometry::{PhysicalPoint, PhysicalRect},
     guide::{guide_files_in, read_guide_files},
     ids::{AreaId, StepId},
     log::LogEvent,
@@ -336,6 +336,7 @@ fn open_purchase(
     });
     let (view, cx) = app.add_window_view(|_, cx| {
         AcquireView::new(model.clone(), purchase, width, measured, Rc::new(input), cx)
+            .with_cursor(|| Some(PhysicalPoint { x: 120, y: 50 }))
     });
     cx.simulate_resize(size(px(width as f32), px(100.)));
     cx.run_until_parked_with_frame();
@@ -668,7 +669,8 @@ fn the_popup_shows_a_grip_and_pressing_it_starts_one_drag() {
     let drags = Rc::new(Cell::new(0));
     let count = Rc::clone(&drags);
     let (_, ref mut cx) = open_acquire_view(&mut app, Rc::default(), move |_, input| {
-        if matches!(input, Input::Drag(_)) {
+        if let Input::Drag(point) = input {
+            assert_eq!(point, PhysicalPoint { x: 120, y: 50 });
             count.set(count.get() + 1);
         }
     });

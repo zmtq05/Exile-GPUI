@@ -37,6 +37,7 @@ embed-resource = "3"
 
 [dev-dependencies]
 regex.workspace = true
+toml_edit.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 
 zip.workspace = true

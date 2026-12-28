@@ -129,6 +129,7 @@ impl SettingsStore {
             running: base.clone(),
             draft: Draft::clean(base.clone()),
             pack: None,
+            exe_dir: crate::pack_loader::executable_directory().ok(),
             base,
             restart,
             qol: None,
@@ -145,6 +146,11 @@ impl SettingsStore {
             saving: None,
             updates: None,
         }
+    }
+
+    pub fn with_executable_dir(mut self, dir: PathBuf) -> Self {
+        self.exe_dir = Some(dir);
+        self
     }
 
     pub(crate) fn track_updates(&mut self, control: Arc<UpdateControl>) {
@@ -623,18 +629,21 @@ impl SettingsStore {
 
     async fn save_wanted(this: WeakEntity<Self>, cx: &mut AsyncApp) {
         loop {
-            let Ok((submitted, pack, path, lock, update_running)) = this.update(cx, |store, _| {
-                if let ApplyState::Saving { submitted, .. } = &mut store.apply_state {
-                    *submitted = store.draft.to.clone();
-                }
-                (
-                    store.draft.clone(),
-                    store.pack.clone(),
-                    store.path.clone(),
-                    store.file_write.clone(),
-                    store.datapack_state().is_some_and(UpdateState::is_running),
-                )
-            }) else {
+            let Ok((submitted, pack, path, lock, update_running, exe_dir)) =
+                this.update(cx, |store, _| {
+                    if let ApplyState::Saving { submitted, .. } = &mut store.apply_state {
+                        *submitted = store.draft.to.clone();
+                    }
+                    (
+                        store.draft.clone(),
+                        store.pack.clone(),
+                        store.path.clone(),
+                        store.file_write.clone(),
+                        store.datapack_state().is_some_and(UpdateState::is_running),
+                        store.exe_dir.clone(),
+                    )
+                })
+            else {
                 return;
             };
             let draft = submitted.clone();
@@ -643,8 +652,15 @@ impl SettingsStore {
                 .spawn(async move {
                     if let Some(pack) = pack {
                         let home = path.parent().unwrap_or_else(|| Path::new(""));
-                        validate_custom_guide(&draft.seen, &draft.to, &pack, home, update_running)
-                            .map_err(|error| (error, None))?;
+                        validate_custom_guide(
+                            &draft.seen,
+                            &draft.to,
+                            &pack,
+                            home,
+                            update_running,
+                            exe_dir.as_deref(),
+                        )
+                        .map_err(|error| (error, None))?;
                     }
                     let _guard = lock.lock().await;
                     draft
@@ -870,6 +886,7 @@ fn validate_custom_guide(
     active_pack: &Arc<DataPack>,
     home: &Path,
     update_running: bool,
+    exe_dir: Option<&Path>,
 ) -> Result<(), String> {
     let folder = &pending.paths.guide_dir;
     let changed = *folder != base.paths.guide_dir;
@@ -895,6 +912,7 @@ fn validate_custom_guide(
         &pending.paths.datapack_dir,
         active_pack,
         update_running,
+        exe_dir,
     ) {
         let dirs = SourceDirs {
             guide_dir: Some(guide_dir),
@@ -917,12 +935,11 @@ fn guide_pack_for_restart(
     configured: &str,
     active: &Arc<DataPack>,
     update_running: bool,
+    exe_dir: Option<&Path>,
 ) -> Option<Arc<DataPack>> {
     let game = Game::Poe1;
     let installed = if configured.is_empty() {
-        let exe = std::env::current_exe().ok()?;
-        let exe_dir = exe.parent()?;
-        if let Some(bundled) = bundled_datapack_dir(exe_dir, game) {
+        if let Some(bundled) = bundled_datapack_dir(exe_dir?, game) {
             bundled
         } else {
             if update_running {
@@ -967,7 +984,7 @@ mod tests {
         let mut pending = base.clone();
         pending.paths.guide_dir = folder.path().to_str().unwrap().into();
         let validate = |pending: &Settings| {
-            validate_custom_guide(&base, pending, &active_pack, folder.path(), false)
+            validate_custom_guide(&base, pending, &active_pack, folder.path(), false, None)
         };
         assert!(validate(&pending).is_ok());
 
@@ -995,7 +1012,14 @@ mod tests {
         std::fs::copy(root.join("guide/datapack_too_old.toml"), &guide).unwrap();
 
         let validate = |update_running| {
-            validate_custom_guide(&base, &pending, &active, home.path(), update_running)
+            validate_custom_guide(
+                &base,
+                &pending,
+                &active,
+                home.path(),
+                update_running,
+                Some(&home.path().join("bin")),
+            )
         };
         assert!(validate(false).unwrap_err().contains("3.30"));
         assert!(validate(true).is_ok());

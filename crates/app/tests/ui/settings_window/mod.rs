@@ -499,7 +499,8 @@ fn reopen_pending(path: &std::path::Path, section: SettingsSection) -> Opened {
             path.to_owned(),
             path.with_file_name("search_strings.toml"),
             |_| Ok(()),
-        ),
+        )
+        .with_executable_dir(path.with_file_name("bin")),
         section,
     )
 }
