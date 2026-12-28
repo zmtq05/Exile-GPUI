@@ -21,11 +21,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::dispatch::{
     CalibrationKey, ESC_SCAN, EscapeEffect, HANGUL_SLOT, HANJA_SLOT, HookEvent, KEY_SLOTS,
-    KeyEvent, ReplayTap, StashKey, TextKey, note_key, text_key,
+    KeyEvent, StashKey, TextKey, note_key, text_key,
 };
 use super::foreground::refresh_foreground;
 use super::mode::{end_mode, mode_from_token, next_token};
-use super::state::{STATE, State};
+use super::state::{PendingTap, STATE, State};
 use super::thread::{WM_REPLAY_KEY_TAPS, tick_ms};
 use crate::INPUT_MARK;
 use crate::mouse_pos::cursor_physical;
@@ -199,7 +199,7 @@ fn calibration_key(state: &mut State, event: KeyEvent, available: bool) -> bool 
     true
 }
 
-pub(super) fn queue_key_tap(state: &mut State, tap: ReplayTap) -> bool {
+pub(super) fn queue_key_tap(state: &mut State, tap: PendingTap) -> bool {
     let pending = &mut state.pending_key_taps;
     if pending.len() == pending.capacity() {
         state.stats.overflow.fetch_add(1, Ordering::Relaxed);
@@ -440,7 +440,7 @@ pub(super) fn handle_key(
             super::mode::sync_mode(state);
         }
         if let Some(tap) = verdict.replay_tap {
-            queue_key_tap(state, tap);
+            queue_key_tap(state, PendingTap::Key(tap));
         }
         // 입력칸이나 닫을 창이 대기열이 가득 차 받지 못한 키도 게임으로 가면 트리를 닫는다.
         let game_closes_tree = tree_close_pressed && !verdict.consume;

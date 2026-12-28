@@ -38,7 +38,7 @@ use super::mode::{
 use super::mouse::{
     install_mouse_hook, mouse_button_down, publish_mouse_state, unhook_mouse, uninstall_mouse_hook,
 };
-use super::state::{KEY_TAP_CAPACITY, STATE, State, with_state};
+use super::state::{KEY_TAP_CAPACITY, PendingTap, STATE, State, with_state};
 use super::wheel::TreeMouse;
 use crate::send::{
     RELEASE_RETRIES, RELEASE_RETRY_DELAY, SendFailure, TapOutcome, replay_key_tap_once,
@@ -719,6 +719,46 @@ fn retry_key_releases(
     });
 }
 
+pub(super) fn next_key_tap(
+    s: &mut State,
+    physical: u8,
+    key_down: impl Fn(u16) -> Option<bool>,
+    releasing: impl Fn(u16) -> bool,
+) -> Option<u16> {
+    let tracked = s.dispatcher.modifier_bits();
+    while let Some(&tap) = s.pending_key_taps.front() {
+        let scan = match tap {
+            PendingTap::Key(key) => key.scan,
+            PendingTap::Stash { scan, .. } => scan,
+        };
+        if releasing(scan) {
+            return None;
+        }
+        s.pending_key_taps.pop_front();
+        match tap {
+            PendingTap::Key(key) if tracked == key.modifiers && physical == key.modifiers => {
+                return Some(scan);
+            }
+            // 휠 뒤 Ctrl을 놓아도 방향키만 보낼 수 있다. 다른 조합이나 실제 키 누름은 건드리지 않는다.
+            PendingTap::Stash { steps, .. }
+                if (tracked | physical) & !exile_core::settings::Modifiers::CTRL == 0
+                    && s.dispatcher.is_fresh(scan)
+                    && key_down(scan) == Some(false) =>
+            {
+                if steps > 1 {
+                    s.pending_key_taps.push_front(PendingTap::Stash {
+                        scan,
+                        steps: steps - 1,
+                    });
+                }
+                return Some(scan);
+            }
+            _ => log::debug!("키 재생 직전에 입력 상태가 달라 재생하지 않습니다"),
+        }
+    }
+    None
+}
+
 fn replay_key_taps(releases: &mut Vec<PendingKeyRelease>) {
     while releases.len() < KEY_TAP_CAPACITY {
         let mut index = None;
@@ -730,20 +770,10 @@ fn replay_key_taps(releases: &mut Vec<PendingKeyRelease>) {
                 s.pending_key_taps.clear();
                 return;
             }
-            let tracked = s.dispatcher.modifier_bits();
             let physical = modifier_bits_from_sides(physical_modifier_sides());
-            while let Some(tap) = s.pending_key_taps.front().copied() {
-                if tracked == tap.modifiers && physical == tap.modifiers {
-                    if releases.iter().any(|release| release.index == tap.scan) {
-                        break;
-                    }
-                    s.pending_key_taps.pop_front();
-                    index = Some(tap.scan);
-                    break;
-                }
-                s.pending_key_taps.pop_front();
-                log::debug!("키 재생 직전에 수정키 조합이 바인딩과 달라 재생하지 않습니다");
-            }
+            index = next_key_tap(s, physical, async_key_down, |scan| {
+                releases.iter().any(|release| release.index == scan)
+            });
         });
         let Some(index) = index else { break };
         match replay_key_tap_once(index) {

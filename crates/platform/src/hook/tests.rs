@@ -726,10 +726,10 @@ fn short_escape_queues_one_replay_and_marked_inputs_do_not_reenter() {
     with_state(|s| {
         assert_eq!(
             s.pending_key_taps,
-            [ReplayTap {
+            [PendingTap::Key(ReplayTap {
                 scan: ESC_SCAN,
                 modifiers: 0
-            }]
+            })]
         )
     });
     assert!(!marked_key_input(ESC_SCAN, true, before, INPUT_MARK));
@@ -738,10 +738,10 @@ fn short_escape_queues_one_replay_and_marked_inputs_do_not_reenter() {
         emit_deadlines(s, before + 300);
         assert_eq!(
             s.pending_key_taps,
-            [ReplayTap {
+            [PendingTap::Key(ReplayTap {
                 scan: ESC_SCAN,
                 modifiers: 0
-            }]
+            })]
         );
     });
     assert!(rx.try_recv().is_err());
@@ -771,10 +771,10 @@ fn escape_tap_is_not_replayed_after_a_modifier_was_pressed() {
     with_state(|s| {
         assert_eq!(
             s.pending_key_taps,
-            [ReplayTap {
+            [PendingTap::Key(ReplayTap {
                 scan: ESC_SCAN,
                 modifiers: 0
-            }]
+            })]
         )
     });
 }
@@ -1814,10 +1814,10 @@ fn escape_closes_the_watched_overlay_after_the_escape_menu() {
     with_state(|s| {
         assert_eq!(
             s.pending_key_taps,
-            [ReplayTap {
+            [PendingTap::Key(ReplayTap {
                 scan: ESC_SCAN,
                 modifiers: 0
-            }]
+            })]
         )
     });
     assert!(rx.try_recv().is_err());
@@ -1867,7 +1867,12 @@ fn losing_hook_releases_an_open_hint_without_replaying_the_abandoned_press() {
     with_state(|s| assert!(s.pending_key_taps.is_empty()));
     assert!(key_input(scan, true, 400));
     assert!(key_input(scan, false, 410));
-    with_state(|s| assert_eq!(s.pending_key_taps, [ReplayTap { scan, modifiers: 0 }]));
+    with_state(|s| {
+        assert_eq!(
+            s.pending_key_taps,
+            [PendingTap::Key(ReplayTap { scan, modifiers: 0 })]
+        )
+    });
     assert!(rx.try_recv().is_err());
 }
 
@@ -3773,6 +3778,28 @@ fn mouse_wheel_blocks_and_throttles_but_marked_input_passes() {
 }
 
 #[test]
+fn queued_stash_arrow_tolerates_ctrl_release_but_never_releases_a_held_arrow() {
+    let (mut s, _rx) = wheel_state();
+    let scan = 0x14b;
+    let tap = PendingTap::Stash { scan, steps: 1 };
+    s.pending_key_taps.push_back(tap);
+    assert_eq!(
+        next_key_tap(&mut s, 0, |_| Some(false), |_| false),
+        Some(scan)
+    );
+    for (mods, down) in [(0, true), (2, false)] {
+        s.pending_key_taps.push_back(tap);
+        assert_eq!(next_key_tap(&mut s, mods, |_| Some(down), |_| false), None);
+    }
+    s.pending_key_taps
+        .push_back(PendingTap::Key(ReplayTap { scan, modifiers: 1 }));
+    assert_eq!(next_key_tap(&mut s, 0, |_| Some(false), |_| false), None);
+    s.dispatcher.seed_held_keys(|key| key == scan);
+    s.pending_key_taps.push_back(tap);
+    assert_eq!(next_key_tap(&mut s, 0, |_| Some(false), |_| false), None);
+}
+
+#[test]
 fn stash_wheel_only_needs_a_hook_while_the_game_has_ctrl() {
     let (mut state, _rx) = wheel_state();
     store_mode(&state.controls.mode, Mode::Default);
@@ -3829,16 +3856,15 @@ fn stash_wheel_queues_one_arrow_only_for_ctrl_and_releases_the_hook() {
     assert!(!key_input(0x1d, true, 100));
     with_state(|s| assert!(overlay_needs_mouse(s)));
     assert!(!wheel(0));
-    assert!(wheel(120));
+    assert!(wheel(30));
+    with_state(|s| assert_eq!(s.pending_key_taps.len(), 0, "partial notch"));
+    assert!(wheel(90));
     assert!(wheel(-120));
     with_state(|s| {
         for scan in [0x14b, 0x14d] {
             assert_eq!(
                 s.pending_key_taps.pop_front(),
-                Some(ReplayTap {
-                    scan,
-                    modifiers: exile_core::settings::Modifiers::CTRL
-                })
+                Some(PendingTap::Stash { scan, steps: 1 })
             );
         }
         assert!(s.pending_key_taps.is_empty());
@@ -3846,11 +3872,14 @@ fn stash_wheel_queues_one_arrow_only_for_ctrl_and_releases_the_hook() {
         publish_bindings(&s.controls, &settings, 200);
         take_bindings(s, 101);
     });
-    assert!(wheel(120));
+    assert!(wheel(240));
     assert!(wheel(-120));
     with_state(|s| {
-        assert_eq!(s.pending_key_taps.pop_front().unwrap().scan, 0x14d);
-        assert_eq!(s.pending_key_taps.pop_front().unwrap().scan, 0x14b);
+        let next = |s: &mut State| next_key_tap(s, 1, |_| Some(false), |_| false);
+        assert_eq!(next(s), Some(0x14d));
+        assert_eq!(next(s), Some(0x14d));
+        assert_eq!(next(s), Some(0x14b));
+        assert_eq!(next(s), None);
         store_mode(&s.controls.mode, Mode::Tree);
     });
     assert!(wheel(120));
