@@ -3793,7 +3793,11 @@ fn queued_stash_arrow_tolerates_ctrl_release_but_never_releases_a_held_arrow() {
     }
     s.pending_key_taps
         .push_back(PendingTap::Key(ReplayTap { scan, modifiers: 1 }));
-    assert_eq!(next_key_tap(&mut s, 0, |_| Some(false), |_| false), None);
+    assert_eq!(next_key_tap(&mut s, 0, |_| Some(false), |_| true), None);
+    assert!(
+        s.pending_key_taps.is_empty(),
+        "stale key survived release retry"
+    );
     s.dispatcher.seed_held_keys(|key| key == scan);
     s.pending_key_taps.push_back(tap);
     assert_eq!(next_key_tap(&mut s, 0, |_| Some(false), |_| false), None);
@@ -3842,20 +3846,36 @@ fn stash_wheel_queues_one_arrow_only_for_ctrl_and_releases_the_hook() {
     state.mouse_hook = Some(HHOOK(std::ptr::dangling_mut()));
     state.unhook_mouse = |_| {};
     STATE.with(|slot| *slot.borrow_mut() = Some(state));
+    let ctrl = std::cell::Cell::new(0);
     let wheel = |delta: i16| {
         let mouse = MSLLHOOKSTRUCT {
             mouseData: u32::from(delta as u16) << 16,
             ..Default::default()
         };
-        handle_mouse(
+        handle_mouse_with_modifiers(
             WPARAM(WM_MOUSEWHEEL as usize),
             LPARAM(&mouse as *const _ as isize),
+            || [ctrl.get(), 0, 0, 0],
         )
     };
     assert!(!wheel(120));
     assert!(!key_input(0x1d, true, 100));
+    assert!(!wheel(120), "tracked Ctrl alone must not consume a wheel");
+    with_state(|s| assert!(s.pending_key_taps.is_empty()));
+    ctrl.set(1);
     with_state(|s| assert!(overlay_needs_mouse(s)));
     assert!(!wheel(0));
+    with_state(|s| {
+        s.pending_key_taps.resize(
+            KEY_TAP_CAPACITY,
+            PendingTap::Stash {
+                scan: 0x14b,
+                steps: 1,
+            },
+        )
+    });
+    assert!(!wheel(210));
+    with_state(|s| s.pending_key_taps.clear());
     assert!(wheel(30));
     with_state(|s| assert_eq!(s.pending_key_taps.len(), 0, "partial notch"));
     assert!(wheel(90));

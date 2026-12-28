@@ -842,6 +842,10 @@ impl Dispatcher {
         self.tables[Mode::Default as usize].stash_wheel && self.modifier_bits() == Modifiers::CTRL
     }
 
+    pub(super) fn clear_stash_remainder(&mut self) {
+        self.stash_remainder = 0;
+    }
+
     pub(super) fn stash_steps(&mut self, delta: i16) -> u16 {
         const WHEEL_DELTA: i32 = 120;
         let total = self.stash_remainder + i32::from(delta);

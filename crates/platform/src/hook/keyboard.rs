@@ -199,12 +199,18 @@ fn calibration_key(state: &mut State, event: KeyEvent, available: bool) -> bool 
     true
 }
 
-pub(super) fn queue_key_tap(state: &mut State, tap: PendingTap) -> bool {
+pub(super) fn queue_key_tap(
+    state: &mut State,
+    tap: impl FnOnce(&mut super::dispatch::Dispatcher) -> Option<PendingTap>,
+) -> bool {
     let pending = &mut state.pending_key_taps;
     if pending.len() == pending.capacity() {
         state.stats.overflow.fetch_add(1, Ordering::Relaxed);
         return false;
     }
+    let Some(tap) = tap(&mut state.dispatcher) else {
+        return true;
+    };
     pending.push_back(tap);
     if pending.len() == 1 {
         // SAFETY: 콜백 뒤 재생을 위해 현재 스레드에 인자 없는 메시지를 보낸다.
@@ -440,7 +446,7 @@ pub(super) fn handle_key(
             super::mode::sync_mode(state);
         }
         if let Some(tap) = verdict.replay_tap {
-            queue_key_tap(state, PendingTap::Key(tap));
+            queue_key_tap(state, |_| Some(PendingTap::Key(tap)));
         }
         // 입력칸이나 닫을 창이 대기열이 가득 차 받지 못한 키도 게임으로 가면 트리를 닫는다.
         let game_closes_tree = tree_close_pressed && !verdict.consume;

@@ -728,35 +728,37 @@ pub(super) fn next_key_tap(
     let tracked = s.dispatcher.modifier_bits();
     while let Some(&tap) = s.pending_key_taps.front() {
         let scan = match tap {
-            PendingTap::Key(key) => key.scan,
-            PendingTap::Stash { scan, .. } => scan,
+            PendingTap::Key(key) if tracked == key.modifiers && physical == key.modifiers => {
+                key.scan
+            }
+            // 휠 뒤 Ctrl을 놓아도 방향키만 보낼 수 있다. 다른 조합이나 실제 키 누름은 건드리지 않는다.
+            PendingTap::Stash { scan, .. }
+                if (tracked | physical) & !exile_core::settings::Modifiers::CTRL == 0
+                    && s.dispatcher.is_fresh(scan) =>
+            {
+                scan
+            }
+            PendingTap::Key(_) | PendingTap::Stash { .. } => {
+                s.pending_key_taps.pop_front();
+                continue;
+            }
         };
         if releasing(scan) {
             return None;
         }
         s.pending_key_taps.pop_front();
-        match tap {
-            PendingTap::Key(key) if tracked == key.modifiers && physical == key.modifiers => {
-                return Some(scan);
+        if let PendingTap::Stash { steps, .. } = tap {
+            if key_down(scan) != Some(false) {
+                continue;
             }
-            // 휠 뒤 Ctrl을 놓아도 방향키만 보낼 수 있다. 다른 조합이나 실제 키 누름은 건드리지 않는다.
-            PendingTap::Stash { steps, .. }
-                if (tracked | physical) & !exile_core::settings::Modifiers::CTRL == 0
-                    && s.dispatcher.is_fresh(scan)
-                    && key_down(scan) == Some(false) =>
-            {
-                if steps > 1 {
-                    s.pending_key_taps.push_front(PendingTap::Stash {
-                        scan,
-                        steps: steps - 1,
-                    });
-                }
-                return Some(scan);
-            }
-            PendingTap::Key(_) | PendingTap::Stash { .. } => {
-                log::debug!("키 재생 직전에 입력 상태가 달라 재생하지 않습니다");
+            if steps > 1 {
+                s.pending_key_taps.push_front(PendingTap::Stash {
+                    scan,
+                    steps: steps - 1,
+                });
             }
         }
+        return Some(scan);
     }
     None
 }
