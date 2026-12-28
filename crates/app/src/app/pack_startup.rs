@@ -107,6 +107,16 @@ pub(super) fn spawn_prepare(
     initial: Option<(Settings, Vec<UiNotice>)>,
     previous_crash: bool,
 ) -> (UpdateWorker, UpdateProgress<PackEvent>) {
+    spawn_prepare_with_dir(source, app, initial, previous_crash, executable_directory)
+}
+
+fn spawn_prepare_with_dir(
+    source: PackSource,
+    app: Option<AppSource>,
+    initial: Option<(Settings, Vec<UiNotice>)>,
+    previous_crash: bool,
+    exe_dir: impl FnOnce() -> Result<std::path::PathBuf> + Send + 'static,
+) -> (UpdateWorker, UpdateProgress<PackEvent>) {
     UpdateWorker::spawn(
         "datapack-startup",
         move |worker, cancelled, send| {
@@ -127,7 +137,7 @@ pub(super) fn spawn_prepare(
             let settings_failed = notices
                 .iter()
                 .any(|notice| notice.key == super::SETTINGS_ERROR_KEY);
-            let prepared = executable_directory()
+            let prepared = exe_dir()
                 .and_then(|exe_dir| prepare_pack(&job, &exe_dir, &settings.paths, settings_failed));
             let event = match prepared {
                 Err(error)

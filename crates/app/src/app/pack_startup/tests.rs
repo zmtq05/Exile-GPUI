@@ -133,6 +133,15 @@ fn start_with(
     (task, attempts)
 }
 
+fn prepare_in_fixture(
+    source: PackSource,
+    initial: Option<(Settings, Vec<UiNotice>)>,
+    previous_crash: bool,
+) -> (UpdateWorker, UpdateProgress<PackEvent>) {
+    let exe_dir = source.home.join("bin");
+    spawn_prepare_with_dir(source, None, initial, previous_crash, move || Ok(exe_dir))
+}
+
 fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini")
 }
@@ -142,8 +151,7 @@ fn prepared(home: &Path) -> PackEvent {
     dirs.ensure().unwrap();
     let mut settings = Settings::default();
     settings.paths.datapack_dir = fixture().to_str().unwrap().to_owned();
-    let (_worker, progress) =
-        spawn_prepare(source(home), None, Some((settings, Vec::new())), false);
+    let (_worker, progress) = prepare_in_fixture(source(home), Some((settings, Vec::new())), false);
     let result = progress.states.recv_blocking().unwrap();
     assert!(matches!(result, PackEvent::Finished(Ok(Some(_)))));
     result
@@ -250,18 +258,19 @@ async fn failure_stays_open_and_retry_reads_the_settings_again(cx: &mut TestAppC
 
     let dirs = AppDirs::new(home.path().to_path_buf(), Game::Poe1);
     dirs.ensure().unwrap();
-    let path = fixture();
+    let path = home.path().join("player's pack");
+    copy_dir(&fixture(), &path);
     fs::write(
         &dirs.settings_file,
         format!(
-            "[paths]\ngame_exe_names = []\ndatapack_dir = '{}'\n",
-            path.display()
+            "[paths]\ngame_exe_names = []\ndatapack_dir = {}\n",
+            toml_edit::Value::from(path.to_str().unwrap())
         ),
     )
     .unwrap();
     click(cx, "startup-retry");
     let (_, events) = attempts.next(cx);
-    let (_worker, progress) = spawn_prepare(source(home.path()), None, None, true);
+    let (_worker, progress) = prepare_in_fixture(source(home.path()), None, true);
     events
         .try_send(progress.states.recv_blocking().unwrap())
         .unwrap();
@@ -291,7 +300,7 @@ async fn retry_restarts_before_downloading_for_the_wrong_game(cx: &mut TestAppCo
     )
     .unwrap();
     let (task, attempts, _, events) = failed_once(cx, home.path()).await;
-    let (_worker, progress) = spawn_prepare(source(home.path()), None, None, false);
+    let (_worker, progress) = prepare_in_fixture(source(home.path()), None, false);
     let first = progress.states.recv_blocking().unwrap();
     assert!(matches!(&first, PackEvent::Restart(error)
         if error.downcast_ref::<PublicStartupError>().is_some()));
@@ -435,7 +444,10 @@ fn unreadable_settings_suspend_staged_updates() {
     fs::write(guide.join("act-1.toml"), "mine").unwrap();
     fs::write(
         &dirs.settings_file,
-        format!("[paths]\nguide_dir = '{}'\nbroken =", guide.display()),
+        format!(
+            "[paths]\nguide_dir = {}\nbroken =",
+            toml_edit::Value::from(guide.to_str().unwrap())
+        ),
     )
     .unwrap();
     // 재시도 시에는 실행 중인 게임을 다시 감지하므로, 첫 시작처럼 팩과 같은 게임을 지정한다.
@@ -443,7 +455,7 @@ fn unreadable_settings_suspend_staged_updates() {
     let mut notices = Vec::new();
     let mut settings = load_settings(&dirs.settings_file, &mut notices);
     settings.game = source.game;
-    let (_worker, progress) = spawn_prepare(source, None, Some((settings, notices)), false);
+    let (_worker, progress) = prepare_in_fixture(source, Some((settings, notices)), false);
     let PackEvent::Finished(Ok(Some(startup))) = progress.states.recv_blocking().unwrap() else {
         panic!("설정을 읽지 못해도 기존 데이터 팩으로 시작해야 합니다");
     };

@@ -282,6 +282,7 @@ pub struct SettingsStore {
     draft: Draft,
     /// 가이드 폴더를 검사할 때 쓰는 데이터 팩. 저장을 맡길 때마다 받는다.
     pack: Option<Arc<DataPack>>,
+    exe_dir: Option<PathBuf>,
     /// 실행 중인 앱이 따르는 설정. 재시작이 필요한 값은 재시작해야 바뀐다.
     running: Arc<Settings>,
     restart: fn(SettingsSection) -> io::Result<()>,

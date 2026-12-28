@@ -434,7 +434,11 @@ fn settings_error_does_not_save_progress_moved_to_another_guide() {
     let dirs = AppDirs::new(home.path().to_path_buf(), Game::Poe1);
     dirs.ensure().unwrap();
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
-    let custom = fixtures.join("guide/valid");
+    let custom = home.path().join("player's guide");
+    std::fs::create_dir(&custom).unwrap();
+    for act in ["act-1.toml", "act-2.toml"] {
+        std::fs::copy(fixtures.join("guide/valid").join(act), custom.join(act)).unwrap();
+    }
     // 기본 경로에는 1막만 있고, 지정한 가이드에는 2막도 있다.
     std::fs::copy(
         custom.join("act-1.toml"),
@@ -449,7 +453,10 @@ fn settings_error_does_not_save_progress_moved_to_another_guide() {
     slot.progress.max = slot.progress.display.clone();
     std::fs::write(slot_path(&dirs.game_home, 1).unwrap(), to_json_bytes(&slot)).unwrap();
 
-    let settings = format!("[paths]\nguide_dir = '{}'\n", custom.display());
+    let settings = format!(
+        "[paths]\nguide_dir = {}\n",
+        toml_edit::Value::from(custom.to_str().unwrap())
+    );
     let start = |text: &str| {
         std::fs::write(&dirs.settings_file, text).unwrap();
         let mut notices = Vec::new();

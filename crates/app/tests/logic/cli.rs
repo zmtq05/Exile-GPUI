@@ -78,6 +78,8 @@ fn diag_reads_displaced_settings_without_restoring_them() {
         .args(["diag", "--output"])
         .arg(&report)
         .env("EXILE_GPUI_HOME", home.path())
+        .env("USERNAME", "TestPlayer")
+        .env("USERPROFILE", home.path().join("TestPlayer"))
         .status()
         .unwrap();
     assert!(status.success());
