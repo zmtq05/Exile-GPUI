@@ -110,6 +110,7 @@ impl Render for GuideSelect {
         let importing = (self.import_pending)(session);
         let mut rows = session.guide_slot_summaries();
         rows.retain(|row| row.occupied);
+        rows.sort_by_key(|row| session.slot_rank(row.number));
         let full = rows.len() >= SLOTS;
         let occupied_slots: Vec<_> = rows.iter().map(|row| row.number).collect();
         if self.occupied_slots != occupied_slots {

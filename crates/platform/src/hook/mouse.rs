@@ -12,10 +12,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_RBUTTONDOWN, WM_RBUTTONUP, WM_XBUTTONDOWN,
 };
 
-use super::dispatch::HookEvent;
+use super::dispatch::{HookEvent, modifier_bits_from_sides};
 use super::foreground::refresh_foreground;
+use super::keyboard::{physical_modifier_sides, queue_key_tap};
 use super::mode::{end_mode, load_mode, mode_from_token, refresh_wheel, wheel_epoch};
-use super::state::{State, with_state};
+use super::state::{PendingTap, State, with_state};
 use super::thread::tick_ms;
 use super::wheel::{MouseButton, MouseEvent, TreeMouse};
 use crate::INPUT_MARK;
@@ -36,7 +37,8 @@ fn wheel_watch_needs_mouse(s: &State) -> bool {
 
 pub(super) fn overlay_needs_mouse(s: &State) -> bool {
     wheel_watch_needs_mouse(s)
-        || (s.game_foreground && s.controls.stash_tabs.load(Ordering::Acquire) != 0)
+        || (s.game_foreground
+            && (s.dispatcher.stash_wheel() || s.controls.stash_tabs.load(Ordering::Acquire) != 0))
 }
 
 pub(super) fn remove_mouse_hook(s: &mut State) {
@@ -102,6 +104,14 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
 }
 
 pub(super) fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
+    handle_mouse_with_modifiers(wparam, lparam, physical_modifier_sides)
+}
+
+pub(super) fn handle_mouse_with_modifiers(
+    wparam: WPARAM,
+    lparam: LPARAM,
+    physical: impl FnOnce() -> [u8; 4],
+) -> bool {
     // SAFETY: WH_MOUSE_LL의 HC_ACTION에서 받은 구조체는 콜백이 끝날 때까지 유효하다.
     let Some(mouse) = (unsafe { (lparam.0 as *const MSLLHOOKSTRUCT).as_ref() }) else {
         return false;
@@ -193,6 +203,26 @@ pub(super) fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
                     return;
                 }
             }
+        }
+        if message == WM_MOUSEWHEEL
+            && mode != Mode::Tree
+            && s.game_foreground
+            && s.dispatcher.stash_wheel()
+        {
+            let delta = (mouse.mouseData >> 16) as u16 as i16;
+            let sides = physical();
+            if modifier_bits_from_sides(sides) != exile_core::settings::Modifiers::CTRL {
+                s.dispatcher.clear_stash_remainder();
+                return;
+            }
+            let scan = s.dispatcher.stash_arrow(delta > 0);
+            if delta != 0 && s.dispatcher.is_fresh(scan) {
+                consumed = queue_key_tap(s, |dispatcher| {
+                    let steps = dispatcher.stash_steps(delta);
+                    (steps > 0).then_some(PendingTap::Stash { scan, steps })
+                });
+            }
+            return;
         }
         if message == WM_MOUSEWHEEL && mode == Mode::Default && wheel_watch_needs_mouse(s) {
             let delta = (mouse.mouseData >> 16) as u16 as i16;

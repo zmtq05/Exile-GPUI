@@ -101,6 +101,8 @@ notice_secs = 5           # 알림 표시 시간(초), 3~10
 [qol]
 notepad_enabled = true
 alarm_enabled = true
+stash_wheel = false
+stash_wheel_reverse = false
 
 [hold_view]            # guide_hint 키를 누르는 동안 함께 볼 창
 guide_hint = true      # 그림 힌트

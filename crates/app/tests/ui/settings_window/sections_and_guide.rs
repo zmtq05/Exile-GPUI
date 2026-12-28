@@ -901,6 +901,7 @@ fn guide_rename_ends_when_another_slot_is_selected() {
                         | CharacterEvent::Add
                         | CharacterEvent::Duplicate(_)
                         | CharacterEvent::Delete(_)
+                        | CharacterEvent::MoveSlot { .. }
                         | CharacterEvent::ResetProgress(_)
                         | CharacterEvent::Import(_)
                         | CharacterEvent::CopyPob { .. }
@@ -975,7 +976,7 @@ fn guide_rename_is_discarded_when_its_slot_number_is_reused() {
         !opened.shows("character-rename"),
         "a replacement guide must not get the deleted guide's draft"
     );
-    assert!(opened.shows("character-slot-name-1:1. Replacement guide"));
+    assert!(opened.shows("character-slot-name-1:2. Replacement guide"));
     opened.click("settings-close");
     assert_eq!(opened.events.borrow().as_slice(), [SettingsEvent::Close]);
 }
@@ -1019,6 +1020,23 @@ fn guide_rename_survives_a_pob_import_into_the_same_slot() {
         opened.shows("character-rename-input"),
         "a PoB import into the same guide must keep the name field open"
     );
+}
+
+#[test]
+fn deleting_the_middle_guide_renumbers_the_remaining_row_and_menu() {
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
+    opened.session.update(&mut opened.cx, |model, cx| {
+        let session = &mut model.session;
+        session.add_slot().unwrap();
+        session.add_slot().unwrap();
+        session.rename_slot(3, "Third").unwrap();
+        session.delete_slot(2).unwrap();
+        cx.notify();
+    });
+    opened.click("settings-guide-tab-character");
+    assert!(opened.shows("character-slot-name-3:2. Third"));
+    right_click(&mut opened, "character-slot-3");
+    assert!(opened.shows("settings-menu-title:2. Third"));
 }
 
 #[test]

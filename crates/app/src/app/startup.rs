@@ -75,6 +75,8 @@ pub(super) fn restore_startup_session(
     )?;
     let mut session = Session::new(pack, guide, bank, settings)
         .map_err(|notice| PublicStartupError(notice.text))?;
+    session.restore_slot_order(&app_state.value.slot_order);
+    app_state.value.slot_order = session.slot_order().to_vec();
     let campaign_runs_file = home.join(exile_core::timer::runs_filename(session.game()));
     let best = match std::fs::read_to_string(&campaign_runs_file) {
         Ok(csv) => exile_core::timer::best_run(&csv, session.game()),

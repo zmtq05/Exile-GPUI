@@ -188,6 +188,7 @@ fn startup_reparses_stored_raw_without_rewriting_slots() {
         &app_state_path,
         &AppState {
             active_slot: 3,
+            slot_order: vec![0, 3, 3, 9, 10],
             ..AppState::default()
         },
     )
@@ -221,6 +222,8 @@ fn startup_reparses_stored_raw_without_rewriting_slots() {
     let (app_state, mut session) =
         restore_startup_session(&home, &app_state_path, pack, guide, &Settings::default()).unwrap();
     assert_eq!(app_state.saved.value.active_slot, 3);
+    assert_eq!(session.slot_order(), &[3, 1]);
+    assert_eq!(app_state.saved.value.slot_order, [3, 1]);
     assert_eq!(session.active_slot(), 3);
     for (number, state) in &slots {
         assert_eq!(session.slot_state(*number).unwrap(), state);
@@ -290,6 +293,50 @@ fn shutdown_preserves_an_externally_restored_inactive_slot() {
 }
 
 #[test]
+fn deleting_and_reusing_a_middle_slot_keeps_display_order_and_identity() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("state/app.json");
+    let (pack, guide) = app_fixtures();
+    let (mut state, mut session) =
+        restore_startup_session(home.path(), &path, pack, guide, &Settings::default()).unwrap();
+    session.add_slot().unwrap();
+    session.add_slot().unwrap();
+    session.rename_slot(3, "셋째").unwrap();
+    session.delete_slot(2).unwrap();
+    assert_eq!(session.slot_order(), &[1, 3]);
+    assert_eq!(session.slot_rank(3), 2);
+    assert_eq!(session.duplicate_slot(1).unwrap(), 2);
+    assert_eq!(session.slot_order(), &[1, 3, 2]);
+    session.move_slot(3, 0);
+    let (done, results) = async_channel::unbounded();
+    let queue = SaveQueue::start(done);
+    state
+        .enqueue_shutdown(
+            &mut session,
+            &[],
+            home.path(),
+            &path,
+            &queue,
+            &mut SaveTracker::default(),
+        )
+        .unwrap();
+    queue.shutdown();
+    while let Ok(done) = results.try_recv() {
+        done.result.unwrap();
+    }
+    let (pack, guide) = app_fixtures();
+    let (_, mut session) =
+        restore_startup_session(home.path(), &path, pack, guide, &Settings::default()).unwrap();
+    assert_eq!(session.slot_order(), &[3, 1, 2]);
+    assert_eq!(session.active_slot(), 3);
+    assert_eq!(session.slot_summaries()[2].label, "셋째");
+    session.delete_slot(1).unwrap();
+    session.delete_slot(2).unwrap();
+    session.delete_slot(3).unwrap();
+    assert_eq!(session.slot_order(), &[1]);
+}
+
+#[test]
 fn first_run_default_slot_choice_survives_a_crash() {
     type AddSecondSlot = fn(&mut Session);
     let cases: [(&str, AddSecondSlot); 3] = [
@@ -330,12 +377,19 @@ fn first_run_default_slot_choice_survives_a_crash() {
         enqueue_slots(&mut session, home, &queue, &mut tracker, false);
         add_second_slot(&mut session);
         assert_eq!(session.active_slot(), 2, "{label}");
+        assert_eq!(session.slot_order(), &[1, 2], "{label}");
+        assert!(state.sync_slot_order(&session));
         enqueue_slots(&mut session, home, &queue, &mut tracker, false);
         state.save_placement(session.active_slot(), &path, Some(&queue));
 
         session.select_slot(1).unwrap();
         enqueue_slots(&mut session, home, &queue, &mut tracker, false);
         state.save_placement(session.active_slot(), &path, Some(&queue));
+
+        session.move_slot(2, 0);
+        assert!(state.sync_slot_order(&session));
+        state.save_placement(session.active_slot(), &path, Some(&queue));
+        assert!(!state.sync_slot_order(&session));
 
         // 이미 요청한 저장만 끝내고 정상 종료 저장(`enqueue_shutdown`)은 하지 않는다.
         queue.shutdown();
@@ -346,6 +400,7 @@ fn first_run_default_slot_choice_survives_a_crash() {
         let (_, session) = restore();
         assert_eq!(session.active_slot(), 1, "{label}");
         assert!(session.slot_state(2).is_some(), "{label}");
+        assert_eq!(session.slot_order(), &[2, 1], "{label}");
     }
 }
 

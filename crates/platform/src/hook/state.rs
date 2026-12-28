@@ -16,6 +16,12 @@ use exile_core::input::scene::Scene;
 
 pub(super) const KEY_TAP_CAPACITY: usize = 16;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PendingTap {
+    Key(ReplayTap),
+    Stash { scan: u16, steps: u16 },
+}
+
 pub(super) struct State {
     pub(super) dispatcher: Dispatcher,
     pub(super) tx: async_channel::Sender<HookEvent>,
@@ -35,7 +41,7 @@ pub(super) struct State {
     pub(super) desktop_event: HWINEVENTHOOK,
     pub(super) watchdog_timer: usize,
     pub(super) deadline_timer: usize,
-    pub(super) pending_key_taps: VecDeque<ReplayTap>,
+    pub(super) pending_key_taps: VecDeque<PendingTap>,
     pub(super) controls: Arc<Controls>,
     pub(super) seen_wheel_epoch: u32,
     pub(super) mouse_hook: Option<HHOOK>,

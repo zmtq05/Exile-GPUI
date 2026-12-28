@@ -549,6 +549,7 @@ fn add_guide_and_enter_in_the_rename_input_update_the_saved_guides() {
                     CharacterEvent::PermanentBonus(..)
                     | CharacterEvent::Select(_)
                     | CharacterEvent::Delete(_)
+                    | CharacterEvent::MoveSlot { .. }
                     | CharacterEvent::ResetProgress(_)
                     | CharacterEvent::Import(_)
                     | CharacterEvent::CopyPob { .. }

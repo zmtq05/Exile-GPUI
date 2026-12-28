@@ -530,7 +530,16 @@ impl SettingsWindow {
                     None => menu::DELETE_HOLD.to_owned(),
                 };
                 let character = |event| MenuAction::Character { event, generation };
-                let items = vec![
+                let rank = session.slot_rank(number);
+                let index = usize::from(rank - 1);
+                let items = move_items(
+                    index,
+                    neighbors(index, session.occupied_slots()),
+                    true,
+                    |_, to| character(CharacterEvent::MoveSlot { slot: number, to }),
+                )
+                .into_iter()
+                .chain([
                     item(
                         "rename",
                         menu::RENAME,
@@ -578,8 +587,9 @@ impl SettingsWindow {
                             expected: delete_action,
                         },
                     ),
-                ];
-                Some((guide_row_label(number, &summary.label).into(), items))
+                ])
+                .collect();
+                Some((guide_row_label(rank, &summary.label).into(), items))
             }
         }
     }

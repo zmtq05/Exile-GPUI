@@ -27,14 +27,26 @@ impl SettingsWindow {
         let theme = cx.global::<Theme>();
         let app = widgets::settings_key_section(
             "앱",
-            APP_HOTKEYS.into_iter().flat_map(|key| {
-                [
-                    Some(self.key_row(key, scale, cx)),
-                    (key == Omni).then(|| self.omni_guide(scale, cx).mx(theme.px(14., scale))),
-                ]
+            APP_HOTKEYS
                 .into_iter()
-                .flatten()
-            }),
+                .flat_map(|key| {
+                    [
+                        Some(self.key_row(key, scale, cx)),
+                        (key == Omni).then(|| self.omni_guide(scale, cx).mx(theme.px(14., scale))),
+                    ]
+                    .into_iter()
+                    .flatten()
+                })
+                .chain([
+                    self.toggle_row(StashWheel, StashWheel.label(self.game()), scale, cx),
+                    self.toggle_row_enabled(
+                        StashWheelReverse,
+                        StashWheelReverse.label(self.game()),
+                        self.edits.pending.pending().qol.stash_wheel,
+                        scale,
+                        cx,
+                    ),
+                ]),
             theme,
             scale,
         )
