@@ -164,7 +164,7 @@ $cargoTomlText = [System.IO.File]::ReadAllText($cargoTomlPath, [System.Text.Enco
 $cargoLockText = [System.IO.File]::ReadAllText($cargoLockPath, [System.Text.Encoding]::UTF8)
 
 $cargoTomlMatch = [regex]::Match($cargoTomlText, '(?m)^\s*gpui\s*=\s*\{[^}]*rev\s*=\s*"([0-9a-f]{40})"')
-$cargoLockMatch = [regex]::Match($cargoLockText, '(?s)\[\[package\]\]\s*name\s*=\s*"gpui"\s*version\s*=\s*"[^"]+"\s*source\s*=\s*"git\+https://github\.com/zed-industries/zed\?rev=([0-9a-f]{40})#([0-9a-f]{40})"')
+$cargoLockMatch = [regex]::Match($cargoLockText, '(?s)\[\[package\]\]\s*name\s*=\s*"gpui"\s*version\s*=\s*"[^"]+"\s*source\s*=\s*"git\+https://github\.com/zed-industries/gpui\?rev=([0-9a-f]{40})#([0-9a-f]{40})"')
 
 if (-not $cargoTomlMatch.Success) {
     Add-CheckError 'Cargo.toml: could not find pinned gpui rev SHA'

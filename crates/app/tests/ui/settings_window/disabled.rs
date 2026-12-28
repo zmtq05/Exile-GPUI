@@ -11,7 +11,7 @@ fn wheel(opened: &mut Opened, selector: &'static str) {
         delta: ScrollDelta::Lines(point(0., -1.)),
         ..Default::default()
     });
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
 }
 
 #[test]
@@ -80,7 +80,7 @@ fn main_switch_blocks_input_but_still_turns_back_on() {
             }
         };
         o.cx.simulate_resize(size(px(1200.), px(1800.)));
-        o.cx.run_until_parked();
+        o.cx.run_until_parked_with_frame();
         o.click(switch);
         let off = std::fs::read(&path).unwrap();
         o.events.borrow_mut().clear();
@@ -92,9 +92,6 @@ fn main_switch_blocks_input_but_still_turns_back_on() {
             || o.shows("settings-preset-map-name")
             || o.shows("settings-preset-betrayal-name");
         o.cx.simulate_keystrokes("enter");
-        o.cx.simulate_event(gpui::KeyUpEvent {
-            keystroke: key("enter"),
-        });
         o.settle();
         if activated
             || !o.events.borrow().is_empty()
@@ -157,7 +154,7 @@ fn disabled_macros_block_drag_and_delete() {
 fn disabled_hotkey_group_does_not_record_and_page_still_scrolls() {
     let (mut o, _dir, _) = open_pending_on("[guide]\nenabled = false\n", SettingsSection::Hotkeys);
     o.cx.simulate_resize(size(px(850.), px(560.)));
-    o.cx.run_until_parked();
+    o.cx.run_until_parked_with_frame();
     let key = "settings-guide_next";
     let before = o.cx.debug_bounds(key).unwrap().top();
     o.click(key);
@@ -244,6 +241,7 @@ fn feature_switch_shows_state_and_works_from_the_keyboard_and_label() {
     let label = o.cx.debug_bounds("settings-switch-state:끔").unwrap();
     assert!(switch.contains(&label.center()));
     o.cx.simulate_keystrokes("tab");
+    o.cx.run_until_parked_with_frame();
     o.cx.update(|window, cx| {
         let focus = gpui::Hsla::from(cx.global::<Theme>().colors.focus_border);
         assert!(window.painted_quads().iter().any(|quad| {
@@ -251,10 +249,7 @@ fn feature_switch_shows_state_and_works_from_the_keyboard_and_label() {
         }));
     });
     o.cx.simulate_keystrokes("enter");
-    o.cx.simulate_event(gpui::KeyUpEvent {
-        keystroke: key("enter"),
-    });
-    o.cx.run_until_parked();
+    o.cx.run_until_parked_with_frame();
     assert!(!o.shows("settings-enable-hint"));
     assert!(o.shows("settings-switch-state:켬"));
     assert!(o.shows("settings-how-to-open:여는 방법: 지도 위에서 CapsLock"));
@@ -274,19 +269,16 @@ fn held_close_key_does_not_toggle_the_focused_feature_after_a_warning() {
     ] {
         let source = format!("[hotkeys]\ntoggle_settings = '{name}'\n[map_info]\nenabled = true\n");
         let (mut o, _dir, path) = open_pending_on(&source, SettingsSection::MapInfo);
-        activate_window(o.cx);
+        activate_window(&mut o.cx);
         let input = settings_edit_input(&mut o, SettingKey::MapInfoMinQuantity);
-        input.update(o.cx, |input, cx| input.set_text("1000", cx));
-        o.cx.run_until_parked();
+        input.update(&mut o.cx, |input, cx| input.set_text("1000", cx));
+        o.cx.run_until_parked_with_frame();
         o.cx.simulate_keystrokes("tab");
         assert_key_consumed(&mut o, stroke, false);
         assert!(o.shows("settings-close-warning"), "{name}");
         assert_key_consumed(&mut o, stroke, true);
         // 닫기 키는 그대로 누른 채 수정키를 놓고 다른 키를 눌렀다 뗀다.
         o.cx.simulate_keystrokes("a");
-        o.cx.simulate_event(gpui::KeyUpEvent {
-            keystroke: key("a"),
-        });
         o.cx.simulate_event(gpui::KeyDownEvent {
             keystroke: key(held),
             is_held: true,
@@ -295,17 +287,14 @@ fn held_close_key_does_not_toggle_the_focused_feature_after_a_warning() {
         o.cx.simulate_event(gpui::KeyUpEvent {
             keystroke: key(held),
         });
-        o.cx.run_until_parked();
+        o.cx.run_until_parked_with_frame();
         assert!(o.shows("settings-switch-state:켬"), "{name}");
         assert!(o.shows("settings-close-warning"), "{name}");
         assert!(o.events.borrow().is_empty());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
 
         o.cx.simulate_keystrokes(other);
-        o.cx.simulate_event(gpui::KeyUpEvent {
-            keystroke: key(other),
-        });
-        o.cx.run_until_parked();
+        o.cx.run_until_parked_with_frame();
         assert!(o.shows("settings-switch-state:끔"), "{other}");
     }
 }
@@ -317,13 +306,13 @@ fn held_close_key_only_blocks_repeats_of_that_press() {
         SettingsSection::MapInfo,
     );
     let input = settings_edit_input(&mut o, SettingKey::MapInfoMinQuantity);
-    input.update(o.cx, |input, cx| input.set_text("1000", cx));
-    o.cx.run_until_parked();
+    input.update(&mut o.cx, |input, cx| input.set_text("1000", cx));
+    o.cx.run_until_parked_with_frame();
     assert!(key_propagates(&mut o, "ctrl-enter", false));
     assert!(key_propagates(&mut o, "ctrl-enter", true));
     assert!(!o.shows("settings-close-warning"));
 
-    activate_window(o.cx);
+    activate_window(&mut o.cx);
     assert!(key_propagates(&mut o, "f3", false));
     assert_key_consumed(&mut o, "ctrl-enter", false);
     assert!(o.shows("settings-close-warning"));
@@ -342,9 +331,10 @@ fn held_close_key_only_blocks_repeats_of_that_press() {
 
 #[test]
 fn tab_reveals_an_offscreen_feature_switch() {
-    let (o, _dir, _) = open_pending_on("[map_info]\nenabled = false\n", SettingsSection::MapInfo);
+    let (mut o, _dir, _) =
+        open_pending_on("[map_info]\nenabled = false\n", SettingsSection::MapInfo);
     o.cx.simulate_resize(size(px(780.), px(320.)));
-    o.cx.run_until_parked();
+    o.cx.run_until_parked_with_frame();
     let id = "settings-map_info-enabled";
     let before = o.cx.debug_bounds(id).unwrap();
     o.cx.simulate_event(ScrollEvent {
@@ -352,18 +342,18 @@ fn tab_reveals_an_offscreen_feature_switch() {
         delta: ScrollDelta::Pixels(point(px(0.), px(-260.))),
         ..Default::default()
     });
-    o.cx.run_until_parked();
+    o.cx.run_until_parked_with_frame();
     assert!(
         o.cx.debug_bounds(id)
             .is_none_or(|bounds| bounds.bottom() < before.top())
     );
     o.cx.simulate_keystrokes("tab");
-    o.cx.run_until_parked();
+    o.cx.run_until_parked_with_frame();
     assert_eq!(o.cx.debug_bounds(id), Some(before));
 }
 
 fn assert_control_focus(o: &mut Opened, id: &'static str) {
-    o.cx.run_until_parked();
+    o.cx.run_until_parked_with_frame();
     let switch = o.cx.debug_bounds(id).expect(id);
     o.cx.update(|window, cx| {
         let focus = gpui::Hsla::from(cx.global::<Theme>().colors.focus_border);
@@ -382,17 +372,14 @@ fn assert_control_focus(o: &mut Opened, id: &'static str) {
 
 fn press_space(o: &mut Opened) {
     o.cx.simulate_keystrokes("space");
-    o.cx.simulate_event(gpui::KeyUpEvent {
-        keystroke: key("space"),
-    });
-    o.cx.run_until_parked();
+    o.cx.run_until_parked_with_frame();
 }
 
 #[test]
 fn settings_switch_home_tab_reveals_and_toggles_without_opening_the_page() {
     let (mut o, _dir, path) = open_pending("[map_info]\nenabled = false\n");
     o.cx.simulate_resize(size(px(440.), px(320.)));
-    o.cx.run_until_parked();
+    o.cx.run_until_parked_with_frame();
     for id in [
         "settings-section-guide",
         "settings-guide-enabled",
@@ -434,10 +421,10 @@ fn tab_reveals_both_home_controls_above_the_apply_band() {
         let (mut o, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
         edit_path(&mut o, SettingKey::DatapackDir, "restart-pack");
         o.cx.simulate_resize(size(px(440.), px(800.)));
-        o.cx.run_until_parked();
+        o.cx.run_until_parked_with_frame();
         let height = o.cx.debug_bounds(id).unwrap().bottom();
         o.cx.simulate_resize(size(px(440.), height));
-        o.cx.run_until_parked();
+        o.cx.run_until_parked_with_frame();
         let band = o.cx.debug_bounds("settings-message-band").unwrap();
         assert!(
             o.cx.debug_bounds(id)

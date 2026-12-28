@@ -14,7 +14,7 @@ use super::*;
 fn open(
     app: &mut TestAppContext,
     snapshot: MapTrackerSnapshot,
-) -> (gpui::Entity<MapTrackerView>, &mut VisualTestContext) {
+) -> (gpui::Entity<MapTrackerView>, VisualTestContext) {
     app.update(|cx| {
         cx.set_global(Theme::new(theme::FONT_FAMILY.into(), &Default::default()));
     });
@@ -23,7 +23,7 @@ fn open(
         MapTrackerView::new(snapshot).with_game_in_front(|_| true)
     });
     cx.simulate_resize(size(px(380.), px(460.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     (view, cx)
 }
 
@@ -53,7 +53,7 @@ fn run_delta_distinguishes_faster_equal_and_slower_in_both_presets() {
 #[test]
 fn published_notes_reach_the_open_tracker_and_cancel_a_hold() {
     let mut app = TestAppContext::single();
-    let (view, cx) = open(&mut app, MapTrackerSnapshot::default());
+    let (view, ref mut cx) = open(&mut app, MapTrackerSnapshot::default());
     press(cx, "map-tracker-reset", 0);
     assert!(cx.read(|cx| view.read(cx).hold.target().is_some()));
     let snapshot = Rc::new(MapTrackerSnapshot {
@@ -129,14 +129,14 @@ fn tracker_size_requests_redraw_only_for_changed_limits() {
 fn click(cx: &mut VisualTestContext, selector: &'static str) {
     let center = cx.debug_bounds(selector).unwrap().center();
     cx.simulate_click(center, Modifiers::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 fn press(cx: &mut VisualTestContext, selector: &'static str, ms: u64) -> Point<Pixels> {
     let center = cx.debug_bounds(selector).unwrap().center();
     cx.simulate_mouse_down(center, MouseButton::Left, Modifiers::default());
     cx.run_until_parked();
-    cx.executor().advance_clock(Duration::from_millis(ms));
+    cx.advance_clock(Duration::from_millis(ms));
     center
 }
 
@@ -174,7 +174,7 @@ fn mouse_click(
     let center = cx.debug_bounds(selector).unwrap().center();
     cx.simulate_mouse_down(center, down, Modifiers::default());
     cx.simulate_mouse_up(center, up, Modifiers::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 fn completed_run() -> MapRunRecord {
@@ -220,7 +220,7 @@ fn session_summary_contains_only_the_four_aggregate_metrics() {
 #[test]
 fn hourly_stat_reads_maps_per_hour_and_a_dash_before_the_first_map() {
     let mut app = TestAppContext::single();
-    let (_, cx) = open(
+    let (_, mut cx) = open(
         &mut app,
         MapTrackerSnapshot {
             stats: MapSessionStats {
@@ -236,7 +236,7 @@ fn hourly_stat_reads_maps_per_hour_and_a_dash_before_the_first_map() {
     assert!(cx.debug_bounds("시간당 4").is_some());
 
     let mut app = TestAppContext::single();
-    let (_, cx) = open(
+    let (_, mut cx) = open(
         &mut app,
         MapTrackerSnapshot {
             stats: MapSessionStats {
@@ -252,7 +252,7 @@ fn hourly_stat_reads_maps_per_hour_and_a_dash_before_the_first_map() {
 #[test]
 fn stats_tab_shows_mechanic_averages_only_when_recent_runs_have_mechanics() {
     let mut app = TestAppContext::single();
-    let (_, cx) = open(
+    let (_, ref mut cx) = open(
         &mut app,
         MapTrackerSnapshot {
             recent_runs: vec![completed_run()],
@@ -267,7 +267,7 @@ fn stats_tab_shows_mechanic_averages_only_when_recent_runs_have_mechanics() {
         mechanics: vec![LeagueMechanic::Expedition],
         ..completed_run()
     };
-    let (_, cx) = open(
+    let (_, ref mut cx) = open(
         &mut app,
         MapTrackerSnapshot {
             recent_runs: vec![with_mechanic, completed_run()],
@@ -307,7 +307,7 @@ fn current_map_shows_the_best_recent_time_on_the_same_map() {
         ..completed_run()
     };
     let mut app = TestAppContext::single();
-    let (_, cx) = open(
+    let (_, mut cx) = open(
         &mut app,
         MapTrackerSnapshot {
             current: Some(current.clone()),
@@ -321,7 +321,7 @@ fn current_map_shows_the_best_recent_time_on_the_same_map() {
     );
 
     let mut app = TestAppContext::single();
-    let (_, cx) = open(
+    let (_, mut cx) = open(
         &mut app,
         MapTrackerSnapshot {
             current: Some(ActiveMapSnapshot {
@@ -338,7 +338,7 @@ fn current_map_shows_the_best_recent_time_on_the_same_map() {
     );
 
     let mut app = TestAppContext::single();
-    let (_, cx) = open(
+    let (_, mut cx) = open(
         &mut app,
         MapTrackerSnapshot {
             current: Some(ActiveMapSnapshot {
@@ -358,7 +358,7 @@ fn current_map_shows_the_best_recent_time_on_the_same_map() {
 #[test]
 fn copy_session_requires_a_left_click() {
     let mut app = TestAppContext::single();
-    let (view, cx) = open(&mut app, MapTrackerSnapshot::default());
+    let (view, ref mut cx) = open(&mut app, MapTrackerSnapshot::default());
     let events = events(&view, cx);
     let copy = "map-tracker-copy";
     right_click(cx, copy);
@@ -430,7 +430,7 @@ fn history_chips_combine_follow_the_current_map_and_clear_together() {
         recent_runs: history_runs(),
         ..Default::default()
     };
-    let (view, cx) = open(&mut app, snapshot.clone());
+    let (view, ref mut cx) = open(&mut app, snapshot.clone());
     let notes = "map-tracker-notes-only";
     let same = "map-tracker-same-map";
     right_click(cx, notes);
@@ -448,19 +448,19 @@ fn history_chips_combine_follow_the_current_map_and_clear_together() {
     current.area_id = "MapSyntheticOther".into();
     current.generation += 1;
     cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot.clone(), cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("map-deaths:2").is_some());
     assert!(cx.debug_bounds("map-deaths:1").is_none());
 
     snapshot.current.as_mut().unwrap().area_id = "MapSyntheticEmpty".into();
     cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot.clone(), cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("최근 0/4").is_some());
     assert!(cx.debug_bounds("조건에 맞는 기록 없음").is_some());
 
     snapshot.current = None;
     cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds(same).is_none());
     assert!(cx.debug_bounds("최근 2/4").is_some());
     click(cx, "map-tracker-all");
@@ -476,14 +476,14 @@ fn deaths_only_filters_recent_runs_and_resets_scroll() {
         recent_runs: vec![run.clone(); 30],
         ..Default::default()
     };
-    let (view, cx) = open(&mut app, snapshot.clone());
+    let (view, ref mut cx) = open(&mut app, snapshot.clone());
     let normal_top = cx.debug_bounds("map-tracker-run-0").unwrap().top();
     let track = cx.debug_bounds("map-tracker-scrollbar").unwrap();
     cx.simulate_click(
         point(track.center().x, track.bottom() - px(1.)),
         Modifiers::default(),
     );
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("map-tracker-run-0").unwrap().top() < normal_top);
 
     right_click(cx, "map-tracker-deaths-only");
@@ -499,7 +499,7 @@ fn deaths_only_filters_recent_runs_and_resets_scroll() {
 
     snapshot.recent_runs.push(MapRunRecord { deaths: 2, ..run });
     cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("사망 기록 없음").is_none());
     assert!(cx.debug_bounds("map-deaths:2").is_some());
     assert!(cx.debug_bounds("map-tracker-run-1").is_none());
@@ -515,16 +515,19 @@ fn deaths_only_filters_recent_runs_and_resets_scroll() {
 #[test]
 fn leaving_the_tracker_cancels_reset_without_a_mouse_move() {
     let mut app = TestAppContext::single();
-    let (view, cx) = open(&mut app, MapTrackerSnapshot::default());
+    let (view, ref mut cx) = open(&mut app, MapTrackerSnapshot::default());
     let events = events(&view, cx);
-    let center = press(cx, "map-tracker-reset", 0);
-    view.update(cx, |view, cx| {
-        assert_eq!(view.hold.target(), Some(()));
-        view.pointer_inside = true;
-        cx.notify();
+    let center = cx.debug_bounds("map-tracker-reset").unwrap().center();
+    cx.simulate_mouse_move(center, None, Modifiers::default());
+    cx.simulate_mouse_down(center, MouseButton::Left, Modifiers::default());
+    assert_eq!(cx.read(|cx| view.read(cx).hold.target()), Some(()));
+    cx.simulate_event(gpui::MouseExitEvent {
+        position: center,
+        pressed_button: Some(MouseButton::Left),
+        ..Default::default()
     });
-    cx.run_until_parked();
-    cx.executor().advance_clock(Duration::from_millis(501));
+    cx.run_until_parked_with_frame();
+    cx.advance_clock(Duration::from_millis(501));
     cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
     cx.run_until_parked();
     assert!(events.borrow().is_empty());
@@ -533,7 +536,7 @@ fn leaving_the_tracker_cancels_reset_without_a_mouse_move() {
 #[test]
 fn reset_needs_a_hold_with_the_game_in_front() {
     let mut app = TestAppContext::single();
-    let (view, cx) = open(&mut app, MapTrackerSnapshot::default());
+    let (view, ref mut cx) = open(&mut app, MapTrackerSnapshot::default());
     let in_front = Rc::new(Cell::new(true));
     cx.update(|_, cx| {
         let in_front = in_front.clone();
@@ -572,11 +575,11 @@ fn one_click_finishes_only_the_map_it_was_pressed_on() {
         }),
         ..Default::default()
     };
-    let (view, cx) = open(&mut app, on_map(1));
+    let (view, ref mut cx) = open(&mut app, on_map(1));
     let events = events(&view, cx);
     let publish = |cx: &mut VisualTestContext, snapshot: MapTrackerSnapshot| {
         cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot, cx)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     };
     let click_at = |cx: &mut VisualTestContext, position, click_count| {
         cx.simulate_event(gpui::MouseDownEvent {
@@ -625,13 +628,13 @@ fn clipboard_note_press_survives_a_tick_but_not_a_new_map() {
         current: Some(current_map()),
         ..Default::default()
     };
-    let (view, cx) = open(&mut app, snapshot.clone());
+    let (view, ref mut cx) = open(&mut app, snapshot.clone());
     let events = events(&view, cx);
     let attach = "map-tracker-attach-note";
     let release_after_update = |cx: &mut VisualTestContext, snapshot: &MapTrackerSnapshot| {
         let center = press(cx, attach, 0);
         cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot.clone(), cx)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
         cx.run_until_parked();
     };
@@ -661,11 +664,11 @@ fn a_hold_survives_the_clock_but_not_a_changed_record() {
         current: Some(current_map()),
         ..Default::default()
     };
-    let (view, cx) = open(&mut app, snapshot.clone());
+    let (view, ref mut cx) = open(&mut app, snapshot.clone());
     let events = events(&view, cx);
     let publish = |cx: &mut VisualTestContext, snapshot: &MapTrackerSnapshot| {
         cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot.clone(), cx)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     };
     let reset = "map-tracker-reset";
     let center = press(cx, reset, 500);
@@ -699,7 +702,7 @@ fn clear_notes_does_not_expand_from_one_to_eight_during_a_click(app: &mut TestAp
         notes: vec![MapNote::parse("fixture 1").unwrap()],
         ..Default::default()
     };
-    let (view, cx) = open(app, snapshot.clone());
+    let (view, ref mut cx) = open(app, snapshot.clone());
     let events = events(&view, cx);
     assert!(cx.debug_bounds("1개 모두 삭제").is_some());
     let center = press(cx, "map-tracker-clear-notes", 0);
@@ -714,7 +717,7 @@ fn clear_notes_does_not_expand_from_one_to_eight_during_a_click(app: &mut TestAp
             ..Default::default()
         })
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("8개 모두 삭제").is_some());
     cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
     cx.run_until_parked();
@@ -736,7 +739,7 @@ fn clear_notes_cancels_on_removal_replacement_or_remaining_runs_change(app: &mut
         ],
         ..Default::default()
     };
-    let (view, cx) = open(app, snapshot.clone());
+    let (view, ref mut cx) = open(app, snapshot.clone());
     let events = events(&view, cx);
     for latest in [
         vec!["first", "2#second"],
@@ -750,7 +753,7 @@ fn clear_notes_cancels_on_removal_replacement_or_remaining_runs_change(app: &mut
             .map(|raw| MapNote::parse(raw).unwrap())
             .collect();
         cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot.clone(), cx)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
         cx.run_until_parked();
         assert!(events.borrow().is_empty(), "{latest:?}");
@@ -767,13 +770,13 @@ fn clear_notes_cancels_if_a_note_was_reinserted_between_frames(app: &mut TestApp
     let mut tracker = exile_core::map_tracker::MapTracker::new();
     let note = MapNote::parse("fixture").unwrap();
     assert!(tracker.add_note(note.clone()));
-    let (view, cx) = open(app, tracker.snapshot());
+    let (view, ref mut cx) = open(app, tracker.snapshot());
     let events = events(&view, cx);
     let center = press(cx, "map-tracker-clear-notes", 0);
     assert!(tracker.remove_note(&note.text));
     assert!(tracker.insert_note(0, note));
     cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(tracker.snapshot(), cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
     cx.run_until_parked();
     assert!(events.borrow().is_empty());
@@ -781,6 +784,7 @@ fn clear_notes_cancels_if_a_note_was_reinserted_between_frames(app: &mut TestApp
 
 #[gpui::test]
 fn clear_notes_counts_and_restores_all_eight_across_a_tick(app: &mut TestAppContext) {
+    use futures::{FutureExt, StreamExt};
     let notes: Vec<_> = (1..=MAX_MAP_NOTES)
         .map(|i| MapNote::parse(&format!("{i}#fixture {i} {}", "x".repeat(90))).unwrap())
         .collect();
@@ -789,11 +793,11 @@ fn clear_notes_counts_and_restores_all_eight_across_a_tick(app: &mut TestAppCont
         notes: notes.clone(),
         ..Default::default()
     };
-    let (view, cx) = open(app, snapshot.clone());
+    let (view, ref mut cx) = open(app, snapshot.clone());
     let mut events = cx.events(&view);
     cx.simulate_scale_factor_change(1.);
     cx.simulate_resize(size(px(240.), px(440.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let button = cx.debug_bounds("map-tracker-clear-notes").unwrap();
     let scope = cx.debug_bounds("8개 모두 삭제").unwrap();
     assert!(
@@ -807,10 +811,12 @@ fn clear_notes_counts_and_restores_all_eight_across_a_tick(app: &mut TestAppCont
     let center = press(cx, "map-tracker-clear-notes", 0);
     snapshot.current.as_mut().unwrap().elapsed_secs += 1;
     cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot.clone(), cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
     cx.run_until_parked();
-    let MapTrackerEvent::ClearNotes { notes: target, .. } = events.try_recv().unwrap() else {
+    let Some(MapTrackerEvent::ClearNotes { notes: target, .. }) =
+        events.next().now_or_never().flatten()
+    else {
         panic!("삭제 요청이 필요합니다");
     };
     assert_eq!(target, notes);
@@ -826,11 +832,11 @@ fn clear_notes_counts_and_restores_all_eight_across_a_tick(app: &mut TestAppCont
     // 뒤늦은 중복 삭제가 거절되어 빈 목록을 다시 받아도 직전 되돌리기는 남는다.
     snapshot.current.as_mut().unwrap().elapsed_secs += 1;
     cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     click(cx, "map-tracker-restore-notes");
     assert_eq!(
-        events.try_recv().unwrap(),
-        MapTrackerEvent::RestoreNotes(notes)
+        events.next().now_or_never().flatten(),
+        Some(MapTrackerEvent::RestoreNotes(notes))
     );
 }
 
@@ -849,11 +855,11 @@ fn deleted_notes_can_be_restored_until_a_note_is_added_or_the_map_changes() {
         notes: notes.to_vec(),
         ..Default::default()
     };
-    let (view, cx) = open(&mut app, with(&notes, 1));
+    let (view, ref mut cx) = open(&mut app, with(&notes, 1));
     let events = events(&view, cx);
     let publish = |cx: &mut VisualTestContext, snapshot: MapTrackerSnapshot| {
         cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot, cx)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     };
     let (delete, restore) = ("map-tracker-clear-notes", "map-tracker-restore-notes");
     let clear = |cx: &mut VisualTestContext| {
@@ -912,11 +918,11 @@ fn reset_copy_scrollbar_and_close_fit_the_240px_viewport() {
         recent_runs: vec![completed_run(); 30],
         ..Default::default()
     };
-    let (view, cx) = open(&mut app, snapshot);
+    let (view, ref mut cx) = open(&mut app, snapshot);
     let events = events(&view, cx);
     let viewport = size(px(240.), px(460.));
     cx.simulate_resize(viewport);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 
     let controls = [
         "map-tracker-reset",
@@ -945,13 +951,13 @@ fn reset_copy_scrollbar_and_close_fit_the_240px_viewport() {
         point(track.center().x, track.bottom() - px(1.)),
         Modifiers::default(),
     );
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(offset(cx) < px(0.));
     cx.simulate_click(
         point(track.center().x, track.top() + px(1.)),
         Modifiers::default(),
     );
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(offset(cx), px(0.));
     click(cx, controls[3]);
     hold(cx, controls[0], 500);
@@ -985,7 +991,7 @@ fn map_stats_tab_lists_every_saved_map_and_sorts_by_choice() {
         run("MapSyntheticDeadly", 500, 1),
     ];
     let mut app = TestAppContext::single();
-    let (view, cx) = open(
+    let (view, ref mut cx) = open(
         &mut app,
         MapTrackerSnapshot {
             history: MapHistoryStats::from_oldest_first(&runs),
@@ -1031,7 +1037,7 @@ fn map_stats_tab_lists_every_saved_map_and_sorts_by_choice() {
             view.set_snapshot(MapTrackerSnapshot::default(), cx)
         })
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("map-tracker-maps-header").is_none());
     assert!(cx.debug_bounds("완료된 맵 기록이 없습니다").is_some());
     click(cx, "map-tracker-tab-recent");
@@ -1062,7 +1068,7 @@ fn large_history_reaches_the_last_map_and_refreshes_sorted_totals_after_a_finish
         ..Default::default()
     };
     let mut app = TestAppContext::single();
-    let (view, cx) = open(&mut app, snapshot.clone());
+    let (view, ref mut cx) = open(&mut app, snapshot.clone());
     click(cx, "map-tracker-deaths-only");
     assert!(cx.debug_bounds("최근 1/50").is_some());
     click(cx, "map-tracker-tab-maps");
@@ -1079,7 +1085,7 @@ fn large_history_reaches_the_last_map_and_refreshes_sorted_totals_after_a_finish
             point(track.center().x, track.bottom() - px(1.)),
             Modifiers::default(),
         );
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let row = cx.debug_bounds(last).unwrap();
         assert!(row.top() >= track.top() && row.bottom() <= footer.top() + px(0.5));
         assert!((row.size.height - first.size.height).abs() <= px(0.5));
@@ -1090,7 +1096,7 @@ fn large_history_reaches_the_last_map_and_refreshes_sorted_totals_after_a_finish
 
     snapshot.current.as_mut().unwrap().elapsed_secs += 1;
     cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot.clone(), cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(cx.debug_bounds(last), Some(row));
 
     click(cx, "map-tracker-sort-fastest");
@@ -1106,7 +1112,7 @@ fn large_history_reaches_the_last_map_and_refreshes_sorted_totals_after_a_finish
         ..completed_run()
     });
     cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("map-tracker-map-0:Map511").is_some());
     assert!(cx.debug_bounds("새 지도 이름").is_some());
     assert!(cx.debug_bounds("16385판").is_some());
@@ -1126,7 +1132,7 @@ fn large_history_reaches_the_last_map_and_refreshes_sorted_totals_after_a_finish
         ));
         window.refresh();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     click(cx, "map-tracker-tab-maps");
     scroll_last(cx);
 }
@@ -1134,7 +1140,7 @@ fn large_history_reaches_the_last_map_and_refreshes_sorted_totals_after_a_finish
 #[test]
 fn layout_shift_tracker_filter_preserves_short_history_with_day_headers() {
     let mut app = TestAppContext::single();
-    let (view, cx) = open(
+    let (view, ref mut cx) = open(
         &mut app,
         MapTrackerSnapshot {
             recent_runs: vec![
@@ -1158,7 +1164,7 @@ fn layout_shift_tracker_filter_preserves_short_history_with_day_headers() {
             cx.notify();
         })
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let targets = |cx: &mut VisualTestContext| {
         [
             "map-tracker-actions",
@@ -1189,7 +1195,7 @@ fn layout_shift_tracker_repeated_day_groups_keep_unfiltered_height_at_each_scale
             note: note.into(),
             ..completed_run()
         };
-        let (view, cx) = open(
+        let (view, ref mut cx) = open(
             &mut app,
             MapTrackerSnapshot {
                 recent_runs: vec![
@@ -1208,7 +1214,7 @@ fn layout_shift_tracker_repeated_day_groups_keep_unfiltered_height_at_each_scale
             view.now = || SystemTime::UNIX_EPOCH + Duration::from_secs(1_797_688_800);
             cx.notify();
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let bounds = |cx: &mut VisualTestContext| {
             [
                 "map-tracker-runs",
@@ -1251,7 +1257,7 @@ fn recent_runs_show_start_times_under_one_header_per_korean_day() {
         started_at: started_at.into(),
         ..completed_run()
     };
-    let (view, cx) = open(
+    let (view, ref mut cx) = open(
         &mut app,
         MapTrackerSnapshot {
             recent_runs: vec![
@@ -1269,10 +1275,10 @@ fn recent_runs_show_start_times_under_one_header_per_korean_day() {
             cx.notify();
         })
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let top = |cx: &mut VisualTestContext, selector| cx.debug_bounds(selector).unwrap().top();
     cx.simulate_resize(size(px(380.), px(640.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let order = [
         "오늘",
         "map-tracker-run-0",
@@ -1292,9 +1298,9 @@ fn recent_runs_show_start_times_under_one_header_per_korean_day() {
     ] {
         let bounds = cx.debug_bounds(row).unwrap();
         cx.simulate_mouse_move(bounds.center(), None, Modifiers::default());
-        cx.run_until_parked();
-        cx.executor().advance_clock(Duration::from_secs(1));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
+        cx.advance_clock(Duration::from_secs(1));
+        cx.run_until_parked_with_frame();
         assert!(cx.debug_bounds(time).is_some(), "{row} {time}");
     }
 }

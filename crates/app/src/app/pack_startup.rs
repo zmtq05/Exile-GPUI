@@ -176,13 +176,13 @@ struct Screen<O> {
 
 impl<O> Screen<O>
 where
-    O: FnMut(
+    O: AsyncFnMut(
         &mut AsyncApp,
         StartupWindow,
         async_channel::Sender<StartupInput>,
     ) -> Result<OverlayWindow<StartupWindow>>,
 {
-    fn show(
+    async fn show(
         &mut self,
         cx: &mut AsyncApp,
         state: StartupState,
@@ -193,8 +193,8 @@ where
             return Ok(handle);
         }
         let view = StartupWindow::new(self.game, state, self.sender.clone());
-        let closes = self.sender.clone();
-        let window = (self.open)(cx, view, closes)
+        let window = (self.open)(cx, view, self.sender.clone())
+            .await
             .context(PublicStartupError("시작 창을 표시하지 못했습니다".into()))?;
         let handle = window.handle();
         self.window = Some(window);
@@ -206,7 +206,7 @@ where
 pub(super) async fn prepare(
     cx: &mut AsyncApp,
     source: &PackSource,
-    open: impl FnMut(
+    open: impl AsyncFnMut(
         &mut AsyncApp,
         StartupWindow,
         async_channel::Sender<StartupInput>,
@@ -231,7 +231,7 @@ pub(super) async fn prepare(
             match select(pin!(progress.states.recv()), pin!(inputs.recv())).await {
                 Either::Left((Ok(PackEvent::Progress(state)), _)) => {
                     if !closing {
-                        screen.show(cx, working(&state))?;
+                        screen.show(cx, working(&state)).await?;
                     }
                 }
                 Either::Left((Ok(PackEvent::Finished(result)), _)) => {
@@ -275,7 +275,7 @@ pub(super) async fn prepare(
                         progress: None,
                         can_cancel: false,
                     };
-                    screen.show(cx, state)?;
+                    screen.show(cx, state).await?;
                 }
                 // 이전 실패 화면에서 온 입력이다.
                 Either::Right((
@@ -292,7 +292,7 @@ pub(super) async fn prepare(
         if let StartupState::Failed { message, .. } = &failed {
             log::error!("{message}");
         }
-        let window = screen.show(cx, failed).map_err(|window_error| {
+        let window = screen.show(cx, failed).await.map_err(|window_error| {
             // 버튼을 누를 창이 없으면 이유를 오류 대화상자로 알리고 끝낸다.
             log::error!("시작 창 표시 실패: {window_error:#}");
             error
@@ -331,7 +331,7 @@ pub(super) async fn prepare(
             progress: None,
             can_cancel: true,
         };
-        screen.show(cx, reading)?;
+        screen.show(cx, reading).await?;
     }
 }
 

@@ -854,7 +854,9 @@ impl Render for StockStrip {
                                 cx.listener(move |strip, _, _, cx| strip.step(tier, false, cx)),
                             )
                             .on_scroll(cx.listener(move |strip, event: &ScrollEvent, _, cx| {
-                                let delta = event.delta.pixel_delta(px(1.)).y;
+                                let notch = px(1.);
+                                let delta =
+                                    event.delta.pixel_delta(notch, gpui::size(notch, notch)).y;
                                 if delta != px(0.) {
                                     strip.step(tier, delta > px(0.), cx);
                                 }
@@ -923,7 +925,7 @@ impl AnointsWindow {
             .chain(self.strip.surface())
     }
 
-    pub fn open(
+    pub async fn open(
         cx: &mut AsyncApp,
         view: AnointsView,
         client: PhysicalRect,
@@ -936,31 +938,28 @@ impl AnointsWindow {
             OverlayKind::Anoints,
             SurfaceKind::Anoints,
             scale,
-            |font| anoints_rect(client, font),
-            |_| view,
+            move |font| anoints_rect(client, font),
+            move |_| view,
             move |id, &event| on_event(id, event),
-        )?;
-        let strip = opened
-            .handle()
-            .update(cx, |_, _, cx| cx.entity())
-            .and_then(|anoints| {
-                cx.update(|cx| {
-                    open_hidden_overlay(
-                        cx,
-                        WindowTheme::Overlay(OverlayKind::Anoints),
-                        strip_rect(client),
-                        scale,
-                        |_, cx| StockStrip::new(anoints, cx),
-                    )
-                })
-            })
-            .and_then(|strip| {
-                strip.adopt(
-                    cx,
-                    exile_platform::window::WindowMode::Interactive,
-                    Some(SurfaceKind::Anoints),
-                )
-            });
+        )
+        .await?;
+        let strip = async {
+            let anoints = opened.handle().update(cx, |_, _, cx| cx.entity())?;
+            let strip = open_hidden_overlay(
+                cx,
+                WindowTheme::Overlay(OverlayKind::Anoints),
+                strip_rect(client),
+                scale,
+                move |_, cx| StockStrip::new(anoints, cx),
+            )
+            .await?;
+            strip.adopt(
+                cx,
+                exile_platform::window::WindowMode::Interactive,
+                Some(SurfaceKind::Anoints),
+            )
+        }
+        .await;
         let strip = match strip {
             Ok(strip) => strip,
             Err(error) => {
@@ -1087,30 +1086,30 @@ mod tests {
             ]
         }"#;
         let db = Arc::new(AnointDatabase::parse(Game::Poe1, recipes).unwrap());
-        let (view, cx) = app.add_window_view(|_, _| {
+        let (view, mut cx) = app.add_window_view(|_, _| {
             AnointsView::new(Game::Poe1, (db, anoints::LoadStatus::Loaded(3)), vec![])
         });
         cx.simulate_resize(gpui::size(px(780.), px(620.)));
-        view.update(cx, |view, cx| {
+        view.update(&mut cx, |view, cx| {
             let id = view.start_typing(cx).unwrap();
             for key in "aksk".chars() {
                 view.type_key(id, TextKey::Char(key), cx);
             }
             view.type_key(id, TextKey::Enter, cx);
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert!(cx.debug_bounds("anoints-recipe-Ward").is_some());
         let click = |cx: &mut gpui::VisualTestContext, id: &'static str, button| {
             let center = cx.debug_bounds(id).unwrap().center();
             cx.simulate_mouse_down(center, button, Default::default());
             cx.simulate_mouse_up(center, button, Default::default());
-            cx.run_until_parked();
+            cx.run_frame();
         };
-        click(cx, "anoints-rings", MouseButton::Left);
+        click(&mut cx, "anoints-rings", MouseButton::Left);
         assert!(cx.debug_bounds("anoints-recipe-Clear + Clear").is_none());
-        click(cx, "anoints-recipe-Clear + Sepia", MouseButton::Right);
+        click(&mut cx, "anoints-recipe-Clear + Sepia", MouseButton::Right);
         assert!(cx.debug_bounds("anoints-recipe-Clear + Sepia").is_none());
-        click(cx, "anoints-amulets", MouseButton::Left);
+        click(&mut cx, "anoints-amulets", MouseButton::Left);
         assert!(cx.debug_bounds("anoints-recipe-Ward").is_some());
     }
 
@@ -1143,15 +1142,12 @@ mod tests {
             .handle()
             .update(&mut app, |_, _, cx| cx.entity())
             .unwrap();
-        let strip = app
-            .update(|cx| {
-                OverlayWindow::open_test_window(
-                    cx,
-                    WindowTheme::Overlay(OverlayKind::Anoints),
-                    |_, cx| StockStrip::new(anoints, cx),
-                )
-            })
-            .unwrap();
+        let strip = OverlayWindow::open_test_window(
+            &app,
+            WindowTheme::Overlay(OverlayKind::Anoints),
+            |_, cx| StockStrip::new(anoints, cx),
+        )
+        .unwrap();
         let popup = AnointsWindow {
             window,
             strip,
@@ -1163,7 +1159,7 @@ mod tests {
         };
         let mut cx = VisualTestContext::from_window(popup.window.handle().into(), &app);
         cx.simulate_resize(size(px(780.), px(620.)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         for (id, button) in [
             ("anoints-rings", Left),
             ("anoints-keyword-0-off", Left),
@@ -1178,7 +1174,7 @@ mod tests {
                 .center();
             cx.simulate_mouse_down(center, button, Default::default());
             cx.simulate_mouse_up(center, button, Default::default());
-            cx.run_until_parked();
+            cx.run_frame();
         }
 
         let check_results = |cx: &mut VisualTestContext, when: &str| {
@@ -1198,12 +1194,12 @@ mod tests {
         };
         check_results(&mut cx, "창을 닫기 전");
         let (stock, search) = popup.close(&mut app.to_async()).unwrap();
-        let (_, reopened) = app.add_window_view(|_, _| {
+        let (_, mut reopened) = app.add_window_view(|_, _| {
             AnointsView::new(Game::Poe1, (db, anoints::LoadStatus::Loaded(5)), stock)
                 .with_search(search)
         });
-        reopened.run_until_parked();
-        check_results(reopened, "창을 다시 연 뒤");
+        reopened.run_until_parked_with_frame();
+        check_results(&mut reopened, "창을 다시 연 뒤");
     }
 
     #[test]
@@ -1307,18 +1303,15 @@ mod tests {
             Arc::new(AnointDatabase::parse(Game::Poe1, r#"{"amulets":[],"rings":[]}"#).unwrap());
         let anoints = app
             .new(|_| AnointsView::new(Game::Poe1, (db, anoints::LoadStatus::Loaded(0)), vec![1]));
-        let strip = app
-            .update(|cx| {
-                OverlayWindow::open_test_window(
-                    cx,
-                    WindowTheme::Overlay(OverlayKind::Anoints),
-                    |_, cx| StockStrip::new(anoints, cx),
-                )
-            })
-            .unwrap();
+        let strip = OverlayWindow::open_test_window(
+            app,
+            WindowTheme::Overlay(OverlayKind::Anoints),
+            |_, cx| StockStrip::new(anoints, cx),
+        )
+        .unwrap();
         let cx = VisualTestContext::from_window(strip.handle().into(), app);
         cx.simulate_resize(size(px(616.), px(62.)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
 
         let id = gpui::NoopTextSystem
             .font_id(&gpui::font("Georgia"))

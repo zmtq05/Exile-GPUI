@@ -42,7 +42,9 @@ use exile_platform::{
     instance::WakeReceiver,
     window::{self, WindowMode},
 };
-use gpui::{AnyWindowHandle, App, AppContext as _, BackgroundExecutor, Entity, Subscription, Task};
+use gpui::{
+    AnyWindowHandle, AppContext as _, AsyncApp, BackgroundExecutor, Entity, Subscription, Task,
+};
 
 use self::{
     calibration::Calibration, lab::LabState, lifecycle::enqueue_campaign_runs,
@@ -62,7 +64,7 @@ use crate::{
     datapack_update::UpdateProgress,
     dirs::AppDirs,
     omni::{self, MenuState, PasteState, TemplateCache, TemplateRevision, TemplateStore},
-    overlay::{WindowTheme, adopt_overlay, open_hidden_overlay},
+    overlay::{WindowTheme, adopt_overlay, open_hidden_overlay, open_hidden_overlay_with},
     paste::{PasteOutcome, PasteWorker, Win32Backend},
     restart,
     save_queue::{SaveDone, SaveQueue, SaveTracker},
@@ -327,14 +329,13 @@ fn sync_guide_switches(model: &mut SessionModel, guide: &LiveGuideSettings) -> b
     timer_changed || xp_changed
 }
 
-pub(super) fn start(
-    cx: &mut App,
+pub(super) async fn start(
+    cx: &mut AsyncApp,
     dirs: AppDirs,
     startup: Startup,
     restart_section: Option<SettingsSection>,
     wake: Option<WakeReceiver>,
     updates: Option<UpdateProgress<UpdateEvent>>,
-    startup_error: Rc<Cell<Option<anyhow::Error>>>,
 ) -> Result<()> {
     let Startup {
         settings,
@@ -348,12 +349,14 @@ pub(super) fn start(
         stock,
         check_for_update: _,
     } = startup;
-    crate::ui::fonts::install(&settings.ui, cx);
-    cx.set_global(icons);
-    let model = cx.new(|_| SessionModel {
-        session,
-        debug: DebugState::default(),
-        force_redraw: settings.debug.force_redraw,
+    let model = cx.update(|cx| {
+        crate::ui::fonts::install(&settings.ui, cx);
+        cx.set_global(icons);
+        cx.new(|_| SessionModel {
+            session,
+            debug: DebugState::default(),
+            force_redraw: settings.debug.force_redraw,
+        })
     });
     let initial = PhysicalRect {
         x: 0,
@@ -363,56 +366,50 @@ pub(super) fn start(
     };
     let (menu_tx, menu_rx) = async_channel::unbounded();
     let guide_tx = menu_tx.clone();
-    let mut guide_subscription = None;
-    let mut guide_areas = None;
-    let guide = open_hidden_overlay(
+    let guide_model = model.clone();
+    let (guide, (guide_subscription, guide_areas)) = open_hidden_overlay_with(
         cx,
         WindowTheme::Overlay(OverlayKind::Guide),
         initial,
         1.0,
-        |_, cx| {
-            guide_subscription = Some(cx.subscribe(
-                &cx.entity(),
-                move |_, _, event: &GuidePanelEvent, _| {
+        move |_, cx| {
+            let subscription =
+                cx.subscribe(&cx.entity(), move |_, _, event: &GuidePanelEvent, _| {
                     let _ = guide_tx.try_send(MenuInput::Guide(*event));
-                },
-            ));
-            let front = model.clone();
-            let panel = GuidePanel::new(model.clone(), cx)
-                .with_game_in_front(move |cx| front.read(cx).debug.game_foreground);
-            guide_areas = Some(panel.hit_areas());
-            panel
+                });
+            let panel = GuidePanel::new(guide_model.clone(), cx)
+                .with_game_in_front(move |cx| guide_model.read(cx).debug.game_foreground);
+            let areas = panel.hit_areas();
+            (panel, (subscription, areas))
         },
-    )?;
+    )
+    .await?;
     let guide_window = guide.handle().into();
-    let guide_mover = WindowMover::new(guide_areas.expect("가이드 클릭 영역"));
+    let guide_mover = WindowMover::new(guide_areas);
     let debug_tx = menu_tx.clone();
-    let mut debug_subscription = None;
-    let debug = open_hidden_overlay(cx, WindowTheme::Global, initial, 1.0, |_, cx| {
-        debug_subscription = Some(cx.subscribe(
-            &cx.entity(),
-            move |_, _, event: &DebugPanelEvent, _| {
-                let DebugPanelEvent::ContentHeight(height) = *event;
-                let _ = debug_tx.try_send(MenuInput::Overlay(OverlayInput::DebugHeight(height)));
-            },
-        ));
-        DebugPanel::new(model.clone(), cx)
-    })?;
+    let debug_model = model.clone();
+    let (debug, debug_subscription) =
+        open_hidden_overlay_with(cx, WindowTheme::Global, initial, 1.0, move |_, cx| {
+            let subscription =
+                cx.subscribe(&cx.entity(), move |_, _, event: &DebugPanelEvent, _| {
+                    let DebugPanelEvent::ContentHeight(height) = *event;
+                    let _ =
+                        debug_tx.try_send(MenuInput::Overlay(OverlayInput::DebugHeight(height)));
+                });
+            (DebugPanel::new(debug_model, cx), subscription)
+        })
+        .await?;
     let ui_tx = menu_tx.clone();
     let foreground_epoch = Rc::new(omni::ForegroundEpoch::default());
     let ui_epoch = foreground_epoch.clone();
-    let mut menu_entity = None;
-    let menu_panel = open_hidden_overlay(
+    let (menu_panel, menu) = open_hidden_overlay_with(
         cx,
         WindowTheme::Overlay(OverlayKind::Search),
         initial,
         1.0,
-        |_, cx| {
-            menu_entity = Some(cx.entity());
-            SearchMenu::default()
-        },
-    )?;
-    let menu = menu_entity.expect("검색 메뉴 엔티티");
+        |_, cx| (SearchMenu::default(), cx.entity()),
+    )
+    .await?;
     let menu_subscription = cx.subscribe(&menu, move |_, event: &SearchMenuEvent, _| {
         let _ = ui_tx.try_send(MenuInput::Ui {
             event: event.clone(),
@@ -421,12 +418,11 @@ pub(super) fn start(
     });
     let calibrate_tx = menu_tx.clone();
     let calibrate_epoch = foreground_epoch.clone();
-    let mut calibrate_entity = None;
-    let calibrate_panel = open_hidden_overlay(cx, WindowTheme::Global, initial, 1.0, |_, cx| {
-        calibrate_entity = Some(cx.entity());
-        CalibrateView::default()
-    })?;
-    let calibrate = calibrate_entity.expect("보정 화면 엔티티");
+    let (calibrate_panel, calibrate) =
+        open_hidden_overlay_with(cx, WindowTheme::Global, initial, 1.0, |_, cx| {
+            (CalibrateView::default(), cx.entity())
+        })
+        .await?;
     let calibrate_subscription = cx.subscribe(&calibrate, move |_, event: &CalibrateEvent, _| {
         let _ = calibrate_tx.try_send(MenuInput::Overlay(OverlayInput::Calibration(
             calibrate_epoch.current(),
@@ -435,22 +431,23 @@ pub(super) fn start(
     });
     let slots = Rc::new(RefCell::new(SlotOverlay::default()));
     let picker_slots = Rc::clone(&slots);
-    let mut slot_entity = None;
-    let slot_panel = open_hidden_overlay(
+    let picker_model = model.clone();
+    let (slot_panel, slot_view) = open_hidden_overlay_with(
         cx,
         WindowTheme::Overlay(OverlayKind::Guide),
         initial,
         1.0,
-        |_, cx| {
-            slot_entity = Some(cx.entity());
-            GuideSelect::new(model.clone(), cx).with_import_pending(move |session| {
+        move |_, cx| {
+            let view = GuideSelect::new(picker_model, cx).with_import_pending(move |session| {
                 picker_slots
                     .borrow()
                     .pending_guide_import(session)
                     .is_some()
-            })
+            });
+            (view, cx.entity())
         },
-    )?;
+    )
+    .await?;
     let menu_hwnd = menu_panel.hwnd();
     let calibrate_hwnd = calibrate_panel.hwnd();
     let (done_tx, done_rx) = async_channel::unbounded();
@@ -463,55 +460,53 @@ pub(super) fn start(
         )
     });
     let notepad_tx = menu_tx.clone();
-    let mut notepad_subscription = None;
-    let mut notepad_areas = None;
-    let notepad_panel = open_hidden_overlay(
+    let notepad_model = qol.clone();
+    let (notepad_panel, (notepad_subscription, notepad_areas)) = open_hidden_overlay_with(
         cx,
         WindowTheme::Overlay(OverlayKind::Notepad),
         initial,
         1.0,
-        |_, cx| {
-            notepad_subscription = Some(cx.subscribe(
-                &cx.entity(),
-                move |_, _, event: &HandleEvent, _| {
-                    let _ = notepad_tx
-                        .try_send(MenuInput::Overlay(OverlayInput::NotepadHandle(*event)));
-                },
-            ));
-            let view = crate::ui::notepad::PinnedNotepadView::new(qol.clone(), cx);
-            notepad_areas = Some(view.hit_areas());
-            view
+        move |_, cx| {
+            let subscription = cx.subscribe(&cx.entity(), move |_, _, event: &HandleEvent, _| {
+                let _ =
+                    notepad_tx.try_send(MenuInput::Overlay(OverlayInput::NotepadHandle(*event)));
+            });
+            let view = crate::ui::notepad::PinnedNotepadView::new(notepad_model, cx);
+            let areas = view.hit_areas();
+            (view, (subscription, areas))
         },
-    )?;
+    )
+    .await?;
     let notepad_window = notepad_panel.handle().into();
-    let notepad_mover = WindowMover::new(notepad_areas.expect("스티커 메모 클릭 영역"));
+    let notepad_mover = WindowMover::new(notepad_areas);
+    let quick_note_model = qol.clone();
     let quick_note_panel = open_hidden_overlay(
         cx,
         WindowTheme::Overlay(OverlayKind::Notepad),
         initial,
         1.0,
-        |_, cx| crate::ui::notepad::QuickNoteView::new(qol.clone(), cx),
-    )?;
+        move |_, cx| crate::ui::notepad::QuickNoteView::new(quick_note_model, cx),
+    )
+    .await?;
     let notes_tx = menu_tx.clone();
-    let mut notes_entity = None;
-    let mut notes_subscription = None;
-    let notes_panel = open_hidden_overlay(
+    let notes_model = model.clone();
+    let (notes_panel, (pob_notes, notes_subscription)) = open_hidden_overlay_with(
         cx,
         WindowTheme::Overlay(OverlayKind::PobNotes),
         initial,
         1.0,
-        |_, cx| {
-            notes_entity = Some(cx.entity());
-            notes_subscription = Some(cx.subscribe(
-                &cx.entity(),
-                move |_, _, &PobNotesEvent::Size(size), _| {
+        move |_, cx| {
+            let subscription =
+                cx.subscribe(&cx.entity(), move |_, _, &PobNotesEvent::Size(size), _| {
                     let _ = notes_tx.try_send(MenuInput::Overlay(OverlayInput::NotesSize(size)));
-                },
-            ));
-            PobNotesView::new(model.clone(), cx)
+                });
+            (
+                PobNotesView::new(notes_model, cx),
+                (cx.entity(), subscription),
+            )
         },
-    )?;
-    let pob_notes = notes_entity.expect("PoB 노트 엔티티");
+    )
+    .await?;
     use exile_core::input::scene::SurfaceKind;
     let fixed_panels = PanelMap::new(|panel| match panel {
         Panel::Guide => (
@@ -558,7 +553,6 @@ pub(super) fn start(
             feature::QUICK_NOTE,
         ),
     });
-    let slot_view = slot_entity.expect("슬롯 선택 창 엔티티");
     let acquire_tx = menu_tx.clone();
     let acquire_epoch = foreground_epoch.clone();
     let acquire_input: Rc<dyn Fn(u64, AcquireInput)> = Rc::new(move |id, event| {
@@ -593,291 +587,290 @@ pub(super) fn start(
         clipboard_note: Default::default(),
     };
     map.configure(&settings.map_tracker);
-    map.publish(cx, settings.map_tracker.enabled);
-    let observer_campaign_file = campaign_runs_file.clone();
-    let observer_worker = Rc::downgrade(&worker);
-    let observer_epoch = foreground_epoch.clone();
-    let session = &model.read(cx).session;
-    let mut observed_view = session.view_generation();
-    let mut observed_area = session.area_generation();
-    worker.sync_purchase_area(session);
-    let observer = cx.observe(&model, move |model, cx| {
-        model.update(cx, |model, _| {
-            let area = model.session.area_generation();
-            if observed_area != area {
-                observed_area = area;
-                if let Some(worker) = observer_worker.upgrade() {
-                    worker.sync_purchase_area(&model.session);
-                }
-            }
-            let generation = model.session.view_generation();
-            if observed_view != generation {
-                observed_view = generation;
-                observer_epoch.foreground(false);
-                if let Some(worker) = observer_worker.upgrade() {
-                    worker.cancel_view_requests();
-                }
-            }
-            if let Some(queue) = observer_queue.borrow().as_ref() {
-                enqueue_slots(
-                    &mut model.session,
-                    &observer_home,
-                    queue,
-                    &mut observer_tracker.borrow_mut(),
-                    false,
-                );
-                enqueue_campaign_runs(&mut model.session, &observer_campaign_file, queue);
-            }
-            for notice in model.session.take_notices() {
-                let _ = session_notices.try_send(PublishedNotice::capture(notice));
-            }
-        });
-    });
-    let ui_slots = Rc::clone(&slots);
-    let slot_model = model.downgrade();
-    let slot_tx = menu_tx.clone();
-    let slot_notices = notice_tx.clone();
-    let slot_subscription = cx.subscribe(&slot_view, move |_, event: &GuideSelectEvent, cx| {
-        let result = slot_model.update(cx, |model, cx| {
-            apply_guide_select(model, cx, &mut ui_slots.borrow_mut(), event, &slot_tx)
-        });
-        if let Ok(Err(notice)) = result {
-            let _ = slot_notices.try_send(PublishedNotice::capture(notice));
-        }
-    });
-    let StartupFiles {
-        presets,
-        search,
-        templates,
-        watch,
-        copy_files,
-        notices,
-        guide_off_by_error: _,
-    } = files;
-    let startup_notices = notices.into_iter().map(PublishedNotice::capture).collect();
-    let (copy_tx, copy_rx) = async_channel::unbounded();
-    let copy_pump = copy_files.map(|files| CopyPump {
-        tx: copy_tx,
-        task: copy_notice_pump(cx, files, copy_rx, menu_tx.clone()),
-    });
-    if settings.guide.enabled
-        && let Some(CopyPump { tx, .. }) = &copy_pump
-    {
-        let _ = tx.try_send(CopyNoticeInput::Recheck);
-    }
-    let choice_tx = menu_tx.clone();
-    let choice_epoch = foreground_epoch.clone();
-    let on_choice: Rc<dyn Fn(ChoiceClick)> = Rc::new(move |click| {
-        let _ = choice_tx.try_send(MenuInput::NoticeChoice {
-            click,
-            generation: choice_epoch.current(),
-        });
-    });
-    let template_store = Arc::new(TemplateStore::new(dirs.state.clone()));
-    let watch_pump = watch.map(|(watcher, rx)| WatchPump {
-        _watcher: watcher,
-        _task: watch_pump(cx, rx, menu_tx.clone(), Arc::clone(&template_store)),
-    });
-    let presets = cx.new(|_| presets);
-    let presets_changed = Rc::new(Cell::new(false));
-    let changed = presets_changed.clone();
-    let preset_queue = queue.clone();
-    let preset_tx = menu_tx.clone();
-    let preset_observer = cx.observe(&presets, move |presets, cx| {
-        if let Some(queue) = preset_queue.borrow().as_ref() {
-            presets.update(cx, |model, _| model.enqueue_dirty(queue, Instant::now()));
-        }
-        if !changed.replace(true) {
-            let _ = preset_tx.try_send(MenuInput::PresetsChanged);
-        }
-    });
-    let settings_store = cx.new(|_| {
-        SettingsStore::new(
-            saved_settings,
-            dirs.settings_file.clone(),
-            dirs.search_strings_file.clone(),
-            restart::spawn,
-        )
-    });
-    if let Some(updates) = updates {
-        update_pump(
-            cx,
-            updates,
-            &settings_store,
-            notice_tx.clone(),
-            menu_tx.clone(),
-        );
-    }
-    let campaign_model = model.clone();
-    let campaign_settings = cx.observe(&settings_store, move |settings, cx| {
-        let guide = settings.read(cx).live().guide.clone();
-        campaign_model.update(cx, |model, cx| {
-            if sync_guide_switches(model, &guide) {
-                cx.notify();
-            }
-        });
-    });
-    let restart_tx = menu_tx.clone();
-    let restart_subscription = cx.subscribe(&settings_store, move |_, outcome: &ApplyResult, _| {
-        let _ = restart_tx.try_send(MenuInput::Apply(outcome.clone()));
-    });
-    let subscriptions = vec![
-        preset_observer,
-        observer,
-        campaign_settings,
-        restart_subscription,
-        guide_subscription.expect("가이드 높이 구독"),
-        debug_subscription.expect("디버그 높이 구독"),
-        menu_subscription,
-        calibrate_subscription,
-        slot_subscription,
-        notepad_subscription.expect("스티커 메모 손잡이 구독"),
-        notes_subscription.expect("PoB 노트 크기 구독"),
-    ];
-    let tree_tx = menu_tx.clone();
-    let tree = TreeOverlay::new(move |data| {
-        let _ = tree_tx.try_send(MenuInput::TreeLoaded(data));
-    });
-    let now = Instant::now();
-    let app_file = dirs.state.join("app.json");
     let game = app_state.game;
-    let (anoints_stock, anoints_stock_status) = stock;
-    let last_cheatsheet_tab = app_state.saved.value.restored_cheatsheet_tab(game);
-    let lab = LabState::new(&dirs.game_home);
-    let layouts_dir = model
-        .read(cx)
-        .session
-        .pack()
-        .dir
-        .join(exile_core::layouts::DIR);
-    let layout_zones = hold_view::LayoutZones::load(&cx.to_async(), layouts_dir);
-    let build_coordinator = move |hwnds: PanelMap<Hwnd>| Coordinator {
-        pob_notes,
-        _subscriptions: subscriptions,
-        safety: safety::Safety::new(dirs.state.join(exile_core::state::safety::FILE), safety),
-        dirs,
-        app_file,
-        campaign_runs_file,
-        map,
-        map_events: Default::default(),
-        settings,
-        model,
-        presets: PresetState {
-            model: presets,
-            changed: presets_changed,
-        },
-        menu,
-        calibration: Calibration {
-            view: calibrate,
-            hwnd: calibrate_hwnd,
-            settings_handoff: None,
-            settings_context: None,
-            phase: Default::default(),
-            save: None,
-        },
-        menu_hwnd,
-        menu_tx: menu_tx.clone(),
-        inbox: Inbox::new(menu_rx),
-        notices: NoticeChannel {
-            tx: notice_tx,
-            rx: notice_rx,
-            on_choice,
-        },
-        saves: SavePipeline {
-            queue,
-            tracker,
-            done_rx,
-            placement_save: None,
-        },
-        outcomes,
-        acquire_input,
-        foreground_epoch,
-        worker,
-        slots,
-        settings_store,
-        app_state,
-        windows: Windows::new(slot_view.downgrade(), hwnds, initial),
-        search,
-        watch_pump,
-        copy_pump,
-        overlays: TransientOverlays::new(tree),
-        qol: QolState {
-            model: qol,
-            last_cheatsheet_tab,
-            anoints_stock,
-            anoints_stock_status,
-            anoints_stock_failed: false,
-            anoints_search: Default::default(),
-            pending_alarm_notices: Vec::new(),
-        },
-        lab,
-        layout_zones,
-        omni_target: OmniTarget::default(),
-        guide_mover,
-        guide_window,
-        notepad_mover,
-        notepad_window,
-        rune_ninja: crate::rune_ninja::RuneNinjaController::new(move |id| {
-            let _ = menu_tx.try_send(MenuInput::Rune(id, crate::app::RuneInput::RetryCtrl));
-        }),
-        prices: prices::PriceState::default(),
-        stash: stash_ninja::StashState::new(game),
-        menu_state: MenuState::new(game),
-        paste_state: PasteState::default(),
-        attached: None,
-        next_attachment_id: 0,
-        templates: TemplateState {
-            store: template_store,
-            cache: templates,
-            revision: TemplateRevision::default(),
-        },
-        shown: PanelVisibility::default(),
-        settings_door: SettingsDoor::new(),
-        settings_folder_task: Task::ready(()),
-        map_runs_folder_task: Task::ready(()),
-        update_restart: Default::default(),
-        health: AttachmentHealth::default(),
-        schedule: TickSchedule {
-            next_fullscreen_check: Instant::now(),
-            next_search: now,
-            next_check: now,
-            next_stats: now,
-            next_campaign_tick: now,
-        },
-    };
-    cx.spawn(async move |cx| {
-        let tray = Tray::create(game).and_then(|tray| {
+    let hwnds = PanelMap::new(|panel| fixed_panels[panel].0);
+    let (coordinator, startup_notices) = cx.update(|cx| {
+        map.publish(cx, settings.map_tracker.enabled);
+        let observer_campaign_file = campaign_runs_file.clone();
+        let observer_worker = Rc::downgrade(&worker);
+        let observer_epoch = foreground_epoch.clone();
+        let session = &model.read(cx).session;
+        let mut observed_view = session.view_generation();
+        let mut observed_area = session.area_generation();
+        worker.sync_purchase_area(session);
+        let observer = cx.observe(&model, move |model, cx| {
+            model.update(cx, |model, _| {
+                let area = model.session.area_generation();
+                if observed_area != area {
+                    observed_area = area;
+                    if let Some(worker) = observer_worker.upgrade() {
+                        worker.sync_purchase_area(&model.session);
+                    }
+                }
+                let generation = model.session.view_generation();
+                if observed_view != generation {
+                    observed_view = generation;
+                    observer_epoch.foreground(false);
+                    if let Some(worker) = observer_worker.upgrade() {
+                        worker.cancel_view_requests();
+                    }
+                }
+                if let Some(queue) = observer_queue.borrow().as_ref() {
+                    enqueue_slots(
+                        &mut model.session,
+                        &observer_home,
+                        queue,
+                        &mut observer_tracker.borrow_mut(),
+                        false,
+                    );
+                    enqueue_campaign_runs(&mut model.session, &observer_campaign_file, queue);
+                }
+                for notice in model.session.take_notices() {
+                    let _ = session_notices.try_send(PublishedNotice::capture(notice));
+                }
+            });
+        });
+        let ui_slots = Rc::clone(&slots);
+        let slot_model = model.downgrade();
+        let slot_tx = menu_tx.clone();
+        let slot_notices = notice_tx.clone();
+        let slot_subscription = cx.subscribe(&slot_view, move |_, event: &GuideSelectEvent, cx| {
+            let result = slot_model.update(cx, |model, cx| {
+                apply_guide_select(model, cx, &mut ui_slots.borrow_mut(), event, &slot_tx)
+            });
+            if let Ok(Err(notice)) = result {
+                let _ = slot_notices.try_send(PublishedNotice::capture(notice));
+            }
+        });
+        let StartupFiles {
+            presets,
+            search,
+            templates,
+            watch,
+            copy_files,
+            notices,
+            guide_off_by_error: _,
+        } = files;
+        let startup_notices = notices.into_iter().map(PublishedNotice::capture).collect();
+        let (copy_tx, copy_rx) = async_channel::unbounded();
+        let copy_pump = copy_files.map(|files| CopyPump {
+            tx: copy_tx,
+            task: copy_notice_pump(cx, files, copy_rx, menu_tx.clone()),
+        });
+        if settings.guide.enabled
+            && let Some(CopyPump { tx, .. }) = &copy_pump
+        {
+            let _ = tx.try_send(CopyNoticeInput::Recheck);
+        }
+        let choice_tx = menu_tx.clone();
+        let choice_epoch = foreground_epoch.clone();
+        let on_choice: Rc<dyn Fn(ChoiceClick)> = Rc::new(move |click| {
+            let _ = choice_tx.try_send(MenuInput::NoticeChoice {
+                click,
+                generation: choice_epoch.current(),
+            });
+        });
+        let template_store = Arc::new(TemplateStore::new(dirs.state.clone()));
+        let watch_pump = watch.map(|(watcher, rx)| WatchPump {
+            _watcher: watcher,
+            _task: watch_pump(cx, rx, menu_tx.clone(), Arc::clone(&template_store)),
+        });
+        let presets = cx.new(|_| presets);
+        let presets_changed = Rc::new(Cell::new(false));
+        let changed = presets_changed.clone();
+        let preset_queue = queue.clone();
+        let preset_tx = menu_tx.clone();
+        let preset_observer = cx.observe(&presets, move |presets, cx| {
+            if let Some(queue) = preset_queue.borrow().as_ref() {
+                presets.update(cx, |model, _| model.enqueue_dirty(queue, Instant::now()));
+            }
+            if !changed.replace(true) {
+                let _ = preset_tx.try_send(MenuInput::PresetsChanged);
+            }
+        });
+        let settings_store = cx.new(|_| {
+            SettingsStore::new(
+                saved_settings,
+                dirs.settings_file.clone(),
+                dirs.search_strings_file.clone(),
+                restart::spawn,
+            )
+        });
+        if let Some(updates) = updates {
+            update_pump(
+                cx,
+                updates,
+                &settings_store,
+                notice_tx.clone(),
+                menu_tx.clone(),
+            );
+        }
+        let campaign_model = model.clone();
+        let campaign_settings = cx.observe(&settings_store, move |settings, cx| {
+            let guide = settings.read(cx).live().guide.clone();
+            campaign_model.update(cx, |model, cx| {
+                if sync_guide_switches(model, &guide) {
+                    cx.notify();
+                }
+            });
+        });
+        let restart_tx = menu_tx.clone();
+        let restart_subscription =
+            cx.subscribe(&settings_store, move |_, outcome: &ApplyResult, _| {
+                let _ = restart_tx.try_send(MenuInput::Apply(outcome.clone()));
+            });
+        let subscriptions = vec![
+            preset_observer,
+            observer,
+            campaign_settings,
+            restart_subscription,
+            guide_subscription,
+            debug_subscription,
+            menu_subscription,
+            calibrate_subscription,
+            slot_subscription,
+            notepad_subscription,
+            notes_subscription,
+        ];
+        let tree_tx = menu_tx.clone();
+        let tree = TreeOverlay::new(move |data| {
+            let _ = tree_tx.try_send(MenuInput::TreeLoaded(data));
+        });
+        let now = Instant::now();
+        let app_file = dirs.state.join("app.json");
+        let (anoints_stock, anoints_stock_status) = stock;
+        let last_cheatsheet_tab = app_state.saved.value.restored_cheatsheet_tab(game);
+        let lab = LabState::new(&dirs.game_home);
+        let layouts_dir = model
+            .read(cx)
+            .session
+            .pack()
+            .dir
+            .join(exile_core::layouts::DIR);
+        let layout_zones = hold_view::LayoutZones::load(&cx.to_async(), layouts_dir);
+        let coordinator = Coordinator {
+            pob_notes,
+            _subscriptions: subscriptions,
+            safety: safety::Safety::new(dirs.state.join(exile_core::state::safety::FILE), safety),
+            dirs,
+            app_file,
+            campaign_runs_file,
+            map,
+            map_events: Default::default(),
+            settings,
+            model,
+            presets: PresetState {
+                model: presets,
+                changed: presets_changed,
+            },
+            menu,
+            calibration: Calibration {
+                view: calibrate,
+                hwnd: calibrate_hwnd,
+                settings_handoff: None,
+                settings_context: None,
+                phase: Default::default(),
+                save: None,
+            },
+            menu_hwnd,
+            menu_tx: menu_tx.clone(),
+            inbox: Inbox::new(menu_rx),
+            notices: NoticeChannel {
+                tx: notice_tx,
+                rx: notice_rx,
+                on_choice,
+            },
+            saves: SavePipeline {
+                queue,
+                tracker,
+                done_rx,
+                placement_save: None,
+            },
+            outcomes,
+            acquire_input,
+            foreground_epoch,
+            worker,
+            slots,
+            settings_store,
+            app_state,
+            windows: Windows::new(slot_view.downgrade(), hwnds, initial),
+            search,
+            watch_pump,
+            copy_pump,
+            overlays: TransientOverlays::new(tree),
+            qol: QolState {
+                model: qol,
+                last_cheatsheet_tab,
+                anoints_stock,
+                anoints_stock_status,
+                anoints_stock_failed: false,
+                anoints_search: Default::default(),
+                pending_alarm_notices: Vec::new(),
+            },
+            lab,
+            layout_zones,
+            omni_target: OmniTarget::default(),
+            guide_mover,
+            guide_window,
+            notepad_mover,
+            notepad_window,
+            rune_ninja: crate::rune_ninja::RuneNinjaController::new(move |id| {
+                let _ = menu_tx.try_send(MenuInput::Rune(id, crate::app::RuneInput::RetryCtrl));
+            }),
+            prices: prices::PriceState::default(),
+            stash: stash_ninja::StashState::new(game),
+            menu_state: MenuState::new(game),
+            paste_state: PasteState::default(),
+            attached: None,
+            next_attachment_id: 0,
+            templates: TemplateState {
+                store: template_store,
+                cache: templates,
+                revision: TemplateRevision::default(),
+            },
+            shown: PanelVisibility::default(),
+            settings_door: SettingsDoor::new(),
+            settings_folder_task: Task::ready(()),
+            map_runs_folder_task: Task::ready(()),
+            update_restart: Default::default(),
+            health: AttachmentHealth::default(),
+            schedule: TickSchedule {
+                next_fullscreen_check: Instant::now(),
+                next_search: now,
+                next_check: now,
+                next_stats: now,
+                next_campaign_tick: now,
+            },
+        };
+        (coordinator, startup_notices)
+    });
+    let tray = Tray::create(game)
+        .and_then(|tray| {
             for &(hwnd, mode, kind, name) in fixed_panels.values() {
                 adopt_overlay(hwnd, mode, kind).map_err(|error| {
                     error.context(format!("{name} 패널을 초기화하지 못했습니다"))
                 })?;
             }
             Ok(tray)
-        });
-        let tray = match tray {
-            Ok(tray) => tray,
-            Err(error) => {
-                startup_error.set(Some(error));
-                cx.update(|cx| {
-                    guide.close(cx);
-                    debug.close(cx);
-                    menu_panel.close(cx);
-                    calibrate_panel.close(cx);
-                    slot_panel.close(cx);
-                    notepad_panel.close(cx);
-                    notes_panel.close(cx);
-                    quick_note_panel.close(cx);
-                    cx.quit();
-                });
-                return;
-            }
-        };
-        let hwnds = PanelMap::new(|panel| fixed_panels[panel].0);
-        for &hwnd in hwnds.values() {
-            window::place(hwnd, initial);
-        }
-        window::flush_deferred();
-        build_coordinator(hwnds)
+        })
+        .inspect_err(|_| {
+            cx.update(|cx| {
+                guide.close(cx);
+                debug.close(cx);
+                menu_panel.close(cx);
+                calibrate_panel.close(cx);
+                slot_panel.close(cx);
+                notepad_panel.close(cx);
+                notes_panel.close(cx);
+                quick_note_panel.close(cx);
+            });
+        })?;
+    for &(hwnd, ..) in fixed_panels.values() {
+        window::place(hwnd, initial);
+    }
+    window::flush_deferred();
+    cx.spawn(async move |cx| {
+        coordinator
             .run(cx, tray, startup_notices, restart_section, wake)
             .await;
     })

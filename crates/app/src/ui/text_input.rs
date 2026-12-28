@@ -8,12 +8,12 @@ use exile_core::colored_text::ColoredText;
 use exile_platform::clipboard;
 use futures::{channel::oneshot, future::BoxFuture};
 use gpui::{
-    App, AvailableSpace, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, DispatchPhase,
-    Element, ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle,
-    Focusable, Global, GlobalElementId, KeyDownEvent, LayoutId, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ScrollHandle, Size, Style,
-    Subscription, TextRun, TextStyle, UTF16Selection, UnderlineStyle, Window, div, fill, point,
-    prelude::*, px, relative, size,
+    App, AvailableSpace, Bounds, ClipboardItem, ClipboardKind, ContentMask, Context, CursorStyle,
+    DispatchPhase, Element, ElementId, ElementInputHandler, Entity, EntityInputHandler,
+    EventEmitter, FocusHandle, Focusable, Global, GlobalElementId, KeyDownEvent, LayoutId,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
+    ScrollHandle, Size, Style, Subscription, TextRun, TextStyle, UTF16Selection, UnderlineStyle,
+    Window, div, fill, point, prelude::*, px, relative, size,
 };
 
 use super::text_rows::TextRows;
@@ -113,7 +113,7 @@ impl TextInputClipboard {
         let written = if let Some(io) = cx.try_global::<Self>() {
             Some(io.write(text, cx))
         } else {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            cx.write_clipboard(ClipboardKind::Standard, ClipboardItem::new_string(text));
             None
         };
         async move {
@@ -133,7 +133,9 @@ impl TextInputClipboard {
             io.submit(ClipboardJob::Read(result), cx);
             Err((expected, text))
         } else {
-            Ok(cx.read_from_clipboard().and_then(|item| item.text()))
+            Ok(cx
+                .read_clipboard(ClipboardKind::Standard)
+                .and_then(|item| item.text()))
         };
         async move {
             match read {
@@ -679,7 +681,7 @@ impl TextInput {
         // Windows 프로그램끼리 주고받는 줄바꿈은 CRLF다.
         let text = self.text()[selection.clone()].replace('\n', "\r\n");
         let Some(io) = cx.try_global::<TextInputClipboard>() else {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            cx.write_clipboard(ClipboardKind::Standard, ClipboardItem::new_string(text));
             if let Some(text) = copied {
                 let sequence = None;
                 cx.set_global(CopiedText { sequence, text });
@@ -757,7 +759,10 @@ impl TextInput {
 
     fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(io) = cx.try_global::<TextInputClipboard>() else {
-            if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+            if let Some(text) = cx
+                .read_clipboard(ClipboardKind::Standard)
+                .and_then(|item| item.text())
+            {
                 self.insert_pasted(None, &text, cx);
             }
             return;
@@ -1764,7 +1769,7 @@ mod tests {
         assert_eq!(word_boundary_after("   ", 0), 3);
     }
 
-    fn open_input(text: &str) -> (Entity<TextInput>, &'static mut VisualTestContext) {
+    fn open_input(text: &str) -> (Entity<TextInput>, VisualTestContext) {
         let mut app = TestAppContext::single();
         app.update(|cx| {
             cx.set_global(theme::Theme::new(
@@ -1772,10 +1777,7 @@ mod tests {
                 &Default::default(),
             ));
         });
-        let text = text.to_owned();
-        let handle = app.add_window(|_, cx| TextInput::new(text, cx));
-        let input = handle.root(&mut app).unwrap();
-        let cx = VisualTestContext::from_window(*handle, &app).into_mut();
+        let (input, mut cx) = app.add_window_view(|_, cx| TextInput::new(text, cx));
         cx.update(|window, cx| window.focus(&input.focus_handle(cx), cx));
         cx.run_until_parked();
         (input, cx)
@@ -1785,7 +1787,7 @@ mod tests {
     fn composed_text_takes_the_picked_color_and_undo_brings_colors_back() {
         const RED: u32 = 0xFF0000;
         const BLUE: u32 = 0x0000FF;
-        let (input, cx) = open_input("");
+        let (input, mut cx) = open_input("");
         cx.update(|window, cx| {
             input.update(cx, |input, cx| {
                 *input = TextInput::multiline(ColoredText::default(), 4, cx);
@@ -1821,74 +1823,74 @@ mod tests {
 
     #[test]
     fn ctrl_arrow_keys_move_by_words_and_clear_the_selection() {
-        let (input, cx) = open_input("foo bar baz");
+        let (input, mut cx) = open_input("foo bar baz");
         cx.simulate_keystrokes("home ctrl-a ctrl-left");
-        assert_eq!(selection(&input, cx), 8..8);
+        assert_eq!(selection(&input, &cx), 8..8);
         cx.simulate_keystrokes("ctrl-left ctrl-left");
-        assert_eq!(selection(&input, cx), 0..0);
+        assert_eq!(selection(&input, &cx), 0..0);
         cx.simulate_keystrokes("ctrl-right");
-        assert_eq!(selection(&input, cx), 3..3);
+        assert_eq!(selection(&input, &cx), 3..3);
         cx.simulate_keystrokes("ctrl-right ctrl-right");
-        assert_eq!(selection(&input, cx), 11..11);
+        assert_eq!(selection(&input, &cx), 11..11);
     }
 
     #[test]
     fn ctrl_shift_right_extends_a_forward_selection_by_words() {
-        let (input, cx) = open_input("foo bar baz");
+        let (input, mut cx) = open_input("foo bar baz");
         cx.simulate_keystrokes("home ctrl-shift-right");
-        assert_eq!(selection(&input, cx), 0..3);
+        assert_eq!(selection(&input, &cx), 0..3);
         cx.simulate_keystrokes("ctrl-shift-right");
-        assert_eq!(selection(&input, cx), 0..7);
+        assert_eq!(selection(&input, &cx), 0..7);
         cx.simulate_keystrokes("ctrl-shift-left");
-        assert_eq!(selection(&input, cx), 0..4);
+        assert_eq!(selection(&input, &cx), 0..4);
         assert_eq!(
-            &input.read_with(cx, |input, _| input.text().to_owned())[0..4],
+            &input.read_with(&cx, |input, _| input.text().to_owned())[0..4],
             "foo "
         );
     }
 
     #[test]
     fn ctrl_shift_left_extends_and_shrinks_a_reversed_selection() {
-        let (input, cx) = open_input("foo bar baz");
+        let (input, mut cx) = open_input("foo bar baz");
         cx.simulate_keystrokes("ctrl-shift-left");
-        assert_eq!(selection(&input, cx), 8..11);
+        assert_eq!(selection(&input, &cx), 8..11);
         cx.simulate_keystrokes("ctrl-shift-left");
-        assert_eq!(selection(&input, cx), 4..11);
+        assert_eq!(selection(&input, &cx), 4..11);
         cx.simulate_keystrokes("ctrl-shift-right");
-        assert_eq!(selection(&input, cx), 7..11);
+        assert_eq!(selection(&input, &cx), 7..11);
         cx.simulate_keystrokes("ctrl-shift-right");
-        assert_eq!(selection(&input, cx), 11..11);
+        assert_eq!(selection(&input, &cx), 11..11);
         cx.simulate_keystrokes("ctrl-shift-left");
-        assert_eq!(selection(&input, cx), 8..11);
+        assert_eq!(selection(&input, &cx), 8..11);
     }
 
     #[test]
     fn ctrl_shift_left_crosses_the_anchor_of_a_forward_selection() {
-        let (input, cx) = open_input("foo bar baz");
+        let (input, mut cx) = open_input("foo bar baz");
         cx.simulate_keystrokes("home right right right right ctrl-shift-left");
-        assert_eq!(selection(&input, cx), 0..4);
+        assert_eq!(selection(&input, &cx), 0..4);
         cx.simulate_keystrokes("ctrl-shift-right");
-        assert_eq!(selection(&input, cx), 3..4);
+        assert_eq!(selection(&input, &cx), 3..4);
         cx.simulate_keystrokes("ctrl-shift-right");
-        assert_eq!(selection(&input, cx), 4..7);
+        assert_eq!(selection(&input, &cx), 4..7);
     }
 
     #[test]
     fn word_navigation_is_ignored_while_composing() {
-        let (input, cx) = open_input("한글 단어");
-        input.update_in(cx, |input, window, cx| {
+        let (input, mut cx) = open_input("한글 단어");
+        input.update_in(&mut cx, |input, window, cx| {
             input.replace_and_mark_text_in_range(None, "체", None, window, cx);
         });
-        assert!(input.read_with(cx, |input, _| input.is_composing()));
-        let before = selection(&input, cx);
+        assert!(input.read_with(&cx, |input, _| input.is_composing()));
+        let before = selection(&input, &cx);
         cx.simulate_keystrokes("ctrl-left ctrl-shift-left ctrl-right ctrl-shift-right");
-        assert_eq!(selection(&input, cx), before);
-        assert!(input.read_with(cx, |input, _| input.is_composing()));
+        assert_eq!(selection(&input, &cx), before);
+        assert!(input.read_with(&cx, |input, _| input.is_composing()));
 
-        input.update_in(cx, |input, window, cx| {
+        input.update_in(&mut cx, |input, window, cx| {
             input.replace_text_in_range(None, "체", window, cx);
         });
         cx.simulate_keystrokes("ctrl-left");
-        assert_eq!(selection(&input, cx), 7..7);
+        assert_eq!(selection(&input, &cx), 7..7);
     }
 }

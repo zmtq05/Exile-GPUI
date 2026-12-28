@@ -151,7 +151,7 @@ impl OpenItemMenu {
         self.window.surface()
     }
 
-    pub(super) fn open_links(
+    pub(super) async fn open_links(
         cx: &mut AsyncApp,
         menu: ItemMenu,
         current: &Attached,
@@ -177,10 +177,10 @@ impl OpenItemMenu {
             .with_stats(menu.stats)
             .with_mods(mods)
             .with_notes(notes);
-        Self::open(cx, window, choices, current, generation, tx)
+        Self::open(cx, window, choices, current, generation, tx).await
     }
 
-    pub(super) fn open_commands(
+    pub(super) async fn open_commands(
         cx: &mut AsyncApp,
         window: ItemMenuWindow,
         commands: Vec<String>,
@@ -189,10 +189,10 @@ impl OpenItemMenu {
         tx: async_channel::Sender<MenuInput>,
     ) -> Result<Self> {
         let choices = commands.into_iter().map(ItemMenuChoice::Chat).collect();
-        Self::open(cx, window, choices, current, generation, tx)
+        Self::open(cx, window, choices, current, generation, tx).await
     }
 
-    fn open(
+    async fn open(
         cx: &mut AsyncApp,
         mut menu: ItemMenuWindow,
         choices: Vec<ItemMenuChoice>,
@@ -215,7 +215,7 @@ impl OpenItemMenu {
                 let (width, height) = layout.physical_size(font, current.rect.width);
                 cursor_menu_rect(current.rect, cursor, width, height)
             },
-            |_| menu,
+            move |_| menu,
             move |window, event: &ItemMenuEvent| {
                 let input = match *event {
                     ItemMenuEvent::Picked(index) => {
@@ -230,7 +230,8 @@ impl OpenItemMenu {
                 };
                 let _ = tx.try_send(input);
             },
-        )?;
+        )
+        .await?;
         hook.prepare_item_menu(opened.handle().window_id().as_u64());
         Ok(Self {
             window: opened,

@@ -87,12 +87,12 @@ fn active_snapshot() -> MapTrackerSnapshot {
 fn open(
     app: &mut TestAppContext,
     snapshot: MapTrackerSnapshot,
-) -> (Entity<MapTrackerView>, &mut VisualTestContext) {
+) -> (Entity<MapTrackerView>, VisualTestContext) {
     app.update(|cx| cx.set_global(Theme::new(theme::FONT_FAMILY.into(), &Default::default())));
     let (view, cx) =
         app.add_window_view(|_, _| MapTrackerView::new(snapshot).with_game_in_front(|_| true));
     cx.simulate_resize(size(px(432.), px(440.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     (view, cx)
 }
 
@@ -113,10 +113,10 @@ fn align_tracker_deepens_only_the_list_and_footer_to_88_percent() {
                     },
                 ))
             });
-            let (_, cx) = app.add_window_view(|_, _| MapTrackerView::new(active_snapshot()));
+            let (_, mut cx) = app.add_window_view(|_, _| MapTrackerView::new(active_snapshot()));
             cx.simulate_scale_factor_change(1.);
             cx.simulate_resize(size(px(432.), px(440.)));
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
             let list = cx.debug_bounds("map-tracker-runs").unwrap();
             let footer = cx.debug_bounds("map-tracker-actions").unwrap();
             let panel = cx.debug_bounds("map-tracker-panel").unwrap();
@@ -161,14 +161,14 @@ fn align_tracker_hover_keeps_run_visible_and_shows_the_full_note_outside_it() {
     let mut snapshot = active_snapshot();
     let note = "북쪽 제단과 남쪽 제단을 모두 확인한 다음 보스 처치 후 귀환";
     snapshot.recent_runs[0].note = note.into();
-    let (view, cx) = open(&mut app, snapshot);
+    let (view, mut cx) = open(&mut app, snapshot);
     let row = cx.debug_bounds("map-tracker-run-0").unwrap();
     let deaths = cx.debug_bounds("map-deaths:2").unwrap();
     assert!(cx.debug_bounds("map-run-tooltip").is_none());
     cx.simulate_mouse_move(row.center(), None, Modifiers::default());
-    cx.run_until_parked();
-    cx.executor().advance_clock(Duration::from_secs(1));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
+    cx.advance_clock(Duration::from_secs(1));
+    cx.run_until_parked_with_frame();
     let tooltip = cx.debug_bounds("map-run-tooltip").expect("기록 상세");
     assert!(!tooltip.intersects(&row), "{tooltip:?} {row:?}");
     assert_eq!(cx.debug_bounds("map-tracker-run-0").unwrap(), row);
@@ -188,7 +188,7 @@ fn align_tracker_hover_keeps_run_visible_and_shows_the_full_note_outside_it() {
     let copy = cx.debug_bounds("map-tracker-copy").unwrap().center();
     cx.simulate_mouse_move(copy, None, Modifiers::default());
     cx.simulate_click(copy, Modifiers::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(copied.get());
     assert!(cx.debug_bounds("map-run-tooltip").is_none());
 }
@@ -198,15 +198,15 @@ fn align_tracker_maximum_note_tooltip_fits_above_its_row() {
     let mut app = TestAppContext::single();
     let mut snapshot = active_snapshot();
     snapshot.recent_runs[0].note = "가".repeat(exile_core::map_tracker::RUN_NOTE_CHARS);
-    let (_, cx) = open(&mut app, snapshot);
+    let (_, mut cx) = open(&mut app, snapshot);
     cx.simulate_scale_factor_change(1.);
     cx.simulate_resize(size(px(432.), px(440.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let row = cx.debug_bounds("map-tracker-run-0").unwrap();
     cx.simulate_mouse_move(row.center(), None, Modifiers::default());
-    cx.run_until_parked();
-    cx.executor().advance_clock(Duration::from_secs(1));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
+    cx.advance_clock(Duration::from_secs(1));
+    cx.run_until_parked_with_frame();
     let tooltip = cx.debug_bounds("map-run-tooltip").unwrap();
     assert!(
         tooltip.left() >= px(0.) && tooltip.right() <= px(432.),
@@ -243,10 +243,10 @@ fn align_tracker_large_font_scrolls_controls_without_losing_runs_or_finish() {
     snapshot
         .recent_runs
         .resize(20, snapshot.recent_runs[0].clone());
-    let (view, cx) = app.add_window_view(|_, _| MapTrackerView::new(snapshot));
+    let (view, mut cx) = app.add_window_view(|_, _| MapTrackerView::new(snapshot));
     cx.simulate_scale_factor_change(1.);
     cx.simulate_resize(size(px(rect.width as f32), px(rect.height as f32)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let panel = cx.debug_bounds("map-tracker-panel").unwrap();
     let footer = cx.debug_bounds("map-tracker-actions").unwrap();
     let list = cx.debug_bounds("map-tracker-runs").unwrap();
@@ -264,7 +264,7 @@ fn align_tracker_large_font_scrolls_controls_without_losing_runs_or_finish() {
             point(bar.center().x, bar.bottom() - px(1.)),
             Modifiers::default(),
         );
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     }
     let tab = cx.debug_bounds("map-tracker-tab-maps").unwrap();
     let last = cx.debug_bounds("map-tracker-run-19").unwrap();
@@ -293,10 +293,10 @@ fn align_tracker_large_font_scrolls_controls_without_losing_runs_or_finish() {
 #[test]
 fn align_tracker_active_clock_and_finish_fit_a_240px_window() {
     let mut app = TestAppContext::single();
-    let (_, cx) = open(&mut app, active_snapshot());
+    let (_, mut cx) = open(&mut app, active_snapshot());
     cx.simulate_scale_factor_change(1.);
     cx.simulate_resize(size(px(240.), px(440.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let panel = cx.debug_bounds("map-tracker-panel").unwrap();
     let clock = cx.debug_bounds("01:13").unwrap();
     let completed = cx.debug_bounds("완료 2").unwrap();
@@ -327,10 +327,10 @@ fn align_tracker_fits_five_single_line_runs_and_orders_footer_actions() {
     run.mechanics
         .push(exile_core::map_tracker::LeagueMechanic::Bestiary);
     snapshot.recent_runs = vec![run; 8];
-    let (_, cx) = open(&mut app, snapshot);
+    let (_, mut cx) = open(&mut app, snapshot);
     let scale = cx.update(|window, _| window.scale_factor());
     cx.simulate_resize(size(px(432. / scale), px(440. / scale)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let first = cx.debug_bounds("map-tracker-run-0").unwrap();
     let fifth = cx.debug_bounds("map-tracker-run-4").unwrap();
     let footer = cx.debug_bounds("map-tracker-actions").unwrap();
@@ -344,16 +344,16 @@ fn align_tracker_fits_five_single_line_runs_and_orders_footer_actions() {
 #[test]
 fn layout_shift_tracker_tabs_stay_under_the_pointer() {
     let mut app = TestAppContext::single();
-    let (_, cx) = open(&mut app, active_snapshot());
+    let (_, ref mut cx) = open(&mut app, active_snapshot());
     cx.simulate_scale_factor_change(1.);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let tabs = |cx: &mut VisualTestContext| {
         ["map-tracker-tab-recent", "map-tracker-tab-maps"].map(|id| cx.debug_bounds(id).unwrap())
     };
     let before = tabs(cx);
     for i in [1, 0] {
         cx.simulate_click(before[i].center(), Modifiers::default());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert_eq!(cx.debug_bounds("map-tracker-sort-runs").is_some(), i == 1);
         assert_eq!(tabs(cx), before);
     }
@@ -365,7 +365,7 @@ fn layout_shift_tracker_tabs_stay_fixed_as_the_history_gains_a_digit() {
     let mut snapshot = active_snapshot();
     let run = snapshot.recent_runs[0].clone();
     snapshot.recent_runs.resize(9, run.clone());
-    let (view, cx) = open(&mut app, snapshot.clone());
+    let (view, ref mut cx) = open(&mut app, snapshot.clone());
     let tabs = |cx: &mut VisualTestContext| {
         ["map-tracker-tab-recent", "map-tracker-tab-maps"].map(|id| cx.debug_bounds(id).unwrap())
     };
@@ -373,7 +373,7 @@ fn layout_shift_tracker_tabs_stay_fixed_as_the_history_gains_a_digit() {
     assert!(cx.debug_bounds("최근 9/9").is_some());
     snapshot.recent_runs.push(run);
     cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("최근 10/10").is_some());
     assert_eq!(tabs(cx), before);
 }
@@ -382,14 +382,14 @@ fn layout_shift_tracker_tabs_stay_fixed_as_the_history_gains_a_digit() {
 fn layout_shift_tracker_other_filters_stay_in_place_after_finishing() {
     let mut app = TestAppContext::single();
     let mut snapshot = active_snapshot();
-    let (view, cx) = open(&mut app, snapshot.clone());
+    let (view, ref mut cx) = open(&mut app, snapshot.clone());
     let filters = |cx: &mut VisualTestContext| {
         ["map-tracker-deaths-only", "map-tracker-notes-only"].map(|id| cx.debug_bounds(id).unwrap())
     };
     let before = filters(cx);
     snapshot.current = None;
     cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("map-tracker-same-map").is_none());
     assert_eq!(filters(cx), before);
 }
@@ -398,12 +398,12 @@ fn layout_shift_tracker_other_filters_stay_in_place_after_finishing() {
 fn layout_shift_tracker_copy_does_not_move_under_a_finished_map_click() {
     let mut app = TestAppContext::single();
     let mut snapshot = active_snapshot();
-    let (view, cx) = open(&mut app, snapshot.clone());
+    let (view, mut cx) = open(&mut app, snapshot.clone());
     let copy = cx.debug_bounds("map-tracker-copy").unwrap();
     let finish = cx.debug_bounds("map-tracker-finish-current").unwrap();
     snapshot.current = None;
     cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("map-tracker-finish-current").is_none());
     assert_eq!(cx.debug_bounds("map-tracker-copy"), Some(copy));
     assert!(!copy.intersects(&finish));
@@ -413,7 +413,7 @@ fn layout_shift_tracker_copy_does_not_move_under_a_finished_map_click() {
 fn layout_shift_tracker_note_edit_and_clipboard_keep_their_targets() {
     let mut app = TestAppContext::single();
     let mut snapshot = active_snapshot();
-    let (view, cx) = open(&mut app, snapshot.clone());
+    let (view, ref mut cx) = open(&mut app, snapshot.clone());
     let targets = |cx: &mut VisualTestContext| {
         [
             "map-tracker-edit-notes",
@@ -425,7 +425,7 @@ fn layout_shift_tracker_note_edit_and_clipboard_keep_their_targets() {
     let before = targets(cx);
     snapshot.notes.push(MapNote::parse("견본 메모").unwrap());
     cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot.clone(), cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let delete = cx.debug_bounds("map-tracker-clear-notes").unwrap();
     assert_eq!(targets(cx), before);
     cx.simulate_click(delete.center(), Modifiers::default());
@@ -436,7 +436,7 @@ fn layout_shift_tracker_note_edit_and_clipboard_keep_their_targets() {
             view.set_snapshot(snapshot, cx)
         })
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(cx.debug_bounds("map-tracker-restore-notes"), Some(delete));
     assert_eq!(targets(cx), before);
 }
@@ -452,10 +452,10 @@ fn layout_shift_tracker_filters_keep_their_targets_when_counts_shrink() {
             area_id: format!("run-{i}"),
             ..run.clone()
         }));
-        let (_, cx) = open(&mut app, snapshot);
+        let (_, ref mut cx) = open(&mut app, snapshot);
         cx.simulate_scale_factor_change(1.);
         cx.simulate_resize(size(px(width), px(440.)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let targets = |cx: &mut VisualTestContext| {
             [
                 "map-tracker-tab-maps",
@@ -468,11 +468,11 @@ fn layout_shift_tracker_filters_keep_their_targets_when_counts_shrink() {
         };
         let before = targets(cx);
         cx.simulate_click(before[1].center(), Modifiers::default());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert!(cx.debug_bounds("최근 2/12").is_some());
         assert_eq!(targets(cx), before, "width={width}");
         cx.simulate_click(before[1].center(), Modifiers::default());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert!(cx.debug_bounds("최근 12/12").is_some());
         assert_eq!(targets(cx), before);
     }
@@ -481,7 +481,7 @@ fn layout_shift_tracker_filters_keep_their_targets_when_counts_shrink() {
 #[test]
 fn align_tracker_joins_short_tabs_and_keeps_filters_on_the_same_line() {
     let mut app = TestAppContext::single();
-    let (_, cx) = open(&mut app, active_snapshot());
+    let (_, mut cx) = open(&mut app, active_snapshot());
     let recent = cx.debug_bounds("최근 2/2").expect("짧은 최근 탭");
     let maps = cx.debug_bounds("맵별").expect("짧은 맵별 탭");
     let filter = cx.debug_bounds("map-tracker-same-map").unwrap();
@@ -592,7 +592,7 @@ fn panel_geometry_uses_live_font_size_after_shrinking_to_an_empty_rect() {
 fn short_history_fits_content_and_long_history_caps_at_viewport_height() {
     let mut app = TestAppContext::single();
     let mut snapshot = active_snapshot();
-    let (view, cx) = open(&mut app, snapshot.clone());
+    let (view, mut cx) = open(&mut app, snapshot.clone());
     let panel = "map-tracker-panel";
     let short = cx.debug_bounds(panel).unwrap();
     let last = cx.debug_bounds("map-tracker-run-1").unwrap();
@@ -604,7 +604,7 @@ fn short_history_fits_content_and_long_history_caps_at_viewport_height() {
         .recent_runs
         .resize(30, snapshot.recent_runs[0].clone());
     cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(cx.debug_bounds(panel).unwrap().size.height, px(440.));
     assert!(cx.debug_bounds("map-tracker-run-29").unwrap().top() > px(440.));
 }
@@ -628,10 +628,10 @@ fn full_window_shows_four_detailed_runs() {
         ..snapshot.recent_runs[0].clone()
     };
     snapshot.recent_runs = vec![run; 8];
-    let (_, cx) = open(&mut app, snapshot);
+    let (_, mut cx) = open(&mut app, snapshot);
     let scale = cx.update(|window, _| window.scale_factor());
     cx.simulate_resize(size(px(432. / scale), px(440. / scale)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let fourth = cx.debug_bounds("map-tracker-run-3").unwrap();
     let actions = cx.debug_bounds("map-tracker-actions").unwrap();
     assert!(fourth.bottom() <= actions.top());
@@ -643,21 +643,21 @@ fn current_mechanics_are_separate_and_fit_both_history_tabs() {
 
     let mut app = TestAppContext::single();
     let mut snapshot = active_snapshot();
-    let (view, cx) = open(&mut app, snapshot.clone());
+    let (view, mut cx) = open(&mut app, snapshot.clone());
     let scale = cx.update(|window, _| window.scale_factor());
     cx.simulate_resize(size(px(432. / scale), px(440. / scale)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let group = "map-tracker-current-mechanics";
     assert!(cx.debug_bounds(group).is_none());
 
     snapshot.current.as_mut().unwrap().mechanics = LeagueMechanic::ALL.to_vec();
     cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot.clone(), cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     for recent in [true, false] {
         if !recent {
             let tab = cx.debug_bounds("map-tracker-tab-maps").unwrap().center();
             cx.simulate_click(tab, Modifiers::default());
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
         }
         let panel = cx.debug_bounds("map-tracker-panel").unwrap();
         let mechanics = cx.debug_bounds(group).unwrap();
@@ -673,14 +673,14 @@ fn current_mechanics_are_separate_and_fit_both_history_tabs() {
     }
     snapshot.current.as_mut().unwrap().mechanics.clear();
     cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds(group).is_none());
 }
 
 #[test]
 fn renders_both_empty_states() {
     let mut app = TestAppContext::single();
-    let (_, cx) = open(&mut app, empty_snapshot());
+    let (_, mut cx) = open(&mut app, empty_snapshot());
     let scale = cx.update(|window, _| window.scale_factor());
     let summary = cx.debug_bounds("map-tracker-summary").unwrap();
     let runs = cx.debug_bounds("map-tracker-runs").unwrap();
@@ -719,7 +719,7 @@ fn first_map_in_progress_points_to_the_finish_button() {
     let mut app = TestAppContext::single();
     let mut snapshot = active_snapshot();
     snapshot.recent_runs.clear();
-    let (_, cx) = open(&mut app, snapshot);
+    let (_, mut cx) = open(&mut app, snapshot);
     let message = cx.debug_bounds("완료된 맵 기록이 없습니다").unwrap();
     let hint = cx
         .debug_bounds("다음 맵에 들어가거나 ‘현재 맵 완료’를 누르세요")
@@ -735,7 +735,7 @@ fn first_map_in_progress_points_to_the_finish_button() {
 #[test]
 fn renders_current_summary_and_recent_runs_after_snapshot_update() {
     let mut app = TestAppContext::single();
-    let (view, cx) = open(&mut app, empty_snapshot());
+    let (view, mut cx) = open(&mut app, empty_snapshot());
     let notifications = Rc::new(Cell::new(0));
     let observed = Rc::clone(&notifications);
     let _observation =
@@ -743,7 +743,7 @@ fn renders_current_summary_and_recent_runs_after_snapshot_update() {
     assert!(
         cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(active_snapshot(), cx)))
     );
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(notifications.get(), 1);
     assert!(cx.read(|cx| view.read(cx).snapshot() == &active_snapshot()));
 
@@ -788,7 +788,7 @@ fn renders_current_summary_and_recent_runs_after_snapshot_update() {
     let mut waiting = active_snapshot();
     waiting.current.as_mut().unwrap().active = false;
     assert!(cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(waiting, cx))));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(notifications.get(), 2);
     assert!(cx.debug_bounds("대기").is_some());
     assert!(cx.debug_bounds("진행 중").is_none());
@@ -797,7 +797,7 @@ fn renders_current_summary_and_recent_runs_after_snapshot_update() {
 #[test]
 fn clock_sits_left_of_three_session_metrics_above_totals() {
     let mut app = TestAppContext::single();
-    let (_, cx) = open(&mut app, active_snapshot());
+    let (_, mut cx) = open(&mut app, active_snapshot());
     let clock = cx.debug_bounds("map-tracker-current-time").unwrap();
     let mut bottom = clock.top();
     for selector in ["완료 2", "평균 01:05", "시간당"] {
@@ -809,7 +809,7 @@ fn clock_sits_left_of_three_session_metrics_above_totals() {
     assert!(bottom <= cx.debug_bounds("총 2:10").unwrap().top());
     let panel = cx.debug_bounds("map-tracker-panel").unwrap();
     cx.simulate_mouse_move(panel.center(), None, Modifiers::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(cx.debug_bounds("map-tracker-panel").unwrap(), panel);
 }
 
@@ -820,7 +820,7 @@ fn scrollbar_track_clicks_scroll_a_long_run_list() {
     snapshot
         .recent_runs
         .resize(30, snapshot.recent_runs[0].clone());
-    let (_, cx) = open(&mut app, snapshot);
+    let (_, mut cx) = open(&mut app, snapshot);
     let first = "map-tracker-run-0";
     let top = cx.debug_bounds(first).unwrap().origin.y;
     let track = cx.debug_bounds("map-tracker-scrollbar").unwrap();
@@ -830,22 +830,22 @@ fn scrollbar_track_clicks_scroll_a_long_run_list() {
 
     cx.simulate_mouse_down(down, MouseButton::Right, modifiers);
     cx.simulate_mouse_up(down, MouseButton::Right, modifiers);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(cx.debug_bounds(first).unwrap().origin.y, top);
 
     cx.simulate_click(down, modifiers);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds(first).unwrap().origin.y < top);
 
     cx.simulate_click(up, modifiers);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(cx.debug_bounds(first).unwrap().origin.y, top);
 }
 
 #[test]
 fn reset_and_close_emit_only_for_left_clicks() {
     let mut app = TestAppContext::single();
-    let (view, cx) = open(&mut app, empty_snapshot());
+    let (view, mut cx) = open(&mut app, empty_snapshot());
     let events = Rc::new(RefCell::new(Vec::new()));
     let received = Rc::clone(&events);
     let _subscription = cx.update(|_, app| {
@@ -882,9 +882,9 @@ fn reset_and_close_emit_only_for_left_clicks() {
     assert!(events.borrow().is_empty(), "한 번 눌러서는 지우지 않는다");
     cx.simulate_mouse_down(reset.center(), MouseButton::Left, modifiers);
     cx.run_until_parked();
-    cx.executor().advance_clock(Duration::from_millis(500));
+    cx.advance_clock(Duration::from_millis(500));
     cx.simulate_mouse_up(reset.center(), MouseButton::Left, modifiers);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let close_center = cx.debug_bounds("map-tracker-close").unwrap().center();
     cx.simulate_click(close_center, modifiers);
     assert_eq!(
@@ -897,7 +897,7 @@ fn reset_and_close_emit_only_for_left_clicks() {
 fn recording_warning_appears_in_the_footer_and_clears() {
     const STATUS: &str = "게임 로그를 읽지 못해 맵을 기록하지 않습니다";
     let mut app = TestAppContext::single();
-    let (view, cx) = open(&mut app, active_snapshot());
+    let (view, mut cx) = open(&mut app, active_snapshot());
     assert!(cx.debug_bounds("overlay-message").is_none());
     let notifications = Rc::new(Cell::new(0));
     let observed = Rc::clone(&notifications);
@@ -905,7 +905,7 @@ fn recording_warning_appears_in_the_footer_and_clears() {
         cx.update(|_, app| app.observe(&view, move |_, _| observed.set(observed.get() + 1)));
     for status in [Some(STATUS), Some(STATUS), None] {
         cx.update(|_, cx| view.update(cx, |view, cx| view.set_status(status, cx)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let warning = cx.debug_bounds("overlay-message");
         assert_eq!(warning.is_some(), status.is_some());
         let actions = cx.debug_bounds("map-tracker-actions").unwrap();
@@ -949,7 +949,7 @@ fn map_tracker_shows_mechanics_and_notes_and_emits_note_actions() {
             runs_left: Some(2),
         },
     ];
-    let (view, cx) = open(&mut app, snapshot.clone());
+    let (view, mut cx) = open(&mut app, snapshot.clone());
     let events = Rc::new(RefCell::new(Vec::new()));
     let received = Rc::clone(&events);
     let _subscription = cx.update(|_, app| {
@@ -984,7 +984,7 @@ fn map_tracker_shows_mechanics_and_notes_and_emits_note_actions() {
     snapshot.notes.clear();
     snapshot.current = None;
     cx.update(|_, cx| view.update(cx, |view, cx| view.set_snapshot(snapshot, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("map-tracker-notes:메모 없음").is_some());
     assert!(
         cx.debug_bounds("map-tracker-edit-notes").is_some(),
@@ -1008,14 +1008,14 @@ fn summary_and_tabs_distinguish_session_runs_from_cumulative_history() {
         .collect();
     snapshot.history = MapHistoryStats::from_oldest_first(&history_runs);
 
-    let (_, cx) = open(&mut app, snapshot);
+    let (_, mut cx) = open(&mut app, snapshot);
     assert!(cx.debug_bounds("완료 8").is_some());
     assert!(cx.debug_bounds("최근 8/8").is_some());
     assert!(cx.debug_bounds("맵별").is_some());
 
     let tab = cx.debug_bounds("map-tracker-tab-maps").unwrap().center();
     cx.simulate_click(tab, Modifiers::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("누적 4종").is_some());
     assert!(cx.debug_bounds("12판").is_some());
 }

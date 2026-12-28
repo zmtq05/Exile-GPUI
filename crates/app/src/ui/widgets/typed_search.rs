@@ -172,8 +172,8 @@ fn typed_search_keeps_the_caret_visible_for_short_and_long_queries() {
 
     let mut app = TestAppContext::single();
     theme::install_test_theme(&app, theme::FONT_FAMILY, 14);
-    let (view, cx) = app.add_window_view(|_, _| Search(1));
-    cx.run_until_parked();
+    let (view, ref mut cx) = app.add_window_view(|_, _| Search(1));
+    cx.run_until_parked_with_frame();
     let field = cx.debug_bounds("search").unwrap();
     let caret = cx.debug_bounds("search-caret").unwrap();
     assert!(caret.left() > field.left() && caret.right() < field.center().x);
@@ -183,7 +183,7 @@ fn typed_search_keeps_the_caret_visible_for_short_and_long_queries() {
         view.0 = 40;
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let caret = cx.debug_bounds("search-caret").unwrap();
     assert_eq!(cx.debug_bounds("search").unwrap(), field);
     assert!(caret.left() > field.center().x && caret.right() <= field.right() - px(7.));

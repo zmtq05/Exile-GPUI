@@ -1,4 +1,5 @@
 use super::*;
+use gpui::{ClipboardKind, Platform as _};
 
 #[test]
 fn bonuses_modal_tracks_rewards_and_generation_until_slot_changes() {
@@ -40,35 +41,36 @@ fn bonuses_modal_tracks_rewards_and_generation_until_slot_changes() {
         })
     });
     o.click("character-bonus-beira");
-    assert!(o.session.read_with(o.cx, |m, _| {
+    assert!(o.session.read_with(&o.cx, |m, _| {
         m.session.active_state().permanent_bonuses.contains("beira")
     }));
     assert!(o.shows("character-bonuses-count:1/29"));
-    o.session.update(o.cx, |m, cx| {
+    o.session.update(&mut o.cx, |m, cx| {
         let generation = m.session.view_generation();
         m.session.reset_progress(m.session.active_slot()).unwrap();
         assert_ne!(generation, m.session.view_generation());
         cx.notify();
     });
-    o.cx.run_until_parked();
+    o.cx.run_until_parked_with_frame();
     assert!(o.shows("character-bonuses-count:0/29"));
-    o.session.update(o.cx, |m, cx| {
+    o.session.update(&mut o.cx, |m, cx| {
         m.session.add_slot().unwrap();
         cx.notify();
     });
-    o.cx.run_until_parked();
+    o.cx.run_until_parked_with_frame();
     assert!(!o.shows("character-bonuses-modal"));
 }
 
 #[test]
 fn bonuses_modal_survives_blur_and_closes_independently() {
     let mut o = bonuses_window(true);
-    activate_window(o.cx);
-    o.cx.run_until_parked();
+    activate_window(&mut o.cx);
+    o.cx.run_until_parked_with_frame();
     o.cx.deactivate_window();
+    o.cx.run_until_parked_with_frame();
     assert!(o.shows("character-bonuses-modal"));
-    activate_window(o.cx);
-    o.cx.run_until_parked();
+    activate_window(&mut o.cx);
+    o.cx.run_until_parked_with_frame();
     o.cx.simulate_keystrokes("escape");
     assert!(!o.shows("character-bonuses-modal"));
     assert!(o.events.borrow().is_empty());
@@ -81,6 +83,7 @@ fn bonuses_modal_survives_blur_and_closes_independently() {
     let mut bottom = track.center();
     bottom.y = track.bottom() - gpui::px(4.);
     o.cx.simulate_click(bottom, Modifiers::default());
+    o.cx.run_until_parked_with_frame();
     assert!(
         o.cx.debug_bounds("character-bonus-doryani")
             .unwrap()
@@ -101,6 +104,7 @@ fn bonuses_modal_survives_blur_and_closes_independently() {
         origin + gpui::point(gpui::px(5.), gpui::px(5.)),
         Modifiers::default(),
     );
+    o.cx.run_until_parked_with_frame();
     assert!(!o.shows("character-bonuses-modal"));
 }
 
@@ -220,11 +224,11 @@ fn guide_toggles_require_a_matched_left_click_during_composition() {
         });
         let mut expected = initial;
         toggle(&mut expected);
-        input.update_in(opened.cx, |input, window, cx| {
+        input.update_in(&mut opened.cx, |input, window, cx| {
             input.replace_and_mark_text_in_range(None, "명", None, window, cx);
         });
         opened.click(selector);
-        assert!(!input.read_with(opened.cx, |input, _| input.is_composing()));
+        assert!(!input.read_with(&opened.cx, |input, _| input.is_composing()));
         assert_eq!(opened.changes(), [expected], "{selector}");
     }
 }
@@ -243,11 +247,10 @@ fn datapack_auto_restart_is_live_in_advanced_without_an_update() {
     assert!(
         opened
             .settings
-            .read_with(opened.cx, |s, _| s.live().app.datapack_auto_restart)
+            .read_with(&opened.cx, |s, _| s.live().app.datapack_auto_restart)
     );
     for enabled in [false, true] {
         opened.click("settings-datapack-auto-restart");
-        opened.cx.run_until_parked();
         let expected = LiveSettings {
             app: AppSettings {
                 datapack_auto_restart: enabled,
@@ -258,7 +261,7 @@ fn datapack_auto_restart_is_live_in_advanced_without_an_update() {
         assert_eq!(
             opened
                 .settings
-                .read_with(opened.cx, |s, _| s.live().clone()),
+                .read_with(&opened.cx, |s, _| s.live().clone()),
             expected
         );
         assert_eq!(
@@ -367,12 +370,12 @@ fn guide_help_underlines_are_clear_of_their_controls() {
             path.with_file_name("search_strings.toml"),
             |_| Ok(()),
         );
-        let opened = open_configured_for_game(settings, SettingsSection::Guide, game);
+        let mut opened = open_configured_for_game(settings, SettingsSection::Guide, game);
         opened.cx.update(|_, cx| {
             cx.global_mut::<Theme>().font_size = font_size;
             cx.refresh_windows();
         });
-        opened.cx.run_until_parked();
+        opened.cx.run_until_parked_with_frame();
         let mut rows = vec![(
             "settings-help-자동 진행 확인 범위",
             "settings-lookahead_steps-minus",
@@ -398,7 +401,7 @@ fn guide_help_underlines_are_clear_of_their_controls() {
 
 #[test]
 fn stacked_help_label_underline_is_only_as_wide_as_its_text() {
-    let (opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapTracker);
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapTracker);
     let mut bounds = |selector| opened.cx.debug_bounds(selector).unwrap();
     let label = bounds("settings-help-감지할 콘텐츠");
     let chip = bounds("settings-mechanic-harvest:true");
@@ -428,6 +431,7 @@ fn open_help_tooltip_box_holds_every_wrapped_line() {
         opened
             .cx
             .simulate_mouse_move(target, None, Modifiers::default());
+        opened.cx.run_until_parked_with_frame();
         assert!(!opened.shows("settings-hint"));
         advance(&mut opened, 600);
         let hint = opened.cx.debug_bounds("settings-hint").unwrap();
@@ -562,7 +566,7 @@ fn enabling_modules_exposes_conflicts_on_their_hotkey_rows() {
 
 #[test]
 fn settings_sections_have_ordered_labels_and_round_trip_tokens() {
-    let (opened, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
+    let (mut opened, _dir, _) = open_pending(DEFAULT_SETTINGS_TOML);
     let header = [
         "settings-section-general",
         "settings-section-hotkeys",
@@ -625,7 +629,7 @@ fn mixed_button_navigation_preserves_the_character_condition_draft() {
     opened
         .cx
         .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(820.)));
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     opened.click("settings-guide-tab-character");
     let bandit = "character-condition-알리라";
     let nav = opened
@@ -650,6 +654,7 @@ fn mixed_button_navigation_preserves_the_character_condition_draft() {
     assert!(!has_bandit_draft(&mut opened));
     opened.click(bandit);
     opened.cx.simulate_mouse_move(nav, None, modifiers);
+    opened.cx.run_until_parked_with_frame();
     assert!(has_bandit_draft(&mut opened));
 
     for (down, up) in [
@@ -658,10 +663,12 @@ fn mixed_button_navigation_preserves_the_character_condition_draft() {
     ] {
         opened.cx.simulate_mouse_down(nav, down, modifiers);
         opened.cx.simulate_mouse_up(nav, up, modifiers);
+        opened.cx.run_until_parked_with_frame();
         assert!(has_bandit_draft(&mut opened));
         assert!(!opened.shows("settings-game_exe_names"));
     }
     opened.cx.simulate_click(nav, modifiers);
+    opened.cx.run_until_parked_with_frame();
     assert!(opened.shows("settings-game_exe_names"));
     opened.open_section("guide");
     opened.click("settings-guide-tab-general");
@@ -687,7 +694,7 @@ fn gems_modal_read_only_rows_emit_nothing() {
         false,
     );
     o.cx.simulate_resize(gpui::size(gpui::px(850.), gpui::px(820.)));
-    o.cx.run_until_parked();
+    o.cx.run_until_parked_with_frame();
     o.click("settings-guide-tab-character");
     o.click("character-open-gems");
     assert!(o.shows("character-gems-readonly"));
@@ -708,7 +715,7 @@ fn settings_hotkey_closes_after_saving_guide_name_with_enter() {
         "[hotkeys]\ntoggle_settings = 'F2'\n",
         SettingsSection::Guide,
     );
-    activate_window(opened.cx);
+    activate_window(&mut opened.cx);
     opened.cx.run_until_parked();
     assert!(opened.cx.update(|window, _| window.is_window_active()));
 
@@ -731,15 +738,15 @@ fn leaving_a_guide_rename_ends_its_composition() {
     opened.click("settings-guide-tab-character");
     right_click(&mut opened, "character-slot-1");
     opened.click("settings-menu-rename");
-    let input = opened.view.read_with(opened.cx, |view, _| {
+    let input = opened.view.read_with(&opened.cx, |view, _| {
         view.rendered_text_input().unwrap().clone()
     });
-    input.update_in(opened.cx, |input, window, cx| {
+    input.update_in(&mut opened.cx, |input, window, cx| {
         input.replace_and_mark_text_in_range(None, "가", None, window, cx);
     });
     opened.cx.run_until_parked();
-    activate_window(opened.cx);
-    opened.cx.run_until_parked();
+    activate_window(&mut opened.cx);
+    opened.cx.run_until_parked_with_frame();
     let advanced = opened
         .cx
         .debug_bounds("settings-section-advanced")
@@ -749,14 +756,15 @@ fn leaving_a_guide_rename_ends_its_composition() {
         .cx
         .simulate_mouse_down(advanced, MouseButton::Left, Modifiers::default());
     opened.cx.update(|window, cx| window.blur(cx));
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
 
-    assert!(!input.read_with(opened.cx, |input, _| input.is_composing()));
+    assert!(!input.read_with(&opened.cx, |input, _| input.is_composing()));
     opened
         .cx
         .simulate_mouse_up(advanced, MouseButton::Left, Modifiers::default());
+    opened.cx.run_until_parked_with_frame();
     assert!(opened.shows("settings-log_file"));
-    input.read_with(opened.cx, |input, _| assert_eq!(input.text(), "가"));
+    input.read_with(&opened.cx, |input, _| assert_eq!(input.text(), "가"));
     assert!(!opened.shows("character-rename-input"));
 }
 
@@ -765,8 +773,8 @@ fn guide_rename_saves_composition_once_before_done() {
     use exile_app::ui::character_settings::CharacterEvent;
 
     let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
-    activate_window(opened.cx);
-    opened.cx.run_until_parked();
+    activate_window(&mut opened.cx);
+    opened.cx.run_until_parked_with_frame();
     opened.click("settings-guide-tab-character");
     right_click(&mut opened, "character-slot-1");
     let renamed = Rc::new(RefCell::new(Vec::new()));
@@ -779,30 +787,30 @@ fn guide_rename_saves_composition_once_before_done() {
         })
     });
     opened.click("settings-menu-rename");
-    let input = opened.view.read_with(opened.cx, |view, _| {
+    let input = opened.view.read_with(&opened.cx, |view, _| {
         view.rendered_text_input().unwrap().clone()
     });
-    input.update_in(opened.cx, |input, window, cx| {
+    input.update_in(&mut opened.cx, |input, window, cx| {
         assert!(input.focus_handle(cx).is_focused(window));
         input.replace_and_mark_text_in_range(None, "가이", None, window, cx);
     });
     opened.cx.run_until_parked();
     assert_eq!(*renamed.borrow(), [(1, "가이".to_owned())]);
-    input.update_in(opened.cx, |input, window, cx| {
+    input.update_in(&mut opened.cx, |input, window, cx| {
         input.replace_text_in_range(None, "가이", window, cx);
     });
     opened.cx.deactivate_window();
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     assert_eq!(*renamed.borrow(), [(1, "가이".to_owned())]);
-    activate_window(opened.cx);
-    opened.cx.run_until_parked();
-    input.update_in(opened.cx, |input, window, cx| {
+    activate_window(&mut opened.cx);
+    opened.cx.run_until_parked_with_frame();
+    input.update_in(&mut opened.cx, |input, window, cx| {
         assert!(input.focus_handle(cx).is_focused(window));
         input.replace_and_mark_text_in_range(None, "ㄷ", None, window, cx);
     });
     opened.cx.run_until_parked();
     assert_eq!(renamed.borrow().last(), Some(&(1, "가이ㄷ".to_owned())));
-    input.update_in(opened.cx, |input, window, cx| {
+    input.update_in(&mut opened.cx, |input, window, cx| {
         assert!(input.focus_handle(cx).is_focused(window));
         assert!(input.is_composing());
         input.replace_and_mark_text_in_range(None, "드", None, window, cx);
@@ -812,7 +820,7 @@ fn guide_rename_saves_composition_once_before_done() {
     let count = renamed.borrow().len();
     opened.click("character-rename-done");
     assert_eq!(renamed.borrow().len(), count);
-    input.read_with(opened.cx, |input, _| {
+    input.read_with(&opened.cx, |input, _| {
         assert!(!input.is_composing());
         assert_eq!(input.text(), "가이드");
     });
@@ -851,7 +859,7 @@ fn guide_rename_ends_when_another_slot_is_selected() {
     use exile_app::ui::character_settings::CharacterEvent;
 
     let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
-    opened.session.update(opened.cx, |model, cx| {
+    opened.session.update(&mut opened.cx, |model, cx| {
         model.session.rename_slot(1, "First guide").unwrap();
         assert_eq!(model.session.add_slot().unwrap(), 2);
         model.session.rename_slot(2, "Second guide").unwrap();
@@ -894,15 +902,15 @@ fn guide_rename_ends_when_another_slot_is_selected() {
     assert!(opened.shows("character-rename-done"));
     opened.cx.simulate_keystrokes("ctrl-a");
     opened.cx.simulate_input("Edited first guide");
-    let input = opened.view.read_with(opened.cx, |view, _| {
+    let input = opened.view.read_with(&opened.cx, |view, _| {
         view.rendered_text_input().unwrap().clone()
     });
-    input.update_in(opened.cx, |input, window, cx| {
+    input.update_in(&mut opened.cx, |input, window, cx| {
         input.replace_and_mark_text_in_range(None, "끝", None, window, cx);
     });
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     opened.click("character-slot-2");
-    assert!(!input.read_with(opened.cx, |input, _| input.is_composing()));
+    assert!(!input.read_with(&opened.cx, |input, _| input.is_composing()));
     assert!(opened.shows("character-slot-selected-2"));
     assert!(!opened.shows("character-rename-input"));
     opened.click("character-slot-1");
@@ -921,7 +929,7 @@ fn guide_rename_ends_when_another_slot_is_selected() {
 #[test]
 fn guide_rename_is_discarded_when_its_slot_number_is_reused() {
     let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
-    opened.session.update(opened.cx, |model, cx| {
+    opened.session.update(&mut opened.cx, |model, cx| {
         assert_eq!(model.session.add_slot().unwrap(), 2);
         cx.notify();
     });
@@ -931,7 +939,7 @@ fn guide_rename_is_discarded_when_its_slot_number_is_reused() {
     opened.cx.simulate_input("Old draft");
     opened.open_section("advanced");
 
-    opened.session.update(opened.cx, |model, cx| {
+    opened.session.update(&mut opened.cx, |model, cx| {
         let epoch = model.session.slot_epoch(1);
         model.session.delete_slot(1).unwrap();
         assert_eq!(model.session.add_slot().unwrap(), 1);
@@ -963,7 +971,7 @@ fn guide_rename_survives_a_pob_import_into_the_same_slot() {
     let raw = include_str!("../../../../core/tests/fixtures/pob/fixed_build.xml");
     let mut imported = ImportedPob::parse(raw.into(), &pack).unwrap();
     imported.pob.bandit = Bandit::Alira;
-    let token = opened.session.update(opened.cx, |model, _| {
+    let token = opened.session.update(&mut opened.cx, |model, _| {
         assert_ne!(
             model.session.active_state().conditions.bandit,
             imported.pob.bandit
@@ -975,7 +983,7 @@ fn guide_rename_survives_a_pob_import_into_the_same_slot() {
     opened.click("settings-menu-rename");
     opened.cx.simulate_input("Edited guide");
 
-    opened.session.update(opened.cx, |model, cx| {
+    opened.session.update(&mut opened.cx, |model, cx| {
         let epoch = model.session.slot_epoch(1);
         assert!(
             model
@@ -985,7 +993,7 @@ fn guide_rename_survives_a_pob_import_into_the_same_slot() {
         assert_eq!(model.session.slot_epoch(1), epoch);
         cx.notify();
     });
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     assert!(
         opened.shows("character-rename-input"),
         "a PoB import into the same guide must keep the name field open"
@@ -999,7 +1007,7 @@ fn guide_slot_menu_clears_last_occupied_slot_and_disables_clear_when_blank() {
 
     let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
     opened.click("settings-guide-tab-character");
-    activate_window(opened.cx);
+    activate_window(&mut opened.cx);
     let session = opened.session.downgrade();
     let _sub = opened.cx.update(|_, cx| {
         cx.subscribe(&opened.character, move |_, event: &CharacterEvent, cx| {
@@ -1023,14 +1031,14 @@ fn guide_slot_menu_clears_last_occupied_slot_and_disables_clear_when_blank() {
     assert!(opened.shows("settings-menu"));
     close_menu(&mut opened);
 
-    opened.session.update(opened.cx, |model, cx| {
+    opened.session.update(&mut opened.cx, |model, cx| {
         model.session.rename_slot(1, "Synthetic guide").unwrap();
         cx.notify();
     });
     opened
         .cx
         .simulate_resize(gpui::size(gpui::px(780.), gpui::px(820.)));
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     opened.click("character-condition-알리라");
     assert!(opened.shows("character-conditions-cancel"));
     right_click(&mut opened, "character-slot-1");
@@ -1046,7 +1054,7 @@ fn guide_slot_menu_clears_last_occupied_slot_and_disables_clear_when_blank() {
     hold_open_menu(&mut opened, "character-conditions-apply", 499);
     assert!(opened.shows("character-conditions-cancel"));
     hold_open_menu(&mut opened, "character-conditions-apply", 500);
-    let conditions = opened.session.read_with(opened.cx, |model, _| {
+    let conditions = opened.session.read_with(&opened.cx, |model, _| {
         model.session.active_state().conditions
     });
     assert_eq!(
@@ -1072,7 +1080,7 @@ fn guide_slot_menu_cancels_clear_hold_when_background_import_changes_it_to_delet
 
     let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
     opened.click("settings-guide-tab-character");
-    activate_window(opened.cx);
+    activate_window(&mut opened.cx);
     let _sub = opened.cx.update(|_, cx| {
         cx.subscribe(&opened.character, |_, event: &CharacterEvent, _| {
             assert!(!matches!(event, CharacterEvent::Delete(_)));
@@ -1083,13 +1091,13 @@ fn guide_slot_menu_cancels_clear_hold_when_background_import_changes_it_to_delet
         exile_core::datapack::DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap();
     let raw = include_str!("../../../../core/tests/fixtures/pob/fixed_build.xml");
     let imported = ImportedPob::parse(raw.into(), &pack).unwrap();
-    let (token, generation) = opened.session.update(opened.cx, |model, cx| {
+    let (token, generation) = opened.session.update(&mut opened.cx, |model, cx| {
         model.session.rename_slot(1, "Synthetic guide").unwrap();
         let token = model.session.begin_import(ImportTarget::New).unwrap();
         cx.notify();
         (token, model.session.view_generation())
     });
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     right_click(&mut opened, "character-slot-1");
     assert!(opened.shows("settings-menu-delete-hold:비우기"));
     let selector = "settings-menu-delete-hold";
@@ -1098,8 +1106,9 @@ fn guide_slot_menu_cancels_clear_hold_when_background_import_changes_it_to_delet
     opened
         .cx
         .simulate_mouse_down(position, MouseButton::Left, modifiers);
+    opened.cx.run_until_parked_with_frame();
     assert!(opened.shows("settings-menu-delete-fill"));
-    opened.session.update(opened.cx, |model, cx| {
+    opened.session.update(&mut opened.cx, |model, cx| {
         assert!(
             model
                 .session
@@ -1108,7 +1117,7 @@ fn guide_slot_menu_cancels_clear_hold_when_background_import_changes_it_to_delet
         assert_eq!(model.session.view_generation(), generation);
         cx.notify();
     });
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     assert!(!opened.shows("settings-menu-delete-fill"));
     assert!(opened.shows("settings-menu-delete-hold:삭제"));
     advance(&mut opened, 500);
@@ -1116,6 +1125,7 @@ fn guide_slot_menu_cancels_clear_hold_when_background_import_changes_it_to_delet
     opened
         .cx
         .simulate_mouse_up(position, MouseButton::Left, modifiers);
+    opened.cx.run_until_parked_with_frame();
     assert!(opened.shows("settings-menu"));
 }
 
@@ -1131,7 +1141,7 @@ fn guide_tabs_preserve_the_condition_draft_and_gem_filter() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
     let pack =
         exile_core::datapack::DataPack::load(&root.join("datapack-mini"), Game::Poe1).unwrap();
-    opened.session.update(opened.cx, |model, cx| {
+    opened.session.update(&mut opened.cx, |model, cx| {
         let raw = include_str!("../../../../core/tests/fixtures/pob/fixed_build.xml");
         let imported = ImportedPob::parse(raw.into(), &pack).unwrap();
         let token = model.session.begin_import(ImportTarget::Current).unwrap();
@@ -1149,7 +1159,7 @@ fn guide_tabs_preserve_the_condition_draft_and_gem_filter() {
             .unwrap();
         cx.notify();
     });
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
 
     assert!(opened.shows("settings-guide-fade-plus"));
     opened.click("settings-guide-tab-character");
@@ -1191,7 +1201,7 @@ fn guide_tabs_preserve_the_condition_draft_and_gem_filter() {
     opened
         .cx
         .simulate_resize(gpui::size(gpui::px(780.), gpui::px(820.)));
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     opened.click("character-condition-알리라");
     assert!(opened.shows("character-conditions-cancel"));
     opened.click("character-open-gems");
@@ -1213,9 +1223,10 @@ fn guide_tabs_preserve_the_condition_draft_and_gem_filter() {
     assert!(!opened.shows(acquired));
     assert!(opened.shows(missing));
     opened.cx.deactivate_window();
+    opened.cx.run_until_parked_with_frame();
     assert!(opened.shows("character-gems-modal"));
-    activate_window(opened.cx);
-    opened.cx.run_until_parked();
+    activate_window(&mut opened.cx);
+    opened.cx.run_until_parked_with_frame();
     opened.cx.simulate_keystrokes("escape");
     assert!(!opened.shows("character-gems-modal"));
     assert!(opened.events.borrow().is_empty());
@@ -1263,13 +1274,14 @@ fn guide_tabs_preserve_the_condition_draft_and_gem_filter() {
         gpui::point(gpui::px(5.), gpui::px(5.)),
         Modifiers::default(),
     );
+    opened.cx.run_until_parked_with_frame();
     assert!(!opened.shows("character-gems-modal"));
     assert!(opened.shows("character-gems-summary:1/39"));
     opened.click("character-open-gems");
     opened.click("character-gem-filter-true");
     let empty = "character-gems-unacquired-empty";
     assert!(!opened.shows(empty));
-    opened.session.update(opened.cx, |model, cx| {
+    opened.session.update(&mut opened.cx, |model, cx| {
         let missing: Vec<_> = model
             .session
             .active_plan()
@@ -1284,18 +1296,18 @@ fn guide_tabs_preserve_the_condition_draft_and_gem_filter() {
         }
         cx.notify();
     });
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     assert!(opened.cx.debug_bounds(empty).is_some());
     assert!(opened.cx.debug_bounds(missing).is_none());
     opened.click("character-gem-filter-false");
     assert!(opened.shows(acquired));
     assert!(opened.shows(missing));
     assert!(!opened.shows(empty));
-    opened.session.update(opened.cx, |m, cx| {
+    opened.session.update(&mut opened.cx, |m, cx| {
         m.session.add_slot().unwrap();
         cx.notify();
     });
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     assert!(!opened.shows("character-gems-modal"));
     assert!(!opened.shows("character-pob-card"));
     assert!(opened.shows("character-import-pob"));
@@ -1310,7 +1322,7 @@ fn enter_in_the_alarm_time_input_adds_an_unnamed_timer() {
     opened.cx.simulate_input("7");
     assert!(!opened.shows("qol-delete-timer-secs-420"));
     opened.cx.simulate_keystrokes("enter");
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     assert!(opened.shows("qol-delete-timer-secs-420"));
 
     // 같은 시간의 이름 없는 타이머는 다시 넣지 않는다.
@@ -1318,7 +1330,7 @@ fn enter_in_the_alarm_time_input_adds_an_unnamed_timer() {
     opened.cx.simulate_keystrokes("ctrl-a");
     opened.cx.simulate_input("7");
     opened.cx.simulate_keystrokes("enter");
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     assert!(opened.shows("qol-error"));
 }
 
@@ -1331,7 +1343,7 @@ fn closing_with_an_unsubmitted_timer_warns() {
         opened.cx.simulate_input(value);
         // 본문을 다시 클릭하면 경고가 풀리므로 입력란에 포커스를 둔 채 닫기를 요청한다.
         assert!(!opened.cx.simulate_close());
-        opened.cx.run_until_parked();
+        opened.cx.run_until_parked_with_frame();
         assert!(opened.shows("settings-close-warning"), "{field}");
         assert!(opened.events.borrow().is_empty());
 
@@ -1383,7 +1395,7 @@ fn alarm_time_field_previews_what_it_reads() {
         opened.click("qol-timer-time-input");
         opened.cx.simulate_keystrokes("ctrl-a");
         opened.cx.simulate_input(text);
-        opened.cx.run_until_parked();
+        opened.cx.run_until_parked_with_frame();
         assert!(
             opened.shows(format!("qol-timer-time-read:= {label}").leak()),
             "{text}"
@@ -1404,6 +1416,7 @@ fn open_tall(section: SettingsSection) -> (Opened, TempDir) {
     opened
         .cx
         .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(1000.)));
+    opened.cx.run_until_parked_with_frame();
     (opened, dir)
 }
 
@@ -1457,7 +1470,7 @@ fn other_color_opens_a_popup_that_applies_a_hex_value_on_enter() {
     assert_eq!(opened.cx.debug_bounds("qol-body").unwrap(), editor);
     opened.cx.simulate_input("녹색");
     opened.cx.simulate_keystrokes("enter");
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     assert!(opened.shows("qol-color-hex-invalid"));
     let field = opened.cx.debug_bounds("qol-color-hex-invalid").unwrap();
     let help = opened.cx.debug_bounds("qol-color-hex-error").unwrap();
@@ -1467,7 +1480,7 @@ fn other_color_opens_a_popup_that_applies_a_hex_value_on_enter() {
     assert!(!opened.shows("qol-color-hex-error"));
     opened.cx.simulate_input("ff8800");
     opened.cx.simulate_keystrokes("enter");
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     assert!(!opened.shows("qol-color-hex"));
     assert!(opened.shows("qol-body-value:fire res|FF8800:res"));
     assert!(opened.shows("qol-text-color-other-current"));
@@ -1475,7 +1488,7 @@ fn other_color_opens_a_popup_that_applies_a_hex_value_on_enter() {
     opened.click("qol-bg-color-other");
     opened.cx.simulate_input("#102030");
     opened.cx.simulate_keystrokes("enter");
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     assert!(opened.shows("qol-bg-color-saved:102030"));
     assert!(opened.shows("qol-bg-color-other-current"));
     assert!(opened.shows("qol-body-value:fire res|FF8800:res"));
@@ -1581,16 +1594,21 @@ fn copied_colors_come_back_when_pasted_in_a_note() {
     opened.click("qol-text-color-default");
     opened.cx.simulate_input(" res");
     opened.cx.simulate_keystrokes("ctrl-a ctrl-c");
-    let copied = opened.cx.read_from_clipboard().and_then(|item| item.text());
+    let copied = opened
+        .cx
+        .platform()
+        .read_clipboard(ClipboardKind::Standard)
+        .and_then(|item| item.text());
     assert_eq!(copied.as_deref(), Some("fire res"));
 
     opened.cx.simulate_keystrokes("ctrl-end enter ctrl-v");
     assert!(opened.shows("qol-body-value:fire res\nfire res|FF5555:fire|FF5555:fire"));
 
     // 다른 프로그램에서 복사한 글은 친 글자처럼 붙는 자리의 색을 따른다.
-    opened
-        .cx
-        .write_to_clipboard(gpui::ClipboardItem::new_string("cold".into()));
+    opened.cx.platform().write_clipboard(
+        ClipboardKind::Standard,
+        gpui::ClipboardItem::new_string("cold".into()),
+    );
     opened.cx.simulate_keystrokes("ctrl-v");
     assert!(opened.shows("qol-body-value:fire res\nfire rescold|FF5555:fire|FF5555:fire"));
     opened.cx.simulate_keystrokes("ctrl-a ctrl-v");
@@ -1621,32 +1639,32 @@ fn copied_colors_last_only_while_the_clipboard_is_unchanged() {
     opened.cx.simulate_input("ice ");
     opened.click("qol-text-color-FF5555");
     opened.cx.simulate_input("fire");
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
 
     let keys = |cx: &mut VisualTestContext, keys: &'static str| {
         cx.simulate_keystrokes(keys);
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     };
     // 색 없는 글을 복사하면 색 글자 뒤에 붙여도 색이 없다.
     keys(
-        opened.cx,
+        &mut opened.cx,
         "ctrl-home shift-right shift-right shift-right ctrl-c",
     );
-    keys(opened.cx, "ctrl-end ctrl-v");
+    keys(&mut opened.cx, "ctrl-end ctrl-v");
     assert!(opened.shows("qol-body-value:ice fireice|FF5555:fire"));
-    keys(opened.cx, "ctrl-z");
+    keys(&mut opened.cx, "ctrl-z");
 
     keys(
-        opened.cx,
+        &mut opened.cx,
         "ctrl-end shift-left shift-left shift-left shift-left ctrl-c",
     );
-    keys(opened.cx, "ctrl-home ctrl-v");
+    keys(&mut opened.cx, "ctrl-home ctrl-v");
     assert!(opened.shows("qol-body-value:fireice fire|FF5555:fire|FF5555:fire"));
 
     // 다른 프로그램에서 같은 글을 다시 복사하면 메모의 색을 되살리지 않는다.
     board.lock().unwrap().0 += 1;
     opened.cx.simulate_keystrokes("ctrl-home ctrl-v");
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     assert!(opened.shows("qol-body-value:firefireice fire|FF5555:fire|FF5555:fire"));
 }
 
@@ -1671,12 +1689,12 @@ fn renaming_a_slot_takes_the_place_of_its_row() {
     let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Guide);
     opened.click("settings-guide-tab-character");
     // 새 슬롯이 활성 슬롯이 되므로 1번은 고르지 않은 줄이다.
-    opened.session.update(opened.cx, |model, cx| {
+    opened.session.update(&mut opened.cx, |model, cx| {
         model.session.add_slot().unwrap();
         assert_eq!(model.session.active_slot(), 2);
         cx.notify();
     });
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     let character = opened.character.clone();
     for (slot, row) in [(1, "character-slot-1"), (2, "character-slot-2")] {
         let place = opened.cx.debug_bounds(row).unwrap();
@@ -1684,7 +1702,7 @@ fn renaming_a_slot_takes_the_place_of_its_row() {
         opened.cx.update(|window, cx| {
             character.update(cx, |view, cx| view.start_rename(slot, window, cx));
         });
-        opened.cx.run_until_parked();
+        opened.cx.run_until_parked_with_frame();
         let input = opened.cx.debug_bounds("character-rename").unwrap();
         assert!(!opened.shows(row));
         assert_eq!(input.top(), place.top(), "{slot}");
@@ -1747,7 +1765,7 @@ fn help_that_left_the_page_is_in_a_tooltip() {
         opened
             .cx
             .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(2400.)));
-        opened.cx.run_until_parked();
+        opened.cx.run_until_parked_with_frame();
         // 끈 기능의 본문은 포인터를 받지 않으며, 이 기능은 기본이 꺼짐이다.
         if section == SettingsSection::MapEvents {
             opened.click("settings-map_events-enabled");
@@ -1774,7 +1792,6 @@ fn help_that_left_the_page_is_in_a_tooltip() {
 fn the_note_help_stays_away_while_the_note_is_written() {
     let (mut opened, _dir) = open_memo();
     opened.click("qol-body");
-    opened.cx.run_until_parked();
     let mut at = opened.cx.debug_bounds("qol-body").unwrap().center();
     at.x += gpui::px(5.);
     opened
@@ -1791,7 +1808,7 @@ fn quick_note_enter_keycap_fits_the_pin_button_and_pins_the_note() {
         opened
             .cx
             .simulate_resize(gpui::size(gpui::px(width), gpui::px(1000.)));
-        opened.cx.run_until_parked();
+        opened.cx.run_until_parked_with_frame();
         let input = opened.cx.debug_bounds("qol-quick-note-input").unwrap();
         let pin = opened.cx.debug_bounds("qol-show-quick-note").unwrap();
         let key = opened.cx.debug_bounds("keycap:Enter:Enter").unwrap();
@@ -1815,7 +1832,7 @@ fn quick_note_is_shown_with_enter_and_taken_down_again() {
     opened.click("qol-quick-note-input");
     opened.cx.simulate_input("  포탈 열기 ");
     opened.cx.simulate_keystrokes("enter");
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     assert!(opened.shows("qol-quick-note-shown:포탈 열기"));
 
     // 입력칸은 비워지고, 다시 띄우면 새 글로 바뀐다.
@@ -1857,11 +1874,12 @@ fn quick_note_input_and_key_are_inactive_while_the_notepad_is_off() {
     opened
         .cx
         .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(1000.)));
+    opened.cx.run_until_parked_with_frame();
 
     opened.click("qol-quick-note-input");
     opened.cx.simulate_input("포탈 열기");
     opened.cx.simulate_keystrokes("enter");
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     assert!(opened.shows("qol-quick-note-none"));
     opened.click("qol-show-quick-note");
     assert!(opened.shows("qol-quick-note-none"));
@@ -1873,7 +1891,7 @@ fn quick_note_input_and_key_are_inactive_while_the_notepad_is_off() {
     assert!(opened.shows("qol-quick-note-none"));
     opened.click("settings-quick_note-value:(없음)");
     opened.cx.simulate_keystrokes("f7");
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     assert!(opened.shows("settings-quick_note-value:F7"));
 }
 
@@ -1893,7 +1911,7 @@ fn named_alarm_timers_are_saved_updated_and_deleted() {
     opened.cx.simulate_input("00");
     assert!(opened.shows("qol-timer-time-read:= 5분"));
     opened.cx.simulate_keystrokes("enter");
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     assert!(opened.shows("qol-delete-timer-오니"));
 
     opened.click("qol-timer-name-input");
@@ -1934,7 +1952,6 @@ fn memo_edits_tabs_and_blocks_them_while_off() {
     opened.cx.simulate_keystrokes("enter");
     opened.cx.simulate_input("보스");
     right_click(&mut opened, "qol-tab-1");
-    opened.cx.run_until_parked();
     opened.click("settings-menu-pin");
     assert!(opened.shows("qol-tab-1-pinned"));
     opened.click("qol-tab-0");
@@ -1954,7 +1971,6 @@ fn memo_edits_tabs_and_blocks_them_while_off() {
     opened.click("qol-add-tab");
     assert!(!opened.shows("qol-tab-2"));
     right_click(&mut opened, "qol-tab-1");
-    opened.cx.run_until_parked();
     assert!(!opened.shows("settings-menu"));
     assert!(opened.shows("qol-tab-1-pinned"));
     opened.click("qol-text-color-other");
@@ -1970,9 +1986,8 @@ fn memo_edits_tabs_and_blocks_them_while_off() {
     opened.click("qol-body");
     opened.cx.simulate_keystrokes("ctrl-a backspace");
     assert!(opened.shows("qol-body-value:"));
-    activate_window(opened.cx);
+    activate_window(&mut opened.cx);
     right_click(&mut opened, "qol-tab-1");
-    opened.cx.run_until_parked();
     hold_open_menu(&mut opened, "settings-menu-delete-hold", 500);
     assert!(!opened.shows("qol-tab-1"));
 }
@@ -1980,7 +1995,7 @@ fn memo_edits_tabs_and_blocks_them_while_off() {
 #[test]
 fn deleted_timers_leave_an_undo_row_and_defaults_need_a_hold() {
     let (mut opened, _dir) = open_alarm();
-    activate_window(opened.cx);
+    activate_window(&mut opened.cx);
     opened.click("qol-timer-name-input");
     opened.cx.simulate_input("오니");
     opened.click("qol-timer-time-input");
@@ -2117,10 +2132,10 @@ fn essence_tooltip_toggle_is_blocked_while_cheatsheets_are_disabled() {
 fn disabling_rune_prices_preserves_stash_color_draft() {
     let (mut o, _dir, _path) = open_rune_settings();
     let color = settings_edit_input(&mut o, SettingKey::StashNinjaTextColor);
-    color.update(o.cx, |input, cx| input.set_text("ABC", cx));
-    o.cx.run_until_parked();
+    color.update(&mut o.cx, |input, cx| input.set_text("ABC", cx));
+    o.cx.run_until_parked_with_frame();
     o.click("settings-rune_ninja-enabled");
-    assert_eq!(color.read_with(o.cx, |i, _| i.text().to_owned()), "ABC");
+    assert_eq!(color.read_with(&o.cx, |i, _| i.text().to_owned()), "ABC");
     assert!(o.shows("settings-apply-band"));
 }
 
@@ -2129,15 +2144,15 @@ fn rune_ninja_edits_validate_revert_and_save() {
     use SettingKey::*;
     let (mut o, _dir, path) = open_rune_settings();
     let set = |o: &mut Opened, key, text: &str| {
-        settings_edit_input(o, key).update(o.cx, |input, cx| input.set_text(text, cx));
-        o.cx.run_until_parked();
+        settings_edit_input(o, key).update(&mut o.cx, |input, cx| input.set_text(text, cx));
+        o.cx.run_until_parked_with_frame();
     };
     set(&mut o, RuneNinjaAutocorrect, "abc=>def");
     set(&mut o, RuneNinjaColorHigh, "ZZ");
     o.click("settings-revert");
     for key in [RuneNinjaAutocorrect, RuneNinjaColorHigh] {
         let input = settings_edit_input(&mut o, key);
-        assert!(input.read_with(o.cx, |i, _| i.text().is_empty()));
+        assert!(input.read_with(&o.cx, |i, _| i.text().is_empty()));
     }
     for selector in [
         "rune-ocr-en",
@@ -2264,10 +2279,10 @@ fn rune_ninja_calibration_follows_mode_during_composition() {
         .into(),
     );
     let saved = SearchStrings::parse(&path, "").unwrap();
-    o.view.update(o.cx, |view, cx| {
+    o.view.update(&mut o.cx, |view, cx| {
         view.update_search_calibration(&saved, &templates, true, true, Some(&context), cx)
     });
-    o.cx.run_until_parked();
+    o.cx.run_until_parked_with_frame();
     let input = settings_edit_input(&mut o, SettingKey::RuneNinjaColorHigh);
     assert_settings_button_guards(&mut o, "rune-calibrate", &input, |o| {
         assert!(o.events.borrow().is_empty())
@@ -2284,10 +2299,10 @@ fn rune_ninja_calibration_follows_mode_during_composition() {
                 })
             );
         }
-        o.view.update(o.cx, |view, cx| {
+        o.view.update(&mut o.cx, |view, cx| {
             view.set_calibration_test(id.into(), CalibrationTestResult::Found, cx)
         });
-        o.cx.run_until_parked();
+        o.cx.run_until_parked_with_frame();
         assert!(o.shows("search-calibration-test-Found"));
         o.open_section("general");
         o.click("settings-controller_mode");
@@ -2337,16 +2352,16 @@ fn composition_updates_note_title_before_switching_tabs() {
     opened.click("qol-add-tab");
     opened.click("qol-title");
     opened.cx.simulate_keystrokes("ctrl-a");
-    let input = opened.view.read_with(opened.cx, |view, _| {
+    let input = opened.view.read_with(&opened.cx, |view, _| {
         view.rendered_text_input().unwrap().clone()
     });
-    input.update_in(opened.cx, |input, window, cx| {
+    input.update_in(&mut opened.cx, |input, window, cx| {
         input.replace_and_mark_text_in_range(None, "장비", None, window, cx);
     });
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     assert!(opened.shows("qol-tab-title:장비"));
     opened.click("qol-tab-0");
-    assert!(!input.read_with(opened.cx, |input, _| input.is_composing()));
+    assert!(!input.read_with(&opened.cx, |input, _| input.is_composing()));
     opened.click("qol-tab-1");
     assert!(opened.shows("qol-tab-title:장비"));
 }
@@ -2376,7 +2391,7 @@ fn page_messages_calibration_state_leaves_the_rows_in_place() {
         "",
     )
     .unwrap();
-    o.view.update(o.cx, |view, cx| {
+    o.view.update(&mut o.cx, |view, cx| {
         view.update_search_calibration(
             &saved,
             &exile_app::omni::TemplateCache(Default::default()),
@@ -2386,14 +2401,14 @@ fn page_messages_calibration_state_leaves_the_rows_in_place() {
             cx,
         )
     });
-    o.cx.run_until_parked();
+    o.cx.run_until_parked_with_frame();
     assert!(!o.shows("rune-disconnected"));
     assert_eq!(o.cx.debug_bounds("rune-ocr-auto").unwrap(), row);
 }
 
 #[test]
 fn align_detail_hint_has_the_same_gap_as_other_sections() {
-    let (opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapInfo);
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapInfo);
     let home = opened.cx.debug_bounds("settings-page-home").unwrap();
     let hint = opened
         .cx
@@ -2420,7 +2435,7 @@ fn main_switches_sit_at_the_right_end_of_the_title_row() {
         (Alarm, "settings-alarm_enabled"),
         (ChatMacros, "settings-chat_macros-enabled"),
     ] {
-        let (opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, section);
+        let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, section);
         let title = opened.cx.debug_bounds("settings-page-title").unwrap();
         let switch = opened.cx.debug_bounds(switch).unwrap();
         assert!(title.top() < switch.center().y && switch.center().y < title.bottom());
@@ -2444,7 +2459,7 @@ fn sections_stack_in_one_column_even_in_a_wide_window() {
             ["section-title:화면 감지", "section-title:디버그"],
         ),
     ] {
-        let (opened, _dir) = open_tall(section);
+        let (mut opened, _dir) = open_tall(section);
         let [first, second] = rows.map(|row| opened.cx.debug_bounds(row).unwrap());
         assert_eq!(first.left(), second.left());
         assert!(first.bottom() < second.top());
@@ -2457,19 +2472,19 @@ fn guide_slots(names: [&str; 2]) -> Opened {
         SettingsSection::Guide,
     );
     opened.click("settings-guide-tab-character");
-    opened.session.update(opened.cx, |model, cx| {
+    opened.session.update(&mut opened.cx, |model, cx| {
         model.session.track_character(1, names[0]).unwrap();
         let second = model.session.add_slot().unwrap();
         model.session.track_character(second, names[1]).unwrap();
         model.session.select_slot(1).unwrap();
         cx.notify();
     });
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     opened
 }
 
 fn tracked(opened: &mut Opened, slot: u8) -> String {
-    opened.session.read_with(opened.cx, |model, _| {
+    opened.session.read_with(&opened.cx, |model, _| {
         model
             .session
             .slot_state(slot)
@@ -2517,16 +2532,16 @@ fn composing_tracked_character_blocks_restart_and_close_until_discarded() {
     o.click("character-tracked");
     let input = o
         .view
-        .read_with(o.cx, |view, _| view.rendered_text_input().unwrap().clone());
-    input.update_in(o.cx, |input, window, cx| {
+        .read_with(&o.cx, |view, _| view.rendered_text_input().unwrap().clone());
+    input.update_in(&mut o.cx, |input, window, cx| {
         input.replace_and_mark_text_in_range(Some(0..5), "ㄱ", None, window, cx);
     });
-    o.cx.run_until_parked();
+    o.cx.run_until_parked_with_frame();
     assert!(o.shows("settings-apply-disabled"));
     edit_path(&mut o, SettingKey::DatapackDir, "");
     assert!(!o.shows("settings-apply-band"));
     assert!(!o.cx.simulate_close());
-    o.cx.run_until_parked();
+    o.cx.run_until_parked_with_frame();
     assert!(o.shows("settings-close-warning"));
     assert!(o.events.borrow().is_empty());
     assert_eq!(tracked(&mut o, 1), "Alpha");
@@ -2534,14 +2549,14 @@ fn composing_tracked_character_blocks_restart_and_close_until_discarded() {
     assert_eq!(o.events.borrow().as_slice(), [SettingsEvent::Close]);
     // 닫기 요청 뒤에 포커스를 잃어도 버린 이름이 등록되지 않는다.
     o.cx.update(|window, cx| window.blur(cx));
-    o.cx.run_until_parked();
+    o.cx.run_until_parked_with_frame();
     assert_eq!(tracked(&mut o, 1), "Alpha");
 }
 
 #[test]
 fn a_typed_tracked_character_registers_on_enter_or_leaving_and_refuses_a_used_name() {
     let mut o = guide_slots(["Alpha", "Bravo"]);
-    activate_window(o.cx);
+    activate_window(&mut o.cx);
     let type_name = |o: &mut Opened, name: &str| {
         o.click("character-tracked");
         o.cx.simulate_keystrokes("ctrl-a backspace");
@@ -2565,18 +2580,16 @@ fn a_typed_tracked_character_registers_on_enter_or_leaving_and_refuses_a_used_na
 
     // 칸을 떠나면 등록한다.
     o.click("settings-guide-tab-character");
-    o.cx.run_until_parked();
     assert_eq!(tracked(&mut o, 1), "Bravo2");
 
     // 적는 동안 로그가 슬롯을 바꾸면 적던 이름이 새 슬롯에 붙지 않는다.
     type_name(&mut o, "Echo");
-    o.session.update(o.cx, |model, cx| {
+    o.session.update(&mut o.cx, |model, cx| {
         model.session.select_slot(2).unwrap();
         cx.notify();
     });
-    o.cx.run_until_parked();
+    o.cx.run_until_parked_with_frame();
     o.click("settings-guide-tab-character");
-    o.cx.run_until_parked();
     assert_eq!(
         (tracked(&mut o, 1), tracked(&mut o, 2)),
         ("Bravo2".into(), "Bravo".into())
@@ -2589,7 +2602,7 @@ fn a_tracked_character_is_picked_from_the_names_seen_in_level_ups() {
     o.click("character-tracked-list");
     assert!(!o.shows("settings-menu"));
     let level_up = |o: &mut Opened, name: &str| {
-        o.session.update(o.cx, |model, cx| {
+        o.session.update(&mut o.cx, |model, cx| {
             model.session.apply_log(
                 &exile_core::log::LogEvent::LevelUp {
                     character: name.into(),
@@ -2599,7 +2612,7 @@ fn a_tracked_character_is_picked_from_the_names_seen_in_level_ups() {
             );
             cx.notify();
         });
-        o.cx.run_until_parked();
+        o.cx.run_until_parked_with_frame();
     };
     level_up(&mut o, "Charlie");
     level_up(&mut o, "Delta");
@@ -2624,13 +2637,13 @@ fn a_tracked_character_is_picked_from_the_names_seen_in_level_ups() {
 fn a_refused_tracked_character_is_shown_with_the_refused_name_only() {
     let mut o = guide_slots(["Alpha", "Bravo"]);
     let select = |o: &mut Opened, slot| {
-        o.session.update(o.cx, |model, cx| {
+        o.session.update(&mut o.cx, |model, cx| {
             model.session.select_slot(slot).unwrap();
             cx.notify();
         });
-        o.cx.run_until_parked();
+        o.cx.run_until_parked_with_frame();
     };
-    o.session.update(o.cx, |model, _| {
+    o.session.update(&mut o.cx, |model, _| {
         model.session.apply_log(
             &exile_core::log::LogEvent::LevelUp {
                 character: "Bravo".into(),
@@ -2687,7 +2700,7 @@ fn gem_modal_sizes_to_content_with_a_maximum() {
     let mut o = open_with(live("Gulim", 14), dir.path().join("settings.toml"), None);
     o.cx.simulate_scale_factor_change(1.);
     o.cx.simulate_resize(gpui::size(gpui::px(780.), gpui::px(820.)));
-    o.cx.run_until_parked();
+    o.cx.run_until_parked_with_frame();
     o.open_section("guide");
     o.click("settings-guide-tab-character");
 
@@ -2702,7 +2715,7 @@ fn gem_modal_sizes_to_content_with_a_maximum() {
             <Gem gemId="Metadata/Items/Gems/SkillGemFlameWall" nameSpec="Flame Wall" enabled="true"/>
             <Gem gemId="Metadata/Items/Gems/SupportGemAddedLightningDamage" nameSpec="Added Lightning Damage" enabled="true"/>
         </Skill></SkillSet></Skills></PathOfBuilding>"#;
-    o.session.update(o.cx, |model, cx| {
+    o.session.update(&mut o.cx, |model, cx| {
         let imported = exile_app::slots::ImportedPob::parse(two_gems.into(), &pack).unwrap();
         let token = model
             .session
@@ -2715,7 +2728,7 @@ fn gem_modal_sizes_to_content_with_a_maximum() {
         );
         cx.notify();
     });
-    o.cx.run_until_parked();
+    o.cx.run_until_parked_with_frame();
     o.click("character-open-gems");
     let short_modal = o.cx.debug_bounds("character-gems-modal").unwrap();
     let close = o.cx.debug_bounds("character-modal-close").unwrap();
@@ -2732,7 +2745,7 @@ fn gem_modal_sizes_to_content_with_a_maximum() {
 
     // 젬 40줄짜리 PoB: 최대 높이를 넘지 않고 바닥 닫기 단추가 보인다.
     let many_gems = include_str!("../../../../core/tests/fixtures/pob/fixed_build.xml");
-    o.session.update(o.cx, |model, cx| {
+    o.session.update(&mut o.cx, |model, cx| {
         let imported = exile_app::slots::ImportedPob::parse(many_gems.into(), &pack).unwrap();
         let token = model
             .session
@@ -2745,7 +2758,7 @@ fn gem_modal_sizes_to_content_with_a_maximum() {
         );
         cx.notify();
     });
-    o.cx.run_until_parked();
+    o.cx.run_until_parked_with_frame();
     o.click("character-open-gems");
     let tall_modal = o.cx.debug_bounds("character-gems-modal").unwrap();
     let close = o.cx.debug_bounds("character-modal-close").unwrap();
@@ -2793,11 +2806,11 @@ fn level_up_preserves_a_tracked_name_in_progress() {
     o.cx.simulate_input("Draft");
     let input = o
         .view
-        .read_with(o.cx, |view, _| view.rendered_text_input().unwrap().clone());
-    input.update_in(o.cx, |input, window, cx| {
+        .read_with(&o.cx, |view, _| view.rendered_text_input().unwrap().clone());
+    input.update_in(&mut o.cx, |input, window, cx| {
         input.replace_and_mark_text_in_range(None, "ㄱ", None, window, cx);
     });
-    o.session.update(o.cx, |model, cx| {
+    o.session.update(&mut o.cx, |model, cx| {
         model.session.apply_log(
             &exile_core::log::LogEvent::LevelUp {
                 character: "Auto".into(),
@@ -2807,9 +2820,9 @@ fn level_up_preserves_a_tracked_name_in_progress() {
         );
         cx.notify();
     });
-    o.cx.run_until_parked();
+    o.cx.run_until_parked_with_frame();
     assert_eq!(tracked(&mut o, 1), "Auto");
-    input.read_with(o.cx, |input, _| {
+    input.read_with(&o.cx, |input, _| {
         assert_eq!(input.text(), "Draftㄱ");
         assert!(input.is_composing());
     });
@@ -2886,7 +2899,7 @@ fn add_actions_show_the_enter_key_inside_the_button() {
         (SettingsSection::Alarm, "qol-add-timer"),
         (SettingsSection::MapTracker, "settings-map-note-add"),
     ] {
-        let (o, _dir) = open_tall(section);
+        let (mut o, _dir) = open_tall(section);
         let button = o.cx.debug_bounds(button).unwrap();
         let cap = o.cx.debug_bounds("keycap:Enter:Enter").unwrap();
         assert!(button.contains(&cap.center()));

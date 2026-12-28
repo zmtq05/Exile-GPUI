@@ -200,7 +200,7 @@ impl Render for DebugPanel {
 
 #[cfg(test)]
 mod tests {
-    use gpui::{TestAppContext, VisualTestContext};
+    use gpui::TestAppContext;
 
     use super::*;
 
@@ -227,7 +227,7 @@ mod tests {
             debug: Default::default(),
             force_redraw: false,
         });
-        let cx = app.add_empty_window();
+        let mut cx = app.add_empty_window();
         for opacity in [60, 88] {
             let expected = cx.update(|_, cx| {
                 let theme = cx.global_mut::<Theme>();
@@ -283,8 +283,8 @@ mod tests {
     fn column_lefts(rows: Vec<[String; 5]>) -> Vec<gpui::Pixels> {
         let mut app = TestAppContext::single();
         theme::install_test_theme(&app, theme::FONT_FAMILY, 14);
-        let (_, cx): (_, &mut VisualTestContext) = app.add_window_view(|_, _| Blocks(rows));
-        cx.run_until_parked();
+        let (_, mut cx) = app.add_window_view(|_, _| Blocks(rows));
+        cx.run_until_parked_with_frame();
         let value = cx.debug_bounds("debug-value-지역").unwrap().left();
         let columns: Vec<_> = [
             "debug-column-0",

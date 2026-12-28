@@ -412,7 +412,8 @@ impl Theme {
     pub(crate) fn font(&self) -> gpui::Font {
         static TABULAR_DIGITS: std::sync::LazyLock<gpui::FontFeatures> =
             std::sync::LazyLock::new(|| {
-                gpui::FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)]))
+                const TNUM: gpui::FontFeatureTag = gpui::FontFeatureTag::expect_valid(*b"tnum");
+                gpui::FontFeatures::new([(TNUM, 1)])
             });
         let mut font = gpui::font(self.font_family.clone());
         font.features = TABULAR_DIGITS.clone();
@@ -683,7 +684,10 @@ mod tests {
         ] {
             let font = Theme::new(name.into(), &Default::default()).font();
             assert!(
-                font.features.tag_value_list().contains(&("tnum".into(), 1)),
+                font.features
+                    .tag_value_list()
+                    .iter()
+                    .any(|(tag, value)| tag.as_ref() == "tnum" && *value == 1),
                 "{name}"
             );
         }

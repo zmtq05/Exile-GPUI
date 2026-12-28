@@ -423,28 +423,22 @@ mod tests {
     }
 
     fn run_nested_scroll(use_uniform: bool) {
-        use gpui::{ScrollDelta, TestAppContext, VisualTestContext};
+        use gpui::{TestAppContext, VisualTestContext};
         let mut app = TestAppContext::single();
         theme::install_test_theme(&app, theme::FONT_FAMILY, 14);
-        let handle = app.add_window(move |_, _| NestedScroll {
+        let (view, ref mut cx) = app.add_window_view(move |_, _| NestedScroll {
             outer: ScrollHandle::new(),
             inner: ScrollHandle::new(),
             uniform: UniformListScrollHandle::new(),
             use_uniform,
         });
-        let view = handle.root(&mut app).unwrap();
-        let cx = VisualTestContext::from_window(*handle, &app).into_mut();
         cx.simulate_resize(size(px(300.), px(240.)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
 
         let inner_pos = cx.debug_bounds("nested-inner").unwrap().center();
         let wheel = |cx: &mut VisualTestContext, dy: f32| {
-            cx.simulate_event(ScrollEvent {
-                position: inner_pos,
-                delta: ScrollDelta::Pixels(point(px(0.), px(dy))),
-                ..Default::default()
-            });
-            cx.run_until_parked();
+            cx.simulate_scroll(inner_pos, point(px(0.), px(dy)));
+            cx.run_until_parked_with_frame();
             view.read_with(cx, |v, _| {
                 let inner_y = if v.use_uniform {
                     v.uniform.0.borrow().base_handle.offset().y

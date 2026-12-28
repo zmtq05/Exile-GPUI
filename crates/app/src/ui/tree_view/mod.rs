@@ -220,17 +220,17 @@ impl TreeOverlay {
         self.window.is_some()
     }
 
-    pub(crate) fn open(
+    pub(crate) async fn open(
         &mut self,
         cx: &mut AsyncApp,
         model: &Entity<SessionModel>,
         target: &TreeTarget<'_>,
         ticket: u64,
     ) -> Result<Option<PhysicalRect>, UiNotice> {
-        self.request(cx, model, None, target, ticket)
+        self.request(cx, model, None, target, ticket).await
     }
 
-    pub(crate) fn on_level_up(
+    pub(crate) async fn on_level_up(
         &mut self,
         cx: &mut AsyncApp,
         model: &Entity<SessionModel>,
@@ -245,7 +245,9 @@ impl TreeOverlay {
             return Ok(None);
         };
         if self.displayed() {
-            return self.request(cx, model, Some(stage), target, target.hook.ticket());
+            return self
+                .request(cx, model, Some(stage), target, target.hook.ticket())
+                .await;
         }
         // 첫 로드 중이면 기존 열기 요청의 유효 기간을 유지하고 새 단계로 바꾼다.
         let Some(load) = &self.pending else {
@@ -254,14 +256,14 @@ impl TreeOverlay {
         if load.request.generation != target.generation {
             return Ok(None);
         }
-        let result = self.open(cx, model, target, load.request.ticket);
+        let result = self.open(cx, model, target, load.request.ticket).await;
         if result.is_err() {
             self.pending = None;
         }
         result
     }
 
-    fn request(
+    async fn request(
         &mut self,
         cx: &mut AsyncApp,
         model: &Entity<SessionModel>,
@@ -282,7 +284,7 @@ impl TreeOverlay {
         };
         if let Some(data) = self.trees.get(&request.tref.path).cloned() {
             self.pending = None;
-            return self.apply(cx, model, request, data, target);
+            return self.apply(cx, model, request, data, target).await;
         }
         if let Some(load) = &mut self.pending
             && load.request.tref.path == request.tref.path
@@ -304,7 +306,7 @@ impl TreeOverlay {
         Ok(None)
     }
 
-    pub(crate) fn loaded(
+    pub(crate) async fn loaded(
         &mut self,
         cx: &mut AsyncApp,
         model: &Entity<SessionModel>,
@@ -329,12 +331,12 @@ impl TreeOverlay {
             .insert(request.tref.path.clone(), Arc::clone(&data));
         if request.stage.is_none() {
             // 읽는 동안 레벨이 오르면 자동 단계와 필요한 트리 파일이 모두 바뀔 수 있다.
-            return self.open(cx, model, target, request.ticket);
+            return self.open(cx, model, target, request.ticket).await;
         }
-        self.apply(cx, model, request, data, target)
+        self.apply(cx, model, request, data, target).await
     }
 
-    fn apply(
+    async fn apply(
         &mut self,
         cx: &mut AsyncApp,
         model: &Entity<SessionModel>,
@@ -404,7 +406,9 @@ impl TreeOverlay {
                 saved: adjusted.or(target.saved),
                 ..*target
             };
-            self.window = TreeWindow::open(cx, view, &target, ticket).map_err(tree_notice)?;
+            self.window = TreeWindow::open(cx, view, &target, ticket)
+                .await
+                .map_err(tree_notice)?;
             self.raised = self.window.is_some();
             Ok(adjusted.filter(|_| self.raised))
         }
@@ -422,7 +426,7 @@ impl TreeOverlay {
         )
     }
 
-    pub(crate) fn action(
+    pub(crate) async fn action(
         &mut self,
         cx: &mut AsyncApp,
         model: &Entity<SessionModel>,
@@ -458,7 +462,9 @@ impl TreeOverlay {
                     )
                 });
                 if let Some(stage) = stage {
-                    return self.request(cx, model, Some(stage), target, target.hook.ticket());
+                    return self
+                        .request(cx, model, Some(stage), target, target.hook.ticket())
+                        .await;
                 }
                 return Ok(None);
             }

@@ -51,14 +51,14 @@ fn session(notes: &str) -> Session {
     Session::new(Arc::new(pack), guide, bank, &Settings::default()).unwrap()
 }
 
-type Opened<'a> = (
+type Opened = (
     gpui::Entity<PobNotesView>,
-    &'a mut gpui::VisualTestContext,
+    gpui::VisualTestContext,
     Rc<RefCell<Vec<PobNotesEvent>>>,
     gpui::Entity<SessionModel>,
 );
 
-fn open<'a>(app: &'a mut TestAppContext, notes: &str) -> Opened<'a> {
+fn open(app: &mut TestAppContext, notes: &str) -> Opened {
     app.update(|cx| cx.set_global(Theme::new(theme::FONT_FAMILY.into(), &Default::default())));
     let model = app.new(|_| SessionModel {
         session: session(notes),
@@ -75,18 +75,18 @@ fn open<'a>(app: &'a mut TestAppContext, notes: &str) -> Opened<'a> {
         PobNotesView::new(model.clone(), cx)
     });
     cx.simulate_resize(size(px(600.), px(600.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     (view, cx, events, model)
 }
 
 #[test]
 fn unrelated_session_updates_leave_the_notes_view_idle() {
     let mut app = TestAppContext::single();
-    let (view, cx, _, model) = open(&mut app, "Act 2\n노트");
+    let (view, mut cx, _, model) = open(&mut app, "Act 2\n노트");
     let updates = Rc::new(std::cell::Cell::new(0));
     let count = updates.clone();
     let _watch = cx.update(|_, cx| cx.observe(&view, move |_, _| count.set(count.get() + 1)));
-    model.update(cx, |_, cx| cx.notify());
+    model.update(&mut cx, |_, cx| cx.notify());
     cx.run_until_parked();
     assert_eq!(updates.get(), 0);
 }
@@ -96,7 +96,7 @@ fn tab_opens_notes_at_the_current_act_section() {
     let mut app = TestAppContext::single();
     let filler = "line\n".repeat(40);
     let notes = format!("Intro\nAct 1\n{filler}Act 2 - town\ntwo\nAct 3\n{filler}three");
-    let (view, cx, events, _) = open(&mut app, &notes);
+    let (view, mut cx, events, _) = open(&mut app, &notes);
     assert!(matches!(
         events.borrow().last(),
         Some(PobNotesEvent::Size(Some(_)))
@@ -106,10 +106,12 @@ fn tab_opens_notes_at_the_current_act_section() {
 
     let toggle = cx.debug_bounds("pob-notes-toggle").unwrap().center();
     cx.simulate_click(toggle, Modifiers::default());
-    cx.run_until_parked();
-    assert!(view.read_with(cx, |view, _| view.expanded()));
+    cx.run_until_parked_with_frame();
+    assert!(view.read_with(&cx, |view, _| view.expanded()));
     assert!(cx.debug_bounds("pob-notes-panel").is_some());
     assert_ne!(*events.borrow().last().unwrap(), collapsed);
+    // 첫 프레임에서 잰 현재 구역의 위치로 스크롤한다.
+    cx.run_frame();
     let current = cx.debug_bounds("pob-notes-current").unwrap();
     let act_two = cx.debug_bounds("pob-notes-section-2").unwrap();
     assert!(act_two.contains(&current.center()));
@@ -122,7 +124,7 @@ fn tab_opens_notes_at_the_current_act_section() {
 
     let toggle = cx.debug_bounds("pob-notes-toggle").unwrap().center();
     cx.simulate_click(toggle, Modifiers::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("pob-notes-panel").is_none());
     assert_eq!(*events.borrow().last().unwrap(), collapsed);
 }
@@ -130,10 +132,10 @@ fn tab_opens_notes_at_the_current_act_section() {
 #[test]
 fn the_scrollbar_stays_inside_the_panel() {
     let mut app = TestAppContext::single();
-    let (_, cx, ..) = open(&mut app, &"line\n".repeat(80));
+    let (_, mut cx, ..) = open(&mut app, &"line\n".repeat(80));
     let toggle = cx.debug_bounds("pob-notes-toggle").unwrap().center();
     cx.simulate_click(toggle, Modifiers::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let panel = cx.debug_bounds("pob-notes-panel").unwrap();
     let track = cx.debug_bounds("pob-notes-scrollbar").unwrap();
     let section = cx.debug_bounds("pob-notes-section-0").unwrap();
@@ -144,7 +146,7 @@ fn the_scrollbar_stays_inside_the_panel() {
 #[test]
 fn an_empty_slot_does_not_count_as_expanded_notes() {
     let mut app = TestAppContext::single();
-    let (view, cx, _, model) = open(&mut app, "Act 2\n노트");
+    let (view, ref mut cx, _, model) = open(&mut app, "Act 2\n노트");
     let toggle = cx.debug_bounds("pob-notes-toggle").unwrap().center();
     cx.simulate_click(toggle, Modifiers::default());
     cx.run_until_parked();
@@ -168,7 +170,7 @@ fn an_empty_slot_does_not_count_as_expanded_notes() {
 #[test]
 fn a_pob_without_notes_reports_no_panel() {
     let mut app = TestAppContext::single();
-    let (_, cx, events, _) = open(&mut app, "\n  \n");
+    let (_, mut cx, events, _) = open(&mut app, "\n  \n");
     assert!(
         events
             .borrow()

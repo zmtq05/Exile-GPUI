@@ -38,7 +38,8 @@ wildcards = "allow"
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
-allow-git = []
+# gpui_scheduler가 WeakWaker를 쓰기 위해 고정한 async-task 포크.
+allow-git = ["https://github.com/Veykril/async-task"]
 
 [sources.allow-org]
 # GPUI와 그 HTTP 클라이언트는 zed-industries 저장소들에서 커밋으로 고정해 받는다.

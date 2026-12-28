@@ -16,7 +16,7 @@ fn align_window_controls_fit_at_max_font_and_undo_keeps_the_row() {
     for (width, height) in [(1152., 768.), (1366., 768.), (1024., 1080.)] {
         let viewport = size(px(width), px(height));
         opened.cx.simulate_resize(viewport);
-        opened.cx.run_until_parked();
+        opened.cx.run_until_parked_with_frame();
         let [name, smaller, larger, dimmer, brighter, remove] = [
             "settings-help-액트 가이드",
             "settings-window-font-size-minus-guide",
@@ -148,17 +148,14 @@ fn map_notes_card_adds_removes_and_edits_past_run_notes() {
     opened.click("settings-map-note-input");
     opened.cx.simulate_input("2#보스");
     opened.cx.simulate_keystrokes("enter");
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     opened.click("settings-map-note-remove:키락");
-    opened.cx.run_until_parked();
     assert!(!opened.shows("settings-map-run-input"));
     opened.click("settings-map-run-edit-1");
-    opened.cx.run_until_parked();
     opened.click("settings-map-run-input");
     opened.cx.simulate_keystrokes("end");
     opened.cx.simulate_input("!");
     opened.click("settings-map-run-done");
-    opened.cx.run_until_parked();
     assert!(!opened.shows("settings-map-run-input"));
     assert_eq!(
         map_note_events(&opened),
@@ -208,7 +205,7 @@ fn publish_notes(
             .into(),
         })
     });
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
 }
 
 #[test]
@@ -262,7 +259,7 @@ fn read_only_map_notes_keep_the_draft_until_storage_is_writable() {
             ..Default::default()
         })
     });
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     opened.click("settings-map-note-input");
     opened.cx.simulate_input("3#보스");
     opened.cx.simulate_keystrokes("enter");
@@ -294,7 +291,6 @@ fn full_map_notes_keep_new_text_and_accept_run_count_updates() {
     opened.cx.simulate_input("새 메모");
     opened.cx.simulate_keystrokes("enter");
     opened.click("settings-map-note-add");
-    opened.cx.run_until_parked();
     assert!(map_note_events(&opened).is_empty());
 
     publish_notes(&mut opened, notes[1..].to_vec(), Vec::new());
@@ -310,7 +306,6 @@ fn full_map_notes_keep_new_text_and_accept_run_count_updates() {
     opened.click("settings-map-note-input");
     opened.cx.simulate_input("3#메모0");
     opened.click("settings-map-note-add");
-    opened.cx.run_until_parked();
     assert_eq!(
         map_note_events(&opened),
         [
@@ -346,7 +341,7 @@ fn a_new_map_note_blocks_close_until_added_or_cleared() {
     edit_path(&mut opened, SettingKey::DatapackDir, "restart-pack");
     opened.click("settings-map-note-input");
     opened.cx.simulate_input("지도 메모");
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     assert!(opened.shows("settings-apply-disabled"));
     assert!(opened.shows("settings-apply-map-note-dirty"));
     edit_path(&mut opened, SettingKey::DatapackDir, "");
@@ -354,7 +349,6 @@ fn a_new_map_note_blocks_close_until_added_or_cleared() {
     assert!(opened.shows("settings-close-warning"));
     assert!(opened.events.borrow().is_empty());
     opened.click("settings-map-note-add");
-    opened.cx.run_until_parked();
     assert!(!opened.shows("settings-close-warning"));
     assert_eq!(map_note_events(&opened).len(), 1);
     opened.click("settings-map-note-input");
@@ -415,10 +409,10 @@ fn past_run_note_is_saved_as_typed_and_never_blocks_close() {
         "저장할 때 지우는 끝 공백은 바뀐 글이 아니다"
     );
 
-    let input = opened.view.read_with(opened.cx, |view, _| {
+    let input = opened.view.read_with(&opened.cx, |view, _| {
         view.rendered_text_input().unwrap().clone()
     });
-    input.update_in(opened.cx, |input, window, cx| {
+    input.update_in(&mut opened.cx, |input, window, cx| {
         input.replace_and_mark_text_in_range(None, "처치", None, window, cx);
     });
     opened.cx.run_until_parked();
@@ -432,7 +426,7 @@ fn past_run_note_is_saved_as_typed_and_never_blocks_close() {
     );
     opened.click("settings-map-run-edit-0");
     assert_eq!(map_note_events(&opened).len(), 1);
-    assert!(!input.read_with(opened.cx, |input, _| input.is_composing()));
+    assert!(!input.read_with(&opened.cx, |input, _| input.is_composing()));
     opened.click("settings-close");
     assert!(!opened.shows("settings-close-warning"));
     assert_eq!(opened.events.borrow().last(), Some(&SettingsEvent::Close));
@@ -454,7 +448,7 @@ fn full_run_note_rejects_insertion_without_losing_existing_text() {
     opened.click("settings-map-run-input");
     opened.cx.simulate_keystrokes("home x");
     assert!(map_note_events(&opened).is_empty());
-    opened.view.read_with(opened.cx, |view, cx| {
+    opened.view.read_with(&opened.cx, |view, cx| {
         let input = view.rendered_text_input().unwrap().read(cx);
         assert_eq!(input.text(), format!("가{tail}"));
     });
@@ -503,7 +497,6 @@ fn past_run_note_editor_survives_the_run_leaving_the_recent_list() {
     opened.cx.simulate_input("스");
     opened.cx.run_until_parked();
     opened.click("settings-map-run-done");
-    opened.cx.run_until_parked();
     assert!(!opened.shows("settings-map-run-input"));
     assert_eq!(
         map_note_events(&opened).last(),
@@ -522,12 +515,11 @@ fn map_notes_follow_the_running_tracker_not_the_saved_or_draft_settings() {
     opened
         .cx
         .update(|_, cx| cx.set_global(exile_app::ui::map_tracker::MapDisplay::default()));
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     opened.click("settings-map-note-input");
     opened.cx.simulate_input("보스");
     opened.cx.simulate_keystrokes("enter");
     opened.click("settings-map-note-add");
-    opened.cx.run_until_parked();
     assert!(
         !opened
             .events
@@ -560,7 +552,7 @@ fn map_recall_mode_appears_with_its_key_and_saves() {
     assert!(!opened.shows("settings-recall-hold:true"));
     opened.click("settings-map_info_recall");
     opened.cx.simulate_keystrokes("f2");
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     assert!(opened.shows("settings-recall-hold:true"));
     let row = opened.cx.debug_bounds("settings-map_info_recall").unwrap();
     opened.click("settings-recall-toggle:false");
@@ -648,13 +640,13 @@ fn disabling_map_info_restores_last_valid_threshold_and_saves_it() {
         open_pending_on("[map_info]\nmin_quantity = 60\n", SettingsSection::MapInfo);
     let input = settings_edit_input(&mut opened, SettingKey::MapInfoMinQuantity);
     for value in ["72", "1000", ""] {
-        input.update(opened.cx, |input, cx| input.set_text(value, cx));
-        opened.cx.run_until_parked();
+        input.update(&mut opened.cx, |input, cx| input.set_text(value, cx));
+        opened.cx.run_until_parked_with_frame();
     }
     assert!(opened.shows("settings-apply-band"));
     opened.click("settings-map_info-enabled");
     assert_eq!(
-        input.read_with(opened.cx, |input, _| input.text().to_owned()),
+        input.read_with(&opened.cx, |input, _| input.text().to_owned()),
         "72"
     );
     let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
@@ -670,13 +662,13 @@ fn disabling_map_events_restores_last_valid_notice_time_and_saves_it() {
     );
     let input = settings_edit_input(&mut opened, SettingKey::MapEventNoticeSecs);
     for value in ["8", "11", ""] {
-        input.update(opened.cx, |input, cx| input.set_text(value, cx));
-        opened.cx.run_until_parked();
+        input.update(&mut opened.cx, |input, cx| input.set_text(value, cx));
+        opened.cx.run_until_parked_with_frame();
     }
     assert!(opened.shows("settings-apply-band"));
     opened.click("settings-map_events-enabled");
     assert_eq!(
-        input.read_with(opened.cx, |input, _| input.text().to_owned()),
+        input.read_with(&opened.cx, |input, _| input.text().to_owned()),
         "8"
     );
     let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
@@ -707,8 +699,8 @@ fn map_info_threshold_error_sits_beside_its_own_input() {
             open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapInfo);
         let below = opened.cx.debug_bounds("section-title:모드 위험도").unwrap();
         settings_edit_input(&mut opened, key)
-            .update(opened.cx, |input, cx| input.set_text("1000", cx));
-        opened.cx.run_until_parked();
+            .update(&mut opened.cx, |input, cx| input.set_text("1000", cx));
+        opened.cx.run_until_parked_with_frame();
 
         let input = opened.cx.debug_bounds(field).unwrap();
         let error = opened.cx.debug_bounds(error).unwrap();
@@ -727,7 +719,6 @@ fn a_zero_threshold_reads_as_off_until_it_is_edited() {
     let off = "settings-min_rarity-off";
     assert!(opened.shows("settings-min_quantity-off"));
     opened.click(off);
-    opened.cx.run_until_parked();
     assert!(
         !opened.shows(off),
         "the input shows its number while it is edited"
@@ -751,7 +742,7 @@ fn map_shortcut_and_thresholds_precede_danger_and_the_page_scrolls_as_one() {
         gpui::px(height as f32 / scale),
     );
     opened.cx.simulate_resize(size);
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
 
     let visible = exile_core::map_info::rules(Game::Poe1)
         .iter()
@@ -779,13 +770,13 @@ fn map_shortcut_and_thresholds_precede_danger_and_the_page_scrolls_as_one() {
         delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-60.))),
         ..Default::default()
     });
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     assert_eq!(tops(&mut opened), before.map(|top| top - gpui::px(60.)));
 }
 
 #[test]
 fn align_map_threshold_off_uses_the_same_surface_as_the_stepper() {
-    let (opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapInfo);
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapInfo);
     let off = opened.cx.debug_bounds("settings-min_quantity-off").unwrap();
     opened.cx.update(|window, cx| {
         let off = off.scale(window.scale_factor());
@@ -831,18 +822,18 @@ fn map_info_threshold_steppers_stack_and_save() {
     }
     assert_eq!(
         settings_edit_input(&mut opened, SettingKey::MapInfoMinQuantity)
-            .read_with(opened.cx, |input, _| input.text().to_owned()),
+            .read_with(&opened.cx, |input, _| input.text().to_owned()),
         "999"
     );
     assert!(opened.shows("settings-min_quantity-plus-disabled"));
     settings_edit_input(&mut opened, SettingKey::MapInfoMinPackSize)
-        .update(opened.cx, |input, cx| input.set_text("37", cx));
-    opened.cx.run_until_parked();
+        .update(&mut opened.cx, |input, cx| input.set_text("37", cx));
+    opened.cx.run_until_parked_with_frame();
     opened.click("settings-min_pack_size-plus");
     opened.click("settings-min_rarity-minus");
     assert_eq!(
         settings_edit_input(&mut opened, SettingKey::MapInfoMinRarity)
-            .read_with(opened.cx, |input, _| input.text().to_owned()),
+            .read_with(&opened.cx, |input, _| input.text().to_owned()),
         "0"
     );
     opened.click("settings-min_rarity-plus");
@@ -952,7 +943,7 @@ fn layout_shift_map_search_stays_fixed_when_override_count_gains_a_digit() {
     opened
         .cx
         .simulate_resize(gpui::size(gpui::px(780.), gpui::px(1000.)));
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     for chip in [
         MAP_MOD_PHYS,
         MAP_MOD_ELE,
@@ -1011,19 +1002,16 @@ fn map_mod_chips_cycle_independently_of_settings() {
     opened.click(REFLECT);
     assert!(opened.shows(REFLECT_IGNORED));
     right_click(&mut opened, REFLECT);
-    opened.cx.run_until_parked();
     assert!(opened.shows(REFLECT_IGNORED), "우클릭은 바로 바꾸지 않는다");
     assert!(opened.shows("settings-menu-danger-safe-checked"));
     opened.click("settings-menu-danger-warn");
     assert!(opened.shows(REFLECT_WARN));
     right_click(&mut opened, REFLECT);
-    opened.cx.run_until_parked();
     assert!(opened.shows("settings-menu-danger-warn-checked"));
     assert!(!opened.shows("settings-menu-danger-safe-checked"));
     opened.click("settings-menu-danger-default");
     assert!(opened.shows(REFLECT_CRITICAL));
     right_click(&mut opened, REFLECT);
-    opened.cx.run_until_parked();
     assert!(opened.shows("settings-menu-danger-default-disabled"));
     close_menu(&mut opened);
     opened.click(REFLECT);
@@ -1062,7 +1050,7 @@ fn returning_to_fonts_preserves_map_mod_search_composition_and_requires_a_left_c
         .debug_bounds("settings-section-general")
         .unwrap()
         .center();
-    let search = opened.view.read_with(opened.cx, |view, _| {
+    let search = opened.view.read_with(&opened.cx, |view, _| {
         view.rendered_text_input().unwrap().clone()
     });
     let down = MouseDownEvent {
@@ -1081,7 +1069,7 @@ fn returning_to_fonts_preserves_map_mod_search_composition_and_requires_a_left_c
     for redraw in [false, true] {
         if redraw {
             opened.cx.update(start_composition);
-            opened.cx.run_until_parked();
+            opened.cx.run_until_parked_with_frame();
         }
         opened.cx.update(|window, cx| {
             if !redraw {
@@ -1094,11 +1082,12 @@ fn returning_to_fonts_preserves_map_mod_search_composition_and_requires_a_left_c
         opened
             .cx
             .simulate_mouse_up(position, MouseButton::Left, modifiers);
+        opened.cx.run_until_parked_with_frame();
         assert!(!opened.shows(MAP_MOD_SEARCH));
         assert!(opened.changes().is_empty());
         opened.open_section("map-info");
         assert!(opened.shows(MAP_MOD_SEARCH_EMPTY));
-        search.update_in(opened.cx, |input, _, cx| {
+        search.update_in(&mut opened.cx, |input, _, cx| {
             assert_eq!(input.text(), mark);
             input.set_text(String::new(), cx);
         });
@@ -1107,7 +1096,7 @@ fn returning_to_fonts_preserves_map_mod_search_composition_and_requires_a_left_c
     opened.cx.update(start_composition);
     right_click(&mut opened, "settings-section-general");
     assert!(opened.shows(MAP_MOD_SEARCH));
-    search.read_with(opened.cx, |input, _| {
+    search.read_with(&opened.cx, |input, _| {
         assert!(!input.is_composing());
         assert_eq!(input.text(), mark);
     });
@@ -1176,19 +1165,19 @@ fn build_dependent_map_mods_are_grouped_first_until_searching() {
 fn map_mod_search_composition_filters_partial_syllables_and_allows_clicks() {
     let (mut opened, _dir, _) = open_map_overrides();
     filter_map_mods(&mut opened, "reflect_");
-    let search = opened.view.read_with(opened.cx, |view, _| {
+    let search = opened.view.read_with(&opened.cx, |view, _| {
         view.rendered_text_input().unwrap().clone()
     });
     assert_eq!(
-        search.read_with(opened.cx, |input, _| input.text().to_owned()),
+        search.read_with(&opened.cx, |input, _| input.text().to_owned()),
         "reflect_"
     );
     for (query, matches) in [("없는 규칙", false), ("물리 피해 반ㅅ", true)] {
-        search.update_in(opened.cx, |input, window, cx| {
+        search.update_in(&mut opened.cx, |input, window, cx| {
             input.replace_and_mark_text_in_range(Some(0..8), query, None, window, cx);
         });
-        opened.cx.run_until_parked();
-        assert!(search.read_with(opened.cx, |input, _| input.is_composing()));
+        opened.cx.run_until_parked_with_frame();
+        assert!(search.read_with(&opened.cx, |input, _| input.is_composing()));
         assert_eq!(opened.shows(MAP_MOD_PHYS), matches);
         assert!(!opened.shows(MAP_MOD_ELE));
         assert_eq!(opened.shows(MAP_MOD_SEARCH_EMPTY), !matches);
@@ -1197,7 +1186,7 @@ fn map_mod_search_composition_filters_partial_syllables_and_allows_clicks() {
     }
     opened.click(MAP_MOD_PHYS);
     assert!(opened.shows("map-mod-chip-reflect_phys-badge:참고"));
-    search.read_with(opened.cx, |input, _| {
+    search.read_with(&opened.cx, |input, _| {
         assert!(!input.is_composing());
         assert_eq!(input.text(), "물리 피해 반ㅅ");
     });
@@ -1264,13 +1253,14 @@ fn map_mod_reset_and_chips_ignore_middle_clicks_during_composition() {
                 }
             });
             if !before_redraw {
-                opened.cx.run_until_parked();
+                opened.cx.run_until_parked_with_frame();
                 opened.cx.simulate_event(down);
             }
             opened
                 .cx
                 .simulate_mouse_up(position, MouseButton::Middle, modifiers);
-            opened.input.read_with(opened.cx, |input, _| {
+            opened.cx.run_until_parked_with_frame();
+            opened.input.read_with(&opened.cx, |input, _| {
                 assert!(!input.is_composing());
                 assert_eq!(input.text(), "명");
             });
@@ -1291,7 +1281,7 @@ fn map_info_stays_reachable_at_max_font_size_on_a_small_screen() {
         gpui::px(width as f32 / scale),
         gpui::px(height as f32 / scale),
     ));
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     let window_size = gpui::size(
         gpui::px(width as f32 / scale),
         gpui::px(height as f32 / scale),
@@ -1320,7 +1310,7 @@ fn layout_shift_preset_rename_keeps_neighbors_and_add_button_in_place() {
     opened
         .cx
         .simulate_resize(gpui::size(gpui::px(780.), gpui::px(680.)));
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     add_preset(&mut opened, "map", "보스용");
     for (target, neighbor) in [("default", "p1"), ("p1", "default")] {
         let controls = [
@@ -1389,7 +1379,7 @@ fn map_presets_are_added_duplicated_renamed_and_deleted_without_touching_the_set
     menu_click(&mut opened, "map", "p1", "duplicate");
     assert_eq!(preset_name_text(&mut opened), "두 번째 복사");
     opened.cx.simulate_keystrokes("escape");
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     assert!(
         opened.shows("settings-preset-map-chip-p2"),
         "the copy exists at once"
@@ -1423,7 +1413,7 @@ fn duplicating_a_max_length_preset_saves_the_suggested_name_on_enter() {
     menu_click(&mut opened, "map", "p1", "duplicate");
     let suggested = preset_name_text(&mut opened);
     opened.cx.simulate_keystrokes("enter");
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
 
     assert!(
         opened.shows("settings-preset-map-chip-p2"),
@@ -1441,7 +1431,7 @@ fn settings_hotkey_closes_after_leaving_a_preset_name() {
         (None, "지도용"),
     ] {
         let (mut opened, _dir, _) = open_pending_on(settings, SettingsSection::MapInfo);
-        activate_window(opened.cx);
+        activate_window(&mut opened.cx);
         opened.cx.run_until_parked();
         assert!(opened.cx.update(|window, _| window.is_window_active()));
 
@@ -1464,7 +1454,7 @@ fn settings_hotkey_closes_after_leaving_a_preset_name() {
         assert_eq!(
             opened
                 .view
-                .read_with(opened.cx, |view, cx| view.map_preset_names(cx)),
+                .read_with(&opened.cx, |view, cx| view.map_preset_names(cx)),
             ["기본", name],
             "{key:?}"
         );
@@ -1478,7 +1468,7 @@ fn a_new_preset_exists_at_once_and_is_named_inside_its_tab() {
         opened.cx.run_until_parked();
         opened
             .view
-            .read_with(opened.cx, |view, cx| view.map_preset_names(cx))
+            .read_with(&opened.cx, |view, cx| view.map_preset_names(cx))
     };
     let below = opened.cx.debug_bounds(MAP_MOD_SEARCH).unwrap();
     let new = "settings-preset-map-new";
@@ -1499,14 +1489,12 @@ fn a_new_preset_exists_at_once_and_is_named_inside_its_tab() {
     );
 
     opened.click(new);
-    opened.cx.run_until_parked();
     opened.cx.simulate_input("버림");
     opened.cx.simulate_keystrokes("escape");
     assert_eq!(names(&mut opened), ["기본", "보스용", "새 프리셋"]);
 
     for leave in ["enter", "click"] {
         menu_click(&mut opened, "map", "p1", "rename");
-        opened.cx.run_until_parked();
         opened.cx.simulate_keystrokes("ctrl-a backspace");
         if leave == "enter" {
             opened.cx.simulate_keystrokes("enter");
@@ -1522,7 +1510,6 @@ fn a_new_preset_exists_at_once_and_is_named_inside_its_tab() {
     }
 
     opened.click(new);
-    opened.cx.run_until_parked();
     opened.click("settings-preset-map-chip-default");
     assert_eq!(
         names(&mut opened),
@@ -1540,13 +1527,12 @@ fn renaming_a_tab_in_a_full_row_moves_nothing_below() {
     opened
         .cx
         .simulate_resize(gpui::size(gpui::px(780.), gpui::px(620.)));
-    opened.cx.run_until_parked();
+    opened.cx.run_until_parked_with_frame();
     for index in 0..8 {
         add_preset(&mut opened, "map", &format!("견본 프리셋 이름 {index}"));
         for id in ["default", "p1", "p2"].into_iter().take(index + 2) {
             let below = opened.cx.debug_bounds(MAP_MOD_SEARCH).unwrap();
             menu_click(&mut opened, "map", id, "rename");
-            opened.cx.run_until_parked();
             opened.cx.simulate_input("훨씬 더 길게 고쳐 쓰는 이름");
             assert!(opened.shows("settings-preset-map-name"));
             assert_eq!(
@@ -1579,7 +1565,6 @@ fn closing_or_leaving_the_page_keeps_the_typed_preset_name() {
     for close in [true, false] {
         let (mut opened, _dir, _) = open_pending_on(MAP_SETTINGS, SettingsSection::MapInfo);
         menu_click(&mut opened, "map", "default", "rename");
-        opened.cx.run_until_parked();
         opened.cx.simulate_input("바꾼 이름");
         if close {
             opened.click("settings-close");
@@ -1590,7 +1575,7 @@ fn closing_or_leaving_the_page_keeps_the_typed_preset_name() {
         assert_eq!(
             opened
                 .view
-                .read_with(opened.cx, |view, cx| view.map_preset_names(cx)),
+                .read_with(&opened.cx, |view, cx| view.map_preset_names(cx)),
             ["바꾼 이름"]
         );
         let closed = opened.events.borrow().as_slice() == [SettingsEvent::Close];

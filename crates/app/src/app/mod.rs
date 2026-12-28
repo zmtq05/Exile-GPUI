@@ -845,9 +845,9 @@ pub fn run() -> Result<()> {
                 let ready = pack_startup::prepare(
                     cx,
                     &source,
-                    |cx, view, inputs| {
+                    async |cx, view, inputs| {
                         let game = find_game(&game_exe_names).map(|game| game.hwnd);
-                        open_startup_window(cx, view, inputs, game)
+                        open_startup_window(cx, view, inputs, game).await
                     },
                     || {
                         let (worker, progress) = pack_startup::spawn_prepare(
@@ -891,17 +891,15 @@ pub fn run() -> Result<()> {
                                 log::warn!("설정 창 호출 이벤트를 만들지 못했습니다. {error}")
                             })
                             .ok();
-                        let result = cx.update(|cx| {
-                            coordinator::start(
-                                cx,
-                                dirs,
-                                *ready.startup,
-                                restart_section,
-                                wake,
-                                progress,
-                                Rc::clone(&callback_error),
-                            )
-                        });
+                        let result = coordinator::start(
+                            cx,
+                            dirs,
+                            *ready.startup,
+                            restart_section,
+                            wake,
+                            progress,
+                        )
+                        .await;
                         if let Some(window) = ready.window {
                             window.close(cx);
                         }

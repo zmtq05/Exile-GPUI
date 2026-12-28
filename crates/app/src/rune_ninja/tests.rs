@@ -174,19 +174,18 @@ fn language_change_cancels_pending_ocr_before_populating_new_cache() {
     c.reset_scan(&mut cx);
     c.clear_ocr_cache();
     assert!(matches!(c.hold, RuneNinjaHoldState::Idle));
-    app.executor().run_until_parked();
+    app.run_until_parked();
     assert_eq!(c.ocr.cached_language(), None);
 }
 
 #[cfg(windows)]
-#[test]
-fn cancel_waiting_ocr_then_rescan_returns_new_capture() {
+#[gpui::test]
+async fn cancel_waiting_ocr_then_rescan_returns_new_capture(app: &gpui::TestAppContext) {
     use exile_core::detect::Image;
     use std::sync::mpsc;
     if exile_platform::ocr::available_languages().is_empty() {
         return;
     }
-    let app = gpui::TestAppContext::single();
     let mut cx = app.to_async();
     let mut c = RuneNinjaController::default();
     let scan = Scan {
@@ -230,7 +229,7 @@ fn cancel_waiting_ocr_then_rescan_returns_new_capture() {
     });
     c.hold = RuneNinjaHoldState::WaitingOcr { scan, _task: task };
     started.recv().unwrap();
-    app.executor().run_until_parked();
+    app.run_until_parked();
     c.cancel(&mut cx);
     assert!(matches!(c.hold, RuneNinjaHoldState::Idle));
     c.on_omni_press(1, true);
@@ -260,10 +259,11 @@ fn cancel_waiting_ocr_then_rescan_returns_new_capture() {
     assert_eq!(std::sync::Arc::strong_count(&c.ocr), 3);
     assert!(
         !c.on_scanned(&mut cx, Some(target), 1, Err("stale".into()), || {})
+            .await
             .unwrap()
     );
     resume.send(()).unwrap();
-    app.executor().run_until_parked();
+    app.run_until_parked();
     first.join().unwrap();
     let (token, result) = rx.try_recv().unwrap();
     assert_eq!(token, 2);
@@ -301,10 +301,9 @@ fn failed_release_retries_until_notice() {
     assert!(c.ctrl.held);
     c.schedule_retry(&cx);
     for attempt in 1..=5 {
-        app.executor().run_until_parked();
-        app.executor()
-            .advance_clock(std::time::Duration::from_millis(30));
-        app.executor().run_until_parked();
+        app.run_until_parked();
+        app.advance_clock(std::time::Duration::from_millis(30));
+        app.run_until_parked();
         let id = rx.try_recv().unwrap();
         assert_eq!(c.retry_release(&cx, id, || false), attempt == 5);
         assert!(c.ctrl.held);
@@ -404,9 +403,8 @@ fn showing_release_preserves_debug_until_cancel() {
     assert!(c.debug.is_none());
     assert!(!c.is_open());
 }
-#[test]
-fn empty_ocr_keeps_ctrl_while_omni_is_held() {
-    let app = gpui::TestAppContext::single();
+#[gpui::test]
+async fn empty_ocr_keeps_ctrl_while_omni_is_held(app: &gpui::TestAppContext) {
     let mut cx = app.to_async();
     let target = Target {
         generation: 1,
@@ -456,7 +454,9 @@ fn empty_ocr_keeps_ctrl_while_omni_is_held() {
         first_row: None,
         debug: None,
     };
-    let shown = c.on_scanned(&mut cx, Some(target), 5, Ok(output), || {});
+    let shown = c
+        .on_scanned(&mut cx, Some(target), 5, Ok(output), || {})
+        .await;
     // 단언이 실패해도 Drop이 실제 Ctrl 떼기를 보내지 않게 먼저 비운다.
     let held = std::mem::take(&mut c.ctrl.held);
     assert!(!shown.unwrap(), "보상이 없으면 시세 창을 열지 않아야 한다");
@@ -564,6 +564,6 @@ fn mismatched_controller_mode_skips_ctrl_and_ocr() {
         assert!(c.retry.is_some());
         assert!(!c.ctrl.is_held());
         assert!(matches!(c.hold, RuneNinjaHoldState::Idle));
-        app.executor().run_until_parked();
+        app.run_until_parked();
     }
 }

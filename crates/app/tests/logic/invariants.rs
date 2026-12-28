@@ -337,18 +337,16 @@ fn non_dev_dependency_names<'a>(metadata: &'a serde_json::Value, package: &str) 
         .collect()
 }
 
-fn pinned_zed_rev(workspace_toml: &str, crate_name: &str) -> String {
-    for line in workspace_toml.lines() {
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix(crate_name)
-            && rest.trim_start().starts_with('=')
-            && let Some(after_rev) = rest.split("rev").nth(1)
-            && let Some(quoted) = after_rev.split('"').nth(1)
-        {
-            return quoted.to_string();
-        }
-    }
-    panic!("{crate_name} must pin an exact Zed git rev in workspace Cargo.toml");
+fn locked_package<'a>(lock: &'a str, name: &str) -> &'a str {
+    let header = format!("name = \"{name}\"");
+    let mut packages = lock
+        .split("[[package]]")
+        .filter(|block| block.trim_start().lines().next() == Some(header.as_str()));
+    let package = packages
+        .next()
+        .unwrap_or_else(|| panic!("Cargo.lock is missing {name}"));
+    assert!(packages.next().is_none(), "Cargo.lock lists {name} twice");
+    package
 }
 
 #[test]
@@ -419,44 +417,66 @@ fn crate_dependency_boundaries() {
 #[test]
 fn gpui_pinned_rev_matches_lockfile() {
     let root = repo_root();
-    let workspace_toml = fs::read_to_string(root.join("Cargo.toml")).unwrap();
-
+    let metadata = cargo_metadata(&root);
+    let app = metadata["packages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "exile-app")
+        .unwrap();
+    let dependency = |name: &str| {
+        app["dependencies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["name"] == name)
+            .unwrap_or_else(|| panic!("exile-app is missing {name}"))
+    };
     let lock = fs::read_to_string(root.join("Cargo.lock")).unwrap();
-    let mut pinned: Option<String> = None;
-    for crate_name in [
-        "gpui",
-        "gpui_platform",
-        "gpui_wgpu",
-        "http_client",
-        "reqwest_client",
+    let check_git = |name: &str, repo: &str| {
+        let source = dependency(name)["source"].as_str().unwrap();
+        let rev = source
+            .strip_prefix(&format!(
+                "git+https://github.com/zed-industries/{repo}?rev="
+            ))
+            .unwrap_or_else(|| panic!("{name} must pin a git rev from zed-industries/{repo}"));
+        assert!(
+            rev.len() == 40 && rev.bytes().all(|b| b.is_ascii_hexdigit()),
+            "{name} rev must be a 40-char SHA"
+        );
+        let expected = format!("source = \"{source}#{rev}\"");
+        assert!(
+            locked_package(&lock, name)
+                .lines()
+                .any(|line| line == expected),
+            "Cargo.lock must resolve {name} to {source}#{rev}"
+        );
+        rev
+    };
+    let gpui_rev = check_git("gpui", "gpui");
+    for name in ["gpui_platform", "gpui_renderer_wgpu"] {
+        assert_eq!(check_git(name, "gpui"), gpui_rev, "{name} must match gpui");
+    }
+    check_git("reqwest_client", "zed");
+
+    let http = dependency("gpui_http_client");
+    assert_eq!(http["rename"], "http_client");
+    let registry = "registry+https://github.com/rust-lang/crates.io-index";
+    assert_eq!(http["source"], registry);
+    let version = http["req"]
+        .as_str()
+        .unwrap()
+        .strip_prefix('=')
+        .expect("http_client must pin an exact gpui_http_client version");
+    let package = locked_package(&lock, "gpui_http_client");
+    for field in [
+        format!("version = \"{version}\""),
+        format!("source = \"{registry}\""),
     ] {
-        let rev = pinned_zed_rev(&workspace_toml, crate_name);
-        assert_eq!(rev.len(), 40, "{crate_name} rev must be a 40-char SHA");
         assert!(
-            rev.bytes().all(|b| b.is_ascii_hexdigit()),
-            "{crate_name} rev must be hex"
+            package.lines().any(|line| line == field),
+            "expected {field}"
         );
-        if let Some(prev) = &pinned {
-            assert_eq!(&rev, prev, "all Zed crates must share one pinned rev");
-        }
-        let name = format!("name = \"{crate_name}\"");
-        let source =
-            format!("source = \"git+https://github.com/zed-industries/zed?rev={rev}#{rev}\"");
-        let mut packages = lock
-            .split("[[package]]")
-            .filter(|block| block.lines().any(|line| line.trim() == name));
-        let package = packages
-            .next()
-            .unwrap_or_else(|| panic!("Cargo.lock is missing {crate_name}"));
-        assert!(
-            packages.next().is_none(),
-            "Cargo.lock lists {crate_name} twice"
-        );
-        assert!(
-            package.lines().any(|line| line.trim() == source),
-            "Cargo.lock must resolve {crate_name} to pinned Zed commit {rev}"
-        );
-        pinned = Some(rev);
     }
 }
 

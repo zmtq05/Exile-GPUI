@@ -268,7 +268,7 @@ fn waiting_for_a_recovery_link_keeps_retry_available_without_reopening_it(
 ) {
     install_test_theme(cx, FONT_FAMILY, 14);
     let (sender, inputs) = async_channel::unbounded();
-    let (view, cx) = cx.add_window_view(|_, _| {
+    let (view, ref mut cx) = cx.add_window_view(|_, _| {
         StartupWindow::new(
             Game::Poe1,
             StartupState::Failed {
@@ -281,7 +281,7 @@ fn waiting_for_a_recovery_link_keeps_retry_available_without_reopening_it(
     for link in ["startup-folder", "startup-releases"] {
         let center = cx.debug_bounds(link).unwrap().center();
         cx.simulate_click(center, gpui::Modifiers::default());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     }
     assert_eq!(inputs.try_recv(), Ok(StartupInput::OpenFolder));
     assert!(inputs.is_empty());
@@ -299,7 +299,7 @@ fn waiting_for_a_recovery_link_keeps_retry_available_without_reopening_it(
             cx,
         )
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("startup-link-pending").is_none());
 }
 
@@ -311,26 +311,26 @@ fn only_failed_links_on_the_current_screen_show_a_recovery_notice(cx: &mut gpui:
         message: "앱을 최신 버전으로 업데이트하세요".into(),
         needs_newer_app: true,
     };
-    let (view, cx) = cx.add_window_view(|_, _| {
+    let (view, ref mut cx) = cx.add_window_view(|_, _| {
         StartupWindow::new(Game::Poe1, state.clone(), async_channel::unbounded().0)
     });
     let message = copy::notice::RELEASES_OPEN_FAILED;
     view.update(cx, |view, cx| {
         view.open_link(message, || Err("셸 오류".into()), cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("startup-link-failed").is_some());
     assert!(cx.debug_bounds("startup-body-text").is_some());
     view.update(cx, |view, cx| {
         view.open_link(message, || Ok(()), cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("startup-link-failed").is_none());
     view.update(cx, |view, cx| {
         view.open_link(message, || Err("이전 화면".into()), cx);
         view.set_state(state, cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("startup-link-failed").is_none());
 }
 
@@ -363,11 +363,12 @@ fn layout_shift_download_keeps_the_total_and_progress_track_still(app: &mut gpui
         can_cancel: true,
     };
     let (tx, _rx) = async_channel::unbounded();
-    let (view, cx) = app.add_window_view(|_, _| StartupWindow::new(Game::Poe1, state(0), tx));
+    let (view, ref mut cx) =
+        app.add_window_view(|_, _| StartupWindow::new(Game::Poe1, state(0), tx));
     for scale in [1., 1.5, 2.] {
         cx.simulate_scale_factor_change(scale);
         cx.simulate_resize(gpui::size(gpui::px(480. / scale), gpui::px(200. / scale)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let anchors = |cx: &mut gpui::VisualTestContext| {
             [
                 "startup-download-label",
@@ -380,7 +381,7 @@ fn layout_shift_download_keeps_the_total_and_progress_track_still(app: &mut gpui
         let before = anchors(cx);
         for received in [6 << 20, 13 << 19, 10 << 20, total, 0] {
             view.update(cx, |view, cx| view.set_state(state(received), cx));
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
             assert_eq!(anchors(cx), before, "{received} at {scale}x");
         }
     }

@@ -171,14 +171,14 @@ impl GemLinksSeen {
             .map(|(_, cell)| cell.get())
     }
 
-    pub(super) fn open_with<T, E>(
+    pub(super) fn record_open<T, E>(
         &mut self,
         slot: u8,
         fingerprint: u64,
         seen: Rc<Cell<usize>>,
-        open: impl FnOnce() -> Result<T, E>,
+        open: Result<T, E>,
     ) -> Result<T, E> {
-        let opened = open()?;
+        let opened = open?;
         self.0.insert(slot, (fingerprint, seen));
         Ok(opened)
     }
@@ -661,10 +661,14 @@ impl Coordinator {
         }
     }
 
-    pub(super) fn sync_guide_hint(&mut self, cx: &mut AsyncApp, guide_was_shown: bool) -> bool {
+    pub(super) async fn sync_guide_hint(
+        &mut self,
+        cx: &mut AsyncApp,
+        guide_was_shown: bool,
+    ) -> bool {
         if self.settings.guide.enabled {
-            let hint = self.sync_picture(cx, guide_was_shown, false);
-            let layout = self.sync_picture(cx, guide_was_shown, true);
+            let hint = self.sync_picture(cx, guide_was_shown, false).await;
+            let layout = self.sync_picture(cx, guide_was_shown, true).await;
             hint || layout
         } else {
             self.overlays.guide_hint.close(cx);
@@ -730,7 +734,12 @@ impl Coordinator {
         });
     }
 
-    fn sync_picture(&mut self, cx: &mut AsyncApp, guide_was_shown: bool, layout: bool) -> bool {
+    async fn sync_picture(
+        &mut self,
+        cx: &mut AsyncApp,
+        guide_was_shown: bool,
+        layout: bool,
+    ) -> bool {
         let Some(mut hold) = self.overlays.guide_hint.slot(layout).hold.take() else {
             return false;
         };
@@ -797,7 +806,9 @@ impl Coordinator {
                             let _ =
                                 tx.try_send(MenuInput::Overlay(OverlayInput::Lab(window, action)));
                         },
-                    ) {
+                    )
+                    .await
+                    {
                         Ok(Some(window)) => {
                             raised = true;
                             hold.close_pictures(cx);
@@ -887,7 +898,9 @@ impl Coordinator {
                                     window, generation, row,
                                 )));
                             },
-                        ) {
+                        )
+                        .await
+                        {
                             Ok(Some(window)) => windows.push(window),
                             Ok(None) => {}
                             Err(_) => {
@@ -1233,7 +1246,7 @@ mod tests {
     fn gem_links_seen_is_kept_per_slot_and_dropped_when_the_sets_change() {
         let mut seen = GemLinksSeen::default();
         let open = |seen: &mut GemLinksSeen, slot, print, index| {
-            seen.open_with(slot, print, Rc::new(Cell::new(index)), || Ok::<_, ()>(()))
+            seen.record_open(slot, print, Rc::new(Cell::new(index)), Ok::<_, ()>(()))
         };
         open(&mut seen, 0, 11, 3).unwrap();
         open(&mut seen, 1, 22, 5).unwrap();
@@ -1249,10 +1262,10 @@ mod tests {
     fn gem_links_seen_survives_a_failed_open() {
         let mut seen = GemLinksSeen::default();
         let cell = Rc::new(Cell::new(4));
-        seen.open_with(2, 7, Rc::clone(&cell), || Ok::<_, ()>(()))
+        seen.record_open(2, 7, Rc::clone(&cell), Ok::<_, ()>(()))
             .unwrap();
         let failed = Rc::new(Cell::new(0));
-        assert!(seen.open_with(2, 7, failed, || Err::<(), _>(())).is_err());
+        assert!(seen.record_open(2, 7, failed, Err::<(), _>(())).is_err());
         assert_eq!(seen.get(2, 7), Some(4));
         cell.set(6);
         assert_eq!(seen.get(2, 7), Some(6));
@@ -1427,7 +1440,8 @@ mod tests {
             let expired = start + Duration::from_secs(2);
             assert!(c.guide_fade(&cx, start).0);
             assert!(!c.guide_fade(&cx, expired).0);
-            c.hold_view_key(&mut cx, ActionPhase::Long, 1);
+            app.foreground_executor()
+                .block_on(c.hold_view_key(&mut cx, ActionPhase::Long, 1));
             c.overlays
                 .guide_hint
                 .key(&mut cx, ActionKey::GuideHint, ActionPhase::Long, 1);
@@ -1462,7 +1476,7 @@ mod tests {
             let mut cx = app.to_async();
             c.attached = Some(super::super::user_window_tests::attached());
             c.app_state.saved.value.guide_open = true;
-            let start = app.executor().now();
+            let start = app.background_executor().now();
             let expired = start + std::time::Duration::from_secs(2);
             assert!(c.guide_fade(&cx, start).0);
             assert!(!c.guide_fade(&cx, expired).0);
@@ -1769,24 +1783,24 @@ mod tests {
         let handle = popup.test_handle();
         let mut visual = VisualTestContext::from_window(handle, &app);
         visual.simulate_resize(size(px(360.), px(240.)));
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         let second = visual.debug_bounds("gem-links-set-1").unwrap();
         visual.simulate_click(second.center(), Modifiers::default());
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         assert!(visual.debug_bounds("gem-links-required-18").is_some());
 
         model.update(&mut app, |model, cx| {
             model.session.pause_guide();
             cx.notify();
         });
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         assert!(visual.debug_bounds("gem-links-required-18").is_none());
         assert!(visual.debug_bounds("gem-links-required-31").is_none());
         model.update(&mut app, |model, cx| {
             model.session.select_slot(1).unwrap();
             cx.notify();
         });
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         assert!(visual.debug_bounds("gem-links-required-18").is_some());
 
         model.update(&mut app, |model, cx| {
@@ -1797,7 +1811,7 @@ mod tests {
             crate::app::pumps::apply_log_event(&mut model.session, &event, 1, None);
             cx.notify();
         });
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         assert_eq!(app.windows(), [handle]);
         assert!(
             visual
@@ -1812,7 +1826,7 @@ mod tests {
             model.session.select_slot(2).unwrap();
             cx.notify();
         });
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         assert!(visual.debug_bounds("gem-links-required-31").is_some());
     }
 
@@ -1917,7 +1931,7 @@ mod tests {
         let wheel = || c.scene(&cx).wheel(button.center());
         assert!(matches!(wheel(), WheelTo::Sets(_)));
         let mut visual = VisualTestContext::from_window(c.guide_window, &app);
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         let toggle = visual.debug_bounds("pob-notes-toggle").unwrap().center();
         visual.simulate_click(toggle, Modifiers::default());
         visual.run_until_parked();
@@ -1978,7 +1992,7 @@ mod tests {
 
         let mut visual = VisualTestContext::from_window(handle, &app);
         visual.simulate_resize(size(px(360.), px(240.)));
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         let close = visual
             .debug_bounds("gem-links-close")
             .expect("gem-links-close");
@@ -2049,7 +2063,7 @@ mod tests {
 
         let mut visual = VisualTestContext::from_window(handle, &app);
         visual.simulate_resize(size(px(360.), px(300.)));
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         let close = visual.debug_bounds("gem-cut-close").expect("gem-cut-close");
         visual.simulate_click(close.center(), Modifiers::default());
         visual.run_until_parked();

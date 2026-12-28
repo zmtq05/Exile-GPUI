@@ -67,18 +67,23 @@ impl LayoutZones {
 }
 
 impl Coordinator {
-    pub(super) fn hold_view_key(&mut self, cx: &mut AsyncApp, phase: ActionPhase, generation: u64) {
+    pub(super) async fn hold_view_key(
+        &mut self,
+        cx: &mut AsyncApp,
+        phase: ActionPhase,
+        generation: u64,
+    ) {
         match phase {
             ActionPhase::Long => {
                 self.end_hold_view(cx);
-                self.begin_hold_view(cx, generation);
+                self.begin_hold_view(cx, generation).await;
             }
             ActionPhase::Release => self.end_hold_view(cx),
             ActionPhase::Press | ActionPhase::Pending | ActionPhase::Short => {}
         }
     }
 
-    fn begin_hold_view(&mut self, cx: &mut AsyncApp, generation: u64) {
+    async fn begin_hold_view(&mut self, cx: &mut AsyncApp, generation: u64) {
         let views = self.ready_hold_views(cx);
         let mut hold = HoldView {
             generation,
@@ -88,18 +93,18 @@ impl Coordinator {
             map_tracker: None,
         };
         if views.map_tracker {
-            self.open_map_tracker(cx);
+            self.open_map_tracker(cx).await;
             hold.map_tracker = self.overlays.map_tracker.as_ref().map(|popup| popup.id());
         }
         if views.alarm {
             self.overlays.alarm.queue();
-            self.sync_alarm_foreground(cx);
+            self.sync_alarm_foreground(cx).await;
             // 그사이 전경을 잃었으면 나중에 저절로 열리지 않게 한다.
             self.overlays.alarm.cancel_queued();
             hold.alarm = self.overlays.alarm.as_ref().map(|popup| popup.id());
         }
         if views.map_info {
-            self.show_map_info(cx, MapInfoOrigin::Hold);
+            self.show_map_info(cx, MapInfoOrigin::Hold).await;
         }
         self.overlays.hold_view = Some(hold);
     }
@@ -291,7 +296,8 @@ mod hold_tests {
         c.layout_zones.zones.set(HashSet::new()).unwrap();
         enter(&mut c, &mut cx, "Labyrinth_Airlock");
         assert!(!c.empty_holds(&cx).1);
-        c.begin_hold_view(&mut cx, 1);
+        app.foreground_executor()
+            .block_on(c.begin_hold_view(&mut cx, 1));
         enter(&mut c, &mut cx, "1_1_town");
         assert_eq!(c.empty_holds(&cx), (false, true));
         enter(&mut c, &mut cx, "Labyrinth_Airlock");
@@ -343,12 +349,15 @@ mod tests {
     #[test]
     fn unfinished_map_does_not_claim_the_hold_key_in_campaign_areas() {
         use exile_core::log::LogEvent;
-        use gpui::{PlatformDispatcher as _, TestDispatcher};
+        use gpui::scheduler::{TestRuntime, TestSchedulerConfig};
 
         let mut session = crate::app::tests::empty_session();
         let mut tracker = MapTracker::for_game(session.game());
         tracker.set_track_side_areas(false);
-        let now = TestDispatcher::new(0).now();
+        let now = TestRuntime::new(TestSchedulerConfig::with_seed(0))
+            .scheduler()
+            .background()
+            .now();
         for (id, mapping) in [
             ("MapWorldsBeach", true),
             ("MapSideAreaTest", true),
@@ -371,7 +380,7 @@ mod tests {
     #[test]
     fn layout_zones_claim_the_key_only_until_the_folder_is_read() {
         let app = gpui::TestAppContext::single();
-        app.executor().allow_parking();
+        app.scheduler().allow_parking();
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("1_1_2 1.jpg"), b"").unwrap();
         let zones = LayoutZones::load(&app.to_async(), dir.path().to_path_buf());

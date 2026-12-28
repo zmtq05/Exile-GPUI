@@ -313,7 +313,7 @@ impl Coordinator {
         log::info!(target: LOG_TARGET, "startup ready; waiting for game");
         if let Some(section) = restart_section {
             let game = game::find_game(&self.settings.paths.game_exe_names);
-            self.open_settings(cx, section, game.as_ref());
+            self.open_settings(cx, section, game.as_ref()).await;
         }
         let mut select_size_key = None;
         let mut completed = None;
@@ -326,12 +326,13 @@ impl Coordinator {
             let prev_guide_size = self.windows.guide_size;
             let prev_debug_height = self.windows.debug_height;
             self.poll_fallback_foreground(cx);
-            if self.poll_tray(cx, &tray) {
+            if self.poll_tray(cx, &tray).await {
                 break;
             }
             if wake.as_ref().is_some_and(WakeReceiver::try_take) {
                 let game = game::find_game(&self.settings.paths.game_exe_names);
-                self.open_settings(cx, self.settings_door.last_section(), game.as_ref());
+                self.open_settings(cx, self.settings_door.last_section(), game.as_ref())
+                    .await;
             }
             self.drain_save_and_notices(cx);
             let now = Instant::now();
@@ -384,10 +385,10 @@ impl Coordinator {
                 )
                 .await;
             self.poll_settings_calibration(cx);
-            self.sync_pending_map_tracker_open(cx);
+            self.sync_pending_map_tracker_open(cx).await;
             self.poll_campaign_timer(cx);
             self.expire_rune_prices(cx);
-            self.sync_alarm_foreground(cx);
+            self.sync_alarm_foreground(cx).await;
             if self.shown.search
                 && self.menu_state.open.is_some()
                 && self.menu_state.exit.left(
@@ -411,13 +412,15 @@ impl Coordinator {
                 self.windows.select_size = guide_select::physical_size(guide_font, rows, paused);
                 select_size_key = Some(key);
             }
-            let (next_fade_check, item_menu_waiting) = self.sync_panels(
-                cx,
-                prev_select_size,
-                prev_guide_size,
-                prev_debug_height,
-                guide_client_changed,
-            );
+            let (next_fade_check, item_menu_waiting) = self
+                .sync_panels(
+                    cx,
+                    prev_select_size,
+                    prev_guide_size,
+                    prev_debug_height,
+                    guide_client_changed,
+                )
+                .await;
             if pending_crash_marker
                 && self
                     .windows
@@ -844,7 +847,7 @@ mod auto_close_tests {
         assert!(model.save(notes).unwrap());
 
         let mut timer = AutoCloseTimer::default();
-        let start = gpui::TestAppContext::single().executor().now();
+        let start = gpui::TestAppContext::single().background_executor().now();
         let mut quit = |secs, attached, model: &QolModel| {
             let now = start + Duration::from_secs(secs);
             let blocked = auto_close_blocked(false, &session, model);

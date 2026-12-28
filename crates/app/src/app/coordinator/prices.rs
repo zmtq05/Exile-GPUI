@@ -296,14 +296,14 @@ impl Coordinator {
             .detach();
     }
 
-    pub(super) fn handle_price_input(&mut self, cx: &mut AsyncApp, input: PriceInput) {
+    pub(super) async fn handle_price_input(&mut self, cx: &mut AsyncApp, input: PriceInput) {
         match input {
             PriceInput::Disk(cache) => {
                 if self.prices.accept_disk(cache) {
                     self.save_prices(cx);
                 }
                 self.sync_price_leagues(cx, None);
-                self.refresh_open_stash_prices(cx);
+                self.refresh_open_stash_prices(cx).await;
                 self.update_rune_index(cx);
                 self.refresh_rune_prices(cx, false);
             }
@@ -312,7 +312,10 @@ impl Coordinator {
                 league,
                 leagues,
                 results,
-            } => self.handle_fetched_prices(cx, groups, &league, leagues, results),
+            } => {
+                self.handle_fetched_prices(cx, groups, &league, leagues, results)
+                    .await
+            }
             PriceInput::Leagues(id, result) => {
                 let setting = self.price_league_setting().to_owned();
                 let lookup =
@@ -323,7 +326,7 @@ impl Coordinator {
                     LeagueLookup::Failed => true,
                     LeagueLookup::Updated { refresh } => {
                         if refresh {
-                            self.refresh_open_stash_prices(cx);
+                            self.refresh_open_stash_prices(cx).await;
                             self.start_rune_prices(cx);
                         }
                         if self.prices.disk != Disk::Loading {
@@ -387,7 +390,7 @@ impl Coordinator {
             .detach();
     }
 
-    fn handle_fetched_prices(
+    async fn handle_fetched_prices(
         &mut self,
         cx: &mut AsyncApp,
         groups: Vec<(GroupId, Arc<str>)>,
@@ -455,7 +458,7 @@ impl Coordinator {
                     .iter()
                     .any(|&(group, reply)| reply.refreshes(group, visible))
         }) {
-            self.refresh_open_stash_prices(cx);
+            self.refresh_open_stash_prices(cx).await;
         }
         // 자동 리그가 정해졌으면 대체 리그로 받은 룬 시세를 다시 받는다.
         if replies.iter().any(|(_, reply)| {

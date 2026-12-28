@@ -8,7 +8,7 @@ use gpui::{Modifiers, MouseButton, TestAppContext};
 fn only_buttons_with_right_click_actions_have_trailing_chevrons() {
     let mut app = TestAppContext::single();
     app.update(|cx| cx.set_global(Theme::new("Malgun Gothic".into(), &Default::default())));
-    let (_, cx) = app.add_window_view(|_, _| {
+    let (_, ref mut cx) = app.add_window_view(|_, _| {
         MenuWidget::new(
             WidgetModules {
                 guide: true,
@@ -76,7 +76,7 @@ fn only_buttons_with_right_click_actions_have_trailing_chevrons() {
             let center = cx.debug_bounds(label).unwrap().center();
             cx.simulate_mouse_down(center, MouseButton::Right, Modifiers::default());
             cx.simulate_mouse_up(center, MouseButton::Right, Modifiers::default());
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
         }
     }
 }
@@ -89,7 +89,7 @@ fn align_menu_card_matches_physical_size_and_centers_settings(app: &mut TestAppC
             theme.font_size = font_size;
             cx.set_global(theme);
         });
-        let (_, cx) = app.add_window_view(|_, _| {
+        let (_, mut cx) = app.add_window_view(|_, _| {
             MenuWidget::new(
                 WidgetModules {
                     notepad: true,
@@ -106,7 +106,7 @@ fn align_menu_card_matches_physical_size_and_centers_settings(app: &mut TestAppC
                 gpui::px(w as f32 / scale),
                 gpui::px(h as f32 / scale),
             ));
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
             let card = cx.debug_bounds("menu-card").unwrap();
             let settings = cx.debug_bounds("설정").unwrap();
             let first = cx.debug_bounds("스티커 메모").unwrap();
@@ -145,7 +145,7 @@ fn align_menu_card_matches_physical_size_and_centers_settings(app: &mut TestAppC
 #[gpui::test]
 fn align_menu_only_active_tiles_keep_accent_border_on_hover(app: &mut TestAppContext) {
     app.update(|cx| cx.set_global(Theme::new("Malgun Gothic".into(), &Default::default())));
-    let (_, cx) = app.add_window_view(|_, _| {
+    let (_, mut cx) = app.add_window_view(|_, _| {
         MenuWidget::new(
             WidgetModules {
                 guide: true,
@@ -159,12 +159,12 @@ fn align_menu_only_active_tiles_keep_accent_border_on_hover(app: &mut TestAppCon
     });
     cx.simulate_scale_factor_change(1.);
     cx.simulate_resize(gpui::size(gpui::px(296.), gpui::px(188.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let guide = cx.debug_bounds("액트 가이드").unwrap();
     let settings = cx.debug_bounds("설정").unwrap();
     for tile in [settings, guide] {
         cx.simulate_mouse_move(tile.center(), None, Modifiers::default());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         cx.update(|window, _| {
             let accent = exile_app::ui::theme::Palette::of(Default::default()).accent;
             let quads = window.painted_quads();

@@ -14,12 +14,12 @@ use exile_app::ui::{
     theme::{self, Theme},
 };
 use gpui::{
-    Bounds, ClipboardItem, Context, Entity, EntityInputHandler as _, Focusable as _, KeyDownEvent,
-    Keystroke, MouseButton, Render, ScrollDelta, ScrollEvent, ScrollHandle, TestAppContext,
-    VisualTestContext, Window, div, point, prelude::*, px, size,
+    Bounds, ClipboardItem, ClipboardKind, Context, Entity, EntityInputHandler as _, Focusable as _,
+    KeyDownEvent, Keystroke, MouseButton, Platform as _, Render, ScrollDelta, ScrollEvent,
+    ScrollHandle, TestAppContext, VisualTestContext, Window, div, point, prelude::*, px, size,
 };
 
-fn open(text: &str) -> (Entity<TextInput>, &'static mut VisualTestContext) {
+fn open(text: &str) -> (Entity<TextInput>, VisualTestContext) {
     let mut app = TestAppContext::single();
     install_theme(&mut app);
     open_in(&mut app, text)
@@ -29,22 +29,16 @@ fn install_theme(app: &mut TestAppContext) {
     app.update(|cx| cx.set_global(Theme::new("Malgun Gothic".into(), &Default::default())));
 }
 
-fn open_in(
-    app: &mut TestAppContext,
-    text: &str,
-) -> (Entity<TextInput>, &'static mut VisualTestContext) {
-    let text = text.to_owned();
-    let handle = app.add_window(|_, cx| TextInput::new(text, cx));
-    let input = handle.root(app).unwrap();
-    let cx = VisualTestContext::from_window(*handle, app).into_mut();
+fn open_in(app: &mut TestAppContext, text: &str) -> (Entity<TextInput>, VisualTestContext) {
+    let (input, mut cx) = app.add_window_view(|_, cx| TextInput::new(text, cx));
     cx.update(|window, cx| window.focus(&input.focus_handle(cx), cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     (input, cx)
 }
 
 fn narrow_viewport(cx: &mut VisualTestContext) -> Bounds<gpui::Pixels> {
     cx.simulate_resize(size(px(128.), px(64.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.update(|window, cx| {
         let scale = window.scale_factor();
         let border = theme::px(theme::BORDER_WIDTH, scale);
@@ -62,7 +56,7 @@ fn narrow_viewport(cx: &mut VisualTestContext) -> Bounds<gpui::Pixels> {
 
 #[test]
 fn utf16_composition_roundtrips_with_korean_and_surrogates() {
-    let (input, cx) = open("가😀");
+    let (input, ref mut cx) = open("가😀");
     input.update_in(cx, |input, window, cx| {
         assert_eq!(input.text_length_utf16(window, cx), Some(3));
         let selection = input.selected_text_range(false, window, cx).unwrap();
@@ -114,12 +108,12 @@ fn utf16_composition_roundtrips_with_korean_and_surrogates() {
 
 #[test]
 fn composition_result_before_mouse_down_keeps_the_painted_caret_positions() {
-    let (input, cx) = open("ab");
+    let (input, ref mut cx) = open("ab");
     let viewport = narrow_viewport(cx);
     input.update_in(cx, |input, window, cx| {
         input.replace_and_mark_text_in_range(None, "한", None, window, cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.update(|window, cx| {
         let position = input.update(cx, |input, cx| {
             let caret = input.bounds_for_range(1..1, viewport, window, cx).unwrap();
@@ -144,7 +138,7 @@ fn composition_result_before_mouse_down_keeps_the_painted_caret_positions() {
 
 #[test]
 fn ime_geometry_is_unavailable_between_text_change_and_paint() {
-    let (input, cx) = open("abcd");
+    let (input, ref mut cx) = open("abcd");
     let bounds = gpui::Bounds::default();
     input.update_in(cx, |input, window, cx| {
         assert!(input.bounds_for_range(1..2, bounds, window, cx).is_some());
@@ -161,7 +155,7 @@ fn ime_geometry_is_unavailable_between_text_change_and_paint() {
 
 #[test]
 fn backspace_and_delete_remove_whole_characters() {
-    let (input, cx) = open("a😀가");
+    let (input, ref mut cx) = open("a😀가");
     cx.simulate_keystrokes("backspace");
     assert_eq!(
         input.read_with(cx, |input, _| input.text().to_owned()),
@@ -181,7 +175,7 @@ fn backspace_and_delete_remove_whole_characters() {
 
 #[test]
 fn typed_text_arrives_through_the_input_handler_not_key_presses() {
-    let (input, cx) = open("");
+    let (input, ref mut cx) = open("");
     cx.simulate_input("Gulim");
     assert_eq!(
         input.read_with(cx, |input, _| input.text().to_owned()),
@@ -214,7 +208,7 @@ fn typed_text_arrives_through_the_input_handler_not_key_presses() {
 
 #[test]
 fn enter_submits_only_after_composition_ends() {
-    let (input, cx) = open("굴림");
+    let (input, ref mut cx) = open("굴림");
     let submitted = Rc::new(RefCell::new(0));
     let count = Rc::clone(&submitted);
     let _subscription = cx.update(|_, cx| {
@@ -241,10 +235,11 @@ fn enter_submits_only_after_composition_ends() {
 
 #[test]
 fn clipboard_copies_and_cuts_only_the_selection() {
-    let (input, cx) = open("가😀나");
+    let (input, ref mut cx) = open("가😀나");
     cx.simulate_keystrokes("home right shift-right ctrl-c");
     assert_eq!(
-        cx.read_from_clipboard()
+        cx.platform()
+            .read_clipboard(ClipboardKind::Standard)
             .and_then(|item| item.text())
             .as_deref(),
         Some("😀")
@@ -254,10 +249,14 @@ fn clipboard_copies_and_cuts_only_the_selection() {
         assert_eq!(input.selection(), 3..7);
     });
 
-    cx.write_to_clipboard(ClipboardItem::new_string("기존".into()));
+    cx.platform().write_clipboard(
+        ClipboardKind::Standard,
+        ClipboardItem::new_string("기존".into()),
+    );
     cx.simulate_keystrokes("ctrl-x");
     assert_eq!(
-        cx.read_from_clipboard()
+        cx.platform()
+            .read_clipboard(ClipboardKind::Standard)
             .and_then(|item| item.text())
             .as_deref(),
         Some("😀")
@@ -270,8 +269,11 @@ fn clipboard_copies_and_cuts_only_the_selection() {
 
 #[test]
 fn clipboard_paste_replaces_the_selection_and_filters_control_characters() {
-    let (input, cx) = open("원본");
-    cx.write_to_clipboard(ClipboardItem::new_string("나\r\n\t😀\u{7f}\u{85}".into()));
+    let (input, ref mut cx) = open("원본");
+    cx.platform().write_clipboard(
+        ClipboardKind::Standard,
+        ClipboardItem::new_string("나\r\n\t😀\u{7f}\u{85}".into()),
+    );
     cx.simulate_keystrokes("ctrl-a ctrl-v");
     input.read_with(cx, |input, _| {
         assert_eq!(input.text(), "나😀");
@@ -281,14 +283,18 @@ fn clipboard_paste_replaces_the_selection_and_filters_control_characters() {
 
 #[test]
 fn clipboard_shortcuts_are_ignored_during_composition() {
-    let (input, cx) = open("가");
-    cx.write_to_clipboard(ClipboardItem::new_string("기존".into()));
+    let (input, ref mut cx) = open("가");
+    cx.platform().write_clipboard(
+        ClipboardKind::Standard,
+        ClipboardItem::new_string("기존".into()),
+    );
     input.update_in(cx, |input, window, cx| {
         input.replace_and_mark_text_in_range(None, "한글", Some(0..1), window, cx);
     });
     cx.simulate_keystrokes("ctrl-c ctrl-x ctrl-v");
     assert_eq!(
-        cx.read_from_clipboard()
+        cx.platform()
+            .read_clipboard(ClipboardKind::Standard)
             .and_then(|item| item.text())
             .as_deref(),
         Some("기존")
@@ -350,20 +356,18 @@ fn assert_input(
     reason = "정적 리터럴 테스트 단축키 전송 전용"
 )]
 fn run_clipboard_background(cx: &mut VisualTestContext, shortcut: &'static str) {
-    let executor = cx.update(|window, cx| {
+    cx.update(|window, cx| {
         window.dispatch_keystroke(Keystroke::parse(shortcut).unwrap(), cx);
-        cx.background_executor().clone()
     });
-    let dispatcher = executor.dispatcher().as_test().unwrap();
-    while dispatcher.tick(true) {}
+    while cx.scheduler().tick_background_only() {}
 }
 
 #[test]
 fn platform_clipboard_orders_writes_and_reads_across_fields() {
     let mut app = TestAppContext::single();
     install_theme(&mut app);
-    let (_, first) = open_in(&mut app, "A");
-    let (second_input, second) = open_in(&mut app, "B");
+    let (_, mut first) = open_in(&mut app, "A");
+    let (second_input, ref mut second) = open_in(&mut app, "B");
 
     let clipboard = Arc::new(Mutex::new("before".to_owned()));
     let read_clipboard = clipboard.clone();
@@ -399,7 +403,7 @@ fn platform_clipboard_orders_writes_and_reads_across_fields() {
 
 #[test]
 fn platform_clipboard_rejects_overflow_without_reordering_or_cutting() {
-    let (input, cx) = open("first");
+    let (input, ref mut cx) = open("first");
     let (release, gate) = async_channel::bounded::<()>(1);
     let (started, starts) = async_channel::bounded(1);
     let writes = Arc::new(Mutex::new(Vec::new()));
@@ -443,7 +447,7 @@ fn platform_clipboard_rejects_overflow_without_reordering_or_cutting() {
 
 #[test]
 fn platform_cut_preserves_selection_when_the_clipboard_write_fails() {
-    let (input, cx) = open("가😀나");
+    let (input, ref mut cx) = open("가😀나");
     let writes = install_clipboard_writer(cx, false);
     cx.simulate_keystrokes("home right shift-right ctrl-x");
 
@@ -453,7 +457,7 @@ fn platform_cut_preserves_selection_when_the_clipboard_write_fails() {
 
 #[test]
 fn platform_cut_discards_a_successful_write_after_an_edit() {
-    let (input, cx) = open("가😀나");
+    let (input, ref mut cx) = open("가😀나");
     let writes = install_clipboard_writer(cx, true);
     cx.simulate_keystrokes("home right shift-right");
     run_clipboard_background(cx, "ctrl-x");
@@ -467,7 +471,7 @@ fn platform_cut_discards_a_successful_write_after_an_edit() {
 
 #[test]
 fn platform_copy_and_cut_write_the_exact_hangul_and_emoji_selection() {
-    let (input, cx) = open("가😀나");
+    let (input, ref mut cx) = open("가😀나");
     let writes = install_clipboard_writer(cx, true);
     cx.simulate_keystrokes("home shift-right shift-right ctrl-c");
     assert_eq!(writes.lock().unwrap().as_slice(), ["가😀"]);
@@ -480,8 +484,11 @@ fn platform_copy_and_cut_write_the_exact_hangul_and_emoji_selection() {
 
 #[test]
 fn pasting_empty_text_preserves_the_selection_for_backspace() {
-    let (input, cx) = open("원본");
-    cx.write_to_clipboard(ClipboardItem::new_string(String::new()));
+    let (input, ref mut cx) = open("원본");
+    cx.platform().write_clipboard(
+        ClipboardKind::Standard,
+        ClipboardItem::new_string(String::new()),
+    );
     cx.simulate_keystrokes("ctrl-a ctrl-v");
     assert_input(&input, cx, "원본", 0..6);
 
@@ -496,7 +503,7 @@ fn pasting_empty_text_preserves_the_selection_for_backspace() {
 
 #[test]
 fn platform_paste_preserves_selection_for_private_text_and_filters_public_text() {
-    let (input, cx) = open("원본");
+    let (input, ref mut cx) = open("원본");
     let reads = install_clipboard_reader(cx, None);
     cx.simulate_keystrokes("ctrl-a ctrl-v");
     assert_eq!(reads.load(Ordering::Relaxed), 1);
@@ -510,7 +517,7 @@ fn platform_paste_preserves_selection_for_private_text_and_filters_public_text()
 
 #[test]
 fn platform_paste_discards_a_read_after_selection_moves() {
-    let (input, cx) = open("원본");
+    let (input, ref mut cx) = open("원본");
     let reads = install_clipboard_reader(cx, Some("붙여넣기"));
     cx.simulate_keystrokes("ctrl-a");
     run_clipboard_background(cx, "ctrl-v");
@@ -522,7 +529,7 @@ fn platform_paste_discards_a_read_after_selection_moves() {
 
 #[test]
 fn platform_paste_discards_a_read_after_composition_and_commit() {
-    let (input, cx) = open("가");
+    let (input, ref mut cx) = open("가");
     let reads = install_clipboard_reader(cx, Some("붙여넣기"));
     run_clipboard_background(cx, "ctrl-v");
     assert_eq!(reads.load(Ordering::Relaxed), 1);
@@ -537,7 +544,7 @@ fn platform_paste_discards_a_read_after_composition_and_commit() {
 
 #[test]
 fn platform_paste_discards_a_read_after_focus_is_lost() {
-    let (input, cx) = open("원본");
+    let (input, ref mut cx) = open("원본");
     let reads = install_clipboard_reader(cx, Some("붙여넣기"));
     cx.simulate_keystrokes("ctrl-a");
     run_clipboard_background(cx, "ctrl-v");
@@ -550,10 +557,10 @@ fn platform_paste_discards_a_read_after_focus_is_lost() {
 
 #[test]
 fn platform_paste_discards_a_read_after_blur_and_refocus() {
-    let (input, cx) = open("원본");
+    let (input, ref mut cx) = open("원본");
     // GPUI TestPlatform opens windows inactive and only dispatches `on_blur` while active.
     activate_window(cx);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let reads = install_clipboard_reader(cx, Some("붙여넣기"));
     cx.simulate_keystrokes("ctrl-a");
     run_clipboard_background(cx, "ctrl-v");
@@ -572,7 +579,7 @@ fn platform_paste_discards_a_read_after_blur_and_refocus() {
 #[test]
 fn horizontal_scroll_keeps_ime_bounds_and_mouse_indices_aligned() {
     let text = format!("{}😀ab", "w".repeat(64));
-    let (input, cx) = open(&text);
+    let (input, ref mut cx) = open(&text);
     let viewport = narrow_viewport(cx);
     let first_glyph_bounds = |cx: &mut VisualTestContext| {
         input.update_in(cx, |input, window, cx| {
@@ -610,13 +617,13 @@ fn horizontal_scroll_keeps_ime_bounds_and_mouse_indices_aligned() {
     assert!(first_glyph_bounds(cx).size.width > px(0.));
     cx.simulate_keystrokes("end");
     input.update(cx, |input, cx| input.set_text("짧음", cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(first_glyph_bounds(cx).size.width > px(0.));
 }
 
 #[test]
 fn losing_focus_shows_the_start_of_a_long_value() {
-    let (input, cx) = open(&"w".repeat(64));
+    let (input, ref mut cx) = open(&"w".repeat(64));
     let viewport = narrow_viewport(cx);
     let first_glyph = |cx: &mut VisualTestContext| {
         input.update_in(cx, |input, window, cx| {
@@ -626,7 +633,7 @@ fn losing_focus_shows_the_start_of_a_long_value() {
     assert_eq!(first_glyph(cx).size.width, px(0.));
 
     cx.update(|window, cx| window.blur(cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let first = first_glyph(cx);
     assert_eq!(first.left(), viewport.left());
     assert!(first.size.width > px(0.));
@@ -637,7 +644,7 @@ fn losing_focus_shows_the_start_of_a_long_value() {
 
 #[test]
 fn clicks_and_drags_in_vertical_padding_follow_the_mouse_x() {
-    let (input, cx) = open("abcdef");
+    let (input, ref mut cx) = open("abcdef");
     let viewport = narrow_viewport(cx);
     let caret = input.update_in(cx, |input, window, cx| {
         input.bounds_for_range(2..2, viewport, window, cx).unwrap()
@@ -661,7 +668,7 @@ fn clicks_and_drags_in_vertical_padding_follow_the_mouse_x() {
 
 #[test]
 fn drag_selects_outside_the_input_and_stops_when_the_button_is_up() {
-    let (input, cx) = open("abcdef");
+    let (input, ref mut cx) = open("abcdef");
     let viewport = narrow_viewport(cx);
     let start = point(viewport.left(), viewport.center().y);
     let outside = point(viewport.right() + px(40.), viewport.bottom() + px(40.));
@@ -684,7 +691,7 @@ fn drag_selects_outside_the_input_and_stops_when_the_button_is_up() {
 
 #[test]
 fn mouse_selection_does_not_resume_after_composition() {
-    let (input, cx) = open("abcdef");
+    let (input, ref mut cx) = open("abcdef");
     let viewport = narrow_viewport(cx);
     let start = point(viewport.left(), viewport.center().y);
     let outside = point(viewport.right() + px(40.), viewport.bottom() + px(40.));
@@ -702,7 +709,7 @@ fn mouse_selection_does_not_resume_after_composition() {
 
 #[test]
 fn mouse_selection_stops_when_the_input_loses_focus() {
-    let (input, cx) = open("abcdef");
+    let (input, ref mut cx) = open("abcdef");
     let viewport = narrow_viewport(cx);
     let start = point(viewport.left(), viewport.center().y);
     let outside = point(viewport.right() + px(40.), viewport.bottom() + px(40.));
@@ -724,14 +731,14 @@ fn mouse_selection_stops_when_the_input_loses_focus() {
 
 #[test]
 fn long_ime_composition_after_select_all_has_bounds_inside_the_viewport() {
-    let (input, cx) = open(&"a".repeat(64));
+    let (input, ref mut cx) = open(&"a".repeat(64));
     let viewport = narrow_viewport(cx);
     cx.simulate_keystrokes("ctrl-a");
     let composition = "한".repeat(64);
     input.update_in(cx, |input, window, cx| {
         input.replace_and_mark_text_in_range(None, &composition, None, window, cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 
     input.update_in(cx, |input, window, cx| {
         assert_eq!(input.text(), composition);
@@ -749,18 +756,15 @@ fn open_multiline(
     text: &str,
     max_lines: usize,
     max_chars: usize,
-) -> (Entity<TextInput>, &'static mut VisualTestContext) {
+) -> (Entity<TextInput>, VisualTestContext) {
     let mut app = TestAppContext::single();
     install_theme(&mut app);
-    let text = text.to_owned();
-    let handle = app.add_window(move |_, cx| {
-        TextInput::multiline(text.as_str().into(), max_lines, cx).with_max_chars(max_chars)
+    let (input, mut cx) = app.add_window_view(|_, cx| {
+        TextInput::multiline(text.into(), max_lines, cx).with_max_chars(max_chars)
     });
-    let input = handle.root(&mut app).unwrap();
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
     cx.simulate_resize(size(px(400.), px(400.)));
     cx.update(|window, cx| window.focus(&input.focus_handle(cx), cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     (input, cx)
 }
 
@@ -776,13 +780,16 @@ fn caret_of(input: &Entity<TextInput>, cx: &VisualTestContext) -> usize {
 }
 
 fn paste(cx: &mut VisualTestContext, text: &str) {
-    cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
+    cx.platform().write_clipboard(
+        ClipboardKind::Standard,
+        ClipboardItem::new_string(text.to_owned()),
+    );
     cx.simulate_keystrokes("ctrl-v");
 }
 
 #[test]
 fn multiline_paste_keeps_lines_and_enter_splits_them() {
-    let (input, cx) = open_multiline("앞뒤", 40, 200);
+    let (input, ref mut cx) = open_multiline("앞뒤", 40, 200);
     cx.simulate_keystrokes("left");
     paste(cx, "1줄\r\n\r\n2줄\t끝\r3줄");
     assert_eq!(text_of(&input, cx), "앞1줄\n\n2줄 끝\n3줄뒤");
@@ -793,13 +800,16 @@ fn multiline_paste_keeps_lines_and_enter_splits_them() {
     assert_eq!(input.read_with(cx, |input, _| input.overflow()), None);
 
     cx.simulate_keystrokes("ctrl-a ctrl-c");
-    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    let copied = cx
+        .platform()
+        .read_clipboard(ClipboardKind::Standard)
+        .and_then(|item| item.text());
     assert_eq!(copied.as_deref(), Some("앞1줄\r\n\r\n2줄 끝\r\n3줄뒤"));
 }
 
 #[test]
 fn multiline_limits_report_what_was_left_out() {
-    let (input, cx) = open_multiline("ab", 3, 4);
+    let (input, ref mut cx) = open_multiline("ab", 3, 4);
     let overflow =
         |cx: &VisualTestContext| input.read_with(cx, |input, _| input.overflow().unwrap());
 
@@ -834,7 +844,7 @@ fn multiline_limits_report_what_was_left_out() {
 #[test]
 fn cut_checks_the_joined_line_before_writing_to_the_clipboard() {
     let text = format!("{}\n나", "가".repeat(200));
-    let (input, cx) = open_multiline(&text, 40, 200);
+    let (input, ref mut cx) = open_multiline(&text, 40, 200);
     let writes = install_clipboard_writer(cx, false);
     cx.simulate_keystrokes("ctrl-end home shift-left ctrl-x");
     assert!(writes.lock().unwrap().is_empty());
@@ -855,7 +865,7 @@ fn cut_checks_the_joined_line_before_writing_to_the_clipboard() {
 
 #[test]
 fn vertical_moves_keep_the_first_column_across_short_lines() {
-    let (input, cx) = open_multiline("abcdef\nab\nabcdef", 40, 200);
+    let (input, ref mut cx) = open_multiline("abcdef\nab\nabcdef", 40, 200);
     cx.simulate_keystrokes("ctrl-home right right right right down");
     assert_eq!(caret_of(&input, cx), 9);
     cx.simulate_keystrokes("down");
@@ -873,9 +883,9 @@ fn vertical_moves_keep_the_first_column_across_short_lines() {
 #[test]
 fn arrow_keys_visit_every_wrapped_row_in_order() {
     let text = "가나다라마바사아자차카타파하".repeat(6);
-    let (input, cx) = open_multiline(&text, 40, 200);
+    let (input, ref mut cx) = open_multiline(&text, 40, 200);
     cx.simulate_resize(size(px(160.), px(400.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let field = cx.debug_bounds("text-input-scrollbar").unwrap();
     let first_row = field.top() + cx.update(|window, _| window.line_height()) / 2.;
     // 글보다 오른쪽을 눌러도 커서는 누른 줄에 남는다.
@@ -910,9 +920,9 @@ fn long_text_scrolls_to_the_caret_and_clicks_land_on_the_shown_line() {
         .map(|line| format!("{line:02}"))
         .collect::<Vec<_>>()
         .join("\n");
-    let (input, cx) = open_multiline(&text, 40, 200);
+    let (input, ref mut cx) = open_multiline(&text, 40, 200);
     cx.simulate_keystrokes("ctrl-home ctrl-end");
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let field = cx.debug_bounds("text-input-scrollbar").unwrap();
     let line_height = cx.update(|window, _| window.line_height());
     assert!(field.size.height < line_height * 13.);
@@ -933,7 +943,7 @@ fn long_text_scrolls_to_the_caret_and_clicks_land_on_the_shown_line() {
 
 #[test]
 fn empty_deletions_preserve_undo_and_redo() {
-    let (input, cx) = open_multiline("", 40, 200);
+    let (input, ref mut cx) = open_multiline("", 40, 200);
     paste(cx, "메모");
     cx.simulate_keystrokes("ctrl-z");
     assert_eq!(text_of(&input, cx), "");
@@ -954,7 +964,7 @@ fn empty_deletions_preserve_undo_and_redo() {
 
 #[test]
 fn undo_restores_the_active_end_of_a_backward_selection() {
-    let (input, cx) = open_multiline("가나다라", 40, 200);
+    let (input, ref mut cx) = open_multiline("가나다라", 40, 200);
     cx.simulate_keystrokes("ctrl-end left shift-left shift-left backspace");
     assert_input(&input, cx, "가라", 3..3);
     cx.simulate_keystrokes("ctrl-end shift-left shift-left ctrl-z shift-right");
@@ -965,7 +975,7 @@ fn undo_restores_the_active_end_of_a_backward_selection() {
 
 #[test]
 fn undo_restores_a_replaced_note_and_groups_typed_words() {
-    let (input, cx) = open_multiline("보스\n장비", 40, 200);
+    let (input, ref mut cx) = open_multiline("보스\n장비", 40, 200);
     cx.simulate_keystrokes("ctrl-a x");
     assert_eq!(text_of(&input, cx), "x");
     cx.simulate_keystrokes("ctrl-z");
@@ -1001,12 +1011,12 @@ fn undo_restores_a_replaced_note_and_groups_typed_words() {
 
 #[test]
 fn composition_on_a_later_line_stays_there() {
-    let (input, cx) = open_multiline("첫 줄\n둘", 40, 200);
+    let (input, ref mut cx) = open_multiline("첫 줄\n둘", 40, 200);
     input.update_in(cx, |input, window, cx| {
         input.replace_and_mark_text_in_range(None, "ㅎ", None, window, cx);
         assert_eq!(input.marked_text_range(window, cx), Some(5..6));
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     // 조합 중 Enter는 줄을 나누지 않고, 조합 창은 둘째 줄에 붙는다.
     cx.simulate_keystrokes("enter");
     input.update_in(cx, |input, window, cx| {
@@ -1043,31 +1053,28 @@ impl Render for Page {
     }
 }
 
-fn open_page(text: &str) -> (Entity<Page>, &'static mut VisualTestContext) {
+fn open_page(text: &str) -> (Entity<Page>, VisualTestContext) {
     let mut app = TestAppContext::single();
     install_theme(&mut app);
-    let text = text.to_owned();
-    let handle = app.add_window(move |_, cx| Page {
-        input: cx.new(|cx| TextInput::multiline(text.as_str().into(), 40, cx)),
+    let (page, cx) = app.add_window_view(|_, cx| Page {
+        input: cx.new(|cx| TextInput::multiline(text.into(), 40, cx)),
         scroll: ScrollHandle::new(),
     });
-    let page = handle.root(&mut app).unwrap();
-    let cx = VisualTestContext::from_window(*handle, &app).into_mut();
     cx.simulate_resize(size(px(400.), px(400.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     (page, cx)
 }
 
 #[test]
 fn wheel_scrolls_the_note_first_and_the_page_from_its_end() {
-    let (page, cx) = open_page(&"줄\n".repeat(30));
+    let (page, ref mut cx) = open_page(&"줄\n".repeat(30));
     let page_offset = |cx: &mut VisualTestContext, delta: f32| {
         cx.simulate_event(ScrollEvent {
             position: point(px(50.), px(50.)),
             delta: ScrollDelta::Pixels(point(px(0.), px(delta))),
             ..Default::default()
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         page.read_with(cx, |page, _| page.scroll.offset().y)
     };
     assert_eq!(page_offset(cx, -5000.), px(0.));
@@ -1079,7 +1086,7 @@ fn wheel_scrolls_the_note_first_and_the_page_from_its_end() {
 #[test]
 fn note_box_fits_its_rows_between_the_minimum_and_maximum_height() {
     for (lines, shown) in [(1, 5.), (7, 7.), (30, 12.)] {
-        let (_, cx) = open_page(&vec!["줄"; lines].join("\n"));
+        let (_, mut cx) = open_page(&vec!["줄"; lines].join("\n"));
         let height = cx.debug_bounds("text-input-scrollbar").unwrap().size.height;
         assert!(
             (height - PAGE_LINE_HEIGHT * shown).abs() < px(1.),
@@ -1090,7 +1097,7 @@ fn note_box_fits_its_rows_between_the_minimum_and_maximum_height() {
 
 #[test]
 fn wheel_events_in_one_frame_do_not_run_past_the_end_of_the_note() {
-    let (page, cx) = open_page(&"줄\n".repeat(30));
+    let (page, ref mut cx) = open_page(&"줄\n".repeat(30));
     let wheel = |cx: &mut VisualTestContext, deltas: &[f32]| {
         cx.update(|window, cx| {
             for &delta in deltas {
@@ -1104,7 +1111,7 @@ fn wheel_events_in_one_frame_do_not_run_past_the_end_of_the_note() {
                 );
             }
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let bounds = cx.debug_bounds("text-input-scrollbar").unwrap();
         (
             page.read_with(cx, |page, _| page.scroll.offset().y),

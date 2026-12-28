@@ -61,7 +61,7 @@ fn reference_picture(id: &str) -> Option<Arc<gpui::Image>> {
         _ => return None,
     };
     Some(Arc::new(gpui::Image::from_bytes(
-        gpui::ImageFormat::Jpeg,
+        gpui::ImageFormat::JPEG,
         bytes.to_vec(),
     )))
 }
@@ -684,8 +684,8 @@ mod tests {
                 cx.refresh_windows();
             });
             let window = app.windows()[0];
-            let cx = gpui::VisualTestContext::from_window(window, &app).into_mut();
-            cx.run_until_parked();
+            let mut cx = gpui::VisualTestContext::from_window(window, &app);
+            cx.run_until_parked_with_frame();
             let panel = cx.debug_bounds("calibrate-controls").unwrap();
             for selector in ["hint:이동", "hint:크기", "hint:저장"] {
                 let pair = cx.debug_bounds(selector).expect(selector);
@@ -704,7 +704,7 @@ mod tests {
     fn geometry_controls_keep_the_hint_clear_of_the_selection() {
         let mut app = TestAppContext::single();
         theme::install_test_theme(&app, theme::FONT_FAMILY, 14);
-        let (view, cx) = app.add_window_view(|_, _| CalibrateView::default());
+        let (view, ref mut cx) = app.add_window_view(|_, _| CalibrateView::default());
         cx.simulate_scale_factor_change(1.);
         cx.simulate_resize(gpui::size(gpui::px(640.), gpui::px(480.)));
         view.update_in(cx, |view, _, cx| {
@@ -723,7 +723,7 @@ mod tests {
                 height: 40,
             });
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let panel = cx.debug_bounds("calibrate-controls").unwrap();
         let selection = cx.debug_bounds("calibrate-selection").unwrap();
         assert!(!panel.intersects(&selection), "{panel:?} {selection:?}");
@@ -732,7 +732,7 @@ mod tests {
     fn shown(id: &str, size: (u32, u32)) -> (TestAppContext, gpui::Entity<CalibrateView>) {
         let mut app = TestAppContext::single();
         theme::install_test_theme(&app, theme::FONT_FAMILY, 14);
-        let (view, cx) = app.add_window_view(|_, _| CalibrateView::default());
+        let (view, ref mut cx) = app.add_window_view(|_, _| CalibrateView::default());
         cx.simulate_scale_factor_change(1.);
         cx.simulate_resize(gpui::size(gpui::px(size.0 as f32), gpui::px(size.1 as f32)));
         view.update_in(cx, |view, _, cx| {
@@ -745,7 +745,7 @@ mod tests {
                 cx,
             );
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         for selector in ["calibrate-reference", "calibrate-selection"] {
             assert_eq!(
                 cx.debug_bounds(selector).is_some(),
@@ -770,8 +770,8 @@ mod tests {
             cx.global_mut::<Theme>().overlay_opacity = 60;
             cx.refresh_windows();
         });
-        let cx = gpui::VisualTestContext::from_window(app.windows()[0], &app).into_mut();
-        cx.run_until_parked();
+        let mut cx = gpui::VisualTestContext::from_window(app.windows()[0], &app);
+        cx.run_until_parked_with_frame();
         let panel = cx.debug_bounds("calibrate-controls").unwrap();
         cx.update(|window, cx| {
             let bounds = panel.scale(window.scale_factor());
@@ -808,7 +808,7 @@ mod tests {
     fn calibrate_controls_require_left_down_and_left_up() {
         let mut app = TestAppContext::single();
         theme::install_test_theme(&app, theme::FONT_FAMILY, 14);
-        let (view, cx) = app.add_window_view(|_, _| CalibrateView::default());
+        let (view, ref mut cx) = app.add_window_view(|_, _| CalibrateView::default());
         let events = Rc::new(RefCell::new(Vec::new()));
         let received = Rc::clone(&events);
         let _subscription = cx.update(|_, app| {
@@ -835,7 +835,7 @@ mod tests {
                 height: 8,
             });
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
 
         let modifiers = Modifiers::default();
         for selector in ["calibrate-move", "calibrate-save", "calibrate-close"] {
@@ -849,6 +849,7 @@ mod tests {
         for selector in ["calibrate-move", "calibrate-save", "calibrate-close"] {
             let center = cx.debug_bounds(selector).unwrap().center();
             cx.simulate_click(center, modifiers);
+            cx.run_frame();
         }
         assert!(view.read_with(cx, |view, _| view.panel_left));
         assert_eq!(*events.borrow(), ["save", "cancel"]);

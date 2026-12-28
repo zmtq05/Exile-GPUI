@@ -44,7 +44,7 @@ fn set_theme(app: &mut TestAppContext) {
     app.update(|cx| cx.set_global(Theme::new("Malgun Gothic".into(), &Default::default())));
 }
 
-fn open(app: &mut TestAppContext) -> (Entity<ItemMenuWindow>, &mut VisualTestContext) {
+fn open(app: &mut TestAppContext) -> (Entity<ItemMenuWindow>, VisualTestContext) {
     set_theme(app);
     let (view, cx) = app.add_window_view(|_, _| {
         ItemMenuWindow::new(vec![
@@ -54,14 +54,14 @@ fn open(app: &mut TestAppContext) -> (Entity<ItemMenuWindow>, &mut VisualTestCon
         ])
         .with_notes(vec!["에센스 타락 안내".into()])
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     (view, cx)
 }
 
 #[test]
 fn renders_entries_in_order() {
     let mut app = TestAppContext::single();
-    let (_, cx) = open(&mut app);
+    let (_, mut cx) = open(&mut app);
     let note = cx.debug_bounds("item-note-0").unwrap();
     let wiki = cx.debug_bounds("위키(영문): 장비").unwrap();
     let mods = cx.debug_bounds("PoEDB: 속성 부여").unwrap();
@@ -82,10 +82,10 @@ fn long_note_wraps_and_grows_the_window() {
     let (short_width, short_height) = app.update(|cx| short.physical_size(cx, 1920));
     assert_eq!(width, short_width);
     assert!(height > short_height);
-    let (_, cx) = app.add_window_view(|_, _| menu);
+    let (_, mut cx) = app.add_window_view(|_, _| menu);
     cx.simulate_scale_factor_change(1.);
     cx.simulate_resize(size(px(width as f32), px(height as f32)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let first = cx.debug_bounds("item-note-0-line-0").unwrap();
     let second = cx.debug_bounds("item-note-0-line-1").unwrap();
     assert!(first.bottom() <= second.top());
@@ -98,7 +98,7 @@ fn long_note_wraps_and_grows_the_window() {
 #[test]
 fn header_close_emits_close_without_picking() {
     let mut app = TestAppContext::single();
-    let (view, cx) = open(&mut app);
+    let (view, mut cx) = open(&mut app);
     let events = Rc::new(RefCell::new(Vec::new()));
     let received = events.clone();
     let _sub = cx.update(|_, app| {
@@ -124,9 +124,10 @@ fn long_label_fits_its_fixed_height_row() {
     let mut app = TestAppContext::single();
     set_theme(&mut app);
     let long = Box::leak("아주 긴 아이템 링크 메뉴 라벨 ".repeat(40).into_boxed_str()) as &str;
-    let (_, cx) = app.add_window_view(|_, _| ItemMenuWindow::new(vec![long.into(), "위키".into()]));
+    let (_, mut cx) =
+        app.add_window_view(|_, _| ItemMenuWindow::new(vec![long.into(), "위키".into()]));
     cx.simulate_resize(size(px(160.), px(100.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let row = cx.debug_bounds(long).unwrap();
     let label = cx.debug_bounds("item-link-label-0").unwrap();
     let short = cx.debug_bounds("item-link-label-1").unwrap();
@@ -138,7 +139,7 @@ fn long_label_fits_its_fixed_height_row() {
 #[test]
 fn only_a_complete_left_click_emits_the_picked_index() {
     let mut app = TestAppContext::single();
-    let (view, cx) = open(&mut app);
+    let (view, mut cx) = open(&mut app);
     let picks = Rc::new(RefCell::new(Vec::new()));
     let received = Rc::clone(&picks);
     let _sub = cx.update(|_, app| {
@@ -170,10 +171,10 @@ fn only_a_complete_left_click_emits_the_picked_index() {
 #[test]
 fn scrollbar_reaches_the_last_item_and_returns_to_the_top() {
     let mut app = TestAppContext::single();
-    let (_, cx) = open(&mut app);
+    let (_, mut cx) = open(&mut app);
     cx.simulate_scale_factor_change(1.);
     cx.simulate_resize(size(px(240.), px(100.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 
     let list = cx.debug_bounds("item-links").unwrap();
     let top = cx.debug_bounds("위키(영문): 장비").unwrap().top();
@@ -186,12 +187,14 @@ fn scrollbar_reaches_the_last_item_and_returns_to_the_top() {
         point(track.center().x, track.bottom() - px(1.)),
         Modifiers::default(),
     );
+    cx.run_frame();
     let last = cx.debug_bounds("Craft of Exile").unwrap();
     assert!(last.top() >= list.top() && last.bottom() <= list.bottom());
     cx.simulate_click(
         point(track.center().x, track.top() + px(1.)),
         Modifiers::default(),
     );
+    cx.run_frame();
     assert_eq!(cx.debug_bounds("위키(영문): 장비").unwrap().top(), top);
 }
 
@@ -225,10 +228,10 @@ fn unique_roll_detail_is_a_separate_visible_row_before_links() {
     let mut app = TestAppContext::single();
     set_theme(&mut app);
     let (width, height) = app.update(|cx| menu.physical_size(cx, 1920));
-    let (_, cx) = app.add_window_view(|_, _| menu);
+    let (_, mut cx) = app.add_window_view(|_, _| menu);
     cx.simulate_scale_factor_change(1.);
     cx.simulate_resize(size(px(width as f32), px(height as f32)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let option = cx.debug_bounds("item-mod-0").unwrap();
     let detail = cx.debug_bounds("item-mod-1").unwrap();
     let link = cx.debug_bounds("PoE2DB: 반지").unwrap();
@@ -262,10 +265,10 @@ fn long_mod_wraps_and_the_window_grows_by_its_extra_lines() {
     let short = app.update(|cx| short.physical_size(cx, 1920));
     assert_eq!(width, short.0);
     assert!(height > short.1);
-    let (_, cx) = app.add_window_view(|_, _| menu);
+    let (_, mut cx) = app.add_window_view(|_, _| menu);
     cx.simulate_scale_factor_change(1.);
     cx.simulate_resize(size(px(width as f32), px(height as f32)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let wrapped = cx.debug_bounds("item-mod-0").unwrap();
     let single = cx.debug_bounds("item-mod-1").unwrap();
     assert_eq!(single.size.height, px(24.));
@@ -303,10 +306,10 @@ fn wrapped_mods_fit_without_scrolling_at_a_fractional_scale() {
     });
     let scale = 1.25;
     let (width, height) = app.update(|cx| menu.physical_size(cx, 1920));
-    let (_, cx) = app.add_window_view(|_, _| menu);
+    let (_, mut cx) = app.add_window_view(|_, _| menu);
     cx.simulate_scale_factor_change(scale);
     cx.simulate_resize(size(px(width as f32 / scale), px(height as f32 / scale)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let first = cx.debug_bounds("item-mod-0").unwrap();
     assert!(first.size.height > px(2. * 16.));
     let list = cx.debug_bounds("item-links").unwrap();
@@ -326,7 +329,7 @@ fn wrapped_mods_fit_without_scrolling_at_a_fractional_scale() {
 #[test]
 fn external_links_including_craft_of_exile_render_drawn_browser_icon() {
     let mut app = TestAppContext::single();
-    let (_, cx) = open(&mut app);
+    let (_, mut cx) = open(&mut app);
     for (index, label) in ["위키(영문): 장비", "PoEDB: 속성 부여", "Craft of Exile"]
         .into_iter()
         .enumerate()
@@ -342,10 +345,10 @@ fn external_links_including_craft_of_exile_render_drawn_browser_icon() {
 
     let mut cmd_app = TestAppContext::single();
     set_theme(&mut cmd_app);
-    let (_, cmd_cx) = cmd_app.add_window_view(|_, _| {
+    let (_, mut cmd_cx) = cmd_app.add_window_view(|_, _| {
         ItemMenuWindow::new(vec!["/hideout".into()]).without_browser_icons()
     });
-    cmd_cx.run_until_parked();
+    cmd_cx.run_until_parked_with_frame();
     assert!(cmd_cx.debug_bounds("item-link-browser-icon-0").is_none());
 }
 
@@ -358,10 +361,10 @@ fn notes_are_divided_from_the_links_and_the_window_fits_the_line() {
     let mut menu = ItemMenuWindow::new(vec!["wiki".into(), "trade".into()])
         .with_notes(vec!["에센스 타락 안내".into()]);
     let (width, height) = app.update(|cx| menu.physical_size(cx, 1920));
-    let (_, cx) = app.add_window_view(|_, _| menu);
+    let (_, mut cx) = app.add_window_view(|_, _| menu);
     cx.simulate_scale_factor_change(1.);
     cx.simulate_resize(size(px(width as f32), px(height as f32)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 
     let notes = cx.debug_bounds("item-notes").expect("설명 칸");
     let lined = cx.update(|window, _| {
@@ -418,10 +421,10 @@ fn item_menu_window_shows_the_last_row_without_scrolling() {
             set_theme(&mut app);
             app.update(|cx| cx.global_mut::<Theme>().font_size = font_size);
             let (width, height) = app.update(|cx| menu.physical_size(cx, 1920));
-            let (_, cx) = app.add_window_view(move |_, _| menu);
+            let (_, mut cx) = app.add_window_view(move |_, _| menu);
             cx.simulate_scale_factor_change(scale);
             cx.simulate_resize(size(px(width as f32 / scale), px(height as f32 / scale)));
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
             assert_eq!(
                 cx.debug_bounds("item-q20-header").is_some(),
                 name == "comparison"
@@ -449,9 +452,9 @@ fn travel_captions_identify_the_destination_before_a_click() {
     set_theme(&mut app);
     let mut menu = ItemMenuWindow::new(vec!["/kingsmarch".into(), "/guild".into()]).with_icon_row();
     let (w, h) = app.update(|cx| menu.physical_size(cx, 640));
-    let (_, cx) = app.add_window_view(move |_, _| menu);
+    let (_, mut cx) = app.add_window_view(move |_, _| menu);
     cx.simulate_resize(size(px(w as f32), px(h as f32)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     for (cmd, caption) in [("/kingsmarch", "킹스마치"), ("/guild", "길드 은신처")] {
         let cell = cx.debug_bounds(cmd).unwrap();
         let text = cx.debug_bounds(caption).expect(caption);
@@ -465,9 +468,9 @@ fn travel_list_keeps_captions_without_changing_custom_macros() {
         let mut app = TestAppContext::single();
         set_theme(&mut app);
         let menu = ItemMenuWindow::new(vec!["/guild".into(), other.into()]).without_browser_icons();
-        let (_, cx) = app.add_window_view(move |_, _| menu);
+        let (_, mut cx) = app.add_window_view(move |_, _| menu);
         cx.simulate_resize(size(px(280.), px(140.)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert!(cx.debug_bounds("/guild").is_some());
         assert_eq!(cx.debug_bounds("길드 은신처").is_some(), travel);
     }

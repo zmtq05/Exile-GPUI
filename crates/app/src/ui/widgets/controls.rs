@@ -871,8 +871,8 @@ mod tests {
             }
         }
         let mut app = TestAppContext::single();
-        let (_, cx) = app.add_window_view(|_, _| Labels);
-        cx.run_until_parked();
+        let (_, mut cx) = app.add_window_view(|_, _| Labels);
+        cx.run_until_parked_with_frame();
         let first = cx.debug_bounds("after-long").unwrap();
         let second = cx.debug_bounds("after-short").unwrap();
         assert_eq!(first.left(), px(88.));

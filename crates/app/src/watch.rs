@@ -369,7 +369,7 @@ mod tests {
         // 첫 막만 바뀌어도 유효하지만 원래 단계가 아직 다른 막에 없다.
         write_act(1, "new-start");
         assert!(load_guide(&cfg.sources(), &cfg.pack).is_ok());
-        let now = gpui::TestAppContext::single().background_executor.now();
+        let now = gpui::TestAppContext::single().background_executor().now();
         let mut debounce = Debounce::default();
         assert!(
             debounce.reload(Target::Guide, &cfg, now).is_none(),

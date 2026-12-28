@@ -337,7 +337,7 @@ mod tests {
             settings_handoff: Some(SettingsCalibration {
                 window_id: 4,
                 stage: SettingsCalibrationStage::Capture {
-                    deadline: app.executor().now() + Duration::from_secs(5),
+                    deadline: app.background_executor().now() + Duration::from_secs(5),
                 },
             }),
             settings_context: None,
