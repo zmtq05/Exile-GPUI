@@ -136,14 +136,14 @@ fn disabled_macros_block_drag_and_delete() {
     o.click("settings-chat_macros-enabled");
     let off = std::fs::read(&path).unwrap();
     o.drag(
-        "settings-chat-cmd-0-1-handle",
+        "settings-chat-group-0-cmd-1:/guild",
         "settings-chat-group-0-cmd-2:/heist",
     );
     assert!(o.shows("settings-chat-group-0-cmd-1:/guild"));
-    o.drag("settings-chat-group-1-handle", "settings-chat-group-0");
+    o.drag("settings-chat-group-1-heading", "settings-chat-group-0");
     assert!(o.shows("settings-chat-group-0-cmd-1:/guild"));
     o.click("settings-chat-group-0-cmd-1-delete");
-    o.click("settings-chat-group-0-menu");
+    right_click(&mut o, "settings-chat-group-0-name");
     assert!(!o.shows("settings-menu"));
     assert!(o.shows("settings-chat-group-0-cmd-1:/guild"));
     assert!(!o.shows("settings-deleted:/guild"));

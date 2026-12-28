@@ -26,8 +26,7 @@ use crate::ui::{
 mod conditions;
 mod tree;
 
-/// 정규식 화면의 좌우 여백, 목록 칸 너비, 두 칸 사이(1x 기준). 목록 칸은 스크롤바 자리를 포함한다.
-pub(in crate::ui::settings_window) const SEARCH_PAGE_PADDING: f32 = 20.;
+/// 정규식 화면의 목록 칸 너비, 두 칸 사이(1x 기준). 목록 칸은 스크롤바 자리를 포함한다.
 pub(in crate::ui::settings_window) const SEARCH_TREE_WIDTH: f32 = 204.;
 pub(in crate::ui::settings_window) const SEARCH_COLUMN_GAP: f32 = 8.;
 
@@ -322,16 +321,19 @@ impl SearchSection<'_, '_> {
                     id.to_string()
                 }
             })
-            .capture_any_mouse_down(self.cx.listener(move |this, _, window, cx| {
-                let blocked = this.search_busy(cx)
-                    || (action.needs_valid_number() && this.search.has_number_parse_error());
-                if blocked || keep_focus {
-                    window.prevent_default();
-                }
-                if blocked {
-                    cx.stop_propagation();
-                }
-            }))
+            .capture_any_mouse_down(self.cx.listener(
+                move |this, event: &gpui::MouseDownEvent, window, cx| {
+                    let busy = this.search_busy(cx);
+                    let blocked = busy
+                        || (action.needs_valid_number() && this.search.has_number_parse_error());
+                    if blocked || keep_focus {
+                        window.prevent_default();
+                    }
+                    if busy || (blocked && event.button != gpui::MouseButton::Right) {
+                        cx.stop_propagation();
+                    }
+                },
+            ))
             // 터치를 동작마다 다르게 받아 `pressable`을 쓰지 않는다.
             .when(enabled, |button| {
                 #[allow(clippy::disallowed_methods, reason = "터치를 동작마다 다르게 받는다")]
@@ -664,11 +666,11 @@ impl SearchSection<'_, '_> {
                 let number = format!("#{}", index + 1);
                 let len = value.chars().count();
                 let too_long = len > MAX_STRING_CHARS;
-                let active = view.rendered_text_input.as_ref() == Some(&field.entity);
                 let length = format!("{len}/{MAX_STRING_CHARS}");
                 let dragged = DraggedRow::new(RowGroup::String.token(), index, single_line(value))
                     .prefix(number.clone())
                     .suffix(length.clone());
+                let movable = self.movable(RowGroup::String, index);
                 let deletable = strings.len() > 1;
                 let delete = Edit::DeleteString(index, field.entity.entity_id());
                 let can_delete = self.button_enabled(deletable, delete);
@@ -676,13 +678,6 @@ impl SearchSection<'_, '_> {
                     .row()
                     .h(self.px(30.))
                     .gap(self.px(4.))
-                    .child(reorder::grip(
-                        dragged.clone(),
-                        self.movable(RowGroup::String, index),
-                        active,
-                        self.theme,
-                        self.scale,
-                    ))
                     .child(
                         self.button(
                             format!("search-string-{index}"),
@@ -701,6 +696,9 @@ impl SearchSection<'_, '_> {
                                 ready.selected_string == Some(index) && field.read_only.is_none(),
                                 |input| input.debug_selector(|| "search-value".into()),
                             )
+                            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
+                                cx.stop_propagation()
+                            })
                             .child(widgets::level_frame(
                                 self.input(
                                     field,
@@ -713,21 +711,28 @@ impl SearchSection<'_, '_> {
                             )),
                     )
                     .child(
-                        self.caption(
-                            length,
-                            if !field.composing && too_long {
-                                self.theme.colors.warning_text
-                            } else {
-                                self.theme.colors.muted_text
-                            },
-                        )
-                        .min_w(self.px(44.))
-                        .text_right(),
+                        reorder::drag_surface(movable, self.theme, self.scale)
+                            .id(("search-string-count", index))
+                            .debug_selector(move || format!("search-string-count-{index}"))
+                            .px(self.px(4.))
+                            .min_w(self.px(44.))
+                            .justify_end()
+                            .child(self.caption(
+                                length,
+                                if !field.composing && too_long {
+                                    self.theme.colors.warning_text
+                                } else {
+                                    self.theme.colors.muted_text
+                                },
+                            )),
                     )
                     .child(
                         div()
                             .flex()
                             .flex_shrink_0()
+                            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
+                                cx.stop_propagation()
+                            })
                             .child(self.copy_button(ready, index))
                             .child(self.bind_button(
                                 widgets::trash_button(can_delete, self.theme, self.scale),
@@ -736,7 +741,7 @@ impl SearchSection<'_, '_> {
                                 delete,
                             )),
                     );
-                let row = dragged.measure(row);
+                let row = dragged.row(row, movable);
                 self.drop_target(div().child(row), RowGroup::String, index, true)
             })
             .collect();

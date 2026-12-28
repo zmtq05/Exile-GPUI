@@ -553,6 +553,20 @@ const CUSTOM_TIMING_AND_MACROS: &str = concat!(
     "  { name = '사용자', commands = ['/afk test', '/dnd test'] },\n]\n",
 );
 
+fn assert_inline_editor(opened: &mut Opened, id: &'static str) {
+    let field = opened.cx.debug_bounds(id).unwrap();
+    opened.cx.update(|window, _| {
+        let bounds = field.scale(window.scale_factor());
+        let quads = window.painted_quads();
+        let line = quads
+            .iter()
+            .find(|q| q.bounds == bounds && q.border_color.a > 0.)
+            .expect(id);
+        assert_eq!(line.border_widths.top.as_f32(), 0., "{id}");
+        assert_eq!(line.corner_radii.top_left.as_f32(), 0., "{id}");
+    });
+}
+
 fn settings_edit_input(opened: &mut Opened, key: SettingKey) -> Entity<TextInput> {
     opened
         .view

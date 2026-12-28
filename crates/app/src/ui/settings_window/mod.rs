@@ -603,7 +603,9 @@ impl SettingsWindow {
         let size_focus = size_input.read(cx).focus_handle(cx);
         let map_mod_search = cx.new(|cx| TextInput::new("", cx));
         let preset_name = cx.new(|cx| {
-            TextInput::new("", cx).with_max_chars(exile_core::state::MAX_PRESET_NAME_CHARS)
+            TextInput::new("", cx)
+                .with_max_chars(exile_core::state::MAX_PRESET_NAME_CHARS)
+                .tab_label()
         });
         let note_color_input = cx.new(|cx| TextInput::new("", cx).with_max_chars(7));
         let edits = SettingsEdits::new(&settings, game, cx);

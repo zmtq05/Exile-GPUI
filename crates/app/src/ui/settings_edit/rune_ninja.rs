@@ -174,20 +174,7 @@ impl SettingsWindow {
         let row = || div().flex().items_center().gap(theme.px(6., scale));
         let card =
             |title, rows: Vec<Div>| widgets::settings_card_section(title, rows, theme, scale);
-        let field = |key, placeholder| {
-            if enabled {
-                self.text_field(key, placeholder, scale, cx)
-            } else {
-                let value = self.edit_input(key).unwrap().read(cx).text();
-                let label = if key != RuneNinjaAutocorrect && value.is_empty() {
-                    display::THEME
-                } else {
-                    value
-                };
-                let field = widgets::read_only_field(label.to_owned(), theme, scale);
-                div().flex_1().min_w_0().child(field)
-            }
-        };
+        let field = |key, placeholder| self.text_field(key, placeholder, enabled, scale, cx);
         let controller = self.edits.pending.pending().prices.controller_mode;
         let id = if controller {
             RUNESHAPING_CONTROLLER_ID

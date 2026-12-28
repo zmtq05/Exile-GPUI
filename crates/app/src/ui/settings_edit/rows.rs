@@ -263,7 +263,7 @@ impl SettingsWindow {
                     .child(self.setting_label("상인 알림 시점", Some("새 레벨이 상한 이하일 때만 레벨 업 직후 또는 레벨 업 후 처음 마을에 들어갈 때 상인 알림 배지를 표시합니다."), theme, scale))
                     .child(choices),
             )),
-            self.finder_row(VendorAlertMaxLevel, widgets::settings_card_row(theme, scale).child(
+            widgets::settings_sub_rows([self.finder_row(VendorAlertMaxLevel, widgets::settings_card_row(theme, scale).child(
                 widgets::settings_single_row(theme, scale)
                     .child(self.setting_label("상인 알림 레벨 상한", Some("캐릭터가 이 레벨 이하일 때만 상인 알림 배지를 표시합니다."), theme, scale))
                     .child(
@@ -284,7 +284,7 @@ impl SettingsWindow {
                                 "settings-vendor-alert-level-plus",
                             ), theme, scale),
                     ).disabled(!enabled),
-            )),
+            ))], theme, scale),
         ]
     }
 
@@ -415,14 +415,17 @@ impl SettingsWindow {
                     .min_h(theme.px(32., scale))
                     .items_center()
                     .gap(theme.px(4., scale))
-                    .child(reorder::grip(dragged.clone(), ready, false, theme, scale))
                     .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .debug_selector(|| prefix.clone())
-                            .child(single_line(name)),
+                        dragged.row(
+                            reorder::drag_surface(ready, theme, scale)
+                                .self_stretch()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .debug_selector(|| prefix.clone())
+                                .child(single_line(name)),
+                            ready,
+                        ),
                     )
                     .child(bind_edit_button(
                         widgets::trash_button(ready, theme, scale),
@@ -432,7 +435,7 @@ impl SettingsWindow {
                         self.delete_text_row(list, index),
                     ));
                 reorder::drop_target(
-                    dragged.measure(row),
+                    row,
                     group,
                     index,
                     true,
@@ -446,19 +449,15 @@ impl SettingsWindow {
             let undo = reorder::reorder_frame(undo.min_h(theme.px(32., scale)), scale);
             rows.insert(index.min(rows.len()), undo);
         }
-        let column = div()
-            .flex()
-            .flex_col()
-            .w_full()
+        let column = widgets::settings_sub_rows(rows, theme, scale)
             .gap(theme.px(3., scale))
-            .children(rows)
             .child(
                 div()
                     .flex()
                     .flex_wrap()
                     .items_center()
                     .gap(theme.px(4., scale))
-                    .child(self.text_field(GameExeNames, Some("파일 이름"), scale, cx))
+                    .child(self.text_field(GameExeNames, Some("파일 이름"), true, scale, cx))
                     .child(edit_button(
                         action::ADD,
                         if can_add {
@@ -515,7 +514,7 @@ impl SettingsWindow {
     ) -> Div {
         let theme = cx.global::<Theme>();
         let control = self
-            .text_field(key, placeholder, scale, cx)
+            .text_field(key, placeholder, true, scale, cx)
             .flex_initial()
             .w(theme.px(330., scale));
         self.field_row(key, Some(label), control, scale, cx)
@@ -1112,11 +1111,7 @@ impl SettingsWindow {
             button("minus", ready && value > *field.range.start(), -field.step),
             widgets::settings_stepper_value(theme, scale)
                 .relative()
-                .child(if enabled {
-                    self.text_field(key, None, scale, cx)
-                } else {
-                    div().child(value.to_string())
-                })
+                .child(self.text_field(key, None, enabled, scale, cx))
                 .when(self.shows_off(key, cx), |value| {
                     // 눌러 고칠 수 있게 입력칸은 아래에 그대로 둔다.
                     value.child(
@@ -1149,6 +1144,7 @@ impl SettingsWindow {
         &self,
         key: SettingKey,
         placeholder: Option<&'static str>,
+        enabled: bool,
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
@@ -1163,32 +1159,23 @@ impl SettingsWindow {
             .flex_1()
             .min_w_0()
             .debug_selector(move || format!("settings-{selector}"));
-        if self.is_applying(cx) {
-            return field.child(widgets::read_only_field(
-                SharedString::from(text),
-                theme,
-                scale,
-            ));
-        }
+        let editable = enabled && !self.is_applying(cx);
         let invalid = self
             .edits
             .visible_errors()
             .any(|error| error.key == Some(key) && !error.warning);
         field.child(
-            widgets::invalid_frame(
-                widgets::input_with_placeholder(
-                    input.clone(),
-                    placeholder.filter(|_| text.is_empty()),
+            input
+                .read(cx)
+                .validated(
+                    widgets::input_field(input, placeholder, editable, scale, cx),
+                    invalid,
                     theme,
                     scale,
-                ),
-                invalid,
-                theme,
-                scale,
-            )
-            .when(key != GameExeNames, |field| {
-                field.debug_selector(|| format!("settings-{selector}-value:{text}"))
-            }),
+                )
+                .when(editable && key != GameExeNames, |field| {
+                    field.debug_selector(|| format!("settings-{selector}-value:{text}"))
+                }),
         )
     }
 

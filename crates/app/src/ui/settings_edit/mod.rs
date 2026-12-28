@@ -42,7 +42,7 @@ pub(super) use self::{
     reorder::move_item,
     search::{
         Action as SearchAction, Edit as SearchEdit, RowAction, SEARCH_COLUMN_GAP,
-        SEARCH_PAGE_PADDING, SEARCH_TREE_WIDTH, SearchEdits, SearchPageNotice, SearchTarget,
+        SEARCH_TREE_WIDTH, SearchEdits, SearchPageNotice, SearchTarget,
     },
     state::SettingsEdits,
 };

@@ -50,19 +50,8 @@ impl SettingsWindow {
         let s = &self.edits.pending.pending().stash_ninja;
         let enabled = self.feature_on(Feature::StashNinja);
         let ready = enabled && !self.is_applying(cx);
-        let field = |key| {
-            let automatic = crate::copy::display::THEME;
-            if enabled {
-                self.text_field(key, Some(automatic), scale, cx)
-            } else {
-                let value = self.edit_input(key).expect("입력 칸").read(cx).text();
-                div().flex_1().min_w_0().child(widgets::read_only_field(
-                    if value.is_empty() { automatic } else { value }.to_owned(),
-                    theme,
-                    scale,
-                ))
-            }
-        };
+        let field =
+            |key| self.text_field(key, Some(crate::copy::display::THEME), enabled, scale, cx);
         let mut toggles = vec![StashNinjaHistory];
         // 상류 PoE1은 엑잘 환산을 보이지 않는다.
         if shown_in_game(self.game(), StashNinjaShowExalt) {

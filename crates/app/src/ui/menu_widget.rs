@@ -274,14 +274,27 @@ impl Render for MenuWidget {
             ],
         };
         let grid = cells.as_chunks::<3>().0;
-        let rows = grid.iter().zip(heights).map(|(row, height)| {
+        let pinned = matches!(self.submenu, Some(SubmenuState::Pinned(_)));
+        let visible_rows = grid
+            .iter()
+            .zip(heights)
+            .filter(|(row, _)| !pinned || row.iter().any(Option::is_some));
+        let rows = visible_rows.map(|(row, height)| {
+            let slots = row
+                .iter()
+                .zip(widths)
+                .filter(|(cell, _)| !pinned || cell.is_some());
             div()
                 .flex()
-                .flex_none()
-                .h(height)
+                .when(pinned, |line| line.flex_1())
+                .when(!pinned, |line| line.flex_none().h(height))
                 .gap(gap)
-                .children(row.iter().zip(widths).map(|(cell, width)| {
-                    let slot = div().flex_none().w(width);
+                .children(slots.map(|(cell, width)| {
+                    let slot = if pinned {
+                        div().flex_1()
+                    } else {
+                        div().flex_none().w(width)
+                    };
                     let Some((label, item)) = *cell else {
                         return slot;
                     };
@@ -532,9 +545,14 @@ mod tests {
             MenuWidget::new(WidgetModules::default(), WidgetActive::default())
         });
         let (commands, _subscription) = track_commands(&view, cx);
+        let tile = cx.debug_bounds("설정").unwrap();
         click(cx, "설정", MouseButton::Right);
         assert!(commands.borrow().is_empty());
         cx.read(|cx| assert!(!view.read(cx).selecting_submenu()));
+        let quit = cx.debug_bounds("종료").unwrap();
+        let parent = cx.debug_bounds("설정").unwrap();
+        assert!(quit.size.width > tile.size.width * 2., "{quit:?}");
+        assert_eq!(quit.center().x, parent.center().x);
         click(cx, "종료", MouseButton::Left);
         assert!(matches!(
             commands.borrow().as_slice(),

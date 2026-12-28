@@ -1018,7 +1018,12 @@ fn map_stats_tab_lists_every_saved_map_and_sorts_by_choice() {
     );
     assert!(cx.debug_bounds("04:10").is_some());
     assert!(cx.debug_bounds("03:20").is_some());
-    assert!(cx.debug_bounds("33%").is_some());
+    let rate = cx.debug_bounds("33%").unwrap();
+    let header = cx.debug_bounds("사망률").unwrap();
+    assert!(
+        (rate.right() - header.right()).abs() <= px(1.),
+        "{rate:?} {header:?}"
+    );
     assert!(cx.debug_bounds("100%").is_some());
 
     click(cx, "map-tracker-sort-fastest");

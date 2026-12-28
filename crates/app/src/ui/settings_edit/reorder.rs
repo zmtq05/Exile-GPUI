@@ -1,13 +1,20 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    App, Bounds, Context, Div, Entity, Pixels, Point, ScrollHandle, SharedString, Stateful,
+    App, Bounds, Context, Div, Pixels, Point, ScrollHandle, SharedString, Stateful,
     StyleRefinement, Window, canvas, div, point, prelude::*,
 };
 
 use super::SettingsWindow;
 use crate::ui::theme::{self, Theme};
 use crate::ui::widgets;
+
+/// 입력칸이나 버튼을 제외하고 순서를 바꿀 수 있는 영역에만 쓴다.
+pub(super) fn drag_surface(enabled: bool, theme: &Theme, scale: f32) -> Div {
+    widgets::settings_choice(false, theme, scale).when(enabled, |row| {
+        widgets::settings_control_hover(row, false, theme)
+    })
+}
 
 #[derive(Clone)]
 pub(super) struct DraggedRow {
@@ -18,7 +25,6 @@ pub(super) struct DraggedRow {
     suffix: Option<SharedString>,
     bounds: Rc<Cell<Bounds<Pixels>>>,
     scroll_frame_pending: Rc<Cell<bool>>,
-    shift: Point<Pixels>,
 }
 
 impl DraggedRow {
@@ -35,7 +41,6 @@ impl DraggedRow {
             suffix: None,
             bounds: Rc::default(),
             scroll_frame_pending: Rc::default(),
-            shift: Point::default(),
         }
     }
 
@@ -49,27 +54,28 @@ impl DraggedRow {
         self
     }
 
-    pub(super) fn measure<E: ParentElement + Styled>(&self, element: E) -> E {
-        let bounds = self.bounds.clone();
-        element.relative().child(
-            canvas(move |painted, _, _| bounds.set(painted), |_, _, _, _| {})
-                .absolute()
-                .size_full(),
-        )
+    pub(super) fn row(self, row: Div, enabled: bool) -> Stateful<Div> {
+        let id = SharedString::from(format!("{}-{}-drag", self.group, self.index));
+        self.bind(row.id(id), enabled)
     }
 
-    fn preview(&self, offset: Point<Pixels>, window: &Window) -> Self {
-        let grabbed = window.mouse_position() - offset;
-        Self {
-            group: self.group.clone(),
-            label: self.label.clone(),
-            prefix: self.prefix.clone(),
-            suffix: self.suffix.clone(),
-            bounds: self.bounds.clone(),
-            scroll_frame_pending: Rc::default(),
-            shift: self.bounds.get().origin - grabbed,
-            ..*self
-        }
+    pub(super) fn bind(self, row: Stateful<Div>, enabled: bool) -> Stateful<Div> {
+        row.when(enabled, |row| {
+            let bounds = self.bounds.clone();
+            row.relative()
+                .child(
+                    canvas(move |painted, _, _| bounds.set(painted), |_, _, _, _| {})
+                        .absolute()
+                        .size_full(),
+                )
+                // GPUI의 Windows 백엔드는 Grab을 기본 화살표로 표시한다.
+                .when_else(
+                    cfg!(windows),
+                    |row| row.cursor_pointer(),
+                    |row| row.cursor_grab(),
+                )
+                .on_drag(self, |drag, _, _, cx| cx.new(|_| drag.clone()))
+        })
     }
 }
 
@@ -93,8 +99,6 @@ impl Render for DraggedRow {
         base.when(size.width > Pixels::ZERO, |row| {
             row.w(size.width).h(size.height)
         })
-        .ml(self.shift.x)
-        .mt(self.shift.y)
         .font(theme.font())
         .text_size(theme.px(theme::FONT_SIZE, scale))
         .text_color(theme.colors.text)
@@ -109,53 +113,6 @@ impl Render for DraggedRow {
         )
         .children(self.suffix.clone().map(caption))
     }
-}
-
-fn start_drag(
-    row: &DraggedRow,
-    offset: Point<Pixels>,
-    window: &mut Window,
-    cx: &mut App,
-) -> Entity<DraggedRow> {
-    let preview = row.preview(offset, window);
-    cx.new(|_| preview)
-}
-
-pub(super) const GRIP_WIDTH: f32 = 10.;
-
-pub(super) fn grip(
-    row: DraggedRow,
-    enabled: bool,
-    selected: bool,
-    theme: &Theme,
-    scale: f32,
-) -> Stateful<Div> {
-    let id = format!("{}-{}-handle", row.group, row.index);
-    let row_group = format!("{}-{}-row", row.group, row.index);
-    div()
-        .id(SharedString::from(id.clone()))
-        .debug_selector(move || id)
-        .flex()
-        .items_center()
-        .justify_center()
-        .flex_shrink_0()
-        .w(theme.px(GRIP_WIDTH, scale))
-        .self_stretch()
-        .text_color(if selected {
-            theme.colors.text
-        } else {
-            theme.colors.muted_text
-        })
-        .child(widgets::icon(
-            widgets::Icon::Grip,
-            theme.px(GRIP_WIDTH, scale),
-        ))
-        .when(enabled, |grip| {
-            grip.cursor_grab()
-                .group_hover(row_group, |style| style.text_color(theme.colors.text))
-                .hover(|style| style.text_color(theme.colors.text))
-                .on_drag(row, start_drag)
-        })
 }
 
 /// 위아래로 옮기는 줄이 놓을 자리를 보이려고 비워 두는 테두리.
@@ -200,7 +157,7 @@ pub(super) fn drop_target(
             }
         })
         .capture_any_mouse_up(|event, window, cx| {
-            // 순서 변경은 손잡이를 잡은 왼쪽 버튼을 놓을 때만 확정한다.
+            // 순서 변경은 왼쪽 버튼을 놓을 때만 확정한다.
             if event.button != gpui::MouseButton::Left {
                 cx.stop_active_drag(window);
             }
@@ -273,4 +230,17 @@ pub(in crate::ui::settings_window) fn move_item<T>(
     let row = rows.remove(from);
     rows.insert(to, row);
     true
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn draggable_rows_use_a_supported_windows_cursor_only_when_enabled() {
+        for (enabled, expected) in [(true, Some(gpui::CursorStyle::PointingHand)), (false, None)] {
+            let mut row = DraggedRow::new("files", 0, "game.exe").row(div(), enabled);
+            assert_eq!(row.style().mouse_cursor, expected);
+        }
+    }
 }

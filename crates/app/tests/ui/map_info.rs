@@ -848,7 +848,11 @@ fn long_lead_leaves_room_for_uncertainty_at_cursor_width() {
         ..report()
     };
     let (_, mut cx) = open(&mut app, map, false);
+    cx.simulate_scale_factor_change(1.);
+    cx.simulate_resize(size(px(400.), px(480.)));
+    cx.run_until_parked_with_frame();
     let lead = cx.debug_bounds("map-info-lead-Warn-생명력, 마나 및 에너지 보호막을 재생할 수 없는 아주 긴 위험 모드 이름").unwrap();
+    assert!(lead.size.height > px(24.), "{lead:?}");
     let badge = cx.debug_bounds("미확인").unwrap();
     assert!(lead.right() <= badge.left() && badge.right() <= px(400.));
     assert!(lead.top() <= badge.center().y && badge.center().y <= lead.bottom());

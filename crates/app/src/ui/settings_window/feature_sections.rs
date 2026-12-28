@@ -219,26 +219,9 @@ impl SettingsWindow {
 
     pub(super) fn anoints_section(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        let load_status = self.session.read(cx).session.anoints.1;
-        let data_row = match load_status {
-            exile_core::anoints::LoadStatus::Loaded(_) => {
-                let status = load_status.label();
-                Some(
-                    widgets::settings_card_row(theme, scale).child(
-                        widgets::settings_secondary(&status, theme, scale)
-                            .debug_selector(move || format!("settings-anoints-data:{status}")),
-                    ),
-                )
-            }
-            exile_core::anoints::LoadStatus::Missing | exile_core::anoints::LoadStatus::Invalid => {
-                None
-            }
-        };
         let body = widgets::settings_key_section(
             "단축키",
-            [self.key_row(SettingKey::ToggleAnoints, scale, cx)]
-                .into_iter()
-                .chain(data_row),
+            [self.key_row(SettingKey::ToggleAnoints, scale, cx)],
             theme,
             scale,
         );
@@ -322,7 +305,8 @@ impl SettingsWindow {
         );
         let betrayal = (self.edits.pending.game() == Game::Poe1)
             .then(|| self.preset_card(super::PresetKind::Betrayal, [], scale, cx));
-        let mut list = widgets::settings_card_row(theme, scale);
+        let gap = theme.px(theme::SETTINGS_GAP, scale);
+        let mut list = widgets::settings_card().gap(gap);
         if self.user_sheet_scan.is_some() {
             list = list.child(
                 widgets::settings_secondary("이미지 목록을 읽는 중…", theme, scale)
@@ -363,24 +347,21 @@ impl SettingsWindow {
                 scale,
             ));
         }
-        let images = widgets::settings_card_section(
-            "이미지",
-            [
-                widgets::settings_card_row(theme, scale)
-                    .flex_row()
-                    .flex_wrap()
-                    .justify_start()
-                    .items_center()
-                    .gap(theme.px(theme::SETTINGS_GAP, scale))
-                    .child(open.self_start())
-                    .child(paste)
-                    .child(refresh),
-                list,
-            ],
-            theme,
-            scale,
-        )
-        .debug_selector(|| "settings-user-sheets".into());
+        let actions = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(gap)
+            .child(open)
+            .child(paste)
+            .child(refresh);
+        let content = widgets::settings_card()
+            .py(gap)
+            .gap(gap)
+            .child(actions)
+            .child(list);
+        let images = widgets::settings_card_section("이미지", [content], theme, scale)
+            .debug_selector(|| "settings-user-sheets".into());
         self.feature_page(
             SettingsSection::CheatSheets,
             [keys, sheets].into_iter().chain(betrayal).chain([images]),

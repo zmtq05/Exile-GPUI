@@ -641,7 +641,7 @@ impl SettingsWindow {
             button("settings-size-minus", 0, -1, *FONT_SIZE_RANGE.start()),
             widgets::settings_stepper_value(theme, scale)
                 .debug_selector(|| "settings-size-input".into())
-                .child(widgets::invalid_frame(
+                .child(self.size_input.read(cx).validated(
                     div().flex().size_full().child(self.size_input.clone()),
                     self.size_error,
                     theme,

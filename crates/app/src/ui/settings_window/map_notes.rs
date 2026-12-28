@@ -40,7 +40,11 @@ impl MapNotes {
     pub(super) fn new(cx: &mut Context<Self>) -> Self {
         cx.default_global::<MapDisplay>();
         let add_input = cx.new(|cx| TextInput::new("", cx));
-        let run_input = cx.new(|cx| TextInput::new("", cx).with_max_chars(RUN_NOTE_CHARS));
+        let run_input = cx.new(|cx| {
+            TextInput::new("", cx)
+                .with_max_chars(RUN_NOTE_CHARS)
+                .inline()
+        });
         let subscriptions = [
             cx.observe_global::<MapDisplay>(|_, cx| cx.notify()),
             cx.subscribe(&add_input, |this, _, event, cx| match event {
@@ -148,19 +152,8 @@ impl MapNotes {
         scale: f32,
         cx: &Context<Self>,
     ) -> Div {
-        let theme = cx.global::<Theme>();
-        let field = if enabled {
-            let empty = input.read(cx).text().is_empty();
-            widgets::input_with_placeholder(
-                input.clone(),
-                placeholder.filter(|_| empty),
-                theme,
-                scale,
-            )
-        } else {
-            widgets::read_only_field(input.read(cx).text().to_owned(), theme, scale)
-        };
-        field.debug_selector(move || id.into())
+        widgets::input_field(input, placeholder, enabled, scale, cx)
+            .debug_selector(move || id.into())
     }
 
     fn undo_delete(&mut self, cx: &mut Context<Self>) {
@@ -291,7 +284,7 @@ impl Render for MapNotes {
                     .child(page_button(
                         "settings-map-run-done",
                         action::DONE,
-                        ButtonKind::Normal,
+                        ButtonKind::Normal.enabled(enabled),
                         scale,
                         cx,
                         Self::finish_run,

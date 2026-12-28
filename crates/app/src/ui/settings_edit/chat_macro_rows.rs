@@ -144,32 +144,22 @@ impl SettingsWindow {
             .flex_1()
             .min_w_0()
             .debug_selector(move || format!("settings-chat-group-{group_index}-name"))
-            .child(if ready {
-                widgets::input_with_placeholder(
-                    inputs.name.clone(),
-                    name_text.is_empty().then_some("묶음 이름"),
-                    theme,
-                    scale,
-                )
-                .debug_selector(move || {
-                    format!("settings-chat-group-{group_index}-name-value:{name_text}")
-                })
-            } else {
-                widgets::read_only_field(group.name.clone(), theme, scale)
-            });
+            .child(
+                widgets::input_field(&inputs.name, Some("묶음 이름"), ready, scale, cx).when(
+                    ready,
+                    |field| {
+                        field.debug_selector(move || {
+                            format!("settings-chat-group-{group_index}-name-value:{name_text}")
+                        })
+                    },
+                ),
+            );
 
         let header = div()
             .flex()
             .w_full()
             .items_center()
             .gap(theme.px(6., scale))
-            .child(reorder::grip(
-                group_drag.clone(),
-                ready,
-                false,
-                theme,
-                scale,
-            ))
             .child(name_field)
             .child(
                 div()
@@ -179,16 +169,21 @@ impl SettingsWindow {
                     .items_center()
                     .justify_end()
                     .gap(theme.px(6., scale))
+                    .child(
+                        group_drag.row(
+                            reorder::drag_surface(ready, theme, scale)
+                                .flex_1()
+                                .min_w_0()
+                                .px_0()
+                                .debug_selector(move || {
+                                    format!("settings-chat-group-{group_index}-heading")
+                                }),
+                            ready,
+                        ),
+                    )
                     .children(self.chat_group_key_message(group_index, group.key, scale, cx))
                     .child(self.chat_group_key_control(group_index, ready, scale, cx)),
-            )
-            .child(Self::menu_button(
-                format!("settings-chat-group-{group_index}-menu"),
-                MenuTarget::ChatGroup(group_index),
-                theme,
-                scale,
-                cx,
-            ));
+            );
         let header_row = widgets::settings_card_row(theme, scale)
             .gap(theme.px(3., scale))
             .on_mouse_down(
@@ -198,7 +193,7 @@ impl SettingsWindow {
             .child(header);
         // 명령 줄의 받는 자리가 놓기를 가져가므로 그룹은 머리 줄에서만 받는다.
         let header_row = reorder::drop_target(
-            group_drag.measure(header_row),
+            header_row,
             "settings-chat-group",
             group_index,
             true,
@@ -214,13 +209,12 @@ impl SettingsWindow {
                 let available = command_available(cmd, game);
                 let cmd_drag = DraggedRow::new(cmd_group.clone(), cmd_index, cmd.clone())
                     .prefix(role_label);
-                let row = div()
-                    .flex()
-                    .w_full()
-                    .min_h(theme.px(28., scale))
-                    .items_center()
+                let content = reorder::drag_surface(ready, theme, scale)
+                    .min_h_0()
+                    .flex_1()
+                    .min_w_0()
+                    .self_stretch()
                     .gap(theme.px(4., scale))
-                    .child(reorder::grip(cmd_drag.clone(), ready, false, theme, scale))
                     .child(
                         widgets::settings_secondary(role_label, theme, scale)
                             .flex_shrink_0()
@@ -252,7 +246,14 @@ impl SettingsWindow {
                                 }
                             })
                             .child(cmd.clone()),
-                    )
+                    );
+                let row = div()
+                    .flex()
+                    .w_full()
+                    .min_h(theme.px(28., scale))
+                    .items_center()
+                    .gap(theme.px(4., scale))
+                    .child(cmd_drag.row(content, ready))
                     .child(bind_edit_button(
                         widgets::trash_button(ready, theme, scale),
                         format!("settings-chat-group-{group_index}-cmd-{cmd_index}-delete"),
@@ -260,7 +261,6 @@ impl SettingsWindow {
                         cx,
                         self.delete_text_row(commands, cmd_index),
                     ));
-                let row = cmd_drag.measure(row);
                 reorder::drop_target(
                     row,
                     cmd_group.clone(),
@@ -276,12 +276,8 @@ impl SettingsWindow {
             let undo = reorder::reorder_frame(undo, scale);
             command_rows.insert(at.min(command_rows.len()), undo);
         }
-        let commands_column = div()
-            .flex()
-            .flex_col()
-            .w_full()
+        let commands_column = widgets::settings_sub_rows(command_rows, theme, scale)
             .gap(theme.px(4., scale))
-            .children(command_rows)
             .child(
                 div()
                     .flex()
@@ -295,29 +291,30 @@ impl SettingsWindow {
                             .debug_selector(move || {
                                 format!("settings-chat-group-{group_index}-cmd-input")
                             })
-                            .child(if ready {
+                            .child(
                                 widgets::invalid_frame(
-                                    widgets::input_with_placeholder(
-                                        inputs.command_draft.clone(),
-                                        draft_text.is_empty().then_some("/명령"),
-                                        theme,
+                                    widgets::input_field(
+                                        &inputs.command_draft,
+                                        Some("/명령"),
+                                        ready,
                                         scale,
+                                        cx,
                                     ),
                                     cmd_error.is_some(),
                                     theme,
                                     scale,
                                 )
-                                .debug_selector({
-                                    let text = draft_text.to_owned();
-                                    move || {
-                                        format!(
-                                            "settings-chat-group-{group_index}-cmd-value:{text}"
-                                        )
-                                    }
-                                })
-                            } else {
-                                widgets::read_only_field(draft_text.to_owned(), theme, scale)
-                            }),
+                                .when(ready, |field| {
+                                    field.debug_selector({
+                                        let text = draft_text.to_owned();
+                                        move || {
+                                            format!(
+                                                "settings-chat-group-{group_index}-cmd-value:{text}"
+                                            )
+                                        }
+                                    })
+                                }),
+                            ),
                     )
                     .children(command_message)
                     .child(edit_button(

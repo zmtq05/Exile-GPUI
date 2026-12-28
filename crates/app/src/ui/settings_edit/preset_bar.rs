@@ -257,15 +257,43 @@ impl SettingsWindow {
         let height = theme.px(theme::SETTINGS_CONTROL_HEIGHT, scale);
         let tabs = view.chips.iter().map(|chip| {
             let editing = renaming == Some(chip.id.as_str());
-            let tab = widgets::settings_tab(chip.name.clone(), chip.active, true, theme, scale)
-                .h(height)
-                .max_w_full()
-                .when(!chip.active || editing, |tab| {
-                    tab.child(div().flex_shrink_0().size(height))
-                });
+            // 이름만 숨겨 편집하는 동안에도 원래 글자 폭과 탭 테두리를 유지한다.
+            let label = div()
+                .min_w_0()
+                .truncate()
+                .child(chip.name.clone())
+                .when(editing, |label| label.invisible());
+            let tab = widgets::ledger_tab_content(
+                label,
+                chip.active,
+                !editing && writable,
+                widgets::Surface::Settings,
+                theme,
+                scale,
+            )
+            .h(height)
+            // 탭 자리에서 이름을 편집할 때 기본 이름과 커서가 함께 들어가야 한다.
+            .min_w(theme.px(80., scale))
+            .max_w_full();
             if editing {
-                return self
-                    .preset_name_field(kind, tab, scale, cx)
+                let input = widgets::input_field(
+                    &self.preset_name,
+                    Some(preset::NAME_PLACEHOLDER),
+                    true,
+                    scale,
+                    cx,
+                )
+                .absolute()
+                .inset_0()
+                .text_center();
+                return tab
+                    .relative()
+                    .when(!chip.active, |tab| {
+                        tab.border_color(theme.colors.focus_border)
+                    })
+                    .debug_selector(move || format!("settings-preset-{slug}-name"))
+                    .child(input)
+                    .on_mouse_down_out(cx.listener(|this, _, _, cx| this.finish_preset_rename(cx)))
                     .into_any_element();
             }
             let id = chip.id.clone();
@@ -274,16 +302,7 @@ impl SettingsWindow {
             let element_id = SharedString::from(selector.clone());
             let target = MenuTarget::Preset { kind, id };
             Self::bind_button(
-                tab.when(chip.active, |tab| {
-                    tab.child(Self::menu_button(
-                        format!("settings-preset-{slug}-menu"),
-                        target.clone(),
-                        theme,
-                        scale,
-                        cx,
-                    ))
-                })
-                .debug_selector(move || selector),
+                tab.debug_selector(move || selector),
                 element_id,
                 writable,
                 ButtonPress::Action,
@@ -321,28 +340,6 @@ impl SettingsWindow {
             .children(tabs)
             .child(div().flex().flex_grow(1.).child(add));
         div().flex_shrink_0().child(tabs.disabled(!writable))
-    }
-
-    /// 기존 탭의 자리에 입력칸을 겹친다. 긴 이름은 입력칸 안에서 커서를 따라 스크롤한다.
-    fn preset_name_field(&self, kind: PresetKind, tab: Div, scale: f32, cx: &Context<Self>) -> Div {
-        let input = widgets::input_with_placeholder(
-            self.preset_name.clone(),
-            self.preset_name
-                .read(cx)
-                .text()
-                .is_empty()
-                .then_some(preset::NAME_PLACEHOLDER),
-            cx.global::<Theme>(),
-            scale,
-        )
-        .debug_selector(move || format!("settings-preset-{}-name", kind.slug()));
-        div()
-            .relative()
-            .flex_shrink_0()
-            .max_w_full()
-            .child(tab.invisible())
-            .child(div().absolute().inset_0().flex().child(input))
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.finish_preset_rename(cx)))
     }
 
     pub(in crate::ui::settings_window) fn preset_card(

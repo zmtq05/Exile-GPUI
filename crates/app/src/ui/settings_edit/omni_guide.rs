@@ -432,7 +432,8 @@ impl SettingsWindow {
                 cx.notify();
             }),
         );
-        let column = widgets::settings_card_row(theme, scale).child(div().flex().child(header));
+        let header_row = widgets::settings_card_row(theme, scale).child(div().flex().child(header));
+        let column = widgets::settings_card().flex_shrink_0().child(header_row);
         if !open {
             return column;
         }
@@ -454,7 +455,7 @@ impl SettingsWindow {
         };
         column.child(
             widgets::settings_box(theme, scale)
-                .mt(theme.px(6., scale))
+                .mb(theme.px(3., scale))
                 .debug_selector(|| "settings-omni-guide-list".into())
                 .children(self.omni_guide_group(
                     &[HintPart::Text("짧게")],

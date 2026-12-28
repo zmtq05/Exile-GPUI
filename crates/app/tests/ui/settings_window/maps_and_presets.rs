@@ -151,7 +151,13 @@ fn map_notes_card_adds_removes_and_edits_past_run_notes() {
     opened.cx.run_until_parked_with_frame();
     opened.click("settings-map-note-remove:키락");
     assert!(!opened.shows("settings-map-run-input"));
+    let before = opened.cx.debug_bounds("settings-map-run-1").unwrap();
     opened.click("settings-map-run-edit-1");
+    assert_eq!(
+        opened.cx.debug_bounds("settings-map-run-1").unwrap(),
+        before
+    );
+    assert_inline_editor(&mut opened, "settings-map-run-input");
     opened.click("settings-map-run-input");
     opened.cx.simulate_keystrokes("end");
     opened.cx.simulate_input("!");
@@ -1322,6 +1328,19 @@ fn layout_shift_preset_rename_keeps_neighbors_and_add_button_in_place() {
         let before = bounds(&mut opened);
         menu_click(&mut opened, "map", target, "rename");
         assert!(opened.shows("settings-preset-map-name"));
+        let field = opened.cx.debug_bounds("settings-preset-map-name").unwrap();
+        opened.cx.update(|window, _| {
+            let bounds = field.scale(window.scale_factor());
+            let quads = window.painted_quads();
+            let frame = quads
+                .iter()
+                .find(|q| q.bounds == bounds && q.border_color.a > 0.)
+                .expect("편집 중에도 탭 강조선 유지");
+            assert_eq!(frame.corner_radii.top_left.as_f32(), 0., "{target}");
+            assert_eq!(frame.border_widths.top.as_f32(), 0., "{target}");
+            assert_eq!(frame.border_widths.left.as_f32(), 0., "{target}");
+            assert_eq!(frame.border_widths.right.as_f32(), 0., "{target}");
+        });
         assert_eq!(bounds(&mut opened), before, "편집 시작 {target}");
         opened.cx.simulate_input("기존 이름보다 긴 새 이름");
         assert_eq!(preset_name_text(&mut opened), "기존 이름보다 긴 새 이름");
@@ -1342,9 +1361,7 @@ fn layout_shift_preset_selection_keeps_each_tab_in_place() {
     let before = controls.map(|id| opened.cx.debug_bounds(id).unwrap());
     for target in [first, second] {
         opened.click(target);
-        let chip = opened.cx.debug_bounds(target).unwrap();
-        let menu = opened.cx.debug_bounds("settings-preset-map-menu").unwrap();
-        assert!(chip.contains(&menu.center()));
+        assert!(!opened.shows("settings-preset-map-menu"));
         assert_eq!(
             controls.map(|id| opened.cx.debug_bounds(id).unwrap()),
             before
