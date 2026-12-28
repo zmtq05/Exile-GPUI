@@ -1,16 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "3d6d5c3186783358a8596d89864eea38",
+  "request_id": "1cea4e7dceb3527d9866118f20d61dae",
   "pr_number": 429,
-  "head_sha": "09e6fa687eb8fa2f5bb5660c062062726cae8268",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `09e6fa6`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 1건입니다.",
-  "comments": [
-    {
-      "path": "crates/core/src/names.rs",
-      "line": 22,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  기존 기능 이름으로 설정을 검색할 수 없습니다**\n\n‘모아 보기’를 비롯한 기존 기능명 여섯 개가 새 이름으로 대체됐지만 검색 별칭에는 남지 않습니다. 기존 이름에 익숙한 사용자가 설정을 검색하면 한글 조합 중이거나 이름을 모두 입력한 경우에도 해당 기능을 찾을 수 없습니다."
-    }
-  ]
+  "head_sha": "ec21615af9d9b6b72ea3c57bf0a8a4ff9cf1ff16",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `ec21615`\n\n이전 지적은 일부 해결됐습니다. 기존 기능명 6개의 검색은 복구됐지만, 해당 명칭이 포함된 일부 기존 개별 설정명은 여전히 검색되지 않습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
+  "comments": []
 }
