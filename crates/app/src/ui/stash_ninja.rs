@@ -691,17 +691,23 @@ impl StashNinjaWindow {
             RegexButton,
         ) -> anyhow::Result<OverlayWindow<RegexButton>>,
     ) -> anyhow::Result<Option<Self>> {
-        let result = match try_initial_show(
-            self.window.hwnd(),
-            SurfaceKind::Stash,
-            WindowMode::Passive,
-            client,
-            raised,
-            &foreground,
-        ) {
-            Ok(true) => self.sync_button(cx, client, foreground, open).await,
-            other => other,
-        };
+        // 시세 창을 표시한 뒤 탭 감시를 등록할 때까지 다른 창의 생성을 기다리지 않는다.
+        let result = self
+            .prepare_button(cx, client, open)
+            .await
+            .and_then(|rect| {
+                if !try_initial_show(
+                    self.window.hwnd(),
+                    SurfaceKind::Stash,
+                    WindowMode::Passive,
+                    client,
+                    raised,
+                    &foreground,
+                )? {
+                    return Ok(false);
+                }
+                self.show_button(cx, rect, foreground)
+            });
         match result {
             Ok(true) => Ok(Some(self)),
             result => {
@@ -739,23 +745,21 @@ impl StashNinjaWindow {
             .unwrap()
     }
 
-    async fn sync_button(
+    /// 새로 만든 숨은 창만 표시할 위치를 돌려준다.
+    async fn prepare_button(
         &mut self,
         cx: &mut AsyncApp,
         client: PhysicalRect,
-        foreground: impl FnOnce() -> bool,
         open: impl AsyncFnOnce(
             &mut AsyncApp,
             PhysicalRect,
             RegexButton,
         ) -> anyhow::Result<OverlayWindow<RegexButton>>,
-    ) -> anyhow::Result<bool> {
+    ) -> anyhow::Result<Option<PhysicalRect>> {
         let button = self.window.handle().read_with(cx, |v, _| v.button())?;
         let Some(button) = button.filter(|b| b.done.is_some()) else {
-            if let Some(old) = self.button.take() {
-                old.close(cx);
-            }
-            return Ok(true);
+            self.close_button(cx);
+            return Ok(None);
         };
         let r = button.rect;
         let rect = PhysicalRect {
@@ -771,31 +775,36 @@ impl StashNinjaWindow {
                 *view = button;
                 cx.notify();
             })?;
+            return Ok(None);
+        }
+        self.close_button(cx);
+        self.button = Some(open(cx, rect, button).await?);
+        Ok(Some(rect))
+    }
+
+    fn show_button(
+        &mut self,
+        cx: &mut AsyncApp,
+        rect: Option<PhysicalRect>,
+        foreground: impl FnOnce() -> bool,
+    ) -> anyhow::Result<bool> {
+        let Some((target, rect)) = self.button.as_ref().zip(rect) else {
             return Ok(true);
-        }
-        if let Some(old) = self.button.take() {
-            old.close(cx);
-        }
-        let target = open(cx, rect, button).await?;
+        };
         // 시세 창 위로 연 창보다 앞에 나오지 않게 시세 창의 순서를 잇는다.
         let raised = self.surface().map(|surface| surface.raised);
-        match try_initial_show(
+        let result = try_initial_show(
             target.hwnd(),
             SurfaceKind::Stash,
             WindowMode::Interactive,
             rect,
             raised,
             foreground,
-        ) {
-            Ok(true) => {
-                self.button = Some(target);
-                Ok(true)
-            }
-            result => {
-                target.close(cx);
-                result
-            }
+        );
+        if !matches!(result, Ok(true)) {
+            self.close_button(cx);
         }
+        result
     }
 
     pub async fn update(
@@ -812,17 +821,22 @@ impl StashNinjaWindow {
         });
         if let Some(surface) = self.surface()
             && let Err(error) = self
-                .sync_button(cx, surface.rect, foreground, RegexButton::open)
+                .prepare_button(cx, surface.rect, RegexButton::open)
                 .await
+                .and_then(|rect| self.show_button(cx, rect, foreground))
         {
             log::warn!("북마크 정규식 창: {error:#}");
         }
     }
 
-    pub fn close(self, cx: &mut AsyncApp) {
-        if let Some(button) = self.button {
+    fn close_button(&mut self, cx: &mut AsyncApp) {
+        if let Some(button) = self.button.take() {
             button.close(cx);
         }
+    }
+
+    pub fn close(mut self, cx: &mut AsyncApp) {
+        self.close_button(cx);
         self.window.close(cx)
     }
 }
@@ -1772,6 +1786,10 @@ async fn regex_has_a_native_target_before_the_first_poll(app: &mut gpui::TestApp
             raised,
             || true,
             async |cx, _, button| {
+                assert!(
+                    !native.is_visible(),
+                    "정규식 창 준비 중에 시세 창이 먼저 보인다"
+                );
                 Ok(OverlayWindow::open_async_test_window(
                     cx,
                     WindowTheme::Overlay(OverlayKind::PriceCheck),
@@ -1785,6 +1803,7 @@ async fn regex_has_a_native_target_before_the_first_poll(app: &mut gpui::TestApp
         .unwrap()
         .unwrap();
     assert_eq!(app.windows().len(), 2, "정규식 칸 전용 입력 창");
+    assert!(native.is_visible() && target.is_visible());
     let main = window.surface().unwrap();
     assert_eq!(main.rect, rect);
     assert!(!main.interactive);
