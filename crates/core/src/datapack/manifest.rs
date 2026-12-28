@@ -33,7 +33,7 @@ pub enum ManifestError {
     Invalid,
     #[error("선택한 게임의 데이터 팩이 없습니다")]
     Missing,
-    #[error("새 데이터 팩은 더 최신 앱이 필요합니다")]
+    #[error("새 데이터 팩을 사용하려면 앱을 업데이트하세요")]
     NeedsNewerApp,
 }
 

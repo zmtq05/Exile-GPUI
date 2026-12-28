@@ -83,7 +83,7 @@ impl AppUpdateState {
                 format!("버전 {version}이 있지만 앱 폴더에 쓸 수 없습니다")
             }
             Self::Cancelled => "업데이트를 취소했습니다".into(),
-            Self::CheckFailed(reason) => format!("확인 실패: {reason}"),
+            Self::CheckFailed(reason) => format!("앱 버전 확인 실패: {reason}"),
             Self::Failed(reason) => format!("업데이트 실패: {reason}"),
         })
     }

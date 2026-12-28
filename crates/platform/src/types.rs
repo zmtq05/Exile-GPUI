@@ -27,7 +27,7 @@ pub enum ClipboardError {
     /// 비운 뒤 게시와 되돌리기가 모두 실패했다. 원래 내용이 사라졌을 수 있다.
     #[error("클립보드에 쓰지 못했고 원래 내용도 되돌리지 못했습니다")]
     MutatedNotRestored,
-    #[error("텍스트 게시 후 클립보드 쓰기를 마칠 수 없습니다")]
+    #[error("클립보드에 텍스트를 복사했지만 작업을 마치지 못했습니다")]
     PublishedWrite,
     #[error("클립보드를 읽을 수 없습니다")]
     Read,

@@ -443,6 +443,14 @@ mod tests {
     }
 
     #[test]
+    fn hideout_help_counts_from_detection_and_uses_the_event_delay() {
+        let delay = exile_core::map_events::HIDEOUT_DELAY_SECS;
+        let help = rows::value_help(MapEventHideout, Game::Poe1).unwrap();
+        assert!(help.contains(&format!("은신처 감지 {delay}초 뒤")));
+        assert!(help.contains("같은 맵"));
+    }
+
+    #[test]
     fn quick_note_says_that_keypad_digits_need_num_lock() {
         let help = rows::value_help(QuickNote, Game::Poe1).unwrap();
         assert!(help.contains("숫자패드의 숫자와 소수점은 Num Lock을 켜야 입력"));

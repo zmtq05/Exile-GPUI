@@ -1490,7 +1490,7 @@ fn manifest_for_a_newer_app_keeps_the_pack_or_asks_for_an_update() {
     assert_eq!(finished(&states), &UpdateState::NeedsNewerApp);
     assert_eq!(
         finished(&states).notice().unwrap().text,
-        "새 데이터 팩은 더 최신 앱이 필요합니다"
+        "새 데이터 팩을 사용하려면 앱을 업데이트하세요"
     );
     assert_eq!(installed_patch(home.path()), OLD_PATCH);
 

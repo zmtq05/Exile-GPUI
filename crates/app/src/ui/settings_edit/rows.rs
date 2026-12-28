@@ -260,7 +260,7 @@ impl SettingsWindow {
         [
             self.finder_row(VendorAlert, widgets::settings_card_row(theme, scale).child(
                 widgets::settings_single_row(theme, scale)
-                    .child(self.setting_label("상인 알림 시점", Some("새 레벨이 상한 이하일 때만 레벨 업 직후 또는 레벨 업 후 처음 마을에 들어갈 때 상인 알림 배지를 표시합니다."), theme, scale))
+                    .child(self.setting_label("상인 알림 시점", Some("레벨업 직후나 레벨업 후 첫 마을 진입 때 알립니다. 설정한 레벨을 넘으면 알리지 않습니다."), theme, scale))
                     .child(choices),
             )),
             widgets::settings_sub_rows([self.finder_row(VendorAlertMaxLevel, widgets::settings_card_row(theme, scale).child(
@@ -1338,13 +1338,13 @@ pub(super) fn bind_edit_button(
 pub(super) fn value_help(key: SettingKey, game: Game) -> Option<&'static str> {
     Some(match key {
         MapInfoMinQuantity | MapInfoMinRarity | MapInfoMinPackSize => {
-            "단위는 %입니다. 0(끔)이면 검사하지 않습니다."
+            "% 단위입니다. 0이면 검사하지 않습니다."
         }
         LookaheadSteps => super::super::LOOKAHEAD_HELP,
         GuideDir => {
-            "경로를 비워 두고 ‘폴더 열기’로 연 기본 폴더에 act-1.toml만 넣으면 1막만 바뀌고 나머지 막은 데이터 팩에서 읽습니다. 경로를 직접 지정하면 해당 폴더만 읽고 빠진 막은 채우지 않습니다."
+            "경로를 비우면 기본 폴더에 없는 막은 데이터 팩에서 읽습니다. ‘폴더 열기’로 연 폴더에 act-1.toml만 넣으면 1막만 바뀝니다. 경로를 지정하면 그 폴더만 읽습니다."
         }
-        Tolerance => "보정 이미지와 비교할 때 허용할 화면 오차입니다.",
+        Tolerance => "값이 클수록 더 큰 색상 차이를 허용합니다.",
         CopyWaitMs => {
             "클립보드 변경 대기와 읽기 재시도를 합친 최대 시간입니다. 아이템 정보가 복사되면 바로 읽습니다."
         }
@@ -1355,61 +1355,57 @@ pub(super) fn value_help(key: SettingKey, game: Game) -> Option<&'static str> {
         StashWheelReverse => {
             "기본은 휠을 위로 돌리면 왼쪽, 아래로 돌리면 오른쪽으로 이동합니다. 켜면 두 방향이 바뀝니다."
         }
-        WheelThrottleMs => "연달아 돌린 휠을 새 붙여넣기로 처리하는 최소 간격입니다.",
+        WheelThrottleMs => "휠로 연속해서 붙여넣을 때의 최소 간격입니다.",
         GuideHintHoldMs => {
-            "모아 보기와 지역 배치도가 열릴 때까지 키를 누르는 시간입니다 (1~60000ms). 다음 누름부터 적용됩니다."
+            "모아 보기와 지역 배치도 키를 누를 시간입니다(1~60000ms). 다음 키 입력부터 적용됩니다."
         }
         Omni => {
-            "아이템 위에서 누르면 아이템 정보나 맵 정보를, 보정한 화면에서 누르면 정규식을 엽니다. 젬 링크, 보관함 시세처럼 길게 눌러 여는 창도 있습니다."
+            "아이템 위에서는 아이템 정보나 맵 정보를, 보정한 화면에서는 정규식을 엽니다. 젬 링크와 보관함 시세는 길게 눌러 엽니다."
         }
         MenuWidget => {
-            "설정, 메모, 치트시트 등을 여는 메뉴입니다. 키를 정하면 그 키로 열고 닫으며, ESC 길게 누르기로는 열리지 않습니다."
+            "설정, 메모, 치트시트 등을 엽니다. 단축키를 지정하면 ESC 길게 누르기 대신 그 키로 열고 닫습니다."
         }
         GuideHint => {
-            "누르는 동안 ‘설정 > 홈 > 모아 보기’에서 고른 창을 보여 줍니다. 짧게 누르거나 보일 것이 없으면 키를 게임에 넘깁니다."
+            "누르는 동안 ‘설정 > 홈 > 모아 보기’에서 고른 창을 엽니다. 짧게 누르거나 열 창이 없으면 키를 게임에 넘깁니다."
         }
         HoldViewGuideHint => "현재 단계의 그림 힌트를 보여 줍니다.",
         HoldViewZoneLayout => "현재 지역의 배치도와 미궁 배치를 보여 줍니다.",
         HoldViewFadedGuide => "자동으로 숨은 액트 가이드를 다시 보여 줍니다.",
-        HoldViewNotepad => "숨긴 스티커 메모를 누르는 동안만 보여 줍니다.",
-        HoldViewAlarm => "진행 중인 알람이 있을 때 보여 줍니다.",
+        HoldViewNotepad => "키를 누르는 동안만 숨긴 메모를 표시합니다.",
+        HoldViewAlarm => "알람이 진행 중일 때만 창을 엽니다.",
         HoldViewMapInfo => match game {
-            Game::Poe1 => "맵과 은신처에서, 마지막으로 만능 키로 확인한 지도의 정보를 보여 줍니다.",
-            Game::Poe2 => {
-                "맵과 은신처에서, 마지막으로 만능 키로 확인한 경로석의 정보를 보여 줍니다."
-            }
+            Game::Poe1 => "맵과 은신처에서 만능 키로 마지막에 확인한 지도의 정보를 표시합니다.",
+            Game::Poe2 => "맵과 은신처에서 만능 키로 마지막에 확인한 경로석의 정보를 표시합니다.",
         },
-        HoldViewMapTracker => "맵과 은신처에서, 기록한 맵이 있을 때 보여 줍니다.",
+        HoldViewMapTracker => "맵 기록이 있으면 맵과 은신처에서 표시합니다.",
         ZoneLayout => {
             "별도 단축키로 지역 배치도와 미궁 배치를 엽니다. 비워 두면 모아 보기에서만 엽니다."
         }
         GamePassiveTree => {
-            "게임에 연결할 때 게임 설정 파일에서 패시브 트리 키를 읽어 씁니다. 읽지 못할 때만 이 키를 씁니다."
+            "게임 연결 시 게임 설정에서 패시브 트리 키를 읽지 못할 때만 이 키를 씁니다."
         }
-        OmniLongPressMs => "만능 키나 채팅 명령 키를 길게 눌렀다고 판단하는 시간입니다.",
-        ForceRedraw => {
-            "입력, 로그 이벤트를 묶지 않고 하나씩 처리해 중간 화면을 확인합니다 (디버그용)."
-        }
+        OmniLongPressMs => "만능 키와 채팅 명령 키에 적용되는 길게 누르기 시간입니다.",
+        ForceRedraw => "디버깅용으로 입력과 로그를 하나씩 처리해 중간 화면을 표시합니다.",
         MapInfoRecall => match game {
             Game::Poe1 => {
-                "마지막으로 만능 키로 확인한 지도의 정보를 다시 보여 줍니다. 맵 안에서 위험 모드를 다시 볼 때 씁니다."
+                "만능 키로 마지막에 확인한 지도의 정보를 엽니다. 맵 안에서도 위험 모드를 볼 수 있습니다."
             }
             Game::Poe2 => {
-                "마지막으로 만능 키로 확인한 경로석의 정보를 다시 보여 줍니다. 맵 안에서 위험 모드를 다시 볼 때 씁니다."
+                "만능 키로 마지막에 확인한 경로석의 정보를 엽니다. 맵 안에서도 위험 모드를 볼 수 있습니다."
             }
         },
         MapTrackerUntrackedMechanics => {
-            "끈 콘텐츠는 맵 기록과 포털 리마인더에 남기지 않습니다. 이미 기록한 판은 그대로 둡니다."
+            "끄면 맵 기록과 포털 리마인더에서 제외합니다. 기존 기록은 유지됩니다."
         }
         PortalReminder => {
             "맵 안에서 이 키를 누르면 감지한 리그 콘텐츠를 알려 줍니다. 비워 두면 게임 설정의 포털 주문서 키를 씁니다. 키는 게임에도 그대로 전달됩니다."
         }
-        LongPressMs => "이전 / 다음 단계 단축키를 길게 눌렀다고 판단하는 시간입니다.",
+        LongPressMs => "이전 단계와 다음 단계 키를 길게 누르는 시간입니다.",
         GuidePrev => "길게 누르면 가이드 처음으로 돌아갑니다.",
-        GuideNext => "길게 누르면 현재 페이지 뒤에서 현재 구역과 일치하는 첫 단계로 이동합니다.",
-        LayoutScale | HintScale => "1080p 기준 원본 대비 비율이며 공간이 좁으면 더 작아집니다.",
+        GuideNext => "길게 누르면 다음 페이지부터 현재 지역의 첫 단계를 찾아 이동합니다.",
+        LayoutScale | HintScale => "1080p 원본 대비 비율입니다. 공간이 좁으면 더 줄어듭니다.",
         RuneNinjaTroubleshoot => {
-            "켜고 표시된 조합을 길게 누르면 인식 원문과 교정 결과를 확인할 수 있습니다."
+            "켜면 조합을 길게 눌러 인식 원문과 교정 결과를 비교할 수 있습니다."
         }
         ToggleNotepad => {
             "고정한 스티커 메모를 한꺼번에 보여 주거나 숨깁니다. 메모 탭을 우클릭해 ‘화면에 고정’을 선택하세요."
@@ -1417,34 +1413,30 @@ pub(super) fn value_help(key: SettingKey, game: Game) -> Option<&'static str> {
         QuickNote => {
             "게임 안에서 한 줄을 바로 적습니다. 글자와 숫자, 문장 부호를 입력할 수 있습니다. 숫자패드의 숫자와 소수점은 Num Lock을 켜야 입력되며, 꺼져 있으면 게임에 전달됩니다."
         }
-        MapEventHideout => {
-            "맵에 은신처가 생기면 화면에 알립니다. 맵에 들어가고 10초 뒤에도 같은 맵에 있을 때 알립니다."
-        }
+        MapEventHideout => "은신처 감지 10초 뒤에도 같은 맵에 있으면 알립니다.",
         MapEventInfamous => {
-            "맵에 악명 높은 용병이 나오면 화면에 알립니다. 게임 데이터의 한국어 문구로 찾으며, 실제 게임에서는 아직 확인하지 못했습니다."
+            "맵에 악명 높은 용병이 나오면 알립니다. 한국어 게임 문구로 감지하며 실제 게임에서는 아직 확인하지 못했습니다."
         }
         MapEventGraftblood => {
-            "벌레집 피가 거의 차면 화면에 알립니다. 게임 데이터의 한국어 문구로 찾으며, 실제 게임에서는 아직 확인하지 못했습니다."
+            "벌레집 피가 거의 차면 알립니다. 한국어 게임 문구로 감지하며 실제 게임에서는 아직 확인하지 못했습니다."
         }
         MapEventNoticeSecs => "알림은 게임 화면 위쪽 가운데에 큰 글자로 뜹니다.",
         StashNinjaOpenBreachTab
         | StashNinjaOpenDeliriumTab
         | StashNinjaOpenRitualTab
         | StashNinjaOpenAbyssTab => {
-            "조각 탭에도 있는 아이템을 만능 키로 길게 누를 때 이 탭을 엽니다. 끄면 조각 탭을 엽니다."
+            "조각 탭에도 있는 아이템은 만능 키를 길게 눌러 이 탭에서 봅니다. 끄면 조각 탭이 열립니다."
         }
         CheatSheetsEssenceTooltip => match game {
             Game::Poe1 => {
-                "에센스 위에서 만능 키를 누르면 등급과 타락 결과를 보여 줍니다. 등급이 있는 에센스를 길게 누르면 장비별 효과 표가 뜹니다. 보관함 시세를 켰다면 에센스 시세가 떠 있을 때 길게 누르세요. 시세 없이 열려면 Alt와 함께 누른 뒤 Alt만 바로 떼세요."
+                "에센스 위에서 만능 키를 누르면 등급과 타락 결과가 나옵니다. 등급이 있으면 길게 눌러 장비별 효과 표를 엽니다. 보관함 시세를 켰다면 시세가 보일 때 길게 누르세요. 시세를 건너뛰려면 Alt와 함께 누르고 Alt만 바로 떼세요."
             }
             Game::Poe2 => {
                 "에센스나 합금 위에서 만능 키를 누르면 쓰는 법과 장비별로 붙는 속성을 보여 줍니다."
             }
         },
-        PricesLeague => "룬형성 시세와 보관함 시세가 함께 씁니다.",
-        PricesControllerMode => {
-            "게임을 컨트롤러 화면으로 할 때 켭니다. 룬형성 시세와 보관함 시세가 함께 씁니다."
-        }
+        PricesLeague => "룬형성 시세와 보관함 시세에 적용됩니다.",
+        PricesControllerMode => "컨트롤러 화면에서 켜세요. 룬형성 시세와 보관함 시세에 적용됩니다.",
         PricesLeaguePoe1
         | VendorAlert
         | VendorAlertMaxLevel

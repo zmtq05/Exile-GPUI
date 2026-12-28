@@ -1274,7 +1274,7 @@ fn settings_rows_explain_themselves_in_tooltips() {
             "settings_edit/rune_ninja.rs: PoE2 전용 기능입니다.",
             "settings_edit/search/render.rs: 바꾸면 바로 저장됩니다",
             "settings_edit/search/render.rs: 저장하면 주석, 서식이 정리됩니다",
-            "settings_edit/search/render.rs: 줄바꿈, 탭 등 제어 문자가 들어 있어 파일에서 직접 편집해야 합니다",
+            "settings_edit/search/render.rs: 줄바꿈이나 탭 같은 제어 문자가 있어 search_strings.toml에서 직접 편집해야 합니다",
             "settings_edit/stash_tabs.rs: 게임에 연결하면 탭 설정과 프로필을 고칠 수 있습니다.",
             "settings_window/character_modal.rs: 읽기 전용 슬롯입니다",
             "settings_window/character_modal.rs: 읽기 전용 슬롯입니다",

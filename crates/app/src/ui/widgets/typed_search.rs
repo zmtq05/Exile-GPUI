@@ -85,7 +85,7 @@ pub(crate) fn typed_search(
                         div()
                             .truncate()
                             .text_color(theme.colors.muted_text)
-                            .child("검색 (초성 가능)"),
+                            .child("검색어 또는 초성 입력"),
                     ),
                     Some(text) => field
                         .child(

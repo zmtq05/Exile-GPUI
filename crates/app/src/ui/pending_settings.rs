@@ -168,7 +168,7 @@ impl PendingSettings {
             }
             self.set(key, PendingValue::Number(value));
         } else {
-            self.set_invalid_text(key, "숫자 입력".into());
+            self.set_invalid_text(key, "숫자를 입력하세요".into());
         }
     }
 

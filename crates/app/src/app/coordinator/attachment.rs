@@ -951,7 +951,7 @@ fn game_switch_restart_notice_omits_the_os_error() {
         notice,
         UiNotice::new(
             "restart",
-            "게임 전환을 위해 재시작하지 못했습니다",
+            "게임을 전환하려 했지만 앱을 재시작하지 못했습니다",
             NoticeLevel::Error,
         )
     );

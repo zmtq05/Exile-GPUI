@@ -198,7 +198,7 @@ fn matches(game: Game, query: &str) -> Vec<ResultRow> {
             0
         } else if contains_composed(&label_lower, &query) {
             1
-        } else if paths.iter().any(|path| path.contains(&query))
+        } else if paths.iter().any(|path| contains_composed(path, &query))
             || (matches!(hit, Hit::Key(key) if key.section() == "hotkeys")
                 && contains_composed("단축키", &query))
             || contains_composed(&section.label(game).to_lowercase(), &query)
@@ -236,7 +236,15 @@ fn matches(game: Game, query: &str) -> Vec<ResultRow> {
         (XpPenalty, "경험치 패널티", &["guide.guide_xp_penalty"]),
         (ZoneLayouts, feature::ZONE_LAYOUT, &["guide.zone_layouts"]),
         (LabLayout, "미궁 배치 오버레이", &["guide.lab_layout"]),
-        (SlotSwitch, "레벨업하면 슬롯 전환", &["guide.slot_switch"]),
+        (
+            SlotSwitch,
+            display::SLOT_SWITCH,
+            &[
+                "guide.slot_switch",
+                "레벨업하면 슬롯 전환",
+                "추적 캐릭터에 맞춰 슬롯 전환",
+            ],
+        ),
         (
             AutoRestart,
             "업데이트 자동 재시작",

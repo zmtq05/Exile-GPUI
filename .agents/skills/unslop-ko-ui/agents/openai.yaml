@@ -1,0 +1,4 @@
+interface:
+  display_name: "한국어 데스크톱 UI 문구 검토"
+  short_description: "Exile의 버튼, 단축키, 오류 안내를 실제 동작과 대조해 다듬습니다"
+  default_prompt: "$unslop-ko-ui로 이 화면의 한국어 문구를 검토하고 고칠 이유가 있는 문구만 제안하세요."
