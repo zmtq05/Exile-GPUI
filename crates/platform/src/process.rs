@@ -1,13 +1,27 @@
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::{
+    path::Path,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 use windows::Win32::{
     Foundation::{ERROR_INVALID_PARAMETER, FILETIME, WAIT_OBJECT_0, WAIT_TIMEOUT},
+    Storage::FileSystem::GetBinaryTypeW,
     System::Threading::{
         GetProcessTimes, INFINITE, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
         PROCESS_SYNCHRONIZE, WaitForSingleObject,
     },
+    System::WindowsProgramming::{SCS_32BIT_BINARY, SCS_64BIT_BINARY},
 };
-use windows::core::{Error, HRESULT, Owned, Result};
+use windows::core::{Error, HRESULT, HSTRING, Owned, Result};
+
+/// 실행하지 않고 Windows용 32비트 또는 64비트 프로그램인지 확인한다.
+pub fn is_windows_executable(path: &Path) -> bool {
+    let path = HSTRING::from(path.as_os_str());
+    let mut kind = 0;
+    // SAFETY: 널 종료 경로와 출력 변수는 호출이 끝날 때까지 유효하다.
+    unsafe { GetBinaryTypeW(&path, &mut kind) }.is_ok()
+        && matches!(kind, SCS_32BIT_BINARY | SCS_64BIT_BINARY)
+}
 
 /// 프로세스 생성 시각. 프로세스가 없거나 조회할 수 없으면 `None`.
 pub fn start_time(pid: u32) -> Option<SystemTime> {

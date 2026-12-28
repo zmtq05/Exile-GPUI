@@ -250,6 +250,11 @@ fn reported_version(exe: &Path, control: &UpdateControl) -> io::Result<Option<St
     if control.cancel.is_cancelled() {
         return Ok(None);
     }
+    // 잘못된 exe는 Windows가 16비트 앱 경고 창을 띄워 spawn 자체가 반환되지 않을 수 있다.
+    #[cfg(windows)]
+    if !exile_platform::process::is_windows_executable(exe) {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
     let mut child = Command::new(exe)
         .arg("--version")
         .stdin(Stdio::null())
