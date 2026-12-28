@@ -198,7 +198,7 @@ fn matches(game: Game, query: &str) -> Vec<ResultRow> {
             0
         } else if contains_composed(&label_lower, &query) {
             1
-        } else if paths.iter().any(|path| path.contains(&query))
+        } else if paths.iter().any(|path| contains_composed(path, &query))
             || (matches!(hit, Hit::Key(key) if key.section() == "hotkeys")
                 && contains_composed("단축키", &query))
             || contains_composed(&section.label(game).to_lowercase(), &query)

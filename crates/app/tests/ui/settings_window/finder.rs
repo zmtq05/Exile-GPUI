@@ -417,6 +417,15 @@ fn finder_live_results_reveal_the_control_by_label_and_toml_path() {
                 }
             }
         }
+        for query in ["레벨ㅇ", "추적 캐ㄹ"] {
+            assert_finder_target(
+                &mut opened,
+                query,
+                "settings-finder-live:SlotSwitch",
+                "character-slot-switch",
+                size.height,
+            );
+        }
         opened.click("settings-finder-input");
         opened.commit_text("액트 가이드");
         assert!(opened.shows("settings-finder-live:CampaignTimer"));

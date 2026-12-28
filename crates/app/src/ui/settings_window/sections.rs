@@ -125,7 +125,7 @@ impl SettingsWindow {
                     GUIDE_IMPORT,
                     "settings-guide-import",
                     true,
-                    "복사한 가이드를 검사해 저장하고 기존 파일은 backup 폴더에 보관합니다.",
+                    "가이드를 검사해 저장합니다. 덮어쓸 파일만 backup 폴더에 복사합니다.",
                 ))
                 .children(self.guide_transfer_done.clone().map(|done| {
                     widgets::settings_field_message(
