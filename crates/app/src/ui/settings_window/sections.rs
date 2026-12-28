@@ -286,7 +286,7 @@ impl SettingsWindow {
         )
     }
 
-    /// 만능 키 안내와 고급 화면이 함께 쓰는 정규식 보정 수 (완료, 대상).
+    /// 스마트키 안내와 고급 화면이 함께 쓰는 정규식 보정 수 (완료, 대상).
     pub(super) fn search_calibration_counts(&self) -> (usize, usize) {
         use exile_core::{
             rune_ninja::{RUNESHAPING_CONTROLLER_ID, RUNESHAPING_ID},

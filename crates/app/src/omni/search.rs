@@ -243,7 +243,7 @@ pub(super) fn hdr_unknown(
     open_all(context, state, search)
 }
 
-/// 고를 정규식이 하나도 없으면 도구 줄만 남은 창을 열지 않는다. 도구는 빠른 메뉴에도 있다.
+/// 고를 정규식이 하나도 없으면 도구 줄만 남은 창을 열지 않는다. 도구는 퀵메뉴에도 있다.
 fn open_all(
     context: EntryContext<'_>,
     state: &mut MenuState,

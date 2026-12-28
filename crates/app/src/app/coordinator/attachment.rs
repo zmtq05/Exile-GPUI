@@ -69,7 +69,7 @@ fn first_connect_notice(game: GameKind, menu_key: Option<&Hotkey>) -> UiNotice {
         None => ("ESC", notice::QUICK_MENU_BY_ESC.to_owned()),
         Some(key) => {
             let particle = choose(key, Particle::Eul);
-            (key, format!("{key}{particle} 누르면 빠른 메뉴가 열립니다"))
+            (key, format!("{key}{particle} 누르면 퀵메뉴가 열립니다"))
         }
     };
     UiNotice::new(
@@ -704,7 +704,7 @@ impl Coordinator {
         ));
     }
 
-    /// 아직 보이기 전에 빠른 메뉴 키가 바뀌면 문구를 새 키로 바꾼다.
+    /// 아직 보이기 전에 퀵메뉴 키가 바뀌면 문구를 새 키로 바꾼다.
     pub(super) fn refresh_first_connect_notice(&mut self) {
         if self.health.first_connect_notice_pending
             && self.windows.notices.delivery(FIRST_CONNECT_NOTICE) == NoticeDelivery::Waiting
@@ -966,14 +966,14 @@ fn first_connect_notice_names_the_game_and_the_quick_menu_key() {
     assert_eq!(default.detail_key_len, "ESC".len());
     assert_eq!(
         default.detail.as_deref(),
-        Some("ESC를 길게 누르면 빠른 메뉴가 열립니다")
+        Some("ESC를 길게 누르면 퀵메뉴가 열립니다")
     );
     assert_eq!(default.level, NoticeLevel::Success);
     assert!(default.top_center);
 
     for (key, detail) in [
-        ("F2", "F2를 누르면 빠른 메뉴가 열립니다"),
-        ("Ctrl+F1", "Ctrl+F1을 누르면 빠른 메뉴가 열립니다"),
+        ("F2", "F2를 누르면 퀵메뉴가 열립니다"),
+        ("Ctrl+F1", "Ctrl+F1을 누르면 퀵메뉴가 열립니다"),
     ] {
         let key = Hotkey::parse(key).unwrap();
         let notice = first_connect_notice(GameKind::Poe1, Some(&key));

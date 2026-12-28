@@ -283,7 +283,7 @@ mod tests {
             notices,
             [UiNotice::new(
                 "settings-guide-hint",
-                "기존 Tab 단축키를 유지하기 위해 모아 보기 키를 배정하지 않았습니다",
+                "기존 Tab 단축키를 유지하기 위해 퀵뷰 키를 배정하지 않았습니다",
                 NoticeLevel::Info,
             )]
         );

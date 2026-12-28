@@ -3,7 +3,7 @@ use gpui::{Bounds, Div, Pixels, Window, canvas, div, prelude::*};
 use super::icons::IconGrid;
 use crate::ui::settings_window::SettingsSection;
 
-/// 설정과 빠른 메뉴, `모아 보기` 칩이 함께 쓰는 기능 아이콘. 색은 둘레 글자색을 따르므로 이름과 함께 바뀐다.
+/// 설정과 퀵메뉴, `퀵뷰` 칩이 함께 쓰는 기능 아이콘. 색은 둘레 글자색을 따르므로 이름과 함께 바뀐다.
 pub(crate) fn section_icon(section: SettingsSection, size: Pixels) -> Div {
     div().flex_shrink_0().size(size).child(
         canvas(

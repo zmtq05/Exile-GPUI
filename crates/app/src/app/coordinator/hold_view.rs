@@ -214,9 +214,9 @@ impl Coordinator {
         hook.set_empty_holds(hint, layout);
     }
 
-    /// 모아 보기 키와 별도 배치도 키가 각각 비었는지.
+    /// 퀵뷰 키와 별도 배치도 키가 각각 비었는지.
     fn empty_holds(&self, cx: &AsyncApp) -> (bool, bool) {
-        // 모아 보기로 연 창은 이미 보이는 창이 된다. 별도 배치도 키는 지역을 따라간다.
+        // 퀵뷰로 연 창은 이미 보이는 창이 된다. 별도 배치도 키는 지역을 따라간다.
         let hint = self.overlays.hold_view.is_some() || self.ready_hold_views(cx).any();
         (!hint, !self.layout_hold_available(cx))
     }

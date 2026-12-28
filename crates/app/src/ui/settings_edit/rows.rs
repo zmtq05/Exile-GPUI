@@ -1357,7 +1357,7 @@ pub(super) fn value_help(key: SettingKey, game: Game) -> Option<&'static str> {
         }
         WheelThrottleMs => "휠로 연속해서 붙여넣을 때의 최소 간격입니다.",
         GuideHintHoldMs => {
-            "모아 보기와 지역 배치도 키를 누를 시간입니다(1~60000ms). 다음 키 입력부터 적용됩니다."
+            "퀵뷰와 지역 배치도 키를 누를 시간입니다(1~60000ms). 다음 키 입력부터 적용됩니다."
         }
         Omni => {
             "아이템 위에서는 아이템 정보나 맵 정보를, 보정한 화면에서는 정규식을 엽니다. 젬 링크와 보관함 시세는 길게 눌러 엽니다."
@@ -1366,32 +1366,32 @@ pub(super) fn value_help(key: SettingKey, game: Game) -> Option<&'static str> {
             "설정, 메모, 치트시트 등을 엽니다. 단축키를 지정하면 ESC 길게 누르기 대신 그 키로 열고 닫습니다."
         }
         GuideHint => {
-            "누르는 동안 ‘설정 > 홈 > 모아 보기’에서 고른 창을 엽니다. 짧게 누르거나 열 창이 없으면 키를 게임에 넘깁니다."
+            "누르는 동안 ‘설정 > 홈 > 퀵뷰’에서 고른 창을 엽니다. 짧게 누르거나 열 창이 없으면 키를 게임에 넘깁니다."
         }
-        HoldViewGuideHint => "현재 단계의 그림 힌트를 보여 줍니다.",
+        HoldViewGuideHint => "현재 단계의 이미지 가이드를 보여 줍니다.",
         HoldViewZoneLayout => "현재 지역의 배치도와 미궁 배치를 보여 줍니다.",
         HoldViewFadedGuide => "자동으로 숨은 액트 가이드를 다시 보여 줍니다.",
         HoldViewNotepad => "키를 누르는 동안만 숨긴 메모를 표시합니다.",
         HoldViewAlarm => "알람이 진행 중일 때만 창을 엽니다.",
         HoldViewMapInfo => match game {
-            Game::Poe1 => "맵과 은신처에서 만능 키로 마지막에 확인한 지도의 정보를 표시합니다.",
-            Game::Poe2 => "맵과 은신처에서 만능 키로 마지막에 확인한 경로석의 정보를 표시합니다.",
+            Game::Poe1 => "맵과 은신처에서 스마트키로 마지막에 확인한 지도의 정보를 표시합니다.",
+            Game::Poe2 => "맵과 은신처에서 스마트키로 마지막에 확인한 경로석의 정보를 표시합니다.",
         },
         HoldViewMapTracker => "맵 기록이 있으면 맵과 은신처에서 표시합니다.",
         ZoneLayout => {
-            "별도 단축키로 지역 배치도와 미궁 배치를 엽니다. 비워 두면 모아 보기에서만 엽니다."
+            "별도 단축키로 지역 배치도와 미궁 배치를 엽니다. 비워 두면 퀵뷰에서만 엽니다."
         }
         GamePassiveTree => {
             "게임 연결 시 게임 설정에서 패시브 트리 키를 읽지 못할 때만 이 키를 씁니다."
         }
-        OmniLongPressMs => "만능 키와 채팅 명령 키에 적용되는 길게 누르기 시간입니다.",
+        OmniLongPressMs => "스마트키와 채팅 명령 키에 적용되는 길게 누르기 시간입니다.",
         ForceRedraw => "디버깅용으로 입력과 로그를 하나씩 처리해 중간 화면을 표시합니다.",
         MapInfoRecall => match game {
             Game::Poe1 => {
-                "만능 키로 마지막에 확인한 지도의 정보를 엽니다. 맵 안에서도 위험 모드를 볼 수 있습니다."
+                "스마트키로 마지막에 확인한 지도의 정보를 엽니다. 맵 안에서도 위험 모드를 볼 수 있습니다."
             }
             Game::Poe2 => {
-                "만능 키로 마지막에 확인한 경로석의 정보를 엽니다. 맵 안에서도 위험 모드를 볼 수 있습니다."
+                "스마트키로 마지막에 확인한 경로석의 정보를 엽니다. 맵 안에서도 위험 모드를 볼 수 있습니다."
             }
         },
         MapTrackerUntrackedMechanics => {
@@ -1425,18 +1425,18 @@ pub(super) fn value_help(key: SettingKey, game: Game) -> Option<&'static str> {
         | StashNinjaOpenDeliriumTab
         | StashNinjaOpenRitualTab
         | StashNinjaOpenAbyssTab => {
-            "조각 탭에도 있는 아이템은 만능 키를 길게 눌러 이 탭에서 봅니다. 끄면 조각 탭이 열립니다."
+            "조각 탭에도 있는 아이템은 스마트키를 길게 눌러 이 탭에서 봅니다. 끄면 조각 탭이 열립니다."
         }
         CheatSheetsEssenceTooltip => match game {
             Game::Poe1 => {
-                "에센스 위에서 만능 키를 누르면 등급과 타락 결과가 나옵니다. 등급이 있으면 길게 눌러 장비별 효과 표를 엽니다. 보관함 시세를 켰다면 시세가 보일 때 길게 누르세요. 시세를 건너뛰려면 Alt와 함께 누르고 Alt만 바로 떼세요."
+                "에센스 위에서 스마트키를 누르면 등급과 타락 결과가 나옵니다. 등급이 있으면 길게 눌러 장비별 효과 표를 엽니다. 보관함 시세를 켰다면 시세가 보일 때 길게 누르세요. 시세를 건너뛰려면 Alt와 함께 누르고 Alt만 바로 떼세요."
             }
             Game::Poe2 => {
-                "에센스나 합금 위에서 만능 키를 누르면 쓰는 법과 장비별로 붙는 속성을 보여 줍니다."
+                "에센스나 합금 위에서 스마트키를 누르면 쓰는 법과 장비별로 붙는 속성을 보여 줍니다."
             }
         },
-        PricesLeague => "룬형성 시세와 보관함 시세에 적용됩니다.",
-        PricesControllerMode => "컨트롤러 화면에서 켜세요. 룬형성 시세와 보관함 시세에 적용됩니다.",
+        PricesLeague => "탐험 시세와 보관함 시세에 적용됩니다.",
+        PricesControllerMode => "컨트롤러 화면에서 켜세요. 탐험 시세와 보관함 시세에 적용됩니다.",
         PricesLeaguePoe1
         | VendorAlert
         | VendorAlertMaxLevel

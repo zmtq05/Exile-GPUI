@@ -318,8 +318,8 @@ fn home_shows_the_hold_key_in_its_card_and_reports_app_key_clashes_in_place() {
     ] {
         assert!(!card.contains(&bounds(&mut opened, key).center()), "{key}");
     }
-    assert!(opened.shows("settings-guide_hint-error:만능 키와 같은 키입니다"));
-    assert!(opened.shows("settings-omni-error:모아 보기와 같은 키입니다"));
+    assert!(opened.shows("settings-guide_hint-error:스마트키와 같은 키입니다"));
+    assert!(opened.shows("settings-omni-error:퀵뷰와 같은 키입니다"));
     assert!(opened.shows("settings-apply-band"));
     assert!(!opened.shows("settings-error-jump-general"));
     assert!(!opened.shows("settings-error-jump-hotkeys"));

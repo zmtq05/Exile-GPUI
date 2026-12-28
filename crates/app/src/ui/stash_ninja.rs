@@ -1056,8 +1056,8 @@ fn stash_detail_keeps_the_name_and_hint_inside_one_panel(app: &mut gpui::TestApp
         let title = cx.debug_bounds("stash-name").unwrap();
         let prices = cx.debug_bounds("stash-values").unwrap();
         let hint = cx.debug_bounds("stash-hint").unwrap();
-        let key = cx.debug_bounds("keycap:`:`").expect("설정된 만능 키");
-        let edge = cx.debug_bounds("key-hold:long:`").expect("만능 키 진행선");
+        let key = cx.debug_bounds("keycap:`:`").expect("설정된 스마트키");
+        let edge = cx.debug_bounds("key-hold:long:`").expect("스마트키 진행선");
         assert!(key.contains(&edge.center()));
         assert!(hint.contains(&key.center()));
         assert!(key.left() >= panel.left() && key.right() <= panel.right());

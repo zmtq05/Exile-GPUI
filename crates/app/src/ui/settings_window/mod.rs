@@ -430,7 +430,7 @@ pub struct SettingsWindow {
     menu_scroll: ScrollHandle,
     modal_scroll: ScrollHandle,
     modal_active_slot: u8,
-    /// `단축키` 화면에서 만능 키로 여는 것의 목록을 펼쳤는지.
+    /// `단축키` 화면에서 스마트키로 여는 것의 목록을 펼쳤는지.
     omni_guide_open: bool,
     poe1: bool,
     /// 게임 설정 파일에서 읽은 값. 파일을 못 읽으면 `None`이다.

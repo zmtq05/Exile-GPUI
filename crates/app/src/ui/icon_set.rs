@@ -95,7 +95,7 @@ impl IconSet {
         }
     }
 
-    /// 만능 키 안내의 대표 아이템 그림. 세로로 긴 그림도 칸 안에 맞춘다. 옛 팩이면 `None`.
+    /// 스마트키 안내의 대표 아이템 그림. 세로로 긴 그림도 칸 안에 맞춘다. 옛 팩이면 `None`.
     pub fn item(&self, kind: &str, size: Pixels) -> Option<Img> {
         self.items.get(kind).map(|source| {
             img(source.clone())

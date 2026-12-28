@@ -277,7 +277,7 @@ $settingsRel = 'crates/core/src/settings/mod.rs'
 $settingsText = Read-RepoText $settingsRel
 $holdFacts = @(
     @{ Value = (Get-CodeMatch $settingsRel $settingsText 'impl Default for Timing\s*\{[^}]*?\bguide_hint_hold_ms:\s*(\d+)' 'Timing default guide_hint_hold_ms'); Format = '`Tab` (길게, 기본 {0}ms)' },
-    @{ Value = (Get-CodeMatch $dispatchRel $dispatchText 'const ESC_HOLD_MS: u32 = (\d+);' 'ESC_HOLD_MS'); Format = '길게({0}ms): 빠른 메뉴' }
+    @{ Value = (Get-CodeMatch $dispatchRel $dispatchText 'const ESC_HOLD_MS: u32 = (\d+);' 'ESC_HOLD_MS'); Format = '길게({0}ms): 퀵메뉴' }
 )
 $longPress = Get-CodeMatch $settingsRel $settingsText 'impl Default for Timing[\s\S]*?long_press_ms:\s*(\d+)' 'Timing default long_press_ms'
 if ($longPress) {
@@ -320,9 +320,9 @@ $timerSection = Get-CodeMatch $usageRel $usageText '(?ms)^### 캠페인 타이�
 $holdRel = 'crates/app/src/ui/widgets/hold_confirm.rs'
 $holdMs = Get-CodeMatch $holdRel (Read-RepoText $holdRel) 'const HOLD_DURATION: Duration = Duration::from_millis\((\d+)\)' 'HOLD_DURATION'
 $seconds = ([int]$holdMs / 1000).ToString([System.Globalization.CultureInfo]::InvariantCulture)
-if ($timerSection -match '빠른 메뉴[^.\r\n]*(타이머|초기화)' -or
+if ($timerSection -match '퀵메뉴[^.\r\n]*(타이머|초기화)' -or
     $timerSection -notmatch "(?<![\d.])$([regex]::Escape($seconds))초") {
-    Add-CheckError "${usageRel}: 빠른 메뉴의 초기화 안내를 지우고 타이머 버튼의 우클릭 ${seconds}초 조작을 안내하세요."
+    Add-CheckError "${usageRel}: 퀵메뉴의 초기화 안내를 지우고 타이머 버튼의 우클릭 ${seconds}초 조작을 안내하세요."
 }
 
 $hotkeyRel = 'crates/core/src/settings/hotkey.rs'

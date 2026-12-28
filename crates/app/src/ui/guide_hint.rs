@@ -402,7 +402,7 @@ fn key_grid(width: u32, count: usize, font_size: u8) -> KeyGrid {
     }
 }
 
-/// 배치도와 그림 힌트의 그림. 오버레이 불투명도를 따른다.
+/// 배치도와 이미지 가이드의 그림. 오버레이 불투명도를 따른다.
 fn shot(image: &Arc<RenderImage>, theme: &Theme) -> Img {
     img(Arc::clone(image)).opacity(theme.background().a)
 }
@@ -860,7 +860,7 @@ mod tests {
             panic!("그림이 없어야 합니다");
         };
         let text = format!("{error:#}");
-        assert_eq!(text, "그림 힌트 읽기 실패 (NotFound)");
+        assert_eq!(text, "이미지 가이드 읽기 실패 (NotFound)");
         assert!(!text.contains("private-dir-xyz"));
         assert!(!text.contains("secret-picture.png"));
     }

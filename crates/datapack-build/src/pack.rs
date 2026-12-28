@@ -293,18 +293,18 @@ fn copy_hints(repo: &Path, build_dir: &Path, output: &Path, game: Game) -> anyho
     let cache = locked.path();
     let source = crate::hints::source_dir(repo, game);
     let Some(names) = crate::hints::read_cache(cache, &source)? else {
-        println!("그림 힌트를 받지 않아 팩에 넣지 않습니다. `datapack-build hints`로 받으세요");
+        println!("이미지 가이드를 받지 않아 팩에 넣지 않습니다. `datapack-build hints`로 받으세요");
         return Ok(());
     };
     let dest = output.join("hints");
     fs::create_dir(&dest)?;
     for name in names {
         copy_file(&cache.join(&name), &dest.join(&name))
-            .with_context(|| format!("그림 힌트 복사 실패: {name}"))?;
+            .with_context(|| format!("이미지 가이드 복사 실패: {name}"))?;
     }
     let notice = "NOTICE-Exile-UI-hints.txt";
     copy_file(&source.join(notice), &output.join(notice))
-        .context("그림 힌트 고지 파일을 복사하지 못했습니다")?;
+        .context("이미지 가이드 고지 파일을 복사하지 못했습니다")?;
     Ok(())
 }
 

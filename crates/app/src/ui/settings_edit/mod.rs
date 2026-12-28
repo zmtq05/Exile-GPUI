@@ -67,13 +67,13 @@ struct NumberField {
 const HOLD_TIMES: [NumberField; 3] = [
     NumberField {
         key: OmniLongPressMs,
-        label: "만능 키 길게 누르기 (ms)",
+        label: "스마트키 길게 누르기 (ms)",
         range: LONG_PRESS_MS_RANGE,
         step: 10,
     },
     NumberField {
         key: GuideHintHoldMs,
-        label: "모아 보기 (ms)",
+        label: "퀵뷰 (ms)",
         range: LONG_PRESS_MS_RANGE,
         step: 10,
     },
@@ -293,7 +293,7 @@ impl SettingsWindow {
         feature.is_on_for(self.edits.pending.pending(), self.edits.pending.game())
     }
 
-    /// 화면 제목 줄에 놓는 주 스위치. PoE1에는 룬형성 시세가 없다.
+    /// 화면 제목 줄에 놓는 주 스위치. PoE1에는 탐험 시세가 없다.
     pub(super) fn main_switch(&self, section: SettingsSection) -> Option<SettingKey> {
         Self::section_switch(section, self.game())
     }

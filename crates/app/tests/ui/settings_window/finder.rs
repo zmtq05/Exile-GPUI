@@ -329,7 +329,7 @@ fn finder_home_results_scroll_to_the_named_control() {
             "settings-auto-close-plus",
         ),
         (
-            ["모아 보기", "hold_view"],
+            ["퀵뷰", "hold_view"],
             "settings-finder-home:Hold",
             "settings-hold-view-card",
         ),

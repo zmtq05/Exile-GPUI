@@ -53,7 +53,7 @@ fn only_buttons_with_right_click_actions_have_trailing_chevrons() {
         tile!("치트시트"),
         tile!("맵 기록"),
         tile!("스티커 메모"),
-        tile!("빠른 메모"),
+        tile!("퀵메모"),
         tile!("알람"),
     ] {
         check(cx, item, false);

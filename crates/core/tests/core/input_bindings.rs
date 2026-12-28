@@ -205,7 +205,7 @@ fn held_modifiers_leave_keys_read_from_the_game_even_when_the_app_does_not_use_t
     // 포털 알림 키를 따로 정하면 게임에서 읽은 포털 키는 앱이 쓰지 않는다.
     let mut own_portal = Settings::default();
     own_portal.hotkeys.portal_reminder = Some(Hotkey::parse("F13").unwrap());
-    // 빠른 메뉴 키와 겹친 게임 키는 빠지고, 빠른 메뉴 키는 기본 모드에만 있다.
+    // 퀵메뉴 키와 겹친 게임 키는 빠지고, 퀵메뉴 키는 기본 모드에만 있다.
     let mut clash = Settings::default();
     clash.hotkeys.menu_widget = Some(ctrl_caps);
     for (settings, used) in [
@@ -302,7 +302,7 @@ fn hold_key_stays_bound_without_the_guide_while_any_held_window_is_on() {
     assert_eq!(
         tab(&settings),
         None,
-        "모아 보기 창을 모두 끄면 키를 잡지 않습니다"
+        "퀵뷰 창을 모두 끄면 키를 잡지 않습니다"
     );
 }
 
@@ -317,7 +317,7 @@ fn omitted_hint_shortcut_preserves_the_existing_tab_binding() {
     } = Settings::parse_reporting(path, old).unwrap();
     assert_eq!(
         warning,
-        Some("기존 Tab 단축키를 유지하기 위해 모아 보기 키를 배정하지 않았습니다")
+        Some("기존 Tab 단축키를 유지하기 위해 퀵뷰 키를 배정하지 않았습니다")
     );
     assert_eq!(settings.hotkeys.guide_hint, None);
     assert_eq!(settings.hotkeys.zone_layout, None);
@@ -330,7 +330,7 @@ fn omitted_hint_shortcut_preserves_the_existing_tab_binding() {
     } = Settings::parse_reporting(path, &layout_kept).unwrap();
     assert_eq!(
         warning,
-        Some("기존 Tab 단축키를 유지하기 위해 모아 보기 키를 배정하지 않았습니다")
+        Some("기존 Tab 단축키를 유지하기 위해 퀵뷰 키를 배정하지 않았습니다")
     );
     assert_eq!(kept.hotkeys.guide_hint, None);
     assert_eq!(

@@ -97,7 +97,7 @@ mod tests {
             ),
             (
                 connected()
-                    .with_detail("Ctrl+F1을 누르면 빠른 메뉴가 열립니다")
+                    .with_detail("Ctrl+F1을 누르면 퀵메뉴가 열립니다")
                     .with_detail_key("Ctrl+F1"),
                 &["keycap:Ctrl+F1:Ctrl", "keycap:Ctrl+F1:F1"][..],
                 true,

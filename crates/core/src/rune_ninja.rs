@@ -622,7 +622,7 @@ fn compact(name: &str) -> String {
     name.replace([' ', '\''], "")
 }
 
-/// 룬형성 시세를 처음 볼 때 만든다. 리그와 시세가 바뀌어도 팩의 이름은 같다.
+/// 탐험 시세를 처음 볼 때 만든다. 리그와 시세가 바뀌어도 팩의 이름은 같다.
 #[derive(Debug)]
 pub(crate) struct PriceNames {
     known: Arc<HashSet<String>>,

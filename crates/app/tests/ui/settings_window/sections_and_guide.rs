@@ -550,25 +550,25 @@ fn enabling_modules_exposes_conflicts_on_their_hotkey_rows() {
             SettingsSection::Guide,
             "[guide]\nenabled = false\n[hotkeys]\nomni = 'F8'\ntoggle_guide = 'F8'\n",
             "settings-guide-enabled",
-            "settings-toggle_guide-error:만능 키와 같은 키입니다",
+            "settings-toggle_guide-error:스마트키와 같은 키입니다",
         ),
         (
             SettingsSection::MapTracker,
             "[map_tracker]\nenabled = false\n[hotkeys]\nomni = 'F8'\ntoggle_map_tracker = 'F8'\n",
             "settings-map_tracker-enabled",
-            "settings-toggle_map_tracker-error:만능 키와 같은 키입니다",
+            "settings-toggle_map_tracker-error:스마트키와 같은 키입니다",
         ),
         (
             SettingsSection::CheatSheets,
             "[cheatsheets]\nenabled = false\n[hotkeys]\nomni = 'F8'\ntoggle_cheatsheet = 'F8'\n",
             "settings-cheatsheets-enabled",
-            "settings-toggle_cheatsheet-error:만능 키와 같은 키입니다",
+            "settings-toggle_cheatsheet-error:스마트키와 같은 키입니다",
         ),
         (
             SettingsSection::ChatMacros,
             "[chat_macros]\nenabled = false\ngroups = [{ name = '인사', key = 'F8' }]\n[hotkeys]\nomni = 'F8'\n",
             "settings-chat_macros-enabled",
-            "settings-groups-error:인사: 만능 키와 같은 키입니다",
+            "settings-groups-error:인사: 스마트키와 같은 키입니다",
         ),
     ] {
         let (mut opened, _dir, path) = open_pending_on(source, section);
@@ -1969,7 +1969,7 @@ fn quick_note_survives_held_enter_until_pressed_again() {
     assert_key_consumed(&mut opened, "enter", true);
     assert!(
         opened.shows("qol-quick-note-shown:포탈 열기"),
-        "Enter 자동 반복으로 방금 띄운 빠른 메모가 내려갔다"
+        "Enter 자동 반복으로 방금 띄운 퀵메모가 내려갔다"
     );
 
     opened.cx.simulate_event(gpui::KeyUpEvent {

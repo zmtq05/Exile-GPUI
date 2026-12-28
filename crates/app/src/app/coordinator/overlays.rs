@@ -207,7 +207,7 @@ pub(super) struct TransientOverlays {
     pub(super) gem_links_seen: GemLinksSeen,
     pub(super) gem_cut: Option<GemCutWindow>,
     pub(super) essence_table: Option<EssenceTableWindow>,
-    /// 만능 키를 누른 입력과 시각. 에센스 표는 누르는 동안에만 보인다(상류 `omni-key.ahk:62`).
+    /// 스마트키를 누른 입력과 시각. 에센스 표는 누르는 동안에만 보인다(상류 `omni-key.ahk:62`).
     pub(super) omni_down: Option<OmniInput>,
     pub(super) item_menu: Option<OpenItemMenu>,
     pub(super) map_info: Option<(MapInfoWindow, MapInfoOrigin)>,
@@ -329,7 +329,7 @@ impl TransientOverlays {
     }
 
     pub(super) fn cancel_pending_omni(&mut self) {
-        // 휠 모드에 들어가면 훅은 판정 전인 만능 키의 해제 이벤트를 보내지 않는다.
+        // 휠 모드에 들어가면 훅은 판정 전인 스마트키의 해제 이벤트를 보내지 않는다.
         self.omni_down
             .take_if(|press| press.phase == ActionPhase::Pending);
     }
@@ -1194,7 +1194,7 @@ mod tests {
         // 수정키가 붙은 다른 키는 글자만 누를 때 겹치지 않는다.
         assert_eq!(rows("Tab", "Ctrl+R", false), DigitRow::default());
         assert_eq!(rows("Tab", "Ctrl+R", true), only(DigitRow::R));
-        // 볼 창을 모두 끈 모아 보기 키는 등록되지 않으므로 겹치지 않는다.
+        // 볼 창을 모두 끈 퀵뷰 키는 등록되지 않으므로 겹치지 않는다.
         let nothing = HoldViewSettings {
             guide_hint: false,
             zone_layout: false,
@@ -1457,7 +1457,7 @@ mod tests {
                     .set_open(crate::ui::notepad::AlarmWindow::test_open(&mut app));
                 assert!(!c.guide_fade(&cx, expired).0, "함께 뜬 알람");
                 c.overlays.alarm.take_open().unwrap().close(&mut cx);
-                // 전경을 잃은 바로 그 바퀴에는 모아 보기만 먼저 끝난다.
+                // 전경을 잃은 바로 그 바퀴에는 퀵뷰만 먼저 끝난다.
                 let hold = c.overlays.hold_view.take();
                 assert!(!c.guide_fade(&cx, expired).0, "아직 닫지 않은 배치도");
                 c.overlays.hold_view = hold;

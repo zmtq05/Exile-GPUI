@@ -476,7 +476,7 @@ fn league_dropdown_and_controller_live_under_general_game_and_load_once() {
     assert_eq!(SettingKey::PricesLeaguePoe1.label(Game::Poe1), "리그");
 
     let (mut opened, _dir, path) = open_rune_settings();
-    // 룬형성 시세와 보관함 시세에는 리그와 컨트롤러 화면이 없다.
+    // 탐험 시세와 보관함 시세에는 리그와 컨트롤러 화면이 없다.
     assert!(!opened.shows("settings-league"));
     assert!(!opened.shows("settings-controller_mode"));
     opened.open_section("stash-ninja");
@@ -673,7 +673,7 @@ fn stash_open_hints_keep_the_working_key_after_a_failed_save() {
     let hint = o.cx.debug_bounds("stash-tab-none").unwrap();
     let key =
         o.cx.debug_bounds("key-hold:long:`")
-            .expect("저장 전 만능 키");
+            .expect("저장 전 스마트키");
     assert!(hint.contains(&key.center()));
     assert!(o.shows("settings-how-to-open:여는 방법: 보관함 고정 칸의 아이템 위에서 ` 길게"));
     assert!(!o.shows("key-hold:long:F8"));

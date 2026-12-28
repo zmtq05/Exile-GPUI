@@ -83,7 +83,7 @@ pub enum TextKey {
     Backspace,
     Enter,
     Escape,
-    /// 한/영 키. 빠른 메모만 받는다.
+    /// 한/영 키. 퀵메모만 받는다.
     Language,
 }
 
@@ -111,7 +111,7 @@ pub fn text_key(index: u16, modifiers: u8) -> Option<TextKey> {
     }))
 }
 
-/// 빠른 메모가 받는 키. 검색칸이 받는 키에 문장 부호를 더한다.
+/// 퀵메모가 받는 키. 검색칸이 받는 키에 문장 부호를 더한다.
 pub fn note_key(index: u16, modifiers: u8) -> Option<TextKey> {
     const SYMBOLS: [(u16, char, char); 11] = [
         (0x0c, '-', '_'),
@@ -697,7 +697,7 @@ impl EmptyHolds {
     }
 }
 
-/// 빠른 메뉴용 ESC를 누른 시각. 0은 대기 중인 키가 없음을 나타내고, 시각은 1을 더해 저장한다.
+/// 퀵메뉴용 ESC를 누른 시각. 0은 대기 중인 키가 없음을 나타내고, 시각은 1을 더해 저장한다.
 #[derive(Default)]
 pub(super) struct EscapeHold(AtomicU64);
 
@@ -715,7 +715,7 @@ pub struct Dispatcher {
     pub(super) empty_holds: Arc<EmptyHolds>,
     pub(super) escape_hold: Arc<EscapeHold>,
     tables: [Bindings; 3],
-    /// 표를 만들 때 쓴 길게 누르기·Omni·그림 힌트 시간.
+    /// 표를 만들 때 쓴 길게 누르기·Omni·이미지 가이드 시간.
     timing: [u32; 3],
     escape_opens_widget: bool,
     machines: Vec<KeyMachine>,
@@ -879,7 +879,7 @@ impl Dispatcher {
             .then(|| self.tree_alt_state())
     }
 
-    /// `Shift+N` 같은 빠른 메모 단축키는 글자로 적지 않고 입력을 그만두는 데 쓴다. 수정키 없는
+    /// `Shift+N` 같은 퀵메모 단축키는 글자로 적지 않고 입력을 그만두는 데 쓴다. 수정키 없는
     /// 글자 키는 그 글자를 적을 수 있어야 하므로 예외로 두지 않는다.
     pub(super) fn ends_quick_note(&self, mode: Mode, index: u16) -> bool {
         let modifiers = self.modifier_bits();

@@ -279,7 +279,7 @@ pub fn panel_visibility(input: PanelVisibilityInput) -> PanelVisibility {
     }
 }
 
-/// 원본 빠른 메모처럼 게임 화면 위쪽 가운데에 글 길이만큼의 한 줄 창을 둔다.
+/// 원본 퀵메모처럼 게임 화면 위쪽 가운데에 글 길이만큼의 한 줄 창을 둔다.
 /// 창이 글자를 재지 않으므로 넓은 글자(한글·한자)는 넉넉히, 나머지는 반쯤으로 어림한다.
 pub(super) fn quick_note_rect(
     client: PhysicalRect,

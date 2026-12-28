@@ -47,12 +47,12 @@ universal = ""           # 범용 정규식 키. 비우면 끈다
 toggle_guide = ""
 toggle_guide_select = ""
 toggle_settings = ""
-menu_widget = ""         # 빠른 메뉴 키. 비우면 ESC 길게 누르기로 연다
+menu_widget = ""         # 퀵메뉴 키. 비우면 ESC 길게 누르기로 연다
 toggle_debug = ""
 toggle_cheatsheet = ""
 toggle_anoints = ""
 toggle_notepad = ""
-quick_note = ""          # 게임 안에서 빠른 메모를 적는다
+quick_note = ""          # 게임 안에서 퀵메모를 적는다
 toggle_alarm = ""
 toggle_map_tracker = ""
 map_info_recall = ""
@@ -61,7 +61,7 @@ portal_reminder = ""     # 맵 안에서 누르면 감지한 콘텐츠를 알린
 [guide]
 enabled = true
 layout_scale = 70  # 지역 배치도 크기 (50~100%, 10% 단위)
-hint_scale = 70    # 그림 힌트 크기 (50~100%, 10% 단위)
+hint_scale = 70    # 이미지 가이드 크기 (50~100%, 10% 단위)
 guide_fade_seconds = 0   # 가이드 자동 숨김 (0=끔, 1~60초)
 campaign_timer = false  # 캠페인 타이머
 guide_xp_penalty = true  # 경험치 패널티
@@ -105,7 +105,7 @@ stash_wheel = false
 stash_wheel_reverse = false
 
 [hold_view]            # guide_hint 키를 누르는 동안 함께 볼 창
-guide_hint = true      # 그림 힌트
+guide_hint = true      # 이미지 가이드
 zone_layout = true     # 지역 배치도 (미궁 포함)
 faded_guide = true     # 자동으로 숨은 가이드
 notepad = true         # 숨긴 스티커 메모
@@ -142,7 +142,7 @@ panel = false
 force_redraw = false
 save_failed_captures = false
 
-[prices]            # 룬형성 시세와 보관함 시세가 함께 씀
+[prices]            # 탐험 시세와 보관함 시세가 함께 씀
 league = ""         # PoE2. 비우면 활성 리그 자동 선택
 league_poe1 = ""    # PoE1. 비우면 활성 리그 자동 선택
 controller_mode = false
@@ -619,7 +619,7 @@ fn edit_settings_text(
     };
     let (edits_hint, hint) = merged_hotkey("guide_hint", Hotkeys::default().guide_hint);
     let (edits_layout, layout) = merged_hotkey("zone_layout", None);
-    // 파일에 키가 있는데 읽을 때 비워졌다면 예전 공용 키다. 모아 보기 키를 바꿔도 되살리지 않는다.
+    // 파일에 키가 있는데 읽을 때 비워졌다면 예전 공용 키다. 퀵뷰 키를 바꿔도 되살리지 않는다.
     let clear_equal_layout = if edits_hint
         && !edits_layout
         && layout.is_some()

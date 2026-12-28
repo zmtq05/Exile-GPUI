@@ -293,7 +293,7 @@ fn check_step<'a>(
                                 sink.push(
                                     &path,
                                     DiagnosticKind::MissingPlaceholder,
-                                    "그림 힌트 강조에는 같은 단계의 hint가 필요합니다".into(),
+                                    "이미지 가이드 강조에는 같은 단계의 hint가 필요합니다".into(),
                                     Vec::new(),
                                 );
                             }
@@ -321,7 +321,7 @@ fn check_step<'a>(
             None => sink.push(
                 &path,
                 DiagnosticKind::Parse,
-                "hint에는 경로 없이 그림 힌트 파일 이름만 쓸 수 있습니다".into(),
+                "hint에는 경로 없이 이미지 가이드 파일 이름만 쓸 수 있습니다".into(),
                 Vec::new(),
             ),
             Some(relative) if !pack.dir.join(&relative).is_file() => sink.push(
