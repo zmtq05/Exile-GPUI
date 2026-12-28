@@ -726,10 +726,10 @@ fn short_escape_queues_one_replay_and_marked_inputs_do_not_reenter() {
     with_state(|s| {
         assert_eq!(
             s.pending_key_taps,
-            [ReplayTap {
+            [PendingTap::Key(ReplayTap {
                 scan: ESC_SCAN,
                 modifiers: 0
-            }]
+            })]
         )
     });
     assert!(!marked_key_input(ESC_SCAN, true, before, INPUT_MARK));
@@ -738,10 +738,10 @@ fn short_escape_queues_one_replay_and_marked_inputs_do_not_reenter() {
         emit_deadlines(s, before + 300);
         assert_eq!(
             s.pending_key_taps,
-            [ReplayTap {
+            [PendingTap::Key(ReplayTap {
                 scan: ESC_SCAN,
                 modifiers: 0
-            }]
+            })]
         );
     });
     assert!(rx.try_recv().is_err());
@@ -771,10 +771,10 @@ fn escape_tap_is_not_replayed_after_a_modifier_was_pressed() {
     with_state(|s| {
         assert_eq!(
             s.pending_key_taps,
-            [ReplayTap {
+            [PendingTap::Key(ReplayTap {
                 scan: ESC_SCAN,
                 modifiers: 0
-            }]
+            })]
         )
     });
 }
@@ -1814,10 +1814,10 @@ fn escape_closes_the_watched_overlay_after_the_escape_menu() {
     with_state(|s| {
         assert_eq!(
             s.pending_key_taps,
-            [ReplayTap {
+            [PendingTap::Key(ReplayTap {
                 scan: ESC_SCAN,
                 modifiers: 0
-            }]
+            })]
         )
     });
     assert!(rx.try_recv().is_err());
@@ -1867,7 +1867,12 @@ fn losing_hook_releases_an_open_hint_without_replaying_the_abandoned_press() {
     with_state(|s| assert!(s.pending_key_taps.is_empty()));
     assert!(key_input(scan, true, 400));
     assert!(key_input(scan, false, 410));
-    with_state(|s| assert_eq!(s.pending_key_taps, [ReplayTap { scan, modifiers: 0 }]));
+    with_state(|s| {
+        assert_eq!(
+            s.pending_key_taps,
+            [PendingTap::Key(ReplayTap { scan, modifiers: 0 })]
+        )
+    });
     assert!(rx.try_recv().is_err());
 }
 
@@ -3770,6 +3775,147 @@ fn mouse_wheel_blocks_and_throttles_but_marked_input_passes() {
     let state = STATE.with(|slot| slot.borrow_mut().take().unwrap());
     assert!(state.mouse_hook.is_none());
     assert!(!state.retry_install);
+}
+
+#[test]
+fn queued_stash_arrow_tolerates_ctrl_release_but_never_releases_a_held_arrow() {
+    let (mut s, _rx) = wheel_state();
+    let scan = 0x14b;
+    let tap = PendingTap::Stash { scan, steps: 1 };
+    s.pending_key_taps.push_back(tap);
+    assert_eq!(
+        next_key_tap(&mut s, 0, |_| Some(false), |_| false),
+        Some(scan)
+    );
+    for (mods, down) in [(0, true), (2, false)] {
+        s.pending_key_taps.push_back(tap);
+        assert_eq!(next_key_tap(&mut s, mods, |_| Some(down), |_| false), None);
+    }
+    s.pending_key_taps
+        .push_back(PendingTap::Key(ReplayTap { scan, modifiers: 1 }));
+    assert_eq!(next_key_tap(&mut s, 0, |_| Some(false), |_| true), None);
+    assert!(
+        s.pending_key_taps.is_empty(),
+        "stale key survived release retry"
+    );
+    s.dispatcher.seed_held_keys(|key| key == scan);
+    s.pending_key_taps.push_back(tap);
+    assert_eq!(next_key_tap(&mut s, 0, |_| Some(false), |_| false), None);
+}
+
+#[test]
+fn stash_wheel_only_needs_a_hook_while_the_game_has_ctrl() {
+    let (mut state, _rx) = wheel_state();
+    store_mode(&state.controls.mode, Mode::Default);
+    mock_foreground(&mut state, true);
+    state.unhook_mouse = |_| {};
+    state.dispatcher.sync_modifiers([2, 0, 0, 0]);
+    assert!(!overlay_needs_mouse(&state));
+    let mut settings = Settings::default();
+    settings.qol.stash_wheel = true;
+    state.dispatcher.replace_bindings(
+        build_tables(&settings, crate::keys::resolve).unwrap(),
+        1000,
+        200,
+        200,
+    );
+    sync_mode_at(&mut state, 100, || Ok(HHOOK(std::ptr::dangling_mut())));
+    assert!(state.mouse_hook.is_some());
+    mock_foreground(&mut state, false);
+    assert!(!overlay_needs_mouse(&state));
+    mock_foreground(&mut state, true);
+    STATE.with(|slot| *slot.borrow_mut() = Some(state));
+    assert!(!key_input(0x11d, false, 101));
+    let state = STATE.with(|slot| slot.borrow_mut().take().unwrap());
+    assert!(state.mouse_hook.is_none());
+}
+
+#[test]
+fn stash_wheel_queues_one_arrow_only_for_ctrl_and_releases_the_hook() {
+    let (mut state, rx) = wheel_state();
+    mock_foreground(&mut state, true);
+    store_mode(&state.controls.mode, Mode::Default);
+    let mut settings = Settings::default();
+    settings.qol.stash_wheel = true;
+    state.dispatcher = Dispatcher::new(
+        build_tables(&settings, crate::keys::resolve).unwrap(),
+        1000,
+        200,
+        200,
+    );
+    state.mouse_hook = Some(HHOOK(std::ptr::dangling_mut()));
+    state.unhook_mouse = |_| {};
+    STATE.with(|slot| *slot.borrow_mut() = Some(state));
+    let ctrl = std::cell::Cell::new(0);
+    let wheel = |delta: i16| {
+        let mouse = MSLLHOOKSTRUCT {
+            mouseData: u32::from(delta as u16) << 16,
+            ..Default::default()
+        };
+        handle_mouse_with_modifiers(
+            WPARAM(WM_MOUSEWHEEL as usize),
+            LPARAM(&mouse as *const _ as isize),
+            || [ctrl.get(), 0, 0, 0],
+        )
+    };
+    assert!(!wheel(120));
+    assert!(!key_input(0x1d, true, 100));
+    assert!(!wheel(120), "tracked Ctrl alone must not consume a wheel");
+    with_state(|s| assert!(s.pending_key_taps.is_empty()));
+    ctrl.set(1);
+    with_state(|s| assert!(overlay_needs_mouse(s)));
+    assert!(!wheel(0));
+    with_state(|s| {
+        s.pending_key_taps.resize(
+            KEY_TAP_CAPACITY,
+            PendingTap::Stash {
+                scan: 0x14b,
+                steps: 1,
+            },
+        )
+    });
+    assert!(!wheel(210));
+    with_state(|s| s.pending_key_taps.clear());
+    assert!(wheel(30));
+    with_state(|s| assert_eq!(s.pending_key_taps.len(), 0, "partial notch"));
+    assert!(wheel(90));
+    assert!(wheel(-120));
+    with_state(|s| {
+        for scan in [0x14b, 0x14d] {
+            assert_eq!(
+                s.pending_key_taps.pop_front(),
+                Some(PendingTap::Stash { scan, steps: 1 })
+            );
+        }
+        assert!(s.pending_key_taps.is_empty());
+        settings.qol.stash_wheel_reverse = true;
+        publish_bindings(&s.controls, &settings, 200);
+        take_bindings(s, 101);
+    });
+    assert!(wheel(240));
+    assert!(wheel(-120));
+    with_state(|s| {
+        let next = |s: &mut State| next_key_tap(s, 1, |_| Some(false), |_| false);
+        assert_eq!(next(s), Some(0x14d));
+        assert_eq!(next(s), Some(0x14d));
+        assert_eq!(next(s), Some(0x14b));
+        assert_eq!(next(s), None);
+        store_mode(&s.controls.mode, Mode::Tree);
+    });
+    assert!(wheel(120));
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(HookEvent::Mouse(MouseEvent::TreeWheel { .. }))
+    ));
+    with_state(|s| {
+        store_mode(&s.controls.mode, Mode::Default);
+    });
+    assert!(!key_input(0x2a, true, 101));
+    assert!(!wheel(120));
+    assert!(!key_input(0x1d, false, 102));
+    let state = STATE.with(|slot| slot.borrow_mut().take().unwrap());
+    assert!(state.mouse_hook.is_none());
+    assert!(state.pending_key_taps.is_empty());
 }
 
 #[test]

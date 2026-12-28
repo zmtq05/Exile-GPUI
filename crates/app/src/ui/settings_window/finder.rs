@@ -126,7 +126,7 @@ impl Hit {
                 | ToggleGuide | ToggleGuideSelect | ToggleCheatSheet | ToggleAnoints
                 | ToggleNotepad | QuickNote | ToggleAlarm | ToggleMapTracker | PortalReminder
                 | MapInfoRecall | MapInfoRecallHold => "단축키",
-                Omni | ToggleSettings | MenuWidget => "앱",
+                Omni | ToggleSettings | MenuWidget | StashWheel | StashWheelReverse => "앱",
                 LongPressMs | OmniLongPressMs | GuideHintHoldMs => "길게 누르는 시간",
                 HoldViewGuideHint | HoldViewZoneLayout | HoldViewFadedGuide | HoldViewNotepad
                 | HoldViewAlarm | HoldViewMapInfo | HoldViewMapTracker => feature::HOLD_VIEW,

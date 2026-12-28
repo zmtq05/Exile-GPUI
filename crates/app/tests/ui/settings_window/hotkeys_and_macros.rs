@@ -1251,6 +1251,24 @@ fn the_hotkeys_page_lists_every_key_of_the_running_game() {
 }
 
 #[test]
+fn stash_wheel_toggle_saves_immediately_on_the_hotkeys_page() {
+    let (mut opened, _dir, path) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Hotkeys);
+    let saved = || {
+        Settings::parse(&path, &std::fs::read_to_string(&path).unwrap())
+            .unwrap()
+            .qol
+    };
+    opened.click("settings-stash_wheel");
+    assert!(saved().stash_wheel);
+    assert!(!saved().stash_wheel_reverse);
+    opened.click("settings-stash_wheel_reverse");
+    assert!(saved().stash_wheel_reverse);
+    opened.click("settings-stash_wheel");
+    assert!(!saved().stash_wheel);
+    assert!(saved().stash_wheel_reverse);
+}
+
+#[test]
 fn a_key_changed_on_the_hotkeys_page_is_the_same_value_on_its_feature_page() {
     let (mut opened, _dir, path) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Hotkeys);
     record(&mut opened, "settings-guide_hint", "f8");

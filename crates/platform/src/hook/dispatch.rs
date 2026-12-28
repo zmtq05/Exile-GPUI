@@ -720,6 +720,7 @@ pub struct Dispatcher {
     escape_opens_widget: bool,
     machines: Vec<KeyMachine>,
     sides: [u8; 4],
+    stash_remainder: i32,
     tree_alt_held: bool,
     slots: Box<[KeySlot; KEY_SLOTS]>,
 }
@@ -782,6 +783,7 @@ impl Dispatcher {
             escape_opens_widget,
             machines,
             sides: [0; 4],
+            stash_remainder: 0,
             tree_alt_held: false,
             slots: Box::new([KeySlot::default(); KEY_SLOTS]),
         }
@@ -823,6 +825,7 @@ impl Dispatcher {
             omni_long_press_ms,
             guide_hint_hold_ms,
         );
+        self.stash_remainder = 0;
         self.tables = tables;
         self.timing = [long_press_ms, omni_long_press_ms, guide_hint_hold_ms];
         self.guide_hint_hold_ms
@@ -832,6 +835,27 @@ impl Dispatcher {
 
     pub(super) fn sync_modifiers(&mut self, sides: [u8; 4]) {
         self.sides = sides;
+        self.stash_remainder = 0;
+    }
+
+    pub(super) fn stash_wheel(&self) -> bool {
+        self.tables[Mode::Default as usize].stash_wheel && self.modifier_bits() == Modifiers::CTRL
+    }
+
+    pub(super) fn clear_stash_remainder(&mut self) {
+        self.stash_remainder = 0;
+    }
+
+    pub(super) fn stash_steps(&mut self, delta: i16) -> u16 {
+        const WHEEL_DELTA: i32 = 120;
+        let total = self.stash_remainder + i32::from(delta);
+        self.stash_remainder = total % WHEEL_DELTA;
+        (total / WHEEL_DELTA).unsigned_abs() as u16
+    }
+
+    pub(super) fn stash_arrow(&self, up: bool) -> u16 {
+        let left = up != self.tables[Mode::Default as usize].stash_wheel_reverse;
+        if left { 0x14b } else { 0x14d }
     }
 
     pub(super) fn modifier_bits(&self) -> u8 {
@@ -1132,6 +1156,9 @@ impl Dispatcher {
         } else if !self.slots[usize::from(index)].other_down {
             *sides &= !m.side;
         }
+        if self.modifier_bits() != Modifiers::CTRL {
+            self.stash_remainder = 0;
+        }
         Some(m.bit)
     }
 
@@ -1420,6 +1447,7 @@ impl Dispatcher {
 
     /// 시간 판정만 취소한다. 전경이 바뀌어도 눌린 키와 수정키 상태는 유지한다.
     pub fn reset(&mut self) {
+        self.stash_remainder = 0;
         self.cancel_escape();
         for m in &mut self.machines {
             m.reset();
