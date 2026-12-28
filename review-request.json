@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "2c2541396d1f15cf81fa36792e7a5994",
-  "pr_number": 421,
-  "head_sha": "3ccb8891391c646eaa005aace900cbb6421678e0",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `3ccb889`\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다. 최초 시작 시 업데이트가 중단되고 안내가 유지되는 동작의 검증이 강화됐습니다.",
+  "request_id": "66670a6d304c2f3225745baaaa1f973b",
+  "pr_number": 422,
+  "head_sha": "dfb3c60ff0edb6afa7032e19588869f8db8e8736",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `dfb3c60`\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다. 대상 테스트의 환경 격리와 기존 제품 동작의 보존을 확인했습니다.",
   "comments": []
 }
