@@ -1,28 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "71b16759d452c4fd9f6020f26e4e123e",
+  "request_id": "21983b5aa194190a975531b0d6d61fa5",
   "pr_number": 426,
-  "head_sha": "9b52f419d21866f4c62b6e1e0dc523a67f3dd043",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `9b52f41`\n\n이전 지적 3건의 주요 발생 경로는 수정됐습니다. 독립 리뷰어 두 명이 검토했습니다. 신규 P3 지적 3건입니다.",
-  "comments": [
-    {
-      "path": "crates/platform/src/hook/mouse.rs",
-      "line": 208,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  게임에 전달된 휠 이동량이 다음 탭 전환에 다시 반영될 수 있습니다**\n\n재생 대기열에 입력을 추가하기 전에 휠 누적 이동량이 변경됩니다. 대기열에서 요청을 거부해 원본 휠 입력을 게임에 전달하더라도 남은 이동량이 유지되므로, 다음 Ctrl+휠에서 이미 전달된 이동량까지 반영돼 탭이 추가로 전환될 수 있습니다."
-    },
-    {
-      "path": "crates/platform/src/hook/thread.rs",
-      "line": 744,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  Ctrl을 누르지 않은 일반 휠도 탭을 전환할 수 있습니다**\n\nCtrl 키 해제 이벤트가 누락되어 추적 상태만 Ctrl을 누른 것으로 남으면, 상태가 복구되기 전에 발생한 일반 휠 입력이 Ctrl+휠로 해석됩니다. 재생 경로도 실제 Ctrl이 눌리지 않은 상태를 허용하므로 일반 휠 입력 대신 보관함 탭이 전환될 수 있습니다."
-    },
-    {
-      "path": "crates/platform/src/hook/thread.rs",
-      "line": 735,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  수정 키 상태가 달라진 기존 키 재생 요청이 남을 수 있습니다**\n\n합성 키업 재전송을 기다리는 동안 수정 키 상태가 달라지면, 변경된 검사 순서로 인해 기존 키 재생 요청이 취소되지 않고 대기합니다. 키업 재전송이 끝나기 전에 수정 키 상태가 원래대로 돌아오면 이전 요청이 뒤늦게 실행될 수 있습니다."
-    }
-  ]
+  "head_sha": "2f89c5b0277fa7986c61705c2427e25be50a09d4",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `2f89c5b`\n\n이전 지적 3건이 해결됐습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
+  "comments": []
 }
