@@ -975,6 +975,8 @@ fn check_ui_literals(path: &Path, source: &str, excluded: &mut Vec<PathBuf>) -> 
             }
             if !GAME_TERMS.contains(&value.as_ref())
                 && let Some((old, new)) = RETIRED.iter().find(|(old, _)| value.contains(old))
+                && !(path == Path::new("crates/app/src/ui/settings_window/finder/aliases.rs")
+                    && value == *old)
             {
                 hits.push(format!("{}: {text} → 옛 이름 '{old}' 대신 {new}", line()));
             }
