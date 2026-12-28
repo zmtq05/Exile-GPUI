@@ -1,16 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "319c10e48f413f3573abd0450f1a674b",
+  "request_id": "2ceb8f1c232762c0fcaf93357a4c76dd",
   "pr_number": 427,
-  "head_sha": "173459ced9927856d9c7f8b8905fcb49f3105c8a",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `173459c`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 1건입니다.",
-  "comments": [
-    {
-      "path": "crates/app/src/app/startup.rs",
-      "line": 78,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  읽기 전용 안내가 다른 슬롯 번호를 표시합니다**\n\n슬롯 순서를 변경한 뒤 설정 읽기 오류로 특정 슬롯이 읽기 전용이 되면, 안내에는 변경된 표시 순번 대신 저장 ID가 사용됩니다. 예를 들어 ID 3인 슬롯을 첫 번째로 옮겼다면 실제 화면의 1번 슬롯 대신 3번 슬롯이 읽기 전용이라고 표시됩니다."
-    }
-  ]
+  "head_sha": "e042a026b22ad3e8393fbfefc3cd76a7d6f51a4d",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `e042a02`\n\n이전 지적이 해결됐습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
+  "comments": []
 }
