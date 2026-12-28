@@ -1049,7 +1049,7 @@ fn load_startup(
         &settings,
     )?;
     if settings_failed {
-        files.notices.extend(session.bank.protect_relocated());
+        files.notices.extend(session.protect_relocated());
     }
     files.notices.extend(session.take_notices());
     for notice in &app_state.saved.notices {
