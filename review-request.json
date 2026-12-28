@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "66670a6d304c2f3225745baaaa1f973b",
-  "pr_number": 422,
-  "head_sha": "dfb3c60ff0edb6afa7032e19588869f8db8e8736",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `dfb3c60`\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다. 대상 테스트의 환경 격리와 기존 제품 동작의 보존을 확인했습니다.",
+  "request_id": "903819de321091195bffb0f0e87fe08f",
+  "pr_number": 423,
+  "head_sha": "01c84af321f942c8e97a2767f5d4f59abb07136d",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `01c84af`\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다. 실행 파일 검증과 기존 업데이트 오류 처리의 보존을 확인했습니다.",
   "comments": []
 }
