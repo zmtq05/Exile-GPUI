@@ -126,16 +126,17 @@ impl Coordinator {
         if self.menu_state.open.is_none() {
             self.menu_state.close_search();
         }
-        let (active_slot, generation, reset_purchase_wheel) =
+        let (active_slot, order_changed, generation, reset_purchase_wheel) =
             self.model.read_with(cx, |model, _| {
                 (
                     model.session.active_slot(),
+                    self.app_state.sync_slot_order(&model.session),
                     model.session.view_generation(),
                     self.paste_state.sync_popup(&model.session),
                 )
             });
         // 종료할 때만 저장하면 비정상 종료 뒤 이전 슬롯이 열려 다음 레벨업이 그 슬롯에 기록된다.
-        if active_slot != self.app_state.saved.value.active_slot {
+        if order_changed || active_slot != self.app_state.saved.value.active_slot {
             self.saves.placement_save = self.app_state.save_placement(
                 active_slot,
                 &self.app_file,

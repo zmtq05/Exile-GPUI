@@ -116,7 +116,7 @@ impl Session {
         }
         let mut notice = UiNotice::new(
             "slot-switched",
-            format!("{slot}번 슬롯으로 전환했습니다"),
+            format!("{}번 슬롯으로 전환했습니다", self.slot_rank(slot)),
             NoticeLevel::Info,
         );
         if let Some(detail) = self.guide_location_detail() {
@@ -180,7 +180,7 @@ impl Session {
         let other = self.bank.tracking(name).find(|&other| other != slot)?;
         Some(UiNotice::new(
             "tracked-character",
-            format!("{other}번 슬롯에서 추적 중"),
+            format!("{}번 슬롯에서 추적 중", self.slot_rank(other)),
             NoticeLevel::Error,
         ))
     }

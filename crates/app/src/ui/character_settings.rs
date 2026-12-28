@@ -49,6 +49,7 @@ pub enum CharacterEvent {
     Select(u8),
     Add,
     Duplicate(u8),
+    MoveSlot { slot: u8, to: usize },
     Rename { slot: u8, name: String },
     Delete(u8),
     ResetProgress(u8),
@@ -515,6 +516,7 @@ impl CharacterSettings {
             CharacterEvent::Select(n) => ("slot", usize::from(*n)).into(),
             CharacterEvent::Add => "add-guide".into(),
             CharacterEvent::Duplicate(_)
+            | CharacterEvent::MoveSlot { .. }
             | CharacterEvent::Rename { .. }
             | CharacterEvent::Delete(_)
             | CharacterEvent::ResetProgress(_)
@@ -570,13 +572,14 @@ impl CharacterSettings {
     ) -> Div {
         let theme = cx.global::<Theme>();
         let number = row.number;
+        let rank = self.model.read(cx).session.slot_rank(number);
         let selected = number == active;
         let base = widgets::settings_choice(selected, theme, scale)
             .w_full()
             .min_w_0();
         let rename = self.rename.as_ref().filter(|rename| rename.slot == number);
         if let Some(rename) = rename {
-            return self.rename_row(base, rename, scale, cx);
+            return self.rename_row(base, rename, rank, scale, cx);
         }
         let character = row
             .character
@@ -587,7 +590,7 @@ impl CharacterSettings {
             .iter()
             .map(|status| format!(" | {status}"))
             .collect();
-        let label = guide_row_label(number, &row.label);
+        let label = guide_row_label(rank, &row.label);
         let pick = div()
             .flex()
             .items_center()
@@ -665,10 +668,17 @@ impl CharacterSettings {
     }
 
     /// 이름을 고치는 줄. 그 슬롯의 줄 자리에 같은 높이로 들어가 다른 줄을 밀지 않는다.
-    fn rename_row(&self, base: Div, rename: &SlotRename, scale: f32, cx: &Context<Self>) -> Div {
+    fn rename_row(
+        &self,
+        base: Div,
+        rename: &SlotRename,
+        rank: u8,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Div {
         let theme = cx.global::<Theme>();
         base.debug_selector(|| "character-rename".into())
-            .child(format!("{}. ", rename.slot))
+            .child(format!("{rank}. "))
             .child(
                 div()
                     .flex()
@@ -784,10 +794,10 @@ impl CharacterSettings {
                     }),
                 )
         };
-        let summaries = session.slot_summaries();
+        let mut summaries = session.slot_summaries();
         let can_add = summaries.iter().any(|summary| !summary.occupied);
         let active_summary = &summaries[usize::from(active - 1)];
-        let active_label = guide_row_label(active_summary.number, &active_summary.label);
+        let active_label = guide_row_label(session.slot_rank(active), &active_summary.label);
         let status = slot_status(active_summary).join(" | ");
         let actions_writable = writable && self.rename.is_none();
         let pob_section = if let Some(pob) = session.active_pob() {
@@ -1055,9 +1065,10 @@ impl CharacterSettings {
             )
             .debug_selector(|| "character-add-guide".into()),
         );
+        summaries.retain(|row| row.occupied);
+        summaries.sort_by_key(|row| session.slot_rank(row.number));
         let slots = summaries
             .into_iter()
-            .filter(|summary| summary.occupied)
             .map(|summary| self.slot_row(summary, active, generation, scale, cx))
             .chain([add, self.slot_switch_row(scale, cx)]);
         let slots = widgets::settings_section("슬롯 목록", slots, theme, scale)

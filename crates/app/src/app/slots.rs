@@ -285,6 +285,7 @@ pub(super) fn apply_slot_event(
             session.duplicate_slot(*source)?;
         }
         CharacterEvent::Rename { slot, name } => session.rename_slot(*slot, name)?,
+        CharacterEvent::MoveSlot { slot, to } => session.move_slot(*slot, *to),
         CharacterEvent::Delete(slot) => session.delete_slot(*slot)?,
         CharacterEvent::ResetProgress(slot) => session.reset_progress(*slot)?,
         CharacterEvent::ConfirmConditions(conditions) => session.set_conditions(*conditions)?,
