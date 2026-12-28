@@ -1,9 +1,28 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "368732f39e88eb1e5de857224425fd75",
-  "pr_number": 425,
-  "head_sha": "03f0897b5c4bb2d29adb48ca82b65302a69139e4",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `03f0897`\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다. 기존 13개 테스트의 검증 범위가 유지되는 것을 확인했습니다. 테스트 실행 시간 개선은 독립 재현하지 않았습니다.",
-  "comments": []
+  "request_id": "d0e8a84259ea01af7fc75c03ec57c585",
+  "pr_number": 426,
+  "head_sha": "37b9c955951d41c90ce57727c0c1ce9d9d053970",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `37b9c95`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 3건입니다.",
+  "comments": [
+    {
+      "path": "crates/platform/src/hook/mouse.rs",
+      "line": 206,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  휠 이동량에 따라 보관함 탭이 과다하거나 부족하게 전환됩니다**\n\nWindows는 한 단계의 휠 입력을 여러 작은 이동량으로 전달하거나 여러 단계를 하나의 이벤트로 전달할 수 있습니다. 현재는 이동량의 크기와 관계없이 이벤트마다 한 번씩 탭을 전환하므로 실제 휠 이동과 전환 횟수가 달라질 수 있습니다."
+    },
+    {
+      "path": "crates/platform/src/hook/mouse.rs",
+      "line": 208,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  Ctrl을 바로 놓으면 휠 입력이 사라질 수 있습니다**\n\nCtrl+휠 입력을 대기열에 추가하면 원본 휠 이벤트가 소비됩니다. 실제 방향키 입력이 전달되기 전에 Ctrl을 놓으면 재생이 취소되지만 원본 입력은 이미 소비됐으므로, 해당 탭 전환이 발생하지 않을 수 있습니다."
+    },
+    {
+      "path": "crates/platform/src/hook/mouse.rs",
+      "line": 207,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  대기 중인 탭 전환이 실제 방향키 입력을 끊을 수 있습니다**\n\n휠 입력을 받은 시점에는 방향키가 눌리지 않았더라도, 재생 전에 사용자가 해당 방향키를 직접 누를 수 있습니다. 현재 재생 경로는 이 상태를 다시 확인하지 않고 합성 키다운과 키업을 전달하므로, 사용자가 계속 누르고 있는 방향키의 입력이 끊길 수 있습니다."
+    }
+  ]
 }
