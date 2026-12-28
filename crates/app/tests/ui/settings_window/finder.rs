@@ -146,8 +146,7 @@ fn route_query(opened: &mut Opened, key: SettingKey) {
         format!("{}.{}", key.section(), key.name())
     };
     opened.click("settings-finder-input");
-    opened.cx.simulate_input(&query);
-    opened.cx.run_until_parked_with_frame();
+    opened.commit_text(&query);
 }
 
 #[test]

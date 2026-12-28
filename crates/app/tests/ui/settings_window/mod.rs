@@ -323,6 +323,19 @@ impl Opened {
         self.cx.run_until_parked_with_frame();
     }
 
+    /// 완성된 값만 검사할 때는 글자마다 화면을 다시 그리지 않고 한 번에 입력한다.
+    fn commit_text(&mut self, text: &str) {
+        let keystroke = Keystroke {
+            modifiers: Modifiers::default(),
+            key: "unidentified".into(),
+            key_char: Some(text.into()),
+        };
+        self.cx.update(|window, cx| {
+            assert!(window.dispatch_keystroke(keystroke, cx));
+        });
+        self.cx.run_until_parked_with_frame();
+    }
+
     /// 입력칸의 글이 멈추기를 기다려 바로 저장까지 마친다.
     fn settle(&mut self) {
         advance(self, 500);
@@ -1080,7 +1093,7 @@ fn type_preset_name(opened: &mut Opened, name: &str) {
     opened.cx.run_until_parked();
     opened.cx.simulate_keystrokes("ctrl-a backspace");
     if !name.is_empty() {
-        opened.cx.simulate_input(name);
+        opened.commit_text(name);
     }
     opened.cx.simulate_keystrokes("enter");
     opened.cx.run_until_parked_with_frame();
