@@ -1,9 +1,22 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "2ceb8f1c232762c0fcaf93357a4c76dd",
-  "pr_number": 427,
-  "head_sha": "e042a026b22ad3e8393fbfefc3cd76a7d6f51a4d",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `e042a02`\n\n이전 지적이 해결됐습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
-  "comments": []
+  "request_id": "552a987ce317e1b8e93322fb23b32763",
+  "pr_number": 428,
+  "head_sha": "b2c6e877ccc9c3cc62fa9b5f6fc396a62c25a51c",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `b2c6e87`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 2건입니다.",
+  "comments": [
+    {
+      "path": "crates/app/src/ui/settings_window/finder.rs",
+      "line": 244,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  이전 설정 이름을 입력하는 중에는 검색 결과가 사라집니다**\n\n이전 설정 이름이 검색 별칭으로 이동하면서 한글 조합 중 검색을 지원하는 비교 방식이 적용되지 않습니다. 이름을 완전히 입력하면 검색되지만, 기존에는 검색되던 `레벨ㅇ`처럼 조합 중인 입력에서는 결과가 나타나지 않습니다."
+    },
+    {
+      "path": "crates/app/src/ui/settings_window/sections.rs",
+      "line": 128,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  가이드 백업 범위가 실제보다 넓게 안내됩니다**\n\n일부 막의 가이드만 가져오면 덮어쓰는 대상 파일만 백업하며, 나머지 기존 파일은 원래 위치에 남습니다. 새 안내는 기존 파일 전체가 백업되는 것으로 읽힐 수 있어 사용자가 백업 범위를 잘못 이해할 수 있습니다."
+    }
+  ]
 }
