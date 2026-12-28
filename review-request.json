@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "789ead3860d05367e534ba41b34a12f6",
-  "pr_number": 420,
-  "head_sha": "d5c29204590b78879947427baa72d7845ed2da34",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `d5c2920`\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다. 이전 Windows CI 실패 원인은 코드에서 수정됐으며, 최신 CI 결과는 아직 확인되지 않았습니다.",
+  "request_id": "2c2541396d1f15cf81fa36792e7a5994",
+  "pr_number": 421,
+  "head_sha": "3ccb8891391c646eaa005aace900cbb6421678e0",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `3ccb889`\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다. 최초 시작 시 업데이트가 중단되고 안내가 유지되는 동작의 검증이 강화됐습니다.",
   "comments": []
 }
