@@ -57,7 +57,24 @@ impl Coordinator {
         // 가이드를 켜지 못하면 실행 중인 값을 되돌리므로 단축키 표보다 먼저 처리한다.
         self.apply_guide_switch(cx, previous.guide.enabled).await;
         // 기능 켜기·끄기도 단축키 표에 들어가므로 표는 항상 다시 만든다.
-        self.apply_hotkeys(cx);
+        if let Some(attached) = &self.attached
+            && attached.hook.is_none()
+            && !self.health.game_elevated
+            && !self.health.hook_reconnect_blocked
+        {
+            match game_key_tables(&self.settings, attached.game_keys) {
+                Ok(_) if game_key_tables(&previous, attached.game_keys).is_err() => {
+                    // 단축키 충돌이 풀렸을 때만 다음 게임 검색에서 훅 설치를 다시 시도한다.
+                    self.windows.notices.remove("hook");
+                    self.windows.notices.remove("bindings");
+                    self.detach_game(cx).await;
+                }
+                Ok(_) => {}
+                Err(notice) => self.windows.notices.push(notice),
+            }
+        } else {
+            self.apply_hotkeys(cx);
+        }
         if previous.hotkeys.menu_widget != self.settings.hotkeys.menu_widget {
             self.refresh_first_connect_notice();
         }
@@ -275,6 +292,88 @@ impl Coordinator {
             }
             Err(notice) => self.windows.notices.push(notice),
         }
+    }
+}
+
+#[cfg(test)]
+#[gpui::test]
+async fn resolved_hotkeys_detach_for_hook_retry(app: &mut gpui::TestAppContext) {
+    let mut c = super::user_window_tests::coordinator(app);
+    let current = super::user_window_tests::attached();
+    let hotkeys = &mut Arc::make_mut(&mut c.settings).hotkeys;
+    hotkeys.universal = Some(hotkeys.omni);
+    let conflict = game_key_tables(&c.settings, current.game_keys)
+        .err()
+        .unwrap();
+    c.windows.notices.push(conflict);
+    assert!(current.hook.is_none());
+    c.attached = Some(current);
+
+    c.apply_saved_settings(&mut app.to_async()).await;
+    assert!(
+        c.attached.is_none(),
+        "resolved conflict left the hookless game attached"
+    );
+    assert!(c.windows.notices.queue_mut().find("bindings").is_none());
+}
+
+#[cfg(test)]
+#[gpui::test]
+async fn paste_delay_change_keeps_hookless_game_attached(app: &mut gpui::TestAppContext) {
+    let mut c = super::user_window_tests::coordinator(app);
+    let current = super::user_window_tests::attached();
+    let keys = current.game_keys;
+    assert!(current.hook.is_none());
+    c.attached = Some(current);
+    let saved_delay = c.settings.timing.paste_delay_ms;
+    Arc::make_mut(&mut c.settings).timing.paste_delay_ms += 10;
+    assert!(game_key_tables(&c.settings, keys).is_ok());
+
+    c.apply_saved_settings(&mut app.to_async()).await;
+    assert_eq!(c.settings.timing.paste_delay_ms, saved_delay);
+    assert!(game_key_tables(&c.settings, keys).is_ok());
+    assert!(c.attached.is_some());
+}
+
+#[cfg(test)]
+#[gpui::test]
+async fn conflicting_saved_hotkeys_prevent_hook_retry(app: &mut gpui::TestAppContext) {
+    use gpui::AppContext as _;
+
+    let mut c = super::user_window_tests::coordinator(app);
+    c.attached = Some(super::user_window_tests::attached());
+    let mut next = c.settings.clone();
+    let hotkeys = &mut Arc::make_mut(&mut next).hotkeys;
+    hotkeys.universal = Some(hotkeys.omni);
+    c.settings_store = app.new(|_| {
+        super::SettingsStore::new(
+            next,
+            c.dirs.settings_file.clone(),
+            c.dirs.search_strings_file.clone(),
+            |_| unreachable!(),
+        )
+    });
+
+    c.apply_saved_settings(&mut app.to_async()).await;
+    assert!(c.attached.is_some());
+    assert!(c.windows.notices.queue_mut().find("bindings").is_some());
+}
+
+#[cfg(test)]
+#[gpui::test]
+async fn hook_retry_respects_elevation_and_reconnect_block(app: &mut gpui::TestAppContext) {
+    let mut c = super::user_window_tests::coordinator(app);
+    c.attached = Some(super::user_window_tests::attached());
+    for (elevated, blocked) in [(true, false), (false, true)] {
+        c.health.game_elevated = elevated;
+        c.health.hook_reconnect_blocked = blocked;
+        let hotkeys = &mut Arc::make_mut(&mut c.settings).hotkeys;
+        hotkeys.universal = Some(hotkeys.omni);
+        c.apply_saved_settings(&mut app.to_async()).await;
+        assert!(
+            c.attached.is_some(),
+            "elevated={elevated} blocked={blocked}"
+        );
     }
 }
 

@@ -78,8 +78,14 @@ pub(super) fn restore_startup_session(
     session.restore_slot_order(&app_state.value.slot_order);
     app_state.value.slot_order = session.slot_order().to_vec();
     let campaign_runs_file = home.join(exile_core::timer::runs_filename(session.game()));
-    let best = match std::fs::read_to_string(&campaign_runs_file) {
-        Ok(csv) => exile_core::timer::best_run(&csv, session.game()),
+    let best = match std::fs::read(&campaign_runs_file) {
+        Ok(bytes) => {
+            let csv = String::from_utf8_lossy(&bytes);
+            let best = exile_core::timer::best_run(&csv, session.game());
+            session.campaign_history_unreadable =
+                best.is_none() && matches!(csv, std::borrow::Cow::Owned(_));
+            best
+        }
         Err(error) => {
             if error.kind() != std::io::ErrorKind::NotFound {
                 log::warn!("캠페인 기록을 읽지 못했습니다: {:?}", error.kind());
@@ -89,7 +95,7 @@ pub(super) fn restore_startup_session(
         }
     };
     session.set_campaign_best(best);
-    if app_state.value.paused_guide_slot.take() == Some(session.active_slot())
+    if app_state.value.paused_guide_slot == Some(session.active_slot())
         && !session.active_state().character_name.is_empty()
     {
         session.pause_guide();

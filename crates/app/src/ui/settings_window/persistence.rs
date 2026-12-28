@@ -59,6 +59,22 @@ pub(super) enum Commit {
 impl EventEmitter<ApplyResult> for SettingsStore {}
 impl EventEmitter<SearchSaveResult> for SettingsStore {}
 
+// 열린 설정 창은 ApplyResult를 받으면 편집 메뉴를 닫으므로 자동 저장 실패는 따로 알린다.
+struct BackgroundSaveFailed(String);
+impl EventEmitter<BackgroundSaveFailed> for SettingsStore {}
+
+impl SettingsStore {
+    pub(crate) fn subscribe_save_failures(
+        store: &gpui::Entity<Self>,
+        cx: &mut gpui::App,
+        on_failure: impl Fn(String) + 'static,
+    ) -> gpui::Subscription {
+        cx.subscribe(store, move |_, failure: &BackgroundSaveFailed, _| {
+            on_failure(failure.0.clone());
+        })
+    }
+}
+
 impl SettingsWindow {
     pub(super) fn use_file_list(&mut self, cx: &mut Context<Self>) {
         let store = self.settings.read(cx);
@@ -376,6 +392,19 @@ impl SettingsStore {
         if self.quitting || live == *self.live {
             return;
         }
+        self.set_live(Arc::new(live), cx);
+        if self.saving.is_none() {
+            self.saving = Some(cx.spawn(Self::save_pending));
+        }
+    }
+
+    pub(super) fn discard_failed_live(&mut self, cx: &mut Context<Self>) {
+        if !self.quitting && self.saving.is_none() && self.save_error.take().is_some() {
+            self.set_live(self.saved_live.clone(), cx);
+        }
+    }
+
+    fn set_live(&mut self, live: Arc<LiveSettings>, cx: &mut Context<Self>) {
         if live.ui != self.live.ui {
             let theme = cx.global_mut::<Theme>();
             let family = if live.ui.font_family != self.live.ui.font_family {
@@ -386,10 +415,7 @@ impl SettingsStore {
             *theme = Theme::new(family, &live.ui);
             cx.refresh_windows();
         }
-        self.live = Arc::new(live);
-        if self.saving.is_none() {
-            self.saving = Some(cx.spawn(Self::save_pending));
-        }
+        self.live = live;
         cx.notify();
     }
 
@@ -398,8 +424,23 @@ impl SettingsStore {
         &mut self,
         cx: &mut Context<Self>,
     ) -> impl Future<Output = ()> + use<> {
-        if matches!(self.apply_state, ApplyState::Typing { .. }) {
+        self.retry_live_save(cx);
+        if let Some(restart) = self.restart_draft() {
+            self.draft.to = Arc::new(restart.applying_without_restart(&self.draft.to));
+        }
+        if matches!(
+            self.apply_state,
+            ApplyState::Typing { .. } | ApplyState::SaveFailed { .. }
+        ) {
             self.start_save(None, cx);
+        }
+        if let Some(failed) = self.search_failed.take() {
+            // 덮어쓰기는 다시 확인받아야 하므로 파일이 없을 때만 복구한다.
+            let mode = match failed.mode {
+                SearchSaveMode::Overwrite => SearchSaveMode::IfUnchanged(None),
+                mode => mode,
+            };
+            self.commit_search(failed.strings, mode, false, cx);
         }
         if matches!(self.search_save, Some(SearchSave::Typing { .. })) {
             self.start_search_save(cx);
@@ -494,6 +535,9 @@ impl SettingsStore {
                     SearchSaveResult::Error(message) => Some(Some(message.clone())),
                 };
                 if let Some(error) = error {
+                    cx.emit(BackgroundSaveFailed(error.clone().unwrap_or_else(|| {
+                        "편집 중에 정규식 파일이 바뀌어 저장하지 못했습니다".into()
+                    })));
                     let latest = store.search_pending.take();
                     store.search_failed = Some(FailedSearch {
                         strings: latest.map_or(submitted.strings, |pending| pending.strings),
@@ -811,7 +855,9 @@ impl SettingsStore {
                     store.saving = None;
                     store.save_error = result.err().map(|message| {
                         log::warn!("실시간 설정 저장 실패: {message}");
-                        format!("저장 실패: {message}")
+                        let error = format!("저장 실패: {message}");
+                        cx.emit(BackgroundSaveFailed(error.clone()));
+                        error
                     });
                     cx.notify();
                 }

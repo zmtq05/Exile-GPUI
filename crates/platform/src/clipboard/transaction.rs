@@ -1,9 +1,7 @@
 use std::sync::atomic::Ordering;
 
-use windows::Win32::Foundation::HGLOBAL;
 use windows::Win32::System::DataExchange::{EmptyClipboard, GetClipboardData};
 use windows::Win32::System::Ole::CF_UNICODETEXT;
-use windows::core::Owned;
 
 use super::snapshot::SavedFormat;
 use super::win32::{Clipboard, ClipboardMemory, allocate, read_current_utf16};
@@ -19,7 +17,7 @@ pub fn write_text(text: &str) -> Result<u32, ClipboardError> {
     if !open.empty() {
         return Err(ClipboardError::Write);
     }
-    if !open.publish(CF_UNICODETEXT.0.into(), text) {
+    if !open.publish(CF_UNICODETEXT.0.into(), ClipboardMemory::Global(text)) {
         return Err(ClipboardError::MutatedNotRestored);
     }
     let seq = sequence();
@@ -49,10 +47,10 @@ pub fn set_private_text_if_sequence(
         &mut open,
         saved,
         [
-            (FORMATS[1], history),
-            (FORMATS[2], cloud),
-            (FORMATS[3], identity),
-            (CF_UNICODETEXT.0.into(), text),
+            (FORMATS[1], ClipboardMemory::Global(history)),
+            (FORMATS[2], ClipboardMemory::Global(cloud)),
+            (FORMATS[3], ClipboardMemory::Global(identity)),
+            (CF_UNICODETEXT.0.into(), ClipboardMemory::Global(text)),
         ],
         matches_write_sequence(sequence(), saved_seq),
     )? {
@@ -166,7 +164,7 @@ fn restore_when_current(
     }
 }
 
-fn restore_saved(open: Clipboard, saved: &Saved) -> Result<Restore, ClipboardError> {
+fn restore_saved(mut open: Clipboard, saved: &Saved) -> Result<Restore, ClipboardError> {
     let mut formats = Vec::new();
     formats
         .try_reserve_exact(saved.formats.len())
@@ -174,24 +172,36 @@ fn restore_saved(open: Clipboard, saved: &Saved) -> Result<Restore, ClipboardErr
     for format in &saved.formats {
         formats.push(format.prepare()?);
     }
-    // SAFETY: 비교부터 복원까지 클립보드를 계속 열어 다른 프로세스의 쓰기를 막는다.
-    unsafe { EmptyClipboard() }.map_err(|_| ClipboardError::Write)?;
-    for (format, memory) in formats {
-        memory.publish(format)?;
-    }
+    restore_prepared(&mut open, formats)?;
     Ok(Restore::Restored(open.finish_restore()))
 }
 
+fn restore_prepared<B: Board>(
+    board: &mut B,
+    formats: impl IntoIterator<Item = (u32, B::Memory)>,
+) -> Result<(), ClipboardError> {
+    if !board.empty() {
+        return Err(ClipboardError::Write);
+    }
+    let mut result = Ok(());
+    for (format, memory) in formats {
+        if !board.publish(format, memory) {
+            result = Err(ClipboardError::Write);
+        }
+    }
+    result
+}
+
 impl Board for Clipboard {
-    type Memory = Owned<HGLOBAL>;
+    type Memory = ClipboardMemory;
 
     fn empty(&mut self) -> bool {
         // SAFETY: 이 스레드가 유효한 소유 창으로 연 클립보드다.
         unsafe { EmptyClipboard() }.is_ok()
     }
 
-    fn publish(&mut self, format: u32, memory: Owned<HGLOBAL>) -> bool {
-        ClipboardMemory::Global(memory).publish(format).is_ok()
+    fn publish(&mut self, format: u32, memory: ClipboardMemory) -> bool {
+        memory.publish(format).is_ok()
     }
 
     fn republish(&mut self, saved: &SavedFormat) -> bool {
@@ -337,6 +347,24 @@ mod tests {
             Err(ClipboardError::Write)
         ));
         assert_eq!(board.ops, [Op::Empty]);
+    }
+
+    #[test]
+    fn restore_attempts_every_prepared_format_after_a_publish_failure() {
+        for fail in [1, 2] {
+            let mut board = FakeBoard::failing(&[fail]);
+            let result = restore_prepared(&mut board, [(101, ()), (102, ()), (13, ())]);
+            assert!(matches!(result, Err(ClipboardError::Write)));
+            assert_eq!(
+                board.ops,
+                [
+                    Op::Empty,
+                    Op::Publish(101),
+                    Op::Publish(102),
+                    Op::Publish(13)
+                ]
+            );
+        }
     }
 
     #[test]

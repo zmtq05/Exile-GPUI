@@ -45,7 +45,7 @@ mod tests {
 
     #[test]
     fn tray_can_load_the_embedded_window_icon() {
-        tray_icon::Icon::from_resource(exile_app::ui::icons::APP_ICON_ID, None).unwrap();
+        exile_platform::tray::validate_resource_icon(exile_app::ui::icons::APP_ICON_ID).unwrap();
     }
 
     #[test]

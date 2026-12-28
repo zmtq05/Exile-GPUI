@@ -720,6 +720,7 @@ struct Run<'a> {
     shared: &'a Mutex<State>,
     counts: &'a mut SafetyCounts,
     warning: Option<UiNotice>,
+    publish_lost_clipboard: bool,
 }
 
 fn process(
@@ -754,6 +755,7 @@ fn process(
         shared,
         counts,
         warning: None,
+        publish_lost_clipboard: false,
     };
     let (operation, outcome) = match &job.request {
         Request::Paste {
@@ -794,6 +796,11 @@ fn process(
                             PasteFailure::Stranded { .. } | PasteFailure::InputBlocked
                         ) =>
                 {
+                    if run.publish_lost_clipboard
+                        && let PasteFailure::Failed(error) = failure
+                    {
+                        run.warning = Some(restore_failed(&error));
+                    }
                     PasteFailure::Cancelled
                 }
                 // 그사이 꺼진 게임의 권한은 새로 연결한 게임과 상관없다.
@@ -927,6 +934,7 @@ fn publish<B: PasteBackend>(
             if let Some(restored) = error.restored {
                 run.counts.clipboard_borrowed += 1;
                 run.counts.clipboard_not_restored += u64::from(!restored);
+                run.publish_lost_clipboard = !restored;
             }
             if error.published {
                 backend.sleep_ms(PASTE_SETTLE_MS);

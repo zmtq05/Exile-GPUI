@@ -182,6 +182,45 @@ fn unknown_field_reports_line() {
 }
 
 #[test]
+fn array_meta_with_zero_act_reports_parse_error() {
+    let diag = assert_single_parse_on("meta = [3, 0, \"3.30\"]\nsection = []", "meta");
+    assert_eq!(diag.column, 8);
+}
+
+#[test]
+fn table_meta_with_zero_act_keeps_the_act_location() {
+    let text = "section = []\n[meta]\nformat_version = 3\nact = 0\ndatapack_min = '3.30'";
+    let diag = assert_single_parse_on(text, "act = 0");
+    assert_eq!(diag.column, 7);
+    assert_eq!(diag.message, "막 번호는 1 이상이어야 합니다");
+}
+
+#[test]
+fn array_meta_cannot_bypass_format_version() {
+    for (version, message) in [(999, "보다 새롭습니다"), (2, "이전 가이드 형식")] {
+        let text = format!("meta = [{version}, 1, \"3.30\"]\n[[section]]\nid = 's'");
+        let diag = assert_single_parse_on(&text, "meta");
+        assert_eq!(diag.column, 8);
+        assert!(diag.message.contains(message), "{diag:?}");
+    }
+}
+
+#[test]
+fn meta_requires_a_table_with_an_integer_version() {
+    for value in ["[3, 1, '3.30']", "['3', 1, '3.30']", "false", "'bad'", "3"] {
+        let text = format!("\nmeta = {value}\n[[section]]\nid = 's'");
+        let diag = assert_single_parse_on(&text, "meta");
+        assert_eq!(diag.column, 8);
+    }
+    for value in ["'3'", "3.0", "true"] {
+        let text = format!(
+            "section = []\n[meta]\nformat_version = {value}\nact = 1\ndatapack_min = '3.30'"
+        );
+        assert_single_parse_on(&text, "format_version");
+    }
+}
+
+#[test]
 fn newer_format_refused() {
     let (path, text) = fixture("newer_format.toml");
     let diags = parse_file(&path, &text).unwrap_err();

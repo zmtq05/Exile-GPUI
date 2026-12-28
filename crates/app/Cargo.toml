@@ -42,9 +42,6 @@ gpui = { workspace = true, features = ["test-support"] }
 
 zip.workspace = true
 
-[target.'cfg(windows)'.dependencies]
-tray-icon.workspace = true
-
 [target.'cfg(windows)'.dev-dependencies]
 gpui_platform = { workspace = true, features = ["test-support"] }
 windows = { workspace = true, features = ["Win32_UI_WindowsAndMessaging"] }

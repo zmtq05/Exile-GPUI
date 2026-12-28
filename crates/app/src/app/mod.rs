@@ -330,6 +330,18 @@ impl RuntimeAppState {
         true
     }
 
+    fn sync_slot_state(&mut self, session: &Session) -> bool {
+        let order_changed = self.sync_slot_order(session);
+        let active = session.active_slot();
+        let paused = session.awaiting_slot_selection().then_some(active);
+        let state = &mut self.saved.value;
+        let changed =
+            order_changed || state.active_slot != active || state.paused_guide_slot != paused;
+        state.active_slot = active;
+        state.paused_guide_slot = paused;
+        changed
+    }
+
     fn save_placement(
         &mut self,
         active_slot: u8,
@@ -352,11 +364,7 @@ impl RuntimeAppState {
         tracker: &mut SaveTracker,
     ) -> Option<u64> {
         enqueue_slots(session, home, queue, tracker, true);
-        let active_slot = session.active_slot();
-        self.saved.value.active_slot = active_slot;
-        self.sync_slot_order(session);
-        self.saved.value.paused_guide_slot =
-            session.awaiting_slot_selection().then_some(active_slot);
+        self.sync_slot_state(session);
         self.saved.value.map_notes = notes.to_vec();
         self.saved
             .writable

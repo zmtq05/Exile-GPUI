@@ -242,22 +242,27 @@ fn save_recovery(path: &Path, name: &str, extension: &str, bytes: &[u8]) -> bool
         .find(|recovery| !recovery.exists())
         .expect("unbounded names");
     if save_atomic_bytes(&recovery, bytes).is_err() {
-        log::error!("맵 기록 복구 파일을 저장하지 못했습니다");
+        log::error!("{name} 복구 파일을 저장하지 못했습니다");
         return false;
     }
     true
 }
 
-fn save_map_recovery(path: &Path, mut batch: CsvBatch) {
-    if batch.header == MAP_RUNS_CSV_HEADER && !batch.rows.is_empty() {
-        if let Some(partial) = &batch.partial
-            && let Ok(mut file) = fs::File::open(path)
-            && let Ok(position) = CsvPosition::read(&file)
-            && partial
-                .matches_prefix(&mut file, &position)
-                .unwrap_or(false)
-        {
-            batch.discard_written_rows(partial.complete_rows_len());
+fn save_csv_recovery(path: &Path, mut batch: CsvBatch) {
+    if let Some(partial) = &batch.partial
+        && let Ok(mut file) = fs::File::open(path)
+        && let Ok(position) = CsvPosition::read(&file)
+        && partial
+            .matches_prefix(&mut file, &position)
+            .unwrap_or(false)
+    {
+        batch.discard_written_rows(partial.complete_rows_len());
+    }
+    if !batch.rows.is_empty() {
+        let csv = format!("\u{FEFF}{}{}", batch.header, batch.rows).into_bytes();
+        if batch.header != MAP_RUNS_CSV_HEADER {
+            save_recovery(path, "campaign-runs", "csv", &csv);
+            return;
         }
         let mut pending: HashMap<_, _> = batch
             .maps
@@ -266,9 +271,8 @@ fn save_map_recovery(path: &Path, mut batch: CsvBatch) {
             .filter(|(key, _)| batch.pending_edits.contains(*key))
             .map(|(key, note)| (key.clone(), note.clone()))
             .collect();
-        let csv = format!("\u{FEFF}{}{}", batch.header, batch.rows).into_bytes();
         let csv = apply_map_run_notes(&csv, &mut pending).unwrap_or(csv);
-        if !batch.rows.is_empty() && save_recovery(path, "map-runs", "csv", &csv) {
+        if save_recovery(path, "map-runs", "csv", &csv) {
             batch.maps.notes.retain(|key, _| !pending.contains_key(key));
         }
     }
@@ -438,7 +442,7 @@ impl SaveQueue {
             }
             for (path, (generation, operation)) in failed {
                 if let Some(Operation::AppendCsv(batch)) = save(&path, generation, operation) {
-                    save_map_recovery(&path, batch);
+                    save_csv_recovery(&path, batch);
                 }
             }
         });
@@ -1172,7 +1176,7 @@ mod tests {
         let mut writer = ShortWriter { file, remaining };
         assert!(write_csv_batch(&mut writer, pending, &mut batch).is_err());
         drop(writer);
-        save_map_recovery(&path, batch);
+        save_csv_recovery(&path, batch);
         assert_eq!(
             fs::read_to_string(dir.path().join("map-runs-recovery-1.csv")).unwrap(),
             format!("\u{FEFF}{MAP_RUNS_CSV_HEADER}{second}")
@@ -1213,7 +1217,7 @@ mod tests {
                 .unwrap();
             drop(writer);
             if recover {
-                save_map_recovery(&path, batch);
+                save_csv_recovery(&path, batch);
                 assert_eq!(
                     fs::read_to_string(dir.path().join("map-runs-recovery-1.csv")).unwrap(),
                     format!("\u{FEFF}{MAP_RUNS_CSV_HEADER}{second}")
@@ -1226,6 +1230,27 @@ mod tests {
                 assert!(text.ends_with(&second));
             }
         }
+    }
+
+    #[test]
+    fn rc01_shutdown_recovers_failed_campaign_rows_without_overwriting_previous_recovery() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("campaign_runs.csv");
+        fs::create_dir(&path).unwrap();
+        let previous = dir.path().join("campaign-runs-recovery-1.csv");
+        fs::write(&previous, "previous").unwrap();
+        let (tx, rx) = async_channel::unbounded();
+        let queue = SaveQueue::start(tx);
+        queue.append_csv(path.clone(), campaign_csv("2026-01-01,1:00\n"));
+        assert!(rx.recv_blocking().unwrap().result.is_err());
+        queue.append_csv(path, campaign_csv("2026-01-02,2:00\n"));
+        queue.shutdown();
+
+        assert_eq!(fs::read_to_string(previous).unwrap(), "previous");
+        assert_eq!(
+            fs::read_to_string(dir.path().join("campaign-runs-recovery-2.csv")).unwrap(),
+            "\u{FEFF}date,total\n2026-01-01,1:00\n2026-01-02,2:00\n"
+        );
     }
 
     #[test]

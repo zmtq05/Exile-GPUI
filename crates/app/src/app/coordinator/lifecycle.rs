@@ -48,9 +48,8 @@ fn shutdown_save_failure_message(message: &str) -> String {
     format!("종료 중 {message}")
 }
 
-/// 저장이 끝나지 않은 메모, 알람, 슬롯은 앱에만 있어, 저절로 끄면 사라진다.
-fn auto_close_blocked(settings_or_slots_open: bool, session: &Session, notes: &QolModel) -> bool {
-    settings_or_slots_open || notes.has_unsaved() || session.slots_unsettled()
+fn auto_close_blocked(settings_or_slots_busy: bool, session: &Session, notes: &QolModel) -> bool {
+    settings_or_slots_busy || notes.has_unsaved() || session.slots_unsettled()
 }
 
 const LIVENESS_PROBE_INTERVAL: Duration = Duration::from_secs(3);
@@ -254,6 +253,18 @@ impl Coordinator {
         }
     }
 
+    fn auto_close_blocked(&self, cx: &AsyncApp) -> bool {
+        self.model.read_with(cx, |model, cx| {
+            auto_close_blocked(
+                self.settings_door.open.is_some()
+                    || self.slots.borrow().is_open()
+                    || self.settings_store.read(cx).blocks_external_restart(),
+                &model.session,
+                self.qol.model.read(cx),
+            )
+        })
+    }
+
     fn update_restart_blocked(&self, cx: &AsyncApp) -> bool {
         let blockers = self.update_restart_blockers(cx);
         self.qol
@@ -356,15 +367,7 @@ impl Coordinator {
             let minutes = self
                 .settings_store
                 .read_with(cx, |settings, _| settings.live().app.auto_close_minutes);
-            let settings_or_slots_open =
-                self.settings_door.open.is_some() || self.slots.borrow().is_open();
-            let blocked = self.model.read_with(cx, |model, cx| {
-                auto_close_blocked(
-                    settings_or_slots_open,
-                    &model.session,
-                    self.qol.model.read(cx),
-                )
-            });
+            let blocked = self.auto_close_blocked(cx);
             if auto_close.should_quit(
                 Instant::now(),
                 self.attached.is_some(),
@@ -835,6 +838,111 @@ impl Coordinator {
 mod auto_close_tests {
     use super::*;
     use crate::{app::tests::empty_session, ui::notepad::persistence_tests::save_queue};
+
+    #[cfg(windows)]
+    fn closed_settings(app: &mut gpui::TestAppContext, dir: &Path) -> Coordinator {
+        use gpui::AppContext as _;
+        let mut c = super::super::user_window_tests::coordinator(app);
+        c.settings_store = app.new(|_| {
+            super::super::SettingsStore::new(
+                c.settings.clone(),
+                dir.to_owned(),
+                dir.join("search.toml"),
+                |_| unreachable!(),
+            )
+        });
+        c._subscriptions.push(app.update(|cx| {
+            super::super::subscribe_background_save_failures(
+                cx,
+                &c.settings_store,
+                c.menu_tx.clone(),
+            )
+        }));
+        c
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn rc01_closed_settings_block_auto_close_during_and_after_failed_live_save() {
+        let mut app = gpui::TestAppContext::single();
+        let dir = tempfile::tempdir().unwrap();
+        let mut c = closed_settings(&mut app, dir.path());
+        let mut cx = app.to_async();
+        assert!(!c.auto_close_blocked(&cx));
+        c.settings_store.update(&mut cx, |store, cx| {
+            let mut live = store.live().clone();
+            live.app.auto_close_minutes = 7;
+            store.apply_live(live, cx);
+        });
+        assert!(c.auto_close_blocked(&cx));
+        app.run_until_parked();
+        let error = c
+            .settings_store
+            .read_with(&cx, |s, _| s.save_error().unwrap().to_owned());
+        assert!(c.auto_close_blocked(&cx));
+        assert_save_notice(&mut app, &mut c, &error);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn rc01_closed_settings_report_failed_and_stale_search_saves() {
+        for stale in [false, true] {
+            let mut app = gpui::TestAppContext::single();
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("search.toml");
+            let mut c = closed_settings(&mut app, dir.path());
+            let mut cx = app.to_async();
+            assert!(!c.auto_close_blocked(&cx));
+            c.settings_store
+                .update(&mut cx, |store, cx| store.test_save_search(cx));
+            if stale {
+                std::fs::write(path, "external").unwrap();
+            } else {
+                std::fs::create_dir(path).unwrap();
+            }
+            app.run_until_parked();
+            assert!(!c.settings_store.read_with(&cx, |s, _| s.is_search_saving()));
+            assert!(c.auto_close_blocked(&cx));
+            assert_save_notice(
+                &mut app,
+                &mut c,
+                if stale {
+                    "파일이 바뀌어"
+                } else {
+                    "정규식 저장 실패"
+                },
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn rc01_closed_settings_report_apply_failure() {
+        use crate::{app::MenuInput, ui::settings_window::ApplyResult};
+        let mut app = gpui::TestAppContext::single();
+        let mut c = super::super::user_window_tests::coordinator(&mut app);
+        c.menu_tx
+            .try_send(MenuInput::Apply(ApplyResult::SaveFailed(
+                "저장 실패".into(),
+            )))
+            .unwrap();
+        assert_save_notice(&mut app, &mut c, "저장 실패");
+    }
+
+    #[cfg(windows)]
+    fn assert_save_notice(app: &mut gpui::TestAppContext, c: &mut Coordinator, expected: &str) {
+        app.foreground_executor().block_on(c.drain_inputs(
+            &mut app.to_async(),
+            None,
+            &mut false,
+            &mut false,
+        ));
+        let queue = c.windows.notices.queue_mut();
+        let id = queue.find("settings-save-error").unwrap();
+        let notice = queue.get(id).unwrap();
+        assert_eq!(notice.level, NoticeLevel::Error);
+        assert!(notice.text.contains(expected), "{}", notice.text);
+    }
 
     #[test]
     fn auto_close_counts_from_the_successful_note_retry() {

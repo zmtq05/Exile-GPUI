@@ -329,6 +329,16 @@ fn sync_guide_switches(model: &mut SessionModel, guide: &LiveGuideSettings) -> b
     timer_changed || xp_changed
 }
 
+fn subscribe_background_save_failures(
+    cx: &mut gpui::App,
+    store: &Entity<SettingsStore>,
+    tx: async_channel::Sender<MenuInput>,
+) -> Subscription {
+    SettingsStore::subscribe_save_failures(store, cx, move |error| {
+        let _ = tx.try_send(MenuInput::Apply(ApplyResult::SaveFailed(error)));
+    })
+}
+
 pub(super) async fn start(
     cx: &mut AsyncApp,
     dirs: AppDirs,
@@ -724,6 +734,7 @@ pub(super) async fn start(
             observer,
             campaign_settings,
             restart_subscription,
+            subscribe_background_save_failures(cx, &settings_store, menu_tx.clone()),
             guide_subscription,
             debug_subscription,
             menu_subscription,
