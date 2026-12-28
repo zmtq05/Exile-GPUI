@@ -6,10 +6,9 @@ use gpui::{App, Context, Div, MouseButton, Pixels, SharedString, div, prelude::*
 
 use super::{
     GuideTab, SettingsSection, SettingsStore, SettingsWindow,
-    editing::{
-        PresetKind, SEARCH_COLUMN_GAP, SEARCH_PAGE_PADDING, SEARCH_TREE_WIDTH, SearchPageNotice,
-    },
+    editing::{PresetKind, SEARCH_COLUMN_GAP, SEARCH_TREE_WIDTH, SearchPageNotice},
     feature_sections::SHEET_PASTE_FAILURE,
+    frame::PAGE_INSET,
 };
 use crate::{
     copy::action,
@@ -300,10 +299,7 @@ impl SettingsWindow {
     ) -> Div {
         let theme = cx.global::<Theme>();
         let left = if above_search_footer && !matches!(message, PageMessage::KeyRefused(_)) {
-            theme.px(
-                SEARCH_PAGE_PADDING + SEARCH_TREE_WIDTH + SEARCH_COLUMN_GAP,
-                scale,
-            )
+            theme.px(PAGE_INSET + SEARCH_TREE_WIDTH + SEARCH_COLUMN_GAP, scale)
         } else {
             gpui::px(0.)
         };

@@ -961,6 +961,8 @@ fn raw_number_error_blocks_save_and_revert_restores_numbers() {
     editor.click("search-list-1");
     editor.click("search-list-0-add-number");
     editor.right_click("search-entry-1");
+    assert!(editor.shows("settings-menu-duplicate-disabled"));
+    editor.keys("escape");
     assert!(!editor.shows("settings-menu"));
     assert_eq!(editor.text("search-n-start"), "9999999999999");
     assert_eq!(editor.text("search-entry-name"), "새 이름");
@@ -1088,14 +1090,14 @@ fn universal_cannot_be_moved_or_deleted_and_other_lists_step_over_it() {
         ids.join(" ")
     };
     editor.click("search-list-1");
-    assert!(!editor.shows("search-list-1-handle"));
+    editor.drag("search-list-1", "search-list-0");
     for key in ["alt-up", "alt-down"] {
         editor.keys(key);
     }
     editor.save();
     assert_eq!(fs::read_to_string(&editor.path).unwrap(), TODAY);
     // 다른 목록을 범용 위에 놓아도 그대로다.
-    editor.drag("search-list-0-handle", "search-list-1");
+    editor.drag("search-list-0", "search-list-1");
     editor.save();
     assert_eq!(fs::read_to_string(&editor.path).unwrap(), TODAY);
     editor.right_click("search-list-1");
@@ -1121,7 +1123,7 @@ fn universal_cannot_be_moved_or_deleted_and_other_lists_step_over_it() {
 #[test]
 fn an_entry_dropped_on_the_add_line_goes_to_the_end() {
     let mut editor = Editor::open(Some(SOURCE));
-    editor.drag("search-entry-0-handle", "search-list-0-add");
+    editor.drag("search-entry-0", "search-list-0-add");
     editor.save();
     let names: Vec<_> = editor.parsed_disk().lists[0]
         .entries
@@ -1270,7 +1272,7 @@ fn copy_expression_reports_background_failure_until_a_successful_retry() {
     editor.click("search-entry-1");
     editor.click(copy);
     attempts.try_recv().unwrap();
-    editor.drag("search-entry-1-handle", "search-entry-0");
+    editor.drag("search-entry-1", "search-entry-0");
     assert_eq!(editor.text("search-entry-name"), "등급");
     assert!(editor.shows("search-dirty"));
     release.try_send(true).unwrap();
@@ -1421,12 +1423,12 @@ fn control_characters_render_read_only_and_survive_other_edits() {
 }
 
 #[test]
-fn dragging_a_row_handle_moves_it_and_keeps_the_selection() {
+fn dragging_a_row_moves_it_and_keeps_the_selection() {
     let mut editor = Editor::open(Some(SOURCE));
     assert_eq!(editor.text("search-entry-name"), "품질");
-    editor.drag("search-entry-1-handle", "search-entry-0");
+    editor.drag("search-entry-1", "search-entry-0");
     assert_eq!(editor.text("search-entry-name"), "품질");
-    editor.drag("search-list-1-handle", "search-list-0");
+    editor.drag("search-list-1", "search-list-0");
     assert_eq!(editor.text("search-list-name"), "상인");
     editor.save();
 
@@ -1434,6 +1436,40 @@ fn dragging_a_row_handle_moves_it_and_keeps_the_selection() {
     assert_eq!(parsed.lists[0].id, "backup");
     assert_eq!(parsed.lists[1].entries[0].name, "등급");
     assert_eq!(parsed.lists[1].entries[1].name, "품질");
+}
+
+#[test]
+fn dragging_a_string_number_reorders_but_selecting_text_does_not() {
+    let mut editor = Editor::open(Some(SOURCE));
+    editor.drag("search-string-input-0", "search-string-input-1");
+    assert_eq!(editor.text("search-string-input-0"), "quality");
+    editor.drag("search-string-0", "search-string-1");
+    editor.save();
+    assert_eq!(strings_on_disk(&editor, 0, 0), ["level", "quality"]);
+}
+
+#[test]
+fn search_children_are_indented_and_the_string_count_is_a_drag_target() {
+    let mut editor = Editor::open(Some(SOURCE));
+    let list = editor.bounds("search-list-0");
+    let entry = editor.bounds("search-entry-0");
+    let add = editor.bounds("search-list-0-add");
+    assert!(entry.left() > list.left());
+    assert_eq!(entry.left(), add.left());
+    let count = editor.bounds("search-string-count-0").center();
+    editor
+        .cx
+        .simulate_mouse_move(count, None, Modifiers::default());
+    editor.cx.run_until_parked();
+    editor.cx.update(|window, cx| {
+        let hover = gpui::Background::from(cx.global::<Theme>().colors.settings_control_hover);
+        assert!(window.painted_quads().iter().any(
+            |q| q.background == hover && q.bounds.contains(&count.scale(window.scale_factor()))
+        ));
+    });
+    editor.drag("search-string-count-0", "search-string-count-1");
+    editor.save();
+    assert_eq!(strings_on_disk(&editor, 0, 0), ["level", "quality"]);
 }
 
 #[test]
@@ -1445,7 +1481,7 @@ fn keyboard_reorder_is_ignored_during_a_row_drag() {
     let mut editor = Editor::open(Some(&source));
     let mut expected = editor.parsed_disk();
     editor.click("search-entry-0");
-    let start = editor.bounds("search-entry-0-handle").center();
+    let start = editor.bounds("search-entry-0").center();
     let middle = editor.bounds("search-entry-1").center();
     let modifiers = Modifiers::default();
     editor
@@ -1638,7 +1674,7 @@ fn dragging_at_the_entries_edge_scrolls_until_the_limit_or_drop() {
     let edge = point(viewport.center().x, viewport.bottom() - px(8.));
     let modifiers = Modifiers::default();
     let start_drag = |editor: &mut Editor, edge| {
-        let start = editor.bounds("search-entry-0-handle").center();
+        let start = editor.bounds("search-entry-0").center();
         editor
             .cx
             .simulate_mouse_down(start, MouseButton::Left, modifiers);
@@ -2558,7 +2594,7 @@ fn search_menu_shows_move_keys_only_for_the_keyboard_target() {
 
     editor.click("search-entry-0");
     editor.click("search-string-0");
-    editor.click("search-menu");
+    editor.right_click("search-entry-0");
     assert_no_keys(&mut editor);
 }
 
@@ -2775,7 +2811,7 @@ fn a_deleted_string_follows_its_entry_and_its_list() {
     editor.click("search-entry-0");
     assert!(editor.shows("settings-undo"));
 
-    editor.click("search-menu");
+    editor.right_click("search-entry-0");
     editor.click("settings-menu-move-down");
     assert!(editor.shows("settings-undo"));
     editor.right_click("search-list-0");
@@ -2823,7 +2859,7 @@ fn a_later_delete_or_a_reload_drops_the_deleted_string() {
 fn unselected_list_keeps_calibration_visible_and_clickable_under_the_pointer() {
     let mut editor = Editor::open(Some(SOURCE));
     editor.click("search-list-1");
-    let selected = editor.bounds("search-menu");
+    let selected = editor.text("search-list-name");
     let events = Rc::new(RefCell::new(Vec::new()));
     let record = events.clone();
     let _subscription = editor.cx.update(|_, cx| {
@@ -2840,7 +2876,7 @@ fn unselected_list_keeps_calibration_visible_and_clickable_under_the_pointer() {
 
     editor.click("search-calibrate-0");
     assert!(events.borrow().is_empty());
-    assert_eq!(editor.bounds("search-menu"), selected);
+    assert_eq!(editor.text("search-list-name"), selected);
 
     let (context, templates) = vendor_calibration();
     editor.refresh_calibration(&templates, &context);
@@ -2865,15 +2901,15 @@ fn unselected_list_keeps_calibration_visible_and_clickable_under_the_pointer() {
     });
     editor.click("search-calibrate-0");
     assert_eq!(*events.borrow(), ["vendor"]);
-    assert_eq!(editor.bounds("search-menu"), selected);
+    assert_eq!(editor.text("search-list-name"), selected);
 }
 
 #[test]
-fn search_more_button_opens_disabled_actions_for_an_invalid_number() {
+fn search_right_click_opens_disabled_actions_for_an_invalid_number() {
     let mut editor = Editor::open(Some(SOURCE));
     editor.click("search-entry-1");
     editor.replace("search-n-start", "9999999999999");
-    editor.click("search-menu");
+    editor.right_click("search-entry-1");
     assert!(editor.shows("settings-menu-duplicate-disabled"));
     assert!(editor.shows("settings-menu-delete-disabled"));
     assert_eq!(editor.text("search-n-start"), "9999999999999");
@@ -2881,7 +2917,7 @@ fn search_more_button_opens_disabled_actions_for_an_invalid_number() {
 
 #[test]
 fn search_tree_actions_allow_scrolling_the_list_underneath() {
-    for id in ["search-menu", "search-calibrate-0"] {
+    for id in ["search-list-0", "search-calibrate-0"] {
         let mut editor = Editor::open_scrollable(&long_lists());
         editor.click("search-list-0");
         let before = editor.bounds("search-list-0");
@@ -2911,7 +2947,7 @@ fn layout_shift_search_tree_keeps_list_target_fixed_when_calibration_hides() {
 }
 
 #[test]
-fn layout_shift_search_tree_keeps_list_and_entry_targets_fixed_when_the_menu_moves() {
+fn layout_shift_search_tree_keeps_list_and_entry_targets_fixed_when_selection_changes() {
     let mut editor = Editor::open(Some(SOURCE));
     let rows = ["search-list-0", "search-entry-0", "search-entry-1"];
     editor.click(rows[0]);
@@ -2927,15 +2963,13 @@ fn layout_shift_search_tree_keeps_list_and_entry_targets_fixed_when_the_menu_mov
     let before = targets.map(|id| editor.bounds(id));
     for id in [rows[1], rows[2], rows[0]] {
         editor.click(id);
-        let selected = editor.bounds(id);
-        let menu = editor.bounds("search-menu");
-        assert_eq!(menu.center().y, selected.center().y, "{id}");
+        assert!(!editor.shows("search-menu"));
         assert_eq!(targets.map(|row| editor.bounds(row)), before, "{id}");
     }
 }
 
 #[test]
-fn search_lists_and_items_have_one_menu_behind_the_more_button_and_a_right_click() {
+fn search_lists_and_items_open_their_menus_on_right_click() {
     let items = |editor: &mut Editor| {
         let found = [
             "toggle",
@@ -2983,11 +3017,30 @@ fn search_lists_and_items_have_one_menu_behind_the_more_button_and_a_right_click
         ),
     ] {
         editor.click(thing);
-        editor.click("search-menu");
-        assert_eq!(items(&mut editor), expected, "{thing} ⋯");
+        assert!(!editor.shows("search-menu"));
         editor.right_click(thing);
         assert_eq!(items(&mut editor), expected, "{thing} 우클릭");
     }
+}
+
+#[test]
+fn condition_card_and_area_tabs_keep_inner_padding() {
+    let mut editor = Editor::open(Some(CONDITIONS));
+    let card = editor.bounds("search-condition-0");
+    let delete = editor.bounds("search-condition-0-delete");
+    let (side, vertical) = editor.cx.update(|window, cx| {
+        let theme = cx.global::<Theme>();
+        let scale = window.scale_factor();
+        (theme.px(10., scale), theme.px(8., scale))
+    });
+    assert!((card.right() - delete.right() - side).abs() <= px(1.));
+    assert!((delete.top() - card.top() - vertical).abs() <= px(1.));
+
+    editor.click("search-condition-0-previous-add");
+    let panel = editor.bounds("search-area-picker");
+    let tab = editor.bounds("search-area-picker-act-1");
+    assert!((tab.left() - panel.left() - vertical).abs() <= px(1.));
+    assert!(tab.top() - panel.top() > px(1.));
 }
 
 #[test]

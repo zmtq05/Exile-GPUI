@@ -395,8 +395,8 @@ fn risk_headline(report: &MapReport, theme: &Theme, scale: f32) -> Div {
                 div()
                     .debug_selector(move || format!("map-info-lead-{danger:?}-{label}"))
                     .min_w_0()
-                    .truncate()
-                    .child(label),
+                    .whitespace_normal()
+                    .child(keep_all(label)),
             )
     } else if report.is_uncertain() {
         row

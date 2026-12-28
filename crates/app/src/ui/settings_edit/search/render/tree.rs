@@ -7,7 +7,7 @@ use gpui::{Div, FontWeight, MouseButton, Stateful, div, prelude::*};
 use super::super::super::{
     super::context_menu::MenuTarget,
     SettingsSection,
-    reorder::{self, DraggedRow, GRIP_WIDTH},
+    reorder::{self, DraggedRow},
     rows::KeyBox,
 };
 use super::super::{
@@ -19,9 +19,8 @@ use crate::omni::CalibrationNeed;
 use crate::ui::theme::{self};
 use crate::ui::widgets::{self, ButtonKind, HintInput, single_line};
 
-/// 항목 줄이 목록 이름과 나란해지는 들여쓰기.
-const ENTRY_INDENT: f32 = 16.;
-const MORE_WIDTH: f32 = 20.;
+/// 펼침 버튼 다음부터 하위 항목의 들여쓰기가 시작된다.
+const COLLAPSE_WIDTH: f32 = 16.;
 const CALIBRATION_WIDTH: f32 = 30.;
 
 impl SearchSection<'_, '_> {
@@ -85,7 +84,13 @@ impl SearchSection<'_, '_> {
                 }
             };
             let starts_list = matches!(row, TreeRow::NewUniversal | TreeRow::List(_));
-            let row = element.when(at > 0 && starts_list, |row| row.mt(self.px(8.)));
+            let row = if starts_list {
+                element.when(at > 0, |row| row.mt(self.px(8.)))
+            } else {
+                widgets::settings_sub_rows([element], self.theme, self.scale)
+                    .ml(self.px(COLLAPSE_WIDTH))
+                    .flex_shrink_0()
+            };
             widgets::dimmed(row, off && page_on)
         });
         div()
@@ -133,16 +138,6 @@ impl SearchSection<'_, '_> {
             )
     }
 
-    /// 고른 목록이나 항목의 `⋯`. 좁은 칸에 맞춰 다른 `⋯`보다 작다.
-    fn more_button(&self, target: MenuTarget) -> Stateful<Div> {
-        SettingsWindow::menu_button("search-menu", target, self.theme, self.scale, self.cx)
-            .size(self.px(MORE_WIDTH))
-            .absolute()
-            .right_0()
-            // 숫자 오류로 아래 행이 클릭을 막아도 메뉴는 열고, 휠은 목록으로 보낸다.
-            .block_mouse_except_scroll()
-    }
-
     fn collapse_button(&self, ready: &ReadyState, index: usize) -> Stateful<Div> {
         let collapsed = ready.collapsed.contains(&ready.draft.lists[index].id);
         self.button(
@@ -159,7 +154,7 @@ impl SearchSection<'_, '_> {
             true,
             Edit::ToggleCollapsed(index),
         )
-        .w(self.px(16.))
+        .w(self.px(COLLAPSE_WIDTH))
         .min_w_0()
         .h(self.px(24.))
         .px_0()
@@ -181,13 +176,12 @@ impl SearchSection<'_, '_> {
         if recording {
             return row.child(key.w_full());
         }
-        let row = row.child(div().flex_shrink_0().w(self.px(GRIP_WIDTH)));
         let row = match title {
             Some(title) => row.child(title),
             None => row.child(
                 div()
                     .flex_shrink_0()
-                    .pl(self.px(16. + 6.))
+                    .pl(self.px(COLLAPSE_WIDTH + 6.))
                     .pr(self.px(4.))
                     .font_weight(FontWeight::BOLD)
                     .debug_selector(|| "search-universal".into())
@@ -210,12 +204,6 @@ impl SearchSection<'_, '_> {
         let selected_list = ready.selected_list == Some(index);
         let selected = selected_list && ready.selected_entry.is_none();
         let dragged = DraggedRow::new(RowGroup::List.token(), index, single_line(&list.name));
-        // 글자만 단추 자리를 비운다. 단추가 없을 때는 줄 끝까지 눌러 고를 수 있다.
-        let actions = if universal {
-            MORE_WIDTH
-        } else {
-            MORE_WIDTH + CALIBRATION_WIDTH
-        };
         let choice = self
             .row_choice(
                 format!("search-list-{index}"),
@@ -243,13 +231,12 @@ impl SearchSection<'_, '_> {
                 selected,
                 Edit::Select(index, None),
             )
-            .pr(self.px(4. + actions))
+            .when(!universal, |row| row.pr(self.px(4. + CALIBRATION_WIDTH)))
             .min_h(self.px(24.))
             .h(self.px(24.));
         let collapse = self.collapse_button(ready, index);
         let target = MenuTarget::Search(SearchTarget::List(index));
-        let menu = SettingsWindow::menu_on_right_click(target.clone(), self.cx);
-        let more = selected.then(|| self.more_button(target));
+        let menu = SettingsWindow::menu_on_right_click(target, self.cx);
         if universal {
             let title = self
                 .row()
@@ -258,8 +245,7 @@ impl SearchSection<'_, '_> {
                 .flex_shrink(1.)
                 .min_w_0()
                 .child(collapse)
-                .child(choice.flex_initial())
-                .children(more);
+                .child(choice.flex_initial());
             return self
                 .universal_header(view, Some(title))
                 .on_mouse_down(MouseButton::Right, menu);
@@ -269,20 +255,12 @@ impl SearchSection<'_, '_> {
             .relative()
             .gap_0()
             .h(self.px(28.))
-            .child(reorder::grip(
-                dragged.clone(),
-                self.movable(RowGroup::List, index),
-                selected,
-                self.theme,
-                self.scale,
-            ))
             .child(collapse)
-            .child(dragged.measure(choice))
+            .child(dragged.bind(choice, self.movable(RowGroup::List, index)))
             .on_mouse_down(MouseButton::Right, menu)
             .when(list.enabled, |row| {
                 row.child(self.calibration_slot(view, list, index, selected_list))
-            })
-            .children(more);
+            });
         self.drop_target(row, RowGroup::List, index, true)
     }
 
@@ -298,7 +276,7 @@ impl SearchSection<'_, '_> {
         let row_group = format!("{}-{index}-row", RowGroup::List.token());
         div()
             .absolute()
-            .right(self.px(MORE_WIDTH))
+            .right_0()
             .cursor_default()
             // 아래의 목록 선택만 막고, 행의 호버와 목록 스크롤은 유지한다.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -354,7 +332,7 @@ impl SearchSection<'_, '_> {
         });
         let dragged = DraggedRow::new(group.clone(), entry_index, single_line(&entry.name))
             .suffix(badge.clone());
-        let choice = dragged.measure(
+        let choice = dragged.bind(
             self.row_choice(
                 if selected_list {
                     format!("search-entry-{entry_index}")
@@ -381,30 +359,16 @@ impl SearchSection<'_, '_> {
                 selected,
                 Edit::Select(list_index, Some(entry_index)),
             )
-            .pr(self.px(4. + MORE_WIDTH))
             .min_h(self.px(24.))
             .h(self.px(24.)),
+            self.movable(RowGroup::Entry, entry_index),
         );
         let row = self
             .row()
             .relative()
             .gap_0()
             .h(self.px(26.))
-            .pl(self.px(ENTRY_INDENT))
-            .child(
-                reorder::grip(
-                    dragged,
-                    self.movable(RowGroup::Entry, entry_index),
-                    selected,
-                    self.theme,
-                    self.scale,
-                )
-                .when(selected_list, |grip| {
-                    grip.debug_selector(move || format!("search-entry-{entry_index}-handle"))
-                }),
-            )
             .child(choice)
-            .children(selected.then(|| self.more_button(target.clone())))
             .on_mouse_down(
                 MouseButton::Right,
                 SettingsWindow::menu_on_right_click(target, self.cx),
@@ -460,7 +424,6 @@ impl SearchSection<'_, '_> {
         self.row()
             .gap_0()
             .h(self.px(26.))
-            .pl(self.px(ENTRY_INDENT + GRIP_WIDTH))
             .child(
                 line(format!("{id}-add"), "항목 추가", EntryKind::Strings)
                     .flex_shrink(1.)

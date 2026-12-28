@@ -558,6 +558,9 @@ fn stock_tooltip_reveals_only_clipped_names_and_their_quantity() {
     let (_, strip) = app.add_window_view(|_, cx| StockStrip::new(anoints.clone(), cx));
     strip.simulate_resize(size(px(616.), px(62.)));
     strip.run_until_parked();
+    let opalescent = strip.debug_bounds("anoints-stock-10:3").unwrap();
+    let teal = strip.debug_bounds("anoints-stock-4:3").unwrap();
+    assert!(opalescent.size.width > teal.size.width);
     for (target, hint, clipped) in [
         ("anoints-stock-10:3", "Opalescent 3개", true),
         ("anoints-stock-4:3", "Teal 3개", false),

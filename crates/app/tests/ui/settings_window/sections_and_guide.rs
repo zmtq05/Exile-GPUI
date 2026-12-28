@@ -292,6 +292,18 @@ fn cheatsheet_settings_scan_on_entry_and_refresh_on_click() {
     assert!(opened.shows("settings-user-sheets"));
     assert!(opened.shows("settings-open-user-sheets"));
     assert!(opened.shows("settings-user-sheet-first.PNG"));
+    let open = opened.cx.debug_bounds("settings-open-user-sheets").unwrap();
+    let paste = opened.cx.debug_bounds("settings-paste-user-sheet").unwrap();
+    let file = opened
+        .cx
+        .debug_bounds("settings-user-sheet-first.PNG")
+        .unwrap();
+    assert_eq!(open.top(), paste.top());
+    let gap = paste.left() - open.right();
+    assert!(
+        (file.top() - open.bottom() - gap).abs() <= gpui::px(1.),
+        "{open:?} {file:?} {gap:?}"
+    );
 
     std::fs::write(sheets.join("second.jpeg"), []).unwrap();
     assert!(!opened.shows("settings-user-sheet-second.jpeg"));
@@ -342,6 +354,15 @@ fn vendor_alert_controls_are_poe2_only_and_save_root_values() {
     assert!(!open(Game::Poe1).shows("settings-vendor-alert-town"));
     let mut opened = open(Game::Poe2);
     assert!(!opened.shows("settings-guide-tab-gems"));
+    let alert = opened
+        .cx
+        .debug_bounds("settings-help-상인 알림 시점")
+        .unwrap();
+    let limit = opened
+        .cx
+        .debug_bounds("settings-help-상인 알림 레벨 상한")
+        .unwrap();
+    assert!(limit.left() > alert.left());
     opened.click("settings-vendor-alert-level-plus");
     assert!(opened.shows("settings-vendor-alert-level:99"));
     opened.click("settings-vendor-alert-level-up");
@@ -1408,6 +1429,60 @@ fn open_tall(section: SettingsSection) -> (Opened, TempDir) {
 }
 
 #[test]
+fn memo_editors_keep_side_and_bottom_padding() {
+    let (opened, _dir) = open_memo();
+    for (section, first, last) in [
+        ("qol-sticky-section", "qol-body", "qol-body"),
+        (
+            "qol-quick-section",
+            "qol-quick-note-input",
+            "qol-clear-quick-note",
+        ),
+    ] {
+        let card = opened.cx.debug_bounds(section).unwrap();
+        let left = opened.cx.debug_bounds(first).unwrap().left() - card.left();
+        let end = opened.cx.debug_bounds(last).unwrap();
+        let right = card.right() - end.right();
+        assert!(
+            left > gpui::px(0.) && (left - right).abs() <= gpui::px(1.),
+            "{section}: {left:?}, {right:?}"
+        );
+        assert!(end.bottom() < card.bottom(), "{section}");
+    }
+}
+
+#[test]
+fn note_palette_keeps_focus_through_mouse_down_and_release() {
+    let (mut opened, _dir) = open_memo();
+    opened.click("qol-body");
+    opened.cx.simulate_input("메모");
+    opened.cx.simulate_keystrokes("ctrl-a");
+    let focus = opened.cx.update(|window, cx| window.focused(cx).unwrap());
+    for id in [
+        "qol-text-color-FF5555",
+        "qol-bg-color-14264D",
+        "qol-text-color-default",
+        "qol-bg-color-default",
+    ] {
+        let point = opened.cx.debug_bounds(id).unwrap().center();
+        opened
+            .cx
+            .simulate_mouse_down(point, MouseButton::Left, Modifiers::default());
+        opened
+            .cx
+            .update(|window, _| assert!(focus.is_focused(window), "{id} down"));
+        opened
+            .cx
+            .simulate_mouse_up(point, MouseButton::Left, Modifiers::default());
+        opened
+            .cx
+            .update(|window, _| assert!(focus.is_focused(window), "{id} up"));
+    }
+    opened.cx.simulate_input("교체");
+    assert!(opened.shows("qol-body-value:교체"));
+}
+
+#[test]
 fn held_enter_after_note_color_keeps_selected_text() {
     let (mut opened, _dir) = open_memo();
     opened.click("qol-body");
@@ -1686,6 +1761,7 @@ fn renaming_a_slot_takes_the_place_of_its_row() {
         });
         opened.cx.run_until_parked();
         let input = opened.cx.debug_bounds("character-rename").unwrap();
+        assert_inline_editor(&mut opened, "character-rename-input");
         assert!(!opened.shows(row));
         assert_eq!(input.top(), place.top(), "{slot}");
         assert_eq!(
@@ -1702,6 +1778,25 @@ fn note_tabs_end_with_the_same_plus_tab_as_presets() {
     let (mut opened, _dir) = open_memo();
     let note = opened.cx.debug_bounds("qol-tab-0").unwrap();
     let add = opened.cx.debug_bounds("qol-add-tab").unwrap();
+    let underline = |opened: &mut Opened| {
+        opened.cx.update(|window, _| {
+            window.painted_quads().iter().any(|quad| {
+                quad.bounds == add.scale(window.scale_factor()) && quad.border_color.a > 0.
+            })
+        })
+    };
+    assert!(!underline(&mut opened));
+    opened
+        .cx
+        .simulate_mouse_move(add.center(), None, Modifiers::default());
+    opened.cx.run_until_parked();
+    assert!(underline(&mut opened));
+    assert_eq!(opened.cx.debug_bounds("qol-add-tab").unwrap(), add);
+    opened
+        .cx
+        .simulate_mouse_move(note.center(), None, Modifiers::default());
+    opened.cx.run_until_parked();
+    assert!(!underline(&mut opened));
     opened.open_section("map-info");
     let preset = opened
         .cx
@@ -2053,7 +2148,7 @@ fn timer_input_errors_stay_on_the_alarm_page() {
 }
 
 #[test]
-fn anoints_settings_displays_loaded_recipe_count() {
+fn anoints_settings_keeps_loaded_recipe_count_out_of_hotkeys() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join(exile_core::anoints::RECIPES_FILE);
     std::fs::create_dir(file.parent().unwrap()).unwrap();
@@ -2074,7 +2169,8 @@ fn anoints_settings_displays_loaded_recipe_count() {
         Game::Poe1,
         Some(dir.path().to_path_buf()),
     );
-    assert!(opened.shows("settings-anoints-data:레시피 1개"));
+    assert!(opened.shows("settings-toggle_anoints-value:(없음)"));
+    assert!(!opened.shows("settings-anoints-data:레시피 1개"));
     assert!(!opened.shows("notice-icon:error"));
 }
 
@@ -2389,6 +2485,15 @@ fn page_messages_calibration_state_leaves_the_rows_in_place() {
     o.cx.run_until_parked();
     assert!(!o.shows("rune-disconnected"));
     assert_eq!(o.cx.debug_bounds("rune-ocr-auto").unwrap(), row);
+}
+
+#[test]
+fn search_and_other_pages_share_the_same_header_insets() {
+    let bounds = [SettingsSection::MapInfo, SettingsSection::SearchStrings].map(|section| {
+        let (opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, section);
+        opened.cx.debug_bounds("settings-page-home").unwrap()
+    });
+    assert_eq!(bounds[0], bounds[1]);
 }
 
 #[test]

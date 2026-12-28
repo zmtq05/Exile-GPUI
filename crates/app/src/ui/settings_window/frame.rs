@@ -11,6 +11,8 @@ use crate::ui::{
     widgets,
 };
 
+pub(super) const PAGE_INSET: f32 = 16.;
+
 impl SettingsWindow {
     /// 창 어디를 누르든 [`Self::press_anywhere`]를 먼저 부른다. 띠, 모달, 떠 있는 목록이 뒤쪽의
     /// 마우스를 막으므로 요소의 영역에 매이지 않고 받는다. 가장 먼저 그려야 먼저 받는다.
@@ -546,7 +548,7 @@ impl SettingsWindow {
             .flex_col()
             .flex_shrink_0()
             .child(drag_strip("settings-drag-top"))
-            .child(header.px(theme.px(if compact { 8. } else { 16. }, scale)))
+            .child(header.px(theme.px(if compact { 8. } else { PAGE_INSET }, scale)))
             .child(drag_strip("settings-drag-bottom"))
     }
 
@@ -591,21 +593,12 @@ impl SettingsWindow {
             .flex_auto()
             .min_w_0()
             .min_h_0()
+            .px(theme.px(PAGE_INSET, scale))
+            .pt(theme.px(2., scale))
             .when_else(
                 selected_section == SettingsSection::SearchStrings,
-                |content| {
-                    content
-                        .flex_1()
-                        .px(theme.px(super::editing::SEARCH_PAGE_PADDING, scale))
-                        .pt(theme.px(12., scale))
-                        .pb_0()
-                },
-                |content| {
-                    content
-                        .px(theme.px(16., scale))
-                        .pt(theme.px(2., scale))
-                        .pb(bottom_padding)
-                },
+                |content| content.flex_1().pb_0(),
+                |content| content.pb(bottom_padding),
             )
             .children((selected_section != SettingsSection::General).then(|| {
                 div()

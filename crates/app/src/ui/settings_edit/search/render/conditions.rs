@@ -65,9 +65,7 @@ impl SearchSection<'_, '_> {
         let empty = !self.composing && condition == &Condition::default();
         let header = self
             .row()
-            .h(self.px(30.))
-            .pl(self.px(10.))
-            .pr(self.px(4.))
+            .mb(self.px(4.))
             .child(
                 div()
                     .text_size(self.px(theme::TEXT_SUB))
@@ -128,8 +126,6 @@ impl SearchSection<'_, '_> {
         let body = div()
             .flex()
             .flex_col()
-            .px(self.px(10.))
-            .pb(self.px(8.))
             .child(self.row_with_label(
                 "마을",
                 !AreaField::Town.names(condition).is_empty(),
@@ -146,6 +142,8 @@ impl SearchSection<'_, '_> {
         let card = div()
             .flex()
             .flex_col()
+            .px(self.px(10.))
+            .py(self.px(8.))
             .rounded(self.theme.radius(theme::Radius::Control, self.scale))
             .bg(self.theme.colors.settings_box)
             .debug_selector(move || format!("search-condition-{group}"))
@@ -375,9 +373,10 @@ impl SearchSection<'_, '_> {
         // 막 탭과 두 줄짜리 안내 사이에 지역 한 줄이 온전히 들어갈 자리를 남긴다.
         let tab_rows = if narrow { 2. } else { 1. };
         let compact = max_height
-            < self.px((tab_rows + 1.) * theme::CHIP_HEIGHT + 2. * 16. + 4. * 4.)
+            < self.px((tab_rows + 1.) * theme::CHIP_HEIGHT + 2. * 16. + 6. * 4.)
                 + theme::border_width(self.scale) * 4.;
-        let tab_width = if narrow && !compact { 0.2 } else { 0.1 };
+        let wrap_tabs = narrow && !compact;
+        let tab_width = if wrap_tabs { 0.2 } else { 0.1 };
         let padding_y = self.px(if compact { 1. } else { 4. });
         let chosen = AreaField::Previous.names(condition);
         let mut seen = HashSet::new();
@@ -422,7 +421,9 @@ impl SearchSection<'_, '_> {
                 div()
                     .flex()
                     .flex_shrink_0()
-                    .flex_wrap()
+                    .when(wrap_tabs, |tabs| tabs.flex_wrap())
+                    .px(self.px(8.))
+                    .py(padding_y)
                     .border_b(theme::border_width(self.scale))
                     .border_color(self.theme.colors.line)
                     .children(tabs),
@@ -562,21 +563,23 @@ impl SearchSection<'_, '_> {
     ) -> Div {
         let input = &field.entity;
         let empty = input.read(self.cx).text().is_empty();
-        widgets::invalid_frame(
-            widgets::input_with_placeholder(
-                input.clone(),
-                empty.then_some(placeholder),
+        input
+            .read(self.cx)
+            .validated(
+                widgets::input_with_placeholder(
+                    input.clone(),
+                    empty.then_some(placeholder),
+                    self.theme,
+                    self.scale,
+                ),
+                invalid,
                 self.theme,
                 self.scale,
-            ),
-            invalid,
-            self.theme,
-            self.scale,
-        )
-        .debug_selector(move || id)
-        .when(empty, |field| {
-            field.text_size(self.px(theme::TEXT_SUB)).text_center()
-        })
-        .capture_any_mouse_down(self.cx.listener(SettingsWindow::guard_search_input))
+            )
+            .debug_selector(move || id)
+            .when(empty, |field| {
+                field.text_size(self.px(theme::TEXT_SUB)).text_center()
+            })
+            .capture_any_mouse_down(self.cx.listener(SettingsWindow::guard_search_input))
     }
 }

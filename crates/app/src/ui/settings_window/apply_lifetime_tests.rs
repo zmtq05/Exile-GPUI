@@ -535,7 +535,7 @@ fn settings_sections_and_text_edits_share_the_same_viewport() {
     cx.run_until_parked();
     let close = cx.debug_bounds("settings-close").unwrap();
     for selector in [
-        "settings-game_exe_names-0-handle",
+        "settings-game_exe_names-0-delete",
         "settings-game_exe_names-0",
         "settings-game_exe_names-add-disabled",
     ] {
@@ -4626,9 +4626,8 @@ fn a_read_only_preset_file_dims_the_tabs_and_the_grid_once() {
     });
     cx.run_until_parked();
     assert_eq!(fill(cx, chip), on * 0.55);
-    let menu = "settings-preset-map-menu";
-    click(cx, menu);
-    assert!(cx.debug_bounds("settings-menu").is_none(), "{menu}");
+    right_click(cx, "settings-preset-map-chip-default");
+    assert!(cx.debug_bounds("settings-menu").is_none());
     right_click(cx, chip);
     assert!(cx.debug_bounds("settings-menu").is_none(), "{chip}");
     // 모드를 찾는 일은 파일을 바꾸지 않는다.

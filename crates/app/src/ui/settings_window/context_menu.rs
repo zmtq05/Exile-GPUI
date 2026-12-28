@@ -6,8 +6,8 @@ use exile_core::{
     state::DEFAULT_PRESET_ID,
 };
 use gpui::{
-    App, ClickEvent, Context, Div, MouseButton, MouseDownEvent, Point, SharedString, Stateful,
-    Window, div, point, prelude::*, px,
+    App, Context, MouseButton, MouseDownEvent, Point, SharedString, Window, div, point, prelude::*,
+    px,
 };
 
 use super::{
@@ -167,29 +167,6 @@ fn neighbors(index: usize, count: usize) -> [Option<usize>; 2] {
 }
 
 impl SettingsWindow {
-    /// 고른 것 옆의 `⋯`. 우클릭과 같은 메뉴를 연다.
-    pub(super) fn menu_button(
-        id: impl Into<SharedString>,
-        target: MenuTarget,
-        theme: &Theme,
-        scale: f32,
-        cx: &Context<Self>,
-    ) -> Stateful<Div> {
-        let id = id.into();
-        let selector = id.to_string();
-        widgets::more_button(theme, scale)
-            .debug_selector(move || selector)
-            .pressable(
-                id,
-                true,
-                cx.listener(move |this, event: &ClickEvent, window, cx| {
-                    // 탭 안에 놓이면 탭까지 눌리지 않게 한다.
-                    cx.stop_propagation();
-                    this.open_menu(target.clone(), event.position(), window, cx);
-                }),
-            )
-    }
-
     pub(super) fn menu_on_right_click(
         target: MenuTarget,
         cx: &Context<Self>,

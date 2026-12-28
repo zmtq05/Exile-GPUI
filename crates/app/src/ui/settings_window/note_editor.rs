@@ -139,17 +139,13 @@ impl NoteEditor {
         &mut self,
         target: NoteColor,
         rgb: Option<u32>,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(body) = self.inputs.get(1).cloned() else {
             return;
         };
         match target {
-            NoteColor::Text => body.update(cx, |body, cx| {
-                body.recolor(rgb, cx);
-                window.focus(&body.focus_handle(cx), cx);
-            }),
+            NoteColor::Text => body.update(cx, |body, cx| body.recolor(rgb, cx)),
             NoteColor::Background => {
                 if self.edit(cx, |notes| notes.set_tab_background(rgb)) {
                     body.update(cx, |body, cx| body.set_background(rgb, cx));
@@ -268,6 +264,7 @@ impl NoteEditor {
         };
         let cell = || {
             div()
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                 .flex()
                 .items_center()
                 .justify_center()
@@ -293,8 +290,8 @@ impl NoteEditor {
             .pressable(
                 SharedString::from(default_id),
                 true,
-                cx.listener(move |this, _, window, cx| {
-                    this.set_color(target, None, window, cx);
+                cx.listener(move |this, _, _, cx| {
+                    this.set_color(target, None, cx);
                 }),
             );
         let other = word("다른 색")
@@ -344,8 +341,8 @@ impl NoteEditor {
                     .pressable(
                         SharedString::from(id),
                         true,
-                        cx.listener(move |this, _, window, cx| {
-                            this.set_color(target, Some(rgb), window, cx);
+                        cx.listener(move |this, _, _, cx| {
+                            this.set_color(target, Some(rgb), cx);
                         }),
                     );
                 mark(swatch, &name, current == Some(Some(rgb)))
@@ -389,6 +386,7 @@ impl NoteEditor {
                                 .child(div().min_w_0().truncate().child(title.to_owned())),
                             index == notes.active_tab,
                             true,
+                            widgets::Surface::Settings,
                             theme,
                             scale,
                         )
@@ -396,24 +394,6 @@ impl NoteEditor {
                         .debug_selector({
                             let id = id.clone();
                             move || id.to_string()
-                        })
-                        .when(index == notes.active_tab, |tab| {
-                            tab.child(
-                                widgets::more_button(theme, scale)
-                                    .debug_selector(|| "qol-tab-menu".into())
-                                    .pressable(
-                                        "qol-tab-menu",
-                                        true,
-                                        cx.listener(move |_, event: &ClickEvent, _, cx| {
-                                            // 탭 안에 놓이므로 탭까지 눌리지 않게 한다.
-                                            cx.stop_propagation();
-                                            cx.emit(NoteEditorEvent::TabMenu {
-                                                tab: index,
-                                                position: event.position(),
-                                            });
-                                        }),
-                                    ),
-                            )
                         })
                         .on_mouse_down(
                             MouseButton::Right,

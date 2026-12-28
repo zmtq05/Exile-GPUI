@@ -25,6 +25,7 @@ pub(super) enum NoteColor {
 
 pub(super) struct NoteColorPopup {
     target: NoteColor,
+    return_focus: FocusHandle,
     position: Point<Pixels>,
     invalid: bool,
 }
@@ -185,6 +186,9 @@ impl SettingsWindow {
             .update(cx, |input, cx| input.set_text("", cx));
         self.note_color_popup = Some(NoteColorPopup {
             target,
+            return_focus: window
+                .focused(cx)
+                .unwrap_or_else(|| self.focus_handle.clone()),
             position,
             invalid: false,
         });
@@ -202,13 +206,13 @@ impl SettingsWindow {
             return;
         };
         let target = popup.target;
+        let return_focus = popup.return_focus.clone();
         self.note_color_popup = None;
         // 본문으로 돌아온 Enter 자동 반복이 선택한 글을 줄바꿈으로 덮지 않게 한다.
-        self.consume_recorded_repeats = matches!(target, NoteColor::Text);
-        window.focus(&self.focus_handle, cx);
-        self.notes.update(cx, |notes, cx| {
-            notes.set_color(target, Some(rgb), window, cx)
-        });
+        self.consume_recorded_repeats = true;
+        self.notes
+            .update(cx, |notes, cx| notes.set_color(target, Some(rgb), cx));
+        window.focus(&return_focus, cx);
     }
 
     pub(super) fn note_color_edited(&mut self, cx: &mut Context<Self>) {
@@ -270,24 +274,27 @@ impl SettingsWindow {
 
     pub(super) fn memo_section(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
+        let editor = || div().px(theme.px(14., scale)).pb(theme.px(10., scale));
         let sticky = widgets::settings_key_section(
             feature::STICKY_NOTE,
             [
                 self.feature_key_row(SettingKey::ToggleNotepad, scale, cx),
-                div().child(self.notes.clone()),
+                editor().child(self.notes.clone()),
             ],
             theme,
             scale,
-        );
+        )
+        .debug_selector(|| "qol-sticky-section".into());
         let quick = widgets::settings_key_section(
             feature::QUICK_NOTE,
             [
                 self.feature_key_row(SettingKey::QuickNote, scale, cx),
-                div().child(self.quick_note.clone()),
+                editor().child(self.quick_note.clone()),
             ],
             theme,
             scale,
-        );
+        )
+        .debug_selector(|| "qol-quick-section".into());
         self.feature_page(SettingsSection::Memo, [sticky, quick], scale, cx)
     }
 

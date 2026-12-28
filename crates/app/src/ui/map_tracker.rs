@@ -989,6 +989,7 @@ fn map_stat_cells(
         .items_center()
         .gap(theme.px(8., scale))
         .flex_shrink_0()
+        .pr(theme.px(6., scale))
         .child(name.flex_1().min_w_0().truncate())
         .child(runs.w(theme.px(MAP_COUNT_WIDTH, scale)).text_right())
         .child(avg.w(theme.px(MAP_TIME_WIDTH, scale)).text_right())
@@ -1055,7 +1056,7 @@ fn map_stat_row(
         scale,
     )
     .debug_selector(move || selector)
-    .pr(theme.px(6., scale))
+    .w_full()
     .py(theme.px(4., scale))
     .when(total, |row| row.font_weight(FontWeight::BOLD))
     .when(!last, |row| {
@@ -1143,22 +1144,14 @@ impl Render for MapTrackerView {
                 .flex_shrink_0()
                 .debug_selector(move || selector)
                 .child(
-                    widgets::filter_chip_content(
+                    widgets::ledger_tab_content(
                         content,
-                        widgets::ChipState::on(self.tab == choice),
+                        self.tab == choice,
                         true,
                         widgets::Surface::Overlay,
                         theme,
                         scale,
                     )
-                    .map(|tab| match choice {
-                        HistoryTab::Recent => tab
-                            .rounded_none()
-                            .rounded_l(theme.radius(theme::Radius::Control, scale)),
-                        HistoryTab::Maps => tab
-                            .rounded_none()
-                            .rounded_r(theme.radius(theme::Radius::Control, scale)),
-                    })
                     .debug_selector(move || id.into())
                     .pressable(
                         id,

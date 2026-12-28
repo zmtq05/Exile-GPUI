@@ -28,7 +28,7 @@ fn menu_items(opened: &mut Opened) -> Vec<String> {
 }
 
 #[test]
-fn the_more_button_and_a_right_click_open_the_same_menu() {
+fn right_click_opens_management_menus_without_more_buttons() {
     for (section, tab, button, thing, items) in [
         (
             SettingsSection::Guide,
@@ -76,8 +76,7 @@ fn the_more_button_and_a_right_click_open_the_same_menu() {
         if let Some(tab) = tab {
             opened.click(tab);
         }
-        opened.click(button);
-        assert_eq!(menu_items(&mut opened), items, "{button}");
+        assert!(!opened.shows(button), "{button}");
         right_click(&mut opened, thing);
         assert_eq!(menu_items(&mut opened), items, "{thing}");
     }

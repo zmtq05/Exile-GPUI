@@ -4,7 +4,7 @@ use super::super::theme::*;
 
 use super::icons::{Icon, icon};
 
-// 탭과 필터 칩은 테두리와 옅은 면으로 선택을 표시한다.
+// 탭은 밑줄로, 필터 칩은 테두리와 옅은 면으로 선택을 표시한다.
 // 설정에서 하나만 고르는 묶음은 한 테두리 안에서 선택한 칸의 글자와 면을 반전한다.
 
 pub(crate) fn selected_label(el: Div, theme: &Theme) -> Div {
@@ -316,9 +316,9 @@ pub(crate) fn ledger_tab(
     theme: &Theme,
     scale: f32,
 ) -> Div {
-    filter_chip_content(
+    ledger_tab_content(
         div().min_w_0().truncate().child(label.into()),
-        ChipState::on(active),
+        active,
         enabled,
         Surface::Overlay,
         theme,
@@ -337,6 +337,7 @@ pub(crate) fn settings_tab(
         div().min_w_0().truncate().child(label.into()),
         active,
         enabled,
+        Surface::Settings,
         theme,
         scale,
     )
@@ -346,29 +347,58 @@ pub(crate) fn ledger_tab_content(
     content: impl IntoElement,
     active: bool,
     enabled: bool,
+    surface: Surface,
     theme: &Theme,
     scale: f32,
 ) -> Div {
-    filter_chip_content(
-        content,
-        ChipState::on(active),
-        enabled,
-        Surface::Settings,
-        theme,
-        scale,
-    )
+    let colors = &theme.colors;
+    let fills = surface.fills(theme);
+    let transparent = clear(colors);
+    let ink = if active {
+        colors.accent
+    } else {
+        colors.muted_text
+    };
+    let tab = tab_frame(theme, scale)
+        .border_color(if active { colors.accent } else { transparent })
+        .when(active, |tab| tab.font_weight(FontWeight::BOLD))
+        .child(content);
+    Look::new(transparent, ink, fills.hover, colors.text)
+        .enabled(enabled && !active)
+        .over(fills)
+        .apply(tab)
+}
+
+fn tab_frame(theme: &Theme, scale: f32) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_shrink_0()
+        .h(theme.px(CHIP_HEIGHT, scale))
+        .px(theme.px(10., scale))
+        .gap(theme.px(5., scale))
+        .text_size(theme.px(TEXT_SUB, scale))
+        .line_height(theme.px(18., scale))
+        .whitespace_nowrap()
+        .border_b(theme.px(2., scale))
 }
 
 /// 늘릴 수 있는 탭 목록의 끝에 놓는 `+`(R4).
 pub(crate) fn add_tab(enabled: bool, theme: &Theme, scale: f32) -> Div {
-    ledger_tab_content(
-        icon(Icon::Plus, theme.px(14., scale)),
-        false,
-        enabled,
-        theme,
-        scale,
-    )
-    .when(!enabled, |tab| tab.text_color(theme.colors.line_strong))
+    let colors = &theme.colors;
+    tab_frame(theme, scale)
+        .border_color(clear(colors))
+        .text_color(if enabled {
+            colors.muted_text
+        } else {
+            colors.line_strong
+        })
+        .when(enabled, |tab| {
+            tab.cursor_pointer()
+                .hover(|style| style.text_color(colors.accent).border_color(colors.accent))
+        })
+        .child(icon(Icon::Plus, theme.px(14., scale)))
 }
 
 fn list_row_look(active: bool, fills: Fills<'_>) -> Look {
@@ -1223,7 +1253,6 @@ mod tests {
             for mut control in [
                 button("A", ButtonKind::Normal, &theme, scale),
                 button("A", ButtonKind::Danger, &theme, scale),
-                ledger_tab("A", true, true, &theme, scale),
                 filter_chip("A", ChipState::Off, true, Surface::Overlay, &theme, scale),
                 filter_chip("A", ChipState::On, true, Surface::Settings, &theme, scale),
             ] {
@@ -1341,19 +1370,29 @@ mod tests {
     }
 
     #[test]
-    fn tabs_show_the_selected_border_for_their_surface() {
+    fn tabs_reserve_the_same_underline_in_both_states() {
         let theme = theme(100);
-        for enabled in [true, false] {
-            let mut overlay = ledger_tab("A", true, enabled, &theme, 1.);
-            let mut settings = settings_tab("A", true, enabled, &theme, 1.);
-            assert_eq!(
-                overlay.style().border_color,
-                Some(theme.colors.accent.into())
-            );
-            assert_eq!(
-                settings.style().border_color,
-                Some(theme.colors.focus_border.into())
-            );
+        for scale in [1., 1.5] {
+            let mut expected = div().border_b(theme.px(2., scale));
+            for enabled in [true, false] {
+                let mut add = add_tab(enabled, &theme, scale);
+                assert_eq!(add.style().border_widths, expected.style().border_widths);
+                assert_eq!(add.style().border_color, Some(clear(&theme.colors).into()));
+            }
+            for active in [true, false] {
+                let color = if active {
+                    theme.colors.accent
+                } else {
+                    clear(&theme.colors)
+                };
+                for mut tab in [
+                    ledger_tab("A", active, true, &theme, scale),
+                    settings_tab("A", active, true, &theme, scale),
+                ] {
+                    assert_eq!(tab.style().border_widths, expected.style().border_widths);
+                    assert_eq!(tab.style().border_color, Some(color.into()));
+                }
+            }
         }
     }
 

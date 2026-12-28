@@ -657,6 +657,35 @@ fn restoring_hotkeys_cancels_recording_and_saves_the_defaults() {
 }
 
 #[test]
+fn executable_rows_are_indented_and_hover_only_on_the_drag_area() {
+    let (opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
+    let cx = opened.cx;
+    let group = cx
+        .debug_bounds("settings-finder-target:GameExeNames")
+        .unwrap();
+    let name = cx.debug_bounds("settings-game_exe_names-0").unwrap();
+    let input = cx.debug_bounds("settings-game_exe_names").unwrap();
+    let delete = cx.debug_bounds("settings-game_exe_names-0-delete").unwrap();
+    assert!(name.left() > group.left());
+    assert_eq!(input.left(), name.left());
+    for (target, highlighted) in [(name, true), (delete, false), (input, false)] {
+        cx.simulate_mouse_move(target.center(), None, Modifiers::default());
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let hover = gpui::Background::from(cx.global::<Theme>().colors.settings_control_hover);
+            let center = name.center().scale(window.scale_factor());
+            assert_eq!(
+                window
+                    .painted_quads()
+                    .iter()
+                    .any(|quad| { quad.background == hover && quad.bounds.contains(&center) }),
+                highlighted
+            );
+        });
+    }
+}
+
+#[test]
 fn adding_and_reordering_an_executable_keeps_its_comma_when_saved() {
     let source = "[paths]\ngame_exe_names = ['first.exe']\n";
     let (mut opened, _dir, path) = open_pending_on(source, SettingsSection::Advanced);
@@ -669,10 +698,7 @@ fn adding_and_reordering_an_executable_keeps_its_comma_when_saved() {
     opened.click(EXE_ADD);
     assert!(opened.shows(EXE_ADD_DISABLED));
     assert!(opened.shows("settings-game_exe_names-1"));
-    opened.drag(
-        "settings-game_exe_names-1-handle",
-        "settings-game_exe_names-0",
-    );
+    opened.drag("settings-game_exe_names-1", "settings-game_exe_names-0");
 
     let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(saved.paths.game_exe_names, ["게임,테스트.exe", "first.exe"]);
@@ -745,10 +771,7 @@ fn executable_list_deletes_and_allows_drag_during_composition() {
     input.update_in(opened.cx, |input, window, cx| {
         input.replace_and_mark_text_in_range(None, "칭", None, window, cx);
     });
-    opened.drag(
-        "settings-game_exe_names-1-handle",
-        "settings-game_exe_names-0",
-    );
+    opened.drag("settings-game_exe_names-1", "settings-game_exe_names-0");
     input.read_with(opened.cx, |input, _| {
         assert!(!input.is_composing());
         assert_eq!(input.text(), "draft.exe명칭");
@@ -816,7 +839,7 @@ fn right_release_during_left_drag_keeps_chat_command_order() {
         open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::ChatMacros);
     let cx = &mut *opened.cx;
     let start = cx
-        .debug_bounds("settings-chat-cmd-0-1-handle")
+        .debug_bounds("settings-chat-group-0-cmd-1:/guild")
         .unwrap()
         .center();
     let end = cx
@@ -840,6 +863,36 @@ fn right_release_during_left_drag_keeps_chat_command_order() {
 }
 
 #[test]
+fn chat_commands_are_nested_and_drag_regions_highlight_independently() {
+    let (opened, _dir, _) = open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::ChatMacros);
+    let cx = opened.cx;
+    let name = cx.debug_bounds("settings-chat-group-0-name").unwrap();
+    let heading = cx.debug_bounds("settings-chat-group-0-heading").unwrap();
+    let command = cx
+        .debug_bounds("settings-chat-group-0-cmd-1:/guild")
+        .unwrap();
+    let input = cx.debug_bounds("settings-chat-group-0-cmd-input").unwrap();
+    assert!(command.left() > name.left() && input.left() > name.left());
+    for target in [heading, command, name, input] {
+        cx.simulate_mouse_move(target.center(), None, Modifiers::default());
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let hover = gpui::Background::from(cx.global::<Theme>().colors.settings_control_hover);
+            for region in [heading, command] {
+                let center = region.center().scale(window.scale_factor());
+                assert_eq!(
+                    window
+                        .painted_quads()
+                        .iter()
+                        .any(|q| q.background == hover && q.bounds.contains(&center)),
+                    target == region
+                );
+            }
+        });
+    }
+}
+
+#[test]
 fn moving_a_command_or_a_group_saves_the_new_order() {
     let (mut opened, _dir, path) =
         open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::ChatMacros);
@@ -847,12 +900,17 @@ fn moving_a_command_or_a_group_saves_the_new_order() {
         .cx
         .simulate_resize(gpui::size(gpui::px(1060.), gpui::px(1400.)));
     opened.drag(
-        "settings-chat-cmd-0-1-handle",
+        "settings-chat-group-0-cmd-1:/guild",
         "settings-chat-group-0-cmd-2:/heist",
     );
     assert!(opened.shows("settings-chat-group-0-cmd-1:/heist"));
     assert!(opened.shows("settings-chat-group-0-cmd-2:/guild"));
-    opened.drag("settings-chat-group-1-handle", "settings-chat-group-0-name");
+    opened.drag("settings-chat-group-1-name", "settings-chat-group-0-name");
+    assert!(opened.shows("settings-chat-group-1-name-value:사용자"));
+    opened.drag(
+        "settings-chat-group-1-heading",
+        "settings-chat-group-0-name",
+    );
     assert!(opened.shows("settings-chat-group-0-name-value:사용자"));
     let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(saved.chat_macros.groups[0].name, "사용자");
@@ -895,12 +953,12 @@ fn a_chat_group_can_be_added_named_keyed_filled_and_deleted() {
     assert_eq!(group.commands, ["/hi"]);
 
     activate(&mut opened);
-    delete_group(&mut opened, "settings-chat-group-2-menu");
+    delete_group(&mut opened, "settings-chat-group-2-name");
     assert_eq!(saved().chat_macros.groups, before);
 }
 
-fn delete_group(opened: &mut Opened, menu: &'static str) {
-    opened.click(menu);
+fn delete_group(opened: &mut Opened, name: &'static str) {
+    right_click(opened, name);
     opened.cx.run_until_parked();
     opened.click("settings-menu-delete-hold");
     assert!(
@@ -931,11 +989,8 @@ fn a_deleted_command_follows_its_place_and_its_group() {
     opened.click("settings-chat-group-0-name");
     opened.cx.simulate_input("!");
     opened.settle();
-    opened.drag(
-        "settings-chat-cmd-0-1-handle",
-        "settings-chat-group-0-cmd-0:/hideout",
-    );
-    opened.click("settings-chat-group-0-menu");
+    opened.drag(moved, "settings-chat-group-0-cmd-0:/hideout");
+    right_click(&mut opened, "settings-chat-group-0-name");
     opened.cx.run_until_parked();
     opened.click("settings-menu-move-down");
     assert!(opened.shows("settings-deleted:/guild"));
@@ -949,7 +1004,7 @@ fn a_deleted_command_follows_its_place_and_its_group() {
     assert!(!opened.shows("settings-deleted:/dnd"));
     assert!(opened.shows("settings-deleted:/heist"));
     activate(&mut opened);
-    delete_group(&mut opened, "settings-chat-group-0-menu");
+    delete_group(&mut opened, "settings-chat-group-0-name");
     assert!(!opened.shows("settings-deleted:/heist"));
 }
 
@@ -1267,6 +1322,18 @@ fn debug_keys_come_after_every_feature_and_hold_times_on_the_hotkeys_page() {
     ]
     .map(&mut top);
     assert!(order.is_sorted_by(|a, b| a < b), "{order:?}");
+}
+
+#[test]
+fn omni_guide_header_stays_in_place_when_toggled() {
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Hotkeys);
+    let closed = "settings-omni-guide:false";
+    let expanded = "settings-omni-guide:true";
+    let initial = opened.cx.debug_bounds(closed).unwrap();
+    for (from, to) in [(closed, expanded), (expanded, closed)] {
+        opened.click(from);
+        assert_eq!(opened.cx.debug_bounds(to).unwrap(), initial);
+    }
 }
 
 #[test]

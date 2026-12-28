@@ -20,8 +20,8 @@ use exile_core::{
     state::GemChoice,
 };
 use gpui::{
-    Bounds, ClickEvent, Context, Div, Entity, EventEmitter, FontWeight, MouseButton,
-    MouseDownEvent, Pixels, Point, Subscription, Window, div, prelude::*,
+    Bounds, Context, Div, Entity, EventEmitter, FontWeight, MouseButton, MouseDownEvent, Pixels,
+    Point, Subscription, Window, div, prelude::*,
 };
 
 pub(crate) mod gems;
@@ -63,7 +63,7 @@ pub enum CharacterEvent {
     Acquired(GemId, bool),
 }
 
-/// 슬롯 행을 우클릭했거나 고른 슬롯의 `⋯`을 눌렀다. 메뉴는 설정 창이 연다.
+/// 슬롯 행을 우클릭했다. 메뉴는 설정 창이 연다.
 #[derive(Clone, Copy, Debug)]
 pub struct CharacterMenuRequest {
     pub slot: u8,
@@ -419,7 +419,7 @@ impl CharacterSettings {
         } else {
             state.guide_name.clone()
         };
-        let input = cx.new(|cx| TextInput::new(name, cx));
+        let input = cx.new(|cx| TextInput::new(name, cx).inline());
         window.focus(&gpui::Focusable::focus_handle(input.read(cx), cx), cx);
         let submit = cx.subscribe(&input, |this, _, event, cx| match event {
             TextInputEvent::Submit => this.finish_rename(cx),
@@ -571,9 +571,12 @@ impl CharacterSettings {
         let theme = cx.global::<Theme>();
         let number = row.number;
         let selected = number == active;
+        let base = widgets::settings_choice(selected, theme, scale)
+            .w_full()
+            .min_w_0();
         let rename = self.rename.as_ref().filter(|rename| rename.slot == number);
         if let Some(rename) = rename {
-            return self.rename_row(rename, scale, cx);
+            return self.rename_row(base, rename, scale, cx);
         }
         let character = row
             .character
@@ -591,15 +594,7 @@ impl CharacterSettings {
             .self_stretch()
             .min_h(theme.px(28., scale))
             .pl(theme.px(8., scale))
-            // 고른 줄의 `⋯`만큼 비워 상태 글의 끝을 맞춘다.
-            .pr(theme.px(
-                if selected {
-                    10.
-                } else {
-                    10. + theme::SETTINGS_CONTROL_HEIGHT
-                },
-                scale,
-            ))
+            .pr(theme.px(10., scale))
             .gap(theme.px(6., scale))
             .flex_1()
             .min_w_0()
@@ -647,12 +642,9 @@ impl CharacterSettings {
                             .child(status),
                     ),
             );
-        let base = widgets::settings_choice(selected, theme, scale);
         widgets::settings_control_hover(base, selected, theme)
             .pl_0()
             .pr_0()
-            .w_full()
-            .min_w_0()
             .gap_0()
             .when(selected, |row| {
                 row.debug_selector(move || format!("character-slot-selected-{number}"))
@@ -670,28 +662,13 @@ impl CharacterSettings {
                 true,
                 cx,
             ))
-            .when(selected, |row| {
-                row.child(
-                    widgets::more_button(theme, scale)
-                        .debug_selector(|| "character-slot-menu".into())
-                        .pressable(
-                            "slot-menu",
-                            true,
-                            cx.listener(move |this, event: &ClickEvent, _, cx| {
-                                this.request_menu(number, generation, event.position(), cx);
-                            }),
-                        ),
-                )
-            })
     }
 
     /// 이름을 고치는 줄. 그 슬롯의 줄 자리에 같은 높이로 들어가 다른 줄을 밀지 않는다.
-    fn rename_row(&self, rename: &SlotRename, scale: f32, cx: &Context<Self>) -> Div {
+    fn rename_row(&self, base: Div, rename: &SlotRename, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        row(theme, scale)
-            .flex_nowrap()
-            .px(theme.px(8., scale))
-            .debug_selector(|| "character-rename".into())
+        base.debug_selector(|| "character-rename".into())
+            .child(format!("{}. ", rename.slot))
             .child(
                 div()
                     .flex()

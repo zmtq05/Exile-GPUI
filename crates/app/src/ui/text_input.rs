@@ -193,6 +193,52 @@ struct Multiline {
     typing_color: Option<Option<u32>>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InputStyle {
+    Field,
+    Frameless,
+    Stepper,
+    Inline,
+    Tab,
+}
+
+impl InputStyle {
+    fn centered(self) -> bool {
+        matches!(self, Self::Stepper | Self::Tab)
+    }
+
+    fn frame(self, theme: &theme::Theme, scale: f32, focused: bool) -> gpui::Div {
+        let field = || widgets::settings_field(theme, scale);
+        match self {
+            Self::Field => field().when(focused, |field| {
+                field
+                    .border_color(theme.colors.focus_border)
+                    .bg(theme.colors.settings_focus)
+            }),
+            Self::Frameless => field()
+                .min_h(theme.px(26., scale))
+                .rounded_none()
+                .bg(gpui::transparent_black())
+                .border_color(gpui::transparent_black()),
+            Self::Stepper | Self::Inline | Self::Tab => div()
+                .flex()
+                .flex_col()
+                .justify_center()
+                .min_h(theme.px(if self == Self::Stepper { 24. } else { 26. }, scale))
+                .when(self.centered(), |field| field.px(theme.px(3., scale)))
+                .when(self != Self::Tab, |field| {
+                    field.border_b(theme::border_width(scale)).border_color(
+                        if focused || self == Self::Inline {
+                            theme.colors.focus_border
+                        } else {
+                            gpui::transparent_black().into()
+                        },
+                    )
+                }),
+        }
+    }
+}
+
 pub struct TextInput {
     focus_handle: FocusHandle,
     content: ColoredText,
@@ -208,10 +254,8 @@ pub struct TextInput {
     last_bounds: Option<Bounds<Pixels>>,
     scroll_x: Pixels,
     is_selecting: bool,
-    stepper_style: bool,
+    style: InputStyle,
     background: Option<u32>,
-    /// 테두리를 감싼 칸이 그린다.
-    frameless: bool,
     multiline: Option<Multiline>,
 }
 
@@ -243,9 +287,8 @@ impl TextInput {
             last_bounds: None,
             scroll_x: Pixels::ZERO,
             is_selecting: false,
-            stepper_style: false,
+            style: InputStyle::Field,
             background: None,
-            frameless: false,
             multiline: None,
         }
     }
@@ -276,7 +319,11 @@ impl TextInput {
     }
 
     pub(super) fn with_stepper_style(mut self, enabled: bool) -> Self {
-        self.stepper_style = enabled;
+        self.style = if enabled {
+            InputStyle::Stepper
+        } else {
+            InputStyle::Field
+        };
         self
     }
 
@@ -286,8 +333,53 @@ impl TextInput {
     }
 
     pub(super) fn frameless(mut self) -> Self {
-        self.frameless = true;
+        self.style = InputStyle::Frameless;
         self
+    }
+
+    pub(super) fn inline(mut self) -> Self {
+        self.style = InputStyle::Inline;
+        self
+    }
+
+    pub(super) fn tab_label(mut self) -> Self {
+        self.style = InputStyle::Tab;
+        self
+    }
+
+    pub(super) fn validated(
+        &self,
+        field: gpui::Div,
+        invalid: bool,
+        theme: &theme::Theme,
+        scale: f32,
+    ) -> gpui::Div {
+        if self.style == InputStyle::Stepper {
+            widgets::stepper_error(field, invalid, theme, scale)
+        } else {
+            widgets::invalid_frame(field, invalid, theme, scale)
+        }
+    }
+
+    pub(super) fn read_only(
+        &self,
+        placeholder: Option<&'static str>,
+        theme: &theme::Theme,
+        scale: f32,
+    ) -> gpui::Div {
+        let text = self.text();
+        let label = if text.is_empty() {
+            placeholder.unwrap_or_default()
+        } else {
+            text
+        };
+        self.style
+            .frame(theme, scale, false)
+            .flex_1()
+            .min_w_0()
+            .text_color(theme.colors.muted_text)
+            .when(self.style.centered(), |field| field.text_center())
+            .child(div().truncate().child(label.to_owned()))
     }
 
     pub fn text(&self) -> &str {
@@ -1237,7 +1329,8 @@ impl Render for TextInput {
         let scale = window.scale_factor();
         let theme = cx.global::<theme::Theme>();
         let focused = self.focus_handle.is_focused(window);
-        widgets::settings_field(theme, scale)
+        self.style
+            .frame(theme, scale, focused)
             .id("text-input")
             .track_focus(&self.focus_handle)
             .cursor(CursorStyle::IBeam)
@@ -1248,25 +1341,6 @@ impl Render for TextInput {
             .flex_1()
             .min_w_0()
             .overflow_hidden()
-            .when(self.stepper_style, |field| {
-                field
-                    .min_h(theme.px(24., scale))
-                    .rounded_none()
-                    .px(theme.px(3., scale))
-                    .bg(gpui::transparent_black())
-                    .border_color(gpui::transparent_black())
-            })
-            .when(self.frameless, |field| {
-                field
-                    .min_h(theme.px(26., scale))
-                    .rounded_none()
-                    .border_color(gpui::transparent_black())
-            })
-            .when(focused && !self.frameless, |field| {
-                field
-                    .border_color(theme.colors.focus_border)
-                    .bg(theme.colors.settings_focus)
-            })
             .when_some(self.background, |field, rgb| field.bg(gpui::rgb(rgb)))
             .map(|field| {
                 let text = TextElement { input: cx.entity() };
@@ -1446,7 +1520,7 @@ impl Element for TextElement {
                 bounds.origin.y += shift;
             }
             Pixels::ZERO
-        } else if input.stepper_style && rows.width() < bounds.size.width {
+        } else if input.style.centered() && rows.width() < bounds.size.width {
             -(bounds.size.width - rows.width()) / 2.
         } else if !focused || rows.width() <= bounds.size.width {
             Pixels::ZERO

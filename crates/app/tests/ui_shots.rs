@@ -699,6 +699,10 @@ fn capture_ui() -> Result<()> {
                     .await;
             }
             for (name, section, target) in [
+                ("settings-advanced-executable-hover", SettingsSection::Advanced, "settings-game_exe_names-0"),
+                ("settings-opacity-hover", SettingsSection::General, "settings-overlay-opacity-slider"),
+                ("settings-layout-hover", SettingsSection::Guide, "settings-layout_scale-thumb"),
+                ("settings-hint-hover", SettingsSection::Guide, "settings-hint_scale-slider"),
                 ("settings-memo-color", SettingsSection::Memo, "qol-bg-color-other"),
                 (
                     "settings-hotkeys-omni",
@@ -714,16 +718,16 @@ fn capture_ui() -> Result<()> {
                 (
                     "settings-menu-chat-group",
                     SettingsSection::ChatMacros,
-                    "settings-chat-group-0-menu",
+                    "settings-chat-group-0-name",
                 ),
-                ("settings-menu-preset", SettingsSection::MapInfo, "settings-preset-map-menu"),
+                ("settings-menu-preset", SettingsSection::MapInfo, "settings-preset-map-chip-default"),
                 (
                     "settings-search-deleted",
                     SettingsSection::SearchStrings,
                     "search-string-0-delete",
                 ),
-                ("settings-menu-search-item", SettingsSection::SearchStrings, "search-menu"),
-                ("settings-menu-note-tab", SettingsSection::Memo, "qol-tab-menu"),
+                ("settings-menu-search-item", SettingsSection::SearchStrings, "search-entry-0"),
+                ("settings-menu-note-tab", SettingsSection::Memo, "qol-tab-0"),
             ] {
                 gallery
                     .interactive_shot(
@@ -740,7 +744,28 @@ fn capture_ui() -> Result<()> {
                                 cx,
                             )
                         },
-                        move |_, cx| click(cx, target),
+                        move |_, cx| {
+                            if name.ends_with("-hover") {
+                                if section == SettingsSection::Guide {
+                                    click(cx, "settings-guide-tab-general");
+                                    scroll_down(cx);
+                                }
+                                let position = cx.debug_bounds(target).unwrap().center();
+                                cx.update(|window, cx| {
+                                    window.dispatch_event(
+                                        PlatformInput::MouseMove(MouseMoveEvent {
+                                            position,
+                                            ..Default::default()
+                                        }),
+                                        cx,
+                                    );
+                                });
+                            } else if name.starts_with("settings-menu-") {
+                                right_click(cx, target);
+                            } else {
+                                click(cx, target);
+                            }
+                        },
                     )
                     .await;
             }
@@ -770,6 +795,35 @@ fn capture_ui() -> Result<()> {
                     },
                 )
                 .await;
+            gallery
+                .interactive_shot(
+                    cx,
+                    "settings-map-run-edit",
+                    settings_size,
+                    |window, cx| {
+                        let mut snapshot = fixtures::map_tracker();
+                        snapshot.recent_runs.truncate(3);
+                        cx.set_global(exile_app::ui::map_tracker::MapDisplay {
+                            enabled: true,
+                            notes_writable: true,
+                            snapshot: snapshot.into(),
+                        });
+                        SettingsWindow::new(
+                            settings.clone(),
+                            model.clone(),
+                            fonts.clone(),
+                            SettingsSection::MapTracker,
+                            window,
+                            cx,
+                        )
+                    },
+                    |_, cx| {
+                        click(cx, "settings-map-run-edit-0");
+                        click(cx, "settings-map-run-input");
+                    },
+                )
+                .await;
+            cx.update(|cx| cx.set_global(exile_app::ui::map_tracker::MapDisplay::default()));
             gallery
                 .shot(cx, "settings-memo-note", settings_size, |window, cx| {
                     use exile_app::ui::notepad::QolModel;

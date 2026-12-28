@@ -130,6 +130,20 @@ pub(crate) fn invalid_frame(field: Div, invalid: bool, theme: &Theme, scale: f32
     level_frame(field, invalid.then_some(NoticeLevel::Error), theme, scale)
 }
 
+/// 숫자 조절기는 바깥 테두리를 공유하므로 값에는 오류 표시만 덧그린다.
+pub(crate) fn stepper_error(field: Div, invalid: bool, theme: &Theme, scale: f32) -> Div {
+    field.relative().when(invalid, |field| {
+        field.child(
+            div()
+                .absolute()
+                .inset_0()
+                .border_b(theme.px(2., scale))
+                .border_color(super::notice_look(NoticeLevel::Error, theme).settings_border)
+                .debug_selector(|| "input-invalid".into()),
+        )
+    })
+}
+
 /// 값의 문제를 단계의 색으로 두른다. 포커스 테두리 위에 겹쳐서 고치는 동안에도 남는다(R5).
 pub(crate) fn level_frame(
     field: Div,
@@ -472,18 +486,6 @@ pub(crate) fn trash_button(enabled: bool, theme: &Theme, scale: f32) -> Div {
     )
 }
 
-/// 이름을 붙인 것의 메뉴를 여는 `⋯`.
-pub(crate) fn more_button(theme: &Theme, scale: f32) -> Div {
-    let icon = icon(Icon::More, theme.px(16., scale));
-    row_icon_button(
-        icon,
-        true,
-        (theme.colors.settings_control_hover, theme.colors.text),
-        theme,
-        scale,
-    )
-}
-
 /// 한 줄을 복사하는 버튼. 복사하면 그 자리에서 체크로 바뀐다.
 pub(crate) fn copy_button(copied: bool, enabled: bool, theme: &Theme, scale: f32) -> Div {
     let size = theme.px(16., scale);
@@ -572,7 +574,10 @@ pub(crate) fn percent_slider(
         },
     );
     let press = set.clone();
+    let knob_radius = theme.radius(Radius::Knob(knob_size), scale);
+    let halo = theme.px(3., scale);
     let slider = div()
+        .group(id)
         .flex()
         .items_center()
         .flex_1()
@@ -602,8 +607,19 @@ pub(crate) fn percent_slider(
                         .top(theme.px(-5., scale))
                         .size(knob_size)
                         .debug_selector(move || format!("settings-{id}-thumb"))
-                        .rounded(theme.radius(Radius::Knob(knob_size), scale))
-                        .bg(theme.colors.accent),
+                        .rounded(knob_radius)
+                        .bg(theme.colors.accent)
+                        .child(
+                            div()
+                                .absolute()
+                                .top(-halo)
+                                .left(-halo)
+                                .size(knob_size + halo * 2.)
+                                .rounded(knob_radius + halo)
+                                .bg(theme.colors.accent)
+                                .opacity(0.)
+                                .group_hover(id, |style| style.opacity(0.28)),
+                        ),
                 ),
         )
         .on_children_prepainted(move |bounds, _, _| measured.set(bounds[0]))

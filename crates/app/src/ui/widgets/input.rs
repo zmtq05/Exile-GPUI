@@ -1,9 +1,29 @@
-use gpui::{Div, Entity, SharedString, div, prelude::*};
+use gpui::{App, Div, Entity, SharedString, div, prelude::*};
 
 use super::{
     super::{text_input::TextInput, theme::*},
     settings::{settings_field, settings_field_inset},
 };
+
+pub(crate) fn input_field(
+    input: &Entity<TextInput>,
+    placeholder: Option<&'static str>,
+    editable: bool,
+    scale: f32,
+    cx: &App,
+) -> Div {
+    let theme = cx.global::<Theme>();
+    let state = input.read(cx);
+    if !editable {
+        return state.read_only(placeholder, theme, scale);
+    }
+    input_with_placeholder(
+        input.clone(),
+        placeholder.filter(|_| state.text().is_empty()),
+        theme,
+        scale,
+    )
+}
 
 pub(crate) fn input_with_placeholder(
     input: Entity<TextInput>,

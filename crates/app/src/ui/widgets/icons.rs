@@ -142,9 +142,7 @@ pub(crate) enum Icon {
     Skull,
     Trash,
     Copy,
-    More,
     Browser,
-    Grip,
     Play,
     Pause,
     Mark,
@@ -160,10 +158,7 @@ pub(crate) enum Icon {
 
 impl Icon {
     fn path(self, grid: &IconGrid) -> PathBuilder {
-        let mut path = if matches!(
-            self,
-            Self::More | Self::Grip | Self::Mark | Self::Dot | Self::Star
-        ) {
+        let mut path = if matches!(self, Self::Mark | Self::Dot | Self::Star) {
             PathBuilder::fill()
         } else {
             grid.stroke()
@@ -247,11 +242,6 @@ impl Icon {
                     false,
                 );
             }
-            Self::More => {
-                for x in [3.2, 8., 12.8] {
-                    grid.circle(p, x, 8., 1.3);
-                }
-            }
             Self::Browser => {
                 grid.poly(
                     p,
@@ -266,13 +256,6 @@ impl Icon {
                 );
                 grid.line(p, (7.4, 8.6), (13.6, 2.4));
                 grid.poly(p, &[(9.4, 2.4), (13.6, 2.4), (13.6, 6.6)], false);
-            }
-            Self::Grip => {
-                for x in [5.5, 10.5] {
-                    for y in [3., 8., 13.] {
-                        grid.circle(p, x, y, 1.1);
-                    }
-                }
             }
             Self::Play => grid.poly(p, &[(5., 3.2), (12.5, 8.), (5., 12.8)], true),
             Self::Pause => {
@@ -475,9 +458,7 @@ mod tests {
             Icon::Skull,
             Icon::Trash,
             Icon::Copy,
-            Icon::More,
             Icon::Browser,
-            Icon::Grip,
             Icon::Play,
             Icon::Pause,
             Icon::Mark,
