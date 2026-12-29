@@ -62,3 +62,19 @@ pub struct Hwnd(pub isize);
 
 /// 우리가 `SendInput`으로 보낸 입력의 `dwExtraInfo` 표시.
 pub const INPUT_MARK: usize = 0x45475549;
+
+#[cfg(windows)]
+fn ffi_callback<T: Default>(callback: impl FnOnce() -> T) -> T {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    match catch_unwind(AssertUnwindSafe(callback)) {
+        Ok(value) => value,
+        Err(payload) => {
+            // panic_any로 전달된 값의 소멸자도 패닉을 일으킬 수 있다.
+            if let Err(nested) = catch_unwind(AssertUnwindSafe(|| drop(payload))) {
+                std::mem::forget(nested);
+            }
+            T::default()
+        }
+    }
+}
