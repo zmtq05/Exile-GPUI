@@ -288,8 +288,11 @@ pub fn set_mode(hwnd: Hwnd, mode: WindowMode) -> windows::core::Result<()> {
     Ok(())
 }
 
-/// `rect`(물리 픽셀)로의 이동·크기 변경을 대기열에 넣기만 한다. 창마다 마지막 요청이 이긴다.
+/// 창을 만든 스레드에서만 `rect`(물리 픽셀)로의 이동·크기 변경을 예약한다. 마지막 요청을 쓴다.
 pub fn place(hwnd: Hwnd, rect: PhysicalRect) {
+    if require_window_thread(to_hwnd(hwnd)).is_err() {
+        return;
+    }
     DEFERRED.with_borrow_mut(
         |queue| match queue.iter_mut().find(|(queued, _)| *queued == hwnd) {
             Some(entry) => entry.1 = rect,
@@ -322,6 +325,7 @@ pub fn flush_deferred() {
 
 /// App 대여 밖에서 사각형을 한 번 적용하고 Win32 호출 결과를 돌려준다.
 pub fn place_now(hwnd: Hwnd, rect: PhysicalRect) -> windows::core::Result<()> {
+    require_window_thread(to_hwnd(hwnd))?;
     let width = i32::try_from(rect.width).map_err(|_| E_INVALIDARG)?;
     let height = i32::try_from(rect.height).map_err(|_| E_INVALIDARG)?;
     // SAFETY: 창 핸들은 값으로만 넘기며 잘못된 창이면 실패를 돌려준다.
@@ -390,6 +394,7 @@ pub fn try_show(hwnd: Hwnd) -> windows::core::Result<()> {
 /// [`surface`]가 말하는 순서와 화면에서 보이는 순서가 같다.
 pub fn try_show_at(hwnd: Hwnd, raised: Option<u64>) -> windows::core::Result<()> {
     let h = to_hwnd(hwnd);
+    require_window_thread(h)?;
     // 반환은 이전 가시성이지 오류가 아니다. 프로세스의 첫 호출은 실행기가 STARTUPINFO로 준 값을
     // 따를 수 있으므로, 아래 SWP_SHOWWINDOW가 표시를 보장하고 실패를 알린다.
     // SAFETY: 잘못된 창이면 거짓을 돌려줄 뿐이다.
@@ -511,12 +516,15 @@ fn refuses_focus(h: HWND) -> bool {
 /// 창을 1×1로 줄인 뒤 숨긴다. GPUI는 숨은 창에도 창 크기만큼 스왑체인과 텍스처를 쥐고 있다.
 pub fn hide(hwnd: Hwnd) {
     cancel_move(hwnd);
+    let h = to_hwnd(hwnd);
+    if require_window_thread(h).is_err() {
+        return;
+    }
     OVERLAYS.with_borrow_mut(|windows| {
         if let Some(w) = windows.iter_mut().find(|w| w.hwnd == hwnd) {
             w.shown = None;
         }
     });
-    let h = to_hwnd(hwnd);
     // SAFETY: 창 핸들은 값으로만 넘기며 잘못된 창이면 실패를 돌려준다.
     let result = unsafe {
         SetWindowPos(
@@ -538,12 +546,16 @@ pub fn hide(hwnd: Hwnd) {
 
 /// 설정 창을 크기는 그대로 두고 숨긴다. 다시 보일 때 크기를 정하는 곳이 없어 [`hide`]처럼 줄이면 안 된다.
 pub fn hide_settings_window(hwnd: Hwnd) {
+    if require_window_thread(to_hwnd(hwnd)).is_err() {
+        return;
+    }
     // SAFETY: 잘못된 창이면 거짓을 돌려줄 뿐이다. 반환은 이전 가시성이지 오류가 아니다.
     let _ = unsafe { ShowWindow(to_hwnd(hwnd), SW_HIDE) };
 }
 
 /// 화면 캡처와 녹화에서 창을 뺀다(`on`) 또는 되돌린다.
 pub fn exclude_from_capture(hwnd: Hwnd, on: bool) -> windows::core::Result<()> {
+    require_window_thread(to_hwnd(hwnd))?;
     let affinity = if on { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
     // SAFETY: 창 핸들은 값으로만 넘기며 잘못된 창이면 실패를 돌려준다.
     unsafe { SetWindowDisplayAffinity(to_hwnd(hwnd), affinity) }
@@ -788,6 +800,16 @@ mod tests {
             assert!(try_show(hwnd).is_err());
             assert!(surface(hwnd).is_none());
             assert!(!refuses_focus(to_hwnd(hwnd)));
+            place(
+                hwnd,
+                PhysicalRect {
+                    x: 0,
+                    y: 0,
+                    width: 1,
+                    height: 1,
+                },
+            );
+            assert!(!has_deferred());
             forget(hwnd);
             forget(hwnd);
         }
@@ -809,6 +831,59 @@ mod tests {
         let changed = refuses_focus(h.0);
         assert!(failed);
         assert!(!changed, "다른 스레드가 WS_EX_NOACTIVATE를 설정했다");
+    }
+
+    #[test]
+    fn worker_cannot_keep_a_deferred_move_after_the_owner_destroys_the_window() {
+        let h = hidden_test_window();
+        let hwnd = h.hwnd();
+        adopt(hwnd, WindowMode::Passive, Some(SurfaceKind::Guide)).unwrap();
+        let rect = outer_rect(hwnd).unwrap();
+        let (placed, registered) = std::sync::mpsc::channel();
+        let (destroyed, closed) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            place(hwnd, rect);
+            placed.send(()).unwrap();
+            closed.recv().unwrap();
+            has_deferred()
+        });
+        registered.recv().unwrap();
+        drop(h);
+        destroyed.send(()).unwrap();
+        assert!(!worker.join().unwrap());
+    }
+
+    #[test]
+    fn worker_cannot_move_or_shrink_a_ui_window() {
+        use windows::Win32::UI::WindowsAndMessaging::{MSG, PM_NOREMOVE, PeekMessageW};
+
+        let h = hidden_test_window();
+        let hwnd = h.hwnd();
+        let original = outer_rect(hwnd).unwrap();
+        let worker = std::thread::spawn(move || {
+            let placed = place_now(
+                hwnd,
+                PhysicalRect {
+                    width: 123,
+                    ..original
+                },
+            );
+            hide(hwnd);
+            assert_eq!(try_show(hwnd).unwrap_err().code(), E_ACCESSDENIED);
+            assert_eq!(
+                exclude_from_capture(hwnd, false).unwrap_err().code(),
+                E_ACCESSDENIED
+            );
+            placed
+        });
+        while !worker.is_finished() {
+            // SAFETY: 동기식 창 메시지에 응답한다. 출력 버퍼는 이 호출 중 유효하다.
+            let _ = unsafe { PeekMessageW(&mut MSG::default(), None, 0, 0, PM_NOREMOVE) };
+            std::thread::yield_now();
+        }
+        let placed = worker.join().unwrap();
+        assert_eq!(outer_rect(hwnd), Some(original));
+        assert_eq!(placed.unwrap_err().code(), E_ACCESSDENIED);
     }
 
     #[test]
@@ -1093,7 +1168,8 @@ mod tests {
     #[test]
     fn hide_discards_deferred_placement() {
         std::thread::spawn(|| {
-            let hwnd = Hwnd(0);
+            let window = hidden_test_window();
+            let hwnd = window.hwnd();
             place(
                 hwnd,
                 PhysicalRect {

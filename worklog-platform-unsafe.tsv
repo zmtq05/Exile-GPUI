@@ -62,3 +62,5 @@ timestamp	file	unsafe_count	issues_found	fixes	commit
 2026-12-29T14:20:30Z	crates/platform/src/types.rs	0	공유 타입에 unsafe 없음	클립보드 결과·키 전송·창·로그 상태의 공유 타입과 양쪽 재노출 확인	98f447246765fce914829f13aa9c99a7b3de59ec
 2026-12-29T14:20:30Z	crates/platform/tests/popup_focus.rs	0	unsafe 없음	재개한 팝업에 눌린 채 남은 숫자키가 전달되지 않는 통합 시험 통과	98f447246765fce914829f13aa9c99a7b3de59ec
 2026-12-29T14:20:30Z	crates/platform/tests/unit/main.rs	0	unsafe 없음	통합 시험 모듈 목록과 Windows 조건 확인. unit 89건 통과	98f447246765fce914829f13aa9c99a7b3de59ec
+2026-12-29T14:25:29Z	crates/platform/src/hook/thread.rs	0	2차. 종료 알림에서 마지막 핸들을 버리면 자신을 기다리며 정지. WM_QUIT 후 휠 모드 진입 성공. 붙여넣기 작업이 이전 화면을 계속 보유	자기 스레드는 중단만 요청. 실행 중일 때만 모드 변경, 종료 시 초기화. 작업자가 약한 참조만 유지. 재현용 교착 프로세스는 종료했고 수정 뒤 데스크톱 3건·TLC 6개·공통 검사 통과	820b0423c87c7085a85fa08fdb5bb00f0c62120e
+2026-12-29T14:25:29Z	crates/platform/tests/hook_thread.rs	0	2차. 종료 요청과 작업 종료 사이의 모드 전환 미검사	정지 요청 직후 트리·휠 진입 거부. 실제 훅 통합 시험 4건 통과	820b0423c87c7085a85fa08fdb5bb00f0c62120e
