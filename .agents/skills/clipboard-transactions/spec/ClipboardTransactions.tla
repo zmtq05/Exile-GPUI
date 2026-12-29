@@ -98,7 +98,7 @@ Init ==
     /\ finalRelease = FALSE /\ sendRun = "none"
     /\ outcome = NoReport
     /\ runeCtrl = FALSE /\ ctrlCount \in (IF scen = "rune" THEN {0,1} ELSE {0})
-    /\ tiQueue = <<>> /\ tiNotify = [change |-> "none", notified |-> FALSE, bumped |-> TRUE]
+    /\ tiQueue = <<>> /\ tiNotify = [change |-> "none", notified |-> FALSE, bumped |-> TRUE, composing |-> FALSE]
     /\ public = [expected |-> 1, target |-> 0, history |-> <<>>, left |-> 0,
                  published |-> 0, result |-> "none", success |-> FALSE]
     /\ extLeft = IF scen = "text" THEN 0 ELSE ExtWrites
@@ -348,8 +348,11 @@ SendDone ==
 Release ==
     /\ Game /\ phase = "releasing"
     /\ \/ /\ held' = {}
-          /\ sendRun' = IF finalRelease THEN "Done"
-                        ELSE IF sendFail = "blocked" THEN "Blocked" ELSE "Stopped"
+          \* A release retry can itself report a blocked input. A recovered
+          \* final key-up still counts as a successful send.
+          /\ sendRun' \in IF finalRelease THEN {"Done"}
+                         ELSE IF sendFail = "blocked" THEN {"Blocked"}
+                         ELSE IF held = {} THEN {"Stopped"} ELSE {"Stopped", "Blocked"}
        \/ /\ PermanentReleaseFailure /\ held # {} /\ UNCHANGED held
           /\ sendRun' = IF sendFail = "blocked" THEN "Blocked" ELSE "Stopped"
     /\ ctrlCount' = IF "Ctrl" \in held \/ (pc = 1 /\ sendFail # "none")
@@ -452,18 +455,23 @@ CopyAccepts ==
 CopyRead ==
     /\ scen = "copy" /\ phase = "reading"
     /\ \/ /\ seq = observed /\ CopyAccepts
-          /\ pubSeq' = seq /\ phase' = "restoring" /\ UNCHANGED <<outcome, observed>>
+          \* A delayed rendering can advance the sequence under the same lock.
+          \* Only a pending independent write can observe the difference.
+          /\ seq' \in (IF wPhase \in {"clicked", "queued"} /\ wSeq = observed
+                      THEN {seq, seq + 1} ELSE {seq})
+          /\ pubSeq' = seq' /\ phase' = "restoring" /\ UNCHANGED <<outcome, observed>>
        \/ \* lock busy, or the sequence moved again: wait and read the new sequence
           \* (CopyReject::Busy once the deadline passes)
           /\ seq # observed
           /\ \/ observed' = seq /\ UNCHANGED <<phase, outcome>>
              \/ FinishCopy("CopyFailed") /\ UNCHANGED observed
-          /\ UNCHANGED pubSeq
+          /\ UNCHANGED <<pubSeq, seq>>
        \/ \* not accepted (Owner, OwnerlessBackground, OwnerlessNotItem), or the lock stayed
           \* busy to the deadline (Busy), or the read failed (Unreadable): nothing is restored
           /\ seq = observed
-          /\ FinishCopy("CopyFailed") /\ UNCHANGED <<pubSeq, observed>>
-    /\ UNCHANGED <<scen, fg, cancel>> /\ UNCHANGED clipVars /\ UNCHANGED wVars
+          /\ FinishCopy("CopyFailed") /\ UNCHANGED <<pubSeq, observed, seq>>
+    /\ UNCHANGED <<scen, fg, cancel, clip, clipKind, clipId, ourWrite, ourSeq,
+                   extLeft, pobLeft, extFresh, clobbered>> /\ UNCHANGED wVars
     /\ UNCHANGED sendVars /\ UNCHANGED <<snap, snapSeq, gameArmed>> /\ UNCHANGED tiVars
 
 CopyRestore ==
@@ -585,7 +593,9 @@ TiStart ==
     /\ tiJob' \in {"cut", "paste"}
     /\ tiQueue' \in (IF tiJob' = "cut" THEN {<<>>}
                     ELSE {<<>>, <<"submit">>, <<"newline">>, <<"read">>,
-                          <<"submit", "read", "submit">>, <<"newline", "read", "newline">>})
+                          <<"submit", "read", "submit">>, <<"newline", "read", "newline">>,
+                          <<"submit", "submit">>, <<"submit", "submit", "read">>,
+                          <<"newline", "newline", "read">>})
     /\ UNCHANGED tiNotify
     /\ tiWatching' = TRUE /\ tiRevAtStart' = tiRev /\ tiResult' = "pending"
     /\ UNCHANGED <<tiRev, tiFocus, tiEditsLeft, tiBlurLeft, tiStale>> /\ TiFrame
@@ -593,9 +603,11 @@ TiStart ==
 \* Both paths invalidate pending work. Only content calls cx.notify().
 TiUserEdit ==
     /\ scen = "text" /\ tiFocus /\ tiEditsLeft > 0
-    /\ \E change \in {"selection", "content"} :
+    /\ \E change \in {"selection", "content"}, composing \in BOOLEAN :
+        /\ composing => change = "content" /\ tiJob \in {"cut", "paste", "deferred"}
         /\ tiRev' = tiRev + 1
-        /\ tiNotify' = [change |-> change, notified |-> change = "content", bumped |-> tiRev' # tiRev]
+        /\ tiNotify' = [change |-> change, notified |-> change = "content",
+                        bumped |-> tiRev' # tiRev, composing |-> composing]
     /\ tiEditsLeft' = tiEditsLeft - 1 /\ tiQueue' = (IF tiJob = "deferred" THEN tiQueue ELSE <<>>)
     /\ UNCHANGED <<tiFocus, tiWatching, tiJob, tiRevAtStart, tiResult, tiBlurLeft, tiStale>> /\ TiFrame
 
@@ -617,7 +629,8 @@ TiWorker ==
     /\ tiResult' \in (IF tiJob = "cut" THEN {"known", "unknown", "skip"} ELSE {"insert", "empty", "fail"})
     /\ UNCHANGED <<tiQueue, tiNotify, tiRev, tiFocus, tiWatching, tiJob, tiRevAtStart, tiEditsLeft, tiBlurLeft, tiStale>> /\ TiFrame
 
-ClipboardEditIsCurrent == tiRev = tiRevAtStart /\ tiFocus
+CanApplyEdit(same, focused, composing) == same /\ focused /\ ~composing
+ClipboardEditIsCurrent == CanApplyEdit(tiRev = tiRevAtStart, tiFocus, tiNotify.composing)
 
 \* finish_paste + continue_paste inside one GPUI update. A successful
 \* Submit yields to the subscriber before await_paste captures a new revision.
@@ -627,17 +640,19 @@ TiApply ==
            written == tiResult \in {"known", "unknown"}
            inserted == tiResult = "insert"
            enter == IF tiQueue = <<>> THEN "none" ELSE Head(tiQueue)
-           rest == IF enter \in {"submit", "newline"} THEN Tail(tiQueue) ELSE tiQueue
+           tail == IF enter \in {"submit", "newline"} THEN Tail(tiQueue) ELSE tiQueue
            submit == enter = "submit" /\ inserted /\ current
            newline == enter = "newline" /\ inserted /\ current
+           twice == tail # <<>> /\ Head(tail) \in {"submit", "newline"}
+           rest == IF twice /\ ~submit THEN Tail(tail) ELSE tail
            more == current /\ rest # <<>>
            applied == current /\ (written \/ inserted)
-       IN /\ tiRev' = tiRev + (IF applied THEN 1 ELSE 0) + (IF newline THEN 1 ELSE 0)
+       IN /\ tiRev' = tiRev + (IF applied THEN 1 ELSE 0) + (IF newline THEN IF twice THEN 2 ELSE 1 ELSE 0)
           /\ tiQueue' = IF ~more THEN <<>> ELSE IF submit THEN rest ELSE Tail(rest)
           /\ tiJob' = IF more THEN IF submit THEN "deferred" ELSE "paste"
                       ELSE IF applied THEN "applied" ELSE "dropped"
           /\ tiRevAtStart' = IF tiJob' = "paste" THEN tiRev' ELSE tiRevAtStart
-          /\ tiStale' = (tiStale \/ (applied /\ (tiRev # tiRevAtStart \/ ~tiFocus))
+          /\ tiStale' = (tiStale \/ (applied /\ (tiRev # tiRevAtStart \/ ~tiFocus \/ tiNotify.composing))
                          \/ ((newline \/ submit) /\ ~inserted)
                          \/ (current /\ enter = "submit" /\ inserted /\ ~submit)
                          \/ (current /\ tiJob = "cut" /\ (applied # (tiResult \in {"known","unknown"})))
@@ -650,10 +665,14 @@ TiResume ==
     /\ scen = "text" /\ tiJob = "deferred"
     /\ \E composing \in BOOLEAN, cleared \in BOOLEAN :
         /\ tiRev' = tiRev + (IF cleared THEN 1 ELSE 0)
-        /\ tiJob' = IF tiFocus /\ ~composing THEN "paste" ELSE "dropped"
+        /\ tiJob' = IF ~tiFocus \/ composing \/ tiNotify.composing THEN "dropped"
+                    ELSE IF Head(tiQueue) = "read" THEN "paste"
+                    ELSE IF Len(tiQueue) = 1 THEN "applied" ELSE "deferred"
         /\ tiRevAtStart' = tiRev'
-        /\ tiStale' = (tiStale \/ (tiJob' = "paste" /\ (~tiFocus \/ composing \/ tiRevAtStart' # tiRev')))
-    /\ tiResult' = "pending" /\ tiQueue' = Tail(tiQueue)
+        /\ tiStale' = (tiStale \/ (tiJob' = "paste" /\
+                        (~tiFocus \/ composing \/ tiNotify.composing \/ tiRevAtStart' # tiRev')))
+    /\ tiResult' = IF tiJob' = "paste" THEN "pending" ELSE tiResult
+    /\ tiQueue' = IF tiJob' = "dropped" THEN <<>> ELSE Tail(tiQueue)
     /\ UNCHANGED <<tiNotify, tiFocus, tiWatching, tiEditsLeft, tiBlurLeft>> /\ TiFrame
 
 -----------------------------------------------------------------------------
@@ -698,6 +717,12 @@ Spec == Init /\ [][Next]_vars
 -----------------------------------------------------------------------------
 TypeOK ==
     /\ scen \in {"paste", "copy", "text", "field", "pob", "rune"}
+    /\ phase \in {"idle", "saved", "closing", "publishError", "pressing", "sending",
+                  "releasing", "polling", "reading", "restoring", "reclosing", "done",
+                  "holding", "held", "retry", "checking", "writing", "confirming"}
+    /\ tiJob \in {"none", "cut", "paste", "deferred", "applied", "dropped"}
+    /\ tiQueue \in Seq({"read", "submit", "newline"})
+    /\ tiNotify.composing \in BOOLEAN
     /\ ctrlCount \in 0..1
     /\ outcome.warning \in BOOLEAN /\ outcome.lockBusy \in BOOLEAN
     /\ clip \in Contents /\ snap \in Contents
@@ -773,6 +798,34 @@ ModifierOwnership ==
     ELSE ctrlCount = (IF phase = "pressing" \/ "Ctrl" \in held
                     \/ (phase = "releasing" /\ pc = 1 /\ sendFail # "none")
                  THEN 1 ELSE 0)
+
+ReadSequenceIsCurrent ==
+    [][ /\ CopyRead /\ phase' = "restoring" =>
+             /\ observed = seq /\ pubSeq' = seq' /\ pubSeq' > snapSeq
+             /\ ((clip = "game" /\ clipKind = "owned") \/ (fg /\ clipKind = "ownerlessItem"))
+        /\ CopyRestore /\ seq' # seq => seq = pubSeq
+        /\ PasteRestore /\ seq' # seq =>
+             seq = pubSeq /\ seq = ourSeq /\ ourSeq # 0 /\ clipId = ourWrite /\ clip = "ours" ]_vars
+
+DeferredInputOrder ==
+    /\ tiJob = "deferred" => tiQueue # <<>> /\ tiResult = "insert"
+    /\ tiJob \in {"applied", "dropped"} => tiQueue = <<>>
+    /\ \A same, focused, composing \in BOOLEAN:
+         CanApplyEdit(same, focused, composing) = (same /\ focused /\ ~composing)
+
+SubmitBeforeRead ==
+    [][ /\ TiResume /\ Head(tiQueue) = "submit" => tiJob' # "paste"
+        /\ TiResume /\ tiJob' = "paste" => tiRevAtStart' = tiRev'
+        /\ TiApply /\ tiJob' = "paste" => tiRevAtStart' = tiRev'
+        /\ TiApply /\ ClipboardEditIsCurrent /\ tiResult = "insert"
+            /\ tiQueue = <<"newline", "newline", "read">> => tiRev' = tiRev + 3 ]_vars
+
+\* With finitely many interfering writes, non-stuttering worker progress
+\* drains queued work. Holding rune Ctrl does not require a user release.
+Settled == (phase = "done" /\ ~GameLive) \/ (scen = "text" /\ tiJob \in {"applied", "dropped"})
+PendingWork == Game \/ Public \/ (scen = "text" /\ tiJob # "none")
+               \/ (scen = "rune" /\ phase = "retry")
+WorkerProgress == WF_vars(Next) => (PendingWork ~> Settled)
 
 SelectionNotification ==
     tiNotify.bumped /\ tiNotify.notified = (tiNotify.change = "content")

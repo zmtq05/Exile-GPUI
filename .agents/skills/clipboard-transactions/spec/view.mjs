@@ -9,7 +9,7 @@ export const colors = {
   text: "yellow",
 };
 
-const tiChanged = (v) => v.tiRev !== v.tiRevAtStart || !v.tiFocus;
+const tiChanged = (v) => v.tiRev !== v.tiRevAtStart || !v.tiFocus || v.tiNotify.composing;
 
 export const state = (v) => {
   if (v.scen === "rune") {
@@ -24,7 +24,7 @@ export const state = (v) => {
     return name + " · " + label[v.phase];
   }
   if (v.scen === "text") {
-    if (v.tiJob === "deferred") return "입력란: 제출 후 다음 읽기 대기";
+    if (v.tiJob === "deferred") return "입력란: 제출 후 다음 입력 대기";
     if (v.tiJob === "none") return "입력란: 대기";
     if (v.tiJob === "applied") return "입력란: 클립보드 결과 반영";
     if (v.tiJob === "dropped") return "입력란: 클립보드 결과 버림";
@@ -84,7 +84,9 @@ export const step = (action, from, to) => {
     case "PublicConfirm": return to.public.result === "known" ? "쓰기 번호 기록" : "복사 성공, 번호 미확인";
     case "ClassifyPublish": return to.outcome.warning ? "취소 후 복원 실패 경고" : "게시 실패 분류";
     case "ReserveCtrl": return "Ctrl 송신 전 소유권 등록";
-    case "TiResume": return to.tiJob === "paste" ? "제출 처리 후 다음 읽기 시작" : "후속 읽기 중단";
+    case "TiResume":
+      if (to.tiJob === "paste") return "제출 처리 후 다음 읽기 시작";
+      return to.tiJob === "dropped" ? "후속 입력 중단" : "다음 제출 처리";
     case "Save":
       return to.phase === "saved" ? "사용자 클립보드 저장" : "수정키 눌림·취소·저장 실패로 중단";
     case "Publish":

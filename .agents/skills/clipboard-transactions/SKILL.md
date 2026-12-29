@@ -7,11 +7,11 @@ description: "TLC로 클립보드 저장·게시·복원, 입력란과 PoB 일�
 
 ## 검증 기록
 
-- **Sync commit:** `b8c3b2ae`
+- **Sync commit:** `2150aa53`
 - 모델은 `spec/ClipboardTransactions.tla`, 상태 이름과 전이 설명은 `spec/view.mjs`에 있다.
-- 기본 설정 `spec/ClipboardTransactions.cfg`는 여섯 시나리오를 검사한다. 생성 512,718개, 고유 183,603개다.
-- `spec/ClipboardTransactionsFlow.cfg`는 게임 복사와 그 전용 불변식을 제외한다. 게임 처리 중 PoB 쓰기와 독립 쓰기는 0회다. 일반 복사 자체는 두 설정 모두 검사한다. 생성 5,469개, 고유 2,467개다.
-- 두 설정 모두 TLC 2.19와 Temurin Java 25에서 불변식과 교착 상태 검사를 통과했다. 기존에 검사하던 속성은 유지했다.
+- 기본 설정 `spec/ClipboardTransactions.cfg`는 여섯 시나리오를 검사한다. 생성 544,090개, 고유 192,983개다.
+- `spec/ClipboardTransactionsFlow.cfg`는 게임 복사와 그 전용 불변식을 제외한다. 게임 처리 중 PoB 쓰기와 독립 쓰기는 0회다. 일반 복사 자체는 두 설정 모두 검사한다. 생성 7,107개, 고유 2,973개다.
+- 두 설정 모두 TLC 2.19와 Java 21에서 불변식, 교착 상태와 활성 검사를 통과했다. [코드 대조와 반례](../../../tools/formal-traces/clipboard-transactions/AUDIT.md)에 범위를 기록했다. 기존에 검사하던 속성은 유지했다.
 
 ## 실행
 
@@ -47,6 +47,9 @@ java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -config ClipboardTransaction
 | `ModifierOwnership` | 송신 단계별 Ctrl 소유권과 룬 키 해제 실패 후 재시도까지 소유권을 유지하는지 검사한다. 룬 분기의 `OwnsLeftCtrl` 등식은 정의만 대조한다. 실제 훅과 룬의 Ctrl 소유권은 Rust 테스트 `only_physical_left_ctrl_takes_over_a_rune_hold`가 확인한다. |
 | `NoStaleClipboardEdit` | 포커스와 편집 번호가 같은 경우에만 지연된 결과를 적용한다. 잘라내기는 게시 성공 후에만 삭제한다. 삽입한 경우에만 줄바꿈이나 제출을 처리한다. 제출 처리 뒤 다음 읽기의 편집 번호를 잡는다. |
 | `SelectionNotification` | `TiUserEdit`이 기록한 `tiNotify`의 구조를 검사한다. 선택 이동과 내용 편집 모두 편집 번호를 바꾸고 내용 편집만 `notified`를 참으로 설정한다. 알림 전달 순서는 탐색하지 않는다. 실제 구독자 알림은 Rust 테스트 `selection_moves_do_not_notify_edit_observers`가 확인한다. |
+| `ReadSequenceIsCurrent` | 게임 글을 실제로 읽은 뒤의 번호를 쓰고 복원 직전 번호와 대조한다. |
+| `DeferredInputOrder`, `SubmitBeforeRead` | 한글 조합 중 적용을 금지한다. 연속된 제출은 다음 읽기 전에 따로 처리하고 연속 줄바꿈은 두 번 편집한다. |
+| `WorkerProgress` | 상태가 바뀌는 다음 전이에 대한 약한 공정성 아래에서 유한한 작업이 완료되는지 확인한다. |
 | `TypeOK` | 시나리오, 클립보드 값과 소유자 종류, 송신 단계, 키 집합, Ctrl 개수, 경고와 대기 상태의 범위를 확인한다. |
 
 ## 코드와 모델의 대응
@@ -98,7 +101,7 @@ java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -config ClipboardTransaction
 - 클립보드를 연 구간은 원자적이다. 닫기와 재잠금 사이는 별도 단계다. 쓰기마다 번호를 1 올리고, 대기 중인 독립 쓰기가 있으면 지연 렌더링으로 번호가 한 번 더 바뀔 수 있다. 비공개 쓰기는 번호, 식별자, 텍스트 일치를 확인한다. 복원 루프는 준비한 형식 세 개의 실패 조합 여덟 가지를 검사한다. 게임 경로에서는 일부 게시 실패를 한 결과로 묶는다. 원본 바이트와 핸들 수명은 검사하지 않는다.
 - 게임 복사는 게임 PID 소유 또는 전경 게임의 소유자 없는 카카오 아이템 글을 허용한다. `ForeignOwnerlessItems = FALSE`는 대기 중 다른 프로그램이 소유자 없는 같은 형식의 글을 쓰지 않는다고 가정한다. 이 조건이 깨지면 다른 복사를 게임 결과로 잘못 판단해 복원으로 덮을 수 있다.
 - 송신은 Ctrl↓, V 또는 C↓, 해당 키↑, Ctrl↑로 줄였다. 재시도는 한 단계로 합쳤다. `PermanentReleaseFailure = FALSE`이므로 매번 키 해제에 실패하는 환경은 제외한다. 룬 시나리오는 다른 Ctrl 소유권 수를 0 또는 1로 고정한다. 실제 훅 표본 경쟁, 다른 수정키와 겹치는 송신, 게임이 글을 읽는 시점, `still_ok`와 V 누름 사이의 변경은 검사하지 않는다.
-- 입력란은 한 번의 사용자 편집 또는 선택 변경, 한 번의 포커스 이탈과 복귀, 최대 두 번의 읽기를 다룬다. 첫 읽기 뒤 대기할 줄바꿈·제출·추가 읽기의 대표 순서를 시작 시 고른다. 제출 처리기가 글을 비울 수 있고, 이후 포커스가 없거나 조합 중이면 중단한다. IME 전체, 색상 복원, 실제 GPUI 알림 전달, 길이 제한 계산과 임의 길이의 대기열은 제외한다.
+- 입력란은 한 번의 사용자 편집 또는 선택 변경, 한 번의 포커스 이탈과 복귀, 최대 두 번의 읽기를 다룬다. 첫 읽기 뒤 연속 최대 두 번의 줄바꿈·제출과 추가 읽기의 대표 순서를 시작 시 고른다. 제출 처리기가 글을 비울 수 있고, 이후 포커스가 없거나 조합 중이면 중단한다. IME 전체, 색상 복원, 실제 GPUI 알림 전달, 길이 제한 계산과 임의 길이의 대기열은 제외한다.
 - 채팅의 `perform_chat`과 `Stranded`, 게임 연결 해제에 따른 `InputBlocked` 재분류, 실제 경고 전달 횟수와 내용, 취소 원인별 시간 제한은 검사하지 않는다. 보기 변경과 구매 지역 변경은 해당 요청을 취소하는 효과만 반영한다.
 
 ## 실패 판정

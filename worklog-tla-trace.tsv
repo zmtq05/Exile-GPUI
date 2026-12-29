@@ -28,8 +28,12 @@ timestamp	skill	step	result	evidence	commit
 2026-12-29T12:46:47Z	verify-win32-hook-capture	trace	pass	17 cases, 55 events, 117 states, corrupt PasteInput rejected, 37053 + 71 model states	4ed87feceb6c
 2026-12-29T12:46:48Z	verify-win32-hook-capture	mutation	rejected	Skipping Anoints below a note broke PopupWheelPasses, reversed Long/Release broke OmniReleaseSequence	4ed87feceb6c
 2026-12-29T12:48:24Z	verify-win32-hook-capture	gate	pass	privacy, fmt, coverage, 18 configs, core 1473 passed 1 ignored, clippy passed	4ed87feceb6c
-2026-12-29T12:50:44Z	verify-omni-menu-paste	mapping	model-drift	Added stale surface, front policy and observable held-map outside click instead of an unreachable delivery	:/verify-omni-menu-paste trace
-2026-12-29T12:50:45Z	verify-omni-menu-paste	trace	pass	12 cases, 39 events, 67 states, corrupt Escape rejected, 10305 + 10 model states	:/verify-omni-menu-paste trace
-2026-12-29T12:50:45Z	verify-omni-menu-paste	mutation	rejected	Ignoring openings broke StaleSurfaceKeepsOpening and dismissing held maps broke HeldMapSurvivesOutsideClick	:/verify-omni-menu-paste trace
-2026-12-29T12:50:45Z	verify-omni-menu-paste	suite	pass	8 manifest core models, 90 scenarios, 301 events, 560 replay states, 8 corrupted traces rejected	:/verify-omni-menu-paste trace
-2026-12-29T12:52:46Z	verify-omni-menu-paste	gate	pass	privacy, fmt, coverage, 18 configs, core 1474 passed 1 ignored, clippy passed	:/verify-omni-menu-paste trace
+2026-12-29T12:50:44Z	verify-omni-menu-paste	mapping	model-drift	Added stale surface, front policy and observable held-map outside click instead of an unreachable delivery	512adc4d079c
+2026-12-29T12:50:45Z	verify-omni-menu-paste	trace	pass	12 cases, 39 events, 67 states, corrupt Escape rejected, 10305 + 10 model states	512adc4d079c
+2026-12-29T12:50:45Z	verify-omni-menu-paste	mutation	rejected	Ignoring openings broke StaleSurfaceKeepsOpening and dismissing held maps broke HeldMapSurvivesOutsideClick	512adc4d079c
+2026-12-29T12:50:45Z	verify-omni-menu-paste	suite	pass	8 manifest core models, 90 scenarios, 301 events, 560 replay states, 8 corrupted traces rejected	512adc4d079c
+2026-12-29T12:52:46Z	verify-omni-menu-paste	gate	pass	privacy, fmt, coverage, 18 configs, core 1474 passed 1 ignored, clippy passed	512adc4d079c
+2026-12-29T12:54:23Z	clipboard-transactions	review	model-drift	8 Rust paths. Delayed copy reads, release retry blocking, composition and consecutive submit/newline added	:/clipboard-transactions audit
+2026-12-29T12:54:23Z	clipboard-transactions	temporal	pass	WorkerProgress under WF(Next), 192983 + 2973 states, accepted text and conditional release retry drain	:/clipboard-transactions audit
+2026-12-29T12:54:24Z	clipboard-transactions	mutation	rejected	Old number and skipped submit broke ReadSequenceIsCurrent and SubmitBeforeRead, no resume stuttered at state 8	:/clipboard-transactions audit
+2026-12-29T12:56:56Z	clipboard-transactions	gate	pass	privacy, fmt, coverage, 18 configs, core 1474 passed 1 ignored, clippy passed	:/clipboard-transactions audit
