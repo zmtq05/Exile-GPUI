@@ -4,7 +4,7 @@
 
 | 소스 | 구현과 검증 범위 |
 | --- | --- |
-| `core/search_strings`, `app/paste` | `first`, `wheel`, `far_end`는 문자열 인덱스와 숫자 범위의 방향이 다르다. `WheelSession::step_search`가 이웃 항목으로 넘어갈 때의 시작 위치를 `Step`과 별도 순서표 `Ring`으로 검사한다. 비어 있는 페이지의 물리 인덱스는 생략한다. |
+| `core/search_strings`, `app/paste` | `first`, `wheel`, `far_end`는 문자열 인덱스와 숫자 범위의 방향이 다르다. `WheelSession::step_search`가 이웃 항목으로 넘어갈 때의 시작 위치를 `Step`과 별도 순서표 `Ring`으로 검사한다. 원본 모델은 빈 줄을 생략한다. 재생은 빈 줄 앞뒤의 실제 인덱스와 표시 순서, 숫자 최솟값과 최댓값에서의 순환까지 대조한다. |
 | `app/omni/paste`, `app/omni/mod` | `pick_snapshot`은 이전 대기를 지운다. `step_in_context`는 마지막 렌더 실패 위치, 같은 세대의 마지막 대기, 적용 위치 순으로 고른다. `complete`와 `start_wheel`은 전달 성공과 휠 진입을 구분한다. 전송 뒤 모드 번호가 바뀌면 결과가 성공이어도 휠을 열 수 없다. |
 | `app/app/coordinator/menu/effects`, `app/app/coordinator/menu/search`, `app/app/coordinator/mod`, `app/app/pumps` | 자동 검색과 구매는 `submit_omni`, 휠은 `submit_wheel`을 쓴다. `JobsMatchSelection`이 작업 종류와 순서를 확인한다. 세션 관찰자의 `sync_purchase_area` 호출은 모드 조건이 붙은 자동 검색도 취소한다. `apply_search_reload`는 실패해도 먼저 무효화한다. |
 | `platform/hook/thread`, `platform/hook/mode`, `app/app/windows` | `mode_guard`와 `enter_wheel`이 모드 번호를 재검사한다. `end_mode`는 알림 전 모드를 바꾼다. `finish_map_info_open`은 직접 다시 열 때 `cancel_view_requests`를 사용하며 다른 경우 해당 휠만 취소한다. |

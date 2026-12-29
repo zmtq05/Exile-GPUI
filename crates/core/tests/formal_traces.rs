@@ -27,7 +27,7 @@ mod verify_win32_hook_capture;
 mod verify_omni_menu_paste;
 
 struct Trace {
-    name: &'static str,
+    name: String,
     events: Vec<Event>,
 }
 
@@ -39,9 +39,9 @@ struct Event {
 }
 
 impl Trace {
-    fn new(name: &'static str) -> Self {
+    fn new(name: impl Into<String>) -> Self {
         Self {
-            name,
+            name: name.into(),
             events: Vec::new(),
         }
     }
@@ -60,7 +60,7 @@ fn export(skill: &str, cases: impl IntoIterator<Item = Trace>) {
     for trace in cases {
         assert!(!trace.events.is_empty(), "empty trace {}", trace.name);
         assert!(
-            traces.insert(trace.name, trace.events).is_none(),
+            traces.insert(trace.name.clone(), trace.events).is_none(),
             "duplicate trace {}",
             trace.name
         );

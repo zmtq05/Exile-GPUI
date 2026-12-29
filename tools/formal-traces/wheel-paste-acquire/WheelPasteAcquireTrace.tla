@@ -21,19 +21,36 @@ Environment(e) ==
            [] e.op = "BeginHide" -> ConfirmPopup \/ RequestClose
            [] OTHER -> FALSE
 
+EntryKind(shape) == CASE shape = "sparse" -> "strings"
+                      [] shape \in {"lower", "upper"} -> "template"
+                      [] OTHER -> shape
+
+\* Translate the model's three visible pages to the fixture's physical indices.
+\* Decimal strings let TLC check i32::MIN without computing it as a TLC integer.
+CursorView(c) ==
+    LET shape == Cases[traceName][1].arg
+        index == IF shape = "sparse" THEN <<1, 3, 6>>[c.index + 1] ELSE c.index
+        number == CASE shape = "lower" -> <<"-2147483648", "-2147483647", "-2147483646">>[c.n - 4]
+                    [] shape = "upper" -> <<"2147483645", "2147483646", "2147483647">>[c.n - 4]
+                    [] OTHER -> ToString(c.n)
+        label == CASE EntryKind(shape) = "template" -> number
+                   [] shape = "vendor" -> <<"1/2", "2/2">>[c.index + 1]
+                   [] OTHER -> <<"1/3", "2/3", "3/3">>[c.index + 1]
+    IN <<index, number, label>>
+
 DigitView(p) == <<p.digits, FALSE, FALSE>>
 
 Observe(e) ==
     /\ jobs = <<>>
     /\ CASE e.op = "Pick" ->
-              /\ Pick /\ jobs'[1].entry = e.arg /\ ~jobs'[1].list
+              /\ Pick /\ jobs'[1].entry = EntryKind(e.arg) /\ ~jobs'[1].list
               /\ LET j == jobs'[1] IN
-                 e.after = <<j.cursor.index, j.cursor.n, CanRender(j.entry, j.cursor)>>
+                 e.after = <<CursorView(j.cursor), CanRender(j.entry, j.cursor)>>
          [] e.op = "Wheel" ->
               /\ (Scroll \/ SkipLongString)
               /\ Moved = Step(FALSE, BasePosition, e.arg)
               /\ e.after = <<Bounds(BasePosition.entry, Adjacent(BasePosition, e.arg)),
-                             Moved.cursor.index, Moved.cursor.n, Submitted>>
+                             CursorView(Moved.cursor), Submitted>>
          [] e.op = "ShowPopup" ->
               /\ ShowPopup /\ popup'.native = e.arg /\ e.after = DigitView(popup')
          [] e.op = "GrantDigits" ->
