@@ -85,7 +85,7 @@ fn require_window_thread(hwnd: HWND) -> windows::core::Result<()> {
     Ok(())
 }
 
-fn style(hwnd: HWND, index: WINDOW_LONG_PTR_INDEX) -> windows::core::Result<u32> {
+pub(super) fn style(hwnd: HWND, index: WINDOW_LONG_PTR_INDEX) -> windows::core::Result<u32> {
     // SAFETY: 0은 유효한 스타일일 수 있어 호출 직전과 직후에 같은 스레드의 오류를 확인한다.
     unsafe {
         SetLastError(WIN32_ERROR(0));
@@ -610,7 +610,7 @@ fn monitor_info(monitor: HMONITOR) -> windows::core::Result<MONITORINFO> {
     }
 }
 
-fn from_rect(rect: RECT) -> PhysicalRect {
+pub(super) fn from_rect(rect: RECT) -> PhysicalRect {
     PhysicalRect {
         x: rect.left,
         y: rect.top,

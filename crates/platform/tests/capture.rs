@@ -206,6 +206,28 @@ fn hdr_active_returns_without_error() {
 
 #[test]
 #[ignore = "화면에 시험 창을 띄운다"]
+fn only_a_live_visible_test_window_can_become_the_capture_target() {
+    use exile_platform::game::{client_rect, find_game, is_alive};
+
+    let _guard = VISIBLE_WINDOW.lock().unwrap_or_else(|e| e.into_inner());
+    let exe = std::env::current_exe().unwrap();
+    let names = [exe.file_name().unwrap().to_str().unwrap().to_owned()];
+    let hidden = TestWindow::new(false);
+    let visible = TestWindow::new(true);
+    let game = find_game(&names).unwrap();
+    assert_eq!(game.pid, std::process::id());
+    assert_eq!(game.hwnd, visible.hwnd());
+    assert_ne!(game.hwnd, hidden.hwnd());
+    assert!(is_alive(&game));
+    let client = client_rect(game.hwnd).unwrap();
+    assert_eq!((client.width, client.height), (64, 64));
+    drop(visible);
+    assert!(!is_alive(&game));
+    assert!(client_rect(game.hwnd).is_err());
+}
+
+#[test]
+#[ignore = "화면에 시험 창을 띄운다"]
 fn wgc_reads_cropped_quadrants() {
     let _guard = VISIBLE_WINDOW
         .lock()
