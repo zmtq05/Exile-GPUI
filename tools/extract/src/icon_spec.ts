@@ -25,11 +25,31 @@ function ddsSize(patch: string, path: string, bytes: Uint8Array): { width: numbe
   const height = view.getUint32(12, true);
   const width = view.getUint32(16, true);
   if (!width || !height) throw new Error(`패치 ${patch}: ${path}의 DDS 크기가 0이다.`);
-  // datapack-build의 open_sheet는 BC7(4×4 블록당 16바이트)과 RGBA만 읽는다.
-  const dx10 = view.getUint32(84, true) === 0x30315844;
+  // datapack-build의 open_sheet와 dds 0.2가 지원하는 단일 RGBA·BC7 텍스처만 쓴다.
+  const invalid = () => new Error(`패치 ${patch}: ${path}의 DDS 형식이나 텍스처 구성이 잘못됐다.`);
+  if (view.getUint32(76, true) !== 32) throw invalid();
+  const flags = view.getUint32(80, true);
+  const dx10 = (flags & 4) !== 0 && view.getUint32(84, true) === 0x30315844;
   const header = dx10 ? 148 : 128;
-  const format = dx10 && bytes.length >= header ? view.getUint32(128, true) : null;
-  const mipBytes = format === 98 || format === 99
+  let bc7 = false;
+  if (dx10) {
+    if (bytes.length < header) throw invalid();
+    const format = view.getUint32(128, true);
+    const dimension = view.getUint32(132, true);
+    const cube = (view.getUint32(136, true) & 4) !== 0;
+    const layers = view.getUint32(140, true);
+    const alpha = view.getUint32(144, true) & 7;
+    if (cube || layers !== 1 || alpha > 4 || !(dimension === 3 || (dimension === 2 && height === 1))) throw invalid();
+    // 각 형식은 TYPELESS, UNORM, UNORM_SRGB 세 가지 DXGI 번호를 쓴다.
+    bc7 = format >= 97 && format <= 99;
+    if (!bc7 && !(format >= 27 && format <= 29)) throw invalid();
+  } else {
+    const rgba = [0xff, 0xff00, 0xff0000, 0xff000000];
+    const cubeOrVolume = (view.getUint32(112, true) & 0x200200) !== 0;
+    if (cubeOrVolume || flags !== 0x41 || view.getUint32(88, true) !== 32
+      || rgba.some((mask, i) => view.getUint32(92 + i * 4, true) !== mask)) throw invalid();
+  }
+  const mipBytes = bc7
     ? Math.ceil(width / 4) * Math.ceil(height / 4) * 16
     : width * height * 4;
   if (bytes.length - header < mipBytes) throw new Error(`패치 ${patch}: ${path}의 DDS 첫 밉 데이터가 잘렸다.`);
@@ -74,10 +94,16 @@ export async function collectIconAssets(patch: string, spec: Icons, readGameFile
           const wanted = new Set(Object.values(spec).flatMap(item => item.sprite ? [SPRITE_NAME_PREFIX + item.sprite] : []));
           sprites = new Map();
           for (const image of parseSpriteIndex(text)) {
-            if (wanted.delete(image.name)) sprites.set(image.name, image);
+            if (!wanted.has(image.name)) continue;
+            const old = sprites.get(image.name);
+            if (old && (old.spritePath !== image.spritePath || old.top !== image.top || old.left !== image.left
+              || old.width !== image.width || old.height !== image.height)) {
+              throw new Error(`스프라이트 ${image.name}의 시트나 좌표가 서로 다르다.`);
+            }
+            sprites.set(image.name, image);
           }
         } catch (error) {
-          throw new Error(`패치 ${patch}: ${SPRITE_INDEX_PATH}에서 스프라이트 목록을 읽을 수 없다.`, { cause: error });
+          throw new Error(`패치 ${patch}: ${SPRITE_INDEX_PATH}에서 스프라이트 목록을 읽을 수 없다. ${String(error)}`, { cause: error });
         }
       }
       const image = sprites.get(SPRITE_NAME_PREFIX + icon.sprite);

@@ -17,10 +17,15 @@ function dds(width: number, height: number, bc7 = false): Uint8Array {
   view.setUint32(16, width, true);
   view.setUint32(76, 32, true);
   if (bc7) {
+    view.setUint32(80, 4, true);
     bytes.set(Buffer.from("DX10"), 84);
     view.setUint32(128, 98, true);
+    view.setUint32(132, 3, true);
+    view.setUint32(140, 1, true);
   } else {
+    view.setUint32(80, 0x41, true);
     view.setUint32(88, 32, true);
+    [0xff, 0xff00, 0xff0000, 0xff000000].forEach((mask, i) => view.setUint32(92 + i * 4, mask, true));
   }
   return bytes;
 }
@@ -155,6 +160,34 @@ test("truncated headers and first mips fail for files, minimaps and sprite sheet
   await assert.rejects(collectIconAssets(patch, { portal: { sprite: "A" } }, files), /DDS/);
 });
 
+test("all three DXGI variants of RGBA and BC7 use the same mip sizes as the Rust builder", async () => {
+  const file = "Art/Sheet.dds";
+  for (const format of [27, 28, 29, 97, 98, 99]) {
+    const bytes = new Uint8Array(148 + (format >= 97 ? 64 : 5 * 7 * 4));
+    bytes.set(dds(5, 7, true));
+    new DataView(bytes.buffer).setUint32(128, format, true);
+    const run = (data: Uint8Array) => collectIconAssets(patch, { quest: { file } }, readFiles({ [file]: data }));
+    const result = await run(bytes);
+    assert.equal(result.manifest.icons[0].width, 5);
+    await assert.rejects(run(bytes.subarray(0, -1)), /DDS/);
+  }
+});
+
+test("mismatched pixel formats and non-texture layouts fail before the manifest is published", async () => {
+  const file = "Art/Sheet.dds";
+  for (const [bc7, fields] of [
+    [true, [[76, 0], [80, 0], [128, 87], [132, 4], [136, 4], [140, 2], [144, 7]]],
+    [false, [[76, 12], [80, 0], [88, 24], [92, 0xff0000], [112, 0x200], [112, 0x200000]]],
+  ] as const) {
+    for (const [offset, value] of fields) {
+      const bytes = dds(4, 4, bc7);
+      new DataView(bytes.buffer).setUint32(offset, value, true);
+      await assert.rejects(collectIconAssets(patch, { quest: { file, optional: true } },
+        readFiles({ [file]: bytes })), /3\.99\.1.*Sheet\.dds.*DDS/, `offset ${offset}`);
+    }
+  }
+});
+
 test("all icon sources sharing a sheet read it once and keep their own rectangles", async () => {
   const spec = {
     first: { file: sheetPath, crop: [0, 0, 1, 1] },
@@ -170,6 +203,16 @@ test("all icon sources sharing a sheet read it once and keep their own rectangle
   assert.deepEqual(reads, [sheetPath, indexPath]);
   assert.equal(sheets.size, 1);
   assert.deepEqual(manifest.icons.map(icon => icon.width), [1, 320, 14, 14]);
+});
+
+test("a requested sprite cannot be silently redirected by a conflicting duplicate", async () => {
+  const line = spriteIndex("A").toString("utf16le");
+  const collect = (second: string) => collectIconAssets(patch, { item: { sprite: "A", optional: true } },
+    readFiles({ [indexPath]: Buffer.from(line + second, "utf16le"), [sheetPath]: sheet }));
+  assert.equal((await collect(line)).manifest.icons.length, 1);
+  for (const second of [line.replace("17", "18"), line.replace("30", "31"), line.replace(sheetPath, "other.dds")]) {
+    await assert.rejects(collect(second), /UIImages1\.txt.*UIImages\/A/);
+  }
 });
 
 test("broken sprite rows, partial UTF-16 and unsafe sheet paths fail even for optional icons", async () => {
