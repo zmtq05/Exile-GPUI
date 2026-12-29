@@ -8,6 +8,7 @@
 
 - Windows와 비Windows 모두 타이머를 만들 때 `FineTimer::begin()`을 쓴다. 직접 생성할 수 없게 해 시작하지 않은 타이머를 해제하지 않도록 했다.
 - 일반 복사, 조건부 복사, 임시 붙여넣기에 쓰는 텍스트가 UTF-16 종단을 포함해 64MiB를 넘으면 `ClipboardError::TooLarge`를 반환한다. 클립보드는 그대로 둔다.
+- 파일 내용을 직접 저장하지 못하면 [셸의 CF_HDROP 규격](https://learn.microsoft.com/en-us/windows/win32/shell/clipboard)에 맞는 전체 경로와 파일 설명자가 필요하다. 상대 경로만 있으면 원본을 바꾸기 전에 중단한다.
 - 창 배치와 표시 상태 변경은 창을 만든 스레드에서 실행한다. 훅을 중지하면 기존 붙여넣기의 모드 확인은 실패한다. 로그 판독기 핸들을 버려도 중지를 요청한다.
 
 ## 종료 순서와 실패 주입
@@ -16,13 +17,15 @@
 - `handles_return_to_baseline_after_success_error_and_early_return`는 별도 프로세스에서 32회 반복한 뒤 커널 핸들 수를 비교한다. 시험 중 이벤트 수신기 해제를 생략했을 때 89개에서 121개로 늘었다. 해당 변이를 제거한 뒤 40회 실행해 모두 기준 개수로 돌아왔다.
 - `native_destroy_can_run_after_the_overlay_queues_have_been_dropped`는 스레드 종료 때 두 대기열에 접근할 수 없게 된 뒤 마지막 창을 파괴한다. `a_reentrant_move_during_final_destruction_is_discarded`는 파괴 메시지를 처리하면서 다시 배치를 요청한다.
 - `failed_and_nested_reads_balance_global_locks`는 직접 할당한 메모리의 잠금 수를 관찰한다. `contention_does_not_close_the_other_threads_clipboard`는 실제 클립보드를 잠그기만 하고 내용은 읽거나 바꾸지 않는다.
+- `failed_reopen_preserves_a_new_lock_on_the_same_thread`는 재잠금 중 다른 창이 잠금을 얻은 상황을 만든다. 이전 가드가 여전히 잠금을 보유한 것으로 처리하면 새 창의 잠금까지 풀어 시험이 실패한다. [클립보드 번호](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getclipboardsequencenumber)는 지연 렌더링 때도 바뀔 수 있어 다시 연 뒤 소유자를 확인한다.
+- `GetWindowSubclass`를 쓰던 시도는 공용 컨트롤 5.82 환경에서 실행 파일이 로드되지 않아 폐기했다. 최종판은 배치 정리와 오버레이에 별도 식별자를 쓴다. `dumpbin /imports`로 라이브러리 시험과 통합 시험 실행 파일 모두 해당 함수에 의존하지 않음을 확인했다. 두 실행 파일에서 창 시험 21건과 7건을 다시 통과했다.
 
 ## 확인 범위
 
 - 시험이 직접 다루지 않은 분기는 코드에서 소유자, 호출자, 입력 길이와 해제 순서를 확인했다. 실패를 반환할 수 있는 OS 정리 호출의 성공까지 보장할 수는 없다. TLC는 저장소에 있는 상태 모델의 범위에서만 동작 순서를 검사한다.
 - `ffi_callback`은 콜백 본문과 패닉 값의 소멸을 각각 보호한다. 소멸 중 또 패닉을 일으키면 두 번째 패닉 값은 해제하지 않는다. 프로세스 중단이나 잘못된 네이티브 포인터를 복구하지는 못한다.
 - [미검증] 사용자 클립보드를 교체하는 시험 7건은 실행하지 않았다. 격리 스테이션 생성이 거부돼 셸 복사·붙여넣기 시험은 본문에 진입하지 못했다. 시험 도구는 이 조기 반환도 성공으로 집계한다.
-- [미검증] OCR 언어 전환 시험에서 한 번 빈 문자열이 나왔다. 같은 OCR 시험 묶음을 추가로 64번 실행했을 때는 재현되지 않아 원인을 확정하지 못했다.
+- [미검증] OCR 언어 전환 시험에서 한 번 빈 문자열이 나왔다. 같은 묶음을 64회 재실행해도 재현되지 않았다. 이후 시험 이미지가 단색이면 OCR 호출 전에 실패하도록 바꾸고, 언어와 입력 문구를 실패 메시지에 추가했다. 12건씩 1스레드와 8스레드로 번갈아 64회 실행해 통과했다. 최초 실패 원인은 확정하지 못했다.
 - [미검증] Linux 대상은 전체 빌드 대상의 컴파일 검사와 Clippy까지 통과했다. 이 환경에서 Linux 바이너리는 실행하지 않았다.
 
 ## 창과 트레이
@@ -30,7 +33,7 @@
 | 파일 | 기준 줄 | 확인한 조건과 결과 |
 |---|---|---|
 | [src/window.rs](src/window.rs) | 81 | 스타일의 이전 값 0과 실패를 구분한다. 소유 스레드가 다르면 첫 스타일 변경 전에 거절한다. |
-| [src/window.rs](src/window.rs) | 93, 108, 111, 116 | 오버레이만 마우스 활성화를 차단한다. `WM_NCDESTROY`가 아래 프로시저에서 배치를 다시 요청해도 배치와 표시 기록을 남기지 않는다. `forget`은 스레드 로컬 저장소가 이미 해제된 경우에도 패닉을 내지 않는다. |
+| [src/window.rs](src/window.rs) | 93, 108, 111, 116 | 오버레이만 마우스 활성화를 차단한다. `WM_NCDESTROY`를 처리하는 다른 프로시저가 배치를 다시 요청해도 배치와 표시 기록을 남기지 않는다. `forget`은 스레드 로컬 저장소가 이미 해제된 경우에도 패닉을 내지 않는다. |
 | [src/window.rs](src/window.rs) | 132, 147, 154, 159, 173 | 설정 창의 입력기 콜백은 조합을 마친 뒤 받은 메시지를 그대로 전달한다. 유효한 입력기 문맥에만 조합 완료를 요청한 뒤 `ImmReleaseContext`를 호출한다. |
 | [src/window.rs](src/window.rs) | 189, 228, 255 | `adopt`와 `set_mode`는 소유 스레드에서만 스타일을 바꾼다. DWM 속성 크기는 지역 변수와 일치한다. 장식 설정에 실패해도 활성화 방지를 유지한다. |
 | [src/window.rs](src/window.rs) | 297, 325, 361, 363, 429 | 배치는 적용 직전에도 취소할 수 있다. 크기가 `i32` 범위를 넘으면 거절한다. `ShowWindow`의 이전 가시성과 `SetWindowPos`의 성공 여부를 구별한다. |
@@ -142,8 +145,117 @@
 | [src/keys.rs](src/keys.rs) | 80, 95, 125, 134, 147, 150 | 이름 조회는 키 색인, 반환 길이, UTF-16 종단과 대리 쌍을 확인한다. 시스템 시각은 값으로 받고 마지막 입력 시각은 초기화한 구조체에 받는다. |
 | [src/dpi.rs](src/dpi.rs) | 14, 21 | 호출 스레드에서 재정의한 DPI와 프로세스 기본값을 구별한다. 새 스레드에서 기본값을 확인하고 성공만 기억한다. 별도 시험 프로세스로 검증했다. |
 | [src/mouse_pos.rs](src/mouse_pos.rs) | 11, 25 | 커서 API가 실패하면 일부만 쓴 좌표도 버린다. 주 버튼 교환과 상위 비트 판정을 대역으로 확인했다. |
-| [src/fonts.rs](src/fonts.rs) | 31 | DirectWrite 인터페이스는 COM 참조가 소유한다. 입력 이름의 널과 출력 길이, 종단, 잘못된 UTF-16을 검사한다. 실제 설치 글꼴과 실패 대역을 함께 썼다. |
+| [src/fonts.rs](src/fonts.rs) | 31 | DirectWrite 인터페이스는 COM 참조가 소유한다. [문자열 길이](https://learn.microsoft.com/en-us/windows/win32/api/dwrite/nf-dwrite-idwritelocalizedstrings-getstringlength)에 종단 한 칸을 더한다. 앱은 이름당 UTF-16 65,535단위로 제한한다. 마지막 칸의 초기값을 0과 다르게 두고 누락된 종단을 검출했다. |
 | [src/console.rs](src/console.rs) | 6 | 부모 콘솔에 연결한 뒤 별도 핸들을 받지 않는다. 다시 연결하려다 실패해도 이미 연결된 콘솔 상태가 유지되는지 별도 프로세스에서 확인했다. |
+
+## 수정 후 위치와 검사 결과
+
+최종 Rust 변경은 `0d329620`이다. Rust 파일 60개 중 39개에 `unsafe`가 333곳 있다. 이 중 `src`에 269곳, 예제와 통합 시험에 64곳이다. 줄 번호는 해당 커밋 기준이다.
+
+<details>
+<summary>수정 후 파일별 줄 번호</summary>
+
+| 개수 | 파일 | 수정 후 줄 |
+|---:|---|---|
+| 2 | [examples/ocr_eval.rs](examples/ocr_eval.rs) | 71, 85 |
+| 6 | [src/capture/hdr.rs](src/capture/hdr.rs) | 17, 24, 29, 33, 41, 47 |
+| 1 | [src/capture/mod.rs](src/capture/mod.rs) | 64 |
+| 16 | [src/capture/wgc.rs](src/capture/wgc.rs) | 137, 305, 323, 342, 474, 477, 498, 510, 539, 556, 565, 597, 611, 617, 634, 640 |
+| 3 | [src/clipboard/mod.rs](src/clipboard/mod.rs) | 76, 160, 193 |
+| 7 | [src/clipboard/snapshot.rs](src/clipboard/snapshot.rs) | 131, 259, 264, 387, 469, 545, 578 |
+| 2 | [src/clipboard/transaction.rs](src/clipboard/transaction.rs) | 106, 261 |
+| 30 | [src/clipboard/win32.rs](src/clipboard/win32.rs) | 32, 34, 65, 94, 121, 131, 149, 159, 170, 175, 188, 191, 199, 249, 251, 255, 260, 292, 312, 322, 355, 380, 413, 435, 438, 457, 472, 480, 515, 527 |
+| 1 | [src/console.rs](src/console.rs) | 6 |
+| 6 | [src/diag.rs](src/diag.rs) | 41, 46, 52, 58, 68, 131 |
+| 3 | [src/dpi.rs](src/dpi.rs) | 33, 43, 49 |
+| 5 | [src/elevation.rs](src/elevation.rs) | 17, 28, 41, 43, 47 |
+| 2 | [src/file_id.rs](src/file_id.rs) | 24, 37 |
+| 1 | [src/fonts.rs](src/fonts.rs) | 32 |
+| 19 | [src/game.rs](src/game.rs) | 45, 89, 91, 97, 104, 137, 139, 143, 172, 175, 190, 203, 219, 232, 235, 248, 260, 267, 309 |
+| 1 | [src/hook/foreground.rs](src/hook/foreground.rs) | 104 |
+| 9 | [src/hook/keyboard.rs](src/hook/keyboard.rs) | 38, 83, 103, 110, 118, 133, 229, 574, 582 |
+| 6 | [src/hook/mouse.rs](src/hook/mouse.rs) | 57, 62, 62, 89, 93, 100 |
+| 9 | [src/hook/tests.rs](src/hook/tests.rs) | 2377, 2417, 2423, 2674, 3575, 3745, 3867, 5559, 5788 |
+| 17 | [src/hook/thread.rs](src/hook/thread.rs) | 97, 157, 161, 433, 461, 514, 519, 566, 590, 593, 604, 616, 655, 681, 831, 852, 854 |
+| 16 | [src/instance.rs](src/instance.rs) | 44, 57, 72, 81, 92, 106, 116, 125, 143, 293, 302, 310, 350, 394, 423, 455 |
+| 6 | [src/keys.rs](src/keys.rs) | 80, 95, 128, 145, 158, 161 |
+| 1 | [src/log_reader.rs](src/log_reader.rs) | 379 |
+| 2 | [src/mouse_pos.rs](src/mouse_pos.rs) | 14, 32 |
+| 1 | [src/ocr.rs](src/ocr.rs) | 258 |
+| 9 | [src/process.rs](src/process.rs) | 28, 35, 37, 51, 57, 77, 85, 94, 121 |
+| 4 | [src/send.rs](src/send.rs) | 78, 165, 330, 445 |
+| 1 | [src/send_tests.rs](src/send_tests.rs) | 60 |
+| 26 | [src/tray.rs](src/tray.rs) | 24, 40, 48, 70, 92, 100, 108, 115, 125, 142, 150, 212, 232, 286, 314, 335, 364, 372, 411, 436, 481, 496, 525, 550, 565, 588 |
+| 55 | [src/window.rs](src/window.rs) | 77, 82, 90, 102, 116, 131, 137, 144, 156, 171, 178, 183, 197, 222, 253, 339, 376, 408, 410, 476, 516, 536, 551, 560, 568, 576, 585, 601, 612, 625, 645, 670, 677, 679, 698, 711, 713, 723, 735, 747, 773, 782, 837, 891, 929, 941, 953, 1088, 1206, 1219, 1241, 1244, 1248, 1326, 1343 |
+| 4 | [src/winrt.rs](src/winrt.rs) | 18, 26, 35, 38 |
+| 13 | [tests/capture.rs](tests/capture.rs) | 33, 36, 69, 71, 95, 105, 108, 128, 144, 156, 190, 285, 295 |
+| 25 | [tests/clipboard.rs](tests/clipboard.rs) | 55, 90, 105, 135, 146, 160, 177, 183, 248, 255, 266, 270, 273, 282, 302, 507, 601, 624, 638, 641, 665, 754, 776, 797, 842 |
+| 11 | [tests/clipboard_shell.rs](tests/clipboard_shell.rs) | 36, 51, 63, 72, 110, 126, 169, 177, 204, 230, 240 |
+| 1 | [tests/console.rs](tests/console.rs) | 9 |
+| 3 | [tests/dpi.rs](tests/dpi.rs) | 14, 23, 29 |
+| 1 | [tests/resource_lifetime.rs](tests/resource_lifetime.rs) | 13 |
+| 2 | [tests/support/ocr_dib.rs](tests/support/ocr_dib.rs) | 18, 54 |
+| 6 | [tests/unit/window.rs](tests/unit/window.rs) | 18, 20, 34, 44, 53, 56 |
+
+</details>
+
+Windows에서 전체 대상 시험 527건이 성공으로 집계됐다. 셸 시험의 조기 반환 1건을 빼면 526건이다. 기본 실행에서 제외한 26건 중 라이브러리 9건, 훅 통합 4건과 캡처 6건은 대화형 데스크톱에서 별도로 통과했다. 나머지 7건은 사용자 클립보드를 덮어쓰므로 실행하지 않았다. 앱의 Windows 전체 대상도 컴파일 검사를 통과했다.
+
+아래 표의 수는 최종 TLC 실행에서 설정별로 방문한 서로 다른 상태 수다. 12개 설정이 모두 통과했고 남은 대기 상태는 0개였다.
+
+| 표기 | 스킬 | 기본 설정 | Flow 설정 |
+|---|---|---:|---:|
+| 창 | `overlay-pipeline` | 362 | 240 |
+| 클립보드 | `clipboard-transactions` | 183,603 | 2,467 |
+| 훅 | `verify-win32-hook-capture` | 24,123 | 71 |
+| 메뉴 | `verify-omni-menu-paste` | 5,153 | 10 |
+| 휠 | `wheel-paste-acquire` | 158,523 | 212 |
+| 시작 | `startup-datapack` | 9,432 | 없음 |
+| 로그 | `log-campaign-map` | 1,585 | 없음 |
+
+<details>
+<summary>커밋별 검사 결과 34건</summary>
+
+2026년 12월 29일 각 커밋 직전에 성공한 명령 출력을 대조했다. 모든 행에서 스테이징한 변경의 개인정보 검사, 전체 포맷 검사, 플랫폼 전체 대상 Clippy와 기본 시험이 통과했다. 시험 수는 기본 `cargo test -p exile-platform`의 성공·무시 집계다. 별도 실행한 예제와 데스크톱 시험은 제외했다. 셸 시험의 조기 반환도 성공 집계에 들어간다. 키 이름 커밋은 검사 결과의 일부가 잘려 종료 상태만 기록했다. 원본 명령 출력은 저장소에 포함하지 않았다.
+
+| 커밋 | 완료 시각 UTC | 성공 | 무시 | 통과한 TLC 모델 |
+|---|---|---:|---:|---|
+| `ae0ae604` | 13:24:31 | 447 | 19 | 창 |
+| `4278cc08` | 13:31:40 | 454 | 19 | 클립보드 |
+| `d0a12ea4` | 13:33:23 | 455 | 19 | 클립보드 |
+| `5f2f3dfc` | 13:36:41 | 459 | 19 | 창 |
+| `ddd120b7` | 13:43:33 | 464 | 19 | 훅, 메뉴, 휠 |
+| `1ed09ac1` | 13:46:14 | 470 | 19 | 훅 |
+| `e6c413a6` | 13:50:35 | 473 | 19 | 해당 없음 |
+| `6094db24` | 13:52:21 | 475 | 19 | 훅 |
+| `72e44cf1` | 13:56:05 | 479 | 19 | 시작 |
+| `a3e24c7a` | 13:58:42 | 483 | 20 | 창 |
+| `5298d40b` | 14:02:42 | 485 | 20 | 시작 |
+| `74043800` | 14:04:41 | 488 | 20 | 클립보드 |
+| `933e3d36` | 14:05:53 | 492 | 20 | 해당 없음 |
+| `b255b4b9` | 14:07:08 | 통과 | 출력 일부 생략 | 해당 없음 |
+| `0fe7b2b9` | 14:08:18 | 496 | 20 | 해당 없음 |
+| `4cd1815b` | 14:12:01 | 498 | 20 | 해당 없음 |
+| `81b4e1a4` | 14:13:14 | 501 | 20 | 해당 없음 |
+| `8d2c626c` | 14:14:18 | 503 | 20 | 해당 없음 |
+| `ef1701e0` | 14:15:46 | 505 | 20 | 해당 없음 |
+| `17d803bc` | 14:16:42 | 506 | 20 | 해당 없음 |
+| `98f44724` | 14:20:30 | 509 | 20 | 로그 |
+| `820b0423` | 14:25:29 | 509 | 23 | 훅, 메뉴, 휠 |
+| `253855b4` | 14:27:05 | 511 | 23 | 창 |
+| `f1f176e8` | 14:31:54 | 517 | 23 | 클립보드, 훅, 메뉴, 휠 |
+| `8c7375f6` | 14:36:39 | 518 | 24 | 클립보드 |
+| `3d077b7a` | 14:39:24 | 518 | 25 | 창, 클립보드, 훅, 메뉴, 휠 |
+| `fd22ce9f` | 14:41:38 | 519 | 25 | 시작 |
+| `1d725e61` | 14:46:57 | 521 | 25 | 창 |
+| `6eea8602` | 14:51:02 | 522 | 25 | 창 |
+| `dda6ab9f` | 14:54:55 | 522 | 25 | 해당 없음 |
+| `47da50d0` | 15:00:36 | 522 | 26 | 클립보드 |
+| `d26e9666` | 15:02:51 | 523 | 26 | 클립보드 |
+| `cf160bb2` | 15:03:46 | 524 | 26 | 해당 없음 |
+| `0d329620` | 15:07:46 | 525 | 26 | 해당 없음 |
+
+</details>
 
 ## 재검사
 
@@ -157,9 +269,13 @@ python .github/scripts/check_privacy.py --staged
 cargo fmt --all --check
 cargo clippy -p exile-platform --all-targets -- -D warnings
 cargo test -p exile-platform
+cargo test -p exile-platform --all-targets
+cargo test -p exile-platform --test clipboard_shell -- --nocapture
 cargo test -p exile-platform --example ocr_eval -- --test-threads=1
+cargo check --locked -p exile-app --all-targets --offline
 cargo check -p exile-platform --all-targets --target x86_64-unknown-linux-gnu
 cargo clippy -p exile-platform --all-targets --target x86_64-unknown-linux-gnu -- -D warnings
+python .github/scripts/check_privacy.py --base 689086c292740a6677693af2b94064757828a339
 ```
 
 아래 시험은 대화형 Windows 데스크톱에서 실행한다. 시험용 창과 알림 영역 아이콘이 잠시 표시될 수 있다. 실제 클립보드에 쓰는 `tests/clipboard.rs`의 무시된 시험은 이 명령에 포함하지 않았다.
