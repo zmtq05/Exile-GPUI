@@ -73,3 +73,14 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 # 테스트 전용 자료로 생성된 변이가 없다.
 2026-12-29T14:52:10Z	crates/datapack-build/src/wiki/tests.rs	0	0	0	0	0	0	43cf226b7d00
 # 테스트 전용 모듈로 생성된 변이가 없다.
+2026-12-29T15:03:51Z	crates/datapack-build/src/wiki/cargo.rs	27	23	3	1	1	0	f47f2b9461be
+# REAL_GAP L11,21 [2] 기본 한도에서는 2 MiB가 넘는 유효한 페이지도 수신해 상인 보상으로 배포해야 한다.
+# EQUIVALENT L71 [1] 접속 불가의 표시 문구만 달라진다. 오류 유형과 종료 코드는 같다.
+# total 27 → 27, UNVIABLE 3 → 3, TIMEOUT 0 → 0
+2026-12-29T15:03:51Z	crates/datapack-build/src/wiki/mapping.rs	46	43	6	0	0	0	f47f2b9461be
+# REAL_GAP L42,43,46 [4] 직업 코드가 비어 있으면 All 단독 표기와 일곱 직업 전체를 허용한다. 일부 직업이나 모르는 이름을 섞은 표기는 거부한다.
+# REAL_GAP L144 [1] 메타데이터 ID가 이름표와 젬 표에 모두 있어야 판매 목록에 실린다.
+# REAL_GAP L172 [1] 퀘스트 전체를 제외해도 다른 퀘스트의 같은 젬은 유지해야 한다.
+# total 46 → 46, UNVIABLE 3 → 3, TIMEOUT 0 → 0
+2026-12-29T15:03:51Z	crates/datapack-build/src/wiki/mod.rs	29	27	0	0	0	0	f47f2b9461be
+# total 29 → 29, UNVIABLE 2 → 2, TIMEOUT 0 → 0
