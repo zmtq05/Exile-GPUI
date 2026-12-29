@@ -10,6 +10,7 @@ mod item_menu;
 mod layouts;
 mod map_events;
 mod map_tracker;
+mod notepad;
 mod permanent_bonuses;
 mod progress;
 mod settings;
