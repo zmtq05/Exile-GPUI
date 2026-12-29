@@ -245,14 +245,14 @@ mod tests {
     use std::time::Duration;
     use windows::Win32::{Foundation::RECT, Graphics::Gdi::*};
 
-    fn render(text: &str) -> Image {
+    fn render(sample: &str) -> Image {
         let mut rect = RECT {
             left: 20,
             top: 10,
             right: 800,
             bottom: 100,
         };
-        let mut text: Vec<_> = text.encode_utf16().collect();
+        let mut text: Vec<_> = sample.encode_utf16().collect();
         let bytes = ocr_dib::draw(800, 100, "Malgun Gothic", 56, |dc| {
             // SAFETY: 선택된 DIB와 글꼴은 이 호출 동안 유효하고 텍스트와 좌표는 지역 변수다.
             unsafe {
@@ -260,7 +260,18 @@ mod tests {
                 assert!(DrawTextW(dc, &mut text, &mut rect, DT_SINGLELINE | DT_VCENTER) > 0);
             }
         });
+        let pixels = bytes.as_chunks::<4>().0;
+        assert!(
+            pixels.iter().any(|p| p[..3] != pixels[0][..3]),
+            "GDI 시험 이미지에 글자가 없습니다. 입력 {sample:?}"
+        );
         Image::new(800, 100, bytes).unwrap()
+    }
+
+    #[test]
+    #[should_panic(expected = "GDI 시험 이미지에 글자가 없습니다")]
+    fn a_blank_dib_is_rejected_before_starting_ocr() {
+        render("   ");
     }
 
     fn has_english(languages: &[String]) -> bool {
@@ -403,7 +414,7 @@ mod tests {
             };
             let first = cache
                 .with_engine(lang, |engine| {
-                    assert_eq!(engine.recognize(&image)?, fresh);
+                    assert_eq!(engine.recognize(&image)?, fresh, "{lang:?} {sample:?}");
                     Ok(engine.identity())
                 })
                 .unwrap();
@@ -414,10 +425,10 @@ mod tests {
                 })
                 .unwrap();
             assert_eq!(cache.cached_language(), Some(lang));
-            assert_eq!(reused, fresh);
+            assert_eq!(reused, fresh, "{lang:?} {sample:?}");
             assert!(
                 reused.replace(' ', "").contains(&sample.replace(' ', "")),
-                "{reused}"
+                "언어 {lang:?}, 입력 {sample:?}, 인식 결과 {reused:?}"
             );
         }
     }
