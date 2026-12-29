@@ -48,8 +48,9 @@ async function lockDirectory(root: string, name: string): Promise<() => Promise<
 
 async function claimExclusiveMarker(root: string, prefix: string, ownMarker: string): Promise<void> {
   await writeFile(path.join(root, ownMarker), "", { flag: "wx" });
-  for (const name of await readdir(root)) {
-    if (name === ownMarker || !name.startsWith(prefix)) continue;
+  for (const entry of await readdir(root, { withFileTypes: true })) {
+    const { name } = entry;
+    if (!entry.isFile() || name === ownMarker || !name.startsWith(prefix)) continue;
     const exited = ownerExited(name.slice(prefix.length));
     if (exited === undefined) continue;
     if (!exited) throw new Error(`다른 추출 작업이 진행 중입니다: ${name}`);

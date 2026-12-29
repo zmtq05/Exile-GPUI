@@ -81,6 +81,32 @@ test("the fallback directory lock drops dead owners, excludes live owners and ke
   assert.equal(await readFile(path.join(target, "sheet"), "utf8"), "new");
 });
 
+test("a fallback lock requires a regular file and a PID that Node can query", async t => {
+  const root = await fixture(t);
+  const target = path.join(root, "icons");
+  const other = path.join(root, `.icons.lock-4294967296-${randomUUID()}`);
+  const directory = path.join(root, `.icons.lock-2147483647-${randomUUID()}`);
+  await writeFile(other, "keep");
+  await mkdir(directory);
+  await writeFile(path.join(directory, "notes"), "keep");
+  simulatePlatform(t, "darwin");
+  await publishDirectory(target, async dir => writeFile(path.join(dir, "sheet"), "complete"));
+  assert.equal(await readFile(path.join(target, "sheet"), "utf8"), "complete");
+  assert.equal(await readFile(other, "utf8"), "keep");
+  assert.equal(await readFile(path.join(directory, "notes"), "utf8"), "keep");
+});
+
+test("permission denied when probing another owner does not make its lock stale", async t => {
+  const root = await fixture(t);
+  const owner = `.icons.lock-123-${randomUUID()}`;
+  await writeFile(path.join(root, owner), "");
+  simulatePlatform(t, "darwin");
+  const probe = t.mock.method(process, "kill", () => { throw Object.assign(new Error("denied"), { code: "EPERM" }); });
+  await assert.rejects(publishDirectory(path.join(root, "icons"), async () => assert.fail()), /진행 중/);
+  assert.deepEqual(probe.mock.calls.map(call => call.arguments), [[123, 0]]);
+  assert.deepEqual(await readdir(root), [owner]);
+});
+
 test("replacement stays invisible until the last chunk and preserves a concurrent writer's temp", async (t) => {
   const root = await fixture(t);
   const target = path.join(root, "pin.json");
@@ -260,6 +286,19 @@ test("a legacy first install interrupted before metadata is not exposed after a 
   await atomicWriteFile(path.join(target, "table"), "unpublished");
   await assert.rejects(publishDirectory(target, async () => { throw new Error("offline"); }), /offline/);
   assert.deepEqual(await readdir(root), []);
+});
+
+test("legacy recovery restores the previous tables if metadata was still pending", async t => {
+  const root = await fixture(t);
+  const target = path.join(root, "tables");
+  await atomicWriteFile(path.join(root, meta.name), "old metadata");
+  await atomicWriteFile(path.join(root, ".tables-aB1234-previous", "table"), "old");
+  await atomicWriteFile(path.join(root, ".tables-aB1234", meta.name), "pending");
+  await atomicWriteFile(path.join(target, "table"), "unpublished");
+  await assert.rejects(publishDirectory(target, async () => { throw new Error("offline"); }), /offline/);
+  assert.equal(await readFile(path.join(target, "table"), "utf8"), "old");
+  assert.equal(await readFile(path.join(root, meta.name), "utf8"), "old metadata");
+  assert.deepEqual((await readdir(root)).sort(), [meta.name, "tables"]);
 });
 
 test("a metadata rename failure rolls back the installed tables", async (t) => {

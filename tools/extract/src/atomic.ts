@@ -22,8 +22,10 @@ export function isMissing(error: unknown): boolean {
 export function ownerExited(suffix: string): boolean | undefined {
   const match = /^([1-9]\d*)-[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/.exec(suffix);
   if (!match) return undefined;
+  const pid = Number(match[1]);
+  if (pid > 0x7fffffff) return undefined;
   try {
-    process.kill(Number(match[1]), 0);
+    process.kill(pid, 0);
     return false;
   } catch (error) {
     return error instanceof Error && "code" in error && error.code === "ESRCH";
