@@ -299,3 +299,78 @@ fn repeated_edits_use_the_last_value_for_both_existing_and_missing_keys() {
         );
     }
 }
+
+#[test]
+fn stash_font_size_accepts_inheritance_and_explicit_boundary_sizes() {
+    let read = |size| {
+        Settings::parse(
+            Path::new("settings.toml"),
+            &format!("[stash_ninja]\nfont_size = {size}\n"),
+        )
+    };
+
+    for size in [0, 8, 48] {
+        assert_eq!(read(size).unwrap().stash_ninja.font_size, size);
+    }
+    for invalid in [7, 49] {
+        assert!(read(invalid).is_err());
+    }
+}
+
+#[test]
+fn tree_shortcuts_have_distinct_localized_labels_in_conflict_reports() {
+    use exile_core::{game::Game, settings::binding_label};
+    use std::collections::HashSet;
+
+    let mut labels = HashSet::new();
+    for binding in [
+        "tree_q",
+        "tree_e",
+        "tree_w",
+        "tree_1",
+        "tree_2",
+        "tree_3",
+        "tree_4",
+        "tree_esc",
+        "tree_lalt",
+        "tree_ralt",
+    ] {
+        let label = binding_label(binding, Game::Poe1);
+        assert!(label.contains("트리"), "{binding} → {label}");
+        assert!(labels.insert(label), "{binding} → {label}");
+    }
+}
+
+#[test]
+fn the_tenth_command_in_a_chat_group_is_rejected_when_validating_edits() {
+    use exile_core::input::ResolvedKey;
+
+    let base = Settings::default();
+    let mut pending = base.clone();
+    let validate = |settings: &Settings| {
+        settings.validate_edits_for_game(
+            &base,
+            base.game,
+            Some(SettingKey::ChatMacroGroups),
+            |hotkey| {
+                let vk = hotkey.key.virtual_key().unwrap();
+                Ok(ResolvedKey {
+                    vk,
+                    scan: vk,
+                    extended: false,
+                    modifiers: hotkey.modifiers.0,
+                })
+            },
+        )
+    };
+    pending.chat_macros.groups[0].commands = (1..=9).map(|i| format!("/test {i}")).collect();
+    assert!(validate(&pending).is_empty());
+
+    pending.chat_macros.groups[0]
+        .commands
+        .push("/test 10".into());
+    let errors = validate(&pending);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].key, Some(SettingKey::ChatMacroGroups));
+    assert!(!errors[0].warning);
+}
