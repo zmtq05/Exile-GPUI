@@ -40,8 +40,8 @@ def invalid_number(token):
 
 
 def response_object(body: str) -> dict:
-    if not isinstance(body, str):
-        raise ValueError("응답 본문은 문자열이어야 합니다")
+    if not isinstance(body, str) or SURROGATE.search(body):
+        raise ValueError("응답 본문은 UTF-8 문자열이어야 합니다")
     try:
         data = json.loads(body, parse_int=float, parse_constant=invalid_number, object_pairs_hook=unique_fields)
     except RecursionError as error:
@@ -70,15 +70,24 @@ def check_number(value, *, signed=False) -> None:
         raise ValueError("잘못된 시세 값")
 
 
-def check_overview(body: str) -> None:
+def check_overview(body: str, game: str | None = None) -> None:
     data = response_object(body)
     core = data.get("core")
     if not isinstance(core, dict) or not has_text(core.get("primary")) or not isinstance(core.get("rates", {}), dict):
         raise ValueError("잘못된 기준 화폐")
-    for unit, rate in core.get("rates", {}).items():
+    rates = core.get("rates", {})
+    for unit, rate in rates.items():
         if not has_text(unit):
             raise ValueError("잘못된 환율 단위")
         check_number(rate)
+    # parse_overview는 PoE1에서 엑잘을 표시하지 않는다. 가장 작은 환율로도
+    # 오버플로하면 변환 가능한 표시 단위가 하나도 없다.
+    units = ("chaos", "divine") if game == "poe1" else ("chaos", "divine", "exalted")
+    factor = 1
+    if core["primary"] not in units:
+        factor = min((rates[u] for u in units if rates.get(u, 0) > 0), default=0)
+        if not factor:
+            raise ValueError("표시할 수 있는 환율 단위가 없습니다")
     items = data.get("items", [])
     if not isinstance(items, list):
         raise ValueError("잘못된 아이템 목록")
@@ -99,6 +108,8 @@ def check_overview(body: str) -> None:
             raise ValueError("잘못된 시세 식별자")
         line_ids.add(line["id"])
         check_number(line.get("primaryValue"))
+        if not math.isfinite(line["primaryValue"] * factor):
+            raise ValueError("환산 가능한 시세 값이 없습니다")
         sparkline = line.get("sparkline")
         if sparkline is None:
             continue
@@ -123,11 +134,23 @@ def check_size(game: str, size: int) -> None:
         raise ValueError(f"{game}: 미러 파일은 16 MiB 미만이어야 합니다 ({size}바이트)")
 
 
+def check_entry(game: str, entry: dict) -> None:
+    if not isinstance(entry, dict) or not valid_timestamp(entry.get("fetched_at")):
+        raise ValueError(f"{game}: 잘못된 시세 수집 시각")
+    check_overview(entry.get("body"), game)
+
+
 def check_groups(game: str, leagues: dict) -> None:
+    """배포 단계에서 갱신 없이 복사한 이전 파일도 같은 기준으로 검사한다."""
     if not isinstance(leagues, dict) or not leagues or not all(
         has_text(name) and isinstance(entries, dict) and entries for name, entries in leagues.items()
     ):
         raise ValueError(f"{game}: 빈 시세 묶음")
+    for entries in leagues.values():
+        for kind, entry in entries.items():
+            if not has_text(kind):
+                raise ValueError(f"{game}: 잘못된 시세 종류")
+            check_entry(game, entry)
 
 
 def build_game(game: str, fetcher: Callable[[str], str], *, previous=None, max_leagues=4):
@@ -170,15 +193,13 @@ def build_game(game: str, fetcher: Callable[[str], str], *, previous=None, max_l
             query = urlencode({"league": name, "type": kind})
             try:
                 body = fetcher(f"{base}/economy/exchange/current/overview?{query}")
-                check_overview(body)
+                check_overview(body, game)
                 entries[kind] = {"fetched_at": int(time.time()), "body": body}
             except (OSError, HTTPException, ValueError, KeyError, TypeError) as error:
                 print(f"{game} {name} {kind}: {error}")
                 entry = old.get(kind) if isinstance(old, dict) else None
-                if not isinstance(entry, dict) or not valid_timestamp(entry.get("fetched_at")):
-                    continue
                 try:
-                    check_overview(entry.get("body"))
+                    check_entry(game, entry)
                 except ValueError:
                     continue
                 entries[kind] = {"body": entry["body"], "fetched_at": entry["fetched_at"]}
@@ -187,7 +208,8 @@ def build_game(game: str, fetcher: Callable[[str], str], *, previous=None, max_l
         if entries:
             leagues[name] = entries
 
-    check_groups(game, leagues)
+    if not leagues:
+        raise ValueError(f"{game}: 빈 시세 묶음")
     return {
         "format_version": 1,
         "game": game,

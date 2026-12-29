@@ -85,6 +85,32 @@ class MirrorTests(unittest.TestCase):
             body["lines"] = [{"id": "exalted", "primaryValue": 0, "sparkline": sparkline}]
             check_overview(json.dumps(body))
 
+    def test_quote_needs_a_unit_usable_by_that_game(self):
+        for game, primary, rates, usable in [
+            ("poe1", "exalted", {}, False), ("poe2", "exalted", {}, True),
+            ("poe1", "exalted", {"chaos": 4}, True), ("poe2", "other", {"exalted": 0.1}, True),
+            ("poe1", "other", {"divine": 0, "exalted": 1}, False),
+            ("poe2", "other", {"chaos": 1e308}, False),
+            ("poe2", "other", {"chaos": 1e308, "divine": 1}, True),
+        ]:
+            body = json.dumps(json.loads(BODY) | {"core": {"primary": primary, "rates": rates}})
+            with self.subTest(game=game, primary=primary, rates=rates):
+                prior = build_game(game, fetch)
+                prices = build_game(game, lambda url: body if url.endswith("type=Currency") else fetch(url),
+                                    previous=prior)
+                self.assertEqual(prices["leagues"]["A & B"]["Currency"]["body"], body if usable else BODY)
+
+    def test_invalid_utf8_in_unread_fields_only_discards_the_affected_entry(self):
+        prior = build_game("poe1", fetch)
+        prior["leagues"]["A & B"]["Oil"]["body"] = BODY[:-1] + ',"extra":"\ud800"}'
+        prior = json.loads(json.dumps(prior))
+        result = build_game("poe1", lambda u: "{}" if u.endswith("type=Oil") else fetch(u), previous=prior)
+        self.assertNotIn("Oil", result["leagues"]["A & B"])
+        self.assertEqual(result["leagues"]["A & B"]["Currency"]["body"], BODY)
+        bad_index = INDEX[:-1] + ',"extra":"\udfff"}'
+        recovered = build_game("poe1", lambda u: bad_index if u.endswith("/index-state") else BODY, previous=prior)
+        self.assertEqual(recovered["index_state"], INDEX)
+
     def test_timestamp_and_format_are_unsigned_integers(self):
         for bad in [-1, 2**64, True, 1.0, "1", None]:
             self.assertFalse(valid_timestamp(bad))
@@ -114,6 +140,16 @@ class MirrorTests(unittest.TestCase):
         for game, limit in [("bad", 1), ("poe1", 0), ("poe2", -1), ("poe1", True)]:
             with self.subTest(game=game, limit=limit), self.assertRaises(ValueError):
                 build_game(game, lambda url: self.fail(url), max_leagues=limit)
+
+    def test_preserved_snapshots_are_checked_down_to_each_body_and_timestamp(self):
+        entry = {"body": BODY, "fetched_at": 1}
+        check_groups("poe1", {"A & B": {"Oil": entry}})
+        for kind, invalid in [
+            (" ", entry), ("Oil", None), ("Oil", {}), ("Oil", entry | {"fetched_at": True}),
+            ("Oil", entry | {"body": "{}"}), ("Oil", entry | {"body": BODY.replace("chaos", "exalted")}),
+        ]:
+            with self.subTest(kind=kind, invalid=invalid), self.assertRaises(ValueError):
+                check_groups("poe1", {"A & B": {"Currency": entry, kind: invalid}})
 
     def test_rejects_game_without_any_prices(self):
         def unavailable(url):
