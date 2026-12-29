@@ -266,3 +266,25 @@ test("stat descriptions preserve UTF-16 text and reject empty or partial input",
     await assert.rejects(extractStatDescriptions("poe1", root, async () => invalid), /Metadata\/StatDescriptions/);
   }
 });
+
+test("stat descriptions use bounded decoding and roll back invalid UTF-16 in the last chunk", async t => {
+  const root = await fixture(t);
+  const chunk = 1024 * 1024;
+  const text = " ".repeat(chunk / 2 - 2) + "🧪" + "한".repeat(chunk / 2 - 1) + "\r\n본문\uFEFF끝";
+  // The first chunk ends between a surrogate pair, after a BOM and leading whitespace.
+  const bytes = Buffer.from("\uFEFF" + text, "utf16le");
+  const decode = t.mock.method(TextDecoder.prototype, "decode");
+  await extractStatDescriptions("poe1", root, async () => bytes);
+  assert.ok(decode.mock.calls.every(call => (call.arguments[0]?.byteLength ?? 0) <= chunk));
+  const dir = path.join(root, "StatDescriptions");
+  const target = path.join(dir, STAT_DESCRIPTIONS[0] + ".csd");
+  assert.equal(await readFile(target, "utf8"), text);
+  for (const invalid of [
+    Buffer.concat([bytes, Buffer.of(0x41)]), Buffer.concat([bytes, Buffer.of(0, 0xd8)]),
+    Buffer.from(" ".repeat(chunk / 2 + 2), "utf16le"),
+  ]) {
+    await assert.rejects(extractStatDescriptions("poe1", root, async () => invalid), /Metadata\/StatDescriptions/);
+    assert.equal(await readFile(target, "utf8"), text);
+    assert.deepEqual((await readdir(dir)).sort(), STAT_DESCRIPTIONS.map(name => name + ".csd").sort());
+  }
+});

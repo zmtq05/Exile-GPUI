@@ -176,6 +176,28 @@ function checkPair(name: string, english: TableResult, korean: TableResult): voi
   }
 }
 
+async function* statText(file: Uint8Array, source: string) {
+  const chunk = 1024 * 1024;
+  const decoder = new TextDecoder("utf-16le", { fatal: true });
+  // UTF-16 단위당 UTF-8 최대 3바이트에 앞 조각에서 넘긴 상위 서로게이트 한 단위를 포함한다.
+  const buffer = Buffer.alloc(3 * (chunk / 2 + 1));
+  let nonempty = false;
+  for (let start = 0; start < file.length; start += chunk) {
+    const end = Math.min(start + chunk, file.length);
+    let text: string;
+    try {
+      // 경계에 걸친 서로게이트 쌍은 다음 조각에서 완성하고, 마지막 조각에서 미완성 문자를 검사한다.
+      text = decoder.decode(file.subarray(start, end), { stream: end < file.length });
+    } catch (error) {
+      throw new Error(`${source}의 UTF-16 형식이 잘못됐다.`, { cause: error });
+    }
+    nonempty ||= /\S/.test(text);
+    // writeFile이 현재 조각을 다 쓴 뒤에만 다음 조각을 요청한다.
+    yield buffer.subarray(0, buffer.write(text));
+  }
+  if (!nonempty) throw new Error(`${source} 파일이 비어 있다.`);
+}
+
 export async function extractStatDescriptions(game: Game, staging: string, readGameFile: ReadGameFile): Promise<void> {
   const root = game === "poe1" ? "Metadata" : "Data";
   const outDir = path.join(staging, "StatDescriptions");
@@ -183,14 +205,7 @@ export async function extractStatDescriptions(game: Game, staging: string, readG
     const source = `${root}/StatDescriptions/${name}.csd`;
     const file = await readGameFile(source);
     if (!file) throw new Error(`${source} 파일이 색인에 없다.`);
-    let text: string;
-    try {
-      text = utf16.decode(file);
-    } catch (error) {
-      throw new Error(`${source}의 UTF-16 형식이 잘못됐다.`, { cause: error });
-    }
-    if (!text.trim()) throw new Error(`${source} 파일이 비어 있다.`);
-    await atomicWriteFile(path.join(outDir, `${name}.csd`), text);
+    await atomicWriteFile(path.join(outDir, `${name}.csd`), statText(file, source));
     console.log(`StatDescriptions/${name}: ${file.length}바이트`);
   }
 }
