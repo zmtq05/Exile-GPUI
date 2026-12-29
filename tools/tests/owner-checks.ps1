@@ -41,6 +41,28 @@ try {
     if ($session.Steps.Count -ne $items.Count -or ($session.Steps.Status -ne '미검증')) { throw '초기 판정' }
     Assert-Rejected { Set-CheckResult $session -1 '통과' }
     Assert-Rejected { Set-CheckResult $session 0 '실패' '  ' }
+    $locked = Open-CheckSession $root "$root/locked" 'abcdef01'
+    $handle = [IO.File]::Open($locked.ReportPath, 'Open', 'Read', 'None')
+    try {
+        Set-CheckResult $locked 0 '실패' '보고서 잠김'
+        $reopened = Open-CheckSession $root "$root/locked"
+        foreach ($view in $locked, $reopened) {
+            if (!$view.ReportWarning -or $view.Steps[0].Status -ne '실패' -or
+                $view.Steps[0].Note -cne '보고서 잠김') { throw '보고서 잠금 중 판정 복원 실패' }
+        }
+    } finally { $handle.Dispose() }
+    Write-CheckReport $locked
+    if ($locked.ReportWarning -or !(Get-Content -Raw -LiteralPath $locked.ReportPath).Contains('보고서 잠김')) {
+        throw '잠금 해제 후 보고서 갱신 실패'
+    }
+    $handle = [IO.File]::Open($locked.StatePath, 'Open', 'Read', 'Read')
+    try {
+        Assert-Rejected { Set-CheckResult $locked 0 '통과' }
+        $disk = Get-Content -Raw -LiteralPath $locked.StatePath | ConvertFrom-Json
+        if ($locked.Steps[0].Status -ne '실패' -or $disk.Steps[0].Status -ne '실패') {
+            throw '세션 저장 실패 후 판정 불일치'
+        }
+    } finally { $handle.Dispose() }
     foreach ($case in @(
         @(0,'건너뜀','미검증'), @(1,'통과','일부'), @(0,'통과','통과'), @(1,'실패','실패')
     )) {

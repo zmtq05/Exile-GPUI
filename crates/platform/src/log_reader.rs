@@ -708,6 +708,22 @@ mod tests {
     }
 
     #[test]
+    fn startup_keeps_the_latest_patch_while_finding_the_attached_clients_area() {
+        let other_pid = 2;
+        let history = format!(
+            "2026/01/02 03:04:00 1 a [INFO Client 1] Web root: https://example.invalid/patch/3.3\n\
+            {AREA}2026/01/02 03:04:06 1 a [INFO Client {other_pid}] Web root: https://example.invalid/patch/3.4\n"
+        );
+        assert_eq!(
+            initial_messages(&history, 1, None),
+            [
+                LogMessage::StartPatch(Some("3.4".into())),
+                LogMessage::InitialArea(AreaId("gate".into())),
+            ]
+        );
+    }
+
+    #[test]
     fn incomplete_startup_area_is_delivered_only_when_the_line_finishes() {
         let messages = initial_messages(AREA.trim_end(), 1, None);
         assert!(matches!(
