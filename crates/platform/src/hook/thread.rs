@@ -807,9 +807,7 @@ pub(super) fn on_timer(id: usize) {
             emit_deadlines(s, tick_ms());
             rearm_deadline(s);
         } else if id == s.watchdog_timer {
-            if s.win_event.is_invalid() {
-                watch_foreground(s, true);
-            }
+            watch_foreground(s, true);
             let now = tick_ms();
             if s.wheel.as_ref().is_some_and(|gate| gate.idle_expired(now)) {
                 end_mode(s, s.wheel_token);
