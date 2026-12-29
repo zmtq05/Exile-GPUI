@@ -142,9 +142,16 @@ export async function writeTable(
 ) {
   let count = 0;
   let missing = checks;
+  const keys: unknown[] = [];
   async function* json() {
     for (const rows of readTableBatches(game, table, bytes, source)) {
       if (missing.length) missing = missingKoreanChecks(rows, missing);
+      // Rust Pair::load와 load_words는 같은 위치의 Id와 고유 아이템의 원문을 대조한다.
+      if (table.name === "Words") {
+        for (const row of rows) keys.push(row.Wordlist === 6 ? row.Text : undefined);
+      } else if (Object.hasOwn(rows[0], "Id")) {
+        for (const row of rows) keys.push(row.Id);
+      }
       // 각 묶음의 여는 '['와 닫는 '\n]'만 떼어 한 배열로 잇는다. 기존 들여쓰기와 바이트를 유지한다.
       const body = JSON.stringify(rows, null, 2).slice(1, -2);
       yield Buffer.from((count ? "," : "[") + body);
@@ -153,7 +160,20 @@ export async function writeTable(
     yield Buffer.from(count ? "\n]" : "[]");
   }
   await atomicWriteFile(target, json());
-  return { count, missing };
+  return { count, missing, keys };
+}
+
+type TableResult = Awaited<ReturnType<typeof writeTable>>;
+
+function checkPair(name: string, english: TableResult, korean: TableResult): void {
+  if (english.count !== korean.count) {
+    throw new Error(`${name}: 영어 ${english.count}행과 한국어 ${korean.count}행의 수가 다릅니다.`);
+  }
+  const index = english.keys.findIndex((key, i) => key !== korean.keys[i]);
+  if (index !== -1) {
+    const field = name === "Words" ? "Wordlist 또는 원문 Text" : "Id";
+    throw new Error(`${name} 행 ${index}: 영어와 한국어 ${field} 값이 다릅니다.`);
+  }
 }
 
 export async function extractStatDescriptions(game: Game, staging: string, readGameFile: ReadGameFile): Promise<void> {
@@ -186,14 +206,14 @@ export async function extractTables(game: Game, staging: string, schema: SchemaF
   });
   const checks = KOREAN_CHECKS[game];
   let missing: readonly string[] = checks;
-  for (const language of LANGUAGES) {
-    const languageDir = language === "English" ? englishDir : `${englishDir}/${language}`;
-    const outDir = path.join(staging, language);
-    await mkdir(outDir, { recursive: true });
-    for (const table of tables) {
-      const name = table.name;
+  for (const language of LANGUAGES) await mkdir(path.join(staging, language), { recursive: true });
+  for (const table of tables) {
+    const name = table.name;
+    let english: TableResult | undefined;
+    for (const language of LANGUAGES) {
+      const languageDir = language === "English" ? englishDir : `${englishDir}/${language}`;
       const source = `${languageDir}/${name}.datc64`;
-      const target = path.join(outDir, `${name}.json`);
+      const target = path.join(staging, language, `${name}.json`);
       const file = await readGameFile(source);
       if (!file) {
         if (language === "English" || table.columns.some(c => c.localized)) throw new Error(`${source} 파일이 색인에 없다.`);
@@ -203,7 +223,12 @@ export async function extractTables(game: Game, staging: string, schema: SchemaF
         continue;
       }
       const result = await writeTable(game, table, file, source, target, language === "Korean" ? missing : []);
-      if (language === "Korean") missing = result.missing;
+      if (english) {
+        checkPair(name, english, result);
+        missing = result.missing;
+      } else {
+        english = result;
+      }
       console.log(`${language}/${name}: ${result.count}행`);
     }
   }

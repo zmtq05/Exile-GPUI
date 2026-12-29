@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { extractStatDescriptions, extractTables, readTableBatches, writeTable } from "./table_data.ts";
+import { publishDirectory } from "./publish.ts";
 import { KOREAN_CHECKS, POE1_COLUMNS, POE2_COLUMNS, STAT_DESCRIPTIONS, TABLES } from "./config.ts";
 import type { SchemaTable } from "./schema.ts";
 
@@ -177,8 +178,10 @@ for (const game of ["poe1", "poe2"] as const) {
       const i = tables.findIndex(t => t.name === path.basename(file, ".datc64"));
       const korean = file.includes("/Korean/");
       if (korean && i >= 3) return null;
-      const value = korean ? KOREAN_CHECKS[game][i] : "English";
-      return dat(1, Buffer.concat(tables[i].columns.map(() => u32(8, 0))), Buffer.from(value + "\0\0", "utf16le"));
+      const english = Buffer.from("English\0\0", "utf16le");
+      const value = korean ? Buffer.from(KOREAN_CHECKS[game][i] + "\0\0", "utf16le") : Buffer.alloc(0);
+      const offsets = tables[i].columns.map(c => u32(korean && c.name !== "Id" ? 8 + english.length : 8, 0));
+      return dat(1, Buffer.concat(offsets), Buffer.concat([english, value]));
     });
     assert.equal(calls.size, names.length * 2);
     assert.equal((await readdir(path.join(root, "Korean"))).length, names.length);
@@ -186,7 +189,7 @@ for (const game of ["poe1", "poe2"] as const) {
       const en = await readFile(path.join(root, "English", `${name}.json`), "utf8");
       const ko = await readFile(path.join(root, "Korean", `${name}.json`), "utf8");
       assert.equal(JSON.parse(en)[0][tables[i].columns[0].name!], "English");
-      if (i < 3) assert.equal(JSON.parse(ko)[0][tables[i].columns[0].name!], KOREAN_CHECKS[game][i]);
+      if (i < 3) assert.equal(JSON.parse(ko)[0][tables[i].columns.find(c => c.name !== "Id")!.name!], KOREAN_CHECKS[game][i]);
       else assert.equal(ko, en);
     }
     await assert.rejects(extractTables(game, root, { version: 7, tables }, async file =>
@@ -194,6 +197,60 @@ for (const game of ["poe1", "poe2"] as const) {
     await assert.rejects(extractTables(game, root, { version: 7, tables }, async () => dat(0, Buffer.alloc(0))), /화염구.*아이템 종류/);
   });
 }
+
+test("publication rejects mismatched localized counts, IDs and original unique names", async t => {
+  t.mock.method(console, "log", () => {});
+  const root = await fixture(t);
+  const target = path.join(root, "tables");
+  const schema = {
+    version: 7,
+    tables: TABLES.map(name => ({
+      name, validFor: 1,
+      columns: name === "Words" ? [column("Wordlist", "u32"), column("Text", "string")]
+        : name === "ClientStrings" ? [column("Id", "string"), column("Text", "string")]
+        : (POE1_COLUMNS[name] ?? ["Name"]).map(key => column(key, "string")),
+    })),
+  };
+  const empty = dat(0, Buffer.alloc(0));
+  function words(list: number, text: string) {
+    return dat(1, u32(list, 8, 0), Buffer.from(text + "\0\0", "utf16le"));
+  }
+  function strings(lastId: string, localized: boolean, length = 1025) {
+    const pool: Buffer[] = [];
+    let offset = 8;
+    function add(s: string) {
+      const pos = offset;
+      const bytes = Buffer.from(s + "\0\0", "utf16le");
+      offset += bytes.length;
+      pool.push(bytes);
+      return u32(pos, 0);
+    }
+    const rows = Array.from({ length }, (_, i) =>
+      Buffer.concat([add(i === 1024 ? lastId : String(i)), add(localized ? KOREAN_CHECKS.poe1[i % 3] : "English")]));
+    return dat(rows.length, Buffer.concat(rows), Buffer.concat(pool));
+  }
+  const english = strings("last", false);
+  const korean = strings("last", true);
+  const original = words(6, "Unique");
+  function publish(text: Buffer, names: Buffer) {
+    return publishDirectory(target, stage => extractTables("poe1", stage, schema, async file => {
+      const ko = file.includes("/Korean/");
+      if (file.endsWith("/Words.datc64")) return ko ? names : original;
+      if (file.endsWith("/ClientStrings.datc64")) return ko ? text : english;
+      return empty;
+    }));
+  }
+  await publish(korean, original);
+  const pathKo = path.join(target, "Korean", "ClientStrings.json");
+  const before = await readFile(pathKo);
+  assert.equal(JSON.parse(before.toString()).length, 1025);
+  await assert.rejects(publish(strings("last", true, 1024), original), /ClientStrings.*1025.*1024/);
+  await assert.rejects(publish(strings("changed", true), original), /ClientStrings.*1024.*Id/);
+  await assert.rejects(publish(korean, words(6, "다른 이름")), /Words.*0.*Text/);
+  await assert.rejects(publish(korean, words(7, "Unique")), /Words.*0.*Wordlist/);
+  assert.deepEqual(await readFile(pathKo), before);
+  assert.deepEqual(await readdir(root), ["tables"]);
+});
 
 test("stat descriptions preserve UTF-16 text and reject empty or partial input", async t => {
   const root = await fixture(t);
