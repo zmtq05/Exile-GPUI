@@ -362,12 +362,12 @@ fn run_clipboard_background(cx: &mut VisualTestContext, shortcut: &'static str) 
     while cx.scheduler().tick_background_only() {}
 }
 
-#[test]
-fn platform_clipboard_orders_writes_and_reads_across_fields() {
-    let mut app = TestAppContext::single();
-    install_theme(&mut app);
-    let (_, mut first) = open_in(&mut app, "A");
-    let (second_input, ref mut second) = open_in(&mut app, "B");
+#[gpui::test]
+fn platform_clipboard_orders_writes_and_reads_across_fields(app: &mut TestAppContext) {
+    let _leaks = crate::leak_check::LeakCheck::new(app);
+    install_theme(app);
+    let (_, mut first) = open_in(app, "A");
+    let (second_input, ref mut second) = open_in(app, "B");
 
     let clipboard = Arc::new(Mutex::new("before".to_owned()));
     let read_clipboard = clipboard.clone();

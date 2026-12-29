@@ -135,6 +135,7 @@ mod tests {
 
     #[gpui::test]
     fn disabled_with_focus_blocks_wheel_click_and_enter(cx: &mut TestAppContext) {
+        let _leaks = crate::ui::leak_check::LeakCheck::new(cx);
         let (view, ref mut cx) = cx.add_window_view(|window, cx| {
             let focus = cx.focus_handle();
             window.focus(&focus, cx);

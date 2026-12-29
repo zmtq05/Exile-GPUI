@@ -1101,7 +1101,7 @@ fn release(cx: &mut gpui::VisualTestContext, at: gpui::Point<gpui::Pixels>) {
 
 #[test]
 fn the_timer_resets_only_after_a_half_second_right_hold() {
-    let (ref mut cx, model, _, events) = held_panel(clickable_session(true), true);
+    let (ref mut cx, model, _panel, events) = held_panel(clickable_session(true), true);
     for _ in 0..2 {
         let at = press(cx);
         release(cx, at);
@@ -1171,7 +1171,7 @@ fn a_timer_hold_that_leaves_the_button_is_cancelled() {
 
 #[test]
 fn a_timer_hold_is_refused_unless_the_game_is_in_front() {
-    let (ref mut cx, _, _, events) = held_panel(clickable_session(true), false);
+    let (ref mut cx, _model, _panel, events) = held_panel(clickable_session(true), false);
     let at = press(cx);
     wait(cx, 500);
     assert!(cx.debug_bounds("guide-timer-fill").is_none());
@@ -1192,7 +1192,7 @@ fn the_timer_button_tooltip_shows_the_reset_gesture() {
 /// 창이 클릭 통과로 바뀌면 GPUI는 커서가 떠난 것을 보지 못한다.
 #[test]
 fn the_timer_tooltip_goes_away_when_only_the_coordinator_saw_the_cursor_leave() {
-    let (ref mut cx, _, panel, _) = held_panel(clickable_session(true), true);
+    let (ref mut cx, _model, panel, _) = held_panel(clickable_session(true), true);
     let at = cx.debug_bounds("guide-timer-button").unwrap().center();
     cx.simulate_mouse_move(at, None, Default::default());
     cx.run_until_parked_with_frame();

@@ -1722,11 +1722,12 @@ fn reveal(scroll: &ScrollHandle, top: Pixels, height: Pixels) -> Pixels {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::leak_check::LeakCheck;
     use gpui::{TestAppContext, VisualTestContext};
 
     #[test]
     fn published_cut_without_sequence_removes_selection() {
-        let (input, mut cx) = open_input("abc");
+        let (_leaks, input, mut cx) = open_input("abc");
         cx.update(|_, cx| {
             cx.set_global(TextInputClipboard::with_sequence(
                 || panic!("unexpected read"),
@@ -1744,7 +1745,7 @@ mod tests {
 
     #[test]
     fn skipped_clipboard_write_keeps_the_cut_selection() {
-        let (input, mut cx) = open_input("abc");
+        let (_leaks, input, mut cx) = open_input("abc");
         let (write, attempted) = std::sync::mpsc::channel();
         cx.update(|_, cx| {
             cx.set_global(TextInputClipboard::with_sequence(
@@ -1998,8 +1999,9 @@ mod tests {
         assert_eq!(word_boundary_after("   ", 0), 3);
     }
 
-    fn open_input(text: &str) -> (Entity<TextInput>, VisualTestContext) {
+    fn open_input(text: &str) -> (LeakCheck, Entity<TextInput>, VisualTestContext) {
         let mut app = TestAppContext::single();
+        let leaks = LeakCheck::new(&app);
         app.update(|cx| {
             cx.set_global(theme::Theme::new(
                 "Malgun Gothic".into(),
@@ -2009,14 +2011,14 @@ mod tests {
         let (input, mut cx) = app.add_window_view(|_, cx| TextInput::new(text, cx));
         cx.update(|window, cx| window.focus(&input.focus_handle(cx), cx));
         cx.run_until_parked();
-        (input, cx)
+        (leaks, input, cx)
     }
 
     #[test]
     fn composed_text_takes_the_picked_color_and_undo_brings_colors_back() {
         const RED: u32 = 0xFF0000;
         const BLUE: u32 = 0x0000FF;
-        let (input, mut cx) = open_input("");
+        let (_leaks, input, mut cx) = open_input("");
         cx.update(|window, cx| {
             input.update(cx, |input, cx| {
                 *input = TextInput::multiline(ColoredText::default(), 4, cx);
@@ -2052,7 +2054,7 @@ mod tests {
 
     #[test]
     fn selection_moves_do_not_notify_edit_observers() {
-        let (input, mut cx) = open_input("abc");
+        let (_leaks, input, mut cx) = open_input("abc");
         let edits = std::rc::Rc::new(RefCell::new(Vec::new()));
         let observed = edits.clone();
         let _subscription = cx.update(|_, cx| {
@@ -2073,7 +2075,7 @@ mod tests {
         reason = "정적 리터럴 테스트 단축키 전송 전용"
     )]
     fn queued_enter_submits_before_the_next_paste() {
-        let (input, mut cx) = open_input("");
+        let (_leaks, input, mut cx) = open_input("");
         let submitted = std::rc::Rc::new(RefCell::new(Vec::new()));
         let received = submitted.clone();
         let _subscription = cx.update(|_, cx| {
@@ -2104,7 +2106,7 @@ mod tests {
 
     #[test]
     fn ctrl_arrow_keys_move_by_words_and_clear_the_selection() {
-        let (input, mut cx) = open_input("foo bar baz");
+        let (_leaks, input, mut cx) = open_input("foo bar baz");
         cx.simulate_keystrokes("home ctrl-a ctrl-left");
         assert_eq!(selection(&input, &cx), 8..8);
         cx.simulate_keystrokes("ctrl-left ctrl-left");
@@ -2117,7 +2119,7 @@ mod tests {
 
     #[test]
     fn ctrl_shift_right_extends_a_forward_selection_by_words() {
-        let (input, mut cx) = open_input("foo bar baz");
+        let (_leaks, input, mut cx) = open_input("foo bar baz");
         cx.simulate_keystrokes("home ctrl-shift-right");
         assert_eq!(selection(&input, &cx), 0..3);
         cx.simulate_keystrokes("ctrl-shift-right");
@@ -2132,7 +2134,7 @@ mod tests {
 
     #[test]
     fn ctrl_shift_left_extends_and_shrinks_a_reversed_selection() {
-        let (input, mut cx) = open_input("foo bar baz");
+        let (_leaks, input, mut cx) = open_input("foo bar baz");
         cx.simulate_keystrokes("ctrl-shift-left");
         assert_eq!(selection(&input, &cx), 8..11);
         cx.simulate_keystrokes("ctrl-shift-left");
@@ -2147,7 +2149,7 @@ mod tests {
 
     #[test]
     fn ctrl_shift_left_crosses_the_anchor_of_a_forward_selection() {
-        let (input, mut cx) = open_input("foo bar baz");
+        let (_leaks, input, mut cx) = open_input("foo bar baz");
         cx.simulate_keystrokes("home right right right right ctrl-shift-left");
         assert_eq!(selection(&input, &cx), 0..4);
         cx.simulate_keystrokes("ctrl-shift-right");
@@ -2158,7 +2160,7 @@ mod tests {
 
     #[test]
     fn word_navigation_is_ignored_while_composing() {
-        let (input, mut cx) = open_input("한글 단어");
+        let (_leaks, input, mut cx) = open_input("한글 단어");
         input.update_in(&mut cx, |input, window, cx| {
             input.replace_and_mark_text_in_range(None, "체", None, window, cx);
         });

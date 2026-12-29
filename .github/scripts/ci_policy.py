@@ -68,8 +68,10 @@ def python_tests(paths):
             suites.add("test_" + module[:-3].decode())
         elif path.startswith(b".githooks/"):
             suites.add("test_check_privacy")
-        elif path in (b".github/workflows/release.yml", b".github/workflows/ui-shots.yml",
-                      b"tools/release/package.ps1"):
+        elif path.startswith(b"crates/platform/src/") or path in (
+            b".github/workflows/release.yml", b".github/workflows/ui-shots.yml",
+            b"tools/release/package.ps1", b"tools/verify-pr.ps1",
+        ):
             suites.add("test_ci_policy")
         elif path.startswith(b".github/workflows/codex-review-"):
             suites.add("test_codex_review_publisher")

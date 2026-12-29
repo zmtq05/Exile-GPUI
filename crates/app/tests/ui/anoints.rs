@@ -242,9 +242,9 @@ fn invalid_recipes_show_a_read_error_instead_of_missing_data() {
     );
 }
 
-#[test]
-fn anoints_set_stock_overwrites_tier_and_updates_craftable_results() {
-    let mut app = TestAppContext::single();
+#[gpui::test]
+fn anoints_set_stock_overwrites_tier_and_updates_craftable_results(app: &mut TestAppContext) {
+    let _leaks = crate::leak_check::LeakCheck::new(app);
     app.update(|cx| cx.set_global(Theme::new(theme::FONT_FAMILY.into(), &Default::default())));
     let (view, ref mut cx) = app.add_window_view(|_, _| {
         AnointsView::new(

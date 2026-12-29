@@ -10,6 +10,8 @@ mod guide_select;
 mod icon_cell;
 mod icons;
 mod item_menu;
+#[path = "../../src/ui/leak_check.rs"]
+mod leak_check;
 mod map_info;
 mod map_tracker;
 mod menu_widget;
