@@ -53,3 +53,4 @@ timestamp	file	unsafe_count	issues_found	fixes	commit
 2026-12-29T14:12:01Z	crates/platform/src/dpi.rs	2	개별 스레드의 DPI 변경으로 프로세스 초기화가 E_ACCESSDENIED. 현재 프로세스 조회도 그 스레드 값을 반환	새 스레드에서 기본값 확인 후 성공만 기억. 동적 함수 조회 시도는 같은 반례가 나와 제거. NULL·V1·V2 검사와 공통 검사 통과	4cd1815bd083070b10f9e95377c5e45547aa2917
 2026-12-29T14:12:01Z	crates/platform/tests/dpi.rs	0	프로세스 설정 뒤 다른 스레드 설정으로 재호출하는 검증 부재	전용 테스트 프로세스에서 V2로 바꾼 첫 스레드와 DPI 비인식 스레드의 초기화·복원 통과	4cd1815bd083070b10f9e95377c5e45547aa2917
 2026-12-29T14:13:14Z	crates/platform/src/file_id.rs	2	널 문자 뒤에 접미사를 붙인 원본 경로로 실제 파일 이동. 접근 거부를 Uncategorized로 변환	양쪽 경로의 빈 문자열과 널 검사, Win32 코드 추출. 열린 파일 이름 변경·덮어쓰기 거절·오류 분류 3건과 공통 검사 통과	81b4e1a44a7179ff9f6a114784c9bbc2e2630e23
+2026-12-29T14:14:18Z	crates/platform/src/mouse_pos.rs	2	결함 미재현. 오류 반환 전에 일부만 쓴 좌표와 버튼 교환 시 검증 부재	POINT 일부 기록 뒤 오류는 None, 극단 좌표 보존, 주 버튼 상위 비트만 판정. 실패 주입 2건과 공통 검사 통과	8d2c626c109369c0c8779ffa0db800fc50d62a08

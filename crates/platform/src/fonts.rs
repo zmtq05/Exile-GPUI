@@ -4,6 +4,7 @@
 //! `Malgun Gothic`은 없다). DirectWrite의 `FindFamilyName`은 family의 모든 지역화 이름으로 찾는다.
 //! 없는 이름을 대체 글꼴로 조용히 바꾸는 판정이 아니라 설치 여부만 본다.
 
+use windows::Win32::Foundation::ERROR_INVALID_DATA;
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FACTORY_TYPE_SHARED, DWriteCreateFactory, IDWriteFactory,
 };
@@ -16,7 +17,7 @@ pub fn family_installed(name: &str) -> bool {
 
 /// `name`이라는 family의 모든 지역화 이름. 없거나 조회에 실패하면 비어 있다.
 pub fn family_names(name: &str) -> Vec<String> {
-    if name.is_empty() {
+    if name.is_empty() || name.contains('\0') {
         return Vec::new();
     }
     find_family_names(name).unwrap_or_else(|error| {
@@ -42,19 +43,63 @@ fn find_family_names(name: &str) -> windows::core::Result<Vec<String>> {
         }
         let names = collection.GetFontFamily(index)?.GetFamilyNames()?;
         (0..names.GetCount())
-            .map(|at| {
-                let mut text = vec![0; names.GetStringLength(at)? as usize + 1];
-                names.GetString(at, &mut text)?;
-                text.pop();
-                Ok(String::from_utf16_lossy(&text))
-            })
+            .map(|at| read_name(names.GetStringLength(at)?, |text| names.GetString(at, text)))
             .collect()
     }
 }
 
+fn read_name(
+    length: u32,
+    read: impl FnOnce(&mut [u16]) -> windows::core::Result<()>,
+) -> windows::core::Result<String> {
+    // OpenType name 레코드의 원문 길이는 16비트다. 종단을 더하기 전에 할당 크기를 제한한다.
+    let len = u16::try_from(length).map_err(|_| ERROR_INVALID_DATA)?;
+    if len == 0 {
+        return Err(ERROR_INVALID_DATA.into());
+    }
+    let mut text = vec![0; usize::from(len) + 1];
+    read(&mut text)?;
+    if text.pop() != Some(0) || text.contains(&0) {
+        return Err(ERROR_INVALID_DATA.into());
+    }
+    Ok(String::from_utf16(&text)?)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{family_installed, family_names};
+    use super::{family_installed, family_names, read_name};
+    use windows::Win32::Foundation::E_FAIL;
+
+    #[test]
+    fn invalid_lengths_fail_before_allocating_or_reading() {
+        for len in [0, 65536, u32::MAX] {
+            assert!(read_name(len, |_| panic!("invalid length")).is_err());
+        }
+        let longest = read_name(65535, |text| {
+            assert_eq!(text.len(), 65536);
+            text[..65535].fill(u16::from(b'A'));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(longest.len(), 65535);
+    }
+
+    #[test]
+    fn failed_or_malformed_localized_names_are_not_returned() {
+        assert_eq!(
+            read_name(1, |_| Err(E_FAIL.into())).unwrap_err().code(),
+            E_FAIL
+        );
+        for units in [[65, 66], [0xd800, 0], [0, 0]] {
+            assert!(
+                read_name(1, |text| {
+                    text.copy_from_slice(&units);
+                    Ok(())
+                })
+                .is_err()
+            );
+        }
+    }
 
     #[test]
     fn a_family_is_found_under_every_name_it_has() {
@@ -72,7 +117,12 @@ mod tests {
         for name in ["Malgun Gothic", "맑은 고딕", "malgun gothic", "Arial"] {
             assert!(family_installed(name), "{name}");
         }
-        for name in ["No Such Font Exile Probe", ""] {
+        for name in [
+            "No Such Font Exile Probe",
+            "",
+            "Arial\0missing",
+            "맑은 고딕\0",
+        ] {
             assert!(!family_installed(name), "{name}");
         }
     }
