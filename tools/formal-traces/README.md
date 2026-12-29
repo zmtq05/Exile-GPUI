@@ -1,13 +1,13 @@
 # Rust 실행 결과를 TLC로 검증하기
 
-저장소 루트에서 Java 21, Python 3, Cargo로 실행한다. `TLA2TOOLS`가 없으면 러너가 `tools/check-formal-models.sh`에 고정된 JAR을 내려받는다. 두 경로 모두 같은 SHA-256으로 확인한다.
+저장소 루트에서 Java 21, Python 3.11 이상, Cargo로 실행한다. `TLA2TOOLS`가 없으면 러너가 `tools/check-formal-models.sh`에 고정된 JAR을 내려받는다. 두 경로 모두 같은 SHA-256으로 확인한다.
 
 ```sh
 bash tools/formal-traces/run.sh
 bash tools/formal-traces/run.sh --negative log-campaign-map
 ```
 
-스킬 이름을 나열하면 해당 모델만 재생한다. `--negative`는 정상 재생 후 각 모델의 첫 시나리오에서 마지막 관측값 하나를 바꾼다. TLC가 그 전이에서 교착을 보고해야 검사에 통과한다. 구문 오류나 실행 실패는 거부 증거가 될 수 없다.
+기본 목록은 `.github/scripts/formal_coverage.toml`에서 `core` 경로가 있는 스킬을 읽어 정한다. 스킬 이름을 나열하면 해당 모델만 재생한다. 등록된 모델의 Rust 출력이나 검증 스펙이 사라지면 실패한다. `--negative`는 정상 재생 후 각 모델의 첫 시나리오에서 마지막 관측값 하나를 바꾼다. TLC가 그 전이에서 교착을 보고해야 검사에 통과한다. 구문 오류나 실행 실패는 거부 증거가 될 수 없다.
 
 ## 트레이스 확인
 

@@ -32,6 +32,8 @@ const labels = {
   OmniDeadline: "길게 누르기 완료",
   ShowItemMenu: "아이템 메뉴 표시 준비 완료",
   OutsideClick: "메뉴 바깥 클릭 [클릭 감시 중]",
+  SurfaceEscape: "열기 번호와 대상 창을 확인해 ESC 전달",
+  IgnoreSurface: "닫기 대상이 아니어서 현재 창 유지",
   EscapeDismiss: "ESC 누름 [맨 앞 메뉴]",
   PickMenu: "항목 선택",
   CursorExit: "커서가 검색 메뉴를 벗어남 [한 번 들어간 뒤]",

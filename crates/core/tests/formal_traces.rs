@@ -23,6 +23,9 @@ mod verify_settings_persistence;
 #[path = "formal_traces/verify_win32_hook_capture.rs"]
 mod verify_win32_hook_capture;
 
+#[path = "formal_traces/verify_omni_menu_paste.rs"]
+mod verify_omni_menu_paste;
+
 struct Trace {
     name: &'static str,
     events: Vec<Event>,

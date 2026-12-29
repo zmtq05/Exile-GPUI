@@ -9,11 +9,27 @@ if [[ ${1:-} == --negative ]]; then
     negative=true
     shift
 fi
+# The coverage manifest is the inventory. A deleted replay must fail the suite.
+python3 - >"$work/skills" <<'PY'
+import tomllib
+from pathlib import Path
+
+with Path(".github/scripts/formal_coverage.toml").open("rb") as src:
+    for skill, coverage in tomllib.load(src).items():
+        if coverage.get("core"):
+            print(skill)
+PY
+[[ -s "$work/skills" ]] || { echo "No core models registered" >&2; exit 1; }
 if (( $# == 0 )); then
-    for spec in "$root"/*/*Trace.tla; do
-        set -- "$@" "$(basename "$(dirname "$spec")")"
-    done
+    mapfile -t covered <"$work/skills"
+    set -- "${covered[@]}"
 fi
+for skill in "$@"; do
+    if [[ ! $skill =~ ^[a-z0-9-]+$ ]] || ! grep -Fxq -- "$skill" "$work/skills"; then
+        echo "Unknown core model $skill" >&2
+        exit 1
+    fi
+done
 
 # Use the same pinned TLC release as the full model check.
 pin=tools/check-formal-models.sh
@@ -28,7 +44,7 @@ printf '%s  %s\n' "$(sed -n 's/^sha256=//p' "$pin")" "$jar" | sha256sum --strict
 
 EXILE_TRACE_DIR="$work" cargo test -p exile-core --test formal_traces
 for skill in "$@"; do
-    if [[ ! $skill =~ ^[a-z0-9-]+$ || ! -s "$work/$skill.json" ]]; then
+    if [[ ! -s "$work/$skill.json" ]]; then
         echo "Missing Rust traces for $skill" >&2
         exit 1
     fi

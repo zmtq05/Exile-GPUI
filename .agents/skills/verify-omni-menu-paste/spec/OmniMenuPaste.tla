@@ -7,12 +7,12 @@ Empty == [join |-> "idle", copy |-> "none", cap |-> "none",
           hold |-> "down", calibration |-> FALSE, fullCurrent |-> FALSE,
           menu |-> "none", origin |-> "none", hook |-> "idle", entered |-> FALSE,
           esc |-> "closed", escFront |-> FALSE, searchGuard |-> FALSE,
-          holdAttempt |-> FALSE]
+          holdAttempt |-> FALSE, ignored |-> FALSE]
 Init == /\ m = Empty /\ fg = TRUE /\ live = TRUE /\ fault = "none"
 
 ClearJoin(r) == [r EXCEPT !.join = "idle", !.copy = "none", !.cap = "none",
                          !.hold = "down"]
-CloseMenu(r) == [r EXCEPT !.menu = "none", !.origin = "none", !.entered = FALSE, !.hook = "idle", !.searchGuard = FALSE]
+CloseMenu(r) == [r EXCEPT !.menu = "none", !.origin = "none", !.entered = FALSE, !.hook = "idle", !.searchGuard = FALSE, !.ignored = FALSE]
 \* Effects that open another panel close the item menu and search, but not map info.
 CloseItemAndSearch(r) == IF r.menu \in {"itemWaiting", "item", "search"} THEN CloseMenu(r) ELSE r
 \* Purchase and GemCut close only the item menu. A search is never open during a join.
@@ -202,7 +202,13 @@ DismissShared(sameId, current) ==
          [] OTHER -> FALSE
     /\ Update(CloseMenu(m), NoFault(sameId /\ (m.menu = "item" \/ current), "dismiss"))
 \* A held map publishes coverage with outside-click dismissal disabled.
-OutsideClick == /\ (m.menu # "map" \/ m.hook = "actMap") /\ DismissShared(TRUE, TRUE)
+IgnoreSurface ==
+    /\ ~FlowOnly /\ fg
+    /\ Set([m EXCEPT !.ignored = ~@])
+
+OutsideClick ==
+    IF m.menu = "map" /\ m.hook = "escMap" THEN IgnoreSurface
+    ELSE (m.menu # "map" \/ m.hook = "actMap") /\ DismissShared(TRUE, TRUE)
 \* ESC goes to the window raised last (Scene::escape). close_surface checks only the
 \* opening ID, so losing the foreground after the press does not drop the dismissal.
 EscapeDismiss ==
@@ -287,6 +293,21 @@ CloseEscapeWidget ==
        /\ sameId
        /\ Update([m EXCEPT !.esc = "closed", !.escFront = FALSE],
                  NoFault(sameId, "escapeWidget"))
+\* Keyboard asks the shared scene for has_item_menu and then escape.
+\* The optional front surface is not itself owned by the shared watch.
+SharedVisible(r) == r.menu \in {"item", "search", "map"}
+EscapeOwner(r, layer, otherMode) ==
+    IF layer = "first" THEN "first"
+    ELSE IF layer = "after" /\ ~otherMode /\ ~SharedVisible(r) THEN "after"
+    ELSE IF r.esc = "shown" /\ (r.escFront \/ ~SharedVisible(r)) THEN "widget"
+    ELSE IF SharedVisible(r) THEN r.menu ELSE "none"
+
+\* A delayed close must also match the kind and opening in the current scene.
+SurfaceEscape(layer, otherMode, sameOpening) ==
+    LET owner == EscapeOwner(m, layer, otherMode)
+    IN  IF ~sameOpening \/ owner \in {"none", "first", "after"} THEN IgnoreSurface
+        ELSE IF owner = "widget" THEN CloseEscapeWidget ELSE EscapeDismiss
+
 EscapePlacementFailed ==
     /\ ~FlowOnly /\ m.esc = "prepared"
     /\ Set([m EXCEPT !.esc = "closed"])
@@ -304,6 +325,7 @@ Next ==
     \/ ActivateSearchDismissal \/ RepositionActiveSearch \/ SearchHookFailed
     \/ EnterSearch \/ CursorExit \/ SyncPanelsDisarmStaleSearch \/ OutsideClick
     \/ EscapeDismiss \/ StaleDismiss \/ PickMenu \/ CloseSearchHeader
+    \/ SurfaceEscape("none", FALSE, FALSE) \/ SurfaceEscape("none", FALSE, TRUE)
     \/ RecallMap \/ HoldMap \/ ReleaseHoldMap \/ PlaceMap \/ MoveMap \/ MapHookFailed \/ MapLinks
     \/ OpenEscapeWidget \/ ShowEscapeWidget \/ CloseEscapeWidget \/ EscapePlacementFailed
     \/ LivePidLost \/ LoseForeground \/ GainForeground
@@ -312,7 +334,7 @@ Spec == Init /\ [][Next]_vars
 TypeOK ==
     /\ fg \in BOOLEAN /\ live \in BOOLEAN /\ m.entered \in BOOLEAN /\ m.calibration \in BOOLEAN
     /\ m.fullCurrent \in BOOLEAN /\ m.searchGuard \in BOOLEAN
-    /\ m.holdAttempt \in BOOLEAN
+    /\ m.holdAttempt \in BOOLEAN /\ m.ignored \in BOOLEAN
     /\ m.join \in {"idle", "immediate", "shortLong"}
     /\ m.copy \in {"none", "empty", "item", "map", "gem", "other"}
     /\ m.cap \in {"none", "fallback", "screen", "direct", "tree", "error"}
@@ -352,6 +374,20 @@ HeldMapWatchesOnlyEscape ==
 \* The delivered click itself: it may not close a held map.
 HeldMapSurvivesOutsideClick ==
     [][(OutsideClick /\ m.origin = "hold") => m'.menu = m.menu]_vars
+
+ScenePriority ==
+    /\ EscapeOwner(m, "first", FALSE) = "first"
+    /\ EscapeOwner(m, "never", FALSE) = EscapeOwner(m, "none", FALSE)
+    /\ EscapeOwner(m, "after", TRUE) = EscapeOwner(m, "none", TRUE)
+    /\ SharedVisible(m) =>
+         EscapeOwner(m, "after", FALSE) = (IF m.escFront THEN "widget" ELSE m.menu)
+    /\ ~SharedVisible(m) => EscapeOwner(m, "after", FALSE) = "after"
+    /\ ~SharedVisible(m) /\ m.esc = "shown" => EscapeOwner(m, "none", FALSE) = "widget"
+
+StaleSurfaceKeepsOpening ==
+    [][SurfaceEscape("none", FALSE, FALSE) =>
+           /\ m'.ignored # m.ignored
+           /\ UNCHANGED <<m.menu, m.hook, m.searchGuard, m.esc, m.escFront, m.origin>>]_vars
 
 \* Visible menus accept ESC even while the mouse watch is pending or failed.
 VisibleMenuClosesOnEscape ==
