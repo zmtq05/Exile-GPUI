@@ -194,7 +194,7 @@ fn game_feature_names_survive_coloring_and_rgb_serialization() {
     }
 }
 
-fn rect(rng: &mut Rng, image: &Image) -> PhysicalRect {
+pub(super) fn rect(rng: &mut Rng, image: &Image) -> PhysicalRect {
     let x = rng.below(image.width as usize) as u32;
     let y = rng.below(image.height as usize) as u32;
     PhysicalRect {

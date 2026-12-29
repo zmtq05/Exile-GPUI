@@ -41,7 +41,7 @@ impl Image {
         Ok(image)
     }
 
-    fn check_size(&self) -> Result<(), DetectError> {
+    pub(crate) fn check_size(&self) -> Result<(), DetectError> {
         if self.bgra.len() != Self::byte_len(self.width, self.height)? {
             return Err(DetectError::Size);
         }

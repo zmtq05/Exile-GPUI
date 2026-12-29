@@ -274,7 +274,16 @@ impl<'a> ListLines<'a> {
     }
 }
 
+/// 디버그용 그림을 두 배로 키운다. 원본이 손상됐거나 크기를 표현할 수 없으면 빈 그림을 돌려준다.
 pub fn upscale_2x(image: &Image) -> Image {
+    try_upscale_2x(image).unwrap_or_else(|| Image {
+        width: 0,
+        height: 0,
+        bgra: Vec::new(),
+    })
+}
+
+fn try_upscale_2x(image: &Image) -> Option<Image> {
     // 픽셀 중심을 맞추면 두 이웃의 가중치는 항상 3:1이다.
     fn neighbor(i: usize, n: usize) -> usize {
         if i.is_multiple_of(2) {
@@ -283,9 +292,21 @@ pub fn upscale_2x(image: &Image) -> Image {
             (i / 2 + 1).min(n - 1)
         }
     }
+    image.check_size().ok()?;
+    let mut scaled = Image {
+        width: image.width.checked_mul(2)?,
+        height: image.height.checked_mul(2)?,
+        bgra: Vec::new(),
+    };
+    if image.bgra.is_empty() {
+        return Some(scaled);
+    }
+    scaled
+        .bgra
+        .try_reserve_exact(image.bgra.len().checked_mul(4)?)
+        .ok()?;
     let w = image.width as usize;
     let h = image.height as usize;
-    let mut bgra = Vec::with_capacity(image.bgra.len() * 4);
     for y in 0..2 * h {
         let ny = neighbor(y, h);
         for x in 0..2 * w {
@@ -296,16 +317,13 @@ pub fn upscale_2x(image: &Image) -> Image {
                     + 3 * pixel(nx, y / 2)
                     + 3 * pixel(x / 2, ny)
                     + pixel(nx, ny);
-                bgra.push(((value + 8) / 16) as u8);
+                scaled.bgra.push(((value + 8) / 16) as u8);
             }
         }
     }
-    Image {
-        width: image.width * 2,
-        height: image.height * 2,
-        bgra,
-    }
+    Some(scaled)
 }
+
 pub fn is_meaningful_ocr_line(text: &str) -> bool {
     text.chars().filter(|c| ('가'..='힣').contains(c)).count() >= 2
         || text.bytes().filter(u8::is_ascii_alphanumeric).count() >= 6
@@ -409,6 +427,7 @@ pub struct ScannedList {
     pub rows: Vec<ScannedRow>,
 }
 
+/// 빈 캡처나 픽셀 수가 맞지 않는 캡처는 건너뛴다. 인식기의 오류는 그대로 반환한다.
 pub fn scan_rows<E>(
     captured: &Image,
     client_height: u32,
@@ -418,6 +437,12 @@ pub fn scan_rows<E>(
     mut recognize: impl FnMut(&Image) -> Result<String, E>,
 ) -> Result<ScannedList, E> {
     let mut rows: Vec<ScannedRow> = Vec::new();
+    if client_height == 0 || captured.bgra.is_empty() || captured.check_size().is_err() {
+        return Ok(ScannedList {
+            first_row: None,
+            rows,
+        });
+    }
     let lines = (!controller_mode).then(|| ListLines::new(captured, client_height));
     let first_row = lines.as_ref().and_then(ListLines::first_row);
     let lines = lines.filter(|_| first_row.is_some());
