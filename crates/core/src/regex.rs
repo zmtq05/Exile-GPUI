@@ -82,7 +82,7 @@ pub(crate) fn korean_gem_regex<'a>(
 ) -> Result<Vec<String>, RegexError> {
     let mut seen = BTreeSet::new();
     anchored_patterns(names.into_iter().filter_map(|(id, name)| {
-        if !seen.insert(name) {
+        if name.trim().is_empty() || !seen.insert(name) {
             return None;
         }
         let mut token = ::regex::escape(name);
@@ -107,6 +107,10 @@ fn anchored_patterns<'a>(
     let mut body = String::new();
     let mut body_chars = 0;
     for (id, token) in tokens {
+        // 검색 설정과 클립보드에서 NUL 뒤의 문자는 전달할 수 없다.
+        if token.contains('\0') {
+            return Err(RegexError::MissingGem(id.clone()));
+        }
         let token_chars = token.chars().count();
         if token_chars > BODY_LIMIT {
             return Err(RegexError::NameTooLong(id.clone()));

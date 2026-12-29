@@ -14,6 +14,7 @@ mod prop_tests {
     mod numbers;
     mod ocr;
     mod pob;
+    mod queries;
     mod records;
     mod search;
     mod sequences;
