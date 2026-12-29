@@ -1533,6 +1533,7 @@ fn quitting_with_a_list_conflict_keeps_the_other_edits(app: &mut TestAppContext)
 #[gpui::test]
 fn a_list_conflict_stops_the_restart_but_saves_the_folder(app: &mut TestAppContext) {
     static STARTS: AtomicUsize = AtomicUsize::new(0);
+    let before = STARTS.load(Ordering::Relaxed);
     let (path, settings, session) = setup(app, "list-restart", |_| {
         STARTS.fetch_add(1, Ordering::Relaxed);
         Ok(())
@@ -1558,11 +1559,11 @@ fn a_list_conflict_stops_the_restart_but_saves_the_folder(app: &mut TestAppConte
     let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(saved.paths.datapack_dir, RESTART_PACK);
     assert_eq!(saved.rune_ninja.autocorrect, ["a=>b"]);
-    assert_eq!(STARTS.load(Ordering::Relaxed), 0);
+    assert_eq!(STARTS.load(Ordering::Relaxed), before);
     assert!(settings.read_with(cx, |store, _| store.save_failed()));
     click(cx, "settings-use-file-list");
     click(cx, "settings-apply");
-    assert_eq!(STARTS.load(Ordering::Relaxed), 1);
+    assert_eq!(STARTS.load(Ordering::Relaxed), before + 1);
     std::fs::remove_file(path).unwrap();
 }
 
@@ -2259,6 +2260,7 @@ fn pack_waits_for_the_app_with_one_cancel_button(app: &mut TestAppContext) {
 #[gpui::test]
 fn app_and_pack_updates_share_one_restart_button(app: &mut TestAppContext) {
     static RESTARTS: AtomicUsize = AtomicUsize::new(0);
+    let before = RESTARTS.load(Ordering::Relaxed);
     let (path, settings, session) = setup(app, "app-update", |_| {
         RESTARTS.fetch_add(1, Ordering::Relaxed);
         Ok(())
@@ -2300,7 +2302,7 @@ fn app_and_pack_updates_share_one_restart_button(app: &mut TestAppContext) {
                 .is_none()
     );
     click(cx, "settings-app-update-restart");
-    assert_eq!(RESTARTS.load(Ordering::Relaxed), 1);
+    assert_eq!(RESTARTS.load(Ordering::Relaxed), before + 1);
     std::fs::remove_file(path).unwrap();
 }
 
