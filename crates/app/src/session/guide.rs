@@ -34,6 +34,12 @@ use super::{
     GuideState, NoticeLevel, PatchState, Session, UiNotice, VendorNotice, pob_level::pob_level_up,
 };
 
+#[derive(Clone, Copy)]
+pub(super) struct GuideArea {
+    hides_guide: bool,
+    in_town: bool,
+}
+
 /// 표시 줄. 구매 안내 줄은 실제 단계나 진행 위치를 추가하지 않는다.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DisplayedLine {
@@ -234,15 +240,48 @@ impl Session {
         self.guide_paused() || self.guide_state == GuideState::DisabledPendingSelection
     }
 
+    pub(crate) fn guide_waits_for_area(&self) -> bool {
+        self.game() == Game::Poe1 && self.guide_area.is_none()
+    }
+
+    pub(crate) fn restore_guide_area(&mut self, area: &AreaId) {
+        if self.guide_waits_for_area() {
+            self.observe_guide_area(area);
+        }
+    }
+
+    fn observe_guide_area(&mut self, area: &AreaId) -> GuideArea {
+        let hides = hides_act_guide(self.game(), area, &self.pack.names);
+        self.guide_peek &= hides.is_none();
+        let observed = GuideArea {
+            hides_guide: hides.unwrap_or_else(|| self.area_hides_guide()),
+            in_town: self
+                .pack
+                .names
+                .areas
+                .get(area)
+                .is_some_and(|area| area.is_town),
+        };
+        self.guide_area = Some(observed);
+        observed
+    }
+
+    pub(crate) fn guide_in_town(&self) -> bool {
+        self.guide_area
+            .map_or_else(|| self.in_town(), |area| area.in_town)
+    }
+
     pub(super) fn area_hides_guide(&self) -> bool {
-        self.observed_area_hides_guide
-            .unwrap_or(self.active_state().area_hides_guide)
+        self.guide_area.map_or_else(
+            || self.active_state().area_hides_guide,
+            |area| area.hides_guide,
+        )
     }
 
     /// 이번 실행에서 본 지역이 없으면 숨김 판단이 슬롯을 따르므로, 활성 슬롯의 판단이 바뀔 때
     /// 직접 연 상태를 지운다.
     pub(super) fn drop_unseen_peek(&mut self) {
-        self.guide_peek &= self.observed_area_hides_guide.is_some();
+        self.guide_peek &= self.guide_area.is_some();
     }
 
     /// 맵이나 전직 시험이라 가이드를 숨겼다. 직접 열었으면 false.
@@ -381,23 +420,13 @@ impl Session {
                 let kind = classify_area(self.game(), area, &self.pack.names, false);
                 self.current_area_level = Some(*level);
                 self.current_area_safe = matches!(kind, AreaKind::Town | AreaKind::Hideout);
-                let hides = hides_act_guide(self.game(), area, &self.pack.names);
-                self.guide_peek &= hides.is_none();
-                self.observed_area_hides_guide =
-                    Some(hides.unwrap_or_else(|| self.area_hides_guide()));
+                let guide_area = self.observe_guide_area(area);
                 match &mut self.last_observed_area {
                     Some(observed) if observed == area => {}
                     Some(observed) => observed.0.clone_from(&area.0),
                     None => self.last_observed_area = Some(area.clone()),
                 }
-                if !self
-                    .pack
-                    .names
-                    .areas
-                    .get(area)
-                    .is_some_and(|area| area.is_town)
-                    && self.last_non_town_area.as_ref() != Some(area)
-                {
+                if !guide_area.in_town && self.last_non_town_area.as_ref() != Some(area) {
                     self.last_non_town_area = Some(area.clone());
                 }
                 if entering_start && !self.active_state().character_name.is_empty() {
@@ -421,7 +450,13 @@ impl Session {
                 }
                 self.follow_area(area, now);
             }
-            LogEvent::LoginServerConnected => self.reconnect(),
+            LogEvent::LoginServerConnected => {
+                self.reconnect();
+                if self.game() == Game::Poe1 {
+                    self.guide_area = None;
+                    self.guide_peek = false;
+                }
+            }
             LogEvent::AreaEntered { .. }
             | LogEvent::NpcDialogue { .. }
             | LogEvent::HideoutSpawned
@@ -906,7 +941,7 @@ impl Session {
         self.reconnect();
         self.log_status = LogStatus::Healthy;
         self.last_observed_area = None;
-        self.observed_area_hides_guide = None;
+        self.guide_area = None;
         self.guide_peek = false;
         self.last_observed_area_seed = None;
         self.take_slot_select_request();

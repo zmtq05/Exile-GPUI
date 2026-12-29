@@ -18,8 +18,9 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
 use async_channel::Sender;
+use exile_core::ids::AreaId;
 use exile_core::log::tail::{
-    FileIdentity, MAX_READ, TailChunk, TailState, WEB_ROOT_SEARCH_LIMIT, scan_startup,
+    FileIdentity, MAX_READ, TailChunk, TailState, WEB_ROOT_SEARCH_LIMIT, scan_startup_with_lines,
 };
 use exile_core::log::{LogEvent, LogTime, is_stale_log, parse_line, parse_log_time};
 use windows::Win32::Foundation::{ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION};
@@ -40,6 +41,7 @@ pub enum LogMessage {
     Event(LogEvent),
     LastLine(LogTime),
     StartPatch(Option<String>),
+    InitialArea(AreaId),
     Oversized(u32),
     Status(LogStatus),
 }
@@ -60,6 +62,24 @@ impl LogReader {
         game_started: Option<SystemTime>,
         tx: Sender<LogMessage>,
     ) -> io::Result<LogReaderHandle> {
+        Self::start(path, game_started, None, tx)
+    }
+
+    pub fn spawn_for_game(
+        path: PathBuf,
+        game_started: Option<SystemTime>,
+        game_pid: u32,
+        tx: Sender<LogMessage>,
+    ) -> io::Result<LogReaderHandle> {
+        Self::start(path, game_started, Some(game_pid), tx)
+    }
+
+    fn start(
+        path: PathBuf,
+        game_started: Option<SystemTime>,
+        game_pid: Option<u32>,
+        tx: Sender<LogMessage>,
+    ) -> io::Result<LogReaderHandle> {
         let attached = Instant::now();
         let pause_generation = Arc::new(AtomicU64::new(0));
         let thread_pause_generation = Arc::clone(&pause_generation);
@@ -74,6 +94,7 @@ impl LogReader {
                     &thread_path,
                     attached,
                     game_started,
+                    game_pid,
                     tx,
                     &thread_pause_generation,
                     &thread_resume,
@@ -331,10 +352,52 @@ fn report_and_dispatch(
         && dispatch_chunk(chunk, tx, pause_generation, generation, waker)
 }
 
+fn local_start(started: SystemTime) -> Option<String> {
+    use windows::Win32::Foundation::SYSTEMTIME;
+    use windows::Win32::System::Time::SystemTimeToTzSpecificLocalTime;
+
+    let (year, month, day, hour, minute, second) = exile_core::state::store::utc_civil(started);
+    let utc = SYSTEMTIME {
+        wYear: year as u16,
+        wMonth: month as u16,
+        wDay: day as u16,
+        wHour: hour as u16,
+        wMinute: minute as u16,
+        wSecond: second as u16,
+        ..Default::default()
+    };
+    let mut local = SYSTEMTIME::default();
+    // SAFETY: 두 구조체는 호출 동안 유효하고, None은 시스템 시간대를 지정한다.
+    unsafe { SystemTimeToTzSpecificLocalTime(None, &utc, &mut local) }.ok()?;
+    Some(format!(
+        "{:04}/{:02}/{:02} {:02}:{:02}:{:02}",
+        local.wYear, local.wMonth, local.wDay, local.wHour, local.wMinute, local.wSecond
+    ))
+}
+
+fn startup_event(bytes: &[u8], pid: u32) -> Option<LogEvent> {
+    let line = std::str::from_utf8(bytes).ok()?;
+    let (header, message) = line.split_once("] ")?;
+    if !message.starts_with("Generating level ")
+        && !message.starts_with("Connected to ")
+        && !message.starts_with("Web root: ")
+    {
+        return None;
+    }
+    let (_, client) = header.split_once('[')?;
+    let (severity, process) = client.split_once(" Client ")?;
+    if !matches!(severity, "DEBUG" | "INFO") || process.parse::<u32>().ok()? != pid {
+        return None;
+    }
+    parse_log_time(line)?;
+    parse_line(line)
+}
+
 fn run(
     path: &Path,
     attached: Instant,
     game_started: Option<SystemTime>,
+    game_pid: Option<u32>,
     tx: Sender<LogMessage>,
     pause_generation: &AtomicU64,
     resume: &Mutex<Option<io::Result<ResumePoint>>>,
@@ -349,17 +412,39 @@ fn run(
         let generation = pause_generation.load(Ordering::Relaxed);
         let startup = open_log(path).and_then(|(mut file, id, metadata)| {
             let len = metadata.len();
-            let (tail, patch) = scan_startup(id, len, stopped, |offset, buffer| {
-                file.seek(SeekFrom::Start(offset))?;
-                file.read(buffer)
-            })?;
+            let mut area = None;
+            let area_out = &mut area;
+            let observe = game_pid.map(|pid| {
+                move |bytes: &[u8]| match startup_event(bytes, pid) {
+                    Some(LogEvent::AreaGenerated { area: id, .. }) => {
+                        if game_started.is_none_or(|start| {
+                            local_start(start).is_some_and(|min| bytes[..19] >= *min.as_bytes())
+                        }) {
+                            *area_out = Some(id);
+                        }
+                        false
+                    }
+                    Some(LogEvent::LoginServerConnected | LogEvent::WebRoot { .. }) => false,
+                    _ => true,
+                }
+            });
+            let (tail, patch) = scan_startup_with_lines(
+                id,
+                len,
+                stopped,
+                |offset, buffer| {
+                    file.seek(SeekFrom::Start(offset))?;
+                    file.read(buffer)
+                },
+                observe,
+            )?;
             let mut checkpoint = vec![0; len.min(CHECKPOINT_LEN as u64) as usize];
             read_checkpoint(&mut file, len, &mut checkpoint)?;
-            Ok((file, id, len, tail, patch, checkpoint))
+            Ok((file, id, len, tail, patch, area, checkpoint))
         });
         match startup {
             _ if stopped() => return,
-            Ok((file, id, len, tail, patch, checkpoint)) => {
+            Ok((file, id, len, tail, patch, area, checkpoint)) => {
                 if len > WEB_ROOT_SEARCH_LIMIT && patch.is_none() {
                     log::info!("게임 로그 끝 16 MiB에서 패치 번호를 찾지 못했습니다");
                 }
@@ -368,6 +453,7 @@ fn run(
                 }
                 if !report_status(&tx, &mut status, LogStatus::Healthy)
                     || tx.send_blocking(LogMessage::StartPatch(patch)).is_err()
+                    || area.is_some_and(|id| tx.send_blocking(LogMessage::InitialArea(id)).is_err())
                 {
                     return;
                 }
@@ -571,7 +657,105 @@ fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use exile_core::ids::AreaId;
+
+    fn initial_messages(history: &str, pid: u32, started: Option<SystemTime>) -> Vec<LogMessage> {
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        io::Write::write_all(&mut file, history.as_bytes()).unwrap();
+        let (tx, rx) = async_channel::bounded(16);
+        let reader = LogReader::spawn_for_game(file.path().to_owned(), started, pid, tx).unwrap();
+        let mut messages = vec![rx.recv_blocking().unwrap()];
+        io::Write::write_all(&mut file, b"\n[test] Generating level 2 area \"live\"\n").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            assert!(Instant::now() < deadline, "missing live line: {messages:?}");
+            if let Ok(message) = rx.try_recv() {
+                if matches!(&message, LogMessage::Event(LogEvent::AreaGenerated { area, .. }) if area.0 == "live")
+                {
+                    break;
+                }
+                messages.push(message);
+            } else {
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+        reader.request_stop();
+        reader.join().unwrap();
+        messages
+    }
+
+    const AREA: &str =
+        "2026/01/02 03:04:05 1 a [DEBUG Client 1] Generating level 2 area \"gate\" with seed 1\r\n";
+
+    #[test]
+    fn startup_reports_only_the_latest_matching_area_before_live_events() {
+        let other_pid = 2;
+        let history = format!(
+            "2026/01/02 03:04:00 1 a [INFO Client 1] Web root: https://example.invalid/patch/3.3\n\
+            {}{AREA}{}\
+            2026/01/02 03:04:06 1 a [INFO Client {other_pid}] Connected to test.login.invalid\n\
+            malformed [DEBUG Client 1] Generating level 2 area \"bad\"\n",
+            AREA.replace("gate", "old"),
+            AREA.replace("Client 1", &format!("Client {other_pid}"))
+                .replace("gate", "other"),
+        );
+        assert_eq!(
+            initial_messages(&history, 1, None),
+            [
+                LogMessage::StartPatch(Some("3.3".into())),
+                LogMessage::InitialArea(AreaId("gate".into())),
+            ]
+        );
+    }
+
+    #[test]
+    fn startup_keeps_the_latest_patch_while_finding_the_attached_clients_area() {
+        let other_pid = 2;
+        let history = format!(
+            "2026/01/02 03:04:00 1 a [INFO Client 1] Web root: https://example.invalid/patch/3.3\n\
+            {AREA}2026/01/02 03:04:06 1 a [INFO Client {other_pid}] Web root: https://example.invalid/patch/3.4\n"
+        );
+        assert_eq!(
+            initial_messages(&history, 1, None),
+            [
+                LogMessage::StartPatch(Some("3.4".into())),
+                LogMessage::InitialArea(AreaId("gate".into())),
+            ]
+        );
+    }
+
+    #[test]
+    fn incomplete_startup_area_is_delivered_only_when_the_line_finishes() {
+        let messages = initial_messages(AREA.trim_end(), 1, None);
+        assert!(matches!(
+            messages.as_slice(),
+            [LogMessage::StartPatch(None), LogMessage::Event(LogEvent::AreaGenerated { area, .. })]
+                if area.0 == "gate"
+        ));
+    }
+
+    #[test]
+    fn startup_does_not_restore_a_previous_login_or_reused_pid() {
+        let login = "2026/01/02 03:04:06 1 a [INFO Client 1] Connected to test.login.invalid\n";
+        let patch =
+            "2026/01/02 03:04:06 1 a [INFO Client 1] Web root: https://example.invalid/patch/3.3\n";
+        assert_eq!(
+            initial_messages(&format!("{AREA}{login}"), 1, None),
+            [LogMessage::StartPatch(None)]
+        );
+        assert_eq!(
+            initial_messages(&format!("{AREA}{patch}"), 1, None),
+            [LogMessage::StartPatch(Some("3.3".into()))]
+        );
+        assert_eq!(
+            initial_messages(AREA, 2, None),
+            [LogMessage::StartPatch(None)]
+        );
+        let later = SystemTime::UNIX_EPOCH + Duration::from_secs(1_900_000_000);
+        assert_eq!(
+            initial_messages(AREA, 1, Some(later)),
+            [LogMessage::StartPatch(None)]
+        );
+    }
 
     #[test]
     fn checkpoint_matches_the_file_across_chunk_boundaries() {

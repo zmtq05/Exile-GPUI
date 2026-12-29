@@ -3685,21 +3685,82 @@ fn watchdog_tick_preserves_no_event_reinstall_delay() {
     assert!(!attempted);
 }
 
-#[test]
-fn watchdog_polls_foreground_only_when_event_hook_failed() {
-    let (mut state, rx) = wheel_state();
-    state.game_foreground = true;
-    state.foreground_pid = || Some(2);
-    store_mode(&state.controls.mode, Mode::Default);
-    STATE.with(|slot| *slot.borrow_mut() = Some(state));
+fn missed_game_return() -> async_channel::Receiver<HookEvent> {
+    let (_, rx) = short_long_keyboard();
+    with_state(|s| {
+        assert!(!s.win_event.is_invalid());
+        mock_foreground(s, false);
+        s.foreground_pid = || Some(1);
+    });
+    rx
+}
 
+fn unhook_after_game_return() {
+    with_state(|s| {
+        if let Some(hook) = s.hook.take() {
+            // SAFETY: 이 스레드가 전경 복귀 때 설치한 훅을 한 번만 해제한다.
+            unsafe { UnhookWindowsHookEx(hook) }.unwrap();
+        }
+    });
+}
+
+#[test]
+fn watchdog_recovers_missed_game_return_without_keyboard_input() {
+    let rx = missed_game_return();
     on_timer(1);
+    on_timer(1);
+    unhook_after_game_return();
+    assert_eq!(rx.try_recv(), Ok(HookEvent::Foreground(true)));
     assert!(rx.is_empty());
-    with_state(|s| s.win_event = HWINEVENTHOOK::default());
-    on_timer(1);
-    assert_eq!(rx.try_recv(), Ok(HookEvent::Foreground(false)));
-    on_timer(1);
-    assert!(rx.is_empty());
+}
+
+#[test]
+fn first_inventory_key_passes_on_game_return_before_or_after_watchdog() {
+    let inventory =
+        crate::keys::resolve(&exile_core::settings::Hotkey::parse("I").unwrap()).unwrap();
+    let input =
+        |down, time| virtual_key_input(inventory.vk.into(), inventory.index(), down, time, 0);
+    for watchdog_first in [true, false] {
+        let rx = missed_game_return();
+        let (down, returned) = if watchdog_first {
+            on_timer(1);
+            let returned = rx.try_recv();
+            (input(true, 100), returned)
+        } else {
+            (input(true, 100), rx.try_recv())
+        };
+        let repeat = input(true, 101);
+        let up = input(false, 102);
+        if !watchdog_first {
+            on_timer(1);
+        }
+        unhook_after_game_return();
+
+        assert_eq!(
+            [down, repeat, up],
+            [false; 3],
+            "watchdog_first={watchdog_first}"
+        );
+        assert_eq!(returned, Ok(HookEvent::Foreground(true)));
+        assert!(rx.is_empty());
+    }
+}
+
+#[test]
+fn watchdog_reports_missed_foreground_loss_once() {
+    for registered in [true, false] {
+        let (_, rx) = short_long_keyboard();
+        with_state(|s| {
+            if !registered {
+                s.win_event = HWINEVENTHOOK::default();
+            }
+            s.foreground_pid = || Some(2);
+        });
+        on_timer(1);
+        assert_eq!(rx.try_recv(), Ok(HookEvent::Foreground(false)));
+        on_timer(1);
+        assert!(rx.is_empty());
+    }
 }
 
 #[test]
