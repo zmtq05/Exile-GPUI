@@ -41,10 +41,11 @@ impl SettingsWindow {
             .filter(|section| section.shown_in(self.game()))
             .map(|section| self.home_tile(section, scale, cx));
         let keys = home_hotkeys().map(|key| {
-            widgets::settings_box(theme, scale)
-                .w_full()
-                .p_0()
-                .child(self.key_row(key, scale, cx).min_h(theme.px(40., scale)))
+            widgets::settings_card_body(
+                [self.key_row(key, scale, cx).min_h(theme.px(40., scale))],
+                theme,
+                scale,
+            )
         });
         [
             widgets::settings_section(

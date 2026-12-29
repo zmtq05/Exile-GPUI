@@ -274,12 +274,12 @@ impl SettingsWindow {
 
     pub(super) fn memo_section(&self, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        let editor = || div().px(theme.px(14., scale)).pb(theme.px(10., scale));
+        let editor = || div().pb(theme.px(10., scale));
         let sticky = widgets::settings_key_section(
             feature::STICKY_NOTE,
             [
                 self.feature_key_row(SettingKey::ToggleNotepad, scale, cx),
-                editor().child(self.notes.clone()),
+                editor().child(self.notes.clone()).into(),
             ],
             theme,
             scale,
@@ -289,7 +289,7 @@ impl SettingsWindow {
             feature::QUICK_NOTE,
             [
                 self.feature_key_row(SettingKey::QuickNote, scale, cx),
-                editor().child(self.quick_note.clone()),
+                editor().child(self.quick_note.clone()).into(),
             ],
             theme,
             scale,
@@ -302,9 +302,11 @@ impl SettingsWindow {
         self.feature_page(
             SettingsSection::Alarm,
             [
-                widgets::settings_box(cx.global::<Theme>(), scale)
-                    .p_0()
-                    .child(self.feature_key_row(SettingKey::ToggleAlarm, scale, cx)),
+                div().child(widgets::settings_card_body(
+                    [self.feature_key_row(SettingKey::ToggleAlarm, scale, cx)],
+                    cx.global::<Theme>(),
+                    scale,
+                )),
                 div().child(self.timers.clone()),
             ],
             scale,

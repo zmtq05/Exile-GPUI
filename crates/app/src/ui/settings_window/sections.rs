@@ -780,11 +780,11 @@ impl SettingsWindow {
                 theme,
                 scale,
             ),
-            widgets::settings_card_section(
+            widgets::settings_key_section(
                 feature::DEBUG,
-                self.debug_flags(scale, cx).chain([
+                self.debug_flags(scale, cx).map(Into::into).chain([
                     self.key_row(SettingKey::ToggleDebug, scale, cx),
-                    diagnostics,
+                    diagnostics.into(),
                 ]),
                 theme,
                 scale,

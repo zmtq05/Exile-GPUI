@@ -401,7 +401,7 @@ pub(crate) fn settings_title(label: impl Into<SharedString>, theme: &Theme, scal
 /// 제목과 그 아래 줄로 된 한 구역. 줄 사이에 선을 긋지 않는다.
 pub(crate) fn settings_section(
     title: &'static str,
-    rows: impl IntoIterator<Item = Div>,
+    rows: impl IntoIterator<Item = impl IntoElement>,
     theme: &Theme,
     scale: f32,
 ) -> Div {
@@ -411,14 +411,42 @@ pub(crate) fn settings_section(
         .children(rows)
 }
 
-/// 키 지정 행처럼 행 전체가 눌리고 각 행이 안쪽 여백을 그리는 묶음.
+pub(crate) fn settings_card_inset(theme: &Theme, scale: f32) -> Pixels {
+    theme.px(14., scale)
+}
+
+pub(crate) struct SettingsCardRow(Div);
+
+impl From<Div> for SettingsCardRow {
+    fn from(row: Div) -> Self {
+        Self(row)
+    }
+}
+
+impl SettingsCardRow {
+    pub(crate) fn min_h(self, height: Pixels) -> Self {
+        Self(self.0.min_h(height))
+    }
+}
+
+pub(crate) fn settings_card_body(
+    rows: impl IntoIterator<Item = SettingsCardRow>,
+    theme: &Theme,
+    scale: f32,
+) -> impl IntoElement {
+    settings_box(theme, scale)
+        .py_0()
+        .px(settings_card_inset(theme, scale))
+        .children(rows.into_iter().map(|row| row.0))
+}
+
 pub(crate) fn settings_key_section(
     title: &'static str,
-    rows: impl IntoIterator<Item = Div>,
+    rows: impl IntoIterator<Item = SettingsCardRow>,
     theme: &Theme,
     scale: f32,
 ) -> Div {
-    let body = settings_box(theme, scale).p_0().children(rows);
+    let body = settings_card_body(rows, theme, scale);
     settings_section(title, [body], theme, scale)
 }
 
@@ -428,11 +456,7 @@ pub(crate) fn settings_card_section(
     theme: &Theme,
     scale: f32,
 ) -> Div {
-    let body = settings_box(theme, scale)
-        .py_0()
-        .px(theme.px(14., scale))
-        .children(rows);
-    settings_section(title, [body], theme, scale)
+    settings_key_section(title, rows.into_iter().map(SettingsCardRow), theme, scale)
 }
 
 /// 한 화면의 구역들. 구역은 선 대신 빈 자리로 나눈다.

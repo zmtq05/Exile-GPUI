@@ -23,7 +23,7 @@ use crate::ui::{
     hotkey_record::cancel_hint,
     pending_settings::PendingValue,
     theme::{self, Theme},
-    widgets::{self, Disable, single_line},
+    widgets::{self, Disable, SettingsCardRow, single_line},
 };
 
 pub(super) enum KeyBox {
@@ -134,25 +134,25 @@ impl SettingsWindow {
             .when_some(value_help(key, self.game()), with_help)
         })
         .collect();
-        widgets::settings_box(theme, scale)
-            .p_0()
-            .pb(theme.px(12., scale))
-            .gap(theme.px(2., scale))
-            .child(self.key_row(GuideHint, scale, cx))
-            .children((!chips.is_empty()).then(|| {
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .mx(theme.px(14., scale))
-                    .gap(theme.px(6., scale))
-                    .debug_selector(|| "settings-hold-view-chips".into())
-                    .children(chips)
-            }))
+        let options = div()
+            .flex()
+            .flex_wrap()
+            .when(!chips.is_empty(), |row| row.mt(theme.px(2., scale)))
+            .mb(theme.px(12., scale))
+            .gap(theme.px(6., scale))
+            .debug_selector(|| "settings-hold-view-chips".into())
+            .children(chips);
+        div()
+            .child(widgets::settings_card_body(
+                [self.key_row(GuideHint, scale, cx), options.into()],
+                theme,
+                scale,
+            ))
             .debug_selector(|| "settings-hold-view-card".into())
     }
 
     /// `마지막 맵 다시 보기`의 한 줄. 여는 방식은 그 키에만 쓰이므로 키를 정한 뒤에 나온다.
-    pub(super) fn map_recall_row(&self, scale: f32, cx: &Context<Self>) -> Div {
+    pub(super) fn map_recall_row(&self, scale: f32, cx: &Context<Self>) -> SettingsCardRow {
         let theme = cx.global::<Theme>();
         let settings = self.edits.pending.pending();
         let hold = settings.map_info.recall_hold;
@@ -292,7 +292,7 @@ impl SettingsWindow {
         &self,
         scale: f32,
         cx: &Context<Self>,
-    ) -> impl Iterator<Item = Div> {
+    ) -> impl Iterator<Item = SettingsCardRow> {
         self.hotkey_rows(&GUIDE_HOTKEYS, scale, cx)
     }
 
@@ -331,7 +331,7 @@ impl SettingsWindow {
         fields: &'static [SettingKey],
         scale: f32,
         cx: &Context<Self>,
-    ) -> impl Iterator<Item = Div> {
+    ) -> impl Iterator<Item = SettingsCardRow> {
         fields
             .iter()
             .filter(move |&&key| shown_in_game(self.game(), key))
@@ -670,7 +670,7 @@ impl SettingsWindow {
         key: SettingKey,
         scale: f32,
         cx: &Context<Self>,
-    ) -> Div {
+    ) -> SettingsCardRow {
         self.labeled_key_row(key, "단축키", None, scale, cx)
     }
 
@@ -679,7 +679,7 @@ impl SettingsWindow {
         key: SettingKey,
         scale: f32,
         cx: &Context<Self>,
-    ) -> Div {
+    ) -> SettingsCardRow {
         self.labeled_key_row(key, binding_label(key.name(), self.game()), None, scale, cx)
     }
 
@@ -690,7 +690,7 @@ impl SettingsWindow {
         mode: Option<Div>,
         scale: f32,
         cx: &Context<Self>,
-    ) -> Div {
+    ) -> SettingsCardRow {
         let theme = cx.global::<Theme>();
         let ready = !self.is_applying(cx)
             && if matches!(key, ToggleNotepad | QuickNote) {
@@ -742,6 +742,8 @@ impl SettingsWindow {
         .when(!ready, |row| {
             div().flex_shrink_0().child(row.disabled(true))
         })
+        .mx(-widgets::settings_card_inset(theme, scale))
+        .into()
     }
 
     pub(super) fn chat_group_key_control(
@@ -862,7 +864,7 @@ impl SettingsWindow {
             KeyBox::Row(lead) => row
                 .flex_1()
                 .min_h(theme.px(36., scale))
-                .px(theme.px(14., scale) - border)
+                .px(widgets::settings_card_inset(theme, scale) - border)
                 .gap_x(theme.px(12., scale))
                 .child(lead),
             KeyBox::Inline => row.min_w(theme.px(96., scale)).min_h(theme.px(28., scale)),
@@ -1000,7 +1002,12 @@ impl SettingsWindow {
         })
     }
 
-    pub(super) fn chat_group_key_row(&self, index: usize, scale: f32, cx: &Context<Self>) -> Div {
+    pub(super) fn chat_group_key_row(
+        &self,
+        index: usize,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> SettingsCardRow {
         let theme = cx.global::<Theme>();
         let settings = self.edits.pending.pending();
         let group = &settings.chat_macros.groups[index];
@@ -1029,6 +1036,8 @@ impl SettingsWindow {
             .when(!ready, |row| {
                 div().flex_shrink_0().child(row.disabled(true))
             })
+            .mx(-widgets::settings_card_inset(theme, scale))
+            .into()
     }
 
     /// `target`의 칸에서 바로 키를 받는다.
