@@ -31,26 +31,28 @@ OTHER_DOMAIN = object()
 
 
 def clean(text):
-    if not isinstance(text, str):
-        raise ValueError("expected text")
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError("expected nonempty text")
     text = TAG.sub(lambda m: m[2] or m[1], text)
-    if any(c in text for c in "[]|"):
-        raise ValueError("invalid mod tag")
+    if not text.strip() or re.search(r"[\[\]|\ud800-\udfff]", text):
+        raise ValueError("invalid mod text")
     return RANGE.sub(r"\1", text)
 
 
 def keep_area_mod(row):
     # Release unrelated mods during decoding, without confusing malformed null records with them.
     domain = row.get("domain")
-    return OTHER_DOMAIN if isinstance(domain, str) and domain and domain != "area" else row
+    if isinstance(domain, str) and domain and domain != "area" and domain == domain.strip():
+        return OTHER_DOMAIN
+    return row
 
 
 def is_map_mod(mod):
     if not isinstance(mod, dict) or mod.get("domain") != "area":
         raise ValueError("invalid mod or missing domain")
     generation = mod.get("generation_type")
-    if not isinstance(generation, str) or not generation:
-        raise ValueError("missing generation_type")
+    if not isinstance(generation, str) or not generation or generation != generation.strip():
+        raise ValueError("invalid generation_type")
     if generation not in ("prefix", "suffix", "corrupted"):
         return False
     weights = mod.get("spawn_weights")
@@ -69,7 +71,21 @@ def is_map_mod(mod):
     return eligible
 
 
-def lines(path):
+def effect_lines(mod):
+    if "text" not in mod:
+        raise ValueError("missing text")
+    effects = set()
+    if mod["text"] is not None:
+        for line in clean(mod["text"]).splitlines():
+            line = line.strip()
+            if line.startswith("#"):
+                raise ValueError("mod line would be read as a comment")
+            if line and not HEADER_STATS.fullmatch(line):
+                effects.add(line)
+    return effects
+
+
+def extract(path):
     try:
         mods = json.loads(path.read_bytes().decode("utf-8-sig"), object_hook=keep_area_mod)
     except (OSError, ValueError, RecursionError) as error:
@@ -77,37 +93,43 @@ def lines(path):
     if not isinstance(mods, dict):
         raise ValueError(f"{path}: expected JSON object")
     seen = set()
+    selected = set()
     for key, mod in mods.items():
         if mod is OTHER_DOMAIN:
             continue
         try:
             if not is_map_mod(mod):
                 continue
-            if "text" not in mod:
-                raise ValueError("missing text")
-            if mod["text"] is None:
-                continue
-            text = clean(mod["text"])
+            effects = effect_lines(mod)
         except ValueError as error:
             raise ValueError(f"{path}: {key}: {error}") from error
-        for line in text.splitlines():
-            line = line.strip()
-            if line and not HEADER_STATS.fullmatch(line):
-                seen.add(line)
-    return sorted(seen)
+        seen.update(effects)
+        # Translations may wrap text differently, but must cover the same map mods.
+        selected.add((key, mod["generation_type"], bool(effects)))
+    return sorted(seen), selected
+
+
+def lines(path, other=None):
+    result, selected = extract(path)
+    if other is None:
+        return result
+    if not result:
+        raise ValueError(f"{path}: no map mod lines")
+    translated, localized = extract(other)
+    if not translated:
+        raise ValueError(f"{other}: no map mod lines")
+    if selected != localized:
+        key, _, _ = min(selected ^ localized)
+        raise ValueError(f"{path} and {other}: mismatched map mod {key}")
+    return list(dict.fromkeys(result + translated))
 
 
 def main():
     if len(sys.argv) != 2:
         raise SystemExit("usage: poe1_lines.py <RePoE data directory>")
     data = Path(sys.argv[1])
-    output = {}
     try:
-        for path in (data / "Korean/mods.json", data / "mods.json"):
-            localized = lines(path)
-            if not localized:
-                raise ValueError(f"{path}: no map mod lines")
-            output.update(dict.fromkeys(localized))
+        output = lines(data / "Korean/mods.json", data / "mods.json")
         commit = subprocess.run(
             ["git", "-C", str(data), "rev-parse", "--short", "HEAD"],
             capture_output=True, text=True, check=True,

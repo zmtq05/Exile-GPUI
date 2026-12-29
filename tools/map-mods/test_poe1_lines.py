@@ -72,6 +72,15 @@ class MapLinesTests(unittest.TestCase):
             with self.subTest(row=row), self.assertRaisesRegex(ValueError, r"mods\.json.*Map0"):
                 self.extract(row)
 
+    def test_malformed_fields_cannot_silently_omit_a_line(self):
+        for row in [
+            mod("hidden", domain=" area "), mod("hidden", generation_type="prefix "),
+            mod("  "), mod("first line\n  #hidden"), mod("text\udfff"),
+        ]:
+            self.path.write_text(json.dumps({"Map0": row}), encoding="utf-8")
+            with self.subTest(row=row), self.assertRaisesRegex(ValueError, r"mods\.json.*Map0"):
+                maps.lines(self.path)
+
     def test_validate_weights_even_after_a_match(self):
         valid = {"tag": "default", "weight": 1}
         for broken in (None, [None], [{}], [{"tag": 0, "weight": 1}], [{"tag": " ", "weight": 2}],
@@ -87,7 +96,7 @@ class MapLinesTests(unittest.TestCase):
                 maps.lines(self.path)
 
     def test_main_writes_only_a_complete_distinct_bilingual_result(self):
-        self.korean.write_text(json.dumps({"K": mod("공통\n효과")}), encoding="utf-8")
+        self.korean.write_text(json.dumps({"Map0": mod("공통\n효과")}), encoding="utf-8")
         self.path.write_bytes(b"{")
         output = io.StringIO()
         with patch.object(sys, "argv", ["poe1_lines.py", str(self.data)]), \
@@ -101,6 +110,32 @@ class MapLinesTests(unittest.TestCase):
         lines = output.getvalue().splitlines()
         self.assertIn("123abcd", lines[1])
         self.assertEqual(lines[2:], ["공통", "효과", "Effect"])
+
+    def test_mismatched_mod_ids_types_or_text_presence_abort_before_headers(self):
+        self.extract(mod("Effect"), mod("More"))
+        for change in [
+            {}, {"Other": mod("추가")}, {"Map1": mod("추가", generation_type="suffix")},
+            {"Map1": mod(None)}, {"Map1": mod("무리 규모 4% 증가")},
+        ]:
+            self.korean.write_text(json.dumps({"Map0": mod("효과")} | change), encoding="utf-8")
+            output = io.StringIO()
+            with (
+                self.subTest(change=change), patch.object(sys, "argv", ["poe1_lines.py", str(self.data)]),
+                patch("subprocess.run") as git, redirect_stdout(output),
+            ):
+                with self.assertRaisesRegex(SystemExit, "Map1"):
+                    maps.main()
+                git.assert_not_called()
+                self.assertEqual(output.getvalue(), "")
+
+    def test_matching_ids_allow_distinct_localized_line_counts_and_shared_nulls(self):
+        self.extract(mod("A\nB"), mod(None))
+        self.korean.write_text(json.dumps({"Map1": mod(None), "Map0": mod("가")}), encoding="utf-8")
+        output = io.StringIO()
+        with patch.object(sys, "argv", ["poe1_lines.py", str(self.data)]), \
+                patch("subprocess.run"), redirect_stdout(output):
+            maps.main()
+        self.assertEqual(output.getvalue().splitlines()[2:], ["가", "A", "B"])
 
     def test_empty_language_is_not_published(self):
         self.korean.write_text("{}", encoding="utf-8")
