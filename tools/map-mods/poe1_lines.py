@@ -1,6 +1,6 @@
 """List the mod lines of regular PoE1 maps from a RePoE export, for the map info test.
 
-Usage: python3 tools/map-mods/poe1_lines.py <repoe data dir> > crates/core/tests/fixtures/poe1-map-mod-lines.txt
+Usage: python3 tools/map-mods/poe1_lines.py <repoe data dir> --output crates/core/tests/fixtures/poe1-map-mod-lines.txt
 
 The data dir is repoe-fork.github.io/data inside its git checkout (needs mods.json
 and Korean/mods.json). Both files must be tracked. The header marks local
@@ -15,7 +15,7 @@ from pathlib import Path
 
 # Both RePoE scripts run directly, including from outside the checkout.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "essences"))
-from repoe_tables import load_table, source_revision
+from repoe_tables import load_table, parse_args, source_revision, write_output
 
 MAP_TAGS = {
     "low_tier_map", "mid_tier_map", "top_tier_map", "uber_tier_map",
@@ -124,18 +124,18 @@ def lines(path, other=None):
 
 
 def main():
-    if len(sys.argv) != 2:
-        raise SystemExit("usage: poe1_lines.py <RePoE data directory>")
-    data = Path(sys.argv[1])
     files = ("Korean/mods.json", "mods.json")
+    args = parse_args(files)
     try:
-        output = lines(*(data / name for name in files))
-        commit = source_revision(data, files)
+        output = lines(*(args.data / name for name in files))
+        commit = source_revision(args.data, files)
+        write_output(args.output, [
+            "# PoE1 일반 지도 모드 줄. 출처: RePoE 추출본(게임 데이터 Grinding Gear Games 소유).",
+            f"# RePoE 커밋: {commit}. 만든 도구: tools/map-mods/poe1_lines.py",
+            *output,
+        ])
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         raise SystemExit(str(error)) from error
-    print("# PoE1 일반 지도 모드 줄. 출처: RePoE 추출본(게임 데이터 Grinding Gear Games 소유).")
-    print(f"# RePoE 커밋: {commit}. 만든 도구: tools/map-mods/poe1_lines.py")
-    print("\n".join(output))
 
 
 if __name__ == "__main__":

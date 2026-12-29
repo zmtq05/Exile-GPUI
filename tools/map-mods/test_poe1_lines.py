@@ -4,7 +4,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -157,6 +157,33 @@ class MapLinesTests(unittest.TestCase):
                 patch("subprocess.run"), self.assertRaisesRegex(SystemExit, "Korean"):
             maps.main()
 
+    def test_output_replaces_the_requested_file_only_after_both_languages_validate(self):
+        self.extract(mod("Effect"))
+        self.korean.write_text(json.dumps({"Map0": mod("효과")}), encoding="utf-8")
+        path = self.data / "result.txt"
+        with (
+            patch.object(sys, "argv", ["poe1_lines.py", "--output", str(path), str(self.data)]),
+            patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, stdout="abc1234\n")),
+            redirect_stdout(io.StringIO()) as stdout,
+        ):
+            maps.main()
+            good = path.read_bytes()
+            self.assertTrue(good.endswith("효과\nEffect\n".encode()))
+            self.korean.write_bytes(b"{")
+            with self.assertRaisesRegex(SystemExit, "mods.json"):
+                maps.main()
+            self.assertEqual(path.read_bytes(), good)
+            self.assertEqual(stdout.getvalue(), "")
+
+    def test_output_cannot_replace_an_input(self):
+        for path in (self.korean, self.data / "Korean" / ".." / "mods.json"):
+            with (
+                patch.object(sys, "argv", ["poe1_lines.py", "--output", str(path), str(self.data)]),
+                redirect_stderr(io.StringIO()) as stderr, self.assertRaises(SystemExit),
+            ):
+                maps.main()
+            self.assertIn("input", stderr.getvalue())
+
     def test_untracked_or_edited_file_does_not_get_a_clean_commit_header(self):
         self.extract(mod("Effect"))
         self.korean.write_text(json.dumps({"Map0": mod("효과")}), encoding="utf-8")
@@ -183,8 +210,13 @@ class MapLinesTests(unittest.TestCase):
                     self.assertIn("abc1234 (로컬 수정)", output.getvalue().splitlines()[1])
 
     def test_usage(self):
-        with patch.object(sys, "argv", ["poe1_lines.py"]), self.assertRaisesRegex(SystemExit, "usage"):
+        with (
+            patch.object(sys, "argv", ["poe1_lines.py"]), redirect_stderr(io.StringIO()) as stderr,
+            self.assertRaises(SystemExit) as exit_status,
+        ):
             maps.main()
+        self.assertEqual(exit_status.exception.code, 2)
+        self.assertIn("usage", stderr.getvalue())
 
 
 if __name__ == "__main__":

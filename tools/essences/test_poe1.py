@@ -158,6 +158,14 @@ class EssenceTests(unittest.TestCase):
                     poe1.main()
                 self.assertIn("# RePoE 커밋: abcdef0 (2026-01-01)\n", output.getvalue())
                 self.assertEqual(output.getvalue().splitlines()[4:], poe1.build_lines(en, ko, mods, classes))
+                dest = path / "결과 표.txt"
+                with patch("sys.argv", ["poe1.py", temp, "--output", str(dest)]), redirect_stdout(StringIO()) as stdout:
+                    poe1.main()
+                    self.assertEqual(stdout.getvalue(), "")
+                    self.assertEqual(dest.read_bytes(), output.getvalue().encode())
+                    with patch("os.fsync", side_effect=OSError("full")), self.assertRaisesRegex(SystemExit, "full"):
+                        poe1.main()
+                    self.assertEqual(dest.read_bytes(), output.getvalue().encode())
 
                 def untracked(cmd, **kwargs):
                     if "ls-files" in cmd:

@@ -14,6 +14,33 @@ class ExportTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.path = Path(temp.name) / "mods.json"
 
+    def test_failed_sync_or_replace_preserves_old_output_and_removes_temp(self):
+        dest = self.path.with_name("result.txt")
+        dest.write_bytes(b"previous")
+        for operation in ["os.fsync", "pathlib.Path.replace"]:
+            with self.subTest(operation=operation), patch(operation, side_effect=OSError("failed")):
+                with self.assertRaisesRegex(OSError, "failed"):
+                    tables.write_output(dest, ["새 파일"])
+            self.assertEqual(dest.read_bytes(), b"previous")
+            self.assertEqual(list(dest.parent.iterdir()), [dest])
+
+    def test_successful_output_is_complete_before_replacement(self):
+        dest = self.path.with_name("result.txt")
+        dest.write_bytes(b"previous")
+        expected = "이전 🚩\n다음\n".encode()
+        replace = Path.replace
+
+        def check(temp, target):
+            self.assertEqual(temp.parent, dest.parent)
+            self.assertEqual(temp.read_bytes(), expected)
+            self.assertEqual(target.read_bytes(), b"previous")
+            return replace(temp, target)
+
+        with patch.object(Path, "replace", new=check):
+            tables.write_output(dest, ["이전 🚩", "다음"])
+        self.assertEqual(dest.read_bytes(), expected)
+        self.assertEqual(list(dest.parent.iterdir()), [dest])
+
     def test_byte_boundaries_preserve_ids_order_utf8_bom_and_nested_values(self):
         data = {
             "domain": {"domain": "item", "text": "번개⚡"},

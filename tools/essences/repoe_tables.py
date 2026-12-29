@@ -1,10 +1,44 @@
 """Read ID-keyed JSON tables shared by the RePoE extractors."""
 
+import argparse
 import json
+import os
+from pathlib import Path
 import subprocess
+import sys
+from tempfile import NamedTemporaryFile
 
 
 CHUNK_BYTES = 256 * 1024
+
+
+def parse_args(files):
+    parser = argparse.ArgumentParser()
+    parser.add_argument("data", type=Path, help="RePoE data directory in a Git checkout")
+    parser.add_argument("--output", type=Path, help="replace this file on success (default: stdout)")
+    args = parser.parse_args()
+    if args.output is not None:
+        target = args.output.resolve()
+        if any(target == (args.data / name).resolve() for name in files):
+            parser.error("--output cannot overwrite an input file")
+    return args
+
+
+def write_output(target, lines):
+    text = "\n".join(lines) + "\n"
+    if target is None:
+        sys.stdout.write(text)
+        return
+    output = NamedTemporaryFile(dir=target.parent, prefix=f".{target.name}.", delete=False)
+    temp = Path(output.name)
+    try:
+        with output:
+            output.write(text.encode("utf-8"))
+            output.flush()
+            os.fsync(output.fileno())
+        temp.replace(target)
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 def source_revision(data, files, *, dated=False):

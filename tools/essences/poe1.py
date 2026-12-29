@@ -1,6 +1,6 @@
 """Build crates/core/data/essences-poe1.txt from a RePoE PoE1 export.
 
-Usage: python3 tools/essences/poe1.py <repoe data dir> > crates/core/data/essences-poe1.txt
+Usage: python3 tools/essences/poe1.py <repoe data dir> --output crates/core/data/essences-poe1.txt
 
 The data dir is repoe-fork.github.io/data inside its git checkout (needs
 essences.json and Korean/{essences,mods,item_classes}.json). The header records
@@ -12,13 +12,11 @@ one row per group of item classes that share the same text at every tier.
 
 import re
 import subprocess
-import sys
-from pathlib import Path
 
 if __package__:
-    from .repoe_tables import load_table, source_revision
+    from .repoe_tables import load_table, parse_args, source_revision, write_output
 else:
-    from repoe_tables import load_table, source_revision
+    from repoe_tables import load_table, parse_args, source_revision, write_output
 
 TIERS = ["Whispering", "Muttering", "Weeping", "Wailing", "Screaming", "Shrieking", "Deafening"]
 
@@ -178,24 +176,24 @@ def keep_mod_text(row):
 
 
 def main():
-    if len(sys.argv) != 2:
-        raise SystemExit("usage: poe1.py <RePoE data directory>")
-    data = Path(sys.argv[1])
     files = ("essences.json", "Korean/essences.json", "Korean/mods.json", "Korean/item_classes.json")
-    english, korean, mods, classes = (data / name for name in files)
+    args = parse_args(files)
+    english, korean, mods, classes = (args.data / name for name in files)
     try:
         lines = build_lines(
             load_table(english), load_table(korean),
             load_table(mods, mod_hook=keep_mod_text), load_table(classes),
         )
-        commit = source_revision(data, files, dated=True)
+        commit = source_revision(args.data, files, dated=True)
+        write_output(args.output, [
+            "# PoE1 에센스 장비별 효과. tools/essences/poe1.py로 생성, 직접 고치지 않는다.",
+            "# 출처: RePoE 한국어 추출본(게임 데이터 Grinding Gear Games 소유).",
+            f"# RePoE 커밋: {commit}",
+            "# @영어 계열 이름, 그 아래 '장비|1등급|...|7등급' (빈 칸은 그 등급에 없음).",
+            *lines,
+        ])
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         raise SystemExit(str(error)) from error
-    print("# PoE1 에센스 장비별 효과. tools/essences/poe1.py로 생성, 직접 고치지 않는다.")
-    print("# 출처: RePoE 한국어 추출본(게임 데이터 Grinding Gear Games 소유).")
-    print(f"# RePoE 커밋: {commit}")
-    print("# @영어 계열 이름, 그 아래 '장비|1등급|...|7등급' (빈 칸은 그 등급에 없음).")
-    print("\n".join(lines))
 
 
 if __name__ == "__main__":
