@@ -2,7 +2,9 @@
 
 import argparse
 import json
+import math
 from pathlib import Path
+import re
 import time
 from typing import Callable
 from urllib.parse import urlencode
@@ -10,6 +12,7 @@ from urllib.request import Request, urlopen
 
 
 MIRROR_SIZE_LIMIT = 16 * 1024 * 1024
+SURROGATE = re.compile(r"[\ud800-\udfff]")
 FETCH_TYPES = {
     "poe1": (
         "AllflameEmber", "Astrolabe", "Currency", "DeliriumOrb", "EnshroudingCrystal",
@@ -22,47 +25,90 @@ FETCH_TYPES = {
 }
 
 
+def unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("중복 JSON 필드")
+    return fields
+
+
+def invalid_number(token):
+    raise ValueError(f"잘못된 JSON 숫자: {token}")
+
+
+def response_object(body: str) -> dict:
+    if not isinstance(body, str):
+        raise ValueError("응답 본문은 문자열이어야 합니다")
+    try:
+        data = json.loads(body, parse_int=float, parse_constant=invalid_number, object_pairs_hook=unique_fields)
+    except RecursionError as error:
+        raise ValueError("JSON 중첩이 너무 깊습니다") from error
+    if not isinstance(data, dict):
+        raise ValueError("JSON 객체가 필요합니다")
+    return data
+
+
+def has_text(value) -> bool:
+    return isinstance(value, str) and bool(value.strip()) and not SURROGATE.search(value)
+
+
 def league_names(body: str) -> list[str]:
-    leagues = json.loads(body)["economyLeagues"]
+    leagues = response_object(body).get("economyLeagues")
     if not isinstance(leagues, list) or not leagues:
         raise ValueError("빈 리그 목록")
     for league in leagues:
-        if not isinstance(league["name"], str) or not isinstance(league["displayName"], str):
+        if not isinstance(league, dict) or not has_text(league.get("name")) or not has_text(league.get("displayName")):
             raise ValueError("잘못된 리그 정보")
-    return [league["name"] for league in leagues]
+    return list(dict.fromkeys(league["name"] for league in leagues))
 
 
-def check_number(value) -> None:
-    if type(value) not in (int, float) or not -float("inf") < value < float("inf"):
+def check_number(value, *, signed=False) -> None:
+    if type(value) not in (int, float) or not math.isfinite(value) or (not signed and value < 0):
         raise ValueError("잘못된 시세 값")
 
 
 def check_overview(body: str) -> None:
-    data = json.loads(body, parse_int=float)
-    core = data["core"]
-    if not isinstance(core["primary"], str) or not isinstance(core.get("rates", {}), dict):
+    data = response_object(body)
+    core = data.get("core")
+    if not isinstance(core, dict) or not has_text(core.get("primary")) or not isinstance(core.get("rates", {}), dict):
         raise ValueError("잘못된 기준 화폐")
-    for rate in core.get("rates", {}).values():
+    for unit, rate in core.get("rates", {}).items():
+        if not has_text(unit):
+            raise ValueError("잘못된 환율 단위")
         check_number(rate)
     items = data.get("items", [])
     if not isinstance(items, list):
         raise ValueError("잘못된 아이템 목록")
+    item_ids = set()
     for item in items:
-        if not isinstance(item["id"], str) or not isinstance(item["name"], str):
+        if (
+            not isinstance(item, dict) or not has_text(item.get("id"))
+            or not has_text(item.get("name")) or item["id"] in item_ids
+        ):
             raise ValueError("잘못된 아이템")
-    if not isinstance(data["lines"], list) or not data["lines"]:
+        item_ids.add(item["id"])
+    lines = data.get("lines")
+    if not isinstance(lines, list) or not lines:
         raise ValueError("빈 시세 목록")
-    for line in data["lines"]:
-        if not isinstance(line["id"], str) or not line["id"]:
+    line_ids = set()
+    for line in lines:
+        if not isinstance(line, dict) or not has_text(line.get("id")) or line["id"] in line_ids:
             raise ValueError("잘못된 시세 식별자")
-        check_number(line["primaryValue"])
+        line_ids.add(line["id"])
+        check_number(line.get("primaryValue"))
         sparkline = line.get("sparkline")
-        if sparkline is not None:
-            if not isinstance(sparkline, dict) or not isinstance(sparkline.get("data", []), list):
-                raise ValueError("잘못된 추세")
-            for value in sparkline.get("data", []):
-                if value is not None:
-                    check_number(value)
+        if sparkline is None:
+            continue
+        if not isinstance(sparkline, dict):
+            raise ValueError("잘못된 추세")
+        trend = sparkline.get("data")
+        if trend is None:
+            continue
+        if not isinstance(trend, list):
+            raise ValueError("잘못된 추세")
+        for value in trend:
+            if value is not None:
+                check_number(value, signed=True)
 
 
 def valid_timestamp(value) -> bool:
@@ -75,14 +121,19 @@ def check_size(game: str, size: int) -> None:
 
 
 def check_groups(game: str, leagues: dict) -> None:
-    if not leagues or not all(isinstance(entries, dict) and entries for entries in leagues.values()):
+    if not isinstance(leagues, dict) or not leagues or not all(
+        has_text(name) and isinstance(entries, dict) and entries for name, entries in leagues.items()
+    ):
         raise ValueError(f"{game}: 빈 시세 묶음")
 
 
 def build_game(game: str, fetcher: Callable[[str], str], *, previous=None, max_leagues=4):
+    if game not in FETCH_TYPES or type(max_leagues) is not int or max_leagues < 1:
+        raise ValueError("게임 종류 또는 최대 리그 수가 잘못됐습니다")
     if (
         not isinstance(previous, dict)
         or previous.get("game") != game
+        or type(previous.get("format_version")) is not int
         or previous.get("format_version") != 1
         or not valid_timestamp(previous.get("generated_at"))
         or not isinstance(previous.get("leagues"), dict)
@@ -121,10 +172,10 @@ def build_game(game: str, fetcher: Callable[[str], str], *, previous=None, max_l
                 if not isinstance(entry, dict) or not valid_timestamp(entry.get("fetched_at")):
                     continue
                 try:
-                    check_overview(entry["body"])
-                except (ValueError, KeyError, TypeError):
+                    check_overview(entry.get("body"))
+                except ValueError:
                     continue
-                entries[kind] = entry
+                entries[kind] = {"body": entry["body"], "fetched_at": entry["fetched_at"]}
         if entries:
             leagues[name] = entries
 

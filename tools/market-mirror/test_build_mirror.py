@@ -8,7 +8,9 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 
-from build_mirror import FETCH_TYPES, build_game, main
+from build_mirror import (
+    FETCH_TYPES, build_game, check_groups, check_overview, main, valid_timestamp,
+)
 
 
 INDEX = '{"economyLeagues":[{"name":"A & B","displayName":"Active"}]}'
@@ -20,6 +22,97 @@ def fetch(url):
 
 
 class MirrorTests(unittest.TestCase):
+    def test_duplicate_leagues_do_not_use_up_quota_or_repeat_requests(self):
+        names = ["A & B", "A & B", "리그 + /?#", "Standard"]
+        index = json.dumps({"economyLeagues": [
+            {"name": name, "displayName": name} for name in names
+        ]})
+        calls = []
+
+        def record(url):
+            if url.endswith("/index-state"):
+                return index
+            calls.append(parse_qs(urlsplit(url).query)["league"][0])
+            return BODY
+
+        result = build_game("poe1", record, max_leagues=2)
+        self.assertEqual(result["index_state"], index)
+        self.assertEqual(list(result["leagues"]), ["A & B", "리그 + /?#"])
+        self.assertEqual(calls, ["A & B"] * len(FETCH_TYPES["poe1"]) + ["리그 + /?#"] * len(FETCH_TYPES["poe1"]))
+
+    def test_bad_index_fields_cannot_replace_a_cached_index(self):
+        prior = build_game("poe1", fetch)
+        for index in [
+            "null", "[]", "{}", "not JSON", INDEX.encode(), INDEX.replace("Active", " "),
+            INDEX.replace("A & B", ""), INDEX.replace("A & B", r"\ud800"),
+            '{"economyLeagues":[null]}', '{"economyLeagues":[{"name":"Missing"}]}',
+        ]:
+            with self.subTest(index=index):
+                result = build_game("poe1", lambda url: index if url.endswith("/index-state") else BODY, previous=prior)
+                self.assertEqual(result["index_state"], INDEX)
+                self.assertEqual(result["index_fetched_at"], prior["index_fetched_at"])
+
+    def test_invalid_json_nulls_and_duplicate_data_are_rejected(self):
+        for body in [
+            "null", "[]", "{}", BODY.encode(), BODY.replace("chaos", " "),
+            BODY.replace("orb", " "), BODY.replace("orb", r"\ud800"),
+            BODY.replace(":2", ":-1"), BODY.replace(":2", ":1e9999"),
+            BODY.replace(":2", ':1,"primaryValue":2'), BODY.replace(":2", ':2,"bad":NaN'),
+            BODY.replace(']}', ',{"id":"orb","primaryValue":1}]}'),
+            BODY.replace('"primary":', '"rates":{"divine":-1},"primary":'),
+            BODY.replace('"lines":', '"items":[{"id":"x","name":""}],"lines":'),
+            BODY.replace('"lines":', '"items":[{"id":"x","name":"A"},{"id":"x","name":"B"}],"lines":'),
+            BODY.replace('"lines":', '"items":[null],"lines":'),
+            BODY.replace('"lines":', '"lines":null,"other":'),
+            BODY.replace('"primary":', '"rates":{"":1},"primary":'),
+            BODY.replace(":2", ':2,"sparkline":{"data":false}'),
+            "[" * 1100 + "]" * 1100,
+        ]:
+            with self.subTest(body=str(body)[:100]), self.assertRaises(ValueError):
+                check_overview(body)
+
+    def test_malformed_prior_index_timestamp_cannot_refresh_the_age(self):
+        prior = build_game("poe1", fetch)
+        for bad in [True, -1, 2**64, None]:
+            with self.subTest(bad=bad):
+                self.assertIsNone(build_game("poe1", lambda url: "null", previous=prior | {"index_fetched_at": bad}))
+
+    def test_zero_quotes_and_optional_signed_trends_are_valid(self):
+        for sparkline in [None, {}, {"data": None}, {"data": [None, -9.5, 0, 7]}]:
+            body = json.loads(BODY)
+            body["lines"] = [{"id": "exalted", "primaryValue": 0, "sparkline": sparkline}]
+            check_overview(json.dumps(body))
+
+    def test_timestamp_and_format_are_unsigned_integers(self):
+        for bad in [-1, 2**64, True, 1.0, "1", None]:
+            self.assertFalse(valid_timestamp(bad))
+        for good in [0, 2**64 - 1]:
+            self.assertTrue(valid_timestamp(good))
+        prior = build_game("poe2", fetch)
+        for invalid in [True, 1.0, "1", 2]:
+            with self.subTest(invalid=invalid):
+                result = build_game("poe2", lambda url: "{}", previous=prior | {"format_version": invalid})
+                self.assertIsNone(result)
+
+    def test_failed_price_never_reuses_non_string_body_or_unknown_fields(self):
+        prior = build_game("poe1", fetch)
+        entries = prior["leagues"]["A & B"]
+        entries["Oil"]["body"] = BODY.encode()
+        entries["Fossil"]["extra"] = "ignored"
+        result = build_game("poe1", lambda url: INDEX if url.endswith("/index-state") else "{}", previous=prior)
+        kept = result["leagues"]["A & B"]
+        self.assertNotIn("Oil", kept)
+        self.assertEqual(kept["Fossil"], {"body": BODY, "fetched_at": entries["Fossil"]["fetched_at"]})
+        json.dumps(result, ensure_ascii=False, allow_nan=False).encode()
+
+    def test_bad_groups_and_options_fail_before_downloading(self):
+        for groups in [None, [{}], {}, {"league": []}, {"": {"Oil": {}}}, {"league": {}}]:
+            with self.subTest(groups=groups), self.assertRaises(ValueError):
+                check_groups("poe1", groups)
+        for game, limit in [("bad", 1), ("poe1", 0), ("poe2", -1), ("poe1", True)]:
+            with self.subTest(game=game, limit=limit), self.assertRaises(ValueError):
+                build_game(game, lambda url: self.fail(url), max_leagues=limit)
+
     def test_rejects_game_without_any_prices(self):
         def unavailable(url):
             return INDEX if url.endswith("/index-state") else "{}"
