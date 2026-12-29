@@ -34,16 +34,20 @@ unsafe fn paint(hwnd: HWND, dc: HDC) {
     let mut client = RECT::default();
     // SAFETY: 호출자가 살아 있는 창과 `BeginPaint`가 준 DC를 넘긴다. 붓은 여기서 만들고 지운다.
     unsafe {
-        GetClientRect(hwnd, &mut client).unwrap();
+        if dc.is_invalid() || GetClientRect(hwnd, &mut client).is_err() {
+            return;
+        }
         let variant = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as usize;
+        let Some(&colors) = QUADRANTS.get(variant) else {
+            return;
+        };
         let quadrants = [
             (0, 0, SPLIT, SPLIT),
             (SPLIT, 0, client.right, SPLIT),
             (0, SPLIT, SPLIT, client.bottom),
             (SPLIT, SPLIT, client.right, client.bottom),
         ];
-        for ((left, top, right, bottom), (r, g, b)) in quadrants.into_iter().zip(QUADRANTS[variant])
-        {
+        for ((left, top, right, bottom), (r, g, b)) in quadrants.into_iter().zip(colors) {
             let rect = RECT {
                 left,
                 top,
@@ -53,6 +57,9 @@ unsafe fn paint(hwnd: HWND, dc: HDC) {
             let brush = CreateSolidBrush(COLORREF(
                 u32::from(r) | u32::from(g) << 8 | u32::from(b) << 16,
             ));
+            if brush.is_invalid() {
+                return;
+            }
             FillRect(dc, &rect, brush);
             let _ = DeleteObject(brush.into());
         }
@@ -115,6 +122,7 @@ impl TestWindow {
             )
         }
         .unwrap();
+        let window = Self(hwnd);
         if visible {
             // SAFETY: 이 스레드가 방금 만든 창이다.
             unsafe {
@@ -124,7 +132,7 @@ impl TestWindow {
                 windows::Win32::Graphics::Dwm::DwmFlush().unwrap();
             }
         }
-        Self(hwnd)
+        window
     }
 
     fn hwnd(&self) -> Hwnd {
@@ -146,7 +154,7 @@ impl Drop for TestWindow {
     fn drop(&mut self) {
         // SAFETY: 이 값이 소유한 창이며 한 번만 없앤다.
         unsafe {
-            DestroyWindow(self.0).unwrap();
+            let _ = DestroyWindow(self.0);
         }
     }
 }
@@ -174,6 +182,21 @@ const REGION: PhysicalRect = PhysicalRect {
     width: 17,
     height: 13,
 };
+
+#[test]
+fn invalid_pattern_cannot_unwind_through_paint() {
+    let window = TestWindow::new(false);
+    // SAFETY: 이 스레드의 창에 패턴 번호만 저장하고 동기식으로 WM_PAINT를 보낸다.
+    unsafe {
+        use windows::Win32::UI::WindowsAndMessaging::SendMessageW;
+        for pattern in [-1, isize::MAX, 0] {
+            SetWindowLongPtrW(window.0, GWLP_USERDATA, pattern);
+            assert!(InvalidateRect(Some(window.0), None, false).as_bool());
+            let _ = SendMessageW(window.0, WM_PAINT, None, None);
+            assert_eq!(GetWindowLongPtrW(window.0, GWLP_USERDATA), pattern);
+        }
+    }
+}
 
 #[test]
 fn hdr_active_returns_without_error() {

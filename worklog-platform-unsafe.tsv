@@ -12,3 +12,18 @@ timestamp	file	unsafe_count	issues_found	fixes	commit
 2026-12-29T13:33:23Z	crates/platform/tests/clipboard_shell.rs	8	OLE·메뉴·항목 ID·데스크톱·스테이션이 중간 실패 시 정리되지 않음	Owned와 Drop으로 복구·해제. 공통 검사와 TLC 두 설정 통과. [미검증] 격리 스테이션 생성 권한이 없어 셸 시험 본문은 두 실행 모두 건너뜀	d0a12ea447147995172a91ca1acde282c1ec8323
 2026-12-29T13:36:41Z	crates/platform/src/tray.rs	23	갱신 중 파괴 시 NIM_DELETE 누락. GWLP_USERDATA를 비우면 재등록 실패	스레드별 Weak 참조로 원시 Rc 복구 제거. 중복·실패 삭제와 중첩 패닉 시험. 샌드박스 밖 실제 Explorer 복구 성공. 공통 검사와 overlay-pipeline 통과	5f2f3dfc6aa80c3a0d0dfc4f5d4c7f86f34c9ca0
 2026-12-29T13:36:41Z	crates/platform/src/lib.rs	0	패닉 값의 소멸자가 다시 패닉을 일으키면 기존 콜백 보호가 끝난 뒤 전파됨	ffi_callback에서 두 번째 패닉까지 차단. 이때만 두 번째 페이로드를 잊어 추가 소멸을 막음. 다음 작업 표시줄 메시지 수신 확인	5f2f3dfc6aa80c3a0d0dfc4f5d4c7f86f34c9ca0
+2026-12-29T13:43:33Z	crates/platform/src/hook/thread.rs	17	종료 요청·핸들 드롭 뒤에도 모드 가드가 true. 타이머 0이 동작을 실행. 준비 실패 시 감시 없음	종료 요청과 실제 종료를 구분하고 게시 중 ID 재사용 방지. 시그널 핸들은 OwnedHandle로 보유. 감시 시작 실패와 0을 거부. 세 스킬 TLC 6개, 공통 검사 통과	ddd120b736673e6b6233c239fa039c7b0853599e
+2026-12-29T13:43:33Z	crates/platform/src/hook/keyboard.rs	9	타이머 생성 실패 후 길게 누르기 지연. 패닉 값의 소멸 위험	감시 틱에서 누락한 만료를 복구하고 해제 실패 시 ID 유지. HC_ACTION 포인터 검사와 ffi_callback 적용	ddd120b736673e6b6233c239fa039c7b0853599e
+2026-12-29T13:43:33Z	crates/platform/src/hook/mouse.rs	10	해제 실패를 주입하면 핸들이 None으로 바뀜. 안전한 테스트 함수에서 임의 정수 역참조 가능	실제 해제 또는 이미 제거된 경우에만 소유권 해제. 포인터 해석을 HC_ACTION 경계로 제한하고 테스트에는 참조만 전달	ddd120b736673e6b6233c239fa039c7b0853599e
+2026-12-29T13:43:33Z	crates/platform/src/hook/foreground.rs	2	해제 실패 후에도 키보드 훅을 재설치할 수 있음	해제 실패 시 기존 훅 보존 후 감시에서 재시도. WinEvent의 뒤늦은 HWND 대신 현 전경을 조회하고 중첩 패닉 차단	ddd120b736673e6b6233c239fa039c7b0853599e
+2026-12-29T13:43:33Z	crates/platform/src/hook/state.rs	0	해제 함수가 결과를 버려 실패를 주입할 수 없음	Result 반환. TLS 재진입 시 try_borrow_mut와 누락 키 복구 경로 확인	ddd120b736673e6b6233c239fa039c7b0853599e
+2026-12-29T13:43:33Z	crates/platform/src/hook/mode.rs	0	마우스 훅 테스트가 정수 주소를 직접 생성	구조체 참조와 해제 결과 사용. 모드 전환과 감시 복구 회귀 검사	ddd120b736673e6b6233c239fa039c7b0853599e
+2026-12-29T13:43:33Z	crates/platform/src/hook/controls.rs	0	추가 결함 미재현	메뉴 준비 플래그를 종료 때 비움. 장면 Arc 교체와 이전 장면 수명, 재진입 시 잠금 해제 확인	ddd120b736673e6b6233c239fa039c7b0853599e
+2026-12-29T13:43:33Z	crates/platform/src/hook/dispatch.rs	0	추가 결함 미재현	입력 시각 래핑, 대기 이벤트 재전송, 키 상태와 모드 변경을 테스트 및 모델과 대조	ddd120b736673e6b6233c239fa039c7b0853599e
+2026-12-29T13:43:33Z	crates/platform/src/hook/wheel.rs	0	추가 결함 미재현	휠 만료, 재설치, 트리 누름 해제 시나리오 확인	ddd120b736673e6b6233c239fa039c7b0853599e
+2026-12-29T13:43:33Z	crates/platform/src/hook/mod.rs	0	추가 결함 미재현	Windows 전용 콜백과 공용 디스패처·휠 모듈의 재노출 확인	ddd120b736673e6b6233c239fa039c7b0853599e
+2026-12-29T13:43:33Z	crates/platform/src/hook/tests.rs	9	무효 ID와 해제 오류 회귀 시험 없음	타이머 0·미설치, 이미 사라진 핸들, 해제 실패와 연속 해제 주입. 기본 훅 229건과 실제 훅 2건 통과	ddd120b736673e6b6233c239fa039c7b0853599e
+2026-12-29T13:43:33Z	crates/platform/tests/hook_thread.rs	0	종료 뒤 모드 유효성·공유 통계가 남음	연속 종료와 핸들 해제 뒤 가드·통계 확인. 대화형 훅 통합 4건 통과	ddd120b736673e6b6233c239fa039c7b0853599e
+2026-12-29T13:43:33Z	crates/platform/tests/unit/hook_dispatch.rs	0	추가 결함 미재현	기존 키보드 분기 테스트 통과	ddd120b736673e6b6233c239fa039c7b0853599e
+2026-12-29T13:43:33Z	crates/platform/tests/unit/hook_wheel.rs	0	추가 결함 미재현	기존 휠 경계 테스트 통과	ddd120b736673e6b6233c239fa039c7b0853599e
+2026-12-29T13:43:33Z	crates/platform/examples/hook_check.rs	0	비Windows에서 main 누락	Windows 전용 가져오기 범위를 좁힘. Linux 예제 검사 통과	ddd120b736673e6b6233c239fa039c7b0853599e

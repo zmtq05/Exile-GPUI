@@ -19,7 +19,8 @@ pub fn hdr_active(hwnd: Hwnd) -> Result<bool, CaptureError> {
 }
 
 pub(super) fn output_for_window(hwnd: Hwnd) -> Result<(IDXGIAdapter1, IDXGIOutput), CaptureError> {
-    // SAFETY: 잘못된 창 핸들도 허용되며 가장 가까운 모니터를 돌려준다.
+    super::client_rect(hwnd)?;
+    // SAFETY: 창 핸들은 값으로만 넘긴다. 화면 밖에 있는 창은 가까운 모니터로 판정한다.
     let monitor = unsafe { MonitorFromWindow(native(hwnd), MONITOR_DEFAULTTONEAREST) };
     if monitor.is_invalid() {
         return Err(CaptureError::Unsupported("창에 대응하는 모니터가 없습니다"));
