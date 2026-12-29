@@ -5,6 +5,7 @@ mod prop_tests {
     use exile_core::game::Game;
     use std::path::Path;
 
+    mod datapack;
     mod harness;
     mod items;
     mod log;

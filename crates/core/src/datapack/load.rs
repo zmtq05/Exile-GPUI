@@ -320,11 +320,11 @@ fn read_json<T: DeserializeOwned>(dir: &Path, meta: &Meta, relative: &str) -> Re
     let file = dir.join(relative);
     let text = read_text(&file)?;
     if let Some(expected) = meta.files.get(relative) {
-        let mut actual = String::from("sha256:");
+        let mut actual = String::with_capacity(64);
         for byte in Sha256::digest(text.as_bytes()) {
             write!(actual, "{byte:02x}").expect("문자열 쓰기는 실패하지 않습니다");
         }
-        if actual != *expected {
+        if !super::meta::hash_matches(expected, &actual) {
             return Err(LoadError::Invalid {
                 file,
                 message: "SHA-256 해시가 일치하지 않습니다".into(),
@@ -350,7 +350,7 @@ impl Meta {
     pub(super) fn load(dir: &Path, expected_game: Game) -> Result<Self, LoadError> {
         let meta_file = dir.join("meta.json");
         let meta_text = read_text(&meta_file)?;
-        let meta = parse::<Meta>(&meta_file, &meta_text);
+        let meta = parse::<super::JsonObject<Meta>>(&meta_file, &meta_text).map(|object| object.0);
         // 엄격한 역직렬화에 실패해도 다른 게임이나 새 형식의 팩을 손상으로 간주하지 않는다.
         let (version, game) = match &meta {
             Ok(meta) => (Some(u64::from(meta.format_version)), Some(meta.game)),
