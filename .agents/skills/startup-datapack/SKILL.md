@@ -39,7 +39,7 @@ description: "TLC for startup, restart tokens, single-instance locks, app/datapa
   - `crates/app/src/download.rs` (`UpdateControl`, `Cancelled`, `retry_once`, `manifest`, `file`)
   - `crates/app/src/app_update.rs` (`AppSource::stage_update`)
   - `crates/core/src/app_release.rs` (`AppFolder::apply_staged`, `previous`, `recorded_hash`, `discard_previous`, `remove_dir_if_present`, `restore_exe`, `PartialUpdate::finish`, `Swap`)
-  - `crates/core/src/datapack/install.rs` (`InstallCancellation`, `extract_and_install`, `begin_commit`, `StagedPack::load`, `StagedPack::activate`, `discard_pack`, `restore_loadable_backup`, `discard_backup`, `replace_live`)
+  - `crates/core/src/datapack/install.rs` (`InstallCancellation`, `extract_and_install`, `begin_or_resume_commit`, `StagedPack::load`, `StagedPack::activate`, `discard_pack`, `restore_loadable_backup`, `discard_backup`, `replace_live`)
   - `crates/platform/src/process.rs` (`wait_process_exit`) and `crates/platform/src/instance.rs` (`single_instance`)
 - **Spec:** `.agents/skills/startup-datapack/spec/StartupDatapack.tla`
 - **Config:** `.agents/skills/startup-datapack/spec/StartupDatapack.cfg`
@@ -48,6 +48,8 @@ description: "TLC for startup, restart tokens, single-instance locks, app/datapa
 Advance the coverage baseline after confirming that the model describes the covered files at the new commit.
 
 ## How to Run
+
+`bash tools/formal-traces/run.sh --negative startup-datapack`은 [합성 ZIP과 임시 폴더에서 관측한 결과](../../../tools/formal-traces/startup-datapack/README.md)를 재생한다.
 
 Read every TLC result and render the state diagram with the pstack `/statechart` skill on `.agents/skills/startup-datapack/spec/StartupDatapack.tla` using the companion view `.agents/skills/startup-datapack/spec/view.mjs`, writing output to a fresh scratch directory outside the repository.
 
@@ -83,6 +85,7 @@ try {
 
 - 일반 시작과 설정·게임 전환 재시작, 부모 대기, 단일 실행 잠금, 진행 창의 취소와 교체 경쟁, 시도별 다운로드 횟수, 실패 뒤 재시도·종료를 검사한다. 사용 중인 팩의 없음·정상·손상·경로 차단과 백업의 없음·정상·손상·경로 차단을 조합한다. `BlockedBackupPreserved`는 현재 경로나 백업 경로가 교체 대상이 아니면 백업이 보존되는지 검사한다. 설정을 읽지 못하거나 가이드·백업이 관리 경로에 있으면 갱신과 복구를 보류한다. 이 경우와 읽을 수 있는 정션은 `live = "blocked"`에서 시작에 성공할 수 있다. 다시 시도하면 예약 팩부터 확인한다.
 - 예약 팩의 검증에 성공하면 설치와 같은 교체·원복 전이를 쓴다. `StagedSwapKeepsBackup`은 예약 팩 교체가 성공을 반환한 상태에서 백업이 남는지 확인한다. `FinishStaged` 이후 다시 읽기까지의 보존은 이 규칙의 범위 밖이다. `ExistingBackupSurvivesDisplacement`는 현재 팩을 별도 임시 폴더로 옮길 때 기존 백업이 그대로 남는지 검사한다. `LiveRestoredOnFailedSwap`은 원복 실패 시 원본을 옮긴 바로 그 위치를 검사한다. 기존 백업이 있는 경우 원본은 별도 임시 폴더에 남아야 한다. `NoDownloadOnBlockedPath`는 시작 시 현재 팩이나 백업 경로가 막혔을 때의 다운로드와 교체를 금지한다.
+- `should_promote_live_to_previous`가 현재 팩만 읽을 수 있다고 판단하면 손상된 백업부터 임시 폴더로 옮긴다. `ParkDamagedBackup` 이후 백업 자리가 비므로 `had_prev`가 거짓이 되고 정상 팩을 `.prev`에 보관한다. `HealthyLiveBecomesBackup`이 이 순서와 정상 팩의 위치를 확인한다. `DiskSwapOwnsCommit`은 예약 적용과 백업 복구에서도 취소보다 커밋이 먼저 확정됐는지 검사한다.
 - `StagedPack::open`은 Windows에서 정션을 거부하고 핸들을 유지해 다운로드·읽기·적용·정리 중에 예약 폴더가 이동하지 않게 한다. `checked_root`는 하위 팩과 백업을 검사한다. `staged_root_is_pinned_*`, `downloading_does_not_follow_*`, `staged_cleanup_*`에서 이 경계를 확인한다. 모델은 예약 팩이 없거나 막 목록·해시 등 검증에 실패하거나 더 오래된 경우를 `SkipStaged`로 묶는다.
 - 예약 팩은 임시 폴더로 옮긴 뒤 지운다. Windows 읽기 잠금은 재시도할 사본을 보존하고, UTF-8이 깨진 내용은 손상으로 처리한다. `staged_read_lock_*`, `damaged_staged_files_*`, `corrupt_text_in_a_backup_*`에서 이 차이를 확인한다. `reading_through_a_junction_*`은 로컬 백업 보존을, `only_a_loadable_current_pack_*`은 손상된 현재 팩과 최신 백업의 우선순위를 확인한다. 버전 비교, 경로 식별과 개별 파일 정리 규칙은 Rust 시험 범위다.
 - 모델은 HTTP 요청이 아니라 설치 호출 횟수를 센다. 목록과 ZIP 전송은 끊기면 각각 한 번 다시 받을 수 있다.
@@ -97,10 +100,11 @@ try {
 
 ## Mutation checks
 
-상태 15,172개를 생성하고 서로 다른 9,432개를 검사했다. 별도 사본에서 하나씩 바꾸면 다음 규칙이 실패한다.
+상태 17,522개를 생성하고 서로 다른 10,896개를 검사했다. 별도 사본에서 하나씩 바꾸면 다음 규칙이 실패한다.
 
 | 변경 | 위반한 규칙 |
 | --- | --- |
+| `DisplaceLiveOk`에서 `~NeedsPromotion` 제거 | `HealthyLiveBecomesBackup` |
 | `RestartIntoNewApp`에서 닫기 조건 제거 | `QueuedCloseWins` |
 | `AppUpdateReady`에서 `~cancel` 제거 | `ClosedStartupNeverRestarts` |
 | `AppUpdateCancelled`가 `staged`를 유지 | `CancelledAppUpdateLeavesNoStage` |

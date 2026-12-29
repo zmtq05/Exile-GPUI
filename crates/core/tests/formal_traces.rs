@@ -11,6 +11,9 @@ mod wheel_paste_acquire;
 #[path = "formal_traces/slot_persistence.rs"]
 mod slot_persistence;
 
+#[path = "formal_traces/startup_datapack.rs"]
+mod startup_datapack;
+
 struct Trace {
     name: &'static str,
     events: Vec<Event>,

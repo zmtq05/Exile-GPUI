@@ -15,7 +15,7 @@
  *   - crates/app/src/download.rs (UpdateControl, Cancelled)
  *   - crates/app/src/app_update.rs (AppSource::stage_update)
  *   - crates/core/src/app_release.rs (AppFolder, previous, recorded_hash, discard_previous, remove_dir_if_present, PartialUpdate, Swap)
- *   - crates/core/src/datapack/install.rs (extract_and_install, StagedPack::load, StagedPack::activate, discard_pack, restore_loadable_backup, replace_live, begin_commit)
+ *   - crates/core/src/datapack/install.rs (extract_and_install, StagedPack::load, StagedPack::activate, discard_pack, restore_loadable_backup, replace_live, begin_or_resume_commit)
  *)
 EXTENDS Naturals
 
@@ -37,8 +37,8 @@ VARIABLES
     committing,              \* Worker won the atomic transition into the disk swap
     had_live,                \* 교체 전 사용 중인 팩의 존재 여부
     saved_live,              \* Pre-swap content of `live` ("missing" | "valid" | "damaged")
-    had_prev,                \* 교체 전 백업의 존재 여부
-    displaced,               \* "none" | "in_prev" | "in_scratch"
+    had_prev,                \* 현재 팩을 옮길 때 백업 자리가 차 있는지 여부
+    displaced,               \* "none" | "in_prev" | "in_scratch" | "parked_bad"
     rollback_attempted,      \* 원래 폴더로 되돌리는 이름 변경을 시도했는지 여부
     install_failed,          \* TRUE if download/stage/swap returned an error
     reported_success,        \* 설치 작업이 성공을 반환했다. 이후 팩 읽기와 UI 시작은 별개다.
@@ -69,7 +69,7 @@ TypeOK ==
     /\ download_attempts \in 0..2
     /\ dl_caller \in {"none", "ensure", "repair", "staged"}
     /\ worker \in {
-        "idle", "downloading", "staging", "swapping", "displaced",
+        "idle", "downloading", "staging", "swapping", "displaced", "promoted",
         "done_ok", "done_cancelled", "done_failed"
        }
     /\ progress \in {"closed", "open", "close_queued"}
@@ -78,7 +78,7 @@ TypeOK ==
     /\ had_live \in BOOLEAN
     /\ saved_live \in {"missing", "valid", "damaged"}
     /\ had_prev \in BOOLEAN
-    /\ displaced \in {"none", "in_prev", "in_scratch"}
+    /\ displaced \in {"none", "in_prev", "in_scratch", "parked_bad"}
     /\ rollback_attempted \in BOOLEAN
     /\ install_failed \in BOOLEAN
     /\ reported_success \in BOOLEAN
@@ -282,9 +282,10 @@ ApplyStaged ==
     /\ saved_live' = live
     /\ had_prev' = (prev /= "missing")
     /\ worker' = IF had_live' THEN "swapping" ELSE "displaced"
+    /\ committing' = TRUE
     /\ UNCHANGED <<
         app, restart_kind, parent_wait, lock_held, live, prev, downloaded_flag,
-        download_attempts, progress, cancel, committing, displaced,
+        download_attempts, progress, cancel, displaced,
         rollback_attempted, install_failed, reported_success
        >>
 
@@ -315,10 +316,11 @@ EnsureBackupRestoreOk ==
     /\ prev = "valid"
     /\ live' = "valid"
     /\ prev' = "missing"
+    /\ committing' = TRUE
     /\ UNCHANGED <<
         app, phase, restart_kind, parent_wait, lock_held, downloaded_flag,
         download_attempts, dl_caller, worker, progress, cancel,
-        committing, had_live, saved_live, had_prev, displaced,
+        had_live, saved_live, had_prev, displaced,
         rollback_attempted, install_failed, reported_success
        >>
 
@@ -493,17 +495,31 @@ BeginCommit ==
         rollback_attempted, install_failed, reported_success
        >>
 
-\* 사용 중인 폴더의 이동에 실패하면 두 경로를 그대로 둔다.
+\* should_promote_live_to_previous: move the damaged backup to scratch
+\* before naming the only loadable copy .prev. A failed move leaves both intact.
+NeedsPromotion == live = "valid" /\ prev = "damaged"
+ParkDamagedBackup ==
+    /\ phase = "dl_install" /\ worker = "swapping" /\ NeedsPromotion
+    /\ prev' = "missing" /\ had_prev' = FALSE /\ displaced' = "parked_bad"
+    /\ UNCHANGED <<app, phase, restart_kind, parent_wait, lock_held, live,
+                   downloaded_flag, download_attempts, dl_caller, worker, progress,
+                   cancel, committing, had_live, saved_live, rollback_attempted,
+                   install_failed, reported_success>>
+
+\* If restoring the damaged backup also fails, scratch.keep() retains it.
+RestoredBackup == {"damaged", "missing"}
 DisplaceLiveFails ==
     /\ phase = "dl_install"
     /\ worker = "swapping"
     /\ had_live
     /\ worker' = "done_failed"
     /\ install_failed' = TRUE
+    /\ prev' \in (IF displaced = "parked_bad" THEN RestoredBackup ELSE {prev})
+    /\ displaced' = "none"
     /\ UNCHANGED <<
-        app, phase, restart_kind, parent_wait, lock_held, live, prev,
+        app, phase, restart_kind, parent_wait, lock_held, live,
         downloaded_flag, download_attempts, dl_caller, progress, cancel,
-        committing, had_live, saved_live, had_prev, displaced,
+        committing, had_live, saved_live, had_prev,
         rollback_attempted, reported_success
        >>
 
@@ -512,7 +528,8 @@ DisplaceLiveOk ==
     /\ phase = "dl_install"
     /\ worker = "swapping"
     /\ had_live
-    /\ worker' = "displaced"
+    /\ ~NeedsPromotion
+    /\ worker' = IF displaced = "parked_bad" THEN "promoted" ELSE "displaced"
     /\ live' = "missing"
     /\ IF had_prev THEN
          /\ displaced' = "in_scratch"
@@ -530,7 +547,7 @@ DisplaceLiveOk ==
 \* 예약 팩을 적용할 때는 다시 읽기에 성공할 때까지 백업을 보관한다.
 CommitSwapOk ==
     /\ phase = "dl_install"
-    /\ worker = "displaced"
+    /\ worker \in {"displaced", "promoted"}
     /\ live' = "valid"
     /\ prev' \in (IF dl_caller = "staged" THEN {prev} ELSE {prev, "missing"})
     /\ displaced' = "none"
@@ -545,14 +562,15 @@ CommitSwapOk ==
 \* 새 팩 이동이 실패해도 원본을 제자리로 돌려놓는다.
 CommitSwapFailsRollbackOk ==
     /\ phase = "dl_install"
-    /\ worker = "displaced"
+    /\ worker \in {"displaced", "promoted"}
     /\ worker' = "done_failed"
     /\ install_failed' = TRUE
     /\ IF had_live THEN
          /\ live' = saved_live
          /\ rollback_attempted' = TRUE
          /\ displaced' = "none"
-         /\ prev' = IF had_prev THEN prev ELSE "missing"
+         /\ prev' \in (IF worker = "promoted" THEN RestoredBackup
+                         ELSE IF had_prev THEN {prev} ELSE {"missing"})
        ELSE
          UNCHANGED <<app, live, prev, displaced, rollback_attempted>>
     /\ UNCHANGED <<
@@ -564,7 +582,7 @@ CommitSwapFailsRollbackOk ==
 \* 원복에도 실패하면 원본을 옮긴 경로가 남아야 한다.
 CommitSwapFailsRollbackFails ==
     /\ phase = "dl_install"
-    /\ worker = "displaced"
+    /\ worker \in {"displaced", "promoted"}
     /\ had_live
     /\ worker' = "done_failed"
     /\ install_failed' = TRUE
@@ -680,10 +698,11 @@ RepairFromBackupOk ==
     /\ live' = "valid"
     /\ prev' = "missing"
     /\ phase' = "launch_gpui"
+    /\ committing' = TRUE
     /\ UNCHANGED <<
         app, restart_kind, parent_wait, lock_held, downloaded_flag,
         download_attempts, dl_caller, worker, progress, cancel,
-        committing, had_live, saved_live, had_prev, displaced,
+        had_live, saved_live, had_prev, displaced,
         rollback_attempted, install_failed, reported_success
        >>
 
@@ -935,6 +954,7 @@ Next ==
     \/ StageCancelled
     \/ StageFails
     \/ BeginCommit
+    \/ ParkDamagedBackup
     \/ DisplaceLiveFails
     \/ DisplaceLiveOk
     \/ CommitSwapOk
@@ -988,6 +1008,17 @@ StagedSwapKeepsBackup ==
 ExistingBackupSurvivesDisplacement ==
     [][(worker = "swapping" /\ worker' = "displaced" /\ prev \in {"valid", "damaged"})
        => (prev' = prev /\ displaced' = "in_scratch")]_vars
+
+HealthyLiveBecomesBackup ==
+    /\ [][(worker = "swapping" /\ live = "valid" /\ prev = "damaged"
+           /\ worker' # "done_failed") =>
+          (live' = live /\ prev' = "missing" /\ displaced' = "parked_bad")]_vars
+    /\ [][(displaced = "parked_bad" /\ DisplaceLiveOk) =>
+          (worker' = "promoted" /\ prev' = "valid" /\ displaced' = "in_prev")]_vars
+
+DiskSwapOwnsCommit ==
+    [][(ApplyStaged \/ EnsureBackupRestoreOk \/ RepairFromBackupOk
+        \/ DisplaceLiveOk \/ ParkDamagedBackup \/ CommitSwapOk) => committing']_vars
 
 NoDownloadOnBlockedPath ==
     (live = "blocked" \/ prev = "blocked") => (download_attempts = 0 /\ dl_caller = "none")

@@ -7,7 +7,12 @@ timestamp	skill	step	result	evidence	commit
 2026-12-29T12:30:46Z	wheel-paste-acquire	trace	pass	11 cases, 33 events, 83 states, corrupt ReserveOffer rejected, 158523 + 212 model states	9dd5805b23ca
 2026-12-29T12:30:46Z	wheel-paste-acquire	coverage	pass	TLC completed all 23 Rust scenarios after adding terminal witness check	9dd5805b23ca
 2026-12-29T12:32:16Z	wheel-paste-acquire	gate	pass	privacy, fmt, coverage, 18 configs, core 1468 passed 1 ignored, clippy passed	9dd5805b23ca
-2026-12-29T12:33:15Z	slot-persistence	mapping	model-drift	ReadCsvNotes must prune missing, ambiguous and damaged rows before publishing	:/slot-persistence trace
-2026-12-29T12:33:15Z	slot-persistence	trace	pass	7 cases, 25 events, 41 states, corrupt PublishCsvNotes rejected, 48281 + 348 model states	:/slot-persistence trace
-2026-12-29T12:33:31Z	slot-persistence	mutation	rejected	Keeping an unsafe key violated OnlyUniqueNotesSurviveRead	:/slot-persistence trace
-2026-12-29T12:34:43Z	slot-persistence	gate	pass	privacy, fmt, coverage, 18 configs, core 1469 passed 1 ignored, clippy passed	:/slot-persistence trace
+2026-12-29T12:33:15Z	slot-persistence	mapping	model-drift	ReadCsvNotes must prune missing, ambiguous and damaged rows before publishing	e27c4262bb43
+2026-12-29T12:33:15Z	slot-persistence	trace	pass	7 cases, 25 events, 41 states, corrupt PublishCsvNotes rejected, 48281 + 348 model states	e27c4262bb43
+2026-12-29T12:33:31Z	slot-persistence	mutation	rejected	Keeping an unsafe key violated OnlyUniqueNotesSurviveRead	e27c4262bb43
+2026-12-29T12:34:43Z	slot-persistence	gate	pass	privacy, fmt, coverage, 18 configs, core 1469 passed 1 ignored, clippy passed	e27c4262bb43
+2026-12-29T12:36:03Z	startup-datapack	restore	model-drift	restore event 2 stalled in check_ensure. replace_live claimed commitment, model kept committing FALSE	:/startup-datapack trace
+2026-12-29T12:36:33Z	startup-datapack	promotion	model-drift	promote event 2: Rust kept the healthy live pack in .prev, model retained damaged .prev	:/startup-datapack trace
+2026-12-29T12:37:17Z	startup-datapack	trace	pass	9 cases, 20 events, 70 states, corrupt Install rejected, 10896 model states	:/startup-datapack trace
+2026-12-29T12:37:18Z	startup-datapack	mutation	rejected	Late cancellation broke NoSuccessAfterCancelOrFailure, bypassing parking broke HealthyLiveBecomesBackup lines 1013-1015	:/startup-datapack trace
+2026-12-29T12:39:24Z	startup-datapack	gate	pass	privacy, fmt, coverage, 18 configs, core 1470 passed 1 ignored, clippy passed	:/startup-datapack trace

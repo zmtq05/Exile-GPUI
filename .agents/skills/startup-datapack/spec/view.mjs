@@ -11,6 +11,8 @@ export const colors = {
   broken: "pink",
 };
 
+const swapping = (v) => ["swapping", "displaced", "promoted", "done_ok"].includes(v.worker);
+
 export const state = (v) => {
   if (v.reported_success && (v.cancel || v.install_failed)) {
     return "위반: 취소 후 설치 성공 보고";
@@ -34,13 +36,10 @@ export const state = (v) => {
       if (v.worker === "done_failed" || v.worker === "done_cancelled") {
         return "설치 중단 (실패 롤백 / 취소)";
       }
-      if (
-        v.cancel &&
-        (v.worker === "swapping" || v.worker === "displaced" || v.worker === "done_ok")
-      ) {
+      if (v.cancel && swapping(v)) {
         return "취소 후 교체 계속 진행";
       }
-      if (v.worker === "swapping" || v.worker === "displaced" || v.worker === "done_ok") {
+      if (swapping(v)) {
         return "폴더 교체 진행";
       }
       return "다운로드 및 검증";
@@ -84,10 +83,7 @@ export const group = (v) => {
       if (v.worker === "done_failed" || v.worker === "done_cancelled") {
         return "recovery";
       }
-      if (
-        v.cancel &&
-        (v.worker === "swapping" || v.worker === "displaced" || v.worker === "done_ok")
-      ) {
+      if (v.cancel && swapping(v)) {
         return "recovery";
       }
       return "install";
@@ -188,6 +184,8 @@ export const step = (action, from, to) => {
       return "취소 / 실패 롤백";
     case "BeginCommit":
       return "검증 완료, 교체 시작";
+    case "ParkDamagedBackup":
+      return "손상된 백업을 임시 폴더로 이동";
     case "DisplaceLiveOk":
       return "기존 팩을 백업으로 이동";
     case "CommitSwapOk":
