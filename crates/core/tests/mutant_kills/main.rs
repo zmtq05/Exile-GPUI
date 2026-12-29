@@ -1,4 +1,6 @@
 mod acquire;
+mod gem_cut;
+mod geometry;
 mod map_tracker;
 mod permanent_bonuses;
 mod progress;
