@@ -1,5 +1,5 @@
 ---- MODULE LabAndNotices ----
-EXTENDS Naturals
+EXTENDS Naturals, FiniteSets
 
 CONSTANT AllowCopyLoss
 VARIABLES lab, copy, tpl
@@ -8,7 +8,8 @@ vars == <<lab, copy, tpl>>
 \* Each initial state selects one scenario. Asset strings encode the
 \* coherent pair on disk or in memory: empty, image only, image + compass.
 Init ==
-    \E scenario \in {"lab", "replace", "copy", "template", "search", "guide"}:
+    \E scenario \in {"lab", "replace", "copy", "template", "search", "guide",
+                    "price", "toggle", "route", "interrupted"}:
       LET old == scenario = "replace"
           initial == IF old THEN "old pair" ELSE "empty"
       IN
@@ -22,8 +23,16 @@ Init ==
                    generated |-> FALSE, entered |-> FALSE, gap |-> FALSE, pathChanged |-> FALSE,
                    tracker |-> "none", current |-> 0, visits |-> {},
                    awaitingName |-> FALSE, revision |-> 0,
-                   stamp |-> <<0, 0>>, uiImage |-> old, uiCurrent |-> 0]
-        /\ copy = [run |-> scenario = "copy", stale |-> TRUE, visible |-> FALSE,
+                   stamp |-> <<0, 0>>, uiImage |-> old, uiCurrent |-> 0,
+                   recovery |-> IF scenario = "interrupted" THEN "pending" ELSE "off",
+                   pendingImage |-> scenario = "interrupted", compassFile |-> "new",
+                   readCompass |-> "none",
+                   route |-> [phase |-> IF scenario = "route" THEN "start" ELSE "off",
+                             exits |-> {}, selected |-> 0, marks |-> {}, placed |-> FALSE]]
+        /\ copy = [run |-> scenario \in {"copy", "toggle"}, stale |-> TRUE, visible |-> FALSE,
+                    enabled |-> TRUE, toggle |-> scenario = "toggle", reenabled |-> FALSE,
+                    kept |-> "none", price |-> scenario = "price", issued |-> 0,
+                    current |-> 0, replies |-> {}, fetching |-> FALSE, error |-> FALSE, cached |-> 0,
                     awaiting |-> FALSE, work |-> "none",
                     guide |-> scenario = "guide", scan |-> "idle", resolution |-> "idle",
                     digest |-> "unchecked", backup |-> FALSE, metadataRemoved |-> FALSE,
@@ -119,6 +128,27 @@ Publish ==
                       !.disk = IF lab.valid THEN "pair" ELSE "image",
                       !.badPublish = @ \/ ~lab.authorized, !.authorized = FALSE])
 
+\* A staging error or a failed publish followed by successful rollback keeps
+\* the original disk pair. SaveFailed invalidates cached assets before a reload.
+FailPublish ==
+    /\ lab.phase \in {"image staged", "compass staged", "image locked", "compass locked"}
+    /\ L([lab EXCEPT !.phase = "save failed", !.authorized = FALSE])
+
+ApplySaveFailure ==
+    /\ lab.phase = "save failed" /\ lab.token = 1
+    /\ L([lab EXCEPT !.phase = "done", !.token = 0, !.loaded = FALSE,
+                     !.assets = "empty", !.tracker = "none", !.current = 0,
+                     !.awaitingName = FALSE, !.visits = {}, !.revision = @ + 1])
+
+\* Crash after compass replacement, before the pending PNG becomes live.
+\* read_snapshot suppresses the compass if recovery itself fails.
+RecoverPair ==
+    /\ lab.recovery = "pending"
+    /\ \E ok \in BOOLEAN:
+         L([lab EXCEPT !.recovery = IF ok THEN "restored" ELSE "blocked",
+                        !.pendingImage = ~ok, !.compassFile = IF ok THEN "old" ELSE @,
+                        !.readCompass = IF ok THEN "old" ELSE "none"])
+
 CancelImport ==
     /\ lab.run /\ lab.token = 1
     /\ L([lab EXCEPT !.token = 0, !.assets = "empty", !.loaded = FALSE,
@@ -152,7 +182,7 @@ ApplyFinished ==
 DropStaleResult ==
     /\ lab.token = 0
     /\ lab.phase \in {"image result", "compass result", "return result",
-                      "pending result", "finished"}
+                      "pending result", "save failed", "finished"}
     /\ L([lab EXCEPT !.phase = "done"])
 
 \* One uncontested reload after cancellation. The mutex excludes
@@ -203,13 +233,58 @@ RefreshSnapshot ==
                       !.uiPreview = lab.preview, !.uiImage = lab.preview \/ lab.assets # "empty",
                       !.uiCurrent = IF lab.preview THEN 0 ELSE lab.current])
 
+\* The last trial has exits into zero, one or two identically named rooms.
+\* Exit 4 is the next trial. Its exit to room 3 cannot be used for recovery.
+Layouts == {{2, 4}, {2, 3, 4}, {4}}
+Route(r) == L([lab EXCEPT !.route = r])
+r == lab.route
+StartTrial(exits) ==
+    /\ r.phase = "start" /\ exits \in Layouts
+    /\ Route([r EXCEPT !.phase = "trial", !.exits = exits, !.selected = 1, !.marks = {1}])
+
+LostRoom ==
+    /\ r.phase = "trial"
+    /\ Route([r EXCEPT !.phase = "lost", !.selected = 0])
+
+FindRoom ==
+    /\ r.phase = "lost"
+    /\ LET candidates == r.exits \cap {2, 3}
+           one == IF Cardinality(candidates) = 1 THEN CHOOSE i \in candidates : TRUE ELSE 0
+       IN Route([r EXCEPT !.phase = "found", !.selected = one,
+                          !.marks = IF one = 0 THEN @ ELSE @ \cup {one}])
+
+PlaceRoom(i) ==
+    /\ r.phase = "found" /\ i \in 1..5
+    /\ LET valid == i \in {2, 3}
+       IN Route([r EXCEPT !.phase = "placed", !.placed = valid,
+                          !.selected = IF valid THEN i ELSE @,
+                          !.marks = IF valid THEN (@ \ {r.selected}) \cup {i} ELSE @])
+
+\* Re-enter with the same name and seed, then return to the plaza.
+Backtrack ==
+    /\ r.phase = "placed" /\ r.selected # 0
+    /\ Route([r EXCEPT !.phase = "backtrack",
+         !.selected = CHOOSE i \in r.marks : i \in {2, 3}])
+
+EnterPlaza ==
+    /\ r.phase \in {"placed", "backtrack"}
+    /\ Route([r EXCEPT !.phase = "plaza", !.selected = 1, !.marks = {1}])
+
 \* One stale act and one stable plain file-notice key. Recheck does not
 \* acknowledge a choice. Completion acknowledges both success and failure.
 Reconcile(n, completed, stale) ==
     LET waiting == n.awaiting /\ ~completed IN
         [n EXCEPT !.stale = stale, !.awaiting = waiting,
-                  !.visible = stale /\ ~waiting, !.fileNotices = TRUE,
-                  !.plainPublications = @ + (IF n.fileNotices THEN 0 ELSE 1)]
+                  !.visible = n.enabled /\ stale /\ ~waiting, !.fileNotices = ~n.toggle,
+                  !.plainPublications = @ + (IF n.fileNotices \/ n.toggle THEN 0 ELSE 1)]
+
+DisableGuide ==
+    /\ copy.toggle /\ copy.enabled /\ ~copy.reenabled
+    /\ C([copy EXCEPT !.enabled = FALSE, !.visible = FALSE])
+
+EnableGuide ==
+    /\ copy.toggle /\ ~copy.enabled
+    /\ C([copy EXCEPT !.enabled = TRUE, !.reenabled = TRUE])
 
 RecheckFiles ==
     /\ copy.run /\ copy.work # "lost"
@@ -235,6 +310,32 @@ LoseCopyResult ==
     /\ copy.run /\ AllowCopyLoss /\ copy.work = "pending"
     /\ C([copy EXCEPT !.work = "lost"])
 
+
+\* One price group, at most two batches. Cancel drops the pending request,
+\* while its background result may still arrive after a new request.
+StartPrice ==
+    /\ copy.price /\ copy.current = 0 /\ copy.issued < 2
+    /\ \E notify \in BOOLEAN:
+         C([copy EXCEPT !.issued = @ + 1, !.current = copy.issued + 1,
+                         !.replies = @ \cup {copy.issued + 1}, !.fetching = notify])
+
+CancelPrice ==
+    /\ copy.price /\ copy.current # 0
+    /\ C([copy EXCEPT !.current = 0, !.fetching = FALSE])
+
+PriceReply(id, outcome, visible) ==
+    /\ copy.price /\ id \in copy.replies
+    /\ LET accepted == copy.current = id
+           fresh == accepted /\ outcome = "prices"
+       IN C([copy EXCEPT !.replies = @ \ {id},
+                     !.current = IF accepted THEN 0 ELSE @,
+                     !.cached = IF fresh THEN id ELSE @,
+                     !.fetching = ~accepted /\ @,
+                     !.error = IF fresh THEN FALSE ELSE @ \/ (accepted /\ outcome = "failed" /\ visible)])
+
+FinishPrice ==
+    \E id \in copy.replies, outcome \in {"prices", "unchanged", "failed"}, visible \in BOOLEAN :
+        PriceReply(id, outcome, visible)
 
 \* The clock uses 150 ms ticks. One search-file touch at tick 0 may be
 \* followed by another at tick 1. A separate calibration save can acquire
@@ -281,8 +382,14 @@ ReceiveSavedTemplates ==
 
 \* ResetCopy carries the digest taken when the notice was created.
 \* The copies lock protects the check and the subsequent backup/metadata write.
-CheckCopy ==
+KeepCopy(available) ==
     /\ copy.guide /\ copy.digest = "unchecked" /\ copy.scan = "idle"
+    /\ copy.kept = "none" /\ ~copy.retried
+    /\ C([copy EXCEPT !.kept = IF available THEN "saved" ELSE "error",
+                      !.stale = ~available])
+
+CheckCopy ==
+    /\ copy.guide /\ copy.kept = "none" /\ copy.digest = "unchecked" /\ copy.scan = "idle"
     /\ \E digest \in {"match", "changed", "unreadable"}:
         C([copy EXCEPT !.digest = digest])
 
@@ -313,7 +420,7 @@ RemoveMetadata ==
     /\ C([copy EXCEPT !.metadataRemoved = TRUE])
 
 ScanGuide ==
-    /\ copy.guide /\ ~copy.retried /\ copy.digest = "unchecked" /\ copy.scan = "idle"
+    /\ copy.guide /\ copy.kept = "none" /\ ~copy.retried /\ copy.digest = "unchecked" /\ copy.scan = "idle"
     /\ \E issue \in {"missing dir", "missing entry", "dir error", "entry error"}:
         C([copy EXCEPT !.scan = issue,
           !.resolution = IF issue \in {"missing dir", "missing entry"}
@@ -351,7 +458,14 @@ Next ==
     \/ CheckCopy \/ RetryCopy \/ BackupConflict \/ BackupCopy \/ RollbackCopy \/ RemoveMetadata \/ ScanGuide
     \/ ReadSearch \/ ReceiveSave \/ ReceiveSearch \/ RecoverSearch
     \/ OpenBrowser \/ ObserveAway \/ ReadImage \/ ReadCompass
-    \/ LockForImport \/ Publish \/ CancelImport \/ RejectStaged
+    \/ LockForImport \/ Publish \/ FailPublish \/ ApplySaveFailure \/ RecoverPair
+    \/ CancelImport \/ RejectStaged
+    \/ \E exits \in Layouts : StartTrial(exits)
+    \/ LostRoom \/ FindRoom \/ Backtrack \/ EnterPlaza
+    \/ \E i \in 1..5 : PlaceRoom(i)
+    \/ DisableGuide \/ EnableGuide
+    \/ StartPrice \/ FinishPrice \/ CancelPrice
+    \/ \E available \in BOOLEAN : KeepCopy(available)
     \/ ApplyImport \/ ApplyReturn \/ ApplyFinished \/ ApplyPending \/ DecideImage
     \/ FailCompass \/ BusyOnReturn \/ ReturnToGame
     \/ DropStaleResult \/ FinishWatch \/ Reload
@@ -476,4 +590,56 @@ SearchDelivery ==
                      (IF tpl.result = tpl.strings /\ ~tpl.failed THEN 0 ELSE 1)
         /\ RecoverSearch => ~tpl'.failed /\ tpl'.strings = tpl.strings
                             /\ tpl'.notices = tpl.notices + 1 ]_vars
+SaveFailureRetainsDisk ==
+    [][ /\ FailPublish => lab'.disk = lab.initial /\ ~lab'.authorized
+        /\ ApplySaveFailure => lab'.token = 0 /\ ~lab'.loaded /\ lab'.assets = "empty"
+                              /\ lab'.tracker = "none" /\ lab'.disk = lab.initial ]_vars
+
+RecoveryNeverMixesGenerations ==
+    /\ lab.recovery = "blocked" => lab.pendingImage /\ lab.readCompass = "none"
+    /\ lab.recovery = "restored" =>
+       (~lab.pendingImage /\ lab.compassFile = "old" /\ lab.readCompass = "old")
+
+TrialRecoveryIsUnique ==
+    /\ r.phase = "found" =>
+           r.selected = (IF r.exits = {2, 4} THEN 2 ELSE 0)
+    /\ (r.selected # 0 => r.selected \in r.marks)
+    /\ r.phase = "plaza" => r.marks = {1} /\ r.selected = 1
+
+ManualPlacementAndSeed ==
+    [][ /\ (\A i \in 1..5 : PlaceRoom(i) =>
+             IF i \in {2, 3} THEN r'.placed /\ r'.selected = i /\ r'.marks = {1, i}
+             ELSE ~r'.placed /\ UNCHANGED <<r.selected, r.marks>>)
+        /\ Backtrack => UNCHANGED <<r.selected, r.marks>> ]_vars
+
+KeepRetainsUserCopy ==
+    copy.kept # "none" =>
+        (~copy.backup /\ ~copy.metadataRemoved /\ copy.stale = (copy.kept = "error"))
+
+DisabledHidesChoices == ~copy.enabled => ~copy.visible
+
+PriceNoticesMatchRequest ==
+    /\ copy.fetching => copy.current \in copy.replies
+    /\ copy.current # 0 => copy.current = copy.issued /\ copy.current \in copy.replies
+
+PriceResultIsolation ==
+    [][ /\ CancelPrice => ~copy'.fetching /\ UNCHANGED <<copy.cached, copy.error>>
+        /\ (\A id \in copy.replies, outcome \in {"prices", "failed", "unchanged"}, visible \in BOOLEAN :
+            PriceReply(id, outcome, visible) =>
+              IF id # copy.current
+              THEN UNCHANGED <<copy.cached, copy.error, copy.fetching, copy.current>>
+              ELSE /\ ~copy'.fetching /\ copy'.current = 0
+                   /\ CASE outcome = "prices" -> ~copy'.error /\ copy'.cached = id
+                         [] outcome = "failed" /\ visible -> copy'.error /\ copy'.cached = copy.cached
+                         [] OTHER -> UNCHANGED <<copy.error, copy.cached>>)]_vars
+
+\* No user response is required while polling or awaiting image approval.
+AwaitingResult ==
+    \/ lab.phase \in {"pending result", "return result", "image staged", "compass staged",
+                      "image locked", "compass locked", "image result", "compass result",
+                      "save failed", "finished"}
+    \/ copy.awaiting \/ copy.replies # {} \/ CommitCopy
+    \/ tpl.result # "none" \/ tpl.stage \in {"quiet", "search sent"}
+    \/ (tpl.readRev > 0 /\ ~tpl.readArrived) \/ (tpl.saveRev > 0 /\ ~tpl.saveArrived)
+ResultProgress == WF_vars(Next) => (AwaitingResult ~> ~AwaitingResult)
 ====

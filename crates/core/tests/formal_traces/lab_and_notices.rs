@@ -1,8 +1,11 @@
-use std::fs;
+use std::{collections::BTreeMap, fs};
 
 use exile_core::{
-    guide::sources::{SourceDirs, copy_act, reset_act_if_matches, resolve_all, stale_copies},
+    guide::sources::{
+        SourceDirs, copy_act, keep_copy, reset_act_if_matches, resolve_all, stale_copies,
+    },
     lab::{Compass, Tracker},
+    stash_ninja::{GroupId, view::Requests},
     state::GuideCopies,
 };
 use tempfile::tempdir;
@@ -53,6 +56,118 @@ fn rooms(name: &'static str, entered: bool, gap: bool) -> Trace {
         tracker = Tracker::start(&compass, "town", None, None);
         trace.step("RebuildTracker", false, view(&tracker));
     }
+    trace
+}
+
+fn route_view(tracker: &Tracker) -> (usize, [bool; 4], bool) {
+    (
+        tracker.current().map_or(0, |i| i + 1),
+        std::array::from_fn(|i| tracker.visited(i)),
+        tracker.last_entered_name() == Some(NAME),
+    )
+}
+
+fn route(name: &'static str, exits: &[usize], place: usize) -> Trace {
+    let links: BTreeMap<_, _> = exits
+        .iter()
+        .enumerate()
+        .map(|(i, target)| (i.to_string(), target))
+        .collect();
+    let data = serde_json::json!({
+        "difficulty": "Normal",
+        "rooms": [
+            {"id": 1, "name": "Aspirant's Trial", "x": 5, "y": 1, "exits": links},
+            {"id": 2, "name": "Estate Path", "x": 2, "y": 2},
+            {"id": 3, "name": "Estate Path", "x": 8, "y": 2},
+            {"id": 4, "name": "Aspirant's Trial", "x": 5, "y": 3, "exits": {"a": 3}}
+        ]
+    });
+    let compass = Compass::parse(&data.to_string()).unwrap();
+    let mut trace = Trace::new(name);
+    let mut tracker = Tracker::start(&compass, ROOM, Some("지망자의 시험"), Some(1));
+    trace.step("StartTrial", exits, route_view(&tracker));
+    for (op, seed, room) in [("LostRoom", 2, "unknown"), ("FindRoom", 3, NAME)] {
+        tracker.on_area(&compass, ROOM, Some(seed));
+        tracker.on_entered(&compass, room);
+        trace.step(op, "", route_view(&tracker));
+    }
+    let placed = tracker.place(&compass, place - 1, NAME);
+    trace.step("PlaceRoom", place, (placed, route_view(&tracker)));
+    if tracker.current().is_some() {
+        tracker.on_area(&compass, ROOM, Some(3));
+        tracker.on_entered(&compass, NAME);
+        trace.step("Backtrack", "", route_view(&tracker));
+    }
+    tracker.on_area(&compass, "Labyrinth_Airlock", None);
+    trace.step("EnterPlaza", "", route_view(&tracker));
+    trace
+}
+
+fn prices(name: &'static str, newest_first: bool) -> Trace {
+    let mut requests = Requests::default();
+    let group = GroupId::Currency;
+    let mut trace = Trace::new(name);
+    let old = requests.begin(group, "A").unwrap();
+    trace.step("StartPrice", 1, requests.idle());
+    assert!(requests.begin(group, "A").is_none());
+    requests.cancel_pending();
+    trace.step("CancelPrice", "", requests.idle());
+    let new = requests.begin(group, "A").unwrap();
+    trace.step("StartPrice", 2, requests.idle());
+    let mut replies = [(1, old), (2, new)];
+    if newest_first {
+        replies.reverse();
+    }
+    for (id, token) in replies {
+        let reply = requests.finish(group, token, "A", "A", false, 5);
+        trace.step("PriceReply", id, (reply.accepted(), requests.idle()));
+    }
+    trace
+}
+
+fn keep(name: &'static str, available: bool) -> Trace {
+    let folder = tempdir().unwrap();
+    let pack = folder.path().join("pack");
+    let user = folder.path().join("user");
+    let metadata = folder.path().join("copies.json");
+    let original = pack.join("guide/act-1.toml");
+    let source = user.join("act-1.toml");
+    fs::create_dir_all(pack.join("guide")).unwrap();
+    fs::write(&original, "pack").unwrap();
+    copy_act(1, &user, &pack, &metadata, "1").unwrap();
+    fs::write(&source, "edited").unwrap();
+    fs::write(&original, "updated").unwrap();
+    let read = || serde_json::from_slice::<GuideCopies>(&fs::read(&metadata).unwrap()).unwrap();
+    let before = read();
+    let stale = stale_copies(&before, &user, &pack);
+    let [notice] = stale.as_slice() else {
+        panic!("expected one stale copy");
+    };
+    let moved = folder.path().join("held");
+    if !available {
+        fs::rename(&original, &moved).unwrap();
+    }
+    let result = keep_copy(notice.act, &pack, &metadata);
+    if !available {
+        fs::rename(moved, original).unwrap();
+    }
+    let after = read();
+    assert_eq!(fs::read(source).unwrap(), b"edited");
+    assert_eq!(after.files["act-1.toml"].pack_patch, "1");
+    if result.is_err() {
+        assert_eq!(before, after);
+    }
+    let mut trace = Trace::new(name);
+    trace.step(
+        "KeepCopy",
+        available,
+        (
+            result.is_ok(),
+            !stale_copies(&after, &user, &pack).is_empty(),
+            user.join("backup").exists(),
+            !after.files.contains_key("act-1.toml"),
+        ),
+    );
     trace
 }
 
@@ -181,6 +296,14 @@ fn lab_and_notices() {
             rooms("room", false, false),
             rooms("late_tracker", true, false),
             rooms("log_gap", false, true),
+            route("unique_path", &[2, 4], 5),
+            route("manual_correction", &[2, 4], 3),
+            route("two_candidates", &[2, 3, 4], 2),
+            route("next_trial_boundary", &[4], 4),
+            prices("late_price", false),
+            prices("new_price_first", true),
+            keep("keep_edit", true),
+            keep("keep_missing_pack", false),
             reset("backup", Change::None),
             reset("edit_retry", Change::Edit),
             reset("missing", Change::Move),

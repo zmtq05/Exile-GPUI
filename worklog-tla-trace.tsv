@@ -60,9 +60,15 @@ timestamp	skill	step	result	evidence	commit
 2026-12-29T13:16:13Z	slot-persistence	trace	pass	11 scenarios, 33 events, 57 states. Restored, replaced, malformed backup and new file read back. Corrupted PublishCsvNotes rejected	97c6f888711a
 2026-12-29T13:16:13Z	slot-persistence	mutation	rejected	Eight safety faults including duplicate campaign rows, current removal result ignored and lost clean edits. Missing join or final ACK delivery stalls, latter at state 7	97c6f888711a
 2026-12-29T13:18:28Z	slot-persistence	gate	pass	privacy, fmt, coverage, 18 configs, core 1474 passed 1 ignored, clippy passed	97c6f888711a
-2026-12-29T13:21:19Z	startup-datapack	review	model-drift	13 paths. Timestamp-aware PID handoff, same-token commit after staged failure, close while committing, game change on retry and non-upgrade cleanup	:/startup-datapack audit
-2026-12-29T13:21:19Z	startup-datapack	temporal	pass	AttemptProgress and CloseProgress under WF(Next). 16114 distinct states. User may wait at failure screen	:/startup-datapack audit
-2026-12-29T13:21:19Z	startup-datapack	replay	mapping-fixed	Retry selected game_restart in addition to check_staged, but the Rust fixture always uses Poe1. Bind same-game retry only in the replay	:/startup-datapack audit
-2026-12-29T13:21:20Z	startup-datapack	trace	pass	15 scenarios, 37 events, 111 replay states. Restore, backup miss, old or equal app version and close after committed swap. Invalid Install rejected	:/startup-datapack audit
-2026-12-29T13:21:20Z	startup-datapack	mutation	rejected	Ten safety faults including PID reuse, backup loss and AllowLateCancel TRUE. Dropping JoinAfterClose stutters at state 9	:/startup-datapack audit
-2026-12-29T13:23:37Z	startup-datapack	gate	pass	privacy, fmt, coverage, 18 configs, core 1474 passed 1 ignored, clippy passed	:/startup-datapack audit
+2026-12-29T13:21:19Z	startup-datapack	review	model-drift	13 paths. Timestamp-aware PID handoff, same-token commit after staged failure, close while committing, game change on retry and non-upgrade cleanup	8565e052850f
+2026-12-29T13:21:19Z	startup-datapack	temporal	pass	AttemptProgress and CloseProgress under WF(Next). 16114 distinct states. User may wait at failure screen	8565e052850f
+2026-12-29T13:21:19Z	startup-datapack	replay	mapping-fixed	Retry selected game_restart in addition to check_staged, but the Rust fixture always uses Poe1. Bind same-game retry only in the replay	8565e052850f
+2026-12-29T13:21:20Z	startup-datapack	trace	pass	15 scenarios, 37 events, 111 replay states. Restore, backup miss, old or equal app version and close after committed swap. Invalid Install rejected	8565e052850f
+2026-12-29T13:21:20Z	startup-datapack	mutation	rejected	Ten safety faults including PID reuse, backup loss and AllowLateCancel TRUE. Dropping JoinAfterClose stutters at state 9	8565e052850f
+2026-12-29T13:23:37Z	startup-datapack	gate	pass	privacy, fmt, coverage, 18 configs, core 1474 passed 1 ignored, clippy passed	8565e052850f
+2026-12-29T13:26:47Z	lab-and-notices	review	model-drift	18 covered Rust paths and core price requests. Missing failed lab publish, guide toggles, keep action, price notices and four-room trial recovery	:/lab-and-notices audit
+2026-12-29T13:26:47Z	lab-and-notices	mapping	mapping-fixed	Initial interrupted-save draft confused pending files with a newly published asset. Separate read_snapshot observation preserves StagedFilesStayLive	:/lab-and-notices audit
+2026-12-29T13:26:47Z	lab-and-notices	temporal	pass	ResultProgress under WF(Next). 27962 states. Does not require user input or guarantee last writer wins across search notifications	:/lab-and-notices audit
+2026-12-29T13:26:48Z	lab-and-notices	trace	pass	18 scenarios, 58 events, 86 states. Distinct, duplicate and unreachable candidates, keep actions and both price reply orders. Invalid ResetCopy rejected	:/lab-and-notices audit
+2026-12-29T13:26:48Z	lab-and-notices	mutation	rejected	Nine safety faults independently caught. Removing CompleteCopy leaves an outstanding choice at state 4	:/lab-and-notices audit
+2026-12-29T13:29:06Z	lab-and-notices	gate	pass	privacy, fmt, coverage, 18 configs, core 1474 passed 1 ignored, clippy passed	:/lab-and-notices audit
