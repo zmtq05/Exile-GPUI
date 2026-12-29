@@ -48,3 +48,17 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 2026-12-29T14:25:37Z	crates/datapack-build/src/tables/mod.rs	60	58	1	0	0	0	e0427667f631
 # REAL_GAP L48 [1] 영어와 한국어 이름 중 하나라도 공백이면 패시브 번역표에 넣지 않는다.
 # total 60 → 60, UNVIABLE 2 → 2, TIMEOUT 0 → 0
+2026-12-29T14:40:21Z	crates/datapack-build/src/tables/poe1.rs	37	35	6	0	0	0	6df825d85b4c
+# REAL_GAP L29,34 [3] 파트 1·2와 두 구분자 사이의 숫자를 모두 갖춘 캠페인 지역만 포함해야 한다.
+# REAL_GAP L45 [1] 같은 젬 보상 중 제한 없는 행이 하나라도 있으면 모든 직업이 받을 수 있다.
+# REAL_GAP L121 [1] 지역 보스 목록에 없는 몬스터도 예외 규칙에서 지정한 ID로 찾아야 한다.
+# REAL_GAP L324 [1] 퀘스트 전체를 이동할 때 기존 대상 보상과 다른 퀘스트의 보상은 보존해야 한다.
+# total 37 → 37, UNVIABLE 2 → 2, TIMEOUT 0 → 0
+2026-12-29T14:40:21Z	crates/datapack-build/src/tables/poe2.rs	45	43	5	0	0	0	6df825d85b4c
+# REAL_GAP L106 [1] 보조 젬은 스킬 젬과 구분해 support와 종류를 함께 기록한다.
+# REAL_GAP L133 [3] 방어도와 회피만 있는 장갑에 에너지 보호막을 추가하거나 실제 방어 옵션을 제거하면 안 된다.
+# REAL_GAP L151 [1] 한국어 이름이 비어 있는 감정 화폐도 원본 영어 이름으로 포함한다.
+# total 45 → 45, UNVIABLE 2 → 2, TIMEOUT 0 → 0
+2026-12-29T14:40:21Z	crates/datapack-build/src/tables/raw.rs	28	15	1	0	0	0	6df825d85b4c
+# REAL_GAP L185 [1] 한국어 표에서만 고유 아이템으로 분류된 행도 언어 간 불일치로 거부해야 한다.
+# total 28 → 28, UNVIABLE 13 → 13, TIMEOUT 0 → 0
