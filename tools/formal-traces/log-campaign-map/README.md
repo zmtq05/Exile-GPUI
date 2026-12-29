@@ -1,0 +1,14 @@
+# 로그와 시간 기록의 관측 범위
+
+`Choose`는 각 시나리오의 초기 경로를 선택한다. 입력은 합성한 로그와 고정된 시각뿐이다.
+
+| Rust 호출과 관측값 | LogCampaignMap 액션과 상태 |
+| --- | --- |
+| `scan_startup`의 취소, EOF, 재시도 후 패치 읽기 | `ScanStartup`의 `reader.scan`. 완성된 패치 줄 하나가 있는 한 블록이다. |
+| `TailState::on_bytes`의 초과 건수와 출력 길이 | `TailAppend`, `TailNewline`의 `reader.oversized`, `reader.emitted`. 65,536바이트와 초과한 두 바이트를 구분한다. |
+| 파일 교체 뒤 `next_offset`, 줄 수와 `parse_line` 결과 | `ReadPrefix`, `ResetTail`, `ReadDelimiter`의 `reader.partial`, `reader.chunk`. 로그 세대는 플랫폼 소유여서 실행하지 않는다. |
+| `CampaignTimer`의 시작, 완료, 누적 초, 분할 수 | `StartCampaign`, `CoreElapse`, `CampaignArea`의 `campaign.timer`, `coreSeconds`. PoE2 2막부터 6막까지 각 분할을 Rust에서 확인하고 마지막 막 진입을 한 전이로 묶는다. |
+| `parse_line`을 거친 `MapTracker::on_log`와 `snapshot` | `Generate`, `EnterName`, `ConnectLogin`, `DieInMap`의 `map.run`, 지역 ID, `location`, `nameFrom`, `csv`. 시드는 입력이고 새 판인지는 관측한 세대 번호로 판정한다. |
+| `finish_active_generation`, `take_run_changes` | `FinishMap`, `FlushCsv`. 마지막에 한 번만 비우므로 그 전의 완료 건수는 대기 행 수와 같다. |
+
+앱의 로그인 사본, 명령 큐, 마감 재생은 원본 모델에서 검사한다. 이 리플레이는 파일 저장이나 게임의 실제 이름 전송 순서를 입증하지 않는다.

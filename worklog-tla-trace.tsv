@@ -1,0 +1,6 @@
+timestamp	skill	step	result	evidence	commit
+2026-12-29T12:27:51Z	log-campaign-map	baseline	pass	TLC 1585 distinct, exile-core 322 + 1144 passed, 1 ignored	2150aa53
+2026-12-29T12:27:52Z	log-campaign-map	mapping	model-gap	TailState overflow and scan_startup cancel-before-read had no transitions	:/log-campaign-map trace
+2026-12-29T12:27:52Z	log-campaign-map	runner	mapping-fixed	RustEvents now extends Integers, TLC resolves cursor arithmetic	:/log-campaign-map trace
+2026-12-29T12:27:52Z	log-campaign-map	trace	pass	12 cases, 68 events, 80 states, corrupt CampaignArea rejected, model 1594 states	:/log-campaign-map trace
+2026-12-29T12:29:04Z	log-campaign-map	gate	pass	privacy, fmt, coverage, 18 configs, core 1467 passed 1 ignored, clippy passed	:/log-campaign-map trace

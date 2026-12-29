@@ -41,10 +41,14 @@ For a mutation check, use a scratch config with `INIT Init`, `NEXT Next`, and an
 
 ## Findings
 
-TLC가 상태 8,662개를 생성하고 서로 다른 1,585개를 검사했다. 깊이는 12다. 설정된 규칙 37개가 모두 통과했다.
+TLC가 상태 8,695개를 생성하고 서로 다른 1,594개를 검사했다. 설정된 규칙 39개가 모두 통과했다.
+
+`bash tools/formal-traces/run.sh --negative log-campaign-map`은 Rust가 합성 입력에서 관측한 결과를 기존 액션과 대조하고, 관측값 하나를 바꾼 경우 거부하는지 확인한다. [관측값과 범위](../../../tools/formal-traces/log-campaign-map/README.md)를 참조한다.
 
 | Rule | Behavior checked and mutation |
 | --- | --- |
+| `StartupReadRespectsCancellation` | 읽기 전에 취소하면 EOF와 겹쳐도 중단 결과가 우선한다. `ScanStartup`의 두 조건을 바꾸면 실패한다. |
+| `TailLimitAndRecovery` | 한도 초과를 한 번만 보고하고, 줄바꿈에서 비운 뒤 다음 줄을 받을 수 있다. 초과 상태에서 다시 경고하면 실패한다. |
 | `CampaignClockHonorsLogPause` | Checks the recorded credit flag for samples during pause or across resume. Bypass the pause gate in `CampaignForeground`, or preserve priming on pause in `CampaignLogPause`. |
 | `CampaignReplayHonorsCutoff` | 늦거나 다른 연결의 표본을 캠페인 시계에 넘기지 않는다. `campaignSampled`에서 `beforeClose`를 빼면 실패한다. |
 | `MapReplayHonorsCutoff` | 마감 뒤의 로그와 일시정지 중인 로그는 지도에 반영하지 않는다. `beforeClose`에서 `late`를 빼면 실패한다. |
@@ -107,4 +111,4 @@ The model leaves tail-reset execution, pause-time dispatch eligibility, map samp
 
 The model runs independent scenarios with up to three map runs, two seeded keys, one reseeded key for the respawn and sanctum scenarios, one seedless key, two finished campaigns in the login scenario, one reader pause/resume cycle, and one representative cutoff input or a fixed FIFO pause/split or pause/resume trace per teardown. The name scenario allows up to three successive fresh generations and intervening town visits, with at most one first name notice per generation. Notice origin is trace metadata. Clock samples abstract intervals with recent input, including a foreground-loss edge. The model abstracts matching Finish Current commands and eligible mechanics. The chart groups map, outside, and paused locations with a retained run under Map run open.
 
-Review the Rust source for side-area configuration, timer settings and save state, idle deadline arithmetic, startup scanning, oversized lines, channel backpressure, check-to-send races, exact rotating-file I/O, stale UI actions, full FIFO teardown ordering, and durable CSV writes.
+Review the Rust source for side-area configuration, timer settings and save state, idle deadline arithmetic, multi-block startup scanning, channel backpressure, check-to-send races, exact rotating-file I/O, stale UI actions, full FIFO teardown ordering, and durable CSV writes.

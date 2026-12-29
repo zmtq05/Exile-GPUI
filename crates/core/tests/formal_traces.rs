@@ -1,0 +1,52 @@
+use std::{collections::BTreeMap, env, fs::File, path::PathBuf};
+
+use serde::Serialize;
+
+#[path = "formal_traces/log_campaign_map.rs"]
+mod log_campaign_map;
+
+struct Trace {
+    name: &'static str,
+    events: Vec<Event>,
+}
+
+#[derive(Serialize)]
+struct Event {
+    op: &'static str,
+    arg: serde_json::Value,
+    after: serde_json::Value,
+}
+
+impl Trace {
+    fn new(name: &'static str) -> Self {
+        Self {
+            name,
+            events: Vec::new(),
+        }
+    }
+
+    fn step(&mut self, op: &'static str, arg: impl Serialize, after: impl Serialize) {
+        self.events.push(Event {
+            op,
+            arg: serde_json::to_value(arg).unwrap(),
+            after: serde_json::to_value(after).unwrap(),
+        });
+    }
+}
+
+fn export(skill: &str, cases: impl IntoIterator<Item = Trace>) {
+    let mut traces = BTreeMap::new();
+    for trace in cases {
+        assert!(!trace.events.is_empty(), "empty trace {}", trace.name);
+        assert!(
+            traces.insert(trace.name, trace.events).is_none(),
+            "duplicate trace {}",
+            trace.name
+        );
+    }
+    assert!(traces.len() >= 5, "too few {skill} traces");
+    if let Some(dir) = env::var_os("EXILE_TRACE_DIR") {
+        let file = File::create_new(PathBuf::from(dir).join(format!("{skill}.json"))).unwrap();
+        serde_json::to_writer_pretty(file, &traces).unwrap();
+    }
+}

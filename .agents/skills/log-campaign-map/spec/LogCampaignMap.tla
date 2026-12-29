@@ -9,7 +9,8 @@ Init ==
     /\ lane = "start"
     /\ departure = [step |-> 1, paused |-> FALSE, primed |-> 0, elapsed |-> 0, split |-> -1]
     /\ reader = [gen |-> 0, partial |-> -1, chunk |-> -1, mixed |-> FALSE,
-                 deliveredMixed |-> FALSE, open |-> FALSE]
+                 deliveredMixed |-> FALSE, open |-> FALSE,
+                 scan |-> "idle", bytes |-> 0, oversized |-> FALSE, emitted |-> 0]
     /\ map = [run |-> 0, key |-> "", location |-> "outside", paused |-> FALSE,
               running |-> FALSE, primed |-> FALSE, illegalTick |-> FALSE,
               awaiting |-> 0, nameFrom |-> 0, nameNotices |-> {}, latchMismatch |-> FALSE,
@@ -68,6 +69,30 @@ Dispatch ==
     /\ reader.chunk # -1
     /\ reader' = [reader EXCEPT !.chunk = -1, !.mixed = FALSE,
         !.deliveredMixed = @ \/ (reader.chunk = reader.gen /\ reader.gen % 2 = 0 /\ reader.mixed)]
+    /\ UNCHANGED <<lane, map, campaign, replay, departure, login>>
+
+\* One startup block with a complete patch line. Cancellation precedes the read.
+ScanStartup(cancel, eof) ==
+    /\ lane = "scan" /\ reader.scan # "ready"
+    /\ reader' = [reader EXCEPT !.scan =
+         IF cancel THEN "cancelled" ELSE IF eof THEN "short" ELSE "ready"]
+    /\ UNCHANGED <<lane, map, campaign, replay, departure, login>>
+
+\* The byte after a full partial line starts discard mode. Further bytes
+\* do not produce more warnings. A delimiter ends either kind of line.
+MaxPartial == 65536
+TailAppend(n) ==
+    /\ lane = "tail"
+    /\ n = (IF reader.bytes = 0 THEN MaxPartial ELSE 1)
+    /\ reader' = [reader EXCEPT
+        !.bytes = IF @ > MaxPartial THEN @ ELSE @ + n,
+        !.oversized = reader.bytes = MaxPartial, !.emitted = 0]
+    /\ UNCHANGED <<lane, map, campaign, replay, departure, login>>
+
+TailNewline ==
+    /\ lane = "tail"
+    /\ reader' = [reader EXCEPT !.bytes = 0, !.oversized = FALSE,
+        !.emitted = IF reader.bytes > MaxPartial THEN 0 ELSE reader.bytes]
     /\ UNCHANGED <<lane, map, campaign, replay, departure, login>>
 
 \* Keys distinguish seeded A and B; U represents (area, None).
@@ -334,7 +359,10 @@ QuitWithHeldRun ==
 Done == UNCHANGED vars
 
 Next ==
-    \/ \E s \in {"reader", "seeded", "unseeded", "names", "respawn", "sanctum", "login", "campaign", "core", "replay", "pause then split", "pause then resume"} : Choose(s)
+    \/ \E s \in {"reader", "scan", "tail", "seeded", "unseeded", "names", "respawn", "sanctum", "login", "campaign", "core", "replay", "pause then split", "pause then resume"} : Choose(s)
+    \/ \E cancel, eof \in BOOLEAN : ScanStartup(cancel, eof)
+    \/ \E n \in {1, MaxPartial} : TailAppend(n)
+    \/ TailNewline
     \/ ToggleReader \/ ReadPrefix \/ ReadDelimiter \/ ResetTail \/ Dispatch
     \/ \E k \in {"A", "A2", "B", "C", "U"} : Generate(k)
     \/ \E origin \in 1..3 : EnterName(origin)
@@ -349,6 +377,13 @@ Next ==
     \/ FinishRun \/ ReadOwnName \/ ReadOtherName \/ QuitWithHeldRun
     \/ BeginInbox \/ PublishSwitch \/ InspectNext
     \/ ReplayCutoff \/ DepartureStep \/ Done
+
+StartupReadRespectsCancellation ==
+    [][(\E eof \in BOOLEAN : ScanStartup(TRUE, eof)) => reader'.scan = "cancelled"]_vars
+TailLimitAndRecovery ==
+    [][/\ (TailAppend(1) => reader'.oversized = (reader.bytes = MaxPartial))
+       /\ (TailNewline => /\ reader'.bytes = 0 /\ ~reader'.oversized
+                          /\ reader'.emitted = (IF reader.bytes = MaxPartial THEN MaxPartial ELSE 0))]_vars
 
 NoClockTickWhileInactiveOrPaused == ~map.illegalTick /\ ~campaign.illegalTick
 FinishedSeededMapNeverReopens == ~map.reopenedSeed
