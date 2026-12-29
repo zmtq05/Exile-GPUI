@@ -55,3 +55,5 @@ timestamp	file	unsafe_count	issues_found	fixes	commit
 2026-12-29T14:13:14Z	crates/platform/src/file_id.rs	2	널 문자 뒤에 접미사를 붙인 원본 경로로 실제 파일 이동. 접근 거부를 Uncategorized로 변환	양쪽 경로의 빈 문자열과 널 검사, Win32 코드 추출. 열린 파일 이름 변경·덮어쓰기 거절·오류 분류 3건과 공통 검사 통과	81b4e1a44a7179ff9f6a114784c9bbc2e2630e23
 2026-12-29T14:14:18Z	crates/platform/src/mouse_pos.rs	2	결함 미재현. 오류 반환 전에 일부만 쓴 좌표와 버튼 교환 시 검증 부재	POINT 일부 기록 뒤 오류는 None, 극단 좌표 보존, 주 버튼 상위 비트만 판정. 실패 주입 2건과 공통 검사 통과	8d2c626c109369c0c8779ffa0db800fc50d62a08
 2026-12-29T14:15:46Z	crates/platform/src/fonts.rs	1	Arial 뒤에 널과 다른 이름을 붙여도 설치된 것으로 오인. 길이+1이 Win32 버퍼 한계를 넘을 수 있음	널 포함 요청 거부. OpenType name 길이 범위로 할당을 제한하고 UTF-16 종단 확인. COM 인터페이스 자동 해제. 글꼴 4건과 공통 검사 통과	ef1701e04f1de2a0278fb91e015f8f0718d06a6c
+2026-12-29T14:16:42Z	crates/platform/src/console.rs	1	실패 경로에서 별도의 핸들 소유권 없음. 결함 미재현	부모 콘솔 연결을 프로세스 수명 동안 유지하는 계약 확인. 공통 검사 통과	17d803bc54b3ff2a187816998a336b867fcb4da6
+2026-12-29T14:16:42Z	crates/platform/tests/console.rs	0	다른 시험과 콘솔 상태를 공유하면 재연결 검사 결과에 영향	별도 테스트 프로세스에서 두 번째 연결 실패와 코드 페이지 유지 확인	17d803bc54b3ff2a187816998a336b867fcb4da6
