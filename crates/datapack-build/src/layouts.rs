@@ -371,6 +371,7 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::thread;
+    use std::time::Instant;
 
     use super::*;
 
@@ -382,9 +383,14 @@ mod tests {
         bytes
     }
 
+    struct Request {
+        path: String,
+        received: Instant,
+    }
+
     struct TestServer {
         base: String,
-        seen: Arc<Mutex<Vec<String>>>,
+        seen: Arc<Mutex<Vec<Request>>>,
         addr: SocketAddr,
         stop: Arc<AtomicBool>,
         worker: Option<thread::JoinHandle<()>>,
@@ -431,7 +437,11 @@ mod tests {
         }
     }
 
-    fn respond(mut stream: TcpStream, files: &BTreeMap<String, Vec<u8>>, log: &Mutex<Vec<String>>) {
+    fn respond(
+        mut stream: TcpStream,
+        files: &BTreeMap<String, Vec<u8>>,
+        log: &Mutex<Vec<Request>>,
+    ) {
         stream
             .set_read_timeout(Some(Duration::from_secs(2)))
             .unwrap();
@@ -445,7 +455,10 @@ mod tests {
             .get("initial-version")
             .filter(|_| seen.is_empty() && path == "/layouts/version.json")
             .or_else(|| files.get(path));
-        seen.push(path.to_owned());
+        seen.push(Request {
+            path: path.to_owned(),
+            received: Instant::now(),
+        });
         drop(seen);
 
         let (status, body) = match body {
@@ -514,7 +527,8 @@ mod tests {
                 .seen
                 .lock()
                 .unwrap()
-                .contains(&"/layouts/zones/1_1_2%201.jpg".to_owned())
+                .iter()
+                .any(|request| request.path == "/layouts/zones/1_1_2%201.jpg")
         );
         let (names, _) = read_cache(&cache).unwrap().unwrap();
         assert_eq!(names, NAMES);
@@ -683,7 +697,13 @@ mod tests {
             "{error:#}"
         );
         assert_eq!(
-            *server.seen.lock().unwrap(),
+            server
+                .seen
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|request| request.path.as_str())
+                .collect::<Vec<_>>(),
             [
                 "/layouts/version.json",
                 "/layouts/file-list.json",
@@ -848,4 +868,6 @@ mod tests {
         assert!(read_list(br#"{"explanation.jpg": 1, "g1_1 1_2.jpg": 1}"#).is_ok());
         assert!(read_list(b"{}").is_err());
     }
+
+    include!("../tests/mutant_kills/layouts_http.rs");
 }

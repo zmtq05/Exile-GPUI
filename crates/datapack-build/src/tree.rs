@@ -30,7 +30,7 @@ pub fn run(build_dir: &Path, cfg: &BuildConfig) -> anyhow::Result<TreeReport> {
     let patch = PatchVersion::parse(&cfg.patch).context("잘못된 패치 번호")?;
     let staging = build_dir.join("pack-staging").join(&cfg.patch);
     // 공유 러너 IP는 비인증 GitHub API 한도에 자주 걸려서, 있으면 토큰으로 태그 목록만 요청한다.
-    let token = std::env::var("GITHUB_TOKEN").ok().filter(|t| !t.is_empty());
+    let token = std::env::var("GITHUB_TOKEN").ok();
     run_with(
         BASE_URL,
         TAGS_URL,
@@ -156,7 +156,7 @@ fn orbits() -> Orbits {
 
 fn fetch(agent: &ureq::Agent, url: &str, token: Option<&str>) -> anyhow::Result<Vec<u8>> {
     let mut request = agent.get(url);
-    if let Some(token) = token {
+    if let Some(token) = token.filter(|value| !value.is_empty()) {
         request = request.header("Authorization", format!("Bearer {token}"));
     }
     let mut response = request.call()?;
@@ -934,4 +934,6 @@ mod tests {
             .to_string();
         assert!(error.contains("3_30"), "{error}");
     }
+
+    include!("../tests/mutant_kills/tree_http.rs");
 }
