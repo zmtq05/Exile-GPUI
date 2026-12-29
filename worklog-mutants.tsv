@@ -1,0 +1,9 @@
+timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	commit
+2026-12-29T13:15:06Z	crates/datapack-build/src/check.rs	30	25	8	3	3	0	a92dda6f0164
+# REAL_GAP L38 [1] 가이드 경로의 상위 항목이 파일일 때 NotADirectory 오류를 전달해야 한다.
+# REAL_GAP L75 [1] 배치 그림 폴더가 없어도 되지만 같은 이름의 파일은 검사를 통과하면 안 된다.
+# EQUIVALENT L102,106 [2] 알 수 없는 지역을 알리는 경고만 달라지며 그림 검사와 승인 결과는 같다.
+# REAL_GAP L176,177 [2] 룬형태 파일이 없어도 되지만 존재하는 파일의 JSON 오류는 보고해야 한다.
+# EQUIVALENT L185 [1] 룬 그림의 유무는 경고에만 쓰인다. 그림이 없어도 텍스트 표시를 허용한다.
+# REAL_GAP L197 [1] 트리 파일이 없는 팩은 태그가 비었을 때만 통과해야 한다.
+# UNVIABLE 2 → 2
