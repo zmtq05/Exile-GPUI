@@ -15,29 +15,41 @@ use windows::Win32::System::DataExchange::{
 use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::System::Ole::{CF_HDROP, OleGetClipboard, OleInitialize, OleUninitialize};
 use windows::Win32::System::StationsAndDesktops::{
-    CreateDesktopW, CreateWindowStationW, DESKTOP_CONTROL_FLAGS, SetProcessWindowStation,
-    SetThreadDesktop,
+    CreateDesktopW, CreateWindowStationW, DESKTOP_CONTROL_FLAGS, GetProcessWindowStation,
+    GetThreadDesktop, HDESK, HWINSTA, SetProcessWindowStation, SetThreadDesktop,
 };
+use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
     BHID_SFUIObject, CMF_NORMAL, CMINVOKECOMMANDINFO, DragQueryFileW, FOF_NO_UI, FileOperation,
     HDROP, IContextMenu, IFileOperation, ILCreateFromPathW, ILFree, IShellItem,
     SHCreateItemFromParsingName, SHCreateShellItemArrayFromIDLists,
 };
-use windows::Win32::UI::WindowsAndMessaging::{CWF_CREATE_ONLY, CreatePopupMenu, DestroyMenu};
-use windows::core::{HSTRING, PCWSTR, s, w};
+use windows::Win32::UI::WindowsAndMessaging::{CWF_CREATE_ONLY, CreatePopupMenu};
+use windows::core::{HSTRING, Owned, PCWSTR, s, w};
+
+struct Ole;
+
+impl Drop for Ole {
+    fn drop(&mut self) {
+        // SAFETY: 이 시험 스레드에서 성공한 OleInitialize와 짝을 이룬다.
+        unsafe { OleUninitialize() };
+    }
+}
 
 #[test]
 fn files_copied_in_explorer_survive_an_item_copy() {
-    if !isolate_clipboard() {
+    let Some(_station) = isolate_clipboard() else {
         assert!(
             std::env::var_os("CI").is_none(),
             "CI에서는 새 window station을 만들 수 있어야 한다"
         );
         eprintln!("건너뜀: 새 window station을 만들려면 관리자 권한이 필요합니다");
         return;
-    }
-    // SAFETY: 이 스레드에서 초기화하고 아래에서 짝을 맞춰 해제한다.
+    };
+    // SAFETY: 이 스레드에서 초기화하고 스테이션을 복원하기 전에 해제한다.
     unsafe { OleInitialize(None) }.unwrap();
+    let _ole = Ole;
     let dir = tempfile::tempdir().unwrap();
     let files = [("one.txt", "첫째"), ("둘.md", "둘째")].map(|(name, text)| {
         let path = dir.path().join(name);
@@ -83,35 +95,62 @@ fn files_copied_in_explorer_survive_an_item_copy() {
         Restore::Skipped
     );
     assert_eq!(resolved(&copied_files().0), resolved(&files[1..]));
+}
 
-    // SAFETY: 위 초기화와 짝을 이룬다.
-    unsafe { OleUninitialize() };
+struct TestStation {
+    original_station: HWINSTA,
+    original_desktop: HDESK,
+    desktop: Option<Owned<HDESK>>,
+    station: Owned<HWINSTA>,
+}
+
+impl Drop for TestStation {
+    fn drop(&mut self) {
+        // SAFETY: 전환 전에 빌린 핸들을 먼저 복원해야 이 시험의 데스크톱과 스테이션을 닫을 수 있다.
+        unsafe {
+            let station = SetProcessWindowStation(self.original_station);
+            let desktop = SetThreadDesktop(self.original_desktop);
+            if !std::thread::panicking() {
+                station.unwrap();
+                desktop.unwrap();
+            }
+        }
+    }
 }
 
 /// 새 window station을 확보했을 때만 전환한다. 이름 없는 station은 같은 로그온 세션의
-/// 프로세스가 공유할 수 있어 쓰지 않는다. 이름을 붙이는 데 필요한 권한이 없으면 `false`다.
-fn isolate_clipboard() -> bool {
+/// 프로세스가 공유할 수 있어 쓰지 않는다. 이름을 붙이는 데 필요한 권한이 없으면 `None`이다.
+fn isolate_clipboard() -> Option<TestStation> {
     let name = HSTRING::from(format!("exile-clipboard-test-{}", std::process::id()));
-    // SAFETY: 이 스레드에는 아직 창이 없다. 핸들은 프로세스가 끝날 때까지 유지한다.
+    // SAFETY: 이 스레드에는 아직 창이 없다. 새 핸들만 소유하고 원래 핸들은 빌린다.
     unsafe {
         let station = match CreateWindowStationW(&name, CWF_CREATE_ONLY, GENERIC_ALL.0, None) {
-            Ok(station) => station,
-            Err(error) if error.code() == E_ACCESSDENIED => return false,
+            Ok(station) => Owned::new(station),
+            Err(error) if error.code() == E_ACCESSDENIED => return None,
             Err(error) => panic!("새 window station 생성 실패: {error}"),
         };
-        SetProcessWindowStation(station).unwrap();
-        let desktop = CreateDesktopW(
-            w!("clipboard-test"),
-            PCWSTR::null(),
-            None,
-            DESKTOP_CONTROL_FLAGS(0),
-            GENERIC_ALL.0,
-            None,
-        )
-        .unwrap();
-        SetThreadDesktop(desktop).unwrap();
+        let mut isolation = TestStation {
+            original_station: GetProcessWindowStation().unwrap(),
+            original_desktop: GetThreadDesktop(GetCurrentThreadId()).unwrap(),
+            desktop: None,
+            station,
+        };
+        SetProcessWindowStation(*isolation.station).unwrap();
+        let desktop = Owned::new(
+            CreateDesktopW(
+                w!("clipboard-test"),
+                PCWSTR::null(),
+                None,
+                DESKTOP_CONTROL_FLAGS(0),
+                GENERIC_ALL.0,
+                None,
+            )
+            .unwrap(),
+        );
+        SetThreadDesktop(*desktop).unwrap();
+        isolation.desktop = Some(desktop);
+        Some(isolation)
     }
-    true
 }
 
 /// Omni처럼 저장한 뒤 아이템 글로 덮어쓰고, 그 글을 확인한 시점의 번호를 돌려준다.
@@ -121,21 +160,33 @@ fn replace_with_item() -> (Saved, u32) {
     (saved, sequence())
 }
 
+struct ItemId(*const ITEMIDLIST);
+
+impl Drop for ItemId {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: ILCreateFromPathW로 얻은 유일한 소유권을 돌려준다.
+            unsafe { ILFree(Some(self.0)) };
+        }
+    }
+}
+
 /// 탐색기 상황 메뉴의 "복사"와 같은 셸 명령을 실행한다.
 fn copy_with_shell(files: &[PathBuf]) {
     // SAFETY: OLE를 초기화한 스레드에서 호출하며 ID 목록·메뉴·문자열은 호출이 끝날 때까지 유효하다.
     unsafe {
-        let ids: Vec<_> = files
+        let items: Vec<_> = files
             .iter()
-            .map(|file| ILCreateFromPathW(&HSTRING::from(file.as_path())).cast_const())
+            .map(|file| ItemId(ILCreateFromPathW(&HSTRING::from(file.as_path()))))
             .collect();
+        let ids: Vec<_> = items.iter().map(|item| item.0).collect();
         assert!(ids.iter().all(|id| !id.is_null()));
         let menu: IContextMenu = SHCreateShellItemArrayFromIDLists(&ids)
             .unwrap()
             .BindToHandler(None::<&IBindCtx>, &BHID_SFUIObject)
             .unwrap();
-        let popup = CreatePopupMenu().unwrap();
-        menu.QueryContextMenu(popup, 0, 1, 0x7fff, CMF_NORMAL)
+        let popup = Owned::new(CreatePopupMenu().unwrap());
+        menu.QueryContextMenu(*popup, 0, 1, 0x7fff, CMF_NORMAL)
             .ok()
             .unwrap();
         menu.InvokeCommand(&CMINVOKECOMMANDINFO {
@@ -144,10 +195,6 @@ fn copy_with_shell(files: &[PathBuf]) {
             ..Default::default()
         })
         .unwrap();
-        DestroyMenu(popup).unwrap();
-        for id in ids {
-            ILFree(Some(id));
-        }
     }
 }
 
@@ -175,11 +222,24 @@ fn resolved(files: &[PathBuf]) -> Vec<PathBuf> {
         .collect()
 }
 
+struct OpenClipboardGuard;
+
+impl Drop for OpenClipboardGuard {
+    fn drop(&mut self) {
+        // SAFETY: 이 스레드에서 성공한 OpenClipboard와 짝을 이룬다.
+        let result = unsafe { CloseClipboard() };
+        if !std::thread::panicking() {
+            result.unwrap();
+        }
+    }
+}
+
 /// 클립보드의 파일 경로와 복사·이동 구분.
 fn copied_files() -> (Vec<PathBuf>, u32) {
     // SAFETY: 클립보드를 연 동안 Windows가 소유한 핸들만 조회하고, DWORD 크기를 확인한 뒤 읽는다.
     unsafe {
         OpenClipboard(None).unwrap();
+        let _open = OpenClipboardGuard;
         let drop = HDROP(GetClipboardData(CF_HDROP.0.into()).unwrap().0);
         let files = (0..DragQueryFileW(drop, u32::MAX, None))
             .map(|index| {
@@ -195,7 +255,6 @@ fn copied_files() -> (Vec<PathBuf>, u32) {
         assert!(!pointer.is_null());
         let value = pointer.read_unaligned();
         let _ = GlobalUnlock(effect);
-        CloseClipboard().unwrap();
         (files, value)
     }
 }

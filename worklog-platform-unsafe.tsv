@@ -2,3 +2,9 @@ timestamp	file	unsafe_count	issues_found	fixes	commit
 2026-12-29T13:23:48Z	crates/platform	338	기준 커밋의 Rust 파일 56개에서 src 288개, 테스트·예제 50개 확인	unsafe 블록과 함수 선언을 각각 집계. 이후 파일별 수는 이 커밋 기준. 재검토 행은 0으로 기록.	689086c292740a6677693af2b94064757828a339
 2026-12-29T13:24:31Z	crates/platform/src/window.rs	52	다른 스레드의 스타일 변경, 취소한 폭 10→123, 좌표 뺄셈 패닉, u32::MAX 너비 허용	스레드·스타일 오류와 크기 확인. WM_NCDESTROY에서 TLS 종료 처리. 배치 직전 취소 확인. window::tests 16건과 overlay-pipeline 2개, 공통 검사 통과	ae0ae604064a2c40d11e35a0a88e46242390286a
 2026-12-29T13:24:31Z	crates/platform/tests/unit/window.rs	7	테스트 5건에서 창을 명시적으로 닫지 않음	TestWindow가 정상·패닉 경로에서 DestroyWindow 호출. 통합 테스트 7건 통과	ae0ae604064a2c40d11e35a0a88e46242390286a
+2026-12-29T13:31:40Z	crates/platform/src/clipboard/win32.rs	29	잠금 수명과 외부 메모리 초기화 전제가 타입에 없음. 타이머 시작 실패에도 종료 요청	열린 구간에서 초기화된 버퍼로 복사. 실패·중첩 잠금 수 0 복귀, 소유 창 해제, 타이머 짝 검증. clipboard-transactions 두 설정과 공통 검사 통과	4278cc08efaf6f54328da78e7a0e880ca381e85a
+2026-12-29T13:31:40Z	crates/platform/src/clipboard/snapshot.rs	11	헤더 오프셋 4를 A로 해석. 저장하지 않은 경로로 설명자를 버림	저장된 CF_HDROP과 설명자만 대조. 정렬·오프셋·이름·순서·개수 확인. snapshot 테스트 8건 통과	4278cc08efaf6f54328da78e7a0e880ca381e85a
+2026-12-29T13:31:40Z	crates/platform/src/clipboard/image.rs	11	외부 게시자의 픽셀 초기화에 의존	슬라이스 기반 DIB 해석으로 unsafe 제거. 잘린 행·최대 크기·색상표·패딩 검사	4278cc08efaf6f54328da78e7a0e880ca381e85a
+2026-12-29T13:31:40Z	crates/platform/src/clipboard/transaction.rs	3	직접 읽은 UTF-16에서 종단 위치를 다시 계산	종단을 제거한 반복자로 비교. 테스트의 assume_init 제거. 게시 실패와 롤백 회귀 검사	4278cc08efaf6f54328da78e7a0e880ca381e85a
+2026-12-29T13:31:40Z	crates/platform/src/clipboard/mod.rs	6	식별자·DWORD를 외부 포인터에서 직접 읽음	고정 길이 바이트로 복사. 번호 0과 비공개 읽기 차단 검사. 클립보드 단위 테스트 37건 통과	4278cc08efaf6f54328da78e7a0e880ca381e85a
+2026-12-29T13:31:40Z	crates/platform/src/unsupported.rs	0	FineTimer 직접 생성 시 요청 없이 해제 가능	두 플랫폼에서 begin()만 허용. Linux 라이브러리 검사 통과. 전체 대상은 기존 예제 main·elevation 조건 문제로 후속 점검	4278cc08efaf6f54328da78e7a0e880ca381e85a

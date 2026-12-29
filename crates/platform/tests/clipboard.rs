@@ -21,9 +21,10 @@ use windows::Win32::System::Memory::{
 use windows::Win32::System::Ole::{
     CF_DIB, CF_DIBV5, CF_DSPTEXT, CF_HDROP, CF_LOCALE, CF_MAX, CF_PALETTE, CF_TEXT, CF_UNICODETEXT,
 };
-use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, HWND_MESSAGE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_RENDERFORMAT,
+    CreateWindowExW, DestroyWindow, HWND_MESSAGE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_NCDESTROY,
+    WM_RENDERFORMAT,
 };
 use windows::core::{Owned, PCWSTR, w};
 
@@ -93,26 +94,28 @@ impl Clipboard {
     }
 
     fn put(&mut self, format: u32, bytes: &[u8]) {
-        put_raw(format, bytes);
+        put_raw(format, bytes).unwrap();
     }
 
     fn record_owned_sequence(&mut self) -> Option<u32> {
         if !self.open {
             return None;
         }
-        self.open = false;
         // SAFETY: `self.hwnd`를 유지한 채 닫아 OS 파생 형식 합성을 끝내고, 다시 열어 여전히 우리가 소유자인 경우에만 번호를 읽는다.
         unsafe {
-            let _ = CloseClipboard();
+            CloseClipboard().ok()?;
+            self.open = false;
             let mut recorded = None;
             for attempt in 0..20 {
                 if OpenClipboard(Some(self.hwnd)).is_ok() {
+                    self.open = true;
                     if GetClipboardOwner().is_ok_and(|owner| owner == self.hwnd) {
                         let seq = sequence();
                         note_sequence(seq);
                         recorded = Some(seq);
                     }
-                    let _ = CloseClipboard();
+                    CloseClipboard().ok()?;
+                    self.open = false;
                     break;
                 }
                 if attempt < 19 {
@@ -152,17 +155,34 @@ fn note_sequence(seq: u32) {
     LAST_TEST_SEQUENCE.set(Some(seq));
 }
 
-fn put_raw(format: u32, bytes: &[u8]) {
-    // SAFETY: 호출자가 클립보드를 연 상태이며, 할당한 전역 메모리에 바이트를 복사해 소유권을 OS에 넘긴다.
+fn prepare_raw(bytes: &[u8]) -> windows::core::Result<Owned<HGLOBAL>> {
+    // SAFETY: 소유한 메모리를 잠그고 할당한 길이만큼 복사한다.
     unsafe {
-        let memory = Owned::new(GlobalAlloc(GMEM_MOVEABLE, bytes.len()).unwrap());
+        let memory = Owned::new(GlobalAlloc(GMEM_MOVEABLE, bytes.len())?);
         let ptr = GlobalLock(*memory);
-        assert!(!ptr.is_null());
+        if ptr.is_null() {
+            return Err(windows::core::Error::from_thread());
+        }
         std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr.cast(), bytes.len());
         let _ = GlobalUnlock(*memory);
-        SetClipboardData(format, Some(HANDLE(memory.0))).unwrap();
-        std::mem::forget(memory);
+        Ok(memory)
     }
+}
+
+#[test]
+fn delayed_rendering_handles_an_empty_allocation_without_panicking() {
+    assert!(prepare_raw(&[]).is_err());
+    let memory = prepare_raw(&text_bytes("가")).unwrap();
+    // SAFETY: 이 시험이 할당을 소유하고 있다.
+    assert!(unsafe { GlobalSize(*memory) } >= 4);
+}
+
+fn put_raw(format: u32, bytes: &[u8]) -> windows::core::Result<()> {
+    let memory = prepare_raw(bytes)?;
+    // SAFETY: 게시자가 클립보드를 열었거나 WM_RENDERFORMAT을 처리 중이다. 성공한 메모리만 OS에 넘긴다.
+    unsafe { SetClipboardData(format, Some(HANDLE(memory.0))) }?;
+    std::mem::forget(memory);
+    Ok(())
 }
 fn text_bytes(text: &str) -> Vec<u8> {
     text.encode_utf16()
@@ -186,7 +206,10 @@ struct RestoreGuard(Saved);
 impl Drop for RestoreGuard {
     fn drop(&mut self) {
         if let Some(seq) = LAST_TEST_SEQUENCE.take() {
-            restore_if_sequence(&self.0, seq).expect("Failed to restore the starting clipboard");
+            let result = restore_if_sequence(&self.0, seq);
+            if !std::thread::panicking() {
+                result.expect("Failed to restore the starting clipboard");
+            }
         }
     }
 }
@@ -603,12 +626,16 @@ unsafe extern "system" fn render_copy_text(
     message: u32,
     wparam: WPARAM,
     lparam: LPARAM,
-    _id: usize,
+    id: usize,
     _data: usize,
 ) -> LRESULT {
     if message == WM_RENDERFORMAT && wparam.0 == usize::from(CF_UNICODETEXT.0) {
-        put_raw(CF_UNICODETEXT.0.into(), &text_bytes("delayed replacement"));
+        let _ = put_raw(CF_UNICODETEXT.0.into(), &text_bytes("delayed replacement"));
         return LRESULT(0);
+    }
+    if message == WM_NCDESTROY {
+        // SAFETY: 설치된 서브클래스의 창과 식별자다.
+        let _ = unsafe { RemoveWindowSubclass(hwnd, Some(render_copy_text), id) };
     }
     // SAFETY: 서브클래스 프로시저에서 처리하지 않는 메시지는 기본 프로시저로 넘긴다.
     unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
@@ -814,6 +841,7 @@ fn dibv5_round_trip() {
     // SAFETY: 클립보드를 연 동안 메모리가 유효하고, 잠금을 확인한 뒤 우리가 쓴 길이만 읽는다.
     unsafe {
         let handle = HGLOBAL(GetClipboardData(CF_DIBV5.0.into()).unwrap().0);
+        assert!(GlobalSize(handle) >= dib.len());
         let ptr = GlobalLock(handle);
         assert!(!ptr.is_null());
         let matches = std::slice::from_raw_parts(ptr.cast::<u8>(), dib.len()) == dib;
