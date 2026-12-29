@@ -37,6 +37,9 @@ description: "TLC for SlotBank, Session edits/imports, SlotState format, deletio
 | `ShutdownRetryWasAttempted` | 종료 재시도가 실제 작업 완료를 거쳤고 슬롯의 마지막 세대와 일치한다. |
 | `ShutdownProgress`, `FlowShutdownProgress` | 각 설정에서 작업이 계속 가능하면 진행한다는 가정 아래 종료 시작 후 작업자를 기다리고 남은 응답까지 비운다. |
 | `CancellationPreservesSlot` | 가져오기 실패나 취소는 작업을 소비하고 슬롯의 저장 내용과 재시도 상태를 보존한다. |
+| `SlotReadProtectsOriginal` | 읽지 못한 파일과 더 새 형식의 원본을 지키고 손상 파일을 보관한 경우에만 다시 쓰기를 허용한다. |
+| `ReadOnlySlotSkipsUpdate` | 다시 읽은 파일이 쓰기 금지면 갱신 콜백도 실행하지 않는다. |
+| `SlotSerializationFailureKeepsFile` | 직렬화 실패는 디스크를 바꾸지 않고 재시도할 수 있다. |
 | `BackupRespectsDestination`, `ExclusiveCreation` | 복구와 조건부 생성이 기존 파일을 보존한다. 목적지가 없고 백업 경로가 디렉터리면 실패한다. |
 | `ShutdownRetryDispatchesOnce` | After queued work drains at shutdown, the retry step dispatches the work for the single retry pass. |
 | `CompletedCsvWorkHasNoPendingEdits` | 유효한 메모가 대기 중인 묶음은 완료 상태가 될 수 없다. |
@@ -50,7 +53,7 @@ description: "TLC for SlotBank, Session edits/imports, SlotState format, deletio
 
 홈에서 바꾸는 테마와 글꼴은 설정 저장소에 맡긴다. 슬롯 스냅샷, 저장 응답 처리, 종료 시 대기와 CSV 부분 재시도는 그대로다.
 
-전체 모델의 `QueueFollowingSave`는 메모 기록 중이나 실패 뒤에 같은 경로에 요청을 최대 두 번 더 보낸다. `TakeFollowingSave`는 덮어쓰기와 삭제를 같은 교체 요청으로 취급한다. `NoCsvResurrection`은 작업자가 재사용한 메모를 원래 요청 내역과 대조한다. 삭제 이력을 마지막 요청으로 덮는 대조 사본에서 7번째 상태에 위반한다. 전체 설정은 서로 다른 상태 49,185개, 흐름 설정은 348개를 검사해 모두 통과했다. 주 흐름은 이 추가 순열을 생략한다. 여러 경로 사이의 순서는 Rust 시험에서 확인한다.
+전체 모델의 `QueueFollowingSave`는 메모 기록 중이나 실패 뒤에 같은 경로에 요청을 최대 두 번 더 보낸다. `TakeFollowingSave`는 덮어쓰기와 삭제를 같은 교체 요청으로 취급한다. `NoCsvResurrection`은 작업자가 재사용한 메모를 원래 요청 내역과 대조한다. 삭제 이력을 마지막 요청으로 덮는 대조 사본에서 7번째 상태에 위반한다. 전체 설정은 서로 다른 상태 49,222개, 흐름 설정은 385개를 검사해 모두 통과했다. 주 흐름은 이 추가 순열을 생략한다. 여러 경로 사이의 순서는 Rust 시험에서 확인한다.
 
 ## CSV 메모 저장 검증
 
@@ -71,7 +74,7 @@ CSV 메모 경로는 `59d55676` 이후 변경까지 대조했다. `0caede05`에�
 
 ## 슬롯 파일 형식 변경
 
-이 모델은 JSON 해석을 다루지 않으므로 형식을 바꾼 뒤에도 통과한다. `SlotState`의 필드나 읽기 코드를 바꾸거나 지우기 전에 다음을 확인한다.
+`Load`는 슬롯 파일을 읽은 뒤의 쓰기 허용, 백업, 안내와 대표 값만 검사한다. 형식 1의 `null` 진행, 형식 2, UTF-8 BOM, 잘린 JSON, 중복 필드, 더 새 형식, 읽기·보관 실패를 구분한다. 앱의 `SlotBank::snapshots`는 처음 읽은 `writable`을 확인한다. 별도 코어 검사에서 `update_atomic`이 바뀐 파일을 다시 읽는지 확인한다. 이 검사는 모든 필드의 호환성을 보장하지 않는다. `SlotState`의 필드나 읽기 코드를 바꾸거나 지우기 전에 다음을 확인한다.
 
 1. 앱이 쓰는 폴더(`%APPDATA%\Exile-GPUI`, `EXILE_GPUI_HOME`을 지정했다면 그 폴더) 아래에서 게임별 `state\slots\*.json`을 읽기 전용으로 연다. `%LOCALAPPDATA%\Exile-GPUI`는 실행 파일과 데모용 폴더이므로 여기 있는 슬롯으로 대신하지 않는다.
 2. 형식 번호와 필드별 없음·`null`·값 있음만 출력한다. 캐릭터명과 PoB 원문을 비롯한 값은 출력하거나 픽스처에 옮기지 않는다.
@@ -108,7 +111,7 @@ In scratch copies with only the dirty restoration removed, both configs violated
 
 ## Bounds and maintenance
 
-The full config explores one writable slot path in each slot scenario, with up to two edits for generation overlap or one retirement and up to two import requests for slot reuse. Both configs use the TLC state constraint `BoundedGenerations`, which prunes live states above generation three for the full edit scenario, two for the flow edit scenario, and five for slot reuse. The actions have no generation cutoff. TLC explores shutdown from in-bound live states, with later live generations outside this check. Reuse includes both the immediate default replacement of the final slot at number 1 and recreation through a new-slot import. The worker can take the removal between the foreground's two enqueues. Delivery to the foreground is a separate FIFO event. An abrupt exit ends the model before final saves. The shutdown checks cover retry dispatch and the final slot attempt at a reached join. After stopping, `ShutdownProgress` checks eventual join and acknowledgement delivery under weak fairness of `Next`. `FlowShutdownProgress` uses `FlowNext`. Both check the completed retry separately from dispatch.
+Apart from the independent store API checks, the full config explores one writable slot path in each slot scenario, with up to two edits for generation overlap or one retirement and up to two import requests for slot reuse. Both configs use the TLC state constraint `BoundedGenerations`, which prunes live states above generation three for the full edit scenario, two for the flow edit scenario, and five for slot reuse. The actions have no generation cutoff. TLC explores shutdown from in-bound live states, with later live generations outside this check. Reuse includes both the immediate default replacement of the final slot at number 1 and recreation through a new-slot import. The worker can take the removal between the foreground's two enqueues. Delivery to the foreground is a separate FIFO event. An abrupt exit ends the model before final saves. The shutdown checks cover retry dispatch and the final slot attempt at a reached join. After stopping, `ShutdownProgress` checks eventual join and acknowledgement delivery under weak fairness of `Next`. `FlowShutdownProgress` uses `FlowNext`. Both check the completed retry separately from dispatch.
 
 `RetryDue` abstracts the polling tick at or after the deadline. There is no fairness or elapsed-time guarantee for ticks and no model of notice rendering. Rust checks and source review cover the deadline and first-failure notice decision.
 

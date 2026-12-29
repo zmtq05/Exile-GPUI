@@ -1,10 +1,13 @@
 use std::{collections::HashMap, fs, io::Write};
 
 use exile_core::{
+    ids::GemId,
     map_tracker::{MapRunKey, apply_map_run_notes, parse_all_map_runs_csv},
     state::{
-        SlotState, StoreError, load_or_default, save_atomic, save_atomic_bytes,
+        GemChoice, SLOT_FORMAT, SlotState, StoreError, load_or_default, save_atomic,
+        save_atomic_bytes,
         store::{ConditionalSave, recover_backup_if_missing, save_atomic_if_matches},
+        update_atomic,
     },
 };
 use tempfile::tempdir;
@@ -31,6 +34,137 @@ fn slot_writes() -> Trace {
             "FinishOperation",
             value,
             (read.writable, read.value.last_level.unwrap()),
+        );
+    }
+    trace
+}
+
+const FUTURE: &[u8] = br#"{"format_version":18446744073709551615,"gem_choices":false}"#;
+
+fn slot_bytes(kind: &str) -> Vec<u8> {
+    let mut value = serde_json::to_value(SlotState {
+        last_level: Some(7),
+        ..Default::default()
+    })
+    .unwrap();
+    match kind {
+        "current" => serde_json::to_vec(&value).unwrap(),
+        "legacy" => {
+            value["format_version"] = 1.into();
+            value["progress"] = serde_json::Value::Null;
+            value.as_object_mut().unwrap().remove("campaign_timer");
+            serde_json::to_vec(&value).unwrap()
+        }
+        "bom" => [
+            b"\xef\xbb\xbf".as_slice(),
+            &serde_json::to_vec(&value).unwrap(),
+        ]
+        .concat(),
+        "future" => FUTURE.to_vec(),
+        "duplicate" => value
+            .to_string()
+            .replacen('{', "{\"last_level\":9,", 1)
+            .into_bytes(),
+        "invalid" | "archiveFailed" => b"{".to_vec(),
+        "missing" | "unreadable" => Vec::new(),
+        _ => unreachable!(),
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Update {
+    Save,
+    Replaced,
+    Retry,
+}
+
+fn load_file(name: &'static str, kind: &str, update: Update) -> Trace {
+    let mut trace = Trace::new(name);
+    let folder = tempdir().unwrap();
+    let path = if kind == "archiveFailed" {
+        folder.path().join("x".repeat(250))
+    } else {
+        folder.path().join("slot.json")
+    };
+    let bytes = slot_bytes(kind);
+    match kind {
+        "missing" => {}
+        "unreadable" => fs::create_dir(&path).unwrap(),
+        _ => fs::write(&path, &bytes).unwrap(),
+    }
+    let archived = || {
+        let mut copies = fs::read_dir(folder.path())
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.as_path() != path);
+        let Some(copy) = copies.next() else {
+            return false;
+        };
+        assert!(
+            copy.file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .contains(".broken-")
+        );
+        assert_eq!(fs::read(copy).unwrap(), bytes);
+        assert!(copies.next().is_none());
+        true
+    };
+    let image = || (path.is_dir(), fs::read(&path).ok());
+    let before = image();
+    let loaded = load_or_default::<SlotState>(&path);
+    assert_eq!(loaded.value.format_version, SLOT_FORMAT);
+    assert_eq!(loaded.value.progress, Default::default());
+    if !archived() {
+        assert_eq!(image(), before);
+    }
+    trace.step(
+        "ReadSlotFile",
+        kind,
+        (
+            loaded.writable,
+            loaded.notices.len(),
+            loaded.value.last_level.unwrap_or(0),
+            path.try_exists().unwrap(),
+            archived(),
+        ),
+    );
+    if update == Update::Replaced {
+        fs::write(&path, FUTURE).unwrap();
+        trace.step("ReplaceSlotFile", "", fs::read(&path).unwrap() == FUTURE);
+    }
+    for invalid in [true, false] {
+        if invalid && update != Update::Retry {
+            continue;
+        }
+        let before = image();
+        let mut called = false;
+        let result = update_atomic::<SlotState>(&path, |slot| {
+            called = true;
+            slot.last_level = Some(8);
+            if invalid {
+                slot.gem_choices
+                    .insert(GemId::from("test"), GemChoice::Act(0));
+            }
+        });
+        let status = match result {
+            Ok(saved) => {
+                assert_eq!(saved.last_level, Some(8));
+                assert_eq!(
+                    serde_json::from_slice::<SlotState>(&fs::read(&path).unwrap()).unwrap(),
+                    saved
+                );
+                "saved"
+            }
+            Err(StoreError::NotWritable(p)) if p == path => "denied",
+            Err(StoreError::Json(_)) => "error",
+            other => panic!("unexpected update result {other:?}"),
+        };
+        trace.step(
+            "UpdateSlotFile",
+            invalid,
+            (called, status, image() == before, archived()),
         );
     }
     trace
@@ -180,6 +314,19 @@ fn slot_persistence() {
         "slot-persistence",
         [
             slot_writes(),
+            load_file("empty_slot", "missing", Update::Save),
+            load_file("loaded_slot", "current", Update::Save),
+            load_file("legacy_null", "legacy", Update::Save),
+            load_file("bom", "bom", Update::Save),
+            load_file("unsupported", "future", Update::Save),
+            load_file("no_read", "unreadable", Update::Save),
+            load_file("malformed", "invalid", Update::Save),
+            load_file("duplicate_field", "duplicate", Update::Save),
+            #[cfg(target_os = "linux")]
+            load_file("rename_failed", "archiveFailed", Update::Save),
+            load_file("newer_before_update", "current", Update::Replaced),
+            load_file("retry_json", "current", Update::Retry),
+            load_file("recover_then_retry", "duplicate", Update::Retry),
             backup("interrupted_save", false, "regular"),
             backup("replacement_wins", true, "regular"),
             backup("invalid_backup", false, "directory"),

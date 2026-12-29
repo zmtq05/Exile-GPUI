@@ -3,7 +3,9 @@ EXTENDS SlotPersistence, RustEvents
 
 TraceInit ==
     /\ Init /\ BeginTrace
-    /\ scenario = (IF RustEvent.op = "Edit" THEN "Edit" ELSE "Csv")
+    /\ scenario = CASE RustEvent.op = "Edit" -> "Edit"
+                    [] RustEvent.op = "ReadSlotFile" -> "Load"
+                    [] OTHER -> "Csv"
 
 \* The queue handoff and interrupted-file setup are abstract. The JSON and conditional CSV writes
 \* themselves run in Rust and are read back before the next observation.
@@ -20,7 +22,18 @@ PublishView(c) ==
       "first" \in c.saved, "later" \in c.rows /\ "later" \notin c.saved>>
 
 Observe(e) ==
-    CASE e.op = "Edit" ->
+    CASE e.op = "ReadSlotFile" ->
+            /\ ReadSlotFile(e.arg)
+            /\ LET file == slot'.file IN
+                e.after = <<file.writable, IF file.notice THEN 1 ELSE 0, file.level,
+                            file.disk # "missing", file.archived>>
+      [] e.op = "ReplaceSlotFile" ->
+            /\ ReplaceSlotFile /\ e.after = (slot'.file.disk = "future")
+      [] e.op = "UpdateSlotFile" ->
+            /\ UpdateSlotFile(e.arg)
+            /\ LET file == slot'.file IN
+                e.after = <<file.called, file.result, file.disk = slot.file.disk, file.archived>>
+      [] e.op = "Edit" ->
             /\ queue.acks = <<>> /\ Edit /\ e.arg = slot'.value /\ e.after = slot'.value
       [] e.op = "FinishOperation" ->
             /\ FinishOperation /\ queue.running.value = e.arg

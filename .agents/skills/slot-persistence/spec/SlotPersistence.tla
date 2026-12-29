@@ -12,11 +12,11 @@ Operation(kind, gen, epoch, value) ==
     [kind |-> kind, gen |-> gen, epoch |-> epoch, value |-> value]
 
 Init ==
-    /\ scenario \in {"Edit", "Reuse", "Csv"}
+    /\ scenario \in {"Edit", "Reuse", "Csv", "Load"}
     /\ slot = [epoch |-> 1, value |-> 1, dirty |-> FALSE,
                latest |-> 0, nextRequest |-> 0,
                tokens |-> {}, removal |-> 0, staleImport |-> FALSE,
-               retry |-> "None"]
+               retry |-> "None", file |-> [source |-> "pending"]]
     /\ queue = [latest |-> Empty, pending |-> Empty, running |-> Empty,
                 acks |-> <<>>, disk |-> 1, diskEpoch |-> 1, diskGen |-> 0,
                 failed |-> Empty, failedOp |-> Empty, retried |-> FALSE,
@@ -30,7 +30,7 @@ Init ==
               mapRows |-> FALSE, recovered |-> FALSE, campaignRecovery |-> FALSE,
               recoveryFrom |-> 0, noteRecovery |-> {}, retryDone |-> FALSE,
               file |-> "missing", backup |-> "none", outcome |-> "none"]
-    /\ phase = "Live"
+    /\ phase = IF scenario = "Load" THEN "Reading" ELSE "Live"
 
 LiveSlot == scenario # "Csv" /\ phase = "Live"
 HasSlot == slot.value # 0
@@ -308,6 +308,47 @@ CreateIfAbsent ==
                     !.outcome = IF create THEN "saved" ELSE IF @ = "error" THEN @ ELSE "stale"]
     /\ UNCHANGED <<scenario, slot, queue, phase>>
 
+\* Independent store API exercise. The app reads SlotState and propagates
+\* writable to SlotBank. update_atomic re-reads before invoking its callback.
+FileKinds == {"missing", "current", "legacy", "bom", "future", "unreadable",
+              "invalid", "duplicate", "archiveFailed"}
+
+ReadSlotFile(kind) ==
+    /\ scenario = "Load" /\ phase = "Reading" /\ kind \in FileKinds
+    /\ LET valid == kind \in {"current", "legacy", "bom"}
+           archived == kind \in {"invalid", "duplicate"}
+       IN slot' = [slot EXCEPT !.file =
+            [source |-> kind, level |-> IF valid THEN 7 ELSE 0,
+             writable |-> valid \/ archived \/ kind = "missing",
+             notice |-> ~valid /\ kind # "missing", archived |-> archived,
+             disk |-> IF archived THEN "missing" ELSE kind,
+             called |-> FALSE, result |-> "none"]]
+    /\ phase' = "Loaded"
+    /\ UNCHANGED <<scenario, queue, csv>>
+
+ReplaceSlotFile ==
+    /\ scenario = "Load" /\ phase = "Loaded" /\ slot.file.writable
+    /\ slot' = [slot EXCEPT !.file.disk = "future"]
+    /\ phase' = "Replaced"
+    /\ UNCHANGED <<scenario, queue, csv>>
+
+UpdateSlotFile(invalid) ==
+    /\ scenario = "Load" /\ phase \in {"Loaded", "Replaced", "Retry"}
+    /\ phase = "Retry" => ~invalid
+    /\ LET ok == slot.file.disk \notin {"future", "unreadable", "archiveFailed"}
+       IN /\ slot' = [slot EXCEPT !.file.called = ok,
+                  !.file.result = IF ~ok THEN "denied" ELSE IF invalid THEN "error" ELSE "saved",
+                  !.file.disk = IF ok /\ ~invalid THEN "new" ELSE @]
+          /\ phase' = IF ok /\ invalid THEN "Retry" ELSE "Checked"
+    /\ UNCHANGED <<scenario, queue, csv>>
+
+StoreStep ==
+    /\ scenario = "Load"
+    /\ \/ \E kind \in FileKinds : ReadSlotFile(kind)
+       \/ ReplaceSlotFile
+       \/ \E invalid \in BOOLEAN : UpdateSlotFile(invalid)
+       \/ (phase = "Checked" /\ UNCHANGED vars)
+
 BeginQuit ==
     /\ phase = "Live"
     /\ IF scenario = "Csv" THEN UNCHANGED <<slot, queue>>
@@ -346,6 +387,7 @@ Terminal ==
     /\ UNCHANGED vars
 
 Next ==
+    \/ StoreStep
     \/ Edit \/ ReserveImport \/ FinishImport \/ DropImport \/ RetireSlot \/ SnapshotSlots \/ RetryDue
     \/ TakeOperation \/ FinishOperation \/ DeliverSaveDone
     \/ QueueCsv \/ FirstCsvAttempt \/ ObserveCsvFile \/ AddCsvRow \/ RetryCsvAttempt
@@ -481,6 +523,7 @@ FlowBeginQuit == BeginQuit /\ (scenario # "Reuse" \/ (slot.epoch = 2 /\ HasSlot)
 FlowCrash == Crash /\ (scenario = "Edit" /\ slot.dirty)
 
 FlowNext ==
+    \/ StoreStep
     \/ Edit \/ FlowReserveImport \/ FinishImport \/ FlowRetireSlot
     \/ FlowSnapshotSlots \/ RetryDue \/ TakeOperation \/ FlowFinishOperation \/ DeliverSaveDone
     \/ FlowQueueCsv \/ FirstCsvAttempt \/ FlowObserveCsvFile \/ AddCsvRow \/ RetryCsvAttempt
@@ -544,6 +587,33 @@ UnwrittenCampaignRowsReachRecovery ==
     (scenario = "Csv" /\ phase = "Joined") =>
         /\ (csv.campaignRecovery <=> (csv.work = "Parked" /\ ~csv.mapRows /\ csv.written > 0))
         /\ (csv.campaignRecovery => csv.recoveryFrom = (IF csv.observed \in {"Match", "Growth"} THEN 1 ELSE 0))
+
+SlotReadProtectsOriginal ==
+    scenario = "Load" /\ phase = "Loaded" =>
+        LET f == slot.file IN
+        CASE f.source = "missing" ->
+                /\ f.writable /\ ~f.notice /\ f.level = 0 /\ f.disk = "missing" /\ ~f.archived
+          [] f.source \in {"current", "legacy", "bom"} ->
+                /\ f.writable /\ ~f.notice /\ f.level = 7 /\ f.disk = f.source /\ ~f.archived
+          [] f.source \in {"invalid", "duplicate"} ->
+                /\ f.writable /\ f.notice /\ f.level = 0 /\ f.disk = "missing" /\ f.archived
+          [] OTHER ->
+                /\ ~f.writable /\ f.notice /\ f.level = 0 /\ f.disk = f.source /\ ~f.archived
+
+ReadOnlySlotSkipsUpdate ==
+    [][(scenario = "Load" /\ phase \in {"Loaded", "Replaced", "Retry"} /\
+        phase' \in {"Retry", "Checked"}) =>
+        /\ slot.file'.archived = slot.file.archived
+        /\ IF ~slot.file.writable \/ phase = "Replaced"
+           THEN /\ ~slot.file'.called /\ slot.file'.result = "denied"
+                /\ slot.file'.disk = slot.file.disk /\ phase' = "Checked"
+           ELSE /\ slot.file'.called
+                /\ IF phase' = "Retry"
+                   THEN slot.file'.result = "error" /\ slot.file'.disk = slot.file.disk
+                   ELSE slot.file'.result = "saved" /\ slot.file'.disk = "new"]_vars
+SlotSerializationFailureKeepsFile ==
+    [][(UpdateSlotFile(TRUE) /\ slot.file.writable /\ phase = "Loaded") =>
+        slot.file'.disk = slot.file.disk /\ phase' = "Retry"]_vars
 
 BackupRespectsDestination ==
     [][RecoverDisplaced =>

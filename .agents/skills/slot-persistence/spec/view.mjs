@@ -8,12 +8,20 @@ export const colors = {
 };
 
 export function group(v) {
+  if (v.scenario === "Load") return "Slot";
   if (v.phase === "Crashed") return "Crash";
   if (v.phase !== "Live") return "Shutdown";
   return v.scenario === "Csv" ? "CSV" : "Slot";
 }
 
 export function state(v) {
+  if (v.scenario === "Load") {
+    if (v.phase === "Reading") return "슬롯 읽기";
+    if (v.phase === "Replaced") return "외부에서 바꾼 슬롯";
+    if (v.phase === "Retry") return "직렬화 실패 후 재시도";
+    if (v.phase === "Checked") return v.slot.file.called ? "변경한 슬롯 저장" : "기존 파일 보존";
+    return v.slot.file.writable ? "쓰기 가능" : "읽기 전용";
+  }
   if (v.phase === "Crashed") return "App closed abruptly";
   const { slot, queue, csv } = v;
   const covers = (op) =>
@@ -49,6 +57,9 @@ export function state(v) {
 }
 
 const labels = {
+  ReadSlotFile: "슬롯 파일의 형식과 쓰기 가능 여부를 확인한다",
+  ReplaceSlotFile: "외부에서 더 새 형식으로 바꾼다",
+  UpdateSlotFile: "갱신 전에 다시 읽는다",
   Edit: "you change the slot",
   ReserveImport: "you start an import",
   FinishImport: "the import completes",
