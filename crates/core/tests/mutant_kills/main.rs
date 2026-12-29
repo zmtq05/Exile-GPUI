@@ -1,5 +1,7 @@
 mod acquire;
 mod map_tracker;
+mod progress;
+mod timer;
 
 use std::path::Path;
 
