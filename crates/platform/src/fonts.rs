@@ -52,12 +52,12 @@ fn read_name(
     length: u32,
     read: impl FnOnce(&mut [u16]) -> windows::core::Result<()>,
 ) -> windows::core::Result<String> {
-    // OpenType name 레코드의 원문 길이는 16비트다. 종단을 더하기 전에 할당 크기를 제한한다.
-    let len = u16::try_from(length).map_err(|_| ERROR_INVALID_DATA)?;
-    if len == 0 {
+    const MAX_FAMILY_NAME_UNITS: u32 = 65_535;
+    if !(1..=MAX_FAMILY_NAME_UNITS).contains(&length) {
         return Err(ERROR_INVALID_DATA.into());
     }
-    let mut text = vec![0; usize::from(len) + 1];
+    let mut text = vec![0; length as usize + 1];
+    text[length as usize] = u16::MAX;
     read(&mut text)?;
     if text.pop() != Some(0) || text.contains(&0) {
         return Err(ERROR_INVALID_DATA.into());
@@ -78,10 +78,20 @@ mod tests {
         let longest = read_name(65535, |text| {
             assert_eq!(text.len(), 65536);
             text[..65535].fill(u16::from(b'A'));
+            text[65535] = 0;
             Ok(())
         })
         .unwrap();
         assert_eq!(longest.len(), 65535);
+    }
+
+    #[test]
+    fn missing_terminator_is_not_supplied_by_the_output_buffer() {
+        let result = read_name(1, |text| {
+            text[0] = u16::from(b'A');
+            Ok(())
+        });
+        assert!(result.is_err(), "{result:?}");
     }
 
     #[test]
