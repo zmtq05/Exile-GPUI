@@ -98,7 +98,10 @@ function checkedBundleSize(bytes: Uint8Array, name: string): number {
   const granularity = header.getInt32(40, true);
   const payload = 60 + 4 * count;
   if (size <= 0 || granularity <= 0 || count !== Math.ceil(size / granularity)
-    || compressed <= 0 || payload + compressed !== bytes.length) throw invalid();
+    || compressed <= 0 || payload + compressed !== bytes.length
+    || header.getInt32(8, true) !== payload - 12
+    || header.getBigUint64(20, true) !== BigInt(size)
+    || header.getBigUint64(28, true) !== BigInt(compressed)) throw invalid();
   let total = 0;
   for (let i = 0; i < count; i++) {
     const chunk = header.getInt32(60 + 4 * i, true);
@@ -109,8 +112,8 @@ function checkedBundleSize(bytes: Uint8Array, name: string): number {
   return size;
 }
 
-function readSlice(bytes: Uint8Array, size: number, offset: number, length: number): Uint8Array {
-  const out = new Uint8Array(length);
+function readSlice(bytes: Uint8Array, size: number, offset: number, out: Uint8Array): Uint8Array {
+  const length = out.length;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const granularity = view.getInt32(40, true);
   const lastStart = size - granularity;
@@ -126,6 +129,8 @@ function readSlice(bytes: Uint8Array, size: number, offset: number, length: numb
     header.setInt32(0, granularity, true);
     header.setInt32(4, compressed, true);
     header.setInt32(8, 52, true);
+    header.setInt32(20, granularity, true);
+    header.setInt32(28, compressed, true);
     header.setInt32(36, 1, true);
     header.setInt32(40, granularity + 1, true);
     header.setInt32(60, compressed, true);
@@ -166,42 +171,58 @@ function fileKey(path: string): bigint {
 }
 
 // readIndexBundle은 잘린 디렉터리 목록도 subarray로 잘라 반환한다.
-function readCheckedIndex(bytes: Uint8Array) {
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+function readCheckedIndex(bundle: Uint8Array, size: number) {
   const invalid = () => new Error("번들 색인의 경로, 크기 또는 참조가 잘못됐다.");
-  const count = view.getInt32(0, true);
-  if (count <= 0 || count > bytes.length / 9) throw invalid();
+  const readView = (offset: number, length: number) =>
+    new DataView(readSlice(bundle, size, offset, new Uint8Array(length)).buffer);
+  // 두 게임의 번들 이름 목록은 4 MiB 안에 들어간다. 목록이 커지면 필요한 만큼 늘린다.
+  let header = readView(0, Math.min(size, 4 * 1024 * 1024));
+  function headerInt(offset: number) {
+    if (offset + 4 > size) throw invalid();
+    if (offset + 4 > header.byteLength) {
+      header = readView(0, Math.min(size, Math.max(offset + 4, header.byteLength * 2)));
+    }
+    return header.getInt32(offset, true);
+  }
+  const count = headerInt(0);
+  if (count <= 0 || count > size / 9) throw invalid();
   const bundles: { name: string; size: number }[] = [];
   const decoder = new TextDecoder("utf-8", { fatal: true });
   let pos = 4;
   for (let i = 0; i < count; i++) {
-    const n = view.getInt32(pos, true);
+    const n = headerInt(pos);
     pos += 4;
-    if (n <= 0 || pos + n + 4 > bytes.length) throw invalid();
-    const name = decoder.decode(bytes.subarray(pos, pos + n));
-    pos += n;
-    const size = view.getInt32(pos, true);
-    pos += 4;
-    if (size < 0 || !isGamePath(name)) throw invalid();
-    bundles.push({ name: `${name}.bundle.bin`, size });
+    if (n <= 0) throw invalid();
+    const length = headerInt(pos + n);
+    const name = decoder.decode(new Uint8Array(header.buffer, pos, n));
+    pos += n + 4;
+    if (length < 0 || !isGamePath(name)) throw invalid();
+    bundles.push({ name: `${name}.bundle.bin`, size: length });
   }
-  const files = view.getInt32(pos, true);
+  const files = headerInt(pos);
   pos += 4;
-  const end = pos + 20 * files;
-  if (files < 0 || end + 4 > bytes.length) throw invalid();
-  const directories = view.getInt32(end, true);
-  if (directories < 0 || end + 4 + directories * 20 > bytes.length) throw invalid();
+  const end = pos + 20 * files + 4;
+  if (files <= 0 || end > size) throw invalid();
+  const view = header.byteLength === size
+    ? new DataView(header.buffer, pos, end - pos)
+    : readView(pos, end - pos);
+  const directories = view.getInt32(20 * files, true);
+  if (directories < 0 || end + directories * 20 > size) throw invalid();
+
+  // 조회에 쓰지 않는 경로 목록도 검증하지만 한 번에 한 조각만 푼다.
+  if (header.byteLength < size) {
+    const scratch = new Uint8Array(header.buffer);
+    for (let start = end; start < size; start += scratch.length) {
+      readSlice(bundle, size, start, scratch.subarray(0, size - start));
+    }
+  }
 
   // getFileInfo는 매번 모든 바이트에서 키를 찾아 레코드 경계에 걸친 값도 읽는다.
   // 검증할 때 하위 16비트가 같은 레코드만 연결한다. 파일당 4바이트, 원래 순서로 조회한다.
   const first = new Int32Array(1 << 16).fill(-1);
-  // readSlice가 새로 푼 사본에서 경로 목록은 더 쓰지 않는다. 원본 indexBin은 해시용으로 보존한다.
-  const scratch = Math.ceil((bytes.byteOffset + end + 4) / 4) * 4;
-  const next = scratch + files * 4 <= bytes.byteOffset + bytes.length
-    ? new Int32Array(bytes.buffer, scratch, files)
-    : new Int32Array(files);
+  const next = new Int32Array(files);
   for (let i = files - 1; i >= 0; i--) {
-    const start = pos + 20 * i;
+    const start = 20 * i;
     const id = view.getInt32(start + 8, true);
     const offset = view.getInt32(start + 12, true);
     const length = view.getInt32(start + 16, true);
@@ -213,7 +234,7 @@ function readCheckedIndex(bytes: Uint8Array) {
   return (path: string) => {
     const key = fileKey(path);
     for (let i = first[Number(key & 0xffffn)]; i >= 0; i = next[i]) {
-      const start = pos + 20 * i;
+      const start = 20 * i;
       if (view.getBigUint64(start, true) === key) {
         const bundle = bundles[view.getInt32(start + 8, true)];
         return { bundle, offset: view.getInt32(start + 12, true), length: view.getInt32(start + 16, true) };
@@ -254,7 +275,7 @@ export async function openPatch(
     url: `${CDN_HOST[game]}/${patch}/Bundles2`,
   };
   const { indexBin, lookup } = await fetchBundle(source, "_.index.bin", (indexBin, size) => {
-    return { indexBin, lookup: readCheckedIndex(readSlice(indexBin, size, 0, size)) };
+    return { indexBin, lookup: readCheckedIndex(indexBin, size) };
   });
 
   return {
@@ -265,7 +286,7 @@ export async function openPatch(
       try {
         return await fetchBundle(source, info.bundle.name, (bundle, size) => {
           if (size !== info.bundle.size) throw new Error(`${info.bundle.name} 번들 크기가 색인과 다르다.`);
-          return readSlice(bundle, size, info.offset, info.length);
+          return readSlice(bundle, size, info.offset, new Uint8Array(info.length));
         });
       } catch (error) {
         throw new Error(`패치 ${patch} ${fullPath}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });

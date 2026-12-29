@@ -12,6 +12,8 @@ function bundle(...chunks: Buffer[]): Buffer {
   header.writeUInt32LE(size, 0);
   header.writeUInt32LE(compressed, 4);
   header.writeUInt32LE(header.length - 12, 8);
+  header.writeUInt32LE(size, 20);
+  header.writeUInt32LE(compressed, 28);
   header.writeUInt32LE(chunks.length, 36);
   header.writeUInt32LE(chunks.length === 1 ? 262144 : chunks[0].length, 40);
   chunks.forEach((chunk, i) => header.writeUInt32LE(chunk.length + 2, 60 + 4 * i));
@@ -168,7 +170,7 @@ test("file lookup only matches keys at the start of a record", async t => {
   assert.equal(fetch.mock.callCount(), 0);
 });
 
-test("using directory space for the lookup preserves the compressed index and cached hash input", async t => {
+test("the lookup preserves the compressed index and cached hash input", async t => {
   const padded = bundle(Buffer.concat([fileIndex({ dirs: 1 }), Buffer.alloc(20)]));
   const { open, dir } = await cache(t, data);
   const file = path.join(dir, "_.index.bin");
@@ -178,6 +180,63 @@ test("using directory space for the lookup preserves the compressed index and ca
   assert.equal(await readGameFile("absent"), null);
   assert.deepEqual(Buffer.from(indexBin), padded);
   assert.deepEqual(await readFile(file), padded);
+});
+
+test("a cached index with inconsistent header length or 64-bit sizes is refreshed", async t => {
+  const { open, dir, fetch } = await cache(t, index);
+  const file = path.join(dir, "_.index.bin");
+  for (const offset of [8, 20, 24, 28, 32]) {
+    const bytes = Buffer.from(index);
+    bytes[offset] ^= 1;
+    await writeFile(file, bytes);
+    await open();
+    assert.deepEqual(await readFile(file), index);
+  }
+  assert.equal(fetch.mock.callCount(), 5);
+});
+
+function chunked(bytes: Buffer) {
+  const size = 256 * 1024;
+  return bundle(...Array.from({ length: Math.ceil(bytes.length / size) },
+    (_, i) => bytes.subarray(i * size, (i + 1) * size)));
+}
+
+test("a late file record survives multiple windows and a broken unused suffix is still rejected", async t => {
+  const raw = Buffer.alloc(12 * 1024 * 1024);
+  const count = 210_000;
+  const head = Buffer.concat([words(1, 1), Buffer.from("x"), words(5, count)]);
+  head.copy(raw);
+  const last = head.length + 20 * (count - 1);
+  Buffer.from("8dcd66b69382cfe1", "hex").copy(raw, last);
+  words(0, 1, 3, 1).copy(raw, last + 8);
+  const bytes = chunked(raw);
+  const { open, dir, fetch } = await cache(t, index);
+  const cached = path.join(dir, "_.index.bin");
+  await writeFile(cached, bytes);
+  await writeFile(path.join(dir, "x.bundle.bin"), data);
+  const { indexBin, readGameFile } = await open();
+  assert.deepEqual(await readGameFile("test"), new TextEncoder().encode("bcd"));
+  assert.ok(bytes.equals(indexBin));
+  assert.equal(fetch.mock.callCount(), 0);
+  bytes[bytes.length - 256 * 1024 - 2] = 0;
+  await writeFile(cached, bytes);
+  await open();
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.deepEqual(await readFile(cached), index);
+});
+
+test("bundle names may cross the first 4 MiB of an index", async t => {
+  const names = Array.from({ length: 32_768 }, (_, i) =>
+    Buffer.concat([words(120), Buffer.from(String(i).padStart(120, "x")), words(5)]));
+  const raw = Buffer.concat([
+    words(names.length + 1), ...names, words(1), Buffer.from("x"), words(5, 1),
+    Buffer.from("8dcd66b69382cfe1", "hex"), words(names.length, 0, 3, 0),
+  ]);
+  const { open, dir, fetch } = await cache(t, data);
+  await writeFile(path.join(dir, "_.index.bin"), chunked(raw));
+  const { readGameFile } = await open();
+  assert.deepEqual(await readGameFile("test"), new TextEncoder().encode("abc"));
+  assert.equal(fetch.mock.callCount(), 1);
 });
 
 test("lookup matches all eight key bytes for UTF-8 paths and variable-length tails", async t => {
@@ -217,6 +276,7 @@ test("bad index references, directory lengths and unsafe paths are replaced befo
   const { open, dir, fetch } = await cache(t, index);
   const file = path.join(dir, "_.index.bin");
   const bad = [
+    Buffer.concat([words(1, 1), Buffer.from("x"), words(5, 0, 0)]),
     fileIndex({ bundleId: 1 }), fileIndex({ bundleId: 0xffffffff }),
     fileIndex({ offset: 4, length: 2 }), fileIndex({ length: 0xffffffff }),
     fileIndex({ dirs: 1 }), fileIndex({ dirs: 0xffffffff }),
