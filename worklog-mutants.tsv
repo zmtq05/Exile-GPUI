@@ -7,3 +7,18 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 # EQUIVALENT L185 [1] 룬 그림의 유무는 경고에만 쓰인다. 그림이 없어도 텍스트 표시를 허용한다.
 # REAL_GAP L197 [1] 트리 파일이 없는 팩은 태그가 비었을 때만 통과해야 한다.
 # UNVIABLE 2 → 2
+2026-12-29T13:28:41Z	crates/datapack-build/src/pack.rs	90	82	9	4	4	1	41daff641703
+# BUG L257 [1] 끊어진 에셋 표시 링크가 일반 미완료로 잘못 보고됐다. 공용 경로 검사로 InvalidData를 전달하고 조회 오류를 무시할 수 있는 중복 분기를 없앴다.
+# REAL_GAP L361 [1] 상인 JSON과 고지의 시각이 같아도 한 자리 월은 거부하고 두 자리 월은 보존해야 한다.
+# REAL_GAP L467 [1] Git 저장소에서 빌드하면 가이드와 빌드 도구의 출처에 실제 커밋 약어가 들어가야 한다.
+# REAL_GAP L500 [1] 현재 리그의 8자리 16진수 배포 ID만 복구하고 나머지 표시는 보존해야 한다.
+# REAL_GAP L587 [1] 읽기 전용인 기존 배포 폴더를 옮기지 못하면 이전 메타데이터와 ZIP을 함께 복원해야 한다.
+# EQUIVALENT L706 [1] PoE1 가이드 폴더가 없으면 필수 고지 파일도 복사할 수 없다. 거부 시점과 메시지만 달라진다.
+# EQUIVALENT L779 [1] 고정된 입력에서 PoE1 트리 원본은 copy_tree가 이미 읽고 PoE2에는 트리가 없다. 복사본 재검사는 유지한다.
+# EQUIVALENT L785 [2] ZIP 입출력 버퍼 용량만 달라진다. 파일 내용과 압축 방식은 같다.
+# total 93 → 90, UNVIABLE 4 → 4, TIMEOUT 0 → 0
+2026-12-29T13:28:41Z	crates/datapack-build/src/staging.rs	26	20	4	0	0	0	41daff641703
+# REAL_GAP L133 [1] 끊어진 에셋 표시 링크의 조회 오류를 파일 부재로 처리하면 잘못된 입력이 배포된다.
+# REAL_GAP L152 [1] 잠금은 가능해도 표시 파일을 만들 수 없을 때 PermissionDenied 오류를 보존해야 한다.
+# REAL_GAP L179 [2] 실제 CLI를 중단한 뒤 같은 입력으로 다시 배포할 수 있어야 한다. 임시 이름은 검사하지 않는다.
+# total 26 → 26, UNVIABLE 6 → 6, TIMEOUT 3 → 0
