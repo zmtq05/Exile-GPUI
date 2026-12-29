@@ -51,7 +51,7 @@ impl TailState {
 
     /// 줄바꿈을 기다리고 CRLF를 정리한다. 너무 긴 줄은 한 번만 세고 버린다.
     pub fn on_bytes(&mut self, bytes: &[u8]) -> TailChunk {
-        self.offset += bytes.len() as u64;
+        self.offset = self.offset.saturating_add(bytes.len() as u64);
         let mut out = TailChunk::default();
         for segment in bytes.split_inclusive(|&b| b == b'\n') {
             let complete = segment.ends_with(b"\n");
@@ -95,7 +95,7 @@ fn push_line(lines: &mut Vec<String>, bytes: &[u8]) {
 /// 끝에서 최대 [`WEB_ROOT_SEARCH_LIMIT`]까지 64 KiB씩 훑어 완성된 줄에서 패치를 찾는다.
 /// 끝의 미완성 줄은 다음 읽기에서 완성할 수 있게 꼬리 상태에 남긴다.
 /// `MAX_PARTIAL`을 넘는 줄은 통째로 건너뛴다. 블록 사이에 취소되면 `Interrupted`,
-/// 읽는 도중 EOF에 도달하면 `UnexpectedEof`를 반환한다.
+/// 읽는 도중 EOF에 도달하면 `UnexpectedEof`, 버퍼보다 큰 읽기 수를 보고하면 `InvalidData`를 반환한다.
 pub fn scan_startup(
     identity: FileIdentity,
     len: u64,
@@ -121,6 +121,9 @@ pub fn scan_startup(
             let n = read_at(start + filled as u64, &mut buffer[filled..size])?;
             if n == 0 {
                 return Err(io::ErrorKind::UnexpectedEof.into());
+            }
+            if n > size - filled {
+                return Err(io::ErrorKind::InvalidData.into());
             }
             filled += n;
         }

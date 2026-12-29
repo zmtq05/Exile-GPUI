@@ -4,12 +4,12 @@ use exile_core::log::{LogEvent, LogTime, parse_line, parse_log_time};
 use exile_core::permanent_bonuses::RewardKind;
 use std::io;
 
-const ID: FileIdentity = FileIdentity {
+pub(super) const ID: FileIdentity = FileIdentity {
     volume: 1,
     index: 1,
 };
 
-fn reference(bytes: &[u8]) -> TailChunk {
+pub(super) fn reference(bytes: &[u8]) -> TailChunk {
     let mut result = TailChunk::default();
     let mut lines = bytes.split(|&byte| byte == b'\n');
     let partial = lines.next_back().unwrap();
@@ -29,7 +29,7 @@ fn reference(bytes: &[u8]) -> TailChunk {
     result
 }
 
-fn random_fragment(rng: &mut Rng) -> Vec<u8> {
+pub(super) fn random_fragment(rng: &mut Rng) -> Vec<u8> {
     match rng.below(5) {
         0 => rng.poe_text(6).into_bytes(),
         1 => rng.sequence(12, |rng| rng.next() as u8),
@@ -66,7 +66,7 @@ fn arbitrary_fragments_preserve_raw_lines_until_the_delimiter() {
     );
 }
 
-fn scan(bytes: &[u8], read_size: usize) -> io::Result<(TailState, Option<String>)> {
+pub(super) fn scan(bytes: &[u8], read_size: usize) -> io::Result<(TailState, Option<String>)> {
     scan_startup(
         ID,
         bytes.len() as u64,
