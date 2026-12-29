@@ -43,3 +43,6 @@ timestamp	file	unsafe_count	issues_found	fixes	commit
 2026-12-29T13:58:42Z	crates/platform/tests/capture.rs	0	게임 창 선택과 파괴 뒤 PID 재검사 연결 시험 부재	같은 프로세스의 숨긴 창과 표시 창으로 실제 열거, 클라이언트 크기, 파괴 뒤 생존 확인 통과	a3e24c7adfc1c9237894a0df967c1a8f0336e6d9
 2026-12-29T14:02:42Z	crates/platform/src/process.rs	8	널 뒤 접미사가 있는 현재 실행 파일 경로 통과. 1ns 대기가 0ms가 됨	경로 거부, 밀리초 올림과 INFINITE 분리, WAIT_FAILED와 예외 결과 구분. 프로세스 6건, startup-datapack TLC와 공통 검사 통과	5298d40b9b98006f1bfc42fef2bdea8e1539d3fa
 2026-12-29T14:02:42Z	crates/platform/tests/unit/process.rs	0	비Windows에서 Windows 실행 파일 인식 기대	Windows 전용 시험 분리. 전체 검사 중 OCR 빈 문자열 1회 관찰, OCR 20회·라이브러리 18회 재실행에서 미재현	5298d40b9b98006f1bfc42fef2bdea8e1539d3fa
+2026-12-29T14:04:41Z	crates/platform/src/send.rs	4	확인 중 취소해도 키를 누름. 콜백 패닉이나 마지막 해제 누락 시 누른 키가 남음	누름 직전 취소 재확인, 선할당과 PendingKeys로 역순 해제. 전송 37건, clipboard-transactions TLC 두 설정과 공통 검사 통과	74043800d3a73a153b1d4eee9204bb5e7f4d8235
+2026-12-29T14:04:41Z	crates/platform/src/send_tests.rs	1	중복 누름·콜백 패닉·취소 시 누락을 기존 시험이 검출하지 못함	키보드 INPUT만 읽는 대역으로 실패 3건 재현 후 통과. 실제 입력 없음	74043800d3a73a153b1d4eee9204bb5e7f4d8235
+2026-12-29T14:04:41Z	crates/platform/src/game.rs	0	클릭 지점 창의 소유자 조회 성공 여부를 무시	window_pid를 공유해 사라진 창과 PID 0을 거절	74043800d3a73a153b1d4eee9204bb5e7f4d8235
