@@ -102,16 +102,20 @@ def rust_exports(source, children=()):
     return names
 
 
-def missing_platform_exports(src, stubs):
-    lib = (src / "lib.rs").read_text("utf8")
+WINDOWS_ONLY_PLATFORM_MODULES = {"console", "diag", "elevation", "process", "tray"}
+
+
+def missing_platform_exports(src, stubs, lib=None):
+    lib = (src / "lib.rs").read_text("utf8") if lib is None else lib
     windows = set(re.findall(r"^#\[cfg\(windows\)\]\s+pub mod (\w+);", lib, re.M))
     shared = re.findall(r"^#\[cfg\(not\(windows\)\)\]\s+(pub use unsupported::[^;]+;)", lib, re.M)
-    modules = windows & rust_exports("\n".join(shared))
-    if not modules:
+    exported = rust_exports("\n".join(shared))
+    expected_shared = windows - WINDOWS_ONLY_PLATFORM_MODULES
+    if not expected_shared:
         raise ValueError("No shared platform modules found in lib.rs")
     bodies = dict(re.findall(r"^pub mod (\w+) \{\n(.*?)^\}", stubs, re.M | re.S))
-    missing = []
-    for module in sorted(modules):
+    missing = [f"lib::{module}" for module in sorted(expected_shared - exported)]
+    for module in sorted(expected_shared & exported):
         path = src / f"{module}.rs"
         if not path.exists():
             path = src / module / "mod.rs"
@@ -123,6 +127,11 @@ def missing_platform_exports(src, stubs):
 
 
 class PlatformExportsTest(unittest.TestCase):
+    def test_missing_shared_module_reexport(self):
+        lib = (PLATFORM / "lib.rs").read_text("utf8").replace(", send,", ",")
+        stubs = (PLATFORM / "unsupported.rs").read_text("utf8")
+        self.assertEqual(missing_platform_exports(PLATFORM, stubs, lib), ["lib::send"])
+
     def test_missing_aliased_method_and_grouped_export(self):
         stubs = (PLATFORM / "unsupported.rs").read_text("utf8")
         changed = stubs.replace("pub fn capture_with_timing(", "fn capture_with_timing(")
