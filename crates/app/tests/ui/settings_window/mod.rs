@@ -71,14 +71,29 @@ struct Opened {
 }
 
 fn open_with(live: LiveSettings, path: PathBuf, hotkey: Option<Hotkey>) -> Opened {
-    let mut opened = open_on_guide(live, path, hotkey);
+    open_with_in(&mut TestAppContext::single(), live, path, hotkey)
+}
+
+fn open_with_in(
+    app: &mut TestAppContext,
+    live: LiveSettings,
+    path: PathBuf,
+    hotkey: Option<Hotkey>,
+) -> Opened {
+    let mut opened = open_on_guide(app, live, path, hotkey);
     opened.open_section("general");
     opened
 }
 
-fn open_on_guide(live: LiveSettings, path: PathBuf, hotkey: Option<Hotkey>) -> Opened {
+fn open_on_guide(
+    app: &mut TestAppContext,
+    live: LiveSettings,
+    path: PathBuf,
+    hotkey: Option<Hotkey>,
+) -> Opened {
     let search_strings_file = path.with_file_name("search_strings.toml");
-    open_configured(
+    open_configured_in(
+        app,
         SettingsStore::new(
             Settings {
                 ui: live.ui,
@@ -103,6 +118,7 @@ fn open_on_guide(live: LiveSettings, path: PathBuf, hotkey: Option<Hotkey>) -> O
             |_| Ok(()),
         ),
         SettingsSection::Guide,
+        Game::Poe1,
     )
 }
 
@@ -115,8 +131,17 @@ fn open_configured_for_game(
     section: SettingsSection,
     game: Game,
 ) -> Opened {
+    open_configured_in(&mut TestAppContext::single(), settings, section, game)
+}
+
+fn open_configured_in(
+    app: &mut TestAppContext,
+    settings: SettingsStore,
+    section: SettingsSection,
+    game: Game,
+) -> Opened {
     let fonts = FONTS.iter().map(|name| (*name).to_owned()).collect();
-    open_configured_with_fonts(settings, section, fonts, game, None)
+    open_with_slots(app, settings, section, fonts, game, None, true)
 }
 
 fn open_configured_with_fonts(
@@ -126,10 +151,19 @@ fn open_configured_with_fonts(
     game: Game,
     vendor_pack_dir: Option<PathBuf>,
 ) -> Opened {
-    open_with_slots(settings, section, fonts, game, vendor_pack_dir, true)
+    open_with_slots(
+        &mut TestAppContext::single(),
+        settings,
+        section,
+        fonts,
+        game,
+        vendor_pack_dir,
+        true,
+    )
 }
 
 fn open_with_slots(
+    app: &mut TestAppContext,
     settings: SettingsStore,
     section: SettingsSection,
     fonts: Vec<String>,
@@ -137,8 +171,7 @@ fn open_with_slots(
     vendor_pack_dir: Option<PathBuf>,
     writable: bool,
 ) -> Opened {
-    let mut app = TestAppContext::single();
-    let leaks = crate::leak_check::LeakCheck::new(&app);
+    let leaks = crate::leak_check::LeakCheck::new(app);
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
     app.update(|cx| {
         cx.set_global(exile_app::ui::icon_set::IconSet::load(
@@ -253,6 +286,7 @@ fn bonuses_window(writable: bool) -> Opened {
         |_| Ok(()),
     );
     let mut o = open_with_slots(
+        &mut TestAppContext::single(),
         settings,
         SettingsSection::Guide,
         vec![],
@@ -278,8 +312,12 @@ fn open_font_list(opened: &mut Opened) {
 }
 
 fn open(initial: LiveSettings) -> (Opened, TempDir) {
+    open_in(&mut TestAppContext::single(), initial)
+}
+
+fn open_in(app: &mut TestAppContext, initial: LiveSettings) -> (Opened, TempDir) {
     let dir = tempfile::tempdir().unwrap();
-    let opened = open_with(initial, dir.path().join("settings.toml"), None);
+    let opened = open_with_in(app, initial, dir.path().join("settings.toml"), None);
     (opened, dir)
 }
 
@@ -485,10 +523,22 @@ fn open_pending(source: &str) -> (Opened, TempDir, PathBuf) {
 }
 
 fn open_pending_on(source: &str, section: SettingsSection) -> (Opened, TempDir, PathBuf) {
+    open_pending_in(&mut TestAppContext::single(), source, section)
+}
+
+fn open_pending_in(
+    app: &mut TestAppContext,
+    source: &str,
+    section: SettingsSection,
+) -> (Opened, TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("settings.toml");
     std::fs::write(&path, source).unwrap();
-    (reopen_pending(&path, section), dir, path)
+    (
+        open_configured_in(app, pending_store(&path), section, Game::Poe1),
+        dir,
+        path,
+    )
 }
 
 /// `source`에서 시작해 파일에 저장된 설정 수.
@@ -499,17 +549,18 @@ fn saved_changes(source: &str, path: &std::path::Path) -> usize {
 }
 
 fn reopen_pending(path: &std::path::Path, section: SettingsSection) -> Opened {
+    open_configured(pending_store(path), section)
+}
+
+fn pending_store(path: &std::path::Path) -> SettingsStore {
     let base = Settings::parse(path, &std::fs::read_to_string(path).unwrap()).unwrap();
-    open_configured(
-        SettingsStore::new(
-            base,
-            path.to_owned(),
-            path.with_file_name("search_strings.toml"),
-            |_| Ok(()),
-        )
-        .with_executable_dir(path.with_file_name("bin")),
-        section,
+    SettingsStore::new(
+        base,
+        path.to_owned(),
+        path.with_file_name("search_strings.toml"),
+        |_| Ok(()),
     )
+    .with_executable_dir(path.with_file_name("bin"))
 }
 
 fn record(opened: &mut Opened, field: &'static str, stroke: &str) {
@@ -835,8 +886,12 @@ fn open_search() -> (Opened, TempDir, PathBuf) {
 }
 
 fn open_search_with(extra: &str) -> (Opened, TempDir, PathBuf) {
+    open_search_in(&mut TestAppContext::single(), extra)
+}
+
+fn open_search_in(app: &mut TestAppContext, extra: &str) -> (Opened, TempDir, PathBuf) {
     let (mut opened, dir, settings_path) =
-        open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::General);
+        open_pending_in(app, DEFAULT_SETTINGS_TOML, SettingsSection::General);
     let path = settings_path.with_file_name("search_strings.toml");
     std::fs::write(
         &path,
@@ -1011,8 +1066,8 @@ struct OnScreen {
 }
 
 impl OnScreen {
-    fn new(font_size: u8, work: PhysicalRect) -> Self {
-        let (mut opened, dir) = open(live("Gulim", font_size));
+    fn new(app: &mut TestAppContext, font_size: u8, work: PhysicalRect) -> Self {
+        let (mut opened, dir) = open_in(app, live("Gulim", font_size));
         let scale = opened.cx.update(|window, cx| {
             cx.global_mut::<Theme>().font_size = font_size;
             cx.refresh_windows();

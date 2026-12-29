@@ -202,8 +202,8 @@ fn context_regression_deactivation_closes_search_menu_after_composition() {
 }
 
 #[gpui::test]
-fn search_editor_remains_visible_at_max_font_size() {
-    let (mut opened, _dir, _path) = open_search();
+fn search_editor_remains_visible_at_max_font_size(app: &mut TestAppContext) {
+    let (mut opened, _dir, _path) = open_search_in(app, "");
     let scale = opened.cx.update(|window, cx| {
         cx.global_mut::<Theme>().font_size = 48;
         cx.refresh_windows();
@@ -227,8 +227,8 @@ fn search_editor_remains_visible_at_max_font_size() {
 }
 
 #[gpui::test]
-fn search_lists_stay_reachable_at_max_font_size_on_a_small_screen() {
-    let (mut opened, _dir, _path) = open_search();
+fn search_lists_stay_reachable_at_max_font_size_on_a_small_screen(app: &mut TestAppContext) {
+    let (mut opened, _dir, _path) = open_search_in(app, "");
     let size = cramp(&mut opened);
     let copy = opened.cx.debug_bounds("search-copy-expression-0").unwrap();
     let editor = opened.cx.debug_bounds("search-entry-editor").unwrap();
