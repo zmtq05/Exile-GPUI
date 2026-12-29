@@ -84,3 +84,20 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 # total 46 → 46, UNVIABLE 3 → 3, TIMEOUT 0 → 0
 2026-12-29T15:03:51Z	crates/datapack-build/src/wiki/mod.rs	29	27	0	0	0	0	f47f2b9461be
 # total 29 → 29, UNVIABLE 2 → 2, TIMEOUT 0 → 0
+2026-12-29T15:35:38Z	crates/datapack-build/src/tree.rs	105	98	8	0	0	0	7ef24420a77b
+# REAL_GAP L21 [2] 여러 MiB의 유효한 내보내기 자료를 잘리지 않게 받아 원본 바이트로 보존한다.
+# REAL_GAP L33 [1] 빈 토큰으로 인증 헤더를 보내지 않는다. 요청을 구성하는 곳으로 조건을 옮겨 로컬 서버에서 확인했다.
+# REAL_GAP L128 [1] 숫자로 같은 리비전은 처음 선택한 태그의 URL과 파일 이름을 유지한다.
+# REAL_GAP L222,225,281 [3] 이름·노드 유형·좌표 중 하나만 달라져도 변경 목록에 올린다. 그룹이 null이면 미지정과 같다.
+# REAL_GAP L331 [1] 트리를 요청하지 않은 빌드에는 태그 서버가 필요 없다.
+# total 105 → 105, UNVIABLE 7 → 7, TIMEOUT 0 → 0
+2026-12-29T15:35:38Z	crates/datapack-build/src/hints.rs	41	37	0	0	0	0	7ef24420a77b
+# 기존 단위 검사에서 요청을 기다리다 시간 초과된 4개는 로컬 서버 대기를 제한한 뒤 다시 검사했다.
+# total 41 → 41, UNVIABLE 4 → 4, TIMEOUT 0 → 0
+2026-12-29T15:35:38Z	crates/datapack-build/src/layouts.rs	51	41	8	4	4	0	7ef24420a77b
+# EQUIVALENT L75 [1] 상류 접속 실패의 표시 문구만 바뀌고 공개 팩 재사용 여부는 같다.
+# REAL_GAP L190:28: replace < with == in fetch_retrying,190:28: replace < with > in fetch_retrying,191 [4] 실패 직후 요청이 몰리지 않게 서버가 받은 재시도 사이의 최소 간격을 지켜야 한다.
+# EQUIVALENT L190:28: replace < with <= in fetch_retrying [1] 마지막 실패 뒤 반환만 늦어진다. 서버에 보내는 요청 횟수와 간격, 재사용하는 팩은 같다.
+# EQUIVALENT L286 [1] 진행 상황을 출력하는 시점만 달라진다. 다운로드와 파일 쓰기는 같다.
+# EQUIVALENT L343 [1] 캐시가 있을 때 목록을 읽지 못하면 같은 I/O 오류를 반환한다. 누락으로 설명하는 문구만 달라진다.
+# total 51 → 51, UNVIABLE 6 → 6, TIMEOUT 0 → 0
