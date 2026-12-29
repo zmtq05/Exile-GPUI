@@ -1,3 +1,5 @@
+mod stat_text;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
