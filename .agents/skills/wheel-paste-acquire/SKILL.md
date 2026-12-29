@@ -9,6 +9,11 @@ description: "TLC for Cursor, WheelSession, search/vendor PasteState, PasteWorke
 
 | TLC rule | What it protects |
 | --- | --- |
+| `JobsMatchSelection` | A purchase job retains its kind, and IDs progress in queue order. |
+| `AreaChangeCancelsGuardedSearch`, `RevokedTicketCannotSend`, `RevokedTicketCannotArm` | A changed area cancels live automatic search. An invalid mode ticket blocks a send or a later wheel activation. |
+| `CaptureCurrentPopup`, `EditRequiresVisibleReceipt` | Input carries the displayed ID and focus epoch. Only a current, confirmed popup can commit an edit. |
+| `ReservationRespectsOwner` | An excluded gem can show its own claimed reward and cannot show a reward claimed by another gem. |
+| `QueueProgress` | With weakly fair worker and UI service, every bounded queue drains, including canceled jobs. |
 | `GuideOffBlocksPurchase` | With the guide off or paused from startup, no vendor job reaches the worker, no vendor wheel starts and no acquisition popup appears. |
 | `AllowedPickAvailable` | An initial pick can allocate request ID 1 in the search scenario and in the guide-enabled vendor scenario. |
 | `CursorWithinViewBounds` | Every pending or active cursor stays inside the entry snapshot that will render it, including the cursor used to skip oversized text. |
@@ -32,7 +37,7 @@ description: "TLC for Cursor, WheelSession, search/vendor PasteState, PasteWorke
 
 ## Coverage
 
-Sync commit `f0343fa2`.
+Sync commit `2150aa53`. See the [source audit and counterexamples](../../../tools/formal-traces/wheel-paste-acquire/AUDIT.md).
 
 DigitRow::first(count)가 정하는 1~9번 선택 범위와 획득 창의 키 등록·회수 시점은 같다. 문자 키만 받는 앞 창이 뒷 창의 숫자 키를 가리지 않는지는 Rust에서 검사한다.
 
@@ -52,7 +57,7 @@ DigitRow::first(count)가 정하는 1~9번 선택 범위와 획득 창의 키 �
 
 Use $statechart with `spec/WheelPasteAcquire.tla` and `spec/view.mjs`. Use `spec/WheelPasteAcquire.cfg` for verification and `spec/WheelPasteAcquireFlow.cfg` for the bounded overview. The view folds steps that retain the same operator label. The shortest paths retain worker acceptance, send and initial placement.
 
-Direct TLC from the repository root with `TLA2TOOLS` set to the JAR. TLC 2.19 (revision `5a47802`) with Temurin 25 reached 158,523 distinct states at depth 30 in the full config and 212 at depth 17 in the flow config, with no violations. Exit 12 signals an invariant violation and exit 13 an action-property violation.
+Direct TLC from the repository root with `TLA2TOOLS` set to the JAR. The pinned TLC release on Java 21 reached 171,301 distinct states in the full config and 212 in the flow config, with no violations. Exit 12 signals an invariant violation and exit 13 an action-property violation.
 
 ```powershell
 $wheelSpec = Resolve-Path .agents/skills/wheel-paste-acquire/spec
@@ -85,10 +90,10 @@ try {
 
 Each run starts with the guide either enabled or disabled (off or paused) and holds that setting fixed. A pause during a run is not modeled. `handle_session_log` answers it by opening the slot selector, and `SlotOverlay::open` clears the paste state and the popup. A rejected pick on an empty pipeline leaves state unchanged. The model excludes guide switches during a request, exact regex contents, notice rendering and search entry filtering.
 
-Full runs separate search, purchase and offer scenarios. The search case admits three requests plus one extra scroll for overlapping old and new wheel epochs. The purchase case caps direct picks at two and also allows wheel requests within the overall request bound. The outstanding work and result FIFO holds at most two requests. A scenario can have one list/view/area change, one map recall or one foreground-loss episode. A search pick starts on a string entry of three pages with one oversized page or on a number template of 5–7 that starts at 6. The two are either both visible in one list or each alone. Vendor strings use two chunks. Entries with a single page, longer lists and visibility that changes during a wheel are outside the model. The purchase case models one representative row, successful and failed initial creation/placement, native show outcomes, act 1 versus later acts and permission failure at edit time. The offer case models attempts to reserve one offer through a shared counter and an acquired/skipped exclusion flag. Candidate identities are outside the model. Flow omits changes, focus loss and offer allocation, and limits the outstanding FIFO to one.
+Full runs separate search, purchase and offer scenarios. The search case admits three requests plus one extra scroll for overlapping old and new wheel epochs. The purchase case caps direct picks at two and also allows wheel requests within the overall request bound. The outstanding work and result FIFO holds at most two requests. A scenario can have one list/view/area change, one map recall or one foreground-loss episode. A search pick starts on a string entry of three pages with one oversized page or on a number template of 5–7 that starts at 6. The two are either both visible in one list or each alone. Vendor strings use two chunks. Entries with a single page, longer lists and visibility that changes during a wheel are outside the model. The purchase case models one representative row, successful and failed initial creation/placement, native show outcomes, act 1 versus later acts and permission failure at edit time. The offer case models attempts to reserve one offer through a shared counter and an acquired/skipped exclusion flag. It identifies two competing gems and a prior claimant outside the plan. The separate guarded mode scenario admits one direct job, so invalidation can overlap acceptance, send or a waiting result. Flow omits mode guards, changes, focus loss and offer allocation, and limits the outstanding FIFO to one.
 
-The model represents cancellation with job flags, coalesces admission failures, and treats the final worker check and send decision as one step. A failed `mode_guard`, and an area change that cancels an automatic search, appear only as `WorkerReject`, so no rule checks that they do cancel. It excludes the native check-to-send interval, focus loss between the second foreground check and the acquisition edit as a violation, wraparound, mixed search/vendor sequences, competing digit owners, real hook queue saturation, GPUI window update errors, drag geometry and persistence, and full PoB candidate ranking. The always-enabled `Done` action represents waiting, so TLC deadlock checking cannot distinguish an idle operator from a stalled pipeline.
+The model represents cancellation with job flags, coalesces admission failures, and treats the final worker check and send decision as one step. `RevokeTicket` and `SearchAreaChanged` cover the mode and area checks of a direct automatic job. It excludes the native check-to-send interval, focus loss between the second foreground check and the acquisition edit as a violation, wraparound, mixed search/vendor sequences, competing digit owners, real hook queue saturation, GPUI window update errors, drag geometry and persistence, and full PoB candidate ranking. The always-enabled `Done` action represents waiting, so TLC deadlock checking cannot distinguish an idle operator from a stalled pipeline.
 
-The checks leave the initial vendor job kind, independent popup input capture and edit effects, and repeated writes to an already-acquired row unverified.
+The model does not count repeated writes that leave an already-acquired row unchanged. `QueueProgress` concerns submitted jobs and results. It does not require the native window to appear.
 
 Run mutations only on scratch copies. The checks have detected cursor-bound removal, each of the three wheel-end guard changes, stale or failed result acceptance, pending removal omission, cancelled send, mismatched popup or foreground epoch input, a dropped checkbox acknowledgement, repeated confirmation, missing digit revocation, and both offer capacity guard changes. A synthetic boundary probe isolates input guards that overlap with scheduling guards. Compare each new counterexample to the source and replay it before moving the sync commit. Use $maintain-formal-verification-skill for later synchronization.

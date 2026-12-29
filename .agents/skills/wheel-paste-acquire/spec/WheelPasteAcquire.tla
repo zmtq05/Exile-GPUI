@@ -2,11 +2,11 @@
 EXTENDS Integers, Sequences, FiniteSets
 
 CONSTANTS MaxRequests, MaxChanges, MaxFocusLosses, QueueDepth, ChartSlice
-VARIABLES context, paste, jobs, popup, input, violations, offer
+VARIABLES context, paste, jobs, popup, input, violations, offer, reservation
 
 pipeline == <<context, paste, jobs, popup, input, violations>>
-vars == <<context, paste, jobs, popup, input, violations, offer>>
-Pipeline == offer < 0 /\ UNCHANGED offer
+vars == <<context, paste, jobs, popup, input, violations, offer, reservation>>
+Pipeline == offer < 0 /\ UNCHANGED <<offer, reservation>>
 
 Entries == {"strings", "template", "vendor"}
 Origin == [index |-> 0, n |-> 0]
@@ -36,12 +36,12 @@ Ids == 1..(MaxRequests + 1)
 Status == {"queued", "accepted", "done", "rejected"}
 Request == [id : Ids, entry : Entries, cursor : [index : -1..3, n : 0..8],
             list : BOOLEAN, epoch : 0..(MaxRequests + 1), view : 0..MaxChanges, area : 0..MaxChanges,
-            status : Status, cancelled : BOOLEAN]
+            status : Status, cancelled : BOOLEAN, purchase : BOOLEAN]
 
 Init ==
     \* guide: enabled and not paused (PasteState::purchase checks both).
-    /\ \E enabled \in BOOLEAN :
-        context = [guide |-> enabled, view |-> 0, area |-> 0, changes |-> 0, focus |-> TRUE,
+    /\ \E enabled \in BOOLEAN, guard \in (IF ChartSlice THEN {"free"} ELSE {"free", "live"}) :
+        context = [guide |-> enabled, guard |-> guard, view |-> 0, area |-> 0, changes |-> 0, focus |-> TRUE,
                   losses |-> 0, focusEpoch |-> 0, focusHandled |-> TRUE, lastEpoch |-> 0, hook |-> 0, ended |-> 0]
     /\ paste = [lastId |-> 0, pending |-> {}, wheel |-> EmptyWheel,
                 workerMode |-> 0, purchase |-> FALSE, skipped |-> NoSkip, hasSkipped |-> FALSE]
@@ -51,6 +51,9 @@ Init ==
     /\ violations = {}
     \* offer 1: the guide already recorded this reward in SlotState.claimed_rewards.
     /\ offer \in (IF ChartSlice THEN {-2, -1} ELSE {-2, -1, 0, 1})
+    \* 1 and 2 denote the competing gems. 3 denotes a gem outside this plan.
+    /\ \E owner \in IF offer = 1 THEN 1..3 ELSE {0} :
+        reservation = [prior |-> owner, gem |-> 0, excluded |-> FALSE, selected |-> FALSE]
 
 JobIds == {jobs[i].id : i \in DOMAIN jobs}
 PendingEpoch(id) == jobs[CHOOSE i \in DOMAIN jobs : jobs[i].id = id].epoch
@@ -64,14 +67,17 @@ CancelJobs(test(_)) ==
 ClearPaste ==
     [paste EXCEPT !.pending = {}, !.wheel = EmptyWheel,
                   !.hasSkipped = FALSE, !.skipped = NoSkip, !.purchase = FALSE]
+\* A separate one-request scenario retains the ticket used by submit_omni.
 Room ==
+    /\ (context.guard = "free" \/ paste.lastId = 0)
     /\ Len(jobs) < QueueDepth
     /\ paste.lastId < MaxRequests
        \/ (~ChartSlice /\ paste.lastId = MaxRequests /\ context.ended # 0
            /\ paste.wheel.epoch > context.ended /\ paste.workerMode = context.ended)
 NewRequest(at, list, epoch) ==
     [id |-> paste.lastId + 1, entry |-> at.entry, cursor |-> at.cursor, list |-> list, epoch |-> epoch,
-     view |-> context.view, area |-> context.area, status |-> "queued", cancelled |-> FALSE]
+     view |-> context.view, area |-> context.area, status |-> "queued", cancelled |-> FALSE,
+     purchase |-> IF epoch = 0 THEN at.entry = "vendor" ELSE paste.purchase]
 
 \* omni/paste.rs: pick_snapshot clears before request; only a vendor's first request opens a popup.
 Pick ==
@@ -152,7 +158,8 @@ WorkerAccept ==
     /\ Pipeline
     /\ (\E i \in DOMAIN jobs : LiveJob(jobs[i])) /\ jobs[WorkerIndex].status = "queued"
     /\ ~jobs[WorkerIndex].cancelled /\ context.focus
-    /\ (jobs[WorkerIndex].entry # "vendor" \/ jobs[WorkerIndex].area = context.area)
+    /\ context.guard # "revoked"
+    /\ (~jobs[WorkerIndex].purchase \/ jobs[WorkerIndex].area = context.area)
     /\ jobs' = [jobs EXCEPT ![WorkerIndex].status = "accepted"]
     /\ UNCHANGED <<context, paste, popup, input, violations>>
 
@@ -166,6 +173,7 @@ WorkerSend ==
     /\ Pipeline
     /\ (\E i \in DOMAIN jobs : LiveJob(jobs[i])) /\ jobs[WorkerIndex].status = "accepted"
     /\ context.focus /\ ~jobs[WorkerIndex].cancelled
+    /\ context.guard # "revoked"
     /\ jobs' = [jobs EXCEPT ![WorkerIndex].status = "done"]
     /\ violations' = IF jobs[WorkerIndex].cancelled \/ ~context.focus THEN violations \cup {"worker"} ELSE violations
     /\ UNCHANGED <<context, paste, popup, input>>
@@ -180,6 +188,7 @@ HandleResult ==
                     \/ (j.entry = "vendor" /\ j.epoch = 0 /\ ~Current(j))
            done == j.status = "done"
            commits == matches /\ done /\ ~stale /\ j.epoch = paste.wheel.epoch
+                      /\ context.guard # "revoked"
            epoch == IF commits /\ j.epoch = 0 THEN context.lastEpoch + 1 ELSE j.epoch
            remaining == paste.pending \ {j.id}
        IN /\ jobs' = Tail(jobs)
@@ -261,10 +270,24 @@ ChangeArea ==
     /\ ReadyForEvent /\ context.changes < MaxChanges /\ context.losses = 0 /\ paste.purchase
     /\ context' = [context EXCEPT !.area = @ + 1, !.changes = @ + 1,
                      !.hook = IF paste.purchase /\ paste.wheel.epoch # 0 THEN 0 ELSE @]
-    /\ jobs' = CancelJobs(LAMBDA j : j.entry = "vendor")
+    /\ jobs' = CancelJobs(LAMBDA j : j.purchase \/ context.guard # "free")
     /\ paste' = IF paste.purchase THEN ClearPaste ELSE paste
     /\ popup' = [popup EXCEPT !.backed = FALSE]
     /\ UNCHANGED <<input, violations>>
+
+\* A direct automatic search has a mode predicate, but no purchase_area.
+SearchAreaChanged ==
+    /\ Pipeline /\ offer = -1 /\ Len(jobs) = 1 /\ jobs[1].epoch = 0
+    /\ ReadyForEvent /\ context.changes < MaxChanges /\ context.losses = 0
+    /\ context' = [context EXCEPT !.area = @ + 1, !.changes = @ + 1]
+    /\ jobs' = CancelJobs(LAMBDA j : j.purchase \/ context.guard # "free")
+    /\ UNCHANGED <<paste, popup, input, violations>>
+
+\* mode_guard runs before sending. enter_wheel rechecks the ticket after delivery.
+RevokeTicket ==
+    /\ Pipeline /\ context.guard = "live" /\ Len(jobs) = 1
+    /\ context' = [context EXCEPT !.guard = "revoked"]
+    /\ UNCHANGED <<paste, jobs, popup, input, violations>>
 
 LoseFocus ==
     /\ Pipeline
@@ -397,27 +420,30 @@ Done == UNCHANGED vars
 \* Two outstanding gems competing for one offer. An excluded gem never reserves it. It may
 \* still show an offer that this plan reserved, but not one the guide recorded for another gem.
 \* acquire.rs plan() starts its claimed set from the rewards the guide recorded.
-TryReserve(excluded) ==
-    /\ offer \in {0, 1}
-    /\ LET selectable == excluded \/ offer = 0 IN
-       offer' = IF selectable /\ ~excluded THEN offer + 1 ELSE offer
+ReserveGem(gem, excluded) ==
+    /\ offer \in {0, 1} /\ gem \in {1, 2}
+    /\ LET selectable == IF excluded THEN reservation.prior \in {0, gem} ELSE offer = 0
+       IN /\ offer' = IF selectable /\ ~excluded THEN offer + 1 ELSE offer
+          /\ reservation' = [reservation EXCEPT !.gem = gem, !.excluded = excluded,
+                                                 !.selected = selectable]
     /\ UNCHANGED pipeline
+TryReserve(excluded) == \E gem \in {1, 2} : ReserveGem(gem, excluded)
 ReserveOffer == \E excluded \in BOOLEAN : TryReserve(excluded)
 
 
+ServiceQueue == WorkerAccept \/ WorkerReject \/ WorkerSend \/ HandleResult \/ FinishHide
 Next ==
     \/ Pick
     \/ Scroll
     \/ SkipLongString
-    \/ WorkerAccept
-    \/ WorkerReject
-    \/ WorkerSend
-    \/ HandleResult
+    \/ ServiceQueue
     \/ HookEnds
     \/ HandleWheelEnd
     \/ ChangeView
     \/ RecallMap
     \/ ChangeArea
+    \/ SearchAreaChanged
+    \/ RevokeTicket
     \/ LoseFocus
     \/ NoticeFocusLoss
     \/ GainFocus
@@ -428,7 +454,6 @@ Next ==
     \/ GrantDigits
     \/ ConfirmPopup
     \/ BeginHide
-    \/ FinishHide
     \/ CloseHidden
     \/ RequestClose
     \/ QueueAcquireInput
@@ -640,4 +665,37 @@ AutomaticAcquisitionRequiresFocus ==
     [][(ConfirmPopup /\ ~popup.acquired /\ popup'.acquired) =>
         /\ popup.front /\ popup.digits = popup.id /\ popup.native /\ popup.backed
         /\ popup.view = context.view /\ popup.area = context.area]_vars
+ReservationRespectsOwner ==
+    [][offer >= 0 =>
+        /\ reservation'.prior = reservation.prior
+        /\ IF reservation'.excluded
+           THEN (reservation'.selected <=> (reservation.prior = 0 \/ reservation.prior = reservation'.gem))
+           ELSE /\ (reservation'.selected <=> offer = 0)
+                /\ offer' = 1]_vars
+JobsMatchSelection ==
+    \A i \in DOMAIN jobs :
+        /\ (jobs[i].purchase <=> jobs[i].entry = "vendor")
+        /\ (jobs[i].purchase <=> offer = -2)
+        /\ (i > 1 => jobs[i - 1].id < jobs[i].id)
+AreaChangeCancelsGuardedSearch ==
+    [][SearchAreaChanged =>
+        jobs'[1].cancelled =
+            (jobs[1].cancelled \/ (LiveJob(jobs[1]) /\ context.guard # "free"))]_vars
+RevokedTicketCannotSend ==
+    [][(context.guard = "revoked" /\ Len(jobs') = 1 /\ Len(jobs) = 1 /\ LiveJob(jobs[1])) =>
+        jobs'[1].status # "done"]_vars
+RevokedTicketCannotArm ==
+    context.guard = "revoked" => context.hook = 0 /\ paste.wheel = EmptyWheel
+CaptureCurrentPopup ==
+    [][(input = NoInput /\ input' # NoInput) =>
+        /\ input'.id = popup.id /\ input'.focus = context.focusEpoch /\ context.focus
+        /\ IF input'.source = "digit" THEN popup.digits = popup.id /\ popup.digits # 0
+           ELSE input'.source = "click" /\ popup.phase = "visible" /\ popup.native]_vars
+EditRequiresVisibleReceipt ==
+    [][(input # NoInput /\ input' = NoInput /\ popup'.checked # popup.checked) =>
+        /\ popup.phase = "visible" /\ popup.native /\ popup.backed /\ popup.marked
+        /\ popup.id = input.id /\ popup.view = context.view /\ popup.area = context.area
+        /\ context.focus /\ input.focus = context.focusEpoch
+        /\ popup'.acquired # popup.acquired]_vars
+QueueProgress == WF_vars(ServiceQueue) => (Len(jobs) > 0 ~> jobs = <<>>)
 =============================================================================

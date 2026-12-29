@@ -108,7 +108,14 @@ fn popup(name: &'static str, retry: bool) -> Trace {
     trace
 }
 
-fn reward(name: &'static str, skip: bool, acquired: bool, claimed: bool) -> Trace {
+#[derive(Clone, Copy)]
+enum GemState {
+    Wanted,
+    Skipped,
+    Acquired,
+}
+
+fn reward(name: &'static str, states: [GemState; 2], owner: Option<usize>) -> Trace {
     let mut pack = DataPack::load(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/datapack-mini"),
         Game::Poe1,
@@ -134,20 +141,24 @@ fn reward(name: &'static str, skip: bool, acquired: bool, claimed: bool) -> Trac
             classes: vec![],
         })
         .collect();
-    if skip {
-        slot.gem_choices.insert(gems[0].clone(), GemChoice::Skip);
+    for (gem, state) in gems.iter().zip(states) {
+        match state {
+            GemState::Wanted => {}
+            GemState::Skipped => {
+                slot.gem_choices.insert(gem.clone(), GemChoice::Skip);
+            }
+            GemState::Acquired => slot.acquired.push(gem.clone()),
+        }
     }
-    if acquired {
-        slot.acquired.push(gems[0].clone());
-    }
-    if claimed {
-        slot.claimed_rewards
-            .insert(GemId::from("other"), id.clone());
+    if let Some(index) = owner {
+        let other = GemId::from("other");
+        let claimant = gems.get(index).unwrap_or(&other);
+        slot.claimed_rewards.insert(claimant.clone(), id.clone());
     }
     let plan = acquire::plan(&slot, &pob, &pack);
     let mut trace = Trace::new(name);
     for (index, gem) in gems.iter().enumerate() {
-        let excluded = index == 0 && (skip || acquired);
+        let excluded = !matches!(states[index], GemState::Wanted);
         let selected = plan.gems[gem]
             .selected
             .as_ref()
@@ -161,7 +172,7 @@ fn reward(name: &'static str, skip: bool, acquired: bool, claimed: bool) -> Trac
             .count();
         trace.step(
             "ReserveOffer",
-            (claimed, excluded),
+            (owner.map_or(0, |i| i + 1), excluded, index + 1),
             (reserved, selected == Some(&id)),
         );
     }
@@ -170,6 +181,8 @@ fn reward(name: &'static str, skip: bool, acquired: bool, claimed: bool) -> Trac
 
 #[test]
 fn wheel_paste_acquire() {
+    use GemState::*;
+    let other = Some(2);
     export(
         "wheel-paste-acquire",
         [
@@ -179,11 +192,14 @@ fn wheel_paste_acquire() {
             wheel("wrap_back", "strings", &[true, true, true]),
             popup("cancel", false),
             popup("show_retry", true),
-            reward("compete", false, false, false),
-            reward("skip", true, false, false),
-            reward("acquired", false, true, false),
-            reward("spent", false, false, true),
-            reward("spent_skip", true, false, true),
+            reward("compete", [Wanted, Wanted], None),
+            reward("skip", [Skipped, Wanted], None),
+            reward("acquired", [Acquired, Wanted], None),
+            reward("spent", [Wanted, Wanted], other),
+            reward("spent_skip", [Skipped, Wanted], other),
+            reward("owner_first", [Acquired, Skipped], Some(0)),
+            reward("owner_second", [Wanted, Acquired], Some(1)),
+            reward("skipped_after_reservation", [Wanted, Skipped], None),
         ],
     );
 }

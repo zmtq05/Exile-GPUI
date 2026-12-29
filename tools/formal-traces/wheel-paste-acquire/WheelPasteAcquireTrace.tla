@@ -2,10 +2,11 @@
 EXTENDS WheelPasteAcquire, RustEvents
 
 TraceInit ==
-    /\ Init /\ BeginTrace /\ context.guide
-    /\ offer = CASE RustEvent.op = "ReserveOffer" -> IF RustEvent.arg[1] THEN 1 ELSE 0
+    /\ Init /\ BeginTrace /\ context.guide /\ context.guard = "free"
+    /\ offer = CASE RustEvent.op = "ReserveOffer" -> IF RustEvent.arg[1] # 0 THEN 1 ELSE 0
                  [] RustEvent.arg = "vendor" -> -2
                  [] OTHER -> -1
+    /\ (RustEvent.op = "ReserveOffer" => reservation.prior = RustEvent.arg[1])
 
 \* Successful worker delivery and manual popup placement are environment steps.
 \* No input is consumed here. Each phase advances or blocks.
@@ -39,8 +40,9 @@ Observe(e) ==
               /\ GrantDigits /\ e.arg = popup.id /\ e.after = DigitView(popup')
          [] e.op = "BeginHide" -> BeginHide /\ e.after = DigitView(popup')
          [] e.op = "ReserveOffer" ->
-              /\ TryReserve(e.arg[2])
-              /\ e.after = <<offer' - offer, IF e.arg[2] THEN ~e.arg[1] ELSE offer = 0>>
+              /\ reservation.prior = e.arg[1]
+              /\ ReserveGem(e.arg[3], e.arg[2])
+              /\ e.after = <<offer' - offer, reservation'.selected>>
          [] OTHER -> FALSE
 
 TraceNext ==

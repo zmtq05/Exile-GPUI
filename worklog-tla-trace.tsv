@@ -45,8 +45,13 @@ timestamp	skill	step	result	evidence	commit
 2026-12-29T13:01:44Z	verify-coordinator-lifecycle	temporal	pass	2808 distinct states. WF on periodic enabled ticks, probe interval and pending handoff service. Editor may remain open	22cb5a022c2f
 2026-12-29T13:01:44Z	verify-coordinator-lifecycle	mutation	rejected	Lost blocker, slot check, restoration or test publication detected. No quit looped at 6-7. No detach cleanup stuttered at 8	22cb5a022c2f
 2026-12-29T13:05:01Z	verify-coordinator-lifecycle	gate	pass	privacy, fmt, coverage, 18 configs, core 1474 passed 1 ignored, clippy passed	22cb5a022c2f
-2026-12-29T13:05:33Z	log-campaign-map	review	model-drift	19 paths. Clamp late area split at cutoff, validate dispatch, stale finishes and previous foreground interval	:/log-campaign-map audit
-2026-12-29T13:05:33Z	log-campaign-map	temporal	pass	DrainProgress with weak fair dispatch drains bounded reader, inbox and departure work. 1978 distinct states	:/log-campaign-map audit
-2026-12-29T13:05:34Z	log-campaign-map	trace	pass	17 cases, 102 events, 119 replay states. Corrupted observation rejected. Rust reproduced two delayed names and seedless reentry	:/log-campaign-map audit
-2026-12-29T13:05:34Z	log-campaign-map	mutation	rejected	Four safety mutations and removed departure step failed. Separate known name-origin and seedless diagnostic rules still give counterexamples	:/log-campaign-map audit
-2026-12-29T13:08:53Z	log-campaign-map	gate	pass	privacy, fmt, coverage, 18 configs, core 1474 passed 1 ignored, clippy passed	:/log-campaign-map audit
+2026-12-29T13:05:33Z	log-campaign-map	review	model-drift	19 paths. Clamp late area split at cutoff, validate dispatch, stale finishes and previous foreground interval	313753fdc47d
+2026-12-29T13:05:33Z	log-campaign-map	temporal	pass	DrainProgress with weak fair dispatch drains bounded reader, inbox and departure work. 1978 distinct states	313753fdc47d
+2026-12-29T13:05:34Z	log-campaign-map	trace	pass	17 cases, 102 events, 119 replay states. Corrupted observation rejected. Rust reproduced two delayed names and seedless reentry	313753fdc47d
+2026-12-29T13:05:34Z	log-campaign-map	mutation	rejected	Four safety mutations and removed departure step failed. Separate known name-origin and seedless diagnostic rules still give counterexamples	313753fdc47d
+2026-12-29T13:08:53Z	log-campaign-map	gate	pass	privacy, fmt, coverage, 18 configs, core 1474 passed 1 ignored, clippy passed	313753fdc47d
+2026-12-29T13:10:39Z	wheel-paste-acquire	review	model-drift	24 Rust paths. Check automatic search cancellation, mode guard before send and wheel arm, popup input and past reward owner	:/wheel-paste-acquire audit
+2026-12-29T13:10:39Z	wheel-paste-acquire	temporal	pass	QueueProgress under WF(ServiceQueue) covers canceled and completed jobs. 171301 + 212 states	:/wheel-paste-acquire audit
+2026-12-29T13:10:39Z	wheel-paste-acquire	trace	pass	14 scenarios, 39 events, 92 replay states. Own and competing reward selection observed, corrupt ReserveOffer rejected	:/wheel-paste-acquire audit
+2026-12-29T13:10:39Z	wheel-paste-acquire	mutation	rejected	Invalidated send or activation, missed area cancellation, wrong job kind and wrong reward owner caught. Missing result service stuttered at 7	:/wheel-paste-acquire audit
+2026-12-29T13:13:56Z	wheel-paste-acquire	gate	pass	privacy, fmt, coverage, 18 configs, core 1474 passed 1 ignored, clippy passed	:/wheel-paste-acquire audit
