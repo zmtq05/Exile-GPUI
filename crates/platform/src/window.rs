@@ -316,7 +316,6 @@ pub fn has_deferred() -> bool {
 
 /// 미룬 배치를 적용한다. GPUI 콜백 밖에서 부른다.
 pub fn flush_deferred() {
-    // 앞 창의 동기 메시지가 뒤 창을 닫거나 다시 배치할 수 있다. 적용 직전까지 취소할 수 있게 둔다.
     let batch = DEFERRED.with_borrow(Clone::clone);
     for (hwnd, rect) in batch {
         let Some((hwnd, rect)) = DEFERRED.with_borrow_mut(|queue| {
@@ -1252,6 +1251,48 @@ mod tests {
         drop(window);
         assert!(RAN.get());
         assert!(!has_deferred());
+    }
+
+    #[test]
+    fn native_destroy_can_run_after_the_overlay_queues_have_been_dropped() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        struct LastWindow {
+            window: Option<TestWindow>,
+            result: mpsc::Sender<(bool, bool)>,
+        }
+        impl Drop for LastWindow {
+            fn drop(&mut self) {
+                let gone = OVERLAYS.try_with(|_| ()).is_err() && DEFERRED.try_with(|_| ()).is_err();
+                if let Some(window) = self.window.take() {
+                    let hwnd = window.hwnd();
+                    drop(window);
+                    let _ = self.result.send((gone, outer_rect(hwnd).is_none()));
+                }
+            }
+        }
+        thread_local! {
+            static LAST: RefCell<Option<LastWindow>> = const { RefCell::new(None) };
+        }
+        let (result, observed) = mpsc::channel();
+        std::thread::spawn(move || {
+            let window = hidden_test_window();
+            let hwnd = window.hwnd();
+            LAST.set(Some(LastWindow {
+                window: Some(window),
+                result,
+            }));
+            adopt(hwnd, WindowMode::Passive, Some(SurfaceKind::Guide)).unwrap();
+            place(hwnd, outer_rect(hwnd).unwrap());
+            assert!(has_deferred());
+        })
+        .join()
+        .unwrap();
+        assert_eq!(
+            observed.recv_timeout(Duration::from_secs(2)).unwrap(),
+            (true, true)
+        );
     }
 
     #[test]

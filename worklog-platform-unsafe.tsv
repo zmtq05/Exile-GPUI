@@ -76,3 +76,4 @@ timestamp	file	unsafe_count	issues_found	fixes	commit
 2026-12-29T14:39:24Z	crates/platform/src/window.rs	0	2차. 종료 시험에서 기존의 창 파괴 경로를 사용해야 함	숨은 창의 생성 및 소멸 가드를 테스트 빌드에서만 공유	3d077b7a1c323695a39422ac7fd4d72b85fe6a19
 2026-12-29T14:39:24Z	crates/platform/src/clipboard/mod.rs	0	2차. 작업 중 종료 시험은 사용자 데이터를 교체할 필요 없음	시험 빌드에서 잠금만 보유하는 불투명한 가드 제공. 사용자 내용은 읽거나 쓰지 않음	3d077b7a1c323695a39422ac7fd4d72b85fe6a19
 2026-12-29T14:41:38Z	crates/platform/tests/resource_lifetime.rs	0	프로세스·토큰·스냅숏·이벤트·뮤텍스와 공유 파일 핸들의 누적 수명	별도 시험 실행 파일에서 수신기 해제 생략 변이를 넣어 89→121개 증가 검출. 원복 후 32회씩 40번 기준 수 일치. startup-datapack TLC·공통 검사 통과	fd22ce9f0ef5d88a147924ade587fca83e1f415b
+2026-12-29T14:46:57Z	crates/platform/src/window.rs	0	2차. adopt 전 예약과 WM_NCDESTROY 처리 도중의 재예약이 파괴 후 남음. 두 경우 실창 재현	별도 ID로 배치 정리, 파괴 메시지 전달 전후에 예약 취소. GetWindowSubclass 사용안은 공용 컨트롤 5.82에서 로드 실패(0xc0000139)해 시험 3개를 종료하고 제거. 일반 창 활성 유지·창 단위 20건·통합 7건·종료 시험·TLC 2개·공통 검사 통과	1d725e615bdad1c043588f7c16ad7cfca0241af2
