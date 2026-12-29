@@ -1244,6 +1244,10 @@ mod auto_close_tests {
 }
 
 #[cfg(all(test, windows))]
+#[path = "../../../tests/race_stress/slots.rs"]
+mod race_stress;
+
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
     use std::{fs, os::windows::fs::OpenOptionsExt};
