@@ -10,6 +10,7 @@ mod prop_tests {
     mod input;
     mod items;
     mod log;
+    mod numbers;
     mod ocr;
     mod pob;
     mod search;

@@ -6,6 +6,7 @@ use aho_corasick::AhoCorasick;
 
 use crate::game::Game;
 use crate::item_text::{ItemText, Rarity};
+use crate::number::leading_number;
 
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
@@ -1549,13 +1550,6 @@ pub fn effective_danger(rule: &MapModRule, overrides: &MapModOverrides) -> ModDa
         .unwrap_or(rule.default_danger)
 }
 
-fn leading_integer<T: std::str::FromStr>(value: &str) -> Option<T> {
-    let value = value.trim_start();
-    let digits = value.strip_prefix(['+', '-']).unwrap_or(value);
-    let end = value.len() - digits.len() + digits.bytes().take_while(u8::is_ascii_digit).count();
-    value[..end].parse().ok()
-}
-
 fn is_usage(line: &str) -> bool {
     [
         "travel to this map",
@@ -1728,7 +1722,7 @@ fn parse(game: Game, item: &ItemText, clip: &str, settings: &MapInfoSettings) ->
                     _ => None,
                 };
                 if let Some(slot) = slot {
-                    *slot = leading_integer(value);
+                    *slot = leading_number(value);
                     continue;
                 }
             }
@@ -1736,21 +1730,21 @@ fn parse(game: Game, item: &ItemText, clip: &str, settings: &MapInfoSettings) ->
                 _ if is_label("map tier", "지도 등급")
                     || is_label("waystone tier", "경로석 등급") =>
                 {
-                    report.tier = leading_integer(value)
+                    report.tier = leading_number(value)
                 }
                 _ if is_label("item quantity", "아이템 수량") => {
-                    report.quantity = leading_integer(value)
+                    report.quantity = leading_number(value)
                 }
                 _ if is_label("atlas drops", "아틀라스 획득물") => {
-                    report.atlas_loot = leading_integer(value)
+                    report.atlas_loot = leading_number(value)
                 }
                 _ if is_label("item rarity", "아이템 희귀도") => {
-                    report.rarity = leading_integer(value)
+                    report.rarity = leading_number(value)
                 }
                 _ if is_label("monster pack size", "몬스터 무리 규모")
                     || is_label("pack size", "무리 규모") =>
                 {
-                    report.pack_size = leading_integer(value);
+                    report.pack_size = leading_number(value);
                 }
                 _ if [
                     "item class",

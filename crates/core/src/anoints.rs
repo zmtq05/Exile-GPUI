@@ -476,7 +476,7 @@ pub fn clipboard_stock(clip: &str, pack: &DataPack) -> Option<(usize, Option<u32
                     .strip_prefix(':')?
                     .trim();
                 let (numerator, _) = value.split_once('/')?;
-                numerator.trim().replace(',', "").parse().ok()
+                crate::number::parse_grouped(numerator.trim())
             })
         })
         .next();
