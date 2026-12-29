@@ -62,3 +62,14 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 2026-12-29T14:40:21Z	crates/datapack-build/src/tables/raw.rs	28	15	1	0	0	0	6df825d85b4c
 # REAL_GAP L185 [1] 한국어 표에서만 고유 아이템으로 분류된 행도 언어 간 불일치로 거부해야 한다.
 # total 28 → 28, UNVIABLE 13 → 13, TIMEOUT 0 → 0
+2026-12-29T14:52:10Z	crates/datapack-build/src/tables/stat_text.rs	63	61	18	0	0	0	43cf226b7d00
+# REAL_GAP L138 [1] 빈 문구는 능력치 줄이나 영어 대체 목록에 포함하지 않는다.
+# REAL_GAP L187 [1] 범위를 벗어난 값 번호는 패닉 대신 변환 오류로 보고해야 한다.
+# REAL_GAP L200,201 [3] 두 배 계산은 부호를 유지하는 경우와 뒤집는 경우를 구분한다.
+# REAL_GAP L203,204,205 [9] 밀리초와 거리 단위를 환산하고 10과 100으로 나눈 소수 자릿수를 유지해야 한다.
+# REAL_GAP L225,226 [4] 번호를 생략한 두 자리에는 첫 번째와 두 번째 능력치가 순서대로 들어가야 한다.
+# total 63 → 63, UNVIABLE 2 → 2, TIMEOUT 0 → 0
+2026-12-29T14:52:10Z	crates/datapack-build/src/wiki/test_fixtures.rs	0	0	0	0	0	0	43cf226b7d00
+# 테스트 전용 자료로 생성된 변이가 없다.
+2026-12-29T14:52:10Z	crates/datapack-build/src/wiki/tests.rs	0	0	0	0	0	0	43cf226b7d00
+# 테스트 전용 모듈로 생성된 변이가 없다.
