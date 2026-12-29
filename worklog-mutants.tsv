@@ -212,3 +212,15 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 2026-12-29T20:56:35Z	crates/core/src/guide/transfer.rs	56	53	1	0	0	0	3e2bd3cf01b2
 # DEAD_CODE L304 [1] 공통 act_number가 0으로 시작하는 막 번호를 이미 거부하므로 구분 줄에서 양수 여부를 다시 검사하는 필터를 제거했다.
 # total 59 → 56, UNVIABLE 3 → 3, TIMEOUT 0 → 0
+2026-12-29T21:19:59Z	crates/core/src/guide/view.rs	97	85	14	0	0	0	46d067b609d3
+# REAL_GAP L63,69 [5] 폴더의 실제 가이드 파일 경로를 숫자순으로 확인하고 막 번호만 읽는 API도 같은 번호 집합을 반환하는지 대조한다.
+# REAL_GAP L110 [1] 잘못된 UTF-8은 내용 오류, 사라진 파일은 읽기 오류다. 한 번에 읽은 두 파일의 진단 종류와 경로를 구분한다.
+# REAL_GAP L251 [2] 같은 상인에게 다른 젬의 판매 안내가 있어도 해당 젬을 판매할 퀘스트 단계가 없으면 누락 진단이 남아야 한다.
+# REAL_GAP L330,332 [6] 도서관 조건으로 첫 페이지의 단계 수가 바뀌면 다음 페이지 시작점도 보이는 단계 기준으로 이동해야 한다.
+# total 97 → 97, UNVIABLE 12 → 12, TIMEOUT 0 → 0
+2026-12-29T21:19:59Z	crates/core/src/guide_fade.rs	14	11	0	0	0	0	46d067b609d3
+# total 14 → 14, UNVIABLE 3 → 3, TIMEOUT 0 → 0
+2026-12-29T21:19:59Z	crates/core/src/state/app_state.rs	19	16	2	1	1	0	46d067b609d3
+# EQUIVALENT L109 [1] 창 위치 JSON의 예상 형식을 설명하는 Serde 문구만 달라진다. 역직렬화 실패와 손상 파일 처리 결과는 같다.
+# REAL_GAP L172 [1] 보조 모니터의 음수 좌표와 창 크기가 상태 파일에 저장되어 재시작 후에도 복원되어야 한다.
+# total 19 → 19, UNVIABLE 2 → 2, TIMEOUT 0 → 0
