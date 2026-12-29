@@ -265,12 +265,12 @@ pub(super) fn handle_key(
     };
     if kb.vkCode == u32::from(VK_LCONTROL.0) {
         // 합성 누름보다 앞서 끝난 물리 입력은 이번 누름을 해제하지 않는다.
-        if event.ours && event.pressed {
-            crate::send::LCONTROL_TAKEN.store(PHYSICAL_LCTRL.get(), Ordering::Relaxed);
-        } else if !event.ours && !event.injected {
+        if event.ours {
+            crate::send::set_lcontrol_release_pending(event.pressed && !PHYSICAL_LCTRL.get());
+        } else if !event.injected {
             PHYSICAL_LCTRL.set(event.pressed);
             if event.pressed {
-                crate::send::LCONTROL_TAKEN.store(true, Ordering::Relaxed);
+                crate::send::set_lcontrol_release_pending(false);
             }
         }
     }

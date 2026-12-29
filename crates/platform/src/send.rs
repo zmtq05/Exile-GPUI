@@ -3,6 +3,7 @@
 //! 취소, 대상 확인 실패, 송신 실패 시 이 실행이 누른 키를 누른 반대 순서로 뗀다.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Mutex, TryLockError};
 use std::time::{Duration, Instant};
 use windows::Win32::{
     Foundation::{ERROR_ACCESS_DENIED, ERROR_SUCCESS, GetLastError, POINT, SetLastError},
@@ -117,8 +118,19 @@ pub fn retry_right_release(blocked: bool) -> bool {
     outcome == TapOutcome::Complete
 }
 
-/// 룬 시세를 보는 중 직접 누른 왼쪽 Ctrl은 사용자가 뗀다. 해제 재시도에도 적용한다.
-pub(crate) static LCONTROL_TAKEN: AtomicBool = AtomicBool::new(false);
+/// 왼쪽 Ctrl을 직접 누르면 사용자가 뗀다. 뒤늦게 합성 누름이 도착하면 훅이 다시 기록한다.
+pub(crate) fn set_lcontrol_release_pending(pending: bool) {
+    with_modifiers(|mods| {
+        if !pending || !mods.sequence_owns_ctrl() {
+            mods.release_pending.store(pending, Ordering::Release);
+        }
+    });
+}
+
+#[cfg(test)]
+pub(crate) fn lcontrol_release_pending() -> bool {
+    with_modifiers(|mods| mods.release_pending.load(Ordering::Acquire))
+}
 
 pub fn hold_lcontrol(pid: u32) -> bool {
     if game::foreground_pid() != Some(pid) {
@@ -131,15 +143,9 @@ pub fn hold_lcontrol(pid: u32) -> bool {
 }
 
 pub(crate) fn hold_lcontrol_with(send: impl FnOnce(&[INPUT]) -> Result<(), SendFailure>) -> bool {
-    // 훅이 이 누름을 보지 못해도 지난번 기록 때문에 뗌을 빠뜨리지 않는다.
-    LCONTROL_TAKEN.store(false, Ordering::Relaxed);
-    with_modifiers(|mods| mods.rune_ctrl.store(true, Ordering::SeqCst));
-    let sent = send(&[key_input(VK_LCONTROL.0, false)]).is_ok();
-    if !sent {
-        with_modifiers(|mods| mods.rune_ctrl.store(false, Ordering::SeqCst));
-    }
-    sent
+    with_modifiers(|mods| mods.send_rune_ctrl(false, send))
 }
+
 pub fn release_lcontrol() -> bool {
     release_lcontrol_with(send_inputs)
 }
@@ -147,12 +153,7 @@ pub fn release_lcontrol() -> bool {
 pub(crate) fn release_lcontrol_with(
     send: impl FnOnce(&[INPUT]) -> Result<(), SendFailure>,
 ) -> bool {
-    let released =
-        LCONTROL_TAKEN.load(Ordering::Relaxed) || send(&[key_input(VK_LCONTROL.0, true)]).is_ok();
-    if released {
-        with_modifiers(|mods| mods.rune_ctrl.store(false, Ordering::SeqCst));
-    }
-    released
+    with_modifiers(|mods| mods.send_rune_ctrl(true, send))
 }
 
 pub fn escape_held() -> bool {
@@ -193,6 +194,8 @@ const MODIFIERS: [VIRTUAL_KEY; 8] = [
 
 struct SyntheticModifiers {
     rune_ctrl: AtomicBool,
+    release_pending: AtomicBool,
+    rune_send: Mutex<()>,
     counts: [AtomicU32; MODIFIERS.len()],
 }
 
@@ -200,8 +203,50 @@ impl SyntheticModifiers {
     const fn new() -> Self {
         Self {
             rune_ctrl: AtomicBool::new(false),
+            release_pending: AtomicBool::new(false),
+            rune_send: Mutex::new(()),
             counts: [const { AtomicU32::new(0) }; MODIFIERS.len()],
         }
+    }
+
+    fn sequence_owns_ctrl(&self) -> bool {
+        modifier_index(VK_LCONTROL).is_some_and(|i| self.counts[i].load(Ordering::SeqCst) != 0)
+    }
+
+    fn send_rune_ctrl(
+        &self,
+        up: bool,
+        send: impl FnOnce(&[INPUT]) -> Result<(), SendFailure>,
+    ) -> bool {
+        // SendInput 중 훅은 이 잠금을 잡지 않는다. 재진입한 송신자도 기다리지 않는다.
+        let _guard = match self.rune_send.try_lock() {
+            Ok(guard) => guard,
+            Err(TryLockError::WouldBlock) => return false,
+            Err(TryLockError::Poisoned(error)) => error.into_inner(),
+        };
+        if up {
+            if self.release_pending.load(Ordering::Acquire)
+                && (self.sequence_owns_ctrl() || send(&[key_input(VK_LCONTROL.0, true)]).is_err())
+            {
+                return false;
+            }
+        } else {
+            if self.rune_ctrl.swap(true, Ordering::SeqCst) {
+                return false;
+            }
+            // 양쪽 모두 먼저 자기 누름을 등록한 다음 상대의 누름을 확인한다.
+            if self.sequence_owns_ctrl() {
+                self.rune_ctrl.store(false, Ordering::SeqCst);
+                return false;
+            }
+            self.release_pending.store(true, Ordering::Release);
+            if send(&[key_input(VK_LCONTROL.0, false)]).is_ok() {
+                return true;
+            }
+        }
+        self.release_pending.store(false, Ordering::Release);
+        self.rune_ctrl.store(false, Ordering::SeqCst);
+        up
     }
 }
 
@@ -552,6 +597,10 @@ fn run_steps(
         };
         // SendInput이 돌아오기 전에 훅이 키 상태를 복구할 수 있다.
         let pressed = (!up).then(|| HeldKey::new(vk));
+        if !up && with_modifiers(|mods| mods.rune_ctrl.load(Ordering::SeqCst)) {
+            cancel.store(true, Ordering::Relaxed);
+            return pending.release_held(false, false);
+        }
         if let Err(failure) = send(&[key_input(vk, up)]) {
             let is_final_release =
                 index + 1 == steps.len() && up && held.len() == 1 && held[0].0 == vk;

@@ -64,3 +64,4 @@ timestamp	file	unsafe_count	issues_found	fixes	commit
 2026-12-29T14:20:30Z	crates/platform/tests/unit/main.rs	0	unsafe 없음	통합 시험 모듈 목록과 Windows 조건 확인. unit 89건 통과	98f447246765fce914829f13aa9c99a7b3de59ec
 2026-12-29T14:25:29Z	crates/platform/src/hook/thread.rs	0	2차. 종료 알림에서 마지막 핸들을 버리면 자신을 기다리며 정지. WM_QUIT 후 휠 모드 진입 성공. 붙여넣기 작업이 이전 화면을 계속 보유	자기 스레드는 중단만 요청. 실행 중일 때만 모드 변경, 종료 시 초기화. 작업자가 약한 참조만 유지. 재현용 교착 프로세스는 종료했고 수정 뒤 데스크톱 3건·TLC 6개·공통 검사 통과	820b0423c87c7085a85fa08fdb5bb00f0c62120e
 2026-12-29T14:25:29Z	crates/platform/tests/hook_thread.rs	0	2차. 종료 요청과 작업 종료 사이의 모드 전환 미검사	정지 요청 직후 트리·휠 진입 거부. 실제 훅 통합 시험 4건 통과	820b0423c87c7085a85fa08fdb5bb00f0c62120e
+2026-12-29T14:27:05Z	crates/platform/src/window.rs	0	2차. 창이 파괴된 뒤 작업 스레드에 배치가 남고, 다른 스레드가 UI 창을 10×10에서 1×1로 축소	예약·적용·표시·숨김·캡처 제외 전에 소유 스레드 확인. 창 단위 18건과 통합 7건, overlay-pipeline TLC 두 설정과 공통 검사 통과	253855b44ba272095c9bf2dc1bd4d7ad0d422b6d

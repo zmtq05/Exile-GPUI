@@ -2627,7 +2627,8 @@ fn ctrl_released_after_sampling_is_not_seeded_as_a_physical_press() {
 #[test]
 fn only_physical_left_ctrl_takes_over_a_rune_hold() {
     use crate::send::{
-        LCONTROL_TAKEN, SendFailure, hold_lcontrol_with, owns_modifier, release_lcontrol_with,
+        SendFailure, hold_lcontrol_with, lcontrol_release_pending, owns_modifier,
+        release_lcontrol_with,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::VK_LCONTROL;
 
@@ -2650,15 +2651,15 @@ fn only_physical_left_ctrl_takes_over_a_rune_hold() {
         0
     ));
     assert!(!injected_key(0x1d, true));
-    assert!(!LCONTROL_TAKEN.load(Ordering::Relaxed));
+    assert!(lcontrol_release_pending());
     assert!(!virtual_key_input(ctrl, 0x1d, true, 3, 0));
-    assert!(LCONTROL_TAKEN.load(Ordering::Relaxed));
+    assert!(!lcontrol_release_pending());
     assert!(crate::send::release_lcontrol_with(|_| panic!(
         "physical Ctrl"
     )));
     assert!(!owns_modifier(VK_LCONTROL));
     assert!(!virtual_key_input(ctrl, 0x1d, false, 4, 0));
-    assert!(LCONTROL_TAKEN.load(Ordering::Relaxed));
+    assert!(!lcontrol_release_pending());
     assert!(crate::send::release_lcontrol_with(|_| panic!(
         "already released"
     )));
@@ -2682,14 +2683,14 @@ fn only_physical_left_ctrl_takes_over_a_rune_hold() {
     assert!(!virtual_key_input(ctrl, 0x1d, true, 7, INPUT_MARK));
     assert!(crate::send::release_lcontrol_with(|_| panic!("still held")));
     assert!(!virtual_key_input(ctrl, 0x1d, false, 8, 0));
-    LCONTROL_TAKEN.store(false, Ordering::Relaxed);
+    crate::send::set_lcontrol_release_pending(true);
 
     // 훅이 뗌을 놓친 물리 누름은 상태를 복구할 때 잊는다.
     let _keyboard = short_long_keyboard();
     assert!(!virtual_key_input(ctrl, 0x1d, true, 6, 0));
     with_state(|s| reconcile_keyboard(s, NO_MODS, |_| Some(false), 7, Recovery));
     assert!(!virtual_key_input(ctrl, 0x1d, true, 8, INPUT_MARK));
-    assert!(!LCONTROL_TAKEN.load(Ordering::Relaxed));
+    assert!(lcontrol_release_pending());
 }
 
 #[test]
