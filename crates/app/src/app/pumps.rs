@@ -640,13 +640,10 @@ pub(super) fn log_pump(
 
 pub(super) async fn publish_search_reload(
     menu_tx: &async_channel::Sender<MenuInput>,
-    search: SearchStrings,
+    reload: WatchResult,
     load_templates: impl Future<Output = TemplateUpdate>,
 ) -> bool {
-    if menu_tx
-        .try_send(MenuInput::Reload(WatchResult::SearchStrings(Ok(search))))
-        .is_err()
-    {
+    if menu_tx.try_send(MenuInput::Reload(reload)).is_err() {
         return false;
     }
     let update = load_templates.await;
@@ -682,14 +679,14 @@ pub(super) fn watch_pump(
 ) -> Task<()> {
     cx.spawn(async move |cx| {
         while let Ok(result) = rx.recv().await {
-            if let WatchResult::SearchStrings(Ok(search)) = result {
+            if let WatchResult::SearchStrings { result: Ok(_), .. } = result {
                 let load_templates = async {
                     let templates = Arc::clone(&templates);
                     cx.background_executor()
                         .spawn(async move { templates.reload_templates() })
                         .await
                 };
-                if !publish_search_reload(&menu_tx, search, load_templates).await {
+                if !publish_search_reload(&menu_tx, result, load_templates).await {
                     break;
                 }
             } else if menu_tx.try_send(MenuInput::Reload(result)).is_err() {

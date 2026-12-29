@@ -858,7 +858,7 @@ impl SearchEdits {
         match &mut self.state {
             LoadState::Ready(ready) => {
                 ready.status = match result {
-                    SearchSaveResult::Saved { strings, bytes } => {
+                    SearchSaveResult::Saved { strings, bytes, .. } => {
                         ready.saved = strings.clone();
                         ready.disk = Some(bytes.clone());
                         ready.drops_comments = false;

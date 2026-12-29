@@ -365,9 +365,15 @@ fn search_save_reloads_and_missing_file_is_not_recreated() {
         exile_core::search_strings::DEFAULT_SEARCH_STRINGS_TOML,
     )
     .unwrap();
-    assert!(matches!(receive(&rx), WatchResult::SearchStrings(Ok(_))));
+    assert!(matches!(
+        receive(&rx),
+        WatchResult::SearchStrings { result: Ok(_), .. }
+    ));
     fs::remove_file(&path).unwrap();
-    assert!(matches!(receive(&rx), WatchResult::SearchStrings(Err(_))));
+    assert!(matches!(
+        receive(&rx),
+        WatchResult::SearchStrings { result: Err(_), .. }
+    ));
     assert!(!path.exists());
     drop(watcher);
 }

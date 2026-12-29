@@ -2,7 +2,7 @@ use std::{
     io,
     path::{Path, PathBuf},
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use exile_core::{
@@ -937,7 +937,11 @@ async fn write_search_strings(
         }
     };
     match result {
-        Ok(ConditionalSave::Saved) => SearchSaveResult::Saved { strings, bytes },
+        Ok(ConditionalSave::Saved) => SearchSaveResult::Saved {
+            strings,
+            bytes,
+            saved_at: Instant::now(),
+        },
         Ok(ConditionalSave::Stale) => SearchSaveResult::Stale,
         Err(_) => SearchSaveResult::Error("search_strings.toml: 정규식 저장 실패".into()),
     }

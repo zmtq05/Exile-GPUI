@@ -22,6 +22,10 @@ impl Coordinator {
         cx: &mut AsyncApp,
         result: Result<exile_core::search_strings::SearchStrings, UiNotice>,
     ) {
+        if !self.health.search_reload_failed && result.as_ref().is_ok_and(|s| s == &self.search) {
+            return;
+        }
+        self.health.search_reload_failed = result.is_err();
         let notice = apply_search_reload(
             &mut self.menu_state,
             &mut self.paste_state,

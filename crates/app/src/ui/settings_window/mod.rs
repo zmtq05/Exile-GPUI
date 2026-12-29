@@ -6,6 +6,7 @@ use std::{
     path::PathBuf,
     rc::Rc,
     sync::Arc,
+    time::Instant,
 };
 
 use exile_core::{
@@ -145,6 +146,7 @@ pub(crate) enum SearchSaveResult {
     Saved {
         strings: Arc<SearchStrings>,
         bytes: Vec<u8>,
+        saved_at: Instant,
     },
     Stale,
     Error(String),

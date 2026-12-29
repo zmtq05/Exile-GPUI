@@ -164,7 +164,10 @@ fn initial_search_file_creation_is_queued_for_reload() {
             Err(error) => panic!("초기 검색 목록 갱신 대기 실패: {error}"),
         }
     };
-    let WatchResult::SearchStrings(Ok(search)) = result else {
+    let WatchResult::SearchStrings {
+        result: Ok(search), ..
+    } = result
+    else {
         panic!("초기 검색 목록 쓰기를 감지해야 합니다");
     };
     assert_eq!(search, startup.search);
@@ -429,18 +432,26 @@ fn search_reload_invalidates_pending_paste_before_templates_finish() {
     menu.open = Some(omni::MenuRequest::Universal);
     let (send, events) = async_channel::unbounded();
     let (release, held) = oneshot::channel();
-    let mut publication = pin!(publish_search_reload(&send, parse("새 목록"), async {
+    let read_at = Instant::now();
+    let reload = WatchResult::SearchStrings {
+        read_at,
+        result: Ok(parse("새 목록")),
+    };
+    let mut publication = pin!(publish_search_reload(&send, reload, async {
         held.await.unwrap();
         TemplateStore::new(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests"))
             .reload_templates()
     }));
 
     assert!(publication.as_mut().now_or_never().is_none());
-    let MenuInput::Reload(WatchResult::SearchStrings(result)) =
-        events.try_recv().expect("list before templates")
+    let MenuInput::Reload(WatchResult::SearchStrings {
+        result,
+        read_at: received,
+    }) = events.try_recv().expect("list before templates")
     else {
         panic!("expected immediate search reload");
     };
+    assert_eq!(received, read_at);
     let notice = apply_search_reload(&mut menu, &mut paste, &mut search, result);
     assert_eq!(notice.key, "search-reload");
     assert_eq!(search.lists[0].name, "새 목록");

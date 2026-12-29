@@ -250,13 +250,19 @@ impl Coordinator {
                 MenuInput::Reload(WatchResult::Guide(result)) => {
                     self.reload_guide(cx, result).await
                 }
-                MenuInput::Reload(WatchResult::SearchStrings(result)) => {
-                    if self.health.search_reload_failed
-                        || !matches!(&result, Ok(strings) if strings == &self.search)
+                MenuInput::SearchSaved { strings, saved_at } => {
+                    self.health.last_search_save = Some(saved_at);
+                    self.reload_search(cx, Ok(strings));
+                }
+                MenuInput::Reload(WatchResult::SearchStrings { result, read_at }) => {
+                    if self
+                        .health
+                        .last_search_save
+                        .is_some_and(|saved| read_at < saved)
                     {
-                        self.health.search_reload_failed = result.is_err();
-                        self.reload_search(cx, result);
+                        continue;
                     }
+                    self.reload_search(cx, result);
                 }
                 MenuInput::TemplatesReloaded(update) => {
                     *refresh_targets = true;
@@ -920,6 +926,7 @@ mod saved_settings_tests {
         SettingsStore, subscribe_settings_saves, user_window_tests::coordinator,
     };
     use gpui::{AppContext as _, TestAppContext};
+    use std::time::Instant;
 
     fn setup(app: &mut TestAppContext, dir: &std::path::Path) -> Coordinator {
         let mut c = coordinator(app);
@@ -959,11 +966,16 @@ mod saved_settings_tests {
     }
 
     #[gpui::test]
-    async fn saved_search_reaches_the_menu_without_a_watcher(app: &mut TestAppContext) {
+    async fn saved_search_survives_a_stale_watcher_read(app: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let mut c = setup(app, dir.path());
         let path = dir.path().join("search_strings.toml");
         std::fs::write(&path, "original").unwrap();
+        let original = c.search.clone();
+        let stale = WatchResult::SearchStrings {
+            read_at: Instant::now(),
+            result: Ok(original.clone()),
+        };
         c.settings_store
             .update(app, |store, cx| store.test_save_search(cx));
         app.run_until_parked();
@@ -977,6 +989,37 @@ mod saved_settings_tests {
                 .await
         );
         assert_eq!(c.search, saved);
+        let epoch = c.foreground_epoch.current();
+        c.windows.notices.queue_mut().remove("search-reload");
+        let mut cx = app.to_async();
+        c.menu_tx.try_send(MenuInput::Reload(stale)).unwrap();
+        c.drain_inputs(&mut cx, None, &mut false, &mut false).await;
+        assert_eq!(c.search, saved);
+        assert_eq!(c.foreground_epoch.current(), epoch);
+        assert!(
+            c.windows
+                .notices
+                .queue_mut()
+                .find("search-reload")
+                .is_none()
+        );
+
+        c.menu_tx
+            .try_send(MenuInput::Reload(WatchResult::SearchStrings {
+                read_at: c.health.last_search_save.unwrap(),
+                result: Ok(original.clone()),
+            }))
+            .unwrap();
+        c.drain_inputs(&mut cx, None, &mut false, &mut false).await;
+        assert_eq!(c.search, original);
+        assert_ne!(c.foreground_epoch.current(), epoch);
+        assert!(
+            c.windows
+                .notices
+                .queue_mut()
+                .find("search-reload")
+                .is_some()
+        );
     }
 
     #[gpui::test]
@@ -984,13 +1027,23 @@ mod saved_settings_tests {
         let mut c = coordinator(app);
         let mut cx = app.to_async();
         let original = c.search.clone();
+        let saved_at = Instant::now();
+        c.menu_tx
+            .try_send(MenuInput::SearchSaved {
+                strings: original.clone(),
+                saved_at,
+            })
+            .unwrap();
         let error = UiNotice::new("search-reload", "invalid", NoticeLevel::Error);
         for (result, expected) in [
             (Err(error), "invalid"),
             (Ok(original.clone()), "정규식 갱신"),
         ] {
             c.menu_tx
-                .try_send(MenuInput::Reload(WatchResult::SearchStrings(result)))
+                .try_send(MenuInput::Reload(WatchResult::SearchStrings {
+                    read_at: saved_at + Duration::from_millis(1),
+                    result,
+                }))
                 .unwrap();
             c.drain_inputs(&mut cx, None, &mut false, &mut false).await;
             let queue = c.windows.notices.queue_mut();
@@ -1005,7 +1058,10 @@ mod saved_settings_tests {
         }
         let epoch = c.foreground_epoch.current();
         c.menu_tx
-            .try_send(MenuInput::Reload(WatchResult::SearchStrings(Ok(original))))
+            .try_send(MenuInput::Reload(WatchResult::SearchStrings {
+                read_at: Instant::now(),
+                result: Ok(original),
+            }))
             .unwrap();
         c.drain_inputs(&mut cx, None, &mut false, &mut false).await;
         assert_eq!(c.foreground_epoch.current(), epoch);
@@ -1017,7 +1073,12 @@ mod saved_settings_tests {
     ) {
         let mut c = coordinator(app);
         let mut cx = app.to_async();
-        let reload = |strings| MenuInput::Reload(WatchResult::SearchStrings(Ok(strings)));
+        let reload = |strings| {
+            MenuInput::Reload(WatchResult::SearchStrings {
+                read_at: Instant::now(),
+                result: Ok(strings),
+            })
+        };
         let epoch = c.foreground_epoch.current();
         c.menu_tx.try_send(reload(c.search.clone())).unwrap();
         c.drain_inputs(&mut cx, None, &mut false, &mut false).await;

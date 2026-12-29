@@ -83,7 +83,7 @@ use crate::{
         toast::{ChoiceClick, PublishedNotice},
         tree_view::TreeOverlay,
     },
-    watch::{WatchResult, Watcher},
+    watch::Watcher,
     window_mover::WindowMover,
 };
 
@@ -112,6 +112,7 @@ struct AttachmentHealth {
     game_exclusive_fullscreen: bool,
     game_restart_failed: bool,
     search_reload_failed: bool,
+    last_search_save: Option<Instant>,
     hook_restarts: Vec<Instant>,
     hook_reconnect_blocked: bool,
     /// 첫 연결 알림을 게시했지만 아직 화면에 띄우지 못했다.
@@ -352,9 +353,14 @@ fn subscribe_settings_saves(
             let _ = apply_tx.try_send(MenuInput::Apply(outcome.clone()));
         }),
         cx.subscribe(store, move |_, result: &SearchSaveResult, _| {
-            if let SearchSaveResult::Saved { strings, .. } = result {
-                let reload = WatchResult::SearchStrings(Ok((**strings).clone()));
-                let _ = search_tx.try_send(MenuInput::Reload(reload));
+            if let SearchSaveResult::Saved {
+                strings, saved_at, ..
+            } = result
+            {
+                let _ = search_tx.try_send(MenuInput::SearchSaved {
+                    strings: (**strings).clone(),
+                    saved_at: *saved_at,
+                });
             }
         }),
         subscribe_background_save_failures(cx, store, tx),

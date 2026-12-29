@@ -711,6 +711,10 @@ enum MenuInput {
     Guide(GuidePanelEvent),
     Settings(u64, SettingsEvent),
     Apply(ApplyResult),
+    SearchSaved {
+        strings: SearchStrings,
+        saved_at: Instant,
+    },
     Reload(WatchResult),
     Overlay(OverlayInput),
     Rune(u64, RuneInput),
