@@ -6,29 +6,10 @@ import { getHeaderLength, readColumn, readDatFile, type DatFile, type Header } f
 import { EXTRACT_DIR, openPatch, parsePatch, rawPatchDir, reportExtractionError, type ReadGameFile } from "./bundles.ts";
 import { KOREAN_CHECKS, LANGUAGES, POE1_COLUMNS, POE2_COLUMNS, STAT_DESCRIPTIONS, TABLES, type Game } from "./config.ts";
 import { missingColumns, missingKoreanChecks, rowWidthError, toRowObjects, type ColumnSpec } from "./rows.ts";
-import { ensureSchema, sha256 } from "./schema.ts";
+import { ensureSchema, sha256, TOOL, type SchemaFile, type SchemaTable } from "./schema.ts";
 
-const TOOL = "pathofexile-dat@16.0.1";
-const SCHEMA_VERSION = 7; // pathofexile-dat@16.0.1이 읽는 스키마 형식 번호
 const SCHEMA_PATH = path.join(EXTRACT_DIR, "schema", "schema.min.json");
 const SCHEMA_SOURCE_PATH = path.join(EXTRACT_DIR, "schema", "source.json");
-
-interface SchemaColumn {
-  name: string | null;
-  array: boolean;
-  type: string;
-  localized: boolean;
-  interval: boolean;
-}
-interface SchemaTable {
-  validFor: number;
-  name: string;
-  columns: SchemaColumn[];
-}
-interface SchemaFile {
-  version: number;
-  tables: SchemaTable[];
-}
 
 /** 읽을 수 있는 열의 헤더와 전체 스키마 행 너비를 계산한다. */
 function buildColumns(table: SchemaTable, datFile: DatFile): { columns: { spec: ColumnSpec; header: Header }[]; width: number } {
@@ -140,13 +121,10 @@ async function main(): Promise<void> {
   const { game, patch } = parsePatch("tables");
   const outRoot = rawPatchDir(game, patch);
   await publishDirectory(path.join(outRoot, "tables"), async (staging) => {
-    const { bytes: schemaBytes, sha256: schemaSha } = await ensureSchema({
+    const { schema, sha256: schemaSha } = await ensureSchema({
       schemaPath: SCHEMA_PATH,
       sourcePath: SCHEMA_SOURCE_PATH,
     });
-    const schema = JSON.parse(schemaBytes.toString("utf8")) as SchemaFile;
-    if (schema.version !== SCHEMA_VERSION) throw new Error(`스키마 형식 ${schema.version}은 ${TOOL}이 읽는 ${SCHEMA_VERSION}과 다르다.`);
-
     const { indexBin, readGameFile } = await openPatch(game, patch);
     const indexSha = sha256(indexBin);
     await extractTables(game, staging, schema, readGameFile);
