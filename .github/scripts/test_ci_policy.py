@@ -310,7 +310,8 @@ class CiPolicyTest(unittest.TestCase):
         scope = classify([b"crates/core/src/map_tracker.rs",
                           b".agents/skills/overlay-pipeline/spec/OverlayPipeline.tla"])
         self.assertEqual(set(scope["models"].split()),
-                         {"log-campaign-map", "slot-persistence", "overlay-pipeline"})
+                         {"log-campaign-map", "slot-persistence", "overlay-pipeline",
+                          "verify-settings-persistence"})
         for path in (b"tools/check-formal-models.sh", b".github/scripts/formal_coverage.py",
                      b".github/scripts/formal_coverage.toml", b".agents/skills/unregistered/spec/New.tla"):
             with self.subTest(path=path):

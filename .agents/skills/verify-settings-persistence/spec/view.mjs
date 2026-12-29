@@ -9,10 +9,15 @@ export const colors = {
 
 export function state({ life, search_unsaved, hold_target, hold_ripe }) {
   if (life.phase === "off") {
+    if (life.signal === "settings-save-error") return "창을 닫은 뒤 저장 실패 알림";
+    if (life.signal === "ignored") return "저장 전에 읽은 정규식 무시";
+    if (life.signal === "installed") return "저장한 정규식 반영";
     if (hold_target !== "none") return hold_ripe ? "버리기를 길게 누름" : "버리기를 누르는 중";
     return search_unsaved ? "저장하지 않은 정규식 편집 있음" : "정규식 편집 없음";
   }
   if (life.lostDraft) return "추가 전 입력을 버리는 닫기 요청";
+  if (life.signal === "RestartFailed") return "재시작 실패 후 저장한 설정 반영 대기";
+  if (life.signal === "Applied") return "저장한 설정 반영 대기";
   if (life.phase === "done") return "설정 저장 대기 완료";
   if (life.phase === "draining") return "설정 창을 닫고 남은 저장 대기";
   if (life.apply === "restarting") return "다시 시작 요청됨";
@@ -20,9 +25,10 @@ export function state({ life, search_unsaved, hold_target, hold_ripe }) {
   if (!life.id || life.closeId === life.id) return "설정 창 닫힘";
   if (life.armed) return "변경을 버릴지 확인";
   if (life.edit === "listDraft") return "추가 전 입력 있음";
+  if (life.edit === "quickNote") return "빠른 메모 작성 중";
   if (life.edit === "offDraft") return "끈 기능의 칸에 남은 글 있음";
   if (life.edit === "fileError") return "기존 설정 파일 오류";
-  if (life.edit === "searchDirty" || life.searchFailed) return "저장하지 못한 정규식 있음";
+  if (life.edit === "searchDirty" || life.searchFailMode !== "none") return "저장하지 못한 정규식 있음";
   if (life.edit !== "clean") return "재시작 또는 수정이 필요한 변경 있음";
   if (life.apply === "failed") return "설정을 저장하지 못함";
   if (life.apply === "typing" || life.search === "typing") return "입력이 멈추기를 기다림";
@@ -41,6 +47,8 @@ export function group(vars) {
     case "변경을 버릴지 확인":
     case "추가 전 입력을 버리는 닫기 요청":
       return "닫기 확인";
+    case "재시작 실패 후 저장한 설정 반영 대기":
+    case "저장한 설정 반영 대기":
     case "다시 시작 요청됨":
     case "다시 시작할 설정 저장 중":
     case "즉시 반영 설정 저장 실패":
@@ -55,6 +63,10 @@ export function group(vars) {
 }
 
 const labels = {
+  ApplySavedSettings: "실행 중인 앱에 저장한 설정을 반영한다",
+  EmitResult: "저장 결과를 보낸다",
+  DeliverResult: "저장 결과를 받는다",
+  WatchResult: "정규식 파일을 읽은 시각과 저장 시각을 비교한다",
   SearchEditBlocked: "바로 저장할 수 없는 정규식 편집을 한다",
   SearchEditSettled: "정규식 편집을 고쳐 저장한다",
   PressHold: "다시 읽기나 되돌리기를 누른다",
@@ -107,9 +119,10 @@ const labels = {
 };
 
 export function step(action, { life: from }, { life: to }) {
+  if (action === "AutomaticExit") return to.externalRestart ? "업데이트를 위해 자동으로 재시작한다" : "자동으로 종료한다";
   if (action === "FlowApplySaved" || action === "ApplySaved") {
     if (to.apply === "restarting") return "저장 후 다시 시작을 요청한다";
-    if (to.apply === "restartFailed") return "저장했지만 다시 시작하지 못한다";
+    if (to.signal === "RestartFailed") return "저장했지만 다시 시작하지 못한다";
     return "다시 시작 없이 저장을 마친다";
   }
   if (action === "RequestClose") {
