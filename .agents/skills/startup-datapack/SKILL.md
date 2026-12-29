@@ -26,21 +26,21 @@ description: "TLC for startup, restart tokens, single-instance locks, app/datapa
 
 ## Coverage Record
 
-- **Coverage baseline:** `7bdb5598`.
+- **Coverage baseline:** `2150aa53`. [경로별 소스 대조와 반례](../../../tools/formal-traces/startup-datapack/AUDIT.md)를 확인한다.
 - 중복 실행 시 기존 창에 보내는 알림과 글꼴 등록은 모델 범위 밖이다. 인스턴스 잠금과 재시작 인계, 실행 파일과 팩 교체 및 복구, 시작 창의 취소와 재시도 순서는 같다.
 - **Covered files:**
-  - `crates/app/src/restart.rs` (`RestartRequest`, `RESTART_ENV`, `take_from_env`, `may_check_single_instance`, `spawn_updated`, `spawn_without_settings`)
+  - `crates/app/src/restart.rs` (`RestartRequest`, `RESTART_ENV`, `take_from_env`, `may_check_single_instance`, `restart_token`, `spawn_updated`, `spawn_without_settings`)
   - `crates/app/src/app/mod.rs` (`run`, `switch_to_staged`, `swap_failed`, `hold_instance`, `load_startup`, `single_instance`, `startup_error`)
   - `crates/app/src/app/pack_startup.rs` (`prepare` retry loop, `prepare_pack`, `spawn_prepare`)
   - `crates/app/src/dirs.rs` (`guide_at_risk`, `guide_in_managed_pack`)
   - `crates/app/src/app/startup.rs` (`load_settings`)
   - `crates/app/src/pack_loader.rs` (`PackJob::load_managed`, `load_when_unblocked`)
-  - `crates/app/src/datapack_update.rs` (`PackJob`, `UpdateWorker`, `has_user_pack`, `restore_backup`, `apply_staged`)
+  - `crates/app/src/datapack_update.rs` (`PackJob`, `UpdateWorker`, `user_pack`, `restore_backup`, `apply_staged`)
   - `crates/app/src/download.rs` (`UpdateControl`, `Cancelled`, `retry_once`, `manifest`, `file`)
   - `crates/app/src/app_update.rs` (`AppSource::stage_update`)
   - `crates/core/src/app_release.rs` (`AppFolder::apply_staged`, `previous`, `recorded_hash`, `discard_previous`, `remove_dir_if_present`, `restore_exe`, `PartialUpdate::finish`, `Swap`)
   - `crates/core/src/datapack/install.rs` (`InstallCancellation`, `extract_and_install`, `begin_or_resume_commit`, `StagedPack::load`, `StagedPack::activate`, `discard_pack`, `restore_loadable_backup`, `discard_backup`, `replace_live`)
-  - `crates/platform/src/process.rs` (`wait_process_exit`) and `crates/platform/src/instance.rs` (`single_instance`)
+  - `crates/platform/src/process.rs` (`wait_process_exit`, `wait_process_instance_exit`) and `crates/platform/src/instance.rs` (`single_instance`)
 - **Spec:** `.agents/skills/startup-datapack/spec/StartupDatapack.tla`
 - **Config:** `.agents/skills/startup-datapack/spec/StartupDatapack.cfg`
 - **View:** `.agents/skills/startup-datapack/spec/view.mjs`
@@ -71,8 +71,15 @@ try {
 ## Cancel and commit
 
 - Cancellation stays available during download, extraction, and validation. Just before the first disk rename, the worker atomically claims the commit state. A cancellation that wins first prevents the swap.
-- Once commit starts, button clicks and window-close requests cannot claim cancellation. `UpdateControl::cancel` then returns false. Rust lets the swap finish and exits startup if it received a close request. The model disables `UserCancelProgress` after commit with `AllowLateCancel = FALSE`. `QueuedCloseWins` covers closes queued at the failure screen or before launch. Carrying a close received during commit through to startup exit is outside the model.
+- Once commit starts, button clicks and window-close requests cannot claim cancellation. `UpdateControl::cancel` then returns false. Rust lets the swap finish and exits startup if it received a close request. The model disables `UserCancelProgress` after commit with `AllowLateCancel = FALSE`. `QueuedCloseWins` covers closes queued at the failure screen or before launch. `CloseDuringCommit` keeps the abort signal separate from an accepted cancellation. `JoinAfterClose` waits for the disk decision and leaves startup. `CloseProgress` covers both accepted cancellation and remembered close requests.
 - `PreCommitCloseRecordsCancellation` checks that closing progress during download or validation records cancellation. Check the normal configuration with `AllowLateCancel = FALSE` and use `AllowLateCancel = TRUE` in a scratch config to exercise the `NoSuccessAfterCancelOrFailure` violation. Manual click timing at the swap boundary [미검증].
+
+## 재시작과 진행 조건
+
+- `ParentWaitRespectsIdentity`는 생성 시각이 다른 PID를 재사용으로 처리한다. 기존 PID 토큰에는 생성 시각이 없어 해당 PID를 그대로 기다린다. `LockOnlyAfterParentExit`는 두 형식 모두에 적용된다.
+- `CommitIsSticky`는 예약 팩 교체가 실패한 뒤 같은 토큰으로 새 설치를 시도해도 커밋 상태를 유지하는지 검사한다. `RetryStartsFresh`는 새 시도에서만 취소 상태와 설치 기회를 초기화한다. `CloseWaitsForWorker`는 교체 중 닫기가 작업 결과를 앞지르지 않게 한다.
+- `BackupBeforeDownload`는 정상 백업을 먼저 확인한다. `StagedBackupUntilReload`는 교체 결과에서 다시 읽기 전까지의 백업 보존을, `CancelledStageKeepsFiles`는 적용 직전 취소를 검사한다. `OlderAppLeavesExeIntact`는 같은 버전이나 구버전에 의한 교체를 막는다.
+- 실패 화면에서 게임 변경을 감지하면 `RestartForGame`으로 먼저 재시작한다. `GameSwitchSkipsPack`은 이전 게임의 설치가 시작되지 않았는지 검사한다. `AttemptProgress`와 `CloseProgress`는 `Next`의 약한 공정성을 가정한다. 사용자가 실패 화면에서 다시 시도하거나 앱이 시작에 성공하는 것은 요구하지 않는다.
 
 ## 앱 교체와 팩이 요구한 업데이트
 
@@ -84,26 +91,31 @@ try {
 ## Bounds and Exclusions
 
 - 일반 시작과 설정·게임 전환 재시작, 부모 대기, 단일 실행 잠금, 진행 창의 취소와 교체 경쟁, 시도별 다운로드 횟수, 실패 뒤 재시도·종료를 검사한다. 사용 중인 팩의 없음·정상·손상·경로 차단과 백업의 없음·정상·손상·경로 차단을 조합한다. `BlockedBackupPreserved`는 현재 경로나 백업 경로가 교체 대상이 아니면 백업이 보존되는지 검사한다. 설정을 읽지 못하거나 가이드·백업이 관리 경로에 있으면 갱신과 복구를 보류한다. 이 경우와 읽을 수 있는 정션은 `live = "blocked"`에서 시작에 성공할 수 있다. 다시 시도하면 예약 팩부터 확인한다.
-- 예약 팩의 검증에 성공하면 설치와 같은 교체·원복 전이를 쓴다. `StagedSwapKeepsBackup`은 예약 팩 교체가 성공을 반환한 상태에서 백업이 남는지 확인한다. `FinishStaged` 이후 다시 읽기까지의 보존은 이 규칙의 범위 밖이다. `ExistingBackupSurvivesDisplacement`는 현재 팩을 별도 임시 폴더로 옮길 때 기존 백업이 그대로 남는지 검사한다. `LiveRestoredOnFailedSwap`은 원복 실패 시 원본을 옮긴 바로 그 위치를 검사한다. 기존 백업이 있는 경우 원본은 별도 임시 폴더에 남아야 한다. `NoDownloadOnBlockedPath`는 시작 시 현재 팩이나 백업 경로가 막혔을 때의 다운로드와 교체를 금지한다.
+- 예약 팩의 검증에 성공하면 설치와 같은 교체·원복 전이를 쓴다. `StagedSwapKeepsBackup`은 예약 팩 교체가 성공을 반환한 상태에서 백업이 남는지 확인한다. `FinishStaged`에서 `StagedBackupUntilReload`가 같은 백업을 다시 확인한다. `ExistingBackupSurvivesDisplacement`는 현재 팩을 별도 임시 폴더로 옮길 때 기존 백업이 그대로 남는지 검사한다. `LiveRestoredOnFailedSwap`은 원복 실패 시 원본을 옮긴 바로 그 위치를 검사한다. 기존 백업이 있는 경우 원본은 별도 임시 폴더에 남아야 한다. `NoDownloadOnBlockedPath`는 시작 시 현재 팩이나 백업 경로가 막혔을 때의 다운로드와 교체를 금지한다.
 - `should_promote_live_to_previous`가 현재 팩만 읽을 수 있다고 판단하면 손상된 백업부터 임시 폴더로 옮긴다. `ParkDamagedBackup` 이후 백업 자리가 비므로 `had_prev`가 거짓이 되고 정상 팩을 `.prev`에 보관한다. `HealthyLiveBecomesBackup`이 이 순서와 정상 팩의 위치를 확인한다. `DiskSwapOwnsCommit`은 예약 적용과 백업 복구에서도 취소보다 커밋이 먼저 확정됐는지 검사한다.
 - `StagedPack::open`은 Windows에서 정션을 거부하고 핸들을 유지해 다운로드·읽기·적용·정리 중에 예약 폴더가 이동하지 않게 한다. `checked_root`는 하위 팩과 백업을 검사한다. `staged_root_is_pinned_*`, `downloading_does_not_follow_*`, `staged_cleanup_*`에서 이 경계를 확인한다. 모델은 예약 팩이 없거나 막 목록·해시 등 검증에 실패하거나 더 오래된 경우를 `SkipStaged`로 묶는다.
 - 예약 팩은 임시 폴더로 옮긴 뒤 지운다. Windows 읽기 잠금은 재시도할 사본을 보존하고, UTF-8이 깨진 내용은 손상으로 처리한다. `staged_read_lock_*`, `damaged_staged_files_*`, `corrupt_text_in_a_backup_*`에서 이 차이를 확인한다. `reading_through_a_junction_*`은 로컬 백업 보존을, `only_a_loadable_current_pack_*`은 손상된 현재 팩과 최신 백업의 우선순위를 확인한다. 버전 비교, 경로 식별과 개별 파일 정리 규칙은 Rust 시험 범위다.
 - 모델은 HTTP 요청이 아니라 설치 호출 횟수를 센다. 목록과 ZIP 전송은 끊기면 각각 한 번 다시 받을 수 있다.
 - 목록의 응답 전·본문 수신 중 시간 제한과 중단은 `manifest_timeout_covers_*`와 `held_manifest_requests_*`에서 검사한다. 모델은 실패·취소가 반환된 뒤의 처리를 다룬다.
-- `QueuedCloseWins`는 실패 화면의 다시 시도나 세션 준비 결과와 함께 닫기가 대기하면 종료만 허용한다. `RetryPack`이나 `RestartIntoNewApp`의 `progress /= "close_queued"` 조건을 빼면 위반한다. 창이 열린 경로를 포함하기 위해 세션 준비 시 닫기가 올 수 있다고 가정한다. 창을 실제로 열었는지, 첫 설정과 재시도 설정의 내용, 다시 읽은 설정에서 게임이 바뀌어 받기 전에 재시작하는 경로, 스레드의 종료 순서는 Rust 시험에서 확인한다.
+- `QueuedCloseWins`는 실패 화면의 다시 시도나 세션 준비 결과와 함께 닫기가 대기하면 종료만 허용한다. `RetryPack`이나 `RestartIntoNewApp`, `RestartForGame`의 `progress /= "close_queued"` 조건을 빼면 위반한다. 창이 열린 경로를 포함하기 위해 세션 준비 시 닫기가 올 수 있다고 가정한다. 창을 실제로 열었는지, 첫 설정과 재시도 설정의 내용, 실제 스레드의 종료 순서는 Rust 시험에서 확인한다.
 - `InstalledPackChanged`는 예약 팩 적용, 최초 설치, 복구 설치 뒤 팩을 다시 읽을 때 누락이나 손상을 발견하는 경우다. 백업을 임시 폴더로 옮기지 못하면 성공한 교체 뒤에도 백업이 남는다. 옮긴 뒤 삭제가 끊기면 백업 경로는 비고 임시 폴더만 남는다. `reported_success`는 설치 결과만 나타낸다. `NoRepairDownloadAfterUpdate`는 예약 팩 적용으로 이번 시도의 다운로드 기회를 이미 썼다면 네트워크 호출이 아직 0회여도 복구 설치를 시작하지 못하게 한다. 임시 모델의 `RepairStartDownload`에서 `~downloaded_flag`를 지우면 이 규칙의 반례를 확인할 수 있다.
 - 지정 폴더와 번들의 선택은 `bundled_pack_loads_from_the_directory_used_to_decide_management`와 `bundled_or_configured_packs_are_never_managed`가 검사한다. 모델의 실행 잠금은 부모 종료 후 획득까지이며 작업자 종료와 잠금 해제 순서는 Rust 시험 범위다.
-- [미검증] 하위 경로 검사와 이름 변경 사이의 동시 접근 및 이름 변경의 원자성, 백업을 복원할 때의 두 번 연속 이름 변경 실패, 손상과 메타데이터 부재의 모든 조합, 예약 폴더 정리와 백그라운드 다운로드, 압축·해시 검증 내부, 이전 화면 입력과 창 생성 오류, 지정·번들 팩, PID 재사용, 시작 후 수명 주기는 모델 밖이다.
+- [미검증] 하위 경로 검사와 이름 변경 사이의 동시 접근 및 이름 변경의 원자성, 백업을 복원할 때의 두 번 연속 이름 변경 실패, 손상과 메타데이터 부재의 모든 조합, 예약 폴더 정리와 백그라운드 다운로드, 압축·해시 검증 내부, 이전 화면 입력과 창 생성 오류, 지정·번들 팩, 프로세스 핸들의 실시간 재사용, 시작 후 수명 주기는 모델 밖이다.
 - 앱 교체 도중 프로세스가 강제로 끝나는 경우, 취소했거나 적용에 실패한 앱의 알려진 업데이트 파일을 지우지 못하는 경우, 목록·해시·버전 확인 내부, 앱 폴더 쓰기 권한, 시작 후 배경에서 앱과 팩을 차례로 받는 `spawn_updates`는 모델 밖이다. `app_release.rs`, `app_update.rs`, `download.rs`의 Rust 시험과 코드 대조로 확인한다. 실제 exe 교체와 재시작 [미검증].
 - 앱은 표시와 해시가 일치하는 백업만 지운다. 표시 없는 `.old`는 남기고 `.exile-gpui.old`를 쓴다. 백업 이름을 되돌리지 못하면 `restore_exe`가 임시 파일로 복사한 뒤 exe 자리에 놓는다. 이때 백업이 남으므로 `was_updated`는 소유를 확인한 백업과 현재 exe의 내용이 다를 때만 업데이트로 본다. 복사도 실패하면 exe 자리가 비고, `swap_failed`가 이름을 되돌리라고 알린다. `CurrentAppNeverLost`는 파일이 남는지만 확인한다.
 - **Diagram:** `spec/view.mjs` folds internal states and hides secondary exit shortcuts. TLC explores the underlying transitions. 상태가 500개를 넘으므로 `/statechart`는 통과할 때 규칙 결과만 쓰고, 규칙이 깨지면 그 경로만 그린다.
 
 ## Mutation checks
 
-상태 17,522개를 생성하고 서로 다른 10,896개를 검사했다. 별도 사본에서 하나씩 바꾸면 다음 규칙이 실패한다.
+상태 28,484개를 생성하고 서로 다른 16,114개를 검사했다. 별도 사본에서 하나씩 바꾸면 다음 규칙이 실패한다.
 
 | 변경 | 위반한 규칙 |
 | --- | --- |
+| 재사용된 PID를 대기 시간 초과로 간주 | `ParentWaitRespectsIdentity` |
+| 첫 설치 때 같은 토큰의 커밋 상태를 초기화 | `CommitIsSticky` |
+| 창을 닫을 때 작업자 결과를 기다리지 않음 | `CloseWaitsForWorker` |
+| 닫기 뒤 결과 회수 단계 삭제 | `AttemptProgress`, `CloseProgress`가 검사하는 진행 조건 |
+| 재시도 때 이전 커밋 상태 유지 | `RetryStartsFresh` |
 | `DisplaceLiveOk`에서 `~NeedsPromotion` 제거 | `HealthyLiveBecomesBackup` |
 | `RestartIntoNewApp`에서 닫기 조건 제거 | `QueuedCloseWins` |
 | `AppUpdateReady`에서 `~cancel` 제거 | `ClosedStartupNeverRestarts` |

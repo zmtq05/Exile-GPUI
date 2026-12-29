@@ -87,6 +87,18 @@ fn inspect(name: &'static str, home: &Path) -> Trace {
     trace
 }
 
+fn close_after_commit(trace: &mut Trace, token: &InstallCancellation) {
+    trace.step(
+        "CloseDuringCommit",
+        "",
+        (
+            token.request_cancel(),
+            token.is_cancelled(),
+            token.is_committing(),
+        ),
+    );
+}
+
 fn download(name: &'static str, cancel: bool, retry: bool) -> Trace {
     let dir = tempdir().unwrap();
     let home = dir.path();
@@ -131,11 +143,15 @@ fn download(name: &'static str, cancel: bool, retry: bool) -> Trace {
             state(&live),
         ),
     );
-    assert!(!token.request_cancel());
+    if cancel {
+        assert!(!token.request_cancel());
+    } else {
+        close_after_commit(&mut trace, token);
+    }
     trace
 }
 
-fn staged(name: &'static str, previous: &str) -> Trace {
+fn staged(name: &'static str, previous: &str, cancel: bool) -> Trace {
     let dir = tempdir().unwrap();
     let home = dir.path();
     let pack = archive(home);
@@ -166,6 +182,24 @@ fn staged(name: &'static str, previous: &str) -> Trace {
     assert_eq!(state(&backup), previous);
     let mut trace = inspect(name, home);
     let token = InstallCancellation::default();
+    if cancel {
+        let accepted = token.request_cancel();
+        let result = staging.activate(&token);
+        trace.step(
+            "CancelActivation",
+            "",
+            (
+                accepted,
+                result == Err(InstallError::Cancelled),
+                token.is_committing(),
+                state(&live),
+                state(&backup),
+            ),
+        );
+        assert!(live.join("origin").exists());
+        assert!(staging.load().unwrap().is_some());
+        return trace;
+    }
     let applied = staging.activate(&token).unwrap();
     trace.step(
         "Activate",
@@ -179,11 +213,11 @@ fn staged(name: &'static str, previous: &str) -> Trace {
         ),
     );
     assert!(!live.join("origin").exists());
-    assert!(!token.request_cancel());
+    close_after_commit(&mut trace, &token);
     trace
 }
 
-fn restore() -> Trace {
+fn restore(name: &'static str, previous: &str, repair: bool) -> Trace {
     let dir = tempdir().unwrap();
     let home = dir.path();
     let pack = archive(home);
@@ -197,7 +231,19 @@ fn restore() -> Trace {
     let live = home.join("datapack");
     let backup = live.with_extension("prev");
     fs::rename(&live, &backup).unwrap();
-    let mut trace = inspect("restore", home);
+    match previous {
+        "valid" => {}
+        "damaged" => fs::write(backup.join("game/names.json"), b"{").unwrap(),
+        "missing" => fs::rename(&backup, home.join("unused")).unwrap(),
+        _ => unreachable!(),
+    }
+    if repair {
+        fs::create_dir(&live).unwrap();
+        fs::copy(backup.join("meta.json"), live.join("meta.json")).unwrap();
+        assert_eq!(state(&live), "damaged");
+    }
+    assert_eq!(state(&backup), previous);
+    let mut trace = inspect(name, home);
     let token = InstallCancellation::default();
     let ok = restore_loadable_backup(home, GAME, &token).unwrap();
     trace.step(
@@ -208,11 +254,13 @@ fn restore() -> Trace {
     trace
 }
 
-fn app(name: &'static str, launch: bool) -> Trace {
+fn app(name: &'static str, current: &str, launch: Option<bool>) -> Trace {
     let dir = tempdir().unwrap();
     let home = dir.path();
     let folder = AppFolder::new(home.join("fixture.exe"));
     fs::write(folder.exe(), b"current").unwrap();
+    let foreign = folder.exe().with_added_extension("old");
+    fs::write(&foreign, b"unowned").unwrap();
     let partial = folder.begin().unwrap();
     fs::write(partial.exe(), b"new").unwrap();
     for file in ["LICENSE-APACHE", "LICENSE-MIT", "THIRD_PARTY_NOTICES.md"] {
@@ -220,16 +268,26 @@ fn app(name: &'static str, launch: bool) -> Trace {
     }
     partial.finish("0.2.0").unwrap();
     let mut trace = inspect(name, home);
-    let swap = folder.apply_staged("0.1.0").unwrap().unwrap();
-    assert!(folder.was_updated());
-    if launch {
-        swap.finish().unwrap();
+    let swap = folder.apply_staged(current).unwrap();
+    if let Some(launch) = launch {
+        let swap = swap.unwrap();
+        assert!(folder.was_updated());
+        if launch {
+            swap.finish().unwrap();
+        } else {
+            swap.roll_back().unwrap();
+        }
     } else {
-        swap.roll_back().unwrap();
+        assert!(swap.is_none());
     }
+    assert_eq!(fs::read(&foreign).unwrap(), b"unowned");
     trace.step(
-        "SwapApp",
-        launch,
+        if launch.is_some() {
+            "SwapApp"
+        } else {
+            "DiscardOldApp"
+        },
+        launch.unwrap_or_default(),
         (
             fs::read_to_string(folder.exe()).unwrap(),
             folder.previous().exists(),
@@ -248,12 +306,18 @@ fn startup_datapack() {
             download("first", false, false),
             download("cancel", true, false),
             download("retry", false, true),
-            staged("empty_backup", "missing"),
-            staged("preserve", "valid"),
-            staged("promote", "damaged"),
-            restore(),
-            app("upgrade", true),
-            app("rollback", false),
+            staged("empty_backup", "missing", false),
+            staged("preserve", "valid", false),
+            staged("promote", "damaged", false),
+            staged("cancel_activation", "valid", true),
+            restore("restore", "valid", false),
+            restore("repair", "valid", true),
+            restore("unavailable", "missing", false),
+            restore("no_loadable_backup", "damaged", false),
+            app("upgrade", "0.1.0", Some(true)),
+            app("rollback", "0.1.0", Some(false)),
+            app("same_version", "0.2.0", None),
+            app("older_version", "0.3.0", None),
         ],
     );
 }

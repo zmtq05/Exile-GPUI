@@ -55,8 +55,14 @@ timestamp	skill	step	result	evidence	commit
 2026-12-29T13:10:39Z	wheel-paste-acquire	trace	pass	14 scenarios, 39 events, 92 replay states. Own and competing reward selection observed, corrupt ReserveOffer rejected	d8cd1625e8af
 2026-12-29T13:10:39Z	wheel-paste-acquire	mutation	rejected	Invalidated send or activation, missed area cancellation, wrong job kind and wrong reward owner caught. Missing result service stuttered at 7	d8cd1625e8af
 2026-12-29T13:13:56Z	wheel-paste-acquire	gate	pass	privacy, fmt, coverage, 18 configs, core 1474 passed 1 ignored, clippy passed	d8cd1625e8af
-2026-12-29T13:16:13Z	slot-persistence	review	model-drift	11 Rust paths. Include matching removal ACKs, import failure, campaign CSV recovery and conditional creation after interrupted publication	:/slot-persistence audit
-2026-12-29T13:16:13Z	slot-persistence	temporal	pass	ShutdownProgress checks worker join and ACK consumption under WF(Next), FlowShutdownProgress under WF(FlowNext). 49185 + 348 states	:/slot-persistence audit
-2026-12-29T13:16:13Z	slot-persistence	trace	pass	11 scenarios, 33 events, 57 states. Restored, replaced, malformed backup and new file read back. Corrupted PublishCsvNotes rejected	:/slot-persistence audit
-2026-12-29T13:16:13Z	slot-persistence	mutation	rejected	Eight safety faults including duplicate campaign rows, current removal result ignored and lost clean edits. Missing join or final ACK delivery stalls, latter at state 7	:/slot-persistence audit
-2026-12-29T13:18:28Z	slot-persistence	gate	pass	privacy, fmt, coverage, 18 configs, core 1474 passed 1 ignored, clippy passed	:/slot-persistence audit
+2026-12-29T13:16:13Z	slot-persistence	review	model-drift	11 Rust paths. Include matching removal ACKs, import failure, campaign CSV recovery and conditional creation after interrupted publication	97c6f888711a
+2026-12-29T13:16:13Z	slot-persistence	temporal	pass	ShutdownProgress checks worker join and ACK consumption under WF(Next), FlowShutdownProgress under WF(FlowNext). 49185 + 348 states	97c6f888711a
+2026-12-29T13:16:13Z	slot-persistence	trace	pass	11 scenarios, 33 events, 57 states. Restored, replaced, malformed backup and new file read back. Corrupted PublishCsvNotes rejected	97c6f888711a
+2026-12-29T13:16:13Z	slot-persistence	mutation	rejected	Eight safety faults including duplicate campaign rows, current removal result ignored and lost clean edits. Missing join or final ACK delivery stalls, latter at state 7	97c6f888711a
+2026-12-29T13:18:28Z	slot-persistence	gate	pass	privacy, fmt, coverage, 18 configs, core 1474 passed 1 ignored, clippy passed	97c6f888711a
+2026-12-29T13:21:19Z	startup-datapack	review	model-drift	13 paths. Timestamp-aware PID handoff, same-token commit after staged failure, close while committing, game change on retry and non-upgrade cleanup	:/startup-datapack audit
+2026-12-29T13:21:19Z	startup-datapack	temporal	pass	AttemptProgress and CloseProgress under WF(Next). 16114 distinct states. User may wait at failure screen	:/startup-datapack audit
+2026-12-29T13:21:19Z	startup-datapack	replay	mapping-fixed	Retry selected game_restart in addition to check_staged, but the Rust fixture always uses Poe1. Bind same-game retry only in the replay	:/startup-datapack audit
+2026-12-29T13:21:20Z	startup-datapack	trace	pass	15 scenarios, 37 events, 111 replay states. Restore, backup miss, old or equal app version and close after committed swap. Invalid Install rejected	:/startup-datapack audit
+2026-12-29T13:21:20Z	startup-datapack	mutation	rejected	Ten safety faults including PID reuse, backup loss and AllowLateCancel TRUE. Dropping JoinAfterClose stutters at state 9	:/startup-datapack audit
+2026-12-29T13:23:37Z	startup-datapack	gate	pass	privacy, fmt, coverage, 18 configs, core 1474 passed 1 ignored, clippy passed	:/startup-datapack audit

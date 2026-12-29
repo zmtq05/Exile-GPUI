@@ -24,7 +24,7 @@ CONSTANT AllowLateCancel
 VARIABLES
     phase,                   \* Main thread startup phase
     restart_kind,            \* "none" | "settings" | "switch" (consumed once the pack stage starts)
-    parent_wait,             \* "na" | "waiting" | "exited" | "timeout" | "error"
+    parent_wait,             \* legacy PID, matching timestamp or reused PID, then the wait outcome
     lock_held,               \* Single-instance mutex Local\Exile-GPUI acquired
     live,                    \* "blocked"는 경로 차단과 설정 오류·사용자 가이드로 인한 갱신 보류를 포함한다.
     prev,                    \* 백업도 live와 같은 상태를 사용한다.
@@ -55,13 +55,14 @@ vars == <<
 TypeOK ==
     /\ phase \in {
         "init", "wait_parent", "acquire_lock", "check_app", "check_staged", "check_ensure",
+        "check_manifest", "game_restart", "game_switched",
         "dl_install", "load_pack", "launch_gpui",
         "app_update", "app_restart",
         "pack_failed",
         "running", "handed_off", "already_running", "cancelled_exit", "startup_error"
        }
     /\ restart_kind \in {"none", "settings", "switch"}
-    /\ parent_wait \in {"na", "waiting", "exited", "timeout", "error"}
+    /\ parent_wait \in {"na", "waiting", "legacy", "reused", "exited", "timeout", "error"}
     /\ lock_held \in BOOLEAN
     /\ live \in {"unseen", "missing", "valid", "damaged", "blocked"}
     /\ prev \in {"unseen", "missing", "valid", "damaged", "blocked"}
@@ -72,7 +73,7 @@ TypeOK ==
         "idle", "downloading", "staging", "swapping", "displaced", "promoted",
         "done_ok", "done_cancelled", "done_failed"
        }
-    /\ progress \in {"closed", "open", "close_queued"}
+    /\ progress \in {"closed", "open", "close_queued", "closing"}
     /\ cancel \in BOOLEAN
     /\ committing \in BOOLEAN
     /\ had_live \in BOOLEAN
@@ -126,7 +127,7 @@ StartRestartSettings ==
     /\ phase = "init"
     /\ phase' = "wait_parent"
     /\ restart_kind' = "settings"
-    /\ parent_wait' = "waiting"
+    /\ parent_wait' \in {"waiting", "legacy", "reused"}
     /\ UNCHANGED <<
         app, lock_held, live, prev, downloaded_flag, download_attempts, dl_caller,
         worker, progress, cancel, committing, had_live, saved_live,
@@ -137,16 +138,26 @@ StartRestartSwitch ==
     /\ phase = "init"
     /\ phase' = "wait_parent"
     /\ restart_kind' = "switch"
-    /\ parent_wait' = "waiting"
+    /\ parent_wait' \in {"waiting", "legacy", "reused"}
     /\ UNCHANGED <<
         app, lock_held, live, prev, downloaded_flag, download_attempts, dl_caller,
         worker, progress, cancel, committing, had_live, saved_live,
         had_prev, displaced, rollback_attempted, install_failed, reported_success
        >>
 
+\* wait_process_instance_exit compares the creation time on the handle it opened.
+\* A different creation time means the token's author is already gone.
+ParentReused ==
+    /\ phase = "wait_parent" /\ parent_wait = "reused"
+    /\ parent_wait' = "exited" /\ phase' = "acquire_lock"
+    /\ UNCHANGED <<app, restart_kind, lock_held, live, prev, downloaded_flag,
+                   download_attempts, dl_caller, worker, progress, cancel, committing,
+                   had_live, saved_live, had_prev, displaced, rollback_attempted,
+                   install_failed, reported_success>>
+
 ParentExited ==
     /\ phase = "wait_parent"
-    /\ parent_wait = "waiting"
+    /\ parent_wait \in {"waiting", "legacy"}
     /\ parent_wait' = "exited"
     /\ phase' = "acquire_lock"
     /\ UNCHANGED <<
@@ -159,7 +170,7 @@ ParentExited ==
 \* wait_process_exit -> Ok(false) -> may_check_single_instance -> Ok(false) -> "이미 실행 중입니다"
 ParentWaitTimeout ==
     /\ phase = "wait_parent"
-    /\ parent_wait = "waiting"
+    /\ parent_wait \in {"waiting", "legacy"}
     /\ parent_wait' = "timeout"
     /\ phase' = "already_running"
     /\ UNCHANGED <<
@@ -172,7 +183,7 @@ ParentWaitTimeout ==
 \* wait_process_exit -> Err(_) -> may_check_single_instance -> Err(PublicStartupError)
 ParentWaitError ==
     /\ phase = "wait_parent"
-    /\ parent_wait = "waiting"
+    /\ parent_wait \in {"waiting", "legacy"}
     /\ parent_wait' = "error"
     /\ phase' = "startup_error"
     /\ UNCHANGED <<
@@ -246,6 +257,13 @@ SwapAppOk ==
     /\ phase' = "handed_off"
     /\ UNCHANGED AppUnchanged
 
+\* A valid marker for the same or an older version is cleaned up without a handoff.
+DiscardOldApp ==
+    /\ phase = "check_app" /\ app.staged
+    /\ app' = [app EXCEPT !.staged = FALSE]
+    /\ phase' = "check_staged"
+    /\ UNCHANGED AppUnchanged
+
 \* 결과는 실패한 단계와 되돌리기 결과로 나뉜다. 어느 경우든 이번 실행에서는 앱을 다시 받지 않는다.
 SwapAppFails ==
     /\ phase = "check_app"
@@ -272,6 +290,15 @@ SkipStaged ==
         install_failed, reported_success
        >>
 
+\* A retry screen can be closed before StagedPack::activate claims its token.
+CancelBeforeStaged ==
+    /\ phase = "check_staged" /\ ~committing /\ ~cancel
+    /\ cancel' = TRUE /\ phase' = "cancelled_exit"
+    /\ UNCHANGED <<app, restart_kind, parent_wait, lock_held, live, prev,
+                   downloaded_flag, download_attempts, dl_caller, worker, progress,
+                   committing, had_live, saved_live, had_prev, displaced,
+                   rollback_attempted, install_failed, reported_success>>
+
 \* 이미 받은 팩은 다운로드 횟수를 늘리지 않고 같은 교체 절차로 들어간다.
 ApplyStaged ==
     /\ phase = "check_staged"
@@ -292,7 +319,7 @@ ApplyStaged ==
 \* 실패하면 원래 팩으로 시작을 계속한다. 성공한 경우에는 새로 내려받지 않는다.
 FinishStaged ==
     /\ phase = "dl_install"
-    /\ dl_caller = "staged"
+    /\ dl_caller = "staged" /\ progress = "closed"
     /\ worker \in {"done_ok", "done_failed"}
     /\ phase' = "check_ensure"
     /\ downloaded_flag' = (worker = "done_ok")
@@ -349,10 +376,16 @@ EnsureKeepExistingNoDownload ==
         rollback_attempted, install_failed, reported_success
        >>
 
+\* user_pack checks for a loadable backup before fetching a first manifest.
+BackupUnavailable ==
+    /\ phase = "check_ensure" /\ live = "missing" /\ prev \in {"missing", "damaged"}
+    /\ phase' = "check_manifest"
+    /\ UNCHANGED <<app, AppUnchanged>>
+
 \* First install (no live, no loadable backup) and manifest fetch fails
 \* (NeedsNewerApp ends here only when this run cannot update the app)
 EnsureManifestFailNoPack ==
-    /\ phase = "check_ensure"
+    /\ phase = "check_manifest"
     /\ live = "missing"
     /\ prev \in {"missing", "damaged"}
     /\ restart_kind' = "none"
@@ -366,7 +399,7 @@ EnsureManifestFailNoPack ==
 
 \* first_install downloads. An existing pack is never replaced here; updates are staged in the background.
 EnsureStartDownload ==
-    /\ phase = "check_ensure"
+    /\ phase = "check_manifest"
     /\ live = "missing"
     /\ prev \in {"missing", "damaged"}
     /\ download_attempts < 2
@@ -377,7 +410,7 @@ EnsureStartDownload ==
     /\ worker' = "downloading"
     /\ progress' = "open"
     /\ cancel' = FALSE
-    /\ committing' = FALSE
+    /\ committing' = committing
     /\ had_live' = (live /= "missing")
     /\ saved_live' = live
     /\ had_prev' = (prev /= "missing")
@@ -403,6 +436,26 @@ UserCancelProgress ==
         install_failed, reported_success
        >>
 
+\* The abort signal can win after request_cancel returns false. The UI waits for
+\* the worker. Observe a close racing displacement immediately after the rename.
+CloseDuringCommit ==
+    /\ phase \in {"dl_install", "app_update"} /\ committing /\ ~cancel
+    /\ worker # "swapping" /\ progress \in {"open", "closed"}
+    /\ progress' = "closing"
+    /\ UNCHANGED <<app, phase, restart_kind, parent_wait, lock_held, live, prev,
+                   downloaded_flag, download_attempts, dl_caller, worker, cancel,
+                   committing, had_live, saved_live, had_prev, displaced,
+                   rollback_attempted, install_failed, reported_success>>
+
+JoinAfterClose ==
+    /\ phase = "dl_install" /\ progress = "closing"
+    /\ worker \in {"done_ok", "done_failed", "done_cancelled"}
+    /\ phase' = "cancelled_exit" /\ worker' = "idle" /\ dl_caller' = "none"
+    /\ UNCHANGED <<app, restart_kind, parent_wait, lock_held, live, prev,
+                   downloaded_flag, download_attempts, progress, cancel, committing,
+                   had_live, saved_live, had_prev, displaced, rollback_attempted,
+                   install_failed, reported_success>>
+
 \* 설치 결과를 확정하면 이후의 창 닫기는 설치를 되돌리지 않고 시작만 중단한다.
 ProgressWindowClosesOnDone ==
     /\ phase = "dl_install"
@@ -420,8 +473,7 @@ ProgressWindowClosesOnDone ==
 DownloadAborted ==
     /\ phase = "dl_install"
     /\ worker = "downloading"
-    /\ cancel
-    /\ progress = "closed"
+    /\ ((cancel /\ progress = "closed") \/ progress = "closing")
     /\ worker' = "done_cancelled"
     /\ UNCHANGED <<
         app, phase, restart_kind, parent_wait, lock_held, live, prev,
@@ -733,7 +785,7 @@ RepairStartDownload ==
     /\ worker' = "downloading"
     /\ progress' = "open"
     /\ cancel' = FALSE
-    /\ committing' = FALSE
+    /\ committing' = committing
     /\ had_live' = (live /= "missing")
     /\ saved_live' = live
     /\ had_prev' = (prev /= "missing")
@@ -777,7 +829,7 @@ RepairBudgetExhausted ==
 \* 목록, 현재 팩 또는 복구할 백업이 새 앱을 요구한다. 새 형식의 백업은 blocked에 포함한다.
 StartAppUpdate ==
     /\ app.source
-    /\ \/ (phase = "check_ensure" /\ live = "missing" /\ prev \in {"missing", "damaged"})
+    /\ \/ (phase = "check_manifest" /\ live = "missing" /\ prev \in {"missing", "damaged"})
        \/ (phase = "check_ensure" /\ live = "blocked")
        \/ (phase = "check_ensure" /\ live = "missing" /\ prev = "blocked")
        \/ (phase = "load_pack" /\ live = "damaged" /\ prev = "blocked")
@@ -793,9 +845,9 @@ StartAppUpdate ==
         reported_success
        >>
 
-\* 앱을 받는 동안에는 교체를 시작하지 않으므로 닫기가 언제나 취소를 얻는다.
+\* 팩 교체를 시작한 적이 없을 때에만 같은 작업의 취소 토큰을 획득한다.
 CancelAppUpdate ==
-    /\ phase = "app_update"
+    /\ phase = "app_update" /\ ~committing
     /\ progress = "open"
     /\ progress' = "closed"
     /\ cancel' = TRUE
@@ -818,7 +870,7 @@ AppUpdateReady ==
     /\ phase = "app_update"
     /\ app.staged /\ ~cancel
     /\ phase' = "app_restart"
-    /\ progress' = "closed"
+    /\ progress' = IF progress = "closing" THEN "close_queued" ELSE "closed"
     /\ UNCHANGED <<
         app, restart_kind, parent_wait, lock_held, live, prev, downloaded_flag,
         download_attempts, dl_caller, worker, cancel, committing, had_live,
@@ -828,7 +880,7 @@ AppUpdateReady ==
 
 AppUpdateCancelled ==
     /\ phase = "app_update"
-    /\ cancel
+    /\ (cancel \/ (progress = "closing" /\ ~app.staged))
     /\ app' = [app EXCEPT !.staged = FALSE]
     /\ phase' = "cancelled_exit"
     /\ UNCHANGED AppUnchanged
@@ -836,7 +888,7 @@ AppUpdateCancelled ==
 \* 받지 못했거나 더 새 앱이 없으면 원래 팩 오류를 보인다.
 AppUpdateFails ==
     /\ phase = "app_update"
-    /\ ~app.staged /\ ~cancel
+    /\ ~app.staged /\ ~cancel /\ progress # "closing"
     /\ phase' = "pack_failed"
     /\ progress' = "closed"
     /\ UNCHANGED <<
@@ -853,11 +905,17 @@ RestartIntoNewApp ==
     /\ phase' \in {"handed_off", "pack_failed"}
     /\ UNCHANGED <<app, AppUnchanged>>
 
+\* A retry can select a different game before touching its pack directory.
+RestartForGame ==
+    /\ phase = "game_restart" /\ progress # "close_queued"
+    /\ phase' \in {"game_switched", "pack_failed"}
+    /\ UNCHANGED <<app, AppUnchanged>>
+
 \* --- Failure screen (pack_startup.rs prepare) ---
 
 \* 실패 화면의 재시도, 또는 팩·세션 준비 결과와 같은 차례에 닫기가 대기한다.
 QueueClose ==
-    /\ phase \in {"pack_failed", "launch_gpui", "app_restart"}
+    /\ phase \in {"pack_failed", "launch_gpui", "app_restart", "game_restart"}
     /\ progress = "closed"
     /\ progress' = "close_queued"
     /\ UNCHANGED <<
@@ -871,7 +929,7 @@ QueueClose ==
 RetryPack ==
     /\ phase = "pack_failed"
     /\ progress /= "close_queued"
-    /\ phase' = "check_staged"
+    /\ phase' \in {"check_staged", "game_restart"}
     /\ downloaded_flag' = FALSE
     /\ download_attempts' = 0
     /\ cancel' = FALSE
@@ -885,7 +943,7 @@ RetryPack ==
 
 QuitStartup ==
     /\ \/ phase = "pack_failed"
-       \/ (phase \in {"launch_gpui", "app_restart"} /\ progress = "close_queued")
+       \/ (phase \in {"launch_gpui", "app_restart", "game_restart"} /\ progress = "close_queued")
     /\ phase' = "cancelled_exit"
     /\ UNCHANGED <<
         app, restart_kind, parent_wait, lock_held, live, prev, downloaded_flag,
@@ -921,14 +979,16 @@ LaunchGpuiError ==
        >>
 
 \* Valid terminal states stutter so TLC deadlock checking only flags stuck intermediate states
+Finished == phase \in {"running", "handed_off", "game_switched", "already_running", "cancelled_exit", "startup_error"}
 StartupDone ==
-    /\ phase \in {"running", "handed_off", "already_running", "cancelled_exit", "startup_error"}
+    /\ Finished
     /\ UNCHANGED vars
 
 Next ==
     \/ StartCold
     \/ StartRestartSettings
     \/ StartRestartSwitch
+    \/ ParentReused
     \/ ParentExited
     \/ ParentWaitTimeout
     \/ ParentWaitError
@@ -936,17 +996,22 @@ Next ==
     \/ AcquireLockBusy
     \/ AcquireLockError
     \/ SkipApp
+    \/ DiscardOldApp
     \/ SwapAppOk
     \/ SwapAppFails
     \/ SkipStaged
+    \/ CancelBeforeStaged
     \/ ApplyStaged
     \/ FinishStaged
     \/ EnsureBackupRestoreOk
     \/ EnsureBackupRestoreFail
     \/ EnsureKeepExistingNoDownload
     \/ EnsureManifestFailNoPack
+    \/ BackupUnavailable
     \/ EnsureStartDownload
     \/ UserCancelProgress
+    \/ CloseDuringCommit
+    \/ JoinAfterClose
     \/ ProgressWindowClosesOnDone
     \/ DownloadAborted
     \/ DownloadFails
@@ -976,6 +1041,7 @@ Next ==
     \/ AppUpdateCancelled
     \/ AppUpdateFails
     \/ RestartIntoNewApp
+    \/ RestartForGame
     \/ RetryPack
     \/ QueueClose
     \/ QuitStartup
@@ -1072,10 +1138,57 @@ NoAppDownloadAfterFailedSwap ==
 
 \* 8. 시작 창의 닫기를 받은 뒤에는 새 앱을 띄우지 않는다.
 ClosedStartupNeverRestarts ==
-    phase = "handed_off" => (~cancel /\ progress /= "close_queued")
+    phase \in {"handed_off", "game_switched"} => (~cancel /\ progress /= "close_queued")
 
 \* 9. 받는 중에 취소한 앱은 다음 시작 때 적용되지 않는다.
 CancelledAppUpdateLeavesNoStage ==
     [][(phase = "app_update" /\ phase' = "cancelled_exit") => ~app'.staged]_vars
 
+CancelledStageKeepsFiles ==
+    [][CancelBeforeStaged =>
+        (cancel' /\ ~committing' /\ UNCHANGED <<live, prev, app>>)]_vars
+
+StagedBackupUntilReload ==
+    [][(dl_caller = "staged" /\ worker = "done_ok" /\ phase' = "check_ensure") =>
+        (prev' = prev /\ live' = live /\ downloaded_flag')]_vars
+
+ParentWaitRespectsIdentity ==
+    [][(phase = "wait_parent" /\ parent_wait = "reused") =>
+        (phase' = "acquire_lock" /\ parent_wait' = "exited" /\ ~lock_held')]_vars
+
+CommitIsSticky ==
+    [][(committing /\ ~RetryPack) => committing']_vars
+
+CloseWaitsForWorker ==
+    [][(phase = "dl_install" /\ progress = "closing") =>
+        /\ progress' = "closing" /\ committing' /\ ~cancel'
+        /\ (phase' = "dl_install" \/
+            (phase' = "cancelled_exit" /\ worker' = "idle" /\
+             worker \in {"done_ok", "done_failed", "done_cancelled"}))]_vars
+
+OlderAppLeavesExeIntact ==
+    [][DiscardOldApp =>
+        (~app'.staged /\ app'.source /\ app'.exe = app.exe /\ app'.old = app.old)]_vars
+
+RetryStartsFresh ==
+    [][RetryPack =>
+        /\ ~committing' /\ ~cancel' /\ ~downloaded_flag' /\ download_attempts' = 0
+        /\ progress' = "closed" /\ worker' = "idle"
+        /\ UNCHANGED <<live, prev, app>>]_vars
+
+GameSwitchSkipsPack ==
+    phase \in {"game_restart", "game_switched"} =>
+        (download_attempts = 0 /\ ~committing /\ worker = "idle" /\ dl_caller = "none")
+
+BackupBeforeDownload ==
+    [][(phase = "check_ensure" /\ live = "missing" /\ prev = "valid") =>
+       ((phase' = "pack_failed" /\ prev' = prev) \/
+        (phase' = "check_ensure" /\ live' = "valid" /\ prev' = "missing" /\ committing'))]_vars
+
+\* The user can stay at the failure screen indefinitely. Every individual attempt
+\* returns to a choice or a terminal state if enabled internal work progresses.
+AtRest == Finished \/ phase = "pack_failed"
+AttemptProgress == WF_vars(Next) => (~AtRest ~> AtRest)
+CloseProgress ==
+    WF_vars(Next) => ((cancel \/ progress \in {"closing", "close_queued"}) ~> (phase = "cancelled_exit"))
 ====

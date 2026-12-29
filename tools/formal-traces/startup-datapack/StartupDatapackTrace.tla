@@ -5,9 +5,12 @@ EXTENDS StartupDatapack, RustEvents
 Environment(e) ==
     CASE phase = "init" -> StartCold
       [] phase = "check_app" -> SkipApp
-      [] phase = "check_staged" -> IF e.op = "Activate" THEN ApplyStaged ELSE SkipStaged
-      [] phase = "check_ensure" /\ e.op # "Restore" -> EnsureStartDownload
-      [] phase = "pack_failed" -> RetryPack
+      [] phase = "check_staged" /\ e.op # "CancelActivation" ->
+           IF e.op = "Activate" THEN ApplyStaged ELSE SkipStaged
+      [] phase = "check_ensure" /\ e.op = "Restore" -> EnsureKeepExistingNoDownload
+      [] phase = "check_ensure" -> BackupUnavailable
+      [] phase = "check_manifest" -> EnsureStartDownload
+      [] phase = "pack_failed" -> RetryPack /\ phase' = "check_staged"  \* fixture keeps Game::Poe1
       [] worker = "downloading" -> DownloadSucceeds
       [] worker = "staging" /\ e.op = "Install" /\ ~cancel -> BeginCommit
       [] worker = "swapping" -> ParkDamagedBackup \/ DisplaceLiveOk
@@ -18,15 +21,22 @@ Observe(e) ==
     CASE e.op = "Inspect" ->
            /\ AcquireLockOk /\ app'.source /\ app'.old = "none"
            /\ e.after = <<live', prev', app'.staged>>
-      [] e.op = "SwapApp" ->
-           /\ IF e.arg THEN SwapAppOk ELSE SwapAppFails
+      [] e.op \in {"SwapApp", "DiscardOldApp"} ->
+           /\ IF e.op = "DiscardOldApp" THEN DiscardOldApp
+              ELSE IF e.arg THEN SwapAppOk ELSE SwapAppFails
            /\ e.after = <<app'.exe, app'.old = "current", app'.exe = "new", app'.staged>>
       [] e.op = "Activate" ->
            /\ CommitSwapOk
            /\ e.after = <<worker' = "done_ok", committing', live', prev',
                           IF displaced = "in_prev" THEN "live" ELSE "backup">>
+      [] e.op = "CancelActivation" ->
+           /\ CancelBeforeStaged
+           /\ e.after = <<cancel' # cancel, cancel', committing', live', prev'>>
+      [] e.op = "CloseDuringCommit" ->
+           /\ CloseDuringCommit
+           /\ e.after = <<cancel' # cancel, cancel', committing'>>
       [] e.op = "Restore" ->
-           /\ EnsureBackupRestoreOk
+           /\ (EnsureBackupRestoreOk \/ RepairFromBackupOk \/ BackupUnavailable)
            /\ e.after = <<live' = "valid", committing', live', prev'>>
       [] e.op = "Cancel" ->
            /\ worker = "staging" /\ UserCancelProgress
