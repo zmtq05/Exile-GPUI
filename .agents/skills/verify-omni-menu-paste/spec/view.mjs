@@ -14,7 +14,8 @@ export const state = ({m, fg, live, fault}) => {
   if (m.calibration) return "보정 화면 캡처 중";
   if (m.join !== "idle") {
     if (m.copy === "empty" && m.cap === "none") return "화면 캡처 대기";
-    if (m.copy === "none" && m.cap === "screen") return "아이템 복사 대기";
+    if (m.copy === "none" && m.cap !== "none") return "아이템 복사 대기";
+    if (m.copy === "gem" || (m.copy === "empty" && m.cap !== "none")) return "누르기 시간 판정 대기";
     return "아이템 복사 및 화면 캡처 중";
   }
   return "만능 키 입력 대기";
@@ -25,6 +26,11 @@ const labels = {
   CopyItem: "아이템 복사 성공",
   CopyEmpty: "아이템을 읽지 못함",
   CaptureScreen: "화면 캡처 완료",
+  CaptureSingle: "검색 결과 한 건 감지",
+  CopyService: "복사 결과 처리",
+  Completion: "화면 또는 누름 판정 수신",
+  StaleReply: "이전 요청이나 중복 응답 무시",
+  RejectedPick: "유효하지 않은 선택 무시",
   OtherCopy: "복사 결과 처리",
   CaptureDirect: "패시브 트리, 배신, 룬형성 화면 감지",
   CaptureError: "화면 캡처 실패",
@@ -48,6 +54,10 @@ const labels = {
   ReloadSearch: "검색 목록 다시 읽음",
   MapLinks: "맵 정보에서 링크 열기",
   RecallMap: "맵 정보 다시 보기 키 누름",
+  FailedRecall: "맵 정보 열기 실패",
+  MapWithoutLinks: "링크를 열지 않고 맵 정보 닫기",
+  StaleLinks: "이전 맵 정보의 요청 무시",
+  LongEscapeKey: "길게 누른 ESC 전달 전에 창 재확인",
   HoldMap: "키를 누르는 동안 맵 정보 보기",
   ReleaseHoldMap: "키를 떼어 맵 정보 닫기",
   PlaceMap: "맵 정보 배치 완료",
