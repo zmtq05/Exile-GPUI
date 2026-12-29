@@ -12,7 +12,7 @@ use exile_core::search_strings::{
 use regex::Regex;
 use std::path::Path;
 
-fn draft(body: EntryBody) -> SearchStrings {
+pub(super) fn draft(body: EntryBody) -> SearchStrings {
     SearchStrings {
         lists: vec![List {
             id: "vendor".into(),
@@ -27,7 +27,7 @@ fn draft(body: EntryBody) -> SearchStrings {
     }
 }
 
-fn round_trip(search: &SearchStrings, valid: bool) {
+pub(super) fn round_trip(search: &SearchStrings, valid: bool) {
     assert_eq!(search.issues(None).iter().all(|i| i.warning), valid);
     let text = search.to_toml();
     let parsed = SearchStrings::parse(Path::new("search.toml"), &text);
@@ -66,7 +66,7 @@ fn search_toml_preserves_escapes_line_breaks_and_conditions() {
     );
 }
 
-fn rendering(text: &str) -> Result<String, TooLong> {
+pub(super) fn rendering(text: &str) -> Result<String, TooLong> {
     let chars = text.chars().count();
     if chars <= MAX_STRING_CHARS {
         Ok(text.into())

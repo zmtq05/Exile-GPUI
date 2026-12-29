@@ -114,7 +114,7 @@ fn decimal_precision_beyond_the_last_possible_binary_fraction_is_redundant() {
     }
 }
 
-fn characters(text: &ColoredText) -> Vec<(char, Option<u32>)> {
+pub(super) fn characters(text: &ColoredText) -> Vec<(char, Option<u32>)> {
     text.runs()
         .flat_map(|(s, color)| s.chars().map(move |c| (c, color)))
         .collect()
