@@ -105,6 +105,10 @@ class EssenceTests(unittest.TestCase):
             path = Path(temp)
             (path / "Korean").mkdir()
             en, ko, mods, classes = fixture()
+            mods["domain"] = mods.pop("dmg")
+            ko["first"]["mods"]["Bow"] = "domain"
+            for row in mods.values():
+                row.update(domain="item", spawn_weights=[{"tag": "default", "weight": 0}])
             for name, data in [("essences", en), ("Korean/essences", ko),
                                ("Korean/mods", mods), ("Korean/item_classes", classes)]:
                 (path / (name + ".json")).write_text(json.dumps(data), encoding="utf-8-sig")

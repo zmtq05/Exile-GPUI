@@ -157,9 +157,16 @@ def build_lines(english, korean, mods, classes):
     return lines
 
 
-def load_table(path):
+def keep_mod_text(row):
+    # Drop weights, tags and stats as each mod is decoded. The outer object maps IDs to records.
+    if isinstance(row.get("domain"), str):
+        return {"text": row.get("text")}
+    return row
+
+
+def load_table(path, *, object_hook=None):
     try:
-        table = json.loads(path.read_text(encoding="utf-8-sig"))
+        table = json.loads(path.read_bytes().decode("utf-8-sig"), object_hook=object_hook)
     except (OSError, ValueError, RecursionError) as error:
         raise ValueError(f"{path}: {error}") from error
     if not isinstance(table, dict):
@@ -174,7 +181,8 @@ def main():
     try:
         lines = build_lines(
             load_table(data / "essences.json"), load_table(data / "Korean/essences.json"),
-            load_table(data / "Korean/mods.json"), load_table(data / "Korean/item_classes.json"),
+            load_table(data / "Korean/mods.json", object_hook=keep_mod_text),
+            load_table(data / "Korean/item_classes.json"),
         )
         commit = subprocess.run(
             ["git", "-C", str(data), "log", "-1", "--format=%h (%cs)"],
