@@ -1,55 +1,78 @@
 ---
 name: lab-and-notices
-description: "TLC for Lab import tokens and snapshots, room tracking, NoticeQueue reconciliation and watcher/calibration template reloads."
+description: "TLC for staged Lab imports, room tracking, guide copy notices and hash checks, directory errors, search saves and template reloads."
 ---
 
-# Lab, Notices, and Template Reloads
+# 미궁 가져오기, 가이드 사본, 검색어와 템플릿 검증
 
-Source baseline `f0343fa2`. Recheck the source-to-model mapping before advancing it.
+Source baseline `b8c3b2ae`. 기준 커밋을 바꾸기 전에 `.github/scripts/formal_coverage.toml`의 `[lab-and-notices]` 경로와 아래 전이를 대조한다.
 
-알림의 수명 막대를 없애도 처음 표시한 시점과 만료 기한은 같다. 가이드 복사 알림 조정과 템플릿 교체 순서도 유지한다. 알림 모양과 프레임 수는 Rust에서 검사한다.
+## 코드와 모델의 대응
 
-## Coverage
+경로는 `crates/app/src/` 기준이다. 코어 경로는 `crates/core/src/`로 표시했다.
 
-| Area | Source and model boundary |
-| --- | --- |
-| XB-15 Lab import | `crates/app/src/app/lab_import.rs` (`ImportJob::watch`, `inspect_clipboard`, `LabFiles::lock_for_import`, `publish_image`, `read_snapshot`). The worker observes the game lose foreground, reads a new clipboard sequence, checks the import token under the disk lock, publishes, and sends a result. If the game returns to the foreground before an image is published, it sends `ReturnedWithoutImage` and stops. |
-| XB-15 coordinator and view | `crates/app/src/app/coordinator/lab.rs` (`cancel_import`, `disconnect`, `reset_location`, `lab_loaded`, `import_update`, `on_log`, `sync_lab`), `crates/core/src/lab.rs` (`Tracker::start`, `on_area`, `on_entered`), and `crates/app/src/ui/lab.rs` (`LabWindow::sync`). Publication and coordinator acceptance have independent token checks. `ReturnedWithoutImage` passes the same acceptance check, releases the token, keeps the assets, and pushes the warning. Resuming the log (`sync_log_pause` in `coordinator/tray.rs`) or disconnecting without an import calls `reset_location`, which drops the area and the tracker but keeps the assets and a running import. The window stamp belongs to `LabWindow` and combines the coordinator revision and UTC day. |
-| XB-16 copy choices | `crates/app/src/ui/toast.rs` (`NoticeQueue::choose`, `reconcile_copies`), `crates/app/src/app/coordinator/menu/mod.rs` (`NoticeChoice`, `CopyNotices`), and `crates/app/src/app/pumps.rs` (`copy_notice_pump`). |
-| XB-18 file reloads | `crates/app/src/watch.rs` (`Debounce::touch`, `due`, `reload`), `crates/app/src/app/pumps.rs` (`watch_pump`, `publish_search_reload`), `crates/app/src/omni/search.rs` (`TemplateStore::save`, `reload_templates`, `read_locked`, `TemplateRevision::apply`), and the result handlers in coordinator `menu/mod.rs` and `menu/search.rs`. Attachment reload shares the same store and application guard. |
+| 범위 | 코드 | 모델이 검사하는 동작 |
+| --- | --- | --- |
+| XB-15 클립보드 | `app/lab_import.rs`의 `ImportJob::watch`, `inspect_clipboard`, `read_compass` | `ObserveAway` 이후 새 그림을 메모리에 둔다. 게임 복귀 시 마지막 읽기와 재시도를 거친다. `FailCompass`는 다운로드 실패와 잘못된 JSON을 구분한다. |
+| XB-15 저장 | 같은 파일의 `save`, `LabFiles::lock_for_import`, `publish`, `read_snapshot` | `DecideImage`의 명시적 승인 또는 유효한 추적 자료가 있어야 저장한다. `LockForImport`가 토큰을 확인한 뒤 같은 잠금 안에서 파일을 교체하고 `Saved`를 보낸다. |
+| XB-15 표시와 위치 | `app/coordinator/lab.rs`의 `import_update`, `decide_image`, `disconnect`, `reset_location`, `sync_lab`, `lab_loaded`, `on_log`와 `ui/lab.rs`의 `Snapshot::pending`, `LabWindow::sync` | `ApplyPending`은 기존 자료를 유지하고 방 표시가 없는 미리보기를 연다. `ApplyImport`가 저장 결과를 반영하고 `ApplyFinished`가 토큰을 해제한다. |
+| C5 로그 공백 | `app/coordinator/settings_apply.rs`의 `apply_log_path`, `tray.rs`의 `sync_log_pause`, `attachment.rs`의 `start_log_reader`, `session/guide.rs`의 `area_for_layout`, `crates/core/src/lab.rs`의 `Tracker` | 연결 중 Client.txt 경로가 바뀌거나 로그를 재개하거나 가져오기 없이 연결이 끊기면 `ResetLocation`이 지역, 이름, 추적기를 비운다. 같은 경로를 다시 적용할 때 위치가 유지되는지는 Rust 테스트 `lab_location_follows_log_path`만 확인한다. `pathChanged`는 `view.mjs`의 표시용 값이며 두 값 모두 위치를 초기화한다. |
+| XB-16 알림 | `ui/toast.rs`의 `NoticeQueue::choose`, `reconcile_copies`, `app/coordinator/menu/mod.rs`의 `NoticeChoice`, `CopyNotices`, `app/pumps.rs`의 `copy_notice_pump` | `ChooseCopy` 이후 결과를 받을 때까지 선택지를 숨긴다. 성공과 실패 모두 대기를 끝낸다. |
+| XB-16 파일 | `app/pumps.rs`의 `stale_notices`, `apply_notice_action`, `crates/core/src/guide/sources.rs`의 `stale_copies`, `reset_act_if_matches`, `reset_act_impl`, `resolve_all`, `collect_act_files`, `load_guide` | `CheckCopy`는 알림의 SHA-256과 잠금 안에서 다시 읽은 값을 비교한다. 일치하면 백업 후 메타데이터를 지운다. `ScanGuide`는 폴더와 항목의 `NotFound`만 건너뛴다. |
+| XB-18 검색 | `watch.rs`의 `reload`, `app/pumps.rs`의 `watch_pump`, `publish_search_reload`, `apply_search_reload`, `app/coordinator/menu/mod.rs`와 `menu/search.rs`의 `reload_search` | 읽기 직전에 찍은 `read_at`을 전달한다. `ui/settings_window/persistence.rs`에서 저장한 `saved_at`은 `app/coordinator/mod.rs`를 거쳐 `SearchSaved`로 전달된다. `ReceiveSearch`는 이미 처리한 저장보다 이른 읽기만 버린다. |
+| XB-18 템플릿 | `watch.rs`의 `Debounce`, `omni/search.rs`의 `TemplateStore::save`, `reload_templates`, `read_locked`, `TemplateRevision::apply` | 성공한 검색 읽기를 먼저 보내고 템플릿을 읽는다. 교정 저장과 읽기는 잠금 순서로 버전을 받는다. 연결 시에도 같은 적용 규칙을 쓴다. |
 
-## Checks
+## 검사 항목
 
-- `PublishWasAuthorized` and `OnlyCurrentImportApplies` check the recorded `badPublish` and `badApply` flags for publication without lock-time authorization and application after ownership is lost. A worker authorized before cancellation can publish under the held lock. `FinishedImportReleasesToken` checks that an import that has ended holds no token, whether it ended by completion, cancellation, an empty return, or the time limit. `CompassResultHasPublishedPair` catches success reported without a complete pair on disk. `ReloadInstallsDiskSnapshot` checks that an accepted reload installs the disk snapshot, which may be empty, image-only, or a complete pair.
-- `TrackerMatchesCompass` checks that a tracker has a compass pair, a nonzero current room belongs to the visit set, and a name wait belongs to a generated room with a tracker and no entry yet. `TrackerAwaitsNameForGeneratedRoom` catches a missing wait for a tracked generated room. `TrackedRoomMatchesEntry` catches a missing current room after matching entry or a premature visit in the one-room scenario. `NoRoomBeforeGeneratedArea` checks that no room is marked after a log gap until the next generated area. `CurrentStampMatchesSnapshot` compares image presence and the current-room marker when the stamp is current.
-- `CopyWaitHasWork` and `ChoiceHiddenWhileWaiting` check that a registered wait has pending work and hides the choice. `PendingCopyRequiresAwaitingResult` catches pending work without a registered wait. `StableFileNoticePublishedOnce` bounds the recorded publication count for one unchanged plain notice key to at most one.
-- `SearchReloadWaitsForQuiet` checks the recorded `early` flag for dispatch before the latest touch has settled. `CompletedWatcherReadHasRevision` catches completed watcher reads with a zero revision. `TemplateSnapshotMatchesReadOrder` compares the snapshot to calibration save order for nonzero read revisions. `NewestDeliveredTemplatesStayApplied` checks that the cache represents the greatest delivered revision even if the older result arrives last.
+- `StagedFilesStayLive`와 `ImportTransitions`는 기존 파일과 미리보기, 실패 사유, 복귀 시 재시도, 만료 후 전이, 저장 결과를 확인한다. 10분은 폴링에만 적용한다. 그림이 있으면 만료 시 `Pending`으로 간다. 확인은 시간 제한 없이 기다린다.
+- `PublishWasAuthorized`와 `OnlyCurrentImportApplies`는 잠금 획득 시점과 결과·버튼 처리 시점의 토큰을 각각 확인한다. 잠금 획득 후 취소해도 쓰기는 끝날 수 있다. `FinishedImportReleasesToken`, `CompassResultHasPublishedPair`, `ReloadInstallsDiskSnapshot`은 종료 시 토큰, 성공한 파일 쌍, 다시 읽은 자료를 확인한다.
+- `LocationResetKeepsImport`는 위치를 지울 때 자료와 진행 중인 가져오기를 유지하는지 검사한다. `TrackerMatchesCompass`, `TrackerAwaitsNameForGeneratedRoom`, `TrackedRoomMatchesEntry`, `NoRoomBeforeGeneratedArea`는 방 생성과 이름 수신 순서, 방문 기록을 검사한다. `CurrentStampMatchesSnapshot`은 버전과 UTC 날짜가 같을 때 그림, 미리보기, 현재 방 표시를 비교한다.
+- `CopyWaitHasWork`, `ChoiceHiddenWhileWaiting`, `PendingCopyRequiresAwaitingResult`, `StableFileNoticePublishedOnce`는 대기와 작업의 대응, 선택지 숨김, 같은 일반 알림의 중복 방지를 검사한다. `CopyRequiresMatchingDigest`는 해시 불일치와 읽기 실패 시 백업 및 메타데이터 삭제를 금지한다. `ScanReportsIoErrors`는 다른 탐색 오류가 `ReadBlocked`로 전달되는지 검사한다.
+- `SearchDelivery`는 오래된 성공과 실패를 무시하고 같은 시각의 결과는 처리하는지 확인한다. 정상 상태에서 같은 내용은 알림을 생략한다. 실패 후 같은 내용이 복원되면 실패 표시를 지우고 갱신 알림을 낸다.
+- `SearchReloadWaitsForQuiet`, `CompletedWatcherReadHasRevision`, `TemplateSnapshotMatchesReadOrder`, `NewestDeliveredTemplatesStayApplied`는 마지막 변경 후 대기 시간, 읽기 버전과 내용, 전달된 최고 버전의 적용을 검사한다.
 
-The model leaves omissions in the publication counter and the three violation flags unchecked.
+## 실행
 
-## Run and interpret
-
-Use /statechart on `spec/LabAndNotices.tla` with `spec/view.mjs` and a fresh scratch destination outside the repository. For a direct check from the repo root, set `TLA2TOOLS` to the jar and use TLC 2.19 (rev 5a47802) and Java 25. Run it from a copy, because this TLC cannot open an absolute `-config` path on Windows.
+저장소 루트에서 Java 25와 Git Bash로 실행한다. 스크립트가 TLC 2.19의 해시를 확인하고 임시 복사본에서 검사한다. 로컬 JAR은 `TLA2TOOLS`로 지정할 수 있다.
 
 ```powershell
-$labSpec = Resolve-Path .agents/skills/lab-and-notices/spec
-$labRun = Join-Path $env:TEMP ("lab-and-notices-" + [guid]::NewGuid())
-New-Item -ItemType Directory -Path $labRun | Out-Null
-Copy-Item "$labSpec/LabAndNotices.tla","$labSpec/LabAndNotices.cfg" $labRun
-Push-Location $labRun
-try {
-    java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -config LabAndNotices.cfg LabAndNotices.tla
-} finally {
-    Pop-Location
-}
+$env:PATH = "C:\Program Files\Git\usr\bin;C:\Program Files\Git\bin;" + $env:PATH
+& "C:\Program Files\Git\bin\bash.exe" tools/check-formal-models.sh lab-and-notices
+python -B .github/scripts/formal_coverage.py check
+pwsh -NoProfile -File tools/tests/check-docs.ps1
+node --check .agents/skills/lab-and-notices/spec/view.mjs
 ```
 
-**Copy completion loss is conditional.** With `AllowCopyLoss = TRUE` in a scratch config, a failed action enqueue or lost completion leaves `awaiting_copy_result` set. Reconciliation clears it only upon a matching completion, including when the file operation itself failed. Both production channels are unbounded. The source establishes the persistent queue state under the injected fault, with no normal-operation receiver-loss path demonstrated.
+`LabAndNotices.cfg`에서 122,738개 생성, 25,997개 고유 상태, 깊이 23, 대기열 0개를 확인했다. 반례가 나오면 해당 전이를 Rust 호출 순서와 대조한다. 코드가 달라지면 `/maintain-formal-verification-skill`로 다시 확인한다.
 
-Replay counterexamples against the cited source before changing the model. To test the guards in scratch, remove the token check in `LockForImport` or `ApplyImport`, or bypass the revision gate in `ApplyTemplate`. These must fail their corresponding invariants. Removing the token check in `ApplyReturn` violates `OnlyCurrentImportApplies`, and keeping the token there or in `FinishWatch` violates `FinishedImportReleasesToken`. In `ResetLocation`, keeping the tracker violates `TrackedRoomMatchesEntry`, keeping `entered` violates `NoRoomBeforeGeneratedArea`, and leaving `revision` unchanged violates `CurrentStampMatchesSnapshot`. The passing run reaches 389 distinct states at depth 21. Use /maintain-formal-verification-skill after changes to the covered paths.
+## 변이 검증
 
-## Bounds
+`spec/LabAndNotices.tla`와 `spec/LabAndNotices.cfg`를 임시 폴더에 복사한다. 행마다 원본에서 변이 하나만 적용한다. 복사본 폴더에서 다음 명령을 실행하고 검사 이름을 확인한 뒤 임시 복사본을 정리한다.
 
-Independent initial scenarios avoid a cross product of unrelated workflows. Lab uses one import token, a successful image write and optional valid compass write, one cancellation/reset and uncontested reload, one matching room name, one log gap after an area, and a fixed UTC day. `Session::area_for_layout` in `session/guide.rs` withholds the saved area while the log is paused and until the first area after a gap. The model takes that as given, and Rust tests in `session/follow_tests.rs` check it. Changing the log path does not call `reset_location`, so the tracker keeps its last room until the next area; the model does not cover this. The choice of a room after a trial when the position was lost needs several rooms and is checked by the Rust tests in `core/tests/core/lab.rs`. It samples the compass only after the image result is accepted. A Rust test in `coordinator/lab.rs`, not the model, checks the text of the empty-return warning and that it appears once. The model folds the `Finished` message that follows. After a compass that message releases the token, which the model does in `ApplyImport`, and after an empty return it finds no import. Replacement imports, failed or invalid compass messages, turning the feature off, manual room placement, other load races, disk I/O failures, name/seed ambiguity, and window-update failures are outside this bound. Copy models one act and one stable plain notice key while the guide stays on. Turning the guide off withdraws the copy notices and forgets the plain keys (`settings_apply.rs`, `apply_guide_switch`), so a later recheck can publish them again. This is outside the bound. Template reload models one successful watcher reload, up to two touches of the search file, and one successful calibration write. Guide reloads, including the wait for the import lock, filesystem notification delivery, parsing failures, multiple watcher generations, and external template writes are outside this bound.
+```powershell
+java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -config LabAndNotices.cfg LabAndNotices.tla
+```
 
-The chart omits internal clipboard/lock/message steps, reloads with no compass, and template clock/read/save details. The configuration checks the underlying states and transitions.
+| 변이 | 검출한 검사 |
+| --- | --- |
+| 그림을 읽자마자 디스크 교체, 실패 사유 누락, 확인 중 폴링 만료 허용 | `StagedFilesStayLive` |
+| 복귀 재시도 1회 축소, 만료 시 캡처한 그림 폐기 | `ImportTransitions` |
+| 오래된 버튼 허용, 저장 결과의 토큰 검사 제거 | `OnlyCurrentImportApplies` |
+| 잠금 시 토큰 검사 제거 | `PublishWasAuthorized` |
+| 경로 변경 때 생성 지역 유지 | `LocationResetKeepsImport` |
+| 변경되거나 읽지 못한 사본 백업 허용 | `CopyRequiresMatchingDigest` |
+| 폴더 오류 또는 항목 오류 무시 | `ScanReportsIoErrors` |
+| 시각 비교 제거, `<`를 `<=`로 변경, 오류 후 같은 내용의 복구 알림 생략 | `SearchDelivery` |
+| 템플릿 버전 검사 우회 | `NewestDeliveredTemplatesStayApplied` |
+| `AllowCopyLoss = TRUE`로 작업 또는 결과 유실 허용 | `CopyWaitHasWork` |
+
+작업 유실은 주입한 장애다. 실제 두 채널은 무제한이며 정상 동작에서 수신자가 사라지는 경로는 확인하지 못했다.
+
+## 검증 한계
+
+- `ReceiveSave`는 저장 시각보다 나중에 읽은 외부 검색어 목록을 먼저 반영했더라도 저장한 목록으로 덮어쓴다. `SearchDelivery`는 이 순서를 허용한다. 현재 `crates/app/src/app/coordinator/menu/mod.rs:253-256`도 `SearchSaved`를 받으면 시각을 비교하지 않고 저장한 목록을 적용한다.
+- 여섯 초기 상태가 빈 미궁, 기존 자료 쌍 교체, 알림 대기, 가이드 파일, 검색, 템플릿을 분리한다. `view.mjs`는 일부 내부 전이를 생략한다.
+- 미궁은 가져오기 1회, 그림 1장, 추적 자료 실패 최대 1회와 이후 성공, 복귀 시 최초 시도와 재시도 4회, 연결 해제와 경합 없는 재로드를 다룬다. 변경 없는 읽기와 `TooLarge`는 새 자료가 없는 경우로 합친다. 250ms 간격과 10분은 만료 사건으로 추상화한다. 응답을 보장하는 공정성 가정은 없다.
+- 저장 성공 경로에서 잠금 내부의 파일 교체를 한 단계로 본다. 동시 가져오기 교체, 저장 실패, 중간 종료와 백업 복구, HTTP 및 PNG 처리, 실제 알림 문구는 제외한다. 방 하나와 일치하는 이름, 로그 공백 1회, 고정 UTC 날짜를 쓴다. 공백 뒤 새 지역까지 `area_for_layout`이 비어 있다고 가정한다. 수동 배치, 여러 방의 이름·시드 충돌, 창 생성 실패는 제외한다.
+- 가이드는 활성 상태에서 막 하나와 일반 알림 키 하나를 다룬다. 사본 검증과 알림 대기는 별도 시나리오다. 잠금에 참여하지 않는 외부 편집기의 검사 후 쓰기, 직접 복원하는 `reset_act`, 백업 롤백, 여러 폴더의 우선순위, 가이드 비활성화와 재활성화는 제외한다.
+- 검색은 저장 1회, 감시 읽기 1회와 동일 내용 복구 1회로 한정한다. 템플릿은 150ms 단위로 파일 변경 최대 2회, 성공한 읽기와 교정 저장 각 1회를 다룬다. 실제 파일 알림 전달, 여러 감시 세대, 외부 템플릿 쓰기, 검색과 템플릿의 교차 경합은 제외한다. 위반 플래그와 알림 횟수 기록 자체의 누락은 검출하지 못한다.

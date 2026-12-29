@@ -8,117 +8,151 @@ vars == <<lab, copy, tpl>>
 \* Each initial state selects one scenario. Asset strings encode the
 \* coherent pair on disk or in memory: empty, image only, image + compass.
 Init ==
-    \E scenario \in {"lab", "copy", "template"}:
-        /\ lab = [run |-> scenario = "lab", phase |-> "idle",
+    \E scenario \in {"lab", "replace", "copy", "template", "search", "guide"}:
+      LET old == scenario = "replace"
+          initial == IF old THEN "old pair" ELSE "empty"
+      IN
+        /\ lab = [run |-> scenario \in {"lab", "replace"}, phase |-> "idle",
                    token |-> 0, away |-> FALSE, lastSequence |-> 0,
-                   hasImage |-> FALSE, authorized |-> FALSE,
-                   disk |-> "empty", assets |-> "empty", loaded |-> TRUE,
+                   hasImage |-> FALSE, valid |-> FALSE, confirmed |-> FALSE,
+                   retries |-> 4, failure |-> "none", reason |-> "none",
+                   preview |-> FALSE, uiPreview |-> FALSE, authorized |-> FALSE,
+                   initial |-> initial, disk |-> initial, assets |-> initial, loaded |-> TRUE,
                    badPublish |-> FALSE, badApply |-> FALSE,
-                   generated |-> FALSE, entered |-> FALSE, gap |-> FALSE,
+                   generated |-> FALSE, entered |-> FALSE, gap |-> FALSE, pathChanged |-> FALSE,
                    tracker |-> "none", current |-> 0, visits |-> {},
                    awaitingName |-> FALSE, revision |-> 0,
-                   stamp |-> <<0, 0>>, uiImage |-> FALSE, uiCurrent |-> 0]
+                   stamp |-> <<0, 0>>, uiImage |-> old, uiCurrent |-> 0]
         /\ copy = [run |-> scenario = "copy", stale |-> TRUE, visible |-> FALSE,
                     awaiting |-> FALSE, work |-> "none",
+                    guide |-> scenario = "guide", scan |-> "idle", resolution |-> "idle",
+                    digest |-> "unchecked", backup |-> FALSE, metadataRemoved |-> FALSE,
                     fileNotices |-> FALSE, plainPublications |-> 0]
-        /\ tpl = [run |-> scenario = "template", now |-> 0, deadline |-> 0,
+        /\ tpl = [run |-> scenario = "template", search |-> scenario = "search",
+                   readAt |-> 0, savedAt |-> 0, result |-> "none", strings |-> "original",
+                   recovered |-> FALSE, failed |-> FALSE, notices |-> 0, now |-> 0, deadline |-> 0,
                    lastTouch |-> 0, stage |-> "idle", revision |-> 0,
                    disk |-> 0, readRev |-> 0, readContent |-> 0, saveRev |-> 0,
                    readArrived |-> FALSE, saveArrived |-> FALSE,
                    applied |-> 0, cache |-> 0, early |-> FALSE]
 
-L(n) == lab' = n /\ UNCHANGED <<copy, tpl>>
+\* Drop worker locals after their last use, retaining the reason through Pending.
+L(n) ==
+    /\ lab' = IF n.phase \in {"browser", "away"} THEN n
+              ELSE [n EXCEPT !.retries = 0, !.lastSequence = 0,
+                    !.failure = IF n.phase \in {"pending result", "pending"} THEN @ ELSE "none",
+                    !.reason = IF n.phase \in {"pending result", "pending"} THEN @ ELSE "none"]
+    /\ UNCHANGED <<copy, tpl>>
 C(n) == copy' = n /\ UNCHANGED <<lab, tpl>>
 
 OpenBrowser ==
     /\ lab.run /\ lab.phase = "idle"
-    /\ L([lab EXCEPT !.phase = "browser", !.token = 1])
+    /\ L([lab EXCEPT !.phase = "browser", !.token = 1, !.retries = 4])
 
 ObserveAway ==
     /\ lab.run /\ lab.phase = "browser" /\ lab.token = 1
     /\ L([lab EXCEPT !.phase = "away", !.away = TRUE])
 
-\* Successful reads return one new sequence per clipboard item. A busy
-\* clipboard, unchanged sequence, or oversized image leaves this projection unchanged.
+Polling == lab.phase = "away" /\ lab.away
+Pending(n) == [n EXCEPT !.phase = "pending result", !.reason = n.failure]
+EndPoll(n) == IF n.hasImage THEN Pending(n) ELSE [n EXCEPT !.phase = "return result"]
+
+\* A new sequence can be inspected on the last foreground observation too.
 ReadImage ==
-    /\ lab.run /\ lab.phase = "away" /\ lab.away
-    /\ ~lab.hasImage /\ lab.lastSequence # 1
-    /\ L([lab EXCEPT !.phase = "image staged", !.lastSequence = 1])
+    /\ Polling /\ ~lab.hasImage /\ lab.lastSequence # 1
+    /\ LET n == [lab EXCEPT !.hasImage = TRUE, !.lastSequence = 1]
+       IN L(n) \/ L(Pending(n))
 
 ReadCompass ==
-    /\ lab.run /\ lab.phase = "image accepted" /\ lab.away
-    /\ lab.hasImage /\ lab.lastSequence # 2
-    /\ L([lab EXCEPT !.phase = "compass staged", !.lastSequence = 2])
+    /\ Polling /\ lab.hasImage
+    /\ L([lab EXCEPT !.phase = "compass staged", !.valid = TRUE,
+                      !.lastSequence = lab.lastSequence + 1])
+
+\* One failed compass followed by a possible fresh valid copy.
+FailCompass ==
+    /\ Polling /\ lab.hasImage /\ lab.lastSequence = 1
+    /\ \E reason \in {"download", "invalid"}:
+        LET n == [lab EXCEPT !.failure = reason, !.lastSequence = 2]
+        IN L(n) \/ L(Pending(n))
+
+\* Open/Read leaves the changed sequence unconsumed. The budget is shared.
+BusyOnReturn ==
+    /\ Polling
+    /\ L(IF lab.retries > 0 THEN [lab EXCEPT !.retries = @ - 1]
+         ELSE EndPoll(lab))
+
+\* Unchanged sequence, no usable content, or consumed TooLarge.
+ReturnToGame ==
+    /\ Polling
+    /\ L(EndPoll(lab))
+
+FinishWatch ==
+    /\ lab.run /\ lab.phase \in {"browser", "away"}
+    /\ L(IF lab.hasImage THEN Pending(lab) ELSE [lab EXCEPT !.phase = "finished"])
+
+ApplyPending ==
+    /\ lab.phase = "pending result" /\ lab.token = 1
+    /\ L([lab EXCEPT !.phase = "pending", !.preview = TRUE, !.revision = @ + 1,
+                      !.badApply = @ \/ lab.token # 1])
+
+DecideImage ==
+    /\ lab.phase = "pending"
+    /\ \E clicked \in {1, 2}, confirm \in BOOLEAN:
+        IF clicked # lab.token THEN L(lab)
+        ELSE L([lab EXCEPT !.preview = FALSE, !.revision = @ + 1,
+                !.badApply = @ \/ clicked # lab.token,
+                !.confirmed = confirm, !.token = IF confirm THEN 1 ELSE 0,
+                !.phase = IF confirm THEN "image staged" ELSE "done"])
 
 LockForImport ==
-    /\ lab.run /\ lab.phase \in {"image staged", "compass staged"}
+    /\ lab.phase \in {"image staged", "compass staged"}
     /\ lab.token = 1
-    /\ L([lab EXCEPT !.phase = IF lab.phase = "image staged"
-                              THEN "image locked" ELSE "compass locked",
+    /\ L([lab EXCEPT !.phase = IF lab.valid THEN "compass locked" ELSE "image locked",
                       !.authorized = lab.token = 1])
 
-\* This runs under the guard obtained above. Cancellation stores zero
-\* without taking that mutex, so it can run before this successful write.
-\* Unlock and enqueue are projected together, with delivery modeled separately.
+\* Successful publish and Saved enqueue under the same mutex. Disconnect
+\* can revoke ownership after lock acquisition without taking that mutex.
 Publish ==
-    /\ lab.run /\ lab.phase \in {"image locked", "compass locked"}
-    /\ LET image == lab.phase = "image locked" IN
-        L([lab EXCEPT !.phase = IF image THEN "image result" ELSE "compass result",
-                      !.disk = IF image THEN "image" ELSE "pair",
-                      !.hasImage = TRUE, !.badPublish = @ \/ ~lab.authorized,
-                      !.authorized = FALSE])
+    /\ lab.phase \in {"image locked", "compass locked"}
+    /\ L([lab EXCEPT !.phase = IF lab.valid THEN "compass result" ELSE "image result",
+                      !.disk = IF lab.valid THEN "pair" ELSE "image",
+                      !.badPublish = @ \/ ~lab.authorized, !.authorized = FALSE])
 
 CancelImport ==
     /\ lab.run /\ lab.token = 1
-    /\ lab.phase \in {"image staged", "image locked", "image result",
-                      "image accepted", "compass staged", "compass locked",
-                      "compass result", "return result"}
     /\ L([lab EXCEPT !.token = 0, !.assets = "empty", !.loaded = FALSE,
-                      !.generated = FALSE, !.entered = FALSE,
+                      !.preview = FALSE, !.generated = FALSE, !.entered = FALSE,
                       !.tracker = "none", !.current = 0, !.visits = {},
                       !.awaitingName = FALSE, !.revision = @ + 1,
-                      !.phase = IF @ = "image accepted" THEN "done" ELSE @])
+                      !.phase = IF @ \in {"browser", "away", "pending"} THEN "done" ELSE @])
 
 RejectStaged ==
-    /\ lab.run /\ lab.token = 0
-    /\ lab.phase \in {"image staged", "compass staged"}
+    /\ lab.token = 0 /\ lab.phase \in {"image staged", "compass staged"}
     /\ L([lab EXCEPT !.phase = "done"])
 
 ApplyImport ==
-    /\ lab.run /\ lab.phase \in {"image result", "compass result"}
+    /\ lab.phase \in {"image result", "compass result"}
     /\ lab.token = 1
-    /\ LET image == lab.phase = "image result" IN
-        /\ image \/ lab.assets # "empty"
-        /\ L([lab EXCEPT !.phase = IF image THEN "image accepted" ELSE "done",
-                         !.token = IF image THEN lab.token ELSE 0,
-                         !.assets = IF image THEN "image" ELSE "pair",
-                         !.loaded = TRUE, !.revision = @ + 1,
-                         !.badApply = @ \/ lab.token # 1])
-
-\* The game returns to the foreground before any image was published. The
-\* worker sends ReturnedWithoutImage and stops. The Finished message that
-\* follows finds no import after this one is applied.
-ReturnWithoutImage ==
-    /\ lab.run /\ lab.phase = "away" /\ ~lab.hasImage
-    /\ L([lab EXCEPT !.phase = "return result"])
+    /\ L([lab EXCEPT !.phase = "finished", !.assets = lab.disk,
+                      !.tracker = "none", !.current = 0, !.visits = {},
+                      !.awaitingName = FALSE, !.loaded = TRUE, !.revision = @ + 1,
+                      !.badApply = @ \/ lab.token # 1])
 
 ApplyReturn ==
-    /\ lab.run /\ lab.phase = "return result"
-    /\ lab.token = 1
+    /\ lab.phase = "return result" /\ lab.token = 1
+    /\ L([lab EXCEPT !.phase = "done", !.token = 0,
+                      !.badApply = @ \/ lab.token # 1])
+
+ApplyFinished ==
+    /\ lab.phase = "finished" /\ lab.token = 1
     /\ L([lab EXCEPT !.phase = "done", !.token = 0,
                       !.badApply = @ \/ lab.token # 1])
 
 DropStaleResult ==
-    /\ lab.run /\ lab.token = 0
-    /\ lab.phase \in {"image result", "compass result", "return result"}
+    /\ lab.token = 0
+    /\ lab.phase \in {"image result", "compass result", "return result",
+                      "pending result", "finished"}
     /\ L([lab EXCEPT !.phase = "done"])
-
-\* The time limit ends the watch from any of these phases. A return to the
-\* game ends it silently only once the image has been accepted.
-FinishWatch ==
-    /\ lab.run /\ lab.token = 1
-    /\ lab.phase \in {"browser", "away", "image accepted"}
-    /\ L([lab EXCEPT !.phase = "done", !.token = 0])
 
 \* One uncontested reload after cancellation. The mutex excludes
 \* reading a partly published pair. There is no competing load result.
@@ -129,7 +163,7 @@ Reload ==
 \* One generated room and one matching entered name, with no prior visit.
 \* Tracker::start replays available area/name, like the event handlers.
 GenerateRoom ==
-    /\ lab.run /\ lab.assets = "pair" /\ ~lab.generated
+    /\ lab.run /\ lab.assets \in {"pair", "old pair"} /\ ~lab.generated
     /\ L([lab EXCEPT !.generated = TRUE,
                       !.awaitingName = lab.tracker # "none", !.revision = @ + 1])
 
@@ -140,18 +174,20 @@ EnterRoom ==
                       !.visits = IF lab.awaitingName THEN {1} ELSE @])
 
 RebuildTracker ==
-    /\ lab.run /\ lab.assets = "pair" /\ lab.tracker = "none"
+    /\ lab.run /\ lab.assets \in {"pair", "old pair"} /\ lab.tracker = "none"
     /\ L([lab EXCEPT !.tracker = "pair", !.revision = @ + 1,
                       !.awaitingName = lab.generated /\ ~lab.entered,
                       !.current = IF lab.entered THEN 1 ELSE 0,
                       !.visits = IF lab.entered THEN {1} ELSE {}])
 
-\* Resuming the log, or disconnecting without an import, forgets the area and the
+\* Changing log path, resuming, or disconnecting without an import, forgets the area and the
 \* tracker. The assets and a running import stay. One gap per trace,
 \* after an area: before one, the reset only bumps the revision.
 ResetLocation ==
     /\ lab.run /\ lab.generated /\ ~lab.gap
-    /\ L([lab EXCEPT !.gap = TRUE, !.generated = FALSE, !.entered = FALSE,
+    /\ \E changed \in BOOLEAN:
+        L([lab EXCEPT !.pathChanged = changed, !.gap = TRUE,
+                      !.generated = FALSE, !.entered = FALSE,
                       !.tracker = "none", !.current = 0, !.visits = {},
                       !.awaitingName = FALSE, !.revision = @ + 1])
 
@@ -159,7 +195,8 @@ ResetLocation ==
 RefreshSnapshot ==
     /\ lab.run /\ lab.stamp # <<lab.revision, 0>>
     /\ L([lab EXCEPT !.stamp = <<lab.revision, 0>>,
-                      !.uiImage = lab.assets # "empty", !.uiCurrent = lab.current])
+                      !.uiPreview = lab.preview, !.uiImage = lab.preview \/ lab.assets # "empty",
+                      !.uiCurrent = IF lab.preview THEN 0 ELSE lab.current])
 
 \* One stale act and one stable plain file-notice key. Recheck does not
 \* acknowledge a choice. Completion acknowledges both success and failure.
@@ -237,12 +274,63 @@ ReceiveSavedTemplates ==
     /\ tpl.run /\ tpl.saveRev # 0 /\ ~tpl.saveArrived
     /\ T(ApplyTemplate([tpl EXCEPT !.saveArrived = TRUE], tpl.saveRev, 1))
 
+\* ResetCopy carries the digest taken when the notice was created.
+\* The copies lock protects the check and the subsequent backup/metadata write.
+CheckCopy ==
+    /\ copy.guide /\ copy.digest = "unchecked" /\ copy.scan = "idle"
+    /\ \E digest \in {"match", "changed", "unreadable"}:
+        C([copy EXCEPT !.digest = digest])
+
+BackupCopy ==
+    /\ copy.guide /\ copy.digest = "match" /\ ~copy.backup
+    /\ C([copy EXCEPT !.backup = TRUE])
+
+RemoveMetadata ==
+    /\ copy.guide /\ copy.backup /\ ~copy.metadataRemoved
+    /\ C([copy EXCEPT !.metadataRemoved = TRUE])
+
+ScanGuide ==
+    /\ copy.guide /\ copy.digest = "unchecked" /\ copy.scan = "idle"
+    /\ \E issue \in {"missing dir", "missing entry", "dir error", "entry error"}:
+        C([copy EXCEPT !.scan = issue,
+          !.resolution = IF issue \in {"missing dir", "missing entry"}
+                         THEN "continue" ELSE "ReadBlocked"])
+
+\* Relative timestamps: 1 before save, 2 equal, 3 later. A read can
+\* already be queued when SearchSaved is processed. One follow-up recovery.
+ReadSearch ==
+    /\ tpl.search /\ tpl.readAt = 0
+    /\ \E at \in 1..3, value \in {"original", "external", "error"}:
+        /\ tpl.savedAt = 0 \/ at >= tpl.savedAt
+        /\ T([tpl EXCEPT !.readAt = at, !.result = value])
+
+ReloadSearch(n, value) ==
+    IF ~n.failed /\ value = n.strings THEN n
+    ELSE [n EXCEPT !.failed = value = "error", !.notices = @ + 1,
+                    !.strings = IF value = "error" THEN @ ELSE value]
+
+ReceiveSave ==
+    /\ tpl.search /\ tpl.savedAt = 0
+    /\ T(ReloadSearch([tpl EXCEPT !.savedAt = 2], "saved"))
+
+ReceiveSearch ==
+    /\ tpl.search /\ tpl.result # "none"
+    /\ LET n == [tpl EXCEPT !.result = "none"]
+       IN T(IF tpl.readAt < tpl.savedAt THEN n ELSE ReloadSearch(n, tpl.result))
+
+RecoverSearch ==
+    /\ tpl.search /\ tpl.failed /\ ~tpl.recovered
+    /\ T(ReloadSearch([tpl EXCEPT !.recovered = TRUE], tpl.strings))
+
 Wait == UNCHANGED vars
 
 Next ==
+    \/ CheckCopy \/ BackupCopy \/ RemoveMetadata \/ ScanGuide
+    \/ ReadSearch \/ ReceiveSave \/ ReceiveSearch \/ RecoverSearch
     \/ OpenBrowser \/ ObserveAway \/ ReadImage \/ ReadCompass
     \/ LockForImport \/ Publish \/ CancelImport \/ RejectStaged
-    \/ ApplyImport \/ ReturnWithoutImage \/ ApplyReturn
+    \/ ApplyImport \/ ApplyReturn \/ ApplyFinished \/ ApplyPending \/ DecideImage
+    \/ FailCompass \/ BusyOnReturn \/ ReturnToGame
     \/ DropStaleResult \/ FinishWatch \/ Reload
     \/ GenerateRoom \/ EnterRoom \/ RebuildTracker \/ ResetLocation \/ RefreshSnapshot
     \/ RecheckFiles \/ ChooseCopy \/ CompleteCopy \/ LoseCopyWork \/ LoseCopyResult
@@ -264,7 +352,7 @@ ReloadInstallsDiskSnapshot ==
     [][Reload => lab.assets' = lab.disk]_vars
 
 TrackerMatchesCompass ==
-    /\ lab.tracker # "none" => lab.assets = "pair"
+    /\ lab.tracker # "none" => lab.assets \in {"pair", "old pair"}
     /\ (lab.current # 0) => lab.current \in lab.visits
     /\ lab.awaitingName => lab.tracker # "none" /\ lab.generated /\ ~lab.entered
 
@@ -284,8 +372,9 @@ NoRoomBeforeGeneratedArea ==
 
 CurrentStampMatchesSnapshot ==
     lab.stamp = <<lab.revision, 0>> =>
-        /\ lab.uiImage = (lab.assets # "empty")
-        /\ lab.uiCurrent = lab.current
+        /\ lab.uiPreview = lab.preview
+        /\ lab.uiImage = (lab.preview \/ lab.assets # "empty")
+        /\ lab.uiCurrent = (IF lab.preview THEN 0 ELSE lab.current)
 CopyWaitHasWork == copy.awaiting => copy.work = "pending"
 ChoiceHiddenWhileWaiting == copy.awaiting => ~copy.visible
 
@@ -309,4 +398,51 @@ NewestDeliveredTemplatesStayApplied ==
     IN /\ tpl.applied = (IF watchRev > savedRev THEN watchRev ELSE savedRev)
        /\ tpl.cache = (IF watchRev > savedRev THEN tpl.readContent
                        ELSE IF savedRev # 0 THEN 1 ELSE 0)
+StagedFilesStayLive ==
+    /\ lab.disk # lab.initial => lab.hasImage /\
+        ((lab.disk = "pair" /\ lab.valid) \/ (lab.disk = "image" /\ lab.confirmed))
+    /\ lab.loaded /\ lab.disk = lab.initial => lab.assets = lab.initial
+    /\ lab.phase \in {"pending result", "pending"} =>
+        lab.hasImage /\ lab.reason = lab.failure /\ lab.disk = lab.initial
+    /\ lab.preview = (lab.phase = "pending")
+    /\ lab.phase = "pending" => lab.token = 1
+    /\ lab.phase = "return result" => ~lab.hasImage
+    /\ lab.phase = "browser" => lab.retries = 4
+    /\ lab.phase = "image result" => lab.confirmed /\ lab.disk = "image"
+
+ImportTransitions ==
+    [][ /\ ApplyImport => lab'.assets = lab.disk /\ lab'.loaded /\ lab'.token = 1
+        /\ ReturnToGame => lab'.phase = (IF lab.hasImage THEN "pending result" ELSE "return result")
+        /\ FinishWatch => lab.phase \in {"browser", "away"} /\
+             lab'.phase = (IF lab.hasImage THEN "pending result" ELSE "finished")
+        /\ BusyOnReturn =>
+             IF lab.retries > 0 THEN lab'.phase = "away" /\ lab'.retries + 1 = lab.retries
+                                      /\ lab'.lastSequence = lab.lastSequence
+             ELSE lab'.phase = (IF lab.hasImage THEN "pending result" ELSE "return result")
+        /\ lab.phase = "pending" /\ lab'.phase # "pending" =>
+             DecideImage \/ CancelImport ]_vars
+
+LocationResetKeepsImport ==
+    [][ResetLocation => /\ ~lab'.generated /\ ~lab'.entered /\ lab'.tracker = "none"
+                         /\ UNCHANGED <<lab.assets, lab.token, lab.phase, lab.preview>>]_vars
+
+CopyRequiresMatchingDigest ==
+    /\ copy.backup => copy.digest = "match"
+    /\ copy.metadataRemoved => copy.backup
+
+ScanReportsIoErrors ==
+    copy.scan # "idle" =>
+        (IF copy.scan \in {"dir error", "entry error"}
+         THEN copy.resolution = "ReadBlocked" ELSE copy.resolution = "continue")
+
+SearchDelivery ==
+    [][ /\ ReceiveSave => tpl'.savedAt = 2 /\ tpl'.strings = "saved" /\ ~tpl'.failed
+        /\ ReceiveSearch =>
+            IF tpl.savedAt > tpl.readAt THEN UNCHANGED <<tpl.strings, tpl.failed, tpl.notices>>
+            ELSE /\ tpl'.strings = (IF tpl.result = "error" THEN tpl.strings ELSE tpl.result)
+                 /\ tpl'.failed = (tpl.result = "error")
+                 /\ tpl'.notices = tpl.notices +
+                     (IF tpl.result = tpl.strings /\ ~tpl.failed THEN 0 ELSE 1)
+        /\ RecoverSearch => ~tpl'.failed /\ tpl'.strings = tpl.strings
+                            /\ tpl'.notices = tpl.notices + 1 ]_vars
 ====

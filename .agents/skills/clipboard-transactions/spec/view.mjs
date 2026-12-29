@@ -12,7 +12,19 @@ export const colors = {
 const tiChanged = (v) => v.tiRev !== v.tiRevAtStart || !v.tiFocus;
 
 export const state = (v) => {
+  if (v.scen === "rune") {
+    return { idle: "룬 Ctrl 대기", holding: "Ctrl 누름 요청", held: "Ctrl 유지", retry: "Ctrl 해제 재시도", done: "룬 Ctrl 종료" }[v.phase];
+  }
+  if (v.scen === "field" || v.scen === "pob") {
+    const name = v.scen === "field" ? "입력란 복사" : "PoB 복사";
+    const label = {
+      idle: "대기", checking: "요청 번호 확인", writing: "게시 직전",
+      confirming: "게시 후 소유권 확인", done: v.public.success ? "복사 완료" : "복사 중단",
+    };
+    return name + " · " + label[v.phase];
+  }
   if (v.scen === "text") {
+    if (v.tiJob === "deferred") return "입력란: 제출 후 다음 읽기 대기";
     if (v.tiJob === "none") return "입력란: 대기";
     if (v.tiJob === "applied") return "입력란: 클립보드 결과 반영";
     if (v.tiJob === "dropped") return "입력란: 클립보드 결과 버림";
@@ -25,6 +37,8 @@ export const state = (v) => {
     case "idle": return v.scen === "copy" ? "복사 요청 대기" : "붙여넣기 요청 대기";
     case "saved": return `${copy}사용자 클립보드 저장됨`;
     case "closing": return "우리 텍스트 게시됨 (번호 확인 전)";
+    case "publishError": return "게시 실패 후 취소 여부 확인";
+    case "pressing": return "합성 Ctrl 소유권 등록";
     case "sending": return `${copy}게임에 키 보내는 중`;
     case "releasing": return `${copy}누른 키 떼는 중`;
     case "polling": return "복사: 게임의 클립보드 쓰기 기다림";
@@ -33,19 +47,22 @@ export const state = (v) => {
     case "reclosing": return `${copy}복원함 (번호 확인 전)`;
     case "done":
       if (v.scen === "copy") return "복사 종료";
-      return v.outcome === "Done" ? "붙여넣기 전달 완료" : "붙여넣기 전달 안 됨";
+      return v.outcome.kind === "Done" ? "붙여넣기 전달 완료" : "붙여넣기 전달 안 됨";
     default: return v.phase;
   }
 };
 
 export const group = (v) => {
+  if (v.scen === "rune") return "keys";
   if (v.scen === "text") return "text";
+  if (v.scen === "field" || v.scen === "pob") return "clipboard";
   switch (v.phase) {
     case "idle": return "idle";
     case "saved":
     case "closing":
     case "polling":
     case "reading": return "clipboard";
+    case "pressing":
     case "sending":
     case "releasing": return "keys";
     case "restoring":
@@ -56,6 +73,18 @@ export const group = (v) => {
 
 export const step = (action, from, to) => {
   switch (action) {
+    case "RuneReserve": return "룬 Ctrl 소유권 등록";
+    case "RunePress": return to.runeCtrl ? "Ctrl 누름" : "누름 실패로 소유권 해제";
+    case "RuneRelease": return to.runeCtrl ? "해제 실패, 소유권 유지" : "사용자 인계 또는 해제 성공";
+    case "PublicInterfere": return "외부 쓰기";
+    case "PublicError": return "클립보드를 비우기 전 실패";
+    case "PublicStart": return "요청 시점 번호 저장";
+    case "PublicCheck": return "확인된 자체 쓰기만 추적";
+    case "PublicPublish": return to.phase === "confirming" ? "공개 텍스트 게시" : "번호 불일치 또는 게시 실패";
+    case "PublicConfirm": return to.public.result === "known" ? "쓰기 번호 기록" : "복사 성공, 번호 미확인";
+    case "ClassifyPublish": return to.outcome.warning ? "취소 후 복원 실패 경고" : "게시 실패 분류";
+    case "ReserveCtrl": return "Ctrl 송신 전 소유권 등록";
+    case "TiResume": return to.tiJob === "paste" ? "제출 처리 후 다음 읽기 시작" : "후속 읽기 중단";
     case "Save":
       return to.phase === "saved" ? "사용자 클립보드 저장" : "수정키 눌림·취소·저장 실패로 중단";
     case "Publish":
@@ -69,7 +98,7 @@ export const step = (action, from, to) => {
     case "CopyGate":
       return to.phase === "sending" ? "Ctrl+C 송신 시작 [번호 그대로]" : "복사 취소 [번호 바뀜·취소]";
     case "SendStep":
-      return "취소·대상 확인 실패·송신 실패";
+      return to.phase === "sending" ? "키 송신" : "취소·대상 확인 실패·송신 실패";
     case "SendDone":
       return "모든 키 송신";
     case "Release":
@@ -101,6 +130,8 @@ export const step = (action, from, to) => {
     case "TiBlur":
       return "사용자가 편집하거나 포커스를 옮김";
     case "TiApply":
+      if (to.tiJob === "deferred") return "붙여넣고 제출";
+      if (to.tiJob === "paste") return "다음 읽기 시작";
       return to.tiJob === "applied"
         ? "결과 반영 [같은 리비전·포커스 유지]"
         : "결과 버림 [리비전 바뀜·포커스 없음·작업 실패]";

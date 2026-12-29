@@ -9,7 +9,7 @@ app = ["paste", "app/slots", "ui/text_input"]
 configs = ["LabAndNotices.cfg"]
 app = [
     "app/lab_import", "app/coordinator/prices", "app/coordinator/lab", "ui/lab", "ui/toast",
-    "app/coordinator/menu/mod",
+    "app/coordinator/mod", "app/coordinator/menu/mod", "ui/settings_window/persistence",
     "app/coordinator/menu/search", "app/pumps", "watch", "omni/search", "app/coordinator/attachment",
     "app/coordinator/settings_apply", "app/coordinator/tray", "session/guide",
 ]
@@ -80,18 +80,20 @@ core = ["input/scene"]
 configs = ["SettingsPersistence.cfg", "SettingsPersistenceFlow.cfg"]
 app = [
     "ui/settings_window/persistence", "ui/settings_window/sections", "ui/settings_edit/datapack_row",
-    "ui/settings_window/mod", "ui/settings_window/frame", "ui/settings_window/finder",
+    "ui/settings_window/mod", "ui/settings_window/exit", "ui/settings_window/frame", "ui/settings_window/finder",
     "ui/settings_window/finder_routes", "ui/settings_window/font_list", "ui/settings_window/home",
     "ui/settings_window/window_overrides", "ui/settings_edit/apply", "ui/settings_edit/focus",
     "ui/settings_edit/state", "ui/settings_edit/rows", "ui/settings_edit/chat_macro_rows",
     "ui/settings_edit/search/mod", "ui/settings_edit/search/actions", "ui/settings_edit/search/render",
     "app/settings_door", "app/coordinator/lifecycle", "app/coordinator/attachment",
+    "app/coordinator/settings_apply",
     "app/coordinator/menu/commands", "ui/pending_settings", "ui/settings_window/map_notes",
     "ui/settings_window/messages", "ui/settings_window/page_hold", "ui/widgets/hold_confirm",
     "ui/settings_window/qol", "ui/settings_window/timer_list", "ui/character_settings",
-    "app/coordinator/tray", "app/coordinator/panels",
+    "app/coordinator/tray", "app/coordinator/panels", "app/coordinator/mod", "app/coordinator/menu/mod",
+    "ui/notepad",
 ]
-core = ["settings/draft"]
+core = ["settings/draft", "map_tracker"]
 
 [verify-win32-hook-capture]
 configs = ["Win32HookCapture.cfg", "Win32HookCaptureFlow.cfg"]

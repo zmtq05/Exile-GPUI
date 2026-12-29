@@ -1,20 +1,35 @@
-export const title = "Lab layouts, notices, and template reloads";
+export const title = "Lab layouts, guide copies, search and templates";
 
 export const colors = {
   lab: "teal",
   copy: "blue",
   template: "purple",
+  search: "orange",
   error: "pink",
 };
 
 export const group = ({ lab, copy, tpl }) => {
   if (copy.work === "lost") return "error";
   if (lab.run) return "lab";
+  if (tpl.search) return "search";
   if (tpl.run) return "template";
   return "copy";
 };
 
 export const state = ({ lab, copy, tpl }) => {
+  if (copy.guide) {
+    if (copy.scan !== "idle") return copy.resolution === "ReadBlocked" ? "Guide read blocked" : "Missing path skipped";
+    if (copy.metadataRemoved) return "Guide copy reset";
+    if (copy.backup) return "Copy backed up";
+    if (copy.digest === "match") return "Copy matches notice";
+    return copy.digest === "unchecked" ? "Check guide source" : "Reset refused";
+  }
+  if (tpl.search) {
+    if (tpl.failed) return "Search reload failed";
+    if (tpl.recovered) return "Search reload recovered";
+    if (tpl.result !== "none") return "Watcher result queued";
+    return `Search list: ${tpl.strings}`;
+  }
   if (tpl.run) {
     if (tpl.readArrived) return "Template reload received";
     if (["search sent", "templates read"].includes(tpl.stage)) return "Search list reload sent";
@@ -22,13 +37,12 @@ export const state = ({ lab, copy, tpl }) => {
   }
   if (lab.run) {
     if (!lab.loaded) return "Waiting to reload layout";
+    if (lab.preview) return "Confirm or discard preview";
+    if (lab.phase === "away") return lab.hasImage ? "PNG in memory" : "Checking clipboard";
+    if (lab.phase === "browser") return "PoELab open";
     if (lab.uiCurrent) return "Room marked on layout";
-    if (lab.assets === "pair") return "Layout and compass available";
+    if (["pair", "old pair"].includes(lab.assets)) return "Layout and compass available";
     if (lab.assets === "image") return "Layout available";
-    if (["image staged", "image locked", "image result"].includes(lab.phase)) {
-      return "Importing layout";
-    }
-    if (["browser", "away", "return result"].includes(lab.phase)) return "PoELab open";
     return "No layout";
   }
   if (copy.work === "lost") return "Guide-copy choice stuck";
@@ -41,20 +55,32 @@ export const step = (action, from, to) => {
   switch (action) {
     case "OpenBrowser": return "Open PoELab";
     case "ReadImage": return "Copy a new layout image";
+    case "ApplyPending": return "Preview image without saving";
+    case "DecideImage": return to.lab.confirmed ? "Confirm image only" : "Discard image";
+    case "ReadCompass": return "Validate compass";
+    case "ReturnToGame": return "Return to game";
     case "ApplyImport":
       return to.lab.assets === "image" ? "Accept the imported layout" : "Apply the copied compass";
     case "CancelImport": return "Cancel import and clear the view";
     case "ApplyReturn": return "Return to the game without an image";
-    case "FinishWatch": return "Reach the import time limit";
+    case "FinishWatch": return "Stop polling after ten minutes";
     case "Reload":
       return to.lab.assets !== "pair" ? null : "Read the last published files";
-    case "ResetLocation": return "Resume the log and forget the room";
+    case "ResetLocation": return to.lab.pathChanged ? "Change log path and forget room" : "Forget room after log gap";
     case "RefreshSnapshot":
       return to.lab.uiCurrent ? "Show the matched room on the layout" : "Show the layout without a room";
     case "RecheckFiles": return "Find an older guide copy";
     case "ChooseCopy": return "Choose Keep or Restore";
     case "CompleteCopy":
       return to.copy.stale ? "File result leaves the copy outdated" : "File result resolves the copy";
+    case "CheckCopy": return "Compare user file with notice digest";
+    case "BackupCopy": return "Move verified copy to backup";
+    case "RemoveMetadata": return "Remove copy metadata";
+    case "ScanGuide": return to.copy.scan;
+    case "ReadSearch": return "Read search file";
+    case "ReceiveSave": return "Apply saved search list";
+    case "ReceiveSearch": return from.tpl.readAt < from.tpl.savedAt ? "Ignore older read" : "Process watcher result";
+    case "RecoverSearch": return "Report recovery with unchanged content";
     case "PublishSearchReload": return "Publish search list after files settle";
     case "ReceiveWatchTemplates": return "Receive the matching template read";
     case "LoseCopyResult": return "The file result never arrives";
