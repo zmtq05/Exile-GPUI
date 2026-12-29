@@ -706,13 +706,6 @@ fn checkbox(label: impl gpui::IntoElement, checked: bool, theme: &Theme, scale: 
         .gap(theme.px(8., scale))
         .child(label)
 }
-fn button_kind(enabled: bool) -> ButtonKind {
-    if enabled {
-        ButtonKind::Normal
-    } else {
-        ButtonKind::Disabled
-    }
-}
 
 fn slot_status(row: &SlotSummary) -> Vec<String> {
     let mut status = Vec::new();
@@ -1093,7 +1086,7 @@ impl CharacterSettings {
                                     Self::action(
                                         widgets::settings_control(
                                             label,
-                                            button_kind(enabled),
+                                            ButtonKind::Normal.enabled(enabled),
                                             theme,
                                             scale,
                                         ),

@@ -17,8 +17,6 @@ use unicode_normalization::UnicodeNormalization;
 
 use crate::{config::BuildConfig, exceptions::Exceptions, staging};
 
-pub type ConvertError = anyhow::Error;
-
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RouteJson {
@@ -111,7 +109,7 @@ fn step_id_hash_from_lines<'a>(
     format!("{:02x}{:02x}{:02x}", digest[0], digest[1], digest[2])
 }
 
-fn condition(cond: Option<&RouteCond>) -> Result<When, ConvertError> {
+fn condition(cond: Option<&RouteCond>) -> anyhow::Result<When> {
     let mut when = When::default();
     let Some(c) = cond else { return Ok(when) };
     match c.symbol.as_str() {
@@ -169,7 +167,7 @@ struct Inputs<'a> {
     ex: &'a Exceptions,
 }
 
-fn field<'a>(part: &'a Value, name: &str) -> Result<&'a str, ConvertError> {
+fn field<'a>(part: &'a Value, name: &str) -> anyhow::Result<&'a str> {
     part.get(name)
         .and_then(Value::as_str)
         .with_context(|| format!("조각에 문자열 {name}이 없습니다: {part}"))
@@ -209,7 +207,7 @@ fn render_line(
     step: &mut ConvertedStep,
     inputs: &Inputs<'_>,
     warnings: &mut Vec<String>,
-) -> Result<RenderedLine, ConvertError> {
+) -> anyhow::Result<RenderedLine> {
     let mut text = RenderedLine::default();
     for part in &line.parts {
         if let Some(s) = part.as_str() {
@@ -395,7 +393,7 @@ pub fn convert_act(
     rewards: &QuestRewards,
     bosses: &BTreeMap<AreaId, Vec<MonsterId>>,
     ex: &Exceptions,
-) -> Result<(String, Vec<String>), ConvertError> {
+) -> anyhow::Result<(String, Vec<String>)> {
     let inputs = Inputs {
         act: route.act,
         names,

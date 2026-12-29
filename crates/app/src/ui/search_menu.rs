@@ -271,7 +271,7 @@ impl Render for SearchMenu {
                 .min_w_0()
                 .truncate()
                 .debug_selector(move || format!("search-row-label-{index}"))
-                .child(SharedString::from(single_line(text)))
+                .child(single_line(text))
         };
         let header = || {
             div()
@@ -354,7 +354,7 @@ impl Render for SearchMenu {
                             .text_size(theme.px(theme::TEXT_SUB, scale))
                             .text_color(theme.colors.muted_text)
                             .debug_selector(move || format!("search-row-category-{index}"))
-                            .child(SharedString::from(single_line(category))),
+                            .child(single_line(category)),
                     )
                 })
                 .child(label(index, name))

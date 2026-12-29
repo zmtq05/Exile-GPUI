@@ -148,7 +148,7 @@ pub fn run_poe2(raw_dir: &Path, cfg: &BuildConfig, out_dir: &Path) -> anyhow::Re
             )
         })?;
         if POE2_UNCUT_CLASSES.contains(&class.Id.as_str())
-            || (class.Id == "StackableCurrency"
+            || (class.Id == POE2_CURRENCY_CLASS
                 && exile_core::anoints::poe2_emotion_tier(&e.Id).is_some())
         {
             let ko = ctx.ko("BaseItemTypes", &e.Id, &k.Name, &e.Name);

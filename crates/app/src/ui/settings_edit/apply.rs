@@ -7,13 +7,13 @@ use super::{
         Commit, GuideTab, SettingsSection, SettingsStore, SettingsWindow,
         finder_routes::destination,
     },
-    button_kind, issue,
+    issue,
 };
 use crate::copy::{action, notice, status};
 use crate::session::NoticeLevel;
 use crate::ui::{
     theme::{self, Theme},
-    widgets::{self, Disable},
+    widgets::{self, ButtonKind, Disable},
 };
 
 impl SettingsWindow {
@@ -150,7 +150,7 @@ impl SettingsWindow {
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(action::RESTART_TO_APPLY),
             ),
-            button_kind(enabled, true),
+            ButtonKind::Primary.enabled(enabled),
             theme,
             scale,
         )

@@ -10,11 +10,6 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     MapVirtualKeyW,
 };
 
-fn virtual_key(key: KeyName) -> Result<u16, String> {
-    key.virtual_key()
-        .ok_or_else(|| format!("지원하지 않는 키: {key:?}"))
-}
-
 /// 이동 키와 숫자패드의 스캔 코드와 확장 여부.
 ///
 /// 두 묶음은 확장 비트로만 갈리는데 `MapVirtualKeyW`는 이동 키에 확장 비트가 없는
@@ -58,7 +53,10 @@ fn fixed_scan(key: KeyName) -> Option<(u16, bool)> {
 
 /// 단축키를 가상 키와 스캔 코드로 풀어 대응표 색인에 쓸 수 있게 한다.
 pub fn resolve(hotkey: &Hotkey) -> Result<ResolvedKey, String> {
-    let vk = virtual_key(hotkey.key)?;
+    let vk = hotkey
+        .key
+        .virtual_key()
+        .ok_or_else(|| format!("지원하지 않는 키: {:?}", hotkey.key))?;
     let (scan, extended) = match fixed_scan(hotkey.key) {
         Some(fixed) => fixed,
         None => layout_scan(vk).ok_or_else(|| {

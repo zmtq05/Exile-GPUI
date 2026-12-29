@@ -46,23 +46,25 @@ impl Coordinator {
         action: Action,
         generation: u64,
     ) {
-        if self.overlays.tree.active() {
-            let font_size = self
-                .settings_store
-                .read_with(cx, |s, _| s.live().ui.font_size);
-            if let Some(target) = self
-                .attached
-                .as_ref()
-                .and_then(|a| a.tree_target(&self.app_state.saved.value, font_size, generation))
-            {
-                let result = self
-                    .overlays
-                    .tree
-                    .action(cx, &self.model, action, &target)
-                    .await;
-                self.finish_tree_request(cx, result);
-            }
+        if !self.overlays.tree.active() {
+            return;
         }
+        let font_size = self
+            .settings_store
+            .read_with(cx, |s, _| s.live().ui.font_size);
+        let Some(target) = self
+            .attached
+            .as_ref()
+            .and_then(|a| a.tree_target(&self.app_state.saved.value, font_size, generation))
+        else {
+            return;
+        };
+        let result = self
+            .overlays
+            .tree
+            .action(cx, &self.model, action, &target)
+            .await;
+        self.finish_tree_request(cx, result);
     }
 
     pub(super) fn finish_tree_request(
@@ -87,20 +89,23 @@ impl Coordinator {
         point: PhysicalPoint,
         generation: u64,
     ) {
-        if self.foreground_epoch.accepts(generation) {
-            let font_size = self
-                .settings_store
-                .read_with(cx, |s, _| s.live().ui.font_size);
-            if let Some(target) = self
-                .attached
-                .as_ref()
-                .and_then(|a| a.tree_target(&self.app_state.saved.value, font_size, generation))
-                && let Some(rect) = self.overlays.tree.button(cx, button, down, point, &target)
-            {
-                self.save_tree(cx, |saved| {
-                    saved.window_rects.insert("tree".into(), rect.into());
-                });
-            }
+        if !self.foreground_epoch.accepts(generation) {
+            return;
+        }
+        let font_size = self
+            .settings_store
+            .read_with(cx, |s, _| s.live().ui.font_size);
+        let Some(target) = self
+            .attached
+            .as_ref()
+            .and_then(|a| a.tree_target(&self.app_state.saved.value, font_size, generation))
+        else {
+            return;
+        };
+        if let Some(rect) = self.overlays.tree.button(cx, button, down, point, &target) {
+            self.save_tree(cx, |saved| {
+                saved.window_rects.insert("tree".into(), rect.into());
+            });
         }
     }
 
@@ -111,28 +116,31 @@ impl Coordinator {
         up: bool,
         generation: u64,
     ) {
-        if self.foreground_epoch.accepts(generation) {
-            match kind {
-                TreeWheel::Resize => {
-                    let font_size = self
-                        .settings_store
-                        .read_with(cx, |s, _| s.live().ui.font_size);
-                    if let Some(target) = self.attached.as_ref().and_then(|a| {
-                        a.tree_target(&self.app_state.saved.value, font_size, generation)
-                    }) && let Some((scale, rect)) = self.overlays.tree.zoom(cx, &target, up)
-                    {
-                        self.save_tree(cx, |saved| {
-                            saved.window_rects.insert("tree".into(), rect.into());
-                            saved.tree_scale = scale;
-                        });
-                    }
+        if !self.foreground_epoch.accepts(generation) {
+            return;
+        }
+        match kind {
+            TreeWheel::Resize => {
+                let font_size = self
+                    .settings_store
+                    .read_with(cx, |s, _| s.live().ui.font_size);
+                if let Some(target) = self
+                    .attached
+                    .as_ref()
+                    .and_then(|a| a.tree_target(&self.app_state.saved.value, font_size, generation))
+                    && let Some((scale, rect)) = self.overlays.tree.zoom(cx, &target, up)
+                {
+                    self.save_tree(cx, |saved| {
+                        saved.window_rects.insert("tree".into(), rect.into());
+                        saved.tree_scale = scale;
+                    });
                 }
-                TreeWheel::Opacity => {
-                    if self.attached.as_ref().is_some_and(|a| a.in_foreground()) {
-                        let opacity = self.app_state.saved.value.tree_opacity;
-                        if let Some(next) = self.overlays.tree.set_opacity(cx, opacity, up) {
-                            self.save_tree(cx, |saved| saved.tree_opacity = next);
-                        }
+            }
+            TreeWheel::Opacity => {
+                if self.attached.as_ref().is_some_and(|a| a.in_foreground()) {
+                    let opacity = self.app_state.saved.value.tree_opacity;
+                    if let Some(next) = self.overlays.tree.set_opacity(cx, opacity, up) {
+                        self.save_tree(cx, |saved| saved.tree_opacity = next);
                     }
                 }
             }

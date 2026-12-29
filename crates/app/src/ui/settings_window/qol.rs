@@ -87,14 +87,7 @@ pub(super) fn note_input(
     scale: f32,
     cx: &App,
 ) -> Div {
-    let empty = input.read(cx).text().is_empty();
-    widgets::input_with_placeholder(
-        input.clone(),
-        placeholder.filter(|_| empty),
-        cx.global::<Theme>(),
-        scale,
-    )
-    .debug_selector(move || id.into())
+    widgets::input_field(input, placeholder, true, scale, cx).debug_selector(move || id.into())
 }
 
 impl SettingsWindow {

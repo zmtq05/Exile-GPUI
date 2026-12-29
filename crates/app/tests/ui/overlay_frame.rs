@@ -491,7 +491,6 @@ fn cheatsheet_header_keeps_fixed_height_and_centers_user_tabs_with_edge_to_edge_
     }
     let sheets: Vec<UserSheetEntry> = scan_user_sheets(temp.path());
 
-    // 1. Header height must not change when user sheets are present vs absent.
     let mut app_empty = TestAppContext::single();
     install_theme(&mut app_empty);
     let (_, mut cx_empty) = app_empty.add_window_view(|_, _| {
@@ -519,7 +518,6 @@ fn cheatsheet_header_keeps_fixed_height_and_centers_user_tabs_with_edge_to_edge_
     let loaded_user_tab = cx_loaded.debug_bounds("cheat-sheet-user-tab-0").unwrap();
     let loaded_filter = cx_loaded.debug_bounds("cheatsheet-filter-high").unwrap();
 
-    // Header height did not jump (close button y and body filter top stay identical).
     assert_eq!(
         loaded_close.center().y,
         empty_close.center().y,
@@ -530,7 +528,6 @@ fn cheatsheet_header_keeps_fixed_height_and_centers_user_tabs_with_edge_to_edge_
         empty_filter.top(),
         "body shifted down when user sheets loaded: empty={empty_filter:?} loaded={loaded_filter:?}"
     );
-    // User tab height and vertical alignment match built-in tab (no .block() bug).
     assert_eq!(
         loaded_user_tab.size.height, loaded_builtin_tab.size.height,
         "user tab height mismatch: user={loaded_user_tab:?} builtin={loaded_builtin_tab:?}"
@@ -543,14 +540,12 @@ fn cheatsheet_header_keeps_fixed_height_and_centers_user_tabs_with_edge_to_edge_
         "user tab vertical center mismatch: user={loaded_user_tab:?} builtin={loaded_builtin_tab:?}"
     );
 
-    // 2. Footer spans edge-to-edge (not inset inside padded body).
     let legend = cx_loaded.debug_bounds("cheatsheet-legend").unwrap();
     assert!(
         legend.left() <= px(2.) && legend.right() >= px(758.),
         "cheatsheet footer must span full inner width (edge-to-edge), got {legend:?}"
     );
 
-    // 3. paste_error renders with the error icon.
     click(&mut cx_loaded, "cheat-sheet-paste");
     assert!(cx_loaded.debug_bounds("overlay-message").is_some());
     assert!(

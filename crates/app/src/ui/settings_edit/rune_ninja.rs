@@ -97,11 +97,7 @@ impl SettingsWindow {
         let Ok(omni) = resolve(&settings.hotkeys.omni) else {
             return false;
         };
-        let keys = self
-            .game_ini
-            .as_ref()
-            .map(|ini| ini.keys)
-            .unwrap_or_default();
+        let keys = self.game_ini.map_or_default(|ini| ini.keys);
         build_tables_with_game_key_fallback(&settings, keys, resolve, |_| {}).is_ok_and(
             |(_, tables)| {
                 tables[0]

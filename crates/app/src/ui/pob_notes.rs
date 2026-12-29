@@ -15,7 +15,7 @@ use super::{
     SessionModel,
     keep_all::keep_all,
     theme::{self, Theme},
-    widgets::{self},
+    widgets,
 };
 use crate::copy::feature;
 

@@ -23,7 +23,7 @@ impl SettingsWindow {
     ) -> Div {
         let theme = cx.global::<Theme>();
         let enabled = self.feature_on(Feature::MapInfo);
-        let game = self.edits.pending.game();
+        let game = self.game();
         let thresholds = super::MAP_THRESHOLDS
             .iter()
             .filter(|field| super::super::finder_routes::shown_in_game(game, field.key))
@@ -42,7 +42,7 @@ impl SettingsWindow {
     /// 모드 검색과 두 줄로 놓은 모드 목록.
     fn map_mod_rows(&self, scale: f32, cx: &Context<Self>) -> [Div; 2] {
         let theme = cx.global::<Theme>();
-        let game = self.edits.pending.game();
+        let game = self.game();
         let game_rules = rules(game);
         let presets = self.presets.read(cx);
         let overrides = presets.active_map_mod_overrides();
@@ -273,7 +273,7 @@ impl SettingsWindow {
                             .into_any_element(),
                     )
                 });
-                heading.into_iter().chain(rows).collect::<Vec<_>>()
+                heading.into_iter().chain(rows)
             }));
         let grid = div().flex().flex_col().child(hint).child(list);
         [search, div().flex_shrink_0().child(grid.disabled(!ready))]

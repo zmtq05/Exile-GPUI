@@ -481,6 +481,15 @@ pub struct CheatSheetsSettings {
     pub essence_tooltip: bool,
 }
 
+impl Default for CheatSheetsSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            essence_tooltip: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub struct QolSettings {
@@ -577,15 +586,6 @@ pub struct SearchStringsSettings {
 impl Default for SearchStringsSettings {
     fn default() -> Self {
         Self { enabled: true }
-    }
-}
-
-impl Default for CheatSheetsSettings {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            essence_tooltip: true,
-        }
     }
 }
 
@@ -1114,17 +1114,17 @@ setting_keys! {
         PricesLeaguePoe1 => league_poe1: Text,
         PricesControllerMode => controller_mode: Flag,
     },
-rune_ninja {
-RuneNinjaEnabled => enabled: Flag,
-RuneNinjaHoldCtrl => hold_ctrl: Flag,
-RuneNinjaTroubleshoot => troubleshoot: Flag,
-RuneNinjaOcrLanguage => ocr_language: Text,
-RuneNinjaFontSize => font_size: Number,
-RuneNinjaColorHigh => color_high: Text,
-RuneNinjaColorStack => color_stack: Text,
-RuneNinjaColorUnknown => color_unknown: Text,
-RuneNinjaAutocorrect => autocorrect: Strings,
-},
+    rune_ninja {
+        RuneNinjaEnabled => enabled: Flag,
+        RuneNinjaHoldCtrl => hold_ctrl: Flag,
+        RuneNinjaTroubleshoot => troubleshoot: Flag,
+        RuneNinjaOcrLanguage => ocr_language: Text,
+        RuneNinjaFontSize => font_size: Number,
+        RuneNinjaColorHigh => color_high: Text,
+        RuneNinjaColorStack => color_stack: Text,
+        RuneNinjaColorUnknown => color_unknown: Text,
+        RuneNinjaAutocorrect => autocorrect: Strings,
+    },
     stash_ninja {
         StashNinjaEnabled => enabled: Flag,
         StashNinjaFontSize => font_size: Number,

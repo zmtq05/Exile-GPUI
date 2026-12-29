@@ -578,17 +578,6 @@ mod tests {
             width: 300,
             height: 200,
         };
-        let at = |kind, rect, raised| {
-            Surface::new(
-                SurfaceId {
-                    kind,
-                    opening: raised,
-                },
-                rect,
-                raised,
-                false,
-            )
-        };
         let note = Surface {
             wheel: Wheel::Note { index: 0 },
             ..at(StickyNote, page, 1)

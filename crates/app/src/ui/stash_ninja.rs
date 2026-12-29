@@ -170,7 +170,7 @@ impl View {
                     .bg(background)
                     .border(theme::border_width(self.scale))
                     .border_color(colors.line_strong)
-                    .child(format!("{v}"))
+                    .child(v.to_string())
             })
         };
         // 상류는 칸 너비만 한 화폐 그림을 깔고 한도 글자를 배경색 상자로 얹는다.

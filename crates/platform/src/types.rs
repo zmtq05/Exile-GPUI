@@ -35,6 +35,13 @@ pub enum ClipboardError {
     TooLarge,
 }
 
+impl ClipboardError {
+    /// 게시 후 재확인에 실패했다. 게시 번호가 없으므로 송신과 복원을 건너뛴다.
+    pub fn text_was_published(&self) -> bool {
+        matches!(self, Self::PublishedWrite)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Restore {
     Restored(Option<u32>),
@@ -44,6 +51,13 @@ pub enum Restore {
 impl Restore {
     pub fn is_restored(self) -> bool {
         matches!(self, Self::Restored(_))
+    }
+
+    pub fn sequence(self) -> Option<u32> {
+        match self {
+            Self::Restored(seq) => seq,
+            Self::Skipped => None,
+        }
     }
 }
 

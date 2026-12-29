@@ -65,21 +65,6 @@ pub mod capture {
 pub mod clipboard {
     pub use crate::types::{ClipboardError, ClipboardImage, RECOVERY_DELAYS_MS, Restore};
 
-    impl ClipboardError {
-        pub fn text_was_published(&self) -> bool {
-            matches!(self, Self::PublishedWrite)
-        }
-    }
-
-    impl Restore {
-        pub fn sequence(self) -> Option<u32> {
-            match self {
-                Self::Restored(seq) => seq,
-                Self::Skipped => None,
-            }
-        }
-    }
-
     pub struct FineTimer;
 
     impl FineTimer {

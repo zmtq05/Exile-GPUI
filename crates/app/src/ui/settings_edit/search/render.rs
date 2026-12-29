@@ -5,7 +5,7 @@ use crate::ui::settings_window::CalibrationTestResult;
 use exile_core::search_strings::{
     MAX_STRING_CHARS, NumberRange, UNIVERSAL_ID, string_page_indices,
 };
-use gpui::{ClickEvent, Context, Div, ScrollHandle, SharedString, Stateful, div, prelude::*};
+use gpui::{Context, Div, ScrollHandle, SharedString, Stateful, div, prelude::*};
 
 use super::super::{
     super::{page_hold::PageHold, undo::Deleted},
@@ -19,7 +19,8 @@ use crate::ui::{
     text_input::COPY_ERROR,
     theme::{self, Theme},
     widgets::{
-        self, ButtonKind, Disable as _, HintInput, MousePart, TRACK_WIDTH, is_press, single_line,
+        self, ButtonKind, Disable as _, HintInput, MousePart, Pressable as _, TRACK_WIDTH,
+        single_line,
     },
 };
 
@@ -313,7 +314,13 @@ impl SearchSection<'_, '_> {
                 )
         );
         button
-            .id(id.clone())
+            .pressable(
+                id.clone(),
+                enabled,
+                self.cx.listener(move |this, _, window, cx| {
+                    this.search_action(action, window, cx);
+                }),
+            )
             .debug_selector(move || {
                 if copy_expression && !enabled {
                     format!("{id}-disabled")
@@ -334,19 +341,6 @@ impl SearchSection<'_, '_> {
                     }
                 },
             ))
-            // 터치를 동작마다 다르게 받아 `pressable`을 쓰지 않는다.
-            .when(enabled, |button| {
-                #[allow(clippy::disallowed_methods, reason = "터치를 동작마다 다르게 받는다")]
-                button.on_click(self.cx.listener(move |this, event, window, cx| {
-                    let activate = match event {
-                        ClickEvent::Mouse(_) | ClickEvent::Keyboard(_) => is_press(event),
-                        ClickEvent::Touch(_) => !copy_expression,
-                    };
-                    if activate {
-                        this.search_action(action, window, cx);
-                    }
-                }))
-            })
     }
 
     fn field(&self, view: &SettingsWindow, key: Field, placeholder: Option<&'static str>) -> Div {

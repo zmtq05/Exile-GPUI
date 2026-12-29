@@ -212,9 +212,7 @@ impl SettingsWindow {
     ) -> Option<(PresetKind, String)> {
         let kind = match self.section.get() {
             SettingsSection::MapInfo => PresetKind::MapMods,
-            SettingsSection::CheatSheets
-                if self.edits.pending.game() == exile_core::game::Game::Poe1 =>
-            {
+            SettingsSection::CheatSheets if self.game() == exile_core::game::Game::Poe1 => {
                 PresetKind::Betrayal
             }
             SettingsSection::General

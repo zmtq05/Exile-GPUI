@@ -183,7 +183,7 @@ impl Coordinator {
                 self.attached.as_ref().and_then(|a| a.hook_rx.as_ref()),
                 || self.menu_state.omni_delay(epoch, tick_ms(), omni_long_ms) == Some(0),
             );
-            let event = match next.or_else(|| {
+            let Some(event) = next.or_else(|| {
                 self.app_state.take_tray_calibration(
                     || {
                         self.attached
@@ -193,9 +193,8 @@ impl Coordinator {
                     },
                     epoch,
                 )
-            }) {
-                Some(event) => event,
-                None => break,
+            }) else {
+                break;
             };
             let mut anchor = None;
             let mut effect = None;
@@ -344,7 +343,9 @@ impl Coordinator {
                     }
                     OverlayInput::GemCutClose(window) => self.handle_gem_cut_close(cx, window),
                     OverlayInput::EssenceResized => {}
-                    OverlayInput::GemLinksClose(window) => self.handle_gem_links_close(cx, window),
+                    OverlayInput::GemLinksClose(window) => {
+                        self.overlays.close_gem_links(cx, window)
+                    }
                     OverlayInput::Calibration(generation, event) => {
                         if self.foreground_epoch.accepts(generation)
                             && self.calibration.phase.editor_id().is_some()
@@ -799,71 +800,74 @@ impl Coordinator {
         click: crate::ui::toast::ChoiceClick,
         generation: u64,
     ) -> bool {
-        if self.foreground_epoch.accepts(generation)
-            && self
+        if !self.foreground_epoch.accepts(generation)
+            || !self
                 .attached
                 .as_ref()
                 .is_some_and(|current| game::foreground_pid() == Some(current.game.pid))
-            && let Some(action) = self.windows.notices.choose(click)
         {
-            match action {
-                NoticeAction::GuideCopy(copy) => {
-                    if let Some(pump) = &self.copy_pump {
-                        let _ = pump.tx.try_send(CopyNoticeInput::Action(copy));
-                    }
+            return false;
+        }
+        let Some(action) = self.windows.notices.choose(click) else {
+            return false;
+        };
+        match action {
+            NoticeAction::GuideCopy(copy) => {
+                if let Some(pump) = &self.copy_pump {
+                    let _ = pump.tx.try_send(CopyNoticeInput::Action(copy));
                 }
-                NoticeAction::RestartToUpdate if self.handle_manual_restart(cx).await => {
-                    return true;
-                }
-                NoticeAction::OpenReleases => {
-                    let notices = self.notices.tx.clone();
-                    cx.background_executor()
-                        .spawn(async move {
-                            if let Err(error) = open_url(LATEST_RELEASE_URL) {
-                                log::warn!("릴리스 페이지를 열지 못했습니다 ({error})");
-                                let _ = notices.try_send(PublishedNotice::capture(UiNotice::new(
-                                    APP_NOTICE,
-                                    notice::OPEN_URL_FAILED,
-                                    NoticeLevel::Error,
-                                )));
-                            }
-                        })
-                        .detach();
-                }
-                NoticeAction::OpenSlotSelect => {
-                    let opened = self.model.read_with(cx, |model, _| {
-                        self.slots.borrow_mut().open_for_missing_pob(
-                            &model.session,
-                            self.calibration.is_active(),
-                            &mut self.menu_state,
-                            &mut self.paste_state,
-                        )
-                    });
-                    if opened {
-                        self.finish_guide_select_input(cx);
-                    }
-                }
-                NoticeAction::OpenAdvancedSettings => {
-                    self.open_settings(cx, SettingsSection::Advanced, None)
-                        .await;
-                }
-                NoticeAction::OpenRegexSettings => {
-                    self.open_settings(cx, SettingsSection::SearchStrings, None)
-                        .await;
-                }
-                NoticeAction::ResetBrokenGuide => {
-                    if let Some(pump) = &self.copy_pump {
-                        let pack = self
-                            .model
-                            .read_with(cx, |model, _| std::sync::Arc::clone(model.session.pack()));
-                        let _ = pump.tx.try_send(CopyNoticeInput::ResetBroken(pack));
-                    }
-                }
-                NoticeAction::RestartToUpdate
-                | NoticeAction::DismissUpdate
-                | NoticeAction::DismissMissingPob
-                | NoticeAction::DismissGuideError => {}
             }
+            NoticeAction::RestartToUpdate if self.handle_manual_restart(cx).await => {
+                return true;
+            }
+            NoticeAction::OpenReleases => {
+                let notices = self.notices.tx.clone();
+                cx.background_executor()
+                    .spawn(async move {
+                        if let Err(error) = open_url(LATEST_RELEASE_URL) {
+                            log::warn!("릴리스 페이지를 열지 못했습니다 ({error})");
+                            let _ = notices.try_send(PublishedNotice::capture(UiNotice::new(
+                                APP_NOTICE,
+                                notice::OPEN_URL_FAILED,
+                                NoticeLevel::Error,
+                            )));
+                        }
+                    })
+                    .detach();
+            }
+            NoticeAction::OpenSlotSelect => {
+                let opened = self.model.read_with(cx, |model, _| {
+                    self.slots.borrow_mut().open_for_missing_pob(
+                        &model.session,
+                        self.calibration.is_active(),
+                        &mut self.menu_state,
+                        &mut self.paste_state,
+                    )
+                });
+                if opened {
+                    self.finish_guide_select_input(cx);
+                }
+            }
+            NoticeAction::OpenAdvancedSettings => {
+                self.open_settings(cx, SettingsSection::Advanced, None)
+                    .await;
+            }
+            NoticeAction::OpenRegexSettings => {
+                self.open_settings(cx, SettingsSection::SearchStrings, None)
+                    .await;
+            }
+            NoticeAction::ResetBrokenGuide => {
+                if let Some(pump) = &self.copy_pump {
+                    let pack = self
+                        .model
+                        .read_with(cx, |model, _| std::sync::Arc::clone(model.session.pack()));
+                    let _ = pump.tx.try_send(CopyNoticeInput::ResetBroken(pack));
+                }
+            }
+            NoticeAction::RestartToUpdate
+            | NoticeAction::DismissUpdate
+            | NoticeAction::DismissMissingPob
+            | NoticeAction::DismissGuideError => {}
         }
         false
     }

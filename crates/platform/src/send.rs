@@ -12,8 +12,8 @@ use windows::Win32::{
             KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE,
             MAPVK_VK_TO_VSC, MOUSE_EVENT_FLAGS, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
             MOUSEINPUT, MapVirtualKeyW, SendInput, VIRTUAL_KEY, VK_C, VK_CONTROL, VK_DELETE,
-            VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_RCONTROL, VK_RETURN, VK_RMENU,
-            VK_RSHIFT, VK_RWIN, VK_SHIFT,
+            VK_ESCAPE, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_RCONTROL, VK_RETURN,
+            VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT,
         },
         WindowsAndMessaging::{GetWindowThreadProcessId, WindowFromPoint},
     },
@@ -129,8 +129,7 @@ pub fn hold_lcontrol(pid: u32) -> bool {
     if game::foreground_pid() != Some(pid) {
         return false;
     }
-    // SAFETY: 가상 키 상태만 조회한다. 이미 누른 키는 앱이 맡지 않는다.
-    if unsafe { GetAsyncKeyState(i32::from(VK_LCONTROL.0)) } < 0 {
+    if key_held(VK_LCONTROL) {
         return false;
     }
     hold_lcontrol_with(send_inputs)
@@ -162,12 +161,7 @@ pub(crate) fn release_lcontrol_with(
 }
 
 pub fn escape_held() -> bool {
-    // SAFETY: Reads only the current key state.
-    unsafe {
-        GetAsyncKeyState(i32::from(
-            windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE.0,
-        )) < 0
-    }
+    key_held(VK_ESCAPE)
 }
 
 fn key_held(key: VIRTUAL_KEY) -> bool {

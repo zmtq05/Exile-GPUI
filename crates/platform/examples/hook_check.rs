@@ -150,7 +150,7 @@ fn main() {
     }
 
     let stats = handle.stats();
-    if handle.stop().is_err() {
+    if handle.join().is_err() {
         eprintln!("훅 스레드가 패닉했다");
     }
     let totals = printer.join().expect("출력 스레드");

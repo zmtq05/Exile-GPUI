@@ -116,26 +116,27 @@ impl CalibrateState {
         if self.drag.is_some() {
             return;
         }
-        if let Some(rect) = &mut self.rect {
-            if resize {
-                rect.width = rect
-                    .width
-                    .saturating_add_signed(x)
-                    .clamp(1, self.image.width.saturating_sub(rect.x as u32).max(1));
-                rect.height = rect
-                    .height
-                    .saturating_add_signed(y)
-                    .clamp(1, self.image.height.saturating_sub(rect.y as u32).max(1));
-            } else {
-                rect.x = rect
-                    .x
-                    .saturating_add(x)
-                    .clamp(0, self.image.width.saturating_sub(rect.width) as i32);
-                rect.y = rect
-                    .y
-                    .saturating_add(y)
-                    .clamp(0, self.image.height.saturating_sub(rect.height) as i32);
-            }
+        let Some(rect) = &mut self.rect else {
+            return;
+        };
+        if resize {
+            rect.width = rect
+                .width
+                .saturating_add_signed(x)
+                .clamp(1, self.image.width.saturating_sub(rect.x as u32).max(1));
+            rect.height = rect
+                .height
+                .saturating_add_signed(y)
+                .clamp(1, self.image.height.saturating_sub(rect.y as u32).max(1));
+        } else {
+            rect.x = rect
+                .x
+                .saturating_add(x)
+                .clamp(0, self.image.width.saturating_sub(rect.width) as i32);
+            rect.y = rect
+                .y
+                .saturating_add(y)
+                .clamp(0, self.image.height.saturating_sub(rect.height) as i32);
         }
     }
 
@@ -532,11 +533,7 @@ impl Render for CalibrateView {
             .child(
                 widgets::button(
                     action::SAVE,
-                    if can_save {
-                        ButtonKind::Primary
-                    } else {
-                        ButtonKind::Disabled
-                    },
+                    ButtonKind::Primary.enabled(can_save),
                     theme,
                     scale,
                 )

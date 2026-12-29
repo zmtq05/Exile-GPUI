@@ -11,7 +11,7 @@ use gpui::{
 
 use super::{SettingsSection, SettingsWindow};
 use crate::ui::theme::{self, Theme};
-use crate::ui::widgets::{self, ButtonKind};
+use crate::ui::widgets;
 
 use SettingKey::*;
 
@@ -290,7 +290,7 @@ impl SettingsWindow {
     }
 
     pub(super) fn feature_on(&self, feature: Feature) -> bool {
-        feature.is_on_for(self.edits.pending.pending(), self.edits.pending.game())
+        feature.is_on_for(self.edits.pending.pending(), self.game())
     }
 
     /// 화면 제목 줄에 놓는 주 스위치. PoE1에는 탐험 시세가 없다.
@@ -406,16 +406,6 @@ fn hint_label(
 /// 이름이 없는 줄에서는 그 줄의 단추가 설명을 보인다.
 pub(super) fn with_help(button: Stateful<Div>, help: &'static str) -> Stateful<Div> {
     button.tooltip(move |_, cx| cx.new(|_| SettingHint::Text(help)).into())
-}
-
-fn button_kind(enabled: bool, primary: bool) -> ButtonKind {
-    if !enabled {
-        ButtonKind::Disabled
-    } else if primary {
-        ButtonKind::Primary
-    } else {
-        ButtonKind::Normal
-    }
 }
 
 pub(super) fn issue(theme: &Theme, message: SharedString, warning: bool) -> Div {

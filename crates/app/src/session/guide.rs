@@ -165,7 +165,7 @@ impl Session {
     pub(super) fn refresh_guide_page_warning(&mut self) {
         const KEY: &str = "guide-page-too-long";
         self.notices.retain(|notice| notice.key != KEY);
-        let Some(build) = self.build_plan() else {
+        let Some(build) = self.active_plan() else {
             return;
         };
         let warnings = build_page_warnings(&self.guide, self.game(), build);
@@ -426,8 +426,8 @@ impl Session {
             | LogEvent::NpcDialogue { .. }
             | LogEvent::HideoutSpawned
             | LogEvent::InfamousMercenary
-            | LogEvent::GraftbloodWarning => {}
-            LogEvent::PlayerDeath { .. } => {}
+            | LogEvent::GraftbloodWarning
+            | LogEvent::PlayerDeath { .. } => {}
             LogEvent::PermanentReward {
                 character,
                 kind,

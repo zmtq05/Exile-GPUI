@@ -1,4 +1,4 @@
-use super::{GroupId, Price, PriceGroup, view};
+use super::{GroupId, PriceGroup, view};
 use crate::{
     game::Game,
     rune_ninja::{NinjaLeague, parse_index_state_leagues},
@@ -49,17 +49,6 @@ impl MarketMirror {
     pub fn leagues(&self) -> Result<Vec<NinjaLeague>, String> {
         let index = self.index_state.as_deref().ok_or("미러 리그 목록 없음")?;
         parse_index_state_leagues(index).map_err(|e| e.to_string())
-    }
-
-    pub fn collect_group(
-        &self,
-        game: Game,
-        group: GroupId,
-        league: &str,
-        now: u64,
-    ) -> Result<BTreeMap<String, Price>, String> {
-        self.collect_price_group(game, group, league, now)
-            .map(|group| group.prices)
     }
 
     pub fn collect_price_group(
@@ -125,10 +114,10 @@ mod tests {
     fn accepts_leagues_and_prices_at_age_limit() {
         let mirror = parse(snapshot()).unwrap();
         assert_eq!(mirror.leagues().unwrap()[0].name, "Test");
-        let prices = mirror
-            .collect_group(Game::Poe2, GroupId::Currency, "Test", NOW)
+        let group = mirror
+            .collect_price_group(Game::Poe2, GroupId::Currency, "Test", NOW)
             .unwrap();
-        assert_eq!(prices["orb"].units[0], Some(3.0));
+        assert_eq!(group.prices["orb"].units[0], Some(3.0));
     }
 
     #[test]
@@ -153,7 +142,7 @@ mod tests {
         assert!(mirror.leagues().is_err());
         assert!(
             mirror
-                .collect_group(Game::Poe2, GroupId::Runes, "Test", NOW)
+                .collect_price_group(Game::Poe2, GroupId::Runes, "Test", NOW)
                 .is_ok()
         );
     }
@@ -180,12 +169,12 @@ mod tests {
         let mirror = parse(file).unwrap();
         assert!(
             mirror
-                .collect_group(Game::Poe2, GroupId::Runes, "Test", NOW)
+                .collect_price_group(Game::Poe2, GroupId::Runes, "Test", NOW)
                 .is_err()
         );
         assert!(
             mirror
-                .collect_group(Game::Poe2, GroupId::Currency, "Test", NOW)
+                .collect_price_group(Game::Poe2, GroupId::Currency, "Test", NOW)
                 .is_ok()
         );
     }

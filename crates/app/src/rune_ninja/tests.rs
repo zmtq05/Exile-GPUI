@@ -394,7 +394,7 @@ fn showing_release_preserves_debug_until_cancel() {
     let mut cx = app.to_async();
     let mut c = RuneNinjaController::default();
     c.test_show(&mut app);
-    c.on_omni_release(&mut cx, 2);
+    c.on_omni_release(&mut cx);
     assert!(matches!(c.hold, RuneNinjaHoldState::Idle));
     c.reset_scan(&mut cx);
     assert!(c.debug.is_some());
@@ -490,13 +490,13 @@ fn rune_ninja_release() {
         };
         let app = gpui::TestAppContext::single();
         let mut cx = app.to_async();
-        c.on_omni_release(&mut cx, 1);
+        c.on_omni_release(&mut cx);
         assert_eq!(
             matches!(c.hold, RuneNinjaHoldState::WaitingOcr { .. }),
             debug
         );
         assert!(c.omni_held_generation.is_none());
-        c.on_omni_release(&mut cx, 2);
+        c.on_omni_release(&mut cx);
         assert_eq!(
             matches!(c.hold, RuneNinjaHoldState::WaitingOcr { .. }),
             debug

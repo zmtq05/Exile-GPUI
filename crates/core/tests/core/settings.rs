@@ -1699,10 +1699,15 @@ fn map_roll_thresholds_enforce_inclusive_bounds_on_load_and_save() {
     let path = dir.path().join("settings.toml");
     let before = "[map_info]\nenabled = true\n";
     let base = Settings::parse(&path, before).unwrap();
-    for key in [
-        SettingKey::MapInfoMinQuantity,
-        SettingKey::MapInfoMinRarity,
-        SettingKey::MapInfoMinPackSize,
+    for (key, field) in [
+        (
+            SettingKey::MapInfoMinQuantity,
+            (|s: &mut Settings| &mut s.map_info.min_quantity) as fn(&mut Settings) -> &mut u32,
+        ),
+        (SettingKey::MapInfoMinRarity, |s| &mut s.map_info.min_rarity),
+        (SettingKey::MapInfoMinPackSize, |s| {
+            &mut s.map_info.min_pack_size
+        }),
     ] {
         for value in [0, 999, 1000] {
             let valid = value <= 999;
@@ -1711,16 +1716,7 @@ fn map_roll_thresholds_enforce_inclusive_bounds_on_load_and_save() {
                 valid
             );
             let mut pending = base.clone();
-            #[expect(
-                clippy::wildcard_enum_match_arm,
-                reason = "바깥 반복문이 세 설정만 넘긴다"
-            )]
-            match key {
-                SettingKey::MapInfoMinQuantity => pending.map_info.min_quantity = value,
-                SettingKey::MapInfoMinRarity => pending.map_info.min_rarity = value,
-                SettingKey::MapInfoMinPackSize => pending.map_info.min_pack_size = value,
-                _ => unreachable!(),
-            }
+            *field(&mut pending) = value;
             fs::write(&path, before).unwrap();
             assert_eq!(
                 save_settings(&path, &base, &pending, resolve).is_ok(),

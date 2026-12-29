@@ -156,7 +156,7 @@ impl Coordinator {
             }
             return;
         }
-        if self.overlays.alarm.take_queued(|| foreground)
+        if self.overlays.alarm.take_queued(|| true)
             && Feature::Alarm.is_on(&self.settings)
             && let Some(current) = &self.attached
         {

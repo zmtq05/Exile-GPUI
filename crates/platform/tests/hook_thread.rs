@@ -84,7 +84,7 @@ fn ui_set_mode_default_sends_no_mode_ended() {
         !stats.mouse_hook_installed && !stats.wheel_active
     });
     assert_eq!(h.mode(), Mode::Default);
-    h.stop().unwrap();
+    h.join().unwrap();
     assert!(
         !std::iter::from_fn(|| inbox.events.try_recv().ok())
             .any(|e| matches!(e, HookEvent::ModeEnded(_)))
@@ -103,5 +103,5 @@ fn idle_timer_ends_installed_wheel_session() {
     wait_for_end(&inbox.events, epoch);
     assert!(!h.stats().mouse_hook_installed);
     assert!(!h.stats().wheel_active);
-    h.stop().unwrap();
+    h.join().unwrap();
 }

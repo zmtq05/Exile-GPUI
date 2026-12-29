@@ -11,8 +11,7 @@ use gpui::{Context, Div, SharedString, Stateful, div, prelude::*};
 use super::{
     super::{SettingsSection, SettingsWindow},
     CAPTURE_TOLERANCE, CLIENT_PATHS, DEBUG_FLAGS, GAME_EXE_NAMES_LABEL, GUIDE_HOTKEYS, GUIDE_PATH,
-    LOOKAHEAD, NumberField, PACK_PATH, SAVE_FAILED_CAPTURE_LABEL, TIMINGS, button_kind,
-    chat_group_title,
+    LOOKAHEAD, NumberField, PACK_PATH, SAVE_FAILED_CAPTURE_LABEL, TIMINGS, chat_group_title,
     reorder::{self, DraggedRow},
     state::{ListDraft, Recording, RefusedKey},
     with_help,
@@ -23,7 +22,7 @@ use crate::ui::{
     hotkey_record::cancel_hint,
     pending_settings::PendingValue,
     theme::{self, Theme},
-    widgets::{self, Disable, SettingsCardRow, single_line},
+    widgets::{self, ButtonKind, Disable, SettingsCardRow, single_line},
 };
 
 pub(super) enum KeyBox {
@@ -293,7 +292,10 @@ impl SettingsWindow {
         scale: f32,
         cx: &Context<Self>,
     ) -> impl Iterator<Item = SettingsCardRow> {
-        self.hotkey_rows(&GUIDE_HOTKEYS, scale, cx)
+        GUIDE_HOTKEYS
+            .iter()
+            .filter(move |&&key| shown_in_game(self.game(), key))
+            .map(move |&key| self.key_row(key, scale, cx))
     }
 
     pub(in crate::ui::settings_window) fn picture_size_rows(
@@ -324,18 +326,6 @@ impl SettingsWindow {
             );
             self.field_row(key, Some(key.label(self.game())), control, scale, cx)
         })
-    }
-
-    pub(super) fn hotkey_rows(
-        &self,
-        fields: &'static [SettingKey],
-        scale: f32,
-        cx: &Context<Self>,
-    ) -> impl Iterator<Item = SettingsCardRow> {
-        fields
-            .iter()
-            .filter(move |&&key| shown_in_game(self.game(), key))
-            .map(move |&key| self.key_row(key, scale, cx))
     }
 
     pub(in crate::ui::settings_window) fn timing_fields(
@@ -1292,7 +1282,7 @@ pub(super) fn edit_button(
     click: impl Fn(&mut SettingsWindow, &mut Context<SettingsWindow>) + 'static,
 ) -> gpui::Stateful<Div> {
     bind_edit_button(
-        widgets::settings_control(label, button_kind(enabled, false), theme, scale),
+        widgets::settings_control(label, ButtonKind::Normal.enabled(enabled), theme, scale),
         id,
         enabled,
         cx,

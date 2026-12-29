@@ -210,7 +210,7 @@ fn nine_slots_roundtrip_raw_conditions_progress_and_acquired() {
             "synthetic-off-route"
         );
         assert_eq!(restored.displayed().step_id, "a1-003");
-        assert!(restored.build_plan().is_some());
+        assert!(restored.active_plan().is_some());
     }
 }
 
@@ -319,7 +319,7 @@ fn stored_raw_reparse_failure_preserves_saved_state() {
         notices: Vec::new(),
     };
     let mut s = session(BTreeMap::from([(1, loaded)]), 1);
-    assert!(s.build_plan().is_none());
+    assert!(s.active_plan().is_none());
     assert_eq!(s.slot_state(1).unwrap(), &state);
     assert!(s.take_slot_saves().is_empty());
     let token = s.begin_import(ImportTarget::Current).unwrap();

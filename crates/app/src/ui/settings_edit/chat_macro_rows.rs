@@ -95,7 +95,7 @@ impl SettingsWindow {
     fn chat_group_card(&self, group_index: usize, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
         let icons = cx.try_global::<IconSet>();
-        let game = if self.poe1 { Game::Poe1 } else { Game::Poe2 };
+        let game = self.game();
         let group = &self.edits.pending.pending().chat_macros.groups[group_index];
         let ready = !self.is_applying(cx);
         let inputs = &self.edits.chat_group_inputs[group_index];
@@ -382,9 +382,7 @@ impl SettingsWindow {
         self.edits.edit_chat_groups(|groups| {
             groups.remove(index);
         });
-        if index < self.edits.chat_group_inputs.len() {
-            self.edits.chat_group_inputs.remove(index);
-        }
+        self.edits.chat_group_inputs.remove(index);
         self.deleted_row = None;
         cx.notify();
     }
@@ -413,15 +411,11 @@ impl SettingsWindow {
         };
         let command = command.to_owned();
         self.edits.edit_chat_groups(|groups| {
-            if let Some(group) = groups.get_mut(group_index) {
-                group.commands.push(command);
-            }
+            groups[group_index].commands.push(command);
         });
-        if let Some(inputs) = self.edits.chat_group_inputs.get(group_index) {
-            inputs
-                .command_draft
-                .update(cx, |input, cx| input.set_text("", cx));
-        }
+        self.edits.chat_group_inputs[group_index]
+            .command_draft
+            .update(cx, |input, cx| input.set_text("", cx));
         cx.notify();
     }
 

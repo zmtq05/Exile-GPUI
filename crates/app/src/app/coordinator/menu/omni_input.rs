@@ -39,93 +39,90 @@ impl Coordinator {
             self.rune_ninja.reset_scan(cx);
             self.rune_ninja.on_omni_press(input.generation, debug);
         } else if input.phase == ActionPhase::Release {
-            self.rune_ninja.on_omni_release(cx, input.generation);
+            self.rune_ninja.on_omni_release(cx);
         }
         let calibrating = self.calibration.is_active();
         let selector_open = self.slots.borrow().is_open();
-        if matches!(input.phase, ActionPhase::Press | ActionPhase::Pending) {
-            self.overlays.close_map_info(cx);
-            let cursor = cursor_physical();
-            self.overlays.tree.close(cx, hook);
-            let fallback = self
-                .model
-                .read_with(cx, |model, _| omni_fallback(&model.session));
-            let Some(profile) = input.press_profile(calibrating, selector_open) else {
-                if !calibrating && selector_open && fallback == crate::omni::Fallback::GuideSelect {
-                    self.model.update(cx, |model, _| {
-                        self.slots.borrow_mut().close(&mut model.session)
-                    });
-                }
-                return Some(MenuEffect::None);
-            };
-            let close_only = self.menu_state.close_for_omni(&mut self.paste_state, || {
-                let links = self.overlays.gem_links.take();
-                let cut = self.overlays.gem_cut.take();
-                let open = links.is_some() || cut.is_some();
-                if let Some(popup) = links {
-                    popup.close(cx);
-                }
-                if let Some(popup) = cut {
-                    popup.close(cx, hook);
-                }
-                open
-            });
-            reset_wheel(hook);
-            if close_only {
-                return Some(MenuEffect::None);
-            }
-
-            let id = self.menu_state.begin_omni(
-                input.generation,
-                profile,
-                input.at,
-                fallback,
-                cursor,
-                OmniModifiers::new(&self.settings, input.alt),
-            );
-            self.omni_target = self.model.read_with(cx, |model, _| {
-                OmniTarget::capture(&model.session, Some(mode_ticket))
-            });
-            input.submit(
-                &mut self.menu_state,
-                id,
-                (&self.search, &self.templates.cache),
-                (!debug).then_some(|id| self.worker.copy(id, self.settings.timing.copy_wait_ms)),
-                || attached_context(current),
-                |id, targets, client_size| {
-                    current.capture.submit_with_omni_press(
-                        id,
-                        CaptureJob::Detect {
-                            targets,
-                            client_size,
-                            tolerance: self.settings.capture.tolerance.min(255) as u8,
-                            save_failed: self
-                                .settings
-                                .debug
-                                .save_failed_captures
-                                .then(|| self.dirs.logs.join("failed-captures")),
-                        },
-                        (!debug).then_some(input.at),
-                    );
-                },
-            );
-            if debug {
-                return Some(self.resolve_omni(cx, input.generation));
-            }
-            Some(MenuEffect::None)
-        } else if !calibrating
-            && !selector_open
-            && self.menu_state.omni_hold(
-                input.generation,
-                input.phase,
-                input.at,
-                self.settings.timing.omni_long_press_ms,
-            )
-        {
-            Some(self.resolve_omni(cx, input.generation))
-        } else {
-            None
+        if !matches!(input.phase, ActionPhase::Press | ActionPhase::Pending) {
+            return (!calibrating
+                && !selector_open
+                && self.menu_state.omni_hold(
+                    input.generation,
+                    input.phase,
+                    input.at,
+                    self.settings.timing.omni_long_press_ms,
+                ))
+            .then(|| self.resolve_omni(cx, input.generation));
         }
+        self.overlays.close_map_info(cx);
+        let cursor = cursor_physical();
+        self.overlays.tree.close(cx, hook);
+        let fallback = self
+            .model
+            .read_with(cx, |model, _| omni_fallback(&model.session));
+        let Some(profile) = input.press_profile(calibrating, selector_open) else {
+            if !calibrating && selector_open && fallback == crate::omni::Fallback::GuideSelect {
+                self.model.update(cx, |model, _| {
+                    self.slots.borrow_mut().close(&mut model.session)
+                });
+            }
+            return Some(MenuEffect::None);
+        };
+        let close_only = self.menu_state.close_for_omni(&mut self.paste_state, || {
+            let links = self.overlays.gem_links.take();
+            let cut = self.overlays.gem_cut.take();
+            let open = links.is_some() || cut.is_some();
+            if let Some(popup) = links {
+                popup.close(cx);
+            }
+            if let Some(popup) = cut {
+                popup.close(cx, hook);
+            }
+            open
+        });
+        reset_wheel(hook);
+        if close_only {
+            return Some(MenuEffect::None);
+        }
+
+        let id = self.menu_state.begin_omni(
+            input.generation,
+            profile,
+            input.at,
+            fallback,
+            cursor,
+            OmniModifiers::new(&self.settings, input.alt),
+        );
+        self.omni_target = self.model.read_with(cx, |model, _| {
+            OmniTarget::capture(&model.session, Some(mode_ticket))
+        });
+        input.submit(
+            &mut self.menu_state,
+            id,
+            (&self.search, &self.templates.cache),
+            (!debug).then_some(|id| self.worker.copy(id, self.settings.timing.copy_wait_ms)),
+            || attached_context(current),
+            |id, targets, client_size| {
+                current.capture.submit_with_omni_press(
+                    id,
+                    CaptureJob::Detect {
+                        targets,
+                        client_size,
+                        tolerance: self.settings.capture.tolerance.min(255) as u8,
+                        save_failed: self
+                            .settings
+                            .debug
+                            .save_failed_captures
+                            .then(|| self.dirs.logs.join("failed-captures")),
+                    },
+                    (!debug).then_some(input.at),
+                );
+            },
+        );
+        if debug {
+            return Some(self.resolve_omni(cx, input.generation));
+        }
+        Some(MenuEffect::None)
     }
 
     pub(super) fn resolve_omni(&mut self, cx: &mut AsyncApp, generation: u64) -> MenuEffect {

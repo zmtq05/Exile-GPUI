@@ -149,10 +149,8 @@ impl SettingsWindow {
                     )
                 })
         });
-        let dropdown = widgets::select_dropdown(button, panel, theme, scale).debug_selector({
-            let label = current_label;
-            move || format!("price-league-selected:{label}")
-        });
+        let dropdown = widgets::select_dropdown(button, panel, theme, scale)
+            .debug_selector(move || format!("price-league-selected:{current_label}"));
         let league = self.field_row_with_message(
             key,
             Some(key.label(self.game())),

@@ -1531,12 +1531,15 @@ fn is_reward_line(normalized: &str) -> bool {
 /// T17 지도의 보상 줄("지역에서 발견하는 화폐 #% 증폭", "#% more Maps found in Area").
 /// 위험도와 무관하므로 인식하지 못한 모드로 세지 않는다.
 fn is_poe1_reward_line(normalized: &str) -> bool {
-    ["화폐", "지도", "실낱"]
-        .iter()
-        .any(|item| normalized.strip_prefix("지역에서발견하는") == Some(&format!("{item}증폭")))
-        || ["currency", "maps", "threads"]
-            .iter()
-            .any(|item| normalized == format!("more{item}foundinarea"))
+    matches!(
+        normalized,
+        "지역에서발견하는화폐증폭"
+            | "지역에서발견하는지도증폭"
+            | "지역에서발견하는실낱증폭"
+            | "morecurrencyfoundinarea"
+            | "moremapsfoundinarea"
+            | "morethreadsfoundinarea"
+    )
 }
 
 pub fn effective_danger(rule: &MapModRule, overrides: &MapModOverrides) -> ModDanger {
@@ -1776,8 +1779,8 @@ fn parse(game: Game, item: &ItemText, clip: &str, settings: &MapInfoSettings) ->
                         continue;
                     }
                     if line.starts_with(['(', '"', '“'])
-                        || item.name == raw_line.trim()
-                        || item.base.as_deref() == Some(raw_line.trim())
+                        || item.name == line
+                        || item.base.as_deref() == Some(line)
                     {
                         continue;
                     }

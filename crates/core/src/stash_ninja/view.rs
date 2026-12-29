@@ -360,7 +360,6 @@ pub fn frame(scene: Scene<'_>) -> Frame {
     } else {
         s.font_size
     } as f32;
-    let small_line = line_height((font - 3.).max(6.));
     let mut frame = Frame {
         badges: Vec::new(),
         buttons: Vec::new(),
@@ -403,7 +402,7 @@ pub fn frame(scene: Scene<'_>) -> Frame {
                 };
                 let badge = Badge {
                     x: slot.x,
-                    y: slot.y + slot.height - small_line,
+                    y: slot.y + slot.height - frame.small_line(),
                     width: slot.width,
                     text: format!("{text} "),
                     bookmarked: !numbers && marked(name),

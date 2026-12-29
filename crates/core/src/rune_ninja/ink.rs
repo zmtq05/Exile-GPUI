@@ -72,10 +72,11 @@ impl Ink {
             .map(|(i, light)| 1. - light / paper_at(i % width))
             .collect();
         // 가는 글꼴의 짧은 이름은 칸의 1%도 덮지 않는다.
-        if percentile(&mut dark.clone(), 0.998) < FAINTEST {
+        let mut scratch = dark.clone();
+        if percentile(&mut scratch, 0.998) < FAINTEST {
             return Self::EMPTY;
         }
-        let darkest = percentile(&mut dark.clone(), DARKEST).max(FAINTEST);
+        let darkest = percentile(&mut scratch, DARKEST).max(FAINTEST);
         for dark in &mut dark {
             *dark = ((*dark / darkest - 0.15) / 0.8).clamp(0., 1.);
         }

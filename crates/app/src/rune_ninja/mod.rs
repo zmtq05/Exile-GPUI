@@ -171,7 +171,7 @@ impl RuneNinjaController {
         self.omni_held_generation = Some(generation);
         self.omni_alt_chord = alt_chord;
     }
-    pub fn on_omni_release(&mut self, cx: &mut AsyncApp, _generation: u64) {
+    pub fn on_omni_release(&mut self, cx: &mut AsyncApp) {
         if self.omni_held_generation.is_some() {
             self.release_hold(cx);
         }

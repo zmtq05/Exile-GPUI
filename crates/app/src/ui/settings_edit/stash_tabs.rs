@@ -221,21 +221,6 @@ impl StashTabs {
         )
     }
 
-    fn edit_button(
-        label: &'static str,
-        id: &'static str,
-        edit: Edit,
-        scale: f32,
-        cx: &Context<Self>,
-    ) -> Stateful<Div> {
-        Self::edit(
-            widgets::settings_control(label, ButtonKind::Normal, cx.global::<Theme>(), scale),
-            id,
-            edit,
-            cx,
-        )
-    }
-
     fn toggle(
         id: &'static str,
         checked: bool,
@@ -268,11 +253,6 @@ impl StashTabs {
                 .child(hint_label(label, label, help, theme, scale))
                 .child(control),
         )
-    }
-
-    fn stash_note(text: &'static str, theme: &Theme, scale: f32) -> Div {
-        widgets::settings_card_row(theme, scale)
-            .child(widgets::settings_secondary(text, theme, scale))
     }
 
     /// 단위 하나를 고르는 단추. `None`은 프로필을 끈다. 화폐는 그림으로, 그림이 없는 옛 데이터
@@ -450,12 +430,13 @@ impl StashTabs {
         }
         let Some(config) = &self.config else {
             return card(vec![
-                Self::stash_note(
-                    "게임에 연결하면 탭 설정과 프로필을 고칠 수 있습니다.",
-                    theme,
-                    scale,
-                )
-                .debug_selector(|| "stash-config-unloaded".into()),
+                widgets::settings_card_row(theme, scale)
+                    .child(widgets::settings_secondary(
+                        "게임에 연결하면 탭 설정과 프로필을 고칠 수 있습니다.",
+                        theme,
+                        scale,
+                    ))
+                    .debug_selector(|| "stash-config-unloaded".into()),
             ]);
         };
         let global = Self::toggle(
@@ -520,11 +501,10 @@ impl StashTabs {
                         .items_center()
                         .gap(theme.px(6., scale))
                         .child(stepper)
-                        .child(Self::edit_button(
-                            "기본값",
+                        .child(Self::edit(
+                            widgets::settings_control("기본값", ButtonKind::Normal, theme, scale),
                             "stash-gap-reset",
                             Edit::GapReset(id),
-                            scale,
                             cx,
                         )),
                     scale,

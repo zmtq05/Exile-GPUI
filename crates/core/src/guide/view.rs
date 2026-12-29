@@ -247,14 +247,14 @@ pub fn validate_acquire_anchors(guide: &Guide, build: &BuildPlan) -> Vec<String>
         if let Some(selected) = &gem.selected
             && selected.source == Source::Vendor
         {
-            let is_line = |line: &&AcquireLine| {
+            let is_line = |line: &AcquireLine| {
                 line.gem == gem.gem && line.source == Source::Vendor && line.npc == selected.npc
             };
-            let by_offer = build.lines_by_offer.values().flatten().any(|l| is_line(&l));
+            let by_offer = build.lines_by_offer.values().flatten().any(is_line);
             let by_quest = build
                 .lines_by_quest
                 .get(&selected.quest)
-                .is_some_and(|lines| lines.iter().any(|l| is_line(&l)))
+                .is_some_and(|lines| lines.iter().any(is_line))
                 && steps().any(|step| step.quest.as_ref() == Some(&selected.quest));
             if !by_offer && !by_quest {
                 diagnostics.push(format!(

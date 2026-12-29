@@ -606,21 +606,21 @@ impl WgcCapturer {
 
 #[cfg(test)]
 mod tests {
+    use super::{
+        CaptureError, D3D11_MAPPED_SUBRESOURCE, ERROR_RETRY, FrameSignal, HRESULT, POINT, RECT,
+        SizeInt32, crop_origin, discard_resized_frame, mapped_row_bytes, optional_frame,
+        select_capture_frame, validate_cached_client_size,
+    };
+    use std::cell::{Cell, RefCell};
+
     #[test]
     fn expired_wait_consumes_a_prior_notification_once() {
-        let signal = super::FrameSignal::default();
+        let signal = FrameSignal::default();
         let deadline = std::time::Instant::now();
         signal.notify();
         assert!(signal.wait(deadline));
         assert!(!signal.wait(deadline));
     }
-
-    use super::{
-        CaptureError, D3D11_MAPPED_SUBRESOURCE, ERROR_RETRY, HRESULT, POINT, RECT, SizeInt32,
-        crop_origin, discard_resized_frame, mapped_row_bytes, select_capture_frame,
-        validate_cached_client_size,
-    };
-    use std::cell::{Cell, RefCell};
 
     #[test]
     fn crop_origin_retries_when_the_window_moves_during_coordinate_conversion() {
@@ -855,21 +855,18 @@ mod tests {
             Err(CaptureError::OutOfClient)
         ));
     }
-}
 
-#[cfg(test)]
-mod null_frame_tests {
     #[test]
     fn successful_null_frame_means_no_update() {
-        let result = super::optional_frame::<u8>(Err(windows::core::Error::empty()));
+        let result = optional_frame::<u8>(Err(windows::core::Error::empty()));
         assert_eq!(result.unwrap(), None);
     }
 
     #[test]
     fn frame_api_failure_is_not_timeout() {
-        let result = super::optional_frame::<u8>(Err(windows::core::Error::from_hresult(
+        let result = optional_frame::<u8>(Err(windows::core::Error::from_hresult(
             windows::Win32::Foundation::E_ACCESSDENIED,
         )));
-        assert!(matches!(result, Err(super::CaptureError::Api(_))));
+        assert!(matches!(result, Err(CaptureError::Api(_))));
     }
 }

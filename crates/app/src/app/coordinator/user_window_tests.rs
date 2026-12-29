@@ -382,7 +382,7 @@ fn purchase_map_tree_and_rune_windows_hold_individually() {
     c.overlays.tree.close(&mut cx, None);
     c.rune_ninja.test_show(&mut app);
     assert!(c.any_user_window(&cx, true));
-    c.rune_ninja.on_omni_release(&mut cx, 2);
+    c.rune_ninja.on_omni_release(&mut cx);
     assert!(c.any_user_window(&cx, true));
     c.rune_ninja.cancel(&mut cx);
     assert!(!c.any_user_window(&cx, true));

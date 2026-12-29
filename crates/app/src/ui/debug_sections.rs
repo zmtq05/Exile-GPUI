@@ -244,7 +244,9 @@ fn progress_rows(inputs: &DebugInputs) -> Vec<DebugRow> {
         ),
         plain(
             "마지막 로그 줄",
-            inputs.last_log_line.map_or(NONE.to_owned(), log_time_label),
+            inputs
+                .last_log_line
+                .map_or_else(|| NONE.to_owned(), log_time_label),
         ),
     ]
 }
@@ -260,15 +262,20 @@ pub fn recent_inputs(inputs: &DebugInputs) -> InputTable {
                 (inputs.key_name)(record.index),
                 if record.pressed { "누름" } else { "뗌" }.to_owned(),
                 yes_no(record.consumed).to_owned(),
-                record.action.map_or(NONE.to_owned(), |action| {
-                    use exile_core::input::ActionPhase::{Long, Pending, Press, Release, Short};
-                    match action.phase {
-                        Short | Long => format!("{:?} ({:?})", action.key, action.phase),
-                        Press | Release | Pending => {
-                            format!("{:?}", action.key)
+                record.action.map_or_else(
+                    || NONE.to_owned(),
+                    |action| {
+                        use exile_core::input::ActionPhase::{
+                            Long, Pending, Press, Release, Short,
+                        };
+                        match action.phase {
+                            Short | Long => format!("{:?} ({:?})", action.key, action.phase),
+                            Press | Release | Pending => {
+                                format!("{:?}", action.key)
+                            }
                         }
-                    }
-                }),
+                    },
+                ),
             ]
         })
         .collect();

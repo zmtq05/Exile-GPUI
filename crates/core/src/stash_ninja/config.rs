@@ -298,9 +298,7 @@ impl Config {
             }
         }
     }
-}
 
-impl Config {
     /// 상류 `Stash_Hotkeys`의 Space(+1)와 LAlt(-1). 1개에서 빼면 지운다. 없는 아이템은 빼지 않는다.
     /// 북마크를 켜지 않은 탭이거나 바뀌지 않았으면 `false`.
     pub fn bookmark(&mut self, tab: Tab, set: usize, item: &str, add: bool) -> bool {
