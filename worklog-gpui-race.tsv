@@ -112,3 +112,181 @@ timestamp	scenario	iterations	failing_seed	fix_summary	commit
 2026-12-29T14:29:41Z	7 미궁 가져오기·가이드 재로드·알림 자동 닫힘	500		시드 0..499 통과. 취소한 작업의 실패 무시, 확인한 미궁 이미지 저장·재로딩, 알림 만료 1ms 전과 만료 시점 검증. lab-and-notices와 privacy·fmt·clippy·앱 전체 통과	7d8e462da261
 2026-12-29T14:30:38Z	로그 펌프 순서 대조	20		시드 0..19의 첫 맵에서 일시정지 전 사망 수가 1·17·33·49·65건으로 갈림. 임시 출력 제거 후 다음 연결에 남은 알림과 모델 해제 검사 추가	7d8e462da261
 2026-12-29T14:31:55Z	로그 입력 검사 보완	500		첫 500회는 통과했지만 Clippy가 모든 입력을 받는 와일드카드 분기를 거부. TrackingInput 종류를 명시하고 펌프 입력 검사를 분리해 다시 검증	7d8e462da261
+2026-12-29T14:33:19Z	8 맵 트래커·캠페인·로그 펌프·일시정지·재생	500		최종 시드 0..499 통과. 회차마다 로그 536건, 맵 8개, 일시정지·재개 8쌍과 반복 재생으로 시간·사망·중복·다음 연결 입력·엔티티 해제 확인. log-campaign-map과 privacy·fmt·clippy·앱 전체 통과	c66828f8382a
+2026-12-29T14:33:36Z	신규 GPUI 종료 추적	2		PENDING_TRACES=1, SEED=17로 lib 7개와 race_stress 3개를 함께 실행해 시드 17·18과 정상 종료 확인	c66828f8382a
+2026-12-29T14:36:58Z	신규 경합 테스트 합동 실행	1000		cargo test -p exile-app --lib --test race_stress race_stress:: 로 10개 모두 시드 0..999 순서와 결과 확인. 개별 500회 검증 뒤 10000회 추가 통과	c66828f8382a
+2026-12-29T14:40:59Z	집계 기준 보충 (2·81·99행)	500		158개는 시작 커밋의 #[gpui::test] 전체. 110600회는 158×(200+500)이며 두 단계에 시드 0..199가 겹친다. 같은 단계의 재실행과 별도 진단은 제외했다. 일반 #[test]는 앱 전체 검사에서 실행했다.	c66828f8382a
+2026-12-29T14:40:59Z	실패 구분 보충 (25~31행)	1		시드 17은 임시 진단으로 확인한 9개 테스트의 실행기 전달 문제다. 기존 단언 실패는 27행의 재시작 횟수 2건으로, 둘 다 연속 실행 두 번째 회차에서 발생했다. 시드 1만 실행하면 통과했다.	c66828f8382a
+2026-12-29T14:41:30Z	테스트 경계 보충 (100~117행)	1		실제 GPUI 창·조정기·파일 처리 경로에 합성 입력과 임시 폴더를 썼다. 게임·실서버 접속, 실제 OS 파일 변경 통지와 클립보드, Windows IME 자체는 [미검증]. 110행의 한글 조합은 GPUI 입력 핸들러와 가짜 클립보드로 확인했다.	c66828f8382a
+2026-12-29T14:41:40Z	app::coordinator::lab::race_stress::lab_import_and_guide_reload_replace_only_the_expired_notice	1000		tests/race_stress/lab.rs 117행 합동 실행의 시드 0..999 통과	c66828f8382a
+2026-12-29T14:41:40Z	app::coordinator::lifecycle::race_stress::slots_reused_during_import_keep_the_latest_save_across_a_guide_reload	1000		tests/race_stress/slots.rs 117행 합동 실행의 시드 0..999 통과	c66828f8382a
+2026-12-29T14:41:40Z	app::coordinator::prices::race_stress::omni_old_escape_wheel_end_and_prices_leave_the_new_search_intact	1000		tests/race_stress/omni_private.rs 117행 합동 실행의 시드 0..999 통과	c66828f8382a
+2026-12-29T14:41:40Z	app::coordinator::stash_ninja::race_stress::old_game_events_cannot_close_reopened_map_stash_or_quick_view	1000		tests/race_stress/attachment.rs 117행 합동 실행의 시드 0..999 통과	c66828f8382a
+2026-12-29T14:41:40Z	app::pack_startup::tests::race_stress::datapack_retry_and_quit_leave_one_loadable_pack	1000		tests/race_stress/datapack.rs 117행 합동 실행의 시드 0..999 통과	c66828f8382a
+2026-12-29T14:41:40Z	app::tests::campaign_and_logs::race_stress::log_bursts_and_repeated_pause_replays_count_each_map_and_split_once	1000		tests/race_stress/logs.rs 117행 합동 실행의 시드 0..999 통과	c66828f8382a
+2026-12-29T14:41:40Z	ui::settings_window::apply_lifetime_tests::race_stress::settings_quit_drains_reapply_after_the_original_window_closes	1000		tests/race_stress/settings_shutdown.rs 117행 합동 실행의 시드 0..999 통과	c66828f8382a
+2026-12-29T14:41:40Z	race_stress::ime::ime_right_click_and_refocus_reject_a_paste_from_the_old_selection	1000		tests/race_stress/ime.rs 117행 합동 실행의 시드 0..999 통과	c66828f8382a
+2026-12-29T14:41:40Z	race_stress::omni::omni_focus_loss_drops_pending_wheel_copy_and_capture	1000		tests/race_stress/omni.rs 117행 합동 실행의 시드 0..999 통과	c66828f8382a
+2026-12-29T14:41:40Z	race_stress::settings::settings_live_save_survives_search_discard_and_close	1000		tests/race_stress/settings.rs 117행 합동 실행의 시드 0..999 통과	c66828f8382a
+2026-12-29T14:56:53Z	최종 보류 작업 점검	2		GPUI_LEAK_DETECTION=1, PENDING_TRACES=1, SEED=17로 168개 모두 시드 17·18 통과. lib 150개, race_stress 3개, ui 15개. 종료 중 parking 실패·리크 패닉 없음	c66828f8382a
+2026-12-29T14:59:18Z	ui::settings_window::apply_lifetime_tests::external_restart_waits_for_failed_opacity_save_and_retry	500		src/ui/settings_window/apply_lifetime_tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:18Z	ui::settings_window::apply_lifetime_tests::a_live_failure_during_apply_keeps_the_saved_folder_pending	500		src/ui/settings_window/apply_lifetime_tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:18Z	ui::settings_window::apply_lifetime_tests::a_superseded_live_write_failure_keeps_the_previous_file_baseline	500		src/ui/settings_window/apply_lifetime_tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:18Z	ui::settings_window::apply_lifetime_tests::quit_drains_the_latest_live_change_and_rejects_late_edits	500		src/ui/settings_window/apply_lifetime_tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:18Z	ui::settings_window::apply_lifetime_tests::list_edit_order_preserves_the_file_running_values_and_draft	500		src/ui/settings_window/apply_lifetime_tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:18Z	ui::settings_window::apply_lifetime_tests::list_conflict_choices_keep_other_edits_and_reject_stale_reads	500		src/ui/settings_window/apply_lifetime_tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:18Z	ui::settings_window::apply_lifetime_tests::quitting_with_a_list_conflict_keeps_the_other_edits	500		src/ui/settings_window/apply_lifetime_tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:18Z	ui::settings_window::apply_lifetime_tests::a_list_conflict_stops_the_restart_but_saves_the_folder	500		src/ui/settings_window/apply_lifetime_tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:18Z	ui::settings_window::apply_lifetime_tests::undoing_a_blocked_list_edit_shows_the_list_in_use	500		src/ui/settings_window/apply_lifetime_tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:18Z	ui::settings_window::apply_lifetime_tests::the_file_list_can_be_used_after_other_keys_change	500		src/ui/settings_window/apply_lifetime_tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:18Z	ui::settings_window::apply_lifetime_tests::a_group_edit_during_another_save_keeps_groups_changed_outside	500		src/ui/settings_window/apply_lifetime_tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:18Z	ui::settings_window::apply_lifetime_tests::a_blocked_group_edit_keeps_groups_changed_outside	500		src/ui/settings_window/apply_lifetime_tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:18Z	ui::settings_window::apply_lifetime_tests::rc01_quit_retries_failed_settings_live_and_search_writes	500		src/ui/settings_window/apply_lifetime_tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:18Z	ui::settings_window::apply_lifetime_tests::rc01_quit_does_not_repeat_unconfirmed_search_overwrite	500		src/ui/settings_window/apply_lifetime_tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:18Z	ui::settings_window::apply_lifetime_tests::rc01_quit_retries_failed_restart_without_launch	500		src/ui/settings_window/apply_lifetime_tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:18Z	ui::settings_window::apply_lifetime_tests::rc01_live_failure_warns_before_tray_quit	500		src/ui/settings_window/apply_lifetime_tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:18Z	ui::settings_window::apply_lifetime_tests::quitting_saves_what_was_still_being_typed	500		src/ui/settings_window/apply_lifetime_tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:18Z	ui::settings_window::apply_lifetime_tests::search_edits_made_during_a_save_are_written_after_it	500		src/ui/settings_window/apply_lifetime_tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:18Z	ui::settings_window::apply_lifetime_tests::typing_during_a_save_still_waits_for_a_pause	500		src/ui/settings_window/apply_lifetime_tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:18Z	ui::settings_window::apply_lifetime_tests::a_search_edit_that_fails_after_closing_comes_back_when_reopened	500		src/ui/settings_window/apply_lifetime_tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:18Z	ui::settings_window::apply_lifetime_tests::failed_overwrite_recovery_requires_fresh_confirmation	500		src/ui/settings_window/apply_lifetime_tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:18Z	ui::settings_window::apply_lifetime_tests::pack_waits_for_the_app_with_one_cancel_button	500		src/ui/settings_window/apply_lifetime_tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:18Z	ui::settings_window::apply_lifetime_tests::app_and_pack_updates_share_one_restart_button	500		src/ui/settings_window/apply_lifetime_tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:18Z	ui::settings_window::apply_lifetime_tests::explicit_pack_folder_does_not_promise_to_apply_the_staged_update	500		src/ui/settings_window/apply_lifetime_tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:18Z	ui::settings_window::apply_lifetime_tests::open_editor_follows_the_store_when_apply_starts	500		src/ui/settings_window/apply_lifetime_tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:18Z	ui::settings_window::apply_lifetime_tests::a_reopened_window_allows_restart_only_after_the_search_save_finishes	500		src/ui/settings_window/apply_lifetime_tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:18Z	ui::settings_window::apply_lifetime_tests::choosing_file_groups_after_a_blocked_move_keeps_only_matching_inputs	500		src/ui/settings_window/apply_lifetime_tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:18Z	ui::settings_window::apply_lifetime_tests::cheatsheet_settings_keep_the_latest_list_across_reentry_and_read_errors	500		src/ui/settings_window/apply_lifetime_tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:18Z	ui::settings_window::apply_lifetime_tests::failed_sheet_paste_refreshes_an_externally_filled_folder	500		src/ui/settings_window/apply_lifetime_tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:18Z	ui::settings_window::apply_lifetime_tests::a_failed_background_note_save_blocks_a_restart_until_the_retry_is_written	500		src/ui/settings_window/apply_lifetime_tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:18Z	ui::settings_window::apply_lifetime_tests::restart_to_apply_rechecks_notes_edited_during_the_settings_write	500		src/ui/settings_window/apply_lifetime_tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:18Z	ui::settings_window::apply_lifetime_tests::rejected_note_edit_during_apply_keeps_the_editor_open	500		src/ui/settings_window/apply_lifetime_tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:18Z	ui::settings_window::apply_lifetime_tests::large_slot_menu_scrolls_to_the_delete_hold	500		src/ui/settings_window/apply_lifetime_tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:18Z	ui::settings_window::apply_lifetime_tests::scrolling_away_and_back_cancels_the_slot_delete_hold	500		src/ui/settings_window/apply_lifetime_tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:18Z	ui::settings_window::apply_lifetime_tests::resetting_conflicting_slot_clears_tracked_error_and_preserves_draft	500		src/ui/settings_window/apply_lifetime_tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:18Z	ui::settings_window::apply_lifetime_tests::slot_menu_moves_guides_without_switching_characters	500		src/ui/settings_window/apply_lifetime_tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:18Z	ui::settings_window::apply_lifetime_tests::game_key_notes_show_the_effective_caps_without_moving_rows	500		src/ui/settings_window/apply_lifetime_tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:18Z	ui::settings_window::apply_lifetime_tests::composition_press_switches_tabs_once_for_every_settings_input	500		src/ui/settings_window/apply_lifetime_tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:18Z	ui::settings_window::apply_lifetime_tests::finder_keeps_the_original_settings_save_deadline	500		src/ui/settings_window/apply_lifetime_tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:18Z	ui::settings_window::apply_lifetime_tests::finder_external_navigation_reveals_the_current_section_without_resetting_the_tab	500		src/ui/settings_window/apply_lifetime_tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:52Z	app::pack_startup::tests::readable_pack_starts_without_a_window	500		src/app/pack_startup/tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:52Z	app::pack_startup::tests::download_shows_one_window_and_hands_it_to_the_launch	500		src/app/pack_startup/tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:52Z	app::pack_startup::tests::cancel_waits_for_the_worker_before_ending_startup	500		src/app/pack_startup/tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:52Z	app::pack_startup::tests::failure_stays_open_and_retry_reads_the_settings_again	500		src/app/pack_startup/tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:52Z	app::pack_startup::tests::retry_restarts_before_downloading_for_the_wrong_game	500		src/app/pack_startup/tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:52Z	app::pack_startup::tests::quitting_after_a_failure_or_a_dead_worker_ends_startup	500		src/app/pack_startup/tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:52Z	app::pack_startup::tests::newer_pack_offers_the_new_app	500		src/app/pack_startup/tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:52Z	app::pack_startup::tests::downloaded_app_restarts_unless_the_user_already_closed_startup	500		src/app/pack_startup/tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:52Z	app::pack_startup::tests::closing_a_silent_retry_ends_startup_whatever_the_worker_returns	500		src/app/pack_startup/tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:52Z	app::pack_startup::tests::a_click_that_started_on_an_earlier_screen_answers_only_with_close	500		src/app/pack_startup/tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:52Z	app::pack_startup::tests::a_close_queued_with_retry_prevents_another_attempt	500		src/app/pack_startup/tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:52Z	app::pack_startup::tests::a_second_retry_click_does_not_answer_the_next_failure	500		src/app/pack_startup/tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:52Z	app::pack_startup::tests::startup_ends_with_the_reason_when_its_window_cannot_be_shown	500		src/app/pack_startup/tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:52Z	app::pack_startup::tests::a_close_button_that_cannot_cancel_sends_nothing	500		src/app/pack_startup/tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:52Z	app::pack_startup::tests::an_unknown_amount_of_work_draws_no_progress_bar	500		src/app/pack_startup/tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:52Z	app::pack_startup::tests::a_known_amount_of_work_draws_the_progress_bar	500		src/app/pack_startup/tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:52Z	app::pack_startup::tests::a_failure_title_carries_the_error_icon	500		src/app/pack_startup/tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:52Z	app::pack_startup::tests::a_newer_pack_title_carries_the_caution_icon	500		src/app/pack_startup/tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T14:59:52Z	app::pack_startup::tests::missing_settings_folder_shows_an_error_in_place_until_retry	500		src/app/pack_startup/tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:00:22Z	ui::stash_ninja::stash_profiles_share_one_frame_and_keep_their_number_keys	500		src/ui/stash_ninja.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:00:22Z	ui::stash_ninja::stash_digit_keycaps_fit_their_column_and_only_the_selection_is_framed	500		src/ui/stash_ninja.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:00:22Z	ui::stash_ninja::stash_detail_keeps_the_name_and_hint_inside_one_panel	500		src/ui/stash_ninja.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:00:22Z	ui::stash_ninja::stash_detail_keeps_price_and_trend_columns_still	500		src/ui/stash_ninja.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:00:22Z	ui::stash_ninja::stash_detail_distinguishes_a_flat_week_from_missing_days	500		src/ui/stash_ninja.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:00:22Z	ui::stash_ninja::stash_detail_keeps_long_key_combos_in_view_at_720p	500		src/ui/stash_ninja.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:00:22Z	ui::stash_ninja::stash_detail_flips_away_from_the_hovered_badge_at_the_window_edge	500		src/ui/stash_ninja.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:00:22Z	ui::stash_ninja::large_stash_prices_stay_within_adjacent_slots	500		src/ui/stash_ninja.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:00:22Z	ui::stash_ninja::large_badge_keeps_the_minus_sign_in_a_monospace_font	500		src/ui/stash_ninja.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:00:22Z	ui::stash_ninja::bookmark_prices_keep_their_leading_digits_at_720p	500		src/ui/stash_ninja.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:00:22Z	ui::stash_ninja::league_line_uses_selected_font	500		src/ui/stash_ninja.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:00:22Z	ui::stash_ninja::stationary_stash_window_updates_league_age	500		src/ui/stash_ninja.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:00:22Z	ui::stash_ninja::regex_has_a_native_target_before_the_first_poll	500		src/ui/stash_ninja.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:00:22Z	ui::stash_ninja::stash_window_shows_only_at_the_requested_rect_in_foreground	500		src/ui/stash_ninja.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:00:22Z	ui::stash_ninja::quick_regex_click_copies_the_visible_set_once	500		src/ui/stash_ninja.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:00:54Z	app::coordinator::map_tracker::tests::recording_warning_prefers_manual_pause_and_clears_when_healthy	500		src/app/coordinator/map_tracker.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:00:54Z	app::coordinator::map_tracker::tests::a_failed_history_read_is_told_before_any_run	500		src/app/coordinator/map_tracker.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:00:54Z	app::coordinator::map_tracker::tests::a_new_log_stops_time_and_deaths_until_the_next_map	500		src/app/coordinator/map_tracker.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:00:54Z	app::coordinator::map_tracker::tests::queued_clear_notes_rechecks_the_list_before_deleting	500		src/app/coordinator/map_tracker.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:00:54Z	app::coordinator::map_tracker::tests::queued_clear_notes_rejects_edits_that_return_to_the_same_list	500		src/app/coordinator/map_tracker.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:00:54Z	app::coordinator::map_tracker::tests::queued_clear_notes_accepts_unchanged_notes	500		src/app/coordinator/map_tracker.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:01:04Z	app::coordinator::settings_apply::lab_location_follows_log_path	500		src/app/coordinator/settings_apply.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:01:04Z	app::coordinator::settings_apply::resolved_hotkeys_detach_for_hook_retry	500		src/app/coordinator/settings_apply.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:01:04Z	app::coordinator::settings_apply::paste_delay_change_keeps_hookless_game_attached	500		src/app/coordinator/settings_apply.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:01:04Z	app::coordinator::settings_apply::conflicting_saved_hotkeys_prevent_hook_retry	500		src/app/coordinator/settings_apply.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:01:04Z	app::coordinator::settings_apply::hook_retry_respects_elevation_and_reconnect_block	500		src/app/coordinator/settings_apply.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:01:04Z	app::coordinator::settings_apply::guide_enable_requires_the_import_lock	500		src/app/coordinator/settings_apply.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:01:17Z	app::coordinator::qol::tests::stopwatch_counts_immediately_after_clock_rollback	500		src/app/coordinator/qol.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:01:17Z	app::coordinator::qol::tests::clock_rollback_preserves_a_paused_countdown_on_disk	500		src/app/coordinator/qol.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:01:17Z	app::coordinator::qol::tests::unshown_alarm_survives_a_save_without_shutdown	500		src/app/coordinator/qol.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:01:17Z	app::coordinator::qol::tests::rollback_correction_is_written_before_the_next_restart	500		src/app/coordinator/qol.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:01:17Z	app::coordinator::qol::tests::background_expiration_survives_manual_restart	500		src/app/coordinator/qol.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:01:24Z	ui::rune_ninja::rune_badges_distinguish_highest_totals_from_unit_prices	500		src/ui/rune_ninja.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:01:24Z	ui::rune_ninja::rune_badges_share_the_overlay_frame_and_fit_short_game_rows	500		src/ui/rune_ninja.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:01:24Z	ui::rune_ninja::rune_badges_use_theme_font	500		src/ui/rune_ninja.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:01:24Z	ui::rune_ninja::rune_debug_prices_match_badge_states_and_units	500		src/ui/rune_ninja.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:01:24Z	ui::rune_ninja::rune_debug_view_uses_theme_font	500		src/ui/rune_ninja.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:01:34Z	app::coordinator::menu::saved_settings_tests::failed_restart_applies_saved_timing_but_keeps_the_running_pack	500		src/app/coordinator/menu/mod.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:01:34Z	app::coordinator::menu::saved_settings_tests::saved_search_survives_a_stale_watcher_read	500		src/app/coordinator/menu/mod.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:01:34Z	app::coordinator::menu::saved_settings_tests::search_reload_recovers_when_original_content_is_restored	500		src/app/coordinator/menu/mod.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:01:34Z	app::coordinator::menu::saved_settings_tests::repeated_search_reload_keeps_new_input_but_external_edits_still_apply	500		src/app/coordinator/menu/mod.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:01:48Z	app::coordinator::stash_ninja::tests::graceful_quit_closes_stash_before_waiting_for_workers	500		src/app/coordinator/stash_ninja.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:01:48Z	app::coordinator::stash_ninja::tests::user_window_stash_counts_across_suspension_until_closed	500		src/app/coordinator/stash_ninja.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:01:48Z	app::coordinator::stash_ninja::tests::a_replaced_or_resumed_stash_stays_behind_the_sheet_opened_over_it	500		src/app/coordinator/stash_ninja.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:01:48Z	app::coordinator::stash_ninja::tests::an_escape_followed_by_alt_tab_does_not_bring_the_stash_back	500		src/app/coordinator/stash_ninja.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:02:54Z	settings_window::fonts_and_sliders::opening_the_font_list_scrolls_the_current_font_into_view	500		tests/ui/settings_window/fonts_and_sliders.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:02:54Z	settings_window::fonts_and_sliders::font_size_blur_waits_for_the_first_font_button_click	500		tests/ui/settings_window/fonts_and_sliders.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:02:54Z	settings_window::fonts_and_sliders::font_size_steps_grow_the_window_and_stay_under_the_cursor	500		tests/ui/settings_window/fonts_and_sliders.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:02:54Z	settings_window::fonts_and_sliders::font_size_steps_never_push_the_window_off_the_work_area	500		tests/ui/settings_window/fonts_and_sliders.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:03:00Z	icon_cell::tall_icon_keeps_square_cell	500		tests/ui/icon_cell.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:03:00Z	icon_cell::tall_inline_icon_uses_the_picture_ratio_at_the_given_height	500		tests/ui/icon_cell.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:03:00Z	icon_cell::currency_alignment_follows_the_art_and_stays_inside_the_price_row	500		tests/ui/icon_cell.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:03:12Z	menu_widget::align_menu_card_matches_physical_size_and_centers_settings	500		tests/ui/menu_widget.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:03:12Z	menu_widget::align_menu_only_active_tiles_keep_accent_border_on_hover	500		tests/ui/menu_widget.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:03:42Z	settings_window::search_and_menus::search_editor_remains_visible_at_max_font_size	500		tests/ui/settings_window/search_and_menus.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:03:42Z	settings_window::search_and_menus::search_lists_stay_reachable_at_max_font_size_on_a_small_screen	500		tests/ui/settings_window/search_and_menus.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:03:47Z	anoints::anoints_set_stock_overwrites_tier_and_updates_craftable_results	500		tests/ui/anoints.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:03:48Z	overlay_frame::calibrate_controls_header_divider_spans_full_panel_width	500		tests/ui/overlay_frame.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:04:18Z	app::tests::settings_and_hooks::settings_door_reopens_the_last_section_and_shutdown_does_not_activate	500		src/app/tests/settings_and_hooks.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:04:18Z	app::tests::settings_and_hooks::opening_a_section_moves_the_open_settings_window_to_it	500		src/app/tests/settings_and_hooks.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:04:18Z	app::tests::settings_and_hooks::in_game_settings_toggle_confirms_each_kind_of_draft_before_game_handoff	500		src/app/tests/settings_and_hooks.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:04:18Z	app::tests::settings_and_hooks::active_settings_closes_on_its_own_hotkey	500		src/app/tests/settings_and_hooks.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:04:36Z	settings_window::maps_and_presets::map_info_stays_reachable_at_max_font_size_on_a_small_screen	500		tests/ui/settings_window/maps_and_presets.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:04:38Z	text_input::platform_clipboard_orders_writes_and_reads_across_fields	500		tests/ui/text_input.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:04:44Z	ui::map_tracker::tests::clear_notes_does_not_expand_from_one_to_eight_during_a_click	500		src/ui/map_tracker/tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:04:44Z	ui::map_tracker::tests::clear_notes_cancels_on_removal_replacement_or_remaining_runs_change	500		src/ui/map_tracker/tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:04:44Z	ui::map_tracker::tests::clear_notes_cancels_if_a_note_was_reinserted_between_frames	500		src/ui/map_tracker/tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:04:44Z	ui::map_tracker::tests::clear_notes_counts_and_restores_all_eight_across_a_tick	500		src/ui/map_tracker/tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:04:56Z	ui::startup_window::waiting_for_a_recovery_link_keeps_retry_available_without_reopening_it	500		src/ui/startup_window.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:04:56Z	ui::startup_window::only_failed_links_on_the_current_screen_show_a_recovery_notice	500		src/ui/startup_window.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:04:56Z	ui::startup_window::layout_shift_download_keeps_the_total_and_progress_track_still	500		src/ui/startup_window.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:07:04Z	ui::tree_view::tests::rejected_open_and_stale_completion_never_publish_window_or_mode	500		src/ui/tree_view/tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:07:04Z	ui::tree_view::tests::open_tree_follows_level_up_before_the_next_key	500		src/ui/tree_view/tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:07:04Z	ui::tree_view::tests::level_up_retargets_a_pending_open	500		src/ui/tree_view/tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:07:08Z	app::coordinator::attachment::applying_executable_removal_does_not_wait_for_poll	500		src/app/coordinator/attachment.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:07:08Z	app::coordinator::attachment::removing_a_live_executable_detaches_its_hook	500		src/app/coordinator/attachment.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:07:10Z	app::coordinator::hold_view::hold_tests::resuming_log_requires_fresh_campaign_layout	500		src/app/coordinator/hold_view.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:07:10Z	app::coordinator::hold_view::hold_tests::resuming_log_requires_fresh_lab_area_before_claiming_tab	500		src/app/coordinator/hold_view.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:07:10Z	app::pumps::update_tests::pump_does_not_retain_settings_while_waiting	500		src/app/pumps.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:07:10Z	app::pumps::update_tests::pump_reports_everything_ready_once_after_the_last_update	500		src/app/pumps.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:07:12Z	rune_ninja::tests::cancel_waiting_ocr_then_rescan_returns_new_capture	500		src/rune_ninja/tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:07:12Z	rune_ninja::tests::empty_ocr_keeps_ctrl_while_omni_is_held	500		src/rune_ninja/tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:07:18Z	ui::anoints::tests::typed_search_and_hiding_follow_the_recipe_across_tabs	500		src/ui/anoints.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:07:18Z	ui::anoints::tests::stock_strip_uses_theme_font	500		src/ui/anoints.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:07:38Z	ui::cheatsheets::tests::late_paste_adds_the_tab_without_interrupting_a_new_search	500		src/ui/cheatsheets/tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:07:38Z	ui::cheatsheets::tests::late_paste_keeps_the_chosen_image_when_its_tab_moves	500		src/ui/cheatsheets/tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:07:40Z	ui::widgets::key_hold::tests::hold_progress_uses_the_binding_and_original_tick	500		src/ui/widgets/key_hold.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:07:40Z	ui::widgets::key_hold::tests::hold_frames_stop_after_completion_and_release	500		src/ui/widgets/key_hold.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:07:40Z	app::coordinator::tray::tests::tray_folder_ignores_repeats_until_dialog_closes	500		src/app/coordinator/tray.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:07:45Z	app::coordinator::user_window_tests::poe1_guide_returns_on_town_entry_after_reconnect_unless_closed	500		src/app/coordinator/user_window_tests.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:07:48Z	app::tests::guide_and_slots::paused_guide_hides_both_panels_and_add_click_selects_new_slot	500		src/app/tests/guide_and_slots.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:08:08Z	ui::item_menu::tests::layout_shift_q20_keeps_the_label_and_both_numbers_anchored	500		src/ui/item_menu.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:08:09Z	ui::lab::tests::pending_image_buttons_apply_to_the_previewed_import	500		src/ui/lab.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:08:13Z	ui::notepad::view_tests::a_full_page_of_wheel_input_steps_the_alarm_digit_once	500		src/ui/notepad.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:08:15Z	ui::pob_notes::tests::collapsed_toggle_uses_theme_font	500		src/ui/pob_notes.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:08:15Z	ui::settings_window::map_notes::undo_waits_while_the_note_does_not_fit	500		src/ui/settings_window/map_notes.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:08:17Z	ui::toast::tests::notices_show_only_the_supplied_action_keycaps	500		src/ui/toast.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:08:18Z	ui::widgets::disabled::tests::disabled_with_focus_blocks_wheel_click_and_enter	500		src/ui/widgets/disabled.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:08:20Z	ui::widgets::interaction::tests::press_takes_left_click_and_keyboard_only_when_enabled	500		src/ui/widgets/interaction.rs 시드 500..999 추가 통과	c66828f8382a
+2026-12-29T15:08:40Z	기존 테스트 추가 시드 합계	500		최종 빌드 39개 파일 158개에서 시드 500..999로 79000회 추가 통과. 개별 테스트 이름과 실행 기록 158행 일치.	c66828f8382a
+2026-12-29T15:08:40Z	테스트·시드 조합 대조	1000		기존 158개와 신규 10개가 각각 시드 0..999를 통과해 서로 다른 조합은 168000개다. 앞 단계와 겹치는 시드와 재실행은 한 번만 집계했다.	c66828f8382a
+2026-12-29T15:08:40Z	커밋 전 검사 대조	1		코드 커밋 10개 각각 privacy·fmt·clippy·앱 전체 검사 종료 코드 0과 변경 파일별 필수 TLC 결과를 확인했다. 변경은 crates/app과 이 기록에 한정했다.	c66828f8382a
