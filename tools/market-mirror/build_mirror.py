@@ -40,7 +40,7 @@ def invalid_number(token):
 
 
 def response_object(body: str) -> dict:
-    if not isinstance(body, str) or SURROGATE.search(body):
+    if not isinstance(body, str) or (not body.isascii() and SURROGATE.search(body)):
         raise ValueError("응답 본문은 UTF-8 문자열이어야 합니다")
     try:
         data = json.loads(body, parse_int=float, parse_constant=invalid_number, object_pairs_hook=unique_fields)
@@ -52,7 +52,7 @@ def response_object(body: str) -> dict:
 
 
 def has_text(value) -> bool:
-    return isinstance(value, str) and bool(value.strip()) and not SURROGATE.search(value)
+    return isinstance(value, str) and bool(value.strip()) and (value.isascii() or not SURROGATE.search(value))
 
 
 def league_names(body: str) -> list[str]:
@@ -129,6 +129,10 @@ def valid_timestamp(value) -> bool:
     return type(value) is int and 0 <= value < 2**64
 
 
+def utf8_size(text: str) -> int:
+    return len(text) if text.isascii() else len(text.encode("utf-8"))
+
+
 def check_size(game: str, size: int) -> None:
     if size >= MIRROR_SIZE_LIMIT:
         raise ValueError(f"{game}: 미러 파일은 16 MiB 미만이어야 합니다 ({size}바이트)")
@@ -184,7 +188,7 @@ def build_game(game: str, fetcher: Callable[[str], str], *, previous=None, max_l
 
     leagues = {}
     # 응답 원문만으로도 한도를 넘으면 나머지 종류를 받기 전에 멈춘다.
-    raw_bytes = len(index.encode("utf-8"))
+    raw_bytes = utf8_size(index)
     check_size(game, raw_bytes)
     for name in names[:max_leagues]:
         old = previous.get("leagues", {}).get(name, {})
@@ -202,8 +206,8 @@ def build_game(game: str, fetcher: Callable[[str], str], *, previous=None, max_l
                     check_entry(game, entry)
                 except ValueError:
                     continue
-                entries[kind] = {"body": entry["body"], "fetched_at": entry["fetched_at"]}
-            raw_bytes += len(entries[kind]["body"].encode("utf-8"))
+                entries[kind] = {"fetched_at": entry["fetched_at"], "body": entry["body"]}
+            raw_bytes += utf8_size(entries[kind]["body"])
             check_size(game, raw_bytes)
         if entries:
             leagues[name] = entries

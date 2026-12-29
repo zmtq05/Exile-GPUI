@@ -308,6 +308,35 @@ class MirrorTests(unittest.TestCase):
                 build_game("poe1", count)
         self.assertEqual(len(requests), 3)
 
+    def test_raw_budget_counts_korean_and_supplementary_text_in_utf8_bytes(self):
+        index = INDEX.replace("Active", "이번 리그")
+        body = BODY.replace("orb", "오브🪙")
+        limit = len((index + body).encode("utf-8"))
+        for data in (body, BODY):
+            with self.subTest(data=data), patch("build_mirror.MIRROR_SIZE_LIMIT", limit):
+                calls = []
+
+                def read(url):
+                    calls.append(url)
+                    return index if url.endswith("/index-state") else data
+
+                with self.assertRaisesRegex(ValueError, "미러 파일"):
+                    build_game("poe1", read)
+                self.assertEqual(len(calls), 2 if data == body else 3)
+
+    def test_offline_rebuild_with_unchanged_time_preserves_serialized_bytes(self):
+        with (
+            TemporaryDirectory() as temp, patch("time.time", return_value=123),
+            patch("sys.argv", ["mirror", "--game", "poe2", "--previous", temp, "--out-dir", temp]),
+            patch("build_mirror.urlopen", side_effect=lambda req, timeout: BytesIO(fetch(req.full_url).encode())) as read,
+        ):
+            path = Path(temp) / "poe2.json"
+            main()
+            before = path.read_bytes()
+            read.side_effect = OSError("offline")
+            main()
+            self.assertEqual(path.read_bytes(), before)
+
     def test_corrupt_previous_file_does_not_prevent_a_fresh_snapshot(self):
         for invalid in [b"{", b"\xff", b"[" * 2000 + b"]" * 2000]:
             with (
