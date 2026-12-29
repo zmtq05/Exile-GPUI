@@ -101,7 +101,7 @@ impl Clipboard {
         if !self.open {
             return None;
         }
-        // SAFETY: `self.hwnd`를 유지한 채 닫아 OS 파생 형식 합성을 끝내고, 다시 열어 여전히 우리가 소유자인 경우에만 번호를 읽는다.
+        // SAFETY: 이 스레드가 연 클립보드다. 다시 열어 소유자를 확인할 때까지 창을 유지한다.
         unsafe {
             CloseClipboard().ok()?;
             self.open = false;

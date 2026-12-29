@@ -101,25 +101,32 @@ impl Clipboard {
         Err(ClipboardError::Open)
     }
 
-    fn reopen(&mut self) -> Result<(), ClipboardError> {
-        // SAFETY: 이 스레드가 연 클립보드다. 닫을 때 합성 형식의 번호 변경이 완료된다.
-        unsafe { CloseClipboard() }.map_err(|_| ClipboardError::PublishedWrite)?;
-        self.opened = false;
-        let mut locked = Self::lock(self.hwnd);
+    fn recover_lock(hwnd: HWND) -> Result<(), ClipboardError> {
+        let mut locked = Self::lock(hwnd);
         for delay in RECOVERY_DELAYS_MS {
             if locked.is_ok() {
                 break;
             }
             std::thread::sleep(Duration::from_millis(u64::from(delay)));
-            locked = Self::lock(self.hwnd);
+            locked = Self::lock(hwnd);
         }
-        locked.map_err(|_| ClipboardError::PublishedWrite)?;
+        locked
+    }
+
+    fn reopen_with(
+        &mut self,
+        relock: impl FnOnce(HWND) -> Result<(), ClipboardError>,
+    ) -> Result<(), ClipboardError> {
+        // SAFETY: 이 스레드에서 연 클립보드다. 창을 유지한 채 잠금만 놓는다.
+        unsafe { CloseClipboard() }.map_err(|_| ClipboardError::PublishedWrite)?;
+        self.opened = false;
+        relock(self.hwnd).map_err(|_| ClipboardError::PublishedWrite)?;
         self.opened = true;
         Ok(())
     }
 
     pub(super) fn finish_write(mut self, expected: HANDLE) -> Result<u32, ClipboardError> {
-        self.reopen()?;
+        self.reopen_with(Self::recover_lock)?;
         // SAFETY: 다시 열린 구간에서 창 소유자와 메모리 핸들만 비교한다.
         let unchanged = unsafe {
             GetClipboardOwner().ok() == Some(self.hwnd)
@@ -137,7 +144,7 @@ impl Clipboard {
     }
 
     pub(super) fn finish_restore(mut self) -> Option<u32> {
-        self.reopen().ok()?;
+        self.reopen_with(Self::recover_lock).ok()?;
         // SAFETY: 다시 열린 구간에서 창 소유자가 여전히 우리 창인지 확인한 뒤 번호를 읽는다.
         if unsafe { GetClipboardOwner().ok() } != Some(self.hwnd) {
             return None;
@@ -408,6 +415,27 @@ mod tests {
         std::thread::spawn(|| drop(Clipboard::open().unwrap()))
             .join()
             .unwrap();
+    }
+
+    #[test]
+    #[ignore = "실제 클립보드 잠금이 필요하다. 내용은 읽거나 바꾸지 않는다"]
+    fn failed_reopen_preserves_a_new_lock_on_the_same_thread() {
+        use windows::Win32::System::DataExchange::GetOpenClipboardWindow;
+
+        let mut first = Clipboard::open().unwrap();
+        let mut next = None;
+        let result = first.reopen_with(|_| {
+            next = Some(Clipboard::open().unwrap());
+            Err(ClipboardError::Open)
+        });
+        assert!(matches!(result, Err(ClipboardError::PublishedWrite)));
+        drop(first);
+        let mut next = next.unwrap();
+        // SAFETY: 첫 창을 파괴한 뒤 잠금을 보유한 창의 핸들 값만 조회한다.
+        assert_eq!(unsafe { GetOpenClipboardWindow() }.unwrap(), next.hwnd);
+        next.reopen_with(Clipboard::recover_lock).unwrap();
+        // SAFETY: 다시 연 클립보드의 핸들 값만 조회한다.
+        assert_eq!(unsafe { GetOpenClipboardWindow() }.unwrap(), next.hwnd);
     }
 
     #[test]
