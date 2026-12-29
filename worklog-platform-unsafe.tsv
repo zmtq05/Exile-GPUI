@@ -46,3 +46,4 @@ timestamp	file	unsafe_count	issues_found	fixes	commit
 2026-12-29T14:04:41Z	crates/platform/src/send.rs	4	확인 중 취소해도 키를 누름. 콜백 패닉이나 마지막 해제 누락 시 누른 키가 남음	누름 직전 취소 재확인, 선할당과 PendingKeys로 역순 해제. 전송 37건, clipboard-transactions TLC 두 설정과 공통 검사 통과	74043800d3a73a153b1d4eee9204bb5e7f4d8235
 2026-12-29T14:04:41Z	crates/platform/src/send_tests.rs	1	중복 누름·콜백 패닉·취소 시 누락을 기존 시험이 검출하지 못함	키보드 INPUT만 읽는 대역으로 실패 3건 재현 후 통과. 실제 입력 없음	74043800d3a73a153b1d4eee9204bb5e7f4d8235
 2026-12-29T14:04:41Z	crates/platform/src/game.rs	0	클릭 지점 창의 소유자 조회 성공 여부를 무시	window_pid를 공유해 사라진 창과 PID 0을 거절	74043800d3a73a153b1d4eee9204bb5e7f4d8235
+2026-12-29T14:05:53Z	crates/platform/src/diag.rs	6	극단 좌표 뺄셈 패닉과 버튼 누름까지만 전송된 뒤 해제 누락 재현	64비트 좌표 차이로 화면 밖과 잘못된 크기 거부. 해제만 제한 재시도. NULL 창 포함 대역 시험 4건과 공통 검사 통과	933e3d36e8351f34d276d616ecea280e43a5b073
