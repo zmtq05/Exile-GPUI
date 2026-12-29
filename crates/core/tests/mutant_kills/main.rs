@@ -1,4 +1,6 @@
 mod acquire;
+mod chat_macros;
+mod cheatsheets;
 mod gem_cut;
 mod geometry;
 mod guide;
