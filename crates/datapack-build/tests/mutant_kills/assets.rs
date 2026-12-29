@@ -1,0 +1,120 @@
+use std::fs;
+
+use datapack_build::assets;
+use dds::{Format, header::Header};
+use image::{Rgba, RgbaImage};
+use serde_json::json;
+
+use super::{PATCH, config, required_icons, staging};
+
+fn directions(source: &RgbaImage, points: u16) -> [RgbaImage; 8] {
+    let repo = tempfile::tempdir().unwrap();
+    let build = repo.path().join("build");
+    let icons = build.join("raw").join(PATCH).join("icons");
+    fs::create_dir_all(&icons).unwrap();
+    let (width, height) = source.dimensions();
+    let mut sheet = Vec::new();
+    Header::new_image(width, height, Format::R8G8B8A8_UNORM)
+        .write(&mut sheet)
+        .unwrap();
+    sheet.extend_from_slice(source.as_raw());
+    fs::write(icons.join("sheet.dds"), sheet).unwrap();
+    let mut sprites: Vec<_> = required_icons()
+        .map(|kind| {
+            json!({
+                "kind": kind, "sheet": "sheet.dds", "x": 0, "y": 0, "width": 1, "height": 1
+            })
+        })
+        .collect();
+    sprites.push(json!({
+        "kind": "direction", "sheet": "sheet.dds", "x": 0, "y": 0,
+        "width": width, "height": height, "points": points
+    }));
+    fs::write(
+        icons.join("manifest.json"),
+        json!({"patch": PATCH, "icons": sprites}).to_string(),
+    )
+    .unwrap();
+    assets::run(&build, &config(), PATCH).unwrap();
+    let output = staging(repo.path()).join("icons");
+    std::array::from_fn(|step| {
+        image::open(output.join(format!("dir_{step}.png")))
+            .unwrap()
+            .into_rgba8()
+    })
+}
+
+#[test]
+fn quarter_turns_keep_each_original_pixel_without_blending() {
+    let a = Rgba([20, 50, 60, 80]);
+    let b = Rgba([120, 12, 210, 255]);
+    for width in [2, 4] {
+        let source = RgbaImage::from_fn(width, 1, |x, _| if x == 0 { a } else { b });
+        let images = directions(&source, 0);
+        for (step, size, tip) in [
+            (0, (width, 1), (0, 0)),
+            (2, (1, width), (0, 0)),
+            (4, (width, 1), (width - 1, 0)),
+            (6, (1, width), (0, width - 1)),
+        ] {
+            assert_eq!(images[step].dimensions(), size, "dir_{step}");
+            for (x, y, pixel) in images[step].enumerate_pixels() {
+                assert_eq!(*pixel, if (x, y) == tip { a } else { b }, "dir_{step}");
+            }
+        }
+    }
+}
+
+#[test]
+fn diagonal_rotation_preserves_colour_and_softens_only_the_edges_of_a_dot() {
+    let ink = Rgba([17, 91, 191, 128]);
+    let images = directions(&RgbaImage::from_pixel(1, 1, ink), 0);
+    let diagonal = &images[1];
+    assert_eq!(diagonal.dimensions(), (3, 3));
+    assert_eq!(*diagonal.get_pixel(1, 1), ink);
+    // 대각선으로 돌린 한 점의 이웃은 원래 알파 128에 (1 - 1/√2)²을 곱한 11이다.
+    for (x, y) in [(0, 1), (1, 0), (1, 2), (2, 1)] {
+        assert_eq!(diagonal.get_pixel(x, y).0, [17, 91, 191, 11]);
+    }
+    for (x, y) in [(0, 0), (0, 2), (2, 0), (2, 2)] {
+        assert_eq!(diagonal.get_pixel(x, y).0, [0; 4]);
+    }
+}
+
+#[test]
+fn rotated_square_is_trimmed_to_its_visible_edges() {
+    let images = directions(&RgbaImage::from_pixel(3, 3, Rgba([5, 25, 150, 255])), 0);
+    let diamond = &images[1];
+    let (width, height) = diamond.dimensions();
+    assert_eq!(width, height);
+    for i in [0, width - 1] {
+        assert!((0..width).any(|j| diamond.get_pixel(i, j)[3] != 0));
+        assert!((0..height).any(|j| diamond.get_pixel(j, i)[3] != 0));
+    }
+}
+
+#[test]
+fn a_rectangular_sprite_with_an_oblique_source_angle_turns_consistently() {
+    let source = RgbaImage::from_fn(4, 7, |x, y| Rgba([(x * 50) as u8, (y * 35) as u8, 93, 220]));
+    let images = directions(&source, 17);
+    for i in 0..6 {
+        assert_eq!(
+            images[i + 2],
+            image::imageops::rotate90(&images[i]),
+            "dir_{i}"
+        );
+    }
+}
+
+#[test]
+fn transparent_colour_does_not_tint_a_blend_of_visible_pixels() {
+    let source = RgbaImage::from_fn(2, 2, |x, y| match (x, y) {
+        (0, 0) => Rgba([255, 0, 0, 255]),
+        (0, 1) => Rgba([0, 255, 0, 255]),
+        (1, 0) => Rgba([0, 0, 255, 255]),
+        _ => Rgba([255, 255, 0, 0]),
+    });
+    let images = directions(&source, 0);
+    // 중앙에서는 네 픽셀의 면적이 같고 불투명한 세 픽셀만 색을 낸다.
+    assert_eq!(images[1].get_pixel(2, 2).0, [85, 85, 85, 191]);
+}

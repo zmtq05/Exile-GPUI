@@ -2,9 +2,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use datapack_build::pack;
-use exile_core::{chat_macros::fast_travel_icon_destinations, datapack::DataPack, game::Game};
+use exile_core::{datapack::DataPack, game::Game};
 
-use super::{PATCH, config, mini_pack, staging, write_guide, write_tables};
+use super::{PATCH, config, mini_pack, required_icons, staging, write_guide, write_tables};
 
 fn run(root: &Path) -> anyhow::Result<PathBuf> {
     pack::run(&root.join("build"), root, &config())
@@ -26,24 +26,7 @@ fn staged_pack() -> tempfile::TempDir {
     fs::write(stage.join("build-cache/assets_patch.txt"), PATCH).unwrap();
     let icons = stage.join("icons");
     fs::create_dir(&icons).unwrap();
-    let required = [
-        "quest",
-        "quest_item",
-        "waypoint",
-        "portal",
-        "town",
-        "area_move",
-        "kill",
-        "trial",
-        "buy",
-        "crafting",
-    ];
-    for name in required
-        .into_iter()
-        .map(str::to_owned)
-        .chain((0..8).map(|i| format!("dir_{i}")))
-        .chain(fast_travel_icon_destinations(Game::Poe1).map(|name| format!("travel_{name}")))
-    {
+    for name in required_icons().chain((0..8).map(|i| format!("dir_{i}"))) {
         fs::write(icons.join(format!("{name}.png")), b"fixture").unwrap();
     }
     write_guide(root);

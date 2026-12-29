@@ -1,4 +1,5 @@
 mod anonymize;
+mod assets;
 mod check;
 mod convert_route;
 mod exceptions;
@@ -10,8 +11,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use datapack_build::config::BuildConfig;
-
-use exile_core::{datapack::DataPack, game::Game};
+use exile_core::{chat_macros::fast_travel_icon_destinations, datapack::DataPack, game::Game};
 
 const PATCH: &str = "3.29.3.4";
 
@@ -59,4 +59,23 @@ fn write_guide(root: &Path) {
         include_str!("../../../core/tests/fixtures/guide/valid/act-1.toml"),
     )
     .unwrap();
+}
+
+fn required_icons() -> impl Iterator<Item = String> {
+    let required = [
+        "quest",
+        "quest_item",
+        "waypoint",
+        "portal",
+        "town",
+        "area_move",
+        "kill",
+        "trial",
+        "buy",
+        "crafting",
+    ];
+    required
+        .into_iter()
+        .map(str::to_owned)
+        .chain(fast_travel_icon_destinations(Game::Poe1).map(|name| format!("travel_{name}")))
 }
