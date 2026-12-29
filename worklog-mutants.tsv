@@ -40,3 +40,11 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 2026-12-29T14:09:17Z	crates/datapack-build/src/exceptions.rs	28	28	2	0	0	0	3ea0f70f6953
 # REAL_GAP L84 [1] 설정한 퀘스트와 보상 묶음을 불러오고 알 수 없는 키가 있는 파일은 거부해야 한다.
 # REAL_GAP L231 [1] 달력에 있는 날짜도 월과 일이 두 자리일 때만 허용한다.
+2026-12-29T14:25:37Z	crates/datapack-build/src/tables/anoints.rs	6	5	0	0	0	0	e0427667f631
+# total 6 → 6, UNVIABLE 1 → 1, TIMEOUT 0 → 0
+2026-12-29T14:25:37Z	crates/datapack-build/src/tables/items.rs	29	24	3	0	0	0	e0427667f631
+# REAL_GAP L67,68,69 [3] 최소 에너지 보호막만 1인 아이템의 방어도와 회피 수치 0은 방어 옵션으로 표시하지 않는다.
+# total 29 → 29, UNVIABLE 5 → 5, TIMEOUT 0 → 0
+2026-12-29T14:25:37Z	crates/datapack-build/src/tables/mod.rs	60	58	1	0	0	0	e0427667f631
+# REAL_GAP L48 [1] 영어와 한국어 이름 중 하나라도 공백이면 패시브 번역표에 넣지 않는다.
+# total 60 → 60, UNVIABLE 2 → 2, TIMEOUT 0 → 0
