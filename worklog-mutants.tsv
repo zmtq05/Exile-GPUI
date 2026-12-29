@@ -168,3 +168,12 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 2026-12-29T19:21:43Z	crates/core/src/permanent_bonuses.rs	12	11	1	0	0	0	ee66e28d1415
 # REAL_GAP L395 [1] 패시브 포인트는 무기 세트 포인트로만 대체할 수 있다. 지역과 수치가 같아도 저항이나 정신력 보상과 혼동하면 안 된다.
 # total 12 → 12, UNVIABLE 1 → 1, TIMEOUT 0 → 0
+2026-12-29T19:50:07Z	crates/core/src/gem_cut.rs	47	46	8	0	0	0	08a2a5f8118b
+# REAL_GAP L71 [1] 세공 등급 0인 젬은 등급이 누락된 젬과 달리 요구 레벨을 충족해도 세공 목록과 검색에서 제외된다.
+# REAL_GAP L186,187,196 [7] 동일 색 두 개만 있으면 표시하지 않고 3개 중 2개일 때 표시하며, 다른 색이 더해져 4개 중 2개가 되면 해제한다.
+# total 47 → 47, UNVIABLE 1 → 1, TIMEOUT 0 → 0
+2026-12-29T19:50:07Z	crates/core/src/gem_links.rs	14	13	0	0	0	0	08a2a5f8118b
+# total 14 → 14, UNVIABLE 1 → 1, TIMEOUT 0 → 0
+2026-12-29T19:50:07Z	crates/core/src/geometry.rs	59	54	4	0	0	0	08a2a5f8118b
+# REAL_GAP L23,32,38,83 [4] 보조 모니터 아래로 넘친 패널의 크기와 중심, 마지막 픽셀 포함 여부, 아래쪽 경계에 맞춘 위치를 확인한다.
+# total 59 → 59, UNVIABLE 5 → 5, TIMEOUT 0 → 0
