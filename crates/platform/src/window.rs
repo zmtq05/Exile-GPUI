@@ -110,40 +110,43 @@ fn set_long(hwnd: HWND, index: WINDOW_LONG_PTR_INDEX, value: isize) -> windows::
 
 /// 같은 프로시저와 식별자로 다시 설치하면 기존 서브클래스가 갱신된다.
 const OVERLAY_SUBCLASS_ID: usize = 1;
+const SETTINGS_SUBCLASS_ID: usize = 2;
+const PLACEMENT_SUBCLASS_ID: usize = 3;
 
 unsafe extern "system" fn overlay_subclass_proc(
     hwnd: HWND,
     message: u32,
     wparam: WPARAM,
     lparam: LPARAM,
-    _id: usize,
+    id: usize,
     _data: usize,
 ) -> LRESULT {
-    if message == WM_MOUSEACTIVATE {
+    if message == WM_MOUSEACTIVATE && id == OVERLAY_SUBCLASS_ID {
         return LRESULT(MA_NOACTIVATE as isize);
     }
     if message == WM_NCDESTROY {
         forget(Hwnd(hwnd.0 as isize));
-        let _ =
-            // SAFETY: Windows가 이 창의 스레드에서 부른 프로시저이고, 설치할 때와 같은 프로시저와 식별자를 넘긴다.
-            unsafe { RemoveWindowSubclass(hwnd, Some(overlay_subclass_proc), OVERLAY_SUBCLASS_ID) };
     }
     // SAFETY: 서브클래스 프로시저 안에서 받은 인자를 그대로 넘긴다.
-    unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
+    let result = unsafe { DefSubclassProc(hwnd, message, wparam, lparam) };
+    if message == WM_NCDESTROY {
+        // 아래 프로시저가 파괴 메시지를 처리하면서 다시 예약한 배치도 지운다.
+        forget(Hwnd(hwnd.0 as isize));
+        let _ =
+            // SAFETY: Windows가 이 창의 스레드에서 부른 프로시저이고, 설치할 때와 같은 프로시저와 식별자를 넘긴다.
+            unsafe { RemoveWindowSubclass(hwnd, Some(overlay_subclass_proc), id) };
+    }
+    result
 }
 
-fn wrap(hwnd: HWND) -> windows::core::Result<()> {
-    // SAFETY: 이 스레드가 만든 창이다(`adopt`는 창을 만든 스레드에서만 부른다).
-    if unsafe { SetWindowSubclass(hwnd, Some(overlay_subclass_proc), OVERLAY_SUBCLASS_ID, 0) }
-        .as_bool()
-    {
+fn wrap(hwnd: HWND, id: usize) -> windows::core::Result<()> {
+    // SAFETY: adopt와 place에서 창의 스레드를 확인했다. 포인터를 보관하지 않는다.
+    if unsafe { SetWindowSubclass(hwnd, Some(overlay_subclass_proc), id, 0) }.as_bool() {
         Ok(())
     } else {
         Err(windows::core::Error::new(E_FAIL, "SetWindowSubclass 실패"))
     }
 }
-
-const SETTINGS_SUBCLASS_ID: usize = 2;
 
 /// 누름과 비활성화를 GPUI가 처리하기 전에 조합 중인 글자를 확정한다.
 ///
@@ -227,7 +230,7 @@ pub fn adopt(hwnd: Hwnd, mode: WindowMode, kind: Option<SurfaceKind>) -> windows
             SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
         )?;
     }
-    wrap(h)?;
+    wrap(h, OVERLAY_SUBCLASS_ID)?;
     set_mode(hwnd, mode)?;
     square_frame(h);
     OVERLAYS.with_borrow_mut(|windows| {
@@ -290,7 +293,12 @@ pub fn set_mode(hwnd: Hwnd, mode: WindowMode) -> windows::core::Result<()> {
 
 /// 창을 만든 스레드에서만 `rect`(물리 픽셀)로의 이동·크기 변경을 예약한다. 마지막 요청을 쓴다.
 pub fn place(hwnd: Hwnd, rect: PhysicalRect) {
-    if require_window_thread(to_hwnd(hwnd)).is_err() {
+    let h = to_hwnd(hwnd);
+    if require_window_thread(h).is_err() {
+        return;
+    }
+    // adopt 이전의 예약도 창 파괴 시 취소하되 일반 창의 활성화는 바꾸지 않는다.
+    if wrap(h, PLACEMENT_SUBCLASS_ID).is_err() {
         return;
     }
     DEFERRED.with_borrow_mut(
@@ -1191,6 +1199,62 @@ mod tests {
     }
 
     #[test]
+    fn a_queued_move_cannot_outlive_a_window_without_overlay_styles() {
+        let window = hidden_test_window();
+        let hwnd = window.hwnd();
+        let rect = outer_rect(hwnd).unwrap();
+        // SAFETY: 이 스레드가 만든 창에서 포인터가 없는 메시지의 결과만 비교한다.
+        let activation = || unsafe { SendMessageW(window.0, WM_MOUSEACTIVATE, None, None) };
+        let before = activation();
+        place(hwnd, rect);
+        place(hwnd, rect);
+        assert!(has_deferred());
+        assert_eq!(activation(), before);
+        drop(window);
+        assert!(!has_deferred());
+    }
+
+    #[test]
+    fn a_reentrant_move_during_final_destruction_is_discarded() {
+        thread_local! { static RAN: Cell<bool> = const { Cell::new(false) }; }
+        unsafe extern "system" fn reschedule(
+            hwnd: HWND,
+            message: u32,
+            wp: WPARAM,
+            lp: LPARAM,
+            id: usize,
+            _: usize,
+        ) -> LRESULT {
+            if message == WM_NCDESTROY {
+                crate::ffi_callback(|| {
+                    place(
+                        Hwnd(hwnd.0 as isize),
+                        PhysicalRect {
+                            x: 0,
+                            y: 0,
+                            width: 10,
+                            height: 10,
+                        },
+                    );
+                    RAN.set(true);
+                });
+                // SAFETY: 설치할 때 사용한 콜백과 ID로 현재 창에서만 제거한다.
+                let _ = unsafe { RemoveWindowSubclass(hwnd, Some(reschedule), id) };
+            }
+            // SAFETY: 같은 서브클래스 체인에 받은 인자를 전달한다.
+            unsafe { DefSubclassProc(hwnd, message, wp, lp) }
+        }
+        let window = hidden_test_window();
+        // SAFETY: 현재 스레드가 만든 창에 포인터를 저장하지 않는 콜백을 설치한다.
+        assert!(unsafe { SetWindowSubclass(window.0, Some(reschedule), 7, 0) }.as_bool());
+        adopt(window.hwnd(), WindowMode::Passive, None).unwrap();
+        assert!(!has_deferred());
+        drop(window);
+        assert!(RAN.get());
+        assert!(!has_deferred());
+    }
+
+    #[test]
     fn native_destroy_forgets_overlay_and_deferred_placement() {
         let h = hidden_test_window();
         let hwnd = h.hwnd();
@@ -1215,6 +1279,7 @@ mod tests {
                 let hwnd = h.hwnd();
                 adopt(hwnd, WindowMode::Interactive, None).unwrap();
                 adopt(hwnd, WindowMode::Interactive, None).unwrap();
+                place(hwnd, outer_rect(hwnd).unwrap());
                 assert_eq!(
                     // SAFETY: 이 스레드가 만든 창이고, 이 메시지는 포인터를 쓰지 않는다.
                     unsafe { SendMessageW(h.0, WM_MOUSEACTIVATE, None, None) },
