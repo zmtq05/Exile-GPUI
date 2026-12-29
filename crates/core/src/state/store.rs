@@ -198,19 +198,8 @@ pub fn save_atomic_if_matches(
                 }
                 Err(error) => return Err(error),
             }
-            match fs::rename(path, &backup) {
-                Ok(()) => {}
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                    return Ok(ConditionalSave::Stale);
-                }
-                Err(error) => return Err(error),
-            }
-            match fs::read(&backup) {
-                Ok(displaced) if displaced == expected => {}
-                other => {
-                    restore_displaced(&backup, path)?;
-                    return other.map(|_| ConditionalSave::Stale);
-                }
+            if !displace_if_matches(path, &backup, expected)? {
+                return Ok(ConditionalSave::Stale);
             }
         }
 
@@ -233,6 +222,22 @@ pub fn save_atomic_if_matches(
     save().map_err(|error| StoreError::Io(error.to_string()))
 }
 
+// The file moved into the backup may differ from the one we first read.
+fn displace_if_matches(path: &Path, backup: &Path, expected: &[u8]) -> io::Result<bool> {
+    match fs::rename(path, backup) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    }
+    match fs::read(backup) {
+        Ok(displaced) if displaced == expected => Ok(true),
+        other => {
+            restore_displaced(backup, path)?;
+            other.map(|_| false)
+        }
+    }
+}
+
 fn restore_displaced(backup: &Path, path: &Path) -> io::Result<bool> {
     if path.try_exists()? {
         return Ok(false);
@@ -248,7 +253,11 @@ fn restore_displaced(backup: &Path, path: &Path) -> io::Result<bool> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(error) => return Err(error),
     }
-    match fs::hard_link(backup, path) {
+    finish_restore(backup, path, fs::hard_link(backup, path))
+}
+
+fn finish_restore(backup: &Path, path: &Path, linked: io::Result<()>) -> io::Result<bool> {
+    match linked {
         Ok(()) => {
             let _ = fs::remove_file(backup);
             return Ok(true);
@@ -333,3 +342,7 @@ mod tests {
         assert!(!backup.exists());
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/mutant_kills/state_store.rs"]
+mod recovery_tests;
