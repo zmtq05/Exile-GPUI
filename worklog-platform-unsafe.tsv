@@ -69,3 +69,6 @@ timestamp	file	unsafe_count	issues_found	fixes	commit
 2026-12-29T14:31:54Z	crates/platform/src/send_tests.rs	0	2차. 중복·재진입·스레드 경합과 송신 패닉 검증 부재	대역으로 네 실패 재현. 스레드 사이 동시 해제와 패닉 후 해제 재시도 포함 전송·인계 44건 통과	f1f176e89c1e6ac3beca39584573530a8448e6ae
 2026-12-29T14:31:54Z	crates/platform/src/hook/keyboard.rs	0	2차. 훅에서 직접 누른 Ctrl과 늦은 합성 누름을 구분해야 함	물리 인계·합성 해제를 독립 기록. 훅은 송신 잠금을 잡지 않음	f1f176e89c1e6ac3beca39584573530a8448e6ae
 2026-12-29T14:31:54Z	crates/platform/src/hook/tests.rs	0	2차. 물리 Ctrl 인계 시험이 다른 스레드와 전역 상태 공유	시험별 상태 분리 후 실제 누름 인계·늦은 합성 누름·해제 재시도 검증 유지	f1f176e89c1e6ac3beca39584573530a8448e6ae
+2026-12-29T14:36:39Z	crates/platform/src/clipboard/transaction.rs	0	2차. 종단 포함 67,108,866바이트 쓰기 준비 성공 후 같은 HGLOBAL을 복원용으로 읽으면 TooLarge	일반·조건부·임시 쓰기 전에 64MiB 한도 확인. 실크기 재현 통과 후 작은 예산으로 빈 글·한글·서로게이트 경계 고정. 클립보드 38건, TLC 2개·공통 검사 통과	8c7375f617e7d66997c3c6ca6560d1bff49c4503
+2026-12-29T14:36:39Z	crates/platform/src/clipboard/mod.rs	0	2차. 소유 창의 PID를 조회할 때 스레드 반환값을 무시	다른 창 조회와 같은 window_pid 사용. 소유 창 없음과 창이 있으나 조회 실패한 경우 구분 유지	8c7375f617e7d66997c3c6ca6560d1bff49c4503
+2026-12-29T14:36:39Z	crates/platform/src/clipboard/win32.rs	0	2차. 다른 스레드가 열기를 포기할 때 기존 잠금이 유지되는지 미확인	실제 클립보드에서 내용 조회·교체 없이 경합 유발. 최초 창의 잠금 유지와 해제 후 다른 스레드의 열기 성공 확인	8c7375f617e7d66997c3c6ca6560d1bff49c4503

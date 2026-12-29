@@ -100,6 +100,78 @@ fn reset(cancel_after: Option<usize>, fail_at: Option<usize>) {
 }
 
 #[test]
+#[ignore = "대화형 데스크톱 필요. 키 전송은 대역을 쓰고 클립보드는 잠금만 검사한다"]
+fn shutdown_before_v_releases_ctrl_and_clipboard_in_either_window_order() {
+    use crate::hook::{GameTarget, HookThread};
+    use crate::{Hwnd, clipboard, window};
+    use exile_core::input::scene::SurfaceKind;
+    use std::sync::mpsc;
+
+    for window_first in [true, false] {
+        let settings = exile_core::settings::Settings::default();
+        let (hook, inbox) = HookThread::start(
+            GameTarget {
+                pid: u32::MAX,
+                hwnd: Hwnd(0),
+            },
+            exile_core::input::build_tables(&settings, crate::keys::resolve).unwrap(),
+            &settings.timing,
+        )
+        .unwrap();
+        let active = hook.mode_guard(hook.mode_ticket());
+        let overlay = window::hidden_test_window();
+        let hwnd = overlay.hwnd();
+        window::adopt(hwnd, window::WindowMode::Passive, Some(SurfaceKind::Search)).unwrap();
+        window::place(hwnd, window::outer_rect(hwnd).unwrap());
+        assert!(window::has_deferred());
+
+        let (pressed, ready) = mpsc::channel();
+        let (closed, resume) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let _timer = clipboard::FineTimer::begin();
+            let _clipboard = clipboard::test_lock().unwrap();
+            reset(None, None);
+            let steps = paste_steps(0);
+            let mut presses = steps.iter().filter(|step| matches!(step, Step::Down(_)));
+            let before_down = || {
+                if presses.next() == Some(&Step::Down(u16::from(b'V'))) {
+                    assert!(owns_modifier(VK_LCONTROL));
+                    pressed.send(()).unwrap();
+                    resume.recv_timeout(Duration::from_secs(5)).unwrap();
+                }
+                active()
+            };
+            let cancel = AtomicBool::new(false);
+            let result = run_paste_with(&steps, &cancel, before_down, |_| false, capture);
+            assert_eq!(result, (false, SendRun::Stopped));
+            assert!(cancel.load(Ordering::Relaxed));
+            assert!(!owns_modifier(VK_LCONTROL));
+            CAPTURE.with_borrow(|state| {
+                assert!(
+                    state
+                        .keys
+                        .ends_with(&[(VK_CONTROL.0, false, false), (VK_CONTROL.0, true, false)])
+                );
+            });
+        });
+        ready.recv_timeout(Duration::from_secs(5)).unwrap();
+        if window_first {
+            drop(overlay);
+            hook.join().unwrap();
+        } else {
+            hook.join().unwrap();
+            drop(overlay);
+        }
+        assert!(inbox.events.is_closed() && inbox.records.is_closed());
+        assert!(!window::has_deferred());
+        assert!(window::outer_rect(hwnd).is_none());
+        closed.send(()).unwrap();
+        worker.join().unwrap();
+        drop(clipboard::test_lock().unwrap());
+    }
+}
+
+#[test]
 fn tap_with_no_inputs_accepted_does_not_send_release() {
     let inputs = [key_input(0x56, false), key_input(0x56, true)];
     for blocked in [false, true] {

@@ -741,6 +741,9 @@ pub fn flash_until_foreground(hwnd: Hwnd) {
 }
 
 #[cfg(test)]
+pub(crate) use tests::hidden_test_window;
+
+#[cfg(test)]
 mod tests {
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DestroyWindow, SendMessageW, WINDOW_EX_STYLE,
@@ -749,10 +752,10 @@ mod tests {
 
     use super::*;
 
-    struct TestWindow(HWND);
+    pub(crate) struct TestWindow(HWND);
 
     impl TestWindow {
-        fn hwnd(&self) -> Hwnd {
+        pub(crate) fn hwnd(&self) -> Hwnd {
             Hwnd(self.0.0 as isize)
         }
     }
@@ -767,7 +770,7 @@ mod tests {
         }
     }
 
-    fn hidden_test_window() -> TestWindow {
+    pub(crate) fn hidden_test_window() -> TestWindow {
         // SAFETY: 시스템 클래스와 정적 문자열만 넘긴다.
         let hwnd = unsafe {
             CreateWindowExW(

@@ -236,6 +236,11 @@ fn read_open_text(open: &Clipboard) -> Result<Option<String>, ClipboardError> {
 }
 
 #[cfg(test)]
+pub(crate) fn test_lock() -> Result<impl Drop, ClipboardError> {
+    Clipboard::open()
+}
+
+#[cfg(test)]
 mod tests {
     use super::win32::allocate;
     use super::*;
