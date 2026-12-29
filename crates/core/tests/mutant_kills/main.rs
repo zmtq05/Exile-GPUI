@@ -7,6 +7,8 @@ mod guide;
 mod guide_sources;
 mod guide_suggest;
 mod item_menu;
+mod layouts;
+mod map_events;
 mod map_tracker;
 mod permanent_bonuses;
 mod progress;
