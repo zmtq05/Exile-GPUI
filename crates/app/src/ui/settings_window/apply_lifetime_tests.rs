@@ -1,5 +1,7 @@
 #[path = "../../../tests/ui/settings_window/navigation.rs"]
 mod navigation;
+#[path = "../../../tests/race_stress/settings_shutdown.rs"]
+mod race_stress;
 #[path = "../../../tests/ui/text_commit.rs"]
 mod text_commit;
 

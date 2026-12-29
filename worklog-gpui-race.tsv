@@ -1,0 +1,99 @@
+timestamp	scenario	iterations	failing_seed	fix_summary	commit
+2026-12-29T13:21:14Z	목록 대조	3		39개 파일의 GPUI 테스트 158개와 실행 파일 일치 (lib 143, ui 15). attachment 2개 예비 실행	689086c29274
+2026-12-29T13:21:16Z	src/app/coordinator/attachment.rs	200		통과 2개, 시드 0..199 확인	689086c29274
+2026-12-29T13:21:17Z	src/app/coordinator/hold_view.rs	200		통과 2개, 시드 0..199 확인	689086c29274
+2026-12-29T13:21:26Z	src/app/coordinator/map_tracker.rs	200		통과 6개, 시드 0..199 확인	689086c29274
+2026-12-29T13:21:29Z	src/app/coordinator/menu/mod.rs	200		통과 4개, 시드 0..199 확인	689086c29274
+2026-12-29T13:21:34Z	src/app/coordinator/qol.rs	200		통과 5개, 시드 0..199 확인	689086c29274
+2026-12-29T13:21:36Z	src/app/coordinator/settings_apply.rs	200		통과 6개, 시드 0..199 확인	689086c29274
+2026-12-29T13:21:40Z	src/app/coordinator/stash_ninja.rs	200		통과 4개, 시드 0..199 확인	689086c29274
+2026-12-29T13:21:40Z	src/app/coordinator/tray.rs	200		통과 1개, 시드 0..199 확인	689086c29274
+2026-12-29T13:21:43Z	src/app/coordinator/user_window_tests.rs	200		통과 1개, 시드 0..199 확인	689086c29274
+2026-12-29T13:21:51Z	src/app/pack_startup/tests.rs	200		통과 19개, 시드 0..199 확인	689086c29274
+2026-12-29T13:21:52Z	src/app/pumps.rs	200		통과 2개, 시드 0..199 확인	689086c29274
+2026-12-29T13:21:53Z	src/app/tests/guide_and_slots.rs	200		통과 1개, 시드 0..199 확인	689086c29274
+2026-12-29T13:22:47Z	src/app/tests/settings_and_hooks.rs	200		통과 4개, 시드 0..199 확인	689086c29274
+2026-12-29T13:22:48Z	src/rune_ninja/tests.rs	200		통과 2개, 시드 0..199 확인	689086c29274
+2026-12-29T13:22:50Z	src/ui/anoints.rs	200		통과 2개, 시드 0..199 확인	689086c29274
+2026-12-29T13:22:59Z	src/ui/cheatsheets/tests.rs	200		통과 2개, 시드 0..199 확인	689086c29274
+2026-12-29T13:23:06Z	src/ui/item_menu.rs	200		통과 1개, 시드 0..199 확인	689086c29274
+2026-12-29T13:23:07Z	src/ui/lab.rs	200		통과 1개, 시드 0..199 확인	689086c29274
+2026-12-29T13:23:13Z	src/ui/map_tracker/tests.rs	200		통과 4개, 시드 0..199 확인	689086c29274
+2026-12-29T13:23:14Z	src/ui/notepad.rs	200		통과 1개, 시드 0..199 확인	689086c29274
+2026-12-29T13:23:15Z	src/ui/pob_notes.rs	200		통과 1개, 시드 0..199 확인	689086c29274
+2026-12-29T13:23:17Z	src/ui/rune_ninja.rs	200		통과 5개, 시드 0..199 확인	689086c29274
+2026-12-29T13:26:12Z	설정 실행기 진단	1	17	시드 17에서 font_size_blur의 창 컨텍스트 이름이 None. single() 사용 9개 확인. settings_and_hooks의 첫 200회는 수정 후 다시 실행	689086c29274
+2026-12-29T13:26:12Z	설정 UI 실행기 확인	1		매크로의 앱을 주입해 같은 시드로 이름 일치와 UI 테스트 7개 통과	689086c29274
+2026-12-29T13:27:40Z	src/ui/settings_window/apply_lifetime_tests.rs	200	1,1	실패 ui::settings_window::apply_lifetime_tests::a_list_conflict_stops_the_restart_but_saves_the_folder,ui::settings_window::apply_lifetime_tests::app_and_pack_updates_share_one_restart_button	689086c29274
+2026-12-29T13:28:25Z	a_list_conflict_stops_the_restart_but_saves_the_folder	2	1	시드 1 단독 통과. 0,1 또는 1,2 연속 실행 시 두 번째 회차에서 정적 재시작 횟수가 1 크게 나옴	689086c29274
+2026-12-29T13:28:25Z	app_and_pack_updates_share_one_restart_button	2	1	시드 1 단독 통과. 0,1 또는 1,2 연속 실행 시 두 번째 회차에서 정적 재시작 횟수가 1 크게 나옴	689086c29274
+2026-12-29T13:28:25Z	verify-settings-persistence	1		TLC 기본, 흐름 설정 2개 통과	689086c29274
+2026-12-29T13:30:25Z	설정 실행기 수정	1000	17	font_size_blur_waits_for_the_first_font_button_click 시드 0..999 통과. 설정 창 9개에 매크로 실행기 전달. privacy, fmt, clippy, 앱 전체 통과	40d9864895d7
+2026-12-29T13:30:39Z	tests/ui/anoints.rs	200		통과 1개, 시드 0..199 확인	40d9864895d7
+2026-12-29T13:30:41Z	tests/ui/icon_cell.rs	200		통과 3개, 시드 0..199 확인	40d9864895d7
+2026-12-29T13:30:46Z	tests/ui/menu_widget.rs	200		통과 2개, 시드 0..199 확인	40d9864895d7
+2026-12-29T13:30:46Z	tests/ui/overlay_frame.rs	200		통과 1개, 시드 0..199 확인	40d9864895d7
+2026-12-29T13:31:01Z	src/app/tests/settings_and_hooks.rs	200		통과 4개, 실행기 수정 후 시드 17 단독 및 0..199 재확인	40d9864895d7
+2026-12-29T13:33:50Z	a_list_conflict_stops_the_restart_but_saves_the_folder	1000	1	회차 시작 대비 재시작 횟수를 검증. 시드 1 단독, 연속 2·20·1000회와 privacy, fmt, clippy, 앱 전체 통과	6de692ce5f45
+2026-12-29T13:33:50Z	app_and_pack_updates_share_one_restart_button	1000	1	회차 시작 대비 재시작 횟수를 검증. 시드 1 단독, 연속 2·20·1000회와 privacy, fmt, clippy, 앱 전체 통과	6de692ce5f45
+2026-12-29T13:39:08Z	TLC overlay-pipeline verify-coordinator-lifecycle	1		패널 표시와 연결 해제 동작을 정리하고 TLC 구성 3개 통과	6de692ce5f45
+2026-12-29T13:39:58Z	src/ui/settings_window/apply_lifetime_tests.rs	200		통과 40개, 시드 0..199 확인	6de692ce5f45
+2026-12-29T13:39:58Z	src/ui/settings_window/map_notes.rs	200		통과 1개, 시드 0..199 확인	6de692ce5f45
+2026-12-29T13:40:02Z	src/ui/startup_window.rs	200		통과 3개, 시드 0..199 확인	6de692ce5f45
+2026-12-29T13:40:11Z	src/ui/stash_ninja.rs	200		통과 15개, 시드 0..199 확인	6de692ce5f45
+2026-12-29T13:40:12Z	src/ui/toast.rs	200		통과 1개, 시드 0..199 확인	6de692ce5f45
+2026-12-29T13:41:02Z	src/ui/tree_view/tests.rs	200		통과 3개, 시드 0..199 확인	6de692ce5f45
+2026-12-29T13:41:02Z	src/ui/widgets/disabled.rs	200		통과 1개, 시드 0..199 확인	6de692ce5f45
+2026-12-29T13:41:03Z	src/ui/widgets/interaction.rs	200		통과 1개, 시드 0..199 확인	6de692ce5f45
+2026-12-29T13:41:03Z	src/ui/widgets/key_hold.rs	200		통과 2개, 시드 0..199 확인	6de692ce5f45
+2026-12-29T13:41:13Z	tests/ui/settings_window/fonts_and_sliders.rs	200		통과 4개, 시드 0..199 확인	40d9864895d7
+2026-12-29T13:41:28Z	src/app/coordinator/attachment.rs	500		통과 2개, 시드 0..499 확인	6de692ce5f45
+2026-12-29T13:41:29Z	tests/ui/settings_window/maps_and_presets.rs	200		통과 1개, 시드 0..199 확인	40d9864895d7
+2026-12-29T13:41:31Z	src/app/coordinator/hold_view.rs	500		통과 2개, 시드 0..499 확인	6de692ce5f45
+2026-12-29T13:41:41Z	tests/ui/settings_window/search_and_menus.rs	200		통과 2개, 시드 0..199 확인	40d9864895d7
+2026-12-29T13:41:41Z	tests/ui/text_input.rs	200		통과 1개, 시드 0..199 확인	40d9864895d7
+2026-12-29T13:41:55Z	src/app/coordinator/map_tracker.rs	500		통과 6개, 시드 0..499 확인	6de692ce5f45
+2026-12-29T13:41:58Z	tests/ui/anoints.rs	500		통과 1개, 시드 0..499 확인	6de692ce5f45
+2026-12-29T13:42:03Z	src/app/coordinator/menu/mod.rs	500		통과 4개, 시드 0..499 확인	6de692ce5f45
+2026-12-29T13:42:05Z	tests/ui/icon_cell.rs	500		통과 3개, 시드 0..499 확인	6de692ce5f45
+2026-12-29T13:42:16Z	src/app/coordinator/qol.rs	500		통과 5개, 시드 0..499 확인	6de692ce5f45
+2026-12-29T13:42:17Z	tests/ui/menu_widget.rs	500		통과 2개, 시드 0..499 확인	6de692ce5f45
+2026-12-29T13:42:18Z	tests/ui/overlay_frame.rs	500		통과 1개, 시드 0..499 확인	6de692ce5f45
+2026-12-29T13:42:23Z	src/app/coordinator/settings_apply.rs	500		통과 6개, 시드 0..499 확인	6de692ce5f45
+2026-12-29T13:42:36Z	src/app/coordinator/stash_ninja.rs	500		통과 4개, 시드 0..499 확인	6de692ce5f45
+2026-12-29T13:42:36Z	src/app/coordinator/tray.rs	500		통과 1개, 시드 0..499 확인	6de692ce5f45
+2026-12-29T13:42:42Z	src/app/coordinator/user_window_tests.rs	500		통과 1개, 시드 0..499 확인	6de692ce5f45
+2026-12-29T13:43:10Z	src/app/pack_startup/tests.rs	500		통과 19개, 시드 0..499 확인	6de692ce5f45
+2026-12-29T13:43:10Z	src/app/pumps.rs	500		통과 2개, 시드 0..499 확인	6de692ce5f45
+2026-12-29T13:43:13Z	src/app/tests/guide_and_slots.rs	500		통과 1개, 시드 0..499 확인	6de692ce5f45
+2026-12-29T13:45:55Z	src/app/tests/settings_and_hooks.rs	500		통과 4개, 시드 0..499 확인	6de692ce5f45
+2026-12-29T13:45:57Z	src/rune_ninja/tests.rs	500		통과 2개, 시드 0..499 확인	6de692ce5f45
+2026-12-29T13:46:04Z	src/ui/anoints.rs	500		통과 2개, 시드 0..499 확인	6de692ce5f45
+2026-12-29T13:46:26Z	src/ui/cheatsheets/tests.rs	500		통과 2개, 시드 0..499 확인	6de692ce5f45
+2026-12-29T13:46:49Z	src/ui/item_menu.rs	500		통과 1개, 시드 0..499 확인	6de692ce5f45
+2026-12-29T13:46:50Z	src/ui/lab.rs	500		통과 1개, 시드 0..499 확인	6de692ce5f45
+2026-12-29T13:47:07Z	src/ui/map_tracker/tests.rs	500		통과 4개, 시드 0..499 확인	6de692ce5f45
+2026-12-29T13:47:11Z	src/ui/notepad.rs	500		통과 1개, 시드 0..499 확인	6de692ce5f45
+2026-12-29T13:47:13Z	src/ui/pob_notes.rs	500		통과 1개, 시드 0..499 확인	6de692ce5f45
+2026-12-29T13:47:19Z	src/ui/rune_ninja.rs	500		통과 5개, 시드 0..499 확인	6de692ce5f45
+2026-12-29T13:48:57Z	TLC verify-omni-menu-paste wheel-paste-acquire verify-win32-hook-capture	1		캡처·붙여넣기·휠 취소와 입력 세대를 다룬 TLC 구성 6개 통과	6de692ce5f45
+2026-12-29T13:48:57Z	GPUI 리크 검사 대조	1		시드 17에서 임시 검사로 남겨 둔 String 엔티티를 assert_no_new_leaks가 검출. should_panic 통과 후 대조용 테스트 제거	6de692ce5f45
+2026-12-29T13:48:57Z	기존 200회 합계	200		39개 파일 158개 모두 0..199 통과. 조건부 OCR에 쓰는 Windows 인식 언어 en-US·ko 사용 가능	6de692ce5f45
+2026-12-29T13:57:24Z	TLC slot-persistence lab-and-notices	1		슬롯 수명·저장 재시도와 파일 감시·알림 모델 구성 3개 통과	6de692ce5f45
+2026-12-29T14:00:54Z	TLC startup-datapack clipboard-transactions	1		데이터팩 취소·재시작과 지연된 텍스트 편집을 다룬 TLC 구성 3개 통과	6de692ce5f45
+2026-12-29T14:02:30Z	src/ui/settings_window/apply_lifetime_tests.rs	500		통과 40개, 시드 0..499 확인	6de692ce5f45
+2026-12-29T14:02:30Z	src/ui/settings_window/map_notes.rs	500		통과 1개, 시드 0..499 확인	6de692ce5f45
+2026-12-29T14:02:43Z	src/ui/startup_window.rs	500		통과 3개, 시드 0..499 확인	6de692ce5f45
+2026-12-29T14:03:05Z	src/ui/stash_ninja.rs	500		통과 15개, 시드 0..499 확인	6de692ce5f45
+2026-12-29T14:03:07Z	src/ui/toast.rs	500		통과 1개, 시드 0..499 확인	6de692ce5f45
+2026-12-29T14:05:01Z	TLC log-campaign-map	1		일시정지·재생과 맵 귀속을 검사하는 모델 구성 1개 통과. 11개 스킬의 18개 구성 모두 확인	6de692ce5f45
+2026-12-29T14:05:14Z	src/ui/tree_view/tests.rs	500		통과 3개, 시드 0..499 확인	6de692ce5f45
+2026-12-29T14:05:15Z	src/ui/widgets/disabled.rs	500		통과 1개, 시드 0..499 확인	6de692ce5f45
+2026-12-29T14:05:17Z	src/ui/widgets/interaction.rs	500		통과 1개, 시드 0..499 확인	6de692ce5f45
+2026-12-29T14:05:18Z	src/ui/widgets/key_hold.rs	500		통과 2개, 시드 0..499 확인	6de692ce5f45
+2026-12-29T14:06:19Z	설정 종료 순서 대조	20		시드 0..19에서 재적용 선행 16회(글자 크기 16), 종료 선행 4회(15). 두 경로 저장과 종료 대기 확인 후 임시 출력 제거	6de692ce5f45
+2026-12-29T14:08:18Z	tests/ui/settings_window/fonts_and_sliders.rs	500		통과 4개, 시드 0..499 확인	6de692ce5f45
+2026-12-29T14:08:56Z	tests/ui/settings_window/maps_and_presets.rs	500		통과 1개, 시드 0..499 확인	6de692ce5f45
+2026-12-29T14:09:24Z	tests/ui/settings_window/search_and_menus.rs	500		통과 2개, 시드 0..499 확인	6de692ce5f45
+2026-12-29T14:09:25Z	tests/ui/text_input.rs	500		통과 1개, 시드 0..499 확인	6de692ce5f45
+2026-12-29T14:09:36Z	기존 500회 합계	500		39개 파일 158개 시드 0..499 모두 통과. 200회와 합쳐 중복 재실행 제외 110600회	6de692ce5f45
