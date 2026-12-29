@@ -135,6 +135,15 @@ function readSlice(bytes: Uint8Array, size: number, offset: number, length: numb
   return out;
 }
 
+export function isGamePath(name: string): boolean {
+  return !/[\\:\x00-\x1f?#%]/.test(name)
+    && name.split("/").every(part => part && part !== "." && part !== "..");
+}
+
+export function flatGamePath(name: string): string {
+  return name.replaceAll("@", "%40").replaceAll("/", "@");
+}
+
 // readIndexBundle은 잘린 디렉터리 목록도 subarray로 잘라 반환한다.
 function readCheckedIndex(bytes: Uint8Array) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -153,8 +162,7 @@ function readCheckedIndex(bytes: Uint8Array) {
     pos += n;
     const size = view.getInt32(pos, true);
     pos += 4;
-    if (size < 0 || /[\\:\x00-\x1f?#%]/.test(name)
-      || name.split("/").some(part => !part || part === "." || part === "..")) throw invalid();
+    if (size < 0 || !isGamePath(name)) throw invalid();
     sizes[i] = size;
     bundleSizes.set(`${name}.bundle.bin`, size);
   }
@@ -178,7 +186,7 @@ function readCheckedIndex(bytes: Uint8Array) {
 async function fetchBundle<T>(
   source: { cache: string; url: string }, name: string, decode: (bytes: Uint8Array, size: number) => T,
 ): Promise<T> {
-  const cached = path.join(source.cache, name.replaceAll("@", "%40").replaceAll("/", "@"));
+  const cached = path.join(source.cache, flatGamePath(name));
   const decodeBundle = (bytes: Uint8Array) => decode(bytes, checkedBundleSize(bytes, name));
   const existing = await readFile(cached).catch((error: unknown) => {
     if (!isMissing(error)) throw error;
