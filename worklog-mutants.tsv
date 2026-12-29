@@ -120,3 +120,15 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 2026-12-29T16:18:16Z	crates/datapack-build/src/main.rs	11	11	3	0	0	0	580007c3ab23
 # REAL_GAP L131 [1] 패치 생략과 latest는 서버가 준 번호를, 직접 지정한 패치는 사용자 번호를 써야 한다.
 # REAL_GAP L220,266 [2] PoE2에서 지원하지 않는 명령은 빌드 폴더를 만들기 전에 거부한다.
+2026-12-29T16:37:03Z	crates/datapack-build/src/patch_server.rs	27	25	13	0	0	0	18a9d17f2159
+# REAL_GAP L20 [4] 게임마다 올바른 기본 패치 서버 주소와 포트를 선택해야 한다.
+# REAL_GAP L28 [2] 로컬 서버에 실제 요청을 보내고 응답의 첫 주소에 든 패치 번호를 반환해야 한다.
+# REAL_GAP L50,63 [6] 일부 데이터 뒤의 시간 초과만 잘린 응답으로 다룬다. 첫 수신 전 시간 초과와 연결 재설정은 I/O 오류를 보존한다.
+# REAL_GAP L55 [1] 여러 조각으로 받은 두 번째 주소까지 완성되면 다음 응답을 기다리지 않는다.
+# total 28 → 27, UNVIABLE 1 → 2, TIMEOUT 0 → 0
+2026-12-29T16:37:03Z	crates/datapack-build/src/replay.rs	2	2	0	0	0	0	18a9d17f2159
+2026-12-29T16:37:03Z	crates/datapack-build/src/replay_log.rs	24	23	6	0	0	0	18a9d17f2159
+# REAL_GAP L15,16,17 [3] 세 가지 재생 옵션을 각각 알맞은 이동 방식으로 해석해야 한다.
+# REAL_GAP L49 [1] 한국어 이름이 있는 지역은 생성과 같은 시각에 진입 이벤트를 기록한다.
+# REAL_GAP L62 [2] 레벨이 오를 때마다 5초가 지나야 하고 다음 지역의 생성 시각에도 반영해야 한다.
+# total 24 → 24, UNVIABLE 1 → 1, TIMEOUT 0 → 0
