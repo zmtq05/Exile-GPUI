@@ -318,3 +318,14 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 # REAL_GAP L390,400,401 [3] 대상 파일이 없는 경우에만 삭제 실패를 무시한다. 폴더 권한 문제나 표시 경로가 디렉터리인 경우는 오류다.
 # 크기 판정을 분리하고 파일 부재 처리를 allow_missing으로 통합했다. 임시 앱 폴더와 합성 ZIP으로 검사했다.
 # total 122 → 105, UNVIABLE 6 → 8, TIMEOUT 0 → 0
+2026-12-29T23:19:46Z	crates/core/src/chat_macros.rs	63	61	6	0	0	0	5d35265c88ba
+# REAL_GAP L56,143,147 [4] 공백뿐인 이름은 기본 제목을 쓰며 이동 명령으로만 구성된 첫 묶음에만 F5 기본키를 제시한다.
+# REAL_GAP L153,182 [2] 설정 파일에서 묶음 아홉 개와 묶음당 명령 아홉 개까지 읽고 각각 열 개가 되면 거부한다.
+# total 63 → 63, UNVIABLE 2 → 2, TIMEOUT 0 → 0
+2026-12-29T23:19:46Z	crates/core/src/cheatsheets.rs	75	59	7	2	2	0	5d35265c88ba
+# REAL_GAP L125 [2] 사용자가 보게 되는 배신 보상 1~3순위와 기피 표시를 구분한다.
+# EQUIVALENT L304 [1] 행 이름이나 선택한 열이 있으면 텍스트 검색 전에 반환한다. 검색 문자열과 필드 목록을 미리 만들어도 결과는 같다.
+# EQUIVALENT L317:25 [1] 현재 엔드게임 빠른 필터의 다섯 행 모두 추천 칸이 있다. 사용자 순위는 배신 탭에만 적용되므로 추천 여부를 반전해도 이 식의 결과는 같다.
+# REAL_GAP L317:36 [1] 추천만 보기와 탐험 필터를 동시에 적용해도 추천 칸이 있는 탐험 행을 표시한다.
+# REAL_GAP L358 [2] 두벌식으로 ‘교환’을 검색할 때 그라비시우스의 연구 칸만 일치하며 숨은 열의 글은 검색되지 않는다.
+# total 75 → 75, UNVIABLE 14 → 14, TIMEOUT 0 → 0
