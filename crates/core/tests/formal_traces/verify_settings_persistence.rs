@@ -103,6 +103,11 @@ enum Scenario {
     Conflict,
     Partial,
     Same,
+    Rebase,
+    MatchedRebase,
+    Untouched,
+    ConcurrentList,
+    MatchedList,
 }
 
 fn settings(name: &'static str, scenario: Scenario) -> Trace {
@@ -113,7 +118,11 @@ fn settings(name: &'static str, scenario: Scenario) -> Trace {
     let mut draft = Draft::clean(Settings::parse(&path, &file(BASE)).unwrap().into());
     let rule = if matches!(
         scenario,
-        Scenario::Conflict | Scenario::Partial | Scenario::Same
+        Scenario::Conflict
+            | Scenario::Partial
+            | Scenario::Same
+            | Scenario::Rebase
+            | Scenario::MatchedRebase
     ) {
         MINE
     } else {
@@ -129,7 +138,10 @@ fn settings(name: &'static str, scenario: Scenario) -> Trace {
         &mut draft,
         ms,
         rule,
-        scenario == Scenario::Withdraw,
+        matches!(
+            scenario,
+            Scenario::Withdraw | Scenario::Rebase | Scenario::MatchedRebase
+        ),
     );
     if scenario == Scenario::Withdraw {
         draft.discard(SettingKey::CopyWaitMs);
@@ -140,16 +152,53 @@ fn settings(name: &'static str, scenario: Scenario) -> Trace {
         );
         return trace;
     }
+    if matches!(scenario, Scenario::Rebase | Scenario::MatchedRebase) {
+        let rule = if scenario == Scenario::Rebase {
+            OUTSIDE
+        } else {
+            MINE
+        };
+        let text = file(rule).replace("= 100", "= 150");
+        fs::write(&path, &text).unwrap();
+        draft.rebase(Settings::parse(&path, &text).unwrap().into());
+        trace.step(
+            "RebaseDraft",
+            disk(&path),
+            (
+                draft.seen != draft.to,
+                values(&draft.seen),
+                values(&draft.to),
+            ),
+        );
+    }
     let submitted = draft.clone();
     match scenario {
-        Scenario::Conflict | Scenario::Partial => fs::write(&path, file(OUTSIDE)).unwrap(),
+        Scenario::Conflict | Scenario::Partial | Scenario::Untouched => {
+            fs::write(&path, file(OUTSIDE)).unwrap();
+        }
+        Scenario::ConcurrentList | Scenario::MatchedList => {
+            fs::write(&path, file(OUTSIDE)).unwrap();
+            let later = if scenario == Scenario::ConcurrentList {
+                MINE
+            } else {
+                OUTSIDE
+            };
+            edit(&mut trace, &mut draft, ms, later, false);
+        }
         Scenario::Same => fs::write(&path, file(MINE)).unwrap(),
         Scenario::Retry => fs::write(&path, "[broken").unwrap(),
         Scenario::Newer => edit(&mut trace, &mut draft, 210, BASE, false),
-        Scenario::Normal | Scenario::Withdraw => {}
+        Scenario::Normal | Scenario::Withdraw | Scenario::Rebase | Scenario::MatchedRebase => {}
     }
     save(&mut trace, &path, &mut draft, &submitted);
-    if matches!(scenario, Scenario::Conflict | Scenario::Partial) {
+    if matches!(scenario, Scenario::ConcurrentList | Scenario::MatchedList) {
+        let submitted = draft.clone();
+        save(&mut trace, &path, &mut draft, &submitted);
+    }
+    if matches!(
+        scenario,
+        Scenario::Conflict | Scenario::Partial | Scenario::Rebase | Scenario::ConcurrentList
+    ) {
         let file = Settings::parse(&path, &fs::read_to_string(&path).unwrap()).unwrap();
         draft.discard(SettingKey::RuneNinjaAutocorrect);
         draft.rebase(file.into());
@@ -227,6 +276,51 @@ fn notes(name: &'static str, count: usize, duplicate: bool, stale: bool, mismatc
     trace
 }
 
+fn memo_state(tracker: &MapTracker, accepted: bool) -> (bool, u32, u64) {
+    let snapshot = tracker.snapshot();
+    let runs = match snapshot.notes.as_slice() {
+        [] => 0,
+        [note] => {
+            assert_eq!(note.text, "memo");
+            note.runs_left.unwrap()
+        }
+        _ => panic!("duplicate memo"),
+    };
+    (accepted, runs, snapshot.notes_revision)
+}
+
+fn memo_history(name: &'static str, update: bool) -> Trace {
+    let mut tracker = MapTracker::default();
+    let mut trace = Trace::new(name);
+    let memo = MapNote::parse("1#memo").unwrap();
+    let added = tracker.add_note(memo.clone());
+    trace.step("AddMemo", 1, memo_state(&tracker, added));
+    let old = tracker.snapshot();
+    if update {
+        for runs in [2, 2, 1] {
+            let added = tracker.add_note(MapNote::parse(&format!("{runs}#memo")).unwrap());
+            trace.step("AddMemo", runs, memo_state(&tracker, added));
+        }
+    } else {
+        let removed = tracker.remove_note("memo");
+        trace.step("RemoveMemo", "", memo_state(&tracker, removed));
+        let restored = tracker.insert_note(usize::MAX, memo);
+        trace.step("UndoMemo", 1, memo_state(&tracker, restored));
+    }
+    for expected in [old, tracker.snapshot()] {
+        let cleared = tracker.clear_notes_if_unchanged(expected.notes_revision, &expected.notes);
+        trace.step(
+            "ClearMemo",
+            (
+                expected.notes_revision,
+                expected.notes[0].runs_left.unwrap(),
+            ),
+            memo_state(&tracker, cleared),
+        );
+    }
+    trace
+}
+
 #[test]
 fn verify_settings_persistence() {
     export(
@@ -239,6 +333,13 @@ fn verify_settings_persistence() {
             settings("list_conflict", Scenario::Conflict),
             settings("partial", Scenario::Partial),
             settings("same_edit", Scenario::Same),
+            settings("rebase", Scenario::Rebase),
+            settings("matched_rebase", Scenario::MatchedRebase),
+            settings("untouched_list", Scenario::Untouched),
+            settings("concurrent_list", Scenario::ConcurrentList),
+            settings("matched_list", Scenario::MatchedList),
+            memo_history("undo_memo", false),
+            memo_history("update_memo", true),
             notes("empty", 0, false, false, false),
             notes("at_limit", MAX_MAP_NOTES + 1, false, false, false),
             notes("duplicate", 1, true, false, false),
