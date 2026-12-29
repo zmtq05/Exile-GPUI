@@ -1,0 +1,118 @@
+import io
+import json
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+import poe1_lines as maps
+
+
+def mod(text, **fields):
+    return {
+        "domain": "area",
+        "generation_type": "prefix",
+        "spawn_weights": [{"tag": "low_tier_map", "weight": 1}],
+        "text": text,
+        **fields,
+    }
+
+
+class MapLinesTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.data = Path(temp.name)
+        self.path = self.data / "mods.json"
+        self.korean = self.data / "Korean" / "mods.json"
+        self.korean.parent.mkdir()
+
+    def extract(self, *mods, encoding="utf-8"):
+        table = {f"Map{i}": row for i, row in enumerate(mods)}
+        self.path.write_text(json.dumps(table, ensure_ascii=False), encoding=encoding)
+        return maps.lines(self.path)
+
+    def test_domain_generation_and_weights(self):
+        self.assertEqual(self.extract(
+            {"domain": "item"},
+            mod("implicit", generation_type="unique"),
+            mod("zero", spawn_weights=[{"tag": "top_tier_map", "weight": 0}]),
+            mod("other", spawn_weights=[{"tag": "map", "weight": 10}]),
+            mod("suffix", generation_type="suffix", spawn_weights=[
+                {"tag": "mid_tier_map", "weight": 0}, {"tag": " maven_map ", "weight": 2},
+            ]),
+            mod("vaal", generation_type="corrupted", spawn_weights=[{"tag": "default", "weight": 1}]),
+            mod(None),
+        ), ["suffix", "vaal"])
+
+    def test_removes_only_full_reward_lines(self):
+        lines = self.extract(mod(
+            " 10% increased Atlas Drops in this Area\n(7-9)% increased Pack Size\n"
+            "11% increased Rarity of Items found in this Area\n"
+            "이 지역에서 발견하는 아틀라스 획득물 10% 증가\n"
+            "이 지역에서 발견하는 아이템 희귀도 11% 증가\n무리 규모 4% 증가\n"
+            "Monsters deal more damage per 10% Pack Size\n무리 규모 5% 증가 시 피해 증가"
+        ))
+        self.assertEqual(lines, ["Monsters deal more damage per 10% Pack Size", "무리 규모 5% 증가 시 피해 증가"])
+
+    def test_link_text_ranges_and_newlines_are_normalized_before_deduplication(self):
+        self.assertEqual(self.extract(
+            mod("[Fire|화염] (-3.5--1.25)%\r[Ice] (+1.5-+2.5)%\r\n \n"),
+            mod("  화염 -3.5% \nIce +1.5%"),
+            mod("  Resistance (0-10)% (local) "),
+            encoding="utf-8-sig",
+        ), ["Ice +1.5%", "Resistance 0% (local)", "화염 -3.5%"])
+
+    def test_invalid_records_have_file_and_id(self):
+        missing_text = mod(None)
+        del missing_text["text"]
+        for row in (None, {}, mod("ok", generation_type=None), missing_text, mod(3), mod("[Fire|]"), mod("[broken")):
+            with self.subTest(row=row), self.assertRaisesRegex(ValueError, r"mods\.json.*Map0"):
+                self.extract(row)
+
+    def test_validate_weights_even_after_a_match(self):
+        valid = {"tag": "default", "weight": 1}
+        for broken in (None, [None], [{}], [{"tag": 0, "weight": 1}], [{"tag": " ", "weight": 2}],
+                       [valid, {"tag": "default", "weight": True}], [{"tag": "default", "weight": "2"}]):
+            with self.subTest(weights=broken), self.assertRaisesRegex(ValueError, r"Map0.*spawn_weights"):
+                self.extract(mod("bad", spawn_weights=broken))
+
+    def test_missing_partial_invalid_and_non_object_files_include_path(self):
+        for raw in (None, b'{"x":', b"\xff", b"null", b"[]"):
+            if raw is not None:
+                self.path.write_bytes(raw)
+            with self.subTest(raw=raw), self.assertRaisesRegex(ValueError, r"mods\.json"):
+                maps.lines(self.path)
+
+    def test_main_writes_only_a_complete_distinct_bilingual_result(self):
+        self.korean.write_text(json.dumps({"K": mod("공통\n효과")}), encoding="utf-8")
+        self.path.write_bytes(b"{")
+        output = io.StringIO()
+        with patch.object(sys, "argv", ["poe1_lines.py", str(self.data)]), \
+                patch("subprocess.run") as git, redirect_stdout(output):
+            git.return_value.stdout = "123abcd\n"
+            with self.assertRaisesRegex(SystemExit, r"mods\.json"):
+                maps.main()
+            self.assertEqual(output.getvalue(), "")
+            self.extract(mod("공통\nEffect"))
+            maps.main()
+        lines = output.getvalue().splitlines()
+        self.assertIn("123abcd", lines[1])
+        self.assertEqual(lines[2:], ["공통", "효과", "Effect"])
+
+    def test_empty_language_is_not_published(self):
+        self.korean.write_text("{}", encoding="utf-8")
+        self.extract(mod("Effect"))
+        with patch.object(sys, "argv", ["poe1_lines.py", str(self.data)]), \
+                patch("subprocess.run"), self.assertRaisesRegex(SystemExit, "Korean"):
+            maps.main()
+
+    def test_usage(self):
+        with patch.object(sys, "argv", ["poe1_lines.py"]), self.assertRaisesRegex(SystemExit, "usage"):
+            maps.main()
+
+
+if __name__ == "__main__":
+    unittest.main()
