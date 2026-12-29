@@ -1,4 +1,5 @@
 from contextlib import redirect_stderr
+from email.message import Message
 from http.client import IncompleteRead
 from io import BytesIO, StringIO
 import json
@@ -227,6 +228,33 @@ class MirrorTests(unittest.TestCase):
         result = build_game("poe1", partial, previous=prior)
         self.assertEqual(result["leagues"]["A & B"]["Oil"], prior["leagues"]["A & B"]["Oil"])
         self.assertIn(":3", result["leagues"]["A & B"]["Currency"]["body"])
+
+    def test_cli_rejects_conflicting_or_malformed_lengths_before_reading(self):
+        size = str(len(BODY))
+        invalid = {
+            "Oil": [size, str(len(BODY) + 1)],
+            "Essence": ["+" + size],
+            "Resonator": ["0_" + size],
+            "Fossil": [size + ", -1"],
+        }
+
+        def open_url(request, timeout):
+            kind = parse_qs(urlsplit(request.full_url).query).get("type", [None])[0]
+            stream = BytesIO(fetch(request.full_url).encode())
+            stream.headers = Message()
+            if kind in invalid:
+                stream.read = lambda _: self.fail(f"read before checking length for {kind}")
+            for field in invalid.get(kind, [" " + size + "\t", size] if kind else []):
+                stream.headers["content-length"] = field
+            return stream
+
+        with (
+            TemporaryDirectory() as temp, patch("build_mirror.urlopen", side_effect=open_url),
+            patch("sys.argv", ["mirror", "--game", "poe1", "--out-dir", temp]),
+        ):
+            main()
+            result = json.loads((Path(temp) / "poe1.json").read_bytes())
+            self.assertEqual(set(result["leagues"]["A & B"]), set(FETCH_TYPES["poe1"]) - invalid.keys())
 
     def test_cli_caps_downloads_and_rejects_partial_http_with_valid_json_prefix(self):
         bounds = []

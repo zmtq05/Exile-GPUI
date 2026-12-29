@@ -220,6 +220,21 @@ def build_game(game: str, fetcher: Callable[[str], str], *, previous=None, max_l
     }
 
 
+def content_length(headers) -> int | None:
+    lengths = set()
+    for key, value in headers.items():
+        if key.lower() != "content-length":
+            continue
+        for field in value.split(","):
+            digits = field.strip(" \t")
+            if not digits.isascii() or not digits.isdecimal():
+                raise ValueError("잘못된 Content-Length")
+            lengths.add(int(digits))
+    if len(lengths) > 1:
+        raise ValueError("서로 다른 Content-Length")
+    return next(iter(lengths), None)
+
+
 def read_limited(source, label: str, expected: int | None = None) -> str:
     if expected is not None:
         check_size(label, expected)
@@ -266,8 +281,8 @@ def main():
             status = getattr(response, "status", 200)
             if status != 200:
                 raise ValueError(f"HTTP {status}")
-            length = getattr(response, "headers", {}).get("Content-Length")
-            return read_limited(response, "poe.ninja", int(length) if length is not None else None)
+            length = content_length(getattr(response, "headers", {}))
+            return read_limited(response, "poe.ninja", length)
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
     for game in FETCH_TYPES if args.game == "all" else [args.game]:
