@@ -238,3 +238,10 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 2026-12-29T21:30:41Z	crates/core/src/state/slot.rs	58	54	1	1	1	0	b9c9edf8be40
 # EQUIVALENT L178 [1] 잘못된 젬 선택을 읽을 때 Serde의 기대 형식 문구만 달라진다. 입력 거부와 슬롯 복구 동작은 같다.
 # total 58 → 58, UNVIABLE 3 → 3, TIMEOUT 0 → 0
+2026-12-29T21:54:58Z	crates/core/src/state/store.rs	501	490	14	0	0	0	bf1170443a63
+# REAL_GAP L194,196 [2] 원본이 달라졌을 때 이전 백업까지 그대로 보존한다. 파일 자리에 폴더가 있으면 입출력 오류를 보고한다.
+# REAL_GAP L203,209 [4] 첫 확인 뒤 사라진 파일과 다른 파일로 바뀐 경우의 저장을 중단하고 바뀐 내용은 복원한다. 백업 위치가 막힌 경우도 구분한다.
+# REAL_GAP L222,248 [2] 파일로 쓸 수 없는 경로와 백업 이름 길이 초과는 호출자에게 오류로 전달한다.
+# REAL_GAP L256,264 [6] 링크 생성에 실패한 원인에 따라 복구를 중지하거나 덮어쓰기 없이 재시도한다. 복구 중 새로 생긴 파일과 이동에 실패한 백업은 보존한다.
+# 파일 이동과 복구를 분리했다. L203·209·222·248·256·264의 조건이 각각 L229·233·211·253·265·273으로 이동했다. UTC 함수의 상수 튜플 432개도 변경 전후 모두 실행했다.
+# total 496 → 501, UNVIABLE 11 → 11, TIMEOUT 0 → 0
