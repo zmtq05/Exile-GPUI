@@ -4,6 +4,7 @@ mod convert_route;
 mod exceptions;
 mod pack;
 mod tables;
+mod wiki;
 
 use std::fs;
 use std::path::{Path, PathBuf};
