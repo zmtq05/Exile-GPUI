@@ -19,10 +19,25 @@ enum Event {
 }
 
 fn key(name: &'static str, start: u32, events: &[Event]) -> Trace {
+    machine(name, ActionKey::Omni, start, events)
+}
+
+fn machine(name: &'static str, key: ActionKey, start: u32, events: &[Event]) -> Trace {
     let mut trace = Trace::new(name);
-    let mut machine = KeyMachine::new(ActionKey::Omni, 100);
+    let mut machine = KeyMachine::new(key, 100);
+    let hold = key != ActionKey::Omni;
     for &event in events {
         let (op, offset, action) = match event {
+            Down(t) if hold => (
+                "HoldDown",
+                t,
+                machine.on_hold_event(RawKey::Down, start.wrapping_add_signed(t)),
+            ),
+            Up(t) if hold => (
+                "HoldUp",
+                t,
+                machine.on_hold_event(RawKey::Up, start.wrapping_add_signed(t)),
+            ),
             Down(t) => (
                 "Down",
                 t,
@@ -34,24 +49,25 @@ fn key(name: &'static str, start: u32, events: &[Event]) -> Trace {
                 machine.on_event(RawKey::Up, start.wrapping_add_signed(t)),
             ),
             Deadline(t) => (
-                "Deadline",
+                if hold { "HoldTimer" } else { "Deadline" },
                 t,
                 machine.on_deadline(start.wrapping_add_signed(t)),
             ),
+            Reset if hold => ("HoldCancel", 0, machine.cancel_hold()),
             Reset => {
                 machine.reset();
                 ("Reset", 0, None)
             }
         };
         let phase = match action {
-            Some(Action {
-                key: ActionKey::Omni,
-                phase: ActionPhase::Long,
-            }) => "long",
-            Some(Action {
-                key: ActionKey::Omni,
-                phase: ActionPhase::Short,
-            }) => "short",
+            Some(Action { key: k, phase }) if k == key => match phase {
+                ActionPhase::Long => "long",
+                ActionPhase::Short => "short",
+                ActionPhase::Release if hold => "release",
+                ActionPhase::Press | ActionPhase::Release | ActionPhase::Pending => {
+                    panic!("unexpected phase {phase:?}")
+                }
+            },
             None => "none",
             unexpected => panic!("unexpected raw machine action {unexpected:?}"),
         };
@@ -163,6 +179,36 @@ fn verify_win32_hook_capture() {
             key("cancel", 1000, &[Down(0), Reset, Deadline(101), Up(110)]),
             key("spurious", 1000, &[Up(0), Deadline(101)]),
             key("retry", 1000, &[Down(0), Up(120), Down(200), Up(220)]),
+            machine(
+                "hold_late_short",
+                ActionKey::GuideHint,
+                1000,
+                &[Down(0), Deadline(100), Up(99)],
+            ),
+            machine(
+                "hold_threshold",
+                ActionKey::ZoneLayout,
+                1000,
+                &[Down(0), Up(100), Up(101)],
+            ),
+            machine(
+                "hold_open_cancel",
+                ActionKey::GuideHint,
+                u32::MAX - 50,
+                &[Down(0), Down(70), Deadline(100), Reset, Reset, Up(120)],
+            ),
+            machine(
+                "hold_early_cancel",
+                ActionKey::ZoneLayout,
+                1000,
+                &[Down(0), Deadline(99), Reset, Deadline(101), Up(150)],
+            ),
+            machine(
+                "hold_reopen",
+                ActionKey::ZoneLayout,
+                1000,
+                &[Down(0), Deadline(100), Up(101), Down(230), Up(250)],
+            ),
             wheel("fixed", "fixed", "none", "bare"),
             wheel("scroll", "scroll", "none", "links"),
             wheel("border", "scroll", "none", "bare"),

@@ -4,7 +4,9 @@ EXTENDS Win32HookCapture, RustEvents
 VARIABLE pressedAt
 TraceInit ==
     /\ Init /\ BeginTrace /\ pressedAt = 0
-    /\ part = (IF RustEvent.op = "PublishScene" THEN "wheel" ELSE "retry")
+    /\ part = CASE RustEvent.op = "PublishScene" -> "wheel"
+                 [] RustEvent.op = "HoldDown" -> "hold"
+                 [] OTHER -> "retry"
 
 \* Before a new press, a one-slot channel can drain and retry retained
 \* endings. Contention, command posting and mode changes are not core calls.
@@ -46,8 +48,19 @@ Up(e) ==
                /\ rt_queue' \o rt_pending' = rt_queue \o rt_pending \o endings
                /\ e.after = Machine(phase)
 
+Hold(e) ==
+    LET due == e.arg - pressedAt >= 100
+    IN /\ CASE e.op = "HoldDown" -> HoldDown
+            [] e.op = "HoldTimer" -> HoldTimer(due)
+            [] e.op = "HoldUp" -> HoldUp(due, TRUE)
+            [] OTHER -> HoldCancel
+       /\ pressedAt' = IF e.op = "HoldDown" /\ detail.state = "idle" THEN e.arg ELSE pressedAt
+       /\ e.after = <<detail'.phase, IF detail'.state = "waiting" THEN pressedAt' + 100 ELSE -1,
+                      detail'.state = "open">>
+
 Observe(e) ==
     CASE e.op = "Down" -> Down(e)
+      [] e.op \in {"HoldDown", "HoldTimer", "HoldUp", "HoldCancel"} -> Hold(e)
       [] e.op = "Deadline" -> Deadline(e)
       [] e.op = "Reset" -> RtWheelCancel /\ UNCHANGED pressedAt /\ e.after = Machine("none")
       [] e.op = "Up" -> Up(e)
