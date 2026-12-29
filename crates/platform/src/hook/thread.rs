@@ -126,6 +126,11 @@ impl StopSignal {
     fn running(&self) -> std::sync::MutexGuard<'_, bool> {
         self.running.lock().unwrap_or_else(|e| e.into_inner())
     }
+
+    fn while_running(&self) -> Option<std::sync::MutexGuard<'_, bool>> {
+        let running = self.running();
+        (*running && !self.stopping.load(Ordering::Acquire)).then_some(running)
+    }
 }
 
 impl HookThread {
@@ -339,7 +344,12 @@ impl HookHandle {
 
     /// 요청을 게시하고 이 전환에서 기록한 모드 토큰을 반환한다.
     pub fn set_mode(&self, mode: Mode) -> u64 {
-        let token = store_mode(&self.controls.mode, mode);
+        let token = {
+            let Some(_running) = self.stop.while_running() else {
+                return self.mode_ticket();
+            };
+            store_mode(&self.controls.mode, mode)
+        };
         self.post(WM_SET_MODE, WPARAM(token as usize));
         token
     }
@@ -354,12 +364,18 @@ impl HookHandle {
 
     /// 붙여넣기 작업자에서 키를 누를 때마다 시작한 모드가 유지되는지 확인한다.
     pub fn mode_guard(&self, ticket: u64) -> impl Fn() -> bool + Send + Sync + 'static {
-        let controls = Arc::clone(&self.controls);
+        let controls = Arc::downgrade(&self.controls);
         let stop = Arc::downgrade(&self.stop);
         move || {
-            stop.upgrade()
-                .is_some_and(|stop| !stop.stopping.load(Ordering::Acquire) && *stop.running())
-                && controls.mode.load(Ordering::Acquire) == ticket
+            let Some(stop) = stop.upgrade() else {
+                return false;
+            };
+            let Some(_running) = stop.while_running() else {
+                return false;
+            };
+            controls
+                .upgrade()
+                .is_some_and(|controls| controls.mode.load(Ordering::Acquire) == ticket)
         }
     }
 
@@ -374,7 +390,10 @@ impl HookHandle {
     }
 
     fn enter_mode(&self, ticket: u64, mode: Mode) -> Option<u64> {
-        let next = enter_from_default(&self.controls.mode, ticket, mode)?;
+        let next = {
+            let _running = self.stop.while_running()?;
+            enter_from_default(&self.controls.mode, ticket, mode)?
+        };
         self.post(WM_SET_MODE, WPARAM(next as usize));
         Some(next)
     }
@@ -426,15 +445,18 @@ impl HookHandle {
             return Ok(());
         };
         self.request_stop();
+        // 채널을 닫으며 깨운 작업이 훅 스레드에서 마지막 핸들을 버릴 수 있다.
+        if thread.thread().id() == std::thread::current().id() {
+            return Ok(());
+        }
         thread.join()
     }
 
     fn post(&self, message: u32, wparam: WPARAM) {
         let result = {
-            let running = self.stop.running();
-            if !*running || self.stop_requested() {
+            let Some(_running) = self.stop.while_running() else {
                 return;
-            }
+            };
             // SAFETY: 정수만 보낸다. 게시가 끝날 때까지 HookCleanup이 스레드 ID를 반납할 수 없다.
             unsafe { PostThreadMessageW(self.thread_id, message, wparam, LPARAM(0)) }
         };
@@ -649,6 +671,7 @@ impl Drop for HookCleanup<'_> {
     fn drop(&mut self) {
         *self.0.running() = false;
         if let Some(mut s) = STATE.with(|s| s.borrow_mut().take()) {
+            store_mode(&s.controls.mode, Mode::Default);
             s.dispatcher.cancel_escape();
             s.controls.clear_menu_ready();
             s.stats.mouse_state.store(0, Ordering::Release);
@@ -882,6 +905,111 @@ fn watchdog_period(win_event: HWINEVENTHOOK) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn start_hook() -> (HookHandle, HookInbox) {
+        let settings = exile_core::settings::Settings::default();
+        HookThread::start(
+            GameTarget {
+                pid: u32::MAX,
+                hwnd: Hwnd(0),
+            },
+            exile_core::input::build_tables(&settings, crate::keys::resolve).unwrap(),
+            &settings.timing,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    #[ignore = "대화형 데스크톱 필요"]
+    fn unexpected_quit_revokes_pending_mode_changes_without_masking_the_exit() {
+        let (handle, inbox) = start_hook();
+        let ticket = handle.mode_ticket();
+        let active = handle.mode_guard(ticket);
+        assert!(active());
+        handle.post(WM_QUIT, WPARAM(0));
+        let deadline = Instant::now() + std::time::Duration::from_secs(2);
+        while !handle.thread.as_ref().unwrap().is_finished() {
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert!(inbox.events.is_closed() && inbox.records.is_closed());
+        assert!(!handle.stop_requested());
+        assert!(!active());
+        assert!(handle.enter_wheel(ticket).is_none());
+        assert!(!handle.enter_tree(handle.mode_ticket()));
+        handle.set_mode(Mode::Tree);
+        assert_eq!(handle.mode(), Mode::Default);
+        handle.join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "대화형 데스크톱 필요"]
+    fn a_paste_guard_does_not_retain_the_terminated_hook_or_its_scene() {
+        let (handle, _inbox) = start_hook();
+        let controls = Arc::downgrade(&handle.controls);
+        let active = handle.mode_guard(handle.mode_ticket());
+        handle.join().unwrap();
+        assert!(!active());
+        assert!(controls.upgrade().is_none());
+    }
+
+    #[test]
+    #[ignore = "대화형 데스크톱 필요"]
+    fn last_handle_can_be_dropped_by_the_channel_waker_on_the_hook_thread() {
+        use std::sync::mpsc;
+        use std::task::{Context, Wake, Waker};
+
+        struct DropOnWake {
+            handle: Mutex<Option<HookHandle>>,
+            done: mpsc::Sender<std::thread::ThreadId>,
+        }
+
+        impl Wake for DropOnWake {
+            fn wake(self: Arc<Self>) {
+                let handle = self.handle.lock().unwrap().take();
+                if let Some(handle) = handle {
+                    drop(handle);
+                    let _ = self.done.send(std::thread::current().id());
+                }
+            }
+        }
+
+        let (handle, inbox) = start_hook();
+        let worker = handle.thread.as_ref().unwrap().thread().id();
+        let (done, completed) = mpsc::channel();
+        let on_wake = Arc::new(DropOnWake {
+            handle: Mutex::new(Some(handle)),
+            done,
+        });
+        // 깨우기 도중 멈춰도 수신 대기를 취소하다가 시간 제한까지 막히지 않게 한다.
+        let (finish, exit) = mpsc::channel::<()>();
+        let listener = std::thread::spawn(move || {
+            let waker = Waker::from(Arc::clone(&on_wake));
+            let mut receive = std::pin::pin!(inbox.records.recv());
+            assert!(
+                receive
+                    .as_mut()
+                    .poll(&mut Context::from_waker(&waker))
+                    .is_pending()
+            );
+            on_wake
+                .handle
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .request_stop();
+            let _ = exit.recv();
+        });
+        assert_eq!(
+            completed
+                .recv_timeout(std::time::Duration::from_secs(2))
+                .unwrap(),
+            worker
+        );
+        drop(finish);
+        listener.join().unwrap();
+    }
 
     #[test]
     fn a_hook_removed_by_windows_needs_no_retry() {

@@ -57,3 +57,8 @@ timestamp	file	unsafe_count	issues_found	fixes	commit
 2026-12-29T14:15:46Z	crates/platform/src/fonts.rs	1	Arial 뒤에 널과 다른 이름을 붙여도 설치된 것으로 오인. 길이+1이 Win32 버퍼 한계를 넘을 수 있음	널 포함 요청 거부. OpenType name 길이 범위로 할당을 제한하고 UTF-16 종단 확인. COM 인터페이스 자동 해제. 글꼴 4건과 공통 검사 통과	ef1701e04f1de2a0278fb91e015f8f0718d06a6c
 2026-12-29T14:16:42Z	crates/platform/src/console.rs	1	실패 경로에서 별도의 핸들 소유권 없음. 결함 미재현	부모 콘솔 연결을 프로세스 수명 동안 유지하는 계약 확인. 공통 검사 통과	17d803bc54b3ff2a187816998a336b867fcb4da6
 2026-12-29T14:16:42Z	crates/platform/tests/console.rs	0	다른 시험과 콘솔 상태를 공유하면 재연결 검사 결과에 영향	별도 테스트 프로세스에서 두 번째 연결 실패와 코드 페이지 유지 확인	17d803bc54b3ff2a187816998a336b867fcb4da6
+2026-12-29T14:20:30Z	crates/platform/src/log_reader.rs	1	핸들을 버려도 가득 찬 채널의 송신자 잔류. 종료 뒤 재개 시 파일 공유 오류 32. 1970년 전 시각이 잘림	Drop에서 중단 요청, 재개 파일 반납, 종료 후 재개 차단. 변환 실패·시간 범위 검사. log-campaign-map TLC 1,585상태와 공통 검사 통과	98f447246765fce914829f13aa9c99a7b3de59ec
+2026-12-29T14:20:30Z	crates/platform/tests/unit/log_reader.rs	0	중단 시 수신자·재개 요청이 남아 있는 경로 누락	큐에 있던 메시지 보존, 송신자 0개와 파일 단독 열기로 두 경로 확인. 로그 33건 통과	98f447246765fce914829f13aa9c99a7b3de59ec
+2026-12-29T14:20:30Z	crates/platform/src/types.rs	0	공유 타입에 unsafe 없음	클립보드 결과·키 전송·창·로그 상태의 공유 타입과 양쪽 재노출 확인	98f447246765fce914829f13aa9c99a7b3de59ec
+2026-12-29T14:20:30Z	crates/platform/tests/popup_focus.rs	0	unsafe 없음	재개한 팝업에 눌린 채 남은 숫자키가 전달되지 않는 통합 시험 통과	98f447246765fce914829f13aa9c99a7b3de59ec
+2026-12-29T14:20:30Z	crates/platform/tests/unit/main.rs	0	unsafe 없음	통합 시험 모듈 목록과 Windows 조건 확인. unit 89건 통과	98f447246765fce914829f13aa9c99a7b3de59ec

@@ -16,6 +16,8 @@ fn starts_and_stops_cleanly() {
     h.request_stop();
     h.request_stop();
     assert!(!active());
+    assert!(!h.enter_tree(h.mode_ticket()));
+    assert!(h.enter_wheel(h.mode_ticket()).is_none());
     wait_until(2_000, || {
         inbox.events.is_closed() && inbox.records.is_closed()
     });
