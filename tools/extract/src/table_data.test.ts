@@ -69,6 +69,43 @@ test("out-of-bounds pointers, invalid UTF-16 and unterminated strings stop at th
   assert.deepEqual(readTable("poe1", ints, dat(1, u32(0, 0, 0xffffffff, 0))), [{ _index: 0, Stats: [] }]);
 });
 
+test("64-bit lengths and offsets cannot wrap to existing cells in a short DAT", () => {
+  const strings = Buffer.from("valid\0\0", "utf16le");
+  const other = table(column("Values", "u32", true));
+  for (const fixed of [u32(0, 1, 8, 0), u32(1, 1, 8, 0), u32(1, 0, 8, 1)]) {
+    assert.throws(() => readTable("poe2", other, dat(1, fixed, u32(42))), /Probe.*Values\[0\]/);
+  }
+  const scalar = table(column("Title", "string"));
+  assert.throws(() => readTable("poe1", scalar, dat(2, u32(8, 0, 8, 1), strings)), /Title\[1\]/);
+  const array = table(column("Names", "string", true));
+  const data = Buffer.concat([u32(16, 1), strings]);
+  assert.throws(() => readTable("poe1", array, dat(1, u32(1, 0, 8, 0), data)), /Names\[0\]/);
+});
+
+test("self references stay within the table while foreign keys and nulls have their own ranges", () => {
+  const schema = table(column("Self", "row"), column("Parent", "foreignrow"));
+  const fixed = Buffer.concat([u32(0, 0, 999, 0, 0, 0), Buffer.alloc(24, 0xfe)]);
+  assert.deepEqual(readTable("poe1", schema, dat(2, fixed)), [
+    { _index: 0, Self: 0, Parent: 999 }, { _index: 1, Self: null, Parent: null },
+  ]);
+  for (const invalid of [u32(1, 0), u32(0, 1)]) {
+    assert.throws(() => readTable("poe1", table(column("Ref", "row")), dat(1, invalid)), /Ref\[0\]/);
+    assert.throws(() => readTable("poe1", table(column("Ids", "row", true)),
+      dat(1, u32(1, 0, 8, 0), invalid)), /Ids\[0\]/);
+  }
+  assert.throws(() => readTable("poe1", table(column("Ref", "foreignrow")), dat(1, u32(0, 1, 0, 0))), /Ref\[0\]/);
+});
+
+test("boolean readers reject bytes other than zero and one, including array cells", () => {
+  const scalar = table(column("Enabled", "bool"));
+  assert.throws(() => readTable("poe2", scalar, dat(2, Buffer.of(1, 2))), /Enabled\[1\]/);
+  const array = table(column("Flags", "bool", true));
+  assert.throws(() => readTable("poe1", array, dat(1, u32(2, 0, 8, 0), Buffer.of(0, 255))), /Flags\[0\]/);
+  assert.deepEqual(readTable("poe2", array, dat(1, u32(2, 0, 8, 0), Buffer.of(0, 1))), [
+    { _index: 0, Flags: [false, true] },
+  ]);
+});
+
 test("the unnamed PoE2 spirit gate is inferred only from a single boolean at index 33", () => {
   const columns = POE2_COLUMNS.SkillGems.filter(n => n !== "IsSpiritGem").map(n => column(n, "bool"));
   while (columns.length < 33) columns.push(column(null, "bool"));

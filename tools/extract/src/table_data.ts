@@ -59,22 +59,48 @@ function readString(dat: DatFile, start: number): string {
   throw new Error(`잘못된 문자열 위치 또는 종료 문자 누락: ${start}`);
 }
 
+// datc64의 길이와 포인터는 8바이트다. 16.0.1은 하위 4바이트만 읽어 잘린 값도 유효해 보인다.
+function readSize(data: DataView, offset: number): number {
+  if (data.getUint32(offset + 4, true) !== 0) throw new Error("길이 또는 위치가 번들 크기를 초과합니다.");
+  return data.getUint32(offset, true);
+}
+
+function checkedCell({ type }: Header, dat: DatFile): ((data: DataView, offset: number) => unknown) | undefined {
+  if (type.string) return (data, offset) => readString(dat, readSize(data, offset));
+  if (type.boolean) return (data, offset) => {
+    const value = data.getUint8(offset);
+    if (value > 1) throw new Error(`잘못된 bool 값: ${value}`);
+    return value === 1;
+  };
+  const key = type.key;
+  if (key) return (data, offset) => {
+    const index = data.getUint32(offset, true);
+    const high = data.getUint32(offset + 4, true);
+    if (index === 0xfefefefe && (high === 0xfefefefe || high === 0)) return null;
+    if (high || (!key.foreign && index >= dat.rowCount)) throw new Error("행 참조가 범위를 벗어납니다.");
+    return index;
+  };
+}
+
 function fieldReader(header: Header, dat: DatFile) {
   const { type } = header;
+  const cell = checkedCell(header, dat);
   const read = getFieldReader(header, dat);
   if (!type.array) {
-    if (!type.string) return read;
-    return (row: number) => readString(dat, dat.readerFixed.getUint32(row * dat.rowLength + header.offset, true));
+    if (!cell) return read;
+    return (row: number) => cell(dat.readerFixed, row * dat.rowLength + header.offset);
   }
   const stride = getHeaderLength({ type: { ...type, array: false } }, dat);
   return (row: number) => {
     const field = row * dat.rowLength + header.offset;
-    const length = dat.readerFixed.getUint32(field, true);
+    const length = readSize(dat.readerFixed, field);
     if (!length) return [];
-    const offset = dat.readerFixed.getUint32(field + dat.memsize, true);
+    const offset = readSize(dat.readerFixed, field + dat.memsize);
     if (offset < 8 || offset + stride * length > dat.dataVariable.length) throw new Error("배열이 파일 범위를 벗어납니다.");
-    if (!type.string) return read(row);
-    return Array.from({ length }, (_, i) => readString(dat, dat.readerVariable.getUint32(offset + i * stride, true)));
+    if (!cell) return read(row);
+    const values = new Array<unknown>(length);
+    for (let i = 0; i < length; i++) values[i] = cell(dat.readerVariable, offset + i * stride);
+    return values;
   };
 }
 
