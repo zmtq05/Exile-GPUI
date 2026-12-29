@@ -234,6 +234,22 @@ impl Session {
         self.guide_paused() || self.guide_state == GuideState::DisabledPendingSelection
     }
 
+    pub(crate) fn guide_waits_for_area(&self) -> bool {
+        self.game() == Game::Poe1 && self.observed_area_hides_guide.is_none()
+    }
+
+    pub(crate) fn restore_guide_area(&mut self, area: &AreaId) {
+        if self.guide_waits_for_area() {
+            self.observe_guide_area(area);
+        }
+    }
+
+    fn observe_guide_area(&mut self, area: &AreaId) {
+        let hides = hides_act_guide(self.game(), area, &self.pack.names);
+        self.guide_peek &= hides.is_none();
+        self.observed_area_hides_guide = Some(hides.unwrap_or_else(|| self.area_hides_guide()));
+    }
+
     pub(super) fn area_hides_guide(&self) -> bool {
         self.observed_area_hides_guide
             .unwrap_or(self.active_state().area_hides_guide)
@@ -381,10 +397,7 @@ impl Session {
                 let kind = classify_area(self.game(), area, &self.pack.names, false);
                 self.current_area_level = Some(*level);
                 self.current_area_safe = matches!(kind, AreaKind::Town | AreaKind::Hideout);
-                let hides = hides_act_guide(self.game(), area, &self.pack.names);
-                self.guide_peek &= hides.is_none();
-                self.observed_area_hides_guide =
-                    Some(hides.unwrap_or_else(|| self.area_hides_guide()));
+                self.observe_guide_area(area);
                 match &mut self.last_observed_area {
                     Some(observed) if observed == area => {}
                     Some(observed) => observed.0.clone_from(&area.0),
@@ -421,7 +434,13 @@ impl Session {
                 }
                 self.follow_area(area, now);
             }
-            LogEvent::LoginServerConnected => self.reconnect(),
+            LogEvent::LoginServerConnected => {
+                self.reconnect();
+                if self.game() == Game::Poe1 {
+                    self.observed_area_hides_guide = None;
+                    self.guide_peek = false;
+                }
+            }
             LogEvent::AreaEntered { .. }
             | LogEvent::NpcDialogue { .. }
             | LogEvent::HideoutSpawned

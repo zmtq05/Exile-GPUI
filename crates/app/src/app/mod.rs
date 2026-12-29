@@ -133,6 +133,10 @@ impl GuideFadeWatch {
         placement: Option<PhysicalRect>,
         hold: bool,
     ) -> (bool, Option<Instant>) {
+        if session.guide_waits_for_area() {
+            *self = Self::default();
+            return (false, None);
+        }
         if timeout.is_none() {
             self.cursor = None;
             self.page = None;
@@ -210,7 +214,8 @@ fn accepts_action(
 
 impl RuntimeAppState {
     fn guide_visible(&self, session: &Session) -> bool {
-        !session.guide_paused()
+        !session.guide_waits_for_area()
+            && !session.guide_paused()
             && !session.guide_hidden_by_area()
             && (self.saved.value.guide_open || session.guide_peeking())
     }

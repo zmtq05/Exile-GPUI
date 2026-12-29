@@ -386,6 +386,7 @@ pub mod log_reader {
         Event(LogEvent),
         LastLine(LogTime),
         StartPatch(Option<String>),
+        InitialArea(exile_core::ids::AreaId),
         Oversized(u32),
         Status(LogStatus),
     }
@@ -394,6 +395,15 @@ pub mod log_reader {
     pub struct LogReaderHandle(Infallible);
 
     impl LogReader {
+        pub fn spawn_for_game(
+            _path: PathBuf,
+            _game_started: Option<SystemTime>,
+            _game_pid: u32,
+            _tx: async_channel::Sender<LogMessage>,
+        ) -> std::io::Result<LogReaderHandle> {
+            Err(super::unsupported())
+        }
+
         pub fn spawn(
             _path: PathBuf,
             _game_started: Option<SystemTime>,
