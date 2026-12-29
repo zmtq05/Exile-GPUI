@@ -5,6 +5,7 @@ mod content;
 mod convert_route;
 mod exceptions;
 mod pack;
+mod replay_log;
 mod tables;
 mod wiki;
 
