@@ -1,0 +1,2 @@
+timestamp	module	cases	bugs_found	summary	commit
+2026-12-29T12:41:01Z	log	200000	2	결정론적 하네스와 바이트 프레이밍·역방향 스캔 검증. 중복 부호·백분율과 불가능한 날짜 거부. 기본 0.06s, TLC 1/1	6950cf5cd58a

@@ -100,41 +100,50 @@ pub fn notes_from_raw(raw: &str) -> Option<PobNotes> {
     parse_notes(&notes_text(&decode(raw).ok()?)?)
 }
 
+/// Read the first direct Notes child, even when empty. A partial document has no notes.
 pub fn notes_text(xml: &[u8]) -> Option<String> {
     let mut reader = Reader::from_reader(xml);
     let mut depth = 0usize;
-    let mut inside = None;
-    let mut text = String::new();
+    let mut notes = None;
+    let mut reading = false;
+    let mut remaining = MAX_NOTE_CHARS;
+    let mut append = |text: &mut String, chunk: &str| {
+        let mut chars = chunk.chars();
+        remaining -= chars.by_ref().take(remaining).count();
+        text.push_str(&chunk[..chunk.len() - chars.as_str().len()]);
+    };
     loop {
-        match reader.read_event().ok()? {
-            Event::Start(element) => {
-                depth += 1;
-                if inside.is_none() && depth == 2 && element.name().as_ref() == "Notes" {
-                    inside = Some(depth);
+        let event = reader.read_event().ok()?;
+        let empty = matches!(event, Event::Empty(_));
+        match event {
+            Event::Start(element) | Event::Empty(element) => {
+                if notes.is_none() && depth == 1 && element.name().as_ref() == "Notes" {
+                    notes = Some(String::new());
+                    reading = !empty;
+                }
+                if !empty {
+                    depth += 1;
                 }
             }
             Event::End(_) => {
-                if inside == Some(depth) {
-                    break;
-                }
                 depth = depth.checked_sub(1)?;
-            }
-            Event::Text(chunk) if inside.is_some() => {
-                text.push_str(chunk.as_ref());
-            }
-            Event::CData(chunk) if inside.is_some() => {
-                text.push_str(chunk.as_ref());
-            }
-            Event::GeneralRef(reference) if inside.is_some() => {
-                if let Some(ch) = reference.resolve_char_ref().ok()? {
-                    text.push(ch);
-                } else {
-                    text.push_str(quick_xml::escape::resolve_predefined_entity(&reference)?);
+                if depth == 1 {
+                    reading = false;
                 }
             }
-            Event::Eof => break,
-            Event::Empty(_)
-            | Event::Text(_)
+            Event::Text(chunk) if reading => append(notes.as_mut()?, chunk.as_ref()),
+            Event::CData(chunk) if reading => append(notes.as_mut()?, chunk.as_ref()),
+            Event::GeneralRef(reference) if reading => {
+                let mut buffer = [0; 4];
+                let chunk = if let Some(ch) = reference.resolve_char_ref().ok()? {
+                    ch.encode_utf8(&mut buffer)
+                } else {
+                    quick_xml::escape::resolve_predefined_entity(&reference)?
+                };
+                append(notes.as_mut()?, chunk);
+            }
+            Event::Eof => return if depth == 0 { notes } else { None },
+            Event::Text(_)
             | Event::CData(_)
             | Event::Comment(_)
             | Event::Decl(_)
@@ -142,11 +151,7 @@ pub fn notes_text(xml: &[u8]) -> Option<String> {
             | Event::DocType(_)
             | Event::GeneralRef(_) => {}
         }
-        if text.len() > MAX_NOTE_CHARS * 4 {
-            break;
-        }
     }
-    Some(text)
 }
 
 pub fn parse_notes(text: &str) -> Option<PobNotes> {
