@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { isMarkedAsUntransferable } from "node:worker_threads";
 import { decompressSliceInBundle, decompressedBundleSize } from "pathofexile-dat/bundles.js";
 import { atomicWriteFile, isMissing } from "./atomic.ts";
 import type { Game } from "./config.ts";
@@ -269,6 +270,15 @@ async function fetchBundle<T>(
   const { bytes, result } = await fetchWithRetry(url, decodeBundle);
   await atomicWriteFile(cached, bytes);
   return result;
+}
+
+/** CLI가 단독 소유한 압축 색인은 해시 확인 뒤 반환한다. 조회에는 이미 풀어 둔 레코드만 쓴다. */
+export function releaseIndex(indexBin: Uint8Array): void {
+  const { buffer } = indexBin;
+  if (buffer instanceof ArrayBuffer && buffer.byteLength === indexBin.byteLength
+    && !isMarkedAsUntransferable(buffer) && "transfer" in buffer && typeof buffer.transfer === "function") {
+    buffer.transfer(0);
+  }
 }
 
 export async function openPatch(

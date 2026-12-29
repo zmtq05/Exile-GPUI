@@ -3,7 +3,8 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import os from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
-import { openPatch, parsePatch, rawPatchDir, REPO_ROOT } from "./bundles.ts";
+import { markAsUntransferable } from "node:worker_threads";
+import { openPatch, parsePatch, rawPatchDir, releaseIndex, REPO_ROOT } from "./bundles.ts";
 
 function bundle(...chunks: Buffer[]): Buffer {
   const header = Buffer.alloc(60 + 4 * chunks.length);
@@ -38,6 +39,9 @@ const index = bundle(fileIndex());
 const data = bundle(Buffer.from("abc"), Buffer.from("de"));
 
 async function cache(t: TestContext, download: Buffer) {
+  // Node 22의 테스트 프로세스가 받는 출력에 모의 다운로드·재시도 로그를 섞지 않는다.
+  const log = t.mock.method(console, "log", () => {});
+  const warn = t.mock.method(console, "warn", () => {});
   const root = await mkdtemp(path.join(os.tmpdir(), "exile-bundles-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const patch = "3.99.1";
@@ -45,17 +49,21 @@ async function cache(t: TestContext, download: Buffer) {
   await mkdir(dir);
   const fetch = t.mock.method(globalThis, "fetch", async () => new Response(new Uint8Array(download)));
   t.mock.method(globalThis, "setTimeout", (callback: () => void) => queueMicrotask(callback));
-  return { dir, open: () => openPatch("poe1", patch, root), fetch };
+  return { dir, open: () => openPatch("poe1", patch, root), fetch, log, warn };
 }
 
 test("a truncated cached index is replaced once and the repaired cache is reused", async t => {
-  const { dir, open, fetch } = await cache(t, index);
+  const { dir, open, fetch, log, warn } = await cache(t, index);
   const file = path.join(dir, "_.index.bin");
   await writeFile(file, index.subarray(0, 12));
   await open();
   assert.deepEqual(await readFile(file), index);
   await open();
   assert.equal(fetch.mock.callCount(), 1);
+  assert.equal(warn.mock.callCount(), 1);
+  assert.ok(warn.mock.calls[0].arguments[0].includes(file));
+  assert.equal(log.mock.callCount(), 1);
+  assert.match(log.mock.calls[0].arguments[0], /\/3\.99\.1\/Bundles2\/_\.index\.bin/);
 });
 
 test("a cached bundle with a truncated unused tail is downloaded again", async t => {
@@ -180,6 +188,38 @@ test("the lookup preserves the compressed index and cached hash input", async t 
   assert.equal(await readGameFile("absent"), null);
   assert.deepEqual(Buffer.from(indexBin), padded);
   assert.deepEqual(await readFile(file), padded);
+});
+
+test("releasing the downloaded index leaves lookups and the on-disk hash input intact", async t => {
+  const { dir, open, fetch } = await cache(t, index);
+  await writeFile(path.join(dir, "x.bundle.bin"), data);
+  const { indexBin, readGameFile } = await open();
+  assert.ok(index.equals(indexBin));
+  releaseIndex(indexBin);
+  assert.equal(indexBin.byteLength, 0);
+  assert.equal(await readGameFile("unknown"), null);
+  assert.deepEqual(await readGameFile("test"), new TextEncoder().encode("abc"));
+  assert.deepEqual(await readFile(path.join(dir, "_.index.bin")), index);
+  const cached = await open();
+  assert.ok(index.equals(cached.indexBin));
+  releaseIndex(cached.indexBin);
+  assert.deepEqual(await cached.readGameFile("test"), new TextEncoder().encode("abc"));
+  assert.equal(fetch.mock.callCount(), 1);
+});
+
+test("releasing an index never detaches partial views, shared memory or marked buffers", () => {
+  const marked = new Uint8Array(index);
+  markAsUntransferable(marked.buffer);
+  const shared = new Uint8Array(new SharedArrayBuffer(index.length));
+  shared.set(index);
+  const storage = new Uint8Array(index.length + 1);
+  storage.set(index);
+  storage[index.length] = 123;
+  for (const view of [storage.subarray(0, index.length), shared, marked]) {
+    releaseIndex(view);
+    assert.ok(index.equals(view));
+  }
+  assert.equal(storage[index.length], 123);
 });
 
 test("a cached index with inconsistent header length or 64-bit sizes is refreshed", async t => {
