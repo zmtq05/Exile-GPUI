@@ -100,12 +100,7 @@ impl std::fmt::Debug for LogEvent {
 
 /// 로그 한 줄에서 첫 `"] "` 뒤의 문장만 보고 이벤트를 뽑는다.
 pub fn parse_line(line: &str) -> Option<LogEvent> {
-    let bytes = line.as_bytes();
-    let mut end = bytes.len();
-    while end > 0 && matches!(bytes[end - 1], b'\r' | b'\n') {
-        end -= 1;
-    }
-    let trimmed = &line[..end];
+    let trimmed = line.trim_end_matches(['\r', '\n']);
     let (_, suffix) = trimmed.split_once(']')?;
     // A normal header ends at the first bracket. Keep the first complete "] "
     // delimiter for lines that have an earlier unmatched bracket.

@@ -493,7 +493,8 @@ impl SearchStrings {
                     {
                         if let Some(names) = names {
                             let values: Array = names.iter().map(String::as_str).collect();
-                            writeln!(text, "{key} = {}", Value::Array(values)).unwrap();
+                            writeln!(text, "{key} = {}", Value::Array(values))
+                                .expect("String 쓰기는 실패하지 않음");
                         }
                     }
                     if let Some(range) = condition.level {
@@ -503,7 +504,7 @@ impl SearchStrings {
                                 values.insert(key, Value::from(i64::from(bound)));
                             }
                         }
-                        writeln!(text, "level = {values}").unwrap();
+                        writeln!(text, "level = {values}").expect("String 쓰기는 실패하지 않음");
                     }
                 }
             }

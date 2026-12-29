@@ -545,7 +545,12 @@ pub fn build_with_options(
             clip,
             pack.meta.game == Game::Poe2 && item.rarity == Some(Rarity::Unique),
         ),
-        ..build_links(item, clip, stats.as_ref(), pack, essence_tooltip)
+        notes: if essence_tooltip {
+            crate::essence::notes(item, pack)
+        } else {
+            Vec::new()
+        },
+        ..build_links(item, clip, stats.as_ref(), pack)
     }
 }
 
@@ -554,23 +559,11 @@ fn build_links(
     clip: &str,
     stats: Option<&item_info::ItemStats>,
     pack: &DataPack,
-    essence_tooltip: bool,
 ) -> ItemMenu {
     if pack.meta.game == Game::Poe2 {
-        let mut menu = build_poe2(item, pack, stats);
-        if essence_tooltip {
-            menu.notes = crate::essence::notes(item, pack);
-        }
-        return menu;
+        return build_poe2(item, pack, stats);
     }
-    let mut menu = ItemMenu {
-        notes: if essence_tooltip {
-            crate::essence::notes(item, pack)
-        } else {
-            Vec::new()
-        },
-        ..ItemMenu::default()
-    };
+    let mut menu = ItemMenu::default();
     let base_by_name = |ko: &str| pack.base_in_class(ko, &item.class);
     let base = item.base.as_deref().and_then(base_by_name);
     // 방어 조합이 다른 세 종류의 이름이 같아 데이터팩에는 하나만 남는다. 복사한 수치로 가른다.
@@ -622,14 +615,11 @@ fn build_links(
         .and_then(|entry| entry.ko.split_once("{0}"))
         .and_then(|(prefix, _)| item.name.strip_prefix(prefix))
         .unwrap_or(&item.name);
-    let name = if unique == Some(true) {
-        pack.unique_en(unique_name)
-    } else if unique.is_none() {
-        None
-    } else if item.base.as_deref() == Some(&item.name) {
-        base_en
-    } else {
-        base_by_name(&item.name).map(|b| b.en.as_str())
+    let name = match unique {
+        Some(true) => pack.unique_en(unique_name),
+        None => None,
+        Some(false) if item.base.as_deref() == Some(&item.name) => base_en,
+        Some(false) => base_by_name(&item.name).map(|b| b.en.as_str()),
     };
     let english_name = name.unwrap_or("");
     if (unique == Some(false) || identified)

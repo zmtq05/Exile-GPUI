@@ -256,7 +256,8 @@ fn check_step<'a>(
     );
     let mut has_hint = false;
     for (path, text) in fields {
-        match parse_template(text) {
+        let pieces = match parse_template(text) {
+            Ok(pieces) => pieces,
             Err(error) => {
                 let detail = match error {
                     TemplateError::UnknownIcon { at, .. } => {
@@ -277,33 +278,29 @@ fn check_step<'a>(
                     format!("문장 자리표시가 올바르지 않습니다: {detail}"),
                     Vec::new(),
                 );
+                continue;
             }
-            Ok(pieces) => {
-                for piece in &pieces {
-                    match piece {
-                        Piece::Slot { name, .. } if !step.refs.contains_key(name) => sink.push(
+        };
+        for piece in &pieces {
+            match piece {
+                Piece::Slot { name, .. } if !step.refs.contains_key(name) => sink.push(
+                    &path,
+                    DiagnosticKind::MissingPlaceholder,
+                    "문장 자리표시에 해당하는 refs가 없습니다".into(),
+                    Vec::new(),
+                ),
+                Piece::Hint(_) => {
+                    has_hint = true;
+                    if step.hint.is_none() {
+                        sink.push(
                             &path,
                             DiagnosticKind::MissingPlaceholder,
-                            "문장 자리표시에 해당하는 refs가 없습니다".into(),
+                            "이미지 가이드 강조에는 같은 단계의 hint가 필요합니다".into(),
                             Vec::new(),
-                        ),
-                        Piece::Hint(_) => {
-                            has_hint = true;
-                            if step.hint.is_none() {
-                                sink.push(
-                                    &path,
-                                    DiagnosticKind::MissingPlaceholder,
-                                    "이미지 가이드 강조에는 같은 단계의 hint가 필요합니다".into(),
-                                    Vec::new(),
-                                );
-                            }
-                        }
-                        Piece::Text(_)
-                        | Piece::Icon(_)
-                        | Piece::Slot { .. }
-                        | Piece::QuestItem(_) => {}
+                        );
                     }
                 }
+                Piece::Text(_) | Piece::Icon(_) | Piece::Slot { .. } | Piece::QuestItem(_) => {}
             }
         }
     }

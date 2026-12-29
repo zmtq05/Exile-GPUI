@@ -1,7 +1,4 @@
-use std::{
-    borrow::Cow,
-    hash::{DefaultHasher, Hash, Hasher},
-};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 use serde::{Deserialize, Deserializer, de};
 
@@ -21,6 +18,10 @@ pub const FAST_TRAVEL_DESTINATIONS: [&str; 7] = [
 ];
 pub const MAX_CHAT_GROUPS: usize = 9;
 pub const MAX_CHAT_COMMANDS: usize = 9;
+const DEFAULT_FAST_TRAVEL_KEY: Hotkey = Hotkey {
+    modifiers: Modifiers(0),
+    key: KeyName::F(5),
+};
 pub const CHAT_GROUP_SETTING_NAMES: [&str; MAX_CHAT_GROUPS] = [
     "chat_group_0",
     "chat_group_1",
@@ -51,12 +52,12 @@ pub struct ChatGroup {
 }
 
 impl ChatGroup {
-    pub fn title(&self) -> Cow<'_, str> {
+    pub fn title(&self) -> &str {
         let trimmed = self.name.trim();
         if trimmed.is_empty() {
-            Cow::Borrowed(crate::names::CHAT_COMMANDS)
+            crate::names::CHAT_COMMANDS
         } else {
-            Cow::Borrowed(trimmed)
+            trimmed
         }
     }
 
@@ -98,10 +99,7 @@ impl Default for ChatMacros {
 pub fn default_fast_travel_group() -> ChatGroup {
     ChatGroup {
         name: "빠른 이동".into(),
-        key: Some(Hotkey {
-            modifiers: Modifiers(0),
-            key: KeyName::F(5),
-        }),
+        key: Some(DEFAULT_FAST_TRAVEL_KEY),
         commands: std::iter::once(fast_travel_short().to_owned())
             .chain(
                 FAST_TRAVEL_DESTINATIONS
@@ -146,9 +144,7 @@ impl ChatMacros {
             .groups
             .iter()
             .position(|group| is_travel_menu(&group.commands));
-        (travel == Some(index))
-            .then(|| default_fast_travel_group().key)
-            .flatten()
+        (travel == Some(index)).then_some(DEFAULT_FAST_TRAVEL_KEY)
     }
 }
 

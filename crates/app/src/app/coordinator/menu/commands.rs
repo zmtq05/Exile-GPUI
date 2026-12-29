@@ -207,7 +207,7 @@ impl Coordinator {
         &mut self,
         cx: &mut AsyncApp,
         token: ImportToken,
-        result: std::result::Result<ImportedPob, SlotImportError>,
+        result: Result<ImportedPob, SlotImportError>,
     ) {
         let stamp = saved_at(SystemTime::now());
         let open = self.settings_door.open.as_ref();
@@ -286,7 +286,7 @@ impl Coordinator {
         if commands.is_empty() {
             return;
         }
-        let title = group.title().into_owned();
+        let title = group.title().to_owned();
         self.menu_state.close_search();
         self.overlays.close_map_info(cx);
         if let Some(popup) = self.overlays.item_menu.take() {

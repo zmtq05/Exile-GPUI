@@ -1,4 +1,30 @@
+use std::sync::LazyLock;
+
 use regex::{Captures, Regex};
+
+static SECRET_REDACTIONS: LazyLock<[(Regex, &'static str); 4]> = LazyLock::new(|| {
+    [
+        (
+            Regex::new(r#"(?i)Authorization["']?[ \t]*[:=][^\r\n]*"#).unwrap(),
+            "Authorization: <REDACTED>",
+        ),
+        (
+            Regex::new(r#"(?i)POESESSID["']?\s*[:=]\s*(?:"(?:\\.|[^"\\\r\n])*"?|'(?:\\.|[^'\\\r\n])*'?|[^\s;,"']+)"#).unwrap(),
+            "POESESSID=<REDACTED>",
+        ),
+        (
+            Regex::new(r#"(?i)\b(?:access_?token|api_?key|token)["']?\s*[:=]\s*(?:"(?:\\.|[^"\\\r\n])*"?|'(?:\\.|[^'\\\r\n])*'?|[^\s&;,"']+)"#).unwrap(),
+            "<REDACTED_TOKEN>",
+        ),
+        (
+            Regex::new(r#"(?i)pobb\.in/u/[^\s"']+"#).unwrap(),
+            "pobb.in/u/<USER>",
+        ),
+    ]
+});
+
+static WINDOWS_USER_DIR: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?i)[A-Z]:[\\/]+Users[\\/]+[^\\/\r\n"'<>|:,;)\]]+"#).unwrap());
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RedactionContext {
@@ -22,23 +48,8 @@ pub struct DiagnosticInput {
 
 pub fn redact_text(text: &str, ctx: &RedactionContext) -> String {
     let mut result = text.to_owned();
-    for (pattern, replacement) in [
-        (
-            r#"(?i)Authorization["']?[ \t]*[:=][^\r\n]*"#,
-            "Authorization: <REDACTED>",
-        ),
-        (
-            r#"(?i)POESESSID["']?\s*[:=]\s*(?:"(?:\\.|[^"\\\r\n])*"?|'(?:\\.|[^'\\\r\n])*'?|[^\s;,"']+)"#,
-            "POESESSID=<REDACTED>",
-        ),
-        (
-            r#"(?i)\b(?:access_?token|api_?key|token)["']?\s*[:=]\s*(?:"(?:\\.|[^"\\\r\n])*"?|'(?:\\.|[^'\\\r\n])*'?|[^\s&;,"']+)"#,
-            "<REDACTED_TOKEN>",
-        ),
-        (r#"(?i)pobb\.in/u/[^\s"']+"#, "pobb.in/u/<USER>"),
-    ] {
-        let re = Regex::new(pattern).unwrap();
-        result = re.replace_all(&result, replacement).into_owned();
+    for (re, replacement) in &*SECRET_REDACTIONS {
+        result = re.replace_all(&result, *replacement).into_owned();
     }
 
     let mut paths = Vec::new();
@@ -72,8 +83,9 @@ pub fn redact_text(text: &str, ctx: &RedactionContext) -> String {
         result = re.replace_all(&result, format!("{label}$1")).into_owned();
     }
 
-    let profile = Regex::new(r#"(?i)[A-Z]:[\\/]+Users[\\/]+[^\\/\r\n"'<>|:,;)\]]+"#).unwrap();
-    result = profile.replace_all(&result, "<USER_DIR>").into_owned();
+    result = WINDOWS_USER_DIR
+        .replace_all(&result, "<USER_DIR>")
+        .into_owned();
     if let Some(name) = ctx.username.as_deref().filter(|name| name.len() >= 3) {
         let Ok(re) = Regex::new(&format!(r"(?i)([\\/=]){}", regex::escape(name))) else {
             return "<REDACTED>".into();

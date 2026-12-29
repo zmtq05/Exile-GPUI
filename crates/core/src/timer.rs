@@ -221,7 +221,7 @@ impl CampaignTimer {
     pub fn last_split(&self, game: Game) -> Option<(&'static str, u64)> {
         let index = self.splits.len().checked_sub(1)?;
         let &(_, label) = campaign(game).acts.get(index)?;
-        Some((label, *self.cumulative_splits().last()?))
+        Some((label, self.split_boundaries().last()?))
     }
 
     pub fn csv(&self, game: Game) -> Option<CampaignCsv> {

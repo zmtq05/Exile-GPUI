@@ -71,7 +71,6 @@ pub enum DiagnosticKind {
     ConflictingCopies,
     KindMismatch,
     MissingPlaceholder,
-    UnknownPlaceholder,
     PageTooLong,
 }
 
@@ -86,8 +85,7 @@ impl DiagnosticKind {
             | Self::DuplicateId
             | Self::ConflictingCopies
             | Self::KindMismatch
-            | Self::MissingPlaceholder
-            | Self::UnknownPlaceholder => Severity::Error,
+            | Self::MissingPlaceholder => Severity::Error,
         }
     }
 }

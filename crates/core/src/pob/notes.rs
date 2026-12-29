@@ -83,9 +83,7 @@ impl PobNotes {
             highest_reached(SectionKey::level, level?)
         }
     }
-}
 
-impl PobNotes {
     /// The heading text of a section that starts exactly at `level`.
     pub fn level_heading(&self, level: u32) -> Option<String> {
         let section = self
@@ -293,11 +291,11 @@ fn heading_key(line: &str) -> Option<SectionKey> {
         let rest = lower
             .strip_prefix(prefix)?
             .trim_start_matches(|ch: char| ch.is_whitespace() || matches!(ch, '.' | ':'));
-        let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-        if digits.is_empty() || !heading_end(rest[digits.len()..].trim_start()) {
+        let count = rest.bytes().take_while(u8::is_ascii_digit).count();
+        if count == 0 || !heading_end(rest[count..].trim_start()) {
             return None;
         }
-        digits.parse().ok()
+        rest[..count].parse().ok()
     };
     for prefix in ["acts", "act", "액트"] {
         if let Some(act) = number_after(prefix) {
@@ -309,11 +307,12 @@ fn heading_key(line: &str) -> Option<SectionKey> {
             return Some(SectionKey::Level(level));
         }
     }
-    let digits: String = lower.chars().take_while(char::is_ascii_digit).collect();
-    if digits.is_empty() {
+    let count = lower.bytes().take_while(u8::is_ascii_digit).count();
+    if count == 0 {
         return None;
     }
-    let mut rest = lower[digits.len()..].trim_start();
+    let digits = &lower[..count];
+    let mut rest = lower[count..].trim_start();
     if let Some(end) = rest.strip_prefix(['~', '-', '–', '—']) {
         let end = end.trim_start();
         let count = end.bytes().take_while(u8::is_ascii_digit).count();
