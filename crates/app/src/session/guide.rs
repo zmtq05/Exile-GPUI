@@ -241,7 +241,7 @@ impl Session {
     }
 
     pub(crate) fn guide_waits_for_area(&self) -> bool {
-        self.game() == Game::Poe1 && self.guide_area.is_none()
+        self.guide_area.is_none()
     }
 
     pub(crate) fn restore_guide_area(&mut self, area: &AreaId) {
@@ -452,10 +452,8 @@ impl Session {
             }
             LogEvent::LoginServerConnected => {
                 self.reconnect();
-                if self.game() == Game::Poe1 {
-                    self.guide_area = None;
-                    self.guide_peek = false;
-                }
+                self.guide_area = None;
+                self.guide_peek = false;
             }
             LogEvent::AreaEntered { .. }
             | LogEvent::NpcDialogue { .. }

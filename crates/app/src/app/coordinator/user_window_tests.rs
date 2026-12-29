@@ -202,6 +202,24 @@ pub(super) fn attached() -> Attached {
 
 #[gpui::test]
 async fn poe1_guide_returns_on_town_entry_after_reconnect_unless_closed(app: &mut TestAppContext) {
+    let c = coordinator(app);
+    check_guide_reconnect(app, c, "1_1_town").await;
+}
+
+#[gpui::test]
+async fn poe2_guide_returns_on_town_entry_after_reconnect_unless_closed(app: &mut TestAppContext) {
+    let mut c = coordinator(app);
+    let (pack, guide) = crate::app::tests::poe2_app_fixtures();
+    let home = tempfile::tempdir().unwrap();
+    let (state, session) =
+        crate::app::restore_startup_session(home.path(), &c.app_file, pack, guide, &c.settings)
+            .unwrap();
+    c.app_state = state;
+    c.model.update(app, |model, _| model.session = session);
+    check_guide_reconnect(app, c, "G1_town").await;
+}
+
+async fn check_guide_reconnect(app: &mut TestAppContext, mut c: Coordinator, town: &str) {
     use crate::{
         app::{
             SavedWindow,
@@ -216,7 +234,6 @@ async fn poe1_guide_returns_on_town_entry_after_reconnect_unless_closed(app: &mu
         WindowsAndMessaging::GetForegroundWindow,
     };
 
-    let mut c = coordinator(app);
     let mut cx = app.to_async();
     let panels = PanelMap::new(|_| TestHwnd::hidden());
     let guide = &panels[Panel::Guide];
@@ -292,12 +309,10 @@ async fn poe1_guide_returns_on_town_entry_after_reconnect_unless_closed(app: &mu
         assert_eq!(c.app_state.saved.value.guide_open, enabled);
         sync(&mut c, &cx);
         assert!(!guide.is_visible(), "게임 실행 직후, 접속 {id}");
+        let area = format!(r#"[DEBUG Client 1] Generating level 1 area "{town}" with seed 1"#);
         for (line, in_town) in [
             ("[INFO Client 1] Connected to test.login.invalid", false),
-            (
-                r#"[DEBUG Client 1] Generating level 1 area "1_1_town" with seed 1"#,
-                true,
-            ),
+            (area.as_str(), true),
         ] {
             logs.try_send(LogMessage::Event(parse_line(line).unwrap()))
                 .unwrap();
