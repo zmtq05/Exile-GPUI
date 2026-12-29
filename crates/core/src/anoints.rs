@@ -117,7 +117,9 @@ pub struct AnointRecipe {
 #[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AnointDatabase {
+    #[serde(deserialize_with = "crate::datapack::named_rows")]
     pub amulets: Vec<AnointRecipe>,
+    #[serde(deserialize_with = "crate::datapack::named_rows")]
     pub rings: Vec<AnointRecipe>,
 }
 
@@ -143,7 +145,7 @@ impl LoadStatus {
 
 impl AnointDatabase {
     pub fn parse(game: Game, json: &str) -> Result<Self, serde_json::Error> {
-        let db: Self = serde_json::from_str(json)?;
+        let db: Self = crate::datapack::parse_object(json)?;
         for (recipes, count) in [(&db.amulets, 3), (&db.rings, 2)] {
             for recipe in recipes {
                 if recipe.oils.len() != count

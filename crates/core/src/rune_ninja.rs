@@ -639,10 +639,13 @@ pub struct NinjaLeague {
 pub fn parse_index_state_leagues(json: &str) -> Result<Vec<NinjaLeague>, serde_json::Error> {
     #[derive(Deserialize)]
     struct State {
-        #[serde(rename = "economyLeagues")]
+        #[serde(
+            rename = "economyLeagues",
+            deserialize_with = "crate::datapack::named_rows"
+        )]
         leagues: Vec<NinjaLeague>,
     }
-    Ok(serde_json::from_str::<State>(json)?.leagues)
+    Ok(crate::datapack::parse_object::<State>(json)?.leagues)
 }
 fn normalize(name: &str) -> String {
     spaces(name).to_lowercase().replace(['’', '‘'], "'")

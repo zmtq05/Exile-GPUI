@@ -187,7 +187,7 @@ fn metadata_round_trips_unicode_and_requires_all_non_legacy_fields() {
     });
 }
 
-fn hash(bytes: &[u8]) -> String {
+pub(super) fn hash(bytes: &[u8]) -> String {
     let mut digest = String::with_capacity(64);
     for byte in Sha256::digest(bytes) {
         write!(digest, "{byte:02x}").unwrap();
@@ -195,7 +195,7 @@ fn hash(bytes: &[u8]) -> String {
     digest
 }
 
-fn members() -> BTreeMap<&'static str, Vec<u8>> {
+pub(super) fn members() -> BTreeMap<&'static str, Vec<u8>> {
     BTreeMap::from([
         (
             "game/names.json",
@@ -206,7 +206,7 @@ fn members() -> BTreeMap<&'static str, Vec<u8>> {
     ])
 }
 
-fn inventory(entries: &BTreeMap<&str, Vec<u8>>) -> Meta {
+pub(super) fn inventory(entries: &BTreeMap<&str, Vec<u8>>) -> Meta {
     Meta {
         game: Game::Poe2,
         format_version: 1,
@@ -218,7 +218,7 @@ fn inventory(entries: &BTreeMap<&str, Vec<u8>>) -> Meta {
     }
 }
 
-fn archive(entries: &BTreeMap<&str, Vec<u8>>, method: CompressionMethod) -> Vec<u8> {
+pub(super) fn archive(entries: &BTreeMap<&str, Vec<u8>>, method: CompressionMethod) -> Vec<u8> {
     let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
     let options = SimpleFileOptions::default().compression_method(method);
     for (name, data) in entries {

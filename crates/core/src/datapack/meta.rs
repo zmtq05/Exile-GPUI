@@ -22,7 +22,12 @@ pub struct Meta {
     pub tree_tags: Vec<String>,
     #[serde(deserialize_with = "super::named_fields")]
     pub guide_source: GuideSource,
+    #[serde(deserialize_with = "inventory")]
     pub files: BTreeMap<String, String>,
+}
+
+fn inventory<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<String, String>, D::Error> {
+    super::unique_map(d, std::convert::identity)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

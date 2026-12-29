@@ -334,6 +334,14 @@ fn read_json<T: DeserializeOwned>(dir: &Path, meta: &Meta, relative: &str) -> Re
     parse(&file, &text)
 }
 
+fn read_object<T: DeserializeOwned>(
+    dir: &Path,
+    meta: &Meta,
+    relative: &str,
+) -> Result<T, LoadError> {
+    read_json::<super::JsonObject<T>>(dir, meta, relative).map(|object| object.0)
+}
+
 fn read_optional<T: DeserializeOwned>(
     dir: &Path,
     meta: &Meta,
@@ -396,18 +404,21 @@ impl DataPack {
         })?;
         let (names, quest_rewards, gems, items): (Names, _, Gems, Items) =
             thread::scope(|scope| {
-                let load_items = || read_json(dir, &meta, "game/items.json");
+                let load_items = || read_object(dir, &meta, "game/items.json");
                 let items_task = (meta.game == Game::Poe2
                     && meta.format_version >= 3
                     && thread::available_parallelism().is_ok_and(|cpus| cpus.get() > 1))
                 .then(|| thread::Builder::new().spawn_scoped(scope, load_items).ok())
                 .flatten();
-                let names = read_json(dir, &meta, "game/names.json")?;
+                let names = read_object(dir, &meta, "game/names.json")?;
                 let quest_rewards = match meta.game {
-                    Game::Poe1 => read_json(dir, &meta, "game/quest_rewards.json")?,
+                    Game::Poe1 => read_object(dir, &meta, "game/quest_rewards.json")?,
                     Game::Poe2 => QuestRewards::default(),
                 };
-                let gems = read_json(dir, &meta, "game/gems.json")?;
+                #[derive(serde::Deserialize)]
+                #[serde(transparent)]
+                struct GemTable(#[serde(deserialize_with = "super::named_table")] Gems);
+                let GemTable(gems) = read_json(dir, &meta, "game/gems.json")?;
                 let items = match items_task {
                     Some(task) => task
                         .join()

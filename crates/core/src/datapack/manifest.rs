@@ -12,7 +12,8 @@ const MAX_ZIP_BYTES: u64 = 1024 * 1024 * 1024;
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
     manifest_version: u32,
-    packs: Vec<JsonObject<Pack>>,
+    #[serde(deserialize_with = "super::named_rows")]
+    packs: Vec<Pack>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -41,8 +42,7 @@ impl Manifest {
     pub fn parse(bytes: &[u8]) -> Result<Self, ManifestError> {
         let JsonObject(manifest): JsonObject<Self> =
             serde_json::from_slice(bytes).map_err(|_| ManifestError::Invalid)?;
-        if manifest.manifest_version != MANIFEST_VERSION
-            || !manifest.packs.iter().all(|JsonObject(pack)| pack.valid())
+        if manifest.manifest_version != MANIFEST_VERSION || !manifest.packs.iter().all(Pack::valid)
         {
             return Err(ManifestError::Invalid);
         }
@@ -53,7 +53,6 @@ impl Manifest {
         let mut packs = self
             .packs
             .into_iter()
-            .map(|JsonObject(pack)| pack)
             .filter(|pack| pack.game == game)
             .peekable();
         if packs.peek().is_none() {
