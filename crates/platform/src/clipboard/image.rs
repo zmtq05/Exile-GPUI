@@ -1,50 +1,38 @@
 use windows::Win32::System::Ole::{CF_DIB, CF_DIBV5};
 
-use super::win32::{Block, Clipboard, present};
+use super::win32::{Clipboard, present};
 use super::{ClipboardError, ClipboardImage, MAX_PUBLIC_BYTES, may_read_current, sequence};
 
 /// 클립보드를 열지 못하면 오류, 열었으면 검사한 번호와 읽을 수 있는 그림을 반환한다.
 pub fn try_read_image() -> Result<(u32, Option<ClipboardImage>), ClipboardError> {
-    let _open = Clipboard::open()?;
-    if !may_read_current().unwrap_or(false) {
+    let open = Clipboard::open()?;
+    if !may_read_current(&open).unwrap_or(false) {
         return Ok((sequence(), None));
     }
     let v5 = u32::from(CF_DIBV5.0);
     let format = if present(v5) { v5 } else { u32::from(CF_DIB.0) };
-    let image = read_open_image(Block::read_present(format, MAX_PUBLIC_BYTES))?;
+    let image = read_open_image(
+        present(format)
+            .then(|| open.read(format, MAX_PUBLIC_BYTES))
+            .transpose(),
+    )?;
     Ok((sequence(), image))
 }
 
 fn read_open_image(
-    block: Result<Option<Block>, ClipboardError>,
+    block: Result<Option<Vec<u8>>, ClipboardError>,
 ) -> Result<Option<ClipboardImage>, ClipboardError> {
-    let Some(block) = block? else {
-        return Ok(None);
-    };
-    // SAFETY: 잠금이 유지되며 DIB 게시자는 읽는 헤더 필드와 픽셀 바이트를 초기화해야 한다.
-    unsafe { decode_dib(block.pointer, block.size) }.transpose()
+    block?.as_deref().and_then(decode_dib).transpose()
 }
 
-/// 포인터는 size 바이트 할당을 가리킨다. 읽는 헤더 필드와 픽셀 바이트는 초기화되어 있어야 한다.
-/// 행 패딩과 BI_RGB의 미사용 상위 바이트는 초기화되어 있지 않아도 된다.
-unsafe fn decode_dib(
-    pointer: *const u8,
-    size: usize,
-) -> Option<Result<ClipboardImage, ClipboardError>> {
+fn decode_dib(bytes: &[u8]) -> Option<Result<ClipboardImage, ClipboardError>> {
     const INFO_HEADER: usize = 40;
     const RGB: u32 = 0;
     const BITFIELDS: u32 = 3;
 
-    let u16_at = |offset| {
-        // SAFETY: 초기화된 DIB 헤더 필드 하나만 할당 범위 내에서 읽는다.
-        (offset + size_of::<u16>() <= size)
-            .then(|| u16::from_le(unsafe { pointer.add(offset).cast::<u16>().read_unaligned() }))
-    };
-    let u32_at = |offset| {
-        // SAFETY: 초기화된 DIB 헤더 필드 하나만 할당 범위 내에서 읽는다.
-        (offset + size_of::<u32>() <= size)
-            .then(|| u32::from_le(unsafe { pointer.add(offset).cast::<u32>().read_unaligned() }))
-    };
+    let size = bytes.len();
+    let u16_at = |offset: usize| Some(u16::from_le_bytes(*bytes.get(offset..)?.first_chunk()?));
+    let u32_at = |offset: usize| Some(u32::from_le_bytes(*bytes.get(offset..)?.first_chunk()?));
     let header = u32_at(0)? as usize;
     if !(INFO_HEADER..=size).contains(&header) {
         return None;
@@ -111,7 +99,9 @@ unsafe fn decode_dib(
     }
 
     let mut rgba = Vec::new();
-    rgba.try_reserve_exact(rgba_bytes).ok()?;
+    if rgba.try_reserve_exact(rgba_bytes).is_err() {
+        return Some(Err(ClipboardError::Read));
+    }
     for y in 0..height as usize {
         let row_index = if height_signed < 0 {
             y
@@ -119,12 +109,12 @@ unsafe fn decode_dib(
             height as usize - 1 - y
         };
         let start = offset + row_index * stride;
-        for x in 0..width as usize {
-            // SAFETY: 행과 픽셀의 범위를 위에서 확인했다.
-            let pixel = unsafe { pointer.add(start + x * bytes_per_pixel) };
+        for pixel in bytes
+            .get(start..start + row_bytes)?
+            .chunks_exact(bytes_per_pixel)
+        {
             let color = if let Some(([r, g, b], a)) = channels {
-                // SAFETY: BI_BITFIELDS 픽셀은 초기화된 32비트 값이다.
-                let value = u32::from_le(unsafe { pixel.cast::<u32>().read_unaligned() });
+                let value = u32::from_le_bytes(*pixel.first_chunk()?);
                 [
                     r.read(value),
                     g.read(value),
@@ -132,8 +122,7 @@ unsafe fn decode_dib(
                     a.map_or(255, |a| a.read(value)),
                 ]
             } else {
-                // SAFETY: BI_RGB는 BGR 3바이트만 초기화되어 있어도 된다.
-                let [b, g, r] = unsafe { pixel.cast::<[u8; 3]>().read() };
+                let [b, g, r] = *pixel.first_chunk::<3>()?;
                 [r, g, b, 255]
             };
             rgba.extend_from_slice(&color);
@@ -180,7 +169,23 @@ impl DibChannel {
 mod tests {
     use std::mem::MaybeUninit;
 
+    use super::super::win32::{allocate, read_owned};
     use super::*;
+
+    #[test]
+    fn rejects_truncated_headers_and_extreme_dimensions_without_allocating_pixels() {
+        let mut valid = dib(40, 1, 1, 32, 0);
+        valid.extend([1, 2, 3, 0]);
+        for length in 0..valid.len() {
+            assert_eq!(decode_dib_bytes(&valid[..length]), None, "{length}");
+        }
+        assert_eq!(decode_dib_bytes(&valid).unwrap().rgba, [3, 2, 1, 255]);
+        for (w, h) in [(0, 1), (1, 0), (-1, 2), (i32::MAX, i32::MIN)] {
+            assert_eq!(decode_dib_bytes(&dib(40, w, h, 32, 0)), None);
+        }
+        valid[32..36].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert_eq!(decode_dib_bytes(&valid), None);
+    }
 
     #[test]
     fn oversized_image_is_distinct_from_an_empty_clipboard() {
@@ -195,20 +200,14 @@ mod tests {
     fn oversized_image_after_bgr24_expansion() {
         let mut bytes = dib(40, 5000, 3500, 24, 0);
         bytes.resize(40 + 5000 * 3500 * 3, 0);
-        let memory = super::super::win32::allocate(&bytes).unwrap();
-        // SAFETY: 그림을 읽는 동안 할당을 유지한다.
-        let block = unsafe { Block::lock(*memory, MAX_PUBLIC_BYTES) }.unwrap();
         assert!(matches!(
-            read_open_image(Ok(Some(block))),
+            read_open_image(Ok(Some(bytes))),
             Err(ClipboardError::TooLarge)
         ));
     }
 
     fn decode_dib_bytes(bytes: &[u8]) -> Option<ClipboardImage> {
-        // SAFETY: 슬라이스의 전체 범위가 초기화되어 있다.
-        unsafe { decode_dib(bytes.as_ptr(), bytes.len()) }
-            .transpose()
-            .unwrap()
+        decode_dib(bytes).transpose().unwrap()
     }
 
     fn dib(header: u32, width: i32, height: i32, bits_per_pixel: u16, compression: u32) -> Vec<u8> {
@@ -243,15 +242,10 @@ mod tests {
         for (slot, byte) in bytes.iter_mut().zip(initialized) {
             slot.write(byte);
         }
-        let pointer = bytes.as_ptr().cast();
-        // SAFETY: 헤더와 픽셀 3바이트는 초기화했다. 패딩과 끝부분은 초기화하지 않았다.
-        unsafe {
-            assert_eq!(
-                decode_dib(pointer, bytes.len()).unwrap().unwrap().rgba,
-                [0, 10, 20, 255]
-            );
-            assert!(decode_dib(pointer, 42).is_none());
-        }
+        let memory = allocate(&bytes).unwrap();
+        let bytes = read_owned(&memory, MAX_PUBLIC_BYTES).unwrap();
+        assert_eq!(decode_dib_bytes(&bytes).unwrap().rgba, [0, 10, 20, 255]);
+        assert!(decode_dib_bytes(&bytes[..42]).is_none());
     }
 
     #[test]
@@ -264,10 +258,8 @@ mod tests {
         for (slot, byte) in bytes[44..].iter_mut().zip([40, 50, 60, 100]) {
             slot.write(byte);
         }
-        // SAFETY: 헤더와 각 픽셀의 BGR을 초기화했다. 첫 픽셀의 상위 바이트는 비워 둔다.
-        let image = unsafe { decode_dib(bytes.as_ptr().cast(), bytes.len()) }
-            .unwrap()
-            .unwrap();
+        let memory = allocate(&bytes).unwrap();
+        let image = decode_dib_bytes(&read_owned(&memory, MAX_PUBLIC_BYTES).unwrap()).unwrap();
         assert_eq!(image.rgba, [30, 20, 10, 255, 60, 50, 40, 255]);
     }
 

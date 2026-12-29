@@ -1,4 +1,4 @@
-use std::mem::{MaybeUninit, offset_of};
+use std::mem::offset_of;
 
 use windows::Win32::Graphics::Gdi::SetEnhMetaFileBits;
 use windows::Win32::System::DataExchange::GetClipboardFormatNameW;
@@ -9,7 +9,7 @@ use windows::Win32::System::Ole::{
 use windows::Win32::UI::Shell::{DROPFILES, FILEDESCRIPTORW};
 use windows::core::Owned;
 
-use super::win32::{Block, Clipboard, ClipboardMemory, allocate, next_format, read_emf};
+use super::win32::{Clipboard, ClipboardMemory, allocate, next_format};
 use super::{ClipboardError, MAX_PUBLIC_BYTES, Saved, holds_private_content, sequence};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -53,10 +53,7 @@ fn copy_method(format: u32, registered_name: &[u16]) -> CopyMethod {
 }
 
 pub(super) enum SavedFormat {
-    Global {
-        format: u32,
-        bytes: Vec<MaybeUninit<u8>>,
-    },
+    Global { format: u32, bytes: Vec<u8> },
     Emf(Vec<u8>),
 }
 
@@ -87,17 +84,19 @@ impl Saved {
         Ok((saved, [before, sequence()]))
     }
 
-    fn capture_open(_open: &Clipboard) -> Result<Self, ClipboardError> {
-        if holds_private_content()? {
+    fn capture_open(open: &Clipboard) -> Result<Self, ClipboardError> {
+        if holds_private_content(open)? {
             return Ok(Self::private());
         }
-        Self::capture_public(MAX_PUBLIC_BYTES, next_format, Block::read)
+        Self::capture_public(MAX_PUBLIC_BYTES, next_format, |format, remaining| {
+            open.read(format, remaining)
+        })
     }
 
     fn capture_public(
         mut remaining: usize,
         mut next: impl FnMut(u32) -> Result<u32, ClipboardError>,
-        mut read: impl FnMut(u32, usize) -> Result<Block, ClipboardError>,
+        mut read: impl FnMut(u32, usize) -> Result<Vec<u8>, ClipboardError>,
     ) -> Result<Self, ClipboardError> {
         let mut formats = Vec::new();
         let mut skipped = false;
@@ -110,7 +109,7 @@ impl Saved {
                 if files.contents_unread {
                     formats.remove(
                         files
-                            .replaced_descriptor(&mut read)
+                            .replaced_descriptor(&formats)
                             .ok_or(ClipboardError::Read)?,
                     );
                 }
@@ -127,29 +126,34 @@ impl Saved {
             let name = if (0xc000..=0xffff).contains(&format) {
                 // SAFETY: Windows에 쓰기 가능한 UTF-16 버퍼를 넘기고 반환된 글자 수만 읽는다.
                 let length = unsafe { GetClipboardFormatNameW(format, &mut name) };
-                &name[..length as usize]
+                if length <= 0 {
+                    return Err(ClipboardError::Read);
+                }
+                name.get(..length as usize).ok_or(ClipboardError::Read)?
             } else {
                 &[]
             };
             let (saved, size) = match copy_method(format, name) {
                 CopyMethod::Global => {
-                    let block = match read(format, remaining) {
+                    let bytes = match read(format, remaining) {
                         Err(ClipboardError::Read) if is_named(name, "FileContents") => {
                             files.contents_unread = true;
                             continue;
                         }
-                        block => block?,
+                        bytes => bytes?,
                     };
-                    if is_named(name, "FileGroupDescriptorW") {
-                        files.descriptor = Some((formats.len(), format));
+                    if format == u32::from(CF_HDROP.0) {
+                        files.paths = Some(formats.len());
+                    } else if is_named(name, "FileGroupDescriptorW") {
+                        files.descriptor = Some(formats.len());
                     } else if is_named(name, "FileGroupDescriptor") {
                         files.ansi_descriptor = true;
                     }
-                    let bytes = block.copy_opaque()?;
-                    (SavedFormat::Global { format, bytes }, block.size)
+                    let size = bytes.len();
+                    (SavedFormat::Global { format, bytes }, size)
                 }
                 CopyMethod::Emf => {
-                    let bytes = read_emf(remaining)?;
+                    let bytes = read(format, remaining)?;
                     let size = bytes.len();
                     (SavedFormat::Emf(bytes), size)
                 }
@@ -159,7 +163,9 @@ impl Saved {
                 }
             };
             content |= !super::FORMATS.contains(&format);
-            remaining -= size;
+            remaining = remaining
+                .checked_sub(size)
+                .ok_or(ClipboardError::TooLarge)?;
             formats.try_reserve(1).map_err(|_| ClipboardError::Read)?;
             formats.push(saved);
         }
@@ -171,69 +177,68 @@ impl Saved {
 #[derive(Default)]
 struct CopiedFiles {
     contents_unread: bool,
-    /// 저장한 `FileGroupDescriptorW`의 위치와 형식 번호.
-    descriptor: Option<(usize, u32)>,
+    paths: Option<usize>,
+    descriptor: Option<usize>,
     /// 이름을 대조하지 않는 ANSI 설명자도 있다.
     ansi_descriptor: bool,
 }
 
 impl CopiedFiles {
     /// 경로 목록이 같은 파일을 대신하면, 내용 없이는 쓸 수 없는 설명자의 위치를 돌려준다.
-    fn replaced_descriptor(
-        &self,
-        mut read: impl FnMut(u32, usize) -> Result<Block, ClipboardError>,
-    ) -> Option<usize> {
+    fn replaced_descriptor(&self, formats: &[SavedFormat]) -> Option<usize> {
         if self.ansi_descriptor {
             return None;
         }
-        let (index, format) = self.descriptor?;
-        let mut bytes = |format| {
-            let block = read(format, isize::MAX as usize).ok()?;
-            block.copy_initialized().ok()
+        let index = self.descriptor?;
+        let SavedFormat::Global { bytes: paths, .. } = formats.get(self.paths?)? else {
+            return None;
         };
-        let dropped = dropped_names(&bytes(CF_HDROP.0.into())?)?;
-        let described = described_names(&bytes(format)?)?;
-        (!dropped.is_empty() && dropped == described).then_some(index)
+        let SavedFormat::Global { bytes: names, .. } = formats.get(index)? else {
+            return None;
+        };
+        matching_files(paths, names)?;
+        Some(index)
     }
 }
 
-/// `CF_HDROP` 경로들의 파일 이름. 유니코드 목록이 아니거나 형식이 어긋나면 `None`이다.
-fn dropped_names(bytes: &[u8]) -> Option<Vec<Vec<u16>>> {
-    if read_u32(bytes, offset_of!(DROPFILES, fWide))? == 0 {
+/// 저장한 경로 목록과 설명자의 파일 이름을 같은 순서로 대조한다.
+fn matching_files(paths: &[u8], descriptor: &[u8]) -> Option<()> {
+    let count = read_u32(descriptor, 0)? as usize;
+    if count == 0 || read_u32(paths, offset_of!(DROPFILES, fWide))? == 0 {
         return None;
     }
-    let mut rest = bytes.get(read_u32(bytes, offset_of!(DROPFILES, pFiles))? as usize..)?;
-    let mut names = Vec::new();
-    loop {
-        let path = utf16_until_nul(rest)?;
-        if path.is_empty() {
-            return Some(names);
-        }
-        rest = &rest[(path.len() + 1) * size_of::<u16>()..];
-        let name = path.rsplit(|&unit| unit == u16::from(b'\\')).next()?;
-        names.push(name.to_vec());
+    let offset = read_u32(paths, offset_of!(DROPFILES, pFiles))? as usize;
+    if offset < size_of::<DROPFILES>() || !offset.is_multiple_of(size_of::<u16>()) {
+        return None;
     }
+    let (mut rest, _) = paths.get(offset..)?.as_chunks::<2>();
+    let (entries, _) =
+        descriptor[size_of::<u32>()..].as_chunks::<{ size_of::<FILEDESCRIPTORW>() }>();
+    for entry in entries.get(..count)? {
+        let (path, remaining) = split_nul(rest)?;
+        let name = path.rsplit(|&unit| unit == [b'\\', 0]).next()?;
+        let (described, _) = split_nul(
+            entry[offset_of!(FILEDESCRIPTORW, cFileName)..]
+                .as_chunks()
+                .0,
+        )?;
+        if name.is_empty() || name != described {
+            return None;
+        }
+        rest = remaining;
+    }
+    rest.starts_with(&[[0, 0]]).then_some(())
 }
 
-/// `FileGroupDescriptorW`에 적힌 이름. 형식이 어긋나면 `None`이다.
-fn described_names(bytes: &[u8]) -> Option<Vec<Vec<u16>>> {
-    let count = read_u32(bytes, 0)? as usize;
-    let (entries, _) = bytes[size_of::<u32>()..].as_chunks::<{ size_of::<FILEDESCRIPTORW>() }>();
-    entries
-        .get(..count)?
-        .iter()
-        .map(|entry| utf16_until_nul(&entry[offset_of!(FILEDESCRIPTORW, cFileName)..]))
-        .collect()
+type Utf16Units = [[u8; 2]];
+
+fn split_nul(units: &Utf16Units) -> Option<(&Utf16Units, &Utf16Units)> {
+    let end = units.iter().position(|unit| *unit == [0, 0])?;
+    Some((&units[..end], &units[end + 1..]))
 }
 
 fn read_u32(bytes: &[u8], offset: usize) -> Option<u32> {
     Some(u32::from_ne_bytes(*bytes.get(offset..)?.first_chunk()?))
-}
-
-fn utf16_until_nul(bytes: &[u8]) -> Option<Vec<u16>> {
-    let units = bytes.as_chunks().0.iter().copied().map(u16::from_ne_bytes);
-    let text: Vec<_> = units.clone().take_while(|&unit| unit != 0).collect();
-    (text.len() < units.len()).then_some(text)
 }
 
 impl SavedFormat {
@@ -262,6 +267,7 @@ mod tests {
     use windows::Win32::System::Memory::GlobalSize;
     use windows::core::w;
 
+    use super::super::win32::read_owned;
     use super::*;
 
     #[test]
@@ -344,10 +350,7 @@ mod tests {
             Saved::capture_public(
                 1024,
                 |_| Ok(iter.next().unwrap_or_default()),
-                |_, remaining| {
-                    // SAFETY: 캡처가 끝날 때까지 할당을 유지한다.
-                    unsafe { Block::lock(*data, remaining) }
-                },
+                |_, remaining| read_owned(&data, remaining),
             )
         };
         assert_eq!(capture(&[history]).unwrap().formats.len(), 1);
@@ -383,12 +386,11 @@ mod tests {
                 |_| Ok(formats.next().unwrap_or_default()),
                 |format, remaining| {
                     let handle = match format {
-                        FILES => *files,
-                        TEXT => *text,
+                        FILES => &files,
+                        TEXT => &text,
                         _ => unreachable!("시험 형식"),
                     };
-                    // SAFETY: 시험이 캡처가 끝날 때까지 두 할당을 소유한다.
-                    unsafe { Block::lock(handle, remaining) }
+                    read_owned(handle, remaining)
                 },
             )
         };
@@ -403,10 +405,7 @@ mod tests {
             };
             assert_eq!(*format, id);
             assert_eq!(bytes.len(), size);
-            for (&byte, &expected) in bytes.iter().zip(expected) {
-                // SAFETY: 픽스처에서 초기화한 앞부분만 비교한다.
-                assert_eq!(unsafe { byte.assume_init() }, expected);
-            }
+            assert!(bytes.starts_with(expected));
         }
         for limit in [file_size - 1, file_size + text_size - 1] {
             assert!(matches!(capture(limit), Err(ClipboardError::TooLarge)));
@@ -445,8 +444,7 @@ mod tests {
                     if format == rich_format {
                         return Err(ClipboardError::Read);
                     }
-                    // SAFETY: 시험이 캡처가 끝날 때까지 할당을 소유한다.
-                    unsafe { Block::lock(*text, remaining) }
+                    read_owned(&text, remaining)
                 },
             );
             assert!(matches!(result, Err(ClipboardError::Read)));
@@ -487,6 +485,55 @@ mod tests {
     }
 
     #[test]
+    fn a_drop_list_cannot_start_in_the_header_or_between_utf16_units() {
+        let mut header = dropped(&[r"C:\a"], true);
+        header[..4].copy_from_slice(&4u32.to_ne_bytes());
+        header[4..6].copy_from_slice(&65u16.to_ne_bytes());
+        assert_eq!(matching_files(&header, &described(&["A"])), None);
+
+        let mut odd = dropped(&[r"C:\x"], true);
+        odd.insert(size_of::<DROPFILES>(), 0);
+        odd[..4].copy_from_slice(&(size_of::<DROPFILES>() as u32 + 1).to_ne_bytes());
+        assert_eq!(matching_files(&odd, &described(&["x"])), None);
+        assert_eq!(
+            matching_files(&dropped(&[r"C:\dir\"], true), &described(&[""])),
+            None
+        );
+    }
+
+    #[test]
+    fn removing_a_descriptor_requires_a_saved_drop_list() {
+        // SAFETY: 형식 이름은 정적 NUL 종료 문자열이다.
+        let (descriptor, contents) = unsafe {
+            (
+                RegisterClipboardFormatW(w!("FileGroupDescriptorW")),
+                RegisterClipboardFormatW(w!("FileContents")),
+            )
+        };
+        let paths = allocate(&dropped(&[r"C:\x"], true)).unwrap();
+        let names = allocate(&described(&["x"])).unwrap();
+        let mut formats = [descriptor, contents].into_iter();
+        let result = Saved::capture_public(
+            MAX_PUBLIC_BYTES,
+            |_| Ok(formats.next().unwrap_or_default()),
+            |format, remaining| {
+                let memory = if format == descriptor {
+                    &names
+                } else if format == u32::from(CF_HDROP.0) {
+                    &paths
+                } else {
+                    return Err(ClipboardError::Read);
+                };
+                read_owned(memory, remaining)
+            },
+        );
+        assert!(
+            matches!(result, Err(ClipboardError::Read)),
+            "저장한 파일 없이 복원 성공을 보고함"
+        );
+    }
+
+    #[test]
     fn unread_file_contents_need_a_path_for_every_described_file() {
         const FILES: u32 = CF_HDROP.0 as u32;
         // SAFETY: 이름은 수명이 정적인 NUL 종료 문자열이다.
@@ -512,8 +559,7 @@ mod tests {
                     let memory = memory
                         .and_then(|(_, memory)| memory.as_ref())
                         .ok_or(ClipboardError::Read)?;
-                    // SAFETY: 시험이 캡처가 끝날 때까지 할당을 소유한다.
-                    unsafe { Block::lock(**memory, remaining) }
+                    read_owned(memory, remaining)
                 },
             )
             .map(|saved| {

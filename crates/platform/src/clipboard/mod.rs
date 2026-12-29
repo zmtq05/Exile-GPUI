@@ -57,7 +57,7 @@ use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
 use windows::core::w;
 
 use snapshot::SavedFormat;
-use win32::{Block, Clipboard, present, read_current_utf16, read_dword};
+use win32::{Clipboard, present};
 
 const MAX_PUBLIC_BYTES: usize = 64 * 1024 * 1024;
 pub use crate::types::{ClipboardError, ClipboardImage, RECOVERY_DELAYS_MS, Restore};
@@ -70,7 +70,7 @@ pub struct Saved {
 }
 
 /// 대기 구간에 한해 1ms 타이머 해상도를 요청한다.
-pub struct FineTimer;
+pub struct FineTimer(Option<fn()>);
 
 static FORMATS: LazyLock<[u32; 5]> = LazyLock::new(|| {
     // SAFETY: 이름은 수명이 정적인 NUL 종료 문자열이다.
@@ -119,14 +119,20 @@ fn privacy(
     Ok(Privacy::Public)
 }
 
-fn holds_private_content() -> Result<bool, ClipboardError> {
-    Ok(privacy(&FORMATS, present, read_dword)? != Privacy::Public)
+fn current_privacy(open: &Clipboard) -> Result<Privacy, ClipboardError> {
+    privacy(&FORMATS, present, |format| {
+        open.read_prefix(format).map(u32::from_ne_bytes)
+    })
 }
 
-fn may_read_current() -> Result<bool, ClipboardError> {
-    match privacy(&FORMATS, present, read_dword)? {
+fn holds_private_content(open: &Clipboard) -> Result<bool, ClipboardError> {
+    Ok(current_privacy(open)? != Privacy::Public)
+}
+
+fn may_read_current(open: &Clipboard) -> Result<bool, ClipboardError> {
+    match current_privacy(open)? {
         Privacy::Public => Ok(true),
-        Privacy::OwnWriteOnly => is_our_current_write(),
+        Privacy::OwnWriteOnly => is_our_current_write(open),
         Privacy::Excluded => Ok(false),
     }
 }
@@ -135,7 +141,7 @@ fn matches_write_sequence(current: u32, ours: u32) -> bool {
     ours != 0 && current == ours
 }
 
-fn is_our_current_write() -> Result<bool, ClipboardError> {
+fn is_our_current_write(open: &Clipboard) -> Result<bool, ClipboardError> {
     let current = sequence();
     if !matches_write_sequence(current, OUR_SEQUENCE.load(Ordering::Acquire)) {
         return Ok(false);
@@ -144,15 +150,10 @@ fn is_our_current_write() -> Result<bool, ClipboardError> {
     if ours == 0 || !present(FORMATS[3]) {
         return Ok(false);
     }
-    let Ok(block) = Block::read(FORMATS[3], isize::MAX as usize) else {
+    let Some(identity) = open.read_prefix::<16>(FORMATS[3]) else {
         return Ok(false);
     };
-    if block.size < size_of::<[u64; 2]>() {
-        return Ok(false);
-    }
-    // SAFETY: 원문을 읽기 전에 별도 식별 표시의 크기를 확인하고 잠근 메모리만 읽는다.
-    let identity = unsafe { block.pointer.cast::<[u64; 2]>().read_unaligned() };
-    Ok(identity == [*PROCESS_COOKIE, ours])
+    Ok(identity[..8] == PROCESS_COOKIE.to_ne_bytes() && identity[8..] == ours.to_ne_bytes())
 }
 
 pub fn sequence() -> u32 {
@@ -167,11 +168,11 @@ pub fn read_text() -> Option<String> {
 
 /// 클립보드를 열거나 허용된 글자를 읽지 못하면 오류, 열었으면 읽기 전의 번호와 읽을 수 있는 글자를 반환한다.
 pub fn try_read_text() -> Result<(u32, Option<String>), ClipboardError> {
-    let _open = Clipboard::open()?;
+    let open = Clipboard::open()?;
     // 지연 게시 형식은 읽는 동안 번호가 바뀌므로, 부른 쪽이 본 번호와 견줄 수 있게 먼저 읽는다.
     let sequence = sequence();
-    let text = if may_read_current().unwrap_or(false) {
-        read_open_text()?
+    let text = if may_read_current(&open).unwrap_or(false) {
+        read_open_text(&open)?
     } else {
         None
     };
@@ -184,7 +185,7 @@ pub fn read_text_with_sequence(
     expected_sequence: u32,
     accept: impl FnOnce(Option<u32>) -> bool,
 ) -> Option<(u32, Option<String>)> {
-    let _open = Clipboard::open().ok()?;
+    let open = Clipboard::open().ok()?;
     if !matches_write_sequence(sequence(), expected_sequence) {
         return None;
     }
@@ -199,7 +200,9 @@ pub fn read_text_with_sequence(
     if !accept(owner) {
         return None;
     }
-    let text = copy_read_text(owner, may_read_current().unwrap_or(false), read_open_text)?;
+    let text = copy_read_text(owner, may_read_current(&open).unwrap_or(false), || {
+        read_open_text(&open)
+    })?;
     // 지연 게시 형식은 내용을 가져올 때 번호가 바뀔 수 있다.
     Some((sequence(), text))
 }
@@ -217,17 +220,16 @@ fn copy_read_text(
     }
 }
 
-fn read_open_text() -> Result<Option<String>, ClipboardError> {
-    let Some(text) = read_current_utf16()? else {
+fn read_open_text(open: &Clipboard) -> Result<Option<String>, ClipboardError> {
+    let Some(text) = open.read_current_utf16()? else {
         return Ok(None);
     };
     let units = text.units();
-    let units = &units[..units.len() - 1];
     let mut decoded = String::new();
     decoded
         .try_reserve_exact(units.len())
         .map_err(|_| ClipboardError::Read)?;
-    for ch in char::decode_utf16(units.iter().copied()) {
+    for ch in char::decode_utf16(units) {
         let ch = ch.map_err(|_| ClipboardError::Read)?;
         decoded
             .try_reserve(ch.len_utf8())
@@ -279,8 +281,7 @@ mod tests {
         let units = [0x41u16, 0];
         let memory = allocate(&units).unwrap();
         let read_over_budget = || {
-            // SAFETY: the test owns the allocation for the entire read.
-            let _block = unsafe { Block::lock(*memory, size_of_val(&units) - 1)? };
+            win32::read_owned(&memory, size_of_val(&units) - 1)?;
             unreachable!("the public text block exceeds the read budget");
         };
         assert_eq!(copy_read_text(None, true, read_over_budget), None);

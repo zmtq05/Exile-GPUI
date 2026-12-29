@@ -1,0 +1,4 @@
+timestamp	file	unsafe_count	issues_found	fixes	commit
+2026-12-29T13:23:48Z	crates/platform	338	기준 커밋의 Rust 파일 56개에서 src 288개, 테스트·예제 50개 확인	unsafe 블록과 함수 선언을 각각 집계. 이후 파일별 수는 이 커밋 기준. 재검토 행은 0으로 기록.	689086c292740a6677693af2b94064757828a339
+2026-12-29T13:24:31Z	crates/platform/src/window.rs	52	다른 스레드의 스타일 변경, 취소한 폭 10→123, 좌표 뺄셈 패닉, u32::MAX 너비 허용	스레드·스타일 오류와 크기 확인. WM_NCDESTROY에서 TLS 종료 처리. 배치 직전 취소 확인. window::tests 16건과 overlay-pipeline 2개, 공통 검사 통과	ae0ae604064a2c40d11e35a0a88e46242390286a
+2026-12-29T13:24:31Z	crates/platform/tests/unit/window.rs	7	테스트 5건에서 창을 명시적으로 닫지 않음	TestWindow가 정상·패닉 경로에서 DestroyWindow 호출. 통합 테스트 7건 통과	ae0ae604064a2c40d11e35a0a88e46242390286a

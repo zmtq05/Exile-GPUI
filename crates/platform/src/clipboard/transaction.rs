@@ -4,7 +4,7 @@ use windows::Win32::System::DataExchange::{EmptyClipboard, GetClipboardData};
 use windows::Win32::System::Ole::CF_UNICODETEXT;
 
 use super::snapshot::SavedFormat;
-use super::win32::{Clipboard, ClipboardMemory, allocate, read_current_utf16};
+use super::win32::{Clipboard, ClipboardMemory, allocate};
 use super::{
     ClipboardError, FORMATS, NEXT_WRITE, OUR_SEQUENCE, OUR_WRITE, PROCESS_COOKIE, Restore, Saved,
     is_our_current_write, matches_write_sequence, may_read_current, sequence,
@@ -170,25 +170,21 @@ pub fn restore_if_unchanged(
 ) -> Result<Restore, ClipboardError> {
     let open = Clipboard::open()?;
     restore_when_current(sequence(), seq, || {
-        if !is_current_text(ours)? {
+        if !is_current_text(&open, ours)? {
             return Ok(Restore::Skipped);
         }
         restore_saved(open, saved)
     })
 }
 
-fn is_current_text(ours: &str) -> Result<bool, ClipboardError> {
-    if !may_read_current()? || !is_our_current_write()? {
+fn is_current_text(open: &Clipboard, ours: &str) -> Result<bool, ClipboardError> {
+    if !may_read_current(open)? || !is_our_current_write(open)? {
         return Ok(false);
     }
-    let Some(current) = read_current_utf16()? else {
+    let Some(current) = open.read_current_utf16()? else {
         return Ok(false);
     };
-    let units = current.units();
-    Ok(units[..units.len() - 1]
-        .iter()
-        .copied()
-        .eq(ours.encode_utf16()))
+    Ok(current.units().eq(ours.encode_utf16()))
 }
 
 /// 클립보드를 열고 번호를 비교한 뒤, 같은 열기 구간에서 지원하는 저장 내용을 복원한다.
@@ -264,8 +260,6 @@ impl Board for Clipboard {
 
 #[cfg(test)]
 mod tests {
-    use std::mem::MaybeUninit;
-
     use super::*;
 
     #[test]
@@ -394,12 +388,7 @@ mod tests {
             let SavedFormat::Global { format, bytes } = saved else {
                 panic!("전역 메모리 시험 형식");
             };
-            // SAFETY: 이 보드에 넘기는 시험 픽스처는 모든 바이트를 초기화한다.
-            let bytes = bytes
-                .iter()
-                .map(|byte| unsafe { byte.assume_init() })
-                .collect();
-            self.step(Op::Republish(*format, bytes))
+            self.step(Op::Republish(*format, bytes.clone()))
         }
     }
 
@@ -411,11 +400,11 @@ mod tests {
             formats: vec![
                 SavedFormat::Global {
                     format: 0xc000,
-                    bytes: b"test HTML\0".map(MaybeUninit::new).to_vec(),
+                    bytes: b"test HTML\0".to_vec(),
                 },
                 SavedFormat::Global {
                     format: CF_UNICODETEXT.0.into(),
-                    bytes: [0x41, 0, 0, 0].map(MaybeUninit::new).to_vec(),
+                    bytes: [0x41, 0, 0, 0].to_vec(),
                 },
             ],
         }
