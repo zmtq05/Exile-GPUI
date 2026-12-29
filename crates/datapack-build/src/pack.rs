@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::{BufReader, BufWriter, ErrorKind, Write};
+use std::io::{BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
@@ -252,13 +252,11 @@ fn require_gem_colors(path: &Path) -> anyhow::Result<()> {
 
 fn copy_assets(staging: &Path, output: &Path, game: Game) -> anyhow::Result<String> {
     let incomplete = staging.join(assets::INCOMPLETE_FILE);
-    match fs::symlink_metadata(&incomplete) {
-        Ok(_) => bail!("staging 에셋 생성 미완료: {}", incomplete.display()),
-        Err(error) if error.kind() == ErrorKind::NotFound => {}
-        Err(error) => {
-            return Err(error).with_context(|| format!("{} 확인 실패", incomplete.display()));
-        }
-    }
+    ensure!(
+        metadata_if_present(&incomplete)?.is_none(),
+        "staging 에셋 생성 미완료: {}",
+        incomplete.display()
+    );
     let source_patch_file = staging.join(assets::SOURCE_PATCH_FILE);
     let read_error = || {
         format!(

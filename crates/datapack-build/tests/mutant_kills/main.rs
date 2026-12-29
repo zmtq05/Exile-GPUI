@@ -1,4 +1,5 @@
 mod check;
+mod pack;
 
 use std::fs;
 use std::path::Path;
