@@ -860,11 +860,7 @@ impl Render for AlarmView {
                             selector: String,
                             enabled: bool,
                             on_click: AlarmAction| {
-            let kind = if enabled {
-                ButtonKind::Normal
-            } else {
-                ButtonKind::Disabled
-            };
+            let kind = ButtonKind::Normal.enabled(enabled);
             widgets::button(label, kind, theme, scale)
                 .debug_selector(move || selector)
                 .pressable(

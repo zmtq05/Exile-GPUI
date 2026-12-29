@@ -2,7 +2,7 @@ use super::{
     SessionModel,
     drag_handle::{HitAreas, drag_handle},
     theme::{self, Theme},
-    widgets::{self},
+    widgets,
 };
 use crate::ui::widgets::Pressable as _;
 use crate::{

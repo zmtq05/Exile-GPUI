@@ -544,18 +544,19 @@ impl TextInput {
     }
 
     fn watch_clipboard_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.clipboard_focus.is_none() {
-            let blur = cx.on_blur(&self.focus_handle, window, |input, _, _| {
-                input.invalidate_clipboard_edits();
-            });
-            // Native deactivation can leave the field's GPUI focus handle selected.
-            let activation = cx.observe_window_activation(window, |input, window, _| {
-                if !window.is_window_active() {
-                    input.invalidate_clipboard_edits();
-                }
-            });
-            self.clipboard_focus = Some((blur, activation));
+        if self.clipboard_focus.is_some() {
+            return;
         }
+        let blur = cx.on_blur(&self.focus_handle, window, |input, _, _| {
+            input.invalidate_clipboard_edits();
+        });
+        // Native deactivation can leave the field's GPUI focus handle selected.
+        let activation = cx.observe_window_activation(window, |input, window, _| {
+            if !window.is_window_active() {
+                input.invalidate_clipboard_edits();
+            }
+        });
+        self.clipboard_focus = Some((blur, activation));
     }
 
     fn clipboard_edit_is_current(&self, revision: u64, window: &Window) -> bool {

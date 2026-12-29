@@ -20,7 +20,7 @@ use gpui::{
 use super::{
     SessionModel,
     theme::{self, Theme},
-    widgets::{self},
+    widgets,
 };
 use crate::overlay::{
     OverlayWindow, TransientPlacement, WindowTheme, item_tooltip_rect, open_hidden_overlay_with,

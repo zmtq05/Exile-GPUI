@@ -236,11 +236,7 @@ impl SettingsWindow {
             .map(|sheet| sheet.label())
             .collect::<Vec<_>>()
             .join(" | ");
-        let kind = if enabled {
-            ButtonKind::Normal
-        } else {
-            ButtonKind::Disabled
-        };
+        let kind = ButtonKind::Normal.enabled(enabled);
         let user_sheet_button =
             |label: &'static str, id: &'static str, run: fn(&mut Self, &mut Context<Self>)| {
                 widgets::settings_control(label, kind, theme, scale)
@@ -303,7 +299,7 @@ impl SettingsWindow {
             theme,
             scale,
         );
-        let betrayal = (self.edits.pending.game() == Game::Poe1)
+        let betrayal = (self.game() == Game::Poe1)
             .then(|| self.preset_card(super::PresetKind::Betrayal, [], scale, cx));
         let gap = theme.px(theme::SETTINGS_GAP, scale);
         let mut list = widgets::settings_card().gap(gap);

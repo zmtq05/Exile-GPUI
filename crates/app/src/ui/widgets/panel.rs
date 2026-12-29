@@ -159,7 +159,7 @@ pub(crate) fn stat_value(
                     .text_size(theme.px(TEXT_SUB, scale))
                     .line_height(theme.px(14., scale))
                     .text_color(theme.colors.muted_text)
-                    .child(SharedString::from(u.to_string())),
+                    .child(u.to_string()),
             )
         })
 }

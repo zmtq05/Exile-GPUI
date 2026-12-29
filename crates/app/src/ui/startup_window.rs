@@ -125,8 +125,7 @@ impl StartupWindow {
         // GPUI는 ID가 같은 버튼의 누른 상태를 다음 프레임으로 넘긴다. 화면마다 ID를 바꿔 끊는다.
         let link = matches!(input, StartupInput::OpenFolder | StartupInput::OpenReleases);
         let enabled = !link || !matches!(self.link, LinkState::Opening);
-        let kind = if enabled { kind } else { ButtonKind::Disabled };
-        button(label, kind, cx.global::<Theme>(), scale)
+        button(label, kind.enabled(enabled), cx.global::<Theme>(), scale)
             .debug_selector(move || id.into())
             .pressable((id, self.screen), enabled, {
                 let drawn = self.screen;

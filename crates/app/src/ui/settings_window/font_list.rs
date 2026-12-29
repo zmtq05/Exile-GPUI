@@ -9,10 +9,6 @@ use crate::ui::{
 
 const SAMPLE: &str = "가 Aa";
 
-fn font_family_installed(name: &str) -> bool {
-    exile_platform::fonts::family_installed(name)
-}
-
 impl SettingsWindow {
     fn open_font_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.font_list_open = true;
@@ -91,7 +87,7 @@ impl SettingsWindow {
             .find(|font| font.eq_ignore_ascii_case(name))
         {
             Some(listed) => listed.to_string(),
-            None if font_family_installed(name) => name.to_owned(),
+            None if exile_platform::fonts::family_installed(name) => name.to_owned(),
             None => {
                 self.font_error = true;
                 cx.notify();

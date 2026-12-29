@@ -16,7 +16,7 @@ use super::super::{
 use super::SearchSection;
 use crate::copy::action;
 use crate::omni::CalibrationNeed;
-use crate::ui::theme::{self};
+use crate::ui::theme;
 use crate::ui::widgets::{self, ButtonKind, HintInput, single_line};
 
 /// 펼침 버튼 다음부터 하위 항목의 들여쓰기가 시작된다.

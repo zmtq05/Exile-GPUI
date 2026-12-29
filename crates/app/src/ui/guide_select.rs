@@ -1,8 +1,8 @@
 use crate::ui::widgets::Pressable as _;
 use exile_core::settings::OverlayKind;
 use gpui::{
-    ClickEvent, Context, Div, Entity, EventEmitter, FontWeight, ScrollHandle, Subscription, Window,
-    div, point, prelude::*, px,
+    ClickEvent, Context, Div, Entity, EventEmitter, FontWeight, ScrollHandle, SharedString,
+    Subscription, Window, div, point, prelude::*, px,
 };
 
 use crate::copy::{feature, status};
@@ -272,7 +272,7 @@ fn slot_row(
     let fill = if active { fills.selected } else { fills.hover };
     let base = parent.blend(fill);
     let dim = theme.fg_on(base, theme.colors.muted_text);
-    let faint = |text: &'static str, id: &'static str| {
+    let faint = |text: SharedString, id: &'static str| {
         div()
             .flex_shrink_0()
             .text_size(theme.px(theme::TEXT_SUB, scale))
@@ -295,32 +295,24 @@ fn slot_row(
                 .child(row.title.clone()),
         )
         .when(!row.writable, |line| {
-            line.child(faint("읽기 전용", "read-only"))
+            line.child(faint("읽기 전용".into(), "read-only"))
         })
         .when(!row.has_pob && row.has_raw_pob, |line| {
-            line.child(faint("PoB 읽기 오류", "pob-error"))
+            line.child(faint("PoB 읽기 오류".into(), "pob-error"))
         })
         .when(row.writable && !row.has_pob && !row.has_raw_pob, |line| {
-            line.child(faint(NO_POB, "no-pob"))
+            line.child(faint(NO_POB.into(), "no-pob"))
         })
         .child(div().flex_1())
         .when(active, |line| {
             line.child(
-                faint("활성 슬롯", "active")
+                faint("활성 슬롯".into(), "active")
                     .text_color(theme.fg_on(base, theme.colors.accent_text))
                     .font_weight(FontWeight::BOLD),
             )
         })
         .when_some(row.league, |line, league| {
-            line.child(
-                div()
-                    .flex_shrink_0()
-                    .text_size(theme.px(theme::TEXT_SUB, scale))
-                    .font_weight(FontWeight::NORMAL)
-                    .text_color(dim)
-                    .debug_selector(move || format!("guide-slot-{number}-league"))
-                    .child(league),
-            )
+            line.child(faint(league.into(), "league"))
         });
     let no_character = row.writable && row.character.is_none();
     // A slot without a PoB is titled by its character, so the name is not repeated.
@@ -345,7 +337,7 @@ fn slot_row(
             )
         })
         .when(no_character, |line| {
-            line.child(faint(status::NO_CHARACTER, "no-character"))
+            line.child(faint(status::NO_CHARACTER.into(), "no-character"))
         })
         .when_some(level, |line, level| {
             line.child(

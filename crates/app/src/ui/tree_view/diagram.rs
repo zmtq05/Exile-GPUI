@@ -89,26 +89,27 @@ impl Diagram {
                     continue;
                 };
                 let (x, y) = position.point;
-                if x.is_finite() && y.is_finite() {
-                    if node.kind == NodeKind::ClassStart && class_start.is_none() {
-                        class_start = Some((x, y));
-                    }
-                    let changed = changed.is_some_and(|ids| ids.contains(&id));
-                    changed_count += usize::from(changed);
-                    visible.insert(id, (position, color));
-                    if node.kind == NodeKind::Mastery
-                        && let Some(ordinal) = sets.mastery_ordinals.get(&id)
-                    {
-                        mastery_labels.push(((x, y), ordinal.to_string().into()));
-                    }
-                    nodes.push(DrawNode {
-                        x,
-                        y,
-                        radius: node.kind.radius(),
-                        color,
-                        changed,
-                    });
+                if !x.is_finite() || !y.is_finite() {
+                    continue;
                 }
+                if node.kind == NodeKind::ClassStart && class_start.is_none() {
+                    class_start = Some((x, y));
+                }
+                let changed = changed.is_some_and(|ids| ids.contains(&id));
+                changed_count += usize::from(changed);
+                visible.insert(id, (position, color));
+                if node.kind == NodeKind::Mastery
+                    && let Some(ordinal) = sets.mastery_ordinals.get(&id)
+                {
+                    mastery_labels.push(((x, y), ordinal.to_string().into()));
+                }
+                nodes.push(DrawNode {
+                    x,
+                    y,
+                    radius: node.kind.radius(),
+                    color,
+                    changed,
+                });
             }
         }
         let mut edges = Vec::new();

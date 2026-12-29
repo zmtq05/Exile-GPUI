@@ -22,7 +22,7 @@ use super::theme::{self, Theme};
 use crate::overlay::{
     OverlayWindow, WindowTheme, open_hidden_overlay, place_overlay_and_measure, try_initial_show,
 };
-use crate::ui::widgets::{self};
+use crate::ui::widgets;
 
 const ICON_SIZE: u32 = 32;
 /// Poelab 버튼 안 브라우저 아이콘의 크기(물리 픽셀).

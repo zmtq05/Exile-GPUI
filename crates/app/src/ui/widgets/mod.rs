@@ -41,7 +41,6 @@ mod typed_search;
 pub use controls::*;
 pub use hold_confirm::*;
 pub use interaction::Pressable;
-pub(crate) use interaction::is_press;
 pub use panel::*;
 
 pub(crate) use clipboard::*;

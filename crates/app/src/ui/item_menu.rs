@@ -516,7 +516,7 @@ impl Render for ItemMenuWindow {
                             Some(name) => {
                                 row.child(div().debug_selector(move || name.into()).child(name))
                             }
-                            None => row.child(SharedString::from(single_line(label))),
+                            None => row.child(single_line(label)),
                         }),
                 )
                 .when(self.browser_icons, |row| {

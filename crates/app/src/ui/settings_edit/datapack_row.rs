@@ -13,7 +13,7 @@ use crate::{
     session::NoticeLevel,
     ui::{
         theme::{self, Theme},
-        widgets::{self},
+        widgets,
     },
 };
 

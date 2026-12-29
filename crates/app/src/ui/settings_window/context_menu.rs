@@ -193,25 +193,26 @@ impl SettingsWindow {
     }
 
     pub(super) fn slot_menu_session_changed(&mut self, cx: &mut Context<Self>) {
-        if let Some(ContextMenu {
+        let Some(ContextMenu {
             target:
                 MenuTarget::Slot { generation, .. } | MenuTarget::SeenCharacters { generation, .. },
             ..
         }) = self.context_menu
-        {
-            if self.session.read(cx).session.view_generation() != generation {
-                self.close_menu(cx);
-                return;
-            }
-            if self
-                .menu_hold
-                .target()
-                .is_some_and(|target| !target.is_current(self, cx))
-            {
-                self.menu_hold.clear();
-            }
-            cx.notify();
+        else {
+            return;
+        };
+        if self.session.read(cx).session.view_generation() != generation {
+            self.close_menu(cx);
+            return;
         }
+        if self
+            .menu_hold
+            .target()
+            .is_some_and(|target| !target.is_current(self, cx))
+        {
+            self.menu_hold.clear();
+        }
+        cx.notify();
     }
 
     pub(super) fn open_menu(

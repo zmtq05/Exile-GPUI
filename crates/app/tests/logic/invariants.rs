@@ -501,11 +501,6 @@ fn disallowed_methods_exemptions_are_strictly_allowlisted() {
     found.sort();
     let expected = vec![
         ("crates/app/src/overlay.rs".to_string(), 1),
-        // on_click: 터치를 동작마다 다르게 받는다
-        (
-            "crates/app/src/ui/settings_edit/search/render.rs".to_string(),
-            1,
-        ),
         // on_click: `Pressable`과 커서 없는 모달 배경 막
         ("crates/app/src/ui/widgets/interaction.rs".to_string(), 1),
         ("crates/app/src/ui/widgets/modal.rs".to_string(), 1),

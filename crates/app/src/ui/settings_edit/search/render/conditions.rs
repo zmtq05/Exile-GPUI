@@ -10,7 +10,7 @@ use super::super::{
 };
 use super::SearchSection;
 use crate::copy::action;
-use crate::ui::theme::{self};
+use crate::ui::theme;
 use crate::ui::widgets::{self, ButtonKind};
 
 const LABEL_WIDTH: f32 = 56.;

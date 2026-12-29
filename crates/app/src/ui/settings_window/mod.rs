@@ -1172,7 +1172,7 @@ impl SettingsWindow {
         cx: &mut Context<Self>,
     ) -> Self {
         self.documents_dir = documents_dir;
-        self._game_ini_read = Self::read_game_ini(documents_dir, self.edits.pending.game(), cx);
+        self._game_ini_read = Self::read_game_ini(documents_dir, self.game(), cx);
         self
     }
 
