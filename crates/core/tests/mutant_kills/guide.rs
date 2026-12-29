@@ -3,7 +3,8 @@ use std::{fs, path::Path};
 use exile_core::{
     DiagnosticKind,
     guide::{
-        Bandit, Conditions,
+        Bandit, Conditions, Icon, TemplateError, parse_template, render_spans,
+        schema::hint_pack_path,
         sources::{SourceDirs, load_guide},
     },
 };
@@ -65,4 +66,50 @@ fn toggling_optional_steps_preserves_progress_unless_the_route_also_changes() {
     ] {
         assert!(next.requires_progress_reset(previous), "{next:?}");
     }
+}
+
+#[test]
+fn vocatives_follow_the_localized_name_regardless_of_the_template_spelling() {
+    let refs = [
+        ("npc".into(), "npc:Metadata/NPC/Act1/Nessa".into()),
+        (
+            "boss".into(),
+            "monster:Metadata/Monsters/ZombieBoss/ZombieBossHillockNormal".into(),
+        ),
+    ]
+    .into();
+    let pieces = parse_template("{npc:아}! {boss:야}!").unwrap();
+    let line: String = render_spans(&pieces, &refs, &mini_pack())
+        .into_iter()
+        .map(|span| span.text)
+        .collect();
+    assert_eq!(line, "네사야! 힐록아!");
+}
+
+#[test]
+fn nested_placeholder_reports_the_first_unclosed_brace_after_korean_text() {
+    assert_eq!(
+        parse_template("도착 {area{npc}"),
+        Err(TemplateError::Unclosed {
+            at: "도착 ".len()
+        })
+    );
+}
+
+#[test]
+fn hint_images_need_a_nonblank_file_stem() {
+    for invalid in ["", "   ", ".", ".."] {
+        assert_eq!(hint_pack_path(invalid), None, "{invalid:?}");
+    }
+    assert_eq!(
+        hint_pack_path("갈림길").as_deref(),
+        Some(Path::new("hints/갈림길.jpg"))
+    );
+}
+
+#[test]
+fn logout_shares_the_town_icon_and_directions_use_numbered_assets() {
+    assert_eq!(Icon::Logout.pack_path(), "icons/town.png");
+    assert_eq!(Icon::Town.pack_path(), Icon::Logout.pack_path());
+    assert_eq!(Icon::Dir3.pack_path(), "icons/dir_3.png");
 }
