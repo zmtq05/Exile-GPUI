@@ -56,6 +56,27 @@ function ddsSize(patch: string, path: string, bytes: Uint8Array): { width: numbe
   return { width, height };
 }
 
+// 16.0.1은 목록 전체를 객체로 만든다. UTF-16 줄 경계로 나누고 요청한 스프라이트만 변환한다.
+function* requestedSprites(bytes: Uint8Array, wanted: ReadonlySet<string>) {
+  const decoder = new TextDecoder("utf-16le", { fatal: true });
+  const row = /"([^"\r\n]+)" "[^"\r\n]+" \d+ \d+ \d+ \d+(?:\r?\n|$)/y;
+  let line = 1;
+  for (let start = 0; start < bytes.length;) {
+    let end = start + 256 * 1024;
+    while (end < bytes.length && (bytes[end - 2] !== 10 || bytes[end - 1] !== 0)) end += 2;
+    const text = decoder.decode(bytes.subarray(start, end), { stream: end < bytes.length });
+    row.lastIndex = 0;
+    while (row.lastIndex < text.length) {
+      const match = row.exec(text);
+      if (!match) throw new Error(line + "행의 스프라이트 형식이 잘못됐다.");
+      if (wanted.has(match[1])) yield* parseSpriteIndex(match[0]);
+      line++;
+    }
+    start = end;
+  }
+  if (line === 1) throw new Error("빈 스프라이트 목록");
+}
+
 export async function collectIconAssets(patch: string, spec: Icons, readGameFile: ReadGameFile): Promise<{
   manifest: { patch: string; icons: ManifestIcon[] };
   sheets: Map<string, Uint8Array>;
@@ -90,11 +111,9 @@ export async function collectIconAssets(patch: string, spec: Icons, readGameFile
       if (!sprites) {
         const bytes = await requireGameFile(patch, SPRITE_INDEX_PATH, readGameFile);
         try {
-          const text = new TextDecoder("utf-16le", { fatal: true }).decode(bytes);
           const wanted = new Set(Object.values(spec).flatMap(item => item.sprite ? [SPRITE_NAME_PREFIX + item.sprite] : []));
           sprites = new Map();
-          for (const image of parseSpriteIndex(text)) {
-            if (!wanted.has(image.name)) continue;
+          for (const image of requestedSprites(bytes, wanted)) {
             const old = sprites.get(image.name);
             if (old && (old.spritePath !== image.spritePath || old.top !== image.top || old.left !== image.left
               || old.width !== image.width || old.height !== image.height)) {

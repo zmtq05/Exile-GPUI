@@ -219,12 +219,45 @@ test("broken sprite rows, partial UTF-16 and unsafe sheet paths fail even for op
   const spec = { portal: { sprite: "A", optional: true } };
   const line = spriteIndex("A").toString("utf16le");
   const invalid = [
-    spriteIndex("A").subarray(0, -1), Buffer.from("broken", "utf16le"),
+    Buffer.alloc(0), Buffer.from("\ufeff", "utf16le"), spriteIndex("A").subarray(0, -1), Buffer.from("broken", "utf16le"),
     ...["-1", "NaN", "31", "32", "0.5"].map(x => Buffer.from(line.replace("17", x), "utf16le")),
     ...["..\\a.dds", "Art/../a.dds", "/a.dds"].map(name => Buffer.from(line.replace(sheetPath, name), "utf16le")),
   ];
   for (const bytes of invalid) {
     await assert.rejects(collectIconAssets(patch, spec, async name => name === indexPath ? bytes : sheet), /3\.99\.1/);
+  }
+});
+
+test("a sprite name can straddle 256 KiB, followed by a final row without a newline", async t => {
+  const filler = spriteIndex("Unused").toString("utf16le").replace("\n", "\r\n");
+  const split = 256 * 1024 / 2;
+  const padding = split - 1 - "\ufeff".length - '"Art/2DArt/UIImages/'.length;
+  const prefix = "\ufeff" + filler.repeat(Math.floor(padding / filler.length));
+  const name = "x".repeat(padding % filler.length) + "🗺한글";
+  const text = prefix + spriteIndex(name).toString("utf16le").replace("\n", "\r\n")
+    + spriteIndex("Last").toString("utf16le").trimEnd();
+  assert.equal(text.codePointAt(split - 1), "🗺".codePointAt(0));
+  const bytes = Buffer.from(text, "utf16le");
+  const files = readFiles({ [indexPath]: bytes, [sheetPath]: sheet });
+  const decode = t.mock.method(TextDecoder.prototype, "decode");
+  const { manifest, sheets } = await collectIconAssets(patch, { first: { sprite: name }, last: { sprite: "Last" } }, files);
+  assert.deepEqual(manifest.icons.map(icon => icon.kind), ["first", "last"]);
+  assert.equal(sheets.size, 1);
+  assert.ok(decode.mock.calls.length > 1);
+  for (const tail of [Buffer.of(0x41), Buffer.of(0, 0xd8)]) {
+    const bad = readFiles({ [indexPath]: Buffer.concat([bytes, tail]), [sheetPath]: sheet });
+    await assert.rejects(collectIconAssets(patch, { first: { sprite: name } }, bad), /UIImages1\.txt/);
+  }
+});
+
+test("a missing or nondecimal coordinate is rejected even after a complete requested row", async () => {
+  for (const field of ["\t", "0x11", "17e0", "17."]) {
+    const broken = spriteIndex("B").toString("utf16le").replace(" 17 ", ` ${field} `);
+    const bytes = Buffer.concat([spriteIndex("A"), Buffer.from(broken, "utf16le")]);
+    const files = readFiles({ [indexPath]: bytes, [sheetPath]: sheet });
+    for (const sprite of ["A", "B"]) {
+      await assert.rejects(collectIconAssets(patch, { item: { sprite, optional: true } }, files), /UIImages1\.txt.*2행/);
+    }
   }
 });
 
