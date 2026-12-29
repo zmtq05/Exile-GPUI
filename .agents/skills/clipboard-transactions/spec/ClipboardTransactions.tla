@@ -86,7 +86,7 @@ Steps == <<[k |-> "Ctrl", up |-> FALSE], [k |-> "Key", up |-> FALSE],
 
 -----------------------------------------------------------------------------
 Public == scen \in {"field", "pob"}
-NoReport == [kind |-> "none", reason |-> "none", warning |-> FALSE]
+NoReport == [kind |-> "none", reason |-> "none", warning |-> FALSE, lockBusy |-> FALSE]
 Init ==
     /\ scen \in Scenarios
     /\ phase = "idle"
@@ -198,10 +198,10 @@ QueueWrite ==
 -----------------------------------------------------------------------------
 (* Shared start: publish()/perform_copy() up to save_with_sequence *)
 
-Report(o, reason, warning) ==
+Report(o, reason, warning, lockBusy) ==
     /\ phase' = "done"
-    /\ outcome' = [kind |-> o, reason |-> reason, warning |-> warning]
-Finish(o) == Report(o, "none", FALSE)
+    /\ outcome' = [kind |-> o, reason |-> reason, warning |-> warning, lockBusy |-> lockBusy]
+Finish(o) == Report(o, "none", FALSE, FALSE)
 
 \* process samples cancel after publish returns. A loss already reported by Failed
 \* needs a separate PostSendWarning only when cancellation masks that failure.
@@ -212,7 +212,7 @@ PublishError(lost) ==
 ClassifyPublish ==
     /\ phase = "publishError"
     /\ Report(IF cancel THEN "Cancelled" ELSE "Failed", outcome.reason,
-              cancel /\ outcome.reason = "lost")
+              cancel /\ outcome.reason = "lost", FALSE)
     /\ UNCHANGED <<scen, fg, cancel, clipVars, sendVars, txVars, wVars, tiVars>>
 
 CancelOutcome == IF scen = "paste" THEN "Cancelled" ELSE "CopyCancelled"
@@ -389,12 +389,14 @@ Prepared(failed) ==
         second == Attempt(first, 2, failed)
     IN Attempt(second, 3, failed)
 
-RestoreReport(error) ==
+RestoreOutcome(error, lockBusy) ==
     LET results == IF scen = "paste" THEN {PasteResult}
                    ELSE {CopyResult(o) : o \in {"Copied", "CopyFailed"}}
         interrupted == scen = "paste" /\ keyDowns > 0 /\ sendRun # "Done"
     IN \E result \in results :
-        Report(result, IF error THEN "restore" ELSE "sent", error \/ interrupted)
+        Report(result, IF error THEN "restore" ELSE "sent", error \/ interrupted, lockBusy)
+
+RestoreReport(error) == RestoreOutcome(error, FALSE)
 
 RestoreSaved ==
     /\ clipId' = 0 /\ seq' = seq + 1 /\ OurWriteGhost
@@ -409,7 +411,7 @@ NotRestored == UNCHANGED clipVars /\ UNCHANGED wFresh
 
 PasteRestore ==
     /\ scen = "paste" /\ phase = "restoring"
-    /\ \/ NotRestored /\ RestoreReport(TRUE)
+    /\ \/ NotRestored /\ RestoreOutcome(TRUE, TRUE)
        \/ PasteRestoreGuard /\ RestoreSaved
        \/ ~PasteRestoreGuard /\ NotRestored /\ RestoreReport(FALSE)
     /\ UNCHANGED <<wPhase, wSeq, wLeft, wSnapFresh>>
@@ -466,7 +468,7 @@ CopyRead ==
 
 CopyRestore ==
     /\ scen = "copy" /\ phase = "restoring"
-    /\ \/ NotRestored /\ RestoreReport(TRUE)   \* lock busy: warned, not restored
+    /\ \/ NotRestored /\ RestoreOutcome(TRUE, TRUE)   \* lock busy: warned, not restored
        \/ seq = pubSeq /\ RestoreSaved
        \/ seq # pubSeq /\ NotRestored /\ RestoreReport(FALSE)   \* Restore::Skipped
     /\ UNCHANGED <<wPhase, wSeq, wLeft, wSnapFresh>>
@@ -697,7 +699,7 @@ Spec == Init /\ [][Next]_vars
 TypeOK ==
     /\ scen \in {"paste", "copy", "text", "field", "pob", "rune"}
     /\ ctrlCount \in 0..1
-    /\ outcome.warning \in BOOLEAN
+    /\ outcome.warning \in BOOLEAN /\ outcome.lockBusy \in BOOLEAN
     /\ clip \in Contents /\ snap \in Contents
     /\ clipKind \in {"owned", "ownerless", "ownerlessItem", "restorer"}
     /\ wPhase \in {"none", "clicked", "queued", "saved", "done"}
@@ -757,6 +759,8 @@ WarningPreserved ==
     /\ (phase = "done" /\ outcome.reason \in {"lost","safe"}) =>
         /\ outcome.kind = (IF cancel THEN "Cancelled" ELSE "Failed")
         /\ outcome.warning = (cancel /\ outcome.reason = "lost")
+    /\ (phase = "done" /\ (clip = "partial" \/ outcome.lockBusy)) =>
+        (outcome.reason = "restore" /\ outcome.warning)
     /\ outcome.reason = "restore" => outcome.warning
     /\ outcome.reason = "sent" =>
         outcome.warning = (scen = "paste" /\ keyDowns > 0 /\ sendRun # "Done")

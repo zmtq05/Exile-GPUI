@@ -86,6 +86,7 @@ app = [
     "ui/settings_edit/state", "ui/settings_edit/rows", "ui/settings_edit/chat_macro_rows",
     "ui/settings_edit/search/mod", "ui/settings_edit/search/actions", "ui/settings_edit/search/render",
     "app/settings_door", "app/coordinator/lifecycle", "app/coordinator/attachment",
+    "app/coordinator/settings_apply",
     "app/coordinator/menu/commands", "ui/pending_settings", "ui/settings_window/map_notes",
     "ui/settings_window/messages", "ui/settings_window/page_hold", "ui/widgets/hold_confirm",
     "ui/settings_window/qol", "ui/settings_window/timer_list", "ui/character_settings",

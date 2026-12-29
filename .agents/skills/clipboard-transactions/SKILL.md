@@ -40,7 +40,7 @@ java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -config ClipboardTransaction
 | `NeverClobberExternalClipboard` | 임시 게시·롤백·복원이 저장 후 들어온 쓰기를 덮지 않는다. 독립 쓰기와 일반 복사는 요청 뒤 바뀐 다른 사람의 복사를 덮지 않는다. |
 | `PublicCopySafe` | PoB는 다시 저장할 수 있는 공개 텍스트다. 번호 0으로 게시하지 않는다. `Written(None)`도 성공이지만 확인하지 못한 번호를 다음 요청이 따라가면 안 된다. `Skipped`는 성공이 아니다. |
 | `AllFormatsAttempted` | 초기 상태에서 `Prepared` 정의를 검사한다. 실패 조합 8가지에서 세 형식을 모두 시도하고 하나라도 실패한 경우에만 오류를 남기는지 확인한다. 실제 복원 루프는 Rust 테스트 `restore_attempts_every_prepared_format_after_a_publish_failure`가 확인한다. |
-| `WarningPreserved` | 게시 실패로 원본을 잃었을 때 취소가 실패 메시지를 가리면 `PostSendWarning`을 보낸다. 취소되지 않은 게시 실패는 `Failed`로 알린다. 복원 오류는 결과와 별도로 알린다. V 전달 뒤 후속 입력이 중단돼도 경고한다. |
+| `WarningPreserved` | 게시 실패로 원본을 잃었을 때 취소가 실패 메시지를 가리면 `PostSendWarning`을 보낸다. 취소되지 않은 게시 실패는 `Failed`로 알린다. 부분 복원과 복원 잠금 실패(`lockBusy`)는 모두 `restore`로 분류하고 경고한다. V 전달 뒤 후속 입력이 중단돼도 경고한다. |
 | `NoDuplicatePasteAfterDelivery` | V 또는 C는 요청당 최대 한 번 전달한다. V를 전달했다면 뒤늦게 취소해도 `Done`이다. 재시도로 같은 글이 두 번 들어가지 않는다. |
 | `CancelledCopyReportsCancelled` | 게임 복사 결과를 분류할 때 취소됐다면 `CopyCancelled`다. 취소한 아이템 메뉴나 복사 오류가 뜨지 않는다. |
 | `NoStuckSyntheticKeys` | 송신이 끝나면 이 실행이 누른 키가 남지 않는다. |
@@ -82,6 +82,7 @@ java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -config ClipboardTransaction
 | 번호 0 허용(4), 미확인 게시를 실패로 처리(5), 미확인 번호 기록(5) | `PublicCopySafe` |
 | 입력란 쓰기 두 번째 연결 누락(9), 직전 PoB 쓰기 무시(6), PoB를 비공개로 저장(기본 3) | `PublicCopySafe` |
 | 앞 형식 실패 시 세 번째 게시 생략 | `AllFormatsAttempted` 초기 상태에서 실패 |
+| 부분 복원을 성공으로 분류(기본·Flow 각각 8), 복원 잠금 실패를 성공으로 분류(기본 붙여넣기 8, 복사 12) | `WarningPreserved` (TLC 종료 코드 12) |
 | 취소된 게시 손실 경고 제거(5), 복원 오류 경고 제거(8) | `WarningPreserved` |
 | Ctrl 선등록 제거(5), 정리 시 카운터 감소 누락(7), 룬 해제 실패 때 소유권 해제(4) | `ModifierOwnership` |
 | 제출을 기다리지 않고 다음 읽기 시작(4), 제출 전 번호 재사용(5), 번호 미확인 시 잘라내기 생략(4), 편집 번호 비교 제거(5) | `NoStaleClipboardEdit` |

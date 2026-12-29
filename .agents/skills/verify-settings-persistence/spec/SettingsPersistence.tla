@@ -117,7 +117,7 @@ LifecycleInit ==
      lateLive |-> FALSE, lostDraft |-> FALSE,
      staleClosed |-> FALSE, stalePreserved |-> FALSE,
      unexpectedClose |-> FALSE, falseWarning |-> FALSE, restartDuringQuit |-> FALSE,
-     externalRestart |-> FALSE, gameSwitch |-> FALSE, warnedWhileApplying |-> FALSE]
+     autoExit |-> FALSE, externalRestart |-> FALSE, gameSwitch |-> FALSE, warnedWhileApplying |-> FALSE]
 
 LifecycleTypeOK ==
     /\ life.phase \in {"off", "running", "draining", "done"}
@@ -152,6 +152,7 @@ LifecycleTypeOK ==
     /\ life.unexpectedClose \in BOOLEAN
     /\ life.falseWarning \in BOOLEAN
     /\ life.restartDuringQuit \in BOOLEAN
+    /\ life.autoExit \in BOOLEAN
     /\ life.externalRestart \in BOOLEAN
     /\ life.gameSwitch \in BOOLEAN
     /\ life.warnedWhileApplying \in BOOLEAN
@@ -560,11 +561,16 @@ QuitAndCloseSettings ==
     /\ life.id = 0 \/ ~CloseBlocked
     /\ life' = [Draining EXCEPT !.edit = "clean"]
 
+AutomaticExitProperty ==
+    [][ (life.phase = "running" /\ life'.phase = "draining" /\ life'.autoExit) =>
+        (life.id = 0 /\ life.note = "saved" /\ life.live = "idle" /\
+         life.search = "none" /\ ~SearchFailed /\ life.apply \in {"idle", "restartFailed"}) ]_vars
+
 AutomaticExit ==
     /\ Running
     /\ \E e \in {"AutoClose", "AutoRestart"}:
         /\ ~AutomaticBlocked(e)
-        /\ life' = [Draining EXCEPT !.externalRestart = (e = "AutoRestart")]
+        /\ life' = [Draining EXCEPT !.autoExit = TRUE, !.externalRestart = (e = "AutoRestart")]
 
 ExternalRestart ==
     /\ Running
