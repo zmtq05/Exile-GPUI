@@ -1,4 +1,6 @@
-from io import BytesIO
+from contextlib import redirect_stderr
+from http.client import IncompleteRead
+from io import BytesIO, StringIO
 import json
 from pathlib import Path
 import re
@@ -9,7 +11,7 @@ from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 
 from build_mirror import (
-    FETCH_TYPES, build_game, check_groups, check_overview, main, valid_timestamp,
+    FETCH_TYPES, MIRROR_SIZE_LIMIT, build_game, check_groups, check_overview, main, read_limited, valid_timestamp,
 )
 
 
@@ -143,10 +145,116 @@ class MirrorTests(unittest.TestCase):
             path = Path(temp) / "poe1.json"
             main()
             self.assertEqual(path.stat().st_size, limit - 1)
+            self.assertEqual(json.loads(path.read_bytes())["index_state"], mirror["index_state"])
             mirror["index_state"] += " "
             with self.assertRaisesRegex(ValueError, "16 MiB"):
                 main()
             self.assertEqual(path.stat().st_size, limit - 1)
+            self.assertEqual(list(Path(temp).iterdir()), [path])
+
+    def test_cli_rejects_nonfinite_timeout_before_io(self):
+        for value in ["nan", "inf", "0", "-2"]:
+            with (
+                self.subTest(value=value), TemporaryDirectory() as temp,
+                patch("sys.argv", ["mirror", "--timeout", value, "--out-dir", temp]),
+                patch("build_mirror.urlopen", side_effect=AssertionError("unexpected download")),
+                redirect_stderr(StringIO()), self.assertRaises(SystemExit) as error,
+            ):
+                main()
+            self.assertEqual(error.exception.code, 2)
+
+    def test_sync_or_replace_failure_preserves_published_file_and_leaves_no_temps(self):
+        for method in ["os.fsync", "pathlib.Path.replace"]:
+            with (
+                self.subTest(method=method), TemporaryDirectory() as temp,
+                patch("sys.argv", ["mirror", "--game", "poe1", "--out-dir", temp]),
+                patch("build_mirror.build_game", return_value=build_game("poe1", fetch)),
+                patch(method, side_effect=OSError("write interrupted")),
+            ):
+                path = Path(temp) / "poe1.json"
+                path.write_bytes(b"previous")
+                with self.assertRaisesRegex(OSError, "interrupted"):
+                    main()
+                self.assertEqual(path.read_bytes(), b"previous")
+                self.assertEqual(list(Path(temp).iterdir()), [path])
+
+    def test_incomplete_http_reads_recover_only_the_failed_entry(self):
+        prior = build_game("poe1", fetch)
+
+        def partial(url):
+            if url.endswith("type=Oil"):
+                raise IncompleteRead(b"partial", 10)
+            if url.endswith("/index-state"):
+                return INDEX
+            return BODY.replace(":2", ":3")
+
+        result = build_game("poe1", partial, previous=prior)
+        self.assertEqual(result["leagues"]["A & B"]["Oil"], prior["leagues"]["A & B"]["Oil"])
+        self.assertIn(":3", result["leagues"]["A & B"]["Currency"]["body"])
+
+    def test_cli_caps_downloads_and_rejects_partial_http_with_valid_json_prefix(self):
+        bounds = []
+
+        class Response(BytesIO):
+            status = 200
+
+            def read(self, size=-1):
+                bounds.append(size)
+                return super().read(size)
+
+        def open_url(request, timeout):
+            self.assertEqual(timeout, 4.5)
+            url = request.full_url
+            response = Response(fetch(url).encode())
+            if url.endswith("type=Oil"):
+                response.status = 206
+            if url.endswith("type=Essence"):
+                response.headers = {"Content-Length": str(len(BODY) + 1)}
+            if url.endswith("type=Fossil"):
+                response.headers = {"Content-Length": str(MIRROR_SIZE_LIMIT)}
+            return response
+
+        with (
+            TemporaryDirectory() as temp, patch("build_mirror.urlopen", side_effect=open_url),
+            patch("sys.argv", ["mirror", "--game", "poe1", "--timeout", "4.5", "--out-dir", temp]),
+        ):
+            main()
+            result = json.loads((Path(temp) / "poe1.json").read_bytes())
+            self.assertTrue(bounds)
+            self.assertTrue(all(0 < size <= MIRROR_SIZE_LIMIT for size in bounds))
+            self.assertEqual(set(result["leagues"]["A & B"]), set(FETCH_TYPES["poe1"]) - {"Oil", "Essence", "Fossil"})
+
+    def test_oversized_unannounced_input_is_not_read_to_eof(self):
+        with patch("build_mirror.MIRROR_SIZE_LIMIT", 32):
+            stream = BytesIO(b"x" * 1000)
+            with self.assertRaises(ValueError):
+                read_limited(stream, "response")
+            self.assertEqual(stream.tell(), 32)
+            self.assertEqual(read_limited(BytesIO(b"a" * 31), "response", 31), "a" * 31)
+
+    def test_aggregate_input_budget_stops_requests_before_serialization(self):
+        requests = []
+
+        def count(url):
+            requests.append(url)
+            return fetch(url)
+
+        with patch("build_mirror.MIRROR_SIZE_LIMIT", len(INDEX) + 2 * len(BODY)):
+            with self.assertRaisesRegex(ValueError, "미러 파일"):
+                build_game("poe1", count)
+        self.assertEqual(len(requests), 3)
+
+    def test_corrupt_previous_file_does_not_prevent_a_fresh_snapshot(self):
+        for invalid in [b"{", b"\xff", b"[" * 2000 + b"]" * 2000]:
+            with (
+                self.subTest(prefix=invalid[:8]), TemporaryDirectory() as temp,
+                patch("build_mirror.urlopen", side_effect=lambda req, timeout: BytesIO(fetch(req.full_url).encode())),
+                patch("sys.argv", ["mirror", "--game", "poe1", "--out-dir", temp, "--previous", temp]),
+            ):
+                path = Path(temp) / "poe1.json"
+                path.write_bytes(invalid)
+                main()
+                self.assertEqual(json.loads(path.read_bytes())["index_state"], INDEX)
 
     def test_cli_refreshes_one_game_from_previous_files(self):
         def offline(request, timeout):

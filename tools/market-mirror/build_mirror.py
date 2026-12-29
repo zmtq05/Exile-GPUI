@@ -1,10 +1,13 @@
 """poe.ninja의 리그와 시세 원문을 게임별 JSON으로 모은다."""
 
 import argparse
+from http.client import HTTPException
 import json
 import math
+import os
 from pathlib import Path
 import re
+from tempfile import NamedTemporaryFile
 import time
 from typing import Callable
 from urllib.parse import urlencode
@@ -145,7 +148,7 @@ def build_game(game: str, fetcher: Callable[[str], str], *, previous=None, max_l
         index = fetcher(f"{base}/data/index-state")
         names = league_names(index)
         index_fetched_at = int(time.time())
-    except (OSError, ValueError, KeyError, TypeError) as error:
+    except (OSError, HTTPException, ValueError, KeyError, TypeError) as error:
         print(f"{game} index-state: {error}")
         index = previous.get("index_state")
         try:
@@ -157,6 +160,9 @@ def build_game(game: str, fetcher: Callable[[str], str], *, previous=None, max_l
             return None
 
     leagues = {}
+    # 응답 원문만으로도 한도를 넘으면 나머지 종류를 받기 전에 멈춘다.
+    raw_bytes = len(index.encode("utf-8"))
+    check_size(game, raw_bytes)
     for name in names[:max_leagues]:
         old = previous.get("leagues", {}).get(name, {})
         entries = {}
@@ -166,7 +172,7 @@ def build_game(game: str, fetcher: Callable[[str], str], *, previous=None, max_l
                 body = fetcher(f"{base}/economy/exchange/current/overview?{query}")
                 check_overview(body)
                 entries[kind] = {"fetched_at": int(time.time()), "body": body}
-            except (OSError, ValueError, KeyError, TypeError) as error:
+            except (OSError, HTTPException, ValueError, KeyError, TypeError) as error:
                 print(f"{game} {name} {kind}: {error}")
                 entry = old.get(kind) if isinstance(old, dict) else None
                 if not isinstance(entry, dict) or not valid_timestamp(entry.get("fetched_at")):
@@ -176,6 +182,8 @@ def build_game(game: str, fetcher: Callable[[str], str], *, previous=None, max_l
                 except ValueError:
                     continue
                 entries[kind] = {"body": entry["body"], "fetched_at": entry["fetched_at"]}
+            raw_bytes += len(entries[kind]["body"].encode("utf-8"))
+            check_size(game, raw_bytes)
         if entries:
             leagues[name] = entries
 
@@ -190,6 +198,35 @@ def build_game(game: str, fetcher: Callable[[str], str], *, previous=None, max_l
     }
 
 
+def read_limited(source, label: str, expected: int | None = None) -> str:
+    if expected is not None:
+        check_size(label, expected)
+    data = source.read(MIRROR_SIZE_LIMIT)
+    check_size(label, len(data))
+    if expected is not None and len(data) != expected:
+        raise ValueError(f"{label}: 응답 길이가 Content-Length와 다릅니다")
+    return data.decode("utf-8")
+
+
+def write_mirror(path: Path, mirror: dict) -> None:
+    encoder = json.JSONEncoder(ensure_ascii=False, allow_nan=False)
+    output = NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.", delete=False)
+    temp = Path(output.name)
+    try:
+        with output:
+            size = 0
+            for part in encoder.iterencode(mirror):
+                chunk = part.encode("utf-8")
+                size += len(chunk)
+                check_size(path.stem, size)
+                output.write(chunk)
+            output.flush()
+            os.fsync(output.fileno())
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--game", choices=["all", *FETCH_TYPES], default="all")
@@ -198,13 +235,17 @@ def main():
     parser.add_argument("--max-leagues", type=int, default=4)
     parser.add_argument("--timeout", type=float, default=15)
     args = parser.parse_args()
-    if args.max_leagues < 1 or args.timeout <= 0:
+    if args.max_leagues < 1 or not math.isfinite(args.timeout) or args.timeout <= 0:
         parser.error("--max-leagues와 --timeout은 양수여야 합니다")
 
     def fetch(url):
         request = Request(url, headers={"User-Agent": "Exile-GPUI/market-mirror"})
         with urlopen(request, timeout=args.timeout) as response:
-            return response.read().decode("utf-8")
+            status = getattr(response, "status", 200)
+            if status != 200:
+                raise ValueError(f"HTTP {status}")
+            length = getattr(response, "headers", {}).get("Content-Length")
+            return read_limited(response, "poe.ninja", int(length) if length is not None else None)
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
     for game in FETCH_TYPES if args.game == "all" else [args.game]:
@@ -212,14 +253,15 @@ def main():
         previous = None
         if args.previous:
             try:
-                previous = json.loads((args.previous / filename).read_text(encoding="utf-8"))
-            except (OSError, ValueError) as error:
+                with (args.previous / filename).open("rb") as source:
+                    previous = json.loads(
+                        read_limited(source, game), object_pairs_hook=unique_fields, parse_constant=invalid_number,
+                    )
+            except (OSError, ValueError, RecursionError) as error:
                 print(f"{filename}: {error}")
         mirror = build_game(game, fetch, previous=previous, max_leagues=args.max_leagues)
         if mirror is not None:
-            payload = json.dumps(mirror, ensure_ascii=False).encode("utf-8")
-            check_size(game, len(payload))
-            (args.out_dir / filename).write_bytes(payload)
+            write_mirror(args.out_dir / filename, mirror)
 
 
 if __name__ == "__main__":
