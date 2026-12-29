@@ -173,7 +173,7 @@ fn apply_tracker_input(
                 && current_id == Some(attachment_id)
                 && tracker.is_some_and(|t| t.sample(observed_at, on, input_age))
         }
-        TrackingInput::StartPatch(_) => false,
+        TrackingInput::StartPatch(_) | TrackingInput::LogStatus { .. } => false,
     }
 }
 
@@ -200,7 +200,7 @@ impl LogCutoff {
                 TrackingInput::Log { observed_at, .. }
                 | TrackingInput::Foreground { observed_at, .. }
                 | TrackingInput::TogglePause { observed_at, .. } => observed_at <= self.closed_at,
-                TrackingInput::StartPatch(_) => true,
+                TrackingInput::StartPatch(_) | TrackingInput::LogStatus { .. } => true,
             };
             if in_time {
                 apply_tracker_input(tracker.as_deref_mut(), session, departing, input);
@@ -238,6 +238,14 @@ impl LogCutoff {
                     }
                 }
                 TrackingInput::TogglePause { .. } => return !in_time,
+                TrackingInput::LogStatus {
+                    attachment_id,
+                    ref status,
+                } => {
+                    if departing == Some(attachment_id) {
+                        session.apply_log_status(status.clone());
+                    }
+                }
                 TrackingInput::StartPatch(ref patch) => session.apply_start_patch(patch.as_deref()),
             }
             false
@@ -944,6 +952,16 @@ mod tests {
                 foreground: false,
                 input_age: None,
             },
+            TrackingInput::LogStatus {
+                attachment_id: 1,
+                status: LogStatus::Stale {
+                    path: "synthetic.log".into(),
+                },
+            },
+            TrackingInput::LogStatus {
+                attachment_id: 2,
+                status: LogStatus::Healthy,
+            },
             TrackingInput::Foreground {
                 generation: 0,
                 attachment_id: 2,
@@ -966,6 +984,7 @@ mod tests {
         cutoff.replay(&mut session, Some(&mut tracker), Some(1), &mut inbox);
         tracker.finish_active(at(4), false, None);
         assert_eq!(session.area_generation(), before + 1);
+        assert!(matches!(session.log_status(), LogStatus::Stale { .. }));
         let Some(MenuInput::Tracking(
             foreground @ TrackingInput::Foreground {
                 attachment_id: 2, ..
@@ -1376,6 +1395,7 @@ mod tests {
         queue.shutdown();
 
         let done = done_rx.try_recv().unwrap();
+        assert_eq!(done.target, crate::save_queue::SaveTarget::MapRuns);
         assert_eq!(done.path, path);
         assert_eq!(done.result, Ok(()));
         assert_eq!(
@@ -1691,6 +1711,7 @@ mod tests {
         queue.shutdown();
 
         let done = done_rx.try_recv().unwrap();
+        assert_eq!(done.target, crate::save_queue::SaveTarget::MapRuns);
         assert_eq!(done.path, path);
         assert_eq!(done.result, Ok(()));
         assert_eq!(done.generation, 1);

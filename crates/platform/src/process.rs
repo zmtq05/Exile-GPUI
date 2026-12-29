@@ -4,11 +4,11 @@ use std::{
 };
 
 use windows::Win32::{
-    Foundation::{ERROR_INVALID_PARAMETER, FILETIME, WAIT_OBJECT_0, WAIT_TIMEOUT},
+    Foundation::{ERROR_INVALID_PARAMETER, FILETIME, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT},
     Storage::FileSystem::GetBinaryTypeW,
     System::Threading::{
-        GetProcessTimes, INFINITE, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
-        PROCESS_SYNCHRONIZE, WaitForSingleObject,
+        GetCurrentProcess, GetProcessTimes, INFINITE, OpenProcess,
+        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, WaitForSingleObject,
     },
     System::WindowsProgramming::{SCS_32BIT_BINARY, SCS_64BIT_BINARY},
 };
@@ -29,22 +29,46 @@ pub fn start_time(pid: u32) -> Option<SystemTime> {
     let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
     // SAFETY: 방금 열어 소유한 핸들이며 `Owned`가 모든 경로에서 닫는다.
     let handle = unsafe { Owned::new(handle) };
-    let [mut created, mut exited, mut kernel, mut user] = [FILETIME::default(); 4];
-    // SAFETY: 핸들과 네 개의 출력 자리는 호출이 끝날 때까지 유효하다.
-    unsafe { GetProcessTimes(*handle, &mut created, &mut exited, &mut kernel, &mut user) }.ok()?;
     // FILETIME은 1601년부터 100 ns 단위다. Unix 기준 시각으로 옮긴다.
-    let ticks = (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime);
-    let ticks = ticks.checked_sub(116_444_736_000_000_000)?;
+    let ticks = creation_time(*handle)
+        .ok()?
+        .checked_sub(116_444_736_000_000_000)?;
     UNIX_EPOCH.checked_add(Duration::new(
         ticks / 10_000_000,
         (ticks % 10_000_000) as u32 * 100,
     ))
 }
 
+/// 재시작할 때 PID와 함께 넘기는 현재 프로세스의 생성 시각(FILETIME).
+pub fn current_process_creation_time() -> Result<u64> {
+    // SAFETY: 현재 프로세스의 의사 핸들이다. 닫지 않는다.
+    creation_time(unsafe { GetCurrentProcess() })
+}
+
+fn creation_time(handle: HANDLE) -> Result<u64> {
+    let [mut created, mut exited, mut kernel, mut user] = [FILETIME::default(); 4];
+    // SAFETY: 핸들과 네 개의 출력 자리는 호출이 끝날 때까지 유효하다.
+    unsafe { GetProcessTimes(handle, &mut created, &mut exited, &mut kernel, &mut user) }?;
+    Ok((u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime))
+}
+
 /// 프로세스가 이미 없거나 대기 중 끝나면 `true`, 시간이 지나면 `false`.
 pub fn wait_process_exit(pid: u32, timeout: Duration) -> Result<bool> {
+    wait_for_exit(pid, None, timeout)
+}
+
+/// PID가 재사용됐다면 원래 프로세스는 이미 끝났다.
+pub fn wait_process_instance_exit(pid: u32, created: u64, timeout: Duration) -> Result<bool> {
+    wait_for_exit(pid, Some(created), timeout)
+}
+
+fn wait_for_exit(pid: u32, created: Option<u64>, timeout: Duration) -> Result<bool> {
+    let mut access = PROCESS_SYNCHRONIZE;
+    if created.is_some() {
+        access |= PROCESS_QUERY_LIMITED_INFORMATION;
+    }
     // SAFETY: 단순 값 인자이며 핸들은 상속하지 않는다.
-    let handle = match unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) } {
+    let handle = match unsafe { OpenProcess(access, false, pid) } {
         Ok(handle) => handle,
         Err(error) if error.code() == HRESULT::from_win32(ERROR_INVALID_PARAMETER.0) => {
             return Ok(true);
@@ -53,6 +77,12 @@ pub fn wait_process_exit(pid: u32, timeout: Duration) -> Result<bool> {
     };
     // SAFETY: 방금 열어 소유한 핸들이며 `Owned`가 모든 경로에서 닫는다.
     let handle = unsafe { Owned::new(handle) };
+    // 생성 시각을 확인한 핸들로 기다려야 그 사이 PID가 재사용돼도 안전하다.
+    if let Some(expected) = created
+        && creation_time(*handle)? != expected
+    {
+        return Ok(true);
+    }
     // INFINITE는 예약된 값이므로 유한 대기의 상한에서 뺀다.
     let millis = timeout.as_millis().min(u128::from(INFINITE - 1)) as u32;
     // SAFETY: 핸들은 대기가 끝날 때까지 살아 있고 SYNCHRONIZE 권한으로 열었다.
@@ -60,5 +90,19 @@ pub fn wait_process_exit(pid: u32, timeout: Duration) -> Result<bool> {
         WAIT_OBJECT_0 => Ok(true),
         WAIT_TIMEOUT => Ok(false),
         _ => Err(Error::from_thread()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restart_waits_only_for_the_process_that_created_the_token() {
+        let pid = std::process::id();
+        let created = current_process_creation_time().unwrap();
+        assert!(!wait_process_instance_exit(pid, created, Duration::ZERO).unwrap());
+        assert!(wait_process_instance_exit(pid, created - 1, Duration::ZERO).unwrap());
+        assert!(wait_process_instance_exit(u32::MAX, created, Duration::ZERO).unwrap());
     }
 }

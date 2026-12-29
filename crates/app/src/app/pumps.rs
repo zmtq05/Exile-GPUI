@@ -11,7 +11,9 @@ use exile_core::{
     Diagnostic, DiagnosticKind, Severity,
     datapack::DataPack,
     guide::{
-        sources::{SourceDirs, keep_copy, load_guide, reset_act, stale_copies},
+        sources::{
+            SourceDirs, keep_copy, load_guide, reset_act, reset_act_if_matches, stale_copies,
+        },
         view::act_number,
     },
     input::OmniProfile,
@@ -57,7 +59,10 @@ pub(super) fn stale_notices(
                 detail_key_len: 0,
                 level: NoticeLevel::Info,
                 actions: vec![
-                    NoticeAction::GuideCopy(CopyNoticeAction::ResetCopy { act }),
+                    NoticeAction::GuideCopy(CopyNoticeAction::ResetCopy {
+                        act,
+                        user_hash: copy.user_hash,
+                    }),
                     NoticeAction::GuideCopy(CopyNoticeAction::KeepCopy { act }),
                 ],
                 top_center: false,
@@ -131,14 +136,16 @@ pub(super) fn apply_notice_action(
     stamp: &str,
 ) -> Result<Option<UiNotice>, UiNotice> {
     let result = match action {
-        CopyNoticeAction::ResetCopy { act } => {
-            reset_act(act, &files.user_dir, &files.copies_file, stamp).map(|_| {
-                Some(UiNotice::new(
-                    format!("copy-action-{act}"),
-                    format!("{act}막 기본 복원"),
-                    NoticeLevel::Success,
-                ))
-            })
+        CopyNoticeAction::ResetCopy { act, user_hash } => {
+            reset_act_if_matches(act, &files.user_dir, &files.copies_file, stamp, user_hash).map(
+                |_| {
+                    Some(UiNotice::new(
+                        format!("copy-action-{act}"),
+                        format!("{act}막 기본 복원"),
+                        NoticeLevel::Success,
+                    ))
+                },
+            )
         }
         CopyNoticeAction::KeepCopy { act } => {
             keep_copy(act, &files.pack_dir, &files.copies_file).map(|()| None)
@@ -574,7 +581,6 @@ pub(super) fn log_pump(
     cx.spawn(async move |cx| {
         while let Ok(first) = rx.recv().await {
             let force_redraw = model.update(cx, |model, cx| {
-                let mut changed = false;
                 let mut last_line_changed = false;
                 let mut event = Some(first);
                 while let Some(next) = event {
@@ -604,7 +610,11 @@ pub(super) fn log_pump(
                             )));
                         }
                         LogMessage::Status(status) => {
-                            changed |= model.session.apply_log_status(status);
+                            let _ =
+                                menu_tx.try_send(MenuInput::Tracking(TrackingInput::LogStatus {
+                                    attachment_id,
+                                    status,
+                                }));
                         }
                     }
                     if model.force_redraw {
@@ -612,7 +622,7 @@ pub(super) fn log_pump(
                     }
                     event = rx.try_recv().ok();
                 }
-                if changed || (model.force_redraw && last_line_changed) {
+                if model.force_redraw && last_line_changed {
                     cx.notify();
                 } else if last_line_changed {
                     cx.emit(LastLogLineChanged);

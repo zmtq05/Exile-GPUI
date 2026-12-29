@@ -171,6 +171,7 @@ impl Coordinator {
             }
             SearchMenuEvent::Pick {
                 opening_id,
+                mode_ticket,
                 list_id,
                 entry_index,
             } => {
@@ -183,8 +184,8 @@ impl Coordinator {
                             &mut self.paste_state,
                             context,
                             &self.search,
-                            &list_id,
-                            entry_index,
+                            (&list_id, entry_index),
+                            mode_ticket,
                         )
                     });
                     submit_search(request, &self.worker, &mut self.windows.notices);

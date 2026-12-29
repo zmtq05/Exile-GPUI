@@ -52,8 +52,9 @@ use exile_platform::{
     game::find_game,
     hook::{HookEvent, HookHandle},
     instance::{create_wake_receiver, message_box, single_instance},
+    log_reader::LogStatus,
     mouse_pos::cursor_physical,
-    process::wait_process_exit,
+    process::wait_process_instance_exit,
 };
 use gpui::WindowId;
 
@@ -67,7 +68,7 @@ use crate::{
     overlay::open_startup_window,
     paste::PasteOutcome,
     restart,
-    save_queue::{SaveQueue, SaveTracker},
+    save_queue::{SaveQueue, SaveTarget, SaveTracker},
     session::{CopyNoticeAction, DisplayedStep, NoticeLevel, Session, UiNotice},
     slots::{ImportToken, ImportedPob},
     startup_messages::{GuideErrorSource, guide_startup_notice},
@@ -349,9 +350,13 @@ impl RuntimeAppState {
         queue: Option<&SaveQueue>,
     ) -> Option<u64> {
         self.saved.value.active_slot = active_slot;
-        queue
-            .filter(|_| self.saved.writable)
-            .map(|queue| queue.request(file.to_owned(), to_json_bytes(&self.saved.value)))
+        queue.filter(|_| self.saved.writable).map(|queue| {
+            queue.write(
+                SaveTarget::AppState,
+                file.to_owned(),
+                to_json_bytes(&self.saved.value),
+            )
+        })
     }
 
     fn enqueue_shutdown(
@@ -366,9 +371,13 @@ impl RuntimeAppState {
         enqueue_slots(session, home, queue, tracker, true);
         self.sync_slot_state(session);
         self.saved.value.map_notes = notes.to_vec();
-        self.saved
-            .writable
-            .then(|| queue.request(app_file.to_owned(), to_json_bytes(&self.saved.value)))
+        self.saved.writable.then(|| {
+            queue.write(
+                SaveTarget::AppState,
+                app_file.to_owned(),
+                to_json_bytes(&self.saved.value),
+            )
+        })
     }
 }
 
@@ -568,7 +577,11 @@ impl Inbox {
         self.retain_commands(|event| {
             !matches!(
                 event,
-                MenuInput::Tracking(TrackingInput::Log { .. } | TrackingInput::StartPatch(_))
+                MenuInput::Tracking(
+                    TrackingInput::Log { .. }
+                        | TrackingInput::LogStatus { .. }
+                        | TrackingInput::StartPatch(_)
+                )
             )
         });
     }
@@ -605,6 +618,10 @@ struct StartupFiles {
 
 /// 캠페인과 지도 기록은 로그, 전경 전환, 일시정지를 관측한 순서대로 적용한다.
 enum TrackingInput {
+    LogStatus {
+        attachment_id: u64,
+        status: LogStatus,
+    },
     Log {
         event: LogEvent,
         attachment_id: u64,
@@ -762,9 +779,13 @@ fn crash_notice() -> UiNotice {
 
 pub fn run() -> Result<()> {
     let restart_request = restart::take_from_env();
-    let wait = restart_request
-        .as_ref()
-        .map(|request| wait_process_exit(request.pid, Duration::from_secs(15)));
+    let wait = restart_request.as_ref().map(|request| {
+        let timeout = Duration::from_secs(15);
+        match request.created {
+            Some(created) => wait_process_instance_exit(request.pid, created, timeout),
+            None => exile_platform::process::wait_process_exit(request.pid, timeout),
+        }
+    });
     let instance = if restart::may_check_single_instance(wait.as_ref())? {
         single_instance("Local\\Exile-GPUI")
             .map_err(|_| PublicStartupError("단일 실행 잠금을 만들지 못했습니다".into()))?
@@ -881,20 +902,7 @@ pub fn run() -> Result<()> {
                 .await;
                 let launched = match ready {
                     Ok(Some(ready)) => {
-                        // 새 앱이 여기까지 왔으므로 되돌릴 옛 exe가 필요 없다.
-                        if let Some(app) = &app_source {
-                            let folder = app.folder.clone();
-                            cx.background_executor()
-                                .spawn(async move {
-                                    if let Err(error) = folder.discard_previous() {
-                                        log::warn!(
-                                            "이전 앱 파일을 지우지 못했습니다 ({:?})",
-                                            error.kind()
-                                        );
-                                    }
-                                })
-                                .detach();
-                        }
+                        let previous = app_source.as_ref().map(|app| app.folder.clone());
                         let pack = ready.startup.check_for_update.then_some(source);
                         let progress = (restart_section.is_none()
                             && (app_source.is_some() || pack.is_some()))
@@ -917,6 +925,20 @@ pub fn run() -> Result<()> {
                             progress,
                         )
                         .await;
+                        if result.is_ok()
+                            && let Some(folder) = previous
+                        {
+                            cx.background_executor()
+                                .spawn(async move {
+                                    if let Err(error) = folder.discard_previous() {
+                                        log::warn!(
+                                            "이전 앱 파일을 지우지 못했습니다 ({:?})",
+                                            error.kind()
+                                        );
+                                    }
+                                })
+                                .detach();
+                        }
                         if let Some(window) = ready.window {
                             window.close(cx);
                         }

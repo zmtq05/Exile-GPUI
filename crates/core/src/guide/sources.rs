@@ -108,6 +108,10 @@ pub fn load_guide(
 
 /// 파일 바이트의 SHA-256 전체를 소문자 16진수로 반환한다.
 pub fn file_hash(path: &Path) -> io::Result<String> {
+    file_digest(path).map(|digest| hash_hex(&digest))
+}
+
+fn file_digest(path: &Path) -> io::Result<[u8; 32]> {
     let mut file = fs::File::open(path)?;
     let mut hash = Sha256::new();
     let mut buffer = [0; 8192];
@@ -118,7 +122,7 @@ pub fn file_hash(path: &Path) -> io::Result<String> {
         }
         hash.update(&buffer[..count]);
     }
-    Ok(hash_hex(&hash.finalize()))
+    Ok(hash.finalize().into())
 }
 
 fn hash_hex(bytes: &[u8]) -> String {
@@ -224,12 +228,43 @@ pub fn reset_act(
     copies_file: &Path,
     stamp: &str,
 ) -> Result<bool, String> {
+    reset_act_impl(act, user_dir, copies_file, stamp, None)
+}
+
+/// 알림을 만든 뒤 바뀐 사본은 그대로 둔다.
+pub fn reset_act_if_matches(
+    act: u8,
+    user_dir: &Path,
+    copies_file: &Path,
+    stamp: &str,
+    expected_hash: [u8; 32],
+) -> Result<bool, String> {
+    reset_act_impl(act, user_dir, copies_file, stamp, Some(expected_hash))
+}
+
+fn reset_act_impl(
+    act: u8,
+    user_dir: &Path,
+    copies_file: &Path,
+    stamp: &str,
+    expected_hash: Option<[u8; 32]>,
+) -> Result<bool, String> {
     use crate::state::store;
 
     let _lock = lock_copies(copies_file).map_err(|error| error.to_string())?;
     let name = format!("act-{act}.toml");
     let source = user_dir.join(&name);
-    let backup = if source.try_exists().map_err(|error| error.to_string())? {
+    let has_copy = if let Some(expected) = expected_hash {
+        let current = file_digest(&source)
+            .map_err(|_| format!("{act}막 가이드 사본을 확인할 수 없어 되돌리지 않았습니다"))?;
+        if current != expected {
+            return Err(format!("{act}막 가이드 사본이 바뀌어 되돌리지 않았습니다"));
+        }
+        true
+    } else {
+        source.try_exists().map_err(|error| error.to_string())?
+    };
+    let backup = if has_copy {
         let backup_dir = user_dir.join("backup");
         fs::create_dir_all(&backup_dir).map_err(|error| error.to_string())?;
         let backup = backup_dir.join(format!("{name}.{stamp}"));
@@ -284,6 +319,7 @@ pub fn reset_act(
 pub struct StaleCopy {
     pub act: u8,
     pub pack_hash: String,
+    pub user_hash: [u8; 32],
 }
 
 /// 사용자 수정 내용이 아니라 팩 원본의 변경만 막 번호 순서로 찾는다.
@@ -297,7 +333,15 @@ pub fn stale_copies(copies: &GuideCopies, user_dir: &Path, pack_dir: &Path) -> V
                 return None;
             }
             let pack_hash = file_hash(&pack_dir.join("guide").join(name)).ok()?;
-            (pack_hash != copy.base_hash).then_some(StaleCopy { act, pack_hash })
+            if pack_hash == copy.base_hash {
+                return None;
+            }
+            let user_hash = file_digest(&user_dir.join(name)).ok()?;
+            Some(StaleCopy {
+                act,
+                pack_hash,
+                user_hash,
+            })
         })
         .collect();
     stale.sort_unstable_by_key(|copy| copy.act);
@@ -317,4 +361,40 @@ pub fn keep_copy(act: u8, pack_dir: &Path, copies_file: &Path) -> Result<(), Str
     })
     .map_err(|error| error.to_string())?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reset_refuses_a_copy_edited_after_the_notice() {
+        let root = tempfile::tempdir().unwrap();
+        let pack = root.path().join("pack");
+        let user = root.path().join("user");
+        let metadata = root.path().join("copies.json");
+        fs::create_dir_all(pack.join("guide")).unwrap();
+        let original = pack.join("guide/act-1.toml");
+        fs::write(&original, "old").unwrap();
+        copy_act(1, &user, &pack, &metadata, "1").unwrap();
+        let before = fs::read(&metadata).unwrap();
+        let copies = serde_json::from_slice(&before).unwrap();
+        fs::write(original, "new").unwrap();
+        let notice = stale_copies(&copies, &user, &pack).pop().unwrap();
+
+        let path = user.join("act-1.toml");
+        fs::write(&path, "fix").unwrap();
+        let result = reset_act_if_matches(notice.act, &user, &metadata, "01", notice.user_hash);
+        assert!(result.is_err(), "edited copy reset returned {result:?}");
+        assert_eq!(fs::read(&path).unwrap(), b"fix");
+        assert_eq!(fs::read(&metadata).unwrap(), before);
+        assert!(!user.join("backup").exists());
+
+        fs::rename(path, user.join("moved.toml")).unwrap();
+        assert!(
+            reset_act_if_matches(notice.act, &user, &metadata, "02", notice.user_hash).is_err()
+        );
+        assert_eq!(fs::read(metadata).unwrap(), before);
+        assert!(!user.join("backup").exists());
+    }
 }

@@ -79,11 +79,11 @@ use crate::{
         guide_select::{GuideSelect, GuideSelectEvent},
         pob_notes::{PobNotesEvent, PobNotesView},
         search_menu::{SearchMenu, SearchMenuEvent},
-        settings_window::{ApplyResult, SettingsSection, SettingsStore},
+        settings_window::{ApplyResult, SearchSaveResult, SettingsSection, SettingsStore},
         toast::{ChoiceClick, PublishedNotice},
         tree_view::TreeOverlay,
     },
-    watch::Watcher,
+    watch::{WatchResult, Watcher},
     window_mover::WindowMover,
 };
 
@@ -111,6 +111,7 @@ struct AttachmentHealth {
     /// 게임이 전경일 때 마지막으로 읽은 독점 전체 화면 여부. 오버레이가 가려질 수 있다.
     game_exclusive_fullscreen: bool,
     game_restart_failed: bool,
+    search_reload_failed: bool,
     hook_restarts: Vec<Instant>,
     hook_reconnect_blocked: bool,
     /// 첫 연결 알림을 게시했지만 아직 화면에 띄우지 못했다.
@@ -337,6 +338,27 @@ fn subscribe_background_save_failures(
     SettingsStore::subscribe_save_failures(store, cx, move |error| {
         let _ = tx.try_send(MenuInput::Apply(ApplyResult::SaveFailed(error)));
     })
+}
+
+fn subscribe_settings_saves(
+    cx: &mut gpui::App,
+    store: &Entity<SettingsStore>,
+    tx: async_channel::Sender<MenuInput>,
+) -> [Subscription; 3] {
+    let apply_tx = tx.clone();
+    let search_tx = tx.clone();
+    [
+        cx.subscribe(store, move |_, outcome: &ApplyResult, _| {
+            let _ = apply_tx.try_send(MenuInput::Apply(outcome.clone()));
+        }),
+        cx.subscribe(store, move |_, result: &SearchSaveResult, _| {
+            if let SearchSaveResult::Saved { strings, .. } = result {
+                let reload = WatchResult::SearchStrings(Ok((**strings).clone()));
+                let _ = search_tx.try_send(MenuInput::Reload(reload));
+            }
+        }),
+        subscribe_background_save_failures(cx, store, tx),
+    ]
 }
 
 pub(super) async fn start(
@@ -724,17 +746,10 @@ pub(super) async fn start(
                 }
             });
         });
-        let restart_tx = menu_tx.clone();
-        let restart_subscription =
-            cx.subscribe(&settings_store, move |_, outcome: &ApplyResult, _| {
-                let _ = restart_tx.try_send(MenuInput::Apply(outcome.clone()));
-            });
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             preset_observer,
             observer,
             campaign_settings,
-            restart_subscription,
-            subscribe_background_save_failures(cx, &settings_store, menu_tx.clone()),
             guide_subscription,
             debug_subscription,
             menu_subscription,
@@ -743,6 +758,11 @@ pub(super) async fn start(
             notepad_subscription,
             notes_subscription,
         ];
+        subscriptions.extend(subscribe_settings_saves(
+            cx,
+            &settings_store,
+            menu_tx.clone(),
+        ));
         let tree_tx = menu_tx.clone();
         let tree = TreeOverlay::new(move |data| {
             let _ = tree_tx.try_send(MenuInput::TreeLoaded(data));

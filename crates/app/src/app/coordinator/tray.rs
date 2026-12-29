@@ -330,7 +330,7 @@ mod tests {
         let mut c = super::super::user_window_tests::coordinator(&mut app);
         let dir = tempfile::tempdir().unwrap();
         c.dirs.state = dir.path().to_owned();
-        let (tx, _rx) = async_channel::unbounded();
+        let (tx, rx) = async_channel::unbounded();
         *c.saves.queue.borrow_mut() = Some(SaveQueue::start(tx));
         let mut cx = app.to_async();
         let executor = app.foreground_executor();
@@ -348,6 +348,11 @@ mod tests {
             .unwrap();
         assert!(executor.block_on(c.handle_tray_command(&mut cx, TrayCommand::Quit)));
         c.saves.queue.borrow_mut().take().unwrap().shutdown();
+        let stash = std::iter::from_fn(|| rx.try_recv().ok())
+            .find(|done| done.target == crate::save_queue::SaveTarget::StashConfig)
+            .expect("보관함 설정 저장 결과");
+        assert_eq!(stash.path, crate::stash_ninja::config_path(dir.path()));
+        stash.result.unwrap();
         let saved = load_config(dir.path(), game).unwrap();
         assert_ne!(saved.use_global, original.use_global);
         assert_ne!(

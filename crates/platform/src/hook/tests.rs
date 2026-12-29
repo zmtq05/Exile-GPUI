@@ -2527,12 +2527,85 @@ fn guide_keys_never_emit_pending() {
 }
 
 #[test]
+fn synthetic_ctrl_during_recovery_does_not_change_physical_ctrl() {
+    use crate::send::with_test_key_held;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_LCONTROL};
+
+    for sync in [Recovery, Foreground] {
+        for physical in [false, true] {
+            let (controls, _rx) = short_long_keyboard();
+            controls.set_scene(scene([purchase_keys(1, 73, None)]));
+            if physical {
+                assert!(!key_input(0x1d, true, 90));
+            }
+            for ctrl in [VK_LCONTROL, VK_CONTROL] {
+                with_test_key_held(ctrl, || {
+                    assert!(!marked_key_input(0x1d, true, 100, INPUT_MARK));
+                    with_state(|s| {
+                        let sample = sample_modifier_sides(|key| key == VK_LCONTROL);
+                        reconcile_keyboard(s, sample, |i| Some(i == 0x1d), 101, sync);
+                    });
+                });
+                assert!(!marked_key_input(0x1d, false, 102, INPUT_MARK));
+                with_state(|s| {
+                    assert_eq!(s.dispatcher.modifier_bits(), u8::from(physical));
+                    assert_eq!(s.dispatcher.is_fresh(0x1d), !physical);
+                });
+                assert_eq!(key_input(2, true, 103), !physical);
+                assert_eq!(key_input(2, false, 104), !physical);
+            }
+            if physical {
+                assert!(!key_input(0x1d, false, 105));
+            }
+        }
+    }
+}
+
+#[test]
+fn ctrl_released_after_sampling_is_not_seeded_as_a_physical_press() {
+    use crate::send::with_test_key_held;
+    use windows::Win32::UI::Input::KeyboardAndMouse::VK_LCONTROL;
+
+    let _keyboard = short_long_keyboard();
+    let mut sample = [0; 4];
+    with_test_key_held(VK_LCONTROL, || {
+        sample = sample_modifier_sides(|key| key == VK_LCONTROL || key == VK_RCONTROL);
+    });
+    with_state(|s| {
+        s.dispatcher.sync_modifiers(sample);
+        s.dispatcher.seed_held_keys(|i| i == 0x1d || i == 0x11d);
+        assert!(
+            s.dispatcher.is_fresh(0x1d),
+            "synthetic left Ctrl was seeded"
+        );
+        assert!(!s.dispatcher.is_fresh(0x11d));
+    });
+    assert!(!key_input(0x11d, false, 100));
+    with_state(|s| {
+        assert_eq!(s.dispatcher.modifier_bits(), 0);
+        let sample = sample_modifier_sides(|key| key == VK_LCONTROL);
+        reconcile_keyboard(s, sample, |i| Some(i == 0x1d), 101, Recovery);
+        assert_eq!(s.dispatcher.modifier_bits(), 1);
+    });
+}
+
+#[test]
 fn only_physical_left_ctrl_takes_over_a_rune_hold() {
-    use crate::send::LCONTROL_TAKEN;
+    use crate::send::{
+        LCONTROL_TAKEN, SendFailure, hold_lcontrol_with, owns_modifier, release_lcontrol_with,
+    };
     use windows::Win32::UI::Input::KeyboardAndMouse::VK_LCONTROL;
 
     let ctrl = u32::from(VK_LCONTROL.0);
-    LCONTROL_TAKEN.store(false, Ordering::Relaxed);
+    assert!(!hold_lcontrol_with(
+        |_| Err(SendFailure::blocked_for_test())
+    ));
+    assert!(!owns_modifier(VK_LCONTROL));
+    assert!(hold_lcontrol_with(|_| Ok(())));
+    assert!(!release_lcontrol_with(|_| Err(
+        SendFailure::blocked_for_test()
+    )));
+    assert!(owns_modifier(VK_LCONTROL));
     assert!(!virtual_key_input(ctrl, 0x1d, true, 1, INPUT_MARK));
     assert!(!virtual_key_input(
         u32::from(VK_RCONTROL.0),
@@ -2548,6 +2621,7 @@ fn only_physical_left_ctrl_takes_over_a_rune_hold() {
     assert!(crate::send::release_lcontrol_with(|_| panic!(
         "physical Ctrl"
     )));
+    assert!(!owns_modifier(VK_LCONTROL));
     assert!(!virtual_key_input(ctrl, 0x1d, false, 4, 0));
     assert!(LCONTROL_TAKEN.load(Ordering::Relaxed));
     assert!(crate::send::release_lcontrol_with(|_| panic!(

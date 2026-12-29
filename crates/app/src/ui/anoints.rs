@@ -26,7 +26,7 @@ use crate::copy::feature;
 use crate::overlay::{
     OverlayWindow, TransientPlacement, WindowTheme, open_hidden_overlay, open_subscribed,
 };
-use crate::save_queue::SaveQueue;
+use crate::save_queue::{SaveQueue, SaveTarget};
 use crate::session::NoticeLevel;
 
 #[derive(Clone, Copy)]
@@ -304,7 +304,7 @@ impl AnointsView {
             && let Some(queue) = &self.queue
             && let Some(queue) = queue.borrow().as_ref()
         {
-            queue.request(path.clone(), to_json_bytes(&self.stock));
+            queue.write(SaveTarget::Stock, path.clone(), to_json_bytes(&self.stock));
         }
         true
     }

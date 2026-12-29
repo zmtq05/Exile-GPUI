@@ -45,6 +45,16 @@ pub(super) fn store_mode(mode: &AtomicU64, value: Mode) -> u64 {
     next_token(old, value)
 }
 
+pub(super) fn enter_from_default(mode: &AtomicU64, ticket: u64, value: Mode) -> Option<u64> {
+    if mode_from_token(ticket) != Mode::Default {
+        return None;
+    }
+    let next = next_token(ticket, value);
+    mode.compare_exchange(ticket, next, Ordering::AcqRel, Ordering::Acquire)
+        .ok()
+        .map(|_| next)
+}
+
 pub(super) fn sync_mode(s: &mut State) {
     sync_mode_at(s, tick_ms(), install_mouse_hook);
 }
@@ -176,6 +186,27 @@ mod tests {
     use crate::hook::dispatch::Dispatcher;
     use crate::hook::mouse::handle_mouse;
     use crate::hook::state::STATE;
+
+    #[test]
+    fn late_paste_after_escape_cannot_enter_wheel() {
+        let ticket = Mode::Default as u64;
+        let mode = AtomicU64::new(ticket);
+        let escaped = store_mode(&mode, Mode::Default);
+        assert_eq!(wheel_epoch(escaped), wheel_epoch(ticket));
+
+        assert_eq!(enter_from_default(&mode, ticket, Mode::Wheel), None);
+        assert_eq!(load_mode(&mode), Mode::Default);
+        assert_eq!(mode.load(Ordering::Acquire), escaped);
+
+        let wheel = enter_from_default(&mode, escaped, Mode::Wheel).unwrap();
+        assert_eq!(load_mode(&mode), Mode::Wheel);
+        assert_eq!(wheel_epoch(wheel), 1);
+        assert_eq!(enter_from_default(&mode, wheel, Mode::Wheel), None);
+        let tree = store_mode(&mode, Mode::Tree);
+        assert_eq!(enter_from_default(&mode, escaped, Mode::Wheel), None);
+        assert_eq!(enter_from_default(&mode, tree, Mode::Wheel), None);
+        assert_eq!(mode.load(Ordering::Acquire), tree);
+    }
 
     #[test]
     fn mouse_watchdog_restores_active_menu_dismissal_in_default_mode() {

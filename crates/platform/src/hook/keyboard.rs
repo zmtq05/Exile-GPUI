@@ -11,8 +11,8 @@ use exile_core::input::{
 use exile_core::settings::Modifiers;
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, MAPVK_VSC_TO_VK_EX, MapVirtualKeyW, VK_DECIMAL, VK_HANGUL, VK_HANJA,
-    VK_NUMPAD0, VK_NUMPAD9, VK_PACKET, VK_PAUSE, VK_RCONTROL, VK_RMENU,
+    GetAsyncKeyState, MAPVK_VSC_TO_VK_EX, MapVirtualKeyW, VIRTUAL_KEY, VK_DECIMAL, VK_HANGUL,
+    VK_HANJA, VK_NUMPAD0, VK_NUMPAD9, VK_PACKET, VK_PAUSE, VK_RCONTROL, VK_RMENU,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, HC_ACTION, KBDLLHOOKSTRUCT, KillTimer, LLKHF_EXTENDED, LLKHF_INJECTED,
@@ -21,7 +21,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::dispatch::{
     CalibrationKey, ESC_SCAN, EscapeEffect, HANGUL_SLOT, HANJA_SLOT, HookEvent, KEY_SLOTS,
-    KeyEvent, StashKey, TextKey, note_key, text_key,
+    KeyEvent, OWNED_SHIFT, StashKey, TextKey, note_key, text_key,
 };
 use super::foreground::refresh_foreground;
 use super::mode::{end_mode, mode_from_token, next_token};
@@ -35,8 +35,19 @@ const RIGHT_ALT_SCAN: u16 = 0x138;
 const RIGHT_CTRL_SCAN: u16 = 0x11d;
 
 pub(super) fn physical_modifier_sides() -> [u8; 4] {
+    // SAFETY: 가상 키 번호를 값으로 넘겨 키 상태만 읽는다.
+    sample_modifier_sides(|key| unsafe { GetAsyncKeyState(key.0.into()) < 0 })
+}
+
+pub(super) fn sample_modifier_sides(down: impl Fn(VIRTUAL_KEY) -> bool) -> [u8; 4] {
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN,
+    };
+    let sample = |key| {
+        let owned = crate::send::owns_modifier(key);
+        let pressed = down(key);
+        let owned = owned || crate::send::owns_modifier(key);
+        u8::from(pressed) | (u8::from(owned) << OWNED_SHIFT)
     };
     [
         (VK_LCONTROL, VK_RCONTROL),
@@ -44,11 +55,7 @@ pub(super) fn physical_modifier_sides() -> [u8; 4] {
         (VK_LMENU, VK_RMENU),
         (VK_LWIN, VK_RWIN),
     ]
-    // SAFETY: 가상 키 번호를 값으로 넘겨 키 상태만 읽는다.
-    .map(|(left, right)| unsafe {
-        u8::from(GetAsyncKeyState(left.0.into()) < 0)
-            | (u8::from(GetAsyncKeyState(right.0.into()) < 0) << 1)
-    })
+    .map(|(left, right)| sample(left) | (sample(right) << 1))
 }
 
 pub(super) fn scan_virtual_key(index: u16) -> u32 {

@@ -283,13 +283,17 @@ impl MenuState {
         paste: &mut PasteState,
         context: Option<EntryContext<'_>>,
         search: &SearchStrings,
-        list_id: &str,
-        entry_index: usize,
+        (list_id, entry_index): (&str, usize),
+        mode_ticket: Option<u64>,
     ) -> Option<Result<PasteRequest, UiNotice>> {
         if !self.close_search_opening(opening_id) {
             return None;
         }
-        paste.pick(context?, search, list_id, entry_index)
+        let request = paste.pick(context?, search, list_id, entry_index)?;
+        if let (Ok(request), Some(ticket)) = (&request, mode_ticket) {
+            paste.set_mode_ticket(request, ticket);
+        }
+        Some(request)
     }
 
     pub(crate) fn close_search(&mut self) -> bool {
@@ -458,6 +462,7 @@ pub struct Purchase {
 struct Pending {
     id: u64,
     view_generation: u64,
+    mode_ticket: Option<u64>,
     snapshot: WheelSession,
     purchase: Option<Rc<Purchase>>,
 }

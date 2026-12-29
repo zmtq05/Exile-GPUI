@@ -275,12 +275,12 @@ impl SettingsStore {
         self.base = Arc::new(file);
         self.draft.discard(key);
         self.draft.rebase(self.base.clone());
-        self.running = Arc::new(self.running.applying_without_restart(&self.base));
         if self.draft.seen == self.draft.to && restart_draft.is_none() {
             self.apply_state = ApplyState::Idle;
         } else {
             *error = notice::NOT_SAVED.into();
         }
+        self.sync_running_settings();
         cx.emit(ApplyResult::Applied);
     }
 
@@ -291,23 +291,38 @@ impl SettingsStore {
         }
     }
 
+    pub(crate) fn shutting_down(&self) -> bool {
+        self.quitting || matches!(self.apply_state, ApplyState::Restarting)
+    }
+
     pub(crate) fn blocks_external_restart(&self) -> bool {
-        self.busy()
-            || self.has_unsaved_live_or_search()
+        self.blocks_exit(super::ExitKind::ManualRestart)
+    }
+
+    pub(crate) fn blocks_exit(&self, exit: super::ExitKind) -> bool {
+        use super::Unsettled::*;
+        let pending = self.shutting_down()
             || matches!(
                 self.apply_state,
-                ApplyState::Typing { .. }
-                    | ApplyState::Saving { .. }
-                    | ApplyState::SaveFailed { .. }
-            )
+                ApplyState::Typing { .. } | ApplyState::Saving { .. }
+            );
+        (pending && exit.blocks(SettingsPending))
+            || (matches!(self.apply_state, ApplyState::SaveFailed { .. })
+                && exit.blocks(SettingsFailed))
+            || self.live_or_search_blocks(exit)
+    }
+
+    fn live_or_search_blocks(&self, exit: super::ExitKind) -> bool {
+        use super::Unsettled::*;
+        (self.saving.is_some() && exit.blocks(LivePending))
+            || (self.save_error.is_some() && exit.blocks(LiveFailed))
+            || (self.is_search_saving() && exit.blocks(SearchPending))
+            || (self.search_failed.is_some() && exit.blocks(SearchFailed))
     }
 
     /// 재시작 적용으로 함께 저장할 수 없는 별도 쓰기다.
     pub(super) fn has_unsaved_live_or_search(&self) -> bool {
-        self.saving.is_some()
-            || self.save_error.is_some()
-            || self.is_search_saving()
-            || self.search_failed.is_some()
+        self.live_or_search_blocks(super::ExitKind::ManualRestart)
     }
 
     pub(super) fn busy(&self) -> bool {
@@ -374,6 +389,10 @@ impl SettingsStore {
     /// 실행 중인 앱이 따르는 설정. 재시작이 필요한 값은 저장했어도 재시작 전까지 이전 값이다.
     pub(crate) fn running(&self) -> &Arc<Settings> {
         &self.running
+    }
+
+    fn sync_running_settings(&mut self) {
+        self.running = Arc::new(self.running.applying_without_restart(&self.base));
     }
 
     pub fn live(&self) -> &LiveSettings {
@@ -773,7 +792,7 @@ impl SettingsStore {
                 .qol
                 .as_ref()
                 .and_then(WeakEntity::upgrade)
-                .is_some_and(|model| model.read(cx).has_unsaved())
+                .is_some_and(|model| model.read(cx).blocks_exit(super::ExitKind::ManualRestart))
             && !self
                 .window
                 .as_ref()
@@ -788,12 +807,13 @@ impl SettingsStore {
                 Err(error) => {
                     log::warn!("저장 후 앱을 재시작하지 못했습니다 ({:?})", error.kind());
                     self.apply_state = ApplyState::RestartFailed;
+                    self.sync_running_settings();
                     cx.emit(ApplyResult::RestartFailed);
                 }
             }
             return false;
         }
-        self.running = Arc::new(self.running.applying_without_restart(&self.base));
+        self.sync_running_settings();
         cx.emit(ApplyResult::Applied);
         if typing {
             self.wait_typing(cx);

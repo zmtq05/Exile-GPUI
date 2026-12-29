@@ -594,10 +594,14 @@ fn bit_slot(bit: u8) -> usize {
     bit.trailing_zeros() as usize
 }
 
+// 표본의 하위 두 비트는 Windows가 보고한 좌우 상태, 그 다음 두 비트는 송신 중인 쪽이다.
+pub(super) const OWNED_SHIFT: u32 = 2;
+const BOTH_SIDES: u8 = 0b11;
+
 pub(super) fn modifier_bits_from_sides(sides: [u8; 4]) -> u8 {
     let mut bits = 0;
     for (slot, held) in sides.into_iter().enumerate() {
-        if held != 0 {
+        if held & BOTH_SIDES != 0 {
             bits |= 1 << slot;
         }
     }
@@ -834,8 +838,16 @@ impl Dispatcher {
     }
 
     pub(super) fn sync_modifiers(&mut self, sides: [u8; 4]) {
-        self.sides = sides;
+        for (held, sample) in self.sides.iter_mut().zip(sides) {
+            let owned = sample >> OWNED_SHIFT;
+            *held = (*held & owned) | (sample & BOTH_SIDES & !owned);
+        }
         self.stash_remainder = 0;
+    }
+
+    pub(super) fn modifier_down(&self, index: u16) -> Option<bool> {
+        let key = MODIFIER_KEYS.iter().find(|key| key.index == index)?;
+        Some(self.sides[bit_slot(key.bit)] & key.side != 0)
     }
 
     pub(super) fn stash_wheel(&self) -> bool {
@@ -1358,7 +1370,7 @@ impl Dispatcher {
 
     pub(super) fn seed_held_keys(&mut self, mut is_down: impl FnMut(u16) -> bool) {
         for index in 0..KEY_SLOTS as u16 {
-            if is_down(index) {
+            if self.modifier_down(index).unwrap_or_else(|| is_down(index)) {
                 self.reconcile_key(index, true, KeySync::Recovery);
             }
         }

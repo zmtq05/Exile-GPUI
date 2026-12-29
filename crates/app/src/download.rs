@@ -21,6 +21,7 @@ use futures::{
 use http_client::{AsyncBody, HttpClient as _, HttpRequestExt as _, RedirectPolicy, Request};
 use reqwest_client::ReqwestClient;
 use sha2::{Digest, Sha256};
+use url::Url;
 
 const MANIFEST_BYTES: u64 = 64 * 1024;
 pub(crate) const MANIFEST_DEADLINE: Duration = Duration::from_secs(5);
@@ -345,22 +346,41 @@ pub(crate) fn fraction(received: u64, total: u64) -> f32 {
     received.min(total) as f32 / total.max(1) as f32
 }
 
+fn redirect_target(current: &Url, location: &str) -> Option<Url> {
+    let target = current.join(location).ok()?;
+    (target.scheme() == "https").then_some(target)
+}
+
 async fn response_body(client: &ReqwestClient, url: &str) -> Result<AsyncBody> {
-    let request = Request::get(url)
-        .follow_redirects(RedirectPolicy::FollowLimit(5))
-        .body(AsyncBody::empty())
-        .context(network("요청 주소가 올바르지 않습니다"))?;
-    let response = client
-        .send(request)
-        .await
-        .map_err(transport)
-        .context(network("서버에 연결하지 못했습니다"))?;
-    if !response.status().is_success() {
-        return Err(
-            anyhow::Error::msg(response.status()).context(network("서버가 오류로 응답했습니다"))
-        );
+    const REDIRECT_LIMIT: usize = 5;
+    let bad_url = || network("요청 주소가 올바르지 않습니다");
+    let mut url = Url::parse(url).context(bad_url())?;
+    let mut redirects = 0;
+    loop {
+        let request = Request::get(url.as_str())
+            .follow_redirects(RedirectPolicy::NoFollow)
+            .body(AsyncBody::empty())
+            .context(bad_url())?;
+        let response = client
+            .send(request)
+            .await
+            .map_err(transport)
+            .context(network("서버에 연결하지 못했습니다"))?;
+        let status = response.status();
+        if status.is_success() {
+            return Ok(response.into_body());
+        }
+        if redirects == REDIRECT_LIMIT || !matches!(status.as_u16(), 301 | 302 | 303 | 307 | 308) {
+            return Err(anyhow::Error::msg(status).context(network("서버가 오류로 응답했습니다")));
+        }
+        url = response
+            .headers()
+            .get(http_client::http::header::LOCATION)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|location| redirect_target(&url, location))
+            .context(bad_url())?;
+        redirects += 1;
     }
-    Ok(response.into_body())
 }
 
 async fn verified_file(
@@ -418,6 +438,23 @@ mod tests {
     use super::*;
     use futures::FutureExt as _;
     use rustls::{CertificateError, pki_types::ServerName};
+
+    #[test]
+    fn redirects_resolve_relative_urls_and_require_https_at_every_hop() {
+        let start = Url::parse("https://example.org/releases/latest").unwrap();
+        let relative = redirect_target(&start, "v2.0").unwrap();
+        assert_eq!(relative.as_str(), "https://example.org/releases/v2.0");
+        let cdn = redirect_target(&relative, "//cdn.example.org/app.zip?token=abc").unwrap();
+        assert_eq!(cdn.as_str(), "https://cdn.example.org/app.zip?token=abc");
+        for location in [
+            "http://example.org/",
+            "http://127.0.0.1/",
+            "file:///a",
+            "https://[",
+        ] {
+            assert_eq!(redirect_target(&cdn, location), None);
+        }
+    }
 
     #[test]
     fn progress_formats_received_and_total_independently() {

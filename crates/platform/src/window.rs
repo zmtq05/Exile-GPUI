@@ -102,6 +102,7 @@ unsafe extern "system" fn overlay_subclass_proc(
         return LRESULT(MA_NOACTIVATE as isize);
     }
     if message == WM_NCDESTROY {
+        forget(Hwnd(hwnd.0 as isize));
         let _ =
             // SAFETY: Windows가 이 창의 스레드에서 부른 프로시저이고, 설치할 때와 같은 프로시저와 식별자를 넘긴다.
             unsafe { RemoveWindowSubclass(hwnd, Some(overlay_subclass_proc), OVERLAY_SUBCLASS_ID) };
@@ -968,6 +969,24 @@ mod tests {
         })
         .join()
         .unwrap();
+    }
+
+    #[test]
+    fn native_destroy_forgets_overlay_and_deferred_placement() {
+        let h = hidden_test_window();
+        let hwnd = Hwnd(h.0 as isize);
+        adopt(hwnd, WindowMode::Passive, Some(SurfaceKind::Guide)).unwrap();
+        place(hwnd, outer_rect(hwnd).unwrap());
+        let registered = || {
+            (
+                OVERLAYS.with_borrow(|windows| windows.iter().any(|w| w.hwnd == hwnd)),
+                DEFERRED.with_borrow(|queue| queue.iter().any(|(queued, _)| *queued == hwnd)),
+            )
+        };
+        assert_eq!(registered(), (true, true));
+        // SAFETY: 이 스레드에서 만든 창을 명시적인 forget 없이 한 번만 닫는다.
+        unsafe { DestroyWindow(h) }.unwrap();
+        assert_eq!(registered(), (false, false));
     }
 
     #[test]

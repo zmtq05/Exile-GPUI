@@ -47,6 +47,20 @@ use crate::{
 };
 
 impl SettingsStore {
+    #[cfg(windows)]
+    pub(crate) fn test_restart_with_timing(
+        &mut self,
+        pack: Arc<exile_core::datapack::DataPack>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let base = self.base.clone();
+        let mut next = (*base).clone();
+        next.paths.datapack_dir = RESTART_PACK.into();
+        next.timing.copy_wait_ms = 110;
+        let restart = Commit::Restart(SettingsSection::Advanced);
+        assert!(self.commit(&base, &next, restart, pack, cx));
+    }
+
     pub(crate) fn test_save_search(&mut self, cx: &mut gpui::Context<Self>) {
         let strings = SearchStrings::parse(
             self.search_strings_file(),
@@ -4287,6 +4301,32 @@ fn game_switch_waits_for_unsubmitted_note_color() {
 }
 
 #[test]
+fn game_switch_warns_for_unsaved_settings() {
+    let mut app = TestAppContext::single();
+    let (_, settings, session) = setup(&mut app, "switch-unsaved", |_| unreachable!());
+    let handle = open_window(&mut app, &settings, &session);
+    handle
+        .update(&mut app, |view, _, _| {
+            view.edits.pending.set(
+                SettingKey::DatapackDir,
+                PendingValue::Text(RESTART_PACK.into()),
+            );
+        })
+        .unwrap();
+    assert!(!SettingsWindow::allow_restart(
+        super::ExitKind::GameSwitch,
+        &settings,
+        Some(handle),
+        &mut app
+    ));
+    assert!(
+        handle
+            .read_with(&app, |view, _| view.restart_blocked)
+            .unwrap()
+    );
+}
+
+#[test]
 fn game_switch_waits_for_an_incomplete_stash_range() {
     use exile_core::stash_ninja::{
         Tab,
@@ -4294,16 +4334,31 @@ fn game_switch_waits_for_an_incomplete_stash_range() {
     };
     let mut app = TestAppContext::single();
     let handle = read_only_note_window(&mut app, "stash-range-switch");
-    handle
+    let (settings, top) = handle
         .update(&mut app, |view, _, cx| {
             view.set_stash_config(Ok(Some(Config::default())), Some((Tab::Currency1, 20)), cx);
             let top = view.stash_profile_input(0, Field::Top, cx).unwrap().clone();
-            for (text, expected) in [("0", true), ("5", false)] {
-                top.update(cx, |input, cx| input.set_text(text, cx));
-                assert_eq!(view.has_retained_input(cx), expected);
-            }
+            (view.settings.clone(), top)
         })
         .unwrap();
+    for (text, expected) in [("0", true), ("5", false)] {
+        top.update(&mut app, |input, cx| input.set_text(text, cx));
+        assert_eq!(
+            !SettingsWindow::allow_restart(
+                super::ExitKind::GameSwitch,
+                &settings,
+                Some(handle),
+                &mut app
+            ),
+            expected
+        );
+        handle
+            .update(&mut app, |view, _, cx| {
+                assert_eq!(view.has_retained_input(cx), expected);
+                assert!(!view.restart_blocked);
+            })
+            .unwrap();
+    }
 }
 
 #[test]

@@ -34,11 +34,12 @@ pub(super) fn reconcile_keyboard(
     drain_missed_keys(s, now);
     let was_alt_held = s.dispatcher.alt_held();
     s.dispatcher.sync_modifiers(modifiers);
-    if modifiers[0] & 1 == 0 {
+    if s.dispatcher.modifier_down(0x1d) == Some(false) {
         super::keyboard::PHYSICAL_LCTRL.set(false);
     }
     for index in 0..KEY_SLOTS as u16 {
-        let Some(down) = is_down(index) else {
+        // 수정키 슬롯과 단축키 판정은 같은 표본을 사용한다.
+        let Some(down) = s.dispatcher.modifier_down(index).or_else(|| is_down(index)) else {
             continue;
         };
         let passed = s.dispatcher.is_passed(index);

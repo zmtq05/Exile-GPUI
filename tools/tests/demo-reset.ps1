@@ -43,20 +43,25 @@ try {
         if ($case.nested) {
             $link = New-Item -ItemType Junction -Path "$state/link" -Target $slots
         }
-        $reason = ''
-        try {
-            & "$temp/demo.ps1" -Game poe1 -Reset -DemoHome $case.demo -AppExe "$temp/demo.ps1"
-        } catch {
-            $reason = $_.Exception.Message
+        $marker = Join-Path $state 'demo-save'
+        Set-Content -LiteralPath $marker -Value 'preserve'
+        foreach ($reset in $false, $true) {
+            $reason = ''
+            try {
+                & "$temp/demo.ps1" -Game poe1 -Reset:$reset -DemoHome $case.demo -AppExe "$temp/demo.ps1"
+            } catch {
+                $reason = $_.Exception.Message
+            }
+            if ((Get-Content -LiteralPath "$slots/save") -ne 'keep') { throw '슬롯 손상' }
+            if (-not $reset -and (Get-Content -LiteralPath $marker) -ne 'preserve') { throw '데모 상태 손상' }
+            if ($case.allow) {
+                if ($reason -ne 'dummy' -or ($reset -and (Test-Path -LiteralPath $state))) { throw "초기화 실패 $reason" }
+            } elseif ($reason -notlike '*-DemoHome*' -or
+                      ($case.absent -and (Test-Path -LiteralPath $case.demo))) {
+                throw "초기화를 쓰기 전에 거부하지 않았습니다. $reason"
+            }
         }
-        if ((Get-Content -LiteralPath "$slots/save") -ne 'keep') { throw '슬롯 손상' }
         if ($case.nested -or $case.linkedGame) { $link.Delete() }
-        if ($case.allow) {
-            if ($reason -ne 'dummy' -or (Test-Path -LiteralPath $state)) { throw "초기화 실패 $reason" }
-        } elseif ($reason -notlike '*-DemoHome*' -or
-                  ($case.absent -and (Test-Path -LiteralPath $case.demo))) {
-            throw "초기화를 쓰기 전에 거부하지 않았습니다. $reason"
-        }
     }
 } finally {
     if ($mapped) { subst.exe $drive /D }

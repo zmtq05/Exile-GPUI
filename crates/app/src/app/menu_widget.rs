@@ -150,7 +150,7 @@ impl OpenMenuWidget {
             window::hide(self.window.hwnd());
         }
         if let Some(hook) = hook {
-            hook.clear_escape_menu();
+            hook.clear_escape_menu(self.window.handle().window_id().as_u64());
         }
         self.window.close(cx);
     }

@@ -5,6 +5,7 @@ use crate::{
     app::{MenuInput, StashInput},
     copy::{feature, notice},
     poe_ninja,
+    save_queue::SaveTarget,
     session::{NoticeLevel, UiNotice},
     stash_ninja::{self as sn, Frame, OpenTab},
     ui::{stash_ninja::StashNinjaWindow, theme},
@@ -733,7 +734,8 @@ impl Coordinator {
 
     fn save_stash_config(&self) {
         if let Some(queue) = self.saves.queue.borrow().as_ref() {
-            queue.request(
+            queue.write(
+                SaveTarget::StashConfig,
                 sn::config_path(&self.dirs.state),
                 to_json_bytes(&self.stash.config),
             );
@@ -839,6 +841,33 @@ mod tests {
         let id = state.allocate_id();
         state.opened(id, None, CLIENT, Arc::new(open), window, Task::ready(()));
         native
+    }
+
+    #[cfg(windows)]
+    #[gpui::test]
+    async fn graceful_quit_closes_stash_before_waiting_for_workers(app: &mut gpui::TestAppContext) {
+        let mut c = super::super::user_window_tests::coordinator(app);
+        let mut cx = app.to_async();
+        let before = app.windows();
+        let _native = show(
+            &mut cx,
+            &mut c.stash,
+            StashTab {
+                index: 0,
+                raised: None,
+            },
+        )
+        .await;
+        let stash = app
+            .windows()
+            .into_iter()
+            .filter(|w| !before.contains(w))
+            .collect::<Vec<_>>();
+        assert!(!stash.is_empty());
+
+        let mut quit = std::pin::pin!(c.graceful_quit(&mut cx));
+        assert!(futures::poll!(&mut quit).is_pending());
+        assert!(app.windows().iter().all(|w| !stash.contains(w)));
     }
 
     #[cfg(windows)]

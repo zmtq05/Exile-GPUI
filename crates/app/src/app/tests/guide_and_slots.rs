@@ -853,6 +853,15 @@ fn confirmed_slot_edit_cancels_only_its_stale_import() {
     assert!(!other.is_canceled());
 }
 
+fn reset_copy_action(act: u8) -> CopyNoticeAction {
+    use sha2::{Digest, Sha256};
+
+    CopyNoticeAction::ResetCopy {
+        act,
+        user_hash: Sha256::digest("이전 원본".as_bytes()).into(),
+    }
+}
+
 #[test]
 fn stale_notice_per_act_with_two_actions() {
     let (root, dirs, pack) = stale_fixture("notices");
@@ -867,10 +876,7 @@ fn stale_notice_per_act_with_two_actions() {
                 .iter()
                 .filter_map(|action| action.copy())
                 .collect::<Vec<_>>(),
-            vec![
-                CopyNoticeAction::ResetCopy { act },
-                CopyNoticeAction::KeepCopy { act }
-            ]
+            vec![reset_copy_action(act), CopyNoticeAction::KeepCopy { act }]
         );
     }
     std::fs::remove_dir_all(root).unwrap();
@@ -908,7 +914,7 @@ fn copy_reset_then_no_notice_and_backup_exists() {
         copies_file: dirs.guide_copies_file.clone(),
         pack_dir,
     };
-    let action = select_copy_notice(&files, CopyNoticeAction::ResetCopy { act: 1 });
+    let action = select_copy_notice(&files, reset_copy_action(1));
     let notice = apply_notice_action(action, &files, "20261117010203")
         .unwrap()
         .unwrap();
@@ -920,6 +926,34 @@ fn copy_reset_then_no_notice_and_backup_exists() {
     assert_eq!(
         std::fs::read_to_string(dirs.user_guide.join("backup/act-1.toml.20261117010203")).unwrap(),
         "이전 원본"
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn old_reset_choice_keeps_edits_and_refreshes_the_choice() {
+    let (root, dirs, pack_dir) = stale_fixture("edited");
+    let files = CopyNoticeFiles {
+        user_dir: dirs.user_guide,
+        copies_file: dirs.guide_copies_file,
+        pack_dir,
+    };
+    let action = select_copy_notice(&files, reset_copy_action(1));
+    let before = std::fs::read(&files.copies_file).unwrap();
+    let path = files.user_dir.join("act-1.toml");
+    std::fs::write(&path, "수정 사본").unwrap();
+    let error = apply_notice_action(action, &files, "01").unwrap_err();
+    assert_eq!(error.level, NoticeLevel::Error);
+    assert!(error.text.contains("바뀌어"));
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "수정 사본");
+    assert_eq!(std::fs::read(&files.copies_file).unwrap(), before);
+    assert!(!files.user_dir.join("backup").exists());
+    let fresh = files.notices()[0].actions[0].copy().unwrap();
+    assert_ne!(action, fresh);
+    assert!(apply_notice_action(fresh, &files, "02").is_ok());
+    assert_eq!(
+        std::fs::read_to_string(files.user_dir.join("backup/act-1.toml.02")).unwrap(),
+        "수정 사본"
     );
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -938,12 +972,7 @@ fn copy_reset_collision_returns_error_without_removing_copy() {
         "기존 백업",
     )
     .unwrap();
-    let error = apply_notice_action(
-        CopyNoticeAction::ResetCopy { act: 1 },
-        &files,
-        "20261117010203",
-    )
-    .unwrap_err();
+    let error = apply_notice_action(reset_copy_action(1), &files, "20261117010203").unwrap_err();
     assert_eq!(error.level, NoticeLevel::Error);
     assert!(error.actions.is_empty());
     assert!(dirs.user_guide.join("act-1.toml").exists());

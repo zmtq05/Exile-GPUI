@@ -17,14 +17,20 @@ use super::Coordinator;
 use crate::{
     app::{
         MenuInput,
-        lab_import::{ImportJob, ImportUpdate, LabAssets, LabFiles, POELAB},
+        lab_import::{CompassFailure, ImportJob, ImportUpdate, LabAssets, LabFiles, POELAB},
     },
     copy::notice,
     session::{NoticeLevel, UiNotice},
     ui::lab::{Action, Snapshot},
 };
 
+struct PendingImage {
+    image: Arc<gpui::RenderImage>,
+    confirm: futures::channel::oneshot::Sender<()>,
+}
+
 pub(super) struct LabState {
+    pending: Option<PendingImage>,
     pub(super) enabled: bool,
     files: Arc<LabFiles>,
     assets: LabAssets,
@@ -53,6 +59,7 @@ impl LabState {
 
     pub(super) fn new(home: &Path) -> Self {
         Self {
+            pending: None,
             enabled: false,
             files: Arc::new(LabFiles::new(home)),
             assets: LabAssets::default(),
@@ -128,6 +135,9 @@ impl LabState {
         if self.import.is_none() {
             return false;
         }
+        if self.pending.take().is_some() {
+            self.revision += 1;
+        }
         self.files.set_import_token(0);
         self.import = None;
         true
@@ -163,6 +173,9 @@ impl LabState {
     }
 
     pub(super) fn snapshot(&self) -> Snapshot {
+        if let (Some(pending), Some((token, _))) = (&self.pending, &self.import) {
+            return Snapshot::pending(Arc::clone(&pending.image), *token);
+        }
         Snapshot::new(
             self.assets.image.clone(),
             self.assets.compass.as_ref(),
@@ -245,10 +258,10 @@ impl Coordinator {
             return;
         };
         let token = self.lab.next_token();
-        self.lab.files.set_import_token(token);
-        if self.lab.import.is_some() {
+        if self.lab.cancel_import() {
             self.lab.reset_assets();
         }
+        self.lab.files.set_import_token(token);
         let job = ImportJob {
             token,
             pid,
@@ -301,6 +314,8 @@ impl Coordinator {
                     }
                 }
             }
+            Action::ConfirmImage(token) => self.lab.decide_image(token, true),
+            Action::DiscardImage(token) => self.lab.decide_image(token, false),
             Action::Place(index) => {
                 let lab = &mut self.lab;
                 if let (Some(compass), Some(tracker), Some(name)) = (
@@ -317,6 +332,20 @@ impl Coordinator {
 }
 
 impl LabState {
+    fn decide_image(&mut self, token: u64, confirm: bool) {
+        if self.import.as_ref().map(|(active, _)| *active) != Some(token) {
+            return;
+        }
+        if let Some(pending) = self.pending.take() {
+            self.revision += 1;
+            if confirm {
+                let _ = pending.confirm.send(());
+            } else {
+                self.cancel_import();
+            }
+        }
+    }
+
     fn import_update(
         &mut self,
         token: u64,
@@ -343,36 +372,42 @@ impl LabState {
                     NoticeLevel::Error,
                 )
             }
-            ImportUpdate::Image(image) => {
+            ImportUpdate::Pending(image, confirm, failure) => {
+                self.pending = Some(PendingImage { image, confirm });
+                self.revision += 1;
+                let (text, level) = match failure {
+                    None => (
+                        "추적 자료가 없습니다. 그림만 저장하거나 취소 후 Poelab을 다시 여세요",
+                        NoticeLevel::Info,
+                    ),
+                    Some(CompassFailure::Download(_)) => (
+                        "추적 자료를 받지 못했습니다. 그림만 저장하거나 취소 후 Poelab을 다시 여세요",
+                        NoticeLevel::Error,
+                    ),
+                    Some(CompassFailure::Invalid) => (
+                        "올바른 미궁 추적 자료가 아닙니다. 그림만 저장하거나 취소 후 Poelab을 다시 여세요",
+                        NoticeLevel::Error,
+                    ),
+                };
+                ("lab-import", text, level)
+            }
+            ImportUpdate::Saved(assets) => {
                 self.loading = None;
                 self.loaded = true;
-                self.assets = LabAssets {
-                    image: Some(image),
-                    compass: None,
+                self.assets = assets;
+                self.tracker = None;
+                self.revision += 1;
+                let text = if self.assets.compass.is_some() {
+                    "미궁 배치 그림과 추적 자료를 가져왔습니다"
+                } else {
+                    "미궁 배치 그림을 가져왔습니다"
                 };
-                self.tracker = None;
-                self.revision += 1;
-                (
-                    "lab-image",
-                    "미궁 배치 그림을 가져왔습니다",
-                    NoticeLevel::Success,
-                )
+                ("lab-import", text, NoticeLevel::Success)
             }
-            ImportUpdate::Compass(compass) => {
-                self.assets.image.as_ref()?;
-                self.assets.compass = Some(compass);
-                self.tracker = None;
-                self.revision += 1;
-                // 이어서 복사해 성공하면 앞서 띄운 실패 안내를 대신한다.
-                (
-                    "lab-import",
-                    "미궁 추적 자료를 가져왔습니다",
-                    NoticeLevel::Success,
-                )
-            }
-            ImportUpdate::OpenBrowser(url) => {
-                // 응답을 기다리는 사이 게임으로 돌아갔으면 브라우저가 전경을 빼앗지 않게 안내만 한다.
-                if !in_game && open_url(&url).is_err() {
+            // 응답을 기다리는 사이 게임으로 돌아갔다면 미리보기와 함께 한 번만 안내한다.
+            ImportUpdate::CompassFailed(_) if in_game => return None,
+            ImportUpdate::CompassFailed(CompassFailure::Download(url)) => {
+                if open_url(&url).is_err() {
                     (
                         "lab-import",
                         "추적 자료 주소를 열지 못했습니다",
@@ -381,14 +416,14 @@ impl LabState {
                 } else {
                     (
                         "lab-import",
-                        "추적 자료를 받지 못했습니다. 미궁 배치에서 POELAB을 다시 열고 게임으로 돌아오기 전에 그림과 추적 자료를 차례로 복사하세요",
+                        "추적 자료를 받지 못했습니다. 게임으로 돌아오기 전에 추적 자료를 다시 복사하세요",
                         NoticeLevel::Error,
                     )
                 }
             }
-            ImportUpdate::InvalidCompass => (
+            ImportUpdate::CompassFailed(CompassFailure::Invalid) => (
                 "lab-import",
-                "올바른 미궁 추적 자료가 아닙니다. 미궁 배치에서 POELAB을 다시 열고 게임으로 돌아오기 전에 그림과 추적 자료를 차례로 복사하세요",
+                "올바른 미궁 추적 자료가 아닙니다. 게임으로 돌아오기 전에 추적 자료를 다시 복사하세요",
                 NoticeLevel::Error,
             ),
             ImportUpdate::SaveFailed => {
@@ -436,8 +471,15 @@ mod tests {
         assert!(lab.assets.image.is_none());
         let delayed_image = Arc::new(RenderImage::new([Frame::new(RgbaImage::new(2, 2))]));
         assert!(
-            lab.import_update(token, ImportUpdate::Image(delayed_image), false)
-                .is_none()
+            lab.import_update(
+                token,
+                ImportUpdate::Saved(LabAssets {
+                    image: Some(delayed_image),
+                    compass: None
+                }),
+                false
+            )
+            .is_none()
         );
         assert!(lab.assets.image.is_none());
     }
@@ -452,6 +494,34 @@ mod tests {
     }
 
     #[test]
+    fn failed_download_on_return_has_one_actionable_notice() {
+        check_return_notice(
+            "https://www.poelab.com/layout.json",
+            "추적 자료를 받지 못했습니다",
+        );
+    }
+
+    #[test]
+    fn invalid_json_on_return_has_one_actionable_notice() {
+        check_return_notice(r#"{"difficulty":}"#, "올바른 미궁 추적 자료가 아닙니다");
+    }
+
+    fn check_return_notice(text: &str, reason: &str) {
+        let (mut lab, _) = importing_lab();
+        let mut notices = Vec::new();
+        for input in crate::app::lab_import::tests::compass_on_return(text) {
+            if let MenuInput::LabImport { token, update } = input {
+                notices.extend(lab.import_update(token, update, true));
+            }
+        }
+        assert_eq!(notices.len(), 1);
+        let message = &notices[0].text;
+        assert!(message.contains(reason) && message.contains("취소") && message.contains("Poelab"));
+        assert!(!message.contains("돌아오기 전에"));
+        assert!(lab.pending.is_some() && lab.is_importing());
+    }
+
+    #[test]
     fn returning_after_copying_non_image_warns_once_and_keeps_the_layout() {
         use crate::app::lab_import::tests::watch_first_outside_observation;
 
@@ -461,7 +531,7 @@ mod tests {
         lab.assets.image = Some(Arc::clone(&image));
 
         let mut notices = Vec::new();
-        for input in watch_first_outside_observation(11, || Ok((11, None))) {
+        for input in watch_first_outside_observation(11, 11, || Ok((11, None))) {
             if let MenuInput::LabImport { token, update } = input {
                 notices.extend(lab.import_update(token, update, true));
             }
@@ -482,13 +552,34 @@ mod tests {
     }
 
     #[test]
+    fn stale_decision_cannot_confirm_and_discard_preserves_the_live_image() {
+        let (mut lab, token) = importing_lab();
+        let old = Arc::new(RenderImage::new([Frame::new(RgbaImage::new(1, 1))]));
+        lab.assets.image = Some(old.clone());
+        let new = Arc::new(RenderImage::new([Frame::new(RgbaImage::new(2, 2))]));
+        let (confirm, mut decision) = futures::channel::oneshot::channel();
+        lab.import_update(token, ImportUpdate::Pending(new, confirm, None), true);
+        lab.decide_image(token + 1, true);
+        assert_eq!(decision.try_recv().unwrap(), None);
+        lab.decide_image(token, false);
+        assert!(decision.try_recv().is_err());
+        assert!(!lab.is_importing());
+        assert!(lab.pending.is_none());
+        assert!(Arc::ptr_eq(lab.assets.image.as_ref().unwrap(), &old));
+    }
+
+    #[test]
     fn a_saved_compass_replaces_the_earlier_failure_notice() {
         let (mut lab, token) = importing_lab();
         lab.assets.image = Some(Arc::new(RenderImage::new([Frame::new(RgbaImage::new(
             1, 1,
         ))])));
         let failed = lab
-            .import_update(token, ImportUpdate::InvalidCompass, false)
+            .import_update(
+                token,
+                ImportUpdate::CompassFailed(CompassFailure::Invalid),
+                false,
+            )
             .unwrap();
         let compass = Compass {
             date: None,
@@ -496,7 +587,14 @@ mod tests {
             rooms: Vec::new(),
         };
         let saved = lab
-            .import_update(token, ImportUpdate::Compass(compass), false)
+            .import_update(
+                token,
+                ImportUpdate::Saved(LabAssets {
+                    image: lab.assets.image.clone(),
+                    compass: Some(compass),
+                }),
+                false,
+            )
             .unwrap();
         assert_eq!(saved.key, failed.key);
     }
@@ -506,11 +604,14 @@ mod tests {
         let (mut lab, token) = importing_lab();
         // HTTPS가 아닌 주소는 열려고 하면 실패하므로 문구로 열기를 시도했는지 가른다.
         let mut text = |in_game| {
-            let update = ImportUpdate::OpenBrowser("http://example.invalid/".into());
-            lab.import_update(token, update, in_game).unwrap().text
+            let update = ImportUpdate::CompassFailed(CompassFailure::Download(
+                "http://example.invalid/".into(),
+            ));
+            lab.import_update(token, update, in_game)
+                .map(|notice| notice.text)
         };
-        assert_eq!(text(false), "추적 자료 주소를 열지 못했습니다");
-        assert!(text(true).starts_with("추적 자료를 받지 못했습니다"));
+        assert_eq!(text(false).unwrap(), "추적 자료 주소를 열지 못했습니다");
+        assert!(text(true).is_none());
     }
 
     #[test]
@@ -544,8 +645,15 @@ mod tests {
             };
             let revision = lab.revision;
             for update in [
-                ImportUpdate::Image(Arc::clone(&stale_image)),
-                ImportUpdate::Compass(stale_compass.clone()),
+                ImportUpdate::Pending(
+                    Arc::clone(&stale_image),
+                    futures::channel::oneshot::channel().0,
+                    None,
+                ),
+                ImportUpdate::Saved(LabAssets {
+                    image: Some(Arc::clone(&stale_image)),
+                    compass: Some(stale_compass.clone()),
+                }),
                 ImportUpdate::SaveFailed,
                 ImportUpdate::ReturnedWithoutImage,
             ] {

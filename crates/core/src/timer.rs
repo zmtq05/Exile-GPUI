@@ -243,7 +243,13 @@ impl CampaignTimer {
 #[derive(Default)]
 pub struct CampaignClock {
     running: bool,
-    sample: Option<(Instant, Option<Instant>)>,
+    sample: Option<ClockSample>,
+}
+
+struct ClockSample {
+    at: Instant,
+    foreground: bool,
+    deadline: Option<Instant>,
 }
 
 impl CampaignClock {
@@ -267,14 +273,19 @@ impl CampaignClock {
         foreground: bool,
         input_age: Option<Duration>,
     ) -> Duration {
-        if !self.running {
+        if !self.running || self.sample.as_ref().is_some_and(|prev| now < prev.at) {
             return Duration::ZERO;
         }
         let last_input = input_age.and_then(|age| now.checked_sub(age));
         let deadline = last_input.map(|input| input + IDLE_LIMIT);
-        let previous = self.sample.take();
-        self.sample = foreground.then(|| (now, deadline.max(previous.and_then(|(_, end)| end))));
-        let Some((since, last_deadline)) = previous else {
+        let previous = self.sample.take().filter(|prev| prev.foreground);
+        let last_deadline = previous.as_ref().and_then(|prev| prev.deadline);
+        self.sample = Some(ClockSample {
+            at: now,
+            foreground,
+            deadline: deadline.max(last_deadline),
+        });
+        let Some(ClockSample { at: since, .. }) = previous else {
             return Duration::ZERO;
         };
         let old_end = last_deadline.map_or(since, |end| end.min(now).max(since));

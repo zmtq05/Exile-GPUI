@@ -25,6 +25,7 @@ fn shown_windows_restart_after_each_toggle_without_shutdown() {
             .toggle_window(window, session.active_slot(), &path, Some(&queue))
             .unwrap();
         let saved = results.recv_blocking().unwrap();
+        assert_eq!(saved.target, crate::save_queue::SaveTarget::AppState);
         assert_eq!(saved.generation, generation);
         saved.result.unwrap();
         let (fresh, resumed) = restore(&settings);
@@ -712,12 +713,12 @@ fn failed_app_swap_discards_the_update_only_while_the_app_can_start_again() {
         let folder = AppFolder::new(dir.path().join("앱.exe"));
         let update = folder.begin().unwrap();
         let new_exe = update.exe();
+        std::fs::write(&new_exe, "new").unwrap();
         update.finish("99999.0.0").unwrap();
         if exe_left {
-            // 새 exe가 없어 교체가 실패하고 옛 exe가 돌아온다.
+            // 준비를 마친 뒤 새 exe가 사라져도 옛 exe는 실행할 수 있다.
+            std::fs::rename(&new_exe, dir.path().join("missing.exe")).unwrap();
             std::fs::write(folder.exe(), "old").unwrap();
-        } else {
-            std::fs::write(&new_exe, "new").unwrap();
         }
 
         let notice = super::switch_to_staged(&folder, None).unwrap_err();

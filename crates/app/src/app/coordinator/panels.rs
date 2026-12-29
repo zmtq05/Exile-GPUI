@@ -799,7 +799,7 @@ impl Coordinator {
                 if active {
                     hook.activate_item_menu(id, rect);
                 } else {
-                    hook.deactivate_item_menu();
+                    hook.deactivate_item_menu(id);
                 }
             },
         )

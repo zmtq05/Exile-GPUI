@@ -51,6 +51,11 @@ fn log_replacement_keeps_controls_without_sending_them_back() {
         .ready
         .push_back(MenuInput::Tracking(TrackingInput::StartPatch(None)));
     tx.try_send(area).unwrap();
+    tx.try_send(MenuInput::Tracking(TrackingInput::LogStatus {
+        attachment_id: 1,
+        status: LogStatus::Healthy,
+    }))
+    .unwrap();
     tx.try_send(campaign_foreground_loss(at)).unwrap();
     tx.try_send(MenuInput::Tracking(TrackingInput::TogglePause {
         observed_at: at,
@@ -383,7 +388,6 @@ fn hookless_foreground_loss_queues_one_sample_after_the_act_change() {
 fn log_timestamp_invalidates_only_debug_unless_status_changes() {
     use crate::ui::{DebugPanel, GuidePanel, icon_set::IconSet, theme::Theme};
     use exile_core::log::LogTime;
-    use exile_platform::log_reader::LogStatus;
     use gpui::TestAppContext;
 
     let session = reconnect_session(SlotState::default());
@@ -457,23 +461,30 @@ fn log_timestamp_invalidates_only_debug_unless_status_changes() {
     }))
     .unwrap();
     cx.run_until_parked();
-    assert_eq!(counts(), (1, 3));
+    assert_eq!(counts(), (0, 3));
+    assert!(matches!(
+        menu_rx.try_recv().unwrap(),
+        MenuInput::Tracking(TrackingInput::LogStatus {
+            attachment_id: 1,
+            status: LogStatus::Stale { .. },
+        })
+    ));
     assert_eq!(
         model.read_with(&cx, |model, _| (
             model.debug.last_log_line,
-            model.session.log_status_label()
+            model.session.log_status().clone()
         )),
-        (Some(time(4)), "오래된 파일")
+        (Some(time(4)), LogStatus::Healthy)
     );
 
     model.update(&mut cx, |model, _| model.force_redraw = true);
     timestamp(5);
     cx.run_until_parked();
-    assert_eq!(counts(), (2, 4));
+    assert_eq!(counts(), (1, 4));
     timestamp(5);
     cx.advance_clock(Duration::from_millis(16));
     cx.run_until_parked();
-    assert_eq!(counts(), (2, 4));
+    assert_eq!(counts(), (1, 4));
 }
 
 #[test]

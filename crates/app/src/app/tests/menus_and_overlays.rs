@@ -605,6 +605,36 @@ fn held_omni(
 }
 
 #[test]
+fn late_paste_after_escape_does_not_restore_wheel() {
+    for current in [0x200, 0x100] {
+        let mut paste = PasteState::default();
+        let request = paste
+            .pick_generated("검색".into(), vec!["a".into(), "b".into()])
+            .unwrap()
+            .unwrap();
+        let ticket = 0x100;
+        paste.set_mode_ticket(&request, ticket);
+        let done = PasteOutcome::Done {
+            id: request.id,
+            restored: true,
+        };
+        let submitted = paste.wheel_ticket(&done);
+        assert!(paste.outcome(done).is_some());
+        let armed = paste.start_wheel(submitted, |expected| (current == expected).then_some(7));
+        assert_eq!(paste.pending_id(), None);
+        assert_eq!(paste.wheel.is_some(), current == ticket);
+        assert_eq!(armed, current == ticket);
+        if armed {
+            let next = paste
+                .step_for_epoch(false, 7, Default::default())
+                .unwrap()
+                .unwrap();
+            assert_eq!(next.text, "b");
+        }
+    }
+}
+
+#[test]
 fn short_escape_invalidates_pending_omni_game_input() {
     use ActionPhase::{Long, Release, Short};
     use OmniProfile::{Immediate, ShortLong};
@@ -1440,7 +1470,7 @@ fn queued_tools_belong_to_the_menu_that_rendered_them() {
 }
 
 #[test]
-fn queued_vendor_pick_leaves_the_new_universal_menu_open() {
+fn queued_vendor_pick_preserves_new_menu_and_fresh_pick_keeps_click_ticket() {
     use crate::ui::{
         search_menu::{SearchMenu, rows_for},
         theme::install_test_theme,
@@ -1457,7 +1487,7 @@ entry = [{name = "상인 검색", strings = ["vendor"]}]
 [[list]]
 id = "universal"
 name = "범용"
-entry = [{name = "첫째", strings = ["first"]}, {name = "둘째", strings = ["second"]}]
+entry = [{name = "첫째", strings = ["first", "next"]}, {name = "둘째", strings = ["second"]}]
 "#,
     )
     .unwrap();
@@ -1467,16 +1497,20 @@ entry = [{name = "첫째", strings = ["first"]}, {name = "둘째", strings = ["s
     let mut picks = cx.events(&view);
     let mut menu = MenuState::default();
     let mut paste = PasteState::default();
+    let mode = std::rc::Rc::new(std::cell::Cell::new(0));
     let mut click = |menu: &mut MenuState, id| {
         menu.set_search_opening(id);
         let request = menu.open.as_ref().unwrap();
         let rows = rows_for(Default::default(), request, &data, false, &|_| false);
         view.update_in(cx, |view, _, cx| {
+            let ticket = mode.clone();
+            view.set_mode_ticket(move || Some(ticket.get()));
             view.set_opening_id(id);
             view.set_rows(rows, cx);
         });
         cx.run_until_parked_with_frame();
         let center = cx.debug_bounds("search-row-0").unwrap().center();
+        mode.set(mode.get() + 0x80);
         cx.simulate_click(center, gpui::Modifiers::default());
     };
     menu.open = Some(omni::MenuRequest::All);
@@ -1490,10 +1524,12 @@ entry = [{name = "첫째", strings = ["first"]}, {name = "둘째", strings = ["s
         MenuEffect::Open(omni::MenuRequest::Universal)
     ));
     click(&mut menu, 42);
+    mode.set(0x200);
 
     let mut dispatch = |menu: &mut MenuState, paste: &mut PasteState| {
         let SearchMenuEvent::Pick {
             opening_id,
+            mode_ticket,
             list_id,
             entry_index,
         } = picks.next().now_or_never().flatten().unwrap()
@@ -1505,8 +1541,8 @@ entry = [{name = "첫째", strings = ["first"]}, {name = "둘째", strings = ["s
             paste,
             Some(Default::default()),
             &data,
-            &list_id,
-            entry_index,
+            (&list_id, entry_index),
+            mode_ticket,
         )
     };
     assert!(dispatch(&mut menu, &mut paste).is_none());
@@ -1514,6 +1550,15 @@ entry = [{name = "첫째", strings = ["first"]}, {name = "둘째", strings = ["s
     assert_eq!(paste.pending_id(), None);
     let fresh = dispatch(&mut menu, &mut paste).unwrap().unwrap();
     assert_eq!(fresh.text, "first");
+    let done = PasteOutcome::Done {
+        id: fresh.id,
+        restored: true,
+    };
+    let ticket = paste.wheel_ticket(&done);
+    assert_eq!(ticket, Some(0x100));
+    assert!(paste.outcome(done).is_some());
+    assert!(!paste.start_wheel(ticket, |expected| (mode.get() == expected).then_some(7)));
+    assert!(paste.wheel.is_none());
     assert!(menu.open.is_none());
 }
 

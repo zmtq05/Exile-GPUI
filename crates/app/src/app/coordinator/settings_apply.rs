@@ -143,6 +143,7 @@ impl Coordinator {
         // 같은 게임 연결이라 연결 ID로는 이전 파일의 메시지를 가를 수 없다.
         drop(current.log_pump.take());
         self.inbox.discard_log();
+        self.lab.reset_location();
         self.reset_map_events();
         let enabled = self.settings.map_tracker.enabled;
         cx.update(|cx| self.map.suspend_for_new_log(cx, enabled, &LogCutoff::now()));
@@ -293,6 +294,34 @@ impl Coordinator {
             Err(notice) => self.windows.notices.push(notice),
         }
     }
+}
+
+#[cfg(test)]
+#[gpui::test]
+async fn lab_location_follows_log_path(app: &mut gpui::TestAppContext) {
+    let mut c = super::user_window_tests::coordinator(app);
+    let dir = tempfile::tempdir().unwrap();
+    let mut current = super::user_window_tests::attached();
+    current.log_path = c.game_log_path(&current.game);
+    c.attached = Some(current);
+    c.lab.on_log(&exile_core::log::LogEvent::AreaGenerated {
+        area: "Labyrinth".into(),
+        level: 33,
+        seed: Some(7),
+    });
+    c.apply_log_path(&mut app.to_async()).await;
+    assert_eq!(c.lab.area_seed("Labyrinth"), Some(7));
+
+    let path = dir.path().join("Client.txt");
+    Arc::make_mut(&mut c.settings).paths.log_file = path.display().to_string();
+    c.apply_log_path(&mut app.to_async()).await;
+    let current = c.attached.as_mut().unwrap();
+    if let Some(reader) = current.log.take() {
+        reader.request_stop();
+        reader.join().unwrap();
+    }
+    assert_eq!(current.log_path, path);
+    assert_eq!(c.lab.area_seed("Labyrinth"), None);
 }
 
 #[cfg(test)]

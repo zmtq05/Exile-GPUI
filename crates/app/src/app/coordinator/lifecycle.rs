@@ -18,11 +18,13 @@ use crate::{
     datapack_update::UPDATE_NOTICE,
     presets::PresetSaveFollowUp,
     restart,
-    save_queue::{CSV_EDIT_SKIPPED, SaveQueue},
+    save_queue::{CSV_EDIT_SKIPPED, SaveQueue, SaveTarget},
     session::{NoticeLevel, Session, SlotSaveFollowUp, UiNotice},
-    stash_ninja::config_path,
     ui::{
-        guide_select, notepad::QolModel, settings_window::SettingsSection, theme,
+        guide_select,
+        notepad::QolModel,
+        settings_window::{ExitKind, SettingsSection, Unsettled},
+        theme,
         toast::PublishedNotice,
     },
 };
@@ -48,8 +50,26 @@ fn shutdown_save_failure_message(message: &str) -> String {
     format!("종료 중 {message}")
 }
 
-fn auto_close_blocked(settings_or_slots_busy: bool, session: &Session, notes: &QolModel) -> bool {
-    settings_or_slots_busy || notes.has_unsaved() || session.slots_unsettled()
+fn automatic_exit_blocked(
+    exit: ExitKind,
+    notes: &QolModel,
+    reasons: impl IntoIterator<Item = (Unsettled, bool)>,
+) -> bool {
+    notes.blocks_exit(exit)
+        || reasons
+            .into_iter()
+            .any(|(reason, present)| present && exit.blocks(reason))
+}
+
+fn auto_close_blocked(editor_open: bool, session: &Session, notes: &QolModel) -> bool {
+    automatic_exit_blocked(
+        ExitKind::AutoClose,
+        notes,
+        [
+            (Unsettled::EditorOpen, editor_open),
+            (Unsettled::Slots, session.slots_unsettled()),
+        ],
+    )
 }
 
 const LIVENESS_PROBE_INTERVAL: Duration = Duration::from_secs(3);
@@ -163,7 +183,24 @@ struct UpdateRestartBlockers {
 
 impl UpdateRestartBlockers {
     fn is_blocked(self, notes: &QolModel) -> bool {
-        self != Self::default() || notes.blocks_auto_restart()
+        let active_session = self.stock_failed
+            || self.lab_importing
+            || self.paste_busy
+            || self.map_run_active
+            || self.campaign_timer_running
+            || self.active_notices
+            || self.log_paused;
+        self.settings_busy
+            || automatic_exit_blocked(
+                ExitKind::AutoRestart,
+                notes,
+                [
+                    (Unsettled::EditorOpen, self.user_window_open),
+                    (Unsettled::Slots, self.slots_busy),
+                    (Unsettled::Calibration, self.calibration_busy),
+                    (Unsettled::ActiveSession, active_session),
+                ],
+            )
     }
 }
 
@@ -232,7 +269,7 @@ impl Coordinator {
             user_window_open: self.any_user_window(cx, true),
             settings_busy: self
                 .settings_store
-                .read_with(cx, |s, _| s.blocks_external_restart()),
+                .read_with(cx, |s, _| s.blocks_exit(ExitKind::AutoRestart)),
             // 재고는 조합 창에서만 다시 저장할 수 있어 직접 재시작과 게임 전환은 막지 않는다.
             stock_failed: self.qol.anoints_stock_failed,
             slots_busy: slots_unsettled,
@@ -255,13 +292,14 @@ impl Coordinator {
 
     fn auto_close_blocked(&self, cx: &AsyncApp) -> bool {
         self.model.read_with(cx, |model, cx| {
-            auto_close_blocked(
-                self.settings_door.open.is_some()
-                    || self.slots.borrow().is_open()
-                    || self.settings_store.read(cx).blocks_external_restart(),
-                &model.session,
-                self.qol.model.read(cx),
-            )
+            self.settings_store
+                .read(cx)
+                .blocks_exit(ExitKind::AutoClose)
+                || auto_close_blocked(
+                    self.settings_door.open.is_some() || self.slots.borrow().is_open(),
+                    &model.session,
+                    self.qol.model.read(cx),
+                )
         })
     }
 
@@ -449,7 +487,8 @@ impl Coordinator {
             }
         }
         drop(wake);
-        self.graceful_quit(cx, tray).await;
+        self.graceful_quit(cx).await;
+        drop(tray);
     }
 
     /// 첫 연결 알림이 실제로 보인 뒤에만 본 것으로 남긴다. 보기 전에 앱이나 게임을 끄면 다음 연결 때 다시 띄운다.
@@ -523,136 +562,128 @@ impl Coordinator {
         {
             self.flush_map_tracker(cx);
         }
-        let stash_config = config_path(&self.dirs.state);
-        let stock_file = self.dirs.state.join(exile_core::anoints::STOCK_FILE);
+
         while let Ok(done) = self.saves.done_rx.try_recv() {
-            if done.path == self.safety.path {
-                self.safety.finish_save(&done, Instant::now());
-                continue;
-            }
-            if self
-                .presets
-                .model
-                .read_with(cx, |p, _| p.handles_path(&done.path))
-            {
-                let follow_up = self
-                    .presets
-                    .model
-                    .update(cx, |p, cx| p.finish_and_notify(&done, Instant::now(), cx));
-                if follow_up == PresetSaveFollowUp::ReportFailure
-                    && let Err(error) = done.result
-                {
-                    self.windows.notices.push(save_failure_notice(error));
+            let current = match done.target {
+                SaveTarget::Safety => {
+                    self.safety.finish_save(&done, Instant::now());
+                    continue;
                 }
-                continue;
-            }
-            if done.path == self.campaign_runs_file {
-                if let Err(reason) = done.result {
-                    self.windows.notices.push(UiNotice::new(
-                        "campaign-save",
-                        format!(
-                            "캠페인 기록을 저장하지 못했습니다. 다음 기록 때 다시 시도합니다. {reason}"
-                        ),
-                        NoticeLevel::Error,
-                    ));
-                }
-                continue;
-            }
-            if done.path == self.map.runs_file {
-                if done
-                    .result
-                    .as_ref()
-                    .is_err_and(|error| error == CSV_EDIT_SKIPPED)
-                {
-                    self.windows.notices.push(UiNotice::new(
-                        "map-tracker-run-note",
-                        "어느 맵 기록에 저장할지 확인할 수 없어 일부 메모를 저장하지 못했습니다. 앱을 재시작하면 해당 메모는 파일에 저장된 내용으로 돌아갑니다",
-                        NoticeLevel::Error,
-                    ));
-                } else if let Err(reason) = done.result {
-                    self.windows.notices.push(UiNotice::new(
-                        "map-tracker-save",
-                        format!(
-                            "맵 기록을 저장하지 못했습니다. 다음 기록 때 다시 시도합니다. {reason}"
-                        ),
-                        NoticeLevel::Error,
-                    ));
-                }
-                continue;
-            }
-            if self
-                .qol
-                .model
-                .read_with(cx, |model, _| model.handles_path(&done.path))
-            {
-                let failed = self.qol.model.update(cx, |model, cx| {
-                    if model.finish_save(&done) {
-                        cx.notify();
-                    }
-                    model.save_failed()
-                });
-                // 설정 창이 열려 있으면 그 창의 띠가 알린다.
-                if failed && self.settings_door.open.is_none() {
-                    self.windows.notices.push(UiNotice::new(
-                        "qol-save",
-                        "메모와 알람을 저장하지 못했습니다. 다음에 변경하면 다시 시도합니다",
-                        NoticeLevel::Error,
-                    ));
-                }
-                continue;
-            }
-            if done.path == stock_file {
-                let failed = done.result.is_err();
-                self.qol.anoints_stock_failed = failed;
-                if let Some(popup) = self.overlays.anoints.as_ref() {
-                    popup.set_save_failed(cx, failed);
-                } else if failed {
-                    self.windows.notices.push(UiNotice::new(
-                        "anoints-stock",
-                        "재고를 저장하지 못했습니다. 다음에 변경하면 다시 시도합니다",
-                        NoticeLevel::Error,
-                    ));
-                }
-                continue;
-            }
-            if done.path == stash_config {
-                if let Err(reason) = done.result {
-                    self.windows.notices.push(UiNotice::new(
-                        "stash-config-save",
-                        format!(
-                            "보관함 시세 설정과 북마크를 저장하지 못했습니다. 다음에 변경하면 다시 시도합니다. {reason}"
-                        ),
-                        NoticeLevel::Error,
-                    ));
-                }
-                continue;
-            }
-            let current = if done.path == self.app_file {
-                self.saves.placement_save == Some(done.generation)
-            } else {
-                let slot = self.model.read_with(cx, |model, _| {
-                    self.saves
-                        .tracker
-                        .borrow()
-                        .current_slot(&done, |slot| model.session.slot_epoch(slot))
-                });
-                let Some(slot) = slot else { continue };
-                self.model.update(cx, |model, cx| {
-                    match model
-                        .session
-                        .finish_slot_save(slot, &done.result, Instant::now())
+                SaveTarget::MapPresets | SaveTarget::BetrayalPresets => {
+                    let follow_up = self
+                        .presets
+                        .model
+                        .update(cx, |p, cx| p.finish_and_notify(&done, Instant::now(), cx));
+                    if follow_up == PresetSaveFollowUp::ReportFailure
+                        && let Err(error) = done.result
                     {
-                        SlotSaveFollowUp::None => false,
-                        SlotSaveFollowUp::ReportFailure => true,
-                        SlotSaveFollowUp::FlushPending => {
-                            cx.notify();
-                            false
-                        }
+                        self.windows.notices.push(save_failure_notice(error));
                     }
-                })
+                    continue;
+                }
+                SaveTarget::CampaignRuns => {
+                    if let Err(reason) = done.result {
+                        self.windows.notices.push(UiNotice::new(
+                            "campaign-save",
+                            format!(
+                                "캠페인 기록을 저장하지 못했습니다. 다음 기록 때 다시 시도합니다. {reason}"
+                            ),
+                            NoticeLevel::Error,
+                        ));
+                    }
+                    continue;
+                }
+                SaveTarget::MapRuns => {
+                    if done
+                        .result
+                        .as_ref()
+                        .is_err_and(|error| error == CSV_EDIT_SKIPPED)
+                    {
+                        self.windows.notices.push(UiNotice::new(
+                            "map-tracker-run-note",
+                            "어느 맵 기록에 저장할지 확인할 수 없어 일부 메모를 저장하지 못했습니다. 앱을 재시작하면 해당 메모는 파일에 저장된 내용으로 돌아갑니다",
+                            NoticeLevel::Error,
+                        ));
+                    } else if let Err(reason) = done.result {
+                        self.windows.notices.push(UiNotice::new(
+                            "map-tracker-save",
+                            format!(
+                                "맵 기록을 저장하지 못했습니다. 다음 기록 때 다시 시도합니다. {reason}"
+                            ),
+                            NoticeLevel::Error,
+                        ));
+                    }
+                    continue;
+                }
+                SaveTarget::Notes => {
+                    let failed = self.qol.model.update(cx, |model, cx| {
+                        if model.finish_save(&done) {
+                            cx.notify();
+                        }
+                        model.save_failed()
+                    });
+                    // 설정 창이 열려 있으면 그 창의 띠가 알린다.
+                    if failed && self.settings_door.open.is_none() {
+                        self.windows.notices.push(UiNotice::new(
+                            "qol-save",
+                            "메모와 알람을 저장하지 못했습니다. 다음에 변경하면 다시 시도합니다",
+                            NoticeLevel::Error,
+                        ));
+                    }
+                    continue;
+                }
+                SaveTarget::Stock => {
+                    let failed = done.result.is_err();
+                    self.qol.anoints_stock_failed = failed;
+                    if let Some(popup) = self.overlays.anoints.as_ref() {
+                        popup.set_save_failed(cx, failed);
+                    } else if failed {
+                        self.windows.notices.push(UiNotice::new(
+                            "anoints-stock",
+                            "재고를 저장하지 못했습니다. 다음에 변경하면 다시 시도합니다",
+                            NoticeLevel::Error,
+                        ));
+                    }
+                    continue;
+                }
+                SaveTarget::StashConfig => {
+                    if let Err(reason) = done.result {
+                        self.windows.notices.push(UiNotice::new(
+                            "stash-config-save",
+                            format!(
+                                "보관함 시세 설정과 북마크를 저장하지 못했습니다. 다음에 변경하면 다시 시도합니다. {reason}"
+                            ),
+                            NoticeLevel::Error,
+                        ));
+                    }
+                    continue;
+                }
+                SaveTarget::AppState => self.saves.placement_save == Some(done.generation),
+                SaveTarget::Slot { .. } => {
+                    let slot = self.model.read_with(cx, |model, _| {
+                        self.saves
+                            .tracker
+                            .borrow()
+                            .current_slot(&done, |slot| model.session.slot_epoch(slot))
+                    });
+                    let Some(slot) = slot else { continue };
+                    self.model.update(cx, |model, cx| {
+                        match model
+                            .session
+                            .finish_slot_save(slot, &done.result, Instant::now())
+                        {
+                            SlotSaveFollowUp::None => false,
+                            SlotSaveFollowUp::ReportFailure => true,
+                            SlotSaveFollowUp::FlushPending => {
+                                cx.notify();
+                                false
+                            }
+                        }
+                    })
+                }
             };
             if current && let Err(error) = done.result {
-                if done.path != self.app_file
+                if matches!(done.target, SaveTarget::Slot { .. })
                     && let Some((_, window)) = &self.settings_door.open
                 {
                     window
@@ -668,12 +699,13 @@ impl Coordinator {
         }
     }
 
-    async fn graceful_quit(mut self, cx: &mut AsyncApp, tray: super::Tray) {
+    pub(super) async fn graceful_quit(mut self, cx: &mut AsyncApp) {
         let settings_saves = self
             .settings_store
             .update(cx, |store, cx| store.begin_quit(cx));
         let (door, mut host) = self.settings_host(cx, None);
         door.close(&mut host, None);
+        self.close_stash(cx);
         self.rune_ninja.close_all_and_drain(cx).await;
         let cutoff = LogCutoff::now();
         self.overlays.cancel_all_queued();
@@ -725,7 +757,7 @@ impl Coordinator {
             mut inbox,
             ..
         } = self;
-        let _keep = (_subscriptions, tray);
+        let _keep = _subscriptions;
         let home = &dirs.game_home;
         drop(watch_pump);
         drop(map_history);
@@ -792,35 +824,34 @@ impl Coordinator {
             })
             .await;
         while let Ok(done) = done_rx.try_recv() {
-            let current = if presets.read_with(cx, |p, _| p.handles_path(&done.path)) {
-                [map_save.as_ref(), betrayal_save.as_ref()]
-                    .into_iter()
-                    .flatten()
-                    .any(|(path, generation)| *path == done.path && *generation == done.generation)
-            } else if done.path == app_file {
-                app_generation == Some(done.generation)
-            } else if done.path == campaign_runs_file
-                || done.path == safety.path
-                || done.path == map_runs_file
-                || done.path == config_path(&dirs.state)
-                || done.path == dirs.state.join(exile_core::anoints::STOCK_FILE)
-                || done.path == dirs.home.join(exile_core::notepad::FILE)
-            {
-                true
-            } else {
-                let slot = model.read_with(cx, |model, _| {
-                    tracker
-                        .borrow()
-                        .current_slot(&done, |slot| model.session.slot_epoch(slot))
-                });
-                if let Some(slot) = slot {
-                    model.update(cx, |model, _| {
-                        let _ = model
-                            .session
-                            .finish_slot_save(slot, &done.result, Instant::now());
-                    });
+            let current = match done.target {
+                SaveTarget::MapPresets => map_save == Some((done.target, done.generation)),
+                SaveTarget::BetrayalPresets => {
+                    betrayal_save == Some((done.target, done.generation))
                 }
-                slot.is_some()
+                SaveTarget::AppState => app_generation == Some(done.generation),
+                SaveTarget::CampaignRuns
+                | SaveTarget::Safety
+                | SaveTarget::MapRuns
+                | SaveTarget::StashConfig
+                | SaveTarget::Stock
+                | SaveTarget::Notes => true,
+                SaveTarget::Slot { .. } => {
+                    let slot = model.read_with(cx, |model, _| {
+                        tracker
+                            .borrow()
+                            .current_slot(&done, |slot| model.session.slot_epoch(slot))
+                    });
+                    if let Some(slot) = slot {
+                        model.update(cx, |model, _| {
+                            let _ =
+                                model
+                                    .session
+                                    .finish_slot_save(slot, &done.result, Instant::now());
+                        });
+                    }
+                    slot.is_some()
+                }
             };
             if current && let Err(error) = done.result {
                 log::error!(target: LOG_TARGET, "{}", shutdown_save_failure_message(&error));
@@ -859,6 +890,32 @@ mod auto_close_tests {
             )
         }));
         c
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn campaign_failure_uses_target_even_when_path_matches_app_state() {
+        let mut app = gpui::TestAppContext::single();
+        let mut c = super::super::user_window_tests::coordinator(&mut app);
+        let (tx, rx) = async_channel::unbounded();
+        c.saves.done_rx = rx;
+        tx.try_send(crate::save_queue::SaveDone {
+            target: SaveTarget::CampaignRuns,
+            path: c.app_file.clone(),
+            generation: 1,
+            result: Err("full".into()),
+        })
+        .unwrap();
+        let mut cx = app.to_async();
+        c.drain_save_and_notices(&mut cx);
+        assert!(
+            c.windows
+                .notices
+                .queue_mut()
+                .find("campaign-save")
+                .is_some()
+        );
+        assert!(!c.auto_close_blocked(&cx));
     }
 
     #[cfg(windows)]
@@ -1194,7 +1251,7 @@ mod tests {
 
     #[test]
     fn shutdown_retries_stash_bookmark_after_file_is_unlocked() {
-        use crate::stash_ninja::load_config;
+        use crate::stash_ninja::{config_path, load_config};
         use exile_core::{
             game::Game,
             stash_ninja::{Tab, config::Edit},
@@ -1207,7 +1264,11 @@ mod tests {
         config.apply(&Edit::Bookmarking(Tab::Currency1), |_| 0);
         let (tx, rx) = async_channel::unbounded();
         let queue = SaveQueue::start(tx);
-        queue.request(path.clone(), to_json_bytes(&config));
+        queue.write(
+            SaveTarget::StashConfig,
+            path.clone(),
+            to_json_bytes(&config),
+        );
         rx.recv_blocking().unwrap().result.unwrap();
 
         let locked = fs::OpenOptions::new()
@@ -1219,7 +1280,7 @@ mod tests {
             config.bookmark(Tab::Currency1, 0, "Chaos Orb", true),
             "화폐 탭에 카오스 오브 북마크를 추가하지 못했습니다"
         );
-        queue.request(path, to_json_bytes(&config));
+        queue.write(SaveTarget::StashConfig, path, to_json_bytes(&config));
         assert!(
             rx.recv_blocking().unwrap().result.is_err(),
             "잠근 창고 설정 파일에 쓰기가 성공했습니다"
@@ -1248,9 +1309,10 @@ mod tests {
         let (tx, rx) = async_channel::unbounded();
         let queue = SaveQueue::start(tx);
 
-        queue.request(path.clone(), b"updated".to_vec());
+        let target = SaveTarget::Slot { id: 1, epoch: 0 };
+        queue.write(target, path.clone(), b"updated".to_vec());
         let save_error = rx.recv_blocking().unwrap().result.unwrap_err();
-        queue.remove(path);
+        queue.remove(target, path);
         let delete_error = rx.recv_blocking().unwrap().result.unwrap_err();
         queue.shutdown();
         let shutdown_error = rx.try_recv().unwrap().result.unwrap_err();

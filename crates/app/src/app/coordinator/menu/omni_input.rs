@@ -1,7 +1,4 @@
-use exile_core::{
-    input::{ActionPhase, Mode},
-    item_text,
-};
+use exile_core::{input::ActionPhase, item_text};
 use exile_platform::{
     game,
     hook::{HookHandle, wheel_epoch},
@@ -202,6 +199,7 @@ impl Coordinator {
                 }
             }
         }
+        let ticket = self.paste_state.wheel_ticket(&outcome);
         let notice = if can_open {
             self.model.read_with(cx, |model, _| {
                 self.paste_state
@@ -213,15 +211,16 @@ impl Coordinator {
         if let Some(notice) = notice {
             if !was_wheel && self.overlays.gem_links.is_some() {
                 self.paste_state.wheel = None;
-            } else if !was_wheel && let Some(wheel) = self.paste_state.wheel.as_mut() {
-                if let Some(hook) = self.attached.as_ref().and_then(|a| a.hook.as_deref()) {
-                    self.overlays.tree.close(cx, Some(hook));
-                    wheel.epoch = Some(wheel_epoch(hook.set_mode(Mode::Wheel)));
-                    self.overlays.cancel_pending_omni();
-                } else {
-                    self.paste_state.clear();
+            } else if !was_wheel && self.paste_state.wheel.is_some() {
+                let hook = self.attached.as_ref().and_then(|a| a.hook.as_deref());
+                if !self
+                    .paste_state
+                    .start_wheel(ticket, |ticket| hook?.enter_wheel(ticket).map(wheel_epoch))
+                {
                     return;
                 }
+                self.overlays.tree.close(cx, None);
+                self.overlays.cancel_pending_omni();
             }
             self.windows.notices.push(notice);
         }

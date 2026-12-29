@@ -62,6 +62,7 @@ pub enum SearchMenuEvent {
     },
     Pick {
         opening_id: u64,
+        mode_ticket: Option<u64>,
         list_id: String,
         entry_index: usize,
     },
@@ -106,6 +107,7 @@ pub struct SearchMenu {
     next_context: Option<SearchContext>,
     revision: u64,
     opening_id: u64,
+    mode_ticket: Option<Box<dyn Fn() -> Option<u64>>>,
 }
 impl EventEmitter<SearchMenuEvent> for SearchMenu {}
 impl SearchMenu {
@@ -123,6 +125,10 @@ impl SearchMenu {
             }
         }
         changed
+    }
+
+    pub(crate) fn set_mode_ticket(&mut self, ticket: impl Fn() -> Option<u64> + 'static) {
+        self.mode_ticket = Some(Box::new(ticket));
     }
 
     pub(crate) fn set_opening_id(&mut self, id: u64) {
@@ -250,7 +256,11 @@ impl Render for SearchMenu {
             cx.listener(move |view, _: &ClickEvent, _, cx| {
                 // The previous frame's handler can still receive the release before repaint.
                 if view.revision == row_revision {
-                    cx.emit(action.clone());
+                    let mut event = action.clone();
+                    if let SearchMenuEvent::Pick { mode_ticket, .. } = &mut event {
+                        *mode_ticket = view.mode_ticket.as_ref().and_then(|ticket| ticket());
+                    }
+                    cx.emit(event);
                 }
             })
         };
@@ -315,6 +325,7 @@ impl Render for SearchMenu {
                     name.as_str(),
                     SearchMenuEvent::Pick {
                         opening_id,
+                        mode_ticket: None,
                         list_id: list_id.clone(),
                         entry_index: *entry_index,
                     },

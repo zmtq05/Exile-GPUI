@@ -14,7 +14,7 @@ pub use crate::startup_messages::PublicStartupError;
 pub(crate) use crate::startup_messages::{settings_save_error, state_recovery_notice};
 use crate::{
     dirs::AppDirs,
-    save_queue::{SaveQueue, SaveTracker},
+    save_queue::{SaveQueue, SaveTarget, SaveTracker},
     session::{NoticeLevel, Session, UiNotice},
     slots::SlotBank,
     startup_messages::{io_reason, settings_parse_error, settings_read_error},
@@ -122,8 +122,12 @@ pub(super) fn enqueue_slots(
 ) {
     for removal in session.take_slot_removals() {
         let path = slot_path(home, removal.slot).expect("valid slot");
-        let generation = queue.remove(path.clone());
-        tracker.record(path, generation, removal.slot, removal.epoch);
+        let target = SaveTarget::Slot {
+            id: removal.slot,
+            epoch: removal.epoch,
+        };
+        let generation = queue.remove(target, path.clone());
+        tracker.record(path, generation, target);
     }
     let snapshots = if final_save {
         session.final_slot_saves()
@@ -132,8 +136,12 @@ pub(super) fn enqueue_slots(
     };
     for snapshot in snapshots {
         let path = slot_path(home, snapshot.slot).expect("valid slot");
-        let generation = queue.request(path.clone(), snapshot.bytes);
-        tracker.record(path, generation, snapshot.slot, snapshot.epoch);
+        let target = SaveTarget::Slot {
+            id: snapshot.slot,
+            epoch: snapshot.epoch,
+        };
+        let generation = queue.write(target, path.clone(), snapshot.bytes);
+        tracker.record(path, generation, target);
     }
 }
 

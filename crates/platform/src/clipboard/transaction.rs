@@ -14,17 +14,62 @@ use super::{
 pub fn write_text(text: &str) -> Result<u32, ClipboardError> {
     let text = allocate(&unicode_text(text)?)?;
     let mut open = Clipboard::open()?;
-    if !open.empty() {
-        return Err(ClipboardError::Write);
-    }
-    if !open.publish(CF_UNICODETEXT.0.into(), ClipboardMemory::Global(text)) {
-        return Err(ClipboardError::MutatedNotRestored);
-    }
+    publish_text(&mut open, ClipboardMemory::Global(text), None)?;
     let seq = sequence();
     if seq == 0 {
         return Err(ClipboardError::PublishedWrite);
     }
     Ok(seq)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClipboardWriteOutcome {
+    Skipped,
+    Written(Option<u32>),
+}
+
+/// 복사를 요청한 뒤 내용이 바뀌었거나 번호를 모르면 쓰지 않는다.
+/// 게시 후 소유권을 다시 확인하지 못하면 Written(None)을 반환한다.
+pub fn write_text_if_sequence(
+    text: &str,
+    expected_seq: u32,
+) -> Result<ClipboardWriteOutcome, ClipboardError> {
+    let text = allocate(&unicode_text(text)?)?;
+    conditional_write(
+        Clipboard::open()?,
+        ClipboardMemory::Global(text),
+        expected_seq,
+        Clipboard::finish_restore,
+    )
+}
+
+fn conditional_write<B: Board>(
+    mut board: B,
+    text: B::Memory,
+    expected: u32,
+    finish: impl FnOnce(B) -> Option<u32>,
+) -> Result<ClipboardWriteOutcome, ClipboardError> {
+    if !publish_text(&mut board, text, Some(expected))? {
+        return Ok(ClipboardWriteOutcome::Skipped);
+    }
+    Ok(ClipboardWriteOutcome::Written(finish(board)))
+}
+
+fn publish_text<B: Board>(
+    board: &mut B,
+    text: B::Memory,
+    expected: Option<u32>,
+) -> Result<bool, ClipboardError> {
+    if expected.is_some_and(|seq| !matches_write_sequence(board.sequence(), seq)) {
+        return Ok(false);
+    }
+    if !board.empty() {
+        return Err(ClipboardError::Write);
+    }
+    if !board.publish(CF_UNICODETEXT.0.into(), text) {
+        return Err(ClipboardError::MutatedNotRestored);
+    }
+    Ok(true)
 }
 
 /// 저장 시점의 번호가 그대로일 때만 게시한다. 현재 번호가 바뀌었거나 확인할 수 없으면 `Ok(None)`.
@@ -66,6 +111,7 @@ pub fn set_private_text_if_sequence(
 
 trait Board {
     type Memory;
+    fn sequence(&self) -> u32;
     fn empty(&mut self) -> bool;
     fn publish(&mut self, format: u32, memory: Self::Memory) -> bool;
     fn republish(&mut self, saved: &SavedFormat) -> bool;
@@ -195,6 +241,10 @@ fn restore_prepared<B: Board>(
 impl Board for Clipboard {
     type Memory = ClipboardMemory;
 
+    fn sequence(&self) -> u32 {
+        sequence()
+    }
+
     fn empty(&mut self) -> bool {
         // SAFETY: 이 스레드가 유효한 소유 창으로 연 클립보드다.
         unsafe { EmptyClipboard() }.is_ok()
@@ -217,6 +267,48 @@ mod tests {
     use std::mem::MaybeUninit;
 
     use super::*;
+
+    #[test]
+    fn published_copy_survives_failed_relock() {
+        let board = FakeBoard::failing(&[]);
+        let result = conditional_write(board, (), 10, |board| {
+            assert_eq!(board.ops, [Op::Empty, Op::Publish(CF_UNICODETEXT.0.into())]);
+            None
+        });
+        assert!(matches!(result, Ok(ClipboardWriteOutcome::Written(None))));
+    }
+
+    #[test]
+    fn conditional_copy_publishes_only_unicode_text_for_the_requested_sequence() {
+        for (current, expected) in [(11, 10), (0, 0), (10, 0), (0, 10), (10, 10)] {
+            let mut board = FakeBoard::failing(&[]);
+            board.sequence = current;
+            let published = publish_text(&mut board, (), Some(expected)).unwrap();
+            if current == 10 && expected == 10 {
+                assert!(published);
+                assert_eq!(board.ops, [Op::Empty, Op::Publish(CF_UNICODETEXT.0.into())]);
+            } else {
+                assert!(!published);
+                assert!(board.ops.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn conditional_copy_reports_failure_before_and_after_emptying() {
+        let mut board = FakeBoard::failing(&[0]);
+        assert!(matches!(
+            publish_text(&mut board, (), Some(10)),
+            Err(ClipboardError::Write)
+        ));
+        assert_eq!(board.ops, [Op::Empty]);
+        let mut board = FakeBoard::failing(&[1]);
+        assert!(matches!(
+            publish_text(&mut board, (), Some(10)),
+            Err(ClipboardError::MutatedNotRestored)
+        ));
+        assert_eq!(board.ops, [Op::Empty, Op::Publish(CF_UNICODETEXT.0.into())]);
+    }
 
     #[test]
     fn changed_capture_sequence_skips_empty_and_publish() {
@@ -262,6 +354,7 @@ mod tests {
     }
 
     struct FakeBoard {
+        sequence: u32,
         ops: Vec<Op>,
         fail: Vec<usize>,
     }
@@ -269,6 +362,7 @@ mod tests {
     impl FakeBoard {
         fn failing(fail: &[usize]) -> Self {
             Self {
+                sequence: 10,
                 ops: Vec::new(),
                 fail: fail.to_vec(),
             }
@@ -283,6 +377,10 @@ mod tests {
 
     impl Board for FakeBoard {
         type Memory = ();
+
+        fn sequence(&self) -> u32 {
+            self.sequence
+        }
 
         fn empty(&mut self) -> bool {
             self.step(Op::Empty)

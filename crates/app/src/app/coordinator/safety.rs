@@ -9,7 +9,7 @@ use exile_platform::{hook::HookStats, window};
 use crate::{
     logging::BUILD_COMMIT,
     paste::PasteWorker,
-    save_queue::{SaveDone, SaveQueue},
+    save_queue::{SaveDone, SaveQueue, SaveTarget},
 };
 
 /// 사람이 기다리는 파일이 아니어서, 계속 실패해도 로그를 채우지 않을 만큼 띄운다.
@@ -72,7 +72,11 @@ impl Safety {
         if self.history.writable
             && let Some(queue) = queue
         {
-            queue.request(self.path.clone(), to_json_bytes(&self.history.value));
+            queue.write(
+                SaveTarget::Safety,
+                self.path.clone(),
+                to_json_bytes(&self.history.value),
+            );
         }
     }
 }
@@ -141,6 +145,7 @@ mod tests {
         safety.save_at = Some(now);
         safety.save_when_idle(now, &worker, Some(&queue));
         let failed = done_rx.recv_blocking().unwrap();
+        assert_eq!(failed.target, SaveTarget::Safety);
         assert!(failed.result.is_err());
         safety.finish_save(&failed, now);
         assert_eq!(safety.save_at, Some(now + RETRY_DELAY));

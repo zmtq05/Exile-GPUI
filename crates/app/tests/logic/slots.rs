@@ -2,7 +2,7 @@ use super::fixtures;
 use std::{collections::BTreeMap, fs, path::PathBuf};
 
 use exile_app::{
-    save_queue::{SaveQueue, SaveTracker},
+    save_queue::{SaveQueue, SaveTarget, SaveTracker},
     session::{Session, SlotDeleteAction},
     slots::{ImportTarget, ImportedPob, SlotBank},
 };
@@ -70,7 +70,11 @@ fn switch_during_save_uses_snapshot_slot() {
     let (tx, _) = async_channel::unbounded();
     let queue = SaveQueue::start(tx);
     for snapshot in snapshots {
-        queue.request(
+        queue.write(
+            SaveTarget::Slot {
+                id: snapshot.slot,
+                epoch: snapshot.epoch,
+            },
             slot_path(home.path(), snapshot.slot).unwrap(),
             snapshot.bytes,
         );
@@ -88,8 +92,10 @@ fn save_completions_are_checked_by_path_and_generation() {
     let mut tracker = SaveTracker::default();
     let path = PathBuf::from("slot-1");
     let epoch = s.slot_epoch(1).unwrap();
-    tracker.record(path.clone(), 2, 1, epoch);
+    let target = SaveTarget::Slot { id: 1, epoch };
+    tracker.record(path.clone(), 2, target);
     let mut done = SaveDone {
+        target,
         path: path.clone(),
         generation: 1,
         result: Err("old".into()),
@@ -99,6 +105,11 @@ fn save_completions_are_checked_by_path_and_generation() {
     done.path = PathBuf::from("slot-2");
     assert!(!tracker.accepts(&done, |slot| s.slot_epoch(slot)));
     done.path = path;
+    done.target = SaveTarget::AppState;
+    assert!(!tracker.accepts(&done, |_| Some(epoch)));
+    done.target = SaveTarget::Slot { id: 2, epoch };
+    assert!(!tracker.accepts(&done, |_| Some(epoch)));
+    done.target = target;
     assert!(tracker.accepts(&done, |slot| s.slot_epoch(slot)));
     s.delete_slot(1).unwrap();
     assert!(!tracker.accepts(&done, |slot| s.slot_epoch(slot)));
@@ -159,7 +170,11 @@ fn nine_slots_roundtrip_raw_conditions_progress_and_acquired() {
     let snapshots = s.final_slot_saves();
     assert_eq!(snapshots.len(), 9);
     for snapshot in snapshots {
-        queue.request(
+        queue.write(
+            SaveTarget::Slot {
+                id: snapshot.slot,
+                epoch: snapshot.epoch,
+            },
             slot_path(home.path(), snapshot.slot).unwrap(),
             snapshot.bytes,
         );

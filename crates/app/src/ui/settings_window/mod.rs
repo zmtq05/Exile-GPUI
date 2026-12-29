@@ -49,6 +49,7 @@ mod character_modal;
 mod context_menu;
 #[path = "../settings_edit/mod.rs"]
 mod editing;
+mod exit;
 mod feature_sections;
 mod finder;
 mod finder_routes;
@@ -70,6 +71,7 @@ mod undo;
 mod window_overrides;
 
 pub(in crate::ui) use editing::setting_label;
+pub(crate) use exit::{ExitKind, Unsettled};
 
 pub const LOOKAHEAD_HELP: &str = "다음 몇 페이지까지 새로 들어간 지역을 찾을지 정합니다. 현재 지역이 이어지는 페이지는 세지 않습니다. 마을은 바로 다음 페이지나 현재 지역이 끝난 직후의 페이지에서만 찾습니다. 0이면 자동 진행을 끕니다.";
 use editing::{PresetDraft, PresetKind, SearchEdits, SettingsEdits};
@@ -139,7 +141,7 @@ enum SearchSave {
     Writing(Task<()>),
 }
 
-enum SearchSaveResult {
+pub(crate) enum SearchSaveResult {
     Saved {
         strings: Arc<SearchStrings>,
         bytes: Vec<u8>,
@@ -1023,9 +1025,7 @@ impl SettingsWindow {
 
     /// 창을 닫으면 버려지는 입력이 있다. 파일에 쓰지 못한 메모는 앱에 남아 다시 저장되므로 세지 않는다.
     fn has_unsaved_edits(&self, cx: &App) -> bool {
-        self.has_unsaved_settings(cx)
-            || self.settings.read(cx).save_error().is_some()
-            || self.has_separate_drafts(cx)
+        self.blocks_exit(ExitKind::Quit, cx)
     }
 
     /// 검색 목록 화면을 열지 않았어도 이전 창에서 저장하지 못한 목록이 남아 있을 수 있다.
@@ -1036,10 +1036,7 @@ impl SettingsWindow {
     // 설정 적용으로 저장되지 않는 입력은 먼저 해당 화면에서 마무리한다.
     fn has_separate_drafts(&self, cx: &App) -> bool {
         let finder = self.finder.input.read(cx);
-        finder.is_composing()
-            || finder.is_pasting()
-            || self.settings.read(cx).search_failed.is_some()
-            || self.has_typed_drafts(cx)
+        finder.is_composing() || finder.is_pasting() || self.has_typed_drafts(cx)
     }
 
     /// 재시작하면 사라지는 글이 있거나, 붙여넣기와 한글 조합처럼 아직 칸에 들어가지 않은 글이 있다.
@@ -1061,15 +1058,23 @@ impl SettingsWindow {
     }
 
     fn blocks_external_restart(&self, cx: &App) -> bool {
-        self.settings.read(cx).blocks_external_restart()
-            || self.has_unsaved_edits(cx)
-            || self.has_unsaved_notes(cx)
-            || self.has_note_input(cx)
-            || self
-                .text_inputs(cx)
-                .any(|input| input.read(cx).is_composing())
-            || self.character.read(cx).is_renaming_guide()
-            || self.preset_draft.is_some()
+        self.blocks_exit(ExitKind::ManualRestart, cx)
+    }
+
+    fn blocks_exit(&self, exit: ExitKind, cx: &App) -> bool {
+        use Unsettled::*;
+        self.settings.read(cx).blocks_exit(exit)
+            || (exit.blocks(Draft) && self.has_unsaved_settings(cx))
+            || (exit.blocks(TextDraft) && self.has_separate_drafts(cx))
+            || (exit.blocks(Notes) && self.has_unsaved_notes(cx))
+            || (exit.blocks(RestartInput)
+                && (self.has_note_input(cx)
+                    || self
+                        .text_inputs(cx)
+                        .any(|input| input.read(cx).is_composing())
+                    || self.character.read(cx).is_renaming_guide()
+                    || self.preset_draft.is_some()))
+            || (exit.blocks(OffGameDraft) && self.has_retained_input(cx))
     }
 
     /// 설정 창을 닫아도 저장 작업과 이미 시작한 재시작은 저장소에 남는다.
@@ -1078,19 +1083,31 @@ impl SettingsWindow {
         window: Option<crate::overlay::OverlayHandle<Self>>,
         cx: &mut impl AppContext,
     ) -> bool {
-        if let Some(window) = window
-            && let Ok(allowed) = window.update(cx, |view, _, cx| {
-                let blocked = view.blocks_external_restart(cx);
-                if blocked != view.restart_blocked {
-                    view.restart_blocked = blocked;
-                    cx.notify();
-                }
-                !blocked
-            })
-        {
-            return allowed;
+        Self::allow_restart(ExitKind::ManualRestart, settings, window, cx)
+    }
+
+    pub(crate) fn allow_restart(
+        exit: ExitKind,
+        settings: &Entity<SettingsStore>,
+        window: Option<crate::overlay::OverlayHandle<Self>>,
+        cx: &mut impl AppContext,
+    ) -> bool {
+        if let Some(window) = window {
+            return window
+                .update(cx, |view, _, cx| {
+                    let warn = view.blocks_exit(ExitKind::ManualRestart, cx);
+                    if warn != view.restart_blocked {
+                        view.restart_blocked = warn;
+                        cx.notify();
+                    }
+                    !view.blocks_exit(exit, cx)
+                })
+                .unwrap_or_else(|_| {
+                    !exit.blocks(Unsettled::OffGameDraft)
+                        && settings.read_with(cx, |s, _| !s.blocks_exit(exit))
+                });
         }
-        settings.read_with(cx, |s, _| !s.blocks_external_restart())
+        settings.read_with(cx, |s, _| !s.blocks_exit(exit))
     }
 
     fn discard_and_close(&mut self, cx: &mut Context<Self>) {

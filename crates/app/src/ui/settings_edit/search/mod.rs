@@ -164,7 +164,7 @@ impl SearchInput {
                     input.text().clone_into(value);
                 }
                 ready.typing = true;
-                ready.clear_status();
+                ready.copy_feedback.clear();
             }
             if edited || composition_changed {
                 cx.notify();
@@ -506,13 +506,6 @@ impl ReadyState {
                     *[start, min, max][index] = value;
                 }
             }
-        }
-    }
-
-    fn clear_status(&mut self) {
-        self.copy_feedback.clear();
-        if !matches!(self.status, Some(SearchStatus::Stale)) {
-            self.status = None;
         }
     }
 }
@@ -1159,14 +1152,18 @@ impl SettingsWindow {
         if self.search_busy(cx) {
             return false;
         }
-        let Some(index) = self
+        let Some((index, current)) = self
             .search
             .string_inputs
             .iter()
-            .position(|input| input.entity.read(cx).focus_handle(cx).is_focused(window))
+            .enumerate()
+            .find(|(_, input)| input.entity.read(cx).focus_handle(cx).is_focused(window))
         else {
             return false;
         };
+        if current.entity.read(cx).is_pasting() {
+            return true;
+        }
         if let Some(input) = self.search.string_inputs[index + 1..]
             .iter()
             .find(|input| input.read_only.is_none())
@@ -1282,7 +1279,7 @@ impl SettingsWindow {
                 .selected_string
                 .map(|selected| selected + usize::from(index <= selected));
         }
-        ready.clear_status();
+        ready.copy_feedback.clear();
         true
     }
 
@@ -1323,6 +1320,13 @@ impl SettingsWindow {
             return;
         };
         let typing = std::mem::take(&mut ready.typing);
+        // 목록을 접거나 선택할 때는 실패한 저장을 다시 시도하지 않는다.
+        if matches!(ready.status, Some(SearchStatus::Error(_)))
+            && let Some(failed) = &self.settings.read(cx).search_failed
+            && *failed.strings != ready.draft
+        {
+            ready.status = None;
+        }
         if ready.draft == *ready.saved {
             self.settings
                 .update(cx, |settings, _| settings.search_failed = None);

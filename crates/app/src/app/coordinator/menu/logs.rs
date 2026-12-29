@@ -12,6 +12,18 @@ impl Coordinator {
         self.track_input(cx, &input);
         let current = self.attached.as_ref().map(|a| a.attachment_id);
         match input {
+            TrackingInput::LogStatus {
+                attachment_id,
+                status,
+            } => {
+                if current == Some(attachment_id) {
+                    self.model.update(cx, |model, cx| {
+                        if model.session.apply_log_status(status) {
+                            cx.notify();
+                        }
+                    });
+                }
+            }
             TrackingInput::Log {
                 event,
                 attachment_id,
@@ -136,6 +148,53 @@ impl Coordinator {
         });
         log::info!("start patch={}", patch.unwrap_or("unknown"));
     }
+}
+
+#[test]
+fn log_status_waits_for_the_queued_event() {
+    use super::super::user_window_tests::{attached, coordinator};
+    use crate::app::{MenuInput, pumps::log_pump};
+    use exile_platform::log_reader::{LogMessage, LogStatus};
+
+    let mut app = gpui::TestAppContext::single();
+    let mut c = coordinator(&mut app);
+    c.attached = Some(attached());
+    let (logs, rx) = async_channel::unbounded();
+    let (notices, _rx) = async_channel::unbounded();
+    let _pump =
+        app.update(|cx| log_pump(cx, c.model.clone(), 1, 0, rx, notices, c.menu_tx.clone()));
+    logs.try_send(LogMessage::Event(LogEvent::LevelUp {
+        character: "Synthetic".into(),
+        level: 7,
+    }))
+    .unwrap();
+    let stale = LogStatus::Stale {
+        path: "synthetic.log".into(),
+    };
+    logs.try_send(LogMessage::Status(stale.clone())).unwrap();
+    app.run_until_parked();
+
+    let mut cx = app.to_async();
+    let model = c.model.clone();
+    let state = |cx: &AsyncApp| {
+        model.read_with(cx, |m, _| {
+            (
+                m.session.search_context().level,
+                m.session.log_status().clone(),
+            )
+        })
+    };
+    let drain_one = |c: &mut Coordinator, cx: &mut AsyncApp| {
+        let Some(MenuInput::Tracking(input)) = c.inbox.next(None, || false) else {
+            panic!("expected tracking input");
+        };
+        futures::executor::block_on(c.handle_tracking_input(cx, input));
+    };
+    assert_eq!(state(&cx), (None, LogStatus::Healthy));
+    drain_one(&mut c, &mut cx);
+    assert_eq!(state(&cx), (Some(7), LogStatus::Healthy));
+    drain_one(&mut c, &mut cx);
+    assert_eq!(state(&cx), (Some(7), stale));
 }
 
 #[test]

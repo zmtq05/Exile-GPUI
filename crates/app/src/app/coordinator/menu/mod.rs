@@ -111,7 +111,9 @@ impl Coordinator {
     }
 
     async fn yield_for_forced_redraw(&self, cx: &mut AsyncApp) {
-        if self.model.read_with(cx, |model, _| model.force_redraw) {
+        if self.model.read_with(cx, |model, _| model.force_redraw)
+            && !self.settings_store.read_with(cx, |s, _| s.shutting_down())
+        {
             cx.background_executor()
                 .timer(Duration::from_millis(16))
                 .await;
@@ -226,7 +228,9 @@ impl Coordinator {
                         self.request_settings_calibration(cx, id, &list_id, handoff);
                     }
                 },
-                MenuInput::Apply(ApplyResult::Applied) => self.apply_saved_settings(cx).await,
+                MenuInput::Apply(ApplyResult::Applied | ApplyResult::RestartFailed) => {
+                    self.apply_saved_settings(cx).await
+                }
                 MenuInput::Apply(ApplyResult::RestartStarted(_)) => return true,
                 MenuInput::Apply(ApplyResult::SaveFailed(error)) => {
                     if self.settings_door.open.is_none() {
@@ -237,7 +241,7 @@ impl Coordinator {
                         ));
                     }
                 }
-                MenuInput::Apply(ApplyResult::RestartFailed) | MenuInput::PresetsChanged => {}
+                MenuInput::PresetsChanged => {}
                 MenuInput::GameSwitch => {
                     if self.restart_for_game_switch(cx) {
                         return true;
@@ -247,7 +251,13 @@ impl Coordinator {
                     self.reload_guide(cx, result).await
                 }
                 MenuInput::Reload(WatchResult::SearchStrings(result)) => {
-                    self.reload_search(cx, result)
+                    // 내부 저장 뒤 같은 내용의 파일 감시 알림이 와도 새로 시작한 검색은 유지한다.
+                    if self.health.search_reload_failed
+                        || !matches!(&result, Ok(strings) if strings == &self.search)
+                    {
+                        self.health.search_reload_failed = result.is_err();
+                        self.reload_search(cx, result);
+                    }
                 }
                 MenuInput::TemplatesReloaded(update) => {
                     *refresh_targets = true;
@@ -887,5 +897,141 @@ impl Coordinator {
                 self.rune_ninja.close_debug(cx, id);
             }
         }
+    }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn shutdown_skips_forced_redraw_delay() {
+    use futures::FutureExt as _;
+    let mut app = gpui::TestAppContext::single();
+    let c = super::user_window_tests::coordinator(&mut app);
+    let mut cx = app.to_async();
+    c.model.update(&mut cx, |m, _| m.force_redraw = true);
+    assert!(c.yield_for_forced_redraw(&mut cx).now_or_never().is_none());
+    let saves = c.settings_store.update(&mut cx, |s, cx| s.begin_quit(cx));
+    assert_eq!(c.yield_for_forced_redraw(&mut cx).now_or_never(), Some(()));
+    app.foreground_executor().block_on(saves);
+}
+
+#[cfg(all(test, windows))]
+mod saved_settings_tests {
+    use super::*;
+    use crate::app::coordinator::{
+        SettingsStore, subscribe_settings_saves, user_window_tests::coordinator,
+    };
+    use gpui::{AppContext as _, TestAppContext};
+
+    fn setup(app: &mut TestAppContext, dir: &std::path::Path) -> Coordinator {
+        let mut c = coordinator(app);
+        c.settings_store = app.new(|_| {
+            SettingsStore::new(
+                c.settings.clone(),
+                dir.join("settings.toml"),
+                dir.join("search_strings.toml"),
+                |_| Err(std::io::Error::other("spawn failed")),
+            )
+        });
+        c._subscriptions.extend(
+            app.update(|cx| subscribe_settings_saves(cx, &c.settings_store, c.menu_tx.clone())),
+        );
+        c
+    }
+
+    #[gpui::test]
+    async fn failed_restart_applies_saved_timing_but_keeps_the_running_pack(
+        app: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut c = setup(app, dir.path());
+        c.settings_store.update(app, |store, cx| {
+            store.test_restart_with_timing(c.model.read(cx).session.pack().clone(), cx);
+        });
+        app.run_until_parked();
+        let saved = std::fs::read_to_string(dir.path().join("settings.toml")).unwrap();
+        assert!(saved.contains("restart-pack"));
+        assert!(saved.contains("copy_wait_ms = 110"));
+        assert!(
+            !c.drain_inputs(&mut app.to_async(), None, &mut false, &mut false)
+                .await
+        );
+        assert_eq!(c.settings.timing.copy_wait_ms, 110);
+        assert!(c.settings.paths.datapack_dir.is_empty());
+    }
+
+    #[gpui::test]
+    async fn saved_search_reaches_the_menu_without_a_watcher(app: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut c = setup(app, dir.path());
+        let path = dir.path().join("search_strings.toml");
+        std::fs::write(&path, "original").unwrap();
+        c.settings_store
+            .update(app, |store, cx| store.test_save_search(cx));
+        app.run_until_parked();
+        let saved = exile_core::search_strings::SearchStrings::parse(
+            &path,
+            &std::fs::read_to_string(&path).unwrap(),
+        )
+        .unwrap();
+        assert!(
+            !c.drain_inputs(&mut app.to_async(), None, &mut false, &mut false)
+                .await
+        );
+        assert_eq!(c.search, saved);
+    }
+
+    #[gpui::test]
+    async fn search_reload_recovers_when_original_content_is_restored(app: &mut TestAppContext) {
+        let mut c = coordinator(app);
+        let mut cx = app.to_async();
+        let original = c.search.clone();
+        let error = UiNotice::new("search-reload", "invalid", NoticeLevel::Error);
+        for (result, expected) in [
+            (Err(error), "invalid"),
+            (Ok(original.clone()), "정규식 갱신"),
+        ] {
+            c.menu_tx
+                .try_send(MenuInput::Reload(WatchResult::SearchStrings(result)))
+                .unwrap();
+            c.drain_inputs(&mut cx, None, &mut false, &mut false).await;
+            let queue = c.windows.notices.queue_mut();
+            assert_eq!(
+                queue
+                    .get(queue.find("search-reload").unwrap())
+                    .unwrap()
+                    .text,
+                expected
+            );
+            assert_eq!(c.search, original);
+        }
+        let epoch = c.foreground_epoch.current();
+        c.menu_tx
+            .try_send(MenuInput::Reload(WatchResult::SearchStrings(Ok(original))))
+            .unwrap();
+        c.drain_inputs(&mut cx, None, &mut false, &mut false).await;
+        assert_eq!(c.foreground_epoch.current(), epoch);
+    }
+
+    #[gpui::test]
+    async fn repeated_search_reload_keeps_new_input_but_external_edits_still_apply(
+        app: &mut TestAppContext,
+    ) {
+        let mut c = coordinator(app);
+        let mut cx = app.to_async();
+        let reload = |strings| MenuInput::Reload(WatchResult::SearchStrings(Ok(strings)));
+        let epoch = c.foreground_epoch.current();
+        c.menu_tx.try_send(reload(c.search.clone())).unwrap();
+        c.drain_inputs(&mut cx, None, &mut false, &mut false).await;
+        assert_eq!(c.foreground_epoch.current(), epoch);
+
+        let external = exile_core::search_strings::SearchStrings::parse(
+            &c.dirs.search_strings_file,
+            "[[list]]\nid = 'external'\nname = 'external'\n",
+        )
+        .unwrap();
+        c.menu_tx.try_send(reload(external.clone())).unwrap();
+        c.drain_inputs(&mut cx, None, &mut false, &mut false).await;
+        assert_eq!(c.search, external);
+        assert_ne!(c.foreground_epoch.current(), epoch);
     }
 }
