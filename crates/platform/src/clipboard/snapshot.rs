@@ -1,4 +1,7 @@
+use std::ffi::OsString;
 use std::mem::offset_of;
+use std::os::windows::ffi::OsStringExt;
+use std::path::Path;
 
 use windows::Win32::Graphics::Gdi::SetEnhMetaFileBits;
 use windows::Win32::System::DataExchange::GetClipboardFormatNameW;
@@ -6,7 +9,7 @@ use windows::Win32::System::Ole::{
     CF_DIB, CF_DIBV5, CF_DIF, CF_ENHMETAFILE, CF_HDROP, CF_PENDATA, CF_RIFF, CF_SYLK, CF_TIFF,
     CF_UNICODETEXT, CF_WAVE, CLIPBOARD_FORMAT,
 };
-use windows::Win32::UI::Shell::{DROPFILES, FILEDESCRIPTORW};
+use windows::Win32::UI::Shell::{DROPFILES, FILEDESCRIPTORW, PATHCCH_MAX_CCH};
 use windows::core::Owned;
 
 use super::win32::{Clipboard, ClipboardMemory, allocate, next_format};
@@ -201,7 +204,6 @@ impl CopiedFiles {
     }
 }
 
-/// 저장한 경로 목록과 설명자의 파일 이름을 같은 순서로 대조한다.
 fn matching_files(paths: &[u8], descriptor: &[u8]) -> Option<()> {
     let count = read_u32(descriptor, 0)? as usize;
     if count == 0 || read_u32(paths, offset_of!(DROPFILES, fWide))? == 0 {
@@ -222,7 +224,12 @@ fn matching_files(paths: &[u8], descriptor: &[u8]) -> Option<()> {
                 .as_chunks()
                 .0,
         )?;
-        if name.is_empty() || name != described {
+        if name.is_empty() || name != described || path.len() >= PATHCCH_MAX_CCH as usize {
+            return None;
+        }
+        let wide: Vec<_> = path.iter().copied().map(u16::from_ne_bytes).collect();
+        let path = OsString::from_wide(&wide);
+        if !Path::new(&path).is_absolute() {
             return None;
         }
         rest = remaining;
@@ -502,6 +509,37 @@ mod tests {
     }
 
     #[test]
+    fn only_a_fully_qualified_drop_path_can_replace_file_contents() {
+        let names = described(&["둘.txt"]);
+        for path in [
+            r"둘.txt",
+            r"relative\둘.txt",
+            r"\둘.txt",
+            r"C:folder\둘.txt",
+        ] {
+            assert_eq!(
+                matching_files(&dropped(&[path], true), &names),
+                None,
+                "{path}"
+            );
+        }
+        for path in [
+            r"C:\한글\둘.txt",
+            r"\\server\share\둘.txt",
+            r"\\?\C:\한글\둘.txt",
+            r"\\?\UNC\server\share\둘.txt",
+        ] {
+            assert_eq!(
+                matching_files(&dropped(&[path], true), &names),
+                Some(()),
+                "{path}"
+            );
+        }
+        let too_long = format!(r"C:\{}\둘.txt", "a".repeat(PATHCCH_MAX_CCH as usize));
+        assert_eq!(matching_files(&dropped(&[&too_long], true), &names), None);
+    }
+
+    #[test]
     fn removing_a_descriptor_requires_a_saved_drop_list() {
         // SAFETY: 형식 이름은 정적 NUL 종료 문자열이다.
         let (descriptor, contents) = unsafe {
@@ -591,6 +629,11 @@ mod tests {
         let mut truncated = described(&names);
         truncated.truncate(size_of::<FILEDESCRIPTORW>());
         for (case, paths, descriptor_bytes) in [
+            (
+                "상대 경로",
+                dropped(&[r"a\one.txt", r"D:\둘.md"], true),
+                described(&names),
+            ),
             (
                 "이름이 다름",
                 dropped(&two, true),

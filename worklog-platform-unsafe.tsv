@@ -83,3 +83,5 @@ timestamp	file	unsafe_count	issues_found	fixes	commit
 2026-12-29T14:59:51Z	crates/platform/src/clipboard/snapshot.rs	0	저장된 파일만으로 복구를 판단하는 변경과 FineTimer 직접 생성 금지 검토	4278cc08에 대한 별도 읽기 전용 검토에서 회귀 지적 없음. 독립 검토자는 빌드·시험을 실행하지 않음	dda6ab9f961a92d779f497f0b75863c774c8a6ce
 2026-12-29T14:59:51Z	crates/platform	0	파일별 공통 검사와 모델 실행을 커밋 기록과 대조	기준부터 dda6ab9f까지 30개 커밋 모두 실제 실행 순서와 일치. 변경 경로별 formal_coverage.toml 설정 이름, privacy·fmt·clippy·tests 성공 확인. 공통 검사에 독립 검토는 포함하지 않음	dda6ab9f961a92d779f497f0b75863c774c8a6ce
 2026-12-29T14:59:51Z	crates/platform	0	시험 도구는 셸 복사 본문을 건너뛰어도 성공으로 집계	전체 대상 성공 집계 524건 중 셸 1건은 권한 부족으로 조기 반환. 별도 데스크톱 시험 18건 통과. 문서 검사와 7개 view.mjs 문법 검사 통과. 사용자 클립보드 교체 7건은 제외	dda6ab9f961a92d779f497f0b75863c774c8a6ce
+2026-12-29T15:00:36Z	crates/platform/src/clipboard/win32.rs	0	재잠금 실패 후 같은 스레드의 다음 창이 연 클립보드를 이전 가드가 닫는 경우 미검사	재잠금 함수로 실패 주입. 열린 표시를 남기는 변이에서 새 창 확인 오류 0x80070006 재현, 원복 후 재잠금 성공. 실제 데이터는 읽고 쓰지 않음. TLC 2개와 공통 검사 통과	47da50d00091852c83dfbd01a33694dd370f5089
+2026-12-29T15:00:36Z	crates/platform/tests/clipboard.rs	0	닫는 시점에 모든 형식의 합성이 끝난다는 주석은 지연 렌더링과 맞지 않음	운영 코드와 시험 양쪽에 실제로 유지하는 창과 잠금 수명을 기술. 닫은 뒤 다시 열어 소유자 확인	47da50d00091852c83dfbd01a33694dd370f5089
