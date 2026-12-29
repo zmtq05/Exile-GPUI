@@ -46,8 +46,10 @@ const steps = {
     GameProcessStarts: "game process starts",
     ProbeIntervalElapsed: "app can check the game process again",
     GameExits: "game connection is lost",
-    OpenSettings: "Settings, a slot import or unsaved slots, notes or alarms block auto-close",
-    CloseSettings: "the last shared auto-close blocker clears",
+    OpenSettings: "Settings opens",
+    CloseSettings: "Settings closes",
+    ChangeUnsettled: "pending or failed saves change",
+    DisabledTick: "auto-close is disabled",
     OpenSlotSelection: "you open slot selection",
     CloseSlotSelection: "slot selection closes",
     RequestSettingsCalibration: "you start calibration from Settings",
@@ -55,13 +57,15 @@ const steps = {
     CompleteCalibrationTest: "detection test ends without opening the editor",
     EndHandoff: "Settings handoff ends",
     QueueOverlayOpen: "you request an overlay [game out of focus]",
-    ConsumeOverlayOpen: "game gains focus and the overlay opens",
     OpenOverlayNow: "you open an overlay [game in focus]",
     AutoCloseTick: "auto-close timer expires [game process absent and no blocker remains]",
     Done: "app stays closed",
 };
 
-export function step(action, from) {
+export function step(action, from, to) {
+    if (action === "ConsumeOverlayOpen") {
+        return to.overlay_slot === "open" ? "queued overlay opens" : "queued open fails and clears";
+    }
     if (action === "CloseOrCancelOverlay") {
         return from.overlay_slot === "queued" ? "queued request is canceled" : "overlay closes";
     }

@@ -37,7 +37,11 @@ timestamp	skill	step	result	evidence	commit
 2026-12-29T12:54:23Z	clipboard-transactions	temporal	pass	WorkerProgress under WF(Next), 192983 + 2973 states, accepted text and conditional release retry drain	ee179b8bbd11
 2026-12-29T12:54:24Z	clipboard-transactions	mutation	rejected	Old number and skipped submit broke ReadSequenceIsCurrent and SubmitBeforeRead, no resume stuttered at state 8	ee179b8bbd11
 2026-12-29T12:56:56Z	clipboard-transactions	gate	pass	privacy, fmt, coverage, 18 configs, core 1474 passed 1 ignored, clippy passed	ee179b8bbd11
-2026-12-29T12:58:28Z	overlay-pipeline	review	model-drift	22 source paths. Fixed panel hide, second tick, cancel on hide, in-drain request and status/game backoff	:/overlay-pipeline audit
-2026-12-29T12:58:28Z	overlay-pipeline	temporal	pass	PlacementProgress under WF(Next) measures after mismatch and drains scheduled work. 675 + 240 distinct states	:/overlay-pipeline audit
-2026-12-29T12:58:28Z	overlay-pipeline	mutation	rejected	Lost replacement, pending after hide, moved mismatch, early and game-blind tooltip rejected. Missing retry stuttered at state 7	:/overlay-pipeline audit
-2026-12-29T13:01:17Z	overlay-pipeline	gate	pass	privacy, fmt, coverage, 18 configs, core 1474 passed 1 ignored, clippy passed	:/overlay-pipeline audit
+2026-12-29T12:58:28Z	overlay-pipeline	review	model-drift	22 source paths. Fixed panel hide, second tick, cancel on hide, in-drain request and status/game backoff	2ed78e46b8a2
+2026-12-29T12:58:28Z	overlay-pipeline	temporal	pass	PlacementProgress under WF(Next) measures after mismatch and drains scheduled work. 675 + 240 distinct states	2ed78e46b8a2
+2026-12-29T12:58:28Z	overlay-pipeline	mutation	rejected	Lost replacement, pending after hide, moved mismatch, early and game-blind tooltip rejected. Missing retry stuttered at state 7	2ed78e46b8a2
+2026-12-29T13:01:17Z	overlay-pipeline	gate	pass	privacy, fmt, coverage, 18 configs, core 1474 passed 1 ignored, clippy passed	2ed78e46b8a2
+2026-12-29T13:01:43Z	verify-coordinator-lifecycle	review	model-drift	16 paths. Store-level save blockers persist after closing settings. Split delivery and restoration, check slots twice and zero minute ticks	:/verify-coordinator-lifecycle audit
+2026-12-29T13:01:44Z	verify-coordinator-lifecycle	temporal	pass	2808 distinct states. WF on periodic enabled ticks, probe interval and pending handoff service. Editor may remain open	:/verify-coordinator-lifecycle audit
+2026-12-29T13:01:44Z	verify-coordinator-lifecycle	mutation	rejected	Lost blocker, slot check, restoration or test publication detected. No quit looped at 6-7. No detach cleanup stuttered at 8	:/verify-coordinator-lifecycle audit
+2026-12-29T13:05:01Z	verify-coordinator-lifecycle	gate	pass	privacy, fmt, coverage, 18 configs, core 1474 passed 1 ignored, clippy passed	:/verify-coordinator-lifecycle audit
