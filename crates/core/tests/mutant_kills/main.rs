@@ -1,4 +1,5 @@
 mod acquire;
+mod map_tracker;
 
 use std::path::Path;
 

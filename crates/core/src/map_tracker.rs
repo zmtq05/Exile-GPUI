@@ -451,12 +451,12 @@ pub fn classify_area(game: Game, area: &AreaId, names: &Names, inside_run: bool)
     } else {
         AreaKind::Other
     };
-    if id.starts_with("MapSideArea")
-        || id == "MapLeaguePortal"
-        || (game == Game::Poe2 && starts_with_any(id, &["abyss_depths", "abyss_boss"]))
-    {
+
+    // Map으로 시작해도 부가 지역과 리그 포털은 새 판을 시작하지 않는다.
+    if id.starts_with("MapSideArea") || id == "MapLeaguePortal" {
         return fallback;
     }
+
     let content = match game {
         Game::Poe1 => &POE1_RUN_PREFIXES[..],
         Game::Poe2 => &POE2_RUN_PREFIXES[..],
@@ -952,10 +952,10 @@ impl MapTracker {
             .as_ref()
             .is_some_and(|active| active.location == Location::InSide)
         {
-            if !enabled {
-                self.clock.stop();
-            } else if !self.clock.running() {
+            if enabled {
                 self.clock.start();
+            } else {
+                self.clock.stop();
             }
         }
     }
@@ -1209,9 +1209,6 @@ impl MapTracker {
                         self.awaiting_name_generation = None;
                         if !self.track_side_areas {
                             self.clock.stop();
-                        } else if self.active.is_some() && !self.clock.running() {
-                            self.clock.start();
-                            self.sample(now, foreground, input_age);
                         }
                         if let Some(active) = self.active.as_mut() {
                             active.location = Location::InSide;
