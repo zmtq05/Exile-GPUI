@@ -63,3 +63,41 @@ fn a_vertical_tree_fits_between_both_margins_and_stays_centered() {
     assert_eq!(screen(top), (200., 20.));
     assert_eq!(screen(bottom), (200., 420.));
 }
+
+#[test]
+fn an_unknown_node_is_reported_once_in_the_main_view_and_skipped_in_ascendancy() {
+    use exile_core::{
+        pob::TreeSpec,
+        tree::sets::{ascendancy_views, diff},
+    };
+
+    let data = TreeData::from_json(
+        br#"{
+            "nodes":{
+                "1":{"ascendancyName":"Champion","isAscendancyStart":true},
+                "2":{"ascendancyName":"Champion"},
+                "3":{}
+            },
+            "groups":{},
+            "constants":{"orbitRadii":[],"skillsPerOrbit":[]}
+        }"#,
+    )
+    .unwrap();
+    let spec = TreeSpec {
+        title: Default::default(),
+        tree_version: "3_29".into(),
+        nodes: [1, 2, 3, 99].into(),
+        mastery_effects: Default::default(),
+        class_id: 0,
+        ascendancy_id: 1,
+        start_level: None,
+    };
+    let main = diff(None, &spec, &data);
+    assert_eq!(main.missing, 1);
+    assert_eq!(main.add, [3].into());
+
+    let [first, ..] = ascendancy_views([&spec], &data);
+    let ascendancy = first.unwrap();
+    assert_eq!(ascendancy.missing, 0);
+    assert_eq!(ascendancy.add, [1, 2].into());
+}
