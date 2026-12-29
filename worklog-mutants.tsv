@@ -224,3 +224,8 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 # EQUIVALENT L109 [1] 창 위치 JSON의 예상 형식을 설명하는 Serde 문구만 달라진다. 역직렬화 실패와 손상 파일 처리 결과는 같다.
 # REAL_GAP L172 [1] 보조 모니터의 음수 좌표와 창 크기가 상태 파일에 저장되어 재시작 후에도 복원되어야 한다.
 # total 19 → 19, UNVIABLE 2 → 2, TIMEOUT 0 → 0
+2026-12-29T21:21:49Z	crates/core/src/state/calibration.rs	5	5	2	0	0	0	9feeb5be2722
+# REAL_GAP L44 [2] 1형식의 빈 보정 목록은 기본값으로 이관한다. 항목별 배열은 비어 있어도 2형식에서만 읽는다.
+2026-12-29T21:21:49Z	crates/core/src/state/guide_copies.rs	0	0	0	0	0	0	9feeb5be2722
+# 가이드 사본 자료형과 기본값 선언에서 cargo-mutants가 생성한 변이는 없다.
+2026-12-29T21:21:49Z	crates/core/src/state/mod.rs	3	3	0	0	0	0	9feeb5be2722
