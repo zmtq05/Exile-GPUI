@@ -56,7 +56,9 @@ export function step(action, from, to) {
     case "LeaveMap": return "suspend map recording";
     case "PauseMap": return "suspend map recording";
     case "ResumeMap": return "resume log reading";
+    case "FinishRequest":
     case "FinishMap": return "finish the current map";
+    case "SampleMap": return "sample the map clock";
     case "StartCampaign": return "start or resume the timer";
     case "StopCampaign": return "stop the timer";
     case "CampaignArea": return "stop the timer";

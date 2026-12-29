@@ -143,6 +143,10 @@ enum Input {
     Login,
     Death,
     Finish,
+    FinishId(u64),
+    Unseeded,
+    Sample(bool),
+    Pause,
     Drain,
 }
 
@@ -155,7 +159,7 @@ fn maps(name: &'static str, lane: &str, inputs: &[Input]) -> Trace {
     };
     let mut tracker = MapTracker::for_game(game);
     let names = Names::default();
-    let now = Instant::now();
+    let mut now = Instant::now();
     let recent = Some(Duration::ZERO);
     for input in inputs {
         let (op, arg, line) = match input {
@@ -164,6 +168,28 @@ fn maps(name: &'static str, lane: &str, inputs: &[Input]) -> Trace {
                 *key,
                 format!("Generating level 80 area \"{id}\" with seed {seed}"),
             ),
+            Input::Unseeded => ("Generate", "U", "Generating level 80 area \"MapA\"".into()),
+            Input::Sample(foreground) => {
+                now += Duration::from_secs(1);
+                let changed = tracker.sample(now, *foreground, recent);
+                let current = tracker.snapshot().current.unwrap();
+                trace.step(
+                    "SampleMap",
+                    foreground,
+                    (changed, current.elapsed_secs, current.active),
+                );
+                continue;
+            }
+            Input::Pause => {
+                let stopped = tracker.on_log_paused(now, true, recent);
+                let current = tracker.snapshot().current.unwrap();
+                trace.step(
+                    "PauseMap",
+                    "",
+                    (stopped, current.elapsed_secs, current.active),
+                );
+                continue;
+            }
             Input::Name(origin) => (
                 "EnterName",
                 if *origin == 1 { "first" } else { "second" },
@@ -171,8 +197,12 @@ fn maps(name: &'static str, lane: &str, inputs: &[Input]) -> Trace {
             ),
             Input::Login => ("ConnectLogin", "", "Connected to test.login.invalid".into()),
             Input::Death => ("DieInMap", "", ": 가짜 님이 사망했습니다.".into()),
-            Input::Finish => {
-                let generation = tracker.active_run().unwrap();
+            Input::Finish | Input::FinishId(_) => {
+                let generation = if let Input::FinishId(id) = input {
+                    *id
+                } else {
+                    tracker.active_run().unwrap()
+                };
                 let ok = tracker.finish_active_generation(generation, now, true, recent);
                 trace.step(
                     "FinishMap",
@@ -192,6 +222,9 @@ fn maps(name: &'static str, lane: &str, inputs: &[Input]) -> Trace {
             }
         };
         let event = parse_line(&format!("[synthetic] {line}")).unwrap();
+        if matches!(input, Input::Unseeded) {
+            assert!(matches!(event, LogEvent::AreaGenerated { seed: None, .. }));
+        }
         if let Input::Area(_, id, seed) = input {
             assert_eq!(
                 event,
@@ -241,6 +274,35 @@ fn log_campaign_map() {
         "log-campaign-map",
         [
             line_limit(),
+            maps(
+                "map_focus",
+                "unseeded",
+                &[
+                    Unseeded,
+                    Sample(false),
+                    Sample(false),
+                    Sample(true),
+                    Sample(true),
+                    Pause,
+                    Sample(true),
+                ],
+            ),
+            maps(
+                "seedless_reentry",
+                "unseeded",
+                &[Unseeded, Finish, Unseeded, Drain],
+            ),
+            maps("name_after_login", "names", &[A, Login, B, Name(1), Drain]),
+            maps(
+                "name_after_third_map",
+                "names",
+                &[A, B, Name(1), Area("C", "MapC", 3), Name(2), Drain],
+            ),
+            maps(
+                "stale_and_duplicate_finish",
+                "seeded",
+                &[A, Finish, B, FinishId(1), Finish, FinishId(2), Drain],
+            ),
             rotation(),
             scan_retry(),
             campaign("inactive", 0),

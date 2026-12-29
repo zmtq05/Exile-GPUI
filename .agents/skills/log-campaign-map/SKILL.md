@@ -5,7 +5,7 @@ description: "TLC for LogReader/TailState framing, campaign timing, login and he
 
 # Log, Campaign Timer, and Map Tracker
 
-기준 커밋은 `5d76dcbf`이다. 다시 동기화할 때는 `/maintain-formal-verification-skill`로 Rust 전이를 먼저 확인한다.
+기준 커밋은 `2150aa53`이다. 다시 동기화할 때는 `/maintain-formal-verification-skill`로 Rust 전이를 먼저 확인한다.
 
 가이드의 포인터 진입과 이탈은 다시 그리기만 요청한다. 경험치 경고 설정은 표시 폭을 정할 때 읽기만 한다. 로그 줄 분리, 캠페인 시간 계산, 맵 식별과 일시 정지 중 쌓인 사건의 재생 순서는 같다.
 
@@ -41,12 +41,17 @@ For a mutation check, use a scratch config with `INIT Init`, `NEXT Next`, and an
 
 ## Findings
 
-TLC가 상태 8,695개를 생성하고 서로 다른 1,594개를 검사했다. 설정된 규칙 39개가 모두 통과했다.
+Java 21에서 TLC가 상태 15,307개를 생성하고 서로 다른 1,978개를 검사했다. 설정된 규칙 46개가 모두 통과했다. [코드 대조와 반례](../../../tools/formal-traces/log-campaign-map/AUDIT.md)를 참조한다.
 
 `bash tools/formal-traces/run.sh --negative log-campaign-map`은 Rust가 합성 입력에서 관측한 결과를 기존 액션과 대조하고, 관측값 하나를 바꾼 경우 거부하는지 확인한다. [관측값과 범위](../../../tools/formal-traces/log-campaign-map/README.md)를 참조한다.
 
 | Rule | Behavior checked and mutation |
 | --- | --- |
+| `TailResetClearsPrefix`, `DispatchHonorsGeneration` | 파일 교체 때 부분 줄을 지울 수 있고, 일시정지 중이거나 이전 세대의 청크는 전달하지 않는다. |
+| `StaleFinishStaysPut` | 다른 세대나 현재 판이 없는 종료 요청은 상태를 보존한다. |
+| `MapClockFollowsPreviousFocus`, `MapSamplePrimesNextInterval` | 최근 입력이 있는 1초 표본에서 직전 전경 시간만 더하고 다음 표본을 준비한다. 누적 초는 3에서 포화시킨다. |
+| `LateAreaSplitsAtCutoff` | 종료 시각을 넘긴 지역은 마감 시각으로 표본을 닫은 뒤 분할한다. |
+| `DrainProgress` | 약한 공정성 아래에서 리더 청크와 한정된 명령·로그·마감 작업을 끝낸다. |
 | `StartupReadRespectsCancellation` | 읽기 전에 취소하면 EOF와 겹쳐도 중단 결과가 우선한다. `ScanStartup`의 두 조건을 바꾸면 실패한다. |
 | `TailLimitAndRecovery` | 한도 초과를 한 번만 보고하고, 줄바꿈에서 비운 뒤 다음 줄을 받을 수 있다. 초과 상태에서 다시 경고하면 실패한다. |
 | `CampaignClockHonorsLogPause` | Checks the recorded credit flag for samples during pause or across resume. Bypass the pause gate in `CampaignForeground`, or preserve priming on pause in `CampaignLogPause`. |
@@ -103,12 +108,12 @@ Each origin rule reproduces its counterexample with exit 12 when run separately.
 
 `follow_character`는 레벨업, 사망, 보상 줄의 이름이 접속한 캐릭터의 것인지 알 수 없다. 파티원의 이름이 다른 슬롯에 등록돼 있으면 접속한 캐릭터의 슬롯을 떠나고 보류한 캠페인 기록도 버린다. 이 슬롯에 등록된 이름을 파티원이 쓰면 다른 캐릭터의 보류한 기록이 저장된다. 모델은 두 경우를 모두 허용하고, 그 밖의 이유로 내 기록을 버리지 않는지만 검사한다. 게임에서 실제로 일어나는지는 [미검증]이다.
 
-The model leaves tail-reset execution, pause-time dispatch eligibility, map sample credit and foreground-loss effects, and cutoff input processing counts unchecked.
+The model checks reset capability and dispatch eligibility for one representative chunk. It does not count individual sends or cover races between the final check and a channel send.
 
 ## Bounds
 
 명령 순서 시나리오는 이미 받은 명령 한 개, 대기 중인 입력 두 개, 다른 생산자가 검사 시작 이후 보내는 요청 한 개로 한정한다. 작업자 결과와 빈 채널, 로그 파일 교체는 Rust 시험에서 확인한다.
 
-The model runs independent scenarios with up to three map runs, two seeded keys, one reseeded key for the respawn and sanctum scenarios, one seedless key, two finished campaigns in the login scenario, one reader pause/resume cycle, and one representative cutoff input or a fixed FIFO pause/split or pause/resume trace per teardown. The name scenario allows up to three successive fresh generations and intervening town visits, with at most one first name notice per generation. Notice origin is trace metadata. Clock samples abstract intervals with recent input, including a foreground-loss edge. The model abstracts matching Finish Current commands and eligible mechanics. The chart groups map, outside, and paused locations with a retained run under Map run open.
+The model runs independent scenarios with up to three map runs, two seeded keys, one reseeded key for the respawn and sanctum scenarios, one seedless key, two finished campaigns in the login scenario, one reader pause/resume cycle, and one representative cutoff input or a fixed FIFO pause/split, pause/resume or late-area trace per teardown. The name scenario allows up to three successive fresh generations and intervening town visits, with at most one first name notice per generation. Notice origin is trace metadata. Clock samples abstract intervals with recent input, including a foreground-loss edge. The model checks matching, stale and repeated Finish Current commands and assumes eligible mechanics. The chart groups map, outside, and paused locations with a retained run under Map run open.
 
 Review the Rust source for side-area configuration, timer settings and save state, idle deadline arithmetic, multi-block startup scanning, channel backpressure, check-to-send races, exact rotating-file I/O, stale UI actions, full FIFO teardown ordering, and durable CSV writes.

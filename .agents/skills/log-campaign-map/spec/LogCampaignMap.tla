@@ -9,10 +9,10 @@ Init ==
     /\ lane = "start"
     /\ departure = [step |-> 1, paused |-> FALSE, primed |-> 0, elapsed |-> 0, split |-> -1]
     /\ reader = [gen |-> 0, partial |-> -1, chunk |-> -1, mixed |-> FALSE,
-                 deliveredMixed |-> FALSE, open |-> FALSE,
+                 deliveredMixed |-> FALSE, sent |-> FALSE, open |-> FALSE,
                  scan |-> "idle", bytes |-> 0, oversized |-> FALSE, emitted |-> 0]
     /\ map = [run |-> 0, key |-> "", location |-> "outside", paused |-> FALSE,
-              running |-> FALSE, primed |-> FALSE, illegalTick |-> FALSE,
+              running |-> FALSE, primed |-> FALSE, illegalTick |-> FALSE, seconds |-> 0,
               awaiting |-> 0, nameFrom |-> 0, nameNotices |-> {}, latchMismatch |-> FALSE,
               nameAfterLeaving |-> FALSE, nameDroppedOnSecond |-> FALSE, cachedVisit |-> FALSE, finishedSeeds |-> {},
               completed |-> {}, reopenedSeed |-> FALSE, reopenedUnseeded |-> FALSE,
@@ -68,6 +68,7 @@ Dispatch ==
     /\ lane = "reader"
     /\ reader.chunk # -1
     /\ reader' = [reader EXCEPT !.chunk = -1, !.mixed = FALSE,
+        !.sent = reader.chunk = reader.gen /\ reader.gen % 2 = 0,
         !.deliveredMixed = @ \/ (reader.chunk = reader.gen /\ reader.gen % 2 = 0 /\ reader.mixed)]
     /\ UNCHANGED <<lane, map, campaign, replay, departure, login>>
 
@@ -117,7 +118,8 @@ Generate(k) ==
           /\ map' = IF suppressed THEN [map EXCEPT !.awaiting = 0, !.cachedVisit = TRUE,
                 !.location = "outside", !.running = FALSE, !.primed = FALSE] ELSE
              [map EXCEPT !.run = @ + (IF fresh THEN 1 ELSE 0),
-                         !.key = k, !.cachedVisit = FALSE, !.location = "map", !.running = TRUE, !.primed = TRUE,
+                         !.key = k, !.seconds = IF fresh THEN 0 ELSE @,
+                         !.cachedVisit = FALSE, !.location = "map", !.running = TRUE, !.primed = TRUE,
                          !.awaiting = IF fresh THEN IF @ = 0 THEN map.run + 1 ELSE @ ELSE 0, !.nameFrom = IF fresh THEN 0 ELSE @,
                          !.cachedReopen = @ \/ (fresh /\ k \in map.completed),
                          !.reopenedSeed = @ \/ (fresh /\ k \in map.finishedSeeds),
@@ -182,6 +184,7 @@ SampleMap(fg) ==
     /\ LET allowed == ~map.paused /\ map.location # "outside" /\ map.key # ""
            credited == ~map.paused /\ map.location # "outside" /\ map.running /\ map.primed
        IN map' = [map EXCEPT !.primed = IF allowed THEN map.running /\ fg ELSE @,
+                         !.seconds = IF credited /\ @ < 3 THEN @ + 1 ELSE @,
                          !.illegalTick = @ \/ (credited /\ ~allowed)]
     /\ UNCHANGED <<lane, reader, campaign, replay, departure, login>>
 
@@ -195,6 +198,11 @@ FinishMap ==
         !.running = FALSE, !.primed = FALSE, !.nameFrom = 0,
         !.pending = FALSE, !.reminded = FALSE, !.csv = @ + 1]
     /\ UNCHANGED <<lane, reader, campaign, replay, departure, login>>
+
+\* A button from a previous generation cannot finish its replacement.
+FinishRequest(g) ==
+    /\ MapLane /\ lane # "names" /\ ~map.paused
+    /\ IF map.key # "" /\ g = map.run THEN FinishMap ELSE UNCHANGED vars
 
 FlushCsv ==
     /\ MapLane /\ map.csv > 0
@@ -287,24 +295,29 @@ InspectNext ==
 DepartureQueue ==
     IF lane = "pause then split"
     THEN <<"pause", "area", "late toggle", "cutoff">>
+    ELSE IF lane = "late area" THEN <<"area", "cutoff">>
     ELSE <<"area", "pause", "resume", "foreground", "cutoff">>
 DepartureTimes ==
-    IF lane = "pause then split" THEN <<2, 3, 6, 5>> ELSE <<3, 4, 7, 8, 10>>
+    IF lane = "pause then split" THEN <<2, 3, 6, 5>>
+    ELSE IF lane = "late area" THEN <<7, 5>> ELSE <<3, 4, 7, 8, 10>>
 
 DepartureStep ==
-    /\ lane \in {"pause then split", "pause then resume"}
+    /\ lane \in {"pause then split", "pause then resume", "late area"}
     /\ departure.step <= Len(DepartureQueue)
     /\ LET kind == DepartureQueue[departure.step]
-           at == DepartureTimes[departure.step]
+           observed == DepartureTimes[departure.step]
+           cutoff == DepartureTimes[Len(DepartureQueue)]
+           lateArea == kind = "area" /\ observed > cutoff
+           at == IF lateArea THEN cutoff ELSE observed
            toggle == kind \in {"pause", "resume", "late toggle"}
-                     /\ at <= DepartureTimes[Len(DepartureQueue)]
+                     /\ observed <= cutoff
            sample == ~departure.paused /\ (toggle \/ kind \in {"area", "foreground", "cutoff"})
            elapsed == departure.elapsed +
                       (IF sample /\ departure.primed >= 0 THEN at - departure.primed ELSE 0)
        IN departure' = [departure EXCEPT !.step = @ + 1,
             !.paused = IF toggle THEN ~@ ELSE @,
             !.elapsed = elapsed,
-            !.primed = IF sample THEN IF kind \in {"area", "foreground"} THEN at ELSE -1 ELSE @,
+            !.primed = IF sample THEN IF ~lateArea /\ kind \in {"area", "foreground"} THEN at ELSE -1 ELSE @,
             !.split = IF kind = "area" THEN elapsed ELSE @]
     /\ UNCHANGED <<lane, reader, map, campaign, replay, login>>
 
@@ -359,7 +372,7 @@ QuitWithHeldRun ==
 Done == UNCHANGED vars
 
 Next ==
-    \/ \E s \in {"reader", "scan", "tail", "seeded", "unseeded", "names", "respawn", "sanctum", "login", "campaign", "core", "replay", "pause then split", "pause then resume"} : Choose(s)
+    \/ \E s \in {"reader", "scan", "tail", "seeded", "unseeded", "names", "respawn", "sanctum", "login", "campaign", "core", "replay", "pause then split", "pause then resume", "late area"} : Choose(s)
     \/ \E cancel, eof \in BOOLEAN : ScanStartup(cancel, eof)
     \/ \E n \in {1, MaxPartial} : TailAppend(n)
     \/ TailNewline
@@ -367,7 +380,8 @@ Next ==
     \/ \E k \in {"A", "A2", "B", "C", "U"} : Generate(k)
     \/ \E origin \in 1..3 : EnterName(origin)
     \/ DieInMap \/ ConnectLogin
-    \/ LeaveMap \/ DrainReminder \/ PauseMap \/ ResumeMap \/ FinishMap \/ FlushCsv
+    \/ LeaveMap \/ DrainReminder \/ PauseMap \/ ResumeMap \/ FlushCsv
+    \/ \E g \in 0..3 : FinishRequest(g)
     \/ \E fg \in BOOLEAN : SampleMap(fg)
     \/ StartCampaign \/ StopCampaign \/ CampaignArea \/ CampaignLogPause \/ CoreElapse
     \/ \E fg \in BOOLEAN : CampaignForeground(fg)
@@ -549,4 +563,33 @@ UnnamedRunIsHeld ==
 SwitchDiscardsHeldRun ==
     [][(ReadOtherName /\ login.copy) =>
         (login'.held = 0 /\ login'.recorded = login.recorded)]_vars
+TailResetClearsPrefix ==
+    lane = "reader" /\ reader.chunk = -1 /\ reader.partial # -1 =>
+        ENABLED (ResetTail /\ reader'.partial = -1)
+DispatchHonorsGeneration ==
+    [][(lane = "reader" /\ reader.chunk # -1 /\ reader'.chunk = -1) =>
+        (reader'.sent <=> (reader.chunk = reader.gen /\ reader.chunk \in {0, 2}))]_vars
+StaleFinishStaysPut ==
+    MapLane /\ lane # "names" /\ ~map.paused =>
+        \A g \in 0..3 : (map.key = "" \/ g # map.run) =>
+             ENABLED (FinishRequest(g) /\ UNCHANGED map)
+\* Each sample represents one second of recent input. Saturate the observation at 3.
+MapClockFollowsPreviousFocus ==
+    [][(\E fg \in BOOLEAN : SampleMap(fg)) =>
+        map'.seconds = map.seconds +
+            (IF map.primed /\ map.seconds < 3 THEN 1 ELSE 0)]_vars
+MapSamplePrimesNextInterval ==
+    [][\A fg \in BOOLEAN : SampleMap(fg) =>
+        (map'.primed <=> (fg /\ map.running))]_vars
+LateAreaSplitsAtCutoff ==
+    lane = "late area" /\ departure.step > 1 =>
+        departure.split = 5 /\ departure.elapsed = 5 /\ departure.primed = -1
+PendingWork ==
+    CASE lane = "reader" -> reader.chunk # -1
+      [] lane = "inbox" -> replay.left > 0
+      [] lane = "replay" -> replay.phase = "queued"
+      [] lane \in {"late area", "pause then split", "pause then resume"} ->
+             departure.step <= Len(DepartureQueue)
+      [] OTHER -> FALSE
+DrainProgress == WF_vars(Next) => (PendingWork ~> ~PendingWork)
 ====

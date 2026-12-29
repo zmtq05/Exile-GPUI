@@ -6,7 +6,8 @@ TimerView(c) ==
       CASE c.timer = "last act" -> 5 [] c.timer = "finished" -> 6 [] OTHER -> 0>>
 
 MapView(m) ==
-    <<m.run, IF lane = "sanctum" THEN "SanctumRoom" ELSE IF m.key = "B" THEN "MapB" ELSE "MapA",
+    <<m.run, IF lane = "sanctum" THEN "SanctumRoom" ELSE IF m.key = "B" THEN "MapB"
+             ELSE IF m.key = "C" THEN "MapC" ELSE "MapA",
       m.location # "outside", m.nameFrom, m.csv>>
 
 Observe(e) ==
@@ -29,8 +30,14 @@ Observe(e) ==
       [] e.op = "ConnectLogin" -> ConnectLogin /\ e.after = MapView(map')
       [] e.op = "DieInMap" -> DieInMap /\ e.after = MapView(map')
       [] e.op = "FinishMap" ->
-          /\ e.arg = map.run /\ FinishMap
+          /\ FinishRequest(e.arg)
           /\ e.after = <<map'.csv = map.csv + 1, map'.key # "", map'.csv>>
+      [] e.op = "SampleMap" ->
+          /\ SampleMap(e.arg)
+          /\ e.after = <<map'.seconds # map.seconds, map'.seconds, map'.location # "outside">>
+      [] e.op = "PauseMap" ->
+          /\ PauseMap
+          /\ e.after = <<map.location # "outside", map'.seconds, map'.location # "outside">>
       [] e.op = "FlushCsv" -> FlushCsv /\ e.after = map.csv
       [] OTHER -> FALSE
 
