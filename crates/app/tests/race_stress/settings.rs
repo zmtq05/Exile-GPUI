@@ -1,4 +1,4 @@
-use std::{cell::Cell, fs, rc::Rc, time::Duration};
+use std::{cell::Cell, fs, path::PathBuf, rc::Rc, time::Duration};
 
 use exile_app::ui::{
     SessionModel,
@@ -6,10 +6,45 @@ use exile_app::ui::{
     theme::Theme,
 };
 use exile_core::settings::Settings;
-use gpui::{AppContext as _, Context, Modifiers, MouseButton, TestAppContext};
+use gpui::{
+    AppContext as _, Context, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext,
+};
 
 use super::{activate, delayed, session};
 use crate::leak_check::LeakCheck;
+
+pub(super) fn open_search(
+    app: &mut TestAppContext,
+    path: PathBuf,
+    search: PathBuf,
+) -> (
+    Entity<SettingsStore>,
+    Entity<SettingsWindow>,
+    VisualTestContext,
+) {
+    app.update(|cx| cx.set_global(Theme::new("Gulim".into(), &Default::default())));
+    let store = app.new(|_| {
+        SettingsStore::new(Settings::default(), path, search, |_| {
+            panic!("즉시 저장 중 재시작")
+        })
+    });
+    let model = app.new(|_| SessionModel {
+        session: session(),
+        debug: Default::default(),
+        force_redraw: false,
+    });
+    let (view, cx) = app.add_window_view(|window, cx| {
+        SettingsWindow::new(
+            store.clone(),
+            model,
+            vec![],
+            SettingsSection::SearchStrings,
+            window,
+            cx,
+        )
+    });
+    (store, view, cx)
+}
 
 fn opacity(value: u8) -> impl FnOnce(&mut SettingsStore, &mut Context<SettingsStore>) {
     move |store, cx| {
@@ -28,27 +63,7 @@ async fn settings_live_save_survives_search_discard_and_close(app: &mut TestAppC
     fs::write(&path, "[timing]\ncopy_wait_ms = 100\n").unwrap();
     let source = "# keep\n[[list]]\nid = 'vendor'\nname = 'Original'\n";
     fs::write(&search, source).unwrap();
-    app.update(|cx| cx.set_global(Theme::new("Gulim".into(), &Default::default())));
-    let store = app.new(|_| {
-        SettingsStore::new(Settings::default(), path.clone(), search.clone(), |_| {
-            panic!("즉시 저장 중 재시작")
-        })
-    });
-    let model = app.new(|_| SessionModel {
-        session: session(),
-        debug: Default::default(),
-        force_redraw: false,
-    });
-    let (view, mut cx) = app.add_window_view(|window, cx| {
-        SettingsWindow::new(
-            store.clone(),
-            model,
-            vec![],
-            SettingsSection::SearchStrings,
-            window,
-            cx,
-        )
-    });
+    let (store, view, mut cx) = open_search(app, path.clone(), search.clone());
     let closes = Rc::new(Cell::new(0));
     let count = closes.clone();
     let _events = app.update(|cx| {

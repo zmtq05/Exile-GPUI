@@ -5,6 +5,7 @@
 mod leak_check;
 
 mod race_stress {
+    mod ime;
     mod omni;
     mod settings;
 
