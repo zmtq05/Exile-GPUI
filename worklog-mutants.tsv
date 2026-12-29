@@ -112,3 +112,11 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 # total 184 → 182, UNVIABLE 21 → 21, TIMEOUT 0 → 0
 2026-12-29T16:06:04Z	crates/datapack-build/src/lib.rs	0	0	0	0	0	0	d34a7c286f82
 # 모듈 선언만 있어 생성된 변이가 없다.
+2026-12-29T16:18:16Z	crates/datapack-build/src/config.rs	1	0	0	0	0	0	580007c3ab23
+# total 1 → 1, UNVIABLE 1 → 1, TIMEOUT 0 → 0
+2026-12-29T16:18:16Z	crates/datapack-build/src/content.rs	53	47	1	0	0	0	580007c3ab23
+# REAL_GAP L179 [1] 새로운 이름표 묶음의 ID도 비교 결과에 추가로 표시하고 변하지 않은 묶음은 제외한다.
+# total 53 → 53, UNVIABLE 6 → 6, TIMEOUT 0 → 0
+2026-12-29T16:18:16Z	crates/datapack-build/src/main.rs	11	11	3	0	0	0	580007c3ab23
+# REAL_GAP L131 [1] 패치 생략과 latest는 서버가 준 번호를, 직접 지정한 패치는 사용자 번호를 써야 한다.
+# REAL_GAP L220,266 [2] PoE2에서 지원하지 않는 명령은 빌드 폴더를 만들기 전에 거부한다.
