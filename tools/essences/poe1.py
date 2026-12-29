@@ -9,11 +9,15 @@ table in English only (data/english/essences.json); this keeps its shape:
 one row per group of item classes that share the same text at every tier.
 """
 
-import json
 import re
 import subprocess
 import sys
 from pathlib import Path
+
+if __package__:
+    from .repoe_tables import load_table
+else:
+    from repoe_tables import load_table
 
 TIERS = ["Whispering", "Muttering", "Weeping", "Wailing", "Screaming", "Shrieking", "Deafening"]
 
@@ -169,20 +173,7 @@ def build_lines(english, korean, mods, classes):
 
 
 def keep_mod_text(row):
-    # Drop weights, tags and stats as each mod is decoded. The outer object maps IDs to records.
-    if isinstance(row.get("domain"), str):
-        return {"text": row.get("text")}
-    return row
-
-
-def load_table(path, *, object_hook=None):
-    try:
-        table = json.loads(path.read_bytes().decode("utf-8-sig"), object_hook=object_hook)
-    except (OSError, ValueError, RecursionError) as error:
-        raise ValueError(f"{path}: {error}") from error
-    if not isinstance(table, dict):
-        raise ValueError(f"{path}: expected JSON object")
-    return table
+    return {"text": row.get("text")}
 
 
 def main():
@@ -192,7 +183,7 @@ def main():
     try:
         lines = build_lines(
             load_table(data / "essences.json"), load_table(data / "Korean/essences.json"),
-            load_table(data / "Korean/mods.json", object_hook=keep_mod_text),
+            load_table(data / "Korean/mods.json", mod_hook=keep_mod_text),
             load_table(data / "Korean/item_classes.json"),
         )
         commit = subprocess.run(

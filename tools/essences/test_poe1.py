@@ -28,6 +28,19 @@ def fixture():
 
 
 class EssenceTests(unittest.TestCase):
+    def test_duplicate_fields_and_invalid_numeric_constants_do_not_overwrite_mods(self):
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / "mods.json"
+            for data in [
+                '{"m":{"text":"old","text":"new"}}',
+                r'{"m":{"text":"first"},"\u006d":{"text":"second"}}',
+                '{"m":{"text":"valid","weight":NaN}}',
+                '{"m":{"text":"valid","weight":-Infinity}}',
+            ]:
+                path.write_text(data, encoding="utf-8")
+                with self.subTest(data=data), self.assertRaisesRegex(ValueError, r"mods\.json"):
+                    poe1.load_table(path)
+
     def test_removes_markup_and_flattens_all_line_endings(self):
         self.assertEqual(poe1.clean("[A] [Cold|냉기]\r\nB\rC\nD"), "A 냉기 / B / C / D")
         self.assertEqual(poe1.clean("피해 (1-2)~(3-4)"), "피해 (1-2)~(3-4)")
