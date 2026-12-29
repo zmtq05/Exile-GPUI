@@ -16,7 +16,7 @@ pub struct DamageRange {
 
 impl DamageRange {
     pub fn average(self) -> f32 {
-        (self.min + self.max) / 2.
+        self.min.midpoint(self.max)
     }
 }
 
@@ -24,7 +24,7 @@ impl DamageRange {
 pub struct ItemStats {
     pub quality: Option<u32>,
     /// 물리 피해·방어 수치 표시값에 곱하면 퀄리티 20% 값이 되는 배율. 보일 값이 없으면 `None`이다.
-    q20_scale: Option<f32>,
+    q20_scale: Option<f64>,
     pub physical: Option<DamageRange>,
     pub elemental: Vec<DamageRange>,
     pub chaos: Option<DamageRange>,
@@ -40,10 +40,12 @@ pub struct ItemStats {
 impl ItemStats {
     fn dps(&self, ranges: impl IntoIterator<Item = DamageRange>) -> Option<f32> {
         // 공격 속도의 소수 오차가 DPS 반올림을 바꾸지 않도록 0.01회 단위로 곱한다.
-        let aps_hundredths = (self.attacks_per_second? * 100.).round();
+        let aps_hundredths = (f64::from(self.attacks_per_second?) * 100.).round();
         let mut ranges = ranges.into_iter().peekable();
         ranges.peek()?;
-        Some(ranges.map(DamageRange::average).sum::<f32>() * aps_hundredths / 100.)
+        let damage: f64 = ranges.map(|range| f64::from(range.average())).sum();
+        let dps = (damage * aps_hundredths / 100.) as f32;
+        dps.is_finite().then_some(dps)
     }
 
     pub fn physical_dps(&self) -> Option<f32> {
@@ -114,7 +116,8 @@ impl StatLine {
         }
     }
 
-    fn with_q20(label: &str, value: f32, scale: Option<f32>, places: usize) -> Self {
+    fn with_q20(label: &str, value: impl Into<f64>, scale: Option<f64>, places: usize) -> Self {
+        let value = value.into();
         Self {
             q20: scale.map(|scale| decimal(value * scale, places)),
             ..Self::new(label, decimal(value, places))
@@ -252,19 +255,26 @@ fn field_for(name: &str, pack: &DataPack) -> Option<Field> {
     })
 }
 
-fn number(text: &str) -> Option<f32> {
-    let digits: String = text
-        .trim()
-        .trim_start_matches('+')
+fn numeric_token(text: &str) -> String {
+    let text = text.trim_start();
+    text.strip_prefix('+')
+        .unwrap_or(text)
         .chars()
         .take_while(|c| c.is_ascii_digit() || matches!(c, '.' | ','))
         .filter(|&c| c != ',')
-        .collect();
-    digits.parse().ok()
+        .collect()
+}
+
+fn number(text: &str) -> Option<f32> {
+    numeric_token(text)
+        .parse()
+        .ok()
+        .filter(|v: &f32| v.is_finite())
 }
 
 fn whole(text: &str) -> Option<u32> {
-    number(text).map(|value| value.round() as u32)
+    let value = numeric_token(text).parse::<f64>().ok()?.round();
+    (value <= f64::from(u32::MAX)).then_some(value as u32)
 }
 
 fn damage_ranges(value: &str) -> impl Iterator<Item = DamageRange> + '_ {
@@ -284,7 +294,7 @@ fn damage_ranges(value: &str) -> impl Iterator<Item = DamageRange> + '_ {
 /// PoE1 3.25부터 퀄리티는 물리 피해와 로컬 방어 수치에 곱연산이다.
 /// 하베스트 인챈트는 퀄리티가 이 수치 대신 다른 효과를 올리게 한다. 카카오 문구를 확인하지 못했으므로,
 /// 읽은 퀄리티 줄 말고 퀄리티를 말하는 줄이 하나라도 있으면 계산하지 않는다.
-fn q20_scale(clip: &str, quality: Option<u32>, pack: &DataPack) -> Option<f32> {
+fn q20_scale(clip: &str, quality: Option<u32>, pack: &DataPack) -> Option<f64> {
     match pack.meta.game {
         Game::Poe1 => {}
         Game::Poe2 => return None,
@@ -297,7 +307,7 @@ fn q20_scale(clip: &str, quality: Option<u32>, pack: &DataPack) -> Option<f32> {
         return None;
     }
     let quality = quality.unwrap_or(0);
-    (quality < 20).then(|| 120. / (100 + quality) as f32)
+    (quality < 20).then(|| 120. / f64::from(100 + quality))
 }
 
 /// 이름 줄 다음 칸(속성 칸)만 읽는다. 옵션 줄의 `물리 피해 N% 증가` 같은 글을 속성으로 읽지 않기 위해서다.
@@ -365,7 +375,7 @@ pub fn lines(stats: &ItemStats, item_level: Option<u32>) -> Vec<StatLine> {
         ("수호", stats.ward),
     ] {
         if let Some(value) = value.filter(|&value| value > 0) {
-            lines.push(StatLine::with_q20(label, value as f32, stats.q20_scale, 0));
+            lines.push(StatLine::with_q20(label, value, stats.q20_scale, 0));
         }
     }
     if !lines.is_empty()

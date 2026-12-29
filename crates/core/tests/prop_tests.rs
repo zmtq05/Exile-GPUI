@@ -6,6 +6,7 @@ mod prop_tests {
     use std::path::Path;
 
     mod harness;
+    mod items;
     mod log;
     mod pob;
 

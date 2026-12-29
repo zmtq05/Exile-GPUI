@@ -1599,9 +1599,20 @@ fn is_stash_note(line: &str) -> bool {
 
 /// `지도 (7등급)`, `경로석 (15등급)`이나 `Waystone (Tier 15)`의 등급.
 fn base_tier(base: &str) -> Option<u32> {
-    let (_, inside) = base.rsplit_once('(')?;
-    let digits = inside.trim_start_matches(|ch: char| !ch.is_ascii_digit());
-    leading_integer(digits)
+    let inside = base
+        .trim_end()
+        .strip_suffix(')')?
+        .rsplit_once('(')?
+        .1
+        .trim();
+    let digits = inside
+        .strip_suffix("등급")
+        .or_else(|| {
+            let (label, digits) = inside.split_once(char::is_whitespace)?;
+            label.eq_ignore_ascii_case("Tier").then_some(digits)
+        })?
+        .trim();
+    digits.parse().ok()
 }
 
 /// PoE1 지도. 3.30부터 일반 지도의 종류 ID는 `MapKey`이고 `Map`과 표시 이름이 같다.
