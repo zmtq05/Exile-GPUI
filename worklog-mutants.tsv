@@ -229,3 +229,12 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 2026-12-29T21:21:49Z	crates/core/src/state/guide_copies.rs	0	0	0	0	0	0	9feeb5be2722
 # 가이드 사본 자료형과 기본값 선언에서 cargo-mutants가 생성한 변이는 없다.
 2026-12-29T21:21:49Z	crates/core/src/state/mod.rs	3	3	0	0	0	0	9feeb5be2722
+2026-12-29T21:30:41Z	crates/core/src/state/presets.rs	68	55	4	0	0	0	b9c9edf8be40
+# REAL_GAP L17,20 [2] 지도 모드와 배신 보상 프리셋을 서로 다른 이름으로 저장하고 각각의 영구 파일에서 다시 읽는다.
+# REAL_GAP L127,195 [2] 공백 제거 후 한글 24자 이름은 허용하고, 실제로 변경됐을 때만 변경을 보고한다.
+# L138·140·154는 변이 후 빈 ID를 찾거나 프리셋을 채우는 반복이 종료되지 않았다. 있는 ID와 없는 ID의 이름 변경, 가득 찬 목록에서 한 건 삭제를 검사해 시간 초과 4개를 모두 검출했다.
+# total 68 → 68, UNVIABLE 13 → 13, TIMEOUT 4 → 0
+2026-12-29T21:30:41Z	crates/core/src/state/safety.rs	21	21	0	0	0	0	b9c9edf8be40
+2026-12-29T21:30:41Z	crates/core/src/state/slot.rs	58	54	1	1	1	0	b9c9edf8be40
+# EQUIVALENT L178 [1] 잘못된 젬 선택을 읽을 때 Serde의 기대 형식 문구만 달라진다. 입력 거부와 슬롯 복구 동작은 같다.
+# total 58 → 58, UNVIABLE 3 → 3, TIMEOUT 0 → 0
