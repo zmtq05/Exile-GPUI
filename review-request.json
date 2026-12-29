@@ -1,22 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "852c5041c6d173f4674eba6eb8962312",
+  "request_id": "9a7cc0a12a20cf620e26c2900fdf8956",
   "pr_number": 431,
-  "head_sha": "89a0949dedf5cf045195c615994d021ff7006bf5",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `89a0949`\n\n독립 리뷰어 네 명의 검토와 최신 변경 재검토 결과 P3 지적 2건입니다.",
-  "comments": [
-    {
-      "path": "crates/core/src/game.rs",
-      "line": 34,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  게임 전환 후 이전 게임의 로그를 계속 추적할 수 있습니다**\n\n이전에는 `PoE1`, `PoE2` 등의 설치 폴더 별칭으로 명시된 로그 경로의 게임을 판별했지만, 새 판별에서는 해당 별칭이 제외됩니다. 게임을 전환한 뒤 이전 게임의 로그 경로가 설정에 남아 있으면 경고나 대체 경로 선택 없이 이전 게임의 로그를 계속 추적할 수 있습니다."
-    },
-    {
-      "path": "crates/app/src/app/coordinator/mod.rs",
-      "line": 356,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  새로 저장한 검색 문자열이 이전 내용으로 일시적으로 바뀔 수 있습니다**\n\n파일 감시가 읽은 이전 설정의 전달을 대기하는 동안 새 검색 문자열을 저장하면, 새 저장 결과가 먼저 적용되고 이전 감시 결과가 나중에 적용될 수 있습니다. 최신 감시 결과가 도착하기 전까지 저장 전 검색 문자열로 동작하거나 진행 중인 검색이 중단될 수 있습니다."
-    }
-  ]
+  "head_sha": "766d32a846279b1c8f56d26019de19857c5bbb2a",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `766d32a`\n\n이전 지적 2건이 남아 있습니다. 로그 경로 설정은 게임 간 공유되므로 게임 판별 문제는 여전히 발생할 수 있습니다. 이전 감시 결과의 덮어쓰기는 수정됐지만, 반대 순서에서 더 최신인 외부 변경이 늦은 저장 결과로 덮이거나 무시될 수 있습니다.\n\n독립 리뷰어 두 명이 재검토했으며 신규 지적은 없습니다.",
+  "comments": []
 }
