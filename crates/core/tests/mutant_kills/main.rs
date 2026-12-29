@@ -7,6 +7,7 @@ mod guide_suggest;
 mod map_tracker;
 mod permanent_bonuses;
 mod progress;
+mod settings;
 mod state;
 mod timer;
 
