@@ -189,3 +189,12 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 2026-12-29T20:19:10Z	crates/core/src/guide/mod.rs	43	18	1	1	1	0	9ddf1e46518c
 # EQUIVALENT L125 [1] 지원 버전과 다를 때만 안내 함수를 호출하므로 같은 버전을 이전 형식 쪽에 포함해도 사용자에게 보이는 진단은 같다.
 # total 43 → 43, UNVIABLE 24 → 24, TIMEOUT 0 → 0
+2026-12-29T20:31:19Z	crates/core/src/guide/particle.rs	14	14	0	0	0	0	aa6e33784f24
+2026-12-29T20:31:19Z	crates/core/src/guide/placeholder.rs	24	20	2	0	0	0	aa6e33784f24
+# REAL_GAP L34 [1] 템플릿에 아 또는 야를 써도 한국어 이름의 받침에 따라 네사야와 힐록아로 렌더링된다.
+# REAL_GAP L121 [1] 중괄호가 닫히기 전에 다시 열리면 앞선 한국어 문장의 바이트 길이에 맞춰 첫 여는 괄호를 오류 위치로 돌려준다.
+# total 24 → 24, UNVIABLE 4 → 4, TIMEOUT 0 → 0
+2026-12-29T20:31:19Z	crates/core/src/guide/schema.rs	10	9	3	0	0	0	aa6e33784f24
+# REAL_GAP L75 [1] 빈 문자열·공백·현재 및 상위 디렉터리 표기는 그림 파일 이름으로 거부한다.
+# REAL_GAP L128 [2] 로그아웃은 마을과 같은 그림을 가리키고 방향 그림은 번호에 맞는 팩 경로를 사용한다.
+# total 10 → 10, UNVIABLE 1 → 1, TIMEOUT 0 → 0
