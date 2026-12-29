@@ -107,7 +107,7 @@ fn case_count() -> usize {
 }
 
 /// A case has its own stream so changing its length cannot move later cases.
-pub fn check(seed: u64, property: impl Fn(&mut Rng)) {
+pub fn check(seed: u64, mut property: impl FnMut(&mut Rng)) {
     let mut seeds = Rng::new(seed);
     for case in 1..=case_count() {
         let case_seed = seeds.next();

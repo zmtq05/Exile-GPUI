@@ -9,6 +9,7 @@ mod prop_tests {
     mod items;
     mod log;
     mod pob;
+    mod search;
 
     fn mini_pack(game: Game) -> DataPack {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/datapack-mini");

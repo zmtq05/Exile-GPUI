@@ -35,27 +35,30 @@ pub fn vendor_regex(gems: &[GemId], pack: &DataPack) -> Result<Vec<String>, Rege
             .gems
             .get(id)
             .ok_or_else(|| RegexError::MissingGem(id.clone()))?;
-        entries.push((id, name, gem.support));
+        let korean = pack.regex_ko.contains(id).then_some(name.ko.as_str());
+        if korean.unwrap_or(&name.en).trim().is_empty() {
+            return Err(RegexError::MissingGem(id.clone()));
+        }
+        entries.push((id, name.en.as_str(), gem.support, korean));
     }
-    entries.sort_unstable_by(|(a_id, a, a_support), (b_id, b, b_support)| {
+    entries.sort_unstable_by(|(a_id, a, a_support, _), (b_id, b, b_support, _)| {
         a_support
             .cmp(b_support)
             .then_with(|| {
-                a.en.bytes()
+                a.bytes()
                     .map(|c| c.to_ascii_lowercase())
-                    .cmp(b.en.bytes().map(|c| c.to_ascii_lowercase()))
+                    .cmp(b.bytes().map(|c| c.to_ascii_lowercase()))
             })
             .then_with(|| a_id.cmp(b_id))
     });
 
     let mut names = BTreeSet::new();
-    anchored_patterns(entries.into_iter().filter_map(|(id, name, _)| {
-        if !names.insert(name.en.as_str()) {
+    anchored_patterns(entries.into_iter().filter_map(|(id, english, _, korean)| {
+        if !names.insert(english) {
             return None;
         }
-        let korean = pack.regex_ko.contains(id);
-        let mut token = ::regex::escape(if korean { &name.ko } else { &name.en });
-        if !korean {
+        let mut token = ::regex::escape(korean.unwrap_or(english));
+        if korean.is_none() {
             let suffix_start = token.len().saturating_sub(" support".len());
             // Trap.*t also matches Trap and Mine Damage Support.
             let shorten_support = !token.eq_ignore_ascii_case("Trap Support")
