@@ -31,7 +31,7 @@ class EssenceTests(unittest.TestCase):
     def test_removes_markup_and_flattens_all_line_endings(self):
         self.assertEqual(poe1.clean("[A] [Cold|냉기]\r\nB\rC\nD"), "A 냉기 / B / C / D")
         self.assertEqual(poe1.clean("피해 (1-2)~(3-4)"), "피해 (1-2)~(3-4)")
-        for invalid in [None, "", "  ", "A|B", "[a|b|c]", "[tag", "[tag|]"]:
+        for invalid in [None, "", "  ", "A|B", "[a|b|c]", "[tag", "[tag|]", "\ud800"]:
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 poe1.clean(invalid)
 
@@ -73,6 +73,32 @@ class EssenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate"):
             poe1.build_lines(en, ko, mods, classes)
 
+    def test_mismatched_corruption_or_class_references_cannot_hide_effects(self):
+        for field, value in [
+            ("type", {"is_corruption_only": True}),
+            ("type", {"is_corruption_only": 0}),
+            ("type", None),
+            ("mods", {"Bow": "dmg", "Staff": "same", "Ring": "armour"}),
+            ("mods", {"Bow": "dmg", "Staff": "dmg", "Ring": None}),
+        ]:
+            en, ko, mods, classes = fixture()
+            en["first"][field] = value
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "first"):
+                poe1.build_lines(en, ko, mods, classes)
+        en, ko, mods, classes = fixture()
+        en["first"].update(ko["first"])
+        self.assertEqual(poe1.build_lines(en, ko, mods, classes), poe1.build_lines(*fixture()))
+
+    def test_a_broken_tier_name_cannot_be_mistaken_for_a_special_essence(self):
+        for name in ["Whisperng Essence of Anger", "Whispering Essnce of Anger"]:
+            en, ko, mods, classes = fixture()
+            en["first"]["name"] = name
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "first"):
+                poe1.build_lines(en, ko, mods, classes)
+        en, ko, mods, classes = fixture()
+        en["special"] = {"name": "Remnant of Corruption", "level": 0}
+        self.assertEqual(poe1.build_lines(en, ko, mods, classes), poe1.build_lines(*fixture()))
+
     def test_wrong_flag_type_and_empty_exports_cannot_silently_drop_families(self):
         en, ko, mods, classes = fixture()
         ko["first"]["type"]["is_corruption_only"] = "false"
@@ -90,7 +116,7 @@ class EssenceTests(unittest.TestCase):
                 poe1.build_lines(en, ko, mods, classes)
 
     def test_invalid_labels_and_families_cannot_add_columns_or_sections(self):
-        for invalid in ["x|y", "x\ny", "x\ry", "", "@heading", "#comment"]:
+        for invalid in ["x|y", "x\ny", "x\ry", "", "@heading", "#comment", "x\udfff"]:
             en, ko, mods, classes = fixture()
             classes["Bow"]["name"] = invalid
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
@@ -119,7 +145,8 @@ class EssenceTests(unittest.TestCase):
                     poe1.main()
                 self.assertIn("# RePoE 커밋: abcdef0 (2026-01-01)\n", output.getvalue())
                 self.assertEqual(output.getvalue().splitlines()[4:], poe1.build_lines(en, ko, mods, classes))
-                for corrupt in ["{", "null", "{}"]:
+                mods["domain"]["text"] = "피해\ud800"
+                for corrupt in ["{", "null", "{}", json.dumps(mods)]:
                     (path / "Korean/mods.json").write_text(corrupt, encoding="utf-8")
                     output = StringIO()
                     with redirect_stdout(output), self.assertRaises(SystemExit):

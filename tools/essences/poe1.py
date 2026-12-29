@@ -46,7 +46,7 @@ def clean(text):
         raise ValueError("missing mod text")
     text = TAG.sub(lambda m: m[2] or m[1], text)
     text = " / ".join(text.splitlines())
-    if not text.strip() or any(c in text for c in "[]|"):
+    if not text.strip() or re.search(r"[\[\]|\ud800-\udfff]", text):
         raise ValueError(f"invalid mod text: {text!r}")
     return text
 
@@ -77,7 +77,7 @@ def label(classes, names, earlier):
 def name_field(value, context):
     if (
         not isinstance(value, str) or not value.strip() or value != value.strip()
-        or value.startswith(("@", "#")) or any(c in value for c in "|\r\n")
+        or value.startswith(("@", "#")) or re.search(r"[|\r\n\ud800-\udfff]", value)
     ):
         raise ValueError(f"{context}: invalid name {value!r}")
     return value
@@ -89,18 +89,27 @@ def collect_families(english, korean, mods):
     families = {}
     texts = {}
     for key, essence in korean.items():
-        if not isinstance(english[key], dict) or not isinstance(essence, dict):
+        source = english[key]
+        if not isinstance(source, dict) or not isinstance(essence, dict):
             raise ValueError(f"{key}: invalid essence")
-        name = name_field(english[key].get("name"), key)
+        name = name_field(source.get("name"), key)
         kind = essence.get("type")
         if not isinstance(kind, dict) or not isinstance(kind.get("is_corruption_only"), bool):
             raise ValueError(f"{key}: invalid corruption flag")
-        tier, sep, family = name.partition(" Essence of ")
-        if kind["is_corruption_only"] or not sep or tier not in TIERS:
+        corruption_only = kind["is_corruption_only"]
+        original = source.get("type", kind)
+        if not isinstance(original, dict) or original.get("is_corruption_only") is not corruption_only:
+            raise ValueError(f"{key}: mismatched corruption flag")
+        if corruption_only:
             continue
+        tier, sep, family = name.partition(" Essence of ")
+        if not sep and source.get("level", 0) == essence.get("level", 0) == 0:
+            continue
+        if not sep or tier not in TIERS:
+            raise ValueError(f"{key}: unknown tier in {name!r}")
         name_field(family, key)
         index = TIERS.index(tier)
-        for localized in (english[key], essence):
+        for localized in (source, essence):
             level = localized.get("level", index + 1)
             if type(level) is not int or level != index + 1:
                 raise ValueError(f"{key}: {tier} does not match level {level!r}")
@@ -110,6 +119,8 @@ def collect_families(english, korean, mods):
         refs = essence.get("mods")
         if not isinstance(refs, dict):
             raise ValueError(f"{key}: expected mods object")
+        if "mods" in source and source["mods"] != refs:
+            raise ValueError(f"{key}: mismatched equipment mod references")
         effects = {}
         for item, ref in refs.items():
             if item not in CLASS_INDEX:
