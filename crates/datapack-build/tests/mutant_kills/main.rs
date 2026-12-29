@@ -1,3 +1,4 @@
+mod anonymize;
 mod check;
 mod pack;
 
