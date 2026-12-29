@@ -50,8 +50,13 @@ timestamp	skill	step	result	evidence	commit
 2026-12-29T13:05:34Z	log-campaign-map	trace	pass	17 cases, 102 events, 119 replay states. Corrupted observation rejected. Rust reproduced two delayed names and seedless reentry	313753fdc47d
 2026-12-29T13:05:34Z	log-campaign-map	mutation	rejected	Four safety mutations and removed departure step failed. Separate known name-origin and seedless diagnostic rules still give counterexamples	313753fdc47d
 2026-12-29T13:08:53Z	log-campaign-map	gate	pass	privacy, fmt, coverage, 18 configs, core 1474 passed 1 ignored, clippy passed	313753fdc47d
-2026-12-29T13:10:39Z	wheel-paste-acquire	review	model-drift	24 Rust paths. Check automatic search cancellation, mode guard before send and wheel arm, popup input and past reward owner	:/wheel-paste-acquire audit
-2026-12-29T13:10:39Z	wheel-paste-acquire	temporal	pass	QueueProgress under WF(ServiceQueue) covers canceled and completed jobs. 171301 + 212 states	:/wheel-paste-acquire audit
-2026-12-29T13:10:39Z	wheel-paste-acquire	trace	pass	14 scenarios, 39 events, 92 replay states. Own and competing reward selection observed, corrupt ReserveOffer rejected	:/wheel-paste-acquire audit
-2026-12-29T13:10:39Z	wheel-paste-acquire	mutation	rejected	Invalidated send or activation, missed area cancellation, wrong job kind and wrong reward owner caught. Missing result service stuttered at 7	:/wheel-paste-acquire audit
-2026-12-29T13:13:56Z	wheel-paste-acquire	gate	pass	privacy, fmt, coverage, 18 configs, core 1474 passed 1 ignored, clippy passed	:/wheel-paste-acquire audit
+2026-12-29T13:10:39Z	wheel-paste-acquire	review	model-drift	24 Rust paths. Check automatic search cancellation, mode guard before send and wheel arm, popup input and past reward owner	d8cd1625e8af
+2026-12-29T13:10:39Z	wheel-paste-acquire	temporal	pass	QueueProgress under WF(ServiceQueue) covers canceled and completed jobs. 171301 + 212 states	d8cd1625e8af
+2026-12-29T13:10:39Z	wheel-paste-acquire	trace	pass	14 scenarios, 39 events, 92 replay states. Own and competing reward selection observed, corrupt ReserveOffer rejected	d8cd1625e8af
+2026-12-29T13:10:39Z	wheel-paste-acquire	mutation	rejected	Invalidated send or activation, missed area cancellation, wrong job kind and wrong reward owner caught. Missing result service stuttered at 7	d8cd1625e8af
+2026-12-29T13:13:56Z	wheel-paste-acquire	gate	pass	privacy, fmt, coverage, 18 configs, core 1474 passed 1 ignored, clippy passed	d8cd1625e8af
+2026-12-29T13:16:13Z	slot-persistence	review	model-drift	11 Rust paths. Include matching removal ACKs, import failure, campaign CSV recovery and conditional creation after interrupted publication	:/slot-persistence audit
+2026-12-29T13:16:13Z	slot-persistence	temporal	pass	ShutdownProgress checks worker join and ACK consumption under WF(Next), FlowShutdownProgress under WF(FlowNext). 49185 + 348 states	:/slot-persistence audit
+2026-12-29T13:16:13Z	slot-persistence	trace	pass	11 scenarios, 33 events, 57 states. Restored, replaced, malformed backup and new file read back. Corrupted PublishCsvNotes rejected	:/slot-persistence audit
+2026-12-29T13:16:13Z	slot-persistence	mutation	rejected	Eight safety faults including duplicate campaign rows, current removal result ignored and lost clean edits. Missing join or final ACK delivery stalls, latter at state 7	:/slot-persistence audit
+2026-12-29T13:18:28Z	slot-persistence	gate	pass	privacy, fmt, coverage, 18 configs, core 1474 passed 1 ignored, clippy passed	:/slot-persistence audit

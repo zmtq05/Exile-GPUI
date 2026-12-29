@@ -21,13 +21,15 @@ Init ==
                 acks |-> <<>>, disk |-> 1, diskEpoch |-> 1, diskGen |-> 0,
                 failed |-> Empty, failedOp |-> Empty, retried |-> FALSE,
                 badRemoval |-> FALSE, badAck |-> FALSE,
-                finalGen |-> 0, attempted |-> 0]
+                finalGen |-> 0, attempted |-> 0, retryDone |-> 0]
     /\ csv = [work |-> "Idle", retried |-> FALSE, written |-> 0,
               payload |-> 4, observed |-> "Match", offset |-> 0,
               requests |-> <<>>, discard |-> FALSE, taken |-> FALSE,
               rows |-> {"first"}, base |-> {}, edits |-> {},
               skipped |-> {}, saved |-> {}, external |-> FALSE, unsafeRows |-> {},
-              mapRows |-> FALSE, recovered |-> FALSE, recoveryFrom |-> 0, noteRecovery |-> {}]
+              mapRows |-> FALSE, recovered |-> FALSE, campaignRecovery |-> FALSE,
+              recoveryFrom |-> 0, noteRecovery |-> {}, retryDone |-> FALSE,
+              file |-> "missing", backup |-> "none", outcome |-> "none"]
     /\ phase = "Live"
 
 LiveSlot == scenario # "Csv" /\ phase = "Live"
@@ -61,6 +63,12 @@ FinishImport ==
                                         \/ token.request # slot.latest
                                         \/ token.isNew = HasSlot]
         ELSE slot' = [slot EXCEPT !.tokens = @ \ {token}]
+    /\ UNCHANGED <<scenario, queue, csv, phase>>
+
+\* Cancellation and a rejected import both consume the current job without installing it.
+DropImport ==
+    /\ LiveSlot /\ scenario = "Reuse" /\ slot.latest # 0
+    /\ slot' = [slot EXCEPT !.latest = 0, !.tokens = {t \in @ : t.request # slot.latest}]
     /\ UNCHANGED <<scenario, queue, csv, phase>>
 
 RetireSlot ==
@@ -136,6 +144,7 @@ FinishOperation ==
               !.disk = IF ok THEN op.value ELSE @,
               !.diskEpoch = IF ok THEN op.epoch ELSE @,
               !.attempted = op.gen,
+              !.retryDone = IF queue.retried THEN op.gen ELSE @,
               !.diskGen = IF ok THEN op.gen ELSE @,
               !.badRemoval = @ \/ (ok /\ op.kind = "Remove" /\
                   (queue.diskGen > op.gen /\ queue.diskEpoch = op.epoch /\ queue.disk # 0)),
@@ -148,18 +157,17 @@ Accepts(op) == op.gen = queue.latest.gen /\ op.epoch = slot.epoch
 DeliverSaveDone ==
     /\ scenario # "Csv" /\ phase \in {"Live", "Joined"} /\ Len(queue.acks) > 0
     /\ LET done == Head(queue.acks)
-           currentWrite == HasSlot /\ Accepts(done.op) /\ done.op.kind = "Write"
-           nextSlot == [slot EXCEPT !.dirty = @ \/ (currentWrite /\ ~done.ok),
-                        !.retry = IF currentWrite
+           current == HasSlot /\ Accepts(done.op)
+           nextSlot == [slot EXCEPT !.dirty = @ \/ (current /\ ~done.ok),
+                        !.retry = IF current
                                   THEN IF done.ok THEN "None" ELSE "Waiting"
                                   ELSE @]
-           nextFailed == IF currentWrite
+           nextFailed == IF current /\ done.op.kind = "Write"
                          THEN IF done.ok THEN Empty ELSE done.op
                          ELSE queue.failed
        IN /\ queue' = [queue EXCEPT !.acks = Tail(@),
            !.failed = nextFailed,
-           !.badAck = @ \/ (done.op.kind = "Write" /\
-                        (~HasSlot \/ done.op.gen # queue.latest.gen \/ done.op.epoch # slot.epoch) /\
+           !.badAck = @ \/ ((~HasSlot \/ done.op.gen # queue.latest.gen \/ done.op.epoch # slot.epoch) /\
                         (nextSlot.dirty # slot.dirty \/ nextSlot.retry # slot.retry \/
                          nextFailed # queue.failed))]
           /\ slot' = nextSlot
@@ -205,6 +213,7 @@ PublishNotes(ok) ==
                    !.rows = IF publish THEN csv.base ELSE @,
                    !.edits = IF publish THEN {} ELSE targets,
                    !.saved = IF publish THEN targets ELSE @,
+                   !.retryDone = csv.retried,
                    !.noteRecovery = IF csv.retried /\ ~publish THEN targets ELSE {}]
     /\ UNCHANGED <<scenario, slot, queue, phase>>
 
@@ -221,7 +230,7 @@ FirstCsvAttempt ==
 ObserveCsvFile ==
     /\ scenario = "Csv" /\ phase \in {"Live", "Stopping"}
     /\ csv.work \in {"Parked", "Queued"} /\ csv.written = 2
-    /\ csv.observed = "Match" /\ ~csv.recovered
+    /\ csv.observed = "Match" /\ ~csv.recovered /\ ~csv.campaignRecovery
     /\ \E observed \in {"Identity", "Length", "Missing", "ReopenedIdentity",
                         "ReopenedLength", "Prefix", "Growth", "FinalLength", "ReadError"}:
         csv' = [csv EXCEPT !.observed = observed]
@@ -266,11 +275,37 @@ RetryCsvAttempt ==
     /\ \E ok \in BOOLEAN:
         csv' = [csv EXCEPT !.work = IF ok /\ ~CheckFailed
                                    THEN "Done" ELSE "Parked",
+                           !.retryDone = csv.retried,
+                           !.campaignRecovery = csv.retried /\ ~csv.mapRows /\ ~(ok /\ ~CheckFailed),
                            !.recovered = csv.retried /\ csv.mapRows
                                          /\ ~(ok /\ ~CheckFailed),
                            !.recoveryFrom = IF csv.observed \in {"Match", "Growth"} THEN 1 ELSE 0,
                            !.offset = IF CheckFailed THEN 3 ELSE IF CanResume THEN csv.written
                                       ELSE IF csv.observed = "Growth" THEN 1 ELSE 0]
+    /\ UNCHANGED <<scenario, slot, queue, phase>>
+
+\* Interrupted conditional publication before a CSV append. Recovery never replaces
+\* a file already present. A directory in the backup path is not a data file.
+StageBackup(file, backup) ==
+    /\ scenario = "Csv" /\ phase = "Live" /\ csv.work = "Idle"
+    /\ file \in {"missing", "foreign"} /\ backup \in {"none", "regular", "directory"}
+    /\ csv' = [csv EXCEPT !.work = "Interrupted", !.file = file, !.backup = backup]
+    /\ UNCHANGED <<scenario, slot, queue, phase>>
+
+RecoverDisplaced ==
+    /\ scenario = "Csv" /\ phase = "Live" /\ csv.work = "Interrupted"
+    /\ LET restore == csv.file = "missing" /\ csv.backup = "regular"
+           invalid == csv.file = "missing" /\ csv.backup = "directory"
+       IN csv' = [csv EXCEPT !.work = "Recovered",
+                    !.file = IF restore THEN "old" ELSE @,
+                    !.outcome = IF invalid THEN "error" ELSE IF restore THEN "restored" ELSE "noop"]
+    /\ UNCHANGED <<scenario, slot, queue, phase>>
+
+CreateIfAbsent ==
+    /\ scenario = "Csv" /\ phase = "Live" /\ csv.work = "Recovered"
+    /\ LET create == csv.outcome # "error" /\ csv.file = "missing"
+       IN csv' = [csv EXCEPT !.work = "Done", !.file = IF create THEN "new" ELSE @,
+                    !.outcome = IF create THEN "saved" ELSE IF @ = "error" THEN @ ELSE "stale"]
     /\ UNCHANGED <<scenario, slot, queue, phase>>
 
 BeginQuit ==
@@ -311,11 +346,14 @@ Terminal ==
     /\ UNCHANGED vars
 
 Next ==
-    \/ Edit \/ ReserveImport \/ FinishImport \/ RetireSlot \/ SnapshotSlots \/ RetryDue
+    \/ Edit \/ ReserveImport \/ FinishImport \/ DropImport \/ RetireSlot \/ SnapshotSlots \/ RetryDue
     \/ TakeOperation \/ FinishOperation \/ DeliverSaveDone
     \/ QueueCsv \/ FirstCsvAttempt \/ ObserveCsvFile \/ AddCsvRow \/ RetryCsvAttempt
     \/ QueueCsvNotes \/ ReadCsvNotes \/ ExternalAppend \/ PublishCsvNotes
     \/ QueueFollowingSave \/ TakeFollowingSave
+    \/ \E file \in {"missing", "foreign"}, backup \in {"none", "regular", "directory"} :
+           StageBackup(file, backup)
+    \/ RecoverDisplaced \/ CreateIfAbsent
     \/ BeginQuit \/ RetryOnShutdown \/ JoinWorker \/ Crash \/ Terminal
 
 NoStaleImportApplied == ~slot.staleImport
@@ -358,15 +396,14 @@ InFlightRetryBlocksLiveEnqueue ==
 RunningGenerationPrecedesPending ==
     (PresentRunning /\ queue.pending # Empty) => queue.running.gen < queue.pending.gen
 
-\* Stale results leave foreground state alone. A current write resolves its retry.
+\* Stale results leave foreground state alone. A current slot result, including a removal, resolves its retry.
 SlotSaveDoneUpdatesRetry ==
     [][DeliverSaveDone =>
         LET done == Head(queue.acks)
         IN IF done.op.gen # queue.latest.gen \/ done.op.epoch # slot.epoch \/ ~HasSlot
            THEN /\ slot'.dirty = slot.dirty
                 /\ slot'.retry = slot.retry
-           ELSE done.op.kind = "Write" =>
-               IF done.ok
+           ELSE IF done.ok
                THEN /\ slot'.retry = "None"
                     /\ slot'.dirty = slot.dirty
                ELSE /\ slot'.retry = "Waiting"
@@ -413,7 +450,7 @@ ShutdownDrainsAllFinalWrites ==
         ELSE /\ queue.pending = Empty /\ ~PresentRunning /\ queue.failedOp = Empty
              /\ (HasSlot => queue.attempted = queue.finalGen)
 
-\* 종료할 때까지 쓰지 못한 맵 기록 행은 복구 파일에 남긴다. 캠페인 기록은 대상이 아니다.
+\* 종료할 때까지 쓰지 못한 맵 기록 행은 복구 파일에 남긴다. 캠페인 기록은 별도 파일에 보존한다.
 UnwrittenMapRowsReachRecovery ==
     (scenario = "Csv" /\ phase = "Joined") =>
         /\ (csv.recovered <=> (csv.work = "Parked" /\ csv.mapRows))
@@ -488,4 +525,41 @@ FailedCsvNotesRespectQueue ==
         THEN csv.edits' = {}
         ELSE csv.edits' = csv.edits]_vars
 
+CancellationPreservesSlot ==
+    [][DropImport =>
+        /\ slot'.latest = 0 /\ ~(\E t \in slot'.tokens : t.request = slot.latest)
+        /\ UNCHANGED <<slot.value, slot.epoch, slot.dirty, slot.retry>>]_vars
+
+CleanResidentHasCopy ==
+    (HasSlot /\ ~slot.dirty /\ phase # "Crashed") =>
+        (queue.diskEpoch = slot.epoch /\ queue.disk = slot.value)
+        \/ CoversSlot(queue.running) \/ CoversSlot(queue.pending) \/ AwaitingCurrentCompletion
+
+ShutdownRetryWasAttempted ==
+    phase = "Joined" =>
+        /\ (queue.retried => queue.retryDone # 0 /\ queue.retryDone = queue.latest.gen)
+        /\ (csv.retried => csv.retryDone)
+
+UnwrittenCampaignRowsReachRecovery ==
+    (scenario = "Csv" /\ phase = "Joined") =>
+        /\ (csv.campaignRecovery <=> (csv.work = "Parked" /\ ~csv.mapRows /\ csv.written > 0))
+        /\ (csv.campaignRecovery => csv.recoveryFrom = (IF csv.observed \in {"Match", "Growth"} THEN 1 ELSE 0))
+
+BackupRespectsDestination ==
+    [][RecoverDisplaced =>
+        CASE csv.file # "missing" -> csv'.file = csv.file /\ csv'.outcome = "noop"
+          [] csv.backup = "directory" -> csv'.file = "missing" /\ csv'.outcome = "error"
+          [] csv.backup = "regular" -> csv'.file = "old" /\ csv'.outcome = "restored"
+          [] OTHER -> csv'.file = "missing" /\ csv'.outcome = "noop"]_vars
+ExclusiveCreation ==
+    [][CreateIfAbsent =>
+        CASE csv.file # "missing" -> csv'.file = csv.file /\ csv'.outcome = "stale"
+          [] csv.backup = "directory" -> csv'.file = csv.file /\ csv'.outcome = "error"
+          [] OTHER -> csv'.file = "new" /\ csv'.outcome = "saved"]_vars
+
+\* Generations are bounded only in Live. Once stopping, the finite worker and ACK
+\* queues must drain even if every I/O attempt fails.
+DrainShutdown == phase = "Stopping" ~> (phase = "Joined" /\ queue.acks = <<>>)
+ShutdownProgress == WF_vars(Next) => DrainShutdown
+FlowShutdownProgress == WF_vars(FlowNext) => DrainShutdown
 ====

@@ -23,14 +23,14 @@ export function state(v) {
   );
   if (
     slot.value && !slot.dirty &&
-    queue.failed.kind === "Write" &&
-    queue.failed.epoch === slot.epoch &&
     (queue.disk !== slot.value || queue.diskEpoch !== slot.epoch) &&
     ![queue.pending, queue.running].some(covers) && !completion
   ) return "Save failed and the slot is clean";
   if (v.phase === "Joined") return "Save worker joined";
   if (v.phase === "Stopping") return "Finishing queued saves";
   if (v.scenario === "Csv") {
+    if (csv.work === "Interrupted") return "교체 도중 중단된 파일";
+    if (csv.work === "Recovered") return "백업 복원 결과 확인";
     if (csv.work === "Editing") return csv.external ? "외부 행 추가 후 메모 확인" : "메모 대상 확인";
     if (Object.keys(csv.edits).length) {
       return csv.work === "Parked" ? "남은 메모 재시도 대기" : "메모 수정 대기";
@@ -52,6 +52,10 @@ const labels = {
   Edit: "you change the slot",
   ReserveImport: "you start an import",
   FinishImport: "the import completes",
+  DropImport: "가져오기를 취소하거나 거부한다",
+  StageBackup: "중단 시점의 파일을 준비한다",
+  RecoverDisplaced: "기존 파일을 보존하며 백업을 복원한다",
+  CreateIfAbsent: "경로가 비었을 때만 파일을 만든다",
   RetireSlot: "you delete the slot",
   SnapshotSlots: "the app queues slot changes",
   RetryDue: "the retry deadline passes and the app queues slot changes",

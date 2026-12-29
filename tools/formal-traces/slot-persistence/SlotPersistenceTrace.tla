@@ -5,10 +5,11 @@ TraceInit ==
     /\ Init /\ BeginTrace
     /\ scenario = (IF RustEvent.op = "Edit" THEN "Edit" ELSE "Csv")
 
-\* Only the queue handoff is abstract. The JSON and conditional CSV writes
+\* The queue handoff and interrupted-file setup are abstract. The JSON and conditional CSV writes
 \* themselves run in Rust and are read back before the next observation.
 Environment(e) ==
-    CASE e.op = "FinishOperation" -> SnapshotSlots \/ TakeOperation
+    CASE e.op = "RecoverDisplaced" -> StageBackup(e.arg[1], e.arg[2])
+      [] e.op = "FinishOperation" -> SnapshotSlots \/ TakeOperation
       [] e.op = "Edit" -> DeliverSaveDone
       [] e.op = "ReadCsvNotes" /\ csv.work = "Parked" ->
             IF phase = "Live" THEN BeginQuit ELSE RetryOnShutdown
@@ -24,6 +25,9 @@ Observe(e) ==
       [] e.op = "FinishOperation" ->
             /\ FinishOperation /\ queue.running.value = e.arg
             /\ e.after = <<queue'.acks[Len(queue'.acks)].ok, queue'.disk>>
+      [] e.op \in {"RecoverDisplaced", "CreateIfAbsent"} ->
+            /\ IF e.op = "RecoverDisplaced" THEN RecoverDisplaced ELSE CreateIfAbsent
+            /\ e.after = <<csv'.outcome, csv'.file>>
       [] e.op = "QueueCsvNotes" -> QueueNotes(e.arg) /\ e.after = Cardinality(csv'.edits)
       [] e.op = "ReadCsvNotes" ->
             /\ ReadCsvNotes

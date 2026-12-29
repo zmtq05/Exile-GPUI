@@ -4,7 +4,7 @@ use exile_core::{
     map_tracker::{MapRunKey, apply_map_run_notes, parse_all_map_runs_csv},
     state::{
         SlotState, StoreError, load_or_default, save_atomic, save_atomic_bytes,
-        store::{ConditionalSave, save_atomic_if_matches},
+        store::{ConditionalSave, recover_backup_if_missing, save_atomic_if_matches},
     },
 };
 use tempfile::tempdir;
@@ -136,6 +136,43 @@ fn notes(name: &'static str, data: &[u8], unsafe_row: bool, interruption: Interr
     panic!("retry did not publish")
 }
 
+fn backup(name: &'static str, existing: bool, kind: &str) -> Trace {
+    let mut trace = Trace::new(name);
+    let folder = tempdir().unwrap();
+    let path = folder.path().join("maps.csv");
+    let displaced = folder.path().join("maps.csv.saving-backup");
+    if existing {
+        fs::write(&path, b"foreign").unwrap();
+    }
+    match kind {
+        "regular" => fs::write(&displaced, b"old").unwrap(),
+        "directory" => fs::create_dir(&displaced).unwrap(),
+        "none" => {}
+        _ => unreachable!(),
+    }
+    let read = || match fs::read_to_string(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => "missing".into(),
+        Err(error) => panic!("{error}"),
+    };
+    let original = read();
+    let recovered = match recover_backup_if_missing(&path) {
+        Ok(true) => "restored",
+        Ok(false) => "noop",
+        Err(error) if error.kind() == std::io::ErrorKind::InvalidData => "error",
+        Err(error) => panic!("{error}"),
+    };
+    trace.step("RecoverDisplaced", (original, kind), (recovered, read()));
+    let published = match save_atomic_if_matches(&path, None, b"new") {
+        Ok(ConditionalSave::Saved) => "saved",
+        Ok(ConditionalSave::Stale) => "stale",
+        Err(StoreError::Io(_)) => "error",
+        Err(error) => panic!("{error}"),
+    };
+    trace.step("CreateIfAbsent", "", (published, read()));
+    trace
+}
+
 #[test]
 fn slot_persistence() {
     use Interruption::*;
@@ -143,6 +180,10 @@ fn slot_persistence() {
         "slot-persistence",
         [
             slot_writes(),
+            backup("interrupted_save", false, "regular"),
+            backup("replacement_wins", true, "regular"),
+            backup("invalid_backup", false, "directory"),
+            backup("new_file", false, "none"),
             notes("ordinary", ROW, false, None),
             notes(
                 "legacy",
