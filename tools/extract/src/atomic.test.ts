@@ -15,9 +15,16 @@ async function fixture(t: TestContext): Promise<string> {
   return root;
 }
 
-test("Windows retries transient rename failures", { skip: process.platform !== "win32" }, async t => {
+function simulatePlatform(t: TestContext, platform: NodeJS.Platform) {
+  const original = Object.getOwnPropertyDescriptor(process, "platform")!;
+  Object.defineProperty(process, "platform", { value: platform });
+  t.after(() => { Object.defineProperty(process, "platform", original); });
+}
+
+test("Windows retries transient rename failures", async t => {
   const root = await fixture(t);
   const target = path.join(root, "pin.json");
+  simulatePlatform(t, "win32");
   const rename = t.mock.method(fs, "rename");
   for (const [i, code] of ["EPERM", "EBUSY", "EACCES"].entries()) {
     rename.mock.mockImplementationOnce(async () => { throw Object.assign(new Error(code), { code }); }, i);
@@ -25,6 +32,53 @@ test("Windows retries transient rename failures", { skip: process.platform !== "
   await atomicWriteFile(target, "complete");
   assert.equal(rename.mock.callCount(), 4);
   assert.equal(await readFile(target, "utf8"), "complete");
+});
+
+for (const [platform, code, attempts] of [
+  ["win32", "EBUSY", 6], ["win32", "EXDEV", 1], ["linux", "EBUSY", 1],
+] as const) {
+  test(`${platform} stops after ${attempts} rename attempt(s) for ${code}`, async t => {
+    const root = await fixture(t);
+    const target = path.join(root, "pin.json");
+    await writeFile(target, "old");
+    simulatePlatform(t, platform);
+    const rename = t.mock.method(fs, "rename", async () => { throw Object.assign(new Error(code), { code }); });
+    await assert.rejects(atomicWriteFile(target, "new"), { code });
+    assert.equal(rename.mock.callCount(), attempts);
+    assert.equal(await readFile(target, "utf8"), "old");
+    assert.deepEqual(await readdir(root), ["pin.json"]);
+  });
+}
+
+test("an fsync failure closes and unlinks the temporary file before publication", async t => {
+  const root = await fixture(t);
+  const target = path.join(root, "pin.json");
+  await writeFile(target, "old");
+  const handle = await fs.open(target, "r");
+  await handle.close();
+  const sync = t.mock.method(Object.getPrototypeOf(handle), "sync", async () => { throw new Error("sync failed"); });
+  const rename = t.mock.method(fs, "rename");
+  await assert.rejects(atomicWriteFile(target, "new"), /sync failed/);
+  assert.equal(sync.mock.callCount(), 1);
+  assert.equal((sync.mock.calls[0].this as typeof handle).fd, -1);
+  assert.equal(rename.mock.callCount(), 0);
+  assert.equal(await readFile(target, "utf8"), "old");
+  assert.deepEqual(await readdir(root), ["pin.json"]);
+});
+
+test("the fallback directory lock drops dead owners, excludes live owners and keeps unrelated files", async t => {
+  const root = await fixture(t);
+  const target = path.join(root, "icons");
+  const unrelated = ".icons.lock-2147483647-backup";
+  await writeFile(path.join(root, unrelated), "keep");
+  await writeFile(path.join(root, `.icons.lock-2147483647-${randomUUID()}`), "");
+  simulatePlatform(t, "darwin");
+  await publishDirectory(target, async dir => {
+    await assert.rejects(publishDirectory(target, async () => assert.fail()), /진행 중/);
+    await writeFile(path.join(dir, "sheet"), "new");
+  });
+  assert.deepEqual((await readdir(root)).sort(), [unrelated, "icons"]);
+  assert.equal(await readFile(path.join(target, "sheet"), "utf8"), "new");
 });
 
 test("replacement stays invisible until the last chunk and preserves a concurrent writer's temp", async (t) => {
