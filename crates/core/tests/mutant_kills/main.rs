@@ -6,6 +6,7 @@ mod geometry;
 mod guide;
 mod guide_sources;
 mod guide_suggest;
+mod item_menu;
 mod map_tracker;
 mod permanent_bonuses;
 mod progress;
