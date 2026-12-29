@@ -32,6 +32,12 @@ test("an unknown negative condition cannot silently enable a whole block", () =>
   assert.throws(() => lineConditions("#ifndef LIBARY\nstep\n#endif", new Set(["LIBRARY"])), /LIBARY.*line 1/);
 });
 
+test("a section heading without steps cannot replace an act", () => {
+  for (const end of ["", "\n# comments only\n", "\n#ifdef X\n#endif\n"]) {
+    assert.throws(() => parseActSource(8, Buffer.from("#section Act 8" + end), new Set(["X"])), /act 8.*step/);
+  }
+});
+
 test("both parsers see the same condition despite BOM, CRLF or trailing spaces", () => {
   const input = Buffer.from("\uFEFF#section Act 2\r\n#ifdef\tX   \r\n    step\r\n#endif\r\n");
   const source = parseActSource(2, input, new Set(["X"]));

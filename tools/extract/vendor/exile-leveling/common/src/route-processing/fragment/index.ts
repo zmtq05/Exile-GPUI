@@ -60,6 +60,14 @@ const FRAGMENT_PATTERNS: Pattern<ParseContext>[] = [
     processor: (match, context) => {
       const split = match[1].split("|");
 
+      if (!Object.hasOwn(EvaluateLookup, split[0])) {
+        context.logger.error(`unknown fragment: ${split[0]}`);
+        return true;
+      }
+      if (split.some((value) => !value.trim())) {
+        context.logger.error(`empty argument in ${split[0]}`);
+        return true;
+      }
       const evaluateFragment = EvaluateLookup[split[0] as Language.Fragment];
       const result = evaluateFragment(split, context);
       if (typeof result === "string") context.logger.error(result);
@@ -395,8 +403,8 @@ function EvaluateDirection(
 ): string | EvaluateResult {
   if (rawFragment.length != 2) return ERROR_INVALID_FORMAT;
 
-  const parsed = Number.parseFloat(rawFragment[1]);
-  if (Number.isNaN(parsed)) return "dir value is not a number";
+  const parsed = Number(rawFragment[1]);
+  if (!Number.isFinite(parsed)) return "dir value is not a number";
 
   let dir = parsed % 360;
   if (dir < 0) dir += 360;

@@ -48,7 +48,9 @@ export function parseActSource(act: number, bytes: Uint8Array, symbols: Readonly
     const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes)
       .replace(/^[ \t]*#(?:ifdef|ifndef|endif)\b.*/gm, line => line.trim().replace(/[ \t]+/g, " "));
     if (text.split(/[\r\n]/, 1)[0].trimEnd() !== `#section Act ${act}`) throw new Error("wrong section header");
-    return { text, ...lineConditions(text, symbols) };
+    const { conds, stepLines } = lineConditions(text, symbols);
+    if (!stepLines.length) throw new Error("section has no steps");
+    return { text, conds, stepLines };
   } catch (error) {
     throw new Error(`act ${act}: ${String(error)}`, { cause: error });
   }
