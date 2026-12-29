@@ -1,16 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "3c2f3bf5fde67733db465ed05c34d0b6",
-  "pr_number": 432,
-  "head_sha": "9985aebe3fbc16e09c7466e5be7489b2e65ce209",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `9985aeb`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 1건입니다.",
-  "comments": [
-    {
-      "path": ".github/scripts/test_ci_policy.py",
-      "line": 109,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  기존 공유 모듈의 공개 누락을 검출하지 못합니다**\n\n검사 대상은 Windows와 비Windows 양쪽에서 공개된 모듈의 교집합입니다. 예를 들어 비Windows 쪽에서 기존 `send` 모듈의 공개만 제거하면 해당 모듈 자체가 검사 대상에서 빠집니다. 실제 소비자의 빌드가 실패하더라도 새 API 검사는 통과할 수 있습니다."
-    }
-  ]
+  "request_id": "839baec475090286fa2071c09f483979",
+  "pr_number": 433,
+  "head_sha": "9ab5f6672daaf4cd5080acad5ce146905a5171bf",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `9ab5f66`\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
+  "comments": []
 }
