@@ -32,19 +32,26 @@ test("PoE2 gem cutting needs the tier as well as the required level", () => {
 });
 
 test("rows carry _index, refs, nulls, bigints", () => {
-  // 형식 이름은 고정 스키마의 것이다(`foreignrow`, `u32` 등). 배열은 `array` 플래그로 나타난다.
-  const cols = [
-    { name: "Id", type: "string" },
-    { name: "Quest", type: "foreignrow" },
-    { name: "Gems", type: "foreignrow", array: true },
-    { name: "Hash", type: "u32" },
-  ];
-  const rows = toRowObjects(cols, [["a1q1", 3, [], 18446744073709551615n], ["a1q2", null, [1, 2], 5n]]);
+  const rows = toRowObjects([
+    { name: "Id", read: i => ["a1q1", "a1q2"][i] },
+    { name: "Quest", read: i => [3, null][i] },
+    { name: "Gems", read: i => [[], [1, 2]][i] },
+    { name: "Hash", read: i => [18446744073709551615n, 5n][i] },
+  ], 2);
   assert.deepEqual(rows[0], { _index: 0, Id: "a1q1", Quest: 3, Gems: [], Hash: "18446744073709551615" });
   assert.deepEqual(rows[1], { _index: 1, Id: "a1q2", Quest: null, Gems: [1, 2], Hash: "5" });
 });
 
+test("a missing value stays null in a nested array but corrupt numbers do not become null", () => {
+  const rows = toRowObjects([{ name: "Values", read: () => [[undefined, 42n], null] }], 1);
+  assert.deepEqual(rows, [{ _index: 0, Values: [[null, "42"], null] }]);
+  for (const value of [Infinity, -Infinity, NaN]) {
+    assert.throws(() => toRowObjects([{ name: "Value", read: () => [value] }], 1), /Value.*0/);
+  }
+});
+
 test("missing Korean check values are reported", () => {
-  const ko = { BaseItemTypes: [{ Name: "화염구" }], ClientStrings: [{ Text: "아이템 종류" }], WorldAreas: [{ Name: "Lioneye's Watch" }] };
-  assert.deepEqual(missingKoreanChecks(ko, KOREAN_CHECKS.poe1), ["라이온아이 초소"]);
+  const missing = missingKoreanChecks([{ Name: "화염구" }], KOREAN_CHECKS.poe1);
+  assert.deepEqual(missingKoreanChecks([{ Text: [["아이템 종류"], null] }, { Name: "Lioneye's Watch" }], missing), ["라이온아이 초소"]);
+  assert.deepEqual(missingKoreanChecks([{ Text: "화염구" }], ["화염", "화염구", "화염"]), ["화염", "화염"]);
 });

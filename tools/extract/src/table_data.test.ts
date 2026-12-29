@@ -1,0 +1,138 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { test, type TestContext } from "node:test";
+import { extractStatDescriptions, extractTables, readTable } from "./table_data.ts";
+import { KOREAN_CHECKS, POE1_COLUMNS, POE2_COLUMNS, STAT_DESCRIPTIONS, TABLES } from "./config.ts";
+import type { SchemaTable } from "./schema.ts";
+
+function column(name: string | null, type: string, array = false) {
+  return { name, type, array, interval: false, localized: false };
+}
+
+function table(...columns: SchemaTable["columns"]): SchemaTable {
+  return { name: "Probe", columns, validFor: 1 };
+}
+
+function u32(...words: number[]) {
+  const bytes = Buffer.alloc(words.length * 4);
+  words.forEach((n, i) => bytes.writeUInt32LE(n, i * 4));
+  return bytes;
+}
+
+function dat(count: number, fixed: Buffer, variable = Buffer.alloc(0)) {
+  return Buffer.concat([u32(count), fixed, Buffer.alloc(8, 0xbb), variable]);
+}
+
+async function fixture(t: TestContext) {
+  const root = await mkdtemp(path.join(os.tmpdir(), "extract-tables-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  return root;
+}
+
+test("DAT rows preserve offsets across unnamed, array, interval and key columns", () => {
+  const schema = table(column(null, "bool"), column("Unknown", "array", true),
+    { ...column("Range", "i32"), interval: true }, column("Ref", "foreignrow"),
+    column("Stats", "i32", true), column("Names", "string", true));
+  const fixed = Buffer.concat([Buffer.of(1), Buffer.alloc(16), u32(0xffffffff, 2), Buffer.alloc(16, 0xfe),
+    u32(2, 0, 8, 0), u32(2, 0, 16, 0)]);
+  const variable = Buffer.concat([u32(3, 9, 32, 0, 38, 0), Buffer.from("차\0\0A\0\0", "utf16le")]);
+  assert.deepEqual(readTable("poe1", schema, dat(1, fixed, variable)), [
+    { _index: 0, Range: [-1, 2], Ref: null, Stats: [3, 9], Names: ["차", "A"] },
+  ]);
+});
+
+test("empty DATs need a real variable section and a matching row layout when nonempty", () => {
+  const schema = table(column("N", "i32"));
+  assert.deepEqual(readTable("poe1", schema, dat(0, Buffer.alloc(0))), []);
+  for (const bytes of [Buffer.alloc(0), Buffer.alloc(20), dat(0, u32(3)), dat(2, u32(7))]) {
+    assert.throws(() => readTable("poe1", schema, bytes), /Probe/);
+  }
+  assert.throws(() => readTable("poe1", { ...schema, name: "Mods" }, dat(1, u32(1))), /Mods.*Id.*StatsKey1/);
+});
+
+test("out-of-bounds pointers, invalid UTF-16 and unterminated strings stop at the offending row", () => {
+  const schema = table(column("Name", "string"));
+  for (const bytes of [
+    dat(1, u32(8, 0), Buffer.from("abc", "utf16le")),
+    dat(1, u32(8, 0), Buffer.from("ABC\0", "utf16le")),
+    dat(1, u32(8, 0), Buffer.of(0, 0xd8, 0, 0, 0, 0)),
+    dat(1, u32(9, 0), Buffer.alloc(4)), dat(1, u32(0xffffffff, 0)),
+  ]) {
+    assert.throws(() => readTable("poe1", schema, bytes), /Probe.*Name.*0/);
+  }
+  const strings = table(column("Names", "string", true));
+  assert.throws(() => readTable("poe1", strings, dat(1, u32(2, 0, 8, 0), u32(16, 0))), /Names.*0/);
+  const ints = table(column("Stats", "i32", true));
+  assert.throws(() => readTable("poe1", ints, dat(1, u32(2, 0, 8, 0), u32(5))), /Stats.*0/);
+  assert.deepEqual(readTable("poe1", ints, dat(1, u32(0, 0, 0xffffffff, 0))), [{ _index: 0, Stats: [] }]);
+});
+
+test("the unnamed PoE2 spirit gate is inferred only from a single boolean at index 33", () => {
+  const columns = POE2_COLUMNS.SkillGems.filter(n => n !== "IsSpiritGem").map(n => column(n, "bool"));
+  while (columns.length < 33) columns.push(column(null, "bool"));
+  const schema = { name: "SkillGems", validFor: 2, columns: [...columns, column(null, "bool")] };
+  const fixed = Buffer.alloc(34);
+  fixed[33] = 1;
+  assert.equal(readTable("poe2", schema, dat(1, fixed))[0].IsSpiritGem, true);
+  const named = { ...schema, columns: [...schema.columns, column("IsSpiritGem", "bool")] };
+  assert.equal(readTable("poe2", named, dat(1, Buffer.concat([fixed, Buffer.of(0)])))[0].IsSpiritGem, false);
+  for (const bad of [column("Other", "bool"), column(null, "i32"), column(null, "bool", true)]) {
+    assert.throws(() => readTable("poe2", { ...schema, columns: [...columns, bad] }, dat(0, Buffer.alloc(0))), /IsSpiritGem.*\n.*33/);
+  }
+});
+
+for (const game of ["poe1", "poe2"] as const) {
+  test(`${game} tables reuse English output only when the missing file has no localized columns`, async t => {
+    t.mock.method(console, "log", () => {});
+    const root = await fixture(t);
+    const names = game === "poe1" ? TABLES : Object.keys(POE2_COLUMNS);
+    const config = game === "poe1" ? POE1_COLUMNS : POE2_COLUMNS;
+    const tables = names.map((name, i) => ({
+      name, validFor: game === "poe1" ? 1 : 2,
+      columns: (config[name] ?? ["Name"]).map(key => ({ ...column(key, "string"), localized: i < 3 })),
+    }));
+    const calls = new Set<string>();
+    const dataDir = game === "poe1" ? "Data" : "Data/Balance";
+    await assert.rejects(extractTables(game, root, { version: 7, tables: tables.slice(0, -1) },
+      async () => assert.fail("schema validation must precede reads")), new RegExp(names.at(-1)!));
+    await extractTables(game, root, { version: 7, tables }, async file => {
+      assert.ok(file.startsWith(dataDir + "/"));
+      assert.ok(!calls.has(file), file);
+      calls.add(file);
+      const i = tables.findIndex(t => t.name === path.basename(file, ".datc64"));
+      const korean = file.includes("/Korean/");
+      if (korean && i >= 3) return null;
+      const value = korean ? KOREAN_CHECKS[game][i] : "English";
+      return dat(1, Buffer.concat(tables[i].columns.map(() => u32(8, 0))), Buffer.from(value + "\0\0", "utf16le"));
+    });
+    assert.equal(calls.size, names.length * 2);
+    assert.equal((await readdir(path.join(root, "Korean"))).length, names.length);
+    for (const [i, name] of names.entries()) {
+      const en = await readFile(path.join(root, "English", `${name}.json`), "utf8");
+      const ko = await readFile(path.join(root, "Korean", `${name}.json`), "utf8");
+      assert.equal(JSON.parse(en)[0][tables[i].columns[0].name!], "English");
+      if (i < 3) assert.equal(JSON.parse(ko)[0][tables[i].columns[0].name!], KOREAN_CHECKS[game][i]);
+      else assert.equal(ko, en);
+    }
+    await assert.rejects(extractTables(game, root, { version: 7, tables }, async file =>
+      file.includes("/Korean/") ? null : dat(0, Buffer.alloc(0))), /Korean.*datc64/);
+    await assert.rejects(extractTables(game, root, { version: 7, tables }, async () => dat(0, Buffer.alloc(0))), /화염구.*아이템 종류/);
+  });
+}
+
+test("stat descriptions preserve UTF-16 text and reject empty or partial input", async t => {
+  const root = await fixture(t);
+  const text = "description\r\n한국어";
+  await extractStatDescriptions("poe2", root, async file => {
+    assert.ok(file.startsWith("Data/StatDescriptions/"));
+    return Buffer.from("\uFEFF" + text, "utf16le");
+  });
+  for (const name of STAT_DESCRIPTIONS) {
+    assert.equal(await readFile(path.join(root, "StatDescriptions", name + ".csd"), "utf8"), text);
+  }
+  for (const invalid of [null, Buffer.alloc(0), Buffer.of(1, 2, 3)]) {
+    await assert.rejects(extractStatDescriptions("poe1", root, async () => invalid), /Metadata\/StatDescriptions/);
+  }
+});

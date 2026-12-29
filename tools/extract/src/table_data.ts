@@ -1,0 +1,163 @@
+import { copyFile, mkdir } from "node:fs/promises";
+import path from "node:path";
+import { getFieldReader, getHeaderLength, readDatFile, type DatFile, type Header } from "pathofexile-dat/dat.js";
+import { atomicWriteFile } from "./atomic.ts";
+import type { ReadGameFile } from "./bundles.ts";
+import { KOREAN_CHECKS, LANGUAGES, POE1_COLUMNS, POE2_COLUMNS, STAT_DESCRIPTIONS, TABLES, type Game } from "./config.ts";
+import { missingColumns, missingKoreanChecks, rowWidthError, toRowObjects } from "./rows.ts";
+import type { SchemaFile, SchemaTable } from "./schema.ts";
+
+/** 읽을 수 있는 열의 헤더와 전체 스키마 행 너비를 계산한다. */
+function buildColumns(game: Game, table: SchemaTable, datFile: DatFile) {
+  const columns: { name: string; header: Header }[] = [];
+  const inferSpirit = game === "poe2" && table.name === "SkillGems"
+    && !table.columns.some(column => column.name === "IsSpiritGem");
+  let offset = 0;
+  for (const [index, column] of table.columns.entries()) {
+    const header: Header = {
+      offset,
+      type: {
+        array: column.array,
+        interval: column.interval,
+        integer:
+          column.type === "u16" ? { unsigned: true, size: 2 }
+          : column.type === "u32" ? { unsigned: true, size: 4 }
+          : column.type === "i16" ? { unsigned: false, size: 2 }
+          : column.type === "i32" ? { unsigned: false, size: 4 }
+          : column.type === "enumrow" ? { unsigned: false, size: 4 }
+          : undefined,
+        decimal: column.type === "f32" ? { size: 4 } : undefined,
+        string: column.type === "string" ? {} : undefined,
+        boolean: column.type === "bool" ? {} : undefined,
+        key: column.type === "row" || column.type === "foreignrow" ? { foreign: column.type === "foreignrow" } : undefined,
+      },
+    };
+    // 0.5.5.10 PoE2 SkillGems의 34번째 열은 정신력 미가공 젬 대상 플래그다.
+    // 세공 가능 행에서 true는 4/8/14단계, false인 비보조는 1/3/5/7/9/11/13단계다.
+    // 정신력을 점유하되 스킬 미가공 젬으로 세공하는 해골 궁수와 야수 길들이기는 false다.
+    const spiritFlag = inferSpirit && index === 33 && column.name === null && column.type === "bool" && !column.array;
+    const name = spiritFlag ? "IsSpiritGem" : column.name;
+    // 원소 형식을 모르는 `array` 열과 이름 없는 열은 자리만 건너뛴다.
+    if (name && column.type !== "array") {
+      columns.push({ name, header });
+    }
+    offset += getHeaderLength(header, datFile);
+  }
+  return { columns, width: offset };
+}
+
+const utf16 = new TextDecoder("utf-16le", { fatal: true });
+
+// 16.0.1은 종료 문자가 없는 문자열에서 계속 검색한다. 시작 위치부터 UTF-16 단위로만 읽는다.
+function readString(dat: DatFile, start: number): string {
+  const data = dat.readerVariable;
+  if (start >= 8) {
+    for (let end = start; end + 4 <= data.byteLength; end += 2) {
+      if (data.getUint32(end, true) === 0) return utf16.decode(dat.dataVariable.subarray(start, end));
+    }
+  }
+  throw new Error(`잘못된 문자열 위치 또는 종료 문자 누락: ${start}`);
+}
+
+function fieldReader(header: Header, dat: DatFile) {
+  const { type } = header;
+  const read = getFieldReader(header, dat);
+  if (!type.array) {
+    if (!type.string) return read;
+    return (row: number) => readString(dat, dat.readerFixed.getUint32(row * dat.rowLength + header.offset, true));
+  }
+  const stride = getHeaderLength({ type: { ...type, array: false } }, dat);
+  return (row: number) => {
+    const field = row * dat.rowLength + header.offset;
+    const length = dat.readerFixed.getUint32(field, true);
+    if (!length) return [];
+    const offset = dat.readerFixed.getUint32(field + dat.memsize, true);
+    if (offset < 8 || offset + stride * length > dat.dataVariable.length) throw new Error("배열이 파일 범위를 벗어납니다.");
+    if (!type.string) return read(row);
+    return Array.from({ length }, (_, i) => readString(dat, dat.readerVariable.getUint32(offset + i * stride, true)));
+  };
+}
+
+export function readTable(game: Game, table: SchemaTable, bytes: Uint8Array, file = table.name) {
+  const { name } = table;
+  try {
+    const datFile = readDatFile(".datc64", bytes);
+    if (!datFile.rowCount && datFile.dataFixed.length) throw new Error("빈 표에 행 데이터가 있습니다.");
+    const { columns: schemaColumns, width } = buildColumns(game, table, datFile);
+    const err = rowWidthError(file, width, datFile.rowLength, datFile.rowCount);
+    if (err) throw new Error(err);
+    let columns = schemaColumns;
+    const wanted = (game === "poe1" ? POE1_COLUMNS : POE2_COLUMNS)[name];
+    if (wanted) {
+      columns = columns.filter(({ name }) => wanted.includes(name));
+      const missing = missingColumns(wanted, columns.map(({ name }) => name));
+      if (missing.length > 0) {
+        let message = `${name}: 필요한 ${game} 스키마 열이 없다: ${missing.join(", ")}`;
+        if (missing.includes("IsSpiritGem")) {
+          const column = table.columns[33];
+          message += `\n정신력 플래그는 34번째 열(0-based index 33)이 이름 없는 단일 bool일 때만 추정한다. 현재 열 33: name=${JSON.stringify(column?.name)}, type=${JSON.stringify(column?.type)}, array=${column?.array}`;
+        }
+        throw new Error(message);
+      }
+    }
+    return toRowObjects(columns.map(({ name, header }) => ({ name, read: fieldReader(header, datFile) })), datFile.rowCount);
+  } catch (error) {
+    throw new Error(`${file}: ${String(error)}`, { cause: error });
+  }
+}
+
+export async function extractStatDescriptions(game: Game, staging: string, readGameFile: ReadGameFile): Promise<void> {
+  const root = game === "poe1" ? "Metadata" : "Data";
+  const outDir = path.join(staging, "StatDescriptions");
+  for (const name of STAT_DESCRIPTIONS) {
+    const source = `${root}/StatDescriptions/${name}.csd`;
+    const file = await readGameFile(source);
+    if (!file) throw new Error(`${source} 파일이 색인에 없다.`);
+    let text: string;
+    try {
+      text = utf16.decode(file);
+    } catch (error) {
+      throw new Error(`${source}의 UTF-16 형식이 잘못됐다.`, { cause: error });
+    }
+    if (!text.trim()) throw new Error(`${source} 파일이 비어 있다.`);
+    await atomicWriteFile(path.join(outDir, `${name}.csd`), text);
+    console.log(`StatDescriptions/${name}: ${file.length}바이트`);
+  }
+}
+
+export async function extractTables(game: Game, staging: string, schema: SchemaFile, readGameFile: ReadGameFile): Promise<void> {
+  const validFor = game === "poe1" ? 0x01 : 0x02;
+  const englishDir = game === "poe1" ? "Data" : "Data/Balance";
+  const names = game === "poe1" ? TABLES : Object.keys(POE2_COLUMNS);
+  const tables = names.map(name => {
+    const table = schema.tables.find(t => t.name === name && (t.validFor & validFor));
+    if (!table) throw new Error(`스키마에 ${game}용 표 ${name}이 없다.`);
+    return table;
+  });
+  const checks = KOREAN_CHECKS[game];
+  let missing: readonly string[] = checks;
+  for (const language of LANGUAGES) {
+    const languageDir = language === "English" ? englishDir : `${englishDir}/${language}`;
+    const outDir = path.join(staging, language);
+    await mkdir(outDir, { recursive: true });
+    for (const table of tables) {
+      const name = table.name;
+      const source = `${languageDir}/${name}.datc64`;
+      const target = path.join(outDir, `${name}.json`);
+      const file = await readGameFile(source);
+      if (!file) {
+        if (language === "English" || table.columns.some(c => c.localized)) throw new Error(`${source} 파일이 색인에 없다.`);
+        // 공개 전 임시 디렉터리에서 앞서 검증한 영어 표를 그대로 복사한다.
+        await copyFile(path.join(staging, "English", `${name}.json`), target);
+        console.log(`${language}/${name}: 번역 열이 없어 영어 파일을 쓴다.`);
+        continue;
+      }
+      const rows = readTable(game, table, file, source);
+      if (language === "Korean" && missing.length) missing = missingKoreanChecks(rows, missing);
+      await atomicWriteFile(target, JSON.stringify(rows, null, 2));
+      console.log(`${language}/${name}: ${rows.length}행`);
+    }
+  }
+  if (missing.length > 0) throw new Error(`한국어 표에서 확인용 값을 찾지 못했다: ${missing.join(", ")} (확인 대상: ${checks.join(", ")})`);
+  console.log("한국어 확인용 값을 모두 찾았다.");
+}
