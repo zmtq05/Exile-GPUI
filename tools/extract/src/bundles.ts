@@ -1,7 +1,8 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { decompressSliceInBundle, decompressedBundleSize, getFileInfo, readIndexBundle } from "pathofexile-dat/bundles.js";
+import { atomicWriteFile, isMissing } from "./atomic.ts";
 import type { Game } from "./config.ts";
 
 export const EXTRACT_DIR = path.resolve(import.meta.dirname, "..");
@@ -54,14 +55,22 @@ export function reportExtractionError(error: unknown): void {
 const FETCH_ATTEMPTS = 4;
 
 /** CDN 가장자리 서버가 새 번들에 잠시 404·5xx를 줄 때가 있어 몇 번 다시 받는다. */
-async function fetchWithRetry(url: string): Promise<Uint8Array> {
+async function fetchWithRetry<T>(url: string, decode: (bytes: Uint8Array) => T): Promise<{ bytes: Uint8Array; result: T }> {
   for (let attempt = 1; ; attempt++) {
     let failure: string;
     try {
       const response = await fetch(url);
-      if (response.ok) return new Uint8Array(await response.arrayBuffer());
-      failure = `응답이 ${response.status}이다`;
-      if (response.status !== 404 && response.status < 500) throw new Error(`${url} ${failure}.`);
+      if (response.ok) {
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        try {
+          return { bytes, result: decode(bytes) };
+        } catch (error) {
+          failure = `번들 검증 실패: ${String(error)}`;
+        }
+      } else {
+        failure = `응답이 ${response.status}이다`;
+        if (response.status !== 404 && response.status < 500) throw new Error(`${url} ${failure}.`);
+      }
     } catch (error) {
       if (!(error instanceof TypeError)) throw error;
       failure = `연결 실패: ${error.message}`;
@@ -72,28 +81,62 @@ async function fetchWithRetry(url: string): Promise<Uint8Array> {
   }
 }
 
-/** 같은 패치의 번들만 .cache 에 보관하고 읽는다. */
-async function fetchBundle(game: Game, patch: string, name: string): Promise<Uint8Array> {
-  const cache = game === "poe1" ? CACHE_ROOT : path.join(CACHE_ROOT, game);
-  const cached = path.join(cache, patch, name.replaceAll("/", "@"));
-  try {
-    return await readFile(cached);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+// decompressSliceInBundle은 요청 범위 밖의 청크가 잘려도 성공한다.
+function checkedBundleSize(bytes: Uint8Array, name: string): number {
+  const invalid = () => new Error(`${name} 번들의 헤더 또는 청크 크기가 맞지 않다.`);
+  if (bytes.length < 60) throw invalid();
+  const header = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const size = decompressedBundleSize(bytes);
+  const compressed = header.getInt32(4, true);
+  const count = header.getInt32(36, true);
+  const granularity = header.getInt32(40, true);
+  const payload = 60 + 4 * count;
+  if (size <= 0 || granularity <= 0 || count !== Math.ceil(size / granularity)
+    || compressed <= 0 || payload + compressed !== bytes.length) throw invalid();
+  let total = 0;
+  for (let i = 0; i < count; i++) {
+    const chunk = header.getInt32(60 + 4 * i, true);
+    if (chunk <= 0) throw invalid();
+    total += chunk;
   }
-  const url = `${CDN_HOST[game]}/${patch}/Bundles2/${name}`;
-  console.log(`받는 중: ${url}`);
-  const bytes = await fetchWithRetry(url);
-  await mkdir(path.dirname(cached), { recursive: true });
-  await writeFile(cached, bytes);
-  return bytes;
+  if (total !== compressed) throw invalid();
+  return size;
 }
 
-export async function openPatch(game: Game, patch: string): Promise<{ indexBin: Uint8Array; readGameFile: ReadGameFile }> {
-  const indexBin = await fetchBundle(game, patch, "_.index.bin");
-  const indexBundle = new Uint8Array(decompressedBundleSize(indexBin));
-  decompressSliceInBundle(indexBin, 0, indexBundle);
-  const { bundlesInfo, filesInfo } = readIndexBundle(indexBundle);
+async function fetchBundle<T>(
+  source: { cache: string; url: string }, name: string, decode: (bytes: Uint8Array, size: number) => T,
+): Promise<T> {
+  const cached = path.join(source.cache, name.replaceAll("/", "@"));
+  const decodeBundle = (bytes: Uint8Array) => decode(bytes, checkedBundleSize(bytes, name));
+  const existing = await readFile(cached).catch((error: unknown) => {
+    if (!isMissing(error)) throw error;
+  });
+  if (existing) {
+    try {
+      return decodeBundle(existing);
+    } catch (error) {
+      console.warn(`캐시를 다시 받는다: ${cached} (${String(error)})`);
+    }
+  }
+  const url = `${source.url}/${name}`;
+  console.log(`받는 중: ${url}`);
+  const { bytes, result } = await fetchWithRetry(url, decodeBundle);
+  await atomicWriteFile(cached, bytes);
+  return result;
+}
+
+export async function openPatch(
+  game: Game, patch: string, cacheRoot = CACHE_ROOT,
+): Promise<{ indexBin: Uint8Array; readGameFile: ReadGameFile }> {
+  const source = {
+    cache: path.join(cacheRoot, game === "poe1" ? "" : game, patch),
+    url: `${CDN_HOST[game]}/${patch}/Bundles2`,
+  };
+  const { indexBin, bundlesInfo, filesInfo } = await fetchBundle(source, "_.index.bin", (indexBin, size) => {
+    const indexBundle = new Uint8Array(size);
+    decompressSliceInBundle(indexBin, 0, indexBundle);
+    return { indexBin, ...readIndexBundle(indexBundle) };
+  });
 
   return {
     indexBin,
@@ -101,10 +144,14 @@ export async function openPatch(game: Game, patch: string): Promise<{ indexBin: 
       const info = getFileInfo(fullPath, bundlesInfo, filesInfo);
       if (!info) return null;
       try {
-        const bundle = await fetchBundle(game, patch, info.bundle);
-        const contents = new Uint8Array(info.size);
-        decompressSliceInBundle(bundle, info.offset, contents);
-        return contents;
+        return await fetchBundle(source, info.bundle, (bundle, size) => {
+          if (info.offset < 0 || info.size < 0 || info.offset + info.size > size) {
+            throw new Error(`${info.bundle} 번들의 파일 범위가 잘못됐다.`);
+          }
+          const contents = new Uint8Array(info.size);
+          decompressSliceInBundle(bundle, info.offset, contents);
+          return contents;
+        });
       } catch (error) {
         throw new Error(`패치 ${patch} ${fullPath}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
       }

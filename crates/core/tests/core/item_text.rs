@@ -610,8 +610,25 @@ fn item_level_and_sockets() {
     let clip = "아이템 종류: 갑옷\n아이템 희귀도: 일반\n견본\n--------\n다른 라벨: W-A-S\n아이템 레벨: 알 수 없음";
     for_each_newline(clip, &pack, |item| {
         assert_eq!(item.item_level, None);
-        assert_eq!(item.sockets, 3);
+        assert_eq!(item.sockets, 0);
     });
+}
+
+#[test]
+fn sockets_use_the_first_valid_line_with_a_known_label() {
+    let pack = pack();
+    let header = "아이템 종류: 갑옷\n아이템 희귀도: 일반\n견본\n--------";
+    for (lines, sockets) in [
+        ("Sockets: W-A-S", 3),
+        ("홈: R-G\nSockets: W-A-S", 2),
+        ("Sockets: R--G\n홈: B", 1),
+        ("추가 홈: R-G\nExtra Sockets: B", 0),
+    ] {
+        let clip = format!("{header}\n{lines}");
+        for_each_newline(&clip, &pack, |item| {
+            assert_eq!(item.sockets, sockets, "{lines}")
+        });
+    }
 }
 
 #[test]
@@ -620,8 +637,7 @@ fn sockets_require_the_entire_value_to_match() {
     let header = "아이템 종류: 갑옷\n아이템 희귀도: 일반\n견본\n--------";
     for value in ["BIS", "WTS", " R", "R ", "R--G", "R  G", "R- G", "R-"] {
         for (prefix, sockets) in [("", 0), ("홈: R-G B W\n", 4)] {
-            let label = if value == "BIS" { "참고" } else { "Note" };
-            let clip = format!("{header}\n{prefix}{label}: {value}");
+            let clip = format!("{header}\n{prefix}Sockets: {value}");
             for_each_newline(&clip, &pack, |item| {
                 assert_eq!(item.sockets, sockets, "{value:?}")
             });

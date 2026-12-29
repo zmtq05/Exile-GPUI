@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rename, rm, rmdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, rmdir } from "node:fs/promises";
 import path from "node:path";
+import { atomicWriteFile, warnCleanup } from "./atomic.ts";
 
 export function parseSchemaSource(source: string): { url: string; sha256: string } {
   const { url, sha256 } = JSON.parse(source) as { url?: unknown; sha256?: unknown };
@@ -45,14 +46,12 @@ export async function ensureSchema({ schemaPath, sourcePath, fetchImpl = fetch }
 
   const dir = path.dirname(schemaPath);
   await mkdir(dir, { recursive: true });
-  const temporaryDir = await mkdtemp(path.join(dir, ".schema-"));
-  const temporaryPath = path.join(temporaryDir, "schema");
-  try {
-    await writeFile(temporaryPath, bytes);
-    await rename(temporaryPath, schemaPath);
-  } finally {
-    await rm(temporaryPath, { force: true });
-    await rmdir(temporaryDir);
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !/^\.schema-[a-zA-Z0-9]{6}$/.test(entry.name)) continue;
+    const abandoned = path.join(dir, entry.name);
+    await rm(path.join(abandoned, "schema"), { force: true }).catch(warnCleanup);
+    await rmdir(abandoned).catch(warnCleanup);
   }
+  await atomicWriteFile(schemaPath, bytes);
   return { bytes, sha256: actual };
 }

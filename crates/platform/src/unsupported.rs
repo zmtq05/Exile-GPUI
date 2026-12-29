@@ -381,6 +381,10 @@ pub mod window {
         Err(super::unsupported())
     }
 
+    pub fn work_area_for_rect(_rect: PhysicalRect) -> io::Result<PhysicalRect> {
+        Err(super::unsupported())
+    }
+
     pub fn settings_frame(_hwnd: Hwnd, _outer: PhysicalRect) -> io::Result<(u32, u32)> {
         Err(super::unsupported())
     }

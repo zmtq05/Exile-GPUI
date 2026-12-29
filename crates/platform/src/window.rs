@@ -27,7 +27,7 @@ use windows::Win32::Graphics::Dwm::{
 };
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, MONITORINFO,
-    MonitorFromPoint, MonitorFromWindow,
+    MonitorFromPoint, MonitorFromRect, MonitorFromWindow,
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::Ime::{
@@ -535,6 +535,19 @@ pub fn settings_work_area(near: Option<Hwnd>) -> windows::core::Result<(Physical
         from_rect(info.rcWork),
         if dpi_x == 0 { 1.0 } else { dpi_x as f32 / 96.0 },
     ))
+}
+
+/// 창과 가장 많이 겹치거나 가장 가까운 모니터의 물리 작업 영역.
+pub fn work_area_for_rect(rect: PhysicalRect) -> windows::core::Result<PhysicalRect> {
+    let bounds = RECT {
+        left: rect.x,
+        top: rect.y,
+        right: rect.x.saturating_add_unsigned(rect.width),
+        bottom: rect.y.saturating_add_unsigned(rect.height),
+    };
+    // SAFETY: 호출 동안 bounds는 유효한 화면 좌표 사각형이다.
+    let monitor = unsafe { MonitorFromRect(&bounds, MONITOR_DEFAULTTONEAREST) };
+    Ok(from_rect(monitor_info(monitor)?.rcWork))
 }
 
 /// 게임 창이 있는 모니터의 전체 물리 사각형(작업 표시줄 영역 포함).

@@ -1,7 +1,9 @@
 // 사용: npm run routes
 // vendor/exile-leveling 의 경로 해석기로 10개 막을 조건 조합 16개마다 해석하고,
 // 원문 줄 번호 기준으로 병합해 build/routes/act-N.json 을 쓴다.
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
+import { atomicWriteFile } from "./atomic.ts";
+import { publishDirectory } from "./publish.ts";
 import path from "node:path";
 import { getRouteFiles, initializeRouteState, parseRoute } from "../vendor/exile-leveling/common/src/route-processing/index.ts";
 import { lineConditions, mergeCombos, stripWaypointSource, type Line } from "./route_lines.ts";
@@ -73,20 +75,21 @@ async function main(): Promise<void> {
     });
   }
 
-  await mkdir(OUT_DIR, { recursive: true });
   let steps = 0;
   let subs = 0;
-  for (let i = 0; i < ACTS; i++) {
-    const act = i + 1;
-    const { conds, stepLines } = sourceLines[i];
-    const merged = mergeCombos(act, perAct[i], conds, stepLines);
-    const s = merged.filter((l) => l.kind === "step").length;
-    const u = merged.length - s;
-    steps += s;
-    subs += u;
-    console.log(`act ${act}: step ${s}, sub ${u}`);
-    await writeFile(path.join(OUT_DIR, `act-${act}.json`), `${JSON.stringify({ act, commit: COMMIT, lines: merged }, null, 2)}\n`);
-  }
+  await publishDirectory(OUT_DIR, async (staging) => {
+    for (let i = 0; i < ACTS; i++) {
+      const act = i + 1;
+      const { conds, stepLines } = sourceLines[i];
+      const merged = mergeCombos(act, perAct[i], conds, stepLines);
+      const s = merged.filter((l) => l.kind === "step").length;
+      const u = merged.length - s;
+      steps += s;
+      subs += u;
+      console.log(`act ${act}: step ${s}, sub ${u}`);
+      await atomicWriteFile(path.join(staging, `act-${act}.json`), `${JSON.stringify({ act, commit: COMMIT, lines: merged }, null, 2)}\n`);
+    }
+  });
   console.log(`total: step ${steps}, sub ${subs}`);
 }
 

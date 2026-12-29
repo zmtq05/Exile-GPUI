@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
@@ -50,6 +50,9 @@ test("rejects a local hash mismatch and preserves the existing file", async (t) 
 
 test("downloads a missing schema from the source.json URL and saves verified bytes", async (t) => {
   const paths = await schemaPaths(t);
+  const abandoned = path.join(path.dirname(paths.schemaPath), ".schema-aB12Cd");
+  await mkdir(abandoned);
+  await writeFile(path.join(abandoned, "schema"), "a");
   const fetchImpl: typeof fetch = async (input) => {
     assert.equal(input, url);
     return new Response("abc");
@@ -57,6 +60,7 @@ test("downloads a missing schema from the source.json URL and saves verified byt
 
   assert.deepEqual(await ensureSchema({ ...paths, fetchImpl }), { bytes, sha256 });
   assert.deepEqual(await readFile(paths.schemaPath), bytes);
+  assert.equal(await readFile(paths.sourcePath, "utf8"), sourceBody);
   assert.deepEqual((await readdir(path.dirname(paths.schemaPath))).sort(), ["schema.min.json", "source.json"]);
 });
 

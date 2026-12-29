@@ -375,7 +375,7 @@ impl TreeOverlay {
             window.anchor = next.anchor;
             window.header_width = None;
             let old_rect = if window.overview {
-                tree_rect_for_size(target.client, target.saved, old.size())
+                target.restored_rect(old.size())
             } else {
                 window.rect
             };
@@ -515,11 +515,7 @@ impl TreeOverlay {
                 overview_rect(target.client, tree_header_height(target.font_size))
             } else {
                 let phys = tree_physical_scale(target.client.height, target.tree_scale);
-                tree_rect_for_size(
-                    target.client,
-                    target.saved,
-                    tree_window_size(window.bounds, phys),
-                )
+                target.restored_rect(tree_window_size(window.bounds, phys))
             };
             window.place_final(cx, target, rect, target.tree_scale);
         }
@@ -588,7 +584,7 @@ impl TreeOverlay {
             tree_rect_for_anchor(bounds, new_phys, anchor, screen)
         } else {
             let new_size = tree_window_size(window.bounds, new_phys);
-            tree_rect_for_size(target.client, target.saved, new_size)
+            target.restored_rect(new_size)
         };
         let rect = window.place_final(cx, target, new_rect, next_scale)?;
         Some((next_scale, rect))
