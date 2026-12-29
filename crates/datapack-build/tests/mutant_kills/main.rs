@@ -1,11 +1,32 @@
 mod anonymize;
 mod check;
+mod convert_route;
+mod exceptions;
 mod pack;
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+use datapack_build::config::BuildConfig;
 
 use exile_core::{datapack::DataPack, game::Game};
+
+const PATCH: &str = "3.29.3.4";
+
+fn staging(root: &Path) -> PathBuf {
+    root.join("build/pack-staging").join(PATCH)
+}
+
+fn config() -> BuildConfig {
+    BuildConfig {
+        game: Game::Poe1,
+        patch: PATCH.into(),
+        tree_leagues: 0,
+        tree_legacy_leagues: 0,
+        exile_leveling_commit: String::new(),
+        client_strings: vec![],
+    }
+}
 
 fn mini_pack() -> DataPack {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");

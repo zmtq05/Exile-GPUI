@@ -304,12 +304,18 @@ fn render_line(
                 };
                 let mut kept = 0;
                 for id in offers {
-                    if !inputs.rewards.offers.contains_key(&id) {
+                    let Some(offer) = inputs.rewards.offers.get(&id) else {
                         warnings.push(format!(
                             "act {} line {}: offer {id} has no gem rewards, dropped",
                             inputs.act, line.line
                         ));
                         continue;
+                    };
+                    if offer.quest != quest {
+                        bail!(
+                            "퀘스트 {quest}에 지정한 {id}는 퀘스트 {}의 보상 묶음입니다",
+                            offer.quest
+                        );
                     }
                     kept += 1;
                     if !step.offers.contains(&id) {

@@ -1,27 +1,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use datapack_build::{config::BuildConfig, pack};
+use datapack_build::pack;
 use exile_core::{chat_macros::fast_travel_icon_destinations, datapack::DataPack, game::Game};
 
-use super::{mini_pack, write_guide, write_tables};
-
-const PATCH: &str = "3.29.3.4";
-
-fn staging(root: &Path) -> PathBuf {
-    root.join("build/pack-staging").join(PATCH)
-}
-
-fn config() -> BuildConfig {
-    BuildConfig {
-        game: Game::Poe1,
-        patch: PATCH.into(),
-        tree_leagues: 0,
-        tree_legacy_leagues: 0,
-        exile_leveling_commit: String::new(),
-        client_strings: vec![],
-    }
-}
+use super::{PATCH, config, mini_pack, staging, write_guide, write_tables};
 
 fn run(root: &Path) -> anyhow::Result<PathBuf> {
     pack::run(&root.join("build"), root, &config())
