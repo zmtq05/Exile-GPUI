@@ -403,8 +403,10 @@ function EvaluateDirection(
 ): string | EvaluateResult {
   if (rawFragment.length != 2) return ERROR_INVALID_FORMAT;
 
-  const parsed = Number(rawFragment[1]);
-  if (!Number.isFinite(parsed)) return "dir value is not a number";
+  const degrees = rawFragment[1].trim();
+  const parsed = Number(degrees);
+  if (!/^[+-]?\d+(?:\.0+)?$/.test(degrees) || !Number.isSafeInteger(parsed))
+    return "dir value must be a whole number of degrees";
 
   let dir = parsed % 360;
   if (dir < 0) dir += 360;
@@ -430,15 +432,15 @@ function EvaluateQuest(
     const quest = Data.Quests[questId];
     if (!quest) return "invalid quest id";
 
-    let rewardOfferIds;
-    if (rawFragment.length == 2) {
-      rewardOfferIds = Object.keys(quest.reward_offers);
-    } else {
-      rewardOfferIds = [];
-      for (let i = 2; i < rawFragment.length; i++) {
-        rewardOfferIds.push(rawFragment[i]);
-      }
+    const rewardOfferIds = rawFragment.length == 2
+      ? Object.keys(quest.reward_offers)
+      : rawFragment.slice(2);
+    for (const id of rewardOfferIds) {
+      if (!Object.hasOwn(quest.reward_offers, id))
+        return `invalid offer ${id} for quest ${questId}`;
     }
+    if (new Set(rewardOfferIds).size !== rewardOfferIds.length)
+      return `duplicate offer for quest ${questId}`;
 
     return {
       fragment: {
@@ -481,6 +483,10 @@ function EvaluateAscend(
 ): string | EvaluateResult {
   if (rawFragment.length != 2) return ERROR_INVALID_FORMAT;
 
+  const version = rawFragment[1];
+  if (version !== "normal" && version !== "cruel" && version !== "merciless" && version !== "eternal")
+    return "invalid ascend version";
+
   const expectedAreaId = "Labyrinth_Airlock";
   const currentArea = Data.Areas[state.currentAreaId];
   if (currentArea.id != expectedAreaId) {
@@ -494,8 +500,7 @@ function EvaluateAscend(
   return {
     fragment: {
       type: "ascend",
-      //@ts-expect-error
-      version: rawFragment[1],
+      version,
     },
   };
 }

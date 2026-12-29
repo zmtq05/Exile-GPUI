@@ -7,6 +7,42 @@ import { test } from "node:test";
 import { getRouteFiles, initializeRouteState, parseRoute } from "../vendor/exile-leveling/common/src/route-processing/index.ts";
 import type { Line } from "./route_lines.ts";
 
+function parseStep(fragment: string, state = initializeRouteState()) {
+  const files = getRouteFiles([`#section Act 1\nGo {${fragment}}`]);
+  const step = parseRoute(files, state).sections[0].steps[0];
+  assert.equal(step.type, "fragment_step");
+  return step.parts[1];
+}
+
+test("each specified offer belongs to the quest and appears only once", t => {
+  t.mock.method(console, "warn", () => {});
+  const quest = { type: "quest", questId: "a1q2" };
+  assert.deepEqual(parseStep("quest|a1q2"), { ...quest, rewardOffers: ["a1q2b", "a1q2"] });
+  assert.deepEqual(parseStep("quest|a1q2|a1q2|a1q2b"), { ...quest, rewardOffers: ["a1q2", "a1q2b"] });
+  for (const ids of ["a1q1", "a1q2b|missing", "a1q2b|a1q2b"]) {
+    assert.throws(() => parseStep("quest|a1q2|" + ids), /Act 1, line 2.*offer.*a1q2/, ids);
+  }
+});
+
+test("an unknown labyrinth version cannot send the next step to town", t => {
+  t.mock.method(console, "warn", () => {});
+  for (const version of ["normal", "cruel", "merciless", "eternal"]) {
+    assert.deepEqual(parseStep("ascend|" + version), { type: "ascend", version });
+  }
+  const state = initializeRouteState();
+  const area = state.currentAreaId;
+  assert.throws(() => parseStep("ascend|nromal", state), /Act 1, line 2.*ascend/);
+  assert.equal(state.currentAreaId, area);
+});
+
+test("a rounded or underflowed direction must not become a valid arrow", t => {
+  t.mock.method(console, "warn", () => {});
+  for (const value of ["1e-999", "270.00000000000000001", "0x2d", "900719925474099300", "89"]) {
+    assert.throws(() => parseStep("dir|" + value), /Act 1, line 2.*dir/, value);
+  }
+  assert.deepEqual(parseStep("dir|+405.0"), { type: "dir", dirIndex: 1 });
+});
+
 test("an inactive opening section keeps negative directions valid in the next act", t => {
   t.mock.method(console, "warn", () => {});
   const files = getRouteFiles(["#section Act 1\n#ifdef LIBRARY\n    Optional\n#endif", "#section Act 2\nGo {dir|-45}"]);
