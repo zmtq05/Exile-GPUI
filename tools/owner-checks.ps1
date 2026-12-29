@@ -135,13 +135,29 @@ $previous = Add-CheckButton $nav '이전' 4 { $jump.SelectedIndex-- } -Quick
 $next = Add-CheckButton $nav '다음' 4 { $jump.SelectedIndex++ } -Quick
 $edit = Add-CheckButton $nav '결과 수정' 4 { Show-CheckStep -Editing:(!$outcomes.Enabled) } -Quick
 [void](Add-CheckButton $nav '보고서' 4 {
+    Write-CheckReport $session
+    Update-CheckLayout
+    if ($session.ReportWarning) { return }
     try {
-        Write-CheckReport $session
         Invoke-Item -LiteralPath $session.ReportPath
     }
     catch { $message.Text = "보고서를 열지 못했습니다. $($session.ReportPath)" }
 })
+$reportWarning = Add-CheckLabel '' '#FFD58D'
 $message = Add-CheckLabel '' '#FFD58D'
+
+function Update-CheckLayout {
+    $reportWarning.Text = $session.ReportWarning
+    $reportWarning.Visible = [bool]$session.ReportWarning
+    $extra = if ($session.Plan[$indices[$jump.SelectedIndex]].Guide) {
+        $action.PreferredHeight + $expected.PreferredHeight - $action.MinimumSize.Height - $expected.MinimumSize.Height
+    } else { 0 }
+    if ($session.ReportWarning) { $extra += $reportWarning.PreferredHeight + $gap }
+    $form.ClientSize = [Size]::new(
+        $width + 4 * $gap + [SystemInformation]::VerticalScrollBarWidth,
+        [math]::Min([int](344 * $scale) + $extra, [Screen]::FromControl($form).WorkingArea.Height - 70)
+    )
+}
 
 function Get-StepTitle($Index) {
     $step = $session.Steps[$indices[$Index]]
@@ -180,13 +196,7 @@ function Show-CheckStep([switch]$Editing) {
     $plan = $session.Plan[$indices[$index]]
     $action.Text = if ($plan.Guide) { $plan.Guide -join "`n" } else { $step.Action }
     $expected.Text = $plan.Check ?? $step.Expected
-    $extra = if ($plan.Guide) {
-        $action.PreferredHeight + $expected.PreferredHeight - $action.MinimumSize.Height - $expected.MinimumSize.Height
-    } else { 0 }
-    $form.ClientSize = [Size]::new(
-        $width + 4 * $gap + [SystemInformation]::VerticalScrollBarWidth,
-        [math]::Min([int](344 * $scale) + $extra, [Screen]::FromControl($form).WorkingArea.Height - 70)
-    )
+    Update-CheckLayout
     $fail.Text = '실패'
     $note.Visible = $false
     $note.Text = if ($step.Status -eq '실패') { $step.Note } else { '' }

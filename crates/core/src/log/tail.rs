@@ -105,7 +105,7 @@ pub fn scan_startup(
     scan_startup_with_lines(identity, len, cancelled, read_at, None::<fn(&[u8]) -> bool>)
 }
 
-/// 패치를 찾을 때까지 완성된 줄을 최신순으로 건넨다. false를 돌려주면 패치 검색만 계속한다.
+/// 완성된 줄을 최신순으로 건넨다. 관찰자가 false를 돌려주고 최신 패치도 찾으면 검색을 끝낸다.
 pub fn scan_startup_with_lines(
     identity: FileIdentity,
     len: u64,
@@ -121,11 +121,19 @@ pub fn scan_startup_with_lines(
     let mut end = len;
     let limit = len.saturating_sub(WEB_ROOT_SEARCH_LIMIT);
     let marker = memchr::memmem::Finder::new(WEB_ROOT_MARKER);
-    fn inspect(line: &[u8], observe: &mut Option<impl FnMut(&[u8]) -> bool>) -> Option<String> {
+    let mut patch = None;
+    fn inspect(
+        line: &[u8],
+        observe: &mut Option<impl FnMut(&[u8]) -> bool>,
+        patch: &mut Option<String>,
+    ) -> bool {
         if observe.as_mut().is_some_and(|visit| !visit(line)) {
             *observe = None;
         }
-        parse_web_root_bytes(line)
+        if patch.is_none() {
+            *patch = parse_web_root_bytes(line);
+        }
+        patch.is_some() && observe.is_none()
     }
     while end > limit {
         if cancelled() {
@@ -176,8 +184,8 @@ pub fn scan_startup_with_lines(
                     prepend(&mut carry, suffix);
                     &carry
                 };
-                if let Some(patch) = inspect(line, &mut observe) {
-                    return Ok((tail, Some(patch)));
+                if inspect(line, &mut observe, &mut patch) {
+                    return Ok((tail, patch));
                 }
             }
             carry.clear();
@@ -188,10 +196,8 @@ pub fn scan_startup_with_lines(
                 while let Some(newline) = mid.iter().rposition(|&byte| byte == b'\n') {
                     let line = &mid[newline + 1..];
                     mid = &mid[..newline];
-                    if line.len() <= MAX_PARTIAL
-                        && let Some(patch) = inspect(line, &mut observe)
-                    {
-                        return Ok((tail, Some(patch)));
+                    if line.len() <= MAX_PARTIAL && inspect(line, &mut observe, &mut patch) {
+                        return Ok((tail, patch));
                     }
                 }
             } else if let Some(first_nl) = mid.iter().position(|&byte| byte == b'\n') {
@@ -200,11 +206,9 @@ pub fn scan_startup_with_lines(
             block = mid;
         }
         if start == limit && !trailing && (limit > 0 || carry.is_empty()) {
-            let patch = if limit == 0 && !discarding {
-                inspect(block, &mut observe)
-            } else {
-                None
-            };
+            if limit == 0 && !discarding {
+                inspect(block, &mut observe, &mut patch);
+            }
             return Ok((tail, patch));
         }
         if !discarding && block.len() + carry.len() <= MAX_PARTIAL {
@@ -215,15 +219,12 @@ pub fn scan_startup_with_lines(
         }
         end = start;
     }
-    let patch = if trailing {
+    if trailing {
         tail.partial = carry;
         tail.discarding = discarding;
-        None
-    } else if discarding {
-        None
-    } else {
-        inspect(&carry, &mut observe)
-    };
+    } else if !discarding {
+        inspect(&carry, &mut observe, &mut patch);
+    }
     Ok((tail, patch))
 }
 

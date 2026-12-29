@@ -55,7 +55,32 @@ function Save-CheckSession($Session) {
     Write-CheckReport $Session
 }
 
+function Assert-CheckReportTarget($Session, [switch]$AllowLocked) {
+    if (!(Test-Path -LiteralPath $Session.ReportPath)) { return }
+    if (Test-Path -LiteralPath $Session.StatePath) {
+        try {
+            $header = Get-Content -LiteralPath $Session.ReportPath -TotalCount 1 -ErrorAction Stop
+        } catch [IO.IOException] {
+            if ($AllowLocked) { return }
+            throw
+        }
+        if ($header -like '# 실게임 점검 결과 · *') { return }
+    }
+    throw '기존 점검표를 덮어쓸 수 없습니다. 다른 저장 폴더를 지정하세요.'
+}
+
 function Write-CheckReport($Session) {
+    $ErrorActionPreference = 'Stop'
+    try {
+        Assert-CheckReportTarget $Session
+        Write-CheckFile $Session.ReportPath (Get-CheckReportText $Session)
+        $Session.ReportWarning = ''
+    } catch {
+        $Session.ReportWarning = '결과는 저장했지만 보고서를 갱신하지 못했습니다. 보고서 버튼을 눌러 다시 시도하세요.'
+    }
+}
+
+function Get-CheckReportText($Session) {
     $results = @{}
     foreach ($group in ($Session.Steps | Group-Object Name)) {
         $statuses = $group.Group.Status
@@ -78,7 +103,7 @@ function Write-CheckReport($Session) {
         "- $($step.Target) · $($step.Name) · $($step.Action) · $($step.Status) $($step.Timestamp) $note".TrimEnd()
     }
     $report[0] = "# 실게임 점검 결과 · $($Session.Date)"
-    Write-CheckFile $Session.ReportPath (($report + '' + '## PoE1 안전 기록' + '' + (Get-SafetySummary $Session) + '' + '## 단계별 결과' + '' + $details + '') -join "`n")
+    ($report + '' + '## PoE1 안전 기록' + '' + (Get-SafetySummary $Session) + '' + '## 단계별 결과' + '' + $details + '') -join "`n"
 }
 
 function Get-CheckStepKey($Step) {
@@ -136,6 +161,7 @@ function Open-CheckSession {
     $session = [pscustomobject]@{
         StatePath = Join-Path $dir 'session.json'
         ReportPath = Join-Path $dir 'owner-checks-todo.md'
+        ReportWarning = ''
         DocPrefix = $docs.Replace('$','$$').Replace(' ','%20') + '/'
         Date = Get-Date -Format 'yyyy-MM-dd'
         AppCommit = $AppCommit
@@ -178,11 +204,7 @@ function Open-CheckSession {
         $session.AppCommit = $saved.AppCommit
         $session.Baseline = $saved.Baseline
     }
-    if ((Test-Path -LiteralPath $session.ReportPath) -and
-        (!(Test-Path -LiteralPath $session.StatePath) -or
-        (Get-Content -LiteralPath $session.ReportPath -TotalCount 1) -notlike '# 실게임 점검 결과 · *')) {
-        throw '기존 점검표를 덮어쓸 수 없습니다. 다른 저장 폴더를 지정하세요.'
-    }
+    Assert-CheckReportTarget $session -AllowLocked
     [void][IO.Directory]::CreateDirectory($dir)
     if ($migrate) {
         [IO.File]::Copy($session.StatePath, (Join-Path $dir "session.legacy.$([guid]::NewGuid()).json"))

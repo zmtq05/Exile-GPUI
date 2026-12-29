@@ -170,7 +170,7 @@ impl GuideFadeWatch {
 
         let hold = hold
             || cursor_inside
-            || session.in_town()
+            || session.guide_in_town()
             || session
                 .vendor_badge(exile_platform::hook::tick_ms())
                 .is_some();
