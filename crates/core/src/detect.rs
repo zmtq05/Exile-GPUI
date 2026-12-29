@@ -32,22 +32,29 @@ impl Image {
     }
 
     pub fn new(width: u32, height: u32, bgra: Vec<u8>) -> Result<Image, DetectError> {
-        if bgra.len() != Self::byte_len(width, height)? {
-            return Err(DetectError::Size);
-        }
-        Ok(Self {
+        let image = Self {
             width,
             height,
             bgra,
-        })
+        };
+        image.check_size()?;
+        Ok(image)
+    }
+
+    fn check_size(&self) -> Result<(), DetectError> {
+        if self.bgra.len() != Self::byte_len(self.width, self.height)? {
+            return Err(DetectError::Size);
+        }
+        Ok(())
     }
 
     pub fn resize_nearest(&self, width: u32, height: u32) -> Result<Image, DetectError> {
+        self.check_size()?;
         let length = Self::byte_len(width, height)?;
         if length == 0 {
             return Self::new(width, height, Vec::new());
         }
-        if self.bgra.is_empty() || self.bgra.len() != Self::byte_len(self.width, self.height)? {
+        if self.bgra.is_empty() {
             return Err(DetectError::Size);
         }
         let mut bgra = Vec::new();
@@ -91,6 +98,7 @@ impl Image {
     }
 
     fn view(&self, rect: PhysicalRect) -> Result<ImageView<'_>, DetectError> {
+        self.check_size()?;
         if rect.x < 0
             || rect.y < 0
             || rect.x as u64 + rect.width as u64 > self.width as u64
@@ -283,16 +291,19 @@ pub fn search_region(rect: PhysicalRect, client_size: (u32, u32)) -> PhysicalRec
 /// B, G, R 차이가 모두 허용치 이하인 첫 위치를 행 우선으로 찾는다.
 /// 알파는 무시하고, 허용치를 넘는 픽셀이 하나라도 있으면 후보를 버린다.
 pub fn find(template: &Image, haystack: &Image, tolerance: u8) -> Option<PhysicalPoint> {
-    find_view(
+    find_in(
         template,
-        ImageView {
+        haystack,
+        PhysicalRect {
+            x: 0,
+            y: 0,
             width: haystack.width,
             height: haystack.height,
-            stride_pixels: haystack.width,
-            bgra: &haystack.bgra,
         },
         tolerance,
     )
+    .ok()
+    .flatten()
 }
 
 /// 영역만 복사 없이 행 우선으로 탐색한다. 결과 좌표는 영역 기준이다.
@@ -302,6 +313,7 @@ pub fn find_in(
     region: PhysicalRect,
     tolerance: u8,
 ) -> Result<Option<PhysicalPoint>, DetectError> {
+    template.check_size()?;
     Ok(find_view(template, haystack.view(region)?, tolerance))
 }
 

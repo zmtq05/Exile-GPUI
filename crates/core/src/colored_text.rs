@@ -106,10 +106,11 @@ impl ColoredText {
     }
 
     pub fn push_str(&mut self, text: &str, color: Option<u32>) {
-        for piece in text.split_inclusive('\n') {
+        let color = color.map(|rgb| rgb & 0xFF_FFFF);
+        for piece in text.split_inclusive(['\r', '\n']) {
             let start = self.text.len();
             self.text.push_str(piece);
-            let end = start + piece.trim_end_matches('\n').len();
+            let end = start + piece.trim_end_matches(['\r', '\n']).len();
             let Some(rgb) = color.filter(|_| start < end) else {
                 continue;
             };

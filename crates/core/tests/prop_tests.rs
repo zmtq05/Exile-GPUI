@@ -8,6 +8,7 @@ mod prop_tests {
     mod harness;
     mod items;
     mod log;
+    mod ocr;
     mod pob;
     mod search;
 

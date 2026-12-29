@@ -155,16 +155,20 @@ impl RuneshapeGeometry {
         first_row: Option<i32>,
     ) -> PhysicalPoint {
         let h = client.height;
+        let x =
+            i64::from(pillarbox_offset(client.width, h)) + (f64::from(h / 2) * 1.01).round() as i64;
         let y = match first_row {
-            Some(top) => Self::capture_rect((client.width, h), controller_mode).y + top,
-            None => (h as f64 * if controller_mode { 11. / 45. } else { 5. / 36. }).round() as i32,
+            Some(top) => {
+                i64::from(Self::capture_rect((client.width, h), controller_mode).y) + i64::from(top)
+            }
+            None => (h as f64 * if controller_mode { 11. / 45. } else { 5. / 36. }).round() as i64,
+        };
+        let add = |origin: i32, offset: i64| {
+            (i64::from(origin) + offset).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
         };
         PhysicalPoint {
-            x: client
-                .x
-                .saturating_add(pillarbox_offset(client.width, h))
-                .saturating_add(((h / 2) as f64 * 1.01).round() as i32),
-            y: client.y.saturating_add(y),
+            x: add(client.x, x),
+            y: add(client.y, y),
         }
     }
 }
@@ -726,6 +730,9 @@ impl PriceIndex {
             ..Self::default()
         };
         for (name, price, stale) in prices {
+            if !price.is_finite() || price < 0. {
+                continue;
+            }
             let en = normalize(name);
             for key in std::iter::once(&en).chain(names.aliases.get(&en).into_iter().flatten()) {
                 index.exact.insert(key.clone(), (price, stale));
@@ -850,8 +857,17 @@ pub fn evaluate_rewards(
                 ParsedStack::Count(n) => n,
                 ParsedStack::Missing => 1,
             };
-            let exact = unit_price.map(|p| p * f64::from(count));
-            let total_price = exact.map(|p| (p * 10.0).round() / 10.0);
+            let exact = unit_price
+                .map(|p| p * f64::from(count))
+                .filter(|p| p.is_finite());
+            let total_price = exact.map(|p| {
+                let tenths = p * 10.;
+                if tenths.is_finite() {
+                    tenths.round() / 10.
+                } else {
+                    p
+                }
+            });
             let display_price = match total_price.zip(exact) {
                 None if index.is_known(&parsed.item_name) => NO_PRICE.into(),
                 None => "???".into(),
