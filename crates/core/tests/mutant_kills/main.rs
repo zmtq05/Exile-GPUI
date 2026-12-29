@@ -10,6 +10,7 @@ mod progress;
 mod settings;
 mod state;
 mod timer;
+mod tree;
 
 use std::path::Path;
 
