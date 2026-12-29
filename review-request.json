@@ -1,9 +1,28 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "39930ae9898fca38b654d888ecf7a467",
-  "pr_number": 435,
-  "head_sha": "7a75ef81c1e44bf9912d859c9ebbd7451bbf3646",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `7a75ef8`\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
-  "comments": []
+  "request_id": "6a0b8f4c409beaae576375f7052ec670",
+  "pr_number": 436,
+  "head_sha": "32cf2ed0f9d415d93ea050ec6e938b8f75e8b5d1",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `32cf2ed`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 3건입니다.",
+  "comments": [
+    {
+      "path": "crates/app/src/session/guide.rs",
+      "line": 241,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  복원된 현재 지역이 가이드 숨김 조건에 반영되지 않습니다**\n\n앱이 종료된 동안 필드에서 마을로 이동하고 앱을 다시 실행하면, 현재 지역을 복원하더라도 가이드 페이드 조건에는 이전에 저장된 지역이 사용됩니다. 실제 마을에 있는데도 가이드가 숨겨지거나, 반대로 필드에서 계속 표시될 수 있습니다."
+    },
+    {
+      "path": "crates/core/src/log/tail.rs",
+      "line": 192,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  다른 게임 프로세스의 로그가 현재 지역 복원을 막을 수 있습니다**\n\n여러 게임 프로세스가 하나의 로그 파일을 사용할 때, 연결 대상이 아닌 프로세스의 최신 WebRoot 로그가 역방향 탐색을 종료시킬 수 있습니다. 연결된 프로세스의 유효한 지역 기록이 앞에 있어도 확인하지 못해 다음 지역 로그가 발생할 때까지 가이드가 숨겨질 수 있습니다."
+    },
+    {
+      "path": "tools/owner-checks/session.ps1",
+      "line": 209,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  저장 실패 안내 후에도 변경된 판정이 남습니다**\n\n판정 상태 JSON을 저장한 뒤 보고서 저장에 실패하면 메모리의 판정만 이전 값으로 돌아갑니다. 사용자에게는 저장 실패가 안내되지만, 검증 도구를 다시 열면 이미 디스크에 저장된 새 판정이 나타납니다."
+    }
+  ]
 }
