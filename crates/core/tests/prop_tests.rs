@@ -16,6 +16,7 @@ mod prop_tests {
     mod pob;
     mod records;
     mod search;
+    mod sequences;
     mod streams;
     mod text;
 

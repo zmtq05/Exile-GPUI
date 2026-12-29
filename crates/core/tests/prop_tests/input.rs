@@ -11,7 +11,7 @@ use exile_core::input::{
 use exile_core::settings::Settings;
 
 #[derive(Clone, Copy, Debug)]
-enum Step {
+pub(super) enum Step {
     Down,
     Up,
     Deadline,
@@ -19,7 +19,7 @@ enum Step {
     Reset,
 }
 
-fn apply(machine: &mut KeyMachine, hold: bool, step: Step, tick: u32) -> Option<Action> {
+pub(super) fn apply(machine: &mut KeyMachine, hold: bool, step: Step, tick: u32) -> Option<Action> {
     match step {
         Step::Down | Step::Up => {
             let key = if matches!(step, Step::Down) {
@@ -217,7 +217,7 @@ fn key_indices_and_modifiers_never_leak_across_table_slots() {
     }
 }
 
-fn surface(rng: &mut Rng, kind: SurfaceKind, raised: u64) -> Surface {
+pub(super) fn surface(rng: &mut Rng, kind: SurfaceKind, raised: u64) -> Surface {
     use SurfaceKind::*;
     let opening = rng.next();
     let id = SurfaceId { kind, opening };
