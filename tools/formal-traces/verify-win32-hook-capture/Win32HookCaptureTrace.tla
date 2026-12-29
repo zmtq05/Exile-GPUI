@@ -75,8 +75,13 @@ Observe(e) ==
       [] OTHER -> FALSE
 
 TraceNext ==
-    \/ /\ AdvanceTrace /\ Observe(RustEvent) /\ Next
+    \/ /\ AdvanceTrace /\ Observe(RustEvent)
+       /\ IF part = "hold" THEN UNCHANGED primary ELSE UNCHANGED detail
     \/ /\ traceIndex <= Len(Cases[traceName])
-       /\ Environment(RustEvent) /\ Next /\ UNCHANGED <<traceName, traceIndex, pressedAt>>
+       /\ Environment(RustEvent) /\ UNCHANGED <<traceName, traceIndex, pressedAt, detail>>
     \/ /\ EndTrace /\ UNCHANGED <<vars, pressedAt>>
+
+ModelStepAllowed == [][Next]_<<vars, traceName, traceIndex>>
+ObservationIsChecked == [][CheckedAdvance(Observe)]_<<traceName, traceIndex>>
+ReplayCompletes == WF_<<vars, traceName, traceIndex>>(TraceNext) => <>TraceDone
 ====

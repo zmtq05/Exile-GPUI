@@ -51,8 +51,12 @@ Observe(e) ==
 
 TraceInit == Init /\ BeginTrace
 TraceNext ==
-    \/ /\ AdvanceTrace /\ Observe(RustEvent) /\ Next
+    \/ /\ AdvanceTrace /\ Observe(RustEvent)
     \/ /\ traceIndex <= Len(Cases[traceName])
-       /\ Environment(RustEvent) /\ Next /\ UNCHANGED <<traceName, traceIndex>>
+       /\ Environment(RustEvent) /\ UNCHANGED <<traceName, traceIndex>>
     \/ /\ EndTrace /\ UNCHANGED vars
+
+ModelStepAllowed == [][Next]_<<vars, traceName, traceIndex>>
+ObservationIsChecked == [][CheckedAdvance(Observe)]_<<traceName, traceIndex>>
+ReplayCompletes == WF_<<vars, traceName, traceIndex>>(TraceNext) => <>TraceDone
 ====

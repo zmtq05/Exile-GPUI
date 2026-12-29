@@ -49,7 +49,10 @@ for skill in "$@"; do
         exit 1
     fi
     models=(.agents/skills/"$skill"/spec/*.tla)
-    (( ${#models[@]} == 1 ))
+    if (( ${#models[@]} != 1 )) || [[ ! -f ${models[0]} ]]; then
+        echo "Expected one TLA+ model for $skill" >&2
+        exit 1
+    fi
     name=$(basename "${models[0]}" .tla)Trace
     dir="$work/$skill"
     mkdir "$dir"
@@ -80,6 +83,25 @@ def tla(v):
         return "[" + ",\n".join(f"{k} |-> {tla(x)}" for k, x in v.items()) + "]"
     raise ValueError("traces accept only bounded integers, booleans, ASCII labels, tuples and records")
 
+def corruptions(v):
+    """Keep the shape and change exactly one observed field at a time."""
+    if isinstance(v, list):
+        for i, value in enumerate(v):
+            for changed in corruptions(value):
+                yield [*v[:i], changed, *v[i+1:]]
+    elif isinstance(v, dict):
+        for key, value in v.items():
+            for changed in corruptions(value):
+                yield {**v, key: changed}
+    elif type(v) is bool:
+        yield not v
+    elif type(v) is int:
+        yield v - 1 if v > 0 else v + 1
+    elif isinstance(v, str):
+        yield v + "_invalid"
+    else:
+        raise ValueError("unsupported observation")
+
 def write_module(path):
     Path(path).write_text("---- MODULE RustEvents ----\nEXTENDS Integers, Sequences, TLC\nCases == " +
                           tla(cases) + r"""
@@ -91,26 +113,37 @@ AdvanceTrace == /\ traceIndex <= Len(Cases[traceName])
 EndTrace == /\ traceIndex = Len(Cases[traceName]) + 1
             /\ UNCHANGED <<traceName, traceIndex>>
             /\ PrintT(traceName)
+
+\* Compare alternatives on this exact model transition. A different worker
+\* outcome may legitimately permit a different observation.
+CheckedAdvance(Observe(_)) ==
+    /\ AdvanceTrace
+    /\ Observe(RustEvent)
+    /\ \A i \in DOMAIN RustEvent.alternatives:
+            ~Observe([RustEvent EXCEPT !.after = RustEvent.alternatives[i]])
+
+TraceDone == traceIndex = Len(Cases[traceName]) + 1
 ====
 """)
 
-def corrupt(v):
-    if isinstance(v, list):
-        return [corrupt(v[0]), *v[1:]]
-    if isinstance(v, dict):
-        key = next(iter(v))
-        return {**v, key: corrupt(v[key])}
-    if type(v) is bool:
-        return not v
-    return v + (1 if type(v) is int else "_invalid")
+events = [e for steps in cases.values() for e in steps]
+count = 0
+for event in events:
+    alternatives = list(corruptions(event["after"]))
+    if not alternatives:
+        sys.exit(f"{skill}: empty observation in {event['op']}")
+    event["alternatives"] = alternatives
+    count += len(alternatives)
 
-print(f"{skill}: {len(cases)} scenarios, {sum(map(len, cases.values()))} events")
+print(f"{skill}: {len(cases)} scenarios, {len(events)} events, {count} observed fields")
+Path("counts").write_text(f"{len(cases)} {len(events)} {count}\n")
 Path("expected").write_text("".join(f'"{name}"\n' for name in cases))
 write_module("RustEvents.tla")
 if negative == "true":
     case = next(iter(cases))
     event = cases[case][-1]
-    event["after"] = corrupt(event["after"])
+    event["after"] = event["alternatives"][0]
+    Path("invalid-at").write_text(f"{case} {len(cases[case])}\n")
     print(f"Negative control: {case} / {event['op']} has an invalid final observation")
     write_module("invalid.tla")
 PY
@@ -127,15 +160,22 @@ PY
                 exit 1
             }
         done <expected
+        grep -A2 '^Warning:' tlc.log >&2 || true
         grep 'states generated' tlc.log | tail -1
         if "$negative"; then
             mv invalid.tla RustEvents.tla
-            if replay || ! grep -q 'Deadlock reached' tlc.log; then
+            read -r case_name case_index <invalid-at
+            if replay || ! grep -Fq 'Deadlock reached' tlc.log ||
+                [[ $(grep -F 'traceName = ' tlc.log | tail -1) != "/\\ traceName = \"$case_name\"" ]] ||
+                [[ $(grep -F 'traceIndex = ' tlc.log | tail -1) != "/\\ traceIndex = $case_index" ]]; then
                 cat tlc.log >&2
-                echo "Expected a deadlock on the corrupted observation" >&2
+                echo "Expected a deadlock in $case_name at event $case_index" >&2
                 exit 1
             fi
-            echo "Rejected corrupted observation."
+            echo "Rejected corrupted observation in $case_name at event $case_index."
         fi
     )
 done
+awk '{ scenarios += $1; events += $2; fields += $3 }
+     END { printf "Validated %d models, %d scenarios, %d events, %d observed fields.\n", NR, scenarios, events, fields }' \
+    "$work"/*/counts

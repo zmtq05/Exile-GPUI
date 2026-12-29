@@ -43,6 +43,10 @@ Observe(e) ==
 
 TraceInit == Init /\ BeginTrace
 TraceNext ==
-    \/ /\ AdvanceTrace /\ Observe(RustEvent) /\ Next
+    \/ /\ AdvanceTrace /\ Observe(RustEvent)
     \/ /\ EndTrace /\ UNCHANGED vars
+
+ModelStepAllowed == [][Next]_<<vars, traceName, traceIndex>>
+ObservationIsChecked == [][CheckedAdvance(Observe)]_<<traceName, traceIndex>>
+ReplayCompletes == WF_<<vars, traceName, traceIndex>>(TraceNext) => <>TraceDone
 ====
