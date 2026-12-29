@@ -1,28 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "29282d734c2af79d13e0296605f0ef4a",
+  "request_id": "ac708b9c96f007978fc2d0431dc7b87e",
   "pr_number": 434,
-  "head_sha": "206719e238b2c92a5e8196f64b813863871a544f",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `206719e`\n\n독립 리뷰어 두 명이 검토했습니다. 형식 검증 관련 P3 지적 3건입니다.",
-  "comments": [
-    {
-      "path": ".agents/skills/verify-settings-persistence/spec/SettingsPersistence.tla",
-      "line": 447,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  자동 종료 제한을 우회하는 전이를 검출하지 못합니다**\n\n새 불변식은 자동 종료 차단 조건만 검사합니다. 설정 창이 열린 상태에서 자동 종료가 이 조건을 우회하면 허용된 수동 종료와 동일한 상태에 도달하므로, 잘못된 자동 종료 전이도 현재 검증을 통과할 수 있습니다."
-    },
-    {
-      "path": ".agents/skills/clipboard-transactions/spec/ClipboardTransactions.tla",
-      "line": 760,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  부분 복원 오류의 보고 누락을 검출하지 못합니다**\n\n클립보드 복원이 일부만 성공했더라도 오류 분류가 누락되면, 완료 상태와 경고 없음이 현재 불변식을 만족할 수 있습니다. 경고 검증이 실제 복원 상태가 아니라 보고된 오류 사유에 의존하기 때문입니다."
-    },
-    {
-      "path": ".github/scripts/formal_coverage.toml",
-      "line": 92,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  저장된 설정 적용 경로의 변경이 해당 모델을 선택하지 않습니다**\n\n새 모델은 재시작 실패 후 저장된 설정을 실제 실행 상태에 적용하는 동작을 검증하지만, 해당 구현인 `coordinator/settings_apply.rs`가 모델의 경로 목록에 없습니다. 이 파일만 수정하는 PR에서는 설정 영속성 모델이 검증 대상에서 누락됩니다."
-    }
-  ]
+  "head_sha": "1c06babc69b6d148d5ecc717a5d65ef05db2d6e4",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `1c06bab`\n\n이전 형식 검증 지적 3건이 해결됐습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
+  "comments": []
 }
