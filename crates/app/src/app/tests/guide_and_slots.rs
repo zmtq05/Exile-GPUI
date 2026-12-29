@@ -255,7 +255,7 @@ fn disabled_poe1_guide_allows_startup_with_empty_or_invalid_files() {
         let imported = ImportedPob::parse(raw.into(), session.pack()).unwrap();
         let token = session.begin_import(ImportTarget::Current).unwrap();
         assert!(session.finish_import(token, Ok(imported), "fixture"));
-        assert!(session.build_plan().is_some());
+        assert!(session.active_plan().is_some());
         session.delete_slot(session.active_slot()).unwrap();
     }
     let (startup, guide) =

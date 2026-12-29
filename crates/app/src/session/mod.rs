@@ -354,14 +354,14 @@ fn import_summary(
     tree_bad: usize,
     tree_legacy: usize,
 ) -> UiNotice {
+    use std::fmt::Write as _;
+
     let mut text = String::from("PoB를 불러왔습니다");
     if let Some(AvailabilityCounts { yes, no, unknown }) = counts {
         let total = yes + no + unknown;
-        text.push_str(&format!(" | 젬 {total}개"));
+        let _ = write!(text, " | 젬 {total}개");
         if total > 0 {
-            text.push_str(&format!(
-                "(획득 가능 {yes}, 획득 불가 {no}, 미상 {unknown})"
-            ));
+            let _ = write!(text, "(획득 가능 {yes}, 획득 불가 {no}, 미상 {unknown})");
         }
     }
     if !unresolved.is_empty() {
@@ -373,19 +373,21 @@ fn import_summary(
                 None => name.clone(),
             })
             .collect();
-        text.push_str(&format!(
+        let _ = write!(
+            text,
             " | 인식 못한 젬 {}개: {}",
             unresolved.len(),
             names.join(", ")
-        ));
+        );
         if unresolved.len() > shown {
-            text.push_str(&format!(" 외 {}개", unresolved.len() - shown));
+            let _ = write!(text, " 외 {}개", unresolved.len() - shown);
         }
     }
     if tree_bad > 0 {
-        text.push_str(&format!(
+        let _ = write!(
+            text,
             " | 트리 {tree_bad}개는 이 데이터 팩에서 지원하지 않습니다"
-        ));
+        );
     }
     if tree_legacy > 0 {
         text.push_str(" | 트리를 지난 리그 버전으로 표시합니다");
@@ -781,7 +783,7 @@ impl Session {
     }
 
     pub fn active_plan(&self) -> Option<&BuildPlan> {
-        self.build_plan()
+        self.bank.current().build.as_ref()
     }
 
     pub(crate) fn pack(&self) -> &Arc<DataPack> {
@@ -1055,10 +1057,6 @@ impl Session {
         }
         self.advance_view();
         Ok(())
-    }
-
-    pub fn build_plan(&self) -> Option<&BuildPlan> {
-        self.bank.current().build.as_ref()
     }
 
     pub fn take_notices(&mut self) -> Vec<UiNotice> {

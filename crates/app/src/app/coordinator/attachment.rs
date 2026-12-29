@@ -325,22 +325,19 @@ impl Coordinator {
                 ));
             }
         }
-        if self.attached.is_some() && now >= self.schedule.next_check {
+        if now >= self.schedule.next_check
+            && let Some(current) = self.attached.as_ref()
+        {
             self.schedule.next_check = now + Duration::from_millis(250);
-            let game = &self.attached.as_ref().expect("attached").game;
-            let alive = game::exe_name_matches(&game.exe_path, &self.settings.paths.game_exe_names)
-                && game::is_alive(game);
-            if let Some(feedback) = self
-                .attached
-                .as_ref()
-                .and_then(|a| a.hook_feedback.as_ref())
-            {
+            let alive =
+                game::exe_name_matches(&current.game.exe_path, &self.settings.paths.game_exe_names)
+                    && game::is_alive(&current.game);
+            if let Some(feedback) = current.hook_feedback.as_ref() {
                 feedback.check_overflow();
             }
             if !alive {
                 self.detach_game(cx).await;
-            } else {
-                let current = self.attached.as_mut().expect("attached");
+            } else if let Some(current) = self.attached.as_mut() {
                 if let Some(hook) = &current.hook {
                     let stats = hook.stats();
                     self.model.update(cx, |model, cx| {

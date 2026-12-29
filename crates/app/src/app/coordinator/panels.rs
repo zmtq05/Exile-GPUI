@@ -823,7 +823,10 @@ impl Coordinator {
             }
             let mode = current.hook.as_ref().map(|hook| hook.mode());
             let quick_note = self.shown.quick_note
-                && (self.qol.model).read_with(cx, |qol, _| qol.quick_draft_id().is_some());
+                && self
+                    .qol
+                    .model
+                    .read_with(cx, |qol, _| qol.quick_draft_id().is_some());
             if let Some(popup) = self.overlays.anoints.as_mut() {
                 raise_notices |= popup.place(
                     cx,

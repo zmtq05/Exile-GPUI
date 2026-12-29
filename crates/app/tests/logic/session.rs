@@ -1293,8 +1293,8 @@ fn acquired_change_relocates_hidden_current_step() {
         s.set_acquired(&gem.into(), true).unwrap();
     }
     assert_eq!(s.max_and_display(), ("start".into(), "start".into()));
-    assert_eq!(s.build_plan().unwrap().gems.len(), 3);
-    assert!(s.build_plan().unwrap().lines_by_offer.is_empty());
+    assert_eq!(s.active_plan().unwrap().gems.len(), 3);
+    assert!(s.active_plan().unwrap().lines_by_offer.is_empty());
     action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
     assert_eq!(s.displayed().step_id, "after");
     for gem in [FIREBALL, FREEZING, SURGE] {
@@ -1318,9 +1318,9 @@ fn choice_change_skips_nonoptional_reward_and_retains_unknown_plan() {
         s.set_gem_choice(&gem.into(), Some(GemChoice::Act(10)))
             .unwrap();
     }
-    assert_eq!(s.build_plan().unwrap().gems.len(), 3);
+    assert_eq!(s.active_plan().unwrap().gems.len(), 3);
     assert!(
-        s.build_plan()
+        s.active_plan()
             .unwrap()
             .gems
             .values()
@@ -1344,12 +1344,12 @@ fn reload_recomputes_plan_and_rejects_empty_visible_guide() {
     let before = s.displayed();
     assert!(s.reload_guide(guide).is_err());
     assert_eq!(s.displayed(), before);
-    assert!(s.build_plan().unwrap().lines_by_offer.is_empty());
+    assert!(s.active_plan().unwrap().lines_by_offer.is_empty());
     let (_, mut guide, _) = acquisition_fixture();
     guide.files[0].sections[0].pages[0].steps[0].text = "새 본문".into();
     s.reload_guide(guide).unwrap();
     assert_eq!(text(&s.displayed().lines[0].text), "새 본문");
-    assert!(s.build_plan().unwrap().lines_by_offer.is_empty());
+    assert!(s.active_plan().unwrap().lines_by_offer.is_empty());
 }
 
 #[test]
@@ -1362,7 +1362,7 @@ fn invalid_saved_selection_and_raw_disable_plan_without_reset() {
             slot.skill_set_selection = vec![true, false];
         }
         let mut s = new_session(pack, guide, slot.clone(), true, &Settings::default()).unwrap();
-        assert!(s.build_plan().is_none());
+        assert!(s.active_plan().is_none());
         let notices = s.take_notices();
         assert!(notices.iter().any(|n| n.key
             == if invalid_raw {
@@ -1410,9 +1410,9 @@ fn refresh_preserves_saved_document_selection_instead_of_active_set() {
         ..SlotState::default()
     };
     let mut s = new_session(pack, guide.clone(), slot, true, &Settings::default()).unwrap();
-    assert_eq!(s.build_plan().unwrap().gems.len(), 11);
+    assert_eq!(s.active_plan().unwrap().gems.len(), 11);
     s.reload_guide(guide).unwrap();
-    assert_eq!(s.build_plan().unwrap().gems.len(), 11);
+    assert_eq!(s.active_plan().unwrap().gems.len(), 11);
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("slot.json");
     std::fs::write(&path, s.final_slot_saves().remove(0).bytes).unwrap();
@@ -1440,7 +1440,7 @@ fn invalid_tree_selections_do_not_replace_saved_gem_choices() {
         let slot = load_or_default::<SlotState>(&path).value;
         let mut s = new_session(pack, guide, slot, true, &Settings::default()).unwrap();
         assert!(s.take_slot_saves().is_empty());
-        assert_eq!(s.build_plan().unwrap().gems.len(), 11);
+        assert_eq!(s.active_plan().unwrap().gems.len(), 11);
         assert_eq!(&s.active_state().pob.as_ref().unwrap().raw, raw);
         assert_eq!(s.active_state().tree_selection, trees);
         let invalid = trees.len() != 9;
@@ -1491,7 +1491,7 @@ fn individual_acquisition_edits_keep_still_visible_positions() {
         }
         assert_eq!(s.max_and_display(), ("after".into(), "after".into()));
         assert_eq!(
-            s.build_plan().unwrap().gems.len(),
+            s.active_plan().unwrap().gems.len(),
             if edit == 0 { 0 } else { 3 }
         );
         assert_eq!(s.take_slot_saves().len(), 1);
@@ -1516,7 +1516,7 @@ fn individual_acquisition_edits_relocate_missing_positions() {
             _ => s.set_acquired(&FIREBALL.into(), true).unwrap(),
         }
         assert_eq!(s.max_and_display(), ("start".into(), "start".into()));
-        assert!(s.build_plan().unwrap().lines_by_offer.is_empty());
+        assert!(s.active_plan().unwrap().lines_by_offer.is_empty());
         action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
         assert_eq!(s.displayed().step_id, "after");
     }
@@ -1552,8 +1552,8 @@ fn rejected_individual_acquisition_edits_keep_state_plan_and_import() {
         assert_eq!(s.displayed(), before);
         assert_eq!(s.max_and_display(), ("reward".into(), "reward".into()));
         assert_eq!(s.view_generation(), generation);
-        assert_eq!(s.build_plan().unwrap().gems.len(), 3);
-        assert_eq!(s.build_plan().unwrap().lines_by_offer.len(), 1);
+        assert_eq!(s.active_plan().unwrap().gems.len(), 3);
+        assert_eq!(s.active_plan().unwrap().lines_by_offer.len(), 1);
         assert!(s.take_slot_saves().is_empty());
         assert!(!s.finish_import(token, Err(PobError::Empty), "synthetic-failure"));
         assert_eq!(
@@ -1621,7 +1621,7 @@ fn reset_progress_clears_slot_progress_and_keeps_build_settings() {
         Some(&GemChoice::Act(2))
     );
     assert!(
-        !s.build_plan().unwrap().gems[&FIREBALL.into()].acquired,
+        !s.active_plan().unwrap().gems[&FIREBALL.into()].acquired,
         "build plan must reflect cleared acquisitions"
     );
     assert!(s.view_generation() > generation);
@@ -1705,7 +1705,7 @@ fn duplicate_slot_copies_the_build_into_a_fresh_run() {
     assert!(copy.permanent_bonuses.is_empty());
     assert_eq!(copy.tree_stage, 0);
     assert!(
-        !s.build_plan().unwrap().gems[&FIREBALL.into()].acquired,
+        !s.active_plan().unwrap().gems[&FIREBALL.into()].acquired,
         "the copy starts with no acquired gems"
     );
     assert_eq!(
@@ -1756,7 +1756,7 @@ fn poe2_without_guide_runs_with_an_empty_page_and_no_saved_progress() {
     let mut s = poe2_session();
     assert_eq!(s.game(), exile_core::game::Game::Poe2);
     assert!(s.displayed().lines.is_empty());
-    assert!(s.build_plan().is_none());
+    assert!(s.active_plan().is_none());
 
     action(&mut s, ActionKey::GuideNext, ActionPhase::Short);
     s.apply_log(&generated("G1_1", 1), 200);

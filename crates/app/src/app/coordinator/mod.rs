@@ -872,7 +872,7 @@ pub(super) async fn start(
             update_restart: Default::default(),
             health: AttachmentHealth::default(),
             schedule: TickSchedule {
-                next_fullscreen_check: Instant::now(),
+                next_fullscreen_check: now,
                 next_search: now,
                 next_check: now,
                 next_stats: now,

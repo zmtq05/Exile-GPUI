@@ -156,10 +156,7 @@ pub(super) fn pump_hooks(
 }
 
 pub(super) fn empty_session() -> Session {
-    use exile_core::guide::{guide_files_in, read_guide_files};
-    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
-    let pack = Arc::new(DataPack::load(&fixtures.join("datapack-mini"), Game::Poe1).unwrap());
-    let guide = read_guide_files(&guide_files_in(&fixtures.join("guide/valid"))).unwrap();
+    let (pack, guide) = app_fixtures();
     let bank = SlotBank::new(BTreeMap::new(), 1, &pack, &guide).unwrap();
     Session::new(pack, guide, bank, &Settings::default()).unwrap()
 }

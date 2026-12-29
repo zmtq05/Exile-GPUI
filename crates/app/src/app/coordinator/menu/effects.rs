@@ -602,7 +602,7 @@ impl Coordinator {
                 self.paste_state.clear();
                 self.paste_state.popup = None;
                 reset_wheel(hook);
-                if std::mem::replace(&mut self.shown.search, false) {
+                if std::mem::take(&mut self.shown.search) {
                     window::hide(self.menu_hwnd);
                 }
                 self.close_gem_links_for_replacement(cx);

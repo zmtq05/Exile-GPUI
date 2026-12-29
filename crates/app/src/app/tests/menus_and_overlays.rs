@@ -1001,21 +1001,15 @@ fn omni_hook_times_survive_batch_and_queued_release_precedes_deadline() {
     hooks.try_send(input(ActionPhase::Press, 100)).unwrap();
     hooks.try_send(input(ActionPhase::Release, 350)).unwrap();
     cx.run_until_parked();
-    let Some(press) = take(&state, 400) else {
-        panic!("누름이 전달되지 않았다")
-    };
+    let press = take(&state, 400).expect("누름이 전달되지 않았다");
     start(&mut state, press);
-    let Some(release) = take(&state, 400) else {
-        panic!("뗌이 기한보다 먼저여야 한다")
-    };
+    let release = take(&state, 400).expect("뗌이 기한보다 먼저여야 한다");
     assert!(state.omni_hold(0, release.phase, release.at, 200));
     assert!(matches!(effect(&mut state), MenuEffect::GemLinks { .. }));
 
     hooks.try_send(input(ActionPhase::Press, 1000)).unwrap();
     cx.run_until_parked();
-    let Some(press) = take(&state, 1000) else {
-        panic!("다음 누름이 전달되지 않았다")
-    };
+    let press = take(&state, 1000).expect("다음 누름이 전달되지 않았다");
     start(&mut state, press);
     hooks.try_send(input(ActionPhase::Release, 1150)).unwrap();
     assert_eq!(state.omni_delay(0, 1250, 200), Some(0));
@@ -1024,9 +1018,7 @@ fn omni_hook_times_survive_batch_and_queued_release_precedes_deadline() {
         "훅 큐의 뗌을 타이머가 앞서지 않는다"
     );
     cx.run_until_parked();
-    let Some(release) = take(&state, 1250) else {
-        panic!("이미 받은 뗌이 기한보다 먼저여야 한다")
-    };
+    let release = take(&state, 1250).expect("이미 받은 뗌이 기한보다 먼저여야 한다");
     assert!(state.omni_hold(0, release.phase, release.at, 200));
     assert!(matches!(effect(&mut state), MenuEffect::ItemMenu(_)));
     assert!(take(&state, 1250).is_none(), "뗌이 기한을 취소한다");

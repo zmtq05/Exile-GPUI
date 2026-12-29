@@ -65,12 +65,7 @@ impl<W> SettingsDoor<W> {
     }
 
     pub(super) fn is_open(&mut self, host: &mut impl SettingsHost<Window = W>) -> bool {
-        if self
-            .open
-            .as_ref()
-            .is_some_and(|(_, window)| !host.alive(window))
-        {
-            let (id, _) = self.open.take().expect("사라진 설정 창");
+        if let Some((id, _)) = self.open.take_if(|(_, window)| !host.alive(window)) {
             host.gone(id);
         }
         self.open.is_some()
@@ -129,12 +124,10 @@ impl<W> SettingsDoor<W> {
         id: Option<u64>,
         user: bool,
     ) {
-        if self
+        if let Some((id, window)) = self
             .open
-            .as_ref()
-            .is_some_and(|(open, _)| id.is_none_or(|id| id == *open))
+            .take_if(|(open, _)| id.is_none_or(|id| id == *open))
         {
-            let (id, window) = self.open.take().expect("열린 설정 창");
             // Windows is more likely to honor the handoff while the settings window still owns focus.
             if user && let Err(error) = host.activate_game() {
                 log::warn!("설정을 닫으면서 게임을 활성화하지 못했습니다: {error:#}");

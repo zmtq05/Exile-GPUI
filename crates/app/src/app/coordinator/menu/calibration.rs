@@ -551,86 +551,87 @@ impl Coordinator {
             return;
         };
         let foreground = game::foreground_pid() == Some(current.game.pid);
-        match result {
+        let image = match result {
             CaptureResult::FullClient(image) if foreground && game::is_alive(&current.game) => {
-                let rect = game::client_rect(current.game.hwnd);
-                let context = rect
-                    .as_ref()
-                    .map_err(|error| error.to_string())
-                    .and_then(|rect| {
-                        current_context(
-                            CaptureMethod::GraphicsCapture,
-                            current.game.hwnd,
-                            (rect.width, rect.height),
-                            game::dpi_scale(current.game.hwnd),
-                        )
-                    });
-                match validate_context(
-                    request.context,
-                    context.as_ref().ok(),
-                    (image.width, image.height),
-                ) {
-                    Ok(captured) => {
-                        current.rect = rect.expect("검사한 클라이언트 사각형");
-                        current.scale = captured.scale;
-                        *guide_client_changed = true;
-                        cx.update(|cx| {
-                            for (panel, _) in [
-                                (Panel::Debug, self.shown.debug),
-                                (Panel::GuideSelect, self.shown.guide_select),
-                            ]
-                            .into_iter()
-                            .filter(|&(_, shown)| shown)
-                            {
-                                self.windows.place(
-                                    cx,
-                                    &self.app_state.saved.value,
-                                    current.rect,
-                                    &[panel],
-                                );
-                            }
-                        });
-                        self.calibration
-                            .view
-                            .update(cx, |view, cx| view.set_image(image, &request.target, cx));
-                        self.model.update(cx, |model, cx| {
-                            if model.debug.record_context(context.ok()) {
-                                cx.notify();
-                            }
-                        });
-                        self.calibration.settings_context = Some(SettingsCaptureContext {
-                            attachment_id: current.attachment_id,
-                            client_size: (current.rect.width, current.rect.height),
-                            scale: current.scale,
-                            monitor: window::monitor_layout(current.game.hwnd).ok(),
-                            context: Some(captured.clone()),
-                        });
-                        self.calibration.phase = CalibrationPhase::Editing {
-                            id: request.id,
-                            context: captured,
-                        };
-                        if let Some(handoff) = &mut self.calibration.settings_handoff {
-                            handoff.stage = SettingsCalibrationStage::Open;
-                        }
-                        if self.shown.calibrate {
-                            cx.update(|cx| request_place(cx, self.calibration.hwnd, current.rect));
-                        }
-                    }
-                    Err(error) => self
-                        .windows
-                        .notices
-                        .push(calibration_notice(error, NoticeLevel::Error)),
-                }
+                image
             }
-            CaptureResult::Error(error) => self.windows.notices.push(UiNotice::failure(
-                "calibrate",
-                notice::CAPTURE_FAILED,
-                NoPath(error),
-            )),
+            CaptureResult::Error(error) => {
+                self.windows.notices.push(UiNotice::failure(
+                    "calibrate",
+                    notice::CAPTURE_FAILED,
+                    NoPath(error),
+                ));
+                return;
+            }
             CaptureResult::Detected { .. }
             | CaptureResult::NoMatch
             | CaptureResult::RuneNinja(_)
-            | CaptureResult::FullClient(_) => {}
+            | CaptureResult::FullClient(_) => return,
+        };
+        let rect = game::client_rect(current.game.hwnd);
+        let context = rect
+            .as_ref()
+            .map_err(|error| error.to_string())
+            .and_then(|rect| {
+                current_context(
+                    CaptureMethod::GraphicsCapture,
+                    current.game.hwnd,
+                    (rect.width, rect.height),
+                    game::dpi_scale(current.game.hwnd),
+                )
+            });
+        let captured = match validate_context(
+            request.context,
+            context.as_ref().ok(),
+            (image.width, image.height),
+        ) {
+            Ok(captured) => captured,
+            Err(error) => {
+                self.windows
+                    .notices
+                    .push(calibration_notice(error, NoticeLevel::Error));
+                return;
+            }
+        };
+        current.rect = rect.expect("검사한 클라이언트 사각형");
+        current.scale = captured.scale;
+        *guide_client_changed = true;
+        cx.update(|cx| {
+            for (panel, _) in [
+                (Panel::Debug, self.shown.debug),
+                (Panel::GuideSelect, self.shown.guide_select),
+            ]
+            .into_iter()
+            .filter(|&(_, shown)| shown)
+            {
+                self.windows
+                    .place(cx, &self.app_state.saved.value, current.rect, &[panel]);
+            }
+        });
+        self.calibration
+            .view
+            .update(cx, |view, cx| view.set_image(image, &request.target, cx));
+        self.model.update(cx, |model, cx| {
+            if model.debug.record_context(context.ok()) {
+                cx.notify();
+            }
+        });
+        self.calibration.settings_context = Some(SettingsCaptureContext {
+            attachment_id: current.attachment_id,
+            client_size: (current.rect.width, current.rect.height),
+            scale: current.scale,
+            monitor: window::monitor_layout(current.game.hwnd).ok(),
+            context: Some(captured.clone()),
+        });
+        self.calibration.phase = CalibrationPhase::Editing {
+            id: request.id,
+            context: captured,
+        };
+        if let Some(handoff) = &mut self.calibration.settings_handoff {
+            handoff.stage = SettingsCalibrationStage::Open;
+        }
+        if self.shown.calibrate {
+            cx.update(|cx| request_place(cx, self.calibration.hwnd, current.rect));
         }
     }
 

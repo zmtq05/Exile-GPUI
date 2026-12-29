@@ -28,74 +28,74 @@ use crate::{
 
 impl Coordinator {
     pub(super) async fn open_menu_widget(&mut self, cx: &mut AsyncApp, generation: u64) {
-        if self.overlays.menu_widget.is_none()
-            && self.overlays.item_menu.is_none()
-            && self.overlays.gem_cut.is_none()
-            && self.foreground_epoch.accepts(generation)
-            && let Some(current) = self.attached.as_ref().filter(|current| {
-                current.in_foreground()
-                    && current
-                        .hook
-                        .as_ref()
-                        .is_some_and(|hook| hook.mode() == Mode::Default)
-            })
+        if self.overlays.menu_widget.is_some()
+            || self.overlays.item_menu.is_some()
+            || self.overlays.gem_cut.is_some()
+            || !self.foreground_epoch.accepts(generation)
         {
-            let guide = self
-                .model
-                .read_with(cx, |m, _| self.app_state.guide_visible(&m.session));
-            let active = WidgetActive {
-                guide,
-                cheatsheets: self.overlays.cheatsheet.is_open(),
-                anoints: self.overlays.anoints.is_open(),
-                notepad: self.app_state.saved.value.notepad_visible
-                    && self
-                        .qol
-                        .model
-                        .read_with(cx, |data, _| data.notes.has_pinned_tab()),
-                alarm: self.overlays.alarm.is_open() || self.overlays.alarm.is_queued(),
-                map_tracker: self.overlays.map_tracker.is_open(),
-            };
-            match OpenMenuWidget::open(
-                cx,
-                current,
-                generation,
-                WidgetModules {
-                    guide: Feature::Guide.is_on(&self.settings),
-                    cheatsheets: Feature::CheatSheets.is_on(&self.settings),
-                    anoints: Feature::Anoints
-                        .is_on(&self.settings)
-                        .then_some(self.settings.game),
-                    notepad: Feature::Notepad.is_on(&self.settings),
-                    alarm: Feature::Alarm.is_on(&self.settings),
-                    map_tracker: Feature::MapTracker.is_on(&self.settings),
-                },
-                active,
-                self.menu_tx.clone(),
-            )
-            .await
-            {
-                Ok(popup) => self.overlays.menu_widget = Some(popup),
-                Err(error) => {
-                    let name = crate::startup_messages::report_error(feature::QUICK_MENU, error);
-                    self.windows.notices.push(UiNotice::new(
-                        "escape-menu",
-                        format!("{name}를 열지 못했습니다. 다시 시도하세요"),
-                        NoticeLevel::Error,
-                    ));
-                }
+            return;
+        }
+        let Some(current) = self.attached.as_ref().filter(|current| {
+            current.in_foreground()
+                && current
+                    .hook
+                    .as_ref()
+                    .is_some_and(|hook| hook.mode() == Mode::Default)
+        }) else {
+            return;
+        };
+        let guide = self
+            .model
+            .read_with(cx, |m, _| self.app_state.guide_visible(&m.session));
+        let active = WidgetActive {
+            guide,
+            cheatsheets: self.overlays.cheatsheet.is_open(),
+            anoints: self.overlays.anoints.is_open(),
+            notepad: self.app_state.saved.value.notepad_visible
+                && self
+                    .qol
+                    .model
+                    .read_with(cx, |data, _| data.notes.has_pinned_tab()),
+            alarm: self.overlays.alarm.is_open() || self.overlays.alarm.is_queued(),
+            map_tracker: self.overlays.map_tracker.is_open(),
+        };
+        match OpenMenuWidget::open(
+            cx,
+            current,
+            generation,
+            WidgetModules {
+                guide: Feature::Guide.is_on(&self.settings),
+                cheatsheets: Feature::CheatSheets.is_on(&self.settings),
+                anoints: Feature::Anoints
+                    .is_on(&self.settings)
+                    .then_some(self.settings.game),
+                notepad: Feature::Notepad.is_on(&self.settings),
+                alarm: Feature::Alarm.is_on(&self.settings),
+                map_tracker: Feature::MapTracker.is_on(&self.settings),
+            },
+            active,
+            self.menu_tx.clone(),
+        )
+        .await
+        {
+            Ok(popup) => self.overlays.menu_widget = Some(popup),
+            Err(error) => {
+                let name = crate::startup_messages::report_error(feature::QUICK_MENU, error);
+                self.windows.notices.push(UiNotice::new(
+                    "escape-menu",
+                    format!("{name}를 열지 못했습니다. 다시 시도하세요"),
+                    NoticeLevel::Error,
+                ));
             }
         }
     }
 
     pub(super) fn handle_dismiss_escape_menu(&mut self, cx: &mut AsyncApp, id: u64) {
-        if self
-            .overlays
-            .menu_widget
-            .as_ref()
-            .and_then(OpenMenuWidget::visible_window)
-            .is_some_and(|window| window.as_u64() == id)
-            && let Some(popup) = self.overlays.menu_widget.take()
-        {
+        if let Some(popup) = self.overlays.menu_widget.take_if(|popup| {
+            popup
+                .visible_window()
+                .is_some_and(|window| window.as_u64() == id)
+        }) {
             popup.close(cx, self.attached.as_ref().and_then(|a| a.hook.as_deref()));
         }
     }
@@ -106,10 +106,6 @@ impl Coordinator {
             window,
             self.attached.as_ref().and_then(|a| a.hook.as_deref()),
         );
-    }
-
-    pub(super) fn handle_gem_links_close(&mut self, cx: &mut AsyncApp, window: WindowId) {
-        self.overlays.close_gem_links(cx, window);
     }
 
     pub(super) fn handle_gem_cut_alt(&mut self, id: u64, held: bool, generation: u64) {

@@ -177,133 +177,124 @@ pub(super) fn decide_by<'p>(
         return Decision::Wait;
     };
     let cursor = join.cursor;
-    if let Some(clip) = copy.as_deref() {
-        match parse(clip) {
-            Ok((item, pack)) => {
-                if let Some(gem) = item.gem.as_ref() {
-                    let pob_action = |effect| {
-                        Decision::Item(if context.character_confirmed {
-                            effect
-                        } else {
-                            MenuEffect::Notice(UiNotice::new(
-                                "gem-slot",
-                                notice::CONFIRM_GEM_SLOT,
-                                NoticeLevel::Info,
-                            ))
-                        })
-                    };
-                    match join.hold {
-                        Hold::Down => return Decision::WaitForHold,
-                        Hold::Long => {
-                            let target = match gem {
-                                GemItem::Cut(Some(gem)) => LinkTarget::Cut(gem.clone()),
-                                GemItem::Cut(None) => {
-                                    return Decision::Item(MenuEffect::Notice(
-                                        Unsupported::Gem.notice(),
-                                    ));
-                                }
-                                GemItem::Uncut { kind, .. } => LinkTarget::Uncut(*kind),
-                            };
-                            return pob_action(MenuEffect::GemLinks { target, cursor });
-                        }
-                        Hold::Short if let GemItem::Uncut { kind, level } = gem => {
-                            return pob_action(MenuEffect::GemCut {
-                                cursor,
-                                kind: *kind,
-                                level: *level,
-                            });
-                        }
-                        Hold::Short => {}
+    let Some(clip) = copy.as_deref() else {
+        return decide_screen(game, join, fallback);
+    };
+    let (item, pack) = match parse(clip) {
+        Ok(parsed) => parsed,
+        Err(NotParsed::Unresolved) => {
+            return Decision::Item(MenuEffect::Notice(Unsupported::Item.notice()));
+        }
+        Err(NotParsed::NotItem) => return decide_screen(game, join, fallback),
+    };
+    if let Some(gem) = item.gem.as_ref() {
+        let pob_action = |effect| {
+            Decision::Item(if context.character_confirmed {
+                effect
+            } else {
+                MenuEffect::Notice(UiNotice::new(
+                    "gem-slot",
+                    notice::CONFIRM_GEM_SLOT,
+                    NoticeLevel::Info,
+                ))
+            })
+        };
+        match join.hold {
+            Hold::Down => return Decision::WaitForHold,
+            Hold::Long => {
+                let target = match gem {
+                    GemItem::Cut(Some(gem)) => LinkTarget::Cut(gem.clone()),
+                    GemItem::Cut(None) => {
+                        return Decision::Item(MenuEffect::Notice(Unsupported::Gem.notice()));
                     }
-                }
-                let settings = context.settings;
-                let essence_tooltip =
-                    settings.cheatsheets.enabled && settings.cheatsheets.essence_tooltip;
-                // 상류 omni-key.ahk:282: Stash-Ninja를 켜 두면 Alt+Omni일 때만 이 표를 연다.
-                // 에센스 시세가 이미 떠 있으면 Alt 없이도 연다.
-                if essence_tooltip
-                    && (!settings.stash_ninja.enabled
-                        || join.modifiers.alt
-                        || context.essence_prices_open)
-                    && let Some(table) = exile_core::essence::poe1_table(&item, pack)
-                {
-                    match join.hold {
-                        Hold::Down => return Decision::WaitForHold,
-                        Hold::Long => {
-                            return Decision::Item(MenuEffect::EssenceTable { table, cursor });
-                        }
-                        Hold::Short => {}
-                    }
-                }
-                let stock = settings
-                    .anoints
-                    .enabled
-                    .then(|| exile_core::anoints::clipboard_stock(clip, pack))
-                    .flatten();
-                if context.anoints_open
-                    && let Some((tier, count)) = stock
-                {
-                    return Decision::Item(match count {
-                        Some(count) => MenuEffect::AnointsStock { tier, count },
-                        None => MenuEffect::Notice(UiNotice::new(
-                            "anoints-stock",
-                            notice::STACK_COUNT_UNREAD,
-                            NoticeLevel::Error,
-                        )),
-                    });
-                }
-                // 상류 omni-key.ahk 317~326행: 보관함 칸 이름이면 누르고 있는 동안 기다렸다가 연다.
-                if settings.stash_ninja.enabled
-                    && let Some(name) = stash_name(game, &item, pack)
-                {
-                    match join.hold {
-                        Hold::Down => return Decision::WaitForHold,
-                        Hold::Long => {
-                            return Decision::Item(MenuEffect::StashNinja { name, cursor });
-                        }
-                        Hold::Short => {}
-                    }
-                }
-                if let Some((tier, count)) = stock {
-                    return Decision::Item(match count {
-                        Some(count) => MenuEffect::AnointsStock { tier, count },
-                        None => MenuEffect::OpenAnoints,
-                    });
-                }
-                let parse_map_item = match game {
-                    Game::Poe1 => parse_map,
-                    Game::Poe2 => parse_waystone,
+                    GemItem::Uncut { kind, .. } => LinkTarget::Uncut(*kind),
                 };
-                if let Some(report) = parse_map_item(&item, clip, &settings.map_info) {
-                    return Decision::Item(MenuEffect::MapInfo {
-                        report,
-                        links: item_menu::build_with_options(&item, clip, pack, essence_tooltip),
-                    });
-                }
-                let mut menu = item_menu::build_with_options(&item, clip, pack, essence_tooltip);
-                if settings.anoints.enabled
-                    && let Some(db) = context.recipes
-                {
-                    let recipes = anointed_amulet(&item, clip, pack, db);
-                    menu.notes.splice(0..0, anoint_notes(&recipes, pack));
-                }
-                return if menu.entries.is_empty()
-                    && menu.notes.is_empty()
-                    && menu.stats.is_empty()
-                    && menu.mods.is_empty()
-                {
-                    Decision::Item(MenuEffect::Notice(Unsupported::Item.notice()))
-                } else {
-                    Decision::Item(MenuEffect::ItemMenu(menu))
-                };
+                return pob_action(MenuEffect::GemLinks { target, cursor });
             }
-            Err(NotParsed::Unresolved) => {
-                return Decision::Item(MenuEffect::Notice(Unsupported::Item.notice()));
+            Hold::Short if let GemItem::Uncut { kind, level } = gem => {
+                return pob_action(MenuEffect::GemCut {
+                    cursor,
+                    kind: *kind,
+                    level: *level,
+                });
             }
-            Err(NotParsed::NotItem) => {}
+            Hold::Short => {}
         }
     }
-    decide_screen(game, join, fallback)
+    let settings = context.settings;
+    let essence_tooltip = settings.cheatsheets.enabled && settings.cheatsheets.essence_tooltip;
+    if essence_tooltip
+        && (!settings.stash_ninja.enabled || join.modifiers.alt || context.essence_prices_open)
+        && let Some(table) = exile_core::essence::poe1_table(&item, pack)
+    {
+        match join.hold {
+            Hold::Down => return Decision::WaitForHold,
+            Hold::Long => {
+                return Decision::Item(MenuEffect::EssenceTable { table, cursor });
+            }
+            Hold::Short => {}
+        }
+    }
+    let stock = settings
+        .anoints
+        .enabled
+        .then(|| exile_core::anoints::clipboard_stock(clip, pack))
+        .flatten();
+    if context.anoints_open
+        && let Some((tier, count)) = stock
+    {
+        return Decision::Item(match count {
+            Some(count) => MenuEffect::AnointsStock { tier, count },
+            None => MenuEffect::Notice(UiNotice::new(
+                "anoints-stock",
+                notice::STACK_COUNT_UNREAD,
+                NoticeLevel::Error,
+            )),
+        });
+    }
+    if settings.stash_ninja.enabled
+        && let Some(name) = stash_name(game, &item, pack)
+    {
+        match join.hold {
+            Hold::Down => return Decision::WaitForHold,
+            Hold::Long => {
+                return Decision::Item(MenuEffect::StashNinja { name, cursor });
+            }
+            Hold::Short => {}
+        }
+    }
+    if let Some((tier, count)) = stock {
+        return Decision::Item(match count {
+            Some(count) => MenuEffect::AnointsStock { tier, count },
+            None => MenuEffect::OpenAnoints,
+        });
+    }
+    let parse_map_item = match game {
+        Game::Poe1 => parse_map,
+        Game::Poe2 => parse_waystone,
+    };
+    if let Some(report) = parse_map_item(&item, clip, &settings.map_info) {
+        return Decision::Item(MenuEffect::MapInfo {
+            report,
+            links: item_menu::build_with_options(&item, clip, pack, essence_tooltip),
+        });
+    }
+    let mut menu = item_menu::build_with_options(&item, clip, pack, essence_tooltip);
+    if settings.anoints.enabled
+        && let Some(db) = context.recipes
+    {
+        let recipes = anointed_amulet(&item, clip, pack, db);
+        menu.notes.splice(0..0, anoint_notes(&recipes, pack));
+    }
+    if menu.entries.is_empty()
+        && menu.notes.is_empty()
+        && menu.stats.is_empty()
+        && menu.mods.is_empty()
+    {
+        Decision::Item(MenuEffect::Notice(Unsupported::Item.notice()))
+    } else {
+        Decision::Item(MenuEffect::ItemMenu(menu))
+    }
 }
 
 /// 이름에 베이스가 따로 없고(화폐 등) 배치 자료 어느 탭에든 칸이 있으면 그 영어 이름.
