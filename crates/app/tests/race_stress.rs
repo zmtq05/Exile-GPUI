@@ -5,6 +5,7 @@
 mod leak_check;
 
 mod race_stress {
+    mod omni;
     mod settings;
 
     use std::{path::Path, sync::Arc};
