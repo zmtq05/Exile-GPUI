@@ -26,7 +26,7 @@ Init ==
               payload |-> 4, observed |-> "Match", offset |-> 0,
               requests |-> <<>>, discard |-> FALSE, taken |-> FALSE,
               rows |-> {"first"}, base |-> {}, edits |-> {},
-              skipped |-> {}, saved |-> {}, external |-> FALSE,
+              skipped |-> {}, saved |-> {}, external |-> FALSE, unsafeRows |-> {},
               mapRows |-> FALSE, recovered |-> FALSE, recoveryFrom |-> 0, noteRecovery |-> {}]
     /\ phase = "Live"
 
@@ -173,16 +173,21 @@ QueueCsv ==
     /\ UNCHANGED <<scenario, slot, queue, phase>>
 
 \* 두 메모 중 하나는 지금 없고, 읽기와 저장 사이에 그 키를 가진 행이 추가될 수 있다.
-QueueCsvNotes ==
+QueueNotes(ambiguous) ==
     /\ scenario = "Csv" /\ phase = "Live" /\ csv.work = "Idle"
-    /\ csv' = [csv EXCEPT !.work = "Queued", !.edits = {"first", "later"}]
+    /\ csv' = [csv EXCEPT !.work = "Queued", !.edits = {"first", "later"},
+               !.unsafeRows = IF ambiguous THEN {"first"} ELSE {}]
     /\ UNCHANGED <<scenario, slot, queue, phase>>
+QueueCsvNotes == \E ambiguous \in BOOLEAN : QueueNotes(ambiguous)
 
+\* Duplicate keys and non-UTF-8 rows cannot supply a unique byte range.
 ReadCsvNotes ==
     /\ scenario = "Csv" /\ phase \in {"Live", "Stopping"}
     /\ csv.work = "Queued" /\ csv.edits # {}
-    /\ csv' = [csv EXCEPT !.work = "Editing", !.base = csv.rows,
-               !.skipped = @ \cup (csv.edits \ csv.rows)]
+    /\ LET targets == (csv.edits \cap csv.rows) \ csv.unsafeRows
+       IN csv' = [csv EXCEPT !.work = IF targets = {} THEN "Done" ELSE "Editing",
+                  !.base = csv.rows, !.edits = targets,
+                  !.skipped = @ \cup (csv.edits \ targets)]
     /\ UNCHANGED <<scenario, slot, queue, phase>>
 
 ExternalAppend ==
@@ -191,11 +196,10 @@ ExternalAppend ==
     /\ csv' = [csv EXCEPT !.rows = @ \cup {"later"}, !.external = TRUE]
     /\ UNCHANGED <<scenario, slot, queue, phase>>
 
-PublishCsvNotes ==
+PublishNotes(ok) ==
     /\ scenario = "Csv" /\ phase \in {"Live", "Stopping"}
     /\ csv.work = "Editing"
-    /\ \E ok \in BOOLEAN:
-        LET publish == ok /\ csv.base = csv.rows
+    /\ LET publish == ok /\ csv.base = csv.rows
             targets == csv.edits \cap csv.base
         IN csv' = [csv EXCEPT !.work = IF publish THEN "Done" ELSE "Parked",
                    !.rows = IF publish THEN csv.base ELSE @,
@@ -203,6 +207,8 @@ PublishCsvNotes ==
                    !.saved = IF publish THEN targets ELSE @,
                    !.noteRecovery = IF csv.retried /\ ~publish THEN targets ELSE {}]
     /\ UNCHANGED <<scenario, slot, queue, phase>>
+
+PublishCsvNotes == \E ok \in BOOLEAN : PublishNotes(ok)
 
 FirstCsvAttempt ==
     /\ scenario = "Csv" /\ phase \in {"Live", "Stopping"}
@@ -443,6 +449,15 @@ FlowNext ==
     \/ FlowQueueCsv \/ FirstCsvAttempt \/ FlowObserveCsvFile \/ AddCsvRow \/ RetryCsvAttempt
     \/ QueueCsvNotes \/ ReadCsvNotes \/ ExternalAppend \/ PublishCsvNotes
     \/ FlowBeginQuit \/ RetryOnShutdown \/ JoinWorker \/ FlowCrash \/ Terminal
+
+OnlyUniqueNotesSurviveRead ==
+    /\ (csv.work = "Editing" => csv.edits # {} /\ csv.edits \subseteq csv.base)
+    /\ (csv.work \in {"Editing", "Parked", "Done"} =>
+        (csv.edits \cup csv.saved) \cap (csv.skipped \cup csv.unsafeRows) = {})
+StalePublishPreservesRows ==
+    [][(PublishCsvNotes /\ csv.base # csv.rows) =>
+        /\ csv'.work = "Parked" /\ csv'.rows = csv.rows
+        /\ csv'.edits = csv.edits /\ csv'.saved = csv.saved]_vars
 
 ExternalCsvRowPreserved == csv.external => "later" \in csv.rows
 SkippedCsvNoteNeverRetargeted == csv.saved \cap csv.skipped = {}

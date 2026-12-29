@@ -8,6 +8,9 @@ mod log_campaign_map;
 #[path = "formal_traces/wheel_paste_acquire.rs"]
 mod wheel_paste_acquire;
 
+#[path = "formal_traces/slot_persistence.rs"]
+mod slot_persistence;
+
 struct Trace {
     name: &'static str,
     events: Vec<Event>,

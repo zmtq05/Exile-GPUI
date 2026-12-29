@@ -17,6 +17,8 @@ description: "TLC for SlotBank, Session edits/imports, SlotState format, deletio
 | `PartialCsvResumesOnlyAtMatchingPrefix` | A retry uses a previously written byte offset only when the file still matches. Seeking past a mismatched prefix can skip bytes and corrupt a row. |
 | `NoCsvResurrection` | 실패한 CSV 요청 뒤에 덮어쓰기나 삭제가 끼면 이후의 행 추가에 실패한 요청을 합치지 않는다. |
 | `ExternalCsvRowPreserved` | 외부 추가로 기록된 행이 모델의 CSV 행 집합에 남는지 확인한다. |
+| `OnlyUniqueNotesSurviveRead` | 중복된 키와 손상된 행은 메모를 저장하거나 재시도할 수 없다. 유효한 요청이 없으면 읽기에서 완료한다. |
+| `StalePublishPreservesRows` | 읽은 뒤 다른 행이 추가되면 원본을 덮지 않고 유효한 메모만 재시도한다. |
 | `SkippedCsvNoteNeverRetargeted` | 모델이 건너뛴 것으로 기록한 메모와 저장한 것으로 기록한 메모가 겹치지 않는지 확인한다. |
 | `UniqueNewSlotReservation` | A vacant slot has at most one new-slot reservation per lifetime. |
 | `CurrentImportHasToken` | A consumed import cannot remain current. |
@@ -42,7 +44,7 @@ description: "TLC for SlotBank, Session edits/imports, SlotState format, deletio
 
 홈에서 바꾸는 테마와 글꼴은 설정 저장소에 맡긴다. 슬롯 스냅샷, 저장 응답 처리, 종료 시 대기와 CSV 부분 재시도는 그대로다.
 
-전체 모델의 `QueueFollowingSave`는 메모 기록 중이나 실패 뒤에 같은 경로에 요청을 최대 두 번 더 보낸다. `TakeFollowingSave`는 덮어쓰기와 삭제를 같은 교체 요청으로 취급한다. `NoCsvResurrection`은 작업자가 재사용한 메모를 원래 요청 내역과 대조한다. 삭제 이력을 마지막 요청으로 덮는 대조 사본에서 7번째 상태에 위반한다. 전체 설정은 서로 다른 상태 48,274개, 흐름 설정은 343개를 검사해 모두 통과했다. 주 흐름은 이 추가 순열을 생략한다. 여러 경로 사이의 순서는 Rust 시험에서 확인한다.
+전체 모델의 `QueueFollowingSave`는 메모 기록 중이나 실패 뒤에 같은 경로에 요청을 최대 두 번 더 보낸다. `TakeFollowingSave`는 덮어쓰기와 삭제를 같은 교체 요청으로 취급한다. `NoCsvResurrection`은 작업자가 재사용한 메모를 원래 요청 내역과 대조한다. 삭제 이력을 마지막 요청으로 덮는 대조 사본에서 7번째 상태에 위반한다. 전체 설정은 서로 다른 상태 48,281개, 흐름 설정은 348개를 검사해 모두 통과했다. 주 흐름은 이 추가 순열을 생략한다. 여러 경로 사이의 순서는 Rust 시험에서 확인한다.
 
 ## CSV 메모 저장 검증
 
@@ -50,8 +52,8 @@ CSV 메모 경로도 `59d55676`과 대조했다. `0caede05`에서 추가된 메�
 
 - `crates/app/src/app/coordinator/map_tracker.rs`의 `enqueue_map_runs`는 한 번에 완료 기록과 메모를 보낸다. 작업자가 행을 추가하고 `crates/core/src/map_tracker.rs`의 `apply_map_run_notes`가 9열 행과 콘텐츠·메모 칸이 없는 이전 7열 행을 한 번씩 읽는다. 7열 행에 메모를 쓰면 빠진 두 칸을 채운다. 시작 시각과 지역 ID가 일치하는 유효한 행이 하나인 경우에만 마지막 메모를 적용한다. UTF-8이 깨진 행은 중복 판정에만 쓰고 바이트를 그대로 둔다.
 - `crates/app/src/save_queue.rs`의 `append_csv`는 완료 기록을 먼저 행으로 옮기고 파일에 쓴 행을 비운다. 그래서 백업 복원에 실패해도 행이 복구 파일로 간다. `save_map_notes`는 메모 대상이 없는 요청을 제외한다. `crates/core/src/state/store.rs`의 `save_atomic_if_matches`가 충돌을 반환하면 유효한 요청만 다음 묶음이나 종료 때 다시 시도한다. 시작과 추가 기록 시 남은 백업 복원은 Rust 시험에서 확인한다.
-- 모델은 처음부터 있는 한 행과 없는 한 행에 대한 메모, 메모 확인 중 외부 행 추가 한 번, 다음 기록에 따른 재시도와 종료 재시도를 다룬다. 파일 비교와 게시를 한 단계로 본다. 파일 핸들을 유지한 다른 쓰기, 임의의 바이트 변경, 중복 행 판별과 복구 중단은 이 모델의 범위 밖이다.
-- 별도 사본에서 `PublishCsvNotes`의 원본 비교를 없애면 다섯 번째 상태에서 외부 행을 잃는다. 실패할 때 모든 요청을 유지하면 여덟 번째 상태에서 건너뛴 메모가 다른 행에 붙는다.
+- 모델은 처음부터 있는 한 행과 없는 한 행에 대한 메모, 메모 확인 중 외부 행 추가 한 번, 다음 기록에 따른 재시도와 종료 재시도를 다룬다. 파일 비교와 게시를 한 단계로 본다. 파일 핸들을 유지한 다른 쓰기, 임의의 바이트 변경과 복구 중단은 이 모델의 범위 밖이다.
+- 별도 사본에서 `PublishCsvNotes`의 원본 비교를 없애면 다섯 번째 상태에서 외부 행을 잃는다. 현재는 `ReadCsvNotes`에서 부적합한 대상을 지운다. 중복 행이나 깨진 UTF-8을 가진 행은 `unsafeRows`로 묶는다. 해당 키를 남겨 두면 `OnlyUniqueNotesSurviveRead`가 실패한다.
 
 ## 슬롯 수명과 부분 쓰기
 
@@ -70,6 +72,8 @@ CSV 메모 경로도 `59d55676`과 대조했다. `0caede05`에서 추가된 메�
 3. 실제 파일에 있는 형태와 이전 코드가 저장할 수 있던 형태를 합성 값으로 만들어 읽기 시험에 넣는다. 읽지 못한 파일은 `.broken-*`로 옮겨지고 빈 슬롯으로 시작하므로, 쓰지 않는 듯한 읽기 코드도 이 확인 없이 지우지 않는다.
 
 ## Run
+
+`bash tools/formal-traces/run.sh --negative slot-persistence`로 [임시 파일의 저장 결과](../../../tools/formal-traces/slot-persistence/README.md)를 재생한다.
 
 Use /statechart to read each result for `spec/SlotPersistence.tla` with `spec/view.mjs`, writing outputs outside the repository. Use `spec/SlotPersistence.cfg` for verification and `spec/SlotPersistenceFlow.cfg` for the smaller visualization. The flow chart folds state-preserving steps and hides the quit arrow while a failed write awaits delivery.
 
