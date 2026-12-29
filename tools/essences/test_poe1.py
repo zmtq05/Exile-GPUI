@@ -158,6 +158,21 @@ class EssenceTests(unittest.TestCase):
                     poe1.main()
                 self.assertIn("# RePoE 커밋: abcdef0 (2026-01-01)\n", output.getvalue())
                 self.assertEqual(output.getvalue().splitlines()[4:], poe1.build_lines(en, ko, mods, classes))
+
+                def untracked(cmd, **kwargs):
+                    if "ls-files" in cmd:
+                        self.assertEqual(set(cmd[cmd.index("--") + 1:]), {
+                            "essences.json", "Korean/essences.json", "Korean/mods.json", "Korean/item_classes.json",
+                        })
+                        raise subprocess.CalledProcessError(1, cmd)
+                    return git
+
+                output = StringIO()
+                with patch("subprocess.run", side_effect=untracked), redirect_stdout(output), self.assertRaisesRegex(
+                    SystemExit, "not tracked",
+                ):
+                    poe1.main()
+                self.assertEqual(output.getvalue(), "")
                 mods["domain"]["text"] = "피해\ud800"
                 for corrupt in ["{", "null", "{}", json.dumps(mods)]:
                     (path / "Korean/mods.json").write_text(corrupt, encoding="utf-8")

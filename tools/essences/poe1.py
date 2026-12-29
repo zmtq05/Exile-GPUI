@@ -3,9 +3,10 @@
 Usage: python3 tools/essences/poe1.py <repoe data dir> > crates/core/data/essences-poe1.txt
 
 The data dir is repoe-fork.github.io/data inside its git checkout (needs
-essences.json and Korean/{essences,mods,item_classes}.json); the header records
-the checkout's commit so a later update can diff against the same source. Upstream Exile-UI ships the same
-table in English only (data/english/essences.json); this keeps its shape:
+essences.json and Korean/{essences,mods,item_classes}.json). The header records
+the checkout's commit and marks local changes to those files. Untracked inputs
+are rejected. Upstream Exile-UI ships the same table in English only
+(data/english/essences.json); this keeps its shape:
 one row per group of item classes that share the same text at every tier.
 """
 
@@ -15,9 +16,9 @@ import sys
 from pathlib import Path
 
 if __package__:
-    from .repoe_tables import load_table
+    from .repoe_tables import load_table, source_revision
 else:
-    from repoe_tables import load_table
+    from repoe_tables import load_table, source_revision
 
 TIERS = ["Whispering", "Muttering", "Weeping", "Wailing", "Screaming", "Shrieking", "Deafening"]
 
@@ -180,16 +181,14 @@ def main():
     if len(sys.argv) != 2:
         raise SystemExit("usage: poe1.py <RePoE data directory>")
     data = Path(sys.argv[1])
+    files = ("essences.json", "Korean/essences.json", "Korean/mods.json", "Korean/item_classes.json")
+    english, korean, mods, classes = (data / name for name in files)
     try:
         lines = build_lines(
-            load_table(data / "essences.json"), load_table(data / "Korean/essences.json"),
-            load_table(data / "Korean/mods.json", mod_hook=keep_mod_text),
-            load_table(data / "Korean/item_classes.json"),
+            load_table(english), load_table(korean),
+            load_table(mods, mod_hook=keep_mod_text), load_table(classes),
         )
-        commit = subprocess.run(
-            ["git", "-C", str(data), "log", "-1", "--format=%h (%cs)"],
-            capture_output=True, text=True, check=True,
-        ).stdout.strip()
+        commit = source_revision(data, files, dated=True)
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         raise SystemExit(str(error)) from error
     print("# PoE1 에센스 장비별 효과. tools/essences/poe1.py로 생성, 직접 고치지 않는다.")

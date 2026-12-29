@@ -1,5 +1,6 @@
 import io
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -155,6 +156,31 @@ class MapLinesTests(unittest.TestCase):
         with patch.object(sys, "argv", ["poe1_lines.py", str(self.data)]), \
                 patch("subprocess.run"), self.assertRaisesRegex(SystemExit, "Korean"):
             maps.main()
+
+    def test_untracked_or_edited_file_does_not_get_a_clean_commit_header(self):
+        self.extract(mod("Effect"))
+        self.korean.write_text(json.dumps({"Map0": mod("효과")}), encoding="utf-8")
+
+        def reply(cmd, **kwargs):
+            if "ls-files" in cmd or "diff" in cmd:
+                self.assertEqual(set(cmd[cmd.index("--") + 1:]), {"mods.json", "Korean/mods.json"})
+            if fail in cmd:
+                raise subprocess.CalledProcessError(1, cmd)
+            return subprocess.CompletedProcess(cmd, 0, stdout="abc1234\n")
+
+        for fail in ("ls-files", "diff"):
+            output = io.StringIO()
+            with (
+                self.subTest(fail=fail), patch.object(sys, "argv", ["poe1_lines.py", str(self.data)]),
+                patch("subprocess.run", side_effect=reply), redirect_stdout(output),
+            ):
+                if fail == "ls-files":
+                    with self.assertRaisesRegex(SystemExit, "not tracked"):
+                        maps.main()
+                    self.assertEqual(output.getvalue(), "")
+                else:
+                    maps.main()
+                    self.assertIn("abc1234 (로컬 수정)", output.getvalue().splitlines()[1])
 
     def test_usage(self):
         with patch.object(sys, "argv", ["poe1_lines.py"]), self.assertRaisesRegex(SystemExit, "usage"):

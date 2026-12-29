@@ -1,9 +1,33 @@
 """Read ID-keyed JSON tables shared by the RePoE extractors."""
 
 import json
+import subprocess
 
 
 CHUNK_BYTES = 256 * 1024
+
+
+def source_revision(data, files, *, dated=False):
+    """Do not credit an enclosing repository for an unpacked, untracked export."""
+    def git(*args):
+        return subprocess.run(
+            ["git", "-C", str(data), *args], capture_output=True, text=True, check=True,
+        ).stdout.strip()
+
+    try:
+        git("ls-files", "--error-unmatch", "--", *files)
+    except subprocess.CalledProcessError as error:
+        if error.returncode != 1:
+            raise
+        raise ValueError(f"{data}: RePoE input not tracked by Git") from error
+    revision = git("log", "-1", "--format=%h (%cs)" if dated else "--format=%h")
+    try:
+        git("diff", "--quiet", "--no-ext-diff", revision.split(" ", 1)[0], "--", *files)
+    except subprocess.CalledProcessError as error:
+        if error.returncode != 1:
+            raise
+        return revision + " (로컬 수정)"
+    return revision
 
 
 def invalid_number(token):

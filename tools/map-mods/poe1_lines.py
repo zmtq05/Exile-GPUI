@@ -3,7 +3,8 @@
 Usage: python3 tools/map-mods/poe1_lines.py <repoe data dir> > crates/core/tests/fixtures/poe1-map-mod-lines.txt
 
 The data dir is repoe-fork.github.io/data inside its git checkout (needs mods.json
-and Korean/mods.json). Lines that only scale rewards and show in the item header
+and Korean/mods.json). Both files must be tracked. The header marks local
+changes. Lines that only scale rewards and show in the item header
 (atlas drops, item rarity, pack size) are left out, as the game sums them there.
 """
 
@@ -14,7 +15,7 @@ from pathlib import Path
 
 # Both RePoE scripts run directly, including from outside the checkout.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "essences"))
-from repoe_tables import load_table
+from repoe_tables import load_table, source_revision
 
 MAP_TAGS = {
     "low_tier_map", "mid_tier_map", "top_tier_map", "uber_tier_map",
@@ -126,12 +127,10 @@ def main():
     if len(sys.argv) != 2:
         raise SystemExit("usage: poe1_lines.py <RePoE data directory>")
     data = Path(sys.argv[1])
+    files = ("Korean/mods.json", "mods.json")
     try:
-        output = lines(data / "Korean/mods.json", data / "mods.json")
-        commit = subprocess.run(
-            ["git", "-C", str(data), "rev-parse", "--short", "HEAD"],
-            capture_output=True, text=True, check=True,
-        ).stdout.strip()
+        output = lines(*(data / name for name in files))
+        commit = source_revision(data, files)
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         raise SystemExit(str(error)) from error
     print("# PoE1 일반 지도 모드 줄. 출처: RePoE 추출본(게임 데이터 Grinding Gear Games 소유).")
