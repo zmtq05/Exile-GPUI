@@ -153,3 +153,15 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 # REAL_GAP L1441 [1] 완료한 판만 세션 횟수에 들어가고 세션 초기화 뒤에도 전체 기록이 남는다.
 # TLC log-campaign-map, slot-persistence, verify-settings-persistence 5개 구성 통과.
 # total 341 → 334, UNVIABLE 26 → 26, TIMEOUT 0 → 0
+2026-12-29T19:16:26Z	crates/core/src/timer.rs	97	86	7	0	0	0	88dc0a1d0a34
+# REAL_GAP L45,126 [4] 각 게임의 마지막 막까지는 캠페인이다. 종료 지역에 들어간 뒤에만 완료 상태가 된다.
+# REAL_GAP L51 [2] 기존 기록을 읽도록 사용 가이드에 명시된 게임별 CSV 파일 이름을 유지한다.
+# REAL_GAP L373 [1] 부호가 붙은 시간 조각은 유효한 최고 기록 후보로 인정하지 않는다.
+# L335와 L364에서 CSV를 소비하지 않는 변이 5개는 같은 행을 계속 읽어 TIMEOUT으로 구분했다. TLC log-campaign-map과 lab-and-notices가 통과했다.
+# total 97 → 97, UNVIABLE 6 → 6, TIMEOUT 5 → 5
+2026-12-29T19:16:26Z	crates/core/src/lab.rs	162	158	1	1	1	0	88dc0a1d0a34
+# EQUIVALENT L424 [1] 현재 시험 방 인덱스에 대한 임시 방문 상태는 반복 직후 현재 시드로 다시 기록된다. 다른 방의 방문 상태와 위치는 같다.
+# total 162 → 162, UNVIABLE 3 → 3, TIMEOUT 0 → 0
+2026-12-29T19:16:26Z	crates/core/src/progress.rs	53	51	1	0	0	0	88dc0a1d0a34
+# REAL_GAP L117 [1] 마지막 지역이나 가이드 위치 중 하나만 있는 슬롯도 저장 후 그 값을 유지해야 한다.
+# total 53 → 53, UNVIABLE 2 → 2, TIMEOUT 0 → 0
