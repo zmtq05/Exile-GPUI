@@ -283,3 +283,14 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 # REAL_GAP L235,236,237,238,239,240,241,242,243 [9] 트리 조작 키의 표시 이름을 지우면 사용자에게 내부 ID가 노출된다. 한국어로 트리 조작임을 식별하고 각 키를 구분할 수 있어야 한다.
 # REAL_GAP L327,461 [3] 채팅 묶음에 명령 9개를 저장할 수 있고 열 번째 명령은 해당 묶음 필드에서 차단 오류로 보고한다.
 # total 146 → 146, UNVIABLE 7 → 7, TIMEOUT 0 → 0
+2026-12-29T22:50:17Z	crates/core/src/tree/data.rs	33	26	2	2	2	0	a2a9a9ab73d0
+# EQUIVALENT L214,242 [2] 노드 맵과 연결 목록이 잘못된 형식일 때 Serde가 설명하는 기대 형식 문구만 바뀐다. 같은 입력을 JSON 오류로 거부한다.
+# total 33 → 33, UNVIABLE 5 → 5, TIMEOUT 0 → 0
+2026-12-29T22:50:17Z	crates/core/src/tree/layout.rs	119	114	18	1	1	0	a2a9a9ab73d0
+# REAL_GAP L42 [1] 등간격 궤도의 반대편 노드는 첫 칸에서 세 칸 떨어진 아래쪽에 있어야 한다.
+# EQUIVALENT L78 [1] 이 분기는 각도 차의 절댓값이 180도 미만이 아닐 때만 실행된다. 차이가 0일 수 없어 음수 비교에 등호를 붙여도 회전 방향이 같다.
+# REAL_GAP L111,112,116,121,122,126,127 [12] 원호가 양 끝점 사이에서 상하좌우 극점을 지날 때 획의 바깥쪽까지 정확히 포함한다.
+# REAL_GAP L174,175 [4] 폭이 0인 수직 트리도 높이에 맞춰 확대하고 위아래 여백과 가로 중앙을 지킨다.
+# total 119 → 119, UNVIABLE 4 → 4, TIMEOUT 0 → 0
+2026-12-29T22:50:17Z	crates/core/src/tree/points.rs	15	15	0	0	0	0	a2a9a9ab73d0
+# 트리 비교와 빌드 단계 통합 테스트를 추가로 대조해 숙련 순번 8개와 무료 노드 계산 5개는 기존 테스트가 검출함을 확인했다.
