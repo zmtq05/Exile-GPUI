@@ -49,3 +49,4 @@ timestamp	file	unsafe_count	issues_found	fixes	commit
 2026-12-29T14:05:53Z	crates/platform/src/diag.rs	6	극단 좌표 뺄셈 패닉과 버튼 누름까지만 전송된 뒤 해제 누락 재현	64비트 좌표 차이로 화면 밖과 잘못된 크기 거부. 해제만 제한 재시도. NULL 창 포함 대역 시험 4건과 공통 검사 통과	933e3d36e8351f34d276d616ecea280e43a5b073
 2026-12-29T14:07:08Z	crates/platform/src/keys.rs	6	색인 0x23E가 F4로 표시됨. 잘못된 길이 주입 시 널이 출력에 남음	KEYS 범위·반환 길이·종단·대리 쌍 검사 후 실패 시 원래 색인 표시. 시각과 수정키 조회는 값과 초기화 버퍼 사용. 키 10건과 공통 검사 통과	b255b4b91a60f12f10c87ad461f71e1c80309bd2
 2026-12-29T14:07:08Z	crates/platform/tests/unit/keys.rs	0	Windows 이름 시험이 비Windows의 16진수 표시와 불일치	플랫폼별 기대 분리. Linux 전체 대상 검사 통과	b255b4b91a60f12f10c87ad461f71e1c80309bd2
+2026-12-29T14:08:18Z	crates/platform/src/elevation.rs	5	부분 출력 주입 시 TokenIsElevated 값을 그대로 사용	반환 바이트 수 검사. 의사 핸들은 빌리고 프로세스·토큰은 Owned로 소유. PID 0 실패 후 자신의 토큰 재조회, 길이 주입과 공통 검사 통과	0fe7b2b9491112721a603ba2823eaef488f42de7
