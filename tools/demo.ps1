@@ -34,13 +34,11 @@ $realHome = if ($env:EXILE_GPUI_HOME) { $env:EXILE_GPUI_HOME } else { Join-Path 
 if ([IO.Path]::GetFullPath($realHome).TrimEnd('\') -ieq $DemoHome.TrimEnd('\')) {
     throw "데모 폴더가 사용 중인 앱 폴더와 같습니다. 다른 -DemoHome을 지정하세요."
 }
-# 앱과 셸의 작업 폴더가 다를 수 있다. 일반 드라이브 절대 경로와 UNC만 비교한다.
 foreach ($path in $realHome, $DemoHome) {
     if ($path -notmatch '^(?:[a-z]:[\\/]|[\\/]{2}(?![?.][\\/]))') {
         throw "데모를 실행하려면 EXILE_GPUI_HOME과 -DemoHome에 일반 절대 경로를 지정하세요."
     }
 }
-# 앱은 홈 아래에 게임별 폴더를 만든다. 새 데모 홈을 만들기 전에도 겹침을 검사한다.
 $state = Join-Path $DemoHome $Game
 # SUBST는 정션이 아니다. 가장 가까운 기존 폴더의 장치 경로에 없는 부분만 덧붙인다.
 if (-not ('DemoHomePath' -as [type])) {
@@ -90,7 +88,6 @@ if ($target.StartsWith($profileRoot, [StringComparison]::OrdinalIgnoreCase) -or
     $profileRoot.StartsWith($target, [StringComparison]::OrdinalIgnoreCase)) {
     throw "데모 상태 폴더와 앱 폴더가 겹칩니다. 다른 -DemoHome을 지정하세요."
 }
-# 실제 홈 안에서 게임 폴더나 슬롯만 별도 위치에 연결한 경우도 검사한다.
 foreach ($path in $state, (Join-Path $realHome 'poe1\state\slots'), (Join-Path $realHome 'poe2\state\slots')) {
     for ($dir = [IO.DirectoryInfo]::new($path); $dir; $dir = $dir.Parent) {
         if ($dir.Exists -and ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
@@ -99,7 +96,6 @@ foreach ($path in $state, (Join-Path $realHome 'poe1\state\slots'), (Join-Path $
     }
 }
 if (Test-Path -LiteralPath $state) {
-    # 하위 정션을 따라 실제 슬롯을 쓰거나 지우지 않도록 한다.
     if (Get-ChildItem -LiteralPath $state -Force -Recurse -Attributes ReparsePoint | Select-Object -First 1) {
         throw "연결된 폴더는 데모에 사용할 수 없습니다. 다른 -DemoHome을 지정하세요."
     }

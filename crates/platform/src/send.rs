@@ -224,7 +224,6 @@ fn with_modifiers<T>(f: impl FnOnce(&SyntheticModifiers) -> T) -> T {
     }
     #[cfg(test)]
     {
-        // 가짜 송신과 훅은 한 시험 스레드에서 동작한다.
         thread_local! { static HELD: SyntheticModifiers = const { SyntheticModifiers::new() }; }
         HELD.with(f)
     }

@@ -600,7 +600,6 @@ impl Price {
 /// 이보다 작은 시세는 `<0.001`로 적고, 시세 상자에서는 그 단위 줄을 뺀다.
 pub const SMALLEST_PRICE: f64 = 0.001;
 
-/// 배지와 필터, 상세 가격에 같은 정밀도를 적용한다.
 fn round_price(value: f64, compact: bool) -> f64 {
     let decimals = if compact && value > 1000. {
         0

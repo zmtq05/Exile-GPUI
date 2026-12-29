@@ -73,6 +73,10 @@ impl PobCopies {
         true
     }
 
+    fn sequence_matches(expected: u32, current: u32, last_write: Option<(u32, u32)>) -> bool {
+        expected != 0 && (expected == current || last_write == Some((expected, current)))
+    }
+
     fn run(
         &self,
         ticket: u64,
@@ -88,8 +92,7 @@ impl PobCopies {
         if !self.is_latest(ticket) {
             return None;
         }
-        // 직전 복사가 게시를 시작한 뒤 새 요청이 들어올 수 있다.
-        if expected == 0 || (expected != current && *last_write != Some((expected, current))) {
+        if !Self::sequence_matches(expected, current, *last_write) {
             return Some(false);
         }
         let ClipboardWriteOutcome::Written(sequence) = write(current) else {
@@ -423,7 +426,6 @@ mod tests {
     #[test]
     fn pob_copy_does_not_follow_a_skipped_write() {
         let copies = PobCopies::default();
-        // 쓰기 잠금을 기다리는 동안 다른 프로그램이 복사했다.
         assert_eq!(
             copies.run(
                 copies.submit(),

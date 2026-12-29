@@ -5,7 +5,6 @@ import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { openPatch } from "./bundles.ts";
 
-// Oodle의 비압축 블록으로 실제 번들 디코더를 거친다.
 function bundle(...chunks: Buffer[]): Buffer {
   const header = Buffer.alloc(60 + 4 * chunks.length);
   const size = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
@@ -25,7 +24,6 @@ function words(...values: number[]) {
   return bytes;
 }
 
-// "test" 파일은 x.bundle.bin의 첫 청크에만 걸친다.
 const index = bundle(Buffer.concat([
   words(1, 1), Buffer.from("x"), words(5),
   words(1), Buffer.from("8dcd66b69382cfe1", "hex"), words(0, 0, 3),
@@ -94,7 +92,7 @@ test("a complete download that fails index parsing is never cached", async t => 
 
 test("a replacement that fails to decode leaves the previous cache untouched", async t => {
   const broken = Buffer.from(data);
-  broken[68] = 0; // 첫 청크의 Oodle 헤더
+  broken[68] = 0;
   const { dir, open } = await cache(t, broken);
   await writeFile(path.join(dir, "_.index.bin"), index);
   const file = path.join(dir, "x.bundle.bin");

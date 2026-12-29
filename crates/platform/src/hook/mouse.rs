@@ -97,7 +97,7 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
     let consumed = code == HC_ACTION as i32
         && catch_unwind(AssertUnwindSafe(|| {
             // SAFETY: WH_MOUSE_LL의 HC_ACTION은 콜백이 끝날 때까지 유효한 MSLLHOOKSTRUCT를 넘긴다.
-            unsafe { dispatch_mouse(wparam, lparam, physical_modifier_sides) }
+            unsafe { dispatch_mouse(wparam, lparam, || physical_modifier_sides().reported) }
         }))
         .unwrap_or(false);
     if consumed {
@@ -109,7 +109,7 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
 
 #[cfg(test)]
 pub(super) fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
-    handle_mouse_with_modifiers(wparam, lparam, physical_modifier_sides)
+    handle_mouse_with_modifiers(wparam, lparam, || physical_modifier_sides().reported)
 }
 
 #[cfg(test)]

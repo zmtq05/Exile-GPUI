@@ -20,10 +20,10 @@ async function exists(file: string): Promise<boolean> {
 async function lockDirectory(root: string, name: string): Promise<() => Promise<void>> {
   if (process.platform !== "win32" && process.platform !== "linux") {
     const prefix = `.${name}.lock-`;
-    const mine = `${prefix}${process.pid}-${randomUUID()}`;
-    const release = () => rm(path.join(root, mine), { force: true }).catch(warnCleanup);
+    const ownMarker = `${prefix}${process.pid}-${randomUUID()}`;
+    const release = () => rm(path.join(root, ownMarker), { force: true }).catch(warnCleanup);
     try {
-      await claim(root, prefix, mine);
+      await claimExclusiveMarker(root, prefix, ownMarker);
       return release;
     } catch (error) {
       await release();
@@ -44,12 +44,10 @@ async function lockDirectory(root: string, name: string): Promise<() => Promise<
   return () => new Promise<void>((resolve) => server.close(() => resolve()));
 }
 
-// 각 실행은 자기 표식을 먼저 만들고 다른 실행이 없을 때만 게시한다.
-// 동시에 진입하면 둘 다 중단할 수 있지만 다른 실행의 표식을 지우지 않는다.
-async function claim(root: string, prefix: string, mine: string): Promise<void> {
-  await writeFile(path.join(root, mine), "", { flag: "wx" });
+async function claimExclusiveMarker(root: string, prefix: string, ownMarker: string): Promise<void> {
+  await writeFile(path.join(root, ownMarker), "", { flag: "wx" });
   for (const name of await readdir(root)) {
-    if (name === mine || !name.startsWith(prefix)) continue;
+    if (name === ownMarker || !name.startsWith(prefix)) continue;
     const exited = ownerExited(name.slice(prefix.length));
     if (exited === undefined) continue;
     if (!exited) throw new Error(`다른 추출 작업이 진행 중입니다: ${name}`);
@@ -66,15 +64,15 @@ export async function publishDirectory(
   const stage = path.join(root, `.${name}.stage`);
   const next = path.join(stage, "next");
   const previous = path.join(stage, "previous");
-  const pending = path.join(stage, "metadata");
+  const pendingMetadata = path.join(stage, "metadata");
 
-  // 메타데이터를 마지막에 옮긴다. 남아 있으면 새 표 설치도 되돌린다.
-  async function recover(): Promise<void> {
-    if (await exists(pending) && !await exists(next) && await exists(target)) {
+  async function recoverInterruptedPublish(): Promise<void> {
+    const installedBeforeMetadataCommit = await exists(pendingMetadata) && !await exists(next);
+    if (installedBeforeMetadataCommit && await exists(target)) {
       await renameWithRetry(target, next);
     }
     if (!await exists(target) && await exists(previous)) await renameWithRetry(previous, target);
-    await rm(pending, { force: true });
+    await rm(pendingMetadata, { force: true });
     await rm(stage, removeTreeOptions);
   }
 
@@ -82,17 +80,17 @@ export async function publishDirectory(
   const release = await lockDirectory(root, name);
   try {
     if (name === "tables") await recoverLegacyTables(root, target);
-    await recover();
+    await recoverInterruptedPublish();
     await mkdir(next, { recursive: true });
     try {
       const metadata = await build(next);
-      if (metadata) await atomicWriteFile(pending, metadata.contents);
+      if (metadata) await atomicWriteFile(pendingMetadata, metadata.contents);
       if (await exists(target)) await renameWithRetry(target, previous);
       await renameWithRetry(next, target);
-      if (metadata) await renameWithRetry(pending, path.join(root, metadata.name));
+      if (metadata) await renameWithRetry(pendingMetadata, path.join(root, metadata.name));
     } catch (error) {
       try {
-        await recover();
+        await recoverInterruptedPublish();
       } catch (recoveryError) {
         throw new Error(`게시 실패: ${String(error)}. 복구 실패 (${stage}): ${String(recoveryError)}`, { cause: error });
       }

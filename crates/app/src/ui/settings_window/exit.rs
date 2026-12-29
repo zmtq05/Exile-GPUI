@@ -28,7 +28,6 @@ pub(crate) enum Unsettled {
 }
 
 impl ExitKind {
-    /// 직접 종료는 맡긴 쓰기를 회수한다. 창에 남은 편집은 먼저 확인한다.
     pub(crate) fn blocks(self, reason: Unsettled) -> bool {
         use Unsettled::*;
         match reason {

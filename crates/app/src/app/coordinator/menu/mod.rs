@@ -251,7 +251,6 @@ impl Coordinator {
                     self.reload_guide(cx, result).await
                 }
                 MenuInput::Reload(WatchResult::SearchStrings(result)) => {
-                    // 내부 저장 뒤 같은 내용의 파일 감시 알림이 와도 새로 시작한 검색은 유지한다.
                     if self.health.search_reload_failed
                         || !matches!(&result, Ok(strings) if strings == &self.search)
                     {

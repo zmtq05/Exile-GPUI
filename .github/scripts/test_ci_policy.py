@@ -130,7 +130,6 @@ class CiPolicyTest(unittest.TestCase):
                 env = dict(os.environ, REPO="test", GITHUB_OUTPUT="output", GITHUB_STEP_SUMMARY="summary",
                            GAME="poe2", PATCH=patch, old="old", old_patch="0.4.1.1", PUBLISHING="true",
                            SCHEMA_CHANGED=schema, WIKI_REUSED=reused)
-                # The diff command produces a human-readable report only.
                 result = subprocess.run(["bash", "-c", build], cwd=work, env=env, capture_output=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 (work / "out").rename(work / "datapack-poe2")

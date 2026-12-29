@@ -902,9 +902,10 @@ mod tests {
                 );
                 assert!(staging.join(path).is_file());
             }
+            let fonts = format!("{root}/fonts/");
             assert!(
                 !zip.file_names()
-                    .any(|name| name.unwrap().starts_with(&format!("{root}/fonts/")))
+                    .any(|name| name.unwrap().starts_with(&fonts))
             );
             let entry = zip.by_name(&format!("{root}/{POB_NOTICE}"));
             if game == Game::Poe1 {

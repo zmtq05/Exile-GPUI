@@ -72,7 +72,6 @@ jobs:
           if [ "${{ github.event_name }}" != schedule ]; then
             echo "due=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          # 리그 첫 팩(같은 리그의 가장 오래된 ZIP)이 올라온 지 EARLY_DAYS일 안이면 매번 확인한다.
           assets=$(gh api "repos/$REPO/releases/tags/datapack" \
             --jq '.assets[] | select(.name | startswith("datapack-")) | "\(.name) \(.created_at)"' || true)
           now=$(date -u +%s); early=false
@@ -142,7 +141,6 @@ jobs:
           cache-dependency-path: tools/extract/package-lock.json
       - run: npm ci --prefix tools/extract
       # 상류 스키마는 고정 주소(`latest`)를 덮어써서 옛 해시로는 다시 받을 수 없다.
-      # 해시가 바뀌었으면 새 스키마로 만들되 검토용 산출물만 남긴다.
       - name: 스키마 확인
         id: schema
         run: |
@@ -258,7 +256,6 @@ jobs:
               while read -r f; do cmp -s "$old/$f" "$new/$f" || echo "${f#./}"; done)
             printf '%s\n' "$changed" > out/changed.txt
             other=$(printf '%s\n' "$changed" | grep -v -e '^game/' -e '^meta\.json$' -e '^$' || true)
-            # 상인 자료를 다시 썼다면 같은 리그 안의 패치일 때만 자동 배포한다.
             parts=2; if [ "$GAME" = poe2 ]; then parts=3; fi
             same_league=false
             if [ "$(echo "$old_patch" | cut -d. -f1-"$parts")" = "$(echo "$PATCH" | cut -d. -f1-"$parts")" ]; then same_league=true; fi
@@ -292,7 +289,6 @@ jobs:
           path: out/
           if-no-files-found: error
 
-  # 매트릭스 작업의 출력은 게임별로 모을 수 없어서 산출물의 route.txt로 배포 방식을 나눈다.
   decide:
     needs: build
     if: github.event_name == 'schedule' || inputs.publish

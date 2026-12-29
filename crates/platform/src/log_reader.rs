@@ -478,7 +478,6 @@ fn run(
                     if count == 0 {
                         return Ok(true);
                     }
-                    // 재시도 때 이미 보낸 구간을 다시 읽지 않도록 오프셋과 함께 갱신한다.
                     extend_checkpoint(&mut checkpoint, &buffer[..count]);
                     if !dispatch_chunk(
                         read_chunk(tail, &buffer[..count], &mut partial_generation, generation),

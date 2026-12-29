@@ -1,5 +1,4 @@
-# configs lists every file run by tools/check-formal-models.sh under the skill's spec/.
-# Rust paths are relative to crates/<crate>/src/ without the .rs suffix.
+# Paths are relative to crates/<crate>/src/ without the .rs suffix.
 
 [clipboard-transactions]
 configs = ["ClipboardTransactions.cfg", "ClipboardTransactionsFlow.cfg"]

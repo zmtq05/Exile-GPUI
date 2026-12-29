@@ -622,7 +622,6 @@ impl Coordinator {
                         }
                         model.save_failed()
                     });
-                    // 설정 창이 열려 있으면 그 창의 띠가 알린다.
                     if failed && self.settings_door.open.is_none() {
                         self.windows.notices.push(UiNotice::new(
                             "qol-save",

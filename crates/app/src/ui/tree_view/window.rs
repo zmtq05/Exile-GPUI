@@ -31,7 +31,6 @@ pub(super) fn restored_rect(
     if saved.is_none() {
         return rect;
     }
-    // 화면 가장자리에 드래그할 수 있는 부분이 남아 있으면 사용자가 정한 위치를 유지한다.
     let visible = |start: i32, length: u32, origin: i32, span: u32| {
         let end = (i64::from(start) + i64::from(length)).min(i64::from(origin) + i64::from(span));
         end - i64::from(start.max(origin)) >= i64::from(length.min(32))

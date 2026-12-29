@@ -8,6 +8,7 @@ use exile_core::{
         Guide,
         sources::{SourceDirs, load_guide, read_copies},
     },
+    settings::Settings,
 };
 use gpui::AsyncApp;
 
@@ -27,6 +28,15 @@ use crate::{
 /// 슬롯을 고르지 않아 멈춘 채 켜진 가이드는 선택 창을 연다. 연결 전이면 연결할 때 연다.
 fn enabled_guide_menu_input(attached: bool, session: &mut Session) -> Option<MenuInput> {
     (attached && session.take_slot_select_request()).then_some(MenuInput::CoastEntered)
+}
+
+fn hotkey_conflict_resolved(
+    previous: &Settings,
+    current: &Settings,
+    keys: GameKeys,
+) -> Result<bool, UiNotice> {
+    game_key_tables(current, keys)?;
+    Ok(game_key_tables(previous, keys).is_err())
 }
 
 impl Coordinator {
@@ -62,14 +72,13 @@ impl Coordinator {
             && !self.health.game_elevated
             && !self.health.hook_reconnect_blocked
         {
-            match game_key_tables(&self.settings, attached.game_keys) {
-                Ok(_) if game_key_tables(&previous, attached.game_keys).is_err() => {
-                    // 단축키 충돌이 풀렸을 때만 다음 게임 검색에서 훅 설치를 다시 시도한다.
+            match hotkey_conflict_resolved(&previous, &self.settings, attached.game_keys) {
+                Ok(true) => {
                     self.windows.notices.remove("hook");
                     self.windows.notices.remove("bindings");
                     self.detach_game(cx).await;
                 }
-                Ok(_) => {}
+                Ok(false) => {}
                 Err(notice) => self.windows.notices.push(notice),
             }
         } else {

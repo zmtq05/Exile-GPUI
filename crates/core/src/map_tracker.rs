@@ -873,6 +873,27 @@ struct ActiveMap {
     reminded_count: usize,
 }
 
+impl ActiveMap {
+    fn continues_active_run(&self, game: Game, instance: &MapInstanceKey, level: u32) -> bool {
+        if self.instance == *instance {
+            return true;
+        }
+        if self.instance.area != instance.area
+            || self.level != level
+            || !self.instance.seeded()
+            || !instance.seeded()
+        {
+            return false;
+        }
+        match game {
+            Game::Poe1 => {
+                self.location == Location::InMap && starts_with_any(&instance.area, &["sanctum"])
+            }
+            Game::Poe2 => self.location == Location::DiedInMap,
+        }
+    }
+}
+
 #[derive(PartialEq, Eq)]
 enum HistoryState {
     Awaiting,
@@ -1146,20 +1167,7 @@ impl MapTracker {
                             return changed || was_ticking;
                         }
                         if let Some(active) = self.active.as_mut().filter(|active| {
-                            // 부활과 성역 방 이동은 인스턴스가 바뀌어도 한 판으로 기록한다.
-                            active.instance == instance
-                                || (active.instance.area == instance.area
-                                    && active.level == *level
-                                    && active.instance.seeded()
-                                    && instance.seeded()
-                                    && match self.game {
-                                        // 성역은 같은 층에서도 방마다 시드가 바뀐다.
-                                        Game::Poe1 => {
-                                            active.location == Location::InMap
-                                                && starts_with_any(area.as_str(), &["sanctum"])
-                                        }
-                                        Game::Poe2 => active.location == Location::DiedInMap,
-                                    })
+                            active.continues_active_run(self.game, &instance, *level)
                         }) {
                             if active.location == Location::Outside {
                                 active.portals = active.portals.saturating_add(1);

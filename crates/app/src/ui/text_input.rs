@@ -88,13 +88,8 @@ impl TextInputClipboard {
                     ClipboardJob::Read(result) => {
                         let _ = result.send(read());
                     }
-                    ClipboardJob::Write(text, mut expected, result) => {
-                        // 대기 중 이 큐가 직접 바꾼 번호만 따라간다.
-                        for &(from, to) in &writes {
-                            if expected == from {
-                                expected = to;
-                            }
-                        }
+                    ClipboardJob::Write(text, expected, result) => {
+                        let expected = Self::sequence_after_own_writes(expected, &writes);
                         let written = write(text, expected).await;
                         if let ClipboardWriteOutcome::Written(Some(sequence)) = written {
                             if writes.len() == CLIPBOARD_QUEUE_CAPACITY {
@@ -112,6 +107,15 @@ impl TextInputClipboard {
             worker: RefCell::new(Some(worker)),
             sequence: Box::new(sequence),
         }
+    }
+
+    fn sequence_after_own_writes(mut expected: u32, writes: &VecDeque<(u32, u32)>) -> u32 {
+        for &(from, to) in writes {
+            if expected == from {
+                expected = to;
+            }
+        }
+        expected
     }
 
     #[cfg(windows)]
@@ -533,7 +537,6 @@ impl TextInput {
 
     fn notify_selection(&mut self, cx: &mut Context<Self>) {
         self.selection_changed();
-        // 편집을 구독한 설정 창에는 알리지 않고 입력칸이 있는 창만 다시 그린다.
         let id = cx.entity_id();
         cx.defer(move |cx| {
             cx.with_window(id, |window, _| window.refresh());
@@ -982,14 +985,14 @@ impl TextInput {
                 PasteStep::Newline if inserted => self.edit(self.selected_range.clone(), "\n", cx),
                 PasteStep::Submit if inserted => {
                     cx.emit(TextInputEvent::Submit);
-                    // 제출 처리기가 입력칸을 비운 뒤 다음 붙여넣기의 편집 번호를 잡는다.
-                    if !steps.is_empty() {
-                        cx.defer_in(window, move |input, window, cx| {
-                            if input.focus_handle.is_focused(window) && !input.is_composing() {
-                                input.continue_paste(steps, inserted, window, cx);
-                            }
-                        });
+                    if steps.is_empty() {
+                        return;
                     }
+                    cx.defer_in(window, move |input, window, cx| {
+                        if input.focus_handle.is_focused(window) && !input.is_composing() {
+                            input.continue_paste(steps, inserted, window, cx);
+                        }
+                    });
                     return;
                 }
                 PasteStep::Newline | PasteStep::Submit => {}

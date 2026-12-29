@@ -221,7 +221,6 @@ impl State {
             if GetCursorPos(&mut pos).is_err() {
                 return;
             }
-            // 기존 전경 전환 경로가 소유 PID를 검증한 뒤 SetForegroundWindow를 호출한다.
             crate::window::activate_game_after_settings(
                 crate::Hwnd(hwnd.0 as isize),
                 std::process::id(),
@@ -372,7 +371,6 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             if msg == WM_NCDESTROY {
                 let ptr = SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0) as *const State;
                 if !ptr.is_null() {
-                    // 슬롯에서 제거한 창 소유 참조만 한 번 회수한다.
                     let state = Rc::from_raw(ptr);
                     state.hwnd.set(HWND::default());
                     #[cfg(test)]

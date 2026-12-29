@@ -404,7 +404,6 @@ impl LabState {
                 };
                 ("lab-import", text, NoticeLevel::Success)
             }
-            // 응답을 기다리는 사이 게임으로 돌아갔다면 미리보기와 함께 한 번만 안내한다.
             ImportUpdate::CompassFailed(_) if in_game => return None,
             ImportUpdate::CompassFailed(CompassFailure::Download(url)) => {
                 if open_url(&url).is_err() {

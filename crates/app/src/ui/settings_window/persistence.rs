@@ -44,6 +44,15 @@ pub(super) enum SearchSaveMode {
     IfUnchanged(Option<Vec<u8>>),
 }
 
+impl SearchSaveMode {
+    fn without_overwrite_confirmation(self) -> Self {
+        match self {
+            Self::Overwrite => Self::IfUnchanged(None),
+            mode => mode,
+        }
+    }
+}
+
 /// 입력칸의 글은 이만큼 멈추면 저장한다. 치는 동안의 값으로 로그 읽기나 단축키를 바꾸지 않는다.
 const TYPING_PAUSE: Duration = Duration::from_millis(500);
 
@@ -59,7 +68,6 @@ pub(super) enum Commit {
 impl EventEmitter<ApplyResult> for SettingsStore {}
 impl EventEmitter<SearchSaveResult> for SettingsStore {}
 
-// 열린 설정 창은 ApplyResult를 받으면 편집 메뉴를 닫으므로 자동 저장 실패는 따로 알린다.
 struct BackgroundSaveFailed(String);
 impl EventEmitter<BackgroundSaveFailed> for SettingsStore {}
 
@@ -454,11 +462,7 @@ impl SettingsStore {
             self.start_save(None, cx);
         }
         if let Some(failed) = self.search_failed.take() {
-            // 덮어쓰기는 다시 확인받아야 하므로 파일이 없을 때만 복구한다.
-            let mode = match failed.mode {
-                SearchSaveMode::Overwrite => SearchSaveMode::IfUnchanged(None),
-                mode => mode,
-            };
+            let mode = failed.mode.without_overwrite_confirmation();
             self.commit_search(failed.strings, mode, false, cx);
         }
         if matches!(self.search_save, Some(SearchSave::Typing { .. })) {

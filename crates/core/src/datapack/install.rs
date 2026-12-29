@@ -33,7 +33,7 @@ pub struct InstallCancellation(AtomicU8);
 
 impl InstallCancellation {
     pub fn request_cancel(&self) -> bool {
-        self.transition(CANCELLED)
+        self.transition_from_cancellable(CANCELLED)
     }
 
     pub fn is_cancelled(&self) -> bool {
@@ -44,16 +44,15 @@ impl InstallCancellation {
         self.0.load(Ordering::Relaxed) == COMMITTING
     }
 
-    fn begin_commit(&self) -> Result<(), InstallError> {
-        // 예약 팩 교체 후 다시 읽는 데 실패하면 같은 작업이 백업까지 복원한다.
-        if self.transition(COMMITTING) || self.is_committing() {
+    fn begin_or_resume_commit(&self) -> Result<(), InstallError> {
+        if self.transition_from_cancellable(COMMITTING) || self.is_committing() {
             Ok(())
         } else {
             Err(InstallError::Cancelled)
         }
     }
 
-    fn transition(&self, next: u8) -> bool {
+    fn transition_from_cancellable(&self, next: u8) -> bool {
         self.0
             .compare_exchange(CANCELLABLE, next, Ordering::Relaxed, Ordering::Relaxed)
             .is_ok()
@@ -473,6 +472,17 @@ pub fn restore_loadable_backup(
     Ok(true)
 }
 
+fn should_promote_live_to_previous(
+    live: &Path,
+    previous: &Path,
+    staged: &Path,
+    game: Game,
+) -> Result<bool, InstallError> {
+    Ok(staged != previous
+        && load_for_install(previous, game).is_err()
+        && pack_is_loadable(live, game)?)
+}
+
 fn replace_live(
     home: &Path,
     game: Game,
@@ -484,19 +494,15 @@ fn replace_live(
     check_cancel(cancel)?;
     let had_live = pack_directory_exists(live, game)?;
     let had_previous = inspect_directory(&previous, game, true)? != PackDirectory::Missing;
-    // 복원 원본과 정상 백업은 그대로 둔다. 읽지 못하는 백업만 현재의 정상 팩으로 교체한다.
-    let promote = had_live
-        && had_previous
-        && staged != previous
-        && load_for_install(&previous, game).is_err()
-        && pack_is_loadable(live, game)?;
-    let scratch = (had_live && had_previous)
+    let both_exist = had_live && had_previous;
+    let promote = both_exist && should_promote_live_to_previous(live, &previous, staged, game)?;
+    let scratch = both_exist
         .then(|| tempfile::tempdir_in(home))
         .transpose()
         .map_err(|_| InstallError::Replace)?;
     let temporary = scratch.as_ref().map(|dir| dir.path().join("replaced"));
     let displaced = temporary.as_ref().filter(|_| !promote).unwrap_or(&previous);
-    cancel.begin_commit()?;
+    cancel.begin_or_resume_commit()?;
     if promote && let Some(path) = &temporary {
         fs::rename(&previous, path).map_err(|_| InstallError::Replace)?;
     }
@@ -549,7 +555,6 @@ fn extract(
     cancel: &InstallCancellation,
 ) -> Result<HashMap<String, String>, InstallError> {
     let zip = File::open(zip_path).map_err(|_| InstallError::Open)?;
-    // 배포 목록도 압축 전후와 같은 1 GiB 상한을 적용한다.
     if zip.metadata().map_err(|_| InstallError::Open)?.len() > MAX_EXTRACTED_BYTES {
         return Err(InstallError::Limit);
     }
@@ -756,12 +761,15 @@ mod tests {
     fn cancellation_and_commit_are_mutually_exclusive() {
         let cancelled = InstallCancellation::default();
         assert!(cancelled.request_cancel());
-        assert_eq!(cancelled.begin_commit(), Err(InstallError::Cancelled));
+        assert_eq!(
+            cancelled.begin_or_resume_commit(),
+            Err(InstallError::Cancelled)
+        );
         assert!(cancelled.is_cancelled());
         assert!(!cancelled.is_committing());
 
         let committing = InstallCancellation::default();
-        committing.begin_commit().unwrap();
+        committing.begin_or_resume_commit().unwrap();
         assert!(!committing.request_cancel());
         assert!(!committing.is_cancelled());
         assert!(committing.is_committing());

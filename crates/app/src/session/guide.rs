@@ -466,7 +466,6 @@ impl Session {
                         self.confirm_login();
                         let runtime = self.bank.current_mut();
                         runtime.state.character_name.clone_from(character);
-                        // A new character must not inherit the previous one's league.
                         runtime.state.last_league = None;
                     }
                 } else if self.active_state().character_name != *character {
@@ -484,7 +483,6 @@ impl Session {
                 }
                 self.selection_level = self.awaiting_slot_selection().then_some(*level);
                 let runtime = self.bank.current_mut();
-                // 읽기 전용 슬롯도 검색과 경험치 안내에는 현재 레벨을 쓴다.
                 runtime.state.last_level = Some(*level);
                 if runtime.writable {
                     if let Some(league) = &self.log_league {

@@ -716,7 +716,6 @@ fn failed_app_swap_discards_the_update_only_while_the_app_can_start_again() {
         std::fs::write(&new_exe, "new").unwrap();
         update.finish("99999.0.0").unwrap();
         if exe_left {
-            // 준비를 마친 뒤 새 exe가 사라져도 옛 exe는 실행할 수 있다.
             std::fs::rename(&new_exe, dir.path().join("missing.exe")).unwrap();
             std::fs::write(folder.exe(), "old").unwrap();
         }

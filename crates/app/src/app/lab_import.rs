@@ -110,25 +110,32 @@ impl LabFiles {
     }
 
     fn recover(&self) -> io::Result<()> {
-        // 그림을 마지막에 옮긴다. 옮기기 전에 중단됐다면 추적 자료도 이전 상태로 돌린다.
-        if regular_file_exists(&self.pending_image)? {
-            copy_or_clear(&self.previous_compass, &self.compass)?;
-            fs::remove_file(&self.pending_image)?;
-            self.clear_previous_compass();
-        }
+        self.recover_staged_publish()?;
+        self.recover_legacy_compass_backup()
+    }
 
-        // 구버전은 그림을 교체하기 전에 추적 자료만 백업했다.
-        let backup = self.compass.with_extension("json.bak");
-        if !self.compass.try_exists()? && regular_file_exists(&backup)? {
-            if regular_file_exists(&self.image)?
-                && fs::metadata(&self.image)?.modified()? > fs::metadata(&backup)?.modified()?
-            {
-                fs::remove_file(backup)?;
-            } else {
-                fs::rename(backup, &self.compass)?;
-            }
+    fn recover_staged_publish(&self) -> io::Result<()> {
+        if !regular_file_exists(&self.pending_image)? {
+            return Ok(());
         }
+        copy_or_clear(&self.previous_compass, &self.compass)?;
+        fs::remove_file(&self.pending_image)?;
+        self.clear_previous_compass();
         Ok(())
+    }
+
+    fn recover_legacy_compass_backup(&self) -> io::Result<()> {
+        let backup = self.compass.with_extension("json.bak");
+        if self.compass.try_exists()? || !regular_file_exists(&backup)? {
+            return Ok(());
+        }
+        if regular_file_exists(&self.image)?
+            && fs::metadata(&self.image)?.modified()? > fs::metadata(&backup)?.modified()?
+        {
+            fs::remove_file(backup)
+        } else {
+            fs::rename(backup, &self.compass)
+        }
     }
 
     fn publish(&self, image: NamedTempFile, compass: Option<NamedTempFile>) -> anyhow::Result<()> {
@@ -290,7 +297,6 @@ impl ImportJob {
             }
             away = true;
             let before_read = last_sequence;
-            // 게임 복귀 직전에 복사했을 수 있어 마지막 변경도 확인한다.
             if image.is_none() {
                 if let Some(picture) =
                     inspect_clipboard(&mut last_sequence, current, &mut read_image)
@@ -1142,7 +1148,6 @@ pub(super) mod tests {
             let _disk = files.lock_for_import(0).unwrap();
             files.publish(image, None).unwrap();
         }
-        // 그림 교체 후 백업 정리 직전에 중단된 경우에도 이전 추적 자료를 붙이지 않는다.
         save_atomic_bytes(
             &files.previous_compass,
             compass_json("Merciless").as_bytes(),

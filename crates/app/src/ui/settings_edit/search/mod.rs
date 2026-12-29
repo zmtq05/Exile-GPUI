@@ -1320,11 +1320,14 @@ impl SettingsWindow {
             return;
         };
         let typing = std::mem::take(&mut ready.typing);
-        // 목록을 접거나 선택할 때는 실패한 저장을 다시 시도하지 않는다.
-        if matches!(ready.status, Some(SearchStatus::Error(_)))
-            && let Some(failed) = &self.settings.read(cx).search_failed
-            && *failed.strings != ready.draft
-        {
+        let edited_since_failure = matches!(ready.status, Some(SearchStatus::Error(_)))
+            && self
+                .settings
+                .read(cx)
+                .search_failed
+                .as_ref()
+                .is_some_and(|failed| *failed.strings != ready.draft);
+        if edited_since_failure {
             ready.status = None;
         }
         if ready.draft == *ready.saved {

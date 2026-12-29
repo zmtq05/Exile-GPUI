@@ -169,7 +169,6 @@ impl Render for LabView {
             .text_color(theme.colors.text);
         if let Some(token) = self.snapshot.pending_token {
             const WARNING: &str = "그림만 저장하면 기존 위치 추적 자료가 삭제됩니다.";
-            // 배치도 창은 게임 폭에 맞춰져 있어 큰 글씨가 미리보기와 버튼을 밀어낼 수 있다.
             let span = WARNING.chars().count() as f32 * theme::TEXT_SUB;
             let max_font = (self.physical_width as f32 * theme::FONT_SIZE / span) as u8;
             let theme = &Theme {

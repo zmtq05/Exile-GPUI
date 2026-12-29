@@ -232,7 +232,6 @@ impl MenuWatch {
     }
 
     pub(super) fn clear_owner(&self, owner: u64) -> bool {
-        // 다음 창의 준비 요청과 이전 창의 활성 영역이 잠시 공존할 수 있다.
         self.deactivate_owner(owner);
         self.requested
             .compare_exchange(owner, 0, Ordering::AcqRel, Ordering::Acquire)

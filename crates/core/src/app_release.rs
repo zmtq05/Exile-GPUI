@@ -858,7 +858,6 @@ mod tests {
             write_zip(&update.zip(), &[EXE, NOTICES[0], NOTICES[1], NOTICES[2]]);
             let mut bytes = fs::read(update.zip()).unwrap();
             let directory = bytes.windows(4).position(|s| s == b"PK\x01\x02").unwrap();
-            // 첫 파일의 압축 해제 크기, CRC, 압축 크기를 각각 손상시킨다.
             bytes[directory + offset] = bytes[directory + offset].wrapping_add_signed(change);
             fs::write(update.zip(), bytes).unwrap();
             assert_eq!(

@@ -774,7 +774,7 @@ fn replay_key_taps(releases: &mut Vec<PendingKeyRelease>) {
                 s.pending_key_taps.clear();
                 return;
             }
-            let physical = modifier_bits_from_sides(physical_modifier_sides());
+            let physical = modifier_bits_from_sides(physical_modifier_sides().reported);
             index = next_key_tap(s, physical, async_key_down, |scan| {
                 releases.iter().any(|release| release.index == scan)
             });
