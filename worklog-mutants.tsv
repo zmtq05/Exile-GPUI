@@ -339,3 +339,10 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 # REAL_GAP L458:24 (조건 true),621:24 (조건 true),458:45,621:45,463,467,468,628 [11] 베이스가 없더라도 이름으로 연결되는 PoE2 화폐와 PoE1 파편을 확인한다. 희귀 장비와 일반 화폐는 잘못된 이름 링크를 만들지 않는다.
 # L182의 두 변이는 같은 문자열을 다시 처리하며 시간 초과됐다. 접두어와 접미사가 있는 위키 문서 이름으로 둘 다 검출했다.
 # total 184 → 184, UNVIABLE 17 → 17, TIMEOUT 2 → 0
+2026-12-29T23:37:11Z	crates/core/src/layouts.rs	110	107	4	0	0	1	c294a165e06f
+# REAL_GAP L138 [3] 회전 네 번은 원래 방향으로 돌아온다. 좌우 반전은 한 번 더 반전할 때까지 원본과 구분한다.
+# BUG L298 [1] 하위 단서 없는 배치도 256개에서 번호 키 한도 밖의 항목도 u8 덧셈을 실행해 오버플로가 났다. 키 1~3만 계산하도록 바꾸고 네 번째 항목부터 번호가 붙지 않는지 확인했다.
+# total 110 → 110, UNVIABLE 3 → 3, TIMEOUT 0 → 0
+2026-12-29T23:37:11Z	crates/core/src/map_events.rs	31	29	3	0	0	0	c294a165e06f
+# REAL_GAP L273 [3] 현재 지역은 ID와 시드로 구분하며 시드가 없을 때만 레벨을 쓴다. 재설정 후에는 직전 지역과 일치하지 않는다.
+# total 31 → 31, UNVIABLE 2 → 2, TIMEOUT 0 → 0
