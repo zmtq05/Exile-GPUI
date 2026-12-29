@@ -278,3 +278,8 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 # REAL_GAP L886 [1] UTF-8이 깨진 설정 파일은 읽기 오류로 보고하고 기존 바이트를 보존한다.
 # REAL_GAP L908 [3] 충돌했던 단축키를 옮길 때는 퀵뷰가 비활성 상태를 유지하며, 사용자가 퀵뷰 키를 직접 지정하면 반영된다.
 # total 191 → 188, UNVIABLE 20 → 20, TIMEOUT 0 → 0
+2026-12-29T22:41:09Z	crates/core/src/settings/validate.rs	146	139	13	0	0	0	7a92fd05690e
+# REAL_GAP L48 [1] 창고 시세 글자 크기의 상속값 0과 실제 경계값 8·48을 구분하고 범위를 벗어난 값은 거부한다.
+# REAL_GAP L235,236,237,238,239,240,241,242,243 [9] 트리 조작 키의 표시 이름을 지우면 사용자에게 내부 ID가 노출된다. 한국어로 트리 조작임을 식별하고 각 키를 구분할 수 있어야 한다.
+# REAL_GAP L327,461 [3] 채팅 묶음에 명령 9개를 저장할 수 있고 열 번째 명령은 해당 묶음 필드에서 차단 오류로 보고한다.
+# total 146 → 146, UNVIABLE 7 → 7, TIMEOUT 0 → 0
