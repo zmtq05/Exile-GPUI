@@ -1,2 +1,3 @@
 utc	cycle	parent	change	evidence	core_pass	ts_pass	ts_skip	python_pass	checks_passed
 2026-12-29T12:31:02Z	TS01	2150aa53	fix(extract): 게시 실패 시 기존 파일과 연결된 경로 보호	초기 TS 51 통과·Windows 1 제외, Python 10. 비정상 임시명 삭제와 메타데이터 경로 이탈, 일반 파일 교체, 스테이지 링크 오인 재현. 설치 실패·구버전 링크까지 검사	1466	57	1	10	privacy fmt clippy core npm tsc unittest licenses
+2026-12-29T12:34:06Z	TS02	9f79f7d0	fix(extract): 꽉 찬 마지막 청크 복원과 번들 색인·패치 경로 검증	합성 2청크에서 cdef 대신 c와 NUL 3개 재현. 단일 청크 색인·캐시 재사용·범위·불완전 응답·경로 충돌 등 번들 17개 통과. 두 게임 latest-patch 연결 거절, 예시 CDN 404로 라이브 검증 제외	1466	68	1	10	privacy fmt clippy core npm tsc unittest licenses

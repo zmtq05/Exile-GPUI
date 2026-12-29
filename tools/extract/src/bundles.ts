@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { decompressSliceInBundle, decompressedBundleSize, getFileInfo, readIndexBundle } from "pathofexile-dat/bundles.js";
+import { decompressSliceInBundle, decompressedBundleSize, getFileInfo } from "pathofexile-dat/bundles.js";
 import { atomicWriteFile, isMissing } from "./atomic.ts";
 import type { Game } from "./config.ts";
 
@@ -14,6 +14,7 @@ const CDN_HOST: Record<Game, string> = {
 };
 
 export function rawPatchDir(game: Game, patch: string): string {
+  checkPatch(game, patch);
   const build = path.join(REPO_ROOT, "build");
   return path.join(game === "poe1" ? build : path.join(build, game), "raw", patch);
 }
@@ -26,12 +27,12 @@ export class MissingGamePath extends Error {
   }
 }
 
-export function parsePatch(command: "tables" | "assets"): { game: Game; patch: string } {
+export function parsePatch(command: "tables" | "assets", args = process.argv.slice(2)): { game: Game; patch: string } {
   const usage = `사용법: npm run ${command} -- [--game <poe1|poe2>] --patch <패치>
 최신 패치 번호: cargo run -p datapack-build -- --game <poe1|poe2> latest-patch`;
   let values;
   try {
-    ({ values } = parseArgs({ options: { game: { type: "string" }, patch: { type: "string" } }, strict: true }));
+    ({ values } = parseArgs({ args, options: { game: { type: "string" }, patch: { type: "string" } }, strict: true }));
   } catch (error) {
     throw new Error(`${(error as Error).message}\n${usage}`);
   }
@@ -40,11 +41,15 @@ export function parsePatch(command: "tables" | "assets"): { game: Game; patch: s
   const { patch } = values;
   if (!patch) throw new Error(`패치 번호를 --patch로 지정하세요.
 ${usage}`);
-  // 패치 번호를 경로와 URL에 그대로 쓴다.
-  if (!(game === "poe1" ? /^3(\.\d+)+$/ : /^(?:0|[1-9]\d*)(\.\d+)+$/).test(patch)) {
+  checkPatch(game, patch);
+  return { game, patch };
+}
+
+function checkPatch(game: Game, patch: string): void {
+  const pattern = game === "poe1" ? /^3(\.\d+)+$/ : /^(?:0|[1-9]\d*)(\.\d+)+$/;
+  if (!pattern.test(patch) || patch.split(".").some(part => Number(part) > 0xffffffff)) {
     throw new Error(`패치 번호 모양이 맞지 않는다: ${game} ${patch}`);
   }
-  return { game, patch };
 }
 
 export function reportExtractionError(error: unknown): void {
@@ -60,7 +65,7 @@ async function fetchWithRetry<T>(url: string, decode: (bytes: Uint8Array) => T):
     let failure: string;
     try {
       const response = await fetch(url);
-      if (response.ok) {
+      if (response.ok && response.status !== 206) {
         const bytes = new Uint8Array(await response.arrayBuffer());
         try {
           return { bytes, result: decode(bytes) };
@@ -68,8 +73,9 @@ async function fetchWithRetry<T>(url: string, decode: (bytes: Uint8Array) => T):
           failure = `번들 검증 실패: ${String(error)}`;
         }
       } else {
+        await response.body?.cancel();
         failure = `응답이 ${response.status}이다`;
-        if (response.status !== 404 && response.status < 500) throw new Error(`${url} ${failure}.`);
+        if (response.status !== 206 && response.status !== 404 && response.status < 500) throw new Error(`${url} ${failure}.`);
       }
     } catch (error) {
       if (!(error instanceof TypeError)) throw error;
@@ -103,10 +109,76 @@ function checkedBundleSize(bytes: Uint8Array, name: string): number {
   return size;
 }
 
+function readSlice(bytes: Uint8Array, size: number, offset: number, length: number): Uint8Array {
+  const out = new Uint8Array(length);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const granularity = view.getInt32(40, true);
+  const lastStart = size - granularity;
+  const fullLast = size % granularity === 0 && offset + length > lastStart;
+  if (!fullLast || offset < lastStart) decompressSliceInBundle(bytes, offset, out);
+  if (fullLast) {
+    // 16.0.1은 마지막 청크 길이를 size % granularity로 계산해 꽉 찬 청크를 건너뛴다.
+    // 마지막 청크만 더 큰 단위의 단일 청크로 읽고 캐시와 해시에 쓰는 원본은 보존한다.
+    const count = view.getInt32(36, true);
+    const compressed = view.getInt32(60 + 4 * (count - 1), true);
+    const tail = new Uint8Array(64 + compressed);
+    const header = new DataView(tail.buffer);
+    header.setInt32(0, granularity, true);
+    header.setInt32(4, compressed, true);
+    header.setInt32(8, 52, true);
+    header.setInt32(36, 1, true);
+    header.setInt32(40, granularity + 1, true);
+    header.setInt32(60, compressed, true);
+    tail.set(bytes.subarray(-compressed), 64);
+    decompressSliceInBundle(tail, Math.max(0, offset - lastStart), out.subarray(Math.max(0, lastStart - offset)));
+  }
+  return out;
+}
+
+// readIndexBundle은 잘린 디렉터리 목록도 subarray로 잘라 반환한다.
+function readCheckedIndex(bytes: Uint8Array) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const invalid = () => new Error("번들 색인의 경로, 크기 또는 참조가 잘못됐다.");
+  const count = view.getInt32(0, true);
+  if (count <= 0 || count > bytes.length / 9) throw invalid();
+  const sizes = new Int32Array(count);
+  const bundleSizes = new Map<string, number>();
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let pos = 4;
+  for (let i = 0; i < count; i++) {
+    const n = view.getInt32(pos, true);
+    pos += 4;
+    if (n <= 0 || pos + n + 4 > bytes.length) throw invalid();
+    const name = decoder.decode(bytes.subarray(pos, pos + n));
+    pos += n;
+    const size = view.getInt32(pos, true);
+    pos += 4;
+    if (size < 0 || /[\\:\x00-\x1f?#%]/.test(name)
+      || name.split("/").some(part => !part || part === "." || part === "..")) throw invalid();
+    sizes[i] = size;
+    bundleSizes.set(`${name}.bundle.bin`, size);
+  }
+  const bundlesInfo = bytes.subarray(4, pos);
+  const files = view.getInt32(pos, true);
+  pos += 4;
+  const end = pos + 20 * files;
+  if (files < 0 || end + 4 > bytes.length) throw invalid();
+  const filesInfo = bytes.subarray(pos, end);
+  for (; pos < end; pos += 20) {
+    const id = view.getInt32(pos + 8, true);
+    const offset = view.getInt32(pos + 12, true);
+    const length = view.getInt32(pos + 16, true);
+    if (id < 0 || id >= count || offset < 0 || length < 0 || offset + length > sizes[id]) throw invalid();
+  }
+  const directories = view.getInt32(end, true);
+  if (directories < 0 || end + 4 + directories * 20 > bytes.length) throw invalid();
+  return { bundlesInfo, filesInfo, bundleSizes };
+}
+
 async function fetchBundle<T>(
   source: { cache: string; url: string }, name: string, decode: (bytes: Uint8Array, size: number) => T,
 ): Promise<T> {
-  const cached = path.join(source.cache, name.replaceAll("/", "@"));
+  const cached = path.join(source.cache, name.replaceAll("@", "%40").replaceAll("/", "@"));
   const decodeBundle = (bytes: Uint8Array) => decode(bytes, checkedBundleSize(bytes, name));
   const existing = await readFile(cached).catch((error: unknown) => {
     if (!isMissing(error)) throw error;
@@ -128,14 +200,13 @@ async function fetchBundle<T>(
 export async function openPatch(
   game: Game, patch: string, cacheRoot = CACHE_ROOT,
 ): Promise<{ indexBin: Uint8Array; readGameFile: ReadGameFile }> {
+  checkPatch(game, patch);
   const source = {
     cache: path.join(cacheRoot, game === "poe1" ? "" : game, patch),
     url: `${CDN_HOST[game]}/${patch}/Bundles2`,
   };
-  const { indexBin, bundlesInfo, filesInfo } = await fetchBundle(source, "_.index.bin", (indexBin, size) => {
-    const indexBundle = new Uint8Array(size);
-    decompressSliceInBundle(indexBin, 0, indexBundle);
-    return { indexBin, ...readIndexBundle(indexBundle) };
+  const { indexBin, bundlesInfo, filesInfo, bundleSizes } = await fetchBundle(source, "_.index.bin", (indexBin, size) => {
+    return { indexBin, ...readCheckedIndex(readSlice(indexBin, size, 0, size)) };
   });
 
   return {
@@ -145,12 +216,11 @@ export async function openPatch(
       if (!info) return null;
       try {
         return await fetchBundle(source, info.bundle, (bundle, size) => {
+          if (size !== bundleSizes.get(info.bundle)) throw new Error(`${info.bundle} 번들 크기가 색인과 다르다.`);
           if (info.offset < 0 || info.size < 0 || info.offset + info.size > size) {
             throw new Error(`${info.bundle} 번들의 파일 범위가 잘못됐다.`);
           }
-          const contents = new Uint8Array(info.size);
-          decompressSliceInBundle(bundle, info.offset, contents);
-          return contents;
+          return readSlice(bundle, size, info.offset, info.size);
         });
       } catch (error) {
         throw new Error(`패치 ${patch} ${fullPath}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
