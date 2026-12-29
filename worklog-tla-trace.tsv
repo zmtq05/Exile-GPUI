@@ -33,7 +33,11 @@ timestamp	skill	step	result	evidence	commit
 2026-12-29T12:50:45Z	verify-omni-menu-paste	mutation	rejected	Ignoring openings broke StaleSurfaceKeepsOpening and dismissing held maps broke HeldMapSurvivesOutsideClick	512adc4d079c
 2026-12-29T12:50:45Z	verify-omni-menu-paste	suite	pass	8 manifest core models, 90 scenarios, 301 events, 560 replay states, 8 corrupted traces rejected	512adc4d079c
 2026-12-29T12:52:46Z	verify-omni-menu-paste	gate	pass	privacy, fmt, coverage, 18 configs, core 1474 passed 1 ignored, clippy passed	512adc4d079c
-2026-12-29T12:54:23Z	clipboard-transactions	review	model-drift	8 Rust paths. Delayed copy reads, release retry blocking, composition and consecutive submit/newline added	:/clipboard-transactions audit
-2026-12-29T12:54:23Z	clipboard-transactions	temporal	pass	WorkerProgress under WF(Next), 192983 + 2973 states, accepted text and conditional release retry drain	:/clipboard-transactions audit
-2026-12-29T12:54:24Z	clipboard-transactions	mutation	rejected	Old number and skipped submit broke ReadSequenceIsCurrent and SubmitBeforeRead, no resume stuttered at state 8	:/clipboard-transactions audit
-2026-12-29T12:56:56Z	clipboard-transactions	gate	pass	privacy, fmt, coverage, 18 configs, core 1474 passed 1 ignored, clippy passed	:/clipboard-transactions audit
+2026-12-29T12:54:23Z	clipboard-transactions	review	model-drift	8 Rust paths. Delayed copy reads, release retry blocking, composition and consecutive submit/newline added	ee179b8bbd11
+2026-12-29T12:54:23Z	clipboard-transactions	temporal	pass	WorkerProgress under WF(Next), 192983 + 2973 states, accepted text and conditional release retry drain	ee179b8bbd11
+2026-12-29T12:54:24Z	clipboard-transactions	mutation	rejected	Old number and skipped submit broke ReadSequenceIsCurrent and SubmitBeforeRead, no resume stuttered at state 8	ee179b8bbd11
+2026-12-29T12:56:56Z	clipboard-transactions	gate	pass	privacy, fmt, coverage, 18 configs, core 1474 passed 1 ignored, clippy passed	ee179b8bbd11
+2026-12-29T12:58:28Z	overlay-pipeline	review	model-drift	22 source paths. Fixed panel hide, second tick, cancel on hide, in-drain request and status/game backoff	:/overlay-pipeline audit
+2026-12-29T12:58:28Z	overlay-pipeline	temporal	pass	PlacementProgress under WF(Next) measures after mismatch and drains scheduled work. 675 + 240 distinct states	:/overlay-pipeline audit
+2026-12-29T12:58:28Z	overlay-pipeline	mutation	rejected	Lost replacement, pending after hide, moved mismatch, early and game-blind tooltip rejected. Missing retry stuttered at state 7	:/overlay-pipeline audit
+2026-12-29T13:01:17Z	overlay-pipeline	gate	pass	privacy, fmt, coverage, 18 configs, core 1474 passed 1 ignored, clippy passed	:/overlay-pipeline audit

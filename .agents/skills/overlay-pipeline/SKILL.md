@@ -5,7 +5,7 @@ description: "TLC for overlay.rs, HWND creation and adoption, deferred and trans
 
 # Overlay pipeline
 
-Source baseline `121b4834`. Recheck the source-to-model mapping before advancing it.
+Source baseline `2150aa53`. See the [source audit and counterexamples](../../../tools/formal-traces/overlay-pipeline/AUDIT.md).
 
 맵 기록 창은 최초 배치 영역의 위쪽을 유지하고 내용에 맞춰 높이만 줄인다. 위치 계산은 Rust 테스트에서 확인한다. 중복 실행 시 설정 열기와 화면별 크기 변경은 숨긴 창을 인수한 뒤 측정하고 배치를 미뤘다가 처음 표시하는 순서나 트레이 갱신 재시도를 바꾸지 않는다.
 
@@ -15,7 +15,7 @@ Source baseline `121b4834`. Recheck the source-to-model mapping before advancing
 | --- | --- |
 | `AdoptBeforePlacement` | Product windows enter the first placement path only after native initialization succeeds. |
 | `FirstPlacementInForeground` | A panel that samples live foreground at entry skips placement if the game is already behind another app. |
-| `RetriedMismatch` | A mismatched or unreadable rectangle in the `measured` phase requires two placement attempts. This rule does not check progress after the first failed measurement. |
+| `RetriedMismatch` | A mismatched or unreadable rectangle in the `measured` phase requires two placement attempts. `PlacementProgress` checks that the retry runs under fair dispatch. |
 | `VerifiedPlacementBeforeShow` | The first show uses the requested physical rectangle. A misplaced overlay can cover the wrong part of the game. |
 | `RetryFailedMove`, `SkipVerifiedMove` | A에서 B로 이동한 창에 A나 B를 다시 요청하면, 마지막 실측이 요청과 일치할 때만 배치를 생략한다. 읽기에 실패하면 두 위치 모두 다시 시도한다. |
 | `LiveForegroundBeforeShow` | The first show uses the live foreground at the last decision point. A topmost overlay can otherwise appear above another app. |
@@ -29,8 +29,10 @@ Source baseline `121b4834`. Recheck the source-to-model mapping before advancing
 | `TakePreservesPendingRectangle` | Taking the TLS queue transfers its pending rectangle to the local batch. |
 | `AppliedBatchMatchesTakenBatch` | The drain passes the taken rectangle to the placement call. Native success is outside this check. |
 | `NoEarlyTooltipRetry` | Rejects a tooltip call during recorded backoff for the same status/game key. |
-
-An entirely dropped replacement request and a tooltip failure that leaves the retry phase unchanged remain undetectable when those steps leave the state unchanged.
+| `ReplacementPossible`, `HiddenCancelsMove`, `SecondDrainKeepsFirstBatch` | The second request must be possible, hiding cancels the queued move, and a request during drain stays in the new queue. |
+| `FixedMoveRequiresMatch` | A fixed panel remains visible after a move only on a verified match. |
+| `TooltipRetryEnabled`, `TooltipRetryPolicy` | A failed retry is possible at the deadline. A new game bypasses backoff. Returning to the shown key clears it without another call. |
+| `PlacementProgress` | With weakly fair dispatch, the retry reaches a measurement and a scheduled queue drains. |
 
 ## Coverage
 
@@ -63,10 +65,10 @@ try {
 
 ## Findings
 
-- **ConfirmedMeansVisible.** The model records confirmation and visibility from the same native show result. It does not model a second first-show attempt.
+- **ConfirmedMeansVisible.** The model records confirmation and visibility from the same native show result. In the full config, a retained hidden window may retry on one eligible tick. `NextTick` resets both attempts and measurement.
 - **LiveForegroundBeforeShow.** Fixed panels use cached foreground for desired visibility, measure placement, then sample live foreground immediately before the native show. If focus was lost, the show callback returns false and leaves the panel eligible to retry. See `panels.rs` (`sync_panels`) and `windows.rs` (`show_panel`, `confirm_panel_placement`).
 - **VerifiedPlacementBeforeShow.** A final mismatch or unreadable rectangle defers first show. In scratch, allowing `Gem` through `CanShow` without a match reproduces the six-transition violation after `FlushRetry`.
-- **`RetryFailedMove`와 `SkipVerifiedMove`**. 별도 사본에서 실측 실패 후 A를 기억시키면 `RetryFailedMove`가, 성공한 위치도 버리면 `SkipVerifiedMove`가 위반된다. 두 실행 모두 TLC 종료 코드 12를 확인했다. 정상 전체 설정은 서로 다른 상태 362개, 흐름 설정은 240개를 탐색했다.
+- **`RetryFailedMove`와 `SkipVerifiedMove`**. 별도 사본에서 실측 실패 후 A를 기억시키면 `RetryFailedMove`가, 성공한 위치도 버리면 `SkipVerifiedMove`가 위반된다. 두 실행 모두 TLC 종료 코드 12를 확인했다. Java 21로 전체 설정에서 서로 다른 상태 675개, 흐름 설정에서 240개를 탐색했다.
 - **`OneShotOwnsOnlyShownWindow`.** In scratch, keeping the window after a failed adoption, a skipped show, or a failed show violates it. Letting `OneShot` through `CanShow` without a match violates `VerifiedPlacementBeforeShow`, and `SkipLiveCheck = {"OneShot"}` violates `LiveForegroundBeforeShow`.
 
 Both TLC configurations passed with `SkipLiveCheck = {}`. In a scratch config, set `SkipLiveCheck = {"Fixed"}` to reproduce the six-transition `LiveForegroundBeforeShow` counterexample in either configuration. In-game focus changes and native show failures [미검증].
@@ -75,13 +77,12 @@ The product tray close label can legitimately appear before native visibility be
 
 ## Bounds and maintenance
 
-The toast batch checks live foreground before opening its windows and again after placement. It can continue to place after losing focus during opening. The six product profiles cover one first-show attempt each, one live foreground loss, up to two initial rectangle outcomes, and one tray reconciliation where applicable. They start with an eligible layout and a valid nonzero rectangle. `OneShot` checks foreground before the rectangle, so a lost foreground returns without an error even when the placement also failed. Both results close the window, and the model does not tell them apart. The foreground check and immediate show represent the last decision point together.
+The toast batch checks live foreground before opening its windows and again after placement. It can continue to place after losing focus during opening. The six product profiles cover one initial tick. The full model adds at most one more eligible tick for retained windows. Each tick allows one live foreground loss and up to two rectangle outcomes. A tray reconciliation ends the scenario. They start with an eligible layout and a valid nonzero rectangle. `OneShot` checks foreground before the rectangle, so a lost foreground returns without an error even when the placement also failed. Both results close the window, and the model does not tell them apart. The foreground check and immediate show represent the last decision point together.
 
-For `Anoints`, `Alarm`, `Gem`, and `Notice`, the full model allows one move from A toward B after a successful first show. For `Anoints` and `Alarm`, that move and tray reconciliation branch from `showReturned`. `Reposition` abstracts the final measurement after any immediate correction. `s.cached` holds A, B, another measured rectangle, or `none` after a failed read. `RepeatRequest` explores the placement decision for a refresh requesting A or B. The window stays visible and foreground remains eligible. Completing the refresh move, further moves, hide/raise, Alt and hook handling, layout timing, OS focus changes between sampling and show, and coordinator scheduling are outside the bound. Moves of a visible fixed panel, where a mismatch hides the panel, and moves of a shown one-shot window are also outside the bound. The latter include the asynchronous essence table resize (`place_now`) and the rune badge widening (`request_place` without a measurement).
+For `Anoints`, `Alarm`, `Gem`, and `Notice`, the full model allows one move from A toward B after a successful first show. For `Anoints` and `Alarm`, that move and tray reconciliation branch from `showReturned`. `Reposition` abstracts the final measurement after any immediate correction. `s.cached` holds A, B, another measured rectangle, or `none` after a failed read. `RepeatRequest` explores the placement decision for a refresh requesting A or B. The window stays visible and foreground remains eligible. Completing the refresh move, further moves, hide/raise, Alt and hook handling, layout timing, OS focus changes between sampling and show, and coordinator scheduling are outside the bound. `FixedMove` covers a moved visible fixed panel, where a mismatch hides the panel. Moves of a shown one-shot window remain outside the bound. They include the asynchronous essence table resize (`place_now`) and the rune badge widening (`request_place` without a measurement).
 
 These windows have their own show paths and are not modeled: map info (`ui/map_info.rs`), the item menu (`app/item_menu.rs`), the quick menu (`app/menu_widget.rs`), the gem purchase popup (`ui/acquire_popup.rs`), the tree diagram and its header (`ui/tree_view/window.rs`), and the settings and startup windows. The tree diagram can return after Alt at a mismatched rectangle and correct it on a later tick, and the purchase popup measures only its first placement.
 
-`Deferred` explores one scheduled drain, two requests to one numeric HWND, a close before drain, and one optional reuse before drain. Multiple HWNDs, reentrant destruction or new placement, duplicate-task scheduling, repeated drains and native handle allocation are outside this scenario. `Tooltip` models one changed key and at most one eligible retry with a before/at-deadline distinction. Key changes, status priority, native tooltip contents, and wall time are outside the state space. The flow view folds equal-label transitions and terminal stutter. It preserves the focus-loss step on the shortest path.
+`Deferred` explores two requests to one numeric HWND, a hide or close before drain, and one optional reuse before drain. The second request may arrive during the first drain, which schedules a second drain. Multiple HWNDs, reentrant destruction, duplicate-task scheduling and native handle allocation are outside this scenario. `Tooltip` models one changed key and one follow-up sync before or at the deadline. It includes a new game and reverting to the shown key. Status priority, native tooltip contents, and wall time are outside the state space. The flow view folds equal-label transitions and terminal stutter. It preserves the focus-loss step on the shortest path.
 
 Mutate scratch copies one at a time and check the affected rule. Replay the source path when covered code changes and update the model to match.
-
