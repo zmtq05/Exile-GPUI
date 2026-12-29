@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
-import { extractStatDescriptions, extractTables, readTable } from "./table_data.ts";
+import { extractStatDescriptions, extractTables, readTableBatches, writeTable } from "./table_data.ts";
 import { KOREAN_CHECKS, POE1_COLUMNS, POE2_COLUMNS, STAT_DESCRIPTIONS, TABLES } from "./config.ts";
 import type { SchemaTable } from "./schema.ts";
 
@@ -23,6 +23,10 @@ function u32(...words: number[]) {
 
 function dat(count: number, fixed: Buffer, variable = Buffer.alloc(0)) {
   return Buffer.concat([u32(count), fixed, Buffer.alloc(8, 0xbb), variable]);
+}
+
+function readTable(...args: Parameters<typeof readTableBatches>) {
+  return Array.from(readTableBatches(...args)).flat();
 }
 
 async function fixture(t: TestContext) {
@@ -104,6 +108,38 @@ test("boolean readers reject bytes other than zero and one, including array cell
   assert.deepEqual(readTable("poe2", array, dat(1, u32(2, 0, 8, 0), Buffer.of(0, 1))), [
     { _index: 0, Flags: [false, true] },
   ]);
+});
+
+test("batch boundaries preserve the complete JSON, global indexes and Korean checks", async t => {
+  const root = await fixture(t);
+  const target = path.join(root, "table.json");
+  const schema = table(column("Title", "string"), column("N", "u32"));
+  const first = "별빛 🧪\r\n\"따옴표\"";
+  const last = "마지막";
+  const prefix = Buffer.from(first + "\0\0", "utf16le");
+  const values = Buffer.concat([prefix, Buffer.from(last + "\0\0", "utf16le")]);
+  for (const count of [0, 1, 1023, 1024, 1025, 2050]) {
+    const rows = Array.from({ length: count }, (_, i) => ({
+      _index: i, Title: i === count - 1 ? last : first, N: i + 5,
+    }));
+    const fixed = Buffer.concat(rows.map(row => u32(row.Title === last ? 8 + prefix.length : 8, 0, row.N)));
+    const result = await writeTable("poe1", schema, dat(count, fixed, values), "Probe.datc64", target, [first, last, "없음"]);
+    assert.equal(await readFile(target, "utf8"), JSON.stringify(rows, null, 2));
+    assert.equal(result.count, count);
+    assert.deepEqual(result.missing, count === 0 ? [first, last, "없음"] : count === 1 ? [first, "없음"] : ["없음"]);
+  }
+});
+
+test("a corrupt final batch leaves the previous file and identifies the absolute row", async t => {
+  const root = await fixture(t);
+  const target = path.join(root, "table.json");
+  await writeFile(target, "valid");
+  const fixed = Buffer.alloc(2050);
+  fixed[2049] = 2;
+  await assert.rejects(writeTable("poe1", table(column("Flag", "bool")), dat(2050, fixed),
+    "Probe.datc64", target, []), /Probe\.datc64.*Flag\[2049\]/);
+  assert.equal(await readFile(target, "utf8"), "valid");
+  assert.deepEqual(await readdir(root), ["table.json"]);
 });
 
 test("the unnamed PoE2 spirit gate is inferred only from a single boolean at index 33", () => {

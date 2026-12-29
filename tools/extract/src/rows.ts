@@ -18,9 +18,10 @@ function normalize(value: unknown): unknown {
 }
 
 /** 중간 행렬 없이 표의 열을 원본에서 읽어 바로 행 객체에 쓴다. */
-export function toRowObjects(columns: { name: string; read: (index: number) => unknown }[], count: number): Record<string, unknown>[] {
+export function toRowObjects(columns: { name: string; read: (index: number) => unknown }[], count: number, start = 0): Record<string, unknown>[] {
   const rows = new Array<Record<string, unknown>>(count);
-  for (let index = 0; index < count; index++) {
+  for (let offset = 0; offset < count; offset++) {
+    const index = start + offset;
     const obj: Record<string, unknown> = { _index: index };
     for (const { name, read } of columns) {
       try {
@@ -29,7 +30,7 @@ export function toRowObjects(columns: { name: string; read: (index: number) => u
         throw new Error(`${name}[${index}]: ${String(error)}`, { cause: error });
       }
     }
-    rows[index] = obj;
+    rows[offset] = obj;
   }
   return rows;
 }

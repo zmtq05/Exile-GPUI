@@ -104,7 +104,9 @@ function fieldReader(header: Header, dat: DatFile) {
   };
 }
 
-export function readTable(game: Game, table: SchemaTable, bytes: Uint8Array, file = table.name) {
+const BATCH_ROWS = 1024;
+
+export function* readTableBatches(game: Game, table: SchemaTable, bytes: Uint8Array, file = table.name) {
   const { name } = table;
   try {
     const datFile = readDatFile(".datc64", bytes);
@@ -126,10 +128,32 @@ export function readTable(game: Game, table: SchemaTable, bytes: Uint8Array, fil
         throw new Error(message);
       }
     }
-    return toRowObjects(columns.map(({ name, header }) => ({ name, read: fieldReader(header, datFile) })), datFile.rowCount);
+    const readers = columns.map(({ name, header }) => ({ name, read: fieldReader(header, datFile) }));
+    for (let start = 0; start < datFile.rowCount; start += BATCH_ROWS) {
+      yield toRowObjects(readers, Math.min(BATCH_ROWS, datFile.rowCount - start), start);
+    }
   } catch (error) {
     throw new Error(`${file}: ${String(error)}`, { cause: error });
   }
+}
+
+export async function writeTable(
+  game: Game, table: SchemaTable, bytes: Uint8Array, source: string, target: string, checks: readonly string[],
+) {
+  let count = 0;
+  let missing = checks;
+  async function* json() {
+    for (const rows of readTableBatches(game, table, bytes, source)) {
+      if (missing.length) missing = missingKoreanChecks(rows, missing);
+      // 각 묶음의 여는 '['와 닫는 '\n]'만 떼어 한 배열로 잇는다. 기존 들여쓰기와 바이트를 유지한다.
+      const body = JSON.stringify(rows, null, 2).slice(1, -2);
+      yield Buffer.from((count ? "," : "[") + body);
+      count += rows.length;
+    }
+    yield Buffer.from(count ? "\n]" : "[]");
+  }
+  await atomicWriteFile(target, json());
+  return { count, missing };
 }
 
 export async function extractStatDescriptions(game: Game, staging: string, readGameFile: ReadGameFile): Promise<void> {
@@ -178,10 +202,9 @@ export async function extractTables(game: Game, staging: string, schema: SchemaF
         console.log(`${language}/${name}: 번역 열이 없어 영어 파일을 쓴다.`);
         continue;
       }
-      const rows = readTable(game, table, file, source);
-      if (language === "Korean" && missing.length) missing = missingKoreanChecks(rows, missing);
-      await atomicWriteFile(target, JSON.stringify(rows, null, 2));
-      console.log(`${language}/${name}: ${rows.length}행`);
+      const result = await writeTable(game, table, file, source, target, language === "Korean" ? missing : []);
+      if (language === "Korean") missing = result.missing;
+      console.log(`${language}/${name}: ${result.count}행`);
     }
   }
   if (missing.length > 0) throw new Error(`한국어 표에서 확인용 값을 찾지 못했다: ${missing.join(", ")} (확인 대상: ${checks.join(", ")})`);
