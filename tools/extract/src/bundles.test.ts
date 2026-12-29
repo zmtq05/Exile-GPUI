@@ -153,6 +153,58 @@ test("an index ending on a chunk boundary can be decoded", async t => {
   assert.deepEqual(await readGameFile("test"), new TextEncoder().encode("abc"));
 });
 
+test("file lookup only matches keys at the start of a record", async t => {
+  const { open, dir, fetch } = await cache(t, data);
+  // The last byte of the apparent key for 'test' is actually the first byte of bundle ID 225.
+  const bundles = Array.from({ length: 226 }, (_, i) => {
+    const name = Buffer.from(String(i));
+    return Buffer.concat([words(name.length), name, words(5)]);
+  });
+  const shifted = Buffer.concat([words(bundles.length), ...bundles, words(1),
+    Buffer.from("008dcd66b69382cf", "hex"), words(225, 0, 3), words(0)]);
+  await writeFile(path.join(dir, "_.index.bin"), bundle(shifted));
+  const { readGameFile } = await open();
+  assert.equal(await readGameFile("test"), null);
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+test("using directory space for the lookup preserves the compressed index and cached hash input", async t => {
+  const padded = bundle(Buffer.concat([fileIndex({ dirs: 1 }), Buffer.alloc(20)]));
+  const { open, dir } = await cache(t, data);
+  const file = path.join(dir, "_.index.bin");
+  await writeFile(file, padded);
+  const { indexBin, readGameFile } = await open();
+  assert.deepEqual(await readGameFile("test"), new TextEncoder().encode("abc"));
+  assert.equal(await readGameFile("absent"), null);
+  assert.deepEqual(Buffer.from(indexBin), padded);
+  assert.deepEqual(await readFile(file), padded);
+});
+
+test("lookup matches all eight key bytes for UTF-8 paths and variable-length tails", async t => {
+  // Known little-endian keys from pathofexile-dat 16.0.1.
+  const paths = [
+    ["1", "e182c2383664211e"], ["ab", "91ad1a9bc6888fbf"], ["abc", "689452dabe790bb5"],
+    ["test", "8dcd66b69382cfe1"], ["12345", "160dccfc0d7359b5"], ["poeone", "77a3193b72285c4a"],
+    ["strings", "9d9cf9d23bcf2ced"], ["path/dat", "b0bac541bdb4438b"],
+    ["Data/Balance/Korean/WorldAreas.datc64", "a01f480c44321ae8"], ["Data/한글.datc64", "5616c56205397440"],
+  ];
+  const records = paths.map(([, key], i) => Buffer.concat([Buffer.from(key, "hex"), words(1, i, 1)]));
+  const collision = Buffer.concat([Buffer.from("8dcd66b600000000", "hex"), words(0, 0, 1)]);
+  const raw = Buffer.concat([
+    words(2, 1), Buffer.from("x"), words(5, 1), Buffer.from("y"), words(paths.length),
+    words(records.length + 1), ...records, collision, words(0),
+  ]);
+  const { open, dir, fetch } = await cache(t, data);
+  await writeFile(path.join(dir, "_.index.bin"), bundle(raw));
+  await writeFile(path.join(dir, "y.bundle.bin"), bundle(Buffer.from(paths.map((_, i) => i))));
+  const { readGameFile } = await open();
+  for (const [i, [name]] of paths.entries()) {
+    assert.deepEqual(await readGameFile(name.toUpperCase()), Uint8Array.of(i));
+  }
+  assert.equal(await readGameFile("not present"), null);
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
 test("a different bundle with a valid prefix cannot satisfy the indexed size", async t => {
   const { open, dir } = await cache(t, bundle(Buffer.from("abc")));
   await writeFile(path.join(dir, "_.index.bin"), index);

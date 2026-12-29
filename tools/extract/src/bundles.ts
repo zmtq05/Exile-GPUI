@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { decompressSliceInBundle, decompressedBundleSize, getFileInfo } from "pathofexile-dat/bundles.js";
+import { decompressSliceInBundle, decompressedBundleSize } from "pathofexile-dat/bundles.js";
 import { atomicWriteFile, isMissing } from "./atomic.ts";
 import type { Game } from "./config.ts";
 
@@ -144,14 +144,34 @@ export function flatGamePath(name: string): string {
   return name.replaceAll("@", "%40").replaceAll("/", "@");
 }
 
+// Bundles2 파일 키는 소문자 UTF-8 경로의 MurmurHash64A다. 16.0.1은 키 계산을 따로 내보내지 않는다.
+const encoder = new TextEncoder();
+function fileKey(path: string): bigint {
+  const bytes = encoder.encode(path.toLowerCase());
+  const view = new DataView(bytes.buffer);
+  const multiply = (n: bigint) => BigInt.asUintN(64, n * 0xc6a4a7935bd1e995n);
+  const mix = (n: bigint) => n ^ (n >> 47n);
+  let hash = 0x1337b33fn ^ multiply(BigInt(bytes.length));
+  let pos = 0;
+  for (; pos + 8 <= bytes.length; pos += 8) {
+    const word = view.getBigUint64(pos, true);
+    hash = multiply(hash ^ multiply(mix(multiply(word))));
+  }
+  if (pos < bytes.length) {
+    let tail = 0n;
+    for (let i = bytes.length - 1; i >= pos; i--) tail = (tail << 8n) | BigInt(bytes[i]);
+    hash = multiply(hash ^ tail);
+  }
+  return mix(multiply(mix(hash)));
+}
+
 // readIndexBundle은 잘린 디렉터리 목록도 subarray로 잘라 반환한다.
 function readCheckedIndex(bytes: Uint8Array) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const invalid = () => new Error("번들 색인의 경로, 크기 또는 참조가 잘못됐다.");
   const count = view.getInt32(0, true);
   if (count <= 0 || count > bytes.length / 9) throw invalid();
-  const sizes = new Int32Array(count);
-  const bundleSizes = new Map<string, number>();
+  const bundles: { name: string; size: number }[] = [];
   const decoder = new TextDecoder("utf-8", { fatal: true });
   let pos = 4;
   for (let i = 0; i < count; i++) {
@@ -163,24 +183,44 @@ function readCheckedIndex(bytes: Uint8Array) {
     const size = view.getInt32(pos, true);
     pos += 4;
     if (size < 0 || !isGamePath(name)) throw invalid();
-    sizes[i] = size;
-    bundleSizes.set(`${name}.bundle.bin`, size);
+    bundles.push({ name: `${name}.bundle.bin`, size });
   }
-  const bundlesInfo = bytes.subarray(4, pos);
   const files = view.getInt32(pos, true);
   pos += 4;
   const end = pos + 20 * files;
   if (files < 0 || end + 4 > bytes.length) throw invalid();
-  const filesInfo = bytes.subarray(pos, end);
-  for (; pos < end; pos += 20) {
-    const id = view.getInt32(pos + 8, true);
-    const offset = view.getInt32(pos + 12, true);
-    const length = view.getInt32(pos + 16, true);
-    if (id < 0 || id >= count || offset < 0 || length < 0 || offset + length > sizes[id]) throw invalid();
-  }
   const directories = view.getInt32(end, true);
   if (directories < 0 || end + 4 + directories * 20 > bytes.length) throw invalid();
-  return { bundlesInfo, filesInfo, bundleSizes };
+
+  // getFileInfo는 매번 모든 바이트에서 키를 찾아 레코드 경계에 걸친 값도 읽는다.
+  // 검증할 때 하위 16비트가 같은 레코드만 연결한다. 파일당 4바이트, 원래 순서로 조회한다.
+  const first = new Int32Array(1 << 16).fill(-1);
+  // readSlice가 새로 푼 사본에서 경로 목록은 더 쓰지 않는다. 원본 indexBin은 해시용으로 보존한다.
+  const scratch = Math.ceil((bytes.byteOffset + end + 4) / 4) * 4;
+  const next = scratch + files * 4 <= bytes.byteOffset + bytes.length
+    ? new Int32Array(bytes.buffer, scratch, files)
+    : new Int32Array(files);
+  for (let i = files - 1; i >= 0; i--) {
+    const start = pos + 20 * i;
+    const id = view.getInt32(start + 8, true);
+    const offset = view.getInt32(start + 12, true);
+    const length = view.getInt32(start + 16, true);
+    if (id < 0 || id >= count || offset < 0 || length < 0 || offset + length > bundles[id].size) throw invalid();
+    const bucket = view.getUint16(start, true);
+    next[i] = first[bucket];
+    first[bucket] = i;
+  }
+  return (path: string) => {
+    const key = fileKey(path);
+    for (let i = first[Number(key & 0xffffn)]; i >= 0; i = next[i]) {
+      const start = pos + 20 * i;
+      if (view.getBigUint64(start, true) === key) {
+        const bundle = bundles[view.getInt32(start + 8, true)];
+        return { bundle, offset: view.getInt32(start + 12, true), length: view.getInt32(start + 16, true) };
+      }
+    }
+    return null;
+  };
 }
 
 async function fetchBundle<T>(
@@ -213,22 +253,19 @@ export async function openPatch(
     cache: path.join(cacheRoot, game === "poe1" ? "" : game, patch),
     url: `${CDN_HOST[game]}/${patch}/Bundles2`,
   };
-  const { indexBin, bundlesInfo, filesInfo, bundleSizes } = await fetchBundle(source, "_.index.bin", (indexBin, size) => {
-    return { indexBin, ...readCheckedIndex(readSlice(indexBin, size, 0, size)) };
+  const { indexBin, lookup } = await fetchBundle(source, "_.index.bin", (indexBin, size) => {
+    return { indexBin, lookup: readCheckedIndex(readSlice(indexBin, size, 0, size)) };
   });
 
   return {
     indexBin,
     async readGameFile(fullPath) {
-      const info = getFileInfo(fullPath, bundlesInfo, filesInfo);
+      const info = lookup(fullPath);
       if (!info) return null;
       try {
-        return await fetchBundle(source, info.bundle, (bundle, size) => {
-          if (size !== bundleSizes.get(info.bundle)) throw new Error(`${info.bundle} 번들 크기가 색인과 다르다.`);
-          if (info.offset < 0 || info.size < 0 || info.offset + info.size > size) {
-            throw new Error(`${info.bundle} 번들의 파일 범위가 잘못됐다.`);
-          }
-          return readSlice(bundle, size, info.offset, info.size);
+        return await fetchBundle(source, info.bundle.name, (bundle, size) => {
+          if (size !== info.bundle.size) throw new Error(`${info.bundle.name} 번들 크기가 색인과 다르다.`);
+          return readSlice(bundle, size, info.offset, info.length);
         });
       } catch (error) {
         throw new Error(`패치 ${patch} ${fullPath}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
