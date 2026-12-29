@@ -1,0 +1,51 @@
+---- MODULE WheelPasteAcquireTrace ----
+EXTENDS WheelPasteAcquire, RustEvents
+
+TraceInit ==
+    /\ Init /\ BeginTrace /\ context.guide
+    /\ offer = CASE RustEvent.op = "ReserveOffer" -> IF RustEvent.arg[1] THEN 1 ELSE 0
+                 [] RustEvent.arg = "vendor" -> -2
+                 [] OTHER -> -1
+
+\* Successful worker delivery and manual popup placement are environment steps.
+\* No input is consumed here. Each phase advances or blocks.
+Environment(e) ==
+    IF jobs # <<>> THEN
+        \/ WorkerAccept
+        \/ WorkerSend
+        \/ /\ HandleResult
+           /\ (offer = -2 => popup'.phase = "hidden" /\ ~popup'.auto)
+    ELSE CASE e.op = "ShowPopup" -> PlacePopup /\ popup'.phase = "placed"
+           [] e.op = "GrantDigits" -> RecheckFront
+           [] e.op = "BeginHide" -> ConfirmPopup \/ RequestClose
+           [] OTHER -> FALSE
+
+DigitView(p) == <<p.digits, FALSE, FALSE>>
+
+Observe(e) ==
+    /\ jobs = <<>>
+    /\ CASE e.op = "Pick" ->
+              /\ Pick /\ jobs'[1].entry = e.arg /\ ~jobs'[1].list
+              /\ LET j == jobs'[1] IN
+                 e.after = <<j.cursor.index, j.cursor.n, CanRender(j.entry, j.cursor)>>
+         [] e.op = "Wheel" ->
+              /\ (Scroll \/ SkipLongString)
+              /\ Moved = Step(FALSE, BasePosition, e.arg)
+              /\ e.after = <<Bounds(BasePosition.entry, Adjacent(BasePosition, e.arg)),
+                             Moved.cursor.index, Moved.cursor.n, Submitted>>
+         [] e.op = "ShowPopup" ->
+              /\ ShowPopup /\ popup'.native = e.arg /\ e.after = DigitView(popup')
+         [] e.op = "GrantDigits" ->
+              /\ GrantDigits /\ e.arg = popup.id /\ e.after = DigitView(popup')
+         [] e.op = "BeginHide" -> BeginHide /\ e.after = DigitView(popup')
+         [] e.op = "ReserveOffer" ->
+              /\ TryReserve(e.arg[2])
+              /\ e.after = <<offer' - offer, IF e.arg[2] THEN ~e.arg[1] ELSE offer = 0>>
+         [] OTHER -> FALSE
+
+TraceNext ==
+    \/ /\ AdvanceTrace /\ Observe(RustEvent) /\ Next
+    \/ /\ traceIndex <= Len(Cases[traceName])
+       /\ Environment(RustEvent) /\ Next /\ UNCHANGED <<traceName, traceIndex>>
+    \/ /\ EndTrace /\ UNCHANGED vars
+====

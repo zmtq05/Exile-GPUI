@@ -103,10 +103,13 @@ BasePosition ==
 
 \* paste.rs WheelSession::step_search. Entry::wheel first. Past its end, next_visible goes
 \* round the list, and an entry with no visible neighbour goes round inside itself.
+Adjacent(at, up) ==
+    IF at.entry = "template"
+    THEN [at.cursor EXCEPT !.n = IF up THEN @ + 1 ELSE @ - 1]
+    ELSE [at.cursor EXCEPT !.index = IF up THEN @ - 1 ELSE @ + 1]
+
 Step(list, at, up) ==
-    LET inside == IF at.entry = "template"
-                  THEN [at.cursor EXCEPT !.n = IF up THEN @ + 1 ELSE @ - 1]
-                  ELSE [at.cursor EXCEPT !.index = IF up THEN @ - 1 ELSE @ + 1]
+    LET inside == Adjacent(at, up)
         other == IF at.entry = "strings" THEN "template" ELSE "strings"
     IN IF Bounds(at.entry, inside) THEN [at EXCEPT !.cursor = inside]
        ELSE IF list THEN [entry |-> other, cursor |-> IF up THEN FarEnd(other, up) ELSE First(other)]
@@ -394,12 +397,12 @@ Done == UNCHANGED vars
 \* Two outstanding gems competing for one offer. An excluded gem never reserves it. It may
 \* still show an offer that this plan reserved, but not one the guide recorded for another gem.
 \* acquire.rs plan() starts its claimed set from the rewards the guide recorded.
-ReserveOffer ==
+TryReserve(excluded) ==
     /\ offer \in {0, 1}
-    /\ \E excluded \in BOOLEAN :
-        LET selectable == excluded \/ offer = 0 IN
-        offer' = IF selectable /\ ~excluded THEN offer + 1 ELSE offer
+    /\ LET selectable == excluded \/ offer = 0 IN
+       offer' = IF selectable /\ ~excluded THEN offer + 1 ELSE offer
     /\ UNCHANGED pipeline
+ReserveOffer == \E excluded \in BOOLEAN : TryReserve(excluded)
 
 
 Next ==
@@ -461,6 +464,11 @@ NoCancelledSend == "worker" \notin violations
 OnlyCurrentPopupInput == "input" \notin violations
 CheckedMatchesAcquired == (popup.backed /\ popup.marked) => popup.checked = popup.acquired
 OfferReservedAtMostOnce == offer # 2
+OfferAvailableToEligibleGem == offer = 0 => ENABLED (TryReserve(FALSE) /\ offer' = 1)
+ExcludedGemPreservesOffer == [][TryReserve(TRUE) => offer' = offer]_vars
+PublishedDigitsIdentifyPopup ==
+    /\ (popup.digits # 0 <=> popup.phase \in {"presented", "visible"})
+    /\ (popup.digits # 0 => popup.digits = popup.id /\ popup.front)
 
 \* Foreground loss and an area change must reach jobs already accepted by the worker.
 InvalidJobsAreCancelled ==

@@ -18,6 +18,7 @@ description: "TLC for Cursor, WheelSession, search/vendor PasteState, PasteWorke
 | `InvalidJobsAreCancelled`, `ReloadCancelsLiveJobs` | Focus loss cancels live paste jobs, area changes cancel old vendor jobs, and a view change, reload or map recall cancels already submitted work. |
 | `NoStaleWheelClobber`, `WheelEndKeepsOtherSnapshots`, `WheelEndCancelsSelectedJobs` | Wheel-end clears ended wheel and pending snapshots, preserves newer wheel and skip state and direct pending requests, and checks which worker jobs it cancels. |
 | `EndedHookStaysDisarmed` | A token with an outstanding end notification cannot still be armed. |
+| `PublishedDigitsIdentifyPopup` | 게시와 표시 단계에서만 전경을 확인한 획득 창의 고유 번호가 숫자 키를 받는다. |
 | `NoDigitsWhileHidden` | 숨은 획득 창은 숫자키를 소유하지 않는다. 다른 표시 창의 우선순위는 Rust 검사에서 다룬다. |
 | `NoStaleOrHiddenPurchaseCommit`, `AutomaticAcquisitionRequiresFocus`, `AutomaticAcquisitionHasConfirmation` | The purchase violation flag records attempted stale, hidden or repeated automatic commits. An automatic acquisition requires a current presentation that was still in the foreground after the native show, with its digits already published, and an acquired automatic popup must carry its confirmation mark. |
 | `OnlyCurrentPopupInput` | The input violation flag compares the popup, foreground epoch, view and area for edits the model accepts. It shares those checks with input admission. |
@@ -26,6 +27,7 @@ description: "TLC for Cursor, WheelSession, search/vendor PasteState, PasteWorke
 | `ScrollFollowsSelection`, `QueuedSnapshotsCanRender`, `SkipBelongsToWheel`, `LatestRejectionClearsSkip` | Wheel movement takes one modeled page from the retained position, in the page order that `Ring` writes out separately from `Step`. Oversized pages stay out of worker snapshots and can only be skipped on a live wheel. Rejecting the latest pending request clears the skip. |
 | `InvalidationClearsSnapshots`, `FocusLossInvalidatesInput`, `FocusRecoveryRequiresCleanup` | View and purchase-area changes discard local snapshots and popup backing. A map recall discards the snapshots and keeps the popup. A focus loss invalidates queued input, and pending work must be cleared before focus recovery. |
 | `CheckedMatchesAcquired` | A successful popup toggle keeps the checkbox and acquisition record in agreement while the confirmed popup is live. |
+| `OfferAvailableToEligibleGem`, `ExcludedGemPreservesOffer` | 미사용 보상은 선택할 수 있고, 건너뛰거나 이미 얻은 젬은 남은 보상을 소비하지 않는다. |
 | `OfferReservedAtMostOnce` | The shared reservation count cannot reach two, also when the guide already recorded the reward. Each attempt is modeled with an acquired/skipped exclusion flag. |
 
 ## Coverage
@@ -45,6 +47,8 @@ DigitRow::first(count)가 정하는 1~9번 선택 범위와 획득 창의 키 �
 - `crates/app/src/session/edits.rs` (`acquire_purchases`, `toggle_purchase`, `apply_acquisition_edit`, `set_gem_acquired`) applies acquisition changes. `crates/core/src/acquire.rs` (`vendor_targets`, `lilly_targets`, `Candidate::reward_offer`, `plan`) selects vendor targets and allocates one quest reward per offer. `plan` starts from the offers in `SlotState::claimed_rewards`, which `Session::navigate` in `crates/app/src/session/guide.rs` records when the guide passes a reward. A gem the player marks by hand claims nothing.
 
 ## Run
+
+`bash tools/formal-traces/run.sh --negative wheel-paste-acquire`로 [검색어, 키 입력, 획득 계획의 Rust 관측값](../../../tools/formal-traces/wheel-paste-acquire/README.md)을 재생한다.
 
 Use $statechart with `spec/WheelPasteAcquire.tla` and `spec/view.mjs`. Use `spec/WheelPasteAcquire.cfg` for verification and `spec/WheelPasteAcquireFlow.cfg` for the bounded overview. The view folds steps that retain the same operator label. The shortest paths retain worker acceptance, send and initial placement.
 

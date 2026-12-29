@@ -65,7 +65,7 @@ def tla(v):
     raise ValueError("traces accept only bounded integers, booleans, ASCII labels, tuples and records")
 
 def write_module(path):
-    Path(path).write_text("---- MODULE RustEvents ----\nEXTENDS Integers, Sequences\nCases == " +
+    Path(path).write_text("---- MODULE RustEvents ----\nEXTENDS Integers, Sequences, TLC\nCases == " +
                           tla(cases) + r"""
 VARIABLES traceName, traceIndex
 BeginTrace == traceName \in DOMAIN Cases /\ traceIndex = 1
@@ -74,6 +74,7 @@ AdvanceTrace == /\ traceIndex <= Len(Cases[traceName])
                 /\ traceIndex' = traceIndex + 1 /\ UNCHANGED traceName
 EndTrace == /\ traceIndex = Len(Cases[traceName]) + 1
             /\ UNCHANGED <<traceName, traceIndex>>
+            /\ PrintT(traceName)
 ====
 """)
 
@@ -88,6 +89,7 @@ def corrupt(v):
     return v + (1 if type(v) is int else "_invalid")
 
 print(f"{skill}: {len(cases)} scenarios, {sum(map(len, cases.values()))} events")
+Path("expected").write_text("".join(f'"{name}"\n' for name in cases))
 write_module("RustEvents.tla")
 if negative == "true":
     case = next(iter(cases))
@@ -101,6 +103,14 @@ PY
                 tlc2.TLC -workers 1 -fp 0 -config "$name.cfg" "$name.tla" >tlc.log 2>&1
         }
         replay || { cat tlc.log >&2; exit 1; }
+        # A filtered Init can otherwise silently omit one of the Rust scenarios.
+        while read -r scenario; do
+            grep -Fxq "$scenario" tlc.log || {
+                echo "TLC did not consume all events in $skill / $scenario" >&2
+                cat tlc.log >&2
+                exit 1
+            }
+        done <expected
         grep 'states generated' tlc.log | tail -1
         if "$negative"; then
             mv invalid.tla RustEvents.tla

@@ -5,6 +5,9 @@ use serde::Serialize;
 #[path = "formal_traces/log_campaign_map.rs"]
 mod log_campaign_map;
 
+#[path = "formal_traces/wheel_paste_acquire.rs"]
+mod wheel_paste_acquire;
+
 struct Trace {
     name: &'static str,
     events: Vec<Event>,

@@ -1,6 +1,9 @@
 timestamp	skill	step	result	evidence	commit
 2026-12-29T12:27:51Z	log-campaign-map	baseline	pass	TLC 1585 distinct, exile-core 322 + 1144 passed, 1 ignored	2150aa53
-2026-12-29T12:27:52Z	log-campaign-map	mapping	model-gap	TailState overflow and scan_startup cancel-before-read had no transitions	:/log-campaign-map trace
-2026-12-29T12:27:52Z	log-campaign-map	runner	mapping-fixed	RustEvents now extends Integers, TLC resolves cursor arithmetic	:/log-campaign-map trace
-2026-12-29T12:27:52Z	log-campaign-map	trace	pass	12 cases, 68 events, 80 states, corrupt CampaignArea rejected, model 1594 states	:/log-campaign-map trace
-2026-12-29T12:29:04Z	log-campaign-map	gate	pass	privacy, fmt, coverage, 18 configs, core 1467 passed 1 ignored, clippy passed	:/log-campaign-map trace
+2026-12-29T12:27:52Z	log-campaign-map	mapping	model-gap	TailState overflow and scan_startup cancel-before-read had no transitions	49e6dcf86773
+2026-12-29T12:27:52Z	log-campaign-map	runner	mapping-fixed	RustEvents now extends Integers, TLC resolves cursor arithmetic	49e6dcf86773
+2026-12-29T12:27:52Z	log-campaign-map	trace	pass	12 cases, 68 events, 80 states, corrupt CampaignArea rejected, model 1594 states	49e6dcf86773
+2026-12-29T12:29:04Z	log-campaign-map	gate	pass	privacy, fmt, coverage, 18 configs, core 1467 passed 1 ignored, clippy passed	49e6dcf86773
+2026-12-29T12:30:46Z	wheel-paste-acquire	trace	pass	11 cases, 33 events, 83 states, corrupt ReserveOffer rejected, 158523 + 212 model states	:/wheel-paste-acquire trace
+2026-12-29T12:30:46Z	wheel-paste-acquire	coverage	pass	TLC completed all 23 Rust scenarios after adding terminal witness check	:/wheel-paste-acquire trace
+2026-12-29T12:32:16Z	wheel-paste-acquire	gate	pass	privacy, fmt, coverage, 18 configs, core 1468 passed 1 ignored, clippy passed	:/wheel-paste-acquire trace
