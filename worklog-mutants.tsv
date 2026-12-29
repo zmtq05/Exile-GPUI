@@ -294,3 +294,10 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 # total 119 → 119, UNVIABLE 4 → 4, TIMEOUT 0 → 0
 2026-12-29T22:50:17Z	crates/core/src/tree/points.rs	15	15	0	0	0	0	a2a9a9ab73d0
 # 트리 비교와 빌드 단계 통합 테스트를 추가로 대조해 숙련 순번 8개와 무료 노드 계산 5개는 기존 테스트가 검출함을 확인했다.
+2026-12-29T22:58:25Z	crates/core/src/tree/mod.rs	0	0	0	0	0	0	814e8334a8f4
+# 하위 트리 모듈 선언만 있어 생성된 변이는 없다.
+2026-12-29T22:58:25Z	crates/core/src/tree/sets.rs	41	36	1	0	0	0	814e8334a8f4
+# REAL_GAP L81 [1] 자료에 없는 일반 노드는 본 트리에서 한 번만 집계한다. 같은 스펙의 전직 화면에는 확인된 전직 노드만 표시한다.
+# total 41 → 41, UNVIABLE 5 → 5, TIMEOUT 0 → 0
+2026-12-29T22:58:25Z	crates/core/src/tree/version.rs	18	17	0	0	0	0	814e8334a8f4
+# total 18 → 18, UNVIABLE 1 → 1, TIMEOUT 0 → 0
