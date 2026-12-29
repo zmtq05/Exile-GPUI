@@ -6,6 +6,7 @@
  *              map_info.rs held map activation and coverage updates
  *   - "key":   논리 키 슬롯별 Press와 최초 눌림을 전달한 대상 (dispatch.rs)
  *   - "wgc":   WgcCapturer closed flag vs frame/cached-frame return (capture/wgc.rs)
+ *   - "stash": Ctrl+wheel routing before normal wheel handling (mouse.rs, dispatch.rs, keyboard.rs)
  *   - "wheel": Mode::Wheel modified-wheel pass-through and the Mode::Default wheel decided by
  *              one published Scene (core input/scene.rs Scene::wheel, needs_mouse, passes_during_paste;
  *              controls.rs and thread.rs set_scene, controls.rs read_scene and key_scene,
@@ -22,10 +23,10 @@
  * sum of the parts instead of their product. Every invariant reads one part only, so a
  * state that breaks it in the product projects to a reachable state of that part alone.
  *)
-EXTENDS Naturals, Sequences
+EXTENDS Integers, Sequences
 
 CONSTANTS
-    Parts,           \* subset of {"menu", "key", "wgc", "wheel", "cal", "retry"}
+    Parts,           \* subset of {"menu", "key", "wgc", "wheel", "stash", "cal", "retry"}
     Modes,           \* subset of {"Default", "Wheel"} reachable by the wheel part
     WatchSet,        \* gem-links window in a scene: subset of {"off", "fixed", "scroll"}; must
                      \* contain "off". "scroll" is Wheel::Sets { takes: true }.
@@ -36,7 +37,7 @@ CONSTANTS
     UseForeground    \* game foreground may change
 
 VARIABLES
-    part,
+    part, stash, repeatPulse,
     \* mw_rect는 사각형을 발행한 메뉴 ID다. 0이면 영역이 없다(None).
     \* mw_write_id는 쓰기 잠금을 놓기 전에 게시할 ID다.
     mw_next_id, mw_requested, mw_ready, mw_id, mw_lock, mw_rect, mw_version, mw_write_id,
@@ -116,7 +117,7 @@ cal_vars == <<cal_release_pending, cal_active, cal_phys, cal_pressed, cal_game_d
               cal_game_up_eaten, cal_last, cal_last_fresh, cal_last_active, cal_last_emitted>>
 rt_vars == <<rt_queue, rt_pending, rt_key, rt_long, rt_silent, rt_prev_silent, rt_app_down,
              rt_table, rt_open, rt_press_while_down, rt_long_after_end>>
-vars == <<part, menu_vars, key_vars, wgc_vars, wheel_vars, cal_vars, rt_vars>>
+vars == <<part, stash, repeatPulse, menu_vars, key_vars, wgc_vars, wheel_vars, cal_vars, rt_vars>>
 
 \* A scene is the gem-links window plus one window in front of it. "note" is a paged pinned
 \* note, "popup" a scrollable acquire popup, "anoints" the oil panel, "takes" other wheel owners.
@@ -141,12 +142,13 @@ SceneWheel(scene, spot) ==
     ELSE IF spot = "links" /\ scene.sets = "scroll" THEN "none"
     ELSE IF scene.sets /= "off" THEN "links" ELSE "none"
 
-MenuFrame == part = "menu" /\ UNCHANGED <<part, key_vars, wgc_vars, wheel_vars, cal_vars, rt_vars>>
-KeyFrame == part = "key" /\ UNCHANGED <<part, menu_vars, wgc_vars, wheel_vars, cal_vars, rt_vars>>
-WgcFrame == part = "wgc" /\ UNCHANGED <<part, menu_vars, key_vars, wheel_vars, cal_vars, rt_vars>>
-WheelFrame == part = "wheel" /\ UNCHANGED <<part, menu_vars, key_vars, wgc_vars, cal_vars, rt_vars>>
-CalFrame == part = "cal" /\ UNCHANGED <<part, menu_vars, key_vars, wgc_vars, wheel_vars, rt_vars>>
-RetryFrame == part = "retry" /\ UNCHANGED <<part, menu_vars, key_vars, wgc_vars, wheel_vars, cal_vars>>
+MenuFrame == part = "menu" /\ UNCHANGED <<part, stash, repeatPulse, key_vars, wgc_vars, wheel_vars, cal_vars, rt_vars>>
+KeyScope == part = "key" /\ UNCHANGED <<part, stash, menu_vars, wgc_vars, wheel_vars, cal_vars, rt_vars>>
+KeyFrame == KeyScope /\ UNCHANGED repeatPulse
+WgcFrame == part = "wgc" /\ UNCHANGED <<part, stash, repeatPulse, menu_vars, key_vars, wheel_vars, cal_vars, rt_vars>>
+WheelFrame == part = "wheel" /\ UNCHANGED <<part, stash, repeatPulse, menu_vars, key_vars, wgc_vars, cal_vars, rt_vars>>
+CalFrame == part = "cal" /\ UNCHANGED <<part, stash, repeatPulse, menu_vars, key_vars, wgc_vars, wheel_vars, rt_vars>>
+RetryFrame == part = "retry" /\ UNCHANGED <<part, stash, repeatPulse, menu_vars, key_vars, wgc_vars, wheel_vars, cal_vars>>
 
 RtCap == 1
 RtEvents == {"press", "short", "long", "release", "other"}
@@ -156,7 +158,17 @@ OmniEnding == {"short", "long", "release"}
 OmniEnd == {"short", "release"}
 
 
+StashCases == {"default", "wheel", "tree", "background", "disabled",
+               "otherMods", "physicalMismatch", "arrowHeld", "full"}
+Deltas == {-120, -60, 0, 60, 120}
+EmptyStash == [sample |-> "default", delta |-> 0, before |-> 0, remainder |-> 0,
+               consumed |-> FALSE, steps |-> 0]
+
 TypeOK ==
+    /\ repeatPulse \in BOOLEAN
+    /\ stash.sample \in StashCases /\ stash.delta \in Deltas
+    /\ stash.before \in -119..119 /\ stash.remainder \in -119..119
+    /\ stash.consumed \in BOOLEAN /\ stash.steps \in 0..1
     /\ part \in Parts
     /\ mw_next_id \in 1..2
     /\ mw_requested \in 0..2 /\ mw_ready \in 0..2 /\ mw_id \in 0..2
@@ -196,6 +208,7 @@ TypeOK ==
     /\ rt_press_while_down \in BOOLEAN /\ rt_long_after_end \in BOOLEAN
 
 Init ==
+    /\ stash = EmptyStash /\ repeatPulse = FALSE
     /\ part \in Parts
     /\ mw_next_id = 1
     /\ mw_requested = 0 /\ mw_ready = 0 /\ mw_id = 0
@@ -334,11 +347,13 @@ ReconcilePress(press, down) ==
 
 \* "blocked"는 검색칸과 빠른 메모의 글쇠, 북마크 키, 숫자 키, 오버레이를 닫는 Esc도 뜻한다.
 KeyDown(press, recipient) ==
-    /\ KeyFrame
-    /\ key_press = "up"
-    /\ key_press' = press
-    /\ key_delivery' = recipient
-    /\ UNCHANGED key_other
+    /\ KeyScope
+    /\ repeatPulse' = IF key_press # "up" THEN ~repeatPulse ELSE repeatPulse
+    /\ IF key_press = "up"
+       THEN /\ key_press' = press
+            /\ key_delivery' = recipient
+            /\ UNCHANGED key_other
+       ELSE UNCHANGED key_vars
 
 \* 판정을 취소해도 반복과 뗌의 전달 대상은 유지한다.
 KeyCancel ==
@@ -818,7 +833,38 @@ RetryNext == RtOther \/ RtPress \/ RtWheelCancel \/ RtDeadline \/ RtRelease(FALS
 
 \* ---------------------------------------------------------------------------
 
-Next == MenuNext \/ KeyNext \/ WgcNext \/ WheelNext \/ CalNext \/ RetryNext
+\* Each input samples an installed hook with either all prerequisites met
+\* (Default or Wheel) or one blocking condition. Tree has its own wheel handler.
+StashInput ==
+    /\ part = "stash"
+    /\ UNCHANGED <<part, repeatPulse, menu_vars, key_vars, wgc_vars, wheel_vars, cal_vars, rt_vars>>
+    /\ \E sample \in StashCases, delta \in Deltas :
+        LET routed == sample \notin {"tree", "background", "disabled", "otherMods"}
+            accept == routed /\ sample \notin {"physicalMismatch", "arrowHeld", "full"} /\ delta # 0
+            total == stash.remainder + delta
+            magnitude == IF total < 0 THEN -total ELSE total
+            \* Rust's signed remainder follows the dividend.
+            rest == IF total < 0 THEN -(magnitude % 120) ELSE magnitude % 120
+        IN stash' = [sample |-> sample, delta |-> delta, before |-> stash.remainder,
+                     consumed |-> accept, steps |-> IF accept THEN magnitude \div 120 ELSE 0,
+                     remainder |-> IF sample \in {"physicalMismatch", "otherMods", "background", "disabled"}
+                                   THEN 0 ELSE IF accept THEN rest ELSE stash.remainder]
+
+StashWheelRouting ==
+    stash.consumed <=> (stash.sample \in {"default", "wheel"} /\ stash.delta # 0)
+
+StashDeltaAccounting ==
+    IF stash.consumed
+    THEN LET total == stash.before + stash.delta
+         IN total = stash.remainder + (IF total < 0 THEN -120 ELSE 120) * stash.steps
+            /\ (stash.steps = 1 <=> (total >= 120 \/ total <= -120))
+    ELSE stash.steps = 0
+
+StashRejectionKeepsOrClearsRemainder ==
+    /\ (stash.sample \in {"physicalMismatch", "otherMods"} => stash.remainder = 0)
+    /\ (stash.sample \in {"arrowHeld", "full"} => stash.remainder = stash.before)
+
+Next == StashInput \/ MenuNext \/ KeyNext \/ WgcNext \/ WheelNext \/ CalNext \/ RetryNext
 
 Spec == Init /\ [][Next]_vars
 
@@ -842,9 +888,8 @@ KeyDispositionExclusive ==
     /\ (key_delivery = "hook" <=> key_press \in {"blocked", "consume", "escape", "calibration"})
 
 \* 반복 눌림은 키를 게임에 넘겼는지 다시 판정하지 않는다.
-KeyDownPreservesHeldDisposition ==
-    [][(KeyDown(key_press', key_delivery') /\ key_delivery /= "up") =>
-        (UNCHANGED key_vars)]_vars
+KeyRepeatPreservesHeldDisposition ==
+    [][(repeatPulse' # repeatPulse) => (key_delivery # "up" /\ UNCHANGED key_vars)]_vars
 
 \* 먼저 누른 키를 떼면 게임에 넘긴 반대 출처만 남고 겹침 기록은 비운다.
 KeyUpHandsOffOverlap ==

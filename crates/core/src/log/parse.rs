@@ -112,6 +112,11 @@ pub fn parse_line(line: &str) -> Option<LogEvent> {
     let msg = suffix
         .strip_prefix(' ')
         .or_else(|| suffix.split_once("] ").map(|(_, msg)| msg))?;
+    if msg.starts_with("Web root: ") {
+        return web_root_patch(msg).map(|patch| LogEvent::WebRoot {
+            patch: patch.to_owned(),
+        });
+    }
     if !msg.starts_with(CHAT_PREFIXES) && map_events::is_graftblood_warning(msg) {
         return parse_npc_dialogue(msg).or(Some(LogEvent::GraftbloodWarning));
     }
@@ -119,11 +124,6 @@ pub fn parse_line(line: &str) -> Option<LogEvent> {
         b'G' => parse_area(msg).or_else(|| parse_npc_dialogue(msg)),
         b'C' if is_login_connection(msg) => Some(LogEvent::LoginServerConnected),
         b':' => parse_notice(msg.strip_prefix(": ")?),
-        b'W' => web_root_patch(msg)
-            .map(|patch| LogEvent::WebRoot {
-                patch: patch.to_owned(),
-            })
-            .or_else(|| parse_npc_dialogue(msg)),
         b'S' if msg.starts_with(map_events::HIDEOUT_SPAWN_PREFIX) => Some(LogEvent::HideoutSpawned),
         _ => parse_npc_dialogue(msg),
     }
@@ -533,17 +533,18 @@ fn web_root_patch(msg: &str) -> Option<&str> {
     let url = url
         .strip_prefix("https://")
         .or_else(|| url.strip_prefix("http://"))?;
-    let (host, path) = url.split_once('/')?;
-    let (prefix, patch) = path.strip_suffix('/').unwrap_or(path).rsplit_once('/')?;
-    if host.is_empty()
-        || host.contains(char::is_whitespace)
-        || !prefix.ends_with("patch")
-        || prefix.contains('\n')
-        || patch.is_empty()
-        || patch.contains(char::is_whitespace)
-    {
+    if url.contains(['?', '#', '@']) || url.contains(char::is_whitespace) {
         return None;
     }
+    let (host, path) = url.split_once('/')?;
+    let (prefix, patch) = path.strip_suffix('/').unwrap_or(path).rsplit_once('/')?;
+    if host.is_empty() || prefix.rsplit('/').next() != Some("patch") {
+        return None;
+    }
+    let numeric = patch
+        .strip_suffix(|c: char| c.is_ascii_lowercase())
+        .unwrap_or(patch);
+    crate::patch::PatchVersion::parse(numeric).ok()?;
     Some(patch)
 }
 

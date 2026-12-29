@@ -222,16 +222,24 @@ impl StashState {
 
     /// 칸 간격만 게임 창 높이가 있어야 고칠 수 있다. 나머지는 게임을 끈 뒤에도 고친다.
     fn apply_edit(&mut self, edit: &Edit, height: Option<i32>) -> bool {
-        if height.is_none() && matches!(edit, Edit::Gap { .. }) {
-            return false;
-        }
         let layout = sn::layout(self.config.game);
-        self.config.apply(edit, |id| {
+        let default_gap = |id| {
             layout
                 .tab(id)
                 .zip(height)
                 .map_or(0, |(i, height)| layout.tabs[i].default_gap(height))
-        })
+        };
+        if let Edit::Gap { tab, wider } = edit {
+            let gap = self
+                .config
+                .tab(*tab)
+                .gap
+                .unwrap_or_else(|| default_gap(*tab));
+            if height.is_none() || (*wider && gap >= exile_core::stash_ninja::MAX_GAP) {
+                return false;
+            }
+        }
+        self.config.apply(edit, default_gap)
     }
 
     fn disable(&mut self) {

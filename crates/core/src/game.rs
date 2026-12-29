@@ -29,19 +29,11 @@ impl Game {
         }
     }
 
-    pub fn guess_from_install_dir(dir_name: &str) -> Self {
-        let name = dir_name.to_ascii_lowercase();
-        if name.contains('2') || name.contains("ii") {
-            Self::Poe2
-        } else {
-            Self::Poe1
-        }
-    }
-
-    pub(crate) fn from_install_dir_name(dir_name: &str) -> Option<Self> {
-        match dir_name.to_ascii_lowercase().replace(' ', "").as_str() {
-            "pathofexile" | "pathofexile1" | "poe" | "poe1" => Some(Self::Poe1),
-            "pathofexile2" | "pathofexileii" | "poe2" => Some(Self::Poe2),
+    pub fn guess_from_install_dir(dir_name: &str) -> Option<Self> {
+        match dir_name.to_ascii_lowercase().as_str() {
+            "path of exile" | "pathofexile" => Some(Self::Poe1),
+            "path of exile 2" | "path of exile2" | "pathofexile2" | "path of exile ii"
+            | "pathofexileii" => Some(Self::Poe2),
             _ => None,
         }
     }

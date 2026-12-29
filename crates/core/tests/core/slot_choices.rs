@@ -21,7 +21,7 @@ fn pob_with_ids(ids: &[u32], active: Option<u32>) -> Pob {
             .iter()
             .map(|&id| SkillSet {
                 id,
-                title: String::new(),
+                title: Default::default(),
                 groups: Vec::new(),
             })
             .collect(),
@@ -136,7 +136,7 @@ fn all_false_selection_is_valid() {
 
 fn pob_with_trees(count: usize) -> Pob {
     let spec = TreeSpec {
-        title: String::new(),
+        title: Default::default(),
         tree_version: String::new(),
         nodes: Default::default(),
         mastery_effects: Default::default(),

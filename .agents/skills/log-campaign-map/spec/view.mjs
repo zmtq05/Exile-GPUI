@@ -18,7 +18,6 @@ export function state(v) {
     case "start": return "Following the log";
     case "reader": return v.reader.gen === 1 ? "Log reader paused" : "Following the log";
     case "core":
-      if (v.campaign.coreInactiveElapsed) return "Inactive timer credited";
       return v.campaign.running ? "Campaign timer running" : "Campaign timer stopped";
     case "campaign":
       if (v.campaign.tickWithLogPaused) return "Campaign credited during log pause";

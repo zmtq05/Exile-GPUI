@@ -46,7 +46,8 @@ pub fn datapack_dir(exe_dir: &Path, home: &Path, game: Game) -> PathBuf {
 
 pub fn install_game(dir: &Path) -> Option<Game> {
     dir.file_name()
-        .map(|name| Game::guess_from_install_dir(&name.to_string_lossy()))
+        .and_then(OsStr::to_str)
+        .and_then(Game::guess_from_install_dir)
 }
 
 /// 같은 게임이나 게임을 알 수 없는 로그 파일 설정, 게임 폴더 설정, 실행 파일 폴더 순서다.
@@ -65,9 +66,7 @@ pub fn log_file(
                     .is_some_and(|name| name.eq_ignore_ascii_case("logs"))
             })
             .and_then(Path::parent)
-            .and_then(Path::file_name)
-            .and_then(OsStr::to_str)
-            .and_then(Game::from_install_dir_name);
+            .and_then(install_game);
         match log_game {
             Some(found) if found != game => warn("log_file", log, found),
             _ => return log.to_path_buf(),

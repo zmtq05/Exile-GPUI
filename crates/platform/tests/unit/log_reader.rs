@@ -165,6 +165,32 @@ fn new_lines_arrive() {
 }
 
 #[test]
+fn rotation_retries_locked_tail_and_bounds_permanent_failure() {
+    for release in [true, false] {
+        let log = TempLog::new(Some(""));
+        let (handle, rx) = start_reader_at_rotation_gate(&log);
+        log.append(&area_line("outgoing"));
+        let lock = fs::File::open(&log.path).unwrap();
+        lock.lock().unwrap();
+        fs::rename(&log.path, log.path.with_file_name("outgoing.log")).unwrap();
+        fs::write(&log.path, area_line("replacement")).unwrap();
+        assert_eq!(receive(&rx), event("gate"));
+        assert_eq!(receive(&rx), LogMessage::LastLine(at(46)));
+        assert!(matches!(
+            receive(&rx),
+            LogMessage::Status(LogStatus::Unreadable { .. })
+        ));
+        if release {
+            lock.unlock().unwrap();
+            assert_eq!(receive(&rx), event("outgoing"));
+        }
+        assert_eq!(receive(&rx), LogMessage::Status(LogStatus::Healthy));
+        assert_eq!(receive(&rx), event("replacement"));
+        stop(handle);
+    }
+}
+
+#[test]
 fn rotation_drains_outgoing_tail_before_reading_replacement() {
     let log = TempLog::new(Some(&area_line("old")));
     let replacement = log.path.with_file_name("replacement.log");

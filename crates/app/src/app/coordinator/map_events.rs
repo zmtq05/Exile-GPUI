@@ -42,8 +42,8 @@ fn apply_map_log(
     // 로그아웃해도 게임 창이 남아 있으면 이전 맵 알림이 뒤늦게 뜰 수 있다.
     if matches!(event, LogEvent::LoginServerConnected) {
         clear_map_event_notices(notices);
-    } else if let LogEvent::AreaGenerated { area, seed, .. } = event
-        && !events.is_current_area(area.as_str(), *seed)
+    } else if let LogEvent::AreaGenerated { area, seed, level } = event
+        && !events.is_current_area(area.as_str(), *seed, *level)
     {
         for event in MapEvent::ALL {
             if let MapEvent::Hideout { .. } = event {

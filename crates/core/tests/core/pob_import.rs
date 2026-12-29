@@ -535,7 +535,7 @@ fn fixed_build_has_nine_sets_and_nine_specs() {
     );
     assert!(pob.warnings.is_empty());
     let spec = &pob.specs[0];
-    assert_eq!(spec.title, "Level 1-12");
+    assert_eq!(spec.title.as_str(), "Level 1-12");
     assert_eq!(spec.tree_version, "3_29");
     assert_eq!(spec.class_id, 3);
     assert_eq!(spec.ascendancy_id, 2);
@@ -553,7 +553,7 @@ fn skill_set_ids_keep_document_order() {
         [6, 7, 8, 4, 5, 1, 3, 2, 9],
     );
     assert_eq!(pob.active_skill_set, Some(1));
-    assert_eq!(pob.skill_sets[5].title, "Early Game");
+    assert_eq!(pob.skill_sets[5].title.as_str(), "Early Game");
 }
 
 const ENCODED_BUILDS: [&str; 5] = [
@@ -918,7 +918,7 @@ fn basic_xml_escapes_and_numeric_references_are_allowed() {
     let pob = parsed(
         r#"<Notes>&amp; &lt; &gt; &quot; &apos; &#65; &#x42;</Notes><Skills><SkillSet id="1" title="A &amp; B &#xD55C;"><Skill label="&lt;skill&gt;" slot="Weapon &quot;1&quot;"><Gem nameSpec="Assassin&apos;s Mark"/></Skill></SkillSet></Skills>"#,
     );
-    assert_eq!(pob.skill_sets[0].title, "A & B 한");
+    assert_eq!(pob.skill_sets[0].title.as_str(), "A & B 한");
     assert_eq!(pob.skill_sets[0].groups[0].label, "<skill>");
     assert_eq!(
         pob.skill_sets[0].groups[0].slot.as_deref(),
@@ -1359,6 +1359,8 @@ fn poe2_titles_name_the_level_they_start_at() {
         ("12-24렙", Some(12)),
         ("12-24레벨", Some(12)),
         ("초반 12-24레벨", Some(12)),
+        ("초반 12—24레벨", Some(12)),
+        ("액트 (8 — 12렙)", Some(8)),
         ("3. 12-24레벨", Some(12)),
         ("12—24레벨", Some(12)),
         ("[12—24레벨]", Some(12)),
@@ -1447,7 +1449,7 @@ fn poe2_titles_outside_character_levels_do_not_create_milestones() {
         </Skills>"#,
     );
     let set = &pob.skill_sets[1];
-    assert_eq!(set.title, "120+ 정신력");
+    assert_eq!(set.title.as_str(), "120+ 정신력");
     assert_eq!(pob.skill_set_start_level(set), None);
     assert_eq!(pob.next_milestone_level(30, &[], &[true, true]), None);
 }
@@ -1638,7 +1640,7 @@ fn poe1_only_the_last_skill_set_is_checked_across_many_tree_stages() {
     pob.specs.resize(99, pob.specs[0].clone());
     for (index, spec) in pob.specs.iter_mut().enumerate() {
         spec.start_level = Some(index as u32 + 1);
-        spec.title = format!("Tree {{{index}}}");
+        spec.title = format!("Tree {{{index}}}").into();
     }
     pob.skill_sets.resize(128, pob.skill_sets[0].clone());
     let trees = [false; 99];
@@ -1663,6 +1665,16 @@ fn poe1_skill_sets_pair_with_trees_like_pob_loadouts() {
         ("", "Default", Some(12)),
         ("Tree {2}", "Links {2}", Some(12)),
         ("Tree {2,3}", "Links {3}", Some(12)),
+        ("Tree {2,}", "Links {3,}", None),
+        ("Tree {,2}", "Links {,3}", None),
+        ("Tree {2,,3}", "Links {4,,5}", None),
+        ("Tree {}", "Tree {}", Some(12)),
+        ("Tree {}", "Links {}", None),
+        ("Tree {,}", "Tree {,}", None),
+        ("Tree {a,}", "Links {a}", Some(12)),
+        ("Tree {a}", "Links {,a}", Some(12)),
+        ("Tree {a,,b}", "Links {b}", Some(12)),
+        ("Tree {2,2,3}", "Links {3,4}", Some(12)),
         ("Tree {2}", "Links {4}", None),
         ("Tree {2}", "Tree", None),
         ("Tree {a b}", "Tree {a b}", Some(12)),

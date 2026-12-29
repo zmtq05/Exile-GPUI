@@ -467,7 +467,7 @@ fn gem_cut_labels_support_search_by_the_parent_even_when_filtered_out() {
     first.gems[0].enabled = false;
     let set = SkillSet {
         id: 1,
-        title: String::new(),
+        title: Default::default(),
         groups: vec![first, cut_group("  ", &[&spirit, &support])],
     };
     let acquired = [skill, spirit];
@@ -502,7 +502,7 @@ fn gem_cut_labels_keep_custom_titles_and_do_not_call_a_support_the_parent() {
     unnamed.gems[0].name_spec = "Sample Skill".into();
     let set = SkillSet {
         id: 1,
-        title: String::new(),
+        title: Default::default(),
         groups: vec![
             unnamed,
             cut_group(" 보스용 ", &[&skill, &support]),
@@ -536,7 +536,7 @@ fn gem_cut_labels_skip_blank_parent_names_before_using_the_fallback() {
     fallback.gems[0].name_spec = "Sample Skill".into();
     let set = SkillSet {
         id: 1,
-        title: String::new(),
+        title: Default::default(),
         groups: vec![later, unnamed, fallback],
     };
     let cut = gem_cut::for_set(&set, GemKind::Support, &pack, &[], None, true).unwrap();

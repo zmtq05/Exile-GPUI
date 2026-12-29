@@ -1,18 +1,23 @@
-# Paths are relative to crates/<crate>/src/ without the .rs suffix.
+# configs lists every file run by tools/check-formal-models.sh under the skill's spec/.
+# Rust paths are relative to crates/<crate>/src/ without the .rs suffix.
 
 [clipboard-transactions]
+configs = ["ClipboardTransactions.cfg", "ClipboardTransactionsFlow.cfg"]
 platform = ["clipboard/mod", "clipboard/snapshot", "clipboard/transaction", "clipboard/win32", "send"]
 app = ["paste", "app/slots", "ui/text_input"]
 
 [lab-and-notices]
+configs = ["LabAndNotices.cfg"]
 app = [
-    "app/lab_import", "app/coordinator/lab", "ui/lab", "ui/toast", "app/coordinator/menu/mod",
+    "app/lab_import", "app/coordinator/prices", "app/coordinator/lab", "ui/lab", "ui/toast",
+    "app/coordinator/menu/mod",
     "app/coordinator/menu/search", "app/pumps", "watch", "omni/search", "app/coordinator/attachment",
     "app/coordinator/settings_apply", "app/coordinator/tray", "session/guide",
 ]
-core = ["lab"]
+core = ["lab", "guide/sources"]
 
 [log-campaign-map]
+configs = ["LogCampaignMap.cfg"]
 platform = ["log_reader"]
 core = ["log/tail", "map_tracker", "timer", "log/parse"]
 app = [
@@ -23,6 +28,7 @@ app = [
 ]
 
 [overlay-pipeline]
+configs = ["OverlayPipeline.cfg", "OverlayPipelineFlow.cfg"]
 platform = ["window"]
 app = [
     "overlay", "app/coordinator/mod", "app/coordinator/panels", "app/coordinator/lifecycle",
@@ -32,6 +38,7 @@ app = [
 ]
 
 [slot-persistence]
+configs = ["SlotPersistence.cfg", "SlotPersistenceFlow.cfg"]
 app = [
     "slots", "session/mod", "session/edits", "app/startup", "app/mod", "save_queue",
     "app/coordinator/map_tracker", "app/coordinator/lifecycle", "session/follow",
@@ -39,6 +46,7 @@ app = [
 core = ["map_tracker", "state/store"]
 
 [startup-datapack]
+configs = ["StartupDatapack.cfg"]
 app = [
     "restart", "app/mod", "app/startup", "app/pack_startup", "pack_loader", "datapack_update",
     "app_update", "download", "dirs",
@@ -47,6 +55,7 @@ core = ["datapack/install", "app_release"]
 platform = ["process", "instance"]
 
 [verify-coordinator-lifecycle]
+configs = ["CoordinatorLifecycle.cfg"]
 app = [
     "app/coordinator/lifecycle", "app/coordinator/attachment", "app/pumps",
     "app/coordinator/calibration", "app/coordinator/menu/calibration", "app/coordinator/overlays",
@@ -56,6 +65,7 @@ app = [
 ]
 
 [verify-omni-menu-paste]
+configs = ["OmniMenuPaste.cfg", "OmniMenuPasteFlow.cfg"]
 app = [
     "app/mod", "omni/press", "omni/mod", "omni/search", "app/coordinator/menu/omni_input",
     "app/coordinator/menu/search", "app/coordinator/menu/calibration", "app/coordinator/menu/effects",
@@ -68,6 +78,7 @@ platform = ["hook/controls", "hook/keyboard", "hook/mouse"]
 core = ["input/scene"]
 
 [verify-settings-persistence]
+configs = ["SettingsPersistence.cfg", "SettingsPersistenceFlow.cfg"]
 app = [
     "ui/settings_window/persistence", "ui/settings_window/sections", "ui/settings_edit/datapack_row",
     "ui/settings_window/mod", "ui/settings_window/frame", "ui/settings_window/finder",
@@ -84,17 +95,19 @@ app = [
 core = ["settings/draft"]
 
 [verify-win32-hook-capture]
+configs = ["Win32HookCapture.cfg", "Win32HookCaptureFlow.cfg"]
 platform = [
     "hook/controls", "hook/thread", "hook/mouse", "hook/mode", "hook/foreground", "hook/keyboard",
     "hook/state", "hook/dispatch", "hook/wheel", "capture/wgc",
 ]
 app = [
-    "app/coordinator/panels", "ui/gem_links", "app/coordinator/menu/omni_input", "ui/map_info",
+    "capture_worker", "app/coordinator/panels", "ui/gem_links", "app/coordinator/menu/omni_input", "ui/map_info",
     "app/coordinator/menu/mod",
 ]
 core = ["input/machine", "input/scene"]
 
 [wheel-paste-acquire]
+configs = ["WheelPasteAcquire.cfg", "WheelPasteAcquireFlow.cfg"]
 core = ["search_strings", "input/scene", "acquire"]
 app = [
     "paste", "omni/paste", "omni/mod", "app/pumps", "app/coordinator/menu/search",

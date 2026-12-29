@@ -37,7 +37,12 @@ pub(crate) fn load_config(dir: &Path, game: Game) -> Result<Config, String> {
         Err(error) => return Err(crate::startup_messages::report_error(FAILED, error).into()),
     };
     match Config::from_json(&bytes, game) {
-        Ok(config) => Ok(config),
+        Ok(mut config) => {
+            for tab in config.tabs.values_mut() {
+                tab.gap = tab.gap.filter(|&gap| valid_gap(gap));
+            }
+            Ok(config)
+        }
         Err(parse) => {
             let bad = path.with_extension("json.bad");
             #[cfg(windows)]
@@ -92,6 +97,30 @@ pub(crate) fn pick_tab(
 mod tests {
     use super::*;
     use exile_core::state::store::save_atomic;
+
+    #[test]
+    fn invalid_gap_does_not_move_slots_or_reset_other_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        for gap in ["-1", "2147483647", "0", "4", "255", "256"] {
+            let json = format!(r#"{{"use_global":true,"tabs":{{"currency1":{{"gap":{gap}}}}}}}"#);
+            std::fs::write(dir.path().join(CONFIG), json).unwrap();
+            let config = load_config(dir.path(), Game::Poe2).unwrap();
+            assert!(config.use_global);
+            assert_eq!(
+                config.tab(Tab::Currency1).gap,
+                match gap {
+                    "0" => Some(0),
+                    "4" => Some(4),
+                    "255" => Some(MAX_GAP),
+                    _ => None,
+                }
+            );
+        }
+        for gap in ["NaN", "Infinity", "1e999", "1.25", "2147483648"] {
+            let json = format!(r#"{{"tabs":{{"currency1":{{"gap":{gap}}}}}}}"#);
+            assert!(Config::from_json(json.as_bytes(), Game::Poe2).is_err());
+        }
+    }
 
     #[test]
     fn partial_poe1_config_uses_poe1_profiles() {

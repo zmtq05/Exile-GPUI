@@ -66,7 +66,10 @@ fn every_set_with_the_gem_is_returned_in_document_order() {
         ],
     );
     for set in &sets {
-        assert_eq!(&*set.set_title, pob.skill_sets[set.set_index].title);
+        assert_eq!(
+            &*set.set_title,
+            pob.skill_sets[set.set_index].title.as_str()
+        );
     }
     assert_eq!(
         sets[0]
@@ -556,7 +559,7 @@ fn seeded_groups_keep_first_occurrence_enabled_gems_per_set() {
         let mut expected = [Vec::new(), Vec::new()];
         for (set_index, set) in pob.skill_sets.iter_mut().enumerate() {
             let mut seen = [false; 9];
-            set.title = format!("세트 {set_index} {}", "제목".repeat(256));
+            set.title = format!("세트 {set_index} {}", "제목".repeat(256)).into();
             set.groups.clear();
             for step in 0..64 {
                 let random = super::xorshift64(&mut rng);
@@ -583,7 +586,8 @@ fn seeded_groups_keep_first_occurrence_enabled_gems_per_set() {
         for (set, expected) in sets.iter().zip(&expected) {
             let context = format!("seed={seed:#x} set={}", set.set_index);
             assert_eq!(
-                &*set.set_title, pob.skill_sets[set.set_index].title,
+                &*set.set_title,
+                pob.skill_sets[set.set_index].title.as_str(),
                 "{context}"
             );
             assert_eq!(

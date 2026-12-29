@@ -79,7 +79,7 @@ fn guide_dir_wins_and_ignores_user_copy() {
     temp.put("custom/act-1.toml", "");
     temp.put("user/act-1.toml", "");
     temp.put("pack/guide/act-1.toml", "");
-    let files = resolve_all(&temp.dirs(true));
+    let files = resolve_all(&temp.dirs(true)).unwrap();
     assert_eq!(files.len(), 1);
     assert_eq!(files[0].name, "act-1.toml");
     assert_eq!(files[0].origin, Origin::GuideDir);
@@ -91,7 +91,7 @@ fn guide_dir_missing_file_not_filled_from_pack() {
     let temp = Temp::new("exclusive-missing");
     temp.put("user/act-2.toml", "");
     temp.put("pack/guide/act-2.toml", "");
-    assert!(resolve_all(&temp.dirs(true)).is_empty());
+    assert!(resolve_all(&temp.dirs(true)).unwrap().is_empty());
 }
 
 #[test]
@@ -100,6 +100,7 @@ fn user_copy_before_pack() {
     temp.put("user/act-1.toml", "");
     temp.put("pack/guide/act-1.toml", "");
     let file = resolve_all(&temp.dirs(false))
+        .unwrap()
         .into_iter()
         .find(|file| file.name == "act-1.toml")
         .unwrap();
@@ -114,7 +115,7 @@ fn pack_when_unset() {
         temp.put(&format!("pack/guide/act-{n}.toml"), "");
     }
     std::fs::create_dir(temp.0.path().join("pack/guide/act-12.toml")).unwrap();
-    let files = resolve_all(&temp.dirs(false));
+    let files = resolve_all(&temp.dirs(false)).unwrap();
     assert_eq!(
         files.iter().map(|f| f.name.clone()).collect::<Vec<_>>(),
         (1..=10)
@@ -134,7 +135,7 @@ fn extra_acts_use_numeric_order_and_user_overrides() {
     temp.put("user/act-11.toml", "");
     temp.put("user/act-15.toml", "");
     temp.put("user/act-015.toml", "");
-    let files = resolve_all(&temp.dirs(false));
+    let files = resolve_all(&temp.dirs(false)).unwrap();
     assert_eq!(
         files
             .iter()
@@ -156,16 +157,18 @@ fn resolve_follows_creation() {
     temp.put("pack/guide/act-1.toml", "");
     assert_eq!(
         resolve_all(&temp.dirs(false))
+            .unwrap()
             .into_iter()
             .find(|file| file.name == "act-1.toml")
             .unwrap()
             .origin,
         Origin::Pack
     );
-    assert!(resolve_all(&temp.dirs(true)).is_empty());
+    assert!(resolve_all(&temp.dirs(true)).unwrap().is_empty());
     temp.put("custom/act-1.toml", "");
     assert_eq!(
         resolve_all(&temp.dirs(true))
+            .unwrap()
             .into_iter()
             .find(|file| file.name == "act-1.toml")
             .unwrap()
@@ -180,6 +183,7 @@ fn copy_then_resolve_switches_to_user_copy() {
     temp.put("pack/guide/act-3.toml", "abc");
     assert_eq!(
         resolve_all(&temp.dirs(false))
+            .unwrap()
             .into_iter()
             .find(|file| file.name == "act-3.toml")
             .unwrap()
@@ -193,6 +197,7 @@ fn copy_then_resolve_switches_to_user_copy() {
     );
     assert_eq!(
         resolve_all(&temp.dirs(false))
+            .unwrap()
             .into_iter()
             .find(|file| file.name == "act-3.toml")
             .unwrap()
@@ -215,6 +220,7 @@ fn reset_then_resolve_switches_back_to_pack() {
     assert!(temp.reset(3).unwrap());
     assert_eq!(
         resolve_all(&temp.dirs(false))
+            .unwrap()
             .into_iter()
             .find(|file| file.name == "act-3.toml")
             .unwrap()
@@ -753,13 +759,13 @@ mod transfer {
         let dirs = temp.dirs(false);
         temp.put("user/ACT-01.TOML", "");
         temp.put("user/ACT-0.TOML", "");
-        assert!(resolve_all(&dirs).is_empty());
+        assert!(resolve_all(&dirs).unwrap().is_empty());
 
         let original = valid(1);
         let edited = original.replace("head for the exit", "출구로 이동");
         temp.put("pack/guide/act-1.toml", &original);
         temp.put("user/aCt-1.ToMl", &edited);
-        let files = resolve_all(&dirs);
+        let files = resolve_all(&dirs).unwrap();
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].origin, Origin::UserCopy);
         assert_eq!(files[0].path, dirs.user_dir.join("aCt-1.ToMl"));
@@ -768,6 +774,55 @@ mod transfer {
         let step = &guide.files[0].sections[0].pages[0].steps[0];
         assert!(step.text.contains("출구로 이동"));
         assert!(export_text(&dirs).unwrap().contains("출구로 이동"));
+    }
+
+    #[test]
+    fn import_locks_before_checking_existing_act_conflicts() {
+        let temp = Temp::new("import-lock");
+        temp.put("user/act-1.toml", &valid(2));
+        let lock = temp.copies_file().with_added_extension("lock");
+        fs::create_dir(&lock).unwrap();
+        let result = import(&temp, false, &valid(1));
+        assert!(matches!(result, Err(ImportError::Io(_))), "{result:?}");
+
+        fs::remove_dir(lock).unwrap();
+        assert!(matches!(
+            import(&temp, false, &valid(1)),
+            Err(ImportError::FileConflict(_))
+        ));
+        assert!(!temp.2.join("backup").exists());
+    }
+
+    #[test]
+    fn load_distinguishes_missing_and_unreadable_user_directories() {
+        let temp = Temp::new("load-overrides");
+        temp.put("pack/guide/act-1.toml", &valid(1));
+        let overrides = temp.0.path().join("overrides");
+        let dirs = SourceDirs {
+            user_dir: &overrides,
+            ..temp.dirs(false)
+        };
+        assert_eq!(load_guide(&dirs, &pack()).unwrap().0.files.len(), 1);
+
+        temp.put("overrides", "");
+        let errors = load_guide(&dirs, &pack()).unwrap_err();
+        assert_eq!(errors[0].kind, DiagnosticKind::ReadBlocked);
+        assert_eq!(errors[0].file, overrides);
+        let reason = fs::read_dir(&overrides).unwrap_err().to_string();
+        assert!(errors[0].message.contains(&reason), "{errors:?}");
+    }
+
+    #[test]
+    fn import_refuses_to_write_when_the_pack_directory_cannot_be_read() {
+        let temp = Temp::new("import-unreadable-pack");
+        fs::remove_dir(temp.3.join("guide")).unwrap();
+        temp.put("pack/guide", "");
+        let error = import(&temp, false, &valid(1)).unwrap_err();
+        assert!(matches!(error, ImportError::Io(_)), "{error:?}");
+        let reason = fs::read_dir(temp.3.join("guide")).unwrap_err().to_string();
+        assert!(error.to_string().contains(&reason), "{error}");
+        assert!(!temp.2.join("act-1.toml").exists());
+        assert!(!temp.copies_file().exists());
     }
 
     #[test]

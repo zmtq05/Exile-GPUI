@@ -149,16 +149,20 @@ DeliverSaveDone ==
     /\ scenario # "Csv" /\ phase \in {"Live", "Joined"} /\ Len(queue.acks) > 0
     /\ LET done == Head(queue.acks)
            currentWrite == HasSlot /\ Accepts(done.op) /\ done.op.kind = "Write"
+           nextSlot == [slot EXCEPT !.dirty = @ \/ (currentWrite /\ ~done.ok),
+                        !.retry = IF currentWrite
+                                  THEN IF done.ok THEN "None" ELSE "Waiting"
+                                  ELSE @]
+           nextFailed == IF currentWrite
+                         THEN IF done.ok THEN Empty ELSE done.op
+                         ELSE queue.failed
        IN /\ queue' = [queue EXCEPT !.acks = Tail(@),
-           !.failed = IF currentWrite
-                      THEN IF done.ok THEN Empty ELSE done.op
-                      ELSE @,
-           !.badAck = @ \/ (Accepts(done.op) /\
-                        (done.op.gen # queue.latest.gen \/ done.op.epoch # slot.epoch))]
-          /\ slot' = [slot EXCEPT !.dirty = @ \/ (currentWrite /\ ~done.ok),
-                       !.retry = IF currentWrite
-                                 THEN IF done.ok THEN "None" ELSE "Waiting"
-                                 ELSE @]
+           !.failed = nextFailed,
+           !.badAck = @ \/ (done.op.kind = "Write" /\
+                        (~HasSlot \/ done.op.gen # queue.latest.gen \/ done.op.epoch # slot.epoch) /\
+                        (nextSlot.dirty # slot.dirty \/ nextSlot.retry # slot.retry \/
+                         nextFailed # queue.failed))]
+          /\ slot' = nextSlot
     /\ UNCHANGED <<scenario, csv, phase>>
 
 \* CSV models one append path independently of the slot JSON path.

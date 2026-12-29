@@ -118,12 +118,13 @@ impl Session {
         for (slot, build) in plans {
             let runtime = self.bank.slot_mut(slot).expect("validated slot");
             let view = visible_steps(&guide, &runtime.state.conditions, build.as_ref());
-            runtime.dirty |= RuntimeSlot::relocate_progress(
+            let moved = RuntimeSlot::relocate_progress(
                 &mut runtime.state.progress,
                 &mut runtime.follow_saved_area,
                 &view,
                 &mut notices,
             );
+            runtime.dirty |= runtime.writable && moved;
             runtime.build = build;
         }
         self.replace_guide(guide);
@@ -461,11 +462,13 @@ impl Session {
                 }
                 let tracked_elsewhere = self.bank.tracking(character).next().is_some();
                 if self.active_state().character_name.is_empty() && !tracked_elsewhere {
-                    self.confirm_login();
-                    let runtime = self.bank.current_mut();
-                    runtime.state.character_name.clone_from(character);
-                    // A new character must not inherit the previous one's league.
-                    runtime.state.last_league = None;
+                    if self.bank.current().writable {
+                        self.confirm_login();
+                        let runtime = self.bank.current_mut();
+                        runtime.state.character_name.clone_from(character);
+                        // A new character must not inherit the previous one's league.
+                        runtime.state.last_league = None;
+                    }
                 } else if self.active_state().character_name != *character {
                     if self.other_characters.insert(character.clone()) {
                         self.notices.push(UiNotice::new(
@@ -481,11 +484,14 @@ impl Session {
                 }
                 self.selection_level = self.awaiting_slot_selection().then_some(*level);
                 let runtime = self.bank.current_mut();
+                // 읽기 전용 슬롯도 검색과 경험치 안내에는 현재 레벨을 쓴다.
                 runtime.state.last_level = Some(*level);
-                if let Some(league) = &self.log_league {
-                    runtime.state.last_league = Some(league.clone());
+                if runtime.writable {
+                    if let Some(league) = &self.log_league {
+                        runtime.state.last_league = Some(league.clone());
+                    }
+                    runtime.dirty = true;
                 }
-                runtime.dirty = true;
                 if let Some(notice) = pob_level_up(runtime, &self.pack, *level) {
                     self.notices.push(notice);
                 }
@@ -536,7 +542,8 @@ impl Session {
         let acquired = &mut runtime.state.acquired;
         let claimed_rewards = &mut runtime.state.claimed_rewards;
         let previous_len = acquired.len();
-        if destination > start
+        if runtime.writable
+            && destination > start
             && let Some(build) = &runtime.build
         {
             for line in view[start..destination]
@@ -977,7 +984,7 @@ impl Session {
     pub(super) fn apply_change(&mut self, change: ProgressChange) -> bool {
         let moved = change.max_changed || change.display_changed;
         let runtime = self.bank.current_mut();
-        runtime.dirty |= moved;
+        runtime.dirty |= runtime.writable && moved;
         runtime.follow_saved_area &= !moved;
         let (key, text) = match change.notice {
             None => return moved,

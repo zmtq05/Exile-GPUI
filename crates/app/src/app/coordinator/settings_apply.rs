@@ -89,7 +89,7 @@ impl Coordinator {
         let game = self.app_state.game;
         let league = self.settings.prices.league(game);
         if previous.prices.league(game) != league {
-            self.prices.requests.cancel_other_leagues(league);
+            self.prices.cancel_other_leagues(league);
         }
         self.apply_rune_ninja(cx, &previous);
         self.apply_stash_ninja(cx, &previous).await;

@@ -6,14 +6,14 @@
 //! 막 파일 하나로 보므로 막 파일 하나를 그대로 복사해도 가져올 수 있다.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeSet,
     fmt, fs,
     io::{self, Write},
     path::{Path, PathBuf},
 };
 
-use super::sources::{SourceDirs, lock_copies, resolve_all, watch_dirs};
-use super::view::{act_file_entries, act_number};
+use super::sources::{SourceDirs, lock_copies, resolve_all};
+use super::view::act_number;
 use super::{Guide, GuideFile, check, parse_file};
 use crate::datapack::DataPack;
 use crate::state::{guide_copies::GuideCopies, store::update_atomic};
@@ -78,31 +78,19 @@ pub enum ExportError {
 
 /// 지금 읽히는 막 파일을 막 순서로 이어 붙인다.
 pub fn export_text(dirs: &SourceDirs<'_>) -> Result<String, ExportError> {
-    let mut files = BTreeMap::new();
-    // 사용자 사본을 먼저 찾는다. 읽지 못한 사본 대신 팩 원본을 내보내면 안 된다.
-    for dir in watch_dirs(dirs) {
-        let entries = match fs::read_dir(dir) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(ExportError::Read(error)),
-        };
-        for entry in act_file_entries(entries) {
-            let (act, path) = entry.map_err(ExportError::Read)?;
-            files.entry(act).or_insert(path);
-        }
-    }
+    let files = resolve_all(dirs).map_err(|error| ExportError::Read(error.source))?;
     if files.is_empty() {
         return Err(ExportError::NoGuide);
     }
     let mut text = String::new();
     let mut acts = BTreeSet::new();
-    for (number, path) in files {
-        let body = fs::read_to_string(&path).map_err(ExportError::Read)?;
+    for file in files {
+        let body = fs::read_to_string(&file.path).map_err(ExportError::Read)?;
         let body = format!("{}\n", body.trim_start_matches('\u{feff}').trim_end());
         let count = body.split_inclusive('\n').count();
         // 앱은 파일 이름이 아니라 `meta.act`로 막을 정하므로 제목도 그 번호를 쓴다.
-        let act = parse_file(&path, &body)
-            .map_err(|_| ExportError::InvalidFile(format!("act-{number}.toml")))?
+        let act = parse_file(&file.path, &body)
+            .map_err(|_| ExportError::InvalidFile(file.name))?
             .meta
             .act;
         if !acts.insert(act) {
@@ -162,8 +150,11 @@ pub fn import_text(
         return Err(ImportError::NoGuide);
     }
 
+    let io = |error: io::Error| ImportError::Io(error.to_string());
+    let _lock = lock_copies(copies_file).map_err(io)?;
     // 앱은 파일 이름이 아니라 `meta.act`로 막을 정하므로 같은 막이 든 파일을 바꾼다.
     let existing: Vec<_> = resolve_all(dirs)
+        .map_err(|error| ImportError::Io(error.to_string()))?
         .into_iter()
         .map(|resolved| {
             let read = super::read_guide_files(std::slice::from_ref(&resolved.path));
@@ -216,8 +207,6 @@ pub fn import_text(
 
     imported.sort_by_key(|(file, _, _)| file.meta.act);
     let acts: Vec<u8> = imported.iter().map(|(file, _, _)| file.meta.act).collect();
-    let io = |error: io::Error| ImportError::Io(error.to_string());
-    let _lock = lock_copies(copies_file).map_err(io)?;
     fs::create_dir_all(target_dir).map_err(io)?;
     let mut backups = Vec::new();
     for (_, _, name) in &imported {

@@ -107,6 +107,33 @@ fn login_connection_requires_the_login_server_as_the_target() {
 }
 
 #[test]
+fn web_root_accepts_only_patch_versions() {
+    for patch in ["3.29", "3.25.3", "3.25.3b", "0.4.2.1", "1.0.0.3.3"] {
+        assert_eq!(
+            parse_line(&WEB.replace("3.29.3.3", patch)),
+            Some(LogEvent::WebRoot {
+                patch: patch.into()
+            })
+        );
+    }
+    for invalid in [
+        "host/patch/private",
+        "host/patch/3.25.3?key=secret",
+        "host/patch/3.25.3#private",
+        "user:secret@host/patch/3.25.3",
+        "host/dispatch/3.25.3",
+        "host/patch/3",
+        "host/patch/3..2",
+        "host/patch/3.4294967296",
+        "host/patch/3.25.3beta",
+        "host/patch/3.25.3/private",
+    ] {
+        let line = format!("[INFO Client 1] Web root: https://{invalid}");
+        assert_eq!(parse_line(&line), None, "{invalid}");
+    }
+}
+
+#[test]
 fn web_root_preserves_poe2_patch_version() {
     let line = "[INFO Client 1] Web root: https://example.invalid/production/patch/1.0.0.3.3/";
     assert_eq!(

@@ -139,7 +139,8 @@ impl Session {
 
     fn mark_campaign_dirty(&mut self) {
         self.campaign_since_save = Duration::ZERO;
-        self.bank.current_mut().dirty = true;
+        let runtime = self.bank.current_mut();
+        runtime.dirty |= runtime.writable;
     }
 
     pub(crate) fn log_paused(&self) -> bool {
@@ -163,7 +164,7 @@ impl Session {
         foreground: bool,
         input_age: Option<Duration>,
     ) -> bool {
-        if self.log_paused || !self.campaign_timer_enabled() {
+        if self.log_paused || !self.campaign_timer_enabled() || !self.bank.current().writable {
             return false;
         }
         let elapsed = self.campaign_clock.sample(now, foreground, input_age);
@@ -185,7 +186,7 @@ impl Session {
     }
 
     pub(super) fn campaign_enter_area(&mut self, area: &AreaId) {
-        if !self.campaign_clock.running() {
+        if !self.campaign_clock.running() || !self.bank.current().writable {
             return;
         }
         let Some(entry) = self.pack.names.areas.get(area) else {

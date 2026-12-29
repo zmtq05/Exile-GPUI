@@ -10,7 +10,7 @@ use std::{
 
 use sha2::{Digest, Sha256};
 
-use super::view::{act_files_in, act_number};
+use super::view::{act_file_entries, act_files_in, act_number};
 use super::{Guide, check, read_guide_files};
 use crate::datapack::DataPack;
 use crate::game::Game;
@@ -40,22 +40,55 @@ pub struct SourceDirs<'a> {
     pub pack_dir: &'a Path,
 }
 
-/// 설정 폴더 또는 팩과 사용자 사본의 막 파일을 번호 순으로 찾는다.
-pub fn resolve_all(dirs: &SourceDirs<'_>) -> Vec<ResolvedFile> {
-    let files = |dir: &Path, origin| {
-        act_files_in(dir).into_iter().map(move |(act, path)| {
-            let name = format!("act-{act}.toml");
-            (act, ResolvedFile { name, path, origin })
-        })
+#[derive(Debug, thiserror::Error)]
+#[error("가이드 폴더를 읽을 수 없습니다. {source}")]
+pub struct ResolveError {
+    pub dir: PathBuf,
+    #[source]
+    pub source: io::Error,
+}
+
+/// 설정 폴더 또는 팩과 사용자 사본의 막 파일을 번호 순으로 찾는다. 없는 폴더와 탐색 중 사라진 파일은 건너뛴다.
+pub fn resolve_all(dirs: &SourceDirs<'_>) -> Result<Vec<ResolvedFile>, ResolveError> {
+    let mut files = BTreeMap::new();
+    let mut scan = |dir: &Path, origin| {
+        let blocked = |source| ResolveError {
+            dir: dir.to_owned(),
+            source,
+        };
+        let entries = match fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(blocked(error)),
+        };
+        collect_act_files(&mut files, origin, act_file_entries(entries)).map_err(blocked)
     };
     if let Some(dir) = dirs.guide_dir {
-        return files(dir, Origin::GuideDir).map(|(_, file)| file).collect();
+        scan(dir, Origin::GuideDir)?;
+    } else {
+        scan(dirs.user_dir, Origin::UserCopy)?;
+        scan(&dirs.pack_dir.join("guide"), Origin::Pack)?;
     }
-    files(&dirs.pack_dir.join("guide"), Origin::Pack)
-        .chain(files(dirs.user_dir, Origin::UserCopy))
-        .collect::<BTreeMap<_, _>>()
-        .into_values()
-        .collect()
+    Ok(files.into_values().collect())
+}
+
+fn collect_act_files(
+    files: &mut BTreeMap<u8, ResolvedFile>,
+    origin: Origin,
+    entries: impl IntoIterator<Item = io::Result<(u8, PathBuf)>>,
+) -> io::Result<()> {
+    for entry in entries {
+        let (act, path) = match entry {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        let name = format!("act-{act}.toml");
+        files
+            .entry(act)
+            .or_insert(ResolvedFile { name, path, origin });
+    }
+    Ok(())
 }
 
 /// 파일이 있는 막의 번호를 오름차순으로 찾는다.
@@ -76,7 +109,17 @@ pub fn load_guide(
     dirs: &SourceDirs<'_>,
     pack: &DataPack,
 ) -> Result<(Guide, Vec<Diagnostic>), Vec<Diagnostic>> {
-    let files = resolve_all(dirs);
+    let files = resolve_all(dirs).map_err(|error| {
+        vec![Diagnostic {
+            message: error.to_string(),
+            file: error.dir,
+            line: 1,
+            column: 1,
+            severity: Severity::Error,
+            kind: DiagnosticKind::ReadBlocked,
+            suggestions: Vec::new(),
+        }]
+    })?;
     if files.is_empty() && pack.meta.game == Game::Poe1 {
         return Err(vec![Diagnostic {
             file: PathBuf::new(),
@@ -366,6 +409,23 @@ pub fn keep_copy(act: u8, pack_dir: &Path, copies_file: &Path) -> Result<(), Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scan_skips_only_entries_that_disappeared() {
+        let mut files = BTreeMap::new();
+        let entries = [
+            Ok((1, "act-1.toml".into())),
+            Err(io::ErrorKind::NotFound.into()),
+            Ok((3, "act-3.toml".into())),
+        ];
+        collect_act_files(&mut files, Origin::UserCopy, entries).unwrap();
+        assert_eq!(files.keys().copied().collect::<Vec<_>>(), [1, 3]);
+
+        let denied = io::ErrorKind::PermissionDenied;
+        let error =
+            collect_act_files(&mut files, Origin::UserCopy, [Err(denied.into())]).unwrap_err();
+        assert_eq!(error.kind(), denied);
+    }
 
     #[test]
     fn reset_refuses_a_copy_edited_after_the_notice() {

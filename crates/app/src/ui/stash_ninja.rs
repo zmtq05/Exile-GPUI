@@ -1480,7 +1480,7 @@ fn bookmark_prices_keep_their_leading_digits_at_720p(app: &mut gpui::TestAppCont
                 _ => return Ok(Price::default()),
             };
             Ok(Price {
-                units: [chaos, 0., 0.],
+                units: [Some(chaos), None, None],
                 ..Default::default()
             })
         },
@@ -1631,7 +1631,7 @@ fn stationary_stash_window_updates_league_age(app: &mut gpui::TestAppContext) {
             "test-price".into(),
             Price {
                 name: String::new(),
-                units: [1.; 3],
+                units: [Some(1.); 3],
                 trend: vec![],
             },
         )]

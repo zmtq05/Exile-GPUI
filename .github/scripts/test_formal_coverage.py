@@ -11,6 +11,55 @@ class FormalCoverageTest(unittest.TestCase):
         repo_root = Path(__file__).resolve().parents[2]
         self.assertEqual(validate(repo_root), [])
 
+    def test_model_inventory_matches_runner_inputs(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            skill = root / ".agents/skills/demo"
+            spec = skill / "spec"
+            spec.mkdir(parents=True)
+            (root / "source").touch()
+            coverage = {"demo": ("source",)}
+            configs = {"demo": ("Demo.cfg", "DemoFlow.cfg")}
+            for path in ("SKILL.md", "spec/Demo.tla", "spec/Demo.cfg", "spec/DemoFlow.cfg"):
+                (skill / path).touch()
+            self.assertEqual(validate(root, coverage, configs), [])
+            self.assertIn("demo: list at least one .cfg in formal_coverage.toml",
+                          validate(root, coverage, {}))
+            self.assertIn("demo: duplicate config in formal_coverage.toml",
+                          validate(root, coverage, {"demo": configs["demo"] * 2}))
+            for path, message in (
+                ("SKILL.md", "missing SKILL.md"),
+                ("spec/Demo.tla", "expected one spec/*.tla"),
+                ("spec/Demo.cfg", "missing primary config Demo.cfg"),
+                ("spec/DemoFlow.cfg", "missing spec/DemoFlow.cfg"),
+            ):
+                with self.subTest(path=path):
+                    (skill / path).unlink()
+                    self.assertIn(message, "\n".join(validate(root, coverage, configs)))
+                    (skill / path).touch()
+            (spec / "Other.cfg").touch()
+            self.assertIn("demo: spec/Other.cfg is missing from formal_coverage.toml",
+                          validate(root, coverage, configs))
+            (spec / "Other.tla").touch()
+            self.assertIn("demo: expected one spec/*.tla, found 2", validate(root, coverage, configs))
+
+    def test_orphan_config_is_not_skipped(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            spec = root / ".agents/skills/orphan/spec"
+            spec.mkdir(parents=True)
+            (spec / "Flow.cfg").touch()
+            self.assertIn("orphan", "\n".join(validate(root, {}, {})))
+
+    def test_worker_and_reload_sources_select_their_models(self):
+        for source, skill in (
+            ("crates/app/src/capture_worker.rs", "verify-win32-hook-capture"),
+            ("crates/app/src/app/coordinator/prices.rs", "lab-and-notices"),
+            ("crates/core/src/guide/sources.rs", "lab-and-notices"),
+        ):
+            with self.subTest(source=source):
+                self.assertIn((skill, [source]), find_drift([source]))
+
     def test_validate_catches_unregistered_skill_and_missing_file(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

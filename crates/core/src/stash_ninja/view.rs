@@ -478,11 +478,11 @@ fn bookmark_panel(
     for (name, &count) in b.items {
         // 시세 없는 줄은 "–"로 적고 합계에서 뺀다.
         let price = if let Some(price) = ninja_id(name).and_then(|id| prices(id).ok())
-            && price.has_value(unit)
+            && let Some(quote) = price.value(unit)
         {
             let value = match unit {
-                Unit::Trend => price.trend_last(),
-                Unit::Chaos | Unit::Exalted | Unit::Divine => f64::from(count) * price.value(unit),
+                Unit::Trend => quote,
+                Unit::Chaos | Unit::Exalted | Unit::Divine => f64::from(count) * quote,
             };
             values.push(value);
             format!("{} ", text(value))
@@ -575,14 +575,13 @@ fn detail(
         .filter(|&unit| unit != Unit::Exalted || exalt)
         .collect();
     // 너무 작아 읽을 값이 없는 단위 줄은 뺀다. 모두 작으면 카오스 줄만 둔다.
-    if values.iter().any(|&u| price.value(u) >= SMALLEST_PRICE) {
-        values.retain(|&u| price.value(u) >= SMALLEST_PRICE);
-    } else {
-        values.truncate(1);
+    values.retain(|&u| price.value(u).is_some_and(|v| v >= SMALLEST_PRICE));
+    if values.is_empty() {
+        values.push(Unit::Chaos);
     }
     let values = values
         .into_iter()
-        .map(|unit| (unit, format!("{} ", price_text(price.value(unit)))))
+        .map(|unit| (unit, format!("{} ", badge_text(price, unit))))
         .collect();
     let trend = if s.history {
         price.trend.clone()

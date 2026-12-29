@@ -23,7 +23,7 @@ fn index_of(open: &OpenTab, name: &str) -> usize {
 fn price(chaos: f64, exalt: f64, divine: f64, trend: &[Option<f64>]) -> Price {
     Price {
         name: String::new(),
-        units: [chaos, exalt, divine],
+        units: [chaos, exalt, divine].map(Some),
         trend: trend.to_vec(),
     }
 }
@@ -64,7 +64,7 @@ fn breach_prices(id: &str) -> Result<Price, NoPrice> {
     Ok(match id {
         "breachstone" => price(40., 4., 2., &[Some(1.), None, Some(-2.), Some(5.)]),
         "breach-splinter" => price(0.5, 0.05, 0.001, &[]),
-        _ => Price::default(),
+        _ => price(0., 0., 0., &[]),
     })
 }
 
@@ -88,7 +88,7 @@ fn collect_group_fails_whole_group_on_any_error_or_empty_kind() {
         )
     };
     let merged = collect(Ok(ok), Ok(ok)).unwrap();
-    assert_eq!(merged["a"].units[1], 2.);
+    assert_eq!(merged["a"].units[1], Some(2.));
     assert_eq!(
         collect(Ok(ok), Err("timeout")),
         Err("Verisium: timeout".into())
@@ -245,7 +245,7 @@ fn sub_tab_buttons_always_show_and_only_the_open_tab_is_active() {
     let s = StashNinjaSettings::default();
     let frame = frame(Scene {
         mode: Mode::Prices(Some(0)),
-        prices: &|_| Ok(Price::default()),
+        prices: &|_| Ok(price(0., 0., 0., &[])),
         ..scene(&open, &profiles, &s)
     });
     assert!(frame.badges.is_empty());
@@ -765,7 +765,7 @@ fn zero_exalted_quote_counts_as_one_in_badges_and_totals() {
         GroupId::Currency,
     )
     .unwrap();
-    assert_eq!(prices["exalted"].units, [2., 1., 0.01]);
+    assert_eq!(prices["exalted"].units, [2., 1., 0.01].map(Some));
     let (_, open) = open(Tab::Currency1);
     let profiles = [Profile::new(None, None, Some(Unit::Exalted)); 5];
     let items = marks(&[("exalted orb", 3), ("chaos orb", 1)]);
@@ -782,6 +782,36 @@ fn zero_exalted_quote_counts_as_one_in_badges_and_totals() {
     let panel = f.bookmarks.unwrap();
     assert_eq!(panel.rows[1].price.trim(), "3");
     assert_eq!(panel.total.unwrap().trim(), "3.5");
+}
+
+#[test]
+fn bookmark_rows_and_total_use_unrounded_quotes() {
+    let (_, open) = open(Tab::Breach);
+    let profiles = [Profile::new(None, None, Some(Unit::Chaos)); 5];
+    let items = marks(&[("breach splinter", 5_000), ("breachstone", 100)]);
+    let f = frame(Scene {
+        prices: &|id| match id {
+            "breach-splinter" => Ok(price(0.0014, 0., 0., &[])),
+            "breachstone" => Ok(price(12.34, 0., 0., &[])),
+            _ => Err(NoPrice::NotListed),
+        },
+        bookmarks: Some(Bookmarks {
+            set: 0,
+            items: &items,
+        }),
+        hover: Some(index_of(&open, "breachstone")),
+        ..scene(&open, &profiles, &StashNinjaSettings::default())
+    });
+    let panel = f.bookmarks.unwrap();
+    assert_eq!(
+        [
+            panel.rows[0].price.trim(),
+            panel.rows[1].price.trim(),
+            panel.total.unwrap().trim(),
+        ],
+        ["7", "1234", "1241"]
+    );
+    assert_eq!(f.detail.unwrap().values[0].1.trim(), "12.3");
 }
 
 #[test]

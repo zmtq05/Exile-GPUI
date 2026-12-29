@@ -148,13 +148,13 @@ impl Session {
             &view,
             &mut notices,
         );
-        runtime.dirty = true;
+        runtime.dirty |= runtime.writable;
     }
 
     pub(super) fn follow_area(&mut self, area: &AreaId, now: u32) {
         let hides_guide = self.area_hides_guide();
         let runtime = self.bank.current_mut();
-        if runtime.state.area_hides_guide != hides_guide {
+        if runtime.writable && runtime.state.area_hides_guide != hides_guide {
             runtime.state.area_hides_guide = hides_guide;
             runtime.dirty = true;
         }
@@ -173,7 +173,7 @@ impl Session {
             Some(last) => last.0.clone_from(&area.0),
             None => runtime.state.progress.last_area = Some(area.clone()),
         }
-        runtime.dirty = true;
+        runtime.dirty |= runtime.writable;
     }
 
     pub(crate) fn tracking_conflict(&self, slot: u8, name: &str) -> Option<UiNotice> {

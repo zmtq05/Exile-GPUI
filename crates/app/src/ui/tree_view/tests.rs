@@ -30,7 +30,7 @@ use crate::{
 
 fn spec(nodes: &[u32]) -> TreeSpec {
     TreeSpec {
-        title: String::new(),
+        title: Default::default(),
         tree_version: "3_29".into(),
         nodes: nodes.iter().copied().collect(),
         mastery_effects: Default::default(),
@@ -108,7 +108,7 @@ pub(super) fn session_for(case: &str) -> Session {
                 let mut stage = spec(&[1]);
                 stage.title = "Stage".into();
                 if case == "header-warnings" {
-                    stage.title = "아주 긴 합성 트리 단계 이름 ".repeat(8);
+                    stage.title = "아주 긴 합성 트리 단계 이름 ".repeat(8).into();
                     stage.tree_version = "3_28".into();
                     stage.nodes.insert(99);
                 }

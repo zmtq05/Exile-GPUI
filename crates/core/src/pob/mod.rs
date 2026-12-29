@@ -32,10 +32,44 @@ pub struct Pob {
     pub warnings: Vec<PobWarning>,
 }
 
+/// Keep the displayed title and its PoB loadout IDs in sync when a title is replaced.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+pub struct LoadoutTitle {
+    text: String,
+    ids: Option<BTreeSet<Box<str>>>,
+}
+
+impl LoadoutTitle {
+    pub fn as_str(&self) -> &str {
+        &self.text
+    }
+}
+
+impl From<String> for LoadoutTitle {
+    fn from(text: String) -> Self {
+        let ids = milestones::parse_loadout_ids(&text);
+        Self { text, ids }
+    }
+}
+
+impl From<&str> for LoadoutTitle {
+    fn from(text: &str) -> Self {
+        Self::from(text.to_owned())
+    }
+}
+
+impl std::ops::Deref for LoadoutTitle {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        self.as_str()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillSet {
     pub id: u32,
-    pub title: String,
+    pub title: LoadoutTitle,
     pub groups: Vec<SkillGroup>,
 }
 
@@ -58,7 +92,7 @@ pub struct PobGem {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TreeSpec {
-    pub title: String,
+    pub title: LoadoutTitle,
     pub tree_version: String,
     pub nodes: BTreeSet<u32>,
     pub mastery_effects: BTreeMap<u32, u32>,

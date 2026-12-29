@@ -257,7 +257,7 @@ impl Document {
                 let index = self.skill_sets.len();
                 self.skill_sets.push(SkillSet {
                     id,
-                    title,
+                    title: title.into(),
                     groups: Vec::new(),
                 });
                 self.group_positions.push(Vec::new());
@@ -465,7 +465,7 @@ fn spec(element: &BytesStart<'_>) -> FieldResult<TreeSpec> {
         Ok(())
     })?;
     Ok(TreeSpec {
-        title,
+        title: title.into(),
         tree_version,
         nodes,
         mastery_effects,

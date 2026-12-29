@@ -6,7 +6,8 @@ vars == <<m, fg, live, fault>>
 Empty == [join |-> "idle", copy |-> "none", cap |-> "none",
           hold |-> "down", calibration |-> FALSE, fullCurrent |-> FALSE,
           menu |-> "none", origin |-> "none", hook |-> "idle", entered |-> FALSE,
-          esc |-> "closed", escFront |-> FALSE, searchGuard |-> FALSE]
+          esc |-> "closed", escFront |-> FALSE, searchGuard |-> FALSE,
+          holdAttempt |-> FALSE]
 Init == /\ m = Empty /\ fg = TRUE /\ live = TRUE /\ fault = "none"
 
 ClearJoin(r) == [r EXCEPT !.join = "idle", !.copy = "none", !.cap = "none",
@@ -229,7 +230,9 @@ CloseSearchHeader ==
        /\ Update(CloseMenu(m), NoFault(sameOpening /\ current, "opening"))
 
 \* A successful map open cancels wheel paste. The hold view skips the map while an item menu,
-\* search or map is open and during pending and active wheel searches (ready_hold_views). Explicit recall cancels the Omni join, queued game copy and first pending paste.
+\* gem links, search or map is open and during pending and active paste state (ready_hold_views).
+\* Gem links and paste state are outside this model; HoldViewKeepsOpenMenu covers modeled menus.
+\* Explicit recall cancels the Omni join, queued game copy and first pending paste.
 \* Origin "hold" covers the hold view and recall_hold. Both ignore outside clicks.
 RecallMap ==
     /\ ~FlowOnly /\ LiveGate
@@ -239,8 +242,11 @@ RecallMap ==
                       !.origin = IF held THEN "hold" ELSE "recall",
                       !.hook = IF held THEN "idle" ELSE "prepMap"])
 HoldMap ==
-    /\ ~FlowOnly /\ LiveGate /\ m.menu = "none"
-    /\ Set([CloseMenu(m) EXCEPT !.menu = "mapWaiting", !.origin = "hold"])
+    /\ ~FlowOnly /\ LiveGate
+    /\ IF m.menu = "none"
+          THEN Set([CloseMenu(m) EXCEPT !.menu = "mapWaiting", !.origin = "hold",
+                    !.holdAttempt = ~m.holdAttempt])
+          ELSE Set([m EXCEPT !.holdAttempt = ~m.holdAttempt])
 ReleaseHoldMap ==
     /\ ~FlowOnly /\ m.origin = "hold"
     /\ Set(CloseMenu(m))
@@ -306,6 +312,7 @@ Spec == Init /\ [][Next]_vars
 TypeOK ==
     /\ fg \in BOOLEAN /\ live \in BOOLEAN /\ m.entered \in BOOLEAN /\ m.calibration \in BOOLEAN
     /\ m.fullCurrent \in BOOLEAN /\ m.searchGuard \in BOOLEAN
+    /\ m.holdAttempt \in BOOLEAN
     /\ m.join \in {"idle", "immediate", "shortLong"}
     /\ m.copy \in {"none", "empty", "item", "map", "gem", "other"}
     /\ m.cap \in {"none", "fallback", "screen", "direct", "tree", "error"}
@@ -438,5 +445,7 @@ WidgetOpensWithoutItemMenu ==
 
 \* The map preview in the hold view does not replace a menu the user is reading.
 HoldViewKeepsOpenMenu ==
-    [][HoldMap => m.menu = "none"]_vars
+    [][(HoldMap /\ m.menu # "none") =>
+        /\ m'.menu = m.menu
+        /\ m'.holdAttempt # m.holdAttempt]_vars
 =============================================================================

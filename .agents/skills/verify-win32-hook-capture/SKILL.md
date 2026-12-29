@@ -7,12 +7,13 @@ description: "TLC for Win32 hook input, MenuWatch locking, Dispatcher and calibr
 
 ## Promises
 
-The spec has six independent parts (`part` in `Win32HookCapture.tla`). TLC explores the sum of their state spaces. Each behavioral check concerns one part. `TypeOK` checks variable types across all six.
+The spec has seven independent parts (`part` in `Win32HookCapture.tla`). TLC explores the sum of their state spaces. Each behavioral check concerns one part. `TypeOK` checks variable types across all seven.
 
 - **menu — `NoTornMenuWatchRect`, `OutsideClickClosesWatchedMenuOnly`:** `MenuWatch::outside` never accepts a `PhysicalRect` published for a different active ID. A held map publishes and moves its rect but never dismisses on outside clicks; a menu that prepared the watch always does. *Harm:* clicks inside a repositioned search menu dismiss it.
-- **key — `KeyDispositionExclusive`, `KeyDownPreservesHeldDisposition`, `KeyUpHandsOffOverlap`**. 슬롯과 누름 전달 기록이 일치해야 한다. 같은 출처의 반복 눌림은 기존 판정을 유지한다. 먼저 누른 키를 떼면 이미 게임에 넘긴 반대 출처에 슬롯을 넘기고 겹침 기록을 비운다. 반대 출처의 입력을 기록하는 전이가 누락되는 경우는 모델에 관측값이 없어 검사하지 못한다.
+- **key — `KeyDispositionExclusive`, `KeyRepeatPreservesHeldDisposition`, `KeyUpHandsOffOverlap`**. 슬롯과 누름 전달 기록이 일치해야 한다. 같은 출처의 반복 눌림은 기존 판정을 유지한다. 먼저 누른 키를 떼면 이미 게임에 넘긴 반대 출처에 슬롯을 넘기고 겹침 기록을 비운다. 반대 출처의 입력을 기록하는 전이가 누락되는 경우는 모델에 관측값이 없어 검사하지 못한다.
+- **stash**. 게임 전경에서 Ctrl만 누른 창고 휠은 Default·Wheel 모드에서 일반 휠보다 먼저 처리한다. `StashWheelRouting` checks the installed hook with stash enabled and matching tracked and physical Ctrl, then one blocking condition at a time. `StashDeltaAccounting` checks signed half and whole detents. A partial input is consumed without queuing an arrow. `StashRejectionKeepsOrClearsRemainder` checks that losing Ctrl clears the remainder while a held arrow or full queue preserves it. Arrow reversal and replay are outside this bound.
 - **wgc — `NoWgcFrameAfterClosed`, `WgcUncheckedSelectionAborts`:** a closed flag sampled by the check after frame selection prevents return of a new or cached frame. A capture that exits selection without reaching the checked phase must discard the session and cache.
-- **wheel — `NoModifiedWheelConsumed`, `ModifiedWheelKeepsWheelMode`, `PlainWheelConsumedInWheelMode`, `PopupWheelPasses`, `WheelEventRequiresConsumption`, `WheelExitResetsMode`:** a modified wheel is never consumed. The mode check compares the current mode to the passed modified wheel's snapshot while that snapshot remains. A recorded plain-wheel verdict in hooked `Mode::Wheel` must be consumed unless the pointer is over a scrollable acquire popup or the front Anoints window (paged notes above it do not count in Wheel mode), which keep the wheel in both modes, and every dispatched wheel event requires a consumed verdict. A button ending Wheel or a loss of foreground resets Wheel to Default.
+- **wheel — `NoModifiedWheelConsumed`, `ModifiedWheelKeepsWheelMode`, `PlainWheelConsumedInWheelMode`, `PopupWheelPasses`, `WheelEventRequiresConsumption`, `WheelExitResetsMode`:** after the stash route is excluded, a modified wheel passes through. The mode check compares the current mode to the passed modified wheel's snapshot while that snapshot remains. A recorded plain-wheel verdict in hooked `Mode::Wheel` must be consumed unless the pointer is over a scrollable acquire popup or the front Anoints window (paged notes above it do not count in Wheel mode), which keep the wheel in both modes, and every dispatched wheel event requires a consumed verdict. A button ending Wheel or a loss of foreground resets Wheel to Default.
 - **wheel — `BusySceneUsesLastRead`:** while `set_scene` holds the write lock, the last scene that a mouse or keyboard callback read decides the wheel. The wheel neither falls through to the game nor uses a guess. *Harm:* a wheel over a paged note or an open gem-links window scrolls the game while a window moves.
 - **wheel — `FrontWindowPasses`, `NotePlainWheelTurnsPage`, `LinksPlainWheelStepsSets`, `LinksScrollInsidePasses`, `SceneOffPasses`, `SceneEventOnlyInDefault`, `SceneEventRequiresActiveSample`, `SceneOffReleasesHook`, `SceneOnKeepsHook`, `FailedInstallMeansNoHook`:** a gem-links or note event requires a true flag sample and a consumed verdict. A front window that keeps its wheel, a scrolling gem-links window under the pointer, a modifier, and a scene without sets or a paged note each let the wheel pass. A plain wheel over a paged note in front turns its page; elsewhere it steps the gem sets. After publication and `WM_SYNC_MENUS` processing, a foreground Default mode whose scene needs the mouse keeps the hook unless installation failed. A later sync or watchdog retry can restore it. `SceneOffReleasesHook`은 메뉴·창고 하위 탭 감시와 누른 트리 버튼이 없을 때만 적용한다.
 - **cal — `NoStaleCalibrationSwallow`, `CalibrationPressReachesOverlay`:** 보정의 새 Enter·Esc는 화면을 읽었고 빠른 메모가 받지 않을 때만 보정이 받는다. 메모 종료 단축키는 방향키도 우선한다. 모델의 cal_active는 이 조건을 포함한다.
@@ -58,7 +59,7 @@ java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -config Win32HookCaptureFlow
 
 ## Findings
 
-전체 설정에서 서로 다른 상태 23,975개, Wheel 모드를 제외한 흐름 설정에서 71개를 탐색했고 모든 규칙을 통과했다. `ReconcilePress`는 보정과 일반 키에 같은 규칙을 적용한다. 훅 공백 중 처음 관측한 누름은 게임에 맡긴다. `RtRelease(TRUE)`는 놓친 Omni 뗌을 복구할 때 `Release`만 보낸다.
+전체 설정에서 서로 다른 상태 24,123개, Wheel 모드를 제외한 흐름 설정에서 71개를 탐색했고 모든 규칙을 통과했다. `ReconcilePress`는 보정과 일반 키에 같은 규칙을 적용한다. 훅 공백 중 처음 관측한 누름은 게임에 맡긴다. `RtRelease(TRUE)`는 놓친 Omni 뗌을 복구할 때 `Release`만 보낸다.
 
 - **Omni ending loss fixed (2026-12-19).** `Completion` had no Omni kind, so with a full queue the Short/Release of a consumed Omni press was dropped and `omni_down` stayed set. A Long that could not be sent also suppressed its trailing Release. `Completion::OmniHold` and `Completion::OmniRelease` now retain them, and the trailing Release follows a retained Long.
 
@@ -75,7 +76,8 @@ java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -config Win32HookCaptureFlow
 - 훅 공백 중 처음 본 키를 빈 슬롯으로 남기거나, 보정 키를 뗀 뒤에도 슬롯을 게임 소유로 남기면 `CalibrationOwnerStable`이 위반된다.
 - 복구 시 이미 잡은 키를 게임에 넘기거나, 게임에도 전달한 단축키를 취소할 때 뗌을 차단하면 `KeyDispositionExclusive`가 위반된다.
 - 복구한 Omni 뗌을 버리면 `OmniEndNotLost`가 위반된다. 위 다섯 변형을 별도 사본에서 실행했고 각각 TLC 종료 코드 12를 확인했다.
-- `take_key`가 `is_fresh`를 확인하지 않으면 `KeyDownPreservesHeldDisposition`이, 큐가 가득 차 게임에 넘긴 키를 `Press::Blocked`로 남기면 `KeyDispositionExclusive`가 위반된다.
+- `KeyDown`은 누르기 전 슬롯이 차 있으면 `repeatPulse`를 뒤집는다. `take_key`의 `is_fresh` 검사를 생략한 경우를 재현하려고 모델 사본에서 판정 조건 `IF key_press = "up"`만 `IF TRUE`로 바꿨다. 전체 설정에서 두 번째 `KeyDown`이 `consume/hook`을 `observe/game`으로 바꿔 `KeyRepeatPreservesHeldDisposition`이 위반됐다(TLC 종료 코드 13).
+- 큐가 가득 차 게임에 넘긴 키를 `Press::Blocked`로 남기면 `KeyDispositionExclusive`가 위반된다.
 - `cancel_omni` resets the machine after Long (the code before `67b86cb2`) or leaves the deadline armed -> `OmniEndNotLost`.
 - `MenuWatch::activate` keeps the old rect when it gets `None` -> `NoTornMenuWatchRect`.
 - A busy scene lock passes the wheel (the rule before `Scene`), or `read_scene` never refreshes its cache -> `BusySceneUsesLastRead`. Checked with that invariant alone; with the full config `NotePlainWheelTurnsPage` or `PopupWheelPasses` fails first.

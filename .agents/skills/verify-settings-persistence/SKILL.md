@@ -16,7 +16,7 @@ description: "TLC for immediate settings saves, restart apply, search lists, clo
 | `DirtyCloseRequiresDiscard`, `ProtectedDraftCanShowCloseWarning` | Ordinary close must not queue a close for a restart-only change, invalid field text, an unsaved search edit, or a failed save. An eligible unarmed window with a protected draft must have a transition that arms the discard warning. |
 | `FileErrorAloneDoesNotWarn`, `ApplyInFlightDoesNotWarn` | Check the flags recorded by `WarnOnClose` for a file error alone or for saves that the store already owns. The checks do not inspect the warning state directly. |
 | `NoImplicitListDraftDiscard`, `ProtectedDraftCanShowCloseWarning` | In the full model, an Add-field draft must have a warning transition and must not queue an ordinary close. The flow model cannot reach an Add-field draft. |
-| `FreshSettingsWindowId`, `StaleCloseCannotRemoveCurrentWindow` | Successful opens allocate a fresh ID, and delivering a close with a mismatched ID preserves the current window. `StaleCloseKeepsCurrentWindow` checks the recorded flag. |
+| `FreshSettingsWindowId`, `StaleCloseCannotRemoveCurrentWindow` | Successful opens allocate a fresh ID, and delivering a close with a mismatched ID preserves the current window. `StaleCloseKeepsCurrentWindow` records a stale delivery and checks that the post-delivery window ID equals the ID it had before delivery. |
 | `NoLiveSaveEscapesQuitDrain`, `SettingsClosedForDrain` | Quit drain removes the settings window, starts the save of text still being typed, rejects late live changes, and cannot finish with a live, settings, or search write still pending. |
 | `ApplyCompletionDoesNotRestartDuringQuit`, `NoSubmissionAfterQuit` | An apply cannot enter restart after quit starts, and the store accepts no new settings or search save. `NoRestartDuringQuit` checks the recorded flag. |
 | `SearchCompletionPreservesOtherWindowDraft` | A finished search save leaves the open window's draft unchanged, whichever window sent it. |
@@ -63,7 +63,7 @@ TLC 2.19 (rev 5a47802), Temurin 25, one worker, fingerprint 0. Depth includes th
 
 | Run | Generated / distinct states | Depth | Exit |
 | --- | ---: | ---: | --- |
-| Full config | 673,067 / 52,815 | 19 | TLC 0 |
+| Full config | 908,774 / 72,412 | 20 | TLC 0 |
 | Flow config | 93 / 45 | 8 | TLC 0 |
 
 The recorded mutation runs used the full config with only the named rule. All model changes were made in scratch copies. TLC exits 12 for an invariant and 13 for an action property. 상태 수는 마지막 일곱 줄만 지금 모델의 기록이다. 목록 충돌에 대한 세 줄은 즉시 반영 설정 실패를 추가하기 전 기록이고, 그 이전 줄은 `ApplySavedExceptList`와 `UseFileList`를 넣기 전 모델의 기록이다.

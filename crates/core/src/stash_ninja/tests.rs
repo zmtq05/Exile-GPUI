@@ -278,7 +278,7 @@ fn panel_and_controller_geometry() {
 fn price(units: [f64; 3], trend: &[f64]) -> Price {
     Price {
         name: String::new(),
-        units,
+        units: units.map(Some),
         trend: trend.iter().copied().map(Some).collect(),
     }
 }
@@ -381,7 +381,8 @@ fn trend_without_samples_keeps_the_price_but_has_no_history() {
     ]}"#;
     let prices = parse_overview(json, Game::Poe1, GroupId::Fragments).unwrap();
     for id in ["a", "b", "c", "d"] {
-        assert_eq!(prices[id], price([2., 0., 0.], &[]));
+        assert_eq!(prices[id].units, [Some(2.), None, None]);
+        assert!(prices[id].trend.is_empty());
     }
 }
 
@@ -406,10 +407,10 @@ fn zero_exalted_quote_is_one_only_for_poe2() {
         });
         parse_overview(&json.to_string(), game, GroupId::Currency).unwrap()["exalted"].units
     };
-    assert_eq!(quote(Game::Poe2, "exalted", 0), [2., 1., 0.]);
-    assert_eq!(quote(Game::Poe2, "divine", 0), [0., 1., 0.]);
-    assert_eq!(quote(Game::Poe2, "exalted", 3), [6., 3., 0.]);
-    assert_eq!(quote(Game::Poe1, "exalted", 0), [0.; 3]);
+    assert_eq!(quote(Game::Poe2, "exalted", 0), [Some(2.), Some(1.), None]);
+    assert_eq!(quote(Game::Poe2, "divine", 0), [None, Some(1.), None]);
+    assert_eq!(quote(Game::Poe2, "exalted", 3), [Some(6.), Some(3.), None]);
+    assert_eq!(quote(Game::Poe1, "exalted", 0), [Some(0.), None, None]);
 }
 
 #[test]
@@ -420,7 +421,7 @@ fn missing_exalted_quote_is_restored_only_for_nonempty_poe2_currency() {
     let mut prices =
         view::collect_group(Game::Poe2, group, &[("Currency", Ok(body.into()))].into()).unwrap();
     let orb = prices.remove("exalted").expect("기준 화폐");
-    assert_eq!(orb.units, [2., 1., 0.01]);
+    assert_eq!(orb.units, [2., 1., 0.01].map(Some));
     assert_eq!(orb.name, "Exalted Orb");
     let mut cache = PriceCache::default();
     cache.store(group, "A", 10, prices.clone());
@@ -455,8 +456,8 @@ fn cached_zero_exalted_quote_uses_the_same_currency_group() {
             .unwrap()
             .units
     };
-    assert_eq!(quote(Game::Poe2), [2., 1., 0.01]);
-    assert_eq!(quote(Game::Poe1), [0.; 3]);
+    assert_eq!(quote(Game::Poe2), [2., 1., 0.01].map(Some));
+    assert_eq!(quote(Game::Poe1), [Some(0.); 3]);
 }
 
 #[test]
@@ -470,7 +471,7 @@ fn price_cache_refetches_after_61_minutes_league_change_or_failure() {
     assert!(cache.stale(GroupId::Runes, "B", 10_001));
     assert_eq!(
         cache.price(GroupId::Runes, "A", "x").unwrap().units,
-        [1., 2., 3.]
+        [1., 2., 3.].map(Some)
     );
     assert_eq!(
         cache.price(GroupId::Runes, "B", "x"),
@@ -480,7 +481,7 @@ fn price_cache_refetches_after_61_minutes_league_change_or_failure() {
     cache.failed(GroupId::Runes, "A", 20_000);
     assert_eq!(
         cache.price(GroupId::Runes, "A", "x").unwrap().units,
-        [1., 2., 3.]
+        [1., 2., 3.].map(Some)
     );
     assert!(!cache.stale(GroupId::Runes, "A", 20_000 + 11 * 60 - 1));
     assert!(cache.stale(GroupId::Runes, "A", 20_000 + 11 * 60));
@@ -493,7 +494,7 @@ fn price_cache_refetches_after_61_minutes_league_change_or_failure() {
     let cache = PriceCache::from_json(&serde_json::to_vec(&cache).unwrap(), Game::Poe2).unwrap();
     assert_eq!(
         cache.price(GroupId::Runes, "A", "x").unwrap().units,
-        [1., 2., 3.]
+        [1., 2., 3.].map(Some)
     );
     assert!(cache.stale(GroupId::Runes, "A", 30_001));
     assert!(!cache.stale(GroupId::Runes, "B", 30_000 + RETRY_SECS - 1));
@@ -549,7 +550,7 @@ fn empty_price_list_keeps_old_prices_and_retries_like_a_failure() {
     cache.store(GroupId::Runes, "A", 20_000, BTreeMap::new());
     assert_eq!(
         cache.price(GroupId::Runes, "A", "x").unwrap().units,
-        [1., 2., 3.]
+        [1., 2., 3.].map(Some)
     );
     assert!(!cache.stale(GroupId::Runes, "A", 20_000 + 11 * 60 - 1));
     assert!(cache.stale(GroupId::Runes, "A", 20_000 + 11 * 60));
@@ -581,7 +582,7 @@ fn hovering_an_item_hides_every_other_badge_and_the_buttons() {
     let price = |_: &str| {
         Ok(Price {
             name: String::new(),
-            units: [1., 0., 0.],
+            units: [Some(1.), None, None],
             trend: vec![],
         })
     };
@@ -769,7 +770,7 @@ fn poe1_overview_has_no_exalted_value() {
         "lines": [{"id": "jagged-fossil", "primaryValue": 4}]
     }"#;
     let prices = parse_overview(json, Game::Poe1, GroupId::Delve).unwrap();
-    assert_eq!(prices["jagged-fossil"].units, [4., 0., 0.02]);
+    assert_eq!(prices["jagged-fossil"].units, [Some(4.), None, Some(0.02)]);
 }
 
 #[test]

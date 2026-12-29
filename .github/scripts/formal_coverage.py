@@ -8,13 +8,16 @@ import tomllib
 
 
 with Path(__file__).with_suffix(".toml").open("rb") as source:
+    sections = tomllib.load(source)
+    CONFIGS = {skill: tuple(section.get("configs", ())) for skill, section in sections.items()}
     COVERAGE: dict[str, tuple[str, ...]] = {
         skill: tuple(
             f"crates/{crate}/src/{path}.rs"
-            for crate, paths in crates.items()
+            for crate, paths in section.items()
+            if crate != "configs"
             for path in paths
         )
-        for skill, crates in tomllib.load(source).items()
+        for skill, section in sections.items()
     }
 
 
@@ -23,12 +26,17 @@ def discover_formal_skills(repo_root: Path) -> set[str]:
     if not skills_dir.is_dir():
         return set()
     return {
-        tla.parent.parent.name
-        for tla in skills_dir.glob("*/spec/*.tla")
+        path.parent.parent.name
+        for pattern in ("*/spec/*.tla", "*/spec/*.cfg")
+        for path in skills_dir.glob(pattern)
     }
 
 
-def validate(repo_root: Path, coverage: dict[str, tuple[str, ...]] = COVERAGE) -> list[str]:
+def validate(
+    repo_root: Path,
+    coverage: dict[str, tuple[str, ...]] = COVERAGE,
+    configs: dict[str, tuple[str, ...]] = CONFIGS,
+) -> list[str]:
     errors: list[str] = []
     discovered = discover_formal_skills(repo_root)
     registered = set(coverage.keys())
@@ -38,12 +46,27 @@ def validate(repo_root: Path, coverage: dict[str, tuple[str, ...]] = COVERAGE) -
             f"formal skill '{missing}' has a TLA+ spec under .agents/skills/{missing}/spec/ "
             "but is missing from .github/scripts/formal_coverage.toml"
         )
-    for stale in sorted(registered - discovered):
-        errors.append(
-            f"COVERAGE lists '{stale}' but no .agents/skills/{stale}/spec/*.tla exists"
-        )
-
     for skill, files in sorted(coverage.items()):
+        root = repo_root / ".agents" / "skills" / skill
+        if not (root / "SKILL.md").is_file():
+            errors.append(f"{skill}: missing SKILL.md")
+        spec = root / "spec"
+        models = [path for path in spec.glob("*.tla") if path.is_file()]
+        actual = {path.name for path in spec.glob("*.cfg") if path.is_file()}
+        expected = set(configs.get(skill, ()))
+        if len(models) != 1:
+            errors.append(f"{skill}: expected one spec/*.tla, found {len(models)}")
+        elif models[0].with_suffix(".cfg").name not in actual:
+            errors.append(f"{skill}: missing primary config {models[0].stem}.cfg")
+        if not expected:
+            errors.append(f"{skill}: list at least one .cfg in formal_coverage.toml")
+        elif len(expected) != len(configs[skill]):
+            errors.append(f"{skill}: duplicate config in formal_coverage.toml")
+        for name in sorted(expected - actual):
+            errors.append(f"{skill}: missing spec/{name}")
+        for name in sorted(actual - expected):
+            errors.append(f"{skill}: spec/{name} is missing from formal_coverage.toml")
+
         if not files:
             errors.append(f"COVERAGE['{skill}'] must list at least one covered source file")
         seen: set[str] = set()
