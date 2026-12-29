@@ -9,7 +9,7 @@ use exile_core::{
     },
 };
 
-use super::mini_pack;
+use super::{first_act, mini_pack};
 
 #[test]
 fn duplicate_steps_are_a_copy_conflict_only_when_both_acts_are_user_copies() {
@@ -112,4 +112,22 @@ fn logout_shares_the_town_icon_and_directions_use_numbered_assets() {
     assert_eq!(Icon::Logout.pack_path(), "icons/town.png");
     assert_eq!(Icon::Town.pack_path(), Icon::Logout.pack_path());
     assert_eq!(Icon::Dir3.pack_path(), "icons/dir_3.png");
+}
+
+#[test]
+fn page_starts_follow_visible_steps_after_a_filter_change() {
+    use exile_core::guide::{Guide, view::page_starts, visible_steps};
+
+    let mut act = first_act();
+    act.sections.truncate(1);
+    act.sections[0].pages[0].steps[1].when.library = Some(true);
+    let guide = Guide::new(vec![act]);
+    for (library, expected) in [(true, [0, 2]), (false, [0, 1])] {
+        let conditions = Conditions {
+            library,
+            ..Conditions::default()
+        };
+        let view = visible_steps(&guide, &conditions, None);
+        assert_eq!(page_starts(&view), expected);
+    }
 }

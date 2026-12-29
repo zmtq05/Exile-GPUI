@@ -1,15 +1,13 @@
-use std::path::Path;
-
 use exile_core::{
     acquire::plan,
     datapack::{Classes, DataPack, VendorReward},
-    guide::{Guide, parse_file, purchase_marker, visible_steps},
+    guide::{Guide, purchase_marker, validate_acquire_anchors, visible_steps},
     ids::GemId,
     pob::{self, Pob},
     state::{GemChoice, SlotState, initial_skill_selection},
 };
 
-use super::mini_pack;
+use super::{first_act, mini_pack};
 
 const BLIGHT: &str = "Metadata/Items/Gems/SkillGemBlight";
 
@@ -46,6 +44,35 @@ fn sale(quest: &str, npc: &str, act: u8) -> VendorReward {
 }
 
 #[test]
+fn another_gem_at_the_same_vendor_cannot_cover_a_missing_quest_step() {
+    let (slot, mut pob, mut pack) = blight_build();
+    let flame_wall = GemId::from("Metadata/Items/Gems/SkillGemFlameWall");
+    pob.skill_sets[0].groups[0].gems.push(pob::PobGem {
+        name_spec: "Flame Wall".into(),
+        gem: Some(flame_wall.clone()),
+        enabled: true,
+        level: None,
+        xml_gem_id: None,
+    });
+    pack.vendor.as_mut().unwrap().rewards = vec![
+        VendorReward {
+            gem: flame_wall,
+            ..sale("a1q1", "Nessa", 1)
+        },
+        sale("shop-only", "Nessa", 1),
+    ];
+    let build = plan(&slot, &pob, &pack);
+    let mut guide = Guide::new(vec![first_act()]);
+    let missing = validate_acquire_anchors(&guide, &build);
+    assert_eq!(missing.len(), 1, "{missing:?}");
+    assert!(missing[0].contains(BLIGHT));
+    assert!(missing[0].contains("shop-only"));
+
+    guide.files[0].sections[0].pages[1].steps[1].quest = Some("shop-only".into());
+    assert!(validate_acquire_anchors(&guide, &build).is_empty());
+}
+
+#[test]
 fn another_shop_in_the_same_act_cannot_move_the_purchase_marker() {
     let (slot, pob, mut pack) = blight_build();
     pack.vendor.as_mut().unwrap().rewards = vec![
@@ -53,11 +80,7 @@ fn another_shop_in_the_same_act_cannot_move_the_purchase_marker() {
         sale("a1q4", "Metadata/NPC/Act1/Nessa", 1),
     ];
     let build = plan(&slot, &pob, &pack);
-    let mut file = parse_file(
-        Path::new("act-1.toml"),
-        include_str!("../fixtures/guide/valid/act-1.toml"),
-    )
-    .unwrap();
+    let mut file = first_act();
     let shop = &mut file.sections[0].pages[1].steps[1];
     shop.quest = Some("a1q4".into());
     shop.reward_offers = vec!["a1q4".into()];
