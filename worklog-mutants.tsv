@@ -177,3 +177,15 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 2026-12-29T19:50:07Z	crates/core/src/geometry.rs	59	54	4	0	0	0	08a2a5f8118b
 # REAL_GAP L23,32,38,83 [4] 보조 모니터 아래로 넘친 패널의 크기와 중심, 마지막 픽셀 포함 여부, 아래쪽 경계에 맞춘 위치를 확인한다.
 # total 59 → 59, UNVIABLE 5 → 5, TIMEOUT 0 → 0
+2026-12-29T20:19:10Z	crates/core/src/guide/check.rs	85	74	6	4	4	0	9ddf1e46518c
+# EQUIVALENT L49 [1] 알 수 없는 ID별 추천을 저장한 캐시를 더 자주 비워도 같은 팩에서 같은 후보를 다시 계산하므로 진단 위치와 내용은 같다.
+# EQUIVALENT L88 [1] optionals 조건이 있으면 양쪽 값을 모두 검사한다. 없는 가이드에서는 어느 한 값을 대표로 골라도 단계 표시와 진단 문구가 같다.
+# EQUIVALENT L440,443 [2] 선택 보상이 없어도 페이지 길이를 다시 계산하도록 사전 검사만 넓힌다. 획득 계획 전후에 경고 위치가 같은 항목은 마지막 비교에서 빠진다.
+# REAL_GAP L601,603 [2] 같은 단계 ID가 팩과 사본에 걸치면 일반 중복이다. 서로 다른 두 막이 모두 사용자 사본일 때만 사본 간 충돌로 보고한다.
+# L380은 표시할 단계가 없는 조건에서 변이가 반복을 멈추지 않아 두 번 시간 초과했다. 모든 조건에 단계가 있는 기존 페이지 길이 테스트로 각각 검출했다.
+# total 85 → 85, UNVIABLE 7 → 7, TIMEOUT 2 → 0
+2026-12-29T20:19:10Z	crates/core/src/guide/conditions.rs	26	26	4	0	0	0	9ddf1e46518c
+# REAL_GAP L23,24,26 [4] 선택 단계 표시만 바꾸면 진행 상태를 유지하고 밴딧·리그 시작·도서관 조건까지 달라지면 초기화한다.
+2026-12-29T20:19:10Z	crates/core/src/guide/mod.rs	43	18	1	1	1	0	9ddf1e46518c
+# EQUIVALENT L125 [1] 지원 버전과 다를 때만 안내 함수를 호출하므로 같은 버전을 이전 형식 쪽에 포함해도 사용자에게 보이는 진단은 같다.
+# total 43 → 43, UNVIABLE 24 → 24, TIMEOUT 0 → 0
