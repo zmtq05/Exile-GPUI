@@ -20,7 +20,7 @@ export function isMissing(error: unknown): boolean {
 }
 
 export function ownerExited(suffix: string): boolean | undefined {
-  const match = /^(\d+)-[\da-f-]{36}$/.exec(suffix);
+  const match = /^([1-9]\d*)-[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/.exec(suffix);
   if (!match) return undefined;
   try {
     process.kill(Number(match[1]), 0);

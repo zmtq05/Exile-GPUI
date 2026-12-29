@@ -1,0 +1,2 @@
+utc	cycle	parent	change	evidence	core_pass	ts_pass	ts_skip	python_pass	checks_passed
+2026-12-29T12:31:02Z	TS01	2150aa53	fix(extract): 게시 실패 시 기존 파일과 연결된 경로 보호	초기 TS 51 통과·Windows 1 제외, Python 10. 비정상 임시명 삭제와 메타데이터 경로 이탈, 일반 파일 교체, 스테이지 링크 오인 재현. 설치 실패·구버전 링크까지 검사	1466	57	1	10	privacy fmt clippy core npm tsc unittest licenses

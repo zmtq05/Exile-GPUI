@@ -70,6 +70,14 @@ test("a failed rename cleans the temp and leaves the conflicting directory intac
   assert.deepEqual(await readdir(root), ["occupied"]);
 });
 
+test("cleanup ignores unrelated files that resemble an abandoned temp", async t => {
+  const root = await fixture(t);
+  const unrelated = path.join(root, `.pin.tmp-2147483647-${"a".repeat(36)}`);
+  await writeFile(unrelated, "keep");
+  await atomicWriteFile(path.join(root, "pin"), "new");
+  assert.equal(await readFile(unrelated, "utf8"), "keep");
+});
+
 test("partial icon builds and competing publishers leave the live set intact", async (t) => {
   const root = await fixture(t);
   const target = path.join(root, "icons");
@@ -86,6 +94,71 @@ test("partial icon builds and competing publishers leave the live set intact", a
 });
 
 const meta = { name: "extract-meta.json", contents: "new" };
+
+test("failure to install the staged directory restores both previous outputs", async t => {
+  const root = await fixture(t);
+  const target = path.join(root, "tables");
+  await atomicWriteFile(path.join(target, "table"), "old");
+  await writeFile(path.join(root, meta.name), "old metadata");
+  const rename = fs.rename;
+  t.mock.method(fs, "rename", async (from: string, to: string) => {
+    if (from === path.join(root, ".tables.stage", "next")) throw new Error("install failed");
+    return rename(from, to);
+  });
+  await assert.rejects(publishDirectory(target, async dir => {
+    await writeFile(path.join(dir, "table"), "new");
+    return meta;
+  }), /install failed/);
+  assert.equal(await readFile(path.join(target, "table"), "utf8"), "old");
+  assert.equal(await readFile(path.join(root, meta.name), "utf8"), "old metadata");
+  assert.deepEqual((await readdir(root)).sort(), [meta.name, "tables"]);
+});
+
+test("a metadata path cannot escape the output directory", async t => {
+  const root = await fixture(t);
+  const target = path.join(root, "patch", "tables");
+  const other = path.join(root, "keep.json");
+  await atomicWriteFile(path.join(target, "table"), "old");
+  await writeFile(other, "keep");
+  for (const name of ["../keep.json", "..\\keep.json", "tables/new.json", "C:relative"]) {
+    await assert.rejects(publishDirectory(target, async () => ({ ...meta, name })), /메타데이터/);
+    assert.equal(await readFile(other, "utf8"), "keep");
+    assert.equal(await readFile(path.join(target, "table"), "utf8"), "old");
+  }
+});
+
+test("a conflicting file at the directory target is left intact", async t => {
+  const root = await fixture(t);
+  const target = path.join(root, "icons");
+  await writeFile(target, "keep");
+  await assert.rejects(publishDirectory(target, async () => {}), /디렉터리/);
+  assert.equal(await readFile(target, "utf8"), "keep");
+  assert.deepEqual(await readdir(root), ["icons"]);
+});
+
+test("recovery does not move live data into a linked staging directory", async t => {
+  const root = await fixture(t);
+  const target = path.join(root, "tables");
+  const other = path.join(root, "other");
+  await atomicWriteFile(path.join(target, "table"), "old");
+  await atomicWriteFile(path.join(other, "metadata"), "unrelated");
+  await fs.symlink(other, path.join(root, ".tables.stage"), "junction");
+  await assert.rejects(publishDirectory(target, async () => meta), /디렉터리/);
+  assert.equal(await readFile(path.join(target, "table"), "utf8"), "old");
+  assert.deepEqual(await readdir(other), ["metadata"]);
+});
+
+test("legacy recovery ignores a link named like an old tables build", async t => {
+  const root = await fixture(t);
+  const target = path.join(root, "tables");
+  const other = path.join(root, "other");
+  await atomicWriteFile(path.join(target, "table"), "old");
+  await atomicWriteFile(path.join(other, meta.name), "unrelated");
+  await fs.symlink(other, path.join(root, ".tables-aB1234"), "junction");
+  await assert.rejects(publishDirectory(target, async () => { throw new Error("offline"); }), /offline/);
+  assert.equal(await readFile(path.join(target, "table"), "utf8"), "old");
+  assert.deepEqual(await readdir(other), [meta.name]);
+});
 
 test("failed recovery reports the staging path and preserves the build error", async t => {
   const root = await fixture(t);
