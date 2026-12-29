@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "839baec475090286fa2071c09f483979",
-  "pr_number": 433,
-  "head_sha": "9ab5f6672daaf4cd5080acad5ce146905a5171bf",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `9ab5f66`\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
+  "request_id": "f6d0e435c9552080e110ee45d9d89b7b",
+  "pr_number": 432,
+  "head_sha": "a7df14425091603867845fd2af1be8c5302e1f01",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `a7df144`\n\n이전 지적이 해결됐습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
   "comments": []
 }
