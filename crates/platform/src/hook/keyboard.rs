@@ -1,6 +1,5 @@
 use std::cell::{LazyCell, RefCell};
 use std::num::NonZeroU64;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::Ordering;
 
 use exile_core::geometry::PhysicalPoint;
@@ -114,7 +113,7 @@ pub(super) unsafe extern "system" fn keyboard_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     let consumed = code == HC_ACTION as i32
-        && catch_unwind(AssertUnwindSafe(|| {
+        && crate::ffi_callback(|| {
             // SAFETY: HC_ACTION의 lparam은 콜백 동안 유효한 KBDLLHOOKSTRUCT를 가리킨다.
             let kb = unsafe { (lparam.0 as *const KBDLLHOOKSTRUCT).as_ref() };
             kb.is_some_and(|kb| {
@@ -126,8 +125,7 @@ pub(super) unsafe extern "system" fn keyboard_proc(
                     rearm_deadline,
                 )
             })
-        }))
-        .unwrap_or(false);
+        });
     if consumed {
         return LRESULT(1);
     }
@@ -580,9 +578,10 @@ pub(super) fn rearm_deadline(state: &mut State) {
         }
         None => {
             if state.deadline_timer != 0 {
-                // SAFETY: 우리가 만든 타이머다.
-                let _ = unsafe { KillTimer(None, state.deadline_timer) };
-                state.deadline_timer = 0;
+                // SAFETY: 이 스레드가 등록한 타이머다. 실패하면 다음 만료나 종료 때 다시 해제한다.
+                if unsafe { KillTimer(None, state.deadline_timer) }.is_ok() {
+                    state.deadline_timer = 0;
+                }
             }
         }
     }

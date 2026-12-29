@@ -1,4 +1,3 @@
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::Ordering;
 
 use exile_core::geometry::PhysicalPoint;
@@ -7,9 +6,9 @@ use windows::Win32::Foundation::{HINSTANCE, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_MBUTTON, VK_RBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, HC_ACTION, HHOOK, MSLLHOOKSTRUCT, SetWindowsHookExW, UnhookWindowsHookEx,
-    WH_MOUSE_LL, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_XBUTTONDOWN,
+    CallNextHookEx, HC_ACTION, HHOOK, MSLLHOOKSTRUCT, SetWindowsHookExW, WH_MOUSE_LL,
+    WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN,
+    WM_RBUTTONUP, WM_XBUTTONDOWN,
 };
 
 use super::dispatch::{HookEvent, modifier_bits_from_sides};
@@ -17,18 +16,13 @@ use super::foreground::refresh_foreground;
 use super::keyboard::{physical_modifier_sides, queue_key_tap};
 use super::mode::{end_mode, load_mode, mode_from_token, refresh_wheel, wheel_epoch};
 use super::state::{PendingTap, State, with_state};
-use super::thread::tick_ms;
+use super::thread::{release_hook, tick_ms};
 use super::wheel::{MouseButton, MouseEvent, TreeMouse};
 use crate::INPUT_MARK;
 
 pub(super) fn publish_mouse_state(s: &State) {
     let bits = u8::from(s.mouse_hook.is_some()) | (u8::from(s.wheel.is_some()) << 1);
     s.stats.mouse_state.store(bits, Ordering::Release);
-}
-
-pub(super) fn unhook_mouse(hook: HHOOK) {
-    // SAFETY: 이 스레드가 설치한 훅을 한 번만 해제한다.
-    let _ = unsafe { UnhookWindowsHookEx(hook) };
 }
 
 fn wheel_watch_needs_mouse(s: &State) -> bool {
@@ -49,9 +43,8 @@ pub(super) fn remove_mouse_hook(s: &mut State) {
 }
 
 pub(super) fn uninstall_mouse_hook(s: &mut State) {
-    if let Some(hook) = s.mouse_hook.take() {
+    if s.mouse_hook.is_some() && release_hook(&mut s.mouse_hook, s.unhook_mouse).is_ok() {
         s.controls.clear_menu_ready();
-        (s.unhook_mouse)(hook);
     }
 }
 
@@ -95,11 +88,11 @@ pub(super) fn finish_mouse_install(
 
 unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let consumed = code == HC_ACTION as i32
-        && catch_unwind(AssertUnwindSafe(|| {
+        && crate::ffi_callback(|| {
             // SAFETY: WH_MOUSE_LL의 HC_ACTION은 콜백이 끝날 때까지 유효한 MSLLHOOKSTRUCT를 넘긴다.
-            unsafe { dispatch_mouse(wparam, lparam, || physical_modifier_sides().reported) }
-        }))
-        .unwrap_or(false);
+            let mouse = unsafe { (lparam.0 as *const MSLLHOOKSTRUCT).as_ref() };
+            mouse.is_some_and(|mouse| handle_mouse(wparam, mouse))
+        });
     if consumed {
         return LRESULT(1);
     }
@@ -107,32 +100,15 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
 }
 
-#[cfg(test)]
-pub(super) fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
-    handle_mouse_with_modifiers(wparam, lparam, || physical_modifier_sides().reported)
+pub(super) fn handle_mouse(wparam: WPARAM, mouse: &MSLLHOOKSTRUCT) -> bool {
+    handle_mouse_with_modifiers(wparam, mouse, || physical_modifier_sides().reported)
 }
 
-#[cfg(test)]
 pub(super) fn handle_mouse_with_modifiers(
     wparam: WPARAM,
-    lparam: LPARAM,
+    mouse: &MSLLHOOKSTRUCT,
     physical: impl FnOnce() -> [u8; 4],
 ) -> bool {
-    // SAFETY: 훅 테스트는 호출이 끝날 때까지 살아 있는 지역 변수의 주소를 넘긴다.
-    unsafe { dispatch_mouse(wparam, lparam, physical) }
-}
-
-/// # Safety
-/// `lparam`은 null이거나 호출이 끝날 때까지 읽을 수 있는 정렬된 MSLLHOOKSTRUCT의 주소여야 한다.
-unsafe fn dispatch_mouse(
-    wparam: WPARAM,
-    lparam: LPARAM,
-    physical: impl FnOnce() -> [u8; 4],
-) -> bool {
-    // SAFETY: 호출자가 구조체의 수명과 정렬을 보장하며 null은 아래에서 거른다.
-    let Some(mouse) = (unsafe { (lparam.0 as *const MSLLHOOKSTRUCT).as_ref() }) else {
-        return false;
-    };
     let mut consumed = false;
     with_state(|s| {
         let now = tick_ms();

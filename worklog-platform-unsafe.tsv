@@ -10,3 +10,5 @@ timestamp	file	unsafe_count	issues_found	fixes	commit
 2026-12-29T13:31:40Z	crates/platform/src/unsupported.rs	0	FineTimer 직접 생성 시 요청 없이 해제 가능	두 플랫폼에서 begin()만 허용. Linux 라이브러리 검사 통과. 전체 대상은 기존 예제 main·elevation 조건 문제로 후속 점검	4278cc08efaf6f54328da78e7a0e880ca381e85a
 2026-12-29T13:33:23Z	crates/platform/tests/clipboard.rs	22	지연 렌더링 콜백의 할당·게시 실패 패닉. DIBV5 비교 전 크기 검사 누락	게시 오류를 반환하고 파괴 시 서브클래스 제거. 빈 할당과 정상 텍스트 검사. 실제 클립보드 교체 7건은 제외	d0a12ea447147995172a91ca1acde282c1ec8323
 2026-12-29T13:33:23Z	crates/platform/tests/clipboard_shell.rs	8	OLE·메뉴·항목 ID·데스크톱·스테이션이 중간 실패 시 정리되지 않음	Owned와 Drop으로 복구·해제. 공통 검사와 TLC 두 설정 통과. [미검증] 격리 스테이션 생성 권한이 없어 셸 시험 본문은 두 실행 모두 건너뜀	d0a12ea447147995172a91ca1acde282c1ec8323
+2026-12-29T13:36:41Z	crates/platform/src/tray.rs	23	갱신 중 파괴 시 NIM_DELETE 누락. GWLP_USERDATA를 비우면 재등록 실패	스레드별 Weak 참조로 원시 Rc 복구 제거. 중복·실패 삭제와 중첩 패닉 시험. 샌드박스 밖 실제 Explorer 복구 성공. 공통 검사와 overlay-pipeline 통과	5f2f3dfc6aa80c3a0d0dfc4f5d4c7f86f34c9ca0
+2026-12-29T13:36:41Z	crates/platform/src/lib.rs	0	패닉 값의 소멸자가 다시 패닉을 일으키면 기존 콜백 보호가 끝난 뒤 전파됨	ffi_callback에서 두 번째 패닉까지 차단. 이때만 두 번째 페이로드를 잊어 추가 소멸을 막음. 다음 작업 표시줄 메시지 수신 확인	5f2f3dfc6aa80c3a0d0dfc4f5d4c7f86f34c9ca0

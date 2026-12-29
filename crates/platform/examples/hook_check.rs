@@ -1,16 +1,9 @@
-#![cfg(windows)]
+#[cfg(not(windows))]
+fn main() {
+    eprintln!("이 예제는 Windows에서만 실행할 수 있습니다.");
+}
 
-use std::io::BufRead;
-
-use exile_core::input::build_tables;
-use exile_core::settings::Settings;
-use exile_platform::elevation::{is_elevated, self_elevated};
-use exile_platform::game::find_game;
-use exile_platform::hook::{GameTarget, HookEvent, HookThread, tick_ms};
-use exile_platform::keys::resolve;
-use windows::Win32::Foundation::ERROR_ACCESS_DENIED;
-use windows::core::HRESULT;
-
+#[cfg(windows)]
 #[derive(Default)]
 struct Totals {
     actions: u32,
@@ -18,7 +11,12 @@ struct Totals {
     per_action: std::collections::BTreeMap<String, u32>,
 }
 
+#[cfg(windows)]
 fn game_elevation(pid: u32) -> String {
+    use exile_platform::elevation::{is_elevated, self_elevated};
+    use windows::Win32::Foundation::ERROR_ACCESS_DENIED;
+    use windows::core::HRESULT;
+
     match is_elevated(pid) {
         Ok(true) => "elevated".into(),
         Ok(false) => "not elevated".into(),
@@ -29,7 +27,16 @@ fn game_elevation(pid: u32) -> String {
     }
 }
 
+#[cfg(windows)]
 fn main() {
+    use exile_core::input::build_tables;
+    use exile_core::settings::Settings;
+    use exile_platform::elevation::self_elevated;
+    use exile_platform::game::find_game;
+    use exile_platform::hook::{GameTarget, HookEvent, HookThread, tick_ms};
+    use exile_platform::keys::resolve;
+    use std::io::BufRead;
+
     let mut args = std::env::args().skip(1);
     let mut exe: Option<String> = None;
     while let Some(arg) = args.next() {

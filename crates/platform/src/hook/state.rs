@@ -46,7 +46,7 @@ pub(super) struct State {
     pub(super) seen_wheel_epoch: u32,
     pub(super) mouse_hook: Option<HHOOK>,
     pub(super) last_mouse_callback_ms: u32,
-    pub(super) unhook_mouse: fn(HHOOK),
+    pub(super) unhook_mouse: fn(HHOOK) -> windows::core::Result<()>,
     pub(super) tree_mouse: TreeMouse,
     pub(super) wheel: Option<WheelGate>,
     pub(super) wheel_token: u64,

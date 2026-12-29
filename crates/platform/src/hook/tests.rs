@@ -12,7 +12,7 @@ use exile_core::{
     settings::Settings,
     state::safety::SafetyCounts,
 };
-use windows::Win32::Foundation::{LPARAM, WPARAM};
+use windows::Win32::Foundation::WPARAM;
 use windows::Win32::UI::Accessibility::HWINEVENTHOOK;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_PACKET, VK_RCONTROL, VK_RMENU};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -95,7 +95,7 @@ fn wheel_state_at(now: u32) -> (State, async_channel::Receiver<HookEvent>) {
             wheel_token: Mode::Wheel as u64,
             mouse_hook: None,
             last_mouse_callback_ms: now,
-            unhook_mouse,
+            unhook_mouse: unhook,
             tree_mouse: TreeMouse::default(),
             wheel: Some(WheelGate::new(300, now)),
             wheel_throttle_ms: 300,
@@ -532,7 +532,7 @@ fn item_menu_preparation_waits_for_install_and_leaves_input_unchanged_until_arme
     assert!(rx.try_recv().is_err());
 
     with_state(|state| {
-        state.unhook_mouse = |_| {};
+        state.unhook_mouse = |_| Ok(());
         sync_mode_at(state, 102, || {
             assert_eq!(menu.prepared(41), None);
             Ok(HHOOK(std::ptr::dangling_mut()))
@@ -939,7 +939,7 @@ fn quick_stash_click_passes_through_and_reports_only_the_press() {
     let (controls, rx) = keyboard_at(Mode::Default, 0);
     controls.stash_tabs.store(41, Ordering::Release);
     with_state(|s| {
-        s.unhook_mouse = |_| {};
+        s.unhook_mouse = |_| Ok(());
         sync_mode_at(s, 100, || Ok(HHOOK(std::ptr::dangling_mut())));
         assert!(s.mouse_hook.is_some());
     });
@@ -2338,6 +2338,32 @@ fn shortlong_omni_released_before_its_timer_emits_long_then_release() {
 }
 
 #[test]
+fn timer_zero_cannot_deliver_a_cancelled_or_missing_timer() {
+    let (_, rx) = short_long_keyboard();
+    assert!(key_input(0x3a, true, tick_ms().wrapping_sub(201)));
+    expect_action(&rx, ActionKey::Omni, ActionPhase::Pending);
+    on_timer(0);
+    assert!(rx.is_empty());
+    with_state(|s| emit_deadlines(s, tick_ms()));
+    expect_action(&rx, ActionKey::Omni, ActionPhase::Long);
+}
+
+#[test]
+fn watchdog_recovers_an_expired_hold_when_deadline_timer_creation_failed() {
+    let (_, rx) = short_long_keyboard();
+    assert!(key_input(0x3a, true, tick_ms().wrapping_sub(201)));
+    expect_action(&rx, ActionKey::Omni, ActionPhase::Pending);
+    with_state(|s| {
+        s.watched_foreground_pid = Some(s.target_pid);
+        assert_eq!(s.deadline_timer, 0);
+    });
+    on_timer(1);
+    expect_action(&rx, ActionKey::Omni, ActionPhase::Long);
+    on_timer(1);
+    assert!(rx.is_empty());
+}
+
+#[test]
 fn deadline_checks_foreground_when_win_event_hook_is_unavailable() {
     let (_, rx) = short_long_keyboard();
     assert!(key_input(0x3a, true, tick_ms().wrapping_sub(200)));
@@ -2974,10 +3000,7 @@ fn mouse_input(message: u32, x: i32, y: i32) -> bool {
         pt: windows::Win32::Foundation::POINT { x, y },
         ..Default::default()
     };
-    handle_mouse(
-        WPARAM(message as usize),
-        LPARAM(&mouse as *const _ as isize),
-    )
+    handle_mouse(WPARAM(message as usize), &mouse)
 }
 
 #[test]
@@ -3039,7 +3062,7 @@ fn recovered_tree_drag(hook: Option<HHOOK>, held: bool) -> async_channel::Receiv
     with_state(|s| {
         let replacement = HHOOK(std::ptr::without_provenance_mut(2));
         s.mouse_hook = hook;
-        s.unhook_mouse = |_| {};
+        s.unhook_mouse = |_| Ok(());
         s.last_mouse_callback_ms = 0;
         mouse_watchdog(s, 6_000, || Ok(replacement), |_| held);
         assert_eq!(s.mouse_hook, Some(replacement));
@@ -3114,7 +3137,7 @@ fn unknown_foreground_passes_button_down_and_releases_owned_tree_button() {
     let (controls, rx) = tree_keyboard();
     with_state(|s| {
         s.mouse_hook = Some(HHOOK(std::ptr::dangling_mut()));
-        s.unhook_mouse = |_| {};
+        s.unhook_mouse = |_| Ok(());
     });
     assert!(mouse_input(WM_RBUTTONDOWN, 0, 0));
     assert_eq!(rx.try_recv(), Ok(button_event(MouseButton::Right, true)));
@@ -3140,7 +3163,10 @@ fn right_button_blocked_regardless_of_cursor_and_paired() {
     thread_local! { static REMOVED: Cell<u32> = const { Cell::new(0) }; }
     with_state(|s| {
         s.mouse_hook = Some(HHOOK(std::ptr::dangling_mut()));
-        s.unhook_mouse = |_| REMOVED.with(|count| count.set(count.get() + 1));
+        s.unhook_mouse = |_| {
+            REMOVED.with(|count| count.set(count.get() + 1));
+            Ok(())
+        };
     });
     assert!(mouse_input(WM_RBUTTONDOWN, -1000, 2000));
     assert_eq!(
@@ -3193,10 +3219,7 @@ fn ctrl_and_shift_wheel_adjust_tree_while_plain_wheel_passes() {
             mouseData: u32::from(delta as u16) << 16,
             ..Default::default()
         };
-        handle_mouse(
-            WPARAM(WM_MOUSEWHEEL as usize),
-            LPARAM(&mouse as *const _ as isize),
-        )
+        handle_mouse(WPARAM(WM_MOUSEWHEEL as usize), &mouse)
     };
     let (controls, rx) = tree_keyboard();
     assert!(!wheel(120));
@@ -3424,6 +3447,24 @@ fn mouse_motion_does_not_postpone_keyboard_reinstall() {
 }
 
 #[test]
+fn unhook_failure_keeps_original_handle_until_removal_is_confirmed() {
+    let (mut state, _) = wheel_state();
+    let old_hook = HHOOK(std::ptr::dangling_mut());
+    state.mouse_hook = Some(old_hook);
+    state.unhook_mouse = |_| Err(mouse_install_error());
+    uninstall_mouse_hook(&mut state);
+    assert_eq!(state.mouse_hook, Some(old_hook));
+    state.unhook_mouse = |hook| {
+        assert_eq!(hook, HHOOK(std::ptr::dangling_mut()));
+        Ok(())
+    };
+    uninstall_mouse_hook(&mut state);
+    assert!(state.mouse_hook.is_none());
+    state.unhook_mouse = |_| panic!("already removed");
+    uninstall_mouse_hook(&mut state);
+}
+
+#[test]
 fn mouse_watchdog_replaces_idle_hook_and_retries_cancellation_after_hook_loss() {
     use std::cell::Cell;
     thread_local! { static UNHOOKS: Cell<usize> = const { Cell::new(0) }; }
@@ -3437,6 +3478,7 @@ fn mouse_watchdog_replaces_idle_hook_and_retries_cancellation_after_hook_loss() 
     state.unhook_mouse = |hook| {
         assert_eq!(hook, HHOOK(std::ptr::dangling_mut()));
         UNHOOKS.with(|count| count.set(count.get() + 1));
+        Ok(())
     };
     state.last_mouse_callback_ms = 10;
     let point = PhysicalPoint { x: 0, y: 0 };
@@ -3877,10 +3919,7 @@ fn wheel_passes_only_over_overflowing_popup() {
             mouseData: 120 << 16,
             ..Default::default()
         };
-        handle_mouse(
-            WPARAM(WM_MOUSEWHEEL as usize),
-            LPARAM(&mouse as *const _ as isize),
-        )
+        handle_mouse(WPARAM(WM_MOUSEWHEEL as usize), &mouse)
     };
     for (visible, overflow, consumed) in [
         (true, false, true),
@@ -3909,15 +3948,15 @@ fn mouse_wheel_blocks_and_throttles_but_marked_input_passes() {
         ..Default::default()
     };
     let message = WPARAM(WM_MOUSEWHEEL as usize);
-    assert!(handle_mouse(message, LPARAM(&mouse as *const _ as isize)));
-    assert!(handle_mouse(message, LPARAM(&mouse as *const _ as isize)));
+    assert!(handle_mouse(message, &mouse));
+    assert!(handle_mouse(message, &mouse));
     assert_eq!(
         rx.try_recv(),
         Ok(HookEvent::Mouse(MouseEvent::Wheel { up: true, epoch }))
     );
     assert!(rx.try_recv().is_err());
     mouse.dwExtraInfo = INPUT_MARK;
-    assert!(!handle_mouse(message, LPARAM(&mouse as *const _ as isize)));
+    assert!(!handle_mouse(message, &mouse));
     let state = STATE.with(|slot| slot.borrow_mut().take().unwrap());
     assert!(state.mouse_hook.is_none());
     assert!(!state.retry_install);
@@ -3954,7 +3993,7 @@ fn stash_wheel_only_needs_a_hook_while_the_game_has_ctrl() {
     let (mut state, _rx) = wheel_state();
     store_mode(&state.controls.mode, Mode::Default);
     mock_foreground(&mut state, true);
-    state.unhook_mouse = |_| {};
+    state.unhook_mouse = |_| Ok(());
     state.dispatcher.sync_modifiers(reported([2, 0, 0, 0]));
     assert!(!overlay_needs_mouse(&state));
     let mut settings = Settings::default();
@@ -3990,7 +4029,7 @@ fn stash_wheel_queues_one_arrow_only_for_ctrl_and_releases_the_hook() {
         200,
     );
     state.mouse_hook = Some(HHOOK(std::ptr::dangling_mut()));
-    state.unhook_mouse = |_| {};
+    state.unhook_mouse = |_| Ok(());
     STATE.with(|slot| *slot.borrow_mut() = Some(state));
     let ctrl = std::cell::Cell::new(0);
     let wheel = |delta: i16| {
@@ -3998,11 +4037,9 @@ fn stash_wheel_queues_one_arrow_only_for_ctrl_and_releases_the_hook() {
             mouseData: u32::from(delta as u16) << 16,
             ..Default::default()
         };
-        handle_mouse_with_modifiers(
-            WPARAM(WM_MOUSEWHEEL as usize),
-            LPARAM(&mouse as *const _ as isize),
-            || [ctrl.get(), 0, 0, 0],
-        )
+        handle_mouse_with_modifiers(WPARAM(WM_MOUSEWHEEL as usize), &mouse, || {
+            [ctrl.get(), 0, 0, 0]
+        })
     };
     assert!(!wheel(120));
     assert!(!key_input(0x1d, true, 100));
@@ -4077,10 +4114,7 @@ fn modified_wheel_passes_in_wheel_mode_and_plain_wheel_is_consumed_after_release
                 mouseData: u32::from(delta as u16) << 16,
                 ..Default::default()
             };
-            handle_mouse(
-                WPARAM(WM_MOUSEWHEEL as usize),
-                LPARAM(&mouse as *const _ as isize),
-            )
+            handle_mouse(WPARAM(WM_MOUSEWHEEL as usize), &mouse)
         };
 
         assert!(!key_input(modifier, true, 100));
@@ -4113,14 +4147,8 @@ fn mouse_buttons_pass_and_end_wheel_once() {
         mock_foreground(&mut state, true);
         STATE.with(|slot| *slot.borrow_mut() = Some(state));
         let mouse = MSLLHOOKSTRUCT::default();
-        assert!(!handle_mouse(
-            WPARAM(message as usize),
-            LPARAM(&mouse as *const _ as isize)
-        ));
-        assert!(!handle_mouse(
-            WPARAM(message as usize),
-            LPARAM(&mouse as *const _ as isize)
-        ));
+        assert!(!handle_mouse(WPARAM(message as usize), &mouse));
+        assert!(!handle_mouse(WPARAM(message as usize), &mouse));
         assert_eq!(
             rx.try_recv(),
             Ok(HookEvent::ModeEnded(EndedMode::Wheel { epoch: 0 }))
@@ -4179,7 +4207,7 @@ fn rapid_ui_reentry_resets_idle_and_throttle() {
         state.wheel = Some(old);
         store_mode(&state.controls.mode, Mode::Default);
         let epoch = wheel_epoch(store_mode(&state.controls.mode, Mode::Wheel));
-        state.unhook_mouse = |_| {};
+        state.unhook_mouse = |_| Ok(());
         sync_mode_at(&mut state, now, || Ok(HHOOK(std::ptr::dangling_mut())));
         remove_mouse_hook(&mut state);
         let gate = state.wheel.as_mut().unwrap();
@@ -4236,10 +4264,7 @@ fn background_mouse_input_passes_without_ending_wheel() {
         let (state, rx) = wheel_state();
         STATE.with(|slot| *slot.borrow_mut() = Some(state));
         let mouse = MSLLHOOKSTRUCT::default();
-        assert!(!handle_mouse(
-            WPARAM(message as usize),
-            LPARAM(&mouse as *const _ as isize)
-        ));
+        assert!(!handle_mouse(WPARAM(message as usize), &mouse));
         let state = STATE.with(|slot| slot.borrow_mut().take().unwrap());
         assert_eq!(
             load_mode(&state.controls.mode),
@@ -5022,7 +5047,7 @@ fn links_wheel_state(scrollable: bool) -> (Arc<Controls>, async_channel::Receive
     store_mode(&state.controls.mode, Mode::Default);
     assert!(state.controls.set_scene(scene([links(scrollable)])));
     state.mouse_hook = Some(HHOOK(std::ptr::dangling_mut()));
-    state.unhook_mouse = |_| {};
+    state.unhook_mouse = |_| Ok(());
     let controls = Arc::clone(&state.controls);
     STATE.with(|slot| *slot.borrow_mut() = Some(state));
     (controls, rx)
@@ -5034,10 +5059,7 @@ fn wheel_at(delta: i16, x: i32, y: i32) -> bool {
         mouseData: u32::from(delta as u16) << 16,
         ..Default::default()
     };
-    handle_mouse(
-        WPARAM(WM_MOUSEWHEEL as usize),
-        LPARAM(&mouse as *const _ as isize),
-    )
+    handle_mouse(WPARAM(WM_MOUSEWHEEL as usize), &mouse)
 }
 
 fn links_wheel_event(up: bool) -> Result<HookEvent, async_channel::TryRecvError> {
@@ -5106,7 +5128,7 @@ fn plain_wheel_over_a_paged_note_turns_that_note_and_clearing_passes_wheel() {
     assert!(state.controls.set_scene(pages.clone()));
     assert!(!state.controls.set_scene(pages));
     state.mouse_hook = Some(HHOOK(std::ptr::dangling_mut()));
-    state.unhook_mouse = |_| {};
+    state.unhook_mouse = |_| Ok(());
     let controls = Arc::clone(&state.controls);
     STATE.with(|slot| *slot.borrow_mut() = Some(state));
 
@@ -5247,7 +5269,7 @@ fn check_cover(kind: SurfaceKind) {
             .set_scene(scene([note(PAGED_NOTE, 0), front(kind, LINKS_RECT)]))
     );
     state.mouse_hook = Some(HHOOK(std::ptr::dangling_mut()));
-    state.unhook_mouse = |_| {};
+    state.unhook_mouse = |_| Ok(());
     let controls = Arc::clone(&state.controls);
     STATE.with(|slot| *slot.borrow_mut() = Some(state));
 
@@ -5300,7 +5322,7 @@ fn mouse_watchdog_keeps_and_restores_gem_links_wheel_hook() {
     mock_foreground(&mut state, true);
     state.wheel = None;
     store_mode(&state.controls.mode, Mode::Default);
-    state.unhook_mouse = |_| {};
+    state.unhook_mouse = |_| Ok(());
     state.last_mouse_callback_ms = 0;
     let first = HHOOK(std::ptr::without_provenance_mut(2));
     mouse_watchdog(&mut state, 1, || panic!("links wheel is off"), |_| false);
@@ -5428,7 +5450,7 @@ fn links_wheel_first_install_failure_is_retried_by_the_mouse_watchdog() {
     mock_foreground(&mut state, true);
     state.wheel = None;
     store_mode(&state.controls.mode, Mode::Default);
-    state.unhook_mouse = |_| {};
+    state.unhook_mouse = |_| Ok(());
     assert!(state.controls.set_scene(scene([links(false)])));
     sync_mode_at(&mut state, 1, || Err(mouse_install_error()));
     assert!(state.mouse_hook.is_none());

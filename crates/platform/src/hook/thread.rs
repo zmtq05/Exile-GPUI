@@ -1,13 +1,15 @@
 use std::collections::VecDeque;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
 use exile_core::input::{Bindings, Mode, OmniProfile};
 use exile_core::settings::Timing;
-use windows::Win32::Foundation::{HANDLE, HINSTANCE, LPARAM, WAIT_FAILED, WAIT_OBJECT_0, WPARAM};
+use windows::Win32::Foundation::{
+    ERROR_INVALID_HOOK_HANDLE, HANDLE, HINSTANCE, LPARAM, WAIT_FAILED, WAIT_OBJECT_0, WPARAM,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::System::Threading::{
@@ -36,7 +38,7 @@ use super::mode::{
     sync_mode, sync_tree_alt,
 };
 use super::mouse::{
-    install_mouse_hook, mouse_button_down, publish_mouse_state, unhook_mouse, uninstall_mouse_hook,
+    install_mouse_hook, mouse_button_down, publish_mouse_state, uninstall_mouse_hook,
 };
 use super::state::{KEY_TAP_CAPACITY, PendingTap, STATE, State, with_state};
 use super::wheel::TreeMouse;
@@ -117,6 +119,13 @@ pub struct HookHandle {
 struct StopSignal {
     event: OwnedHandle,
     stopping: AtomicBool,
+    running: Mutex<bool>,
+}
+
+impl StopSignal {
+    fn running(&self) -> std::sync::MutexGuard<'_, bool> {
+        self.running.lock().unwrap_or_else(|e| e.into_inner())
+    }
 }
 
 impl HookThread {
@@ -146,6 +155,7 @@ impl HookThread {
             // SAFETY: 방금 만든 이벤트의 유일한 소유권을 넘긴다.
             event: unsafe { OwnedHandle::from_raw_handle(event.0) },
             stopping: AtomicBool::new(false),
+            running: Mutex::new(true),
         });
         let thread_stop = Arc::clone(&stop);
         let thread_stats = Arc::clone(&stats);
@@ -169,7 +179,7 @@ impl HookThread {
         let thread = std::thread::Builder::new()
             .name("exile-key-hook".into())
             .spawn(move || {
-                let _cleanup = HookCleanup;
+                let _cleanup = HookCleanup(&thread_stop);
                 let ready = initialize(
                     target,
                     dispatcher,
@@ -180,8 +190,7 @@ impl HookThread {
                     wheel_throttle_ms,
                 );
                 let initialized = ready.is_ok();
-                let _ = ready_tx.send(ready);
-                if initialized {
+                if ready_tx.send(ready).is_ok() && initialized {
                     run(&thread_stop);
                 }
             })?;
@@ -346,7 +355,12 @@ impl HookHandle {
     /// 붙여넣기 작업자에서 키를 누를 때마다 시작한 모드가 유지되는지 확인한다.
     pub fn mode_guard(&self, ticket: u64) -> impl Fn() -> bool + Send + Sync + 'static {
         let controls = Arc::clone(&self.controls);
-        move || controls.mode.load(Ordering::Acquire) == ticket
+        let stop = Arc::downgrade(&self.stop);
+        move || {
+            stop.upgrade()
+                .is_some_and(|stop| !stop.stopping.load(Ordering::Acquire) && *stop.running())
+                && controls.mode.load(Ordering::Acquire) == ticket
+        }
     }
 
     /// 기본 모드에서 감지한 뒤 종료 키나 다른 모드 전환이 없을 때만 진입한다.
@@ -416,11 +430,15 @@ impl HookHandle {
     }
 
     fn post(&self, message: u32, wparam: WPARAM) {
-        if self.stop.stopping.load(Ordering::Acquire) {
-            return;
-        }
-        // SAFETY: 일반 인자. 스레드가 이미 끝났으면 실패할 뿐이다.
-        if let Err(e) = unsafe { PostThreadMessageW(self.thread_id, message, wparam, LPARAM(0)) } {
+        let result = {
+            let running = self.stop.running();
+            if !*running || self.stop_requested() {
+                return;
+            }
+            // SAFETY: 정수만 보낸다. 게시가 끝날 때까지 HookCleanup이 스레드 ID를 반납할 수 없다.
+            unsafe { PostThreadMessageW(self.thread_id, message, wparam, LPARAM(0)) }
+        };
+        if let Err(e) = result {
             log::warn!("훅 스레드에 메시지를 보내지 못했다: {e}");
         }
     }
@@ -505,7 +523,7 @@ fn initialize(
         seen_wheel_epoch: 0,
         mouse_hook: None,
         last_mouse_callback_ms: 0,
-        unhook_mouse,
+        unhook_mouse: unhook,
         tree_mouse: TreeMouse::default(),
         wheel: None,
         wheel_token: 0,
@@ -545,8 +563,10 @@ fn initialize(
         state.watched_foreground_pid = crate::game::foreground_pid();
         let game_foreground = state.watched_foreground_pid == Some(target.pid);
         state.game_foreground = game_foreground;
-        // SAFETY: 창 없는 스레드 타이머. 만료는 `WM_TIMER` 메시지로 온다.
-        state.watchdog_timer = unsafe { SetTimer(None, 0, watchdog_period(state.win_event), None) };
+        state.watchdog_timer = start_watchdog(state.win_event, |period| {
+            // SAFETY: 현재 스레드에서 창과 콜백 없이 WM_TIMER를 받는다.
+            unsafe { SetTimer(None, 0, period, None) }
+        })?;
         // SAFETY: 인자가 없다.
         Ok((unsafe { GetCurrentThreadId() }, game_foreground))
     })
@@ -602,10 +622,7 @@ fn run(stop: &StopSignal) {
                 WM_SET_BINDINGS => with_state(|s| take_bindings(s, tick_ms())),
                 WM_SIMULATE_LOSS => with_state(|s| {
                     s.cancel_tap_holds(tick_ms());
-                    if let Some(hook) = s.hook.take() {
-                        // SAFETY: 우리가 건 훅이다.
-                        let _ = unsafe { UnhookWindowsHookEx(hook) };
-                    }
+                    let _ = release_hook(&mut s.hook, unhook);
                     uninstall_mouse_hook(s);
                     publish_mouse_state(s);
                     s.retry_install = false;
@@ -626,20 +643,19 @@ fn run(stop: &StopSignal) {
     retry_key_releases(&mut releases, now, replay_key_up_once);
 }
 
-struct HookCleanup;
+struct HookCleanup<'a>(&'a StopSignal);
 
-impl Drop for HookCleanup {
+impl Drop for HookCleanup<'_> {
     fn drop(&mut self) {
+        *self.0.running() = false;
         if let Some(mut s) = STATE.with(|s| s.borrow_mut().take()) {
             s.dispatcher.cancel_escape();
-            // SAFETY: 모두 우리가 만든 핸들이고 한 번만 해제한다.
+            s.controls.clear_menu_ready();
+            s.stats.mouse_state.store(0, Ordering::Release);
+            let _ = release_hook(&mut s.hook, unhook);
+            uninstall_mouse_hook(&mut s);
+            // SAFETY: 이 스레드에서 등록한 이벤트와 타이머만 정리한다.
             unsafe {
-                if let Some(hook) = s.hook.take() {
-                    let _ = UnhookWindowsHookEx(hook);
-                }
-                if let Some(hook) = s.mouse_hook.take() {
-                    (s.unhook_mouse)(hook);
-                }
                 if !s.win_event.is_invalid() {
                     let _ = UnhookWinEvent(s.win_event);
                 }
@@ -787,6 +803,27 @@ fn replay_key_taps(releases: &mut Vec<PendingKeyRelease>) {
     }
 }
 
+pub(super) fn unhook(hook: HHOOK) -> windows::core::Result<()> {
+    // SAFETY: 이 스레드가 설치한 훅이다. Windows가 먼저 제거했으면 오류를 반환한다.
+    unsafe { UnhookWindowsHookEx(hook) }
+}
+
+pub(super) fn release_hook(
+    slot: &mut Option<HHOOK>,
+    remove: fn(HHOOK) -> windows::core::Result<()>,
+) -> windows::core::Result<bool> {
+    let Some(hook) = *slot else {
+        return Ok(false);
+    };
+    let was_installed = match remove(hook) {
+        Ok(()) => true,
+        Err(e) if e.code() == ERROR_INVALID_HOOK_HANDLE.to_hresult() => false,
+        Err(e) => return Err(e),
+    };
+    *slot = None;
+    Ok(was_installed)
+}
+
 pub(super) fn install_hook() -> windows::core::Result<HHOOK> {
     // SAFETY: 일반 인자.
     let module = unsafe { GetModuleHandleW(None) }?;
@@ -802,6 +839,9 @@ pub(super) fn install_hook() -> windows::core::Result<HHOOK> {
 }
 
 pub(super) fn on_timer(id: usize) {
+    if id == 0 {
+        return;
+    }
     with_state(|s| {
         if id == s.deadline_timer {
             emit_deadlines(s, tick_ms());
@@ -814,8 +854,21 @@ pub(super) fn on_timer(id: usize) {
             }
             mouse_watchdog(s, now, install_mouse_hook, mouse_button_down);
             watchdog(s);
+            if s.deadline_timer == 0 && s.dispatcher.next_deadline(now).is_some() {
+                rearm_deadline(s);
+            }
         }
     });
+}
+
+fn start_watchdog(
+    win_event: HWINEVENTHOOK,
+    set_timer: impl FnOnce(u32) -> usize,
+) -> std::io::Result<usize> {
+    match set_timer(watchdog_period(win_event)) {
+        0 => Err(std::io::Error::other("훅 감시 타이머를 만들지 못했습니다")),
+        id => Ok(id),
+    }
 }
 
 fn watchdog_period(win_event: HWINEVENTHOOK) -> u32 {
@@ -829,6 +882,26 @@ fn watchdog_period(win_event: HWINEVENTHOOK) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hook_removed_by_windows_needs_no_retry() {
+        let mut slot = Some(HHOOK(std::ptr::dangling_mut()));
+        let was_live = release_hook(&mut slot, |_| {
+            Err(windows::core::Error::from_hresult(
+                ERROR_INVALID_HOOK_HANDLE.to_hresult(),
+            ))
+        });
+        assert!(!was_live.unwrap());
+        assert!(slot.is_none());
+        assert!(!release_hook(&mut slot, |_| panic!("already removed")).unwrap());
+    }
+
+    #[test]
+    fn a_missing_watchdog_fails_startup() {
+        let no_event = HWINEVENTHOOK::default();
+        assert!(start_watchdog(no_event, |_| 0).is_err());
+        assert_eq!(start_watchdog(no_event, |_| 45).unwrap(), 45);
+    }
 
     #[test]
     fn failed_foreground_hook_uses_shorter_polling_period() {
