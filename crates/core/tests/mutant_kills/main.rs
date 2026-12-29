@@ -1,5 +1,6 @@
 mod acquire;
 mod map_tracker;
+mod permanent_bonuses;
 mod progress;
 mod timer;
 
