@@ -155,7 +155,7 @@ impl DebugState {
 }
 
 #[cfg(test)]
-mod leak_check;
+pub(crate) mod leak_check;
 
 #[cfg(test)]
 mod tests {

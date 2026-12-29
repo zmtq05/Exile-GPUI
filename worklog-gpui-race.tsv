@@ -97,3 +97,5 @@ timestamp	scenario	iterations	failing_seed	fix_summary	commit
 2026-12-29T14:09:24Z	tests/ui/settings_window/search_and_menus.rs	500		통과 2개, 시드 0..499 확인	6de692ce5f45
 2026-12-29T14:09:25Z	tests/ui/text_input.rs	500		통과 1개, 시드 0..499 확인	6de692ce5f45
 2026-12-29T14:09:36Z	기존 500회 합계	500		39개 파일 158개 시드 0..499 모두 통과. 200회와 합쳐 중복 재실행 제외 110600회	6de692ce5f45
+2026-12-29T14:10:43Z	1 설정 저장·폐기·창 닫기·종료	500		2개 테스트 각각 시드 0..499 통과. 저장 잠금에 걸린 재시작과 종료 전 편집만 반영. privacy·fmt·clippy·앱 전체 통과	50b4dcc76ec3
+2026-12-29T14:11:31Z	연결 해제 순서 대조	20		시드 0..19에서 포커스 이탈을 먼저 처리해 보관함을 숨긴 경우 1회, 보관함이 뜬 채로 연결을 끊은 경우 19회. 임시 출력 제거	50b4dcc76ec3
