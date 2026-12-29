@@ -1,6 +1,7 @@
 mod anonymize;
 mod assets;
 mod check;
+mod content;
 mod convert_route;
 mod exceptions;
 mod pack;

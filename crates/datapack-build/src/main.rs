@@ -104,7 +104,7 @@ const WIKI_UNAVAILABLE_EXIT: u8 = 3;
 
 fn main() -> ExitCode {
     env_logger::init();
-    match run(Cli::parse()) {
+    match run(Cli::parse(), patch_server::latest_patch) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("{e:#}");
@@ -117,7 +117,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(cli: Cli) -> anyhow::Result<()> {
+fn run(cli: Cli, latest_patch: fn(Game) -> anyhow::Result<String>) -> anyhow::Result<()> {
     let build_dir = || {
         let mut dir = cli.build_dir;
         if cli.game == Game::Poe2 {
@@ -130,7 +130,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
         cfg.patch = match cli.patch {
             Some(patch) if patch != "latest" => patch,
             _ => {
-                let latest = patch_server::latest_patch(cli.game)?;
+                let latest = latest_patch(cli.game)?;
                 println!("최신 패치: {latest}");
                 latest
             }
@@ -167,7 +167,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             Ok(())
         }
         Command::LatestPatch => {
-            println!("{}", patch_server::latest_patch(cli.game)?);
+            println!("{}", latest_patch(cli.game)?);
             Ok(())
         }
         Command::Check { pack } => {
@@ -286,3 +286,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/mutant_kills/cli.rs"]
+mod cli_tests;
