@@ -231,6 +231,11 @@ function readCheckedIndex(bundle: Uint8Array, size: number) {
     next[i] = first[bucket];
     first[bucket] = i;
   }
+  return fileLookup(view, bundles, first, next);
+}
+
+// 반환하는 클로저가 readView와 스코프를 공유하면 압축 색인과 임시 버퍼까지 살아남는다.
+function fileLookup(view: DataView, bundles: { name: string; size: number }[], first: Int32Array, next: Int32Array) {
   return (path: string) => {
     const key = fileKey(path);
     for (let i = first[Number(key & 0xffffn)]; i >= 0; i = next[i]) {
