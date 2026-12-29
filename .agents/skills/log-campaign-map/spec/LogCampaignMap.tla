@@ -15,7 +15,7 @@ Init ==
               running |-> FALSE, primed |-> FALSE, illegalTick |-> FALSE, seconds |-> 0,
               awaiting |-> 0, nameFrom |-> 0, nameNotices |-> {}, latchMismatch |-> FALSE,
               nameAfterLeaving |-> FALSE, nameDroppedOnSecond |-> FALSE, cachedVisit |-> FALSE, finishedSeeds |-> {},
-              completed |-> {}, reopenedSeed |-> FALSE, reopenedUnseeded |-> FALSE,
+              recent |-> <<>>, seed |-> 0, completed |-> {}, reopenedSeed |-> FALSE, reopenedUnseeded |-> FALSE,
               finishedUnseeded |-> FALSE, cachedReopen |-> FALSE,
               reminded |-> FALSE, pending |-> FALSE, csv |-> 0]
     /\ campaign = [timer |-> "new", running |-> FALSE, logPaused |-> FALSE,
@@ -199,6 +199,36 @@ FinishMap ==
         !.pending = FALSE, !.reminded = FALSE, !.csv = @ + 1]
     /\ UNCHANGED <<lane, reader, campaign, replay, departure, login>>
 
+\* Finish Current remembers a seeded instance. Closing the log only settles it.
+EndTracking ==
+    /\ MapLane /\ map.key # "" /\ ~map.paused
+    /\ map' = [map EXCEPT !.key = "", !.location = "outside", !.awaiting = 0,
+        !.running = FALSE, !.primed = FALSE, !.nameFrom = 0,
+        !.pending = FALSE, !.reminded = FALSE, !.csv = @ + 1]
+    /\ UNCHANGED <<lane, reader, campaign, replay, departure, login>>
+
+\* Fill the real 64-entry FIFO using consecutive seeds in one area. Between
+\* finishes probe any old seed, or the first seed in a different area.
+CacheSize == 64
+CacheVisit(area, seed) ==
+    /\ lane = "fifo" /\ map.key = ""
+    /\ seed \in 1..(CacheSize + 1) /\ seed <= map.csv + 1
+    /\ area = "MapA" \/ (area = "MapB" /\ seed = 1)
+    /\ LET hit == \E i \in DOMAIN map.recent : map.recent[i] = <<area, seed>>
+       IN map' = IF hit THEN [map EXCEPT !.cachedVisit = TRUE, !.awaiting = 0]
+                 ELSE [map EXCEPT !.run = @ + 1, !.key = area, !.seed = seed,
+                        !.cachedVisit = FALSE, !.location = "map", !.running = TRUE,
+                        !.primed = TRUE, !.awaiting = IF @ = 0 THEN map.run + 1 ELSE @]
+    /\ UNCHANGED <<lane, reader, campaign, replay, departure, login>>
+
+CacheFinish ==
+    /\ lane = "fifo" /\ map.key = "MapA" /\ map.seed = map.csv + 1
+    /\ LET kept == IF Len(map.recent) = CacheSize THEN Tail(map.recent) ELSE map.recent
+       IN map' = [map EXCEPT !.recent = Append(kept, <<map.key, map.seed>>),
+                   !.key = "", !.location = "outside", !.running = FALSE, !.primed = FALSE,
+                   !.csv = @ + 1]
+    /\ UNCHANGED <<lane, reader, campaign, replay, departure, login>>
+
 \* A button from a previous generation cannot finish its replacement.
 FinishRequest(g) ==
     /\ MapLane /\ lane # "names" /\ ~map.paused
@@ -372,14 +402,17 @@ QuitWithHeldRun ==
 Done == UNCHANGED vars
 
 Next ==
-    \/ \E s \in {"reader", "scan", "tail", "seeded", "unseeded", "names", "respawn", "sanctum", "login", "campaign", "core", "replay", "pause then split", "pause then resume", "late area"} : Choose(s)
+    \/ \E s \in {"reader", "scan", "tail", "fifo", "seeded", "unseeded", "names", "respawn", "sanctum", "login", "campaign", "core", "replay", "pause then split", "pause then resume", "late area"} : Choose(s)
     \/ \E cancel, eof \in BOOLEAN : ScanStartup(cancel, eof)
     \/ \E n \in {1, MaxPartial} : TailAppend(n)
     \/ TailNewline
     \/ ToggleReader \/ ReadPrefix \/ ReadDelimiter \/ ResetTail \/ Dispatch
     \/ \E k \in {"A", "A2", "B", "C", "U"} : Generate(k)
     \/ \E origin \in 1..3 : EnterName(origin)
-    \/ DieInMap \/ ConnectLogin
+    \/ DieInMap \/ ConnectLogin \/ EndTracking
+    \/ CacheFinish \/ CacheVisit("MapB", 1)
+    \/ /\ lane = "fifo" /\ map.key = ""
+       /\ \E seed \in 1..(CacheSize + 1) : CacheVisit("MapA", seed)
     \/ LeaveMap \/ DrainReminder \/ PauseMap \/ ResumeMap \/ FlushCsv
     \/ \E g \in 0..3 : FinishRequest(g)
     \/ \E fg \in BOOLEAN : SampleMap(fg)
@@ -563,6 +596,30 @@ UnnamedRunIsHeld ==
 SwitchDiscardsHeldRun ==
     [][(ReadOtherName /\ login.copy) =>
         (login'.held = 0 /\ login'.recorded = login.recorded)]_vars
+LogCloseKeepsCache ==
+    [][EndTracking =>
+        /\ map'.completed = map.completed /\ map'.finishedSeeds = map.finishedSeeds
+        /\ map'.key = "" /\ map'.awaiting = 0 /\ map'.csv = map.csv + 1]_vars
+
+\* Independently derive the suffix and admissible probes from the number of
+\* successful manual finishes. A cache hit must not promote the key.
+FinishCacheInOrder ==
+    lane = "fifo" =>
+        /\ map.csv \in 0..65
+        /\ Len(map.recent) = (IF map.csv > 64 THEN 64 ELSE map.csv)
+        /\ \A i \in DOMAIN map.recent :
+                map.recent[i] = <<"MapA", map.csv - Len(map.recent) + i>>
+        /\ map.run = map.csv + (IF map.key = "" THEN 0 ELSE 1)
+        /\ (map.key = "MapA" => map.seed > map.csv \/ map.seed <= map.csv - 64)
+FinishCacheAtCapacity ==
+    lane = "fifo" =>
+        IF map.key = "" THEN
+            /\ ENABLED (CacheVisit("MapB", 1) /\ map'.key = "MapB")
+            /\ \A seed \in 1..65 : seed <= map.csv + 1 =>
+                ENABLED (CacheVisit("MapA", seed) /\
+                    (map'.key = "" <=> (seed <= map.csv /\ seed > map.csv - 64)))
+        ELSE (map.key = "MapA" /\ map.seed = map.csv + 1) => ENABLED CacheFinish
+
 TailResetClearsPrefix ==
     lane = "reader" /\ reader.chunk = -1 /\ reader.partial # -1 =>
         ENABLED (ResetTail /\ reader'.partial = -1)

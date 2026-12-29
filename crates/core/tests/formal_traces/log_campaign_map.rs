@@ -144,6 +144,7 @@ enum Input {
     Death,
     Finish,
     FinishId(u64),
+    EndTracking,
     Unseeded,
     Sample(bool),
     Pause,
@@ -197,6 +198,19 @@ fn maps(name: &'static str, lane: &str, inputs: &[Input]) -> Trace {
             ),
             Input::Login => ("ConnectLogin", "", "Connected to test.login.invalid".into()),
             Input::Death => ("DieInMap", "", ": 가짜 님이 사망했습니다.".into()),
+            Input::EndTracking => {
+                let ok = tracker.finish_active(now, true, recent);
+                trace.step(
+                    "EndTracking",
+                    "",
+                    (
+                        ok,
+                        tracker.has_active(),
+                        tracker.session_stats().completed_runs,
+                    ),
+                );
+                continue;
+            }
             Input::Finish | Input::FinishId(_) => {
                 let generation = if let Input::FinishId(id) = input {
                     *id
@@ -264,6 +278,60 @@ fn maps(name: &'static str, lane: &str, inputs: &[Input]) -> Trace {
     trace
 }
 
+fn seed_cache(name: &'static str, same_area: bool) -> Trace {
+    let mut trace = choose(name, "fifo");
+    let mut tracker = MapTracker::for_game(Game::Poe1);
+    let names = Names::default();
+    let now = Instant::now();
+    let recent = Some(Duration::ZERO);
+    let visit = |tracker: &mut MapTracker, trace: &mut Trace, area: &str, seed: u64, level: u32| {
+        let line = format!("[synthetic] Generating level {level} area \"{area}\" with seed {seed}");
+        let event = parse_line(&line).unwrap();
+        let changed = tracker.on_log(&event, &names, now, true, recent, || format!("run-{seed}"));
+        let snapshot = tracker.snapshot();
+        let current = snapshot.current.as_ref();
+        trace.step(
+            "CacheVisit",
+            (area, seed, level),
+            (
+                changed,
+                current.map_or(0, |m| m.generation),
+                current.map_or("", |m| m.area_id.as_str()),
+                current.map_or(0, |m| m.level),
+                snapshot.stats.completed_runs,
+            ),
+        );
+    };
+    let count = if same_area { 65 } else { 1 };
+    for seed in 1..=count {
+        visit(&mut tracker, &mut trace, "MapA", seed, 80);
+        let generation = tracker.active_run().unwrap();
+        let ok = tracker.finish_active_generation(generation, now, true, recent);
+        trace.step(
+            "CacheFinish",
+            generation,
+            (
+                ok,
+                tracker.has_active(),
+                tracker.session_stats().completed_runs,
+            ),
+        );
+        if matches!(seed, 63 | 64) {
+            visit(&mut tracker, &mut trace, "MapA", 1, 81);
+        }
+    }
+    if same_area {
+        for seed in 2..=65 {
+            visit(&mut tracker, &mut trace, "MapA", seed, 80);
+        }
+        visit(&mut tracker, &mut trace, "MapA", 1, 80);
+    } else {
+        visit(&mut tracker, &mut trace, "MapB", 1, 80);
+    }
+    assert_eq!(tracker.take_run_changes().finished.len(), count as usize);
+    trace
+}
+
 #[test]
 fn log_campaign_map() {
     use Input::*;
@@ -274,6 +342,13 @@ fn log_campaign_map() {
         "log-campaign-map",
         [
             line_limit(),
+            seed_cache("seed_cache_fifo", true),
+            seed_cache("same_seed_other_area", false),
+            maps(
+                "end_tracking",
+                "seeded",
+                &[A, EndTracking, A, Finish, Drain],
+            ),
             maps(
                 "map_focus",
                 "unseeded",

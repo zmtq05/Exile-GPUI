@@ -27,6 +27,7 @@ export function state(v) {
       if (v.login.over) return "캐릭터 확인 또는 종료";
       if (v.login.held) return "끝난 캠페인 기록 보류";
       return v.login.copy ? "접속 후 이름 대기" : "슬롯의 캐릭터 확인됨";
+    case "fifo": return v.map.key ? "Map run open" : "수동 종료한 시드 확인";
     case "inbox": return v.replay.left ? "대기 중인 로그 확인" : "기존 명령 순서 유지";
     case "replay":
       if (v.replay.phase === "drained" &&
@@ -47,6 +48,9 @@ export function step(action, from, to) {
   switch (action) {
     case "Choose": return "follow this part of tracking";
     case "ToggleReader": return to.reader.gen === 1 ? "pause log reading" : "resume log reading";
+    case "CacheVisit": return to.map.key ? "지역을 새 판으로 연다" : "수동 종료한 지역을 건너뛴다";
+    case "CacheFinish": return "수동 종료한 시드를 순서대로 보관한다";
+    case "EndTracking": return "로그를 닫고 현재 판을 정산한다";
     case "Generate":
       if (!from.map.key && to.map.reopenedSeed) return null;
       return "read the generated area";

@@ -29,8 +29,15 @@ Observe(e) ==
           /\ EnterName(IF e.arg = "first" THEN 1 ELSE 2) /\ e.after = MapView(map')
       [] e.op = "ConnectLogin" -> ConnectLogin /\ e.after = MapView(map')
       [] e.op = "DieInMap" -> DieInMap /\ e.after = MapView(map')
-      [] e.op = "FinishMap" ->
-          /\ FinishRequest(e.arg)
+      [] e.op = "CacheVisit" ->
+          /\ CacheVisit(e.arg[1], e.arg[2]) /\ e.arg[3] \in {80, 81}
+          /\ LET opened == map'.key # "" IN
+              e.after = <<opened, IF opened THEN map'.run ELSE 0, map'.key,
+                          IF opened THEN e.arg[3] ELSE 0, map'.csv>>
+      [] e.op \in {"FinishMap", "CacheFinish", "EndTracking"} ->
+          /\ CASE e.op = "FinishMap" -> FinishRequest(e.arg)
+               [] e.op = "CacheFinish" -> CacheFinish /\ e.arg = map.run
+               [] OTHER -> EndTracking
           /\ e.after = <<map'.csv = map.csv + 1, map'.key # "", map'.csv>>
       [] e.op = "SampleMap" ->
           /\ SampleMap(e.arg)
