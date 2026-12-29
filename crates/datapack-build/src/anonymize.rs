@@ -109,9 +109,11 @@ pub fn anonymize_range(
                 let Ok(patch) = PatchVersion::parse(&patch) else {
                     continue;
                 };
-                output.push_str(&format!(
+                write!(
+                    output,
                     "{header}] Web root: https://patch.example/patch/{patch}/"
-                ));
+                )
+                .expect("writing to String");
             }
             LogEvent::AreaGenerated { level, area, seed } => {
                 write!(

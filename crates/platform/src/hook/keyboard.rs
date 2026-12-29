@@ -12,7 +12,7 @@ use exile_core::settings::Modifiers;
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, MAPVK_VSC_TO_VK_EX, MapVirtualKeyW, VIRTUAL_KEY, VK_DECIMAL, VK_HANGUL,
-    VK_HANJA, VK_NUMPAD0, VK_NUMPAD9, VK_PACKET, VK_PAUSE, VK_RCONTROL, VK_RMENU,
+    VK_HANJA, VK_LCONTROL, VK_NUMPAD0, VK_NUMPAD9, VK_PACKET, VK_PAUSE, VK_RCONTROL, VK_RMENU,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, HC_ACTION, KBDLLHOOKSTRUCT, KillTimer, LLKHF_EXTENDED, LLKHF_INJECTED,
@@ -41,7 +41,7 @@ pub(super) fn physical_modifier_sides() -> ModifierSample {
 
 pub(super) fn sample_modifier_sides(down: impl Fn(VIRTUAL_KEY) -> bool) -> ModifierSample {
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN,
+        VK_LMENU, VK_LSHIFT, VK_LWIN, VK_RSHIFT, VK_RWIN,
     };
     let sample = |key| {
         let owned = crate::send::owns_modifier(key);
@@ -265,7 +265,7 @@ pub(super) fn handle_key(
         ours: kb.dwExtraInfo == INPUT_MARK,
         digit: None,
     };
-    if kb.vkCode == u32::from(windows::Win32::UI::Input::KeyboardAndMouse::VK_LCONTROL.0) {
+    if kb.vkCode == u32::from(VK_LCONTROL.0) {
         // 합성 누름보다 앞서 끝난 물리 입력은 이번 누름을 해제하지 않는다.
         if event.ours && event.pressed {
             crate::send::LCONTROL_TAKEN.store(PHYSICAL_LCTRL.get(), Ordering::Relaxed);

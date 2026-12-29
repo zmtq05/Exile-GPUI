@@ -407,11 +407,6 @@ impl HookHandle {
         self.join_thread()
     }
 
-    /// 스레드를 끝내고 기다린다. 스레드가 패닉했으면 `Err`.
-    pub fn stop(self) -> std::thread::Result<()> {
-        self.join()
-    }
-
     fn join_thread(&mut self) -> std::thread::Result<()> {
         let Some(thread) = self.thread.take() else {
             return Ok(());

@@ -62,27 +62,11 @@ use win32::{Block, Clipboard, present, read_current_utf16, read_dword};
 const MAX_PUBLIC_BYTES: usize = 64 * 1024 * 1024;
 pub use crate::types::{ClipboardError, ClipboardImage, RECOVERY_DELAYS_MS, Restore};
 
-impl ClipboardError {
-    /// 게시 후 재확인에 실패했다. 게시 번호가 없으므로 송신과 복원을 건너뛴다.
-    pub fn text_was_published(&self) -> bool {
-        matches!(self, Self::PublishedWrite)
-    }
-}
-
 /// 공개 형식을 열거 순서대로 보관한다. 개인정보의 원문은 보관하지 않는다.
 pub struct Saved {
     /// 저장할 때 개인정보 표시가 있어 원문 없이 비우기만 할 수 있다.
     pub private: bool,
     formats: Vec<SavedFormat>,
-}
-
-impl Restore {
-    pub fn sequence(self) -> Option<u32> {
-        match self {
-            Self::Restored(seq) => seq,
-            Self::Skipped => None,
-        }
-    }
 }
 
 /// 대기 구간에 한해 1ms 타이머 해상도를 요청한다.
