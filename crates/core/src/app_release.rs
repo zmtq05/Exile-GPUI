@@ -129,13 +129,9 @@ impl AppFolder {
             return Ok(None);
         }
         let marker = staged.join(VERSION);
-        match check_staged_file(&marker, MAX_MARKER_BYTES) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                remove_dir_if_present(&staged)?;
-                return Ok(None);
-            }
-            Err(error) => return Err(error),
+        if allow_missing(check_staged_file(&marker, MAX_MARKER_BYTES))?.is_none() {
+            remove_dir_if_present(&staged)?;
+            return Ok(None);
         }
         let record = fs::read_to_string(marker)?;
         let (version, expected) = record
@@ -201,12 +197,12 @@ impl AppFolder {
         let Some(expected) = recorded_hash(&previous) else {
             return Ok(());
         };
-        match file_hash(&previous) {
-            Ok(hash) if hash == expected => fs::remove_file(&previous)?,
-            Ok(_) => return Ok(()),
-            // 수동으로 이름을 되돌렸으면 표시만 남는다.
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
+        // 수동으로 이름을 되돌렸으면 표시만 남는다.
+        if let Some(hash) = allow_missing(file_hash(&previous))? {
+            if hash != expected {
+                return Ok(());
+            }
+            fs::remove_file(&previous)?;
         }
         remove_file_if_present(&previous.with_extension(ROLLBACK_MARKER))
     }
@@ -217,6 +213,11 @@ impl AppFolder {
 pub struct PartialUpdate {
     dir: PathBuf,
     finished: bool,
+}
+
+fn valid_entry_size(name: &str, size: u64) -> bool {
+    let minimum = if name == EXE { 1 } else { 0 };
+    (minimum..=MAX_FILE_BYTES).contains(&size)
 }
 
 impl PartialUpdate {
@@ -240,8 +241,7 @@ impl PartialUpdate {
             let size = entry.size();
             if entry.name_raw() != name.as_bytes()
                 || !entry.is_file()
-                || size > MAX_FILE_BYTES
-                || (name == EXE && size == 0)
+                || !valid_entry_size(name, size)
             {
                 return Err(UnpackError::Archive);
             }
@@ -348,10 +348,10 @@ fn recorded_hash(previous: &Path) -> Option<String> {
     if !meta.is_file() || is_link_or_reparse(&meta) || meta.len() != record_len {
         return None;
     }
-    match fs::symlink_metadata(previous) {
-        Ok(meta) if meta.is_file() && !is_link_or_reparse(&meta) => {}
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        _ => return None,
+    if let Some(meta) = allow_missing(fs::symlink_metadata(previous)).ok()?
+        && (!meta.is_file() || is_link_or_reparse(&meta))
+    {
+        return None;
     }
     let record = fs::read_to_string(marker).ok()?;
     let hash = record.strip_prefix(ROLLBACK_PREFIX)?;
@@ -359,11 +359,10 @@ fn recorded_hash(previous: &Path) -> Option<String> {
 }
 
 fn staging_exists(path: &Path) -> io::Result<bool> {
-    match fs::symlink_metadata(path) {
-        Ok(meta) if meta.is_dir() && !is_link_or_reparse(&meta) => Ok(true),
-        Ok(_) => Err(io::ErrorKind::AlreadyExists.into()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(error),
+    match allow_missing(fs::symlink_metadata(path))? {
+        Some(meta) if meta.is_dir() && !is_link_or_reparse(&meta) => Ok(true),
+        Some(_) => Err(io::ErrorKind::AlreadyExists.into()),
+        None => Ok(false),
     }
 }
 
@@ -388,18 +387,19 @@ fn remove_dir_if_present(path: &Path) -> io::Result<()> {
     }
     match fs::remove_dir(path) {
         Err(error) if error.kind() == io::ErrorKind::DirectoryNotEmpty => Ok(()),
-        result => ignore_missing(result),
+        result => allow_missing(result).map(drop),
     }
 }
 
 fn remove_file_if_present(path: &Path) -> io::Result<()> {
-    ignore_missing(fs::remove_file(path))
+    allow_missing(fs::remove_file(path)).map(drop)
 }
 
-fn ignore_missing(result: io::Result<()>) -> io::Result<()> {
+fn allow_missing<T>(result: io::Result<T>) -> io::Result<Option<T>> {
     match result {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        result => result,
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
     }
 }
 
@@ -867,4 +867,6 @@ mod tests {
             );
         }
     }
+
+    include!("../tests/mutant_kills/app_release.rs");
 }

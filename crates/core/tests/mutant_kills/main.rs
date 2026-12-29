@@ -11,6 +11,7 @@ mod settings;
 mod state;
 mod timer;
 mod tree;
+mod xp;
 
 use std::path::Path;
 
