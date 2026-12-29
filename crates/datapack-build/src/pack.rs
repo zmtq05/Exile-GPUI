@@ -8,6 +8,7 @@ use std::process::Command;
 use std::thread;
 
 use anyhow::{Context, bail, ensure};
+use exile_core::datapack::install::validate_archive;
 use exile_core::datapack::{
     DATAPACK_FORMAT, DataPack, FREE_NODES_FILE, GuideSource, Meta, TreeChanges, TreeIndex,
 };
@@ -15,6 +16,7 @@ use exile_core::game::Game;
 use exile_core::guide::sources::file_hash;
 use exile_core::guide::view::try_guide_files_in;
 use exile_core::patch::PatchVersion;
+use exile_core::paths::datapack_dir_name;
 use exile_core::tree::{data::TreeData, points::free_nodes};
 use serde::Deserialize;
 use zip::write::SimpleFileOptions;
@@ -470,16 +472,16 @@ pub fn run(build_dir: &Path, repo: &Path, cfg: &BuildConfig) -> anyhow::Result<P
     let patch_league = PatchVersion::parse(&cfg.patch)
         .with_context(|| format!("잘못된 패치 번호: {}", cfg.patch))?
         .league();
-    let (dist, root_name, release_prefix) = match cfg.game {
+    let root_name = datapack_dir_name(cfg.game);
+    let (dist, release_prefix) = match cfg.game {
         Game::Poe1 => {
             let (major, minor) = patch_league;
             (
                 repo.join("dist"),
-                "datapack",
                 Some(format!("exile-gpui-data-{major}.{minor}-")),
             )
         }
-        Game::Poe2 => (build_dir.to_owned(), "datapack-poe2", None),
+        Game::Poe2 => (build_dir.to_owned(), None),
     };
     let _dist_lock = staging::Lock::acquire(&dist)?;
     if let Some(prefix) = &release_prefix {
@@ -515,15 +517,7 @@ pub fn run(build_dir: &Path, repo: &Path, cfg: &BuildConfig) -> anyhow::Result<P
         let folder = temporary.join(root_name);
         let zip_path = temporary.join("pack.zip");
         fs::create_dir(&folder)?;
-        let id = build(
-            build_dir,
-            repo,
-            cfg,
-            patch_league,
-            &folder,
-            &zip_path,
-            root_name,
-        )?;
+        let id = build(build_dir, repo, cfg, patch_league, &folder, &zip_path)?;
         let output = match &release_prefix {
             Some(prefix) => dist.join(format!("{prefix}{id}")),
             None => dist.join(root_name),
@@ -678,7 +672,6 @@ fn build(
     patch_league: (u32, u32),
     output: &Path,
     zip_path: &Path,
-    root_name: &str,
 ) -> anyhow::Result<String> {
     let extract: ExtractMeta = serde_json::from_str(&fs::read_to_string(
         build_dir
@@ -781,12 +774,13 @@ fn build(
         files: hashes,
     };
     let json = serde_json::to_string_pretty(&meta)? + "\n";
-    fs::write(meta_path, json)?;
+    fs::write(&meta_path, json)?;
     let pack = DataPack::load(output, cfg.game)?;
     if cfg.game == Game::Poe1 {
         crate::check::read_trees(&pack, None)?;
     }
     crate::check::check_pack_guide(output, &pack)?;
+    drop(pack);
     let id = ContentHashes::read(output, &meta.files)?.id();
     const ZIP_BUFFER_SIZE: usize = 64 * 1024;
     let mut zip = zip::ZipWriter::new(BufWriter::with_capacity(
@@ -795,6 +789,7 @@ fn build(
     ));
     let options = SimpleFileOptions::default()
         .last_modified_time(zip::DateTime::from_date_and_time(1980, 1, 1, 0, 0, 0)?);
+    let root_name = datapack_dir_name(cfg.game);
     for (relative, path) in files {
         let method = if Path::new(&relative)
             .extension()
@@ -812,6 +807,8 @@ fn build(
         std::io::copy(&mut input, &mut zip)?;
     }
     zip.finish()?.flush()?;
+    validate_archive(zip_path, &meta, &file_hash(&meta_path)?)
+        .context("데이터 팩 ZIP 설치 검사 실패")?;
     Ok(id)
 }
 
@@ -882,11 +879,13 @@ mod tests {
             let output = repo.join("pack");
             let zip_path = repo.join("pack.zip");
             fs::create_dir(&output).unwrap();
-            let id = build(&build_dir, repo, &cfg, (3, 29), &output, &zip_path, "pack").unwrap();
+            let root = datapack_dir_name(game);
+            let id = build(&build_dir, repo, &cfg, (3, 29), &output, &zip_path).unwrap();
             assert!(!output.join("fonts").exists());
             let mut zip = zip::ZipArchive::new(fs::File::open(zip_path).unwrap()).unwrap();
             let mut meta: Meta =
-                serde_json::from_reader(zip.by_name("pack/meta.json").unwrap()).unwrap();
+                serde_json::from_reader(zip.by_name(&format!("{root}/meta.json")).unwrap())
+                    .unwrap();
             assert!(!meta.files.keys().any(|name| name.starts_with("fonts/")));
             for (path, expected) in [
                 ("game/gem_tiers.json", game == Game::Poe2),
@@ -897,17 +896,18 @@ mod tests {
                 assert_eq!(output.join(path).exists(), expected, "{game:?} {path}");
                 assert_eq!(meta.files.contains_key(path), expected, "{game:?} {path}");
                 assert_eq!(
-                    zip.by_name(&format!("pack/{path}")).is_ok(),
+                    zip.by_name(&format!("{root}/{path}")).is_ok(),
                     expected,
                     "{game:?} {path}"
                 );
                 assert!(staging.join(path).is_file());
             }
+            let fonts = format!("{root}/fonts/");
             assert!(
                 !zip.file_names()
-                    .any(|name| name.unwrap().starts_with("pack/fonts/"))
+                    .any(|name| name.unwrap().starts_with(&fonts))
             );
-            let entry = zip.by_name(&format!("pack/{POB_NOTICE}"));
+            let entry = zip.by_name(&format!("{root}/{POB_NOTICE}"));
             if game == Game::Poe1 {
                 let mut notice = String::new();
                 use std::io::Read;

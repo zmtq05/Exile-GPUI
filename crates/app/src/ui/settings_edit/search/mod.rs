@@ -164,7 +164,7 @@ impl SearchInput {
                     input.text().clone_into(value);
                 }
                 ready.typing = true;
-                ready.clear_status();
+                ready.copy_feedback.clear();
             }
             if edited || composition_changed {
                 cx.notify();
@@ -506,13 +506,6 @@ impl ReadyState {
                     *[start, min, max][index] = value;
                 }
             }
-        }
-    }
-
-    fn clear_status(&mut self) {
-        self.copy_feedback.clear();
-        if !matches!(self.status, Some(SearchStatus::Stale)) {
-            self.status = None;
         }
     }
 }
@@ -865,7 +858,7 @@ impl SearchEdits {
         match &mut self.state {
             LoadState::Ready(ready) => {
                 ready.status = match result {
-                    SearchSaveResult::Saved { strings, bytes } => {
+                    SearchSaveResult::Saved { strings, bytes, .. } => {
                         ready.saved = strings.clone();
                         ready.disk = Some(bytes.clone());
                         ready.drops_comments = false;
@@ -1159,14 +1152,18 @@ impl SettingsWindow {
         if self.search_busy(cx) {
             return false;
         }
-        let Some(index) = self
+        let Some((index, current)) = self
             .search
             .string_inputs
             .iter()
-            .position(|input| input.entity.read(cx).focus_handle(cx).is_focused(window))
+            .enumerate()
+            .find(|(_, input)| input.entity.read(cx).focus_handle(cx).is_focused(window))
         else {
             return false;
         };
+        if current.entity.read(cx).is_pasting() {
+            return true;
+        }
         if let Some(input) = self.search.string_inputs[index + 1..]
             .iter()
             .find(|input| input.read_only.is_none())
@@ -1282,7 +1279,7 @@ impl SettingsWindow {
                 .selected_string
                 .map(|selected| selected + usize::from(index <= selected));
         }
-        ready.clear_status();
+        ready.copy_feedback.clear();
         true
     }
 
@@ -1323,6 +1320,16 @@ impl SettingsWindow {
             return;
         };
         let typing = std::mem::take(&mut ready.typing);
+        let edited_since_failure = matches!(ready.status, Some(SearchStatus::Error(_)))
+            && self
+                .settings
+                .read(cx)
+                .search_failed
+                .as_ref()
+                .is_some_and(|failed| *failed.strings != ready.draft);
+        if edited_since_failure {
+            ready.status = None;
+        }
         if ready.draft == *ready.saved {
             self.settings
                 .update(cx, |settings, _| settings.search_failed = None);

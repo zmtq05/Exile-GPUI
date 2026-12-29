@@ -12,6 +12,7 @@ use super::{
     undo::deleted_line,
 };
 use crate::copy::action;
+use crate::session::NoticeLevel;
 use crate::ui::{
     map_tracker::{MapDisplay, MapNoteAction, note_label},
     text_input::TextInputEvent,
@@ -80,16 +81,13 @@ impl MapNotes {
         [&self.add_input, &self.run_input]
     }
 
-    /// 추가 칸의 글을 트래커가 받을 메모. 가득 차면 같은 글의 판 수 바꾸기만 받는다.
-    fn addable_note(&self, cx: &App) -> Option<MapNote> {
+    fn can_add(&self, cx: &App) -> bool {
         let display = cx.global::<MapDisplay>();
-        if !display.notes_writable {
-            return None;
-        }
-        let notes = &display.snapshot.notes;
-        MapNote::parse(self.add_input.read(cx).text()).filter(|note| {
-            notes.len() < MAX_MAP_NOTES || notes.iter().any(|existing| existing.text == note.text)
-        })
+        self.enabled
+            && display.enabled
+            && display.notes_writable
+            && MapNote::parse(self.add_input.read(cx).text())
+                .is_some_and(|note| note.fits_in(&display.snapshot.notes))
     }
 
     pub(super) fn has_unsaved_changes(&self, cx: &App) -> bool {
@@ -97,7 +95,7 @@ impl MapNotes {
     }
 
     fn add(&mut self, cx: &mut Context<Self>) {
-        if !cx.global::<MapDisplay>().enabled || self.addable_note(cx).is_none() {
+        if !self.can_add(cx) {
             return;
         }
         let input = self.add_input.clone();
@@ -107,6 +105,9 @@ impl MapNotes {
     }
 
     fn edit_run(&mut self, run: &MapRunRecord, cx: &mut Context<Self>) {
+        if ambiguous_run(&cx.global::<MapDisplay>().snapshot.recent_runs, run) {
+            return;
+        }
         let mut editing = run.clone();
         let raw_note = editing.note;
         editing.note = sanitize_run_note(&raw_note);
@@ -126,7 +127,7 @@ impl MapNotes {
         let Some(run) = &mut self.editing else {
             return;
         };
-        if run.note == note {
+        if run.note == note || ambiguous_run(&cx.global::<MapDisplay>().snapshot.recent_runs, run) {
             return;
         }
         run.note.clone_from(&note);
@@ -190,6 +191,8 @@ impl Render for MapNotes {
                 .text_color(theme.colors.muted_text)
                 .child(text)
         };
+        let warning =
+            |text: &'static str| widgets::settings_notice(NoticeLevel::Warning, text, theme, scale);
         let mut notes: Vec<Div> = snapshot
             .notes
             .iter()
@@ -245,10 +248,12 @@ impl Render for MapNotes {
             .chain(detached)
             .enumerate()
             .map(|(index, run)| {
-                let editing = self
-                    .editing
-                    .as_ref()
-                    .is_some_and(|editing| same_run(run, editing));
+                let ambiguous = ambiguous_run(&snapshot.recent_runs, run);
+                let editing = !ambiguous
+                    && self
+                        .editing
+                        .as_ref()
+                        .is_some_and(|editing| same_run(run, editing));
                 let line = row()
                     .debug_selector(move || format!("settings-map-run-{index}"))
                     .child(
@@ -272,6 +277,13 @@ impl Render for MapNotes {
                             .text_color(theme.colors.muted_text)
                             .child(time)
                     }));
+                let line = line.when(ambiguous, |line| {
+                    let id = format!("settings-map-run-duplicate-{index}");
+                    line.child(
+                        warning("맵과 시작 시각이 같아 편집할 수 없습니다.")
+                            .debug_selector(move || id),
+                    )
+                });
                 if editing {
                     line.child(self.input(
                         "settings-map-run-input",
@@ -310,13 +322,19 @@ impl Render for MapNotes {
                     .child(page_button(
                         format!("settings-map-run-edit-{index}"),
                         "편집",
-                        ButtonKind::Normal.enabled(enabled),
+                        ButtonKind::Normal.enabled(enabled && !ambiguous),
                         scale,
                         cx,
                         move |this, cx| this.edit_run(&run, cx),
                     ))
                 }
             });
+        let duplicate = MapNote::parse(self.add_input.read(cx).text()).is_some_and(|note| {
+            snapshot
+                .notes
+                .iter()
+                .any(|existing| existing.text == note.text)
+        });
         let add = row()
             .child(self.input(
                 "settings-map-note-input",
@@ -330,7 +348,7 @@ impl Render for MapNotes {
                 enter_button(
                     "settings-map-note-add",
                     action::ADD,
-                    ButtonKind::Normal.enabled(enabled && self.addable_note(cx).is_some()),
+                    ButtonKind::Normal.enabled(self.can_add(cx)),
                     scale,
                     cx,
                     Self::add,
@@ -342,8 +360,25 @@ impl Render for MapNotes {
             [widgets::settings_card_row(theme, scale)
                 .gap(theme.px(6., scale))
                 .child(add)
+                .when(enabled && display.notes_writable && duplicate, |row| {
+                    row.child(
+                        warning("같은 메모가 있습니다. 다른 내용을 입력하세요.")
+                            .debug_selector(|| "settings-map-note-duplicate".into()),
+                    )
+                })
+                .when(
+                    enabled
+                        && display.notes_writable
+                        && !duplicate
+                        && snapshot.notes.len() >= MAX_MAP_NOTES,
+                    |row| {
+                        row.child(warning(
+                            "메모가 가득 찼습니다. 기존 메모를 지운 뒤 추가하세요.",
+                        ))
+                    },
+                )
                 .when(enabled && !display.notes_writable, |row| {
-                    row.child(dim(crate::copy::notice::MAP_NOTES_READ_ONLY))
+                    row.child(warning(crate::copy::notice::MAP_NOTES_READ_ONLY))
                 })
                 .children(notes)]
             .into_iter()
@@ -363,6 +398,13 @@ impl Render for MapNotes {
 /// 트래커가 기록을 찾는 열쇠인 (시작 시각, 지역 ID)가 같다.
 fn same_run(a: &MapRunRecord, b: &MapRunRecord) -> bool {
     a.started_at == b.started_at && a.area_id == b.area_id
+}
+
+fn ambiguous_run(runs: &[MapRunRecord], run: &MapRunRecord) -> bool {
+    runs.iter()
+        .filter(|other| same_run(other, run))
+        .nth(1)
+        .is_some()
 }
 
 impl SettingsWindow {

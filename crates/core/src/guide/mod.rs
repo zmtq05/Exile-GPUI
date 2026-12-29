@@ -59,17 +59,26 @@ pub fn parse_file(path: &Path, text: &str) -> Result<GuideFile, Vec<Diagnostic>>
         )]
     })?;
 
-    if let Some((version, span)) = format_version(root.get_ref())
-        && version != i128::from(GUIDE_FORMAT)
-    {
-        let message = if version < i128::from(GUIDE_FORMAT) {
-            format!(
-                "이전 가이드 형식은 더 이상 지원하지 않습니다. 지원 형식은 {GUIDE_FORMAT}입니다. 사용자 사본이면 `guide reset` 뒤에 해당 막 번호를 붙여 실행하세요"
-            )
-        } else {
-            format!("가이드 형식이 지원 형식 {GUIDE_FORMAT}보다 새롭습니다")
-        };
-        return Err(vec![diagnostic(path, text, Some(span.start), message)]);
+    const INVALID_VALUE: &str = "가이드 TOML 항목이나 값의 형식이 올바르지 않습니다";
+    if let Some(meta) = root.get_ref().get("meta") {
+        if let Some((version, span)) = format_version(meta)
+            && version != i128::from(GUIDE_FORMAT)
+        {
+            return Err(vec![diagnostic(
+                path,
+                text,
+                Some(span.start),
+                unsupported_version(version),
+            )]);
+        }
+        if table_of(meta).is_none() {
+            return Err(vec![diagnostic(
+                path,
+                text,
+                Some(meta.span().start),
+                INVALID_VALUE,
+            )]);
+        }
     }
 
     let mut locations = SourceMap::default();
@@ -80,20 +89,30 @@ pub fn parse_file(path: &Path, text: &str) -> Result<GuideFile, Vec<Diagnostic>>
             path,
             text,
             e.span().map(|s| s.start),
-            "가이드 TOML 항목이나 값의 형식이 올바르지 않습니다",
+            INVALID_VALUE,
         )]
     })?;
-    if file.meta.act == 0 {
+    let meta_error = if file.meta.format_version != GUIDE_FORMAT {
+        Some((
+            "meta.format_version",
+            unsupported_version(i128::from(file.meta.format_version)),
+        ))
+    } else if file.meta.act == 0 {
+        Some(("meta.act", "막 번호는 1 이상이어야 합니다".to_owned()))
+    } else {
+        None
+    };
+    if let Some((key, message)) = meta_error {
         let at = locations
-            .get("meta.act")
-            .expect("deserialized meta.act has a recorded location");
+            .get(key)
+            .unwrap_or(SourceLocation { line: 1, column: 1 });
         return Err(vec![Diagnostic {
             file: path.to_path_buf(),
             line: at.line,
             column: at.column,
             severity: Severity::Error,
             kind: DiagnosticKind::Parse,
-            message: "막 번호는 1 이상이어야 합니다".to_owned(),
+            message,
             suggestions: Vec::new(),
         }]);
     }
@@ -102,16 +121,28 @@ pub fn parse_file(path: &Path, text: &str) -> Result<GuideFile, Vec<Diagnostic>>
     Ok(file)
 }
 
-fn format_version(root: &DeTable<'_>) -> Option<(i128, Range<usize>)> {
-    let DeValue::Table(meta) = root.get("meta")?.get_ref() else {
-        return None;
+fn unsupported_version(version: i128) -> String {
+    if version < i128::from(GUIDE_FORMAT) {
+        format!(
+            "이전 가이드 형식은 더 이상 지원하지 않습니다. 지원 형식은 {GUIDE_FORMAT}입니다. 사용자 사본이면 `guide reset` 뒤에 해당 막 번호를 붙여 실행하세요"
+        )
+    } else {
+        format!("가이드 형식이 지원 형식 {GUIDE_FORMAT}보다 새롭습니다")
+    }
+}
+
+fn format_version(meta: &Spanned<DeValue<'_>>) -> Option<(i128, Range<usize>)> {
+    let (value, span) = if let Some(table) = table_of(meta) {
+        let value = table.get("format_version")?;
+        (value, value.span())
+    } else {
+        (array_of(meta)?.iter().next()?, meta.span())
     };
-    let value = meta.get("format_version")?;
     let DeValue::Integer(i) = value.get_ref() else {
         return None;
     };
     let version = i128::from_str_radix(i.as_str(), i.radix()).ok()?;
-    Some((version, value.span()))
+    Some((version, span))
 }
 
 fn table_of<'a, 'i>(value: &'a Spanned<DeValue<'i>>) -> Option<&'a DeTable<'i>> {

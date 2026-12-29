@@ -95,7 +95,11 @@ pub(super) fn finish_mouse_install(
 
 unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let consumed = code == HC_ACTION as i32
-        && catch_unwind(AssertUnwindSafe(|| handle_mouse(wparam, lparam))).unwrap_or(false);
+        && catch_unwind(AssertUnwindSafe(|| {
+            // SAFETY: WH_MOUSE_LL의 HC_ACTION은 콜백이 끝날 때까지 유효한 MSLLHOOKSTRUCT를 넘긴다.
+            unsafe { dispatch_mouse(wparam, lparam, || physical_modifier_sides().reported) }
+        }))
+        .unwrap_or(false);
     if consumed {
         return LRESULT(1);
     }
@@ -103,16 +107,29 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
 }
 
+#[cfg(test)]
 pub(super) fn handle_mouse(wparam: WPARAM, lparam: LPARAM) -> bool {
-    handle_mouse_with_modifiers(wparam, lparam, physical_modifier_sides)
+    handle_mouse_with_modifiers(wparam, lparam, || physical_modifier_sides().reported)
 }
 
+#[cfg(test)]
 pub(super) fn handle_mouse_with_modifiers(
     wparam: WPARAM,
     lparam: LPARAM,
     physical: impl FnOnce() -> [u8; 4],
 ) -> bool {
-    // SAFETY: WH_MOUSE_LL의 HC_ACTION에서 받은 구조체는 콜백이 끝날 때까지 유효하다.
+    // SAFETY: 훅 테스트는 호출이 끝날 때까지 살아 있는 지역 변수의 주소를 넘긴다.
+    unsafe { dispatch_mouse(wparam, lparam, physical) }
+}
+
+/// # Safety
+/// `lparam`은 null이거나 호출이 끝날 때까지 읽을 수 있는 정렬된 MSLLHOOKSTRUCT의 주소여야 한다.
+unsafe fn dispatch_mouse(
+    wparam: WPARAM,
+    lparam: LPARAM,
+    physical: impl FnOnce() -> [u8; 4],
+) -> bool {
+    // SAFETY: 호출자가 구조체의 수명과 정렬을 보장하며 null은 아래에서 거른다.
     let Some(mouse) = (unsafe { (lparam.0 as *const MSLLHOOKSTRUCT).as_ref() }) else {
         return false;
     };

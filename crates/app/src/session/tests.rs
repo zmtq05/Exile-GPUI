@@ -1335,7 +1335,7 @@ fn reset_progress_clears_the_previous_character_level() {
 
 #[test]
 fn slot_save_retries_wait_and_report_each_failure_streak_once() {
-    use crate::save_queue::{SaveDone, SaveTracker};
+    use crate::save_queue::{SaveDone, SaveTarget, SaveTracker};
 
     let mut session = reward_test_session();
     assert!(session.set_gem_cut_only_eligible(true));
@@ -1343,8 +1343,13 @@ fn slot_save_retries_wait_and_report_each_failure_streak_once() {
     assert!(session.take_slot_saves().is_empty());
     let mut tracker = SaveTracker::default();
     let path = std::path::PathBuf::from("slot.json");
-    tracker.record(path.clone(), 2, snapshot.slot, snapshot.epoch);
+    let target = SaveTarget::Slot {
+        id: snapshot.slot,
+        epoch: snapshot.epoch,
+    };
+    tracker.record(path.clone(), 2, target);
     let mut done = SaveDone {
+        target,
         path,
         generation: 1,
         result: Err("fixture write failure".into()),

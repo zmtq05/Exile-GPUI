@@ -36,7 +36,8 @@ enum Disk {
 pub(super) struct PriceState {
     pub(super) cache: PriceCache,
     pub(super) rune_expiry: Option<u64>,
-    pub(super) requests: Requests,
+    requests: Requests,
+    auto_retries: BTreeMap<(String, GroupId), u64>,
     issued_revision: u64,
     league_revision: u64,
     disk: Disk,
@@ -86,7 +87,8 @@ impl PriceState {
                     && !cached.prices.is_empty()
                     && cached.fetched_unix_secs > incoming.fetched_unix_secs
             }) {
-                self.cache.groups.insert(group, incoming);
+                self.cache
+                    .store(group, league, incoming.fetched_unix_secs, incoming.prices);
             }
             // 이미 갱신 주기를 넘긴 미러 시세는 즉시 다시 요청하지 않는다.
             if self.cache.stale(group, league, now) {
@@ -94,6 +96,15 @@ impl PriceState {
             }
         }
         self.requests.use_prices(group, league, &self.cache);
+        if let Some(deadline) = self.auto_retries.get_mut(&(league.into(), group))
+            && let Some(refresh) = self
+                .cache
+                .groups
+                .get(&group)
+                .and_then(|g| g.refresh_at(league))
+        {
+            *deadline = (*deadline).min(refresh);
+        }
     }
 
     /// 새 창이 열렸으면 이전 조회가 목록까지 되돌리지 못하게 한다.
@@ -154,8 +165,16 @@ impl PriceState {
             }
         }
         let confirmed = discovery.is_some_and(|(_, list)| list.confirmed);
-        self.requests
-            .finish(group, request, setting, league, confirmed, now)
+        let reply = self
+            .requests
+            .finish(group, request, setting, league, confirmed, now);
+        if reply.accepted() && self.requests.league(setting).is_empty() {
+            self.auto_retries.insert(
+                (league.into(), group),
+                now.saturating_add(exile_core::stash_ninja::RETRY_SECS),
+            );
+        }
+        reply
     }
 
     fn discovered_leagues(
@@ -192,17 +211,33 @@ impl PriceState {
         }
     }
 
+    pub(super) fn cancel_other_leagues(&mut self, setting: &str) {
+        self.requests.cancel_other_leagues(setting);
+        if !setting.trim().is_empty() {
+            self.auto_retries.clear();
+        }
+    }
+
     /// 상류 `Stash_PriceFetch`: 61분이 지났거나 리그가 바뀐 묶음만 다시 받는다.
     fn begin(&mut self, groups: &[GroupId], setting: &str, now: u64) -> Option<Batch> {
         if self.disk == Disk::Loading {
             return None;
         }
-        self.requests.cancel_other_leagues(setting);
+        self.cancel_other_leagues(setting);
         let league = self.requests.league(setting);
+        self.auto_retries.retain(|_, at| *at > now);
+        let fallback = if league.is_empty() {
+            self.requests
+                .fallback_league(&self.cache)
+                .unwrap_or("Standard")
+                .to_owned()
+        } else {
+            String::new()
+        };
         let mut pending = Vec::new();
         for &group in groups {
             let needed = if league.is_empty() {
-                !self.requests.waiting(group, now)
+                !self.auto_retries.contains_key(&(fallback.clone(), group))
             } else {
                 self.cache.stale(group, &league, now)
             };
@@ -214,13 +249,7 @@ impl PriceState {
             return None;
         }
         let mut cached = BTreeMap::<String, Vec<GroupId>>::new();
-        let mut fallback = String::new();
         if league.is_empty() {
-            fallback = self
-                .requests
-                .fallback_league(&self.cache)
-                .unwrap_or("Standard")
-                .to_owned();
             for &(group, _) in &pending {
                 let Some(entry) = self.cache.groups.get(&group) else {
                     continue;
@@ -228,10 +257,10 @@ impl PriceState {
                 if !self.cache.stale(group, &entry.league, now) {
                     cached.entry(entry.league.clone()).or_default().push(group);
                 }
-                if let Some((name, retry)) = &entry.other_failure
-                    && now < *retry
-                {
-                    cached.entry(name.clone()).or_default().push(group);
+                for (name, retry) in &entry.other_retries {
+                    if now < *retry {
+                        cached.entry(name.clone()).or_default().push(group);
+                    }
                 }
             }
         }
@@ -563,7 +592,7 @@ mod tests {
             "iron-rune".into(),
             Price {
                 name: name.into(),
-                units: [1.; 3],
+                units: [Some(1.); 3],
                 trend: vec![],
             },
         )]
@@ -572,6 +601,28 @@ mod tests {
 
     fn names(batch: &Batch) -> Vec<GroupId> {
         batch.groups.iter().map(|&(group, _)| group).collect()
+    }
+
+    #[test]
+    fn auto_retry_follows_the_fallback_league() {
+        let mut state = PriceState::default();
+        let group = GroupId::Runes;
+        state.cache.leagues = vec![league("A")];
+        let token = request(&mut state, group, "", 100).unwrap();
+        assert!(
+            state
+                .finish_request(group, token, "", "A", None, 101)
+                .accepted()
+        );
+        assert!(state.begin(&[group], "", 102).is_none());
+        state.cache.leagues = vec![league("B")];
+        assert_eq!(
+            state
+                .begin(&[group], "", 103)
+                .expect("B must not wait for A")
+                .fallback,
+            "B"
+        );
     }
 
     #[test]
@@ -774,9 +825,7 @@ mod tests {
         assert_eq!(batch.fallback, "Last season");
         let (_, token) = batch.groups.into_iter().next().unwrap();
         assert_eq!(
-            state
-                .requests
-                .finish(group, token, "", "Last season", false, 100),
+            state.finish_request(group, token, "", "Last season", None, 100),
             PriceReply::Accepted
         );
         assert!(state.begin(&[group], "", 101).is_none());
@@ -1069,9 +1118,7 @@ mod tests {
         let group = GroupId::Runes;
         let fallback = request(&mut state, group, "", 1000).unwrap();
         assert_eq!(
-            state
-                .requests
-                .finish(group, fallback, "", "Standard", false, 1000),
+            state.finish_request(group, fallback, "", "Standard", None, 1000),
             PriceReply::Accepted
         );
         state
@@ -1111,7 +1158,7 @@ mod tests {
         .unwrap();
         let mut state = PriceState::default();
         let mut old = prices("Iron Rune");
-        old.get_mut("iron-rune").unwrap().units[1] = 100.;
+        old.get_mut("iron-rune").unwrap().units[1] = Some(100.);
         state.cache.store(GroupId::Runes, "A", 1000, old);
         state
             .cache
@@ -1139,19 +1186,17 @@ mod tests {
     fn returning_to_auto_retries_after_manual_prices() {
         let mut state = PriceState::default();
         let group = GroupId::Runes;
+        state.cache.leagues = vec![league("A")];
         let old = request(&mut state, group, "", 1000).unwrap();
-        assert!(
-            state
-                .requests
-                .finish(group, old, "", "Standard", false, 1000)
-                .accepted()
+        assert_eq!(
+            state.finish_request(group, old, "", "A", None, 1000),
+            PriceReply::Accepted
         );
+        assert!(request(&mut state, group, "", 1001).is_none());
         let b = request(&mut state, group, "B", 1001).unwrap();
-        assert!(
-            state
-                .requests
-                .finish(group, b, "B", "B", false, 1001)
-                .accepted()
+        assert_eq!(
+            state.finish_request(group, b, "B", "B", None, 1001),
+            PriceReply::Accepted
         );
         state.cache.store(group, "B", 1001, prices("Iron Rune"));
         assert_eq!(
@@ -1288,12 +1333,12 @@ mod tests {
                 replies.reverse();
             }
             let mut retried = Vec::new();
-            for (group, request, league, confirmed) in replies {
-                let reply = state
-                    .requests
-                    .finish(group, request, "", league, confirmed, 10_000);
+            for (group, request, name, confirmed) in replies {
+                let discovery = confirmed.then(|| (1, primary(vec![league(name)]).unwrap()));
+                let reply =
+                    state.finish_request(group, request, "", name, discovery.as_ref(), 10_000);
                 if reply.accepted() {
-                    state.cache.store(group, league, 10_000, prices("x"));
+                    state.cache.store(group, name, 10_000, prices("x"));
                 }
                 if reply.refreshes(group, GroupId::Runes) {
                     retried.extend(state.begin(&[GroupId::Runes], "", 10_000).map(|b| b.league));

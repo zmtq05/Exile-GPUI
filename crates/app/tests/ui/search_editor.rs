@@ -2071,6 +2071,65 @@ fn tree_collapse_keeps_selection_and_issue_click_reveals_its_entry() {
 }
 
 #[test]
+fn search_enter_does_not_cancel_a_pending_paste() {
+    let mut editor = Editor::open(Some(SOURCE));
+    editor.cx.update(|_, cx| {
+        cx.set_global(TextInputClipboard::new(
+            || Ok((1, Some("pasted".into()))),
+            |_| std::future::ready(None),
+        ));
+    });
+    editor.click("search-string-input-0");
+    editor.keys("ctrl-a ctrl-v enter");
+    assert_eq!(editor.text("search-string-input-0"), "pasted");
+    assert_eq!(editor.text("search-value"), "pasted");
+    editor.keys("enter");
+    assert_eq!(editor.text("search-value"), "level");
+}
+
+#[test]
+fn search_enter_repeat_does_not_add_another_row() {
+    let mut editor = Editor::open(Some(SOURCE));
+    editor.click("search-string-input-0");
+    editor.keys("enter");
+    editor.cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke {
+            modifiers: Modifiers::default(),
+            key: "enter".into(),
+            key_char: None,
+        },
+        is_held: true,
+        prefer_character_input: false,
+    });
+    editor.cx.run_until_parked_with_frame();
+    assert_eq!(editor.text("search-value"), "level");
+    assert!(!editor.shows("search-string-input-2"));
+}
+
+#[test]
+fn search_enter_does_not_advance_during_a_discard_hold() {
+    let mut editor = Editor::open(Some(SOURCE));
+    activate_window(&mut editor.cx);
+    editor.replace("search-string-input-0", "draft");
+    let first = editor.input("search-string-input-0");
+    for button in ["search-reload", "search-revert"] {
+        let position = editor.bounds(button).center();
+        editor
+            .cx
+            .simulate_mouse_down(position, MouseButton::Left, Modifiers::default());
+        editor.cx.update(|window, cx| {
+            window.focus(&first.read(cx).focus_handle(cx), cx);
+        });
+        editor.keys("enter");
+        assert_eq!(editor.text("search-value"), "draft", "{button}");
+        editor
+            .cx
+            .simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+        editor.cx.run_until_parked_with_frame();
+    }
+}
+
+#[test]
 fn enter_advances_and_row_entities_follow_strings_when_reordered() {
     let mut editor = Editor::open(Some(SOURCE));
     editor.replace("search-string-input-0", "changed");
@@ -2715,15 +2774,49 @@ fn an_edit_with_an_error_is_saved_once_it_is_corrected() {
     );
 }
 
-#[test]
-fn a_failed_save_shows_how_to_resume_autosave() {
-    let mut editor = Editor::open(Some(&formatted()));
+fn editor_after_failed_save() -> Editor {
+    let original = formatted();
+    let mut editor = Editor::open(Some(&original));
     fs::remove_file(&editor.path).unwrap();
     fs::create_dir(&editor.path).unwrap();
     editor.click("search-string-1-delete");
     assert!(editor.shows("search-save-error"));
+    fs::remove_dir(&editor.path).unwrap();
+    fs::write(&editor.path, original).unwrap();
+    editor
+}
+
+#[test]
+fn a_failed_save_shows_how_to_resume_autosave() {
+    let mut editor = editor_after_failed_save();
     assert!(editor.shows("search-save"));
     assert!(editor.shows("search-autosave:자동 저장 중단 | 다시 저장을 누르세요"));
+
+    editor.replace("search-value", "edited");
+    editor
+        .cx
+        .advance_clock(std::time::Duration::from_millis(500));
+    editor.cx.run_until_parked_with_frame();
+    assert!(!editor.shows("search-save-error"));
+    assert_eq!(strings_on_disk(&editor, 0, 0), ["edited"]);
+}
+
+#[test]
+fn search_navigation_does_not_retry_a_failed_save() {
+    let mut editor = editor_after_failed_save();
+    for target in ["search-list-0-collapse", "search-list-1", "search-add-list"] {
+        editor.click(target);
+        assert_eq!(
+            strings_on_disk(&editor, 0, 0),
+            ["quality", "level"],
+            "{target}"
+        );
+        assert!(editor.shows("search-save-error"), "{target}");
+        assert!(editor.shows("search-save"), "{target}");
+    }
+    editor.click("search-save");
+    assert!(!editor.shows("search-save-error"));
+    assert_eq!(strings_on_disk(&editor, 0, 0), ["quality"]);
 }
 
 #[test]

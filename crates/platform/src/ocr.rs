@@ -51,6 +51,8 @@ pub use native::{OcrEngineHandle, available_languages};
 mod native {
     use super::*;
     use crate::winrt::initialize;
+    use std::sync::{Arc, Condvar};
+    use std::time::Duration;
     use windows::{
         Globalization::Language,
         Graphics::Imaging::{BitmapAlphaMode, BitmapPixelFormat, SoftwareBitmap},
@@ -63,6 +65,38 @@ mod native {
             Self::WinRt(error.to_string())
         }
     }
+
+    type Completion<T> = Box<dyn FnOnce(windows::core::Result<T>) + Send>;
+
+    pub(super) fn wait_for_recognition<T: Send + 'static>(
+        timeout: Duration,
+        register: impl FnOnce(Completion<T>) -> windows::core::Result<()>,
+        cancel: impl FnOnce() -> windows::core::Result<()>,
+    ) -> Result<T, OcrError> {
+        let state = Arc::new((Mutex::new(None), Condvar::new()));
+        let callback = Arc::clone(&state);
+        register(Box::new(move |result| {
+            *callback.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
+            callback.1.notify_one();
+        }))?;
+
+        let result = state.0.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut result, _) = state
+            .1
+            .wait_timeout_while(result, timeout, |result| result.is_none())
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(result) = result.take() {
+            return Ok(result?);
+        }
+
+        // Cancel이 완료 콜백을 즉시 호출할 수 있다.
+        drop(result);
+        let _ = cancel();
+        Err(OcrError::WinRt(format!(
+            "OCR 인식 제한 시간({timeout:?})을 초과했습니다"
+        )))
+    }
+
     pub struct OcrEngineHandle(OcrEngine);
     fn languages() -> windows::core::Result<Vec<String>> {
         initialize()?;
@@ -138,7 +172,14 @@ mod native {
                 image.height as i32,
                 BitmapAlphaMode::Ignore,
             )?;
-            let lines = self.0.RecognizeAsync(&bitmap)?.join()?.Lines()?;
+            let operation = self.0.RecognizeAsync(&bitmap)?;
+            // when은 SetCompleted 등록 오류를 바로 반환하고 완료 시 GetResults를 호출한다.
+            let result = wait_for_recognition(
+                Duration::from_secs(5),
+                |completed| operation.when(completed),
+                || operation.Cancel(),
+            )?;
+            let lines = result.Lines()?;
             let mut text = String::new();
             for i in 0..lines.Size()? {
                 if i != 0 {
@@ -169,6 +210,7 @@ impl OcrEngineHandle {
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+    use std::time::Duration;
     use windows::{
         Win32::{Foundation::RECT, Graphics::Gdi::*},
         core::w,
@@ -236,6 +278,73 @@ mod tests {
     }
     fn has_english(languages: &[String]) -> bool {
         languages.iter().any(|s| s.starts_with("en"))
+    }
+
+    fn check_worker_returns(check: impl FnOnce() + Send + 'static) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            check();
+            let _ = tx.send(());
+        });
+        if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
+            rx.recv_timeout(Duration::from_secs(2))
+        {
+            panic!("OCR 작업 스레드가 2초 안에 반환되지 않았습니다");
+        }
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn failed_registration_does_not_park_worker() {
+        check_worker_returns(|| {
+            use windows::Win32::Foundation::E_ILLEGAL_DELEGATE_ASSIGNMENT;
+            let error = windows::core::Error::from_hresult(E_ILLEGAL_DELEGATE_ASSIGNMENT);
+            let result = native::wait_for_recognition::<()>(
+                Duration::from_secs(30),
+                |_| Err(error.clone()),
+                || panic!("등록 실패 시 취소하지 않는다"),
+            );
+            assert!(
+                matches!(result, Err(OcrError::WinRt(message)) if message == error.to_string())
+            );
+        });
+    }
+
+    #[test]
+    fn timeout_cancels_once_and_ignores_late_completion() {
+        check_worker_returns(|| {
+            let callback = std::cell::Cell::new(None);
+            let result = native::wait_for_recognition(
+                Duration::from_millis(10),
+                |completed| {
+                    callback.set(Some(completed));
+                    Ok(())
+                },
+                || {
+                    callback.take().unwrap()(Ok(()));
+                    Err(windows::core::Error::from_hresult(
+                        windows::Win32::Foundation::E_FAIL,
+                    ))
+                },
+            );
+            assert!(callback.take().is_none());
+            assert!(
+                matches!(result, Err(OcrError::WinRt(message)) if message.contains("제한 시간"))
+            );
+        });
+    }
+
+    #[test]
+    fn completion_during_registration_returns_result() {
+        let result = native::wait_for_recognition(
+            Duration::ZERO,
+            |completed| {
+                completed(Ok(42));
+                Ok(())
+            },
+            || panic!("완료된 작업을 취소하지 않는다"),
+        );
+        assert_eq!(result.unwrap(), 42);
     }
 
     #[test]

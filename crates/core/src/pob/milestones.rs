@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use super::{Pob, SkillSet, TreeSpec, notes::LEVEL_WORDS};
+use super::{LoadoutTitle, Pob, SkillSet, TreeSpec, notes::LEVEL_WORDS};
 use crate::datapack::DataPack;
 use crate::game::Game;
 use crate::guide::Bandit;
@@ -163,11 +163,7 @@ fn trailing_number(text: &str) -> Option<u32> {
     if let Some(first) = marked_range_start(before) {
         return Some(first);
     }
-    if let Some(left) = before.strip_suffix('—') {
-        let left = left.trim_start_matches(['[', '(']).trim();
-        return Some(left.parse().unwrap_or(last));
-    }
-    let first = before.strip_suffix(['~', '-', '–']).and_then(|range| {
+    let first = before.strip_suffix(['~', '-', '–', '—']).and_then(|range| {
         let (prefix, first) = split_trailing_number(range.trim_end())?;
         // `Act 3`, `Act-3`은 막 번호지만 `액트 (8-12레벨)`, `액트 - 8-12레벨`의 8은 레벨이다.
         let label = prefix.strip_suffix('-').unwrap_or(prefix);
@@ -244,20 +240,30 @@ pub(super) fn schedule_trees(specs: &mut [TreeSpec], bandit: Bandit, pack: &Data
 }
 
 /// PoB 로드아웃처럼 같은 `{식별자}`를 쓰거나, 식별자 없이 제목이 같으면 짝이다.
-fn same_loadout(tree: &str, set: &str) -> bool {
-    match (loadout_ids(tree), loadout_ids(set)) {
-        (Some(tree), Some(set)) => tree
-            .split(',')
-            .any(|id| set.split(',').any(|other| id == other)),
+fn same_loadout(tree: &LoadoutTitle, set: &LoadoutTitle) -> bool {
+    match (&tree.ids, &set.ids) {
+        (Some(tree), Some(set)) => !tree.is_disjoint(set),
         (None, None) => loadout_name(tree) == loadout_name(set),
         (Some(_), None) | (None, Some(_)) => false,
     }
 }
 
-fn loadout_ids(title: &str) -> Option<&str> {
+pub(super) fn parse_loadout_ids(title: &str) -> Option<BTreeSet<Box<str>>> {
     let (ids, _) = title.split_once('{')?.1.split_once('}')?;
-    let valid = |ch: char| ch.is_ascii_alphanumeric() || ch == ',';
-    (!ids.is_empty() && ids.chars().all(valid)).then_some(ids)
+    if ids.is_empty()
+        || !ids
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b',')
+    {
+        return None;
+    }
+    // PoB의 `[^%,]+` 규칙처럼 빈 항목은 건너뛰고 유효한 ID만 모은다.
+    Some(
+        ids.split(',')
+            .filter(|id| !id.is_empty())
+            .map(Box::from)
+            .collect(),
+    )
 }
 
 fn loadout_name(title: &str) -> &str {
@@ -335,7 +341,7 @@ impl Pob {
                 .specs
                 .iter()
                 .filter(|spec| spec.start_level == Some(level))
-                .map(|spec| spec.title.as_str())
+                .map(|spec| &spec.title)
                 .collect();
             if !titles.is_empty() {
                 milestones.skill_sets = sets
@@ -419,5 +425,29 @@ impl Pob {
             .chain(self.group_starts(skill_selection).map(|(start, _)| start))
             .filter(|&start| start > level)
             .min()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_loadout_titles_match_by_id_after_import_and_replacement() {
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/datapack-mini");
+        let pack = DataPack::load(&dir, Game::Poe1).unwrap();
+        let xml = format!(
+            r#"<PathOfBuilding><Build className="Witch"/>
+            <Tree><Spec classId="3" ascendClassId="0" title="Tree {{2}}"/></Tree>
+            <Skills><SkillSet id="1" title="{} {{2,3}}"/></Skills></PathOfBuilding>"#,
+            "스킬".repeat(1024)
+        );
+        let mut pob = crate::pob::parse(&xml, &pack).unwrap();
+        let tree = &pob.specs[0].title;
+        let set = &mut pob.skill_sets[0].title;
+        assert!(same_loadout(tree, set));
+        *set = "Links {3}".into();
+        assert!(!same_loadout(tree, set));
     }
 }

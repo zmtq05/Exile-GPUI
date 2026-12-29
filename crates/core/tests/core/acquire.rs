@@ -75,7 +75,7 @@ fn setup(gems: &[&str]) -> (SlotState, Pob, DataPack) {
         main_group: None,
         skill_sets: vec![SkillSet {
             id: 42,
-            title: String::new(),
+            title: Default::default(),
             groups: vec![SkillGroup {
                 enabled: true,
                 label: String::new(),
@@ -1176,7 +1176,7 @@ mod quest_anchor {
             main_group: None,
             skill_sets: vec![SkillSet {
                 id: 42,
-                title: String::new(),
+                title: Default::default(),
                 groups: vec![SkillGroup {
                     enabled: true,
                     label: String::new(),

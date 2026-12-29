@@ -2,7 +2,7 @@
 //! 키 누름 직전마다 호출자의 대상 확인을 거친다.
 //! 취소, 대상 확인 실패, 송신 실패 시 이 실행이 누른 키를 누른 반대 순서로 뗀다.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 use windows::Win32::{
     Foundation::{ERROR_ACCESS_DENIED, ERROR_SUCCESS, GetLastError, POINT, SetLastError},
@@ -12,8 +12,8 @@ use windows::Win32::{
             KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE,
             MAPVK_VK_TO_VSC, MOUSE_EVENT_FLAGS, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
             MOUSEINPUT, MapVirtualKeyW, SendInput, VIRTUAL_KEY, VK_C, VK_CONTROL, VK_DELETE,
-            VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_RCONTROL, VK_RETURN, VK_RMENU, VK_RSHIFT,
-            VK_RWIN,
+            VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_RCONTROL, VK_RETURN, VK_RMENU,
+            VK_RSHIFT, VK_RWIN, VK_SHIFT,
         },
         WindowsAndMessaging::{GetWindowThreadProcessId, WindowFromPoint},
     },
@@ -133,9 +133,18 @@ pub fn hold_lcontrol(pid: u32) -> bool {
     if unsafe { GetAsyncKeyState(i32::from(VK_LCONTROL.0)) } < 0 {
         return false;
     }
+    hold_lcontrol_with(send_inputs)
+}
+
+pub(crate) fn hold_lcontrol_with(send: impl FnOnce(&[INPUT]) -> Result<(), SendFailure>) -> bool {
     // 훅이 이 누름을 보지 못해도 지난번 기록 때문에 뗌을 빠뜨리지 않는다.
     LCONTROL_TAKEN.store(false, Ordering::Relaxed);
-    send_inputs(&[key_input(VK_LCONTROL.0, false)]).is_ok()
+    with_modifiers(|mods| mods.rune_ctrl.store(true, Ordering::SeqCst));
+    let sent = send(&[key_input(VK_LCONTROL.0, false)]).is_ok();
+    if !sent {
+        with_modifiers(|mods| mods.rune_ctrl.store(false, Ordering::SeqCst));
+    }
+    sent
 }
 pub fn release_lcontrol() -> bool {
     release_lcontrol_with(send_inputs)
@@ -144,7 +153,12 @@ pub fn release_lcontrol() -> bool {
 pub(crate) fn release_lcontrol_with(
     send: impl FnOnce(&[INPUT]) -> Result<(), SendFailure>,
 ) -> bool {
-    LCONTROL_TAKEN.load(Ordering::Relaxed) || send(&[key_input(VK_LCONTROL.0, true)]).is_ok()
+    let released =
+        LCONTROL_TAKEN.load(Ordering::Relaxed) || send(&[key_input(VK_LCONTROL.0, true)]).is_ok();
+    if released {
+        with_modifiers(|mods| mods.rune_ctrl.store(false, Ordering::SeqCst));
+    }
+    released
 }
 
 pub fn escape_held() -> bool {
@@ -187,6 +201,69 @@ const MODIFIERS: [VIRTUAL_KEY; 8] = [
     VK_LWIN,
     VK_RWIN,
 ];
+
+struct SyntheticModifiers {
+    rune_ctrl: AtomicBool,
+    counts: [AtomicU32; MODIFIERS.len()],
+}
+
+impl SyntheticModifiers {
+    const fn new() -> Self {
+        Self {
+            rune_ctrl: AtomicBool::new(false),
+            counts: [const { AtomicU32::new(0) }; MODIFIERS.len()],
+        }
+    }
+}
+
+fn with_modifiers<T>(f: impl FnOnce(&SyntheticModifiers) -> T) -> T {
+    #[cfg(not(test))]
+    {
+        static HELD: SyntheticModifiers = SyntheticModifiers::new();
+        f(&HELD)
+    }
+    #[cfg(test)]
+    {
+        thread_local! { static HELD: SyntheticModifiers = const { SyntheticModifiers::new() }; }
+        HELD.with(f)
+    }
+}
+
+fn modifier_index(vk: VIRTUAL_KEY) -> Option<usize> {
+    let side = match vk {
+        VK_CONTROL => VK_LCONTROL,
+        VK_SHIFT => VK_LSHIFT,
+        VK_MENU => VK_LMENU,
+        _ => vk,
+    };
+    MODIFIERS.iter().position(|&key| key == side)
+}
+
+pub(crate) fn owns_modifier(key: VIRTUAL_KEY) -> bool {
+    with_modifiers(|mods| {
+        (key == VK_LCONTROL && mods.rune_ctrl.load(Ordering::SeqCst))
+            || modifier_index(key).is_some_and(|i| mods.counts[i].load(Ordering::SeqCst) != 0)
+    })
+}
+
+struct HeldKey(u16);
+
+impl HeldKey {
+    fn new(vk: u16) -> Self {
+        if let Some(i) = modifier_index(VIRTUAL_KEY(vk)) {
+            with_modifiers(|mods| mods.counts[i].fetch_add(1, Ordering::SeqCst));
+        }
+        Self(vk)
+    }
+}
+
+impl Drop for HeldKey {
+    fn drop(&mut self) {
+        if let Some(i) = modifier_index(VIRTUAL_KEY(self.0)) {
+            with_modifiers(|mods| mods.counts[i].fetch_sub(1, Ordering::SeqCst));
+        }
+    }
+}
 
 /// 좌우 Shift, Ctrl, Alt, Win이 모두 떼어질 때까지 최대 지정 시간 동안 5ms 간격으로 확인한다.
 pub fn wait_modifiers_released(timeout_ms: u32) -> bool {
@@ -428,6 +505,21 @@ fn run_with(
     run_steps(steps, cancel, still_ok, |_| false, send, |_| {})
 }
 
+#[cfg(test)]
+pub(crate) fn with_test_key_held(key: VIRTUAL_KEY, mut while_held: impl FnMut()) {
+    assert_eq!(
+        run_steps(
+            &[Step::Down(key.0), Step::Up(key.0)],
+            &AtomicBool::new(false),
+            || true,
+            |_| false,
+            |_| Ok(()),
+            |_| while_held(),
+        ),
+        SendRun::Done
+    );
+}
+
 fn run_steps(
     steps: &[Step],
     cancel: &AtomicBool,
@@ -436,7 +528,7 @@ fn run_steps(
     send: fn(&[INPUT]) -> Result<(), SendFailure>,
     mut on_down: impl FnMut(u16),
 ) -> SendRun {
-    let mut held = Vec::with_capacity(4);
+    let mut held = Vec::<HeldKey>::with_capacity(4);
     for (index, step) in steps.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
             return release_held(held, send, false, false);
@@ -444,7 +536,7 @@ fn run_steps(
         let (vk, up) = match *step {
             Step::Down(vk) => {
                 // 대기 중에도 수정키가 바뀐다. 직접 누른 기본 Ctrl(왼쪽)만 제외한다.
-                let our_ctrl = held.contains(&VK_CONTROL.0);
+                let our_ctrl = held.iter().any(|key| key.0 == VK_CONTROL.0);
                 if !still_ok()
                     || MODIFIERS
                         .into_iter()
@@ -461,16 +553,19 @@ fn run_steps(
                 continue;
             }
         };
+        // SendInput이 돌아오기 전에 훅이 키 상태를 복구할 수 있다.
+        let pressed = (!up).then(|| HeldKey::new(vk));
         if let Err(failure) = send(&[key_input(vk, up)]) {
-            let is_final_release = index + 1 == steps.len() && up && held == [vk];
+            let is_final_release =
+                index + 1 == steps.len() && up && held.len() == 1 && held[0].0 == vk;
             return release_held(held, send, failure.blocked, is_final_release);
         }
-        if let Some(index) = held.iter().position(|&key| key == vk) {
+        if let Some(index) = held.iter().position(|key| key.0 == vk) {
             held.remove(index);
         }
-        if !up {
+        if let Some(key) = pressed {
             on_down(vk);
-            held.push(vk);
+            held.push(key);
         }
     }
     if !held.is_empty() && cancel.load(Ordering::Relaxed) {
@@ -492,7 +587,7 @@ fn wait_unless_cancelled(ms: u32, cancel: &AtomicBool) {
 }
 
 fn release_held(
-    mut held: Vec<u16>,
+    mut held: Vec<HeldKey>,
     send: fn(&[INPUT]) -> Result<(), SendFailure>,
     send_blocked: bool,
     is_final_release: bool,
@@ -506,7 +601,7 @@ fn release_held(
         if attempt > 0 {
             wait_for_release_retry();
         }
-        held.retain(|&vk| match send(&[key_input(vk, true)]) {
+        held.retain(|key| match send(&[key_input(key.0, true)]) {
             Ok(()) => false,
             Err(failure) => {
                 blocked |= failure.blocked;
@@ -517,7 +612,7 @@ fn release_held(
     if is_final_release && held.is_empty() {
         return SendRun::Done;
     }
-    for vk in held {
+    for HeldKey(vk) in held {
         log::warn!("SendInput 재시도 후에도 키 뗌을 확인하지 못했습니다 (VK {vk:#04x})");
     }
     warn_if_blocked(blocked);

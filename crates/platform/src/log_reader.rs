@@ -27,6 +27,7 @@ use windows::Win32::Foundation::{ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION};
 use crate::file_id::{identity, open_shared};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
+const ROTATION_RETRIES: usize = 3;
 const SAMPLE: usize = 4 * 1024;
 const CHECKPOINT_LEN: usize = 2 * SAMPLE;
 
@@ -462,7 +463,7 @@ fn run(
             && let Some(mut outgoing) = active.take()
             && let Some(tail) = tail.as_mut()
         {
-            let drained = (|| -> io::Result<bool> {
+            let mut drain = || -> io::Result<bool> {
                 let old_len = outgoing.metadata()?.len();
                 seek_tail(
                     &mut outgoing,
@@ -477,6 +478,7 @@ fn run(
                     if count == 0 {
                         return Ok(true);
                     }
+                    extend_checkpoint(&mut checkpoint, &buffer[..count]);
                     if !dispatch_chunk(
                         read_chunk(tail, &buffer[..count], &mut partial_generation, generation),
                         &tx,
@@ -488,13 +490,21 @@ fn run(
                     }
                 }
                 Ok(false)
-            })();
-            match drained {
-                Ok(true) => {}
-                Ok(false) => return,
-                Err(error) => {
-                    if !report_error(&tx, &mut status, path, error) {
-                        return;
+            };
+            for attempt in 0..=ROTATION_RETRIES {
+                match drain() {
+                    Ok(true) => break,
+                    Ok(false) => return,
+                    Err(error) => {
+                        if !report_error(&tx, &mut status, path, error) {
+                            return;
+                        }
+                        if attempt < ROTATION_RETRIES {
+                            thread::park_timeout(POLL_INTERVAL);
+                            if stopped() {
+                                return;
+                            }
+                        }
                     }
                 }
             }

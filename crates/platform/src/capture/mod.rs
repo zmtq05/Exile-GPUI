@@ -14,7 +14,10 @@ pub const SCREEN_LEVEL: bool = false;
 
 use exile_core::detect::Image;
 use windows::Win32::Foundation::{E_HANDLE, ERROR_INVALID_WINDOW_HANDLE, HWND, RECT, RO_E_CLOSED};
-use windows::Win32::Graphics::Dxgi::{DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET};
+use windows::Win32::Graphics::Dxgi::{
+    DXGI_ERROR_DEVICE_HUNG, DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET,
+    DXGI_ERROR_DRIVER_INTERNAL_ERROR,
+};
 use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
 use windows::core::HRESULT;
 
@@ -34,7 +37,8 @@ pub enum CaptureError {
 
 impl CaptureError {
     pub fn is_device_lost(&self) -> bool {
-        matches!(self, Self::Api(error) if matches!(error.code(), DXGI_ERROR_DEVICE_REMOVED | DXGI_ERROR_DEVICE_RESET))
+        matches!(self, Self::Api(error) if matches!(error.code(),
+            DXGI_ERROR_DEVICE_REMOVED | DXGI_ERROR_DEVICE_RESET | DXGI_ERROR_DEVICE_HUNG | DXGI_ERROR_DRIVER_INTERNAL_ERROR))
     }
 
     fn is_session_invalid(&self) -> bool {
@@ -85,6 +89,8 @@ mod tests {
         for (code, device_lost, session_invalid) in [
             (DXGI_ERROR_DEVICE_REMOVED, true, false),
             (DXGI_ERROR_DEVICE_RESET, true, false),
+            (DXGI_ERROR_DEVICE_HUNG, true, false),
+            (DXGI_ERROR_DRIVER_INTERNAL_ERROR, true, false),
             (RO_E_CLOSED, false, true),
             (E_HANDLE, false, true),
             (

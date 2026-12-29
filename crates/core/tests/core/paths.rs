@@ -41,11 +41,39 @@ fn game_state_home_is_separate_for_each_game() {
 fn guesses_game_from_install_directory_name() {
     for (name, game) in [
         ("Path of Exile", Game::Poe1),
+        ("PATHOFEXILE", Game::Poe1),
+        ("PathOfExile2", Game::Poe2),
         ("Path of Exile2", Game::Poe2),
         ("Path of Exile 2", Game::Poe2),
         ("PathOfExileII", Game::Poe2),
     ] {
-        assert_eq!(Game::guess_from_install_dir(name), game, "{name}");
+        assert_eq!(Game::guess_from_install_dir(name), Some(game), "{name}");
+    }
+}
+
+#[test]
+fn ambiguous_install_folders_preserve_explicit_settings() {
+    for name in ["PoE-2026", "MyPoE2Test", "Scratch", "Path of  Exile"] {
+        assert_eq!(
+            exile_core::paths::install_game(Path::new(name)),
+            None,
+            "{name}"
+        );
+        let paths = Paths {
+            game_dir: name.into(),
+            ..Paths::default()
+        };
+        for game in Game::ALL {
+            assert_eq!(
+                log_file(
+                    &paths,
+                    Path::new("detected/game.exe"),
+                    game,
+                    |_, _, _| unreachable!()
+                ),
+                Path::new(name).join("logs/KakaoClient.txt")
+            );
+        }
     }
 }
 

@@ -1,11 +1,16 @@
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
+import tomllib
 import unittest
+import zipfile
 
 from ci_policy import check_results, classify, select
 
@@ -73,12 +78,88 @@ def workflow_env(text):
 
 
 class CiPolicyTest(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("pwsh"), "requires PowerShell 7")
+    def test_release_package_matches_updater(self):
+        root = WORKFLOWS.parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            script = "tools/release/package.ps1"
+            for name in (script, "crates/app/Cargo.toml", "crates/core/src/datapack/meta.rs",
+                         "LICENSE-MIT", "LICENSE-APACHE", "THIRD_PARTY_NOTICES.md",
+                         "crates/app/assets/fonts/LICENSE.txt"):
+                (work / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(root / name, work / name)
+            version = tomllib.loads((work / "crates/app/Cargo.toml").read_text("utf8"))["package"]["version"]
+            build = work / "target/release"
+            build.mkdir(parents=True)
+            (build / "exile-gpui.exe").write_bytes(b"app")
+            (build / "exile_gpui.pdb").write_bytes(b"symbols")
+            subprocess.run(["pwsh", "-NoProfile", "-File", script,
+                            "-Version", version, "-Commit", "test"], cwd=work, check=True)
+            out = work / "release"
+            name = f"exile-gpui-{version}-windows-x64.zip"
+            data = (out / name).read_bytes()
+            self.assertEqual(json.loads((out / "app-manifest.json").read_bytes()), {
+                "manifest_version": 1, "version": version, "file": name, "size": len(data),
+                "sha256": hashlib.sha256(data).hexdigest(),
+            })
+            with zipfile.ZipFile(out / name) as archive:
+                self.assertCountEqual(archive.namelist(), ["exile-gpui.exe", "LICENSE-MIT",
+                                                          "LICENSE-APACHE", "THIRD_PARTY_NOTICES.md"])
+                self.assertEqual(archive.read("exile-gpui.exe"), b"app")
+
+    def test_datapack_publish_routes(self):
+        workflow = (WORKFLOWS / "datapack.yml").read_text("utf8")
+        split = workflow.split("      - id: split\n")[1].split("\n  publish-auto:")[0]
+        script = textwrap.dedent(split.split("run: |\n")[1]).replace("${{ github.run_id }}", "1")
+        compare = workflow.split("      - name: 공개 팩과 비교\n")[1].split("      - uses:")[0]
+        build = textwrap.dedent(compare.split("run: |\n")[1]).replace("${{ steps.pack.outputs.dir }}", "new")
+        for schema, reused, patch, route in [
+            ("false", "false", "0.4.2.1", "auto"),
+            ("false", "true", "0.4.1.2", "auto"),
+            ("false", "true", "0.4.2.1", "review"),
+            ("true", "false", "0.4.1.2", "hold"),
+            ("true", "true", "0.4.2.1", "hold"),
+        ]:
+            with self.subTest(schema=schema, reused=reused, patch=patch), tempfile.TemporaryDirectory() as tmp:
+                work = Path(tmp)
+                (work / "old").mkdir()
+                (work / "new/game").mkdir(parents=True)
+                (work / "new/game/data").touch()
+                (work / "new.zip").touch()
+                env = dict(os.environ, REPO="test", GITHUB_OUTPUT="output", GITHUB_STEP_SUMMARY="summary",
+                           GAME="poe2", PATCH=patch, old="old", old_patch="0.4.1.1", PUBLISHING="true",
+                           SCHEMA_CHANGED=schema, WIKI_REUSED=reused)
+                result = subprocess.run(["bash", "-c", build], cwd=work, env=env, capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                (work / "out").rename(work / "datapack-poe2")
+                subprocess.run(["bash", "-c", "gh() { :; }\n" + script], cwd=work, check=True, env=env)
+                output = (work / "output").read_text("utf8").splitlines()
+                self.assertEqual(output, [f"{key}={json.dumps(['poe2'] if key == route else [])}"
+                                          for key in ("auto", "review")] +
+                                 ["held=" + ("datapack-poe2" if route == "hold" else "")])
+
+    def test_schema_hold_alert_fails_with_recovery_steps(self):
+        workflow = (WORKFLOWS / "datapack.yml").read_text("utf8")
+        self.assertIn("held: ${{ steps.split.outputs.held }}", workflow)
+        alert = workflow.split("\n  schema-hold-alert:\n")[1]
+        self.assertIn("needs: decide", alert)
+        self.assertIn("if: needs.decide.outputs.held != ''", alert)
+        self.assertIn("HELD: ${{ needs.decide.outputs.held }}", alert)
+        script = textwrap.dedent(alert.split("run: |\n")[1])
+        result = subprocess.run(["bash", "-c", script], env=dict(os.environ, HELD="datapack-poe1"),
+                                capture_output=True)
+        self.assertEqual(result.returncode, 1)
+        for message in (b"::error::", b"datapack-poe1", b"source.json"):
+            self.assertIn(message, result.stdout)
+
     def test_pr_scope(self):
         for paths, expected in [
             (["README.md"], {"docs", "links"}),
             (["AGENTS.md"], {"docs", "links"}),
             ([".githooks/pre-commit"], {"python"}),
             ([".github/scripts/ci_policy.py"], {"python"}),
+            (["tools/release/package.ps1"], {"python"}),
             (["tools/demo.ps1"], {"docs", "demo"}),
             (["tools/release/publish-datapack.ps1"], {"publish"}),
             (["tools/market-mirror/build_mirror.py"], {"market"}),
@@ -107,12 +188,13 @@ class CiPolicyTest(unittest.TestCase):
 
     def test_python_tests_follow_their_inputs(self):
         for path, suite in [
+            (b"tools/release/package.ps1", "test_ci_policy"),
             (b".githooks/pre-commit", "test_check_privacy"),
             (b".github/scripts/ci_policy.py", "test_ci_policy"),
             (b".github/scripts/formal_coverage.py", "test_ci_policy test_formal_coverage"),
             (b".github/scripts/formal_coverage.toml", "test_ci_policy test_formal_coverage"),
             (b".github/scripts/test_formal_coverage.py", "test_formal_coverage"),
-            (b".github/workflows/datapack.yml", "test_datapack_download"),
+            (b".github/workflows/datapack.yml", "test_ci_policy test_datapack_download"),
             (b".github/scripts/new.py", "discover"),
         ]:
             self.assertEqual(classify([path])["python"], suite)

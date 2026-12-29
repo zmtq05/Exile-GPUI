@@ -6,7 +6,7 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Accessibility::HWINEVENTHOOK;
 use windows::Win32::UI::WindowsAndMessaging::{EVENT_SYSTEM_DESKTOPSWITCH, UnhookWindowsHookEx};
 
-use super::dispatch::{HookEvent, KEY_SLOTS, KeySync};
+use super::dispatch::{HookEvent, KEY_SLOTS, KeySync, ModifierSample};
 use super::keyboard::{async_key_down, drain_missed_keys, physical_modifier_sides, rearm_deadline};
 use super::mode::{end_mode, load_mode, mode_from_token, sync_mode, sync_tree_alt};
 use super::mouse::{mouse_button_down, remove_mouse_hook};
@@ -26,7 +26,7 @@ pub(super) fn watchdog(s: &mut State) {
 
 pub(super) fn reconcile_keyboard(
     s: &mut State,
-    modifiers: [u8; 4],
+    modifiers: ModifierSample,
     mut is_down: impl FnMut(u16) -> Option<bool>,
     now: u32,
     sync: KeySync,
@@ -34,11 +34,11 @@ pub(super) fn reconcile_keyboard(
     drain_missed_keys(s, now);
     let was_alt_held = s.dispatcher.alt_held();
     s.dispatcher.sync_modifiers(modifiers);
-    if modifiers[0] & 1 == 0 {
+    if s.dispatcher.modifier_down(0x1d) == Some(false) {
         super::keyboard::PHYSICAL_LCTRL.set(false);
     }
     for index in 0..KEY_SLOTS as u16 {
-        let Some(down) = is_down(index) else {
+        let Some(down) = s.dispatcher.modifier_down(index).or_else(|| is_down(index)) else {
             continue;
         };
         let passed = s.dispatcher.is_passed(index);
@@ -61,7 +61,7 @@ pub(super) fn reconcile_keyboard(
     s.sync_gem_cut_alt(was_alt_held);
 }
 
-fn reconcile_input(s: &mut State, modifiers: [u8; 4], sync: KeySync) {
+fn reconcile_input(s: &mut State, modifiers: ModifierSample, sync: KeySync) {
     reconcile_keyboard(s, modifiers, async_key_down, tick_ms(), sync);
     // 훅이 차단한 누름은 GetAsyncKeyState에 안 잡힐 수 있어 트리에서는 마우스 훅 복구 때만 정리한다.
     if load_mode(&s.controls.mode) != Mode::Tree {
@@ -72,7 +72,11 @@ fn reconcile_input(s: &mut State, modifiers: [u8; 4], sync: KeySync) {
     rearm_deadline(s);
 }
 
-pub(super) fn reinstall(s: &mut State, modifier_sides: impl FnOnce() -> [u8; 4], sync: KeySync) {
+pub(super) fn reinstall(
+    s: &mut State,
+    modifier_sides: impl FnOnce() -> ModifierSample,
+    sync: KeySync,
+) {
     s.cancel_tap_holds(tick_ms());
     // 핸들이 남아 있어도 Windows가 훅을 이미 제거했을 수 있다.
     let had_hook = s.hook.take().is_some_and(|hook| {

@@ -187,11 +187,12 @@ pub fn parse_notes(text: &str) -> Option<PobNotes> {
 }
 
 pub(super) fn without_colors(text: std::borrow::Cow<'_, str>) -> String {
-    if text.contains('^') {
-        plain(&colored_spans(&text))
-    } else {
-        text.into_owned()
+    if !text.contains('^') {
+        return text.into_owned();
     }
+    let mut plain = String::with_capacity(text.len());
+    visit_color_runs(&text, |_, run| plain.push_str(run));
+    plain
 }
 
 fn plain(line: &NoteLine) -> String {
@@ -215,13 +216,23 @@ fn digit_color(digit: u32) -> Option<u32> {
 }
 
 fn colored_spans(line: &str) -> NoteLine {
-    let mut spans: NoteLine = Vec::new();
+    let mut spans = Vec::new();
+    visit_color_runs(line, |rgb, text| {
+        if !text.is_empty() || spans.is_empty() {
+            spans.push(NoteSpan {
+                rgb,
+                text: text.to_owned(),
+            });
+        }
+    });
+    spans
+}
+
+fn visit_color_runs(line: &str, mut visit: impl FnMut(Option<u32>, &str)) {
     let mut color = None;
-    let mut text = String::new();
-    let mut rest = line;
-    while let Some(caret) = rest.find('^') {
-        text.push_str(&rest[..caret]);
-        let after = &rest[caret + 1..];
+    let mut start = 0;
+    for (caret, _) in line.match_indices('^') {
+        let after = &line[caret + 1..];
         let code = if let Some(digit) = after.chars().next().and_then(|ch| ch.to_digit(10)) {
             Some((digit_color(digit), 1))
         } else {
@@ -231,28 +242,15 @@ fn colored_spans(line: &str) -> NoteLine {
                 .and_then(crate::colored_text::parse_rgb_digits)
                 .map(|rgb| ((rgb != 0xff_ffff && rgb != 0).then_some(rgb), 7))
         };
-        match code {
-            Some((next, len)) => {
-                if !text.is_empty() {
-                    spans.push(NoteSpan {
-                        rgb: color,
-                        text: std::mem::take(&mut text),
-                    });
-                }
-                color = next;
-                rest = &after[len..];
+        if let Some((next, len)) = code {
+            if start < caret {
+                visit(color, &line[start..caret]);
             }
-            None => {
-                text.push('^');
-                rest = after;
-            }
+            color = next;
+            start = caret + 1 + len;
         }
     }
-    text.push_str(rest);
-    if !text.is_empty() || spans.is_empty() {
-        spans.push(NoteSpan { rgb: color, text });
-    }
-    spans
+    visit(color, &line[start..]);
 }
 
 fn heading_end(after: &str) -> bool {
@@ -341,6 +339,60 @@ fn heading_key(line: &str) -> Option<SectionKey> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stripping_and_rendering_keep_the_same_literal_text() {
+        for (input, expected) in [
+            ("", ""),
+            ("한글🦀", "한글🦀"),
+            ("^0^1^2^3^4^5^6^7^8^9", ""),
+            ("^1가^Xab12Ef나^x000000🦀^7", "가나🦀"),
+            ("^x1234567^^2글^", "7^글^"),
+            ("^x12^3가^X12345", "^x12가^X12345"),
+            ("^x12345한^x+12345^z^９", "^x12345한^x+12345^z^９"),
+        ] {
+            assert_eq!(without_colors(input.into()), expected, "{input}");
+            assert_eq!(plain(&colored_spans(input)), expected, "{input}");
+        }
+    }
+
+    #[test]
+    fn adjacent_colors_and_resets_preserve_span_boundaries() {
+        let spans = colored_spans("^1^2가^z^2나^Xab12Ef다^xFFFFFF라^1마^x000000바^7");
+        assert_eq!(
+            spans
+                .iter()
+                .map(|s| (s.rgb, s.text.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                (Some(0x00_ff00), "가^z"),
+                (Some(0x00_ff00), "나"),
+                (Some(0xab_12ef), "다"),
+                (None, "라"),
+                (Some(0xff_0000), "마"),
+                (None, "바"),
+            ]
+        );
+        let only_codes = colored_spans("^1^2");
+        assert_eq!(only_codes.len(), 1);
+        assert_eq!(only_codes[0].rgb, Some(0x00_ff00));
+        assert!(only_codes[0].text.is_empty());
+    }
+
+    #[test]
+    fn stripping_dense_colors_keeps_the_entire_label() {
+        let label = "^1가^xABCDEF나^7".repeat(MAX_NOTE_CHARS);
+        assert_eq!(without_colors(label.into()), "가나".repeat(MAX_NOTE_CHARS));
+    }
+
+    #[test]
+    fn plain_owned_labels_reuse_their_buffer() {
+        let label = String::from("레벨 12");
+        let ptr = label.as_ptr();
+        let stripped = without_colors(label.into());
+        assert_eq!(stripped, "레벨 12");
+        assert_eq!(stripped.as_ptr(), ptr);
+    }
 
     #[test]
     fn leading_color_codes_and_whitespace_leave_the_first_heading_in_place() {

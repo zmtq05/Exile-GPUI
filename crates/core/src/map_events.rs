@@ -4,7 +4,7 @@
 //! 로그 줄은 [`crate::log::parse_line`]이 이 모듈의 문구 목록으로 판정하고
 //! 원문 없이 이벤트만 넘긴다. 문구를 고칠 때는 이 파일의 목록만 바꾸면 된다.
 
-use crate::{log::LogEvent, settings::MapEventsSettings};
+use crate::{log::LogEvent, map_tracker::MapInstanceKey, settings::MapEventsSettings};
 
 /// 은신처 줄을 본 뒤 같은 맵에 머무는지 확인하고 알릴 때까지의 시간. 업스트림 `SetTimer, Notification, -10000`.
 pub const HIDEOUT_DELAY_SECS: u64 = 10;
@@ -254,14 +254,8 @@ pub enum MapEventStep {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct MapInstance {
-    area: String,
-    seed: Option<u64>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 struct PendingHideout {
-    instance: MapInstance,
+    instance: MapInstanceKey,
     tier: u8,
     generation: u64,
 }
@@ -269,16 +263,14 @@ struct PendingHideout {
 /// 맵 이벤트 감지 상태. 같은 맵(지역 ID와 시드)에서 은신처는 한 번만 알린다.
 #[derive(Debug, Default)]
 pub struct MapEvents {
-    current: Option<MapInstance>,
+    current: Option<MapInstanceKey>,
     hideout: Option<PendingHideout>,
     generation: u64,
 }
 
 impl MapEvents {
-    pub fn is_current_area(&self, area: &str, seed: Option<u64>) -> bool {
-        self.current
-            .as_ref()
-            .is_some_and(|current| current.area == area && current.seed == seed)
+    pub fn is_current_area(&self, area: &str, seed: Option<u64>, level: u32) -> bool {
+        self.current.as_ref() == Some(&MapInstanceKey::new(area, seed, level))
     }
 
     pub fn on_log(
@@ -287,11 +279,8 @@ impl MapEvents {
         settings: &MapEventsSettings,
     ) -> Option<MapEventStep> {
         match event {
-            LogEvent::AreaGenerated { area, seed, .. } => {
-                self.current = Some(MapInstance {
-                    area: area.0.clone(),
-                    seed: *seed,
-                });
+            LogEvent::AreaGenerated { area, seed, level } => {
+                self.current = Some(MapInstanceKey::new(area.as_str(), *seed, *level));
                 None
             }
             LogEvent::LoginServerConnected => {

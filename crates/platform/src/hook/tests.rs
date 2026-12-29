@@ -23,14 +23,23 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::dispatch::{
     Dispatcher, ESC_SCAN, EndedMode, EventRetry, HookEvent, HookStats, InputRecord, KeyEvent,
-    LEFT_ALT_SCAN, ReplayTap, SPACE_SCAN, StashKey, StashKeys, TextKey, note_key, stash_key,
-    text_key,
+    LEFT_ALT_SCAN, ModifierSample, ReplayTap, SPACE_SCAN, StashKey, StashKeys, TextKey, note_key,
+    stash_key, text_key,
 };
 use super::wheel::{MouseButton, TreeMouse, WheelGate};
 use super::{controls::*, foreground::*, keyboard::*, mode::*, mouse::*, state::*, thread::*};
 use crate::hook::MouseEvent;
 use crate::{INPUT_MARK, PhysicalRect};
 use exile_core::input::scene::{DigitRow, DigitTarget, DigitTarget::Purchase, Digits};
+
+const NO_MODS: ModifierSample = reported([0; 4]);
+
+const fn reported(reported: [u8; 4]) -> ModifierSample {
+    ModifierSample {
+        reported,
+        owned: [0; 4],
+    }
+}
 
 fn wheel_state() -> (State, async_channel::Receiver<HookEvent>) {
     wheel_state_at(tick_ms())
@@ -128,7 +137,7 @@ fn reconcile_counts_a_missed_release_of_a_key_the_game_got() {
     for down in [true, true, false, false] {
         reconcile_keyboard(
             &mut s,
-            [0; 4],
+            NO_MODS,
             |scan| (scan == 0x3d).then_some(down),
             1,
             Recovery,
@@ -144,7 +153,7 @@ fn a_consumed_key_still_held_when_focus_leaves_counts_once() {
         let (controls, _rx) = short_long_keyboard();
         controls.watch_calibration(Some(7));
         assert!(key_input(0x1c, true, 100));
-        with_state(|s| reconcile_keyboard(s, [0; 4], |_| Some(false), 101, sync));
+        with_state(|s| reconcile_keyboard(s, NO_MODS, |_| Some(false), 101, sync));
         assert_eq!(key_input(0x1c, false, 102), keeps);
         with_state(|s| assert_eq!(s.stats.take_counts(), consumed(1)));
     }
@@ -1471,7 +1480,7 @@ fn quick_note_takes_the_keyboard_wherever_the_cursor_is_and_before_a_search_fiel
     });
     assert!(!virtual_key_input(hangul, 0x138, true, 108, 0));
     assert!(rx.is_empty());
-    with_state(|s| reconcile_keyboard(s, [0; 4], |_| Some(false), 109, Recovery));
+    with_state(|s| reconcile_keyboard(s, NO_MODS, |_| Some(false), 109, Recovery));
     // 한/영을 겸하는 오른쪽 Alt는 뗄 때까지 막고, 자동 반복으로 다시 바꾸지 않는다.
     assert!(virtual_key_input(hangul, 0x138, true, 110, 0));
     assert_eq!(rx.try_recv(), Ok(language));
@@ -1921,7 +1930,7 @@ fn key_already_held_at_hook_start_passes_until_its_first_release() {
 fn key_first_pressed_during_outage_passes_repeat_and_release() {
     let (_, rx) = short_long_keyboard();
     let omni = 0x3a;
-    with_state(|s| reconcile_keyboard(s, [0; 4], |index| Some(index == omni), 99, Recovery));
+    with_state(|s| reconcile_keyboard(s, NO_MODS, |index| Some(index == omni), 99, Recovery));
     assert!(!key_input(omni, true, 100));
     with_state(|s| emit_deadlines(s, 300));
     assert!(!key_input(omni, false, 301));
@@ -1935,7 +1944,7 @@ fn physical_key_recovery_cancels_a_missed_escape_without_opening_the_menu() {
     let (_, rx) = short_long_keyboard();
     assert!(key_input(ESC_SCAN, true, 100));
     with_state(|s| {
-        reconcile_keyboard(s, [0; 4], |_| Some(false), 110, Recovery);
+        reconcile_keyboard(s, NO_MODS, |_| Some(false), 110, Recovery);
         emit_deadlines(s, 400);
         assert!(s.pending_key_taps.is_empty());
     });
@@ -1952,8 +1961,8 @@ fn physical_key_recovery_closes_only_an_open_guide_picture() {
             expect_action(&rx, ActionKey::GuideHint, ActionPhase::Long);
         }
         with_state(|s| {
-            reconcile_keyboard(s, [0; 4], |_| Some(false), 302, Recovery);
-            reconcile_keyboard(s, [0; 4], |_| Some(false), 303, Recovery);
+            reconcile_keyboard(s, NO_MODS, |_| Some(false), 302, Recovery);
+            reconcile_keyboard(s, NO_MODS, |_| Some(false), 303, Recovery);
             assert!(s.pending_key_taps.is_empty());
         });
         if open {
@@ -1989,8 +1998,8 @@ fn recovering_an_omni_hold_releases_it_without_replaying_a_tap() {
     expect_action(&rx, ActionKey::Omni, ActionPhase::Long);
     with_state(|s| {
         s.cancel_tap_holds(301);
-        reconcile_keyboard(s, [0; 4], |_| Some(false), 302, Recovery);
-        reconcile_keyboard(s, [0; 4], |_| Some(false), 303, Recovery);
+        reconcile_keyboard(s, NO_MODS, |_| Some(false), 302, Recovery);
+        reconcile_keyboard(s, NO_MODS, |_| Some(false), 303, Recovery);
     });
     expect_action(&rx, ActionKey::Omni, ActionPhase::Release);
     assert!(rx.is_empty());
@@ -2527,12 +2536,85 @@ fn guide_keys_never_emit_pending() {
 }
 
 #[test]
+fn synthetic_ctrl_during_recovery_does_not_change_physical_ctrl() {
+    use crate::send::with_test_key_held;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_LCONTROL};
+
+    for sync in [Recovery, Foreground] {
+        for physical in [false, true] {
+            let (controls, _rx) = short_long_keyboard();
+            controls.set_scene(scene([purchase_keys(1, 73, None)]));
+            if physical {
+                assert!(!key_input(0x1d, true, 90));
+            }
+            for ctrl in [VK_LCONTROL, VK_CONTROL] {
+                with_test_key_held(ctrl, || {
+                    assert!(!marked_key_input(0x1d, true, 100, INPUT_MARK));
+                    with_state(|s| {
+                        let sample = sample_modifier_sides(|key| key == VK_LCONTROL);
+                        reconcile_keyboard(s, sample, |i| Some(i == 0x1d), 101, sync);
+                    });
+                });
+                assert!(!marked_key_input(0x1d, false, 102, INPUT_MARK));
+                with_state(|s| {
+                    assert_eq!(s.dispatcher.modifier_bits(), u8::from(physical));
+                    assert_eq!(s.dispatcher.is_fresh(0x1d), !physical);
+                });
+                assert_eq!(key_input(2, true, 103), !physical);
+                assert_eq!(key_input(2, false, 104), !physical);
+            }
+            if physical {
+                assert!(!key_input(0x1d, false, 105));
+            }
+        }
+    }
+}
+
+#[test]
+fn ctrl_released_after_sampling_is_not_seeded_as_a_physical_press() {
+    use crate::send::with_test_key_held;
+    use windows::Win32::UI::Input::KeyboardAndMouse::VK_LCONTROL;
+
+    let _keyboard = short_long_keyboard();
+    let mut sample = NO_MODS;
+    with_test_key_held(VK_LCONTROL, || {
+        sample = sample_modifier_sides(|key| key == VK_LCONTROL || key == VK_RCONTROL);
+    });
+    with_state(|s| {
+        s.dispatcher.sync_modifiers(sample);
+        s.dispatcher.seed_held_keys(|i| i == 0x1d || i == 0x11d);
+        assert!(
+            s.dispatcher.is_fresh(0x1d),
+            "synthetic left Ctrl was seeded"
+        );
+        assert!(!s.dispatcher.is_fresh(0x11d));
+    });
+    assert!(!key_input(0x11d, false, 100));
+    with_state(|s| {
+        assert_eq!(s.dispatcher.modifier_bits(), 0);
+        let sample = sample_modifier_sides(|key| key == VK_LCONTROL);
+        reconcile_keyboard(s, sample, |i| Some(i == 0x1d), 101, Recovery);
+        assert_eq!(s.dispatcher.modifier_bits(), 1);
+    });
+}
+
+#[test]
 fn only_physical_left_ctrl_takes_over_a_rune_hold() {
-    use crate::send::LCONTROL_TAKEN;
+    use crate::send::{
+        LCONTROL_TAKEN, SendFailure, hold_lcontrol_with, owns_modifier, release_lcontrol_with,
+    };
     use windows::Win32::UI::Input::KeyboardAndMouse::VK_LCONTROL;
 
     let ctrl = u32::from(VK_LCONTROL.0);
-    LCONTROL_TAKEN.store(false, Ordering::Relaxed);
+    assert!(!hold_lcontrol_with(
+        |_| Err(SendFailure::blocked_for_test())
+    ));
+    assert!(!owns_modifier(VK_LCONTROL));
+    assert!(hold_lcontrol_with(|_| Ok(())));
+    assert!(!release_lcontrol_with(|_| Err(
+        SendFailure::blocked_for_test()
+    )));
+    assert!(owns_modifier(VK_LCONTROL));
     assert!(!virtual_key_input(ctrl, 0x1d, true, 1, INPUT_MARK));
     assert!(!virtual_key_input(
         u32::from(VK_RCONTROL.0),
@@ -2548,6 +2630,7 @@ fn only_physical_left_ctrl_takes_over_a_rune_hold() {
     assert!(crate::send::release_lcontrol_with(|_| panic!(
         "physical Ctrl"
     )));
+    assert!(!owns_modifier(VK_LCONTROL));
     assert!(!virtual_key_input(ctrl, 0x1d, false, 4, 0));
     assert!(LCONTROL_TAKEN.load(Ordering::Relaxed));
     assert!(crate::send::release_lcontrol_with(|_| panic!(
@@ -2578,7 +2661,7 @@ fn only_physical_left_ctrl_takes_over_a_rune_hold() {
     // 훅이 뗌을 놓친 물리 누름은 상태를 복구할 때 잊는다.
     let _keyboard = short_long_keyboard();
     assert!(!virtual_key_input(ctrl, 0x1d, true, 6, 0));
-    with_state(|s| reconcile_keyboard(s, [0; 4], |_| Some(false), 7, Recovery));
+    with_state(|s| reconcile_keyboard(s, NO_MODS, |_| Some(false), 7, Recovery));
     assert!(!virtual_key_input(ctrl, 0x1d, true, 8, INPUT_MARK));
     assert!(!LCONTROL_TAKEN.load(Ordering::Relaxed));
 }
@@ -2826,7 +2909,7 @@ fn recovering_with_keys_up_releases_held_tree_screens() {
     assert!(key_input(0x03, true, 101));
     expect_action(&rx, ActionKey::TreeAscendancy(2), ActionPhase::Press);
 
-    with_state(|s| reconcile_keyboard(s, [0; 4], |_| Some(false), 150, Recovery));
+    with_state(|s| reconcile_keyboard(s, NO_MODS, |_| Some(false), 150, Recovery));
     expect_action(&rx, ActionKey::TreeAscendancy(2), ActionPhase::Release);
     expect_action(&rx, ActionKey::TreeOverview, ActionPhase::Release);
     // Recovery always ends by publishing the Alt (hide) state.
@@ -2861,7 +2944,7 @@ fn recovering_with_alt_up_publishes_visible_tree_state() {
     expect_action(&rx, ActionKey::TreeHide, ActionPhase::Press);
     assert!(rx.is_empty());
 
-    with_state(|s| reconcile_keyboard(s, [0; 4], |_| Some(false), 150, Recovery));
+    with_state(|s| reconcile_keyboard(s, NO_MODS, |_| Some(false), 150, Recovery));
     expect_action(&rx, ActionKey::TreeHide, ActionPhase::Release);
     assert!(rx.is_empty());
 
@@ -3431,7 +3514,7 @@ fn missed_control_release_during_hook_gap_does_not_modify_digits() {
     with_state(|s| {
         record_key_install(&s.stats, Some(1428));
         assert_eq!(snapshot(&s.stats).last_install_error, Some(1428));
-        reinstall(s, || [0; 4], Recovery);
+        reinstall(s, || NO_MODS, Recovery);
         assert!(s.hook.is_some());
         assert_eq!(snapshot(&s.stats).last_install_error, None);
     });
@@ -3672,7 +3755,9 @@ fn held_ctrl_survives_focus_loss_and_return_before_popup_digit() {
     assert!(!key_input(0x1d, true, 10));
     with_state(|s| {
         set_foreground(s, false);
-        set_foreground_with(s, true, |s, sync| reinstall(s, || [1, 0, 0, 0], sync));
+        set_foreground_with(s, true, |s, sync| {
+            reinstall(s, || reported([1, 0, 0, 0]), sync)
+        });
         if let Some(hook) = s.hook.take() {
             // SAFETY: 이 시험이 건 훅이며 `take`로 꺼내 한 번만 푼다.
             unsafe { UnhookWindowsHookEx(hook) }.unwrap();
@@ -3809,7 +3894,7 @@ fn stash_wheel_only_needs_a_hook_while_the_game_has_ctrl() {
     store_mode(&state.controls.mode, Mode::Default);
     mock_foreground(&mut state, true);
     state.unhook_mouse = |_| {};
-    state.dispatcher.sync_modifiers([2, 0, 0, 0]);
+    state.dispatcher.sync_modifiers(reported([2, 0, 0, 0]));
     assert!(!overlay_needs_mouse(&state));
     let mut settings = Settings::default();
     settings.qol.stash_wheel = true;
@@ -4292,7 +4377,7 @@ fn keyboard_recovery_reports_both_alt_edges_to_gem_cut() {
         with_state(|s| {
             reconcile_keyboard(
                 s,
-                [0, 0, u8::from(held), 0],
+                reported([0, 0, u8::from(held), 0]),
                 |i| Some(held && i == 0x38),
                 100,
                 Recovery,
@@ -4440,7 +4525,7 @@ fn map_recall_release_survives_a_full_queue_and_a_missed_keyup() {
         });
         assert!(key_input(scan, true, 100));
         if missed {
-            with_state(|s| reconcile_keyboard(s, [0; 4], |_| Some(false), 101, Recovery));
+            with_state(|s| reconcile_keyboard(s, NO_MODS, |_| Some(false), 101, Recovery));
         } else {
             assert!(key_input(scan, false, 101));
         }
@@ -4553,7 +4638,7 @@ fn calibration_escape_held_through_recovery_does_not_steal_the_next_press() {
             key: super::dispatch::CalibrationKey::Cancel,
         })
     );
-    with_state(|s| reconcile_keyboard(s, [0; 4], |scan| Some(scan == ESC_SCAN), 101, Recovery));
+    with_state(|s| reconcile_keyboard(s, NO_MODS, |scan| Some(scan == ESC_SCAN), 101, Recovery));
     controls.watch_calibration(None);
     assert!(key_input(ESC_SCAN, false, 102));
     assert!(key_input(ESC_SCAN, true, 200));
@@ -4683,7 +4768,7 @@ fn calibration_recovery_accounts_for_a_missed_release_before_a_new_held_key() {
     rx.try_recv().unwrap();
     with_state(|s| {
         assert!(!key_input(0x1c, false, 101));
-        reconcile_keyboard(s, [0; 4], |scan| Some(scan == 0x1c), 102, Recovery);
+        reconcile_keyboard(s, NO_MODS, |scan| Some(scan == 0x1c), 102, Recovery);
         let expected = SafetyCounts {
             keys_consumed: 1,
             ..recovered(1)
@@ -4711,7 +4796,7 @@ fn a_missed_release_without_its_own_press_recovers_nothing() {
 fn calibration_does_not_save_on_a_repeat_after_a_hook_gap() {
     let (controls, rx) = short_long_keyboard();
     controls.watch_calibration(Some(7));
-    with_state(|s| reconcile_keyboard(s, [0; 4], |scan| Some(scan == 0x1c), 99, Recovery));
+    with_state(|s| reconcile_keyboard(s, NO_MODS, |scan| Some(scan == 0x1c), 99, Recovery));
     assert!(!key_input(0x1c, true, 100));
     assert!(!key_input(0x1c, false, 101));
     assert!(rx.is_empty());
@@ -4731,7 +4816,7 @@ fn calibration_does_not_take_over_a_held_game_arrow() {
     let (controls, rx) = short_long_keyboard();
     assert!(!key_input(0x148, true, 100));
     controls.calibration.store(7, Ordering::Release);
-    with_state(|s| reconcile_keyboard(s, [0; 4], |index| Some(index == 0x148), 101, Recovery));
+    with_state(|s| reconcile_keyboard(s, NO_MODS, |index| Some(index == 0x148), 101, Recovery));
     assert!(!key_input(0x148, true, 101));
     assert!(!key_input(0x148, false, 102));
     assert!(rx.try_recv().is_err());
@@ -4788,7 +4873,7 @@ fn calibration_reconcile_preserves_held_save_and_clears_released_save() {
     assert_eq!(rx.try_recv(), Ok(save));
 
     with_state(|state| {
-        reconcile_keyboard(state, [0; 4], |index| Some(index == 0x1c), 102, Recovery);
+        reconcile_keyboard(state, NO_MODS, |index| Some(index == 0x1c), 102, Recovery);
         assert!(!state.dispatcher.is_fresh(0x1c));
         assert!(state.dispatcher.is_fresh(0x11c));
     });
@@ -5521,12 +5606,18 @@ fn seeded_ctrl_released_by_remapper_does_not_trigger_quick_note() {
     for reentrant in [false, true] {
         if reentrant {
             with_state(|s| {
-                reconcile_keyboard(s, [1, 0, 0, 0], |i| Some(i == 0x1d), 100, Recovery);
+                reconcile_keyboard(
+                    s,
+                    reported([1, 0, 0, 0]),
+                    |i| Some(i == 0x1d),
+                    100,
+                    Recovery,
+                );
                 assert!(!injected_key(0x1d, false));
             });
         } else {
             with_state(|s| {
-                s.dispatcher.sync_modifiers([1, 0, 0, 0]);
+                s.dispatcher.sync_modifiers(reported([1, 0, 0, 0]));
                 s.dispatcher.seed_held_keys(|scan| scan == 0x1d);
             });
             assert!(!injected_key(0x1d, false));
@@ -5548,7 +5639,7 @@ fn held_enter_does_not_steal_the_other_enter_from_quick_note() {
             }
             with_state(|s| {
                 let is_down = |scan| Some(scan == held || scan == other);
-                reconcile_keyboard(s, [0; 4], is_down, 101, Recovery);
+                reconcile_keyboard(s, NO_MODS, is_down, 101, Recovery);
             });
             assert!(!key_input(held, false, 102));
             controls.set_scene(scene([text_panel(SurfaceKind::QuickNote, 60, ITEM_RECT)]));
@@ -5581,9 +5672,9 @@ fn held_universal_search_fires_once_across_focus_changes() {
     with_state(|s| {
         s.watched_foreground_pid = Some(2);
         set_foreground(s, false);
-        reconcile_keyboard(s, [0; 4], |_| Some(false), 110, Foreground);
+        reconcile_keyboard(s, NO_MODS, |_| Some(false), 110, Foreground);
         set_foreground_with(s, true, |s, sync| {
-            reconcile_keyboard(s, [0; 4], |_| Some(false), 120, sync);
+            reconcile_keyboard(s, NO_MODS, |_| Some(false), 120, sync);
         });
     });
     assert_eq!(rx.try_recv(), Ok(HookEvent::Foreground(false)));
@@ -5604,7 +5695,7 @@ fn held_universal_search_fires_once_across_focus_changes() {
     assert_eq!(rx.try_recv(), Err(async_channel::TryRecvError::Empty));
 
     // 실제 훅 중단으로 뗌을 놓친 경우에는 같은 표본으로 다음 누름을 복구한다.
-    with_state(|s| reconcile_keyboard(s, [0; 4], |_| Some(false), 160, Recovery));
+    with_state(|s| reconcile_keyboard(s, NO_MODS, |_| Some(false), 160, Recovery));
     assert!(key_input(scan, true, 170));
     expect_action(&rx, ActionKey::Universal, ActionPhase::Press);
     assert!(rx.is_empty());
@@ -5659,7 +5750,7 @@ fn held_tree_digit_stays_blocked_across_focus_changes() {
             watch_foreground(s, false);
             s.foreground_pid = || Some(1);
             set_foreground_with(s, true, |s, sync| {
-                reconcile_keyboard(s, [0; 4], |_| Some(false), 102, sync);
+                reconcile_keyboard(s, NO_MODS, |_| Some(false), 102, sync);
             });
         });
         assert_eq!(load_mode(&controls.mode), Mode::Default);

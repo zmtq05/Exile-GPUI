@@ -108,7 +108,11 @@ impl Debounce {
                 WatchResult::Guide(load_guide(&cfg.sources(), &cfg.pack))
             }
             Target::SearchStrings => {
-                WatchResult::SearchStrings(omni::reload_search_strings(&cfg.search_strings_file))
+                let read_at = Instant::now();
+                WatchResult::SearchStrings {
+                    read_at,
+                    result: omni::reload_search_strings(&cfg.search_strings_file),
+                }
             }
         })
     }
@@ -116,7 +120,10 @@ impl Debounce {
 
 pub enum WatchResult {
     Guide(Result<(Guide, Vec<Diagnostic>), Vec<Diagnostic>>),
-    SearchStrings(Result<SearchStrings, UiNotice>),
+    SearchStrings {
+        read_at: Instant,
+        result: Result<SearchStrings, UiNotice>,
+    },
 }
 
 pub struct WatchConfig {
@@ -377,7 +384,7 @@ mod tests {
         );
         assert!(matches!(
             debounce.reload(Target::SearchStrings, &cfg, now),
-            Some(WatchResult::SearchStrings(_))
+            Some(WatchResult::SearchStrings { .. })
         ));
         write_act(2, "a1-001");
         drop(lock);

@@ -128,7 +128,7 @@ mod tests {
         let prices = mirror
             .collect_group(Game::Poe2, GroupId::Currency, "Test", NOW)
             .unwrap();
-        assert_eq!(prices["orb"].units[0], 3.0);
+        assert_eq!(prices["orb"].units[0], Some(3.0));
     }
 
     #[test]

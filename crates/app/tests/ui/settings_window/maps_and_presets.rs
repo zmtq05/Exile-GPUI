@@ -280,7 +280,33 @@ fn read_only_map_notes_keep_the_draft_until_storage_is_writable() {
 }
 
 #[test]
-fn full_map_notes_keep_new_text_and_accept_run_count_updates() {
+fn duplicate_map_note_preserves_the_draft_and_existing_count() {
+    use exile_core::map_tracker::MapNote;
+    let (mut opened, _dir, _path) =
+        open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapTracker);
+    publish_notes(
+        &mut opened,
+        vec![MapNote::parse("2#보스").unwrap()],
+        Vec::new(),
+    );
+    opened.click("settings-map-note-input");
+    opened.cx.simulate_input("3# 보스 ");
+    opened.cx.simulate_keystrokes("enter");
+    opened.click("settings-map-note-add");
+    assert!(map_note_events(&opened).is_empty());
+    assert!(
+        opened
+            .cx
+            .debug_bounds("settings-map-note-duplicate")
+            .is_some()
+    );
+    publish_notes(&mut opened, Vec::new(), Vec::new());
+    opened.click("settings-map-note-add");
+    assert_eq!(map_note_events(&opened).len(), 1);
+}
+
+#[test]
+fn full_map_notes_keep_new_text_and_reject_duplicates() {
     use exile_app::ui::map_tracker::MapNoteAction;
     use exile_core::map_tracker::{MAX_MAP_NOTES, MapNote};
 
@@ -314,10 +340,7 @@ fn full_map_notes_keep_new_text_and_accept_run_count_updates() {
     opened.click("settings-map-note-add");
     assert_eq!(
         map_note_events(&opened),
-        [
-            MapNoteAction::Add("새 메모".into()),
-            MapNoteAction::Add("3#메모0".into()),
-        ]
+        [MapNoteAction::Add("새 메모".into())]
     );
 }
 
@@ -361,6 +384,22 @@ fn a_new_map_note_blocks_close_until_added_or_cleared() {
     opened.cx.simulate_input("   ");
     opened.click("settings-close");
     assert!(!opened.shows("settings-close-warning"));
+}
+
+#[test]
+fn duplicate_past_run_keys_cannot_open_an_ambiguous_editor() {
+    let (mut opened, _dir, _path) =
+        open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapTracker);
+    let (runs, _) = exile_core::map_tracker::parse_map_history_csv(
+        "2026-01-01T00:00:01Z,MapSynthetic,견본 지도,80,75,0,1,,보스\n"
+            .repeat(2)
+            .as_str(),
+    );
+    assert_eq!(runs.len(), 2);
+    publish_notes(&mut opened, Vec::new(), runs);
+    opened.click("settings-map-run-edit-0");
+    assert!(!opened.shows("settings-map-run-input"));
+    assert!(opened.shows("settings-map-run-duplicate-0"));
 }
 
 #[test]

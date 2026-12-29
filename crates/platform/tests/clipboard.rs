@@ -4,8 +4,9 @@ use std::cell::Cell;
 use std::sync::Mutex;
 
 use exile_platform::clipboard::{
-    ClipboardError, FineTimer, Restore, Saved, read_text, read_text_with_sequence,
-    restore_if_sequence, sequence, set_private_text_if_sequence, try_read_text, write_text,
+    ClipboardError, ClipboardWriteOutcome, FineTimer, Restore, Saved, read_text,
+    read_text_with_sequence, restore_if_sequence, sequence, set_private_text_if_sequence,
+    try_read_text, write_text, write_text_if_sequence,
 };
 use windows::Win32::Foundation::{
     ERROR_SUCCESS, GetLastError, HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, SetLastError, WPARAM,
@@ -339,6 +340,46 @@ fn restore_guard_restores_starting_text_and_preserves_a_later_external_write() {
         drop(guard);
         LAST_TEST_SEQUENCE.set(external);
         assert_eq!(read_text().as_deref(), Some("later clipboard content"));
+    });
+}
+
+#[test]
+#[ignore = "실제 클립보드를 덮어쓴다"]
+fn conditional_copy_is_public_and_survives_a_temporary_paste() {
+    with_original_clipboard(|| {
+        write_public("old");
+        let old = sequence();
+        write_public("external");
+        let current = sequence();
+        for expected in [0, old] {
+            assert_eq!(
+                write_text_if_sequence("skipped", expected).unwrap(),
+                ClipboardWriteOutcome::Skipped
+            );
+            assert_eq!(try_read_text().unwrap(), (current, Some("external".into())));
+        }
+        {
+            let mut open = Clipboard::open();
+            open.clear();
+            open.put(CF_DSPTEXT.0.into(), b"display only\0");
+        }
+        assert!(matches!(Saved::capture(), Err(ClipboardError::Read)));
+        let ClipboardWriteOutcome::Written(Some(copied)) =
+            write_text_if_sequence("PoB", sequence()).unwrap()
+        else {
+            panic!("expected a confirmed write")
+        };
+        note_sequence(copied);
+        assert_eq!(try_read_text().unwrap(), (copied, Some("PoB".into())));
+        let (saved, saved_seq) = Saved::capture_with_sequence().unwrap();
+        assert!(!saved.private);
+        let temporary = publish_private(&saved, saved_seq, "temporary");
+        assert!(
+            restore_if_unchanged(&saved, "temporary", temporary)
+                .unwrap()
+                .is_restored()
+        );
+        assert_eq!(read_text().as_deref(), Some("PoB"));
     });
 }
 

@@ -30,6 +30,7 @@ const NOTICES: [&str; 3] = ["LICENSE-MIT", "LICENSE-APACHE", "THIRD_PARTY_NOTICE
 const STAGED_DIR: &str = "exile-gpui-update";
 /// 준비가 끝난 뒤 마지막으로 쓴다. 이 파일이 없는 폴더는 적용하지 않는다.
 const VERSION: &str = "version";
+const MAX_MARKER_BYTES: u64 = 64 * 1024;
 const ROLLBACK_MARKER: &str = "old.exile-gpui";
 const ROLLBACK_PREFIX: &str = "exile-gpui:";
 
@@ -127,15 +128,29 @@ impl AppFolder {
         if !staging_exists(&staged)? {
             return Ok(None);
         }
-        let version = match fs::read_to_string(staged.join(VERSION)) {
-            Ok(version) => version,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+        let marker = staged.join(VERSION);
+        match check_staged_file(&marker, MAX_MARKER_BYTES) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                remove_dir_if_present(&staged)?;
+                return Ok(None);
+            }
             Err(error) => return Err(error),
-        };
+        }
+        let record = fs::read_to_string(marker)?;
+        let (version, expected) = record
+            .split_once('\n')
+            .filter(|(version, hash)| PatchVersion::parse(version).is_ok() && valid_hash(hash))
+            .ok_or(io::ErrorKind::InvalidData)?;
         // 새 앱을 직접 덮어썼거나 지난 교체의 정리가 끊겼으면 남은 폴더만 치운다.
-        if !is_newer(&version, current) {
+        if !is_newer(version, current) {
             remove_dir_if_present(&staged)?;
             return Ok(None);
+        }
+        let new_exe = staged.join(EXE);
+        check_staged_file(&new_exe, MAX_FILE_BYTES)?;
+        if file_hash(&new_exe)? != expected {
+            return Err(io::ErrorKind::InvalidData.into());
         }
         // 되돌리기에 실패해 .old만 남았을 수 있으므로 현재 exe부터 확인한다.
         let hash = file_hash(&self.exe)?;
@@ -156,12 +171,12 @@ impl AppFolder {
             let _ = fs::remove_file(marker);
             return Err(error.error);
         }
-        if let Err(error) = fs::rename(staged.join(EXE), &self.exe) {
+        if let Err(error) = fs::rename(new_exe, &self.exe) {
             restore_exe(&previous, &self.exe)?;
             return Err(error);
         }
         Ok(Some(Swap {
-            version,
+            version: version.to_owned(),
             exe: self.exe.clone(),
             previous,
             staged,
@@ -213,20 +228,39 @@ impl PartialUpdate {
         self.dir.join(EXE)
     }
 
-    /// 크기와 해시를 확인한 ZIP에서 아는 파일만 꺼낸다.
+    /// 크기와 해시를 확인한 ZIP에 실행 파일과 고지 파일만 있어야 한다.
     pub fn unpack(&self) -> Result<(), UnpackError> {
         let zip = File::open(self.zip()).map_err(|_| UnpackError::Archive)?;
         let mut archive = ZipArchive::new(zip).map_err(|_| UnpackError::Archive)?;
+        if archive.has_duplicate_names() || archive.len() != NOTICES.len() + 1 {
+            return Err(UnpackError::Archive);
+        }
         for name in [EXE].into_iter().chain(NOTICES) {
-            let entry = archive.by_name(name).map_err(|_| UnpackError::Archive)?;
+            let mut entry = archive.by_name(name).map_err(|_| UnpackError::Archive)?;
             let size = entry.size();
-            if size > MAX_FILE_BYTES {
+            if entry.name_raw() != name.as_bytes()
+                || !entry.is_file()
+                || size > MAX_FILE_BYTES
+                || (name == EXE && size == 0)
+            {
                 return Err(UnpackError::Archive);
             }
             let mut file = File::create_new(self.dir.join(name)).map_err(|_| UnpackError::Write)?;
-            let written =
-                io::copy(&mut entry.take(size), &mut file).map_err(|_| UnpackError::Write)?;
-            if written != size {
+            // 선언한 크기를 다 써도 실제 EOF까지 읽어야 ZIP의 CRC가 검증된다.
+            let mut remaining = size;
+            let mut buffer = [0; 8192];
+            loop {
+                let count = entry.read(&mut buffer).map_err(|_| UnpackError::Archive)?;
+                if count == 0 {
+                    break;
+                }
+                remaining = remaining
+                    .checked_sub(count as u64)
+                    .ok_or(UnpackError::Archive)?;
+                file.write_all(&buffer[..count])
+                    .map_err(|_| UnpackError::Write)?;
+            }
+            if remaining != 0 {
                 return Err(UnpackError::Archive);
             }
         }
@@ -235,9 +269,18 @@ impl PartialUpdate {
 
     /// 다음 시작 때 적용하도록 표시한다.
     pub fn finish(mut self, version: &str) -> io::Result<()> {
+        if PatchVersion::parse(version).is_err() {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let exe = self.exe();
+        check_staged_file(&exe, MAX_FILE_BYTES)?;
+        let record = format!("{version}\n{}", file_hash(&exe)?);
+        if record.len() as u64 > MAX_MARKER_BYTES {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
         remove_file_if_present(&self.zip())?;
         let marker = self.dir.join("version.part");
-        fs::write(&marker, version)?;
+        File::create_new(&marker)?.write_all(record.as_bytes())?;
         fs::rename(marker, self.dir.join(VERSION))?;
         self.finished = true;
         Ok(())
@@ -322,6 +365,14 @@ fn staging_exists(path: &Path) -> io::Result<bool> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error),
     }
+}
+
+fn check_staged_file(path: &Path, limit: u64) -> io::Result<()> {
+    let meta = fs::symlink_metadata(path)?;
+    if !meta.is_file() || is_link_or_reparse(&meta) || !(1..=limit).contains(&meta.len()) {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(())
 }
 
 fn remove_dir_if_present(path: &Path) -> io::Result<()> {
@@ -642,6 +693,87 @@ mod tests {
     }
 
     #[test]
+    fn damaged_staging_never_displaces_the_app_or_discards_its_backup() {
+        for damage in ["changed", "missing", "directory"] {
+            let app = Install::new();
+            app.stage("0.2.0");
+            app.folder
+                .apply_staged("0.1.0")
+                .unwrap()
+                .unwrap()
+                .finish()
+                .unwrap();
+            app.stage("0.3.0");
+            let staged = app.dir.path().join(STAGED_DIR).join(EXE);
+            fs::remove_file(&staged).unwrap();
+            match damage {
+                "changed" => fs::write(&staged, "bad exile-gpui.exe").unwrap(),
+                "directory" => fs::create_dir(&staged).unwrap(),
+                _ => {}
+            }
+            let result = app.folder.apply_staged("0.2.0");
+            assert!(result.is_err(), "{damage}: {result:?}");
+            assert_eq!(app.read("내 앱.exe"), "new exile-gpui.exe");
+            assert_eq!(app.read("내 앱.exe.old"), "old");
+            assert!(app.folder.was_updated());
+        }
+    }
+
+    #[test]
+    fn stage_marker_requires_a_numeric_version_and_a_single_matching_hash() {
+        let app = Install::new();
+        app.stage("0.2.0");
+        let dir = app.dir.path().join(STAGED_DIR);
+        let hash = file_hash(&dir.join(EXE)).unwrap();
+        let marker = dir.join(VERSION);
+        assert_eq!(
+            fs::read_to_string(&marker).unwrap(),
+            format!("0.2.0\n{hash}")
+        );
+        for invalid in [
+            "0.2.0".to_owned(),
+            format!("0.2.0-rc.1\n{hash}"),
+            format!("0.2.0\n{hash}\n"),
+            format!("0.2.0\n{}", "f".repeat(64)),
+            format!("0.2.0\n{}", "z".repeat(64)),
+        ] {
+            fs::write(&marker, &invalid).unwrap();
+            assert!(app.folder.apply_staged("0.1.0").is_err(), "{invalid:?}");
+            assert_eq!(app.read("내 앱.exe"), "old");
+            assert!(!app.folder.previous().exists());
+        }
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn links_to_identical_staged_files_are_refused() {
+        #[cfg(unix)]
+        use std::os::unix::fs::symlink;
+        #[cfg(windows)]
+        use std::os::windows::fs::symlink_file as symlink;
+
+        for name in [EXE, VERSION] {
+            let app = Install::new();
+            app.stage("0.2.0");
+            let staged = app.dir.path().join(STAGED_DIR).join(name);
+            let target = app.dir.path().join("target");
+            fs::rename(&staged, &target).unwrap();
+            if let Err(error) = symlink(&target, &staged) {
+                #[cfg(windows)]
+                if error.raw_os_error() == Some(1314) {
+                    eprintln!("심볼릭 링크 생성 권한이 없어 검사하지 못했습니다");
+                    return;
+                }
+                panic!("{error}");
+            }
+            let result = app.folder.apply_staged("0.1.0");
+            assert!(result.is_err(), "{name}: {result:?}");
+            assert_eq!(app.read("내 앱.exe"), "old");
+            assert!(!app.folder.previous().exists());
+        }
+    }
+
+    #[test]
     fn staged_update_never_downgrades_a_manually_replaced_app() {
         let app = Install::new();
         app.stage("0.2.0");
@@ -690,5 +822,49 @@ mod tests {
         let update = app.folder.begin().unwrap();
         write_zip(&update.zip(), &[EXE]);
         assert_eq!(update.unpack(), Err(UnpackError::Archive));
+    }
+
+    #[test]
+    fn unexpected_zip_entries_are_rejected() {
+        let app = Install::new();
+        let update = app.folder.begin().unwrap();
+        write_zip(
+            &update.zip(),
+            &[EXE, NOTICES[0], NOTICES[1], NOTICES[2], "extra"],
+        );
+        assert_eq!(update.unpack(), Err(UnpackError::Archive));
+    }
+
+    #[test]
+    fn symlink_named_like_the_executable_is_rejected() {
+        let app = Install::new();
+        let update = app.folder.begin().unwrap();
+        let mut zip = zip::ZipWriter::new(File::create(update.zip()).unwrap());
+        let options = zip::write::SimpleFileOptions::default();
+        zip.add_symlink(EXE, "elsewhere", options).unwrap();
+        for name in NOTICES {
+            zip.start_file(name, options).unwrap();
+            zip.write_all(b"notice").unwrap();
+        }
+        zip.finish().unwrap();
+        assert_eq!(update.unpack(), Err(UnpackError::Archive));
+    }
+
+    #[test]
+    fn zip_entries_must_end_at_the_declared_size_with_a_valid_crc() {
+        for (offset, change) in [(24, -1), (24, 1), (16, 1), (20, -5)] {
+            let app = Install::new();
+            let update = app.folder.begin().unwrap();
+            write_zip(&update.zip(), &[EXE, NOTICES[0], NOTICES[1], NOTICES[2]]);
+            let mut bytes = fs::read(update.zip()).unwrap();
+            let directory = bytes.windows(4).position(|s| s == b"PK\x01\x02").unwrap();
+            bytes[directory + offset] = bytes[directory + offset].wrapping_add_signed(change);
+            fs::write(update.zip(), bytes).unwrap();
+            assert_eq!(
+                update.unpack(),
+                Err(UnpackError::Archive),
+                "offset {offset}, change {change}"
+            );
+        }
     }
 }

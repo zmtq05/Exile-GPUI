@@ -20,6 +20,41 @@ def fetch(url):
 
 
 class MirrorTests(unittest.TestCase):
+    def test_rejects_game_without_any_prices(self):
+        def unavailable(url):
+            return INDEX if url.endswith("/index-state") else "{}"
+
+        with self.assertRaisesRegex(ValueError, "시세"):
+            build_game("poe1", unavailable)
+
+    def test_keeps_nonempty_leagues_when_another_has_no_prices(self):
+        def partial(url):
+            if url.endswith("/index-state"):
+                return INDEX.replace(']}', ',{"name":"Empty","displayName":"Empty"}]}')
+            return "{}" if "league=Empty" in url else BODY
+
+        mirror = build_game("poe1", partial)
+        self.assertEqual(list(mirror["leagues"]), ["A & B"])
+
+    def test_cli_limits_serialized_utf8_bytes_before_writing(self):
+        mirror = build_game("poe1", fetch)
+        mirror["index_state"] = INDEX.replace("Active", "시즌")
+        limit = 16 * 1024 * 1024
+        size = len(json.dumps(mirror, ensure_ascii=False).encode("utf-8"))
+        mirror["index_state"] += " " * (limit - size - 1)
+        with (
+            TemporaryDirectory() as temp,
+            patch("build_mirror.build_game", return_value=mirror),
+            patch("sys.argv", ["mirror", "--game", "poe1", "--out-dir", temp]),
+        ):
+            path = Path(temp) / "poe1.json"
+            main()
+            self.assertEqual(path.stat().st_size, limit - 1)
+            mirror["index_state"] += " "
+            with self.assertRaisesRegex(ValueError, "16 MiB"):
+                main()
+            self.assertEqual(path.stat().st_size, limit - 1)
+
     def test_cli_refreshes_one_game_from_previous_files(self):
         def offline(request, timeout):
             return BytesIO(fetch(request.full_url).encode())

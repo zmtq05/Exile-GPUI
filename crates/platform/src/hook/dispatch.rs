@@ -594,6 +594,12 @@ fn bit_slot(bit: u8) -> usize {
     bit.trailing_zeros() as usize
 }
 
+#[derive(Clone, Copy, Default)]
+pub(super) struct ModifierSample {
+    pub reported: [u8; 4],
+    pub owned: [u8; 4],
+}
+
 pub(super) fn modifier_bits_from_sides(sides: [u8; 4]) -> u8 {
     let mut bits = 0;
     for (slot, held) in sides.into_iter().enumerate() {
@@ -833,9 +839,17 @@ impl Dispatcher {
         releases
     }
 
-    pub(super) fn sync_modifiers(&mut self, sides: [u8; 4]) {
-        self.sides = sides;
+    pub(super) fn sync_modifiers(&mut self, sample: ModifierSample) {
+        for (index, held) in self.sides.iter_mut().enumerate() {
+            let owned = sample.owned[index];
+            *held = (*held & owned) | (sample.reported[index] & !owned);
+        }
         self.stash_remainder = 0;
+    }
+
+    pub(super) fn modifier_down(&self, index: u16) -> Option<bool> {
+        let key = MODIFIER_KEYS.iter().find(|key| key.index == index)?;
+        Some(self.sides[bit_slot(key.bit)] & key.side != 0)
     }
 
     pub(super) fn stash_wheel(&self) -> bool {
@@ -1358,7 +1372,7 @@ impl Dispatcher {
 
     pub(super) fn seed_held_keys(&mut self, mut is_down: impl FnMut(u16) -> bool) {
         for index in 0..KEY_SLOTS as u16 {
-            if is_down(index) {
+            if self.modifier_down(index).unwrap_or_else(|| is_down(index)) {
                 self.reconcile_key(index, true, KeySync::Recovery);
             }
         }

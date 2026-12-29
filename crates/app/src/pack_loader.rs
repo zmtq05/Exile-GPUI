@@ -12,7 +12,8 @@ use exile_core::{
 
 use crate::{
     datapack_update::{
-        PackJob, UPDATE_NOTICE, applied_notice, has_user_pack, needs_newer_app, restore_backup,
+        PackJob, UPDATE_NOTICE, UserPack, applied_notice, needs_newer_app, restore_backup,
+        user_pack,
     },
     session::{NoticeLevel, UiNotice},
     startup_messages::{PublicStartupError, io_reason},
@@ -129,6 +130,22 @@ pub(crate) struct PreparedPack {
 impl PackJob<'_> {
     pub(crate) fn load_managed(
         &self,
+        activate: impl FnOnce(&install::InstallCancellation) -> Result<bool, UiNotice>,
+        wait_for_retry: impl FnMut(Duration) -> bool,
+    ) -> Result<Option<PreparedPack>> {
+        let staged = activate(&self.control.cancel);
+        if self.stop_requested() {
+            return Ok(None);
+        }
+        let result = self.load_after_stage(staged, wait_for_retry);
+        if self.stop_requested() {
+            return Ok(None);
+        }
+        result
+    }
+
+    fn load_after_stage(
+        &self,
         staged: Result<bool, UiNotice>,
         mut wait_for_retry: impl FnMut(Duration) -> bool,
     ) -> Result<Option<PreparedPack>> {
@@ -141,8 +158,9 @@ impl PackJob<'_> {
         if let Err(notice) = staged {
             notices.push(notice);
         }
-        let present = has_user_pack(home, game)?;
-        if !present {
+        const RESTORED: &str = "손상된 데이터 팩 대신 이전 데이터 팩을 복원했습니다";
+        let status = user_pack(home, game, &self.control.cancel)?;
+        if status == UserPack::Missing && !applied {
             let Some(notice) = self.first_install()? else {
                 return Ok(None);
             };
@@ -154,11 +172,9 @@ impl PackJob<'_> {
             return Ok(None);
         };
         if pack.as_ref().is_err_and(LoadError::is_damaged) {
-            let repair = match restore_backup(home, game)? {
-                true => Ok(Some(
-                    "손상된 데이터 팩 대신 이전 데이터 팩을 복원했습니다".to_owned(),
-                )),
-                false if present && !applied => {
+            let repair = match restore_backup(home, game, &self.control.cancel)? {
+                true => Ok(Some(RESTORED.to_owned())),
+                false if status == UserPack::Present && !applied => {
                     check_for_update = false;
                     self.install_latest().map(|pack| {
                         Some(format!(
@@ -186,8 +202,12 @@ impl PackJob<'_> {
                 }
                 Err(error) => log::warn!("데이터 팩 복구 실패: {error:#}"),
             }
-        } else if applied && let Ok(pack) = &pack {
-            notices.push(applied_notice(&pack.meta.patch));
+        } else if let Ok(pack) = &pack {
+            if status == UserPack::Restored {
+                notices.push(UiNotice::new(UPDATE_NOTICE, RESTORED, NoticeLevel::Success));
+            } else if applied {
+                notices.push(applied_notice(&pack.meta.patch));
+            }
         }
         let (pack, pack_source) = launch_pack(pack, &dir, game, Origin::Managed)?;
         if let Err(error) = install::discard_backup(home, game) {

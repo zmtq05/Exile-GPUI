@@ -111,7 +111,8 @@ LifecycleInit ==
      restartDraft |-> FALSE, restartOwed |-> FALSE,
      search |-> "none", searchNext |-> "none", searchFailed |-> FALSE, searchUnsaved |-> FALSE,
      live |-> "idle", watchedLive |-> FALSE,
-     lateLive |-> FALSE, lostDraft |-> FALSE, staleClosed |-> FALSE,
+     lateLive |-> FALSE, lostDraft |-> FALSE,
+     staleClosed |-> FALSE, stalePreserved |-> FALSE,
      unexpectedClose |-> FALSE, falseWarning |-> FALSE, restartDuringQuit |-> FALSE,
      externalRestart |-> FALSE, gameSwitch |-> FALSE, warnedWhileApplying |-> FALSE]
 
@@ -138,6 +139,7 @@ LifecycleTypeOK ==
     /\ life.lateLive \in BOOLEAN
     /\ life.lostDraft \in BOOLEAN
     /\ life.staleClosed \in BOOLEAN
+    /\ life.stalePreserved \in BOOLEAN
     /\ life.unexpectedClose \in BOOLEAN
     /\ life.falseWarning \in BOOLEAN
     /\ life.restartDuringQuit \in BOOLEAN
@@ -420,9 +422,11 @@ WindowGone == [life EXCEPT !.id = 0, !.armed = FALSE, !.edit = "clean"]
 DeliverClose ==
     /\ Running
     /\ life.closeId # 0
-    /\ LET matches == life.id # 0 /\ life.id = life.closeId
-       IN life' = [(IF matches THEN WindowGone ELSE life) EXCEPT !.closeId = 0,
-                    !.staleClosed = life.staleClosed \/ (matches /\ life.id # life.closeId)]
+    /\ LET stale == life.id # 0 /\ life.id # life.closeId
+           after == IF life.id = life.closeId THEN WindowGone ELSE life
+       IN life' = [after EXCEPT !.closeId = 0,
+                    !.staleClosed = stale,
+                    !.stalePreserved = stale /\ after.id = life.id]
 
 \* SettingsDoor::is_open reaps a dead native window. Native loss is external
 \* to the close-warning protocol and may leave a queued notification behind.
@@ -607,7 +611,7 @@ FileErrorAloneDoesNotWarn == ~life.falseWarning
 ApplyInFlightDoesNotWarn == ~life.warnedWhileApplying
 NoRestartDuringQuit == ~life.restartDuringQuit
 NoImplicitListDraftDiscard == ~life.lostDraft
-StaleCloseKeepsCurrentWindow == ~life.staleClosed
+StaleCloseKeepsCurrentWindow == ~life.staleClosed \/ life.stalePreserved
 
 \* 재시작하지 않는 설정 저장은 다른 파일을 쓰므로 검색 저장과 겹칠 수 있다.
 NoConcurrentApplyAndSearchSave ==

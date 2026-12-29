@@ -833,11 +833,36 @@ enum Location {
     Outside,
 }
 
+/// 시드가 없을 때만 지역 레벨로 재입장을 구분한다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MapInstanceKey {
+    pub(crate) area: String,
+    generation: MapGeneration,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MapGeneration {
+    Seed(u64),
+    Unseeded(u32),
+}
+
+impl MapInstanceKey {
+    pub(crate) fn new(area: &str, seed: Option<u64>, level: u32) -> Self {
+        Self {
+            area: area.to_owned(),
+            generation: seed.map_or(MapGeneration::Unseeded(level), MapGeneration::Seed),
+        }
+    }
+
+    fn seeded(&self) -> bool {
+        matches!(self.generation, MapGeneration::Seed(_))
+    }
+}
+
 struct ActiveMap {
     run_generation: u64,
     started_at: String,
-    area_id: String,
-    seed: Option<u64>,
+    instance: MapInstanceKey,
     name: String,
     level: u32,
     elapsed: Duration,
@@ -846,6 +871,27 @@ struct ActiveMap {
     mechanics: Vec<LeagueMechanic>,
     location: Location,
     reminded_count: usize,
+}
+
+impl ActiveMap {
+    fn continues_active_run(&self, game: Game, instance: &MapInstanceKey, level: u32) -> bool {
+        if self.instance == *instance {
+            return true;
+        }
+        if self.instance.area != instance.area
+            || self.level != level
+            || !self.instance.seeded()
+            || !instance.seeded()
+        {
+            return false;
+        }
+        match game {
+            Game::Poe1 => {
+                self.location == Location::InMap && starts_with_any(&instance.area, &["sanctum"])
+            }
+            Game::Poe2 => self.location == Location::DiedInMap,
+        }
+    }
 }
 
 #[derive(PartialEq, Eq)]
@@ -860,7 +906,7 @@ pub struct MapTracker {
     track_side_areas: bool,
     untracked_mechanics: Vec<LeagueMechanic>,
     active: Option<ActiveMap>,
-    finished_seeded_instances: VecDeque<(String, u64)>,
+    finished_seeded_instances: VecDeque<MapInstanceKey>,
     awaiting_name_generation: Option<u64>,
     run_generation: u64,
     clock: CampaignClock,
@@ -1111,13 +1157,8 @@ impl MapTracker {
                 let kind = classify_area(self.game, area, names, was_ticking);
                 match kind {
                     AreaKind::Map => {
-                        if self
-                            .finished_seeded_instances
-                            .iter()
-                            .any(|(id, completed_seed)| {
-                                id == area.as_str() && *seed == Some(*completed_seed)
-                            })
-                        {
+                        let instance = MapInstanceKey::new(area.as_str(), *seed, *level);
+                        if self.finished_seeded_instances.contains(&instance) {
                             self.awaiting_name_generation = None;
                             if let Some(active) = &mut self.active {
                                 active.location = Location::Outside;
@@ -1126,27 +1167,13 @@ impl MapTracker {
                             return changed || was_ticking;
                         }
                         if let Some(active) = self.active.as_mut().filter(|active| {
-                            let reseeded = active.level == *level
-                                && active.seed.is_some()
-                                && seed.is_some()
-                                && match self.game {
-                                    // 성역은 같은 층에서도 방마다 시드가 바뀐다.
-                                    Game::Poe1 => {
-                                        active.location == Location::InMap
-                                            && starts_with_any(area.as_str(), &["sanctum"])
-                                    }
-                                    Game::Poe2 => active.location == Location::DiedInMap,
-                                };
-                            active.area_id == area.as_str()
-                                && (active.seed == *seed || reseeded)
-                                // Without a seed, a different level rules out portal re-entry.
-                                && (seed.is_some() || active.level == *level)
+                            active.continues_active_run(self.game, &instance, *level)
                         }) {
                             if active.location == Location::Outside {
                                 active.portals = active.portals.saturating_add(1);
                                 changed = true;
                             }
-                            active.seed = *seed;
+                            active.instance = instance;
                             active.location = Location::InMap;
                             self.awaiting_name_generation = None;
                         } else {
@@ -1158,8 +1185,7 @@ impl MapTracker {
                             self.active = Some(ActiveMap {
                                 run_generation: self.run_generation,
                                 started_at: stamp(),
-                                area_id: area.as_str().to_owned(),
-                                seed: *seed,
+                                instance,
                                 name: names.areas.get(area).map_or_else(
                                     || area.as_str().to_owned(),
                                     |entry| entry.ko.clone(),
@@ -1238,7 +1264,7 @@ impl MapTracker {
             LogEvent::NpcDialogue { speaker } => {
                 let Some(active) = self.active.as_mut().filter(|active| {
                     matches!(active.location, Location::InMap | Location::DiedInMap)
-                        && !is_league_area(&active.area_id)
+                        && !is_league_area(&active.instance.area)
                 }) else {
                     return false;
                 };
@@ -1319,12 +1345,12 @@ impl MapTracker {
         else {
             return false;
         };
-        if let Some(seed) = active.seed {
+        if active.instance.seeded() {
             if self.finished_seeded_instances.len() == MAX_FINISHED_SEEDED_INSTANCES {
                 self.finished_seeded_instances.pop_front();
             }
             self.finished_seeded_instances
-                .push_back((active.area_id.clone(), seed));
+                .push_back(active.instance.clone());
         }
         self.sample(now, foreground, input_age);
         self.finalize_active()
@@ -1337,7 +1363,7 @@ impl MapTracker {
         self.clock.stop();
         let run = MapRunRecord {
             started_at: active.started_at,
-            area_id: active.area_id,
+            area_id: active.instance.area,
             name: active.name,
             level: active.level,
             elapsed_secs: active.elapsed.as_secs(),
@@ -1420,7 +1446,7 @@ impl MapTracker {
         MapTrackerSnapshot {
             current: self.active.as_ref().map(|active| ActiveMapSnapshot {
                 generation: active.run_generation,
-                area_id: active.area_id.clone(),
+                area_id: active.instance.area.clone(),
                 name: active.name.clone(),
                 level: active.level,
                 elapsed_secs: active.elapsed.as_secs(),

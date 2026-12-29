@@ -20,7 +20,7 @@ use crate::{
     copy::notice,
     session::NoticeLevel,
     tray::{Tray, TrayCommand, TrayFacts, TrayState},
-    ui::settings_window::SettingsSection,
+    ui::settings_window::{SettingsEvent, SettingsSection},
 };
 
 pub(super) fn map_tracker_hidden_for_pause(settings: &MapTrackerSettings, paused: bool) -> bool {
@@ -158,6 +158,19 @@ impl Coordinator {
         cx: &mut AsyncApp,
         command: TrayCommand,
     ) -> bool {
+        if matches!(command, TrayCommand::Quit | TrayCommand::Restart) {
+            let mut edits = Vec::new();
+            self.inbox.retain_commands(|event| {
+                if let MenuInput::Settings(_, SettingsEvent::StashNinja(edit)) = event {
+                    edits.push(edit.clone());
+                    return false;
+                }
+                true
+            });
+            for edit in edits {
+                self.handle_stash_edit(cx, &edit).await;
+            }
+        }
         let foreground = || {
             self.attached.as_ref().map(|current| {
                 current.in_foreground()
@@ -306,6 +319,47 @@ impl Coordinator {
 mod tests {
     use super::*;
     use crate::tray::OverlayMenuState;
+
+    #[cfg(windows)]
+    #[test]
+    fn rc01_tray_quit_saves_received_and_queued_stash_edits() {
+        use crate::{save_queue::SaveQueue, stash_ninja::load_config};
+        use exile_core::stash_ninja::{Tab, config::Edit};
+
+        let mut app = gpui::TestAppContext::single();
+        let mut c = super::super::user_window_tests::coordinator(&mut app);
+        let dir = tempfile::tempdir().unwrap();
+        c.dirs.state = dir.path().to_owned();
+        let (tx, rx) = async_channel::unbounded();
+        *c.saves.queue.borrow_mut() = Some(SaveQueue::start(tx));
+        let mut cx = app.to_async();
+        let executor = app.foreground_executor();
+        c.load_stash(&cx);
+        app.run_until_parked();
+        executor.block_on(c.drain_inputs(&mut cx, None, &mut false, &mut false));
+        let game = c.app_state.game;
+        let original = load_config(dir.path(), game).unwrap();
+        let edit = |edit| MenuInput::Settings(1, SettingsEvent::StashNinja(edit));
+        c.inbox
+            .ready
+            .push_back(edit(Edit::Bookmarking(Tab::Currency1)));
+        c.menu_tx
+            .try_send(edit(Edit::UseGlobal(!original.use_global)))
+            .unwrap();
+        assert!(executor.block_on(c.handle_tray_command(&mut cx, TrayCommand::Quit)));
+        c.saves.queue.borrow_mut().take().unwrap().shutdown();
+        let stash = std::iter::from_fn(|| rx.try_recv().ok())
+            .find(|done| done.target == crate::save_queue::SaveTarget::StashConfig)
+            .expect("보관함 설정 저장 결과");
+        assert_eq!(stash.path, crate::stash_ninja::config_path(dir.path()));
+        stash.result.unwrap();
+        let saved = load_config(dir.path(), game).unwrap();
+        assert_ne!(saved.use_global, original.use_global);
+        assert_ne!(
+            saved.tab(Tab::Currency1).bookmarking,
+            original.tab(Tab::Currency1).bookmarking
+        );
+    }
 
     #[gpui::test]
     fn tray_folder_ignores_repeats_until_dialog_closes(cx: &mut gpui::TestAppContext) {

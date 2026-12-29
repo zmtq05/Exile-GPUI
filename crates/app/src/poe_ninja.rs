@@ -350,7 +350,7 @@ mod tests {
             |_, results| delivered.extend(results),
         );
         let recovered = delivered[0].as_ref().unwrap().as_ref().unwrap();
-        assert_eq!(recovered.prices["rune"].units[0], 2.);
+        assert_eq!(recovered.prices["rune"].units[0], Some(2.));
         assert_eq!(recovered.fetched_unix_secs, 100);
         assert_eq!(delivered[1], Ok(Some(PriceGroup::default())));
         assert_eq!(delivered[2].as_ref().unwrap_err(), "503");

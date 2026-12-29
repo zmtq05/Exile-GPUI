@@ -26,7 +26,7 @@ use crate::copy::feature;
 use crate::overlay::{
     OverlayWindow, TransientPlacement, WindowTheme, open_hidden_overlay, open_subscribed,
 };
-use crate::save_queue::SaveQueue;
+use crate::save_queue::{SaveQueue, SaveTarget};
 use crate::session::NoticeLevel;
 
 #[derive(Clone, Copy)]
@@ -74,7 +74,7 @@ fn short_names(names: impl Iterator<Item = String>) -> Vec<String> {
         .collect()
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub(crate) struct AnointsSearch {
     rings: bool,
     upgrade: bool,
@@ -87,6 +87,15 @@ pub(crate) struct AnointsSearch {
     hidden: Vec<AnointRecipe>,
 }
 
+struct CachedResults {
+    db: Arc<AnointDatabase>,
+    game: Game,
+    search: AnointsSearch,
+    stock: Vec<u32>,
+    reading: Reading,
+    rows: Rc<Vec<usize>>,
+}
+
 pub struct AnointsView {
     game: Game,
     db: Arc<AnointDatabase>,
@@ -97,6 +106,7 @@ pub struct AnointsView {
     queue: Option<Rc<RefCell<Option<SaveQueue>>>>,
     search: AnointsSearch,
     fields: [Option<Vec<Vec<TypedField>>>; 2],
+    cached: Option<CachedResults>,
     input: widgets::SearchInput,
     pointer_inside: bool,
     keywords: [Vec<usize>; 2],
@@ -123,6 +133,7 @@ impl AnointsView {
             db,
             recipe_status,
             fields: Default::default(),
+            cached: None,
             input: widgets::SearchInput::Ready,
             pointer_inside: false,
             names: short_names(anoints::tiers(game).iter().map(|&tier| tier.to_owned())),
@@ -150,6 +161,7 @@ impl AnointsView {
     ) -> Self {
         self.names = short_names(anoints::tier_names(&pack, self.game).into_iter());
         self.fields = Default::default();
+        self.cached = None;
         self.inventory = Some((pack, path, status));
         self
     }
@@ -164,8 +176,18 @@ impl AnointsView {
         self.save_failed = failed;
     }
 
-    fn results(&mut self) -> (Reading, Vec<usize>) {
+    fn results(&mut self) -> (Reading, Rc<Vec<usize>>) {
         let search = &self.search;
+        if let Some(cached) = &self.cached {
+            if !Arc::ptr_eq(&cached.db, &self.db) {
+                self.fields = Default::default();
+            } else if cached.game == self.game
+                && cached.search == *search
+                && (!search.stock_only || cached.stock == self.stock)
+            {
+                return (cached.reading, Rc::clone(&cached.rows));
+            }
+        }
         let recipes = recipe_tab(&self.db, search.rings);
         let fields = if search.typed.is_blank() {
             None
@@ -204,6 +226,15 @@ impl AnointsView {
             } else {
                 cost
             }
+        });
+        let rows = Rc::new(rows);
+        self.cached = Some(CachedResults {
+            db: Arc::clone(&self.db),
+            game: self.game,
+            search: search.clone(),
+            stock: self.stock.clone(),
+            reading,
+            rows: Rc::clone(&rows),
         });
         (reading, rows)
     }
@@ -304,7 +335,7 @@ impl AnointsView {
             && let Some(queue) = &self.queue
             && let Some(queue) = queue.borrow().as_ref()
         {
-            queue.request(path.clone(), to_json_bytes(&self.stock));
+            queue.write(SaveTarget::Stock, path.clone(), to_json_bytes(&self.stock));
         }
         true
     }
@@ -535,7 +566,7 @@ impl Render for AnointsView {
             .gap(theme.px(5., scale))
             .flex_1()
             .pr(theme::px(widgets::TRACK_WIDTH, scale))
-            .children(rows.into_iter().enumerate().flat_map(|(index, id)| {
+            .children(rows.iter().enumerate().flat_map(|(index, &id)| {
                 let recipe = &recipes[id];
                 let missing = track_stock.then(|| anoints::missing_oils(&recipe.oils, &self.stock));
                 let oils: Vec<_> = recipe
@@ -1075,6 +1106,71 @@ impl AnointsWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn search_view() -> AnointsView {
+        let recipes = r#"{"amulets":[
+            {"name":"Ward","oils":[1,1,1],"stats":["마나"]},
+            {"name":"Dash","oils":[1,1,2],"stats":["생명력"]}
+        ],"rings":[]}"#;
+        let db = Arc::new(AnointDatabase::parse(Game::Poe1, recipes).unwrap());
+        AnointsView::new(Game::Poe1, (db, anoints::LoadStatus::Loaded(2)), vec![3])
+    }
+
+    #[test]
+    fn unchanged_search_reuses_rows_until_the_query_or_data_changes() {
+        let mut view = search_view();
+        assert_eq!(view.results().1.as_slice(), &[0, 1]);
+        for key in "aksk".chars() {
+            view.search.typed.push(key);
+        }
+        let (reading, rows) = view.results();
+        assert_eq!(rows.as_slice(), &[0]);
+        let (again, redraw) = view.results();
+        assert!(reading == again);
+        assert!(Rc::ptr_eq(&rows, &redraw));
+
+        let mut db = search_view().db;
+        Arc::get_mut(&mut db).unwrap().amulets.swap(0, 1);
+        view.db = db;
+        assert_eq!(view.results().1.as_slice(), &[1]);
+
+        let root =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/datapack-mini");
+        let mut pack = DataPack::load(&root, Game::Poe1).unwrap();
+        pack.passive_names.insert("Dash".into(), "마나".into());
+        view = view.with_inventory(
+            Arc::new(pack),
+            PathBuf::new(),
+            anoints::StockLoadStatus::Missing,
+        );
+        assert_eq!(view.results().1.as_slice(), &[1, 0]);
+    }
+
+    #[test]
+    fn filters_order_and_oil_counts_refresh_cached_rows() {
+        let mut view = search_view();
+        assert_eq!(view.results().1.as_slice(), &[0, 1]);
+        view.search.descending = true;
+        assert_eq!(view.results().1.as_slice(), &[1, 0]);
+        let life = KEYWORDS.iter().position(|k| k.label == "생명력").unwrap();
+        view.toggle_keyword(life, false);
+        let rows = view.results().1;
+        assert_eq!(rows.as_slice(), &[1]);
+        assert!(Rc::ptr_eq(&rows, &view.results().1));
+        view.toggle_keyword(life, true);
+        assert_eq!(view.results().1.as_slice(), &[0]);
+        view.reset_keywords();
+        assert_eq!(view.results().1.as_slice(), &[1, 0]);
+        view.search.stock_only = true;
+        assert_eq!(view.results().1.as_slice(), &[0]);
+        view.set_stock(1, 1).unwrap();
+        assert_eq!(view.results().1.as_slice(), &[1, 0]);
+        view.set_stock(1, 0).unwrap();
+        view.set_stock(0, 5).unwrap();
+        assert_eq!(view.results().1.as_slice(), &[0]);
+        view.search.upgrade = true;
+        assert_eq!(view.results().1.as_slice(), &[1, 0]);
+    }
 
     #[gpui::test]
     fn typed_search_and_hiding_follow_the_recipe_across_tabs(app: &mut gpui::TestAppContext) {

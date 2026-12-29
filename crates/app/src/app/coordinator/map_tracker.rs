@@ -77,7 +77,8 @@ fn clipboard_note(
 
 fn apply_note_action(tracker: &mut MapTracker, action: &MapNoteAction) -> bool {
     match action {
-        MapNoteAction::Add(text) => MapNote::parse(text).is_some_and(|note| tracker.add_note(note)),
+        MapNoteAction::Add(text) => MapNote::parse(text)
+            .is_some_and(|note| tracker.insert_note(tracker.notes().len(), note)),
         MapNoteAction::Remove(text) => tracker.remove_note(text),
         MapNoteAction::Restore { index, note } => tracker.insert_note(*index, note.clone()),
         MapNoteAction::EditRun {
@@ -173,7 +174,7 @@ fn apply_tracker_input(
                 && current_id == Some(attachment_id)
                 && tracker.is_some_and(|t| t.sample(observed_at, on, input_age))
         }
-        TrackingInput::StartPatch(_) => false,
+        TrackingInput::StartPatch(_) | TrackingInput::LogStatus { .. } => false,
     }
 }
 
@@ -200,7 +201,7 @@ impl LogCutoff {
                 TrackingInput::Log { observed_at, .. }
                 | TrackingInput::Foreground { observed_at, .. }
                 | TrackingInput::TogglePause { observed_at, .. } => observed_at <= self.closed_at,
-                TrackingInput::StartPatch(_) => true,
+                TrackingInput::StartPatch(_) | TrackingInput::LogStatus { .. } => true,
             };
             if in_time {
                 apply_tracker_input(tracker.as_deref_mut(), session, departing, input);
@@ -238,6 +239,14 @@ impl LogCutoff {
                     }
                 }
                 TrackingInput::TogglePause { .. } => return !in_time,
+                TrackingInput::LogStatus {
+                    attachment_id,
+                    ref status,
+                } => {
+                    if departing == Some(attachment_id) {
+                        session.apply_log_status(status.clone());
+                    }
+                }
                 TrackingInput::StartPatch(ref patch) => session.apply_start_patch(patch.as_deref()),
             }
             false
@@ -691,7 +700,8 @@ impl Coordinator {
                 "클립보드를 읽는 동안 맵이 끝나 메모를 붙이지 않았습니다. 다시 누르세요"
             }
             Ok(Some(note)) => {
-                if self.map.tracker.add_note(note) {
+                let tracker = &mut self.map.tracker;
+                if tracker.insert_note(tracker.notes().len(), note) {
                     self.flush_map_tracker(cx);
                     cx.update(|cx| self.map.publish(cx, true));
                     return;
@@ -760,6 +770,37 @@ impl ClipboardNote {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn stale_map_note_add_cannot_overwrite_an_existing_count() {
+        let mut tracker = super::MapTracker::new();
+        let add = |raw: &str| super::MapNoteAction::Add(raw.into());
+        assert!(super::apply_note_action(&mut tracker, &add("2#보스")));
+        assert!(!super::apply_note_action(&mut tracker, &add("3# 보스 ")));
+        assert_eq!(tracker.notes()[0].runs_left, Some(2));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn duplicate_clipboard_note_preserves_runs_and_notifies() {
+        let mut app = gpui::TestAppContext::single();
+        let mut c = super::super::user_window_tests::coordinator(&mut app);
+        let mut cx = app.to_async();
+        std::sync::Arc::make_mut(&mut c.settings)
+            .map_tracker
+            .enabled = true;
+        assert!(c.app_state.saved.writable);
+        let original = super::MapNote::parse("3#보스").unwrap();
+        assert!(c.map.tracker.add_note(original.clone()));
+        let request = c.map.clipboard_note.start(None);
+        let read = super::clipboard_note(false, 5, || Ok((5, Some("보스".into()))));
+        c.attach_clipboard_note(&mut cx, request, read);
+        assert_eq!(c.map.tracker.notes(), [original]);
+        assert_eq!(
+            c.windows.notices.delivery("map-tracker-clipboard-note"),
+            crate::ui::toast::NoticeDelivery::Waiting
+        );
+    }
+
     #[cfg(windows)]
     #[test]
     fn read_only_app_state_rejects_typed_and_clipboard_notes() {
@@ -944,6 +985,16 @@ mod tests {
                 foreground: false,
                 input_age: None,
             },
+            TrackingInput::LogStatus {
+                attachment_id: 1,
+                status: LogStatus::Stale {
+                    path: "synthetic.log".into(),
+                },
+            },
+            TrackingInput::LogStatus {
+                attachment_id: 2,
+                status: LogStatus::Healthy,
+            },
             TrackingInput::Foreground {
                 generation: 0,
                 attachment_id: 2,
@@ -966,6 +1017,7 @@ mod tests {
         cutoff.replay(&mut session, Some(&mut tracker), Some(1), &mut inbox);
         tracker.finish_active(at(4), false, None);
         assert_eq!(session.area_generation(), before + 1);
+        assert!(matches!(session.log_status(), LogStatus::Stale { .. }));
         let Some(MenuInput::Tracking(
             foreground @ TrackingInput::Foreground {
                 attachment_id: 2, ..
@@ -1376,6 +1428,7 @@ mod tests {
         queue.shutdown();
 
         let done = done_rx.try_recv().unwrap();
+        assert_eq!(done.target, crate::save_queue::SaveTarget::MapRuns);
         assert_eq!(done.path, path);
         assert_eq!(done.result, Ok(()));
         assert_eq!(
@@ -1691,6 +1744,7 @@ mod tests {
         queue.shutdown();
 
         let done = done_rx.try_recv().unwrap();
+        assert_eq!(done.target, crate::save_queue::SaveTarget::MapRuns);
         assert_eq!(done.path, path);
         assert_eq!(done.result, Ok(()));
         assert_eq!(done.generation, 1);

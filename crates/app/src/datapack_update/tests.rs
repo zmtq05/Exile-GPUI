@@ -632,6 +632,10 @@ fn current_pack_skips_the_download() {
     assert_eq!(installed_patch(home.path()), NEW_PATCH);
 }
 
+fn apply_staged(home: &Path, game: Game) -> Result<bool, UiNotice> {
+    super::apply_staged(home, game)(&InstallCancellation::default())
+}
+
 fn stage_fixture(home: &Path, patch: &str) {
     let dir = staged(home);
     copy_dir(&fixture(), &dir);
@@ -718,7 +722,10 @@ fn staged_update_cannot_downgrade_a_recoverable_backup() {
     fs::rename(&live, live.with_extension("prev")).unwrap();
     stage_fixture(home.path(), OLD_PATCH);
     assert_eq!(apply_staged(home.path(), Game::Poe1), Ok(false));
-    assert!(has_user_pack(home.path(), Game::Poe1).unwrap());
+    assert_eq!(
+        user_pack(home.path(), Game::Poe1, &InstallCancellation::default()).unwrap(),
+        UserPack::Restored
+    );
     assert_eq!(installed_patch(home.path()), NEW_PATCH);
 }
 
@@ -737,7 +744,14 @@ fn only_a_loadable_current_pack_takes_priority_over_a_newer_backup() {
 
         assert_eq!(apply_staged(home.path(), Game::Poe1), Ok(!damaged));
         if damaged {
-            assert!(install::restore_loadable_backup(home.path(), Game::Poe1).unwrap());
+            assert!(
+                install::restore_loadable_backup(
+                    home.path(),
+                    Game::Poe1,
+                    &InstallCancellation::default()
+                )
+                .unwrap()
+            );
         }
         assert_eq!(
             installed_patch(home.path()),
@@ -809,7 +823,10 @@ fn invalid_backup_patch_is_not_restored() {
     stage_fixture(home.path(), "bad");
     let live = live(home.path());
     fs::rename(staged(home.path()), live.with_extension("prev")).unwrap();
-    assert!(!has_user_pack(home.path(), Game::Poe1).unwrap());
+    assert_eq!(
+        user_pack(home.path(), Game::Poe1, &InstallCancellation::default()).unwrap(),
+        UserPack::Missing
+    );
     assert!(!live.exists());
 }
 
@@ -1233,7 +1250,12 @@ fn backup_restore_and_staged_activation_leave_an_unrelated_live_folder_alone() {
         fs::write(live.join("keep.txt"), b"keep").unwrap();
         let refused = if restore {
             copy_dir(&fixture(), &live.with_extension("prev"));
-            install::restore_loadable_backup(home.path(), Game::Poe1).is_err()
+            install::restore_loadable_backup(
+                home.path(),
+                Game::Poe1,
+                &InstallCancellation::default(),
+            )
+            .is_err()
         } else {
             copy_dir(&fixture(), &staged(home.path()));
             apply_staged(home.path(), Game::Poe1).is_err()
@@ -1253,7 +1275,7 @@ fn restoring_a_backup_preserves_a_file_at_the_live_path() {
     copy_dir(&fixture(), &previous);
 
     assert_eq!(
-        install::restore_loadable_backup(home.path(), Game::Poe1),
+        install::restore_loadable_backup(home.path(), Game::Poe1, &InstallCancellation::default()),
         Err(InstallError::Replace)
     );
     assert_eq!(fs::read(live).unwrap(), b"not a pack");
@@ -1695,7 +1717,7 @@ fn managed(home: &Path, base: &str) -> Result<Option<crate::pack_loader::Prepare
         home,
         base,
         |_, _| {},
-        |job| job.load_managed(apply_staged(home, Game::Poe1), |_| true),
+        |job| job.load_managed(super::apply_staged(home, Game::Poe1), |_| true),
     )
 }
 
@@ -1804,7 +1826,7 @@ fn offline_repair_keeps_the_error_and_cancelled_repair_ends_startup_quietly() {
 
     let server = Server::start(routes(manifest(&new.entry), Reply::Body(new.zip)));
     let outcome = with_job(home.path(), &server.base, cancel_download, |job| {
-        job.load_managed(Ok(false), |_| true)
+        job.load_managed(|_| Ok(false), |_| true)
     });
     assert!(outcome.unwrap().is_none());
     assert!(!server.requested(ZIP_FILE));
@@ -1821,7 +1843,10 @@ fn loadable_backup_replaces_a_damaged_pack_without_the_network() {
     copy_dir(&fixture(), &previous);
     let offline = offline_base();
 
-    assert!(has_user_pack(home.path(), Game::Poe1).unwrap());
+    assert_eq!(
+        user_pack(home.path(), Game::Poe1, &InstallCancellation::default()).unwrap(),
+        UserPack::Present
+    );
     assert!(previous.is_dir());
 
     let outcome = managed(home.path(), &offline).unwrap().unwrap();
@@ -1878,9 +1903,41 @@ fn live_folder_without_meta_uses_the_backup_offline() {
     let home = damaged_old_pack_with_backup();
     fs::remove_file(live(home.path()).join("meta.json")).unwrap();
 
-    assert!(has_user_pack(home.path(), Game::Poe1).unwrap());
+    assert_eq!(
+        user_pack(home.path(), Game::Poe1, &InstallCancellation::default()).unwrap(),
+        UserPack::Restored
+    );
     assert_eq!(installed_patch(home.path()), OLD_PATCH);
     assert!(!live(home.path()).with_extension("prev").exists());
+}
+
+#[test]
+fn locked_backup_blocks_displacement_until_the_directory_can_be_renamed() {
+    use std::os::windows::fs::OpenOptionsExt as _;
+
+    for file in ["meta.json", "game/names.json"] {
+        let home = home_with(&release(OLD_PATCH));
+        let current = live(home.path());
+        let previous = current.with_extension("prev");
+        copy_dir(&current, &previous);
+        fs::write(current.join("marker"), b"working").unwrap();
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(4) // FILE_SHARE_DELETE
+            .open(previous.join(file))
+            .unwrap();
+        stage_fixture(home.path(), NEW_PATCH);
+        // Windows는 하위 파일을 열어 둔 동안 상위 폴더 이름 변경을 거부한다.
+        assert!(apply_staged(home.path(), Game::Poe1).is_err(), "{file}");
+        assert_eq!(installed_patch(home.path()), OLD_PATCH);
+        assert_eq!(fs::read(current.join("marker")).unwrap(), b"working");
+        assert!(staged(home.path()).join("meta.json").is_file());
+        drop(lock);
+        fs::write(previous.join(file), [0xff]).unwrap();
+        assert_eq!(apply_staged(home.path(), Game::Poe1), Ok(true), "{file}");
+        assert_eq!(fs::read(previous.join("marker")).unwrap(), b"working");
+        assert_eq!(installed_patch(home.path()), NEW_PATCH);
+    }
 }
 
 #[test]
@@ -1896,7 +1953,7 @@ fn unreadable_backup_is_kept_until_it_can_be_restored() {
         .open(previous.join("meta.json"))
         .unwrap();
     assert_eq!(
-        install::restore_loadable_backup(home.path(), Game::Poe1),
+        install::restore_loadable_backup(home.path(), Game::Poe1, &InstallCancellation::default()),
         Err(InstallError::Replace)
     );
     assert!(managed(home.path(), &offline).is_err());
@@ -1927,7 +1984,7 @@ fn repair_respects_and_consumes_the_startup_download_budget() {
         home.path(),
         &server.base,
         |_, _| {},
-        |job| job.load_managed(stage, |_| true),
+        |job| job.load_managed(|_| stage, |_| true),
     );
     assert!(spent.is_err());
     assert!(!server.requested("manifest.json"));
@@ -1937,6 +1994,59 @@ fn repair_respects_and_consumes_the_startup_download_budget() {
     assert_eq!(result.notices.len(), 1);
     assert_eq!(installed_patch(home.path()), NEW_PATCH);
     assert_eq!(server.request_count(ZIP_FILE), 1);
+}
+
+#[test]
+fn accepted_cancel_preserves_staged_and_backup_packs() {
+    for activate in [true, false] {
+        let home = home_with(&release(OLD_PATCH));
+        let current = live(home.path());
+        let previous = current.with_extension("prev");
+        if activate {
+            stage_fixture(home.path(), NEW_PATCH);
+        } else {
+            fs::rename(&current, &previous).unwrap();
+        }
+        let source = source(home.path(), &offline_base());
+        let (control, cancelled) = UpdateControl::new();
+        let job = PackJob::new(&source, &control, cancelled, &|_| {
+            panic!("unexpected download")
+        });
+        assert!(control.cancel());
+        let result = job.load_managed(super::apply_staged(home.path(), Game::Poe1), |_| true);
+        if activate {
+            assert_eq!(installed_patch(home.path()), OLD_PATCH);
+            assert!(staged(home.path()).join("meta.json").exists());
+        } else {
+            assert!(!current.exists());
+            assert!(previous.join("meta.json").exists());
+        }
+        assert!(result.unwrap().is_none());
+    }
+}
+
+#[test]
+fn missing_staged_metadata_before_reload_reports_only_the_restore() {
+    let home = home_with(&release(OLD_PATCH));
+    stage_fixture(home.path(), NEW_PATCH);
+    let stage = apply_staged(home.path(), Game::Poe1);
+    assert_eq!(stage, Ok(true));
+    fs::remove_file(live(home.path()).join("meta.json")).unwrap();
+    let result = with_job(
+        home.path(),
+        &offline_base(),
+        |_, _| panic!("unexpected download"),
+        |job| job.load_managed(|_| stage, |_| true),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(result.pack.meta.patch, OLD_PATCH);
+    assert_eq!(result.notices.len(), 1);
+    assert!(
+        result.notices[0].text.contains("복원"),
+        "{}",
+        result.notices[0].text
+    );
 }
 
 #[test]
@@ -1951,7 +2061,7 @@ fn applied_stage_damaged_before_reload_restores_backup_without_success_notice() 
         home.path(),
         &server.base,
         |_, _| {},
-        |job| job.load_managed(stage, |_| true),
+        |job| job.load_managed(|_| stage, |_| true),
     )
     .unwrap()
     .unwrap();
@@ -1984,12 +2094,18 @@ fn backup_alone_is_restored_before_the_update_check() {
     let previous = live(home.path()).with_extension("prev");
     copy_dir(&fixture(), &previous);
 
-    assert!(has_user_pack(home.path(), Game::Poe1).unwrap());
+    assert_eq!(
+        user_pack(home.path(), Game::Poe1, &InstallCancellation::default()).unwrap(),
+        UserPack::Restored
+    );
     assert!(!previous.exists());
     assert!(DataPack::load(&live(home.path()), Game::Poe1).is_ok());
 
     let empty = tempfile::tempdir().unwrap();
-    assert!(!has_user_pack(empty.path(), Game::Poe1).unwrap());
+    assert_eq!(
+        user_pack(empty.path(), Game::Poe1, &InstallCancellation::default()).unwrap(),
+        UserPack::Missing
+    );
 }
 
 #[test]
@@ -2035,7 +2151,7 @@ fn interrupted_staged_cleanup_allows_the_next_update() {
             fs::rename(staged(home), &obsolete).unwrap();
         }
         let pending = StagedPack::open(home, Game::Poe1).unwrap().unwrap();
-        assert!(!pending.activate().unwrap());
+        assert!(!pending.activate(&InstallCancellation::default()).unwrap());
         let lock = block_directory_listing(&obsolete);
         assert!(pending.cleanup().is_err());
         drop(lock);
@@ -2114,7 +2230,10 @@ fn failed_backup_move_keeps_the_pack_available_for_offline_recovery() {
     drop(lock);
 
     fs::remove_file(current.join("game/names.json")).unwrap();
-    assert!(install::restore_loadable_backup(home.path(), Game::Poe1).unwrap());
+    assert!(
+        install::restore_loadable_backup(home.path(), Game::Poe1, &InstallCancellation::default())
+            .unwrap()
+    );
     assert_eq!(installed_patch(home.path()), OLD_PATCH);
 }
 
@@ -2139,11 +2258,14 @@ fn closing_during_a_locked_pack_retry_keeps_the_backup_even_if_the_lock_clears()
     let (control, cancelled) = UpdateControl::new();
     let job = PackJob::new(&source, &control, cancelled, &|_| unreachable!());
     let ready = job
-        .load_managed(Ok(false), |delay| {
-            assert!(control.cancel());
-            drop(lock.take());
-            job.wait_for_retry(delay)
-        })
+        .load_managed(
+            |_| Ok(false),
+            |delay| {
+                assert!(control.cancel());
+                drop(lock.take());
+                job.wait_for_retry(delay)
+            },
+        )
         .unwrap();
 
     assert!(ready.is_none());
@@ -2234,10 +2356,13 @@ fn inaccessible_guide_metadata_never_triggers_managed_repair() {
             &server.base,
             |_, _| {},
             |job| {
-                job.load_managed(Ok(false), |_| {
-                    waits += 1;
-                    true
-                })
+                job.load_managed(
+                    |_| Ok(false),
+                    |_| {
+                        waits += 1;
+                        true
+                    },
+                )
             },
         )
         .unwrap_err();
@@ -2283,7 +2408,7 @@ fn only_a_damaged_managed_pack_is_repaired_once() {
         |control, _| {
             control.cancel();
         },
-        |job| job.load_managed(Ok(false), |_| true),
+        |job| job.load_managed(|_| Ok(false), |_| true),
     )
     .unwrap();
     assert!(cancelled.is_none());

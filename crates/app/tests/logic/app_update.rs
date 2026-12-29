@@ -30,6 +30,7 @@ const DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 /// 약속한 길이보다 짧은 본문은 연결을 연 채로 멈춘 다운로드가 된다.
 struct Release {
     manifest: Option<String>,
+    redirect: Option<&'static str>,
     zip: Vec<u8>,
     promised: usize,
 }
@@ -41,6 +42,7 @@ impl Release {
             .map(|byte| format!("{byte:02x}"))
             .collect();
         Self {
+            redirect: None,
             manifest: Some(format!(
                 r#"{{"manifest_version":1,"version":"{version}","file":"app.zip","size":{},"sha256":"{sha256}"}}"#,
                 zip.len()
@@ -80,6 +82,17 @@ impl Server {
                 };
                 let path = request.split(' ').nth(1).unwrap().to_owned();
                 seen.lock().unwrap().push(path.clone());
+                if path == MANIFEST
+                    && let Some(location) = release.redirect
+                {
+                    write!(
+                        stream,
+                        "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+                    .unwrap();
+                    finish_response(&mut stream);
+                    continue;
+                }
                 let (status, length, body) = match &release.manifest {
                     Some(manifest) if path == MANIFEST => {
                         (200, manifest.len(), manifest.as_bytes())
@@ -310,6 +323,20 @@ fn same_or_older_release_is_not_downloaded() {
         assert_eq!(server.paths.lock().unwrap()[..], [MANIFEST]);
         app.assert_untouched();
     }
+}
+
+#[test]
+fn insecure_redirect_is_rejected_before_sending_another_request() {
+    let app = Install::new();
+    let mut release = Release::new("0.2.0", Vec::from("zip"));
+    release.redirect = Some("/insecure");
+    let server = Server::start(release);
+    assert!(matches!(
+        app.update(&server),
+        AppUpdateState::CheckFailed(_)
+    ));
+    assert_eq!(server.paths.lock().unwrap()[..], [MANIFEST]);
+    app.assert_untouched();
 }
 
 #[test]

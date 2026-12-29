@@ -2559,6 +2559,101 @@ fn cancel_at_send(
     rx
 }
 
+fn uncancelled_publish_loss(
+    published: bool,
+    submit: impl FnOnce(&PasteWorker),
+) -> Vec<PasteOutcome> {
+    let mut fake = Fake::new();
+    fake.set_error = Some("set failed");
+    fake.post_publish_error = published;
+    fake.set_restored = Some(false);
+    let (worker, rx) = start(fake);
+    submit(&worker);
+    let first = receive(&rx);
+    worker.stop();
+    std::iter::once(first)
+        .chain(std::iter::from_fn(|| rx.try_recv().ok()))
+        .collect()
+}
+
+#[test]
+fn uncancelled_publish_loss_only_reports_paste_failure() {
+    for submit in [PasteWorker::submit, PasteWorker::submit_purchase] {
+        for published in [false, true] {
+            assert_eq!(
+                uncancelled_publish_loss(published, |w| submit(w, request(1, "x"))),
+                [PasteOutcome::Failed {
+                    id: 1,
+                    error: "set failed".into()
+                }]
+            );
+        }
+    }
+}
+
+#[test]
+fn uncancelled_publish_loss_only_reports_chat_failure() {
+    for published in [false, true] {
+        assert_eq!(
+            uncancelled_publish_loss(published, |w| w.submit_chat("/exit".into())),
+            [PasteOutcome::ChatFailed {
+                error: "set failed".into(),
+                elevation: None
+            }]
+        );
+    }
+}
+
+fn cancel_during_publish(
+    published: bool,
+    restored: Option<bool>,
+    submit: impl FnOnce(&PasteWorker),
+) -> Vec<PasteOutcome> {
+    let mut fake = Fake::new();
+    fake.set_error = Some("set failed");
+    fake.post_publish_error = published;
+    fake.set_restored = restored;
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    fake.set_blocked = Some((entered_tx, release_rx));
+    let (worker, rx) = start(fake);
+    submit(&worker);
+    entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    worker.set_foreground(false);
+    release_tx.send(()).unwrap();
+    worker.stop();
+    std::iter::from_fn(|| rx.try_recv().ok()).collect()
+}
+
+#[test]
+fn cancelled_paste_keeps_publish_loss_warning() {
+    for submit in [PasteWorker::submit, PasteWorker::submit_purchase] {
+        for published in [false, true] {
+            assert_eq!(
+                cancel_during_publish(published, Some(false), |w| submit(w, request(1, "x"))),
+                [
+                    PasteOutcome::Cancelled { id: 1 },
+                    post_send_warning("클립보드 내용을 복원하지 못했습니다"),
+                ]
+            );
+        }
+    }
+}
+
+#[test]
+fn cancelled_chat_keeps_publish_loss_warning() {
+    let chat = |w: &PasteWorker| w.submit_chat("/exit".into());
+    for published in [false, true] {
+        assert_eq!(
+            cancel_during_publish(published, Some(false), chat),
+            [post_send_warning("클립보드 내용을 복원하지 못했습니다")]
+        );
+    }
+    for restored in [None, Some(true)] {
+        assert!(cancel_during_publish(false, restored, chat).is_empty());
+    }
+}
+
 #[test]
 fn cancelled_paste_warns_once_when_clipboard_restore_fails() {
     for submit in [PasteWorker::submit, PasteWorker::submit_purchase] {

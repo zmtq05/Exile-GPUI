@@ -5,7 +5,7 @@ use std::{borrow::Cow, cell::RefCell, collections::VecDeque, future::Future, ops
 
 use async_channel::Sender;
 use exile_core::colored_text::ColoredText;
-use exile_platform::clipboard;
+use exile_platform::clipboard::{self, ClipboardWriteOutcome};
 use futures::{channel::oneshot, future::BoxFuture};
 use gpui::{
     App, AvailableSpace, Bounds, ClipboardItem, ClipboardKind, ContentMask, Context, CursorStyle,
@@ -30,25 +30,21 @@ pub(super) const COPY_ERROR: &str = notice::COPY_FAILED;
 pub struct TextInputClipboard {
     jobs: Sender<ClipboardJob>,
     worker: RefCell<Option<BoxFuture<'static, ()>>>,
+    sequence: Box<dyn Fn() -> u32>,
 }
 
 type ClipboardRead = Result<(u32, Option<String>), clipboard::ClipboardError>;
 type PasteRead = oneshot::Receiver<ClipboardRead>;
 
-#[derive(Default)]
-struct PendingPaste {
-    steps: VecDeque<PasteStep>,
-    submit: bool,
-}
-
 enum PasteStep {
     Read(PasteRead),
     Newline,
+    Submit,
 }
 
 enum ClipboardJob {
     Read(oneshot::Sender<ClipboardRead>),
-    Write(String, oneshot::Sender<Option<u32>>),
+    Write(String, u32, oneshot::Sender<ClipboardWriteOutcome>),
 }
 
 impl Global for TextInputClipboard {}
@@ -62,15 +58,46 @@ impl TextInputClipboard {
     where
         F: Future<Output = Option<u32>> + Send + 'static,
     {
+        Self::with_sequence(
+            read,
+            move |text, _| {
+                let result = write(text);
+                async move {
+                    result.await.map_or(ClipboardWriteOutcome::Skipped, |seq| {
+                        ClipboardWriteOutcome::Written(Some(seq))
+                    })
+                }
+            },
+            || 0,
+        )
+    }
+
+    fn with_sequence<F>(
+        read: impl Fn() -> ClipboardRead + Send + 'static,
+        write: impl Fn(String, u32) -> F + Send + 'static,
+        sequence: impl Fn() -> u32 + 'static,
+    ) -> Self
+    where
+        F: Future<Output = ClipboardWriteOutcome> + Send + 'static,
+    {
         let (jobs, queue) = async_channel::bounded(CLIPBOARD_QUEUE_CAPACITY);
         let worker: BoxFuture<'static, ()> = Box::pin(async move {
+            let mut writes = VecDeque::with_capacity(CLIPBOARD_QUEUE_CAPACITY);
             while let Ok(job) = queue.recv().await {
                 match job {
                     ClipboardJob::Read(result) => {
                         let _ = result.send(read());
                     }
-                    ClipboardJob::Write(text, result) => {
-                        let _ = result.send(write(text).await);
+                    ClipboardJob::Write(text, expected, result) => {
+                        let expected = Self::sequence_after_own_writes(expected, &writes);
+                        let written = write(text, expected).await;
+                        if let ClipboardWriteOutcome::Written(Some(sequence)) = written {
+                            if writes.len() == CLIPBOARD_QUEUE_CAPACITY {
+                                writes.pop_front();
+                            }
+                            writes.push_back((expected, sequence));
+                        }
+                        let _ = result.send(written);
                     }
                 }
             }
@@ -78,21 +105,29 @@ impl TextInputClipboard {
         Self {
             jobs,
             worker: RefCell::new(Some(worker)),
+            sequence: Box::new(sequence),
         }
     }
 
+    fn sequence_after_own_writes(mut expected: u32, writes: &VecDeque<(u32, u32)>) -> u32 {
+        for &(from, to) in writes {
+            if expected == from {
+                expected = to;
+            }
+        }
+        expected
+    }
+
+    #[cfg(windows)]
     pub(crate) fn platform() -> Self {
-        Self::new(clipboard::try_read_text, |text| async move {
-            let written = clipboard::write_text(&text).ok()?;
-            // 클립보드를 닫을 때 번호가 한 번 더 바뀌므로, 붙여넣을 때 볼 번호를 다시 읽는다.
-            Some(
-                clipboard::try_read_text()
-                    .ok()
-                    .and_then(|(seq, text)| text.map(|text| (seq, text)))
-                    .filter(|(_, current)| *current == text)
-                    .map_or(written, |(sequence, _)| sequence),
-            )
-        })
+        Self::with_sequence(
+            clipboard::try_read_text,
+            |text, expected| async move {
+                clipboard::write_text_if_sequence(&text, expected)
+                    .unwrap_or(ClipboardWriteOutcome::Skipped)
+            },
+            clipboard::sequence,
+        )
     }
 
     fn submit(&self, job: ClipboardJob, cx: &App) {
@@ -103,9 +138,9 @@ impl TextInputClipboard {
         let _ = self.jobs.try_send(job);
     }
 
-    fn write(&self, text: String, cx: &App) -> oneshot::Receiver<Option<u32>> {
+    fn write(&self, text: String, cx: &App) -> oneshot::Receiver<ClipboardWriteOutcome> {
         let (result, written) = oneshot::channel();
-        self.submit(ClipboardJob::Write(text, result), cx);
+        self.submit(ClipboardJob::Write(text, (self.sequence)(), result), cx);
         written
     }
 
@@ -118,7 +153,7 @@ impl TextInputClipboard {
         };
         async move {
             match written {
-                Some(result) => matches!(result.await, Ok(Some(_))),
+                Some(result) => matches!(result.await, Ok(ClipboardWriteOutcome::Written(_))),
                 None => true,
             }
         }
@@ -249,7 +284,7 @@ pub struct TextInput {
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
     revision: u64,
-    pending_paste: Option<PendingPaste>,
+    pending_paste: Option<VecDeque<PasteStep>>,
     paste_failed: bool,
     clipboard_focus: Option<(Subscription, Subscription)>,
     last_layout: Option<TextRows>,
@@ -472,8 +507,10 @@ impl TextInput {
     }
 
     pub(super) fn select_all(&mut self, cx: &mut Context<Self>) {
-        self.move_to(0, cx);
-        self.select_to(self.text().len(), cx);
+        self.end_typing_color();
+        self.selected_range = 0..self.text().len();
+        self.selection_reversed = false;
+        self.notify_selection(cx);
     }
 
     pub fn selection(&self) -> Range<usize> {
@@ -485,13 +522,25 @@ impl TextInput {
         self.pending_paste = None;
     }
 
-    fn notify_edit(&mut self, cx: &mut Context<Self>) {
+    fn selection_changed(&mut self) {
         self.invalidate_clipboard_edits();
         if let Some(multiline) = &mut self.multiline {
             multiline.follow_caret = true;
             multiline.goal_x = None;
         }
+    }
+
+    fn notify_edit(&mut self, cx: &mut Context<Self>) {
+        self.selection_changed();
         cx.notify();
+    }
+
+    fn notify_selection(&mut self, cx: &mut Context<Self>) {
+        self.selection_changed();
+        let id = cx.entity_id();
+        cx.defer(move |cx| {
+            cx.with_window(id, |window, _| window.refresh());
+        });
     }
 
     fn watch_clipboard_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -526,7 +575,7 @@ impl TextInput {
         let offset = self.text().floor_char_boundary(offset);
         self.selected_range = offset..offset;
         self.selection_reversed = false;
-        self.notify_edit(cx);
+        self.notify_selection(cx);
     }
 
     fn select_to(&mut self, offset: usize, cx: &mut Context<Self>) {
@@ -541,7 +590,7 @@ impl TextInput {
             self.selection_reversed = !self.selection_reversed;
             self.selected_range = self.selected_range.end..self.selected_range.start;
         }
-        self.notify_edit(cx);
+        self.notify_selection(cx);
     }
 
     fn previous_boundary(&self, offset: usize) -> usize {
@@ -618,7 +667,7 @@ impl TextInput {
         match (event.keystroke.key.as_str(), modifiers.control) {
             ("enter", false) => {
                 if let Some(pending) = &mut self.pending_paste {
-                    pending.steps.push_back(PasteStep::Newline);
+                    pending.push_back(PasteStep::Newline);
                 } else {
                     self.edit(self.selected_range.clone(), "\n", cx);
                 }
@@ -789,10 +838,13 @@ impl TextInput {
         }
         let revision = self.revision;
         cx.spawn_in(window, async move |input, cx| {
-            if let Ok(sequence @ Some(_)) = written.await {
+            if let Ok(ClipboardWriteOutcome::Written(sequence)) = written.await {
                 let _ = cx.update(|window, cx| {
-                    if let Some(text) = copied {
-                        cx.set_global(CopiedText { sequence, text });
+                    if let (Some(sequence), Some(text)) = (sequence, copied) {
+                        cx.set_global(CopiedText {
+                            sequence: Some(sequence),
+                            text,
+                        });
                     }
                     if !cut {
                         return;
@@ -862,32 +914,37 @@ impl TextInput {
         let (result, text) = oneshot::channel();
         io.submit(ClipboardJob::Read(result), cx);
         if let Some(pending) = &mut self.pending_paste {
-            pending.steps.push_back(PasteStep::Read(text));
+            pending.push_back(PasteStep::Read(text));
             return;
         }
         self.watch_clipboard_focus(window, cx);
-        self.pending_paste = Some(PendingPaste::default());
-        let mut revision = self.revision;
+        self.await_paste(text, VecDeque::new(), window, cx);
+    }
+
+    fn await_paste(
+        &mut self,
+        read: PasteRead,
+        steps: VecDeque<PasteStep>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.pending_paste = Some(steps);
+        let revision = self.revision;
         cx.spawn_in(window, async move |input, cx| {
-            let mut read = text;
-            loop {
-                let result = match read.await {
-                    Ok(Ok((sequence, text))) => Ok(text.map(|text| (sequence, text))),
-                    _ => Err(()),
-                };
-                let next = cx.update(|window, cx| {
-                    input.update(cx, |input, cx| {
-                        if !input.clipboard_edit_is_current(revision, window) {
-                            return None;
-                        }
-                        let next = input.finish_paste(result, cx);
-                        revision = input.revision;
-                        next
-                    })
-                });
-                let Ok(Ok(Some(next))) = next else { break };
-                read = next;
-            }
+            let result = match read.await {
+                Ok(Ok((sequence, text))) => Ok(text.map(|text| (sequence, text))),
+                _ => Err(()),
+            };
+            let _ = cx.update(|window, cx| {
+                input.update(cx, |input, cx| {
+                    if input.clipboard_edit_is_current(revision, window)
+                        && let Some(steps) = input.pending_paste.take()
+                    {
+                        let inserted = input.finish_paste(result, cx);
+                        input.continue_paste(steps, inserted, window, cx);
+                    }
+                })
+            });
         })
         .detach();
     }
@@ -896,9 +953,7 @@ impl TextInput {
         &mut self,
         result: Result<Option<(u32, String)>, ()>,
         cx: &mut Context<Self>,
-    ) -> Option<PasteRead> {
-        // 삽입이 편집 번호를 바꿔도 같은 입력에서 기다리던 읽기와 줄바꿈은 순서대로 이어간다.
-        let mut pending = self.pending_paste.take()?;
+    ) -> bool {
         let revision = self.revision;
         // 빈 클립보드나 그림, 칸에 들어가지 않는 글은 실패가 아니다. 기다리던 줄바꿈과 제출만 버린다.
         self.paste_failed = result.is_err();
@@ -911,23 +966,38 @@ impl TextInput {
         if !inserted {
             cx.notify();
         }
-        while let Some(step) = pending.steps.pop_front() {
+        inserted
+    }
+
+    fn continue_paste(
+        &mut self,
+        mut steps: VecDeque<PasteStep>,
+        inserted: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        while let Some(step) = steps.pop_front() {
             match step {
                 PasteStep::Read(next) => {
-                    self.pending_paste = Some(pending);
-                    return Some(next);
+                    self.await_paste(next, steps, window, cx);
+                    return;
                 }
-                PasteStep::Newline => {
-                    if inserted {
-                        self.edit(self.selected_range.clone(), "\n", cx);
+                PasteStep::Newline if inserted => self.edit(self.selected_range.clone(), "\n", cx),
+                PasteStep::Submit if inserted => {
+                    cx.emit(TextInputEvent::Submit);
+                    if steps.is_empty() {
+                        return;
                     }
+                    cx.defer_in(window, move |input, window, cx| {
+                        if input.focus_handle.is_focused(window) && !input.is_composing() {
+                            input.continue_paste(steps, inserted, window, cx);
+                        }
+                    });
+                    return;
                 }
+                PasteStep::Newline | PasteStep::Submit => {}
             }
         }
-        if pending.submit && inserted {
-            cx.emit(TextInputEvent::Submit);
-        }
-        None
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -1005,7 +1075,7 @@ impl TextInput {
             ("enter", false) if !shift => {
                 if !event.is_held {
                     if let Some(pending) = &mut self.pending_paste {
-                        pending.submit = true;
+                        pending.push_back(PasteStep::Submit);
                     } else {
                         cx.emit(TextInputEvent::Submit);
                     }
@@ -1603,7 +1673,6 @@ impl Element for TextElement {
                     || !input.focus_handle.is_focused(window)
                 {
                     input.cancel_mouse_selection();
-                    cx.notify();
                 } else {
                     input.select_to(input.index_for_mouse(event.position), cx);
                 }
@@ -1654,6 +1723,92 @@ fn reveal(scroll: &ScrollHandle, top: Pixels, height: Pixels) -> Pixels {
 mod tests {
     use super::*;
     use gpui::{TestAppContext, VisualTestContext};
+
+    #[test]
+    fn published_cut_without_sequence_removes_selection() {
+        let (input, mut cx) = open_input("abc");
+        cx.update(|_, cx| {
+            cx.set_global(TextInputClipboard::with_sequence(
+                || panic!("unexpected read"),
+                |text, expected| {
+                    assert_eq!((text.as_str(), expected), ("abc", 10));
+                    std::future::ready(ClipboardWriteOutcome::Written(None))
+                },
+                || 10,
+            ));
+        });
+        cx.simulate_keystrokes("ctrl-a ctrl-x");
+        cx.run_until_parked();
+        input.read_with(&cx, |input, _| assert_eq!(input.text(), ""));
+    }
+
+    #[test]
+    fn skipped_clipboard_write_keeps_the_cut_selection() {
+        let (input, mut cx) = open_input("abc");
+        let (write, attempted) = std::sync::mpsc::channel();
+        cx.update(|_, cx| {
+            cx.set_global(TextInputClipboard::with_sequence(
+                || panic!("unexpected read"),
+                move |text, expected| {
+                    write.send((text, expected)).unwrap();
+                    std::future::ready(ClipboardWriteOutcome::Skipped)
+                },
+                || 10,
+            ));
+        });
+        cx.simulate_keystrokes("ctrl-a ctrl-x");
+        cx.run_until_parked();
+        assert_eq!(attempted.try_recv().unwrap(), ("abc".into(), 10));
+        input.read_with(&cx, |input, _| {
+            assert_eq!(input.text(), "abc");
+            assert_eq!(input.selection(), 0..3);
+        });
+    }
+
+    #[test]
+    fn queued_copy_preserves_a_newer_external_clipboard() {
+        use std::sync::{Arc, Mutex};
+
+        let app = TestAppContext::single();
+        let board = Arc::new(Mutex::new((10, String::from("old"))));
+        let sequence = Arc::clone(&board);
+        let writer = Arc::clone(&board);
+        let io = TextInputClipboard::with_sequence(
+            || panic!("unexpected read"),
+            move |text, expected| {
+                let mut board = writer.lock().unwrap();
+                std::future::ready(if expected == board.0 {
+                    board.0 += 1;
+                    board.1 = text;
+                    ClipboardWriteOutcome::Written(Some(board.0))
+                } else {
+                    ClipboardWriteOutcome::Skipped
+                })
+            },
+            move || sequence.lock().unwrap().0,
+        );
+        let mut result = app.update(|cx| io.write("queued".into(), cx));
+        *board.lock().unwrap() = (11, "external".into());
+        app.run_until_parked();
+        assert_eq!(board.lock().unwrap().1, "external");
+        assert_eq!(
+            result.try_recv().unwrap(),
+            Some(ClipboardWriteOutcome::Skipped)
+        );
+
+        let (mut first, mut second) =
+            app.update(|cx| (io.write("first".into(), cx), io.write("second".into(), cx)));
+        app.run_until_parked();
+        assert_eq!(
+            first.try_recv().unwrap(),
+            Some(ClipboardWriteOutcome::Written(Some(12)))
+        );
+        assert_eq!(
+            second.try_recv().unwrap(),
+            Some(ClipboardWriteOutcome::Written(Some(13)))
+        );
+        assert_eq!(board.lock().unwrap().1, "second");
+    }
 
     #[test]
     fn text_runs_split_at_ime_boundaries_and_use_the_color_under_the_mark() {
@@ -1893,6 +2048,58 @@ mod tests {
 
     fn selection(input: &Entity<TextInput>, cx: &VisualTestContext) -> Range<usize> {
         input.read_with(cx, |input, _| input.selection())
+    }
+
+    #[test]
+    fn selection_moves_do_not_notify_edit_observers() {
+        let (input, mut cx) = open_input("abc");
+        let edits = std::rc::Rc::new(RefCell::new(Vec::new()));
+        let observed = edits.clone();
+        let _subscription = cx.update(|_, cx| {
+            cx.observe(&input, move |input, cx| {
+                observed.borrow_mut().push(input.read(cx).text().to_owned());
+            })
+        });
+        cx.simulate_keystrokes("left shift-left ctrl-a");
+        assert_eq!(selection(&input, &cx), 0..3);
+        assert!(edits.borrow().is_empty(), "{edits:?}");
+        cx.simulate_input("d");
+        assert_eq!(*edits.borrow(), ["d"]);
+    }
+
+    #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "정적 리터럴 테스트 단축키 전송 전용"
+    )]
+    fn queued_enter_submits_before_the_next_paste() {
+        let (input, mut cx) = open_input("");
+        let submitted = std::rc::Rc::new(RefCell::new(Vec::new()));
+        let received = submitted.clone();
+        let _subscription = cx.update(|_, cx| {
+            let reads = std::cell::Cell::new(0);
+            cx.set_global(TextInputClipboard::new(
+                move || {
+                    let sequence = reads.get() + 1;
+                    reads.set(sequence);
+                    Ok((sequence, Some(sequence.to_string())))
+                },
+                |_| async { None },
+            ));
+            cx.subscribe(&input, move |input, _: &TextInputEvent, cx| {
+                if !input.read(cx).is_pasting() {
+                    received.borrow_mut().push(input.read(cx).text().to_owned());
+                    input.update(cx, |input, cx| input.set_text("", cx));
+                }
+            })
+        });
+        cx.update(|window, cx| {
+            for key in ["ctrl-v", "enter", "ctrl-v", "enter"] {
+                window.dispatch_keystroke(gpui::Keystroke::parse(key).unwrap(), cx);
+            }
+        });
+        cx.run_until_parked();
+        assert_eq!(*submitted.borrow(), ["1", "2"]);
     }
 
     #[test]

@@ -296,8 +296,9 @@ impl SettingsWindow {
             return;
         }
         if search_page
-            && matches!(key, LocalKey::Down { keystroke, .. }
+            && matches!(key, LocalKey::Down { keystroke, is_held: false, .. }
                 if keystroke.key == "enter" && keystroke.modifiers == gpui::Modifiers::default())
+            && self.page_hold.target().is_none()
             && self.search_enter(window, cx)
         {
             cx.stop_propagation();

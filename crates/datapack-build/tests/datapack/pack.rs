@@ -7,6 +7,7 @@ use datapack_build::{
     check, config::BuildConfig, convert_route, exceptions::Exceptions, pack, tables,
 };
 use exile_core::datapack::DataPack;
+use exile_core::datapack::install::InstallError;
 use exile_core::game::Game;
 use exile_core::tree::{data::TreeData, version::resolve};
 use sha2::{Digest, Sha256};
@@ -780,6 +781,26 @@ fn matching_invalid_vendor_timestamps_cannot_publish_pack() {
         assert!(repo.run().is_err(), "{bad_stamp:?}");
         repo.assert_unpublished();
     }
+}
+
+#[test]
+fn pack_rejects_zip_entries_the_installer_refuses_before_publishing() {
+    let repo = Repo::new();
+    let published = repo.run().unwrap();
+    let zip = fs::read(published.with_added_extension("zip")).unwrap();
+    fs::write(repo.staging().join("tree/bad\u{7f}.txt"), "extra").unwrap();
+
+    let error = repo.run().unwrap_err();
+    assert_eq!(
+        error.downcast_ref::<InstallError>(),
+        Some(&InstallError::Entry),
+        "{error:#}"
+    );
+    repo.assert_only_pack(&published);
+    assert_eq!(
+        fs::read(published.with_added_extension("zip")).unwrap(),
+        zip
+    );
 }
 
 #[test]

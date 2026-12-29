@@ -41,7 +41,7 @@ For a mutation check, use a scratch config with `INIT Init`, `NEXT Next`, and an
 
 ## Findings
 
-TLC가 상태 8,618개를 생성하고 서로 다른 1,571개를 검사했다. 깊이는 12다. 설정된 규칙 37개가 모두 통과했다.
+TLC가 상태 8,662개를 생성하고 서로 다른 1,585개를 검사했다. 깊이는 12다. 설정된 규칙 37개가 모두 통과했다.
 
 | Rule | Behavior checked and mutation |
 | --- | --- |
@@ -50,7 +50,7 @@ TLC가 상태 8,618개를 생성하고 서로 다른 1,571개를 검사했다. �
 | `MapReplayHonorsCutoff` | 마감 뒤의 로그와 일시정지 중인 로그는 지도에 반영하지 않는다. `beforeClose`에서 `late`를 빼면 실패한다. |
 | `ReplayConsumesSessionLogs` | `drained` 상태에서 대표 로그의 세션 반영 여부와 다른 연결의 전경 알림 및 늦은 토글의 보관 여부를 확인한다. `retained`에 로그를 남기거나 늦은 토글을 빼면 실패한다. |
 | `InboxPreservesOrder` | 닫기와 설정 적용 뒤에 게임 전환을 처리한다. `InspectNext`에서 남겨 둘 명령을 맨 앞에 넣으면 실패한다. |
-| `CoreTimerRejectsInactiveElapse` | Direct elapse rejects both unstarted and finished timers. Remove either timer-state check in `CoreElapse`. |
+| `CoreTimerRejectsInactiveElapse` | Direct elapse leaves the accumulated amount unchanged before start and after finish. `CoreElapse` is reachable in both inactive states; changing its inactive delta from zero to one violates this action property. |
 | `FinishedSeededMapNeverReopens` | Checks the recorded fresh-run reopen flag. Clear `completed` on each fresh generation, or bypass membership in `suppressed`. `CompletedKeyIsNeverActive` checks the active key against the finish cache. |
 | `NameLatchMatchesCurrentRun` | Checks the mismatch flag recorded by `EnterName`. Bypass the generation comparison in `EnterName`. `NameNoticeConsumesMatchingLatch` checks the actual modeled name update against the previous latch. |
 | `CachedVisitSuspendsRetainedRun` | Visiting a cached finished instance suspends the retained run. Remove the Outside transition or preserve the running and primed clock. |
@@ -80,7 +80,7 @@ TLC가 상태 8,618개를 생성하고 서로 다른 1,571개를 검사했다. �
 | `OwnRunDroppedOnlyOnMisreadName` | 버리는 기록은 다른 캐릭터가 끝낸 것이거나, 다른 슬롯에 등록된 파티원의 이름을 접속한 캐릭터로 잘못 읽은 때의 것뿐이다. 다음 접속 때 `Settled`를 빼면 실패한다. |
 | `FinishedRunHasOneOutcome` | 끝난 캠페인은 보류, 기록, 버림 가운데 한 곳에만 있다. 종료할 때 보류분을 비우면 실패한다. |
 
-`NoClockTickWhileInactiveOrPaused`, `NoCrossGenerationPartialLine`, and `CachedSeededInstanceStaysClosed` check flags set by the modeled actions. The clock flag does not measure credited time. Mixed-generation framing and cached-key suppression are checked directly by `DelimiterConsumesPartialLine` and `CompletedKeyIsNeverActive`.
+`NoClockTickWhileInactiveOrPaused` and `CachedSeededInstanceStaysClosed` check flags set by modeled actions. The clock flag does not measure credited time. `NoCrossGenerationPartialLine` records a real cross-generation partial at the delimiter, and `DelimiterConsumesPartialLine` checks that the old bytes are discarded before dispatch. The cached-key invariant also checks active-key exclusion directly.
 
 ## Known limitations
 

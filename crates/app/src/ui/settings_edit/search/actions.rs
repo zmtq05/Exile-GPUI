@@ -149,7 +149,7 @@ impl SettingsWindow {
         };
         // 범용에 더한 문자열은 바로 적을 수 있게 칸에 커서를 둔다.
         let add_universal = matches!(edit, Edit::AddEntry(AddTo::Universal, EntryKind::Strings));
-        editor.ready.clear_status();
+        editor.ready.copy_feedback.clear();
         if !matches!(edit, Edit::AddList) || rebind {
             editor.ready.clamp_selection();
         }

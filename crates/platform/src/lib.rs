@@ -37,6 +37,8 @@ pub mod process;
 #[cfg(windows)]
 pub mod send;
 #[cfg(windows)]
+pub mod tray;
+#[cfg(windows)]
 pub mod window;
 
 #[cfg(not(windows))]

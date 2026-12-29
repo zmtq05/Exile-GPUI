@@ -27,7 +27,7 @@ use windows::Win32::Graphics::Dwm::{
 };
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, MONITORINFO,
-    MonitorFromPoint, MonitorFromWindow,
+    MonitorFromPoint, MonitorFromRect, MonitorFromWindow,
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::Ime::{
@@ -102,6 +102,7 @@ unsafe extern "system" fn overlay_subclass_proc(
         return LRESULT(MA_NOACTIVATE as isize);
     }
     if message == WM_NCDESTROY {
+        forget(Hwnd(hwnd.0 as isize));
         let _ =
             // SAFETY: Windows가 이 창의 스레드에서 부른 프로시저이고, 설치할 때와 같은 프로시저와 식별자를 넘긴다.
             unsafe { RemoveWindowSubclass(hwnd, Some(overlay_subclass_proc), OVERLAY_SUBCLASS_ID) };
@@ -536,6 +537,19 @@ pub fn settings_work_area(near: Option<Hwnd>) -> windows::core::Result<(Physical
     ))
 }
 
+/// 창과 가장 많이 겹치거나 가장 가까운 모니터의 물리 작업 영역.
+pub fn work_area_for_rect(rect: PhysicalRect) -> windows::core::Result<PhysicalRect> {
+    let bounds = RECT {
+        left: rect.x,
+        top: rect.y,
+        right: rect.x.saturating_add_unsigned(rect.width),
+        bottom: rect.y.saturating_add_unsigned(rect.height),
+    };
+    // SAFETY: 호출 동안 bounds는 유효한 화면 좌표 사각형이다.
+    let monitor = unsafe { MonitorFromRect(&bounds, MONITOR_DEFAULTTONEAREST) };
+    Ok(from_rect(monitor_info(monitor)?.rcWork))
+}
+
 /// 게임 창이 있는 모니터의 전체 물리 사각형(작업 표시줄 영역 포함).
 pub fn monitor_rect(near: Hwnd) -> windows::core::Result<PhysicalRect> {
     monitor_layout(near).map(|(_, rect)| rect)
@@ -968,6 +982,24 @@ mod tests {
         })
         .join()
         .unwrap();
+    }
+
+    #[test]
+    fn native_destroy_forgets_overlay_and_deferred_placement() {
+        let h = hidden_test_window();
+        let hwnd = Hwnd(h.0 as isize);
+        adopt(hwnd, WindowMode::Passive, Some(SurfaceKind::Guide)).unwrap();
+        place(hwnd, outer_rect(hwnd).unwrap());
+        let registered = || {
+            (
+                OVERLAYS.with_borrow(|windows| windows.iter().any(|w| w.hwnd == hwnd)),
+                DEFERRED.with_borrow(|queue| queue.iter().any(|(queued, _)| *queued == hwnd)),
+            )
+        };
+        assert_eq!(registered(), (true, true));
+        // SAFETY: 이 스레드에서 만든 창을 명시적인 forget 없이 한 번만 닫는다.
+        unsafe { DestroyWindow(h) }.unwrap();
+        assert_eq!(registered(), (false, false));
     }
 
     #[test]

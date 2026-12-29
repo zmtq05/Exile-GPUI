@@ -8,7 +8,7 @@ use std::{
 use anyhow::Result;
 use exile_core::{
     datapack::{
-        install::{self, InstallError, StagedPack},
+        install::{self, InstallCancellation, InstallError, StagedPack},
         manifest::{Manifest, ManifestError, Pack},
     },
     game::Game,
@@ -55,7 +55,7 @@ pub(crate) struct PackSource {
 /// One cancellable run against a [`PackSource`]. It blocks, so it belongs on a worker thread.
 pub(crate) struct PackJob<'a> {
     pub(crate) source: &'a PackSource,
-    control: &'a UpdateControl,
+    pub(crate) control: &'a UpdateControl,
     cancelled: Cancelled,
     report: &'a dyn Fn(UpdateState),
 }
@@ -315,7 +315,18 @@ impl Drop for UpdateWorker {
     }
 }
 
-pub(crate) fn apply_staged(home: &Path, game: Game) -> Result<bool, UiNotice> {
+pub(crate) fn apply_staged(
+    home: &Path,
+    game: Game,
+) -> impl FnOnce(&InstallCancellation) -> Result<bool, UiNotice> + '_ {
+    move |cancel| activate_staged(home, game, cancel)
+}
+
+fn activate_staged(
+    home: &Path,
+    game: Game,
+    cancel: &InstallCancellation,
+) -> Result<bool, UiNotice> {
     let failed = |error| {
         log::warn!("받아 둔 데이터 팩을 적용하지 못했습니다 ({error})");
         UiNotice::new(
@@ -327,7 +338,10 @@ pub(crate) fn apply_staged(home: &Path, game: Game) -> Result<bool, UiNotice> {
     let Some(staged) = StagedPack::open(home, game).map_err(failed)? else {
         return Ok(false);
     };
-    let result = staged.activate();
+    let result = staged.activate(cancel);
+    if cancel.is_cancelled() {
+        return Ok(false);
+    }
     // 검증이 끝난 팩은 경로가 다시 열리면 다음 시작에서 오프라인으로 적용한다.
     if let Err(error @ (InstallError::Replace | InstallError::NewerFormat)) = result {
         return Err(failed(error));
@@ -350,20 +364,38 @@ pub(crate) fn applied_notice(patch: &str) -> UiNotice {
     )
 }
 
-pub(crate) fn has_user_pack(home: &Path, game: Game) -> Result<bool> {
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum UserPack {
+    Present,
+    Restored,
+    Missing,
+}
+
+pub(crate) fn user_pack(home: &Path, game: Game, cancel: &InstallCancellation) -> Result<UserPack> {
     if home
         .join(datapack_dir_name(game))
         .join("meta.json")
         .is_file()
     {
-        return Ok(true);
+        return Ok(UserPack::Present);
     }
-    restore_backup(home, game)
+    if restore_backup(home, game, cancel)? {
+        Ok(UserPack::Restored)
+    } else {
+        Ok(UserPack::Missing)
+    }
 }
 
 /// 복구가 막히면 다운로드도 시작할 수 없다. 현재 팩의 메타데이터 유무와 관계없이 같은 조치를 안내한다.
-pub(crate) fn restore_backup(home: &Path, game: Game) -> Result<bool> {
-    install::restore_loadable_backup(home, game).map_err(|error| {
+pub(crate) fn restore_backup(
+    home: &Path,
+    game: Game,
+    cancel: &InstallCancellation,
+) -> Result<bool> {
+    install::restore_loadable_backup(home, game, cancel).map_err(|error| {
+        if error == InstallError::Cancelled {
+            return error.into();
+        }
         log::warn!("데이터 팩 복구 실패: {error}");
         if error == InstallError::NewerFormat {
             return needs_newer_app().context(PublicStartupError(error.to_string()));

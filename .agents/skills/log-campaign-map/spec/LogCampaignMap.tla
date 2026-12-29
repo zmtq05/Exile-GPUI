@@ -19,7 +19,8 @@ Init ==
               reminded |-> FALSE, pending |-> FALSE, csv |-> 0]
     /\ campaign = [timer |-> "new", running |-> FALSE, logPaused |-> FALSE,
                    primed |-> FALSE, illegalTick |-> FALSE,
-                   afterLogPause |-> FALSE, tickWithLogPaused |-> FALSE, coreInactiveElapsed |-> FALSE]
+                   afterLogPause |-> FALSE, tickWithLogPaused |-> FALSE,
+                   coreSeconds |-> 0, coreAttempted |-> FALSE]
     /\ replay = [phase |-> "empty", input |-> "", mapApplied |-> FALSE,
                  campaignApplied |-> FALSE, campaignSampled |-> FALSE, retained |-> FALSE]
     /\ login = [who |-> "own", copy |-> FALSE, done |-> FALSE, copyDone |-> FALSE, held |-> 0,
@@ -53,7 +54,7 @@ ReadDelimiter ==
     /\ LET crosses == reader.partial # -1 /\ reader.partial # reader.gen
        IN reader' = [reader EXCEPT !.partial = -1,
                         !.chunk = IF crosses THEN -1 ELSE reader.gen,
-                        !.mixed = IF crosses THEN FALSE ELSE crosses]
+                        !.mixed = crosses]
     /\ UNCHANGED <<lane, map, campaign, replay, departure, login>>
 
 ResetTail ==
@@ -213,9 +214,11 @@ CampaignLogPause ==
 
 CoreElapse ==
     /\ lane = "core"
+    /\ ~campaign.coreAttempted
     /\ LET inactive == campaign.timer \in {"new", "finished"}
-           credited == campaign.timer # "new" /\ campaign.timer # "finished"
-       IN campaign' = [campaign EXCEPT !.coreInactiveElapsed = @ \/ (inactive /\ credited)]
+       IN campaign' = [campaign EXCEPT
+              !.coreSeconds = @ + (IF inactive THEN 0 ELSE 1),
+              !.coreAttempted = TRUE]
     /\ UNCHANGED <<lane, reader, map, replay, departure, login>>
 
 QueueInput(kind) ==
@@ -367,7 +370,9 @@ CampaignReplayHonorsQueuedPause ==
 FinishedUnseededInstanceNeverReopens == ~map.reopenedUnseeded
 CachedSeededInstanceStaysClosed == ~map.cachedReopen
 CampaignClockHonorsLogPause == ~campaign.tickWithLogPaused
-CoreTimerRejectsInactiveElapse == ~campaign.coreInactiveElapsed
+CoreTimerRejectsInactiveElapse ==
+    [][(CoreElapse /\ campaign.timer \in {"new", "finished"}) =>
+        campaign'.coreSeconds = campaign.coreSeconds]_vars
 MapReplayHonorsCutoff ==
     replay.phase = "drained" => (replay.mapApplied = (replay.input \in {"on time", "foreground", "pause toggle"}))
 CampaignReplayHonorsCutoff ==

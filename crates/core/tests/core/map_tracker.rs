@@ -60,6 +60,58 @@ fn add_area(names: &mut Names, id: &str, ko: &str, is_town: bool) {
 }
 
 #[test]
+fn map_events_and_tracker_agree_on_reentry_and_replacement() {
+    use exile_core::map_events::{MapEventStep, MapEvents};
+    use exile_core::settings::MapEventsSettings;
+    let settings = MapEventsSettings {
+        enabled: true,
+        hideout: true,
+        ..Default::default()
+    };
+    let mut names = Names::default();
+    add_area(&mut names, TOWN, "마을", true);
+    let now = Instant::now();
+    for (seed, next, level, same) in [
+        (Some(7), Some(7), 81, true),
+        (Some(7), Some(8), 80, false),
+        (Some(7), None, 80, false),
+        (None, None, 80, true),
+        (None, None, 81, false),
+    ] {
+        let mut tracker = MapTracker::new();
+        let mut events = MapEvents::default();
+        let map = "MapWorldsSummit";
+        let first = area(map, seed);
+        events.on_log(&first, &settings);
+        log(&mut tracker, &names, now, first);
+        let run = tracker.active_run().unwrap();
+        let Some(MapEventStep::CheckHideoutLater(check)) =
+            events.on_log(&LogEvent::HideoutSpawned, &settings)
+        else {
+            panic!("missing check")
+        };
+        for event in [
+            area(TOWN, seed),
+            area(HIDEOUT, seed),
+            LogEvent::AreaGenerated {
+                area: map.into(),
+                level,
+                seed: next,
+            },
+        ] {
+            events.on_log(&event, &settings);
+            log(&mut tracker, &names, now, event);
+        }
+        assert_eq!(tracker.active_run() == Some(run), same);
+        assert_eq!(
+            events.hideout_due(check).is_some(),
+            same,
+            "{seed:?} -> {next:?}, level {level}"
+        );
+    }
+}
+
+#[test]
 fn maps_side_areas_and_hideouts_count_as_mapping() {
     for (kind, mapping) in [
         (AreaKind::Map, true),

@@ -5,6 +5,7 @@ use crate::{
     app::{MenuInput, StashInput},
     copy::{feature, notice},
     poe_ninja,
+    save_queue::SaveTarget,
     session::{NoticeLevel, UiNotice},
     stash_ninja::{self as sn, Frame, OpenTab},
     ui::{stash_ninja::StashNinjaWindow, theme},
@@ -221,16 +222,24 @@ impl StashState {
 
     /// 칸 간격만 게임 창 높이가 있어야 고칠 수 있다. 나머지는 게임을 끈 뒤에도 고친다.
     fn apply_edit(&mut self, edit: &Edit, height: Option<i32>) -> bool {
-        if height.is_none() && matches!(edit, Edit::Gap { .. }) {
-            return false;
-        }
         let layout = sn::layout(self.config.game);
-        self.config.apply(edit, |id| {
+        let default_gap = |id| {
             layout
                 .tab(id)
                 .zip(height)
                 .map_or(0, |(i, height)| layout.tabs[i].default_gap(height))
-        })
+        };
+        if let Edit::Gap { tab, wider } = edit {
+            let gap = self
+                .config
+                .tab(*tab)
+                .gap
+                .unwrap_or_else(|| default_gap(*tab));
+            if height.is_none() || (*wider && gap >= exile_core::stash_ninja::MAX_GAP) {
+                return false;
+            }
+        }
+        self.config.apply(edit, default_gap)
     }
 
     fn disable(&mut self) {
@@ -733,7 +742,8 @@ impl Coordinator {
 
     fn save_stash_config(&self) {
         if let Some(queue) = self.saves.queue.borrow().as_ref() {
-            queue.request(
+            queue.write(
+                SaveTarget::StashConfig,
                 sn::config_path(&self.dirs.state),
                 to_json_bytes(&self.stash.config),
             );
@@ -839,6 +849,33 @@ mod tests {
         let id = state.allocate_id();
         state.opened(id, None, CLIENT, Arc::new(open), window, Task::ready(()));
         native
+    }
+
+    #[cfg(windows)]
+    #[gpui::test]
+    async fn graceful_quit_closes_stash_before_waiting_for_workers(app: &mut gpui::TestAppContext) {
+        let mut c = super::super::user_window_tests::coordinator(app);
+        let mut cx = app.to_async();
+        let before = app.windows();
+        let _native = show(
+            &mut cx,
+            &mut c.stash,
+            StashTab {
+                index: 0,
+                raised: None,
+            },
+        )
+        .await;
+        let stash = app
+            .windows()
+            .into_iter()
+            .filter(|w| !before.contains(w))
+            .collect::<Vec<_>>();
+        assert!(!stash.is_empty());
+
+        let mut quit = std::pin::pin!(c.graceful_quit(&mut cx));
+        assert!(futures::poll!(&mut quit).is_pending());
+        assert!(app.windows().iter().all(|w| !stash.contains(w)));
     }
 
     #[cfg(windows)]

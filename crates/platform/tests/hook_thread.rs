@@ -52,7 +52,7 @@ fn wait_until(timeout_ms: u64, mut predicate: impl FnMut() -> bool) {
 }
 
 fn enter_wheel(h: &exile_platform::hook::HookHandle) -> u32 {
-    let token = h.set_mode(exile_core::input::Mode::Wheel);
+    let token = h.enter_wheel(h.mode_ticket()).unwrap();
     wait_until(2_000, || {
         let stats = h.stats();
         stats.mouse_hook_installed && stats.wheel_active

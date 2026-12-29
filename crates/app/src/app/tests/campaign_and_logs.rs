@@ -51,6 +51,11 @@ fn log_replacement_keeps_controls_without_sending_them_back() {
         .ready
         .push_back(MenuInput::Tracking(TrackingInput::StartPatch(None)));
     tx.try_send(area).unwrap();
+    tx.try_send(MenuInput::Tracking(TrackingInput::LogStatus {
+        attachment_id: 1,
+        status: LogStatus::Healthy,
+    }))
+    .unwrap();
     tx.try_send(campaign_foreground_loss(at)).unwrap();
     tx.try_send(MenuInput::Tracking(TrackingInput::TogglePause {
         observed_at: at,
@@ -383,7 +388,6 @@ fn hookless_foreground_loss_queues_one_sample_after_the_act_change() {
 fn log_timestamp_invalidates_only_debug_unless_status_changes() {
     use crate::ui::{DebugPanel, GuidePanel, icon_set::IconSet, theme::Theme};
     use exile_core::log::LogTime;
-    use exile_platform::log_reader::LogStatus;
     use gpui::TestAppContext;
 
     let session = reconnect_session(SlotState::default());
@@ -457,23 +461,30 @@ fn log_timestamp_invalidates_only_debug_unless_status_changes() {
     }))
     .unwrap();
     cx.run_until_parked();
-    assert_eq!(counts(), (1, 3));
+    assert_eq!(counts(), (0, 3));
+    assert!(matches!(
+        menu_rx.try_recv().unwrap(),
+        MenuInput::Tracking(TrackingInput::LogStatus {
+            attachment_id: 1,
+            status: LogStatus::Stale { .. },
+        })
+    ));
     assert_eq!(
         model.read_with(&cx, |model, _| (
             model.debug.last_log_line,
-            model.session.log_status_label()
+            model.session.log_status().clone()
         )),
-        (Some(time(4)), "오래된 파일")
+        (Some(time(4)), LogStatus::Healthy)
     );
 
     model.update(&mut cx, |model, _| model.force_redraw = true);
     timestamp(5);
     cx.run_until_parked();
-    assert_eq!(counts(), (2, 4));
+    assert_eq!(counts(), (1, 4));
     timestamp(5);
     cx.advance_clock(Duration::from_millis(16));
     cx.run_until_parked();
-    assert_eq!(counts(), (2, 4));
+    assert_eq!(counts(), (1, 4));
 }
 
 #[test]
@@ -709,6 +720,45 @@ fn deferred_slot_selection_protects_progress_and_rewards_across_restart() {
 }
 
 #[test]
+fn rc01_guide_pause_survives_placement_without_shutdown_and_clears_on_reselection() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let path = home.join("state/app.json");
+    let (pack, guide) = app_fixtures();
+    let settings = Settings::default();
+    let restore =
+        || restore_startup_session(home, &path, pack.clone(), guide.clone(), &settings).unwrap();
+    let slot = SlotState {
+        character_name: "Fixture".into(),
+        ..SlotState::default()
+    };
+    exile_core::state::save_atomic(&slot_path(home, 1).unwrap(), &slot).unwrap();
+    let save = |state: &mut RuntimeAppState| {
+        let (done, results) = async_channel::unbounded();
+        let queue = SaveQueue::start(done);
+        state
+            .toggle_window(SavedWindow::Notepad, 1, &path, Some(&queue))
+            .unwrap();
+        queue.shutdown();
+        results.recv_blocking().unwrap().result.unwrap();
+    };
+
+    let (mut state, mut session) = restore();
+    assert!(sample_area(&mut session, "1_1_1", 1));
+    assert!(state.sync_slot_state(&session));
+    save(&mut state);
+    let (mut state, session) = restore();
+    assert!(session.guide_paused());
+    save(&mut state);
+    let (mut state, mut session) = restore();
+    assert!(session.guide_paused());
+    session.select_slot(1).unwrap();
+    assert!(state.sync_slot_state(&session));
+    save(&mut state);
+    assert!(!restore().1.guide_paused());
+}
+
+#[test]
 fn matching_level_keeps_guide_paused_across_restart() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path();
@@ -788,6 +838,56 @@ fn disabled_guide_preserves_unconfirmed_rewards_across_restart() {
     session.apply_log(&level_up(6), 0);
     session.apply_log(&reward, 0);
     assert!(session.active_state().permanent_bonuses.contains("beira"));
+}
+
+fn start_with_campaign_history(csv: &[u8]) -> Session {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let (pack, guide) = app_fixtures();
+    std::fs::write(home.join(exile_core::timer::runs_filename(Game::Poe1)), csv).unwrap();
+    let (_, mut session) = restore_startup_session(
+        home,
+        &home.join("state/app.json"),
+        pack,
+        guide,
+        &Settings::default(),
+    )
+    .unwrap();
+    session.set_campaign_timer_enabled(true);
+    assert!(
+        session
+            .toggle_campaign_timer(|| "synthetic".into())
+            .unwrap()
+    );
+    session
+}
+
+#[test]
+fn rc01_torn_utf8_tail_keeps_the_previous_campaign_record() {
+    let mut csv = format!("header\nrun,0:01,{}0:01\n", "0:00,".repeat(9)).into_bytes();
+    csv.extend_from_slice(&[0xef, 0xbb]);
+    let session = start_with_campaign_history(&csv);
+    assert_eq!(session.campaign_target(), Some(1));
+    assert!(!session.campaign_history_unreadable);
+}
+
+#[test]
+fn torn_utf8_header_keeps_the_following_campaign_record() {
+    let mut csv = b"header\xef\xbb\n".to_vec();
+    csv.extend_from_slice(format!("run,0:01,{}0:01\n", "0:00,".repeat(9)).as_bytes());
+    let session = start_with_campaign_history(&csv);
+    assert_eq!(session.campaign_target(), Some(1));
+    assert!(!session.campaign_history_unreadable);
+}
+
+#[test]
+fn utf16_campaign_history_is_unreadable_instead_of_empty() {
+    let csv = format!("\u{feff}header\nrun,0:01,{}0:01\n", "0:00,".repeat(9));
+    let utf16: Vec<_> = csv.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let session = start_with_campaign_history(&utf16);
+    assert_eq!(session.campaign_target(), None);
+    assert!(session.campaign_history_unreadable);
+    assert!(!start_with_campaign_history(b"header\n").campaign_history_unreadable);
 }
 
 #[test]

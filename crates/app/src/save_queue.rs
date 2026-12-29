@@ -22,8 +22,23 @@ use exile_core::{
 };
 use exile_platform::file_id::identity;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SaveTarget {
+    Slot { id: u8, epoch: u64 },
+    AppState,
+    MapPresets,
+    BetrayalPresets,
+    Notes,
+    Stock,
+    StashConfig,
+    Safety,
+    MapRuns,
+    CampaignRuns,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SaveDone {
+    pub target: SaveTarget,
     pub path: PathBuf,
     pub generation: u64,
     pub result: Result<(), String>,
@@ -242,22 +257,27 @@ fn save_recovery(path: &Path, name: &str, extension: &str, bytes: &[u8]) -> bool
         .find(|recovery| !recovery.exists())
         .expect("unbounded names");
     if save_atomic_bytes(&recovery, bytes).is_err() {
-        log::error!("맵 기록 복구 파일을 저장하지 못했습니다");
+        log::error!("{name} 복구 파일을 저장하지 못했습니다");
         return false;
     }
     true
 }
 
-fn save_map_recovery(path: &Path, mut batch: CsvBatch) {
-    if batch.header == MAP_RUNS_CSV_HEADER && !batch.rows.is_empty() {
-        if let Some(partial) = &batch.partial
-            && let Ok(mut file) = fs::File::open(path)
-            && let Ok(position) = CsvPosition::read(&file)
-            && partial
-                .matches_prefix(&mut file, &position)
-                .unwrap_or(false)
-        {
-            batch.discard_written_rows(partial.complete_rows_len());
+fn save_csv_recovery(path: &Path, mut batch: CsvBatch) {
+    if let Some(partial) = &batch.partial
+        && let Ok(mut file) = fs::File::open(path)
+        && let Ok(position) = CsvPosition::read(&file)
+        && partial
+            .matches_prefix(&mut file, &position)
+            .unwrap_or(false)
+    {
+        batch.discard_written_rows(partial.complete_rows_len());
+    }
+    if !batch.rows.is_empty() {
+        let csv = format!("\u{FEFF}{}{}", batch.header, batch.rows).into_bytes();
+        if batch.header != MAP_RUNS_CSV_HEADER {
+            save_recovery(path, "campaign-runs", "csv", &csv);
+            return;
         }
         let mut pending: HashMap<_, _> = batch
             .maps
@@ -266,9 +286,8 @@ fn save_map_recovery(path: &Path, mut batch: CsvBatch) {
             .filter(|(key, _)| batch.pending_edits.contains(*key))
             .map(|(key, note)| (key.clone(), note.clone()))
             .collect();
-        let csv = format!("\u{FEFF}{}{}", batch.header, batch.rows).into_bytes();
         let csv = apply_map_run_notes(&csv, &mut pending).unwrap_or(csv);
-        if !batch.rows.is_empty() && save_recovery(path, "map-runs", "csv", &csv) {
+        if save_recovery(path, "map-runs", "csv", &csv) {
             batch.maps.notes.retain(|key, _| !pending.contains_key(key));
         }
     }
@@ -313,7 +332,7 @@ fn save_map_notes(path: &Path, batch: &mut CsvBatch, original: &[u8]) -> io::Res
 #[derive(Default)]
 struct Pending {
     generation: u64,
-    operation: Option<Operation>,
+    operation: Option<(SaveTarget, Operation)>,
     // 다음 추가 요청이 앞선 덮어쓰기나 삭제를 대체해도 그 이전의 실패한 행은 버린다.
     discard_retry: bool,
 }
@@ -333,12 +352,12 @@ impl Operation {
 /// Foreground completion barrier: path/generation and slot lifetime must all match.
 #[derive(Default)]
 pub struct SaveTracker {
-    latest: HashMap<PathBuf, (u64, u8, u64)>,
+    latest: HashMap<PathBuf, (u64, SaveTarget)>,
 }
 
 impl SaveTracker {
-    pub fn record(&mut self, path: PathBuf, generation: u64, slot: u8, epoch: u64) {
-        self.latest.insert(path, (generation, slot, epoch));
+    pub fn record(&mut self, path: PathBuf, generation: u64, target: SaveTarget) {
+        self.latest.insert(path, (generation, target));
     }
 
     pub fn accepts(&self, done: &SaveDone, epoch: impl FnOnce(u8) -> Option<u64>) -> bool {
@@ -350,12 +369,16 @@ impl SaveTracker {
         done: &SaveDone,
         epoch: impl FnOnce(u8) -> Option<u64>,
     ) -> Option<u8> {
-        self.latest
-            .get(&done.path)
-            .and_then(|&(generation, slot, expected_epoch)| {
-                (generation == done.generation && epoch(slot) == Some(expected_epoch))
-                    .then_some(slot)
-            })
+        let SaveTarget::Slot {
+            id,
+            epoch: expected,
+        } = done.target
+        else {
+            return None;
+        };
+        (self.latest.get(&done.path) == Some(&(done.generation, done.target))
+            && epoch(id) == Some(expected))
+        .then_some(id)
     }
 }
 
@@ -379,7 +402,7 @@ impl SaveQueue {
         let files = Arc::clone(&pending);
         let (ready, paths) = async_channel::unbounded::<PathBuf>();
         let worker = thread::spawn(move || {
-            let mut save = |path: &Path, generation, operation: Operation| {
+            let mut save = |path: &Path, generation, target, operation: Operation| {
                 let mut retry = None;
                 let mut write_snapshot = |bytes: Vec<u8>| {
                     write(path, &bytes).map_err(|_| {
@@ -408,6 +431,7 @@ impl SaveQueue {
                     },
                 };
                 let _ = done.send_blocking(SaveDone {
+                    target,
                     path: path.to_owned(),
                     generation,
                     result,
@@ -416,9 +440,9 @@ impl SaveQueue {
             };
 
             // 실패한 작업은 이 스레드만 소유한다. 같은 경로에 새 요청이 오거나 종료할 때 다시 시도한다.
-            let mut failed = HashMap::<PathBuf, (u64, Operation)>::new();
+            let mut failed = HashMap::<PathBuf, (u64, SaveTarget, Operation)>::new();
             while let Ok(path) = paths.recv_blocking() {
-                let (generation, mut operation, discard_retry) = {
+                let (generation, (target, mut operation), discard_retry) = {
                     let mut files = files.lock().expect("save queue mutex poisoned");
                     let entry = files.get_mut(&path).expect("queued path");
                     (
@@ -427,18 +451,20 @@ impl SaveQueue {
                         std::mem::take(&mut entry.discard_retry),
                     )
                 };
-                if let Some((_, previous)) = failed.remove(&path)
+                if let Some((_, _, previous)) = failed.remove(&path)
                     && !discard_retry
                 {
                     operation = previous.followed_by(operation);
                 }
-                if let Some(retry) = save(&path, generation, operation) {
-                    failed.insert(path, (generation, retry));
+                if let Some(retry) = save(&path, generation, target, operation) {
+                    failed.insert(path, (generation, target, retry));
                 }
             }
-            for (path, (generation, operation)) in failed {
-                if let Some(Operation::AppendCsv(batch)) = save(&path, generation, operation) {
-                    save_map_recovery(&path, batch);
+            for (path, (generation, target, operation)) in failed {
+                if let Some(Operation::AppendCsv(batch)) =
+                    save(&path, generation, target, operation)
+                {
+                    save_csv_recovery(&path, batch);
                 }
             }
         });
@@ -450,21 +476,26 @@ impl SaveQueue {
     }
 
     /// Returns this path's monotonically increasing generation, starting at 1.
-    pub fn request(&self, path: PathBuf, bytes: Vec<u8>) -> u64 {
-        self.enqueue(path, Operation::Write(bytes))
+    pub fn write(&self, target: SaveTarget, path: PathBuf, bytes: Vec<u8>) -> u64 {
+        self.enqueue(target, path, Operation::Write(bytes))
     }
 
     pub(crate) fn save_notepad(&self, path: PathBuf, notes: NotepadStore) -> u64 {
-        self.enqueue(path, Operation::Notepad(notes))
+        self.enqueue(SaveTarget::Notes, path, Operation::Notepad(notes))
     }
 
     pub(crate) fn append_csv(&self, path: PathBuf, csv: CampaignCsv) {
-        self.enqueue(path, Operation::AppendCsv(CsvBatch::from_csv(csv)));
+        self.enqueue(
+            SaveTarget::CampaignRuns,
+            path,
+            Operation::AppendCsv(CsvBatch::from_csv(csv)),
+        );
     }
 
     pub(crate) fn save_map_runs(&self, path: &Path, maps: MapRunChanges) {
         if !maps.finished.is_empty() || !maps.notes.is_empty() {
             self.enqueue(
+                SaveTarget::MapRuns,
                 path.to_owned(),
                 Operation::AppendCsv(CsvBatch {
                     maps,
@@ -475,11 +506,11 @@ impl SaveQueue {
     }
 
     /// A remove supersedes a pending write and follows any in-flight operation.
-    pub fn remove(&self, path: PathBuf) -> u64 {
-        self.enqueue(path, Operation::Remove)
+    pub fn remove(&self, target: SaveTarget, path: PathBuf) -> u64 {
+        self.enqueue(target, path, Operation::Remove)
     }
 
-    fn enqueue(&self, path: PathBuf, operation: Operation) -> u64 {
+    fn enqueue(&self, target: SaveTarget, path: PathBuf, operation: Operation) -> u64 {
         let mut files = self.pending.lock().expect("save queue mutex poisoned");
         let entry = files.entry(path.clone()).or_default();
         entry.generation = entry
@@ -487,10 +518,10 @@ impl SaveQueue {
             .checked_add(1)
             .expect("save generation overflow");
         entry.discard_retry |= !matches!(operation, Operation::AppendCsv(_));
-        if let Some(previous) = entry.operation.take() {
-            entry.operation = Some(previous.followed_by(operation));
+        if let Some((_, previous)) = entry.operation.take() {
+            entry.operation = Some((target, previous.followed_by(operation)));
         } else {
-            entry.operation = Some(operation);
+            entry.operation = Some((target, operation));
             self.ready.try_send(path).expect("save worker stopped");
         }
         entry.generation
@@ -560,16 +591,22 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (tx, rx) = async_channel::unbounded();
         let paused = PausedQueue::start(tx);
-        paused.queue.request(dir.path().join("busy"), vec![]);
+        paused
+            .queue
+            .write(SaveTarget::AppState, dir.path().join("busy"), vec![]);
         paused.wait_for_write();
         let paths = (0..12)
             .map(|i| dir.path().join(i.to_string()))
             .collect::<Vec<_>>();
         for path in &paths {
-            paused.queue.request(path.clone(), vec![1]);
+            paused
+                .queue
+                .write(SaveTarget::AppState, path.clone(), vec![1]);
         }
         for path in paths.iter().rev() {
-            paused.queue.request(path.clone(), vec![2]);
+            paused
+                .queue
+                .write(SaveTarget::AppState, path.clone(), vec![2]);
         }
         drop(paused);
         let written = std::iter::from_fn(|| rx.try_recv().ok())
@@ -597,9 +634,11 @@ mod tests {
         let path = dir.path().join("campaign-runs.csv");
         let (tx, rx) = async_channel::unbounded();
         let paused = PausedQueue::start(tx);
-        paused
-            .queue
-            .request(dir.path().join("slot.json"), Vec::new());
+        paused.queue.write(
+            SaveTarget::AppState,
+            dir.path().join("slot.json"),
+            Vec::new(),
+        );
         paused.wait_for_write();
         paused
             .queue
@@ -632,6 +671,7 @@ mod tests {
         assert_eq!(
             rx.recv_blocking().unwrap(),
             SaveDone {
+                target: SaveTarget::CampaignRuns,
                 path: path.clone(),
                 generation: 2,
                 result: Ok(()),
@@ -747,7 +787,9 @@ mod tests {
         fs::write(&path, first).unwrap();
         let (tx, rx) = async_channel::unbounded();
         let paused = PausedQueue::start(tx);
-        paused.queue.request(dir.path().join("busy"), vec![]);
+        paused
+            .queue
+            .write(SaveTarget::AppState, dir.path().join("busy"), vec![]);
         paused.wait_for_write();
         let mut changes = map_changes("saved", "첫 번째 수정");
         changes.finished.push(map_record("queued"));
@@ -783,7 +825,9 @@ mod tests {
         let path = dir.path().join("map-runs.csv");
         let (tx, _rx) = async_channel::unbounded();
         let paused = PausedQueue::start(tx);
-        paused.queue.request(dir.path().join("busy"), vec![]);
+        paused
+            .queue
+            .write(SaveTarget::AppState, dir.path().join("busy"), vec![]);
         paused.wait_for_write();
         paused
             .queue
@@ -1030,10 +1074,12 @@ mod tests {
         assert_eq!(first.generation, 1);
         assert!(first.result.is_err());
 
-        paused.queue.request(dir.path().join("busy"), vec![]);
+        paused
+            .queue
+            .write(SaveTarget::AppState, dir.path().join("busy"), vec![]);
         paused.wait_for_write();
         fs::remove_dir(&path).unwrap();
-        assert_eq!(paused.queue.remove(path.clone()), 2);
+        assert_eq!(paused.queue.remove(SaveTarget::MapRuns, path.clone()), 2);
         let mut changes = MapRunChanges::default();
         changes.finished.push(map_record("saved"));
         paused.queue.save_map_runs(&path, changes);
@@ -1066,6 +1112,7 @@ mod tests {
         assert_eq!(
             rx.try_recv().unwrap(),
             SaveDone {
+                target: SaveTarget::CampaignRuns,
                 path: path.clone(),
                 generation: 1,
                 result: Ok(()),
@@ -1172,7 +1219,7 @@ mod tests {
         let mut writer = ShortWriter { file, remaining };
         assert!(write_csv_batch(&mut writer, pending, &mut batch).is_err());
         drop(writer);
-        save_map_recovery(&path, batch);
+        save_csv_recovery(&path, batch);
         assert_eq!(
             fs::read_to_string(dir.path().join("map-runs-recovery-1.csv")).unwrap(),
             format!("\u{FEFF}{MAP_RUNS_CSV_HEADER}{second}")
@@ -1213,7 +1260,7 @@ mod tests {
                 .unwrap();
             drop(writer);
             if recover {
-                save_map_recovery(&path, batch);
+                save_csv_recovery(&path, batch);
                 assert_eq!(
                     fs::read_to_string(dir.path().join("map-runs-recovery-1.csv")).unwrap(),
                     format!("\u{FEFF}{MAP_RUNS_CSV_HEADER}{second}")
@@ -1226,6 +1273,27 @@ mod tests {
                 assert!(text.ends_with(&second));
             }
         }
+    }
+
+    #[test]
+    fn rc01_shutdown_recovers_failed_campaign_rows_without_overwriting_previous_recovery() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("campaign_runs.csv");
+        fs::create_dir(&path).unwrap();
+        let previous = dir.path().join("campaign-runs-recovery-1.csv");
+        fs::write(&previous, "previous").unwrap();
+        let (tx, rx) = async_channel::unbounded();
+        let queue = SaveQueue::start(tx);
+        queue.append_csv(path.clone(), campaign_csv("2026-01-01,1:00\n"));
+        assert!(rx.recv_blocking().unwrap().result.is_err());
+        queue.append_csv(path, campaign_csv("2026-01-02,2:00\n"));
+        queue.shutdown();
+
+        assert_eq!(fs::read_to_string(previous).unwrap(), "previous");
+        assert_eq!(
+            fs::read_to_string(dir.path().join("campaign-runs-recovery-2.csv")).unwrap(),
+            "\u{FEFF}date,total\n2026-01-01,1:00\n2026-01-02,2:00\n"
+        );
     }
 
     #[test]
@@ -1305,17 +1373,23 @@ mod tests {
         fs::write(&path, b"existing").unwrap();
         let (tx, rx) = async_channel::unbounded();
         let paused = PausedQueue::start(tx);
-        assert_eq!(paused.queue.request(path.clone(), b"old".to_vec()), 1);
+        let old = SaveTarget::Slot { id: 1, epoch: 1 };
+        let new = SaveTarget::Slot { id: 1, epoch: 2 };
+        assert_eq!(paused.queue.write(old, path.clone(), b"old".to_vec()), 1);
         paused.wait_for_write();
         assert_eq!(fs::read(&path).unwrap(), b"existing");
-        assert_eq!(paused.queue.remove(path.clone()), 2);
+        assert_eq!(paused.queue.remove(new, path.clone()), 2);
         if recreate {
-            assert_eq!(paused.queue.request(path.clone(), b"recreated".to_vec()), 3);
+            assert_eq!(
+                paused.queue.write(new, path.clone(), b"recreated".to_vec()),
+                3
+            );
         }
         assert!(rx.try_recv().is_err(), "the old write is not complete");
         drop(paused);
         let completions: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
         let expected = [1, if recreate { 3 } else { 2 }].map(|generation| SaveDone {
+            target: if generation == 1 { old } else { new },
             path: path.clone(),
             generation,
             result: Ok(()),

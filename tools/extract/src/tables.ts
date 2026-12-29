@@ -1,5 +1,6 @@
 // 사용: npm run tables -- [--game <poe1|poe2>] --patch <패치>
-import { mkdir, mkdtemp, rename, rm, rmdir, writeFile } from "node:fs/promises";
+import { atomicWriteFile } from "./atomic.ts";
+import { publishDirectory } from "./publish.ts";
 import path from "node:path";
 import { getHeaderLength, readColumn, readDatFile, type DatFile, type Header } from "pathofexile-dat/dat.js";
 import { EXTRACT_DIR, openPatch, parsePatch, rawPatchDir, reportExtractionError, type ReadGameFile } from "./bundles.ts";
@@ -70,12 +71,11 @@ function buildColumns(table: SchemaTable, datFile: DatFile): { columns: { spec: 
 /** 능력치 줄 문구 파일은 한 파일에 모든 언어가 든 UTF-16 글이다. UTF-8로 바꿔 그대로 둔다. */
 async function extractStatDescriptions(game: Game, staging: string, readGameFile: ReadGameFile): Promise<void> {
   const root = game === "poe1" ? "Metadata" : "Data";
-  const outDir = path.join(staging, "tables", "StatDescriptions");
-  await mkdir(outDir, { recursive: true });
+  const outDir = path.join(staging, "StatDescriptions");
   for (const name of STAT_DESCRIPTIONS) {
     const file = await readGameFile(`${root}/StatDescriptions/${name}.csd`);
     if (!file) throw new Error(`${root}/StatDescriptions/${name}.csd 파일이 색인에 없다.`);
-    await writeFile(path.join(outDir, `${name}.csd`), new TextDecoder("utf-16le").decode(file));
+    await atomicWriteFile(path.join(outDir, `${name}.csd`), new TextDecoder("utf-16le").decode(file));
     console.log(`StatDescriptions/${name}: ${file.length}바이트`);
   }
 }
@@ -87,8 +87,7 @@ async function extractTables(game: Game, staging: string, schema: SchemaFile, re
   const korean: Record<string, Record<string, unknown>[]> = {};
   for (const language of LANGUAGES) {
     const languageDir = language === "English" ? englishDir : `${englishDir}/${language}`;
-    const outDir = path.join(staging, "tables", language);
-    await mkdir(outDir, { recursive: true });
+    const outDir = path.join(staging, language);
     for (const name of tables) {
       const table = schema.tables.find((t) => t.name === name && (t.validFor & validFor));
       if (!table) throw new Error(`스키마에 ${game}용 표 ${name}이 없다.`);
@@ -126,7 +125,7 @@ async function extractTables(game: Game, staging: string, schema: SchemaFile, re
       }
       const rows = toRowObjects(columns.map((c) => c.spec), values);
       if (language === "Korean") korean[name] = rows;
-      await writeFile(path.join(outDir, `${name}.json`), JSON.stringify(rows, null, 2));
+      await atomicWriteFile(path.join(outDir, `${name}.json`), JSON.stringify(rows, null, 2));
       console.log(`${language}/${name}: ${rows.length}행`);
     }
   }
@@ -137,71 +136,26 @@ async function extractTables(game: Game, staging: string, schema: SchemaFile, re
   console.log("한국어 확인용 값을 모두 찾았다.");
 }
 
-function warnCleanup(error: unknown): void {
-  console.warn(`표 추출 임시 경로 정리 실패: ${String(error)}`);
-}
-
-async function publishTables(outRoot: string, staging: string): Promise<void> {
-  const tables = path.join(outRoot, "tables");
-  const stagedTables = path.join(staging, "tables");
-  const previous = `${staging}-previous`;
-  const lock = path.join(outRoot, ".tables-publish");
-  await mkdir(lock);
-  try {
-    // Windows에서는 비어 있지 않은 기존 디렉터리 위로 rename할 수 없다.
-    let hadPrevious = false;
-    try {
-      await rename(tables, previous);
-      hadPrevious = true;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    }
-
-    let installed = false;
-    try {
-      await rename(stagedTables, tables);
-      installed = true;
-      await rename(path.join(staging, "extract-meta.json"), path.join(outRoot, "extract-meta.json"));
-    } catch (error) {
-      try {
-        if (installed) await rename(tables, stagedTables);
-        if (hadPrevious) await rename(previous, tables);
-      } catch (restoreError) {
-        throw new Error(`표 게시 실패(${String(error)}) 후 복원 실패: ${previous}: ${String(restoreError)}`, { cause: restoreError });
-      }
-      throw error;
-    }
-    if (hadPrevious) await rm(previous, { recursive: true, force: true }).catch(warnCleanup);
-  } finally {
-    await rmdir(lock).catch(warnCleanup);
-  }
-}
-
 async function main(): Promise<void> {
   const { game, patch } = parsePatch("tables");
-  const { bytes: schemaBytes, sha256: schemaSha } = await ensureSchema({
-    schemaPath: SCHEMA_PATH,
-    sourcePath: SCHEMA_SOURCE_PATH,
-  });
-  const schema = JSON.parse(schemaBytes.toString("utf8")) as SchemaFile;
-  if (schema.version !== SCHEMA_VERSION) throw new Error(`스키마 형식 ${schema.version}은 ${TOOL}이 읽는 ${SCHEMA_VERSION}과 다르다.`);
-
-  const { indexBin, readGameFile } = await openPatch(game, patch);
-  const indexSha = sha256(indexBin);
   const outRoot = rawPatchDir(game, patch);
-  await mkdir(outRoot, { recursive: true });
-  const staging = await mkdtemp(path.join(outRoot, ".tables-"));
-  try {
+  await publishDirectory(path.join(outRoot, "tables"), async (staging) => {
+    const { bytes: schemaBytes, sha256: schemaSha } = await ensureSchema({
+      schemaPath: SCHEMA_PATH,
+      sourcePath: SCHEMA_SOURCE_PATH,
+    });
+    const schema = JSON.parse(schemaBytes.toString("utf8")) as SchemaFile;
+    if (schema.version !== SCHEMA_VERSION) throw new Error(`스키마 형식 ${schema.version}은 ${TOOL}이 읽는 ${SCHEMA_VERSION}과 다르다.`);
+
+    const { indexBin, readGameFile } = await openPatch(game, patch);
+    const indexSha = sha256(indexBin);
     await extractTables(game, staging, schema, readGameFile);
     await extractStatDescriptions(game, staging, readGameFile);
-    await writeFile(
-      path.join(staging, "extract-meta.json"),
-      JSON.stringify({ ...(game === "poe2" ? { game } : {}), patch, tool: TOOL, schema_sha256: schemaSha, index_sha256: indexSha, fetched_at: new Date().toISOString() }, null, 2),
-    );
-    await publishTables(outRoot, staging);
-  } finally {
-    await rm(staging, { recursive: true, force: true }).catch(warnCleanup);
-  }
+    return {
+      name: "extract-meta.json",
+      contents: JSON.stringify({ ...(game === "poe2" ? { game } : {}), patch, tool: TOOL, schema_sha256: schemaSha, index_sha256: indexSha, fetched_at: new Date().toISOString() }, null, 2),
+    };
+  });
 }
 
 await main().catch(reportExtractionError);

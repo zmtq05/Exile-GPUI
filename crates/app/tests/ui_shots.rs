@@ -2900,7 +2900,7 @@ fn stash_frame() -> Frame {
                 i => {
                     let value = [1.20, 135., 12.5, 24., 0., 0.02][i as usize];
                     let price = Price {
-                        units: [value, 0., 0.],
+                        units: [Some(value), None, None],
                         ..Price::default()
                     };
                     format!("{} ", badge_text(&price, Unit::Chaos))

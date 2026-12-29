@@ -716,8 +716,65 @@ fn a_read_only_slot_is_followed_but_never_saved() {
     area(&mut s, "1_1_town");
     level_up(&mut s, "Bravo");
     assert_eq!((s.active_slot(), step(&s, 1)), (2, "start"));
+    assert_eq!(step(&s, 2), "reward");
+    area(&mut s, "MapDunes");
+    assert!(s.guide_hidden_by_area());
+    assert!(!s.active_state().area_hides_guide);
+    assert!(!s.bank.current().dirty);
     let saved: Vec<_> = s.take_slot_saves().iter().map(|save| save.slot).collect();
     assert_eq!(saved, [1]);
+}
+
+#[test]
+fn read_only_level_up_leaves_character_and_league_untouched() {
+    for name in ["", "Alpha"] {
+        let mut s = session_with(Game::Poe1, &[(name, false)]);
+        s.apply_start_patch(Some("3.27.1.3"));
+        level_up(&mut s, "Alpha");
+        assert_eq!(s.seen_characters(), ["Alpha"]);
+        assert_eq!(s.search_context().level, Some(7));
+        assert_eq!(s.active_state().character_name, name);
+        assert_eq!(s.active_state().last_league, None);
+        assert!(!s.bank.current().dirty);
+        assert!(s.take_slot_saves().is_empty());
+        assert!(s.final_slot_saves().is_empty());
+    }
+}
+
+#[test]
+fn read_only_follow_leaves_rewards_for_the_writable_login_target() {
+    let mut s = session_with(Game::Poe1, &[("Alpha", false), ("Bravo", true)]);
+    area(&mut s, "1_1_town");
+    area(&mut s, "1_1_2");
+    assert_eq!(step(&s, 1), "after");
+    assert_eq!(s.area_for_layout(), Some(&"1_1_2".into()));
+    assert!(s.active_state().acquired.is_empty());
+    assert!(s.active_state().claimed_rewards.is_empty());
+    assert!(!s.bank.current().dirty);
+
+    level_up(&mut s, "Bravo");
+    assert_eq!(step(&s, 1), "start");
+    assert!(!s.bank.get(1).unwrap().dirty);
+    assert_eq!((step(&s, 2), gems(&s, 2)), ("after", 1));
+    let saved: Vec<_> = s.take_slot_saves().iter().map(|save| save.slot).collect();
+    assert_eq!(saved, [2]);
+}
+
+#[test]
+fn read_only_campaign_does_not_advance_or_queue_a_run() {
+    let mut s = three_slots();
+    assert!(s.toggle_campaign_timer(|| "synthetic".into()).unwrap());
+    s.take_slot_saves();
+    s.bank.current_mut().writable = false;
+    let before = s.active_state().campaign_timer.clone();
+    run_timer(&mut s, 61);
+    for act in 2..=11 {
+        area(&mut s, &format!("act{act}"));
+    }
+    s.stop_campaign_timer();
+    assert_eq!(s.active_state().campaign_timer, before);
+    assert!(!s.bank.current().dirty);
+    assert!(s.take_campaign_runs().is_empty());
 }
 
 #[test]

@@ -3,7 +3,7 @@ use exile_core::input::scene::{Surface, SurfaceKind};
 use std::{
     cell::RefCell,
     collections::HashMap,
-    path::{Path, PathBuf},
+    path::PathBuf,
     rc::Rc,
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
@@ -352,8 +352,10 @@ impl QolModel {
         self.last_save.is_some() || self.save_failed
     }
 
-    pub(crate) fn blocks_auto_restart(&self) -> bool {
-        self.has_unsaved() || self.quick_draft_id().is_some()
+    pub(crate) fn blocks_exit(&self, exit: super::settings_window::ExitKind) -> bool {
+        use super::settings_window::Unsettled;
+        (exit.blocks(Unsettled::Notes) && self.has_unsaved())
+            || (exit.blocks(Unsettled::QuickNote) && self.quick_draft_id().is_some())
     }
 
     #[cfg(test)]
@@ -365,10 +367,6 @@ impl QolModel {
         if self.save_failed {
             self.enqueue_save();
         }
-    }
-
-    pub(crate) fn handles_path(&self, path: &Path) -> bool {
-        self.path.as_deref() == Some(path)
     }
 
     /// 최신 저장의 응답이면 대기 중이던 재시작 단추도 갱신한다.
@@ -1627,6 +1625,7 @@ pub(crate) mod persistence_tests {
         std::fs::remove_dir(&path).unwrap();
         queue.borrow_mut().take().unwrap().shutdown();
         let retried = saves.recv_blocking().unwrap();
+        assert_eq!(retried.target, crate::save_queue::SaveTarget::Notes);
         assert_eq!(retried.generation, failed.generation);
         retried.result.unwrap();
         let saved: exile_core::notepad::NotepadStore =
@@ -1648,6 +1647,7 @@ pub(crate) mod persistence_tests {
             model.save(notes).unwrap();
         }
         let done = |generation, result| SaveDone {
+            target: crate::save_queue::SaveTarget::Notes,
             path: path.clone(),
             generation,
             result,

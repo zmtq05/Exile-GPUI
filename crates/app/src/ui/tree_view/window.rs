@@ -21,6 +21,41 @@ use crate::overlay::{
     tree_physical_scale, tree_rect_for_anchor, tree_rect_for_size, tree_window_size,
 };
 
+pub(super) fn restored_rect(
+    client: PhysicalRect,
+    saved: Option<PhysicalRect>,
+    size: (u32, u32),
+    work_area: impl FnOnce(PhysicalRect) -> Option<PhysicalRect>,
+) -> PhysicalRect {
+    let rect = tree_rect_for_size(client, saved, size);
+    if saved.is_none() {
+        return rect;
+    }
+    let visible = |start: i32, length: u32, origin: i32, span: u32| {
+        let end = (i64::from(start) + i64::from(length)).min(i64::from(origin) + i64::from(span));
+        end - i64::from(start.max(origin)) >= i64::from(length.min(32))
+    };
+    if work_area(rect).is_some_and(|area| {
+        visible(rect.x, rect.width, area.x, area.width)
+            && visible(rect.y, rect.height, area.y, area.height)
+    }) {
+        rect
+    } else {
+        tree_rect_for_size(client, None, size)
+    }
+}
+
+impl TreeTarget<'_> {
+    pub(super) fn restored_rect(&self, size: (u32, u32)) -> PhysicalRect {
+        #[cfg(windows)]
+        return restored_rect(self.client, self.saved, size, |rect| {
+            window::work_area_for_rect(rect).ok()
+        });
+        #[cfg(not(windows))]
+        tree_rect_for_size(self.client, self.saved, size)
+    }
+}
+
 pub(super) struct Drag {
     start: PhysicalPoint,
     rect: PhysicalRect,
@@ -139,7 +174,7 @@ impl TreeWindow {
         let anchor = view.stage.main.anchor;
         let phys_scale = tree_physical_scale(target.client.height, target.tree_scale);
         let size = tree_window_size(bounds, phys_scale);
-        let rect = tree_rect_for_size(target.client, target.saved, size);
+        let rect = target.restored_rect(size);
         let scale = target.scale;
         let (opened, (tree, header_width)) =
             open_hidden_overlay_with(cx, WindowTheme::Global, rect, scale, move |window, cx| {
@@ -336,7 +371,7 @@ impl TreeWindow {
             } else {
                 (self.rect.width, self.rect.height)
             };
-            tree_rect_for_size(target.client, target.saved, size)
+            target.restored_rect(size)
         };
         self.rect = rect;
         if self.alt_held {
@@ -448,7 +483,7 @@ impl TreeWindow {
             header_rect: None,
             header_width: None,
             header_font: (target.font_size, target.scale),
-            rect: tree_rect_for_size(target.client, target.saved, layout.size()),
+            rect: target.restored_rect(layout.size()),
             applied_rect: None,
             bounds: layout.bounds,
             anchor: layout.anchor,

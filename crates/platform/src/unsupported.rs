@@ -77,6 +77,19 @@ pub mod clipboard {
         Err(ClipboardError::Open)
     }
 
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum ClipboardWriteOutcome {
+        Skipped,
+        Written(Option<u32>),
+    }
+
+    pub fn write_text_if_sequence(
+        _text: &str,
+        _expected_seq: u32,
+    ) -> Result<ClipboardWriteOutcome, ClipboardError> {
+        Err(ClipboardError::Open)
+    }
+
     pub fn try_read_image() -> Result<(u32, Option<ClipboardImage>), ClipboardError> {
         Err(ClipboardError::Open)
     }
@@ -198,7 +211,14 @@ pub mod hook {
             match self.never {}
         }
 
-        pub fn clear_item_menu(&self) {
+        pub fn deactivate_item_menu(&self, _owner: u64) {
+            match self.never {}
+        }
+        pub fn clear_escape_menu(&self, _owner: u64) {
+            match self.never {}
+        }
+
+        pub fn clear_item_menu(&self, _owner: u64) {
             match self.never {}
         }
 
@@ -219,6 +239,10 @@ pub mod hook {
         }
 
         pub fn enter_tree(&self, _ticket: u64) -> bool {
+            match self.never {}
+        }
+
+        pub fn enter_wheel(&self, _ticket: u64) -> Option<u64> {
             match self.never {}
         }
     }
@@ -354,6 +378,10 @@ pub mod window {
     }
 
     pub fn settings_work_area(_near: Option<Hwnd>) -> io::Result<(PhysicalRect, f32)> {
+        Err(super::unsupported())
+    }
+
+    pub fn work_area_for_rect(_rect: PhysicalRect) -> io::Result<PhysicalRect> {
         Err(super::unsupported())
     }
 

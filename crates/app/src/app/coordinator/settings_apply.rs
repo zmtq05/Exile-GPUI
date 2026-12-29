@@ -8,6 +8,7 @@ use exile_core::{
         Guide,
         sources::{SourceDirs, load_guide, read_copies},
     },
+    settings::Settings,
 };
 use gpui::AsyncApp;
 
@@ -27,6 +28,15 @@ use crate::{
 /// 슬롯을 고르지 않아 멈춘 채 켜진 가이드는 선택 창을 연다. 연결 전이면 연결할 때 연다.
 fn enabled_guide_menu_input(attached: bool, session: &mut Session) -> Option<MenuInput> {
     (attached && session.take_slot_select_request()).then_some(MenuInput::CoastEntered)
+}
+
+fn hotkey_conflict_resolved(
+    previous: &Settings,
+    current: &Settings,
+    keys: GameKeys,
+) -> Result<bool, UiNotice> {
+    game_key_tables(current, keys)?;
+    Ok(game_key_tables(previous, keys).is_err())
 }
 
 impl Coordinator {
@@ -57,7 +67,23 @@ impl Coordinator {
         // 가이드를 켜지 못하면 실행 중인 값을 되돌리므로 단축키 표보다 먼저 처리한다.
         self.apply_guide_switch(cx, previous.guide.enabled).await;
         // 기능 켜기·끄기도 단축키 표에 들어가므로 표는 항상 다시 만든다.
-        self.apply_hotkeys(cx);
+        if let Some(attached) = &self.attached
+            && attached.hook.is_none()
+            && !self.health.game_elevated
+            && !self.health.hook_reconnect_blocked
+        {
+            match hotkey_conflict_resolved(&previous, &self.settings, attached.game_keys) {
+                Ok(true) => {
+                    self.windows.notices.remove("hook");
+                    self.windows.notices.remove("bindings");
+                    self.detach_game(cx).await;
+                }
+                Ok(false) => {}
+                Err(notice) => self.windows.notices.push(notice),
+            }
+        } else {
+            self.apply_hotkeys(cx);
+        }
         if previous.hotkeys.menu_widget != self.settings.hotkeys.menu_widget {
             self.refresh_first_connect_notice();
         }
@@ -72,7 +98,7 @@ impl Coordinator {
         let game = self.app_state.game;
         let league = self.settings.prices.league(game);
         if previous.prices.league(game) != league {
-            self.prices.requests.cancel_other_leagues(league);
+            self.prices.cancel_other_leagues(league);
         }
         self.apply_rune_ninja(cx, &previous);
         self.apply_stash_ninja(cx, &previous).await;
@@ -126,6 +152,7 @@ impl Coordinator {
         // 같은 게임 연결이라 연결 ID로는 이전 파일의 메시지를 가를 수 없다.
         drop(current.log_pump.take());
         self.inbox.discard_log();
+        self.lab.reset_location();
         self.reset_map_events();
         let enabled = self.settings.map_tracker.enabled;
         cx.update(|cx| self.map.suspend_for_new_log(cx, enabled, &LogCutoff::now()));
@@ -275,6 +302,116 @@ impl Coordinator {
             }
             Err(notice) => self.windows.notices.push(notice),
         }
+    }
+}
+
+#[cfg(test)]
+#[gpui::test]
+async fn lab_location_follows_log_path(app: &mut gpui::TestAppContext) {
+    let mut c = super::user_window_tests::coordinator(app);
+    let dir = tempfile::tempdir().unwrap();
+    let mut current = super::user_window_tests::attached();
+    current.log_path = c.game_log_path(&current.game);
+    c.attached = Some(current);
+    c.lab.on_log(&exile_core::log::LogEvent::AreaGenerated {
+        area: "Labyrinth".into(),
+        level: 33,
+        seed: Some(7),
+    });
+    c.apply_log_path(&mut app.to_async()).await;
+    assert_eq!(c.lab.area_seed("Labyrinth"), Some(7));
+
+    let path = dir.path().join("Client.txt");
+    Arc::make_mut(&mut c.settings).paths.log_file = path.display().to_string();
+    c.apply_log_path(&mut app.to_async()).await;
+    let current = c.attached.as_mut().unwrap();
+    if let Some(reader) = current.log.take() {
+        reader.request_stop();
+        reader.join().unwrap();
+    }
+    assert_eq!(current.log_path, path);
+    assert_eq!(c.lab.area_seed("Labyrinth"), None);
+}
+
+#[cfg(test)]
+#[gpui::test]
+async fn resolved_hotkeys_detach_for_hook_retry(app: &mut gpui::TestAppContext) {
+    let mut c = super::user_window_tests::coordinator(app);
+    let current = super::user_window_tests::attached();
+    let hotkeys = &mut Arc::make_mut(&mut c.settings).hotkeys;
+    hotkeys.universal = Some(hotkeys.omni);
+    let conflict = game_key_tables(&c.settings, current.game_keys)
+        .err()
+        .unwrap();
+    c.windows.notices.push(conflict);
+    assert!(current.hook.is_none());
+    c.attached = Some(current);
+
+    c.apply_saved_settings(&mut app.to_async()).await;
+    assert!(
+        c.attached.is_none(),
+        "resolved conflict left the hookless game attached"
+    );
+    assert!(c.windows.notices.queue_mut().find("bindings").is_none());
+}
+
+#[cfg(test)]
+#[gpui::test]
+async fn paste_delay_change_keeps_hookless_game_attached(app: &mut gpui::TestAppContext) {
+    let mut c = super::user_window_tests::coordinator(app);
+    let current = super::user_window_tests::attached();
+    let keys = current.game_keys;
+    assert!(current.hook.is_none());
+    c.attached = Some(current);
+    let saved_delay = c.settings.timing.paste_delay_ms;
+    Arc::make_mut(&mut c.settings).timing.paste_delay_ms += 10;
+    assert!(game_key_tables(&c.settings, keys).is_ok());
+
+    c.apply_saved_settings(&mut app.to_async()).await;
+    assert_eq!(c.settings.timing.paste_delay_ms, saved_delay);
+    assert!(game_key_tables(&c.settings, keys).is_ok());
+    assert!(c.attached.is_some());
+}
+
+#[cfg(test)]
+#[gpui::test]
+async fn conflicting_saved_hotkeys_prevent_hook_retry(app: &mut gpui::TestAppContext) {
+    use gpui::AppContext as _;
+
+    let mut c = super::user_window_tests::coordinator(app);
+    c.attached = Some(super::user_window_tests::attached());
+    let mut next = c.settings.clone();
+    let hotkeys = &mut Arc::make_mut(&mut next).hotkeys;
+    hotkeys.universal = Some(hotkeys.omni);
+    c.settings_store = app.new(|_| {
+        super::SettingsStore::new(
+            next,
+            c.dirs.settings_file.clone(),
+            c.dirs.search_strings_file.clone(),
+            |_| unreachable!(),
+        )
+    });
+
+    c.apply_saved_settings(&mut app.to_async()).await;
+    assert!(c.attached.is_some());
+    assert!(c.windows.notices.queue_mut().find("bindings").is_some());
+}
+
+#[cfg(test)]
+#[gpui::test]
+async fn hook_retry_respects_elevation_and_reconnect_block(app: &mut gpui::TestAppContext) {
+    let mut c = super::user_window_tests::coordinator(app);
+    c.attached = Some(super::user_window_tests::attached());
+    for (elevated, blocked) in [(true, false), (false, true)] {
+        c.health.game_elevated = elevated;
+        c.health.hook_reconnect_blocked = blocked;
+        let hotkeys = &mut Arc::make_mut(&mut c.settings).hotkeys;
+        hotkeys.universal = Some(hotkeys.omni);
+        c.apply_saved_settings(&mut app.to_async()).await;
+        assert!(
+            c.attached.is_some(),
+            "elevated={elevated} blocked={blocked}"
+        );
     }
 }
 

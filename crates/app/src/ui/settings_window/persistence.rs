@@ -2,7 +2,7 @@ use std::{
     io,
     path::{Path, PathBuf},
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use exile_core::{
@@ -44,6 +44,15 @@ pub(super) enum SearchSaveMode {
     IfUnchanged(Option<Vec<u8>>),
 }
 
+impl SearchSaveMode {
+    fn without_overwrite_confirmation(self) -> Self {
+        match self {
+            Self::Overwrite => Self::IfUnchanged(None),
+            mode => mode,
+        }
+    }
+}
+
 /// 입력칸의 글은 이만큼 멈추면 저장한다. 치는 동안의 값으로 로그 읽기나 단축키를 바꾸지 않는다.
 const TYPING_PAUSE: Duration = Duration::from_millis(500);
 
@@ -58,6 +67,21 @@ pub(super) enum Commit {
 
 impl EventEmitter<ApplyResult> for SettingsStore {}
 impl EventEmitter<SearchSaveResult> for SettingsStore {}
+
+struct BackgroundSaveFailed(String);
+impl EventEmitter<BackgroundSaveFailed> for SettingsStore {}
+
+impl SettingsStore {
+    pub(crate) fn subscribe_save_failures(
+        store: &gpui::Entity<Self>,
+        cx: &mut gpui::App,
+        on_failure: impl Fn(String) + 'static,
+    ) -> gpui::Subscription {
+        cx.subscribe(store, move |_, failure: &BackgroundSaveFailed, _| {
+            on_failure(failure.0.clone());
+        })
+    }
+}
 
 impl SettingsWindow {
     pub(super) fn use_file_list(&mut self, cx: &mut Context<Self>) {
@@ -259,12 +283,12 @@ impl SettingsStore {
         self.base = Arc::new(file);
         self.draft.discard(key);
         self.draft.rebase(self.base.clone());
-        self.running = Arc::new(self.running.applying_without_restart(&self.base));
         if self.draft.seen == self.draft.to && restart_draft.is_none() {
             self.apply_state = ApplyState::Idle;
         } else {
             *error = notice::NOT_SAVED.into();
         }
+        self.sync_running_settings();
         cx.emit(ApplyResult::Applied);
     }
 
@@ -275,23 +299,38 @@ impl SettingsStore {
         }
     }
 
+    pub(crate) fn shutting_down(&self) -> bool {
+        self.quitting || matches!(self.apply_state, ApplyState::Restarting)
+    }
+
     pub(crate) fn blocks_external_restart(&self) -> bool {
-        self.busy()
-            || self.has_unsaved_live_or_search()
+        self.blocks_exit(super::ExitKind::ManualRestart)
+    }
+
+    pub(crate) fn blocks_exit(&self, exit: super::ExitKind) -> bool {
+        use super::Unsettled::*;
+        let pending = self.shutting_down()
             || matches!(
                 self.apply_state,
-                ApplyState::Typing { .. }
-                    | ApplyState::Saving { .. }
-                    | ApplyState::SaveFailed { .. }
-            )
+                ApplyState::Typing { .. } | ApplyState::Saving { .. }
+            );
+        (pending && exit.blocks(SettingsPending))
+            || (matches!(self.apply_state, ApplyState::SaveFailed { .. })
+                && exit.blocks(SettingsFailed))
+            || self.live_or_search_blocks(exit)
+    }
+
+    fn live_or_search_blocks(&self, exit: super::ExitKind) -> bool {
+        use super::Unsettled::*;
+        (self.saving.is_some() && exit.blocks(LivePending))
+            || (self.save_error.is_some() && exit.blocks(LiveFailed))
+            || (self.is_search_saving() && exit.blocks(SearchPending))
+            || (self.search_failed.is_some() && exit.blocks(SearchFailed))
     }
 
     /// 재시작 적용으로 함께 저장할 수 없는 별도 쓰기다.
     pub(super) fn has_unsaved_live_or_search(&self) -> bool {
-        self.saving.is_some()
-            || self.save_error.is_some()
-            || self.is_search_saving()
-            || self.search_failed.is_some()
+        self.live_or_search_blocks(super::ExitKind::ManualRestart)
     }
 
     pub(super) fn busy(&self) -> bool {
@@ -360,6 +399,10 @@ impl SettingsStore {
         &self.running
     }
 
+    fn sync_running_settings(&mut self) {
+        self.running = Arc::new(self.running.applying_without_restart(&self.base));
+    }
+
     pub fn live(&self) -> &LiveSettings {
         &self.live
     }
@@ -376,6 +419,19 @@ impl SettingsStore {
         if self.quitting || live == *self.live {
             return;
         }
+        self.set_live(Arc::new(live), cx);
+        if self.saving.is_none() {
+            self.saving = Some(cx.spawn(Self::save_pending));
+        }
+    }
+
+    pub(super) fn discard_failed_live(&mut self, cx: &mut Context<Self>) {
+        if !self.quitting && self.saving.is_none() && self.save_error.take().is_some() {
+            self.set_live(self.saved_live.clone(), cx);
+        }
+    }
+
+    fn set_live(&mut self, live: Arc<LiveSettings>, cx: &mut Context<Self>) {
         if live.ui != self.live.ui {
             let theme = cx.global_mut::<Theme>();
             let family = if live.ui.font_family != self.live.ui.font_family {
@@ -386,10 +442,7 @@ impl SettingsStore {
             *theme = Theme::new(family, &live.ui);
             cx.refresh_windows();
         }
-        self.live = Arc::new(live);
-        if self.saving.is_none() {
-            self.saving = Some(cx.spawn(Self::save_pending));
-        }
+        self.live = live;
         cx.notify();
     }
 
@@ -398,8 +451,19 @@ impl SettingsStore {
         &mut self,
         cx: &mut Context<Self>,
     ) -> impl Future<Output = ()> + use<> {
-        if matches!(self.apply_state, ApplyState::Typing { .. }) {
+        self.retry_live_save(cx);
+        if let Some(restart) = self.restart_draft() {
+            self.draft.to = Arc::new(restart.applying_without_restart(&self.draft.to));
+        }
+        if matches!(
+            self.apply_state,
+            ApplyState::Typing { .. } | ApplyState::SaveFailed { .. }
+        ) {
             self.start_save(None, cx);
+        }
+        if let Some(failed) = self.search_failed.take() {
+            let mode = failed.mode.without_overwrite_confirmation();
+            self.commit_search(failed.strings, mode, false, cx);
         }
         if matches!(self.search_save, Some(SearchSave::Typing { .. })) {
             self.start_search_save(cx);
@@ -494,6 +558,9 @@ impl SettingsStore {
                     SearchSaveResult::Error(message) => Some(Some(message.clone())),
                 };
                 if let Some(error) = error {
+                    cx.emit(BackgroundSaveFailed(error.clone().unwrap_or_else(|| {
+                        "편집 중에 정규식 파일이 바뀌어 저장하지 못했습니다".into()
+                    })));
                     let latest = store.search_pending.take();
                     store.search_failed = Some(FailedSearch {
                         strings: latest.map_or(submitted.strings, |pending| pending.strings),
@@ -729,7 +796,7 @@ impl SettingsStore {
                 .qol
                 .as_ref()
                 .and_then(WeakEntity::upgrade)
-                .is_some_and(|model| model.read(cx).has_unsaved())
+                .is_some_and(|model| model.read(cx).blocks_exit(super::ExitKind::ManualRestart))
             && !self
                 .window
                 .as_ref()
@@ -744,12 +811,13 @@ impl SettingsStore {
                 Err(error) => {
                     log::warn!("저장 후 앱을 재시작하지 못했습니다 ({:?})", error.kind());
                     self.apply_state = ApplyState::RestartFailed;
+                    self.sync_running_settings();
                     cx.emit(ApplyResult::RestartFailed);
                 }
             }
             return false;
         }
-        self.running = Arc::new(self.running.applying_without_restart(&self.base));
+        self.sync_running_settings();
         cx.emit(ApplyResult::Applied);
         if typing {
             self.wait_typing(cx);
@@ -811,7 +879,9 @@ impl SettingsStore {
                     store.saving = None;
                     store.save_error = result.err().map(|message| {
                         log::warn!("실시간 설정 저장 실패: {message}");
-                        format!("저장 실패: {message}")
+                        let error = format!("저장 실패: {message}");
+                        cx.emit(BackgroundSaveFailed(error.clone()));
+                        error
                     });
                     cx.notify();
                 }
@@ -867,7 +937,11 @@ async fn write_search_strings(
         }
     };
     match result {
-        Ok(ConditionalSave::Saved) => SearchSaveResult::Saved { strings, bytes },
+        Ok(ConditionalSave::Saved) => SearchSaveResult::Saved {
+            strings,
+            bytes,
+            saved_at: Instant::now(),
+        },
         Ok(ConditionalSave::Stale) => SearchSaveResult::Stale,
         Err(_) => SearchSaveResult::Error("search_strings.toml: 정규식 저장 실패".into()),
     }

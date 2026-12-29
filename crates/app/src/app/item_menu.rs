@@ -287,7 +287,7 @@ impl OpenItemMenu {
             window::hide(self.window.hwnd());
         }
         if let Some(hook) = hook {
-            hook.clear_item_menu();
+            hook.clear_item_menu(self.window.handle().window_id().as_u64());
         }
         self.window.close(cx);
     }

@@ -25,6 +25,7 @@ fn shown_windows_restart_after_each_toggle_without_shutdown() {
             .toggle_window(window, session.active_slot(), &path, Some(&queue))
             .unwrap();
         let saved = results.recv_blocking().unwrap();
+        assert_eq!(saved.target, crate::save_queue::SaveTarget::AppState);
         assert_eq!(saved.generation, generation);
         saved.result.unwrap();
         let (fresh, resumed) = restore(&settings);
@@ -163,7 +164,10 @@ fn initial_search_file_creation_is_queued_for_reload() {
             Err(error) => panic!("초기 검색 목록 갱신 대기 실패: {error}"),
         }
     };
-    let WatchResult::SearchStrings(Ok(search)) = result else {
+    let WatchResult::SearchStrings {
+        result: Ok(search), ..
+    } = result
+    else {
         panic!("초기 검색 목록 쓰기를 감지해야 합니다");
     };
     assert_eq!(search, startup.search);
@@ -428,18 +432,26 @@ fn search_reload_invalidates_pending_paste_before_templates_finish() {
     menu.open = Some(omni::MenuRequest::Universal);
     let (send, events) = async_channel::unbounded();
     let (release, held) = oneshot::channel();
-    let mut publication = pin!(publish_search_reload(&send, parse("새 목록"), async {
+    let read_at = Instant::now();
+    let reload = WatchResult::SearchStrings {
+        read_at,
+        result: Ok(parse("새 목록")),
+    };
+    let mut publication = pin!(publish_search_reload(&send, reload, async {
         held.await.unwrap();
         TemplateStore::new(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests"))
             .reload_templates()
     }));
 
     assert!(publication.as_mut().now_or_never().is_none());
-    let MenuInput::Reload(WatchResult::SearchStrings(result)) =
-        events.try_recv().expect("list before templates")
+    let MenuInput::Reload(WatchResult::SearchStrings {
+        result,
+        read_at: received,
+    }) = events.try_recv().expect("list before templates")
     else {
         panic!("expected immediate search reload");
     };
+    assert_eq!(received, read_at);
     let notice = apply_search_reload(&mut menu, &mut paste, &mut search, result);
     assert_eq!(notice.key, "search-reload");
     assert_eq!(search.lists[0].name, "새 목록");
@@ -712,12 +724,11 @@ fn failed_app_swap_discards_the_update_only_while_the_app_can_start_again() {
         let folder = AppFolder::new(dir.path().join("앱.exe"));
         let update = folder.begin().unwrap();
         let new_exe = update.exe();
+        std::fs::write(&new_exe, "new").unwrap();
         update.finish("99999.0.0").unwrap();
         if exe_left {
-            // 새 exe가 없어 교체가 실패하고 옛 exe가 돌아온다.
+            std::fs::rename(&new_exe, dir.path().join("missing.exe")).unwrap();
             std::fs::write(folder.exe(), "old").unwrap();
-        } else {
-            std::fs::write(&new_exe, "new").unwrap();
         }
 
         let notice = super::switch_to_staged(&folder, None).unwrap_err();

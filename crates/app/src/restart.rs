@@ -6,13 +6,28 @@ pub const RESTART_ENV: &str = "EXILE_GPUI_RESTART";
 
 pub struct RestartRequest {
     pub pid: u32,
+    pub created: Option<u64>,
     pub section: Option<SettingsSection>,
 }
 
 pub fn parse(value: &str) -> Option<RestartRequest> {
-    let (pid, token) = value.split_once(':')?;
+    let (pid, rest) = value.split_once(':')?;
+    if !pid.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let pid = pid.parse().ok().filter(|&pid| pid != 0)?;
+    let (created, token) = match rest.split_once(':') {
+        Some((created, token)) => {
+            if !created.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            (Some(created.parse().ok().filter(|&time| time != 0)?), token)
+        }
+        None => (None, rest),
+    };
     Some(RestartRequest {
-        pid: pid.parse().ok()?,
+        pid,
+        created,
         section: if token.is_empty() {
             None
         } else {
@@ -59,11 +74,23 @@ fn spawn_with_token(token: &str) -> io::Result<()> {
     spawn_exe(&env::current_exe()?, token)
 }
 
+#[cfg(windows)]
+fn restart_token(section: &str) -> io::Result<String> {
+    let created = exile_platform::process::current_process_creation_time()?;
+    Ok(format!("{}:{created}:{section}", std::process::id()))
+}
+
+#[cfg(windows)]
 fn spawn_exe(exe: &Path, token: &str) -> io::Result<()> {
     Command::new(exe)
-        .env(RESTART_ENV, format!("{}:{token}", std::process::id()))
+        .env(RESTART_ENV, restart_token(token)?)
         .spawn()?;
     Ok(())
+}
+
+#[cfg(not(windows))]
+fn spawn_exe(_: &Path, _: &str) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
 }
 
 #[cfg(test)]
@@ -71,34 +98,69 @@ mod tests {
     use super::*;
 
     #[test]
+    fn restart_accepts_legacy_and_current_tokens() {
+        assert_eq!(
+            parse("12:134135612345678901:guide").map(|request| (request.pid, request.section)),
+            Some((12, Some(SettingsSection::Guide))),
+        );
+        assert_eq!(
+            parse("12:guide").map(|r| (r.pid, r.created, r.section)),
+            Some((12, None, Some(SettingsSection::Guide)))
+        );
+        assert_eq!(parse("12:").map(|r| r.section), Some(None));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn restart_token_identifies_the_running_parent() {
+        use exile_platform::process::wait_process_instance_exit;
+
+        let request = parse(&restart_token("guide").unwrap()).unwrap();
+        assert_eq!(request.pid, std::process::id());
+        assert_eq!(request.section, Some(SettingsSection::Guide));
+        assert!(
+            !wait_process_instance_exit(
+                request.pid,
+                request.created.unwrap(),
+                std::time::Duration::ZERO
+            )
+            .unwrap()
+        );
+    }
+
+    #[test]
     fn parse_accepts_pid_and_token() {
-        for (encoded, section) in [
-            ("12:general", SettingsSection::General),
-            ("12:hotkeys", SettingsSection::Hotkeys),
-            ("12:advanced", SettingsSection::Advanced),
-            ("12:guide", SettingsSection::Guide),
-            ("12:map-info", SettingsSection::MapInfo),
-            ("12:map-tracker", SettingsSection::MapTracker),
-            ("12:map-events", SettingsSection::MapEvents),
-            ("12:cheatsheets", SettingsSection::CheatSheets),
-            ("12:anoints", SettingsSection::Anoints),
-            ("12:rune-ninja", SettingsSection::RuneNinja),
-            ("12:stash-ninja", SettingsSection::StashNinja),
-            ("12:memo", SettingsSection::Memo),
-            ("12:alarm", SettingsSection::Alarm),
-            ("12:chat-macros", SettingsSection::ChatMacros),
-            ("12:search-strings", SettingsSection::SearchStrings),
+        for (token, section) in [
+            ("general", SettingsSection::General),
+            ("hotkeys", SettingsSection::Hotkeys),
+            ("advanced", SettingsSection::Advanced),
+            ("guide", SettingsSection::Guide),
+            ("map-info", SettingsSection::MapInfo),
+            ("map-tracker", SettingsSection::MapTracker),
+            ("map-events", SettingsSection::MapEvents),
+            ("cheatsheets", SettingsSection::CheatSheets),
+            ("anoints", SettingsSection::Anoints),
+            ("rune-ninja", SettingsSection::RuneNinja),
+            ("stash-ninja", SettingsSection::StashNinja),
+            ("memo", SettingsSection::Memo),
+            ("alarm", SettingsSection::Alarm),
+            ("chat-macros", SettingsSection::ChatMacros),
+            ("search-strings", SettingsSection::SearchStrings),
         ] {
-            let request = parse(encoded).unwrap();
+            let request = parse(&format!("12:134135612345678901:{token}")).unwrap();
             assert_eq!(request.pid, 12);
+            assert_eq!(request.created, Some(134135612345678901));
             assert_eq!(request.section, Some(section));
         }
     }
 
     #[test]
     fn widget_restart_waits_for_the_same_pid_without_reopening_settings() {
-        let request = parse("12:").unwrap();
-        assert_eq!((request.pid, request.section), (12, None));
+        let request = parse("12:123:").unwrap();
+        assert_eq!(
+            (request.pid, request.created, request.section),
+            (12, Some(123), None)
+        );
     }
 
     #[test]
@@ -106,10 +168,20 @@ mod tests {
         for value in [
             "",
             "12",
-            "x:general",
             "12:unknown",
-            "12:screen-checks",
-            "12:general:guide",
+            "12:123",
+            "x:123:general",
+            "0:123:general",
+            "+12:123:general",
+            "4294967296:123:general",
+            "12::general",
+            "12:0:general",
+            "12:+123:general",
+            "12:18446744073709551616:general",
+            "12:abc:general",
+            "12:123:unknown",
+            "12:123:screen-checks",
+            "12:123:general:guide",
         ] {
             assert!(parse(value).is_none(), "{value:?}");
         }
@@ -119,10 +191,14 @@ mod tests {
     fn take_from_env_removes_variable() {
         for (value, expected) in [
             (
+                "12:123:map-tracker",
+                Some((12, Some(SettingsSection::MapTracker))),
+            ),
+            ("12:123:", Some((12, None))),
+            (
                 "12:map-tracker",
                 Some((12, Some(SettingsSection::MapTracker))),
             ),
-            ("12:", Some((12, None))),
             ("invalid", None),
         ] {
             // SAFETY: Windows에서는 환경 변수 변경이 다른 스레드와 경쟁해도 안전하다.

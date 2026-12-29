@@ -997,14 +997,14 @@ impl MapInfoWindow {
         {
             if moved && watch.armed {
                 watch.armed = false;
-                watch.hook.clear_item_menu();
+                watch.hook.clear_item_menu(id);
                 watch.hook.prepare_item_menu(id);
             }
             match watch.hook.item_menu_mouse_prepared(id) {
                 None => return MapInfoPlacement::Waiting,
                 Some(false) => {
                     log::warn!("맵 정보 창 바깥 클릭 감시를 시작하지 못했습니다");
-                    watch.hook.clear_item_menu();
+                    watch.hook.clear_item_menu(id);
                     self.watch = None;
                 }
                 Some(true) => {}
@@ -1039,7 +1039,7 @@ impl MapInfoWindow {
             if let Some(watch) = &mut self.watch
                 && watch.armed
             {
-                watch.hook.clear_item_menu();
+                watch.hook.clear_item_menu(id);
                 watch.armed = false;
             }
             log::warn!("SetWindowPos(topmost, {hwnd:?}) failed: {error}");
@@ -1063,8 +1063,8 @@ impl MapInfoWindow {
         if self.placed.is_some() {
             window::hide(self.window.hwnd());
         }
-        if let Some(watch) = self.watch {
-            watch.hook.clear_item_menu();
+        if let Some(watch) = &self.watch {
+            watch.hook.clear_item_menu(self.id().as_u64());
         }
         self.window.close(cx);
     }

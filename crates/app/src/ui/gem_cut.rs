@@ -1191,7 +1191,7 @@ pub(crate) mod tests {
         let pack = DataPack::load(&fixture, Game::Poe1).unwrap();
         let skill_set = |id, label: &str, gem: &str| SkillSet {
             id,
-            title: format!("세트 {id}"),
+            title: format!("세트 {id}").into(),
             groups: vec![SkillGroup {
                 enabled: true,
                 label: label.into(),

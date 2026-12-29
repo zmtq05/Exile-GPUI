@@ -46,6 +46,36 @@ use crate::{
     },
 };
 
+impl SettingsStore {
+    #[cfg(windows)]
+    pub(crate) fn test_restart_with_timing(
+        &mut self,
+        pack: Arc<exile_core::datapack::DataPack>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let base = self.base.clone();
+        let mut next = (*base).clone();
+        next.paths.datapack_dir = RESTART_PACK.into();
+        next.timing.copy_wait_ms = 110;
+        let restart = Commit::Restart(SettingsSection::Advanced);
+        assert!(self.commit(&base, &next, restart, pack, cx));
+    }
+
+    pub(crate) fn test_save_search(&mut self, cx: &mut gpui::Context<Self>) {
+        let strings = SearchStrings::parse(
+            self.search_strings_file(),
+            "[[list]]\nid = 'mine'\nname = 'mine'\n",
+        )
+        .unwrap();
+        assert!(self.commit_search(
+            Arc::new(strings),
+            super::SearchSaveMode::IfUnchanged(Some(b"original".to_vec())),
+            false,
+            cx,
+        ));
+    }
+}
+
 const SOURCE: &str = "[timing]\ncopy_wait_ms = 100\n";
 
 fn setup(
@@ -1801,6 +1831,146 @@ fn invalid_prefix_color_stays_out_of_the_file() {
 }
 
 #[gpui::test]
+fn rc01_quit_retries_failed_settings_live_and_search_writes(app: &mut TestAppContext) {
+    let (path, settings, session) = setup(app, "failed-quit", |_| panic!("quit must not restart"));
+    let dir = tempfile::tempdir().unwrap();
+    let search = dir.path().join("search_strings.toml");
+    let strings = SearchStrings::parse(&search, "[[list]]\nid = 'test'\nname = 'test'\n").unwrap();
+    std::fs::create_dir(&search).unwrap();
+    std::fs::write(&path, "[invalid").unwrap();
+    settings.update(app, |store, cx| {
+        let base = store.base.clone();
+        let mut next = (*base).clone();
+        next.timing.copy_wait_ms = 170;
+        let pack = session.read(cx).session.pack().clone();
+        assert!(store.commit(&base, &next, Commit::Now, pack, cx));
+        let mut live = store.live().clone();
+        live.ui.overlay_opacity = 45;
+        store.apply_live(live, cx);
+        store.search_strings_file = search.clone();
+        assert!(store.commit_search(
+            Arc::new(strings.clone()),
+            super::SearchSaveMode::IfUnchanged(None),
+            false,
+            cx
+        ));
+    });
+    app.run_until_parked();
+    settings.read_with(app, |store, _| {
+        assert!(store.save_failed());
+        assert!(store.save_error().is_some());
+        assert!(store.search_failed.is_some());
+    });
+    std::fs::write(&path, SOURCE).unwrap();
+    std::fs::remove_dir(&search).unwrap();
+    let saves = settings.update(app, |store, cx| store.begin_quit(cx));
+    app.update(|cx| cx.spawn(async move |_| saves.await).detach());
+    app.run_until_parked();
+    let saved = Settings::parse(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(saved.timing.copy_wait_ms, 170);
+    assert_eq!(saved.ui.overlay_opacity, 45);
+    let source = std::fs::read_to_string(&search).unwrap();
+    assert_eq!(SearchStrings::parse(&search, &source).unwrap(), strings);
+}
+
+#[gpui::test]
+fn rc01_quit_does_not_repeat_unconfirmed_search_overwrite(app: &mut TestAppContext) {
+    let (path, settings, _) = setup(app, "failed-overwrite-quit", |_| {
+        panic!("quit must not restart")
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let search = dir.path().join("search_strings.toml");
+    let strings = SearchStrings::parse(&search, "[[list]]\nid = 'test'\nname = 'test'\n").unwrap();
+    std::fs::create_dir(&search).unwrap();
+    settings.update(app, |store, cx| {
+        store.search_strings_file = search.clone();
+        assert!(store.commit_search(
+            Arc::new(strings),
+            super::SearchSaveMode::Overwrite,
+            false,
+            cx
+        ));
+    });
+    app.run_until_parked();
+    std::fs::remove_dir(&search).unwrap();
+    std::fs::write(&search, "# external").unwrap();
+    let saves = settings.update(app, |store, cx| store.begin_quit(cx));
+    app.update(|cx| cx.spawn(async move |_| saves.await).detach());
+    app.run_until_parked();
+    assert_eq!(std::fs::read_to_string(&search).unwrap(), "# external");
+    std::fs::remove_file(path).unwrap();
+}
+
+#[gpui::test]
+fn rc01_quit_retries_failed_restart_without_launch(app: &mut TestAppContext) {
+    let (path, settings, session) = setup(app, "restart-retry-on-quit", |_| {
+        panic!("quit must not restart")
+    });
+    std::fs::write(&path, "[invalid").unwrap();
+    settings.update(app, |store, cx| {
+        let base = store.base.clone();
+        let mut next = (*base).clone();
+        next.paths.datapack_dir = RESTART_PACK.into();
+        let pack = session.read(cx).session.pack().clone();
+        assert!(store.commit(
+            &base,
+            &next,
+            Commit::Restart(SettingsSection::Advanced),
+            pack,
+            cx
+        ));
+    });
+    app.run_until_parked();
+    assert!(settings.read_with(app, |store, _| store.restart_draft().is_some()));
+    std::fs::write(&path, SOURCE).unwrap();
+    let saves = settings.update(app, |store, cx| store.begin_quit(cx));
+    app.update(|cx| cx.spawn(async move |_| saves.await).detach());
+    app.run_until_parked();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(saved, RESTART_SAVED);
+}
+
+#[gpui::test]
+fn rc01_live_failure_warns_before_tray_quit(app: &mut TestAppContext) {
+    let (path, settings, session) = setup(app, "failed-live-close", |_| Ok(()));
+    let handle = open_window(app, &settings, &session);
+    let original = app.read(|cx| cx.global::<Theme>().overlay_opacity);
+    std::fs::write(&path, "[invalid").unwrap();
+    settings.update(app, |store, cx| {
+        let mut live = store.live().clone();
+        live.ui.overlay_opacity = 45;
+        store.apply_live(live, cx);
+    });
+    app.run_until_parked();
+    assert!(settings.read_with(app, |store, _| store.save_error().is_some()));
+    assert!(
+        handle
+            .update(app, |view, _, cx| view.warn_before_close(cx))
+            .unwrap()
+    );
+    std::fs::write(&path, SOURCE).unwrap();
+    handle
+        .update(app, |view, _, cx| view.discard_and_close(cx))
+        .unwrap();
+    let saves = settings.update(app, |store, cx| store.begin_quit(cx));
+    app.update(|cx| cx.spawn(async move |_| saves.await).detach());
+    app.run_until_parked();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(saved, SOURCE);
+    assert_eq!(
+        app.read(|cx| cx.global::<Theme>().overlay_opacity),
+        original
+    );
+    settings.read_with(app, |store, _| {
+        assert_eq!(store.live().ui.overlay_opacity, original);
+        assert!(store.save_error().is_none());
+    });
+}
+
+#[gpui::test]
 fn quitting_saves_what_was_still_being_typed(app: &mut TestAppContext) {
     let (path, settings, session) = setup(app, "quit-typing", |_| Ok(()));
     let dir = tempfile::tempdir().unwrap();
@@ -2305,7 +2475,10 @@ fn layout_shift_restart_keeps_apply_and_revert_in_place_while_saving() {
 fn restart_to_apply_keeps_text_typed_during_the_settings_write() {
     static STARTS: AtomicUsize = AtomicUsize::new(0);
     type Field = fn(&SettingsWindow, &gpui::App) -> Entity<TextInput>;
-    let fields: [(&str, Field); 3] = [
+    let fields: [(&str, Field); 4] = [
+        ("quick-note", |view, cx| {
+            view.quick_note.read(cx).input().clone()
+        }),
         ("alarm", |view, cx| view.timers.read(cx).inputs()[0].clone()),
         ("map-note", |view, cx| {
             view.map_notes.read(cx).add_input.clone()
@@ -2333,7 +2506,7 @@ fn restart_to_apply_keeps_text_typed_during_the_settings_write() {
         let input = handle.read_with(cx, field).unwrap();
         input.update(cx, |input, cx| input.set_text("초안", cx));
         drop(gate);
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
 
         assert_eq!(STARTS.load(Ordering::Relaxed), before, "{case}");
         assert_eq!(
@@ -2348,9 +2521,12 @@ fn restart_to_apply_keeps_text_typed_during_the_settings_write() {
             cx.debug_bounds("settings-apply-disabled").is_some(),
             "{case}"
         );
+        if case == "quick-note" {
+            assert!(cx.debug_bounds("settings-apply-list-dirty").is_some());
+        }
 
         input.update(cx, |input, cx| input.set_text("", cx));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         click(cx, "settings-apply");
         assert_eq!(STARTS.load(Ordering::Relaxed), before + 1, "{case}");
         std::fs::remove_file(path).unwrap();
@@ -3539,6 +3715,34 @@ fn quick_note_keeps_all_200_characters_and_leaves_longer_input_editable() {
 }
 
 #[test]
+fn rc01_quick_note_draft_warns_only_when_enabled() {
+    let mut app = TestAppContext::single();
+    let handle = read_only_note_window(&mut app, "quick-note-close");
+    let cx = &mut VisualTestContext::from_window(*handle, &app);
+    cx.simulate_resize(size(px(1060.), px(1000.)));
+    cx.run_until_parked_with_frame();
+    click(cx, "qol-quick-note-input");
+    cx.simulate_input("작성 중");
+    for enabled in [true, false] {
+        if !enabled {
+            click(cx, "settings-notepad_enabled");
+        }
+        handle
+            .update(cx, |view, _, cx| {
+                assert!(view.has_retained_input(cx));
+                assert_eq!(
+                    view.list_draft_key(cx),
+                    enabled.then_some(SettingKey::QuickNote)
+                );
+                assert_eq!(view.has_input_in_progress(cx), enabled);
+                assert_eq!(view.warn_before_close(cx), enabled);
+                view.disarm_close(cx);
+            })
+            .unwrap();
+    }
+}
+
+#[test]
 fn disabling_notepad_dismisses_quick_note_and_rejects_late_submit() {
     use crate::ui::{notepad::QuickPanel, text_input::TextInputEvent};
     use exile_platform::hook::TextKey;
@@ -4097,6 +4301,32 @@ fn game_switch_waits_for_unsubmitted_note_color() {
 }
 
 #[test]
+fn game_switch_warns_for_unsaved_settings() {
+    let mut app = TestAppContext::single();
+    let (_, settings, session) = setup(&mut app, "switch-unsaved", |_| unreachable!());
+    let handle = open_window(&mut app, &settings, &session);
+    handle
+        .update(&mut app, |view, _, _| {
+            view.edits.pending.set(
+                SettingKey::DatapackDir,
+                PendingValue::Text(RESTART_PACK.into()),
+            );
+        })
+        .unwrap();
+    assert!(!SettingsWindow::allow_restart(
+        super::ExitKind::GameSwitch,
+        &settings,
+        Some(handle),
+        &mut app
+    ));
+    assert!(
+        handle
+            .read_with(&app, |view, _| view.restart_blocked)
+            .unwrap()
+    );
+}
+
+#[test]
 fn game_switch_waits_for_an_incomplete_stash_range() {
     use exile_core::stash_ninja::{
         Tab,
@@ -4104,16 +4334,31 @@ fn game_switch_waits_for_an_incomplete_stash_range() {
     };
     let mut app = TestAppContext::single();
     let handle = read_only_note_window(&mut app, "stash-range-switch");
-    handle
+    let (settings, top) = handle
         .update(&mut app, |view, _, cx| {
             view.set_stash_config(Ok(Some(Config::default())), Some((Tab::Currency1, 20)), cx);
             let top = view.stash_profile_input(0, Field::Top, cx).unwrap().clone();
-            for (text, expected) in [("0", true), ("5", false)] {
-                top.update(cx, |input, cx| input.set_text(text, cx));
-                assert_eq!(view.has_retained_input(cx), expected);
-            }
+            (view.settings.clone(), top)
         })
         .unwrap();
+    for (text, expected) in [("0", true), ("5", false)] {
+        top.update(&mut app, |input, cx| input.set_text(text, cx));
+        assert_eq!(
+            !SettingsWindow::allow_restart(
+                super::ExitKind::GameSwitch,
+                &settings,
+                Some(handle),
+                &mut app
+            ),
+            expected
+        );
+        handle
+            .update(&mut app, |view, _, cx| {
+                assert_eq!(view.has_retained_input(cx), expected);
+                assert!(!view.restart_blocked);
+            })
+            .unwrap();
+    }
 }
 
 #[test]

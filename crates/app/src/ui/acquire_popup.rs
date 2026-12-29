@@ -10,7 +10,7 @@ use crate::{
     overlay::{
         OverlayWindow, WindowTheme, open_hidden_overlay, place_overlay_and_measure, request_place,
     },
-    save_queue::SaveQueue,
+    save_queue::{SaveQueue, SaveTarget},
 };
 use exile_core::input::{
     ActionKey,
@@ -436,8 +436,11 @@ impl PopupPosition<'_> {
                     && let Some(queue) = self.queue.borrow().as_ref()
                 {
                     self.saved.value.active_slot = self.active_slot;
-                    *self.latest =
-                        Some(queue.request(self.file.to_owned(), to_json_bytes(&self.saved.value)));
+                    *self.latest = Some(queue.write(
+                        SaveTarget::AppState,
+                        self.file.to_owned(),
+                        to_json_bytes(&self.saved.value),
+                    ));
                 }
             }
         }

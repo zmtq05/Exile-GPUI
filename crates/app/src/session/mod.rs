@@ -71,13 +71,13 @@ pub enum NoticeAction {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CopyNoticeAction {
-    ResetCopy { act: u8 },
+    ResetCopy { act: u8, user_hash: [u8; 32] },
     KeepCopy { act: u8 },
 }
 
 impl CopyNoticeAction {
     pub(crate) fn act(self) -> u8 {
-        let (Self::ResetCopy { act } | Self::KeepCopy { act }) = self;
+        let (Self::ResetCopy { act, .. } | Self::KeepCopy { act }) = self;
         act
     }
 

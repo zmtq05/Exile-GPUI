@@ -22,6 +22,10 @@ impl Coordinator {
         cx: &mut AsyncApp,
         result: Result<exile_core::search_strings::SearchStrings, UiNotice>,
     ) {
+        if !self.health.search_reload_failed && result.as_ref().is_ok_and(|s| s == &self.search) {
+            return;
+        }
+        self.health.search_reload_failed = result.is_err();
         let notice = apply_search_reload(
             &mut self.menu_state,
             &mut self.paste_state,
@@ -171,6 +175,7 @@ impl Coordinator {
             }
             SearchMenuEvent::Pick {
                 opening_id,
+                mode_ticket,
                 list_id,
                 entry_index,
             } => {
@@ -183,8 +188,8 @@ impl Coordinator {
                             &mut self.paste_state,
                             context,
                             &self.search,
-                            &list_id,
-                            entry_index,
+                            (&list_id, entry_index),
+                            mode_ticket,
                         )
                     });
                     submit_search(request, &self.worker, &mut self.windows.notices);

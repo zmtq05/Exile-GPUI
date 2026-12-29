@@ -9,6 +9,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 
+MIRROR_SIZE_LIMIT = 16 * 1024 * 1024
 FETCH_TYPES = {
     "poe1": (
         "AllflameEmber", "Astrolabe", "Currency", "DeliriumOrb", "EnshroudingCrystal",
@@ -68,6 +69,16 @@ def valid_timestamp(value) -> bool:
     return type(value) is int and 0 <= value < 2**64
 
 
+def check_size(game: str, size: int) -> None:
+    if size >= MIRROR_SIZE_LIMIT:
+        raise ValueError(f"{game}: 미러 파일은 16 MiB 미만이어야 합니다 ({size}바이트)")
+
+
+def check_groups(game: str, leagues: dict) -> None:
+    if not leagues or not all(isinstance(entries, dict) and entries for entries in leagues.values()):
+        raise ValueError(f"{game}: 빈 시세 묶음")
+
+
 def build_game(game: str, fetcher: Callable[[str], str], *, previous=None, max_leagues=4):
     if (
         not isinstance(previous, dict)
@@ -114,8 +125,10 @@ def build_game(game: str, fetcher: Callable[[str], str], *, previous=None, max_l
                 except (ValueError, KeyError, TypeError):
                     continue
                 entries[kind] = entry
-        leagues[name] = entries
+        if entries:
+            leagues[name] = entries
 
+    check_groups(game, leagues)
     return {
         "format_version": 1,
         "game": game,
@@ -153,7 +166,9 @@ def main():
                 print(f"{filename}: {error}")
         mirror = build_game(game, fetch, previous=previous, max_leagues=args.max_leagues)
         if mirror is not None:
-            (args.out_dir / filename).write_text(json.dumps(mirror, ensure_ascii=False), encoding="utf-8")
+            payload = json.dumps(mirror, ensure_ascii=False).encode("utf-8")
+            check_size(game, len(payload))
+            (args.out_dir / filename).write_bytes(payload)
 
 
 if __name__ == "__main__":

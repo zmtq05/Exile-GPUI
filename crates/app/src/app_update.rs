@@ -3,7 +3,7 @@
 //! 파일 교체는 `exile_core::app_release`가, 재시작 시점은 코디네이터가 맡는다.
 
 use std::{
-    io::{self, Read as _},
+    io::{self, Read as _, Seek as _},
     path::Path,
     process::{Command, Stdio},
     sync::Arc,
@@ -255,27 +255,50 @@ fn reported_version(exe: &Path, control: &UpdateControl) -> io::Result<Option<St
     if !exile_platform::process::is_windows_executable(exe) {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    let mut child = Command::new(exe)
-        .arg("--version")
+    run_version(
+        Command::new(exe).arg("--version"),
+        control,
+        VERSION_DEADLINE,
+    )
+}
+
+fn run_version(
+    command: &mut Command,
+    control: &UpdateControl,
+    timeout: Duration,
+) -> io::Result<Option<String>> {
+    const MAX_OUTPUT: u64 = 1024;
+    // 자손 프로세스가 표준 출력을 상속해도 파이프의 EOF를 기다리지 않는다.
+    let mut stdout = tempfile::tempfile()?;
+    let mut child = command
         .stdin(Stdio::null())
-        .stdout(Stdio::piped())
+        .stdout(stdout.try_clone()?)
         .stderr(Stdio::null())
         .spawn()?;
     let started = Instant::now();
-    while child.try_wait()?.is_none() {
-        if started.elapsed() >= VERSION_DEADLINE || control.cancel.is_cancelled() {
+    loop {
+        if started.elapsed() >= timeout
+            || control.cancel.is_cancelled()
+            || stdout.metadata()?.len() > MAX_OUTPUT
+        {
             child.kill()?;
             child.wait()?;
             return Ok(None);
         }
-        thread::sleep(Duration::from_millis(50));
+        if let Some(status) = child.try_wait()? {
+            if !status.success() {
+                return Ok(None);
+            }
+            break;
+        }
+        thread::sleep(Duration::from_millis(50).min(timeout.saturating_sub(started.elapsed())));
     }
+    stdout.rewind()?;
     let mut output = String::new();
-    child
-        .stdout
-        .take()
-        .expect("표준 출력을 파이프로 열었다")
-        .read_to_string(&mut output)?;
+    stdout.take(MAX_OUTPUT + 1).read_to_string(&mut output)?;
+    if output.len() as u64 > MAX_OUTPUT {
+        return Ok(None);
+    }
     Ok(output
         .trim_end()
         .strip_prefix("exile-gpui ")
@@ -385,6 +408,53 @@ pub(crate) fn spawn_updates(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn version_requires_a_successful_exit_even_with_matching_output() {
+        let (control, _) = UpdateControl::new();
+        let reported = run_version(
+            Command::new("cmd").args(["/d", "/c", "echo exile-gpui 0.2.0&exit /b 1"]),
+            &control,
+            VERSION_DEADLINE,
+        )
+        .unwrap();
+        assert_eq!(reported, None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn version_rejects_excessive_output() {
+        let (control, _) = UpdateControl::new();
+        let line = format!("echo exile-gpui 0.2.{}", "1".repeat(1024));
+        let reported = run_version(
+            Command::new("cmd").args(["/d", "/c", &line]),
+            &control,
+            VERSION_DEADLINE,
+        )
+        .unwrap();
+        assert!(
+            reported.is_none(),
+            "accepted {} bytes",
+            reported.unwrap().len()
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn version_does_not_wait_for_inherited_stdout() {
+        let (control, _) = UpdateControl::new();
+        let start = Instant::now();
+        // cmd는 즉시 끝나고, 백그라운드의 ping만 표준 출력을 4초 더 붙잡는다.
+        let result = run_version(
+            Command::new("cmd").args(["/d", "/c", "start /b ping -n 5 127.0.0.1"]),
+            &control,
+            Duration::from_millis(500),
+        );
+        let elapsed = start.elapsed();
+        assert!(elapsed < Duration::from_secs(2), "{elapsed:?}");
+        assert_eq!(result.unwrap(), None);
+    }
 
     #[test]
     fn cancelled_verification_needs_neither_the_archive_nor_the_executable() {

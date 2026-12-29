@@ -684,6 +684,12 @@ impl SettingsWindow {
                         .any(|input| !input.read(cx).text().trim().is_empty()))
                 .then_some(ToggleAlarm)
             })
+            .or_else(|| {
+                let input = self.quick_note.read(cx).input();
+                (self.feature_on(exile_core::settings::Feature::Notepad)
+                    && !input.read(cx).text().trim().is_empty())
+                .then_some(QuickNote)
+            })
     }
 }
 

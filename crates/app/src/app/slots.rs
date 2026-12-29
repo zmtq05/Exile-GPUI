@@ -4,7 +4,7 @@ use std::sync::{
 };
 
 use exile_core::pob::PobError;
-use exile_platform::clipboard;
+use exile_platform::clipboard::{self, ClipboardWriteOutcome};
 use gpui::{BackgroundExecutor, Context, Task};
 
 use super::MenuInput;
@@ -42,7 +42,7 @@ pub async fn read_slot_clipboard(
 #[derive(Default)]
 pub(super) struct PobCopies {
     latest: AtomicU64,
-    clipboard: Mutex<()>,
+    last_write: Mutex<Option<(u32, u32)>>,
 }
 
 impl PobCopies {
@@ -73,18 +73,33 @@ impl PobCopies {
         true
     }
 
-    fn run<T>(
+    fn sequence_matches(expected: u32, current: u32, last_write: Option<(u32, u32)>) -> bool {
+        expected != 0 && (expected == current || last_write == Some((expected, current)))
+    }
+
+    fn run(
         &self,
         ticket: u64,
-        capture: impl FnOnce() -> Option<T>,
-        write: impl FnOnce(T) -> bool,
+        expected: u32,
+        sequence: impl FnOnce() -> u32,
+        write: impl FnOnce(u32) -> ClipboardWriteOutcome,
     ) -> Option<bool> {
-        let _clipboard = self.clipboard.lock().expect("PoB copy lock poisoned");
+        let mut last_write = self.last_write.lock().expect("PoB copy lock poisoned");
         if !self.is_latest(ticket) {
             return None;
         }
-        let saved = capture();
-        self.is_latest(ticket).then(|| saved.is_some_and(write))
+        let current = sequence();
+        if !self.is_latest(ticket) {
+            return None;
+        }
+        if !Self::sequence_matches(expected, current, *last_write) {
+            return Some(false);
+        }
+        let ClipboardWriteOutcome::Written(sequence) = write(current) else {
+            return Some(false);
+        };
+        *last_write = sequence.map(|written| (current, written));
+        Some(true)
     }
 }
 
@@ -299,6 +314,7 @@ pub(super) fn apply_slot_event(
         CharacterEvent::Acquired(gem, acquired) => session.set_acquired(gem, *acquired)?,
         CharacterEvent::PermanentBonus(id, gained) => session.set_permanent_bonus(id, *gained)?,
         CharacterEvent::CopyPob { slot, generation } => {
+            let expected = clipboard::sequence();
             let generation = *generation;
             if session.view_generation() != generation {
                 return Ok(());
@@ -314,14 +330,10 @@ pub(super) fn apply_slot_event(
                 let worker = Arc::clone(&copies);
                 let Some(copied) = executor
                     .spawn(async move {
-                        worker.run(
-                            ticket,
-                            || clipboard::Saved::capture_with_sequence().ok(),
-                            |(saved, seq)| {
-                                clipboard::set_private_text_if_sequence(&saved, &raw, seq)
-                                    .is_ok_and(|sequence| sequence.is_some())
-                            },
-                        )
+                        worker.run(ticket, expected, clipboard::sequence, |seq| {
+                            clipboard::write_text_if_sequence(&raw, seq)
+                                .unwrap_or(ClipboardWriteOutcome::Skipped)
+                        })
                     })
                     .await
                 else {
@@ -371,11 +383,112 @@ mod tests {
     use super::*;
 
     #[test]
-    fn newer_pob_copy_supersedes_an_older_copy_during_capture() {
+    fn published_pob_copy_without_sequence_succeeds_without_tracking() {
+        let copies = PobCopies::default();
+        assert_eq!(
+            copies.run(
+                copies.submit(),
+                10,
+                || 10,
+                |_| ClipboardWriteOutcome::Written(None)
+            ),
+            Some(true)
+        );
+        assert_eq!(*copies.last_write.lock().unwrap(), None);
+        assert_eq!(
+            copies.run(copies.submit(), 10, || 11, |_| panic!("external copy")),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn pob_copy_preserves_a_newer_external_clipboard() {
+        let copies = PobCopies::default();
+        let ticket = copies.submit();
+        let mut clipboard = "external";
+        let copied = copies.run(
+            ticket,
+            10,
+            || 11,
+            |_| {
+                clipboard = "PoB";
+                ClipboardWriteOutcome::Written(Some(12))
+            },
+        );
+        assert_eq!(clipboard, "external");
+        assert_eq!(copied, Some(false));
+        assert_eq!(
+            copies.run(ticket, 0, || 0, |_| panic!("unknown sequence")),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn pob_copy_does_not_follow_a_skipped_write() {
+        let copies = PobCopies::default();
+        assert_eq!(
+            copies.run(
+                copies.submit(),
+                10,
+                || 10,
+                |seq| {
+                    assert_eq!(seq, 10);
+                    ClipboardWriteOutcome::Skipped
+                }
+            ),
+            Some(false)
+        );
+        assert_eq!(
+            copies.run(copies.submit(), 10, || 11, |_| panic!("external copy")),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn newer_pob_copy_follows_only_the_previous_pob_write() {
+        let copies = PobCopies::default();
+        let older = copies.submit();
+        let mut newer = 0;
+        let mut board = (10, "old");
+        assert_eq!(
+            copies.run(
+                older,
+                board.0,
+                || 10,
+                |seq| {
+                    assert_eq!(seq, 10);
+                    newer = copies.submit();
+                    board = (11, "A");
+                    ClipboardWriteOutcome::Written(Some(board.0))
+                },
+            ),
+            Some(true)
+        );
+        let opened = board.0;
+        let copied = copies.run(
+            newer,
+            10,
+            || opened,
+            |seq| {
+                assert_eq!(seq, 11);
+                board = (12, "B");
+                ClipboardWriteOutcome::Written(Some(board.0))
+            },
+        );
+        assert_eq!(board.1, "B");
+        assert_eq!(copied, Some(true));
+        assert_eq!(
+            copies.run(copies.submit(), 11, || 13, |_| panic!("external copy")),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn newer_pob_copy_supersedes_an_older_copy_during_sequence_check() {
         let copies = PobCopies::default();
         let writes = Mutex::new(Vec::new());
         let older = copies.submit();
-        let (started, capturing) = mpsc::channel();
+        let (started, checking) = mpsc::channel();
         let (release, resume) = mpsc::channel();
         thread::scope(|scope| {
             let copies = &copies;
@@ -383,32 +496,39 @@ mod tests {
             let delayed = scope.spawn(move || {
                 copies.run(
                     older,
+                    1,
                     || {
                         started.send(()).unwrap();
                         resume.recv().unwrap();
-                        Some("A")
+                        1
                     },
-                    |text| {
-                        writes.lock().unwrap().push(text);
-                        true
+                    |_| {
+                        writes.lock().unwrap().push("A");
+                        ClipboardWriteOutcome::Written(Some(2))
                     },
                 )
             });
-            capturing.recv().unwrap();
+            checking.recv().unwrap();
             let newer = copies.submit();
             release.send(()).unwrap();
             let copied = copies.run(
                 newer,
-                || Some("B"),
-                |text| {
-                    writes.lock().unwrap().push(text);
-                    true
+                1,
+                || 1,
+                |_| {
+                    writes.lock().unwrap().push("B");
+                    ClipboardWriteOutcome::Written(Some(2))
                 },
             );
             assert_eq!(copied, Some(true));
             assert_eq!(delayed.join().unwrap(), None);
             assert_eq!(
-                copies.run(older, || panic!("stale capture"), |()| true),
+                copies.run(
+                    older,
+                    1,
+                    || panic!("stale sequence check"),
+                    |_| ClipboardWriteOutcome::Written(Some(2))
+                ),
                 None
             );
         });

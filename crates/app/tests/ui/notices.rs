@@ -251,6 +251,13 @@ fn top_center_notices_move_below_the_notices_they_would_cover() {
     assert_eq!(rects, [(top, rect(0, 17, 300, 56))]);
 }
 
+fn reset_choice(act: u8) -> NoticeAction {
+    NoticeAction::GuideCopy(CopyNoticeAction::ResetCopy {
+        act,
+        user_hash: [act; 32],
+    })
+}
+
 fn choice(act: u8) -> UiNotice {
     UiNotice {
         key: format!("stale-copy-{act}"),
@@ -259,7 +266,7 @@ fn choice(act: u8) -> UiNotice {
         detail_key_len: 0,
         level: NoticeLevel::Info,
         actions: vec![
-            NoticeAction::GuideCopy(CopyNoticeAction::ResetCopy { act }),
+            reset_choice(act),
             NoticeAction::GuideCopy(CopyNoticeAction::KeepCopy { act }),
         ],
         top_center: false,
@@ -271,7 +278,7 @@ fn choice(act: u8) -> UiNotice {
 #[test]
 fn choices_stack_at_twenty_two_percent_and_remain_until_selected() {
     for action in [
-        NoticeAction::GuideCopy(CopyNoticeAction::ResetCopy { act: 3 }),
+        reset_choice(3),
         NoticeAction::GuideCopy(CopyNoticeAction::KeepCopy { act: 3 }),
     ] {
         let mut queue = NoticeQueue::default();
@@ -534,7 +541,7 @@ fn rendered_labels_trigger_their_own_actions() {
         *clicks.borrow(),
         [
             NoticeAction::GuideCopy(CopyNoticeAction::KeepCopy { act: 3 }),
-            NoticeAction::GuideCopy(CopyNoticeAction::ResetCopy { act: 3 })
+            reset_choice(3)
         ]
     );
     let mut long = choice(3);

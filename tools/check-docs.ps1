@@ -237,8 +237,8 @@ $sources = @{
 }
 
 function Test-TrayMenu([string]$TrayText, [string]$Row) {
-    $items = [regex]::Matches($TrayText, '\b(?:Check)?MenuItem::new\s*\(\s*("[^"]*"|[^,]+),')
-    $count = Get-CodeMatch $trayRel $TrayText 'struct MenuIds\(\[[^;]+;\s*(\d+)\]' 'MenuIds count'
+    $items = [regex]::Matches($TrayText, '(?<!let\s+status_item\s*=\s*)\bmenu\.item\s*\(\s*("[^"]*"|[^,]+),')
+    $count = Get-CodeMatch $trayRel $TrayText 'struct MenuIds(?:<[^>]+>)?\(\[[^;]+;\s*(\d+)\]' 'MenuIds count'
     if ($items.Count -ne $count) {
         Add-CheckError "${trayRel}: expected $count menu constructors, found $($items.Count)"
     }

@@ -213,13 +213,29 @@ impl MenuWatch {
         }
     }
 
+    pub(super) fn deactivate_owner(&self, owner: u64) {
+        debug_assert_ne!(owner, 0);
+        let _ = self
+            .id
+            .compare_exchange(owner, 0, Ordering::SeqCst, Ordering::SeqCst);
+    }
+
+    #[cfg(test)]
     pub(super) fn deactivate(&self) {
         self.id.store(0, Ordering::SeqCst);
     }
 
+    #[cfg(test)]
     pub(super) fn clear(&self) -> bool {
         self.deactivate();
         self.requested.swap(0, Ordering::AcqRel) != 0
+    }
+
+    pub(super) fn clear_owner(&self, owner: u64) -> bool {
+        self.deactivate_owner(owner);
+        self.requested
+            .compare_exchange(owner, 0, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
     }
 
     /// 누르고 있는 맵 정보도 바깥 클릭과 무관하게 아래의 창고를 가린다.
@@ -235,4 +251,53 @@ impl MenuWatch {
         let id = self.id();
         (id != 0 && rect.dismiss_outside && !rect.bounds?.contains(point)).then_some(id)
     }
+}
+
+#[test]
+fn stale_menu_close_preserves_new_owner_and_bounds() {
+    let menu = MenuWatch::default();
+    let old = 41;
+    let new = 42;
+    menu.prepare(old);
+    menu.prepare(new);
+    menu.activate(
+        new,
+        PhysicalRect {
+            x: 10,
+            y: 10,
+            width: 30,
+            height: 20,
+        },
+    );
+    assert!(!menu.clear_owner(old));
+    assert_eq!(menu.requested_id(), new);
+    assert_eq!(menu.outside(PhysicalPoint { x: 0, y: 0 }), Some(new));
+    assert!(menu.covers(PhysicalPoint { x: 15, y: 15 }));
+    assert!(menu.clear_owner(new));
+    assert!(!menu.is_requested());
+    assert_eq!(menu.id(), 0);
+}
+
+#[test]
+fn stale_deactivation_preserves_active_menu() {
+    let menu = MenuWatch::default();
+    menu.prepare(42);
+    menu.activate(42, None);
+    menu.deactivate_owner(41);
+    assert_eq!(menu.id(), 42);
+    menu.deactivate_owner(42);
+    assert_eq!(menu.id(), 0);
+    assert_eq!(menu.requested_id(), 42);
+}
+
+#[test]
+fn closing_active_menu_keeps_next_preparation() {
+    let menu = MenuWatch::default();
+    menu.prepare(41);
+    menu.activate(41, None);
+    menu.prepare(42);
+    assert!(!menu.clear_owner(41));
+    assert_eq!(menu.id(), 0);
+    assert_eq!(menu.requested_id(), 42);
+    assert!(menu.clear_owner(42));
 }

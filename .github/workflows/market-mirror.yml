@@ -14,15 +14,17 @@ on:
         default: false
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: market-mirror
   cancel-in-progress: false
 
 jobs:
-  mirror:
+  build:
     runs-on: ubuntu-latest
+    outputs:
+      oid: ${{ steps.restore.outputs.oid }}
     env:
       GAME: ${{ inputs.game || 'all' }}
     steps:
@@ -43,23 +45,50 @@ jobs:
               fi
             done
           fi
-      - run: python3 -m unittest discover -s tools/market-mirror -v
-      - run: python3 tools/market-mirror/build_mirror.py --game "$GAME" --previous prev --out-dir dist
+      - run: python3 -B -m unittest discover -s tools/market-mirror -v
+      - run: python3 -B tools/market-mirror/build_mirror.py --game "$GAME" --previous prev --out-dir dist
       - name: Preserve unchanged snapshots and validate
-        run: |
-          for game in poe1 poe2; do
-            file="dist/$game.json"
-            if [[ ! -s "$file" && -s "prev/$game.json" ]]; then
-              cp "prev/$game.json" "$file"
-            fi
-            if [[ "$GAME" == all || "$GAME" == "$game" || -e "$file" ]]; then
-              python3 -m json.tool "$file" > /dev/null
-            fi
-          done
-      - name: Publish a single root commit
-        if: github.event_name == 'schedule' || inputs.publish == true
         env:
-          EXPECTED_OID: ${{ steps.restore.outputs.oid }}
+          PYTHONPATH: tools/market-mirror
+        run: |
+          python3 -B - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          from shutil import copyfile
+          from build_mirror import FETCH_TYPES, check_groups, check_size
+
+          for game in FETCH_TYPES:
+              path = Path("dist") / f"{game}.json"
+              previous = Path("prev") / path.name
+              if not path.exists() and previous.exists():
+                  copyfile(previous, path)
+              if os.environ["GAME"] in ("all", game) or path.exists():
+                  check_size(game, path.stat().st_size)
+                  check_groups(game, json.loads(path.read_bytes())["leagues"])
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'schedule' || inputs.publish == true
+        with:
+          name: market-mirror
+          path: dist/poe[12].json
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.event_name == 'schedule' || inputs.publish == true
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: market-mirror
+          path: dist
+      - name: Publish a single root commit
+        env:
+          EXPECTED_OID: ${{ needs.build.outputs.oid }}
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'

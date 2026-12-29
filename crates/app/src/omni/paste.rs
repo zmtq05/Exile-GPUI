@@ -249,6 +249,39 @@ impl PasteState {
     pub fn pending_id(&self) -> Option<u64> {
         self.pending.back().map(|p| p.id)
     }
+
+    pub(crate) fn set_mode_ticket(&mut self, request: &PasteRequest, ticket: u64) {
+        let pending = self.pending.back_mut().expect("보낼 붙여넣기");
+        assert_eq!(pending.id, request.id);
+        pending.mode_ticket = Some(ticket);
+    }
+
+    pub(crate) fn wheel_ticket(&self, outcome: &PasteOutcome) -> Option<u64> {
+        let PasteOutcome::Done { id, .. } = outcome else {
+            return None;
+        };
+        self.pending
+            .back()
+            .filter(|pending| pending.id == *id)
+            .and_then(|pending| pending.mode_ticket)
+    }
+
+    pub(crate) fn start_wheel(
+        &mut self,
+        ticket: Option<u64>,
+        enter: impl FnOnce(u64) -> Option<u32>,
+    ) -> bool {
+        let Some(wheel) = self.wheel.as_mut().filter(|wheel| wheel.epoch.is_none()) else {
+            return false;
+        };
+        let Some(epoch) = ticket.and_then(enter) else {
+            self.wheel = None;
+            return false;
+        };
+        wheel.epoch = Some(epoch);
+        true
+    }
+
     pub fn clear(&mut self) {
         self.pending.clear();
         self.wheel = None;
@@ -368,6 +401,7 @@ impl PasteState {
         self.pending.push_back(Pending {
             id,
             view_generation: self.view_generation,
+            mode_ticket: None,
             snapshot,
             purchase: None,
         });

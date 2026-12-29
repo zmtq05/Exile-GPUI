@@ -11,9 +11,9 @@ description: "TLC for SlotBank, Session edits/imports, SlotState format, deletio
 | --- | --- |
 | `NoStaleImportApplied` | Only the current import request for the slot lifetime and reservation can apply. An older result could install the wrong build in a reused slot. |
 | `RemovalNeverDeletesRecreatedSlot` | Checks that a drained removal does not supersede a replacement snapshot in the queue. Serial completion makes the disk-order flag unreachable. |
-| `NoStaleSaveDoneAccepted` | The recorder's generation and epoch comparisons cancel out. `SlotSaveDoneUpdatesRetry` checks the actual dirty and retry changes. |
+| `NoStaleSaveDoneAccepted` | A stale write acknowledgement cannot change the slot's dirty or retry state or the accepted failure marker. `SlotSaveDoneUpdatesRetry` checks matching acknowledgements. |
 | `CleanSlotMatchesDiskOrInFlight` | After an accepted write failure in the current slot epoch, a clean slot's current contents must be on disk, queued, running, or covered by the current write's result awaiting delivery. The foreground resolves that last case when it handles the acknowledgement. |
-| `ShutdownDrainsAllFinalWrites` | At join with a resident slot, the last worker attempt must be the final generation: the shutdown snapshot, or the last queued write when an unchanged inactive slot is skipped. The remaining clauses mirror the join guards. A failed attempt can leave a snapshot unsaved. |
+| `ShutdownDrainsAllFinalWrites` | At join with a resident slot, the last worker attempt must be the final generation: the shutdown snapshot, or the last queued write when an unchanged inactive slot is skipped. The remaining clauses mirror the join guards. A failed JSON write gets one retry and can remain unsaved; only failed CSV append work is written to a recovery file. |
 | `PartialCsvResumesOnlyAtMatchingPrefix` | A retry uses a previously written byte offset only when the file still matches. Seeking past a mismatched prefix can skip bytes and corrupt a row. |
 | `NoCsvResurrection` | 실패한 CSV 요청 뒤에 덮어쓰기나 삭제가 끼면 이후의 행 추가에 실패한 요청을 합치지 않는다. |
 | `ExternalCsvRowPreserved` | 외부 추가로 기록된 행이 모델의 CSV 행 집합에 남는지 확인한다. |

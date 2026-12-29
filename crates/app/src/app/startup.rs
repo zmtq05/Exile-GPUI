@@ -14,7 +14,7 @@ pub use crate::startup_messages::PublicStartupError;
 pub(crate) use crate::startup_messages::{settings_save_error, state_recovery_notice};
 use crate::{
     dirs::AppDirs,
-    save_queue::{SaveQueue, SaveTracker},
+    save_queue::{SaveQueue, SaveTarget, SaveTracker},
     session::{NoticeLevel, Session, UiNotice},
     slots::SlotBank,
     startup_messages::{io_reason, settings_parse_error, settings_read_error},
@@ -78,8 +78,14 @@ pub(super) fn restore_startup_session(
     session.restore_slot_order(&app_state.value.slot_order);
     app_state.value.slot_order = session.slot_order().to_vec();
     let campaign_runs_file = home.join(exile_core::timer::runs_filename(session.game()));
-    let best = match std::fs::read_to_string(&campaign_runs_file) {
-        Ok(csv) => exile_core::timer::best_run(&csv, session.game()),
+    let best = match std::fs::read(&campaign_runs_file) {
+        Ok(bytes) => {
+            let csv = String::from_utf8_lossy(&bytes);
+            let best = exile_core::timer::best_run(&csv, session.game());
+            session.campaign_history_unreadable =
+                best.is_none() && matches!(csv, std::borrow::Cow::Owned(_));
+            best
+        }
         Err(error) => {
             if error.kind() != std::io::ErrorKind::NotFound {
                 log::warn!("캠페인 기록을 읽지 못했습니다: {:?}", error.kind());
@@ -89,7 +95,7 @@ pub(super) fn restore_startup_session(
         }
     };
     session.set_campaign_best(best);
-    if app_state.value.paused_guide_slot.take() == Some(session.active_slot())
+    if app_state.value.paused_guide_slot == Some(session.active_slot())
         && !session.active_state().character_name.is_empty()
     {
         session.pause_guide();
@@ -116,8 +122,12 @@ pub(super) fn enqueue_slots(
 ) {
     for removal in session.take_slot_removals() {
         let path = slot_path(home, removal.slot).expect("valid slot");
-        let generation = queue.remove(path.clone());
-        tracker.record(path, generation, removal.slot, removal.epoch);
+        let target = SaveTarget::Slot {
+            id: removal.slot,
+            epoch: removal.epoch,
+        };
+        let generation = queue.remove(target, path.clone());
+        tracker.record(path, generation, target);
     }
     let snapshots = if final_save {
         session.final_slot_saves()
@@ -126,8 +136,12 @@ pub(super) fn enqueue_slots(
     };
     for snapshot in snapshots {
         let path = slot_path(home, snapshot.slot).expect("valid slot");
-        let generation = queue.request(path.clone(), snapshot.bytes);
-        tracker.record(path, generation, snapshot.slot, snapshot.epoch);
+        let target = SaveTarget::Slot {
+            id: snapshot.slot,
+            epoch: snapshot.epoch,
+        };
+        let generation = queue.write(target, path.clone(), snapshot.bytes);
+        tracker.record(path, generation, target);
     }
 }
 

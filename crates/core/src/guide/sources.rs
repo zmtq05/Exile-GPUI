@@ -10,7 +10,7 @@ use std::{
 
 use sha2::{Digest, Sha256};
 
-use super::view::{act_files_in, act_number};
+use super::view::{act_file_entries, act_files_in, act_number};
 use super::{Guide, check, read_guide_files};
 use crate::datapack::DataPack;
 use crate::game::Game;
@@ -40,22 +40,55 @@ pub struct SourceDirs<'a> {
     pub pack_dir: &'a Path,
 }
 
-/// 설정 폴더 또는 팩과 사용자 사본의 막 파일을 번호 순으로 찾는다.
-pub fn resolve_all(dirs: &SourceDirs<'_>) -> Vec<ResolvedFile> {
-    let files = |dir: &Path, origin| {
-        act_files_in(dir).into_iter().map(move |(act, path)| {
-            let name = format!("act-{act}.toml");
-            (act, ResolvedFile { name, path, origin })
-        })
+#[derive(Debug, thiserror::Error)]
+#[error("가이드 폴더를 읽을 수 없습니다. {source}")]
+pub struct ResolveError {
+    pub dir: PathBuf,
+    #[source]
+    pub source: io::Error,
+}
+
+/// 설정 폴더 또는 팩과 사용자 사본의 막 파일을 번호 순으로 찾는다. 없는 폴더와 탐색 중 사라진 파일은 건너뛴다.
+pub fn resolve_all(dirs: &SourceDirs<'_>) -> Result<Vec<ResolvedFile>, ResolveError> {
+    let mut files = BTreeMap::new();
+    let mut scan = |dir: &Path, origin| {
+        let blocked = |source| ResolveError {
+            dir: dir.to_owned(),
+            source,
+        };
+        let entries = match fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(blocked(error)),
+        };
+        collect_act_files(&mut files, origin, act_file_entries(entries)).map_err(blocked)
     };
     if let Some(dir) = dirs.guide_dir {
-        return files(dir, Origin::GuideDir).map(|(_, file)| file).collect();
+        scan(dir, Origin::GuideDir)?;
+    } else {
+        scan(dirs.user_dir, Origin::UserCopy)?;
+        scan(&dirs.pack_dir.join("guide"), Origin::Pack)?;
     }
-    files(&dirs.pack_dir.join("guide"), Origin::Pack)
-        .chain(files(dirs.user_dir, Origin::UserCopy))
-        .collect::<BTreeMap<_, _>>()
-        .into_values()
-        .collect()
+    Ok(files.into_values().collect())
+}
+
+fn collect_act_files(
+    files: &mut BTreeMap<u8, ResolvedFile>,
+    origin: Origin,
+    entries: impl IntoIterator<Item = io::Result<(u8, PathBuf)>>,
+) -> io::Result<()> {
+    for entry in entries {
+        let (act, path) = match entry {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        let name = format!("act-{act}.toml");
+        files
+            .entry(act)
+            .or_insert(ResolvedFile { name, path, origin });
+    }
+    Ok(())
 }
 
 /// 파일이 있는 막의 번호를 오름차순으로 찾는다.
@@ -76,7 +109,17 @@ pub fn load_guide(
     dirs: &SourceDirs<'_>,
     pack: &DataPack,
 ) -> Result<(Guide, Vec<Diagnostic>), Vec<Diagnostic>> {
-    let files = resolve_all(dirs);
+    let files = resolve_all(dirs).map_err(|error| {
+        vec![Diagnostic {
+            message: error.to_string(),
+            file: error.dir,
+            line: 1,
+            column: 1,
+            severity: Severity::Error,
+            kind: DiagnosticKind::ReadBlocked,
+            suggestions: Vec::new(),
+        }]
+    })?;
     if files.is_empty() && pack.meta.game == Game::Poe1 {
         return Err(vec![Diagnostic {
             file: PathBuf::new(),
@@ -108,6 +151,10 @@ pub fn load_guide(
 
 /// 파일 바이트의 SHA-256 전체를 소문자 16진수로 반환한다.
 pub fn file_hash(path: &Path) -> io::Result<String> {
+    file_digest(path).map(|digest| hash_hex(&digest))
+}
+
+fn file_digest(path: &Path) -> io::Result<[u8; 32]> {
     let mut file = fs::File::open(path)?;
     let mut hash = Sha256::new();
     let mut buffer = [0; 8192];
@@ -118,7 +165,7 @@ pub fn file_hash(path: &Path) -> io::Result<String> {
         }
         hash.update(&buffer[..count]);
     }
-    Ok(hash_hex(&hash.finalize()))
+    Ok(hash.finalize().into())
 }
 
 fn hash_hex(bytes: &[u8]) -> String {
@@ -224,12 +271,43 @@ pub fn reset_act(
     copies_file: &Path,
     stamp: &str,
 ) -> Result<bool, String> {
+    reset_act_impl(act, user_dir, copies_file, stamp, None)
+}
+
+/// 알림을 만든 뒤 바뀐 사본은 그대로 둔다.
+pub fn reset_act_if_matches(
+    act: u8,
+    user_dir: &Path,
+    copies_file: &Path,
+    stamp: &str,
+    expected_hash: [u8; 32],
+) -> Result<bool, String> {
+    reset_act_impl(act, user_dir, copies_file, stamp, Some(expected_hash))
+}
+
+fn reset_act_impl(
+    act: u8,
+    user_dir: &Path,
+    copies_file: &Path,
+    stamp: &str,
+    expected_hash: Option<[u8; 32]>,
+) -> Result<bool, String> {
     use crate::state::store;
 
     let _lock = lock_copies(copies_file).map_err(|error| error.to_string())?;
     let name = format!("act-{act}.toml");
     let source = user_dir.join(&name);
-    let backup = if source.try_exists().map_err(|error| error.to_string())? {
+    let has_copy = if let Some(expected) = expected_hash {
+        let current = file_digest(&source)
+            .map_err(|_| format!("{act}막 가이드 사본을 확인할 수 없어 되돌리지 않았습니다"))?;
+        if current != expected {
+            return Err(format!("{act}막 가이드 사본이 바뀌어 되돌리지 않았습니다"));
+        }
+        true
+    } else {
+        source.try_exists().map_err(|error| error.to_string())?
+    };
+    let backup = if has_copy {
         let backup_dir = user_dir.join("backup");
         fs::create_dir_all(&backup_dir).map_err(|error| error.to_string())?;
         let backup = backup_dir.join(format!("{name}.{stamp}"));
@@ -284,6 +362,7 @@ pub fn reset_act(
 pub struct StaleCopy {
     pub act: u8,
     pub pack_hash: String,
+    pub user_hash: [u8; 32],
 }
 
 /// 사용자 수정 내용이 아니라 팩 원본의 변경만 막 번호 순서로 찾는다.
@@ -297,7 +376,15 @@ pub fn stale_copies(copies: &GuideCopies, user_dir: &Path, pack_dir: &Path) -> V
                 return None;
             }
             let pack_hash = file_hash(&pack_dir.join("guide").join(name)).ok()?;
-            (pack_hash != copy.base_hash).then_some(StaleCopy { act, pack_hash })
+            if pack_hash == copy.base_hash {
+                return None;
+            }
+            let user_hash = file_digest(&user_dir.join(name)).ok()?;
+            Some(StaleCopy {
+                act,
+                pack_hash,
+                user_hash,
+            })
         })
         .collect();
     stale.sort_unstable_by_key(|copy| copy.act);
@@ -317,4 +404,57 @@ pub fn keep_copy(act: u8, pack_dir: &Path, copies_file: &Path) -> Result<(), Str
     })
     .map_err(|error| error.to_string())?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scan_skips_only_entries_that_disappeared() {
+        let mut files = BTreeMap::new();
+        let entries = [
+            Ok((1, "act-1.toml".into())),
+            Err(io::ErrorKind::NotFound.into()),
+            Ok((3, "act-3.toml".into())),
+        ];
+        collect_act_files(&mut files, Origin::UserCopy, entries).unwrap();
+        assert_eq!(files.keys().copied().collect::<Vec<_>>(), [1, 3]);
+
+        let denied = io::ErrorKind::PermissionDenied;
+        let error =
+            collect_act_files(&mut files, Origin::UserCopy, [Err(denied.into())]).unwrap_err();
+        assert_eq!(error.kind(), denied);
+    }
+
+    #[test]
+    fn reset_refuses_a_copy_edited_after_the_notice() {
+        let root = tempfile::tempdir().unwrap();
+        let pack = root.path().join("pack");
+        let user = root.path().join("user");
+        let metadata = root.path().join("copies.json");
+        fs::create_dir_all(pack.join("guide")).unwrap();
+        let original = pack.join("guide/act-1.toml");
+        fs::write(&original, "old").unwrap();
+        copy_act(1, &user, &pack, &metadata, "1").unwrap();
+        let before = fs::read(&metadata).unwrap();
+        let copies = serde_json::from_slice(&before).unwrap();
+        fs::write(original, "new").unwrap();
+        let notice = stale_copies(&copies, &user, &pack).pop().unwrap();
+
+        let path = user.join("act-1.toml");
+        fs::write(&path, "fix").unwrap();
+        let result = reset_act_if_matches(notice.act, &user, &metadata, "01", notice.user_hash);
+        assert!(result.is_err(), "edited copy reset returned {result:?}");
+        assert_eq!(fs::read(&path).unwrap(), b"fix");
+        assert_eq!(fs::read(&metadata).unwrap(), before);
+        assert!(!user.join("backup").exists());
+
+        fs::rename(path, user.join("moved.toml")).unwrap();
+        assert!(
+            reset_act_if_matches(notice.act, &user, &metadata, "02", notice.user_hash).is_err()
+        );
+        assert_eq!(fs::read(metadata).unwrap(), before);
+        assert!(!user.join("backup").exists());
+    }
 }

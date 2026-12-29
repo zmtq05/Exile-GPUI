@@ -33,7 +33,7 @@ pub struct InstallCancellation(AtomicU8);
 
 impl InstallCancellation {
     pub fn request_cancel(&self) -> bool {
-        self.transition(CANCELLED)
+        self.transition_from_cancellable(CANCELLED)
     }
 
     pub fn is_cancelled(&self) -> bool {
@@ -44,15 +44,15 @@ impl InstallCancellation {
         self.0.load(Ordering::Relaxed) == COMMITTING
     }
 
-    fn begin_commit(&self) -> Result<(), InstallError> {
-        if self.transition(COMMITTING) {
+    fn begin_or_resume_commit(&self) -> Result<(), InstallError> {
+        if self.transition_from_cancellable(COMMITTING) || self.is_committing() {
             Ok(())
         } else {
             Err(InstallError::Cancelled)
         }
     }
 
-    fn transition(&self, next: u8) -> bool {
+    fn transition_from_cancellable(&self, next: u8) -> bool {
         self.0
             .compare_exchange(CANCELLABLE, next, Ordering::Relaxed, Ordering::Relaxed)
             .is_ok()
@@ -100,22 +100,29 @@ enum PackDirectory {
 }
 
 fn inspect_pack(path: &Path, game: Game) -> Result<PackDirectory, InstallError> {
+    inspect_directory(path, game, false)
+}
+
+fn inspect_directory(
+    path: &Path,
+    game: Game,
+    allow_unreadable_meta: bool,
+) -> Result<PackDirectory, InstallError> {
     if !directory_exists(path)? {
         return Ok(PackDirectory::Missing);
     }
     let file = path.join("meta.json");
     match fs::symlink_metadata(&file) {
-        Ok(m) if m.is_file() && !is_link_or_reparse(&m) => {
-            match Meta::load(path, game).map_err(install_error) {
-                Ok(meta) => {
-                    return Ok(PatchVersion::parse(&meta.patch)
-                        .map(PackDirectory::Identified)
-                        .unwrap_or(PackDirectory::Damaged));
-                }
-                Err(InstallError::InvalidPack) => {}
-                Err(error) => return Err(error),
+        Ok(m) if m.is_file() && !is_link_or_reparse(&m) => match Meta::load(path, game) {
+            Ok(meta) => {
+                return Ok(PatchVersion::parse(&meta.patch)
+                    .map(PackDirectory::Identified)
+                    .unwrap_or(PackDirectory::Damaged));
             }
-        }
+            Err(error) if error.is_damaged() || (allow_unreadable_meta && error.read_blocked()) => {
+            }
+            Err(error) => return Err(install_error(error)),
+        },
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             if fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_none()) {
                 return Ok(PackDirectory::Empty);
@@ -193,28 +200,55 @@ pub fn extract_and_install(
     pack: &Pack,
     cancel: &InstallCancellation,
 ) -> Result<(), InstallError> {
-    let root = datapack_dir_name(pack.game);
     let staging = update_workspace(home).map_err(|_| InstallError::Replace)?;
-    let staged = staging.path().join(root);
-    let files = extract(zip_path, &staged, root, cancel)?;
-
-    if !files
-        .get("meta.json")
-        .is_some_and(|hash| hash.eq_ignore_ascii_case(&pack.meta_sha256))
-    {
+    let staged = staging.path().join(datapack_dir_name(pack.game));
+    let meta = extract_verified(zip_path, &staged, pack.game, &pack.meta_sha256, cancel)?;
+    if meta.format_version != pack.format_version || meta.patch != pack.patch {
         return Err(InstallError::Integrity);
     }
-    let loaded = load_for_install(&staged, pack.game)?;
-    if loaded.meta.game != pack.game
-        || loaded.meta.format_version != pack.format_version
-        || loaded.meta.patch != pack.patch
-    {
-        return Err(InstallError::Integrity);
-    }
-    verify_files(&loaded.meta, &files, cancel)?;
-    replace_live(home, pack.game, &staged, Some(cancel))?;
+    replace_live(home, pack.game, &staged, cancel)?;
     let _ = discard_backup(home, pack.game);
     Ok(())
+}
+
+/// 배포 전 설치와 같은 검사를 거치되, 기존 팩이나 백업은 건드리지 않는다.
+pub fn validate_archive(
+    zip_path: &Path,
+    meta: &Meta,
+    meta_sha256: &str,
+) -> Result<(), InstallError> {
+    let staging = tempfile::tempdir().map_err(|_| InstallError::Write)?;
+    let staged = staging.path().join(datapack_dir_name(meta.game));
+    let loaded = extract_verified(
+        zip_path,
+        &staged,
+        meta.game,
+        meta_sha256,
+        &InstallCancellation::default(),
+    )?;
+    if loaded != *meta {
+        return Err(InstallError::Integrity);
+    }
+    Ok(())
+}
+
+fn extract_verified(
+    zip_path: &Path,
+    staged: &Path,
+    game: Game,
+    meta_sha256: &str,
+    cancel: &InstallCancellation,
+) -> Result<Meta, InstallError> {
+    let files = extract(zip_path, staged, datapack_dir_name(game), cancel)?;
+    if !files
+        .get("meta.json")
+        .is_some_and(|hash| hash.eq_ignore_ascii_case(meta_sha256))
+    {
+        return Err(InstallError::Integrity);
+    }
+    let loaded = load_for_install(staged, game)?;
+    verify_files(&loaded.meta, &files, cancel)?;
+    Ok(loaded.meta)
 }
 
 /// 같은 패치의 재배포는 허용하고, 더 오래된 예약 팩으로 되돌아가는 것만 막는다.
@@ -232,7 +266,7 @@ pub fn newer_pack_installed(
     }
     // 더 새 백업이 있을 때만 실제 표까지 읽어 어느 팩으로 시작할지 판단한다.
     let backup = live.with_extension("prev");
-    if let PackDirectory::Identified(previous) = inspect_pack(&backup, game)?
+    if let PackDirectory::Identified(previous) = inspect_directory(&backup, game, true)?
         && previous > next
         && !pack_is_loadable(&live, game)?
     {
@@ -353,11 +387,12 @@ impl<'a> StagedPack<'a> {
     }
 
     /// 시작 단계에서 다시 읽을 때까지 백업을 남긴다.
-    pub fn activate(&self) -> Result<bool, InstallError> {
+    pub fn activate(&self, cancel: &InstallCancellation) -> Result<bool, InstallError> {
+        check_cancel(cancel)?;
         let Some(pack) = self.load()? else {
             return Ok(false);
         };
-        replace_live(self.home, self.game, &pack.dir, None)?;
+        replace_live(self.home, self.game, &pack.dir, cancel)?;
         Ok(true)
     }
 
@@ -421,49 +456,62 @@ fn interrupted_staging(path: &Path, game: Game) -> io::Result<bool> {
 }
 
 /// 백업이 없거나 손상됐을 때만 새 팩을 받는다. 경로 충돌과 읽기 오류는 먼저 해결해야 한다.
-pub fn restore_loadable_backup(home: &Path, game: Game) -> Result<bool, InstallError> {
+pub fn restore_loadable_backup(
+    home: &Path,
+    game: Game,
+    cancel: &InstallCancellation,
+) -> Result<bool, InstallError> {
+    check_cancel(cancel)?;
     let live = home.join(datapack_dir_name(game));
     let previous = live.with_extension("prev");
     pack_directory_exists(&live, game)?;
     if !pack_directory_exists(&previous, game)? || !pack_is_loadable(&previous, game)? {
         return Ok(false);
     }
-    replace_live(home, game, &previous, None)?;
+    replace_live(home, game, &previous, cancel)?;
     Ok(true)
+}
+
+fn should_promote_live_to_previous(
+    live: &Path,
+    previous: &Path,
+    staged: &Path,
+    game: Game,
+) -> Result<bool, InstallError> {
+    Ok(staged != previous
+        && load_for_install(previous, game).is_err()
+        && pack_is_loadable(live, game)?)
 }
 
 fn replace_live(
     home: &Path,
     game: Game,
     staged: &Path,
-    cancel: Option<&InstallCancellation>,
+    cancel: &InstallCancellation,
 ) -> Result<(), InstallError> {
     let live = &home.join(datapack_dir_name(game));
     let previous = live.with_extension("prev");
-    let had_live = pack_directory_exists(live, game);
-    let had_previous = pack_directory_exists(&previous, game);
-    if let Some(cancel) = cancel {
-        check_cancel(cancel)?;
-    }
-    let (had_live, had_previous) = (had_live?, had_previous?);
-    // 기존 백업은 복원할 원본일 수도 있으므로 교체가 끝날 때까지 건드리지 않는다.
-    let scratch = (had_live && had_previous)
+    check_cancel(cancel)?;
+    let had_live = pack_directory_exists(live, game)?;
+    let had_previous = inspect_directory(&previous, game, true)? != PackDirectory::Missing;
+    let both_exist = had_live && had_previous;
+    let promote = both_exist && should_promote_live_to_previous(live, &previous, staged, game)?;
+    let scratch = both_exist
         .then(|| tempfile::tempdir_in(home))
         .transpose()
         .map_err(|_| InstallError::Replace)?;
-    let displaced = scratch
-        .as_ref()
-        .map_or(previous, |dir| dir.path().join("replaced"));
-    if let Some(cancel) = cancel {
-        cancel.begin_commit()?;
+    let temporary = scratch.as_ref().map(|dir| dir.path().join("replaced"));
+    let displaced = temporary.as_ref().filter(|_| !promote).unwrap_or(&previous);
+    cancel.begin_or_resume_commit()?;
+    if promote && let Some(path) = &temporary {
+        fs::rename(&previous, path).map_err(|_| InstallError::Replace)?;
     }
-    if had_live {
-        fs::rename(live, &displaced).map_err(|_| InstallError::Replace)?;
-    }
-    if fs::rename(staged, live).is_err() {
-        if had_live
-            && fs::rename(&displaced, live).is_err()
-            && let Some(scratch) = scratch
+    let moved_live = had_live && fs::rename(live, displaced).is_ok();
+    if (had_live && !moved_live) || fs::rename(staged, live).is_err() {
+        let live_restored = !moved_live || fs::rename(displaced, live).is_ok();
+        if let Some(scratch) = scratch
+            && (!live_restored
+                || (promote && fs::rename(scratch.path().join("replaced"), &previous).is_err()))
         {
             let _ = scratch.keep();
         }
@@ -507,6 +555,9 @@ fn extract(
     cancel: &InstallCancellation,
 ) -> Result<HashMap<String, String>, InstallError> {
     let zip = File::open(zip_path).map_err(|_| InstallError::Open)?;
+    if zip.metadata().map_err(|_| InstallError::Open)?.len() > MAX_EXTRACTED_BYTES {
+        return Err(InstallError::Limit);
+    }
     let mut archive = ZipArchive::new(zip).map_err(|_| InstallError::Archive)?;
     if archive.has_duplicate_names() {
         return Err(InstallError::Entry);
@@ -710,12 +761,15 @@ mod tests {
     fn cancellation_and_commit_are_mutually_exclusive() {
         let cancelled = InstallCancellation::default();
         assert!(cancelled.request_cancel());
-        assert_eq!(cancelled.begin_commit(), Err(InstallError::Cancelled));
+        assert_eq!(
+            cancelled.begin_or_resume_commit(),
+            Err(InstallError::Cancelled)
+        );
         assert!(cancelled.is_cancelled());
         assert!(!cancelled.is_committing());
 
         let committing = InstallCancellation::default();
-        committing.begin_commit().unwrap();
+        committing.begin_or_resume_commit().unwrap();
         assert!(!committing.request_cancel());
         assert!(!committing.is_cancelled());
         assert!(committing.is_committing());
@@ -742,12 +796,52 @@ mod tests {
             fs::create_dir(&staged).unwrap();
 
             assert_eq!(
-                replace_live(home.path(), GAME, &staged, Some(&cancel)),
+                replace_live(home.path(), GAME, &staged, &cancel),
                 Err(expected)
             );
             assert!(!cancel.is_committing());
             assert_eq!(fs::read(live.join("old-file")).unwrap(), b"live pack");
             assert_eq!(fs::read(&previous).unwrap(), b"invalid backup");
+        }
+    }
+
+    #[test]
+    fn staged_swap_keeps_healthy_live_when_backup_cannot_load() {
+        for damage in ["missing", "empty", "metadata", "table", "healthy"] {
+            let home = tempfile::tempdir().unwrap();
+            let home = home.path();
+            let (zip, pack) = fixture_zip(home, None, false);
+            let install = |dir| {
+                extract_and_install(dir, &zip, &pack, &InstallCancellation::default()).unwrap()
+            };
+            install(home);
+            let live = home.join(ROOT);
+            let previous = live.with_extension("prev");
+            if damage != "missing" {
+                if damage != "empty" {
+                    extract(&zip, &previous, ROOT, &InstallCancellation::default()).unwrap();
+                }
+                match damage {
+                    "empty" => fs::create_dir(&previous).unwrap(),
+                    "metadata" => fs::write(previous.join("meta.json"), [0xff]).unwrap(),
+                    "table" => fs::write(previous.join("game/names.json"), b"{").unwrap(),
+                    _ => fs::write(previous.join("marker"), b"backup").unwrap(),
+                }
+            }
+            fs::write(live.join("marker"), b"live").unwrap();
+            let staged = StagedPack::prepare(home, GAME).unwrap();
+            install(staged.checked_root().unwrap());
+            assert!(staged.activate(&InstallCancellation::default()).unwrap());
+            assert!(DataPack::load(&previous, GAME).is_ok(), "{damage}");
+            assert_eq!(
+                fs::read(previous.join("marker")).unwrap(),
+                if damage == "healthy" {
+                    &b"backup"[..]
+                } else {
+                    b"live"
+                },
+                "{damage}"
+            );
         }
     }
 
@@ -792,7 +886,7 @@ mod tests {
         fs::create_dir(&previous).unwrap();
         fs::write(previous.join("keep.txt"), b"keep").unwrap();
         assert_eq!(
-            restore_loadable_backup(home.path(), GAME),
+            restore_loadable_backup(home.path(), GAME, &InstallCancellation::default()),
             Err(InstallError::Replace)
         );
         assert!(!live.exists());
@@ -929,7 +1023,9 @@ mod tests {
         }
         fs::write(live.join("meta.json"), b"damaged").unwrap();
 
-        assert!(restore_loadable_backup(home.path(), GAME).unwrap());
+        assert!(
+            restore_loadable_backup(home.path(), GAME, &InstallCancellation::default()).unwrap()
+        );
         assert_eq!(DataPack::load(&live, GAME).unwrap().meta.patch, pack.patch);
     }
 
@@ -940,7 +1036,9 @@ mod tests {
         let previous = live.with_extension("prev");
         fs::create_dir(&previous).unwrap();
         fs::copy(fixture("meta.json"), previous.join("meta.json")).unwrap();
-        assert!(!restore_loadable_backup(home.path(), GAME).unwrap());
+        assert!(
+            !restore_loadable_backup(home.path(), GAME, &InstallCancellation::default()).unwrap()
+        );
         assert!(previous.join("meta.json").is_file());
         assert!(!live.exists());
     }
@@ -953,7 +1051,9 @@ mod tests {
         let live = home.path().join(ROOT);
         let previous = live.with_extension("prev");
         fs::rename(&live, &previous).unwrap();
-        assert!(restore_loadable_backup(home.path(), GAME).unwrap());
+        assert!(
+            restore_loadable_backup(home.path(), GAME, &InstallCancellation::default()).unwrap()
+        );
         assert_eq!(DataPack::load(&live, GAME).unwrap().meta.patch, pack.patch);
         assert!(!previous.exists());
 
@@ -1020,7 +1120,7 @@ mod tests {
             let missing = home.path().join("missing");
             let cancel = InstallCancellation::default();
             assert_eq!(
-                replace_live(home.path(), GAME, &missing, Some(&cancel)),
+                replace_live(home.path(), GAME, &missing, &cancel),
                 Err(InstallError::Replace)
             );
             assert!(cancel.is_committing());

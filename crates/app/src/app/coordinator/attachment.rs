@@ -159,6 +159,21 @@ fn hook_restart_allowed(restarts: &[Instant], now: Instant) -> bool {
         < HOOK_RESTART_LIMIT
 }
 
+#[cfg(all(test, windows))]
+#[test]
+fn detach_hides_panels_and_cancels_overlays_before_worker_join() {
+    use futures::FutureExt as _;
+    let mut app = gpui::TestAppContext::single();
+    let mut c = super::user_window_tests::coordinator(&mut app);
+    c.attached = Some(super::user_window_tests::attached());
+    c.shown.guide = true;
+    c.overlays.cheatsheet.queue();
+    assert!(c.detach_game(&mut app.to_async()).now_or_never().is_none());
+    assert_eq!(c.shown, PanelVisibility::default());
+    assert!(!c.overlays.cheatsheet.is_queued());
+    app.run_until_parked();
+}
+
 impl Attached {
     pub(in crate::app) async fn stop_after_closing_map_info(
         current: Option<Self>,
@@ -429,25 +444,6 @@ impl Coordinator {
         self.health.reset_detached(&mut self.windows.notices);
         let cutoff = LogCutoff::now();
         let was_paused = self.log_paused(cx);
-        cutoff
-            .stop(
-                cx,
-                Some(current),
-                self.overlays.map_info.take().map(|(popup, _)| popup),
-                &self.model,
-                &mut self.inbox,
-                self.settings
-                    .map_tracker
-                    .enabled
-                    .then_some(&mut self.map.tracker),
-            )
-            .await;
-        if was_paused != self.log_paused(cx) {
-            self.sync_log_pause(cx).await;
-        }
-        self.flush_map_tracker(cx);
-        cx.update(|cx| self.map.publish(cx, self.settings.map_tracker.enabled));
-        self.close_map_tracker(cx);
         self.overlays.cancel_all_queued();
         self.windows.hide();
         self.app_state.tray_calibration = false;
@@ -474,6 +470,24 @@ impl Coordinator {
         self.overlays.close_transient(cx, None);
         self.lab.disconnect();
         self.foreground_epoch.foreground(false);
+        cutoff
+            .stop(
+                cx,
+                Some(current),
+                None,
+                &self.model,
+                &mut self.inbox,
+                self.settings
+                    .map_tracker
+                    .enabled
+                    .then_some(&mut self.map.tracker),
+            )
+            .await;
+        if was_paused != self.log_paused(cx) {
+            self.sync_log_pause(cx).await;
+        }
+        self.flush_map_tracker(cx);
+        cx.update(|cx| self.map.publish(cx, self.settings.map_tracker.enabled));
         self.model.update(cx, |model, cx| {
             self.slots.borrow_mut().close(&mut model.session);
             model.debug.game_foreground = false;
@@ -487,20 +501,17 @@ impl Coordinator {
     }
 
     pub(super) fn allow_game_switch(&self, cx: &mut AsyncApp) -> bool {
-        if self.model.read_with(cx, |m, _| m.session.slots_unsettled())
-            || !self.allow_external_restart(cx)
-            || self
-                .qol
-                .model
-                .read_with(cx, |m, _| m.quick_draft_id().is_some())
-        {
-            return false;
-        }
-        let window = self.settings_door.open.as_ref().map(|(_, s)| s.handle());
-        window.is_none_or(|w| {
-            w.read_with(cx, |view, cx| !view.has_retained_input(cx))
-                .unwrap_or(false)
-        })
+        use crate::ui::settings_window::{ExitKind, SettingsWindow, Unsettled};
+        let exit = ExitKind::GameSwitch;
+        !(exit.blocks(Unsettled::Slots)
+            && self.model.read_with(cx, |m, _| m.session.slots_unsettled()))
+            && SettingsWindow::allow_restart(
+                exit,
+                &self.settings_store,
+                self.settings_door.open.as_ref().map(|(_, s)| s.handle()),
+                cx,
+            )
+            && !self.qol.model.read_with(cx, |m, _| m.blocks_exit(exit))
     }
 
     pub(super) fn restart_for_game_switch(&mut self, cx: &mut AsyncApp) -> bool {

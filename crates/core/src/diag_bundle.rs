@@ -35,7 +35,7 @@ pub fn redact_text(text: &str, ctx: &RedactionContext) -> String {
             r#"(?i)\b(?:access_?token|api_?key|token)["']?\s*[:=]\s*(?:"(?:\\.|[^"\\\r\n])*"?|'(?:\\.|[^'\\\r\n])*'?|[^\s&;,"']+)"#,
             "<REDACTED_TOKEN>",
         ),
-        (r#"(?i)pobb\.in/u/[^\s/?"'#]+"#, "pobb.in/u/<USER>"),
+        (r#"(?i)pobb\.in/u/[^\s"']+"#, "pobb.in/u/<USER>"),
     ] {
         let re = Regex::new(pattern).unwrap();
         result = re.replace_all(&result, replacement).into_owned();
@@ -221,7 +221,7 @@ next line"#;
                 "poesessid=xyz; AUTHORIZATION: bearer abc\nAuthorization: xyz\napi_key: xyz&accessToken=xyz token=xyz https://pobb.in/u/abc/build",
                 &Default::default()
             ),
-            "POESESSID=<REDACTED>; Authorization: <REDACTED>\nAuthorization: <REDACTED>\n<REDACTED_TOKEN>&<REDACTED_TOKEN> <REDACTED_TOKEN> https://pobb.in/u/<USER>/build"
+            "POESESSID=<REDACTED>; Authorization: <REDACTED>\nAuthorization: <REDACTED>\n<REDACTED_TOKEN>&<REDACTED_TOKEN> <REDACTED_TOKEN> https://pobb.in/u/<USER>"
         );
     }
 
@@ -237,6 +237,16 @@ next line"#;
         }
         assert_eq!(tail_lines("", 2), "");
         assert_eq!(tail_lines("a\n\n", 1), "\n");
+    }
+
+    #[test]
+    fn redacts_entire_pobb_user_build_urls() {
+        let text =
+            r#""https://POBB.IN/U/name%23tag/build-id?view=private#tree" pobb.in/u/user/id next"#;
+        assert_eq!(
+            redact_text(text, &Default::default()),
+            r#""https://pobb.in/u/<USER>" pobb.in/u/<USER> next"#
+        );
     }
 
     #[test]

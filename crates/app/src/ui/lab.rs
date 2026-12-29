@@ -34,6 +34,8 @@ const HOLD_BAR: f32 = 3.;
 #[derive(Clone, Copy)]
 pub(crate) enum Action {
     OpenPoelab,
+    ConfirmImage(u64),
+    DiscardImage(u64),
     Place(usize),
 }
 
@@ -48,6 +50,7 @@ struct Marker {
 
 pub(crate) struct Snapshot {
     image: Option<Arc<RenderImage>>,
+    pending_token: Option<u64>,
     availability: Availability,
     markers: Vec<Marker>,
     labels: Vec<(usize, String)>,
@@ -55,6 +58,13 @@ pub(crate) struct Snapshot {
 }
 
 impl Snapshot {
+    pub(crate) fn pending(image: Arc<RenderImage>, token: u64) -> Self {
+        Self {
+            pending_token: Some(token),
+            ..Self::new(Some(image), None, None, None, 0)
+        }
+    }
+
     fn poelab_label(&self) -> &'static str {
         match self.availability {
             Availability::Missing => "Poelab 열기 (오늘 배치도 필요)",
@@ -112,6 +122,7 @@ impl Snapshot {
         }
         Self {
             image,
+            pending_token: None,
             availability,
             markers,
             labels,
@@ -150,6 +161,73 @@ impl Render for LabView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = &cx.global::<Theme>().for_overlay(OverlayKind::Lab);
         let dpi = window.scale_factor();
+        let layout = div()
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .text_size(theme.px(theme::FONT_SIZE, dpi))
+            .text_color(theme.colors.text);
+        if let Some(token) = self.snapshot.pending_token {
+            const WARNING: &str = "그림만 저장하면 기존 위치 추적 자료가 삭제됩니다.";
+            let span = WARNING.chars().count() as f32 * theme::TEXT_SUB;
+            let max_font = (self.physical_width as f32 * theme::FONT_SIZE / span) as u8;
+            let theme = &Theme {
+                font_size: theme.font_size.min(max_font.max(1)),
+                ..theme.clone()
+            };
+            let button = |id: &'static str, label: &'static str, kind, action| {
+                widgets::button(label, kind, theme, dpi)
+                    .debug_selector(move || id.into())
+                    .pressable(
+                        (id, token),
+                        true,
+                        cx.listener(move |view, _, window, _| {
+                            (view.on_action)(window.window_handle().window_id(), action);
+                        }),
+                    )
+                    .role(gpui::Role::Button)
+                    .aria_label(label)
+            };
+            return layout
+                .flex()
+                .flex_col()
+                .bg(theme.background())
+                .gap(theme.px(4., dpi))
+                .pb(theme.px(4., dpi))
+                .children(self.snapshot.image.iter().map(|image| {
+                    img(Arc::clone(image))
+                        .debug_selector(|| "lab-preview".into())
+                        .opacity(theme.background().a)
+                        .w_full()
+                        .min_h_0()
+                        .flex_1()
+                        .object_fit(ObjectFit::Contain)
+                }))
+                .child(
+                    div()
+                        .text_center()
+                        .text_size(theme.px(theme::TEXT_SUB, dpi))
+                        .child(WARNING),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .justify_center()
+                        .gap(theme.px(6., dpi))
+                        .child(button(
+                            "lab-confirm-image",
+                            "그림만 저장",
+                            widgets::ButtonKind::Primary,
+                            Action::ConfirmImage(token),
+                        ))
+                        .child(button(
+                            "lab-discard-image",
+                            crate::copy::action::CANCEL,
+                            widgets::ButtonKind::Quiet,
+                            Action::DiscardImage(token),
+                        )),
+                );
+        }
         let scale = self.physical_width as f32 / lab::LAYOUT_WIDTH / dpi;
         let (icon_color, mark, status) = match self.snapshot.availability {
             Availability::Missing => (
@@ -180,12 +258,7 @@ impl Render for LabView {
             window.request_animation_frame();
         }
         let icon = theme::px(ICON_SIZE as f32, dpi);
-        div()
-            .relative()
-            .size_full()
-            .overflow_hidden()
-            .text_size(theme.px(theme::FONT_SIZE, dpi))
-            .text_color(theme.colors.text)
+        layout
             .children(self.snapshot.image.iter().map(|image| {
                 img(Arc::clone(image))
                     .size_full()
@@ -595,6 +668,41 @@ mod tests {
     }
 
     type Placed = Rc<RefCell<Vec<Action>>>;
+
+    #[gpui::test]
+    fn pending_image_buttons_apply_to_the_previewed_import(app: &mut TestAppContext) {
+        theme::install_test_theme(app, theme::FONT_FAMILY, 48);
+        let image = Arc::new(RenderImage::new([image::Frame::new(
+            image::RgbaImage::new(1, 1),
+        )]));
+        let snapshot = Snapshot::pending(image, 37);
+        assert!(snapshot.markers.is_empty());
+        let actions = Placed::default();
+        let received = Rc::clone(&actions);
+        let (_, mut cx) = app.add_window_view(|_, _| LabView {
+            snapshot,
+            physical_width: 470,
+            hovered: None,
+            pressed: None,
+            on_action: Rc::new(move |_, action| received.borrow_mut().push(action)),
+        });
+        let size = gpui::size(px(470.), px(222.));
+        cx.simulate_resize(size);
+        cx.run_until_parked_with_frame();
+        assert!(cx.debug_bounds("lab-poelab").is_none());
+        let preview = cx.debug_bounds("lab-preview").unwrap();
+        assert!(preview.size.height >= size.height / 2.);
+        for id in ["lab-confirm-image", "lab-discard-image"] {
+            let button = cx.debug_bounds(id).expect(id);
+            assert!(button.top() >= preview.bottom() && button.bottom() <= size.height);
+            assert!(button.left() >= px(0.) && button.right() <= size.width);
+            cx.simulate_click(button.center(), Modifiers::default());
+        }
+        assert!(matches!(
+            actions.borrow().as_slice(),
+            [Action::ConfirmImage(37), Action::DiscardImage(37)]
+        ));
+    }
 
     fn show_lab(app: &mut TestAppContext) -> (VisualTestContext, Placed) {
         theme::install_test_theme(app, theme::FONT_FAMILY, 14);

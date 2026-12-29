@@ -17,7 +17,7 @@ use super::{
     diagram::Diagram,
     selected_tree, step_tree_opacity, step_tree_scale,
     view::{TreeHeaderView, TreeView, header_warnings},
-    window::{Drag, TreeWindow, overview_rect, rect_centering_start},
+    window::{Drag, TreeWindow, overview_rect, rect_centering_start, restored_rect},
 };
 use crate::overlay::{
     tree_anchor_screen, tree_header_height, tree_header_rect, tree_physical_scale,
@@ -30,7 +30,7 @@ use crate::{
 
 fn spec(nodes: &[u32]) -> TreeSpec {
     TreeSpec {
-        title: String::new(),
+        title: Default::default(),
         tree_version: "3_29".into(),
         nodes: nodes.iter().copied().collect(),
         mastery_effects: Default::default(),
@@ -108,7 +108,7 @@ pub(super) fn session_for(case: &str) -> Session {
                 let mut stage = spec(&[1]);
                 stage.title = "Stage".into();
                 if case == "header-warnings" {
-                    stage.title = "아주 긴 합성 트리 단계 이름 ".repeat(8);
+                    stage.title = "아주 긴 합성 트리 단계 이름 ".repeat(8).into();
                     stage.tree_version = "3_28".into();
                     stage.nodes.insert(99);
                 }
@@ -316,6 +316,69 @@ impl Input {
             },
         }
     }
+}
+
+#[test]
+fn tree_restores_a_connected_secondary_monitor_position() {
+    let client = Input::default().target().client;
+    let secondary = PhysicalRect { x: -800, ..client };
+    let saved = PhysicalRect {
+        x: -700,
+        y: 50,
+        width: 400,
+        height: 300,
+    };
+    assert_eq!(
+        restored_rect(client, Some(saved), (400, 300), |_| Some(secondary)),
+        saved
+    );
+}
+
+#[test]
+fn tree_recenters_when_the_secondary_monitor_disappears() {
+    let client = Input::default().target().client;
+    for x in [-700, 799] {
+        let saved = PhysicalRect {
+            x,
+            y: 50,
+            width: 400,
+            height: 300,
+        };
+        assert_eq!(
+            restored_rect(client, Some(saved), (400, 300), |_| Some(client)),
+            PhysicalRect {
+                x: 200,
+                y: 150,
+                ..saved
+            }
+        );
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn tree_checks_the_current_size_against_the_windows_work_area() {
+    let input = Input::default();
+    let mut target = input.target();
+    let (area, _) = exile_platform::window::settings_work_area(None).unwrap();
+    target.client = area;
+    let saved = PhysicalRect {
+        x: area.x,
+        y: area.y,
+        width: 100,
+        height: 100,
+    };
+    target.saved = Some(saved);
+    assert_eq!(target.restored_rect((100, 100)), saved);
+    target.saved = Some(PhysicalRect {
+        x: -1_000_000,
+        width: 1_000_200,
+        ..saved
+    });
+    assert_eq!(
+        target.restored_rect((100, 100)),
+        tree_rect_for_size(area, None, (100, 100))
+    );
 }
 
 impl TreeInput for Input {

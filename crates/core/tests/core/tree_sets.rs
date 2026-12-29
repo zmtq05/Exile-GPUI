@@ -59,7 +59,7 @@ fn data() -> &'static TreeData {
 
 fn spec(nodes: impl IntoIterator<Item = u32>) -> TreeSpec {
     TreeSpec {
-        title: String::new(),
+        title: Default::default(),
         tree_version: "3_29".into(),
         nodes: nodes.into_iter().collect(),
         mastery_effects: BTreeMap::new(),

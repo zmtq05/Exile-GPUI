@@ -1,6 +1,6 @@
 use std::fs;
 
-use exile_app::save_queue::SaveQueue;
+use exile_app::save_queue::{SaveQueue, SaveTarget};
 
 #[test]
 fn writes_file() {
@@ -8,7 +8,10 @@ fn writes_file() {
     let path = dir.path().join("slot.json");
     let (tx, rx) = async_channel::unbounded();
     let queue = SaveQueue::start(tx);
-    assert_eq!(queue.request(path.clone(), b"snapshot".to_vec()), 1);
+    assert_eq!(
+        queue.write(SaveTarget::AppState, path.clone(), b"snapshot".to_vec()),
+        1
+    );
     let done = rx.recv_blocking().unwrap();
     assert_eq!(done.path, path);
     assert_eq!(done.generation, 1);
@@ -25,7 +28,11 @@ fn latest_snapshot_wins() {
     let queue = SaveQueue::start(tx);
     for generation in 1..=50 {
         assert_eq!(
-            queue.request(path.clone(), vec![generation as u8; generation as usize]),
+            queue.write(
+                SaveTarget::AppState,
+                path.clone(),
+                vec![generation as u8; generation as usize]
+            ),
             generation
         );
     }
@@ -49,9 +56,18 @@ fn shutdown_flushes() {
     let b = dir.path().join("b.json");
     let (tx, rx) = async_channel::unbounded();
     let queue = SaveQueue::start(tx);
-    assert_eq!(queue.request(a.clone(), b"old".to_vec()), 1);
-    assert_eq!(queue.request(b.clone(), b"other".to_vec()), 1);
-    assert_eq!(queue.request(a.clone(), b"last".to_vec()), 2);
+    assert_eq!(
+        queue.write(SaveTarget::AppState, a.clone(), b"old".to_vec()),
+        1
+    );
+    assert_eq!(
+        queue.write(SaveTarget::AppState, b.clone(), b"other".to_vec()),
+        1
+    );
+    assert_eq!(
+        queue.write(SaveTarget::AppState, a.clone(), b"last".to_vec()),
+        2
+    );
     queue.shutdown();
     assert_eq!(fs::read(a).unwrap(), b"last");
     assert_eq!(fs::read(b).unwrap(), b"other");
@@ -66,12 +82,12 @@ fn failure_is_reported_and_worker_continues() {
     let (tx, rx) = async_channel::unbounded();
     let queue = SaveQueue::start(tx);
     let bad_path = blocked.join("slot.json");
-    queue.request(bad_path.clone(), vec![1]);
+    queue.write(SaveTarget::AppState, bad_path.clone(), vec![1]);
     let done = rx.recv_blocking().unwrap();
     assert_eq!(done.path, bad_path);
     assert_eq!(done.result, Err("파일 저장 실패".into()));
     let path = dir.path().join("good.json");
-    queue.request(path.clone(), vec![2]);
+    queue.write(SaveTarget::AppState, path.clone(), vec![2]);
     queue.shutdown();
     assert_eq!(fs::read(path).unwrap(), vec![2]);
 }
@@ -83,7 +99,7 @@ fn dropped_completion_receiver_does_not_prevent_flush() {
     let (tx, rx) = async_channel::unbounded();
     drop(rx);
     let queue = SaveQueue::start(tx);
-    queue.request(path.clone(), vec![3]);
+    queue.write(SaveTarget::AppState, path.clone(), vec![3]);
     queue.shutdown();
     assert_eq!(fs::read(path).unwrap(), vec![3]);
 }
@@ -94,13 +110,16 @@ fn delete_after_completed_write_removes_slot() {
     let path = dir.path().join("slot.json");
     let (tx, rx) = async_channel::unbounded();
     let queue = SaveQueue::start(tx);
-    assert_eq!(queue.request(path.clone(), b"old".to_vec()), 1);
+    assert_eq!(
+        queue.write(SaveTarget::AppState, path.clone(), b"old".to_vec()),
+        1
+    );
     let first = rx.recv_blocking().unwrap();
     assert_eq!(first.path, path);
     assert_eq!(first.generation, 1);
     assert_eq!(first.result, Ok(()));
     assert_eq!(fs::read(&path).unwrap(), b"old");
-    let removed = queue.remove(path.clone());
+    let removed = queue.remove(SaveTarget::AppState, path.clone());
     queue.shutdown();
     assert!(!path.exists());
     let completions: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
@@ -115,14 +134,20 @@ fn delete_then_recreate_keeps_latest_write() {
     let path = dir.path().join("slot.json");
     let (tx, rx) = async_channel::unbounded();
     let queue = SaveQueue::start(tx);
-    assert_eq!(queue.request(path.clone(), b"old".to_vec()), 1);
+    assert_eq!(
+        queue.write(SaveTarget::AppState, path.clone(), b"old".to_vec()),
+        1
+    );
     let first = rx.recv_blocking().unwrap();
     assert_eq!(first.path, path);
     assert_eq!(first.generation, 1);
     assert_eq!(first.result, Ok(()));
     assert_eq!(fs::read(&path).unwrap(), b"old");
-    assert_eq!(queue.remove(path.clone()), 2);
-    assert_eq!(queue.request(path.clone(), b"recreated".to_vec()), 3);
+    assert_eq!(queue.remove(SaveTarget::AppState, path.clone()), 2);
+    assert_eq!(
+        queue.write(SaveTarget::AppState, path.clone(), b"recreated".to_vec()),
+        3
+    );
     queue.shutdown();
     assert_eq!(fs::read(&path).unwrap(), b"recreated");
     let mut completions = vec![first];
@@ -141,15 +166,15 @@ fn deleting_missing_path_succeeds_and_failure_does_not_stop_worker() {
     let dir = tempfile::tempdir().unwrap();
     let (tx, rx) = async_channel::unbounded();
     let queue = SaveQueue::start(tx);
-    queue.remove(dir.path().join("missing.json"));
+    queue.remove(SaveTarget::AppState, dir.path().join("missing.json"));
     assert_eq!(rx.recv_blocking().unwrap().result, Ok(()));
-    queue.remove(dir.path().to_path_buf());
+    queue.remove(SaveTarget::AppState, dir.path().to_path_buf());
     assert_eq!(
         rx.recv_blocking().unwrap().result,
         Err("파일 삭제 실패".into())
     );
     let path = dir.path().join("good.json");
-    queue.request(path.clone(), b"latest".to_vec());
+    queue.write(SaveTarget::AppState, path.clone(), b"latest".to_vec());
     queue.shutdown();
     assert_eq!(fs::read(path).unwrap(), b"latest");
 }
@@ -169,7 +194,7 @@ fn failed_slot_delete_is_retried_on_shutdown_unless_a_newer_write_supersedes_it(
             .unwrap();
         let (tx, rx) = async_channel::unbounded();
         let queue = SaveQueue::start(tx);
-        let removed = queue.remove(path.clone());
+        let removed = queue.remove(SaveTarget::AppState, path.clone());
         let failed = rx.recv_blocking().unwrap();
         assert_eq!(failed.path, path);
         assert_eq!(failed.generation, removed);
@@ -177,7 +202,7 @@ fn failed_slot_delete_is_retried_on_shutdown_unless_a_newer_write_supersedes_it(
         drop(locked);
 
         let expected = if recreate {
-            queue.request(path.clone(), b"recreated".to_vec())
+            queue.write(SaveTarget::AppState, path.clone(), b"recreated".to_vec())
         } else {
             removed
         };

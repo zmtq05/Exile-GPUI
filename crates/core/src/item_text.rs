@@ -192,7 +192,8 @@ pub fn parse(clip: &str, pack: &DataPack) -> Result<ItemText, NotParsed> {
             map_reward = reward_label.and_then(|label| label_value(line, label));
         }
         if has_sockets
-            && let Some((_, value)) = line.split_once(": ")
+            && sockets == 0
+            && let Some(("홈" | "Sockets", value)) = line.split_once(": ")
             && value
                 .as_bytes()
                 .split(|&byte| matches!(byte, b' ' | b'-'))

@@ -253,6 +253,8 @@ impl Coordinator {
                 let id = NEXT_SEARCH_OPENING.fetch_add(1, Ordering::Relaxed);
                 self.menu_state.set_search_opening(id);
                 self.menu.update(cx, |view, cx| {
+                    let hook = current.hook.as_ref().map(Rc::downgrade).unwrap_or_default();
+                    view.set_mode_ticket(move || hook.upgrade().map(|hook| hook.mode_ticket()));
                     view.set_opening_id(id);
                     view.set_context(context, cx);
                     view.set_rows(rows, cx);
@@ -262,7 +264,7 @@ impl Coordinator {
                     let hook = Rc::downgrade(hook);
                     self.menu_state.prepare_search_dismissal(id, move || {
                         if let Some(hook) = hook.upgrade() {
-                            hook.clear_item_menu();
+                            hook.clear_item_menu(id);
                         }
                     });
                 }
@@ -275,9 +277,11 @@ impl Coordinator {
                     .model
                     .read_with(cx, |model, _| self.paste_state.purchase(&model.session));
                 match request {
-                    Ok(request) => self
-                        .worker
-                        .submit_omni(request, true, hook.mode_guard(ticket)),
+                    Ok(request) => {
+                        self.paste_state.set_mode_ticket(&request, ticket);
+                        self.worker
+                            .submit_omni(request, true, hook.mode_guard(ticket))
+                    }
                     Err(Some(notice)) => self.windows.notices.push(notice),
                     Err(None) => {}
                 }
@@ -299,6 +303,7 @@ impl Coordinator {
                 });
                 match request {
                     Some(Ok(request)) => {
+                        self.paste_state.set_mode_ticket(&request, ticket);
                         self.worker
                             .submit_omni(request, false, hook.mode_guard(ticket))
                     }

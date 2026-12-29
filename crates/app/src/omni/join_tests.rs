@@ -736,7 +736,7 @@ fn initial_link_set_prefers_last_seen_then_active_then_selection() {
     use exile_core::gem_links::LinkSet;
     let skill_set = |id: u32| exile_core::pob::SkillSet {
         id,
-        title: format!("세트 {id}"),
+        title: format!("세트 {id}").into(),
         groups: Vec::new(),
     };
     let mut pob = Pob {

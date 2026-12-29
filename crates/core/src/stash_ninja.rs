@@ -37,6 +37,13 @@ pub const PRICE_TTL_SECS: u64 = 61 * 60;
 /// 실패하면 11분 뒤에 다시 받는다(상류는 받은 시각을 50분 전으로 적는다).
 pub const RETRY_SECS: u64 = 11 * 60;
 
+/// 물리 픽셀 단위. 잘못된 저장값은 창 높이에 따른 기본 간격으로 되돌린다.
+pub const MAX_GAP: i32 = 255;
+
+pub fn valid_gap(gap: i32) -> bool {
+    (0..=MAX_GAP).contains(&gap)
+}
+
 /// 상류 `vars.stash.width`: 보관함 패널 너비.
 pub fn panel_width(height: i32) -> i32 {
     height * 37 / 60
@@ -207,6 +214,11 @@ impl TabLayout {
     pub fn slots(&self, p: Placement) -> Vec<Slot> {
         let h = f64::from(p.height);
         let dbox = self.box_size(p.height);
+        let gap = if valid_gap(p.gap) {
+            p.gap
+        } else {
+            self.default_gap(p.height)
+        };
         let (mut x, mut y) = (0, 0);
         let mut slots: Vec<Slot> = Vec::with_capacity(self.entries.len());
         for e in &self.entries {
@@ -214,7 +226,7 @@ impl TabLayout {
                 let ratio = (e.x / 1440. * 1e10).round() / 1e10;
                 (ratio * h).floor() as i32
             } else {
-                x + dbox + p.gap
+                x + dbox + gap
             };
             if e.y != 0. {
                 let folder = if p.in_folder { 47. } else { 0. };
@@ -465,20 +477,22 @@ impl Profile {
     /// 상류 `Stash`의 거름망. 상류는 둘째 자리로 반올림하지만 여기서는 값을 배지에 보이는 자리로 반올림하고, 빈 하한은 0(변동률은 -999),
     /// 빈 상한은 999999로 본다. 양 끝을 포함한다.
     pub fn passes(&self, price: &Price) -> bool {
-        let Some(unit) = self.unit.filter(|&unit| price.has_value(unit)) else {
+        let Some(unit) = self.unit else {
+            return false;
+        };
+        let Some(mut value) = price.value(unit) else {
             return false;
         };
         let bot = self
             .bot
             .unwrap_or(if unit == Unit::Trend { -999. } else { 0. });
         let top = self.top.unwrap_or(999_999.);
-        let mut value = price.value(unit);
         if unit != Unit::Trend {
             // `<0.001`로 보이는 값은 반올림으로 하한을 넘기지 않는다.
             if value < SMALLEST_PRICE && bot >= SMALLEST_PRICE {
                 return false;
             }
-            value = round_shown(value);
+            value = round_price(value, true);
         }
         (bot..=top).contains(&value)
     }
@@ -516,7 +530,12 @@ pub fn active_profile(profiles: &[Profile; 5], current: usize) -> Option<usize> 
 
 fn round_to(value: f64, decimals: i32) -> f64 {
     let factor = 10f64.powi(decimals);
-    (value * factor).round() / factor
+    let scaled = value * factor;
+    if scaled.is_finite() {
+        scaled.round() / factor
+    } else {
+        value
+    }
 }
 
 /// 시세를 모르는 까닭. 0원과 구분해 회색 "–"로 보이고 프로필·합계에서 뺀다.
@@ -534,45 +553,75 @@ pub struct Price {
     /// poe.ninja의 영어 이름.
     pub name: String,
     /// 카오스, 엑잘, 디바인.
-    pub units: [f64; 3],
+    #[serde(with = "price_units")]
+    pub units: [Option<f64>; 3],
     /// poe.ninja 7일 변동률(%). 관측값이 없는 자리는 `None`으로 남긴다.
     #[serde(default)]
     pub trend: Vec<Option<f64>>,
 }
 
+mod price_units {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(units: &[Option<f64>; 3], s: S) -> Result<S::Ok, S::Error> {
+        units.map(super::unit_quote).serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<[Option<f64>; 3], D::Error> {
+        let units = <[Option<f64>; 3]>::deserialize(d)?;
+        Ok(units.map(super::unit_quote))
+    }
+}
+
+fn unit_quote(value: Option<f64>) -> Option<f64> {
+    value.filter(|v| v.is_finite() && *v >= 0.)
+}
+
 impl Price {
     fn has_value(&self, unit: Unit) -> bool {
-        unit != Unit::Trend || matches!(self.trend.last(), Some(Some(_)))
+        self.value(unit).is_some()
     }
 
-    pub fn value(&self, unit: Unit) -> f64 {
+    pub fn value(&self, unit: Unit) -> Option<f64> {
         match unit {
-            Unit::Chaos => self.units[0],
-            Unit::Exalted => self.units[1],
-            Unit::Divine => self.units[2],
-            Unit::Trend => self.trend_last(),
+            Unit::Chaos => unit_quote(self.units[0]),
+            Unit::Exalted => unit_quote(self.units[1]),
+            Unit::Divine => unit_quote(self.units[2]),
+            Unit::Trend => self
+                .trend
+                .last()
+                .copied()
+                .flatten()
+                .filter(|v| v.is_finite()),
         }
-    }
-
-    pub fn trend_last(&self) -> f64 {
-        self.trend.last().copied().flatten().unwrap_or(0.)
     }
 }
 
 /// 이보다 작은 시세는 `<0.001`로 적고, 시세 상자에서는 그 단위 줄을 뺀다.
 pub const SMALLEST_PRICE: f64 = 0.001;
 
-/// 소수 둘째 자리로 반올림한다. 0.1보다 싼 값은 0으로 사라지지 않게 셋째 자리까지 둔다.
-fn round_shown(value: f64) -> f64 {
-    round_to(value, if value < 0.1 { 3 } else { 2 })
+fn round_price(value: f64, compact: bool) -> f64 {
+    let decimals = if compact && value > 1000. {
+        0
+    } else if compact && value > 10. {
+        1
+    } else if value < 0.1 {
+        3
+    } else {
+        2
+    };
+    round_to(value, decimals)
 }
 
-/// 시세 글자. `round_shown`으로 반올림한 뒤 소수점 아래 끝자리 0은 생략한다.
+/// 합계 등 단가보다 큰 값도 소수 둘째 자리까지 표시한다.
 pub fn price_text(value: f64) -> String {
+    if !value.is_finite() || value < 0. {
+        return view::NO_PRICE.into();
+    }
     if value > 0. && value < SMALLEST_PRICE {
         return format!("<{SMALLEST_PRICE}");
     }
-    decimal(round_shown(value), 3)
+    decimal(round_price(value, false), 3)
 }
 
 /// 변동률 글자. 시세와 헷갈리지 않게 부호와 `%`를 붙인다.
@@ -584,32 +633,26 @@ pub fn trend_text(value: f64) -> String {
 
 /// 상류 배지 글자: 1000 넘으면 정수, 10 넘으면 소수 한 자리까지, 아니면 `price_text`.
 pub fn badge_text(price: &Price, unit: Unit) -> String {
-    if !price.has_value(unit) {
+    let Some(value) = price.value(unit) else {
         return view::NO_PRICE.into();
-    }
-    let value = price.value(unit);
+    };
     match unit {
         Unit::Trend => trend_text(value),
-        // 거름망과 같게 반은 0에서 먼 쪽으로 올린다(`format!`은 반을 짝수 쪽으로 보낸다).
-        _ if value > 1000. => decimal(round_to(value, 0), 0),
-        _ if value > 10. => decimal(round_to(value, 1), 1),
-        Unit::Chaos | Unit::Exalted | Unit::Divine => price_text(value),
+        _ if value < SMALLEST_PRICE => price_text(value),
+        Unit::Chaos | Unit::Exalted | Unit::Divine => price_text(round_price(value, true)),
     }
 }
 
 /// 같은 물건의 세 단위 가격에서 엑잘 한 개의 가격을 구한다. 환율이 없어도 엑잘로는 1이다.
-fn per_exalted([chaos, exalted, divine]: [f64; 3]) -> [f64; 3] {
-    if exalted <= 0. {
-        return [0., 1., 0.];
-    }
-    [chaos / exalted, 1., divine / exalted].map(finite_or_zero)
+fn per_exalted([chaos, exalted, divine]: [Option<f64>; 3]) -> [Option<f64>; 3] {
+    let convert = |price: Option<f64>| {
+        let value = price? / exalted.filter(|v| *v > 0.)?;
+        value.is_finite().then_some(value)
+    };
+    [convert(chaos), Some(1.), convert(divine)]
 }
 
-fn finite_or_zero(value: f64) -> f64 {
-    if value.is_finite() { value } else { 0. }
-}
-
-/// poe.ninja 거래소 개요 한 종류를 ninja id → 시세로 푼다. PoE1은 상류처럼 엑잘 값을 0으로 둔다.
+/// poe.ninja 거래소 개요 한 종류를 ninja id → 시세로 푼다.
 pub fn parse_overview(
     json: &str,
     game: Game,
@@ -637,7 +680,7 @@ pub fn parse_overview(
     struct Line {
         id: String,
         #[serde(rename = "primaryValue")]
-        value: f64,
+        value: Option<f64>,
         #[serde(default)]
         sparkline: Option<Sparkline>,
     }
@@ -651,15 +694,15 @@ pub fn parse_overview(
         let converted = if core.primary == unit {
             value
         } else {
-            value * core.rates.get(unit).copied().unwrap_or(0.)
+            value * core.rates.get(unit).filter(|&&rate| rate > 0.)?
         };
-        finite_or_zero(converted)
+        converted.is_finite().then_some(converted)
     };
     let units = |value| {
         [
             convert(value, "chaos"),
             match game {
-                Game::Poe1 => 0.,
+                Game::Poe1 => None,
                 Game::Poe2 => convert(value, "exalted"),
             },
             convert(value, "divine"),
@@ -667,18 +710,19 @@ pub fn parse_overview(
     };
     let mut prices: BTreeMap<_, _> = lines
         .into_iter()
-        .map(|line| {
+        .filter_map(|line| {
+            let value = line.value.filter(|v| v.is_finite() && *v >= 0.)?;
             let trend = line.sparkline.and_then(|s| s.data).unwrap_or_default();
             let price = Price {
                 name: names.remove(&line.id).unwrap_or_default(),
-                units: if game == Game::Poe2 && line.id == "exalted" && line.value == 0. {
+                units: if game == Game::Poe2 && line.id == "exalted" && value == 0. {
                     per_exalted(units(1.))
                 } else {
-                    units(line.value)
+                    units(value)
                 },
                 trend,
             };
-            (line.id, price)
+            Some((line.id, price))
         })
         .collect();
     if game == Game::Poe2 && group == GroupId::Currency {
@@ -687,7 +731,7 @@ pub fn parse_overview(
     Ok(prices)
 }
 
-fn restore_exalted(prices: &mut BTreeMap<String, Price>, basis: [f64; 3]) {
+fn restore_exalted(prices: &mut BTreeMap<String, Price>, basis: [Option<f64>; 3]) {
     if prices.is_empty() {
         return;
     }
@@ -695,7 +739,7 @@ fn restore_exalted(prices: &mut BTreeMap<String, Price>, basis: [f64; 3]) {
     if orb.name.is_empty() {
         orb.name = "Exalted Orb".into();
     }
-    if orb.units == [0.; 3] {
+    if orb.units == [None; 3] || orb.units == [Some(0.); 3] {
         orb.units = per_exalted(basis);
     }
 }
@@ -709,24 +753,39 @@ pub struct PriceGroup {
     /// 마지막 받기가 실패했으면 다시 받을 시각.
     #[serde(default)]
     pub retry_unix_secs: Option<u64>,
-    /// 다른 리그의 받기 실패는 마지막으로 성공한 리그의 시세와 별도로 둔다.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub other_failure: Option<(String, u64)>,
+    /// 이 묶음에서 현재 캐시와 다른 리그의 재시도 시각.
+    #[serde(
+        default,
+        alias = "other_failure",
+        deserialize_with = "read_retries",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub other_retries: BTreeMap<String, u64>,
     pub prices: BTreeMap<String, Price>,
 }
 
+fn read_retries<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<String, u64>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Saved {
+        Current(BTreeMap<String, u64>),
+        Legacy(Option<(String, u64)>),
+    }
+    Ok(match Saved::deserialize(d)? {
+        Saved::Current(map) => map,
+        Saved::Legacy(pair) => pair.into_iter().collect(),
+    })
+}
+
 impl PriceGroup {
-    fn refresh_at(&self, league: &str) -> Option<u64> {
+    pub fn refresh_at(&self, league: &str) -> Option<u64> {
         if self.league == league {
             return Some(
                 self.retry_unix_secs
                     .unwrap_or_else(|| self.fetched_unix_secs.saturating_add(PRICE_TTL_SECS)),
             );
         }
-        self.other_failure
-            .as_ref()
-            .filter(|(name, _)| name == league)
-            .map(|(_, at)| *at)
+        self.other_retries.get(league).copied()
     }
 }
 
@@ -797,8 +856,8 @@ impl PriceCache {
             let basis = group
                 .prices
                 .values()
-                .find(|p| p.units[1] > 0.)
-                .map_or([0.; 3], |p| p.units);
+                .find(|p| p.units[1].is_some_and(|v| v > 0.))
+                .map_or([None; 3], |p| p.units);
             restore_exalted(&mut group.prices, basis);
         }
         Ok(cache)
@@ -815,7 +874,7 @@ impl PriceCache {
     /// `리그 이름(12분 전)`. 리그를 아직 모르거나 시세가 없으면 그 까닭을 적는다.
     pub fn league_line(&self, group: GroupId, league: &str, now: u64) -> LeagueLine {
         let group = self.groups.get(&group);
-        let other = group.and_then(|g| g.other_failure.as_ref());
+        let other = group.and_then(|g| g.other_retries.iter().max_by_key(|(_, at)| *at));
         let league = if league.is_empty() {
             group
                 .filter(|g| g.retry_unix_secs.is_some() && g.prices.is_empty())
@@ -831,9 +890,11 @@ impl PriceCache {
                 ..LeagueLine::default()
             };
         }
+        let failed = group.is_some_and(|g| {
+            g.other_retries.contains_key(league)
+                || (g.league == league && g.retry_unix_secs.is_some())
+        });
         let group = group.filter(|g| g.league == league);
-        let failed = group.is_some_and(|g| g.retry_unix_secs.is_some())
-            || other.is_some_and(|(name, _)| name == league);
         let price_stamp = group.filter(|g| !g.prices.is_empty()).map(|g| PriceStamp {
             league: league.into(),
             fetched_unix_secs: g.fetched_unix_secs,
@@ -867,23 +928,27 @@ impl PriceCache {
         if prices.is_empty() {
             return self.failed(group, league, now);
         }
-        self.groups.insert(
-            group,
-            PriceGroup {
-                league: league.into(),
-                fetched_unix_secs: now,
-                prices,
-                ..Default::default()
-            },
-        );
+        let entry = self.groups.entry(group).or_default();
+        if let Some(at) = entry.retry_unix_secs.take() {
+            entry
+                .other_retries
+                .insert(std::mem::take(&mut entry.league), at);
+        }
+        entry
+            .other_retries
+            .retain(|name, at| name != league && *at > now);
+        entry.league = league.into();
+        entry.fetched_unix_secs = now;
+        entry.prices = prices;
     }
 
     /// 실패한 리그만 11분 뒤에 다시 받는다.
     pub fn failed(&mut self, group: GroupId, league: &str, now: u64) {
-        let retry = now + RETRY_SECS;
+        let retry = now.saturating_add(RETRY_SECS);
         let entry = self.groups.entry(group).or_default();
-        if entry.league != league && !entry.prices.is_empty() {
-            entry.other_failure = Some((league.into(), retry));
+        entry.other_retries.retain(|_, at| *at > now);
+        if entry.league != league && (!entry.prices.is_empty() || entry.retry_unix_secs.is_some()) {
+            entry.other_retries.insert(league.into(), retry);
         } else {
             entry.league = league.into();
             entry.retry_unix_secs = Some(retry);
@@ -931,8 +996,10 @@ impl PriceCache {
                 group.fetched_unix_secs.saturating_add(PRICE_TTL_SECS)
             };
             for price in group.prices.values() {
-                let value = price.value(Unit::Exalted);
-                if !price.name.is_empty() && value > 0. {
+                if let Some(value) = price.value(Unit::Exalted)
+                    && !price.name.is_empty()
+                    && value > 0.
+                {
                     prices.insert(price.name.clone(), RuneQuote { value, expires });
                 }
             }
@@ -953,3 +1020,75 @@ impl PriceCache {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod regressions {
+    use super::*;
+
+    #[test]
+    fn unknown_conversion_is_not_a_zero_quote() {
+        let json = r#"{"core":{"primary":"chaos"},"lines":[{"id":"x","primaryValue":0}]}"#;
+        let prices = parse_overview(json, Game::Poe2, GroupId::Runes).unwrap();
+        let price = &prices["x"];
+        assert_eq!(badge_text(price, Unit::Chaos), "0");
+        assert_eq!(badge_text(price, Unit::Divine), view::NO_PRICE);
+        assert!(!Profile::new(None, Some(0.), Some(Unit::Divine)).passes(price));
+        let saved = serde_json::to_value(price).unwrap();
+        assert_eq!(saved["units"], serde_json::json!([0.0, null, null]));
+        let loaded: Price = serde_json::from_value(saved).unwrap();
+        assert_eq!(loaded.value(Unit::Chaos), Some(0.));
+        assert_eq!(loaded.value(Unit::Divine), None);
+    }
+
+    #[test]
+    fn invalid_prices_never_pass_a_profile() {
+        for value in [-1., f64::NAN, f64::INFINITY] {
+            let price = Price {
+                units: [Some(value); 3],
+                ..Default::default()
+            };
+            assert_eq!(
+                serde_json::to_value(&price).unwrap()["units"],
+                serde_json::json!([null, null, null])
+            );
+            assert_eq!(badge_text(&price, Unit::Chaos), view::NO_PRICE);
+            assert!(!Profile::new(Some(-2.), None, Some(Unit::Chaos)).passes(&price));
+        }
+        let loaded: Price = serde_json::from_str(r#"{"name":"","units":[-1,0,null]}"#).unwrap();
+        assert_eq!(loaded.units, [None, Some(0.), None]);
+        let body = r#"{"core":{"primary":"chaos","rates":{"divine":1e308}},"lines":[{"id":"x","primaryValue":2},{"id":"y","primaryValue":-1}]}"#;
+        let prices = parse_overview(body, Game::Poe2, GroupId::Runes).unwrap();
+        assert_eq!(badge_text(&prices["x"], Unit::Divine), view::NO_PRICE);
+        assert!(!prices.contains_key("y"));
+    }
+
+    #[test]
+    fn profile_matches_compact_badge_precision() {
+        for (unit, value, shown) in [(Unit::Chaos, 10.25, 10.3), (Unit::Divine, 1000.5, 1001.)] {
+            let price = Price {
+                units: [Some(value); 3],
+                ..Default::default()
+            };
+            assert_eq!(badge_text(&price, unit), shown.to_string());
+            assert!(
+                Profile::new(Some(shown), Some(shown), Some(unit)).passes(&price),
+                "{value} should match {shown}"
+            );
+        }
+    }
+
+    #[test]
+    fn retries_survive_failures_and_success_in_other_leagues() {
+        let mut cache = PriceCache::default();
+        let group = GroupId::Runes;
+        cache.failed(group, "A", 10);
+        cache.failed(group, "B", 11);
+        cache.store(group, "C", 12, [("x".into(), Price::default())].into());
+        let cache =
+            PriceCache::from_json(&serde_json::to_vec(&cache).unwrap(), Game::Poe2).unwrap();
+        assert!(!cache.stale(group, "A", 13));
+        assert!(!cache.stale(group, "B", 10 + RETRY_SECS));
+        assert!(cache.stale(group, "A", 10 + RETRY_SECS));
+        assert!(cache.stale(group, "D", 13));
+    }
+}

@@ -57,6 +57,33 @@ fn campaign_clock_counts_exactly_the_seconds_covered_by_reported_input() {
 }
 
 #[test]
+fn campaign_clock_ignores_older_samples_without_rewinding_or_closing_the_interval() {
+    let start = Instant::now();
+    let sec = Duration::from_secs;
+    for foreground in [true, false] {
+        let mut clock = CampaignClock::default();
+        clock.start();
+        assert_eq!(clock.sample(start, true, Some(sec(0))), sec(0));
+        assert_eq!(clock.sample(start + sec(4), true, None), sec(4));
+        assert_eq!(clock.sample(start + sec(2), foreground, None), sec(0));
+        assert_eq!(clock.sample(start + sec(5), true, None), sec(1));
+    }
+}
+
+#[test]
+fn campaign_clock_ignores_older_foreground_after_focus_loss() {
+    let start = Instant::now();
+    let sec = Duration::from_secs;
+    let mut clock = CampaignClock::default();
+    clock.start();
+    assert_eq!(clock.sample(start, true, Some(sec(0))), sec(0));
+    assert_eq!(clock.sample(start + sec(4), false, None), sec(4));
+    assert_eq!(clock.sample(start + sec(2), true, Some(sec(0))), sec(0));
+    assert_eq!(clock.sample(start + sec(5), true, Some(sec(0))), sec(0));
+    assert_eq!(clock.sample(start + sec(6), true, None), sec(1));
+}
+
+#[test]
 fn campaign_clock_counts_partial_idle_boundary_and_excludes_unfocused_time() {
     let start = Instant::now() + Duration::from_secs(60);
     let ms = Duration::from_millis;

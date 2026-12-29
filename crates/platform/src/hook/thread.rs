@@ -32,8 +32,8 @@ use super::keyboard::{
     async_key_down, emit_deadlines, keyboard_proc, physical_modifier_sides, rearm_deadline,
 };
 use super::mode::{
-    end_mode, load_mode, mode_from_token, mouse_watchdog, next_token, store_mode, sync_mode,
-    sync_tree_alt,
+    end_mode, enter_from_default, load_mode, mode_from_token, mouse_watchdog, store_mode,
+    sync_mode, sync_tree_alt,
 };
 use super::mouse::{
     install_mouse_hook, mouse_button_down, publish_mouse_state, unhook_mouse, uninstall_mouse_hook,
@@ -277,13 +277,13 @@ impl HookHandle {
     }
 
     /// 배치를 다시 시도하는 동안 설치 요청을 유지하고 입력 관찰만 멈춘다.
-    pub fn deactivate_item_menu(&self) {
-        self.controls.item_menu.deactivate();
+    pub fn deactivate_item_menu(&self, owner: u64) {
+        self.controls.item_menu.deactivate_owner(owner);
     }
 
     /// 숨겨진 창의 준비 취소와 보였던 창의 관찰 종료에 모두 쓴다.
-    pub fn clear_item_menu(&self) {
-        if self.controls.item_menu.clear() {
+    pub fn clear_item_menu(&self, owner: u64) {
+        if self.controls.item_menu.clear_owner(owner) {
             self.post(WM_SYNC_MENUS, WPARAM(0));
         }
     }
@@ -301,8 +301,8 @@ impl HookHandle {
         self.controls.escape_menu.activate(id, rect);
     }
 
-    pub fn clear_escape_menu(&self) {
-        if self.controls.escape_menu.clear() {
+    pub fn clear_escape_menu(&self, owner: u64) {
+        if self.controls.escape_menu.clear_owner(owner) {
             self.post(WM_SYNC_MENUS, WPARAM(0));
         }
     }
@@ -351,18 +351,18 @@ impl HookHandle {
 
     /// 기본 모드에서 감지한 뒤 종료 키나 다른 모드 전환이 없을 때만 진입한다.
     pub fn enter_tree(&self, ticket: u64) -> bool {
-        let next = next_token(ticket, Mode::Tree);
-        if mode_from_token(ticket) != Mode::Default
-            || self
-                .controls
-                .mode
-                .compare_exchange(ticket, next, Ordering::AcqRel, Ordering::Acquire)
-                .is_err()
-        {
-            return false;
-        }
+        self.enter_mode(ticket, Mode::Tree).is_some()
+    }
+
+    /// 붙여넣기를 보낸 뒤 Esc나 다른 모드 전환이 없을 때만 휠을 시작한다.
+    pub fn enter_wheel(&self, ticket: u64) -> Option<u64> {
+        self.enter_mode(ticket, Mode::Wheel)
+    }
+
+    fn enter_mode(&self, ticket: u64, mode: Mode) -> Option<u64> {
+        let next = enter_from_default(&self.controls.mode, ticket, mode)?;
         self.post(WM_SET_MODE, WPARAM(next as usize));
-        true
+        Some(next)
     }
 
     /// 다음 새 omni 누름부터 적용한다. 이미 눌린 키의 판정은 바꾸지 않는다.
@@ -774,7 +774,7 @@ fn replay_key_taps(releases: &mut Vec<PendingKeyRelease>) {
                 s.pending_key_taps.clear();
                 return;
             }
-            let physical = modifier_bits_from_sides(physical_modifier_sides());
+            let physical = modifier_bits_from_sides(physical_modifier_sides().reported);
             index = next_key_tap(s, physical, async_key_down, |scan| {
                 releases.iter().any(|release| release.index == scan)
             });

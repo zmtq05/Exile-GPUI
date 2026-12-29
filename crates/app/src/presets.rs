@@ -1,5 +1,5 @@
 use crate::{
-    save_queue::{SaveDone, SaveQueue},
+    save_queue::{SaveDone, SaveQueue, SaveTarget},
     session::{NoticeLevel, UiNotice},
     startup_messages::state_recovery_notice,
 };
@@ -170,6 +170,7 @@ impl<T> PresetFile<T> {
     fn enqueue_dirty(
         &mut self,
         queue: &SaveQueue,
+        target: SaveTarget,
         now: Instant,
         serialize: impl FnOnce(&PresetBook<T>) -> Vec<u8>,
     ) {
@@ -177,22 +178,23 @@ impl<T> PresetFile<T> {
             && self.pending_generation.is_none()
             && self.retry_at.is_none_or(|at| now >= at)
         {
-            self.enqueue(queue, serialize);
+            self.enqueue(queue, target, serialize);
         }
     }
 
     fn enqueue(
         &mut self,
         queue: &SaveQueue,
+        target: SaveTarget,
         serialize: impl FnOnce(&PresetBook<T>) -> Vec<u8>,
-    ) -> Option<(PathBuf, u64)> {
+    ) -> SaveTicket {
         if !self.writable || !(self.dirty || self.pending_generation.is_some()) {
             return None;
         }
-        let generation = queue.request(self.path.clone(), serialize(&self.book));
+        let generation = queue.write(target, self.path.clone(), serialize(&self.book));
         self.pending_generation = Some(generation);
         self.dirty = false;
-        Some((self.path.clone(), generation))
+        Some((target, generation))
     }
 
     fn finish(&mut self, done: &SaveDone, now: Instant) -> PresetSaveFollowUp {
@@ -231,7 +233,7 @@ impl Default for PresetModel {
     }
 }
 
-type SaveTicket = Option<(PathBuf, u64)>;
+type SaveTicket = Option<(SaveTarget, u64)>;
 impl PresetModel {
     pub fn load(state_dir: &Path) -> (Self, Vec<UiNotice>) {
         let mut notices = Vec::new();
@@ -255,28 +257,33 @@ impl PresetModel {
     }
 
     pub fn enqueue_dirty(&mut self, queue: &SaveQueue, now: Instant) {
-        self.map_mods.enqueue_dirty(queue, now, to_json_bytes);
-        self.betrayal.enqueue_dirty(queue, now, to_json_bytes);
+        self.map_mods
+            .enqueue_dirty(queue, SaveTarget::MapPresets, now, to_json_bytes);
+        self.betrayal
+            .enqueue_dirty(queue, SaveTarget::BetrayalPresets, now, to_json_bytes);
     }
 
     pub fn enqueue_shutdown(&mut self, queue: &SaveQueue) -> (SaveTicket, SaveTicket) {
         (
-            self.map_mods.enqueue(queue, to_json_bytes),
-            self.betrayal.enqueue(queue, to_json_bytes),
+            self.map_mods
+                .enqueue(queue, SaveTarget::MapPresets, to_json_bytes),
+            self.betrayal
+                .enqueue(queue, SaveTarget::BetrayalPresets, to_json_bytes),
         )
     }
 
-    pub fn handles_path(&self, path: &Path) -> bool {
-        self.map_mods.path == path || self.betrayal.path == path
-    }
-
     pub fn finish_save(&mut self, done: &SaveDone, now: Instant) -> PresetSaveFollowUp {
-        if done.path == self.map_mods.path {
-            self.map_mods.finish(done, now)
-        } else if done.path == self.betrayal.path {
-            self.betrayal.finish(done, now)
-        } else {
-            PresetSaveFollowUp::None
+        match done.target {
+            SaveTarget::MapPresets => self.map_mods.finish(done, now),
+            SaveTarget::BetrayalPresets => self.betrayal.finish(done, now),
+            SaveTarget::Slot { .. }
+            | SaveTarget::AppState
+            | SaveTarget::Notes
+            | SaveTarget::Stock
+            | SaveTarget::StashConfig
+            | SaveTarget::Safety
+            | SaveTarget::MapRuns
+            | SaveTarget::CampaignRuns => PresetSaveFollowUp::None,
         }
     }
 
@@ -544,6 +551,24 @@ mod tests {
     }
 
     #[test]
+    fn preset_completion_follows_the_requested_book_even_when_paths_are_swapped() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut model, _) = PresetModel::load(dir.path());
+        let (tx, rx) = async_channel::unbounded();
+        let queue = SaveQueue::start(tx);
+        let now = Instant::now();
+        model.map_mods.add("map").unwrap();
+        model.enqueue_dirty(&queue, now);
+        let done = rx.recv_blocking().unwrap();
+        std::mem::swap(&mut model.map_mods.path, &mut model.betrayal.path);
+        model.map_mods.add("next").unwrap();
+        assert_eq!(
+            model.finish_save(&done, now),
+            PresetSaveFollowUp::FlushPending
+        );
+    }
+
+    #[test]
     fn shutdown_requeues_pending_and_failed_books_and_ignores_stale_completion() {
         let dir = tempfile::tempdir().unwrap();
         let (mut model, _) = PresetModel::load(dir.path());
@@ -554,6 +579,7 @@ mod tests {
         model.betrayal.add("rank").unwrap();
         model.enqueue_dirty(&queue, now);
         let mut done = SaveDone {
+            target: SaveTarget::MapPresets,
             path: model.map_mods.path.clone(),
             generation: model.map_mods.pending_generation.unwrap(),
             result: Err("failed".into()),

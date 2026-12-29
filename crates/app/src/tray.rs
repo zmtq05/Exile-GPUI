@@ -5,10 +5,9 @@ use std::{
 
 use anyhow::Context;
 use exile_core::game::Game;
-use exile_platform::log_reader::LogStatus;
-use tray_icon::{
-    Icon, TrayIconBuilder, TrayIconEvent,
-    menu::{CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem},
+use exile_platform::{
+    log_reader::LogStatus,
+    tray::{Menu, MenuItem, TrayIcon},
 };
 
 use crate::copy::{action, feature, overlay_toggle, status};
@@ -31,7 +30,6 @@ pub enum TrayCommand {
     Quit,
 }
 
-const STATUS_ID: &str = "connection-status";
 const TOOLTIP_RETRY_INTERVAL: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -156,10 +154,10 @@ pub(crate) struct TrayState {
     pub notepad: bool,
 }
 
-struct MenuIds([(MenuId, TrayCommand); 13]);
+struct MenuIds<Id>([(Id, TrayCommand); 13]);
 
-impl MenuIds {
-    fn command(&self, id: &MenuId) -> Option<TrayCommand> {
+impl<Id: PartialEq> MenuIds<Id> {
+    fn command(&self, id: &Id) -> Option<TrayCommand> {
         self.0
             .iter()
             .find(|(key, _)| key == id)
@@ -168,8 +166,8 @@ impl MenuIds {
 }
 
 pub struct Tray {
-    icon: tray_icon::TrayIcon,
-    ids: MenuIds,
+    icon: TrayIcon,
+    ids: MenuIds<u16>,
     status_item: MenuItem,
     status: Option<(TrayStatus, Game)>,
     tooltip: TooltipStatus,
@@ -178,88 +176,57 @@ pub struct Tray {
     toggle_cheatsheet: MenuItem,
     toggle_anoints: MenuItem,
     anoints_name: &'static str,
-    toggle_notepad: CheckMenuItem,
+    toggle_notepad: MenuItem,
     toggle_alarm: MenuItem,
     toggle_map_tracker: MenuItem,
-    toggle_debug: CheckMenuItem,
-    toggle_log_pause: CheckMenuItem,
+    toggle_debug: MenuItem,
+    toggle_log_pause: MenuItem,
 }
 
 impl Tray {
     pub fn create(game: Game) -> anyhow::Result<Tray> {
-        let icon = Icon::from_resource(APP_ICON_ID, None).context("알림 영역 아이콘 로드 실패")?;
-        let status_item = MenuItem::with_id(STATUS_ID, TrayStatus::Waiting.text(), false, None);
-        let status_separator = PredefinedMenuItem::separator();
-        let settings = MenuItem::new(feature::SETTINGS, true, None);
-        let open_settings = MenuItem::new(action::OPEN_SETTINGS_FOLDER, true, None);
-        let calibrate = MenuItem::new(feature::CALIBRATION, false, None);
-        let toggle_cheatsheet = MenuItem::new(feature::CHEAT_SHEETS, false, None);
-        let toggle_notepad = CheckMenuItem::new(feature::STICKY_NOTE, false, false, None);
-        let toggle_alarm = MenuItem::new(feature::ALARM, false, None);
+        let mut menu = Menu::new().context("알림 영역 메뉴 생성 실패")?;
+        let status_item = menu.item(TrayStatus::Waiting.text(), false)?;
+        menu.separator()?;
+        let settings = menu.item(feature::SETTINGS, true)?;
+        menu.separator()?;
+        let open_settings = menu.item(action::OPEN_SETTINGS_FOLDER, true)?;
+        let open_map_runs_folder = menu.item(action::OPEN_MAP_RUNS_FOLDER, true)?;
+        menu.separator()?;
+        let toggle_cheatsheet = menu.item(feature::CHEAT_SHEETS, false)?;
         let anoints_name = feature::anoints(game);
-        let toggle_anoints = MenuItem::new(anoints_name, false, None);
-        let toggle_map_tracker = MenuItem::new(feature::MAP_TRACKER, false, None);
-        let open_map_runs_folder = MenuItem::new(action::OPEN_MAP_RUNS_FOLDER, true, None);
-        let toggle_debug = CheckMenuItem::new(feature::DEBUG, true, false, None);
-        let toggle_log_pause = CheckMenuItem::new("로그 멈춤", true, false, None);
-        let folders_separator = PredefinedMenuItem::separator();
-        let overlays_separator = PredefinedMenuItem::separator();
-        let tools_separator = PredefinedMenuItem::separator();
-        let separator = PredefinedMenuItem::separator();
-        let restart = MenuItem::new(action::RESTART, true, None);
-        let quit = MenuItem::new(action::QUIT, true, None);
+        let toggle_anoints = menu.item(anoints_name, false)?;
+        let toggle_notepad = menu.item(feature::STICKY_NOTE, false)?;
+        let toggle_alarm = menu.item(feature::ALARM, false)?;
+        let toggle_map_tracker = menu.item(feature::MAP_TRACKER, false)?;
+        menu.separator()?;
+        let calibrate = menu.item(feature::CALIBRATION, false)?;
+        let toggle_debug = menu.item(feature::DEBUG, true)?;
+        let toggle_log_pause = menu.item("로그 멈춤", true)?;
+        menu.separator()?;
+        let restart = menu.item(action::RESTART, true)?;
+        let quit = menu.item(action::QUIT, true)?;
         let ids = MenuIds([
-            (settings.id().clone(), TrayCommand::OpenSettings),
-            (open_settings.id().clone(), TrayCommand::OpenSettingsFolder),
-            (calibrate.id().clone(), TrayCommand::Calibrate),
-            (
-                toggle_cheatsheet.id().clone(),
-                TrayCommand::ToggleCheatSheet,
-            ),
-            (toggle_anoints.id().clone(), TrayCommand::ToggleAnoints),
-            (toggle_notepad.id().clone(), TrayCommand::ToggleNotepad),
-            (toggle_alarm.id().clone(), TrayCommand::ToggleAlarm),
-            (
-                toggle_map_tracker.id().clone(),
-                TrayCommand::ToggleMapTracker,
-            ),
-            (
-                open_map_runs_folder.id().clone(),
-                TrayCommand::OpenMapRunsFolder,
-            ),
-            (toggle_debug.id().clone(), TrayCommand::ToggleDebug),
-            (toggle_log_pause.id().clone(), TrayCommand::ToggleLogPause),
-            (restart.id().clone(), TrayCommand::Restart),
-            (quit.id().clone(), TrayCommand::Quit),
+            (settings.id(), TrayCommand::OpenSettings),
+            (open_settings.id(), TrayCommand::OpenSettingsFolder),
+            (open_map_runs_folder.id(), TrayCommand::OpenMapRunsFolder),
+            (toggle_cheatsheet.id(), TrayCommand::ToggleCheatSheet),
+            (toggle_anoints.id(), TrayCommand::ToggleAnoints),
+            (toggle_notepad.id(), TrayCommand::ToggleNotepad),
+            (toggle_alarm.id(), TrayCommand::ToggleAlarm),
+            (toggle_map_tracker.id(), TrayCommand::ToggleMapTracker),
+            (calibrate.id(), TrayCommand::Calibrate),
+            (toggle_debug.id(), TrayCommand::ToggleDebug),
+            (toggle_log_pause.id(), TrayCommand::ToggleLogPause),
+            (restart.id(), TrayCommand::Restart),
+            (quit.id(), TrayCommand::Quit),
         ]);
-        let menu = Menu::with_items(&[
-            &status_item,
-            &status_separator,
-            &settings,
-            &folders_separator,
-            &open_settings,
-            &open_map_runs_folder,
-            &overlays_separator,
-            &toggle_cheatsheet,
-            &toggle_anoints,
-            &toggle_notepad,
-            &toggle_alarm,
-            &toggle_map_tracker,
-            &tools_separator,
-            &calibrate,
-            &toggle_debug,
-            &toggle_log_pause,
-            &separator,
-            &restart,
-            &quit,
-        ])
-        .context("알림 영역 메뉴 생성 실패")?;
-        let icon = TrayIconBuilder::new()
-            .with_icon(icon)
-            .with_tooltip(format!("Exile-GPUI | {}", TrayStatus::Waiting.text()))
-            .with_menu(Box::new(menu))
-            .build()
-            .context("알림 영역 아이콘 생성 실패")?;
+        let icon = TrayIcon::new(
+            APP_ICON_ID,
+            menu,
+            &format!("Exile-GPUI | {}", TrayStatus::Waiting.text()),
+        )
+        .context("알림 영역 아이콘 생성 실패")?;
         Ok(Self {
             icon,
             ids,
@@ -306,7 +273,7 @@ impl Tray {
             (&self.toggle_alarm, feature::ALARM, old.alarm, state.alarm),
         ] {
             if previous.0 != next.0 {
-                item.set_text(next.0.label(feature));
+                item.set_text(&next.0.label(feature));
             }
             if previous.1 != next.1 {
                 item.set_enabled(next.1);
@@ -319,7 +286,6 @@ impl Tray {
             self.toggle_notepad.set_enabled(state.notepad);
         }
         self.state = state;
-        // 클릭으로 바뀐 네이티브 체크는 설정이 그대로여도 복구한다.
         for (item, actual) in [
             (&self.toggle_debug, debug),
             (&self.toggle_log_pause, paused),
@@ -334,10 +300,10 @@ impl Tray {
     pub(crate) fn set_status(&mut self, status: TrayStatus, game: Game) {
         if self.status != Some((status, game)) {
             self.status = Some((status, game));
-            self.status_item.set_text(status.label(game));
+            self.status_item.set_text(&status.label(game));
         }
         self.tooltip.sync((status, game), Instant::now, |tooltip| {
-            if self.icon.set_tooltip(Some(tooltip)).is_err() {
+            if self.icon.set_tooltip(&tooltip).is_err() {
                 log::warn!("알림 영역 툴팁 갱신 실패");
                 false
             } else {
@@ -347,15 +313,11 @@ impl Tray {
     }
 
     pub fn poll(&self) -> Vec<TrayCommand> {
-        // tray-icon 0.25.1 lib.rs:711,732-755: handler가 없으면 unbounded 채널에 쌓인다.
-        while TrayIconEvent::receiver().try_recv().is_ok() {}
-        let mut commands = Vec::new();
-        while let Ok(event) = MenuEvent::receiver().try_recv() {
-            if let Some(command) = self.ids.command(&event.id) {
-                commands.push(command);
-            }
-        }
-        commands
+        self.icon
+            .poll()
+            .into_iter()
+            .filter_map(|id| self.ids.command(&id))
+            .collect()
     }
 }
 
@@ -396,7 +358,11 @@ fn changed_check(shown: bool, actual: bool) -> Option<bool> {
 
 #[cfg(test)]
 mod tests {
+    use gpui::SharedString as MenuId;
+
     use super::*;
+
+    const STATUS_ID: &str = "connection-status";
 
     const STATUS_PRIORITY: [TrayStatus; 9] = [
         TrayStatus::HookDead,
