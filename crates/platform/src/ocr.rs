@@ -75,10 +75,17 @@ mod native {
     ) -> Result<T, OcrError> {
         let state = Arc::new((Mutex::new(None), Condvar::new()));
         let callback = Arc::clone(&state);
-        register(Box::new(move |result| {
-            *callback.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
-            callback.1.notify_one();
-        }))?;
+        let registration = register(Box::new(move |result| {
+            crate::ffi_callback(move || {
+                *callback.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
+                callback.1.notify_one();
+            });
+        }));
+        if let Err(error) = registration {
+            // RecognizeAsync는 완료 콜백을 등록하기 전에 이미 시작했다.
+            let _ = cancel();
+            return Err(error.into());
+        }
 
         let result = state.0.lock().unwrap_or_else(|e| e.into_inner());
         let (mut result, _) = state
@@ -163,20 +170,41 @@ mod native {
             if image.width.max(image.height) > limit {
                 return Err(OcrError::ImageTooLarge);
             }
+            let expected = image
+                .width
+                .checked_mul(image.height)
+                .and_then(|pixels| pixels.checked_mul(4))
+                .ok_or(OcrError::ImageTooLarge)?;
+            if expected as usize != image.bgra.len() {
+                return Err(windows::core::Error::from_hresult(
+                    windows::Win32::Foundation::E_INVALIDARG,
+                )
+                .into());
+            }
             let writer = DataWriter::new()?;
-            writer.WriteBytes(&image.bgra)?;
+            let buffer = writer
+                .WriteBytes(&image.bgra)
+                .and_then(|()| writer.DetachBuffer());
+            let _ = writer.Close();
             let bitmap = SoftwareBitmap::CreateCopyWithAlphaFromBuffer(
-                &writer.DetachBuffer()?,
+                &buffer?,
                 BitmapPixelFormat::Bgra8,
                 image.width as i32,
                 image.height as i32,
                 BitmapAlphaMode::Ignore,
             )?;
-            let operation = self.0.RecognizeAsync(&bitmap)?;
+            let operation = self.0.RecognizeAsync(&bitmap).inspect_err(|_| {
+                let _ = bitmap.Close();
+            })?;
             // when은 SetCompleted 등록 오류를 바로 반환하고 완료 시 GetResults를 호출한다.
             let result = wait_for_recognition(
                 Duration::from_secs(5),
-                |completed| operation.when(completed),
+                |completed| {
+                    operation.when(move |result| {
+                        let _ = bitmap.Close();
+                        completed(result);
+                    })
+                },
                 || operation.Cancel(),
             )?;
             let lines = result.Lines()?;
@@ -208,27 +236,16 @@ impl OcrEngineHandle {
     }
 }
 #[cfg(all(test, windows))]
+#[path = "../tests/support/ocr_dib.rs"]
+mod ocr_dib;
+
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
     use std::time::Duration;
-    use windows::{
-        Win32::{Foundation::RECT, Graphics::Gdi::*},
-        core::w,
-    };
+    use windows::Win32::{Foundation::RECT, Graphics::Gdi::*};
 
     fn render(text: &str) -> Image {
-        let info = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: 800,
-                biHeight: -100,
-                biPlanes: 1,
-                biBitCount: 32,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let mut bits = std::ptr::null_mut();
         let mut rect = RECT {
             left: 20,
             top: 10,
@@ -236,46 +253,16 @@ mod tests {
             bottom: 100,
         };
         let mut text: Vec<_> = text.encode_utf16().collect();
-        // SAFETY: DC와 선택된 객체는 이 스레드에서만 사용한다. DIB 포인터를 확인하고
-        // GDI 쓰기를 완료한 후 픽셀을 복사하며 원래 객체를 복구한 뒤 해제한다.
-        unsafe {
-            let dc = CreateCompatibleDC(None);
-            assert!(!dc.is_invalid());
-            let bitmap =
-                CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0).unwrap();
-            assert!(!bits.is_null());
-            let font = CreateFontW(
-                -56,
-                0,
-                0,
-                0,
-                400,
-                0,
-                0,
-                0,
-                DEFAULT_CHARSET,
-                OUT_DEFAULT_PRECIS,
-                CLIP_DEFAULT_PRECIS,
-                ANTIALIASED_QUALITY,
-                0,
-                w!("Malgun Gothic"),
-            );
-            assert!(!font.is_invalid());
-            let old_bitmap = SelectObject(dc, bitmap.into());
-            let old_font = SelectObject(dc, font.into());
-            assert!(!old_bitmap.is_invalid() && !old_font.is_invalid());
-            assert!(PatBlt(dc, 0, 0, 800, 100, WHITENESS).as_bool());
-            assert!(DrawTextW(dc, &mut text, &mut rect, DT_SINGLELINE | DT_VCENTER) > 0);
-            GdiFlush().ok().unwrap();
-            let bytes = std::slice::from_raw_parts(bits.cast::<u8>(), 800 * 100 * 4).to_vec();
-            SelectObject(dc, old_font);
-            SelectObject(dc, old_bitmap);
-            let _ = DeleteObject(font.into());
-            let _ = DeleteObject(bitmap.into());
-            let _ = DeleteDC(dc);
-            Image::new(800, 100, bytes).unwrap()
-        }
+        let bytes = ocr_dib::draw(800, 100, "Malgun Gothic", 56, |dc| {
+            // SAFETY: 선택된 DIB와 글꼴은 이 호출 동안 유효하고 텍스트와 좌표는 지역 변수다.
+            unsafe {
+                assert!(PatBlt(dc, 0, 0, 800, 100, WHITENESS).as_bool());
+                assert!(DrawTextW(dc, &mut text, &mut rect, DT_SINGLELINE | DT_VCENTER) > 0);
+            }
+        });
+        Image::new(800, 100, bytes).unwrap()
     }
+
     fn has_english(languages: &[String]) -> bool {
         languages.iter().any(|s| s.starts_with("en"))
     }
@@ -302,12 +289,56 @@ mod tests {
             let result = native::wait_for_recognition::<()>(
                 Duration::from_secs(30),
                 |_| Err(error.clone()),
-                || panic!("등록 실패 시 취소하지 않는다"),
+                || {
+                    Err(windows::core::Error::from_hresult(
+                        windows::Win32::Foundation::E_FAIL,
+                    ))
+                },
             );
             assert!(
                 matches!(result, Err(OcrError::WinRt(message)) if message == error.to_string())
             );
         });
+    }
+
+    #[test]
+    fn failed_registration_cancels_the_already_started_recognition() {
+        let running = std::cell::Cell::new(true);
+        let result = native::wait_for_recognition::<()>(
+            Duration::ZERO,
+            |_| {
+                Err(windows::core::Error::from_hresult(
+                    windows::Win32::Foundation::E_FAIL,
+                ))
+            },
+            || {
+                assert!(running.replace(false));
+                Ok(())
+            },
+        );
+        assert!(result.is_err());
+        assert!(!running.get());
+    }
+
+    #[test]
+    fn a_late_result_is_disposed_inside_the_completion_boundary() {
+        struct ResultWithFailingDrop;
+        impl Drop for ResultWithFailingDrop {
+            fn drop(&mut self) {
+                panic!("late result failed");
+            }
+        }
+        let mut late = None;
+        let result = native::wait_for_recognition(
+            Duration::ZERO,
+            |completed| {
+                late = Some(completed);
+                Ok(())
+            },
+            || Ok(()),
+        );
+        assert!(result.is_err());
+        late.unwrap()(Ok(ResultWithFailingDrop));
     }
 
     #[test]
@@ -477,6 +508,11 @@ mod tests {
         assert!(matches!(recognize(&image), Err(OcrError::EmptyImage)));
         image.width = u32::MAX;
         assert!(matches!(recognize(&image), Err(OcrError::ImageTooLarge)));
+        let mut malformed = render("PERFECT REGAL ORB");
+        malformed.bgra.push(1);
+        assert!(recognize(&malformed).is_err());
+        malformed.bgra.truncate(3);
+        assert!(recognize(&malformed).is_err());
         assert_eq!(cache.cached_language(), Some(OcrLanguage::Auto));
         assert_eq!(
             recognize(&render("PERFECT REGAL ORB")).unwrap().trim(),

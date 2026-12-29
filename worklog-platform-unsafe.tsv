@@ -27,3 +27,7 @@ timestamp	file	unsafe_count	issues_found	fixes	commit
 2026-12-29T13:43:33Z	crates/platform/tests/unit/hook_dispatch.rs	0	추가 결함 미재현	기존 키보드 분기 테스트 통과	ddd120b736673e6b6233c239fa039c7b0853599e
 2026-12-29T13:43:33Z	crates/platform/tests/unit/hook_wheel.rs	0	추가 결함 미재현	기존 휠 경계 테스트 통과	ddd120b736673e6b6233c239fa039c7b0853599e
 2026-12-29T13:43:33Z	crates/platform/examples/hook_check.rs	0	비Windows에서 main 누락	Windows 전용 가져오기 범위를 좁힘. Linux 예제 검사 통과	ddd120b736673e6b6233c239fa039c7b0853599e
+2026-12-29T13:46:14Z	crates/platform/src/capture/wgc.rs	16	세션 전 오류에서 Closed 등록 해제 누락. 포이즌된 락에서 알림 패닉. 매핑 주소 덧셈 초과 허용	구독 소멸자로 중도 해제. 세션 종료 뒤 장치 Close. 콜백 복구, 빈 출력·복사 형상·매핑 끝 검사. WGC 실창 5건과 TLC 2개, 공통 검사 통과	1ed09ac1775067b9d1695a2c80bda8ab566fd74d
+2026-12-29T13:46:14Z	crates/platform/src/capture/hdr.rs	6	HWND 0으로 HDR 상태 조회가 성공	유효한 클라이언트 영역을 먼저 조회한 뒤 모니터 선택. 어댑터·출력은 COM 참조로 소유. 실제 창 대조 통과	1ed09ac1775067b9d1695a2c80bda8ab566fd74d
+2026-12-29T13:46:14Z	crates/platform/src/capture/mod.rs	1	RECT 차이에서 부호 역전과 정수 범위 초과 가능	널·무효 창과 뒤집힌 사각형 거부. 좌표 확장 뒤 너비와 높이, 영역 끝 확인. 캡처 단위 24건 통과	1ed09ac1775067b9d1695a2c80bda8ab566fd74d
+2026-12-29T13:46:14Z	crates/platform/tests/capture.rs	12	WM_PAINT에서 잘못된 패턴 인덱스·창 오류로 패닉 가능. 표시 실패 때 창 해제 누락	창을 생성 즉시 소유. DC·붓·패턴 확인 후 그리기. 패턴 -1·최댓값·정상값을 동기 전달해 복구 확인	1ed09ac1775067b9d1695a2c80bda8ab566fd74d
