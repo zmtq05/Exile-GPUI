@@ -20,6 +20,9 @@ mod lab_and_notices;
 #[path = "formal_traces/verify_settings_persistence.rs"]
 mod verify_settings_persistence;
 
+#[path = "formal_traces/verify_win32_hook_capture.rs"]
+mod verify_win32_hook_capture;
+
 struct Trace {
     name: &'static str,
     events: Vec<Event>,

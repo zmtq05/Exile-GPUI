@@ -20,7 +20,11 @@ timestamp	skill	step	result	evidence	commit
 2026-12-29T12:40:42Z	lab-and-notices	trace	pass	10 cases, 23 events, 43 states, corrupt ResetCopy rejected, 26011 model states	2bf4f901883a
 2026-12-29T12:40:42Z	lab-and-notices	mutation	rejected	Dropping backups on failed restore violated FailedResetProtectsCopy	2bf4f901883a
 2026-12-29T12:42:27Z	lab-and-notices	gate	pass	privacy, fmt, coverage, 18 configs, core 1471 passed 1 ignored, clippy passed	2bf4f901883a
-2026-12-29T12:44:06Z	verify-settings-persistence	mapping	model-drift	Partial saves also sync usable settings. Added separate conditional map note deletion with revision and content checks	:/verify-settings-persistence trace
-2026-12-29T12:44:07Z	verify-settings-persistence	trace	pass	12 cases, 38 events, 59 states, corrupt ClearNotes rejected, 135259 + 58 model states	:/verify-settings-persistence trace
-2026-12-29T12:44:07Z	verify-settings-persistence	mutation	rejected	Deleting stale notes broke NoteRevisionSafety, dropping sync broke PartialSaveKeepsConflict, clearing failure broke AcceptedEditsStayRecoverable	:/verify-settings-persistence trace
-2026-12-29T12:45:33Z	verify-settings-persistence	gate	pass	privacy, fmt, coverage, 18 configs, core 1472 passed 1 ignored, clippy passed	:/verify-settings-persistence trace
+2026-12-29T12:44:06Z	verify-settings-persistence	mapping	model-drift	Partial saves also sync usable settings. Added separate conditional map note deletion with revision and content checks	100ce8c51bd1
+2026-12-29T12:44:07Z	verify-settings-persistence	trace	pass	12 cases, 38 events, 59 states, corrupt ClearNotes rejected, 135259 + 58 model states	100ce8c51bd1
+2026-12-29T12:44:07Z	verify-settings-persistence	mutation	rejected	Deleting stale notes broke NoteRevisionSafety, dropping sync broke PartialSaveKeepsConflict, clearing failure broke AcceptedEditsStayRecoverable	100ce8c51bd1
+2026-12-29T12:45:33Z	verify-settings-persistence	gate	pass	privacy, fmt, coverage, 18 configs, core 1472 passed 1 ignored, clippy passed	100ce8c51bd1
+2026-12-29T12:46:47Z	verify-win32-hook-capture	mapping	model-drift	Added fixed acquire, note over Anoints, raw key ignores and ordered release checks	:/verify-win32-hook-capture trace
+2026-12-29T12:46:47Z	verify-win32-hook-capture	trace	pass	17 cases, 55 events, 117 states, corrupt PasteInput rejected, 37053 + 71 model states	:/verify-win32-hook-capture trace
+2026-12-29T12:46:48Z	verify-win32-hook-capture	mutation	rejected	Skipping Anoints below a note broke PopupWheelPasses, reversed Long/Release broke OmniReleaseSequence	:/verify-win32-hook-capture trace
+2026-12-29T12:48:24Z	verify-win32-hook-capture	gate	pass	privacy, fmt, coverage, 18 configs, core 1473 passed 1 ignored, clippy passed	:/verify-win32-hook-capture trace

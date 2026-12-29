@@ -119,25 +119,29 @@ rt_vars == <<rt_queue, rt_pending, rt_key, rt_long, rt_silent, rt_prev_silent, r
              rt_table, rt_open, rt_press_while_down, rt_long_after_end>>
 vars == <<part, stash, repeatPulse, menu_vars, key_vars, wgc_vars, wheel_vars, cal_vars, rt_vars>>
 
-\* A scene is the gem-links window plus one window in front of it. "note" is a paged pinned
+\* A scene is the gem-links window plus a bounded stack in front of it. "note" is a paged pinned
 \* note, "popup" a scrollable acquire popup, "anoints" the oil panel, "takes" other wheel owners.
-\* A Through or Covers window leaves the pointer "bare" (scene.rs tests check the stacks).
+\* "cover" is a fixed acquire popup. "stack" places a note above Anoints.
 Scene(sets, front) == [sets |-> sets, front |-> front]
 NoWindows == Scene("off", "none")
 Scenes == {Scene(w, "none") : w \in WatchSet}
           \cup (IF UseFront
                 THEN {Scene("off", "note"), Scene("fixed", "note"), Scene("fixed", "popup"),
-                      Scene("fixed", "anoints"), Scene("fixed", "takes")}
+                      Scene("fixed", "anoints"), Scene("fixed", "takes"),
+                      Scene("fixed", "cover"), Scene("fixed", "stack")}
                 ELSE {})
 Spots == {"bare"} \cup (IF "scroll" \in WatchSet THEN {"links"} ELSE {})
          \cup (IF UseFront THEN {"front"} ELSE {})
 
 \* Scene::needs_mouse
-NeedsMouse(scene) == scene.sets /= "off" \/ scene.front = "note"
+NeedsMouse(scene) == scene.sets /= "off" \/ scene.front \in {"note", "stack"}
+
+PastePasses(scene, spot) ==
+    spot = "front" /\ scene.front \in {"popup", "anoints", "stack"}
 
 \* Scene::wheel: the front window under the pointer decides; otherwise the gem sets step.
 SceneWheel(scene, spot) ==
-    IF spot = "front" /\ scene.front = "note" THEN "note"
+    IF spot = "front" /\ scene.front \in {"note", "stack"} THEN "note"
     ELSE IF spot = "front" /\ scene.front \in {"popup", "anoints", "takes"} THEN "none"
     ELSE IF spot = "links" /\ scene.sets = "scroll" THEN "none"
     ELSE IF scene.sets /= "off" THEN "links" ELSE "none"
@@ -606,7 +610,7 @@ WheelInput ==
             used == IF contended THEN sc_cache ELSE sc_shown
             event == IF ~hooked \/ wh_mods THEN "none"
                      ELSE IF wh_mode = "Wheel"
-                          THEN IF spot = "front" /\ used.front \in {"popup", "anoints"} THEN "none" ELSE "wheel"
+                          THEN IF PastePasses(used, spot) THEN "none" ELSE "wheel"
                           ELSE IF active THEN SceneWheel(used, spot) ELSE "none"
         IN
         /\ wh_last' = IF event /= "none" THEN "consumed" ELSE "passed"
@@ -828,8 +832,18 @@ RtConsume ==
        /\ rt_long_after_end' = (rt_long_after_end \/ (e = "long" /\ ~rt_open))
     /\ UNCHANGED <<rt_pending, rt_key, rt_long, rt_silent, rt_prev_silent>>
 
+\* No new key state or action for repeats, early timers and unmatched releases.
+RtIgnored(input) ==
+    /\ part = "retry"
+    /\ CASE input = "repeat" -> rt_key # "up"
+         [] input = "early" -> rt_key = "owned" /\ ~rt_long
+         [] input = "timer" -> rt_key # "owned" \/ rt_long
+         [] input = "stray" -> rt_key = "up"
+    /\ UNCHANGED vars
+
 RetryNext == RtOther \/ RtPress \/ RtWheelCancel \/ RtDeadline \/ RtRelease(FALSE) \/ RtRelease(TRUE)
              \/ RtWatchdog \/ RtConsume
+             \/ \E input \in {"repeat", "early", "timer", "stray"}: RtIgnored(input)
 
 \* ---------------------------------------------------------------------------
 
@@ -912,7 +926,9 @@ NoModifiedWheelConsumed ==
 ModifiedWheelKeepsWheelMode ==
     (wh_last = "passed" /\ wh_last_mods /\ wh_last_mode = "Wheel") => wh_mode = "Wheel"
 
-OverPopup == wh_last_spot = "front" /\ wh_last_scene.front \in {"popup", "anoints"}
+OverPopup ==
+    wh_last_spot = "front" /\ (wh_last_scene.front \in {"popup", "anoints"} \/
+         (wh_last_mode = "Wheel" /\ wh_last_scene.front = "stack"))
 
 PlainWheelConsumedInWheelMode ==
     (wh_last /= "none" /\ wh_last_hooked /\ wh_last_mode = "Wheel" /\ ~wh_last_mods
@@ -964,8 +980,12 @@ LinksPlainWheelStepsSets ==
 
 \* A plain wheel over the paged note in front turns its page, with or without gem links.
 NotePlainWheelTurnsPage ==
-    (SceneDecides /\ wh_last_spot = "front" /\ wh_last_scene.front = "note")
+    (SceneDecides /\ wh_last_spot = "front" /\ wh_last_scene.front \in {"note", "stack"})
         => (wh_last = "consumed" /\ wh_last_event = "note")
+
+FixedPopupKeepsSetStepping ==
+    (SceneDecides /\ wh_last_spot = "front" /\ wh_last_scene.front = "cover")
+        => wh_last_event = "links" /\ wh_last = "consumed"
 
 \* A busy lock neither passes the wheel nor guesses: the last scene read decides.
 BusySceneUsesLastRead ==
@@ -1041,6 +1061,20 @@ OmniFlushPreservesEvents ==
 OmniDeadlineQueuesLong ==
     [][RtDeadline =>
         (rt_queue' \o rt_pending' = Append(rt_queue \o rt_pending, "long"))]_vars
+
+OmniReleaseSequence ==
+    [][ (RtRelease(FALSE) \/ RtRelease(TRUE)) =>
+          LET before == rt_queue \o rt_pending
+              after == rt_queue' \o rt_pending'
+          IN /\ rt_key' = "up" /\ ~rt_long'
+             /\ RtRelease(TRUE) /\ rt_key # "passed" => after = Append(before, "release")
+             /\ rt_key = "passed" => after = before
+             /\ rt_key = "canceled" =>
+                  after = (IF rt_silent' THEN before ELSE Append(before, "release"))
+             /\ rt_key = "owned" =>
+                  IF rt_long THEN after = Append(before, "release")
+                  ELSE after \in {Append(before, "short"), Append(before, "release"),
+                                  before \o <<"long", "release">>} ]_vars
 
 \* OMNI_ENDINGS: at most one Short/Long and one Release wait, so per-kind dedupe
 \* (discard_completion) never drops a needed ending.

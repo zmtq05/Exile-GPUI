@@ -26,7 +26,7 @@ The spec has seven independent parts (`part` in `Win32HookCapture.tla`). TLC exp
 - Scene::digit은 숫자 키와 문자 키를 받는 창을 구분한다. 창별 키 우선순위는 Rust에서 검사한다. MenuWatch 잠금과 키 차단, 휠 전달과 만능 키 종료 재시도는 같다.
 - **Covered code:**
   - `crates/platform/src/hook/controls.rs`: `set_scene`, `read_scene`, `key_scene`, `MenuWatch`. `MapInfoWindow::place`는 누르는 동안 열린 맵 정보를 `activate(id, None)`으로 바깥 클릭 감시 없이 활성화한 뒤 `update_rect`로 가리는 영역을 게시한다. 두 호출은 창을 표시하기 전에 끝나고, 이동할 때도 영역을 먼저 게시한다. `deactivate`(`DeactivateMenu`)는 활성 ID만 지우고 재배치용 준비 요청을 유지한다.
-  - `crates/core/src/input/scene.rs`: `Scene::wheel`, `needs_mouse`, `passes_during_paste`. The model has one front window; `every_ordered_stack_of_three` checks the stacking order.
+  - `crates/core/src/input/scene.rs`: `Scene::wheel`, `needs_mouse`, `passes_during_paste`. The model includes a paged note above Anoints and a fixed acquire popup; `every_ordered_stack_of_three` checks the stacking order.
   - `crates/platform/src/hook/thread.rs`: `HookHandle::set_scene` posts `WM_SYNC_MENUS` after the flag toggles. `watch_stash_tabs`도 하위 탭 감시 ID가 바뀌면 같은 메시지를 보낸다. `EVENT_SYSTEM_DESKTOPSWITCH`는 전경 알림과 별도로 받는다.
   - `crates/platform/src/hook/mouse.rs`: `wheel_watch_needs_mouse`, `overlay_needs_mouse`, `remove_mouse_hook` and the Default and Wheel mode wheel branches of `handle_mouse`.
   - `crates/platform/src/hook/mode.rs`: `mouse_watchdog`, `sync_mode_at`.
@@ -57,9 +57,11 @@ java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -config Win32HookCapture.cfg
 java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -config Win32HookCaptureFlow.cfg Win32HookCapture.tla
 ```
 
+Java 21에서 `bash tools/formal-traces/run.sh --negative verify-win32-hook-capture`로 [키 판정과 휠 대상](../../../tools/formal-traces/verify-win32-hook-capture/README.md)을 재생한다. `FixedPopupKeepsSetStepping`은 스크롤하지 않는 획득함 아래의 세트 넘김을 확인한다. `OmniReleaseSequence`는 일반·복구한 뗌의 큐와 재전송 순서를 검사한다.
+
 ## Findings
 
-전체 설정에서 서로 다른 상태 24,123개, Wheel 모드를 제외한 흐름 설정에서 71개를 탐색했고 모든 규칙을 통과했다. `ReconcilePress`는 보정과 일반 키에 같은 규칙을 적용한다. 훅 공백 중 처음 관측한 누름은 게임에 맡긴다. `RtRelease(TRUE)`는 놓친 Omni 뗌을 복구할 때 `Release`만 보낸다.
+전체 설정에서 서로 다른 상태 37,053개, Wheel 모드를 제외한 흐름 설정에서 71개를 탐색했고 모든 규칙을 통과했다. `ReconcilePress`는 보정과 일반 키에 같은 규칙을 적용한다. 훅 공백 중 처음 관측한 누름은 게임에 맡긴다. `RtRelease(TRUE)`는 놓친 Omni 뗌을 복구할 때 `Release`만 보낸다.
 
 - **Omni ending loss fixed (2026-12-19).** `Completion` had no Omni kind, so with a full queue the Short/Release of a consumed Omni press was dropped and `omni_down` stayed set. A Long that could not be sent also suppressed its trailing Release. `Completion::OmniHold` and `Completion::OmniRelease` now retain them, and the trailing Release follows a retained Long.
 
@@ -67,6 +69,8 @@ java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -config Win32HookCaptureFlow
 - 보정 중에 누른 Esc를 물리 상태로 복구할 때 일반 키 표에도 기록하면, 키를 뗀 뒤 다음 Esc가 게임으로 빠졌다. `Press::Calibration`이 같은 슬롯을 쓰며, 모든 키 뗌은 그 슬롯을 비운다. `cal_game_down`은 최초 눌림의 실제 전달 경로를 별도로 기록한다.
 
 ## Mutations (each caught, then dropped)
+
+- 메모 아래의 성유 창을 붙여넣기 모드에서 건너뛰면 `PopupWheelPasses`가 위반된다.
 
 - `update_rect` turns on `dismiss_outside`, `deactivate` clears the request instead of the ID, `outside` ignores `dismiss_outside`, or `outside` never answers -> `OutsideClickClosesWatchedMenuOnly`.
 - A key callback reads the scene without storing it in `State::scene` -> `BusySceneUsesLastRead` (checked alone; `PopupWheelPasses` fails first with the full config).
