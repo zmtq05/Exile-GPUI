@@ -210,7 +210,7 @@ impl WindowSearch<'_> {
     }
 }
 
-fn window_pid(hwnd: HWND) -> Option<u32> {
+pub(super) fn window_pid(hwnd: HWND) -> Option<u32> {
     if hwnd.is_invalid() {
         return None;
     }

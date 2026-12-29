@@ -302,6 +302,73 @@ fn failed_send_stops_and_releases_held_keys() {
 }
 
 #[test]
+fn unfinished_sequence_releases_each_key_once() {
+    use Step::Down;
+    reset(None, None);
+    let steps = [Down(0x11), Down(0x56), Down(0x56)];
+    let result = CANCEL.with(|cancel| run_with(&steps, cancel, || true, capture));
+    CAPTURE.with_borrow(|state| {
+        assert_eq!(
+            &state.keys[3..],
+            &[(0x56, true, false), (0x11, true, false)]
+        );
+    });
+    assert_eq!(result, SendRun::Stopped);
+    assert!(!owns_modifier(VK_LCONTROL));
+}
+
+#[test]
+fn cancellation_during_target_or_modifier_check_prevents_the_next_press() {
+    for during_target in [true, false] {
+        reset(None, None);
+        let sent = CANCEL.with(|cancel| {
+            let cancel_during = |target| {
+                if target == during_target {
+                    cancel.store(true, Ordering::Relaxed);
+                }
+                target
+            };
+            run_copy_with(
+                &copy_steps(),
+                cancel,
+                || cancel_during(true),
+                |_| cancel_during(false),
+                capture,
+            )
+        });
+        assert!(!sent);
+        CAPTURE.with_borrow(|state| assert!(state.keys.is_empty()));
+    }
+}
+
+#[test]
+fn panic_after_press_or_at_next_target_check_releases_before_unwinding() {
+    for during_press in [true, false] {
+        reset(None, None);
+        let result = std::panic::catch_unwind(|| {
+            let mut checks = 0;
+            run_steps(
+                &copy_steps(),
+                &AtomicBool::new(false),
+                || {
+                    checks += 1;
+                    assert!(checks == 1, "target failed");
+                    true
+                },
+                |_| false,
+                capture,
+                |_| assert!(!during_press, "press callback failed"),
+            )
+        });
+        assert!(result.is_err());
+        CAPTURE.with_borrow(|state| {
+            assert_eq!(state.keys, [(0x11, false, false), (0x11, true, false)]);
+        });
+        assert!(!owns_modifier(VK_LCONTROL));
+    }
+}
+
+#[test]
 fn cancellation_after_last_step_releases_key() {
     reset(Some(1), None);
     assert_eq!(

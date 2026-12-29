@@ -15,7 +15,7 @@ use windows::Win32::{
             VK_ESCAPE, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_RCONTROL, VK_RETURN,
             VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT,
         },
-        WindowsAndMessaging::{GetWindowThreadProcessId, WindowFromPoint},
+        WindowsAndMessaging::WindowFromPoint,
     },
 };
 
@@ -73,19 +73,14 @@ pub fn right_click_at(pid: u32, point: PhysicalPoint) -> TapOutcome {
     if cursor_physical() != Some(point) {
         return TapOutcome::NotSent { blocked: false };
     }
-    let mut hit_pid = 0;
-    // SAFETY: 포인터는 쓰기 가능한 지역 변수이며, 사라진 창은 PID를 남기지 않는다.
-    unsafe {
-        let hit = WindowFromPoint(POINT {
+    // SAFETY: 물리 좌표를 값으로 넘기며 창을 소유하지 않는다.
+    let hit = unsafe {
+        WindowFromPoint(POINT {
             x: point.x,
             y: point.y,
-        });
-        if hit.is_invalid() {
-            return TapOutcome::NotSent { blocked: false };
-        }
-        GetWindowThreadProcessId(hit, Some(&mut hit_pid));
-    }
-    if hit_pid != pid || game::foreground_pid() != Some(pid) {
+        })
+    };
+    if game::window_pid(hit) != Some(pid) || game::foreground_pid() != Some(pid) {
         return TapOutcome::NotSent { blocked: false };
     }
     let inputs = [
@@ -332,7 +327,7 @@ pub(crate) fn replay_key_up_once(index: u16) -> Result<(), SendFailure> {
 /// 단계마다 취소를 확인하고, 키 누름 직전마다 `still_ok`로 대상이 아직 맞는지 확인한다.
 /// 대상 확인이 실패하면 남은 키를 보내지 않고 `cancel`을 켜서 취소로 기록한다.
 /// 취소, 대상 확인 실패, 송신 실패이면 누른 키를 떼고 멈춘 이유를 돌려준다.
-/// Wait 중에도 취소를 확인한다.
+/// Wait 중에도 취소를 확인한다. 마지막에 덜 뗀 키가 있으면 모두 떼고 중단으로 처리한다.
 pub fn run(steps: &[Step], cancel: &AtomicBool, still_ok: impl FnMut() -> bool) -> SendRun {
     run_with(steps, cancel, still_ok, send_inputs)
 }
@@ -522,10 +517,14 @@ fn run_steps(
     send: fn(&[INPUT]) -> Result<(), SendFailure>,
     mut on_down: impl FnMut(u16),
 ) -> SendRun {
-    let mut held = Vec::<HeldKey>::with_capacity(4);
+    let mut pending = PendingKeys {
+        keys: Vec::with_capacity(4),
+        send,
+    };
+    let held = &mut pending.keys;
     for (index, step) in steps.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
-            return release_held(held, send, false, false);
+            return pending.release_held(false, false);
         }
         let (vk, up) = match *step {
             Step::Down(vk) => {
@@ -535,9 +534,13 @@ fn run_steps(
                     || MODIFIERS
                         .into_iter()
                         .any(|key| !(our_ctrl && key == VK_LCONTROL) && is_down(key))
+                    || cancel.load(Ordering::Relaxed)
                 {
                     cancel.store(true, Ordering::Relaxed);
-                    return release_held(held, send, false, false);
+                    return pending.release_held(false, false);
+                }
+                if held.try_reserve(1).is_err() {
+                    return pending.release_held(false, false);
                 }
                 (vk, false)
             }
@@ -552,18 +555,18 @@ fn run_steps(
         if let Err(failure) = send(&[key_input(vk, up)]) {
             let is_final_release =
                 index + 1 == steps.len() && up && held.len() == 1 && held[0].0 == vk;
-            return release_held(held, send, failure.blocked, is_final_release);
+            return pending.release_held(failure.blocked, is_final_release);
         }
         if let Some(index) = held.iter().position(|key| key.0 == vk) {
             held.remove(index);
         }
         if let Some(key) = pressed {
-            on_down(vk);
             held.push(key);
+            on_down(vk);
         }
     }
-    if !held.is_empty() && cancel.load(Ordering::Relaxed) {
-        return release_held(held, send, false, false);
+    if !held.is_empty() {
+        return pending.release_held(false, false);
     }
     SendRun::Done
 }
@@ -580,40 +583,55 @@ fn wait_unless_cancelled(ms: u32, cancel: &AtomicBool) {
     }
 }
 
-fn release_held(
-    mut held: Vec<HeldKey>,
+struct PendingKeys {
+    keys: Vec<HeldKey>,
     send: fn(&[INPUT]) -> Result<(), SendFailure>,
-    send_blocked: bool,
-    is_final_release: bool,
-) -> SendRun {
-    let mut blocked = send_blocked;
-    held.reverse();
-    for attempt in 0..=RELEASE_RETRIES {
-        if held.is_empty() {
-            break;
+}
+
+impl Drop for PendingKeys {
+    fn drop(&mut self) {
+        if !self.keys.is_empty() {
+            // 대상 확인이나 진행 콜백에서 패닉이 나도 원래 패닉을 보존한다.
+            crate::ffi_callback(|| {
+                self.release_held(false, false);
+            });
         }
-        if attempt > 0 {
-            wait_for_release_retry();
-        }
-        held.retain(|key| match send(&[key_input(key.0, true)]) {
-            Ok(()) => false,
-            Err(failure) => {
-                blocked |= failure.blocked;
-                true
+    }
+}
+
+impl PendingKeys {
+    fn release_held(&mut self, send_blocked: bool, is_final_release: bool) -> SendRun {
+        let mut held = std::mem::take(&mut self.keys);
+        let send = self.send;
+        let mut blocked = send_blocked;
+        held.reverse();
+        for attempt in 0..=RELEASE_RETRIES {
+            if held.is_empty() {
+                break;
             }
-        });
-    }
-    if is_final_release && held.is_empty() {
-        return SendRun::Done;
-    }
-    for HeldKey(vk) in held {
-        log::warn!("SendInput 재시도 후에도 키 뗌을 확인하지 못했습니다 (VK {vk:#04x})");
-    }
-    warn_if_blocked(blocked);
-    if blocked {
-        SendRun::Blocked
-    } else {
-        SendRun::Stopped
+            if attempt > 0 {
+                wait_for_release_retry();
+            }
+            held.retain(|key| match send(&[key_input(key.0, true)]) {
+                Ok(()) => false,
+                Err(failure) => {
+                    blocked |= failure.blocked;
+                    true
+                }
+            });
+        }
+        if is_final_release && held.is_empty() {
+            return SendRun::Done;
+        }
+        for HeldKey(vk) in held {
+            log::warn!("SendInput 재시도 후에도 키 뗌을 확인하지 못했습니다 (VK {vk:#04x})");
+        }
+        warn_if_blocked(blocked);
+        if blocked {
+            SendRun::Blocked
+        } else {
+            SendRun::Stopped
+        }
     }
 }
 
