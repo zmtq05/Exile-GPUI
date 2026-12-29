@@ -34,7 +34,7 @@ description: "TLC for immediate settings saves, restart apply, search lists, clo
 ## Coverage Record
 
 - 기준 커밋은 `b8c3b2ae`이다. `121b4834..b8c3b2ae`에서 매니페스트 39개 경로(앱 37개, 코어 2개)를 대상으로 `git log`를 집계한 결과 64개 커밋에서 34개 파일이 바뀌었다.
-- 추가한 다섯 경로에서 저장·종료 규칙에 영향을 주는 변경을 대조했다. 세 코디네이터 파일의 저장 결과 전달과 재시작 실패 처리, `ui/notepad`의 메모·빠른 메모 종료 판정, `map_tracker`의 메모 중복·용량 검사를 아래에서 다룬다. 메모 일괄 삭제의 버전·목록 대조는 이 모델 밖이며 Rust의 `clear_notes_requires_the_same_revision_but_ignores_ticks_and_rejected_edits`가 확인한다.
+- 추가한 다섯 경로에서 저장·종료 규칙에 영향을 주는 변경을 대조했다. 세 코디네이터 파일의 저장 결과 전달과 재시작 실패 처리, `ui/notepad`의 메모·빠른 메모 종료 판정, `map_tracker`의 메모 중복·용량 검사를 아래에서 다룬다. `NoteRevisionSafety`는 삽입과 일괄 삭제에서 거절 시 버전 유지, 두 조건 일치 시에만 삭제를 검사한다. 메모 시계 동작은 Rust의 `clear_notes_requires_the_same_revision_but_ignores_ticks_and_rejected_edits`가 확인한다.
 - PR #433(`373509dc`, `9ab5f667`)의 카드 여백과 단축키 클릭 영역, 찾기·접근성·문구·키 반복 처리, 비동기 창 생성의 성공 경로는 저장과 닫기 순서를 바꾸지 않는다. 빈 색상 허용은 유효 입력, 보관함 휠 설정은 일반 설정 변경으로 대표한다. `SaveTarget`별 CSV 처리와 종료 전 보관함 편집 수거는 별도 경로다.
 - 같은 화면의 찾기 결과를 열면 슬롯 편집과 새 창별 설정 행, 삭제한 항목의 되돌리기가 유지된다. 화면을 떠날 때만 이 상태를 정리한다. 저장과 재시도 순서는 같다. 이 탐색 동작은 모델 범위 밖이며 `finder_keys.rs`의 `finder_same_section_*` 테스트에서 확인한다.
 - 창별 설정은 별도 화면에서 기존 즉시 저장과 삭제 되돌리기를 사용한다. 단축키를 지정할 때 한 줄에 넣기 어려운 충돌 안내는 하단 띠에 표시한다. 저장 경로는 그대로다.
@@ -76,7 +76,13 @@ description: "TLC for immediate settings saves, restart apply, search lists, clo
 
 `apply`는 `ApplyState`를, `restart`와 `next`는 `ApplyState::Saving`의 재시작 여부와 저장하는 동안 맡은 편집을 나타낸다. `unsaved`는 저장소의 `Draft`에 저장하지 않은 편집이 있다는 뜻이다. `Draft`는 키마다 처음 고칠 때 본 값(`seen`)과 저장할 값(`to`)을 담으며, 둘이 다르면 저장하지 않은 편집이다. 바깥에서 바뀐 목록이 있으면 `Draft::save`가 그 목록만 남기고 나머지를 저장하고, `ApplySavedExceptList`가 이를 나타낸다. `SaveFailed`에서 나가는 길은 다시 저장, 되돌리기, 새 편집, 그리고 충돌한 목록의 초안만 버리는 `use_file_list`다. `begin_quit`은 치던 글의 저장을 시작하고, 새 요청을 막고, 즉시 저장·설정 저장·검색 저장 작업을 회수해 대기할 수 있게 한다. 종료 측으로 넘어간 작업도 완료까지 모델에서 진행 중으로 센다. 실제 파일 병합, 목록을 `Draft::seen`과 견주는 충돌 검사, 읽는 동안 바뀐 파일을 거절하는 규칙, 실패 시 기준값 보존은 Rust 시험으로 확인한다.
 
+### 코어 리플레이
+
+Java 21에서 `bash tools/formal-traces/run.sh --negative verify-settings-persistence`로 [설정 초안과 맵 메모](../../../tools/formal-traces/verify-settings-persistence/README.md)를 재생한다. 전체 모델의 세 번째 초기 상태는 메모를 8개까지 넣고 조건부 삭제를 시도한다. 삭제 후 삽입은 다루지 않는다. 버전 비교를 생략한 변이는 `NoteRevisionSafety`가 검출했다. 일부 저장 뒤에 실패를 지우는 변이는 `AcceptedEditsStayRecoverable`이 검출했다.
+
 ### Recorded checks
+
+Java 21에서 메모와 일부 저장을 보강한 전체 설정은 1,478,951개 생성, 135,259개 고유 상태, 주 흐름은 110개 생성, 58개 고유 상태로 통과했다. 아래는 이전 기준 기록이다.
 
 TLC 2.19 (rev 5a47802), Temurin 25, one worker, fingerprint 0. Depth includes the initial state.
 
@@ -197,7 +203,7 @@ The flow configuration explores one window, one representative restart-only chan
 - 창에만 남는 편집은 종류마다 대표 하나로 본다. `listDraft`는 추가 전 목록 입력과 묶음을 찾지 못한 채팅 명령, 메모 편집기의 미제출 초안, 맵 기록이 켜져 있을 때의 새 맵 메모, 알람이 켜져 있을 때의 추가 전 알람, 제출되지 않은 추적 이름을 나타낸다. `quickNote`는 활성화된 빠른 메모의 미제출 글이다. `offDraft`는 입력한 뒤 기능을 꺼서 남은 빠른 메모, 맵 메모와 알람 글을 나타낸다. 즉시 반영 설정 저장 실패는 failed로 남고, 재시도는 ChangeLiveSetting으로 나타낸다. 이미 큐에 보낸 메모와 알람의 저장 대기·실패는 창 밖에서도 `note`에 남는다. 저장하는 동안 여러 번 맡은 편집은 마지막 종류만 남긴다. 여러 종류의 초안을 동시에 편집하는 상황과 저장 중 입력 이벤트의 전체 순서, 종료 중 작업 핸들을 가져가는 개별 단계는 생략했다.
 - 재시작 적용을 저장하는 동안에는 `RejectedNoteEdit`가 목록 또는 빠른 메모 초안을 만든다. 맵 메모, 알람, 추적 이름 칸의 글과 처리 중인 붙여넣기는 `restart_to_apply_keeps_text_typed_during_the_settings_write`와 `restart_to_apply_waits_for_a_paste_started_during_the_settings_write`가 검사한다.
 - 다시 연 창은 진행 중인 검색 저장이 끝나야 목록을 읽지만, 모델은 그 전에도 새 검색 저장을 허용한다. 실제보다 넓은 가정이다.
-- 저장 완료(`ApplySaved`)와 코디네이터 동기화(`ApplySavedSettings`) 사이에는 `ApplyPending`으로 다른 수명 주기 전이를 막는 모델링 가정을 둔다. 실제 코드는 저장소가 실행 설정과 `RestartFailed`를 동기 갱신한 뒤 비동기 채널로 코디네이터에 전달하므로 그 사이에 종료나 새 편집이 끼어들 수 있다. `ApplySavedExceptList` 경로의 동기화도 모델에서는 생략한다.
+- 저장 완료(`ApplySaved`)와 코디네이터 동기화(`ApplySavedSettings`) 사이에는 `ApplyPending`으로 다른 수명 주기 전이를 막는 모델링 가정을 둔다. 실제 코드는 저장소가 실행 설정과 `RestartFailed`를 동기 갱신한 뒤 비동기 채널로 코디네이터에 전달하므로 그 사이에 종료나 새 편집이 끼어들 수 있다. `ApplySavedExceptList`도 저장한 값은 반영한다. `PartialSaveKeepsConflict`는 이때 미해결 목록을 실패 상태로 유지하는지 확인한다.
 - Native window loss is an external input for stale-event verification. The single-message bound, successful opens, valid apply inputs, one worker per save type, and abstract file errors exclude queue failures, OS focus and calibration behavior, IME timing, simultaneous edit combinations, file contents, partial CSV writes, and filesystem atomicity.
 
 ## Not covered

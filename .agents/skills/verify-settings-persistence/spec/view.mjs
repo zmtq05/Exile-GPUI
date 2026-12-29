@@ -8,6 +8,7 @@ export const colors = {
 };
 
 export function state({ life, search_unsaved, hold_target, hold_ripe }) {
+  if (life.notes?.active) return `맵 메모 ${life.notes.count}개 (버전 ${life.notes.rev})`;
   if (life.phase === "off") {
     if (life.signal === "settings-save-error") return "창을 닫은 뒤 저장 실패 알림";
     if (life.signal === "ignored") return "저장 전에 읽은 정규식 무시";
@@ -63,6 +64,8 @@ export function group(vars) {
 }
 
 const labels = {
+  InsertNote: "중복과 남은 자리를 확인하고 메모를 삽입한다",
+  ClearNotes: "버전과 목록이 같을 때 메모를 비운다",
   ApplySavedSettings: "실행 중인 앱에 저장한 설정을 반영한다",
   EmitResult: "저장 결과를 보낸다",
   DeliverResult: "저장 결과를 받는다",

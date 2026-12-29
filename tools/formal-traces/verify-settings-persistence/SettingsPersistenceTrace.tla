@@ -1,0 +1,69 @@
+---- MODULE SettingsPersistenceTrace ----
+EXTENDS SettingsPersistence, RustEvents
+
+\* Two setting keys, a scalar and a list. Keep the submitted value apart
+\* from subsequent edits made while the same writer still owns the save.
+VARIABLES seen, wanted, writing
+draft == <<seen, wanted, writing>>
+Base == <<100, "a=>a">>
+
+TraceInit ==
+    /\ Init /\ BeginTrace
+    /\ IF RustEvent.op = "CommitSetting" THEN life.phase = "running" ELSE life.notes.active
+    /\ seen = Base /\ wanted = Base /\ writing = Base
+
+Environment(e) ==
+    \/ e.op = "CommitSetting" /\ OpenSettings
+    \/ e.op = "Save" /\ RetrySave
+    \/ ApplySavedSettings
+
+Commit(e) ==
+    /\ CommitSetting
+    /\ wanted' = e.arg[1] /\ seen' = seen
+    /\ writing' = IF life.apply = "saving" THEN writing ELSE wanted'
+    /\ life'.apply = (IF e.arg[2] THEN "typing" ELSE "saving")
+    /\ life'.next = (IF life.apply = "saving" THEN "now" ELSE "none")
+    /\ e.after = <<life'.unsaved, wanted'>>
+
+Save(e) ==
+    LET file == e.arg
+        invalid == file = <<0, "invalid">>
+        conflict == writing[2] # seen[2] /\ file[2] \notin {seen[2], writing[2]}
+        scalar == writing[1] # seen[1]
+        status == IF invalid THEN "error" ELSE IF ~conflict THEN "saved"
+                  ELSE IF scalar THEN "partial" ELSE "conflict"
+        failed == status \in {"error", "conflict"}
+        written == IF failed THEN file
+                   ELSE <<IF scalar THEN writing[1] ELSE file[1],
+                          IF conflict \/ writing[2] = seen[2] THEN file[2] ELSE writing[2]>>
+    IN  /\ CASE failed -> ApplyWriteFailed
+             [] status = "partial" -> ApplySavedExceptList
+             [] OTHER -> ApplySaved
+        /\ seen' = IF failed THEN seen ELSE IF conflict THEN <<written[1], seen[2]>> ELSE written
+        /\ wanted' = wanted /\ writing' = wanted
+        /\ e.after = <<status, life'.unsaved, written, seen', wanted'>>
+
+Observe(e) ==
+    CASE e.op = "CommitSetting" -> Commit(e)
+      [] e.op = "Save" -> Save(e)
+      [] e.op = "UseFileList" ->
+            /\ UseFileList /\ seen' = e.arg /\ wanted' = e.arg /\ writing' = e.arg
+            /\ life'.apply = "idle" /\ e.after = <<life'.unsaved, seen', wanted'>>
+      [] e.op = "WithdrawTyping" ->
+            /\ WithdrawTyping /\ wanted' = seen /\ writing' = seen /\ UNCHANGED seen
+            /\ life'.apply = "idle" /\ e.after = <<life'.unsaved, wanted'>>
+      [] e.op = "InsertNote" ->
+            /\ InsertNote(e.arg) /\ UNCHANGED draft
+            /\ e.after = <<CanAddNote(e.arg, life.notes.count < 8), life'.notes.ok,
+                           life'.notes.count, life'.notes.rev>>
+      [] e.op = "ClearNotes" ->
+            /\ ClearNotes(e.arg[1] = life.notes.rev, e.arg[2]) /\ UNCHANGED draft
+            /\ e.after = <<life'.notes.ok, life'.notes.count, life'.notes.rev>>
+      [] OTHER -> FALSE
+
+TraceNext ==
+    \/ /\ AdvanceTrace /\ Observe(RustEvent) /\ Next
+    \/ /\ traceIndex <= Len(Cases[traceName])
+       /\ Environment(RustEvent) /\ Next /\ UNCHANGED <<traceName, traceIndex, draft>>
+    \/ /\ EndTrace /\ UNCHANGED <<vars, draft>>
+====

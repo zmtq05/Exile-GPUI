@@ -111,6 +111,7 @@ LifecycleInit ==
      runningSynced |-> TRUE, signal |-> "none", source |-> "none", openAtDelivery |-> FALSE,
      readAt |-> 0, savedAt |-> 0, retryMode |-> "none",
      note |-> "saved",
+     notes |-> [active |-> FALSE, count |-> 0, rev |-> 0, ok |-> FALSE],
      restartDraft |-> FALSE, restartOwed |-> FALSE,
      search |-> "none", searchNext |-> "none", searchFailMode |-> "none", searchUnsaved |-> FALSE,
      live |-> "idle", watchedLive |-> FALSE,
@@ -291,7 +292,8 @@ ApplySavedExceptList ==
     /\ Active
     /\ life.apply = "saving" /\ life.next = "none" /\ life.unsaved
     /\ life' = [life EXCEPT !.apply = "failed", !.restart = FALSE, !.armed = FALSE,
-                     !.unsaved = TRUE, !.restartOwed = FALSE]
+                     !.unsaved = TRUE, !.restartOwed = FALSE,
+                     !.runningSynced = FALSE, !.signal = "Applied"]
 
 \* save_finished의 Err. 새 편집을 맡았으면 이어서 다시 저장한다. 재시작하려던 값은 저장소가 맡지 않고
 \* 창에 돌려준다. 종료 중에는 상태를 이미 넘겼으므로 돌려줄 창이 없다.
@@ -658,18 +660,58 @@ EditorGuards ==
       /\ \A dup, room \in BOOLEAN: CanAddNote(dup, room) = (room /\ ~dup)
       /\ \A on, text \in BOOLEAN: QuickDraft(on, text) = (on /\ text)
 
+\* A bounded MapTracker, separate from the window lifecycle. The fixture
+\* inserts up to MAX_MAP_NOTES and tests one conditional bulk deletion.
+NoteStep(accepted, count) ==
+    /\ life.notes.active /\ UNCHANGED holdVars
+    /\ life' = [life EXCEPT !.notes.ok = accepted,
+                    !.notes.count = IF accepted THEN count ELSE @,
+                    !.notes.rev = IF accepted THEN @ + 1 ELSE @]
+
+InsertNote(duplicate) ==
+    /\ life.notes.rev = life.notes.count
+    /\ duplicate => life.notes.count > 0
+    /\ NoteStep(CanAddNote(duplicate, life.notes.count < 8), life.notes.count + 1)
+
+ClearNotes(fresh, same) ==
+    NoteStep(fresh /\ same /\ life.notes.count > 0, 0)
+
+NoteBounds ==
+    /\ life.notes.count \in 0..8 /\ life.notes.rev \in 0..9
+    /\ life.notes.count # 0 => life.notes.rev = life.notes.count
+
+NoteRevisionSafety ==
+    [][life.notes.active =>
+        /\ life'.notes.rev = life.notes.rev + (IF life'.notes.ok THEN 1 ELSE 0)
+        /\ ~life'.notes.ok => life'.notes.count = life.notes.count
+        /\ \A dup \in BOOLEAN:
+            InsertNote(dup) =>
+                /\ life'.notes.ok = (~dup /\ life.notes.count < 8)
+                /\ life'.notes.ok => life'.notes.count = life.notes.count + 1
+        /\ \A fresh, same \in BOOLEAN:
+            ClearNotes(fresh, same) =>
+                /\ life'.notes.ok = (life.notes.count # 0 /\ fresh /\ same)
+                /\ life'.notes.ok => life'.notes.count = 0]_vars
+
 FlowInit == HoldInit /\ life = LifecycleInit
 
 Init ==
     /\ HoldInit
-    /\ life \in {LifecycleInit, [LifecycleInit EXCEPT !.phase = "off"]}
+    /\ life \in {LifecycleInit, [LifecycleInit EXCEPT !.phase = "off"],
+                 [LifecycleInit EXCEPT !.phase = "off", !.notes.active = TRUE]}
 
 ApplySavedSettings ==
     /\ ApplyPending /\ UNCHANGED holdVars
     /\ life' = [life EXCEPT !.signal = "none", !.runningSynced = TRUE,
-                     !.apply = IF life.signal = "RestartFailed" THEN "restartFailed" ELSE "idle"]
+                     !.apply = IF life.signal = "RestartFailed" THEN "restartFailed" ELSE @]
 
-Next ==
+PartialSaveKeepsConflict ==
+    [][ /\ ApplySavedExceptList =>
+             life'.signal = "Applied" /\ life'.unsaved /\ life'.apply = "failed" /\ ~life'.restart
+        /\ ApplySavedSettings /\ SaveFailed =>
+             life'.runningSynced /\ life'.unsaved /\ life'.apply = "failed" ]_vars
+
+StoreNext ==
     \/ ApplySavedSettings
     \/ EmitResult \/ DeliverResult \/ WatchResult
     \/ SearchEditBlocked
@@ -717,6 +759,12 @@ Next ==
     \/ RestartToUpdate
     \/ FinishDrain
     \/ LifecycleDone
+
+Next ==
+    \/ /\ ~life.notes.active /\ StoreNext
+    \/ /\ life.notes.active
+       /\ \/ \E dup \in BOOLEAN: InsertNote(dup)
+          \/ \E fresh, same \in BOOLEAN: ClearNotes(fresh, same)
 
 \* Main-flow scenario uses one successful window, one restart-only edit, and one
 \* button edit at a time. It keeps close, live save, restart, and quit interleavings.

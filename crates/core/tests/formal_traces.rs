@@ -17,6 +17,9 @@ mod startup_datapack;
 #[path = "formal_traces/lab_and_notices.rs"]
 mod lab_and_notices;
 
+#[path = "formal_traces/verify_settings_persistence.rs"]
+mod verify_settings_persistence;
+
 struct Trace {
     name: &'static str,
     events: Vec<Event>,
