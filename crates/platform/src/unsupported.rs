@@ -65,6 +65,82 @@ pub mod capture {
 pub mod clipboard {
     pub use crate::types::{ClipboardError, ClipboardImage, RECOVERY_DELAYS_MS, Restore};
 
+    impl ClipboardError {
+        pub fn text_was_published(&self) -> bool {
+            matches!(self, Self::PublishedWrite)
+        }
+    }
+
+    impl Restore {
+        pub fn sequence(self) -> Option<u32> {
+            match self {
+                Self::Restored(seq) => seq,
+                Self::Skipped => None,
+            }
+        }
+    }
+
+    pub struct FineTimer;
+
+    impl FineTimer {
+        pub fn begin() -> Self {
+            Self
+        }
+    }
+
+    pub struct Saved {
+        pub private: bool,
+    }
+
+    impl Saved {
+        pub fn private() -> Self {
+            Self { private: true }
+        }
+
+        pub fn capture() -> Result<Self, ClipboardError> {
+            Err(ClipboardError::Open)
+        }
+
+        pub fn capture_with_sequence() -> Result<(Self, u32), ClipboardError> {
+            Err(ClipboardError::Open)
+        }
+
+        pub fn capture_between() -> Result<(Self, [u32; 2]), ClipboardError> {
+            Err(ClipboardError::Open)
+        }
+    }
+
+    pub fn read_text() -> Option<String> {
+        None
+    }
+
+    pub fn read_text_with_sequence(
+        _expected_sequence: u32,
+        _accept: impl FnOnce(Option<u32>) -> bool,
+    ) -> Option<(u32, Option<String>)> {
+        None
+    }
+
+    pub fn set_private_text_if_sequence(
+        _saved: &Saved,
+        _text: &str,
+        _saved_seq: u32,
+    ) -> Result<Option<u32>, ClipboardError> {
+        Err(ClipboardError::Open)
+    }
+
+    pub fn restore_if_sequence(_saved: &Saved, _seq: u32) -> Result<Restore, ClipboardError> {
+        Err(ClipboardError::Open)
+    }
+
+    pub fn restore_if_unchanged(
+        _saved: &Saved,
+        _ours: &str,
+        _seq: u32,
+    ) -> Result<Restore, ClipboardError> {
+        Err(ClipboardError::Open)
+    }
+
     pub fn sequence() -> u32 {
         0
     }
@@ -116,6 +192,10 @@ pub mod file_id {
 
     use exile_core::log::tail::FileIdentity;
 
+    pub fn move_noreplace(_from: &Path, _to: &Path) -> io::Result<()> {
+        Err(super::unsupported())
+    }
+
     /// Unix의 파일 열기는 다른 프로세스의 쓰기·삭제를 막지 않는다.
     pub fn open_shared(path: &Path) -> io::Result<File> {
         File::open(path)
@@ -145,6 +225,18 @@ pub mod game {
 
     pub use crate::types::{Game, exe_name_matches};
     use crate::{Hwnd, PhysicalRect};
+
+    pub fn is_process_running(_exe_names: &[String]) -> bool {
+        false
+    }
+
+    pub fn is_alive(_game: &Game) -> bool {
+        false
+    }
+
+    pub fn foreground_exclusive_fullscreen() -> bool {
+        false
+    }
 
     pub fn find_game(_exe_names: &[String]) -> Option<Game> {
         None
@@ -249,7 +341,32 @@ pub mod hook {
 }
 
 pub mod instance {
+    use std::convert::Infallible;
+    use std::io;
     use std::path::{Path, PathBuf};
+
+    pub struct InstanceGuard(Infallible);
+    pub struct WakeReceiver(Infallible);
+
+    impl WakeReceiver {
+        pub fn try_take(&self) -> bool {
+            match self.0 {}
+        }
+    }
+
+    pub fn single_instance(_name: &str) -> io::Result<Option<InstanceGuard>> {
+        Err(super::unsupported())
+    }
+
+    pub fn create_wake_receiver(_name: &str) -> io::Result<WakeReceiver> {
+        Err(super::unsupported())
+    }
+
+    pub fn signal_wake(_name: &str) -> bool {
+        false
+    }
+
+    pub fn message_box(_text: &str) {}
 
     const UNSUPPORTED: &str = "Windows에서만 열 수 있습니다";
 
@@ -271,7 +388,49 @@ pub mod instance {
 }
 
 pub mod log_reader {
+    use std::convert::Infallible;
+    use std::path::PathBuf;
+    use std::time::SystemTime;
+
+    use exile_core::log::{LogEvent, LogTime};
+
     pub use crate::types::LogStatus;
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub enum LogMessage {
+        Event(LogEvent),
+        LastLine(LogTime),
+        StartPatch(Option<String>),
+        Oversized(u32),
+        Status(LogStatus),
+    }
+
+    pub struct LogReader;
+    pub struct LogReaderHandle(Infallible);
+
+    impl LogReader {
+        pub fn spawn(
+            _path: PathBuf,
+            _game_started: Option<SystemTime>,
+            _tx: async_channel::Sender<LogMessage>,
+        ) -> std::io::Result<LogReaderHandle> {
+            Err(super::unsupported())
+        }
+    }
+
+    impl LogReaderHandle {
+        pub fn set_paused(&self, _on: bool) {
+            match self.0 {}
+        }
+
+        pub fn request_stop(&self) {
+            match self.0 {}
+        }
+
+        pub fn join(self) -> std::thread::Result<()> {
+            match self.0 {}
+        }
+    }
 }
 
 pub mod mouse_pos {
@@ -287,6 +446,55 @@ pub mod mouse_pos {
 }
 
 pub mod send {
+    use std::sync::atomic::AtomicBool;
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum TapOutcome {
+        NotSent { blocked: bool },
+        Complete,
+        ReleaseUnconfirmed { blocked: bool },
+    }
+
+    pub fn right_click_at(_pid: u32, _point: crate::PhysicalPoint) -> TapOutcome {
+        TapOutcome::NotSent { blocked: false }
+    }
+
+    pub fn retry_right_release(_blocked: bool) -> bool {
+        false
+    }
+
+    pub fn wait_modifiers_released(_timeout_ms: u32) -> bool {
+        false
+    }
+
+    pub fn run(_steps: &[Step], _cancel: &AtomicBool, _still_ok: impl FnMut() -> bool) -> SendRun {
+        SendRun::Stopped
+    }
+
+    pub fn run_paste(
+        _steps: &[Step],
+        _cancel: &AtomicBool,
+        _still_ok: impl FnMut() -> bool,
+    ) -> (bool, SendRun) {
+        (false, SendRun::Stopped)
+    }
+
+    pub fn run_copy(
+        _steps: &[Step],
+        _cancel: &AtomicBool,
+        _still_ok: impl FnMut() -> bool,
+    ) -> bool {
+        false
+    }
+
+    pub fn run_chat(
+        _steps: &[Step],
+        _cancel: &AtomicBool,
+        _still_ok: impl FnMut() -> bool,
+    ) -> (ChatRun, SendRun) {
+        (ChatRun::Untouched, SendRun::Stopped)
+    }
+
     pub fn hold_lcontrol(_pid: u32) -> bool {
         false
     }
@@ -372,6 +580,26 @@ pub mod window {
         Default::default()
     }
     pub fn hide_settings_window(_hwnd: Hwnd) {}
+
+    pub fn show_settings_window(_hwnd: Hwnd) -> io::Result<()> {
+        Ok(())
+    }
+
+    pub fn show_settings_window_inactive(_hwnd: Hwnd) {}
+
+    pub fn activate_game_after_settings(_hwnd: Hwnd, _expected_pid: u32) -> bool {
+        false
+    }
+
+    pub fn flash_until_foreground(_hwnd: Hwnd) {}
+
+    pub fn monitor_rect(_near: Hwnd) -> io::Result<PhysicalRect> {
+        Err(super::unsupported())
+    }
+
+    pub fn monitor_layout(_near: Hwnd) -> io::Result<(usize, PhysicalRect)> {
+        Err(super::unsupported())
+    }
 
     pub fn exclude_from_capture(_hwnd: Hwnd, _on: bool) -> io::Result<()> {
         Ok(())

@@ -67,6 +67,7 @@ struct Opened {
     changes: Rc<RefCell<Vec<LiveSettings>>>,
     outcomes: Rc<RefCell<Vec<ApplyResult>>>,
     cx: VisualTestContext,
+    _leaks: crate::leak_check::LeakCheck,
 }
 
 fn open_with(live: LiveSettings, path: PathBuf, hotkey: Option<Hotkey>) -> Opened {
@@ -137,6 +138,7 @@ fn open_with_slots(
     writable: bool,
 ) -> Opened {
     let mut app = TestAppContext::single();
+    let leaks = crate::leak_check::LeakCheck::new(&app);
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
     app.update(|cx| {
         cx.set_global(exile_app::ui::icon_set::IconSet::load(
@@ -234,6 +236,7 @@ fn open_with_slots(
         changes,
         outcomes,
         cx,
+        _leaks: leaks,
     };
     // 가이드 화면을 여는 시험은 대부분 뒤쪽 탭을 본다. 첫 탭은 `슬롯`이다.
     if section == SettingsSection::Guide {

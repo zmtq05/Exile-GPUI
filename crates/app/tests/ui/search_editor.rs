@@ -79,6 +79,7 @@ struct Editor {
     root_focus: FocusHandle,
     path: PathBuf,
     _dir: TempDir,
+    _leaks: crate::leak_check::LeakCheck,
 }
 
 impl Editor {
@@ -104,6 +105,7 @@ impl Editor {
         fs::write(&settings_path, DEFAULT_SETTINGS_TOML).unwrap();
 
         let mut app = TestAppContext::single();
+        let leaks = crate::leak_check::LeakCheck::new(&app);
         app.update(|cx| {
             cx.set_global(Theme::new("Malgun Gothic".into(), &Default::default()));
         });
@@ -143,6 +145,7 @@ impl Editor {
             root_focus,
             path,
             _dir: dir,
+            _leaks: leaks,
         }
     }
 

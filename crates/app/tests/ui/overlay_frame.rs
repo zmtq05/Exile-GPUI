@@ -690,10 +690,10 @@ fn last_body_row_scrolls_fully_above_footer_in_scrollable_overlays() {
     }
 }
 
-#[test]
-fn calibrate_controls_header_divider_spans_full_panel_width() {
-    let mut app = TestAppContext::single();
-    install_theme(&mut app);
+#[gpui::test]
+fn calibrate_controls_header_divider_spans_full_panel_width(app: &mut TestAppContext) {
+    let _leaks = crate::leak_check::LeakCheck::new(app);
+    install_theme(app);
     let (view, mut cx) = app.add_window_view(|_, _| CalibrateView::default());
     cx.simulate_scale_factor_change(1.);
     cx.simulate_resize(size(px(640.), px(480.)));

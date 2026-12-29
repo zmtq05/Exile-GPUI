@@ -77,7 +77,81 @@ def workflow_env(text):
     return env
 
 
+PLATFORM = WORKFLOWS.parents[1] / "crates/platform/src"
+
+
+def rust_exports(source, children=()):
+    """Collect public paths from rustfmt-formatted modules and their inherent impls."""
+    names = set(re.findall(
+        r"^pub\s+(?:(?:async |const |unsafe )*fn|struct|enum|type|const)\s+(\w+)",
+        source, re.M,
+    ))
+    aliases = {}
+    for path in re.findall(r"^pub use ([^;]+);", source, re.M):
+        items = path.split("{", 1)[-1].rstrip("}").split(",")
+        for item in filter(None, map(str.strip, items)):
+            original, _, alias = item.split("::")[-1].partition(" as ")
+            aliases[original] = alias or original
+            names.add(alias or original)
+    for code in (source, *children):
+        for owner, body in re.findall(r"^impl (\w+) \{\n(.*?)^\}", code, re.M | re.S):
+            owner = aliases.get(owner, owner)
+            if owner in names:
+                methods = re.findall(r"^    pub (?:const |unsafe |async )*(?:fn|const) (\w+)", body, re.M)
+                names.update(f"{owner}::{method}" for method in methods)
+    return names
+
+
+def missing_platform_exports(src, stubs):
+    lib = (src / "lib.rs").read_text("utf8")
+    windows = set(re.findall(r"^#\[cfg\(windows\)\]\s+pub mod (\w+);", lib, re.M))
+    shared = re.findall(r"^#\[cfg\(not\(windows\)\)\]\s+(pub use unsupported::[^;]+;)", lib, re.M)
+    modules = windows & rust_exports("\n".join(shared))
+    if not modules:
+        raise ValueError("No shared platform modules found in lib.rs")
+    bodies = dict(re.findall(r"^pub mod (\w+) \{\n(.*?)^\}", stubs, re.M | re.S))
+    missing = []
+    for module in sorted(modules):
+        path = src / f"{module}.rs"
+        if not path.exists():
+            path = src / module / "mod.rs"
+        children = (p.read_text("utf8") for p in (src / module).glob("*.rs") if p != path)
+        expected = rust_exports(path.read_text("utf8"), children)
+        actual = rust_exports(textwrap.dedent(bodies.get(module, "")))
+        missing.extend(f"{module}::{name}" for name in sorted(expected - actual))
+    return missing
+
+
+class PlatformExportsTest(unittest.TestCase):
+    def test_missing_aliased_method_and_grouped_export(self):
+        stubs = (PLATFORM / "unsupported.rs").read_text("utf8")
+        changed = stubs.replace("pub fn capture_with_timing(", "fn capture_with_timing(")
+        changed = changed.replace("pub fn restore_if_sequence(", "fn restore_if_sequence(")
+        self.assertEqual(missing_platform_exports(PLATFORM, changed),
+                         ["capture::Capturer::capture_with_timing", "clipboard::restore_if_sequence"])
+
+    def test_missing_function(self):
+        stubs = (PLATFORM / "unsupported.rs").read_text("utf8")
+        changed = stubs.replace("pub fn primary_button_down(", "fn primary_button_down(")
+        self.assertEqual(missing_platform_exports(PLATFORM, changed),
+                         ["mouse_pos::primary_button_down"])
+
+    def test_platform_exports(self):
+        stubs = (PLATFORM / "unsupported.rs").read_text("utf8")
+        missing = missing_platform_exports(PLATFORM, stubs)
+        self.assertFalse(missing, "Missing from unsupported.rs: " + ", ".join(missing))
+
+
 class CiPolicyTest(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("pwsh"), "requires PowerShell 7")
+    def test_local_runner_parameters(self):
+        result = subprocess.run(
+            ["pwsh", "-NoProfile", "-Command",
+             "(Get-Command ./tools/verify-pr.ps1 -ErrorAction Stop).Parameters.Keys"],
+            cwd=WORKFLOWS.parents[1], check=True, capture_output=True, text=True,
+        )
+        self.assertLessEqual({"SkipRust", "SkipFormal", "Fast"}, set(result.stdout.splitlines()))
+
     @unittest.skipUnless(shutil.which("pwsh"), "requires PowerShell 7")
     def test_release_package_matches_updater(self):
         root = WORKFLOWS.parents[1]
@@ -189,6 +263,9 @@ class CiPolicyTest(unittest.TestCase):
     def test_python_tests_follow_their_inputs(self):
         for path, suite in [
             (b"tools/release/package.ps1", "test_ci_policy"),
+            (b"tools/verify-pr.ps1", "test_ci_policy"),
+            (b"crates/platform/src/clipboard/mod.rs", "test_ci_policy"),
+            (b"crates/platform/src/unsupported.rs", "test_ci_policy"),
             (b".githooks/pre-commit", "test_check_privacy"),
             (b".github/scripts/ci_policy.py", "test_ci_policy"),
             (b".github/scripts/formal_coverage.py", "test_ci_policy test_formal_coverage"),

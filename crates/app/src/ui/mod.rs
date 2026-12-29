@@ -155,6 +155,9 @@ impl DebugState {
 }
 
 #[cfg(test)]
+mod leak_check;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
