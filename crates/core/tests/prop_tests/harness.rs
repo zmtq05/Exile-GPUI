@@ -28,6 +28,21 @@ impl Rng {
         (0..self.below(max + 1)).map(|_| step(self)).collect()
     }
 
+    /// Relative ticks keep a trace monotonic even after deleting events while shrinking.
+    pub fn timeline<T: Copy>(&mut self, max: usize, delay: u32, actions: &[T]) -> Vec<(u32, T)> {
+        self.sequence(max, |rng| {
+            let delta = match rng.below(6) {
+                0 => 0,
+                1 => 1,
+                2 => delay.saturating_sub(1),
+                3 => delay,
+                4 => delay.saturating_add(1),
+                _ => rng.below(1000) as u32,
+            };
+            (delta, rng.pick(actions))
+        })
+    }
+
     pub fn hangul(&mut self) -> char {
         char::from_u32(0xac00 + self.below(11_172) as u32).unwrap()
     }

@@ -7,6 +7,7 @@ mod prop_tests {
 
     mod datapack;
     mod harness;
+    mod input;
     mod items;
     mod log;
     mod ocr;
