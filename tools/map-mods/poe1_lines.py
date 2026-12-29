@@ -7,11 +7,14 @@ and Korean/mods.json). Lines that only scale rewards and show in the item header
 (atlas drops, item rarity, pack size) are left out, as the game sums them there.
 """
 
-import json
 import re
 import subprocess
 import sys
 from pathlib import Path
+
+# Both RePoE scripts run directly, including from outside the checkout.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "essences"))
+from repoe_tables import load_table
 
 MAP_TAGS = {
     "low_tier_map", "mid_tier_map", "top_tier_map", "uber_tier_map",
@@ -41,8 +44,8 @@ def clean(text):
 
 def keep_area_mod(row):
     # Release unrelated mods during decoding, without confusing malformed null records with them.
-    domain = row.get("domain")
-    if isinstance(domain, str) and domain and domain != "area" and domain == domain.strip():
+    domain = row["domain"]
+    if domain and domain != "area" and domain == domain.strip():
         return OTHER_DOMAIN
     return row
 
@@ -86,12 +89,7 @@ def effect_lines(mod):
 
 
 def extract(path):
-    try:
-        mods = json.loads(path.read_bytes().decode("utf-8-sig"), object_hook=keep_area_mod)
-    except (OSError, ValueError, RecursionError) as error:
-        raise ValueError(f"{path}: {error}") from error
-    if not isinstance(mods, dict):
-        raise ValueError(f"{path}: expected JSON object")
+    mods = load_table(path, mod_hook=keep_area_mod)
     seen = set()
     selected = set()
     for key, mod in mods.items():

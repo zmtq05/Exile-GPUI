@@ -88,6 +88,18 @@ class MapLinesTests(unittest.TestCase):
             with self.subTest(weights=broken), self.assertRaisesRegex(ValueError, r"Map0.*spawn_weights"):
                 self.extract(mod("bad", spawn_weights=broken))
 
+    def test_duplicate_rows_nested_keys_and_non_json_numbers_cannot_hide_in_an_export(self):
+        row = json.dumps(mod("original"))
+        for broken in [
+            '{"Map0":' + row + ',"Map0":' + json.dumps(mod("replacement")) + '}',
+            '{"Map0":' + row.replace('"text":', '"text":"lost","text":') + '}',
+            '{"Map0":' + row.replace('"weight":', '"weight":0,"weight":') + '}',
+            '{"Map0":' + row + ',"ignored":{"domain":"item","weight":NaN}}',
+        ]:
+            self.path.write_text(broken, encoding="utf-8")
+            with self.subTest(data=broken), self.assertRaisesRegex(ValueError, r"mods\.json"):
+                maps.lines(self.path)
+
     def test_missing_partial_invalid_and_non_object_files_include_path(self):
         for raw in (None, b'{"x":', b"\xff", b"null", b"[]"):
             if raw is not None:
