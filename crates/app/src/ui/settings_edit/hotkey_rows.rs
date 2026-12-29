@@ -25,34 +25,25 @@ impl SettingsWindow {
         cx: &Context<Self>,
     ) -> Div {
         let theme = cx.global::<Theme>();
-        let app = widgets::settings_key_section(
-            "앱",
-            APP_HOTKEYS
-                .into_iter()
-                .flat_map(|key| {
-                    [
-                        Some(self.key_row(key, scale, cx)),
-                        (key == Omni).then(|| self.omni_guide(scale, cx).mx(theme.px(14., scale))),
-                    ]
-                    .into_iter()
-                    .flatten()
-                })
-                .chain([
-                    self.toggle_row(StashWheel, StashWheel.label(self.game()), scale, cx),
-                    self.toggle_row_enabled(
-                        StashWheelReverse,
-                        StashWheelReverse.label(self.game()),
-                        self.edits.pending.pending().qol.stash_wheel,
-                        scale,
-                        cx,
-                    ),
-                ]),
-            theme,
-            scale,
-        )
-        .debug_selector(|| "settings-hotkeys-app".into());
+        let keys = APP_HOTKEYS.into_iter().flat_map(|key| {
+            std::iter::once(self.key_row(key, scale, cx))
+                .chain((key == Omni).then(|| self.omni_guide(scale, cx).into()))
+        });
+        let stash = [
+            self.toggle_row(StashWheel, StashWheel.label(self.game()), scale, cx),
+            self.toggle_row_enabled(
+                StashWheelReverse,
+                StashWheelReverse.label(self.game()),
+                self.edits.pending.pending().qol.stash_wheel,
+                scale,
+                cx,
+            ),
+        ];
+        let app =
+            widgets::settings_key_section("앱", keys.chain(stash.map(Into::into)), theme, scale)
+                .debug_selector(|| "settings-hotkeys-app".into());
         let section_card = |section: SettingsSection| {
-            let rows: Vec<Div> = if section == SettingsSection::ChatMacros {
+            let rows: Vec<_> = if section == SettingsSection::ChatMacros {
                 (0..self.edits.pending.pending().chat_macros.groups.len())
                     .map(|index| self.chat_group_key_row(index, scale, cx))
                     .collect()

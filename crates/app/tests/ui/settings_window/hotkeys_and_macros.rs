@@ -1251,6 +1251,45 @@ fn the_hotkeys_page_lists_every_key_of_the_running_game() {
 }
 
 #[test]
+fn debug_shortcut_and_switch_share_one_card_inset() {
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Advanced);
+    let cx = &mut opened.cx;
+    let key = cx.debug_bounds("settings-toggle_debug").unwrap();
+    let switch = cx
+        .debug_bounds("settings-finder-target:ForceRedraw")
+        .unwrap();
+    let side = cx.update(|window, cx| cx.global::<Theme>().px(14., window.scale_factor()));
+    assert_eq!(key.right() - switch.right(), side);
+}
+
+#[test]
+fn mixed_shortcut_card_insets_labels_and_switches_but_keeps_full_key_hit_area() {
+    let (mut opened, _dir, _) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Hotkeys);
+    let cx = &mut opened.cx;
+    let card = cx.debug_bounds("settings-hotkeys-app").unwrap();
+    let [side, track] = cx
+        .update(|window, cx| [14., 36.].map(|n| cx.global::<Theme>().px(n, window.scale_factor())));
+    for (row, switch) in [
+        ("settings-finder-target:StashWheel", "settings-stash_wheel"),
+        (
+            "settings-finder-target:StashWheelReverse",
+            "settings-stash_wheel_reverse",
+        ),
+    ] {
+        let bounds = cx.debug_bounds(row).unwrap();
+        assert_eq!(bounds.left() - card.left(), side, "{row}");
+        assert_eq!(card.right() - bounds.right(), side, "{row}");
+        let center = cx.debug_bounds(switch).unwrap().center();
+        assert_eq!(center.x + track / 2., bounds.right(), "{switch}");
+    }
+    let mut edge = cx.debug_bounds("settings-omni").unwrap().center();
+    edge.x = card.left() + gpui::px(2.);
+    cx.simulate_click(edge, Modifiers::default());
+    cx.run_until_parked_with_frame();
+    assert!(opened.shows("settings-recording"));
+}
+
+#[test]
 fn stash_wheel_toggle_saves_immediately_on_the_hotkeys_page() {
     let (mut opened, _dir, path) = open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::Hotkeys);
     let saved = || {
