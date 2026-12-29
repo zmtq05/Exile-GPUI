@@ -53,7 +53,6 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use windows::Win32::System::DataExchange::{
     GetClipboardOwner, GetClipboardSequenceNumber, RegisterClipboardFormatW,
 };
-use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
 use windows::core::w;
 
 use snapshot::SavedFormat;
@@ -191,12 +190,9 @@ pub fn read_text_with_sequence(
     }
     // SAFETY: 클립보드를 연 동안 소유 창을 조회한다. 창은 있지만 PID 조회 실패면
     // 0을 넘겨 소유 창 자체가 없는 경우와 구분한다.
-    let owner = unsafe { GetClipboardOwner() }.ok().map(|hwnd| {
-        let mut pid = 0;
-        // SAFETY: `pid`는 호출 동안 쓸 수 있다. 창이 사라졌으면 0으로 남는다.
-        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
-        pid
-    });
+    let owner = unsafe { GetClipboardOwner() }
+        .ok()
+        .map(|hwnd| crate::game::window_pid(hwnd).unwrap_or(0));
     if !accept(owner) {
         return None;
     }

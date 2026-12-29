@@ -6,15 +6,15 @@ use windows::Win32::System::Ole::CF_UNICODETEXT;
 use super::snapshot::SavedFormat;
 use super::win32::{Clipboard, ClipboardMemory, allocate};
 use super::{
-    ClipboardError, FORMATS, NEXT_WRITE, OUR_SEQUENCE, OUR_WRITE, PROCESS_COOKIE, Restore, Saved,
-    is_our_current_write, matches_write_sequence, may_read_current, sequence,
+    ClipboardError, FORMATS, MAX_PUBLIC_BYTES, NEXT_WRITE, OUR_SEQUENCE, OUR_WRITE, PROCESS_COOKIE,
+    Restore, Saved, is_our_current_write, matches_write_sequence, may_read_current, sequence,
 };
 
 /// Publishes ordinary clipboard text and returns the sequence observed under the write lock.
 pub fn write_text(text: &str) -> Result<u32, ClipboardError> {
-    let text = allocate(&unicode_text(text)?)?;
+    let text = allocate_text(text)?;
     let mut open = Clipboard::open()?;
-    publish_text(&mut open, ClipboardMemory::Global(text), None)?;
+    publish_text(&mut open, text, None)?;
     let seq = sequence();
     if seq == 0 {
         return Err(ClipboardError::PublishedWrite);
@@ -34,10 +34,10 @@ pub fn write_text_if_sequence(
     text: &str,
     expected_seq: u32,
 ) -> Result<ClipboardWriteOutcome, ClipboardError> {
-    let text = allocate(&unicode_text(text)?)?;
+    let text = allocate_text(text)?;
     conditional_write(
         Clipboard::open()?,
-        ClipboardMemory::Global(text),
+        text,
         expected_seq,
         Clipboard::finish_restore,
     )
@@ -78,11 +78,10 @@ pub fn set_private_text_if_sequence(
     text: &str,
     saved_seq: u32,
 ) -> Result<Option<u32>, ClipboardError> {
-    let text = unicode_text(text)?;
     if FORMATS.contains(&0) {
         return Err(ClipboardError::Write);
     }
-    let text = allocate(&text)?;
+    let text = allocate_text(text)?;
     let history = allocate(&[0u32])?;
     let cloud = allocate(&[0u32])?;
     let write = NEXT_WRITE.fetch_add(1, Ordering::Relaxed);
@@ -95,7 +94,7 @@ pub fn set_private_text_if_sequence(
             (FORMATS[1], ClipboardMemory::Global(history)),
             (FORMATS[2], ClipboardMemory::Global(cloud)),
             (FORMATS[3], ClipboardMemory::Global(identity)),
-            (CF_UNICODETEXT.0.into(), ClipboardMemory::Global(text)),
+            (CF_UNICODETEXT.0.into(), text),
         ],
         matches_write_sequence(sequence(), saved_seq),
     )? {
@@ -154,11 +153,27 @@ fn roll_back(board: &mut impl Board, saved: &Saved) -> ClipboardError {
     }
 }
 
-fn unicode_text(text: &str) -> Result<Vec<u16>, ClipboardError> {
+fn allocate_text(text: &str) -> Result<ClipboardMemory, ClipboardError> {
+    let units = unicode_text(text, MAX_PUBLIC_BYTES)?;
+    allocate(&units).map(ClipboardMemory::Global)
+}
+
+fn unicode_text(text: &str, byte_limit: usize) -> Result<Vec<u16>, ClipboardError> {
     if text.contains('\0') {
         return Err(ClipboardError::Write);
     }
-    Ok(text.encode_utf16().chain([0]).collect())
+    let max_units = byte_limit / size_of::<u16>();
+    let len = text.encode_utf16().take(max_units).count();
+    if len >= max_units {
+        return Err(ClipboardError::TooLarge);
+    }
+    let mut units = Vec::new();
+    units
+        .try_reserve_exact(len + 1)
+        .map_err(|_| ClipboardError::Write)?;
+    units.extend(text.encode_utf16());
+    units.push(0);
+    Ok(units)
 }
 
 /// 원문이 같아도 쓰기 번호와 식별 표시가 우리 것이 아니면 읽거나 복원하지 않는다.
@@ -333,11 +348,33 @@ mod tests {
     }
 
     #[test]
+    fn write_budget_includes_the_terminator_and_both_surrogates() {
+        for (text, required) in [("", 2), ("가", 4), ("a가", 6), ("😃", 6), ("😃가", 8)] {
+            for limit in [0, required - 2, required - 1] {
+                assert!(matches!(
+                    unicode_text(text, limit),
+                    Err(ClipboardError::TooLarge)
+                ));
+            }
+            let units = unicode_text(text, required).unwrap();
+            assert_eq!(size_of_val(units.as_slice()), required);
+            assert_eq!(units.last(), Some(&0));
+            assert_eq!(String::from_utf16(&units[..units.len() - 1]).unwrap(), text);
+        }
+    }
+
+    #[test]
     fn text_with_nul_is_rejected_before_writing() {
         for text in ["a\0b", "\0", "끝\0"] {
-            assert!(matches!(unicode_text(text), Err(ClipboardError::Write)));
+            assert!(matches!(
+                unicode_text(text, MAX_PUBLIC_BYTES),
+                Err(ClipboardError::Write)
+            ));
         }
-        assert_eq!(unicode_text("가a").unwrap(), [0xAC00, 0x61, 0]);
+        assert_eq!(
+            unicode_text("가a", MAX_PUBLIC_BYTES).unwrap(),
+            [0xAC00, 0x61, 0]
+        );
     }
 
     #[derive(Debug, PartialEq)]

@@ -65,3 +65,7 @@ timestamp	file	unsafe_count	issues_found	fixes	commit
 2026-12-29T14:25:29Z	crates/platform/src/hook/thread.rs	0	2차. 종료 알림에서 마지막 핸들을 버리면 자신을 기다리며 정지. WM_QUIT 후 휠 모드 진입 성공. 붙여넣기 작업이 이전 화면을 계속 보유	자기 스레드는 중단만 요청. 실행 중일 때만 모드 변경, 종료 시 초기화. 작업자가 약한 참조만 유지. 재현용 교착 프로세스는 종료했고 수정 뒤 데스크톱 3건·TLC 6개·공통 검사 통과	820b0423c87c7085a85fa08fdb5bb00f0c62120e
 2026-12-29T14:25:29Z	crates/platform/tests/hook_thread.rs	0	2차. 종료 요청과 작업 종료 사이의 모드 전환 미검사	정지 요청 직후 트리·휠 진입 거부. 실제 훅 통합 시험 4건 통과	820b0423c87c7085a85fa08fdb5bb00f0c62120e
 2026-12-29T14:27:05Z	crates/platform/src/window.rs	0	2차. 창이 파괴된 뒤 작업 스레드에 배치가 남고, 다른 스레드가 UI 창을 10×10에서 1×1로 축소	예약·적용·표시·숨김·캡처 제외 전에 소유 스레드 확인. 창 단위 18건과 통합 7건, overlay-pipeline TLC 두 설정과 공통 검사 통과	253855b44ba272095c9bf2dc1bd4d7ad0d422b6d
+2026-12-29T14:31:54Z	crates/platform/src/send.rs	0	2차. 두 번째 누름 실패가 첫 소유권을 지움. 재진입 해제 성공, 해제 두 번 전송, 붙여넣기 Ctrl과 충돌	누름과 해제는 기다리지 않고 한 번에 하나만 처리. 두 경로에서 예약한 Ctrl과 실제로 해제가 필요한 상태 구분. TLC 8개·공통 검사 통과	f1f176e89c1e6ac3beca39584573530a8448e6ae
+2026-12-29T14:31:54Z	crates/platform/src/send_tests.rs	0	2차. 중복·재진입·스레드 경합과 송신 패닉 검증 부재	대역으로 네 실패 재현. 스레드 사이 동시 해제와 패닉 후 해제 재시도 포함 전송·인계 44건 통과	f1f176e89c1e6ac3beca39584573530a8448e6ae
+2026-12-29T14:31:54Z	crates/platform/src/hook/keyboard.rs	0	2차. 훅에서 직접 누른 Ctrl과 늦은 합성 누름을 구분해야 함	물리 인계·합성 해제를 독립 기록. 훅은 송신 잠금을 잡지 않음	f1f176e89c1e6ac3beca39584573530a8448e6ae
+2026-12-29T14:31:54Z	crates/platform/src/hook/tests.rs	0	2차. 물리 Ctrl 인계 시험이 다른 스레드와 전역 상태 공유	시험별 상태 분리 후 실제 누름 인계·늦은 합성 누름·해제 재시도 검증 유지	f1f176e89c1e6ac3beca39584573530a8448e6ae

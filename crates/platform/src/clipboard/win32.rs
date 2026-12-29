@@ -395,6 +395,22 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "실제 클립보드 잠금이 필요하다. 내용은 읽거나 바꾸지 않는다"]
+    fn contention_does_not_close_the_other_threads_clipboard() {
+        use windows::Win32::System::DataExchange::GetOpenClipboardWindow;
+
+        let held = Clipboard::open().unwrap();
+        let blocked = std::thread::spawn(|| matches!(Clipboard::open(), Err(ClipboardError::Open)));
+        assert!(blocked.join().unwrap());
+        // SAFETY: 클립보드를 연 창의 핸들 값만 조회한다.
+        assert_eq!(unsafe { GetOpenClipboardWindow() }.unwrap(), held.hwnd);
+        drop(held);
+        std::thread::spawn(|| drop(Clipboard::open().unwrap()))
+            .join()
+            .unwrap();
+    }
+
+    #[test]
     fn failed_open_destroys_the_owner_window_even_on_unwind() {
         use windows::Win32::UI::WindowsAndMessaging::IsWindow;
 
