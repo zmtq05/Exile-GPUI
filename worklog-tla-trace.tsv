@@ -11,8 +11,12 @@ timestamp	skill	step	result	evidence	commit
 2026-12-29T12:33:15Z	slot-persistence	trace	pass	7 cases, 25 events, 41 states, corrupt PublishCsvNotes rejected, 48281 + 348 model states	e27c4262bb43
 2026-12-29T12:33:31Z	slot-persistence	mutation	rejected	Keeping an unsafe key violated OnlyUniqueNotesSurviveRead	e27c4262bb43
 2026-12-29T12:34:43Z	slot-persistence	gate	pass	privacy, fmt, coverage, 18 configs, core 1469 passed 1 ignored, clippy passed	e27c4262bb43
-2026-12-29T12:36:03Z	startup-datapack	restore	model-drift	restore event 2 stalled in check_ensure. replace_live claimed commitment, model kept committing FALSE	:/startup-datapack trace
-2026-12-29T12:36:33Z	startup-datapack	promotion	model-drift	promote event 2: Rust kept the healthy live pack in .prev, model retained damaged .prev	:/startup-datapack trace
-2026-12-29T12:37:17Z	startup-datapack	trace	pass	9 cases, 20 events, 70 states, corrupt Install rejected, 10896 model states	:/startup-datapack trace
-2026-12-29T12:37:18Z	startup-datapack	mutation	rejected	Late cancellation broke NoSuccessAfterCancelOrFailure, bypassing parking broke HealthyLiveBecomesBackup lines 1013-1015	:/startup-datapack trace
-2026-12-29T12:39:24Z	startup-datapack	gate	pass	privacy, fmt, coverage, 18 configs, core 1470 passed 1 ignored, clippy passed	:/startup-datapack trace
+2026-12-29T12:36:03Z	startup-datapack	restore	model-drift	restore event 2 stalled in check_ensure. replace_live claimed commitment, model kept committing FALSE	72428cd72be9
+2026-12-29T12:36:33Z	startup-datapack	promotion	model-drift	promote event 2: Rust kept the healthy live pack in .prev, model retained damaged .prev	72428cd72be9
+2026-12-29T12:37:17Z	startup-datapack	trace	pass	9 cases, 20 events, 70 states, corrupt Install rejected, 10896 model states	72428cd72be9
+2026-12-29T12:37:18Z	startup-datapack	mutation	rejected	Late cancellation broke NoSuccessAfterCancelOrFailure, bypassing parking broke HealthyLiveBecomesBackup lines 1013-1015	72428cd72be9
+2026-12-29T12:39:24Z	startup-datapack	gate	pass	privacy, fmt, coverage, 18 configs, core 1470 passed 1 ignored, clippy passed	72428cd72be9
+2026-12-29T12:40:42Z	lab-and-notices	mapping	model-drift	Added name without pending generation, fresh digest after edit, backup conflict, restore and cleanup outcomes	:/lab-and-notices trace
+2026-12-29T12:40:42Z	lab-and-notices	trace	pass	10 cases, 23 events, 43 states, corrupt ResetCopy rejected, 26011 model states	:/lab-and-notices trace
+2026-12-29T12:40:42Z	lab-and-notices	mutation	rejected	Dropping backups on failed restore violated FailedResetProtectsCopy	:/lab-and-notices trace
+2026-12-29T12:42:27Z	lab-and-notices	gate	pass	privacy, fmt, coverage, 18 configs, core 1471 passed 1 ignored, clippy passed	:/lab-and-notices trace

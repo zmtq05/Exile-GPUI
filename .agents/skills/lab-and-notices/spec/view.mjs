@@ -19,6 +19,7 @@ export const group = ({ lab, copy, tpl }) => {
 export const state = ({ lab, copy, tpl }) => {
   if (copy.guide) {
     if (copy.scan !== "idle") return copy.resolution === "ReadBlocked" ? "Guide read blocked" : "Missing path skipped";
+    if (copy.resetError !== "none") return `Reset failed (${copy.resetError})`;
     if (copy.metadataRemoved) return "Guide copy reset";
     if (copy.backup) return "Copy backed up";
     if (copy.digest === "match") return "Copy matches notice";
@@ -74,6 +75,10 @@ export const step = (action, from, to) => {
     case "CompleteCopy":
       return to.copy.stale ? "File result leaves the copy outdated" : "File result resolves the copy";
     case "CheckCopy": return "Compare user file with notice digest";
+    case "RetryCopy": return "Read a new notice after an edit";
+    case "BackupConflict": return "Keep the existing backup";
+    case "RollbackCopy": return "Recover after a metadata error";
+    case "IgnoreName": return "Ignore name without a pending room";
     case "BackupCopy": return "Move verified copy to backup";
     case "RemoveMetadata": return "Remove copy metadata";
     case "ScanGuide": return to.copy.scan;

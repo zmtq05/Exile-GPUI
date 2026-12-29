@@ -14,6 +14,9 @@ mod slot_persistence;
 #[path = "formal_traces/startup_datapack.rs"]
 mod startup_datapack;
 
+#[path = "formal_traces/lab_and_notices.rs"]
+mod lab_and_notices;
+
 struct Trace {
     name: &'static str,
     events: Vec<Event>,

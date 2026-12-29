@@ -31,7 +31,11 @@ Source baseline `b8c3b2ae`. 기준 커밋을 바꾸기 전에 `.github/scripts/f
 - `SearchDelivery`는 오래된 성공과 실패를 무시하고 같은 시각의 결과는 처리하는지 확인한다. 정상 상태에서 같은 내용은 알림을 생략한다. 실패 후 같은 내용이 복원되면 실패 표시를 지우고 갱신 알림을 낸다.
 - `SearchReloadWaitsForQuiet`, `CompletedWatcherReadHasRevision`, `TemplateSnapshotMatchesReadOrder`, `NewestDeliveredTemplatesStayApplied`는 마지막 변경 후 대기 시간, 읽기 버전과 내용, 전달된 최고 버전의 적용을 검사한다.
 
+- `RetryRechecksDigest`는 편집 후 새 알림을 검사하는지 확인한다. `FailedResetProtectsCopy`는 기존 백업 충돌, 메타데이터 저장 실패와 복원·정리 실패 때 메타데이터와 백업 상태를 비교한다. 복원 실패 때도 백업을 지우는 변이로 위반을 확인했다.
+
 ## 실행
+
+Java 21에서 `bash tools/formal-traces/run.sh --negative lab-and-notices`로 [코어 관측과 경계](../../../tools/formal-traces/lab-and-notices/README.md)를 재생한다.
 
 저장소 루트에서 Java 25와 Git Bash로 실행한다. 스크립트가 TLC 2.19의 해시를 확인하고 임시 복사본에서 검사한다. 로컬 JAR은 `TLA2TOOLS`로 지정할 수 있다.
 
@@ -43,7 +47,7 @@ pwsh -NoProfile -File tools/tests/check-docs.ps1
 node --check .agents/skills/lab-and-notices/spec/view.mjs
 ```
 
-`LabAndNotices.cfg`에서 122,738개 생성, 25,997개 고유 상태, 깊이 23, 대기열 0개를 확인했다. 반례가 나오면 해당 전이를 Rust 호출 순서와 대조한다. 코드가 달라지면 `/maintain-formal-verification-skill`로 다시 확인한다.
+`LabAndNotices.cfg`에서 144,900개 생성, 26,011개 고유 상태, 깊이 23, 대기열 0개를 확인했다. 반례가 나오면 해당 전이를 Rust 호출 순서와 대조한다. 코드가 달라지면 `/maintain-formal-verification-skill`로 다시 확인한다.
 
 ## 변이 검증
 
@@ -74,5 +78,5 @@ java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -config LabAndNotices.cfg La
 - 여섯 초기 상태가 빈 미궁, 기존 자료 쌍 교체, 알림 대기, 가이드 파일, 검색, 템플릿을 분리한다. `view.mjs`는 일부 내부 전이를 생략한다.
 - 미궁은 가져오기 1회, 그림 1장, 추적 자료 실패 최대 1회와 이후 성공, 복귀 시 최초 시도와 재시도 4회, 연결 해제와 경합 없는 재로드를 다룬다. 변경 없는 읽기와 `TooLarge`는 새 자료가 없는 경우로 합친다. 250ms 간격과 10분은 만료 사건으로 추상화한다. 응답을 보장하는 공정성 가정은 없다.
 - 저장 성공 경로에서 잠금 내부의 파일 교체를 한 단계로 본다. 동시 가져오기 교체, 저장 실패, 중간 종료와 백업 복구, HTTP 및 PNG 처리, 실제 알림 문구는 제외한다. 방 하나와 일치하는 이름, 로그 공백 1회, 고정 UTC 날짜를 쓴다. 공백 뒤 새 지역까지 `area_for_layout`이 비어 있다고 가정한다. 수동 배치, 여러 방의 이름·시드 충돌, 창 생성 실패는 제외한다.
-- 가이드는 활성 상태에서 막 하나와 일반 알림 키 하나를 다룬다. 사본 검증과 알림 대기는 별도 시나리오다. 잠금에 참여하지 않는 외부 편집기의 검사 후 쓰기, 직접 복원하는 `reset_act`, 백업 롤백, 여러 폴더의 우선순위, 가이드 비활성화와 재활성화는 제외한다.
+- 가이드는 활성 상태에서 막 하나와 일반 알림 키 하나를 다룬다. 사본 검증과 알림 대기는 별도 시나리오다. 잠금에 참여하지 않는 외부 편집기의 검사 후 쓰기, 직접 복원하는 `reset_act`, 여러 폴더의 우선순위, 가이드 비활성화와 재활성화는 제외한다.
 - 검색은 저장 1회, 감시 읽기 1회와 동일 내용 복구 1회로 한정한다. 템플릿은 150ms 단위로 파일 변경 최대 2회, 성공한 읽기와 교정 저장 각 1회를 다룬다. 실제 파일 알림 전달, 여러 감시 세대, 외부 템플릿 쓰기, 검색과 템플릿의 교차 경합은 제외한다. 위반 플래그와 알림 횟수 기록 자체의 누락은 검출하지 못한다.

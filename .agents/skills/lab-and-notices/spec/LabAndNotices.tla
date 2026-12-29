@@ -27,6 +27,7 @@ Init ==
                     awaiting |-> FALSE, work |-> "none",
                     guide |-> scenario = "guide", scan |-> "idle", resolution |-> "idle",
                     digest |-> "unchecked", backup |-> FALSE, metadataRemoved |-> FALSE,
+                    retried |-> FALSE, resetError |-> "none",
                     fileNotices |-> FALSE, plainPublications |-> 0]
         /\ tpl = [run |-> scenario = "template", search |-> scenario = "search",
                    readAt |-> 0, savedAt |-> 0, result |-> "none", strings |-> "original",
@@ -173,6 +174,10 @@ EnterRoom ==
                       !.current = IF lab.awaitingName THEN 1 ELSE @,
                       !.visits = IF lab.awaitingName THEN {1} ELSE @])
 
+IgnoreName ==
+    /\ lab.run /\ ~lab.awaitingName
+    /\ UNCHANGED vars
+
 RebuildTracker ==
     /\ lab.run /\ lab.assets \in {"pair", "old pair"} /\ lab.tracker = "none"
     /\ L([lab EXCEPT !.tracker = "pair", !.revision = @ + 1,
@@ -281,16 +286,34 @@ CheckCopy ==
     /\ \E digest \in {"match", "changed", "unreadable"}:
         C([copy EXCEPT !.digest = digest])
 
+RetryCopy ==
+    /\ copy.guide /\ copy.digest = "changed" /\ ~copy.retried
+    /\ C([copy EXCEPT !.digest = "unchecked", !.retried = TRUE])
+
+CanBackup == copy.guide /\ copy.digest = "match" /\ ~copy.backup /\ copy.resetError = "none"
+
+BackupConflict ==
+    /\ CanBackup
+    /\ C([copy EXCEPT !.resetError = "conflict"])
+
 BackupCopy ==
-    /\ copy.guide /\ copy.digest = "match" /\ ~copy.backup
+    /\ CanBackup
     /\ C([copy EXCEPT !.backup = TRUE])
 
+CommitCopy == copy.guide /\ copy.backup /\ ~copy.metadataRemoved /\ copy.resetError = "none"
+
+\* persist_noclobber can fail, and cleanup can fail after a successful restore.
+RollbackCopy ==
+    /\ CommitCopy
+    /\ \E outcome \in {"restored", "restore failed", "cleanup failed"}:
+        C([copy EXCEPT !.resetError = outcome, !.backup = outcome # "restored"])
+
 RemoveMetadata ==
-    /\ copy.guide /\ copy.backup /\ ~copy.metadataRemoved
+    /\ CommitCopy
     /\ C([copy EXCEPT !.metadataRemoved = TRUE])
 
 ScanGuide ==
-    /\ copy.guide /\ copy.digest = "unchecked" /\ copy.scan = "idle"
+    /\ copy.guide /\ ~copy.retried /\ copy.digest = "unchecked" /\ copy.scan = "idle"
     /\ \E issue \in {"missing dir", "missing entry", "dir error", "entry error"}:
         C([copy EXCEPT !.scan = issue,
           !.resolution = IF issue \in {"missing dir", "missing entry"}
@@ -325,14 +348,14 @@ RecoverSearch ==
 Wait == UNCHANGED vars
 
 Next ==
-    \/ CheckCopy \/ BackupCopy \/ RemoveMetadata \/ ScanGuide
+    \/ CheckCopy \/ RetryCopy \/ BackupConflict \/ BackupCopy \/ RollbackCopy \/ RemoveMetadata \/ ScanGuide
     \/ ReadSearch \/ ReceiveSave \/ ReceiveSearch \/ RecoverSearch
     \/ OpenBrowser \/ ObserveAway \/ ReadImage \/ ReadCompass
     \/ LockForImport \/ Publish \/ CancelImport \/ RejectStaged
     \/ ApplyImport \/ ApplyReturn \/ ApplyFinished \/ ApplyPending \/ DecideImage
     \/ FailCompass \/ BusyOnReturn \/ ReturnToGame
     \/ DropStaleResult \/ FinishWatch \/ Reload
-    \/ GenerateRoom \/ EnterRoom \/ RebuildTracker \/ ResetLocation \/ RefreshSnapshot
+    \/ GenerateRoom \/ EnterRoom \/ IgnoreName \/ RebuildTracker \/ ResetLocation \/ RefreshSnapshot
     \/ RecheckFiles \/ ChooseCopy \/ CompleteCopy \/ LoseCopyWork \/ LoseCopyResult
     \/ TouchSearch \/ TickQuiet \/ PublishSearchReload \/ ReadTemplates
     \/ SaveCalibration \/ ReceiveWatchTemplates \/ ReceiveSavedTemplates \/ Wait
@@ -429,6 +452,14 @@ LocationResetKeepsImport ==
 CopyRequiresMatchingDigest ==
     /\ copy.backup => copy.digest = "match"
     /\ copy.metadataRemoved => copy.backup
+
+FailedResetProtectsCopy ==
+    copy.resetError # "none" =>
+        /\ ~copy.metadataRemoved /\ copy.digest = "match"
+        /\ copy.backup = (copy.resetError \in {"restore failed", "cleanup failed"})
+
+RetryRechecksDigest ==
+    [][RetryCopy => copy'.retried /\ copy'.digest = "unchecked" /\ ~copy'.backup]_vars
 
 ScanReportsIoErrors ==
     copy.scan # "idle" =>
