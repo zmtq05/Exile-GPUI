@@ -6,6 +6,7 @@
 (* One request per behaviour. scen picks which code path runs:             *)
 (*   "paste" : paste.rs perform()      (search / purchase paste)           *)
 (*   "copy"  : paste.rs perform_copy() (Ctrl+C to the game, poll, restore) *)
+(*   "chat"  : perform_chat() (Ctrl+A, direct UTF-16 input, submit)      *)
 (*   "text"  : delayed cut and queued paste / Enter                      *)
 (*   "field", "pob": public writes with independent sequence histories   *)
 (* Game scenarios see the successful public publish at the lock boundary; *)
@@ -88,8 +89,8 @@ Steps == <<[k |-> "Ctrl", up |-> FALSE], [k |-> "Key", up |-> FALSE],
 -----------------------------------------------------------------------------
 Public == scen \in {"field", "pob"}
 NoReport == [kind |-> "none", reason |-> "none", warning |-> FALSE, lockBusy |-> FALSE]
-ChatInit == [step |-> 1, enters |-> 0, stop |-> "none", waited |-> FALSE,
-             retries |-> 0, restore |-> "none", cancelled |-> {},
+ChatInit == [step |-> 1, enters |-> 0, stop |-> "none", typed |-> <<>>,
+             cancelled |-> {},
              sameGame |-> TRUE, elevation |-> FALSE, late |-> "absent",
              viewChanged |-> FALSE, lostFocus |-> FALSE]
 Init ==
@@ -707,14 +708,17 @@ Done ==
 -----------------------------------------------------------------------------
 ChatGames == {"nextChat", "search"}
 ChatQueue == ChatGames \cup (IF QueuedWrites > 0 THEN {"write"} ELSE {})
-ChatKeys == <<"Enter", "Enter", "wait", "Ctrl", "A", "A", "V", "V", "Ctrl", "Enter", "Enter">>
-ChatDowns == {1, 4, 5, 7, 10}
+\* A slash and a surrogate pair stand for three distinct UTF-16 units.
+ChatText == <<"slash", "high", "low">>
+ChatKeys == <<"Enter", "Enter", "wait", "Ctrl", "A", "A", "Ctrl">> \o ChatText \o <<"Enter", "Enter">>
+ChatDowns == {1, 4, 5, 11}
+ChatUnits == 8..10
+ChatPartial == {"partial", "partialBlocked"}
+AfterChat == IF chat.enters = 1 THEN "chatAbort" ELSE "chatReport"
+
 ChatBegin ==
     /\ phase = "idle" /\ phase' = "sending"
-    /\ snapSeq' = seq /\ seq' = seq + 1 /\ pubSeq' = seq' /\ ourSeq' = seq'
-    /\ clip' = "ours" /\ clipId' = OurId /\ ourWrite' = OurId
-    /\ UNCHANGED <<fg, cancel, outcome, chat, sendVars, snap, observed, gameArmed,
-                   clipKind, extLeft, pobLeft, extFresh, clobbered>>
+    /\ UNCHANGED <<fg, cancel, outcome, chat, sendVars, clipVars, txVars>>
 
 ChatExternal ==
     /\ phase \notin {"idle", "done"} /\ extLeft > 0
@@ -744,56 +748,39 @@ ChatStep ==
     /\ phase = "sending" /\ chat.step <= Len(ChatKeys)
     /\ LET i == chat.step
            down == i \in ChatDowns
+           unit == i \in ChatUnits
            key == IF ChatKeys[i] = "Ctrl" THEN "Ctrl" ELSE "Key"
-           choices == IF cancel \/ (down /\ ~StillOk) THEN {"cancel"}
+           choices == IF cancel \/ ((down \/ unit) /\ ~fg) THEN {"cancel"}
                       ELSE IF i = 3 THEN {"ok"}
-                      ELSE {"ok", "stopped", "blocked"} \cup (IF down THEN {"cancel"} ELSE {})
+                      ELSE {"ok", "stopped", "blocked"} \cup (IF down \/ unit THEN {"cancel"} ELSE {})
+                           \cup (IF unit THEN ChatPartial ELSE {})
        IN \E result \in choices:
             /\ cancel' = (cancel \/ result = "cancel")
             /\ IF result = "ok"
-               THEN /\ chat' = [chat EXCEPT !.step = i + 1, !.enters = @ +
-                             (IF down /\ ChatKeys[i] = "Enter" THEN 1 ELSE 0)]
-                    /\ keyDowns' = keyDowns + (IF down /\ ChatKeys[i] = "V" THEN 1 ELSE 0)
-                    /\ held' = IF i = 3 THEN held ELSE IF down THEN held \cup {key} ELSE held \ {key}
-                    /\ phase' = IF i = Len(ChatKeys) THEN "chatSettle" ELSE "sending"
+               THEN /\ chat' = [chat EXCEPT !.step = i + 1,
+                             !.enters = @ + (IF down /\ ChatKeys[i] = "Enter" THEN 1 ELSE 0),
+                             !.typed = IF unit THEN Append(@, ChatKeys[i]) ELSE @]
+                    /\ held' = IF i = 3 \/ unit THEN held ELSE IF down THEN held \cup {key} ELSE held \ {key}
+                    /\ phase' = IF i = Len(ChatKeys) THEN "chatReport" ELSE "sending"
                     /\ sendRun' = IF i = Len(ChatKeys) THEN "Done" ELSE sendRun
-               ELSE /\ chat' = [chat EXCEPT !.stop = result] /\ phase' = "releasing"
-                    /\ UNCHANGED <<held, keyDowns, sendRun>>
+               ELSE /\ phase' = "releasing" /\ UNCHANGED sendRun
+                    /\ chat' = [chat EXCEPT !.stop = result,
+                             !.typed = IF result \in ChatPartial THEN Append(@, ChatKeys[i]) ELSE @]
+                    /\ held' = IF result \in ChatPartial THEN {"Unicode"} ELSE held
     /\ ctrlCount' = IF "Ctrl" \in held' THEN 1 ELSE 0
-    /\ UNCHANGED <<pc, sendFail, finalRelease, fg, outcome, clipVars, txVars>>
+    /\ UNCHANGED <<pc, keyDowns, sendFail, finalRelease, fg, outcome, clipVars, txVars>>
 
 ChatRelease ==
     /\ phase = "releasing"
     /\ \/ /\ held' = {}
-          /\ sendRun' \in IF chat.step = 11 /\ chat.stop # "cancel" THEN {"Done"}
-                          ELSE IF chat.stop = "blocked" THEN {"Blocked"}
-                          ELSE IF held = {} THEN {"Stopped"} ELSE {"Stopped", "Blocked"}
+          /\ sendRun' \in IF chat.step = Len(ChatKeys) /\ chat.stop # "cancel" THEN {"Done"}
+                          ELSE IF chat.stop \in {"blocked", "partialBlocked"} THEN {"Blocked"}
+                          ELSE IF held = {} \/ chat.stop = "partial" THEN {"Stopped"} ELSE {"Stopped", "Blocked"}
        \/ /\ PermanentReleaseFailure /\ held # {} /\ UNCHANGED held
-          /\ sendRun' = IF chat.stop = "blocked" THEN "Blocked" ELSE "Stopped"
+          /\ sendRun' = IF chat.stop \in {"blocked", "partialBlocked"} THEN "Blocked" ELSE "Stopped"
     /\ ctrlCount' = 0
-    /\ phase' = IF keyDowns = 1 THEN "chatSettle" ELSE "restoring"
+    /\ phase' = AfterChat
     /\ UNCHANGED <<chat, pc, sendFail, finalRelease, fg, cancel, keyDowns, outcome, clipVars, txVars>>
-
-AfterChat == IF chat.enters = 1 THEN "chatAbort" ELSE "chatReport"
-ChatSettle ==
-    /\ phase = "chatSettle" /\ phase' = AfterChat
-    /\ chat' = [chat EXCEPT !.waited = TRUE]
-    /\ UNCHANGED <<fg, cancel, outcome, sendVars, clipVars, txVars>>
-
-ChatRestore ==
-    /\ phase = "restoring"
-    /\ \E result \in IF PasteRestoreGuard THEN {"busy", "restored", "partial"} ELSE {"busy", "skip"}:
-        /\ LET retry == result = "busy" /\ chat.retries < 3
-           IN /\ chat' = IF retry THEN [chat EXCEPT !.retries = @ + 1]
-                         ELSE [chat EXCEPT !.restore = result]
-              /\ phase' = IF retry THEN "restoring" ELSE AfterChat
-        /\ IF result \in {"restored", "partial"}
-           THEN /\ clip' = IF result = "restored" THEN snap ELSE "partial"
-                /\ clipKind' = IF result = "restored" THEN "restorer" ELSE "owned"
-                /\ clipId' = 0 /\ seq' = seq + 1 /\ OurWriteGhost
-                /\ UNCHANGED <<ourWrite, ourSeq, extLeft, pobLeft>>
-           ELSE UNCHANGED clipVars
-    /\ UNCHANGED <<fg, cancel, outcome, sendVars, txVars>>
 
 ChatAbort ==
     /\ phase = "chatAbort" /\ phase' = "chatReport" /\ cancel' = TRUE
@@ -810,14 +797,12 @@ ChatReport ==
     /\ \E same \in BOOLEAN:
        LET stranded == chat.enters = 1
            blocked == sendRun = "Blocked"
-           lost == chat.restore \in {"busy", "partial"}
            kind == CASE chat.enters = 2 -> "Sent"
                      [] stranded -> "Stranded"
                      [] blocked -> IF same THEN "InputBlocked" ELSE "Cancelled"
                      [] cancel -> "Cancelled"
                      [] OTHER -> "ChatFailed"
-       IN /\ Report(kind, IF lost THEN "restore" ELSE "chat",
-                    lost \/ (kind = "Sent" /\ sendRun # "Done"), chat.restore = "busy")
+       IN /\ Report(kind, "chat", kind = "Sent" /\ sendRun # "Done", FALSE)
           /\ chat' = [chat EXCEPT !.sameGame = same,
                 !.elevation = blocked /\ same /\ kind \in {"Stranded", "InputBlocked"}]
           /\ UNCHANGED cancel
@@ -826,17 +811,22 @@ ChatReport ==
 ChatNext ==
     /\ UNCHANGED <<scen, wVars, tiVars>>
     /\ \/ ChatBegin \/ ChatExternal \/ ChatFocusLost \/ ChatFocusBack \/ ChatViewChanged \/ ChatStep
-       \/ ChatRelease \/ ChatSettle \/ ChatRestore \/ ChatAbort \/ ChatReenter \/ ChatReport \/ Done
+       \/ ChatRelease \/ ChatAbort \/ ChatReenter \/ ChatReport \/ Done
 
 ChatProgressSafe ==
     scen = "chat" =>
-        /\ chat.step \in 1..12 /\ chat.retries \in 0..3
-        /\ chat.enters = (IF chat.step = 1 THEN 0 ELSE IF chat.step <= 10 THEN 1 ELSE 2)
-        /\ keyDowns = (IF chat.step > 7 THEN 1 ELSE 0)
+        /\ chat.step \in 1..13 /\ keyDowns = 0
+        /\ (phase = "sending" /\ fg /\ ~cancel /\ clip = "ext" =>
+              ENABLED (ChatStep /\ chat'.step > chat.step))
+        /\ chat.enters = (IF chat.step = 1 THEN 0 ELSE IF chat.step <= 11 THEN 1 ELSE 2)
+        /\ chat.typed = (IF chat.step < 8 THEN <<>>
+                         ELSE IF chat.step > 10 THEN ChatText
+                         ELSE SubSeq(ChatText, 1, chat.step - 8 + (IF chat.stop \in ChatPartial THEN 1 ELSE 0)))
+        /\ (chat.stop \in ChatPartial => chat.step \in ChatUnits /\ phase # "sending")
         /\ (phase \in {"sending", "releasing"} =>
-               /\ ("Key" \in held) = (chat.step \in {2, 6, 8, 11})
-               /\ ("Ctrl" \in held) = (chat.step \in 5..9))
-        /\ (phase = "restoring" => keyDowns = 0)
+               /\ ("Key" \in held) = (chat.step \in {2, 6, 12})
+               /\ ("Ctrl" \in held) = (chat.step \in 5..7)
+               /\ ("Unicode" \in held) = (chat.stop \in ChatPartial))
         /\ (chat.late # "absent" => chat.enters = 1)
         /\ (chat.late = "active" => fg)
         /\ (chat.late = "cancelled" => chat.lostFocus)
@@ -844,10 +834,10 @@ ChatProgressSafe ==
         /\ (chat.lostFocus => cancel /\ chat.cancelled = ChatGames)
         /\ (chat.viewChanged => "search" \in chat.cancelled)
         /\ (phase \in {"chatAbort", "chatReport", "done"} =>
-              /\ held = {} /\ chat.waited = (keyDowns = 1)
-              /\ (chat.restore # "none") = (keyDowns = 0)
-              /\ (chat.restore = "busy" => chat.retries = 3)
-              /\ (chat.step = 11 /\ chat.stop # "cancel" => sendRun = "Done"))
+              /\ held = {}
+              /\ (chat.step = 12 /\ chat.stop # "cancel" => sendRun = "Done")
+              /\ (chat.stop \in ChatPartial =>
+                    sendRun = (IF chat.stop = "partialBlocked" THEN "Blocked" ELSE "Stopped")))
         /\ (phase = "done" =>
               /\ (outcome.kind = "Stranded") = (chat.enters = 1)
               /\ (outcome.kind = "Sent") = (chat.enters = 2)
@@ -859,19 +849,19 @@ ChatProgressSafe ==
                     outcome.kind = (IF chat.sameGame THEN "InputBlocked" ELSE "Cancelled"))
               /\ (chat.enters = 0 /\ sendRun # "Blocked" =>
                     outcome.kind = (IF cancel THEN "Cancelled" ELSE "ChatFailed"))
-              /\ outcome.warning = (chat.restore \in {"partial", "busy"} \/
-                                    (chat.enters = 2 /\ sendRun # "Done")))
+              /\ outcome.warning = (chat.enters = 2 /\ sendRun # "Done")
+              /\ ~outcome.lockBusy /\ outcome.reason = "chat")
 
-ChatRestoreOrder ==
+ChatInputOrder ==
     [][scen = "chat" =>
-        /\ (phase = "restoring" /\ seq' # seq /\ clip' # "ext" => PasteRestoreGuard /\ keyDowns = 0)
-        /\ (chat'.retries # chat.retries =>
-             phase = "restoring" /\ phase' = "restoring" /\ UNCHANGED clipVars)
-        /\ (chat'.waited # chat.waited => phase = "chatSettle" /\ keyDowns = 1)
+        /\ UNCHANGED txVars
+        /\ (UNCHANGED clipVars \/ ChatExternal)
+        /\ (chat'.typed # chat.typed => phase = "sending" /\ ~cancel /\ fg /\ held = {})
+        /\ (chat.stop \in ChatPartial => UNCHANGED <<chat.typed, chat.enters, chat.step>>)
         /\ (phase = "chatAbort" /\ phase' = "chatReport" =>
                 cancel' /\ chat'.cancelled = ChatGames)
         /\ (phase = "sending" /\ chat'.step > chat.step =>
-                ~cancel /\ (chat.step \in ChatDowns => StillOk))
+                ~cancel /\ (chat.step \in ChatDowns \cup ChatUnits => fg))
         /\ (phase = "chatReport" => chat'.step = chat.step)]_vars
 
 ChatCancellation ==
@@ -901,8 +891,8 @@ Next == IF scen = "chat" THEN ChatNext ELSE UNCHANGED chat /\ OtherNext
 ChatReturns ==
     WF_vars(scen = "chat" /\ Next) =>
         /\ ((scen = "chat" /\ phase \in {"sending", "releasing"})
-              ~> (phase \in {"restoring", "chatSettle"}))
-        /\ ((scen = "chat" /\ phase \in {"restoring", "chatSettle", "chatAbort", "chatReport"}) ~> (phase = "done"))
+              ~> (phase \in {"chatAbort", "chatReport"}))
+        /\ ((scen = "chat" /\ phase \in {"chatAbort", "chatReport"}) ~> (phase = "done"))
 
 Spec == Init /\ [][Next]_vars
 
@@ -912,7 +902,7 @@ TypeOK ==
     /\ (phase \in {"idle", "saved", "closing", "publishError", "pressing", "sending",
                   "releasing", "polling", "reading", "restoring", "reclosing", "done",
                   "holding", "held", "retry", "checking", "writing", "confirming"}
-       \/ (scen = "chat" /\ phase \in {"chatSettle", "chatAbort", "chatReport"}))
+       \/ (scen = "chat" /\ phase \in {"chatAbort", "chatReport"}))
     /\ tiJob \in {"none", "cut", "paste", "deferred", "applied", "dropped"}
     /\ tiQueue \in Seq({"read", "submit", "newline"})
     /\ tiNotify.composing \in BOOLEAN
@@ -921,7 +911,7 @@ TypeOK ==
     /\ clip \in Contents /\ snap \in Contents
     /\ clipKind \in {"owned", "ownerless", "ownerlessItem", "restorer"}
     /\ wPhase \in {"none", "clicked", "queued", "saved", "done"}
-    /\ held \subseteq {"Ctrl", "Key"}
+    /\ held \subseteq (IF scen = "chat" THEN {"Ctrl", "Key", "Unicode"} ELSE {"Ctrl", "Key"})
     /\ pc \in 1..5
     /\ sendRun \in {"none", "Done", "Stopped", "Blocked"}
 
