@@ -426,6 +426,44 @@ fn oversized_line_reports_and_recovers() {
 }
 
 #[test]
+fn dropping_reader_unblocks_a_full_channel_and_releases_its_sender() {
+    let log = TempLog::new(Some(""));
+    let (handle, rx) = start_reader_at_rotation_gate(&log);
+    drop(handle);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while rx.sender_count() != 0 {
+        assert!(Instant::now() < deadline, "worker still owns the sender");
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(rx.is_closed());
+    assert_eq!(receive(&rx), event("gate"));
+    assert_eq!(rx.try_recv(), Err(TryRecvError::Closed));
+    OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&log.path)
+        .unwrap();
+}
+
+#[test]
+fn resuming_a_stopped_reader_does_not_reopen_the_log() {
+    let log = TempLog::new(Some(""));
+    let (handle, rx) = log.start();
+    assert_eq!(receive(&rx), LogMessage::StartPatch(None));
+    handle.set_paused(true);
+    handle.request_stop();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while rx.sender_count() > 1 {
+        assert!(Instant::now() < deadline, "worker has not stopped");
+        thread::sleep(Duration::from_millis(5));
+    }
+    handle.set_paused(false);
+    let exclusive = OpenOptions::new().read(true).share_mode(0).open(&log.path);
+    stop(handle);
+    exclusive.unwrap();
+}
+
+#[test]
 fn closed_channel_ends_reader() {
     let log = TempLog::new(Some(""));
     let (handle, rx) = log.start();

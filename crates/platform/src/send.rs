@@ -3,6 +3,7 @@
 //! 취소, 대상 확인 실패, 송신 실패 시 이 실행이 누른 키를 누른 반대 순서로 뗀다.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
 use windows::Win32::{
     Foundation::{ERROR_ACCESS_DENIED, ERROR_SUCCESS, GetLastError, POINT, SetLastError},
@@ -15,7 +16,7 @@ use windows::Win32::{
             VK_ESCAPE, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_RCONTROL, VK_RETURN,
             VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT,
         },
-        WindowsAndMessaging::{GetWindowThreadProcessId, WindowFromPoint},
+        WindowsAndMessaging::WindowFromPoint,
     },
 };
 
@@ -73,19 +74,14 @@ pub fn right_click_at(pid: u32, point: PhysicalPoint) -> TapOutcome {
     if cursor_physical() != Some(point) {
         return TapOutcome::NotSent { blocked: false };
     }
-    let mut hit_pid = 0;
-    // SAFETY: 포인터는 쓰기 가능한 지역 변수이며, 사라진 창은 PID를 남기지 않는다.
-    unsafe {
-        let hit = WindowFromPoint(POINT {
+    // SAFETY: 물리 좌표를 값으로 넘기며 창을 소유하지 않는다.
+    let hit = unsafe {
+        WindowFromPoint(POINT {
             x: point.x,
             y: point.y,
-        });
-        if hit.is_invalid() {
-            return TapOutcome::NotSent { blocked: false };
-        }
-        GetWindowThreadProcessId(hit, Some(&mut hit_pid));
-    }
-    if hit_pid != pid || game::foreground_pid() != Some(pid) {
+        })
+    };
+    if game::window_pid(hit) != Some(pid) || game::foreground_pid() != Some(pid) {
         return TapOutcome::NotSent { blocked: false };
     }
     let inputs = [
@@ -122,8 +118,19 @@ pub fn retry_right_release(blocked: bool) -> bool {
     outcome == TapOutcome::Complete
 }
 
-/// 룬 시세를 보는 중 직접 누른 왼쪽 Ctrl은 사용자가 뗀다. 해제 재시도에도 적용한다.
-pub(crate) static LCONTROL_TAKEN: AtomicBool = AtomicBool::new(false);
+/// 왼쪽 Ctrl을 직접 누르면 사용자가 뗀다. 뒤늦게 합성 누름이 도착하면 훅이 다시 기록한다.
+pub(crate) fn set_lcontrol_release_pending(pending: bool) {
+    with_modifiers(|mods| {
+        if !pending || !mods.sequence_owns_ctrl() {
+            mods.rune_ctrl.store(pending, Ordering::SeqCst);
+        }
+    });
+}
+
+#[cfg(test)]
+pub(crate) fn lcontrol_release_pending() -> bool {
+    with_modifiers(|mods| mods.rune_ctrl.load(Ordering::SeqCst))
+}
 
 pub fn hold_lcontrol(pid: u32) -> bool {
     if game::foreground_pid() != Some(pid) {
@@ -136,15 +143,9 @@ pub fn hold_lcontrol(pid: u32) -> bool {
 }
 
 pub(crate) fn hold_lcontrol_with(send: impl FnOnce(&[INPUT]) -> Result<(), SendFailure>) -> bool {
-    // 훅이 이 누름을 보지 못해도 지난번 기록 때문에 뗌을 빠뜨리지 않는다.
-    LCONTROL_TAKEN.store(false, Ordering::Relaxed);
-    with_modifiers(|mods| mods.rune_ctrl.store(true, Ordering::SeqCst));
-    let sent = send(&[key_input(VK_LCONTROL.0, false)]).is_ok();
-    if !sent {
-        with_modifiers(|mods| mods.rune_ctrl.store(false, Ordering::SeqCst));
-    }
-    sent
+    with_modifiers(|mods| mods.send_rune_ctrl(false, send))
 }
+
 pub fn release_lcontrol() -> bool {
     release_lcontrol_with(send_inputs)
 }
@@ -152,12 +153,7 @@ pub fn release_lcontrol() -> bool {
 pub(crate) fn release_lcontrol_with(
     send: impl FnOnce(&[INPUT]) -> Result<(), SendFailure>,
 ) -> bool {
-    let released =
-        LCONTROL_TAKEN.load(Ordering::Relaxed) || send(&[key_input(VK_LCONTROL.0, true)]).is_ok();
-    if released {
-        with_modifiers(|mods| mods.rune_ctrl.store(false, Ordering::SeqCst));
-    }
-    released
+    with_modifiers(|mods| mods.send_rune_ctrl(true, send))
 }
 
 pub fn escape_held() -> bool {
@@ -198,15 +194,72 @@ const MODIFIERS: [VIRTUAL_KEY; 8] = [
 
 struct SyntheticModifiers {
     rune_ctrl: AtomicBool,
+    pressing_rune_ctrl: AtomicBool,
+    keyboard_send: Mutex<()>,
     counts: [AtomicU32; MODIFIERS.len()],
+}
+
+struct RunePress<'a>(&'a AtomicBool);
+
+impl Drop for RunePress<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
 }
 
 impl SyntheticModifiers {
     const fn new() -> Self {
         Self {
             rune_ctrl: AtomicBool::new(false),
+            pressing_rune_ctrl: AtomicBool::new(false),
+            keyboard_send: Mutex::new(()),
             counts: [const { AtomicU32::new(0) }; MODIFIERS.len()],
         }
+    }
+
+    fn sequence_owns_ctrl(&self) -> bool {
+        modifier_index(VK_LCONTROL).is_some_and(|i| self.counts[i].load(Ordering::SeqCst) != 0)
+    }
+
+    // SendInput 중 훅은 이 잠금을 잡지 않는다. 재진입한 송신자도 기다리지 않는다.
+    fn try_send(&self) -> Option<MutexGuard<'_, ()>> {
+        match self.keyboard_send.try_lock() {
+            Ok(guard) => Some(guard),
+            Err(TryLockError::WouldBlock) => None,
+            Err(TryLockError::Poisoned(error)) => Some(error.into_inner()),
+        }
+    }
+
+    fn send_rune_ctrl(
+        &self,
+        up: bool,
+        send: impl FnOnce(&[INPUT]) -> Result<(), SendFailure>,
+    ) -> bool {
+        let Some(_guard) = self.try_send() else {
+            // 물리 Ctrl이 먼저 눌려도 송신 중인 룬 누름이 뒤늦게 도착할 수 있다.
+            return up
+                && !self.pressing_rune_ctrl.load(Ordering::SeqCst)
+                && !self.rune_ctrl.load(Ordering::SeqCst);
+        };
+        if up {
+            if !self.rune_ctrl.load(Ordering::SeqCst) {
+                return true;
+            }
+            if send(&[key_input(VK_LCONTROL.0, true)]).is_err() {
+                return false;
+            }
+        } else {
+            self.pressing_rune_ctrl.store(true, Ordering::SeqCst);
+            let _press = RunePress(&self.pressing_rune_ctrl);
+            if self.rune_ctrl.swap(true, Ordering::SeqCst) {
+                return false;
+            }
+            if send(&[key_input(VK_LCONTROL.0, false)]).is_ok() {
+                return true;
+            }
+        }
+        self.rune_ctrl.store(false, Ordering::SeqCst);
+        up
     }
 }
 
@@ -332,7 +385,7 @@ pub(crate) fn replay_key_up_once(index: u16) -> Result<(), SendFailure> {
 /// 단계마다 취소를 확인하고, 키 누름 직전마다 `still_ok`로 대상이 아직 맞는지 확인한다.
 /// 대상 확인이 실패하면 남은 키를 보내지 않고 `cancel`을 켜서 취소로 기록한다.
 /// 취소, 대상 확인 실패, 송신 실패이면 누른 키를 떼고 멈춘 이유를 돌려준다.
-/// Wait 중에도 취소를 확인한다.
+/// Wait 중에도 취소를 확인한다. 마지막에 덜 뗀 키가 있으면 모두 떼고 중단으로 처리한다.
 pub fn run(steps: &[Step], cancel: &AtomicBool, still_ok: impl FnMut() -> bool) -> SendRun {
     run_with(steps, cancel, still_ok, send_inputs)
 }
@@ -517,15 +570,39 @@ pub(crate) fn with_test_key_held(key: VIRTUAL_KEY, mut while_held: impl FnMut())
 fn run_steps(
     steps: &[Step],
     cancel: &AtomicBool,
+    still_ok: impl FnMut() -> bool,
+    is_down: impl Fn(VIRTUAL_KEY) -> bool,
+    send: fn(&[INPUT]) -> Result<(), SendFailure>,
+    on_down: impl FnMut(u16),
+) -> SendRun {
+    with_modifiers(|mods| {
+        let Some(_guard) = mods
+            .try_send()
+            .filter(|_| !mods.rune_ctrl.load(Ordering::SeqCst))
+        else {
+            cancel.store(true, Ordering::Relaxed);
+            return SendRun::Stopped;
+        };
+        run_sequence(steps, cancel, still_ok, is_down, send, on_down)
+    })
+}
+
+fn run_sequence(
+    steps: &[Step],
+    cancel: &AtomicBool,
     mut still_ok: impl FnMut() -> bool,
     is_down: impl Fn(VIRTUAL_KEY) -> bool,
     send: fn(&[INPUT]) -> Result<(), SendFailure>,
     mut on_down: impl FnMut(u16),
 ) -> SendRun {
-    let mut held = Vec::<HeldKey>::with_capacity(4);
+    let mut pending = PendingKeys {
+        keys: Vec::with_capacity(4),
+        send,
+    };
+    let held = &mut pending.keys;
     for (index, step) in steps.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
-            return release_held(held, send, false, false);
+            return pending.release_held(false, false);
         }
         let (vk, up) = match *step {
             Step::Down(vk) => {
@@ -535,9 +612,13 @@ fn run_steps(
                     || MODIFIERS
                         .into_iter()
                         .any(|key| !(our_ctrl && key == VK_LCONTROL) && is_down(key))
+                    || cancel.load(Ordering::Relaxed)
                 {
                     cancel.store(true, Ordering::Relaxed);
-                    return release_held(held, send, false, false);
+                    return pending.release_held(false, false);
+                }
+                if held.try_reserve(1).is_err() {
+                    return pending.release_held(false, false);
                 }
                 (vk, false)
             }
@@ -552,18 +633,18 @@ fn run_steps(
         if let Err(failure) = send(&[key_input(vk, up)]) {
             let is_final_release =
                 index + 1 == steps.len() && up && held.len() == 1 && held[0].0 == vk;
-            return release_held(held, send, failure.blocked, is_final_release);
+            return pending.release_held(failure.blocked, is_final_release);
         }
         if let Some(index) = held.iter().position(|key| key.0 == vk) {
             held.remove(index);
         }
         if let Some(key) = pressed {
-            on_down(vk);
             held.push(key);
+            on_down(vk);
         }
     }
-    if !held.is_empty() && cancel.load(Ordering::Relaxed) {
-        return release_held(held, send, false, false);
+    if !held.is_empty() {
+        return pending.release_held(false, false);
     }
     SendRun::Done
 }
@@ -580,40 +661,55 @@ fn wait_unless_cancelled(ms: u32, cancel: &AtomicBool) {
     }
 }
 
-fn release_held(
-    mut held: Vec<HeldKey>,
+struct PendingKeys {
+    keys: Vec<HeldKey>,
     send: fn(&[INPUT]) -> Result<(), SendFailure>,
-    send_blocked: bool,
-    is_final_release: bool,
-) -> SendRun {
-    let mut blocked = send_blocked;
-    held.reverse();
-    for attempt in 0..=RELEASE_RETRIES {
-        if held.is_empty() {
-            break;
+}
+
+impl Drop for PendingKeys {
+    fn drop(&mut self) {
+        if !self.keys.is_empty() {
+            // 대상 확인이나 진행 콜백에서 패닉이 나도 원래 패닉을 보존한다.
+            crate::ffi_callback(|| {
+                self.release_held(false, false);
+            });
         }
-        if attempt > 0 {
-            wait_for_release_retry();
-        }
-        held.retain(|key| match send(&[key_input(key.0, true)]) {
-            Ok(()) => false,
-            Err(failure) => {
-                blocked |= failure.blocked;
-                true
+    }
+}
+
+impl PendingKeys {
+    fn release_held(&mut self, send_blocked: bool, is_final_release: bool) -> SendRun {
+        let mut held = std::mem::take(&mut self.keys);
+        let send = self.send;
+        let mut blocked = send_blocked;
+        held.reverse();
+        for attempt in 0..=RELEASE_RETRIES {
+            if held.is_empty() {
+                break;
             }
-        });
-    }
-    if is_final_release && held.is_empty() {
-        return SendRun::Done;
-    }
-    for HeldKey(vk) in held {
-        log::warn!("SendInput 재시도 후에도 키 뗌을 확인하지 못했습니다 (VK {vk:#04x})");
-    }
-    warn_if_blocked(blocked);
-    if blocked {
-        SendRun::Blocked
-    } else {
-        SendRun::Stopped
+            if attempt > 0 {
+                wait_for_release_retry();
+            }
+            held.retain(|key| match send(&[key_input(key.0, true)]) {
+                Ok(()) => false,
+                Err(failure) => {
+                    blocked |= failure.blocked;
+                    true
+                }
+            });
+        }
+        if is_final_release && held.is_empty() {
+            return SendRun::Done;
+        }
+        for HeldKey(vk) in held {
+            log::warn!("SendInput 재시도 후에도 키 뗌을 확인하지 못했습니다 (VK {vk:#04x})");
+        }
+        warn_if_blocked(blocked);
+        if blocked {
+            SendRun::Blocked
+        } else {
+            SendRun::Stopped
+        }
     }
 }
 
