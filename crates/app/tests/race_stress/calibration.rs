@@ -49,6 +49,7 @@ async fn recapturing_after_escape_drops_the_old_press_and_keyboard_adjustments(
     let _leaks = LeakCheck::new(app);
     let mut c = coordinator(app);
     let mut cx = app.to_async();
+    drain(&mut c, &mut cx).await;
     let (view, mut editor) = app.add_window_view(|_, _| CalibrateView::default());
     c.calibration.view = view.clone();
     let (tx, events) = async_channel::unbounded();
