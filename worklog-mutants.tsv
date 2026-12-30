@@ -372,3 +372,9 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 # REAL_GAP L42 [1] 미러의 리그 목록은 마지막 조회로부터 정확히 24시간까지 유효하고 그 다음 초부터 만료된다.
 # REAL_GAP L81 [1] 미러에서 받은 시세는 그 리그의 캐시만 갱신해야 한다. 다른 리그의 캐시는 계속 갱신 대상이다.
 # total 24 → 24, UNVIABLE 3 → 3, TIMEOUT 0 → 0
+2026-12-30T00:10:31Z	crates/core/src/stash_ninja/tab.rs	13	9	3	1	1	0	ad52cf7a40e2
+# REAL_GAP L38,64 [2] 탭 선택자와 시세 묶음별 오류 알림의 ID가 비면 서로 다른 항목을 구별할 수 없다. 소문자 탭 이름과 soulcores·uncut-gems 묶음의 저장 이름을 확인했다.
+# EQUIVALENT L204 [1] Serde가 맵을 기대한다는 진단 문구만 달라진다. 저장된 탭 및 시세 묶음의 인식 여부와 입력 거부 결과는 같다.
+# total 13 → 13, UNVIABLE 3 → 3, TIMEOUT 0 → 0
+2026-12-30T00:10:31Z	crates/core/src/stash_ninja/tests.rs	0	0	0	0	0	0	ad52cf7a40e2
+# 단위 테스트 전용 파일로 생성된 변이가 없다.
