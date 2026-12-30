@@ -151,7 +151,7 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 # EQUIVALENT L237:5 [1] R02 버킷을 모두 1로 택해도 요청 젬이 있으면 판매 행 전체가 정확한 ID 검사로 넘어간다. 직업·판매처·보상 조건은 그대로다.
 # REAL_GAP L261,270 [3] 구버전 바알 젬 획득을 일반 젬에 순서대로 합치고 중복을 제거한다. 일반 젬에 직접 지정한 선택은 유지한다.
 # total 89 → 89, UNVIABLE 11 → 11, TIMEOUT 0 → 0
-2026-12-29T18:14:38Z	crates/core/src/map_tracker.rs	334	308	24	0	0	0	c0dbb017f7b1
+2026-12-30T11:05:27Z	crates/core/src/map_tracker.rs	334	308	24	0	0	0	7f44db4f3973
 # REAL_GAP L26 [2] 지난 기록의 메모에는 120자짜리 메모 여덟 개와 구분자가 모두 들어가지만 아홉 번째까지 통째로 들어가면 안 된다.
 # REAL_GAP L75 [2] 사용 가이드의 오늘·어제·이전 제목을 한국 시각 연말 경계에 맞게 표시한다.
 # DEAD_CODE L456 [1] 심연 깊이와 보스 방은 Map·전용 콘텐츠·G 지역 어느 쪽에도 해당하지 않는다. 기본 규칙만으로 진행 중에는 Side, 밖에서는 Other가 된다.
@@ -279,7 +279,7 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 # total 94 → 94, UNVIABLE 6 → 6, TIMEOUT 0 → 0
 2026-12-29T22:30:15Z	crates/core/src/settings/overlays.rs	0	0	0	0	0	0	12338ef6bf30
 # 오버레이 설정 선언에서 cargo-mutants가 생성한 변이는 없다.
-2026-12-29T22:30:15Z	crates/core/src/settings/save.rs	188	165	28	3	3	1	12338ef6bf30
+2026-12-30T11:05:27Z	crates/core/src/settings/save.rs	188	165	28	3	3	1	7f44db4f3973
 # EQUIVALENT L295:19 [1] R19 <를 <=로 바꾸면 at이 닫는 중괄호 위치일 때만 다르다. at은 개행의 시작 또는 파일 끝이므로 중괄호와 같은 바이트일 수 없다.
 # EQUIVALENT L295:31 [1] R20 table.end - 1을 + 1로 바꾸면 닫는 중괄호 바로 뒤가 줄 끝인 경우도 검사한다. 유효한 TOML에서 그 괄호 앞의 주석은 같은 줄에 닫힐 수 없다.
 # EQUIVALENT L295:31 [1] R21 table.end - 1을 / 1로 바꾸면 추가되는 정수 위치는 닫는 중괄호 자체뿐이다. 줄 끝이 그 위치일 수 없다.
@@ -326,7 +326,7 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 # EQUIVALENT L80:43 [1] R30 방향 계산은 안전 범위를 벗어났을 때만 실행된다. 캐릭터 레벨이 유효 지역 레벨과 같으면 항상 범위 안이다.
 # REAL_GAP L121 [1] 다음 지역이 높더라도 반올림한 레벨 차가 0인 페널티는 레벨 부족 경고로 바뀌지 않아야 한다. 합성 지역 레벨 1~255를 대조했다.
 # total 81 → 81, UNVIABLE 1 → 1, TIMEOUT 0 → 0
-2026-12-30T04:29:41Z	crates/core/src/app_release.rs	100	93	35	0	0	0	dae23b4a5566
+2026-12-30T11:05:27Z	crates/core/src/app_release.rs	102	95	35	0	0	0	7f44db4f3973
 # REAL_GAP L24,25,243,244 [10] 압축 파일은 256MiB, 풀린 각 파일은 512MiB까지 허용한다. 비어 있는 실행 파일은 압축을 풀기 전에 거부한다.
 # REAL_GAP L33,278 [3] 버전과 줄바꿈, 해시를 합친 표시가 64KiB에 맞으면 저장하고 한 바이트라도 넘으면 거부한다.
 # REAL_GAP L187,292 [2] 완료된 다운로드를 취소하거나 준비에 실패하면 곧바로 임시 폴더를 지우고 다음 시작에서 교체하지 않는다.
@@ -336,7 +336,7 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 # REAL_GAP L362,363,365,372 [6] 업데이트 경로 충돌과 경로 접근 오류를 구분하고, 표시 자리에 있는 폴더와 빈 실행 파일은 적용할 수 없어야 한다.
 # REAL_GAP L390,400,401 [3] 대상 파일이 없는 경우에만 삭제 실패를 무시한다. 폴더 권한 문제나 표시 경로가 디렉터리인 경우는 오류다.
 # 크기 판정을 분리하고 파일 부재 처리를 allow_missing으로 통합했다. 임시 앱 폴더와 합성 ZIP으로 검사했다.
-# total 122 → 100, UNVIABLE 6 → 7, TIMEOUT 0 → 0
+# total 122 → 102, UNVIABLE 6 → 7, TIMEOUT 0 → 0
 2026-12-29T23:19:46Z	crates/core/src/chat_macros.rs	63	61	6	0	0	0	5d35265c88ba
 # REAL_GAP L56,143,147 [4] 공백뿐인 이름은 기본 제목을 쓰며 이동 명령으로만 구성된 첫 묶음에만 F5 기본키를 제시한다.
 # REAL_GAP L153,182 [2] 설정 파일에서 묶음 아홉 개와 묶음당 명령 아홉 개까지 읽고 각각 열 개가 되면 거부한다.
