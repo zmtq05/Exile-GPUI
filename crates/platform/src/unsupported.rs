@@ -485,7 +485,8 @@ pub mod send {
     }
 
     pub fn run_chat(
-        _steps: &[Step],
+        _text: &str,
+        _delay: u32,
         _cancel: &AtomicBool,
         _still_ok: impl FnMut() -> bool,
     ) -> (ChatRun, SendRun) {
@@ -503,10 +504,6 @@ pub mod send {
 
     pub fn paste_steps(_paste_delay_ms: u32) -> [Step; 13] {
         [Step::Wait(0); 13]
-    }
-
-    pub fn chat_steps(_paste_delay_ms: u32) -> [Step; 11] {
-        [Step::Wait(0); 11]
     }
 
     pub fn copy_steps() -> [Step; 5] {
