@@ -129,7 +129,7 @@ pub fn scan_startup(
         }
         let mut block = &buffer[..size];
         if trailing {
-            if let Some(newline) = block.iter().rposition(|&byte| byte == b'\n') {
+            if let Some(newline) = memchr::memrchr(b'\n', block) {
                 let suffix = &block[newline + 1..];
                 block = &block[..newline];
                 discarding |= suffix.len() + carry.len() > MAX_PARTIAL;
@@ -152,7 +152,7 @@ pub fn scan_startup(
                 continue;
             }
         }
-        if let Some(last_nl) = block.iter().rposition(|&byte| byte == b'\n') {
+        if let Some(last_nl) = memchr::memrchr(b'\n', block) {
             let suffix = &block[last_nl + 1..];
             discarding |= suffix.len() + carry.len() > MAX_PARTIAL;
             if !discarding {
@@ -171,7 +171,7 @@ pub fn scan_startup(
 
             let mut mid = &block[..last_nl];
             if marker.find(mid).is_some() {
-                while let Some(newline) = mid.iter().rposition(|&byte| byte == b'\n') {
+                while let Some(newline) = memchr::memrchr(b'\n', mid) {
                     let line = &mid[newline + 1..];
                     mid = &mid[..newline];
                     if line.len() <= MAX_PARTIAL
@@ -180,7 +180,7 @@ pub fn scan_startup(
                         return Ok((tail, Some(patch)));
                     }
                 }
-            } else if let Some(first_nl) = mid.iter().position(|&byte| byte == b'\n') {
+            } else if let Some(first_nl) = memchr::memchr(b'\n', mid) {
                 mid = &mid[..first_nl];
             }
             block = mid;
