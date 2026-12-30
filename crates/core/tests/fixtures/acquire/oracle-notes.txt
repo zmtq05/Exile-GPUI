@@ -33,6 +33,10 @@ Exile-UI 교차 확인(2026-11-20)
 10. G/SupportGemFasterAttack: XML Faster Attacks + Support. Q[a1q2b]는 Ranger/Shadow/Marauder/Duelist/Scion만 허용하여 Witch 불가. V[56] (gem,a1q2,Nessa,1)은 classes=all. vendor/1/null/Nessa/yes.
 11. G/SupportGemOnslaught: XML nameSpec=Momentum, 실제 BaseItemTypes 이름=Momentum Support. Q[a1q5b]는 Shadow/Marauder/Duelist/Scion만 허용하여 Witch 불가. V[26] (gem,a1q1,Nessa,1)은 Ranger만, V[171] (gem,a1q5,Nessa,1)은 Ranger/Shadow/Marauder/Duelist/Scion만 허용하므로 Witch 불가. V[585] (gem,a3q12,Siosa,3)은 classes=all. vendor/3/null/Siosa/yes. Id가 옛 이름이어도 바꾸지 않는다.
 
+6막 릴리 판매 목록 (a6q4-witch.json)
+- 미니 팩의 a6q4 판매 젬 40종을 위치(Metadata/Characters/Int/Int)의 기본 리그 시작 경로로 대조했다. 도서관(a3q12)을 건너뛰면 이 중 33종은 앞선 막에서 보상이나 구매로 얻을 수 있다.
+- 남은 7종의 GemId를 사전순으로 적었다. a6q4에는 퀘스트 보상이 없어 구매 줄은 가이드의 a6.2_6_town.1490ea 단계에 붙는다. 공식 팩 검사는 해당 팩의 전체 목록에서 다시 계획한다.
+
 제외/미해결 대조
 - 첫 세트 G/SupportGemPrismaticBurst는 XML enabled=false이므로 expected.json에서 제외한다. 실제 게임 행은 존재하고 이름은 Prismatic Burst Support다. V[173] (gem,a1q5,Nessa,1)은 Witch 포함이지만 비활성 젬을 임의로 활성화하지 않는다.
 - 9세트 전체의 44개 고유 XML gemId는 모두 현재 game/gems.json 및 game/names.json에 존재한다. 실데이터에 없는 젬을 새로 만들거나 첫 세트 oracle에 unknown 행을 꾸며 넣지 않았다. 이 고정 빌드에서 미확인 gemId 기대 목록은 빈 목록이다. 별도 합성 미상 젬 동작 시험은 이후 구현 태스크의 책임이다.

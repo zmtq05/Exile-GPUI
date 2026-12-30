@@ -1475,11 +1475,17 @@ mod quest_anchor {
     }
 
     #[test]
-    #[ignore = "set EXILE_APPROVED_PACK_DIR to the approved data pack directory"]
     fn approved_pack_a6q4_vendor_gems_land_on_the_act_6_quest_step() {
-        let dir = std::env::var_os("EXILE_APPROVED_PACK_DIR")
-            .expect("set EXILE_APPROVED_PACK_DIR to the approved data pack directory");
-        let pack = DataPack::load(&PathBuf::from(dir), Game::Poe1).unwrap();
+        let expected: Vec<GemId> =
+            serde_json::from_str(include_str!("../fixtures/acquire/a6q4-witch.json")).unwrap();
+        assert_eq!(check_a6q4_step(&pack()), expected);
+        if let Some(dir) = std::env::var_os("EXILE_APPROVED_PACK_DIR") {
+            let approved = DataPack::load(Path::new(&dir), Game::Poe1).unwrap();
+            check_a6q4_step(&approved);
+        }
+    }
+
+    fn check_a6q4_step(pack: &DataPack) -> Vec<GemId> {
         let a6q4 = QuestId::from("a6q4");
         assert!(
             pack.quest_rewards
@@ -1500,8 +1506,8 @@ mod quest_anchor {
         gems.dedup();
         assert!(!gems.is_empty());
         let (slot, pob) = pob_for("Metadata/Characters/Int/Int", &gems);
-        let build = acquire::plan(&slot, &pob, &pack);
-        let expected: Vec<String> = build
+        let build = acquire::plan(&slot, &pob, pack);
+        let expected: Vec<_> = build
             .gems
             .values()
             .filter(|gem| {
@@ -1509,19 +1515,14 @@ mod quest_anchor {
                     .as_ref()
                     .is_some_and(|c| c.source == Source::Vendor && c.quest == a6q4)
             })
-            .map(|gem| gem.gem.as_str().to_owned())
+            .map(|gem| gem.gem.clone())
             .collect();
         assert!(!expected.is_empty());
         let guide = repo_guide();
         let view = visible_steps(&guide, &Conditions::default(), Some(&build));
         let lines = step_lines(&view, A6_STEP);
-        assert_eq!(
-            lines
-                .iter()
-                .map(|line| line.gem.as_str().to_owned())
-                .collect::<Vec<_>>(),
-            expected
-        );
+        let actual: Vec<_> = lines.iter().map(|line| line.gem.clone()).collect();
+        assert_eq!(actual, expected);
         assert!(
             lines
                 .iter()
@@ -1533,6 +1534,7 @@ mod quest_anchor {
             0,
             "{diagnostics:?}"
         );
+        actual
     }
 }
 

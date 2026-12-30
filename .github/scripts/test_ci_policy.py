@@ -179,7 +179,7 @@ class CiPolicyTest(unittest.TestCase):
         self.assertIn(f"        run: {command}", ubuntu.splitlines())
         self.assertIn("        run: python3 tools/datapack/check_core.py", ubuntu.splitlines())
         rust = local.split("if (!$SkipRust -and !$Fast) {", 1)[1].split("\n    }", 1)[0]
-        self.assertIn("Invoke-Check { python tools/datapack/check_core.py --ignored }", rust)
+        self.assertIn("Invoke-Check { python tools/datapack/check_core.py --pack-only }", rust)
         formal = local.split("if (!$SkipFormal -and !$Fast) {", 1)[1].split("\n    }", 1)[0]
         self.assertIn(f"if (!$SkipRust) {{\n            Invoke-Check {{ {command} }}", formal)
 
