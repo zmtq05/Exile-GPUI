@@ -124,7 +124,7 @@ cargo run -p exile-core --example perf_bench --release -- --detail --raw --pack 
 ## 환경과 CPU 측정 방법
 
 Linux 6.18.64 x86-64 KVM, Xeon Platinum 8370C 2.80 GHz, `nproc` 5, CPU 한도 4코어, 메모리 한도 16 GiB.
-`rustc 1.100.0 (0ef1bc386)`, LLVM 23.1.5, Cargo 1.100.0, 워크스페이스 release 설정인 thin LTO, codegen-units 1, line-tables-only를 사용했다.
+측정한 커밋의 [rust-toolchain.toml](../rust-toolchain.toml)에 고정된 rustc(`0ef1bc386`)와 Cargo(`3acc79c0c`), LLVM 23.1.5를 사용했다. 워크스페이스 release 설정은 thin LTO, codegen-units 1, line-tables-only다.
 1분 부하 평균은 최초 5회에서 1.58→1.43, 추가 5회에서 0.91→0.96이었다. 각 측정 구간에 cgroup의 `nr_throttled` 증가는 없었다. CPU 고정은 하지 않았다.
 두 구간의 실행 파일 SHA-256은 `6fcd4199c5cfc89a08499e4cc4588ab2039f7da1310a05eff3ebce65ba398e3c`로 같았다.
 Windows의 실제 OCR, 클립보드, 프레임 지연으로 이 수치를 환산할 수는 없다.
