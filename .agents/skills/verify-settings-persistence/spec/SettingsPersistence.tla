@@ -852,11 +852,6 @@ ListChoiceIsLocal ==
                  ld'.seen[i] = ld.seen[i] /\ ld'.wanted[i] = ld.wanted[i])
         /\ (ChooseList("cancel") => ld'.seen = ld.seen /\ ld'.wanted = ld.wanted)]_vars
 
-ListSaveReturns ==
-    WF_vars(ld.kind = "lists" /\ ld.stage = "writing" /\ TwoListNext) =>
-        ((ld.kind = "lists" /\ ld.stage = "writing")
-            ~> (ld.kind = "lists" /\ ld.stage \in {"choice", "done"}))
-
 FlowInit == HoldInit /\ life = LifecycleInit
 
 ListInit == HoldInit /\ life = PairDraft
@@ -988,6 +983,11 @@ FlowNext ==
     \/ AutomaticExit
     \/ FinishDrain
     \/ LifecycleDone
+
+ListSaveReturns ==
+    WF_vars(ld.kind = "lists" /\ ld.stage = "writing" /\ Next) =>
+        ((ld.kind = "lists" /\ ld.stage = "writing")
+            ~> (ld.kind = "lists" /\ ld.stage \in {"choice", "done"}))
 
 Spec == Init /\ [][Next]_vars
 

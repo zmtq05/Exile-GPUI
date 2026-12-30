@@ -15,7 +15,7 @@ description: "TLC for Cursor, WheelSession, search/vendor PasteState, PasteWorke
 | `ReservationRespectsOwner` | An excluded gem can show its own claimed reward and cannot show a reward claimed by another gem. |
 | `PopupCustody`, `ReentryKeepsReceipt` | 최초 배치 뒤 실측 결과와 같은 창의 표시 확인을 보존한다. 게시하지 않은 창에 스크롤을 남기거나 재표시 때 다시 획득하면 실패한다. |
 | `PresentationReturns` | 약한 공정성 아래 창 표시 호출이 끝난다. 게시한 뒤 자동 획득에 실패한 창은 입력을 회수하고 닫혀야 한다. |
-| `QueueProgress` | With weakly fair worker and UI service, every bounded queue drains, including canceled jobs. |
+| `QueueProgress` | With weak fairness for worker and UI steps in `Next`, every bounded queue drains, including canceled jobs. |
 | `GuideOffBlocksPurchase` | With the guide off or paused from startup, no vendor job reaches the worker, no vendor wheel starts and no acquisition popup appears. |
 | `AllowedPickAvailable` | An initial pick can allocate request ID 1 in the search scenario and in the guide-enabled vendor scenario. |
 | `CursorWithinViewBounds` | Every pending or active cursor stays inside the entry snapshot that will render it, including the cursor used to skip oversized text. |

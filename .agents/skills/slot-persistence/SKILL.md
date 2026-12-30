@@ -41,7 +41,7 @@ description: "TLC for SlotBank, Session edits/imports, SlotState format, deletio
 | `ReadOnlySlotSkipsUpdate` | 다시 읽은 파일이 쓰기 금지면 갱신 콜백도 실행하지 않는다. |
 | `SlotSerializationFailureKeepsFile` | 직렬화 실패는 디스크를 바꾸지 않고 재시도할 수 있다. |
 | `SwapCustody`, `SwapPreservesArrivals` | 비교 뒤 백업으로 옮긴 바이트를 다시 검사한다. 게시 중 생긴 파일은 덮어쓰지 않는다. |
-| `SwapReturns`, `DuplicateNeverSaved` | 비교를 통과한 시도는 반환 또는 중단에 이른다. 메모를 읽은 뒤 같은 키가 하나 더 생기면 재시도에서도 편집하지 않는다. |
+| `SwapReturns`, `FlowSwapReturns`, `DuplicateNeverSaved` | 각 설정의 `Next` 또는 `FlowNext`에 포함된 후속 처리가 공정하면 비교를 통과한 시도는 반환 또는 중단에 이른다. 메모를 읽은 뒤 같은 키가 하나 더 생기면 재시도에서도 편집하지 않는다. |
 | `BackupRespectsDestination`, `ExclusiveCreation` | 복구와 조건부 생성이 기존 파일을 보존한다. 목적지가 없고 백업 경로가 디렉터리면 실패한다. |
 | `ShutdownRetryDispatchesOnce` | After queued work drains at shutdown, the retry step dispatches the work for the single retry pass. |
 | `CompletedCsvWorkHasNoPendingEdits` | 유효한 메모가 대기 중인 묶음은 완료 상태가 될 수 없다. |

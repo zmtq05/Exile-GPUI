@@ -480,9 +480,6 @@ DelayTargetOnly ==
               /\ (delay.pending # "widget" \/ delay.id # delay.version["widget"] =>
                     UNCHANGED <<m.esc, m.escFront>>))]_vars
 
-DelayReturns ==
-    WF_vars(DelayDeliver /\ DelayNext) => ((delay.pending # "none") ~> (delay.pending = "none"))
-
 ImmediateNext ==
     \/ PressOmni \/ CopyService \/ Completion \/ StaleReply
     \/ BeginCalibration \/ ReloadSearch \/ InvalidateCalibrationEpoch \/ FinishCalibration
@@ -695,6 +692,9 @@ LongEscapeRespectsScene ==
         /\ m.menu \notin {"itemWaiting", "item", "search", "map"}
         /\ ~LongEscape("after", TRUE) /\ ~LongEscape("first", TRUE)
         /\ ~LongEscape("none", FALSE)]_vars
+
+DelayReturns ==
+    WF_vars(delay.enabled /\ DelayDeliver /\ Next) => ((delay.pending # "none") ~> (delay.pending = "none"))
 
 \* A new press cancels a prior join. Service of copy and any remaining
 \* capture/hold is assumed only while the corresponding action stays enabled.

@@ -132,13 +132,19 @@ fn split_scan(name: &'static str, failure: &str, change: &str) -> Trace {
                 _ => unreachable!(),
             };
             let offset = tail.next_offset(file, size);
-            let chunk = tail.on_bytes(b"ted to test.login.invalid\r\n");
+            let continuation = b"ted to test.login.invalid\r\n";
+            let chunk = tail.on_bytes(continuation);
             let login = chunk
                 .lines
                 .iter()
                 .filter(|s| parse_line(s) == Some(LogEvent::LoginServerConnected))
                 .count();
             trace.step("ResumeSuffix", change, (offset, chunk.lines.len(), login));
+            trace.step(
+                "RevisitSource",
+                continuation.len(),
+                tail.next_offset(FILE, len + continuation.len() as u64),
+            );
         }
     }
     trace

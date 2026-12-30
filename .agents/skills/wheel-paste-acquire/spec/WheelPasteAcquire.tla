@@ -712,7 +712,7 @@ EditRequiresVisibleReceipt ==
         /\ popup.id = input.id /\ popup.view = context.view /\ popup.area = context.area
         /\ context.focus /\ input.focus = context.focusEpoch
         /\ popup'.acquired # popup.acquired]_vars
-QueueProgress == WF_vars(ServiceQueue) => (Len(jobs) > 0 ~> jobs = <<>>)
+QueueProgress == WF_vars(ServiceQueue /\ Next) => (Len(jobs) > 0 ~> jobs = <<>>)
 
 PopupCustody ==
     /\ (popup.native \/ popup.phase = "placed") => popup.measured
@@ -732,7 +732,7 @@ PresentationStep ==
     SkipShow \/ ShowPopup \/ RecheckFront \/ GrantDigits \/ ConfirmPopup
     \/ (BeginHide /\ FailedReceipt) \/ FinishHide
 PresentationReturns ==
-    WF_vars(PresentationStep) =>
+    WF_vars(PresentationStep /\ Next) =>
         /\ (~ReadyForEvent ~> ReadyForEvent)
         /\ (FailedReceipt ~> (popup = EmptyPopup))
 =============================================================================

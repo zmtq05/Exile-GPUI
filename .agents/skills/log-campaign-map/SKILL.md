@@ -41,7 +41,7 @@ For a mutation check, use a scratch config with `INIT Init`, `NEXT Next`, and an
 
 ## Findings
 
-Java 21에서 TLC가 상태 130,934개를 생성하고 서로 다른 9,227개를 검사했다. 설정된 규칙 51개가 모두 통과했다. [코드 대조와 반례](../../../tools/formal-traces/log-campaign-map/AUDIT.md)를 참조한다.
+Java 21에서 TLC가 상태 130,941개를 생성하고 서로 다른 9,231개를 검사했다. 설정된 규칙 52개가 모두 통과했다. [코드 대조와 반례](../../../tools/formal-traces/log-campaign-map/AUDIT.md)를 참조한다.
 
 `bash tools/formal-traces/run.sh --negative log-campaign-map`은 Rust가 합성 입력에서 관측한 결과를 기존 액션과 대조하고, 관측값 하나를 바꾼 경우 거부하는지 확인한다. [관측값과 범위](../../../tools/formal-traces/log-campaign-map/README.md)를 참조한다.
 
@@ -54,6 +54,7 @@ Java 21에서 TLC가 상태 130,934개를 생성하고 서로 다른 9,227개를
 | `MapClockFollowsPreviousFocus`, `MapSamplePrimesNextInterval` | 최근 입력이 있는 1초 표본에서 직전 전경 시간만 더하고 다음 표본을 준비한다. 누적 초는 3에서 포화시킨다. |
 | `LateAreaSplitsAtCutoff` | 종료 시각을 넘긴 지역은 마감 시각으로 표본을 닫은 뒤 분할한다. |
 | `DrainProgress` | 약한 공정성 아래에서 리더 청크와 한정된 명령·로그·마감 작업을 끝낸다. |
+| `BlockAlternatives` | 각 실패 뒤 처음부터 재시도할 수 있어야 한다. 취소·부분 읽기·EOF·오류·성공 경로와 파일 교체·축소 뒤의 위치를 따로 검사한다. |
 | `BlockHandoff`, `BlockScanReturns` | 두 블록 사이에서 취소하거나 앞 블록을 3바이트만 읽고 실패하면 읽던 꼬리를 폐기한다. 약한 공정성 아래 각 시도는 반환하고 성공한 꼬리로 후속 입력을 처리한다. 실패한 꼬리를 열어 두거나 부분 읽기에서 반환을 막으면 각각 실패한다. |
 | `StartupReadRespectsCancellation` | 읽기 전에 취소하면 EOF와 겹쳐도 중단 결과가 우선한다. `ScanStartup`의 두 조건을 바꾸면 실패한다. |
 | `TailLimitAndRecovery` | 한도 초과를 한 번만 보고하고, 줄바꿈에서 비운 뒤 다음 줄을 받을 수 있다. 초과 상태에서 다시 경고하면 실패한다. |

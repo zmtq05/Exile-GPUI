@@ -204,9 +204,9 @@ The flow configuration explores one window, one representative restart-only chan
 
 ## 두 목록을 함께 저장할 때
 
-`ListInit`은 시간 설정 한 개와 자동 교정 사전, 실행 파일 목록을 다룬다. `SkipConflict`는 쓰기 사본에서만 먼저 충돌한 키를 뺀다. `SettleLists`는 나머지 키를 쓰고 충돌을 보고한다. `ChooseList`에서 취소하거나 같은 키의 파일 내용이 또 바뀌면 두 편집을 보존한다. 파일 선택이 유효하면 고른 키만 버린다. `ListSaveReturns`는 쓰기 단계의 약한 공정성 아래 결과를 돌려줄 때까지만 요구한다. 사용자가 선택하거나 재시도한다는 가정은 없다.
+`ListInit`은 시간 설정 한 개와 자동 교정 사전, 실행 파일 목록을 다룬다. `SkipConflict`는 쓰기 사본에서만 먼저 충돌한 키를 뺀다. `SettleLists`는 나머지 키를 쓰고 충돌을 보고한다. `ChooseList`에서 취소하거나 같은 키의 파일 내용이 또 바뀌면 두 편집을 보존한다. 파일 선택이 유효하면 고른 키만 버린다. `ListSaveReturns`는 쓰기 중 `Next`가 실제로 허용하는 단계에만 약한 공정성을 적용해 결과를 돌려주는지 확인한다. 사용자가 선택하거나 재시도한다는 가정은 없다.
 
-별도 사본에서 충돌 순서를 뒤집으면 `ListCopiesSafe`, 취소 때 편집을 버리면 `ListChoiceIsLocal`, 저장 완료를 정지로 바꾸면 `ListSaveReturns`가 실패한다. 한 번의 `Draft::save` 안에서 파일은 고정하고, 파일을 선택하기 직전에 같은 키가 바뀔 수 있다.
+쓰기 처리를 정의한 채 `Next`에서 `TwoListNext` 호출만 막아도 `ListSaveReturns`가 실패한다. 한 번의 `Draft::save` 안에서 파일은 고정하고, 파일을 선택하기 직전에 같은 키가 바뀔 수 있다.
 
 ## Bounds and assumptions
 

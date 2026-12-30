@@ -414,11 +414,6 @@ SwapPreservesArrivals ==
         /\ (phase = "Verified" /\ csv'.outcome = "stale" =>
              csv'.file = "arrival" /\ csv'.backup = csv.expected)]_vars
 
-SwapReturns ==
-    WF_vars(AdvanceSwap) =>
-        ((scenario = "Swap" /\ phase \in {"Compared", "Moved", "Verified"})
-           ~> (phase \in {"Returned", "Interrupted"}))
-
 \* Independent store API exercise. The app reads SlotState and propagates
 \* writable to SlotBank. update_atomic re-reads before invoking its callback.
 FileKinds == {"missing", "current", "legacy", "bom", "future", "unreadable",
@@ -738,6 +733,12 @@ ExclusiveCreation ==
         CASE csv.file # "missing" -> csv'.file = csv.file /\ csv'.outcome = "stale"
           [] csv.backup = "directory" -> csv'.file = csv.file /\ csv'.outcome = "error"
           [] OTHER -> csv'.file = "new" /\ csv'.outcome = "saved"]_vars
+
+SwapSettles ==
+    (scenario = "Swap" /\ phase \in {"Compared", "Moved", "Verified"})
+        ~> (phase \in {"Returned", "Interrupted"})
+SwapReturns == WF_vars(AdvanceSwap /\ Next) => SwapSettles
+FlowSwapReturns == WF_vars(AdvanceSwap /\ FlowNext) => SwapSettles
 
 \* Generations are bounded only in Live. Once stopping, the finite worker and ACK
 \* queues must drain even if every I/O attempt fails.

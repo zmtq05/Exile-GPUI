@@ -1222,7 +1222,7 @@ AppStageStep ==
     AppUnpackFailed \/ AppBytesVerified \/ AppMarkerFailed \/ MarkAppStaged
     \/ AppUpdateReady \/ AppUpdateCancelled \/ AppUpdateFails
 AppStageReturns ==
-    WF_vars(AppStageStep) =>
+    WF_vars(AppStageStep /\ Next) =>
         /\ ((phase = "app_update") ~> (phase \in {"app_restart", "pack_failed", "cancelled_exit"}))
         /\ ((phase = "app_update" /\ cancel) ~> (phase = "cancelled_exit" /\ ~app.staged))
 

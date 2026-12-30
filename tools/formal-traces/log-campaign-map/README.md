@@ -5,7 +5,7 @@
 | Rust 호출과 관측값 | LogCampaignMap 액션과 상태 |
 | --- | --- |
 | `scan_startup`의 취소, EOF, 재시도 후 패치 읽기 | `ScanStartup`의 `reader.scan`. 완성된 패치 줄 하나가 있는 한 블록이다. |
-| 두 블록에 걸친 `scan_startup`의 읽기 위치·양, 취소 확인 횟수, 반환값, 후속 줄의 로그인 인식 | `ReadSuffix`, `ReadFragment`, `FinishBlocks`, `ResumeSuffix`. 블록 사이 취소, 부분 읽기 뒤 EOF·오류에서 다시 시작한다. 정상 읽기 뒤 파일 교체·축소 때는 이전 꼬리를 버린다. |
+| 두 블록에 걸친 `scan_startup`의 읽기 위치·양, 취소 확인 횟수, 반환값, 후속 줄의 로그인 인식 | `ReadSuffix`, `ReadFragment`, `FinishBlocks`, `ResumeSuffix`, `RevisitSource`. 블록 사이 취소, 부분 읽기 뒤 EOF·오류에서 다시 시작한다. 정상 읽기 뒤 파일 교체·축소 때는 이전 꼬리를 버린다. 27바이트를 읽고 처음 파일의 식별자로 `next_offset`을 다시 호출하면 교체 뒤에는 0, 축소 뒤에는 27, 같은 파일에 이어 썼을 때는 65,579가 나온다. |
 | `TailState::on_bytes`의 초과 건수와 출력 길이 | `TailAppend`, `TailNewline`의 `reader.oversized`, `reader.emitted`. 65,536바이트와 초과한 두 바이트를 구분한다. |
 | 파일 교체 뒤 `next_offset`, 줄 수와 `parse_line` 결과 | `ReadPrefix`, `ResetTail`, `ReadDelimiter`의 `reader.partial`, `reader.chunk`. 로그 세대는 플랫폼 소유여서 실행하지 않는다. |
 | `CampaignTimer`의 시작, 완료, 누적 초, 분할 수 | `StartCampaign`, `CoreElapse`, `CampaignArea`의 `campaign.timer`, `coreSeconds`. PoE2 2막부터 6막까지 각 분할을 Rust에서 확인하고 마지막 막 진입을 한 전이로 묶는다. |
@@ -36,4 +36,4 @@
 
 검사 범위는 추적 중인 한 연결에서 허용된 입력 최대 6건이다. 리더 채널 한도는 1,024건이므로 이 실험에서 꽉 차지 않는다. 활성 창의 유효한 클릭을 가정하고, 관련 없는 명령과 처리 시간을 생략했다. `LeaveMap`에서 원본 모델이 가정하는 리그 알림은 비교 대상에서 뺐다. 완료 건수는 테스트가 마지막에 `take_run_changes`로 비울 때까지 누적한다. 앱은 더 일찍 저장 큐로 보낼 수 있다. 원본 모델은 별도로 일시정지와 마감 재생을 확인한다. Windows 스레드와 GPUI를 실행하지 않았으며, 파일 교체나 누락까지 포함해 실제 게임이 내보낸 사건의 출처를 판정할 수는 없다.
 
-Java 21에서 로그 리플레이의 37개 시나리오, 429개 사건, 관측값 1,729개를 대조했다. 서로 다른 상태는 2,417개였다. 리더·메뉴 역순, 리더에서 한 건 유실, 이전 명령 앞에 새 명령 배치, 판을 열기 전 종료 전송, 지연 알림 판정 오류, 수동 종료 순서 반전의 일곱 변이를 각각 검출했다. 이미 받은 입력을 메뉴 앞에 되돌리는 동작을 허용하면 순서는 유지되지만 `DeliveryCompletes`가 무한 반복을 잡아낸다.
+Java 21에서 로그 리플레이의 37개 시나리오, 434개 사건, 관측값 1,734개를 대조했다. 서로 다른 상태는 2,422개였다. 리더·메뉴 역순, 리더에서 한 건 유실, 이전 명령 앞에 새 명령 배치, 판을 열기 전 종료 전송, 지연 알림 판정 오류, 수동 종료 순서 반전의 일곱 변이를 각각 검출했다. 이미 받은 입력을 메뉴 앞에 되돌리는 동작을 허용하면 순서는 유지되지만 `DeliveryCompletes`가 무한 반복을 잡아낸다.

@@ -10,7 +10,7 @@ Init ==
     /\ departure = [step |-> 1, paused |-> FALSE, primed |-> 0, elapsed |-> 0, split |-> -1]
     /\ reader = [gen |-> 0, partial |-> -1, chunk |-> -1, mixed |-> FALSE,
                  deliveredMixed |-> FALSE, sent |-> FALSE, open |-> FALSE,
-                 scan |-> "idle", bytes |-> 0, oversized |-> FALSE, emitted |-> 0]
+                 scan |-> "idle", rotated |-> FALSE, bytes |-> 0, oversized |-> FALSE, emitted |-> 0]
     /\ map = [run |-> 0, key |-> "", location |-> "outside", paused |-> FALSE,
               running |-> FALSE, primed |-> FALSE, illegalTick |-> FALSE, seconds |-> 0,
               awaiting |-> 0, nameFrom |-> 0, nameNotices |-> {}, latchMismatch |-> FALSE,
@@ -96,7 +96,6 @@ TailNewline ==
         !.emitted = IF reader.bytes > MaxPartial THEN 0 ELSE reader.bytes]
     /\ UNCHANGED <<lane, map, campaign, replay, departure, login>>
 
-
 \* scan_startup reads the last full block first. A patch marker straddles
 \* the boundary. The earlier 16-byte block returns three bytes, then the rest.
 EarlierSize == 16
@@ -124,8 +123,18 @@ ResumeSuffix(change) ==
     /\ lane = "blocks" /\ reader.scan = "ready"
     /\ change \in {"same", "rotate", "truncate"}
     /\ reader' = [reader EXCEPT !.scan = "resumed", !.open = FALSE,
+                   !.rotated = change = "rotate",
                    !.bytes = IF change = "same" THEN @ ELSE 0,
                    !.emitted = IF change = "same" /\ reader.open THEN 1 ELSE 0]
+    /\ UNCHANGED <<lane, map, campaign, replay, departure, login>>
+
+\* Append "ted to test.login.invalid\r\n" and ask for the original
+\* identity again. Only rotation can cause another reset on the return.
+ContinuationSize == 27
+RevisitSource ==
+    /\ lane = "blocks" /\ reader.scan = "resumed"
+    /\ reader' = [reader EXCEPT !.scan = "rechecked",
+                   !.bytes = IF reader.rotated THEN 0 ELSE @ + ContinuationSize]
     /\ UNCHANGED <<lane, map, campaign, replay, departure, login>>
 
 \* Only a complete scan can hand a nonzero offset and an open tail to follow-up.
@@ -137,6 +146,10 @@ BlockHandoff ==
            [] reader.scan = "ready" -> reader.bytes = StartupSize
            [] reader.scan = "resumed" ->
                 reader.bytes \in {0, StartupSize} /\ (reader.emitted = 1 <=> reader.bytes = StartupSize)
+           [] reader.scan = "rechecked" ->
+                reader.bytes = (IF reader.rotated THEN 0 ELSE
+                                IF reader.emitted = 1 THEN StartupSize + ContinuationSize
+                                ELSE ContinuationSize)
            [] OTHER -> reader.bytes = 0
 
 \* Keys distinguish seeded A and B; U represents (area, None).
@@ -448,7 +461,7 @@ Next ==
     \/ \E s \in {"reader", "scan", "blocks", "tail", "fifo", "seeded", "unseeded", "names", "respawn", "sanctum", "login", "campaign", "core", "replay", "pause then split", "pause then resume", "late area"} : Choose(s)
     \/ \E cancel, eof \in BOOLEAN : ScanStartup(cancel, eof)
     \/ \E n \in {1, MaxPartial} : TailAppend(n)
-    \/ ReadSuffix \/ ReadFragment
+    \/ ReadSuffix \/ ReadFragment \/ RevisitSource
     \/ \E fault \in {"cancel", "eof", "error", "ok"} : FinishBlocks(fault)
     \/ \E change \in {"same", "rotate", "truncate"} : ResumeSuffix(change)
     \/ TailNewline
@@ -696,9 +709,26 @@ PendingWork ==
       [] OTHER -> FALSE
 DrainProgress == WF_vars(Next) => (PendingWork ~> ~PendingWork)
 
+\* A returning scan could otherwise lose one of the failure or retry
+\* routes. Rotation and truncation reset the offset but differ on revisit.
+BlockAlternatives ==
+    lane = "blocks" =>
+        /\ (reader.scan \in {"cancelled", "short", "failed"} =>
+             ENABLED (Next /\ reader'.scan = "suffix"))
+        /\ (reader.scan = "suffix" =>
+             \A result \in {"cancelled", "partial"}: ENABLED (Next /\ reader'.scan = result))
+        /\ (reader.scan = "partial" =>
+             \A result \in {"short", "failed", "ready"}: ENABLED (Next /\ reader'.scan = result))
+        /\ (reader.scan = "ready" =>
+             \A change \in {"same", "rotate", "truncate"}:
+                 ENABLED (ResumeSuffix(change) /\ Next /\
+                          reader'.rotated = (change = "rotate") /\
+                          reader'.bytes = (IF change = "same" THEN StartupSize ELSE 0)))
+
 BlockScanReturns ==
     WF_vars(Next) =>
         /\ ((lane = "blocks" /\ reader.scan \in {"suffix", "partial"})
              ~> (reader.scan \in {"cancelled", "short", "failed", "ready"}))
         /\ ((lane = "blocks" /\ reader.scan = "ready") ~> (reader.scan = "resumed"))
+        /\ ((lane = "blocks" /\ reader.scan = "resumed") ~> (reader.scan = "rechecked"))
 ====

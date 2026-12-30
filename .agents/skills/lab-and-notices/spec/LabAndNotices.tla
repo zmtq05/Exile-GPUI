@@ -448,10 +448,6 @@ BatchFollowsReview ==
          /\ b.files \ b'.files = {IF 1 \in b.pending THEN 1 ELSE 2}
          /\ b.files \ b'.files \subseteq BrokenActs(b)]_vars
 
-BatchReturns ==
-    WF_vars(b.phase \in {"reset", "recheck"} /\ BatchStep) =>
-        ((b.phase \in {"reset", "recheck"}) ~> (b.phase \in {"choice", "done"}))
-
 CheckCopy ==
     /\ copy.guide /\ copy.kept = "none" /\ copy.digest = "unchecked" /\ copy.scan = "idle"
     /\ \E digest \in {"match", "changed", "unreadable"}:
@@ -707,4 +703,8 @@ AwaitingResult ==
     \/ tpl.result # "none" \/ tpl.stage \in {"quiet", "search sent"}
     \/ (tpl.readRev > 0 /\ ~tpl.readArrived) \/ (tpl.saveRev > 0 /\ ~tpl.saveArrived)
 ResultProgress == WF_vars(Next) => (AwaitingResult ~> ~AwaitingResult)
+
+BatchReturns ==
+    WF_vars(b.phase \in {"reset", "recheck"} /\ Next) =>
+        ((b.phase \in {"reset", "recheck"}) ~> (b.phase \in {"choice", "done"}))
 ====

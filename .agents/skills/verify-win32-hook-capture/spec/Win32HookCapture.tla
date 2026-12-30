@@ -272,11 +272,6 @@ PictureOrder ==
               (i \in detail'.opened) = (detail.channel = <<"long", i>> \/
                   (i \in detail.opened /\ detail.channel # <<"release", i>>)))]_vars
 
-PictureReleaseProgress ==
-    WF_vars(part = "picture" /\ UNCHANGED primary /\ PictureService /\ PictureNext) =>
-        \A i \in Pictures: (part = "picture" /\ Closing(i))
-           ~> (part = "picture" /\ ~Closing(i) /\ i \notin detail.opened)
-
 DetailInit(p) ==
     CASE p = "hold" -> EmptyHold
       [] p = "picture" -> PictureInit
@@ -1428,6 +1423,11 @@ Service ==
              \/ part = "wgc" /\ ServiceWgc
              \/ part = "cal" /\ CalRecover
        \/ part = "worker" /\ UNCHANGED primary /\ ServiceWorker
+
+PictureReleaseProgress ==
+    WF_vars(part = "picture" /\ PictureService /\ Next) =>
+        \A i \in Pictures: (part = "picture" /\ Closing(i))
+           ~> (part = "picture" /\ ~Closing(i) /\ i \notin detail.opened)
 
 ServiceProgress == WF_vars(Service /\ Next) => (AwaitingService ~> ~AwaitingService)
 ====

@@ -27,3 +27,5 @@
 `settings/fields.rs::changed_values`가 열거하는 키 중 자동 교정 사전이 실행 파일 목록보다 앞선다. `settings/save.rs::save_settings`는 충돌한 첫 목록을 돌려준다. `settings/draft.rs::Draft::save`는 그 목록을 쓰기 사본에서만 빼고 다시 시도한다. 두 목록이 다 충돌해도 시간 설정이 남으면 쓴다. 남은 키가 없으면 최초 충돌을 반환한다. 성공 시 `settle`은 제외된 목록의 원래 비교 기준을 보존한다. `ListCopiesSafe`와 `ListChoiceIsLocal`은 첫 충돌, 파일 보호, 취소와 다른 편집의 보존을 검사한다.
 
 `ui/settings_window/persistence.rs::use_file_list`가 제시한 파일과 현재 파일의 해당 키를 다시 비교한다. `finish_list_choice`는 성공할 때만 `discard`와 `rebase`를 호출하며 `keep_editing`은 충돌 표시만 지운다. Rust 시험은 이 순서로 core API를 호출한다. 비동기 뷰 수명과 포인터 검사, 쓰기 내부의 파일 재변경은 이 시나리오에서 분리했다. `ListSaveReturns`는 선택 보류를 허용하고 각 저장의 반환만 검사한다.
+
+쓰기 중에 `TwoListNext` 호출만 막으면 내부 동작은 실행 가능하게 보여도 첫 저장부터 멈춘다. 공정성을 `Next`로 한정한 `ListSaveReturns`는 이 변형에서 충돌 선택까지 진행하지 못하는 반례를 세 번째 단계에서 검출했다.

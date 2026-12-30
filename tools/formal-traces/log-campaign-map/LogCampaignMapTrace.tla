@@ -25,6 +25,8 @@ Observe(e) ==
                          reader'.scan = "ready">>
       [] e.op = "ResumeSuffix" ->
           /\ ResumeSuffix(e.arg) /\ e.after = <<reader'.bytes, 1, reader'.emitted>>
+      [] e.op = "RevisitSource" ->
+          /\ RevisitSource /\ e.arg = ContinuationSize /\ e.after = reader'.bytes
       [] e.op = "ScanStartup" -> ScanStartup(e.arg[1], e.arg[2]) /\ e.after = reader'.scan
       [] e.op \in {"TailAppend", "TailNewline"} ->
           /\ IF e.op = "TailAppend" THEN TailAppend(e.arg) ELSE TailNewline
