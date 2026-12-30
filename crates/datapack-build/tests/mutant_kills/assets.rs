@@ -95,9 +95,10 @@ fn diagonal_rotation_preserves_colour_and_softens_only_the_edges_of_a_dot() {
     let diagonal = &images[1];
     assert_eq!(diagonal.dimensions(), (3, 3));
     assert_eq!(*diagonal.get_pixel(1, 1), ink);
-    // 대각선으로 돌린 한 점의 이웃은 원래 알파 128에 (1 - 1/√2)²을 곱한 11이다.
+    let edge_coverage = (1.0 - std::f64::consts::FRAC_1_SQRT_2).powi(2);
+    let edge_alpha = (f64::from(ink[3]) * edge_coverage).round() as u8;
     for (x, y) in [(0, 1), (1, 0), (1, 2), (2, 1)] {
-        assert_eq!(diagonal.get_pixel(x, y).0, [17, 91, 191, 11]);
+        assert_eq!(diagonal.get_pixel(x, y).0, [17, 91, 191, edge_alpha]);
     }
     for (x, y) in [(0, 0), (0, 2), (2, 0), (2, 2)] {
         assert_eq!(diagonal.get_pixel(x, y).0, [0; 4]);
@@ -138,6 +139,7 @@ fn transparent_colour_does_not_tint_a_blend_of_visible_pixels() {
         _ => Rgba([255, 255, 0, 0]),
     });
     let images = directions(&source, 0);
-    // 중앙에서는 네 픽셀의 면적이 같고 불투명한 세 픽셀만 색을 낸다.
-    assert_eq!(images[1].get_pixel(2, 2).0, [85, 85, 85, 191]);
+    let [red, green, blue, alpha] = images[1].get_pixel(2, 2).0;
+    assert_eq!([red, green, blue], [255 / 3; 3]);
+    assert_eq!(u16::from(alpha), 3 * 255 / 4);
 }

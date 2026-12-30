@@ -809,7 +809,6 @@ fn build(
 
 fn write_zip_data(mut input: impl Read, zip: &mut impl Write) -> std::io::Result<()> {
     // Deflate 입력을 나누는 위치가 배포 ZIP의 해시를 바꾼다.
-    // 디스크의 읽기 단위와 무관하게 마지막 블록만 짧게 쓴다.
     const BLOCK_BYTES: usize = 65_536;
     let mut block = Vec::with_capacity(BLOCK_BYTES);
     loop {

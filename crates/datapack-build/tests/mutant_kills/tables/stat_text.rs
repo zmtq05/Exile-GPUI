@@ -44,8 +44,8 @@ fn an_invalid_conversion_index_returns_a_build_error() {
 
 #[test]
 fn anoint_descriptions_convert_each_value_before_filling_sequential_slots() {
-    // 원본 Acrimony의 두 값은 15와 -5다.
     for (handlers, expected) in [
+        ("", "15 / -5"),
         ("double 1 negate_and_double 2", "30 / 10"),
         (
             "milliseconds_to_seconds_3dp 1 locations_to_metres 2",
