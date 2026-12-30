@@ -17,8 +17,16 @@ fn click(cx: &mut VisualTestContext, selector: &'static str) {
     cx.run_until_parked_with_frame();
 }
 
+fn queue_timer(settings: &mut VisualTestContext, minutes: &str) {
+    click(settings, "qol-timer-time-input");
+    settings.simulate_input(minutes);
+    click(settings, "qol-timer-name-input");
+    settings.simulate_input("임시");
+    settings.simulate_keystrokes("ctrl-a ctrl-c ctrl-v enter");
+}
+
 #[gpui::test]
-async fn alarm_press_does_not_start_a_timer_replaced_by_a_delayed_settings_paste(
+async fn held_buttons_do_not_start_or_delete_a_timer_replaced_by_a_delayed_paste(
     app: &mut TestAppContext,
 ) {
     let _leaks = LeakCheck::new(app);
@@ -49,11 +57,7 @@ async fn alarm_press_does_not_start_a_timer_replaced_by_a_delayed_settings_paste
     alarm.simulate_resize(size(px(440.), px(360.)));
     settings.run_until_parked_with_frame();
     alarm.run_until_parked_with_frame();
-    click(&mut settings, "qol-timer-time-input");
-    settings.simulate_input("2");
-    click(&mut settings, "qol-timer-name-input");
-    settings.simulate_input("임시");
-    settings.simulate_keystrokes("ctrl-a ctrl-c ctrl-v enter");
+    queue_timer(&mut settings, "2");
     assert_eq!(
         model.read_with(app, |m, _| m.notes.timers[0].total_secs),
         60
@@ -61,9 +65,10 @@ async fn alarm_press_does_not_start_a_timer_replaced_by_a_delayed_settings_paste
 
     let button = alarm.debug_bounds("alarm-timer-지도").unwrap().center();
     alarm.simulate_mouse_down(button, MouseButton::Left, Modifiers::default());
+    let first = release.clone();
     let paste = app.spawn(async move |cx| {
         cx.background_executor().simulate_random_delay().await;
-        release.try_send(()).unwrap();
+        first.try_send(()).unwrap();
     });
     app.background_executor().simulate_random_delay().await;
     let saved_before_release = model.read_with(app, |m, _| m.notes.timers[0].total_secs == 120);
@@ -147,4 +152,37 @@ async fn alarm_press_does_not_start_a_timer_replaced_by_a_delayed_settings_paste
             assert_eq!(m.notes.alarms.len(), 1);
         });
     }
+
+    queue_timer(&mut settings, "3");
+    let delete = settings
+        .debug_bounds("qol-delete-timer-지도")
+        .unwrap()
+        .center();
+    settings.simulate_mouse_down(delete, MouseButton::Left, Modifiers::default());
+    assert_eq!(
+        model.read_with(app, |m, _| m.notes.timers[0].total_secs),
+        120
+    );
+    release.try_send(()).unwrap();
+    settings.run_until_parked_with_frame();
+    assert_eq!(
+        model.read_with(app, |m, _| m.notes.timers[0].total_secs),
+        180
+    );
+    assert!(
+        settings
+            .debug_bounds("qol-delete-timer-지도")
+            .unwrap()
+            .contains(&delete)
+    );
+    settings.simulate_mouse_up(delete, MouseButton::Left, Modifiers::default());
+    model.read_with(app, |m, _| {
+        assert_eq!(
+            m.notes.timers[0].name, "지도",
+            "붙여넣기로 갱신된 타이머가 삭제됨"
+        );
+        assert_eq!(m.notes.timers[0].total_secs, 180);
+        assert_eq!(m.notes.alarms.len(), 1);
+        assert_eq!(m.clock.active()[0].at, end);
+    });
 }

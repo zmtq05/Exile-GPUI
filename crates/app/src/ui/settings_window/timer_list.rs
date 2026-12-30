@@ -240,25 +240,20 @@ impl TimerList {
 
     fn row(&self, index: usize, timer: &SavedTimer, scale: f32, cx: &Context<Self>) -> Div {
         let theme = cx.global::<Theme>();
-        let (id, name) = if timer.name.is_empty() {
+        let id = format!("qol-delete-timer-{}", timer.name);
+        let (selector, name) = if timer.name.is_empty() {
             (
-                format!("qol-delete-timer-secs-{}", timer.total_secs),
+                format!("{id}secs-{}", timer.total_secs),
                 div().text_color(theme.colors.muted_text).child("이름 없음"),
             )
         } else {
-            (
-                format!("qol-delete-timer-{}", timer.name),
-                div().truncate().child(timer.name.clone()),
-            )
+            (id.clone(), div().truncate().child(timer.name.clone()))
         };
         let shown = timer.clone();
         let trash = widgets::trash_button(true, theme, scale)
-            .debug_selector({
-                let id = id.clone();
-                move || id
-            })
+            .debug_selector(move || selector)
             .pressable(
-                SharedString::from(id),
+                ElementId::NamedInteger(id.into(), timer.total_secs),
                 true,
                 cx.listener(move |this, _, _, cx| {
                     if this.model.read(cx).notes.timers.get(index) == Some(&shown) {
