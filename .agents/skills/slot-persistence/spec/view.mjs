@@ -9,12 +9,26 @@ export const colors = {
 
 export function group(v) {
   if (v.scenario === "Load") return "Slot";
+  if (v.scenario === "Swap") return "CSV";
   if (v.phase === "Crashed") return "Crash";
   if (v.phase !== "Live") return "Shutdown";
   return v.scenario === "Csv" ? "CSV" : "Slot";
 }
 
 export function state(v) {
+  if (v.scenario === "Swap") {
+    if (v.phase === "Returned") {
+      return { saved: "저장 완료", stale: "원본 불일치", error: "교체 오류" }[v.csv.outcome];
+    }
+    return {
+      Fixture: "원본과 백업 준비",
+      Ready: "비교 대기",
+      Compared: "예상 원본 확인",
+      Moved: "백업으로 이동",
+      Verified: "옮긴 파일 확인",
+      Interrupted: "게시 직전 중단",
+    }[v.phase];
+  }
   if (v.scenario === "Load") {
     if (v.phase === "Reading") return "슬롯 읽기";
     if (v.phase === "Replaced") return "외부에서 바꾼 슬롯";
@@ -64,6 +78,13 @@ const labels = {
   ReserveImport: "you start an import",
   FinishImport: "the import completes",
   DropImport: "가져오기를 취소하거나 거부한다",
+  StageSwap: "원본과 백업을 준비한다",
+  CompareSource: "필요하면 복원한 뒤 원본을 비교한다",
+  Displace: "원본을 백업으로 옮긴다",
+  VerifyDisplaced: "옮긴 바이트를 다시 확인한다",
+  InstallSwap: "대상이 비어 있어야 게시한다",
+  RetrySwap: "다시 읽어 교체를 시도한다",
+  ExternalDuplicate: "같은 판의 행이 추가된다",
   StageBackup: "중단 시점의 파일을 준비한다",
   RecoverDisplaced: "기존 파일을 보존하며 백업을 복원한다",
   CreateIfAbsent: "경로가 비었을 때만 파일을 만든다",

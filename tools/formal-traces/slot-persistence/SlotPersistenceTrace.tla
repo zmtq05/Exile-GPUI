@@ -5,12 +5,25 @@ TraceInit ==
     /\ Init /\ BeginTrace
     /\ scenario = CASE RustEvent.op = "Edit" -> "Edit"
                     [] RustEvent.op = "ReadSlotFile" -> "Load"
+                    [] RustEvent.op = "StageSwap" -> "Swap"
                     [] OTHER -> "Csv"
+
+SwapImage(c) == <<c.file, c.backup>>
+
+\* Internal calls are unobserved. No concurrent writer is scheduled inside
+\* the Rust API. An interruption is a separate, explicitly staged fixture.
+SwapCall(e) ==
+    \/ CompareSource(e.arg)
+    \/ Displace("same")
+    \/ VerifyDisplaced
+    \/ InstallSwap(IF e.op = "Swap" THEN "saved" ELSE "interrupt")
 
 \* The queue handoff and interrupted-file setup are abstract. The JSON and conditional CSV writes
 \* themselves run in Rust and are read back before the next observation.
 Environment(e) ==
     CASE e.op = "RecoverDisplaced" -> StageBackup(e.arg[1], e.arg[2])
+      [] e.op \in {"Swap", "InterruptedSwap"} ->
+            /\ SwapCall(e) /\ phase' \notin {"Returned", "Interrupted"}
       [] e.op = "FinishOperation" -> SnapshotSlots \/ TakeOperation
       [] e.op = "Edit" -> DeliverSaveDone
       [] e.op = "ReadCsvNotes" /\ csv.work = "Parked" ->
@@ -41,6 +54,17 @@ Observe(e) ==
       [] e.op \in {"RecoverDisplaced", "CreateIfAbsent"} ->
             /\ IF e.op = "RecoverDisplaced" THEN RecoverDisplaced ELSE CreateIfAbsent
             /\ e.after = <<csv'.outcome, csv'.file>>
+      [] e.op = "StageSwap" ->
+            /\ StageSwap(e.arg[1], e.arg[2]) /\ e.after = SwapImage(csv')
+      [] e.op = "Swap" ->
+            /\ SwapCall(e) /\ phase' = "Returned" /\ e.after = <<csv'.outcome, SwapImage(csv')>>
+      [] e.op = "InterruptedSwap" ->
+            /\ SwapCall(e) /\ phase' = "Interrupted" /\ e.after = SwapImage(csv')
+      [] e.op = "RetrySwap" ->
+            /\ RetrySwap(e.arg) /\ e.after = SwapImage(csv')
+      [] e.op = "ExternalDuplicate" ->
+            /\ ExternalDuplicate
+            /\ e.after = Cardinality(csv'.rows \cap {"first", "duplicate"})
       [] e.op = "QueueCsvNotes" -> QueueNotes(e.arg) /\ e.after = Cardinality(csv'.edits)
       [] e.op = "ReadCsvNotes" ->
             /\ ReadCsvNotes

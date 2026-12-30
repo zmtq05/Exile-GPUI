@@ -12,7 +12,7 @@ Operation(kind, gen, epoch, value) ==
     [kind |-> kind, gen |-> gen, epoch |-> epoch, value |-> value]
 
 Init ==
-    /\ scenario \in {"Edit", "Reuse", "Csv", "Load"}
+    /\ scenario \in {"Edit", "Reuse", "Csv", "Load", "Swap"}
     /\ slot = [epoch |-> 1, value |-> 1, dirty |-> FALSE,
                latest |-> 0, nextRequest |-> 0,
                tokens |-> {}, removal |-> 0, staleImport |-> FALSE,
@@ -29,8 +29,8 @@ Init ==
               skipped |-> {}, saved |-> {}, external |-> FALSE, unsafeRows |-> {},
               mapRows |-> FALSE, recovered |-> FALSE, campaignRecovery |-> FALSE,
               recoveryFrom |-> 0, noteRecovery |-> {}, retryDone |-> FALSE,
-              file |-> "missing", backup |-> "none", outcome |-> "none"]
-    /\ phase = IF scenario = "Load" THEN "Reading" ELSE "Live"
+              file |-> "missing", backup |-> "none", outcome |-> "none", expected |-> "old"]
+    /\ phase = CASE scenario = "Load" -> "Reading" [] scenario = "Swap" -> "Fixture" [] OTHER -> "Live"
 
 LiveSlot == scenario # "Csv" /\ phase = "Live"
 HasSlot == slot.value # 0
@@ -192,17 +192,27 @@ QueueCsvNotes == \E ambiguous \in BOOLEAN : QueueNotes(ambiguous)
 ReadCsvNotes ==
     /\ scenario = "Csv" /\ phase \in {"Live", "Stopping"}
     /\ csv.work = "Queued" /\ csv.edits # {}
-    /\ LET targets == (csv.edits \cap csv.rows) \ csv.unsafeRows
+    /\ LET unsafe == IF "duplicate" \in csv.rows THEN csv.unsafeRows \cup {"first"} ELSE csv.unsafeRows
+           targets == (csv.edits \cap csv.rows) \ unsafe
        IN csv' = [csv EXCEPT !.work = IF targets = {} THEN "Done" ELSE "Editing",
-                  !.base = csv.rows, !.edits = targets,
+                  !.base = csv.rows, !.edits = targets, !.unsafeRows = unsafe,
+                  !.retryDone = csv.retried /\ targets = {},
                   !.skipped = @ \cup (csv.edits \ targets)]
     /\ UNCHANGED <<scenario, slot, queue, phase>>
 
 ExternalAppend ==
     /\ scenario = "Csv" /\ phase \in {"Live", "Stopping"}
-    /\ csv.work = "Editing" /\ ~csv.external
+    /\ csv.work = "Editing" /\ ~csv.external /\ "duplicate" \notin csv.rows
     /\ csv' = [csv EXCEPT !.rows = @ \cup {"later"}, !.external = TRUE]
     /\ UNCHANGED <<scenario, slot, queue, phase>>
+
+ExternalDuplicate ==
+    /\ scenario = "Csv" /\ phase \in {"Live", "Stopping"}
+    /\ csv.work = "Editing" /\ ~csv.external /\ "duplicate" \notin csv.rows
+    /\ csv' = [csv EXCEPT !.rows = @ \cup {"duplicate"}]
+    /\ UNCHANGED <<scenario, slot, queue, phase>>
+
+DuplicateNeverSaved == "duplicate" \in csv.rows => "first" \notin csv.saved
 
 PublishNotes(ok) ==
     /\ scenario = "Csv" /\ phase \in {"Live", "Stopping"}
@@ -308,6 +318,107 @@ CreateIfAbsent ==
                     !.outcome = IF create THEN "saved" ELSE IF @ = "error" THEN @ ELSE "stale"]
     /\ UNCHANGED <<scenario, slot, queue, phase>>
 
+\* save_atomic_if_matches(Some(expected)). Bytes are labels. Only the
+\* conditional API is under test here, not the SaveQueue schedule.
+SwapFiles == {"missing", "old", "foreign"}
+SwapBackups == {"none", "old", "directory"}
+StageSwap(file, backup) ==
+    /\ scenario = "Swap" /\ phase = "Fixture"
+    /\ file \in SwapFiles /\ backup \in SwapBackups
+    /\ csv' = [csv EXCEPT !.file = file, !.backup = backup]
+    /\ phase' = "Ready"
+    /\ UNCHANGED <<scenario, slot, queue>>
+
+CompareSource(expected) ==
+    /\ scenario = "Swap" /\ phase = "Ready" /\ expected \in {"old", "foreign"}
+    /\ LET restore == csv.file = "missing" /\ csv.backup \in {"old", "foreign"}
+           source == IF restore THEN csv.backup ELSE csv.file
+           invalid == csv.file = "missing" /\ csv.backup = "directory"
+       IN /\ phase' = IF source = expected THEN "Compared" ELSE "Returned"
+          /\ csv' = [csv EXCEPT !.expected = expected, !.file = source,
+                !.backup = IF restore THEN "none" ELSE @,
+                !.outcome = IF invalid THEN "error" ELSE IF source # expected THEN "stale" ELSE "none"]
+    /\ UNCHANGED <<scenario, slot, queue>>
+
+\* External change after the first read, before rename. The bytes that
+\* actually moved must pass the second comparison before publication.
+Displace(change) ==
+    /\ scenario = "Swap" /\ phase = "Compared"
+    /\ change \in {"same", "replace", "remove"}
+    /\ LET blocked == csv.backup = "directory"
+           moved == IF change = "replace" THEN "arrival" ELSE csv.file
+       IN /\ phase' = IF blocked \/ change = "remove" THEN "Returned" ELSE "Moved"
+          /\ csv' = [csv EXCEPT
+                !.file = IF blocked /\ change # "remove" THEN moved ELSE "missing",
+                !.backup = IF blocked \/ change = "remove" THEN @ ELSE moved,
+                !.outcome = IF change = "remove" THEN "stale" ELSE IF blocked THEN "error" ELSE "none"]
+    /\ UNCHANGED <<scenario, slot, queue>>
+
+VerifyDisplaced ==
+    /\ scenario = "Swap" /\ phase = "Moved"
+    /\ IF csv.backup = csv.expected
+       THEN /\ phase' = "Verified" /\ UNCHANGED csv
+       ELSE /\ phase' = "Returned"
+            /\ csv' = [csv EXCEPT !.file = csv.backup, !.backup = "none", !.outcome = "stale"]
+    /\ UNCHANGED <<scenario, slot, queue>>
+
+InstallSwap(result) ==
+    /\ scenario = "Swap" /\ phase = "Verified"
+    /\ result \in {"saved", "collision", "error", "interrupt"}
+    /\ phase' = IF result = "interrupt" THEN "Interrupted" ELSE "Returned"
+    /\ csv' = [csv EXCEPT
+          !.file = CASE result = "saved" -> "new" [] result = "collision" -> "arrival"
+                     [] result = "error" -> csv.backup [] OTHER -> "missing",
+          !.backup = IF result \in {"saved", "error"} THEN "none" ELSE @,
+          !.outcome = IF result = "collision" THEN "stale" ELSE result]
+    /\ UNCHANGED <<scenario, slot, queue>>
+
+RetrySwap(change) ==
+    /\ scenario = "Swap" /\ phase \in {"Returned", "Interrupted"}
+    /\ ~csv.retried /\ csv.outcome # "saved"
+    /\ \/ change = "same"
+       \/ change = "unblock" /\ csv.backup = "directory"
+       \/ change = "replace" /\ csv.file = "missing"
+    /\ phase' = "Ready"
+    /\ csv' = [csv EXCEPT !.retried = TRUE, !.outcome = "none",
+               !.file = IF change = "replace" THEN "foreign" ELSE @,
+               !.backup = IF change = "unblock" THEN "none" ELSE @]
+    /\ UNCHANGED <<scenario, slot, queue>>
+
+AdvanceSwap ==
+    \/ \E change \in {"same", "replace", "remove"} : Displace(change)
+    \/ VerifyDisplaced
+    \/ \E result \in {"saved", "collision", "error", "interrupt"} : InstallSwap(result)
+
+SwapStep ==
+    /\ scenario = "Swap"
+    /\ \/ \E file \in SwapFiles, backup \in SwapBackups : StageSwap(file, backup)
+       \/ \E expected \in {"old", "foreign"} : CompareSource(expected)
+       \/ AdvanceSwap
+       \/ \E change \in {"same", "replace", "unblock"} : RetrySwap(change)
+       \/ (phase \in {"Returned", "Interrupted"} /\ UNCHANGED vars)
+
+SwapCustody ==
+    scenario = "Swap" =>
+        /\ (phase \in {"Verified", "Interrupted"} =>
+             csv.file = "missing" /\ csv.backup = csv.expected)
+        /\ (phase = "Returned" =>
+             /\ (csv.outcome = "saved" <=> csv.file = "new")
+             /\ (csv.outcome = "saved" => csv.backup = "none")
+             /\ (csv.outcome = "error" => csv.file = csv.expected \/ csv.backup = "directory"))
+
+SwapPreservesArrivals ==
+    [][(scenario = "Swap" /\ phase' = "Returned") =>
+        /\ (phase = "Moved" => csv'.file = csv.backup /\ csv'.outcome = "stale")
+        /\ (phase = "Ready" /\ csv.file # "missing" => csv'.file = csv.file)
+        /\ (phase = "Verified" /\ csv'.outcome = "stale" =>
+             csv'.file = "arrival" /\ csv'.backup = csv.expected)]_vars
+
+SwapReturns ==
+    WF_vars(AdvanceSwap) =>
+        ((scenario = "Swap" /\ phase \in {"Compared", "Moved", "Verified"})
+           ~> (phase \in {"Returned", "Interrupted"}))
+
 \* Independent store API exercise. The app reads SlotState and propagates
 \* writable to SlotBank. update_atomic re-reads before invoking its callback.
 FileKinds == {"missing", "current", "legacy", "bom", "future", "unreadable",
@@ -387,11 +498,11 @@ Terminal ==
     /\ UNCHANGED vars
 
 Next ==
-    \/ StoreStep
+    \/ StoreStep \/ SwapStep
     \/ Edit \/ ReserveImport \/ FinishImport \/ DropImport \/ RetireSlot \/ SnapshotSlots \/ RetryDue
     \/ TakeOperation \/ FinishOperation \/ DeliverSaveDone
     \/ QueueCsv \/ FirstCsvAttempt \/ ObserveCsvFile \/ AddCsvRow \/ RetryCsvAttempt
-    \/ QueueCsvNotes \/ ReadCsvNotes \/ ExternalAppend \/ PublishCsvNotes
+    \/ QueueCsvNotes \/ ReadCsvNotes \/ ExternalAppend \/ ExternalDuplicate \/ PublishCsvNotes
     \/ QueueFollowingSave \/ TakeFollowingSave
     \/ \E file \in {"missing", "foreign"}, backup \in {"none", "regular", "directory"} :
            StageBackup(file, backup)
@@ -524,10 +635,11 @@ FlowCrash == Crash /\ (scenario = "Edit" /\ slot.dirty)
 
 FlowNext ==
     \/ StoreStep
+    \/ (SwapStep /\ (phase # "Fixture" \/ (csv'.file = "old" /\ csv'.backup = "none")))
     \/ Edit \/ FlowReserveImport \/ FinishImport \/ FlowRetireSlot
     \/ FlowSnapshotSlots \/ RetryDue \/ TakeOperation \/ FlowFinishOperation \/ DeliverSaveDone
     \/ FlowQueueCsv \/ FirstCsvAttempt \/ FlowObserveCsvFile \/ AddCsvRow \/ RetryCsvAttempt
-    \/ QueueCsvNotes \/ ReadCsvNotes \/ ExternalAppend \/ PublishCsvNotes
+    \/ QueueCsvNotes \/ ReadCsvNotes \/ ExternalAppend \/ ExternalDuplicate \/ PublishCsvNotes
     \/ FlowBeginQuit \/ RetryOnShutdown \/ JoinWorker \/ FlowCrash \/ Terminal
 
 OnlyUniqueNotesSurviveRead ==

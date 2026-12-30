@@ -185,6 +185,7 @@ fn key(stamp: &str) -> MapRunKey {
 enum Interruption {
     None,
     Append,
+    Duplicate,
     BlockBackup,
 }
 
@@ -209,7 +210,12 @@ fn notes(name: &'static str, data: &[u8], unsafe_row: bool, interruption: Interr
             ),
         );
         let Some(updated) = next else {
-            assert_eq!(original, data);
+            if interruption == Interruption::Duplicate {
+                assert_eq!(attempt, 1);
+                assert_eq!(original, [data, ROW].concat());
+            } else {
+                assert_eq!(original, data);
+            }
             assert!(edits.is_empty());
             return trace;
         };
@@ -230,6 +236,23 @@ fn notes(name: &'static str, data: &[u8], unsafe_row: bool, interruption: Interr
                     "ExternalAppend",
                     "",
                     fs::read(&path).unwrap().ends_with(LATER),
+                );
+            }
+            Interruption::Duplicate => {
+                fs::OpenOptions::new()
+                    .append(true)
+                    .open(&path)
+                    .unwrap()
+                    .write_all(ROW)
+                    .unwrap();
+                let rows = fs::read_to_string(&path).unwrap();
+                trace.step(
+                    "ExternalDuplicate",
+                    "",
+                    parse_all_map_runs_csv(&rows)
+                        .iter()
+                        .filter(|r| r.started_at == "first")
+                        .count(),
                 );
             }
             Interruption::BlockBackup => fs::create_dir(&backup).unwrap(),
@@ -261,10 +284,10 @@ fn notes(name: &'static str, data: &[u8], unsafe_row: bool, interruption: Interr
         if fault == Interruption::BlockBackup {
             fs::remove_dir(&backup).unwrap();
         }
-        if fault == Interruption::Append {
-            assert_eq!(bytes, [data, LATER].concat());
-        } else {
-            assert_eq!(bytes, original);
+        match fault {
+            Interruption::Append => assert_eq!(bytes, [data, LATER].concat()),
+            Interruption::Duplicate => assert_eq!(bytes, [data, ROW].concat()),
+            Interruption::None | Interruption::BlockBackup => assert_eq!(bytes, original),
         }
     }
     panic!("retry did not publish")
@@ -307,6 +330,68 @@ fn backup(name: &'static str, existing: bool, kind: &str) -> Trace {
     trace
 }
 
+fn conditional(
+    name: &'static str,
+    file: &str,
+    backup: &str,
+    retry: &str,
+    interrupted: bool,
+) -> Trace {
+    let mut trace = Trace::new(name);
+    let folder = tempdir().unwrap();
+    let path = folder.path().join("row");
+    let displaced = folder.path().join("row.saving-backup");
+    if file != "missing" {
+        fs::write(&path, file).unwrap();
+    }
+    match backup {
+        "none" => {}
+        "directory" => fs::create_dir(&displaced).unwrap(),
+        "old" => fs::write(&displaced, backup).unwrap(),
+        _ => unreachable!(),
+    }
+    let bytes = |p: &std::path::Path, absent: &str| {
+        if p.is_dir() {
+            return "directory".to_owned();
+        }
+        match fs::read_to_string(p) {
+            Ok(s) => s,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => absent.to_owned(),
+            Err(error) => panic!("{error}"),
+        }
+    };
+    let image = || (bytes(&path, "missing"), bytes(&displaced, "none"));
+    trace.step("StageSwap", (file, backup), image());
+    let save = |trace: &mut Trace, expected: &str| {
+        let result = match save_atomic_if_matches(&path, Some(expected.as_bytes()), b"new") {
+            Ok(ConditionalSave::Saved) => "saved",
+            Ok(ConditionalSave::Stale) => "stale",
+            Err(StoreError::Io(_)) => "error",
+            Err(error) => panic!("{error}"),
+        };
+        trace.step("Swap", expected, (result, image()));
+    };
+    if interrupted {
+        // Reproduce the on-disk cut after rename without interrupting a real process.
+        fs::rename(&path, &displaced).unwrap();
+        trace.step("InterruptedSwap", file, image());
+    } else {
+        save(&mut trace, "old");
+    }
+    if !retry.is_empty() {
+        match retry {
+            "unblock" => fs::remove_dir(&displaced).unwrap(),
+            "replace" => fs::write(&path, b"foreign").unwrap(),
+            "same" => {}
+            _ => unreachable!(),
+        }
+        trace.step("RetrySwap", retry, image());
+        let expected = if file == "foreign" { "foreign" } else { "old" };
+        save(&mut trace, expected);
+    }
+    trace
+}
+
 #[test]
 fn slot_persistence() {
     use Interruption::*;
@@ -341,6 +426,14 @@ fn slot_persistence() {
             notes("duplicate", &[ROW, ROW].concat(), true, None),
             notes("damaged", b"first,MapX,\xff,80,10,0,1,,\n", true, None),
             notes("concurrent", ROW, false, Append),
+            notes("duplicate_on_retry", ROW, false, Duplicate),
+            conditional("publish_match", "old", "none", "", false),
+            conditional("publish_no_source", "missing", "none", "", false),
+            conditional("publish_restore", "missing", "old", "", false),
+            conditional("publish_reread", "foreign", "old", "same", false),
+            conditional("publish_blocked", "old", "directory", "unblock", false),
+            conditional("publish_interrupt", "old", "none", "same", true),
+            conditional("publish_new_arrival", "old", "none", "replace", true),
             notes("retry", ROW, false, BlockBackup),
         ],
     );

@@ -40,6 +40,8 @@ description: "TLC for SlotBank, Session edits/imports, SlotState format, deletio
 | `SlotReadProtectsOriginal` | 읽지 못한 파일과 더 새 형식의 원본을 지키고 손상 파일을 보관한 경우에만 다시 쓰기를 허용한다. |
 | `ReadOnlySlotSkipsUpdate` | 다시 읽은 파일이 쓰기 금지면 갱신 콜백도 실행하지 않는다. |
 | `SlotSerializationFailureKeepsFile` | 직렬화 실패는 디스크를 바꾸지 않고 재시도할 수 있다. |
+| `SwapCustody`, `SwapPreservesArrivals` | 비교 뒤 백업으로 옮긴 바이트를 다시 검사한다. 게시 중 생긴 파일은 덮어쓰지 않는다. |
+| `SwapReturns`, `DuplicateNeverSaved` | 비교를 통과한 시도는 반환 또는 중단에 이른다. 메모를 읽은 뒤 같은 키가 하나 더 생기면 재시도에서도 편집하지 않는다. |
 | `BackupRespectsDestination`, `ExclusiveCreation` | 복구와 조건부 생성이 기존 파일을 보존한다. 목적지가 없고 백업 경로가 디렉터리면 실패한다. |
 | `ShutdownRetryDispatchesOnce` | After queued work drains at shutdown, the retry step dispatches the work for the single retry pass. |
 | `CompletedCsvWorkHasNoPendingEdits` | 유효한 메모가 대기 중인 묶음은 완료 상태가 될 수 없다. |
@@ -53,7 +55,7 @@ description: "TLC for SlotBank, Session edits/imports, SlotState format, deletio
 
 홈에서 바꾸는 테마와 글꼴은 설정 저장소에 맡긴다. 슬롯 스냅샷, 저장 응답 처리, 종료 시 대기와 CSV 부분 재시도는 그대로다.
 
-전체 모델의 `QueueFollowingSave`는 메모 기록 중이나 실패 뒤에 같은 경로에 요청을 최대 두 번 더 보낸다. `TakeFollowingSave`는 덮어쓰기와 삭제를 같은 교체 요청으로 취급한다. `NoCsvResurrection`은 작업자가 재사용한 메모를 원래 요청 내역과 대조한다. 삭제 이력을 마지막 요청으로 덮는 대조 사본에서 7번째 상태에 위반한다. 전체 설정은 서로 다른 상태 49,222개, 흐름 설정은 385개를 검사해 모두 통과했다. 주 흐름은 이 추가 순열을 생략한다. 여러 경로 사이의 순서는 Rust 시험에서 확인한다.
+전체 모델의 `QueueFollowingSave`는 메모 기록 중이나 실패 뒤에 같은 경로에 요청을 최대 두 번 더 보낸다. `TakeFollowingSave`는 덮어쓰기와 삭제를 같은 교체 요청으로 취급한다. `NoCsvResurrection`은 작업자가 재사용한 메모를 원래 요청 내역과 대조한다. 삭제 이력을 마지막 요청으로 덮는 대조 사본에서 7번째 상태에 위반한다. 전체 설정은 서로 다른 상태 49,465개, 흐름 설정은 457개를 검사해 모두 통과했다. 주 흐름은 이 추가 순열을 생략한다. 여러 경로 사이의 순서는 Rust 시험에서 확인한다.
 
 ## CSV 메모 저장 검증
 
@@ -61,7 +63,7 @@ CSV 메모 경로는 `59d55676` 이후 변경까지 대조했다. `0caede05`에�
 
 - `crates/app/src/app/coordinator/map_tracker.rs`의 `enqueue_map_runs`는 한 번에 완료 기록과 메모를 보낸다. 작업자가 행을 추가하고 `crates/core/src/map_tracker.rs`의 `apply_map_run_notes`가 9열 행과 콘텐츠·메모 칸이 없는 이전 7열 행을 한 번씩 읽는다. 7열 행에 메모를 쓰면 빠진 두 칸을 채운다. 시작 시각과 지역 ID가 일치하는 유효한 행이 하나인 경우에만 마지막 메모를 적용한다. UTF-8이 깨진 행은 중복 판정에만 쓰고 바이트를 그대로 둔다.
 - `crates/app/src/save_queue.rs`의 `append_csv`는 완료 기록을 먼저 행으로 옮기고 파일에 쓴 행을 비운다. 그래서 백업 복원에 실패해도 행이 복구 파일로 간다. `save_map_notes`는 메모 대상이 없는 요청을 제외한다. `crates/core/src/state/store.rs`의 `save_atomic_if_matches`가 충돌을 반환하면 유효한 요청만 다음 묶음이나 종료 때 다시 시도한다. 중단 뒤 남은 백업 복원과 조건부 생성은 `RecoverDisplaced`와 `CreateIfAbsent`에서 대조한다.
-- 모델은 처음부터 있는 한 행과 없는 한 행에 대한 메모, 메모 확인 중 외부 행 추가 한 번, 다음 기록에 따른 재시도와 종료 재시도를 다룬다. 파일 비교와 게시를 한 단계로 본다. 파일 핸들을 유지한 다른 쓰기, 임의의 바이트 변경과 복구 중단은 이 모델의 범위 밖이다.
+- 모델은 처음부터 있는 한 행과 없는 한 행에 대한 메모, 메모 확인 중 외부 행 추가 한 번, 다음 기록에 따른 재시도와 종료 재시도를 다룬다. 메모 작업은 파일 비교와 게시를 한 단계로 본다. 별도 `Swap` 시나리오는 비교·원본 이동·재검사·배타적 게시와 한 번의 재시도를 다룬다. 백업 제거와 오류 후 복구 자체는 성공한다고 둔다. 열린 핸들로 계속하는 쓰기와 임의의 바이트 변경은 범위 밖이다.
 - 별도 사본에서 `PublishCsvNotes`의 원본 비교를 없애면 다섯 번째 상태에서 외부 행을 잃는다. 현재는 `ReadCsvNotes`에서 부적합한 대상을 지운다. 중복 행이나 깨진 UTF-8을 가진 행은 `unsafeRows`로 묶는다. 해당 키를 남겨 두면 `OnlyUniqueNotesSurviveRead`가 실패한다.
 
 ## 슬롯 수명과 부분 쓰기
