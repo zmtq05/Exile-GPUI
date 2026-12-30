@@ -15,6 +15,7 @@ mod patch;
 mod permanent_bonuses;
 mod progress;
 mod settings;
+mod stash_ninja;
 mod state;
 mod timer;
 mod tree;
