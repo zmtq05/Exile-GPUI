@@ -1,5 +1,6 @@
 """Build anonymous reports from synthetic bytes, then replay without the source files."""
 
+from itertools import product
 import json
 import os
 from pathlib import Path
@@ -100,11 +101,21 @@ class ReplayTest(CliTestCase):
         ]))
         x, y, a, b = [generate("Map" + k, i) for i, k in enumerate("XYAB", 1)]
         na = enter("가짜 A")
-        data = self.analyze(log(
-            x, y, a, LOGIN, b, na, LOGIN,
-            x, y, enter("가짜 X"), a, LOGIN, b, na, LOGIN,
-            a, LOGIN, b, na,
-        ), "--names", self.names)
+        rows = (x, y, a, LOGIN, b, na, LOGIN,
+                x, y, enter("가짜 X"), a, LOGIN, b, na, LOGIN,
+                a, LOGIN, b, na)
+        example = json.loads(RUNNER.with_name("synthetic-prefix-v1.json").read_bytes())
+        # Probe the private Rust latch with a distinct name immediately after A.
+        # These three synthetic branches never enter the report sent to TLC.
+        probes = []
+        for match in example["order_matches"]:
+            start = match["events"][0]
+            probe = self.analyze(log(*rows[:start], enter("가짜 확인")), "--names", self.names)
+            self.assertEqual(probe["events"][:-1], example["events"][:start])
+            probes.append(probe["events"][-1]["renamed"])
+        self.assertEqual(probes, [False, True, True])
+        data = self.analyze(log(*rows), "--names", self.names)
+        self.assertEqual(json.dumps(data, sort_keys=True), json.dumps(example, sort_keys=True))
         self.assertFalse(data["events"][9]["renamed"])
         result = self.replay(shell=True)
         pending, consumed, empty = result["results"]
@@ -116,6 +127,8 @@ class ReplayTest(CliTestCase):
         self.assertEqual(result["isolated_trials"], 2)
         for case, run in ((pending, 3), (consumed, 7), (empty, 9)):
             first, current = case["hypotheses"]
+            self.assertEqual(case["restored"]["awaiting_after_first"] == run,
+                             probes[case["candidate"] - 1])
             self.assertEqual(first["assumed"]["origin_runs"], [run])
             self.assertEqual(first["origin_matches_pack"], [True])
             self.assertEqual(first["model_name_from"], run)
@@ -131,6 +144,144 @@ class ReplayTest(CliTestCase):
                 self.assertEqual(case["restored"]["awaiting_after_first"], run)
                 self.assertTrue(first["violated"])
         self.assertEqual(self.replay("--candidate", "1")["results"], [pending])
+
+    def test_prefix_isolated_comparison_matches_a_real_range_cut(self):
+        x, y, a, b, c = [generate("Map" + k, i) for i, k in enumerate("XYABC", 1)]
+        na, nb = enter("가짜 A"), enter("가짜 B")
+        full = log(x, y, a, generate(TOWN, 7), b, na, LOGIN, x, y, a, b, na, c, nb)
+        self.analyze(full)
+        result = self.replay()
+        town, third = result["results"]
+        self.assertEqual(result["isolated_trials"], 6)
+        self.assertEqual(town["observed"]["departure"], "town")
+        self.assertEqual(town["restored"]["awaiting_before"], 1)
+        self.assertEqual(third["restored"], {
+            "armed_at": 8, "awaiting_before": 5, "awaiting_after_first": 5,
+        })
+        for item, start, end in [(town, "3", "6"), (third, "10", "14")]:
+            self.analyze(full, "--from-line", start, "--to-line", end)
+            cut, = self.replay()["results"]
+            self.assertFalse(cut["prior_notice_pending"])
+            for actual, isolated in zip(item["hypotheses"], cut["hypotheses"], strict=True):
+                self.assertEqual(actual["isolated_violated"], isolated["violated"])
+                self.assertEqual(actual["verdict_changed"],
+                                 actual["violated"] != isolated["violated"])
+        self.assertEqual([h["verdict_changed"] for h in town["hypotheses"]], [True, False])
+        self.assertFalse(any(h["verdict_changed"] for h in third["hypotheses"]))
+        self.assertEqual([h["assumed"]["origin_runs"] for h in third["hypotheses"]
+                          if h["violated"]], [[7, 8]])
+
+    def test_each_v1_reset_clears_the_latch_before_the_candidate(self):
+        self.names.write_bytes(names_file([("MapX", "가짜 X", False)]))
+        x, a, b = generate("MapX", 1), generate("MapA", 2), generate("MapB", 3)
+        resets = [
+            enter("가짜 X"), enter("  "), enter("가짜 다른 이름"), LOGIN,
+            generate(TOWN, 1), generate("MapSideArea", 1), generate("G_Else", 1),
+            generate("HideoutFixture", 1), generate("MapX", 1, 81),
+        ]
+        rows = [e for reset in resets for e in (x, reset, a, LOGIN, b, enter("가짜 A"), LOGIN)]
+        report = self.analyze(log(*rows), "--names", self.names)
+        boundaries = report["events"][1::7]
+        self.assertEqual([e["renamed"] for e in boundaries[:3]], [False, False, True])
+        self.assertIsNone(boundaries[1]["name_id"])
+        self.assertEqual([e["zone"] for e in boundaries[4:]],
+                         ["town", "side", "other", "hideout", "map"])
+        self.assertFalse(boundaries[-1]["fresh"])
+        result = self.replay()
+        self.assertEqual(result["isolated_trials"], 0)
+        self.assertEqual(len(result["results"]), len(resets))
+        for item in result["results"]:
+            self.assertEqual(item["restored"], {
+                "armed_at": None, "awaiting_before": None,
+                "awaiting_after_first": item["observed"]["first_run"],
+            })
+            self.assertEqual([t["violated"] for t in item["hypotheses"]], [True, False])
+
+    def test_short_histories_against_immediate_rust_renames(self):
+        self.names.write_bytes(names_file([("MapX", "가짜 X", False)]))
+        actions = ("new", "revisit", LOGIN, generate(TOWN, 5), generate("MapSideArea", 6),
+                   generate("HideoutFixture", 7), enter("가짜 X"), enter("  "), enter("가짜 Y"))
+        a, b, na = generate("MapA", 8), generate("MapB", 9), enter("가짜 A")
+        rows, probes, positions = [], [], []
+        for length in range(4):
+            for history in product(actions, repeat=length):
+                seed = 1
+                prefix = [generate("MapX", seed)]
+                for action in history:
+                    if action == "new":
+                        seed += 1
+                    prefix.append(generate("MapX", seed) if action in ("new", "revisit") else action)
+                positions.append((len(rows) + len(prefix) + 1, len(probes) + len(prefix) + 1))
+                rows.extend([*prefix, a, LOGIN, b, na, LOGIN])
+                probes.extend([*prefix, a, enter("가짜 확인"), LOGIN, b, na, LOGIN])
+
+        checks = self.analyze(log(*probes), "--names", self.names)["events"]
+        self.analyze(log(*rows), "--names", self.names)
+        self.input.unlink()
+        self.names.unlink()
+        result = replay.replay(self.output.read_bytes())
+        candidates = {r["observed"]["events"][0]: r for r in result["results"] if r["rule"] == EXIT}
+        accepted = 0
+        for first_n, probe_index in positions:
+            window = candidates[first_n]
+            renamed = checks[probe_index]["renamed"]
+            accepted += renamed
+            self.assertEqual(window["restored"]["awaiting_before"] is None, renamed)
+            delayed, current = window["hypotheses"]
+            self.assertTrue(delayed["isolated_violated"])
+            self.assertEqual(delayed["violated"], renamed)
+            self.assertEqual(delayed["verdict_changed"], not renamed)
+            self.assertFalse(current["violated"] or current["isolated_violated"])
+        self.assertEqual((len(positions), accepted), (820, 728))
+
+    def test_reentry_consumes_an_older_latch_without_moving_the_probe(self):
+        x, u = generate("MapX", 4), generate("MapU")
+        self.analyze(log(x, u, u, u, LOGIN, u), "--finish-after", "3")
+        result = self.replay()
+        first, second, third = result["results"]
+        self.assertEqual(first["restored"]["awaiting_after_first"], 1)
+        self.assertEqual(second["restored"], {
+            "armed_at": 1, "awaiting_before": 1, "awaiting_after_first": None,
+        })
+        self.assertIsNone(third["restored"]["awaiting_before"])
+        self.assertIsNone(third["restored"]["awaiting_after_first"])
+        self.assertEqual(result["isolated_trials"], 0)
+        checked, = [h for item in result["results"] for h in item["hypotheses"]
+                    if h["checked_probe"]]
+        self.assertIn(checked, second["hypotheses"])
+        self.assertEqual(checked["assumed"]["finish_after"], 3)
+        self.assertEqual(checked["active_run"], 3)
+        self.assertTrue(checked["violated"])
+
+    def test_invalid_rename_before_a_selected_window_is_rejected(self):
+        x, y, a, b = [generate("Map" + k, i) for i, k in enumerate("XYAB", 1)]
+        report = self.analyze(log(x, y, enter("가짜 X"), a, LOGIN, b, enter("가짜 A")))
+        self.assertFalse(report["events"][2]["renamed"])
+        report["events"][2]["renamed"] = True
+        self.output.write_text(json.dumps(report))
+        self.assertIn(b"rename at event 3", self.replay("--candidate", "1", ok=False))
+
+    def test_tlc_rejects_a_lost_owner_or_missing_boundary(self):
+        x, y, a, b = [generate("Map" + k, i) for i, k in enumerate("XYAB", 1)]
+        self.analyze(log(x, y, a, LOGIN, b, enter("가짜 A")))
+        self.input.unlink()
+        _, windows = replay.read_report(self.output.read_bytes())
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            replay.setup(work)
+            path = work / "MapLogTrace.tla"
+            spec = path.read_text()
+            for original, mutation, reason in [
+                ("!.awaiting = Owner(prior)", "!.awaiting = 0", "LatchRestored violated"),
+                ("THEN 1 ELSE -r", "THEN 1 ELSE r", "LatchRestored violated"),
+                ("{W.awaitingRun, 0}", "{0}", "did not complete exactly"),
+                ("{W.awaitingRun, 0}", "{W.awaitingRun}", "did not complete exactly"),
+            ]:
+                with self.subTest(mutation=mutation):
+                    self.assertEqual(spec.count(original), 1)
+                    path.write_text(spec.replace(original, mutation))
+                    with self.assertRaisesRegex(replay.Invalid, reason):
+                        replay.run_tlc(work, windows)
 
     def test_no_probe_and_repeated_unseeded_anchor(self):
         u = generate("MapU")

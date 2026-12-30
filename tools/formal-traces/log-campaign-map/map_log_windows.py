@@ -86,6 +86,9 @@ def check_events(report):
             fields(event, "n run kind name_id renamed")
             number(event["name_id"], optional=True)
             require(type(event["renamed"]) is bool)
+            if event["renamed"]:
+                require(awaiting is not None and awaiting["run"] == active
+                        and event["name_id"] is not None, f"inconsistent rename at event {n}")
         else:
             fields(event, "n run kind")
             require(kind == "login")
