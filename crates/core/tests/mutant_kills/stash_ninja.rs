@@ -62,3 +62,11 @@ fn a_day_old_index_still_identifies_the_league_for_fresh_mirror_prices() {
     let expired = MarketMirror::parse(&bytes, Game::Poe2, now + 1).unwrap();
     assert!(expired.leagues().is_err());
 }
+
+#[test]
+fn tab_selectors_and_price_notices_use_the_saved_identifiers() {
+    assert_eq!(Tab::Currency1.to_string(), "currency1");
+    assert_eq!(Tab::SoulCores.to_string(), "soulcores");
+    assert_eq!(GroupId::SoulCores.to_string(), "soulcores");
+    assert_eq!(GroupId::UncutGems.to_string(), "uncut-gems");
+}
