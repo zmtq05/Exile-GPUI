@@ -57,6 +57,8 @@ class ReplayTest(CliTestCase):
 
     def test_same_observations_different_assumptions(self):
         report = self.mixed()
+        example = json.loads(RUNNER.with_name("synthetic-v1.json").read_bytes())
+        self.assertEqual(json.dumps(report, sort_keys=True), json.dumps(example, sort_keys=True))
         result = self.replay(shell=True)
         self.assertEqual(json.loads(self.output.read_bytes()), report)
         self.assertEqual(result["order_match_count"], 4)

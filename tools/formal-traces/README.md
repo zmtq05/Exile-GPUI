@@ -10,6 +10,8 @@ bash tools/formal-traces/run.sh --negative log-campaign-map
 
 기본 목록은 `.github/scripts/formal_coverage.toml`에서 `core` 경로가 있는 스킬을 읽어 정한다. 스킬 이름을 나열하면 해당 모델만 재생한다. 등록된 모델의 Rust 출력이나 검증 스펙이 사라지면 실패한다. `--negative`는 정상 재생 후 각 모델의 첫 시나리오에서 마지막 관측값 하나를 바꾼다. TLC가 의도한 시나리오와 입력 번호에서 교착을 보고해야 통과한다. 다른 지점의 교착, 구문 오류와 실행 실패는 실패로 처리한다.
 
+`bash tools/formal-traces/run.sh --map-log "$report"`는 [로컬 분석기](log-campaign-map/LOCAL.md)가 만든 익명 JSON에서 [맵 반례 후보를 재생](log-campaign-map/REPLAY.md)한다. 이 모드는 Cargo를 실행하지 않으며 `TLA2TOOLS` 또는 `target/formal-checks/tla2tools.jar`에 준비된 로컬 JAR만 사용한다.
+
 ## 11개 모델의 감사 결과
 
 `2150aa53`의 Rust 구현과 [검증 범위](../../.github/scripts/formal_coverage.toml)를 대조했다. 모델 이름은 소스별 판정과 반례로, 시나리오 수는 Rust 호출과 모델 전이의 대응표로 연결된다. 경로는 모델별 등록 건수로 합계 214건, 중복을 제외하면 128개 파일이다.

@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "game": "poe2",
+  "names_loaded": true,
+  "oversized_lines": 0,
+  "trailing_partial": false,
+  "order_matches": [
+    {"rule": "NameOriginAfterTown", "events": [1, 2, 4, 5], "name": {"earlier": true, "current": false}},
+    {"rule": "NameOriginAfterTown", "events": [8, 9, 10, 11], "name": {"earlier": false, "current": true}},
+    {"rule": "NameOriginAfterThirdGeneration", "events": [13, 14, 15, 16, 17], "first_name": {"earlier": true, "current": false}, "second_name": {"earlier": true, "current": false}},
+    {"rule": "FinishedUnseededInstanceNeverReopens", "events": [20, 23]}
+  ],
+  "finish_probe": {"after": 21, "finished_run": 8, "next_map": {"n": 23, "run": 9}},
+  "events": [
+    {"n": 1, "run": 1, "kind": "generated", "zone": "map", "area_id": 1, "level_id": 1, "seed_id": 1, "expected_name_id": 1, "fresh": true},
+    {"n": 2, "run": 1, "kind": "generated", "zone": "town", "area_id": 2, "level_id": 1, "seed_id": 2, "expected_name_id": 2, "fresh": false},
+    {"n": 3, "run": 1, "kind": "entered", "name_id": 2, "renamed": false},
+    {"n": 4, "run": 2, "kind": "generated", "zone": "map", "area_id": 3, "level_id": 1, "seed_id": 3, "expected_name_id": 3, "fresh": true},
+    {"n": 5, "run": 2, "kind": "entered", "name_id": 1, "renamed": true},
+    {"n": 6, "run": 2, "kind": "entered", "name_id": 3, "renamed": false},
+    {"n": 7, "run": 2, "kind": "login"},
+    {"n": 8, "run": 3, "kind": "generated", "zone": "map", "area_id": 1, "level_id": 1, "seed_id": 1, "expected_name_id": 1, "fresh": true},
+    {"n": 9, "run": 3, "kind": "login"},
+    {"n": 10, "run": 4, "kind": "generated", "zone": "map", "area_id": 3, "level_id": 1, "seed_id": 3, "expected_name_id": 3, "fresh": true},
+    {"n": 11, "run": 4, "kind": "entered", "name_id": 3, "renamed": false},
+    {"n": 12, "run": 4, "kind": "login"},
+    {"n": 13, "run": 5, "kind": "generated", "zone": "map", "area_id": 1, "level_id": 1, "seed_id": 1, "expected_name_id": 1, "fresh": true},
+    {"n": 14, "run": 6, "kind": "generated", "zone": "map", "area_id": 3, "level_id": 1, "seed_id": 3, "expected_name_id": 3, "fresh": true},
+    {"n": 15, "run": 6, "kind": "entered", "name_id": 1, "renamed": false},
+    {"n": 16, "run": 7, "kind": "generated", "zone": "map", "area_id": 4, "level_id": 1, "seed_id": 4, "expected_name_id": 4, "fresh": true},
+    {"n": 17, "run": 7, "kind": "entered", "name_id": 3, "renamed": true},
+    {"n": 18, "run": 7, "kind": "entered", "name_id": 4, "renamed": false},
+    {"n": 19, "run": 7, "kind": "login"},
+    {"n": 20, "run": 8, "kind": "generated", "zone": "map", "area_id": 5, "level_id": 1, "seed_id": null, "expected_name_id": null, "fresh": true},
+    {"n": 21, "run": 8, "kind": "entered", "name_id": 5, "renamed": true},
+    {"n": 22, "run": 8, "kind": "login"},
+    {"n": 23, "run": 8, "kind": "generated", "zone": "map", "area_id": 5, "level_id": 1, "seed_id": null, "expected_name_id": null, "fresh": false}
+  ]
+}

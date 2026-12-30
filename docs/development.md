@@ -131,7 +131,7 @@ cargo run -p datapack-build -- --game poe2 replay-log --pack $env:APPDATA\Exile-
 
 직접 플레이한 로그를 재생하려면 `anonymize-log`로 이벤트 줄만 남기고 캐릭터명을 바꾼 파일을 씁니다. 그 파일은 저장소에 넣지 않습니다.
 
-맵 이름이 늦게 도착했거나 시드가 없는 판이 다시 열렸는지 조사하려면 원본에 [`analyze-map-log`](../tools/formal-traces/log-campaign-map/LOCAL.md)를 실행하세요. `anonymize-log`에서 빠지는 진입과 로그인까지 순서대로 읽고, 지역·레벨·이름·시드를 실행별 번호로 바꿉니다.
+맵 이름이 늦게 도착했거나 시드가 없는 판이 다시 열렸는지 조사하려면 원본에 [`analyze-map-log`](../tools/formal-traces/log-campaign-map/LOCAL.md)를 실행하세요. `anonymize-log`에서 빠지는 진입과 로그인까지 순서대로 읽고, 지역·레벨·이름·시드를 실행별 번호로 바꿉니다. [익명 JSON으로 후보 구간을 TLC에서 재생](../tools/formal-traces/log-campaign-map/REPLAY.md)하면 같은 순서에서 알림의 발신 세대나 수동 종료 시점을 바꿔 결과를 비교할 수 있습니다.
 
 ### UI 위치 변화 검사
 

@@ -83,4 +83,4 @@ if ($pair) {
 
 - `oversized_lines`는 줄바꿈 LF 앞에서 65,536바이트를 넘겨 버린 줄 수다. `trailing_partial`이 참이면 끝에 LF가 없는 줄을 보류했다. 파일을 열 때의 길이까지만 읽는다. 후보가 없으면 원본에서 빠지거나 다시 쓰인 줄도 고려한다.
 - [분석기](../../../crates/datapack-build/src/map_log.rs)는 [코어 파서](../../../crates/core/src/log/parse.rs)가 인식하는 한국어 진입 알림을 사용한다. 파일 순서를 유지하며 시각으로 정렬하지 않는다. `run`과 `fresh`는 생성·진입·로그인만 [맵 추적기](../../../crates/core/src/map_tracker.rs)에 넘긴 결과다. 사망에 따른 PoE2 부활, 앱의 멈춤·연결 전환, 실제 클릭은 이 재생에서 빠진다.
-- [판정 코드](../../../crates/datapack-build/src/map_log/evidence.rs)는 위 순서만 찾는다. `order_matches`에는 이름이 현재 맵과 일치하는 경우도 포함된다. 합성 로그로 명령을 점검하려면 `python3 tools/formal-traces/log-campaign-map/test_map_log.py -v`를 실행한다. TLC로 모델을 검증할 때는 [별도의 합성 리플레이](README.md)를 쓴다.
+- [판정 코드](../../../crates/datapack-build/src/map_log/evidence.rs)는 위 순서만 찾는다. `order_matches`에는 이름이 현재 맵과 일치하는 경우도 포함된다. 합성 로그로 명령을 점검하려면 `python3 tools/formal-traces/log-campaign-map/test_map_log.py -v`를 실행한다. 이제 `$out` 또는 `$probe` 하나로 [후보 구간을 TLC에서 재생](REPLAY.md)할 수 있다. 원본 로그나 이름 표를 다시 열지 않는다.
