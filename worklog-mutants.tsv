@@ -1,22 +1,25 @@
 timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	commit
-2026-12-29T13:15:06Z	crates/datapack-build/src/check.rs	30	25	8	3	3	0	a92dda6f0164
+2026-12-30T03:07:59Z	crates/datapack-build/src/check.rs	30	28	8	0	0	1	7a301e25686f
+# BUG L103 미등록 지역을 셀 때만 대소문자를 구분해 같은 지역의 두 변형을 2곳으로 보고했다. 등록 여부와 집계에 같은 소문자 ID를 사용한다.
 # REAL_GAP L38 [1] 가이드 경로의 상위 항목이 파일일 때 NotADirectory 오류를 전달해야 한다.
 # REAL_GAP L75 [1] 배치 그림 폴더가 없어도 되지만 같은 이름의 파일은 검사를 통과하면 안 된다.
-# EQUIVALENT L102,106 [2] 알 수 없는 지역을 알리는 경고만 달라지며 그림 검사와 승인 결과는 같다.
+# REAL_GAP L102:12 [1] R40 알려진 1_1_2A는 보고하지 않고 NewZone과 newzone의 서로 다른 배치도는 하나의 미등록 지역으로 보고해야 한다.
+# REAL_GAP L106:8 [1] R41 미등록 지역이 있을 때는 팩 검사가 성공해도 누락된 지역 ID를 밝혀야 한다. 빈 집합 검사 반전은 확인할 ID를 모두 숨긴다.
+# REAL_GAP L185:12 [1] R42 그림이 없는 룬의 아이콘 키만 보고하고 검사는 통과해야 한다. 그림을 추가하면 해당 키는 보고서에서 사라진다.
 # REAL_GAP L176,177 [2] 룬형태 파일이 없어도 되지만 존재하는 파일의 JSON 오류는 보고해야 한다.
-# EQUIVALENT L185 [1] 룬 그림의 유무는 경고에만 쓰인다. 그림이 없어도 텍스트 표시를 허용한다.
 # REAL_GAP L197 [1] 트리 파일이 없는 팩은 태그가 비었을 때만 통과해야 한다.
 # UNVIABLE 2 → 2
-2026-12-29T13:28:41Z	crates/datapack-build/src/pack.rs	90	82	9	4	4	1	41daff641703
+2026-12-30T03:07:59Z	crates/datapack-build/src/pack.rs	89	82	9	3	3	1	7a301e25686f
 # BUG L257 [1] 끊어진 에셋 표시 링크가 일반 미완료로 잘못 보고됐다. 공용 경로 검사로 InvalidData를 전달하고 조회 오류를 무시할 수 있는 중복 분기를 없앴다.
 # REAL_GAP L361 [1] 상인 JSON과 고지의 시각이 같아도 한 자리 월은 거부하고 두 자리 월은 보존해야 한다.
 # REAL_GAP L467 [1] Git 저장소에서 빌드하면 가이드와 빌드 도구의 출처에 실제 커밋 약어가 들어가야 한다.
 # REAL_GAP L500 [1] 현재 리그의 8자리 16진수 배포 ID만 복구하고 나머지 표시는 보존해야 한다.
 # REAL_GAP L587 [1] 읽기 전용인 기존 배포 폴더를 옮기지 못하면 이전 메타데이터와 ZIP을 함께 복원해야 한다.
-# EQUIVALENT L706 [1] PoE1 가이드 폴더가 없으면 필수 고지 파일도 복사할 수 없다. 거부 시점과 메시지만 달라진다.
-# EQUIVALENT L779 [1] 고정된 입력에서 PoE1 트리 원본은 copy_tree가 이미 읽고 PoE2에는 트리가 없다. 복사본 재검사는 유지한다.
-# EQUIVALENT L785 [2] ZIP 입출력 버퍼 용량만 달라진다. 파일 내용과 압축 방식은 같다.
-# total 93 → 90, UNVIABLE 4 → 4, TIMEOUT 0 → 0
+# EQUIVALENT L706:17 [1] R49 PoE1 가이드 폴더가 없으면 빈 목록을 허용해도 필수 고지 파일을 복사할 수 없다. 양쪽 모두 게시 전에 거부한다.
+# DEAD_CODE L779:17 [1] R50 새 출력 폴더에는 PoE1일 때만 트리를 복사한다. read_trees는 인덱스가 없으면 바로 끝나므로 호출부의 게임 조건을 제거하고 복사본 검사 자체는 유지했다.
+# EQUIVALENT L785:39 [1] R51 ZIP 버퍼를 65,536바이트에서 1,088바이트로 줄여도 파일 목록과 내용, 항목별 압축 방식은 그대로다.
+# EQUIVALENT L785:39 [1] R52 64 / 1024로 버퍼 용량이 0이 되더라도 io::copy는 입력을 전달하며 최종 ZIP 검사를 통과한다.
+# total 93 → 89, UNVIABLE 4 → 4, TIMEOUT 0 → 0
 2026-12-29T13:28:41Z	crates/datapack-build/src/staging.rs	26	20	4	0	0	0	41daff641703
 # REAL_GAP L133 [1] 끊어진 에셋 표시 링크의 조회 오류를 파일 부재로 처리하면 잘못된 입력이 배포된다.
 # REAL_GAP L152 [1] 잠금은 가능해도 표시 파일을 만들 수 없을 때 PermissionDenied 오류를 보존해야 한다.
