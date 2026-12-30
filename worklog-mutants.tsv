@@ -9,7 +9,7 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 # REAL_GAP L176,177 [2] 룬형태 파일이 없어도 되지만 존재하는 파일의 JSON 오류는 보고해야 한다.
 # REAL_GAP L197 [1] 트리 파일이 없는 팩은 태그가 비었을 때만 통과해야 한다.
 # UNVIABLE 2 → 2
-2026-12-30T03:42:00Z	crates/datapack-build/src/pack.rs	90	83	9	3	3	2	912d54603c51
+2026-12-30T10:53:53Z	crates/datapack-build/src/pack.rs	90	83	9	3	3	2	62c6b4bda076
 # EQUIVALENT 수정 후 R51·R52 [2] 입력을 일정한 단위로 모아 압축한다. 두 변이는 이제 출력 버퍼만 바꾸며, 36개 항목으로 구성한 팩의 ZIP 바이트와 해시가 세 경우 모두 일치했다. 두 변이가 드러낸 원본 오류는 한 건으로 집계했다.
 # BUG L257 [1] 끊어진 에셋 표시 링크가 일반 미완료로 잘못 보고됐다. 공용 경로 검사로 InvalidData를 전달하고 조회 오류를 무시할 수 있는 중복 분기를 없앴다.
 # REAL_GAP L361 [1] 상인 JSON과 고지의 시각이 같아도 한 자리 월은 거부하고 두 자리 월은 보존해야 한다.
@@ -67,7 +67,7 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 2026-12-29T14:40:21Z	crates/datapack-build/src/tables/raw.rs	28	15	1	0	0	0	6df825d85b4c
 # REAL_GAP L185 [1] 한국어 표에서만 고유 아이템으로 분류된 행도 언어 간 불일치로 거부해야 한다.
 # total 28 → 28, UNVIABLE 13 → 13, TIMEOUT 0 → 0
-2026-12-29T14:52:10Z	crates/datapack-build/src/tables/stat_text.rs	63	61	18	0	0	0	43cf226b7d00
+2026-12-30T10:53:53Z	crates/datapack-build/src/tables/stat_text.rs	63	61	18	0	0	0	62c6b4bda076
 # REAL_GAP L138 [1] 빈 문구는 능력치 줄이나 영어 대체 목록에 포함하지 않는다.
 # REAL_GAP L187 [1] 범위를 벗어난 값 번호는 패닉 대신 변환 오류로 보고해야 한다.
 # REAL_GAP L200,201 [3] 두 배 계산은 부호를 유지하는 경우와 뒤집는 경우를 구분한다.
@@ -106,7 +106,7 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 # EQUIVALENT L343:23 [1] R48 유효한 고정 캐시에서는 목록 파일 부재와 다른 읽기 실패 모두 원래 I/O 오류를 보존한다. 기존 폴더에서 바뀌는 것은 복구 안내 문구다.
 # REAL_GAP L190:28: replace < with == in fetch_retrying,190:28: replace < with > in fetch_retrying,191 [4] 실패 직후 요청이 몰리지 않게 서버가 받은 재시도 사이의 최소 간격을 지켜야 한다.
 # total 51 → 46, UNVIABLE 6 → 6, TIMEOUT 0 → 0
-2026-12-30T02:51:16Z	crates/datapack-build/src/assets.rs	182	154	65	7	7	0	7d3eb1b3d1fb
+2026-12-30T10:53:53Z	crates/datapack-build/src/assets.rs	182	154	65	7	7	0	62c6b4bda076
 # REAL_GAP L181:39 [1] R32 %를 +로 바꾸면 세로 좌표가 u32::MAX일 때 사각형 검증 전에 덧셈이 넘친다. 올바른 좌표로 고쳐 다시 빌드할 수 있어야 한다.
 # EQUIVALENT L181:39 [1] R33 %를 /로 바꾸면 시작 블록의 나머지 대신 몫으로 비용을 추정한다. 실제 자를 좌표와 첫 밉은 바뀌지 않는다.
 # EQUIVALENT L181:44 [1] R34 블록 내 위치에 높이를 더하는 대신 곱해도 바뀌는 값은 부분 디코딩의 비용 추정치다. 개별 곱은 최대 3 × u32::MAX로 u64에 들어간다.
