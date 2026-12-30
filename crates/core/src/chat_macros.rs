@@ -174,24 +174,33 @@ pub fn check_group_name(name: &str) -> Result<(), &'static str> {
 
 fn group_commands<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
     let mut commands = Vec::<String>::deserialize(d)?;
-    normalize_commands(&mut commands).map_err(de::Error::custom)?;
+    normalize_loaded_commands(&mut commands).map_err(de::Error::custom)?;
     Ok(commands)
 }
 
-pub(crate) fn normalize_commands(commands: &mut [String]) -> Result<(), &'static str> {
+fn normalize_loaded_commands(commands: &mut [String]) -> Result<(), &'static str> {
     if commands.len() > MAX_CHAT_COMMANDS {
         return Err("그룹당 명령은 최대 9개입니다");
     }
     for command in commands {
-        let normalized = normalize_command(command)?;
-        if normalized != command {
+        let normalized = command_line(command)?;
+        if normalized.chars().any(char::is_control) {
+            *command = normalized
+                .chars()
+                .map(|c| match c {
+                    '\t' | '\u{b}' | '\u{c}' => ' ',
+                    c if c.is_control() => char::REPLACEMENT_CHARACTER,
+                    c => c,
+                })
+                .collect();
+        } else if normalized != command {
             *command = normalized.to_owned();
         }
     }
     Ok(())
 }
 
-pub fn normalize_command(command: &str) -> Result<&str, &'static str> {
+fn command_line(command: &str) -> Result<&str, &'static str> {
     if command.contains('\0') {
         return Err("채팅 명령에는 NUL 문자를 사용할 수 없습니다");
     }
@@ -199,6 +208,11 @@ pub fn normalize_command(command: &str) -> Result<&str, &'static str> {
     if command.contains(['\r', '\n', '\u{0085}', '\u{2028}', '\u{2029}']) || trimmed.is_empty() {
         return Err("채팅 명령은 비어 있지 않은 한 줄이어야 합니다");
     }
+    Ok(trimmed)
+}
+
+pub fn normalize_command(command: &str) -> Result<&str, &'static str> {
+    let trimmed = command_line(command)?;
     if command.chars().any(char::is_control) {
         return Err("채팅 명령에서 탭 등 제어 문자를 지워 주세요");
     }

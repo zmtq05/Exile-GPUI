@@ -604,6 +604,24 @@ fn chat_macros_default_and_group_parsing() {
 }
 
 #[test]
+fn chat_macros_load_legacy_controls_without_losing_other_settings() {
+    let settings = Settings::parse(
+        Path::new("settings.toml"),
+        r#"[hotkeys]
+guide_next = 'F8'
+[chat_macros]
+groups = [{ name = "a", key = "F9", commands = ["\t/dnd\t거래 중\t", "/hideout", "a\u001bb"] }]
+"#,
+    )
+    .unwrap();
+    assert_eq!(settings.hotkeys.guide_next, Hotkey::parse("F8").unwrap());
+    assert_eq!(
+        settings.chat_macros.groups[0].commands,
+        ["/dnd 거래 중", "/hideout", "a�b"]
+    );
+}
+
+#[test]
 fn chat_macros_reject_invalid_groups_and_commands() {
     let ten_groups = (0..10)
         .map(|i| format!("{{ name = 'g{i}', key = '', commands = [] }}"))
@@ -614,7 +632,6 @@ fn chat_macros_reject_invalid_groups_and_commands() {
         "groups = [{ name = 'a', key = '', commands = ['  '] }]".into(),
         r#"groups = [{ name = "a", key = "", commands = ["/dnd\n/exit"] }]"#.into(),
         r#"groups = [{ name = "a", key = "", commands = ["/dnd\r"] }]"#.into(),
-        r#"groups = [{ name = "a", key = "", commands = ["/dnd\t거래 중"] }]"#.into(),
         r#"groups = [{ name = "a\nb", key = "", commands = ["/dnd"] }]"#.into(),
         "groups = [{ name = 'a', key = '', commands = ['/a', '/b', '/c', '/d', '/e', '/f', '/g', '/h', '/i', '/j'] }]".into(),
     ] {
