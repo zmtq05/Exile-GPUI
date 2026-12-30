@@ -642,12 +642,12 @@ fn run_sequence(
             return pending.release_held(false, false);
         }
         if matches!(step, InputStep::Key(Step::Down(_)) | InputStep::Unicode(_)) {
-            // 대기 중에도 수정키가 바뀐다. 직접 누른 기본 Ctrl(왼쪽)만 제외한다.
-            let our_ctrl = held.iter().any(|key| key.0 == VK_CONTROL.0);
+            let owns_left_ctrl = held.iter().any(|key| key.0 == VK_CONTROL.0);
             if !still_ok()
                 || MODIFIERS
                     .into_iter()
-                    .any(|key| !(our_ctrl && key == VK_LCONTROL) && is_down(key))
+                    .filter(|&key| key != VK_LCONTROL || !owns_left_ctrl)
+                    .any(&is_down)
                 || cancel.load(Ordering::Relaxed)
             {
                 cancel.store(true, Ordering::Relaxed);
@@ -658,18 +658,19 @@ fn run_sequence(
             InputStep::Unicode(unit) => {
                 let down = keyboard_input(0, unit, KEYEVENTF_UNICODE);
                 let up = keyboard_input(0, unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP);
-                if let Err(mut failure) = send(&[down, up]) {
-                    // 일부만 들어간 글자는 다시 누르지 않고 해제만 시도한다.
-                    if failure.sent == 1
-                        && let TapOutcome::ReleaseUnconfirmed { blocked } =
-                            retry_release(up, failure.blocked, send)
-                    {
-                        failure.blocked = blocked;
-                        log::warn!("채팅 입력 키를 떼지 못했습니다");
-                    }
-                    return pending.release_held(failure.blocked, false);
+                let mut blocked = match send_tap_once(&[down, up], send) {
+                    TapOutcome::Complete => continue,
+                    TapOutcome::NotSent { blocked } => return pending.release_held(blocked, false),
+                    TapOutcome::ReleaseUnconfirmed { blocked } => blocked,
+                };
+                if let TapOutcome::ReleaseUnconfirmed {
+                    blocked: still_blocked,
+                } = retry_release(up, blocked, send)
+                {
+                    log::warn!("채팅 입력 키를 떼지 못했습니다");
+                    blocked = still_blocked;
                 }
-                continue;
+                return pending.release_held(blocked, false);
             }
             InputStep::Key(Step::Down(vk)) => {
                 if held.try_reserve(1).is_err() {

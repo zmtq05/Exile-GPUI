@@ -985,17 +985,13 @@ fn perform(
         );
         return Ok((restored.unwrap_or(false), warning));
     }
-    Err(send_failure(sent, restored.err(), &mut run.warning))
+    if let Err(error) = restored {
+        run.warning = Some(restore_failed(&error));
+    }
+    Err(send_failure(sent))
 }
 
-fn send_failure(
-    sent: SendRun,
-    error: Option<String>,
-    warning: &mut Option<UiNotice>,
-) -> PasteFailure {
-    if let Some(error) = error {
-        *warning = Some(restore_failed(&error));
-    }
+fn send_failure(sent: SendRun) -> PasteFailure {
     if sent == SendRun::Blocked {
         PasteFailure::InputBlocked
     } else {
@@ -1039,7 +1035,7 @@ fn perform_chat(
                 blocked: sent == SendRun::Blocked,
             })
         }
-        ChatRun::Untouched => Err(send_failure(sent, None, &mut run.warning)),
+        ChatRun::Untouched => Err(send_failure(sent)),
     }
 }
 
