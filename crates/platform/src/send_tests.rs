@@ -429,6 +429,86 @@ fn paste_and_rune_ctrl_cannot_release_each_others_press() {
 }
 
 #[test]
+fn a_rune_press_cannot_modify_delete_or_enter_during_send() {
+    fn race_rune(inputs: &[INPUT]) -> Result<(), SendFailure> {
+        assert_eq!(inputs[0].r#type, INPUT_KEYBOARD);
+        // SAFETY: run_steps가 key_input으로 만든 키보드 입력이다.
+        let key = unsafe { inputs[0].Anonymous.ki };
+        if [VK_DELETE, VK_RETURN].contains(&key.wVk) {
+            with_modifiers(|mods| {
+                std::thread::scope(|scope| {
+                    let acquired = scope
+                        .spawn(|| mods.send_rune_ctrl(false, |_| Ok(())))
+                        .join()
+                        .unwrap();
+                    assert!(!acquired, "Ctrl modified key {:#x}", key.wVk.0);
+                });
+            });
+        }
+        capture(inputs)
+    }
+
+    for steps in [&paste_steps(0)[..], &chat_steps(0)[..]] {
+        reset(None, None);
+        let cancel = AtomicBool::new(false);
+        assert_eq!(run_with(steps, &cancel, || true, race_rune), SendRun::Done);
+        assert!(hold_lcontrol_with(|_| Ok(())));
+        assert!(release_lcontrol_with(|_| Ok(())));
+    }
+    // Delete를 누른 뒤 취소하고 첫 해제도 실패시킨다. 재시도까지 키 조합이 바뀌면 안 된다.
+    reset(Some(1), Some(2));
+    let delete = [Step::Down(VK_DELETE.0), Step::Up(VK_DELETE.0)];
+    assert_eq!(
+        CANCEL.with(|cancel| run_with(&delete, cancel, || true, race_rune)),
+        SendRun::Stopped
+    );
+    CAPTURE.with_borrow(|state| {
+        assert_eq!(
+            state.keys,
+            [(0x2e, false, true), (0x2e, true, true), (0x2e, true, true)]
+        );
+    });
+    assert!(hold_lcontrol_with(|_| Ok(())));
+    assert!(release_lcontrol_with(|_| Ok(())));
+}
+
+#[test]
+fn a_reentrant_copy_cannot_release_the_outer_pastes_ctrl() {
+    reset(None, None);
+    let mut nested = None;
+    let result = run_steps(
+        &paste_steps(0),
+        &AtomicBool::new(false),
+        || true,
+        |_| false,
+        capture,
+        |vk| {
+            if vk == VK_CONTROL.0 && nested.is_none() {
+                let cancel = AtomicBool::new(false);
+                nested = Some(run_copy_with(
+                    &copy_steps(),
+                    &cancel,
+                    || true,
+                    |_| false,
+                    capture,
+                ));
+            }
+        },
+    );
+    assert_eq!(nested, Some(false));
+    assert_eq!(result, SendRun::Done);
+    CAPTURE.with_borrow(|state| assert!(!state.keys.iter().any(|event| event.0 == VK_C.0)));
+    assert!(!owns_modifier(VK_LCONTROL));
+    assert!(run_copy_with(
+        &copy_steps(),
+        &AtomicBool::new(false),
+        || true,
+        |_| false,
+        capture,
+    ));
+}
+
+#[test]
 fn another_thread_cannot_release_an_inflight_ctrl() {
     let mods = SyntheticModifiers::new();
     assert!(mods.send_rune_ctrl(false, |_| {
@@ -518,6 +598,8 @@ fn panic_after_press_or_at_next_target_check_releases_before_unwinding() {
             assert_eq!(state.keys, [(0x11, false, false), (0x11, true, false)]);
         });
         assert!(!owns_modifier(VK_LCONTROL));
+        assert!(hold_lcontrol_with(|_| Ok(())));
+        assert!(release_lcontrol_with(|_| Ok(())));
     }
 }
 

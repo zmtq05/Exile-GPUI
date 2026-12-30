@@ -3,7 +3,7 @@
 //! 취소, 대상 확인 실패, 송신 실패 시 이 실행이 누른 키를 누른 반대 순서로 뗀다.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Mutex, TryLockError};
+use std::sync::{Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
 use windows::Win32::{
     Foundation::{ERROR_ACCESS_DENIED, ERROR_SUCCESS, GetLastError, POINT, SetLastError},
@@ -195,7 +195,7 @@ const MODIFIERS: [VIRTUAL_KEY; 8] = [
 struct SyntheticModifiers {
     rune_ctrl: AtomicBool,
     release_pending: AtomicBool,
-    rune_send: Mutex<()>,
+    keyboard_send: Mutex<()>,
     counts: [AtomicU32; MODIFIERS.len()],
 }
 
@@ -204,7 +204,7 @@ impl SyntheticModifiers {
         Self {
             rune_ctrl: AtomicBool::new(false),
             release_pending: AtomicBool::new(false),
-            rune_send: Mutex::new(()),
+            keyboard_send: Mutex::new(()),
             counts: [const { AtomicU32::new(0) }; MODIFIERS.len()],
         }
     }
@@ -213,30 +213,33 @@ impl SyntheticModifiers {
         modifier_index(VK_LCONTROL).is_some_and(|i| self.counts[i].load(Ordering::SeqCst) != 0)
     }
 
+    // SendInput 중 훅은 이 잠금을 잡지 않는다. 재진입한 송신자도 기다리지 않는다.
+    fn try_send(&self) -> Option<MutexGuard<'_, ()>> {
+        match self.keyboard_send.try_lock() {
+            Ok(guard) => Some(guard),
+            Err(TryLockError::WouldBlock) => None,
+            Err(TryLockError::Poisoned(error)) => Some(error.into_inner()),
+        }
+    }
+
     fn send_rune_ctrl(
         &self,
         up: bool,
         send: impl FnOnce(&[INPUT]) -> Result<(), SendFailure>,
     ) -> bool {
-        // SendInput 중 훅은 이 잠금을 잡지 않는다. 재진입한 송신자도 기다리지 않는다.
-        let _guard = match self.rune_send.try_lock() {
-            Ok(guard) => guard,
-            Err(TryLockError::WouldBlock) => return false,
-            Err(TryLockError::Poisoned(error)) => error.into_inner(),
+        let Some(_guard) = self.try_send() else {
+            return up
+                && !self.rune_ctrl.load(Ordering::SeqCst)
+                && !self.release_pending.load(Ordering::Acquire);
         };
         if up {
             if self.release_pending.load(Ordering::Acquire)
-                && (self.sequence_owns_ctrl() || send(&[key_input(VK_LCONTROL.0, true)]).is_err())
+                && send(&[key_input(VK_LCONTROL.0, true)]).is_err()
             {
                 return false;
             }
         } else {
             if self.rune_ctrl.swap(true, Ordering::SeqCst) {
-                return false;
-            }
-            // 양쪽 모두 먼저 자기 누름을 등록한 다음 상대의 누름을 확인한다.
-            if self.sequence_owns_ctrl() {
-                self.rune_ctrl.store(false, Ordering::SeqCst);
                 return false;
             }
             self.release_pending.store(true, Ordering::Release);
@@ -557,6 +560,26 @@ pub(crate) fn with_test_key_held(key: VIRTUAL_KEY, mut while_held: impl FnMut())
 fn run_steps(
     steps: &[Step],
     cancel: &AtomicBool,
+    still_ok: impl FnMut() -> bool,
+    is_down: impl Fn(VIRTUAL_KEY) -> bool,
+    send: fn(&[INPUT]) -> Result<(), SendFailure>,
+    on_down: impl FnMut(u16),
+) -> SendRun {
+    with_modifiers(|mods| {
+        let Some(_guard) = mods
+            .try_send()
+            .filter(|_| !mods.rune_ctrl.load(Ordering::SeqCst))
+        else {
+            cancel.store(true, Ordering::Relaxed);
+            return SendRun::Stopped;
+        };
+        run_sequence(steps, cancel, still_ok, is_down, send, on_down)
+    })
+}
+
+fn run_sequence(
+    steps: &[Step],
+    cancel: &AtomicBool,
     mut still_ok: impl FnMut() -> bool,
     is_down: impl Fn(VIRTUAL_KEY) -> bool,
     send: fn(&[INPUT]) -> Result<(), SendFailure>,
@@ -597,10 +620,6 @@ fn run_steps(
         };
         // SendInput이 돌아오기 전에 훅이 키 상태를 복구할 수 있다.
         let pressed = (!up).then(|| HeldKey::new(vk));
-        if !up && with_modifiers(|mods| mods.rune_ctrl.load(Ordering::SeqCst)) {
-            cancel.store(true, Ordering::Relaxed);
-            return pending.release_held(false, false);
-        }
         if let Err(failure) = send(&[key_input(vk, up)]) {
             let is_final_release =
                 index + 1 == steps.len() && up && held.len() == 1 && held[0].0 == vk;
