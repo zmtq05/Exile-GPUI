@@ -1,16 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "e52aef79b8f8b316adcc8ad74ffb0cf5",
+  "request_id": "e010564419882b8c9b48598e4a1013c8",
   "pr_number": 445,
-  "head_sha": "9823b4ef656d61bfab06861dd0b5cba587140149",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `9823b4e`\n\n이전 지적 2건의 수정은 확인했습니다. 독립 리뷰어 두 명이 검토했으며 신규 P2 지적 1건입니다. 현재 Ubuntu 트레이스 재생 단계가 실패했습니다.",
+  "head_sha": "2829e87688209e75771a6723a1278e43563372cd",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `2829e87`\n\n이전 P2 지적이 해결됐습니다. 독립 리뷰어 두 명이 검토했으며 신규 P3 지적 1건입니다.",
   "comments": [
     {
       "path": "crates/core/src/chat_macros.rs",
-      "line": 202,
+      "line": 191,
       "side": "RIGHT",
-      "body": "**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  기존 채팅 명령 하나로 설정 전체를 불러오지 못할 수 있습니다**\n\n이전 버전에서 허용됐던 탭 포함 채팅 명령이 설정 파일에 남아 있으면, 새 정규화 과정에서 설정 전체의 읽기가 실패합니다. 앱은 해당 매크로뿐 아니라 다른 설정도 기본값으로 실행하고 UI에서의 설정 저장을 거부합니다. 기존 파일은 삭제되지 않지만 오류가 해소될 때까지 사용자 설정을 사용할 수 없습니다."
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  기존 채팅 그룹의 변환으로 삭제 대상과 남길 대상이 뒤바뀔 수 있습니다**\n\n같은 이름을 가진 단축키 없는 두 그룹에서 명령의 내부 탭과 공백만 다르면, 새 정규화 이후 두 그룹이 동일한 값으로 인식됩니다. 첫 번째 그룹을 삭제하고 저장할 때 삭제한 그룹의 원본 데이터와 주석이 남고 실제로 보존해야 할 그룹의 메타데이터가 사라질 수 있습니다."
     }
   ]
 }
