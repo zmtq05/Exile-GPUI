@@ -6391,6 +6391,7 @@ fn chat_macro_key_shows_which_game_key_takes_it() {
                     name: "사용자".into(),
                     key: f(9),
                     commands: vec!["/exit".into()],
+                    ..Default::default()
                 });
             });
             view.edits.sync_chat_group_inputs(&[], cx);

@@ -169,6 +169,7 @@ fn reusing_a_shortcut_does_not_inherit_the_removed_groups_metadata() {
             name: "상태".into(),
             key: Some(Hotkey::parse("F6").unwrap()),
             commands: vec!["/dnd".into()],
+            ..Default::default()
         }];
     });
     assert!(!text.contains("extra"), "{text}");

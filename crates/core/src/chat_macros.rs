@@ -1,4 +1,5 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::Arc;
 
 use serde::{Deserialize, Deserializer, de};
 
@@ -49,6 +50,9 @@ pub struct ChatGroup {
     pub key: Option<Hotkey>,
     #[serde(deserialize_with = "group_commands")]
     pub commands: Vec<String>,
+    /// 복제한 그룹의 원문을 저장할 때만 포인터로 구분한다. 값 비교에서는 모두 같다.
+    #[serde(skip)]
+    pub source: Arc<()>,
 }
 
 impl ChatGroup {
@@ -107,6 +111,7 @@ pub fn default_fast_travel_group() -> ChatGroup {
                     .map(|destination| format!("/{destination}")),
             )
             .collect(),
+        ..Default::default()
     }
 }
 
@@ -124,6 +129,7 @@ impl ChatMacros {
             name,
             key,
             commands,
+            ..
         } = self.groups.get(index)?;
         let mut hasher = DefaultHasher::new();
         (name, key.map(|key| key.label()), commands).hash(&mut hasher);

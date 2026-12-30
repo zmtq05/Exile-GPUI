@@ -6,10 +6,12 @@ use std::{
     fs, io,
     ops::Range,
     path::Path,
+    sync::Arc,
 };
 
 use toml_edit::{Array, Document, Item, RawString, Table, Value};
 
+use crate::chat_macros::ChatGroup;
 use crate::game::Game;
 use crate::input::bindings::{BindingScope, ResolvedKey};
 use crate::state::store::{ConditionalSave, recover_backup_if_missing, save_atomic_if_matches};
@@ -383,15 +385,31 @@ fn split_inline_comment(decor: &str) -> (&str, &str) {
     ("", decor)
 }
 
-// 원문과 새 목록 양쪽에서 같은 묶음을 하나로 정할 수 있을 때만 수정한다.
+#[derive(Clone, Copy)]
+struct ChatGroupEdits<'a> {
+    base: &'a [ChatGroup],
+    pending: &'a [ChatGroup],
+}
+
+impl ChatGroupEdits<'_> {
+    fn target(self, index: usize) -> Option<usize> {
+        let source = &self.base[index].source;
+        let unique = |groups: &[ChatGroup]| {
+            let mut matches = groups
+                .iter()
+                .enumerate()
+                .filter(|(_, group)| Arc::ptr_eq(source, &group.source));
+            let (index, _) = matches.next()?;
+            matches.next().is_none().then_some(index)
+        };
+        unique(self.base)?;
+        unique(self.pending)
+    }
+}
+
+// 출처가 없으면 원문과 새 목록 양쪽에서 같은 묶음을 하나로 정할 수 있을 때만 수정한다.
 // 이름이 바뀌었으면 단축키와 명령 목록이 그대로인지 확인한다.
-fn edited_group<'a>(
-    source: &str,
-    original: &Value,
-    old: &Value,
-    before: &Array,
-    after: &'a Array,
-) -> Option<(&'a Value, String)> {
+fn matching_group<'a>(old: &Value, before: &Array, after: &'a Array) -> Option<&'a Value> {
     let old = old.as_inline_table()?;
     let name = old.get("name")?.as_str()?;
     let key = old.get("key")?.as_str()?;
@@ -409,7 +427,7 @@ fn edited_group<'a>(
             .and_then(Value::as_str)
             == Some(key)
     };
-    let new = unique(&|v| group_name(v) == Some(name))
+    unique(&|v| group_name(v) == Some(name))
         .or_else(|| unique(&|v| !key.is_empty() && group_name(v) == Some(name) && same_key(v)))
         .or_else(|| {
             if after.iter().any(|v| group_name(v) == Some(name)) {
@@ -423,7 +441,11 @@ fn edited_group<'a>(
                         .is_some_and(|c| c.to_string() == commands)
             })?;
             (!before.iter().any(|v| group_name(v) == group_name(renamed))).then_some(renamed)
-        })?;
+        })
+}
+
+fn edited_group(source: &str, original: &Value, old: &Value, new: &Value) -> Option<String> {
+    let old = old.as_inline_table()?;
     let mut value = source[original.span()?].parse::<Value>().ok()?;
     let table = value.as_inline_table_mut()?;
     let mut changed = false;
@@ -440,7 +462,7 @@ fn edited_group<'a>(
             table.insert(field, next.clone());
         }
     }
-    changed.then(|| (new, value.to_string()))
+    changed.then(|| value.to_string())
 }
 
 /// 예전 표기의 자동 교정 규칙도 지금 쓰는 표기로 견준다.
@@ -469,6 +491,7 @@ fn edit_array<'a>(
     old_keys: &Array,
     new: &Array,
     rune_rules: bool,
+    groups: Option<ChatGroupEdits<'_>>,
     out: &mut String,
 ) {
     fn key(value: &Value) -> Cow<'_, str> {
@@ -498,6 +521,7 @@ fn edit_array<'a>(
     let mut entry_prefix = first_prefix;
     let mut multiline_prefix = None;
     let mut entries = HashMap::<_, VecDeque<_>>::new();
+    let mut by_source = HashMap::new();
     for (index, (value, old_key)) in old.iter().zip(old_keys.iter()).enumerate() {
         let next = old.get(index + 1);
         // 쉼표 뒤 같은 줄 주석은 파서가 다음 값의 prefix에 넣는다.
@@ -508,22 +532,30 @@ fn edit_array<'a>(
             let start = entry_prefix[..lf].trim_end_matches('\r').len();
             multiline_prefix = Some(&entry_prefix[start..]);
         }
-        let edit = edited_group(text, value, old_key, old_keys, new);
-        entries
-            .entry(key(edit.as_ref().map_or(old_key, |(key, _)| *key)))
-            .or_default()
-            .push_back(ArrayEntry {
-                edited: edit.map(|(_, text)| text),
-                value,
-                prefix: entry_prefix,
-                suffix: if next.is_some() || old.trailing_comma() {
-                    suffix(value)
-                } else {
-                    ""
-                },
-                inline_comment,
-                first: index == 0,
-            });
+        let target = groups.and_then(|groups| groups.target(index));
+        let matched = target
+            .and_then(|i| new.get(i))
+            .or_else(|| matching_group(old_key, old_keys, new));
+        let entry = ArrayEntry {
+            edited: matched.and_then(|new| edited_group(text, value, old_key, new)),
+            value,
+            prefix: entry_prefix,
+            suffix: if next.is_some() || old.trailing_comma() {
+                suffix(value)
+            } else {
+                ""
+            },
+            inline_comment,
+            first: index == 0,
+        };
+        if let Some(target) = target {
+            by_source.insert(target, entry);
+        } else {
+            let key_value = matched
+                .filter(|_| entry.edited.is_some())
+                .unwrap_or(old_key);
+            entries.entry(key(key_value)).or_default().push_back(entry);
+        }
         entry_prefix = next_prefix;
     }
     let (_, newline) = adjacent_line_end(text, old.span().expect("원문 배열 범위").start);
@@ -543,9 +575,11 @@ fn edit_array<'a>(
     out.push_str(opening_comment);
     let mut after_comment = !opening_comment.is_empty();
     for (index, value) in new.iter().enumerate() {
-        let existing = entries
-            .get_mut(key(value).as_ref())
-            .and_then(VecDeque::pop_front);
+        let existing = by_source.remove(&index).or_else(|| {
+            entries
+                .get_mut(key(value).as_ref())
+                .and_then(VecDeque::pop_front)
+        });
         let first = index == 0;
         let prefix = match &existing {
             Some(entry) if entry.prefix.contains('\n') || entry.first == first => entry.prefix,
@@ -603,6 +637,7 @@ fn edit_settings_text(
     edits: &[SettingEdit],
     original: Option<&Settings>,
     game: Game,
+    groups: Option<ChatGroupEdits<'_>>,
 ) -> Result<(), SettingsSaveError> {
     let document = Document::parse(text.as_str())?;
     let merged_hotkey = |key: &str, default| {
@@ -760,9 +795,9 @@ fn edit_settings_text(
             {
                 if edit.section == "rune_ninja" && edit.key == "autocorrect" {
                     let keys = old.iter().map(rune_rule_key).collect();
-                    edit_array(text, old, &keys, new, true, &mut replacement);
+                    edit_array(text, old, &keys, new, true, None, &mut replacement);
                 } else {
-                    edit_array(text, old, old, new, false, &mut replacement);
+                    edit_array(text, old, old, new, false, None, &mut replacement);
                 }
             } else if edit.section == "chat_macros"
                 && edit.key == "groups"
@@ -770,9 +805,12 @@ fn edit_settings_text(
                 && let (Some(old), Some(new)) = (value.as_array(), edit.value.as_array())
                 && new.iter().all(Value::is_inline_table)
             {
+                if groups.is_some_and(|g| g.pending == settings.chat_macros.groups) {
+                    continue;
+                }
                 // 편집기가 아는 필드만 같은 형식으로 견주고, 남은 묶음은 모르는 필드까지 원문을 쓴다.
                 let keys = chat_groups_to_toml(&settings.chat_macros.groups);
-                edit_array(text, old, &keys, new, false, &mut replacement);
+                edit_array(text, old, &keys, new, false, groups, &mut replacement);
             } else if item.is_some_and(Item::is_inline_table) {
                 write!(replacement, "{}", inline_value(&edit.value)).unwrap();
             } else {
@@ -874,6 +912,7 @@ fn save_with_retry(
     path: &Path,
     edits: &[SettingEdit],
     game: Game,
+    groups: Option<ChatGroupEdits<'_>>,
     check_file: impl Fn(&Settings) -> Result<(), SettingsSaveError>,
     validate: impl Fn(&mut Settings) -> Result<(), SettingsSaveError>,
 ) -> Result<Settings, SettingsSaveError> {
@@ -894,7 +933,7 @@ fn save_with_retry(
                 .as_deref()
                 .unwrap_or(DEFAULT_SETTINGS_TOML)
                 .to_owned();
-            edit_settings_text(&mut text, edits, previous.as_ref(), game)?;
+            edit_settings_text(&mut text, edits, previous.as_ref(), game, groups)?;
             let parsed =
                 Settings::parse(path, &text).map_err(SettingsSaveError::InvalidSettings)?;
             Ok((text, parsed))
@@ -933,7 +972,7 @@ fn save_with_retry(
 
 /// 원문의 다른 값을 보존하며 편집한 설정을 원자적으로 저장하고, 재해석 결과를 돌려준다.
 pub fn save_edits(path: &Path, edits: &[SettingEdit]) -> Result<Settings, SettingsSaveError> {
-    save_with_retry(path, edits, Game::default(), |_| Ok(()), |_| Ok(()))
+    save_with_retry(path, edits, Game::default(), None, |_| Ok(()), |_| Ok(()))
 }
 
 /// 바꾼 키만 최신 파일에 병합하고, 바꾼 값과 병합된 단축키를 확인한 뒤 저장한다.
@@ -958,13 +997,24 @@ pub fn save_settings(
         path,
         &changed_edits(base, pending),
         base.game,
+        Some(ChatGroupEdits {
+            base: &base.chat_macros.groups,
+            pending: &pending.chat_macros.groups,
+        }),
         check_file,
         |parsed| {
             parsed.game = base.game;
             if changed_values(base, pending).any(|(key, value)| key.value(parsed) != value) {
                 return Err(SettingsSaveError::Mismatch);
             }
-            parsed.check_for_apply(base, &resolve)
+            parsed.check_for_apply(base, &resolve)?;
+            let saved_groups = &mut parsed.chat_macros.groups;
+            if *saved_groups == pending.chat_macros.groups {
+                for (saved, edited) in saved_groups.iter_mut().zip(&pending.chat_macros.groups) {
+                    saved.source.clone_from(&edited.source);
+                }
+            }
+            Ok(())
         },
     )
 }

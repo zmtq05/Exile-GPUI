@@ -4693,6 +4693,7 @@ fn delayed_timer_keeps_macro_menu_order_even_across_tick_wrap() {
                     name: "사용자".into(),
                     key: Some(exile_core::settings::Hotkey::parse("F9").unwrap()),
                     commands: vec!["/exit".into()],
+                    ..Default::default()
                 });
             let macro_key = |index| ActionKey::ChatMacro(settings.chat_macros.id(index).unwrap());
             publish_bindings(&controls, &settings, 200);
