@@ -343,16 +343,11 @@ fn restore_exe(previous: &Path, exe: &Path) -> io::Result<()> {
 
 fn recorded_hash(previous: &Path) -> Option<String> {
     let marker = previous.with_extension(ROLLBACK_MARKER);
-    let meta = fs::symlink_metadata(&marker).ok()?;
     let record_len = ROLLBACK_PREFIX.len() as u64 + 64;
-    if !meta.is_file() || is_link_or_reparse(&meta) || meta.len() != record_len {
+    if regular_file_len(&marker).ok()? != record_len {
         return None;
     }
-    if let Some(meta) = allow_missing(fs::symlink_metadata(previous)).ok()?
-        && (!meta.is_file() || is_link_or_reparse(&meta))
-    {
-        return None;
-    }
+    allow_missing(regular_file_len(previous)).ok()?;
     let record = fs::read_to_string(marker).ok()?;
     let hash = record.strip_prefix(ROLLBACK_PREFIX)?;
     valid_hash(hash).then(|| hash.to_owned())
@@ -366,9 +361,16 @@ fn staging_exists(path: &Path) -> io::Result<bool> {
     }
 }
 
-fn check_staged_file(path: &Path, limit: u64) -> io::Result<()> {
+fn regular_file_len(path: &Path) -> io::Result<u64> {
     let meta = fs::symlink_metadata(path)?;
-    if !meta.is_file() || is_link_or_reparse(&meta) || !(1..=limit).contains(&meta.len()) {
+    if !meta.is_file() || is_link_or_reparse(&meta) {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(meta.len())
+}
+
+fn check_staged_file(path: &Path, limit: u64) -> io::Result<()> {
+    if !(1..=limit).contains(&regular_file_len(path)?) {
         return Err(io::ErrorKind::InvalidData.into());
     }
     Ok(())

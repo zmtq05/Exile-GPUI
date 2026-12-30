@@ -97,6 +97,23 @@ fn a_directory_replacing_a_recorded_backup_is_left_alone() {
 
 #[cfg(unix)]
 #[test]
+fn a_link_to_a_valid_rollback_marker_cannot_authorize_deleting_the_backup() {
+    let app = installed_update();
+    let previous = app.folder.previous();
+    let marker = previous.with_extension(ROLLBACK_MARKER);
+    let saved = app.dir.path().join("saved-marker");
+    fs::rename(&marker, &saved).unwrap();
+    std::os::unix::fs::symlink(&saved, &marker).unwrap();
+
+    assert!(!app.folder.was_updated());
+    app.folder.discard_previous().unwrap();
+    assert_eq!(fs::read(previous).unwrap(), b"old");
+    assert!(marker.is_symlink());
+    assert!(saved.is_file());
+}
+
+#[cfg(unix)]
+#[test]
 fn a_symlink_to_the_original_bytes_is_not_owned_by_the_updater() {
     let app = installed_update();
     let previous = app.folder.previous();
