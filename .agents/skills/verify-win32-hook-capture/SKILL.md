@@ -7,10 +7,12 @@ description: "TLC for Win32 hook input, MenuWatch locking, Dispatcher and calibr
 
 ## Promises
 
-The spec has seven independent parts (`part` in `Win32HookCapture.tla`). TLC explores the sum of their state spaces. Each behavioral check concerns one part. `TypeOK` checks variable types across all seven.
+The spec has eight independent parts (`part` in `Win32HookCapture.tla`). TLC explores the sum of their state spaces. Each behavioral check concerns one part. `TypeOK` checks variable types across all eight.
 
 - **menu — `NoTornMenuWatchRect`, `OutsideClickClosesWatchedMenuOnly`:** `MenuWatch::outside` never accepts a `PhysicalRect` published for a different active ID. A held map publishes and moves its rect but never dismisses on outside clicks; a menu that prepared the watch always does. *Harm:* clicks inside a repositioned search menu dismiss it.
 - **key — `KeyDispositionExclusive`, `KeyRepeatPreservesHeldDisposition`, `KeyUpHandsOffOverlap`**. 슬롯과 누름 전달 기록이 일치해야 한다. 같은 출처의 반복 눌림은 기존 판정을 유지한다. 먼저 누른 키를 떼면 이미 게임에 넘긴 반대 출처에 슬롯을 넘기고 겹침 기록을 비운다. 반대 출처의 입력을 기록하는 전이가 누락되는 경우는 모델에 관측값이 없어 검사하지 못한다.
+- **menu**의 `MenuCleanupRespectsOwner`는 이전 창이 뒤늦게 감시를 해제해도 새 창의 활성 ID, 준비 요청과 영역이 남는지 확인한다. 숨기기는 준비 요청을 유지하고 닫기는 자기 요청도 해제한다.
+- **note**의 `NoteWheelDelivery`는 대기 중인 휠 입력이 게시 당시와 같은 창과 탭에만 전달되는지 검사한다. 제목만 바꾸면 입력은 유효하다.
 - **stash**. 게임 전경에서 Ctrl만 누른 창고 휠은 Default·Wheel 모드에서 일반 휠보다 먼저 처리한다. `StashWheelRouting` checks the installed hook with stash enabled and matching tracked and physical Ctrl, then one blocking condition at a time. `StashDeltaAccounting` checks signed half and whole detents. A partial input is consumed without queuing an arrow. `StashRejectionKeepsOrClearsRemainder` checks that losing Ctrl clears the remainder while a held arrow or full queue preserves it. Arrow reversal and replay are outside this bound.
 - **wgc — `NoWgcFrameAfterClosed`, `WgcUncheckedSelectionAborts`:** a closed flag sampled by the check after frame selection prevents return of a new or cached frame. A capture that exits selection without reaching the checked phase must discard the session and cache.
 - **wheel — `NoModifiedWheelConsumed`, `ModifiedWheelKeepsWheelMode`, `PlainWheelConsumedInWheelMode`, `PopupWheelPasses`, `WheelEventRequiresConsumption`, `WheelExitResetsMode`:** after the stash route is excluded, a modified wheel passes through. The mode check compares the current mode to the passed modified wheel's snapshot while that snapshot remains. A recorded plain-wheel verdict in hooked `Mode::Wheel` must be consumed unless the pointer is over a scrollable acquire popup or the front Anoints window (paged notes above it do not count in Wheel mode), which keep the wheel in both modes, and every dispatched wheel event requires a consumed verdict. A button ending Wheel or a loss of foreground resets Wheel to Default.
@@ -22,10 +24,11 @@ The spec has seven independent parts (`part` in `Win32HookCapture.tla`). TLC exp
 
 ## Coverage Record
 
-- **Sync commit:** `121b4834`.
+- **Sync commit:** `9cef00be2d15`.
 - Scene::digit은 숫자 키와 문자 키를 받는 창을 구분한다. 창별 키 우선순위는 Rust에서 검사한다. MenuWatch 잠금과 키 차단, 휠 전달과 만능 키 종료 재시도는 같다.
 - **Covered code:**
-  - `crates/platform/src/hook/controls.rs`: `set_scene`, `read_scene`, `key_scene`, `MenuWatch`. `MapInfoWindow::place`는 누르는 동안 열린 맵 정보를 `activate(id, None)`으로 바깥 클릭 감시 없이 활성화한 뒤 `update_rect`로 가리는 영역을 게시한다. 두 호출은 창을 표시하기 전에 끝나고, 이동할 때도 영역을 먼저 게시한다. `deactivate`(`DeactivateMenu`)는 활성 ID만 지우고 재배치용 준비 요청을 유지한다.
+  - `crates/platform/src/hook/controls.rs`: `set_scene`, `read_scene`, `key_scene`, `MenuWatch`. `MapInfoWindow::place`는 누르는 동안 열린 맵 정보를 `activate(id, None)`으로 바깥 클릭 감시 없이 활성화한 뒤 `update_rect`로 가리는 영역을 게시한다. 두 호출은 창을 표시하기 전에 끝나고, 이동할 때도 영역을 먼저 게시한다. `deactivate_owner`는 소유자가 같은 활성 ID만 지운다. `clear_owner`는 그 뒤 준비 요청의 소유자를 따로 대조한다. `closing_active_menu_keeps_next_preparation`은 다음 창을 준비한 뒤 이전 창을 닫는 순서를 확인한다.
+  - `crates/app/src/app/coordinator/panels.rs`는 `ui/notepad.rs`의 `QolModel::note_wheel_id`로 창 열기 번호에 `wheel_revision`을 더한다. `save`가 여러 페이지인 고정 탭의 인덱스 목록을 바꿀 때만 이 값을 올린다. `menu/mod.rs`의 `handle_hook`이 현재 번호를 다시 확인한다. `crates/app/tests/race_stress/pinned_notes.rs`에서 고정 해제, 제목 변경, 다시 열기와 한 페이지로 줄이기를 확인한다.
   - `crates/core/src/input/scene.rs`: `Scene::wheel`, `needs_mouse`, `passes_during_paste`. The model has one front window; `every_ordered_stack_of_three` checks the stacking order.
   - `crates/platform/src/hook/thread.rs`: `HookHandle::set_scene` posts `WM_SYNC_MENUS` after the flag toggles. `watch_stash_tabs`도 하위 탭 감시 ID가 바뀌면 같은 메시지를 보낸다. `EVENT_SYSTEM_DESKTOPSWITCH`는 전경 알림과 별도로 받는다.
   - `crates/platform/src/hook/mouse.rs`: `wheel_watch_needs_mouse`, `overlay_needs_mouse`, `remove_mouse_hook` and the Default and Wheel mode wheel branches of `handle_mouse`.
@@ -59,7 +62,7 @@ java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -config Win32HookCaptureFlow
 
 ## Findings
 
-전체 설정에서 서로 다른 상태 24,123개, Wheel 모드를 제외한 흐름 설정에서 71개를 탐색했고 모든 규칙을 통과했다. `ReconcilePress`는 보정과 일반 키에 같은 규칙을 적용한다. 훅 공백 중 처음 관측한 누름은 게임에 맡긴다. `RtRelease(TRUE)`는 놓친 Omni 뗌을 복구할 때 `Release`만 보낸다.
+전체 설정에서 서로 다른 상태 24,641개, Wheel 모드를 제외한 흐름 설정에서 71개를 탐색했고 모든 규칙을 통과했다. `ReconcilePress`는 보정과 일반 키에 같은 규칙을 적용한다. 훅 공백 중 처음 관측한 누름은 게임에 맡긴다. `RtRelease(TRUE)`는 놓친 Omni 뗌을 복구할 때 `Release`만 보낸다.
 
 - **Omni ending loss fixed (2026-12-19).** `Completion` had no Omni kind, so with a full queue the Short/Release of a consumed Omni press was dropped and `omni_down` stayed set. A Long that could not be sent also suppressed its trailing Release. `Completion::OmniHold` and `Completion::OmniRelease` now retain them, and the trailing Release follows a retained Long.
 
@@ -79,6 +82,7 @@ java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -config Win32HookCaptureFlow
 - `KeyDown`은 누르기 전 슬롯이 차 있으면 `repeatPulse`를 뒤집는다. `take_key`의 `is_fresh` 검사를 생략한 경우를 재현하려고 모델 사본에서 판정 조건 `IF key_press = "up"`만 `IF TRUE`로 바꿨다. 전체 설정에서 두 번째 `KeyDown`이 `consume/hook`을 `observe/game`으로 바꿔 `KeyRepeatPreservesHeldDisposition`이 위반됐다(TLC 종료 코드 13).
 - 큐가 가득 차 게임에 넘긴 키를 `Press::Blocked`로 남기면 `KeyDispositionExclusive`가 위반된다.
 - `cancel_omni` resets the machine after Long (the code before `67b86cb2`) or leaves the deadline armed -> `OmniEndNotLost`.
+- 활성 ID나 준비 요청을 소유자 확인 없이 지우면 `MenuCleanupRespectsOwner`가 실패한다. 메모의 열기 번호나 탭 변경 횟수를 빼거나 모든 휠을 거부하면 `NoteWheelDelivery`가 실패한다.
 - `MenuWatch::activate` keeps the old rect when it gets `None` -> `NoTornMenuWatchRect`.
 - A busy scene lock passes the wheel (the rule before `Scene`), or `read_scene` never refreshes its cache -> `BusySceneUsesLastRead`. Checked with that invariant alone; with the full config `NotePlainWheelTurnsPage` or `PopupWheelPasses` fails first.
 - `Scene::wheel` ignores front windows -> `FrontWindowPasses`, or skips the note -> `NotePlainWheelTurnsPage`. The Wheel branch ignores `passes_during_paste` -> `PopupWheelPasses`.
@@ -93,7 +97,9 @@ java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -config Win32HookCaptureFlow
 
 ## Bounds and Exclusions
 
-- **Modeled:** MenuWatch lock interleavings (IDs 1..2, reposition, deactivation that keeps the request, clear during read, held map activation and coverage updates, one owner at a time), single-key `Dispatcher` disposition, one Omni key through a one-slot hook queue with unrelated events, deadline Long, Short / Long + Release / Immediate Release at key-up, Wheel-mode cancellation before Long, watchdog flush, coordinator receipt and a dropped stale press, `Mode::Wheel` enter/end with modifiers, scene lock/flag publication with `WM_SYNC_MENUS`, foreground loss/return, watchdog resync, failed install on the `WM_SYNC_MENUS` path, `try_read` contention while the scene is written, scene reads by key callbacks, one paged note, acquire popup, Anoints panel or other window in front of the gem-links window, one calibration Save key with a single calibration id through recovery, repeat and release, deferred re-entrant release, WGC closed vs select/check/return.
+- **Modeled:** MenuWatch lock interleavings (IDs 1..2, reposition, deactivation that keeps the request, clear during read, held map activation and coverage updates, one active owner with a possible pending successor), single-key `Dispatcher` disposition, one Omni key through a one-slot hook queue with unrelated events, deadline Long, Short / Long + Release / Immediate Release at key-up, Wheel-mode cancellation before Long, watchdog flush, coordinator receipt and a dropped stale press, `Mode::Wheel` enter/end with modifiers, scene lock/flag publication with `WM_SYNC_MENUS`, foreground loss/return, watchdog resync, failed install on the `WM_SYNC_MENUS` path, `try_read` contention while the scene is written, scene reads by key callbacks, one paged note, acquire popup, Anoints panel or other window in front of the gem-links window, one calibration Save key with a single calibration id through recovery, repeat and release, deferred re-entrant release, WGC closed vs select/check/return.
+- `menu`는 창 1이 활성인 동안 창 2의 준비를 허용한다. 이 경우 창 1을 먼저 닫는다. `clear_owner`의 두 비교·교환 사이에는 훅의 읽기와 준비 확인만 끼어들 수 있다.
+- `note`는 전경 검사를 통과한 보이는 패널에서 페이지를 넘길 수 있는 첫 대상과 대기 이벤트 한 건을 다룬다. 대상 교체, 제목 변경, 창 재열기를 한 번씩 허용하고 화면 게시가 늦어질 수 있다. 다른 인덱스, 페이지 경계, 저장 실패와 숨김 중 수신은 제외한다. `stash`는 델타 0과 ±60, ±120만 사용한다.
 - 모델은 출처 두 개가 겹치는 논리 키 슬롯 하나를 다룬다. 한/영·한자는 스캔 코드가 같은 오른쪽 Alt·Ctrl과 별도 슬롯을 쓴다. 왼쪽·오른쪽 수정키, 여러 스캔의 동시 입력, 실제 메시지 큐와 재진입 순서는 Rust 시험으로 대조한다. 키를 떼고 새로 누르는 동안 훅이 끊겨 기록도 없으면 물리 상태 한 번으로 두 누름을 구별할 수 없다.
 - 숫자, 글쇠, ESC의 주인은 `controls.rs`의 `key_scene`이 준 `Scene` 한 장에서 정한다. `Scene::digit`은 그 조합을 받을 수 있는 맨 앞 창을 고르고, 배치도(`DigitTarget::takes_modifiers`)만 수정키를 누른 숫자를 받는다. `Dispatcher`는 1~9와 배치도가 쓰는 `Q`·`E`·`R`만 가로채고(`DigitRow::from_scan`) 단축키가 있는 수정키 조합은 단축키에 맡긴다. 최초 누름 때의 대상을 `HookEvent::Digit`으로 돌려준다. 쓰는 중이면 새 누름은 게임에 넘기고, 이미 막은 키의 뗌과 ESC 기한은 마지막으로 읽은 장면(`State::scene`)으로 끝낸다. 커서 조회 전 잠금을 놓는다. `tests.rs`에서 창 교체, 잠금 경합, 훅 재시작 없이 새 단축키 설정 적용, 지연된 기한의 처리 순서와 같은 기한의 우선순위, Esc와 보정 명령 재시도를 검사한다. 이미 확정된 Esc는 재설정 뒤에도 전달하고 전경을 잃으면 버린다. 이 동작들은 모델 범위 밖이다. `KeyCancel`은 점유 중인 슬롯의 취소만 추상화하며 기존 전달 대상을 유지한다. 배치도 숫자는 그 창을 연 GuideHint 또는 ZoneLayout의 길게 누름이 유지될 때만 가로챈다.
 - `keyboard.rs`의 `text_press`는 모델에 전용 동작이 없다. 키 판정만 `KeyDown("blocked", "hook")`과 `KeyDown("passed", "game")`에 포함된다. 기본 모드에서 `Scene::text`는 휠을 통과시키는 창과 페이지를 넘기는 고정 메모를 제외하고 커서 아래 맨 앞의 치트시트·성유 검색칸에 글쇠를 보낸다. 빠른 메모는 검색칸보다 먼저, 모드와 커서에 상관없이 받는다. 숫자패드의 숫자와 소수점도 받으며 탐색 키와 Ctrl 조합은 게임에 넘긴다. 적고 있는 칸은 더 앞에 있는 창의 숫자와 ESC보다 먼저다(`a_field_being_typed_in_takes_digits_and_escape_before_the_front_window`). 둘 다 게임이 전경일 때 새로 누른 키만 `take_key`로 `Press::Text(target)`에 두어 뗌까지 막고, 큐가 가득 차면 게임에 넘긴다. 막은 Backspace는 자동 반복도 보낸다. 글쇠 입력은 마우스 훅을 설치하거나 제거하지 않는다. `tests.rs`의 `search_field_*`와 `quick_note_*`가 이 동작을 검사한다. 오른쪽 Alt와 스캔을 공유하는 한/영 입력의 반복은 Alt를 설정하지 않는다.

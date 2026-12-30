@@ -4,7 +4,7 @@
  * AutoCloseTimer (disconnect countdown + process liveness probing),
  * Calibration settings-window handoff, and representative window-backed overlay.
  *
- * Source at 59d55676:
+ * Source at 9cef00be2d15:
  *   - crates/app/src/app/coordinator/lifecycle.rs (AutoCloseTimer)
  *   - crates/app/src/app/coordinator/attachment.rs (poll_attachment, detach_game)
  *   - crates/app/src/app/coordinator/calibration.rs (CalibrationPhase, SettingsCalibration)

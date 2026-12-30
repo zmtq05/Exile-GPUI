@@ -5,7 +5,7 @@ description: "TLC for staged Lab imports, room tracking, guide copy notices and 
 
 # 미궁 가져오기, 가이드 사본, 검색어와 템플릿 검증
 
-Source baseline `b8c3b2ae`. 기준 커밋을 바꾸기 전에 `.github/scripts/formal_coverage.toml`의 `[lab-and-notices]` 경로와 아래 전이를 대조한다.
+Source baseline `9cef00be2d15`. 기준 커밋을 바꾸기 전에 `.github/scripts/formal_coverage.toml`의 `[lab-and-notices]` 경로와 아래 전이를 대조한다.
 
 ## 코드와 모델의 대응
 
@@ -16,7 +16,7 @@ Source baseline `b8c3b2ae`. 기준 커밋을 바꾸기 전에 `.github/scripts/f
 | XB-15 클립보드 | `app/lab_import.rs`의 `ImportJob::watch`, `inspect_clipboard`, `read_compass` | `ObserveAway` 이후 새 그림을 메모리에 둔다. 게임 복귀 시 마지막 읽기와 재시도를 거친다. `FailCompass`는 다운로드 실패와 잘못된 JSON을 구분한다. |
 | XB-15 저장 | 같은 파일의 `save`, `LabFiles::lock_for_import`, `publish`, `read_snapshot` | `DecideImage`의 명시적 승인 또는 유효한 추적 자료가 있어야 저장한다. `LockForImport`가 토큰을 확인한 뒤 같은 잠금 안에서 파일을 교체하고 `Saved`를 보낸다. |
 | XB-15 표시와 위치 | `app/coordinator/lab.rs`의 `import_update`, `decide_image`, `disconnect`, `reset_location`, `sync_lab`, `lab_loaded`, `on_log`와 `ui/lab.rs`의 `Snapshot::pending`, `LabWindow::sync` | `ApplyPending`은 기존 자료를 유지하고 방 표시가 없는 미리보기를 연다. `ApplyImport`가 저장 결과를 반영하고 `ApplyFinished`가 토큰을 해제한다. |
-| C5 로그 공백 | `app/coordinator/settings_apply.rs`의 `apply_log_path`, `tray.rs`의 `sync_log_pause`, `attachment.rs`의 `start_log_reader`, `session/guide.rs`의 `area_for_layout`, `crates/core/src/lab.rs`의 `Tracker` | 연결 중 Client.txt 경로가 바뀌거나 로그를 재개하거나 가져오기 없이 연결이 끊기면 `ResetLocation`이 지역, 이름, 추적기를 비운다. 같은 경로를 다시 적용할 때 위치가 유지되는지는 Rust 테스트 `lab_location_follows_log_path`만 확인한다. `pathChanged`는 `view.mjs`의 표시용 값이며 두 값 모두 위치를 초기화한다. |
+| C5 로그 공백 | `app/coordinator/settings_apply.rs`의 `apply_log_path`, `tray.rs`의 `sync_log_pause`, `attachment.rs`의 `start_log_reader`, `session/guide.rs`의 `area_for_layout`, `crates/core/src/lab.rs`의 `Tracker` | 연결 중 Client.txt 경로가 바뀌거나 로그를 재개하거나 가져오기 없이 연결이 끊기면 `ResetLocation`이 지역, 이름, 추적기를 비운다. 같은 경로를 다시 적용할 때 위치가 유지되는지는 Rust 테스트 `lab_location_follows_log_path`만 확인한다. `pathChanged`는 `view.mjs`의 표시용 값이며 두 값 모두 위치를 초기화한다. PoE1 접속 직후 `restore_guide_area`가 복원하는 가이드 표시 상태와 미궁 추적기의 위치는 별개다. |
 | XB-16 알림 | `ui/toast.rs`의 `NoticeQueue::choose`, `reconcile_copies`, `app/coordinator/menu/mod.rs`의 `NoticeChoice`, `CopyNotices`, `app/pumps.rs`의 `copy_notice_pump` | `ChooseCopy` 이후 결과를 받을 때까지 선택지를 숨긴다. 성공과 실패 모두 대기를 끝낸다. |
 | XB-16 파일 | `app/pumps.rs`의 `stale_notices`, `apply_notice_action`, `crates/core/src/guide/sources.rs`의 `stale_copies`, `reset_act_if_matches`, `reset_act_impl`, `resolve_all`, `collect_act_files`, `load_guide` | `CheckCopy`는 알림의 SHA-256과 잠금 안에서 다시 읽은 값을 비교한다. 일치하면 백업 후 메타데이터를 지운다. `ScanGuide`는 폴더와 항목의 `NotFound`만 건너뛴다. |
 | XB-18 검색 | `watch.rs`의 `reload`, `app/pumps.rs`의 `watch_pump`, `publish_search_reload`, `apply_search_reload`, `app/coordinator/menu/mod.rs`와 `menu/search.rs`의 `reload_search` | 읽기 직전에 찍은 `read_at`을 전달한다. `ui/settings_window/persistence.rs`에서 저장한 `saved_at`은 `app/coordinator/mod.rs`를 거쳐 `SearchSaved`로 전달된다. `ReceiveSearch`는 이미 처리한 저장보다 이른 읽기만 버린다. |
@@ -71,6 +71,7 @@ java -cp "$env:TLA2TOOLS" tlc2.TLC -workers 1 -fp 0 -config LabAndNotices.cfg La
 ## 검증 한계
 
 - `ReceiveSave`는 저장 시각보다 나중에 읽은 외부 검색어 목록을 먼저 반영했더라도 저장한 목록으로 덮어쓴다. `SearchDelivery`는 이 순서를 허용한다. 현재 `crates/app/src/app/coordinator/menu/mod.rs:253-256`도 `SearchSaved`를 받으면 시각을 비교하지 않고 저장한 목록을 적용한다.
+- `crates/app/tests/race_stress/lab.rs`는 `watch_copied_image`로 게임 이탈과 복귀를 재현한다. 가져오기 토큰이 바뀐 뒤 이전 저장 실패와 가이드 갱신이 도착할 때 알림별 만료 시각은 GPUI의 가상 시계로 확인한다. TLC에서는 실제 타이머를 돌리지 않는다.
 - 여섯 초기 상태가 빈 미궁, 기존 자료 쌍 교체, 알림 대기, 가이드 파일, 검색, 템플릿을 분리한다. `view.mjs`는 일부 내부 전이를 생략한다.
 - 미궁은 가져오기 1회, 그림 1장, 추적 자료 실패 최대 1회와 이후 성공, 복귀 시 최초 시도와 재시도 4회, 연결 해제와 경합 없는 재로드를 다룬다. 변경 없는 읽기와 `TooLarge`는 새 자료가 없는 경우로 합친다. 250ms 간격과 10분은 만료 사건으로 추상화한다. 응답을 보장하는 공정성 가정은 없다.
 - 저장 성공 경로에서 잠금 내부의 파일 교체를 한 단계로 본다. 동시 가져오기 교체, 저장 실패, 중간 종료와 백업 복구, HTTP 및 PNG 처리, 실제 알림 문구는 제외한다. 방 하나와 일치하는 이름, 로그 공백 1회, 고정 UTC 날짜를 쓴다. 공백 뒤 새 지역까지 `area_for_layout`이 비어 있다고 가정한다. 수동 배치, 여러 방의 이름·시드 충돌, 창 생성 실패는 제외한다.

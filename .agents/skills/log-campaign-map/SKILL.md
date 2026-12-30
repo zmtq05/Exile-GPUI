@@ -5,9 +5,9 @@ description: "TLC for LogReader/TailState framing, campaign timing, login and he
 
 # Log, Campaign Timer, and Map Tracker
 
-기준 커밋은 `5d76dcbf`이다. 다시 동기화할 때는 `/maintain-formal-verification-skill`로 Rust 전이를 먼저 확인한다.
+기준 커밋은 `9cef00be2d15`이다. 다시 동기화할 때는 `/maintain-formal-verification-skill`로 Rust 전이를 먼저 확인한다.
 
-가이드의 포인터 진입과 이탈은 다시 그리기만 요청한다. 경험치 경고 설정은 표시 폭을 정할 때 읽기만 한다. 로그 줄 분리, 캠페인 시간 계산, 맵 식별과 일시 정지 중 쌓인 사건의 재생 순서는 같다.
+`ActiveMap::continues_active_run`이 같은 판으로 보는 재진입·사망 후 부활·성역 방 이동 조건은 `MapGenerationTracksRun`과 `NewSeedKeepsRunOnlyInPlace`에 대응한다. `crates/app/tests/race_stress/logs.rs`는 반복해서 로그를 멈추고 재생할 때 맵 기록과 캠페인 구간이 중복되지 않는지 검사한다.
 
 ## Run
 
@@ -83,6 +83,8 @@ TLC가 상태 8,662개를 생성하고 서로 다른 1,585개를 검사했다. �
 `NoClockTickWhileInactiveOrPaused` and `CachedSeededInstanceStaysClosed` check flags set by modeled actions. The clock flag does not measure credited time. `NoCrossGenerationPartialLine` records a real cross-generation partial at the delimiter, and `DelimiterConsumesPartialLine` checks that the old bytes are discarded before dispatch. The cached-key invariant also checks active-key exclusion directly.
 
 ## Known limitations
+
+`scan_startup_with_lines`는 완성된 줄을 최신순으로 읽는다. `log_reader.rs`는 연결한 PID와 시작 시각으로 지역을 거르고 같은 PID의 로그인이나 웹 루트에서 이전 지역 찾기를 멈춘다. `InitialArea`는 실시간 이벤트보다 먼저 전달된다. 이 초기 검색과 PoE1 가이드 복원은 `reader`의 세대별 줄 분리 범위 밖이다. `log_reader.rs`의 `startup_*`, `incomplete_startup_area_is_delivered_only_when_the_line_finishes`와 `app/tests/startup_and_reload.rs`의 `poe1_guide_*`에서 확인한다.
 
 `AwaitingNameMatchesCurrentRun` is excluded from the default config. `AreaEntered` carries only a localized name. The data pack maps area IDs to English and Korean names, which are shared across instances of the same area. A matching name therefore cannot establish the seed or run generation. The latch comparison only guards the generation that armed the latch. It can accept a delayed name when a fresh latch is present.
 
