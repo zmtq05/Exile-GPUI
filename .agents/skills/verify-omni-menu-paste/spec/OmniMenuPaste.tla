@@ -59,7 +59,6 @@ PressOmni ==
 \* change is what changed since the press. OmniTarget::validate drops a purchase after either
 \* change. apply_menu_effect returns before it closes anything for a tree from an older mode.
 \* The other direct screens still close the open menu, and search still opens.
-\* A pending ShortLong press can arrive after the area log has already changed the profile.
 Changes == {"none", "area", "mode", "profile"}
 Direct == {"direct", "tree"}
 Decide(r, contextOK, change) ==
@@ -81,7 +80,6 @@ Decide(r, contextOK, change) ==
         IF change # "none" \/ (r.cap \in {"screen", "single"} /\ ~contextOK)
         THEN done ELSE CloseItem(done)
     ELSE IF r.cap = "error" \/ ~contextOK THEN done
-    \* capture_result returns PasteNow only for one visible entry in the detected list.
     ELSE IF r.cap = "single" THEN
         IF change \in {"mode", "area"} THEN done ELSE CloseItem(done)
     ELSE [CloseMenu(done) EXCEPT !.menu = "search", !.hook = "prepSearch", !.searchGuard = TRUE,
@@ -148,13 +146,10 @@ CaptureSingle == ~FlowOnly /\ \E ctx \in BOOLEAN, change \in Changes:
 CaptureDirect == ~FlowOnly /\ \E kind \in Direct, ctx \in BOOLEAN, change \in Changes:
     CaptureResult(kind, TRUE, TRUE, ctx, change)
 CaptureError == ~FlowOnly /\ \E ctx \in BOOLEAN, change \in Changes: CaptureResult("error", TRUE, TRUE, ctx, change)
-\* An ignored input is visible even when no window or request changes.
 IgnoreSurface ==
     /\ ~FlowOnly /\ fg
     /\ Set([m EXCEPT !.ignored = ~@])
 
-\* Keep attempting the actual handlers too. Dropping an ID, generation or
-\* one-shot guard must make the violating outcome reachable.
 StaleReply ==
     /\ ~FlowOnly /\ fg
     /\ \/ IgnoreSurface
@@ -264,8 +259,6 @@ Header(sameOpening, current) ==
 PickMenu == Select(TRUE, TRUE, TRUE)
 CloseSearchHeader == ~FlowOnly /\ Header(TRUE, TRUE)
 
-\* Search consumes its valid opening before checking entry context. Only item
-\* choices require a placed window, a live PID and an in-bounds index.
 RejectedPick ==
     /\ ~FlowOnly /\ fg /\ m.menu \in {"itemWaiting", "item", "search"}
     /\ \/ IgnoreSurface
@@ -278,7 +271,6 @@ RejectedPick ==
 
 \* A successful map open cancels wheel paste. The hold view skips the map while an item menu,
 \* gem links, search or map is open and during pending and active paste state (ready_hold_views).
-\* Non-menu blockers are sampled by ready_hold_views at the time of the attempt.
 \* Explicit recall cancels the Omni join, queued game copy and first pending paste.
 \* Origin "hold" covers the hold view and recall_hold. Both ignore outside clicks.
 RecallMap ==
@@ -288,8 +280,6 @@ RecallMap ==
             ELSE [ClearJoin(CloseMenu(m)) EXCEPT !.menu = "mapWaiting",
                       !.origin = IF held THEN "hold" ELSE "recall",
                       !.hook = IF held THEN "idle" ELSE "prepMap"])
-\* show_map_info closes the previous item/map first. An opening failure
-\* returns from finish_map_info_open before clearing the search watch or join.
 FailedRecall ==
     /\ ~FlowOnly /\ LiveGate
     /\ LET kept == IF m.menu = "search" THEN m ELSE CloseMenu(m)
@@ -349,8 +339,6 @@ CloseEscapeWidget ==
        /\ sameId
        /\ Update([m EXCEPT !.esc = "closed", !.escFront = FALSE],
                  NoFault(sameId, "escapeWidget"))
-\* Keyboard asks the shared scene for has_item_menu and then escape.
-\* The optional front surface is not itself owned by the shared watch.
 SharedVisible(r) == r.menu \in {"item", "search", "map"}
 EscapeOwner(r, layer, otherMode) ==
     IF layer = "first" THEN "first"
@@ -358,20 +346,15 @@ EscapeOwner(r, layer, otherMode) ==
     ELSE IF r.esc = "shown" /\ (r.escFront \/ ~SharedVisible(r)) THEN "widget"
     ELSE IF SharedVisible(r) THEN r.menu ELSE "none"
 
-\* A delayed close must also match the kind and opening in the current scene.
 SurfaceEscape(layer, otherMode, sameOpening) ==
     LET owner == EscapeOwner(m, layer, otherMode)
     IN  IF ~sameOpening \/ owner \in {"none", "first", "after"} THEN IgnoreSurface
         ELSE IF owner = "widget" THEN CloseEscapeWidget ELSE EscapeDismiss
 
-\* A deadline asks escape(false), so an AfterMenus layer in front can now
-\* receive ESC even with a shared menu behind it.
 DeadlineOwner(r, layer) ==
     IF layer = "after" THEN layer ELSE EscapeOwner(r, layer, FALSE)
 StashUncovered(r, inside) == ~inside \/ ~(SharedVisible(r) \/ r.esc = "shown")
 
-\* Unlike the quick menu key, a delayed long ESC rechecks scene.escape(false)
-\* and must not replace an item that is not yet visible.
 LongEscape(layer, eligible) ==
     /\ ~FlowOnly /\ LiveGate
     /\ IF eligible /\ DeadlineOwner(m, layer) = "none" /\ m.menu # "itemWaiting"
@@ -390,14 +373,11 @@ LivePidLost == ~FlowOnly /\ fg /\ live /\ live' = FALSE /\ UNCHANGED <<m, fg, fa
 LoseForeground == ~FlowOnly /\ fg /\ ~live /\ fg' = FALSE /\ m' = Empty /\ UNCHANGED <<live, fault>>
 GainForeground == ~FlowOnly /\ ~fg /\ fg' = TRUE /\ live' = TRUE /\ UNCHANGED <<m, fault>>
 
-\* Test the shared route before expanding the reply and context choices.
 CopyService == CopyRoute(TRUE, TRUE) /\ (CopyItem \/ CopyEmpty \/ OtherCopy)
 Completion ==
     \/ DetectRoute(TRUE, TRUE) /\ (CaptureScreen \/ CaptureDirect \/ CaptureSingle \/ CaptureError)
     \/ HoldActive /\ (ReleaseOmni \/ OmniDeadline)
 
-\* HookEvent::Close captures an opening. Another handler may change the
-\* visible stack before the coordinator checks scene.contains(id).
 delay == m.delay
 Shown(r, kind) == IF kind = "widget" THEN r.esc = "shown" ELSE r.menu = kind
 DelayTop(r) == EscapeOwner(r, "none", FALSE)
@@ -419,8 +399,6 @@ DelayWithdraw(kind) ==
     /\ LiveGate /\ Shown(m, kind)
     /\ Set(IF kind = "widget" THEN ClearWidget(m) ELSE CloseMenu(m))
 
-\* Up to two fresh presses before dispatch. Once the second moves to the
-\* head, drain this burst before considering a new one.
 DelayPress(admit) ==
     /\ LiveGate /\ DelayTop(m) # "none" /\ delay.second = NoClose /\ ~delay.draining
     /\ IF ~admit THEN IgnoreSurface
@@ -575,8 +553,6 @@ VisibleMenuClosesOnEscape ==
 EscapeTakesFrontWindow ==
     [][m.escFront /\ m.menu # "none" => ~EscapeDismiss]_vars
 
-\* Only an empty copy reaches the screen fallback. For every other copy
-\* class, Decide is independent of context and target changes.
 CopyDelivered(kind) ==
     \E sameId, current \in BOOLEAN:
         /\ CopyRoute(sameId, current)
@@ -612,7 +588,6 @@ InputNeedsLiveForeground ==
        ~(PressOmni \/ AnyCopyDelivered \/ DetectionDelivered \/ HoldDelivered
          \/ (PickMenu /\ m.menu = "item") \/ MapLinks \/ RecallMap \/ HoldMap \/ FailedRecall)]_vars
 
-\* Check the postcondition first to avoid enumerating irrelevant event payloads.
 JoinInputsAcceptedOnce ==
     [][/\ (m.copy = "none" \/ ~AnyCopyDelivered)
        /\ (m.cap = "none" \/ ~DetectionDelivered)
@@ -696,8 +671,6 @@ LongEscapeRespectsScene ==
 DelayReturns ==
     WF_vars(delay.enabled /\ DelayDeliver /\ Next) => ((delay.pending # "none") ~> (delay.pending = "none"))
 
-\* A new press cancels a prior join. Service of copy and any remaining
-\* capture/hold is assumed only while the corresponding action stays enabled.
 WaitingCopy == m.join # "idle" /\ m.copy = "none"
 JoinProgress ==
     (WF_vars(CopyService /\ Next) /\ WF_vars(m.copy # "none" /\ Completion /\ Next)

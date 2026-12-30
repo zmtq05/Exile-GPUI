@@ -1,5 +1,3 @@
-"""Validate analyze-map-log v1 and bind each candidate to a complete event interval."""
-
 from dataclasses import dataclass
 import json
 
@@ -11,7 +9,7 @@ LIMIT = 2**31 - 1
 
 
 class Invalid(ValueError):
-    """Only fixed messages and validated ordinals may reach the console."""
+    pass
 
 
 def require(condition, message="invalid anonymous map-log v1 report"):
@@ -64,24 +62,23 @@ def check_events(report):
             require(report["names_loaded"] or expected is None)
             require(labels.setdefault(event["area_id"], expected) == expected)
             require(type(event["fresh"]) is bool)
-            if is_map(event):
-                if event["fresh"]:
-                    require(previous is None or key(previous) != key(event))
-                    active = (active or 0) + 1
-                    opening_level = event["level_id"]
-                else:
-                    require(previous is not None)
-                    # A retained run updates its key, not its opening level.
-                    # Opaque area IDs hide whether a PoE1 room is in a sanctum.
-                    room = (report["game"] == "poe1" and in_map
-                            and previous["area_id"] == event["area_id"]
-                            and opening_level == event["level_id"]
-                            and previous["seed_id"] is not None and event["seed_id"] is not None)
-                    require(key(previous) == key(event) or room)
+            entering_map = is_map(event)
+            if event["fresh"]:
+                require(entering_map and (previous is None or key(previous) != key(event)))
+                active = (active or 0) + 1
+                opening_level = event["level_id"]
+            elif entering_map:
+                require(previous is not None)
+                possible_sanctum_room = (
+                    report["game"] == "poe1" and in_map
+                    and previous["area_id"] == event["area_id"]
+                    and opening_level == event["level_id"]
+                    and previous["seed_id"] is not None and event["seed_id"] is not None
+                )
+                require(key(previous) == key(event) or possible_sanctum_room)
+            if entering_map:
                 previous = event
-            else:
-                require(not event["fresh"])
-            in_map = is_map(event)
+            in_map = entering_map
         elif kind == "entered":
             fields(event, "n run kind name_id renamed")
             number(event["name_id"], optional=True)
@@ -97,14 +94,11 @@ def check_events(report):
         number(event["run"], optional=True)
         require(event["n"] == n and event["run"] == active,
                 f"inconsistent event or run number at event {n}")
-        # MapTracker::on_log keeps the oldest unanswered fresh generation.
-        # All other v1 events clear it, even an unchanged or blank notice.
         before.append(awaiting)
-        if event.get("fresh"):
-            if awaiting is None:
-                awaiting = event
-        else:
+        if not event.get("fresh"):
             awaiting = None
+        elif awaiting is None:
+            awaiting = event
     return before
 
 
@@ -116,7 +110,6 @@ def compare(entered, earlier, current):
 
 
 def departure(events, start, stop):
-    """The interval between maps must consist of exits and distinct town notices."""
     if start == stop:
         return False
     earlier = events[start - 1]["expected_name_id"]
@@ -126,7 +119,7 @@ def departure(events, start, stop):
             town = None
         elif event.get("zone") == "town":
             town = event["expected_name_id"]
-        elif (town and earlier and earlier != town and event.get("name_id") == town):
+        elif town and earlier and earlier != town and event.get("name_id") == town:
             town = None
         else:
             return False
@@ -134,26 +127,28 @@ def departure(events, start, stop):
 
 
 def candidates(events):
-    # Reconstruct the index independently so a missing, duplicated or truncated
-    # interval cannot silently turn a report into a successful empty replay.
-    a = b = None
-    for i, c in enumerate(events):
-        if not is_map(c):
+    b = c = None
+    for i, event in enumerate(events):
+        if not is_map(event):
             continue
-        if b and c["seed_id"] is None and key(b) == key(c):
+        a, b, c = b, c, event
+        if b is None:
+            continue
+        if c["seed_id"] is None and key(b) == key(c):
             yield {"rule": UNSEEDED, "events": [b["n"], c["n"]]}
-        if b and b["fresh"] and c["fresh"] and i + 1 < len(events):
-            last = events[i + 1]
-            if last.get("name_id") is not None:
-                if departure(events, b["n"], i):
-                    yield {"rule": EXIT, "events": [b["n"], b["n"] + 1, c["n"], last["n"]],
-                           "name": compare(last, b, c)}
-                if (a and a["fresh"] and a["n"] + 1 == b["n"] == i - 1
-                        and events[i - 1].get("name_id") is not None):
-                    yield {"rule": THIRD, "events": list(range(a["n"], last["n"] + 1)),
-                           "first_name": compare(events[i - 1], a, b),
-                           "second_name": compare(last, b, c)}
-        a, b = b, c
+        if not b["fresh"] or not c["fresh"] or i + 1 == len(events):
+            continue
+        last = events[i + 1]
+        if last.get("name_id") is None:
+            continue
+        if departure(events, b["n"], i):
+            yield {"rule": EXIT, "events": [b["n"], b["n"] + 1, c["n"], last["n"]],
+                   "name": compare(last, b, c)}
+        if (a and a["fresh"] and a["n"] + 1 == b["n"] == i - 1
+                and events[i - 1].get("name_id") is not None):
+            yield {"rule": THIRD, "events": list(range(a["n"], last["n"] + 1)),
+                   "first_name": compare(events[i - 1], a, b),
+                   "second_name": compare(last, b, c)}
 
 
 def probe_pair(events, probe):
@@ -219,7 +214,6 @@ def read_report(source, candidate=None, finish_after=None):
         require(1 <= candidate <= len(matches), "unknown candidate number")
         selected = [selected[candidate - 1]]
     elif pair and events[pair[0] - 1]["seed_id"] is not None:
-        # This positive safety property is a control, not an additional candidate.
         selected.append((None, {"rule": SEEDED, "events": pair}))
     windows = []
     for index, match in selected:

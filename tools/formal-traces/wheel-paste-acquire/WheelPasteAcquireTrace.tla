@@ -8,8 +8,6 @@ TraceInit ==
                  [] OTHER -> -1
     /\ (RustEvent.op = "ReserveOffer" => reservation.prior = RustEvent.arg[1])
 
-\* The coordinator supplies the outcome of native placement, focus and
-\* edit attempts. Rust observes the scene the hook would receive.
 Environment(e) ==
     IF jobs # <<>> THEN
         \/ WorkerAccept
@@ -32,7 +30,6 @@ EntryKind(shape) == CASE shape = "sparse" -> "strings"
                       [] shape \in {"lower", "upper"} -> "template"
                       [] OTHER -> shape
 
-\* Translate the model's three visible pages to the fixture's physical indices.
 \* Decimal strings let TLC check i32::MIN without computing it as a TLC integer.
 CursorView(c) ==
     LET shape == Cases[traceName][1].arg

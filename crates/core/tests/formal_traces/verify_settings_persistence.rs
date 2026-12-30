@@ -1,4 +1,4 @@
-use std::{cell::RefCell, fs, path::Path};
+use std::{fs, path::Path};
 
 use exile_core::{
     input::bindings::ResolvedKey,
@@ -49,21 +49,11 @@ fn edit(trace: &mut Trace, draft: &mut Draft, ms: u32, rule: &str, typing: bool)
 }
 
 fn write_draft(path: &Path, submitted: &Draft) -> Result<SavedDraft, SettingsSaveError> {
-    // Stable, distinct key IDs for this save. The fixture never edits bindings.
-    let keys = RefCell::new(Vec::new());
     submitted.save(path, |hotkey| {
-        let mut keys = keys.borrow_mut();
-        let index = keys
-            .iter()
-            .position(|key| *key == hotkey.key)
-            .unwrap_or_else(|| {
-                keys.push(hotkey.key);
-                keys.len() - 1
-            });
-        let scan = 64 + u16::try_from(index).unwrap();
+        let vk = hotkey.key.virtual_key().unwrap();
         Ok(ResolvedKey {
-            vk: scan,
-            scan,
+            vk,
+            scan: vk,
             extended: false,
             modifiers: hotkey.modifiers.0,
         })

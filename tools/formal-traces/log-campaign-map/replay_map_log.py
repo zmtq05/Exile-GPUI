@@ -21,7 +21,6 @@ TERMINAL = re.compile(r'^<<"result",\s*' + r'(\d+),\s*' * 7 + r'(\d+)>>$', re.M)
 
 
 def tla(value):
-    """Keys are fixed below. No input field names, paths or free text in TLA+."""
     if value is None:
         return "0"
     if type(value) is bool:
@@ -78,8 +77,6 @@ def setup(work):
 
 
 def deadlock_location(log, windows):
-    # A deadlock state records the number of rows consumed. Return only
-    # ordinals from the validated report, never the TLC log or a file path.
     indices = re.findall(r"^/\\ windowNo = (\d+)$", log, re.M)
     positions = re.findall(r"^/\\ pos = (\d+)$", log, re.M)
     if not indices or not positions or not 1 <= int(indices[-1]) <= len(windows):

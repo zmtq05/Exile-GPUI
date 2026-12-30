@@ -131,8 +131,6 @@ Publish ==
                       !.disk = IF lab.valid THEN "pair" ELSE "image",
                       !.badPublish = @ \/ ~lab.authorized, !.authorized = FALSE])
 
-\* A staging error or a failed publish followed by successful rollback keeps
-\* the original disk pair. SaveFailed invalidates cached assets before a reload.
 FailPublish ==
     /\ lab.phase \in {"image staged", "compass staged", "image locked", "compass locked"}
     /\ L([lab EXCEPT !.phase = "save failed", !.authorized = FALSE])
@@ -143,8 +141,6 @@ ApplySaveFailure ==
                      !.assets = "empty", !.tracker = "none", !.current = 0,
                      !.awaitingName = FALSE, !.visits = {}, !.revision = @ + 1])
 
-\* Crash after compass replacement, before the pending PNG becomes live.
-\* read_snapshot suppresses the compass if recovery itself fails.
 RecoverPair ==
     /\ lab.recovery = "pending"
     /\ \E ok \in BOOLEAN:
@@ -236,8 +232,6 @@ RefreshSnapshot ==
                       !.uiPreview = lab.preview, !.uiImage = lab.preview \/ lab.assets # "empty",
                       !.uiCurrent = IF lab.preview THEN 0 ELSE lab.current])
 
-\* The last trial has exits into zero, one or two identically named rooms.
-\* Exit 4 is the next trial. Its exit to room 3 cannot be used for recovery.
 Layouts == {{2, 4}, {2, 3, 4}, {4}}
 Route(r) == L([lab EXCEPT !.route = r])
 r == lab.route
@@ -263,7 +257,6 @@ PlaceRoom(i) ==
                           !.selected = IF valid THEN i ELSE @,
                           !.marks = IF valid THEN (@ \ {r.selected}) \cup {i} ELSE @])
 
-\* Re-enter with the same name and seed, then return to the plaza.
 Backtrack ==
     /\ r.phase = "placed" /\ r.selected # 0
     /\ Route([r EXCEPT !.phase = "backtrack",
@@ -314,8 +307,6 @@ LoseCopyResult ==
     /\ C([copy EXCEPT !.work = "lost"])
 
 
-\* One price group, at most two batches. Cancel drops the pending request,
-\* while its background result may still arrive after a new request.
 StartPrice ==
     /\ copy.price /\ copy.current = 0 /\ copy.issued < 2
     /\ \E notify \in BOOLEAN:
@@ -391,8 +382,6 @@ KeepCopy(available) ==
     /\ C([copy EXCEPT !.kept = IF available THEN "saved" ELSE "error",
                       !.stale = ~available])
 
-\* reset_broken_guide re-reads on every click. A broken first act can
-\* conceal a conflict between the pack's first act and the user's second.
 b == copy.batch
 Batch(next) == C([copy EXCEPT !.batch = next])
 BrokenActs(s) ==
@@ -405,7 +394,6 @@ InspectBroken(kind) ==
     /\ Batch([b EXCEPT !.kind = kind,
               !.phase = IF kind = "conflict" THEN "refused" ELSE "choice"])
 
-\* A user may fix one file between receiving the notice and acting on it.
 ReviewBroken(fixed) ==
     /\ b.phase = "choice" /\ (fixed = 0 \/ (b.kind = "both" /\ fixed \in BrokenActs(b)))
     /\ LET now == [b EXCEPT !.fixed = IF fixed = 0 THEN @ ELSE @ \cup {fixed}]
@@ -694,7 +682,6 @@ PriceResultIsolation ==
                          [] outcome = "failed" /\ visible -> copy'.error /\ copy'.cached = copy.cached
                          [] OTHER -> UNCHANGED <<copy.error, copy.cached>>)]_vars
 
-\* No user response is required while polling or awaiting image approval.
 AwaitingResult ==
     \/ lab.phase \in {"pending result", "return result", "image staged", "compass staged",
                       "image locked", "compass locked", "image result", "compass result",

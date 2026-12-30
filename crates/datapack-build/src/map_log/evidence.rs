@@ -1,8 +1,6 @@
 use super::{AreaKind, Event, Observation};
 use serde::Serialize;
 
-// These are positions in the redacted stream, never source line numbers.
-// A matching shape cannot establish the origin of an untagged notice.
 #[derive(Serialize)]
 #[serde(tag = "rule")]
 pub(super) enum OrderMatch {
@@ -74,8 +72,6 @@ fn departure(prefix: &[Observation]) -> Option<(&Observation, &Observation)> {
             } => {
                 town_name = expected_name_id;
             }
-            // Skip a town's own notice at most once. Without two distinct
-            // pack labels it could have been the outstanding notice for A.
             Event::Entered {
                 name_id: Some(label),
                 ..

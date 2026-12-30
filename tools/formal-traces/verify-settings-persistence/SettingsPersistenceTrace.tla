@@ -1,8 +1,6 @@
 ---- MODULE SettingsPersistenceTrace ----
 EXTENDS SettingsPersistence, RustEvents
 
-\* Two setting keys, a scalar and a list. Keep the submitted value apart
-\* from subsequent edits made while the same writer still owns the save.
 VARIABLES seen, wanted, writing
 draft == <<seen, wanted, writing>>
 Base == <<100, "a=>a">>

@@ -125,7 +125,7 @@ const labels = {
   UseFileList: "파일의 목록을 쓴다",
   NoteWrite: "메모나 알람을 바꾼다",
   NoteDone: "메모나 알람 저장이 끝난다",
-  RejectedNoteEdit: "저장 도중 입력한 글이 편집기에 남는다",
+  InputDuringRestartSave: "재시작을 위한 저장 도중 새 입력이 들어온다",
   RetrySave: "다시 저장을 누른다",
   RevertEdits: "되돌리기를 누른다",
   CommitSearch: "정규식을 바꾼다",

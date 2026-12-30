@@ -1,5 +1,3 @@
-"""Build anonymous reports from synthetic bytes, then replay without the source files."""
-
 from itertools import product
 import json
 import os
@@ -105,8 +103,6 @@ class ReplayTest(CliTestCase):
                 x, y, enter("가짜 X"), a, LOGIN, b, na, LOGIN,
                 a, LOGIN, b, na)
         example = json.loads(RUNNER.with_name("synthetic-prefix-v1.json").read_bytes())
-        # Probe the private Rust latch with a distinct name immediately after A.
-        # These three synthetic branches never enter the report sent to TLC.
         probes = []
         for match in example["order_matches"]:
             start = match["events"][0]
@@ -272,8 +268,8 @@ class ReplayTest(CliTestCase):
             path = work / "MapLogTrace.tla"
             spec = path.read_text()
             for original, mutation, reason in [
-                ("!.awaiting = Owner(prior)", "!.awaiting = 0", "LatchRestored violated"),
-                ("THEN 1 ELSE -r", "THEN 1 ELSE r", "LatchRestored violated"),
+                ("!.awaiting = WindowOwner(prior)", "!.awaiting = 0", "LatchRestored violated"),
+                ("THEN 1 ELSE -reportRun", "THEN 1 ELSE reportRun", "LatchRestored violated"),
                 ("{W.awaitingRun, 0}", "{0}", "did not complete exactly"),
                 ("{W.awaitingRun, 0}", "{W.awaitingRun}", "did not complete exactly"),
             ]:
@@ -393,7 +389,6 @@ class ReplayTest(CliTestCase):
                 with self.assertRaisesRegex(replay.Invalid, rf"{rule} violated \(exit 12\)"):
                     replay.run_tlc(work, [windows[index]])
             config.write_text(original)
-            # Leave a legal, complete trace but remove one hypothesis at Init.
             spec = work / "MapLogTrace.tla"
             spec.write_text(spec.read_text().replace("trial \\in Trials", "trial = <<2,0,0>>"))
             with self.assertRaisesRegex(replay.Invalid, "did not complete exactly"):

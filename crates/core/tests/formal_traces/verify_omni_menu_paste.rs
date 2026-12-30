@@ -56,32 +56,25 @@ fn scene(name: &'static str, steps: &[Step]) -> Trace {
     let mut old = None;
     for (index, step) in steps.iter().copied().enumerate() {
         let raised = index as u64 + 1;
-        match step {
-            Show(..) | Held | WithoutHook | FailedWidget => {
-                let (kind, opening, op) = match step {
-                    Show(kind, id) => (kind, id, role(kind)),
-                    Held => (MapInfo, 1, "held"),
-                    WithoutHook => (MapInfo, 1, "noHook"),
-                    FailedWidget => (MenuWidget, 1, "failed"),
-                    Escape(..) | Deadline(..) | Covered(..) | Dormant | Stale => unreachable!(),
-                };
-                let window = surface(kind, opening, raised);
-                if op != "failed" {
-                    shown.insert(0, window);
-                }
-                let scene = Scene::new(shown.clone());
-                trace.step(
-                    "Publish",
-                    (op, opening),
-                    (scene.has_item_menu(), scene.contains(window.id)),
-                );
+        let mut publish = |kind, opening, op: &'static str| {
+            let window = surface(kind, opening, raised);
+            if !matches!(step, FailedWidget) {
+                shown.insert(0, window);
             }
+            let scene = Scene::new(shown.clone());
+            trace.step(
+                "Publish",
+                (op, opening),
+                (scene.has_item_menu(), scene.contains(window.id)),
+            );
+        };
+        match step {
+            Show(kind, opening) => publish(kind, opening, role(kind)),
+            Held => publish(MapInfo, 1, "held"),
+            WithoutHook => publish(MapInfo, 1, "noHook"),
+            FailedWidget => publish(MenuWidget, 1, "failed"),
             Escape(extra, other_mode) => {
-                let mut stack = shown.clone();
-                if let Some(kind) = extra {
-                    stack.push(surface(kind, 9, raised));
-                }
-                let scene = Scene::new(stack);
+                let scene = with_extra(&shown, extra, raised);
                 let menu = scene.has_item_menu();
                 let target = scene.escape(other_mode || menu);
                 trace.step(
@@ -100,11 +93,7 @@ fn scene(name: &'static str, steps: &[Step]) -> Trace {
                 }
             }
             Deadline(extra, eligible) => {
-                let mut stack = shown.clone();
-                if let Some(kind) = extra {
-                    stack.push(surface(kind, 9, raised));
-                }
-                let target = Scene::new(stack).escape(false);
+                let target = with_extra(&shown, extra, raised).escape(false);
                 trace.step(
                     "Deadline",
                     (extra.map_or("none", role), eligible),
@@ -150,6 +139,14 @@ fn scene(name: &'static str, steps: &[Step]) -> Trace {
         }
     }
     trace
+}
+
+fn with_extra(shown: &[Surface], extra: Option<SurfaceKind>, raised: u64) -> Scene {
+    let mut stack = shown.to_vec();
+    if let Some(kind) = extra {
+        stack.push(surface(kind, 9, raised));
+    }
+    Scene::new(stack)
 }
 
 #[derive(Clone, Copy)]

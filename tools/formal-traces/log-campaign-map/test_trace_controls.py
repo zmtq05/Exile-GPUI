@@ -1,5 +1,3 @@
-"""A deadlock in one branch must not mask an invalid observation in another."""
-
 import os
 from pathlib import Path
 import shutil

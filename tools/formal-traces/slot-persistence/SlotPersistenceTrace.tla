@@ -10,16 +10,12 @@ TraceInit ==
 
 SwapImage(c) == <<c.file, c.backup>>
 
-\* Internal calls are unobserved. No concurrent writer is scheduled inside
-\* the Rust API. An interruption is a separate, explicitly staged fixture.
 SwapCall(e) ==
     \/ CompareSource(e.arg)
     \/ Displace("same")
     \/ VerifyDisplaced
     \/ InstallSwap(IF e.op = "Swap" THEN "saved" ELSE "interrupt")
 
-\* The queue handoff and interrupted-file setup are abstract. The JSON and conditional CSV writes
-\* themselves run in Rust and are read back before the next observation.
 Environment(e) ==
     CASE e.op = "RecoverDisplaced" -> StageBackup(e.arg[1], e.arg[2])
       [] e.op \in {"Swap", "InterruptedSwap"} ->

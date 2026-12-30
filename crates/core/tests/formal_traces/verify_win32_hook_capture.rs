@@ -97,8 +97,6 @@ fn pictures(name: &str, events: &[(Picture, &str)]) -> Trace {
     let mut pair =
         [ActionKey::GuideHint, ActionKey::ZoneLayout].map(|key| KeyMachine::new(key, 100));
     let start = u32::MAX - 50;
-    // Queue pressure and drains are replay inputs. Only KeyMachine outputs
-    // and each machine's deadline and open flag are observations.
     for &(event, queue) in events {
         let mut actions = [None, None];
         let (op, index, time) = match event {

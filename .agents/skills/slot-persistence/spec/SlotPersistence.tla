@@ -65,7 +65,6 @@ FinishImport ==
         ELSE slot' = [slot EXCEPT !.tokens = @ \ {token}]
     /\ UNCHANGED <<scenario, queue, csv, phase>>
 
-\* Cancellation and a rejected import both consume the current job without installing it.
 DropImport ==
     /\ LiveSlot /\ scenario = "Reuse" /\ slot.latest # 0
     /\ slot' = [slot EXCEPT !.latest = 0, !.tokens = {t \in @ : t.request # slot.latest}]
@@ -188,7 +187,6 @@ QueueNotes(ambiguous) ==
     /\ UNCHANGED <<scenario, slot, queue, phase>>
 QueueCsvNotes == \E ambiguous \in BOOLEAN : QueueNotes(ambiguous)
 
-\* Duplicate keys and non-UTF-8 rows cannot supply a unique byte range.
 ReadCsvNotes ==
     /\ scenario = "Csv" /\ phase \in {"Live", "Stopping"}
     /\ csv.work = "Queued" /\ csv.edits # {}
@@ -294,8 +292,6 @@ RetryCsvAttempt ==
                                       ELSE IF csv.observed = "Growth" THEN 1 ELSE 0]
     /\ UNCHANGED <<scenario, slot, queue, phase>>
 
-\* Interrupted conditional publication before a CSV append. Recovery never replaces
-\* a file already present. A directory in the backup path is not a data file.
 StageBackup(file, backup) ==
     /\ scenario = "Csv" /\ phase = "Live" /\ csv.work = "Idle"
     /\ file \in {"missing", "foreign"} /\ backup \in {"none", "regular", "directory"}
@@ -318,8 +314,6 @@ CreateIfAbsent ==
                     !.outcome = IF create THEN "saved" ELSE IF @ = "error" THEN @ ELSE "stale"]
     /\ UNCHANGED <<scenario, slot, queue, phase>>
 
-\* save_atomic_if_matches(Some(expected)). Bytes are labels. Only the
-\* conditional API is under test here, not the SaveQueue schedule.
 SwapFiles == {"missing", "old", "foreign"}
 SwapBackups == {"none", "old", "directory"}
 StageSwap(file, backup) ==
@@ -340,8 +334,6 @@ CompareSource(expected) ==
                 !.outcome = IF invalid THEN "error" ELSE IF source # expected THEN "stale" ELSE "none"]
     /\ UNCHANGED <<scenario, slot, queue>>
 
-\* External change after the first read, before rename. The bytes that
-\* actually moved must pass the second comparison before publication.
 Displace(change) ==
     /\ scenario = "Swap" /\ phase = "Compared"
     /\ change \in {"same", "replace", "remove"}
@@ -414,8 +406,6 @@ SwapPreservesArrivals ==
         /\ (phase = "Verified" /\ csv'.outcome = "stale" =>
              csv'.file = "arrival" /\ csv'.backup = csv.expected)]_vars
 
-\* Independent store API exercise. The app reads SlotState and propagates
-\* writable to SlotBank. update_atomic re-reads before invoking its callback.
 FileKinds == {"missing", "current", "legacy", "bom", "future", "unreadable",
               "invalid", "duplicate", "archiveFailed"}
 
@@ -544,7 +534,6 @@ InFlightRetryBlocksLiveEnqueue ==
 RunningGenerationPrecedesPending ==
     (PresentRunning /\ queue.pending # Empty) => queue.running.gen < queue.pending.gen
 
-\* Stale results leave foreground state alone. A current slot result, including a removal, resolves its retry.
 SlotSaveDoneUpdatesRetry ==
     [][DeliverSaveDone =>
         LET done == Head(queue.acks)
@@ -598,7 +587,6 @@ ShutdownDrainsAllFinalWrites ==
         ELSE /\ queue.pending = Empty /\ ~PresentRunning /\ queue.failedOp = Empty
              /\ (HasSlot => queue.attempted = queue.finalGen)
 
-\* 종료할 때까지 쓰지 못한 맵 기록 행은 복구 파일에 남긴다. 캠페인 기록은 별도 파일에 보존한다.
 UnwrittenMapRowsReachRecovery ==
     (scenario = "Csv" /\ phase = "Joined") =>
         /\ (csv.recovered <=> (csv.work = "Parked" /\ csv.mapRows))
@@ -740,8 +728,6 @@ SwapSettles ==
 SwapReturns == WF_vars(AdvanceSwap /\ Next) => SwapSettles
 FlowSwapReturns == WF_vars(AdvanceSwap /\ FlowNext) => SwapSettles
 
-\* Generations are bounded only in Live. Once stopping, the finite worker and ACK
-\* queues must drain even if every I/O attempt fails.
 DrainShutdown == phase = "Stopping" ~> (phase = "Joined" /\ queue.acks = <<>>)
 ShutdownProgress == WF_vars(Next) => DrainShutdown
 FlowShutdownProgress == WF_vars(FlowNext) => DrainShutdown

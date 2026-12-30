@@ -4,7 +4,6 @@
  * AutoCloseTimer (disconnect countdown + process liveness probing),
  * Calibration settings-window handoff, and representative window-backed overlay.
  *
- * Rust at 2150aa53:
  *   - crates/app/src/app/coordinator/lifecycle.rs (AutoCloseTimer)
  *   - crates/app/src/app/coordinator/attachment.rs (poll_attachment, detach_game)
  *   - crates/app/src/app/coordinator/calibration.rs (CalibrationPhase, SettingsCalibration)
@@ -15,22 +14,22 @@
 EXTENDS Naturals, Sequences, FiniteSets
 
 VARIABLES
-    health,                 \* hook feedback and recent unexpected exits
+    health,
     attached,               \* Coordinator.attached.is_some()
     process_alive,          \* game::is_process_running()
     ever_attached,          \* AutoCloseTimer.ever_attached
     disconnected_ticks,     \* 0 = None, 1 = counting, 2 = expired
     probing_process,        \* AutoCloseTimer.probing_process
-    blocked,                \* combined auto-close decision, excluding slot selection
-    settings_open,          \* SettingsDoor.open.is_some()
-    unsettled,              \* pending or failed settings, slots, notes or alarms
-    disabled_tick,          \* last detached timer sample used zero minutes
-    test_requested,         \* SettingsHandoff::Test fixed at request time
+    blocked,
+    settings_open,
+    unsettled,
+    disabled_tick,
+    test_requested,
     slots_open,             \* SlotOverlay::is_open(), the slot selection over the game
     quit,                   \* Coordinator main loop exited
     settings_hidden_by_cal, \* originating window is still tracked, not a visibility sample
     cal_stage,              \* "idle" | "fg" | "capture" | "test" | "open" | "restore"
-    cal_delivery,           \* separate recipients of restoration and test publication
+    cal_delivery,
     overlay_slot,           \* representative OverlaySlot<W>: "closed" | "queued" | "open"
     reconnect_blocked,      \* unexpected hook exit exhausted the restart budget
     restart_failed,         \* game-switch restart failure latch
@@ -164,7 +163,6 @@ GameExits ==
     /\ UNCHANGED <<ever_attached, disconnected_ticks, probing_process,
                    blocked, quit, settings_hidden_by_cal, reconnect_blocked, restart_failed, probe_ready>>
 
-\* The editor and outstanding saves can block independently.
 OpenSettings ==
     /\ ~quit
     /\ cal_delivery' = NoDelivery
@@ -175,7 +173,6 @@ OpenSettings ==
     /\ UNCHANGED <<slots_open, attached, process_alive, ever_attached, disconnected_ticks, probing_process,
                    quit, settings_hidden_by_cal, cal_stage, overlay_slot, reconnect_blocked, restart_failed, probe_ready>>
 
-\* Losing the window leaves the handoff pending and does not clear a save.
 CloseSettings ==
     /\ ~quit
     /\ cal_delivery' = NoDelivery
@@ -250,7 +247,6 @@ AdvanceCalibration ==
     /\ UNCHANGED <<slots_open, attached, process_alive, ever_attached, disconnected_ticks, probing_process,
                    blocked, quit, settings_hidden_by_cal, overlay_slot, reconnect_blocked, restart_failed, probe_ready>>
 
-\* Only the door, not an unrelated save, can supply a recipient.
 CurrentRecipient ==
     IF ~settings_open THEN "none" ELSE IF settings_hidden_by_cal THEN "original" ELSE "replacement"
 
@@ -288,7 +284,6 @@ QueueOverlayOpen ==
     /\ UNCHANGED <<slots_open, attached, process_alive, ever_attached, disconnected_ticks, probing_process,
                    blocked, quit, settings_hidden_by_cal, cal_stage, reconnect_blocked, restart_failed, probe_ready>>
 
-\* take_queued clears the request before opening, even if creating a window fails.
 ConsumeOverlayOpen ==
     /\ ~quit
     /\ cal_delivery' = NoDelivery
@@ -364,7 +359,6 @@ AutoCloseTick ==
     /\ UNCHANGED <<slots_open, attached, process_alive, ever_attached, blocked,
                    settings_hidden_by_cal, cal_stage, overlay_slot, reconnect_blocked, restart_failed>>
 
-\* A zero-minute sample resets the timer but preserves process-monitoring mode.
 DisabledTick ==
     /\ ~quit /\ ~attached
     /\ cal_delivery' = NoDelivery
@@ -432,7 +426,6 @@ CoordinatorNext ==
     \/ ProbeIntervalElapsed
     \/ Done
 
-\* One hook at a time. A delayed poll can cross the 300-second boundary.
 HookTimes == {0, 10, 20, 299, 300, 310, 600}
 HookStart(mode) == [phase |-> mode, history |-> <<>>, at |-> 0, earliest |-> 0]
 HookInit == BaseInit /\ health = HookStart("search")
@@ -442,8 +435,6 @@ HookFind ==
     /\ health.phase = "search" /\ ~quit /\ ~reconnect_blocked
     /\ IF process_alive THEN UNCHANGED core ELSE GameProcessStarts
     /\ health' = [health EXCEPT !.phase = "starting"]
-\* A lost game stops the temporary handle before publication. An install
-\* error with a live game still publishes an attachment without feedback.
 HookInstall ==
     /\ health.phase = "starting"
     /\ \/ /\ GameExits
@@ -457,8 +448,6 @@ HookSignal ==
     /\ \E at \in HookTimes:
         /\ at >= health.earliest
         /\ health' = [health EXCEPT !.phase = "reported", !.at = at, !.earliest = at + 1]
-\* An intentional stop, loss of the weak handle or settings detachment
-\* before the next poll leaves no report on the next attachment.
 HookDetach ==
     /\ health.phase \in {"hook", "fallback", "reported"}
     /\ DetachWindowProcessAlive
@@ -513,8 +502,6 @@ HookState ==
             /\ ENABLED (Next /\ health'.phase = "search" /\ ~attached')
             /\ \A delay \in 0..1:
                 ENABLED (Next /\ health'.phase = "taken" /\ health'.earliest = health.at + delay + 1))
-\* Independent oracle: with at most three ordered times only the oldest
-\* determines exhaustion. The retained suffix must be the two newest.
 HookWindowPolicy ==
     [][(health.phase # "main") =>
         LET prev == health.history
@@ -604,14 +591,11 @@ OnlyTestPublishes ==
     [][cal_delivery'.result # "none" =>
        (cal_stage = "test" /\ settings_hidden_by_cal /\ cal_stage' = "idle")]_vars
 
-\* With no new blockers or game, periodic enabled ticks and interval expiry suffice.
 CanExpire == ever_attached /\ ~attached /\ ~process_alive /\ ~blocked /\ ~slots_open /\ ~disabled_tick
 TimerProgress ==
     (WF_vars(~disabled_tick /\ AutoCloseTick /\ Next) /\ WF_vars(ProbeIntervalElapsed /\ Next)) =>
         (CanExpire ~> (quit \/ ~CanExpire))
 
-\* The user may keep an editor open indefinitely. Waiting and cleanup have a deadline
-\* or a ready-to-restore poll, assuming the coordinator continues servicing them.
 PollHandoff == cal_stage # "open" /\ FinishOrAbortCalibration /\ Next
 HandoffProgress ==
     WF_vars(PollHandoff) =>

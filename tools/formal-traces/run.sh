@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# Preserve caller-relative paths and keep report-only replay offline.
 if [[ ${1:-} == --map-log ]]; then
     shift
     exec python3 "$(dirname "$0")/log-campaign-map/replay_map_log.py" "$@"
@@ -15,7 +14,6 @@ case "$mode" in
     --negative) negative=true; shift ;;
     --mutations|--boundaries) shift ;;
 esac
-# The coverage manifest is the inventory. A deleted replay must fail the suite.
 python3 - "$mode" >"$work/skills" <<'PY'
 import sys
 import tomllib
@@ -38,7 +36,6 @@ for skill in "$@"; do
     fi
 done
 
-# Use the same pinned TLC release as the full model check.
 pin=tools/check-formal-models.sh
 jar="$work/tla2tools.jar"
 if [[ -n ${TLA2TOOLS:-} ]]; then
@@ -129,11 +126,10 @@ for skill in skills:
     if flow.exists():
         active["flow"] = set(active_rules(flow.read_text()))
     tests = plan["mutation"]
-    if not tests or not any(test["rule"].startswith("temporal ") for test in tests):
+    if not any(test["rule"].startswith("temporal ") for test in tests):
         sys.exit(f"{skill}: missing temporal mutation")
     if not any(test["rule"].split()[0] in {"invariant", "action"} for test in tests):
         sys.exit(f"{skill}: missing safety mutation")
-    # Check unmodified copies under the same bounds before attributing an error to an edit.
     groups = {}
     for test in tests:
         kind, name = test["rule"].split()
@@ -209,7 +205,6 @@ def tla(v):
     raise ValueError("traces accept only bounded integers, booleans, ASCII labels, tuples and records")
 
 def corruptions(v):
-    """Keep the shape and change exactly one observed field at a time."""
     if isinstance(v, list):
         for i, value in enumerate(v):
             for changed in corruptions(value):
@@ -239,8 +234,6 @@ EndTrace == /\ traceIndex = Len(Cases[traceName]) + 1
             /\ UNCHANGED <<traceName, traceIndex>>
             /\ PrintT(traceName)
 
-\* Compare alternatives on this exact model transition. A different worker
-\* outcome may legitimately permit a different observation.
 CheckedAdvance(Observe(_)) ==
     /\ AdvanceTrace
     /\ Observe(RustEvent)
@@ -277,8 +270,6 @@ if negative == "true":
         changed[i-1] = replace_field(observed[i-1], rest, value)
         return changed
 
-    # Keep the original end-of-trace probe, then change one observation
-    # at a time in the actual cancellation, failure and reentry paths.
     case = next(iter(cases))
     probes = [(case, len(cases[case]), cases[case][-1]["alternatives"][0])]
     controls = tomllib.loads(Path(plan).read_text())["observations"]
@@ -294,7 +285,6 @@ if negative == "true":
         probes.append((case, step, replace_field(event["after"], control["field"], control["value"])))
 
     # A deadlock on one branch does not rule out a match on another.
-    # Check every reachable pre-state before replaying the bad traces.
     checks = ["---- MODULE TraceControls ----", f"EXTENDS {module}", "ControlsRejected =="]
     for case, step, changed in probes:
         checks.append(rf'    /\ ((traceName = {tla(case)} /\ traceIndex = {step}) =>')

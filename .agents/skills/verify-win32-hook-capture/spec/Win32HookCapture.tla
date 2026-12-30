@@ -1,6 +1,5 @@
 ---- MODULE Win32HookCapture ----
 (*
- * Formal model of Exile-GPUI's Win32 cross-thread protocols, synced to 2150aa53:
  *   - "menu":  hook::MenuWatch RwLock rect publication and outside,
  *              including panels.rs search_repositioned -> hook.update_item_menu_rect and
  *              map_info.rs held map activation and coverage updates
@@ -19,19 +18,14 @@
  *              Long; state.rs observe_mode; foreground.rs watchdog flush; consumer
  *              omni_input.rs omni_down, menu/mod.rs handle_hook dropping a stale press)
  *
- *   - "hold":  HoldTap, including a delayed short key-up after Long
- *   - "picture": GuideHint and ZoneLayout share one free slot and retain separate endings
- *   - "gate":  WheelGate admission, throttle and back-pressure after routing
- *   - "worker": capture_worker.rs closure during a queued or in-flight capture
- *
- * The parts are independent. `part` picks one part per behavior, so TLC explores the
+ * `part` picks one part per behavior, so TLC explores the
  * sum of the parts instead of their product. Every invariant reads one part only, so a
  * state that breaks it in the product projects to a reachable state of that part alone.
  *)
 EXTENDS Integers, Sequences
 
 CONSTANTS
-    Parts,           \* subset of {"menu", "key", "wgc", "wheel", "stash", "cal", "retry", "hold", "gate", "worker", "picture"}
+    Parts,
     Modes,           \* subset of {"Default", "Wheel"} reachable by the wheel part
     WatchSet,        \* gem-links window in a scene: subset of {"off", "fixed", "scroll"}; must
                      \* contain "off". "scroll" is Wheel::Sets { takes: true }.
@@ -56,7 +50,7 @@ VARIABLES
     wgc_closed,          \* Session::closed (set by GraphicsCaptureItem::Closed)
     wgc_cache,           \* Session::previous holds a cached frame
     wgc_pc,              \* "idle" | "selected" | "checked" : WgcCapturer::capture_region progress
-    wgc_result,          \* 마지막 프레임 선택의 결과
+    wgc_result,
     wgc_frame,           \* select_capture_frame returned a new frame
     wgc_passed_closed,   \* the post-select check point was passed while closed was set
     wgc_stale_returned,  \* a frame was returned after passing the check point while closed
@@ -126,9 +120,8 @@ rt_vars == <<rt_queue, rt_pending, rt_key, rt_long, rt_silent, rt_prev_silent, r
 primary == <<part, stash, repeatPulse, menu_vars, key_vars, wgc_vars, wheel_vars, cal_vars, rt_vars>>
 vars == <<primary, detail>>
 
-\* A scene is the gem-links window plus a bounded stack in front of it. "note" is a paged pinned
+\* "note" is a paged pinned
 \* note, "popup" a scrollable acquire popup, "anoints" the oil panel, "takes" other wheel owners.
-\* "cover" is a fixed acquire popup. "stack" places a note above Anoints.
 Scene(sets, front) == [sets |-> sets, front |-> front]
 NoWindows == Scene("off", "none")
 Scenes == {Scene(w, "none") : w \in WatchSet}
@@ -175,13 +168,9 @@ Deltas == {-120, -60, 0, 60, 120}
 EmptyStash == [sample |-> "default", delta |-> 0, before |-> 0, remainder |-> 0,
                consumed |-> FALSE, steps |-> 0]
 
-\* KeyMachine::on_hold_event and Dispatcher::release_binding for GuideHint / ZoneLayout.
 EmptyHold == [state |-> "idle", phase |-> "none", release |-> FALSE, replay |-> FALSE]
 EmptyGate == [age |-> 2, ready |-> FALSE, throttled |-> FALSE, consumed |-> FALSE, sent |-> FALSE]
 EmptyWorker == [state |-> "ready", closed |-> FALSE, sent |-> FALSE, failed |-> FALSE]
-\* GuideHint (1) and ZoneLayout (2) in one foreground epoch.
-\* One free channel slot at most. Long may overflow, Release has a
-\* separate retry slot for each key. Only admitted presses reach core.
 Pictures == 1..2
 Vacant == <<"free", 0>>
 NoOutput == <<"none", "none">>
@@ -214,8 +203,6 @@ PictureTick(due) ==
             !.raw = [i \in Pictures |-> IF i \in fired THEN "long" ELSE "none"],
             !.channel = IF fired # {} /\ @ = Vacant THEN <<"long", first>> ELSE @]
 
-\* A late tap after a timer closes the picture. On a long key-up before
-\* the timer the hook sends Release only if this same Long got through.
 PictureEnd(i, mode) ==
     /\ detail.keys[i] # "idle"
     /\ LET open == detail.keys[i] = "open"
@@ -334,7 +321,6 @@ HoldDisposition ==
               /\ detail.state = "open" /\ due => detail'.phase = "release"
     ]_vars
 
-\* WheelGate::try_wheel. 2는 한도 이상 경과 또는 첫 입력이다. 큐가 가득 차면 게임으로 보낸다.
 GateStep(elapsed, ready) ==
     /\ part = "gate"
     /\ LET age == detail.age + elapsed
@@ -356,7 +342,6 @@ GateSafety ==
                ELSE detail'.age = (IF detail.age + elapsed > 2 THEN 2 ELSE detail.age + elapsed)
     ]_vars
 
-\* 한 요청의 접수, OS 호출, 반환, 채널 닫기와 합류. 중단이 OS 호출보다 먼저 끝날 수 있다.
 WorkerSubmit ==
     /\ ~detail.closed /\ detail.state = "ready"
     /\ detail' = [detail EXCEPT !.state = "queued"]
@@ -718,14 +703,11 @@ WgcReturn ==
     /\ wgc_stale_returned' = (wgc_stale_returned \/ (wgc_result' \in {"new", "cached"} /\ wgc_passed_closed))
     /\ UNCHANGED <<wgc_session, wgc_closed, wgc_passed_closed>>
 
-\* 풀 크기나 프레임 내용 크기가 달라지면 새 프레임과 캐시를 함께 버린다.
-\* idle은 한 번의 선택이 끝난 시점이다. 기한 전 재시도는 같은 세션에서 다시 선택한다.
 WgcResize ==
     /\ WgcFrame /\ wgc_pc = "checked"
     /\ wgc_pc' = "idle" /\ wgc_result' = "resize" /\ wgc_cache' = FALSE /\ wgc_frame' = FALSE
     /\ UNCHANGED <<wgc_session, wgc_closed, wgc_passed_closed, wgc_stale_returned>>
 
-\* 세션 무효 또는 장치 손실. 후자는 capture_worker::WgcSource가 캡처 객체도 버린다.
 WgcInvalidate ==
     /\ WgcFrame /\ wgc_session = "active"
     /\ wgc_session' = "none" /\ wgc_pc' = "idle" /\ wgc_result' = "invalid"
@@ -1035,7 +1017,6 @@ RtOther ==
     /\ UNCHANGED <<rt_key, rt_long, rt_silent, rt_prev_silent, rt_app_down,
                    rt_table, rt_open, rt_press_while_down, rt_long_after_end>>
 
-\* dismiss와 wheel도 EventRetry::emit을 거친다. 이전 완료가 먼저 한 칸을 채운다.
 RetryBeforeOther ==
     [][ part = "retry" /\ rt_pending # <<>> /\ RtOther =>
          (rt_queue' = <<Head(rt_pending)>> /\ rt_pending' = Tail(rt_pending)) ]_vars
@@ -1065,14 +1046,11 @@ RtWheelCancel ==
     /\ rt_key = "owned" /\ ~rt_long
     /\ rt_key' = "canceled"
     /\ rt_silent' = TRUE
-    \* start_wheel 성공 시 cancel_pending_omni가 Pending을 지운다.
-    \* 아직 수신하지 않은 누름은 새 모드 토큰과 일치하지 않는다.
     /\ rt_app_down' = FALSE
     /\ rt_queue' = IF rt_queue = <<"press">> THEN <<"stale">> ELSE rt_queue
     /\ UNCHANGED <<rt_pending, rt_long, rt_prev_silent, rt_table,
                    rt_open, rt_press_while_down, rt_long_after_end>>
 
-\* Long이 이미 훅을 떠났어도 아직 표를 열지 않았다면 창의 Pending만 지울 수 있다.
 RtCancelBeforeReceipt ==
     /\ RetryFrame
     /\ rt_app_down /\ ~rt_table
@@ -1143,7 +1121,6 @@ RtConsume ==
        /\ rt_long_after_end' = (rt_long_after_end \/ (e = "long" /\ ~rt_open))
     /\ UNCHANGED <<rt_pending, rt_key, rt_long, rt_silent, rt_prev_silent>>
 
-\* No new key state or action for repeats, early timers and unmatched releases.
 RtIgnored(input) ==
     /\ part = "retry"
     /\ CASE input = "repeat" -> rt_key # "up"
@@ -1358,7 +1335,6 @@ HasLong(s) == \E i \in 1..Len(s) : s[i] = "long"
 \* Once a received key-up ends the consumed Omni press, its Short or Release is queued,
 \* retained, or has already cleared omni_down: a received end event is never lost.
 \* The table may stay open while that end event waits in the queue or retry slots.
-\* Wheel cancellation before Long carries no ending, so check this case separately.
 PendingCanceled == rt_silent => ~rt_app_down /\ ~rt_table
 StalePressIgnored ==
     [][ part = "retry" /\ rt_queue = <<"stale">> /\ RtConsume =>
@@ -1406,7 +1382,6 @@ OmniRetrySlotsSuffice ==
     /\ Len(SelectSeq(rt_pending, LAMBDA e : e \in {"short", "long"})) <= 1
 
 
-\* One part per execution. Delivery assumes a live receiver, capture assumes the OS call returns.
 AwaitingService ==
     CASE part = "retry" -> HasEnd(rt_queue) \/ HasEnd(rt_pending)
       [] part = "wheel" -> wh_sync_pending

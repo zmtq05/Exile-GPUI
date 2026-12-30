@@ -4,7 +4,6 @@
  * SettingsStore, restart apply, search-list saves, the close warning, quit
  * draining, and the hold that discards unsaved search edits.
  *
- * 2150aa53을 기준으로 한다.
  *   - crates/app/src/ui/character_settings.rs, settings_window/timer_list.rs (닫기 전 제출과 미등록 입력)
  *   - crates/app/src/ui/settings_window/{mod,qol,exit,map_notes}.rs (request_close, warn_before_close, has_unsaved_edits, blocks_exit, has_retained_input, discard_and_close)
  *   - crates/app/src/ui/settings_window/persistence.rs (commit, save_finished, use_file_list, withdraw_typing, commit_search, save_search_pending, apply_live, begin_quit)
@@ -71,7 +70,6 @@ HoldLongEnough ==
     /\ UNCHANGED <<search_unsaved, hold_target, short_discard>>
 
 \* HoldConfirm::release는 충분히 누른 때만 Confirmed를 낸다.
-\* 손을 떼는 순간 창 활성 상태, 포인터 위치와 세대가 여전히 유효해야 한다.
 ReleaseHold(valid) ==
     /\ HoldView
     /\ hold_target # "none"
@@ -188,8 +186,7 @@ OpenSettings ==
 NoteWrite ==
     /\ Running /\ CanEdit /\ life.apply # "restarting"
     /\ life' = [life EXCEPT !.note = "pending"]
-\* 재시작 저장 중에도 입력이 새로 들어온다. finderInput은 찾기의 붙여넣기 또는 한글 조합이다.
-RejectedNoteEdit ==
+InputDuringRestartSave ==
     /\ Running /\ CanEdit /\ life.apply = "saving" /\ life.restart
     /\ life.edit = "clean"
     /\ \E edit \in {"listDraft", "quickNote", "finderInput"}: life' = [life EXCEPT !.edit = edit]
@@ -240,7 +237,6 @@ CommitSetting ==
                      !.apply = IF life.apply = "saving" \/ kind = "now" THEN "saving" ELSE "typing",
                      !.restart = FALSE]
 
-\* 편집기의 rebase는 저장소의 예약을 바꾸지 않는다. 두 키의 값은 리플레이에서 확인한다.
 RebaseDraft ==
     /\ Running /\ CanEdit /\ life.apply = "typing" /\ life.unsaved
     /\ UNCHANGED life
@@ -293,7 +289,7 @@ ApplySaved ==
                          !.armed = life.armed /\ result = "idle",
                          !.restartDuringQuit = life.restartDuringQuit \/
                             (result = "restarting" /\ life.phase # "running")]
-       ELSE \* 새 편집이 실제 파일과 같아도 Arc가 바뀌었으면 한 번 더 처리한다.
+       ELSE
             \E same \in (IF life.restart \/ life.restartOwed THEN {FALSE} ELSE BOOLEAN):
                 life' = [life EXCEPT !.next = "none", !.runningSynced = TRUE, !.signal = "Applied",
                              !.unsaved = life.unsaved /\ ~same,
@@ -676,8 +672,6 @@ EditorGuards ==
       /\ \A dup, room \in BOOLEAN: CanAddNote(dup, room) = (room /\ ~dup)
       /\ \A on, text \in BOOLEAN: QuickDraft(on, text) = (on /\ text)
 
-\* A bounded MapTracker, separate from the window lifecycle. The fixture
-\* inserts up to MAX_MAP_NOTES and tests one conditional bulk deletion.
 NoteStep(accepted, count) ==
     /\ life.notes.active /\ UNCHANGED holdVars
     /\ life' = [life EXCEPT !.notes.ok = accepted,
@@ -709,7 +703,6 @@ NoteRevisionSafety ==
                 /\ life'.notes.ok = (life.notes.count # 0 /\ fresh /\ same)
                 /\ life'.notes.ok => life'.notes.count = 0]_vars
 
-\* 검색 쓰기 도중 두 번째 요청이 들어온 경우. 모드와 편집의 출처를 따로 추적한다.
 BatchInit(mode, pending) ==
     [LifecycleInit EXCEPT !.phase = "off",
       !.detail = [kind |-> "batch", stage |-> "writing", submitted |-> mode,
@@ -740,7 +733,6 @@ SearchLineage ==
                                                  THEN "IfUnchangedNone" ELSE b.submitted)
              [] OTHER -> b.basis = b.submitted
 
-\* 같은 글의 메모를 지웠다가 복원하거나 남은 판 수를 바꾼다. 0은 빈 목록이다.
 MemoInit ==
     [LifecycleInit EXCEPT !.phase = "off",
       !.detail = [kind |-> "memo", value |-> 0, rev |-> 0, ok |-> FALSE]]
@@ -777,8 +769,6 @@ MemoSafety ==
                     after.ok = (rev = before.rev /\ expected = before.value /\ before.value # 0)
     ]_vars
 
-\* Draft::save visits two changed lists in SettingKey::ALL order. Values
-\* 0/1 are the initial/editor versions, 2/3 are independent file edits.
 ListKeys == 1..2
 PairDraft ==
     [LifecycleInit EXCEPT !.phase = "off",
@@ -810,8 +800,6 @@ SettleLists ==
              !.status = IF nothing THEN "conflict" ELSE IF ld.first = 0 THEN "saved" ELSE "partial",
              !.savedMs = ld.ms, !.file = apply(@), !.seen = apply(@)])
 
-\* An explicit choice discards one key and rebases the others. A changed
-\* file or a dismissed choice retains all uncommitted edits.
 ChooseList(mode) ==
     /\ ld.kind = "lists" /\ ld.stage = "choice"
     /\ mode \in {"take", "changed", "cancel"}
@@ -867,7 +855,6 @@ ApplySavedSettings ==
     /\ ApplyPending /\ UNCHANGED holdVars
     /\ life' = [life EXCEPT !.signal = "none"]
 
-\* save_finished가 실행값을 확정하고, 수신자는 그 시점의 store.running()만 읽는다.
 SavedBeforeDelivery ==
     [][ life.apply = "saving" /\ life'.apply # "restarting" /\ (ApplySaved \/ ApplySavedExceptList) =>
           /\ life'.runningSynced
@@ -902,7 +889,7 @@ StoreNext ==
     \/ EditSettings
     \/ ResolveEdit
     \/ EditFailedRestartValue
-    \/ NoteWrite \/ RejectedNoteEdit \/ NoteDone
+    \/ NoteWrite \/ InputDuringRestartSave \/ NoteDone
     \/ LoadFileError
     \/ CommitSetting
     \/ RebaseDraft
@@ -991,7 +978,6 @@ ListSaveReturns ==
 
 Spec == Init /\ [][Next]_vars
 
-\* 종료가 시작된 뒤에는 작업별 후속 쓰기 하나만 남고 실패를 다시 제출하지 않는다.
 DrainEnds == (life.phase = "draining") ~> (life.phase = "done")
 DrainProgress == WF_vars(life.phase = "draining" /\ Next) => DrainEnds
 FlowDrainProgress == WF_vars(life.phase = "draining" /\ FlowNext) => DrainEnds

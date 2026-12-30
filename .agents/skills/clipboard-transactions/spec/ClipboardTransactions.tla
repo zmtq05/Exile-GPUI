@@ -6,8 +6,6 @@
 (* One request per behaviour. scen picks which code path runs:             *)
 (*   "paste" : paste.rs perform()      (search / purchase paste)           *)
 (*   "copy"  : paste.rs perform_copy() (Ctrl+C to the game, poll, restore) *)
-(*   "chat"  : perform_chat() after publish, through queue cancellation    *)
-(*   "rune"  : long-lived left Ctrl, including release retry              *)
 (*   "text"  : delayed cut and queued paste / Enter                      *)
 (*   "field", "pob": public writes with independent sequence histories   *)
 (* Game scenarios see the successful public publish at the lock boundary; *)
@@ -24,7 +22,7 @@
 EXTENDS Naturals, FiniteSets, Sequences
 
 CONSTANTS
-    Scenarios,               \* subset of {"paste", "copy", "text", "field", "pob", "rune", "chat"} explored from Init
+    Scenarios,
     ExtWrites,               \* budget of writes by other processes
     PobWrites,               \* budget of public PoB writes during a game request
     QueuedWrites,            \* budget of PasteWorker::write requests queued behind this one
@@ -33,7 +31,7 @@ CONSTANTS
     ForeignOwnerlessItems    \* TRUE: another process may write PoE item text with no owner window
 
 VARIABLES
-    chat,        \* chat_steps and perform_chat after publish
+    chat,
     scen,        \* one of Scenarios
     phase,       \* worker phase of the one request
     clip,        \* who wrote the current clipboard content
@@ -356,8 +354,6 @@ SendDone ==
 Release ==
     /\ Game /\ phase = "releasing"
     /\ \/ /\ held' = {}
-          \* A release retry can itself report a blocked input. A recovered
-          \* final key-up still counts as a successful send.
           /\ sendRun' \in IF finalRelease THEN {"Done"}
                          ELSE IF sendFail = "blocked" THEN {"Blocked"}
                          ELSE IF held = {} THEN {"Stopped"} ELSE {"Stopped", "Blocked"}
@@ -464,7 +460,6 @@ CopyRead ==
     /\ scen = "copy" /\ phase = "reading"
     /\ \/ /\ seq = observed /\ CopyAccepts
           \* A delayed rendering can advance the sequence under the same lock.
-          \* Only a pending independent write can observe the difference.
           /\ seq' \in (IF wPhase \in {"clicked", "queued"} /\ wSeq = observed
                       THEN {seq, seq + 1} ELSE {seq})
           /\ pubSeq' = seq' /\ phase' = "restoring" /\ UNCHANGED <<outcome, observed>>
@@ -710,8 +705,6 @@ Done ==
     /\ UNCHANGED vars
 
 -----------------------------------------------------------------------------
-(* perform_chat after a successful private publish. A second chat, a search
- * and (in the full config) a Write already wait behind this request. *)
 ChatGames == {"nextChat", "search"}
 ChatQueue == ChatGames \cup (IF QueuedWrites > 0 THEN {"write"} ELSE {})
 ChatKeys == <<"Enter", "Enter", "wait", "Ctrl", "A", "A", "V", "V", "Ctrl", "Enter", "Enter">>
@@ -730,7 +723,6 @@ ChatExternal ==
     /\ UNCHANGED <<phase, fg, cancel, outcome, chat, sendVars, txVars,
                    ourWrite, ourSeq, pobLeft, clobbered>>
 
-\* View changes cancel queued searches but leave chat and writes alone.
 ChatViewChanged ==
     /\ phase \notin {"idle", "done"} /\ ~chat.viewChanged
     /\ chat' = [chat EXCEPT !.viewChanged = TRUE, !.cancelled = @ \cup {"search"}]
@@ -748,8 +740,6 @@ ChatFocusLost ==
                                        !.late = IF @ = "active" THEN "cancelled" ELSE @]
     /\ UNCHANGED <<phase, outcome, sendVars, clipVars, txVars>>
 
-\* The wait can be cancelled. Only downs check the current sequence and
-\* modifiers. One Key is held at a time besides Ctrl (Enter, A or V).
 ChatStep ==
     /\ phase = "sending" /\ chat.step <= Len(ChatKeys)
     /\ LET i == chat.step
@@ -772,8 +762,6 @@ ChatStep ==
     /\ ctrlCount' = IF "Ctrl" \in held' THEN 1 ELSE 0
     /\ UNCHANGED <<pc, sendFail, finalRelease, fg, outcome, clipVars, txVars>>
 
-\* A failed final Enter-up recovers to Done when release_held succeeds.
-\* Cancellation before that same up is Stopped, even after cleanup.
 ChatRelease ==
     /\ phase = "releasing"
     /\ \/ /\ held' = {}
@@ -792,8 +780,6 @@ ChatSettle ==
     /\ chat' = [chat EXCEPT !.waited = TRUE]
     /\ UNCHANGED <<fg, cancel, outcome, sendVars, clipVars, txVars>>
 
-\* retry_restore retries Open three times. A later foreign write may
-\* invalidate the guard on any attempt. Partial publication is terminal.
 ChatRestore ==
     /\ phase = "restoring"
     /\ \E result \in IF PasteRestoreGuard THEN {"busy", "restored", "partial"} ELSE {"busy", "skip"}:
@@ -809,8 +795,6 @@ ChatRestore ==
            ELSE UNCHANGED clipVars
     /\ UNCHANGED <<fg, cancel, outcome, sendVars, txVars>>
 
-\* State::cancel scans only the jobs already in the deque. A later
-\* submission under the same lock gets its own cancellation token.
 ChatAbort ==
     /\ phase = "chatAbort" /\ phase' = "chatReport" /\ cancel' = TRUE
     /\ chat' = [chat EXCEPT !.cancelled = ChatQueue \ {"write"}]
@@ -1029,8 +1013,6 @@ SubmitBeforeRead ==
         /\ TiApply /\ ClipboardEditIsCurrent /\ tiResult = "insert"
             /\ tiQueue = <<"newline", "newline", "read">> => tiRev' = tiRev + 3 ]_vars
 
-\* With finitely many interfering writes, non-stuttering worker progress
-\* drains queued work. Holding rune Ctrl does not require a user release.
 Settled == (phase = "done" /\ ~GameLive) \/ (scen = "text" /\ tiJob \in {"applied", "dropped"})
 PendingWork == Game \/ scen = "chat" \/ Public \/ (scen = "text" /\ tiJob # "none")
                \/ (scen = "rune" /\ phase = "retry")

@@ -1,11 +1,8 @@
 ---- MODULE MapLogTrace ----
 EXTENDS LogCampaignMap, MapLogWindows, TLC
 
-\* The file provides observations only. The first two entries of each trial
-\* are hypothetical local notice origins. The third is a click AFTER event n.
 VARIABLES windowNo, trial, pos, clicked, prior, emptyMap
 allVars == <<vars, windowNo, trial, pos, clicked, prior, emptyMap>>
-\* Reuse the original initial record, overriding only the window boundary.
 Base == INSTANCE LogCampaignMap WITH map <- emptyMap
 W == Windows[windowNo]
 Rows == W.events
@@ -22,9 +19,9 @@ Trials ==
 
 PairKey == IF W.kind = "unseeded" THEN "U" ELSE "A"
 
-\* Keep local run numbers 1..3 for the original diagnostics. An older
-\* owner is tagged with its negative report number so it cannot alias A.
-Owner(r) == IF r = First.run THEN 1 ELSE -r
+WindowOwner(reportRun) == IF reportRun = First.run THEN 1 ELSE -reportRun
+ReportOwner(windowRun) == IF windowRun <= 0 THEN -windowRun ELSE First.run - 1 + windowRun
+
 BoundaryMap ==
     LET retained == ~First.fresh
         inside == retained \/ prior # 0
@@ -32,7 +29,7 @@ BoundaryMap ==
         !.run = IF retained THEN 1 ELSE 0,
         !.key = IF retained THEN PairKey ELSE IF inside THEN "previous" ELSE "",
         !.location = IF inside THEN "map" ELSE "outside",
-        !.running = inside, !.primed = inside, !.awaiting = Owner(prior)]
+        !.running = inside, !.primed = inside, !.awaiting = WindowOwner(prior)]
 
 TraceInit ==
     /\ Base!Init
@@ -42,12 +39,9 @@ TraceInit ==
     /\ map = BoundaryMap
     /\ pos = 0 /\ clicked = FALSE
 
-\* Between the arming row and the boundary every v1 row must be a new run.
-\* Check the run independently from its distance, then check both sides of
-\* the first Generate, before any hypothetical click.
 LatchRestored ==
     LET previousRun == IF First.fresh THEN First.run - 1 ELSE First.run
-        restored == IF map.awaiting <= 0 THEN -map.awaiting ELSE First.run - 1 + map.awaiting
+        restored == ReportOwner(map.awaiting)
         after == IF ~First.fresh THEN 0 ELSE IF prior = 0 THEN First.run ELSE prior
     IN /\ IF W.armedAt = 0 THEN W.awaitingRun = 0
           ELSE /\ W.armedAt < First.n /\ W.awaitingRun > 0
@@ -77,9 +71,6 @@ WindowShape ==
           /\ (First.seed = 0 <=> W.kind = "unseeded")
           /\ \A i \in 2..(Len(Rows)-1) : Rows[i].kind # "map"
 
-\* A changed display requires an accepted, nonblank label. A known different
-\* pack label must change on acceptance. With no pack, an opaque area ID can
-\* already equal the notice. The report also trims pack labels, unlike Rust.
 DisplayChange(e, accepted, expected) ==
     /\ e.renamed => accepted /\ e.label # 0
     /\ (accepted /\ e.label # 0 /\ expected # 0 /\ e.label # expected) => e.renamed
@@ -91,8 +82,6 @@ Notice(e) ==
         ELSE /\ EnterName(IF map.run = 2 THEN trial[1] ELSE trial[2])
              /\ DisplayChange(e, map'.nameFrom # map.nameFrom, Rows[pos].expected)
     ELSE
-        \* Identity lanes have no EnterName. Only the immediate successor
-        \* can use a live latch belonging to the retained generation.
         /\ Done
         /\ ~clicked => DisplayChange(e, pos = 1 /\ map.awaiting = map.run, First.expected)
 
@@ -107,8 +96,6 @@ ObservedStep(e) ==
           [] e.kind = "entered" -> Notice(e)
           [] e.kind = "side" -> ~NamesWindow /\ Done
           [] OTHER -> FALSE
-    \* After an intervention the unmodified Rust stream is checked only on
-    \* the no-click path. The separate Rust probe constrains its own branch.
     /\ IF ~clicked THEN
            /\ Active(map') = e.run
            /\ e.fresh = (map'.run # map.run)
@@ -117,8 +104,6 @@ ObservedStep(e) ==
 ClickDue == ~clicked /\ trial[3] # 0 /\ pos > 0 /\ Rows[pos].n = trial[3]
 Complete == pos = Len(Rows) /\ ~ClickDue
 
-\* Progress alone cannot certify an assumption: the model must consume each
-\* chosen origin, and the simulated click cannot slide past its boundary.
 AssumptionsApplied ==
     /\ (NamesWindow =>
          map.nameNotices =
@@ -129,8 +114,6 @@ AssumptionsApplied ==
     /\ (trial[3] # 0 /\ pos > 0 /\ Rows[pos].n > trial[3] => clicked)
     /\ (Complete => (clicked <=> trial[3] # 0))
 
-\* Report the actual three diagnostic predicates, not a classification
-\* computed from the input rule name. The driver requires every terminal.
 DiagnosticMask ==
     (IF NameOriginAfterTown THEN 0 ELSE 1)
     + (IF NameOriginAfterThirdGeneration THEN 0 ELSE 2)

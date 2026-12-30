@@ -87,7 +87,6 @@ Show ==
 
 \* A에서 B로 이동한 뒤 실측한 위치만 기억한다. A 또는 B를 다시 요청할 수 있다.
 CanMove == profile \in MoveProfiles /\ profile # "Fixed" /\ s.phase = "showReturned" /\ s.visible
-\* A retained hidden window may get one more eligible tick. It must measure again.
 NextTick ==
     /\ UNCHANGED profile
     /\ profile \in MoveProfiles /\ s.phase \in {"skipped", "showReturned"}
@@ -153,7 +152,6 @@ TakeBatch ==
     /\ s.scheduled
     /\ s' = [s EXCEPT !.phase = "taken", !.batch = s.queue,
             !.queue = 0, !.scheduled = FALSE]
-\* request_place during the first drain targets the fresh TLS queue.
 QueueDuringFlush ==
     /\ UNCHANGED profile
     /\ profile = "Deferred" /\ s.phase = "taken" /\ s.batch = 1 /\ s.queue = 0
@@ -164,7 +162,6 @@ ApplyBatch ==
     /\ s' = [s EXCEPT !.phase = IF s.queue = 0 THEN "applied" ELSE "ready",
                       !.moved = s.batch]
 
-\* A second sync may request the same key, the last success or a new game.
 SetTooltip ==
     /\ UNCHANGED profile
     /\ profile = "Tooltip"
@@ -197,8 +194,6 @@ Done ==
        \/ /\ profile = "Deferred" /\ s.phase \in {"closed", "reused"} /\ ~s.scheduled
     /\ UNCHANGED vars
 
-\* One queue key with two possible NoticeIds. The peer is an earlier
-\* placement in this batch. Count 5 denotes every count at or above the cap.
 ToastProfile == profile \in {"ToastTimed", "ToastPrompt"}
 Timed == profile = "ToastTimed"
 toast == s.toast
@@ -218,8 +213,6 @@ ToastChoose ==
         IN s' = [s EXCEPT !.phase = "toastClicked", !.asked = <<id, listed>>,
                  !.toast.active = @ /\ ~take]
 
-\* Split sync at the Instant::now sample. No dispatch between the
-\* sample and expiry, including when the deadline is exactly now.
 ToastSample ==
     /\ s.phase = "ready"
     /\ \E time \in IF toast.active /\ toast.arms = 1 THEN {"before", "at", "after"} ELSE {"none"},
@@ -245,8 +238,6 @@ ToastLayout ==
                                     [] place = "omitted" -> "toastReturn"
                                     [] OTHER -> "toastPlace",
                  !.toast.peer = place # "lost", !.toast.visible = @ /\ place # "omitted"]
-\* A visible window remains Shown even when remeasurement fails. A hidden
-\* one needs a measured match, foreground and a successful native call.
 ToastPlace ==
     /\ s.phase = "toastPlace"
     /\ \E visible \in IF toast.visible THEN {TRUE} ELSE BOOLEAN:
@@ -345,7 +336,6 @@ TooltipRetryPolicy ==
         /\ (s'.called <=> (s'.asked # s.tooltip /\ (s.phase # "backoff" \/ s'.asked # s.failed)))
         /\ s'.tooltip = (IF s'.succeeded THEN s'.asked ELSE s.tooltip)
         /\ s'.failed = (IF s'.succeeded \/ s'.asked = s.tooltip THEN <<>> ELSE s'.asked)]_vars
-\* Fair dispatch, with at most one competing request during flush.
 PlacementProgress ==
     WF_vars(Next) =>
         /\ (s.phase = "firstMiss" ~> s.phase = "measured")
@@ -407,8 +397,6 @@ ToastExpires ==
     WF_vars(ToastBusy /\ Next) =>
         ((ToastProfile /\ s.phase = "toastSync" /\ s.asked[1] \in {"at", "after"})
             ~> (s.phase = "ready" /\ ~toast.active /\ toast.window = 0))
-\* No assumption that focus returns or wall time advances. Repeated
-\* chargeable attempts must settle even if native operations always fail.
 ToastResolves ==
     (WF_vars(ToastBusy /\ Next) /\ []<>(s.phase \in {"toastFailed", "toastShown"})) =>
         ((Timed /\ toast.active /\ toast.arms = 0) ~> (~toast.active \/ toast.arms = 1))

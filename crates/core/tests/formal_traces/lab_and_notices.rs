@@ -49,7 +49,6 @@ fn rooms(name: &'static str, entered: bool, gap: bool) -> Trace {
         tracker.on_entered(&compass, NAME);
         trace.step("EnterRoom", "", view(&tracker));
     }
-    // A later name without another generation cannot consume a new latch.
     tracker.on_entered(&compass, "late");
     trace.step("IgnoreName", "", view(&tracker));
     if gap {

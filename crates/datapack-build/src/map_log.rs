@@ -36,8 +36,6 @@ pub(super) struct AnalyzeMapLog {
     finish_after: Option<usize>,
 }
 
-// Only the following closed types cross the output boundary. Never serialize a
-// LogEvent, a tracker snapshot, a path, or the tables used to assign IDs.
 #[derive(Serialize)]
 struct Report {
     version: u8,
@@ -208,8 +206,6 @@ impl AnalyzeMapLog {
                 | LogEvent::GraftbloodWarning => return,
             };
             let n = events.len() + 1;
-            // The manual command is absent from the log. Keep the observed
-            // run and name changes independent of the hypothetical replay.
             if let Some(other) = &mut replay {
                 apply(other);
                 other.take_run_changes();
@@ -261,7 +257,6 @@ impl AnalyzeMapLog {
             .metadata()
             .map_err(|_| anyhow!("입력 로그의 크기를 읽을 수 없습니다"))?;
         ensure!(metadata.is_file(), "입력에는 일반 파일을 지정하세요");
-        // Stop at the initial EOF even if the client keeps appending.
         let mut remaining = metadata.len();
         let mut buffer = vec![0; MAX_PARTIAL];
         let mut tail = TailState::at_end(

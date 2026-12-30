@@ -20,7 +20,6 @@ pub(super) fn checked(bytes: &[u8]) -> impl Iterator<Item = LogEvent> {
             "cut at byte {cut}"
         );
     }
-    // Pull the next line only when its turn arrives, including after a UI click.
     read(bytes.split_inclusive(|&byte| byte == b'\n'))
 }
 

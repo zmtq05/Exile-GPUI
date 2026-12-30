@@ -1,7 +1,6 @@
 ---- MODULE StartupDatapackTrace ----
 EXTENDS StartupDatapack, RustEvents
 
-\* Only the cold-start path is used. Read initial disk observations at lock acquisition.
 Environment(e) ==
     CASE phase = "init" -> StartCold
       [] phase = "check_app" -> SkipApp
@@ -10,7 +9,7 @@ Environment(e) ==
       [] phase = "check_ensure" /\ e.op = "Restore" -> EnsureKeepExistingNoDownload
       [] phase = "check_ensure" -> BackupUnavailable
       [] phase = "check_manifest" /\ e.op # "BeginApp" -> EnsureStartDownload
-      [] phase = "pack_failed" -> RetryPack /\ phase' = "check_staged"  \* fixture keeps Game::Poe1
+      [] phase = "pack_failed" -> RetryPack /\ phase' = "check_staged"
       [] worker = "downloading" -> DownloadSucceeds
       [] worker = "staging" /\ e.op = "Install" /\ ~cancel -> BeginCommit
       [] worker = "swapping" -> ParkDamagedBackup \/ DisplaceLiveOk

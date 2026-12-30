@@ -10,8 +10,6 @@ TraceInit ==
                  [] RustEvent.op = "HoldDown" -> "hold"
                  [] OTHER -> "retry"
 
-\* Before a new press, a one-slot channel can drain and retry retained
-\* endings. Contention, command posting and mode changes are not core calls.
 Environment(e) ==
     CASE e.op = "PublishScene" ->
             BeginSceneWrite \/ (WriteScene /\ sc_shown' = Scene(e.arg[1], e.arg[2]))
@@ -38,8 +36,6 @@ Deadline(e) ==
        ELSE IF e.arg - pressedAt < 100 THEN RtIgnored("early") /\ e.after = Machine("none")
        ELSE RtDeadline /\ e.after = Machine("long")
 
-\* The raw machine returns no second phase after Long. Dispatcher retains
-\* a trailing Release for that press, including Long first detected on Up.
 Up(e) ==
     /\ UNCHANGED pressedAt
     /\ IF rt_key = "up" THEN RtIgnored("stray") /\ e.after = Machine("none")
@@ -63,8 +59,6 @@ Hold(e) ==
        /\ e.after = <<detail'.phase, IF detail'.state = "waiting" THEN pressedAt' + 100 ELSE -1,
                       detail'.state = "open">>
 
-\* The core calls do not inspect Win32 queue capacity. The scenario
-\* chooses when the consumer runs and when another event occupies a slot.
 PicturesStep(e) ==
     LET i == e.arg[1]
         at == e.arg[2]

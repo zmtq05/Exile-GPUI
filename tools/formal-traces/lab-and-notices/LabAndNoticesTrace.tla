@@ -9,8 +9,6 @@ TraceInit ==
           [] RustEvent.op = "InspectBroken" -> b.phase = "start"
           [] OTHER -> copy.guide
 
-\* Tracker::start may replay a prior area and name. A reset call also
-\* combines the digest check, backup and metadata update under one lock.
 Environment(e) ==
     CASE e.op = "RebuildTracker" -> e.arg /\ (GenerateRoom \/ EnterRoom)
       [] e.op = "ResetCopy" ->

@@ -32,8 +32,6 @@ EmptyPopup == [id |-> 0, phase |-> "closed", native |-> FALSE, digits |-> 0,
                acquired |-> FALSE, auto |-> FALSE,
                view |-> 0, area |-> 0]
 NoInput == [id |-> 0, focus |-> 0, source |-> "none"]
-\* place_acquire drops the backing on an edit error. sync_panels then closes
-\* the published surface before taking the next coordinator event.
 FailedReceipt == popup.phase = "visible" /\ ~popup.marked
 ReadyForEvent == popup.phase \in {"closed", "hidden", "visible"} /\ ~FailedReceipt
 Ids == 1..(MaxRequests + 1)
@@ -55,7 +53,6 @@ Init ==
     /\ violations = {}
     \* offer 1: the guide already recorded this reward in SlotState.claimed_rewards.
     /\ offer \in (IF ChartSlice THEN {-2, -1} ELSE {-2, -1, 0, 1})
-    \* 1 and 2 denote the competing gems. 3 denotes a gem outside this plan.
     /\ \E owner \in IF offer = 1 THEN 1..3 ELSE {0} :
         reservation = [prior |-> owner, gem |-> 0, excluded |-> FALSE, selected |-> FALSE]
 
@@ -71,7 +68,6 @@ CancelJobs(test(_)) ==
 ClearPaste ==
     [paste EXCEPT !.pending = {}, !.wheel = EmptyWheel,
                   !.hasSkipped = FALSE, !.skipped = NoSkip, !.purchase = FALSE]
-\* A separate one-request scenario retains the ticket used by submit_omni.
 Room ==
     /\ (context.guard = "free" \/ paste.lastId = 0)
     /\ Len(jobs) < QueueDepth
@@ -279,7 +275,6 @@ ChangeArea ==
     /\ popup' = [popup EXCEPT !.backed = FALSE]
     /\ UNCHANGED <<input, violations>>
 
-\* A direct automatic search has a mode predicate, but no purchase_area.
 SearchAreaChanged ==
     /\ Pipeline /\ offer = -1 /\ Len(jobs) = 1 /\ jobs[1].epoch = 0
     /\ ReadyForEvent /\ context.changes < MaxChanges /\ context.losses = 0
@@ -287,7 +282,6 @@ SearchAreaChanged ==
     /\ jobs' = CancelJobs(LAMBDA j : j.purchase \/ context.guard # "free")
     /\ UNCHANGED <<paste, popup, input, violations>>
 
-\* mode_guard runs before sending. enter_wheel rechecks the ticket after delivery.
 RevokeTicket ==
     /\ Pipeline /\ context.guard = "live" /\ Len(jobs) = 1
     /\ context' = [context EXCEPT !.guard = "revoked"]
@@ -326,8 +320,6 @@ PlacePopup ==
                  ELSE EmptyPopup
     /\ UNCHANGED <<context, paste, jobs, input, violations>>
 
-\* AcquireWindow::place clears needs_initial_placement before try_show.
-\* A later show reuses the measurement even if the first show lost focus.
 PlaceAgain ==
     /\ Pipeline
     /\ popup.phase = "hidden" /\ popup.backed /\ context.focus /\ popup.measured
@@ -726,8 +718,6 @@ ReentryKeepsReceipt ==
         /\ ((popup.marked /\ popup.phase = "presented") =>
              /\ popup'.acquired = popup.acquired /\ popup'.checked = popup.checked)]_vars
 
-\* A panel call must return, including removal of an already-published
-\* surface after an automatic edit fails. No guarantee of a future show.
 PresentationStep ==
     SkipShow \/ ShowPopup \/ RecheckFront \/ GrantDigits \/ ConfirmPopup
     \/ (BeginHide /\ FailedReceipt) \/ FinishHide

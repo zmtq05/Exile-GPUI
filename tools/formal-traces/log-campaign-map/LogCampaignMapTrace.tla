@@ -41,7 +41,6 @@ Observe(e) ==
           /\ e.after = TimerView(campaign')
       [] e.op = "Generate" -> Generate(e.arg) /\ e.after = <<e.arg # "U", MapView(map')>>
       [] e.op = "EnterName" ->
-          \* With no pending latch Rust consumes the line without a map change.
           /\ lane = "names" /\ ~map.paused /\ e.arg \in 0..map.run
           /\ IF map.awaiting = 0 THEN Done ELSE EnterName(e.arg)
           /\ e.after = <<map'.nameFrom # map.nameFrom, MapView(map')>>
@@ -67,8 +66,6 @@ Observe(e) ==
       [] e.op = "FlushCsv" -> FlushCsv /\ e.after = map.csv
       [] OTHER -> FALSE
 
-\* These are diagnostic witnesses, outside the default safety configuration.
-\* A missing witness, or a failure in an ordered control, must also fail replay.
 ExitWitnesses == {"name_after_town", "name_after_login"}
 ThirdWitnesses == {"name_after_third_map"}
 SeedlessWitnesses == {"seedless_reentry", "malformed_seed_reentry"}
@@ -95,8 +92,6 @@ ModelStepAllowed == [][Next]_<<vars, traceName, traceIndex>>
 ObservationIsChecked == [][CheckedAdvance(Observe)]_<<traceName, traceIndex>>
 ReplayCompletes == WF_<<vars, traceName, traceIndex>>(TraceNext) => <>TraceDone
 
-\* Trace indices identify occurrences, including two identical generation lines.
-\* Choose and FlushCsv are test boundaries, FinishMap comes from the UI.
 Events == Cases[traceName]
 NextMenuIndex == traceIndex + Len(delivery.ready) + Len(delivery.menu)
 LogsFrom(start) ==
@@ -109,8 +104,6 @@ DeliveryInit ==
     /\ delivery = [unread |-> IF traceName \in DeliveryCases THEN LogsFrom(2) ELSE <<>>,
                    readerQ |-> <<>>, menu |-> <<>>, ready |-> <<>>]
 
-\* A single reader may run ahead of the pump. Only the order of successful
-\* menu submissions is fixed by the position of the click in the Rust trace.
 Enqueue ==
     \/ /\ delivery.unread # <<>> /\ Len(delivery.readerQ) < 1024
        /\ delivery' = [delivery EXCEPT !.readerQ = Append(@, Head(delivery.unread)),
@@ -123,8 +116,6 @@ Enqueue ==
                /\ delivery' = [delivery EXCEPT !.menu = Append(@, Head(delivery.readerQ)),
                                                 !.readerQ = Tail(@)]
 
-\* Inbox::wait takes one command. A retain_commands inspection visits ready
-\* first and moves the current channel snapshot to its back.
 StageCommands ==
     /\ delivery.menu # <<>>
     /\ \/ /\ delivery.ready = <<>>
@@ -160,14 +151,11 @@ DeliveryOrder ==
         /\ (delivery.readerQ \o delivery.unread) = LogsFrom(NextMenuIndex)
         /\ (traceIndex >= Len(Events) => NextMenuIndex = traceIndex)
 
-\* This subset uses a live window and a valid click after the first run is visible.
 FinishTargetsOpenRun ==
     traceName \in DeliveryCases =>
         \A i \in traceIndex..(NextMenuIndex - 1):
             Events[i].op = "FinishMap" => map.key # "" /\ map.run = Events[i].arg
 
-\* In the names lane A, B and C are fresh, distinct runs. Count only
-\* generations preceding this notice in the file, independent of the latch.
 GenerationCount(i) ==
     Len(SelectSeq(SubSeq(Events, 1, i - 1), LAMBDA e: e.op = "Generate"))
 

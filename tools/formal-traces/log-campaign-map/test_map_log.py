@@ -1,5 +1,3 @@
-"""Exercise the local CLI with synthetic bytes in a fresh directory."""
-
 import json
 import os
 from pathlib import Path
@@ -113,7 +111,6 @@ class MapLogTest(CliTestCase):
             dict(first, n=4, run=1, fresh=False),
             dict(n=5, run=1, kind="entered", name_id=1, renamed=False),
         ])
-        # Changing every private value without changing equality preserves the report.
         self.assertEqual(report, self.analyze(log(
             generate("MapB", 100), enter("다른 이름"), LOGIN,
             generate("MapB", 100), enter("다른 이름"),
@@ -209,9 +206,8 @@ class MapLogTest(CliTestCase):
         self.assertFalse(events[-1]["renamed"])
 
     def test_exact_tail_limit_then_bad_line_then_good_line(self):
-        valid = log(LOGIN)
-        # The carriage return counts against MAX_PARTIAL. LF does not.
-        full = b"x" * (65536 - len(valid) + 1) + valid
+        before_lf = log(LOGIN).removesuffix(b"\n")
+        full = before_lf.rjust(65536, b"x") + b"\n"
         report = self.analyze(full + b"x" + full + log(enter("가짜")))
         self.assertEqual([e["kind"] for e in report["events"]], ["login", "entered"])
         self.assertEqual(report["oversized_lines"], 1)

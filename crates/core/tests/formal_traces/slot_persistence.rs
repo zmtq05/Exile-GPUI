@@ -372,7 +372,6 @@ fn conditional(
         trace.step("Swap", expected, (result, image()));
     };
     if interrupted {
-        // Reproduce the on-disk cut after rename without interrupting a real process.
         fs::rename(&path, &displaced).unwrap();
         trace.step("InterruptedSwap", file, image());
     } else {

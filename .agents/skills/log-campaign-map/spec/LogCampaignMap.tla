@@ -72,15 +72,12 @@ Dispatch ==
         !.deliveredMixed = @ \/ (reader.chunk = reader.gen /\ reader.gen % 2 = 0 /\ reader.mixed)]
     /\ UNCHANGED <<lane, map, campaign, replay, departure, login>>
 
-\* One startup block with a complete patch line. Cancellation precedes the read.
 ScanStartup(cancel, eof) ==
     /\ lane = "scan" /\ reader.scan # "ready"
     /\ reader' = [reader EXCEPT !.scan =
          IF cancel THEN "cancelled" ELSE IF eof THEN "short" ELSE "ready"]
     /\ UNCHANGED <<lane, map, campaign, replay, departure, login>>
 
-\* The byte after a full partial line starts discard mode. Further bytes
-\* do not produce more warnings. A delimiter ends either kind of line.
 MaxPartial == 65536
 TailAppend(n) ==
     /\ lane = "tail"
@@ -96,8 +93,6 @@ TailNewline ==
         !.emitted = IF reader.bytes > MaxPartial THEN 0 ELSE reader.bytes]
     /\ UNCHANGED <<lane, map, campaign, replay, departure, login>>
 
-\* scan_startup reads the last full block first. A patch marker straddles
-\* the boundary. The earlier 16-byte block returns three bytes, then the rest.
 EarlierSize == 16
 StartupSize == MaxPartial + EarlierSize
 ReadSuffix ==
@@ -128,8 +123,6 @@ ResumeSuffix(change) ==
                    !.emitted = IF change = "same" /\ reader.open THEN 1 ELSE 0]
     /\ UNCHANGED <<lane, map, campaign, replay, departure, login>>
 
-\* Append "ted to test.login.invalid\r\n" and ask for the original
-\* identity again. Only rotation can cause another reset on the return.
 ContinuationSize == 27
 RevisitSource ==
     /\ lane = "blocks" /\ reader.scan = "resumed"
@@ -137,7 +130,6 @@ RevisitSource ==
                    !.bytes = IF reader.rotated THEN 0 ELSE @ + ContinuationSize]
     /\ UNCHANGED <<lane, map, campaign, replay, departure, login>>
 
-\* Only a complete scan can hand a nonzero offset and an open tail to follow-up.
 BlockHandoff ==
     lane = "blocks" =>
       /\ (reader.open <=> reader.scan \in {"suffix", "partial", "ready"})
@@ -255,7 +247,6 @@ FinishMap ==
         !.pending = FALSE, !.reminded = FALSE, !.csv = @ + 1]
     /\ UNCHANGED <<lane, reader, campaign, replay, departure, login>>
 
-\* Finish Current remembers a seeded instance. Closing the log only settles it.
 EndTracking ==
     /\ MapLane /\ map.key # "" /\ ~map.paused
     /\ map' = [map EXCEPT !.key = "", !.location = "outside", !.awaiting = 0,
@@ -263,8 +254,6 @@ EndTracking ==
         !.pending = FALSE, !.reminded = FALSE, !.csv = @ + 1]
     /\ UNCHANGED <<lane, reader, campaign, replay, departure, login>>
 
-\* Fill the real 64-entry FIFO using consecutive seeds in one area. Between
-\* finishes probe any old seed, or the first seed in a different area.
 CacheSize == 64
 CacheVisit(area, seed) ==
     /\ lane = "fifo" /\ map.key = ""
@@ -285,7 +274,6 @@ CacheFinish ==
                    !.csv = @ + 1]
     /\ UNCHANGED <<lane, reader, campaign, replay, departure, login>>
 
-\* A button from a previous generation cannot finish its replacement.
 FinishRequest(g) ==
     /\ MapLane /\ lane # "names" /\ ~map.paused
     /\ IF map.key # "" /\ g = map.run THEN FinishMap ELSE UNCHANGED vars
@@ -660,8 +648,6 @@ LogCloseKeepsCache ==
         /\ map'.completed = map.completed /\ map'.finishedSeeds = map.finishedSeeds
         /\ map'.key = "" /\ map'.awaiting = 0 /\ map'.csv = map.csv + 1]_vars
 
-\* Independently derive the suffix and admissible probes from the number of
-\* successful manual finishes. A cache hit must not promote the key.
 FinishCacheInOrder ==
     lane = "fifo" =>
         /\ map.csv \in 0..65
@@ -689,7 +675,6 @@ StaleFinishStaysPut ==
     MapLane /\ lane # "names" /\ ~map.paused =>
         \A g \in 0..3 : (map.key = "" \/ g # map.run) =>
              ENABLED (FinishRequest(g) /\ UNCHANGED map)
-\* Each sample represents one second of recent input. Saturate the observation at 3.
 MapClockFollowsPreviousFocus ==
     [][(\E fg \in BOOLEAN : SampleMap(fg)) =>
         map'.seconds = map.seconds +
@@ -709,8 +694,6 @@ PendingWork ==
       [] OTHER -> FALSE
 DrainProgress == WF_vars(Next) => (PendingWork ~> ~PendingWork)
 
-\* A returning scan could otherwise lose one of the failure or retry
-\* routes. Rotation and truncation reset the offset but differ on revisit.
 BlockAlternatives ==
     lane = "blocks" =>
         /\ (reader.scan \in {"cancelled", "short", "failed"} =>

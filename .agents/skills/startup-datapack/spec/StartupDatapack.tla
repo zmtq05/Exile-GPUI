@@ -15,7 +15,6 @@
  *   - crates/app/src/download.rs (UpdateControl, Cancelled)
  *   - crates/app/src/app_update.rs (AppSource::stage_update)
  *   - crates/core/src/app_release.rs (AppFolder, previous, recorded_hash, discard_previous, remove_dir_if_present, PartialUpdate, Swap)
- *   - crates/core/src/datapack/install.rs (extract_and_install, StagedPack::load, StagedPack::activate, discard_pack, restore_loadable_backup, replace_live, begin_or_resume_commit)
  *)
 EXTENDS Naturals
 
@@ -24,7 +23,7 @@ CONSTANT AllowLateCancel
 VARIABLES
     phase,                   \* Main thread startup phase
     restart_kind,            \* "none" | "settings" | "switch" (consumed once the pack stage starts)
-    parent_wait,             \* legacy PID, matching timestamp or reused PID, then the wait outcome
+    parent_wait,
     lock_held,               \* Single-instance mutex Local\Exile-GPUI acquired
     live,                    \* "blocked"는 경로 차단과 설정 오류·사용자 가이드로 인한 갱신 보류를 포함한다.
     prev,                    \* 백업도 live와 같은 상태를 사용한다.
@@ -37,8 +36,8 @@ VARIABLES
     committing,              \* Worker won the atomic transition into the disk swap
     had_live,                \* 교체 전 사용 중인 팩의 존재 여부
     saved_live,              \* Pre-swap content of `live` ("missing" | "valid" | "damaged")
-    had_prev,                \* 현재 팩을 옮길 때 백업 자리가 차 있는지 여부
-    displaced,               \* "none" | "in_prev" | "in_scratch" | "parked_bad"
+    had_prev,
+    displaced,
     rollback_attempted,      \* 원래 폴더로 되돌리는 이름 변경을 시도했는지 여부
     install_failed,          \* TRUE if download/stage/swap returned an error
     reported_success,        \* 설치 작업이 성공을 반환했다. 이후 팩 읽기와 UI 시작은 별개다.
@@ -258,7 +257,6 @@ SwapAppOk ==
     /\ phase' = "handed_off"
     /\ UNCHANGED AppUnchanged
 
-\* A valid marker for the same or an older version is cleaned up without a handoff.
 DiscardOldApp ==
     /\ phase = "check_app" /\ app.staged
     /\ app' = [app EXCEPT !.staged = FALSE]
@@ -291,7 +289,6 @@ SkipStaged ==
         install_failed, reported_success
        >>
 
-\* A retry screen can be closed before StagedPack::activate claims its token.
 CancelBeforeStaged ==
     /\ phase = "check_staged" /\ ~committing /\ ~cancel
     /\ cancel' = TRUE /\ phase' = "cancelled_exit"
@@ -377,7 +374,6 @@ EnsureKeepExistingNoDownload ==
         rollback_attempted, install_failed, reported_success
        >>
 
-\* user_pack checks for a loadable backup before fetching a first manifest.
 BackupUnavailable ==
     /\ phase = "check_ensure" /\ live = "missing" /\ prev \in {"missing", "damaged"}
     /\ phase' = "check_manifest"
@@ -437,8 +433,6 @@ UserCancelProgress ==
         install_failed, reported_success
        >>
 
-\* The abort signal can win after request_cancel returns false. The UI waits for
-\* the worker. Observe a close racing displacement immediately after the rename.
 CloseDuringCommit ==
     /\ phase \in {"dl_install", "app_update"} /\ committing /\ ~cancel
     /\ worker # "swapping" /\ progress \in {"open", "closed"}
@@ -548,8 +542,6 @@ BeginCommit ==
         rollback_attempted, install_failed, reported_success
        >>
 
-\* should_promote_live_to_previous: move the damaged backup to scratch
-\* before naming the only loadable copy .prev. A failed move leaves both intact.
 NeedsPromotion == live = "valid" /\ prev = "damaged"
 ParkDamagedBackup ==
     /\ phase = "dl_install" /\ worker = "swapping" /\ NeedsPromotion
@@ -846,7 +838,6 @@ StartAppUpdate ==
         reported_success
        >>
 
-\* 팩 교체를 시작한 적이 없을 때에만 같은 작업의 취소 토큰을 획득한다.
 CancelAppUpdate ==
     /\ phase = "app_update" /\ ~committing
     /\ progress = "open"
@@ -859,14 +850,11 @@ CancelAppUpdate ==
         install_failed, reported_success
        >>
 
-\* app_update::verify checks cancellation again before returning. A cancel
-\* after this point can race PartialUpdate::finish, even during marker I/O.
 AppBytesVerified ==
     /\ phase = "app_update" /\ app.partial = "writing" /\ ~cancel
     /\ app' = [app EXCEPT !.partial = "verified"]
     /\ UNCHANGED <<phase, AppUnchanged>>
 
-\* The last notice was absent after the exe and two entries were extracted.
 AppUnpackFailed ==
     /\ phase = "app_update" /\ app.partial = "writing"
     /\ app' = [app EXCEPT !.partial = "incomplete"]
@@ -925,7 +913,6 @@ RestartIntoNewApp ==
     /\ phase' \in {"handed_off", "pack_failed"}
     /\ UNCHANGED <<app, AppUnchanged>>
 
-\* A retry can select a different game before touching its pack directory.
 RestartForGame ==
     /\ phase = "game_restart" /\ progress # "close_queued"
     /\ phase' \in {"game_switched", "pack_failed"}
@@ -1226,8 +1213,6 @@ AppStageReturns ==
         /\ ((phase = "app_update") ~> (phase \in {"app_restart", "pack_failed", "cancelled_exit"}))
         /\ ((phase = "app_update" /\ cancel) ~> (phase = "cancelled_exit" /\ ~app.staged))
 
-\* The user can stay at the failure screen indefinitely. Every individual attempt
-\* returns to a choice or a terminal state if enabled internal work progresses.
 AtRest == Finished \/ phase = "pack_failed"
 AttemptProgress == WF_vars(Next) => (~AtRest ~> AtRest)
 CloseProgress ==
