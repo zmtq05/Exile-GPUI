@@ -304,3 +304,8 @@ timestamp	scenario	iterations	failing_seed	fix_summary	commit
 2026-12-30T00:41:10Z	10 알람 버튼 수정	1000	0,15	이름과 초 수로 알람 버튼을 구분했다. 두 시드 재검사와 1000회, TLC 4개, privacy·fmt·clippy·앱 전체 통과.	5f8638b54e45
 2026-12-30T00:42:26Z	11 치트시트 붙여넣기 중 탭 재정렬	20	0	첫 실패 뒤 SEED=0 ITERATIONS=1 PENDING_TRACES=1로 단독 재현했다. 02번을 보면서 04번 탭을 누른 사이 01번이 추가되면, 마우스를 뗄 때 세 번째 자리로 옮겨 온 03번이 열린다.	5f8638b54e45
 2026-12-30T00:44:39Z	11 치트시트 클릭과 이미지 해제 검증	1000		image_paste_does_not_redirect_a_held_sheet_tab_after_resorting 시드 0 단독, 0..19, 0..999 통과. 기존 선택 유지와 목록 갱신 후 정상 클릭, 전환한 뒤 이전 이미지가 아틀라스에서 빠지는지 확인했다.	5f8638b54e45
+2026-12-30T00:46:24Z	11 치트시트 탭 수정	1000	0	사용자 탭을 전체 파일 경로로 구분하고 이전 목록의 클릭 콜백을 무시한다. 1000회와 TLC 2개, privacy·fmt·clippy·앱 전체 통과.	f55b70a59e16
+2026-12-30T00:47:46Z	12 캡처 재개와 이전 보정 입력	20	0	20회 시험 중 첫 시드에서 저장 이벤트가 나왔다. SEED=0 ITERATIONS=1 PENDING_TRACES=1에서 저장과 닫기 두 버튼 모두 재현했다. Esc 후 같은 대상을 새로 캡처하면 이전 키는 무시되지만 버튼을 떼는 순간 새 화면에 save와 cancel이 전달됐다. 실제 저장 없이 이벤트를 관찰했다.	f55b70a59e16
+2026-12-30T00:49:35Z	12 보정 단축키와 버튼 검증	1000		recapturing_after_escape_drops_the_old_press_and_keyboard_adjustments 시드 0 단독, 0..19, 0..999 통과. 새 보정의 방향키로 영역이 한 칸만 이동하고, 이전 저장과 닫기는 무시되며 새로 누른 두 버튼은 정상 동작한다.	f55b70a59e16
+2026-12-30T00:52:45Z	12 커밋 전 기존 창 순서 검사 실패	1	0	TLC 7개와 privacy·fmt·clippy 통과 후 앱 전체에서 a_replaced_or_resumed_stash_stays_behind_the_sheet_opened_over_it가 처음 실제 창 순서 검사에 실패했다. 기본 시드 0과 0..19를 PENDING_TRACES=1로 단독 재실행하자 통과했다.	f55b70a59e16
+2026-12-30T00:52:45Z	기존 보관함 창 순서 병렬 조사	1000		수정 전 같은 테스트만 네 프로세스에서 동시에 시드 0..999로 실행했다. 4000회 모두 통과해 시드만으로 원인을 특정할 수 없었다.	f55b70a59e16

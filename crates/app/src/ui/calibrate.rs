@@ -299,8 +299,12 @@ impl Render for CalibrateView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
         let view = cx.weak_entity();
+        let root_id: gpui::ElementId = match &self.render_image {
+            Some(image) => ("calibrate", image.id.0).into(),
+            None => "calibrate".into(),
+        };
         let mut root = div()
-            .id("calibrate")
+            .id(root_id)
             .relative()
             .size_full()
             .overflow_hidden()
