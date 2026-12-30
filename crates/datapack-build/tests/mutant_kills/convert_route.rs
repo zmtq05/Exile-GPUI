@@ -137,6 +137,22 @@ fn a_known_offer_from_another_quest_cannot_be_attached_to_the_step() {
     assert!(result.is_err(), "{result:?}");
 }
 
+#[test]
+fn each_quest_fragment_must_resolve_even_when_the_offer_is_already_in_the_step() {
+    let pack = mini_pack();
+    let exceptions = Exceptions::default();
+    let repeated = |second| {
+        convert(
+            vec![quest("a1q1", "a1q1"), quest("a1q1", second)],
+            &pack,
+            &exceptions,
+        )
+    };
+    let (step, _) = repeated("a1q1").unwrap();
+    assert_eq!(step.reward_offers, ["a1q1".into()]);
+    assert!(repeated("missing").is_err());
+}
+
 fn routes() -> tempfile::TempDir {
     routes_with_parts(&[json!({"type": "kill", "value": "Unlisted Boss"})])
 }
@@ -166,8 +182,7 @@ fn publish(root: &Path) -> anyhow::Result<()> {
     datapack_build::convert_route::run(&root.join("build"), root, &config(), &Exceptions::default())
 }
 
-// 참조 번호가 멈춰도 변환기만 종료하고 나머지 테스트를 계속한다.
-fn publish_with_timeout(root: &Path) {
+fn converter(root: &Path) -> Command {
     let dir = root.join("tools/datapack");
     fs::create_dir_all(&dir).unwrap();
     fs::write(
@@ -177,12 +192,16 @@ fn publish_with_timeout(root: &Path) {
     .unwrap();
     fs::write(dir.join("exceptions.toml"), "").unwrap();
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_datapack-build"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_datapack-build"));
+    command
         .current_dir(root)
-        .args(["--patch", PATCH, "convert-route"])
-        .stdout(Stdio::null())
-        .spawn()
-        .unwrap();
+        .args(["--patch", PATCH, "convert-route"]);
+    command
+}
+
+// 참조 번호가 멈춰도 변환기만 종료하고 나머지 테스트를 계속한다.
+fn publish_with_timeout(root: &Path) {
+    let mut child = converter(root).stdout(Stdio::null()).spawn().unwrap();
     let timeout = Duration::from_secs(10);
     let start = Instant::now();
     loop {
@@ -200,16 +219,27 @@ fn publish_with_timeout(root: &Path) {
 }
 
 #[test]
-fn warnings_allow_publication_and_keep_the_unresolved_monster_name() {
-    let repo = routes();
-    publish(repo.path()).unwrap();
+fn conversion_counts_all_warnings_and_preserves_unresolved_monster_names() {
+    let repo = routes_with_parts(&[
+        json!({"type": "kill", "value": "Unlisted Boss"}),
+        json!({"type": "kill", "value": "Unknown Guard"}),
+    ]);
+    let result = converter(repo.path()).output().unwrap();
+    let warnings = String::from_utf8(result.stderr).unwrap();
+    let summary = String::from_utf8(result.stdout).unwrap();
+    assert!(result.status.success(), "{warnings}");
+    assert_eq!(warnings.matches("Unlisted Boss").count(), 10);
+    assert_eq!(warnings.matches("Unknown Guard").count(), 10);
+    assert!(
+        summary
+            .split(|c: char| !c.is_ascii_digit())
+            .any(|n| n == "20"),
+        "{summary}"
+    );
     let output = repo.path().join("tools/datapack/converted/act-10.toml");
     let guide = parse_file(&output, &fs::read_to_string(&output).unwrap()).unwrap();
-    assert!(
-        guide.sections[0].pages[0].steps[0]
-            .text
-            .contains("Unlisted Boss")
-    );
+    let text = &guide.sections[0].pages[0].steps[0].text;
+    assert!(text.contains("Unlisted Boss") && text.contains("Unknown Guard"));
 }
 
 #[cfg(target_os = "linux")]

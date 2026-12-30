@@ -302,7 +302,7 @@ fn render_line(
                         .map(|(id, _)| id.clone())
                         .collect()
                 };
-                let mut kept = 0;
+                let mut matched_offer = false;
                 for id in offers {
                     let Some(offer) = inputs.rewards.offers.get(&id) else {
                         warnings.push(format!(
@@ -317,13 +317,13 @@ fn render_line(
                             offer.quest
                         );
                     }
-                    kept += 1;
+                    matched_offer = true;
                     if !step.offers.contains(&id) {
                         step.offers.push(id);
                     }
                 }
                 if has_explicit
-                    && kept == 0
+                    && !matched_offer
                     && inputs.rewards.offers.values().any(|o| o.quest == quest)
                 {
                     bail!("퀘스트 {quest}에 젬 보상이 있지만 지정한 묶음은 모두 알 수 없습니다");
