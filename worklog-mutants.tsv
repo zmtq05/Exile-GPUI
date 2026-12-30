@@ -98,13 +98,13 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 2026-12-29T15:35:38Z	crates/datapack-build/src/hints.rs	41	37	0	0	0	0	7ef24420a77b
 # 기존 단위 검사에서 요청을 기다리다 시간 초과된 4개는 로컬 서버 대기를 제한한 뒤 다시 검사했다.
 # total 41 → 41, UNVIABLE 4 → 4, TIMEOUT 0 → 0
-2026-12-29T15:35:38Z	crates/datapack-build/src/layouts.rs	51	41	8	4	4	0	7ef24420a77b
-# EQUIVALENT L75 [1] 상류 접속 실패의 표시 문구만 바뀌고 공개 팩 재사용 여부는 같다.
+2026-12-30T03:33:16Z	crates/datapack-build/src/layouts.rs	46	37	8	3	3	0	10ede05bf6ad
+# EQUIVALENT L75:9 [1] R45 레이아웃 요청 실패의 안내 문구는 달라진다. 공개 팩을 쓸 수 있는지는 anyhow의 Unavailable 타입으로 판정한다.
+# DEAD_CODE L190:28 [1] R46 마지막 실패에도 대기하는 변이는 1.5초를 더 지연한다. 매번 덮어쓰던 오류 상태와 도달 불가한 빈 오류 분기를 없애고 다음 시도가 있을 때만 대기하도록 했다.
+# EQUIVALENT L286:31 [1] R47 처리한 그림 수를 출력하는 시점이 100번째에서 첫 번째로 옮겨진다. 파일 쓰기와 실제 다운로드 건수는 별도로 처리한다.
+# EQUIVALENT L343:23 [1] R48 유효한 고정 캐시에서는 목록 파일 부재와 다른 읽기 실패 모두 원래 I/O 오류를 보존한다. 기존 폴더에서 바뀌는 것은 복구 안내 문구다.
 # REAL_GAP L190:28: replace < with == in fetch_retrying,190:28: replace < with > in fetch_retrying,191 [4] 실패 직후 요청이 몰리지 않게 서버가 받은 재시도 사이의 최소 간격을 지켜야 한다.
-# EQUIVALENT L190:28: replace < with <= in fetch_retrying [1] 마지막 실패 뒤 반환만 늦어진다. 서버에 보내는 요청 횟수와 간격, 재사용하는 팩은 같다.
-# EQUIVALENT L286 [1] 진행 상황을 출력하는 시점만 달라진다. 다운로드와 파일 쓰기는 같다.
-# EQUIVALENT L343 [1] 캐시가 있을 때 목록을 읽지 못하면 같은 I/O 오류를 반환한다. 누락으로 설명하는 문구만 달라진다.
-# total 51 → 51, UNVIABLE 6 → 6, TIMEOUT 0 → 0
+# total 51 → 46, UNVIABLE 6 → 6, TIMEOUT 0 → 0
 2026-12-30T02:51:16Z	crates/datapack-build/src/assets.rs	182	154	65	7	7	0	7d3eb1b3d1fb
 # REAL_GAP L181:39 [1] R32 %를 +로 바꾸면 세로 좌표가 u32::MAX일 때 사각형 검증 전에 덧셈이 넘친다. 올바른 좌표로 고쳐 다시 빌드할 수 있어야 한다.
 # EQUIVALENT L181:39 [1] R33 %를 /로 바꾸면 시작 블록의 나머지 대신 몫으로 비용을 추정한다. 실제 자를 좌표와 첫 밉은 바뀌지 않는다.
