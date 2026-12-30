@@ -7,7 +7,7 @@ use serde_json::json;
 
 use super::{PATCH, config, required_icons, staging};
 
-fn directions(source: &RgbaImage, points: u16) -> [RgbaImage; 8] {
+fn sprite_repo(source: &RgbaImage, points: u16) -> tempfile::TempDir {
     let repo = tempfile::tempdir().unwrap();
     let build = repo.path().join("build");
     let icons = build.join("raw").join(PATCH).join("icons");
@@ -35,13 +35,36 @@ fn directions(source: &RgbaImage, points: u16) -> [RgbaImage; 8] {
         json!({"patch": PATCH, "icons": sprites}).to_string(),
     )
     .unwrap();
-    assets::run(&build, &config(), PATCH).unwrap();
+    repo
+}
+
+fn directions(source: &RgbaImage, points: u16) -> [RgbaImage; 8] {
+    let repo = sprite_repo(source, points);
+    assets::run(&repo.path().join("build"), &config(), PATCH).unwrap();
     let output = staging(repo.path()).join("icons");
     std::array::from_fn(|step| {
         image::open(output.join(format!("dir_{step}.png")))
             .unwrap()
             .into_rgba8()
     })
+}
+
+#[test]
+fn an_overflowing_vertical_crop_is_rejected_and_can_be_corrected() {
+    let pixel = Rgba([25, 42, 87, 255]);
+    let repo = sprite_repo(&RgbaImage::from_pixel(1, 1, pixel), 0);
+    let build = repo.path().join("build");
+    let path = build.join("raw").join(PATCH).join("icons/manifest.json");
+    let original = fs::read(&path).unwrap();
+    let mut invalid: serde_json::Value = serde_json::from_slice(&original).unwrap();
+    invalid["icons"][0]["y"] = json!(u32::MAX);
+    fs::write(&path, invalid.to_string()).unwrap();
+    assert!(assets::run(&build, &config(), PATCH).is_err());
+
+    fs::write(path, original).unwrap();
+    assets::run(&build, &config(), PATCH).unwrap();
+    let quest = image::open(staging(repo.path()).join("icons/quest.png")).unwrap();
+    assert_eq!(quest.into_rgba8(), RgbaImage::from_pixel(1, 1, pixel));
 }
 
 #[test]
