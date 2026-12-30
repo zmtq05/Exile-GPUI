@@ -1,16 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "778b1a12edef80df9778d5452c240c84",
+  "request_id": "35dc8b0daf8164a49b0c75488e2116a4",
   "pr_number": 443,
-  "head_sha": "93ad188f0c1929c437af20fde84968b8085beb53",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `93ad188`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 1건입니다. 현재 형식 검증 작업이 취소되어 필수 CI가 실패 상태입니다.",
-  "comments": [
-    {
-      "path": "tools/formal-traces/run.sh",
-      "line": 165,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  새 모델 대응 및 로그 분석 검증이 필수 CI에서 실행되지 않습니다**\n\nRust 실행 결과와 TLA 모델을 비교하는 검증 경로 및 익명 로그 분석·재생기의 신규 Python 회귀 테스트는 CI와 로컬 PR 검증에 연결되지 않습니다. 따라서 이후 모델과 실제 코드의 동작이 달라지거나 분석기에 회귀가 발생해도 필수 CI가 통과할 수 있습니다."
-    }
-  ]
+  "head_sha": "993962a40952d50f93b34efd422c279a15fb11c8",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `993962a`\n\n기존 지적은 남아 있습니다. 독립 리뷰어 두 명이 재검토했으며 신규 지적은 없습니다. 형식 검증 제한 시간은 늘어났지만, 최신 CI 결과는 아직 확인되지 않았습니다.",
+  "comments": []
 }
