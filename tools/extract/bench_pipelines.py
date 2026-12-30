@@ -253,8 +253,6 @@ def warm(base, jobs, inputs, direct):
 
 
 def report_replays(base):
-    # Pool the raw five-run means. Percentiles of the three summaries would
-    # give a different result from the 60-sample baseline.
     groups = {
         f"{task} {side}": []
         for task in ("validate", "refresh", "offline")

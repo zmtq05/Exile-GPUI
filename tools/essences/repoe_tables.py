@@ -1,5 +1,3 @@
-"""Read ID-keyed JSON tables shared by the RePoE extractors."""
-
 import argparse
 import json
 import os
@@ -43,7 +41,6 @@ def write_output(target, lines):
 
 
 def source_revision(data, files, *, dated=False):
-    """Do not credit an enclosing repository for an unpacked, untracked export."""
     def git(*args):
         return subprocess.run(
             ["git", "-C", str(data), *args], capture_output=True, text=True, check=True,
@@ -70,7 +67,6 @@ def invalid_number(token):
 
 
 def key_indent(data):
-    """Match the first key and the closing braces of its sibling records."""
     start = data.find(b"{") + 1
     quote = data.find(b'"', start)
     indent = data[start:quote] if 0 < start < quote else b""
@@ -82,14 +78,11 @@ def separator(data, indent):
         close = data.rfind(indent + b"},")
         if close >= 0:
             return close + len(indent) + 1
-        # Empty objects and non-object values have no indented closing brace.
         return data.rfind(b"," + indent + b'"')
-    # Compact exports have no indentation. Skip the commas between array items.
     return max(data.rfind(b'},"'), data.rfind(b'}, "')) + 1
 
 
 def batches(source, decoder):
-    """Yield complete objects from a binary file, preserving the original record order."""
     indent = None
     prefix = b""
     size = CHUNK_BYTES
@@ -99,8 +92,6 @@ def batches(source, decoder):
         if len(block) < size:
             yield decoder.decode(data.decode("utf-8-sig"))
             return
-        # The separator is only a hint. The prefix must be a complete JSON
-        # object when we replace the comma with a closing brace.
         if indent is None:
             indent = key_indent(data)
         comma = separator(data, indent)
@@ -108,14 +99,12 @@ def batches(source, decoder):
             try:
                 batch = decoder.decode((data[:comma] + b"}").decode("utf-8-sig"))
             except json.JSONDecodeError:
-                # The comma can be inside a nested object.
                 pass
             else:
                 yield batch
                 prefix = b"{" + data[comma + 1:]
                 size = CHUNK_BYTES
                 continue
-        # Read through an oversized record without rescanning its prefix every CHUNK_BYTES.
         indent = None
         prefix = data
         size *= 2
@@ -129,7 +118,6 @@ def checked_object(pairs):
 
 
 def iter_rows(path):
-    """Validate every field and ID, keeping only IDs between batches."""
     decoder = json.JSONDecoder(object_pairs_hook=checked_object, parse_constant=invalid_number)
     # A string-keyed dict uses less space than a set for these 40k IDs on CPython.
     seen = {}

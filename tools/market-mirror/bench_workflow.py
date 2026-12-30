@@ -63,7 +63,6 @@ def collect():
         raise AssertionError(f"skipped {len(pending)} requests")
 
 
-# Keep the validation command identical to .github/workflows/market-mirror.yml.
 CHECK = """import json
 import os
 from pathlib import Path

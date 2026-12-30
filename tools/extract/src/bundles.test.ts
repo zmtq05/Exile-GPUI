@@ -30,10 +30,12 @@ function words(...values: number[]) {
   return bytes;
 }
 
+const testFileKey = Buffer.from("8dcd66b69382cfe1", "hex");
+
 function fileIndex({ name = "x", size = 5, bundleId = 0, offset = 0, length = 3, dirs = 0 } = {}) {
   return Buffer.concat([
     words(1, Buffer.byteLength(name)), Buffer.from(name), words(size),
-    words(1), Buffer.from("8dcd66b69382cfe1", "hex"), words(bundleId, offset, length),
+    words(1), testFileKey, words(bundleId, offset, length),
     words(dirs),
   ]);
 }
@@ -42,7 +44,6 @@ const index = bundle(fileIndex());
 const data = bundle(Buffer.from("abc"), Buffer.from("de"));
 
 async function cache(t: TestContext, download: Buffer) {
-  // Node 22의 테스트 프로세스가 받는 출력에 모의 다운로드·재시도 로그를 섞지 않는다.
   const log = t.mock.method(console, "log", () => {});
   const warn = t.mock.method(console, "warn", () => {});
   const root = await mkdtemp(path.join(os.tmpdir(), "exile-bundles-"));
@@ -182,13 +183,13 @@ test("an index ending on a chunk boundary can be decoded", async t => {
 
 test("file lookup only matches keys at the start of a record", async t => {
   const { open, dir, fetch } = await cache(t, data);
-  // The last byte of the apparent key for 'test' is actually the first byte of bundle ID 225.
-  const bundles = Array.from({ length: 226 }, (_, i) => {
+  const bundleId = testFileKey[testFileKey.length - 1];
+  const bundles = Array.from({ length: bundleId + 1 }, (_, i) => {
     const name = Buffer.from(String(i));
     return Buffer.concat([words(name.length), name, words(5)]);
   });
   const shifted = Buffer.concat([words(bundles.length), ...bundles, words(1),
-    Buffer.from("008dcd66b69382cf", "hex"), words(225, 0, 3), words(0)]);
+    Buffer.of(0), testFileKey.subarray(0, -1), words(bundleId, 0, 3), words(0)]);
   await writeFile(path.join(dir, "_.index.bin"), bundle(shifted));
   const { readGameFile } = await open();
   assert.equal(await readGameFile("test"), null);
@@ -551,7 +552,8 @@ test("reuse writes only the supplied window, clips the result and leaves small v
 });
 
 test("partial bundle reads handle short reads, skip unrelated chunks and propagate disk errors", async t => {
-  const packed = bundle(Buffer.from("abc"), Buffer.from("def"), Buffer.from("ghi"));
+  const chunks = [Buffer.from("abc"), Buffer.from("def"), Buffer.from("ghi")];
+  const packed = bundle(...chunks);
   const { dir, extract, fetch } = await cache(t, packed);
   await writeFile(path.join(dir, "_.index.bin"), bundle(fileIndex({ size: 9, offset: 4, length: 1 })));
   await writeFile(path.join(dir, "x.bundle.bin"), packed);
@@ -568,7 +570,9 @@ test("partial bundle reads handle short reads, skip unrelated chunks and propaga
   syncBuiltinESMExports();
   try {
     assert.deepEqual(await readGameFile("test"), new TextEncoder().encode("e"));
-    assert.equal(total, 60 + 3 * 4 + 5); // fixed header, three lengths, only the middle compressed chunk
+    const headerBytes = 60 + chunks.length * 4;
+    const compressedMiddleBytes = 2 + chunks[1].length;
+    assert.equal(total, headerBytes + compressedMiddleBytes);
     fail = true;
     await assert.rejects(readGameFile("test"), /disk error/);
     assert.equal(fetch.mock.callCount(), 0);

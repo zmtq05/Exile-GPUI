@@ -144,21 +144,20 @@ export async function writeTable(
   let missing = checks;
   const keys: unknown[] = [];
   async function* json() {
+    const arrayEnd = Buffer.from("\n]");
     for (const rows of readTableBatches(game, table, bytes, source)) {
       if (missing.length) missing = missingKoreanChecks(rows, missing);
-      // Rust Pair::load와 load_words는 같은 위치의 Id와 고유 아이템의 원문을 대조한다.
       if (table.name === "Words") {
         for (const row of rows) keys.push(row.Wordlist === 6 ? row.Text : undefined);
       } else if (Object.hasOwn(rows[0], "Id")) {
         for (const row of rows) keys.push(row.Id);
       }
-      // UTF-8 변환 후 첫 묶음만 '['를 남기고 나머지는 ','로 바꾼다. 닫는 '\n]'는 마지막에 한 번만 쓴다.
       const body = Buffer.from(JSON.stringify(rows, null, 2));
       if (count) body[0] = ",".charCodeAt(0);
-      yield body.subarray(0, -2);
+      yield body.subarray(0, -arrayEnd.length);
       count += rows.length;
     }
-    yield Buffer.from(count ? "\n]" : "[]");
+    yield count ? arrayEnd : Buffer.from("[]");
   }
   await atomicWriteFile(target, json());
   return { count, missing, keys };
@@ -252,7 +251,6 @@ export async function extractTables(game: Game, staging: string, schema: SchemaF
       const file = await readGameFile(source, reuse);
       if (!file) {
         if (language === "English" || table.columns.some(c => c.localized)) throw new Error(`${source} 파일이 색인에 없다.`);
-        // 공개 전 임시 디렉터리에서 앞서 검증한 영어 표를 그대로 복사한다.
         await copyFile(path.join(staging, "English", `${name}.json`), target);
         console.log(`${language}/${name}: 번역 열이 없어 영어 파일을 쓴다.`);
         continue;
@@ -262,7 +260,6 @@ export async function extractTables(game: Game, staging: string, schema: SchemaF
         checkPair(name, english, result);
         missing = result.missing;
       } else {
-        // 영어 JSON 쓰기가 끝났다. 대조에는 행 수와 읽어 둔 키만 필요하다.
         english = result;
         reuse = file;
       }

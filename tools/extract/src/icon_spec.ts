@@ -77,6 +77,25 @@ function* requestedSprites(bytes: Uint8Array, wanted: ReadonlySet<string>) {
   if (line === 1) throw new Error("빈 스프라이트 목록");
 }
 
+async function readSpriteIndex(patch: string, spec: Icons, readGameFile: ReadGameFile) {
+  const bytes = await requireGameFile(patch, SPRITE_INDEX_PATH, readGameFile);
+  const wanted = new Set(Object.values(spec).flatMap(item => item.sprite ? [SPRITE_NAME_PREFIX + item.sprite] : []));
+  const sprites = new Map<string, SpriteImage>();
+  try {
+    for (const image of requestedSprites(bytes, wanted)) {
+      const old = sprites.get(image.name);
+      if (old && (old.spritePath !== image.spritePath || old.top !== image.top || old.left !== image.left
+        || old.width !== image.width || old.height !== image.height)) {
+        throw new Error(`스프라이트 ${image.name}의 시트나 좌표가 서로 다르다.`);
+      }
+      sprites.set(image.name, image);
+    }
+  } catch (error) {
+    throw new Error(`패치 ${patch}: ${SPRITE_INDEX_PATH}에서 스프라이트 목록을 읽을 수 없다. ${String(error)}`, { cause: error });
+  }
+  return sprites;
+}
+
 export async function collectIconAssets(patch: string, spec: Icons, readGameFile: ReadGameFile): Promise<{
   manifest: { patch: string; icons: ManifestIcon[] };
   sheets: Map<string, Uint8Array>;
@@ -108,23 +127,7 @@ export async function collectIconAssets(patch: string, spec: Icons, readGameFile
         rect = { x, y, width, height };
       }
     } else {
-      if (!sprites) {
-        const bytes = await requireGameFile(patch, SPRITE_INDEX_PATH, readGameFile);
-        try {
-          const wanted = new Set(Object.values(spec).flatMap(item => item.sprite ? [SPRITE_NAME_PREFIX + item.sprite] : []));
-          sprites = new Map();
-          for (const image of requestedSprites(bytes, wanted)) {
-            const old = sprites.get(image.name);
-            if (old && (old.spritePath !== image.spritePath || old.top !== image.top || old.left !== image.left
-              || old.width !== image.width || old.height !== image.height)) {
-              throw new Error(`스프라이트 ${image.name}의 시트나 좌표가 서로 다르다.`);
-            }
-            sprites.set(image.name, image);
-          }
-        } catch (error) {
-          throw new Error(`패치 ${patch}: ${SPRITE_INDEX_PATH}에서 스프라이트 목록을 읽을 수 없다. ${String(error)}`, { cause: error });
-        }
-      }
+      sprites ??= await readSpriteIndex(patch, spec, readGameFile);
       const image = sprites.get(SPRITE_NAME_PREFIX + icon.sprite);
       if (!image) throw new MissingGamePath(patch, `${SPRITE_INDEX_PATH}:${icon.sprite}`);
       fullPath = image.spritePath;

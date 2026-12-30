@@ -13,7 +13,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-# Both RePoE scripts run directly, including from outside the checkout.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "essences"))
 from repoe_tables import iter_rows, parse_args, source_revision, write_output
 
@@ -72,14 +71,15 @@ def is_map_mod(mod):
 def effect_lines(mod):
     if "text" not in mod:
         raise ValueError("missing text")
+    if mod["text"] is None:
+        return set()
     effects = set()
-    if mod["text"] is not None:
-        for line in clean(mod["text"]).splitlines():
-            line = line.strip()
-            if line.startswith("#"):
-                raise ValueError("mod line would be read as a comment")
-            if line and not HEADER_STATS.fullmatch(line):
-                effects.add(line)
+    for line in clean(mod["text"]).splitlines():
+        line = line.strip()
+        if line.startswith("#"):
+            raise ValueError("mod line would be read as a comment")
+        if line and not HEADER_STATS.fullmatch(line):
+            effects.add(line)
     return effects
 
 
@@ -94,7 +94,6 @@ def extract(path):
         except ValueError as error:
             raise ValueError(f"{path}: {key}: {error}") from error
         seen.update(effects)
-        # Translations may wrap text differently, but must cover the same map mods.
         selected.add((key, mod["generation_type"], bool(effects)))
     return sorted(seen), selected
 

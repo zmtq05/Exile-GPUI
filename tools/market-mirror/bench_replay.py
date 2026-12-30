@@ -95,12 +95,12 @@ def trial(module, previous, offline, replies, expected, now):
         if offline or body is None:
             raise OSError("missing reply")
         response = BytesIO(body)
+        response.status = 200
         response.headers = {"Content-Length": str(len(body))}
         return response
 
     with TemporaryDirectory() as out:
         argv = ["build_mirror.py", "--previous", str(previous), "--out-dir", out]
-        # Older revisions import urlopen at module scope.
         provider = module if hasattr(module, "urlopen") else urllib.request
         with (
             patch.object(provider, "urlopen", fetch),

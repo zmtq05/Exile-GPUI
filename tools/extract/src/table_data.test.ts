@@ -171,23 +171,25 @@ for (const game of ["poe1", "poe2"] as const) {
     const root = await fixture(t);
     const names = game === "poe1" ? TABLES : Object.keys(POE2_COLUMNS);
     const config = game === "poe1" ? POE1_COLUMNS : POE2_COLUMNS;
+    const checks = KOREAN_CHECKS[game];
+    const fields = names.map(name => config[name] ?? ["Name"]);
     const tables = names.map((name, i) => ({
       name, validFor: game === "poe1" ? 1 : 2,
-      columns: (config[name] ?? ["Name"]).map(key => ({ ...column(key, "string"), localized: i < 3 })),
+      columns: fields[i].map(key => ({ ...column(key, "string"), localized: i < checks.length })),
     }));
     const calls = new Set<string>();
     const dataDir = game === "poe1" ? "Data" : "Data/Balance";
     await assert.rejects(extractTables(game, root, { version: 7, tables: tables.slice(0, -1) },
-      async () => assert.fail("schema validation must precede reads")), new RegExp(names.at(-1)!));
+      async () => assert.fail("schema validation must precede reads")), new RegExp(names[names.length - 1]));
     await extractTables(game, root, { version: 7, tables }, async file => {
       assert.ok(file.startsWith(dataDir + "/"));
       assert.ok(!calls.has(file), file);
       calls.add(file);
       const i = tables.findIndex(t => t.name === path.basename(file, ".datc64"));
       const korean = file.includes("/Korean/");
-      if (korean && i >= 3) return null;
+      if (korean && i >= checks.length) return null;
       const english = Buffer.from("English\0\0", "utf16le");
-      const value = korean ? Buffer.from(KOREAN_CHECKS[game][i] + "\0\0", "utf16le") : Buffer.alloc(0);
+      const value = korean ? Buffer.from(checks[i] + "\0\0", "utf16le") : Buffer.alloc(0);
       const offsets = tables[i].columns.map(c => u32(korean && c.name !== "Id" ? 8 + english.length : 8, 0));
       return dat(1, Buffer.concat(offsets), Buffer.concat([english, value]));
     });
@@ -201,9 +203,14 @@ for (const game of ["poe1", "poe2"] as const) {
     for (const [i, name] of names.entries()) {
       const en = await readFile(path.join(root, "English", `${name}.json`), "utf8");
       const ko = await readFile(path.join(root, "Korean", `${name}.json`), "utf8");
-      assert.equal(JSON.parse(en)[0][tables[i].columns[0].name!], "English");
-      if (i < 3) assert.equal(JSON.parse(ko)[0][tables[i].columns.find(c => c.name !== "Id")!.name!], KOREAN_CHECKS[game][i]);
-      else assert.equal(ko, en);
+      assert.equal(JSON.parse(en)[0][fields[i][0]], "English");
+      if (i >= checks.length) {
+        assert.equal(ko, en);
+        continue;
+      }
+      const localized = fields[i].find(key => key !== "Id");
+      assert.ok(localized, name);
+      assert.equal(JSON.parse(ko)[0][localized], checks[i]);
     }
     await assert.rejects(extractTables(game, root, { version: 7, tables }, async file =>
       file.includes("/Korean/") ? null : dat(0, Buffer.alloc(0))), /Korean.*datc64/);
@@ -296,7 +303,6 @@ test("stat descriptions use bounded decoding and roll back invalid UTF-16 in the
   const root = await fixture(t);
   const chunk = 1024 * 1024;
   const text = " ".repeat(chunk / 2 - 2) + "🧪" + "한".repeat(chunk / 2 - 1) + "\r\n본문\uFEFF끝";
-  // The first chunk ends between a surrogate pair, after a BOM and leading whitespace.
   const bytes = Buffer.from("\uFEFF" + text, "utf16le");
   const decode = t.mock.method(TextDecoder.prototype, "decode");
   await extractStatDescriptions("poe1", root, async () => bytes);

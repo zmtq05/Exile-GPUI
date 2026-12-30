@@ -141,7 +141,6 @@ function readSlice(bytes: Uint8Array, size: number, offset: number, out: Uint8Ar
 }
 
 export function isGamePath(name: string): boolean {
-  // 구분자 사이에 점이 0~2개뿐인 경우는 빈 이름, "." 또는 ".."이다.
   return !/[\\:\x00-\x1f?#%]|(?:^|\/)\.{0,2}(?:\/|$)/.test(name);
 }
 
@@ -218,7 +217,6 @@ function bundleReader(input: BundleInput, name: string, hash?: Hash) {
   const frame = new Uint8Array(64 + max);
   let next = 0;
 
-  // 파일은 요청 범위 앞의 압축 길이만 더한다. 원본 해시가 필요한 색인은 순서대로 전부 읽는다.
   function decode(index: number, offset: number, out: Uint8Array) {
     if (index < next || index >= count || (hash && index !== next)) throw invalid();
     while (next < index) cursor += chunks.getInt32(4 * next++, true);
@@ -270,7 +268,6 @@ function readIndex(input: BundleInput, paths?: readonly string[]) {
     }
   }
   const lookup = parseIndex(read, size, paths);
-  // 디렉터리 목록도 해시와 압축 무결성 검사에 포함한다.
   while (next < count) advance();
   return { lookup, indexSha: hash?.digest("hex") };
 }
@@ -310,7 +307,6 @@ function parseIndex(read: (out: Uint8Array) => void, size: number, paths?: reado
   pos += 4;
   const end = pos + 20 * files + 4;
   if (files <= 0 || end > size) throw invalid();
-  // 경로를 미리 아는 표는 헤더 버퍼를 재사용한다. 시트는 나중에 경로를 알 수 있다.
   const records = paths ? new Uint8Array(header.buffer) : new Uint8Array(end - pos);
   const view = new DataView(records.buffer);
   const capacity = Math.floor((records.length - 4) / 20);
@@ -325,7 +321,6 @@ function parseIndex(read: (out: Uint8Array) => void, size: number, paths?: reado
     const stop = Math.min(files, begin + capacity);
     const length = (stop - begin) * 20;
     const needed = length + (stop === files ? 4 : 0);
-    // 헤더를 읽을 때 이미 가져온 앞부분을 옮겨서 첫 레코드를 채운다.
     const saved = begin === 0 ? Math.min(header.byteLength - pos, needed) : 0;
     if (saved) records.set(new Uint8Array(header.buffer, pos, saved));
     read(records.subarray(saved, needed));
@@ -428,7 +423,6 @@ function gameFileReader(source: Source, patch: string, lookup: Lookup): ReadGame
     const info = lookup(fullPath);
     if (!info) return null;
     try {
-      // 큰 번들의 일부만 필요할 때는 해당 청크만 읽는다. 절반 이상이면 한꺼번에 읽는다.
       if (info.length * 2 < info.bundle.size) return await loadBundle(source, info.bundle.name, input => readRange(input, info, reuse));
       const { result } = await fetchBundle(source, info.bundle.name, bundle => {
         const { size } = checkedHeader(bundle, info.bundle.name, bundle.length);
@@ -472,7 +466,6 @@ async function loadBundle<T>(source: Source, name: string, decode: (input: Bundl
   return result;
 }
 
-/** 표는 압축 원본의 해시만 남기고, 아이콘은 실행 중에 정해지는 시트 경로를 조회한다. */
 export async function openExtraction(game: Game, patch: string, paths?: readonly string[], cacheRoot = CACHE_ROOT) {
   const source = patchSource(game, patch, cacheRoot);
   const { indexSha, lookup } = await loadBundle(source, INDEX, input => readIndex(input, paths));

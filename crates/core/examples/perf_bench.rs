@@ -1,6 +1,3 @@
-//! Run with `cargo run -p exile-core --example perf_bench --release`.
-//! See `docs/perf-baseline.md` for sample boundaries and optional diagnostics.
-
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::collections::BTreeMap;
 use std::hint::black_box;
@@ -31,7 +28,6 @@ struct Counter;
 #[global_allocator]
 static ALLOCATOR: Counter = Counter;
 
-// 프로세스 전체를 세야 DataPack::load가 만든 작업 스레드의 할당도 포함된다.
 static COUNTING: AtomicBool = AtomicBool::new(false);
 static CALLS: AtomicU64 = AtomicU64::new(0);
 static BYTES: AtomicU64 = AtomicU64::new(0);
@@ -83,14 +79,13 @@ fn count<T>(work: impl FnOnce() -> T) -> (T, [u64; 3]) {
 }
 
 fn check_counter() {
-    // 일반 할당 16 B, 0 초기화 64 B, 재할당 목표 128 B를 각각 한 번 센다.
     let (_, totals) = count(|| {
         let a = black_box(vec![1u8; 16]);
         let mut b = black_box(vec![0u8; 64]);
         b.reserve_exact(64);
         (a, b)
     });
-    assert_eq!(totals, [3, 208, 1], "allocator calibration");
+    assert_eq!(totals, [3, 16 + 64 + 128, 1], "allocator calibration");
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -141,7 +136,6 @@ impl Suite {
 
         let mut samples = [[0u64; 4]; REPEATS];
         for sample in &mut samples {
-            // 계측용 원자 덧셈과 검증, 반환값 해제는 시간 표본에서 제외한다.
             let start = Instant::now();
             let result = black_box(work());
             sample[0] = start.elapsed().as_nanos() as u64;
@@ -283,7 +277,6 @@ fn rune_bench(suite: &mut Suite, pack: &DataPack) {
     let clean = "lx 상위 쥬얼러 오브";
     assert!(!index.recognizes(noisy, &rules) && index.recognizes(clean, &rules));
 
-    // 720p 컨트롤러 화면의 글자 칸 한 줄. OCR 콜백만 고정해 실제 획 비교와 가격 계산을 거친다.
     let pixels = (0..52)
         .flat_map(|y| {
             (0..200).flat_map(move |x| {
@@ -321,6 +314,10 @@ fn rune_bench(suite: &mut Suite, pack: &DataPack) {
     }
 }
 
+fn invalidate_pack_indexes(pack: &mut DataPack) {
+    black_box(std::ops::DerefMut::deref_mut(pack));
+}
+
 fn pack_bench(suite: &mut Suite, game: Game, dir: &Path) {
     let load = || DataPack::load(black_box(dir), game).expect("data pack");
     let reference = load();
@@ -352,8 +349,7 @@ fn pack_bench(suite: &mut Suite, game: Game, dir: &Path) {
         suite.measure(
             "pack_reindex",
             || {
-                // DerefMut이 기존 색인을 해제하고 첫 조회가 새 색인을 만든다.
-                black_box(&mut pack.items);
+                invalidate_pack_indexes(&mut pack);
                 pob::gems::resolve(black_box(&name), &pack).unwrap()
             },
             |id| assert_eq!(id, &gem),
@@ -448,13 +444,16 @@ fn pob_bench(suite: &mut Suite, pack: &DataPack) {
     }
 }
 
+const MOD_LINES_PER_LANGUAGE: usize = 247;
+const T17_REWARD_LINES_PER_LANGUAGE: usize = 9;
+
 fn map_clips() -> Vec<String> {
     const HEADER: &str = "아이템 종류: 지도\n아이템 희귀도: 희귀\n견본\n사구 지도\n--------\n지도 등급: 16\n아이템 수량: +72%\n--------\n아이템 레벨: 83\n--------\n";
     let (en, ko): (Vec<_>, Vec<_>) = include_str!("../tests/fixtures/poe1-map-mod-lines.txt")
         .lines()
         .filter(|line| !line.starts_with('#') && !line.is_empty())
         .partition(|line| line.is_ascii());
-    assert_eq!((en.len(), ko.len()), (247, 247));
+    assert_eq!([en.len(), ko.len()], [MOD_LINES_PER_LANGUAGE; 2]);
     ko.chunks(6)
         .chain(en.chunks(6))
         .map(|lines| (HEADER.to_owned() + &lines.join("\n")).replace('\n', "\r\n"))
@@ -486,8 +485,8 @@ fn item_bench(suite: &mut Suite, pack: &DataPack) {
         }
         counts
     };
-    // 494줄 중 T17 화폐·지도·실낱 보상은 언어별 9줄씩 명시 속성에서 빠진다.
-    let expected = (84, 494 - 2 * 9, 278, 0);
+    let explicit_lines = 2 * (MOD_LINES_PER_LANGUAGE - T17_REWARD_LINES_PER_LANGUAGE);
+    let expected = (84, explicit_lines, 278, 0);
     assert_eq!(parse(Some(&header)), expected);
     println!(
         "# item_map clips={} explicit_lines={} matches={} rules={} slot_bytes={}",

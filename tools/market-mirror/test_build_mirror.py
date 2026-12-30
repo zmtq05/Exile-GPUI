@@ -25,6 +25,18 @@ def fetch(url):
     return INDEX if url.endswith("/index-state") else BODY
 
 
+class Response(BytesIO):
+    status = 200
+
+    def __init__(self, url):
+        super().__init__(fetch(url).encode())
+        self.headers = Message()
+
+
+def open_response(request, timeout):
+    return Response(request.full_url)
+
+
 class MirrorTests(unittest.TestCase):
     def test_workflow_can_import_and_validate_without_the_http_client(self):
         with patch.dict("sys.modules", {"http.client": None, "urllib.request": None}):
@@ -278,8 +290,7 @@ class MirrorTests(unittest.TestCase):
 
         def open_url(request, timeout):
             kind = parse_qs(urlsplit(request.full_url).query).get("type", [None])[0]
-            stream = BytesIO(fetch(request.full_url).encode())
-            stream.headers = Message()
+            stream = open_response(request, timeout)
             if kind in invalid:
                 stream.read = lambda _: self.fail(f"read before checking length for {kind}")
             for field in invalid.get(kind, [" " + size + "\t", size] if kind else []):
@@ -297,9 +308,7 @@ class MirrorTests(unittest.TestCase):
     def test_cli_caps_downloads_and_rejects_partial_http_with_valid_json_prefix(self):
         bounds = []
 
-        class Response(BytesIO):
-            status = 200
-
+        class TrackedResponse(Response):
             def read(self, size=-1):
                 bounds.append(size)
                 return super().read(size)
@@ -307,7 +316,7 @@ class MirrorTests(unittest.TestCase):
         def open_url(request, timeout):
             self.assertEqual(timeout, 4.5)
             url = request.full_url
-            response = Response(fetch(url).encode())
+            response = TrackedResponse(url)
             if url.endswith("type=Oil"):
                 response.status = 206
             if url.endswith("type=Essence"):
@@ -366,7 +375,7 @@ class MirrorTests(unittest.TestCase):
         with (
             TemporaryDirectory() as temp, patch("time.time", return_value=123),
             patch("sys.argv", ["mirror", "--game", "poe2", "--previous", temp, "--out-dir", temp]),
-            patch("urllib.request.urlopen", side_effect=lambda req, timeout: BytesIO(fetch(req.full_url).encode())) as read,
+            patch("urllib.request.urlopen", side_effect=open_response) as read,
         ):
             path = Path(temp) / "poe2.json"
             main()
@@ -379,7 +388,7 @@ class MirrorTests(unittest.TestCase):
         for invalid in [b"{", b"\xff", b"[" * 2000 + b"]" * 2000]:
             with (
                 self.subTest(prefix=invalid[:8]), TemporaryDirectory() as temp,
-                patch("urllib.request.urlopen", side_effect=lambda req, timeout: BytesIO(fetch(req.full_url).encode())),
+                patch("urllib.request.urlopen", side_effect=open_response),
                 patch("sys.argv", ["mirror", "--game", "poe1", "--out-dir", temp, "--previous", temp]),
             ):
                 path = Path(temp) / "poe1.json"
@@ -388,10 +397,7 @@ class MirrorTests(unittest.TestCase):
                 self.assertEqual(json.loads(path.read_bytes())["index_state"], INDEX)
 
     def test_cli_refreshes_one_game_from_previous_files(self):
-        def offline(request, timeout):
-            return BytesIO(fetch(request.full_url).encode())
-
-        with TemporaryDirectory() as temp, patch("urllib.request.urlopen", side_effect=offline) as open_url:
+        with TemporaryDirectory() as temp, patch("urllib.request.urlopen", side_effect=open_response) as open_url:
             previous = Path(temp) / "prev"
             output = Path(temp) / "dist"
             with patch("sys.argv", ["mirror", "--out-dir", str(previous)]), patch("time.time", return_value=100):
@@ -401,7 +407,7 @@ class MirrorTests(unittest.TestCase):
             def partial(request, timeout):
                 if request.full_url.endswith("type=Oil"):
                     raise HTTPError(request.full_url, 503, "offline", {}, None)
-                return offline(request, timeout)
+                return open_response(request, timeout)
 
             open_url.side_effect = partial
             args = ["mirror", "--game", "poe1", "--previous", str(previous), "--out-dir", str(output)]

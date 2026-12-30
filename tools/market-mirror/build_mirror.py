@@ -35,7 +35,6 @@ def invalid_number(token):
     raise ValueError(f"잘못된 JSON 숫자: {token}")
 
 
-# 응답의 숫자는 정수 표기도 float로 읽는다. 이전 파일의 시각과 버전은 정수로 따로 읽는다.
 RESPONSE_DECODER = json.JSONDecoder(
     parse_int=float, parse_constant=invalid_number, object_pairs_hook=unique_fields,
 )
@@ -75,20 +74,20 @@ def check_number(value) -> None:
 def check_overview(body: str, game: str | None = None) -> None:
     data = response_object(body)
     core = data.get("core")
-    if not isinstance(core, dict) or not has_text(core.get("primary")) or not isinstance(core.get("rates", {}), dict):
+    if not isinstance(core, dict) or not has_text(core.get("primary")):
         raise ValueError("잘못된 기준 화폐")
     rates = core.get("rates", {})
+    if not isinstance(rates, dict):
+        raise ValueError("잘못된 기준 화폐")
     for unit, rate in rates.items():
         if not has_text(unit):
             raise ValueError("잘못된 환율 단위")
         check_number(rate)
-    # parse_overview는 PoE1에서 엑잘을 표시하지 않는다. 가장 작은 환율로도
-    # 오버플로하면 변환 가능한 표시 단위가 하나도 없다.
     units = ("chaos", "divine") if game == "poe1" else ("chaos", "divine", "exalted")
-    factor = 1
+    display_rate = 1
     if core["primary"] not in units:
-        factor = min((rates[u] for u in units if rates.get(u, 0) > 0), default=0)
-        if not factor:
+        display_rate = min((rates[u] for u in units if rates.get(u, 0) > 0), default=0)
+        if not display_rate:
             raise ValueError("표시할 수 있는 환율 단위가 없습니다")
     items = data.get("items", [])
     if not isinstance(items, list):
@@ -110,7 +109,7 @@ def check_overview(body: str, game: str | None = None) -> None:
             raise ValueError("잘못된 시세 식별자")
         line_ids.add(line["id"])
         check_number(line.get("primaryValue"))
-        if not math.isfinite(line["primaryValue"] * factor):
+        if not math.isfinite(line["primaryValue"] * display_rate):
             raise ValueError("환산 가능한 시세 값이 없습니다")
         sparkline = line.get("sparkline")
         if sparkline is None:
@@ -147,7 +146,6 @@ def check_entry(game: str, entry: dict) -> None:
 
 
 def check_groups(game: str, leagues: dict) -> None:
-    """배포 단계에서 갱신 없이 복사한 이전 파일도 같은 기준으로 검사한다."""
     if not isinstance(leagues, dict) or not leagues or not all(
         has_text(name) and isinstance(entries, dict) and entries for name, entries in leagues.items()
     ):
@@ -160,7 +158,6 @@ def check_groups(game: str, leagues: dict) -> None:
 
 
 def build_game(game: str, fetcher: Callable[[str], str], *, previous=None, max_leagues=4):
-    # 결과만 확인하는 워크플로에서는 HTTP 모듈을 불러오지 않는다.
     from http.client import HTTPException
 
     if game not in FETCH_TYPES or type(max_leagues) is not int or max_leagues < 1:
@@ -192,7 +189,6 @@ def build_game(game: str, fetcher: Callable[[str], str], *, previous=None, max_l
             return None
 
     leagues = {}
-    # 응답 원문만으로도 한도를 넘으면 나머지 종류를 받기 전에 멈춘다.
     raw_bytes = utf8_size(index)
     check_size(game, raw_bytes)
     for name in names[:max_leagues]:
@@ -293,10 +289,9 @@ def main():
     def fetch(url):
         request = Request(url, headers={"User-Agent": "Exile-GPUI/market-mirror"})
         with urlopen(request, timeout=args.timeout) as response:
-            status = getattr(response, "status", 200)
-            if status != 200:
-                raise ValueError(f"HTTP {status}")
-            length = content_length(getattr(response, "headers", {}))
+            if response.status != 200:
+                raise ValueError(f"HTTP {response.status}")
+            length = content_length(response.headers)
             return read_limited(response, "poe.ninja", length)
 
     args.out_dir.mkdir(parents=True, exist_ok=True)

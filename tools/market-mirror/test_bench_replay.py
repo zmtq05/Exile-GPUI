@@ -126,14 +126,16 @@ class ReplayTests(unittest.TestCase):
 
     def test_validation_measures_every_feed_and_omits_warmups(self):
         output = StringIO()
+        warmups, samples, repeats = 1, 2, 2
         with (
-            patch.multiple(replay, WARMUPS=1, SAMPLES=2, REPEATS=2),
+            patch.multiple(replay, WARMUPS=warmups, SAMPLES=samples, REPEATS=repeats),
             patch.object(mirror, "check_overview", wraps=mirror.check_overview) as validate,
             redirect_stdout(output),
         ):
             replay.benchmark(self.previous, [("current", mirror)], "validate", raw=True)
-        # workload() verifies the snapshots once before the six timed validation passes.
-        self.assertEqual(validate.call_count, 7 * (sum(map(len, mirror.FETCH_TYPES.values())) - 2))
+        feeds = sum(len(kinds) - 1 for kinds in mirror.FETCH_TYPES.values())
+        passes = 1 + (warmups + samples) * repeats
+        self.assertEqual(validate.call_count, passes * feeds)
         self.assertIn("validate current n=2x2", output.getvalue())
 
     def test_workflow_check_matches_the_deployed_script(self):

@@ -17,7 +17,6 @@ function normalize(value: unknown): unknown {
   return value;
 }
 
-/** 중간 행렬 없이 표의 열을 원본에서 읽어 바로 행 객체에 쓴다. */
 export function toRowObjects(columns: { name: string; read: (index: number) => unknown }[], count: number, start = 0): Record<string, unknown>[] {
   const rows = new Array<Record<string, unknown>>(count);
   // 큰 표에서 열을 하나씩 추가하면 V8이 각 행을 사전으로 바꾼다.

@@ -172,7 +172,6 @@ def build_lines(english, korean, mods, classes):
 
 
 def referenced_mods(path, korean):
-    # collect_families reports malformed references with their essence and item class.
     ids = {
         ref for row in korean.values()
         if isinstance(row, dict) and isinstance(row.get("mods"), dict)
