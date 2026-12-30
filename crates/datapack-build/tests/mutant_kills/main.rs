@@ -1,6 +1,7 @@
 mod anonymize;
 mod assets;
 mod check;
+mod cli;
 mod content;
 mod convert_route;
 mod exceptions;
@@ -80,4 +81,30 @@ fn required_icons() -> impl Iterator<Item = String> {
         .into_iter()
         .map(str::to_owned)
         .chain(fast_travel_icon_destinations(Game::Poe1).map(|name| format!("travel_{name}")))
+}
+
+#[cfg(target_os = "linux")]
+fn denied_when_read_only(dir: &Path, attempt: impl FnOnce() -> anyhow::Result<()>) -> bool {
+    use std::io::{Error, ErrorKind};
+    use std::os::unix::fs::PermissionsExt;
+
+    let permissions = fs::metadata(dir).unwrap().permissions();
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o555)).unwrap();
+    // root 등 디렉터리 권한을 우회하는 환경에서는 거부를 재현할 수 없다.
+    let blocked = match tempfile::NamedTempFile::new_in(dir) {
+        Ok(_) => false,
+        Err(error) if error.kind() == ErrorKind::PermissionDenied => true,
+        Err(error) => panic!("{error}"),
+    };
+    let result = blocked.then(attempt);
+    fs::set_permissions(dir, permissions).unwrap();
+    if let Some(result) = result {
+        let error = result.unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<Error>().map(Error::kind),
+            Some(ErrorKind::PermissionDenied),
+            "{error:#}"
+        );
+    }
+    blocked
 }

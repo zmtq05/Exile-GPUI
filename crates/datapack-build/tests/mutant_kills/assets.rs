@@ -143,3 +143,20 @@ fn transparent_colour_does_not_tint_a_blend_of_visible_pixels() {
     assert_eq!([red, green, blue], [255 / 3; 3]);
     assert_eq!(u16::from(alpha), 3 * 255 / 4);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_read_only_rebuild_leaves_the_previous_icons_intact() {
+    let pixel = Rgba([25, 42, 87, 255]);
+    let repo = sprite_repo(&RgbaImage::from_pixel(1, 1, pixel), 0);
+    let build = repo.path().join("build");
+    let dir = staging(repo.path());
+    let rebuild = || assets::run(&build, &config(), PATCH);
+    rebuild().unwrap();
+
+    if super::denied_when_read_only(&dir, rebuild) {
+        let quest = image::open(dir.join("icons/quest.png")).unwrap();
+        assert_eq!(quest.into_rgba8(), RgbaImage::from_pixel(1, 1, pixel));
+        rebuild().unwrap();
+    }
+}

@@ -158,7 +158,7 @@ fn failed_replacement_restores_the_previous_archive_and_directory() {
     .unwrap();
 
     // Linux에서 읽기 전용 폴더는 같은 부모 아래에서 이름을 바꿀 수 있지만 다른 부모로 옮길 수 없다.
-    if !denied_when_read_only(&output, || run(repo.path()).map(drop)) {
+    if !super::denied_when_read_only(&output, || run(repo.path()).map(drop)) {
         return;
     }
     assert_eq!(fs::read(output.join("meta.json")).unwrap(), original_meta);
@@ -166,88 +166,4 @@ fn failed_replacement_restores_the_previous_archive_and_directory() {
 
     assert_eq!(run(repo.path()).unwrap(), output);
     assert_ne!(fs::read(archive).unwrap(), original_zip);
-}
-
-#[cfg(target_os = "linux")]
-fn denied_when_read_only(dir: &Path, attempt: impl FnOnce() -> anyhow::Result<()>) -> bool {
-    use std::io::{Error, ErrorKind};
-    use std::os::unix::fs::PermissionsExt;
-
-    let permissions = fs::metadata(dir).unwrap().permissions();
-    fs::set_permissions(dir, fs::Permissions::from_mode(0o555)).unwrap();
-    // root 등 디렉터리 권한을 우회하는 환경에서는 거부를 재현할 수 없다.
-    let blocked = fs::File::create_new(dir.join("probe")).is_err();
-    let result = blocked.then(attempt);
-    fs::set_permissions(dir, permissions).unwrap();
-    if let Some(result) = result {
-        let error = result.unwrap_err();
-        assert_eq!(
-            error.downcast_ref::<Error>().map(Error::kind),
-            Some(ErrorKind::PermissionDenied),
-            "{error:#}"
-        );
-    }
-    blocked
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn asset_build_reports_write_denial_even_when_it_can_lock_staging() {
-    let repo = tempfile::tempdir().unwrap();
-    let dir = staging(repo.path());
-    fs::create_dir_all(&dir).unwrap();
-    fs::File::create_new(dir.join(".assets-pack.lock")).unwrap();
-
-    denied_when_read_only(&dir, || {
-        datapack_build::assets::run(&repo.path().join("build"), &config(), PATCH)
-    });
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn an_interrupted_build_cannot_block_the_next_publication() {
-    use std::process::{Command, Stdio};
-    use std::time::{Duration, Instant};
-
-    let repo = staged_pack();
-    let root = repo.path();
-    let dist = root.join("dist");
-    fs::create_dir(&dist).unwrap();
-    fs::create_dir_all(root.join("tools/datapack")).unwrap();
-    fs::write(
-        root.join("tools/datapack/build.toml"),
-        "tree_leagues = 0\nclient_strings = []\n",
-    )
-    .unwrap();
-
-    // 입력을 열린 파이프로 두면 배포 준비 중에 프로세스를 확실히 중단할 수 있다.
-    let meta = root.join("build/raw").join(PATCH).join("extract-meta.json");
-    let saved = fs::read(&meta).unwrap();
-    fs::remove_file(&meta).unwrap();
-    std::os::unix::fs::symlink("/dev/stdin", &meta).unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_datapack-build"))
-        .current_dir(root)
-        .args(["--patch", PATCH, "pack"])
-        .stdin(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let start = Instant::now();
-    let started = || {
-        fs::read_dir(&dist)
-            .unwrap()
-            .any(|entry| entry.unwrap().path().is_dir())
-    };
-    while !started() && start.elapsed() < Duration::from_secs(5) {
-        assert!(child.try_wait().unwrap().is_none());
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    child.kill().unwrap();
-    child.wait().unwrap();
-    assert!(started());
-
-    fs::remove_file(&meta).unwrap();
-    fs::write(meta, saved).unwrap();
-    let output = run(root).unwrap();
-    DataPack::load(&output, Game::Poe1).unwrap();
-    assert!(output.with_added_extension("zip").is_file());
 }

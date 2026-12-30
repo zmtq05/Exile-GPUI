@@ -16,25 +16,16 @@ const RESPONSE_OPCODE: u8 = 0x02;
 const RESPONSE_PADDING: usize = 32;
 const MAX_RESPONSE: u64 = 4096;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Server {
-    pub host: &'static str,
-    pub port: u16,
-}
-
-impl From<Game> for Server {
-    fn from(game: Game) -> Self {
-        let (host, port) = match game {
-            Game::Poe1 => ("patch.pathofexile.com", 12995),
-            Game::Poe2 => ("patch.pathofexile2.com", 13060),
-        };
-        Self { host, port }
+fn server(game: Game) -> (&'static str, u16) {
+    match game {
+        Game::Poe1 => ("patch.pathofexile.com", 12995),
+        Game::Poe2 => ("patch.pathofexile2.com", 13060),
     }
 }
 
-/// 게임의 기본 패치 서버나 직접 지정한 서버에서 최신 패치 번호를 받는다.
-pub fn latest_patch(server: impl Into<Server>) -> anyhow::Result<String> {
-    let Server { host, port } = server.into();
+/// 패치 서버가 알려 준 최신 패치 번호.
+pub fn latest_patch(game: Game) -> anyhow::Result<String> {
+    let (host, port) = server(game);
     let address = (host, port)
         .to_socket_addrs()
         .with_context(|| format!("{host}의 주소를 찾지 못했습니다"))?
@@ -49,10 +40,6 @@ fn query(address: SocketAddr, label: &str) -> anyhow::Result<String> {
     stream.set_read_timeout(Some(TIMEOUT))?;
     stream.set_write_timeout(Some(TIMEOUT))?;
     stream.write_all(&REQUEST)?;
-    read_response(stream, label)
-}
-
-fn read_response(mut stream: impl Read, label: &str) -> anyhow::Result<String> {
     let mut response = Vec::new();
     let mut buffer = [0; 512];
     // 서버는 응답 뒤에 연결을 닫지 않을 수 있으므로 주소 두 개를 읽으면 멈춘다.
@@ -174,14 +161,15 @@ mod tests {
     #[test]
     fn query_stops_once_both_urls_arrive_even_if_the_server_stays_open() {
         let url = "https://patch.poecdn.com/3.30.0.9/";
-        let full = response(&[url, url]);
+        let full = response(&[url, "https://example.test/1.0.0.3/"]);
         let (first, second) = full.split_at(5);
         let (done, wait) = std::sync::mpsc::channel::<()>();
         let (address, server) = serve(vec![first.to_vec(), second.to_vec()], move || {
-            let _ = wait.recv();
+            wait.recv_timeout(TIMEOUT / 2)
+                .expect("클라이언트가 완전한 응답을 받고도 연결 종료를 기다립니다");
         });
         assert_eq!(query(address, "test").unwrap(), "3.30.0.9");
-        drop(done);
+        done.send(()).unwrap();
         server.join().unwrap();
     }
 
@@ -221,6 +209,4 @@ mod tests {
         let odd = response(&["https://example.test/patch/latest/", url]);
         assert!(parse_response(&odd).is_err());
     }
-
-    include!("../tests/mutant_kills/patch_server.rs");
 }

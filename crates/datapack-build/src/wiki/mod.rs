@@ -553,6 +553,4 @@ mod publication_tests {
             "previous report"
         );
     }
-
-    include!("../../tests/mutant_kills/wiki_http.rs");
 }

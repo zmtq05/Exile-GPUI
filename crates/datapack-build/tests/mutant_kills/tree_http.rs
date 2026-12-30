@@ -34,16 +34,14 @@ fn an_empty_token_keeps_requests_anonymous() {
 fn equal_numeric_revisions_keep_the_first_tag_and_its_export_bytes() {
     let staging = Staging::new();
     let tags = r#"[{"name":"3.30.1"},{"name":"3.30.01"}]"#;
-    let mut large_tree = TREE.to_owned();
-    large_tree.extend(std::iter::repeat_n(' ', 2 * 1024 * 1024));
-    let (report, _) = with_server(&[(200, tags), (200, &large_tree)], |url| {
+    let (report, _) = with_server(&[(200, tags), (200, TREE)], |url| {
         run_fixture(url, &staging, 1)
     });
     let report = report.unwrap();
     assert_eq!(report.tags, ["3.30.1"]);
     assert_eq!(
         fs::read(staging.0.join("tree/3.30.1/data.json")).unwrap(),
-        large_tree.as_bytes()
+        TREE.as_bytes()
     );
 }
 

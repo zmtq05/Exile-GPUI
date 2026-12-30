@@ -370,7 +370,6 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::thread;
-    use std::time::Instant;
 
     use super::*;
 
@@ -382,14 +381,9 @@ mod tests {
         bytes
     }
 
-    struct Request {
-        path: String,
-        received: Instant,
-    }
-
     struct TestServer {
         base: String,
-        seen: Arc<Mutex<Vec<Request>>>,
+        seen: Arc<Mutex<Vec<String>>>,
         addr: SocketAddr,
         stop: Arc<AtomicBool>,
         worker: Option<thread::JoinHandle<()>>,
@@ -436,11 +430,7 @@ mod tests {
         }
     }
 
-    fn respond(
-        mut stream: TcpStream,
-        files: &BTreeMap<String, Vec<u8>>,
-        log: &Mutex<Vec<Request>>,
-    ) {
+    fn respond(mut stream: TcpStream, files: &BTreeMap<String, Vec<u8>>, log: &Mutex<Vec<String>>) {
         stream
             .set_read_timeout(Some(Duration::from_secs(2)))
             .unwrap();
@@ -454,10 +444,7 @@ mod tests {
             .get("initial-version")
             .filter(|_| seen.is_empty() && path == "/layouts/version.json")
             .or_else(|| files.get(path));
-        seen.push(Request {
-            path: path.to_owned(),
-            received: Instant::now(),
-        });
+        seen.push(path.to_owned());
         drop(seen);
 
         let (status, body) = match body {
@@ -526,8 +513,7 @@ mod tests {
                 .seen
                 .lock()
                 .unwrap()
-                .iter()
-                .any(|request| request.path == "/layouts/zones/1_1_2%201.jpg")
+                .contains(&"/layouts/zones/1_1_2%201.jpg".to_owned())
         );
         let (names, _) = read_cache(&cache).unwrap().unwrap();
         assert_eq!(names, NAMES);
@@ -696,13 +682,7 @@ mod tests {
             "{error:#}"
         );
         assert_eq!(
-            server
-                .seen
-                .lock()
-                .unwrap()
-                .iter()
-                .map(|request| request.path.as_str())
-                .collect::<Vec<_>>(),
+            *server.seen.lock().unwrap(),
             [
                 "/layouts/version.json",
                 "/layouts/file-list.json",
