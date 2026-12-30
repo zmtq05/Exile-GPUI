@@ -14,7 +14,7 @@ use crate::staging;
 
 const RAW_BASE: &str = "https://raw.githubusercontent.com/Lailloken/Exile-UI/refs/heads";
 const WORKERS: usize = 4;
-const ATTEMPTS: u32 = 3;
+const RETRY_DELAYS_MS: [u64; 2] = [500, 1000];
 const MAX_JSON_BYTES: u64 = 1 << 20;
 const MAX_IMAGE_BYTES: u64 = 8 << 20;
 pub(crate) const EXPLANATION: &str = "explanation.jpg";
@@ -175,8 +175,8 @@ fn fetch(agent: &ureq::Agent, url: &str, limit: u64) -> anyhow::Result<Vec<u8>> 
 }
 
 fn fetch_retrying(agent: &ureq::Agent, url: &str, limit: u64) -> anyhow::Result<Vec<u8>> {
-    let mut last = None;
-    for attempt in 1..=ATTEMPTS {
+    let mut delays = RETRY_DELAYS_MS.into_iter();
+    loop {
         match fetch(agent, url, limit) {
             Ok(bytes) => return Ok(bytes),
             // 너무 큰 응답은 접속 실패가 아니라 잘못된 자료다.
@@ -186,14 +186,13 @@ fn fetch_retrying(agent: &ureq::Agent, url: &str, limit: u64) -> anyhow::Result<
                 return Err(error.context(format!("응답이 너무 큽니다: {url}")));
             }
             Err(error) => {
-                last = Some(error);
-                if attempt < ATTEMPTS {
-                    std::thread::sleep(Duration::from_millis(500 * u64::from(attempt)));
-                }
+                let Some(delay) = delays.next() else {
+                    return Err(error).with_context(|| Unavailable(url.to_owned()));
+                };
+                std::thread::sleep(Duration::from_millis(delay));
             }
         }
     }
-    Err(last.expect("시도는 한 번 이상")).with_context(|| Unavailable(url.to_owned()))
 }
 
 #[derive(serde::Deserialize)]
