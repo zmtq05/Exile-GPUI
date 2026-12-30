@@ -1,7 +1,6 @@
 use std::fs;
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::process::Command;
 
 use datapack_build::convert_route::{LineKind, RouteJson, RouteLine, convert_act};
 use datapack_build::exceptions::Exceptions;
@@ -41,18 +40,19 @@ fn convert(
 
 #[test]
 fn three_destinations_keep_their_numbered_placeholders_and_targets() {
-    let repo = routes_with_parts(&[
-        json!({"type": "area", "areaId": "1_1_town"}),
-        json!(" / "),
-        json!({"type": "area", "areaId": "1_1_2"}),
-        json!(" / "),
-        json!({"type": "area", "areaId": "1_1_3"}),
-    ]);
-    publish_with_timeout(repo.path());
+    let (step, _) = convert(
+        vec![
+            json!({"type": "area", "areaId": "1_1_town"}),
+            json!(" / "),
+            json!({"type": "area", "areaId": "1_1_2"}),
+            json!(" / "),
+            json!({"type": "area", "areaId": "1_1_3"}),
+        ],
+        &mini_pack(),
+        &Exceptions::default(),
+    )
+    .unwrap();
 
-    let path = repo.path().join("tools/datapack/converted/act-1.toml");
-    let guide = parse_file(&path, &fs::read_to_string(&path).unwrap()).unwrap();
-    let step = &guide.sections[0].pages[0].steps[0];
     assert_eq!(step.text, "{area} / {area2} / {area3}");
     assert_eq!(step.refs["area"], "area:1_1_town");
     assert_eq!(step.refs["area2"], "area:1_1_2");
@@ -182,8 +182,13 @@ fn publish(root: &Path) -> anyhow::Result<()> {
     datapack_build::convert_route::run(&root.join("build"), root, &config(), &Exceptions::default())
 }
 
-fn converter(root: &Path) -> Command {
-    let dir = root.join("tools/datapack");
+#[test]
+fn conversion_counts_all_warnings_and_preserves_unresolved_monster_names() {
+    let repo = routes_with_parts(&[
+        json!({"type": "kill", "value": "Unlisted Boss"}),
+        json!({"type": "kill", "value": "Unknown Guard"}),
+    ]);
+    let dir = repo.path().join("tools/datapack");
     fs::create_dir_all(&dir).unwrap();
     fs::write(
         dir.join("build.toml"),
@@ -192,39 +197,11 @@ fn converter(root: &Path) -> Command {
     .unwrap();
     fs::write(dir.join("exceptions.toml"), "").unwrap();
 
-    let mut command = Command::new(env!("CARGO_BIN_EXE_datapack-build"));
-    command
-        .current_dir(root)
-        .args(["--patch", PATCH, "convert-route"]);
-    command
-}
-
-// 참조 번호가 멈춰도 변환기만 종료하고 나머지 테스트를 계속한다.
-fn publish_with_timeout(root: &Path) {
-    let mut child = converter(root).stdout(Stdio::null()).spawn().unwrap();
-    let timeout = Duration::from_secs(10);
-    let start = Instant::now();
-    loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            assert!(status.success(), "convert-route exited with {status}");
-            return;
-        }
-        if start.elapsed() >= timeout {
-            child.kill().unwrap();
-            child.wait().unwrap();
-            panic!("convert-route did not finish within {timeout:?}");
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-}
-
-#[test]
-fn conversion_counts_all_warnings_and_preserves_unresolved_monster_names() {
-    let repo = routes_with_parts(&[
-        json!({"type": "kill", "value": "Unlisted Boss"}),
-        json!({"type": "kill", "value": "Unknown Guard"}),
-    ]);
-    let result = converter(repo.path()).output().unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_datapack-build"))
+        .current_dir(repo.path())
+        .args(["--patch", PATCH, "convert-route"])
+        .output()
+        .unwrap();
     let warnings = String::from_utf8(result.stderr).unwrap();
     let summary = String::from_utf8(result.stdout).unwrap();
     assert!(result.status.success(), "{warnings}");
@@ -236,7 +213,7 @@ fn conversion_counts_all_warnings_and_preserves_unresolved_monster_names() {
             .any(|n| n == "20"),
         "{summary}"
     );
-    let output = repo.path().join("tools/datapack/converted/act-10.toml");
+    let output = dir.join("converted/act-10.toml");
     let guide = parse_file(&output, &fs::read_to_string(&output).unwrap()).unwrap();
     let text = &guide.sections[0].pages[0].steps[0].text;
     assert!(text.contains("Unlisted Boss") && text.contains("Unknown Guard"));

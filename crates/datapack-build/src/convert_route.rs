@@ -148,10 +148,11 @@ struct ConvertedStep {
 impl ConvertedStep {
     fn reference(&mut self, kind: &str, id: &str) -> String {
         let mut key = kind.to_owned();
-        let mut suffix = 2;
-        while self.refs.contains_key(&key) {
+        for suffix in 2..=self.refs.len() + 1 {
+            if !self.refs.contains_key(&key) {
+                break;
+            }
             key = format!("{kind}{suffix}");
-            suffix += 1;
         }
         self.refs
             .insert(key.clone(), normalized(&format!("{kind}:{id}")));
