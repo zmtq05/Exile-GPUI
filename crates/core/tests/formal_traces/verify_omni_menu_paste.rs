@@ -1,3 +1,5 @@
+use std::collections::VecDeque;
+
 use exile_core::{
     geometry::{PhysicalPoint, PhysicalRect},
     input::scene::{Escape as EscapePolicy, Scene, Surface, SurfaceId, SurfaceKind},
@@ -150,12 +152,227 @@ fn scene(name: &'static str, steps: &[Step]) -> Trace {
     trace
 }
 
+#[derive(Clone, Copy)]
+enum Delivery {
+    Raise(SurfaceKind, u64, bool),
+    Withdraw(SurfaceKind, u64),
+    Press(bool),
+    PidLost,
+    Receive,
+}
+
+fn stack_view(scene: &Scene) -> (bool, &'static str, u64) {
+    let menu = scene.has_item_menu();
+    let target = scene.escape(menu);
+    (
+        menu,
+        target.map_or("none", |id| role(id.kind)),
+        target.map_or(0, |id| id.opening),
+    )
+}
+
+fn delayed(name: &str, steps: &[Delivery]) -> Trace {
+    use Delivery::*;
+    let mut trace = Trace::new(name);
+    let mut shown = Vec::new();
+    let mut queued = VecDeque::new();
+    for (index, &event) in steps.iter().enumerate() {
+        match event {
+            Raise(kind, opening, armed) => {
+                shown.push(surface(kind, opening, index as u64 + 1));
+                trace.step(
+                    "DelayShow",
+                    (role(kind), opening, armed),
+                    stack_view(&Scene::new(shown.clone())),
+                );
+            }
+            Withdraw(kind, opening) => {
+                let id = SurfaceId { kind, opening };
+                assert!(Scene::new(shown.clone()).contains(id));
+                shown.retain(|s| s.id != id);
+                trace.step(
+                    "DelayWithdraw",
+                    (role(kind), opening),
+                    stack_view(&Scene::new(shown.clone())),
+                );
+            }
+            Press(admit) => {
+                assert!(queued.len() < 2);
+                let scene = Scene::new(shown.clone());
+                let id = scene.escape(scene.has_item_menu()).expect("visible target");
+                if admit {
+                    queued.push_back(id);
+                }
+                trace.step("DelayPress", admit, stack_view(&scene));
+            }
+            PidLost => trace.step("DelayPidLost", "", stack_view(&Scene::new(shown.clone()))),
+            Receive => {
+                let id = queued.pop_front().expect("admitted ESC");
+                let before = Scene::new(shown.clone());
+                let present = before.contains(id);
+                if present {
+                    shown.retain(|s| s.id != id);
+                }
+                trace.step(
+                    "DelayDeliver",
+                    (role(id.kind), id.opening),
+                    (
+                        present,
+                        stack_view(&before),
+                        stack_view(&Scene::new(shown.clone())),
+                    ),
+                );
+            }
+        }
+    }
+    assert!(queued.is_empty());
+    trace
+}
+
 #[test]
 fn verify_omni_menu_paste() {
+    use Delivery::*;
     let esc = Escape(None, false);
     export(
         "verify-omni-menu-paste",
         [
+            delayed(
+                "delay_search_behind_widget",
+                &[
+                    Raise(Search, 1, true),
+                    Press(true),
+                    Raise(MenuWidget, 1, true),
+                    Receive,
+                    Press(true),
+                    Receive,
+                ],
+            ),
+            delayed(
+                "delay_widget_behind_map",
+                &[
+                    Raise(MenuWidget, 1, true),
+                    Press(true),
+                    Raise(MapInfo, 1, false),
+                    Receive,
+                    Press(true),
+                    Receive,
+                ],
+            ),
+            delayed(
+                "delay_search_again",
+                &[
+                    Raise(Search, 1, false),
+                    Press(true),
+                    Withdraw(Search, 1),
+                    Raise(Search, 2, true),
+                    Receive,
+                    Press(true),
+                    Receive,
+                ],
+            ),
+            delayed(
+                "delay_widget_again",
+                &[
+                    Raise(MenuWidget, 1, true),
+                    Press(true),
+                    Withdraw(MenuWidget, 1),
+                    Raise(MenuWidget, 2, true),
+                    Receive,
+                    Press(true),
+                    Receive,
+                ],
+            ),
+            delayed(
+                "delay_same_number",
+                &[
+                    Raise(Search, 1, true),
+                    Press(true),
+                    Withdraw(Search, 1),
+                    Raise(MapInfo, 1, true),
+                    Receive,
+                    Press(true),
+                    Receive,
+                ],
+            ),
+            delayed(
+                "delay_cancelled",
+                &[
+                    Raise(MapInfo, 1, false),
+                    Press(true),
+                    Withdraw(MapInfo, 1),
+                    Receive,
+                    Raise(MapInfo, 2, true),
+                    Press(true),
+                    Receive,
+                ],
+            ),
+            delayed(
+                "delay_two_owners",
+                &[
+                    Raise(Search, 1, false),
+                    Press(true),
+                    Raise(MenuWidget, 1, true),
+                    Press(true),
+                    Receive,
+                    Receive,
+                    Raise(Search, 2, true),
+                    Press(true),
+                    Receive,
+                ],
+            ),
+            delayed(
+                "delay_duplicate",
+                &[
+                    Raise(MapInfo, 1, true),
+                    Press(true),
+                    Press(true),
+                    Receive,
+                    Raise(MapInfo, 2, false),
+                    Receive,
+                    Press(true),
+                    Receive,
+                ],
+            ),
+            delayed(
+                "delay_second_rejected",
+                &[
+                    Raise(MenuWidget, 1, true),
+                    Press(true),
+                    Raise(MapInfo, 1, false),
+                    Press(false),
+                    Receive,
+                    Press(true),
+                    Receive,
+                ],
+            ),
+            delayed(
+                "delay_first_stale",
+                &[
+                    Raise(Search, 1, true),
+                    Press(true),
+                    Withdraw(Search, 1),
+                    Raise(Search, 2, true),
+                    Press(true),
+                    Receive,
+                    Receive,
+                ],
+            ),
+            delayed(
+                "delay_pid_lost",
+                &[Raise(Search, 1, true), Press(true), PidLost, Receive],
+            ),
+            delayed(
+                "delay_rejected",
+                &[
+                    Raise(MenuWidget, 1, true),
+                    Raise(MapInfo, 1, false),
+                    Press(false),
+                    Press(true),
+                    Receive,
+                    Press(true),
+                    Receive,
+                ],
+            ),
             scene("item", &[Show(ItemMenu, 1), esc, esc]),
             scene(
                 "search_reopened",

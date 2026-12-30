@@ -4,6 +4,8 @@ export const state = ({m, fg, live, fault}) => {
   if (fault !== "none") return `검증 규칙 위반 (${fault})`;
   if (!fg) return "게임 비활성";
   if (!live) return "다른 창이 활성화됨";
+  if (m.delay?.enabled && !Object.values(m.delay.second).includes("none")) return "ESC 닫기 요청 두 건 대기";
+  if (m.delay?.enabled && m.delay.pending !== "none") return "ESC로 고른 창 닫기 대기";
   if (m.esc === "shown") return "빠른 메뉴 표시";
   if (m.esc === "prepared") return "빠른 메뉴 준비";
   if (m.menu === "itemWaiting") return "아이템 메뉴 준비";
@@ -22,6 +24,10 @@ export const state = ({m, fg, live, fault}) => {
 };
 
 const labels = {
+  DelayShow: "창을 게시하고 열기 번호를 갱신",
+  DelayPress: "현재 ESC 대상 선택 또는 전송 거절",
+  DelayWithdraw: "앞선 요청과 별도로 창 닫기",
+  DelayDeliver: "종류와 열기 번호가 일치하는 창만 닫기",
   PressOmni: "만능 키 누름",
   CopyItem: "아이템 복사 성공",
   CopyEmpty: "아이템을 읽지 못함",

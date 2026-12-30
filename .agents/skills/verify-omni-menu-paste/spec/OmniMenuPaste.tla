@@ -1,14 +1,22 @@
 ---------------------------- MODULE OmniMenuPaste ----------------------------
+EXTENDS Naturals
 CONSTANT FlowOnly
 VARIABLES m, fg, live, fault
 vars == <<m, fg, live, fault>>
 
-Empty == [join |-> "idle", copy |-> "none", cap |-> "none",
+DelayKinds == {"search", "map", "widget"}
+NoClose == <<"none", 0>>
+EmptyDelay == [enabled |-> FALSE, pending |-> "none", id |-> 0,
+               second |-> NoClose, draining |-> FALSE,
+               version |-> [k \in DelayKinds |-> 0]]
+Empty == [delay |-> EmptyDelay, join |-> "idle", copy |-> "none", cap |-> "none",
           hold |-> "down", calibration |-> FALSE, fullCurrent |-> FALSE,
           menu |-> "none", origin |-> "none", hook |-> "idle", entered |-> FALSE,
           esc |-> "closed", escFront |-> FALSE, searchGuard |-> FALSE,
           holdAttempt |-> FALSE, ignored |-> FALSE]
-Init == /\ m = Empty /\ fg = TRUE /\ live = TRUE /\ fault = "none"
+DelayStart == [Empty EXCEPT !.delay.enabled = TRUE]
+DelayInit == m = DelayStart /\ fg = TRUE /\ live = TRUE /\ fault = "none"
+Init == (m = Empty /\ fg = TRUE /\ live = TRUE /\ fault = "none") \/ (~FlowOnly /\ DelayInit)
 
 ClearJoin(r) == [r EXCEPT !.join = "idle", !.copy = "none", !.cap = "none",
                          !.hold = "down"]
@@ -156,9 +164,9 @@ StaleReply ==
           \/ /\ ~sameId \/ ~current \/ m.cap # "none"
              /\ CaptureResult("screen", sameId, current, TRUE, "none")
 
+HoldActive == LiveGate /\ m.join # "idle" /\ m.hold = "down" /\ ~m.calibration
 HoldResult(h, timer, contextOK, change) ==
-    /\ LiveGate /\ m.join # "idle" /\ m.hold = "down"
-    /\ ~m.calibration
+    /\ HoldActive
     /\ (~timer \/ (m.join = "immediate" /\ m.copy = "gem" /\ h = "long"))
     /\ LET d == JoinDecision([m EXCEPT !.hold = h], contextOK, change) IN
        Update(d.state, IF ~timer \/ (m.join = "immediate" /\ m.copy = "gem" /\ h = "long")
@@ -382,10 +390,100 @@ LivePidLost == ~FlowOnly /\ fg /\ live /\ live' = FALSE /\ UNCHANGED <<m, fg, fa
 LoseForeground == ~FlowOnly /\ fg /\ ~live /\ fg' = FALSE /\ m' = Empty /\ UNCHANGED <<live, fault>>
 GainForeground == ~FlowOnly /\ ~fg /\ fg' = TRUE /\ live' = TRUE /\ UNCHANGED <<m, fault>>
 
-CopyService == CopyItem \/ CopyEmpty \/ OtherCopy
-Completion == CaptureScreen \/ CaptureDirect \/ CaptureSingle \/ CaptureError \/ ReleaseOmni \/ OmniDeadline
+\* Test the shared route before expanding the reply and context choices.
+CopyService == CopyRoute(TRUE, TRUE) /\ (CopyItem \/ CopyEmpty \/ OtherCopy)
+Completion ==
+    \/ DetectRoute(TRUE, TRUE) /\ (CaptureScreen \/ CaptureDirect \/ CaptureSingle \/ CaptureError)
+    \/ HoldActive /\ (ReleaseOmni \/ OmniDeadline)
 
-Next ==
+\* HookEvent::Close captures an opening. Another handler may change the
+\* visible stack before the coordinator checks scene.contains(id).
+delay == m.delay
+Shown(r, kind) == IF kind = "widget" THEN r.esc = "shown" ELSE r.menu = kind
+DelayTop(r) == EscapeOwner(r, "none", FALSE)
+DelayVersion(r, kind) == IF kind = "none" THEN 0 ELSE r.delay.version[kind]
+ClearWidget(r) == [r EXCEPT !.esc = "closed", !.escFront = FALSE]
+
+DelayShow(kind, armed) ==
+    /\ LiveGate /\ delay.version[kind] < 2
+    /\ IF kind = "widget" THEN m.esc = "closed" /\ armed ELSE m.menu = "none"
+    /\ LET raised ==
+             CASE kind = "widget" -> [m EXCEPT !.esc = "shown", !.escFront = TRUE]
+               [] kind = "search" -> [m EXCEPT !.menu = "search", !.escFront = FALSE,
+                    !.hook = IF armed THEN "actSearch" ELSE "idle", !.searchGuard = armed]
+               [] OTHER -> [m EXCEPT !.menu = "map", !.escFront = FALSE,
+                    !.hook = IF armed THEN "actMap" ELSE "idle", !.origin = "recall"]
+       IN Set([raised EXCEPT !.delay.version[kind] = @ + 1])
+
+DelayWithdraw(kind) ==
+    /\ LiveGate /\ Shown(m, kind)
+    /\ Set(IF kind = "widget" THEN ClearWidget(m) ELSE CloseMenu(m))
+
+\* Up to two fresh presses before dispatch. Once the second moves to the
+\* head, drain this burst before considering a new one.
+DelayPress(admit) ==
+    /\ LiveGate /\ DelayTop(m) # "none" /\ delay.second = NoClose /\ ~delay.draining
+    /\ IF ~admit THEN IgnoreSurface
+       ELSE IF delay.pending = "none"
+            THEN Set([m EXCEPT !.delay.pending = DelayTop(m),
+                               !.delay.id = DelayVersion(m, DelayTop(m))])
+            ELSE Set([m EXCEPT !.delay.second = <<DelayTop(m), DelayVersion(m, DelayTop(m))>>])
+
+DelayPresent == Shown(m, delay.pending) /\ DelayVersion(m, delay.pending) = delay.id
+DelayDeliver ==
+    /\ delay.enabled /\ delay.pending # "none"
+    /\ LET result == IF ~DelayPresent THEN m
+                     ELSE IF delay.pending = "widget" THEN ClearWidget(m) ELSE CloseMenu(m)
+       IN Set([result EXCEPT !.delay.pending = delay.second[1], !.delay.id = delay.second[2],
+                !.delay.second = NoClose, !.delay.draining = delay.second # NoClose])
+
+DelayNext ==
+    \/ DelayDeliver
+    \/ \E k \in DelayKinds: DelayWithdraw(k) \/ \E armed \in BOOLEAN: DelayShow(k, armed)
+    \/ \E admit \in BOOLEAN: DelayPress(admit)
+    \/ delay.pending # "none" /\ LivePidLost
+    \/ LoseForeground
+    \/ /\ delay.pending = "none" /\ DelayTop(m) = "none"
+       /\ \A k \in DelayKinds: delay.version[k] = 2
+       /\ UNCHANGED vars
+
+DelayOwnership ==
+    /\ delay.enabled \in BOOLEAN /\ delay.pending \in DelayKinds \cup {"none"}
+    /\ delay.id \in 0..2 /\ delay.version \in [DelayKinds -> 0..2]
+    /\ (delay.pending = "none" <=> delay.id = 0)
+    /\ delay.draining \in BOOLEAN
+    /\ (delay.draining => delay.second = NoClose /\ delay.pending # "none")
+    /\ (delay.second # NoClose =>
+          /\ delay.pending # "none" /\ delay.second[1] \in DelayKinds
+          /\ delay.second[2] \in 1..delay.version[delay.second[1]])
+    /\ (delay.pending # "none" => delay.enabled /\ delay.id <= delay.version[delay.pending])
+    /\ delay.enabled => \A k \in DelayKinds: Shown(m, k) => delay.version[k] > 0
+
+DelayTargetOnly ==
+    [][delay.enabled =>
+        /\ (DelayPress(FALSE) => UNCHANGED <<delay, m.menu, m.esc, m.hook>>)
+        /\ (DelayPress(TRUE) =>
+              LET target == <<DelayTop(m), delay.version[DelayTop(m)]>>
+              IN IF delay.pending = "none"
+                 THEN <<delay'.pending, delay'.id>> = target /\ delay'.second = NoClose
+                 ELSE delay'.second = target)
+        /\ (delay.second # NoClose /\ fg' /\ ~DelayDeliver => UNCHANGED delay.second)
+        /\ (delay.pending # "none" /\ fg' /\ ~DelayDeliver =>
+              UNCHANGED <<delay.pending, delay.id>>)
+        /\ (DelayDeliver =>
+              /\ <<delay'.pending, delay'.id>> = delay.second /\ delay'.second = NoClose
+              /\ delay'.draining = (delay.second # NoClose) /\ UNCHANGED delay.version
+              /\ \A k \in DelayKinds:
+                   Shown(m', k) = (Shown(m, k) /\ (k # delay.pending \/ delay.version[k] # delay.id))
+              /\ (delay.pending # m.menu \/ delay.id # DelayVersion(m, m.menu) =>
+                    UNCHANGED <<m.menu, m.hook, m.searchGuard, m.origin>>)
+              /\ (delay.pending # "widget" \/ delay.id # delay.version["widget"] =>
+                    UNCHANGED <<m.esc, m.escFront>>))]_vars
+
+DelayReturns ==
+    WF_vars(DelayDeliver /\ DelayNext) => ((delay.pending # "none") ~> (delay.pending = "none"))
+
+ImmediateNext ==
     \/ PressOmni \/ CopyService \/ Completion \/ StaleReply
     \/ BeginCalibration \/ ReloadSearch \/ InvalidateCalibrationEpoch \/ FinishCalibration
     \/ OpenChatMacroMenu \/ ShowItemMenu \/ ItemPlacementFailed
@@ -397,6 +495,8 @@ Next ==
     \/ FailedRecall \/ MapWithoutLinks \/ StaleLinks \/ LongEscapeKey
     \/ OpenEscapeWidget \/ ShowEscapeWidget \/ CloseEscapeWidget \/ EscapePlacementFailed
     \/ LivePidLost \/ LoseForeground \/ GainForeground
+
+Next == IF delay.enabled THEN DelayNext ELSE ImmediateNext
 
 Spec == Init /\ [][Next]_vars
 TypeOK ==
@@ -600,7 +700,8 @@ LongEscapeRespectsScene ==
 \* capture/hold is assumed only while the corresponding action stays enabled.
 WaitingCopy == m.join # "idle" /\ m.copy = "none"
 JoinProgress ==
-    (WF_vars(CopyService) /\ WF_vars(m.copy # "none" /\ Completion) /\ WF_vars(LoseForeground))
+    (WF_vars(CopyService /\ Next) /\ WF_vars(m.copy # "none" /\ Completion /\ Next)
+     /\ WF_vars(LoseForeground /\ Next))
         => /\ (WaitingCopy ~> ~WaitingCopy)
            /\ (m.copy # "none" ~> m.copy = "none")
            /\ (fg /\ ~live ~> ~fg)

@@ -36,9 +36,10 @@ Map info has three origins. An Omni copy and a plain recall watch outside clicks
 - `EffectMatchesTarget`은 검색 한 건의 즉시 붙여넣기와 구매 효과를 구분한다. 구매는 현재 프로필도 맞아야 한다. `RejectedInputPreservesState`는 늦은 응답과 잘못된 선택이 메뉴 및 대기 상태를 바꾸지 않는지 검사한다.
 - `FailedRecallKeepsSearch`, `ReadingBlocksPreview`, `LinkFallbackAvailable`, `LinkFallbackClosesMap`은 실패한 맵 열기, 미리보기가 가리는 창, 맵 링크가 없거나 전경을 잃었을 때의 닫기를 검사한다.
 - `LongEscapeRespectsScene`과 `ScenePriority`는 ESC 기한과 수신 시 앞 창을 다시 확인하고 맨 앞 젬 링크에도 우선권을 준다. 겹친 메뉴가 게시된 뒤의 창고 가림도 검사한다.
-- `JoinProgress`는 복사와 나머지 캡처·누름 판정, 전경 이탈 정리가 계속 가능하면 결국 처리되는 조건에서 각 대기가 끝나는지 검사한다. 새 누름은 진행 중인 요청을 교체할 수 있다.
+- `JoinProgress`는 복사와 나머지 캡처·누름 판정, 전경 이탈 정리가 `Next`에서 계속 가능하면 결국 처리되는 조건에서 각 대기가 끝나는지 검사한다. 새 누름은 진행 중인 요청을 교체할 수 있다.
 - TLC also checks types and deadlock.
 
+- `DelayOwnership`과 `DelayTargetOnly`는 ESC를 누를 때 선택한 종류와 열기 번호를 수신까지 보존한다. 맨 앞 창이 바뀌거나 전경 PID가 달라져도 기존 대상만 닫는다. 같은 창을 다시 열었거나 종류만 달라도 닫지 않는다. `DelayReturns`는 실제로 선택 가능한 전달을 무한히 미루지 않으면 요청이 처리되거나 전경 정리가 끝나는지 검사한다.
 - `StaleSurfaceKeepsOpening`은 이전 창에 보낸 닫기 요청이 공유 메뉴나 위젯을 닫지 않는지 검사한다. `m.ignored`는 오래된 닫기, 대상이 없는 ESC, 누르고 있는 맵의 바깥 클릭을 처리할 때 바뀐다. 실제 창 상태가 그대로여도 이 전이를 검사한다.
 
 ## Run from a scratch copy
@@ -54,7 +55,7 @@ node --disable-warning=ExperimentalWarning "$statechartScript" OmniMenuPaste.tla
 
 Set `$statechartScript` to the installed statechart skill's `scripts/statechart.ts`. For full analysis use `OmniMenuPaste.cfg`, which exceeds the 500-state chart budget. The flow config checks the shared invariants and properties applicable with `FlowOnly = TRUE`. No map window opens there, so its pass says nothing about held, recalled or copied maps. Only the full config checks the held-map and visible-menu rules. It shows both copy and capture arrival orders, selection and shared-menu dismissal. ESC can close a visible search before mouse activation. Foreground loss is disabled.
 
-TLC 2.19 reached 11,745 distinct states in the full config and 10 in the flow config, and every configured rule passed. After any edit, rerun both configs. Mutate changed safety guards in isolated scratch copies and verify that TLC reports the expected invariant or action property before updating the sync commit.
+TLC 2.19 reached 27,120 distinct states in the full config and 10 in the flow config, and every configured rule passed. After any edit, rerun both configs. Mutate changed safety guards in isolated scratch copies and verify that TLC reports the expected invariant or action property before updating the sync commit.
 
 Mutations confirmed on the full config:
 
@@ -67,6 +68,9 @@ Mutations confirmed on the full config:
 | Long ESC replaces a hidden item menu | `LongEscapeRespectsScene` |
 | Deadline overlooks a front gem link or a widget passes a stash click | `ScenePriority` |
 | Remove copy, remaining response service or foreground cleanup | `JoinProgress` |
+| 전달할 열기 번호를 누락 | `DelayOwnership` |
+| 현재 앞 창이나 전경 PID로 재판정, 원래 열기 번호 무시 또는 다시 열 때 교체 | `DelayTargetOnly` |
+| 전달 정의는 남겨 두고 실제 전이에서 제거 | `DelayReturns` |
 | Stale opening dismissed as the current one | `StaleSurfaceKeepsOpening` |
 | Held map arms the mouse watch | `HeldMapWatchesOnlyEscape` |
 | Outside click closes a held map despite its ESC-only watch | `HeldMapSurvivesOutsideClick` |
@@ -88,6 +92,8 @@ Mutations confirmed on the full config:
 | A repeat press keeps the old hold result | `OmniPressResetsJoin` |
 
 ## Bounds
+
+별도 `DelayInit`은 검색, 맵 정보와 빠른 메뉴를 각각 두 번까지 열고 ESC 두 건의 접수와 전달을 나눈다. 같은 창의 중복 요청, 순서가 다른 창 두 곳, 두 번째 거절과 첫 번째 요청의 만료를 포함한다. 검색과 맵은 클릭 감시가 없어도 ESC로 닫을 수 있다. 전경 정리 전에 PID만 바뀌는 경우도 검사한다. `Scene`에서 실제 대상을 고르고 존재 여부를 확인하는 12개 지연 시나리오를 포함해 30개를 재생한다. 실제 훅 큐와 창 생성은 실행하지 않는다.
 
 설정 변경과 비동기 결과가 Coordinator 반복문에서 처리되는 순서는 이 모델과 자동 시험이 다루지 않는다. 설정 창의 변경은 공유 셀에 표시만 남기지 말고 `Inbox` 명령으로 보낸다. 그래야 대기가 바로 깨고, 앞서 들어온 포커스 상실이나 종료와의 순서가 유지된다. 끝난 비동기 결과도 `MenuInput::Prices`처럼 같은 큐로 보내, 반복문에서 따로 확인하는 함수를 만들지 않는다. 따로 확인하면 이전 설정의 결과가 대기 중인 설정 변경보다 앞서 적용될 수 있다. 큐에 있는 동안 설정이 바뀔 수 있으므로 받는 쪽은 `handle_fetched_prices`처럼 요청할 때의 설정과 지금 설정을 비교한다.
 

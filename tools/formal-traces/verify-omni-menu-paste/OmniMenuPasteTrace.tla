@@ -5,7 +5,7 @@ VARIABLES menuId, widgetId, captured
 openings == <<menuId, widgetId, captured>>
 
 TraceInit ==
-    /\ Init /\ BeginTrace
+    /\ Init /\ BeginTrace /\ delay.enabled = (RustEvent.op = "DelayShow")
     /\ menuId = 0 /\ widgetId = 0 /\ captured = <<"none", 0>>
 
 Environment(e) ==
@@ -72,8 +72,30 @@ Dormant(e) ==
         /\ e.after = <<TRUE, SharedVisible(m), owner, Opening(owner)>>
         /\ UNCHANGED openings
 
+StackView(r) ==
+    LET top == DelayTop(r)
+    IN <<SharedVisible(r), top, DelayVersion(r, top)>>
+
+Delayed(e) ==
+    /\ delay.enabled /\ UNCHANGED openings
+    /\ CASE e.op = "DelayShow" ->
+              /\ DelayShow(e.arg[1], e.arg[3])
+              /\ delay'.version[e.arg[1]] = e.arg[2]
+              /\ e.after = StackView(m')
+         [] e.op = "DelayWithdraw" ->
+              /\ DelayWithdraw(e.arg[1]) /\ delay.version[e.arg[1]] = e.arg[2]
+              /\ e.after = StackView(m')
+         [] e.op = "DelayPress" -> DelayPress(e.arg) /\ e.after = StackView(m)
+         [] e.op = "DelayPidLost" ->
+              /\ delay.pending # "none" /\ LivePidLost /\ e.after = StackView(m')
+         [] e.op = "DelayDeliver" ->
+              /\ e.arg = <<delay.pending, delay.id>> /\ DelayDeliver
+              /\ e.after = <<DelayPresent, StackView(m), StackView(m')>>
+         [] OTHER -> FALSE
+
 Observe(e) ==
-    CASE e.op = "Publish" -> Publish(e)
+    CASE delay.enabled -> Delayed(e)
+      [] e.op = "Publish" -> Publish(e)
       [] e.op = "Escape" -> Escape(e)
       [] e.op = "Stale" -> Stale(e)
       [] e.op = "Deadline" -> Deadline(e)
