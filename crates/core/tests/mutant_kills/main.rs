@@ -11,6 +11,7 @@ mod layouts;
 mod map_events;
 mod map_tracker;
 mod notepad;
+mod patch;
 mod permanent_bonuses;
 mod progress;
 mod settings;
