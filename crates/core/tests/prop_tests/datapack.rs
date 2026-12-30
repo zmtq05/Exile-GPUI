@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
-use std::io::{Cursor, Write};
+use std::io::{Cursor, Seek, Write};
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
 const MAX_BYTES: u64 = 1024 * 1024 * 1024;
@@ -444,12 +444,17 @@ fn zip_validation_distinguishes_truncation_bad_inventory_and_invalid_json() {
     use InstallError::{Archive, Integrity, InvalidPack};
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("sample.zip");
+    let mut sample = fs::File::create(&path).unwrap();
     let template = members();
+    let original = inventory(&template);
     check(0x6a04, |rng| {
         let mut entries = template.clone();
         let extra = "extra/자료.txt";
-        entries.insert(extra, rng.poe_text(8).into_bytes());
-        let mut meta = inventory(&entries);
+        let data = rng.poe_text(8).into_bytes();
+        let mut meta = original.clone();
+        meta.files
+            .insert(extra.into(), format!("sha256:{}", hash(&data)));
+        entries.insert(extra, data);
         meta.patch = format!("1.{}", rng.next() as u32);
         meta.tool_version = rng.poe_text(5);
         let mut document = serde_json::to_value(&meta).unwrap();
@@ -489,7 +494,9 @@ fn zip_validation_distinguishes_truncation_bad_inventory_and_invalid_json() {
         if mutation == 0 {
             bytes.truncate(rng.below(bytes.len()));
         }
-        fs::write(&path, bytes).unwrap();
+        sample.rewind().unwrap();
+        sample.write_all(&bytes).unwrap();
+        sample.set_len(bytes.len() as u64).unwrap();
         assert_eq!(
             validate_archive(&path, &meta, &digest),
             expected,

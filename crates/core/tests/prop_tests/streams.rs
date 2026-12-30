@@ -1,7 +1,7 @@
 use super::harness::{Rng, check, check_sequence};
 use super::log::{ID, random_fragment, reference, scan};
 use exile_core::log::tail::{FileIdentity, MAX_PARTIAL, TailChunk, TailState, scan_startup};
-use exile_core::log::{LogEvent, LogTime, is_stale_log, parse_line, parse_log_time};
+use exile_core::log::{LogEvent, is_stale_log, parse_line, parse_log_time};
 use std::io::ErrorKind;
 use std::time::{Duration, SystemTime};
 
@@ -44,39 +44,41 @@ fn generate_stream(rng: &mut Rng) -> Vec<Vec<u8>> {
     chunks
 }
 
-fn parse_lines(chunk: &TailChunk) -> Vec<(Option<LogTime>, Option<LogEvent>)> {
-    chunk
-        .lines
-        .iter()
-        .map(|line| (parse_log_time(line), parse_line(line)))
-        .collect()
-}
-
-fn assert_framing<'a>(bytes: &[u8], chunks: impl Iterator<Item = &'a [u8]>) {
+fn assert_framing<'a>(
+    bytes: &[u8],
+    partitions: impl IntoIterator<Item = impl Iterator<Item = &'a [u8]>>,
+) {
     let mut whole = TailState::at_end(ID, 0);
     let bulk = whole.on_bytes(bytes);
     assert_eq!(bulk, reference(bytes));
-    let mut live = TailState::at_end(ID, 0);
-    let mut frames = TailChunk::default();
-    let mut events = Vec::new();
-    for bytes in chunks {
-        let part = live.on_bytes(bytes);
-        events.extend(parse_lines(&part));
-        frames.lines.extend(part.lines);
-        frames.oversized += part.oversized;
-    }
-    assert_eq!(frames, bulk);
-    assert_eq!(events, parse_lines(&bulk));
-    assert_eq!(live.next_offset(ID, u64::MAX), bytes.len() as u64);
-    assert_eq!(live.on_bytes(b""), TailChunk::default());
+    let parse = |line: &str| (parse_log_time(line), parse_line(line));
+    let expected: Vec<_> = bulk.lines.iter().map(|line| parse(line)).collect();
     let end = "\r\n[합성] : 끝에 진입했습니다.\n".as_bytes();
-    assert_eq!(live.on_bytes(end), whole.on_bytes(end));
+    let finished = whole.on_bytes(end);
+    for chunks in partitions {
+        let mut live = TailState::at_end(ID, 0);
+        let mut frames = TailChunk::default();
+        let mut events = Vec::new();
+        for chunk in chunks {
+            let part = live.on_bytes(chunk);
+            for line in part.lines {
+                events.push(parse(&line));
+                frames.lines.push(line);
+            }
+            frames.oversized += part.oversized;
+        }
+        assert_eq!(frames, bulk);
+        assert_eq!(events, expected);
+        assert_eq!(live.next_offset(ID, u64::MAX), bytes.len() as u64);
+        assert_eq!(live.on_bytes(b""), TailChunk::default());
+        assert_eq!(live.on_bytes(end), finished);
+    }
 }
 
 #[test]
 fn one_to_sixty_four_byte_reads_preserve_lines_timestamps_and_events() {
     check_sequence(0x8a01, generate_stream, |chunks| {
-        assert_framing(&chunks.concat(), chunks.iter().map(Vec::as_slice));
+        assert_framing(&chunks.concat(), [chunks.iter().map(Vec::as_slice)]);
     });
 }
 
@@ -88,9 +90,7 @@ fn every_read_width_handles_crlf_and_split_utf8_at_the_line_limit() {
     bytes.extend_from_slice(b"\r\n\xc0\xff\xed\xa0\x80\n");
     bytes.extend_from_slice("[합성] : 끝에 진입했습니다.\r\n😀".as_bytes());
     assert_eq!(reference(&bytes).oversized, 1);
-    for width in 1..=64 {
-        assert_framing(&bytes, bytes.chunks(width));
-    }
+    assert_framing(&bytes, (1..=64).map(|width| bytes.chunks(width)));
 }
 
 #[test]
