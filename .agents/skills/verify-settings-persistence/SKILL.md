@@ -7,6 +7,8 @@ description: "TLC for immediate settings saves, restart apply, search lists, clo
 
 ## Promises
 
+앱과 외부 편집기가 서로 다른 중복 그룹을 삭제하면 화면에 남은 값이 같아도 모델에서는 파일과 초안을 서로 다른 값으로 본다. 이 구분은 `deleting_different_duplicates_in_the_file_and_window_is_a_conflict`에서 검사한다.
+
 중복 채팅 그룹은 화면에 보이는 값이 같아도 배열 원문이 바뀌면 `Clashes`의 외부 변경에 해당한다. 충돌 안내 뒤 다시 바뀌면 `ChooseList("changed")`에 해당한다. 모델은 원문을 파싱하지 않는다. 원문 판별과 다른 설정의 부분 저장은 `changed_duplicate_group_comments_block_only_the_group_edit`, 충돌 안내와 재확인은 `externally_reordered_duplicate_chat_groups_show_the_list_conflict`로 검사한다.
 
 | Rule | User-visible promise |
