@@ -9,6 +9,13 @@ description: "TLC for Cursor, WheelSession, search/vendor PasteState, PasteWorke
 
 | TLC rule | What it protects |
 | --- | --- |
+| `JobsMatchSelection` | A purchase job retains its kind, and IDs progress in queue order. |
+| `AreaChangeCancelsGuardedSearch`, `RevokedTicketCannotSend`, `RevokedTicketCannotArm` | A changed area cancels live automatic search. An invalid mode ticket blocks a send or a later wheel activation. |
+| `CaptureCurrentPopup`, `EditRequiresVisibleReceipt` | Input carries the displayed ID and focus epoch. Only a current, confirmed popup can commit an edit. |
+| `ReservationRespectsOwner` | An excluded gem can show its own claimed reward and cannot show a reward claimed by another gem. |
+| `PopupCustody`, `ReentryKeepsReceipt` | 최초 배치 뒤 실측 결과와 같은 창의 표시 확인을 보존한다. 게시하지 않은 창에 스크롤을 남기거나 재표시 때 다시 획득하면 실패한다. |
+| `PresentationReturns` | 약한 공정성 아래 창 표시 호출이 끝난다. 게시한 뒤 자동 획득에 실패한 창은 입력을 회수하고 닫혀야 한다. |
+| `QueueProgress` | With weak fairness for worker and UI steps in `Next`, every bounded queue drains, including canceled jobs. |
 | `GuideOffBlocksPurchase` | With the guide off or paused from startup, no vendor job reaches the worker, no vendor wheel starts and no acquisition popup appears. |
 | `AllowedPickAvailable` | An initial pick can allocate request ID 1 in the search scenario and in the guide-enabled vendor scenario. |
 | `CursorWithinViewBounds` | Every pending or active cursor stays inside the entry snapshot that will render it, including the cursor used to skip oversized text. |
@@ -19,6 +26,7 @@ description: "TLC for Cursor, WheelSession, search/vendor PasteState, PasteWorke
 | `InvalidJobsAreCancelled`, `ReloadCancelsLiveJobs` | Focus loss cancels live paste jobs, area changes cancel old vendor jobs, and a view change, reload or map recall cancels already submitted work. |
 | `NoStaleWheelClobber`, `WheelEndKeepsOtherSnapshots`, `WheelEndCancelsSelectedJobs` | Wheel-end clears ended wheel and pending snapshots, preserves newer wheel and skip state and direct pending requests, and checks which worker jobs it cancels. |
 | `EndedHookStaysDisarmed` | A token with an outstanding end notification cannot still be armed. |
+| `PublishedDigitsIdentifyPopup` | 게시와 표시 단계에서만 전경을 확인한 획득 창의 고유 번호가 숫자 키를 받는다. |
 | `NoDigitsWhileHidden` | 숨은 획득 창은 숫자키를 소유하지 않는다. 다른 표시 창의 우선순위는 Rust 검사에서 다룬다. |
 | `NoStaleOrHiddenPurchaseCommit`, `AutomaticAcquisitionRequiresFocus`, `AutomaticAcquisitionHasConfirmation` | The purchase violation flag records attempted stale, hidden or repeated automatic commits. An automatic acquisition requires a current presentation that was still in the foreground after the native show, with its digits already published, and an acquired automatic popup must carry its confirmation mark. |
 | `OnlyCurrentPopupInput` | The input violation flag compares the popup, foreground epoch, view and area for edits the model accepts. It shares those checks with input admission. |
@@ -27,11 +35,12 @@ description: "TLC for Cursor, WheelSession, search/vendor PasteState, PasteWorke
 | `ScrollFollowsSelection`, `QueuedSnapshotsCanRender`, `SkipBelongsToWheel`, `LatestRejectionClearsSkip` | Wheel movement takes one modeled page from the retained position, in the page order that `Ring` writes out separately from `Step`. Oversized pages stay out of worker snapshots and can only be skipped on a live wheel. Rejecting the latest pending request clears the skip. |
 | `InvalidationClearsSnapshots`, `FocusLossInvalidatesInput`, `FocusRecoveryRequiresCleanup` | View and purchase-area changes discard local snapshots and popup backing. A map recall discards the snapshots and keeps the popup. A focus loss invalidates queued input, and pending work must be cleared before focus recovery. |
 | `CheckedMatchesAcquired` | A successful popup toggle keeps the checkbox and acquisition record in agreement while the confirmed popup is live. |
+| `OfferAvailableToEligibleGem`, `ExcludedGemPreservesOffer` | 미사용 보상은 선택할 수 있고, 건너뛰거나 이미 얻은 젬은 남은 보상을 소비하지 않는다. |
 | `OfferReservedAtMostOnce` | The shared reservation count cannot reach two, also when the guide already recorded the reward. Each attempt is modeled with an acquired/skipped exclusion flag. |
 
 ## Coverage
 
-Sync commit `9cef00be2d15`.
+Sync commit `9cef00be2d15`. See the [source audit and counterexamples](../../../tools/formal-traces/wheel-paste-acquire/AUDIT.md).
 
 DigitRow::first(count)가 정하는 1~9번 선택 범위와 획득 창의 키 등록·회수 시점은 같다. 문자 키만 받는 앞 창이 뒷 창의 숫자 키를 가리지 않는지는 Rust에서 검사한다.
 
@@ -48,9 +57,11 @@ DigitRow::first(count)가 정하는 1~9번 선택 범위와 획득 창의 키 �
 
 ## Run
 
+`bash tools/formal-traces/run.sh --negative wheel-paste-acquire`로 [검색어, 키 입력, 획득 계획의 Rust 관측값](../../../tools/formal-traces/wheel-paste-acquire/README.md)을 재생한다.
+
 Use $statechart with `spec/WheelPasteAcquire.tla` and `spec/view.mjs`. Use `spec/WheelPasteAcquire.cfg` for verification and `spec/WheelPasteAcquireFlow.cfg` for the bounded overview. The view folds steps that retain the same operator label. The shortest paths retain worker acceptance, send and initial placement.
 
-Direct TLC from the repository root with `TLA2TOOLS` set to the JAR. TLC 2.19 (revision `5a47802`) with Temurin 25 reached 209,911 distinct states at depth 32 in the full config and 212 at depth 17 in the flow config, with no violations. Exit 12 signals an invariant violation and exit 13 an action-property violation.
+Direct TLC from the repository root with `TLA2TOOLS` set to the JAR. The pinned TLC release on Java 21 reached 251,085 distinct states in the full config and 284 in the flow config, with no violations. Exit 12 signals an invariant violation and exit 13 an action-property violation.
 
 ```powershell
 $wheelSpec = Resolve-Path .agents/skills/wheel-paste-acquire/spec
@@ -84,12 +95,12 @@ try {
 
 Each run starts with the guide either enabled or disabled (off or paused) and holds that setting fixed. A pause during a run is not modeled. `handle_session_log` answers it by opening the slot selector, and `SlotOverlay::open` clears the paste state and the popup. A rejected pick on an empty pipeline leaves state unchanged. The model excludes guide switches during a request, exact regex contents, notice rendering and search entry filtering.
 
-Full runs separate search, purchase and offer scenarios. The search case admits three requests plus one extra scroll for overlapping old and new wheel epochs. The purchase case caps direct picks at two and also allows wheel requests within the overall request bound. The outstanding work and result FIFO holds at most two requests. A scenario can have one list/view/area change, one map recall or one foreground-loss episode. A search pick starts on a string entry of three pages with one oversized page or on a number template of 5–7 that starts at 6. The two are either both visible in one list or each alone. Vendor strings use two chunks. Entries with a single page, longer lists and visibility that changes during a wheel are outside the model. The purchase case models one representative row, successful and failed initial creation/placement, native show outcomes, act 1 versus later acts and permission failure at edit time. The offer case models attempts to reserve one offer through a shared counter and an acquired/skipped exclusion flag. Candidate identities are outside the model. Flow omits changes, focus loss and offer allocation, and limits the outstanding FIFO to one.
+Full runs separate search, purchase and offer scenarios. The search case admits three requests plus one extra scroll for overlapping old and new wheel epochs. The purchase case caps direct picks at two and also allows wheel requests within the overall request bound. The outstanding work and result FIFO holds at most two requests. A scenario can have one list/view/area change, one map recall or one foreground-loss episode. A search pick starts on a string entry of three pages with one oversized page or on a number template of 5–7 that starts at 6. The two are either both visible in one list or each alone. Vendor strings use two chunks. Entries with a single page, longer lists and visibility that changes during a wheel are outside the model. The purchase case models one representative row, successful and failed initial creation/placement, native show outcomes, act 1 versus later acts and permission failure at edit time. The offer case models attempts to reserve one offer through a shared counter and an acquired/skipped exclusion flag. It identifies two competing gems and a prior claimant outside the plan. The separate guarded mode scenario admits one direct job, so invalidation can overlap acceptance, send or a waiting result. Flow omits mode guards, changes, focus loss and offer allocation, and limits the outstanding FIFO to one.
 
-전체 설정에서 `ExpireModeTicket`은 전송과 첫 성공 결과 처리 사이에 모드 번호가 한 번 바뀌는 경우를 나타낸다. 훅을 사용할 수 있고 젬 링크 창은 닫혀 있다고 가정한다. `ticketValid`는 기본 모드에서 받은 번호가 아직 유효한지를 나타낸다. 휠 모드에서 받은 번호로는 다시 진입할 수 없다. 원자 연산 내부와 창 생성 대기 중의 순서는 검사하지 않는다. 흐름 설정에서는 모드 번호를 유지한다.
+자동 요청은 `RevokeTicket`에서 같은 모드 번호를 무효화한다. 전송 전이면 작업자가 전송을 거절하고, 전송 뒤라면 성공 결과를 받아도 휠을 열지 않는다. 다른 요청은 전송과 첫 성공 결과 처리 사이에 `ExpireModeTicket`으로 번호가 바뀔 수 있다. 훅을 사용할 수 있고 젬 링크 창은 닫혀 있다고 가정한다. `ticketValid`는 기본 모드에서 받은 번호가 아직 유효한지를 나타낸다. 휠 모드에서 받은 번호로는 다시 진입할 수 없다. 원자 연산 내부와 창 생성 대기 중의 순서는 검사하지 않는다. 흐름 설정에서는 모드 번호를 유지한다.
 
-The model represents cancellation with job flags, coalesces admission failures, and treats the final worker check and send decision as one step. A failed `mode_guard`, and an area change that cancels an automatic search, appear only as `WorkerReject`, so no rule checks that they do cancel. It excludes the native check-to-send interval, focus loss between the second foreground check and the acquisition edit as a violation, wraparound, mixed search/vendor sequences, competing digit owners, real hook queue saturation, GPUI window update errors, drag geometry and persistence, and full PoB candidate ranking. The always-enabled `Done` action represents waiting, so TLC deadlock checking cannot distinguish an idle operator from a stalled pipeline.
+The model represents cancellation with job flags, coalesces admission failures, and treats the final worker check and send decision as one step. `SearchAreaChanged` cancels a live automatic search on area change. It excludes the native check-to-send interval, focus loss between the second foreground check and the acquisition edit as a violation, wraparound, mixed search/vendor sequences, competing digit owners, real hook queue saturation, GPUI window update errors, drag geometry and persistence, and full PoB candidate ranking. The always-enabled `Done` action represents waiting, so TLC deadlock checking cannot distinguish an idle operator from a stalled pipeline.
 
-The checks leave the initial vendor job kind, independent popup input capture and edit effects, and repeated writes to an already-acquired row unverified.
+The model does not count repeated writes that leave an already-acquired row unchanged. `QueueProgress` concerns submitted jobs and results. It does not require the native window to appear.
 
 Run mutations only on scratch copies. The checks have detected cursor-bound removal, each of the three wheel-end guard changes, stale or failed result acceptance, pending removal omission, cancelled send, mismatched popup or foreground epoch input, a dropped checkbox acknowledgement, repeated confirmation, missing digit revocation, and both offer capacity guard changes. A synthetic boundary probe isolates input guards that overlap with scheduling guards. Compare each new counterexample to the source and replay it before moving the sync commit. Use $maintain-formal-verification-skill for later synchronization.

@@ -9,12 +9,13 @@ Init ==
     /\ lane = "start"
     /\ departure = [step |-> 1, paused |-> FALSE, primed |-> 0, elapsed |-> 0, split |-> -1]
     /\ reader = [gen |-> 0, partial |-> -1, chunk |-> -1, mixed |-> FALSE,
-                 deliveredMixed |-> FALSE, open |-> FALSE]
+                 deliveredMixed |-> FALSE, sent |-> FALSE, open |-> FALSE,
+                 scan |-> "idle", rotated |-> FALSE, bytes |-> 0, oversized |-> FALSE, emitted |-> 0]
     /\ map = [run |-> 0, key |-> "", location |-> "outside", paused |-> FALSE,
-              running |-> FALSE, primed |-> FALSE, illegalTick |-> FALSE,
+              running |-> FALSE, primed |-> FALSE, illegalTick |-> FALSE, seconds |-> 0,
               awaiting |-> 0, nameFrom |-> 0, nameNotices |-> {}, latchMismatch |-> FALSE,
               nameAfterLeaving |-> FALSE, nameDroppedOnSecond |-> FALSE, cachedVisit |-> FALSE, finishedSeeds |-> {},
-              completed |-> {}, reopenedSeed |-> FALSE, reopenedUnseeded |-> FALSE,
+              recent |-> <<>>, seed |-> 0, completed |-> {}, reopenedSeed |-> FALSE, reopenedUnseeded |-> FALSE,
               finishedUnseeded |-> FALSE, cachedReopen |-> FALSE,
               reminded |-> FALSE, pending |-> FALSE, csv |-> 0]
     /\ campaign = [timer |-> "new", running |-> FALSE, logPaused |-> FALSE,
@@ -67,8 +68,81 @@ Dispatch ==
     /\ lane = "reader"
     /\ reader.chunk # -1
     /\ reader' = [reader EXCEPT !.chunk = -1, !.mixed = FALSE,
+        !.sent = reader.chunk = reader.gen /\ reader.gen % 2 = 0,
         !.deliveredMixed = @ \/ (reader.chunk = reader.gen /\ reader.gen % 2 = 0 /\ reader.mixed)]
     /\ UNCHANGED <<lane, map, campaign, replay, departure, login>>
+
+ScanStartup(cancel, eof) ==
+    /\ lane = "scan" /\ reader.scan # "ready"
+    /\ reader' = [reader EXCEPT !.scan =
+         IF cancel THEN "cancelled" ELSE IF eof THEN "short" ELSE "ready"]
+    /\ UNCHANGED <<lane, map, campaign, replay, departure, login>>
+
+MaxPartial == 65536
+TailAppend(n) ==
+    /\ lane = "tail"
+    /\ n = (IF reader.bytes = 0 THEN MaxPartial ELSE 1)
+    /\ reader' = [reader EXCEPT
+        !.bytes = IF @ > MaxPartial THEN @ ELSE @ + n,
+        !.oversized = reader.bytes = MaxPartial, !.emitted = 0]
+    /\ UNCHANGED <<lane, map, campaign, replay, departure, login>>
+
+TailNewline ==
+    /\ lane = "tail"
+    /\ reader' = [reader EXCEPT !.bytes = 0, !.oversized = FALSE,
+        !.emitted = IF reader.bytes > MaxPartial THEN 0 ELSE reader.bytes]
+    /\ UNCHANGED <<lane, map, campaign, replay, departure, login>>
+
+EarlierSize == 16
+StartupSize == MaxPartial + EarlierSize
+ReadSuffix ==
+    /\ lane = "blocks" /\ reader.scan \in {"idle", "short", "failed", "cancelled"}
+    /\ reader' = [reader EXCEPT !.scan = "suffix", !.bytes = MaxPartial, !.open = TRUE]
+    /\ UNCHANGED <<lane, map, campaign, replay, departure, login>>
+
+ReadFragment ==
+    /\ lane = "blocks" /\ reader.scan = "suffix"
+    /\ reader' = [reader EXCEPT !.scan = "partial", !.bytes = @ + 3]
+    /\ UNCHANGED <<lane, map, campaign, replay, departure, login>>
+
+FinishBlocks(input) ==
+    /\ lane = "blocks" /\ input \in {"cancel", "eof", "error", "ok"}
+    /\ reader.scan = (IF input = "cancel" THEN "suffix" ELSE "partial")
+    /\ reader' = [reader EXCEPT
+        !.scan = CASE input = "cancel" -> "cancelled" [] input = "eof" -> "short"
+                   [] input = "error" -> "failed" [] OTHER -> "ready",
+        !.open = input = "ok", !.bytes = IF input = "ok" THEN @ + EarlierSize - 3 ELSE 0]
+    /\ UNCHANGED <<lane, map, campaign, replay, departure, login>>
+
+ResumeSuffix(change) ==
+    /\ lane = "blocks" /\ reader.scan = "ready"
+    /\ change \in {"same", "rotate", "truncate"}
+    /\ reader' = [reader EXCEPT !.scan = "resumed", !.open = FALSE,
+                   !.rotated = change = "rotate",
+                   !.bytes = IF change = "same" THEN @ ELSE 0,
+                   !.emitted = IF change = "same" /\ reader.open THEN 1 ELSE 0]
+    /\ UNCHANGED <<lane, map, campaign, replay, departure, login>>
+
+ContinuationSize == 27
+RevisitSource ==
+    /\ lane = "blocks" /\ reader.scan = "resumed"
+    /\ reader' = [reader EXCEPT !.scan = "rechecked",
+                   !.bytes = IF reader.rotated THEN 0 ELSE @ + ContinuationSize]
+    /\ UNCHANGED <<lane, map, campaign, replay, departure, login>>
+
+BlockHandoff ==
+    lane = "blocks" =>
+      /\ (reader.open <=> reader.scan \in {"suffix", "partial", "ready"})
+      /\ CASE reader.scan = "suffix" -> reader.bytes = MaxPartial
+           [] reader.scan = "partial" -> reader.bytes = MaxPartial + 3
+           [] reader.scan = "ready" -> reader.bytes = StartupSize
+           [] reader.scan = "resumed" ->
+                reader.bytes \in {0, StartupSize} /\ (reader.emitted = 1 <=> reader.bytes = StartupSize)
+           [] reader.scan = "rechecked" ->
+                reader.bytes = (IF reader.rotated THEN 0 ELSE
+                                IF reader.emitted = 1 THEN StartupSize + ContinuationSize
+                                ELSE ContinuationSize)
+           [] OTHER -> reader.bytes = 0
 
 \* Keys distinguish seeded A and B; U represents (area, None).
 \* A2 is the area and level of A with another seed.
@@ -92,7 +166,8 @@ Generate(k) ==
           /\ map' = IF suppressed THEN [map EXCEPT !.awaiting = 0, !.cachedVisit = TRUE,
                 !.location = "outside", !.running = FALSE, !.primed = FALSE] ELSE
              [map EXCEPT !.run = @ + (IF fresh THEN 1 ELSE 0),
-                         !.key = k, !.cachedVisit = FALSE, !.location = "map", !.running = TRUE, !.primed = TRUE,
+                         !.key = k, !.seconds = IF fresh THEN 0 ELSE @,
+                         !.cachedVisit = FALSE, !.location = "map", !.running = TRUE, !.primed = TRUE,
                          !.awaiting = IF fresh THEN IF @ = 0 THEN map.run + 1 ELSE @ ELSE 0, !.nameFrom = IF fresh THEN 0 ELSE @,
                          !.cachedReopen = @ \/ (fresh /\ k \in map.completed),
                          !.reopenedSeed = @ \/ (fresh /\ k \in map.finishedSeeds),
@@ -157,6 +232,7 @@ SampleMap(fg) ==
     /\ LET allowed == ~map.paused /\ map.location # "outside" /\ map.key # ""
            credited == ~map.paused /\ map.location # "outside" /\ map.running /\ map.primed
        IN map' = [map EXCEPT !.primed = IF allowed THEN map.running /\ fg ELSE @,
+                         !.seconds = IF credited /\ @ < 3 THEN @ + 1 ELSE @,
                          !.illegalTick = @ \/ (credited /\ ~allowed)]
     /\ UNCHANGED <<lane, reader, campaign, replay, departure, login>>
 
@@ -170,6 +246,37 @@ FinishMap ==
         !.running = FALSE, !.primed = FALSE, !.nameFrom = 0,
         !.pending = FALSE, !.reminded = FALSE, !.csv = @ + 1]
     /\ UNCHANGED <<lane, reader, campaign, replay, departure, login>>
+
+EndTracking ==
+    /\ MapLane /\ map.key # "" /\ ~map.paused
+    /\ map' = [map EXCEPT !.key = "", !.location = "outside", !.awaiting = 0,
+        !.running = FALSE, !.primed = FALSE, !.nameFrom = 0,
+        !.pending = FALSE, !.reminded = FALSE, !.csv = @ + 1]
+    /\ UNCHANGED <<lane, reader, campaign, replay, departure, login>>
+
+CacheSize == 64
+CacheVisit(area, seed) ==
+    /\ lane = "fifo" /\ map.key = ""
+    /\ seed \in 1..(CacheSize + 1) /\ seed <= map.csv + 1
+    /\ area = "MapA" \/ (area = "MapB" /\ seed = 1)
+    /\ LET hit == \E i \in DOMAIN map.recent : map.recent[i] = <<area, seed>>
+       IN map' = IF hit THEN [map EXCEPT !.cachedVisit = TRUE, !.awaiting = 0]
+                 ELSE [map EXCEPT !.run = @ + 1, !.key = area, !.seed = seed,
+                        !.cachedVisit = FALSE, !.location = "map", !.running = TRUE,
+                        !.primed = TRUE, !.awaiting = IF @ = 0 THEN map.run + 1 ELSE @]
+    /\ UNCHANGED <<lane, reader, campaign, replay, departure, login>>
+
+CacheFinish ==
+    /\ lane = "fifo" /\ map.key = "MapA" /\ map.seed = map.csv + 1
+    /\ LET kept == IF Len(map.recent) = CacheSize THEN Tail(map.recent) ELSE map.recent
+       IN map' = [map EXCEPT !.recent = Append(kept, <<map.key, map.seed>>),
+                   !.key = "", !.location = "outside", !.running = FALSE, !.primed = FALSE,
+                   !.csv = @ + 1]
+    /\ UNCHANGED <<lane, reader, campaign, replay, departure, login>>
+
+FinishRequest(g) ==
+    /\ MapLane /\ lane # "names" /\ ~map.paused
+    /\ IF map.key # "" /\ g = map.run THEN FinishMap ELSE UNCHANGED vars
 
 FlushCsv ==
     /\ MapLane /\ map.csv > 0
@@ -262,24 +369,29 @@ InspectNext ==
 DepartureQueue ==
     IF lane = "pause then split"
     THEN <<"pause", "area", "late toggle", "cutoff">>
+    ELSE IF lane = "late area" THEN <<"area", "cutoff">>
     ELSE <<"area", "pause", "resume", "foreground", "cutoff">>
 DepartureTimes ==
-    IF lane = "pause then split" THEN <<2, 3, 6, 5>> ELSE <<3, 4, 7, 8, 10>>
+    IF lane = "pause then split" THEN <<2, 3, 6, 5>>
+    ELSE IF lane = "late area" THEN <<7, 5>> ELSE <<3, 4, 7, 8, 10>>
 
 DepartureStep ==
-    /\ lane \in {"pause then split", "pause then resume"}
+    /\ lane \in {"pause then split", "pause then resume", "late area"}
     /\ departure.step <= Len(DepartureQueue)
     /\ LET kind == DepartureQueue[departure.step]
-           at == DepartureTimes[departure.step]
+           observed == DepartureTimes[departure.step]
+           cutoff == DepartureTimes[Len(DepartureQueue)]
+           lateArea == kind = "area" /\ observed > cutoff
+           at == IF lateArea THEN cutoff ELSE observed
            toggle == kind \in {"pause", "resume", "late toggle"}
-                     /\ at <= DepartureTimes[Len(DepartureQueue)]
+                     /\ observed <= cutoff
            sample == ~departure.paused /\ (toggle \/ kind \in {"area", "foreground", "cutoff"})
            elapsed == departure.elapsed +
                       (IF sample /\ departure.primed >= 0 THEN at - departure.primed ELSE 0)
        IN departure' = [departure EXCEPT !.step = @ + 1,
             !.paused = IF toggle THEN ~@ ELSE @,
             !.elapsed = elapsed,
-            !.primed = IF sample THEN IF kind \in {"area", "foreground"} THEN at ELSE -1 ELSE @,
+            !.primed = IF sample THEN IF ~lateArea /\ kind \in {"area", "foreground"} THEN at ELSE -1 ELSE @,
             !.split = IF kind = "area" THEN elapsed ELSE @]
     /\ UNCHANGED <<lane, reader, map, campaign, replay, login>>
 
@@ -334,12 +446,22 @@ QuitWithHeldRun ==
 Done == UNCHANGED vars
 
 Next ==
-    \/ \E s \in {"reader", "seeded", "unseeded", "names", "respawn", "sanctum", "login", "campaign", "core", "replay", "pause then split", "pause then resume"} : Choose(s)
+    \/ \E s \in {"reader", "scan", "blocks", "tail", "fifo", "seeded", "unseeded", "names", "respawn", "sanctum", "login", "campaign", "core", "replay", "pause then split", "pause then resume", "late area"} : Choose(s)
+    \/ \E cancel, eof \in BOOLEAN : ScanStartup(cancel, eof)
+    \/ \E n \in {1, MaxPartial} : TailAppend(n)
+    \/ ReadSuffix \/ ReadFragment \/ RevisitSource
+    \/ \E fault \in {"cancel", "eof", "error", "ok"} : FinishBlocks(fault)
+    \/ \E change \in {"same", "rotate", "truncate"} : ResumeSuffix(change)
+    \/ TailNewline
     \/ ToggleReader \/ ReadPrefix \/ ReadDelimiter \/ ResetTail \/ Dispatch
     \/ \E k \in {"A", "A2", "B", "C", "U"} : Generate(k)
     \/ \E origin \in 1..3 : EnterName(origin)
-    \/ DieInMap \/ ConnectLogin
-    \/ LeaveMap \/ DrainReminder \/ PauseMap \/ ResumeMap \/ FinishMap \/ FlushCsv
+    \/ DieInMap \/ ConnectLogin \/ EndTracking
+    \/ CacheFinish \/ CacheVisit("MapB", 1)
+    \/ /\ lane = "fifo" /\ map.key = ""
+       /\ \E seed \in 1..(CacheSize + 1) : CacheVisit("MapA", seed)
+    \/ LeaveMap \/ DrainReminder \/ PauseMap \/ ResumeMap \/ FlushCsv
+    \/ \E g \in 0..3 : FinishRequest(g)
     \/ \E fg \in BOOLEAN : SampleMap(fg)
     \/ StartCampaign \/ StopCampaign \/ CampaignArea \/ CampaignLogPause \/ CoreElapse
     \/ \E fg \in BOOLEAN : CampaignForeground(fg)
@@ -349,6 +471,13 @@ Next ==
     \/ FinishRun \/ ReadOwnName \/ ReadOtherName \/ QuitWithHeldRun
     \/ BeginInbox \/ PublishSwitch \/ InspectNext
     \/ ReplayCutoff \/ DepartureStep \/ Done
+
+StartupReadRespectsCancellation ==
+    [][(\E eof \in BOOLEAN : ScanStartup(TRUE, eof)) => reader'.scan = "cancelled"]_vars
+TailLimitAndRecovery ==
+    [][/\ (TailAppend(1) => reader'.oversized = (reader.bytes = MaxPartial))
+       /\ (TailNewline => /\ reader'.bytes = 0 /\ ~reader'.oversized
+                          /\ reader'.emitted = (IF reader.bytes = MaxPartial THEN MaxPartial ELSE 0))]_vars
 
 NoClockTickWhileInactiveOrPaused == ~map.illegalTick /\ ~campaign.illegalTick
 FinishedSeededMapNeverReopens == ~map.reopenedSeed
@@ -514,4 +643,75 @@ UnnamedRunIsHeld ==
 SwitchDiscardsHeldRun ==
     [][(ReadOtherName /\ login.copy) =>
         (login'.held = 0 /\ login'.recorded = login.recorded)]_vars
+LogCloseKeepsCache ==
+    [][EndTracking =>
+        /\ map'.completed = map.completed /\ map'.finishedSeeds = map.finishedSeeds
+        /\ map'.key = "" /\ map'.awaiting = 0 /\ map'.csv = map.csv + 1]_vars
+
+FinishCacheInOrder ==
+    lane = "fifo" =>
+        /\ map.csv \in 0..65
+        /\ Len(map.recent) = (IF map.csv > 64 THEN 64 ELSE map.csv)
+        /\ \A i \in DOMAIN map.recent :
+                map.recent[i] = <<"MapA", map.csv - Len(map.recent) + i>>
+        /\ map.run = map.csv + (IF map.key = "" THEN 0 ELSE 1)
+        /\ (map.key = "MapA" => map.seed > map.csv \/ map.seed <= map.csv - 64)
+FinishCacheAtCapacity ==
+    lane = "fifo" =>
+        IF map.key = "" THEN
+            /\ ENABLED (CacheVisit("MapB", 1) /\ map'.key = "MapB")
+            /\ \A seed \in 1..65 : seed <= map.csv + 1 =>
+                ENABLED (CacheVisit("MapA", seed) /\
+                    (map'.key = "" <=> (seed <= map.csv /\ seed > map.csv - 64)))
+        ELSE (map.key = "MapA" /\ map.seed = map.csv + 1) => ENABLED CacheFinish
+
+TailResetClearsPrefix ==
+    lane = "reader" /\ reader.chunk = -1 /\ reader.partial # -1 =>
+        ENABLED (ResetTail /\ reader'.partial = -1)
+DispatchHonorsGeneration ==
+    [][(lane = "reader" /\ reader.chunk # -1 /\ reader'.chunk = -1) =>
+        (reader'.sent <=> (reader.chunk = reader.gen /\ reader.chunk \in {0, 2}))]_vars
+StaleFinishStaysPut ==
+    MapLane /\ lane # "names" /\ ~map.paused =>
+        \A g \in 0..3 : (map.key = "" \/ g # map.run) =>
+             ENABLED (FinishRequest(g) /\ UNCHANGED map)
+MapClockFollowsPreviousFocus ==
+    [][(\E fg \in BOOLEAN : SampleMap(fg)) =>
+        map'.seconds = map.seconds +
+            (IF map.primed /\ map.seconds < 3 THEN 1 ELSE 0)]_vars
+MapSamplePrimesNextInterval ==
+    [][\A fg \in BOOLEAN : SampleMap(fg) =>
+        (map'.primed <=> (fg /\ map.running))]_vars
+LateAreaSplitsAtCutoff ==
+    lane = "late area" /\ departure.step > 1 =>
+        departure.split = 5 /\ departure.elapsed = 5 /\ departure.primed = -1
+PendingWork ==
+    CASE lane = "reader" -> reader.chunk # -1
+      [] lane = "inbox" -> replay.left > 0
+      [] lane = "replay" -> replay.phase = "queued"
+      [] lane \in {"late area", "pause then split", "pause then resume"} ->
+             departure.step <= Len(DepartureQueue)
+      [] OTHER -> FALSE
+DrainProgress == WF_vars(Next) => (PendingWork ~> ~PendingWork)
+
+BlockAlternatives ==
+    lane = "blocks" =>
+        /\ (reader.scan \in {"cancelled", "short", "failed"} =>
+             ENABLED (Next /\ reader'.scan = "suffix"))
+        /\ (reader.scan = "suffix" =>
+             \A result \in {"cancelled", "partial"}: ENABLED (Next /\ reader'.scan = result))
+        /\ (reader.scan = "partial" =>
+             \A result \in {"short", "failed", "ready"}: ENABLED (Next /\ reader'.scan = result))
+        /\ (reader.scan = "ready" =>
+             \A change \in {"same", "rotate", "truncate"}:
+                 ENABLED (ResumeSuffix(change) /\ Next /\
+                          reader'.rotated = (change = "rotate") /\
+                          reader'.bytes = (IF change = "same" THEN StartupSize ELSE 0)))
+
+BlockScanReturns ==
+    WF_vars(Next) =>
+        /\ ((lane = "blocks" /\ reader.scan \in {"suffix", "partial"})
+             ~> (reader.scan \in {"cancelled", "short", "failed", "ready"}))
+        /\ ((lane = "blocks" /\ reader.scan = "ready") ~> (reader.scan = "resumed"))
+        /\ ((lane = "blocks" /\ reader.scan = "resumed") ~> (reader.scan = "rechecked"))
 ====

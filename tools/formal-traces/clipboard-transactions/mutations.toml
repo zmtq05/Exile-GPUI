@@ -1,0 +1,72 @@
+config = '''
+SPECIFICATION Spec
+CONSTANTS
+    Scenarios = {"chat"}
+    ExtWrites = 1
+    PobWrites = 1
+    QueuedWrites = 1
+    TextEdits = 1
+    PermanentReleaseFailure = FALSE
+    ForeignOwnerlessItems = FALSE
+'''
+
+[[mutation]]
+rule = "invariant ChatProgressSafe"
+before = 'IF keyDowns = 1 THEN "chatSettle" ELSE "restoring"'
+after = 'IF chat.enters = 2 THEN "chatSettle" ELSE "restoring"'
+
+[[mutation]]
+rule = "action ChatRestoreOrder"
+before = '!.cancelled = ChatQueue \ {"write"}'
+after = '!.cancelled = ChatQueue'
+
+[[mutation]]
+rule = "invariant ChatProgressSafe"
+before = '!.late = "active"'
+after = '!.late = "cancelled"'
+
+[[mutation]]
+rule = "invariant ChatProgressSafe"
+before = '!.elevation = blocked /\ same /\ kind'
+after = '!.elevation = blocked /\ kind'
+
+[[mutation]]
+rule = "invariant ChatProgressSafe"
+before = 'chat.retries < 3'
+after = 'chat.retries < 2'
+
+[[mutation]]
+rule = "invariant NeverClobberExternalClipboard"
+before = 'IF PasteRestoreGuard THEN {"busy"'
+after = 'IF TRUE THEN {"busy"'
+
+[[mutation]]
+rule = "temporal ChatReturns"
+before = '\/ ChatAbort \/ ChatReenter'
+after = '\/ (phase = "chatAbort" /\ UNCHANGED vars) \/ ChatReenter'
+
+[[mutation]]
+rule = "action ChatRestoreOrder"
+before = 'IF cancel \/ (down /\ ~StillOk) THEN {"cancel"}'
+after = 'IF cancel THEN {"cancel"}'
+
+[[mutation]]
+rule = "action ChatCancellation"
+before = '!.viewChanged = TRUE, !.cancelled = @ \cup {"search"}'
+after = '!.viewChanged = TRUE, !.cancelled = ChatGames'
+
+[[mutation]]
+rule = "action ChatCancellation"
+before = '''
+    /\ fg' = TRUE
+    /\ UNCHANGED <<phase, chat, cancel, outcome, sendVars, clipVars, txVars>>'''
+after = '''
+    /\ fg' = TRUE /\ cancel' = FALSE
+    /\ UNCHANGED <<phase, chat, outcome, sendVars, clipVars, txVars>>'''
+
+[boundaries]
+view_keeps_chat = 'scen = "chat" /\ phase = "sending" /\ chat.viewChanged /\ chat.step = 7 /\ ~cancel /\ chat.cancelled = {"search"}'
+blocked_stranded = 'scen = "chat" /\ phase = "done" /\ outcome.kind = "Stranded" /\ ~chat.sameGame /\ sendRun = "Blocked"'
+partial_restore = 'scen = "chat" /\ phase = "done" /\ chat.restore = "partial" /\ chat.retries = 3'
+late_submission = 'scen = "chat" /\ phase = "done" /\ chat.late = "active" /\ fg /\ chat.lostFocus'
+final_release = 'scen = "chat" /\ phase = "done" /\ chat.step = 11 /\ chat.stop = "blocked" /\ outcome.kind = "Sent"'

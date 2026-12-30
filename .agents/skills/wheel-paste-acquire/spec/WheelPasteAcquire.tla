@@ -2,11 +2,11 @@
 EXTENDS Integers, Sequences, FiniteSets
 
 CONSTANTS MaxRequests, MaxChanges, MaxFocusLosses, QueueDepth, ChartSlice
-VARIABLES context, paste, jobs, popup, input, violations, offer
+VARIABLES context, paste, jobs, popup, input, violations, offer, reservation
 
 pipeline == <<context, paste, jobs, popup, input, violations>>
-vars == <<context, paste, jobs, popup, input, violations, offer>>
-Pipeline == offer < 0 /\ UNCHANGED offer
+vars == <<context, paste, jobs, popup, input, violations, offer, reservation>>
+Pipeline == offer < 0 /\ UNCHANGED <<offer, reservation>>
 
 Entries == {"strings", "template", "vendor"}
 Origin == [index |-> 0, n |-> 0]
@@ -27,21 +27,23 @@ Bounds(entry, cursor) ==
 EmptyWheel == [epoch |-> 0, entry |-> "strings", cursor |-> Origin, list |-> FALSE]
 NoSkip == [entry |-> "strings", cursor |-> Origin]
 EmptyPopup == [id |-> 0, phase |-> "closed", native |-> FALSE, digits |-> 0,
+               measured |-> FALSE, scroll |-> FALSE,
                front |-> FALSE, backed |-> FALSE, marked |-> FALSE, checked |-> FALSE,
                acquired |-> FALSE, auto |-> FALSE,
                view |-> 0, area |-> 0]
 NoInput == [id |-> 0, focus |-> 0, source |-> "none"]
-ReadyForEvent == popup.phase \in {"closed", "hidden", "visible"}
+FailedReceipt == popup.phase = "visible" /\ ~popup.marked
+ReadyForEvent == popup.phase \in {"closed", "hidden", "visible"} /\ ~FailedReceipt
 Ids == 1..(MaxRequests + 1)
 Status == {"queued", "accepted", "done", "rejected"}
 Request == [id : Ids, entry : Entries, cursor : [index : -1..3, n : 0..8],
             list : BOOLEAN, epoch : 0..(MaxRequests + 1), view : 0..MaxChanges, area : 0..MaxChanges,
-            status : Status, cancelled : BOOLEAN, ticketValid : BOOLEAN]
+            status : Status, cancelled : BOOLEAN, purchase : BOOLEAN, ticketValid : BOOLEAN]
 
 Init ==
     \* guide: enabled and not paused (PasteState::purchase checks both).
-    /\ \E enabled \in BOOLEAN :
-        context = [guide |-> enabled, view |-> 0, area |-> 0, changes |-> 0, focus |-> TRUE,
+    /\ \E enabled \in BOOLEAN, guard \in (IF ChartSlice THEN {"free"} ELSE {"free", "live"}) :
+        context = [guide |-> enabled, guard |-> guard, view |-> 0, area |-> 0, changes |-> 0, focus |-> TRUE,
                   losses |-> 0, focusEpoch |-> 0, focusHandled |-> TRUE, lastEpoch |-> 0, hook |-> 0, ended |-> 0]
     /\ paste = [lastId |-> 0, pending |-> {}, wheel |-> EmptyWheel,
                 workerMode |-> 0, purchase |-> FALSE, skipped |-> NoSkip, hasSkipped |-> FALSE]
@@ -51,6 +53,8 @@ Init ==
     /\ violations = {}
     \* offer 1: the guide already recorded this reward in SlotState.claimed_rewards.
     /\ offer \in (IF ChartSlice THEN {-2, -1} ELSE {-2, -1, 0, 1})
+    /\ \E owner \in IF offer = 1 THEN 1..3 ELSE {0} :
+        reservation = [prior |-> owner, gem |-> 0, excluded |-> FALSE, selected |-> FALSE]
 
 JobIds == {jobs[i].id : i \in DOMAIN jobs}
 PendingEpoch(id) == jobs[CHOOSE i \in DOMAIN jobs : jobs[i].id = id].epoch
@@ -65,6 +69,7 @@ ClearPaste ==
     [paste EXCEPT !.pending = {}, !.wheel = EmptyWheel,
                   !.hasSkipped = FALSE, !.skipped = NoSkip, !.purchase = FALSE]
 Room ==
+    /\ (context.guard = "free" \/ paste.lastId = 0)
     /\ Len(jobs) < QueueDepth
     /\ paste.lastId < MaxRequests
        \/ (~ChartSlice /\ paste.lastId = MaxRequests /\ context.ended # 0
@@ -72,6 +77,7 @@ Room ==
 NewRequest(at, list, epoch) ==
     [id |-> paste.lastId + 1, entry |-> at.entry, cursor |-> at.cursor, list |-> list, epoch |-> epoch,
      view |-> context.view, area |-> context.area, status |-> "queued", cancelled |-> FALSE,
+     purchase |-> IF epoch = 0 THEN at.entry = "vendor" ELSE paste.purchase,
      ticketValid |-> epoch = 0 /\ context.hook = 0]
 
 \* omni/paste.rs: pick_snapshot clears before request; only a vendor's first request opens a popup.
@@ -104,10 +110,13 @@ BasePosition ==
 
 \* paste.rs WheelSession::step_search. Entry::wheel first. Past its end, next_visible goes
 \* round the list, and an entry with no visible neighbour goes round inside itself.
+Adjacent(at, up) ==
+    IF at.entry = "template"
+    THEN [at.cursor EXCEPT !.n = IF up THEN @ + 1 ELSE @ - 1]
+    ELSE [at.cursor EXCEPT !.index = IF up THEN @ - 1 ELSE @ + 1]
+
 Step(list, at, up) ==
-    LET inside == IF at.entry = "template"
-                  THEN [at.cursor EXCEPT !.n = IF up THEN @ + 1 ELSE @ - 1]
-                  ELSE [at.cursor EXCEPT !.index = IF up THEN @ - 1 ELSE @ + 1]
+    LET inside == Adjacent(at, up)
         other == IF at.entry = "strings" THEN "template" ELSE "strings"
     IN IF Bounds(at.entry, inside) THEN [at EXCEPT !.cursor = inside]
        ELSE IF list THEN [entry |-> other, cursor |-> IF up THEN FarEnd(other, up) ELSE First(other)]
@@ -150,7 +159,8 @@ WorkerAccept ==
     /\ Pipeline
     /\ (\E i \in DOMAIN jobs : LiveJob(jobs[i])) /\ jobs[WorkerIndex].status = "queued"
     /\ ~jobs[WorkerIndex].cancelled /\ context.focus
-    /\ (jobs[WorkerIndex].entry # "vendor" \/ jobs[WorkerIndex].area = context.area)
+    /\ context.guard # "revoked"
+    /\ (~jobs[WorkerIndex].purchase \/ jobs[WorkerIndex].area = context.area)
     /\ jobs' = [jobs EXCEPT ![WorkerIndex].status = "accepted"]
     /\ UNCHANGED <<context, paste, popup, input, violations>>
 
@@ -164,6 +174,7 @@ WorkerSend ==
     /\ Pipeline
     /\ (\E i \in DOMAIN jobs : LiveJob(jobs[i])) /\ jobs[WorkerIndex].status = "accepted"
     /\ context.focus /\ ~jobs[WorkerIndex].cancelled
+    /\ context.guard # "revoked"
     /\ jobs' = [jobs EXCEPT ![WorkerIndex].status = "done"]
     /\ violations' = IF jobs[WorkerIndex].cancelled \/ ~context.focus THEN violations \cup {"worker"} ELSE violations
     /\ UNCHANGED <<context, paste, popup, input>>
@@ -175,7 +186,7 @@ InitialDone ==
        /\ context.focus /\ Current(j)
 
 ExpireModeTicket ==
-    /\ Pipeline /\ ~ChartSlice /\ InitialDone /\ jobs[1].ticketValid
+    /\ Pipeline /\ ~ChartSlice /\ context.guard = "free" /\ InitialDone /\ jobs[1].ticketValid
     /\ jobs' = [jobs EXCEPT ![1].ticketValid = FALSE]
     /\ UNCHANGED <<context, paste, popup, input, violations>>
 
@@ -271,10 +282,23 @@ ChangeArea ==
     /\ ReadyForEvent /\ context.changes < MaxChanges /\ context.losses = 0 /\ paste.purchase
     /\ context' = [context EXCEPT !.area = @ + 1, !.changes = @ + 1,
                      !.hook = IF paste.purchase /\ paste.wheel.epoch # 0 THEN 0 ELSE @]
-    /\ jobs' = CancelJobs(LAMBDA j : j.entry = "vendor")
+    /\ jobs' = CancelJobs(LAMBDA j : j.purchase \/ context.guard # "free")
     /\ paste' = IF paste.purchase THEN ClearPaste ELSE paste
     /\ popup' = [popup EXCEPT !.backed = FALSE]
     /\ UNCHANGED <<input, violations>>
+
+SearchAreaChanged ==
+    /\ Pipeline /\ offer = -1 /\ Len(jobs) = 1 /\ jobs[1].epoch = 0
+    /\ ReadyForEvent /\ context.changes < MaxChanges /\ context.losses = 0
+    /\ context' = [context EXCEPT !.area = @ + 1, !.changes = @ + 1]
+    /\ jobs' = CancelJobs(LAMBDA j : j.purchase \/ context.guard # "free")
+    /\ UNCHANGED <<paste, popup, input, violations>>
+
+RevokeTicket ==
+    /\ Pipeline /\ context.guard = "live" /\ Len(jobs) = 1
+    /\ context' = [context EXCEPT !.guard = "revoked"]
+    /\ jobs' = [jobs EXCEPT ![1].ticketValid = FALSE]
+    /\ UNCHANGED <<paste, popup, input, violations>>
 
 LoseFocus ==
     /\ Pipeline
@@ -303,8 +327,16 @@ GainFocus ==
 PlacePopup ==
     /\ Pipeline
     /\ popup.phase = "hidden" /\ popup.backed /\ context.focus
-    /\ \E success \in (IF ChartSlice THEN {TRUE} ELSE BOOLEAN) :
-        popup' = IF success THEN [popup EXCEPT !.phase = "placed"] ELSE EmptyPopup
+    /\ ~popup.measured
+    /\ \E success \in BOOLEAN :
+        popup' = IF success THEN [popup EXCEPT !.phase = "placed", !.measured = TRUE]
+                 ELSE EmptyPopup
+    /\ UNCHANGED <<context, paste, jobs, input, violations>>
+
+PlaceAgain ==
+    /\ Pipeline
+    /\ popup.phase = "hidden" /\ popup.backed /\ context.focus /\ popup.measured
+    /\ popup' = [popup EXCEPT !.phase = "placed"]
     /\ UNCHANGED <<context, paste, jobs, input, violations>>
 
 \* ShownPurchase::present checks the foreground again after the native show. Without it the
@@ -320,7 +352,8 @@ RecheckFront ==
 GrantDigits ==
     /\ Pipeline
     /\ popup.phase = "inFront"
-    /\ popup' = [popup EXCEPT !.phase = "presented", !.digits = popup.id]
+    /\ \E clipped \in BOOLEAN :
+        popup' = [popup EXCEPT !.phase = "presented", !.digits = popup.id, !.scroll = clipped]
     /\ UNCHANGED <<context, paste, jobs, input, violations>>
 
 SkipShow ==
@@ -341,7 +374,7 @@ ShowPopup ==
 ConfirmPopup ==
     /\ Pipeline
     /\ popup.phase = "presented"
-    /\ \E writable \in (IF ChartSlice \/ ~popup.auto \/ popup.marked THEN {TRUE} ELSE BOOLEAN) :
+    /\ \E writable \in (IF ~popup.auto \/ popup.marked THEN {TRUE} ELSE BOOLEAN) :
         LET confirm == popup.backed /\ FreshPopup /\ ~popup.marked IN
         /\ popup' = [popup EXCEPT !.phase = "visible",
                       !.backed = @ /\ writable,
@@ -355,7 +388,7 @@ ConfirmPopup ==
 BeginHide ==
     /\ Pipeline
     /\ popup.phase = "visible" /\ (~context.focus \/ ~popup.backed)
-    /\ popup' = [popup EXCEPT !.phase = "hiding", !.digits = 0]
+    /\ popup' = [popup EXCEPT !.phase = "hiding", !.digits = 0, !.scroll = FALSE]
     /\ UNCHANGED <<context, paste, jobs, input, violations>>
 
 FinishHide ==
@@ -407,39 +440,41 @@ Done == UNCHANGED vars
 \* Two outstanding gems competing for one offer. An excluded gem never reserves it. It may
 \* still show an offer that this plan reserved, but not one the guide recorded for another gem.
 \* acquire.rs plan() starts its claimed set from the rewards the guide recorded.
-ReserveOffer ==
-    /\ offer \in {0, 1}
-    /\ \E excluded \in BOOLEAN :
-        LET selectable == excluded \/ offer = 0 IN
-        offer' = IF selectable /\ ~excluded THEN offer + 1 ELSE offer
+ReserveGem(gem, excluded) ==
+    /\ offer \in {0, 1} /\ gem \in {1, 2}
+    /\ LET selectable == IF excluded THEN reservation.prior \in {0, gem} ELSE offer = 0
+       IN /\ offer' = IF selectable /\ ~excluded THEN offer + 1 ELSE offer
+          /\ reservation' = [reservation EXCEPT !.gem = gem, !.excluded = excluded,
+                                                 !.selected = selectable]
     /\ UNCHANGED pipeline
+TryReserve(excluded) == \E gem \in {1, 2} : ReserveGem(gem, excluded)
+ReserveOffer == \E excluded \in BOOLEAN : TryReserve(excluded)
 
 
+ServiceQueue == WorkerAccept \/ WorkerReject \/ WorkerSend \/ HandleResult \/ FinishHide
 Next ==
     \/ Pick
     \/ Scroll
     \/ SkipLongString
-    \/ WorkerAccept
-    \/ WorkerReject
-    \/ WorkerSend
+    \/ ServiceQueue
     \/ ExpireModeTicket
-    \/ HandleResult
     \/ HookEnds
     \/ HandleWheelEnd
     \/ ChangeView
     \/ RecallMap
     \/ ChangeArea
+    \/ SearchAreaChanged
+    \/ RevokeTicket
     \/ LoseFocus
     \/ NoticeFocusLoss
     \/ GainFocus
-    \/ PlacePopup
+    \/ PlacePopup \/ PlaceAgain
     \/ SkipShow
     \/ ShowPopup
     \/ RecheckFront
     \/ GrantDigits
     \/ ConfirmPopup
     \/ BeginHide
-    \/ FinishHide
     \/ CloseHidden
     \/ RequestClose
     \/ QueueAcquireInput
@@ -475,6 +510,11 @@ NoCancelledSend == "worker" \notin violations
 OnlyCurrentPopupInput == "input" \notin violations
 CheckedMatchesAcquired == (popup.backed /\ popup.marked) => popup.checked = popup.acquired
 OfferReservedAtMostOnce == offer # 2
+OfferAvailableToEligibleGem == offer = 0 => ENABLED (TryReserve(FALSE) /\ offer' = 1)
+ExcludedGemPreservesOffer == [][TryReserve(TRUE) => offer' = offer]_vars
+PublishedDigitsIdentifyPopup ==
+    /\ (popup.digits # 0 <=> popup.phase \in {"presented", "visible"})
+    /\ (popup.digits # 0 => popup.digits = popup.id /\ popup.front)
 
 \* Foreground loss and an area change must reach jobs already accepted by the worker.
 InvalidJobsAreCancelled ==
@@ -659,4 +699,57 @@ AutomaticAcquisitionRequiresFocus ==
     [][(ConfirmPopup /\ ~popup.acquired /\ popup'.acquired) =>
         /\ popup.front /\ popup.digits = popup.id /\ popup.native /\ popup.backed
         /\ popup.view = context.view /\ popup.area = context.area]_vars
+ReservationRespectsOwner ==
+    [][offer >= 0 =>
+        /\ reservation'.prior = reservation.prior
+        /\ IF reservation'.excluded
+           THEN (reservation'.selected <=> (reservation.prior = 0 \/ reservation.prior = reservation'.gem))
+           ELSE /\ (reservation'.selected <=> offer = 0)
+                /\ offer' = 1]_vars
+JobsMatchSelection ==
+    \A i \in DOMAIN jobs :
+        /\ (jobs[i].purchase <=> jobs[i].entry = "vendor")
+        /\ (jobs[i].purchase <=> offer = -2)
+        /\ (i > 1 => jobs[i - 1].id < jobs[i].id)
+AreaChangeCancelsGuardedSearch ==
+    [][SearchAreaChanged =>
+        jobs'[1].cancelled =
+            (jobs[1].cancelled \/ (LiveJob(jobs[1]) /\ context.guard # "free"))]_vars
+RevokedTicketCannotSend ==
+    [][(context.guard = "revoked" /\ Len(jobs') = 1 /\ Len(jobs) = 1 /\ LiveJob(jobs[1])) =>
+        jobs'[1].status # "done"]_vars
+RevokedTicketCannotArm ==
+    context.guard = "revoked" => context.hook = 0 /\ paste.wheel = EmptyWheel
+CaptureCurrentPopup ==
+    [][(input = NoInput /\ input' # NoInput) =>
+        /\ input'.id = popup.id /\ input'.focus = context.focusEpoch /\ context.focus
+        /\ IF input'.source = "digit" THEN popup.digits = popup.id /\ popup.digits # 0
+           ELSE input'.source = "click" /\ popup.phase = "visible" /\ popup.native]_vars
+EditRequiresVisibleReceipt ==
+    [][(input # NoInput /\ input' = NoInput /\ popup'.checked # popup.checked) =>
+        /\ popup.phase = "visible" /\ popup.native /\ popup.backed /\ popup.marked
+        /\ popup.id = input.id /\ popup.view = context.view /\ popup.area = context.area
+        /\ context.focus /\ input.focus = context.focusEpoch
+        /\ popup'.acquired # popup.acquired]_vars
+QueueProgress == WF_vars(ServiceQueue /\ Next) => (Len(jobs) > 0 ~> jobs = <<>>)
+
+PopupCustody ==
+    /\ (popup.native \/ popup.phase = "placed") => popup.measured
+    /\ popup.scroll => popup.native /\ popup.digits = popup.id /\ popup.id # 0
+    /\ FailedReceipt => popup.auto /\ ~popup.backed /\ ~popup.acquired
+
+ReentryKeepsReceipt ==
+    [][(popup.id # 0 /\ popup'.id = popup.id) =>
+        /\ (popup.measured => popup'.measured)
+        /\ (popup.marked => popup'.marked)
+        /\ ((popup.marked /\ popup.phase = "presented") =>
+             /\ popup'.acquired = popup.acquired /\ popup'.checked = popup.checked)]_vars
+
+PresentationStep ==
+    SkipShow \/ ShowPopup \/ RecheckFront \/ GrantDigits \/ ConfirmPopup
+    \/ (BeginHide /\ FailedReceipt) \/ FinishHide
+PresentationReturns ==
+    WF_vars(PresentationStep /\ Next) =>
+        /\ (~ReadyForEvent ~> ReadyForEvent)
+        /\ (FailedReceipt ~> (popup = EmptyPopup))
 =============================================================================

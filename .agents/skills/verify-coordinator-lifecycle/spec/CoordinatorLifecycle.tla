@@ -4,7 +4,6 @@
  * AutoCloseTimer (disconnect countdown + process liveness probing),
  * Calibration settings-window handoff, and representative window-backed overlay.
  *
- * Source at 9cef00be2d15:
  *   - crates/app/src/app/coordinator/lifecycle.rs (AutoCloseTimer)
  *   - crates/app/src/app/coordinator/attachment.rs (poll_attachment, detach_game)
  *   - crates/app/src/app/coordinator/calibration.rs (CalibrationPhase, SettingsCalibration)
@@ -12,27 +11,38 @@
  *   - crates/app/src/app/coordinator/{overlays,tray,qol,map_tracker,panels,hold_view}.rs (OverlaySlot)
  *   - crates/app/src/app/slots.rs (SlotOverlay, guide_select_allowed)
  *)
-EXTENDS Naturals
+EXTENDS Naturals, Sequences, FiniteSets
 
 VARIABLES
+    health,
     attached,               \* Coordinator.attached.is_some()
     process_alive,          \* game::is_process_running()
     ever_attached,          \* AutoCloseTimer.ever_attached
     disconnected_ticks,     \* 0 = None, 1 = counting, 2 = expired
     probing_process,        \* AutoCloseTimer.probing_process
-    blocked,                \* auto_close_blocked without the slot selection: settings, slot import, failed slot save, note/alarm save pending or failed
+    blocked,
+    settings_open,
+    unsettled,
+    disabled_tick,
+    test_requested,
     slots_open,             \* SlotOverlay::is_open(), the slot selection over the game
     quit,                   \* Coordinator main loop exited
     settings_hidden_by_cal, \* originating window is still tracked, not a visibility sample
     cal_stage,              \* "idle" | "fg" | "capture" | "test" | "open" | "restore"
-    cal_delivery,           \* recipient of a restore or test result
+    cal_delivery,
     overlay_slot,           \* representative OverlaySlot<W>: "closed" | "queued" | "open"
     reconnect_blocked,      \* unexpected hook exit exhausted the restart budget
     restart_failed,         \* game-switch restart failure latch
     probe_ready             \* first probe or interval elapsed
 
-vars == <<attached, process_alive, ever_attached, disconnected_ticks, probing_process,
+inputs == <<settings_open, unsettled, disabled_tick, test_requested>>
+NoDelivery == [restore |-> "none", result |-> "none"]
+Recipients == {"none", "original", "replacement"}
+
+core == <<inputs, attached, process_alive, ever_attached, disconnected_ticks, probing_process,
           blocked, slots_open, quit, settings_hidden_by_cal, cal_stage, cal_delivery, overlay_slot, reconnect_blocked, restart_failed, probe_ready>>
+
+vars == <<core, health>>
 
 TypeOK ==
     /\ reconnect_blocked \in BOOLEAN
@@ -48,10 +58,14 @@ TypeOK ==
     /\ quit \in BOOLEAN
     /\ settings_hidden_by_cal \in BOOLEAN
     /\ cal_stage \in {"idle", "fg", "capture", "test", "open", "restore"}
-    /\ cal_delivery \in {"none", "original", "replacement"}
+    /\ settings_open \in BOOLEAN
+    /\ unsettled \in BOOLEAN
+    /\ disabled_tick \in BOOLEAN
+    /\ test_requested \in BOOLEAN
+    /\ cal_delivery \in [restore: Recipients, result: Recipients]
     /\ overlay_slot \in {"closed", "queued", "open"}
 
-Init ==
+BaseInit ==
     /\ reconnect_blocked = FALSE
     /\ restart_failed = FALSE
     /\ probe_ready = TRUE
@@ -65,13 +79,19 @@ Init ==
     /\ quit = FALSE
     /\ settings_hidden_by_cal = FALSE
     /\ cal_stage = "idle"
-    /\ cal_delivery = "none"
+    /\ cal_delivery = NoDelivery
+    /\ settings_open = FALSE
+    /\ unsettled = FALSE
+    /\ disabled_tick = FALSE
+    /\ test_requested = FALSE
     /\ overlay_slot = "closed"
 
 \* Game starts and Coordinator attaches (attach_game)
 AttachGame ==
     /\ ~quit
-    /\ cal_delivery' = "none"
+    /\ cal_delivery' = NoDelivery
+    /\ disabled_tick' = FALSE
+    /\ UNCHANGED <<settings_open, unsettled, test_requested>>
     /\ ~attached
     /\ ~reconnect_blocked
     /\ attached' = TRUE
@@ -88,7 +108,8 @@ AttachGame ==
 \* setting that drops the attached executable from the game list (apply_saved_settings)
 DetachWindow(blockReconnect) ==
     /\ ~quit
-    /\ cal_delivery' = "none"
+    /\ cal_delivery' = NoDelivery
+    /\ UNCHANGED inputs
     /\ attached
     /\ attached' = FALSE
     /\ reconnect_blocked' = blockReconnect
@@ -107,7 +128,8 @@ HookReconnectBlocked == DetachWindow(TRUE)
 \* failed slot saves, drafts (even for disabled features), pending pastes or note saves defer the spawn.
 GameSwitchRestartFailed ==
     /\ ~quit
-    /\ cal_delivery' = "none"
+    /\ cal_delivery' = NoDelivery
+    /\ UNCHANGED inputs
     /\ ~attached
     /\ ~reconnect_blocked
     /\ ~restart_failed
@@ -119,7 +141,8 @@ GameSwitchRestartFailed ==
 \* A running process can lack a usable window, including during reconnect lockout.
 GameProcessStarts ==
     /\ ~quit
-    /\ cal_delivery' = "none"
+    /\ cal_delivery' = NoDelivery
+    /\ UNCHANGED inputs
     /\ ~process_alive
     /\ process_alive' = TRUE
     /\ UNCHANGED <<slots_open, attached, ever_attached, disconnected_ticks, probing_process, blocked,
@@ -129,7 +152,8 @@ GameProcessStarts ==
 \* because is_process_running searches the listed names.
 GameExits ==
     /\ ~quit
-    /\ cal_delivery' = "none"
+    /\ cal_delivery' = NoDelivery
+    /\ UNCHANGED inputs
     /\ process_alive
     /\ process_alive' = FALSE
     /\ attached' = FALSE
@@ -139,31 +163,42 @@ GameExits ==
     /\ UNCHANGED <<ever_attached, disconnected_ticks, probing_process,
                    blocked, quit, settings_hidden_by_cal, reconnect_blocked, restart_failed, probe_ready>>
 
-\* First shared auto-close blocker appears (settings, slot import, failed slot save, note or alarm save)
 OpenSettings ==
     /\ ~quit
-    /\ cal_delivery' = "none"
-    /\ ~blocked
-    /\ ~settings_hidden_by_cal
+    /\ cal_delivery' = NoDelivery
+    /\ ~settings_open
+    /\ settings_open' = TRUE
     /\ blocked' = TRUE
+    /\ UNCHANGED <<unsettled, disabled_tick, test_requested>>
     /\ UNCHANGED <<slots_open, attached, process_alive, ever_attached, disconnected_ticks, probing_process,
                    quit, settings_hidden_by_cal, cal_stage, overlay_slot, reconnect_blocked, restart_failed, probe_ready>>
 
-\* The last shared blocker clears. Losing the window leaves the handoff pending.
 CloseSettings ==
     /\ ~quit
-    /\ cal_delivery' = "none"
-    /\ blocked
+    /\ cal_delivery' = NoDelivery
+    /\ settings_open
+    /\ settings_open' = FALSE
     /\ settings_hidden_by_cal' = FALSE
-    /\ blocked' = FALSE
+    /\ blocked' = unsettled
+    /\ UNCHANGED <<unsettled, disabled_tick, test_requested>>
     /\ UNCHANGED <<slots_open, attached, process_alive, ever_attached, disconnected_ticks, probing_process,
                    quit, cal_stage, overlay_slot, reconnect_blocked, restart_failed, probe_ready>>
+
+ChangeUnsettled ==
+    /\ ~quit
+    /\ cal_delivery' = NoDelivery
+    /\ unsettled' = ~unsettled
+    /\ blocked' = (settings_open \/ unsettled')
+    /\ UNCHANGED <<settings_open, disabled_tick, test_requested, slots_open, attached, process_alive,
+                   ever_attached, disconnected_ticks, probing_process, quit, settings_hidden_by_cal,
+                   cal_stage, overlay_slot, reconnect_blocked, restart_failed, probe_ready>>
 
 \* guide_select_allowed and open_for_missing_pob need a game and no active calibration.
 \* The foreground wait is not active yet, so the selection can still open there.
 OpenSlotSelection ==
     /\ ~quit
-    /\ cal_delivery' = "none"
+    /\ cal_delivery' = NoDelivery
+    /\ UNCHANGED inputs
     /\ attached
     /\ ~slots_open
     /\ cal_stage \in {"idle", "fg"}
@@ -173,7 +208,8 @@ OpenSlotSelection ==
 
 CloseSlotSelection ==
     /\ ~quit
-    /\ cal_delivery' = "none"
+    /\ cal_delivery' = NoDelivery
+    /\ UNCHANGED inputs
     /\ slots_open
     /\ slots_open' = FALSE
     /\ UNCHANGED <<attached, process_alive, ever_attached, disconnected_ticks, probing_process, blocked,
@@ -182,9 +218,12 @@ CloseSlotSelection ==
 \* User clicks "화면 보정" in Settings window (request_settings_calibration, menu/calibration.rs)
 RequestSettingsCalibration ==
     /\ ~quit
-    /\ cal_delivery' = "none"
+    /\ cal_delivery' = NoDelivery
+    /\ UNCHANGED <<settings_open, unsettled, disabled_tick>>
     /\ attached
-    /\ blocked
+    /\ settings_open
+    /\ test_requested' \in BOOLEAN
+    /\ (slots_open => test_requested')
     /\ cal_stage = "idle"
     /\ ~settings_hidden_by_cal
     /\ settings_hidden_by_cal' = TRUE
@@ -198,24 +237,28 @@ RequestSettingsCalibration ==
 \* the foreground wait refuses the capture. That refusal is FinishOrAbortCalibration.
 AdvanceCalibration ==
     /\ ~quit
-    /\ cal_delivery' = "none"
+    /\ cal_delivery' = NoDelivery
+    /\ UNCHANGED inputs
     /\ attached
     /\ cal_stage \in {"fg", "capture"}
-    /\ cal_stage' \in (IF cal_stage = "fg" THEN {"capture", "test"} ELSE {"open"})
+    /\ cal_stage' = (IF cal_stage = "capture" THEN "open"
+                     ELSE IF test_requested THEN "test" ELSE "capture")
     /\ (cal_stage' = "capture" => ~slots_open)
     /\ UNCHANGED <<slots_open, attached, process_alive, ever_attached, disconnected_ticks, probing_process,
                    blocked, quit, settings_hidden_by_cal, overlay_slot, reconnect_blocked, restart_failed, probe_ready>>
 
-\* Conservatively treat a new blocker after window loss as a replacement window.
 CurrentRecipient ==
-    IF ~blocked THEN "none" ELSE IF settings_hidden_by_cal THEN "original" ELSE "replacement"
+    IF ~settings_open THEN "none" ELSE IF settings_hidden_by_cal THEN "original" ELSE "replacement"
 
 EndHandoff(deliverResult) ==
     /\ ~quit
     /\ cal_stage # "idle"
     /\ LET restore == settings_hidden_by_cal
            publish == deliverResult /\ settings_hidden_by_cal
-       IN cal_delivery' = IF restore \/ publish THEN CurrentRecipient ELSE "none"
+       IN cal_delivery' = [restore |-> IF restore THEN CurrentRecipient ELSE "none",
+                           result |-> IF publish THEN CurrentRecipient ELSE "none"]
+    /\ test_requested' = FALSE
+    /\ UNCHANGED <<settings_open, unsettled, disabled_tick>>
     /\ settings_hidden_by_cal' = FALSE
     /\ cal_stage' = "idle"
     /\ UNCHANGED <<slots_open, attached, process_alive, ever_attached, disconnected_ticks, probing_process,
@@ -233,27 +276,29 @@ FinishOrAbortCalibration == EndHandoff(FALSE)
 \* User queues an overlay open from tray while attached (OverlaySlot::request_tray_toggle)
 QueueOverlayOpen ==
     /\ ~quit
-    /\ cal_delivery' = "none"
+    /\ cal_delivery' = NoDelivery
+    /\ UNCHANGED inputs
     /\ attached
     /\ overlay_slot = "closed"
     /\ overlay_slot' = "queued"
     /\ UNCHANGED <<slots_open, attached, process_alive, ever_attached, disconnected_ticks, probing_process,
                    blocked, quit, settings_hidden_by_cal, cal_stage, reconnect_blocked, restart_failed, probe_ready>>
 
-\* Foreground sync consumes OverlaySlot::Queued and opens window (OverlaySlot::take_queued -> set_open)
 ConsumeOverlayOpen ==
     /\ ~quit
-    /\ cal_delivery' = "none"
+    /\ cal_delivery' = NoDelivery
+    /\ UNCHANGED inputs
     /\ attached
     /\ overlay_slot = "queued"
-    /\ overlay_slot' = "open"
+    /\ overlay_slot' \in {"open", "closed"}
     /\ UNCHANGED <<slots_open, attached, process_alive, ever_attached, disconnected_ticks, probing_process,
                    blocked, quit, settings_hidden_by_cal, cal_stage, reconnect_blocked, restart_failed, probe_ready>>
 
 \* Tray toggle in foreground opens immediately (OverlayToggle::OpenNow).
 OpenOverlayNow ==
     /\ ~quit
-    /\ cal_delivery' = "none"
+    /\ cal_delivery' = NoDelivery
+    /\ UNCHANGED inputs
     /\ attached
     /\ overlay_slot = "closed"
     /\ overlay_slot' = "open"
@@ -263,7 +308,8 @@ OpenOverlayNow ==
 \* Toggle, window close, or foreground loss closes an open slot; a queued request can be canceled.
 CloseOrCancelOverlay ==
     /\ ~quit
-    /\ cal_delivery' = "none"
+    /\ cal_delivery' = NoDelivery
+    /\ UNCHANGED inputs
     /\ overlay_slot \in {"queued", "open"}
     /\ overlay_slot' = "closed"
     /\ UNCHANGED <<slots_open, attached, process_alive, ever_attached, disconnected_ticks, probing_process,
@@ -272,7 +318,8 @@ CloseOrCancelOverlay ==
 \* A sampled probe becomes eligible again after the abstract interval.
 ProbeIntervalElapsed ==
     /\ ~quit
-    /\ cal_delivery' = "none"
+    /\ cal_delivery' = NoDelivery
+    /\ UNCHANGED inputs
     /\ ~probe_ready
     /\ probe_ready' = TRUE
     /\ UNCHANGED <<slots_open, attached, process_alive, ever_attached, disconnected_ticks, probing_process,
@@ -284,7 +331,9 @@ EarlyProbeDue == (reconnect_blocked \/ restart_failed \/ probing_process) /\ pro
 \* AutoCloseTimer::should_quit while detached (lifecycle.rs).
 AutoCloseTick ==
     /\ ~quit
-    /\ cal_delivery' = "none"
+    /\ cal_delivery' = NoDelivery
+    /\ disabled_tick' = FALSE
+    /\ UNCHANGED <<settings_open, unsettled, test_requested>>
     /\ ~attached
     /\ IF ~ever_attached \/ blocked \/ slots_open
        THEN /\ disconnected_ticks' = 0
@@ -309,6 +358,15 @@ AutoCloseTick ==
                                    /\ UNCHANGED <<disconnected_ticks, probing_process>>
     /\ UNCHANGED <<slots_open, attached, process_alive, ever_attached, blocked,
                    settings_hidden_by_cal, cal_stage, overlay_slot, reconnect_blocked, restart_failed>>
+
+DisabledTick ==
+    /\ ~quit /\ ~attached
+    /\ cal_delivery' = NoDelivery
+    /\ disabled_tick' = TRUE
+    /\ disconnected_ticks' = 0 /\ probe_ready' = TRUE
+    /\ UNCHANGED <<settings_open, unsettled, test_requested, slots_open, attached, process_alive,
+                   ever_attached, probing_process, blocked, quit, settings_hidden_by_cal, cal_stage,
+                   overlay_slot, reconnect_blocked, restart_failed>>
 
 \* A due live-process sample resets the timer before it can advance.
 EarlyLiveProbeResetsCountdown ==
@@ -343,7 +401,7 @@ Done ==
     /\ quit
     /\ UNCHANGED vars
 
-Next ==
+CoordinatorNext ==
     \/ AttachGame
     \/ DetachWindowProcessAlive
     \/ HookReconnectBlocked
@@ -352,6 +410,7 @@ Next ==
     \/ GameExits
     \/ OpenSettings
     \/ CloseSettings
+    \/ ChangeUnsettled
     \/ OpenSlotSelection
     \/ CloseSlotSelection
     \/ RequestSettingsCalibration
@@ -363,8 +422,109 @@ Next ==
     \/ OpenOverlayNow
     \/ CloseOrCancelOverlay
     \/ AutoCloseTick
+    \/ DisabledTick
     \/ ProbeIntervalElapsed
     \/ Done
+
+HookTimes == {0, 10, 20, 299, 300, 310, 600}
+HookStart(mode) == [phase |-> mode, history |-> <<>>, at |-> 0, earliest |-> 0]
+HookInit == BaseInit /\ health = HookStart("search")
+Init == (BaseInit /\ health = HookStart("main")) \/ HookInit
+
+HookFind ==
+    /\ health.phase = "search" /\ ~quit /\ ~reconnect_blocked
+    /\ IF process_alive THEN UNCHANGED core ELSE GameProcessStarts
+    /\ health' = [health EXCEPT !.phase = "starting"]
+HookInstall ==
+    /\ health.phase = "starting"
+    /\ \/ /\ GameExits
+          /\ health' = [health EXCEPT !.phase = "search"]
+       \/ /\ AttachGame
+          /\ \E mode \in {"hook", "fallback"}:
+               health' = [health EXCEPT !.phase = mode]
+HookSignal ==
+    /\ health.phase = "hook"
+    /\ UNCHANGED core
+    /\ \E at \in HookTimes:
+        /\ at >= health.earliest
+        /\ health' = [health EXCEPT !.phase = "reported", !.at = at, !.earliest = at + 1]
+HookDetach ==
+    /\ health.phase \in {"hook", "fallback", "reported"}
+    /\ DetachWindowProcessAlive
+    /\ health' = [health EXCEPT !.phase = "search", !.at = 0]
+HookTake ==
+    /\ health.phase = "reported"
+    /\ UNCHANGED core
+    /\ \E delay \in 0..1:
+        health' = [health EXCEPT !.phase = "taken", !.earliest = @ + delay]
+HookRecord ==
+    /\ health.phase = "taken"
+    /\ LET prev == health.history
+           recent == {i \in 1..Len(prev): health.at < prev[i] + 300}
+           stop == Cardinality(recent) >= 3
+           keep == IF Len(prev) = 3 THEN Tail(prev) ELSE prev
+       IN /\ DetachWindow(stop)
+          /\ health' = [health EXCEPT !.phase = IF stop THEN "locked" ELSE "search",
+                    !.history = IF stop THEN prev ELSE Append(keep, health.at), !.at = 0]
+HookTimer ==
+    /\ health.phase \in {"search", "locked"}
+    /\ UNCHANGED health
+    /\ (GameExits \/ GameProcessStarts \/ AutoCloseTick \/ ProbeIntervalElapsed \/ Done)
+HookStep ==
+    \/ HookFind \/ HookInstall \/ HookSignal \/ HookDetach
+    \/ HookTake \/ HookRecord \/ HookTimer
+Next ==
+    \/ /\ health.phase = "main" /\ UNCHANGED health
+       /\ CoordinatorNext
+    \/ HookStep
+
+HookState ==
+    health.phase # "main" =>
+        /\ health.phase \in {"search", "starting", "hook", "fallback", "reported", "taken", "locked"}
+        /\ (attached <=> health.phase \in {"hook", "fallback", "reported", "taken"})
+        /\ (reconnect_blocked <=> health.phase = "locked")
+        /\ Len(health.history) <= 3 /\ health.at \in HookTimes
+        /\ \A i \in 1..Len(health.history):
+            /\ health.history[i] \in HookTimes
+            /\ health.history[i] < health.earliest
+            /\ (i > 1 => health.history[i-1] < health.history[i])
+        /\ (health.phase \notin {"reported", "taken"} => health.at = 0)
+        /\ (health.phase = "search" /\ ~quit => ENABLED (Next /\ health'.phase = "starting"))
+        /\ (health.phase = "starting" =>
+            /\ ENABLED (Next /\ health'.phase = "hook")
+            /\ ENABLED (Next /\ health'.phase = "fallback")
+            /\ ENABLED (Next /\ health'.phase = "search" /\ ~process_alive'))
+        /\ (health.phase = "fallback" => ~ENABLED (Next /\ health'.phase = "reported"))
+        /\ (health.phase = "hook" =>
+             \A at \in HookTimes: at >= health.earliest =>
+                 ENABLED (Next /\ health'.phase = "reported" /\ health'.at = at))
+        /\ (health.phase = "reported" =>
+            /\ ENABLED (Next /\ health'.phase = "search" /\ ~attached')
+            /\ \A delay \in 0..1:
+                ENABLED (Next /\ health'.phase = "taken" /\ health'.earliest = health.at + delay + 1))
+HookWindowPolicy ==
+    [][(health.phase # "main") =>
+        LET prev == health.history
+            full == Len(prev) = 3
+            lock == full /\ prev[1] + 300 > health.at
+        IN IF health.phase = "taken"
+           THEN /\ ~attached' /\ reconnect_blocked' = lock
+                /\ health'.history =
+                    IF lock THEN prev
+                    ELSE IF full THEN <<prev[2], prev[3], health.at>>
+                    ELSE Append(prev, health.at)
+           ELSE /\ health'.history = prev
+                /\ reconnect_blocked' = reconnect_blocked
+                /\ (health'.phase = "reported" => health.phase = "hook" /\ health'.at >= health.earliest)
+                /\ (health.phase = "starting" /\ ~process_alive' => ever_attached' = ever_attached)
+                /\ (health.phase = "locked" => health'.phase = "locked")
+                /\ (health'.phase = "taken" =>
+                     health.phase = "reported" /\ health'.at = health.at)]_vars
+HookBusy == health.phase \in {"starting", "reported", "taken"}
+HookProgress ==
+    WF_vars(HookBusy /\ Next) =>
+        /\ (health.phase = "starting" ~> (attached \/ health.phase = "search"))
+        /\ (health.phase \in {"reported", "taken"} ~> ~attached)
 
 Spec == Init /\ [][Next]_vars
 
@@ -399,7 +559,8 @@ SettingsNotHiddenWithoutBlocked ==
     settings_hidden_by_cal => blocked
 
 CalibrationOnlyToOriginalWindow ==
-    cal_delivery # "replacement"
+    /\ cal_delivery.restore # "replacement"
+    /\ cal_delivery.result # "replacement"
 
 TestNeverOpensEditor ==
     [][cal_stage = "test" => cal_stage' # "open"]_vars
@@ -408,4 +569,35 @@ TestNeverOpensEditor ==
 EditorRequiresCaptureStage ==
     [][(cal_stage # "open" /\ cal_stage' = "open") => cal_stage = "capture"]_vars
 
+QueuedOpenConsumed ==
+    overlay_slot = "queued" =>
+        /\ ENABLED (ConsumeOverlayOpen /\ overlay_slot' = "closed")
+        /\ ENABLED (ConsumeOverlayOpen /\ overlay_slot' = "open")
+AllBlockersCount == blocked = (settings_open \/ unsettled)
+DisabledClearsTimer == disabled_tick => disconnected_ticks = 0 /\ probe_ready /\ ~quit
+HandoffHasOrigin == settings_hidden_by_cal => settings_open /\ cal_stage # "idle"
+RequestKindPreserved ==
+    /\ (cal_stage \in {"capture", "open"} => ~test_requested)
+    /\ (cal_stage = "test" => test_requested)
+CheckSlotsAtRequest ==
+    [][(cal_stage = "idle" /\ cal_stage' = "fg" /\ slots_open) => test_requested']_vars
+RestorationMatchesOrigin ==
+    [][(cal_stage # "idle" /\ cal_stage' = "idle") =>
+       cal_delivery'.restore = (IF settings_hidden_by_cal THEN "original" ELSE "none")]_vars
+ValidTestCanPublish ==
+    cal_stage = "test" /\ settings_hidden_by_cal =>
+        ENABLED (CompleteCalibrationTest /\ cal_delivery'.result = "original")
+OnlyTestPublishes ==
+    [][cal_delivery'.result # "none" =>
+       (cal_stage = "test" /\ settings_hidden_by_cal /\ cal_stage' = "idle")]_vars
+
+CanExpire == ever_attached /\ ~attached /\ ~process_alive /\ ~blocked /\ ~slots_open /\ ~disabled_tick
+TimerProgress ==
+    (WF_vars(~disabled_tick /\ AutoCloseTick /\ Next) /\ WF_vars(ProbeIntervalElapsed /\ Next)) =>
+        (CanExpire ~> (quit \/ ~CanExpire))
+
+PollHandoff == cal_stage # "open" /\ FinishOrAbortCalibration /\ Next
+HandoffProgress ==
+    WF_vars(PollHandoff) =>
+        (settings_hidden_by_cal ~> (~settings_hidden_by_cal \/ cal_stage = "open"))
 ====

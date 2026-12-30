@@ -1,4 +1,4 @@
-export const title = "Lab layouts, guide copies, search and templates";
+export const title = "Lab layouts, guide copies, price notices, search and templates";
 
 export const colors = {
   lab: "teal",
@@ -10,15 +10,36 @@ export const colors = {
 
 export const group = ({ lab, copy, tpl }) => {
   if (copy.work === "lost") return "error";
-  if (lab.run) return "lab";
+  if (lab.run || lab.route.phase !== "off" || lab.recovery !== "off") return "lab";
   if (tpl.search) return "search";
   if (tpl.run) return "template";
   return "copy";
 };
 
 export const state = ({ lab, copy, tpl }) => {
+  if (lab.recovery !== "off") return `중단된 미궁 자료 복구 (${lab.recovery})`;
+  if (lab.route.phase !== "off") return `시험 구간 ${lab.route.phase}, 선택한 방 ${lab.route.selected}`;
+  if (copy.batch.phase !== "off") {
+    return {
+      start: "두 막의 사용자 사본 확인",
+      choice: "사본 복원 선택 대기",
+      reset: "오류가 남은 막 복원",
+      recheck: "기본 막과 함께 다시 검사",
+      refused: "사용자 사본끼리 충돌",
+      dismissed: "남은 사본 보존",
+      done: "가이드 복원 완료",
+    }[copy.batch.phase];
+  }
+  if (copy.price) {
+    if (copy.fetching) return "시세 수신 알림";
+    if (copy.error) return "현재 묶음의 시세 오류";
+    return copy.current ? "시세 응답 대기" : "시세 요청 없음";
+  }
+  if (!copy.enabled) return "가이드 선택지 숨김";
   if (copy.guide) {
+    if (copy.kept !== "none") return copy.kept === "saved" ? "가이드 사본 유지" : "원본 확인 실패";
     if (copy.scan !== "idle") return copy.resolution === "ReadBlocked" ? "Guide read blocked" : "Missing path skipped";
+    if (copy.resetError !== "none") return `Reset failed (${copy.resetError})`;
     if (copy.metadataRemoved) return "Guide copy reset";
     if (copy.backup) return "Copy backed up";
     if (copy.digest === "match") return "Copy matches notice";
@@ -53,6 +74,21 @@ export const state = ({ lab, copy, tpl }) => {
 
 export const step = (action, from, to) => {
   switch (action) {
+    case "FailPublish": return "미궁 자료 저장 실패";
+    case "ApplySaveFailure": return "이전 자료 다시 읽기 준비";
+    case "RecoverPair": return "교체가 끝나지 않은 자료 복구";
+    case "DisableGuide": return "가이드 끄기";
+    case "EnableGuide": return "가이드 다시 켜기";
+    case "StartPrice": return "시세 요청 시작";
+    case "CancelPrice": return "시세 요청 취소";
+    case "FinishPrice": return "시세 응답 처리";
+    case "StartTrial": return "시험 입장";
+    case "LostRoom": return "현재 방 위치 미상";
+    case "FindRoom": return "다음 시험 전의 후보 확인";
+    case "PlaceRoom": return "사용자가 방 지정";
+    case "Backtrack": return "같은 시드로 복귀";
+    case "EnterPlaza": return "광장에서 방문 기록 초기화";
+    case "KeepCopy": return "가이드 사본 유지";
     case "OpenBrowser": return "Open PoELab";
     case "ReadImage": return "Copy a new layout image";
     case "ApplyPending": return "Preview image without saving";
@@ -73,7 +109,16 @@ export const step = (action, from, to) => {
     case "ChooseCopy": return "Choose Keep or Restore";
     case "CompleteCopy":
       return to.copy.stale ? "File result leaves the copy outdated" : "File result resolves the copy";
+    case "InspectBroken": return "충돌과 오류 사본 구별";
+    case "ReviewBroken": return "선택 후 오류가 남은 막만 확인";
+    case "ResetAct": return "한 막 복원 시도";
+    case "RecheckBatch": return "복원 뒤 가이드 재검사";
+    case "DismissBroken": return "되돌리기 알림 닫기";
     case "CheckCopy": return "Compare user file with notice digest";
+    case "RetryCopy": return "Read a new notice after an edit";
+    case "BackupConflict": return "Keep the existing backup";
+    case "RollbackCopy": return "Recover after a metadata error";
+    case "IgnoreName": return "Ignore name without a pending room";
     case "BackupCopy": return "Move verified copy to backup";
     case "RemoveMetadata": return "Remove copy metadata";
     case "ScanGuide": return to.copy.scan;

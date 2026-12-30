@@ -4,7 +4,6 @@
  * SettingsStore, restart apply, search-list saves, the close warning, quit
  * draining, and the hold that discards unsaved search edits.
  *
- * Rust 코드 기준 커밋은 9cef00be2d15이다.
  *   - crates/app/src/ui/character_settings.rs, settings_window/timer_list.rs (닫기 전 제출과 미등록 입력)
  *   - crates/app/src/ui/settings_window/{mod,qol,exit,map_notes}.rs (request_close, warn_before_close, has_unsaved_edits, blocks_exit, has_retained_input, discard_and_close)
  *   - crates/app/src/ui/settings_window/persistence.rs (commit, save_finished, use_file_list, withdraw_typing, commit_search, save_search_pending, apply_live, begin_quit)
@@ -71,10 +70,10 @@ HoldLongEnough ==
     /\ UNCHANGED <<search_unsaved, hold_target, short_discard>>
 
 \* HoldConfirm::release는 충분히 누른 때만 Confirmed를 낸다.
-ReleaseHold ==
+ReleaseHold(valid) ==
     /\ HoldView
     /\ hold_target # "none"
-    /\ LET confirmed == hold_ripe
+    /\ LET confirmed == hold_ripe /\ valid
        IN /\ search_unsaved' = (search_unsaved /\ ~confirmed)
           /\ short_discard' = (short_discard \/ (search_unsaved /\ confirmed /\ ~hold_ripe))
     /\ hold_target' = "none"
@@ -97,6 +96,11 @@ ClickDiscard ==
     /\ UNCHANGED <<hold_target, hold_ripe>>
 
 UnsavedSearchDiscardNeedsHold == ~short_discard
+CheckRelease ==
+    [][ life.phase = "off" /\ hold_target # "none" =>
+        /\ ReleaseHold(FALSE) => search_unsaved' = search_unsaved
+        /\ ReleaseHold(TRUE) => search_unsaved' = (search_unsaved /\ ~hold_ripe)
+        /\ CancelHold => search_unsaved' = search_unsaved ]_vars
 
 \* --- 창, 저장소, 종료 ---
 \*
@@ -105,12 +109,13 @@ UnsavedSearchDiscardNeedsHold == ~short_discard
 \* 진행 중으로 센다.
 SearchModes == {"Overwrite", "IfUnchangedBytes", "IfUnchangedNone"}
 LifecycleInit ==
-    [phase |-> "running", id |-> 0, lastId |-> 0, closeId |-> 0,
+    [phase |-> "running", detail |-> [kind |-> "none"], id |-> 0, lastId |-> 0, closeId |-> 0,
      edit |-> "clean", armed |-> FALSE,
      apply |-> "idle", restart |-> FALSE, next |-> "none", unsaved |-> FALSE,
      runningSynced |-> TRUE, signal |-> "none", source |-> "none", openAtDelivery |-> FALSE,
      readAt |-> 0, savedAt |-> 0, retryMode |-> "none",
      note |-> "saved",
+     notes |-> [active |-> FALSE, count |-> 0, rev |-> 0, ok |-> FALSE],
      restartDraft |-> FALSE, restartOwed |-> FALSE,
      search |-> "none", searchNext |-> "none", searchFailMode |-> "none", searchUnsaved |-> FALSE,
      live |-> "idle", watchedLive |-> FALSE,
@@ -124,7 +129,7 @@ LifecycleTypeOK ==
     /\ life.id \in 0..2
     /\ life.lastId \in 0..2
     /\ life.closeId \in 0..2
-    /\ life.edit \in {"clean", "restartValue", "invalid", "fileError", "listDraft", "quickNote", "offDraft", "searchDirty"}
+    /\ life.edit \in {"clean", "restartValue", "invalid", "fileError", "listDraft", "quickNote", "finderInput", "offDraft", "searchDirty"}
     /\ life.armed \in BOOLEAN
     /\ life.apply \in {"idle", "typing", "saving", "failed", "restarting", "restartFailed"}
     /\ life.restart \in BOOLEAN        \* ApplyState::Saving.restart.is_some()
@@ -181,11 +186,10 @@ OpenSettings ==
 NoteWrite ==
     /\ Running /\ CanEdit /\ life.apply # "restarting"
     /\ life' = [life EXCEPT !.note = "pending"]
-\* 저장이 거절된 메모는 적용 도중에도 편집기에 남는다.
-RejectedNoteEdit ==
+InputDuringRestartSave ==
     /\ Running /\ CanEdit /\ life.apply = "saving" /\ life.restart
     /\ life.edit = "clean"
-    /\ \E edit \in {"listDraft", "quickNote"}: life' = [life EXCEPT !.edit = edit]
+    /\ \E edit \in {"listDraft", "quickNote", "finderInput"}: life' = [life EXCEPT !.edit = edit]
 NoteDone ==
     /\ Running /\ life.note = "pending"
     /\ \E result \in {"saved", "failed"}:
@@ -196,14 +200,14 @@ NoteDone ==
 EditSettings ==
     /\ Running
     /\ CanEdit /\ ~Applying /\ life.edit = "clean"
-    /\ \E edit \in {"restartValue", "invalid", "listDraft", "quickNote", "offDraft", "searchDirty"}:
+    /\ \E edit \in {"restartValue", "invalid", "listDraft", "quickNote", "finderInput", "offDraft", "searchDirty"}:
         life' = [life EXCEPT !.edit = edit]
 
 \* 값을 직접 고치거나 추가 전 입력을 비운다.
 ResolveEdit ==
     /\ Running
     /\ CanEdit /\ ~Applying /\ ~life.restartDraft
-    /\ life.edit \in {"restartValue", "invalid", "listDraft", "quickNote", "offDraft", "searchDirty"}
+    /\ life.edit \in {"restartValue", "invalid", "listDraft", "quickNote", "finderInput", "offDraft", "searchDirty"}
     /\ life' = [life EXCEPT !.edit = "clean", !.restartOwed = FALSE]
 
 \* 저장하지 못한 폴더를 고치면 commit_edits가 forget_restart_draft를 부른다.
@@ -223,7 +227,7 @@ LoadFileError ==
 
 \* SettingsStore::commit의 Now와 Typing. 창을 닫은 뒤 늦게 부른 요청도 quitting 검사로 막는다.
 CommitSetting ==
-    /\ Active
+    /\ life.phase # "off" /\ UNCHANGED holdVars
     /\ CanEdit \/ life.phase = "draining"
     /\ life.phase = "running"  \* commit의 quitting 검사
     /\ ~Applying
@@ -232,6 +236,10 @@ CommitSetting ==
                      !.next = IF life.apply = "saving" THEN kind ELSE "none",
                      !.apply = IF life.apply = "saving" \/ kind = "now" THEN "saving" ELSE "typing",
                      !.restart = FALSE]
+
+RebaseDraft ==
+    /\ Running /\ CanEdit /\ life.apply = "typing" /\ life.unsaved
+    /\ UNCHANGED life
 
 \* TYPING_PAUSE 뒤 start_save
 TypingPause ==
@@ -270,10 +278,10 @@ ApplySaved ==
     /\ life.apply = "saving"
     /\ IF life.next = "none"
        THEN \E result \in (IF life.restart /\ life.phase = "running" /\ life.live = "idle"
-                               /\ life.note = "saved" /\ life.edit \notin {"listDraft", "quickNote"}
+                               /\ life.note = "saved" /\ life.edit \notin {"listDraft", "quickNote", "finderInput"}
                            THEN {"idle", "restarting", "restartFailed"} ELSE {"idle"}):
-            life' = [life EXCEPT !.apply = IF result = "restarting" THEN result ELSE "idle",
-                         !.runningSynced = FALSE, !.restart = FALSE,
+            life' = [life EXCEPT !.apply = result,
+                         !.runningSynced = result # "restarting", !.restart = FALSE,
                          !.signal = CASE result = "restartFailed" -> "RestartFailed"
                                       [] result = "idle" -> "Applied"
                                       [] OTHER -> "none",
@@ -281,9 +289,12 @@ ApplySaved ==
                          !.armed = life.armed /\ result = "idle",
                          !.restartDuringQuit = life.restartDuringQuit \/
                             (result = "restarting" /\ life.phase # "running")]
-       ELSE life' = [life EXCEPT !.next = "none",
-                         !.apply = IF life.next = "typing" /\ life.phase = "running"
-                                   THEN "typing" ELSE "saving"]
+       ELSE
+            \E same \in (IF life.restart \/ life.restartOwed THEN {FALSE} ELSE BOOLEAN):
+                life' = [life EXCEPT !.next = "none", !.runningSynced = TRUE, !.signal = "Applied",
+                             !.unsaved = life.unsaved /\ ~same,
+                             !.apply = IF life.next = "typing" /\ life.phase = "running"
+                                       THEN "typing" ELSE "saving"]
 
 \* save_finished의 Ok에 바깥에서 바뀐 목록이 충돌로 남은 경우. 재시작하려던 폴더를 포함해 나머지는
 \* 파일에 있다. 재시작하면 목록 편집이 사라지므로 사용자가 고를 때까지 재시작하지 않는다.
@@ -291,7 +302,8 @@ ApplySavedExceptList ==
     /\ Active
     /\ life.apply = "saving" /\ life.next = "none" /\ life.unsaved
     /\ life' = [life EXCEPT !.apply = "failed", !.restart = FALSE, !.armed = FALSE,
-                     !.unsaved = TRUE, !.restartOwed = FALSE]
+                     !.unsaved = TRUE, !.restartOwed = FALSE,
+                     !.runningSynced = TRUE, !.signal = "Applied"]
 
 \* save_finished의 Err. 새 편집을 맡았으면 이어서 다시 저장한다. 재시작하려던 값은 저장소가 맡지 않고
 \* 창에 돌려준다. 종료 중에는 상태를 이미 넘겼으므로 돌려줄 창이 없다.
@@ -425,7 +437,7 @@ StoreBlocks(exit) ==
     \/ SearchFailed /\ Blocks(exit, "SearchFailed")
 
 QuickDraft(enabled, nonblank) == enabled /\ nonblank
-TextDraft == life.edit \in {"searchDirty", "listDraft"} \/
+TextDraft == life.edit \in {"searchDirty", "listDraft", "finderInput"} \/
              (life.edit = "quickNote" /\ QuickDraft(TRUE, TRUE))
 
 WindowBlocks(exit) ==
@@ -476,10 +488,10 @@ Closing == [life EXCEPT !.live = IF @ = "failed" THEN "idle" ELSE @,
 \* A close notification does not remove the window until the coordinator
 \* consumes Settings(id, SettingsEvent::Close). A single message bounds this queue projection.
 RequestClose ==
-    /\ Running
+    /\ life.phase = "running" /\ UNCHANGED holdVars
     /\ CanEdit /\ life.closeId = 0 /\ ~CloseBlocked
     /\ life' = [Closing EXCEPT
-                 !.lostDraft = life.lostDraft \/ life.edit \in {"listDraft", "quickNote"},
+                 !.lostDraft = life.lostDraft \/ life.edit \in {"listDraft", "quickNote", "finderInput"},
                  !.unexpectedClose = life.unexpectedClose \/
                     life.edit \in {"restartValue", "invalid", "searchDirty"} \/
                     SaveFailed \/ SearchFailed \/ life.live = "failed"]
@@ -499,7 +511,7 @@ DiscardAndClose ==
 WindowGone == [life EXCEPT !.id = 0, !.armed = FALSE, !.edit = "clean"]
 
 DeliverClose ==
-    /\ Running
+    /\ life.phase = "running" /\ UNCHANGED holdVars
     /\ life.closeId # 0
     /\ LET stale == life.id # 0 /\ life.id # life.closeId
            after == IF life.id = life.closeId THEN WindowGone ELSE life
@@ -557,7 +569,7 @@ Draining == [life EXCEPT !.phase = "draining", !.id = 0, !.armed = FALSE,
 
 \* 트레이와 메뉴의 종료도 열린 창에 미저장 입력이 있으면 WarnOnClose로 간다.
 QuitAndCloseSettings ==
-    /\ Running
+    /\ life.phase = "running" /\ UNCHANGED holdVars
     /\ life.id = 0 \/ ~CloseBlocked
     /\ life' = [Draining EXCEPT !.edit = "clean"]
 
@@ -648,6 +660,7 @@ EnterResult(pasting) ==
 AfterNavigation(action, status) ==
     IF action \in {"ToggleCollapsed", "Select"} THEN status ELSE "clear"
 CanEditRun(matches) == matches < 2
+WriteRun(matches, changed) == CanEditRun(matches) /\ matches > 0 /\ changed
 CanAddNote(duplicate, capacity) == ~duplicate /\ capacity
 EditorGuards ==
     life.phase = "off" =>
@@ -655,8 +668,177 @@ EditorGuards ==
       /\ EnterResult(TRUE) = IF hold_target = "none" THEN "consume" ELSE "skip"
       /\ \A action \in {"ToggleCollapsed", "Select"}: AfterNavigation(action, "Error") = "Error"
       /\ \A n \in 0..2: CanEditRun(n) = (n \in {0, 1})
+      /\ \A n \in 0..2, changed \in BOOLEAN: WriteRun(n, changed) = (n = 1 /\ changed)
       /\ \A dup, room \in BOOLEAN: CanAddNote(dup, room) = (room /\ ~dup)
       /\ \A on, text \in BOOLEAN: QuickDraft(on, text) = (on /\ text)
+
+NoteStep(accepted, count) ==
+    /\ life.notes.active /\ UNCHANGED holdVars
+    /\ life' = [life EXCEPT !.notes.ok = accepted,
+                    !.notes.count = IF accepted THEN count ELSE @,
+                    !.notes.rev = IF accepted THEN @ + 1 ELSE @]
+
+InsertNote(duplicate) ==
+    /\ life.notes.rev = life.notes.count
+    /\ duplicate => life.notes.count > 0
+    /\ NoteStep(CanAddNote(duplicate, life.notes.count < 8), life.notes.count + 1)
+
+ClearNotes(fresh, same) ==
+    NoteStep(fresh /\ same /\ life.notes.count > 0, 0)
+
+NoteBounds ==
+    /\ life.notes.count \in 0..8 /\ life.notes.rev \in 0..9
+    /\ life.notes.count # 0 => life.notes.rev = life.notes.count
+
+NoteRevisionSafety ==
+    [][life.notes.active =>
+        /\ life'.notes.rev = life.notes.rev + (IF life'.notes.ok THEN 1 ELSE 0)
+        /\ ~life'.notes.ok => life'.notes.count = life.notes.count
+        /\ \A dup \in BOOLEAN:
+            InsertNote(dup) =>
+                /\ life'.notes.ok = (~dup /\ life.notes.count < 8)
+                /\ life'.notes.ok => life'.notes.count = life.notes.count + 1
+        /\ \A fresh, same \in BOOLEAN:
+            ClearNotes(fresh, same) =>
+                /\ life'.notes.ok = (life.notes.count # 0 /\ fresh /\ same)
+                /\ life'.notes.ok => life'.notes.count = 0]_vars
+
+BatchInit(mode, pending) ==
+    [LifecycleInit EXCEPT !.phase = "off",
+      !.detail = [kind |-> "batch", stage |-> "writing", submitted |-> mode,
+                  pending |-> pending, basis |-> mode, latest |-> FALSE]]
+
+BatchResult(saved) ==
+    /\ life.detail.kind = "batch" /\ life.detail.stage = "writing" /\ UNCHANGED holdVars
+    /\ life' = [life EXCEPT !.detail.stage = IF saved THEN "ready" ELSE "failed",
+                 !.detail.latest = TRUE,
+                 !.detail.basis = IF saved THEN "writtenBytes" ELSE life.detail.submitted]
+
+RetryBatch ==
+    /\ life.detail.kind = "batch" /\ life.detail.stage = "failed" /\ UNCHANGED holdVars
+    /\ life' = [life EXCEPT !.detail.stage = "quit", !.detail.basis = RetryMode(@)]
+
+BatchNext ==
+    \/ \E saved \in BOOLEAN: BatchResult(saved)
+    \/ RetryBatch
+    \/ life.detail.stage \in {"ready", "quit"} /\ UNCHANGED vars
+
+SearchLineage ==
+    LET b == life.detail
+    IN b.kind = "batch" =>
+        /\ b.pending \in SearchModes /\ b.submitted \in SearchModes
+        /\ b.latest = (b.stage # "writing")
+        /\ CASE b.stage = "ready" -> b.basis = "writtenBytes"
+             [] b.stage = "quit" -> b.basis = (IF b.submitted = "Overwrite"
+                                                 THEN "IfUnchangedNone" ELSE b.submitted)
+             [] OTHER -> b.basis = b.submitted
+
+MemoInit ==
+    [LifecycleInit EXCEPT !.phase = "off",
+      !.detail = [kind |-> "memo", value |-> 0, rev |-> 0, ok |-> FALSE]]
+
+MemoStep(value, accepted) ==
+    /\ life.detail.kind = "memo" /\ life.detail.rev < 4 /\ UNCHANGED holdVars
+    /\ life' = [life EXCEPT !.detail.ok = accepted,
+                 !.detail.value = IF accepted THEN value ELSE @,
+                 !.detail.rev = IF accepted THEN @ + 1 ELSE @]
+AddMemo(value) == MemoStep(value, value # life.detail.value)
+UndoMemo(value) == MemoStep(value, life.detail.value = 0)
+RemoveMemo == MemoStep(0, life.detail.value # 0)
+ClearMemo(rev, expected) ==
+    MemoStep(0, rev = life.detail.rev /\ expected # 0 /\ expected = life.detail.value)
+
+MemoNext ==
+    \/ \E value \in 1..2: AddMemo(value) \/ UndoMemo(value)
+    \/ RemoveMemo
+    \/ \E rev \in 0..4, expected \in 0..2: ClearMemo(rev, expected)
+    \/ life.detail.rev = 4 /\ UNCHANGED vars
+
+MemoSafety ==
+    [][ life.detail.kind = "memo" =>
+         LET before == life.detail
+             after == life'.detail
+         IN /\ after.ok = (before.value # after.value)
+            /\ after.rev = before.rev + (IF after.ok THEN 1 ELSE 0)
+            /\ \A value \in 1..2:
+                /\ AddMemo(value) => after.value = value
+                /\ UndoMemo(value) => after.ok = (before.value = 0)
+            /\ RemoveMemo => after.value = 0
+            /\ \A rev \in 0..4, expected \in 0..2:
+                ClearMemo(rev, expected) =>
+                    after.ok = (rev = before.rev /\ expected = before.value /\ before.value # 0)
+    ]_vars
+
+ListKeys == 1..2
+PairDraft ==
+    [LifecycleInit EXCEPT !.phase = "off",
+      !.detail = [kind |-> "lists", stage |-> "edit", seen |-> <<0, 0>>, wanted |-> <<1, 1>>,
+          file |-> <<0, 0>>, ms |-> 100, savedMs |-> 100, writing |-> {}, first |-> 0,
+          status |-> "none"]]
+ld == life.detail
+PairStep(after) == life' = [life EXCEPT !.detail = after] /\ UNCHANGED holdVars
+
+StartLists(ms, file) ==
+    /\ ld.kind = "lists" /\ ld.stage = "edit"
+    /\ ms \in {100, 170} /\ file \in [ListKeys -> 0..2]
+    /\ PairStep([ld EXCEPT !.stage = "writing", !.file = file, !.ms = ms, !.writing = ListKeys])
+
+DirtyLists(s) == {i \in ListKeys : s.seen[i] # s.wanted[i]}
+Clashes(s) == {i \in s.writing : s.file[i] \notin {s.seen[i], s.wanted[i]}}
+
+SkipConflict ==
+    /\ ld.kind = "lists" /\ ld.stage = "writing" /\ Clashes(ld) # {}
+    /\ LET key == IF 1 \in Clashes(ld) THEN 1 ELSE 2
+       IN PairStep([ld EXCEPT !.writing = @ \ {key},
+                      !.first = IF @ = 0 THEN key ELSE @])
+
+SettleLists ==
+    /\ ld.kind = "lists" /\ ld.stage = "writing" /\ Clashes(ld) = {}
+    /\ LET nothing == ld.writing = {} /\ ld.ms = ld.savedMs
+           apply(values) == [i \in ListKeys |-> IF i \in ld.writing THEN ld.wanted[i] ELSE values[i]]
+       IN PairStep([ld EXCEPT !.stage = IF ld.first = 0 THEN "done" ELSE "choice",
+             !.status = IF nothing THEN "conflict" ELSE IF ld.first = 0 THEN "saved" ELSE "partial",
+             !.savedMs = ld.ms, !.file = apply(@), !.seen = apply(@)])
+
+ChooseList(mode) ==
+    /\ ld.kind = "lists" /\ ld.stage = "choice"
+    /\ mode \in {"take", "changed", "cancel"}
+    /\ LET take == mode = "take"
+           file == IF mode = "changed" THEN [ld.file EXCEPT ![ld.first] = IF @ = 3 THEN 2 ELSE 3]
+                   ELSE ld.file
+           next(values) == IF take THEN [values EXCEPT ![ld.first] = file[ld.first]] ELSE values
+       IN PairStep([ld EXCEPT !.file = file, !.seen = next(@), !.wanted = next(@),
+             !.first = 0, !.stage = IF next(ld.seen) = next(ld.wanted) THEN "done" ELSE "pending"])
+
+RetryLists ==
+    /\ ld.kind = "lists" /\ ld.stage = "pending"
+    /\ PairStep([ld EXCEPT !.stage = "writing", !.writing = DirtyLists(ld), !.status = "none"])
+
+ListWork == SkipConflict \/ SettleLists
+TwoListNext ==
+    \/ \E ms \in {100, 170}, file \in [ListKeys -> 0..2] : StartLists(ms, file)
+    \/ ListWork
+    \/ \E mode \in {"take", "changed", "cancel"} : ChooseList(mode)
+    \/ RetryLists
+    \/ ld.stage \in {"choice", "pending", "done"} /\ UNCHANGED vars
+
+ListCopiesSafe ==
+    ld.kind = "lists" =>
+        /\ (ld.stage = "done" => ld.seen = ld.file /\ ld.wanted = ld.file)
+        /\ (ld.stage = "choice" =>
+              /\ ld.first = (IF 1 \in DirtyLists(ld) THEN 1 ELSE 2)
+              /\ ld.first \in DirtyLists(ld) /\ ld.savedMs = ld.ms)
+        /\ \A i \in DirtyLists(ld): ld.seen[i] = 0 /\ ld.wanted[i] = 1
+
+ListChoiceIsLocal ==
+    [][ld.kind = "lists" =>
+        /\ (ld.stage = "writing" =>
+            \A i \in ListKeys : ld.file[i] \in {2, 3} => ld'.file[i] = ld.file[i])
+        /\ (ld.stage = "choice" =>
+            \A i \in ListKeys :
+                (i # ld.first \/ ld'.file # ld.file) =>
+                 ld'.seen[i] = ld.seen[i] /\ ld'.wanted[i] = ld.wanted[i])
+        /\ (ChooseList("cancel") => ld'.seen = ld.seen /\ ld'.wanted = ld.wanted)]_vars
 
 \* 첫 줄을 누르고 같은 자리에서 뗀다. 다시 그리기 전에는 이전 콜백이 남고,
 \* 다시 그린 뒤에는 GPUI가 같은 ElementId에만 클릭을 전달한다고 가정한다.
@@ -685,32 +867,57 @@ TimerButtonTargets ==
 
 FlowInit == HoldInit /\ life = LifecycleInit
 
+ListInit == HoldInit /\ life = PairDraft
+
 Init ==
-    /\ HoldInit
-    /\ life \in {LifecycleInit, [LifecycleInit EXCEPT !.phase = "off"]}
+    \/ ListInit
+    \/ /\ HoldInit
+       /\ life \in {LifecycleInit, [LifecycleInit EXCEPT !.phase = "off"], MemoInit,
+                    [LifecycleInit EXCEPT !.phase = "off", !.notes.active = TRUE]}
+                  \cup {BatchInit(m, p) : m \in SearchModes, p \in SearchModes}
 
 ApplySavedSettings ==
     /\ ApplyPending /\ UNCHANGED holdVars
-    /\ life' = [life EXCEPT !.signal = "none", !.runningSynced = TRUE,
-                     !.apply = IF life.signal = "RestartFailed" THEN "restartFailed" ELSE "idle"]
+    /\ life' = [life EXCEPT !.signal = "none"]
 
-Next ==
+SavedBeforeDelivery ==
+    [][ life.apply = "saving" /\ life'.apply # "restarting" /\ (ApplySaved \/ ApplySavedExceptList) =>
+          /\ life'.runningSynced
+          /\ life'.signal \in {"Applied", "RestartFailed"}
+          /\ (life'.signal = "RestartFailed") = (life'.apply = "restartFailed") ]_vars
+DeliveryPreservesNewer ==
+    [][ ApplyPending /\ ApplySavedSettings => life' = [life EXCEPT !.signal = "none"] ]_vars
+
+FollowupSurvives ==
+    [][ life.next # "none" /\ (ApplySaved \/ ApplyWriteFailed) =>
+          /\ life'.next = "none"
+          /\ life'.apply = IF life.phase = "running" /\ life.next = "typing"
+                           THEN "typing" ELSE "saving" ]_vars
+
+PartialSaveKeepsConflict ==
+    [][ /\ ApplySavedExceptList =>
+             life'.signal = "Applied" /\ life'.unsaved /\ life'.apply = "failed" /\ ~life'.restart
+        /\ ApplySavedSettings /\ SaveFailed =>
+             life'.runningSynced /\ life'.unsaved /\ life'.apply = "failed" ]_vars
+
+StoreNext ==
     \/ ApplySavedSettings
     \/ EmitResult \/ DeliverResult \/ WatchResult
     \/ SearchEditBlocked
     \/ SearchEditSettled
     \/ PressHold
     \/ HoldLongEnough
-    \/ ReleaseHold
+    \/ \E valid \in BOOLEAN: ReleaseHold(valid)
     \/ CancelHold
     \/ ClickDiscard
     \/ OpenSettings
     \/ EditSettings
     \/ ResolveEdit
     \/ EditFailedRestartValue
-    \/ NoteWrite \/ RejectedNoteEdit \/ NoteDone
+    \/ NoteWrite \/ InputDuringRestartSave \/ NoteDone
     \/ LoadFileError
     \/ CommitSetting
+    \/ RebaseDraft
     \/ TypingPause
     \/ WithdrawTyping
     \/ ApplyEdit
@@ -742,6 +949,15 @@ Next ==
     \/ RestartToUpdate
     \/ FinishDrain
     \/ LifecycleDone
+
+Next ==
+    \/ /\ ~life.notes.active /\ life.detail.kind = "none" /\ StoreNext
+    \/ life.detail.kind = "batch" /\ BatchNext
+    \/ life.detail.kind = "memo" /\ MemoNext
+    \/ life.detail.kind = "lists" /\ TwoListNext
+    \/ /\ life.notes.active
+       /\ \/ \E dup \in BOOLEAN: InsertNote(dup)
+          \/ \E fresh, same \in BOOLEAN: ClearNotes(fresh, same)
 
 \* Main-flow scenario uses one successful window, one restart-only edit, and one
 \* button edit at a time. It keeps close, live save, restart, and quit interleavings.
@@ -780,7 +996,16 @@ FlowNext ==
     \/ FinishDrain
     \/ LifecycleDone
 
+ListSaveReturns ==
+    WF_vars(ld.kind = "lists" /\ ld.stage = "writing" /\ Next) =>
+        ((ld.kind = "lists" /\ ld.stage = "writing")
+            ~> (ld.kind = "lists" /\ ld.stage \in {"choice", "done"}))
+
 Spec == Init /\ [][Next]_vars
+
+DrainEnds == (life.phase = "draining") ~> (life.phase = "done")
+DrainProgress == WF_vars(life.phase = "draining" /\ Next) => DrainEnds
+FlowDrainProgress == WF_vars(life.phase = "draining" /\ FlowNext) => DrainEnds
 
 \* Check the close decision and the asynchronous boundaries independently
 \* of the implementation predicates used by the corresponding actions.
@@ -860,7 +1085,7 @@ ProtectedDraftCanShowCloseWarning ==
      /\ life.id # 0
      /\ life.closeId # life.id
      /\ ~life.armed
-     /\ (\/ life.edit \in {"restartValue", "invalid", "listDraft", "quickNote", "searchDirty"}
+     /\ (\/ life.edit \in {"restartValue", "invalid", "listDraft", "quickNote", "finderInput", "searchDirty"}
          \/ (life.apply = "failed" /\ life.unsaved)
          \/ SearchFailed \/ life.live = "failed"))
     => ENABLED ArmsCloseWarning

@@ -22,7 +22,7 @@
 EXTENDS Naturals, FiniteSets, Sequences
 
 CONSTANTS
-    Scenarios,               \* subset of {"paste", "copy", "text", "field", "pob", "rune"} explored from Init
+    Scenarios,
     ExtWrites,               \* budget of writes by other processes
     PobWrites,               \* budget of public PoB writes during a game request
     QueuedWrites,            \* budget of PasteWorker::write requests queued behind this one
@@ -31,6 +31,7 @@ CONSTANTS
     ForeignOwnerlessItems    \* TRUE: another process may write PoE item text with no owner window
 
 VARIABLES
+    chat,
     scen,        \* one of Scenarios
     phase,       \* worker phase of the one request
     clip,        \* who wrote the current clipboard content
@@ -74,7 +75,7 @@ wVars    == <<wPhase, wSeq, wLeft, wFresh, wSnapFresh>>
 txVars   == <<snap, snapSeq, pubSeq, observed, gameArmed>>
 textVars == <<tiQueue, tiNotify, tiRev, tiFocus, tiWatching, tiJob, tiRevAtStart, tiResult, tiEditsLeft, tiBlurLeft, tiStale>>
 tiVars   == <<public, runeCtrl, textVars>>
-vars == <<scen, phase, fg, cancel, outcome, clipVars, sendVars, txVars, wVars, tiVars>>
+vars == <<chat, scen, phase, fg, cancel, outcome, clipVars, sendVars, txVars, wVars, tiVars>>
 
 Contents == {"orig", "ours", "ext", "pob", "game", "empty", "partial", "field", "write"}
 OurId == 1
@@ -87,7 +88,12 @@ Steps == <<[k |-> "Ctrl", up |-> FALSE], [k |-> "Key", up |-> FALSE],
 -----------------------------------------------------------------------------
 Public == scen \in {"field", "pob"}
 NoReport == [kind |-> "none", reason |-> "none", warning |-> FALSE, lockBusy |-> FALSE]
+ChatInit == [step |-> 1, enters |-> 0, stop |-> "none", waited |-> FALSE,
+             retries |-> 0, restore |-> "none", cancelled |-> {},
+             sameGame |-> TRUE, elevation |-> FALSE, late |-> "absent",
+             viewChanged |-> FALSE, lostFocus |-> FALSE]
 Init ==
+    /\ chat = ChatInit
     /\ scen \in Scenarios
     /\ phase = "idle"
     /\ clip = "orig" /\ clipKind = "owned" /\ clipId = 0 /\ seq \in (IF Public THEN {0, 1} ELSE {1})
@@ -98,7 +104,7 @@ Init ==
     /\ finalRelease = FALSE /\ sendRun = "none"
     /\ outcome = NoReport
     /\ runeCtrl = FALSE /\ ctrlCount \in (IF scen = "rune" THEN {0,1} ELSE {0})
-    /\ tiQueue = <<>> /\ tiNotify = [change |-> "none", notified |-> FALSE, bumped |-> TRUE]
+    /\ tiQueue = <<>> /\ tiNotify = [change |-> "none", notified |-> FALSE, bumped |-> TRUE, composing |-> FALSE]
     /\ public = [expected |-> 1, target |-> 0, history |-> <<>>, left |-> 0,
                  published |-> 0, result |-> "none", success |-> FALSE]
     /\ extLeft = IF scen = "text" THEN 0 ELSE ExtWrites
@@ -348,8 +354,9 @@ SendDone ==
 Release ==
     /\ Game /\ phase = "releasing"
     /\ \/ /\ held' = {}
-          /\ sendRun' = IF finalRelease THEN "Done"
-                        ELSE IF sendFail = "blocked" THEN "Blocked" ELSE "Stopped"
+          /\ sendRun' \in IF finalRelease THEN {"Done"}
+                         ELSE IF sendFail = "blocked" THEN {"Blocked"}
+                         ELSE IF held = {} THEN {"Stopped"} ELSE {"Stopped", "Blocked"}
        \/ /\ PermanentReleaseFailure /\ held # {} /\ UNCHANGED held
           /\ sendRun' = IF sendFail = "blocked" THEN "Blocked" ELSE "Stopped"
     /\ ctrlCount' = IF "Ctrl" \in held \/ (pc = 1 /\ sendFail # "none")
@@ -452,18 +459,22 @@ CopyAccepts ==
 CopyRead ==
     /\ scen = "copy" /\ phase = "reading"
     /\ \/ /\ seq = observed /\ CopyAccepts
-          /\ pubSeq' = seq /\ phase' = "restoring" /\ UNCHANGED <<outcome, observed>>
+          \* A delayed rendering can advance the sequence under the same lock.
+          /\ seq' \in (IF wPhase \in {"clicked", "queued"} /\ wSeq = observed
+                      THEN {seq, seq + 1} ELSE {seq})
+          /\ pubSeq' = seq' /\ phase' = "restoring" /\ UNCHANGED <<outcome, observed>>
        \/ \* lock busy, or the sequence moved again: wait and read the new sequence
           \* (CopyReject::Busy once the deadline passes)
           /\ seq # observed
           /\ \/ observed' = seq /\ UNCHANGED <<phase, outcome>>
              \/ FinishCopy("CopyFailed") /\ UNCHANGED observed
-          /\ UNCHANGED pubSeq
+          /\ UNCHANGED <<pubSeq, seq>>
        \/ \* not accepted (Owner, OwnerlessBackground, OwnerlessNotItem), or the lock stayed
           \* busy to the deadline (Busy), or the read failed (Unreadable): nothing is restored
           /\ seq = observed
-          /\ FinishCopy("CopyFailed") /\ UNCHANGED <<pubSeq, observed>>
-    /\ UNCHANGED <<scen, fg, cancel>> /\ UNCHANGED clipVars /\ UNCHANGED wVars
+          /\ FinishCopy("CopyFailed") /\ UNCHANGED <<pubSeq, observed, seq>>
+    /\ UNCHANGED <<scen, fg, cancel, clip, clipKind, clipId, ourWrite, ourSeq,
+                   extLeft, pobLeft, extFresh, clobbered>> /\ UNCHANGED wVars
     /\ UNCHANGED sendVars /\ UNCHANGED <<snap, snapSeq, gameArmed>> /\ UNCHANGED tiVars
 
 CopyRestore ==
@@ -585,7 +596,9 @@ TiStart ==
     /\ tiJob' \in {"cut", "paste"}
     /\ tiQueue' \in (IF tiJob' = "cut" THEN {<<>>}
                     ELSE {<<>>, <<"submit">>, <<"newline">>, <<"read">>,
-                          <<"submit", "read", "submit">>, <<"newline", "read", "newline">>})
+                          <<"submit", "read", "submit">>, <<"newline", "read", "newline">>,
+                          <<"submit", "submit">>, <<"submit", "submit", "read">>,
+                          <<"newline", "newline", "read">>})
     /\ UNCHANGED tiNotify
     /\ tiWatching' = TRUE /\ tiRevAtStart' = tiRev /\ tiResult' = "pending"
     /\ UNCHANGED <<tiRev, tiFocus, tiEditsLeft, tiBlurLeft, tiStale>> /\ TiFrame
@@ -593,9 +606,11 @@ TiStart ==
 \* Both paths invalidate pending work. Only content calls cx.notify().
 TiUserEdit ==
     /\ scen = "text" /\ tiFocus /\ tiEditsLeft > 0
-    /\ \E change \in {"selection", "content"} :
+    /\ \E change \in {"selection", "content"}, composing \in BOOLEAN :
+        /\ composing => change = "content" /\ tiJob \in {"cut", "paste", "deferred"}
         /\ tiRev' = tiRev + 1
-        /\ tiNotify' = [change |-> change, notified |-> change = "content", bumped |-> tiRev' # tiRev]
+        /\ tiNotify' = [change |-> change, notified |-> change = "content",
+                        bumped |-> tiRev' # tiRev, composing |-> composing]
     /\ tiEditsLeft' = tiEditsLeft - 1 /\ tiQueue' = (IF tiJob = "deferred" THEN tiQueue ELSE <<>>)
     /\ UNCHANGED <<tiFocus, tiWatching, tiJob, tiRevAtStart, tiResult, tiBlurLeft, tiStale>> /\ TiFrame
 
@@ -617,7 +632,8 @@ TiWorker ==
     /\ tiResult' \in (IF tiJob = "cut" THEN {"known", "unknown", "skip"} ELSE {"insert", "empty", "fail"})
     /\ UNCHANGED <<tiQueue, tiNotify, tiRev, tiFocus, tiWatching, tiJob, tiRevAtStart, tiEditsLeft, tiBlurLeft, tiStale>> /\ TiFrame
 
-ClipboardEditIsCurrent == tiRev = tiRevAtStart /\ tiFocus
+CanApplyEdit(same, focused, composing) == same /\ focused /\ ~composing
+ClipboardEditIsCurrent == CanApplyEdit(tiRev = tiRevAtStart, tiFocus, tiNotify.composing)
 
 \* finish_paste + continue_paste inside one GPUI update. A successful
 \* Submit yields to the subscriber before await_paste captures a new revision.
@@ -627,17 +643,19 @@ TiApply ==
            written == tiResult \in {"known", "unknown"}
            inserted == tiResult = "insert"
            enter == IF tiQueue = <<>> THEN "none" ELSE Head(tiQueue)
-           rest == IF enter \in {"submit", "newline"} THEN Tail(tiQueue) ELSE tiQueue
+           tail == IF enter \in {"submit", "newline"} THEN Tail(tiQueue) ELSE tiQueue
            submit == enter = "submit" /\ inserted /\ current
            newline == enter = "newline" /\ inserted /\ current
+           twice == tail # <<>> /\ Head(tail) \in {"submit", "newline"}
+           rest == IF twice /\ ~submit THEN Tail(tail) ELSE tail
            more == current /\ rest # <<>>
            applied == current /\ (written \/ inserted)
-       IN /\ tiRev' = tiRev + (IF applied THEN 1 ELSE 0) + (IF newline THEN 1 ELSE 0)
+       IN /\ tiRev' = tiRev + (IF applied THEN 1 ELSE 0) + (IF newline THEN IF twice THEN 2 ELSE 1 ELSE 0)
           /\ tiQueue' = IF ~more THEN <<>> ELSE IF submit THEN rest ELSE Tail(rest)
           /\ tiJob' = IF more THEN IF submit THEN "deferred" ELSE "paste"
                       ELSE IF applied THEN "applied" ELSE "dropped"
           /\ tiRevAtStart' = IF tiJob' = "paste" THEN tiRev' ELSE tiRevAtStart
-          /\ tiStale' = (tiStale \/ (applied /\ (tiRev # tiRevAtStart \/ ~tiFocus))
+          /\ tiStale' = (tiStale \/ (applied /\ (tiRev # tiRevAtStart \/ ~tiFocus \/ tiNotify.composing))
                          \/ ((newline \/ submit) /\ ~inserted)
                          \/ (current /\ enter = "submit" /\ inserted /\ ~submit)
                          \/ (current /\ tiJob = "cut" /\ (applied # (tiResult \in {"known","unknown"})))
@@ -650,10 +668,14 @@ TiResume ==
     /\ scen = "text" /\ tiJob = "deferred"
     /\ \E composing \in BOOLEAN, cleared \in BOOLEAN :
         /\ tiRev' = tiRev + (IF cleared THEN 1 ELSE 0)
-        /\ tiJob' = IF tiFocus /\ ~composing THEN "paste" ELSE "dropped"
+        /\ tiJob' = IF ~tiFocus \/ composing \/ tiNotify.composing THEN "dropped"
+                    ELSE IF Head(tiQueue) = "read" THEN "paste"
+                    ELSE IF Len(tiQueue) = 1 THEN "applied" ELSE "deferred"
         /\ tiRevAtStart' = tiRev'
-        /\ tiStale' = (tiStale \/ (tiJob' = "paste" /\ (~tiFocus \/ composing \/ tiRevAtStart' # tiRev')))
-    /\ tiResult' = "pending" /\ tiQueue' = Tail(tiQueue)
+        /\ tiStale' = (tiStale \/ (tiJob' = "paste" /\
+                        (~tiFocus \/ composing \/ tiNotify.composing \/ tiRevAtStart' # tiRev')))
+    /\ tiResult' = IF tiJob' = "paste" THEN "pending" ELSE tiResult
+    /\ tiQueue' = IF tiJob' = "dropped" THEN <<>> ELSE Tail(tiQueue)
     /\ UNCHANGED <<tiNotify, tiFocus, tiWatching, tiEditsLeft, tiBlurLeft>> /\ TiFrame
 
 -----------------------------------------------------------------------------
@@ -682,7 +704,188 @@ Done ==
     /\ ((phase = "done" /\ ~GameLive) \/ (scen = "text" /\ tiJob \in {"applied", "dropped"}))
     /\ UNCHANGED vars
 
-Next ==
+-----------------------------------------------------------------------------
+ChatGames == {"nextChat", "search"}
+ChatQueue == ChatGames \cup (IF QueuedWrites > 0 THEN {"write"} ELSE {})
+ChatKeys == <<"Enter", "Enter", "wait", "Ctrl", "A", "A", "V", "V", "Ctrl", "Enter", "Enter">>
+ChatDowns == {1, 4, 5, 7, 10}
+ChatBegin ==
+    /\ phase = "idle" /\ phase' = "sending"
+    /\ snapSeq' = seq /\ seq' = seq + 1 /\ pubSeq' = seq' /\ ourSeq' = seq'
+    /\ clip' = "ours" /\ clipId' = OurId /\ ourWrite' = OurId
+    /\ UNCHANGED <<fg, cancel, outcome, chat, sendVars, snap, observed, gameArmed,
+                   clipKind, extLeft, pobLeft, extFresh, clobbered>>
+
+ChatExternal ==
+    /\ phase \notin {"idle", "done"} /\ extLeft > 0
+    /\ extLeft' = extLeft - 1 /\ clip' = "ext" /\ clipId' = 0
+    /\ clipKind' = "owned" /\ seq' = seq + 1 /\ extFresh' = TRUE
+    /\ UNCHANGED <<phase, fg, cancel, outcome, chat, sendVars, txVars,
+                   ourWrite, ourSeq, pobLeft, clobbered>>
+
+ChatViewChanged ==
+    /\ phase \notin {"idle", "done"} /\ ~chat.viewChanged
+    /\ chat' = [chat EXCEPT !.viewChanged = TRUE, !.cancelled = @ \cup {"search"}]
+    /\ UNCHANGED <<phase, fg, cancel, outcome, sendVars, clipVars, txVars>>
+
+ChatFocusBack ==
+    /\ phase \notin {"idle", "done"} /\ ~fg
+    /\ fg' = TRUE
+    /\ UNCHANGED <<phase, chat, cancel, outcome, sendVars, clipVars, txVars>>
+
+ChatFocusLost ==
+    /\ phase \notin {"idle", "done"} /\ fg /\ ~chat.lostFocus
+    /\ fg' = FALSE /\ cancel' = TRUE /\ chat' = [chat EXCEPT !.lostFocus = TRUE,
+                                       !.cancelled = ChatGames,
+                                       !.late = IF @ = "active" THEN "cancelled" ELSE @]
+    /\ UNCHANGED <<phase, outcome, sendVars, clipVars, txVars>>
+
+ChatStep ==
+    /\ phase = "sending" /\ chat.step <= Len(ChatKeys)
+    /\ LET i == chat.step
+           down == i \in ChatDowns
+           key == IF ChatKeys[i] = "Ctrl" THEN "Ctrl" ELSE "Key"
+           choices == IF cancel \/ (down /\ ~StillOk) THEN {"cancel"}
+                      ELSE IF i = 3 THEN {"ok"}
+                      ELSE {"ok", "stopped", "blocked"} \cup (IF down THEN {"cancel"} ELSE {})
+       IN \E result \in choices:
+            /\ cancel' = (cancel \/ result = "cancel")
+            /\ IF result = "ok"
+               THEN /\ chat' = [chat EXCEPT !.step = i + 1, !.enters = @ +
+                             (IF down /\ ChatKeys[i] = "Enter" THEN 1 ELSE 0)]
+                    /\ keyDowns' = keyDowns + (IF down /\ ChatKeys[i] = "V" THEN 1 ELSE 0)
+                    /\ held' = IF i = 3 THEN held ELSE IF down THEN held \cup {key} ELSE held \ {key}
+                    /\ phase' = IF i = Len(ChatKeys) THEN "chatSettle" ELSE "sending"
+                    /\ sendRun' = IF i = Len(ChatKeys) THEN "Done" ELSE sendRun
+               ELSE /\ chat' = [chat EXCEPT !.stop = result] /\ phase' = "releasing"
+                    /\ UNCHANGED <<held, keyDowns, sendRun>>
+    /\ ctrlCount' = IF "Ctrl" \in held' THEN 1 ELSE 0
+    /\ UNCHANGED <<pc, sendFail, finalRelease, fg, outcome, clipVars, txVars>>
+
+ChatRelease ==
+    /\ phase = "releasing"
+    /\ \/ /\ held' = {}
+          /\ sendRun' \in IF chat.step = 11 /\ chat.stop # "cancel" THEN {"Done"}
+                          ELSE IF chat.stop = "blocked" THEN {"Blocked"}
+                          ELSE IF held = {} THEN {"Stopped"} ELSE {"Stopped", "Blocked"}
+       \/ /\ PermanentReleaseFailure /\ held # {} /\ UNCHANGED held
+          /\ sendRun' = IF chat.stop = "blocked" THEN "Blocked" ELSE "Stopped"
+    /\ ctrlCount' = 0
+    /\ phase' = IF keyDowns = 1 THEN "chatSettle" ELSE "restoring"
+    /\ UNCHANGED <<chat, pc, sendFail, finalRelease, fg, cancel, keyDowns, outcome, clipVars, txVars>>
+
+AfterChat == IF chat.enters = 1 THEN "chatAbort" ELSE "chatReport"
+ChatSettle ==
+    /\ phase = "chatSettle" /\ phase' = AfterChat
+    /\ chat' = [chat EXCEPT !.waited = TRUE]
+    /\ UNCHANGED <<fg, cancel, outcome, sendVars, clipVars, txVars>>
+
+ChatRestore ==
+    /\ phase = "restoring"
+    /\ \E result \in IF PasteRestoreGuard THEN {"busy", "restored", "partial"} ELSE {"busy", "skip"}:
+        /\ LET retry == result = "busy" /\ chat.retries < 3
+           IN /\ chat' = IF retry THEN [chat EXCEPT !.retries = @ + 1]
+                         ELSE [chat EXCEPT !.restore = result]
+              /\ phase' = IF retry THEN "restoring" ELSE AfterChat
+        /\ IF result \in {"restored", "partial"}
+           THEN /\ clip' = IF result = "restored" THEN snap ELSE "partial"
+                /\ clipKind' = IF result = "restored" THEN "restorer" ELSE "owned"
+                /\ clipId' = 0 /\ seq' = seq + 1 /\ OurWriteGhost
+                /\ UNCHANGED <<ourWrite, ourSeq, extLeft, pobLeft>>
+           ELSE UNCHANGED clipVars
+    /\ UNCHANGED <<fg, cancel, outcome, sendVars, txVars>>
+
+ChatAbort ==
+    /\ phase = "chatAbort" /\ phase' = "chatReport" /\ cancel' = TRUE
+    /\ chat' = [chat EXCEPT !.cancelled = ChatQueue \ {"write"}]
+    /\ UNCHANGED <<fg, sendVars, outcome, clipVars, txVars>>
+
+ChatReenter ==
+    /\ phase = "chatReport" /\ chat.enters = 1 /\ fg /\ chat.late = "absent"
+    /\ chat' = [chat EXCEPT !.late = "active"]
+    /\ UNCHANGED <<phase, cancel, fg, sendVars, outcome, clipVars, txVars>>
+
+ChatReport ==
+    /\ phase = "chatReport"
+    /\ \E same \in BOOLEAN:
+       LET stranded == chat.enters = 1
+           blocked == sendRun = "Blocked"
+           lost == chat.restore \in {"busy", "partial"}
+           kind == CASE chat.enters = 2 -> "Sent"
+                     [] stranded -> "Stranded"
+                     [] blocked -> IF same THEN "InputBlocked" ELSE "Cancelled"
+                     [] cancel -> "Cancelled"
+                     [] OTHER -> "ChatFailed"
+       IN /\ Report(kind, IF lost THEN "restore" ELSE "chat",
+                    lost \/ (kind = "Sent" /\ sendRun # "Done"), chat.restore = "busy")
+          /\ chat' = [chat EXCEPT !.sameGame = same,
+                !.elevation = blocked /\ same /\ kind \in {"Stranded", "InputBlocked"}]
+          /\ UNCHANGED cancel
+    /\ UNCHANGED <<fg, sendVars, clipVars, txVars>>
+
+ChatNext ==
+    /\ UNCHANGED <<scen, wVars, tiVars>>
+    /\ \/ ChatBegin \/ ChatExternal \/ ChatFocusLost \/ ChatFocusBack \/ ChatViewChanged \/ ChatStep
+       \/ ChatRelease \/ ChatSettle \/ ChatRestore \/ ChatAbort \/ ChatReenter \/ ChatReport \/ Done
+
+ChatProgressSafe ==
+    scen = "chat" =>
+        /\ chat.step \in 1..12 /\ chat.retries \in 0..3
+        /\ chat.enters = (IF chat.step = 1 THEN 0 ELSE IF chat.step <= 10 THEN 1 ELSE 2)
+        /\ keyDowns = (IF chat.step > 7 THEN 1 ELSE 0)
+        /\ (phase \in {"sending", "releasing"} =>
+               /\ ("Key" \in held) = (chat.step \in {2, 6, 8, 11})
+               /\ ("Ctrl" \in held) = (chat.step \in 5..9))
+        /\ (phase = "restoring" => keyDowns = 0)
+        /\ (chat.late # "absent" => chat.enters = 1)
+        /\ (chat.late = "active" => fg)
+        /\ (chat.late = "cancelled" => chat.lostFocus)
+        /\ (~fg => chat.lostFocus)
+        /\ (chat.lostFocus => cancel /\ chat.cancelled = ChatGames)
+        /\ (chat.viewChanged => "search" \in chat.cancelled)
+        /\ (phase \in {"chatAbort", "chatReport", "done"} =>
+              /\ held = {} /\ chat.waited = (keyDowns = 1)
+              /\ (chat.restore # "none") = (keyDowns = 0)
+              /\ (chat.restore = "busy" => chat.retries = 3)
+              /\ (chat.step = 11 /\ chat.stop # "cancel" => sendRun = "Done"))
+        /\ (phase = "done" =>
+              /\ (outcome.kind = "Stranded") = (chat.enters = 1)
+              /\ (outcome.kind = "Sent") = (chat.enters = 2)
+              /\ chat.cancelled = (IF chat.enters = 1 \/ chat.lostFocus THEN ChatGames
+                                   ELSE IF chat.viewChanged THEN {"search"} ELSE {})
+              /\ (chat.enters = 1 => cancel)
+              /\ chat.elevation = (sendRun = "Blocked" /\ chat.sameGame /\ chat.enters < 2)
+              /\ (chat.enters = 0 /\ sendRun = "Blocked" =>
+                    outcome.kind = (IF chat.sameGame THEN "InputBlocked" ELSE "Cancelled"))
+              /\ (chat.enters = 0 /\ sendRun # "Blocked" =>
+                    outcome.kind = (IF cancel THEN "Cancelled" ELSE "ChatFailed"))
+              /\ outcome.warning = (chat.restore \in {"partial", "busy"} \/
+                                    (chat.enters = 2 /\ sendRun # "Done")))
+
+ChatRestoreOrder ==
+    [][scen = "chat" =>
+        /\ (phase = "restoring" /\ seq' # seq /\ clip' # "ext" => PasteRestoreGuard /\ keyDowns = 0)
+        /\ (chat'.retries # chat.retries =>
+             phase = "restoring" /\ phase' = "restoring" /\ UNCHANGED clipVars)
+        /\ (chat'.waited # chat.waited => phase = "chatSettle" /\ keyDowns = 1)
+        /\ (phase = "chatAbort" /\ phase' = "chatReport" =>
+                cancel' /\ chat'.cancelled = ChatGames)
+        /\ (phase = "sending" /\ chat'.step > chat.step =>
+                ~cancel /\ (chat.step \in ChatDowns => StillOk))
+        /\ (phase = "chatReport" => chat'.step = chat.step)]_vars
+
+ChatCancellation ==
+    [][scen = "chat" =>
+        /\ (chat.viewChanged # chat'.viewChanged =>
+               /\ UNCHANGED <<phase, fg, cancel, held, chat.step, chat.late>>
+               /\ chat'.cancelled = chat.cancelled \cup {"search"})
+        /\ (~fg /\ fg' => cancel' /\ UNCHANGED <<chat.cancelled, chat.late>>)
+        /\ (chat.late = "absent" /\ chat'.late # "absent" =>
+              fg /\ chat'.late = "active" /\ cancel')
+        /\ (chat.late = "active" /\ ~fg' => chat'.late = "cancelled")
+        /\ (chat.late = "cancelled" => chat'.late = "cancelled") ]_vars
+
+OtherNext ==
     \/ ExtWrite \/ PobWrite \/ GameWrite \/ LoseForeground \/ RequestCancel
     \/ Save \/ Publish \/ ClassifyPublish \/ FinishWrite \/ CopyGate
     \/ ReserveCtrl \/ SendStep \/ SendDone \/ Release
@@ -693,11 +896,26 @@ Next ==
     \/ PublicStart \/ PublicCheck \/ PublicPublish \/ PublicError \/ PublicConfirm \/ PublicInterfere
     \/ RuneReserve \/ RunePress \/ RuneRelease \/ Done
 
+Next == IF scen = "chat" THEN ChatNext ELSE UNCHANGED chat /\ OtherNext
+
+ChatReturns ==
+    WF_vars(scen = "chat" /\ Next) =>
+        /\ ((scen = "chat" /\ phase \in {"sending", "releasing"})
+              ~> (phase \in {"restoring", "chatSettle"}))
+        /\ ((scen = "chat" /\ phase \in {"restoring", "chatSettle", "chatAbort", "chatReport"}) ~> (phase = "done"))
+
 Spec == Init /\ [][Next]_vars
 
 -----------------------------------------------------------------------------
 TypeOK ==
-    /\ scen \in {"paste", "copy", "text", "field", "pob", "rune"}
+    /\ scen \in {"paste", "copy", "text", "field", "pob", "rune", "chat"}
+    /\ (phase \in {"idle", "saved", "closing", "publishError", "pressing", "sending",
+                  "releasing", "polling", "reading", "restoring", "reclosing", "done",
+                  "holding", "held", "retry", "checking", "writing", "confirming"}
+       \/ (scen = "chat" /\ phase \in {"chatSettle", "chatAbort", "chatReport"}))
+    /\ tiJob \in {"none", "cut", "paste", "deferred", "applied", "dropped"}
+    /\ tiQueue \in Seq({"read", "submit", "newline"})
+    /\ tiNotify.composing \in BOOLEAN
     /\ ctrlCount \in 0..1
     /\ outcome.warning \in BOOLEAN /\ outcome.lockBusy \in BOOLEAN
     /\ clip \in Contents /\ snap \in Contents
@@ -773,6 +991,32 @@ ModifierOwnership ==
     ELSE ctrlCount = (IF phase = "pressing" \/ "Ctrl" \in held
                     \/ (phase = "releasing" /\ pc = 1 /\ sendFail # "none")
                  THEN 1 ELSE 0)
+
+ReadSequenceIsCurrent ==
+    [][ /\ CopyRead /\ phase' = "restoring" =>
+             /\ observed = seq /\ pubSeq' = seq' /\ pubSeq' > snapSeq
+             /\ ((clip = "game" /\ clipKind = "owned") \/ (fg /\ clipKind = "ownerlessItem"))
+        /\ CopyRestore /\ seq' # seq => seq = pubSeq
+        /\ PasteRestore /\ seq' # seq =>
+             seq = pubSeq /\ seq = ourSeq /\ ourSeq # 0 /\ clipId = ourWrite /\ clip = "ours" ]_vars
+
+DeferredInputOrder ==
+    /\ tiJob = "deferred" => tiQueue # <<>> /\ tiResult = "insert"
+    /\ tiJob \in {"applied", "dropped"} => tiQueue = <<>>
+    /\ \A same, focused, composing \in BOOLEAN:
+         CanApplyEdit(same, focused, composing) = (same /\ focused /\ ~composing)
+
+SubmitBeforeRead ==
+    [][ /\ TiResume /\ Head(tiQueue) = "submit" => tiJob' # "paste"
+        /\ TiResume /\ tiJob' = "paste" => tiRevAtStart' = tiRev'
+        /\ TiApply /\ tiJob' = "paste" => tiRevAtStart' = tiRev'
+        /\ TiApply /\ ClipboardEditIsCurrent /\ tiResult = "insert"
+            /\ tiQueue = <<"newline", "newline", "read">> => tiRev' = tiRev + 3 ]_vars
+
+Settled == (phase = "done" /\ ~GameLive) \/ (scen = "text" /\ tiJob \in {"applied", "dropped"})
+PendingWork == Game \/ scen = "chat" \/ Public \/ (scen = "text" /\ tiJob # "none")
+               \/ (scen = "rune" /\ phase = "retry")
+WorkerProgress == WF_vars(Next) => (PendingWork ~> Settled)
 
 SelectionNotification ==
     tiNotify.bumped /\ tiNotify.notified = (tiNotify.change = "content")

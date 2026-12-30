@@ -5,7 +5,7 @@ description: "TLC for overlay.rs, HWND creation and adoption, deferred and trans
 
 # Overlay pipeline
 
-Source baseline `9cef00be2d15`. Recheck the source-to-model mapping before advancing it.
+Source baseline `9cef00be2d15`. See the [source audit and counterexamples](../../../tools/formal-traces/overlay-pipeline/AUDIT.md). Recheck the source-to-model mapping before advancing it.
 
 맵 기록 창은 최초 배치 영역의 위쪽을 유지하고 내용에 맞춰 높이만 줄인다. 위치 계산은 Rust 테스트에서 확인한다. 중복 실행 시 설정 열기와 화면별 크기 변경은 숨긴 창을 인수한 뒤 측정하고 배치를 미뤘다가 처음 표시하는 순서나 트레이 갱신 재시도를 바꾸지 않는다.
 
@@ -15,7 +15,7 @@ Source baseline `9cef00be2d15`. Recheck the source-to-model mapping before advan
 | --- | --- |
 | `AdoptBeforePlacement` | Product windows enter the first placement path only after native initialization succeeds. |
 | `FirstPlacementInForeground` | A panel that samples live foreground at entry skips placement if the game is already behind another app. |
-| `RetriedMismatch` | A mismatched or unreadable rectangle in the `measured` phase requires two placement attempts. This rule does not check progress after the first failed measurement. |
+| `RetriedMismatch` | A mismatched or unreadable rectangle in the `measured` phase requires two placement attempts. `PlacementProgress` checks that the retry runs under fair dispatch. |
 | `VerifiedPlacementBeforeShow` | The first show uses the requested physical rectangle. A misplaced overlay can cover the wrong part of the game. |
 | `RetryFailedMove`, `SkipVerifiedMove` | A에서 B로 이동한 창에 A나 B를 다시 요청하면, 마지막 실측이 요청과 일치할 때만 배치를 생략한다. 읽기에 실패하면 두 위치 모두 다시 시도한다. |
 | `LiveForegroundBeforeShow` | The first show uses the live foreground at the last decision point. A topmost overlay can otherwise appear above another app. |
@@ -29,8 +29,13 @@ Source baseline `9cef00be2d15`. Recheck the source-to-model mapping before advan
 | `TakePreservesPendingRectangle` | Taking the TLS queue transfers its pending rectangle to the local batch. |
 | `AppliedBatchMatchesTakenBatch` | The drain passes the taken rectangle to the placement call. Native success is outside this check. |
 | `NoEarlyTooltipRetry` | Rejects a tooltip call during recorded backoff for the same status/game key. |
-
-An entirely dropped replacement request and a tooltip failure that leaves the retry phase unchanged remain undetectable when those steps leave the state unchanged.
+| `ReplacementPossible`, `HiddenCancelsMove`, `SecondDrainKeepsFirstBatch` | The second request must be possible, hiding cancels the queued move, and a request during drain stays in the new queue. |
+| `FixedMoveRequiresMatch` | A fixed panel remains visible after a move only on a verified match. |
+| `TooltipRetryEnabled`, `TooltipRetryPolicy` | A failed retry is possible at the deadline. A new game bypasses backoff. Returning to the shown key clears it without another call. |
+| `PlacementProgress` | With weakly fair dispatch, the retry reaches a measurement and a scheduled queue drains. |
+| `ToastState`, `ToastQueuePolicy` | Replacing a key resets the deadline and failure count. Only a visible current ID with a listed action consumes the entry. The fifth failure drops a transient entry and keeps a prompt. |
+| `ToastPresentationPolicy` | Losing foreground after placement hides the batch before accounting. A failed raise marks the target hidden without charging another open. |
+| `ToastReturns`, `ToastResolves`, `ToastExpires` | Serviced batches return. A deadline sampled at or after expiry retires the entry and its window even if the game is no longer in front. With continued eligible attempts, a transient entry eventually gets a deadline or leaves the queue. |
 
 ## Coverage
 
@@ -41,12 +46,12 @@ An entirely dropped replacement request and a tooltip failure that leaves the re
 - `StashNinjaWindow::show`는 정규식 버튼 준비를 기다린 뒤 시세 창과 버튼을 차례로 표시한다. `OneShot`은 한 창씩 검사한다. 준비 중 시세 창이 숨겨져 있는지는 `regex_has_a_native_target_before_the_first_poll`이 확인한다.
 - `close_window`와 `WM_NCDESTROY`에서 호출하는 `window::forget`은 모두 `ForgetOnClose`에 대응한다. 네이티브 소멸 때 등록과 예약 배치를 함께 지우는지는 `native_destroy_forgets_overlay_and_deferred_placement`가 확인한다. 고정 메모의 휠 대상 교체는 `verify-win32-hook-capture`가 다룬다.
 - `crates/app/src/overlay.rs`의 `TransientPlacement`를 성유·치트시트·맵 기록(`Anoints`), 알람(`Alarm`), 젬 링크·젬 세공(`Gem`), 알림(`Notice`)이 공유한다. `Anoints`와 `Alarm`은 배치 전에도 전경을 확인한다. 모든 경로가 최초 표시 직전 실측과 전경을 확인하며, 이동 후 실측이 없으면 보이는 상태만 유지한다. 성유는 조합 창과 재고 줄 두 창이 저마다 `TransientPlacement`를 가지며, 모델은 그중 한 창을 다룬다.
-- `crates/app/src/ui/toast.rs`의 `NoticeWindows::present`에서 배치할 수 있는 창 하나를 모델링한다. 첫 표시 전 스스로 사라지는 알림(`UiNotice::is_transient`)의 생성·배치·표시 실패 한도와 치트시트의 숫자 키 영역은 Rust 테스트로 따로 검사한다. 커서 위 여백을 쓰는 툴팁, 치트시트 검색 허용 모드와 빠른 메모 우선권, 배치된 맵 정보의 호버 전 숫자 차단, 젬 링크 교체 전 휠 반환은 Rust 테스트로 확인한다.
+- `crates/app/src/ui/toast.rs`의 `NoticeWindows::sync`, `present`, `choose`와 `NoticeQueue`를 대조한다. `Notice`는 창 하나의 측정을, 전체 설정의 `ToastTimed`와 `ToastPrompt`는 두 세대의 같은 키와 먼저 표시한 다른 알림의 숨김을 검사한다. `UiNotice::is_transient`는 설정 바로 가기만 있는 경우도 포함한다. 치트시트의 숫자 키 영역은 Rust 테스트로 따로 검사한다. 커서 위 여백을 쓰는 툴팁, 치트시트 검색 허용 모드와 빠른 메모 우선권, 배치된 맵 정보의 호버 전 숫자 차단, 젬 링크 교체 전 휠 반환은 Rust 테스트로 확인한다.
 - `crates/app/src/app/coordinator/panels.rs` (`toggle_anoints`, `open_anoints`, `close_anoints`, `open_cheatsheet`), `coordinator/lifecycle.rs` (`run`), `coordinator/overlays.rs` (`OverlaySlot::menu_state`), `coordinator/tray.rs` (`sync_tray`), `coordinator/qol.rs` (`apply_qol_settings`), and `crates/app/src/tray.rs` (`TrayStatus`, `OverlayMenuState`, `Tray::sync`, `Tray::set_status`, `TooltipStatus::sync`) cover tray updates. Overlay actions use changing labels derived from ownership. The debug and pinned-notepad checkmarks report toggles or eligibility, and the notepad toggle is the saved `notepad_visible`. The status line is updated independently of the tooltip, whose success and retry state is keyed by status and game.
 
 ## Run
 
-Use $statechart on `spec/OverlayPipeline.tla` with `spec/OverlayPipelineFlow.cfg` and `spec/view.mjs`. Copy the inputs into scratch and use a fresh output directory. The flow config shows first show for six product profiles (`MoveProfiles = {}`). The full config also checks visible moves, deferred placement and close, and calls during tooltip backoff. The flow config excludes `Deferred` and `Tooltip`, so its `NoQueuedPlacementAfterClose`, `NoOldPlacementOnReusedHwnd`, `LastRequestWins`, and `NoEarlyTooltipRetry` checks cannot fail there.
+Use $statechart on `spec/OverlayPipeline.tla` with `spec/OverlayPipelineFlow.cfg` and `spec/view.mjs`. Copy the inputs into scratch and use a fresh output directory. The flow config shows first show for six product profiles (`MoveProfiles = {}`). The full config also checks visible moves, deferred placement and close, calls during tooltip backoff, and the two toast profiles. The flow config excludes `Deferred` and `Tooltip`, so its `NoQueuedPlacementAfterClose`, `NoOldPlacementOnReusedHwnd`, `LastRequestWins`, and `NoEarlyTooltipRetry` checks cannot fail there.
 
 Run direct TLC from the repository root with `TLA2TOOLS` set. TLC 2.19 (rev `5a47802`) and Temurin 25.0.5.1 were used. `-continue` drains the queue despite invariant violations and can exit zero with findings. Read invariant and property errors as well as the exit code.
 
@@ -65,10 +70,10 @@ try {
 
 ## Findings
 
-- **ConfirmedMeansVisible.** The model records confirmation and visibility from the same native show result. It does not model a second first-show attempt.
+- **ConfirmedMeansVisible.** The model records confirmation and visibility from the same native show result. In the full config, a retained hidden window may retry on one eligible tick. `NextTick` resets both attempts and measurement.
 - **LiveForegroundBeforeShow.** Fixed panels use cached foreground for desired visibility, measure placement, then sample live foreground immediately before the native show. If focus was lost, the show callback returns false and leaves the panel eligible to retry. See `panels.rs` (`sync_panels`) and `windows.rs` (`show_panel`, `confirm_panel_placement`).
 - **VerifiedPlacementBeforeShow.** A final mismatch or unreadable rectangle defers first show. In scratch, allowing `Gem` through `CanShow` without a match reproduces the six-transition violation after `FlushRetry`.
-- **`RetryFailedMove`와 `SkipVerifiedMove`**. 별도 사본에서 실측 실패 후 A를 기억시키면 `RetryFailedMove`가, 성공한 위치도 버리면 `SkipVerifiedMove`가 위반된다. 두 실행 모두 TLC 종료 코드 12를 확인했다. 정상 전체 설정은 서로 다른 상태 362개, 흐름 설정은 240개를 탐색했다.
+- **`RetryFailedMove`와 `SkipVerifiedMove`**. 별도 사본에서 실측 실패 후 A를 기억시키면 `RetryFailedMove`가, 성공한 위치도 버리면 `SkipVerifiedMove`가 위반된다. 두 실행 모두 TLC 종료 코드 12를 확인했다. Java 21로 전체 설정에서 서로 다른 상태 4,562개, 흐름 설정에서 240개를 탐색했다.
 - **`OneShotOwnsOnlyShownWindow`.** In scratch, keeping the window after a failed adoption, a skipped show, or a failed show violates it. Letting `OneShot` through `CanShow` without a match violates `VerifiedPlacementBeforeShow`, and `SkipLiveCheck = {"OneShot"}` violates `LiveForegroundBeforeShow`.
 
 Both TLC configurations passed with `SkipLiveCheck = {}`. In a scratch config, set `SkipLiveCheck = {"Fixed"}` to reproduce the six-transition `LiveForegroundBeforeShow` counterexample in either configuration. In-game focus changes and native show failures [미검증].
@@ -77,13 +82,12 @@ The product tray close label can legitimately appear before native visibility be
 
 ## Bounds and maintenance
 
-The toast batch checks live foreground before opening its windows and again after placement. It can continue to place after losing focus during opening. The six product profiles cover one first-show attempt each, one live foreground loss, up to two initial rectangle outcomes, and one tray reconciliation where applicable. They start with an eligible layout and a valid nonzero rectangle. `OneShot` checks foreground before the rectangle, so a lost foreground returns without an error even when the placement also failed. Both results close the window, and the model does not tell them apart. The foreground check and immediate show represent the last decision point together.
+The batch checks foreground before opening, at presentation entry and after placement. `toast.peer` abstracts a preceding visible placement. The target may be omitted, reopened after resize or raised again. The fifth failure represents all later counts. Only the first deadline and the due input are modeled. Persistent prompts may stay indefinitely. The chart uses the first-show flow only. The six product profiles cover one initial tick. The full model adds at most one more eligible tick for retained windows. Each tick allows one live foreground loss and up to two rectangle outcomes. A tray reconciliation ends the scenario. They start with an eligible layout and a valid nonzero rectangle. `OneShot` checks foreground before the rectangle, so a lost foreground returns without an error even when the placement also failed. Both results close the window, and the model does not tell them apart. The foreground check and immediate show represent the last decision point together.
 
-For `Anoints`, `Alarm`, `Gem`, and `Notice`, the full model allows one move from A toward B after a successful first show. For `Anoints` and `Alarm`, that move and tray reconciliation branch from `showReturned`. `Reposition` abstracts the final measurement after any immediate correction. `s.cached` holds A, B, another measured rectangle, or `none` after a failed read. `RepeatRequest` explores the placement decision for a refresh requesting A or B. The window stays visible and foreground remains eligible. Completing the refresh move, further moves, hide/raise, Alt and hook handling, layout timing, OS focus changes between sampling and show, and coordinator scheduling are outside the bound. Moves of a visible fixed panel, where a mismatch hides the panel, and moves of a shown one-shot window are also outside the bound. The latter include the asynchronous essence table resize (`place_now`) and the rune badge widening (`request_place` without a measurement).
+For `Anoints`, `Alarm`, `Gem`, and `Notice`, the full model allows one move from A toward B after a successful first show. For `Anoints` and `Alarm`, that move and tray reconciliation branch from `showReturned`. `Reposition` abstracts the final measurement after any immediate correction. `s.cached` holds A, B, another measured rectangle, or `none` after a failed read. `RepeatRequest` explores the placement decision for a refresh requesting A or B. The window stays visible and foreground remains eligible. Completing the refresh move, further moves, hide/raise, Alt and hook handling, layout timing, OS focus changes between sampling and show, and coordinator scheduling are outside the bound. `FixedMove` covers a moved visible fixed panel, where a mismatch hides the panel. Moves of a shown one-shot window remain outside the bound. They include the asynchronous essence table resize (`place_now`) and the rune badge widening (`request_place` without a measurement).
 
 These windows have their own show paths and are not modeled: map info (`ui/map_info.rs`), the item menu (`app/item_menu.rs`), the quick menu (`app/menu_widget.rs`), the gem purchase popup (`ui/acquire_popup.rs`), the tree diagram and its header (`ui/tree_view/window.rs`), and the settings and startup windows. The tree diagram can return after Alt at a mismatched rectangle and correct it on a later tick, and the purchase popup measures only its first placement.
 
-`Deferred` explores one scheduled drain, two requests to one numeric HWND, a close before drain, and one optional reuse before drain. Multiple HWNDs, reentrant destruction or new placement, duplicate-task scheduling, repeated drains and native handle allocation are outside this scenario. `Tooltip` models one changed key and at most one eligible retry with a before/at-deadline distinction. Key changes, status priority, native tooltip contents, and wall time are outside the state space. The flow view folds equal-label transitions and terminal stutter. It preserves the focus-loss step on the shortest path.
+`Deferred` explores two requests to one numeric HWND, a hide or close before drain, and one optional reuse before drain. The second request may arrive during the first drain, which schedules a second drain. Multiple HWNDs, reentrant destruction, duplicate-task scheduling and native handle allocation are outside this scenario. `Tooltip` models one changed key and one follow-up sync before or at the deadline. It includes a new game and reverting to the shown key. Status priority, native tooltip contents, and wall time are outside the state space. The flow view folds equal-label transitions and terminal stutter. It preserves the focus-loss step on the shortest path.
 
 Mutate scratch copies one at a time and check the affected rule. Replay the source path when covered code changes and update the model to match.
-

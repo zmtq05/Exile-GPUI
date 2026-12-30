@@ -27,6 +27,9 @@ description: "TLC for immediate settings saves, restart apply, search lists, clo
 | `ExitPolicy`, `AutomaticExitSafe`, `AutomaticExitProperty` | 종료 종류에 맞는 차단 사유를 사용하며 닫힌 창의 미완료 저장과 실패도 자동 종료를 막는다. |
 | `QuitRetriesFailures`, `NoRepeatedRetry`, `SafeRetryMode`, `DiscardRestoresLive` | 종료 직전 남은 실패를 한 번만 재시도한다. 버린 즉시 반영 값과 이전 덮어쓰기 승인을 되살리지 않는다. |
 | `DeliveryCorrect`, `EditorGuards` | 닫힌 창의 실패를 알리고 저장 전 감시 결과를 무시한다. 검색 Enter와 오류 유지, 메모 중복 조건을 검사한다. |
+| `SavedBeforeDelivery`, `DeliveryPreservesNewer`, `FollowupSurvives` | 저장소가 결과 전달 전에 실행값을 바꾼다. 늦은 수신이 새 편집을 덮지 않으며 뒤따르는 쓰기를 유지한다. |
+| `SearchLineage`, `MemoSafety`, `CheckRelease` | 후속 검색의 파일 기준과 최신 내용, 바뀌었다 돌아온 메모의 버전, 해제 시점의 누르기 유효성을 확인한다. |
+| `DrainProgress`, `FlowDrainProgress` | 종료 후 회수할 작업을 계속 진행할 수 있으면 무한히 미루지 않는 조건에서 종료 대기가 끝난다. |
 | `TimerButtonTargets` | 저장한 타이머를 누른 뒤 같은 자리에 다른 타이머가 오면 새 타이머를 시작하거나 삭제하지 않는다. |
 | `RestartFailureAppliesSavedSettings` | 재시작 실패 후에도 저장된 값 중 실행 중 바꿀 수 있는 설정을 반영한다. |
 
@@ -34,13 +37,14 @@ description: "TLC for immediate settings saves, restart apply, search lists, clo
 
 ## Coverage Record
 
-- 기준 커밋은 `9cef00be2d15`이다.
-- 추가한 다섯 경로에서 저장·종료 규칙에 영향을 주는 변경을 대조했다. 세 코디네이터 파일의 저장 결과 전달과 재시작 실패 처리, `ui/notepad`의 메모·빠른 메모 종료 판정, `map_tracker`의 메모 중복·용량 검사를 아래에서 다룬다. 메모 일괄 삭제의 버전·목록 대조는 이 모델 밖이며 Rust의 `clear_notes_requires_the_same_revision_but_ignores_ticks_and_rejected_edits`가 확인한다.
+- 현재 기준은 `9cef00be2d15`이다. [39개 소스 대조와 한계](../../../tools/formal-traces/verify-settings-persistence/AUDIT.md)를 확인한다.
+- 이전 기준 커밋은 `b8c3b2ae`이다. `121b4834..b8c3b2ae`에서 매니페스트 39개 경로(앱 37개, 코어 2개)를 대상으로 `git log`를 집계한 결과 64개 커밋에서 34개 파일이 바뀌었다.
+- 추가한 다섯 경로에서 저장·종료 규칙에 영향을 주는 변경을 대조했다. 세 코디네이터 파일의 저장 결과 전달과 재시작 실패 처리, `ui/notepad`의 메모·빠른 메모 종료 판정, `map_tracker`의 메모 중복·용량 검사를 아래에서 다룬다. `NoteRevisionSafety`는 삽입과 일괄 삭제에서 거절 시 버전 유지, 두 조건 일치 시에만 삭제를 검사한다. 메모 시계 동작은 Rust의 `clear_notes_requires_the_same_revision_but_ignores_ticks_and_rejected_edits`가 확인한다.
 - PR #433(`373509dc`, `9ab5f667`)의 카드 여백과 단축키 클릭 영역, 찾기·접근성·문구·키 반복 처리, 비동기 창 생성의 성공 경로는 저장과 닫기 순서를 바꾸지 않는다. 빈 색상 허용은 유효 입력, 보관함 휠 설정은 일반 설정 변경으로 대표한다. `SaveTarget`별 CSV 처리와 종료 전 보관함 편집 수거는 별도 경로다.
 - 같은 화면의 찾기 결과를 열면 슬롯 편집과 새 창별 설정 행, 삭제한 항목의 되돌리기가 유지된다. 화면을 떠날 때만 이 상태를 정리한다. 저장과 재시도 순서는 같다. 이 탐색 동작은 모델 범위 밖이며 `finder_keys.rs`의 `finder_same_section_*` 테스트에서 확인한다.
 - 창별 설정은 별도 화면에서 기존 즉시 저장과 삭제 되돌리기를 사용한다. 단축키를 지정할 때 한 줄에 넣기 어려운 충돌 안내는 하단 띠에 표시한다. 저장 경로는 그대로다.
 - 찾기에서 Enter를 누르면 클릭과 같은 경로로 이동한다. 가이드와 슬롯 전환, 업데이트 설정의 위치만 찾아가며 검색이나 이동으로 해당 값을 저장하지 않는다. 한글 조합 중 제출과 Esc 조합 키의 우선순위는 Rust 테스트에서 확인한다.
-- 홈의 스위치는 기존 편집 경로를 쓰고 글꼴과 불투명도는 update_live를 거쳐 apply_live로 보낸다. 설정 찾기의 확정된 검색어는 저장할 초안이 아니다. 한글 조합이나 붙여넣기가 끝나지 않았으면 닫기, 외부 재시작, 적용 완료 후 재시작에서 다시 확인한다. 개별 입력과 포커스 전환은 Rust에서 검사한다. 모델의 ApplySaved는 목록과 빠른 메모 초안을 구분한다.
+- 홈의 스위치는 기존 편집 경로를 쓰고 글꼴과 불투명도는 update_live를 거쳐 apply_live로 보낸다. 설정 찾기의 확정된 검색어는 저장할 초안이 아니다. 한글 조합이나 붙여넣기가 끝나지 않았으면 닫기, 외부 재시작, 적용 완료 후 재시작에서 다시 확인한다. 개별 입력과 포커스 전환은 Rust에서 검사한다. 모델의 ApplySaved는 목록, 빠른 메모, 찾기 입력을 구분한다.
 - 설정 창은 값을 바꿀 때마다 `settings_edit/state.rs`의 `commit_edits`로 저장할 수 있는 값을 `settings_window/persistence.rs`의 `SettingsStore::commit`에 맡긴다. 창에는 재시작이 필요한 폴더, 오류가 있는 값과 아직 제출하지 않은 입력이 남는다. `ui/pending_settings.rs`의 `committable`, `rebase`, `restore_restart_values`가 저장할 값과 남길 값을 나눈다.
 - `persistence.rs`의 `save_wanted`와 `save_finished`는 저장하는 동안 맡은 편집을 이어서 저장한다. `use_file_list`와 `finish_list_choice`는 충돌한 목록을 파일 값으로 되돌린다. `withdraw_typing`은 치던 칸의 글이 잘못되면 아직 쓰지 않은 앞부분만 거둔다. `settings_edit/apply.rs`의 `can_restart`와 `restart_to_apply`는 재시작이 필요한 값을 함께 저장한다. `settings_edit/datapack_row.rs`의 업데이트 줄은 `restart_to_update`를 부른다. 설정 저장 중에도 메모나 알람을 바꿀 수 있다. 저장 완료 때 `QolModel::has_unsaved`나 창의 `has_input_in_progress`가 참이면 설정만 적용한다.
 - 검색 목록은 `settings_edit/search/mod.rs`의 `commit_search_edits`와 `save_search`가 `commit_search`에 맡기고 `save_search_pending`이 쓴다. 저장에 실패한 목록은 `search_failed`에 남는다. `ReadyState::restore`는 실패했던 덮어쓰기를 복구해도 사용자가 다시 확인하기 전에는 자동 저장하지 않는다.
@@ -49,7 +53,7 @@ description: "TLC for immediate settings saves, restart apply, search lists, clo
 - `exit.rs`의 `ExitKind::blocks`를 `Blocks`로 옮겼다. `ExitPolicy`는 Rust의 `unsettled_exit_policy_matrix`와 같은 80개 조합을 종료 종류별 허용·차단 집합으로 대조한다. `mod.rs`의 `allow_restart`가 창 갱신에 성공하면 경고는 항상 ManualRestart 기준이고 반환값은 요청 종류의 차단 여부를 뒤집은 값이다. `frame.rs`는 표시 중인 경고가 여전히 유효한지 다시 본다.
 - `persistence.rs`의 `blocks_exit`, `mod.rs`의 `blocks_exit`, `notepad.rs`의 `QolModel::blocks_exit`, `coordinator/{attachment,lifecycle,menu/commands,tray}.rs`의 호출을 구분한다. `AutomaticExitSafe`는 자동 종료와 업데이트 자동 재시작 판정을 모든 실행 상태에서 검사한다. `AutomaticExit`는 차단 사유가 없으면 `AutoClose`와 `AutoRestart` 모두 `Draining`으로 보낸다. `AutomaticExitProperty`는 `autoExit`로 일반 종료와 구분하고 전이 직전의 창과 저장 상태를 검사한다. `AutoRestart`는 `externalRestart`를 켜므로 `SafeExternalRestart`도 검사한다. 일반 종료는 열린 창에서만 Quit 경고를 거친다. `graceful_quit`은 `begin_quit`과 창 닫기를 첫 await 전에 끝낸다.
 - `coordinator/mod.rs`의 `subscribe_settings_saves`, `subscribe_background_save_failures`와 `coordinator/menu/mod.rs`의 수신을 `EmitResult`와 `DeliverResult`로 나눈다. `WatchResult`는 검색 저장 시각과 감시 읽기 시각을 비교한다.
-- 마지막 설정 쓰기가 성공하면 `ApplySaved`가 `runningSynced`를 끈다. 재시작을 시작한 경우를 제외하면 다음 단계에서 `ApplySavedSettings`가 `Applied` 또는 `RestartFailed`를 받아 실행값을 동기화한다. 이는 `coordinator/menu/mod.rs`와 `settings_apply.rs`의 `apply_saved_settings`에 해당한다. 모델에서는 두 단계 사이에 다른 동작이 끼어들지 않는다.
+- `save_finished`가 `ApplySaved`에서 실행값과 재시작 실패를 동기화한다. `ApplySavedSettings`는 코디네이터가 `store.running()`을 읽는 수신 단계다. 이 사이에 `CommitSetting`, `RequestClose`, `DeliverClose`, `QuitAndCloseSettings`가 올 수 있다.
 - `app/coordinator/settings_apply.rs`를 바꾼 커밋 5개를 확인했다. 단축키 충돌 해소 후 재연결, 시세 요청 취소와 보관함 시세 반영, 로그 경로 변경 시 미궁 위치 초기화는 저장 후 실행값에 영향을 준다. 새 저장이나 종료 조건은 추가되지 않았다.
 - `ui/notepad.rs`의 `AlarmView::start_saved`는 표시한 타이머가 목록에 남아 있는지, `ui/settings_window/timer_list.rs`의 `TimerList::row`는 같은 행에 남아 있는지 확인한다. 다시 그리면 GPUI가 이름과 시간으로 만든 같은 `ElementId`에만 클릭을 보낸다고 가정한다. 실제 누름과 뗌은 `crates/app/tests/race_stress/alarm.rs`에서 확인한다.
 - `TimerButtonTargets`는 전체 설정의 `off` 단계에서 시작·삭제, 다시 그리기 전후, 이름 유무를 조합한다. 첫 행의 원래 값, 새 값을 다시 누르기, 시간 변경, 이름 변경, 빈 목록, 둘째 행 이동까지 여섯 경우씩 총 48개를 검사한다. 버튼은 활성 상태이며 알람 실행과 파일 쓰기 결과는 이 결정표 밖이다.
@@ -79,7 +83,15 @@ description: "TLC for immediate settings saves, restart apply, search lists, clo
 
 `apply`는 `ApplyState`를, `restart`와 `next`는 `ApplyState::Saving`의 재시작 여부와 저장하는 동안 맡은 편집을 나타낸다. `unsaved`는 저장소의 `Draft`에 저장하지 않은 편집이 있다는 뜻이다. `Draft`는 키마다 처음 고칠 때 본 값(`seen`)과 저장할 값(`to`)을 담으며, 둘이 다르면 저장하지 않은 편집이다. 바깥에서 바뀐 목록이 있으면 `Draft::save`가 그 목록만 남기고 나머지를 저장하고, `ApplySavedExceptList`가 이를 나타낸다. `SaveFailed`에서 나가는 길은 다시 저장, 되돌리기, 새 편집, 그리고 충돌한 목록의 초안만 버리는 `use_file_list`다. `begin_quit`은 치던 글의 저장을 시작하고, 새 요청을 막고, 즉시 저장·설정 저장·검색 저장 작업을 회수해 대기할 수 있게 한다. 종료 측으로 넘어간 작업도 완료까지 모델에서 진행 중으로 센다. 실제 파일 병합, 목록을 `Draft::seen`과 견주는 충돌 검사, 읽는 동안 바뀐 파일을 거절하는 규칙, 실패 시 기준값 보존은 Rust 시험으로 확인한다.
 
+### 코어 리플레이
+
+Java 21에서 `bash tools/formal-traces/run.sh --negative verify-settings-persistence`로 [설정 초안과 맵 메모](../../../tools/formal-traces/verify-settings-persistence/README.md)를 재생한다. 전체 모델에서 메모를 8개까지 넣고 조건부 삭제를 시도한다. `MemoInit`은 별도로 삭제 후 복원과 판 수 변경을 검사한다. 버전 비교를 생략한 변이는 `NoteRevisionSafety`가 검출했다. 일부 저장 뒤에 실패를 지우는 변이는 `AcceptedEditsStayRecoverable`이 검출했다.
+
 ### Recorded checks
+
+Java 21에서 전체 설정 2,343,453개 생성, 257,077개 고유 상태, 주 흐름 128개 생성, 63개 고유 상태가 통과했다. 41개 Rust 시나리오에서 143개 이벤트를 재생했다. 충돌 보고 순서를 뒤집으면 `ListCopiesSafe`, 취소를 파일 선택으로 처리하면 `ListChoiceIsLocal`, 저장 완료를 막으면 `ListSaveReturns`가 실패했다.
+
+이전 검사에서 메모와 일부 저장을 보강한 전체 설정은 1,478,951개 생성, 135,259개 고유 상태, 주 흐름은 110개 생성, 58개 고유 상태로 통과했다. 아래는 이전 기준 기록이다.
 
 TLC 2.19 (rev 5a47802), Temurin 25, one worker, fingerprint 0. Depth includes the initial state.
 
@@ -194,20 +206,26 @@ The full config passes through the same command, but it exceeds the 500-state ch
 
 The flow configuration explores one window, one representative restart-only change, one button edit, live save, explicit dirty close, automatic close, automatic update restart and graceful quit. It leaves out failed saves, typing pauses and search saves. The view merges request and delivery for ordinary closes and merges shutdown setup with draining. It collapses transitions that retain the same label.
 
+## 두 목록을 함께 저장할 때
+
+`ListInit`은 시간 설정 한 개와 자동 교정 사전, 실행 파일 목록을 다룬다. `SkipConflict`는 쓰기 사본에서만 먼저 충돌한 키를 뺀다. `SettleLists`는 나머지 키를 쓰고 충돌을 보고한다. `ChooseList`에서 취소하거나 같은 키의 파일 내용이 또 바뀌면 두 편집을 보존한다. 파일 선택이 유효하면 고른 키만 버린다. `ListSaveReturns`는 쓰기 중 `Next`가 실제로 허용하는 단계에만 약한 공정성을 적용해 결과를 돌려주는지 확인한다. 사용자가 선택하거나 재시도한다는 가정은 없다.
+
+쓰기 처리를 정의한 채 `Next`에서 `TwoListNext` 호출만 막아도 `ListSaveReturns`가 실패한다. 한 번의 `Draft::save` 안에서 파일은 고정하고, 파일을 선택하기 직전에 같은 키가 바뀔 수 있다.
+
 ## Bounds and assumptions
 
 - 전체 검사는 저장 수명 주기와 편집기·메시지 검사를 분리한다. 창 ID 두 개, 닫기 메시지 한 개, 창 초안 한 종류, 저장 종류별 작업 한 개와 후속 요청 한 개가 상한이다. 기존 상한은 줄이지 않았다. 주 흐름은 창 하나와 성공 경로만 쓰며 `AutomaticExitSafe`와 `AutomaticExitProperty`도 검사한다.
-- 별도 검사에서는 저장 결과 한 개를 전달한다. 저장 시각은 1, 읽기 시각은 0·1·2이며 창 존재 여부는 수신 시 결정한다. Enter는 검색 입력에 초점이 있고 편집 가능한 경우만 다룬다. 맵 기록 키 일치 수는 0·1·2로 대표한다. `SearchSaveFailed`는 실패한 최신 요청의 모드를 `searchFailMode`에 기록한다. `SafeRetryMode`는 종료 전후를 비교해 `Overwrite`가 `IfUnchangedNone`으로 바뀌고 `IfUnchangedBytes`와 `IfUnchangedNone`은 유지되는지 검사한다.
+- 별도 검사에서는 저장 결과 한 개를 전달한다. 저장 시각은 1, 읽기 시각은 0·1·2이며 창 존재 여부는 수신 시 결정한다. Enter는 검색 입력에 초점이 있고 편집 가능한 경우만 다룬다. 맵 기록 키 일치 수는 0·1·2로 대표한다. `SearchSaveFailed`는 실패한 쓰기의 모드를 `searchFailMode`에 기록한다. 별도 `BatchInit`이 쓰기 중 최신 내용과 처음 제출한 모드를 함께 보존하는지 검사한다. `SafeRetryMode`는 종료 전후를 비교해 `Overwrite`가 `IfUnchangedNone`으로 바뀌고 `IfUnchangedBytes`와 `IfUnchangedNone`은 유지되는지 검사한다.
 - 창에만 남는 편집은 종류마다 대표 하나로 본다. `listDraft`는 추가 전 목록 입력과 묶음을 찾지 못한 채팅 명령, 메모 편집기의 미제출 초안, 맵 기록이 켜져 있을 때의 새 맵 메모, 알람이 켜져 있을 때의 추가 전 알람, 제출되지 않은 추적 이름을 나타낸다. `quickNote`는 활성화된 빠른 메모의 미제출 글이다. `offDraft`는 입력한 뒤 기능을 꺼서 남은 빠른 메모, 맵 메모와 알람 글을 나타낸다. 즉시 반영 설정 저장 실패는 failed로 남고, 재시도는 ChangeLiveSetting으로 나타낸다. 이미 큐에 보낸 메모와 알람의 저장 대기·실패는 창 밖에서도 `note`에 남는다. 저장하는 동안 여러 번 맡은 편집은 마지막 종류만 남긴다. 여러 종류의 초안을 동시에 편집하는 상황과 저장 중 입력 이벤트의 전체 순서, 종료 중 작업 핸들을 가져가는 개별 단계는 생략했다.
-- 재시작 적용을 저장하는 동안에는 `RejectedNoteEdit`가 목록 또는 빠른 메모 초안을 만든다. 맵 메모, 알람, 추적 이름 칸의 글과 처리 중인 붙여넣기는 `restart_to_apply_keeps_text_typed_during_the_settings_write`와 `restart_to_apply_waits_for_a_paste_started_during_the_settings_write`가 검사한다.
+- 재시작 적용을 저장하는 동안에는 `InputDuringRestartSave`가 목록, 빠른 메모 또는 진행 중인 찾기 입력을 만든다. 맵 메모, 알람, 추적 이름 칸의 글과 처리 중인 붙여넣기는 `restart_to_apply_keeps_text_typed_during_the_settings_write`와 `restart_to_apply_waits_for_a_paste_started_during_the_settings_write`가 검사한다.
 - 다시 연 창은 진행 중인 검색 저장이 끝나야 목록을 읽지만, 모델은 그 전에도 새 검색 저장을 허용한다. 실제보다 넓은 가정이다.
-- 저장 완료(`ApplySaved`)와 코디네이터 동기화(`ApplySavedSettings`) 사이에는 `ApplyPending`으로 다른 수명 주기 전이를 막는 모델링 가정을 둔다. 실제 코드는 저장소가 실행 설정과 `RestartFailed`를 동기 갱신한 뒤 비동기 채널로 코디네이터에 전달하므로 그 사이에 종료나 새 편집이 끼어들 수 있다. `ApplySavedExceptList` 경로의 동기화도 모델에서는 생략한다.
+- 저장 완료와 코디네이터 수신 사이에는 후속 편집과 닫기, 종료를 허용한다. 수신 대기 중 두 번째 완료는 넣지 않는다. `ApplySavedExceptList`도 저장한 값은 반영한다. `PartialSaveKeepsConflict`는 이때 미해결 목록을 실패 상태로 유지하는지 확인한다.
 - Native window loss is an external input for stale-event verification. The single-message bound, successful opens, valid apply inputs, one worker per save type, and abstract file errors exclude queue failures, OS focus and calibration behavior, IME timing, simultaneous edit combinations, file contents, partial CSV writes, and filesystem atomicity.
 
 ## Not covered
 
 - `RestartInput`, `QuickNote`(별도 빠른 메모 창), `Slots`, `Calibration`, `ActiveSession`은 `ExitPolicy`의 결정표(종료 종류 5개 × 사유 16개, 총 80개 조합)에서만 검사한다. `WindowBlocks`, `GameSwitch`, `AutomaticExit` 전이에서는 이 다섯 사유로 종료를 차단하지 않는다. 실제 사유 생성, 프리셋과 슬롯 이름, 조합 중 글, 창 갱신 실패 시 게임 전환 보류, 비동기 창 열기 실패, 보관함 편집 수거와 CSV 저장은 범위 밖이다.
-- 저장 결과 전달과 쓰기 작업의 교차 순서, 채널 전송 실패, 알림 표시·소멸, 여러 감시 결과의 순서, 오류 문구, 검색 초안 내용과 편집 후 오류 해제 시점은 검사하지 않는다. 재시작 실패의 동기화 여부만 검사하며 설정 항목별 병합과 실제 데이터팩 유지는 Rust 시험 범위다.
+- 여러 저장 결과 전달과 쓰기 작업의 모든 교차 순서, 채널 전송 실패, 알림 표시·소멸, 여러 감시 결과의 순서, 오류 문구, 검색 초안 내용과 편집 후 오류 해제 시점은 검사하지 않는다. 재시작 실패의 동기화 여부만 검사하며 설정 항목별 병합과 실제 데이터팩 유지는 Rust 시험 범위다.
 - 길게 누르기의 포인터 위치와 시간 측정, 정규식 화면 밖의 길게 누르기는 확인하지 않는다.
 
 ## Maintain

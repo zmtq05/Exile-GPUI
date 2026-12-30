@@ -9,9 +9,21 @@ export const colors = {
   text: "yellow",
 };
 
-const tiChanged = (v) => v.tiRev !== v.tiRevAtStart || !v.tiFocus;
+const tiChanged = (v) => v.tiRev !== v.tiRevAtStart || !v.tiFocus || v.tiNotify.composing;
 
 export const state = (v) => {
+  if (v.scen === "chat") {
+    return {
+      idle: "채팅 명령 게시 전",
+      sending: "채팅 키 송신 중",
+      releasing: "중단 후 키 해제",
+      restoring: "V 전달 전 조건부 복원",
+      chatSettle: "게임의 채팅 입력 대기",
+      chatAbort: "열린 채팅 입력란에 다음 명령 전송 차단",
+      chatReport: "송신 단계와 게임 연결 확인",
+      done: v.outcome.kind === "Stranded" ? "채팅 입력란 확인 필요" : "채팅 작업 종료",
+    }[v.phase];
+  }
   if (v.scen === "rune") {
     return { idle: "룬 Ctrl 대기", holding: "Ctrl 누름 요청", held: "Ctrl 유지", retry: "Ctrl 해제 재시도", done: "룬 Ctrl 종료" }[v.phase];
   }
@@ -24,7 +36,7 @@ export const state = (v) => {
     return name + " · " + label[v.phase];
   }
   if (v.scen === "text") {
-    if (v.tiJob === "deferred") return "입력란: 제출 후 다음 읽기 대기";
+    if (v.tiJob === "deferred") return "입력란: 제출 후 다음 입력 대기";
     if (v.tiJob === "none") return "입력란: 대기";
     if (v.tiJob === "applied") return "입력란: 클립보드 결과 반영";
     if (v.tiJob === "dropped") return "입력란: 클립보드 결과 버림";
@@ -62,6 +74,7 @@ export const group = (v) => {
     case "closing":
     case "polling":
     case "reading": return "clipboard";
+    case "chatSettle":
     case "pressing":
     case "sending":
     case "releasing": return "keys";
@@ -73,6 +86,18 @@ export const group = (v) => {
 
 export const step = (action, from, to) => {
   switch (action) {
+    case "ChatBegin": return "채팅 명령을 게시하고 번호 확인";
+    case "ChatFocusLost": return "게임 전경 이탈로 게임 작업 취소";
+    case "ChatViewChanged": return "화면이 바뀌어 대기 중인 검색만 취소";
+    case "ChatFocusBack": return "전경 복귀 후 기존 취소 유지";
+    case "ChatExternal": return "다른 프로그램이 클립보드 변경";
+    case "ChatStep": return "채팅 키 한 단계 송신 또는 중단";
+    case "ChatRelease": return "남은 합성 키 해제";
+    case "ChatSettle": return "V를 전달한 후 기다림";
+    case "ChatRestore": return "조건부 복원 및 잠금 재시도";
+    case "ChatAbort": return "이미 대기 중인 게임 요청 취소";
+    case "ChatReenter": return "취소 후 새 명령 접수";
+    case "ChatReport": return "채팅 입력 단계에 따라 경고 처리";
     case "RuneReserve": return "룬 Ctrl 소유권 등록";
     case "RunePress": return to.runeCtrl ? "Ctrl 누름" : "누름 실패로 소유권 해제";
     case "RuneRelease": return to.runeCtrl ? "해제 실패, 소유권 유지" : "사용자 인계 또는 해제 성공";
@@ -84,7 +109,9 @@ export const step = (action, from, to) => {
     case "PublicConfirm": return to.public.result === "known" ? "쓰기 번호 기록" : "복사 성공, 번호 미확인";
     case "ClassifyPublish": return to.outcome.warning ? "취소 후 복원 실패 경고" : "게시 실패 분류";
     case "ReserveCtrl": return "Ctrl 송신 전 소유권 등록";
-    case "TiResume": return to.tiJob === "paste" ? "제출 처리 후 다음 읽기 시작" : "후속 읽기 중단";
+    case "TiResume":
+      if (to.tiJob === "paste") return "제출 처리 후 다음 읽기 시작";
+      return to.tiJob === "dropped" ? "후속 입력 중단" : "다음 제출 처리";
     case "Save":
       return to.phase === "saved" ? "사용자 클립보드 저장" : "수정키 눌림·취소·저장 실패로 중단";
     case "Publish":

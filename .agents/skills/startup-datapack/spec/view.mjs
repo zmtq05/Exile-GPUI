@@ -11,10 +11,13 @@ export const colors = {
   broken: "pink",
 };
 
+const swapping = (v) => ["swapping", "displaced", "promoted", "done_ok"].includes(v.worker);
+
 export const state = (v) => {
   if (v.reported_success && (v.cancel || v.install_failed)) {
     return "위반: 취소 후 설치 성공 보고";
   }
+  if (v.progress === "closing" && v.phase !== "cancelled_exit") return "교체를 마친 뒤 종료 대기";
   switch (v.phase) {
     case "init":
       return "시작 준비";
@@ -25,22 +28,24 @@ export const state = (v) => {
     case "check_app":
       return "받아 둔 앱 확인";
     case "app_update":
+      if (v.app.partial === "incomplete") return "압축 일부만 풀림";
+      if (v.app.partial === "failed") return "적용 표시 작성 실패";
+      if (v.app.partial === "verified") return "앱 검증 완료";
+      return v.app.staged ? "적용 표시 후 취소 확인" : "팩이 요구한 새 앱 받기";
     case "app_restart":
-      return "팩이 요구한 새 앱 받기";
+      return "새 앱으로 재시작 대기";
     case "check_staged":
     case "check_ensure":
+    case "check_manifest":
       return "데이터 팩 확인";
     case "dl_install":
       if (v.worker === "done_failed" || v.worker === "done_cancelled") {
         return "설치 중단 (실패 롤백 / 취소)";
       }
-      if (
-        v.cancel &&
-        (v.worker === "swapping" || v.worker === "displaced" || v.worker === "done_ok")
-      ) {
+      if (v.cancel && swapping(v)) {
         return "취소 후 교체 계속 진행";
       }
-      if (v.worker === "swapping" || v.worker === "displaced" || v.worker === "done_ok") {
+      if (swapping(v)) {
         return "폴더 교체 진행";
       }
       return "다운로드 및 검증";
@@ -52,6 +57,10 @@ export const state = (v) => {
       return "세션 준비";
     case "running":
       return "정상 실행";
+    case "game_restart":
+      return "게임 전환 재시작 대기";
+    case "game_switched":
+      return "다른 게임으로 재시작";
     case "handed_off":
       return "새 앱 프로세스로 전환";
     case "already_running":
@@ -75,19 +84,19 @@ export const group = (v) => {
     case "check_app":
     case "app_update":
     case "app_restart":
+    case "game_restart":
+    case "game_switched":
     case "handed_off":
       return "app";
     case "check_staged":
     case "check_ensure":
+    case "check_manifest":
       return "ensure";
     case "dl_install":
       if (v.worker === "done_failed" || v.worker === "done_cancelled") {
         return "recovery";
       }
-      if (
-        v.cancel &&
-        (v.worker === "swapping" || v.worker === "displaced" || v.worker === "done_ok")
-      ) {
+      if (v.cancel && swapping(v)) {
         return "recovery";
       }
       return "install";
@@ -124,6 +133,20 @@ export const step = (action, from, to) => {
     case "StartRestartSettings":
     case "StartRestartSwitch":
       return "재시작 토큰 감지";
+    case "ParentReused":
+      return "다른 생성 시각, 부모 종료로 판정";
+    case "CancelBeforeStaged":
+      return "예약 팩 적용 전에 닫기";
+    case "CloseDuringCommit":
+      return "교체 중 닫기 기억";
+    case "JoinAfterClose":
+      return "작업을 마치고 종료";
+    case "BackupUnavailable":
+      return "복원할 백업 없음";
+    case "DiscardOldApp":
+      return "같거나 이전 버전 정리";
+    case "RestartForGame":
+      return "게임 변경으로 재시작 시도";
     case "ParentExited":
       return "부모 종료 확인";
     case "ParentWaitTimeout":
@@ -143,6 +166,12 @@ export const step = (action, from, to) => {
       return "교체 실패, 지금 앱으로 계속";
     case "StartAppUpdate":
       return "팩이 새 앱을 요구";
+    case "AppUnpackFailed":
+      return "고지 파일 누락";
+    case "AppBytesVerified":
+      return "압축 풀기와 검증 완료";
+    case "AppMarkerFailed":
+      return "임시 표시 생성 실패";
     case "MarkAppStaged":
       return "받은 앱 확인, 적용 표시";
     case "AppUpdateReady":
@@ -188,6 +217,8 @@ export const step = (action, from, to) => {
       return "취소 / 실패 롤백";
     case "BeginCommit":
       return "검증 완료, 교체 시작";
+    case "ParkDamagedBackup":
+      return "손상된 백업을 임시 폴더로 이동";
     case "DisplaceLiveOk":
       return "기존 팩을 백업으로 이동";
     case "CommitSwapOk":

@@ -1,0 +1,68 @@
+config = '''
+SPECIFICATION Spec
+CONSTANT Profiles = {"ToastTimed", "ToastPrompt"}
+CONSTANT MoveProfiles = {}
+CONSTANT SkipLiveCheck = {}
+'''
+
+[[mutation]]
+rule = "action ToastQueuePolicy"
+before = 'id = toast.id /\ listed'
+after = 'listed'
+
+[[mutation]]
+rule = "action ToastQueuePolicy"
+before = 'Timed /\ count = 5'
+after = 'count = 5'
+
+[[mutation]]
+rule = "invariant ToastState"
+before = 'IF Timed /\ toast.arms = 0 THEN @ + 1'
+after = 'IF Timed THEN @ + 1'
+
+[[mutation]]
+rule = "action ToastPresentationPolicy"
+before = '!.toast.peer = FALSE, !.asked = <<>>]'
+after = '!.toast.peer = @, !.asked = <<>>]'
+
+[[mutation]]
+rule = "action ToastPresentationPolicy"
+before = '~live -> "toastHide"'
+after = '~live -> "toastReturn"'
+
+[[mutation]]
+rule = "action ToastPresentationPolicy"
+before = '@ /\ ~(live /\ ~toast.first /\ raiseFailed)'
+after = '@'
+
+[[mutation]]
+rule = "temporal ToastReturns"
+before = '\/ ToastHide \/ ToastShown'
+after = '\/ (s.phase = "toastHide" /\ UNCHANGED s) \/ ToastShown'
+
+[[mutation]]
+rule = "temporal ToastResolves"
+before = 'THEN toast.failures + 1 ELSE 5'
+after = 'THEN toast.failures ELSE 5'
+
+[[mutation]]
+rule = "invariant ToastState"
+before = 'THEN {"before", "at", "after"} ELSE {"none"},'
+after = 'THEN {"before", "after"} ELSE {"none"},'
+
+[[mutation]]
+rule = "temporal ToastExpires"
+before = 'keep == toast.active /\ s.asked[1] \in {"none", "before"}'
+after = 'keep == toast.active /\ s.asked[1] \in {"none", "before", "at"}'
+
+[[mutation]]
+rule = "action ToastQueuePolicy"
+before = 'keep == toast.active /\ s.asked[1] \in {"none", "before"}'
+after = 'keep == toast.active /\ s.asked[1] = "none"'
+
+[boundaries]
+fifth_failure = 'Timed /\ toast.failures = 5 /\ ~toast.active'
+prompt_retained = 'profile = "ToastPrompt" /\ toast.failures = 5 /\ toast.active'
+expiry_now = 'Timed /\ s.phase = "toastSync" /\ s.asked[1] = "at"'
+stale_window = 'ToastProfile /\ s.phase = "ready" /\ toast.id = 2 /\ toast.window = 1 /\ toast.visible'
+lost_after_placement = 'ToastProfile /\ s.phase = "toastHide" /\ ~s.live /\ toast.peer /\ toast.visible'

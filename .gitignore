@@ -5,7 +5,9 @@ __pycache__/
 tools/extract/node_modules/
 tools/extract/.cache/
 Exile-UI/
+Client.txt
 KakaoClient*.txt
+*.map-log.json
 *.log
 dist/
 /release/

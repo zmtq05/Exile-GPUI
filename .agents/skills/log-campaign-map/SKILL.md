@@ -33,7 +33,7 @@ For a mutation check, use a scratch config with `INIT Init`, `NEXT Next`, and an
 | Source | Modeled behavior |
 | --- | --- |
 | `crates/platform/src/log_reader.rs`와 `crates/core/src/log/tail.rs` | 부분 줄의 첫 바이트 세대가 유지되는지, 줄바꿈에서 부분 줄을 비우고 세대가 섞인 줄을 버리는지 검사한다. 재개를 요청한 때의 파일 끝(`ResumePoint`)을 새 경계로 삼고, 그 자리가 줄 중간이면 멈춤 세대로 표시한다. 파일 교체와 재개 위치, 종료 시 로그와 맵 메모의 처리 순서는 Rust 테스트가 다룬다. 8 KiB를 넘는 파일에서는 처음 4 KiB와 읽은 끝 4 KiB가 모두 그대로인 중간 재작성을 놓칠 수 있다. |
-| `crates/core/src/map_tracker.rs` | Checks run identity on re-entry, replacement, a PoE2 respawn with a new seed, and the next PoE1 sanctum room, plus location and clock state, cached seeded finishes, and name-latch handling across up to three runs. Checks reminder history reset and the first eligible reminder, plus finished-row enqueueing on replacement and manual finish. Rust caches the latest 64 finished seeded instances in FIFO order. A visit to a cached completed instance settles and suspends the retained run. A login line (`LoginServerConnected`) also suspends it without a session pause, and so does a changed log path (`suspend_for_new_log`). The seeded cache scenario uses two keys and does not reach eviction. |
+| `crates/core/src/map_tracker.rs` | Checks run identity on re-entry, replacement, a PoE2 respawn with a new seed, and the next PoE1 sanctum room, plus location and clock state, cached seeded finishes, and name-latch handling across up to three runs. Checks reminder history reset and the first eligible reminder, plus finished-row enqueueing on replacement and manual finish. Rust caches the latest 64 finished seeded instances in FIFO order. A visit to a cached completed instance settles and suspends the retained run. A login line (`LoginServerConnected`) also suspends it without a session pause, and so does a changed log path (`suspend_for_new_log`). The `seeded` scenario covers re-entry with two keys. The separate `fifo` scenario fills 64 positions, probes old keys and admits a 65th manual finish. `EndTracking` settles the current run without caching the key. |
 | `crates/core/src/timer.rs`, `crates/app/src/session/campaign.rs`, and `crates/app/src/app/coordinator/tray.rs` | Campaign start, manual stop and resume, act advance, final completion, direct core elapse, foreground priming, and the tray log pause. The live model checks the pause toggle and flags credit during pause or across resume. The two fixed replay traces check elapsed time and splits, and paused replay states must have no primed sample. Outside the model, a start-area guide pause stops the campaign clock and blocks both toggle and reset until the guide resumes. 가이드 타이머 전환은 그릴 때의 화면 세대와 현재 세대가 같을 때만 시간을 샘플링한다. 이전 슬롯의 입력은 무시한다. |
 | `crates/core/src/log/parse.rs`(`LogEvent::character`), `crates/app/src/session/guide.rs`(`apply_log`), `crates/app/src/session/follow.rs`, `crates/app/src/session/campaign.rs`, `crates/app/src/app/coordinator/mod.rs`와 `lifecycle.rs`(`enqueue_campaign_runs`) | 접속 줄, 로그 연결, 로그 멈춤 해제, 활성 슬롯 삭제 때 시작하는 `Login`의 진행 사본과 그동안 끝난 캠페인(`finished`)을 다룬다. 다른 슬롯의 캐릭터 이름이 나오면 버리고, 이 슬롯의 이름, 직접 고치기, 다음 접속, 종료에서는 한 번 기록하고 완주를 알린다. 이름 없이 얻은 영구 보상을 이름이 나온 슬롯으로 옮기는 일도 Rust 시험에서 확인한다. 사본에 담는 값과 되돌린 진행의 재배치, 이름이 겹치는 슬롯, 슬롯 전환을 끈 설정은 Rust 시험에서 확인한다. |
 | `crates/app/src/app/coordinator/map_tracker.rs`, `crates/app/src/app/coordinator/attachment.rs`, `crates/app/src/app/coordinator/menu/logs.rs`, `crates/app/src/app/pumps.rs` | `LogCutoff::replay`의 대표 입력 한 건에 대해 지도 반영, 세션 로그 처리, 캠페인 표본 전달, 입력 보관 여부를 확인한다. 다른 연결의 전경 알림과 마감 뒤의 토글은 보관한다. 같은 재생에서 순서대로 반영하는 맵 메모 수정은 Rust 시험이 다룬다. 일시정지 중 액트 분할과 재개 후 전경 표본은 별도 순서로 검사한다. |
@@ -41,10 +41,23 @@ For a mutation check, use a scratch config with `INIT Init`, `NEXT Next`, and an
 
 ## Findings
 
-TLC가 상태 8,662개를 생성하고 서로 다른 1,585개를 검사했다. 깊이는 12다. 설정된 규칙 37개가 모두 통과했다.
+Java 21에서 TLC가 상태 130,941개를 생성하고 서로 다른 9,231개를 검사했다. 설정된 규칙 52개가 모두 통과했다. [코드 대조와 반례](../../../tools/formal-traces/log-campaign-map/AUDIT.md)를 참조한다.
+
+`bash tools/formal-traces/run.sh --negative log-campaign-map`은 Rust가 합성 입력에서 관측한 결과를 기존 액션과 대조하고, 관측값 하나를 바꾼 경우 거부하는지 확인한다. [관측값과 범위](../../../tools/formal-traces/log-campaign-map/README.md)를 참조한다.
 
 | Rule | Behavior checked and mutation |
 | --- | --- |
+| `TailResetClearsPrefix`, `DispatchHonorsGeneration` | 파일 교체 때 부분 줄을 지울 수 있고, 일시정지 중이거나 이전 세대의 청크는 전달하지 않는다. |
+| `FinishCacheInOrder`, `FinishCacheAtCapacity` | 수동 종료한 최근 64개의 순서와 재입장 허용 여부를 확인한다. 조회로 순서를 바꾸거나, 용량을 줄이거나, 지역을 무시하면 실패한다. |
+| `LogCloseKeepsCache` | 로그를 닫으면 현재 판은 끝난다. 이때 수동 종료 목록에 추가하면 실패한다. |
+| `StaleFinishStaysPut` | 다른 세대나 현재 판이 없는 종료 요청은 상태를 보존한다. |
+| `MapClockFollowsPreviousFocus`, `MapSamplePrimesNextInterval` | 최근 입력이 있는 1초 표본에서 직전 전경 시간만 더하고 다음 표본을 준비한다. 누적 초는 3에서 포화시킨다. |
+| `LateAreaSplitsAtCutoff` | 종료 시각을 넘긴 지역은 마감 시각으로 표본을 닫은 뒤 분할한다. |
+| `DrainProgress` | 약한 공정성 아래에서 리더 청크와 한정된 명령·로그·마감 작업을 끝낸다. |
+| `BlockAlternatives` | 각 실패 뒤 처음부터 재시도할 수 있어야 한다. 취소·부분 읽기·EOF·오류·성공 경로와 파일 교체·축소 뒤의 위치를 따로 검사한다. |
+| `BlockHandoff`, `BlockScanReturns` | 두 블록 사이에서 취소하거나 앞 블록을 3바이트만 읽고 실패하면 읽던 꼬리를 폐기한다. 약한 공정성 아래 각 시도는 반환하고 성공한 꼬리로 후속 입력을 처리한다. 실패한 꼬리를 열어 두거나 부분 읽기에서 반환을 막으면 각각 실패한다. |
+| `StartupReadRespectsCancellation` | 읽기 전에 취소하면 EOF와 겹쳐도 중단 결과가 우선한다. `ScanStartup`의 두 조건을 바꾸면 실패한다. |
+| `TailLimitAndRecovery` | 한도 초과를 한 번만 보고하고, 줄바꿈에서 비운 뒤 다음 줄을 받을 수 있다. 초과 상태에서 다시 경고하면 실패한다. |
 | `CampaignClockHonorsLogPause` | Checks the recorded credit flag for samples during pause or across resume. Bypass the pause gate in `CampaignForeground`, or preserve priming on pause in `CampaignLogPause`. |
 | `CampaignReplayHonorsCutoff` | 늦거나 다른 연결의 표본을 캠페인 시계에 넘기지 않는다. `campaignSampled`에서 `beforeClose`를 빼면 실패한다. |
 | `MapReplayHonorsCutoff` | 마감 뒤의 로그와 일시정지 중인 로그는 지도에 반영하지 않는다. `beforeClose`에서 `late`를 빼면 실패한다. |
@@ -86,14 +99,13 @@ TLC가 상태 8,662개를 생성하고 서로 다른 1,585개를 검사했다. �
 
 `scan_startup_with_lines`는 완성된 줄을 최신순으로 읽는다. `log_reader.rs`는 연결한 PID와 시작 시각으로 지역을 거르고 같은 PID의 로그인이나 웹 루트에서 이전 지역 찾기를 멈춘다. `InitialArea`는 실시간 이벤트보다 먼저 전달된다. 이 초기 검색과 PoE1 가이드 복원은 `reader`의 세대별 줄 분리 범위 밖이다. `log_reader.rs`의 `startup_*`, `incomplete_startup_area_is_delivered_only_when_the_line_finishes`와 `app/tests/startup_and_reload.rs`의 `poe1_guide_*`에서 확인한다.
 
-`AwaitingNameMatchesCurrentRun` is excluded from the default config. `AreaEntered` carries only a localized name. The data pack maps area IDs to English and Korean names, which are shared across instances of the same area. A matching name therefore cannot establish the seed or run generation. The latch comparison only guards the generation that armed the latch. It can accept a delayed name when a fresh latch is present.
+[반례 도달 가능성 감사](../../../tools/formal-traces/log-campaign-map/AUDIT.md)에서 세 규칙을 따로 실행해 모두 종료 코드 12를 확인했다. 기본 설정에서는 기존대로 세 규칙과 `AwaitingNameMatchesCurrentRun`을 제외한다. [로그 리플레이](../../../tools/formal-traces/log-campaign-map/README.md)는 세 반례와 대조군을 함께 검사한다.
 
-- `NameOriginAfterTown` fails on A generated, leave for town, B generated, then A's late name. The town transition clears A's latch and B arms a new one.
-- `NameOriginAfterThirdGeneration` fails on A generated, B generated, discard A's late name, C generated, then B's late name. Discarding A's name consumes the outstanding latch and C arms a new one.
+- `NameOriginAfterTown`의 최단 반례는 A 생성, 로그인 연결, B 생성, A 이름이다. PoE2 마을 생성으로 로그인을 대신해도 같은 현상이 나타난다. 두 이탈 모두 대기를 지워 B가 새로 대기한다.
+- `NameOriginAfterThirdGeneration`은 A 생성, B 생성, A 이름, C 생성, B 이름에서 위반한다. A 이름을 무시하면서 대기를 지워 C가 새로 대기한다.
+- `FinishedUnseededInstanceNeverReopens`는 지역·레벨이 같고 시드를 읽지 못한 두 생성 사이에 현재 판을 수동 종료하면 위반한다. 기존 판이 남아 있을 때는 같은 키가 판을 유지한다.
 
-Each origin rule reproduces its counterexample with exit 12 when run separately. The natural in-game delivery order remains unverified.
-
-`FinishedUnseededInstanceNeverReopens` is explicitly excluded in the default config. Re-enabling it alone reproduces the counterexample with exit 12. The parser supplies area and level plus an optional seed. A generation for the same area and level with no seed can describe either an old instance or a new one. The tracker still allows it to open a run.
+`AreaEntered`에는 이름만 있다. 앞의 두 경우는 이전 세대의 알림이 다음 생성 뒤에 기록됐다고 가정한다. 한 연결에서 채택한 줄의 순서를 전달 큐가 뒤집는 경로는 찾지 못했다. 게임이 해당 순서로 기록하는지는 확인되지 않았다. 세 번째 경우 시드가 빠지면 같은 인스턴스의 재방문과 같은 지역·레벨의 새 인스턴스를 구별할 수 없다.
 
 `finish_active_generation`은 마지막 시드만 끝낸 목록에 넣는다. 죽음이나 성역 방 이동으로 시드가 바뀐 판을 끝낸 뒤 이전 시드의 지역 줄이 다시 나오면 새 판이 열린다. 게임이 바뀐 시드의 지역을 다시 만들지 않는다고 가정하며, 이 가정은 [미검증]이다.
 
@@ -101,12 +113,12 @@ Each origin rule reproduces its counterexample with exit 12 when run separately.
 
 `follow_character`는 레벨업, 사망, 보상 줄의 이름이 접속한 캐릭터의 것인지 알 수 없다. 파티원의 이름이 다른 슬롯에 등록돼 있으면 접속한 캐릭터의 슬롯을 떠나고 보류한 캠페인 기록도 버린다. 이 슬롯에 등록된 이름을 파티원이 쓰면 다른 캐릭터의 보류한 기록이 저장된다. 모델은 두 경우를 모두 허용하고, 그 밖의 이유로 내 기록을 버리지 않는지만 검사한다. 게임에서 실제로 일어나는지는 [미검증]이다.
 
-The model leaves tail-reset execution, pause-time dispatch eligibility, map sample credit and foreground-loss effects, and cutoff input processing counts unchecked.
+The model checks reset capability and dispatch eligibility for one representative chunk. It does not count individual sends or cover races between the final check and a channel send.
 
 ## Bounds
 
 명령 순서 시나리오는 이미 받은 명령 한 개, 대기 중인 입력 두 개, 다른 생산자가 검사 시작 이후 보내는 요청 한 개로 한정한다. 작업자 결과와 빈 채널, 로그 파일 교체는 Rust 시험에서 확인한다.
 
-The model runs independent scenarios with up to three map runs, two seeded keys, one reseeded key for the respawn and sanctum scenarios, one seedless key, two finished campaigns in the login scenario, one reader pause/resume cycle, and one representative cutoff input or a fixed FIFO pause/split or pause/resume trace per teardown. The name scenario allows up to three successive fresh generations and intervening town visits, with at most one first name notice per generation. Notice origin is trace metadata. Clock samples abstract intervals with recent input, including a foreground-loss edge. The model abstracts matching Finish Current commands and eligible mechanics. The chart groups map, outside, and paused locations with a retained run under Map run open.
+Apart from the 65-finish FIFO boundary check, the model runs independent scenarios with up to three map runs, two seeded keys, one reseeded key for the respawn and sanctum scenarios, one seedless key, two finished campaigns in the login scenario, one reader pause/resume cycle, and one representative cutoff input or a fixed FIFO pause/split, pause/resume or late-area trace per teardown. The name scenario allows up to three successive fresh generations and intervening town visits, with at most one first name notice per generation. Notice origin is trace metadata. Clock samples abstract intervals with recent input, including a foreground-loss edge. The model checks matching, stale and repeated Finish Current commands and assumes eligible mechanics. The chart groups map, outside, and paused locations with a retained run under Map run open.
 
-Review the Rust source for side-area configuration, timer settings and save state, idle deadline arithmetic, startup scanning, oversized lines, channel backpressure, check-to-send races, exact rotating-file I/O, stale UI actions, full FIFO teardown ordering, and durable CSV writes.
+Review the Rust source for side-area configuration, timer settings and save state, idle deadline arithmetic, startup scans beyond two blocks and the search limit, channel backpressure, check-to-send races, exact rotating-file I/O, stale UI actions, full FIFO teardown ordering, and durable CSV writes.

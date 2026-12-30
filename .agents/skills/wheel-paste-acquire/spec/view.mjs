@@ -40,16 +40,21 @@ export function step(action, from, to) {
     case "HandleWheelEnd": return "휠 모드 종료";
     case "ChangeView": return "검색 목록이나 가이드 전환";
     case "RecallMap": return "맵 정보를 다시 엶";
+    case "RevokeTicket": return "붙여넣기 모드 번호가 바뀜";
+    case "SearchAreaChanged":
     case "ChangeArea": return "다른 지역에 진입";
     case "LoseFocus": return "게임이 뒤로 감";
     case "NoticeFocusLoss": return "대기 중이던 붙여넣기 취소";
     case "GainFocus": return "게임으로 돌아옴";
-    case "PlacePopup": return "획득함 위치를 잡음";
+    case "PlacePopup": return to.popup.measured ? "획득함 실측" : "실측 실패 후 닫음";
+    case "PlaceAgain": return "실측한 획득함 재배치";
     case "GrantDigits": return "숫자키 등록";
     case "SkipShow": return "표시 보류 [게임이 뒤로 감]";
     case "ShowPopup": return to.popup.native ? "획득함 표시" : "획득함 표시 실패";
     case "RecheckFront": return to.popup.native ? "표시 뒤에도 게임이 앞에 있음" : "표시 취소 [게임이 뒤로 감]";
-    case "ConfirmPopup": return to.popup.native ? "획득을 기록함" : "표시 실패 뒤 획득을 기록함";
+    case "ConfirmPopup":
+      if (!to.popup.marked) return "자동 획득 실패 후 닫기 준비";
+      return from.popup.marked ? "기존 획득 확인 유지" : "획득함 표시 확인";
     case "BeginHide": return "숫자키 해제";
     case "FinishHide":
     case "CloseHidden": return "획득함 닫기";
@@ -57,6 +62,7 @@ export function step(action, from, to) {
     case "QueueAcquireInput": return to.input.source === "digit" ? "숫자키를 누름" : "획득함 행 클릭";
     case "HandleAcquireInput": return to.popup.checked !== from.popup.checked
       ? "획득함 체크 전환" : "획득 입력 폐기";
+    case "ReserveGem":
     case "ReserveOffer": return "퀘스트 보상 자리를 배정함";
     case "Done": return "입력 대기";
     default: return undefined;

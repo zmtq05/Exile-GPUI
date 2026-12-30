@@ -1,6 +1,5 @@
 ---- MODULE Win32HookCapture ----
 (*
- * Formal model of Exile-GPUI's Win32 cross-thread protocols, synced to 9cef00be2d15:
  *   - "menu":  hook::MenuWatch owner cleanup, RwLock rect publication and outside,
  *              including panels.rs search_repositioned -> hook.update_item_menu_rect and
  *              map_info.rs held map activation and coverage updates
@@ -21,14 +20,14 @@
  *              Long; state.rs observe_mode; foreground.rs watchdog flush; consumer
  *              omni_input.rs omni_down, menu/mod.rs handle_hook dropping a stale press)
  *
- * The parts share no variable. `part` picks one part per behavior, so TLC explores the
+ * `part` picks one part per behavior, so TLC explores the
  * sum of the parts instead of their product. Every invariant reads one part only, so a
  * state that breaks it in the product projects to a reachable state of that part alone.
  *)
 EXTENDS Integers, Sequences
 
 CONSTANTS
-    Parts,           \* subset of {"menu", "note", "key", "wgc", "wheel", "stash", "cal", "retry"}
+    Parts,
     Modes,           \* subset of {"Default", "Wheel"} reachable by the wheel part
     WatchSet,        \* gem-links window in a scene: subset of {"off", "fixed", "scroll"}; must
                      \* contain "off". "scroll" is Wheel::Sets { takes: true }.
@@ -39,7 +38,7 @@ CONSTANTS
     UseForeground    \* game foreground may change
 
 VARIABLES
-    part, stash, repeatPulse, note, mw_cleanup,
+    part, stash, repeatPulse, note, mw_cleanup, detail,
     \* mw_rect는 사각형을 발행한 메뉴 ID다. 0이면 영역이 없다(None).
     \* mw_write_id는 쓰기 잠금을 놓기 전에 게시할 ID다.
     mw_next_id, mw_requested, mw_ready, mw_id, mw_lock, mw_rect, mw_version, mw_write_id,
@@ -47,12 +46,13 @@ VARIABLES
     mw_dismiss,          \* MenuRect::dismiss_outside: a click outside the rect closes the menu
     wrong_dismissal,      \* ghost: an outside click closed a held map or left a watched menu open
     \* Dispatcher single-key disposition
-    key_press, key_delivery, key_other, \* 현재 소유자와 게임에 넘긴 반대 출처의 눌림.
+    key_press, key_delivery, key_other, otherSeen, \* 현재 소유자와 게임에 넘긴 반대 출처의 눌림.
     \* WGC capture session
     wgc_session,         \* "none" | "active"
     wgc_closed,          \* Session::closed (set by GraphicsCaptureItem::Closed)
     wgc_cache,           \* Session::previous holds a cached frame
     wgc_pc,              \* "idle" | "selected" | "checked" : WgcCapturer::capture_region progress
+    wgc_result,
     wgc_frame,           \* select_capture_frame returned a new frame
     wgc_passed_closed,   \* the post-select check point was passed while closed was set
     wgc_stale_returned,  \* a frame was returned after passing the check point while closed
@@ -107,8 +107,8 @@ VARIABLES
 
 menu_vars == <<mw_cleanup, mw_next_id, mw_requested, mw_ready, mw_id, mw_lock, mw_rect,
                mw_version, mw_write_id, mw_reader_id, torn_rect_observed, mw_dismiss, wrong_dismissal>>
-key_vars == <<key_press, key_delivery, key_other>>
-wgc_vars == <<wgc_session, wgc_closed, wgc_cache, wgc_pc, wgc_frame, wgc_passed_closed,
+key_vars == <<key_press, key_delivery, key_other, otherSeen>>
+wgc_vars == <<wgc_result, wgc_session, wgc_closed, wgc_cache, wgc_pc, wgc_frame, wgc_passed_closed,
               wgc_stale_returned>>
 scene_vars == <<sc_shown, sc_active, sc_writer, sc_cache, sc_seen>>
 wheel_vars == <<wh_mode, wh_mods, wh_fg, wh_hook, wh_sync_pending, wh_install_failed,
@@ -119,27 +119,31 @@ cal_vars == <<cal_release_pending, cal_active, cal_phys, cal_pressed, cal_game_d
               cal_game_up_eaten, cal_last, cal_last_fresh, cal_last_active, cal_last_emitted>>
 rt_vars == <<rt_queue, rt_pending, rt_key, rt_long, rt_silent, rt_prev_silent, rt_app_down,
              rt_table, rt_open, rt_press_while_down, rt_long_after_end>>
-vars == <<part, note, stash, repeatPulse, menu_vars, key_vars, wgc_vars, wheel_vars, cal_vars, rt_vars>>
+primary == <<part, note, stash, repeatPulse, menu_vars, key_vars, wgc_vars, wheel_vars, cal_vars, rt_vars>>
+vars == <<primary, detail>>
 
-\* A scene is the gem-links window plus one window in front of it. "note" is a paged pinned
+\* "note" is a paged pinned
 \* note, "popup" a scrollable acquire popup, "anoints" the oil panel, "takes" other wheel owners.
-\* A Through or Covers window leaves the pointer "bare" (scene.rs tests check the stacks).
 Scene(sets, front) == [sets |-> sets, front |-> front]
 NoWindows == Scene("off", "none")
 Scenes == {Scene(w, "none") : w \in WatchSet}
           \cup (IF UseFront
                 THEN {Scene("off", "note"), Scene("fixed", "note"), Scene("fixed", "popup"),
-                      Scene("fixed", "anoints"), Scene("fixed", "takes")}
+                      Scene("fixed", "anoints"), Scene("fixed", "takes"),
+                      Scene("fixed", "cover"), Scene("fixed", "stack")}
                 ELSE {})
 Spots == {"bare"} \cup (IF "scroll" \in WatchSet THEN {"links"} ELSE {})
          \cup (IF UseFront THEN {"front"} ELSE {})
 
 \* Scene::needs_mouse
-NeedsMouse(scene) == scene.sets /= "off" \/ scene.front = "note"
+NeedsMouse(scene) == scene.sets /= "off" \/ scene.front \in {"note", "stack"}
+
+PastePasses(scene, spot) ==
+    spot = "front" /\ scene.front \in {"popup", "anoints", "stack"}
 
 \* Scene::wheel: the front window under the pointer decides; otherwise the gem sets step.
 SceneWheel(scene, spot) ==
-    IF spot = "front" /\ scene.front = "note" THEN "note"
+    IF spot = "front" /\ scene.front \in {"note", "stack"} THEN "note"
     ELSE IF spot = "front" /\ scene.front \in {"popup", "anoints", "takes"} THEN "none"
     ELSE IF spot = "links" /\ scene.sets = "scroll" THEN "none"
     ELSE IF scene.sets /= "off" THEN "links" ELSE "none"
@@ -156,7 +160,7 @@ CalFrame == part = "cal" /\ UNCHANGED <<part, note, stash, repeatPulse, menu_var
 RetryFrame == part = "retry" /\ UNCHANGED <<part, note, stash, repeatPulse, menu_vars, key_vars, wgc_vars, wheel_vars, cal_vars>>
 
 RtCap == 1
-RtEvents == {"press", "short", "long", "release", "other"}
+RtEvents == {"press", "stale", "short", "long", "release", "other"}
 \* Completion::of: the Omni events EventRetry keeps when the queue is full.
 OmniEnding == {"short", "long", "release"}
 \* Events that end the press for the coordinator (omni_input.rs clears omni_down).
@@ -169,12 +173,222 @@ Deltas == {-120, -60, 0, 60, 120}
 EmptyStash == [sample |-> "default", delta |-> 0, before |-> 0, remainder |-> 0,
                consumed |-> FALSE, steps |-> 0]
 
+EmptyHold == [state |-> "idle", phase |-> "none", release |-> FALSE, replay |-> FALSE]
+EmptyGate == [age |-> 2, ready |-> FALSE, throttled |-> FALSE, consumed |-> FALSE, sent |-> FALSE]
+EmptyWorker == [state |-> "ready", closed |-> FALSE, sent |-> FALSE, failed |-> FALSE]
+Pictures == 1..2
+Vacant == <<"free", 0>>
+NoOutput == <<"none", "none">>
+PictureInit == [keys |-> <<"idle", "idle">>, raw |-> NoOutput,
+                channel |-> Vacant, pending |-> <<>>, opened |-> {}]
+
+PictureType ==
+    /\ detail.keys \in [Pictures -> {"idle", "waiting", "open"}]
+    /\ detail.raw \in [Pictures -> {"none", "long", "short", "release"}]
+    /\ detail.channel \in {Vacant, <<"other", 0>>} \cup ({"long", "release"} \X Pictures)
+    /\ detail.pending \in Seq(Pictures) /\ Len(detail.pending) <= 2
+    /\ detail.opened \subseteq Pictures
+
+PictureReady == detail.channel = Vacant /\ detail.pending = <<>>
+PictureDown(i) ==
+    /\ detail.keys[i] = "idle" /\ PictureReady
+    /\ detail' = [detail EXCEPT !.keys[i] = "waiting", !.raw = NoOutput]
+
+FlushPicture(s) ==
+    IF s.channel = Vacant /\ s.pending # <<>>
+    THEN [s EXCEPT !.channel = <<"release", Head(s.pending)>>, !.pending = Tail(@)]
+    ELSE s
+
+PictureTick(due) ==
+    LET fired == {i \in due : detail.keys[i] = "waiting"}
+        first == IF 1 \in fired THEN 1 ELSE 2
+        s == IF fired = {} THEN detail ELSE FlushPicture(detail)
+    IN detail' = [s EXCEPT
+            !.keys = [i \in Pictures |-> IF i \in fired THEN "open" ELSE s.keys[i]],
+            !.raw = [i \in Pictures |-> IF i \in fired THEN "long" ELSE "none"],
+            !.channel = IF fired # {} /\ @ = Vacant THEN <<"long", first>> ELSE @]
+
+PictureEnd(i, mode) ==
+    /\ detail.keys[i] # "idle"
+    /\ LET open == detail.keys[i] = "open"
+           raw == CASE mode = "tap" -> "short"
+                    [] open -> "release"
+                    [] mode = "cancel" -> "none"
+                    [] OTHER -> "long"
+           s == IF open \/ raw = "long" THEN FlushPicture(detail) ELSE detail
+           paired == raw = "long" /\ s.channel = Vacant
+       IN detail' = [s EXCEPT !.keys[i] = "idle", !.raw = [NoOutput EXCEPT ![i] = raw],
+            !.channel = IF paired THEN <<"long", i>>
+                        ELSE IF open /\ @ = Vacant THEN <<"release", i>> ELSE @,
+            !.pending = IF paired \/ (open /\ s.channel # Vacant) THEN Append(@, i) ELSE @]
+
+PictureOther ==
+    /\ PictureReady
+    /\ detail' = [detail EXCEPT !.channel = <<"other", 0>>]
+PictureConsume ==
+    /\ detail.channel # Vacant
+    /\ LET i == detail.channel[2]
+       IN detail' = [detail EXCEPT !.channel = Vacant,
+            !.opened = CASE detail.channel[1] = "long" -> @ \cup {i}
+                         [] detail.channel[1] = "release" -> @ \ {i}
+                         [] OTHER -> @]
+PictureRetry ==
+    /\ detail.channel = Vacant /\ detail.pending # <<>>
+    /\ detail' = FlushPicture(detail)
+PictureService == PictureRetry \/ PictureConsume
+PictureNext ==
+    \/ \E i \in Pictures: PictureDown(i) \/ \E mode \in {"tap", "up", "cancel"}: PictureEnd(i, mode)
+    \/ \E due \in SUBSET Pictures: PictureTick(due)
+    \/ PictureOther \/ PictureService
+
+Closing(i) ==
+    detail.channel = <<"release", i>> \/ \E j \in 1..Len(detail.pending): detail.pending[j] = i
+PictureCustody ==
+    part = "picture" =>
+        /\ \A i \in Pictures:
+             /\ (Closing(i) => detail.keys[i] = "idle")
+             /\ (detail.keys[i] = "idle" /\ (i \in detail.opened \/ detail.channel = <<"long", i>>)
+                  => Closing(i))
+             /\ Len(SelectSeq(detail.pending, LAMBDA k: k = i)) +
+                (IF detail.channel = <<"release", i>> THEN 1 ELSE 0) <= 1
+
+PictureOrder ==
+    [][part = "picture" =>
+        /\ (detail.channel = Vacant /\ detail.pending # <<>> /\ detail'.channel # Vacant =>
+              detail'.channel = <<"release", Head(detail.pending)>>)
+        /\ (PictureReady /\ detail'.raw = <<"long", "long">> /\ detail.keys = <<"waiting", "waiting">>
+             => detail'.channel = <<"long", 1>>)
+        /\ (\A i \in Pictures: detail.keys[i] # "idle" /\ detail'.keys[i] = "idle" =>
+              Closing(i)' = (detail.keys[i] = "open" \/ (detail'.raw[i] = "long" /\ PictureReady)))
+        /\ (PictureConsume => \A i \in Pictures:
+              (i \in detail'.opened) = (detail.channel = <<"long", i>> \/
+                  (i \in detail.opened /\ detail.channel # <<"release", i>>)))]_vars
+
+DetailInit(p) ==
+    CASE p = "hold" -> EmptyHold
+      [] p = "picture" -> PictureInit
+      [] p = "gate" -> EmptyGate
+      [] p = "worker" -> EmptyWorker
+      [] OTHER -> [state |-> "off"]
+
+DetailType ==
+    CASE part = "hold" ->
+           /\ detail.state \in {"idle", "waiting", "open"}
+           /\ detail.phase \in {"none", "short", "long", "release"}
+           /\ detail.release \in BOOLEAN /\ detail.replay \in BOOLEAN
+      [] part = "picture" -> PictureType
+      [] part = "gate" ->
+           /\ detail.age \in 0..2 /\ detail.ready \in BOOLEAN /\ detail.throttled \in BOOLEAN
+           /\ detail.consumed \in BOOLEAN /\ detail.sent \in BOOLEAN
+      [] part = "worker" ->
+           /\ detail.state \in {"ready", "queued", "running", "return", "exited", "joined"}
+           /\ detail.closed \in BOOLEAN /\ detail.sent \in BOOLEAN /\ detail.failed \in BOOLEAN
+      [] OTHER -> detail.state = "off"
+
+HoldDown ==
+    /\ part = "hold"
+    /\ detail' = [EmptyHold EXCEPT !.state = IF detail.state = "idle" THEN "waiting" ELSE detail.state]
+
+HoldTimer(due) ==
+    /\ part = "hold"
+    /\ LET fires == detail.state = "waiting" /\ due
+       IN detail' = [EmptyHold EXCEPT !.state = IF fires THEN "open" ELSE detail.state,
+                        !.phase = IF fires THEN "long" ELSE "none"]
+
+HoldUp(due, foreground) ==
+    /\ part = "hold"
+    /\ LET phase == CASE detail.state = "idle" -> "none"
+                      [] ~due -> "short"
+                      [] detail.state = "open" -> "release"
+                      [] OTHER -> "long"
+       IN detail' = [EmptyHold EXCEPT !.phase = phase,
+                      !.release = detail.state = "open" \/ phase = "long",
+                      !.replay = foreground /\ phase = "short"]
+
+HoldCancel ==
+    /\ part = "hold"
+    /\ detail' = IF detail.state = "open"
+                 THEN [EmptyHold EXCEPT !.phase = "release", !.release = TRUE]
+                 ELSE EmptyHold
+
+HoldNext ==
+    \/ HoldDown \/ HoldCancel
+    \/ \E due \in BOOLEAN: HoldTimer(due) \/ \E fg \in BOOLEAN: HoldUp(due, fg)
+
+HoldDisposition ==
+    [][ part = "hold" =>
+         /\ HoldCancel => (detail'.release = (detail.state = "open") /\ ~detail'.replay)
+         /\ \A due, fg \in BOOLEAN: HoldUp(due, fg) =>
+              /\ detail'.state = "idle"
+              /\ detail'.release = (detail.state = "open" \/ (detail.state = "waiting" /\ due))
+              /\ detail'.replay = (fg /\ detail.state # "idle" /\ ~due)
+              /\ detail.state # "idle" /\ ~due => detail'.phase = "short"
+              /\ detail.state = "open" /\ due => detail'.phase = "release"
+    ]_vars
+
+GateStep(elapsed, ready) ==
+    /\ part = "gate"
+    /\ LET age == detail.age + elapsed
+           limited == age < 2
+           sent == ready /\ ~limited
+       IN detail' = [age |-> IF sent THEN 0 ELSE IF limited THEN age ELSE 2,
+                     ready |-> ready, throttled |-> limited, consumed |-> IF limited THEN ready ELSE sent,
+                     sent |-> sent]
+
+GateNext == \E elapsed \in 0..2, ready \in BOOLEAN: GateStep(elapsed, ready)
+
+GateSafety ==
+    [][ part = "gate" =>
+         \A elapsed \in 0..2, ready \in BOOLEAN: GateStep(elapsed, ready) =>
+            /\ detail'.consumed = ready
+            /\ detail'.sent = (ready /\ detail.age + elapsed >= 2)
+            /\ detail'.throttled = (detail.age + elapsed < 2)
+            /\ IF detail'.sent THEN detail'.age = 0
+               ELSE detail'.age = (IF detail.age + elapsed > 2 THEN 2 ELSE detail.age + elapsed)
+    ]_vars
+
+WorkerSubmit ==
+    /\ ~detail.closed /\ detail.state = "ready"
+    /\ detail' = [detail EXCEPT !.state = "queued"]
+WorkerStart ==
+    /\ ~detail.closed /\ detail.state = "queued"
+    /\ detail' = [detail EXCEPT !.state = "running"]
+WorkerReturn ==
+    /\ detail.state = "running"
+    /\ detail' = [detail EXCEPT !.state = "return"]
+WorkerSend ==
+    /\ detail.state = "return" /\ ~detail.closed
+    /\ detail' = [detail EXCEPT !.state = "ready", !.sent = TRUE]
+WorkerPanic ==
+    /\ detail.state \in {"queued", "running"}
+    /\ detail' = [detail EXCEPT !.closed = TRUE, !.failed = ~detail.closed, !.state = "exited"]
+WorkerStop ==
+    /\ ~detail.closed
+    /\ detail' = [detail EXCEPT !.closed = TRUE]
+WorkerJoin ==
+    /\ detail.closed /\ detail.state \notin {"running", "joined"}
+    /\ detail' = [detail EXCEPT !.state = "joined"]
+ServiceWorker == WorkerReturn \/ WorkerJoin
+WorkerNext ==
+    \/ WorkerSubmit \/ WorkerStart \/ WorkerSend \/ WorkerPanic \/ WorkerStop \/ ServiceWorker
+    \/ detail.state = "joined" /\ UNCHANGED detail
+
+WorkerSafety ==
+    [][ part = "worker" =>
+         /\ detail.closed => detail'.closed /\ UNCHANGED <<detail.sent, detail.failed>>
+         /\ detail'.state = "joined" => detail'.closed
+         /\ detail.state = "running" => detail'.state # "joined"
+         /\ WorkerPanic /\ ~detail.closed => detail'.failed
+         /\ WorkerSend => detail'.sent /\ ~detail.closed
+    ]_vars
+
 NoteScene(opening, revision, target) ==
     [id |-> opening + revision, opening |-> opening, target |-> target]
 NoNoteEvent == NoteScene(0, 0, 0)
 NoteScenes == [id : 1..3, opening : 1..2, target : 1..2]
 
 TypeOK ==
+    /\ DetailType
     /\ note \in [opening : 1..2, revision : 0..1, target : 1..2, renamed : BOOLEAN,
                  published : NoteScenes, queued : NoteScenes \cup {NoNoteEvent}, turned : 0..2]
     /\ mw_cleanup \in {NoCleanup} \cup [owner : 1..2, step : {"hide", "close", "request"}]
@@ -191,10 +405,11 @@ TypeOK ==
     /\ mw_reader_id \in 0..2 /\ torn_rect_observed \in BOOLEAN
     /\ mw_dismiss \in BOOLEAN /\ wrong_dismissal \in BOOLEAN
     /\ key_press \in {"up", "passed", "blocked", "consume", "observe", "escape", "calibration"}
-    /\ key_delivery \in {"up", "game", "hook"} /\ key_other \in BOOLEAN
+    /\ key_delivery \in {"up", "game", "hook"} /\ key_other \in BOOLEAN /\ otherSeen \in BOOLEAN
     /\ wgc_session \in {"none", "active"}
     /\ wgc_closed \in BOOLEAN /\ wgc_cache \in BOOLEAN
     /\ wgc_pc \in {"idle", "selected", "checked"}
+    /\ wgc_result \in {"none", "new", "cached", "timeout", "size", "format", "resize", "invalid"}
     /\ wgc_frame \in BOOLEAN /\ wgc_passed_closed \in BOOLEAN /\ wgc_stale_returned \in BOOLEAN
     /\ wh_mode \in {"Default", "Wheel"}
     /\ wh_mods \in BOOLEAN /\ wh_fg \in BOOLEAN /\ wh_hook \in BOOLEAN
@@ -226,13 +441,14 @@ Init ==
     /\ mw_cleanup = NoCleanup
     /\ stash = EmptyStash /\ repeatPulse = FALSE
     /\ part \in Parts
+    /\ detail = DetailInit(part)
     /\ mw_next_id = 1
     /\ mw_requested = 0 /\ mw_ready = 0 /\ mw_id = 0
     /\ mw_lock = "free" /\ mw_rect = 0 /\ mw_version = 0
     /\ mw_write_id = 0 /\ mw_reader_id = 0 /\ torn_rect_observed = FALSE
     /\ mw_dismiss = FALSE /\ wrong_dismissal = FALSE
-    /\ key_press = "up" /\ key_delivery = "up" /\ key_other = FALSE
-    /\ wgc_session = "none" /\ wgc_closed = FALSE /\ wgc_cache = FALSE /\ wgc_pc = "idle"
+    /\ key_press = "up" /\ key_delivery = "up" /\ key_other = FALSE /\ otherSeen = FALSE
+    /\ wgc_result = "none" /\ wgc_session = "none" /\ wgc_closed = FALSE /\ wgc_cache = FALSE /\ wgc_pc = "idle"
     /\ wgc_frame = FALSE /\ wgc_passed_closed = FALSE /\ wgc_stale_returned = FALSE
     /\ wh_mode = "Default" /\ wh_mods = FALSE /\ wh_fg = TRUE /\ wh_hook = FALSE
     /\ wh_sync_pending = FALSE /\ wh_install_failed = FALSE
@@ -366,6 +582,13 @@ MenuNext ==
     \/ PrepareMenu \/ HookConfirmReady \/ WriteRect \/ ActivateWithoutRect \/ WriteHeldRect \/ PublishMenu
     \/ BeginCleanup \/ DeactivateMenu \/ ClearMenu \/ ReadMenu \/ FinishRead
 
+OwnerOnly ==
+    [][(mw_cleanup # NoCleanup /\ mw_cleanup' # mw_cleanup) =>
+        /\ mw_id' = (IF mw_id = mw_cleanup.owner THEN 0 ELSE mw_id)
+        /\ mw_requested' = (IF mw_cleanup.step = "request" /\ mw_requested = mw_cleanup.owner
+                            THEN 0 ELSE mw_requested)
+        /\ UNCHANGED <<mw_rect, mw_dismiss, mw_ready>>]_vars
+
 \* ---------------------------------------------------------------------------
 \* 훅 복구 중 처음 본 누름은 passed로 추상화한다. 일반 창 전환에서 차단된 누름은 유지한다.
 ReconcilePress(press, down) ==
@@ -378,7 +601,7 @@ KeyDown(press, recipient) ==
     /\ IF key_press = "up"
        THEN /\ key_press' = press
             /\ key_delivery' = recipient
-            /\ UNCHANGED key_other
+            /\ UNCHANGED <<key_other, otherSeen>>
        ELSE UNCHANGED key_vars
 
 \* 판정을 취소해도 반복과 뗌의 전달 대상은 유지한다.
@@ -386,39 +609,57 @@ KeyCancel ==
     /\ KeyFrame
     /\ key_press \in {"consume", "observe", "escape"}
     /\ key_press' = IF key_press = "observe" THEN "passed" ELSE "blocked"
-    /\ UNCHANGED <<key_delivery, key_other>>
+    /\ UNCHANGED <<key_delivery, key_other, otherSeen>>
 
 \* 먼저 누른 쪽이 동작을 맡는다. 반대 출처는 반복과 뗌까지 게임으로 보낸다.
-KeyOverlap ==
+KeyOverlap(down) ==
     /\ KeyFrame
     /\ key_press /= "up"
-    /\ key_other' = ~key_other
+    /\ otherSeen' = down
+    /\ key_other' = down
     /\ UNCHANGED <<key_press, key_delivery>>
 
 KeyPassedDuringReentry ==
     /\ KeyFrame
     /\ key_press' = "passed"
     /\ key_delivery' = "game"
-    /\ UNCHANGED key_other
+    /\ UNCHANGED <<key_other, otherSeen>>
 
 KeyUp ==
     /\ KeyFrame
     /\ key_press /= "up"
     /\ key_press' = IF key_other THEN "passed" ELSE "up"
     /\ key_delivery' = IF key_other THEN "game" ELSE "up"
-    /\ key_other' = FALSE
+    /\ key_other' = FALSE /\ otherSeen' = FALSE
+
+\* GetAsyncKeyState가 차단한 누름을 보지 못해도 일반 전경 복귀는 누름을 유지한다.
+ReconcileMissing(recovery) ==
+    /\ KeyFrame
+    /\ IF ~recovery /\ key_delivery = "hook" THEN UNCHANGED key_vars
+       ELSE /\ key_press' = "up" /\ key_delivery' = "up"
+            /\ key_other' = FALSE /\ otherSeen' = FALSE
 
 KeyReconcileHeld ==
     /\ KeyFrame
     /\ key_press' = ReconcilePress(key_press, TRUE)
     /\ key_delivery' = IF key_delivery = "up" THEN "game" ELSE key_delivery
-    /\ UNCHANGED key_other
+    /\ UNCHANGED <<key_other, otherSeen>>
+
+KeyRecovery ==
+    [][ part = "key" =>
+          /\ ReconcileMissing(TRUE) => key_delivery' = "up" /\ ~key_other'
+          /\ ReconcileMissing(FALSE) /\ key_delivery = "hook" => UNCHANGED key_vars
+          /\ \A down \in BOOLEAN: KeyOverlap(down) =>
+                /\ key_other' = down
+                /\ UNCHANGED <<key_press, key_delivery>> ]_vars
+OtherSourceRecorded == key_other = otherSeen
 
 KeyNext ==
     \/ KeyDown("consume", "hook") \/ KeyDown("observe", "game")
     \/ KeyDown("blocked", "hook") \/ KeyDown("passed", "game")
     \/ KeyDown("escape", "hook") \/ KeyDown("calibration", "hook")
-    \/ KeyCancel \/ KeyUp \/ KeyReconcileHeld \/ KeyOverlap \/ KeyPassedDuringReentry
+    \/ KeyCancel \/ KeyUp \/ KeyReconcileHeld \/ KeyPassedDuringReentry
+    \/ \E b \in BOOLEAN: KeyOverlap(b) \/ ReconcileMissing(b)
 
 \* ---------------------------------------------------------------------------
 \* WGC session closed flag vs capture (wgc.rs)
@@ -427,7 +668,7 @@ KeyNext ==
 WgcBind ==
     /\ WgcFrame
     /\ wgc_session = "none" /\ wgc_pc = "idle"
-    /\ wgc_session' = "active"
+    /\ wgc_session' = "active" /\ wgc_result' = "none"
     /\ wgc_closed' = FALSE /\ wgc_cache' = FALSE
     /\ UNCHANGED <<wgc_pc, wgc_frame, wgc_passed_closed, wgc_stale_returned>>
 
@@ -435,13 +676,14 @@ WgcBind ==
 WgcItemClosed ==
     /\ WgcFrame
     /\ wgc_session = "active" /\ ~wgc_closed
-    /\ wgc_closed' = TRUE
+    /\ wgc_closed' = TRUE /\ UNCHANGED wgc_result
     /\ UNCHANGED <<wgc_session, wgc_cache, wgc_pc, wgc_frame, wgc_passed_closed, wgc_stale_returned>>
 
 \* capture_with_timing: a closed session is dropped before capture_region.
 WgcCaptureDropClosed ==
     /\ WgcFrame
     /\ wgc_session = "active" /\ wgc_pc = "idle" /\ wgc_closed
+    /\ wgc_result' = "invalid"
     /\ wgc_session' = "none" /\ wgc_cache' = FALSE
     /\ UNCHANGED <<wgc_closed, wgc_pc, wgc_frame, wgc_passed_closed, wgc_stale_returned>>
 
@@ -450,6 +692,7 @@ WgcCaptureDropClosed ==
 WgcSelect ==
     /\ WgcFrame
     /\ wgc_session = "active" /\ wgc_pc = "idle"
+    /\ wgc_result' = IF wgc_closed THEN "invalid" ELSE "none"
     /\ IF wgc_closed
        THEN /\ wgc_session' = "none" /\ wgc_cache' = FALSE
             /\ UNCHANGED <<wgc_pc, wgc_frame>>
@@ -461,6 +704,7 @@ WgcSelect ==
 WgcCheckOpen ==
     /\ WgcFrame
     /\ wgc_pc = "selected"
+    /\ wgc_result' = IF wgc_closed THEN "invalid" ELSE "none"
     /\ IF wgc_closed
        THEN /\ wgc_session' = "none" /\ wgc_cache' = FALSE /\ wgc_pc' = "idle"
             /\ wgc_frame' = FALSE
@@ -475,12 +719,40 @@ WgcReturn ==
     /\ WgcFrame
     /\ wgc_pc = "checked"
     /\ wgc_pc' = "idle" /\ wgc_frame' = FALSE
-    /\ wgc_cache' = (wgc_cache \/ wgc_frame)
-    /\ wgc_stale_returned' = (wgc_stale_returned \/ ((wgc_frame \/ wgc_cache) /\ wgc_passed_closed))
+    /\ wgc_result' \in (IF wgc_frame THEN {"new", "size", "format"}
+                       ELSE IF wgc_cache THEN {"cached", "size"} ELSE {"timeout"})
+    /\ wgc_cache' = (wgc_cache \/ wgc_result' = "new")
+    /\ wgc_stale_returned' = (wgc_stale_returned \/ (wgc_result' \in {"new", "cached"} /\ wgc_passed_closed))
     /\ UNCHANGED <<wgc_session, wgc_closed, wgc_passed_closed>>
 
+WgcResize ==
+    /\ WgcFrame /\ wgc_pc = "checked"
+    /\ wgc_pc' = "idle" /\ wgc_result' = "resize" /\ wgc_cache' = FALSE /\ wgc_frame' = FALSE
+    /\ UNCHANGED <<wgc_session, wgc_closed, wgc_passed_closed, wgc_stale_returned>>
+
+WgcInvalidate ==
+    /\ WgcFrame /\ wgc_session = "active"
+    /\ wgc_session' = "none" /\ wgc_pc' = "idle" /\ wgc_result' = "invalid"
+    /\ wgc_cache' = FALSE /\ wgc_frame' = FALSE
+    /\ UNCHANGED <<wgc_closed, wgc_passed_closed, wgc_stale_returned>>
+
+ServiceWgc == WgcCheckOpen \/ WgcReturn \/ WgcResize \/ WgcInvalidate
+
 WgcNext ==
-    \/ WgcBind \/ WgcItemClosed \/ WgcCaptureDropClosed \/ WgcSelect \/ WgcCheckOpen \/ WgcReturn
+    \/ WgcBind \/ WgcItemClosed \/ WgcCaptureDropClosed \/ WgcSelect \/ ServiceWgc
+
+WgcCacheSafety ==
+    [][ part = "wgc" =>
+         /\ wgc_session' = "none" => ~wgc_cache' /\ ~wgc_frame'
+         /\ wgc_pc = "checked" /\ wgc_pc' = "idle" =>
+             CASE wgc_result' = "resize" -> ~wgc_cache' /\ ~wgc_frame'
+               [] wgc_result' = "invalid" -> wgc_session' = "none"
+               [] wgc_result' = "cached" -> ~wgc_frame /\ wgc_cache /\ wgc_cache'
+               [] wgc_result' = "new" -> wgc_frame /\ wgc_cache'
+               [] wgc_result' = "timeout" -> ~wgc_frame /\ ~wgc_cache /\ ~wgc_cache'
+               [] wgc_result' = "format" -> wgc_frame /\ UNCHANGED wgc_cache
+               [] OTHER -> wgc_result' = "size" /\ (wgc_frame \/ wgc_cache) /\ UNCHANGED wgc_cache
+    ]_vars
 
 \* ---------------------------------------------------------------------------
 \* Mode::Wheel / Mode::Default scene wheel (mouse.rs handle_mouse)
@@ -632,7 +904,7 @@ WheelInput ==
             used == IF contended THEN sc_cache ELSE sc_shown
             event == IF ~hooked \/ wh_mods THEN "none"
                      ELSE IF wh_mode = "Wheel"
-                          THEN IF spot = "front" /\ used.front \in {"popup", "anoints"} THEN "none" ELSE "wheel"
+                          THEN IF PastePasses(used, spot) THEN "none" ELSE "wheel"
                           ELSE IF active THEN SceneWheel(used, spot) ELSE "none"
         IN
         /\ wh_last' = IF event /= "none" THEN "consumed" ELSE "passed"
@@ -762,9 +1034,14 @@ Emit2(q, p, e1, e2) ==
 RtOther ==
     /\ RetryFrame
     /\ Len(rt_queue) < RtCap
-    /\ rt_queue' = Append(rt_queue, "other")
-    /\ UNCHANGED <<rt_pending, rt_key, rt_long, rt_silent, rt_prev_silent, rt_app_down,
+    /\ LET r == Emit(rt_queue, rt_pending, "other") IN
+       rt_queue' = r[1] /\ rt_pending' = r[2]
+    /\ UNCHANGED <<rt_key, rt_long, rt_silent, rt_prev_silent, rt_app_down,
                    rt_table, rt_open, rt_press_while_down, rt_long_after_end>>
+
+RetryBeforeOther ==
+    [][ part = "retry" /\ rt_pending # <<>> /\ RtOther =>
+         (rt_queue' = <<Head(rt_pending)>> /\ rt_pending' = Tail(rt_pending)) ]_vars
 
 \* A new Omni down: accepts_input consumes it only after every retained event is sent
 \* and a slot is still free; otherwise the key goes to the game.
@@ -791,7 +1068,17 @@ RtWheelCancel ==
     /\ rt_key = "owned" /\ ~rt_long
     /\ rt_key' = "canceled"
     /\ rt_silent' = TRUE
-    /\ UNCHANGED <<rt_queue, rt_pending, rt_long, rt_prev_silent, rt_app_down, rt_table,
+    /\ rt_app_down' = FALSE
+    /\ rt_queue' = IF rt_queue = <<"press">> THEN <<"stale">> ELSE rt_queue
+    /\ UNCHANGED <<rt_pending, rt_long, rt_prev_silent, rt_table,
+                   rt_open, rt_press_while_down, rt_long_after_end>>
+
+RtCancelBeforeReceipt ==
+    /\ RetryFrame
+    /\ rt_app_down /\ ~rt_table
+    /\ \E i \in 1..Len(rt_queue \o rt_pending): (rt_queue \o rt_pending)[i] = "long"
+    /\ rt_app_down' = FALSE
+    /\ UNCHANGED <<rt_queue, rt_pending, rt_key, rt_long, rt_silent, rt_prev_silent, rt_table,
                    rt_open, rt_press_while_down, rt_long_after_end>>
 
 \* emit_deadlines: the Omni long-press deadline (ShortLong profile).
@@ -840,22 +1127,35 @@ RtConsume ==
     /\ rt_queue /= <<>>
     /\ \E stale \in BOOLEAN :
        LET e == Head(rt_queue)
-           starts == e = "press" /\ ~stale
+           press == e \in {"press", "stale"}
+           starts == press /\ ~stale
        IN
-       /\ stale => e = "press"
+       /\ stale => press
+       /\ e = "stale" => stale
        /\ rt_queue' = Tail(rt_queue)
        /\ rt_app_down' = IF starts THEN TRUE
                          ELSE IF e \in OmniEnd THEN FALSE ELSE rt_app_down
        /\ rt_table' = IF e = "long" THEN rt_app_down
                       ELSE IF starts \/ e \in OmniEnd THEN FALSE ELSE rt_table
-       /\ rt_open' = IF e = "press" THEN TRUE ELSE IF e \in OmniEnd THEN FALSE ELSE rt_open
+       /\ rt_open' = IF press THEN TRUE ELSE IF e \in OmniEnd THEN FALSE ELSE rt_open
        /\ rt_press_while_down' = (rt_press_while_down
-              \/ (e = "press" /\ rt_open /\ ~rt_prev_silent))
+              \/ (press /\ rt_open /\ ~rt_prev_silent))
        /\ rt_long_after_end' = (rt_long_after_end \/ (e = "long" /\ ~rt_open))
     /\ UNCHANGED <<rt_pending, rt_key, rt_long, rt_silent, rt_prev_silent>>
 
-RetryNext == RtOther \/ RtPress \/ RtWheelCancel \/ RtDeadline \/ RtRelease(FALSE) \/ RtRelease(TRUE)
-             \/ RtWatchdog \/ RtConsume
+RtIgnored(input) ==
+    /\ part = "retry"
+    /\ CASE input = "repeat" -> rt_key # "up"
+         [] input = "early" -> rt_key = "owned" /\ ~rt_long
+         [] input = "timer" -> rt_key # "owned" \/ rt_long
+         [] input = "stray" -> rt_key = "up"
+    /\ UNCHANGED vars
+
+ServiceRetry == RtWatchdog \/ RtConsume
+
+RetryNext == RtOther \/ RtPress \/ RtWheelCancel \/ RtCancelBeforeReceipt \/ RtDeadline \/ RtRelease(FALSE) \/ RtRelease(TRUE)
+             \/ ServiceRetry
+             \/ \E input \in {"repeat", "early", "timer", "stray"}: RtIgnored(input)
 
 \* ---------------------------------------------------------------------------
 
@@ -911,7 +1211,14 @@ NoteNext ==
              /\ note' = [note EXCEPT !.queued = NoNoteEvent,
                                      !.turned = IF note.queued.id = current.id THEN note.target ELSE 0]
 
-Next == NoteNext \/ StashInput \/ MenuNext \/ KeyNext \/ WgcNext \/ WheelNext \/ CalNext \/ RetryNext
+Next ==
+    \/ /\ NoteNext \/ StashInput \/ MenuNext \/ KeyNext \/ WgcNext \/ WheelNext \/ CalNext \/ RetryNext
+       /\ UNCHANGED detail
+    \/ /\ UNCHANGED primary
+       /\ \/ part = "hold" /\ HoldNext
+          \/ part = "picture" /\ PictureNext
+          \/ part = "gate" /\ GateNext
+          \/ part = "worker" /\ WorkerNext
 
 Spec == Init /\ [][Next]_vars
 
@@ -978,7 +1285,9 @@ NoModifiedWheelConsumed ==
 ModifiedWheelKeepsWheelMode ==
     (wh_last = "passed" /\ wh_last_mods /\ wh_last_mode = "Wheel") => wh_mode = "Wheel"
 
-OverPopup == wh_last_spot = "front" /\ wh_last_scene.front \in {"popup", "anoints"}
+OverPopup ==
+    wh_last_spot = "front" /\ (wh_last_scene.front \in {"popup", "anoints"} \/
+         (wh_last_mode = "Wheel" /\ wh_last_scene.front = "stack"))
 
 PlainWheelConsumedInWheelMode ==
     (wh_last /= "none" /\ wh_last_hooked /\ wh_last_mode = "Wheel" /\ ~wh_last_mods
@@ -1030,8 +1339,12 @@ LinksPlainWheelStepsSets ==
 
 \* A plain wheel over the paged note in front turns its page, with or without gem links.
 NotePlainWheelTurnsPage ==
-    (SceneDecides /\ wh_last_spot = "front" /\ wh_last_scene.front = "note")
+    (SceneDecides /\ wh_last_spot = "front" /\ wh_last_scene.front \in {"note", "stack"})
         => (wh_last = "consumed" /\ wh_last_event = "note")
+
+FixedPopupKeepsSetStepping ==
+    (SceneDecides /\ wh_last_spot = "front" /\ wh_last_scene.front = "cover")
+        => wh_last_event = "links" /\ wh_last = "consumed"
 
 \* A busy lock neither passes the wheel nor guesses: the last scene read decides.
 BusySceneUsesLastRead ==
@@ -1084,8 +1397,10 @@ HasLong(s) == \E i \in 1..Len(s) : s[i] = "long"
 \* Once a received key-up ends the consumed Omni press, its Short or Release is queued,
 \* retained, or has already cleared omni_down: a received end event is never lost.
 \* The table may stay open while that end event waits in the queue or retry slots.
-\* Only a press that Wheel mode canceled before Long may leave omni_down set: it opens no
-\* table, and the next press overwrites omni_down.
+PendingCanceled == rt_silent => ~rt_app_down /\ ~rt_table
+StalePressIgnored ==
+    [][ part = "retry" /\ rt_queue = <<"stale">> /\ RtConsume =>
+          UNCHANGED <<rt_app_down, rt_table>> ]_vars
 OmniEndNotLost ==
     (rt_key /= "owned" /\ ~HasEnd(rt_queue) /\ ~HasEnd(rt_pending)) =>
         /\ ~rt_table /\ ~HasLong(rt_queue) /\ ~HasLong(rt_pending)
@@ -1108,10 +1423,48 @@ OmniDeadlineQueuesLong ==
     [][RtDeadline =>
         (rt_queue' \o rt_pending' = Append(rt_queue \o rt_pending, "long"))]_vars
 
+OmniReleaseSequence ==
+    [][ (RtRelease(FALSE) \/ RtRelease(TRUE)) =>
+          LET before == rt_queue \o rt_pending
+              after == rt_queue' \o rt_pending'
+          IN /\ rt_key' = "up" /\ ~rt_long'
+             /\ RtRelease(TRUE) /\ rt_key # "passed" => after = Append(before, "release")
+             /\ rt_key = "passed" => after = before
+             /\ rt_key = "canceled" =>
+                  after = (IF rt_silent' THEN before ELSE Append(before, "release"))
+             /\ rt_key = "owned" =>
+                  IF rt_long THEN after = Append(before, "release")
+                  ELSE after \in {Append(before, "short"), Append(before, "release"),
+                                  before \o <<"long", "release">>} ]_vars
+
 \* OMNI_ENDINGS: at most one Short/Long and one Release wait, so per-kind dedupe
 \* (discard_completion) never drops a needed ending.
 OmniRetrySlotsSuffice ==
     /\ Len(SelectSeq(rt_pending, LAMBDA e : e = "release")) <= 1
     /\ Len(SelectSeq(rt_pending, LAMBDA e : e \in {"short", "long"})) <= 1
 
+
+AwaitingService ==
+    CASE part = "retry" -> HasEnd(rt_queue) \/ HasEnd(rt_pending)
+      [] part = "wheel" -> wh_sync_pending
+      [] part = "wgc" -> wgc_pc # "idle"
+      [] part = "worker" -> detail.closed /\ detail.state # "joined"
+      [] part = "cal" -> cal_release_pending
+      [] OTHER -> FALSE
+
+Service ==
+    /\ AwaitingService
+    /\ \/ /\ UNCHANGED detail
+          /\ \/ part = "retry" /\ ServiceRetry
+             \/ part = "wheel" /\ (SyncMode \/ SyncHookFail)
+             \/ part = "wgc" /\ ServiceWgc
+             \/ part = "cal" /\ CalRecover
+       \/ part = "worker" /\ UNCHANGED primary /\ ServiceWorker
+
+PictureReleaseProgress ==
+    WF_vars(part = "picture" /\ PictureService /\ Next) =>
+        \A i \in Pictures: (part = "picture" /\ Closing(i))
+           ~> (part = "picture" /\ ~Closing(i) /\ i \notin detail.opened)
+
+ServiceProgress == WF_vars(Service /\ Next) => (AwaitingService ~> ~AwaitingService)
 ====

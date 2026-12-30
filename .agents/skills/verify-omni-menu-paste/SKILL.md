@@ -7,9 +7,9 @@ description: "TLC for Omni copy/capture/hold, capture routing, search dismissal,
 
 ## Coverage Record
 
-**Sync commit** `9cef00be2d15`.
+**Sync commit** `9cef00be2d15`. [26개 경로 코드 대조와 반례](../../../tools/formal-traces/verify-omni-menu-paste/AUDIT.md).
 
-빠른 메뉴 배치와 맵 정보 문구는 만능 키의 복사·캡처·길게 누르기 판정이나 공유 MenuWatch를 넘겨주는 순서를 바꾸지 않는다. 키별 우선순위는 Rust에서 검사한다.
+빠른 메뉴 배치와 맵 정보 문구는 만능 키의 복사·캡처·길게 누르기 판정이나 공유 MenuWatch를 넘겨주는 순서를 바꾸지 않는다. `ScenePriority`는 공유 메뉴와 빠른 메뉴, 앞에 놓인 창 한 개의 ESC 우선순위를 검사한다.
 
 | Model behavior | Rust sources and entry points |
 | --- | --- |
@@ -33,9 +33,18 @@ Map info has three origins. An Omni copy and a plain recall watch outside clicks
 - `CaptureOwnership` checks that calibration excludes an Omni join and that capture fields belong to their requests. `MatchedCalibrationReplyConsumesRequest` checks that a state-changing matching reply clears the pending request, including after epoch invalidation. Detection requires a waiting press with the same ID and generation. Editor opening is outside the model.
 - `CursorEntryBelongsToSearch` catches cursor-entry state surviving a search close. `SharedWatchHasOwner` checks prepared item and map watch ownership and keeps the search watch paired with its disarm guard. `HeldMapWatchesOnlyEscape` catches a held map that would close on a click to move or that ESC could not close. `HeldMapSurvivesOutsideClick` and `VisibleMenuClosesOnEscape` check that outside clicks leave a held map open and ESC closes a visible menu unless the ESC widget is in front. `EscapeTakesFrontWindow` keeps ESC away from a menu behind a widget raised after it.
 - `FailedMapPreparationClearsHook` catches a watch left prepared after failure. `MapLinksRequiresMap` checks that the handoff starts with a map popup. `EscapePreparationRequiresClosedWidget` catches a new preparation replacing a shown ESC widget. `WidgetOpensWithoutItemMenu` checks that opening the ESC widget closes an item menu first. `HoldViewKeepsOpenMenu` checks that a hold-view attempt leaves an open menu in place. `holdAttempt` records each request so the blocked branch is an observed transition rather than stuttering.
+- `EffectMatchesTarget`은 검색 한 건의 즉시 붙여넣기와 구매 효과를 구분한다. 구매는 현재 프로필도 맞아야 한다. `RejectedInputPreservesState`는 늦은 응답과 잘못된 선택이 메뉴 및 대기 상태를 바꾸지 않는지 검사한다.
+- `FailedRecallKeepsSearch`, `ReadingBlocksPreview`, `LinkFallbackAvailable`, `LinkFallbackClosesMap`은 실패한 맵 열기, 미리보기가 가리는 창, 맵 링크가 없거나 전경을 잃었을 때의 닫기를 검사한다.
+- `LongEscapeRespectsScene`과 `ScenePriority`는 ESC 기한과 수신 시 앞 창을 다시 확인하고 맨 앞 젬 링크에도 우선권을 준다. 겹친 메뉴가 게시된 뒤의 창고 가림도 검사한다.
+- `JoinProgress`는 복사와 나머지 캡처·누름 판정, 전경 이탈 정리가 `Next`에서 계속 가능하면 결국 처리되는 조건에서 각 대기가 끝나는지 검사한다. 새 누름은 진행 중인 요청을 교체할 수 있다.
 - TLC also checks types and deadlock.
 
+- `DelayOwnership`과 `DelayTargetOnly`는 ESC를 누를 때 선택한 종류와 열기 번호를 수신까지 보존한다. 맨 앞 창이 바뀌거나 전경 PID가 달라져도 기존 대상만 닫는다. 같은 창을 다시 열었거나 종류만 달라도 닫지 않는다. `DelayReturns`는 실제로 선택 가능한 전달을 무한히 미루지 않으면 요청이 처리되거나 전경 정리가 끝나는지 검사한다.
+- `StaleSurfaceKeepsOpening`은 이전 창에 보낸 닫기 요청이 공유 메뉴나 위젯을 닫지 않는지 검사한다. `m.ignored`는 오래된 닫기, 대상이 없는 ESC, 누르고 있는 맵의 바깥 클릭을 처리할 때 바뀐다. 실제 창 상태가 그대로여도 이 전이를 검사한다.
+
 ## Run from a scratch copy
+
+Java 21에서 `bash tools/formal-traces/run.sh --negative verify-omni-menu-paste`로 [ESC 대상과 열기 번호](../../../tools/formal-traces/verify-omni-menu-paste/README.md)를 재생한다.
 
 Copy `spec/*` into a fresh directory outside the checkout and run there with Java and `TLA2TOOLS` set.
 
@@ -46,12 +55,23 @@ node --disable-warning=ExperimentalWarning "$statechartScript" OmniMenuPaste.tla
 
 Set `$statechartScript` to the installed statechart skill's `scripts/statechart.ts`. For full analysis use `OmniMenuPaste.cfg`, which exceeds the 500-state chart budget. The flow config checks the shared invariants and properties applicable with `FlowOnly = TRUE`. No map window opens there, so its pass says nothing about held, recalled or copied maps. Only the full config checks the held-map and visible-menu rules. It shows both copy and capture arrival orders, selection and shared-menu dismissal. ESC can close a visible search before mouse activation. Foreground loss is disabled.
 
-TLC 2.19 reached 5,153 distinct states at depth 12 in the full config and 10 at depth 6 in the flow config, and every configured rule passed. After any edit, rerun both configs. Mutate changed safety guards in isolated scratch copies and verify that TLC reports the expected invariant or action property before updating the sync commit.
+TLC 2.19 reached 27,120 distinct states in the full config and 10 in the flow config, and every configured rule passed. After any edit, rerun both configs. Mutate changed safety guards in isolated scratch copies and verify that TLC reports the expected invariant or action property before updating the sync commit.
 
 Mutations confirmed on the full config:
 
 | Break | Reported rule |
 | --- | --- |
+| Stale paste or purchase closes an item menu | `EffectMatchesTarget` |
+| Wrong item index or stale map link changes a window | `RejectedInputPreservesState` |
+| Failed recall clears search or a preview interrupts wheel paste | `FailedRecallKeepsSearch`, `ReadingBlocksPreview` |
+| Link request with no entries silently leaves the map open | `LinkFallbackAvailable` |
+| Long ESC replaces a hidden item menu | `LongEscapeRespectsScene` |
+| Deadline overlooks a front gem link or a widget passes a stash click | `ScenePriority` |
+| Remove copy, remaining response service or foreground cleanup | `JoinProgress` |
+| 전달할 열기 번호를 누락 | `DelayOwnership` |
+| 현재 앞 창이나 전경 PID로 재판정, 원래 열기 번호 무시 또는 다시 열 때 교체 | `DelayTargetOnly` |
+| 전달 정의는 남겨 두고 실제 전이에서 제거 | `DelayReturns` |
+| Stale opening dismissed as the current one | `StaleSurfaceKeepsOpening` |
 | Held map arms the mouse watch | `HeldMapWatchesOnlyEscape` |
 | Outside click closes a held map despite its ESC-only watch | `HeldMapSurvivesOutsideClick` |
 | ESC no longer closes a held map | `VisibleMenuClosesOnEscape` |
@@ -73,10 +93,12 @@ Mutations confirmed on the full config:
 
 ## Bounds
 
+별도 `DelayInit`은 검색, 맵 정보와 빠른 메뉴를 각각 두 번까지 열고 ESC 두 건의 접수와 전달을 나눈다. 같은 창의 중복 요청, 순서가 다른 창 두 곳, 두 번째 거절과 첫 번째 요청의 만료를 포함한다. 검색과 맵은 클릭 감시가 없어도 ESC로 닫을 수 있다. 전경 정리 전에 PID만 바뀌는 경우도 검사한다. `Scene`에서 실제 대상을 고르고 존재 여부를 확인하는 12개 지연 시나리오를 포함해 30개를 재생한다. 실제 훅 큐와 창 생성은 실행하지 않는다.
+
 `crates/app/tests/race_stress/omni.rs`는 전경 이탈 뒤의 복사·캡처 결과를 확인한다. `omni_private.rs`는 이전 Esc와 휠 종료, 시세 응답이 다시 연 검색에 도착하는 순서를 바꿔 본다. 실제 대기열과 시세 캐시 갱신은 이 모델의 `InputNeedsLiveForeground`와 `StaleDismiss` 범위 밖이다.
 
 설정 변경과 비동기 결과가 Coordinator 반복문에서 처리되는 순서는 이 모델과 자동 시험이 다루지 않는다. 설정 창의 변경은 공유 셀에 표시만 남기지 말고 `Inbox` 명령으로 보낸다. 그래야 대기가 바로 깨고, 앞서 들어온 포커스 상실이나 종료와의 순서가 유지된다. 끝난 비동기 결과도 `MenuInput::Prices`처럼 같은 큐로 보내, 반복문에서 따로 확인하는 함수를 만들지 않는다. 따로 확인하면 이전 설정의 결과가 대기 중인 설정 변경보다 앞서 적용될 수 있다. 큐에 있는 동안 설정이 바뀔 수 있으므로 받는 쪽은 `handle_fetched_prices`처럼 요청할 때의 설정과 지금 설정을 비교한다.
 
 메뉴 상태와 훅의 전달 시점을 다룬다. 단축키를 바꿀 때 기존 Omni 동작을 끝내는 처리와 획득 창의 숫자키 우선순위는 플랫폼의 훅 테스트와 `crates/core/src/input/scene.rs`의 `every_ordered_stack_of_three`에서 별도로 확인한다.
 
-The model assumes every Omni hold event (Short, Long, Release) reaches the coordinator. Under a full hook queue, the `retry` part of `.agents/skills/verify-win32-hook-capture/` covers delivery and its order before the next press. The model uses one attached live game process, one replaceable Omni request, one shared item/search/map watch and an independent ESC watch. ID and epoch comparisons use equality classes. ID allocation order, wraparound, native HWND reuse, hook inbox scheduling and pixel geometry are outside the model. Coordinator input handling and its immediate menu effect share a transition. Worker copy/capture and hold events can arrive in either order. The copy result abstracts parsing. It omits the outcomes that open other panels: gem cutting, essence table, stash prices and anoints. Screen outcomes include the recognized passive tree, Betrayal and runeshaping screens only as far as they end the join and close the item menu. What those screens open, direct paste and the slot selection fallback are omitted. Search and map placement are abstracted to the outcomes relevant to arming or disarming a watch. The hold view's gate for gem links and other paste state is not represented; `HoldViewKeepsOpenMenu` covers only menus in this model. The model has no stash and no covered area, so it does not check that a map blocks stash clicks under it. The hook test `covered_stash_does_not_receive_clicks_or_item_keys` checks this for a visible menu and a held map. The universal search key, which cancels the join and opens or closes search, is omitted. Calibration starts with the shared menu slot empty and allows an independent ESC widget. The model omits editor state, target expiry and request failure. `Scene::escape` gives ESC to the window raised last. Stash prices, anoints and gem cutting can take ESC from a shared menu they were raised over. The model has only the ESC widget and the shared menu, so it allows ESC to reach the shared menu in that case too. The Rust tests `every_ordered_stack_of_three` and `escape_ids_tell_windows_and_reopened_windows_apart` and the hook tests cover which overlay ESC closes. A cheat sheet, the slot selection and gem links leave ESC to an open shared menu or tree whatever the order (`Escape::AfterMenus`). The ESC subflow begins at delivery of the long-press event under the default-mode precondition and abstracts native dragging, submenu selection and geometry. A wrong-ID item pick can look identical to a valid pick, and the action properties allow steps that leave all variables unchanged. For wheel paste and the purchase popup use `.agents/skills/wheel-paste-acquire/`. 모드와 지역 변경에 따른 입력 취소, 맵 열기 실패 시 검색 유지와 휠 취소는 Rust 테스트로 확인한다.
+The model assumes every Omni hold event (Short, Long, Release) reaches the coordinator. Under a full hook queue, the `retry` part of `.agents/skills/verify-win32-hook-capture/` covers delivery and its order before the next press. The model uses one attached live game process, one replaceable Omni request, one shared item/search/map watch and an independent ESC watch. ID and epoch comparisons use equality classes. ID allocation order, wraparound, native HWND reuse, hook inbox scheduling and pixel geometry are outside the model. Coordinator input handling and its immediate menu effect share a transition. Worker copy/capture and hold events can arrive in either order. The copy result abstracts parsing. It omits the outcomes that open other panels: gem cutting, essence table, stash prices and anoints. Screen outcomes include the recognized passive tree, Betrayal and runeshaping screens only as far as they end the join and close the item menu. What those screens open and the slot selection fallback are omitted. PasteNow is checked up to its effect on the item menu. Clipboard submission and the actual paste are outside this model. Search and map placement are abstracted to the outcomes relevant to arming or disarming a watch. The hold view samples gem links, pending paste, wheel and availability at admission. Stash coverage assumes overlapping interactive rectangles already published to Scene. Native updates between publications are outside this check. The hook test `covered_stash_does_not_receive_clicks_or_item_keys` checks this for a visible menu and a held map. The universal search key, which cancels the join and opens or closes search, is omitted. Calibration starts with the shared menu slot empty and allows an independent ESC widget. The model omits editor state, target expiry and request failure. `Scene::escape` gives ESC to the window raised last. Stash prices, anoints and gem cutting can take ESC from a shared menu they were raised over. `EscapeOwner` checks an additional front surface by its ESC policy. The model keeps state only for the ESC widget and shared menu. It leaves the lifetime of that additional surface to the environment. The Rust tests `every_ordered_stack_of_three` and `escape_ids_tell_windows_and_reopened_windows_apart` and the hook tests cover which overlay ESC closes. A cheat sheet, the slot selection and gem links leave ESC to an open shared menu or tree whatever the order (`Escape::AfterMenus`). The ESC subflow begins at delivery of the long-press event under the default-mode precondition and abstracts native dragging, submenu selection and geometry. Rejected picks toggle `ignored`. Action properties allow stuttering, so the link fallback is also checked for enabledness. For wheel paste and the purchase popup use `.agents/skills/wheel-paste-acquire/`. 모드와 지역 변경에 따른 입력 취소 및 맵 열기 실패 시 검색 유지는 모델에서 검사한다. 휠 취소 호출은 앱 소스와 대조했다.

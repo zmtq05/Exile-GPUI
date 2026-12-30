@@ -21,6 +21,20 @@ cargo test --workspace
 cargo build -p exile-app --release
 ```
 
+### 승인된 PoE1 팩으로 코어 테스트 실행
+
+Ubuntu CI와 같은 검사를 클라우드에서 실행하려면 저장소 루트에서 Python 3.11 이상과 curl을 사용합니다.
+
+```sh
+python3 tools/datapack/check_core.py
+```
+
+[검사 도구](../tools/datapack/check_core.py)는 공개한 PoE1 팩 `3.30.0.9.2`를 임시 폴더에 받고 크기와 SHA-256을 확인한 뒤 압축을 풉니다. `cargo test -p exile-core`가 기본으로 건너뛰는 6막 릴리 판매 젬 검사까지 실행합니다. 이 검사만 다시 실행하려면 `--ignored`를 붙입니다. Windows의 `tools/verify-pr.ps1`도 워크스페이스 테스트를 마친 뒤 이 검사만 추가로 실행합니다.
+
+승인 팩이 이미 있다면 `EXILE_APPROVED_PACK_DIR`에 `meta.json`이 있는 폴더를 지정합니다. 이때는 ZIP을 받지 않고 지정한 폴더를 그대로 사용합니다. 팩을 받거나 검사하지 못하면 명령이 실패합니다.
+
+배포 자산을 정리할 때는 CI에서 쓰는 ZIP을 남겨 둡니다. 검사할 버전을 바꿀 때는 `datapack` 릴리스의 `manifest.json`에서 PoE1 항목을 찾아 검사 도구의 파일명, 크기와 SHA-256을 함께 바꿉니다.
+
 ### 커밋 전 개인정보 검사
 
 Python 3.8 이상이 필요합니다. 새 작업 트리에서 아래 명령으로 훅을 켭니다. 기존 `core.hooksPath` 설정이 있다면 먼저 확인하세요.
@@ -130,6 +144,8 @@ cargo run -p datapack-build -- --game poe2 replay-log --pack $env:APPDATA\Exile-
 ```
 
 직접 플레이한 로그를 재생하려면 `anonymize-log`로 이벤트 줄만 남기고 캐릭터명을 바꾼 파일을 씁니다. 그 파일은 저장소에 넣지 않습니다.
+
+맵 이름이 늦게 도착했거나 시드가 없는 판이 다시 열렸는지 조사하려면 원본에 [`analyze-map-log`](../tools/formal-traces/log-campaign-map/LOCAL.md)를 실행하세요. `anonymize-log`에서 빠지는 진입과 로그인까지 순서대로 읽고, 지역·레벨·이름·시드를 실행별 번호로 바꿉니다. [익명 JSON으로 후보 구간을 TLC에서 재생](../tools/formal-traces/log-campaign-map/REPLAY.md)하면 같은 순서에서 알림의 발신 세대나 수동 종료 시점을 바꿔 결과를 비교할 수 있습니다.
 
 ### UI 위치 변화 검사
 
@@ -299,6 +315,8 @@ pwsh -File tools/release/publish-datapack.ps1 -Zip '<팩 ZIP>' -DryRun
 새 필수 작업을 추가하면 `ci-ok`의 `needs`와 결과 검사에 포함합니다. 앱의 경계 테스트는 Cargo가 해석한 직접 실행·빌드 의존성을 실제 패키지명으로 검사합니다. 플랫폼별 선언과 별칭도 포함하며 테스트 전용 의존성은 제외합니다.
 
 `formal`은 변경한 Rust 파일을 다루는 [TLA+ 모델](../.github/scripts/formal_coverage.toml)과 명세·설정이 바뀐 모델을 검사합니다. 모델 목록과 소스 변경 경고도 확인합니다. 목록이나 실행 스크립트를 바꾸면 전체 모델을 검사합니다. 로컬에서는 `bash tools/check-formal-models.sh`를 실행합니다. 특정 모델만 검사하려면 스킬 이름을 인수로 넘깁니다.
+
+`ubuntu`는 [Rust 실행 트레이스와 모델을 대조](../tools/formal-traces/README.md)하고 합성 로그로 익명화와 재생을 검사합니다. 코어 경로가 있는 모델의 명세나 설정만 바꿔도 이 작업을 실행합니다. 로컬에서는 Java 21과 Python 3.11 이상으로 `bash tools/formal-traces/run.sh --check`를 실행합니다. Windows의 `tools/verify-pr.ps1`에서도 같은 검사를 실행하며 `-Fast`, `-SkipRust`, `-SkipFormal` 중 하나를 지정하면 생략합니다.
 
 Windows의 기본 테스트는 별도로 시험 창이 올바른 프로세스에 속하고 닫힌 창은 버리는지 확인합니다. 입력 경로에는 전경을 잃었다가 돌아오는 경우의 키 이벤트를 재생합니다. 실제 게임과 화면의 픽셀 내용은 수동 플랫폼 시험과 [소유자 게임 점검](owner-checks-todo.md)으로 확인합니다.
 
