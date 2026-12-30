@@ -585,13 +585,33 @@ impl TestHwnd {
 
     /// 화면에서 실제로 `front`의 뒤에 있는지.
     pub(crate) fn is_behind(&self, front: &Self) -> bool {
-        use windows::Win32::UI::WindowsAndMessaging::{GW_HWNDNEXT, GetWindow};
-        std::iter::successors(Some(front.0), |&window| {
-            // SAFETY: 핸들은 값으로만 넘기며, 그사이 닫힌 창이면 오류를 돌려준다.
-            unsafe { GetWindow(window, GW_HWNDNEXT) }.ok()
-        })
-        .take(10_000)
-        .any(|window| window == self.0)
+        use windows::Win32::Foundation::{HWND, LPARAM};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            EnumThreadWindows, GetWindowThreadProcessId,
+        };
+        use windows::core::BOOL;
+
+        unsafe extern "system" fn collect(hwnd: HWND, param: LPARAM) -> BOOL {
+            // SAFETY: 열거가 끝날 때까지 이 콜백만 호출자가 넘긴 벡터에 접근한다.
+            let order = unsafe { &mut *(param.0 as *mut Vec<HWND>) };
+            order.push(hwnd);
+            true.into()
+        }
+
+        let mut order = Vec::<HWND>::new();
+        let param = LPARAM((&raw mut order) as isize);
+        // SAFETY: self가 소유한 창과 order는 동기 호출이 끝날 때까지 살아 있다.
+        unsafe {
+            let thread = GetWindowThreadProcessId(self.0, None);
+            assert!(EnumThreadWindows(thread, Some(collect), param).as_bool());
+        }
+        let position = |hwnd| {
+            order
+                .iter()
+                .position(|&window| window == hwnd)
+                .expect("시험 창이 목록에 없다")
+        };
+        position(self.0) > position(front.0)
     }
 }
 
