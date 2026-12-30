@@ -101,7 +101,7 @@ impl SettingsWindow {
             let mut file = Settings::parse(&path, &text)
                 .map_err(|error| settings_save_error(SettingsSaveError::InvalidSettings(error)))?;
             file.game = base.game;
-            if !key.same(&file, &expected) {
+            if !key.same_list_source(&expected, &file) {
                 return Err(notice::FILE_CHANGED_AGAIN.to_owned());
             }
             file.check_for_apply(&base, exile_platform::keys::resolve)

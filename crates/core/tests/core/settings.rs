@@ -2198,6 +2198,51 @@ fn save_settings_reports_conflict_after_a_second_concurrent_edit() {
 }
 
 #[test]
+fn changed_duplicate_group_comments_block_only_the_group_edit() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let before =
+        "[timing]\ncopy_wait_ms = 100\n[chat_macros]\ngroups = [\n  {}, # A\n  {}, # B\n]\n";
+    let base = Settings::parse(&file, before).unwrap();
+    let mut pending = base.clone();
+    pending.chat_macros.groups.remove(0);
+    pending.timing.copy_wait_ms = 170;
+    let outside = before.replace("# B", "# edited");
+    fs::write(&file, &outside).unwrap();
+    let draft = Draft {
+        seen: base.into(),
+        to: pending.into(),
+    };
+    let saved = draft.save(&file, resolve).unwrap();
+    assert_eq!(saved.conflict.unwrap().key, SettingKey::ChatMacroGroups);
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        outside.replace("100", "170")
+    );
+}
+
+#[test]
+fn consecutive_chat_group_deletions_keep_the_surviving_source() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let first = r#"  { name = "Travel", commands = ["/hideout"], owner = 1 }, # first"#;
+    let middle = r#"  { name = "Travel", commands = ["/hideout"], owner = 2 }, # middle"#;
+    let last = r#"  { name = "Travel", commands = [" /hideout "], owner = 3 }, # last"#;
+    let groups = |rows: &[&str]| format!("[chat_macros]\ngroups = [\n{}\n]\n", rows.join("\n"));
+    let before = groups(&[first, middle, last]);
+    fs::write(&file, &before).unwrap();
+    let base = Settings::parse(&file, &before).unwrap();
+    let mut pending = base.clone();
+    pending.chat_macros.groups.remove(1);
+    let saved = save_settings(&file, &base, &pending, resolve).unwrap();
+    assert_eq!(fs::read_to_string(&file).unwrap(), groups(&[first, last]));
+
+    pending.chat_macros.groups.remove(0);
+    save_settings(&file, &saved, &pending, resolve).unwrap();
+    assert_eq!(fs::read_to_string(&file).unwrap(), groups(&[last]));
+}
+
+#[test]
 fn appending_chat_group_preserves_existing_entry_verbatim() {
     let dir = TestDir::new();
     let file = dir.file();
@@ -2247,6 +2292,7 @@ fn chat_macro_settings_round_trip_preserves_comments() {
             name: "인사".into(),
             key: Some(Hotkey::parse("Alt+F7").unwrap()),
             commands: vec!["/dnd".into(), "/afk 잠시, 곧 돌아옴".into()],
+            ..Default::default()
         });
 
     assert_eq!(

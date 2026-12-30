@@ -937,6 +937,7 @@ fn a_late_chat_key_never_runs_another_groups_command() {
         name: name.into(),
         key: Some(Hotkey::parse(key).unwrap()),
         commands: vec![command.into()],
+        ..Default::default()
     };
     let mut settings = Settings::default();
     settings.chat_macros.groups = vec![group("a", "F5", "/hideout"), group("b", "F6", "/exit")];
@@ -1040,6 +1041,7 @@ fn chat_macro_groups_bind_zero_one_and_nine_detect_duplicates_and_yield_to_game_
             name: format!("그룹 {i}"),
             key: Some(Hotkey::parse(k).unwrap()),
             commands: vec![format!("/cmd{i}")],
+            ..Default::default()
         })
         .collect();
     let tables = build_tables(&nine, fake).unwrap();

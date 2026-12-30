@@ -91,6 +91,7 @@ groups = [
         name: "강탈".into(),
         key: None,
         commands: vec!["/heist".into(), "/guild".into()],
+        ..Default::default()
     };
     assert_eq!(poe1_only_first.short_command(Game::Poe2), None);
     assert_eq!(poe1_only_first.menu_commands(Game::Poe2), ["/guild"]);

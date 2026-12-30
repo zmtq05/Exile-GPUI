@@ -1,4 +1,5 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::Arc;
 
 use serde::{Deserialize, Deserializer, de};
 
@@ -40,7 +41,13 @@ pub fn chat_group_setting_index(name: &str) -> Option<usize> {
         .position(|&candidate| candidate == name)
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default)]
+pub struct ChatGroupSource {
+    pub(crate) id: Arc<()>,
+    pub(crate) original_list: Option<Arc<str>>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct ChatGroup {
     #[serde(deserialize_with = "group_name")]
@@ -49,7 +56,17 @@ pub struct ChatGroup {
     pub key: Option<Hotkey>,
     #[serde(deserialize_with = "group_commands")]
     pub commands: Vec<String>,
+    #[serde(skip)]
+    pub source: ChatGroupSource,
 }
+
+impl PartialEq for ChatGroup {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name && self.key == other.key && self.commands == other.commands
+    }
+}
+
+impl Eq for ChatGroup {}
 
 impl ChatGroup {
     pub fn title(&self) -> &str {
@@ -107,6 +124,7 @@ pub fn default_fast_travel_group() -> ChatGroup {
                     .map(|destination| format!("/{destination}")),
             )
             .collect(),
+        ..Default::default()
     }
 }
 
@@ -119,11 +137,30 @@ pub struct ChatGroupId {
 }
 
 impl ChatMacros {
+    pub(crate) fn remember_duplicate_list(&mut self, text: &str) {
+        if self
+            .groups
+            .iter()
+            .enumerate()
+            .any(|(i, group)| self.groups[..i].contains(group))
+        {
+            let original: Arc<str> = text.into();
+            for group in &mut self.groups {
+                group.source.original_list = Some(original.clone());
+            }
+        }
+    }
+
+    pub(crate) fn duplicate_list(&self) -> Option<&str> {
+        self.groups.first()?.source.original_list.as_deref()
+    }
+
     pub fn id(&self, index: usize) -> Option<ChatGroupId> {
         let ChatGroup {
             name,
             key,
             commands,
+            ..
         } = self.groups.get(index)?;
         let mut hasher = DefaultHasher::new();
         (name, key.map(|key| key.label()), commands).hash(&mut hasher);

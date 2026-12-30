@@ -371,6 +371,7 @@ mod tests {
                 name: "인사".into(),
                 key: Some(Hotkey::parse("F9").unwrap()),
                 commands: vec!["/exit".into(), "/afk 잠시, 곧 돌아옴".into()],
+                ..Default::default()
             });
         });
         assert_eq!(settings.changed_count(), 1);

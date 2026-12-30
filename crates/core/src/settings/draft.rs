@@ -41,7 +41,7 @@ impl Draft {
                     // 그사이 파일이 또 바뀌었을 수 있으므로, 쓰지 않은 편집을 방금 쓴 파일과 견준다.
                     let conflict = changed_values(&written.to, &self.to)
                         .map(|(key, _)| key)
-                        .find(|key| !key.same(&self.to, &settings))
+                        .find(|key| !matches_edit(*key, &self.seen, &self.to, &settings))
                         .map(|key| ListConflict {
                             key,
                             file: Arc::new(settings.clone()),
@@ -88,7 +88,7 @@ impl Draft {
     pub fn settle(&mut self, submitted: &Self, saved: Arc<Settings>) {
         let mut next = Self::clean(saved);
         for (key, _) in changed_values(&submitted.to, &self.to) {
-            if key.same(&self.to, &next.to) {
+            if matches_edit(key, &self.seen, &self.to, &next.to) {
                 continue;
             }
             if key.same(&submitted.seen, &submitted.to) {
@@ -122,8 +122,13 @@ impl Draft {
     }
 }
 
+fn matches_edit(key: SettingKey, seen: &Settings, to: &Settings, file: &Settings) -> bool {
+    // 중복 그룹을 양쪽에서 추가하거나 지우면 값만으로 같은 편집인지 알 수 없다.
+    key.same(to, file) && key.same_group_source(seen, file)
+}
+
 pub(super) fn conflict(seen: &Settings, to: &Settings, file: &Settings) -> Option<SettingKey> {
-    changed_values(seen, to)
-        .map(|(key, _)| key)
-        .find(|key| key.is_list(to) && !key.same(seen, file) && !key.same(to, file))
+    changed_values(seen, to).map(|(key, _)| key).find(|key| {
+        key.is_list(to) && !key.same_list_source(seen, file) && !matches_edit(*key, seen, to, file)
+    })
 }

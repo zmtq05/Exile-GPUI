@@ -216,6 +216,7 @@ fn capture_ui() -> Result<()> {
             name: "사용자".into(),
             key: None,
             commands: vec!["/exit".into()],
+            ..Default::default()
         });
     let model = fixtures::session(&fixtures, &base)?;
     let optional_model = fixtures::optional_guide(&fixtures, &base)?;

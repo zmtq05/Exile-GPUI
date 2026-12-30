@@ -972,6 +972,74 @@ fn delete_group(opened: &mut Opened, name: &'static str) {
 }
 
 #[test]
+fn adding_matching_duplicates_in_the_file_and_window_is_a_conflict() {
+    let source = "[chat_macros]\ngroups = [{ owner = 'original' }]\n";
+    let (mut opened, _dir, path) = open_pending_on(source, SettingsSection::ChatMacros);
+    let outside = source.replace("[{", "[{ owner = 'external' }, {");
+    std::fs::write(&path, &outside).unwrap();
+    opened.click("settings-chat-group-add");
+    opened.settle();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), outside);
+    assert!(opened.shows("settings-use-file-list"));
+}
+
+#[test]
+fn deleting_different_duplicates_in_the_file_and_window_is_a_conflict() {
+    let source = "[chat_macros]\ngroups = [{ name = 'A', owner = 1 }, { name = 'A', owner = 2 }, { name = 'A', owner = 3 }]\n";
+    let (mut opened, _dir, path) = open_pending_on(source, SettingsSection::ChatMacros);
+    activate(&mut opened);
+    let outside = source.replace(", { name = 'A', owner = 3 }", "");
+    std::fs::write(&path, &outside).unwrap();
+    delete_group(&mut opened, "settings-chat-group-0-name");
+    opened.settle();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), outside);
+    assert!(opened.shows("settings-use-file-list"));
+}
+
+#[test]
+fn externally_reordered_duplicate_chat_groups_show_the_list_conflict() {
+    let source = r#"[chat_macros]
+groups = [
+  { name = "Travel", owner = 1 }, # first
+  { name = "Travel", owner = 2 }, # middle
+  { name = "Travel", owner = 3 }, # last
+]
+"#;
+    let (mut opened, _dir, path) = open_pending_on(source, SettingsSection::ChatMacros);
+    let mut lines: Vec<_> = source.split('\n').collect();
+    lines.swap(3, 4);
+    let outside = lines.join("\n");
+    activate(&mut opened);
+    std::fs::write(&path, &outside).unwrap();
+    delete_group(&mut opened, "settings-chat-group-1-name");
+    opened.settle();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), outside);
+    assert!(opened.shows("settings-use-file-list"));
+    std::fs::write(&path, source).unwrap();
+    opened.click("settings-use-file-list");
+    opened.settle();
+    assert!(opened.shows("settings-save-retry"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+}
+
+#[test]
+fn deleting_a_duplicate_chat_group_keeps_the_other_entry() {
+    let source = r#"[chat_macros]
+groups = [
+  { name = "Travel", key = "", commands = ["/hideout"], owner = "first" }, # first
+  { name = "Travel", key = "", commands = ["/hideout"], owner = "second" }, # second
+]
+"#;
+    let (mut opened, _dir, path) = open_pending_on(source, SettingsSection::ChatMacros);
+    activate(&mut opened);
+    delete_group(&mut opened, "settings-chat-group-0-name");
+    opened.settle();
+    let saved = std::fs::read_to_string(path).unwrap();
+    assert!(saved.contains(r#"owner = "second" }, # second"#), "{saved}");
+    assert!(!saved.contains("first"), "{saved}");
+}
+
+#[test]
 fn a_deleted_command_follows_its_place_and_its_group() {
     let (mut opened, _dir, path) =
         open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::ChatMacros);
