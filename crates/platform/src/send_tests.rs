@@ -620,7 +620,7 @@ fn a_rune_press_cannot_modify_delete_or_enter_during_send() {
         assert_eq!(inputs[0].r#type, INPUT_KEYBOARD);
         // SAFETY: run_steps가 key_input으로 만든 키보드 입력이다.
         let key = unsafe { inputs[0].Anonymous.ki };
-        if [VK_DELETE, VK_RETURN].contains(&key.wVk) {
+        if [VK_DELETE, VK_RETURN].contains(&key.wVk) || key.dwFlags.contains(KEYEVENTF_UNICODE) {
             with_modifiers(|mods| {
                 std::thread::scope(|scope| {
                     let acquired = scope
@@ -634,13 +634,21 @@ fn a_rune_press_cannot_modify_delete_or_enter_during_send() {
         capture(inputs)
     }
 
-    for steps in [&paste_steps(0)[..], &chat_steps(0)[..]] {
-        reset(None, None);
-        let cancel = AtomicBool::new(false);
-        assert_eq!(run_with(steps, &cancel, || true, race_rune), SendRun::Done);
-        assert!(hold_lcontrol_with(|_| Ok(())));
-        assert!(release_lcontrol_with(|_| Ok(())));
-    }
+    reset(None, None);
+    let cancel = AtomicBool::new(false);
+    assert_eq!(
+        run_with(&paste_steps(0), &cancel, || true, race_rune),
+        SendRun::Done
+    );
+    assert!(hold_lcontrol_with(|_| Ok(())));
+    assert!(release_lcontrol_with(|_| Ok(())));
+    reset(None, None);
+    assert_eq!(
+        run_chat_with("가", 0, &cancel, || true, |_| false, race_rune),
+        (ChatRun::Sent, SendRun::Done)
+    );
+    assert!(hold_lcontrol_with(|_| Ok(())));
+    assert!(release_lcontrol_with(|_| Ok(())));
     // Delete를 누른 뒤 취소하고 첫 해제도 실패시킨다. 재시도까지 키 조합이 바뀌면 안 된다.
     reset(Some(1), Some(2));
     let delete = [Step::Down(VK_DELETE.0), Step::Up(VK_DELETE.0)];
@@ -816,7 +824,7 @@ fn cancellation_after_final_key_up_keeps_paste_and_chat_complete() {
 
     reset(Some(10), None);
     assert_eq!(
-        CANCEL.with(|cancel| run_chat_with(&chat_steps(0), cancel, || true, |_| false, capture)),
+        CANCEL.with(|cancel| run_chat_with("가", 0, cancel, || true, |_| false, capture)),
         (ChatRun::Sent, SendRun::Done)
     );
     assert!(CANCEL.with(|cancel| cancel.load(Ordering::Relaxed)));
@@ -928,35 +936,149 @@ fn lost_target_in_paste_sequence_sends_no_later_key() {
 }
 
 #[test]
-fn chat_steps_wait_after_opening_chat() {
+fn chat_releases_ctrl_before_typing_and_submits_after_all_utf16_units() {
+    use InputStep::{Key, Unicode};
     use Step::{Down, Up, Wait};
     assert_eq!(
-        chat_steps(100),
+        chat_inputs("/가𐀀", 100).collect::<Vec<_>>(),
         [
-            Down(0x0D),
-            Up(0x0D),
-            Wait(100),
-            Down(0x11),
-            Down(0x41),
-            Up(0x41),
-            Down(0x56),
-            Up(0x56),
-            Up(0x11),
-            Down(0x0D),
-            Up(0x0D),
+            Key(Down(0x0D)),
+            Key(Up(0x0D)),
+            Key(Wait(100)),
+            Key(Down(0x11)),
+            Key(Down(0x41)),
+            Key(Up(0x41)),
+            Key(Up(0x11)),
+            Unicode(0x2f),
+            Unicode(0xac00),
+            Unicode(0xd800),
+            Unicode(0xdc00),
+            Key(Down(0x0D)),
+            Key(Up(0x0D)),
         ]
     );
+
+    fn check_unicode(inputs: &[INPUT]) -> Result<(), SendFailure> {
+        capture(inputs)?;
+        if inputs.len() == 2 {
+            assert!(!owns_modifier(VK_LCONTROL));
+            for (input, flags) in inputs
+                .iter()
+                .zip([KEYEVENTF_UNICODE, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP])
+            {
+                // SAFETY: capture에서 키보드 입력임을 확인했다.
+                let key = unsafe { input.Anonymous.ki };
+                assert_eq!(key.wVk.0, 0);
+                assert_eq!(key.dwFlags, flags);
+            }
+        }
+        Ok(())
+    }
+    reset(None, None);
+    assert_eq!(
+        CANCEL.with(|cancel| run_chat_with("/가𐀀", 0, cancel, || true, |_| false, check_unicode)),
+        (ChatRun::Sent, SendRun::Done)
+    );
+    CAPTURE.with_borrow(|state| {
+        assert_eq!(state.batches, [1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 1, 1]);
+        assert_eq!(
+            &state.scans[6..14],
+            &[0x2f, 0x2f, 0xac00, 0xac00, 0xd800, 0xd800, 0xdc00, 0xdc00]
+        );
+    });
+}
+
+#[test]
+fn chat_types_legacy_tabs_as_spaces_without_sending_control_keys() {
+    reset(None, None);
+    assert_eq!(
+        CANCEL.with(|cancel| run_chat_with(
+            "/a\t\t가\u{1b}\u{7f}",
+            0,
+            cancel,
+            || true,
+            |_| false,
+            capture
+        )),
+        (ChatRun::Sent, SendRun::Done)
+    );
+    CAPTURE.with_borrow(|state| {
+        let expected: Vec<_> = "/a  가��"
+            .encode_utf16()
+            .flat_map(|unit| [unit; 2])
+            .collect();
+        assert_eq!(&state.scans[6..state.scans.len() - 2], expected);
+    });
+}
+
+#[test]
+fn chat_rejects_empty_or_multiline_text_before_opening() {
+    for text in [
+        "",
+        " ",
+        "a\0",
+        "a\n",
+        "a\r",
+        "a\u{85}",
+        "a\u{2028}",
+        "a\u{2029}",
+    ] {
+        reset(None, None);
+        assert_eq!(
+            CANCEL.with(|cancel| run_chat_with(text, 0, cancel, || true, |_| false, capture)),
+            (ChatRun::Untouched, SendRun::Stopped)
+        );
+        CAPTURE.with_borrow(|state| assert!(state.keys.is_empty()));
+    }
+}
+
+#[test]
+fn partial_unicode_tap_only_retries_the_release_and_never_submits() {
+    for (blocked, result) in [(false, SendRun::Stopped), (true, SendRun::Blocked)] {
+        reset(None, None);
+        CAPTURE.with_borrow_mut(|state| state.partial_tap_blocked = Some(blocked));
+        assert_eq!(
+            CANCEL.with(|cancel| run_chat_with("가나", 0, cancel, || true, |_| false, capture)),
+            (ChatRun::Stranded, result)
+        );
+        CAPTURE.with_borrow(|state| {
+            assert_eq!(&state.batches[6..], &[2, 1]);
+            assert_eq!(&state.scans[6..], &[0xac00; 3]);
+            assert_eq!(
+                &state.keys[6..],
+                &[(0, false, false), (0, true, false), (0, true, false)]
+            );
+        });
+    }
+}
+
+#[test]
+fn chat_rechecks_target_modifiers_and_cancellation_between_characters() {
+    for interrupt in ["focus", "modifier", "cancel"] {
+        let typed_first = || CAPTURE.with_borrow(|s| s.keys.len() == 8);
+        reset((interrupt == "cancel").then_some(8), None);
+        let target = || interrupt != "focus" || !typed_first();
+        let held = |key| interrupt == "modifier" && key == VK_LCONTROL && typed_first();
+        assert_eq!(
+            CANCEL.with(|cancel| run_chat_with("가나", 0, cancel, target, held, capture)),
+            (ChatRun::Stranded, SendRun::Stopped)
+        );
+        assert!(CANCEL.with(|cancel| cancel.load(Ordering::Relaxed)));
+        CAPTURE.with_borrow(|state| assert_eq!(&state.scans[6..], &[0xac00; 2]));
+    }
 }
 
 #[test]
 fn chat_run_reports_how_far_it_got() {
-    let steps = chat_steps(0);
     for (cancel_after, fail_at, expected) in [
         (None, Some(1), ChatRun::Untouched),
-        (Some(1), None, ChatRun::Stranded { v_down_sent: false }),
-        (None, Some(2), ChatRun::Stranded { v_down_sent: false }),
-        (Some(4), None, ChatRun::Stranded { v_down_sent: false }),
-        (None, Some(9), ChatRun::Stranded { v_down_sent: true }),
+        (Some(1), None, ChatRun::Stranded),
+        (None, Some(2), ChatRun::Stranded),
+        (Some(4), None, ChatRun::Stranded),
+        (None, Some(6), ChatRun::Stranded),
+        (None, Some(8), ChatRun::Stranded),
+        (Some(8), None, ChatRun::Stranded),
+        (None, Some(9), ChatRun::Stranded),
         (Some(9), None, ChatRun::Sent),
         (None, Some(10), ChatRun::Sent),
         (None, None, ChatRun::Sent),
@@ -964,7 +1086,7 @@ fn chat_run_reports_how_far_it_got() {
         reset(cancel_after, fail_at);
         assert_eq!(
             CANCEL
-                .with(|cancel| run_chat_with(&steps, cancel, || true, |_| false, capture))
+                .with(|cancel| run_chat_with("가", 0, cancel, || true, |_| false, capture))
                 .0,
             expected,
             "{cancel_after:?} {fail_at:?}"
@@ -973,11 +1095,11 @@ fn chat_run_reports_how_far_it_got() {
 }
 
 #[test]
-fn cancelling_chat_after_opening_enter_leaves_v_unsent() {
+fn cancelling_chat_after_opening_enter_leaves_text_unsent() {
     reset(Some(2), None);
     assert_eq!(
-        CANCEL.with(|cancel| run_chat_with(&chat_steps(0), cancel, || true, |_| false, capture)),
-        (ChatRun::Stranded { v_down_sent: false }, SendRun::Stopped)
+        CANCEL.with(|cancel| run_chat_with("가", 0, cancel, || true, |_| false, capture)),
+        (ChatRun::Stranded, SendRun::Stopped)
     );
     CAPTURE.with_borrow(|state| {
         assert_eq!(state.keys, [(0x0D, false, false), (0x0D, true, false)]);
@@ -1033,17 +1155,13 @@ fn chat_stops_when_alt_is_pressed_after_opening_enter() {
         let held = |key| {
             CAPTURE.with_borrow(|s| {
                 // 정상 경로에서도 Ctrl을 누른 뒤 뗄 때까지는 눌림으로 관측된다.
-                (key == VK_LCONTROL && (3..8).contains(&s.keys.len()))
+                (key == VK_LCONTROL && (3..6).contains(&s.keys.len()))
                     || (key == VK_LMENU && alt_pressed && s.keys.starts_with(&opening))
             })
         };
-        let run =
-            CANCEL.with(|cancel| run_chat_with(&chat_steps(0), cancel, || true, held, capture));
+        let run = CANCEL.with(|cancel| run_chat_with("가", 0, cancel, || true, held, capture));
         if alt_pressed {
-            assert_eq!(
-                run,
-                (ChatRun::Stranded { v_down_sent: false }, SendRun::Stopped)
-            );
+            assert_eq!(run, (ChatRun::Stranded, SendRun::Stopped));
             CAPTURE.with_borrow(|s| assert_eq!(s.keys, opening));
         } else {
             assert_eq!(run, (ChatRun::Sent, SendRun::Done));
@@ -1056,13 +1174,14 @@ fn chat_checks_alt_before_both_enters_and_during_ctrl() {
     let ctrl_up = [(VK_CONTROL.0, true, false)];
     for (after, progress, cleanup) in [
         (0, ChatRun::Untouched, &[][..]),
-        (5, ChatRun::Stranded { v_down_sent: false }, &ctrl_up[..]), // Ctrl+A
-        (8, ChatRun::Stranded { v_down_sent: true }, &[][..]),       // Ctrl+V, Ctrl 해제
+        (3, ChatRun::Stranded, &ctrl_up[..]),
+        (6, ChatRun::Stranded, &[][..]),
+        (8, ChatRun::Stranded, &[][..]),
     ] {
         reset(None, None);
         let held = |key| key == VK_RMENU && CAPTURE.with_borrow(|s| s.keys.len() >= after);
         assert_eq!(
-            CANCEL.with(|cancel| run_chat_with(&chat_steps(0), cancel, || true, held, capture)),
+            CANCEL.with(|cancel| run_chat_with("가", 0, cancel, || true, held, capture)),
             (progress, SendRun::Stopped)
         );
         CAPTURE.with_borrow(|s| assert_eq!(&s.keys[after..], cleanup));
@@ -1144,13 +1263,13 @@ fn cancelling_after_v_down_keeps_delivery_and_releases_in_reverse() {
 #[test]
 fn blocked_final_enter_down_strands_chat_and_recovered_up_completes_it() {
     for (fail_at, progress, result) in [
-        (9, ChatRun::Stranded { v_down_sent: true }, SendRun::Blocked),
+        (9, ChatRun::Stranded, SendRun::Blocked),
         (10, ChatRun::Sent, SendRun::Done),
     ] {
         reset(None, Some(fail_at));
         assert_eq!(
             CANCEL.with(|cancel| {
-                run_chat_with(&chat_steps(0), cancel, || true, |_| false, capture_blocked)
+                run_chat_with("가", 0, cancel, || true, |_| false, capture_blocked)
             }),
             (progress, result)
         );
@@ -1217,22 +1336,10 @@ fn cleanup_retries_failed_keys_in_reverse_order_and_stops_after_two_retries() {
 
 #[test]
 fn blocked_chat_releases_held_keys_in_reverse_and_preserves_progress() {
-    use Step::{Down, Up};
     reset(None, Some(5));
-    let steps = [
-        Down(0x0D),
-        Up(0x0D),
-        Down(0x11),
-        Down(0x41),
-        Down(0x56),
-        Down(0x0D),
-    ];
     let run =
-        CANCEL.with(|cancel| run_chat_with(&steps, cancel, || true, |_| false, capture_blocked));
-    assert_eq!(
-        run,
-        (ChatRun::Stranded { v_down_sent: false }, SendRun::Blocked)
-    );
+        CANCEL.with(|cancel| run_chat_with("가", 0, cancel, || true, |_| false, capture_blocked));
+    assert_eq!(run, (ChatRun::Stranded, SendRun::Blocked));
     CAPTURE.with_borrow(|state| {
         assert_eq!(
             &state.keys[5..],
@@ -1245,7 +1352,7 @@ fn blocked_chat_releases_held_keys_in_reverse_and_preserves_progress() {
 fn chat_run_with_lost_target_before_first_enter_is_untouched() {
     reset(None, None);
     assert_eq!(
-        CANCEL.with(|cancel| run_chat_with(&chat_steps(0), cancel, || false, |_| false, capture)),
+        CANCEL.with(|cancel| run_chat_with("가", 0, cancel, || false, |_| false, capture)),
         (ChatRun::Untouched, SendRun::Stopped)
     );
     CAPTURE.with_borrow(|state| assert!(state.keys.is_empty()));

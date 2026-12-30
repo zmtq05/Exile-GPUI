@@ -137,7 +137,7 @@ pub enum ChatRun {
     /// 첫 Enter를 보내지 않았다. 채팅 입력란은 그대로다.
     Untouched,
     /// 첫 Enter는 보냈지만 마지막 Enter는 보내지 못했다.
-    Stranded { v_down_sent: bool },
+    Stranded,
     /// 마지막 Enter 누름까지 보냈다.
     Sent,
 }

@@ -62,8 +62,30 @@ groups = [
     assert!(is_travel_menu(&travel.menu_commands(Game::Poe2)));
     assert!(command_available("/exit", Game::Poe2));
     assert!(!command_available("/heist", Game::Poe2));
+    assert!(!command_available("\t/heist\t", Game::Poe2));
     assert!(command_available("/guild", Game::Poe2));
     assert!(command_available("/hideout", Game::Poe2));
+}
+
+#[test]
+fn legacy_travel_tabs_keep_the_first_f5_group_and_icon_keys() {
+    let settings = Settings::parse(
+        Path::new("settings.toml"),
+        r#"[chat_macros]
+groups = [
+  { name = "첫 이동", commands = ["\t/hideout", "/guild\t", "\t/heist\t"] },
+  { name = "다음 이동", commands = ["/hideout"] },
+]"#,
+    )
+    .unwrap();
+    let macros = &settings.chat_macros;
+    let group = &macros.groups[0];
+    assert_eq!(macros.default_key(0), default_fast_travel_group().key);
+    assert_eq!(macros.default_key(1), None);
+    assert_eq!(group.short_command(Game::Poe1), Some("/hideout"));
+    assert_eq!(group.menu_commands(Game::Poe1), ["/guild", "/heist"]);
+    assert_eq!(group.menu_commands(Game::Poe2), ["/guild"]);
+    assert_eq!(group.commands, ["\t/hideout", "/guild\t", "\t/heist\t"]);
 }
 
 #[test]
@@ -94,6 +116,22 @@ groups = [
     };
     assert_eq!(poe1_only_first.short_command(Game::Poe2), None);
     assert_eq!(poe1_only_first.menu_commands(Game::Poe2), ["/guild"]);
+}
+
+#[test]
+fn command_validation_rejects_controls_before_saving() {
+    use exile_core::chat_macros::normalize_command;
+
+    for command in [
+        "\t/hideout",
+        "/dnd\t거래 중",
+        "/dnd\u{1b}",
+        "/dnd\u{7f}",
+        "/dnd\u{80}",
+    ] {
+        assert!(normalize_command(command).is_err(), "{command:?}");
+    }
+    assert_eq!(normalize_command("  /dnd 거래 중  "), Ok("/dnd 거래 중"));
 }
 
 #[test]

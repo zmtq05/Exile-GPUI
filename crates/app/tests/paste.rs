@@ -29,7 +29,7 @@ use exile_core::{
     state::safety::SafetyCounts,
 };
 use exile_platform::clipboard::{ClipboardError, Restore};
-use exile_platform::send::{ChatRun, SendRun, Step, chat_steps, copy_steps, paste_steps};
+use exile_platform::send::{ChatRun, SendRun, Step, copy_steps, paste_steps};
 use gpui::scheduler::{TestRuntime, TestSchedulerConfig};
 
 #[derive(Debug, PartialEq)]
@@ -39,7 +39,7 @@ enum Call {
     Foreground(u32),
     Set(String),
     Send(Vec<Step>, u32),
-    Chat(Vec<Step>, u32),
+    Chat(String, u32, u32),
     Sleep(u32),
     Restore(String),
     Copy(Vec<Step>, u32),
@@ -239,12 +239,12 @@ impl PasteBackend for Fake {
     }
     fn send_chat(
         &mut self,
-        steps: &[Step],
+        text: &str,
+        delay: u32,
         cancel: &AtomicBool,
         pid: u32,
-        _: u32,
     ) -> (ChatRun, SendRun) {
-        self.record(Call::Chat(steps.to_vec(), pid));
+        self.record(Call::Chat(text.into(), delay, pid));
         if let Some((entered, release)) = self.blocked.take() {
             entered.send(()).unwrap();
             release.recv_timeout(Duration::from_secs(10)).unwrap();
@@ -720,10 +720,10 @@ fn request_runs_in_design_order() {
 }
 
 #[test]
-fn queued_chat_keeps_the_first_command_during_settling() {
+fn queued_input_runs_only_after_chat_is_submitted() {
     for run in [
         (ChatRun::Sent, SendRun::Done),
-        (ChatRun::Stranded { v_down_sent: true }, SendRun::Stopped),
+        (ChatRun::Stranded, SendRun::Stopped),
     ] {
         let mut fake = Fake::new();
         fake.chat_run = run;
@@ -731,68 +731,80 @@ fn queued_chat_keeps_the_first_command_during_settling() {
         let (entered, waiting) = mpsc::channel();
         let (release, gate) = mpsc::channel();
         fake.blocked = Some((entered, gate));
-        let (settling, reading) = mpsc::channel();
-        let (resume, consumed) = mpsc::channel();
-        fake.sleep_blocked = Some((settling, consumed));
         let (worker, rx) = start(fake);
         worker.submit_chat("/hideout".into());
         waiting.recv_timeout(Duration::from_secs(10)).unwrap();
         worker.submit_chat("/dnd".into());
-        // 채팅 대기가 빠져도 마지막 검색의 대기에서 확인할 수 있다.
         worker.submit(request(1, "chaos"));
         release.send(()).unwrap();
-        reading.recv_timeout(Duration::from_secs(10)).unwrap();
-        let second = Call::Set("/dnd".into());
-        let held_first = {
-            let calls = calls.lock().unwrap();
-            calls.last() == Some(&Call::Sleep(120)) && !calls.contains(&second)
-        };
-        resume.send(()).unwrap();
-        assert!(held_first);
-        let stranded = matches!(run.0, ChatRun::Stranded { .. });
-        if stranded {
+        let mut expected_calls = expected_chat("/hideout");
+        if run.0 == ChatRun::Stranded {
             assert!(matches!(receive(&rx), PasteOutcome::ChatFailed { .. }));
             assert_eq!(receive(&rx), PasteOutcome::Cancelled { id: 1 });
         } else {
             assert!(matches!(receive(&rx), PasteOutcome::Done { id: 1, .. }));
+            expected_calls.extend(expected_chat("/dnd"));
+            expected_calls.extend(expected("chaos"));
         }
         worker.stop();
-        assert_eq!(calls.lock().unwrap().contains(&second), !stranded);
+        assert_eq!(*calls.lock().unwrap(), expected_calls);
         assert_eq!(rx.try_recv(), Err(async_channel::TryRecvError::Closed));
     }
 }
 
-#[test]
-fn chat_command_waits_after_opening_and_is_not_restored() {
-    let mut fake = Fake::new();
-    let (entered, waiting) = mpsc::channel();
-    let (release, gate) = mpsc::channel();
-    fake.blocked = Some((entered, gate));
-    let calls = fake.calls.clone();
-    let (worker, rx) = start(fake);
-    worker.submit_chat("/exit".into());
-    waiting.recv_timeout(Duration::from_secs(10)).unwrap();
-    release.send(()).unwrap();
-    worker.stop();
-    assert_eq!(
-        *calls.lock().unwrap(),
-        vec![
-            Call::Wait(500),
-            Call::Save,
-            Call::Foreground(GAME),
-            Call::Set("/exit".into()),
-            Call::Chat(chat_steps(100).to_vec(), GAME),
-            Call::Foreground(GAME),
-            Call::Sleep(120),
-        ]
-    );
-    assert!(rx.try_recv().is_err());
+fn expected_chat(text: &str) -> Vec<Call> {
+    vec![
+        Call::Wait(500),
+        Call::Foreground(GAME),
+        Call::Chat(text.into(), 100, GAME),
+        Call::Foreground(GAME),
+    ]
 }
 
 #[test]
-fn chat_cancelled_after_opening_restores_clipboard_and_notifies() {
+fn chat_sends_the_original_text_even_when_the_clipboard_is_busy() {
+    for text in ["/hideout", "@한글닉네임 거래 감사합니다"] {
+        let mut fake = Fake::new();
+        fake.save_error = Some(ClipboardError::Open);
+        let calls = fake.calls.clone();
+        let clipboard = fake.clipboard.clone();
+        assert_eq!(
+            counted(fake, |worker| worker.submit_chat(text.into())),
+            (0, 0, 1, 0)
+        );
+        assert_eq!(*calls.lock().unwrap(), expected_chat(text));
+        assert_eq!(*clipboard.lock().unwrap(), Some("previous"));
+    }
+}
+
+#[test]
+fn chat_requires_released_modifiers_and_a_foreground_game() {
     let mut fake = Fake::new();
-    fake.chat_run = (ChatRun::Stranded { v_down_sent: false }, SendRun::Stopped);
+    fake.modifiers = false;
+    let calls = fake.calls.clone();
+    let (worker, rx) = start(fake);
+    worker.submit_chat("/hideout".into());
+    assert!(matches!(receive(&rx), PasteOutcome::ChatFailed { .. }));
+    worker.stop();
+    assert_eq!(*calls.lock().unwrap(), [Call::Wait(500)]);
+
+    let fake = Fake::new();
+    fake.game_foreground.store(false, Ordering::SeqCst);
+    let calls = fake.calls.clone();
+    assert_eq!(
+        counted(fake, |worker| worker.submit_chat("/hideout".into())),
+        (0, 0, 0, 0)
+    );
+    assert_eq!(
+        *calls.lock().unwrap(),
+        [Call::Wait(500), Call::Foreground(GAME)]
+    );
+}
+
+#[test]
+fn chat_cancelled_after_opening_warns_without_touching_the_clipboard() {
+    let mut fake = Fake::new();
+    fake.chat_run = (ChatRun::Stranded, SendRun::Stopped);
     let calls = fake.calls.clone();
     let clipboard = fake.clipboard.clone();
     let (entered_tx, entered_rx) = mpsc::channel();
@@ -801,7 +813,7 @@ fn chat_cancelled_after_opening_restores_clipboard_and_notifies() {
     let (worker, rx) = start(fake);
     worker.submit_chat("/exit".into());
     entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
-    assert_eq!(*clipboard.lock().unwrap(), Some("published text"));
+    assert_eq!(*clipboard.lock().unwrap(), Some("previous"));
     worker.set_foreground(false);
     release_tx.send(()).unwrap();
     assert!(matches!(
@@ -810,15 +822,12 @@ fn chat_cancelled_after_opening_restores_clipboard_and_notifies() {
             if error == "채팅 명령 전송이 중단됐습니다. 채팅 입력란을 확인하세요"
     ));
     worker.stop();
-    assert_eq!(
-        calls.lock().unwrap().last(),
-        Some(&Call::Restore("/exit".into()))
-    );
+    assert_eq!(*calls.lock().unwrap(), expected_chat("/exit"));
     assert_eq!(*clipboard.lock().unwrap(), Some("previous"));
 }
 
 #[test]
-fn chat_without_any_key_restores_clipboard() {
+fn chat_without_any_key_reports_failure() {
     let mut fake = Fake::new();
     fake.chat_run = (ChatRun::Untouched, SendRun::Stopped);
     let calls = fake.calls.clone();
@@ -826,20 +835,12 @@ fn chat_without_any_key_restores_clipboard() {
     worker.submit_chat("/exit".into());
     assert!(matches!(receive(&rx), PasteOutcome::ChatFailed { .. }));
     worker.stop();
-    assert_eq!(
-        calls.lock().unwrap().last(),
-        Some(&Call::Restore("/exit".into()))
-    );
+    assert_eq!(*calls.lock().unwrap(), expected_chat("/exit"));
 }
 
 #[test]
-fn blocked_chat_notices_and_restoration_follow_progress() {
-    for run in [
-        ChatRun::Untouched,
-        ChatRun::Stranded { v_down_sent: false },
-        ChatRun::Stranded { v_down_sent: true },
-        ChatRun::Sent,
-    ] {
+fn blocked_chat_notices_follow_progress() {
+    for run in [ChatRun::Untouched, ChatRun::Stranded, ChatRun::Sent] {
         let mut fake = Fake::new();
         fake.chat_run = (run, SendRun::Blocked);
         let calls = fake.calls.clone();
@@ -860,7 +861,7 @@ fn blocked_chat_notices_and_restoration_follow_progress() {
                     notice: elevation()
                 }
             ),
-            ChatRun::Stranded { .. } => assert_eq!(
+            ChatRun::Stranded => assert_eq!(
                 receive(&rx),
                 PasteOutcome::ChatFailed {
                     error: "채팅 명령 전송이 중단됐습니다. 채팅 입력란을 확인하세요".into(),
@@ -874,17 +875,7 @@ fn blocked_chat_notices_and_restoration_follow_progress() {
         }
         worker.stop();
         assert!(rx.try_recv().is_err(), "{run:?}");
-        assert_eq!(
-            calls
-                .lock()
-                .unwrap()
-                .contains(&Call::Restore("/exit".into())),
-            matches!(
-                run,
-                ChatRun::Untouched | ChatRun::Stranded { v_down_sent: false }
-            ),
-            "{run:?}"
-        );
+        assert_eq!(*calls.lock().unwrap(), expected_chat("/exit"), "{run:?}");
     }
 }
 
@@ -910,12 +901,7 @@ fn late_cancellation_preserves_sent_chat_and_warns_only_if_input_stopped() {
             );
         }
         assert_eq!(rx.try_recv(), Err(async_channel::TryRecvError::Closed));
-        let calls = calls.lock().unwrap();
-        assert!(calls.ends_with(&[
-            Call::Chat(chat_steps(100).to_vec(), GAME),
-            Call::Foreground(GAME),
-            Call::Sleep(120),
-        ]));
+        assert_eq!(*calls.lock().unwrap(), expected_chat("/exit"));
     }
 }
 
@@ -2130,7 +2116,7 @@ fn a_block_from_a_game_that_is_gone_does_not_warn_about_elevation() {
             (true, ChatRun::Untouched, None),
             (
                 true,
-                ChatRun::Stranded { v_down_sent: false },
+                ChatRun::Stranded,
                 Some(PasteOutcome::ChatFailed {
                     error: "채팅 명령 전송이 중단됐습니다. 채팅 입력란을 확인하세요".into(),
                     elevation: None,
@@ -2302,7 +2288,12 @@ fn counted(fake: Fake, submit: impl FnOnce(&PasteWorker)) -> (u64, u64, u64, u64
     let (worker, _rx) = start(fake);
     submit(&worker);
     // 종료가 요청을 취소하지 않게 끝난 뒤에 멈춘다.
+    let start = std::time::Instant::now();
     while worker.has_pending() {
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "요청이 끝나지 않음"
+        );
         std::thread::yield_now();
     }
     let SafetyCounts {
@@ -2344,10 +2335,6 @@ fn only_a_clipboard_that_did_not_come_back_counts_as_not_restored() {
         fake.set_restored = Some(true);
     });
     assert_eq!(rolled_back, (1, 0, 0, 0));
-    assert_eq!(
-        counted(Fake::new(), |worker| worker.submit_chat("/hideout".into())),
-        (0, 0, 1, 0)
-    );
 }
 
 #[test]
@@ -2591,19 +2578,6 @@ fn uncancelled_publish_loss_only_reports_paste_failure() {
     }
 }
 
-#[test]
-fn uncancelled_publish_loss_only_reports_chat_failure() {
-    for published in [false, true] {
-        assert_eq!(
-            uncancelled_publish_loss(published, |w| w.submit_chat("/exit".into())),
-            [PasteOutcome::ChatFailed {
-                error: "set failed".into(),
-                elevation: None
-            }]
-        );
-    }
-}
-
 fn cancel_during_publish(
     published: bool,
     restored: Option<bool>,
@@ -2641,20 +2615,6 @@ fn cancelled_paste_keeps_publish_loss_warning() {
 }
 
 #[test]
-fn cancelled_chat_keeps_publish_loss_warning() {
-    let chat = |w: &PasteWorker| w.submit_chat("/exit".into());
-    for published in [false, true] {
-        assert_eq!(
-            cancel_during_publish(published, Some(false), chat),
-            [post_send_warning("클립보드 내용을 복원하지 못했습니다")]
-        );
-    }
-    for restored in [None, Some(true)] {
-        assert!(cancel_during_publish(false, restored, chat).is_empty());
-    }
-}
-
-#[test]
 fn cancelled_paste_warns_once_when_clipboard_restore_fails() {
     for submit in [PasteWorker::submit, PasteWorker::submit_purchase] {
         let mut fake = Fake::new();
@@ -2679,28 +2639,19 @@ fn cancelled_paste_warns_once_when_clipboard_restore_fails() {
 }
 
 #[test]
-fn cancelled_chat_keeps_restore_warning_even_after_opening_chat() {
-    for (run, sent) in [
-        (ChatRun::Untouched, SendRun::Stopped),
-        (ChatRun::Untouched, SendRun::Blocked),
-        (ChatRun::Stranded { v_down_sent: false }, SendRun::Stopped),
-    ] {
+fn cancelled_chat_before_opening_only_warns_if_input_was_blocked() {
+    for sent in [SendRun::Stopped, SendRun::Blocked] {
         let mut fake = Fake::new();
-        fake.chat_run = (run, sent);
-        fake.restored = Err(ClipboardError::Write);
+        fake.chat_run = (ChatRun::Untouched, sent);
+        let calls = fake.calls.clone();
         let rx = cancel_at_send(fake, |worker| worker.submit_chat("/exit".into()));
-        if matches!(run, ChatRun::Stranded { .. }) {
-            assert!(matches!(rx.try_recv(), Ok(PasteOutcome::ChatFailed { .. })));
-        } else if sent == SendRun::Blocked {
+        if sent == SendRun::Blocked {
             assert!(matches!(
                 rx.try_recv(),
                 Ok(PasteOutcome::InputBlocked { id: None, .. })
             ));
         }
-        assert_eq!(
-            rx.try_recv().unwrap(),
-            post_send_warning("클립보드 내용을 복원하지 못했습니다")
-        );
+        assert_eq!(*calls.lock().unwrap(), expected_chat("/exit"));
         assert_eq!(rx.try_recv(), Err(async_channel::TryRecvError::Closed));
     }
 }
@@ -2718,7 +2669,7 @@ fn guide_view_change_preserves_in_flight_chat() {
     worker.copy(1, 100);
     worker.submit(request(2, "search"));
     worker.submit_purchase(request(3, "purchase"));
-    worker.write("keep".into(), "write", 6);
+    worker.write("keep".into(), "write", 5);
     worker.cancel_view_requests();
     release.send(()).unwrap();
     assert_eq!(receive(&rx), PasteOutcome::CopyCancelled { id: 1 });

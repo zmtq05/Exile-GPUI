@@ -12,11 +12,11 @@ CONSTANTS
 
 [[mutation]]
 rule = "invariant ChatProgressSafe"
-before = 'IF keyDowns = 1 THEN "chatSettle" ELSE "restoring"'
-after = 'IF chat.enters = 2 THEN "chatSettle" ELSE "restoring"'
+before = '!.typed = IF unit THEN Append(@, ChatKeys[i]) ELSE @'
+after = '!.typed = IF unit THEN Append(@, ChatKeys[8]) ELSE @'
 
 [[mutation]]
-rule = "action ChatRestoreOrder"
+rule = "action ChatInputOrder"
 before = '!.cancelled = ChatQueue \ {"write"}'
 after = '!.cancelled = ChatQueue'
 
@@ -32,13 +32,18 @@ after = '!.elevation = blocked /\ kind'
 
 [[mutation]]
 rule = "invariant ChatProgressSafe"
-before = 'chat.retries < 3'
-after = 'chat.retries < 2'
+before = '''phase' = AfterChat'''
+after = '''phase' = IF chat.stop \in ChatPartial THEN "sending" ELSE AfterChat'''
 
 [[mutation]]
-rule = "invariant NeverClobberExternalClipboard"
-before = 'IF PasteRestoreGuard THEN {"busy"'
-after = 'IF TRUE THEN {"busy"'
+rule = "action ChatInputOrder"
+before = 'UNCHANGED <<fg, cancel, outcome, chat, sendVars, clipVars, txVars>>'
+after = '''UNCHANGED <<fg, cancel, outcome, chat, sendVars, txVars, clip, clipId, clipKind, ourSeq, ourWrite, extLeft, pobLeft, clobbered, extFresh>> /\ seq' = seq + 1'''
+
+[[mutation]]
+rule = "invariant ChatProgressSafe"
+before = '((down \/ unit) /\ ~fg)'
+after = '((down \/ unit) /\ (~fg \/ seq # 1))'
 
 [[mutation]]
 rule = "temporal ChatReturns"
@@ -46,9 +51,9 @@ before = '\/ ChatAbort \/ ChatReenter'
 after = '\/ (phase = "chatAbort" /\ UNCHANGED vars) \/ ChatReenter'
 
 [[mutation]]
-rule = "action ChatRestoreOrder"
-before = 'IF cancel \/ (down /\ ~StillOk) THEN {"cancel"}'
-after = 'IF cancel THEN {"cancel"}'
+rule = "action ChatInputOrder"
+before = 'IF cancel \/ ((down \/ unit) /\ ~fg) THEN {"cancel"}'
+after = 'IF cancel /\ ~unit THEN {"cancel"}'
 
 [[mutation]]
 rule = "action ChatCancellation"
@@ -67,6 +72,6 @@ after = '''
 [boundaries]
 view_keeps_chat = 'scen = "chat" /\ phase = "sending" /\ chat.viewChanged /\ chat.step = 7 /\ ~cancel /\ chat.cancelled = {"search"}'
 blocked_stranded = 'scen = "chat" /\ phase = "done" /\ outcome.kind = "Stranded" /\ ~chat.sameGame /\ sendRun = "Blocked"'
-partial_restore = 'scen = "chat" /\ phase = "done" /\ chat.restore = "partial" /\ chat.retries = 3'
+partial_unicode = 'scen = "chat" /\ phase = "done" /\ chat.stop = "partial" /\ chat.typed = <<"slash", "high">> /\ outcome.kind = "Stranded" /\ held = {}'
 late_submission = 'scen = "chat" /\ phase = "done" /\ chat.late = "active" /\ fg /\ chat.lostFocus'
-final_release = 'scen = "chat" /\ phase = "done" /\ chat.step = 11 /\ chat.stop = "blocked" /\ outcome.kind = "Sent"'
+final_release = 'scen = "chat" /\ phase = "done" /\ chat.step = 12 /\ chat.stop = "blocked" /\ clip = "ext" /\ outcome.kind = "Sent"'

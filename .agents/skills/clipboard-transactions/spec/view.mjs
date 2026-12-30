@@ -14,11 +14,9 @@ const tiChanged = (v) => v.tiRev !== v.tiRevAtStart || !v.tiFocus || v.tiNotify.
 export const state = (v) => {
   if (v.scen === "chat") {
     return {
-      idle: "채팅 명령 게시 전",
-      sending: "채팅 키 송신 중",
+      idle: "채팅 명령 입력 전",
+      sending: v.chat.step >= 8 && v.chat.step <= 10 ? "UTF-16 코드 단위 입력" : "채팅 키 송신 중",
       releasing: "중단 후 키 해제",
-      restoring: "V 전달 전 조건부 복원",
-      chatSettle: "게임의 채팅 입력 대기",
       chatAbort: "열린 채팅 입력란에 다음 명령 전송 차단",
       chatReport: "송신 단계와 게임 연결 확인",
       done: v.outcome.kind === "Stranded" ? "채팅 입력란 확인 필요" : "채팅 작업 종료",
@@ -74,7 +72,6 @@ export const group = (v) => {
     case "closing":
     case "polling":
     case "reading": return "clipboard";
-    case "chatSettle":
     case "pressing":
     case "sending":
     case "releasing": return "keys";
@@ -86,15 +83,13 @@ export const group = (v) => {
 
 export const step = (action, from, to) => {
   switch (action) {
-    case "ChatBegin": return "채팅 명령을 게시하고 번호 확인";
+    case "ChatBegin": return "채팅 명령 직접 입력 시작";
     case "ChatFocusLost": return "게임 전경 이탈로 게임 작업 취소";
     case "ChatViewChanged": return "화면이 바뀌어 대기 중인 검색만 취소";
     case "ChatFocusBack": return "전경 복귀 후 기존 취소 유지";
     case "ChatExternal": return "다른 프로그램이 클립보드 변경";
     case "ChatStep": return "채팅 키 한 단계 송신 또는 중단";
-    case "ChatRelease": return "남은 합성 키 해제";
-    case "ChatSettle": return "V를 전달한 후 기다림";
-    case "ChatRestore": return "조건부 복원 및 잠금 재시도";
+    case "ChatRelease": return from.chat.stop.startsWith("partial") ? "유니코드 키 해제만 재시도" : "남은 합성 키 해제";
     case "ChatAbort": return "이미 대기 중인 게임 요청 취소";
     case "ChatReenter": return "취소 후 새 명령 접수";
     case "ChatReport": return "채팅 입력 단계에 따라 경고 처리";

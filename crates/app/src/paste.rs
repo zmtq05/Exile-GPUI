@@ -151,13 +151,13 @@ pub trait PasteBackend: Send + 'static {
         seq: u32,
         current: &dyn Fn() -> bool,
     ) -> (bool, SendRun);
-    /// 채팅 명령용 `send`. Enter와 V 누름의 송신 단계 및 전체 송신 결과를 알린다.
+    /// 채팅 명령을 직접 입력하고 채팅창 열기와 제출 여부를 알린다.
     fn send_chat(
         &mut self,
-        steps: &[Step],
+        text: &str,
+        delay: u32,
         cancel: &AtomicBool,
         pid: u32,
-        seq: u32,
     ) -> (ChatRun, SendRun);
     fn sleep_ms(&mut self, ms: u32);
     fn now(&self) -> Instant {
@@ -258,15 +258,13 @@ impl PasteBackend for Win32Backend {
 
     fn send_chat(
         &mut self,
-        steps: &[Step],
+        text: &str,
+        delay: u32,
         cancel: &AtomicBool,
         pid: u32,
-        seq: u32,
     ) -> (ChatRun, SendRun) {
         let _timer = clipboard::FineTimer::begin();
-        send::run_chat(steps, cancel, || {
-            owns_foreground(pid) && clipboard::sequence() == seq
-        })
+        send::run_chat(text, delay, cancel, || owns_foreground(pid))
     }
 
     fn sleep_ms(&mut self, ms: u32) {
@@ -825,10 +823,7 @@ fn process(
                 PasteKind::Chat => match failure {
                     PasteFailure::Cancelled => {
                         log::info!("{operation} outcome=Cancelled");
-                        let Some(notice) = run.warning.take() else {
-                            return;
-                        };
-                        PasteOutcome::PostSendWarning { notice }
+                        return;
                     }
                     PasteFailure::ModifiersHeld => PasteOutcome::ChatFailed {
                         error: "수정키가 눌려 있어 전송하지 않았습니다".into(),
@@ -899,13 +894,10 @@ fn outcome_kind(outcome: &PasteOutcome) -> &'static str {
     }
 }
 
-fn publish<B: PasteBackend>(
-    backend: &mut B,
-    text: &str,
-    target: Option<u32>,
+fn wait_for_modifiers(
+    backend: &mut impl PasteBackend,
     cancel: &AtomicBool,
-    run: &mut Run<'_>,
-) -> Result<(B::Saved, u32, u32), PasteFailure> {
+) -> Result<(), PasteFailure> {
     let cancelled = || cancel.load(Ordering::SeqCst);
     if cancelled() {
         return Err(PasteFailure::Cancelled);
@@ -917,11 +909,24 @@ fn publish<B: PasteBackend>(
     if !released {
         return Err(PasteFailure::ModifiersHeld);
     }
+    Ok(())
+}
+
+fn publish<B: PasteBackend>(
+    backend: &mut B,
+    text: &str,
+    target: Option<u32>,
+    cancel: &AtomicBool,
+    run: &mut Run<'_>,
+) -> Result<(B::Saved, u32, u32), PasteFailure> {
+    wait_for_modifiers(backend, cancel)?;
     let (saved, [opened, saved_seq]) = backend
         .save_with_sequence()
         .map_err(|error| PasteFailure::Failed(error.to_string()))?;
     lock(run.shared).advance_writes(&[opened], saved_seq);
-    let Some(pid) = target.filter(|&pid| !cancelled() && backend.game_foreground(pid)) else {
+    let Some(pid) =
+        target.filter(|&pid| !cancel.load(Ordering::SeqCst) && backend.game_foreground(pid))
+    else {
         return Err(PasteFailure::Cancelled);
     };
     match backend.set_text(&saved, text, saved_seq) {
@@ -980,17 +985,13 @@ fn perform(
         );
         return Ok((restored.unwrap_or(false), warning));
     }
-    Err(send_failure(sent, restored.err(), &mut run.warning))
+    if let Err(error) = restored {
+        run.warning = Some(restore_failed(&error));
+    }
+    Err(send_failure(sent))
 }
 
-fn send_failure(
-    sent: SendRun,
-    error: Option<String>,
-    warning: &mut Option<UiNotice>,
-) -> PasteFailure {
-    if let Some(error) = error {
-        *warning = Some(restore_failed(&error));
-    }
+fn send_failure(sent: SendRun) -> PasteFailure {
     if sent == SendRun::Blocked {
         PasteFailure::InputBlocked
     } else {
@@ -1015,51 +1016,26 @@ fn perform_chat(
     cancel: &AtomicBool,
     run: &mut Run<'_>,
 ) -> Result<Option<UiNotice>, PasteFailure> {
-    let (saved, seq, pid) = publish(backend, text, target, cancel, run)?;
-    let (chat, sent) = if cancel.load(Ordering::SeqCst) {
-        (ChatRun::Untouched, SendRun::Stopped)
-    } else {
-        let sent = backend.send_chat(&send::chat_steps(delay), cancel, pid, seq);
-        count_send(backend, pid, run.counts);
-        sent
+    wait_for_modifiers(backend, cancel)?;
+    let Some(pid) = target.filter(|&pid| backend.game_foreground(pid)) else {
+        return Err(PasteFailure::Cancelled);
     };
-    // 게임이 첫 명령을 읽기 전에 다음 작업이 덮어쓰지 않도록 기다린다.
-    if matches!(
-        chat,
-        ChatRun::Sent | ChatRun::Stranded { v_down_sent: true }
-    ) {
-        backend.sleep_ms(PASTE_SETTLE_MS);
-    }
+    let (chat, sent) = backend.send_chat(text, delay, cancel, pid);
+    count_send(backend, pid, run.counts);
     match chat {
         ChatRun::Sent => Ok(post_send_warning(
             crate::copy::feature::CHAT_COMMANDS,
             sent,
             None,
         )),
-        ChatRun::Stranded { v_down_sent } => {
-            if !v_down_sent
-                && let Err(error) = retry_restore(backend, &saved, run, &[seq], |backend| {
-                    backend.restore_if_unchanged(&saved, text, seq)
-                })
-            {
-                run.warning = Some(restore_failed(&error.to_string()));
-            }
+        ChatRun::Stranded => {
             // 다음 명령의 첫 Enter가 열린 채팅 입력란을 전송하지 않도록 한다.
             lock(run.shared).cancel(|job| !matches!(job.request, Request::Write { .. }));
             Err(PasteFailure::Stranded {
                 blocked: sent == SendRun::Blocked,
             })
         }
-        ChatRun::Untouched => {
-            let restored = retry_restore(backend, &saved, run, &[seq], |backend| {
-                backend.restore_if_unchanged(&saved, text, seq)
-            });
-            Err(send_failure(
-                sent,
-                restored.err().map(|e| e.to_string()),
-                &mut run.warning,
-            ))
-        }
+        ChatRun::Untouched => Err(send_failure(sent)),
     }
 }
 
@@ -1555,7 +1531,7 @@ strings = ['only']
         ) -> (bool, SendRun) {
             (true, SendRun::Done)
         }
-        fn send_chat(&mut self, _: &[Step], _: &AtomicBool, _: u32, _: u32) -> (ChatRun, SendRun) {
+        fn send_chat(&mut self, _: &str, _: u32, _: &AtomicBool, _: u32) -> (ChatRun, SendRun) {
             if let Some((entered, release)) = self.gates.pop_front() {
                 entered.send(()).unwrap();
                 let _ = release.recv();

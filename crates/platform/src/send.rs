@@ -11,10 +11,10 @@ use windows::Win32::{
         Input::KeyboardAndMouse::{
             GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS,
             KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE,
-            MAPVK_VK_TO_VSC, MOUSE_EVENT_FLAGS, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
-            MOUSEINPUT, MapVirtualKeyW, SendInput, VIRTUAL_KEY, VK_C, VK_CONTROL, VK_DELETE,
-            VK_ESCAPE, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_RCONTROL, VK_RETURN,
-            VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT,
+            KEYEVENTF_UNICODE, MAPVK_VK_TO_VSC, MOUSE_EVENT_FLAGS, MOUSEEVENTF_RIGHTDOWN,
+            MOUSEEVENTF_RIGHTUP, MOUSEINPUT, MapVirtualKeyW, SendInput, VIRTUAL_KEY, VK_C,
+            VK_CONTROL, VK_DELETE, VK_ESCAPE, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU,
+            VK_RCONTROL, VK_RETURN, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT,
         },
         WindowsAndMessaging::WindowFromPoint,
     },
@@ -43,22 +43,27 @@ pub fn paste_steps(paste_delay_ms: u32) -> [Step; 13] {
     ]
 }
 
-/// 채팅창을 열고 `paste_delay_ms`만큼 기다린 뒤 남아 있던 입력을 바꾸고 명령을 전송한다.
-pub fn chat_steps(paste_delay_ms: u32) -> [Step; 11] {
+#[derive(Debug, PartialEq, Eq)]
+enum InputStep {
+    Key(Step),
+    Unicode(u16),
+}
+
+fn chat_inputs(text: &str, delay: u32) -> impl Iterator<Item = InputStep> {
     use Step::{Down, Up, Wait};
     [
         Down(VK_RETURN.0),
         Up(VK_RETURN.0),
-        Wait(paste_delay_ms),
+        Wait(delay),
         Down(VK_CONTROL.0),
         Down(u16::from(b'A')),
         Up(u16::from(b'A')),
-        Down(u16::from(b'V')),
-        Up(u16::from(b'V')),
         Up(VK_CONTROL.0),
-        Down(VK_RETURN.0),
-        Up(VK_RETURN.0),
     ]
+    .into_iter()
+    .map(InputStep::Key)
+    .chain(text.encode_utf16().map(InputStep::Unicode))
+    .chain([Down(VK_RETURN.0), Up(VK_RETURN.0)].map(InputStep::Key))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -404,33 +409,44 @@ pub fn run_copy(steps: &[Step], cancel: &AtomicBool, still_ok: impl FnMut() -> b
     run_copy_with(steps, cancel, still_ok, key_held, send_inputs)
 }
 
-/// Enter와 V 누름의 송신 단계 및 전체 송신 결과를 알린다.
+/// 채팅창을 열고 기존 입력을 선택한 뒤 명령을 직접 입력하고 Enter로 전송한다.
 pub fn run_chat(
-    steps: &[Step],
+    text: &str,
+    delay: u32,
     cancel: &AtomicBool,
     still_ok: impl FnMut() -> bool,
 ) -> (ChatRun, SendRun) {
-    run_chat_with(steps, cancel, still_ok, key_held, send_inputs)
+    run_chat_with(text, delay, cancel, still_ok, key_held, send_inputs)
 }
 
 fn run_chat_with(
-    steps: &[Step],
+    text: &str,
+    delay: u32,
     cancel: &AtomicBool,
     still_ok: impl FnMut() -> bool,
     is_down: impl Fn(VIRTUAL_KEY) -> bool,
     send: fn(&[INPUT]) -> Result<(), SendFailure>,
 ) -> (ChatRun, SendRun) {
-    let mut enters = 0;
-    let mut v_down_sent = false;
-    let result = run_steps(steps, cancel, still_ok, is_down, send, |vk| {
-        enters += u32::from(vk == VK_RETURN.0);
-        v_down_sent |= vk == u16::from(b'V');
-    });
-    let progress = match enters {
-        0 => ChatRun::Untouched,
-        1 => ChatRun::Stranded { v_down_sent },
-        _ => ChatRun::Sent,
+    let Ok(text) = exile_core::chat_macros::command_for_input(text) else {
+        return (ChatRun::Untouched, SendRun::Stopped);
     };
+    let mut progress = ChatRun::Untouched;
+    let result = run_inputs(
+        chat_inputs(&text, delay),
+        cancel,
+        still_ok,
+        is_down,
+        send,
+        |vk| {
+            if vk == VK_RETURN.0 {
+                progress = if progress == ChatRun::Untouched {
+                    ChatRun::Stranded
+                } else {
+                    ChatRun::Sent
+                };
+            }
+        },
+    );
     (progress, result)
 }
 
@@ -575,6 +591,24 @@ fn run_steps(
     send: fn(&[INPUT]) -> Result<(), SendFailure>,
     on_down: impl FnMut(u16),
 ) -> SendRun {
+    run_inputs(
+        steps.iter().copied().map(InputStep::Key),
+        cancel,
+        still_ok,
+        is_down,
+        send,
+        on_down,
+    )
+}
+
+fn run_inputs(
+    steps: impl Iterator<Item = InputStep>,
+    cancel: &AtomicBool,
+    still_ok: impl FnMut() -> bool,
+    is_down: impl Fn(VIRTUAL_KEY) -> bool,
+    send: fn(&[INPUT]) -> Result<(), SendFailure>,
+    on_down: impl FnMut(u16),
+) -> SendRun {
     with_modifiers(|mods| {
         let Some(_guard) = mods
             .try_send()
@@ -588,7 +622,7 @@ fn run_steps(
 }
 
 fn run_sequence(
-    steps: &[Step],
+    steps: impl Iterator<Item = InputStep>,
     cancel: &AtomicBool,
     mut still_ok: impl FnMut() -> bool,
     is_down: impl Fn(VIRTUAL_KEY) -> bool,
@@ -600,30 +634,50 @@ fn run_sequence(
         send,
     };
     let held = &mut pending.keys;
-    for (index, step) in steps.iter().enumerate() {
+    let mut steps = steps.peekable();
+    while let Some(step) = steps.next() {
         if cancel.load(Ordering::Relaxed) {
             return pending.release_held(false, false);
         }
-        let (vk, up) = match *step {
-            Step::Down(vk) => {
-                // 대기 중에도 수정키가 바뀐다. 직접 누른 기본 Ctrl(왼쪽)만 제외한다.
-                let our_ctrl = held.iter().any(|key| key.0 == VK_CONTROL.0);
-                if !still_ok()
-                    || MODIFIERS
-                        .into_iter()
-                        .any(|key| !(our_ctrl && key == VK_LCONTROL) && is_down(key))
-                    || cancel.load(Ordering::Relaxed)
+        if matches!(step, InputStep::Key(Step::Down(_)) | InputStep::Unicode(_)) {
+            let owns_left_ctrl = held.iter().any(|key| key.0 == VK_CONTROL.0);
+            if !still_ok()
+                || MODIFIERS
+                    .into_iter()
+                    .filter(|&key| key != VK_LCONTROL || !owns_left_ctrl)
+                    .any(&is_down)
+                || cancel.load(Ordering::Relaxed)
+            {
+                cancel.store(true, Ordering::Relaxed);
+                return pending.release_held(false, false);
+            }
+        }
+        let (vk, up) = match step {
+            InputStep::Unicode(unit) => {
+                let down = keyboard_input(0, unit, KEYEVENTF_UNICODE);
+                let up = keyboard_input(0, unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP);
+                let mut blocked = match send_tap_once(&[down, up], send) {
+                    TapOutcome::Complete => continue,
+                    TapOutcome::NotSent { blocked } => return pending.release_held(blocked, false),
+                    TapOutcome::ReleaseUnconfirmed { blocked } => blocked,
+                };
+                if let TapOutcome::ReleaseUnconfirmed {
+                    blocked: still_blocked,
+                } = retry_release(up, blocked, send)
                 {
-                    cancel.store(true, Ordering::Relaxed);
-                    return pending.release_held(false, false);
+                    log::warn!("채팅 입력 키를 떼지 못했습니다");
+                    blocked = still_blocked;
                 }
+                return pending.release_held(blocked, false);
+            }
+            InputStep::Key(Step::Down(vk)) => {
                 if held.try_reserve(1).is_err() {
                     return pending.release_held(false, false);
                 }
                 (vk, false)
             }
-            Step::Up(vk) => (vk, true),
-            Step::Wait(ms) => {
+            InputStep::Key(Step::Up(vk)) => (vk, true),
+            InputStep::Key(Step::Wait(ms)) => {
                 wait_unless_cancelled(ms, cancel);
                 continue;
             }
@@ -632,7 +686,7 @@ fn run_sequence(
         let pressed = (!up).then(|| HeldKey::new(vk));
         if let Err(failure) = send(&[key_input(vk, up)]) {
             let is_final_release =
-                index + 1 == steps.len() && up && held.len() == 1 && held[0].0 == vk;
+                steps.peek().is_none() && up && held.len() == 1 && held[0].0 == vk;
             return pending.release_held(failure.blocked, is_final_release);
         }
         if let Some(index) = held.iter().position(|key| key.0 == vk) {

@@ -127,15 +127,19 @@ impl IconSet {
         Some(image.relative().top((size * offset).clamp(-margin, margin)))
     }
 
-    pub fn has_travel(&self, destination: &str) -> bool {
+    fn travel_source(&self, destination: &str) -> Option<&Arc<Path>> {
+        let destination = destination.trim();
         let destination = destination.strip_prefix('/').unwrap_or(destination);
-        self.travel.contains_key(destination)
+        self.travel.get(destination)
+    }
+
+    pub fn has_travel(&self, destination: &str) -> bool {
+        self.travel_source(destination).is_some()
     }
 
     /// 빠른 이동 목적지(`kingsmarch`, `/kingsmarch` 모두 받는다)의 지도 핀 그림.
     pub fn travel(&self, destination: &str, size: Pixels) -> Option<Img> {
-        let destination = destination.strip_prefix('/').unwrap_or(destination);
-        self.travel.get(destination).map(|source| {
+        self.travel_source(destination).map(|source| {
             img(source.clone())
                 .size(size)
                 .aspect_square()
@@ -156,5 +160,25 @@ impl IconSet {
         self.guide
             .get(icon.pack_path())
             .map(|source| img(source.clone()).h(height).flex_shrink_0())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn travel_icons_accept_legacy_command_padding() {
+        let pack = tempfile::tempdir().unwrap();
+        let path = pack.path().join(fast_travel_icon_path("hideout"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, []).unwrap();
+        let icons = IconSet::load(pack.path());
+        for name in ["hideout", "/hideout", "\t/hideout\t"] {
+            assert!(icons.has_travel(name), "{name:?}");
+            assert!(icons.travel(name, px(18.)).is_some());
+        }
+        assert!(!icons.has_travel("/hide\tout"));
+        assert!(icons.travel("/guild", px(18.)).is_none());
     }
 }
