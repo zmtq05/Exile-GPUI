@@ -184,23 +184,14 @@ fn normalize_loaded_commands(commands: &mut [String]) -> Result<(), &'static str
     }
     for command in commands {
         let normalized = command_line(command)?;
-        if normalized.chars().any(char::is_control) {
-            *command = normalized
-                .chars()
-                .map(|c| match c {
-                    '\t' | '\u{b}' | '\u{c}' => ' ',
-                    c if c.is_control() => char::REPLACEMENT_CHARACTER,
-                    c => c,
-                })
-                .collect();
-        } else if normalized != command {
+        if normalized != command && !command.chars().any(char::is_control) {
             *command = normalized.to_owned();
         }
     }
     Ok(())
 }
 
-fn command_line(command: &str) -> Result<&str, &'static str> {
+pub(crate) fn command_line(command: &str) -> Result<&str, &'static str> {
     if command.contains('\0') {
         return Err("채팅 명령에는 NUL 문자를 사용할 수 없습니다");
     }
@@ -217,6 +208,22 @@ pub fn normalize_command(command: &str) -> Result<&str, &'static str> {
         return Err("채팅 명령에서 탭 등 제어 문자를 지워 주세요");
     }
     Ok(trimmed)
+}
+
+pub fn command_for_input(command: &str) -> Result<std::borrow::Cow<'_, str>, &'static str> {
+    let text = command_line(command)?;
+    if !text.chars().any(char::is_control) {
+        return Ok(text.into());
+    }
+    Ok(text
+        .chars()
+        .map(|c| match c {
+            '\t' | '\u{b}' | '\u{c}' => ' ',
+            c if c.is_control() => char::REPLACEMENT_CHARACTER,
+            c => c,
+        })
+        .collect::<String>()
+        .into())
 }
 
 const FAST_TRAVEL_SHORT: &str = "hideout";
@@ -249,7 +256,7 @@ pub fn command_available(command: &str, game: Game) -> bool {
     match game {
         Game::Poe1 => true,
         Game::Poe2 => {
-            let Some(destination) = command.strip_prefix('/') else {
+            let Some(destination) = command.trim().strip_prefix('/') else {
                 return true;
             };
             !FAST_TRAVEL_DESTINATIONS.contains(&destination)

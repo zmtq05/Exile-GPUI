@@ -62,6 +62,7 @@ groups = [
     assert!(is_travel_menu(&travel.menu_commands(Game::Poe2)));
     assert!(command_available("/exit", Game::Poe2));
     assert!(!command_available("/heist", Game::Poe2));
+    assert!(!command_available("\t/heist\t", Game::Poe2));
     assert!(command_available("/guild", Game::Poe2));
     assert!(command_available("/hideout", Game::Poe2));
 }
