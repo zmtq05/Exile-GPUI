@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "5cac1ebf5f2b537ac2dc20fa6020eadd",
+  "request_id": "76a2c446d6a5843c6d7758873ca0a75b",
   "pr_number": 445,
-  "head_sha": "37a75af3dd7c3660547bb9894883abb681cc6088",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `37a75af`\n\n이전 지적은 일부 해결됐습니다. 기본 F5 단축키와 게임 내 이동 메뉴 아이콘은 복구됐지만, 앞뒤에 탭이 붙은 기존 명령의 설정 화면 아이콘은 여전히 표시되지 않습니다. 독립 리뷰어 두 명이 재검토했으며 신규 지적은 없습니다.",
+  "head_sha": "eafa568306ae4b6ef1c83f66c7a0b0ef9380f15a",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `eafa568`\n\n이전 지적의 남은 아이콘 문제가 해결됐습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
   "comments": []
 }
