@@ -972,6 +972,23 @@ fn delete_group(opened: &mut Opened, name: &'static str) {
 }
 
 #[test]
+fn deleting_a_duplicate_chat_group_keeps_the_other_entry() {
+    let source = r#"[chat_macros]
+groups = [
+  { name = "Travel", key = "", commands = ["/hideout"], owner = "first" }, # first
+  { name = "Travel", key = "", commands = ["/hideout"], owner = "second" }, # second
+]
+"#;
+    let (mut opened, _dir, path) = open_pending_on(source, SettingsSection::ChatMacros);
+    activate(&mut opened);
+    delete_group(&mut opened, "settings-chat-group-0-name");
+    opened.settle();
+    let saved = std::fs::read_to_string(path).unwrap();
+    assert!(saved.contains(r#"owner = "second" }, # second"#), "{saved}");
+    assert!(!saved.contains("first"), "{saved}");
+}
+
+#[test]
 fn a_deleted_command_follows_its_place_and_its_group() {
     let (mut opened, _dir, path) =
         open_pending_on(CHAT_MACRO_SETTINGS, SettingsSection::ChatMacros);
