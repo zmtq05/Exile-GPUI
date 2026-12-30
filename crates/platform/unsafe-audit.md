@@ -13,7 +13,8 @@
 
 ## 종료 순서와 실패 주입
 
-- `shutdown_before_v_releases_ctrl_and_clipboard_in_either_window_order`는 붙여넣기의 V 직전에 작업자를 세운다. 창과 훅을 어느 쪽부터 닫아도 V는 보내지 않고 Ctrl은 해제한다. 창 배치가 사라지고 채널이 닫히며 다른 스레드에서 클립보드를 다시 열 수 있다. 훅과 창, 잠금은 실제 Windows 자원이고 키 전송은 대역이다.
+- `shutdown_before_v_releases_ctrl_and_clipboard_in_either_window_order`와 `shutdown_after_v_never_repeats_delivery_even_when_release_fails`는 창과 훅을 닫는 순서를 바꿔 가며 붙여넣기를 중단한다. V를 누르기 전에 중지하거나 패닉이 나면 V를 보내지 않는다. 이미 보냈다면 키 해제에 실패해도 다시 보내지 않는다. 작업자 스레드가 살아 있는 동안 다른 스레드에서 클립보드를 다시 열 수 있는지도 확인한다. 창, 훅, 타이머와 잠금은 실제 Windows 자원이고 키 전송은 대역이다.
+- `concurrent_scene_publishers_leave_the_mouse_flag_in_sync`는 두 스레드가 서로 다른 화면을 게시한 뒤 마우스 훅이 필요한지 나타내는 값과 마지막 화면을 512회 대조한다. 닫힌 화면의 마지막 참조를 게시자가 회수하는지, 같은 화면을 다시 게시해도 중복 참조가 남지 않는지는 약한 참조로 확인한다.
 - `handles_return_to_baseline_after_success_error_and_early_return`는 별도 프로세스에서 32회 반복한 뒤 커널 핸들 수를 비교한다. 시험 중 이벤트 수신기 해제를 생략했을 때 89개에서 121개로 늘었다. 해당 변이를 제거한 뒤 40회 실행해 모두 기준 개수로 돌아왔다.
 - `native_destroy_can_run_after_the_overlay_queues_have_been_dropped`는 스레드 종료 때 두 대기열에 접근할 수 없게 된 뒤 마지막 창을 파괴한다. `a_reentrant_move_during_final_destruction_is_discarded`는 파괴 메시지를 처리하면서 다시 배치를 요청한다.
 - `failed_and_nested_reads_balance_global_locks`는 직접 할당한 메모리의 잠금 수를 관찰한다. `contention_does_not_close_the_other_threads_clipboard`는 실제 클립보드를 잠그기만 하고 내용은 읽거나 바꾸지 않는다.
@@ -150,7 +151,7 @@
 
 ## 수정 후 위치와 검사 결과
 
-최종 Rust 변경은 `0d329620`이다. Rust 파일 60개 중 39개에 `unsafe`가 333곳 있다. 이 중 `src`에 269곳, 예제와 통합 시험에 64곳이다. 줄 번호는 해당 커밋 기준이다.
+`1c8a59b7` 기준으로 Rust 파일 60개 중 39개에 `unsafe`가 340곳 있다. 이 중 `src`에 276곳, 예제와 통합 시험에 64곳이다. 줄 번호는 해당 커밋 기준이다.
 
 <details>
 <summary>수정 후 파일별 줄 번호</summary>
@@ -164,7 +165,7 @@
 | 3 | [src/clipboard/mod.rs](src/clipboard/mod.rs) | 76, 160, 193 |
 | 7 | [src/clipboard/snapshot.rs](src/clipboard/snapshot.rs) | 131, 259, 264, 387, 469, 545, 578 |
 | 2 | [src/clipboard/transaction.rs](src/clipboard/transaction.rs) | 106, 261 |
-| 30 | [src/clipboard/win32.rs](src/clipboard/win32.rs) | 32, 34, 65, 94, 121, 131, 149, 159, 170, 175, 188, 191, 199, 249, 251, 255, 260, 292, 312, 322, 355, 380, 413, 435, 438, 457, 472, 480, 515, 527 |
+| 32 | [src/clipboard/win32.rs](src/clipboard/win32.rs) | 32, 34, 65, 94, 121, 131, 149, 159, 170, 175, 188, 191, 199, 249, 251, 255, 260, 292, 312, 322, 355, 380, 413, 429, 460, 462, 465, 485, 500, 508, 543, 555 |
 | 1 | [src/console.rs](src/console.rs) | 6 |
 | 6 | [src/diag.rs](src/diag.rs) | 41, 46, 52, 58, 68, 131 |
 | 3 | [src/dpi.rs](src/dpi.rs) | 33, 43, 49 |
@@ -175,18 +176,18 @@
 | 1 | [src/hook/foreground.rs](src/hook/foreground.rs) | 104 |
 | 9 | [src/hook/keyboard.rs](src/hook/keyboard.rs) | 38, 83, 103, 110, 118, 133, 229, 574, 582 |
 | 6 | [src/hook/mouse.rs](src/hook/mouse.rs) | 57, 62, 62, 89, 93, 100 |
-| 9 | [src/hook/tests.rs](src/hook/tests.rs) | 2377, 2417, 2423, 2674, 3575, 3745, 3867, 5559, 5788 |
-| 17 | [src/hook/thread.rs](src/hook/thread.rs) | 97, 157, 161, 433, 461, 514, 519, 566, 590, 593, 604, 616, 655, 681, 831, 852, 854 |
+| 9 | [src/hook/tests.rs](src/hook/tests.rs) | 2377, 2417, 2423, 2674, 3575, 3745, 3867, 5627, 5856 |
+| 17 | [src/hook/thread.rs](src/hook/thread.rs) | 97, 157, 161, 440, 468, 521, 526, 573, 597, 600, 611, 623, 667, 700, 862, 883, 885 |
 | 16 | [src/instance.rs](src/instance.rs) | 44, 57, 72, 81, 92, 106, 116, 125, 143, 293, 302, 310, 350, 394, 423, 455 |
 | 6 | [src/keys.rs](src/keys.rs) | 80, 95, 128, 145, 158, 161 |
 | 1 | [src/log_reader.rs](src/log_reader.rs) | 379 |
 | 2 | [src/mouse_pos.rs](src/mouse_pos.rs) | 14, 32 |
 | 1 | [src/ocr.rs](src/ocr.rs) | 258 |
 | 9 | [src/process.rs](src/process.rs) | 28, 35, 37, 51, 57, 77, 85, 94, 121 |
-| 4 | [src/send.rs](src/send.rs) | 78, 165, 330, 445 |
-| 1 | [src/send_tests.rs](src/send_tests.rs) | 60 |
+| 4 | [src/send.rs](src/send.rs) | 78, 165, 333, 448 |
+| 2 | [src/send_tests.rs](src/send_tests.rs) | 61, 558 |
 | 26 | [src/tray.rs](src/tray.rs) | 24, 40, 48, 70, 92, 100, 108, 115, 125, 142, 150, 212, 232, 286, 314, 335, 364, 372, 411, 436, 481, 496, 525, 550, 565, 588 |
-| 55 | [src/window.rs](src/window.rs) | 77, 82, 90, 102, 116, 131, 137, 144, 156, 171, 178, 183, 197, 222, 253, 339, 376, 408, 410, 476, 516, 536, 551, 560, 568, 576, 585, 601, 612, 625, 645, 670, 677, 679, 698, 711, 713, 723, 735, 747, 773, 782, 837, 891, 929, 941, 953, 1088, 1206, 1219, 1241, 1244, 1248, 1326, 1343 |
+| 59 | [src/window.rs](src/window.rs) | 93, 98, 106, 118, 132, 147, 153, 160, 171, 219, 243, 258, 265, 270, 284, 309, 340, 453, 502, 534, 537, 605, 645, 665, 683, 692, 700, 708, 717, 733, 744, 757, 777, 802, 809, 811, 830, 843, 845, 855, 867, 879, 905, 914, 969, 1023, 1061, 1073, 1085, 1220, 1338, 1354, 1363, 1368, 1379, 1478, 1500, 1576, 1593 |
 | 4 | [src/winrt.rs](src/winrt.rs) | 18, 26, 35, 38 |
 | 13 | [tests/capture.rs](tests/capture.rs) | 33, 36, 69, 71, 95, 105, 108, 128, 144, 156, 190, 285, 295 |
 | 25 | [tests/clipboard.rs](tests/clipboard.rs) | 55, 90, 105, 135, 146, 160, 177, 183, 248, 255, 266, 270, 273, 282, 302, 507, 601, 624, 638, 641, 665, 754, 776, 797, 842 |
@@ -199,7 +200,7 @@
 
 </details>
 
-Windows에서 전체 대상 시험 527건이 성공으로 집계됐다. 셸 시험의 조기 반환 1건을 빼면 526건이다. 기본 실행에서 제외한 26건 중 라이브러리 9건, 훅 통합 4건과 캡처 6건은 대화형 데스크톱에서 별도로 통과했다. 나머지 7건은 사용자 클립보드를 덮어쓰므로 실행하지 않았다. 앱의 Windows 전체 대상도 컴파일 검사를 통과했다.
+Windows 전체 대상 시험에서 539건이 성공으로 집계됐다. 셸 시험의 조기 반환 1건을 빼면 538건이다. 기본 실행에서 제외한 29건 중 라이브러리 12건, 훅 통합 4건과 캡처 6건은 대화형 데스크톱에서 별도로 통과했다. 나머지 7건은 사용자 클립보드를 덮어쓰므로 실행하지 않았다. 앱의 Windows 전체 대상도 컴파일 검사를 통과했다.
 
 아래 표의 수는 최종 TLC 실행에서 설정별로 방문한 서로 다른 상태 수다. 12개 설정이 모두 통과했고 남은 대기 상태는 0개였다.
 
@@ -214,7 +215,7 @@ Windows에서 전체 대상 시험 527건이 성공으로 집계됐다. 셸 시�
 | 로그 | `log-campaign-map` | 1,585 | 없음 |
 
 <details>
-<summary>커밋별 검사 결과 34건</summary>
+<summary>12월 29일의 커밋별 검사 결과 34건</summary>
 
 2026년 12월 29일 각 커밋 직전에 성공한 명령 출력을 대조했다. 모든 행에서 스테이징한 변경의 개인정보 검사, 전체 포맷 검사, 플랫폼 전체 대상 Clippy와 기본 시험이 통과했다. 시험 수는 기본 `cargo test -p exile-platform`의 성공·무시 집계다. 별도 실행한 예제와 데스크톱 시험은 제외했다. 셸 시험의 조기 반환도 성공 집계에 들어간다. 키 이름 커밋은 검사 결과의 일부가 잘려 종료 상태만 기록했다. 원본 명령 출력은 저장소에 포함하지 않았다.
 
@@ -256,6 +257,8 @@ Windows에서 전체 대상 시험 527건이 성공으로 집계됐다. 셸 시�
 | `0d329620` | 15:07:46 | 525 | 26 | 해당 없음 |
 
 </details>
+
+12월 30일 후속 커밋의 검사 결과는 [파일별 작업 기록](../../worklog-platform-unsafe.tsv)에 이어서 기록했다.
 
 ## 재검사
 
