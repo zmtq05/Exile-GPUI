@@ -1,9 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "a58db2337d4f177b23d862e99c1eb887",
-  "pr_number": 447,
-  "head_sha": "4f0187f751bef1b0085c802128e22558b81724e2",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `4f0187f`\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다. 예시 이미지의 연결과 표시 경로는 확인했지만, 이미지 내용과 축소 시 가독성은 직접 확인하지 못했습니다.",
-  "comments": []
+  "request_id": "e5f053bdb9994b0151072c955cb823e7",
+  "pr_number": 448,
+  "head_sha": "ea534c38835c5a488e03b38909741db6dc8d1d00",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `ea534c3`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 1건입니다.",
+  "comments": [
+    {
+      "path": "README.md",
+      "line": 35,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  비공개 클립보드 내용도 보존되는 것으로 안내됩니다**\n\n비공개 표시된 클립보드 내용은 저장하지 않는 정책이므로 복원 과정에서 클립보드를 비웁니다. 새 안내는 다른 앱이 클립보드를 변경하지 않으면 원래대로 복원된다고 설명해, 사용자가 비공개 내용도 보존된다고 오해할 수 있습니다."
+    }
+  ]
 }
