@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, type Hash } from "node:crypto";
 import { readSync } from "node:fs";
 import { open, readFile } from "node:fs/promises";
 import path from "node:path";
@@ -23,7 +23,9 @@ export function rawPatchDir(game: Game, patch: string): string {
   return path.join(game === "poe1" ? build : path.join(build, game), "raw", patch);
 }
 
-export type ReadGameFile = (fullPath: string) => Promise<Uint8Array | null>;
+// 다음 원본으로 덮어써도 되는 버퍼만 넘긴다. 읽기가 실패해도 이전 내용은 보존되지 않는다.
+export type ReadGameFile = (fullPath: string, reuse?: Uint8Array) => Promise<Uint8Array | null>;
+type BundleInput = Uint8Array | { fd: number; length: number };
 type Source = { cache: string; url: string };
 type FileInfo = { bundle: { name: string; size: number }; offset: number; length: number };
 type Lookup = (path: string) => FileInfo | null;
@@ -95,7 +97,7 @@ async function fetchWithRetry<T>(url: string, decode: (bytes: Uint8Array) => T):
 }
 
 // decompressSliceInBundle은 요청 범위 밖의 청크가 잘려도 성공한다.
-function checkedBundleSize(bytes: Uint8Array, name: string, length = bytes.length): number {
+function checkedHeader(bytes: Uint8Array, name: string, length: number) {
   const invalid = () => new Error(`${name} 번들의 헤더 또는 청크 크기가 맞지 않다.`);
   if (bytes.length < 60) throw invalid();
   const header = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -110,13 +112,15 @@ function checkedBundleSize(bytes: Uint8Array, name: string, length = bytes.lengt
     || header.getBigUint64(20, true) !== BigInt(size)
     || header.getBigUint64(28, true) !== BigInt(compressed)) throw invalid();
   let total = 0;
+  let max = 0;
   for (let i = 0; i < count; i++) {
     const chunk = header.getInt32(60 + 4 * i, true);
     if (chunk <= 0) throw invalid();
     total += chunk;
+    max = Math.max(max, chunk);
   }
   if (total !== compressed) throw invalid();
-  return size;
+  return { size, granularity, max };
 }
 
 function readSlice(bytes: Uint8Array, size: number, offset: number, out: Uint8Array): Uint8Array {
@@ -182,17 +186,15 @@ function decodeChunk(frame: Uint8Array, size: number, offset: number, out: Uint8
   decompressSliceInBundle(frame, offset, out);
 }
 
-// 색인 헤더, 파일 레코드, 디렉터리 목록 순으로 읽는다. 해시에는 압축된 원본만 넣는다.
-function readIndex(input: Uint8Array | { fd: number; length: number }, paths?: readonly string[]) {
+function bundleReader(input: BundleInput, name: string, hash?: Hash) {
   const { length } = input;
-  const hash = paths ? createHash("sha256") : undefined;
-  const invalid = () => new Error(`${INDEX} 번들의 헤더 또는 청크 크기가 맞지 않다.`);
+  const invalid = () => new Error(`${name} 번들의 헤더 또는 청크 크기가 맞지 않다.`);
   let cursor = 0;
   function take(out: Uint8Array) {
     if (out.length > length - cursor) throw invalid();
     if ("fd" in input) {
       for (let pos = 0; pos < out.length;) {
-        const n = readSync(input.fd, out, pos, out.length - pos, null);
+        const n = readSync(input.fd, out, pos, out.length - pos, cursor + pos);
         if (!n) throw invalid();
         pos += n;
       }
@@ -207,26 +209,55 @@ function readIndex(input: Uint8Array | { fd: number; length: number }, paths?: r
   take(prefix);
   const view = new DataView(prefix.buffer);
   const count = view.getInt32(36, true);
-  const granularity = view.getInt32(40, true);
   if (count <= 0 || 60 + 4 * count > length) throw invalid();
   const header = new Uint8Array(60 + 4 * count);
   header.set(prefix);
   take(header.subarray(60));
-  const size = checkedBundleSize(header, INDEX, length);
+  const { size, granularity, max } = checkedHeader(header, name, length);
   const chunks = new DataView(header.buffer, 60);
-  let max = 0;
-  for (let i = 0; i < count; i++) max = Math.max(max, chunks.getInt32(4 * i, true));
   const frame = new Uint8Array(64 + max);
+  let next = 0;
+
+  // 파일은 요청 범위 앞의 압축 길이만 더한다. 원본 해시가 필요한 색인은 순서대로 전부 읽는다.
+  function decode(index: number, offset: number, out: Uint8Array) {
+    if (index < next || index >= count || (hash && index !== next)) throw invalid();
+    while (next < index) cursor += chunks.getInt32(4 * next++, true);
+    const block = frame.subarray(0, 64 + chunks.getInt32(4 * next++, true));
+    take(block.subarray(64));
+    decodeChunk(block, Math.min(size - index * granularity, granularity), offset, out);
+  }
+
+  return { size, count, granularity, decode };
+}
+
+function fileBuffer(info: FileInfo, size: number, reuse?: Uint8Array): Uint8Array {
+  if (size !== info.bundle.size) throw new Error(`${info.bundle.name} 번들 크기가 색인과 다르다.`);
+  return reuse && reuse.length >= info.length ? reuse.subarray(0, info.length) : new Uint8Array(info.length);
+}
+
+function readRange(input: BundleInput, info: FileInfo, reuse?: Uint8Array): Uint8Array {
+  const { size, granularity, decode } = bundleReader(input, info.bundle.name);
+  const result = fileBuffer(info, size, reuse);
+  for (let start = 0; start < info.length;) {
+    const offset = info.offset + start;
+    const within = offset % granularity;
+    const chunk = result.subarray(start, start + granularity - within);
+    decode(Math.floor(offset / granularity), within, chunk);
+    start += chunk.length;
+  }
+  return result;
+}
+
+// 색인 헤더, 파일 레코드, 디렉터리 목록 순으로 읽는다. 해시에는 압축된 원본만 넣는다.
+function readIndex(input: BundleInput, paths?: readonly string[]) {
+  const hash = paths ? createHash("sha256") : undefined;
+  const { size, count, granularity, decode } = bundleReader(input, INDEX, hash);
   const decoded = new Uint8Array(Math.min(size, granularity));
   let next = 0;
   let chunk = decoded.subarray(0, 0);
   function advance() {
-    if (next === count) throw invalid();
-    const block = frame.subarray(0, 64 + chunks.getInt32(4 * next, true));
-    take(block.subarray(64));
     chunk = decoded.subarray(0, Math.min(size - next * granularity, granularity));
-    decodeChunk(block, chunk.length, 0, chunk);
-    next++;
+    decode(next++, 0, chunk);
   }
 
   function read(out: Uint8Array) {
@@ -393,14 +424,15 @@ function patchSource(game: Game, patch: string, cacheRoot: string): Source {
 }
 
 function gameFileReader(source: Source, patch: string, lookup: Lookup): ReadGameFile {
-  return async fullPath => {
+  return async (fullPath, reuse) => {
     const info = lookup(fullPath);
     if (!info) return null;
     try {
+      // 큰 번들의 일부만 필요할 때는 해당 청크만 읽는다. 절반 이상이면 한꺼번에 읽는다.
+      if (info.length * 2 < info.bundle.size) return await loadBundle(source, info.bundle.name, input => readRange(input, info, reuse));
       const { result } = await fetchBundle(source, info.bundle.name, bundle => {
-        const size = checkedBundleSize(bundle, info.bundle.name);
-        if (size !== info.bundle.size) throw new Error(`${info.bundle.name} 번들 크기가 색인과 다르다.`);
-        return readSlice(bundle, size, info.offset, new Uint8Array(info.length));
+        const { size } = checkedHeader(bundle, info.bundle.name, bundle.length);
+        return readSlice(bundle, size, info.offset, fileBuffer(info, size, reuse));
       });
       return result;
     } catch (error) {
@@ -416,8 +448,8 @@ export async function openPatch(game: Game, patch: string, cacheRoot = CACHE_ROO
   return { indexBin: bytes, readGameFile: gameFileReader(source, patch, result.lookup) };
 }
 
-async function loadIndex(source: Source, paths?: readonly string[]) {
-  const cached = path.join(source.cache, INDEX);
+async function loadBundle<T>(source: Source, name: string, decode: (input: BundleInput) => T) {
+  const cached = path.join(source.cache, flatGamePath(name));
   const file = await open(cached, "r").catch((error: unknown) => {
     if (!isMissing(error)) throw error;
   });
@@ -426,7 +458,7 @@ async function loadIndex(source: Source, paths?: readonly string[]) {
       const stat = await file.stat();
       if (!stat.isFile()) throw new Error(`일반 파일이 아닌 번들 캐시: ${cached}`);
       try {
-        return readIndex({ fd: file.fd, length: stat.size }, paths);
+        return decode({ fd: file.fd, length: stat.size });
       } catch (error) {
         if (error instanceof Error && "syscall" in error) throw error;
         console.warn(`캐시를 다시 받는다: ${cached} (${String(error)})`);
@@ -435,15 +467,15 @@ async function loadIndex(source: Source, paths?: readonly string[]) {
       await file.close();
     }
   }
-  const { bytes, result } = await downloadBundle(source, INDEX, bytes => readIndex(bytes, paths));
-  releaseIndex(bytes);
+  const { bytes, result } = await downloadBundle(source, name, decode);
+  if (name === INDEX) releaseIndex(bytes);
   return result;
 }
 
 /** 표는 압축 원본의 해시만 남기고, 아이콘은 실행 중에 정해지는 시트 경로를 조회한다. */
 export async function openExtraction(game: Game, patch: string, paths?: readonly string[], cacheRoot = CACHE_ROOT) {
   const source = patchSource(game, patch, cacheRoot);
-  const { indexSha, lookup } = await loadIndex(source, paths);
+  const { indexSha, lookup } = await loadBundle(source, INDEX, input => readIndex(input, paths));
   return { readGameFile: gameFileReader(source, patch, lookup), indexSha };
 }
 

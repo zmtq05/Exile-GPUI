@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
@@ -488,4 +490,90 @@ test("a partial HTTP response is retried even if the fragment looks like a compl
   await open();
   assert.deepEqual(await readFile(path.join(dir, "_.index.bin")), index);
   assert.equal(fetch.mock.callCount(), 2);
+});
+
+test("a cached slice starts inside a later chunk and ends on or across its boundary", async t => {
+  const chunks = ["1234", "abcd", "wxyz", "한"].map(text => Buffer.from(text));
+  const raw = Buffer.concat(chunks);
+  const { dir, extract, fetch } = await cache(t, bundle(...chunks));
+  const cached = path.join(dir, "x.bundle.bin");
+  for (const [offset, length] of [[6, 2], [5, 7], [7, 8], [8, 4], [12, 3], [15, 0]]) {
+    await writeFile(path.join(dir, "_.index.bin"), bundle(fileIndex({ size: raw.length, offset, length })));
+    for (const paths of [undefined, ["test"]]) {
+      const { readGameFile } = await extract(paths);
+      assert.deepEqual(await readGameFile("test"), new Uint8Array(raw.subarray(offset, offset + length)));
+    }
+  }
+  assert.deepEqual(await readFile(cached), bundle(...chunks));
+  assert.equal(fetch.mock.callCount(), 1);
+});
+
+test("a bad size outside the requested span triggers repair before returning the slice", async t => {
+  const packed = bundle(Buffer.from("abc"), Buffer.from("def"), Buffer.from("g"));
+  const { dir, extract, fetch } = await cache(t, packed);
+  await writeFile(path.join(dir, "_.index.bin"), bundle(fileIndex({ size: 7, offset: 3, length: 3 })));
+  const file = path.join(dir, "x.bundle.bin");
+  const { readGameFile } = await extract();
+  for (const pos of [60, 68]) {
+    const bad = Buffer.from(packed);
+    bad.writeInt32LE(0, pos);
+    await writeFile(file, bad);
+    assert.deepEqual(await readGameFile("test"), new TextEncoder().encode("def"));
+    assert.deepEqual(await readFile(file), packed);
+  }
+  assert.equal(fetch.mock.callCount(), 2);
+});
+
+test("reuse writes only the supplied window, clips the result and leaves small views alone", async t => {
+  const { dir, extract, fetch } = await cache(t, data);
+  for (const length of [2, 3]) {
+    await writeFile(path.join(dir, "_.index.bin"), bundle(fileIndex({ offset: 2, length })));
+    const { readGameFile } = await extract(["test", "missing"]);
+    const storage = new Uint8Array(8).fill(9);
+    const view = storage.subarray(2, 7);
+    const expected = storage.slice();
+    assert.equal(await readGameFile("missing", view), null);
+    assert.deepEqual(storage, expected);
+    const bytes = new TextEncoder().encode("cde".slice(0, length));
+    expected.set(bytes, 2);
+    const out = await readGameFile("test", view);
+    assert.ok(out);
+    assert.equal(out.buffer, storage.buffer);
+    assert.deepEqual(out, bytes);
+    assert.deepEqual(storage, expected);
+    const separate = await readGameFile("test", storage.subarray(1, length));
+    assert.ok(separate);
+    assert.notEqual(separate.buffer, storage.buffer);
+    assert.deepEqual(separate, bytes);
+    assert.deepEqual(storage, expected);
+  }
+  assert.equal(fetch.mock.callCount(), 1);
+});
+
+test("partial bundle reads handle short reads, skip unrelated chunks and propagate disk errors", async t => {
+  const packed = bundle(Buffer.from("abc"), Buffer.from("def"), Buffer.from("ghi"));
+  const { dir, extract, fetch } = await cache(t, packed);
+  await writeFile(path.join(dir, "_.index.bin"), bundle(fileIndex({ size: 9, offset: 4, length: 1 })));
+  await writeFile(path.join(dir, "x.bundle.bin"), packed);
+  const { readGameFile } = await extract();
+  const read = fs.readSync;
+  let total = 0;
+  let fail = false;
+  const short = t.mock.method(fs, "readSync", (fd: number, out: Uint8Array, pos: number, len: number, at: number) => {
+    if (fail) throw Object.assign(new Error("disk error"), { code: "EIO", syscall: "read" });
+    const n = read(fd, out, pos, Math.min(2, len), at);
+    total += n;
+    return n;
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.deepEqual(await readGameFile("test"), new TextEncoder().encode("e"));
+    assert.equal(total, 60 + 3 * 4 + 5); // fixed header, three lengths, only the middle compressed chunk
+    fail = true;
+    await assert.rejects(readGameFile("test"), /disk error/);
+    assert.equal(fetch.mock.callCount(), 0);
+  } finally {
+    short.mock.restore();
+    syncBuiltinESMExports();
+  }
 });

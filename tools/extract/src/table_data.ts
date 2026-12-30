@@ -245,10 +245,11 @@ export async function extractTables(game: Game, staging: string, schema: SchemaF
   for (const table of tables) {
     const name = table.name;
     let english: TableResult | undefined;
+    let reuse: Uint8Array | undefined;
     for (const language of LANGUAGES) {
       const source = datSource(game, name, language);
       const target = path.join(staging, language, `${name}.json`);
-      const file = await readGameFile(source);
+      const file = await readGameFile(source, reuse);
       if (!file) {
         if (language === "English" || table.columns.some(c => c.localized)) throw new Error(`${source} 파일이 색인에 없다.`);
         // 공개 전 임시 디렉터리에서 앞서 검증한 영어 표를 그대로 복사한다.
@@ -261,7 +262,9 @@ export async function extractTables(game: Game, staging: string, schema: SchemaF
         checkPair(name, english, result);
         missing = result.missing;
       } else {
+        // 영어 JSON 쓰기가 끝났다. 대조에는 행 수와 읽어 둔 키만 필요하다.
         english = result;
+        reuse = file;
       }
       console.log(`${language}/${name}: ${result.count}행`);
     }

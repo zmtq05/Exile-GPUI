@@ -246,10 +246,20 @@ test("publication rejects mismatched localized counts, IDs and original unique n
   const korean = strings("last", true);
   const original = words(6, "Unique");
   function publish(text: Buffer, names: Buffer) {
-    return publishDirectory(target, stage => extractTables("poe1", stage, schema, async file => {
+    return publishDirectory(target, stage => extractTables("poe1", stage, schema, async (file, reuse) => {
       const ko = file.includes("/Korean/");
       if (file.endsWith("/Words.datc64")) return ko ? names : original;
-      if (file.endsWith("/ClientStrings.datc64")) return ko ? text : english;
+      if (file.endsWith("/ClientStrings.datc64")) {
+        if (!ko) {
+          const file = new Uint8Array(english.length + text.length);
+          file.set(english);
+          return file;
+        }
+        assert.ok(reuse);
+        reuse.fill(0);
+        reuse.set(text);
+        return reuse.subarray(0, text.length);
+      }
       return empty;
     }));
   }
@@ -257,6 +267,8 @@ test("publication rejects mismatched localized counts, IDs and original unique n
   const pathKo = path.join(target, "Korean", "ClientStrings.json");
   const before = await readFile(pathKo);
   assert.equal(JSON.parse(before.toString()).length, 1025);
+  const en = JSON.parse(await readFile(path.join(target, "English", "ClientStrings.json"), "utf8"));
+  assert.equal(en[1024].Id, "last");
   await assert.rejects(publish(strings("last", true, 1024), original), /ClientStrings.*1025.*1024/);
   await assert.rejects(publish(strings("changed", true), original), /ClientStrings.*1024.*Id/);
   await assert.rejects(publish(korean, words(6, "다른 이름")), /Words.*0.*Text/);
