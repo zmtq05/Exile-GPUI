@@ -324,3 +324,6 @@ timestamp	scenario	iterations	failing_seed	fix_summary	commit
 2026-12-30T01:12:11Z	10·12 다시 그리기 전 콜백 재현	1	0	GPUI simulate_mouse_up은 더러워진 창을 먼저 그린다. cd3b7d93의 공개 API를 임시 테스트로 호출해 재그리기 전의 MouseUp도 따로 보냈다. SEED=0 ITERATIONS=1 PENDING_TRACES=1에서 각각 삭제한 지도 알람 시작과 새 보정에 save·close 전달을 재현했다. 기존 시나리오에 편입한다.	cd3b7d935598
 2026-12-30T01:14:13Z	10 알람 재그리기 전 삭제 재현	1	0	기존 전수 검사 실행 파일 잠금으로 LNK1104가 발생했다. 동일 target에서 앱만 --config profile.test.package.exile-app.codegen-units=64로 빌드했다. 실제 설정 창으로 삭제한 뒤 갱신 전 MouseUp을 전달하자 SEED=0 단독에서 redraw=false, Some(지도)가 나왔다.	cd3b7d935598
 2026-12-30T01:17:21Z	10 다시 그리기 전후 알람 검증	1000		버튼이 가리키는 이름·초 수가 현재 타이머에 있는지 확인한 뒤 시작한다. 실제 설정 창에서 삭제 후 재그리기 전과 후에 각각 마우스를 떼는 두 경로, 실행 상태·저장 상태·종료 시각 복원을 시드 0 단독, 0..19, 0..999로 확인했다.	cd3b7d935598
+2026-12-30T01:20:25Z	10 콜백 시점 알람 확인	1000	0	시드 0과 1000회, TLC 4개, privacy·fmt·clippy 및 앱 전체 2638개 통과. 진행 중인 전수 검사의 Windows 파일 잠금을 피하려고 cargo test -p exile-app에 --config profile.test.package.exile-app.codegen-units=64를 붙였다. 검사 필터는 사용하지 않았다.	6d4bffabfd83
+2026-12-30T01:22:58Z	12 재그리기 전 이전 보정 콜백	1	0	기존 보정 테스트에 재그리기 전 MouseUp과 패널 이동을 추가했다. SEED=0 단독에서 이전 보정의 save·cancel 이벤트가 새 캡처에 전달되고 패널까지 다른 모서리로 이동했다.	6d4bffabfd83
+2026-12-30T01:25:16Z	12 재그리기 전후 새 보정 보호	1000		렌더링한 이미지 ID가 현재 캡처와 같을 때만 저장·닫기·이동한다. 각 버튼을 누르고 Esc와 재캡처 뒤 화면 갱신 전후에 뗐다. 예전 단축키도 함께 보냈다. 새 화면의 입력만 적용됐고 시드 0 단독, 0..19, 0..999에서 모두 통과했다.	6d4bffabfd83

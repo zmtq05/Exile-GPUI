@@ -456,8 +456,14 @@ impl Render for CalibrateView {
                 inset,
             )
         };
-        let save = cx.listener(|view, _: &ClickEvent, _, cx| {
-            if view.state.as_ref().is_some_and(CalibrateState::can_save) {
+        let image_id = image.id;
+        let is_current = move |view: &Self| {
+            view.render_image
+                .as_ref()
+                .is_some_and(|image| image.id == image_id)
+        };
+        let save = cx.listener(move |view, _: &ClickEvent, _, cx| {
+            if is_current(view) && view.state.as_ref().is_some_and(CalibrateState::can_save) {
                 cx.emit(CalibrateEvent::Save);
             }
         });
@@ -477,15 +483,21 @@ impl Render for CalibrateView {
             "calibrate-move",
             true,
             cx.listener(move |view, _, _, cx| {
-                view.panel_left = !panel_left;
-                cx.notify();
+                if is_current(view) {
+                    view.panel_left = !panel_left;
+                    cx.notify();
+                }
             }),
         );
         let close = widgets::OverlayTitleBar::new(
             self.target_name.clone(),
             widgets::CloseAction::new(
                 "calibrate-close",
-                cx.listener(|_, _, _, cx| cx.emit(CalibrateEvent::Cancel)),
+                cx.listener(move |view, _, _, cx| {
+                    if is_current(view) {
+                        cx.emit(CalibrateEvent::Cancel);
+                    }
+                }),
             ),
         )
         .gap(4.)
