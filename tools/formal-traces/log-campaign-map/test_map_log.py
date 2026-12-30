@@ -212,6 +212,159 @@ class MapLogTest(unittest.TestCase):
         self.assertTrue(self.output.is_symlink())
         self.assertEqual(self.input.read_bytes(), log(LOGIN))
 
+    def analyze_names(self, pattern):
+        self.names.write_bytes(names_file([
+            ("MapA", "가짜 절벽", False), ("MapB", "가짜 점술", False),
+            ("MapC", "가짜 해변", False), (TOWN, "가짜 마을", True),
+        ]))
+        lines = {
+            "A": generate("MapA", 11), "B": generate("MapB", 22),
+            "C": generate("MapC", 33), "T": generate(TOWN, 1),
+            "L": LOGIN, "a": enter("가짜 절벽"), "b": enter("가짜 점술"),
+            "c": enter("가짜 해변"), "t": enter("가짜 마을"),
+            "R": generate("MapA", 11), "H": generate("HideoutFixture", 1),
+        }
+        return self.analyze(log(*(lines[k] for k in pattern)), "--names", self.names)
+
+    def test_departures_and_name_before_the_next_generation(self):
+        for departure in "TL":
+            with self.subTest(departure=departure):
+                report = self.analyze_names("A" + departure + "Bab")
+                self.assertEqual(report["order_matches"], [{
+                    "rule": "NameOriginAfterTown", "events": [1, 2, 3, 4],
+                    "name": {"earlier": True, "current": False},
+                }])
+                self.assertTrue(report["events"][3]["renamed"])
+                self.assertFalse(report["events"][4]["renamed"])
+        for control in ("AaTtBb", "AaLBb", "ATaBb", "ALaBb", "ATRa", "ALRa", "AHBa"):
+            with self.subTest(control=control):
+                self.assertEqual(self.analyze_names(control)["order_matches"], [])
+
+    def test_a_town_notice_is_skipped_only_if_the_pack_distinguishes_it(self):
+        match, = self.analyze_names("ATtBa")["order_matches"]
+        self.assertEqual(match["events"], [1, 2, 4, 5])
+        data = log(generate("MapA", 1), generate(TOWN, 2), enter("가짜"),
+                   generate("MapB", 3), enter("가짜"))
+        self.assertEqual(self.analyze(data)["order_matches"], [])
+        self.names.write_bytes(names_file([("MapA", "가짜", False), (TOWN, "가짜", True)]))
+        self.assertEqual(self.analyze(data, "--names", self.names)["order_matches"], [])
+
+    def test_repeated_departures_keep_the_first_boundary(self):
+        for pattern in ("ALLBa", "ALTTtBa", "ATtLBa"):
+            with self.subTest(pattern=pattern):
+                match, = self.analyze_names(pattern)["order_matches"]
+                self.assertEqual(match["events"], [1, 2, len(pattern) - 1, len(pattern)])
+        for pattern in ("ALaLBb", "ATtaLBb", "ATttBa", "ATHLBa"):
+            with self.subTest(pattern=pattern):
+                self.assertEqual(self.analyze_names(pattern)["order_matches"], [])
+
+    def test_order_alone_never_assigns_origin(self):
+        data = log(generate("MapA", 4), LOGIN, generate("MapB", 9), enter("가짜"))
+        match, = self.analyze(data)["order_matches"]
+        self.assertEqual(match["name"], {"earlier": None, "current": None})
+        self.names.write_bytes(names_file([("MapA", "가짜", False), ("MapB", "가짜", False)]))
+        match, = self.analyze(data, "--names", self.names)["order_matches"]
+        self.assertEqual(match["name"], {"earlier": True, "current": True})
+        match, = self.analyze_names("ALBb")["order_matches"]
+        self.assertEqual(match["name"], {"earlier": False, "current": True})
+
+    def test_dropping_lines_does_not_create_displaced_label_evidence(self):
+        checked = 0
+        shapes = []
+        on_time = {"earlier": False, "current": True}
+        for source in ("AaTtBb", "AaLBb", "AaBbCc"):
+            for mask in range(1 << len(source)):
+                pattern = "".join(c for i, c in enumerate(source) if mask & (1 << i))
+                for match in self.analyze_names(pattern)["order_matches"]:
+                    shapes.append(pattern)
+                    if pattern == "ABbCc":
+                        self.assertEqual(match["rule"], "NameOriginAfterThirdGeneration")
+                        self.assertEqual(match["first_name"], on_time)
+                        self.assertEqual(match["second_name"], on_time)
+                    else:
+                        self.assertEqual(match["rule"], "NameOriginAfterTown", pattern)
+                        self.assertEqual(match["name"], on_time, pattern)
+                checked += 1
+        self.assertEqual(checked, 160)
+        self.assertCountEqual(shapes, ["ATBb", "ATtBb", "ALBb", "ABbCc"])
+
+    def test_only_one_of_five_first_notice_merges_has_the_third_order(self):
+        report = self.analyze_names("ABaCbc")
+        displaced = {"earlier": True, "current": False}
+        self.assertEqual(report["order_matches"], [{
+            "rule": "NameOriginAfterThirdGeneration", "events": [1, 2, 3, 4, 5],
+            "first_name": displaced, "second_name": displaced,
+        }])
+        self.assertEqual([e["renamed"] for e in report["events"] if e["kind"] == "entered"],
+                         [False, True, False])
+        for control in ("AaBbCc", "ABabCc", "AaBCbc", "ABCabc", "ARaCbc", "ABaBbc"):
+            with self.subTest(control=control):
+                self.assertEqual(self.analyze_names(control)["order_matches"], [])
+
+    def test_unseeded_key_and_finish_are_independent_observations(self):
+        u = generate("MapA")
+        for malformed in (None, "unavailable", "42x", 2**64):
+            with self.subTest(seed=malformed):
+                data = log(u, enter("가짜"), LOGIN, generate("MapA", malformed))
+                original = self.analyze(data)
+                self.assertIsNone(original["finish_probe"])
+                self.assertEqual(original["order_matches"], [{
+                    "rule": "FinishedUnseededInstanceNeverReopens", "events": [1, 4],
+                }])
+                simulated = self.analyze(data, "--finish-after", "2")
+                self.assertEqual(simulated["finish_probe"], {
+                    "after": 2, "finished_run": 1, "next_map": {"n": 4, "run": 2},
+                })
+                self.assertEqual([e["run"] for e in original["events"]], [1, 1, 1, 1])
+                self.assertEqual(simulated["events"], original["events"])
+                self.assertEqual(simulated["order_matches"], original["order_matches"])
+        for second in (generate("MapA", 0), generate("MapA", level=79),
+                       generate("MapB"), generate(TOWN)):
+            self.assertEqual(self.analyze(log(u, second))["order_matches"], [])
+        self.assertEqual(self.analyze(log(u, generate("MapB"), u))["order_matches"], [])
+        last = self.analyze(log(u, u), "--finish-after", "2")
+        self.assertIsNone(last["finish_probe"]["next_map"])
+
+    def test_seeded_probe_uses_area_and_seed_including_zero(self):
+        first = generate("MapA", 0)
+        for second, expected in [(generate("MapA", 0, 81), None),
+                                 (generate("MapB", 0), 2), (generate("MapA", 1), 2)]:
+            with self.subTest(second=second):
+                result = self.analyze(log(first, second), "--finish-after", "1")
+                self.assertEqual(result["order_matches"], [])
+                self.assertEqual(result["finish_probe"]["next_map"], {"n": 2, "run": expected})
+
+    def test_demo_revisit_and_new_instance_collapse_only_when_seeds_disappear(self):
+        demo = (ROOT / "tools/replay/poe2-maps.txt").read_bytes()
+        seeded = self.analyze(demo, "--finish-after", "4")
+        self.assertEqual(seeded["order_matches"], [])
+        self.assertEqual(seeded["finish_probe"]["next_map"], {"n": 7, "run": None})
+        maps = [e for e in seeded["events"] if e.get("zone") == "map"]
+        self.assertEqual([e["seed_id"] for e in maps], [2, 2, 3])
+        self.assertEqual([e["run"] for e in maps], [1, 1, 2])
+        masked = b"".join(line.partition(b" with seed ")[0] + b"\n" for line in demo.splitlines())
+        unseeded = self.analyze(masked, "--finish-after", "4")
+        self.assertEqual([m["events"] for m in unseeded["order_matches"]], [[3, 7], [7, 11]])
+        self.assertEqual(unseeded["finish_probe"]["next_map"], {"n": 7, "run": 2})
+        self.assertEqual([e["run"] for e in unseeded["events"] if e.get("zone") == "map"],
+                         [1, 1, 1])
+
+    def test_filtered_numbers_select_a_later_run_not_the_physical_line(self):
+        data = log("#private: chat", generate("MapX", 10), generate("MapY", 20),
+                   "private: message", generate("MapA"), enter("가짜"), generate("MapA"))
+        result = self.analyze(data, "--from-line", "3", "--finish-after", "3")
+        self.assertEqual(result["finish_probe"], {
+            "after": 3, "finished_run": 2, "next_map": {"n": 4, "run": 3},
+        })
+        self.assertEqual([e["run"] for e in result["events"]], [1, 2, 2, 2])
+        self.assertEqual(result["order_matches"][0]["events"], [2, 4])
+
+    def test_probe_rejects_missing_event_or_inactive_run_without_creating_a_report(self):
+        self.input.write_bytes(log(LOGIN, generate("MapA", 12)))
+        for invalid in ("0", "1", "3"):
+            self.invoke("--finish-after", invalid, ok=False)
+            self.assertFalse(self.output.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

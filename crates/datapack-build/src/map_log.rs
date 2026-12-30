@@ -1,3 +1,5 @@
+mod evidence;
+
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::hash::Hash;
@@ -29,6 +31,9 @@ pub(super) struct AnalyzeMapLog {
     /// 마지막으로 포함할 물리 줄 번호.
     #[arg(long)]
     to_line: Option<u64>,
+    /// 이 이벤트 번호(n) 직후 현재 판을 수동 종료했다고 가정해 별도로 재생한다.
+    #[arg(long)]
+    finish_after: Option<usize>,
 }
 
 // Only the following closed types cross the output boundary. Never serialize a
@@ -40,7 +45,22 @@ struct Report {
     names_loaded: bool,
     oversized_lines: u64,
     trailing_partial: bool,
+    order_matches: Vec<evidence::OrderMatch>,
+    finish_probe: Option<FinishProbe>,
     events: Vec<Observation>,
+}
+
+#[derive(Serialize)]
+struct FinishProbe {
+    after: usize,
+    finished_run: u64,
+    next_map: Option<NextMap>,
+}
+
+#[derive(Serialize)]
+struct NextMap {
+    n: usize,
+    run: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -68,6 +88,18 @@ enum Event {
         renamed: bool,
     },
     Login,
+}
+
+impl Event {
+    fn is_map(&self) -> bool {
+        matches!(
+            self,
+            Self::Generated {
+                zone: AreaKind::Map,
+                ..
+            }
+        )
+    }
 }
 
 #[derive(Serialize)]
@@ -101,12 +133,17 @@ impl AnalyzeMapLog {
                 .open(self.output)
                 .map_err(|_| anyhow!("출력 파일을 만들 수 없습니다. 새 파일 경로를 지정하세요"))?,
         );
-        serde_json::to_writer(&mut output, &report)
+        serde_json::to_writer_pretty(&mut output, &report)
             .map_err(|_| anyhow!("분석 결과를 쓰지 못했습니다"))?;
         output
-            .flush()
+            .write_all(b"\n")
+            .and_then(|()| output.flush())
             .map_err(|_| anyhow!("분석 결과를 쓰지 못했습니다"))?;
-        println!("로그 이벤트 {}건을 기록했습니다", report.events.len());
+        println!(
+            "이벤트 {}건과 반례의 순서에 맞는 구간 {}건을 기록했습니다",
+            report.events.len(),
+            report.order_matches.len()
+        );
         Ok(())
     }
 
@@ -119,6 +156,8 @@ impl AnalyzeMapLog {
             Names::default()
         };
         let mut tracker = MapTracker::for_game(game);
+        let mut replay = self.finish_after.map(|_| MapTracker::for_game(game));
+        let mut finish_probe: Option<FinishProbe> = None;
         let now = Instant::now();
         let mut areas = HashMap::new();
         let mut levels = HashMap::new();
@@ -168,18 +207,49 @@ impl AnalyzeMapLog {
                 | LogEvent::InfamousMercenary
                 | LogEvent::GraftbloodWarning => return,
             };
+            let n = events.len() + 1;
+            // The manual command is absent from the log. Keep the observed
+            // run and name changes independent of the hypothetical replay.
+            if let Some(other) = &mut replay {
+                apply(other);
+                other.take_run_changes();
+                if self.finish_after == Some(n)
+                    && let Some(run) = other.active_run()
+                    && other.finish_active_generation(run, now, true, Some(Duration::ZERO))
+                {
+                    finish_probe = Some(FinishProbe {
+                        after: n,
+                        finished_run: run,
+                        next_map: None,
+                    });
+                } else if let Some(probe) = &mut finish_probe
+                    && event.is_map()
+                {
+                    probe.next_map = Some(NextMap {
+                        n,
+                        run: other.active_run(),
+                    });
+                    replay = None;
+                }
+            }
             events.push(Observation {
-                n: events.len() + 1,
+                n,
                 run: tracker.active_run(),
                 event,
             });
         })?;
+        ensure!(
+            self.finish_after.is_none() || finish_probe.is_some(),
+            "수동 종료를 가정할 위치로 진행 중인 판이 있는 이벤트 번호(n)를 지정하세요"
+        );
         Ok(Report {
             version: 1,
             game,
             names_loaded: self.names.is_some(),
             oversized_lines,
             trailing_partial,
+            order_matches: evidence::order_matches(&events),
+            finish_probe,
             events,
         })
     }
