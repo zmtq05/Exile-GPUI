@@ -340,13 +340,13 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 # REAL_GAP L56,143,147 [4] 공백뿐인 이름은 기본 제목을 쓰며 이동 명령으로만 구성된 첫 묶음에만 F5 기본키를 제시한다.
 # REAL_GAP L153,182 [2] 설정 파일에서 묶음 아홉 개와 묶음당 명령 아홉 개까지 읽고 각각 열 개가 되면 거부한다.
 # total 63 → 63, UNVIABLE 2 → 2, TIMEOUT 0 → 0
-2026-12-29T23:19:46Z	crates/core/src/cheatsheets.rs	75	59	7	2	2	0	5d35265c88ba
+2026-12-30T04:03:49Z	crates/core/src/cheatsheets.rs	72	57	7	1	1	0	29fab1bd4f94
 # REAL_GAP L125 [2] 사용자가 보게 되는 배신 보상 1~3순위와 기피 표시를 구분한다.
-# EQUIVALENT L304 [1] 행 이름이나 선택한 열이 있으면 텍스트 검색 전에 반환한다. 검색 문자열과 필드 목록을 미리 만들어도 결과는 같다.
-# EQUIVALENT L317:25 [1] 현재 엔드게임 빠른 필터의 다섯 행 모두 추천 칸이 있다. 사용자 순위는 배신 탭에만 적용되므로 추천 여부를 반전해도 이 식의 결과는 같다.
+# EQUIVALENT L304:37 [1] R05 &&를 ||로 바꾸면 행이나 열을 지정해도 검색 문자열을 만든다. 열 선택은 본문 검사 전에 끝나고, 지정한 행은 이름 자체가 검색어와 일치한다.
+# DEAD_CODE L317:25 [1] R06 현재 엔드게임 빠른 필터 5개 행에는 모두 추천 칸이 있다. 행 이름에만 중복 적용하던 추천 검사를 없애고 공통 추천 필터를 사용한다.
 # REAL_GAP L317:36 [1] 추천만 보기와 탐험 필터를 동시에 적용해도 추천 칸이 있는 탐험 행을 표시한다.
 # REAL_GAP L358 [2] 두벌식으로 ‘교환’을 검색할 때 그라비시우스의 연구 칸만 일치하며 숨은 열의 글은 검색되지 않는다.
-# total 75 → 75, UNVIABLE 14 → 14, TIMEOUT 0 → 0
+# total 75 → 72, UNVIABLE 14 → 14, TIMEOUT 0 → 0
 2026-12-29T23:30:29Z	crates/core/src/item_menu.rs	184	165	24	2	2	0	6cb410344e01
 # REAL_GAP L242 [1] 세부 크기가 없는 경우에도 스킬 군 주얼 전체 페이지 링크가 유지돼야 한다.
 # REAL_GAP L306,308 [2] Lupine Charm과 같은 베이스 이름만으로 목걸이가 탈리스만이나 주얼로 잘못 분류되지 않아야 한다.
