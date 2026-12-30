@@ -1,4 +1,7 @@
 timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	commit
+# 아래 89개 파일의 수치와 사유는 8b6d75f3까지의 측정 기록이다. 테스트 정리 후 전체 MISSED 수는 다시 측정하지 않았다.
+# 7360cf69와 124ff835에서 패치 서버·CLI·저장 오류 주입과 내부 함수 직접 검사를 정리했다. 이때 제거한 테스트의 검출 기록은 당시 커밋에만 해당한다.
+# 선별 재검사 결과는 데이터팩 9개 중 검출 8개·컴파일 불가 1개, 코어 13개 모두 검출이다. patch_server.rs L55의 연결 종료 대기 변이는 로컬 TCP 검사 보강 후 검출했다.
 2026-12-30T03:07:59Z	crates/datapack-build/src/check.rs	30	28	8	0	0	1	7a301e25686f
 # BUG L103 미등록 지역을 셀 때만 대소문자를 구분해 같은 지역의 두 변형을 2곳으로 보고했다. 등록 여부와 집계에 같은 소문자 ID를 사용한다.
 # REAL_GAP L38 [1] 가이드 경로의 상위 항목이 파일일 때 NotADirectory 오류를 전달해야 한다.
