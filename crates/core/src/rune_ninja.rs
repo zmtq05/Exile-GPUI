@@ -155,16 +155,20 @@ impl RuneshapeGeometry {
         first_row: Option<i32>,
     ) -> PhysicalPoint {
         let h = client.height;
+        let x =
+            i64::from(pillarbox_offset(client.width, h)) + (f64::from(h / 2) * 1.01).round() as i64;
         let y = match first_row {
-            Some(top) => Self::capture_rect((client.width, h), controller_mode).y + top,
-            None => (h as f64 * if controller_mode { 11. / 45. } else { 5. / 36. }).round() as i32,
+            Some(top) => {
+                i64::from(Self::capture_rect((client.width, h), controller_mode).y) + i64::from(top)
+            }
+            None => (h as f64 * if controller_mode { 11. / 45. } else { 5. / 36. }).round() as i64,
+        };
+        let add = |origin: i32, offset: i64| {
+            (i64::from(origin) + offset).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
         };
         PhysicalPoint {
-            x: client
-                .x
-                .saturating_add(pillarbox_offset(client.width, h))
-                .saturating_add(((h / 2) as f64 * 1.01).round() as i32),
-            y: client.y.saturating_add(y),
+            x: add(client.x, x),
+            y: add(client.y, y),
         }
     }
 }
@@ -270,7 +274,16 @@ impl<'a> ListLines<'a> {
     }
 }
 
+/// 디버그용 그림을 두 배로 키운다. 원본이 손상됐거나 크기를 표현할 수 없으면 빈 그림을 돌려준다.
 pub fn upscale_2x(image: &Image) -> Image {
+    try_upscale_2x(image).unwrap_or_else(|| Image {
+        width: 0,
+        height: 0,
+        bgra: Vec::new(),
+    })
+}
+
+fn try_upscale_2x(image: &Image) -> Option<Image> {
     // 픽셀 중심을 맞추면 두 이웃의 가중치는 항상 3:1이다.
     fn neighbor(i: usize, n: usize) -> usize {
         if i.is_multiple_of(2) {
@@ -279,29 +292,55 @@ pub fn upscale_2x(image: &Image) -> Image {
             (i / 2 + 1).min(n - 1)
         }
     }
+
+    fn pack_bgra_u16_lanes([b, g, r, a]: [u8; 4]) -> u64 {
+        u64::from_le_bytes([b, 0, g, 0, r, 0, a, 0])
+    }
+
+    fn round_bgra_div16(sum: u64) -> [u8; 4] {
+        const HALF_DIVISOR_PER_LANE: u64 = 0x0008_0008_0008_0008;
+        let [b, _, g, _, r, _, a, _] = ((sum + HALF_DIVISOR_PER_LANE) >> 4).to_le_bytes();
+        [b, g, r, a]
+    }
+
+    image.check_size().ok()?;
+    let mut scaled = Image {
+        width: image.width.checked_mul(2)?,
+        height: image.height.checked_mul(2)?,
+        bgra: Vec::new(),
+    };
+    if image.bgra.is_empty() {
+        return Some(scaled);
+    }
+    scaled
+        .bgra
+        .try_reserve_exact(image.bgra.len().checked_mul(4)?)
+        .ok()?;
     let w = image.width as usize;
     let h = image.height as usize;
-    let mut bgra = Vec::with_capacity(image.bgra.len() * 4);
+    let pixels = image.bgra.as_chunks::<4>().0;
+    let row = |y: usize| &pixels[y * w..][..w];
     for y in 0..2 * h {
-        let ny = neighbor(y, h);
-        for x in 0..2 * w {
-            let nx = neighbor(x, w);
-            for c in 0..4 {
-                let pixel = |x: usize, y: usize| u16::from(image.bgra[(y * w + x) * 4 + c]);
-                let value = 9 * pixel(x / 2, y / 2)
-                    + 3 * pixel(nx, y / 2)
-                    + 3 * pixel(x / 2, ny)
-                    + pixel(nx, ny);
-                bgra.push(((value + 8) / 16) as u8);
-            }
+        let mut vertical = row(y / 2)
+            .iter()
+            .zip(row(neighbor(y, h)))
+            .map(|(&a, &b)| 3 * pack_bgra_u16_lanes(a) + pack_bgra_u16_lanes(b));
+        let mut left = vertical.next()?;
+        scaled.bgra.extend_from_slice(&round_bgra_div16(4 * left));
+        for right in vertical {
+            scaled
+                .bgra
+                .extend_from_slice(&round_bgra_div16(3 * left + right));
+            scaled
+                .bgra
+                .extend_from_slice(&round_bgra_div16(left + 3 * right));
+            left = right;
         }
+        scaled.bgra.extend_from_slice(&round_bgra_div16(4 * left));
     }
-    Image {
-        width: image.width * 2,
-        height: image.height * 2,
-        bgra,
-    }
+    Some(scaled)
 }
+
 pub fn is_meaningful_ocr_line(text: &str) -> bool {
     text.chars().filter(|c| ('가'..='힣').contains(c)).count() >= 2
         || text.bytes().filter(u8::is_ascii_alphanumeric).count() >= 6
@@ -405,6 +444,7 @@ pub struct ScannedList {
     pub rows: Vec<ScannedRow>,
 }
 
+/// 빈 캡처나 픽셀 수가 맞지 않는 캡처는 건너뛴다. 인식기의 오류는 그대로 반환한다.
 pub fn scan_rows<E>(
     captured: &Image,
     client_height: u32,
@@ -414,6 +454,12 @@ pub fn scan_rows<E>(
     mut recognize: impl FnMut(&Image) -> Result<String, E>,
 ) -> Result<ScannedList, E> {
     let mut rows: Vec<ScannedRow> = Vec::new();
+    if client_height == 0 || captured.bgra.is_empty() || captured.check_size().is_err() {
+        return Ok(ScannedList {
+            first_row: None,
+            rows,
+        });
+    }
     let lines = (!controller_mode).then(|| ListLines::new(captured, client_height));
     let first_row = lines.as_ref().and_then(ListLines::first_row);
     let lines = lines.filter(|_| first_row.is_some());
@@ -610,10 +656,13 @@ pub struct NinjaLeague {
 pub fn parse_index_state_leagues(json: &str) -> Result<Vec<NinjaLeague>, serde_json::Error> {
     #[derive(Deserialize)]
     struct State {
-        #[serde(rename = "economyLeagues")]
+        #[serde(
+            rename = "economyLeagues",
+            deserialize_with = "crate::datapack::named_rows"
+        )]
         leagues: Vec<NinjaLeague>,
     }
-    Ok(serde_json::from_str::<State>(json)?.leagues)
+    Ok(crate::datapack::parse_object::<State>(json)?.leagues)
 }
 fn normalize(name: &str) -> String {
     spaces(name).to_lowercase().replace(['’', '‘'], "'")
@@ -726,6 +775,9 @@ impl PriceIndex {
             ..Self::default()
         };
         for (name, price, stale) in prices {
+            if !price.is_finite() || price < 0. {
+                continue;
+            }
             let en = normalize(name);
             for key in std::iter::once(&en).chain(names.aliases.get(&en).into_iter().flatten()) {
                 index.exact.insert(key.clone(), (price, stale));
@@ -850,8 +902,17 @@ pub fn evaluate_rewards(
                 ParsedStack::Count(n) => n,
                 ParsedStack::Missing => 1,
             };
-            let exact = unit_price.map(|p| p * f64::from(count));
-            let total_price = exact.map(|p| (p * 10.0).round() / 10.0);
+            let exact = unit_price
+                .map(|p| p * f64::from(count))
+                .filter(|p| p.is_finite());
+            let total_price = exact.map(|p| {
+                let tenths = p * 10.;
+                if tenths.is_finite() {
+                    tenths.round() / 10.
+                } else {
+                    p
+                }
+            });
             let display_price = match total_price.zip(exact) {
                 None if index.is_known(&parsed.item_name) => NO_PRICE.into(),
                 None => "???".into(),

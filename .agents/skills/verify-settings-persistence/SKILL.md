@@ -30,13 +30,14 @@ description: "TLC for immediate settings saves, restart apply, search lists, clo
 | `SavedBeforeDelivery`, `DeliveryPreservesNewer`, `FollowupSurvives` | 저장소가 결과 전달 전에 실행값을 바꾼다. 늦은 수신이 새 편집을 덮지 않으며 뒤따르는 쓰기를 유지한다. |
 | `SearchLineage`, `MemoSafety`, `CheckRelease` | 후속 검색의 파일 기준과 최신 내용, 바뀌었다 돌아온 메모의 버전, 해제 시점의 누르기 유효성을 확인한다. |
 | `DrainProgress`, `FlowDrainProgress` | 종료 후 회수할 작업을 계속 진행할 수 있으면 무한히 미루지 않는 조건에서 종료 대기가 끝난다. |
+| `TimerButtonTargets` | 저장한 타이머를 누른 뒤 같은 자리에 다른 타이머가 오면 새 타이머를 시작하거나 삭제하지 않는다. |
 | `RestartFailureAppliesSavedSettings` | 재시작 실패 후에도 저장된 값 중 실행 중 바꿀 수 있는 설정을 반영한다. |
 
 일반 닫기와 트레이·메뉴 종료는 열린 창에서 같은 경고 조건을 쓴다. 모델은 경고 전이와 일반 닫기 결과를 검사한다.
 
 ## Coverage Record
 
-- 현재 기준은 `2150aa53`이다. [39개 소스 대조와 한계](../../../tools/formal-traces/verify-settings-persistence/AUDIT.md)를 확인한다.
+- 현재 기준은 `9cef00be2d15`이다. [39개 소스 대조와 한계](../../../tools/formal-traces/verify-settings-persistence/AUDIT.md)를 확인한다.
 - 이전 기준 커밋은 `b8c3b2ae`이다. `121b4834..b8c3b2ae`에서 매니페스트 39개 경로(앱 37개, 코어 2개)를 대상으로 `git log`를 집계한 결과 64개 커밋에서 34개 파일이 바뀌었다.
 - 추가한 다섯 경로에서 저장·종료 규칙에 영향을 주는 변경을 대조했다. 세 코디네이터 파일의 저장 결과 전달과 재시작 실패 처리, `ui/notepad`의 메모·빠른 메모 종료 판정, `map_tracker`의 메모 중복·용량 검사를 아래에서 다룬다. `NoteRevisionSafety`는 삽입과 일괄 삭제에서 거절 시 버전 유지, 두 조건 일치 시에만 삭제를 검사한다. 메모 시계 동작은 Rust의 `clear_notes_requires_the_same_revision_but_ignores_ticks_and_rejected_edits`가 확인한다.
 - PR #433(`373509dc`, `9ab5f667`)의 카드 여백과 단축키 클릭 영역, 찾기·접근성·문구·키 반복 처리, 비동기 창 생성의 성공 경로는 저장과 닫기 순서를 바꾸지 않는다. 빈 색상 허용은 유효 입력, 보관함 휠 설정은 일반 설정 변경으로 대표한다. `SaveTarget`별 CSV 처리와 종료 전 보관함 편집 수거는 별도 경로다.
@@ -54,6 +55,8 @@ description: "TLC for immediate settings saves, restart apply, search lists, clo
 - `coordinator/mod.rs`의 `subscribe_settings_saves`, `subscribe_background_save_failures`와 `coordinator/menu/mod.rs`의 수신을 `EmitResult`와 `DeliverResult`로 나눈다. `WatchResult`는 검색 저장 시각과 감시 읽기 시각을 비교한다.
 - `save_finished`가 `ApplySaved`에서 실행값과 재시작 실패를 동기화한다. `ApplySavedSettings`는 코디네이터가 `store.running()`을 읽는 수신 단계다. 이 사이에 `CommitSetting`, `RequestClose`, `DeliverClose`, `QuitAndCloseSettings`가 올 수 있다.
 - `app/coordinator/settings_apply.rs`를 바꾼 커밋 5개를 확인했다. 단축키 충돌 해소 후 재연결, 시세 요청 취소와 보관함 시세 반영, 로그 경로 변경 시 미궁 위치 초기화는 저장 후 실행값에 영향을 준다. 새 저장이나 종료 조건은 추가되지 않았다.
+- `ui/notepad.rs`의 `AlarmView::start_saved`는 표시한 타이머가 목록에 남아 있는지, `ui/settings_window/timer_list.rs`의 `TimerList::row`는 같은 행에 남아 있는지 확인한다. 다시 그리면 GPUI가 이름과 시간으로 만든 같은 `ElementId`에만 클릭을 보낸다고 가정한다. 실제 누름과 뗌은 `crates/app/tests/race_stress/alarm.rs`에서 확인한다.
+- `TimerButtonTargets`는 전체 설정의 `off` 단계에서 시작·삭제, 다시 그리기 전후, 이름 유무를 조합한다. 첫 행의 원래 값, 새 값을 다시 누르기, 시간 변경, 이름 변경, 빈 목록, 둘째 행 이동까지 여섯 경우씩 총 48개를 검사한다. 버튼은 활성 상태이며 알람 실행과 파일 쓰기 결과는 이 결정표 밖이다.
 - `EditorGuards`는 입력 조건의 정의를 대조하는 결정표 검사다. 실제 편집 전이는 Rust 테스트로 확인한다. `search_editor.rs`의 `search_enter_does_not_cancel_a_pending_paste`, `search_enter_does_not_advance_during_a_discard_hold`, `search_navigation_does_not_retry_a_failed_save`가 Enter와 오류 유지를 다룬다. `maps_and_presets.rs`의 `duplicate_past_run_keys_cannot_open_an_ambiguous_editor`, `full_map_notes_keep_new_text_and_reject_duplicates`가 기록 키와 메모 조건을 다룬다. 빠른 메모는 `rc01_quick_note_draft_warns_only_when_enabled`가 확인한다.
 - 길게 누르기는 `search/render.rs`의 `footer`, `settings_window/page_hold.rs`, `ui/widgets/hold_confirm.rs`에서 확인한다. CSV 재시도는 `slot-persistence`가 검증한다.
 - **Files:** `spec/SettingsPersistence.tla` with `SettingsPersistence.cfg` for the full audit and `SettingsPersistenceFlow.cfg` for the main-flow chart. Both use `spec/view.mjs`.
@@ -109,6 +112,7 @@ TLC 2.19 (rev 5a47802), Temurin 25, one worker, fingerprint 0. Depth includes th
 | 창이 열려 있어도 `AutoClose`, `AutoRestart`를 각각 허용(전체·주 흐름, 깊이 3) | `AutomaticExitProperty` | 13 |
 | 자동 종료에서 저장소 무시(전체·주 흐름) | `AutomaticExitSafe` | 12 |
 | 창이 닫힌 실패 알림 누락, 검색 성공 전달 누락, 저장과 동시인 감시 읽기 무시(각각) | `DeliveryCorrect` | 12 |
+| 버튼 ID에서 이름이나 시간 제거, 시작·삭제 시 현재 목록 대조 생략(각각) | `TimerButtonTargets` | 12 |
 | 붙여넣기 또는 길게 누르는 중 Enter 허용, 탐색으로 오류 지우기, 같은 키 두 건 편집 허용(각각) | `EditorGuards` | 12 |
 | 즉시 반영·일반 설정·검색의 종료 재시도 각각 생략 | `QuitRetriesFailures` | 13 |
 | 종료 대기 완료 시 실패한 즉시 반영 저장을 다시 예약 | `NoRepeatedRetry` | 13 |

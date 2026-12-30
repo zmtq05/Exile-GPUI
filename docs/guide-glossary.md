@@ -3,7 +3,8 @@
 ## 범위와 판정
 
 - 조사 기준: 2026-11-17, PoE1 한국어/영어 클라이언트 데이터 `3.29.3.5`를 최우선으로 대조했다. 추가 표는 설치 클라이언트 `3.30.0.2`에서 읽기 전용으로 추출했으며 각 행에 버전을 구분했다. 한국어 웹 자료로 보완하고, 해당 캠페인 비밀방의 한국어 근거를 찾지 못한 경우 영문 플레이 보고·PoE Wiki를 사용했다. 기존 `https://poedb.tw/kr/` 출처는 비교용으로 보존하며 PoE2 자료는 사용하지 않았다.
-- 커밋 `dc8b829`의 영어 원문(`guide/act-1.toml`~`act-10.toml`)에서 `text`와 `sub`에 직접 적힌 게임 용어를 수집했다. 플레이스홀더로만 등장하는 이름은 수집 대상이 아니며 플레이스홀더를 리터럴로 바꾸지 않았다. 리그 업데이트로 가이드 문장을 고칠 때 이 표의 용어를 쓴다.
+- 영어 원문(`guide/act-1.toml`~`act-10.toml`)에서 `text`와 `sub`에 직접 적힌 게임 용어를 수집했다. 플레이스홀더로만 등장하는 이름은 수집 대상이 아니며 플레이스홀더를 리터럴로 바꾸지 않았다. 리그 업데이트로 가이드 문장을 고칠 때 이 표의 용어를 쓴다.
+- 최초 조사에 기록된 `dc8b829`는 현재 저장소 이력에서 조회되지 않는다. 등장 막을 다시 확인하려면 번역 전 영문 가이드(`bbe5864e`)와 한국어 용어 확정본(`30cad924`)에서 같은 단계 ID의 `text`와 `sub`를 대조한다.
 - 중복 등장과 숫자 수량은 합쳤다. 조합법은 단계가 다르면 별도 항목이다. 몬스터명/둥지, 개별 보상/숨겨진 젬 장치처럼 서로 다른 대상을 가리키면 따로 적었다. 이동 방향·지도 형상 같은 일반 설명은 아래 문체 표에만 적었다.
 - **총 192개: 클라이언트 확인 187개, 웹 확인 4개, 제안 1개(Boat).** 클라이언트 확인에는 희귀도+장비 종류 등 확인된 요소를 조합한 설명형 항목도 포함하며, 전체가 고정 클릭 표제라는 뜻은 아니다. 작업대 조합법 47개는 전체 영문 표제와 같은 RecipeId의 한국어 표제를 확인했다. 각 행은 가장 우선하는 근거로 한 번만 집계했다.
 - `poedb 없음`은 이전 조사에서 대응 표제를 찾지 못했다는 뜻이며, 현재의 확인 여부는 새 **확인 근거** 열을 따른다. 한국어 칸의 **제안**은 공식 클라이언트명 미확정을 뜻한다. 기존 poedb 퀘스트 표현과 클릭 표제가 다른 경우 둘을 비고에서 구분하고 클라이언트의 클릭 표제를 우선했다.
@@ -108,7 +109,7 @@
 | Corrupted Unique | 타락한 고유 아이템 | poedb 없음 | 웹 확인 · https://www.poewiki.net/wiki/Guide:Campaign_landmarks | 등장: 7막. 7막 부패의 사원 1층: 타락 희귀 무기·갑옷 및 타락 고유 무기 보관함. https://www.reddit.com/r/pathofexile/comments/1rmzpaw/spoilers_328_new_campaign_secrets/ 와 일치. 몬스터가 아닌 아이템; 방향은 영어 원문 유지. 기존 조사 번역 타락한 고유 몬스터 → 타락한 고유 아이템. |
 | Deshret | 데쉬렛 | https://poedb.tw/kr/Breaking_the_Seal | 클라이언트 확인 · `3.29.3.5 NPCTalk[544].DialogueOption` = 데쉬렛 | 등장: 4막. |
 | Gemling Legionnaires | 마석 군단병 | https://poedb.tw/kr/Gemling_Legionnaire | 클라이언트 확인 · `3.29.3.5 MonsterVarieties[4646] Metadata/Monsters/GemlingLegionnaire/GemlingLegionnaireFireball.Name` = 마석 군단병 | 등장: 8막. Gemling Legionnaire=마석 군단병; 복수형도 동일. |
-| Innocence | 이노센스 | https://poedb.tw/kr/Act_5 | 클라이언트 확인 · `3.29.3.5 MonsterVarieties[5769] Metadata/Monsters/KitavaBoss/InnocenceSin/Innocence.Name` = 이노센스 | 등장: 5,10막. |
+| Innocence | 이노센스 | https://poedb.tw/kr/Act_5 | 클라이언트 확인 · `3.29.3.5 MonsterVarieties[5769] Metadata/Monsters/KitavaBoss/InnocenceSin/Innocence.Name` = 이노센스 | 등장: 10막. 5막과 10막의 장소명 Sanctum of Innocence는 순결의 지성소로 따로 집계했다. |
 | Karui | 카루이 | https://poedb.tw/kr/Kitavas_Torments | 클라이언트 확인 · `3.29.3.5 ClientStrings[989] ObjectDisplayTextHakuSpirit.Text` = 카루이 혼백 | 등장: 5막. Karui Spirit=카루이 혼백에서 종족 부분. 개별 몬스터명으로 치환하지 않음. |
 | Lady Dialla | 디알라 부인 | https://poedb.tw/kr/Act_3 | 클라이언트 확인 · `3.29.3.5 NPCs[20] Metadata/NPC/Act3/Dialla.Name` = 디알라 부인 | 등장: 3,4막. |
 | Lilly Roth | 릴리 로스 | https://poedb.tw/kr/Act_5 | 클라이언트 확인 · `3.29.3.5 NPCs[189] Metadata/NPC/Act5/Lilly.Name` = 릴리 로스 | 등장: 5,10막. |
@@ -197,7 +198,7 @@
 | All Resistances - Rank 1 | 모든 저항 - 1단계 | https://poedb.tw/kr/Crafting_Bench | 클라이언트 확인 · `3.30.0.2 RecipeUnlockDisplay[33] RecipeId=139.Description` = 모든 저항 - 1단계 | 등장: 4막. 영문 전체 Description 정확 일치; 같은 RecipeId의 한국어 Description. 이 RecipeId는 3.29.3.5 CraftingBenchOptions에도 존재한다. |
 | Attack and Cast Speed - Rank 2 | 공격 및 시전 속도 - 2단계 | https://poedb.tw/kr/Crafting_Bench | 클라이언트 확인 · `3.30.0.2 RecipeUnlockDisplay[28] RecipeId=169.Description` = 공격 및 시전 속도 - 2단계 | 등장: 9막. 영문 전체 Description 정확 일치; 같은 RecipeId의 한국어 Description. 이 RecipeId는 3.29.3.5 CraftingBenchOptions에도 존재한다. |
 | Attack, Cast and Warcry Speed - Rank 1 | 공격, 시전 및 함성 속도 - 1단계 | https://poedb.tw/kr/Crafting_Bench | 클라이언트 확인 · `3.30.0.2 RecipeUnlockDisplay[10] RecipeId=168.Description` = 공격, 시전 및 함성 속도 - 1단계 | 등장: 4막. 영문 전체 Description 정확 일치; 같은 RecipeId의 한국어 Description. 이 RecipeId는 3.29.3.5 CraftingBenchOptions에도 존재한다. |
-| Attributes - Rank 2 | 능력치 - 2단계 | https://poedb.tw/kr/Crafting_Bench | 클라이언트 확인 · `3.30.0.2 RecipeUnlockDisplay[9] RecipeId=141.Description` = 능력치 - 2단계 | 등장: 6,9막. 영문 전체 Description 정확 일치; 같은 RecipeId의 한국어 Description. 이 RecipeId는 3.29.3.5 CraftingBenchOptions에도 존재한다. |
+| Attributes - Rank 2 | 능력치 - 2단계 | https://poedb.tw/kr/Crafting_Bench | 클라이언트 확인 · `3.30.0.2 RecipeUnlockDisplay[9] RecipeId=141.Description` = 능력치 - 2단계 | 등장: 6막. 9막의 전체 능력치 - 2단계는 RecipeId=145로 구분한다. 영문 전체 Description과 같은 RecipeId의 한국어 Description을 확인했다. 이 RecipeId는 3.29.3.5 CraftingBenchOptions에도 존재한다. |
 | Chaos Damage - Rank 1 | 카오스 피해 - 1단계 | https://poedb.tw/kr/Crafting_Bench | 클라이언트 확인 · `3.30.0.2 RecipeUnlockDisplay[11] RecipeId=180.Description` = 카오스 피해 - 1단계 | 등장: 7막. 영문 전체 Description 정확 일치; 같은 RecipeId의 한국어 Description. 이 RecipeId는 3.29.3.5 CraftingBenchOptions에도 존재한다. |
 | Chaos Damage - Rank 2 | 카오스 피해 - 2단계 | https://poedb.tw/kr/Crafting_Bench | 클라이언트 확인 · `3.30.0.2 RecipeUnlockDisplay[30] RecipeId=181.Description` = 카오스 피해 - 2단계 | 등장: 10막. 영문 전체 Description 정확 일치; 같은 RecipeId의 한국어 Description. 이 RecipeId는 3.29.3.5 CraftingBenchOptions에도 존재한다. |
 | Cold Damage - Rank 1 | 냉기 피해 - 1단계 | https://poedb.tw/kr/Crafting_Bench | 클라이언트 확인 · `3.30.0.2 RecipeUnlockDisplay[6] RecipeId=173.Description` = 냉기 피해 - 1단계 | 등장: 4막. 영문 전체 Description 정확 일치; 같은 RecipeId의 한국어 Description. 이 RecipeId는 3.29.3.5 CraftingBenchOptions에도 존재한다. |

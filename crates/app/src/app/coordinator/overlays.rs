@@ -945,6 +945,10 @@ impl Coordinator {
     }
 }
 
+#[cfg(all(test, windows))]
+#[path = "../../../tests/race_stress/gem_links.rs"]
+mod race_stress;
+
 #[cfg(test)]
 mod tests {
     use exile_core::geometry::PhysicalRect;
@@ -1716,14 +1720,14 @@ mod tests {
         assert!(pictures.layout.hold.is_none());
     }
 
-    const LINKS_RECT: PhysicalRect = PhysicalRect {
+    pub(super) const LINKS_RECT: PhysicalRect = PhysicalRect {
         x: 100,
         y: 120,
         width: 360,
         height: 240,
     };
 
-    fn links_popup(
+    pub(super) fn links_popup(
         app: &mut gpui::TestAppContext,
         hwnd: exile_platform::Hwnd,
         on_close: impl Fn(gpui::WindowId) + 'static,

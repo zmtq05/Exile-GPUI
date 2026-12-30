@@ -1,15 +1,17 @@
 """poe.ninja의 리그와 시세 원문을 게임별 JSON으로 모은다."""
 
-import argparse
+from collections.abc import Callable
 import json
+import math
+import os
 from pathlib import Path
+import re
 import time
-from typing import Callable
 from urllib.parse import urlencode
-from urllib.request import Request, urlopen
 
 
 MIRROR_SIZE_LIMIT = 16 * 1024 * 1024
+SURROGATE = re.compile(r"[\ud800-\udfff]")
 FETCH_TYPES = {
     "poe1": (
         "AllflameEmber", "Astrolabe", "Currency", "DeliriumOrb", "EnshroudingCrystal",
@@ -22,51 +24,114 @@ FETCH_TYPES = {
 }
 
 
+def unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("중복 JSON 필드")
+    return fields
+
+
+def invalid_number(token):
+    raise ValueError(f"잘못된 JSON 숫자: {token}")
+
+
+RESPONSE_DECODER = json.JSONDecoder(
+    parse_int=float, parse_constant=invalid_number, object_pairs_hook=unique_fields,
+)
+
+
+def response_object(body: str) -> dict:
+    if not isinstance(body, str) or (not body.isascii() and SURROGATE.search(body)):
+        raise ValueError("응답 본문은 UTF-8 문자열이어야 합니다")
+    try:
+        data = RESPONSE_DECODER.decode(body)
+    except RecursionError as error:
+        raise ValueError("JSON 중첩이 너무 깊습니다") from error
+    if not isinstance(data, dict):
+        raise ValueError("JSON 객체가 필요합니다")
+    return data
+
+
+def has_text(value) -> bool:
+    return isinstance(value, str) and bool(value.strip()) and (value.isascii() or not SURROGATE.search(value))
+
+
 def league_names(body: str) -> list[str]:
-    leagues = json.loads(body)["economyLeagues"]
+    leagues = response_object(body).get("economyLeagues")
     if not isinstance(leagues, list) or not leagues:
         raise ValueError("빈 리그 목록")
     for league in leagues:
-        if not isinstance(league["name"], str) or not isinstance(league["displayName"], str):
+        if not isinstance(league, dict) or not has_text(league.get("name")) or not has_text(league.get("displayName")):
             raise ValueError("잘못된 리그 정보")
-    return [league["name"] for league in leagues]
+    return list(dict.fromkeys(league["name"] for league in leagues))
 
 
 def check_number(value) -> None:
-    if type(value) not in (int, float) or not -float("inf") < value < float("inf"):
+    if type(value) is not float or not math.isfinite(value) or value < 0:
         raise ValueError("잘못된 시세 값")
 
 
-def check_overview(body: str) -> None:
-    data = json.loads(body, parse_int=float)
-    core = data["core"]
-    if not isinstance(core["primary"], str) or not isinstance(core.get("rates", {}), dict):
+def check_overview(body: str, game: str | None = None) -> None:
+    data = response_object(body)
+    core = data.get("core")
+    if not isinstance(core, dict) or not has_text(core.get("primary")):
         raise ValueError("잘못된 기준 화폐")
-    for rate in core.get("rates", {}).values():
+    rates = core.get("rates", {})
+    if not isinstance(rates, dict):
+        raise ValueError("잘못된 기준 화폐")
+    for unit, rate in rates.items():
+        if not has_text(unit):
+            raise ValueError("잘못된 환율 단위")
         check_number(rate)
+    units = ("chaos", "divine") if game == "poe1" else ("chaos", "divine", "exalted")
+    display_rate = 1
+    if core["primary"] not in units:
+        display_rate = min((rates[u] for u in units if rates.get(u, 0) > 0), default=0)
+        if not display_rate:
+            raise ValueError("표시할 수 있는 환율 단위가 없습니다")
     items = data.get("items", [])
     if not isinstance(items, list):
         raise ValueError("잘못된 아이템 목록")
+    item_ids = set()
     for item in items:
-        if not isinstance(item["id"], str) or not isinstance(item["name"], str):
+        if (
+            not isinstance(item, dict) or not has_text(item.get("id"))
+            or not has_text(item.get("name")) or item["id"] in item_ids
+        ):
             raise ValueError("잘못된 아이템")
-    if not isinstance(data["lines"], list) or not data["lines"]:
+        item_ids.add(item["id"])
+    lines = data.get("lines")
+    if not isinstance(lines, list) or not lines:
         raise ValueError("빈 시세 목록")
-    for line in data["lines"]:
-        if not isinstance(line["id"], str) or not line["id"]:
+    line_ids = set()
+    for line in lines:
+        if not isinstance(line, dict) or not has_text(line.get("id")) or line["id"] in line_ids:
             raise ValueError("잘못된 시세 식별자")
-        check_number(line["primaryValue"])
+        line_ids.add(line["id"])
+        check_number(line.get("primaryValue"))
+        if not math.isfinite(line["primaryValue"] * display_rate):
+            raise ValueError("환산 가능한 시세 값이 없습니다")
         sparkline = line.get("sparkline")
-        if sparkline is not None:
-            if not isinstance(sparkline, dict) or not isinstance(sparkline.get("data", []), list):
-                raise ValueError("잘못된 추세")
-            for value in sparkline.get("data", []):
-                if value is not None:
-                    check_number(value)
+        if sparkline is None:
+            continue
+        if not isinstance(sparkline, dict):
+            raise ValueError("잘못된 추세")
+        trend = sparkline.get("data")
+        if trend is None:
+            continue
+        if not isinstance(trend, list):
+            raise ValueError("잘못된 추세")
+        for value in trend:
+            if value is not None and (type(value) is not float or not math.isfinite(value)):
+                raise ValueError("잘못된 시세 값")
 
 
 def valid_timestamp(value) -> bool:
     return type(value) is int and 0 <= value < 2**64
+
+
+def utf8_size(text: str) -> int:
+    return len(text) if text.isascii() else len(text.encode("utf-8"))
 
 
 def check_size(game: str, size: int) -> None:
@@ -74,15 +139,33 @@ def check_size(game: str, size: int) -> None:
         raise ValueError(f"{game}: 미러 파일은 16 MiB 미만이어야 합니다 ({size}바이트)")
 
 
+def check_entry(game: str, entry: dict) -> None:
+    if not isinstance(entry, dict) or not valid_timestamp(entry.get("fetched_at")):
+        raise ValueError(f"{game}: 잘못된 시세 수집 시각")
+    check_overview(entry.get("body"), game)
+
+
 def check_groups(game: str, leagues: dict) -> None:
-    if not leagues or not all(isinstance(entries, dict) and entries for entries in leagues.values()):
+    if not isinstance(leagues, dict) or not leagues or not all(
+        has_text(name) and isinstance(entries, dict) and entries for name, entries in leagues.items()
+    ):
         raise ValueError(f"{game}: 빈 시세 묶음")
+    for entries in leagues.values():
+        for kind, entry in entries.items():
+            if not has_text(kind):
+                raise ValueError(f"{game}: 잘못된 시세 종류")
+            check_entry(game, entry)
 
 
 def build_game(game: str, fetcher: Callable[[str], str], *, previous=None, max_leagues=4):
+    from http.client import HTTPException
+
+    if game not in FETCH_TYPES or type(max_leagues) is not int or max_leagues < 1:
+        raise ValueError("게임 종류 또는 최대 리그 수가 잘못됐습니다")
     if (
         not isinstance(previous, dict)
         or previous.get("game") != game
+        or type(previous.get("format_version")) is not int
         or previous.get("format_version") != 1
         or not valid_timestamp(previous.get("generated_at"))
         or not isinstance(previous.get("leagues"), dict)
@@ -94,7 +177,7 @@ def build_game(game: str, fetcher: Callable[[str], str], *, previous=None, max_l
         index = fetcher(f"{base}/data/index-state")
         names = league_names(index)
         index_fetched_at = int(time.time())
-    except (OSError, ValueError, KeyError, TypeError) as error:
+    except (OSError, HTTPException, ValueError, KeyError, TypeError) as error:
         print(f"{game} index-state: {error}")
         index = previous.get("index_state")
         try:
@@ -106,6 +189,8 @@ def build_game(game: str, fetcher: Callable[[str], str], *, previous=None, max_l
             return None
 
     leagues = {}
+    raw_bytes = utf8_size(index)
+    check_size(game, raw_bytes)
     for name in names[:max_leagues]:
         old = previous.get("leagues", {}).get(name, {})
         entries = {}
@@ -113,22 +198,23 @@ def build_game(game: str, fetcher: Callable[[str], str], *, previous=None, max_l
             query = urlencode({"league": name, "type": kind})
             try:
                 body = fetcher(f"{base}/economy/exchange/current/overview?{query}")
-                check_overview(body)
+                check_overview(body, game)
                 entries[kind] = {"fetched_at": int(time.time()), "body": body}
-            except (OSError, ValueError, KeyError, TypeError) as error:
+            except (OSError, HTTPException, ValueError, KeyError, TypeError) as error:
                 print(f"{game} {name} {kind}: {error}")
                 entry = old.get(kind) if isinstance(old, dict) else None
-                if not isinstance(entry, dict) or not valid_timestamp(entry.get("fetched_at")):
-                    continue
                 try:
-                    check_overview(entry["body"])
-                except (ValueError, KeyError, TypeError):
+                    check_entry(game, entry)
+                except ValueError:
                     continue
-                entries[kind] = entry
+                entries[kind] = {"fetched_at": entry["fetched_at"], "body": entry["body"]}
+            raw_bytes += utf8_size(entries[kind]["body"])
+            check_size(game, raw_bytes)
         if entries:
             leagues[name] = entries
 
-    check_groups(game, leagues)
+    if not leagues:
+        raise ValueError(f"{game}: 빈 시세 묶음")
     return {
         "format_version": 1,
         "game": game,
@@ -139,7 +225,57 @@ def build_game(game: str, fetcher: Callable[[str], str], *, previous=None, max_l
     }
 
 
+def content_length(headers) -> int | None:
+    lengths = set()
+    for key, value in headers.items():
+        if key.lower() != "content-length":
+            continue
+        for field in value.split(","):
+            digits = field.strip(" \t")
+            if not digits.isascii() or not digits.isdecimal():
+                raise ValueError("잘못된 Content-Length")
+            lengths.add(int(digits))
+    if len(lengths) > 1:
+        raise ValueError("서로 다른 Content-Length")
+    return next(iter(lengths), None)
+
+
+def read_limited(source, label: str, expected: int | None = None) -> str:
+    if expected is not None:
+        check_size(label, expected)
+    data = source.read(MIRROR_SIZE_LIMIT)
+    check_size(label, len(data))
+    if expected is not None and len(data) != expected:
+        raise ValueError(f"{label}: 응답 길이가 Content-Length와 다릅니다")
+    return data.decode("utf-8")
+
+
+def write_mirror(path: Path, mirror: dict) -> None:
+    from tempfile import NamedTemporaryFile
+
+    encoder = json.JSONEncoder(ensure_ascii=False, allow_nan=False)
+    output = NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.", delete=False)
+    temp = Path(output.name)
+    try:
+        with output:
+            game = path.stem
+            size = 0
+            for part in encoder.iterencode(mirror):
+                chunk = part.encode("utf-8")
+                size += len(chunk)
+                check_size(game, size)
+                output.write(chunk)
+            output.flush()
+            os.fsync(output.fileno())
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
 def main():
+    import argparse
+    from urllib.request import Request, urlopen
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--game", choices=["all", *FETCH_TYPES], default="all")
     parser.add_argument("--out-dir", type=Path, required=True)
@@ -147,13 +283,16 @@ def main():
     parser.add_argument("--max-leagues", type=int, default=4)
     parser.add_argument("--timeout", type=float, default=15)
     args = parser.parse_args()
-    if args.max_leagues < 1 or args.timeout <= 0:
+    if args.max_leagues < 1 or not math.isfinite(args.timeout) or args.timeout <= 0:
         parser.error("--max-leagues와 --timeout은 양수여야 합니다")
 
     def fetch(url):
         request = Request(url, headers={"User-Agent": "Exile-GPUI/market-mirror"})
         with urlopen(request, timeout=args.timeout) as response:
-            return response.read().decode("utf-8")
+            if response.status != 200:
+                raise ValueError(f"HTTP {response.status}")
+            length = content_length(response.headers)
+            return read_limited(response, "poe.ninja", length)
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
     for game in FETCH_TYPES if args.game == "all" else [args.game]:
@@ -161,14 +300,15 @@ def main():
         previous = None
         if args.previous:
             try:
-                previous = json.loads((args.previous / filename).read_text(encoding="utf-8"))
-            except (OSError, ValueError) as error:
+                with (args.previous / filename).open("rb") as source:
+                    previous = json.loads(
+                        read_limited(source, game), object_pairs_hook=unique_fields, parse_constant=invalid_number,
+                    )
+            except (OSError, ValueError, RecursionError) as error:
                 print(f"{filename}: {error}")
         mirror = build_game(game, fetch, previous=previous, max_leagues=args.max_leagues)
         if mirror is not None:
-            payload = json.dumps(mirror, ensure_ascii=False).encode("utf-8")
-            check_size(game, len(payload))
-            (args.out_dir / filename).write_bytes(payload)
+            write_mirror(args.out_dir / filename, mirror)
 
 
 if __name__ == "__main__":

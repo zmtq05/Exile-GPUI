@@ -154,6 +154,40 @@ Windows 스크립트는 시작할 때 이 작업 트리의 `target/` 아래에�
 
 Linux에서는 `tools/ui-shots.sh [NAME...]`를 씁니다. Vulkan 드라이버(헤드리스 lavapipe 가능)가 필요하고 필요한 패키지는 워크플로 파일에 있습니다. 이 스크린샷 테스트(`exile-app`의 `ui_shots`)는 Linux에서도 돌지만, 그 밖의 앱 단위·통합 테스트는 Windows에서만 실행됩니다.
 
+### 실게임 점검 창
+
+게임을 켜고 저장소 루트에서 PowerShell 7로 [점검 창](../tools/owner-checks.ps1)을 엽니다.
+
+```powershell
+pwsh -NoProfile -STA -File tools/owner-checks.ps1
+```
+
+- 미검증이나 나중에 항목이 한 탭에만 남으면 그 탭부터 열립니다. 여러 탭에 남았을 때는 실행 중인 카카오 게임 창이 하나면 해당 게임을, 아니면 **앱**을 엽니다. 단축키를 바꿨다면 지정한 키를 쓰세요.
+- **통과**나 **나중에**를 누르면 저장하고 다음 항목을 표시합니다. **실패**는 증상만 적고 Enter로 저장하거나 ESC로 취소하세요. 이미 판정한 항목은 위 목록에서 골라 **결과 수정**을 누르세요.
+- 같은 명령으로 다시 열면 남은 항목부터 이어갑니다. **나중에**로 미룬 항목은 미검증으로 남습니다. 한 항목의 일부 단계만 통과하면 **일부**, 한 단계라도 실패하면 **실패**입니다.
+- **보고서**로 `target/owner-checks/owner-checks-todo.md`를 엽니다. 원본 [점검표](owner-checks-todo.md)는 바뀌지 않습니다. 다른 빌드를 점검하려면 `-OutputDir target/owner-checks-02`처럼 새 폴더를 지정하세요. 처음 열 때 `-AppCommit`에 앱의 커밋 해시를 지정할 수 있습니다.
+- 이전 58단계 또는 22단계 기록을 처음 열 때 원본을 같은 폴더의 `session.legacy.*.json`에 보관합니다. 게임·항목·조작·통과 기준이 같은 단계만 결과와 시각을 이어받습니다. 보고서에 [PoE1 안전 기록](usage.md#설정-위치-및-개인정보-주의)의 전경 전환 횟수와 창별 증가량을 자동으로 표시합니다. 비교할 자료가 부족하면 미검증으로 표시하며 수동 판정에는 합산하지 않습니다.
+
+### 수동 점검에서 분리한 테스트
+
+게임을 종료하거나 연결을 끊을 필요가 없습니다. 데이터 팩 서버에 연결할 수 없는 경우는 로컬 주소로 재현합니다. 테스트는 임시 폴더에서 기존 팩 유지, 재시도와 취소, 갱신 적용, 실행 파일 교체와 재시작 조건을 확인합니다. 배포판에서 재시작 뒤 성공 알림이 실제로 보이는지는 별도 배포 검증 대상입니다.
+
+```powershell
+cargo test -p exile-app --lib --test logic -- pack_startup:: datapack_update:: app_update:: restart:: lifecycle::update_tests:: pump_reports_everything_ready
+cargo test -p exile-platform --lib --test unit -- hook:: hook_dispatch::
+cargo test -p exile-app --lib -- poe1_guide_ shown_windows_restart_after_each_toggle_without_shutdown
+cargo test -p exile-platform --lib -- log_reader::tests::startup_ watchdog_recovers_missed_game_return first_inventory_key_passes
+cargo test -p exile-core --lib --test core -- map_events:: input::scene:: map_event_lines korean_infamous_mercenary
+cargo test -p exile-app --lib -- menus_and_overlays:: stash_ninja:: map_info:: map_event
+cargo test -p exile-app --test paste
+```
+
+- PoE1 재접속 테스트는 모의 로그로 로그인과 마을 진입을 재현합니다. Windows 테스트 창에서 가이드 표시 시점, 직접 끈 상태의 유지, 포커스 변화를 확인합니다. 전경 복귀를 감지하기 전후에 소지품 키(`I`)를 누르면 앱이 첫 누름·반복·뗌을 모두 통과시키는지도 검사합니다. 실제 게임 안에서 소지품이 열리는지는 판정하지 않습니다.
+- 전경 전환 중 키·마우스 버튼을 놓치거나 계속 누른 경우는 훅 테스트에서 입력 순서를 재현합니다. 실제 UAC 보안 화면 전환은 이 테스트로 확인할 수 없습니다.
+- 오버레이마다 반복하던 클릭과 숫자 키 확인은 입력 처리 테스트와 게임 안 대표 동작으로 나눴습니다. PoE1에서 가이드 본문, 젬 획득 창, 맵 정보로 확인하며 보관함 시세와 치트시트가 겹치는 경우는 PoE2에 남겼습니다.
+- 클립보드 복원은 붙여넣기 테스트와 아래 Windows 플랫폼 시험에서 다룹니다. 일반·비공개 텍스트, 파일, HTML, 이미지, 지연 렌더링 플랫폼 시험은 2026-12-09에 통과했습니다.
+- 맵 이벤트는 로그 예시와 알림 조건을 코드로 검사합니다. 실제 전투 중의 가독성과 새 대사 수집은 수동 출시 점검에서 제외했습니다. 화면 보정 참고 그림 중 패시브 트리와 룬형성 제목은 한국어 캡처로 교체할 작업이 남았습니다.
+
 ### 수동 플랫폼 시험 (`#[ignore]`)
 
 ```powershell

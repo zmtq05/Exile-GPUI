@@ -1,8 +1,10 @@
 ---- MODULE Win32HookCapture ----
 (*
- *   - "menu":  hook::MenuWatch RwLock rect publication and outside,
+ *   - "menu":  hook::MenuWatch owner cleanup, RwLock rect publication and outside,
  *              including panels.rs search_repositioned -> hook.update_item_menu_rect and
  *              map_info.rs held map activation and coverage updates
+ *   - "note": queued NotepadWheel across target changes and reopens (panels.rs,
+ *             ui/notepad.rs and menu/mod.rs)
  *   - "key":   논리 키 슬롯별 Press와 최초 눌림을 전달한 대상 (dispatch.rs)
  *   - "wgc":   WgcCapturer closed flag vs frame/cached-frame return (capture/wgc.rs)
  *   - "stash": Ctrl+wheel routing before normal wheel handling (mouse.rs, dispatch.rs, keyboard.rs)
@@ -36,7 +38,7 @@ CONSTANTS
     UseForeground    \* game foreground may change
 
 VARIABLES
-    part, stash, repeatPulse, detail,
+    part, stash, repeatPulse, note, mw_cleanup, detail,
     \* mw_rect는 사각형을 발행한 메뉴 ID다. 0이면 영역이 없다(None).
     \* mw_write_id는 쓰기 잠금을 놓기 전에 게시할 ID다.
     mw_next_id, mw_requested, mw_ready, mw_id, mw_lock, mw_rect, mw_version, mw_write_id,
@@ -103,7 +105,7 @@ VARIABLES
     rt_press_while_down, \* the coordinator received a press before the previous press ended
     rt_long_after_end    \* the coordinator received Long after that press had ended
 
-menu_vars == <<mw_next_id, mw_requested, mw_ready, mw_id, mw_lock, mw_rect,
+menu_vars == <<mw_cleanup, mw_next_id, mw_requested, mw_ready, mw_id, mw_lock, mw_rect,
                mw_version, mw_write_id, mw_reader_id, torn_rect_observed, mw_dismiss, wrong_dismissal>>
 key_vars == <<key_press, key_delivery, key_other, otherSeen>>
 wgc_vars == <<wgc_result, wgc_session, wgc_closed, wgc_cache, wgc_pc, wgc_frame, wgc_passed_closed,
@@ -117,7 +119,7 @@ cal_vars == <<cal_release_pending, cal_active, cal_phys, cal_pressed, cal_game_d
               cal_game_up_eaten, cal_last, cal_last_fresh, cal_last_active, cal_last_emitted>>
 rt_vars == <<rt_queue, rt_pending, rt_key, rt_long, rt_silent, rt_prev_silent, rt_app_down,
              rt_table, rt_open, rt_press_while_down, rt_long_after_end>>
-primary == <<part, stash, repeatPulse, menu_vars, key_vars, wgc_vars, wheel_vars, cal_vars, rt_vars>>
+primary == <<part, note, stash, repeatPulse, menu_vars, key_vars, wgc_vars, wheel_vars, cal_vars, rt_vars>>
 vars == <<primary, detail>>
 
 \* "note" is a paged pinned
@@ -146,13 +148,16 @@ SceneWheel(scene, spot) ==
     ELSE IF spot = "links" /\ scene.sets = "scroll" THEN "none"
     ELSE IF scene.sets /= "off" THEN "links" ELSE "none"
 
-MenuFrame == part = "menu" /\ UNCHANGED <<part, stash, repeatPulse, key_vars, wgc_vars, wheel_vars, cal_vars, rt_vars>>
-KeyScope == part = "key" /\ UNCHANGED <<part, stash, menu_vars, wgc_vars, wheel_vars, cal_vars, rt_vars>>
+MenuScope == part = "menu" /\ UNCHANGED <<part, note, stash, repeatPulse, key_vars, wgc_vars, wheel_vars, cal_vars, rt_vars>>
+NoCleanup == [owner |-> 0, step |-> "idle"]
+MenuHookFrame == MenuScope /\ UNCHANGED mw_cleanup
+MenuFrame == MenuHookFrame /\ mw_cleanup = NoCleanup
+KeyScope == part = "key" /\ UNCHANGED <<part, note, stash, menu_vars, wgc_vars, wheel_vars, cal_vars, rt_vars>>
 KeyFrame == KeyScope /\ UNCHANGED repeatPulse
-WgcFrame == part = "wgc" /\ UNCHANGED <<part, stash, repeatPulse, menu_vars, key_vars, wheel_vars, cal_vars, rt_vars>>
-WheelFrame == part = "wheel" /\ UNCHANGED <<part, stash, repeatPulse, menu_vars, key_vars, wgc_vars, cal_vars, rt_vars>>
-CalFrame == part = "cal" /\ UNCHANGED <<part, stash, repeatPulse, menu_vars, key_vars, wgc_vars, wheel_vars, rt_vars>>
-RetryFrame == part = "retry" /\ UNCHANGED <<part, stash, repeatPulse, menu_vars, key_vars, wgc_vars, wheel_vars, cal_vars>>
+WgcFrame == part = "wgc" /\ UNCHANGED <<part, note, stash, repeatPulse, menu_vars, key_vars, wheel_vars, cal_vars, rt_vars>>
+WheelFrame == part = "wheel" /\ UNCHANGED <<part, note, stash, repeatPulse, menu_vars, key_vars, wgc_vars, cal_vars, rt_vars>>
+CalFrame == part = "cal" /\ UNCHANGED <<part, note, stash, repeatPulse, menu_vars, key_vars, wgc_vars, wheel_vars, rt_vars>>
+RetryFrame == part = "retry" /\ UNCHANGED <<part, note, stash, repeatPulse, menu_vars, key_vars, wgc_vars, wheel_vars, cal_vars>>
 
 RtCap == 1
 RtEvents == {"press", "stale", "short", "long", "release", "other"}
@@ -377,8 +382,16 @@ WorkerSafety ==
          /\ WorkerSend => detail'.sent /\ ~detail.closed
     ]_vars
 
+NoteScene(opening, revision, target) ==
+    [id |-> opening + revision, opening |-> opening, target |-> target]
+NoNoteEvent == NoteScene(0, 0, 0)
+NoteScenes == [id : 1..3, opening : 1..2, target : 1..2]
+
 TypeOK ==
     /\ DetailType
+    /\ note \in [opening : 1..2, revision : 0..1, target : 1..2, renamed : BOOLEAN,
+                 published : NoteScenes, queued : NoteScenes \cup {NoNoteEvent}, turned : 0..2]
+    /\ mw_cleanup \in {NoCleanup} \cup [owner : 1..2, step : {"hide", "close", "request"}]
     /\ repeatPulse \in BOOLEAN
     /\ stash.sample \in StashCases /\ stash.delta \in Deltas
     /\ stash.before \in -119..119 /\ stash.remainder \in -119..119
@@ -423,6 +436,9 @@ TypeOK ==
     /\ rt_press_while_down \in BOOLEAN /\ rt_long_after_end \in BOOLEAN
 
 Init ==
+    /\ note = [opening |-> 1, revision |-> 0, target |-> 1, renamed |-> FALSE,
+               published |-> NoteScene(1, 0, 1), queued |-> NoNoteEvent, turned |-> 0]
+    /\ mw_cleanup = NoCleanup
     /\ stash = EmptyStash /\ repeatPulse = FALSE
     /\ part \in Parts
     /\ detail = DetailInit(part)
@@ -452,17 +468,17 @@ Init ==
 
 \* ---------------------------------------------------------------------------
 \* 쓰기 중 try_read 실패는 관찰 상태를 바꾸지 않는다.
-\* The coordinator closes one item-menu owner before it prepares or activates another.
 PrepareMenu ==
     /\ MenuFrame
-    /\ mw_requested = 0 /\ mw_id = 0 /\ mw_lock # "write"
+    /\ mw_lock # "write"
+    /\ (mw_requested = 0 /\ mw_id = 0) \/ mw_requested = 1
     /\ mw_requested' = mw_next_id
     /\ mw_next_id' = IF mw_next_id < 2 THEN 2 ELSE mw_next_id
     /\ UNCHANGED <<mw_ready, mw_id, mw_lock, mw_rect, mw_version, mw_write_id, mw_reader_id,
                    torn_rect_observed, mw_dismiss, wrong_dismissal>>
 
 HookConfirmReady ==
-    /\ MenuFrame
+    /\ MenuHookFrame
     /\ mw_requested # 0
     /\ mw_ready' = mw_requested
     /\ UNCHANGED <<mw_next_id, mw_requested, mw_id, mw_lock, mw_rect, mw_version, mw_write_id,
@@ -513,21 +529,30 @@ PublishMenu ==
     /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_rect, mw_version, mw_reader_id, torn_rect_observed,
                    mw_dismiss, wrong_dismissal>>
 
-ClearMenu(owner) ==
-    /\ MenuFrame
-    /\ mw_lock # "write"
-    /\ mw_id' = IF owner = mw_id THEN 0 ELSE mw_id
-    /\ mw_requested' = IF owner = mw_requested THEN 0 ELSE mw_requested
-    /\ UNCHANGED <<mw_next_id, mw_ready, mw_lock, mw_rect, mw_version, mw_write_id, mw_reader_id,
-                   torn_rect_observed, mw_dismiss, wrong_dismissal>>
+BeginCleanup ==
+    /\ MenuScope
+    /\ mw_lock # "write" /\ mw_cleanup = NoCleanup
+    /\ \E owner \in 1..(IF mw_id # 0 THEN mw_id ELSE mw_requested), step \in {"hide", "close"} :
+        /\ step = "close" \/ (mw_id # 0 /\ mw_requested # 0)
+        /\ mw_cleanup' = [owner |-> owner, step |-> step]
+    /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_id, mw_lock, mw_rect, mw_version,
+                   mw_write_id, mw_reader_id, torn_rect_observed, mw_dismiss, wrong_dismissal>>
 
-\* HookHandle::deactivate_item_menu: a hidden search menu stops watching but keeps its request
-\* and readiness, so the next activate needs no new hook preparation.
-DeactivateMenu(owner) ==
-    /\ MenuFrame
-    /\ mw_lock # "write" /\ mw_id # 0 /\ mw_requested # 0
-    /\ mw_id' = IF owner = mw_id THEN 0 ELSE mw_id
+DeactivateMenu ==
+    /\ MenuScope
+    /\ mw_cleanup.step \in {"hide", "close"}
+    /\ mw_id' = IF mw_id = mw_cleanup.owner THEN 0 ELSE mw_id
+    /\ mw_cleanup' = IF mw_cleanup.step = "hide" THEN NoCleanup
+                     ELSE [mw_cleanup EXCEPT !.step = "request"]
     /\ UNCHANGED <<mw_next_id, mw_requested, mw_ready, mw_lock, mw_rect, mw_version, mw_write_id,
+                   mw_reader_id, torn_rect_observed, mw_dismiss, wrong_dismissal>>
+
+ClearMenu ==
+    /\ MenuScope
+    /\ mw_cleanup.step = "request"
+    /\ mw_requested' = IF mw_requested = mw_cleanup.owner THEN 0 ELSE mw_requested
+    /\ mw_cleanup' = NoCleanup
+    /\ UNCHANGED <<mw_next_id, mw_id, mw_ready, mw_lock, mw_rect, mw_version, mw_write_id,
                    mw_reader_id, torn_rect_observed, mw_dismiss, wrong_dismissal>>
 
 \* What MenuWatch::outside answers for a click outside the rect: mouse.rs closes that menu.
@@ -536,7 +561,7 @@ OutsideCloses == mw_id # 0 /\ mw_dismiss /\ mw_rect # 0
 \* MenuWatch::outside. MenuWatch::covers loads the ID before the guard, but it uses the ID only
 \* to see that some menu is active and answers from the current bounds.
 ReadMenu ==
-    /\ MenuFrame
+    /\ MenuHookFrame
     /\ mw_lock = "free"
     /\ wrong_dismissal' = (wrong_dismissal
            \/ OutsideCloses # (mw_id # 0 /\ mw_rect # 0 /\ mw_requested # 0))
@@ -546,7 +571,7 @@ ReadMenu ==
 
 \* A menu without a rect yields no hit-test result.
 FinishRead ==
-    /\ MenuFrame
+    /\ MenuHookFrame
     /\ mw_lock = "read"
     /\ torn_rect_observed' = (torn_rect_observed
            \/ (mw_reader_id # 0 /\ mw_rect # 0 /\ mw_reader_id # mw_rect))
@@ -555,17 +580,14 @@ FinishRead ==
 
 MenuNext ==
     \/ PrepareMenu \/ HookConfirmReady \/ WriteRect \/ ActivateWithoutRect \/ WriteHeldRect \/ PublishMenu
-    \/ \E owner \in 1..2: ClearMenu(owner) \/ DeactivateMenu(owner)
-    \/ ReadMenu \/ FinishRead
+    \/ BeginCleanup \/ DeactivateMenu \/ ClearMenu \/ ReadMenu \/ FinishRead
 
 OwnerOnly ==
-    [][ part = "menu" =>
-        \A owner \in 1..2:
-          /\ (ClearMenu(owner) \/ DeactivateMenu(owner)) =>
-                /\ mw_id' = (IF mw_id # owner THEN mw_id ELSE 0)
-                /\ UNCHANGED <<mw_rect, mw_dismiss, mw_ready>>
-          /\ ClearMenu(owner) /\ owner # mw_requested => UNCHANGED mw_requested
-          /\ DeactivateMenu(owner) => UNCHANGED mw_requested ]_vars
+    [][(mw_cleanup # NoCleanup /\ mw_cleanup' # mw_cleanup) =>
+        /\ mw_id' = (IF mw_id = mw_cleanup.owner THEN 0 ELSE mw_id)
+        /\ mw_requested' = (IF mw_cleanup.step = "request" /\ mw_requested = mw_cleanup.owner
+                            THEN 0 ELSE mw_requested)
+        /\ UNCHANGED <<mw_rect, mw_dismiss, mw_ready>>]_vars
 
 \* ---------------------------------------------------------------------------
 \* 훅 복구 중 처음 본 누름은 passed로 추상화한다. 일반 창 전환에서 차단된 누름은 유지한다.
@@ -1141,7 +1163,7 @@ RetryNext == RtOther \/ RtPress \/ RtWheelCancel \/ RtCancelBeforeReceipt \/ RtD
 \* (Default or Wheel) or one blocking condition. Tree has its own wheel handler.
 StashInput ==
     /\ part = "stash"
-    /\ UNCHANGED <<part, repeatPulse, menu_vars, key_vars, wgc_vars, wheel_vars, cal_vars, rt_vars>>
+    /\ UNCHANGED <<part, note, repeatPulse, menu_vars, key_vars, wgc_vars, wheel_vars, cal_vars, rt_vars>>
     /\ \E sample \in StashCases, delta \in Deltas :
         LET routed == sample \notin {"tree", "background", "disabled", "otherMods"}
             accept == routed /\ sample \notin {"physicalMismatch", "arrowHeld", "full"} /\ delta # 0
@@ -1168,8 +1190,29 @@ StashRejectionKeepsOrClearsRemainder ==
     /\ (stash.sample \in {"physicalMismatch", "otherMods"} => stash.remainder = 0)
     /\ (stash.sample \in {"arrowHeld", "full"} => stash.remainder = stash.before)
 
+SaveNote(target) ==
+    /\ IF target = note.target THEN ~note.renamed ELSE note.target = 1
+    /\ note' = [note EXCEPT !.target = target,
+                            !.revision = IF target # note.target THEN @ + 1 ELSE @,
+                            !.renamed = @ \/ target = note.target]
+
+NoteNext ==
+    /\ part = "note"
+    /\ UNCHANGED <<part, stash, repeatPulse, menu_vars, key_vars, wgc_vars, wheel_vars, cal_vars, rt_vars>>
+    /\ LET current == NoteScene(note.opening, note.revision, note.target)
+       IN \/ \E target \in 1..2 : SaveNote(target)
+          \/ /\ note.opening = 1
+             /\ note' = [note EXCEPT !.opening = 2]
+          \/ /\ note.published # current
+             /\ note' = [note EXCEPT !.published = current]
+          \/ /\ note.queued = NoNoteEvent
+             /\ note' = [note EXCEPT !.queued = note.published]
+          \/ /\ note.queued # NoNoteEvent
+             /\ note' = [note EXCEPT !.queued = NoNoteEvent,
+                                     !.turned = IF note.queued.id = current.id THEN note.target ELSE 0]
+
 Next ==
-    \/ /\ StashInput \/ MenuNext \/ KeyNext \/ WgcNext \/ WheelNext \/ CalNext \/ RetryNext
+    \/ /\ NoteNext \/ StashInput \/ MenuNext \/ KeyNext \/ WgcNext \/ WheelNext \/ CalNext \/ RetryNext
        /\ UNCHANGED detail
     \/ /\ UNCHANGED primary
        /\ \/ part = "hold" /\ HoldNext
@@ -1181,6 +1224,25 @@ Spec == Init /\ [][Next]_vars
 
 \* ---------------------------------------------------------------------------
 \* Invariants
+
+NoteWheelDelivery ==
+    [][(note.queued # NoNoteEvent /\ note'.queued = NoNoteEvent) =>
+        note'.turned = IF note.queued.target = note.target /\ note.queued.opening = note.opening
+                       THEN note.queued.target ELSE 0]_vars
+
+MenuCleanupRespectsOwner ==
+    [][(mw_cleanup # NoCleanup /\ mw_cleanup' # mw_cleanup) =>
+        /\ IF mw_cleanup.step = "close"
+           THEN mw_cleanup' = [mw_cleanup EXCEPT !.step = "request"]
+           ELSE mw_cleanup' = NoCleanup
+        /\ (mw_id # mw_cleanup.owner => UNCHANGED mw_id)
+        /\ (mw_requested # mw_cleanup.owner => UNCHANGED mw_requested)
+        /\ IF mw_cleanup.step = "request"
+           THEN /\ UNCHANGED mw_id
+                /\ mw_requested' # mw_cleanup.owner
+           ELSE /\ UNCHANGED mw_requested
+                /\ mw_id' # mw_cleanup.owner
+        /\ UNCHANGED <<mw_rect, mw_dismiss>>]_vars
 
 NoTornMenuWatchRect ==
     ~torn_rect_observed

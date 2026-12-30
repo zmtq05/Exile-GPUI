@@ -6,7 +6,7 @@ import { atomicWriteFile } from "./atomic.ts";
 import { publishDirectory } from "./publish.ts";
 import path from "node:path";
 import { getRouteFiles, initializeRouteState, parseRoute } from "../vendor/exile-leveling/common/src/route-processing/index.ts";
-import { lineConditions, mergeCombos, stripWaypointSource, type Line } from "./route_lines.ts";
+import { parseActSource, mergeCombos, stripWaypointSource, type Line } from "./route_lines.ts";
 
 const COMMIT = "b7b2dd0ed62ae25cf55c74085fa64a1f4d7cf4ba";
 const ACTS = 10;
@@ -42,19 +42,18 @@ function checkSupported(parts: unknown[], act: number, line: number): void {
 }
 
 async function main(): Promise<void> {
-  const sources: string[] = [];
+  const sources: ReturnType<typeof parseActSource>[] = [];
+  const definitions = combos();
+  const symbols = new Set(definitions.flatMap(defs => [...defs]));
   for (let act = 1; act <= ACTS; act++) {
-    const text = await readFile(path.join(ROUTE_DIR, `act-${act}.txt`), "utf8");
-    if (!/^#section\b/.test(text)) throw new Error(`act ${act}: first line is not #section`);
-    sources.push(text);
+    const bytes = await readFile(path.join(ROUTE_DIR, `act-${act}.txt`));
+    sources.push(parseActSource(act, bytes, symbols));
   }
-  const files = getRouteFiles(sources);
+  const files = getRouteFiles(sources.map(source => source.text));
   if (files.length !== ACTS) throw new Error(`expected ${ACTS} sections, got ${files.length}`);
 
-  const sourceLines = sources.map(lineConditions);
-
   const perAct: Line[][][] = Array.from({ length: ACTS }, () => []);
-  for (const defs of combos()) {
+  for (const defs of definitions) {
     const state = initializeRouteState();
     state.preprocessorDefinitions = defs;
     const route = parseRoute(files, state);
@@ -80,8 +79,8 @@ async function main(): Promise<void> {
   await publishDirectory(OUT_DIR, async (staging) => {
     for (let i = 0; i < ACTS; i++) {
       const act = i + 1;
-      const { conds, stepLines } = sourceLines[i];
-      const merged = mergeCombos(act, perAct[i], conds, stepLines);
+      const { conds, stepLines } = sources[i];
+      const merged = mergeCombos(act, perAct[i], conds, stepLines, definitions);
       const s = merged.filter((l) => l.kind === "step").length;
       const u = merged.length - s;
       steps += s;
@@ -93,7 +92,7 @@ async function main(): Promise<void> {
   console.log(`total: step ${steps}, sub ${subs}`);
 }
 
-main().catch((error: unknown) => {
-  console.error(`오류: ${(error as Error).message.split("\n")[0]}`);
-  process.exit(1);
+await main().catch((error: unknown) => {
+  console.error(`오류: ${error instanceof Error ? error.message : String(error)}`);
+  process.exitCode = 1;
 });

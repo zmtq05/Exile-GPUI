@@ -11,7 +11,13 @@ use exile_platform::keys::resolve;
 fn starts_and_stops_cleanly() {
     let (h, inbox) = start_hook();
     assert!(!h.initial_foreground());
+    let active = h.mode_guard(h.mode_ticket());
+    assert!(active());
     h.request_stop();
+    h.request_stop();
+    assert!(!active());
+    assert!(!h.enter_tree(h.mode_ticket()));
+    assert!(h.enter_wheel(h.mode_ticket()).is_none());
     wait_until(2_000, || {
         inbox.events.is_closed() && inbox.records.is_closed()
     });
@@ -23,8 +29,15 @@ fn starts_and_stops_cleanly() {
 fn dropping_handle_stops_hook_thread() {
     let (h, inbox) = start_hook();
     enter_wheel(&h);
+    let stats = h.shared_stats();
+    let active = h.mode_guard(h.mode_ticket());
     drop(h);
     assert!(inbox.events.is_closed() && inbox.records.is_closed());
+    assert!(!active());
+    assert_eq!(
+        stats.mouse_state.load(std::sync::atomic::Ordering::Acquire),
+        0
+    );
 }
 
 fn start_hook() -> (HookHandle, HookInbox) {

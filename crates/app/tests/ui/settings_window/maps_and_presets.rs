@@ -1317,9 +1317,9 @@ fn map_mod_reset_and_chips_ignore_middle_clicks_during_composition() {
 }
 
 #[gpui::test]
-fn map_info_stays_reachable_at_max_font_size_on_a_small_screen() {
+fn map_info_stays_reachable_at_max_font_size_on_a_small_screen(app: &mut TestAppContext) {
     let (mut opened, _dir, _path) =
-        open_pending_on(DEFAULT_SETTINGS_TOML, SettingsSection::MapInfo);
+        open_pending_in(app, DEFAULT_SETTINGS_TOML, SettingsSection::MapInfo);
     let (width, height) = SettingsWindow::content_size(14);
     let scale = opened.cx.update(|window, _| window.scale_factor());
     opened.cx.simulate_resize(gpui::size(

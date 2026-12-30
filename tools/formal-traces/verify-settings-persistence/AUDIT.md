@@ -16,6 +16,8 @@
 | `app/ui/settings_window/map_notes`, `core/map_tracker` | `ambiguous_run`은 일치 수가 2 이상인 행을 가려낸다. `edit_run_note`는 정확히 한 행과 달라진 글이 필요하다. `EditorGuards`가 두 조건을 구분한다. `NoteRevisionSafety`가 8개 한도와 삽입 거절을 검사한다. `MemoSafety`는 한 메모를 네 번까지 바꿔 같은 내용으로 돌아와도 오래된 삭제가 실패하는지 검사한다. |
 | `app/app/settings_door`, `app/app/coordinator/tray`, `app/app/coordinator/menu/commands`, `app/app/coordinator/lifecycle`, `app/app/coordinator/attachment` | `finish_close`가 지연된 창 ID를 걸러낸다. 트레이 종료, 수동 재시작, 자동 재시작과 `allow_game_switch`의 호출 조건을 구분했다. 게임 전환은 창 갱신 실패나 슬롯 대기에도 보류한다. |
 
+`497dead0`의 [시작 버튼](../../../crates/app/src/ui/notepad.rs#L839)은 타이머가 여전히 목록에 있는지 확인하고, [삭제 버튼](../../../crates/app/src/ui/settings_window/timer_list.rs#L241)은 같은 행에 남아 있는지 확인한다. 다시 그린 뒤 GPUI가 같은 버튼 ID에만 클릭을 보낸다고 가정한다. ID에서 이름이나 시간을 빼면 각각 `TimerButtonTargets`가 초기 상태에서 실패했다.
+
 ## 활성 조건과 한계
 
 `DrainProgress`와 `FlowDrainProgress`는 종료 후 계속 가능한 작업을 영원히 미루지 않으면 작업 회수가 끝남을 확인한다. 종료 중 실패한 쓰기는 다시 제출하지 않는다. 파일 쓰기의 성공은 요구하지 않는다. 진행 중 쓰기, 뒤따르는 한 요청과 결과 한 건을 추적한다. 채널 폐쇄, 여러 메시지의 임의 재정렬, 여러 종류의 창 초안 동시 보존, 운영체제 입력 타이밍은 이 범위에 포함하지 않았다. 검색 쓰기 모드와 메모 이력은 창 상태와 분리했다.

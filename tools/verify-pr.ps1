@@ -1,9 +1,9 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-    Windows에서 PR 검사를 실행합니다. -Fast는 Rust, 형식 검증, extract를 건너뜁니다.
+    Windows에서 PR 검사를 실행합니다. -Fast는 Rust, 형식 검증, npm 설치와 TypeScript 검사를 건너뜁니다.
 .DESCRIPTION
-    -SkipFormal은 모델 검사와 커버리지 검사를 생략합니다. Python 단위 테스트는 항상 실행합니다.
+    -SkipFormal은 모델 검사와 커버리지 검사를 생략합니다. Python 테스트는 항상 실행하며 CDN 재생 테스트에는 Node.js가 필요합니다.
     PR 기준은 origin/main과의 공통 조상입니다. 다른 기준은 -Base로 지정합니다.
 #>
 param(
@@ -42,14 +42,18 @@ try {
     Invoke-Check { python -m unittest discover -s .github/scripts -p test_ci_policy.py }
     Invoke-Check { python -m unittest discover -s .github/scripts -p test_formal_coverage.py }
     Invoke-Check { python -m unittest discover -s tools/market-mirror }
+    Invoke-Check { python -m unittest discover -s tools/essences }
+    Invoke-Check { python -m unittest discover -s tools/map-mods }
+    Invoke-Check { python -m unittest discover -s tools/extract }
     if (!$SkipFormal -and !$Fast) {
         Invoke-Check { python .github/scripts/formal_coverage.py check }
         Invoke-Check { bash tools/check-formal-models.sh }
     }
     $env:PATH = $saved.PATH
-    foreach ($test in 'check-docs','demo-reset','publish-datapack') {
+    foreach ($test in 'check-docs','demo-reset','publish-datapack','owner-checks','owner-game') {
         Invoke-Check { pwsh -NoProfile -File "tools/tests/$test.ps1" }
     }
+    Invoke-Check { pwsh -NoProfile -STA -File tools/owner-checks.ps1 -SmokeTest }
     if (!$Fast) {
         Invoke-Check { npm ci --prefix tools/extract }
         Invoke-Check { npm test --prefix tools/extract }

@@ -51,7 +51,7 @@ description: "TLC for SlotBank, Session edits/imports, SlotState format, deletio
 
 ## 저장 큐와 재시도
 
-기준 커밋은 `2150aa53`이다. [소스 대조와 반례](../../../tools/formal-traces/slot-persistence/AUDIT.md)를 함께 확인한다. `SaveQueue::enqueue`는 경로별 대기 요청을 병합한다. 채널에 경로를 한 번 넣고, 다음 요청은 그 순서를 유지한다. 작업자만 실패한 묶음을 소유한다. 채널을 닫으면 대기 경로를 모두 처리하고 실패한 덮어쓰기, 삭제, CSV 저장을 원래 세대 번호로 한 번 더 시도한다. 같은 경로에 새 요청이 오면 앞서 실패한 덮어쓰기나 삭제는 버린다. 종료 재시도에 실패하면 `save_csv_recovery`가 캠페인 미저장 행은 `campaign-runs-recovery-N.csv`에 쓴다. 맵 기록은 미저장 행에 그 판이 대기 중일 때 받은 수정만 반영해 `map-runs-recovery-N.csv`에 쓴다. 남은 수정은 시작 시각·지역 ID·메모를 `map-notes-recovery-N.json`에 따로 보존한다. 이 쓰기의 실패는 로그로만 남고 모델 밖이다. 모델은 행만 있는 묶음과 메모만 있는 묶음을 따로 다룬다. 둘이 섞인 묶음에서 메모를 어느 행에 붙일지 정하는 `CsvBatch::pending_edits`는 `recovery_*` Rust 시험에서 확인한다.
+기준 커밋은 `9cef00be2d15`이다. [소스 대조와 반례](../../../tools/formal-traces/slot-persistence/AUDIT.md)를 함께 확인한다. `SaveQueue::enqueue`는 경로별 대기 요청을 병합한다. 채널에 경로를 한 번 넣고, 다음 요청은 그 순서를 유지한다. 작업자만 실패한 묶음을 소유한다. 채널을 닫으면 대기 경로를 모두 처리하고 실패한 덮어쓰기, 삭제, CSV 저장을 원래 세대 번호로 한 번 더 시도한다. 같은 경로에 새 요청이 오면 앞서 실패한 덮어쓰기나 삭제는 버린다. 종료 재시도에 실패하면 `save_csv_recovery`가 캠페인 미저장 행은 `campaign-runs-recovery-N.csv`에 쓴다. 맵 기록은 미저장 행에 그 판이 대기 중일 때 받은 수정만 반영해 `map-runs-recovery-N.csv`에 쓴다. 남은 수정은 시작 시각·지역 ID·메모를 `map-notes-recovery-N.json`에 따로 보존한다. 이 쓰기의 실패는 로그로만 남고 모델 밖이다. 모델은 행만 있는 묶음과 메모만 있는 묶음을 따로 다룬다. 둘이 섞인 묶음에서 메모를 어느 행에 붙일지 정하는 `CsvBatch::pending_edits`는 `recovery_*` Rust 시험에서 확인한다.
 
 홈에서 바꾸는 테마와 글꼴은 설정 저장소에 맡긴다. 슬롯 스냅샷, 저장 응답 처리, 종료 시 대기와 CSV 부분 재시도는 그대로다.
 
@@ -67,6 +67,9 @@ CSV 메모 경로는 `59d55676` 이후 변경까지 대조했다. `0caede05`에�
 - 별도 사본에서 `PublishCsvNotes`의 원본 비교를 없애면 다섯 번째 상태에서 외부 행을 잃는다. 현재는 `ReadCsvNotes`에서 부적합한 대상을 지운다. 중복 행이나 깨진 UTF-8을 가진 행은 `unsafeRows`로 묶는다. 해당 키를 남겨 두면 `OnlyUniqueNotesSurviveRead`가 실패한다.
 
 ## 슬롯 수명과 부분 쓰기
+
+- `crates/app/tests/race_stress/slots.rs`는 가져오는 동안 슬롯 번호를 다시 쓸 때 `NoStaleImportApplied`와 `NoStaleSaveDoneAccepted`가 보호하는 경로를 가이드 갱신과 함께 실행한다.
+- 모델에서 슬롯 하나의 파일 경로는 표시 순서와 무관하다. `Session::move_slot`으로 바꾼 순서는 종료 시 `RuntimeAppState::sync_slot_state`가 `AppState`에 복사한다. 이 별도 파일을 저장한 뒤 재시작해 슬롯 번호와 순서가 유지되는지는 `deleting_and_reusing_a_middle_slot_keeps_display_order_and_identity`가 확인한다.
 
 - `crates/app/src/slots.rs`의 `SlotCell`은 내용과 가져오기 작업을 함께 보관한다. 빈 칸에 작업이 있으면 예약된 상태다. `SlotBank::take_import`는 일치하는 요청을 한 번만 꺼낸다. 슬롯 교체 때도 요청 번호는 계속 증가한다. 모델의 `slot.latest`는 대기 중인 요청 번호이고 토큰의 수명과 대상은 오류 검출에만 쓴다. 자동 선택과 창별 알림은 Rust 테스트로 확인한다.
 - `crates/app/src/session/mod.rs`에서 같은 슬롯에 다시 가져오면 `SaveRetry`를 유지한다. 마지막 슬롯을 지우면 1번을 새로 만들고 `SlotBank::snapshots`가 일반 저장과 종료 저장 대상을 고른다. 종료할 때는 활성 슬롯과 바뀐 슬롯만 써서, 밖에서 되살린 다른 슬롯의 파일을 덮지 않는다. 가져오는 중이거나 쓰지 못한 슬롯이 있으면 `Session::slots_unsettled`가 자동 종료와 업데이트·게임 전환에 따른 자동 재시작을 미룬다(`auto_close_blocked`, `update_restart_blockers`, `allow_game_switch`). 이 조건은 모델 밖이며 Rust 시험과 코드 대조로 확인한다. 저장할 내용은 `RuntimeSlot::saved_state`가 만든다. 저장된 지역에 아직 처음 진입하지 않았으면 메모리의 시작 위치 대신 지역만 쓴다. 모델의 `slot.value`는 이 저장할 내용을 뜻한다. 슬롯이 하나뿐일 때 새 슬롯을 넣으면 `SlotBank::install_new`가 기존 슬롯도 저장 대상으로 표시한다. 저장 파일 없이 시작한 기본 슬롯이 파일 없이 남지 않게 하는 처리다. 설정을 읽지 못한 실행에서는 `SlotBank::protect_relocated`가 위치를 옮긴 슬롯을 읽기 전용으로 바꾼다. 모델은 쓸 수 있는 슬롯 경로 하나만 다루므로 두 처리는 Rust 시험에서 확인한다.

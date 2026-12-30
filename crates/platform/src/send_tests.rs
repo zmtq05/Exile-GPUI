@@ -44,6 +44,7 @@ struct Capture {
     cancel_after: Option<usize>,
     fail_at: Option<usize>,
     extra_failures: Vec<usize>,
+    after_v: Option<Box<dyn FnOnce()>>,
 }
 
 thread_local! {
@@ -97,6 +98,199 @@ fn reset(cancel_after: Option<usize>, fail_at: Option<usize>) {
         }
     });
     CANCEL.with(|cancel| cancel.store(false, Ordering::Relaxed));
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Interrupt {
+    BeforeV,
+    PanicBeforeV,
+    AfterV,
+    CancelAndFailRelease,
+}
+
+#[test]
+#[ignore = "대화형 데스크톱 필요. 키 전송은 대역을 쓰고 클립보드는 잠금만 검사한다"]
+fn shutdown_before_v_releases_ctrl_and_clipboard_in_either_window_order() {
+    shutdown_during_paste(Interrupt::BeforeV);
+    shutdown_during_paste(Interrupt::PanicBeforeV);
+}
+
+#[test]
+#[ignore = "대화형 데스크톱 필요. 키 전송은 대역을 쓰고 클립보드는 잠금만 검사한다"]
+fn shutdown_after_v_never_repeats_delivery_even_when_release_fails() {
+    shutdown_during_paste(Interrupt::AfterV);
+    shutdown_during_paste(Interrupt::CancelAndFailRelease);
+}
+
+fn check_interrupted_paste(
+    interrupt: Interrupt,
+    cancel: &AtomicBool,
+    active: impl Fn() -> bool,
+    wait_for_shutdown: impl FnOnce() + 'static,
+) {
+    use crate::clipboard;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    const V: u16 = b'V' as u16;
+    fn send(inputs: &[INPUT]) -> Result<(), SendFailure> {
+        capture_blocked(inputs)?;
+        let pause = CAPTURE.with_borrow_mut(|state| {
+            if state.keys.last() == Some(&(V, false, false)) {
+                state.after_v.take()
+            } else {
+                None
+            }
+        });
+        if let Some(pause) = pause {
+            pause();
+        }
+        Ok(())
+    }
+
+    reset(None, None);
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let _timer = clipboard::FineTimer::begin();
+        let _clipboard = clipboard::test_lock().unwrap();
+        let mut pause = Some(move || {
+            assert!(owns_modifier(VK_LCONTROL));
+            wait_for_shutdown();
+        });
+        let steps = paste_steps(0);
+        let mut presses = steps.iter().filter(|step| matches!(step, Step::Down(_)));
+        let before_down = || {
+            if presses.next() == Some(&Step::Down(V)) {
+                let pause = pause.take().unwrap();
+                match interrupt {
+                    Interrupt::BeforeV => pause(),
+                    Interrupt::PanicBeforeV => {
+                        pause();
+                        panic!("injected target failure");
+                    }
+                    Interrupt::AfterV | Interrupt::CancelAndFailRelease => {
+                        CAPTURE.with_borrow_mut(|state| {
+                            state.after_v = Some(Box::new(pause));
+                            if interrupt == Interrupt::CancelAndFailRelease {
+                                state.fail_at = Some(state.keys.len() + 2);
+                            }
+                        });
+                    }
+                }
+            }
+            active()
+        };
+        run_paste_with(&steps, cancel, before_down, |_| false, send)
+    }));
+    assert!(!active());
+    assert!(!owns_modifier(VK_LCONTROL));
+    let ctrl_up = (VK_CONTROL.0, true, false);
+    let v_down = (V, false, false);
+    let v_up = (V, true, false);
+    let expected = match interrupt {
+        Interrupt::BeforeV => {
+            assert_eq!(result.unwrap(), (false, SendRun::Stopped));
+            assert!(cancel.load(Ordering::Relaxed));
+            vec![ctrl_up]
+        }
+        Interrupt::PanicBeforeV => {
+            assert_eq!(
+                result.unwrap_err().downcast_ref::<&str>(),
+                Some(&"injected target failure")
+            );
+            vec![ctrl_up]
+        }
+        Interrupt::AfterV => {
+            assert_eq!(result.unwrap(), (true, SendRun::Done));
+            vec![v_down, v_up, ctrl_up]
+        }
+        Interrupt::CancelAndFailRelease => {
+            assert_eq!(result.unwrap(), (true, SendRun::Blocked));
+            vec![v_down, v_up, ctrl_up, v_up]
+        }
+    };
+    CAPTURE.with_borrow(|state| {
+        assert_eq!(
+            state.keys.iter().filter(|&&key| key == v_down).count(),
+            usize::from(expected.contains(&v_down))
+        );
+        let ctrl = state
+            .keys
+            .iter()
+            .rposition(|&key| key == (VK_CONTROL.0, false, false))
+            .unwrap();
+        assert_eq!(&state.keys[ctrl + 1..], expected, "{interrupt:?}");
+    });
+    assert!(hold_lcontrol_with(|_| Ok(())));
+    assert!(release_lcontrol_with(|_| Ok(())));
+}
+
+fn shutdown_during_paste(interrupt: Interrupt) {
+    use crate::hook::{GameTarget, HookThread};
+    use crate::{Hwnd, clipboard, window};
+    use exile_core::input::scene::{Scene, SurfaceKind};
+    use std::sync::{Arc, mpsc};
+
+    for window_first in [true, false] {
+        let settings = exile_core::settings::Settings::default();
+        let (hook, inbox) = HookThread::start(
+            GameTarget {
+                pid: u32::MAX,
+                hwnd: Hwnd(0),
+            },
+            exile_core::input::build_tables(&settings, crate::keys::resolve).unwrap(),
+            &settings.timing,
+        )
+        .unwrap();
+        let active = hook.mode_guard(hook.mode_ticket());
+        let overlay = window::hidden_test_window();
+        let hwnd = overlay.hwnd();
+        window::adopt(hwnd, window::WindowMode::Passive, Some(SurfaceKind::Search)).unwrap();
+        window::try_show(hwnd).unwrap();
+        let scene = Arc::new(Scene::new(vec![window::surface(hwnd).unwrap()]));
+        let retired = Arc::downgrade(&scene);
+        hook.set_scene(scene);
+        assert!(retired.upgrade().is_some());
+        window::place(hwnd, window::outer_rect(hwnd).unwrap());
+        assert!(window::has_deferred());
+
+        let (pressed, ready) = mpsc::channel();
+        let (closed, resume) = mpsc::channel();
+        let (released, unlocked) = mpsc::channel();
+        let (reopened, exit) = mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker_cancel = Arc::clone(&cancel);
+        let worker = std::thread::spawn(move || {
+            check_interrupted_paste(interrupt, &worker_cancel, active, move || {
+                pressed.send(()).unwrap();
+                resume.recv_timeout(Duration::from_secs(5)).unwrap();
+            });
+            released.send(()).unwrap();
+            exit.recv_timeout(Duration::from_secs(5)).unwrap();
+        });
+        ready.recv_timeout(Duration::from_secs(5)).unwrap();
+        if window_first {
+            window::hide(hwnd);
+            assert!(window::surface(hwnd).is_none());
+            hook.set_scene(Arc::default());
+            drop(overlay);
+            hook.join().unwrap();
+        } else {
+            hook.join().unwrap();
+            drop(overlay);
+        }
+        assert!(inbox.events.is_closed() && inbox.records.is_closed());
+        assert!(retired.upgrade().is_none());
+        assert!(!window::has_deferred());
+        assert!(window::outer_rect(hwnd).is_none());
+        if interrupt == Interrupt::CancelAndFailRelease {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        closed.send(()).unwrap();
+        unlocked.recv_timeout(Duration::from_secs(5)).unwrap();
+        // 스레드 종료로 잠금이 풀리는 경우를 배제한다.
+        drop(clipboard::test_lock().unwrap());
+        reopened.send(()).unwrap();
+        worker.join().unwrap();
+    }
 }
 
 #[test]
@@ -299,6 +493,303 @@ fn failed_send_stops_and_releases_held_keys() {
             ]
         )
     });
+}
+
+#[test]
+fn reentrant_release_cannot_take_over_a_pending_press() {
+    assert!(hold_lcontrol_with(|_| {
+        assert!(owns_modifier(VK_LCONTROL));
+        assert!(!release_lcontrol_with(|_| Ok(())));
+        Ok(())
+    }));
+    assert!(owns_modifier(VK_LCONTROL));
+    assert!(release_lcontrol_with(|_| Ok(())));
+    assert!(!owns_modifier(VK_LCONTROL));
+}
+
+#[test]
+fn physical_takeover_during_send_cannot_acknowledge_a_late_rune_press() {
+    assert!(hold_lcontrol_with(|_| {
+        set_lcontrol_release_pending(false);
+        assert!(!release_lcontrol_with(|_| panic!("press still in flight")));
+        set_lcontrol_release_pending(true);
+        Ok(())
+    }));
+    assert!(!hold_lcontrol_with(|_| panic!("already pressed")));
+    let mut releases = 0;
+    assert!(release_lcontrol_with(|_| {
+        releases += 1;
+        Ok(())
+    }));
+    assert_eq!(releases, 1);
+}
+
+#[test]
+fn manual_takeover_blocks_copy_until_physical_ctrl_is_up() {
+    reset(None, None);
+    assert!(hold_lcontrol_with(|_| Ok(())));
+    set_lcontrol_release_pending(false);
+    for down in [true, false] {
+        assert_eq!(
+            run_copy_with(
+                &copy_steps(),
+                &AtomicBool::new(false),
+                || true,
+                |key| down && key == VK_LCONTROL,
+                capture,
+            ),
+            !down
+        );
+        if down {
+            CAPTURE.with_borrow(|s| assert!(s.keys.is_empty()));
+        }
+    }
+}
+
+#[test]
+fn manual_takeover_finishes_rune_release_between_paste_chords() {
+    assert!(hold_lcontrol_with(|_| Ok(())));
+    set_lcontrol_release_pending(false);
+    reset(None, None);
+    let mut checked = false;
+    let before_down = || {
+        if CAPTURE.with_borrow(|s| s.keys.last() == Some(&(VK_CONTROL.0, true, false))) {
+            assert!(release_lcontrol_with(|_| panic!("already released")));
+            checked = true;
+        }
+        true
+    };
+    assert_eq!(
+        run_with(
+            &paste_steps(0),
+            &AtomicBool::new(false),
+            before_down,
+            capture
+        ),
+        SendRun::Done
+    );
+    assert!(checked);
+}
+
+#[test]
+fn a_failed_duplicate_press_does_not_lose_the_first_hold() {
+    assert!(hold_lcontrol_with(|_| Ok(())));
+    assert!(!hold_lcontrol_with(
+        |_| Err(SendFailure::blocked_for_test())
+    ));
+    assert!(owns_modifier(VK_LCONTROL));
+    assert!(release_lcontrol_with(|_| Ok(())));
+}
+
+#[test]
+fn repeated_release_sends_only_one_key_up() {
+    assert!(release_lcontrol_with(|_| panic!("no hold")));
+    assert!(hold_lcontrol_with(|_| Ok(())));
+    let mut sent = 0;
+    for _ in 0..2 {
+        assert!(release_lcontrol_with(|_| {
+            sent += 1;
+            Ok(())
+        }));
+    }
+    assert_eq!(sent, 1);
+}
+
+#[test]
+fn paste_and_rune_ctrl_cannot_release_each_others_press() {
+    reset(None, None);
+    with_test_key_held(VK_CONTROL, || {
+        assert!(!hold_lcontrol_with(|_| Ok(())));
+        set_lcontrol_release_pending(true);
+        assert!(release_lcontrol_with(|_| panic!("paste owns Ctrl")));
+        assert!(owns_modifier(VK_LCONTROL));
+    });
+    assert!(hold_lcontrol_with(|_| {
+        let cancel = AtomicBool::new(false);
+        let result = run_paste_with(&paste_steps(0), &cancel, || true, |_| false, capture);
+        assert_eq!(result, (false, SendRun::Stopped));
+        CAPTURE.with_borrow(|state| assert!(state.keys.is_empty()));
+        Ok(())
+    }));
+    assert!(release_lcontrol_with(|_| Ok(())));
+}
+
+#[test]
+fn a_rune_press_cannot_modify_delete_or_enter_during_send() {
+    fn race_rune(inputs: &[INPUT]) -> Result<(), SendFailure> {
+        assert_eq!(inputs[0].r#type, INPUT_KEYBOARD);
+        // SAFETY: run_steps가 key_input으로 만든 키보드 입력이다.
+        let key = unsafe { inputs[0].Anonymous.ki };
+        if [VK_DELETE, VK_RETURN].contains(&key.wVk) {
+            with_modifiers(|mods| {
+                std::thread::scope(|scope| {
+                    let acquired = scope
+                        .spawn(|| mods.send_rune_ctrl(false, |_| Ok(())))
+                        .join()
+                        .unwrap();
+                    assert!(!acquired, "Ctrl modified key {:#x}", key.wVk.0);
+                });
+            });
+        }
+        capture(inputs)
+    }
+
+    for steps in [&paste_steps(0)[..], &chat_steps(0)[..]] {
+        reset(None, None);
+        let cancel = AtomicBool::new(false);
+        assert_eq!(run_with(steps, &cancel, || true, race_rune), SendRun::Done);
+        assert!(hold_lcontrol_with(|_| Ok(())));
+        assert!(release_lcontrol_with(|_| Ok(())));
+    }
+    // Delete를 누른 뒤 취소하고 첫 해제도 실패시킨다. 재시도까지 키 조합이 바뀌면 안 된다.
+    reset(Some(1), Some(2));
+    let delete = [Step::Down(VK_DELETE.0), Step::Up(VK_DELETE.0)];
+    assert_eq!(
+        CANCEL.with(|cancel| run_with(&delete, cancel, || true, race_rune)),
+        SendRun::Stopped
+    );
+    CAPTURE.with_borrow(|state| {
+        assert_eq!(
+            state.keys,
+            [(0x2e, false, true), (0x2e, true, true), (0x2e, true, true)]
+        );
+    });
+    assert!(hold_lcontrol_with(|_| Ok(())));
+    assert!(release_lcontrol_with(|_| Ok(())));
+}
+
+#[test]
+fn a_reentrant_copy_cannot_release_the_outer_pastes_ctrl() {
+    reset(None, None);
+    let mut nested = None;
+    let result = run_steps(
+        &paste_steps(0),
+        &AtomicBool::new(false),
+        || true,
+        |_| false,
+        capture,
+        |vk| {
+            if vk == VK_CONTROL.0 && nested.is_none() {
+                let cancel = AtomicBool::new(false);
+                nested = Some(run_copy_with(
+                    &copy_steps(),
+                    &cancel,
+                    || true,
+                    |_| false,
+                    capture,
+                ));
+            }
+        },
+    );
+    assert_eq!(nested, Some(false));
+    assert_eq!(result, SendRun::Done);
+    CAPTURE.with_borrow(|state| assert!(!state.keys.iter().any(|event| event.0 == VK_C.0)));
+    assert!(!owns_modifier(VK_LCONTROL));
+    assert!(run_copy_with(
+        &copy_steps(),
+        &AtomicBool::new(false),
+        || true,
+        |_| false,
+        capture,
+    ));
+}
+
+#[test]
+fn another_thread_cannot_release_an_inflight_ctrl() {
+    let mods = SyntheticModifiers::new();
+    assert!(mods.send_rune_ctrl(false, |_| {
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                assert!(!mods.send_rune_ctrl(true, |_| panic!("concurrent release")));
+                assert!(mods.rune_ctrl.load(Ordering::SeqCst));
+            });
+        });
+        Ok(())
+    }));
+    assert!(mods.send_rune_ctrl(true, |_| Ok(())));
+    assert!(!mods.rune_ctrl.load(Ordering::SeqCst));
+}
+
+#[test]
+fn after_a_panicking_sender_only_the_uncertain_release_is_retried() {
+    let result = std::panic::catch_unwind(|| hold_lcontrol_with(|_| panic!("uncertain press")));
+    assert!(result.is_err());
+    assert!(owns_modifier(VK_LCONTROL));
+    assert!(release_lcontrol_with(|_| Ok(())));
+    assert!(!owns_modifier(VK_LCONTROL));
+    assert!(release_lcontrol_with(|_| panic!("already released")));
+    with_test_key_held(VK_DELETE, || {
+        assert!(release_lcontrol_with(|_| panic!("already released")));
+    });
+}
+
+#[test]
+fn unfinished_sequence_releases_each_key_once() {
+    use Step::Down;
+    reset(None, None);
+    let steps = [Down(0x11), Down(0x56), Down(0x56)];
+    let result = CANCEL.with(|cancel| run_with(&steps, cancel, || true, capture));
+    CAPTURE.with_borrow(|state| {
+        assert_eq!(
+            &state.keys[3..],
+            &[(0x56, true, false), (0x11, true, false)]
+        );
+    });
+    assert_eq!(result, SendRun::Stopped);
+    assert!(!owns_modifier(VK_LCONTROL));
+}
+
+#[test]
+fn cancellation_during_target_or_modifier_check_prevents_the_next_press() {
+    for during_target in [true, false] {
+        reset(None, None);
+        let sent = CANCEL.with(|cancel| {
+            let cancel_during = |target| {
+                if target == during_target {
+                    cancel.store(true, Ordering::Relaxed);
+                }
+                target
+            };
+            run_copy_with(
+                &copy_steps(),
+                cancel,
+                || cancel_during(true),
+                |_| cancel_during(false),
+                capture,
+            )
+        });
+        assert!(!sent);
+        CAPTURE.with_borrow(|state| assert!(state.keys.is_empty()));
+    }
+}
+
+#[test]
+fn panic_after_press_or_at_next_target_check_releases_before_unwinding() {
+    for during_press in [true, false] {
+        reset(None, None);
+        let result = std::panic::catch_unwind(|| {
+            let mut checks = 0;
+            run_steps(
+                &copy_steps(),
+                &AtomicBool::new(false),
+                || {
+                    checks += 1;
+                    assert!(checks == 1, "target failed");
+                    true
+                },
+                |_| false,
+                capture,
+                |_| assert!(!during_press, "press callback failed"),
+            )
+        });
+        assert!(result.is_err());
+        CAPTURE.with_borrow(|state| {
+            assert_eq!(state.keys, [(0x11, false, false), (0x11, true, false)]);
+        });
+        assert!(!owns_modifier(VK_LCONTROL));
+        assert!(hold_lcontrol_with(|_| Ok(())));
+        assert!(release_lcontrol_with(|_| Ok(())));
+    }
 }
 
 #[test]

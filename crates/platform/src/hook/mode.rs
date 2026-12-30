@@ -177,7 +177,7 @@ mod tests {
 
     use exile_core::input::build_tables;
     use exile_core::settings::Settings;
-    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::Foundation::WPARAM;
     use windows::Win32::UI::WindowsAndMessaging::{MSLLHOOKSTRUCT, WM_LBUTTONDOWN};
 
     use super::*;
@@ -276,7 +276,10 @@ mod tests {
                 seen_wheel_epoch: 0,
                 mouse_hook: Some(HHOOK(std::ptr::dangling_mut())),
                 last_mouse_callback_ms: 0,
-                unhook_mouse: |hook| assert_eq!(hook, HHOOK(std::ptr::dangling_mut())),
+                unhook_mouse: |hook| {
+                    assert_eq!(hook, HHOOK(std::ptr::dangling_mut()));
+                    Ok(())
+                },
                 tree_mouse: Default::default(),
                 wheel: None,
                 wheel_token: 0,
@@ -308,10 +311,7 @@ mod tests {
 
             STATE.with(|slot| *slot.borrow_mut() = Some(state));
             let mouse = MSLLHOOKSTRUCT::default();
-            assert!(!handle_mouse(
-                WPARAM(WM_LBUTTONDOWN as usize),
-                LPARAM(&mouse as *const _ as isize),
-            ));
+            assert!(!handle_mouse(WPARAM(WM_LBUTTONDOWN as usize), &mouse,));
             assert_eq!(rx.try_recv(), Ok(dismissal));
             STATE.with(|slot| *slot.borrow_mut() = None);
         }

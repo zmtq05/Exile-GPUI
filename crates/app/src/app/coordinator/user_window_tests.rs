@@ -19,6 +19,10 @@ const CLIENT: PhysicalRect = PhysicalRect {
     height: 720,
 };
 
+pub(super) async fn drain(c: &mut Coordinator, cx: &mut AsyncApp) {
+    assert!(!c.drain_inputs(cx, None, &mut false, &mut false).await);
+}
+
 pub(super) fn coordinator(app: &mut TestAppContext) -> Coordinator {
     theme::install_test_theme(app, theme::FONT_FAMILY, 14);
     let game = Game::Poe1;
@@ -27,16 +31,20 @@ pub(super) fn coordinator(app: &mut TestAppContext) -> Coordinator {
     let mut settings = Settings::default();
     settings.guide.guide_fade_seconds = 1;
     let settings = Arc::new(settings);
-    let model = app.new(|_| SessionModel {
-        session: reconnect_session(SlotState {
+    let model = app.new(|_| {
+        let mut session = reconnect_session(SlotState {
             pob: Some(PobRaw {
                 raw: "<PathOfBuilding><Build className=\"Ranger\"/><Notes>Act 1\nnote</Notes></PathOfBuilding>".into(),
                 imported_at: "synthetic".into(),
             }),
             ..Default::default()
-        }),
-        debug: DebugState::default(),
-        force_redraw: false,
+        });
+        session.restore_guide_area(&"1_1_2".into());
+        SessionModel {
+            session,
+            debug: DebugState::default(),
+            force_redraw: false,
+        }
     });
     let (pob_notes, visual) = app.add_window_view(|_, cx| PobNotesView::new(model.clone(), cx));
     let window = visual.window_handle();
@@ -193,6 +201,147 @@ pub(super) fn attached() -> Attached {
         capture,
         captures,
         game_keys: Default::default(),
+    }
+}
+
+#[gpui::test]
+async fn poe1_guide_returns_on_town_entry_after_reconnect_unless_closed(app: &mut TestAppContext) {
+    let c = coordinator(app);
+    check_guide_reconnect(app, c, "1_1_town").await;
+}
+
+#[gpui::test]
+async fn poe2_guide_returns_on_town_entry_after_reconnect_unless_closed(app: &mut TestAppContext) {
+    let mut c = coordinator(app);
+    let (pack, guide) = crate::app::tests::poe2_app_fixtures();
+    let home = tempfile::tempdir().unwrap();
+    let (state, session) =
+        crate::app::restore_startup_session(home.path(), &c.app_file, pack, guide, &c.settings)
+            .unwrap();
+    c.app_state = state;
+    c.model.update(app, |model, _| model.session = session);
+    check_guide_reconnect(app, c, "G1_town").await;
+}
+
+async fn check_guide_reconnect(app: &mut TestAppContext, mut c: Coordinator, town: &str) {
+    use crate::{
+        app::{
+            SavedWindow,
+            pumps::{HookFeedback, hook_pump, log_pump},
+        },
+        overlay::TestHwnd,
+    };
+    use exile_core::{input::scene::SurfaceKind, log::parse_line};
+    use exile_platform::{hook::HookEvent, log_reader::LogMessage};
+    use windows::Win32::UI::{
+        Input::KeyboardAndMouse::{GetActiveWindow, GetFocus},
+        WindowsAndMessaging::GetForegroundWindow,
+    };
+
+    let mut cx = app.to_async();
+    let panels = PanelMap::new(|_| TestHwnd::hidden());
+    let guide = &panels[Panel::Guide];
+    window::adopt(guide.hwnd(), WindowMode::Passive, Some(SurfaceKind::Guide)).unwrap();
+    c.windows.hwnds = PanelMap::new(|panel| panels[panel].hwnd());
+    c.app_state.saved.value.guide_open = true;
+    let now = Instant::now();
+    let rect = PhysicalRect {
+        x: -4000,
+        y: -4000,
+        width: 320,
+        height: 160,
+    };
+    let sync = |c: &mut Coordinator, cx: &AsyncApp| {
+        // SAFETY: 인자 없이 이 테스트 스레드의 활성 창과 키보드 포커스만 조회한다.
+        let focus = || unsafe { (GetActiveWindow(), GetFocus()) };
+        let before = focus();
+        let (guide_open, _) = c.guide_fade(cx, now);
+        let foreground = c.model.read_with(cx, |m, _| m.debug.game_foreground);
+        let desired = panel_visibility(PanelVisibilityInput {
+            attached: c.attached.is_some(),
+            foreground,
+            guide_open: c.settings.guide.enabled && guide_open,
+            ..Default::default()
+        });
+        (c.shown, _) = desired.sync_fixed_windows(
+            c.shown,
+            |panel, _| c.windows.show_panel(panel, rect, || foreground),
+            |panel| window::hide(panels[panel].hwnd()),
+        );
+        assert_eq!(focus(), before);
+        // SAFETY: 전경 창 핸들의 값만 비교한다. 다른 앱으로의 전환은 허용한다.
+        assert_ne!(unsafe { GetForegroundWindow() }.0 as isize, guide.hwnd().0);
+    };
+
+    for (id, enabled) in [(1, true), (2, true), (3, false)] {
+        let mut current = attached();
+        current.attachment_id = id;
+        let (hooks, events) = async_channel::unbounded();
+        current.pumps.push(app.update(|cx| {
+            hook_pump(
+                cx,
+                c.model.clone(),
+                events,
+                c.menu_tx.clone(),
+                c.worker.clone(),
+                c.foreground_epoch.clone(),
+                Rc::new(HookFeedback::new(
+                    std::rc::Weak::new(),
+                    id,
+                    c.notices.tx.clone(),
+                )),
+            )
+        }));
+        let (logs, rx) = async_channel::unbounded();
+        current.log_pump = Some(app.update(|cx| {
+            log_pump(
+                cx,
+                c.model.clone(),
+                id,
+                current.game.pid,
+                rx,
+                c.notices.tx.clone(),
+                c.menu_tx.clone(),
+            )
+        }));
+        c.attached = Some(current);
+        c.model.update(&mut cx, |m, _| m.session.attach_log());
+        hooks.try_send(HookEvent::Foreground(true)).unwrap();
+        app.run_until_parked();
+        drain(&mut c, &mut cx).await;
+        assert!(c.model.read_with(&cx, |m, _| m.debug.game_foreground));
+        assert_eq!(c.app_state.saved.value.guide_open, enabled);
+        sync(&mut c, &cx);
+        assert!(!guide.is_visible(), "게임 실행 직후, 접속 {id}");
+        let area = format!(r#"[DEBUG Client 1] Generating level 1 area "{town}" with seed 1"#);
+        for (line, in_town) in [
+            ("[INFO Client 1] Connected to test.login.invalid", false),
+            (area.as_str(), true),
+        ] {
+            logs.try_send(LogMessage::Event(parse_line(line).unwrap()))
+                .unwrap();
+            app.run_until_parked();
+            drain(&mut c, &mut cx).await;
+            assert_eq!(
+                c.model
+                    .read_with(&cx, |m, _| m.session.guide_waits_for_area()),
+                !in_town
+            );
+            sync(&mut c, &cx);
+            assert_eq!(
+                guide.is_visible(),
+                in_town && enabled,
+                "접속 {id}, 마을 {in_town}"
+            );
+        }
+        if id == 2 {
+            c.toggle_window(&mut cx, SavedWindow::Guide);
+            sync(&mut c, &cx);
+            assert!(!guide.is_visible());
+        }
+        drop((hooks, logs));
+        c.detach_game(&mut cx).await;
+        assert!(!guide.is_visible());
     }
 }
 

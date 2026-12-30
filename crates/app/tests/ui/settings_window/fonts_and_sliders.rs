@@ -653,7 +653,12 @@ fn size_change_keeps_resolved_font_and_saves_configured_name() {
 #[test]
 fn opening_the_font_list_focuses_its_search() {
     let dir = tempfile::tempdir().unwrap();
-    let mut opened = open_on_guide(live("Gulim", 14), dir.path().join("settings.toml"), None);
+    let mut opened = open_on_guide(
+        &mut TestAppContext::single(),
+        live("Gulim", 14),
+        dir.path().join("settings.toml"),
+        None,
+    );
     opened.open_section("general");
     open_font_list(&mut opened);
     opened.cx.simulate_keystrokes("ctrl-a");
@@ -926,7 +931,7 @@ fn font_filter_matches_a_substring_ignoring_case_and_recovers_from_no_matches() 
 }
 
 #[gpui::test]
-fn opening_the_font_list_scrolls_the_current_font_into_view() {
+fn opening_the_font_list_scrolls_the_current_font_into_view(app: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let fonts = (0..64).map(|i| format!("Fixture Font {i:02}")).collect();
     let settings = SettingsStore::new(
@@ -938,8 +943,15 @@ fn opening_the_font_list_scrolls_the_current_font_into_view() {
         dir.path().join("search_strings.toml"),
         |_| Ok(()),
     );
-    let mut opened =
-        open_configured_with_fonts(settings, SettingsSection::Guide, fonts, Game::Poe1, None);
+    let mut opened = open_with_slots(
+        app,
+        settings,
+        SettingsSection::Guide,
+        fonts,
+        Game::Poe1,
+        None,
+        true,
+    );
     opened
         .cx
         .simulate_resize(gpui::size(gpui::px(600.), gpui::px(620.)));
@@ -1057,8 +1069,8 @@ fn typed_font_size_applies_on_enter_and_rejects_other_values() {
 }
 
 #[gpui::test]
-fn font_size_blur_waits_for_the_first_font_button_click() {
-    let (mut opened, _dir) = open(live("Gulim", 14));
+fn font_size_blur_waits_for_the_first_font_button_click(app: &mut TestAppContext) {
+    let (mut opened, _dir) = open_in(app, live("Gulim", 14));
     activate_window(&mut opened.cx);
     opened.cx.run_until_parked_with_frame();
     type_font_size(&mut opened, "20");
@@ -1275,7 +1287,7 @@ fn guide_picture_size_rows_fit_the_content_at_the_default_window_size() {
 }
 
 #[gpui::test]
-fn font_size_steps_grow_the_window_and_stay_under_the_cursor() {
+fn font_size_steps_grow_the_window_and_stay_under_the_cursor(app: &mut TestAppContext) {
     let work = PhysicalRect {
         x: 0,
         y: 0,
@@ -1287,7 +1299,7 @@ fn font_size_steps_grow_the_window_and_stay_under_the_cursor() {
         (24, 10, "settings-size-minus"),
     ] {
         for (fx, fy) in [(0.5, 0.5), (0.1, 0.1), (0.9, 0.9)] {
-            let mut screen = OnScreen::new(start, work);
+            let mut screen = OnScreen::new(app, start, work);
             let [left, top, right, bottom] = screen.button(selector);
             let cursor = (left + (right - left) * fx, top + (bottom - top) * fy);
             let mut size = start;
@@ -1345,14 +1357,14 @@ fn font_size_steps_grow_the_window_and_stay_under_the_cursor() {
 }
 
 #[gpui::test]
-fn font_size_steps_never_push_the_window_off_the_work_area() {
+fn font_size_steps_never_push_the_window_off_the_work_area(app: &mut TestAppContext) {
     let work = PhysicalRect {
         x: -1280,
         y: 40,
         width: 1280,
         height: 984,
     };
-    let mut screen = OnScreen::new(14, work);
+    let mut screen = OnScreen::new(app, 14, work);
     for _ in 14..48 {
         let [left, top, right, bottom] = screen.button("settings-size-plus");
         screen.click(((left + right) / 2., (top + bottom) / 2.));

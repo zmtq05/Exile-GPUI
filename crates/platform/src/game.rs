@@ -3,6 +3,7 @@
 //! 확인하지 않았으므로(설계 Q20) 프로세스 이름으로 찾는다. 좌표는 모두 물리 픽셀이다.
 //! `app`이 창을 만들기 전에 `dpi::enable_per_monitor_v2`를 불러야 한다.
 
+use std::cell::Cell;
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 use std::path::PathBuf;
@@ -19,7 +20,7 @@ use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Shell::{QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GW_OWNER, GWL_EXSTYLE, GetClientRect, GetForegroundWindow, GetWindow,
-    GetWindowLongPtrW, GetWindowThreadProcessId, IsWindow, IsWindowVisible, WS_EX_TOOLWINDOW,
+    GetWindowThreadProcessId, IsWindowVisible, WS_EX_TOOLWINDOW,
 };
 use windows::core::{BOOL, Owned, PWSTR};
 
@@ -32,19 +33,21 @@ use crate::{Hwnd, PhysicalRect};
 /// 실행 파일 경로를 읽지 못하는 프로세스는 건너뛴다. `exe_path`를 모르는 `Game`은 로그 경로를
 /// 만들 수 없어서 쓸 수 없다.
 pub fn find_game(exe_names: &[String]) -> Option<Game> {
-    let candidates = matching_processes(exe_names);
+    let candidates = matching_processes(exe_names).ok()?;
     if candidates.is_empty() {
         return None;
     }
-    let mut search = WindowSearch {
+    let search = WindowSearch {
         candidates: &candidates,
-        best: None,
+        best: Cell::new(None),
     };
-    // SAFETY: `search`는 호출이 끝날 때까지 살아 있고 콜백 말고는 건드리지 않는다. 콜백이 중단
-    // 오류(`Err`)를 돌려주지 않으므로 반환값은 무시한다.
-    let _ = unsafe { EnumWindows(Some(collect_window), LPARAM((&raw mut search) as isize)) };
-    let (_, hwnd, index) = search.best?;
+    // SAFETY: EnumWindows는 동기 호출이다. 공유 참조를 넘기며 결과만 Cell로 갱신한다.
+    unsafe { EnumWindows(Some(collect_window), LPARAM((&raw const search) as isize)) }.ok()?;
+    let (_, hwnd, index) = search.best.get()?;
     let (pid, exe_path) = candidates.into_iter().nth(index)?;
+    if window_pid(hwnd) != Some(pid) {
+        return None;
+    }
     Some(Game {
         pid,
         hwnd: Hwnd(hwnd.0 as isize),
@@ -58,17 +61,17 @@ pub fn is_process_running(exe_names: &[String]) -> bool {
     scan_matching_processes(exe_names, |_| true).unwrap_or(true)
 }
 
-fn matching_processes(exe_names: &[String]) -> Vec<(u32, PathBuf)> {
+fn matching_processes(exe_names: &[String]) -> windows::core::Result<Vec<(u32, PathBuf)>> {
     let mut found = Vec::new();
-    let _ = scan_matching_processes(exe_names, |pid| {
+    scan_matching_processes(exe_names, |pid| {
         if let Some(path) = image_path(pid)
             && exe_name_matches(&path, exe_names)
         {
             found.push((pid, path));
         }
         false
-    });
-    found
+    })?;
+    Ok(found)
 }
 
 fn scan_matching_processes(
@@ -113,10 +116,13 @@ fn process_next_continues(result: windows::core::Result<()>) -> windows::core::R
 }
 
 fn process_name_matches(exe_file: &[u16], names: &[Vec<u16>]) -> bool {
-    let len = exe_file
+    let Some(len) = exe_file
         .iter()
         .position(|&c| c == 0)
-        .unwrap_or(exe_file.len());
+        .filter(|&len| len != 0)
+    else {
+        return false;
+    };
     let file = &exe_file[..len];
     names.iter().any(|name| {
         name.len() == file.len()
@@ -143,43 +149,75 @@ fn image_path(pid: u32) -> Option<PathBuf> {
         )
     }
     .ok()?;
-    Some(PathBuf::from(OsString::from_wide(&buffer[..len as usize])))
+    decoded_image_path(&buffer, len as usize)
+}
+
+fn decoded_image_path(buffer: &[u16], len: usize) -> Option<PathBuf> {
+    if len == 0 || buffer.get(len) != Some(&0) || buffer[..len].contains(&0) {
+        return None;
+    }
+    Some(PathBuf::from(OsString::from_wide(&buffer[..len])))
 }
 
 struct WindowSearch<'a> {
     candidates: &'a [(u32, PathBuf)],
-    best: Option<(u64, HWND, usize)>,
+    best: Cell<Option<(u64, HWND, usize)>>,
+}
+
+fn client_area(rect: RECT) -> u64 {
+    let rect = crate::window::from_rect(rect);
+    u64::from(rect.width) * u64::from(rect.height)
 }
 
 unsafe extern "system" fn collect_window(hwnd: HWND, lparam: LPARAM) -> BOOL {
-    // SAFETY: `find_game`이 넘긴, 호출 동안 살아 있는 `WindowSearch`다.
-    let search = unsafe { &mut *(lparam.0 as *mut WindowSearch) };
-    // SAFETY: 아래 호출은 임의의 `hwnd`를 받아도 안전하다.
-    unsafe {
-        if !IsWindowVisible(hwnd).as_bool() {
-            return true.into();
-        }
-        if GetWindow(hwnd, GW_OWNER).is_ok_and(|owner| !owner.is_invalid()) {
-            return true.into();
-        }
-        if GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 != 0 {
-            return true.into();
-        }
-        let mut pid = 0u32;
-        GetWindowThreadProcessId(hwnd, Some(&mut pid));
-        let Some(index) = search.candidates.iter().position(|(p, _)| *p == pid) else {
-            return true.into();
+    crate::ffi_callback(|| {
+        // SAFETY: find_game이 동기 호출 동안 유지하는 WindowSearch의 주소다.
+        let Some(search) = (unsafe { (lparam.0 as *const WindowSearch).as_ref() }) else {
+            return BOOL(0);
         };
-        let mut rect = RECT::default();
-        if GetClientRect(hwnd, &mut rect).is_err() {
-            return true.into();
+        search.consider(hwnd);
+        true.into()
+    })
+}
+
+impl WindowSearch<'_> {
+    fn consider(&self, hwnd: HWND) {
+        let Some(pid) = window_pid(hwnd) else { return };
+        let Some(index) = self.candidates.iter().position(|(p, _)| *p == pid) else {
+            return;
+        };
+        // SAFETY: 창 핸들은 값으로 넘긴다. 소유자가 없으면 GetWindow가 null을 반환한다.
+        unsafe {
+            if !IsWindowVisible(hwnd).as_bool() || GetWindow(hwnd, GW_OWNER).is_ok() {
+                return;
+            }
         }
-        let area = (rect.right - rect.left).max(0) as u64 * (rect.bottom - rect.top).max(0) as u64;
-        if search.best.is_none_or(|(best, _, _)| area > best) {
-            search.best = Some((area, hwnd, index));
+        let Ok(style) = crate::window::style(hwnd, GWL_EXSTYLE) else {
+            return;
+        };
+        if style & WS_EX_TOOLWINDOW.0 != 0 {
+            return;
+        }
+        let mut rect = RECT::default();
+        // SAFETY: rect는 호출 동안 쓸 수 있고 사라진 창은 건너뛴다.
+        if unsafe { GetClientRect(hwnd, &mut rect) }.is_err() {
+            return;
+        }
+        let area = client_area(rect);
+        if self.best.get().is_none_or(|(best, _, _)| area > best) {
+            self.best.set(Some((area, hwnd, index)));
         }
     }
-    true.into()
+}
+
+pub(super) fn window_pid(hwnd: HWND) -> Option<u32> {
+    if hwnd.is_invalid() {
+        return None;
+    }
+    let mut pid = 0;
+    // SAFETY: pid는 쓰기 가능한 지역 변수다. 조회가 실패하면 출력값을 사용하지 않는다.
+    let thread = unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    (thread != 0 && pid != 0).then_some(pid)
 }
 
 fn to_hwnd(hwnd: Hwnd) -> HWND {
@@ -200,8 +238,7 @@ pub fn client_rect(hwnd: Hwnd) -> windows::core::Result<PhysicalRect> {
     Ok(PhysicalRect {
         x: origin.x,
         y: origin.y,
-        width: (rect.right - rect.left).max(0) as u32,
-        height: (rect.bottom - rect.top).max(0) as u32,
+        ..crate::window::from_rect(rect)
     })
 }
 
@@ -212,31 +249,15 @@ pub fn dpi_scale(hwnd: Hwnd) -> f32 {
     if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 }
 }
 
-/// 게임 창이 아직 있고 그 창이 여전히 `game.pid`의 것인지. 프로세스가 끝나거나 PID가 다른
-/// 프로세스에 재사용되었으면 `false`.
+/// 창의 현재 소유 프로세스가 기록한 PID와 일치하는지 확인한다.
 pub fn is_alive(game: &Game) -> bool {
-    let hwnd = to_hwnd(game.hwnd);
-    // SAFETY: 잘못된 창이어도 안전하다.
-    if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
-        return false;
-    }
-    let mut pid = 0u32;
-    // SAFETY: `pid`는 쓸 수 있는 자리다.
-    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
-    pid == game.pid
+    window_pid(to_hwnd(game.hwnd)) == Some(game.pid)
 }
 
 /// 전경 창을 가진 프로세스의 PID. 전경 창이 없거나(보안 데스크톱 등) 알 수 없으면 `None`.
 pub fn foreground_pid() -> Option<u32> {
-    // SAFETY: 인자가 없다.
-    let front = unsafe { GetForegroundWindow() };
-    if front.is_invalid() {
-        return None;
-    }
-    let mut pid = 0u32;
-    // SAFETY: `pid`는 쓸 수 있는 자리다.
-    unsafe { GetWindowThreadProcessId(front, Some(&mut pid)) };
-    (pid != 0).then_some(pid)
+    // SAFETY: 인자가 없다. 전경 창이 없으면 window_pid가 null을 거른다.
+    window_pid(unsafe { GetForegroundWindow() })
 }
 
 /// 전경 앱이 Direct3D 독점 전체 화면인지. 셸 알림 상태(`SHQueryUserNotificationState`)로 읽으므로
@@ -250,6 +271,71 @@ pub fn foreground_exclusive_fullscreen() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn client_area_handles_extreme_or_reversed_edges_inside_enumeration() {
+        let rect = RECT {
+            left: i32::MIN,
+            top: i32::MIN,
+            right: i32::MAX,
+            bottom: i32::MAX,
+        };
+        assert_eq!(client_area(rect), u64::from(u32::MAX).pow(2));
+        assert_eq!(
+            client_area(RECT {
+                top: 1,
+                bottom: -1,
+                ..rect
+            }),
+            0
+        );
+    }
+
+    #[test]
+    fn incomplete_process_names_are_not_matches() {
+        let names = vec![vec![65], vec![]];
+        assert!(!process_name_matches(&[65], &names));
+        assert!(!process_name_matches(&[0; 3], &names));
+        assert!(process_name_matches(&[65, 0, 66], &names));
+    }
+
+    #[test]
+    fn invalid_search_context_stops_enumeration_and_null_window_is_skipped() {
+        let search = WindowSearch {
+            candidates: &[],
+            best: Cell::new(None),
+        };
+        // SAFETY: 널 문맥은 역참조하지 않으며 두 번째 호출의 search는 호출 동안 살아 있다.
+        unsafe {
+            assert!(!collect_window(HWND::default(), LPARAM(0)).as_bool());
+            assert!(
+                collect_window(HWND::default(), LPARAM((&raw const search) as isize)).as_bool()
+            );
+        }
+        assert!(search.best.get().is_none());
+        assert_eq!(window_pid(HWND::default()), None);
+        assert!(!is_alive(&Game {
+            pid: 0,
+            hwnd: Hwnd(0),
+            exe_path: PathBuf::new()
+        }));
+    }
+
+    #[test]
+    fn reported_path_length_excludes_the_terminator_and_must_fit() {
+        let actual = std::env::current_exe().unwrap();
+        assert_eq!(image_path(std::process::id()).unwrap(), actual);
+        assert!(decoded_image_path(&[], 0).is_none());
+        assert!(decoded_image_path(&[0], 0).is_none());
+        assert!(decoded_image_path(&[65, 0], usize::MAX).is_none());
+        assert!(decoded_image_path(&[65, 0], 2).is_none());
+        assert!(decoded_image_path(&[65, 66], 1).is_none());
+        assert!(decoded_image_path(&[65, 0, 66, 0], 3).is_none());
+        assert_eq!(
+            decoded_image_path(&[65, 0, 66], 1),
+            Some(PathBuf::from("A"))
+        );
+    }
 
     #[test]
     fn process_next_distinguishes_exhaustion_from_errors() {

@@ -697,8 +697,9 @@ impl Coordinator {
         shown_scene(
             &self.windows.hwnds,
             &self.windows.notices,
-            || {
+            |surface| {
                 self.qol.model.read_with(cx, |data, _| {
+                    surface.id = data.note_wheel_id(surface.id);
                     data.pinned_pages()
                         .iter()
                         .map(|tab| (tab.rows(), tab.pages > 1))
@@ -1080,7 +1081,7 @@ impl Coordinator {
 fn shown_scene(
     hwnds: &PanelMap<Hwnd>,
     notices: &crate::ui::toast::NoticeWindows,
-    note_rows: impl Fn() -> Vec<(usize, bool)>,
+    note_rows: impl Fn(&mut Surface) -> Vec<(usize, bool)>,
     note_font: u8,
     overlays: &TransientOverlays,
     stash: &StashState,
@@ -1093,7 +1094,8 @@ fn shown_scene(
         };
         if surface.id.kind == SurfaceKind::StickyNote {
             let scale = game::dpi_scale(hwnd);
-            surfaces.extend(note_surfaces(surface, &note_rows(), note_font, scale));
+            let rows = note_rows(&mut surface);
+            surfaces.extend(note_surfaces(surface, &rows, note_font, scale));
         } else {
             fixed_keys(&mut surface);
             surfaces.push(surface);
@@ -1123,6 +1125,10 @@ fn note_surfaces(
         })
         .chain(panel.interactive.then_some(panel))
 }
+
+#[cfg(all(test, windows))]
+#[path = "../../../tests/race_stress/pinned_notes.rs"]
+mod race_stress;
 
 #[test]
 fn single_page_note_drag_ends_purchase_wheel() {
@@ -1287,7 +1293,7 @@ fn opening_hiding_and_closing_a_real_window_moves_the_wheel() {
     let wheel = |overlays: &TransientOverlays, at| match shown_scene(
         &hwnds,
         &Default::default(),
-        || vec![(100, true)],
+        |_| vec![(100, true)],
         14,
         overlays,
         &stash,

@@ -4,7 +4,10 @@ use std::{
 };
 
 use windows::Win32::{
-    Foundation::{ERROR_INVALID_PARAMETER, FILETIME, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT},
+    Foundation::{
+        E_UNEXPECTED, ERROR_INVALID_PARAMETER, FILETIME, HANDLE, WAIT_EVENT, WAIT_FAILED,
+        WAIT_OBJECT_0, WAIT_TIMEOUT,
+    },
     Storage::FileSystem::GetBinaryTypeW,
     System::Threading::{
         GetCurrentProcess, GetProcessTimes, INFINITE, OpenProcess,
@@ -17,6 +20,9 @@ use windows::core::{Error, HRESULT, HSTRING, Owned, Result};
 /// 실행하지 않고 Windows용 32비트 또는 64비트 프로그램인지 확인한다.
 pub fn is_windows_executable(path: &Path) -> bool {
     let path = HSTRING::from(path.as_os_str());
+    if path.is_empty() || path.contains(&0) {
+        return false;
+    }
     let mut kind = 0;
     // SAFETY: 널 종료 경로와 출력 변수는 호출이 끝날 때까지 유효하다.
     unsafe { GetBinaryTypeW(&path, &mut kind) }.is_ok()
@@ -83,19 +89,56 @@ fn wait_for_exit(pid: u32, created: Option<u64>, timeout: Duration) -> Result<bo
     {
         return Ok(true);
     }
-    // INFINITE는 예약된 값이므로 유한 대기의 상한에서 뺀다.
-    let millis = timeout.as_millis().min(u128::from(INFINITE - 1)) as u32;
+    let millis = wait_millis(timeout);
     // SAFETY: 핸들은 대기가 끝날 때까지 살아 있고 SYNCHRONIZE 권한으로 열었다.
-    match unsafe { WaitForSingleObject(*handle, millis) } {
+    wait_result(unsafe { WaitForSingleObject(*handle, millis) })
+}
+
+fn wait_result(status: WAIT_EVENT) -> Result<bool> {
+    match status {
         WAIT_OBJECT_0 => Ok(true),
         WAIT_TIMEOUT => Ok(false),
-        _ => Err(Error::from_thread()),
+        WAIT_FAILED => Err(Error::from_thread()),
+        _ => Err(Error::from_hresult(E_UNEXPECTED)),
     }
+}
+
+fn wait_millis(timeout: Duration) -> u32 {
+    timeout
+        .as_nanos()
+        .div_ceil(1_000_000)
+        .min(u128::from(INFINITE - 1)) as u32
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_wait_failed_reads_the_thread_error() {
+        use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, SetLastError, WAIT_ABANDONED};
+        // SAFETY: 이 테스트 스레드의 마지막 오류만 설정한다.
+        unsafe { SetLastError(ERROR_ACCESS_DENIED) };
+        assert_eq!(
+            wait_result(WAIT_FAILED).unwrap_err().code(),
+            ERROR_ACCESS_DENIED.to_hresult()
+        );
+        assert_eq!(
+            wait_result(WAIT_ABANDONED).unwrap_err().code(),
+            E_UNEXPECTED
+        );
+        assert!(!wait_result(WAIT_TIMEOUT).unwrap());
+        assert!(wait_result(WAIT_OBJECT_0).unwrap());
+    }
+
+    #[test]
+    fn finite_waits_round_up_without_reaching_the_infinite_sentinel() {
+        assert_eq!(wait_millis(Duration::ZERO), 0);
+        assert_eq!(wait_millis(Duration::from_nanos(1)), 1);
+        assert_eq!(wait_millis(Duration::from_micros(1_001)), 2);
+        assert_eq!(wait_millis(Duration::from_secs(15)), 15_000);
+        assert_eq!(wait_millis(Duration::MAX), INFINITE - 1);
+    }
 
     #[test]
     fn restart_waits_only_for_the_process_that_created_the_token() {

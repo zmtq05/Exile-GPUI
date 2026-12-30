@@ -51,7 +51,7 @@ impl TailState {
 
     /// 줄바꿈을 기다리고 CRLF를 정리한다. 너무 긴 줄은 한 번만 세고 버린다.
     pub fn on_bytes(&mut self, bytes: &[u8]) -> TailChunk {
-        self.offset += bytes.len() as u64;
+        self.offset = self.offset.saturating_add(bytes.len() as u64);
         let mut out = TailChunk::default();
         for segment in bytes.split_inclusive(|&b| b == b'\n') {
             let complete = segment.ends_with(b"\n");
@@ -95,12 +95,23 @@ fn push_line(lines: &mut Vec<String>, bytes: &[u8]) {
 /// 끝에서 최대 [`WEB_ROOT_SEARCH_LIMIT`]까지 64 KiB씩 훑어 완성된 줄에서 패치를 찾는다.
 /// 끝의 미완성 줄은 다음 읽기에서 완성할 수 있게 꼬리 상태에 남긴다.
 /// `MAX_PARTIAL`을 넘는 줄은 통째로 건너뛴다. 블록 사이에 취소되면 `Interrupted`,
-/// 읽는 도중 EOF에 도달하면 `UnexpectedEof`를 반환한다.
+/// 읽는 도중 EOF에 도달하면 `UnexpectedEof`, 버퍼보다 큰 읽기 수를 보고하면 `InvalidData`를 반환한다.
 pub fn scan_startup(
+    identity: FileIdentity,
+    len: u64,
+    cancelled: impl FnMut() -> bool,
+    read_at: impl FnMut(u64, &mut [u8]) -> io::Result<usize>,
+) -> io::Result<(TailState, Option<String>)> {
+    scan_startup_with_lines(identity, len, cancelled, read_at, None::<fn(&[u8]) -> bool>)
+}
+
+/// 완성된 줄을 최신순으로 건넨다. 관찰자가 false를 돌려주고 최신 패치도 찾으면 검색을 끝낸다.
+pub fn scan_startup_with_lines(
     identity: FileIdentity,
     len: u64,
     mut cancelled: impl FnMut() -> bool,
     mut read_at: impl FnMut(u64, &mut [u8]) -> io::Result<usize>,
+    mut observe: Option<impl FnMut(&[u8]) -> bool>,
 ) -> io::Result<(TailState, Option<String>)> {
     let mut tail = TailState::at_end(identity, len);
     let mut buffer = vec![0; MAX_PARTIAL];
@@ -110,6 +121,20 @@ pub fn scan_startup(
     let mut end = len;
     let limit = len.saturating_sub(WEB_ROOT_SEARCH_LIMIT);
     let marker = memchr::memmem::Finder::new(WEB_ROOT_MARKER);
+    let mut patch = None;
+    fn inspect(
+        line: &[u8],
+        observe: &mut Option<impl FnMut(&[u8]) -> bool>,
+        patch: &mut Option<String>,
+    ) -> bool {
+        if observe.as_mut().is_some_and(|visit| !visit(line)) {
+            *observe = None;
+        }
+        if patch.is_none() {
+            *patch = parse_web_root_bytes(line);
+        }
+        patch.is_some() && observe.is_none()
+    }
     while end > limit {
         if cancelled() {
             return Err(io::ErrorKind::Interrupted.into());
@@ -122,11 +147,14 @@ pub fn scan_startup(
             if n == 0 {
                 return Err(io::ErrorKind::UnexpectedEof.into());
             }
+            if n > size - filled {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
             filled += n;
         }
         let mut block = &buffer[..size];
         if trailing {
-            if let Some(newline) = block.iter().rposition(|&byte| byte == b'\n') {
+            if let Some(newline) = memchr::memrchr(b'\n', block) {
                 let suffix = &block[newline + 1..];
                 block = &block[..newline];
                 discarding |= suffix.len() + carry.len() > MAX_PARTIAL;
@@ -149,7 +177,7 @@ pub fn scan_startup(
                 continue;
             }
         }
-        if let Some(last_nl) = block.iter().rposition(|&byte| byte == b'\n') {
+        if let Some(last_nl) = memchr::memrchr(b'\n', block) {
             let suffix = &block[last_nl + 1..];
             discarding |= suffix.len() + carry.len() > MAX_PARTIAL;
             if !discarding {
@@ -159,35 +187,31 @@ pub fn scan_startup(
                     prepend(&mut carry, suffix);
                     &carry
                 };
-                if let Some(patch) = parse_web_root_bytes(line) {
-                    return Ok((tail, Some(patch)));
+                if inspect(line, &mut observe, &mut patch) {
+                    return Ok((tail, patch));
                 }
             }
             carry.clear();
             discarding = false;
 
             let mut mid = &block[..last_nl];
-            if marker.find(mid).is_some() {
-                while let Some(newline) = mid.iter().rposition(|&byte| byte == b'\n') {
+            if observe.is_some() || marker.find(mid).is_some() {
+                while let Some(newline) = memchr::memrchr(b'\n', mid) {
                     let line = &mid[newline + 1..];
                     mid = &mid[..newline];
-                    if line.len() <= MAX_PARTIAL
-                        && let Some(patch) = parse_web_root_bytes(line)
-                    {
-                        return Ok((tail, Some(patch)));
+                    if line.len() <= MAX_PARTIAL && inspect(line, &mut observe, &mut patch) {
+                        return Ok((tail, patch));
                     }
                 }
-            } else if let Some(first_nl) = mid.iter().position(|&byte| byte == b'\n') {
+            } else if let Some(first_nl) = memchr::memchr(b'\n', mid) {
                 mid = &mid[..first_nl];
             }
             block = mid;
         }
         if start == limit && !trailing && (limit > 0 || carry.is_empty()) {
-            let patch = if limit == 0 && !discarding {
-                parse_web_root_bytes(block)
-            } else {
-                None
-            };
+            if limit == 0 && !discarding {
+                inspect(block, &mut observe, &mut patch);
+            }
             return Ok((tail, patch));
         }
         if !discarding && block.len() + carry.len() <= MAX_PARTIAL {
@@ -198,15 +222,12 @@ pub fn scan_startup(
         }
         end = start;
     }
-    let patch = if trailing {
+    if trailing {
         tail.partial = carry;
         tail.discarding = discarding;
-        None
-    } else if discarding {
-        None
-    } else {
-        parse_web_root_bytes(&carry)
-    };
+    } else if !discarding {
+        inspect(&carry, &mut observe, &mut patch);
+    }
     Ok((tail, patch))
 }
 

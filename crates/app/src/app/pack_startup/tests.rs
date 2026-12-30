@@ -1,3 +1,6 @@
+#[path = "../../../tests/race_stress/datapack.rs"]
+mod race_stress;
+
 use crate::datapack_update::UpdateControl;
 use std::sync::{
     Arc,

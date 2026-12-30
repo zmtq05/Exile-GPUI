@@ -1,3 +1,6 @@
+#[path = "../../../tests/race_stress/logs.rs"]
+mod race_stress;
+
 use super::*;
 use crate::app::coordinator::LogCutoff;
 
@@ -574,7 +577,7 @@ fn hidden_guide_keeps_log_progress() {
         let visible = panel_visibility(PanelVisibilityInput {
             attached: true,
             foreground,
-            guide_open: state.saved.value.guide_open,
+            guide_open: model.read_with(&cx, |m, _| state.guide_visible(&m.session)),
             ..Default::default()
         });
         visible
@@ -582,6 +585,9 @@ fn hidden_guide_keeps_log_progress() {
             .then(|| model.read_with(&cx, |m, _| m.session.displayed().step_id))
     };
     hooks.try_send(HookEvent::Foreground(true)).unwrap();
+    assert_eq!(observe(&mut state), None);
+    logs.try_send(LogMessage::InitialArea("1_1_2".into()))
+        .unwrap();
     assert_eq!(observe(&mut state).as_deref(), Some("a1-001"));
     menus
         .try_send(MenuInput::Hook {
@@ -630,7 +636,9 @@ fn hidden_guide_keeps_log_progress() {
     while let Ok(done) = done_rx.try_recv() {
         done.result.unwrap();
     }
-    let (fresh, resumed) = restore();
+    let (fresh, mut resumed) = restore();
+    assert!(!fresh.saved.value.guide_open);
+    resumed.restore_guide_area(&"1_1_town".into());
     assert!(
         !panel_visibility(PanelVisibilityInput {
             attached: true,

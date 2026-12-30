@@ -13,6 +13,8 @@
 | `app/ui/acquire_popup`, `app/app/coordinator/panels`, `app/app/coordinator/overlays` | `AcquireWindow::place`는 최초 배치를 실측한다. `place_acquire`는 표시 뒤 전경을 확인하고 장면을 게시한 뒤 획득을 처리한다. `hide_acquire`와 `close_acquire`는 먼저 장면에서 뺀다. `toggle`의 GPUI 갱신이 실패하는 경우는 제외한다. |
 | `app/session/edits`, `app/session/guide`, `core/acquire` | `acquire_purchases`와 `toggle_purchase`는 편집 성공 후에만 표시를 바꾼다. 가이드의 `navigate`가 저장한 `claimed_rewards`와 `plan`의 이번 배정은 구분된다. `ReserveGem`은 청구자가 자신·다른 후보·계획 밖 젬인 경우를 구별한다. `vendor_targets_at`과 `lilly_targets`의 전체 직업 및 판매 목록은 모델 밖이다. |
 
+`497dead0`의 자동 요청은 [전송 전 검사](../../../crates/platform/src/hook/thread.rs#L373)와 [휠 시작](../../../crates/platform/src/hook/thread.rs#L395)에 같은 번호를 쓴다. `RevokeTicket`이 전송 뒤에 일어나도 요청의 `ticketValid`를 지워야 한다. 번호를 남긴 사본에서는 `RevokedTicketCannotArm`이 실패했다. [구매 창 열기](../../../crates/app/src/app/coordinator/menu/omni_input.rs#L180)는 [휠 시작 요청](../../../crates/app/src/app/coordinator/menu/omni_input.rs#L215)보다 앞선다. 번호가 바뀌었다고 구매 창을 막는 사본은 `PurchasePopupAvailable`을 위반했다.
+
 ## 진행 조건과 반례
 
 `ServiceQueue`는 작업자 처리, 결과 소비, 창 숨김 마무리를 묶는다. 처리 가능한 단계가 계속 있으면 언젠가 진행한다는 약한 공정성 아래에서 `QueueProgress`는 한정된 작업과 결과가 모두 큐에서 빠지는지 검사한다. 전송 실패·취소도 소비해야 한다. 전송 자체의 성공이나 창 표시를 강제하지 않는다.
@@ -25,9 +27,9 @@
 
 ## 2차 대조에서 확인한 창 재표시
 
-[AcquireWindow::place](../../../crates/app/src/ui/acquire_popup.rs#L643)는 최초 실측을 마치면 표시 전에 `needs_initial_placement`를 내린다. 표시 실패와 전경 이탈 뒤 `PlaceAgain`은 같은 창에서 실측을 반복하지 않는다. [popup_shown](../../../crates/app/src/omni/paste.rs#L180)은 이미 확인한 구매를 다시 획득하지 않는다. [place_acquire](../../../crates/app/src/app/coordinator/panels.rs#L768)가 키를 게시한 뒤 편집에 실패하면 구매를 지운다. 같은 [sync_panels](../../../crates/app/src/app/coordinator/panels.rs#L551) 호출이 이어서 [키를 거두고 창을 닫는다](../../../crates/app/src/app/coordinator/overlays.rs#L686). 이때 훅은 잠시 게시된 키를 읽을 수 있지만 다음 편집을 실행할 수는 없다.
+[AcquireWindow::place](../../../crates/app/src/ui/acquire_popup.rs#L643)는 최초 실측을 마치면 표시 전에 `needs_initial_placement`를 내린다. 표시 실패와 전경 이탈 뒤 `PlaceAgain`은 같은 창에서 실측을 반복하지 않는다. [popup_shown](../../../crates/app/src/omni/paste.rs#L180)은 이미 확인한 구매를 다시 획득하지 않는다. [place_acquire](../../../crates/app/src/app/coordinator/panels.rs#L769)가 키를 게시한 뒤 편집에 실패하면 구매를 지운다. 같은 [sync_panels](../../../crates/app/src/app/coordinator/panels.rs#L551) 호출이 이어서 [키를 거두고 창을 닫는다](../../../crates/app/src/app/coordinator/overlays.rs#L686). 이때 훅은 잠시 게시된 키를 읽을 수 있지만 다음 편집을 실행할 수는 없다.
 
-[구매 장면](../../../crates/app/src/ui/acquire_popup.rs#L461)에서 측정 높이가 창보다 클 때만 휠을 넘긴다. [코어 입력](../../../crates/core/src/input/scene.rs#L316)은 커서 안쪽의 클릭과 스크롤을 구분한다. 모델은 겹치지 않은 단일 창이 게시된 동안의 입력만 표현한다. `PresentationReturns`는 패널 처리의 다음 단계가 계속 가능하면 진행한다고 가정한다. 닫힌 창의 재개방과 표시 성공은 요구하지 않는다.
+[구매 장면](../../../crates/app/src/ui/acquire_popup.rs#L461)에서 측정 높이가 창보다 클 때만 휠을 넘긴다. [코어 입력](../../../crates/core/src/input/scene.rs#L318)은 커서 안쪽의 클릭과 스크롤을 구분한다. 모델은 겹치지 않은 단일 창이 게시된 동안의 입력만 표현한다. `PresentationReturns`는 패널 처리의 다음 단계가 계속 가능하면 진행한다고 가정한다. 닫힌 창의 재개방과 표시 성공은 요구하지 않는다.
 
 두 번째 검사에서 기본 설정은 190,208개, 흐름 설정은 284개 상태를 확인했다. 숨길 때 스크롤을 남기면 `PopupCustody`, 네이티브 표시 실패 때 실측 표시를 지우면 `ReentryKeepsReceipt`가 실패했다. 편집 오류 뒤 숨김만 차단하면 `PresentationReturns`가 정지를 검출했다.
 

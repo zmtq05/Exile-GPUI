@@ -301,7 +301,7 @@ fn separator(line: &str) -> Option<(u8, usize)> {
         .strip_prefix(SEPARATOR)?
         .strip_suffix(" ====")?;
     let (name, count) = rest.split_once(" lines=")?;
-    let act = act_number(name).filter(|act| *act > 0)?;
+    let act = act_number(name)?;
     if count.is_empty() || count.starts_with('0') || !count.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }

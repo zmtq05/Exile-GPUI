@@ -679,6 +679,18 @@ pub(super) mod tests {
         );
     }
 
+    pub(in crate::app) async fn watch_copied_image(job: &ImportJob, executor: &BackgroundExecutor) {
+        let mut observations = [(false, 11), (true, 11)].into_iter();
+        job.watch(
+            executor,
+            None,
+            || observations.next().unwrap(),
+            copied_image,
+            || unreachable!(),
+        )
+        .await;
+    }
+
     #[test]
     fn raw_clipboard_image_preserves_both_live_files_until_confirmed() {
         use futures::FutureExt as _;
@@ -689,14 +701,7 @@ pub(super) mod tests {
         save_atomic_bytes(&files.compass, compass_json("Normal").as_bytes()).unwrap();
         let (job, rx) = test_job(files.clone());
         let app = gpui::TestAppContext::single();
-        let mut observations = [(false, 11), (true, 11)].into_iter();
-        let mut watch = pin!(job.watch(
-            app.background_executor(),
-            None,
-            || observations.next().unwrap(),
-            copied_image,
-            || unreachable!()
-        ));
+        let mut watch = pin!(watch_copied_image(&job, app.background_executor()));
         let result = watch.as_mut().now_or_never();
         assert_eq!(
             fs::read(&files.image).unwrap(),
@@ -728,14 +733,7 @@ pub(super) mod tests {
         let files = Arc::new(LabFiles::new(dir.path()));
         let (job, rx) = test_job(files.clone());
         let app = gpui::TestAppContext::single();
-        let mut observations = [(false, 11), (true, 11)].into_iter();
-        let mut watch = pin!(job.watch(
-            app.background_executor(),
-            None,
-            || observations.next().unwrap(),
-            copied_image,
-            || unreachable!(),
-        ));
+        let mut watch = pin!(watch_copied_image(&job, app.background_executor()));
         assert!(watch.as_mut().now_or_never().is_none());
         let MenuInput::LabImport {
             update: ImportUpdate::Pending(_, confirm, None),

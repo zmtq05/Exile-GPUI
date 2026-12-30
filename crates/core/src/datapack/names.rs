@@ -9,23 +9,23 @@ use crate::ids::{
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Names {
-    #[serde(rename = "WorldAreas")]
+    #[serde(rename = "WorldAreas", deserialize_with = "super::named_table")]
     pub areas: BTreeMap<AreaId, AreaEntry>,
-    #[serde(rename = "Quest")]
+    #[serde(rename = "Quest", deserialize_with = "super::named_table")]
     pub quests: BTreeMap<QuestId, QuestEntry>,
-    #[serde(rename = "NPCs")]
+    #[serde(rename = "NPCs", deserialize_with = "super::named_table")]
     pub npcs: BTreeMap<NpcId, NameEntry>,
-    #[serde(rename = "BaseItemTypes")]
+    #[serde(rename = "BaseItemTypes", deserialize_with = "super::named_table")]
     pub gems: BTreeMap<GemId, NameEntry>,
-    #[serde(rename = "ItemClasses")]
+    #[serde(rename = "ItemClasses", deserialize_with = "super::named_table")]
     pub item_classes: BTreeMap<ItemClassId, NameEntry>,
-    #[serde(rename = "Characters")]
+    #[serde(rename = "Characters", deserialize_with = "super::named_table")]
     pub characters: BTreeMap<ClassId, NameEntry>,
-    #[serde(rename = "Ascendancy")]
+    #[serde(rename = "Ascendancy", deserialize_with = "super::named_table")]
     pub ascendancies: BTreeMap<AscendancyId, AscendancyEntry>,
-    #[serde(rename = "MonsterVarieties")]
+    #[serde(rename = "MonsterVarieties", deserialize_with = "super::named_table")]
     pub monsters: BTreeMap<MonsterId, NameEntry>,
-    #[serde(rename = "ClientStrings")]
+    #[serde(rename = "ClientStrings", deserialize_with = "super::named_table")]
     pub client_strings: BTreeMap<String, NameEntry>,
 }
 

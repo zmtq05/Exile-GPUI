@@ -1,7 +1,7 @@
 use std::{
     borrow::Cow,
     cmp::Reverse,
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     fmt::Write as _,
     fs, io,
     ops::Range,
@@ -730,13 +730,17 @@ fn edit_settings_text(
             .split('.')
             .try_fold(document.as_item(), |item, key| item.get(key))
     };
-    for edit in edits
+    let mut seen_keys = HashSet::new();
+    let last_edits: Vec<_> = edits
         .iter()
         .chain(clear_equal_layout.iter())
         .chain(pinned_hold_layout.iter())
         .chain(pinned_map_events.iter())
         .chain(theme_edits.iter())
-    {
+        .rev()
+        .filter(|edit| seen_keys.insert((edit.section, edit.key)))
+        .collect();
+    for edit in last_edits.into_iter().rev() {
         let item = if edit.section.is_empty() {
             Some(document.as_item())
         } else {
@@ -853,7 +857,6 @@ fn edit_settings_text(
     patches.sort_unstable_by_key(|patch| {
         (Reverse(patch.span.start), Reverse(patch.replacement.start))
     });
-    patches.dedup_by(|later, earlier| later.span == earlier.span && !later.span.is_empty());
     let was_empty = text.is_empty();
     for patch in patches {
         text.replace_range(patch.span, &replacement[patch.replacement]);

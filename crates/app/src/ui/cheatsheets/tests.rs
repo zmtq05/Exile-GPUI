@@ -1,6 +1,10 @@
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, size};
 
 use super::*;
+use crate::ui::test_mouse::click;
+
+#[path = "../../../tests/race_stress/cheatsheet.rs"]
+mod race_stress;
 
 fn open_with_initial_scan(
     app: &mut TestAppContext,
@@ -26,12 +30,6 @@ fn open_with_initial_scan(
     cx.simulate_resize(size(px(760.), px(540.)));
     cx.run_until_parked_with_frame();
     (view, cx, release)
-}
-
-fn click(cx: &mut VisualTestContext, selector: &'static str) {
-    let center = cx.debug_bounds(selector).unwrap().center();
-    cx.simulate_click(center, Modifiers::default());
-    cx.run_until_parked_with_frame();
 }
 
 fn save_fixture(dir: &Path, filename: &str) {

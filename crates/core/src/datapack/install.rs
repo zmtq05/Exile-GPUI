@@ -675,13 +675,9 @@ fn verify_files(
 }
 
 fn verify_hash(expected: &str, actual: &str) -> Result<(), InstallError> {
-    let expected = expected
-        .strip_prefix("sha256:")
-        .ok_or(InstallError::Integrity)?;
-    if !actual.eq_ignore_ascii_case(expected) {
-        return Err(InstallError::Integrity);
-    }
-    Ok(())
+    super::meta::hash_matches(expected, actual)
+        .then_some(())
+        .ok_or(InstallError::Integrity)
 }
 
 #[cfg(test)]

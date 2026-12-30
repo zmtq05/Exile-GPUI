@@ -20,8 +20,14 @@ pub struct Meta {
     pub index_hash: String,
     pub wiki_fetched_at: Option<String>,
     pub tree_tags: Vec<String>,
+    #[serde(deserialize_with = "super::named_fields")]
     pub guide_source: GuideSource,
+    #[serde(deserialize_with = "inventory")]
     pub files: BTreeMap<String, String>,
+}
+
+fn inventory<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<String, String>, D::Error> {
+    super::unique_map(d, std::convert::identity)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -30,4 +36,10 @@ pub struct GuideSource {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exile_leveling: Option<String>,
     pub repo: String,
+}
+
+pub(super) fn hash_matches(expected: &str, actual: &str) -> bool {
+    expected
+        .strip_prefix("sha256:")
+        .is_some_and(|digits| digits.eq_ignore_ascii_case(actual))
 }

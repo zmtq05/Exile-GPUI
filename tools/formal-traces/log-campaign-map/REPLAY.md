@@ -51,7 +51,7 @@ bash tools/formal-traces/run.sh --map-log tools/formal-traces/log-campaign-map/s
 예제의 순서는 X 생성, Y 생성, A 생성, 로그인, B 생성, A와 이름이 같은 알림이다. X에서 시작된 대기를 Y와 A가 유지한다. 로그인에서 대기가 지워지고 B가 새로 대기한다.
 
 - `restored.armed_at`은 대기를 처음 등록한 이벤트 번호다. `awaiting_before`와 `awaiting_after_first`는 후보의 첫 생성 직전과 직후에 어느 판의 이름을 기다렸는지 나타낸다. 이 예제에서는 세 값 모두 1이다. 대기가 없으면 해당 값은 `null`이다. `prior_notice_pending`은 첫 생성 직전 대기 유무다.
-- `restored`는 JSON에 남은 순서와 [코어의 대기 규칙](../../../crates/core/src/map_tracker.rs#L1182)으로 계산한다. 알림이 어느 판에서 왔는지는 계속 `assumed.origin_runs`에서 가정한다.
+- `restored`는 JSON에 남은 순서와 [코어의 대기 규칙](../../../crates/core/src/map_tracker.rs#L1181)으로 계산한다. 알림이 어느 판에서 왔는지는 계속 `assumed.origin_runs`에서 가정한다.
 - 두 이름 규칙에서 `violated`는 복원한 결과, `isolated_violated`는 같은 후보를 대기 없이 시작한 결과다. `verdict_changed`는 두 판정이 다를 때만 참이다. 이미 대기가 비어 있으면 같은 TLC 결과를 함께 쓴다.
 
 | 알림 발신 가정 | 복원한 판정 | 단독 판정 | 판정 변화 |

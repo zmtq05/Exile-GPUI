@@ -4,17 +4,17 @@ use windows::Win32::System::DataExchange::{EmptyClipboard, GetClipboardData};
 use windows::Win32::System::Ole::CF_UNICODETEXT;
 
 use super::snapshot::SavedFormat;
-use super::win32::{Clipboard, ClipboardMemory, allocate, read_current_utf16};
+use super::win32::{Clipboard, ClipboardMemory, allocate};
 use super::{
-    ClipboardError, FORMATS, NEXT_WRITE, OUR_SEQUENCE, OUR_WRITE, PROCESS_COOKIE, Restore, Saved,
-    is_our_current_write, matches_write_sequence, may_read_current, sequence,
+    ClipboardError, FORMATS, MAX_PUBLIC_BYTES, NEXT_WRITE, OUR_SEQUENCE, OUR_WRITE, PROCESS_COOKIE,
+    Restore, Saved, is_our_current_write, matches_write_sequence, may_read_current, sequence,
 };
 
 /// Publishes ordinary clipboard text and returns the sequence observed under the write lock.
 pub fn write_text(text: &str) -> Result<u32, ClipboardError> {
-    let text = allocate(&unicode_text(text)?)?;
+    let text = allocate_text(text)?;
     let mut open = Clipboard::open()?;
-    publish_text(&mut open, ClipboardMemory::Global(text), None)?;
+    publish_text(&mut open, text, None)?;
     let seq = sequence();
     if seq == 0 {
         return Err(ClipboardError::PublishedWrite);
@@ -34,10 +34,10 @@ pub fn write_text_if_sequence(
     text: &str,
     expected_seq: u32,
 ) -> Result<ClipboardWriteOutcome, ClipboardError> {
-    let text = allocate(&unicode_text(text)?)?;
+    let text = allocate_text(text)?;
     conditional_write(
         Clipboard::open()?,
-        ClipboardMemory::Global(text),
+        text,
         expected_seq,
         Clipboard::finish_restore,
     )
@@ -78,11 +78,10 @@ pub fn set_private_text_if_sequence(
     text: &str,
     saved_seq: u32,
 ) -> Result<Option<u32>, ClipboardError> {
-    let text = unicode_text(text)?;
     if FORMATS.contains(&0) {
         return Err(ClipboardError::Write);
     }
-    let text = allocate(&text)?;
+    let text = allocate_text(text)?;
     let history = allocate(&[0u32])?;
     let cloud = allocate(&[0u32])?;
     let write = NEXT_WRITE.fetch_add(1, Ordering::Relaxed);
@@ -95,7 +94,7 @@ pub fn set_private_text_if_sequence(
             (FORMATS[1], ClipboardMemory::Global(history)),
             (FORMATS[2], ClipboardMemory::Global(cloud)),
             (FORMATS[3], ClipboardMemory::Global(identity)),
-            (CF_UNICODETEXT.0.into(), ClipboardMemory::Global(text)),
+            (CF_UNICODETEXT.0.into(), text),
         ],
         matches_write_sequence(sequence(), saved_seq),
     )? {
@@ -154,11 +153,27 @@ fn roll_back(board: &mut impl Board, saved: &Saved) -> ClipboardError {
     }
 }
 
-fn unicode_text(text: &str) -> Result<Vec<u16>, ClipboardError> {
+fn allocate_text(text: &str) -> Result<ClipboardMemory, ClipboardError> {
+    let units = unicode_text(text, MAX_PUBLIC_BYTES)?;
+    allocate(&units).map(ClipboardMemory::Global)
+}
+
+fn unicode_text(text: &str, byte_limit: usize) -> Result<Vec<u16>, ClipboardError> {
     if text.contains('\0') {
         return Err(ClipboardError::Write);
     }
-    Ok(text.encode_utf16().chain([0]).collect())
+    let max_units = byte_limit / size_of::<u16>();
+    let len = text.encode_utf16().take(max_units).count();
+    if len >= max_units {
+        return Err(ClipboardError::TooLarge);
+    }
+    let mut units = Vec::new();
+    units
+        .try_reserve_exact(len + 1)
+        .map_err(|_| ClipboardError::Write)?;
+    units.extend(text.encode_utf16());
+    units.push(0);
+    Ok(units)
 }
 
 /// 원문이 같아도 쓰기 번호와 식별 표시가 우리 것이 아니면 읽거나 복원하지 않는다.
@@ -170,25 +185,21 @@ pub fn restore_if_unchanged(
 ) -> Result<Restore, ClipboardError> {
     let open = Clipboard::open()?;
     restore_when_current(sequence(), seq, || {
-        if !is_current_text(ours)? {
+        if !is_current_text(&open, ours)? {
             return Ok(Restore::Skipped);
         }
         restore_saved(open, saved)
     })
 }
 
-fn is_current_text(ours: &str) -> Result<bool, ClipboardError> {
-    if !may_read_current()? || !is_our_current_write()? {
+fn is_current_text(open: &Clipboard, ours: &str) -> Result<bool, ClipboardError> {
+    if !may_read_current(open)? || !is_our_current_write(open)? {
         return Ok(false);
     }
-    let Some(current) = read_current_utf16()? else {
+    let Some(current) = open.read_current_utf16()? else {
         return Ok(false);
     };
-    let units = current.units();
-    Ok(units[..units.len() - 1]
-        .iter()
-        .copied()
-        .eq(ours.encode_utf16()))
+    Ok(current.units().eq(ours.encode_utf16()))
 }
 
 /// 클립보드를 열고 번호를 비교한 뒤, 같은 열기 구간에서 지원하는 저장 내용을 복원한다.
@@ -264,8 +275,6 @@ impl Board for Clipboard {
 
 #[cfg(test)]
 mod tests {
-    use std::mem::MaybeUninit;
-
     use super::*;
 
     #[test]
@@ -339,11 +348,33 @@ mod tests {
     }
 
     #[test]
+    fn write_budget_includes_the_terminator_and_both_surrogates() {
+        for (text, required) in [("", 2), ("가", 4), ("a가", 6), ("😃", 6), ("😃가", 8)] {
+            for limit in [0, required - 2, required - 1] {
+                assert!(matches!(
+                    unicode_text(text, limit),
+                    Err(ClipboardError::TooLarge)
+                ));
+            }
+            let units = unicode_text(text, required).unwrap();
+            assert_eq!(size_of_val(units.as_slice()), required);
+            assert_eq!(units.last(), Some(&0));
+            assert_eq!(String::from_utf16(&units[..units.len() - 1]).unwrap(), text);
+        }
+    }
+
+    #[test]
     fn text_with_nul_is_rejected_before_writing() {
         for text in ["a\0b", "\0", "끝\0"] {
-            assert!(matches!(unicode_text(text), Err(ClipboardError::Write)));
+            assert!(matches!(
+                unicode_text(text, MAX_PUBLIC_BYTES),
+                Err(ClipboardError::Write)
+            ));
         }
-        assert_eq!(unicode_text("가a").unwrap(), [0xAC00, 0x61, 0]);
+        assert_eq!(
+            unicode_text("가a", MAX_PUBLIC_BYTES).unwrap(),
+            [0xAC00, 0x61, 0]
+        );
     }
 
     #[derive(Debug, PartialEq)]
@@ -394,12 +425,7 @@ mod tests {
             let SavedFormat::Global { format, bytes } = saved else {
                 panic!("전역 메모리 시험 형식");
             };
-            // SAFETY: 이 보드에 넘기는 시험 픽스처는 모든 바이트를 초기화한다.
-            let bytes = bytes
-                .iter()
-                .map(|byte| unsafe { byte.assume_init() })
-                .collect();
-            self.step(Op::Republish(*format, bytes))
+            self.step(Op::Republish(*format, bytes.clone()))
         }
     }
 
@@ -411,11 +437,11 @@ mod tests {
             formats: vec![
                 SavedFormat::Global {
                     format: 0xc000,
-                    bytes: b"test HTML\0".map(MaybeUninit::new).to_vec(),
+                    bytes: b"test HTML\0".to_vec(),
                 },
                 SavedFormat::Global {
                     format: CF_UNICODETEXT.0.into(),
-                    bytes: [0x41, 0, 0, 0].map(MaybeUninit::new).to_vec(),
+                    bytes: [0x41, 0, 0, 0].to_vec(),
                 },
             ],
         }
@@ -449,10 +475,24 @@ mod tests {
 
     #[test]
     fn restore_attempts_every_prepared_format_after_a_publish_failure() {
-        for fail in [1, 2] {
-            let mut board = FakeBoard::failing(&[fail]);
-            let result = restore_prepared(&mut board, [(101, ()), (102, ()), (13, ())]);
-            assert!(matches!(result, Err(ClipboardError::Write)));
+        let formats = [(101, ()), (102, ()), (13, ())];
+        let mut blocked = FakeBoard::failing(&[0]);
+        assert!(matches!(
+            restore_prepared(&mut blocked, formats),
+            Err(ClipboardError::Write)
+        ));
+        assert_eq!(blocked.ops, [Op::Empty]);
+        for mask in 0..8 {
+            let fail: Vec<_> = (1..=3)
+                .filter(|step| mask & (1 << (step - 1)) != 0)
+                .collect();
+            let mut board = FakeBoard::failing(&fail);
+            let result = restore_prepared(&mut board, formats);
+            if mask == 0 {
+                result.unwrap();
+            } else {
+                assert!(matches!(result, Err(ClipboardError::Write)), "{mask:03b}");
+            }
             assert_eq!(
                 board.ops,
                 [
@@ -460,7 +500,8 @@ mod tests {
                     Op::Publish(101),
                     Op::Publish(102),
                     Op::Publish(13)
-                ]
+                ],
+                "{mask:03b}"
             );
         }
     }
@@ -473,14 +514,6 @@ mod tests {
             (3, &[101, 102, 103][..]),
             (4, &[101, 102, 103, 13][..]),
         ] {
-            let mut board = FakeBoard::failing(&[fail]);
-            assert!(
-                matches!(
-                    replace(&mut board, &public(), OURS, true),
-                    Err(ClipboardError::RolledBack)
-                ),
-                "{fail}"
-            );
             let mut expected = vec![Op::Empty];
             expected.extend(attempted.iter().map(|&format| Op::Publish(format)));
             expected.push(Op::Empty);
@@ -488,7 +521,23 @@ mod tests {
                 Op::Republish(0xc000, b"test HTML\0".to_vec()),
                 Op::Republish(13, vec![0x41, 0, 0, 0]),
             ]);
-            assert_eq!(board.ops, expected, "{fail}");
+            // 두 번째 Empty 뒤 HTML과 텍스트를 각각 복원한다.
+            for mask in 0..4 {
+                let mut failures = vec![fail];
+                failures.extend(
+                    (0..2)
+                        .filter(|i| mask & (1 << i) != 0)
+                        .map(|i| fail + 2 + i),
+                );
+                let mut board = FakeBoard::failing(&failures);
+                let result = replace(&mut board, &public(), OURS, true);
+                if mask == 0 {
+                    assert!(matches!(result, Err(ClipboardError::RolledBack)));
+                } else {
+                    assert!(matches!(result, Err(ClipboardError::MutatedNotRestored)));
+                }
+                assert_eq!(board.ops, expected, "publish={fail}, rollback={mask:02b}");
+            }
         }
     }
 
@@ -503,17 +552,6 @@ mod tests {
             board.ops,
             [Op::Empty, Op::Publish(101), Op::Publish(102), Op::Empty]
         );
-        let mut board = FakeBoard::failing(&[1, 3]);
-        assert!(matches!(
-            replace(&mut board, &public(), OURS, true),
-            Err(ClipboardError::MutatedNotRestored)
-        ));
-        let mut expected = vec![Op::Empty, Op::Publish(101), Op::Empty];
-        expected.extend([
-            Op::Republish(0xc000, b"test HTML\0".to_vec()),
-            Op::Republish(13, vec![0x41, 0, 0, 0]),
-        ]);
-        assert_eq!(board.ops, expected);
     }
 
     #[test]

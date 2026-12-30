@@ -22,10 +22,11 @@ export const cal = (v) => {
 
 const other = {
   menu: "메뉴 바깥 클릭 감시",
+  note: "고정 메모 휠 입력",
   key: "키 처리",
   wgc: "화면 캡처",
+  stash: "보관함 휠 입력",
   retry: "Omni 이벤트 재전송",
-  stash: "보관함 휠",
   hold: "길게 누르기와 탭 복원",
   picture: "가이드 그림과 배치도 닫기 재전송",
   gate: "휠 간격과 전송 대기",

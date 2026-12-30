@@ -14,6 +14,10 @@
 | `platform/capture/wgc`, `platform/capture/mod` | `capture_region`은 프레임 큐를 비운 뒤 100ms 기한에서 마지막으로 조회한다. `check_open` 후 `discard_resized_frame`은 프레임이나 풀 크기가 바뀌면 캐시도 지운다. `validate_cached_client_size`는 캐시 부재와 클라이언트 크기 불일치를 구분한다. `WgcCacheSafety`는 크기·형식 오류, 세션 무효, 시간 초과와 정상 캐시 재사용을 검사한다. |
 | `app/capture_worker` | `WgcSource`는 장치 손실 때 캡처 객체를 버린다. `request_stop`이 결과와 요청 채널을 닫는다. `perform`의 중단 확인, 패닉 시 `Pending::drop`의 오류 전송과 마지막 `join`을 한 요청으로 검사했다. 전송 직전 중단을 포함한다. |
 
+`497dead0`의 [메뉴 닫기](../../../crates/platform/src/hook/controls.rs#L236)는 활성 ID를 지운 뒤 준비 요청의 소유자를 별도로 비교한다. 그 사이 훅이 새 창의 준비를 확인할 수 있다. 이전 창이 활성 ID를 무조건 지우면 `OwnerOnly`, 준비 요청을 무조건 지우면 `MenuCleanupRespectsOwner`가 실패했다.
+
+고정 메모의 [게시 번호](../../../crates/app/src/ui/notepad.rs#L258)에는 창을 연 번호와 휠 대상 목록의 변경 횟수가 들어간다. [수신 시점](../../../crates/app/src/app/coordinator/menu/mod.rs#L633)에 번호를 확인하지 않거나 게시 번호에서 변경 횟수를 빼면 `NoteWheelDelivery`가 실패했다.
+
 ## 반례와 활성 조건
 
 - 소유자 비교, 반대 출처 기록, 전경 복귀의 차단 유지, 크기 변경 시 캐시 폐기와 빈 캐시 검사를 각각 생략하면 위반이 생긴다. 휠 취소 후 대기 유지, 늦은 누름 수락, 보류 이벤트 추월, 짧은 탭 뒤 닫기 누락, 비전경 재생, 큐가 찼을 때 휠 소비, 전송 실패 후 간격 초기화도 검출했다.

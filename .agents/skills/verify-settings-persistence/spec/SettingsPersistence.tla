@@ -840,6 +840,31 @@ ListChoiceIsLocal ==
                  ld'.seen[i] = ld.seen[i] /\ ld'.wanted[i] = ld.wanted[i])
         /\ (ChooseList("cancel") => ld'.seen = ld.seen /\ ld'.wanted = ld.wanted)]_vars
 
+\* 첫 줄을 누르고 같은 자리에서 뗀다. 다시 그리기 전에는 이전 콜백이 남고,
+\* 다시 그린 뒤에는 GPUI가 같은 ElementId에만 클릭을 전달한다고 가정한다.
+TimerButtonId(timer) == <<timer.name, timer.secs>>
+TimerClick(action, pressed, rows, redraw) ==
+    IF redraw /\ 1 \notin DOMAIN rows THEN FALSE
+    ELSE LET shown == IF redraw THEN rows[1] ELSE pressed
+         IN /\ TimerButtonId(pressed) = TimerButtonId(shown)
+            /\ IF action = "start"
+               THEN \E i \in DOMAIN rows: rows[i] = shown
+               ELSE 1 \in DOMAIN rows /\ rows[1] = shown
+
+TimerButtonTargets ==
+    life.phase = "off" =>
+      \A action \in {"start", "delete"}, redraw \in BOOLEAN, name \in {"map", ""}:
+        LET pressed == [name |-> name, secs |-> 60]
+            edited == [pressed EXCEPT !.secs = 120]
+            other == [pressed EXCEPT !.name = "boss"]
+        IN /\ TimerClick(action, pressed, <<pressed, other>>, redraw)
+           /\ TimerClick(action, edited, <<edited, other>>, redraw)
+           /\ ~TimerClick(action, pressed, <<edited, other>>, redraw)
+           /\ ~TimerClick(action, pressed, <<other>>, redraw)
+           /\ ~TimerClick(action, pressed, <<>>, redraw)
+           /\ TimerClick(action, pressed, <<other, pressed>>, redraw)
+              = (action = "start" /\ ~redraw)
+
 FlowInit == HoldInit /\ life = LifecycleInit
 
 ListInit == HoldInit /\ life = PairDraft

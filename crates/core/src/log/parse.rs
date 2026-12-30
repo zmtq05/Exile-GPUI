@@ -279,7 +279,8 @@ fn parse_permanent_reward(msg: &str) -> Option<LogEvent> {
         )
     };
     let (number, stat) = body.split_once(' ')?;
-    let delta = parse_level(number.trim_start_matches('+').trim_end_matches('%'))?;
+    let number = number.strip_prefix('+').unwrap_or(number);
+    let delta = parse_level(number.strip_suffix('%').unwrap_or(number))?;
     if delta == 0 {
         return None;
     }
@@ -582,18 +583,15 @@ pub fn parse_log_time(line: &str) -> Option<LogTime> {
             b.is_ascii_digit().then(|| acc * 10 + u16::from(b - b'0'))
         })
     };
+    let year = number(0, 4)?;
     let (month, day) = (number(5, 7)?, number(8, 10)?);
+    jiff::civil::Date::new(year as i16, month as i8, day as i8).ok()?;
     let (hour, minute, second) = (number(11, 13)?, number(14, 16)?, number(17, 19)?);
-    if !(1..=12).contains(&month)
-        || !(1..=31).contains(&day)
-        || hour > 23
-        || minute > 59
-        || second > 59
-    {
+    if hour > 23 || minute > 59 || second > 59 {
         return None;
     }
     Some(LogTime {
-        year: number(0, 4)?,
+        year,
         month: month as u8,
         day: day as u8,
         hour: hour as u8,

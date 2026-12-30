@@ -161,6 +161,16 @@ class CiPolicyTest(unittest.TestCase):
         )
         self.assertLessEqual({"SkipRust", "SkipFormal", "Fast"}, set(result.stdout.splitlines()))
 
+    def test_pipeline_suites_run_in_required_ci_and_fast_local_checks(self):
+        ci = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+        changes = re.split(r"\n  \S", ci.split("\n  changes:\n", 1)[1], maxsplit=1)[0]
+        local = (WORKFLOWS.parents[1] / "tools/verify-pr.ps1").read_text(encoding="utf-8")
+        fast = local.split("if (!$SkipFormal", 1)[0]
+        for suite in ("essences", "map-mods", "extract"):
+            command = f"-m unittest discover -s tools/{suite}"
+            self.assertIn(f"      - run: python3 {command}", changes.splitlines())
+            self.assertIn(f"    Invoke-Check {{ python {command} }}", fast.splitlines())
+
     @unittest.skipUnless(shutil.which("pwsh"), "requires PowerShell 7")
     def test_release_package_matches_updater(self):
         root = WORKFLOWS.parents[1]
@@ -244,6 +254,12 @@ class CiPolicyTest(unittest.TestCase):
             ([".github/scripts/ci_policy.py"], {"python"}),
             (["tools/release/package.ps1"], {"python"}),
             (["tools/demo.ps1"], {"docs", "demo"}),
+            (["docs/owner-checks-todo.md"], {"docs", "links", "owner"}),
+            (["tools/owner-checks.ps1"], {"docs", "owner"}),
+            (["tools/owner-checks/steps.json"], {"docs", "owner"}),
+            (["tools/owner-checks/session.ps1"], {"docs", "owner"}),
+            (["tools/tests/owner-checks.ps1"], {"docs", "owner"}),
+            (["tools/tests/owner-game.ps1"], {"docs", "owner"}),
             (["tools/release/publish-datapack.ps1"], {"publish"}),
             (["tools/market-mirror/build_mirror.py"], {"market"}),
             (["deny.toml"], {"license"}),

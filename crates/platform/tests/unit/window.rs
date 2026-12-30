@@ -20,7 +20,25 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
     unsafe { DefWindowProcW(h, m, w, l) }
 }
 
-fn test_window() -> Hwnd {
+struct TestWindow(HWND);
+
+impl TestWindow {
+    fn hwnd(&self) -> Hwnd {
+        Hwnd(self.0.0 as isize)
+    }
+}
+
+impl Drop for TestWindow {
+    fn drop(&mut self) {
+        // SAFETY: 이 스레드에서 만든 창을 이 객체만 소유한다.
+        let result = unsafe { DestroyWindow(self.0) };
+        if !std::thread::panicking() {
+            result.unwrap();
+        }
+    }
+}
+
+fn test_window() -> TestWindow {
     static REGISTER: Once = Once::new();
     // SAFETY: null은 현재 실행 파일의 모듈을 뜻한다.
     let instance = unsafe { GetModuleHandleW(None) }.unwrap();
@@ -52,14 +70,15 @@ fn test_window() -> Hwnd {
         )
     }
     .unwrap();
-    Hwnd(hwnd.0 as isize)
+    TestWindow(hwnd)
 }
 
 #[test]
 fn attachment_requires_a_live_window_owned_by_the_recorded_pid() {
     use exile_platform::game::{Game, is_alive};
 
-    let hwnd = test_window();
+    let window = test_window();
+    let hwnd = window.hwnd();
     let mut game = Game {
         hwnd,
         pid: std::process::id(),
@@ -69,8 +88,7 @@ fn attachment_requires_a_live_window_owned_by_the_recorded_pid() {
     game.pid = game.pid.wrapping_add(1);
     let wrong_owner = is_alive(&game);
 
-    // SAFETY: 이 스레드가 만든 숨은 창이며, 여기서 한 번만 닫는다.
-    unsafe { DestroyWindow(HWND(hwnd.0 as *mut _)) }.unwrap();
+    drop(window);
     game.pid = std::process::id();
     assert!(live_owner);
     assert!(!wrong_owner);
@@ -79,7 +97,8 @@ fn attachment_requires_a_live_window_owned_by_the_recorded_pid() {
 
 #[test]
 fn adopt_passive_then_interactive() {
-    let h = test_window();
+    let window = test_window();
+    let h = window.hwnd();
     adopt(h, WindowMode::Passive, None).unwrap();
     let ex = ex_style(h);
     for f in [WS_EX_LAYERED.0, WS_EX_TRANSPARENT.0, WS_EX_NOACTIVATE.0] {
@@ -92,7 +111,8 @@ fn adopt_passive_then_interactive() {
 
 #[test]
 fn adopt_twice_is_safe() {
-    let h = test_window();
+    let window = test_window();
+    let h = window.hwnd();
     adopt(h, WindowMode::Passive, None).unwrap();
     adopt(h, WindowMode::Interactive, None).unwrap();
     place(
@@ -110,7 +130,8 @@ fn adopt_twice_is_safe() {
 
 #[test]
 fn place_is_deferred_until_flush() {
-    let h = test_window();
+    let window = test_window();
+    let h = window.hwnd();
     adopt(h, WindowMode::Passive, None).unwrap();
     let r = PhysicalRect {
         x: 100,
@@ -128,7 +149,8 @@ fn place_is_deferred_until_flush() {
 
 #[test]
 fn outer_rect_reads_actual_placement() {
-    let h = test_window();
+    let window = test_window();
+    let h = window.hwnd();
     adopt(h, WindowMode::Interactive, None).unwrap();
     let r = PhysicalRect {
         x: 140,
@@ -140,14 +162,14 @@ fn outer_rect_reads_actual_placement() {
     assert_ne!(outer_rect(h), Some(r));
     flush_deferred();
     assert_eq!(outer_rect(h), Some(r));
-    // SAFETY: 이 스레드가 위에서 만든 창이다.
-    unsafe { DestroyWindow(HWND(h.0 as *mut _)) }.unwrap();
+    drop(window);
     assert_eq!(outer_rect(h), None);
 }
 
 #[test]
 fn latest_place_wins() {
-    let h = test_window();
+    let window = test_window();
+    let h = window.hwnd();
     adopt(h, WindowMode::Passive, None).unwrap();
     place(
         h,
@@ -171,7 +193,8 @@ fn latest_place_wins() {
 
 #[test]
 fn forget_drops_pending() {
-    let h = test_window();
+    let window = test_window();
+    let h = window.hwnd();
     place(
         h,
         PhysicalRect {

@@ -11,7 +11,8 @@ fn shown_windows_restart_after_each_toggle_without_shutdown() {
         restore_startup_session(home, &path, pack.clone(), guide.clone(), settings).unwrap()
     };
     let (mut state, session) = restore(&settings);
-    assert!(state.guide_visible(&session));
+    assert!(state.saved.value.guide_open);
+    assert!(!state.guide_visible(&session));
     assert!(state.notepad_visible(&settings.qol, false));
     let (done, results) = async_channel::unbounded();
     let queue = SaveQueue::start(done);
@@ -28,7 +29,14 @@ fn shown_windows_restart_after_each_toggle_without_shutdown() {
         assert_eq!(saved.target, crate::save_queue::SaveTarget::AppState);
         assert_eq!(saved.generation, generation);
         saved.result.unwrap();
-        let (fresh, resumed) = restore(&settings);
+        let (fresh, mut resumed) = restore(&settings);
+        assert_eq!(fresh.saved.value.guide_open, guide_open);
+        assert!(!fresh.guide_visible(&resumed));
+        resumed.restore_guide_area(&"1_1_town".into());
+        assert_eq!(fresh.guide_visible(&resumed), guide_open);
+        resumed.attach_log();
+        assert!(!fresh.guide_visible(&resumed));
+        sample_area(&mut resumed, "1_1_town", 1);
         assert_eq!(fresh.guide_visible(&resumed), guide_open);
         assert_eq!(fresh.notepad_visible(&settings.qol, false), notes_open);
         settings.qol.notepad_enabled = false;
@@ -39,6 +47,165 @@ fn shown_windows_restart_after_each_toggle_without_shutdown() {
         state = fresh;
     }
     queue.shutdown();
+}
+
+#[test]
+fn poe1_guide_waits_for_an_area_after_each_login_and_log_attachment() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state/app.json");
+    let (pack, guide) = app_fixtures();
+    let (state, mut session) =
+        restore_startup_session(dir.path(), &path, pack, guide, &Settings::default()).unwrap();
+
+    session.attach_log();
+    session.apply_log(&LogEvent::LoginServerConnected, 0);
+    assert!(!state.guide_visible(&session));
+    sample_area(&mut session, "1_1_town", 1);
+    assert!(state.guide_visible(&session));
+
+    session.apply_log(&LogEvent::LoginServerConnected, 1);
+    assert!(!state.guide_visible(&session));
+    sample_area(&mut session, "MapWorldsMock", 2);
+    assert!(!state.guide_visible(&session));
+    assert!(session.toggle_guide_peek());
+    assert!(state.guide_visible(&session));
+    session.apply_log(&LogEvent::LoginServerConnected, 2);
+    assert!(!session.guide_peeking());
+    assert!(!state.guide_visible(&session));
+
+    sample_area(&mut session, "1_1_town", 3);
+    assert!(state.guide_visible(&session));
+    session.reset_log_status();
+    assert!(!state.guide_visible(&session));
+    session.attach_log();
+    assert!(!state.guide_visible(&session));
+    assert!(state.saved.value.guide_open);
+}
+
+#[test]
+fn poe2_guide_waits_again_after_login_and_respects_the_saved_toggle() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state/app.json");
+    let (pack, guide) = poe2_app_fixtures();
+    let restore = || {
+        restore_startup_session(
+            dir.path(),
+            &path,
+            pack.clone(),
+            guide.clone(),
+            &Settings::default(),
+        )
+        .unwrap()
+    };
+    let (mut state, mut session) = restore();
+    session.attach_log();
+    assert!(!state.guide_visible(&session));
+    session.restore_guide_area(&"G1_town".into());
+    assert!(state.guide_visible(&session));
+    assert_eq!(session.area_generation(), 0);
+    session.apply_log(&LogEvent::LoginServerConnected, 1);
+    assert!(!state.guide_visible(&session));
+    sample_area(&mut session, "G3_10", 1);
+    assert!(!state.guide_visible(&session));
+    assert!(session.toggle_guide_peek());
+    assert!(state.guide_visible(&session));
+    session.apply_log(&LogEvent::LoginServerConnected, 2);
+    assert!(!state.guide_visible(&session));
+    assert!(!session.guide_peeking());
+    sample_area(&mut session, "G1_town", 2);
+    assert!(state.guide_visible(&session));
+    let (done, results) = async_channel::unbounded();
+    let queue = SaveQueue::start(done);
+    state
+        .toggle_window(
+            SavedWindow::Guide,
+            session.active_slot(),
+            &path,
+            Some(&queue),
+        )
+        .unwrap();
+    queue.shutdown();
+    results.recv_blocking().unwrap().result.unwrap();
+    let (saved, mut resumed) = restore();
+    resumed.restore_guide_area(&"G1_town".into());
+    assert!(!saved.guide_visible(&resumed));
+}
+
+#[test]
+fn poe1_guide_fade_starts_when_the_character_enters_an_area() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state/app.json");
+    let (pack, guide) = app_fixtures();
+    let (_, mut session) =
+        restore_startup_session(dir.path(), &path, pack, guide, &Settings::default()).unwrap();
+    let mut watch = GuideFadeWatch::default();
+    let start = Instant::now();
+    let timeout = Some(Duration::from_secs(1));
+    for offset in [0, 10] {
+        session.apply_log(&LogEvent::LoginServerConnected, offset);
+        let now = start + Duration::from_secs(u64::from(offset));
+        assert_eq!(
+            watch.update(now, timeout, &session, None, false),
+            (false, None)
+        );
+        sample_area(&mut session, "1_1_2", 1);
+        let entered = now + Duration::from_secs(5);
+        assert!(watch.update(entered, timeout, &session, None, false).0);
+        assert!(
+            !watch
+                .update(
+                    entered + Duration::from_secs(2),
+                    timeout,
+                    &session,
+                    None,
+                    false
+                )
+                .0
+        );
+    }
+}
+
+#[test]
+fn poe1_guide_fade_uses_the_restored_area_without_moving_the_saved_slot() {
+    let now = Instant::now();
+    let timeout = Some(Duration::from_secs(1));
+    for (saved, current, stays_visible) in
+        [("1_1_2", "1_1_town", true), ("1_1_town", "1_1_2", false)]
+    {
+        let mut session = reconnect_session(slot_with_saved_area(saved));
+        session.attach_log();
+        session.restore_guide_area(&current.into());
+        let mut watch = GuideFadeWatch::default();
+        assert!(watch.update(now, timeout, &session, None, false).0);
+        let later = now + Duration::from_secs(2);
+        assert_eq!(
+            watch.update(later, timeout, &session, None, false).0,
+            stays_visible,
+            "{saved} -> {current}"
+        );
+        assert_eq!(session.last_area_for_omni().unwrap().as_str(), saved);
+        assert_eq!(session.area_generation(), 0);
+    }
+}
+
+#[test]
+fn restoring_the_current_area_only_affects_guide_visibility() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state/app.json");
+    let (pack, guide) = app_fixtures();
+    let (state, mut session) =
+        restore_startup_session(dir.path(), &path, pack, guide, &Settings::default()).unwrap();
+
+    let progress = session.max_and_display();
+    for (area, visible) in [("MapWorldsMock", false), ("1_1_town", true)] {
+        session.attach_log();
+        session.restore_guide_area(&area.into());
+        assert!(!session.guide_waits_for_area());
+        assert_eq!(state.guide_visible(&session), visible);
+        assert_eq!(session.area_generation(), 0);
+        assert_eq!(session.max_and_display(), progress);
+        assert!(session.last_area_for_omni().is_none());
+    }
 }
 
 #[test]

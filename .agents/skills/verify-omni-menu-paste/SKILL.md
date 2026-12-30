@@ -7,7 +7,7 @@ description: "TLC for Omni copy/capture/hold, capture routing, search dismissal,
 
 ## Coverage Record
 
-**Sync commit** `2150aa53`. [26개 경로 코드 대조와 반례](../../../tools/formal-traces/verify-omni-menu-paste/AUDIT.md).
+**Sync commit** `9cef00be2d15`. [26개 경로 코드 대조와 반례](../../../tools/formal-traces/verify-omni-menu-paste/AUDIT.md).
 
 빠른 메뉴 배치와 맵 정보 문구는 만능 키의 복사·캡처·길게 누르기 판정이나 공유 MenuWatch를 넘겨주는 순서를 바꾸지 않는다. `ScenePriority`는 공유 메뉴와 빠른 메뉴, 앞에 놓인 창 한 개의 ESC 우선순위를 검사한다.
 
@@ -15,7 +15,7 @@ description: "TLC for Omni copy/capture/hold, capture routing, search dismissal,
 | --- | --- |
 | Omni admission, restart, copy, capture and hold | `crates/app/src/app/mod.rs` (`accepts_action`, `OmniInput::submit`, `OmniTarget::capture`, `OmniTarget::validate`), `crates/app/src/app/coordinator/menu/mod.rs` (`drain_inputs`, `handle_hook`, `current_input`, `game_foreground`), `crates/app/src/omni/press.rs` (`decide_by`, `decide_screen`, `omni_effect`), `crates/app/src/app/coordinator/menu/omni_input.rs` (`handle_omni_input`, `resolve_omni`), `crates/app/src/app/coordinator/menu/search.rs` (`handle_search_input`, `handle_worker_result`, `handle_paste_result`) 복사만 해도 훅에서 누른 모드 번호와 처리 시점의 지역 세대를 보관한다. 모드나 지역이 바뀌면 젬 세공 입력·즉시 붙여넣기·구매를 취소하고 아이템 조회는 유지한다. 구매는 현재 구매 가능 지역에서만 허용하고, 막힌 구매는 아이템 메뉴도 닫지 않는다. |
 | Capture ownership, results and epochs | `crates/app/src/omni/mod.rs` (`MenuState::reserve_capture_id`, `ForegroundEpoch`), `crates/app/src/app/windows.rs` (`Attached::in_foreground`, `start_calibration`), `crates/app/src/app/coordinator/calibration.rs` (`CalibrationPhase::take_reply`), `crates/app/src/app/coordinator/menu/calibration.rs` (`handle_calibration_reply`), `crates/app/src/app/pumps.rs` (hook foreground), `crates/app/src/app/coordinator/attachment.rs` |
-| Search and item menu handoff | `crates/app/src/omni/mod.rs` (`CursorExit`, `SearchDismissal`, `MenuState::pick_search_opening`, `sync_search_dismissal`), `crates/app/src/omni/search.rs` (`capture_result`), `crates/app/src/app/coordinator/menu/{effects,commands,mod,overlay_inputs}.rs`, `crates/app/src/app/coordinator/{panels,lifecycle}.rs`, `crates/app/src/app/item_menu.rs`, `MenuWatch::deactivate`. 검색 항목·도구·제목줄 닫기는 열기 번호와 전경 세대를 확인한다. 트레이 보정은 열기 번호를 쓰지 않는다. |
+| Search and item menu handoff | `crates/app/src/omni/mod.rs` (`CursorExit`, `SearchDismissal`, `MenuState::pick_search_opening`, `sync_search_dismissal`), `crates/app/src/omni/search.rs` (`capture_result`), `crates/app/src/app/coordinator/menu/{effects,commands,mod,overlay_inputs}.rs`, `crates/app/src/app/coordinator/{panels,lifecycle}.rs`, `crates/app/src/app/item_menu.rs`, `MenuWatch::deactivate_owner`, `MenuWatch::clear_owner`. 검색 항목·도구·제목줄 닫기는 열기 번호와 전경 세대를 확인한다. 트레이 보정은 열기 번호를 쓰지 않는다. |
 | Map info and ESC widget | `crates/app/src/ui/map_info.rs` (`ClickWatch`, open/watch/place/close), `crates/app/src/app/coordinator/menu/effects.rs` (`show_map_info`), `crates/app/src/app/coordinator/hold_view.rs` (`ready_hold_views`, `begin_hold_view`, `end_hold_view`, `sync_hold_view`), `crates/app/src/app/coordinator/overlays.rs` (`MapInfoOrigin`, `close_map_info`), `crates/app/src/app/menu_widget.rs` (open/place/close), `crates/app/src/app/coordinator/menu/mod.rs` (`close_surface`, quick menu key and long ESC in `handle_hook`), `crates/core/src/input/scene.rs` (`Scene::escape`), `crates/app/src/app/coordinator/menu/overlay_inputs.rs` (`recall_map_info`, `open_menu_widget`, dismissal and widget input), `crates/platform/src/hook/{controls,keyboard,mouse}.rs` (`MenuWatch` and dismissal events), `app/windows.rs::finish_map_info_open`. 맵을 열면 검색 감시를 해제하고 휠 작업을 취소한 뒤 맵 감시를 준비한다. 직접 다시 열면 처리 중인 만능 키 입력(`RecallClearsJoin`), 대기 중인 게임 복사와 첫 검색·구매 붙여넣기도 취소한다. 실패하면 검색과 휠을 유지한다. |
 
 Map info has three origins. An Omni copy and a plain recall watch outside clicks and ESC. The hold view and a recall with `recall_hold` show the map only while the key is down, so they dismiss only on ESC or release. While the window is still hidden, `MapInfoWindow::place` activates the shared watch without a rectangle, which turns outside-click dismissal off, and then sets the rectangle that covers the stash. The hold view skips the map while an item menu, gem links, search or map is open.
@@ -25,7 +25,7 @@ Map info has three origins. An Omni copy and a plain recall watch outside clicks
 ## Properties
 
 - `ItemMenuHookNotClobbered` requires a prepared watcher while an item menu waits and an active watcher once it is visible. A stale search guard could otherwise leave the menu waiting or unable to dismiss.
-- `NoDoubleActivateHook` checks the activation fault marker on search activation and map placement. 검색 이동에 성공하면 활성 감시 영역만 바꾼다. 배치에 실패하면 준비는 남기고 감시만 중지한다. 다시 보이면 같은 번호로 활성화한다. 표시 요청 취소나 훅 설치 실패 때 준비를 해제한다. 보이는 검색과 맵 정보는 마우스 감시 없이도 ESC로 닫는다. Map reposition clears before rearming. A held map is armed once and keeps its watch when it moves. The model has no separate active-ID field for checking the native `MenuWatch::activate` precondition.
+- `NoDoubleActivateHook` checks the activation fault marker on search activation and map placement. 검색 이동에 성공하면 활성 감시 영역만 바꾼다. 배치에 실패하면 준비는 남기고 감시만 중지한다. 다시 보이면 같은 번호로 활성화한다. 표시 요청 취소나 훅 설치 실패 때 준비를 해제한다. 보이는 검색과 맵 정보는 마우스 감시 없이도 ESC로 닫는다. Map reposition clears before rearming. A held map is armed once and keeps its watch when it moves. `m.hook`은 코디네이터가 넘겨주는 메뉴 종류와 준비·활성 단계를 나타낸다. `hook/thread.rs`가 넘긴 창 ID로 `hook/controls.rs`가 활성 감시와 준비 요청을 각각 해제하는 과정은 `verify-win32-hook-capture`의 `menu`에서 검사한다.
 - `NoOverlayInBackground` requires the tracked menu, watch and join state to be cleared after foreground-loss handling. The live PID can change earlier than that cleanup.
 - `InputGuardsHold` checks the fault marker for representative input guards and join decisions. `InputNeedsLiveForeground` checks the tracked foreground and live PID on accepted presses, copy and detection replies, hold results, item picks, map-links requests, map recall and the hold view.
 - `OmniPressResetsJoin` checks that a press starts with fresh copy, capture and hold state or only closes an open search. `JoinInputsAcceptedOnce` catches duplicate copy and hold results.
@@ -94,6 +94,8 @@ Mutations confirmed on the full config:
 ## Bounds
 
 별도 `DelayInit`은 검색, 맵 정보와 빠른 메뉴를 각각 두 번까지 열고 ESC 두 건의 접수와 전달을 나눈다. 같은 창의 중복 요청, 순서가 다른 창 두 곳, 두 번째 거절과 첫 번째 요청의 만료를 포함한다. 검색과 맵은 클릭 감시가 없어도 ESC로 닫을 수 있다. 전경 정리 전에 PID만 바뀌는 경우도 검사한다. `Scene`에서 실제 대상을 고르고 존재 여부를 확인하는 12개 지연 시나리오를 포함해 30개를 재생한다. 실제 훅 큐와 창 생성은 실행하지 않는다.
+
+`crates/app/tests/race_stress/omni.rs`는 전경 이탈 뒤의 복사·캡처 결과를 확인한다. `omni_private.rs`는 이전 Esc와 휠 종료, 시세 응답이 다시 연 검색에 도착하는 순서를 바꿔 본다. 실제 대기열과 시세 캐시 갱신은 이 모델의 `InputNeedsLiveForeground`와 `StaleDismiss` 범위 밖이다.
 
 설정 변경과 비동기 결과가 Coordinator 반복문에서 처리되는 순서는 이 모델과 자동 시험이 다루지 않는다. 설정 창의 변경은 공유 셀에 표시만 남기지 말고 `Inbox` 명령으로 보낸다. 그래야 대기가 바로 깨고, 앞서 들어온 포커스 상실이나 종료와의 순서가 유지된다. 끝난 비동기 결과도 `MenuInput::Prices`처럼 같은 큐로 보내, 반복문에서 따로 확인하는 함수를 만들지 않는다. 따로 확인하면 이전 설정의 결과가 대기 중인 설정 변경보다 앞서 적용될 수 있다. 큐에 있는 동안 설정이 바뀔 수 있으므로 받는 쪽은 `handle_fetched_prices`처럼 요청할 때의 설정과 지금 설정을 비교한다.
 

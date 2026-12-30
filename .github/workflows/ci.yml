@@ -29,6 +29,7 @@ jobs:
       docs: ${{ steps.filter.outputs.docs }}
       links: ${{ steps.filter.outputs.links }}
       demo: ${{ steps.filter.outputs.demo }}
+      owner: ${{ steps.filter.outputs.owner }}
       formal: ${{ steps.filter.outputs.formal }}
       models: ${{ steps.filter.outputs.models }}
     steps:
@@ -58,6 +59,9 @@ jobs:
       - name: Test market mirror
         if: steps.filter.outputs.market == 'true'
         run: python3 -m unittest discover -s tools/market-mirror
+      - run: python3 -m unittest discover -s tools/essences
+      - run: python3 -m unittest discover -s tools/map-mods
+      - run: python3 -m unittest discover -s tools/extract
       - name: Test datapack publication
         if: steps.filter.outputs.publish == 'true'
         run: pwsh -NoProfile -File tools/tests/publish-datapack.ps1
@@ -74,6 +78,15 @@ jobs:
       - name: Test demo reset
         if: needs.changes.outputs.demo == 'true'
         run: pwsh -NoProfile -File tools/tests/demo-reset.ps1
+      - name: Test owner checklist and saved results
+        if: needs.changes.outputs.owner == 'true'
+        run: pwsh -NoProfile -File tools/tests/owner-checks.ps1
+      - name: Test game window selection
+        if: needs.changes.outputs.owner == 'true'
+        run: pwsh -NoProfile -File tools/tests/owner-game.ps1
+      - name: Test owner checklist window
+        if: needs.changes.outputs.owner == 'true'
+        run: pwsh -NoProfile -STA -File tools/owner-checks.ps1 -SmokeTest
 
   formal:
     needs: changes

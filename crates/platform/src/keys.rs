@@ -120,11 +120,22 @@ pub fn input_key_label(name: &str, index: u16) -> String {
 /// 최근 입력 표시용 키 이름. 표시할 때만 부르고 훅 콜백에서는 부르지 않는다.
 #[cfg(windows)]
 pub fn input_key_name(index: u16) -> String {
+    if usize::from(index) >= exile_core::input::KEYS {
+        return input_key_label("", index);
+    }
     let mut buffer = [0u16; 64];
     // SAFETY: 버퍼는 이 호출 동안만 빌려 주고 길이를 함께 넘긴다.
     let len = unsafe { GetKeyNameTextW(key_name_param(index), &mut buffer) };
-    let len = usize::try_from(len).unwrap_or(0).min(buffer.len());
-    input_key_label(&String::from_utf16_lossy(&buffer[..len]), index)
+    name_from_buffer(index, &buffer, len)
+}
+
+#[cfg(windows)]
+fn name_from_buffer(index: u16, buffer: &[u16], len: i32) -> String {
+    let len = usize::try_from(len).unwrap_or(0);
+    if len == 0 || buffer.get(len) != Some(&0) || buffer[..len].contains(&0) {
+        return input_key_label("", index);
+    }
+    String::from_utf16(&buffer[..len]).unwrap_or_else(|_| input_key_label("", index))
 }
 
 /// 지금의 로컬 시각을 자정부터의 밀리초로 돌려준다(`hook::tick_ms`와 같은 시점의 표시용).
@@ -208,4 +219,29 @@ pub fn local_ms_of_day() -> u32 {
 #[cfg(not(windows))]
 pub fn last_input_age() -> Option<Duration> {
     None
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn truncated_or_invalid_key_names_use_the_actual_index() {
+        let f = u16::from(b'F');
+        for (buffer, len) in [
+            (&[][..], 0),
+            (&[f, 0][..], -1),
+            (&[f, 0][..], i32::MAX),
+            (&[f][..], 1),
+            (&[f, 0, f, 0][..], 3),
+            (&[0xd83d, 0][..], 1),
+        ] {
+            assert_eq!(
+                name_from_buffer(0x11d, buffer, len),
+                "0x11D",
+                "{buffer:?} {len}"
+            );
+        }
+        assert_eq!(name_from_buffer(0x11d, &[0xd834, 0xdd1e, 0], 2), "𝄞");
+    }
 }

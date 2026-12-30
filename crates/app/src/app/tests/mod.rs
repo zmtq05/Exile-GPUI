@@ -44,6 +44,15 @@ pub(super) fn app_fixtures() -> (Arc<DataPack>, Guide) {
     (pack, guide)
 }
 
+pub(super) fn poe2_app_fixtures() -> (Arc<DataPack>, Guide) {
+    let (mut pack, guide) = app_fixtures();
+    let data = Arc::get_mut(&mut pack).unwrap();
+    data.meta.game = Game::Poe2;
+    let town = data.names.areas.remove(&AreaId::from("1_1_town")).unwrap();
+    data.names.areas.insert("G1_town".into(), town);
+    (pack, guide)
+}
+
 pub(super) fn map_report() -> exile_core::map_info::MapReport {
     exile_core::map_info::MapReport {
         title: "Synthetic map".into(),

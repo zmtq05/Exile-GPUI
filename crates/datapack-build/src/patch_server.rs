@@ -161,14 +161,15 @@ mod tests {
     #[test]
     fn query_stops_once_both_urls_arrive_even_if_the_server_stays_open() {
         let url = "https://patch.poecdn.com/3.30.0.9/";
-        let full = response(&[url, url]);
+        let full = response(&[url, "https://example.test/1.0.0.3/"]);
         let (first, second) = full.split_at(5);
         let (done, wait) = std::sync::mpsc::channel::<()>();
         let (address, server) = serve(vec![first.to_vec(), second.to_vec()], move || {
-            let _ = wait.recv();
+            wait.recv_timeout(TIMEOUT / 2)
+                .expect("클라이언트가 완전한 응답을 받고도 연결 종료를 기다립니다");
         });
         assert_eq!(query(address, "test").unwrap(), "3.30.0.9");
-        drop(done);
+        done.send(()).unwrap();
         server.join().unwrap();
     }
 

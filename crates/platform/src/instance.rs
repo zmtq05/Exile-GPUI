@@ -2,111 +2,143 @@ use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, RPC_E_CHANGED_MODE, WAIT_OBJECT_0,
+    E_INVALIDARG, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, RPC_E_CHANGED_MODE, WAIT_FAILED,
+    WAIT_OBJECT_0,
 };
 use windows::Win32::System::Com::{
-    COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoTaskMemFree, CoUninitialize,
+    COINIT, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoTaskMemFree,
+    CoUninitialize,
 };
 use windows::Win32::System::Threading::{
     CreateEventW, CreateMutexW, EVENT_MODIFY_STATE, OpenEventW, SetEvent, WaitForSingleObject,
 };
 use windows::Win32::UI::Shell::{
     FOLDERID_Documents, KF_FLAG_DEFAULT, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW,
-    SHGetKnownFolderPath, ShellExecuteExW,
+    ShellExecuteExW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     MB_ICONINFORMATION, MB_OK, MessageBoxW, SW_SHOWNORMAL,
 };
-use windows::core::{PCWSTR, w};
+use windows::core::{GUID, HRESULT, Owned, PCWSTR, PWSTR, w};
 
 /// 이름 있는 뮤텍스를 쥐고 있는 동안 단일 실행을 유지한다. `Drop`에서 핸들을 닫는다.
-pub struct InstanceGuard(HANDLE);
-
-impl Drop for InstanceGuard {
-    fn drop(&mut self) {
-        // SAFETY: `single_instance`가 만든, 우리가 소유한 뮤텍스 핸들이다.
-        let _ = unsafe { CloseHandle(self.0) };
-    }
+pub struct InstanceGuard {
+    _mutex: Owned<HANDLE>,
 }
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
 }
 
+fn object_name(name: &str) -> windows::core::Result<Vec<u16>> {
+    if name.is_empty() || name.contains('\0') {
+        return Err(windows::core::Error::from_hresult(E_INVALIDARG));
+    }
+    Ok(wide(name))
+}
+
 /// 처음 실행이면 가드를, 같은 이름의 뮤텍스가 이미 있으면 `None`을, 뮤텍스를 만들지 못하면 오류를 돌려준다.
 pub fn single_instance(name: &str) -> windows::core::Result<Option<InstanceGuard>> {
-    let name = wide(name);
-    // SAFETY: `name`은 NUL로 끝나며 호출 동안 살아 있다.
-    let handle = unsafe { CreateMutexW(None, false, PCWSTR(name.as_ptr())) }?;
-    // SAFETY: `CreateMutexW` 직후 같은 스레드에서 읽는다.
-    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
-        // SAFETY: 방금 받은 핸들이며 가드로 넘기지 않으므로 여기서 닫는다.
-        let _ = unsafe { CloseHandle(handle) };
-        return Ok(None);
-    }
-    Ok(Some(InstanceGuard(handle)))
+    let name = object_name(name)?;
+    // SAFETY: 이름은 널로 끝난다. 성공 직후 같은 스레드에서 기존 뮤텍스 여부부터 읽는다.
+    let (handle, existed) = unsafe {
+        let handle = CreateMutexW(None, false, PCWSTR(name.as_ptr()))?;
+        let existed = GetLastError() == ERROR_ALREADY_EXISTS;
+        (Owned::new(handle), existed)
+    };
+    Ok((!existed).then_some(InstanceGuard { _mutex: handle }))
 }
 
-pub struct WakeReceiver(HANDLE);
-
-impl Drop for WakeReceiver {
-    fn drop(&mut self) {
-        // SAFETY: 수신기가 소유한 이벤트 핸들을 한 번만 닫는다.
-        let _ = unsafe { CloseHandle(self.0) };
-    }
-}
+pub struct WakeReceiver(Owned<HANDLE>);
 
 impl WakeReceiver {
     pub fn try_take(&self) -> bool {
         // SAFETY: 수신기를 빌린 동안 이벤트 핸들은 유효하다.
-        unsafe { WaitForSingleObject(self.0, 0) == WAIT_OBJECT_0 }
+        match unsafe { WaitForSingleObject(*self.0, 0) } {
+            WAIT_OBJECT_0 => true,
+            WAIT_FAILED => {
+                let error = windows::core::Error::from_thread();
+                log::warn!("기존 창 알림 조회 실패: {error}");
+                false
+            }
+            _ => false,
+        }
     }
 }
 
 pub fn create_wake_receiver(name: &str) -> windows::core::Result<WakeReceiver> {
-    let name = wide(name);
-    // SAFETY: 이름은 NUL로 끝나며 호출 동안 살아 있다.
-    let handle = unsafe { CreateEventW(None, false, false, PCWSTR(name.as_ptr())) }?;
-    if handle.is_invalid() {
-        return Err(windows::core::Error::from_thread());
-    }
+    let name = object_name(name)?;
+    // SAFETY: 이름은 널로 끝나고, 성공 시 받은 이벤트 핸들은 수신기만 소유한다.
+    let handle = unsafe { Owned::new(CreateEventW(None, false, false, PCWSTR(name.as_ptr()))?) };
     Ok(WakeReceiver(handle))
 }
 
 pub fn signal_wake(name: &str) -> bool {
-    let name = wide(name);
-    // SAFETY: 이름은 NUL로 끝나며 호출 동안 살아 있다.
-    let Ok(handle) = (unsafe { OpenEventW(EVENT_MODIFY_STATE, false, PCWSTR(name.as_ptr())) })
-    else {
+    let Ok(name) = object_name(name) else {
         return false;
     };
-    if handle.is_invalid() {
-        return false;
-    }
-    // SAFETY: 방금 연 이벤트 핸들에 신호를 보낸 뒤 한 번만 닫는다.
+    // SAFETY: 이름은 널로 끝난다. 방금 연 이벤트는 SetEvent의 성공 여부와 무관하게 닫는다.
     unsafe {
-        let sent = SetEvent(handle).is_ok();
-        let _ = CloseHandle(handle);
-        sent
+        let Ok(handle) = OpenEventW(EVENT_MODIFY_STATE, false, PCWSTR(name.as_ptr())) else {
+            return false;
+        };
+        let handle = Owned::new(handle);
+        SetEvent(*handle).is_ok()
+    }
+}
+
+// windows 0.62의 래퍼는 HRESULT 실패 시에도 해제해야 하는 출력 포인터를 돌려주지 않는다.
+#[link(name = "shell32")]
+unsafe extern "system" {
+    fn SHGetKnownFolderPath(
+        id: *const GUID,
+        flags: u32,
+        token: HANDLE,
+        path: *mut PWSTR,
+    ) -> HRESULT;
+}
+
+struct KnownFolderPath(PWSTR);
+
+impl Drop for KnownFolderPath {
+    fn drop(&mut self) {
+        // SAFETY: 셸이 반환한 CoTaskMem 포인터 또는 null이며 이 가드가 한 번만 해제한다.
+        unsafe { CoTaskMemFree(Some(self.0.0.cast())) };
+    }
+}
+
+impl KnownFolderPath {
+    fn into_path(self, status: HRESULT) -> Option<PathBuf> {
+        if status.is_err() || self.0.is_null() {
+            return None;
+        }
+        // SAFETY: 성공 시에만 셸이 준 널 종료 문자열을 읽고, 가드가 살아 있을 때 복사한다.
+        let wide = unsafe { self.0.as_wide() };
+        Some(PathBuf::from(std::ffi::OsString::from_wide(wide)))
     }
 }
 
 /// 사용자의 문서 폴더. OneDrive 등으로 옮긴 위치도 따른다.
 pub fn documents_dir() -> Option<PathBuf> {
-    // SAFETY: GUID 상수의 주소를 넘기고, 받은 문자열은 아래에서 복사한 뒤 해제한다.
-    let path = unsafe { SHGetKnownFolderPath(&FOLDERID_Documents, KF_FLAG_DEFAULT, None) }.ok()?;
-    if path.is_null() {
-        return None;
-    }
-    // SAFETY: 성공한 호출이 준 NUL로 끝나는 문자열이며, 해제 전에 복사한다.
-    let wide = unsafe { path.as_wide() }.to_vec();
-    // SAFETY: `SHGetKnownFolderPath`가 CoTaskMemAlloc으로 잡은 메모리이고 한 번만 해제한다.
-    unsafe { CoTaskMemFree(Some(path.0 as *const _)) };
-    Some(PathBuf::from(std::ffi::OsString::from_wide(&wide)))
+    let mut path = KnownFolderPath(PWSTR::null());
+    // SAFETY: 문서 폴더의 GUID와 쓰기 가능한 출력 주소를 넘긴다. null 토큰은 현재 사용자다.
+    let status = unsafe {
+        SHGetKnownFolderPath(
+            &FOLDERID_Documents,
+            KF_FLAG_DEFAULT.0 as u32,
+            HANDLE::default(),
+            &mut path.0,
+        )
+    };
+    path.into_path(status)
 }
 
 pub fn message_box(text: &str) {
-    let text = wide(text);
+    let text: Vec<u16> = text
+        .encode_utf16()
+        .map(|unit| if unit == 0 { 0xfffd } else { unit })
+        .chain([0])
+        .collect();
     // SAFETY: 문자열은 NUL로 끝나며 호출 동안 살아 있다.
     unsafe {
         MessageBoxW(
@@ -235,6 +267,14 @@ enum ShellVerb {
 }
 
 fn shell_open(verb: ShellVerb, target: &[u16], parameters: Option<&[u16]>) -> Result<(), String> {
+    let terminated = |units: &[u16]| {
+        units
+            .strip_suffix(&[0])
+            .is_some_and(|body| !body.is_empty() && !body.contains(&0))
+    };
+    if !terminated(target) || !parameters.is_none_or(terminated) {
+        return Err(windows::core::Error::from_hresult(E_INVALIDARG).to_string());
+    }
     with_shell_sta(|| {
         let mut info = SHELLEXECUTEINFOW {
             cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
@@ -254,32 +294,37 @@ fn shell_open(verb: ShellVerb, target: &[u16], parameters: Option<&[u16]>) -> Re
     })
 }
 
+struct ComApartment(std::marker::PhantomData<std::rc::Rc<()>>);
+
+impl ComApartment {
+    fn new(mode: COINIT) -> windows::core::Result<Self> {
+        // SAFETY: 현재 스레드를 초기화하며 성공한 경우에만 스레드 전용 가드를 만든다.
+        unsafe { CoInitializeEx(None, mode) }.ok()?;
+        Ok(Self(std::marker::PhantomData))
+    }
+}
+
+impl Drop for ComApartment {
+    fn drop(&mut self) {
+        // SAFETY: S_OK와 S_FALSE 모두 초기화한 스레드에서 한 번 해제한다.
+        unsafe { CoUninitialize() };
+    }
+}
+
 fn with_shell_sta(open: impl FnOnce() -> Result<(), String> + Send) -> Result<(), String> {
-    struct Apartment;
-    impl Drop for Apartment {
-        fn drop(&mut self) {
-            // SAFETY: S_OK와 S_FALSE 모두 초기화한 스레드에서 한 번 해제한다.
-            unsafe { CoUninitialize() };
-        }
+    let initialize = || ComApartment::new(COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    match initialize() {
+        Ok(_sta) => return open(),
+        Err(error) if error.code() == RPC_E_CHANGED_MODE => {}
+        Err(error) => return Err(error.to_string()),
     }
-
-    // SAFETY: 셸 확장이 요구하는 STA를 요청한다. 성공한 경우에만 가드를 만든다.
-    let initialize =
-        || unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
-    let run = move |status: windows::core::HRESULT| {
-        status.ok().map_err(|error| error.to_string())?;
-        let _apartment = Apartment;
-        open()
-    };
-    let status = initialize();
-    if status != RPC_E_CHANGED_MODE {
-        return run(status);
-    }
-
     // 캡처 등으로 MTA인 작업자는 전환할 수 없다. 이 경우에만 새 STA를 쓴다.
     std::thread::scope(|scope| {
         std::thread::Builder::new()
-            .spawn_scoped(scope, move || run(initialize()))
+            .spawn_scoped(scope, move || {
+                let _sta = initialize().map_err(|error| error.to_string())?;
+                open()
+            })
             .map_err(|error| error.to_string())?
             .join()
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
@@ -293,6 +338,67 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::*;
+
+    #[test]
+    fn known_folder_path_owns_the_output_even_when_lookup_fails() {
+        use windows::Win32::Foundation::{E_FAIL, S_OK};
+        use windows::Win32::System::Com::CoTaskMemAlloc;
+        assert!(KnownFolderPath(PWSTR::null()).into_path(S_OK).is_none());
+        for status in [E_FAIL, S_OK] {
+            let units = [65_u16, 0xd800, 0];
+            // SAFETY: 셸과 같은 할당자로 널 종료 문자열을 만들고 가드로 소유권을 넘긴다.
+            let path = unsafe {
+                let ptr = CoTaskMemAlloc(size_of_val(&units)).cast::<u16>();
+                assert!(!ptr.is_null());
+                ptr.copy_from_nonoverlapping(units.as_ptr(), units.len());
+                KnownFolderPath(PWSTR(ptr))
+            };
+            let result = path.into_path(status);
+            if status.is_err() {
+                assert!(result.is_none());
+            } else {
+                assert!(result.unwrap().as_os_str().encode_wide().eq([65, 0xd800]));
+            }
+        }
+        if let Some(path) = documents_dir() {
+            assert!(path.is_absolute());
+        }
+    }
+
+    #[test]
+    fn shell_rejects_unterminated_or_split_arguments_before_dispatch() {
+        for invalid in [&[][..], &[0], &[65], &[65, 0, 66, 0]] {
+            assert!(shell_open(ShellVerb::Open, invalid, None).is_err());
+            assert!(
+                shell_open(ShellVerb::Open, &wide("exile-test-missing"), Some(invalid)).is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn a_name_with_a_nul_cannot_wake_the_prefix_event() {
+        let name = format!("Local\\Exile-GPUI-prefix-{}", std::process::id());
+        let wake = create_wake_receiver(&name).unwrap();
+        let truncated = format!("{name}\0suffix");
+        assert!(!signal_wake(&truncated));
+        assert!(!wake.try_take());
+        assert!(create_wake_receiver(&truncated).is_err());
+        assert!(signal_wake(&name));
+        assert!(wake.try_take());
+    }
+
+    #[test]
+    fn invalid_names_do_not_create_anonymous_or_truncated_objects() {
+        let name = format!("Local\\Exile-GPUI-mutex-{}", std::process::id());
+        // SAFETY: 현재 테스트 스레드의 이전 오류가 새 뮤텍스의 결과를 바꾸지 않아야 한다.
+        unsafe { windows::Win32::Foundation::SetLastError(ERROR_ALREADY_EXISTS) };
+        let first = single_instance(&name).unwrap().unwrap();
+        assert!(single_instance(&format!("{name}\0suffix")).is_err());
+        assert!(single_instance("").is_err());
+        assert!(create_wake_receiver("").is_err());
+        drop(first);
+        assert!(single_instance(&name).unwrap().is_some());
+    }
 
     #[test]
     fn wake_signal_is_consumed_once_and_requires_a_live_receiver() {
@@ -314,12 +420,11 @@ mod tests {
         let name = format!(r"Local\Exile-GPUI-event-{}", std::process::id());
         let wide_name = wide(&name);
         // SAFETY: `wide_name`은 NUL로 끝나며 호출 동안 살아 있다.
-        let event =
-            unsafe { CreateEventW(None, false, false, PCWSTR(wide_name.as_ptr())) }.unwrap();
+        let _event = unsafe {
+            Owned::new(CreateEventW(None, false, false, PCWSTR(wide_name.as_ptr())).unwrap())
+        };
         // 같은 이름의 이벤트가 있으면 뮤텍스 생성은 OS 오류로 실패한다.
         assert!(single_instance(&name).is_err());
-        // SAFETY: 이 테스트가 만든 이벤트 핸들이다.
-        unsafe { CloseHandle(event) }.unwrap();
     }
 
     #[test]
@@ -356,14 +461,12 @@ mod tests {
                 Ok(())
             };
             with_shell_sta(|| with_shell_sta(check)).unwrap();
-            // SAFETY: 셸 호출이 모두 끝난 새 스레드에서 MTA를 시작한다.
-            unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }
-                .ok()
-                .unwrap();
+            assert!(
+                std::panic::catch_unwind(|| with_shell_sta(|| panic!("shell failed"))).is_err()
+            );
+            let _mta = ComApartment::new(COINIT_MULTITHREADED).unwrap();
             with_shell_sta(check).unwrap();
             assert_eq!(apartment(), APTTYPE_MTA);
-            // SAFETY: 같은 스레드에서 위의 MTA 초기화를 해제한다.
-            unsafe { CoUninitialize() };
         })
         .join()
         .unwrap();

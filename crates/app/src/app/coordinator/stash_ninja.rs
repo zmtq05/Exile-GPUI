@@ -811,6 +811,10 @@ fn stash_regex_notice(copied: bool) -> UiNotice {
     UiNotice::new("stash-regex", text, level)
 }
 
+#[cfg(all(test, windows))]
+#[path = "../../../tests/race_stress/attachment.rs"]
+mod race_stress;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -834,7 +838,7 @@ mod tests {
 
     /// `show_stash_tab`이 하듯 떠 있던 창을 닫고 `tab`의 창을 새로 띄운다.
     #[cfg(windows)]
-    async fn show(cx: &mut AsyncApp, state: &mut StashState, tab: StashTab) -> TestHwnd {
+    pub(super) async fn show(cx: &mut AsyncApp, state: &mut StashState, tab: StashTab) -> TestHwnd {
         state.close_window(cx);
         let native = TestHwnd::hidden();
         let window = StashNinjaWindow::test_open(cx, native.hwnd(), CLIENT, tab.raised).await;

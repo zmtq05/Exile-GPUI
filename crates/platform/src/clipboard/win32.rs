@@ -6,7 +6,7 @@ use windows::Win32::Foundation::{
     ERROR_SUCCESS, GetLastError, HANDLE, HGLOBAL, HWND, SetLastError,
 };
 use windows::Win32::Graphics::Gdi::{GetEnhMetaFileBits, HENHMETAFILE};
-use windows::Win32::Media::{timeBeginPeriod, timeEndPeriod};
+use windows::Win32::Media::{TIMERR_NOERROR, timeBeginPeriod, timeEndPeriod};
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EnumClipboardFormats, GetClipboardData, GetClipboardOwner,
     IsClipboardFormatAvailable, OpenClipboard, SetClipboardData,
@@ -28,15 +28,23 @@ use super::{
 
 impl FineTimer {
     pub fn begin() -> Self {
-        // SAFETY: Drop에서 같은 주기로 해제한다.
-        unsafe { timeBeginPeriod(1) };
-        Self
+        // SAFETY: 성공한 요청만 같은 주기로 해제한다.
+        Self::after_begin(unsafe { timeBeginPeriod(1) }, || {
+            // SAFETY: 이 정리 함수는 성공한 1ms 요청마다 한 번만 실행된다.
+            unsafe { timeEndPeriod(1) };
+        })
+    }
+
+    fn after_begin(status: u32, end: fn()) -> Self {
+        Self((status == TIMERR_NOERROR).then_some(end))
     }
 }
+
 impl Drop for FineTimer {
     fn drop(&mut self) {
-        // SAFETY: begin의 요청과 짝을 이룬다.
-        unsafe { timeEndPeriod(1) };
+        if let Some(end) = self.0.take() {
+            end();
+        }
     }
 }
 
@@ -46,6 +54,12 @@ pub(super) struct Clipboard {
 }
 impl Clipboard {
     pub(super) fn open() -> Result<Self, ClipboardError> {
+        Self::open_with(Self::lock)
+    }
+
+    fn open_with(
+        lock: impl FnOnce(HWND) -> Result<(), ClipboardError>,
+    ) -> Result<Self, ClipboardError> {
         // SAFETY: STATIC은 시스템 클래스다. 표시하지 않는 메시지 전용 창으로,
         // 활성화 없이 EmptyClipboard/SetClipboardData의 유효한 소유자를 제공한다.
         let hwnd = unsafe {
@@ -65,12 +79,13 @@ impl Clipboard {
             )
         }
         .map_err(|_| ClipboardError::Open)?;
-        if let Err(error) = Self::lock(hwnd) {
-            // SAFETY: 열기에 성공하지 않은 이 스레드의 창이다.
-            let _ = unsafe { DestroyWindow(hwnd) };
-            return Err(error);
-        }
-        Ok(Self { hwnd, opened: true })
+        let mut clipboard = Self {
+            hwnd,
+            opened: false,
+        };
+        lock(hwnd)?;
+        clipboard.opened = true;
+        Ok(clipboard)
     }
 
     fn lock(hwnd: HWND) -> Result<(), ClipboardError> {
@@ -86,20 +101,32 @@ impl Clipboard {
         Err(ClipboardError::Open)
     }
 
-    pub(super) fn finish_write(mut self, expected: HANDLE) -> Result<u32, ClipboardError> {
-        // SAFETY: 이 스레드가 연 클립보드다. 닫을 때 합성 형식의 번호 변경이 완료된다.
-        unsafe { CloseClipboard() }.map_err(|_| ClipboardError::PublishedWrite)?;
-        self.opened = false;
-        let mut locked = Self::lock(self.hwnd);
+    fn recover_lock(hwnd: HWND) -> Result<(), ClipboardError> {
+        let mut locked = Self::lock(hwnd);
         for delay in RECOVERY_DELAYS_MS {
             if locked.is_ok() {
                 break;
             }
             std::thread::sleep(Duration::from_millis(u64::from(delay)));
-            locked = Self::lock(self.hwnd);
+            locked = Self::lock(hwnd);
         }
-        locked.map_err(|_| ClipboardError::PublishedWrite)?;
+        locked
+    }
+
+    fn reopen_with(
+        &mut self,
+        relock: impl FnOnce(HWND) -> Result<(), ClipboardError>,
+    ) -> Result<(), ClipboardError> {
+        // SAFETY: 이 스레드에서 연 클립보드다. 창을 유지한 채 잠금만 놓는다.
+        unsafe { CloseClipboard() }.map_err(|_| ClipboardError::PublishedWrite)?;
+        self.opened = false;
+        relock(self.hwnd).map_err(|_| ClipboardError::PublishedWrite)?;
         self.opened = true;
+        Ok(())
+    }
+
+    pub(super) fn finish_write(mut self, expected: HANDLE) -> Result<u32, ClipboardError> {
+        self.reopen_with(Self::recover_lock)?;
         // SAFETY: 다시 열린 구간에서 창 소유자와 메모리 핸들만 비교한다.
         let unchanged = unsafe {
             GetClipboardOwner().ok() == Some(self.hwnd)
@@ -117,23 +144,7 @@ impl Clipboard {
     }
 
     pub(super) fn finish_restore(mut self) -> Option<u32> {
-        // SAFETY: 이 스레드가 연 클립보드다. 닫을 때 합성 형식의 번호 변경이 완료된다.
-        if unsafe { CloseClipboard() }.is_err() {
-            return None;
-        }
-        self.opened = false;
-        let mut locked = Self::lock(self.hwnd);
-        for delay in RECOVERY_DELAYS_MS {
-            if locked.is_ok() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(u64::from(delay)));
-            locked = Self::lock(self.hwnd);
-        }
-        if locked.is_err() {
-            return None;
-        }
-        self.opened = true;
+        self.reopen_with(Self::recover_lock).ok()?;
         // SAFETY: 다시 열린 구간에서 창 소유자가 여전히 우리 창인지 확인한 뒤 번호를 읽는다.
         if unsafe { GetClipboardOwner().ok() } != Some(self.hwnd) {
             return None;
@@ -171,7 +182,7 @@ pub(super) fn next_format(previous: u32) -> Result<u32, ClipboardError> {
     }
 }
 
-pub(super) fn read_emf(remaining: usize) -> Result<Vec<u8>, ClipboardError> {
+fn read_emf(remaining: usize) -> Result<Vec<u8>, ClipboardError> {
     // SAFETY: 호출자는 클립보드를 열고 있으며 핸들은 Windows 소유다.
     let handle =
         unsafe { GetClipboardData(CF_ENHMETAFILE.0.into()) }.map_err(|_| ClipboardError::Read)?;
@@ -201,38 +212,51 @@ fn check_read_size(size: usize, remaining: usize) -> Result<(), ClipboardError> 
     }
 }
 
-pub(super) struct Block {
-    handle: HGLOBAL,
-    pub(super) pointer: *const u8,
-    pub(super) size: usize,
-}
-impl Block {
-    pub(super) fn read_present(
-        format: u32,
-        remaining: usize,
-    ) -> Result<Option<Self>, ClipboardError> {
+impl Clipboard {
+    pub(super) fn read(&self, format: u32, remaining: usize) -> Result<Vec<u8>, ClipboardError> {
+        if format == u32::from(CF_ENHMETAFILE.0) {
+            return read_emf(remaining);
+        }
+        Block::read(self, format, remaining)?.copy_initialized()
+    }
+
+    pub(super) fn read_prefix<const N: usize>(&self, format: u32) -> Option<[u8; N]> {
+        let block = Block::read(self, format, isize::MAX as usize).ok()?;
+        let mut bytes = [0; N];
+        block.copy_into(&mut bytes).ok()?;
+        Some(bytes)
+    }
+
+    pub(super) fn read_current_utf16(&self) -> Result<Option<Text>, ClipboardError> {
+        let format = CF_UNICODETEXT.0.into();
         if !present(format) {
             return Ok(None);
         }
-        Self::read(format, remaining).map(Some)
+        read_utf16(self.read(format, MAX_PUBLIC_BYTES)?).map(Some)
+    }
+}
+
+struct Block<'a> {
+    handle: HGLOBAL,
+    pointer: *const u8,
+    size: usize,
+    owner: std::marker::PhantomData<&'a ()>,
+}
+
+impl<'a> Block<'a> {
+    fn read(_open: &'a Clipboard, format: u32, remaining: usize) -> Result<Self, ClipboardError> {
+        // SAFETY: 이 구간에는 클립보드가 열려 있고 HGLOBAL 형식만 조회한다.
+        let handle = unsafe { GetClipboardData(format) }.map_err(|_| ClipboardError::Read)?;
+        // SAFETY: 반환값의 수명이 열려 있는 클립보드를 빌린 기간으로 제한된다.
+        unsafe { Self::lock(HGLOBAL(handle.0), remaining) }
     }
 
-    pub(super) fn read(format: u32, remaining: usize) -> Result<Self, ClipboardError> {
-        // SAFETY: 호출자는 클립보드를 열고 있으며 핸들은 Windows 소유다.
-        let handle = unsafe {
-            HGLOBAL(
-                GetClipboardData(format)
-                    .map_err(|_| ClipboardError::Read)?
-                    .0,
-            )
-        };
-        // SAFETY: 열린 클립보드가 메모리의 수명을 보장한다.
-        unsafe { Self::lock(handle, remaining) }
-    }
-
-    /// 호출자는 반환된 Block이 해제될 때까지 전역 메모리를 유지해야 한다.
-    pub(super) unsafe fn lock(handle: HGLOBAL, remaining: usize) -> Result<Self, ClipboardError> {
-        // SAFETY: 호출자가 수명을 보장하는 전역 메모리를 잠그고 Drop에서 잠금을 해제한다.
+    /// 호출자는 'a 동안 전역 메모리를 유지해야 한다.
+    unsafe fn lock(handle: HGLOBAL, remaining: usize) -> Result<Self, ClipboardError> {
+        if handle.is_invalid() {
+            return Err(ClipboardError::Read);
+        }
+        // SAFETY: 호출자가 보유한 메모리의 크기를 확인한 후 잠근다. 잠금은 Drop에서 푼다.
         unsafe {
             let size = GlobalSize(handle);
             check_read_size(size, remaining)?;
@@ -244,95 +268,99 @@ impl Block {
                 handle,
                 pointer,
                 size,
+                owner: std::marker::PhantomData,
             })
         }
     }
 
-    pub(super) fn copy_opaque(&self) -> Result<Vec<MaybeUninit<u8>>, ClipboardError> {
-        let mut bytes = Vec::new();
-        bytes
-            .try_reserve_exact(self.size)
-            .map_err(|_| ClipboardError::Read)?;
-        // SAFETY: 잠근 GlobalSize 범위를 복사하되, 원본 블록의 초기화 여부를 알 수 없는 끝부분도 MaybeUninit으로 그대로 보존한다.
-        unsafe {
-            std::ptr::copy_nonoverlapping(self.pointer.cast(), bytes.as_mut_ptr(), self.size);
-            bytes.set_len(self.size);
-        }
-        Ok(bytes)
-    }
-
-    /// 원본이 채우지 않은 바이트가 있어도 초기화된 값으로 해석할 수 있게 OS가 버퍼를 채운다.
-    pub(super) fn copy_initialized(&self) -> Result<Vec<u8>, ClipboardError> {
+    fn copy_initialized(&self) -> Result<Vec<u8>, ClipboardError> {
         let mut bytes = Vec::new();
         bytes
             .try_reserve_exact(self.size)
             .map_err(|_| ClipboardError::Read)?;
         bytes.resize(self.size, 0);
-        // SAFETY: 잠근 GlobalSize 범위를 같은 크기의 초기화된 버퍼로 복사한다.
+        self.copy_into(&mut bytes)?;
+        Ok(bytes)
+    }
+
+    fn copy_into(&self, bytes: &mut [u8]) -> Result<(), ClipboardError> {
+        if bytes.len() > self.size {
+            return Err(ClipboardError::Read);
+        }
+        let mut copied = 0;
+        // SAFETY: 잠근 할당 안에서만 읽고, 게시자가 초기화하지 않은 패딩은 Rust 값으로 읽지 않는다.
         unsafe {
             ReadProcessMemory(
                 GetCurrentProcess(),
                 self.pointer.cast(),
                 bytes.as_mut_ptr().cast(),
-                self.size,
-                None,
+                bytes.len(),
+                Some(&mut copied),
             )
         }
         .map_err(|_| ClipboardError::Read)?;
-        Ok(bytes)
+        if copied != bytes.len() {
+            return Err(ClipboardError::Read);
+        }
+        Ok(())
     }
 }
-impl Drop for Block {
+
+impl Drop for Block<'_> {
     fn drop(&mut self) {
-        // SAFETY: Block::read가 성공적으로 잠갔으며 클립보드는 아직 열려 있다.
+        // SAFETY: 이 객체가 얻은 잠금을 한 번 푼다. 마지막 잠금을 풀어도 반환값이 0이다.
         let _ = unsafe { GlobalUnlock(self.handle) };
     }
 }
-pub(super) fn read_dword(format: u32) -> Option<u32> {
-    let block = Block::read(format, isize::MAX as usize).ok()?;
-    if block.size < size_of::<u32>() {
-        return None;
-    }
-    // SAFETY: 최소 DWORD 크기를 확인했고 잠금이 유지된다.
-    Some(unsafe { block.pointer.cast::<u32>().read_unaligned() })
-}
-pub(super) struct Text {
-    block: Block,
-    end: usize,
-}
-impl Text {
-    pub(super) fn units(&self) -> &[u16] {
-        // SAFETY: read_utf16에서 NUL 위치와 메모리 크기를 확인했고 잠금이 유지된다.
-        unsafe { std::slice::from_raw_parts(self.block.pointer.cast::<u16>(), self.end + 1) }
-    }
-}
-pub(super) fn read_current_utf16() -> Result<Option<Text>, ClipboardError> {
-    Block::read_present(CF_UNICODETEXT.0.into(), MAX_PUBLIC_BYTES)?
-        .map(read_utf16)
-        .transpose()
+
+#[cfg(test)]
+pub(super) fn read_owned(
+    memory: &Owned<HGLOBAL>,
+    remaining: usize,
+) -> Result<Vec<u8>, ClipboardError> {
+    // SAFETY: 복사와 잠금 해제가 모두 끝날 때까지 할당을 빌린다.
+    unsafe { Block::lock(**memory, remaining) }?.copy_initialized()
 }
 
-fn read_utf16(block: Block) -> Result<Text, ClipboardError> {
-    let pointer = block.pointer.cast::<u16>();
-    let end = (0..block.size / size_of::<u16>())
-        // SAFETY: CF_UNICODETEXT는 NUL까지 초기화된 UTF-16을 제공한다. 잠근 범위 안에서
-        // 한 단위씩 읽고 NUL 뒤의 할당 패딩에는 접근하지 않는다.
-        .find(|&index| unsafe { pointer.add(index).read() == 0 })
-        .ok_or(ClipboardError::Read)?;
-    Ok(Text { block, end })
+pub(super) struct Text(Vec<u8>);
+
+impl Text {
+    pub(super) fn units(&self) -> impl ExactSizeIterator<Item = u16> + '_ {
+        self.0
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .copied()
+            .map(u16::from_le_bytes)
+    }
 }
+
+fn read_utf16(mut bytes: Vec<u8>) -> Result<Text, ClipboardError> {
+    let end = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .position(|pair| *pair == [0, 0])
+        .ok_or(ClipboardError::Read)?;
+    bytes.truncate(end * 2);
+    Ok(Text(bytes))
+}
+
 pub(super) fn allocate<T: Copy>(data: &[T]) -> Result<Owned<HGLOBAL>, ClipboardError> {
-    // SAFETY: 정확한 크기를 할당하고 잠근 구간 안에서만 복사한다. 실패 시 Owned가 해제한다.
+    let size = size_of_val(data);
+    if size == 0 {
+        return Err(ClipboardError::Write);
+    }
+    // SAFETY: 대상은 T의 정렬을 보장하지 않는다. 패딩을 포함해 할당한 바이트 수만 복사한다.
     unsafe {
         let memory = Owned::new(
-            GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, size_of_val(data))
-                .map_err(|_| ClipboardError::Write)?,
+            GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, size).map_err(|_| ClipboardError::Write)?,
         );
         let target = GlobalLock(*memory);
         if target.is_null() {
             return Err(ClipboardError::Write);
         }
-        std::ptr::copy_nonoverlapping(data.as_ptr(), target.cast::<T>(), data.len());
+        std::ptr::copy_nonoverlapping(data.as_ptr().cast::<MaybeUninit<u8>>(), target.cast(), size);
         let _ = GlobalUnlock(*memory);
         Ok(memory)
     }
@@ -360,7 +388,151 @@ mod tests {
     use super::*;
 
     #[test]
-    fn utf16_exposes_only_the_units_through_the_first_nul() {
+    fn only_a_successful_timer_request_is_released() {
+        use std::sync::atomic::AtomicUsize;
+
+        static RELEASES: AtomicUsize = AtomicUsize::new(0);
+        let end = || {
+            RELEASES.fetch_add(1, Ordering::Relaxed);
+        };
+        drop(FineTimer::after_begin(1, end));
+        assert_eq!(RELEASES.load(Ordering::Relaxed), 0);
+        drop(FineTimer::after_begin(TIMERR_NOERROR, end));
+        assert_eq!(RELEASES.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    #[ignore = "실제 클립보드 잠금이 필요하다. 내용은 읽거나 바꾸지 않는다"]
+    fn contention_does_not_close_the_other_threads_clipboard() {
+        use windows::Win32::System::DataExchange::GetOpenClipboardWindow;
+
+        let held = Clipboard::open().unwrap();
+        let blocked = std::thread::spawn(|| matches!(Clipboard::open(), Err(ClipboardError::Open)));
+        assert!(blocked.join().unwrap());
+        // SAFETY: 클립보드를 연 창의 핸들 값만 조회한다.
+        assert_eq!(unsafe { GetOpenClipboardWindow() }.unwrap(), held.hwnd);
+        drop(held);
+        std::thread::spawn(|| drop(Clipboard::open().unwrap()))
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    #[ignore = "실제 클립보드 잠금이 필요하다. 내용은 읽거나 바꾸지 않는다"]
+    fn reentrant_open_cannot_close_the_outer_clipboard() {
+        use windows::Win32::System::DataExchange::GetOpenClipboardWindow;
+
+        let outer = Clipboard::open().unwrap();
+        let nested = Clipboard::open();
+        assert!(matches!(nested, Err(ClipboardError::Open)));
+        // SAFETY: 중첩 호출이 실패한 뒤 잠금 창의 핸들만 확인한다.
+        assert_eq!(unsafe { GetOpenClipboardWindow() }.unwrap(), outer.hwnd);
+        drop(outer);
+        drop(Clipboard::open().unwrap());
+    }
+
+    #[test]
+    #[ignore = "실제 클립보드 잠금이 필요하다. 내용은 읽거나 바꾸지 않는다"]
+    fn failed_reopen_preserves_a_new_lock_on_the_same_thread() {
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+        use windows::Win32::System::DataExchange::GetOpenClipboardWindow;
+        use windows::Win32::UI::WindowsAndMessaging::IsWindow;
+
+        for unwind in [false, true] {
+            let mut next = None;
+            let mut retired = HWND::default();
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                let mut first = Clipboard::open().unwrap();
+                retired = first.hwnd;
+                first.reopen_with(|_| {
+                    next = Some(Clipboard::open().unwrap());
+                    assert!(!unwind, "재잠금 도중 주입한 패닉");
+                    Err(ClipboardError::Open)
+                })
+            }));
+            if unwind {
+                assert!(result.is_err());
+            } else {
+                assert!(matches!(result, Ok(Err(ClipboardError::PublishedWrite))));
+            }
+            let mut next = next.unwrap();
+            // SAFETY: 첫 창이 파괴됐는지 핸들 값으로만 확인한다.
+            assert!(!unsafe { IsWindow(Some(retired)) }.as_bool());
+            // SAFETY: 첫 창이 사라져도 새로 잠근 창이 그대로인지 조회한다.
+            assert_eq!(unsafe { GetOpenClipboardWindow() }.unwrap(), next.hwnd);
+            next.reopen_with(Clipboard::recover_lock).unwrap();
+            // SAFETY: 다시 연 클립보드의 핸들 값만 조회한다.
+            assert_eq!(unsafe { GetOpenClipboardWindow() }.unwrap(), next.hwnd);
+        }
+    }
+
+    #[test]
+    fn failed_open_destroys_the_owner_window_even_on_unwind() {
+        use windows::Win32::UI::WindowsAndMessaging::IsWindow;
+
+        for unwind in [false, true] {
+            let mut owner = HWND::default();
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                Clipboard::open_with(|window| {
+                    owner = window;
+                    assert!(!unwind, "주입한 열기 실패");
+                    Err(ClipboardError::Open)
+                })
+            }));
+            assert_eq!(result.is_err(), unwind);
+            assert!(!owner.is_invalid());
+            // SAFETY: 파괴한 창의 핸들을 조회만 한다.
+            assert!(!unsafe { IsWindow(Some(owner)) }.as_bool());
+        }
+    }
+
+    #[test]
+    fn failed_and_nested_reads_balance_global_locks() {
+        use windows::Win32::System::Memory::GlobalFlags;
+
+        assert!(matches!(allocate::<u8>(&[]), Err(ClipboardError::Write)));
+        assert!(matches!(
+            check_read_size(usize::MAX, usize::MAX),
+            Err(ClipboardError::TooLarge)
+        ));
+        let memory = allocate(&[1u8; 16]).unwrap();
+        // SAFETY: 이 시험이 이동식 메모리를 소유한다. 하위 바이트는 잠금 횟수다.
+        let count = || unsafe { GlobalFlags(*memory) } & 0xff;
+        assert_eq!(count(), 0);
+        assert!(matches!(
+            read_owned(&memory, 0),
+            Err(ClipboardError::TooLarge)
+        ));
+        for _ in 0..2 {
+            // SAFETY: 이 시험이 block보다 오랫동안 할당을 유지한다.
+            let block = unsafe { Block::lock(*memory, MAX_PUBLIC_BYTES) }.unwrap();
+            assert_eq!(count(), 1);
+            let mut too_long = vec![0; block.size + 1];
+            assert!(matches!(
+                block.copy_into(&mut too_long),
+                Err(ClipboardError::Read)
+            ));
+            assert!(
+                read_owned(&memory, MAX_PUBLIC_BYTES)
+                    .unwrap()
+                    .starts_with(&[1; 16])
+            );
+            assert_eq!(count(), 1);
+            drop(block);
+            assert_eq!(count(), 0);
+        }
+    }
+
+    #[test]
+    fn empty_text_and_surrogate_pairs_stop_at_the_first_complete_nul() {
+        assert_eq!(read_utf16(vec![0, 0, 42]).unwrap().units().len(), 0);
+        let text = read_utf16(vec![0x3d, 0xd8, 0x00, 0xde, 0, 0, 0xff]).unwrap();
+        assert!(text.units().eq([0xd83d, 0xde00]));
+        assert!(matches!(read_utf16(vec![]), Err(ClipboardError::Read)));
+    }
+
+    #[test]
+    fn utf16_exposes_only_the_units_before_the_first_nul() {
         let data = [
             MaybeUninit::new(u16::from(b'A')),
             MaybeUninit::new(0),
@@ -370,7 +542,8 @@ mod tests {
         // SAFETY: 시험이 전역 메모리를 소유한다. 앞 두 단위만 초기화했다.
         let block = unsafe { Block::lock(*memory, MAX_PUBLIC_BYTES) }.unwrap();
         assert!(block.size >= size_of_val(&data));
-        assert_eq!(read_utf16(block).unwrap().units(), [u16::from(b'A'), 0]);
+        let text = read_utf16(block.copy_initialized().unwrap()).unwrap();
+        assert!(text.units().eq([u16::from(b'A')]));
     }
 
     #[test]
@@ -382,7 +555,10 @@ mod tests {
             let mut block = unsafe { Block::lock(*memory, MAX_PUBLIC_BYTES) }.unwrap();
             assert!(size <= block.size);
             block.size = size;
-            assert!(matches!(read_utf16(block), Err(ClipboardError::Read)));
+            assert!(matches!(
+                read_utf16(block.copy_initialized().unwrap()),
+                Err(ClipboardError::Read)
+            ));
         }
     }
 }

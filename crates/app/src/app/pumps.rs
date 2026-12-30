@@ -602,6 +602,12 @@ pub(super) fn log_pump(
                             let _ = menu_tx
                                 .try_send(MenuInput::Tracking(TrackingInput::StartPatch(patch)));
                         }
+                        LogMessage::InitialArea(area) => {
+                            if !model.session.log_paused() {
+                                model.session.restore_guide_area(&area);
+                                cx.notify();
+                            }
+                        }
                         LogMessage::Oversized(_) => {
                             let _ = notice_tx.try_send(PublishedNotice::capture(UiNotice::new(
                                 "oversized",

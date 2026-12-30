@@ -5,7 +5,7 @@
 
 use std::sync::LazyLock;
 
-use windows::Win32::Foundation::HANDLE;
+use windows::Win32::Foundation::{ERROR_INVALID_DATA, HANDLE};
 use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
 use windows::Win32::System::Threading::{
     GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -36,7 +36,8 @@ pub fn self_elevated() -> bool {
 
 fn token_elevated(process: HANDLE) -> windows::core::Result<bool> {
     let mut token = HANDLE::default();
-    // SAFETY: `process`는 열린 핸들이고 `token`은 쓸 수 있는 자리다.
+    // SAFETY: process는 호출자가 유지하는 핸들이거나 현재 프로세스의 의사 핸들이다.
+    // token은 호출 중에만 쓰는 출력 자리다.
     unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token)? };
     // SAFETY: 방금 성공해서 우리가 소유한 핸들이다.
     let token = unsafe { Owned::new(token) };
@@ -52,5 +53,40 @@ fn token_elevated(process: HANDLE) -> windows::core::Result<bool> {
             &mut written,
         )?;
     }
+    elevation_value(elevation, written)
+}
+
+fn elevation_value(elevation: TOKEN_ELEVATION, written: u32) -> windows::core::Result<bool> {
+    if written as usize != size_of::<TOKEN_ELEVATION>() {
+        return Err(ERROR_INVALID_DATA.to_hresult().into());
+    }
     Ok(elevation.TokenIsElevated != 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_incomplete_token_result_never_decides_elevation() {
+        let size = size_of::<TOKEN_ELEVATION>() as u32;
+        for value in [0, 1] {
+            let elevation = TOKEN_ELEVATION {
+                TokenIsElevated: value,
+            };
+            assert_eq!(elevation_value(elevation, size).unwrap(), value != 0);
+            for written in [0, size - 1, size + 1, u32::MAX] {
+                assert!(elevation_value(elevation, written).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn failed_open_does_not_affect_the_current_process_token() {
+        let pid = std::process::id();
+        let initial = is_elevated(pid).unwrap();
+        assert!(is_elevated(0).is_err());
+        assert_eq!(is_elevated(pid).unwrap(), initial);
+        assert_eq!(self_elevated(), initial);
+    }
 }

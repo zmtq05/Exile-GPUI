@@ -42,11 +42,13 @@ impl Controls {
 
     pub(super) fn set_scene(&self, scene: Arc<Scene>) -> bool {
         let active = scene.needs_mouse();
+        let mut retired = self.retired_scenes.lock().expect("retired scenes");
+        retired.retain(|scene| Arc::strong_count(scene) > 1);
         if *self.scene.read().expect("scene") != scene {
             let old = std::mem::replace(&mut *self.scene.write().expect("scene"), scene);
-            let mut retired = self.retired_scenes.lock().expect("retired scenes");
-            retired.retain(|scene| Arc::strong_count(scene) > 1);
-            retired.push(old);
+            if !retired.iter().any(|entry| Arc::ptr_eq(entry, &old)) {
+                retired.push(old);
+            }
         }
         self.scene_active.swap(active, Ordering::AcqRel) != active
     }

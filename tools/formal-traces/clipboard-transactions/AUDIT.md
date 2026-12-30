@@ -27,7 +27,7 @@
 
 ## 2차 대조에서 확인한 채팅 부분 송신
 
-[송신 순서](../../../crates/platform/src/send.rs#L46)는 Enter, 대기, Ctrl+A와 Ctrl+V, Enter다. [성공한 누름](../../../crates/platform/src/send.rs#L363)만 센다. [키 해제 재시도](../../../crates/platform/src/send.rs#L583)에서 마지막 Enter 뗌 실패를 복구하면 성공이다. 그 단계 직전에 취소한 경우에는 정리 후에도 후속 입력 중단이 남는다.
+[송신 순서](../../../crates/platform/src/send.rs#L47)는 Enter, 대기, Ctrl+A와 Ctrl+V, Enter다. [성공한 누름](../../../crates/platform/src/send.rs#L416)만 센다. [키 해제 재시도](../../../crates/platform/src/send.rs#L681)에서 마지막 Enter 뗌 실패를 복구하면 성공이다. 그 단계 직전에 취소한 경우에는 정리 후에도 후속 입력 중단이 남는다.
 
 [perform_chat](../../../crates/app/src/paste.rs#L1010)은 V를 보냈으면 기다리고, 보내기 전이면 기존 내용을 조건부 복원한다. 열기 오류에만 [세 번 더 시도](../../../crates/platform/src/types.rs#L10)하며 각 시도 사이에 다른 복사가 들어올 수 있다. 형식 일부만 복원했거나 잠금 재시도를 소진하면 경고한다. `Stranded`이면 [현재 큐](../../../crates/app/src/paste.rs#L359)의 독립 쓰기 이외 작업을 취소한다. 이후 [새로 제출한 요청](../../../crates/app/src/paste.rs#L604)은 새 취소 표식을 받는다.
 
