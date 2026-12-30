@@ -96,6 +96,49 @@ TailNewline ==
         !.emitted = IF reader.bytes > MaxPartial THEN 0 ELSE reader.bytes]
     /\ UNCHANGED <<lane, map, campaign, replay, departure, login>>
 
+
+\* scan_startup reads the last full block first. A patch marker straddles
+\* the boundary. The earlier 16-byte block returns three bytes, then the rest.
+EarlierSize == 16
+StartupSize == MaxPartial + EarlierSize
+ReadSuffix ==
+    /\ lane = "blocks" /\ reader.scan \in {"idle", "short", "failed", "cancelled"}
+    /\ reader' = [reader EXCEPT !.scan = "suffix", !.bytes = MaxPartial, !.open = TRUE]
+    /\ UNCHANGED <<lane, map, campaign, replay, departure, login>>
+
+ReadFragment ==
+    /\ lane = "blocks" /\ reader.scan = "suffix"
+    /\ reader' = [reader EXCEPT !.scan = "partial", !.bytes = @ + 3]
+    /\ UNCHANGED <<lane, map, campaign, replay, departure, login>>
+
+FinishBlocks(input) ==
+    /\ lane = "blocks" /\ input \in {"cancel", "eof", "error", "ok"}
+    /\ reader.scan = (IF input = "cancel" THEN "suffix" ELSE "partial")
+    /\ reader' = [reader EXCEPT
+        !.scan = CASE input = "cancel" -> "cancelled" [] input = "eof" -> "short"
+                   [] input = "error" -> "failed" [] OTHER -> "ready",
+        !.open = input = "ok", !.bytes = IF input = "ok" THEN @ + EarlierSize - 3 ELSE 0]
+    /\ UNCHANGED <<lane, map, campaign, replay, departure, login>>
+
+ResumeSuffix(change) ==
+    /\ lane = "blocks" /\ reader.scan = "ready"
+    /\ change \in {"same", "rotate", "truncate"}
+    /\ reader' = [reader EXCEPT !.scan = "resumed", !.open = FALSE,
+                   !.bytes = IF change = "same" THEN @ ELSE 0,
+                   !.emitted = IF change = "same" /\ reader.open THEN 1 ELSE 0]
+    /\ UNCHANGED <<lane, map, campaign, replay, departure, login>>
+
+\* Only a complete scan can hand a nonzero offset and an open tail to follow-up.
+BlockHandoff ==
+    lane = "blocks" =>
+      /\ (reader.open <=> reader.scan \in {"suffix", "partial", "ready"})
+      /\ CASE reader.scan = "suffix" -> reader.bytes = MaxPartial
+           [] reader.scan = "partial" -> reader.bytes = MaxPartial + 3
+           [] reader.scan = "ready" -> reader.bytes = StartupSize
+           [] reader.scan = "resumed" ->
+                reader.bytes \in {0, StartupSize} /\ (reader.emitted = 1 <=> reader.bytes = StartupSize)
+           [] OTHER -> reader.bytes = 0
+
 \* Keys distinguish seeded A and B; U represents (area, None).
 \* A2 is the area and level of A with another seed.
 MapLane == lane \in {"seeded", "unseeded", "names", "respawn", "sanctum"}
@@ -402,9 +445,12 @@ QuitWithHeldRun ==
 Done == UNCHANGED vars
 
 Next ==
-    \/ \E s \in {"reader", "scan", "tail", "fifo", "seeded", "unseeded", "names", "respawn", "sanctum", "login", "campaign", "core", "replay", "pause then split", "pause then resume", "late area"} : Choose(s)
+    \/ \E s \in {"reader", "scan", "blocks", "tail", "fifo", "seeded", "unseeded", "names", "respawn", "sanctum", "login", "campaign", "core", "replay", "pause then split", "pause then resume", "late area"} : Choose(s)
     \/ \E cancel, eof \in BOOLEAN : ScanStartup(cancel, eof)
     \/ \E n \in {1, MaxPartial} : TailAppend(n)
+    \/ ReadSuffix \/ ReadFragment
+    \/ \E fault \in {"cancel", "eof", "error", "ok"} : FinishBlocks(fault)
+    \/ \E change \in {"same", "rotate", "truncate"} : ResumeSuffix(change)
     \/ TailNewline
     \/ ToggleReader \/ ReadPrefix \/ ReadDelimiter \/ ResetTail \/ Dispatch
     \/ \E k \in {"A", "A2", "B", "C", "U"} : Generate(k)
@@ -649,4 +695,10 @@ PendingWork ==
              departure.step <= Len(DepartureQueue)
       [] OTHER -> FALSE
 DrainProgress == WF_vars(Next) => (PendingWork ~> ~PendingWork)
+
+BlockScanReturns ==
+    WF_vars(Next) =>
+        /\ ((lane = "blocks" /\ reader.scan \in {"suffix", "partial"})
+             ~> (reader.scan \in {"cancelled", "short", "failed", "ready"}))
+        /\ ((lane = "blocks" /\ reader.scan = "ready") ~> (reader.scan = "resumed"))
 ====

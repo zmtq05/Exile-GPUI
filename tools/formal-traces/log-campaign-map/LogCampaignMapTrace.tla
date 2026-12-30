@@ -15,6 +15,16 @@ MapView(m) ==
 
 Observe(e) ==
     CASE e.op = "Choose" -> Choose(e.arg) /\ e.after = lane'
+      [] e.op = "ReadSuffix" ->
+          /\ ReadSuffix /\ e.after = <<EarlierSize, MaxPartial, reader'.bytes, 1>>
+      [] e.op = "ReadFragment" ->
+          /\ ReadFragment /\ e.after = <<0, EarlierSize, reader'.bytes - reader.bytes, 2>>
+      [] e.op = "FinishBlocks" ->
+          /\ FinishBlocks(e.arg)
+          /\ e.after = <<reader'.scan, 2, IF reader.scan = "suffix" THEN 1 ELSE 3,
+                         reader'.scan = "ready">>
+      [] e.op = "ResumeSuffix" ->
+          /\ ResumeSuffix(e.arg) /\ e.after = <<reader'.bytes, 1, reader'.emitted>>
       [] e.op = "ScanStartup" -> ScanStartup(e.arg[1], e.arg[2]) /\ e.after = reader'.scan
       [] e.op \in {"TailAppend", "TailNewline"} ->
           /\ IF e.op = "TailAppend" THEN TailAppend(e.arg) ELSE TailNewline

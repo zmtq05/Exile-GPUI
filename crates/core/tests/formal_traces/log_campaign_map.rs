@@ -61,6 +61,89 @@ fn scan_retry() -> Trace {
     trace
 }
 
+fn split_scan(name: &'static str, failure: &str, change: &str) -> Trace {
+    use std::cell::Cell;
+
+    let mut trace = choose(name, "blocks");
+    let mut data = b"\n[synthetic] Web root: https://example.invalid/patch/3.28.0/\n".to_vec();
+    let suffix = b"\n[synthetic] Connec";
+    data.resize(MAX_PARTIAL + 16 - suffix.len(), b'x');
+    data.extend_from_slice(suffix);
+    let len = data.len() as u64;
+
+    for fault in [failure, "ok"] {
+        if fault.is_empty() {
+            continue;
+        }
+        let polls = Cell::new(0);
+        let mut calls = 0;
+        let result = scan_startup(
+            FILE,
+            len,
+            || {
+                polls.set(polls.get() + 1);
+                polls.get() == 2 && fault == "cancel"
+            },
+            |offset, buf| {
+                calls += 1;
+                let n = match calls {
+                    1 => buf.len(),
+                    2 => 3,
+                    3 => {
+                        assert_eq!((offset, buf.len()), (3, 13));
+                        match fault {
+                            "eof" => return Ok(0),
+                            "error" => return Err(std::io::Error::other("synthetic")),
+                            _ => buf.len(),
+                        }
+                    }
+                    _ => panic!("unexpected startup read"),
+                };
+                let start = offset as usize;
+                buf[..n].copy_from_slice(&data[start..start + n]);
+                if calls <= 2 {
+                    trace.step(
+                        if calls == 1 {
+                            "ReadSuffix"
+                        } else {
+                            "ReadFragment"
+                        },
+                        "",
+                        (offset, buf.len(), n, polls.get()),
+                    );
+                }
+                Ok(n)
+            },
+        );
+        let (status, tail, found) = match result {
+            Err(e) if e.kind() == ErrorKind::Interrupted => ("cancelled", None, false),
+            Err(e) if e.kind() == ErrorKind::UnexpectedEof => ("short", None, false),
+            Err(e) if e.kind() == ErrorKind::Other => ("failed", None, false),
+            Err(e) => panic!("{e}"),
+            Ok((tail, patch)) => ("ready", Some(tail), patch.as_deref() == Some("3.28.0")),
+        };
+        trace.step("FinishBlocks", fault, (status, polls.get(), calls, found));
+        assert_eq!(tail.is_some(), fault == "ok");
+        if let Some(mut tail) = tail {
+            let (file, size) = match change {
+                "same" => (FILE, len),
+                "rotate" => (FileIdentity { index: 2, ..FILE }, len),
+                "truncate" => (FILE, len - 1),
+                _ => unreachable!(),
+            };
+            let offset = tail.next_offset(file, size);
+            let chunk = tail.on_bytes(b"ted to test.login.invalid\r\n");
+            let login = chunk
+                .lines
+                .iter()
+                .filter(|s| parse_line(s) == Some(LogEvent::LoginServerConnected))
+                .count();
+            trace.step("ResumeSuffix", change, (offset, chunk.lines.len(), login));
+        }
+    }
+    trace
+}
+
 fn line_limit() -> Trace {
     let mut trace = choose("line_limit", "tail");
     let mut tail = TailState::at_end(FILE, 0);
@@ -442,6 +525,11 @@ fn log_campaign_map() {
             ),
             rotation(),
             scan_retry(),
+            split_scan("scan_after_cancel", "cancel", "same"),
+            split_scan("scan_after_eof", "eof", "same"),
+            split_scan("scan_after_error", "error", "same"),
+            split_scan("scan_then_rotate", "", "rotate"),
+            split_scan("scan_then_truncate", "", "truncate"),
             campaign("inactive", 0),
             campaign("advance", 1),
             campaign("finished", 3),

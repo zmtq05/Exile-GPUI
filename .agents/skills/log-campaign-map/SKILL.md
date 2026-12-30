@@ -41,7 +41,7 @@ For a mutation check, use a scratch config with `INIT Init`, `NEXT Next`, and an
 
 ## Findings
 
-Java 21에서 TLC가 상태 130,912개를 생성하고 서로 다른 9,218개를 검사했다. 설정된 규칙 49개가 모두 통과했다. [코드 대조와 반례](../../../tools/formal-traces/log-campaign-map/AUDIT.md)를 참조한다.
+Java 21에서 TLC가 상태 130,934개를 생성하고 서로 다른 9,227개를 검사했다. 설정된 규칙 51개가 모두 통과했다. [코드 대조와 반례](../../../tools/formal-traces/log-campaign-map/AUDIT.md)를 참조한다.
 
 `bash tools/formal-traces/run.sh --negative log-campaign-map`은 Rust가 합성 입력에서 관측한 결과를 기존 액션과 대조하고, 관측값 하나를 바꾼 경우 거부하는지 확인한다. [관측값과 범위](../../../tools/formal-traces/log-campaign-map/README.md)를 참조한다.
 
@@ -54,6 +54,7 @@ Java 21에서 TLC가 상태 130,912개를 생성하고 서로 다른 9,218개를
 | `MapClockFollowsPreviousFocus`, `MapSamplePrimesNextInterval` | 최근 입력이 있는 1초 표본에서 직전 전경 시간만 더하고 다음 표본을 준비한다. 누적 초는 3에서 포화시킨다. |
 | `LateAreaSplitsAtCutoff` | 종료 시각을 넘긴 지역은 마감 시각으로 표본을 닫은 뒤 분할한다. |
 | `DrainProgress` | 약한 공정성 아래에서 리더 청크와 한정된 명령·로그·마감 작업을 끝낸다. |
+| `BlockHandoff`, `BlockScanReturns` | 두 블록 사이에서 취소하거나 앞 블록을 3바이트만 읽고 실패하면 읽던 꼬리를 폐기한다. 약한 공정성 아래 각 시도는 반환하고 성공한 꼬리로 후속 입력을 처리한다. 실패한 꼬리를 열어 두거나 부분 읽기에서 반환을 막으면 각각 실패한다. |
 | `StartupReadRespectsCancellation` | 읽기 전에 취소하면 EOF와 겹쳐도 중단 결과가 우선한다. `ScanStartup`의 두 조건을 바꾸면 실패한다. |
 | `TailLimitAndRecovery` | 한도 초과를 한 번만 보고하고, 줄바꿈에서 비운 뒤 다음 줄을 받을 수 있다. 초과 상태에서 다시 경고하면 실패한다. |
 | `CampaignClockHonorsLogPause` | Checks the recorded credit flag for samples during pause or across resume. Bypass the pause gate in `CampaignForeground`, or preserve priming on pause in `CampaignLogPause`. |
@@ -117,4 +118,4 @@ The model checks reset capability and dispatch eligibility for one representativ
 
 Apart from the 65-finish FIFO boundary check, the model runs independent scenarios with up to three map runs, two seeded keys, one reseeded key for the respawn and sanctum scenarios, one seedless key, two finished campaigns in the login scenario, one reader pause/resume cycle, and one representative cutoff input or a fixed FIFO pause/split, pause/resume or late-area trace per teardown. The name scenario allows up to three successive fresh generations and intervening town visits, with at most one first name notice per generation. Notice origin is trace metadata. Clock samples abstract intervals with recent input, including a foreground-loss edge. The model checks matching, stale and repeated Finish Current commands and assumes eligible mechanics. The chart groups map, outside, and paused locations with a retained run under Map run open.
 
-Review the Rust source for side-area configuration, timer settings and save state, idle deadline arithmetic, multi-block startup scanning, channel backpressure, check-to-send races, exact rotating-file I/O, stale UI actions, full FIFO teardown ordering, and durable CSV writes.
+Review the Rust source for side-area configuration, timer settings and save state, idle deadline arithmetic, startup scans beyond two blocks and the search limit, channel backpressure, check-to-send races, exact rotating-file I/O, stale UI actions, full FIFO teardown ordering, and durable CSV writes.
