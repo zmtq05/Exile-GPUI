@@ -380,7 +380,15 @@ python3 -B tools/market-mirror/bench_replay.py "$PREVIOUS" --baseline "$old/buil
 `ESSENCES`와 `MAPS`는 각각 [RePoE](https://github.com/repoe-fork/repoe-fork.github.io) `d106df28700db65c33d74306033763ca93114d7d`, `3d39e5ceb9d593976afd17cf5354f940990d082a`에서 수정하지 않은 `data` 디렉터리다. 출처까지 대조하므로 `git log -1 --format=%h`가 각각 `d106df2`와 `3d39e5c`인 체크아웃을 사용한다.
 `PREVIOUS`는 [시세 워크플로](../.github/workflows/market-mirror.yml)가 `market-data` 브랜치의 `dist`에서 가져온 두 파일이 있는 디렉터리다.
 측정 입력의 생성 시각은 2026-12-29 UTC 기준으로 PoE1 04:43:02, PoE2 04:43:07이다.
-각 변수에는 절대 경로를 넣는다. 시세 워크플로는 `market-data` 브랜치를 매번 단일 커밋으로 교체한다. 아래 측정에는 당시 파일을 보관한 사본이 필요하다. 스크립트 시작 시 다섯 입력의 SHA-256을 확인한다.
+시세 워크플로가 `market-data` 브랜치를 매번 단일 커밋으로 교체하므로 같은 시세를 재려면 당시 파일을 보관한 사본이 필요하다.
+
+**비교할 작업의 변수만 지정하면 된다.** 각 변수에는 절대 경로를 쓴다.
+
+- 추출기만 비교할 때는 `CACHE`와 `SCHEMA`를 설정하고 `unset ESSENCES MAPS PREVIOUS`를 실행한다.
+- 에센스와 지도 모드는 `ESSENCES`, `MAPS`로 각각 선택한다. `unset CACHE SCHEMA PREVIOUS`로 이 두 작업만 고르면 Node와 npm이 필요 없다.
+- 당시 시세 파일이 없다면 `unset PREVIOUS`로 시세 비교만 뺀다. 다른 날짜의 시세는 [별도 명령](#다른-시세-파일로-비교하기)으로 비교할 수 있다.
+
+스크립트는 선택한 입력의 SHA-256을 아래 표와 대조한다. RePoE는 입력의 Git 커밋과 각 비교 버전에 저장된 결과 파일을 대조한다.
 
 | 입력 | SHA-256 |
 |---|---|
@@ -393,26 +401,39 @@ python3 -B tools/market-mirror/bench_replay.py "$PREVIOUS" --baseline "$old/buil
 <details>
 <summary>Linux에서 두 커밋을 별도 경로에 풀어 표·아이콘·RePoE·시세 비교하기</summary>
 
-아래 Bash는 Linux, Python 3.12, Node 22, npm을 기준으로 한다. Node 24에서 직접 실행할 때는 `export DIRECT=1`을 먼저 설정한다. 이때 경로 추출도 함께 잰다.
-시작할 때 출력한 임시 경로에 두 작업 사본, `samples.json`과 시세 로그 네 개를 남긴다.
-각 행에 시간(ms), CPU(ms), 최대 RSS(KiB) 순서로 중앙값·p95·최솟값·최댓값을 출력한다. `lower`는 각 지표가 줄어든 쌍의 수다.
+아래 Bash는 Linux와 Python 3.12를 기준으로 한다. 추출기에는 Node 22와 npm도 필요하다. Node 24에서 직접 실행할 때는 `export DIRECT=1`을 먼저 설정한다. 이때 추출기를 선택하면 경로 추출도 함께 잰다.
+시작할 때 출력한 임시 경로에 두 작업 사본과 명령별 원시 표본 `samples.json`을 남긴다. 시세를 포함하면 로그 네 개를 더 남긴다.
+각 행에 시간(ms), CPU(ms), 최대 RSS(KiB) 순서로 중앙값·p95·최솟값·최댓값을 출력한다. `lower`는 각 지표가 줄어든 쌍의 수다. `tables + assets` 행은 같은 회차의 시간과 CPU를 각각 더하고 최대 RSS는 큰 쪽을 택해 계산한다.
 입력 복사, 설치와 결과 대조는 측정 구간 밖이다. `check`는 두 시세 파일의 응답 68개를 새 프로세스에서 검사한다. 이 간이 검사의 RSS에는 실행한 부모의 메모리가 섞일 수 있어 검증 단계의 RSS는 작은 부모로 실행하는 `bench_workflow.py`에서 읽는다. `bench_replay.py`는 `main` 내부와 응답 검증에 걸린 시간을 따로 잰다. `bench_workflow.py`는 시세 생성과 검증을 새 프로세스에서 3회 예열하고 40쌍씩 잰다. 추출기는 채워진 캐시를 사용한다. 빈 캐시에서의 파일 응답 재생은 이 절차에서 제외했다.
 
 ```bash
 set -euo pipefail
-sha256sum -c - <<PINS
+if [[ -n ${CACHE:-} || -n ${SCHEMA:-} ]]; then
+  : "${CACHE:?CACHE is required}" "${SCHEMA:?SCHEMA is required}"
+  sha256sum -c - <<PINS
 6f25e6da3117e96baa476754546331263607fbd37a42a84478ca1733282c32eb  $SCHEMA
 acba52398aed46282a643b6478a3d74cc82d52de31330ca78ee89dae3997a61e  $CACHE/3.30.0.9.2/_.index.bin
 54e351e41af084d7a425dd2566285ece5ff8f0ceed04c5207e1c4e489e69e59f  $CACHE/poe2/1.0.1.2.2/_.index.bin
+PINS
+fi
+if [[ -n ${PREVIOUS:-} ]]; then
+  sha256sum -c - <<PINS
 acedb6e32fa4c28f36ca785a8ffec01b7c5f93888cfdf2f1a0957f3519c294ad  $PREVIOUS/poe1.json
 4cda1639e87287476758c41b8e43e89e143b1b15776964321ed883f15444c4bd  $PREVIOUS/poe2.json
 PINS
+fi
+if [[ -z "${CACHE:-}${ESSENCES:-}${MAPS:-}${PREVIOUS:-}" ]]; then
+  echo "No input selected" >&2
+  exit 2
+fi
 work=$(mktemp -d)
 work=$(cd "$work" && pwd)
 echo "$work"
 for rev in b2720be6 72ec2e5c; do
   mkdir "$work/$rev"
-  git archive "$rev" tools/extract tools/essences tools/map-mods tools/market-mirror | tar -x -C "$work/$rev"
+  git archive "$rev" tools/extract tools/essences tools/map-mods tools/market-mirror \
+    crates/core/data/essences-poe1.txt crates/core/tests/fixtures/poe1-map-mod-lines.txt | tar -x -C "$work/$rev"
+  if [[ -z ${CACHE:-} ]]; then continue; fi
   t="$work/$rev/tools/extract"
   npm ci --prefix "$t" --no-audit --no-fund
   cp "$SCHEMA" "$t/schema/schema.min.json"
@@ -420,7 +441,7 @@ for rev in b2720be6 72ec2e5c; do
   cp -R "$CACHE/3.30.0.9.2" "$t/.cache/"
   cp -R "$CACHE/poe2/1.0.1.2.2" "$t/.cache/poe2/"
 done
-python3 - "$work" "$ESSENCES" "$MAPS" "$PREVIOUS" <<'PY'
+python3 - "$work" "${CACHE:-}" "${ESSENCES:-}" "${MAPS:-}" "${PREVIOUS:-}" <<'PY'
 from pathlib import Path
 from statistics import median
 import hashlib, json, math, os, subprocess, sys, time
@@ -428,13 +449,25 @@ import hashlib, json, math, os, subprocess, sys, time
 if not __debug__:
     raise RuntimeError('verification requires assertions')
 
-base, essences, maps, previous = map(Path, sys.argv[1:])
+base = Path(sys.argv[1])
+cache, essences, maps, previous = sys.argv[2:]
 revs = ["b2720be6", "72ec2e5c"]
-jobs = [(g, p, a) for g, p in [("poe1", "3.30.0.9.2"), ("poe2", "1.0.1.2.2")]
-        for a in ["tables", "assets"]] + [("essences", essences, "poe1.py"), ("map-mods", maps, "poe1_lines.py")]
-jobs.append(("market-mirror", previous, "check"))
-if os.getenv("DIRECT") == "1":
+patches = {"poe1": "3.30.0.9.2", "poe2": "1.0.1.2.2"} if cache else {}
+jobs = [(g, p, a) for g, p in patches.items() for a in ("tables", "assets")]
+for folder, data, script, commit in [
+    ("essences", essences, "poe1.py", "d106df28700db65c33d74306033763ca93114d7d"),
+    ("map-mods", maps, "poe1_lines.py", "3d39e5ceb9d593976afd17cf5354f940990d082a"),
+]:
+    if data:
+        head = subprocess.check_output(["git", "-C", data, "rev-parse", "HEAD"], text=True)
+        assert head.strip() == commit, (folder, head)
+        jobs.append((folder, Path(data), script))
+if previous:
+    jobs.append(("market-mirror", Path(previous), "check"))
+if cache and os.getenv("DIRECT") == "1":
     jobs.append(("poe1", None, "routes"))
+
+print("jobs", [(g, a) for g, _, a in jobs], flush=True)
 
 check = """
 import json, sys
@@ -504,7 +537,7 @@ for i in range(-2, 21):
                 assert log.read_text().strip() == "68"
             elif task.endswith(".py"):
                 fixture = "data/essences-poe1.txt" if game == "essences" else "tests/fixtures/poe1-map-mod-lines.txt"
-                assert digest(dest) == digest(Path("crates/core") / fixture)
+                assert digest(dest) == digest(root / "crates/core" / fixture)
             else:
                 assert not marker.exists()
                 tree = hashlib.sha256()
@@ -522,18 +555,26 @@ for i in range(-2, 21):
                 samples.setdefault((game, task, rev), []).append((ms, cpu, usage.ru_maxrss))
     print(f"round={i} load={os.getloadavg()[0]:.2f}", flush=True)
 (base / "samples.json").write_text(json.dumps({" ".join(k): v for k, v in samples.items()}))
+for game in patches:
+    for rev in revs:
+        pairs = zip(samples[game, "tables", rev], samples[game, "assets", rev], strict=True)
+        samples[game, "tables + assets", rev] = [
+            (t[0] + a[0], t[1] + a[1], max(t[2], a[2])) for t, a in pairs
+        ]
 for name, rows in sorted(samples.items()):
     print(name, [(median(v), sorted(v)[math.ceil(0.95 * len(v)) - 1], min(v), max(v)) for v in zip(*rows)])
     if name[-1] == revs[1]:
         prior = samples[name[:2] + (revs[0],)]
         print("lower", [sum(b[k] < a[k] for a, b in zip(prior, rows)) for k in range(3)])
 PY
-for run in 1 2 3; do
-  python3 -B "$work/72ec2e5c/tools/market-mirror/bench_replay.py" "$PREVIOUS" \
-    --baseline "$work/b2720be6/tools/market-mirror/build_mirror.py" --raw | tee "$work/market-$run.log"
-done
-python3 -B "$work/72ec2e5c/tools/market-mirror/bench_workflow.py" "$PREVIOUS" \
-  --baseline "$work/b2720be6/tools/market-mirror/build_mirror.py" --raw | tee "$work/market-workflow.log"
+if [[ -n ${PREVIOUS:-} ]]; then
+  for run in 1 2 3; do
+    python3 -B "$work/72ec2e5c/tools/market-mirror/bench_replay.py" "$PREVIOUS" \
+      --baseline "$work/b2720be6/tools/market-mirror/build_mirror.py" --raw | tee "$work/market-$run.log"
+  done
+  python3 -B "$work/72ec2e5c/tools/market-mirror/bench_workflow.py" "$PREVIOUS" \
+    --baseline "$work/b2720be6/tools/market-mirror/build_mirror.py" --raw | tee "$work/market-workflow.log"
+fi
 ```
 
 </details>
@@ -541,7 +582,7 @@ python3 -B "$work/72ec2e5c/tools/market-mirror/bench_workflow.py" "$PREVIOUS" \
 <details>
 <summary>같은 파일로 빈 캐시의 CDN 요청 재생하기</summary>
 
-앞 단계에서 출력한 임시 디렉터리의 절대 경로를 `work`로 사용한다. 그 안의 검증된 결과와 번들 원본은 그대로 둔다.
+앞 단계에서 추출기를 포함해 실행한 뒤, 출력된 임시 디렉터리의 절대 경로를 `work`로 사용한다. 그 안의 검증된 결과와 번들 원본은 그대로 둔다.
 Node 22는 `tables`에 이어 `assets`를 실행한다. Node 24는 앞처럼 `DIRECT=1`을 내보내면 명령마다 별도 디렉터리를 사용한다.
 `fetch`는 요청받은 번들만 로컬에서 읽는다. 시간과 CPU 단위는 ms, 최대 RSS는 KiB다. 원시 측정값은 `cold.json`에 남긴다.
 
