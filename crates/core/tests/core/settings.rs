@@ -2198,6 +2198,30 @@ fn save_settings_reports_conflict_after_a_second_concurrent_edit() {
 }
 
 #[test]
+fn changed_duplicate_group_comments_block_only_the_group_edit() {
+    let dir = TestDir::new();
+    let file = dir.file();
+    let before =
+        "[timing]\ncopy_wait_ms = 100\n[chat_macros]\ngroups = [\n  {}, # A\n  {}, # B\n]\n";
+    let base = Settings::parse(&file, before).unwrap();
+    let mut pending = base.clone();
+    pending.chat_macros.groups.remove(0);
+    pending.timing.copy_wait_ms = 170;
+    let outside = before.replace("# B", "# edited");
+    fs::write(&file, &outside).unwrap();
+    let draft = Draft {
+        seen: base.into(),
+        to: pending.into(),
+    };
+    let saved = draft.save(&file, resolve).unwrap();
+    assert_eq!(saved.conflict.unwrap().key, SettingKey::ChatMacroGroups);
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        outside.replace("100", "170")
+    );
+}
+
+#[test]
 fn consecutive_chat_group_deletions_keep_the_surviving_source() {
     let dir = TestDir::new();
     let file = dir.file();

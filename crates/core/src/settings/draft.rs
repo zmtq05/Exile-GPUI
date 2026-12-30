@@ -125,5 +125,5 @@ impl Draft {
 pub(super) fn conflict(seen: &Settings, to: &Settings, file: &Settings) -> Option<SettingKey> {
     changed_values(seen, to)
         .map(|(key, _)| key)
-        .find(|key| key.is_list(to) && !key.same(seen, file) && !key.same(to, file))
+        .find(|key| key.is_list(to) && !key.same_list_source(seen, file) && !key.same(to, file))
 }

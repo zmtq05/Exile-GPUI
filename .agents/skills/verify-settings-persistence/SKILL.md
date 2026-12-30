@@ -7,6 +7,8 @@ description: "TLC for immediate settings saves, restart apply, search lists, clo
 
 ## Promises
 
+중복 채팅 그룹은 화면에 보이는 값이 같아도 배열 원문이 바뀌면 `Clashes`의 외부 변경에 해당한다. 충돌 안내 뒤 다시 바뀌면 `ChooseList("changed")`에 해당한다. 모델은 원문을 파싱하지 않는다. 원문 판별과 다른 설정의 부분 저장은 `changed_duplicate_group_comments_block_only_the_group_edit`, 충돌 안내와 재확인은 `externally_reordered_duplicate_chat_groups_show_the_list_conflict`로 검사한다.
+
 | Rule | User-visible promise |
 | --- | --- |
 | `NoSearchSaveStartedWhileRestarting`, `NoConcurrentApplyAndSearchSave` | Search-list writes do not overlap a restart apply or start after a restart is requested. An ordinary settings save may overlap a search-list save. |

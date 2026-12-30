@@ -393,12 +393,12 @@ struct ChatGroupEdits<'a> {
 
 impl ChatGroupEdits<'_> {
     fn target(self, index: usize) -> Option<usize> {
-        let source = &self.base[index].source;
+        let source = &self.base[index].source.id;
         let unique = |groups: &[ChatGroup]| {
             let mut matches = groups
                 .iter()
                 .enumerate()
-                .filter(|(_, group)| Arc::ptr_eq(source, &group.source));
+                .filter(|(_, group)| Arc::ptr_eq(source, &group.source.id));
             let (index, _) = matches.next()?;
             matches.next().is_none().then_some(index)
         };
@@ -1011,7 +1011,7 @@ pub fn save_settings(
             let saved_groups = &mut parsed.chat_macros.groups;
             if *saved_groups == pending.chat_macros.groups {
                 for (saved, edited) in saved_groups.iter_mut().zip(&pending.chat_macros.groups) {
-                    saved.source.clone_from(&edited.source);
+                    saved.source.id.clone_from(&edited.source.id);
                 }
             }
             Ok(())

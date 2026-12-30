@@ -41,7 +41,13 @@ pub fn chat_group_setting_index(name: &str) -> Option<usize> {
         .position(|&candidate| candidate == name)
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default)]
+pub struct ChatGroupSource {
+    pub(crate) id: Arc<()>,
+    pub(crate) original_list: Option<Arc<str>>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct ChatGroup {
     #[serde(deserialize_with = "group_name")]
@@ -50,10 +56,17 @@ pub struct ChatGroup {
     pub key: Option<Hotkey>,
     #[serde(deserialize_with = "group_commands")]
     pub commands: Vec<String>,
-    /// 복제한 그룹의 원문을 저장할 때만 포인터로 구분한다. 값 비교에서는 모두 같다.
     #[serde(skip)]
-    pub source: Arc<()>,
+    pub source: ChatGroupSource,
 }
+
+impl PartialEq for ChatGroup {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name && self.key == other.key && self.commands == other.commands
+    }
+}
+
+impl Eq for ChatGroup {}
 
 impl ChatGroup {
     pub fn title(&self) -> &str {
@@ -124,6 +137,24 @@ pub struct ChatGroupId {
 }
 
 impl ChatMacros {
+    pub(crate) fn remember_duplicate_list(&mut self, text: &str) {
+        if self
+            .groups
+            .iter()
+            .enumerate()
+            .any(|(i, group)| self.groups[..i].contains(group))
+        {
+            let original: Arc<str> = text.into();
+            for group in &mut self.groups {
+                group.source.original_list = Some(original.clone());
+            }
+        }
+    }
+
+    pub(crate) fn duplicate_list(&self) -> Option<&str> {
+        self.groups.first()?.source.original_list.as_deref()
+    }
+
     pub fn id(&self, index: usize) -> Option<ChatGroupId> {
         let ChatGroup {
             name,

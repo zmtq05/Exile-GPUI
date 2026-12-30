@@ -952,7 +952,12 @@ impl Settings {
         let layout_explicit = explicit("hotkeys", "zone_layout");
         let legacy = !root.get_ref().contains_key("hold_view");
         let hold_layout_explicit = explicit("hold_view", "zone_layout");
-        let groups_explicit = explicit("chat_macros", "groups");
+        let groups_span = root.get_ref().get("chat_macros").and_then(|item| {
+            let DeValue::Table(table) = item.get_ref() else {
+                return None;
+            };
+            Some(table.get("groups")?.span())
+        });
         let map_events_explicit = explicit("map_events", "enabled");
 
         let mut ignored_keys = Vec::new();
@@ -1011,8 +1016,9 @@ impl Settings {
         }
         // 기본 채팅 그룹은 파일에 없어도 생기므로, 이미 쓰는 키는 넘겨주지 않는다.
         let mut group_warning = None;
-        if !groups_explicit
-            && let Some(key) = settings.chat_macros.groups.first().and_then(|g| g.key)
+        if let Some(span) = groups_span {
+            settings.chat_macros.remember_duplicate_list(&text[span]);
+        } else if let Some(key) = settings.chat_macros.groups.first().and_then(|g| g.key)
             && SettingKey::ALL
                 .into_iter()
                 .filter(|setting| setting.section() == "hotkeys")

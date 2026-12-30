@@ -972,6 +972,32 @@ fn delete_group(opened: &mut Opened, name: &'static str) {
 }
 
 #[test]
+fn externally_reordered_duplicate_chat_groups_show_the_list_conflict() {
+    let source = r#"[chat_macros]
+groups = [
+  { name = "Travel", owner = 1 }, # first
+  { name = "Travel", owner = 2 }, # middle
+  { name = "Travel", owner = 3 }, # last
+]
+"#;
+    let (mut opened, _dir, path) = open_pending_on(source, SettingsSection::ChatMacros);
+    let mut lines: Vec<_> = source.split('\n').collect();
+    lines.swap(3, 4);
+    let outside = lines.join("\n");
+    activate(&mut opened);
+    std::fs::write(&path, &outside).unwrap();
+    delete_group(&mut opened, "settings-chat-group-1-name");
+    opened.settle();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), outside);
+    assert!(opened.shows("settings-use-file-list"));
+    std::fs::write(&path, source).unwrap();
+    opened.click("settings-use-file-list");
+    opened.settle();
+    assert!(opened.shows("settings-save-retry"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+}
+
+#[test]
 fn deleting_a_duplicate_chat_group_keeps_the_other_entry() {
     let source = r#"[chat_macros]
 groups = [
