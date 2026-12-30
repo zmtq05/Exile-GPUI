@@ -13,6 +13,8 @@ description: "TLC for Cursor, WheelSession, search/vendor PasteState, PasteWorke
 | `AreaChangeCancelsGuardedSearch`, `RevokedTicketCannotSend`, `RevokedTicketCannotArm` | A changed area cancels live automatic search. An invalid mode ticket blocks a send or a later wheel activation. |
 | `CaptureCurrentPopup`, `EditRequiresVisibleReceipt` | Input carries the displayed ID and focus epoch. Only a current, confirmed popup can commit an edit. |
 | `ReservationRespectsOwner` | An excluded gem can show its own claimed reward and cannot show a reward claimed by another gem. |
+| `PopupCustody`, `ReentryKeepsReceipt` | 최초 배치 뒤 실측 결과와 같은 창의 표시 확인을 보존한다. 게시하지 않은 창에 스크롤을 남기거나 재표시 때 다시 획득하면 실패한다. |
+| `PresentationReturns` | 약한 공정성 아래 창 표시 호출이 끝난다. 게시한 뒤 자동 획득에 실패한 창은 입력을 회수하고 닫혀야 한다. |
 | `QueueProgress` | With weakly fair worker and UI service, every bounded queue drains, including canceled jobs. |
 | `GuideOffBlocksPurchase` | With the guide off or paused from startup, no vendor job reaches the worker, no vendor wheel starts and no acquisition popup appears. |
 | `AllowedPickAvailable` | An initial pick can allocate request ID 1 in the search scenario and in the guide-enabled vendor scenario. |
@@ -57,7 +59,7 @@ DigitRow::first(count)가 정하는 1~9번 선택 범위와 획득 창의 키 �
 
 Use $statechart with `spec/WheelPasteAcquire.tla` and `spec/view.mjs`. Use `spec/WheelPasteAcquire.cfg` for verification and `spec/WheelPasteAcquireFlow.cfg` for the bounded overview. The view folds steps that retain the same operator label. The shortest paths retain worker acceptance, send and initial placement.
 
-Direct TLC from the repository root with `TLA2TOOLS` set to the JAR. The pinned TLC release on Java 21 reached 171,301 distinct states in the full config and 212 in the flow config, with no violations. Exit 12 signals an invariant violation and exit 13 an action-property violation.
+Direct TLC from the repository root with `TLA2TOOLS` set to the JAR. The pinned TLC release on Java 21 reached 190,208 distinct states in the full config and 284 in the flow config, with no violations. Exit 12 signals an invariant violation and exit 13 an action-property violation.
 
 ```powershell
 $wheelSpec = Resolve-Path .agents/skills/wheel-paste-acquire/spec

@@ -4,9 +4,9 @@ use exile_core::{
     acquire,
     datapack::{Choice, DataPack},
     game::Game,
-    geometry::PhysicalRect,
+    geometry::{PhysicalPoint, PhysicalRect},
     ids::{GemId, OfferId},
-    input::scene::{DigitRow, DigitTarget, Digits, Scene, Surface, SurfaceId, SurfaceKind},
+    input::scene::{DigitRow, DigitTarget, Digits, Scene, Surface, SurfaceId, SurfaceKind, Wheel},
     pob,
     search_strings::{Cursor, Entry, EntryBody, MAX_STRING_CHARS, NumberRange},
     state::{GemChoice, SlotState},
@@ -94,35 +94,85 @@ fn digits(scene: &Scene) -> (u64, bool, bool) {
     )
 }
 
-fn popup(name: &'static str, retry: bool) -> Trace {
+#[derive(Clone, Copy)]
+enum PopupStep {
+    MeasureError,
+    ShowFailed,
+    Show,
+    AutoShow,
+    LoseBeforePublish,
+    Recover,
+    Publish { clipped: bool },
+    Hide(&'static str),
+    Repick,
+}
+
+fn popup(name: &'static str, steps: &[PopupStep]) -> Trace {
+    use PopupStep::*;
+
     let mut trace = wheel(name, "vendor", &[]);
-    let hidden = Scene::default();
-    if retry {
-        trace.step("ShowPopup", false, digits(&hidden));
-    }
-    trace.step("ShowPopup", true, digits(&hidden));
-    let mut acquire = Surface::new(
-        SurfaceId {
+    let mut id = 1;
+    let mut scene = Scene::default();
+    for &step in steps {
+        let window = SurfaceId {
             kind: SurfaceKind::Acquire,
-            opening: 1,
-        },
-        PhysicalRect {
-            x: 0,
-            y: 0,
-            width: 16,
-            height: 16,
-        },
-        1,
-        true,
-    );
-    acquire.digits = Some(Digits {
-        keys: DigitRow::first(1),
-        target: DigitTarget::Purchase(1),
-        needs_cursor: false,
-    });
-    let visible = Scene::new(vec![acquire]);
-    trace.step("GrantDigits", 1, digits(&visible));
-    trace.step("BeginHide", "close", digits(&hidden));
+            opening: id,
+        };
+        let probe = |scene: &Scene| {
+            let inside = PhysicalPoint { x: 15, y: 15 };
+            let edge = PhysicalPoint { x: 16, y: 15 };
+            (
+                digits(scene),
+                scene.contains(window),
+                scene.passes_during_paste(inside, true),
+                scene.passes_during_paste(inside, false),
+                scene.passes_during_paste(edge, true),
+                scene.passes_during_paste(edge, false),
+            )
+        };
+        match step {
+            MeasureError => trace.step("MeasureError", id, probe(&scene)),
+            Show | AutoShow | ShowFailed => trace.step(
+                "ShowPopup",
+                (matches!(step, AutoShow), !matches!(step, ShowFailed)),
+                probe(&scene),
+            ),
+            LoseBeforePublish => trace.step("LoseBeforePublish", id, probe(&scene)),
+            Recover => trace.step("Recover", id, probe(&scene)),
+            Publish { clipped } => {
+                let mut acquire = Surface::new(
+                    window,
+                    PhysicalRect {
+                        x: 0,
+                        y: 0,
+                        width: 16,
+                        height: 16,
+                    },
+                    1,
+                    true,
+                );
+                acquire.digits = Some(Digits {
+                    keys: DigitRow::first(1),
+                    target: DigitTarget::Purchase(id),
+                    needs_cursor: false,
+                });
+                if clipped {
+                    acquire.wheel = Wheel::Takes;
+                }
+                scene = Scene::new(vec![acquire]);
+                trace.step("GrantDigits", (id, clipped), probe(&scene));
+            }
+            Hide(reason) => {
+                scene = Scene::default();
+                trace.step("BeginHide", reason, probe(&scene));
+                trace.step("FinishHide", id, probe(&scene));
+            }
+            Repick => {
+                id += 1;
+                trace.events.extend(wheel(name, "vendor", &[]).events);
+            }
+        }
+    }
     trace
 }
 
@@ -225,6 +275,9 @@ impl RewardFixture {
 #[test]
 fn wheel_paste_acquire() {
     use GemState::*;
+    use PopupStep::*;
+    let fits = Publish { clipped: false };
+    let clipped = Publish { clipped: true };
     let mut cases = vec![
         wheel("down", "template", &[false, false]),
         wheel("up", "template", &[true, true]),
@@ -234,8 +287,41 @@ fn wheel_paste_acquire() {
         wheel("wrap_back", "strings", &[true, true, true]),
         wheel("sparse_down", "sparse", &[false, false, false]),
         wheel("sparse_up", "sparse", &[true, true, true]),
-        popup("cancel", false),
-        popup("show_retry", true),
+        popup("cancel", &[Show, fits, Hide("close")]),
+        popup("show_retry", &[ShowFailed, Show, clipped, Hide("close")]),
+        popup(
+            "measure_then_repick",
+            &[MeasureError, Repick, Show, fits, Hide("close")],
+        ),
+        popup(
+            "cancel_before_publish",
+            &[Show, LoseBeforePublish, Recover, Show, fits, Hide("close")],
+        ),
+        popup(
+            "hide_and_reshow",
+            &[
+                AutoShow,
+                clipped,
+                Hide("focus"),
+                Recover,
+                AutoShow,
+                fits,
+                Hide("close"),
+            ],
+        ),
+        popup("published_edit_failed", &[AutoShow, clipped, Hide("edit")]),
+        popup(
+            "failed_edit_repick",
+            &[
+                AutoShow,
+                fits,
+                Hide("edit"),
+                Repick,
+                Show,
+                clipped,
+                Hide("close"),
+            ],
+        ),
     ];
     let fixture = RewardFixture::new();
     let states = [

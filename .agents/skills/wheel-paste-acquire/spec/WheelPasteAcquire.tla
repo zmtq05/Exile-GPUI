@@ -27,11 +27,15 @@ Bounds(entry, cursor) ==
 EmptyWheel == [epoch |-> 0, entry |-> "strings", cursor |-> Origin, list |-> FALSE]
 NoSkip == [entry |-> "strings", cursor |-> Origin]
 EmptyPopup == [id |-> 0, phase |-> "closed", native |-> FALSE, digits |-> 0,
+               measured |-> FALSE, scroll |-> FALSE,
                front |-> FALSE, backed |-> FALSE, marked |-> FALSE, checked |-> FALSE,
                acquired |-> FALSE, auto |-> FALSE,
                view |-> 0, area |-> 0]
 NoInput == [id |-> 0, focus |-> 0, source |-> "none"]
-ReadyForEvent == popup.phase \in {"closed", "hidden", "visible"}
+\* place_acquire drops the backing on an edit error. sync_panels then closes
+\* the published surface before taking the next coordinator event.
+FailedReceipt == popup.phase = "visible" /\ ~popup.marked
+ReadyForEvent == popup.phase \in {"closed", "hidden", "visible"} /\ ~FailedReceipt
 Ids == 1..(MaxRequests + 1)
 Status == {"queued", "accepted", "done", "rejected"}
 Request == [id : Ids, entry : Entries, cursor : [index : -1..3, n : 0..8],
@@ -316,8 +320,18 @@ GainFocus ==
 PlacePopup ==
     /\ Pipeline
     /\ popup.phase = "hidden" /\ popup.backed /\ context.focus
-    /\ \E success \in (IF ChartSlice THEN {TRUE} ELSE BOOLEAN) :
-        popup' = IF success THEN [popup EXCEPT !.phase = "placed"] ELSE EmptyPopup
+    /\ ~popup.measured
+    /\ \E success \in BOOLEAN :
+        popup' = IF success THEN [popup EXCEPT !.phase = "placed", !.measured = TRUE]
+                 ELSE EmptyPopup
+    /\ UNCHANGED <<context, paste, jobs, input, violations>>
+
+\* AcquireWindow::place clears needs_initial_placement before try_show.
+\* A later show reuses the measurement even if the first show lost focus.
+PlaceAgain ==
+    /\ Pipeline
+    /\ popup.phase = "hidden" /\ popup.backed /\ context.focus /\ popup.measured
+    /\ popup' = [popup EXCEPT !.phase = "placed"]
     /\ UNCHANGED <<context, paste, jobs, input, violations>>
 
 \* ShownPurchase::present checks the foreground again after the native show. Without it the
@@ -333,7 +347,8 @@ RecheckFront ==
 GrantDigits ==
     /\ Pipeline
     /\ popup.phase = "inFront"
-    /\ popup' = [popup EXCEPT !.phase = "presented", !.digits = popup.id]
+    /\ \E clipped \in BOOLEAN :
+        popup' = [popup EXCEPT !.phase = "presented", !.digits = popup.id, !.scroll = clipped]
     /\ UNCHANGED <<context, paste, jobs, input, violations>>
 
 SkipShow ==
@@ -354,7 +369,7 @@ ShowPopup ==
 ConfirmPopup ==
     /\ Pipeline
     /\ popup.phase = "presented"
-    /\ \E writable \in (IF ChartSlice \/ ~popup.auto \/ popup.marked THEN {TRUE} ELSE BOOLEAN) :
+    /\ \E writable \in (IF ~popup.auto \/ popup.marked THEN {TRUE} ELSE BOOLEAN) :
         LET confirm == popup.backed /\ FreshPopup /\ ~popup.marked IN
         /\ popup' = [popup EXCEPT !.phase = "visible",
                       !.backed = @ /\ writable,
@@ -368,7 +383,7 @@ ConfirmPopup ==
 BeginHide ==
     /\ Pipeline
     /\ popup.phase = "visible" /\ (~context.focus \/ ~popup.backed)
-    /\ popup' = [popup EXCEPT !.phase = "hiding", !.digits = 0]
+    /\ popup' = [popup EXCEPT !.phase = "hiding", !.digits = 0, !.scroll = FALSE]
     /\ UNCHANGED <<context, paste, jobs, input, violations>>
 
 FinishHide ==
@@ -447,7 +462,7 @@ Next ==
     \/ LoseFocus
     \/ NoticeFocusLoss
     \/ GainFocus
-    \/ PlacePopup
+    \/ PlacePopup \/ PlaceAgain
     \/ SkipShow
     \/ ShowPopup
     \/ RecheckFront
@@ -698,4 +713,26 @@ EditRequiresVisibleReceipt ==
         /\ context.focus /\ input.focus = context.focusEpoch
         /\ popup'.acquired # popup.acquired]_vars
 QueueProgress == WF_vars(ServiceQueue) => (Len(jobs) > 0 ~> jobs = <<>>)
+
+PopupCustody ==
+    /\ (popup.native \/ popup.phase = "placed") => popup.measured
+    /\ popup.scroll => popup.native /\ popup.digits = popup.id /\ popup.id # 0
+    /\ FailedReceipt => popup.auto /\ ~popup.backed /\ ~popup.acquired
+
+ReentryKeepsReceipt ==
+    [][(popup.id # 0 /\ popup'.id = popup.id) =>
+        /\ (popup.measured => popup'.measured)
+        /\ (popup.marked => popup'.marked)
+        /\ ((popup.marked /\ popup.phase = "presented") =>
+             /\ popup'.acquired = popup.acquired /\ popup'.checked = popup.checked)]_vars
+
+\* A panel call must return, including removal of an already-published
+\* surface after an automatic edit fails. No guarantee of a future show.
+PresentationStep ==
+    SkipShow \/ ShowPopup \/ RecheckFront \/ GrantDigits \/ ConfirmPopup
+    \/ (BeginHide /\ FailedReceipt) \/ FinishHide
+PresentationReturns ==
+    WF_vars(PresentationStep) =>
+        /\ (~ReadyForEvent ~> ReadyForEvent)
+        /\ (FailedReceipt ~> (popup = EmptyPopup))
 =============================================================================

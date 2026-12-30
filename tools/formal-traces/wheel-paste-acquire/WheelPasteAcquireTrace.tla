@@ -8,17 +8,24 @@ TraceInit ==
                  [] OTHER -> -1
     /\ (RustEvent.op = "ReserveOffer" => reservation.prior = RustEvent.arg[1])
 
-\* Successful worker delivery and manual popup placement are environment steps.
-\* No input is consumed here. Each phase advances or blocks.
+\* The coordinator supplies the outcome of native placement, focus and
+\* edit attempts. Rust observes the scene the hook would receive.
 Environment(e) ==
     IF jobs # <<>> THEN
         \/ WorkerAccept
         \/ WorkerSend
         \/ /\ HandleResult
-           /\ (offer = -2 => popup'.phase = "hidden" /\ ~popup'.auto)
-    ELSE CASE e.op = "ShowPopup" -> PlacePopup /\ popup'.phase = "placed"
+           /\ (offer = -2 =>
+                  /\ popup'.phase = "hidden"
+                  /\ popup'.auto = (IF e.op = "ShowPopup" THEN e.arg[1] ELSE FALSE))
+    ELSE CASE e.op = "ShowPopup" -> (PlacePopup \/ PlaceAgain) /\ popup'.phase = "placed"
+           [] e.op = "LoseBeforePublish" -> LoseFocus
+           [] e.op = "Recover" -> NoticeFocusLoss
            [] e.op = "GrantDigits" -> RecheckFront
-           [] e.op = "BeginHide" -> ConfirmPopup \/ RequestClose
+           [] e.op = "BeginHide" ->
+                 \/ ConfirmPopup /\ (popup'.marked <=> e.arg # "edit")
+                 \/ (e.arg = "focus" /\ popup.phase = "visible" /\ LoseFocus)
+                 \/ (e.arg = "close" /\ RequestClose)
            [] OTHER -> FALSE
 
 EntryKind(shape) == CASE shape = "sparse" -> "strings"
@@ -38,7 +45,9 @@ CursorView(c) ==
                    [] OTHER -> <<"1/3", "2/3", "3/3">>[c.index + 1]
     IN <<index, number, label>>
 
-DigitView(p) == <<p.digits, FALSE, FALSE>>
+SceneView(p) ==
+    LET published == p.phase \in {"presented", "visible"}
+    IN << <<p.digits, FALSE, FALSE>>, published, published, p.scroll, FALSE, FALSE >>
 
 Observe(e) ==
     /\ jobs = <<>>
@@ -51,11 +60,25 @@ Observe(e) ==
               /\ Moved = Step(FALSE, BasePosition, e.arg)
               /\ e.after = <<Bounds(BasePosition.entry, Adjacent(BasePosition, e.arg)),
                              CursorView(Moved.cursor), Submitted>>
+         [] e.op = "MeasureError" ->
+              /\ e.arg = popup.id /\ PlacePopup /\ popup' = EmptyPopup
+              /\ e.after = SceneView(popup')
          [] e.op = "ShowPopup" ->
-              /\ ShowPopup /\ popup'.native = e.arg /\ e.after = DigitView(popup')
+              /\ ShowPopup /\ popup.auto = e.arg[1] /\ popup'.native = e.arg[2]
+              /\ e.after = SceneView(popup')
+         [] e.op = "LoseBeforePublish" ->
+              /\ e.arg = popup.id /\ ~context.focus /\ RecheckFront
+              /\ popup'.phase = "hidden" /\ e.after = SceneView(popup')
+         [] e.op = "Recover" ->
+              /\ e.arg = popup.id /\ GainFocus /\ e.after = SceneView(popup')
          [] e.op = "GrantDigits" ->
-              /\ GrantDigits /\ e.arg = popup.id /\ e.after = DigitView(popup')
-         [] e.op = "BeginHide" -> BeginHide /\ e.after = DigitView(popup')
+              /\ GrantDigits /\ e.arg = <<popup.id, popup'.scroll>>
+              /\ e.after = SceneView(popup')
+         [] e.op = "BeginHide" ->
+              /\ BeginHide /\ (FailedReceipt <=> e.arg = "edit")
+              /\ (~context.focus <=> e.arg = "focus") /\ e.after = SceneView(popup')
+         [] e.op = "FinishHide" ->
+              /\ e.arg = popup.id /\ FinishHide /\ e.after = SceneView(popup')
          [] e.op = "ReserveOffer" ->
               /\ reservation.prior = e.arg[1]
               /\ ReserveGem(e.arg[3], e.arg[2])

@@ -22,3 +22,11 @@
 - `HandleResult`를 제거하면 거부된 두 작업을 남기고 일곱 번째 상태부터 멈춘다. `Done` 자기 루프만으로 감지할 수 없었던 정지를 `QueueProgress`가 검출한다.
 
 전체 설정은 171,301개, 흐름 설정은 212개의 서로 다른 상태를 확인했다. 흐름 설정에는 자동 작업의 모드 변경과 보상 배정이 없다. 네이티브 키 송신과 직전 검사 사이의 시간, 무한한 신규 요청, 세대 번호 순환은 범위 밖이다.
+
+## 2차 대조에서 확인한 창 재표시
+
+[AcquireWindow::place](../../../crates/app/src/ui/acquire_popup.rs#L643)는 최초 실측을 마치면 표시 전에 `needs_initial_placement`를 내린다. 표시 실패와 전경 이탈 뒤 `PlaceAgain`은 같은 창에서 실측을 반복하지 않는다. [popup_shown](../../../crates/app/src/omni/paste.rs#L180)은 이미 확인한 구매를 다시 획득하지 않는다. [place_acquire](../../../crates/app/src/app/coordinator/panels.rs#L768)가 키를 게시한 뒤 편집에 실패하면 구매를 지운다. 같은 [sync_panels](../../../crates/app/src/app/coordinator/panels.rs#L551) 호출이 이어서 [키를 거두고 창을 닫는다](../../../crates/app/src/app/coordinator/overlays.rs#L686). 이때 훅은 잠시 게시된 키를 읽을 수 있지만 다음 편집을 실행할 수는 없다.
+
+[구매 장면](../../../crates/app/src/ui/acquire_popup.rs#L461)에서 측정 높이가 창보다 클 때만 휠을 넘긴다. [코어 입력](../../../crates/core/src/input/scene.rs#L316)은 커서 안쪽의 클릭과 스크롤을 구분한다. 모델은 겹치지 않은 단일 창이 게시된 동안의 입력만 표현한다. `PresentationReturns`는 패널 처리의 다음 단계가 계속 가능하면 진행한다고 가정한다. 닫힌 창의 재개방과 표시 성공은 요구하지 않는다.
+
+두 번째 검사에서 기본 설정은 190,208개, 흐름 설정은 284개 상태를 확인했다. 숨길 때 스크롤을 남기면 `PopupCustody`, 네이티브 표시 실패 때 실측 표시를 지우면 `ReentryKeepsReceipt`가 실패했다. 편집 오류 뒤 숨김만 차단하면 `PresentationReturns`가 정지를 검출했다.
