@@ -1,24 +1,27 @@
 use super::{Duration, FILE, Game, Instant, LogEvent, MapTracker, Names, TailState, parse_line};
 
-fn read<'a>(chunks: impl IntoIterator<Item = &'a [u8]>) -> Vec<LogEvent> {
+fn read<'a>(chunks: impl IntoIterator<Item = &'a [u8]>) -> impl Iterator<Item = LogEvent> {
     let mut tail = TailState::at_end(FILE, 0);
-    let mut events = Vec::new();
-    for bytes in chunks {
+    chunks.into_iter().flat_map(move |bytes| {
         let chunk = tail.on_bytes(bytes);
         assert_eq!(chunk.oversized, 0);
-        events.extend(chunk.lines.iter().filter_map(|line| parse_line(line)));
-    }
-    events
+        chunk.lines.into_iter().filter_map(|line| parse_line(&line))
+    })
 }
 
-pub(super) fn checked(bytes: &[u8]) -> Vec<LogEvent> {
-    let events = read([bytes]);
-    assert_eq!(read(bytes.chunks(1)), events);
+pub(super) fn checked(bytes: &[u8]) -> impl Iterator<Item = LogEvent> {
+    let events: Vec<_> = read([bytes]).collect();
+    assert_eq!(read(bytes.chunks(1)).collect::<Vec<_>>(), events);
     for cut in 1..bytes.len() {
         let (left, right) = bytes.split_at(cut);
-        assert_eq!(read([left, right]), events, "cut at byte {cut}");
+        assert_eq!(
+            read([left, right]).collect::<Vec<_>>(),
+            events,
+            "cut at byte {cut}"
+        );
     }
-    events
+    // Pull the next line only when its turn arrives, including after a UI click.
+    read(bytes.split_inclusive(|&byte| byte == b'\n'))
 }
 
 #[test]
@@ -59,6 +62,7 @@ fn reopens_after_finish(first: &LogEvent, next: &LogEvent) -> bool {
 
 fn augury_visits(log: &str) -> [(LogEvent, LogEvent); 3] {
     read([log.as_bytes()])
+        .collect::<Vec<_>>()
         .windows(2)
         .filter_map(|pair| match pair {
             [

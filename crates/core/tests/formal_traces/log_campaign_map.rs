@@ -198,7 +198,7 @@ fn maps(name: &'static str, lane: &str, inputs: &[Input]) -> Trace {
     let mut now = Instant::now();
     let recent = Some(Duration::ZERO);
     let bytes: String = inputs.iter().filter_map(Input::log_line).collect();
-    let mut events = stream::checked(bytes.as_bytes()).into_iter();
+    let mut events = stream::checked(bytes.as_bytes());
     let generated = |id: &str, level, seed| LogEvent::AreaGenerated {
         area: id.into(),
         level,
@@ -252,7 +252,7 @@ fn maps(name: &'static str, lane: &str, inputs: &[Input]) -> Trace {
                     let generation = if let Input::FinishId(id) = input {
                         *id
                     } else {
-                        tracker.active_run().unwrap()
+                        tracker.snapshot().current.unwrap().generation
                     };
                     let ok = tracker.finish_active_generation(generation, now, true, recent);
                     ("FinishMap", generation, ok)
