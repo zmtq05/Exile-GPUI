@@ -6,6 +6,9 @@
   "engines": {
     "node": ">=22"
   },
+  "allowScripts": {
+    "esbuild@0.28.2": false
+  },
   "scripts": {
     "tables": "tsx src/tables.ts",
     "assets": "tsx src/assets.ts",
