@@ -1,3 +1,5 @@
+mod map_log;
+
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -70,6 +72,8 @@ enum Command {
         variant: exile_core::replay::Variant,
         output: PathBuf,
     },
+    /// 지역 생성·진입·로그인 순서를 로컬에서 분석하고 원문을 제외한 JSON을 쓴다.
+    AnalyzeMapLog(map_log::AnalyzeMapLog),
     /// 로그의 허용된 이벤트만 익명화해 쓴다.
     AnonymizeLog {
         input: PathBuf,
@@ -204,6 +208,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             );
             Ok(())
         }
+        Command::AnalyzeMapLog(options) => options.run(cli.game),
         Command::AnonymizeLog {
             input,
             output,
