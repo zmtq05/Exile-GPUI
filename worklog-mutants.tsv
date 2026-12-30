@@ -363,3 +363,12 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 2026-12-30T00:02:23Z	crates/core/src/replay.rs	28	21	1	1	1	0	a328ef9a5bf0
 # EQUIVALENT L31 [1] 읽기 전용 지역 목록에서 같은 막의 첫 마을을 매번 다시 찾아도 마을 왕복 경로와 이벤트 순서는 같다.
 # total 28 → 28, UNVIABLE 6 → 6, TIMEOUT 0 → 0
+2026-12-30T00:08:37Z	crates/core/src/stash_ninja/config.rs	60	54	1	0	0	0	920e16c02ded
+# REAL_GAP L45 [1] 공통·탭별 가격 하한을 따로 저장한 뒤 다시 읽어도 공통 설정 해제 시 같은 칸의 탭별 하한과 화폐 단위가 살아 있어야 한다.
+# total 60 → 60, UNVIABLE 6 → 6, TIMEOUT 0 → 0
+2026-12-30T00:08:37Z	crates/core/src/stash_ninja/config/tests.rs	0	0	0	0	0	0	920e16c02ded
+# 단위 테스트 전용 파일로 생성된 변이가 없다.
+2026-12-30T00:08:37Z	crates/core/src/stash_ninja/mirror.rs	24	21	2	0	0	0	920e16c02ded
+# REAL_GAP L42 [1] 미러의 리그 목록은 마지막 조회로부터 정확히 24시간까지 유효하고 그 다음 초부터 만료된다.
+# REAL_GAP L81 [1] 미러에서 받은 시세는 그 리그의 캐시만 갱신해야 한다. 다른 리그의 캐시는 계속 갱신 대상이다.
+# total 24 → 24, UNVIABLE 3 → 3, TIMEOUT 0 → 0
