@@ -6,6 +6,8 @@
 (* One request per behaviour. scen picks which code path runs:             *)
 (*   "paste" : paste.rs perform()      (search / purchase paste)           *)
 (*   "copy"  : paste.rs perform_copy() (Ctrl+C to the game, poll, restore) *)
+(*   "chat"  : perform_chat() after publish, through queue cancellation    *)
+(*   "rune"  : long-lived left Ctrl, including release retry              *)
 (*   "text"  : delayed cut and queued paste / Enter                      *)
 (*   "field", "pob": public writes with independent sequence histories   *)
 (* Game scenarios see the successful public publish at the lock boundary; *)
@@ -22,7 +24,7 @@
 EXTENDS Naturals, FiniteSets, Sequences
 
 CONSTANTS
-    Scenarios,               \* subset of {"paste", "copy", "text", "field", "pob", "rune"} explored from Init
+    Scenarios,               \* subset of {"paste", "copy", "text", "field", "pob", "rune", "chat"} explored from Init
     ExtWrites,               \* budget of writes by other processes
     PobWrites,               \* budget of public PoB writes during a game request
     QueuedWrites,            \* budget of PasteWorker::write requests queued behind this one
@@ -31,6 +33,7 @@ CONSTANTS
     ForeignOwnerlessItems    \* TRUE: another process may write PoE item text with no owner window
 
 VARIABLES
+    chat,        \* chat_steps and perform_chat after publish
     scen,        \* one of Scenarios
     phase,       \* worker phase of the one request
     clip,        \* who wrote the current clipboard content
@@ -74,7 +77,7 @@ wVars    == <<wPhase, wSeq, wLeft, wFresh, wSnapFresh>>
 txVars   == <<snap, snapSeq, pubSeq, observed, gameArmed>>
 textVars == <<tiQueue, tiNotify, tiRev, tiFocus, tiWatching, tiJob, tiRevAtStart, tiResult, tiEditsLeft, tiBlurLeft, tiStale>>
 tiVars   == <<public, runeCtrl, textVars>>
-vars == <<scen, phase, fg, cancel, outcome, clipVars, sendVars, txVars, wVars, tiVars>>
+vars == <<chat, scen, phase, fg, cancel, outcome, clipVars, sendVars, txVars, wVars, tiVars>>
 
 Contents == {"orig", "ours", "ext", "pob", "game", "empty", "partial", "field", "write"}
 OurId == 1
@@ -87,7 +90,12 @@ Steps == <<[k |-> "Ctrl", up |-> FALSE], [k |-> "Key", up |-> FALSE],
 -----------------------------------------------------------------------------
 Public == scen \in {"field", "pob"}
 NoReport == [kind |-> "none", reason |-> "none", warning |-> FALSE, lockBusy |-> FALSE]
+ChatInit == [step |-> 1, enters |-> 0, stop |-> "none", waited |-> FALSE,
+             retries |-> 0, restore |-> "none", cancelled |-> {},
+             sameGame |-> TRUE, elevation |-> FALSE, late |-> "absent",
+             viewChanged |-> FALSE, lostFocus |-> FALSE]
 Init ==
+    /\ chat = ChatInit
     /\ scen \in Scenarios
     /\ phase = "idle"
     /\ clip = "orig" /\ clipKind = "owned" /\ clipId = 0 /\ seq \in (IF Public THEN {0, 1} ELSE {1})
@@ -701,7 +709,199 @@ Done ==
     /\ ((phase = "done" /\ ~GameLive) \/ (scen = "text" /\ tiJob \in {"applied", "dropped"}))
     /\ UNCHANGED vars
 
-Next ==
+-----------------------------------------------------------------------------
+(* perform_chat after a successful private publish. A second chat, a search
+ * and (in the full config) a Write already wait behind this request. *)
+ChatGames == {"nextChat", "search"}
+ChatQueue == ChatGames \cup (IF QueuedWrites > 0 THEN {"write"} ELSE {})
+ChatKeys == <<"Enter", "Enter", "wait", "Ctrl", "A", "A", "V", "V", "Ctrl", "Enter", "Enter">>
+ChatDowns == {1, 4, 5, 7, 10}
+ChatBegin ==
+    /\ phase = "idle" /\ phase' = "sending"
+    /\ snapSeq' = seq /\ seq' = seq + 1 /\ pubSeq' = seq' /\ ourSeq' = seq'
+    /\ clip' = "ours" /\ clipId' = OurId /\ ourWrite' = OurId
+    /\ UNCHANGED <<fg, cancel, outcome, chat, sendVars, snap, observed, gameArmed,
+                   clipKind, extLeft, pobLeft, extFresh, clobbered>>
+
+ChatExternal ==
+    /\ phase \notin {"idle", "done"} /\ extLeft > 0
+    /\ extLeft' = extLeft - 1 /\ clip' = "ext" /\ clipId' = 0
+    /\ clipKind' = "owned" /\ seq' = seq + 1 /\ extFresh' = TRUE
+    /\ UNCHANGED <<phase, fg, cancel, outcome, chat, sendVars, txVars,
+                   ourWrite, ourSeq, pobLeft, clobbered>>
+
+\* View changes cancel queued searches but leave chat and writes alone.
+ChatViewChanged ==
+    /\ phase \notin {"idle", "done"} /\ ~chat.viewChanged
+    /\ chat' = [chat EXCEPT !.viewChanged = TRUE, !.cancelled = @ \cup {"search"}]
+    /\ UNCHANGED <<phase, fg, cancel, outcome, sendVars, clipVars, txVars>>
+
+ChatFocusBack ==
+    /\ phase \notin {"idle", "done"} /\ ~fg
+    /\ fg' = TRUE
+    /\ UNCHANGED <<phase, chat, cancel, outcome, sendVars, clipVars, txVars>>
+
+ChatFocusLost ==
+    /\ phase \notin {"idle", "done"} /\ fg /\ ~chat.lostFocus
+    /\ fg' = FALSE /\ cancel' = TRUE /\ chat' = [chat EXCEPT !.lostFocus = TRUE,
+                                       !.cancelled = ChatGames,
+                                       !.late = IF @ = "active" THEN "cancelled" ELSE @]
+    /\ UNCHANGED <<phase, outcome, sendVars, clipVars, txVars>>
+
+\* The wait can be cancelled. Only downs check the current sequence and
+\* modifiers. One Key is held at a time besides Ctrl (Enter, A or V).
+ChatStep ==
+    /\ phase = "sending" /\ chat.step <= Len(ChatKeys)
+    /\ LET i == chat.step
+           down == i \in ChatDowns
+           key == IF ChatKeys[i] = "Ctrl" THEN "Ctrl" ELSE "Key"
+           choices == IF cancel \/ (down /\ ~StillOk) THEN {"cancel"}
+                      ELSE IF i = 3 THEN {"ok"}
+                      ELSE {"ok", "stopped", "blocked"} \cup (IF down THEN {"cancel"} ELSE {})
+       IN \E result \in choices:
+            /\ cancel' = (cancel \/ result = "cancel")
+            /\ IF result = "ok"
+               THEN /\ chat' = [chat EXCEPT !.step = i + 1, !.enters = @ +
+                             (IF down /\ ChatKeys[i] = "Enter" THEN 1 ELSE 0)]
+                    /\ keyDowns' = keyDowns + (IF down /\ ChatKeys[i] = "V" THEN 1 ELSE 0)
+                    /\ held' = IF i = 3 THEN held ELSE IF down THEN held \cup {key} ELSE held \ {key}
+                    /\ phase' = IF i = Len(ChatKeys) THEN "chatSettle" ELSE "sending"
+                    /\ sendRun' = IF i = Len(ChatKeys) THEN "Done" ELSE sendRun
+               ELSE /\ chat' = [chat EXCEPT !.stop = result] /\ phase' = "releasing"
+                    /\ UNCHANGED <<held, keyDowns, sendRun>>
+    /\ ctrlCount' = IF "Ctrl" \in held' THEN 1 ELSE 0
+    /\ UNCHANGED <<pc, sendFail, finalRelease, fg, outcome, clipVars, txVars>>
+
+\* A failed final Enter-up recovers to Done when release_held succeeds.
+\* Cancellation before that same up is Stopped, even after cleanup.
+ChatRelease ==
+    /\ phase = "releasing"
+    /\ \/ /\ held' = {}
+          /\ sendRun' \in IF chat.step = 11 /\ chat.stop # "cancel" THEN {"Done"}
+                          ELSE IF chat.stop = "blocked" THEN {"Blocked"}
+                          ELSE IF held = {} THEN {"Stopped"} ELSE {"Stopped", "Blocked"}
+       \/ /\ PermanentReleaseFailure /\ held # {} /\ UNCHANGED held
+          /\ sendRun' = IF chat.stop = "blocked" THEN "Blocked" ELSE "Stopped"
+    /\ ctrlCount' = 0
+    /\ phase' = IF keyDowns = 1 THEN "chatSettle" ELSE "restoring"
+    /\ UNCHANGED <<chat, pc, sendFail, finalRelease, fg, cancel, keyDowns, outcome, clipVars, txVars>>
+
+AfterChat == IF chat.enters = 1 THEN "chatAbort" ELSE "chatReport"
+ChatSettle ==
+    /\ phase = "chatSettle" /\ phase' = AfterChat
+    /\ chat' = [chat EXCEPT !.waited = TRUE]
+    /\ UNCHANGED <<fg, cancel, outcome, sendVars, clipVars, txVars>>
+
+\* retry_restore retries Open three times. A later foreign write may
+\* invalidate the guard on any attempt. Partial publication is terminal.
+ChatRestore ==
+    /\ phase = "restoring"
+    /\ \E result \in IF PasteRestoreGuard THEN {"busy", "restored", "partial"} ELSE {"busy", "skip"}:
+        /\ LET retry == result = "busy" /\ chat.retries < 3
+           IN /\ chat' = IF retry THEN [chat EXCEPT !.retries = @ + 1]
+                         ELSE [chat EXCEPT !.restore = result]
+              /\ phase' = IF retry THEN "restoring" ELSE AfterChat
+        /\ IF result \in {"restored", "partial"}
+           THEN /\ clip' = IF result = "restored" THEN snap ELSE "partial"
+                /\ clipKind' = IF result = "restored" THEN "restorer" ELSE "owned"
+                /\ clipId' = 0 /\ seq' = seq + 1 /\ OurWriteGhost
+                /\ UNCHANGED <<ourWrite, ourSeq, extLeft, pobLeft>>
+           ELSE UNCHANGED clipVars
+    /\ UNCHANGED <<fg, cancel, outcome, sendVars, txVars>>
+
+\* State::cancel scans only the jobs already in the deque. A later
+\* submission under the same lock gets its own cancellation token.
+ChatAbort ==
+    /\ phase = "chatAbort" /\ phase' = "chatReport" /\ cancel' = TRUE
+    /\ chat' = [chat EXCEPT !.cancelled = ChatQueue \ {"write"}]
+    /\ UNCHANGED <<fg, sendVars, outcome, clipVars, txVars>>
+
+ChatReenter ==
+    /\ phase = "chatReport" /\ chat.enters = 1 /\ fg /\ chat.late = "absent"
+    /\ chat' = [chat EXCEPT !.late = "active"]
+    /\ UNCHANGED <<phase, cancel, fg, sendVars, outcome, clipVars, txVars>>
+
+ChatReport ==
+    /\ phase = "chatReport"
+    /\ \E same \in BOOLEAN:
+       LET stranded == chat.enters = 1
+           blocked == sendRun = "Blocked"
+           lost == chat.restore \in {"busy", "partial"}
+           kind == CASE chat.enters = 2 -> "Sent"
+                     [] stranded -> "Stranded"
+                     [] blocked -> IF same THEN "InputBlocked" ELSE "Cancelled"
+                     [] cancel -> "Cancelled"
+                     [] OTHER -> "ChatFailed"
+       IN /\ Report(kind, IF lost THEN "restore" ELSE "chat",
+                    lost \/ (kind = "Sent" /\ sendRun # "Done"), chat.restore = "busy")
+          /\ chat' = [chat EXCEPT !.sameGame = same,
+                !.elevation = blocked /\ same /\ kind \in {"Stranded", "InputBlocked"}]
+          /\ UNCHANGED cancel
+    /\ UNCHANGED <<fg, sendVars, clipVars, txVars>>
+
+ChatNext ==
+    /\ UNCHANGED <<scen, wVars, tiVars>>
+    /\ \/ ChatBegin \/ ChatExternal \/ ChatFocusLost \/ ChatFocusBack \/ ChatViewChanged \/ ChatStep
+       \/ ChatRelease \/ ChatSettle \/ ChatRestore \/ ChatAbort \/ ChatReenter \/ ChatReport \/ Done
+
+ChatProgressSafe ==
+    scen = "chat" =>
+        /\ chat.step \in 1..12 /\ chat.retries \in 0..3
+        /\ chat.enters = (IF chat.step = 1 THEN 0 ELSE IF chat.step <= 10 THEN 1 ELSE 2)
+        /\ keyDowns = (IF chat.step > 7 THEN 1 ELSE 0)
+        /\ (phase \in {"sending", "releasing"} =>
+               /\ ("Key" \in held) = (chat.step \in {2, 6, 8, 11})
+               /\ ("Ctrl" \in held) = (chat.step \in 5..9))
+        /\ (phase = "restoring" => keyDowns = 0)
+        /\ (chat.late # "absent" => chat.enters = 1)
+        /\ (chat.late = "active" => fg)
+        /\ (chat.late = "cancelled" => chat.lostFocus)
+        /\ (~fg => chat.lostFocus)
+        /\ (chat.lostFocus => cancel /\ chat.cancelled = ChatGames)
+        /\ (chat.viewChanged => "search" \in chat.cancelled)
+        /\ (phase \in {"chatAbort", "chatReport", "done"} =>
+              /\ held = {} /\ chat.waited = (keyDowns = 1)
+              /\ (chat.restore # "none") = (keyDowns = 0)
+              /\ (chat.restore = "busy" => chat.retries = 3)
+              /\ (chat.step = 11 /\ chat.stop # "cancel" => sendRun = "Done"))
+        /\ (phase = "done" =>
+              /\ (outcome.kind = "Stranded") = (chat.enters = 1)
+              /\ (outcome.kind = "Sent") = (chat.enters = 2)
+              /\ chat.cancelled = (IF chat.enters = 1 \/ chat.lostFocus THEN ChatGames
+                                   ELSE IF chat.viewChanged THEN {"search"} ELSE {})
+              /\ (chat.enters = 1 => cancel)
+              /\ chat.elevation = (sendRun = "Blocked" /\ chat.sameGame /\ chat.enters < 2)
+              /\ (chat.enters = 0 /\ sendRun = "Blocked" =>
+                    outcome.kind = (IF chat.sameGame THEN "InputBlocked" ELSE "Cancelled"))
+              /\ (chat.enters = 0 /\ sendRun # "Blocked" =>
+                    outcome.kind = (IF cancel THEN "Cancelled" ELSE "ChatFailed"))
+              /\ outcome.warning = (chat.restore \in {"partial", "busy"} \/
+                                    (chat.enters = 2 /\ sendRun # "Done")))
+
+ChatRestoreOrder ==
+    [][scen = "chat" =>
+        /\ (phase = "restoring" /\ seq' # seq /\ clip' # "ext" => PasteRestoreGuard /\ keyDowns = 0)
+        /\ (chat'.retries # chat.retries =>
+             phase = "restoring" /\ phase' = "restoring" /\ UNCHANGED clipVars)
+        /\ (chat'.waited # chat.waited => phase = "chatSettle" /\ keyDowns = 1)
+        /\ (phase = "chatAbort" /\ phase' = "chatReport" =>
+                cancel' /\ chat'.cancelled = ChatGames)
+        /\ (phase = "sending" /\ chat'.step > chat.step =>
+                ~cancel /\ (chat.step \in ChatDowns => StillOk))
+        /\ (phase = "chatReport" => chat'.step = chat.step)]_vars
+
+ChatCancellation ==
+    [][scen = "chat" =>
+        /\ (chat.viewChanged # chat'.viewChanged =>
+               /\ UNCHANGED <<phase, fg, cancel, held, chat.step, chat.late>>
+               /\ chat'.cancelled = chat.cancelled \cup {"search"})
+        /\ (~fg /\ fg' => cancel' /\ UNCHANGED <<chat.cancelled, chat.late>>)
+        /\ (chat.late = "absent" /\ chat'.late # "absent" =>
+              fg /\ chat'.late = "active" /\ cancel')
+        /\ (chat.late = "active" /\ ~fg' => chat'.late = "cancelled")
+        /\ (chat.late = "cancelled" => chat'.late = "cancelled") ]_vars
+
+OtherNext ==
     \/ ExtWrite \/ PobWrite \/ GameWrite \/ LoseForeground \/ RequestCancel
     \/ Save \/ Publish \/ ClassifyPublish \/ FinishWrite \/ CopyGate
     \/ ReserveCtrl \/ SendStep \/ SendDone \/ Release
@@ -712,14 +912,23 @@ Next ==
     \/ PublicStart \/ PublicCheck \/ PublicPublish \/ PublicError \/ PublicConfirm \/ PublicInterfere
     \/ RuneReserve \/ RunePress \/ RuneRelease \/ Done
 
+Next == IF scen = "chat" THEN ChatNext ELSE UNCHANGED chat /\ OtherNext
+
+ChatReturns ==
+    WF_vars(scen = "chat" /\ Next) =>
+        /\ ((scen = "chat" /\ phase \in {"sending", "releasing"})
+              ~> (phase \in {"restoring", "chatSettle"}))
+        /\ ((scen = "chat" /\ phase \in {"restoring", "chatSettle", "chatAbort", "chatReport"}) ~> (phase = "done"))
+
 Spec == Init /\ [][Next]_vars
 
 -----------------------------------------------------------------------------
 TypeOK ==
-    /\ scen \in {"paste", "copy", "text", "field", "pob", "rune"}
-    /\ phase \in {"idle", "saved", "closing", "publishError", "pressing", "sending",
+    /\ scen \in {"paste", "copy", "text", "field", "pob", "rune", "chat"}
+    /\ (phase \in {"idle", "saved", "closing", "publishError", "pressing", "sending",
                   "releasing", "polling", "reading", "restoring", "reclosing", "done",
                   "holding", "held", "retry", "checking", "writing", "confirming"}
+       \/ (scen = "chat" /\ phase \in {"chatSettle", "chatAbort", "chatReport"}))
     /\ tiJob \in {"none", "cut", "paste", "deferred", "applied", "dropped"}
     /\ tiQueue \in Seq({"read", "submit", "newline"})
     /\ tiNotify.composing \in BOOLEAN
@@ -823,7 +1032,7 @@ SubmitBeforeRead ==
 \* With finitely many interfering writes, non-stuttering worker progress
 \* drains queued work. Holding rune Ctrl does not require a user release.
 Settled == (phase = "done" /\ ~GameLive) \/ (scen = "text" /\ tiJob \in {"applied", "dropped"})
-PendingWork == Game \/ Public \/ (scen = "text" /\ tiJob # "none")
+PendingWork == Game \/ scen = "chat" \/ Public \/ (scen = "text" /\ tiJob # "none")
                \/ (scen = "rune" /\ phase = "retry")
 WorkerProgress == WF_vars(Next) => (PendingWork ~> Settled)
 
