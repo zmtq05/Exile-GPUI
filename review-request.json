@@ -1,9 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "76a2c446d6a5843c6d7758873ca0a75b",
-  "pr_number": 445,
-  "head_sha": "eafa568306ae4b6ef1c83f66c7a0b0ef9380f15a",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `eafa568`\n\n이전 지적의 남은 아이콘 문제가 해결됐습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
-  "comments": []
+  "request_id": "bd51857d5dd760ed7aafd4d493e3adce",
+  "pr_number": 446,
+  "head_sha": "72b8643eacd8ab4c8070a6498eeb8210a5e27e4e",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `72b8643`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 1건입니다. 현재 Ubuntu 트레이스 재생 단계가 실패했습니다.",
+  "comments": [
+    {
+      "path": "crates/core/src/chat_macros.rs",
+      "line": 187,
+      "side": "RIGHT",
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  기존 채팅 그룹을 삭제할 때 다른 그룹의 데이터가 사라질 수 있습니다**\n\n같은 이름을 가진 단축키 없는 두 기존 그룹에서 명령 앞뒤의 탭 유무만 다르면, 새로 불러올 때 공백을 제거하면서 두 그룹이 동일하게 인식됩니다. 첫 번째 그룹을 삭제하고 저장하면 삭제한 그룹의 원본과 주석이 남고 실제로 보존해야 할 그룹의 추가 설정 필드와 주석이 사라질 수 있습니다."
+    }
+  ]
 }
