@@ -16,7 +16,7 @@ bash tools/formal-traces/run.sh --negative log-campaign-map
 
 | 모델별 감사 | 경로 | 보강한 경계 | 활성 속성이 확인하는 동작 | TLC 상태 수 | Rust 시나리오 / 사건 |
 | --- | ---: | --- | --- | ---: | ---: |
-| [log-campaign-map](log-campaign-map/AUDIT.md) | 19 | 로그 세대, 전경 시간, 시드 64개 보관 | 읽은 청크와 마감 입력 처리 | 9,218 | [20 / 310](log-campaign-map/README.md) |
+| [log-campaign-map](log-campaign-map/AUDIT.md) | 19 | 로그 세대, 전경 시간, 시드 64개 보관 | 읽은 청크와 마감 입력 처리 | 9,218 | [32 / 396](log-campaign-map/README.md) |
 | [wheel-paste-acquire](wheel-paste-acquire/AUDIT.md) | 24 | 모드 취소, 휠 순환과 보상 소유권 | 취소한 작업을 포함한 대기열 비우기 | 171,301 + 212 | [46 / 109](wheel-paste-acquire/README.md) |
 | [slot-persistence](slot-persistence/AUDIT.md) | 11 | 읽기 전용 원본 보존, 삭제 응답과 CSV 복구 | 저장 작업자 합류와 남은 응답 소비 | 49,222 + 385 | [23 / 60](slot-persistence/README.md) |
 | [startup-datapack](startup-datapack/AUDIT.md) | 13 | 백업 복원, 커밋 뒤 닫기와 PID 재사용 | 설치 시도 종료와 닫기 처리 | 16,114 | [15 / 37](startup-datapack/README.md) |
@@ -30,7 +30,7 @@ bash tools/formal-traces/run.sh --negative log-campaign-map
 
 Linux와 Java 21에서 기본 설정 11개와 흐름 설정 7개를 확인했다. 표의 상태 수는 각 설정에서 TLC가 구별한 상태다. 두 수가 있으면 기본 설정과 흐름 설정 순이며 두 집합은 겹칠 수 있다. 원래 활성화된 불변식·속성 400건을 유지하고 총 538건을 검사했다. 같은 규칙을 두 설정에서 쓰면 두 건으로 센다.
 
-`exile-core`에 해당하는 8개 모델에서 시나리오 181개, 사건 793개와 관측 필드 2,746개를 재생했다. 고의로 결과를 바꾼 8개 트레이스는 각각 지정한 사건에서 거부됐다. 슬롯 보관 실패 한 건은 Linux에서만 실행한다. 앱과 플랫폼의 등록 경로는 소스를 읽고 원본 모델과 대조했다. 실제 Windows 창, 훅, 클립보드와 화면 캡처는 실행하지 않았다.
+`exile-core`에 해당하는 8개 모델에서 시나리오 193개, 사건 879개와 관측 필드 3,161개를 재생했다. 고의로 결과를 바꾼 8개 트레이스는 각각 지정한 사건에서 거부됐다. 슬롯 보관 실패 한 건은 Linux에서만 실행한다. 앱과 플랫폼의 등록 경로는 소스를 읽고 원본 모델과 대조했다. 실제 Windows 창, 훅, 클립보드와 화면 캡처는 실행하지 않았다.
 
 `Win32HookCapture` 재생은 `Parts`를 코어가 관측하는 `wheel`, `retry`, `hold`로 한정했다. 원본 기본 설정에서는 10개 부분을 모두 탐색한다. `SlotPersistence` 재생에서는 세대 수 상한을 불변식으로 검사하므로 상한을 넘은 입력은 실패한다.
 

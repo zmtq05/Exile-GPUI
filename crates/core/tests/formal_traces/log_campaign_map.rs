@@ -10,11 +10,14 @@ use exile_core::{
         LogEvent, parse_line,
         tail::{FileIdentity, MAX_PARTIAL, TailState, scan_startup},
     },
-    map_tracker::MapTracker,
+    map_tracker::{AreaKind, MapTracker, classify_area},
     timer::{CampaignTimer, Split},
 };
 
 use super::{Trace, export};
+
+#[path = "log_campaign_map/stream.rs"]
+mod stream;
 
 const FILE: FileIdentity = FileIdentity {
     volume: 1,
@@ -139,21 +142,53 @@ fn campaign(name: &'static str, tick_at: usize) -> Trace {
 
 enum Input {
     Area(&'static str, &'static str, u64),
-    Name(u8),
+    Unseeded(&'static str),
+    Town,
+    Name(u8, &'static str),
     Login,
     Death,
     Finish,
     FinishId(u64),
     EndTracking,
-    Unseeded,
     Sample(bool),
     Pause,
     Drain,
 }
 
+impl Input {
+    fn log_line(&self) -> Option<String> {
+        let (kind, body) = match self {
+            Self::Area(_, id, seed) => (
+                "DEBUG",
+                format!("Generating level 80 area \"{id}\" with seed {seed}"),
+            ),
+            Self::Unseeded(suffix) => (
+                "DEBUG",
+                format!("Generating level 80 area \"MapA\"{suffix}"),
+            ),
+            Self::Town => (
+                "DEBUG",
+                "Generating level 65 area \"G_Endgame_Town\" with seed 1".into(),
+            ),
+            Self::Name(_, text) => ("INFO", format!(": {text}에 진입했습니다.")),
+            Self::Login => ("INFO", "Connected to test.login.invalid in 5ms.".into()),
+            Self::Death => ("INFO", ": 가짜 님이 사망했습니다.".into()),
+            Self::Finish
+            | Self::FinishId(_)
+            | Self::EndTracking
+            | Self::Sample(_)
+            | Self::Pause
+            | Self::Drain => return None,
+        };
+        Some(format!(
+            "2026/01/01 00:00:00 1 00000000 [{kind} Client 1] {body}\r\n"
+        ))
+    }
+}
+
 fn maps(name: &'static str, lane: &str, inputs: &[Input]) -> Trace {
     let mut trace = choose(name, lane);
-    let game = if lane == "respawn" {
+    let game = if matches!(lane, "respawn" | "names") {
         Game::Poe2
     } else {
         Game::Poe1
@@ -162,14 +197,33 @@ fn maps(name: &'static str, lane: &str, inputs: &[Input]) -> Trace {
     let names = Names::default();
     let mut now = Instant::now();
     let recent = Some(Duration::ZERO);
+    let bytes: String = inputs.iter().filter_map(Input::log_line).collect();
+    let mut events = stream::checked(bytes.as_bytes()).into_iter();
+    let generated = |id: &str, level, seed| LogEvent::AreaGenerated {
+        area: id.into(),
+        level,
+        seed,
+    };
     for input in inputs {
-        let (op, arg, line) = match input {
-            Input::Area(key, id, seed) => (
-                "Generate",
-                *key,
-                format!("Generating level 80 area \"{id}\" with seed {seed}"),
+        let (op, arg, expected) = match input {
+            Input::Area(key, id, seed) => ("Generate", *key, generated(id, 80, Some(*seed))),
+            Input::Unseeded(_) => ("Generate", "U", generated("MapA", 80, None)),
+            Input::Town => ("LeaveMap", "", generated("G_Endgame_Town", 65, Some(1))),
+            Input::Login => ("ConnectLogin", "", LogEvent::LoginServerConnected),
+            Input::Death => (
+                "DieInMap",
+                "",
+                LogEvent::PlayerDeath {
+                    character: "가짜".into(),
+                },
             ),
-            Input::Unseeded => ("Generate", "U", "Generating level 80 area \"MapA\"".into()),
+            Input::Name(_, text) => (
+                "EnterName",
+                "",
+                LogEvent::AreaEntered {
+                    name: (*text).into(),
+                },
+            ),
             Input::Sample(foreground) => {
                 now += Duration::from_secs(1);
                 let changed = tracker.sample(now, *foreground, recent);
@@ -191,35 +245,20 @@ fn maps(name: &'static str, lane: &str, inputs: &[Input]) -> Trace {
                 );
                 continue;
             }
-            Input::Name(origin) => (
-                "EnterName",
-                if *origin == 1 { "first" } else { "second" },
-                format!(": 방{origin}에 진입했습니다."),
-            ),
-            Input::Login => ("ConnectLogin", "", "Connected to test.login.invalid".into()),
-            Input::Death => ("DieInMap", "", ": 가짜 님이 사망했습니다.".into()),
-            Input::EndTracking => {
-                let ok = tracker.finish_active(now, true, recent);
-                trace.step(
-                    "EndTracking",
-                    "",
-                    (
-                        ok,
-                        tracker.has_active(),
-                        tracker.session_stats().completed_runs,
-                    ),
-                );
-                continue;
-            }
-            Input::Finish | Input::FinishId(_) => {
-                let generation = if let Input::FinishId(id) = input {
-                    *id
+            Input::Finish | Input::FinishId(_) | Input::EndTracking => {
+                let (op, generation, ok) = if matches!(input, Input::EndTracking) {
+                    ("EndTracking", 0, tracker.finish_active(now, true, recent))
                 } else {
-                    tracker.active_run().unwrap()
+                    let generation = if let Input::FinishId(id) = input {
+                        *id
+                    } else {
+                        tracker.active_run().unwrap()
+                    };
+                    let ok = tracker.finish_active_generation(generation, now, true, recent);
+                    ("FinishMap", generation, ok)
                 };
-                let ok = tracker.finish_active_generation(generation, now, true, recent);
                 trace.step(
-                    "FinishMap",
+                    op,
                     generation,
                     (
                         ok,
@@ -235,46 +274,48 @@ fn maps(name: &'static str, lane: &str, inputs: &[Input]) -> Trace {
                 continue;
             }
         };
-        let event = parse_line(&format!("[synthetic] {line}")).unwrap();
-        if matches!(input, Input::Unseeded) {
-            assert!(matches!(event, LogEvent::AreaGenerated { seed: None, .. }));
-        }
-        if let Input::Area(_, id, seed) = input {
+        let event = events.next().expect("missing parsed line");
+        assert_eq!(event, expected);
+        if matches!(input, Input::Town)
+            && let LogEvent::AreaGenerated { area, .. } = &event
+        {
             assert_eq!(
-                event,
-                LogEvent::AreaGenerated {
-                    area: (*id).into(),
-                    level: 80,
-                    seed: Some(*seed)
-                }
+                classify_area(game, area, &names, tracker.is_ticking()),
+                AreaKind::Town
             );
         }
-        tracker.on_log(&event, &names, now, true, recent, || "synthetic".into());
+        let changed = tracker.on_log(&event, &names, now, true, recent, || "synthetic".into());
         let snapshot = tracker.snapshot();
-        let current = snapshot.current.unwrap();
+        let current = snapshot.current.as_ref();
         if matches!(input, Input::Death) {
-            assert_eq!(current.deaths, 1);
+            assert_eq!(current.unwrap().deaths, 1);
         }
-        let origin = match current.name.as_str() {
-            "방1" => 1,
-            "방2" => 2,
+        let label = current.map_or(0, |m| match m.name.as_str() {
+            "절벽" => 1,
+            "점술" => 2,
+            "해변" => 3,
             _ => {
-                assert_eq!(current.name, current.area_id);
+                assert_eq!(m.name, m.area_id);
                 0
             }
-        };
-        trace.step(
-            op,
-            arg,
-            (
-                current.generation,
-                current.area_id,
-                current.active,
-                origin,
-                snapshot.stats.completed_runs,
-            ),
+        });
+        let view = (
+            current.map_or(0, |m| m.generation),
+            current.map_or("", |m| m.area_id.as_str()),
+            current.is_some_and(|m| m.active),
+            label,
+            snapshot.stats.completed_runs,
         );
+        if let Input::Name(origin, _) = input {
+            trace.step(op, origin, (changed, view));
+        } else if matches!(input, Input::Area(..) | Input::Unseeded(_)) {
+            let seeded = matches!(event, LogEvent::AreaGenerated { seed: Some(_), .. });
+            trace.step(op, arg, (seeded, view));
+        } else {
+            trace.step(op, arg, view);
+        }
     }
+    assert_eq!(events.next(), None);
     trace
 }
 
@@ -337,7 +378,12 @@ fn log_campaign_map() {
     use Input::*;
     const A: Input = Area("A", "MapA", 1);
     const B: Input = Area("B", "MapB", 2);
+    const C: Input = Area("C", "MapC", 3);
     const RESEEDED: Input = Area("A2", "MapA", 3);
+    const U: Input = Unseeded("");
+    const NA: Input = Name(1, "절벽");
+    const NB: Input = Name(2, "점술");
+    const NC: Input = Name(3, "해변");
     export(
         "log-campaign-map",
         [
@@ -353,7 +399,7 @@ fn log_campaign_map() {
                 "map_focus",
                 "unseeded",
                 &[
-                    Unseeded,
+                    U,
                     Sample(false),
                     Sample(false),
                     Sample(true),
@@ -362,16 +408,32 @@ fn log_campaign_map() {
                     Sample(true),
                 ],
             ),
+            maps("seedless_reentry", "unseeded", &[U, Finish, U, Drain]),
+            maps("seedless_before_finish", "unseeded", &[U, U, Finish, Drain]),
             maps(
-                "seedless_reentry",
+                "malformed_seed_reentry",
                 "unseeded",
-                &[Unseeded, Finish, Unseeded, Drain],
+                &[U, Finish, Unseeded(" with seed 42x"), Drain],
             ),
-            maps("name_after_login", "names", &[A, Login, B, Name(1), Drain]),
+            maps("seeded_after_finish", "seeded", &[A, Finish, A, Drain]),
+            maps("name_before_login", "names", &[A, NA, Login, B, NB, Drain]),
+            maps("name_during_login", "names", &[A, Login, NA, B, NB, Drain]),
+            maps("name_after_login", "names", &[A, Login, B, NA, NB, Drain]),
+            maps("name_during_town", "names", &[A, Town, NA, B, NB, Drain]),
+            maps("name_after_town", "names", &[A, Town, B, NA, NB, Drain]),
             maps(
                 "name_after_third_map",
                 "names",
-                &[A, B, Name(1), Area("C", "MapC", 3), Name(2), Drain],
+                &[A, B, NA, C, NB, NC, Drain],
+            ),
+            maps("name_in_order", "names", &[A, NA, B, NB, C, NC, Drain]),
+            maps("name_first_late", "names", &[A, B, NA, NB, C, NC, Drain]),
+            maps("name_second_late", "names", &[A, NA, B, C, NB, NC, Drain]),
+            maps("name_all_last", "names", &[A, B, C, NA, NB, NC, Drain]),
+            maps(
+                "name_in_town_order",
+                "names",
+                &[A, NA, Town, Name(0, "지구라트 피난처"), B, NB, Drain],
             ),
             maps(
                 "stale_and_duplicate_finish",
@@ -385,8 +447,8 @@ fn log_campaign_map() {
             campaign("finished", 3),
             maps("cached", "seeded", &[A, Finish, B, A, B, Finish, Drain]),
             maps("login", "seeded", &[A, Login, A, Finish, Drain]),
-            maps("current_name", "names", &[A, Name(1), B, Name(2), Drain]),
-            maps("late_name", "names", &[A, B, Name(1), Drain]),
+            maps("current_name", "names", &[A, NA, B, NB, Drain]),
+            maps("late_name", "names", &[A, B, NA, NB, Drain]),
             maps("respawn", "respawn", &[A, Death, RESEEDED, Login, A, Drain]),
             maps(
                 "sanctum",
