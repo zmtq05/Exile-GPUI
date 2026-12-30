@@ -6,6 +6,7 @@ TraceInit ==
     /\ CASE RustEvent.op = "RebuildTracker" -> lab.run /\ lab.assets = "old pair"
           [] RustEvent.op = "StartTrial" -> r.phase = "start"
           [] RustEvent.op = "StartPrice" -> copy.price
+          [] RustEvent.op = "InspectBroken" -> b.phase = "start"
           [] OTHER -> copy.guide
 
 \* Tracker::start may replay a prior area and name. A reset call also
@@ -28,6 +29,11 @@ RouteView(s) ==
 ResetView(s) ==
     <<s.metadataRemoved, ~s.backup /\ s.digest # "unreadable",
       s.backup \/ s.resetError = "conflict", s.metadataRemoved>>
+
+Acts(set) == <<1 \in set, 2 \in set>>
+BatchDisk(s) == <<Acts(s.files), Acts(s.metadata), Acts(s.backups)>>
+Diagnostics(s) ==
+    <<BrokenActs(s) = {} /\ s.kind # "conflict", s.kind = "conflict", Acts(BrokenActs(s))>>
 
 Observe(e) ==
     CASE e.op = "RebuildTracker" ->
@@ -54,6 +60,16 @@ Observe(e) ==
       [] e.op = "KeepCopy" ->
             /\ KeepCopy(e.arg)
             /\ e.after = <<copy'.kept = "saved", copy'.stale, copy'.backup, copy'.metadataRemoved>>
+      [] e.op \in {"InspectBroken", "ReviewBroken", "RecheckBatch"} ->
+            /\ CASE e.op = "InspectBroken" -> InspectBroken(e.arg)
+                 [] e.op = "ReviewBroken" -> ReviewBroken(e.arg)
+                 [] OTHER -> RecheckBatch
+            /\ e.after = <<Diagnostics(b'), BatchDisk(b')>>
+      [] e.op = "ResetAct" ->
+            /\ ResetAct(e.arg[1], e.arg[2])
+            /\ e.after = <<e.arg[1] \in b'.backups, BatchDisk(b')>>
+      [] e.op = "DismissBroken" ->
+            /\ DismissBroken /\ e.after = BatchDisk(b')
       [] e.op = "ScanGuide" -> ScanGuide /\ e.arg = copy'.scan /\ e.after = copy'.resolution
       [] e.op = "ResetCopy" ->
             /\ CASE e.arg = "match" -> RemoveMetadata

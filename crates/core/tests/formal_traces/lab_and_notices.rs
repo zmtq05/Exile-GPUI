@@ -1,8 +1,12 @@
-use std::{collections::BTreeMap, fs};
+use std::{collections::BTreeMap, fs, path::Path};
 
 use exile_core::{
+    DiagnosticKind, Severity,
+    datapack::DataPack,
+    game::Game,
     guide::sources::{
-        SourceDirs, copy_act, keep_copy, reset_act_if_matches, resolve_all, stale_copies,
+        SourceDirs, copy_act, keep_copy, load_guide, reset_act, reset_act_if_matches, resolve_all,
+        stale_copies,
     },
     lab::{Compass, Tracker},
     stash_ninja::{GroupId, view::Requests},
@@ -258,6 +262,130 @@ fn reset(name: &'static str, change: Change) -> Trace {
     trace
 }
 
+#[derive(Clone, Copy)]
+enum Repair {
+    Review(u8),
+    Reset(u8),
+    Block(u8),
+    Recheck,
+    Dismiss,
+}
+
+fn repair(name: &'static str, kind: &str, steps: &[Repair]) -> Trace {
+    use Repair::*;
+    let dir = tempdir().unwrap();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let mut pack = DataPack::load(&fixtures.join("datapack-mini"), Game::Poe1).unwrap();
+    pack.dir = dir.path().join("pack");
+    let user = dir.path().join("user");
+    let metadata = dir.path().join("copies.json");
+    let guide = pack.dir.join("guide");
+    let acts = [1, 2];
+    let file = |act: u8| format!("act-{act}.toml");
+    fs::create_dir_all(&guide).unwrap();
+    for act in acts {
+        let path = file(act);
+        fs::copy(fixtures.join("guide/valid").join(&path), guide.join(path)).unwrap();
+        copy_act(act, &user, &pack.dir, &metadata, "3.29").unwrap();
+    }
+    let duplicate = |act: u8| {
+        let path = user.join(file(act));
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(
+            path,
+            text.replace(&format!("a{act}-001"), &format!("a{}-001", 3 - act)),
+        )
+        .unwrap();
+    };
+    let broken = "[meta]\nact = [\n";
+    match kind {
+        "both" => {
+            for act in acts {
+                fs::write(user.join(file(act)), broken).unwrap();
+            }
+        }
+        "latent" => {
+            fs::write(user.join(file(1)), broken).unwrap();
+            duplicate(2);
+        }
+        "conflict" => duplicate(1),
+        _ => unreachable!(),
+    }
+    let original = acts.map(|i| fs::read(user.join(file(i))).unwrap());
+    let dirs = SourceDirs {
+        guide_dir: None,
+        user_dir: &user,
+        pack_dir: &pack.dir,
+    };
+    let disk = || {
+        let copies: GuideCopies = serde_json::from_slice(&fs::read(&metadata).unwrap()).unwrap();
+        (
+            acts.map(|i| user.join(file(i)).is_file()),
+            acts.map(|i| copies.files.contains_key(&file(i))),
+            acts.map(|i| {
+                let backup = user.join("backup").join(format!("{}.trace", file(i)));
+                if backup.exists() {
+                    assert_eq!(fs::read(backup).unwrap(), original[usize::from(i - 1)]);
+                    true
+                } else {
+                    false
+                }
+            }),
+        )
+    };
+    let inspect = || {
+        let result = load_guide(&dirs, &pack);
+        let ok = result.is_ok();
+        let diagnostics = result.err().unwrap_or_default();
+        let conflict = diagnostics
+            .iter()
+            .any(|d| d.kind == DiagnosticKind::ConflictingCopies);
+        let targets = acts.map(|i| {
+            !conflict
+                && diagnostics.iter().any(|d| {
+                    d.severity == Severity::Error
+                        && d.kind != DiagnosticKind::ReadBlocked
+                        && d.file == user.join(file(i))
+                })
+        });
+        ((ok, conflict, targets), disk())
+    };
+    let mut trace = Trace::new(name);
+    trace.step("InspectBroken", kind, inspect());
+    for &step in steps {
+        match step {
+            Review(fixed) => {
+                if fixed != 0 {
+                    fs::copy(guide.join(file(fixed)), user.join(file(fixed))).unwrap();
+                }
+                trace.step("ReviewBroken", fixed, inspect());
+            }
+            Reset(act) | Block(act) => {
+                let blocked = matches!(step, Block(_));
+                let stamp = if blocked { "busy" } else { "trace" };
+                let previous = user.join("backup").join(format!("{}.busy", file(act)));
+                if blocked {
+                    fs::create_dir_all(user.join("backup")).unwrap();
+                    fs::write(&previous, "retained").unwrap();
+                }
+                let result = reset_act(act, &user, &metadata, stamp);
+                if blocked {
+                    assert!(result.is_err());
+                    assert_eq!(fs::read(previous).unwrap(), b"retained");
+                }
+                trace.step(
+                    "ResetAct",
+                    (act, blocked),
+                    (matches!(result, Ok(true)), disk()),
+                );
+            }
+            Recheck => trace.step("RecheckBatch", "", inspect()),
+            Dismiss => trace.step("DismissBroken", "", disk()),
+        }
+    }
+    trace
+}
+
 fn scan(name: &'static str, blocked: bool) -> Trace {
     let folder = tempdir().unwrap();
     let user = folder.path().join("user");
@@ -290,6 +418,7 @@ fn scan(name: &'static str, blocked: bool) -> Trace {
 
 #[test]
 fn lab_and_notices() {
+    use Repair::*;
     export(
         "lab-and-notices",
         [
@@ -309,6 +438,34 @@ fn lab_and_notices() {
             reset("missing", Change::Move),
             reset("conflict", Change::Conflict),
             reset("metadata_error", Change::ReadOnly),
+            repair(
+                "repair_both",
+                "both",
+                &[Review(0), Reset(1), Reset(2), Recheck],
+            ),
+            repair("repair_cancel", "both", &[Dismiss]),
+            repair(
+                "repair_partial_cancel",
+                "both",
+                &[Review(0), Reset(1), Block(2), Dismiss],
+            ),
+            repair(
+                "repair_partial_retry",
+                "both",
+                &[Review(0), Reset(1), Block(2), Review(0), Reset(2), Recheck],
+            ),
+            repair("repair_user_fixed", "both", &[Review(1), Reset(2), Recheck]),
+            repair(
+                "repair_fixed_during_retry",
+                "both",
+                &[Review(0), Reset(1), Block(2), Review(2)],
+            ),
+            repair(
+                "repair_latent",
+                "latent",
+                &[Review(0), Reset(1), Recheck, Review(0), Reset(2), Recheck],
+            ),
+            repair("repair_refused", "conflict", &[]),
             scan("no_directory", false),
             scan("blocked", true),
         ],

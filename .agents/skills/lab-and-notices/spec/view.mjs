@@ -19,6 +19,17 @@ export const group = ({ lab, copy, tpl }) => {
 export const state = ({ lab, copy, tpl }) => {
   if (lab.recovery !== "off") return `중단된 미궁 자료 복구 (${lab.recovery})`;
   if (lab.route.phase !== "off") return `시험 구간 ${lab.route.phase}, 선택한 방 ${lab.route.selected}`;
+  if (copy.batch.phase !== "off") {
+    return {
+      start: "두 막의 사용자 사본 확인",
+      choice: "사본 복원 선택 대기",
+      reset: "오류가 남은 막 복원",
+      recheck: "기본 막과 함께 다시 검사",
+      refused: "사용자 사본끼리 충돌",
+      dismissed: "남은 사본 보존",
+      done: "가이드 복원 완료",
+    }[copy.batch.phase];
+  }
   if (copy.price) {
     if (copy.fetching) return "시세 수신 알림";
     if (copy.error) return "현재 묶음의 시세 오류";
@@ -98,6 +109,11 @@ export const step = (action, from, to) => {
     case "ChooseCopy": return "Choose Keep or Restore";
     case "CompleteCopy":
       return to.copy.stale ? "File result leaves the copy outdated" : "File result resolves the copy";
+    case "InspectBroken": return "충돌과 오류 사본 구별";
+    case "ReviewBroken": return "선택 후 오류가 남은 막만 확인";
+    case "ResetAct": return "한 막 복원 시도";
+    case "RecheckBatch": return "복원 뒤 가이드 재검사";
+    case "DismissBroken": return "되돌리기 알림 닫기";
     case "CheckCopy": return "Compare user file with notice digest";
     case "RetryCopy": return "Read a new notice after an edit";
     case "BackupConflict": return "Keep the existing backup";

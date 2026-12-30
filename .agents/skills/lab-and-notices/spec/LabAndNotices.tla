@@ -9,7 +9,7 @@ vars == <<lab, copy, tpl>>
 \* coherent pair on disk or in memory: empty, image only, image + compass.
 Init ==
     \E scenario \in {"lab", "replace", "copy", "template", "search", "guide",
-                    "price", "toggle", "route", "interrupted"}:
+                    "price", "toggle", "route", "interrupted", "batch"}:
       LET old == scenario = "replace"
           initial == IF old THEN "old pair" ELSE "empty"
       IN
@@ -37,6 +37,9 @@ Init ==
                     guide |-> scenario = "guide", scan |-> "idle", resolution |-> "idle",
                     digest |-> "unchecked", backup |-> FALSE, metadataRemoved |-> FALSE,
                     retried |-> FALSE, resetError |-> "none",
+                    batch |-> [phase |-> IF scenario = "batch" THEN "start" ELSE "off",
+                               kind |-> "none", files |-> {1, 2}, metadata |-> {1, 2},
+                               fixed |-> {}, pending |-> {}, backups |-> {}],
                     fileNotices |-> FALSE, plainPublications |-> 0]
         /\ tpl = [run |-> scenario = "template", search |-> scenario = "search",
                    readAt |-> 0, savedAt |-> 0, result |-> "none", strings |-> "original",
@@ -388,6 +391,67 @@ KeepCopy(available) ==
     /\ C([copy EXCEPT !.kept = IF available THEN "saved" ELSE "error",
                       !.stale = ~available])
 
+\* reset_broken_guide re-reads on every click. A broken first act can
+\* conceal a conflict between the pack's first act and the user's second.
+b == copy.batch
+Batch(next) == C([copy EXCEPT !.batch = next])
+BrokenActs(s) ==
+    CASE s.kind = "conflict" -> {}
+      [] s.kind = "latent" /\ 1 \in s.files -> {1}
+      [] OTHER -> s.files \ s.fixed
+
+InspectBroken(kind) ==
+    /\ b.phase = "start" /\ kind \in {"both", "latent", "conflict"}
+    /\ Batch([b EXCEPT !.kind = kind,
+              !.phase = IF kind = "conflict" THEN "refused" ELSE "choice"])
+
+\* A user may fix one file between receiving the notice and acting on it.
+ReviewBroken(fixed) ==
+    /\ b.phase = "choice" /\ (fixed = 0 \/ (b.kind = "both" /\ fixed \in BrokenActs(b)))
+    /\ LET now == [b EXCEPT !.fixed = IF fixed = 0 THEN @ ELSE @ \cup {fixed}]
+           targets == BrokenActs(now)
+       IN Batch([now EXCEPT !.pending = targets,
+                  !.phase = IF targets = {} THEN "done" ELSE "reset"])
+
+DismissBroken ==
+    /\ b.phase = "choice" /\ Batch([b EXCEPT !.phase = "dismissed"])
+
+ResetAct(i, conflict) ==
+    /\ b.phase = "reset" /\ i \in b.pending /\ \A j \in b.pending : i <= j
+    /\ IF conflict
+       THEN Batch([b EXCEPT !.phase = "choice", !.pending = {}])
+       ELSE Batch([b EXCEPT !.phase = IF b.pending = {i} THEN "recheck" ELSE "reset",
+                   !.pending = @ \ {i}, !.files = @ \ {i}, !.metadata = @ \ {i},
+                   !.backups = @ \cup {i}])
+
+RecheckBatch ==
+    /\ b.phase = "recheck"
+    /\ Batch([b EXCEPT !.phase = IF BrokenActs(b) = {} THEN "done" ELSE "choice"])
+
+BatchWork == RecheckBatch \/ \E i \in 1..2, conflict \in BOOLEAN : ResetAct(i, conflict)
+BatchStep ==
+    /\ b.phase # "off"
+    /\ \/ \E kind \in {"both", "latent", "conflict"} : InspectBroken(kind)
+       \/ \E fixed \in 0..2 : ReviewBroken(fixed)
+       \/ DismissBroken \/ BatchWork
+
+BatchKeepsOtherActs ==
+    b.phase # "off" =>
+        /\ b.metadata = b.files /\ b.backups = {1, 2} \ b.files
+        /\ b.fixed \subseteq b.files
+        /\ (b.phase = "done" => BrokenActs(b) = {})
+        /\ (b.kind = "conflict" => b.files = {1, 2} /\ b.phase = "refused")
+
+BatchFollowsReview ==
+    [][(b.phase # "off" /\ b'.files # b.files) =>
+         /\ b.phase = "reset" /\ b'.files \subseteq b.files
+         /\ b.files \ b'.files = {IF 1 \in b.pending THEN 1 ELSE 2}
+         /\ b.files \ b'.files \subseteq BrokenActs(b)]_vars
+
+BatchReturns ==
+    WF_vars(b.phase \in {"reset", "recheck"} /\ BatchStep) =>
+        ((b.phase \in {"reset", "recheck"}) ~> (b.phase \in {"choice", "done"}))
+
 CheckCopy ==
     /\ copy.guide /\ copy.kept = "none" /\ copy.digest = "unchecked" /\ copy.scan = "idle"
     /\ \E digest \in {"match", "changed", "unreadable"}:
@@ -455,6 +519,7 @@ RecoverSearch ==
 Wait == UNCHANGED vars
 
 Next ==
+    \/ BatchStep
     \/ CheckCopy \/ RetryCopy \/ BackupConflict \/ BackupCopy \/ RollbackCopy \/ RemoveMetadata \/ ScanGuide
     \/ ReadSearch \/ ReceiveSave \/ ReceiveSearch \/ RecoverSearch
     \/ OpenBrowser \/ ObserveAway \/ ReadImage \/ ReadCompass
