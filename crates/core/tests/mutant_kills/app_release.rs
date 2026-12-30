@@ -103,16 +103,15 @@ fn a_symlink_to_the_original_bytes_is_not_owned_by_the_updater() {
 #[test]
 fn staging_path_collisions_are_distinct_from_a_missing_update() {
     let app = Install::new();
+    assert!(app.folder.apply_staged("1.0").unwrap().is_none());
+
     let staging = app.dir.path().join(STAGED_DIR);
     fs::write(&staging, b"keep").unwrap();
     assert_eq!(
         app.folder.apply_staged("1.0").unwrap_err().kind(),
         io::ErrorKind::AlreadyExists
     );
-    assert_eq!(fs::read(&staging).unwrap(), b"keep");
-
-    let blocked = AppFolder::new(staging.join(EXE));
-    assert!(blocked.apply_staged("1.0").is_err());
+    assert_eq!(fs::read(staging).unwrap(), b"keep");
 }
 
 #[test]
