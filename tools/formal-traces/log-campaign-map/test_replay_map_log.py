@@ -21,7 +21,7 @@ class ReplayTest(CliTestCase):
     def replay(self, *args, ok=True, shell=False):
         self.input.unlink(missing_ok=True)
         self.names.unlink(missing_ok=True)
-        command = (["bash", ROOT / "tools/formal-traces/run.sh", "--map-log"] if shell
+        command = (["bash", (ROOT / "tools/formal-traces/run.sh").as_posix(), "--map-log"] if shell
                    else [sys.executable, RUNNER])
         jar = Path(os.environ.get("TLA2TOOLS", ROOT / "target/formal-checks/tla2tools.jar"))
         env = dict(os.environ, TLA2TOOLS=str(jar.resolve()))

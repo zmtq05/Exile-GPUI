@@ -10,6 +10,14 @@ bash tools/formal-traces/run.sh --negative log-campaign-map
 
 Rust 재생 목록은 `.github/scripts/formal_coverage.toml`에서 `core` 경로가 있는 스킬을 읽어 정한다. 스킬 이름을 나열하면 해당 모델만 재생한다. 등록된 모델의 Rust 출력이나 검증 스펙이 사라지면 실패한다.
 
+필수 Ubuntu CI와 Windows의 `tools/verify-pr.ps1`은 다음 명령을 실행한다.
+
+```sh
+bash tools/formal-traces/run.sh --check
+```
+
+`--check`는 모든 코어 모델을 `--negative`로 재생하고 합성 로그 분석, 익명 JSON 재생, 변조한 관측값을 한 분기에서만 허용하는 대조군을 검사한다. Python 테스트는 재생에 쓴 JAR을 공유한다. 실제 게임 로그는 읽지 않는다. `--check`에는 스킬 이름을 붙일 수 없다.
+
 `--negative`는 정상 재생 후 각 모델의 첫 시나리오, 취소, 부분 실패, 재진입 경로에서 각각 한 사건의 관측값 하나만 바꿔 다시 재생한다. 로그 모델은 파일 교체와 길이 축소를 혼동한 두 경우도 검사한다. 먼저 각 대조군이 정상 재생의 어느 분기에서도 수용되지 않는지 검사한다. 이어서 TLC가 변조한 시나리오와 사건 번호에서 교착을 보고해야 통과한다. 종료 코드 11, 교착 메시지와 마지막 상태의 이름·번호가 모두 맞아야 한다.
 
 `bash tools/formal-traces/run.sh --map-log "$report"`는 [로컬 분석기](log-campaign-map/LOCAL.md)가 만든 익명 JSON에서 [맵 반례 후보를 재생](log-campaign-map/REPLAY.md)한다. 이 모드는 Cargo를 실행하지 않으며 `TLA2TOOLS` 또는 `target/formal-checks/tla2tools.jar`에 준비된 로컬 JAR만 사용한다.

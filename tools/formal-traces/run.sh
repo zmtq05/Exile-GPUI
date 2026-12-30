@@ -1,24 +1,37 @@
 #!/usr/bin/env bash
 set -euo pipefail
+python=python3
+if command -v cygpath >/dev/null; then
+    python=python
+    export PYTHONUTF8=1
+fi
 if [[ ${1:-} == --map-log ]]; then
     shift
-    exec python3 "$(dirname "$0")/log-campaign-map/replay_map_log.py" "$@"
+    exec "$python" "$(dirname "$0")/log-campaign-map/replay_map_log.py" "$@"
 fi
 cd "$(dirname "$0")/../.."
 root="$PWD/tools/formal-traces"
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
+if command -v cygpath >/dev/null; then
+    work=$(cygpath -m "$work")
+fi
 negative=false
 mode=${1:-}
 case "$mode" in
+    --check)
+        (( $# == 1 )) || { echo "--check runs all core models" >&2; exit 1; }
+        negative=true
+        shift ;;
     --negative) negative=true; shift ;;
     --mutations|--boundaries) shift ;;
 esac
-python3 - "$mode" >"$work/skills" <<'PY'
+"$python" - "$mode" >"$work/skills" <<'PY'
 import sys
 import tomllib
 from pathlib import Path
 
+sys.stdout.reconfigure(newline="\n")
 with Path(".github/scripts/formal_coverage.toml").open("rb") as src:
     for skill, coverage in tomllib.load(src).items():
         if sys.argv[1] in {"--mutations", "--boundaries"} or coverage.get("core"):
@@ -47,7 +60,7 @@ fi
 printf '%s  %s\n' "$(sed -n 's/^sha256=//p' "$pin")" "$jar" | sha256sum --strict --check >/dev/null
 
 if [[ $mode == --mutations || $mode == --boundaries ]]; then
-    python3 - "$work" "$mode" "$@" <<'PY'
+    "$python" - "$work" "$mode" "$@" <<'PY'
 from pathlib import Path
 import re
 import subprocess
@@ -162,7 +175,7 @@ PY
     exit 0
 fi
 
-EXILE_TRACE_DIR="$work" cargo test -p exile-core --test formal_traces
+EXILE_TRACE_DIR="$work" cargo test --locked -p exile-core --test formal_traces
 for skill in "$@"; do
     if [[ ! -s "$work/$skill.json" ]]; then
         echo "Missing Rust traces for $skill" >&2
@@ -179,7 +192,7 @@ for skill in "$@"; do
     cp -- "${models[0]}" "$root/$skill/$name.tla" "$root/$skill/$name.cfg" "$dir/"
     (
         cd "$dir"
-        python3 - "$skill" "$negative" "$root/$skill/mutations.toml" "$name" <<'PY'
+        "$python" - "$skill" "$negative" "$root/$skill/mutations.toml" "$name" <<'PY'
 import json
 from pathlib import Path
 import re
@@ -255,7 +268,7 @@ for event in events:
 
 print(f"{skill}: {len(cases)} scenarios, {len(events)} events, {count} observed fields")
 Path("counts").write_text(f"{len(cases)} {len(events)} {count}\n")
-Path("expected").write_text("".join(f'"{name}"\n' for name in cases))
+Path("expected").write_text("".join(f'"{name}"\n' for name in cases), newline="\n")
 write_module("RustEvents.tla")
 if negative == "true":
     def replace_field(observed, path, value):
@@ -293,7 +306,7 @@ if negative == "true":
     Path("TraceControls.cfg").write_text(Path(module + ".cfg").read_text() +
                                          "\nINVARIANT ControlsRejected\n")
 
-    with Path("invalid-at").open("w") as pending:
+    with Path("invalid-at").open("w", newline="\n") as pending:
         for number, (case, step, changed) in enumerate(probes):
             event = cases[case][step-1]
             saved = event["after"]
@@ -306,7 +319,7 @@ PY
         replay() {
             local module=$1
             java -Xmx512m -XX:+UseParallelGC -Djava.io.tmpdir="$PWD" -cp "$jar" \
-                tlc2.TLC -workers 1 -fp 0 -config "$module.cfg" "$module.tla" >tlc.log 2>&1
+                tlc2.TLC -workers 1 -fp 0 -config "$module.cfg" "$module.tla" 2>&1 | tr -d '\r' >tlc.log
         }
         checked=$name
         if "$negative"; then checked=TraceControls; fi
@@ -341,3 +354,9 @@ done
 awk '{ scenarios += $1; events += $2; fields += $3 }
      END { printf "Validated %d models, %d scenarios, %d events, %d observed fields.\n", NR, scenarios, events, fields }' \
     "$work"/*/counts
+
+if [[ $mode == --check ]]; then
+    cargo build --locked -p datapack-build --bin datapack-build
+    cd "$root/log-campaign-map"
+    TLA2TOOLS="$jar" "$python" -m unittest -v test_map_log test_replay_map_log test_trace_controls
+fi

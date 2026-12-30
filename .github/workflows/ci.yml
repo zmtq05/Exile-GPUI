@@ -169,6 +169,8 @@ jobs:
         run: cargo clippy -p exile-core -p datapack-build --all-targets -- -D warnings
       - run: cargo test -p exile-core
       - run: cargo test -p datapack-build
+      - name: Replay Rust traces with TLC and test anonymous map logs
+        run: bash tools/formal-traces/run.sh --check
 
   extract:
     needs: changes

@@ -1,4 +1,6 @@
 .githooks/* text eol=lf
+tools/check-formal-models.sh text eol=lf
+tools/formal-traces/run.sh text eol=lf
 crates/datapack-build/tests/fixtures/*.toml text eol=lf
 tools/datapack/converted/*.toml text eol=lf
 guide/*.toml text eol=lf

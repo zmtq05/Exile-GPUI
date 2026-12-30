@@ -302,6 +302,8 @@ pwsh -File tools/release/publish-datapack.ps1 -Zip '<팩 ZIP>' -DryRun
 
 `formal`은 변경한 Rust 파일을 다루는 [TLA+ 모델](../.github/scripts/formal_coverage.toml)과 명세·설정이 바뀐 모델을 검사합니다. 모델 목록과 소스 변경 경고도 확인합니다. 목록이나 실행 스크립트를 바꾸면 전체 모델을 검사합니다. 로컬에서는 `bash tools/check-formal-models.sh`를 실행합니다. 특정 모델만 검사하려면 스킬 이름을 인수로 넘깁니다.
 
+`ubuntu`는 [Rust 실행 트레이스와 모델을 대조](../tools/formal-traces/README.md)하고 합성 로그로 익명화와 재생을 검사합니다. 코어 경로가 있는 모델의 명세나 설정만 바꿔도 이 작업을 실행합니다. 로컬에서는 Java 21과 Python 3.11 이상으로 `bash tools/formal-traces/run.sh --check`를 실행합니다. Windows의 `tools/verify-pr.ps1`에서도 같은 검사를 실행하며 `-Fast`, `-SkipRust`, `-SkipFormal` 중 하나를 지정하면 생략합니다.
+
 Windows의 기본 테스트는 별도로 시험 창이 올바른 프로세스에 속하고 닫힌 창은 버리는지 확인합니다. 입력 경로에는 전경을 잃었다가 돌아오는 경우의 키 이벤트를 재생합니다. 실제 게임과 화면의 픽셀 내용은 수동 플랫폼 시험과 [소유자 게임 점검](owner-checks-todo.md)으로 확인합니다.
 
 PR을 검토할 때 CI 실행 요약의 **PR head**와 **PR base**가 현재 PR의 변경 커밋과 대상 커밋에 각각 맞는지 확인합니다. **Tested revision**은 CI가 검사한 임시 병합 커밋입니다. 요약 표에서 필수 작업이 실제로 성공했는지 보고, 실패한 단계는 **Job logs**에서 재현합니다. 리뷰 결과도 같은 PR 커밋에서 확인합니다. 두 커밋 중 하나라도 달라지면 이전 결과를 그대로 쓰지 않습니다.

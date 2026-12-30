@@ -3,7 +3,8 @@
 .SYNOPSIS
     Windows에서 PR 검사를 실행합니다. -Fast는 Rust, 형식 검증, npm 설치와 TypeScript 검사를 건너뜁니다.
 .DESCRIPTION
-    -SkipFormal은 모델 검사와 커버리지 검사를 생략합니다. Python 테스트는 항상 실행하며 CDN 재생 테스트에는 Node.js가 필요합니다.
+    -SkipFormal은 모델 검사와 커버리지 검사를 생략합니다. Rust 트레이스와 익명 로그 검사는 Rust와 형식 검증을 모두 실행할 때 수행합니다.
+    CDN 재생 테스트에는 Node.js가 필요합니다.
     PR 기준은 origin/main과의 공통 조상입니다. 다른 기준은 -Base로 지정합니다.
 #>
 param(
@@ -30,6 +31,7 @@ foreach ($name in 'PATH','PYTHONDONTWRITEBYTECODE','CARGO_PROFILE_DEV_DEBUG','BA
 Push-Location (Split-Path $PSScriptRoot)
 try {
     $env:PYTHONDONTWRITEBYTECODE = '1'
+    $env:CARGO_PROFILE_DEV_DEBUG = 'line-tables-only'
     $gitPaths = @('C:\Program Files\Git\usr\bin', 'C:\Program Files\Git\bin') |
         Where-Object { Test-Path -LiteralPath $_ -PathType Container }
     $env:PATH = (@($gitPaths) + $env:PATH) -join ';'
@@ -48,6 +50,9 @@ try {
     if (!$SkipFormal -and !$Fast) {
         Invoke-Check { python .github/scripts/formal_coverage.py check }
         Invoke-Check { bash tools/check-formal-models.sh }
+        if (!$SkipRust) {
+            Invoke-Check { bash tools/formal-traces/run.sh --check }
+        }
     }
     $env:PATH = $saved.PATH
     foreach ($test in 'check-docs','demo-reset','publish-datapack','owner-checks','owner-game') {
@@ -60,7 +65,6 @@ try {
         Invoke-Check { npx --prefix tools/extract tsc --noEmit -p tools/extract }
     }
     if (!$SkipRust -and !$Fast) {
-        $env:CARGO_PROFILE_DEV_DEBUG = 'line-tables-only'
         Invoke-Check { cargo fmt --all --check }
         Invoke-Check { cargo clippy --workspace --all-targets -- -D warnings }
         Invoke-Check { cargo test --workspace --no-fail-fast }

@@ -100,9 +100,12 @@ def classify(paths, deleted=False):
         b"tools/tests/owner-checks.ps1", b"tools/tests/owner-game.ps1",
     ) for p in paths)
     formal, models = formal_models(paths)
+    replay = formal and (not models or any(
+        source.startswith("crates/core/") for model in models.split() for source in COVERAGE[model]
+    ))
     return {
         # Ubuntu builds core and datapack-build only. Windows tests the whole workspace.
-        "rust": any(not p.startswith((b"crates/app/", b"crates/platform/")) for p in rust),
+        "rust": replay or any(not p.startswith((b"crates/app/", b"crates/platform/")) for p in rust),
         "app": any(not DATAPACK_ONLY.match(path) for path in rust),
         "extract": any(p.startswith(b"tools/extract/") for p in paths),
         "docs": links or demo or owner,
