@@ -614,6 +614,7 @@ fn chat_macros_reject_invalid_groups_and_commands() {
         "groups = [{ name = 'a', key = '', commands = ['  '] }]".into(),
         r#"groups = [{ name = "a", key = "", commands = ["/dnd\n/exit"] }]"#.into(),
         r#"groups = [{ name = "a", key = "", commands = ["/dnd\r"] }]"#.into(),
+        r#"groups = [{ name = "a", key = "", commands = ["/dnd\t거래 중"] }]"#.into(),
         r#"groups = [{ name = "a\nb", key = "", commands = ["/dnd"] }]"#.into(),
         "groups = [{ name = 'a', key = '', commands = ['/a', '/b', '/c', '/d', '/e', '/f', '/g', '/h', '/i', '/j'] }]".into(),
     ] {

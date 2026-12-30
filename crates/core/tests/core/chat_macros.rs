@@ -97,6 +97,22 @@ groups = [
 }
 
 #[test]
+fn command_validation_rejects_controls_before_saving() {
+    use exile_core::chat_macros::normalize_command;
+
+    for command in [
+        "\t/hideout",
+        "/dnd\t거래 중",
+        "/dnd\u{1b}",
+        "/dnd\u{7f}",
+        "/dnd\u{80}",
+    ] {
+        assert!(normalize_command(command).is_err(), "{command:?}");
+    }
+    assert_eq!(normalize_command("  /dnd 거래 중  "), Ok("/dnd 거래 중"));
+}
+
+#[test]
 fn nul_is_rejected_in_any_part_of_a_command() {
     for (step, command) in [r"\u0000/dnd", r"/dnd\u0000상태", r"/dnd\u0000 "]
         .into_iter()

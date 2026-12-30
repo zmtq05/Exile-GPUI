@@ -199,6 +199,9 @@ pub fn normalize_command(command: &str) -> Result<&str, &'static str> {
     if command.contains(['\r', '\n', '\u{0085}', '\u{2028}', '\u{2029}']) || trimmed.is_empty() {
         return Err("채팅 명령은 비어 있지 않은 한 줄이어야 합니다");
     }
+    if command.chars().any(char::is_control) {
+        return Err("채팅 명령에서 탭 등 제어 문자를 지워 주세요");
+    }
     Ok(trimmed)
 }
 
