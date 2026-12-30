@@ -6,6 +6,8 @@
 10 MB 로그에서 줄 분리만으로 17.31 MB를 요청했다. 보상 한 줄에서 오독 한 글자가 있으면 정확한 표기보다 할당이 235회 늘었다.
 앱 시작 시간을 개선하려면 공개 팩으로 확인해야 한다. 미니 팩은 베이스 아이템이 없어 실제 팩의 색인 비용을 재현하지 못한다.
 
+[TypeScript 추출기와 Python 파이프라인의 변경 전후 측정](#추출기와-python-파이프라인)은 뒤에서 다룬다.
+
 ## 실행과 판독
 
 저장소 루트에서 다음 명령으로 실행한다. 예제는 표준 라이브러리와 `exile_core`의 공개 API만 사용한다.
@@ -145,3 +147,512 @@ GNU gprof 2.44의 100 Hz 히스토그램에서 값이 있는 4 B 구간의 중�
 지도 파서처럼 인접한 함수에 집계된 경우에는 주소 범위를 따랐다.
 표본 수는 실행 파일 안에서 관측된 명령의 분포다. 함수 호출 횟수나 경과 시간의 비율로 해석할 수 없다.
 프로필에는 예열, 준비 및 반환값 해제도 들어가고 공유 라이브러리와 커널 시간은 충분히 나타나지 않는다. CPU 진단 후 일반 release 바이너리의 해시가 원래와 같고 여섯 경로의 결과가 모두 검증되는지 확인했다.
+
+## 추출기와 Python 파이프라인
+
+2026-12-30 UTC · `b2720be6` → `72ec2e5c` · [작업별 측정 기록](../worklog-tools-perf.tsv) `OPT01`부터
+
+- **번들 캐시가 있을 때 표와 아이콘을 추출하는 시간이 줄었다.** CI와 같은 Node 22 명령으로 두 단계를 합친 중앙값은 PoE1에서 11.9%, PoE2에서 18.3% 줄었다. 두 Node 버전에서 네 작업을 20쌍씩 비교한 결과 160쌍 모두 최대 RSS가 줄었다. **빈 캐시에서 시작하면** 두 게임 모두 최대 RSS가 줄었고, 시간은 게임과 측정 회차에 따라 달랐다.
+- **RePoE의 에센스와 지도 모드 추출**은 고정한 원본에서 최대 RSS가 각각 37.7%, 25.4% 줄었다. 시간은 재측정에서도 일관된 차이가 없었다.
+- **시세 파일 생성과 검증**에 걸린 시간은 로컬 응답 재생 시 갱신 332.0 → 263.6 ms, 오프라인 복구 318.9 → 260.0 ms였다. 두 경우 모두 검증 프로세스에서 HTTP 모듈 등을 불러오는 비용이 가장 크게 줄었다.
+
+[작업별 측정](#캐시를-채운-뒤-명령-시작부터-종료까지) · [빈 캐시](#캐시가-없는-첫-실행) · [시세](#시세-파일-생성과-배포-전-검증) · [개선 원인](#비용이-줄어든-곳) · [제외한 후보](#회귀-확인과-제외한-후보) · [추가 측정](#새-설치본에서-재현한-결과) · [재현](#같은-입력으로-재실행하기)
+
+### 캐시를 채운 뒤 명령 시작부터 종료까지
+
+화살표 앞은 변경 전, 뒤는 변경 후다. 시간과 CPU의 단위는 ms, 대괄호는 최솟값과 최댓값이다. p95는 20개 중 19번째다.
+CPU는 사용자와 커널에서 쓴 시간의 합이고 최대 RSS는 한 번 실행하는 동안 프로세스가 기록한 가장 큰 상주 메모리(MiB)다.
+Rust 표는 누적 할당량을, 이 표는 최대 상주 메모리를 잰다.
+증감률은 반올림 전 중앙값끼리 비교했다. 괄호에는 같은 회차에서 변경 후 값이 더 작은 횟수를 썼다.
+20쌍 중 15쌍 이상이 같은 방향이면 동점이 없을 때 양측 부호 검정 `p < 0.05`다. 여러 작업의 결과를 탐색한 값으로, 다중 비교 보정은 하지 않았다.
+
+| 실행 · 게임과 작업 | 시간 중앙 [범위] | 시간 증감 | p95 | CPU 중앙 | 최대 RSS 중앙 [범위] | RSS 증감 |
+|---|---|---|---|---|---|---|
+| Node 22 · PoE1 표 | 5808 [5095–7770] → 5007 [4161–7330] | -13.8% (18/20) | 6728 → 5559 | 6752 → 5998 | 314 [300–328] → 222 [199–231] | -29.3% (20/20) |
+| Node 22 · PoE1 아이콘 | 2017 [1751–3542] → 1898 [1470–2318] | -5.9% (16/20) | 2941 → 2314 | 2625 → 2424 | 261 [253–274] → 217 [209–225] | -16.8% (20/20) |
+| Node 22 · PoE2 표 | 3796 [2737–5666] → 3124 [2349–4724] | -17.7% (16/20) | 5123 → 4457 | 4806 → 3948 | 370 [367–379] → 197 [186–208] | -46.9% (20/20) |
+| Node 22 · PoE2 아이콘 | 2582 [1843–3228] → 2040 [1683–2719] | -21.0% (18/20) | 3210 → 2632 | 3161 → 2608 | 359 [355–371] → 251 [244–257] | -30.3% (20/20) |
+| Node 24 · PoE1 표 | 5340 [4051–5952] → 4167 [2782–4735] | -22.0% (19/20) | 5820 → 4580 | 5975 → 4917 | 386 [366–422] → 205 [192–244] | -46.8% (20/20) |
+| Node 24 · PoE1 아이콘 | 1324 [1051–1674] → 1085 [673–1403] | -18.0% (16/20) | 1580 → 1380 | 1686 → 1505 | 216 [215–217] → 177 [175–181] | -18.0% (20/20) |
+| Node 24 · PoE2 표 | 2859 [1915–3504] → 2288 [1450–2713] | -20.0% (18/20) | 3222 → 2602 | 3329 → 2714 | 329 [325–335] → 153 [146–160] | -53.3% (20/20) |
+| Node 24 · PoE2 아이콘 | 1726 [1202–2082] → 1315 [904–1710] | -23.8% (19/20) | 2036 → 1522 | 2010 → 1618 | 319 [318–322] → 208 [206–215] | -34.8% (20/20) |
+| 에센스 | 819 [744–1405] → 789 [685–1215] | -3.6% (10/20) | 927 → 1206 | 815 → 783 | 30 [30–30] → 19 [19–19] | -37.7% (20/20) |
+| 지도 모드 | 1217 [1168–1519] → 1226 [1088–1762] | +0.7% (9/20) | 1411 → 1585 | 1211 → 1219 | 25 [24–25] → 18 [18–19] | -25.4% (20/20) |
+| Node 24 · 경로 | 445 [299–571] → 436 [317–509] | -2.2% (11/20) | 533 → 498 | 532 → 511 | 66 [64–68] → 67 [65–68] | +0.6% (9/20) |
+
+- **Node 22**는 [데이터 팩 워크플로](../.github/workflows/datapack.yml)의 `npm run --prefix tools/extract`를 Node 22.18.0, npm 11.19.1로 실행했다. **Node 24**는 Node 24.22.3에서 `node --import tsx src/…`로 직접 실행했다. 버전마다 실행 방식이 달라 같은 행의 전후만 비교했다. 패치는 PoE1 `3.30.0.9.2`와 PoE2 `1.0.1.2.2`다. 고정한 스키마와 채워진 번들 캐시를 사용했다.
+- CPython 3.12.14는 `-B`와 `--output`을 사용했다. Git 출처 확인, 임시 파일 동기화와 교체까지 포함했다. 시세는 아래에서 요청 재생으로 따로 측정했다.
+- 각 구현을 새 프로세스로 3회씩 예열한 뒤 20쌍을 측정했다. 한 쌍에서는 변경 전을 먼저, 다음 쌍에서는 변경 후를 먼저 실행했다. Linux `monotonic_ns`로 시작 직전부터 `wait4`가 반환될 때까지 재고 `ru_maxrss`와 CPU 시간을 수집했다. npm 실행은 별도 진단에서 npm·tsx·추출기의 버전과 종료 상태, 최대 RSS를 확인했다. 8건 모두 추출기의 RSS가 가장 컸고 `wait4` 값과 일치했다.
+- Linux 6.18.64 x86-64 KVM, Xeon Platinum 8370C 2.80 GHz, `nproc` 5, CPU 한도 4코어, 메모리 한도 16 GiB. CPU는 고정하지 않았다. 1분 부하 평균은 Node 22에서 1.13 → 1.00, Node 24에서 1.28 → 1.61, RePoE에서 1.34 → 1.11이었다. 이 구간들에서 cgroup CPU 제한은 Node 22의 11번째 회차에 한 번(누적 39.5 ms) 기록됐다. 모두 포함해 집계했다. 그 회차를 제외해도 네 명령의 시간·CPU·최대 RSS 모두 양측 부호 검정 결과가 같은 방향으로 유의했다.
+- 매회 이전 결과에 표시 파일을 남겨 전체 교체를 확인했다. 표와 설명 파일 44 + 40개, 아이콘과 매니페스트 15 + 49개, 합계 223,138,888 B를 경로·길이·내용 해시로 대조했다. 표 메타데이터의 UTC 시각은 매회 갱신되고 패치, 추출기, 스키마와 색인 해시는 고정됐다. 재시도와 불일치, 실패는 0건이었다. `datapack-build`가 다시 만든 108개 파일도 기준과 일치했다.
+- 추출기와 RePoE의 실행 코드는 `e74b12c1`에서 측정했고 최종 커밋의 해당 파일들과 동일하다. 경로 추출은 변경하지 않은 대조군이다. 고정한 `exile-leveling`의 16개 조합으로 만든 10개 파일에서 기본 단계 540개와 하위 단계 168개를 확인했다. 에센스 149줄(25,690 B), 지도 모드 496줄(23,322 B)은 저장소 기준 파일과 출처까지 일치했다.
+
+같은 회차 안에서 `tables`와 `assets` 두 명령의 시간을 더한 뒤 중앙값을 구하면 다음과 같다. 최대 RSS는 두 명령 중 더 큰 값이다. 실제 CI에는 이 밖에도 설치, 네트워크 요청, 팩 조립과 배포 시간이 든다.
+
+| 두 명령 합계 | 시간 중앙 [범위], ms | 시간 증감 | p95, ms | 최대 RSS 중앙, MiB |
+|---|---|---|---|---|
+| Node 22 · PoE1 | 7,910 [6,989–11,312] → 6,969 [5,796–9,648] | -11.9% (18/20) | 9,669 → 7,873 | 314 → 222 |
+| Node 22 · PoE2 | 6,543 [5,083–8,894] → 5,348 [4,242–7,443] | -18.3% (19/20) | 7,846 → 6,924 | 370 → 251 |
+| Node 24 · PoE1 | 6,608 [5,605–7,321] → 5,231 [3,603–6,060] | -20.8% (19/20) | 7,264 → 5,746 | 386 → 205 |
+| Node 24 · PoE2 | 4,556 [3,117–5,586] → 3,447 [2,457–4,423] | -24.3% (20/20) | 4,959 → 3,989 | 329 → 208 |
+
+Node 22에서 변경 후 표·아이콘 명령 80회의 CPU 시간은 경과 시간의 1.11~1.48배로 4코어 한도 안에 있었다. 같은 회차의 네 명령을 합산한 시간 중앙값으로 나누면 캐시에서 읽은 데이터는 40.5 MB/s, 완성한 파일은 18.8 MB/s다.
+
+입출력 비용의 크기를 보기 위해 같은 캐시와 파일 시스템에서 Node 22로 각 3회 예열 후 9회 더 쟀다. 256 KiB씩 색인 원본만 읽으면 PoE1 33 [18–88] ms, PoE2 93 [54–177] ms였다. 완성된 PoE1 표 44개(141,705,608 B)를 `atomicWriteFile`로 동기화·교체하는 데는 461 [330–1,401] ms가 걸렸다. 표 명령 5,007 ms의 약 9%다. 내용 검사는 시간 측정 후에 했다. 페이지 캐시를 이용한 비교여서 물리 디스크 속도를 뜻하지 않는다.
+
+### 캐시가 없는 첫 실행
+
+Node 22에서 게임마다 빈 번들 캐시를 만들고 워크플로 순서대로 `tables` 다음 `assets`를 실행했다. 시간은 두 명령의 합, 최대 RSS는 둘 중 큰 값이다. 새 캐시로 3쌍을 예열하고 12쌍을 쟀다. p95는 12개 중 최댓값이다.
+
+| 작업 | 시간 중앙 [범위], ms | 시간 증감 | 최대 RSS 중앙 [범위], MiB | RSS 증감 |
+|---|---|---|---|---|
+| PoE1 | 8,086 [6,955–11,925] → 7,852 [6,647–9,898] | -2.9% (7/12) | 328 [312–335] → 217 [210–221] | -33.8% (12/12) |
+| PoE2 | 7,489 [6,232–12,786] → 6,841 [6,264–9,469] | -8.7% (7/12) | 371 [365–378] → 275 [270–284] | -26.1% (12/12) |
+
+PoE1은 27 + 14개(126,117,602 B), PoE2는 30 + 45개(289,235,522 B)를 요청했다. 두 번째 명령은 앞서 받은 색인을 재사용했다. 모든 실행의 요청 순서, 캐시와 출력 파일을 대조했다. 두 게임 모두 12쌍 전부 최대 RSS가 줄었다. 시간은 각 7쌍에서만 짧았다.
+
+Node 24에서는 매번 빈 캐시에서 한 명령만 실행했다. 이 조건은 아이콘 추출도 첫 요청부터 색인을 받아야 한다. 1쌍 예열 후 9쌍을 쟀고 p95는 최댓값이다.
+
+| 작업 | 시간 중앙 [범위], ms | 시간 증감 | 최대 RSS 중앙 [범위], MiB | RSS 증감 |
+|---|---|---|---|---|
+| PoE1 표 | 7,733 [4,857–9,874] → 6,405 [5,250–9,262] | -17.2% (6/9) | 406 [391–443] → 237 [227–242] | -41.6% (9/9) |
+| PoE1 아이콘 | 2,578 [1,836–3,802] → 2,387 [1,661–4,134] | -7.4% (7/9) | 234 [232–235] → 225 [224–228] | -3.9% (9/9) |
+| PoE2 표 | 5,490 [3,670–6,013] → 4,075 [3,118–6,722] | -25.8% (8/9) | 343 [343–349] → 239 [235–243] | -30.4% (9/9) |
+| PoE2 아이콘 | 3,659 [2,682–4,928] → 3,591 [2,622–4,183] | -1.9% (6/9) | 337 [335–342] → 332 [330–335] | -1.5% (9/9) |
+
+이때도 최대 RSS는 36쌍 전부 낮았다. PoE2 표는 9쌍 중 8쌍에서 빨랐지만 가장 느린 1회는 6,013 → 6,722 ms로 늘었다. 다른 세 명령의 시간 차이는 확실하지 않았다.
+
+두 실험 모두 `fetch`에 고정한 원본을 로컬 파일로 반환했다. 응답 읽기, 무결성 확인과 실제 캐시 파일의 동기화·교체 시간은 들어간다. 인터넷 지연이나 CDN 처리 속도는 측정하지 않았다.
+1분 부하 평균은 Node 22에서 1.96 → 1.25, Node 24에서 1.15 → 1.04였다. CPU 제한이 발생한 회차(Node 22의 11회차에 총 8.0 ms, Node 24의 1·4회차에 총 94.9 ms)를 빼도 시간과 최대 RSS의 부호 검정 판정은 같았다.
+
+### RePoE 시간 재확인
+
+첫 묶음에서 에센스와 지도의 p95가 늘었다. 같은 스크립트 경로에 매번 해당 버전을 놓고 Python 해시 시드를 쌍 안에서만 같게 맞춰, 3회 예열 후 24쌍을 더 쟀다.
+
+| 작업 | 시간 중앙 [범위], ms | p95, ms | 빨라진 쌍 | 최대 RSS 중앙, KiB |
+|---|---|---|---:|---|
+| 에센스 | 799 [645–923] → 721 [668–796] | 906 → 794 | 17/24 | 31,176 → 19,480 |
+| 지도 모드 | 1,210 [941–1,309] → 1,178 [1,098–1,394] | 1,308 → 1,252 | 14/24 | 23,992 → 18,754 |
+
+p95 증가는 재현되지 않았다. 두 비교에서 합계 44쌍 중 에센스 27쌍(`p=0.17`), 지도 23쌍(`p=0.88`)에서 더 빨랐다. 최대 RSS는 두 작업 각각 44쌍 전부 낮았다.
+
+측정 프로그램이 자식의 최대 RSS에 영향을 주는지도 확인했다. 이 환경에서 부모가 16 MiB 더 차지하면 `/bin/true`의 `wait4` 결과도 9,984 → 26,368 KiB로 커졌다.
+상주 크기가 6,348–6,368 KiB인 작은 부모에서 3회 예열 후 9쌍을 다시 실행했다. 최대 RSS는 에센스 30,928 → 19,292 KiB, 지도 25,192 → 18,808 KiB로 각각 9쌍 모두 낮았다. 실행 시간은 각각 7쌍, 4쌍에서 짧았다.
+
+### 시세 파일 생성과 배포 전 검증
+
+[시세 워크플로](../.github/workflows/market-mirror.yml)의 Python 두 단계를 연달아 실행했다. 먼저 저장해 둔 응답을 URL별로 재생해 `build_mirror.main`을 실행했다. 이어서 새 프로세스에 워크플로의 검증 코드를 표준 입력으로 전달했다. 시작 시간, 로컬 응답표 읽기, 이전 데이터 읽기, 쓰기와 동기화, 완성한 두 파일을 다시 여는 비용이 들어간다. HTTP 대기 시간, 작업 환경 준비와 배포는 포함하지 않는다.
+
+두 게임의 리그 목록 2개와 게임별 네 리그의 시세 92개(4 × 10 + 4 × 13)를 요청했다. 갱신에서는 24개 시세에 응답이 없었고, 복구에서는 94개 요청을 전부 실패시켰다. 두 경우 모두 68개 응답의 1,715행(PoE1 618행, PoE2 1,097행)을 처리했다. 매번 모든 요청을 한 번씩 하고, 검증 스크립트를 끝까지 읽고, 두 출력의 수집 시각과 952,936 B 전체가 기준과 일치하는지 확인했다. Rust 판독기도 모든 행을 읽었다. 오프라인에서는 PoE2의 이미 만료된 시세 묶음 4개가 계속 만료 상태였다.
+
+3회 예열 후 40쌍을 비교했다. p95는 38번째다. 최대 RSS는 두 프로세스 중 큰 값이다. 실행 순서는 쌍마다 바꾸고 각 쌍의 두 구현에는 같은 Python 해시 시드를 썼다. 부모 프로세스의 상주 메모리는 6,380–6,396 KiB였다. 1분 부하 평균은 1.53 → 1.21이었고 CPU 제한은 발생하지 않았다.
+
+| 작업 | 전체 중앙 [범위], ms | 시간 증감 | p95, ms | 그중 검증 중앙, ms | 최대 RSS 중앙, KiB |
+|---|---|---|---|---|---|
+| 갱신 + 검증 | 332.0 [255.1–654.4] → 263.6 [207.5–436.2] | -20.6% (36/40) | 510.7 → 426.7 | 150.3 → 88.8 | 18,344 → 17,672 |
+| 복구 + 검증 | 318.9 [259.3–595.4] → 260.0 [198.2–492.1] | -18.4% (35/40) | 461.6 → 375.4 | 147.8 → 94.3 | 18,088 → 17,416 |
+
+경과 시간과 p95가 두 경우 모두 줄었다. CPU 시간도 갱신 324.7 → 257.5 ms, 복구 311.0 → 250.1 ms로 줄었다. 검증 시간은 각각 37/40쌍에서 짧아졌고 검증 프로세스의 최대 RSS는 두 경우 모두 중앙값 16,228 → 11,948 KiB였다. 최대 RSS는 두 작업 모두 첫 번째 프로세스에서 기록됐고, 갱신 40쌍과 복구 40쌍 전부에서 줄었다. 생성만 보면 갱신 184.0 → 174.7 ms, 복구 181.1 → 167.7 ms로 각각 26/40쌍에서 짧았다. 그 차이만으로는 생성 프로세스가 빨라졌다고 판정하지 않았다(각각 `p=0.081`).
+
+이후 [같은 단계를 실행하는 도구](../tools/market-mirror/bench_workflow.py)로 3쌍 예열 후 새 40쌍을 교대로 측정했다. 이전 파일은 작업별로 복사하고 로드한 모듈 경로도 확인했다. 갱신은 355.0 [236.0–615.3] → 269.1 [196.9–638.7] ms(36/40쌍), 복구는 327.9 [223.3–674.0] → 276.7 [209.0–469.8] ms(30/40쌍)였다. p95는 각각 592.0 → 458.6 ms와 494.3 → 424.4 ms였다. 최대 RSS는 갱신 18,588 → 18,048 KiB, 복구 18,332 → 17,788 KiB로 80쌍 모두 낮았다. 1분 부하 평균은 1.51 → 1.26, CPU 제한은 0회였다. 두 실험의 측정값은 합치지 않았다.
+
+처음에는 `check_overview`와 파일 쓰기만 개선했다. 이 단계(`cc629da4`)에서 생성과 검증을 합친 시간은 갱신 17/40쌍, 복구 21/40쌍에서만 변경 전보다 짧았다. 부모 프로세스의 메모리가 섞여 모든 실행에서 29,604 KiB로 나온 최대 RSS 값은 버렸다. 작은 부모로 재측정해도 시간은 갱신 11/20쌍, 복구 6/20쌍만 짧았다. 그때 검증 명령 하나가 전체 시간의 절반에 가까웠다.
+
+검증에는 네트워크가 필요 없다. `build_game`과 `main`만 HTTP 모듈을 불러오고 `write_mirror`에서 임시 파일 모듈을 불러오게 했다. 별도 `-X importtime` 진단에서 `build_mirror`가 포함한 로드 시간은 55 → 12 ms였다. 세 구현을 순환해 검증만 30회씩 재니 기존 135.9 [89.7–235.8] ms, HTTP만 늦춘 경우 103.8 [66.6–213.0] ms, 최종 구현 93.3 [56.4–140.6] ms였다. 마지막 응답 하나를 손상시키면 세 구현 모두 검증에 실패했다.
+
+`cc629da4`에서 모듈 로드만 바꿔 두 단계를 다시 비교한 40쌍에서 갱신은 557.7 → 433.2 ms(29/40), 복구는 512.2 → 429.2 ms(33/40)였다. 그중 검증의 중앙값은 각각 88.8 ms, 79.9 ms 줄었다. 갱신과 복구를 맡은 첫 번째 프로세스 자체가 더 빨라졌다고 볼 근거는 약했다(24/40쌍, 22/40쌍).
+
+#### 응답 검증과 `main` 내부 시간
+
+[재생 도구](../tools/market-mirror/bench_replay.py)로 프로세스 시작과 외부 검증을 뺀 시간도 측정했다. 응답 검증은 68개 본문 전체가 한 번이다. `main`은 URL 작성, 이전 파일 읽기, 검증, 쓰기와 `fsync`를 포함한다. 5회 평균을 한 표본으로 3묶음 예열 후 20쌍씩 세 번 실행했다. 표는 60쌍을 합친 ms이고 p95는 57번째다.
+
+| 작업 | 전 중앙 [범위] | 후 중앙 [범위] | p95 전 → 후 | 증감 | 더 짧은 쌍 |
+|---|---|---|---|---:|---:|
+| 응답 검증만 | 16.62 [13.41–70.28] | 14.87 [11.86–33.12] | 32.07 → 27.44 | -10.6% | 53/60 |
+| 갱신 | 47.18 [31.59–74.56] | 44.31 [30.70–86.68] | 62.87 → 60.56 | -6.1% | 39/60 |
+| 오프라인 복구 | 46.16 [31.16–110.47] | 43.78 [30.74–135.27] | 88.68 → 81.52 | -5.1% | 39/60 |
+
+응답 검증은 세 번 모두 일관되게 줄었다. 갱신과 복구의 차이는 작았다(각각 39/60쌍, `p=0.027`). 첫 실행에서 갱신과 복구의 p95는 각각 58.92 → 75.37 ms, 94.78 → 113.29 ms로 늘었다. 다음 두 실행에서 갱신은 두 번 모두 감소했고 복구는 57.06 → 50.82 ms, 49.56 → 50.08 ms였다. 60쌍에서 가장 느린 값은 두 작업 모두 변경 후가 더 컸다. 이 결과로 느린 실행이 없어졌다고 판단할 수 없다. 1분 부하 평균은 1.21 → 1.06이었고 CPU 제한은 발생하지 않았다.
+
+재현 절차를 점검할 때도 두 번 모두 오프라인 복구의 p95가 늘었다. 다른 작업이 동시에 돌아가던 이 두 실행은 통계에서 빼고, 단독으로 `3묶음 예열 + 20쌍`을 다섯 번 더 실행했다. 1분 부하 평균은 1.18 → 1.02였고 CPU 제한은 없었다.
+
+| 추가 검증 | 시간 중앙 [범위], ms | 빨라진 쌍 | p95, ms | p95 차이의 재표집 구간, ms |
+|---|---|---:|---|---|
+| 응답 검증 | 15.44 [10.98–33.74] → 13.92 [10.06–34.57] | 87/100 | 20.03 → 21.00 | −4.96부터 +10.06 |
+| 갱신 | 47.55 [30.74–120.87] → 45.01 [29.24–99.28] | 69/100 | 60.93 → 65.05 | −12.54부터 +14.52 |
+| 복구 | 45.53 [30.09–85.00] → 43.85 [29.36–130.67] | 61/100 | 69.33 → 74.72 | −7.48부터 +16.54 |
+
+각 실행 안에서 20쌍을 복원 추출하고 100쌍의 p95 차이(후 − 전)를 구하는 과정을 20,000번 반복했다. 표에는 2.5%와 97.5% 분위수를 적었다(Python `random.Random(15080)`으로 실행별 `choices` 사용). 복구만 보면 추가 5회 중 4회의 p95가 늘었다. 최초 60쌍까지 포함해도 160쌍의 p95가 75.95 → 78.82 ms이고 차이의 재표집 구간은 −9.77 ~ +14.00 ms였다.
+
+복구만 **새 400쌍**으로 다시 확인했다. 20번의 독립 실행에서 각각 3묶음을 예열하고 20쌍을 쟀다. 한 묶음은 위와 같이 5회 평균이다. 실행마다 `PYTHONHASHSEED`를 6201부터 6220까지 바꾸고 처음 실행할 버전도 번갈아 정했다. 1분 부하 평균은 2.09 → 1.03이었고 CPU 제한은 없었다.
+
+- 시간 중앙값은 47.58 [30.75–132.28] → 44.50 [28.51–86.29] ms였다. 286/400쌍에서 짧아졌다(−6.5%).
+- p95는 70.95 → 69.04 ms였고, 20번 중 12번은 줄고 8번은 늘었다. 같은 방식으로 재표집한 차이의 구간은 −7.11 ~ +3.29 ms, 실행 전체를 단위로 뽑으면 −8.86 ~ +2.90 ms였다. **오프라인 복구의 중앙값 감소는 재현됐고 p95는 어느 쪽으로도 판정하지 않았다.** 최초 60쌍, 추가 100쌍과 이 400쌍은 별개로 집계했다.
+
+별도 진단에서 두 구현의 각 실행을 5회씩 묶어 60쌍을 얻었다. 예열을 포함해 1,260회 모두 출력이 같았고 파일 동기화는 2,520회였다. 변경 후 오프라인 복구에서 가장 느린 네 묶음의 `fsync` 구간 중앙값은 17.10 ms로 전체 4.56 ms보다 컸다. 이 네 묶음의 CPU 시간도 50.63 ms로 전체 37.54 ms보다 컸다. 갱신의 가장 느린 네 묶음은 `fsync` 6.41 ms, CPU 59.37 ms였고 전체는 각각 4.45 ms, 37.94 ms였다. 두 작업 모두 47/60쌍에서 CPU 시간을 덜 썼다. 동기화 구간과 CPU 시간은 겹치며 호스트의 부하 변동과 구현 차이를 이 진단만으로 분리할 수 없다.
+
+### 비용이 줄어든 곳
+
+1. **표의 행 구성과 직렬화.** [`rows.ts`](../tools/extract/src/rows.ts)의 `toRowObjects`는 16열 이상이면 열 이름과 순서가 정해진 객체를 매 행 복사해 값을 채운다. 별도 V8 진단에서 넓은 표 5개 × 1,024행 중 빠른 속성 저장 방식을 쓴 행은 두 Node 버전 모두 0 → 5,120개였다. PoE1 영어 표 3개(23,298행, JSON 38,754,825 B)의 행 생성부터 UTF-8 변환까지는 755 [551–997] → 456 [330–575] ms로 9쌍 모두 짧았다. 이 구간의 차이 299 ms는 당시 표 명령 4,244 ms의 7.0%다. [`table_data.ts`](../tools/extract/src/table_data.ts)의 `readString`은 UTF-16 종료 단위 둘을 확인한 빈 문자열에서 디코딩을 건너뛴다. PoE1 597,283회 중 193,129회, PoE2 176,097회 중 1,696회였다. `writeTable`은 UTF-8 묶음의 첫 바이트만 바꿔 문자열 재결합 213회와 125회를 없앴다.
+
+2. **번들 색인.** [`bundles.ts`](../tools/extract/src/bundles.ts)의 `readIndex`는 압축된 캐시 75,407,891 B와 142,913,843 B를 청크 단위로 읽는다. 표에 필요한 원본 해시도 그 자리에서 계산한다. 별도 계수에서 압축 해제 호출은 402 → 386회, 709 → 683회였다. `parseIndex`는 3,013,659개와 4,933,340개 레코드의 참조와 범위를 모두 검사한다. 표는 요청한 키 44개와 40개만 보관해 레코드와 연결 배열(파일당 20 + 4 B, 마지막 디렉터리 수 4 B) 72,327,820 B와 118,400,164 B를 피한다. 시트 경로를 실행 중에 아는 아이콘은 전체 조회용 배열을 유지한다.
+
+3. **시트와 DAT 읽기.** `gameFileReader`는 파일이 번들 원본의 절반 미만이면 `readRange`로 길이 표 전체를 검사하고 필요한 압축 청크만 읽는다. 나머지는 한 번에 읽는다. 두 게임의 표·아이콘 네 명령에서 색인 외 캐시 읽기량은 229,648,067 → 43,368,098 B였다. 색인까지 합치면 666,291,535 → 480,011,566 B로 28.0% 줄었다. 이 값은 앱이 받은 바이트로, 디스크의 물리 읽기량과 다르다. `extractTables`는 영어 JSON 쓰기가 끝난 뒤 같은 표의 한국어 원본이 들어갈 때만 버퍼를 재사용한다. 별도 추적에서 13개와 12개가 같은 저장 공간을 썼다. 새 바이트 배열 요청 61,669,856 + 18,336,760 B를 줄였다.
+
+4. **RePoE 모드.** [`repoe_tables.py`](../tools/essences/repoe_tables.py)의 `batches`는 32 KiB씩 읽다가 큰 레코드에서 읽기 크기를 두 배씩 늘린다. `iter_rows`가 중첩 필드와 배치 사이의 ID 중복을 검사한다. 처음 본 키의 들여쓰기를 기억하고, 분할할 수 없을 때만 다시 판별한다. 구분자가 있더라도 디코더가 완결된 객체로 확인해야 나눈다. [`referenced_mods`](../tools/essences/poe1.py)는 41,336개 중 참조한 623개의 문구만 보관한다. [`extract`](../tools/map-mods/poe1_lines.py)는 각 ID 바로 아래의 `domain`으로 선별해 영어와 한국어의 결과를 대조한다. 같은 선별 로직으로 지도 두 파일을 읽는 진단에서 256 KiB와 32 KiB 묶음의 가비지 컬렉션은 각각 1,169회와 2회였다.
+
+5. **시세 검증.** [`build_mirror.py`](../tools/market-mirror/build_mirror.py)의 `response_object`가 응답 전용 디코더를 재사용한다. 정수 표기도 `float`로 읽는 응답의 추세는 `check_overview`에서 유한성과 형식을 바로 확인한다. `write_mirror`는 파일당 한 번만 이름을 구한다. 별도 프로필의 갱신 1회에서 `check_number` 호출은 13,283 → 1,822회, `Path.stem` 조회는 894 → 2회로 줄었다. 중복 필드 검사는 6,294회로 같았다.
+
+### 회귀 확인과 제외한 후보
+
+- 번들 전체에 부분 읽기를 쓰면 PoE1 표의 최대 RSS가 10.5% 늘어(9쌍 중 8쌍) 되돌렸다. 가장 큰 버퍼를 모든 표에 보관하는 방식도 중앙값이 5.0% 늘었다. `5b341051`에서 최종 읽기 방식으로 바꾸면 PoE1 표 최대 RSS는 223,898 → 206,094 KiB(10/12), PoE2 아이콘은 237,402 → 213,002 KiB(12/12)였다. PoE1 아이콘은 최초 12쌍에서 시간 중앙값이 8.0% 늘었다. 새로 20쌍씩 재니 Node 24는 1,073 → 1,024 ms(9/20), Node 22는 1,662 → 1,644 ms(10/20)였다. 이 변경 하나로 PoE1 아이콘 시간이 달라졌다고 판단하지 않았다.
+- `2331dc63`과 비교해 RePoE 원본과 공백을 없앤 입력은 묶음마다 같은 행을 읽었다. 원본 CLI 13쌍 모두 최대 RSS가 줄었다. 에센스는 21,268 → 19,416 KiB, 지도는 21,116 → 18,736 KiB였다. ID 41,336개를 보관한 자료구조 자체는 `sys.getsizeof`로 2,097,368 → 961,280 B였다. ID만 넣고 중복 검사하는 구간은 20회 중앙값 5.83 [3.68–10.81] → 7.15 [4.84–11.14] ms로 늘었다. 이 차이는 기존 에센스 CLI 710 ms의 0.2%다. 전체 시간은 710 → 682 ms(6/13)로 효과를 판정하지 않았다.
+- 공백 네 칸으로 바꾼 복사본에서 이전 구현은 모드 41,336개 또는 41,345개를 한 번에 읽었다. 새 구현은 한 묶음에 최대 56개를 읽었다. 7쌍 모두 시간과 최대 RSS가 줄었다. 에센스는 1,910 [1,772–2,329] → 912 [744–1,012] ms, 지도는 3,604 [3,260–3,801] → 1,271 [961–1,362] ms였다. 최대 RSS는 각각 288,008 → 20,964와 286,796 → 20,592 KiB였다. 출처의 로컬 수정 표시 외에는 출력이 같았다. 레코드 하나가 매우 크거나 구분자가 불규칙하면 여전히 큰 임시 버퍼가 필요하다.
+- 콜론 개수와 해석한 필드 수를 먼저 대조하고 애매할 때 다시 읽는 두 구현은 제외했다. 지도 원본 9쌍에서 시간 중앙값은 +1.7%와 −1.4%였다. 에센스의 결과에 쓰이지 않는 41,336개 모드 이름 앞에 `item: `을 넣자, 기존 699 [668–749] ms가 1,284 [1,060–1,454]와 1,286 [1,152–1,504] ms로 늘었다. 두 구현 모두 7쌍 전부 느렸다. 이 실험은 `4d4063a8`의 분할 기준으로 진행했다.
+- 색인의 완전한 청크를 레코드 배열에 바로 풀어 네 명령의 중간 복사 317,980,672 B를 생략하는 후보를 시험했다. Node 24에서 색인만 3회 예열하고 13쌍을 재니 아이콘용 색인은 PoE1 487 → 474 ms(8/13), PoE2 705 → 666 ms(7/13)였다. PoE1 표용 색인은 중앙값이 7.9% 늘었다. 복사 감소가 일관된 시간 차이로 나타나지 않아 제외했다.
+- 아이콘 시트를 네 장씩 묶어 쓰고 동기화하는 후보는 저장 구간만 재면 Node 22에서 PoE1 85 → 42 ms(18/20), PoE2 158 → 57 ms(19/20)였다. 전체 명령에서 시간 중앙값은 3.6%에서 5.5% 줄었지만 두 Node 버전을 각 24쌍씩 합쳐 PoE1 30/48쌍, PoE2 27/48쌍만 빨라졌다. 게임별 양측 부호 검정은 각각 `p=0.11`, `p=0.47`이었다. 기존 순차 쓰기를 유지했다.
+- 같은 표의 다음 묶음에서 행 객체를 덮어 쓰는 후보도 제외했다. PoE1 `MonsterVarieties`와 `PassiveSkills` 두 언어에서 새 행 객체를 35,256개에서 4,096개로 줄여도 행 생성부터 UTF-8 변환까지 Node 24의 12쌍에서 941 [788–1,104] → 942 [737–1,124] ms였다. 열 순서로 채우면 957 ms, 배열 끝에 행을 추가하면 985 ms였다. 기존 방식은 다음 묶음을 읽은 뒤에도 앞선 행이 그대로 남는다.
+- 아이콘용 색인의 레코드당 24 B를 6 B로 줄이고 필요한 원본만 다시 읽는 후보는 제외했다. 전체 키로 일치 여부를 확인하려고 PoE1은 9개 청크(1,544,096 B), PoE2는 28개(4,820,474 B)를 더 읽었다. `b25b2557`와 비교해 Node 24에서 최대 RSS가 각각 31.3%, 39.9% 줄었지만 PoE1 실행 시간은 1,085 [960–1,296] → 1,213 [777–1,571] ms로 늘었다. 20쌍 중 15쌍에서 느렸고(`p=0.041`) 해당 회차들에 CPU 제한은 없었다. Node 24 PoE2와 Node 22의 두 게임에서는 시간 차이가 확실하지 않았다. 추가 읽기가 시간 증가분 전부를 설명한다고 볼 근거는 없다.
+
+### 남은 병목
+
+- **PoE1 표**는 [`writeTable`](../tools/extract/src/table_data.ts)의 `json`이 가장 컸다. Node 24에서 명령별로 한 번씩 따로 기록한 `--cpu-prof`에서 `json`이나 그 하위 함수가 스택에 있는 표본은 1,801/3,899 → 1,485/3,379였다. 변경 후 그중 527개에는 `toRowObjects`가 있었다. `MonsterVarieties`와 `PassiveSkills`의 영어와 한국어를 따로 재니 35,256행이 67,353,875 B가 됐다. 3회 예열 후 12회 중앙값은 행 생성 379 ms, 들여쓰기를 포함한 JSON 직렬화 437 ms, UTF-8 변환 126 ms였다. 번들 읽기와 파일 쓰기는 제외했다. 다음 실험은 직렬화에 집중하되, 들여쓰기와 필드 순서를 포함한 바이트 일치 검사를 유지한다.
+- **PoE2 표와 두 게임의 아이콘**에서는 `readIndex`가 각각 594/1,877, 300/706, 518/1,144개였다. 같은 색인을 표와 아이콘 명령에서 한 번씩 푼다. 다음 후보는 두 작업이 색인을 한 번만 읽는 통합 실행이다. 아이콘의 동적 경로를 위해 전체 레코드를 보관하면 표 단계의 최대 RSS가 다시 커질 수 있다. 두 명령의 독립 사용과 각각의 실패 복구도 유지해야 한다.
+- **에센스와 지도**에서는 `JSONDecoder.raw_decode` 안에서 각각 전체 858 ms 중 615 ms와 1,721 ms 중 1,149 ms를 썼다. 그 안에서 `checked_object`가 183,559회와 365,646회 호출됐다. 다음에 파서를 바꿀 때는 출처 확인이나 파일 교체를 제외하고도 차이가 나는지, 이스케이프한 중복 키와 문자열 안의 콜론을 함께 처리하는지부터 확인해야 한다.
+
+Node의 전체 표본에는 유휴 상태도 들어 있다. 하위 함수 표본은 겹치며, 비동기 작업이 멈춰 있는 동안의 시간 전체가 해당 함수에 잡히지 않는다. Python의 `cProfile` 시간에는 계측 비용이 포함된다. 시간과 최대 RSS 비교에서는 진단 실행을 뺐다. 다시 측정하려면 Node 24 직접 실행 명령의 `node` 바로 뒤에 `--cpu-prof --cpu-prof-dir="$work"`를 붙인다. RePoE는 `python3 -B` 뒤에 `-m cProfile -o "$work/sample.prof"`를 붙여 한 번씩 실행한다.
+
+### 입력과 결과가 같은지 확인한 방법
+
+- 이 버전의 추출기와 기준 버전으로 만든 두 게임의 JSON, 시트, 매니페스트, 경로 파일을 비교했다. Node 22와 24에서 각각 경로 문자열 100,000개, 색인 조회 7,200건, 손상 색인 거부 300건과 부분 읽기 2,700건을 추가로 검사했다. 파일이 잘려 다시 받아야 하는 경우와 로컬 읽기 오류를 구별했고 재사용 버퍼 양쪽의 바이트가 그대로인지 확인했다.
+- RePoE 입력 60,000건을 중복 검사하는 Python 전체 파일 디코더와 대조했다. 중첩 객체, 이스케이프한 중복 키, 잘린 UTF-8, 바이트 순서 표시, 여러 종류의 공백과 청크 경계를 섞었다. 유효한 22,833건의 값과 순서, 나머지 37,167건의 거부 결과가 일치했다. 시세 응답 32,000건은 `b2720be6`와 비교해 같은 9,836건을 통과시키고 같은 22,164건을 거부했다.
+- 별도 사본에서 첫 묶음 뒤 조기 종료, Git 오류 무시, 빈 영어 파일 통과, 잘못된 에센스 또는 모드 참조 누락을 하나씩 유도했다. 새 회귀 테스트는 원본에서 통과했고 다섯 사본에서 모두 실패했다.
+- `exile-core`의 릴리스 벤치마크도 두 공개 팩까지 다시 실행했다. 21개 작업 420쌍의 결과를 확인했고, 처음 표의 8개 작업은 할당 횟수와 요청 바이트, 재할당 횟수가 모두 기존 수치와 같았다. Rust 실행 시간은 이번 도구 최적화의 판정에 쓰지 않았다.
+
+### 새 설치본에서 재현한 결과
+
+아래 [재현 절차](#같은-입력으로-재실행하기)를 두 번 실행했다. `git archive`로 `b2720be6`와 `72ec2e5c`을 풀고 각 디렉터리에서 고정된 버전으로 `npm ci`를 실행했다. 첫 번째는 Node 22의 npm 명령, 두 번째는 Node 24 직접 실행이다. 매 회차 추출기 외에 RePoE와 시세 검증도 각각 별도 프로세스로 실행했다. 아래 표는 이 두 번의 실행을 따로 집계했다.
+
+| 캐시가 있는 표와 아이콘 합계 | 시간 중앙 [범위], ms | 시간 증감 | p95, ms | 최대 RSS 중앙, MiB |
+|---|---|---|---|---|
+| Node 22 · PoE1 | 8,743 [7,222–11,716] → 7,726 [6,369–9,883] | -11.6% (17/20) | 10,633 → 8,665 | 316 → 221 |
+| Node 22 · PoE2 | 6,913 [4,817–8,735] → 5,691 [4,155–7,428] | -17.7% (18/20) | 8,106 → 6,652 | 372 → 249 |
+| Node 24 · PoE1 | 6,968 [5,564–10,775] → 5,473 [3,784–7,001] | -21.5% (18/20) | 9,763 → 6,836 | 385 → 201 |
+| Node 24 · PoE2 | 4,666 [3,367–6,070] → 3,502 [3,003–5,176] | -25.0% (18/20) | 6,001 → 4,764 | 326 → 208 |
+
+네 조합 모두 표와 아이콘의 합계 시간이 줄었다. 개별 명령의 최대 RSS는 160쌍 모두 낮았다. 에센스와 지도 모드도 80쌍 모두 낮았고 시간 차이는 확실하지 않았다. 변경하지 않은 경로 명령은 10/20쌍에서 빨랐다.
+
+**PoE1 아이콘만** 보면 Node 22에서는 2,133 [1,469–3,107] → 2,218 [1,646–3,321] ms(+4.0%, 9/20쌍에서 단축), Node 24에서는 1,466 [1,075–2,793] → 1,257 [946–2,344] ms(−14.3%, 13/20쌍)였다. 두 버전 모두 앞의 시간 개선을 이번 표본만으로는 확인할 수 없었다.
+
+Node 22에서 PoE1 아이콘만 같은 두 설치본으로 3회씩 예열하고 60쌍을 추가 측정했다. 실행 시간은 1,870 [1,402–3,248] → 1,737 [1,225–2,389] ms(-7.1%, 42/60쌍), 최대 RSS는 268,092 [256,532–280,624] → 222,236 [213,452–232,244] KiB(60/60쌍)였다. 먼저 실행한 버전별로 30쌍씩 복원 추출해 시간 중앙값의 증감률을 20,000번 계산했다. 2.5%와 97.5% 분위수는 -10.01%와 -2.75%였다(`random.Random(15081)`). 1분 부하 평균은 1.26 → 1.68이었고 CPU 제한은 없었다. 앞의 20쌍씩 두 번과 이 60쌍을 합치면 100쌍 중 67쌍에서 시간이 줄었다(`p=0.00087`).
+
+두 설치본에서 같은 Python으로 시세 생성과 검증을 새 프로세스에서 재생했다. 갱신과 복구 각각 3쌍 예열 후 40쌍을 쟀다. 각 실행에서 새로 만든 파일을 읽어 검증했다.
+
+| 시세 생성과 검증 | 시간 중앙 [범위], ms | 시간 증감 | p95, ms |
+|---|---|---|---|
+| 갱신 · 첫 번째 | 343.4 [264.1–487.6] → 271.7 [208.8–445.7] | -20.9% (35/40) | 466.7 → 377.7 |
+| 복구 · 첫 번째 | 330.2 [215.0–529.7] → 261.7 [200.8–423.4] | -20.7% (34/40) | 446.7 → 362.0 |
+| 갱신 · 두 번째 | 333.6 [213.8–450.4] → 272.1 [194.1–431.6] | -18.4% (36/40) | 389.1 → 300.4 |
+| 복구 · 두 번째 | 329.6 [253.6–506.0] → 275.0 [196.9–346.3] | -16.5% (36/40) | 381.6 → 326.0 |
+
+설치부터 시세 재생까지 1분 부하 평균은 첫 실행 2.05 → 1.12, 두 번째 1.12 → 1.21이었다. 이 구간에 각각 1회(4.2 ms), 4회(66.3 ms)의 cgroup CPU 제한이 있었고 모든 표본을 포함했다.
+
+빈 캐시에서 Node 22의 두 명령을 다시 연달아 실행했다. PoE1의 합계는 8,125 [7,407–9,101] → 7,302 [6,736–7,737] ms(-10.1%, 11/12쌍), PoE2는 7,147 [5,630–7,945] → 6,627 [5,539–7,630] ms(-7.3%, 7/12쌍)였다. PoE1은 이번 12쌍에서만 시간 차이가 뚜렷했다. 최대 RSS는 24쌍 모두 낮았고 게임별 중앙값은 각각 33.7%, 27.0% 줄었다.
+
+Node 24에서 한 명령씩 새 캐시로 시작했을 때는 PoE1 표가 6,211 [5,808–7,771] → 5,034 [3,693–5,731] ms로 9쌍 모두 빨랐다. PoE2 표는 6/9쌍, 두 아이콘은 각각 5/9쌍에서 빨랐다. 처음에 8/9쌍에서 빨랐던 PoE2 표의 시간 차이도 재확인하지 못했다. 최대 RSS는 네 명령 36쌍 전부 낮았다. 빈 캐시 측정의 1분 부하 평균은 Node 22에서 1.60 → 1.54, Node 24에서 1.54 → 1.26이었다. CPU 제한 횟수는 Node 22에서만 1회 늘었고 두 구간의 누적 제한 시간은 변하지 않았다.
+
+PoE1 아이콘은 빈 캐시에서 1,614 [1,245–2,058] → 1,766 [1,085–1,951] ms로 중앙값이 9.4% 늘어 같은 Node 24 명령으로 3회 예열 후 40쌍을 더 쟀다. 새 40쌍은 1,697 [1,056–2,265] → 1,620 [1,019–2,107] ms로 27쌍에서 짧았다(`p=0.038`). 시간 중앙값 증감률의 재표집 구간은 -12.59% ~ +3.99%였다(같은 방법, 실행 순서별 20쌍, 시드 15082). **앞의 시간 증가는 재현되지 않았고 단축 폭도 확정하기 어렵다.** 최대 RSS는 239,290 → 231,758 KiB로 40쌍 전부 낮았다. 1분 부하 평균은 0.97 → 1.24였고 CPU 제한은 없었다.
+
+### 다른 시세 파일로 비교하기
+
+최신 시세 파일로 검증할 때는 Linux 저장소 루트에서 `PREVIOUS`를 `poe1.json`과 `poe2.json`이 있는 디렉터리로 지정한다. 두 명령 모두 저장해 둔 응답만 사용한다. 입력이 달라지면 처리한 응답 수와 기준 시간도 달라진다.
+
+```sh
+old=$(mktemp -d)
+git show b2720be6:tools/market-mirror/build_mirror.py > "$old/build_mirror.py"
+python3 -B tools/market-mirror/bench_workflow.py "$PREVIOUS" --baseline "$old/build_mirror.py" --raw
+python3 -B tools/market-mirror/bench_replay.py "$PREVIOUS" --baseline "$old/build_mirror.py" --raw
+```
+
+### 같은 입력으로 재실행하기
+
+저장소 루트에서 실행한다. `CACHE`는 두 패치의 파일이 있는 `.cache` 경로다. 그 아래 `3.30.0.9.2`와 `poe2/1.0.1.2.2`에 각각 `_.index.bin`과 번들이 있어야 한다. `SCHEMA`는 [고정한 스키마](../tools/extract/schema/source.json)의 `schema.min.json`이다.
+`ESSENCES`와 `MAPS`는 각각 [RePoE](https://github.com/repoe-fork/repoe-fork.github.io) `d106df28700db65c33d74306033763ca93114d7d`, `3d39e5ceb9d593976afd17cf5354f940990d082a`에서 수정하지 않은 `data` 디렉터리다. 출처까지 대조하므로 `git log -1 --format=%h`가 각각 `d106df2`와 `3d39e5c`인 체크아웃을 사용한다.
+`PREVIOUS`는 [시세 워크플로](../.github/workflows/market-mirror.yml)가 `market-data` 브랜치의 `dist`에서 가져온 두 파일이 있는 디렉터리다.
+측정 입력의 생성 시각은 2026-12-29 UTC 기준으로 PoE1 04:43:02, PoE2 04:43:07이다.
+각 변수에는 절대 경로를 넣는다. 시세 워크플로는 `market-data` 브랜치를 매번 단일 커밋으로 교체한다. 아래 측정에는 당시 파일을 보관한 사본이 필요하다. 스크립트 시작 시 다섯 입력의 SHA-256을 확인한다.
+
+| 입력 | SHA-256 |
+|---|---|
+| 스키마 | `6f25e6da3117e96baa476754546331263607fbd37a42a84478ca1733282c32eb` |
+| PoE1 색인 | `acba52398aed46282a643b6478a3d74cc82d52de31330ca78ee89dae3997a61e` |
+| PoE2 색인 | `54e351e41af084d7a425dd2566285ece5ff8f0ceed04c5207e1c4e489e69e59f` |
+| `poe1.json` | `acedb6e32fa4c28f36ca785a8ffec01b7c5f93888cfdf2f1a0957f3519c294ad` |
+| `poe2.json` | `4cda1639e87287476758c41b8e43e89e143b1b15776964321ed883f15444c4bd` |
+
+<details>
+<summary>Linux에서 두 커밋을 별도 경로에 풀어 표·아이콘·RePoE·시세 비교하기</summary>
+
+아래 Bash는 Linux, Python 3.12, Node 22, npm을 기준으로 한다. Node 24에서 직접 실행할 때는 `export DIRECT=1`을 먼저 설정한다. 이때 경로 추출도 함께 잰다.
+시작할 때 출력한 임시 경로에 두 작업 사본, `samples.json`과 시세 로그 네 개를 남긴다.
+각 행에 시간(ms), CPU(ms), 최대 RSS(KiB) 순서로 중앙값·p95·최솟값·최댓값을 출력한다. `lower`는 각 지표가 줄어든 쌍의 수다.
+입력 복사, 설치와 결과 대조는 측정 구간 밖이다. `check`는 두 시세 파일의 응답 68개를 새 프로세스에서 검사한다. 이 간이 검사의 RSS에는 실행한 부모의 메모리가 섞일 수 있어 검증 단계의 RSS는 작은 부모로 실행하는 `bench_workflow.py`에서 읽는다. `bench_replay.py`는 `main` 내부와 응답 검증에 걸린 시간을 따로 잰다. `bench_workflow.py`는 시세 생성과 검증을 새 프로세스에서 3회 예열하고 40쌍씩 잰다. 추출기는 채워진 캐시를 사용한다. 빈 캐시에서의 파일 응답 재생은 이 절차에서 제외했다.
+
+```bash
+set -euo pipefail
+sha256sum -c - <<PINS
+6f25e6da3117e96baa476754546331263607fbd37a42a84478ca1733282c32eb  $SCHEMA
+acba52398aed46282a643b6478a3d74cc82d52de31330ca78ee89dae3997a61e  $CACHE/3.30.0.9.2/_.index.bin
+54e351e41af084d7a425dd2566285ece5ff8f0ceed04c5207e1c4e489e69e59f  $CACHE/poe2/1.0.1.2.2/_.index.bin
+acedb6e32fa4c28f36ca785a8ffec01b7c5f93888cfdf2f1a0957f3519c294ad  $PREVIOUS/poe1.json
+4cda1639e87287476758c41b8e43e89e143b1b15776964321ed883f15444c4bd  $PREVIOUS/poe2.json
+PINS
+work=$(mktemp -d)
+work=$(cd "$work" && pwd)
+echo "$work"
+for rev in b2720be6 72ec2e5c; do
+  mkdir "$work/$rev"
+  git archive "$rev" tools/extract tools/essences tools/map-mods tools/market-mirror | tar -x -C "$work/$rev"
+  t="$work/$rev/tools/extract"
+  npm ci --prefix "$t" --no-audit --no-fund
+  cp "$SCHEMA" "$t/schema/schema.min.json"
+  mkdir -p "$t/.cache/poe2"
+  cp -R "$CACHE/3.30.0.9.2" "$t/.cache/"
+  cp -R "$CACHE/poe2/1.0.1.2.2" "$t/.cache/poe2/"
+done
+python3 - "$work" "$ESSENCES" "$MAPS" "$PREVIOUS" <<'PY'
+from pathlib import Path
+from statistics import median
+import hashlib, json, math, os, subprocess, sys, time
+
+if not __debug__:
+    raise RuntimeError('verification requires assertions')
+
+base, essences, maps, previous = map(Path, sys.argv[1:])
+revs = ["b2720be6", "72ec2e5c"]
+jobs = [(g, p, a) for g, p in [("poe1", "3.30.0.9.2"), ("poe2", "1.0.1.2.2")]
+        for a in ["tables", "assets"]] + [("essences", essences, "poe1.py"), ("map-mods", maps, "poe1_lines.py")]
+jobs.append(("market-mirror", previous, "check"))
+if os.getenv("DIRECT") == "1":
+    jobs.append(("poe1", None, "routes"))
+
+check = """
+import json, sys
+from pathlib import Path
+from build_mirror import FETCH_TYPES, check_groups, check_size
+count = 0
+for game in FETCH_TYPES:
+    path = Path(sys.argv[1]) / (game + ".json")
+    check_size(game, path.stat().st_size)
+    groups = json.loads(path.read_bytes())["leagues"]
+    check_groups(game, groups)
+    count += sum(map(len, groups.values()))
+print(count)
+"""
+
+def digest(path):
+    with path.open("rb") as raw:
+        return hashlib.file_digest(raw, "sha256").digest()
+
+samples, expected, fetched = {}, {}, {}
+trees = {
+    ("poe1", "routes"): "c772a75941c8d712b91648aa2637bd9fe10c8c351d2195494f5998998dbd82c6",
+    ("poe1", "tables"): "283644d998500834bb95bb23f7520785d3b6701f67fe5b25e9a8c3b4e50dba37",
+    ("poe1", "assets"): "0d2dc1e0dcb5a914e158b1898e29ae89a5867b4a235a119ae3dee37fb60f7bde",
+    ("poe2", "tables"): "d15b5a237fdee9b7f9dcf28f04738050e401678a28933af10d8610afdc1722f2",
+    ("poe2", "assets"): "bd872cd5adf070a693fc7d023f0f50fbb9dfda012fc21b61830cec01244fac73",
+}
+for i in range(-2, 21):
+    for game, source, task in jobs:
+        for rev in (revs if i % 2 else revs[::-1]):
+            root = base / rev
+            tools = root / "tools"
+            log = base / "cli.log"
+            if task == "check":
+                cwd = tools / game
+                cmd = [sys.executable, "-B", "-c", check, source]
+            elif task.endswith(".py"):
+                cwd, dest = "/tmp", root / (task + ".txt")
+                cmd = [sys.executable, "-B", tools / game / task, source, "--output", dest]
+                marker = dest
+            elif task == "routes":
+                cwd, dest = tools / "extract", root / "build/routes"
+                cmd = ["node", "--import", "tsx", "src/routes.ts"]
+                dest.mkdir(parents=True, exist_ok=True)
+                marker = dest / ".must-publish"
+            else:
+                cwd = root
+                raw = root / "build" / ("poe2" if game == "poe2" else "") / "raw" / source
+                dest = raw / ("icons" if task == "assets" else "tables")
+                options = ["--game", game, "--patch", source]
+                cmd = ["npm", "run", "--prefix", "tools/extract", task, "--", *options]
+                if os.getenv("DIRECT") == "1":
+                    cwd = tools / "extract"
+                    cmd = ["node", "--import", "tsx", f"src/{task}.ts", *options]
+                dest.mkdir(parents=True, exist_ok=True)
+                marker = dest / ".must-publish"
+            if task != "check":
+                marker.write_bytes(b"FAIL")
+            with log.open("wb") as out:
+                start = time.monotonic_ns()
+                proc = subprocess.Popen(cmd, cwd=cwd, stdout=out, stderr=subprocess.STDOUT)
+                _, status, usage = os.wait4(proc.pid, 0)
+                ms = (time.monotonic_ns() - start) / 1e6
+                proc.returncode = os.waitstatus_to_exitcode(status)
+            assert proc.returncode == 0 and "받는 중" not in log.read_text(), log
+            if task == "check":
+                assert log.read_text().strip() == "68"
+            elif task.endswith(".py"):
+                fixture = "data/essences-poe1.txt" if game == "essences" else "tests/fixtures/poe1-map-mod-lines.txt"
+                assert digest(dest) == digest(Path("crates/core") / fixture)
+            else:
+                assert not marker.exists()
+                tree = hashlib.sha256()
+                for p in sorted(p for p in dest.rglob("*") if p.is_file()):
+                    tree.update(f"{p.relative_to(dest)} {digest(p).hex()}\n".encode())
+                assert tree.hexdigest() == trees[game, task]
+                if task == "tables":
+                    meta = json.loads((raw / "extract-meta.json").read_bytes())
+                    stamp = meta.pop("fetched_at")
+                    assert stamp.endswith("Z") and stamp != fetched.get((game, rev))
+                    fetched[game, rev] = stamp
+                    assert meta == expected.setdefault(game, meta)
+            if i > 0:
+                cpu = (usage.ru_utime + usage.ru_stime) * 1000
+                samples.setdefault((game, task, rev), []).append((ms, cpu, usage.ru_maxrss))
+    print(f"round={i} load={os.getloadavg()[0]:.2f}", flush=True)
+(base / "samples.json").write_text(json.dumps({" ".join(k): v for k, v in samples.items()}))
+for name, rows in sorted(samples.items()):
+    print(name, [(median(v), sorted(v)[math.ceil(0.95 * len(v)) - 1], min(v), max(v)) for v in zip(*rows)])
+    if name[-1] == revs[1]:
+        prior = samples[name[:2] + (revs[0],)]
+        print("lower", [sum(b[k] < a[k] for a, b in zip(prior, rows)) for k in range(3)])
+PY
+for run in 1 2 3; do
+  python3 -B "$work/72ec2e5c/tools/market-mirror/bench_replay.py" "$PREVIOUS" \
+    --baseline "$work/b2720be6/tools/market-mirror/build_mirror.py" --raw | tee "$work/market-$run.log"
+done
+python3 -B "$work/72ec2e5c/tools/market-mirror/bench_workflow.py" "$PREVIOUS" \
+  --baseline "$work/b2720be6/tools/market-mirror/build_mirror.py" --raw | tee "$work/market-workflow.log"
+```
+
+</details>
+
+<details>
+<summary>같은 파일로 빈 캐시의 CDN 요청 재생하기</summary>
+
+앞 단계에서 출력한 임시 디렉터리의 절대 경로를 `work`로 사용한다. 그 안의 검증된 결과와 번들 원본은 그대로 둔다.
+Node 22는 `tables`에 이어 `assets`를 실행한다. Node 24는 앞처럼 `DIRECT=1`을 내보내면 명령마다 별도 디렉터리를 사용한다.
+`fetch`는 요청받은 번들만 로컬에서 읽는다. 시간과 CPU 단위는 ms, 최대 RSS는 KiB다. 원시 측정값은 `cold.json`에 남긴다.
+
+```bash
+set -euo pipefail
+cat >"$work/cache.mjs" <<'JS'
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+
+const { GAME, PATCH, SOURCE } = process.env;
+const prefix = `https://${GAME === "poe1" ? "patch" : "patch-poe2"}.poecdn.com/${PATCH}/Bundles2/`;
+const seen = new Set();
+globalThis.fetch = async url => {
+  assert(typeof url === "string" && url.startsWith(prefix), url);
+  const file = url.slice(prefix.length).replaceAll("@", "%40").replaceAll("/", "@");
+  assert(file.endsWith(".bin") && !file.includes("\\") && !seen.has(file), file);
+  seen.add(file);
+  return { ok: true, status: 200, async arrayBuffer() {
+    const bytes = await readFile(path.join(SOURCE, file));
+    assert.equal(bytes.byteLength, bytes.buffer.byteLength);
+    return bytes.buffer;
+  }};
+};
+JS
+python3 - "$work" <<'PY'
+import hashlib, json, os, shutil, subprocess, sys, tempfile, time
+from pathlib import Path
+from statistics import median
+
+if not __debug__:
+    raise RuntimeError("verification requires assertions")
+base = Path(sys.argv[1]).resolve()
+direct = os.getenv("DIRECT") == "1"
+jobs = [("tables",), ("assets",)] if direct else [("tables", "assets")]
+revs = ["b2720be6", "72ec2e5c"]
+samples, requests = {}, {}
+
+def hashes(root):
+    result = {}
+    for p in root.rglob("*"):
+        if p.is_file():
+            with p.open("rb") as f:
+                result[p.relative_to(root)] = hashlib.file_digest(f, "sha256").digest()
+    assert result
+    return result
+
+def measure(tmp, rev, game, patch, stages):
+    origin = base / rev
+    src = origin / "tools/extract"
+    dst = tmp / "tools/extract"
+    for part in ["src", "vendor", "schema"]:
+        shutil.copytree(src / part, dst / part)
+    for name in ["package.json", "tsconfig.json", "package-lock.json"]:
+        shutil.copyfile(src / name, dst / name)
+    (dst / "node_modules").symlink_to(src / "node_modules", target_is_directory=True)
+    sub = "" if game == "poe1" else game
+    source = src / ".cache" / sub / patch
+    raw = Path("build") / sub / "raw" / patch
+    hook = (base / "cache.mjs").as_uri()
+    env = dict(os.environ, GAME=game, PATCH=patch, SOURCE=str(source))
+    calls, urls = [], []
+    for action in stages:
+        args = ["--game", game, "--patch", patch]
+        if direct:
+            cmd = ["node", "--import", "tsx", "--import", hook, f"src/{action}.ts", *args]
+        else:
+            cmd = ["npm", "run", "--prefix", "tools/extract", action, "--", *args]
+            env["NODE_OPTIONS"] = "--import " + hook
+        with (base / "cold.log").open("wb") as out:
+            start = time.monotonic_ns()
+            proc = subprocess.Popen(cmd, cwd=dst if direct else tmp, env=env, stdout=out, stderr=out)
+            _, status, usage = os.wait4(proc.pid, 0)
+            elapsed = (time.monotonic_ns() - start) / 1e6
+            proc.returncode = os.waitstatus_to_exitcode(status)
+        log = (base / "cold.log").read_text()
+        assert proc.returncode == 0 and "다시 받는다" not in log, log
+        urls.extend(line.removeprefix("받는 중: ") for line in log.splitlines() if line.startswith("받는 중: "))
+        calls.append((elapsed, (usage.ru_stime + usage.ru_utime) * 1000, usage.ru_maxrss))
+    cached = hashes(dst / ".cache" / sub / patch)
+    tables, icons = (27, 15) if game == "poe1" else (30, 46)
+    expected = (tables if stages[0] == "tables" else icons) if direct else tables + icons - 1
+    assert len(set(urls)) == len(urls) == len(cached) == expected
+    assert urls == requests.setdefault((game, stages), urls)
+    for key, sha in cached.items():
+        with (source / key).open("rb") as f:
+            assert hashlib.file_digest(f, "sha256").digest() == sha
+    for action in stages:
+        folder = raw / ("tables" if action == "tables" else "icons")
+        assert hashes(tmp / folder) == hashes(origin / folder)
+    if "tables" in stages:
+        def metadata(root):
+            meta = json.loads((root / raw / "extract-meta.json").read_bytes())
+            assert meta.pop("fetched_at").endswith("Z")
+            return meta
+        assert metadata(tmp) == metadata(origin)
+    return sum(c[0] for c in calls), sum(c[1] for c in calls), max(c[2] for c in calls)
+
+for i in (range(10) if direct else range(-2, 13)):
+    for game, patch in [("poe1", "3.30.0.9.2"), ("poe2", "1.0.1.2.2")]:
+        for stages in jobs:
+            for rev in (revs if i % 2 else revs[::-1]):
+                with tempfile.TemporaryDirectory(dir=base) as tmp:
+                    row = measure(Path(tmp), rev, game, patch, stages)
+                if i > 0:
+                    samples.setdefault(" ".join((game, *stages, rev)), []).append(row)
+    print("round", i, flush=True)
+(base / "cold.json").write_text(json.dumps(samples))
+for key, rows in samples.items():
+    print(key, [(median(x), min(x), max(x)) for x in zip(*rows)])
+PY
+```
+
+</details>
