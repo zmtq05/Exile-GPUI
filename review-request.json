@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "35dc8b0daf8164a49b0c75488e2116a4",
+  "request_id": "47a071c14861082807483bcd4c7f8a46",
   "pr_number": 443,
-  "head_sha": "993962a40952d50f93b34efd422c279a15fb11c8",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `993962a`\n\n기존 지적은 남아 있습니다. 독립 리뷰어 두 명이 재검토했으며 신규 지적은 없습니다. 형식 검증 제한 시간은 늘어났지만, 최신 CI 결과는 아직 확인되지 않았습니다.",
+  "head_sha": "413096eafc244101ce79bbc4eb84c7b0c787fbe7",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `413096e`\n\n이전 지적이 해결됐습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
   "comments": []
 }
