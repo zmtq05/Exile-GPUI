@@ -2,6 +2,9 @@ use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, size};
 
 use super::*;
 
+#[path = "../../../tests/race_stress/cheatsheet.rs"]
+mod race_stress;
+
 fn open_with_initial_scan(
     app: &mut TestAppContext,
     dir: PathBuf,

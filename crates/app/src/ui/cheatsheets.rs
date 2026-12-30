@@ -1231,6 +1231,7 @@ impl Render for CheatSheetView {
                 )
             }))
             .children(self.user_sheets.iter().enumerate().map(|(index, sheet)| {
+                let list = self.sheet_list_id;
                 widgets::ledger_tab(
                     sheet.name.clone(),
                     self.active_tab == ActiveTab::User(index),
@@ -1244,10 +1245,12 @@ impl Render for CheatSheetView {
                 .debug_selector(move || format!("cheat-sheet-user-tab-{index}"))
                 // 시트가 많으면 이름 끝의 번호부터 잘린다.
                 .pressable(
-                    ("cheat-sheet-user-tab", index),
+                    Arc::<Path>::from(sheet.path.as_path()),
                     true,
                     cx.listener(move |view, _, _, cx| {
-                        view.select_user_sheet(index, cx);
+                        if view.sheet_list_id == list {
+                            view.select_user_sheet(index, cx);
+                        }
                     }),
                 )
                 .tooltip({
