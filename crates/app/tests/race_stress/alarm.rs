@@ -2,6 +2,7 @@ use super::TimerList;
 use crate::ui::{
     leak_check::LeakCheck,
     notepad::{AlarmView, QolModel},
+    test_mouse::release_left,
     text_input::TextInputClipboard,
     theme,
 };
@@ -124,17 +125,7 @@ async fn held_buttons_do_not_start_or_delete_a_timer_replaced_by_a_delayed_paste
                     .contains(&button)
             );
         }
-        // simulate_mouse_up은 밀린 화면 갱신을 먼저 처리한다.
-        alarm.update(|window, cx| {
-            window.dispatch_event(
-                gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
-                    position: button,
-                    click_count: 1,
-                    ..Default::default()
-                }),
-                cx,
-            );
-        });
+        release_left(&mut alarm, button);
         model.read_with(app, |m, _| {
             assert_eq!(
                 m.clock.active().first().map(|alarm| &alarm.label),

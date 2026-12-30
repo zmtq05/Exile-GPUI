@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     app::MenuInput,
-    ui::{calibrate::CalibrateEvent, leak_check::LeakCheck},
+    ui::{calibrate::CalibrateEvent, leak_check::LeakCheck, test_mouse::release_left},
 };
 use exile_core::detect::{CaptureMethod, Image};
 use exile_platform::hook::{CalibrationKey, HookEvent};
@@ -99,16 +99,7 @@ async fn recapturing_after_escape_drops_the_old_press_and_keyboard_adjustments(
             if redraw {
                 editor.run_until_parked_with_frame();
             }
-            editor.update(|window, cx| {
-                window.dispatch_event(
-                    gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
-                        position: button,
-                        click_count: 1,
-                        ..Default::default()
-                    }),
-                    cx,
-                );
-            });
+            release_left(&mut editor, button);
             late.await;
             drain(&mut c, &mut cx).await;
             editor.run_until_parked_with_frame();
