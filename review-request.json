@@ -1,16 +1,16 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "e5f053bdb9994b0151072c955cb823e7",
-  "pr_number": 448,
-  "head_sha": "ea534c38835c5a488e03b38909741db6dc8d1d00",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `ea534c3`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 1건입니다.",
+  "request_id": "8c955fd4c023f0e2d2c045676dff9593",
+  "pr_number": 449,
+  "head_sha": "46b64dcfed83481412c546f70e155daaf31c6111",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `46b64dc`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 1건입니다.",
   "comments": [
     {
-      "path": "README.md",
-      "line": 35,
+      "path": "crates/core/src/settings/save.rs",
+      "line": 535,
       "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  비공개 클립보드 내용도 보존되는 것으로 안내됩니다**\n\n비공개 표시된 클립보드 내용은 저장하지 않는 정책이므로 복원 과정에서 클립보드를 비웁니다. 새 안내는 다른 앱이 클립보드를 변경하지 않으면 원래대로 복원된다고 설명해, 사용자가 비공개 내용도 보존된다고 오해할 수 있습니다."
+      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  외부에서 순서가 바뀐 중복 그룹의 원문을 잘못 보존할 수 있습니다**\n\n설정값은 같지만 주석과 추가 필드가 다른 그룹 A, B, C를 편집하는 동안 외부에서 원문 순서를 A, C, B로 바꾸면 값 비교로는 충돌을 감지하지 못합니다. 사용자가 B를 삭제해 저장할 때 최신 행에 이전 순번의 식별자가 연결되므로, 남겨야 할 C의 주석과 추가 필드 대신 B의 원문이 보존될 수 있습니다."
     }
   ]
 }
