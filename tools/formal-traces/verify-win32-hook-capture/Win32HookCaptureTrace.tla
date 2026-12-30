@@ -3,8 +3,10 @@ EXTENDS Win32HookCapture, RustEvents
 
 VARIABLE pressedAt
 TraceInit ==
-    /\ Init /\ BeginTrace /\ pressedAt = 0
+    /\ Init /\ BeginTrace
+    /\ pressedAt = IF part = "picture" THEN <<0, 0>> ELSE 0
     /\ part = CASE RustEvent.op = "PublishScene" -> "wheel"
+                 [] RustEvent.op = "PictureDown" -> "picture"
                  [] RustEvent.op = "HoldDown" -> "hold"
                  [] OTHER -> "retry"
 
@@ -13,6 +15,9 @@ TraceInit ==
 Environment(e) ==
     CASE e.op = "PublishScene" ->
             BeginSceneWrite \/ (WriteScene /\ sc_shown' = Scene(e.arg[1], e.arg[2]))
+      [] part = "picture" ->
+            \/ e.arg[3] = "drain" /\ PictureService
+            \/ e.arg[3] = "busy" /\ detail.channel = Vacant /\ (PictureOther \/ PictureRetry)
       [] e.op = "WheelInput" -> SyncMode
       [] e.op = "PasteInput" -> EnterWheel
       [] e.op = "Down" ->
@@ -58,9 +63,28 @@ Hold(e) ==
        /\ e.after = <<detail'.phase, IF detail'.state = "waiting" THEN pressedAt' + 100 ELSE -1,
                       detail'.state = "open">>
 
+\* The core calls do not inspect Win32 queue capacity. The scenario
+\* chooses when the consumer runs and when another event occupies a slot.
+PicturesStep(e) ==
+    LET i == e.arg[1]
+        at == e.arg[2]
+        due == {k \in Pictures : at - pressedAt[k] >= 100}
+    IN /\ CASE e.arg[3] = "drain" -> PictureReady
+            [] e.arg[3] = "busy" -> detail.channel # Vacant
+            [] OTHER -> e.arg[3] = "keep"
+       /\ CASE e.op = "PictureDown" -> PictureDown(i)
+            [] e.op = "PictureTick" -> PictureTick(due)
+            [] e.op = "PictureUp" -> PictureEnd(i, IF i \in due THEN "up" ELSE "tap")
+            [] OTHER -> PictureEnd(i, "cancel")
+       /\ pressedAt' = IF e.op = "PictureDown" THEN [pressedAt EXCEPT ![i] = at] ELSE pressedAt
+       /\ e.after = <<detail'.raw, [k \in Pictures |->
+             <<IF detail'.keys[k] = "waiting" THEN pressedAt'[k] + 100 ELSE -1,
+               detail'.keys[k] = "open">>]>>
+
 Observe(e) ==
     CASE e.op = "Down" -> Down(e)
       [] e.op \in {"HoldDown", "HoldTimer", "HoldUp", "HoldCancel"} -> Hold(e)
+      [] e.op \in {"PictureDown", "PictureTick", "PictureUp", "PictureCancel"} -> PicturesStep(e)
       [] e.op = "Deadline" -> Deadline(e)
       [] e.op = "Reset" -> RtWheelCancel /\ UNCHANGED pressedAt /\ e.after = Machine("none")
       [] e.op = "Up" -> Up(e)
@@ -76,9 +100,10 @@ Observe(e) ==
 
 TraceNext ==
     \/ /\ AdvanceTrace /\ Observe(RustEvent)
-       /\ IF part = "hold" THEN UNCHANGED primary ELSE UNCHANGED detail
+       /\ IF part \in {"hold", "picture"} THEN UNCHANGED primary ELSE UNCHANGED detail
     \/ /\ traceIndex <= Len(Cases[traceName])
-       /\ Environment(RustEvent) /\ UNCHANGED <<traceName, traceIndex, pressedAt, detail>>
+       /\ Environment(RustEvent) /\ UNCHANGED <<traceName, traceIndex, pressedAt>>
+       /\ IF part = "picture" THEN UNCHANGED primary ELSE UNCHANGED detail
     \/ /\ EndTrace /\ UNCHANGED <<vars, pressedAt>>
 
 ModelStepAllowed == [][Next]_<<vars, traceName, traceIndex>>

@@ -59,22 +59,76 @@ fn machine(name: &'static str, key: ActionKey, start: u32, events: &[Event]) -> 
                 ("Reset", 0, None)
             }
         };
-        let phase = match action {
-            Some(Action { key: k, phase }) if k == key => match phase {
-                ActionPhase::Long => "long",
-                ActionPhase::Short => "short",
-                ActionPhase::Release if hold => "release",
-                ActionPhase::Press | ActionPhase::Release | ActionPhase::Pending => {
-                    panic!("unexpected phase {phase:?}")
-                }
-            },
-            None => "none",
-            unexpected => panic!("unexpected raw machine action {unexpected:?}"),
-        };
+        let phase = raw_phase(key, action);
         let due = machine
             .deadline()
             .map_or(-1, |t| t.wrapping_sub(start) as i32);
         trace.step(op, offset, (phase, due, machine.is_hold_open()));
+    }
+    trace
+}
+
+fn raw_phase(key: ActionKey, action: Option<Action>) -> &'static str {
+    match action {
+        Some(Action { key: k, phase }) if k == key => match phase {
+            ActionPhase::Long => "long",
+            ActionPhase::Short => "short",
+            ActionPhase::Release if key != ActionKey::Omni => "release",
+            ActionPhase::Press | ActionPhase::Release | ActionPhase::Pending => {
+                panic!("unexpected phase {phase:?}")
+            }
+        },
+        None => "none",
+        unexpected => panic!("unexpected raw machine action {unexpected:?}"),
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Picture {
+    Start(usize, i32),
+    Tick(i32),
+    End(usize, i32),
+    Cancel(usize),
+}
+
+fn pictures(name: &str, events: &[(Picture, &str)]) -> Trace {
+    use Picture::*;
+    let mut trace = Trace::new(name);
+    let mut pair =
+        [ActionKey::GuideHint, ActionKey::ZoneLayout].map(|key| KeyMachine::new(key, 100));
+    let start = u32::MAX - 50;
+    // Queue pressure and drains are replay inputs. Only KeyMachine outputs
+    // and each machine's deadline and open flag are observations.
+    for &(event, queue) in events {
+        let mut actions = [None, None];
+        let (op, index, time) = match event {
+            Start(i, t) => {
+                actions[i - 1] =
+                    pair[i - 1].on_hold_event(RawKey::Down, start.wrapping_add_signed(t));
+                ("PictureDown", i, t)
+            }
+            Tick(t) => {
+                actions = pair
+                    .each_mut()
+                    .map(|m| m.on_deadline(start.wrapping_add_signed(t)));
+                ("PictureTick", 0, t)
+            }
+            End(i, t) => {
+                actions[i - 1] =
+                    pair[i - 1].on_hold_event(RawKey::Up, start.wrapping_add_signed(t));
+                ("PictureUp", i, t)
+            }
+            Cancel(i) => {
+                actions[i - 1] = pair[i - 1].cancel_hold();
+                ("PictureCancel", i, 0)
+            }
+        };
+        let phases = [0, 1].map(|i| raw_phase(pair[i].key(), actions[i]));
+        let states = pair.each_ref().map(|m| {
+            let due = m.deadline().map_or(-1, |t| t.wrapping_sub(start) as i32);
+            (due, m.is_hold_open())
+        });
+        trace.step(op, (index, time, queue), (phases, states));
     }
     trace
 }
@@ -153,6 +207,7 @@ fn wheel(name: &'static str, sets: &'static str, front: &'static str, spot: &'st
 
 #[test]
 fn verify_win32_hook_capture() {
+    use Picture::*;
     export(
         "verify-win32-hook-capture",
         [
@@ -208,6 +263,81 @@ fn verify_win32_hook_capture() {
                 ActionKey::ZoneLayout,
                 1000,
                 &[Down(0), Deadline(100), Up(101), Down(230), Up(250)],
+            ),
+            pictures(
+                "pictures_tied",
+                &[
+                    (Start(2, 0), "drain"),
+                    (Start(1, 0), "drain"),
+                    (Tick(100), "keep"),
+                    (Cancel(1), "keep"),
+                    (Cancel(2), "keep"),
+                    (Start(2, 200), "drain"),
+                    (End(2, 230), "keep"),
+                ],
+            ),
+            pictures(
+                "pictures_reverse_close",
+                &[
+                    (Start(1, 0), "drain"),
+                    (Start(2, 20), "drain"),
+                    (Tick(100), "keep"),
+                    (Tick(120), "drain"),
+                    (End(2, 124), "busy"),
+                    (End(1, 130), "keep"),
+                    (Start(1, 150), "drain"),
+                    (Cancel(1), "keep"),
+                ],
+            ),
+            pictures(
+                "pictures_timer_full",
+                &[
+                    (Start(1, 0), "drain"),
+                    (Tick(100), "busy"),
+                    (Cancel(1), "keep"),
+                    (Start(1, 200), "drain"),
+                    (Tick(300), "keep"),
+                    (End(1, 301), "drain"),
+                ],
+            ),
+            pictures(
+                "pictures_long_on_up",
+                &[
+                    (Start(2, 0), "drain"),
+                    (End(2, 100), "busy"),
+                    (Start(2, 120), "drain"),
+                    (End(2, 220), "keep"),
+                    (Start(1, 260), "drain"),
+                    (End(1, 301), "keep"),
+                ],
+            ),
+            pictures(
+                "pictures_late_tap",
+                &[
+                    (Start(1, 0), "drain"),
+                    (Start(2, 50), "drain"),
+                    (Tick(100), "keep"),
+                    (End(1, 99), "keep"),
+                    (Tick(150), "keep"),
+                    (End(2, 149), "keep"),
+                    (Start(1, 170), "drain"),
+                    (Tick(269), "keep"),
+                    (Cancel(1), "keep"),
+                ],
+            ),
+            pictures(
+                "pictures_cancel_waiting",
+                &[
+                    (Start(2, 0), "drain"),
+                    (Start(1, 1), "drain"),
+                    (Cancel(2), "keep"),
+                    (Tick(100), "keep"),
+                    (Tick(101), "keep"),
+                    (Cancel(1), "drain"),
+                    (Start(2, 140), "drain"),
+                    (Tick(240), "keep"),
+                    (End(2, 252), "drain"),
+                ],
             ),
             wheel("fixed", "fixed", "none", "bare"),
             wheel("scroll", "scroll", "none", "links"),

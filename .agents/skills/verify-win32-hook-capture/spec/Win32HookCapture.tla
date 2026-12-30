@@ -20,6 +20,7 @@
  *              omni_input.rs omni_down, menu/mod.rs handle_hook dropping a stale press)
  *
  *   - "hold":  HoldTap, including a delayed short key-up after Long
+ *   - "picture": GuideHint and ZoneLayout share one free slot and retain separate endings
  *   - "gate":  WheelGate admission, throttle and back-pressure after routing
  *   - "worker": capture_worker.rs closure during a queued or in-flight capture
  *
@@ -30,7 +31,7 @@
 EXTENDS Integers, Sequences
 
 CONSTANTS
-    Parts,           \* subset of {"menu", "key", "wgc", "wheel", "stash", "cal", "retry", "hold", "gate", "worker"}
+    Parts,           \* subset of {"menu", "key", "wgc", "wheel", "stash", "cal", "retry", "hold", "gate", "worker", "picture"}
     Modes,           \* subset of {"Default", "Wheel"} reachable by the wheel part
     WatchSet,        \* gem-links window in a scene: subset of {"off", "fixed", "scroll"}; must
                      \* contain "off". "scroll" is Wheel::Sets { takes: true }.
@@ -178,8 +179,107 @@ EmptyStash == [sample |-> "default", delta |-> 0, before |-> 0, remainder |-> 0,
 EmptyHold == [state |-> "idle", phase |-> "none", release |-> FALSE, replay |-> FALSE]
 EmptyGate == [age |-> 2, ready |-> FALSE, throttled |-> FALSE, consumed |-> FALSE, sent |-> FALSE]
 EmptyWorker == [state |-> "ready", closed |-> FALSE, sent |-> FALSE, failed |-> FALSE]
+\* GuideHint (1) and ZoneLayout (2) in one foreground epoch.
+\* One free channel slot at most. Long may overflow, Release has a
+\* separate retry slot for each key. Only admitted presses reach core.
+Pictures == 1..2
+Vacant == <<"free", 0>>
+NoOutput == <<"none", "none">>
+PictureInit == [keys |-> <<"idle", "idle">>, raw |-> NoOutput,
+                channel |-> Vacant, pending |-> <<>>, opened |-> {}]
+
+PictureType ==
+    /\ detail.keys \in [Pictures -> {"idle", "waiting", "open"}]
+    /\ detail.raw \in [Pictures -> {"none", "long", "short", "release"}]
+    /\ detail.channel \in {Vacant, <<"other", 0>>} \cup ({"long", "release"} \X Pictures)
+    /\ detail.pending \in Seq(Pictures) /\ Len(detail.pending) <= 2
+    /\ detail.opened \subseteq Pictures
+
+PictureReady == detail.channel = Vacant /\ detail.pending = <<>>
+PictureDown(i) ==
+    /\ detail.keys[i] = "idle" /\ PictureReady
+    /\ detail' = [detail EXCEPT !.keys[i] = "waiting", !.raw = NoOutput]
+
+FlushPicture(s) ==
+    IF s.channel = Vacant /\ s.pending # <<>>
+    THEN [s EXCEPT !.channel = <<"release", Head(s.pending)>>, !.pending = Tail(@)]
+    ELSE s
+
+PictureTick(due) ==
+    LET fired == {i \in due : detail.keys[i] = "waiting"}
+        first == IF 1 \in fired THEN 1 ELSE 2
+        s == IF fired = {} THEN detail ELSE FlushPicture(detail)
+    IN detail' = [s EXCEPT
+            !.keys = [i \in Pictures |-> IF i \in fired THEN "open" ELSE s.keys[i]],
+            !.raw = [i \in Pictures |-> IF i \in fired THEN "long" ELSE "none"],
+            !.channel = IF fired # {} /\ @ = Vacant THEN <<"long", first>> ELSE @]
+
+\* A late tap after a timer closes the picture. On a long key-up before
+\* the timer the hook sends Release only if this same Long got through.
+PictureEnd(i, mode) ==
+    /\ detail.keys[i] # "idle"
+    /\ LET open == detail.keys[i] = "open"
+           raw == CASE mode = "tap" -> "short"
+                    [] open -> "release"
+                    [] mode = "cancel" -> "none"
+                    [] OTHER -> "long"
+           s == IF open \/ raw = "long" THEN FlushPicture(detail) ELSE detail
+           paired == raw = "long" /\ s.channel = Vacant
+       IN detail' = [s EXCEPT !.keys[i] = "idle", !.raw = [NoOutput EXCEPT ![i] = raw],
+            !.channel = IF paired THEN <<"long", i>>
+                        ELSE IF open /\ @ = Vacant THEN <<"release", i>> ELSE @,
+            !.pending = IF paired \/ (open /\ s.channel # Vacant) THEN Append(@, i) ELSE @]
+
+PictureOther ==
+    /\ PictureReady
+    /\ detail' = [detail EXCEPT !.channel = <<"other", 0>>]
+PictureConsume ==
+    /\ detail.channel # Vacant
+    /\ LET i == detail.channel[2]
+       IN detail' = [detail EXCEPT !.channel = Vacant,
+            !.opened = CASE detail.channel[1] = "long" -> @ \cup {i}
+                         [] detail.channel[1] = "release" -> @ \ {i}
+                         [] OTHER -> @]
+PictureRetry ==
+    /\ detail.channel = Vacant /\ detail.pending # <<>>
+    /\ detail' = FlushPicture(detail)
+PictureService == PictureRetry \/ PictureConsume
+PictureNext ==
+    \/ \E i \in Pictures: PictureDown(i) \/ \E mode \in {"tap", "up", "cancel"}: PictureEnd(i, mode)
+    \/ \E due \in SUBSET Pictures: PictureTick(due)
+    \/ PictureOther \/ PictureService
+
+Closing(i) ==
+    detail.channel = <<"release", i>> \/ \E j \in 1..Len(detail.pending): detail.pending[j] = i
+PictureCustody ==
+    part = "picture" =>
+        /\ \A i \in Pictures:
+             /\ (Closing(i) => detail.keys[i] = "idle")
+             /\ (detail.keys[i] = "idle" /\ (i \in detail.opened \/ detail.channel = <<"long", i>>)
+                  => Closing(i))
+             /\ Len(SelectSeq(detail.pending, LAMBDA k: k = i)) +
+                (IF detail.channel = <<"release", i>> THEN 1 ELSE 0) <= 1
+
+PictureOrder ==
+    [][part = "picture" =>
+        /\ (detail.channel = Vacant /\ detail.pending # <<>> /\ detail'.channel # Vacant =>
+              detail'.channel = <<"release", Head(detail.pending)>>)
+        /\ (PictureReady /\ detail'.raw = <<"long", "long">> /\ detail.keys = <<"waiting", "waiting">>
+             => detail'.channel = <<"long", 1>>)
+        /\ (\A i \in Pictures: detail.keys[i] # "idle" /\ detail'.keys[i] = "idle" =>
+              Closing(i)' = (detail.keys[i] = "open" \/ (detail'.raw[i] = "long" /\ PictureReady)))
+        /\ (PictureConsume => \A i \in Pictures:
+              (i \in detail'.opened) = (detail.channel = <<"long", i>> \/
+                  (i \in detail.opened /\ detail.channel # <<"release", i>>)))]_vars
+
+PictureReleaseProgress ==
+    WF_vars(part = "picture" /\ UNCHANGED primary /\ PictureService /\ PictureNext) =>
+        \A i \in Pictures: (part = "picture" /\ Closing(i))
+           ~> (part = "picture" /\ ~Closing(i) /\ i \notin detail.opened)
+
 DetailInit(p) ==
     CASE p = "hold" -> EmptyHold
+      [] p = "picture" -> PictureInit
       [] p = "gate" -> EmptyGate
       [] p = "worker" -> EmptyWorker
       [] OTHER -> [state |-> "off"]
@@ -189,6 +289,7 @@ DetailType ==
            /\ detail.state \in {"idle", "waiting", "open"}
            /\ detail.phase \in {"none", "short", "long", "release"}
            /\ detail.release \in BOOLEAN /\ detail.replay \in BOOLEAN
+      [] part = "picture" -> PictureType
       [] part = "gate" ->
            /\ detail.age \in 0..2 /\ detail.ready \in BOOLEAN /\ detail.throttled \in BOOLEAN
            /\ detail.consumed \in BOOLEAN /\ detail.sent \in BOOLEAN
@@ -1100,6 +1201,7 @@ Next ==
        /\ UNCHANGED detail
     \/ /\ UNCHANGED primary
        /\ \/ part = "hold" /\ HoldNext
+          \/ part = "picture" /\ PictureNext
           \/ part = "gate" /\ GateNext
           \/ part = "worker" /\ WorkerNext
 
@@ -1327,5 +1429,5 @@ Service ==
              \/ part = "cal" /\ CalRecover
        \/ part = "worker" /\ UNCHANGED primary /\ ServiceWorker
 
-ServiceProgress == WF_vars(Service) => (AwaitingService ~> ~AwaitingService)
+ServiceProgress == WF_vars(Service /\ Next) => (AwaitingService ~> ~AwaitingService)
 ====
