@@ -1,5 +1,5 @@
 use crate::ui::widgets::{HintInput, Pressable as _};
-use exile_core::input::scene::{Surface, SurfaceKind};
+use exile_core::input::scene::{Surface, SurfaceId, SurfaceKind};
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -49,6 +49,7 @@ pub struct QolModel {
     /// 탭 순번별로 지금 보이는 고정 메모 페이지(0부터). 원본처럼 실행 중에만 기억하고,
     /// 탭을 지우면 `forget_tab_page`로 순번을 옮긴다.
     note_pages: HashMap<usize, usize>,
+    wheel_revision: u64,
 }
 
 struct QuickDraft {
@@ -210,6 +211,7 @@ impl QolModel {
             quick_note: None,
             quick_draft: None,
             note_pages: HashMap::new(),
+            wheel_revision: 0,
         };
         if !model.read_only {
             let mut corrected = false;
@@ -250,24 +252,33 @@ impl QolModel {
             .collect()
     }
 
-    /// 페이지가 여럿인 고정 메모 중 `paged`번째를 넘긴다. 휠 위는 앞 페이지다.
-    pub fn turn_page(&mut self, paged: usize, up: bool) -> bool {
-        let Some((index, page, pages)) = self
-            .notes
+    pub(crate) fn note_wheel_id(&self, mut id: SurfaceId) -> SurfaceId {
+        // 창을 다시 열 때의 번호와 휠 대상이 바뀐 횟수는 둘 다 증가만 한다.
+        id.opening += self.wheel_revision;
+        id
+    }
+
+    fn paged_tabs(notes: &NotepadStore) -> impl Iterator<Item = (usize, usize)> {
+        notes
             .tabs
             .iter()
             .enumerate()
             .filter(|(_, tab)| tab.pinned)
-            .map(|(index, tab)| {
-                let pages = tab.pages().len();
-                let page = self.note_pages.get(&index).copied().unwrap_or(0);
-                (index, page.min(pages - 1), pages)
-            })
-            .filter(|&(_, _, pages)| pages > 1)
-            .nth(paged)
-        else {
+            .map(|(index, tab)| (index, tab.pages().len()))
+            .filter(|&(_, pages)| pages > 1)
+    }
+
+    /// 페이지가 여럿인 고정 메모 중 `paged`번째를 넘긴다. 휠 위는 앞 페이지다.
+    pub fn turn_page(&mut self, paged: usize, up: bool) -> bool {
+        let Some((index, pages)) = Self::paged_tabs(&self.notes).nth(paged) else {
             return false;
         };
+        let page = self
+            .note_pages
+            .get(&index)
+            .copied()
+            .unwrap_or(0)
+            .min(pages - 1);
         let next = if up {
             page.saturating_sub(1)
         } else {
@@ -309,7 +320,13 @@ impl QolModel {
         if self.notes == notes {
             return Ok(false);
         }
+        let targets_changed = Self::paged_tabs(&self.notes)
+            .map(|(index, _)| index)
+            .ne(Self::paged_tabs(&notes).map(|(index, _)| index));
         self.commit_notes(|current| *current = notes)?;
+        if targets_changed {
+            self.wheel_revision += 1;
+        }
         Ok(true)
     }
 
