@@ -3,7 +3,7 @@ use std::{cell::RefCell, fs, path::Path};
 use exile_core::{
     input::bindings::ResolvedKey,
     map_tracker::{MAX_MAP_NOTES, MapNote, MapTracker},
-    settings::{Draft, SettingKey, Settings, SettingsSaveError},
+    settings::{Draft, SavedDraft, SettingKey, Settings, SettingsSaveError},
 };
 use tempfile::tempdir;
 
@@ -48,11 +48,10 @@ fn edit(trace: &mut Trace, draft: &mut Draft, ms: u32, rule: &str, typing: bool)
     );
 }
 
-fn save(trace: &mut Trace, path: &Path, draft: &mut Draft, submitted: &Draft) {
-    let before = disk(path);
+fn write_draft(path: &Path, submitted: &Draft) -> Result<SavedDraft, SettingsSaveError> {
     // Stable, distinct key IDs for this save. The fixture never edits bindings.
     let keys = RefCell::new(Vec::new());
-    let result = submitted.save(path, |hotkey| {
+    submitted.save(path, |hotkey| {
         let mut keys = keys.borrow_mut();
         let index = keys
             .iter()
@@ -68,8 +67,12 @@ fn save(trace: &mut Trace, path: &Path, draft: &mut Draft, submitted: &Draft) {
             extended: false,
             modifiers: hotkey.modifiers.0,
         })
-    });
-    let status = match result {
+    })
+}
+
+fn save(trace: &mut Trace, path: &Path, draft: &mut Draft, submitted: &Draft) {
+    let before = disk(path);
+    let status = match write_draft(path, submitted) {
         Ok(saved) => {
             draft.settle(&saved.written, saved.settings.into());
             if saved.conflict.is_some() {
@@ -92,6 +95,105 @@ fn save(trace: &mut Trace, path: &Path, draft: &mut Draft, submitted: &Draft) {
             values(&draft.to),
         ),
     );
+}
+
+const LIST_KEYS: [SettingKey; 2] = [SettingKey::RuneNinjaAutocorrect, SettingKey::GameExeNames];
+const RULES: [&str; 4] = [BASE, MINE, OUTSIDE, "d=>d"];
+const EXES: [&str; 4] = ["a.exe", "b.exe", "c.exe", "d.exe"];
+
+fn put_lists(path: &Path, ms: u32, [rule, exe]: [usize; 2]) {
+    fs::write(path, format!(
+        "[rune_ninja]\nautocorrect = ['{}']\n[paths]\ngame_exe_names = ['{}']\n[timing]\ncopy_wait_ms = {ms}\n",
+        RULES[rule], EXES[exe]
+    )).unwrap();
+}
+
+fn read_lists(path: &Path) -> Settings {
+    Settings::parse(path, &fs::read_to_string(path).unwrap()).unwrap()
+}
+
+fn list_values(settings: &Settings) -> (u32, [usize; 2]) {
+    let (ms, rule) = values(settings);
+    let [exe] = settings.paths.game_exe_names.as_slice() else {
+        panic!("expected one executable name")
+    };
+    (
+        ms,
+        [
+            RULES.iter().position(|v| *v == rule).unwrap(),
+            EXES.iter().position(|v| *v == exe.as_str()).unwrap(),
+        ],
+    )
+}
+
+fn list_view(path: &Path, draft: &Draft) -> [(u32, [usize; 2]); 3] {
+    [
+        list_values(&read_lists(path)),
+        list_values(&draft.seen),
+        list_values(&draft.to),
+    ]
+}
+
+fn paired(name: String, ms: u32, external: [usize; 2], choices: &[&str]) -> Trace {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    put_lists(&path, 100, [0, 0]);
+    let from = read_lists(&path);
+    let mut draft = Draft::clean(from.clone().into());
+    let mut to = from.clone();
+    to.rune_ninja.autocorrect = vec![MINE.to_owned()];
+    to.paths.game_exe_names = vec![EXES[1].to_owned()];
+    to.timing.copy_wait_ms = ms;
+    draft.edit(&from, &to);
+    put_lists(&path, 100, external);
+    let mut trace = Trace::new(name);
+    trace.step("StartLists", (ms, external), list_view(&path, &draft));
+
+    let mut choices = choices.iter();
+    loop {
+        let before = list_values(&read_lists(&path));
+        let (status, conflict, written) = match write_draft(&path, &draft) {
+            Ok(saved) => {
+                let mask = LIST_KEYS.map(|key| !key.same(&saved.written.seen, &saved.written.to));
+                draft.settle(&saved.written, saved.settings.into());
+                let status = if saved.conflict.is_some() {
+                    "partial"
+                } else {
+                    "saved"
+                };
+                (status, saved.conflict, mask)
+            }
+            Err(SettingsSaveError::ListChanged(found)) => ("conflict", Some(found), [false; 2]),
+            Err(_) => panic!("unexpected settings write error"),
+        };
+        let first = conflict.as_ref().map_or(0, |c| {
+            1 + LIST_KEYS.iter().position(|key| *key == c.key).unwrap()
+        });
+        trace.step(
+            "SettleLists",
+            before,
+            (status, first, written, list_view(&path, &draft)),
+        );
+        let Some(found) = conflict else { break };
+        let mode = *choices.next().expect("unresolved conflict");
+        if mode == "changed" {
+            let (ms, mut lists) = list_values(&read_lists(&path));
+            let selected = &mut lists[first - 1];
+            *selected = if *selected == 3 { 2 } else { 3 };
+            put_lists(&path, ms, lists);
+        }
+        let current = read_lists(&path);
+        let same = found.key.same(&found.file, &current);
+        if mode != "cancel" && same {
+            draft.discard(found.key);
+            draft.rebase(current.into());
+        }
+        trace.step("ChooseList", mode, (same, list_view(&path, &draft)));
+        if choices.len() == 0 {
+            break;
+        }
+    }
+    trace
 }
 
 #[derive(PartialEq)]
@@ -323,28 +425,47 @@ fn memo_history(name: &'static str, update: bool) -> Trace {
 
 #[test]
 fn verify_settings_persistence() {
-    export(
-        "verify-settings-persistence",
-        [
-            settings("ordinary", Scenario::Normal),
-            settings("newer", Scenario::Newer),
-            settings("withdraw", Scenario::Withdraw),
-            settings("retry", Scenario::Retry),
-            settings("list_conflict", Scenario::Conflict),
-            settings("partial", Scenario::Partial),
-            settings("same_edit", Scenario::Same),
-            settings("rebase", Scenario::Rebase),
-            settings("matched_rebase", Scenario::MatchedRebase),
-            settings("untouched_list", Scenario::Untouched),
-            settings("concurrent_list", Scenario::ConcurrentList),
-            settings("matched_list", Scenario::MatchedList),
-            memo_history("undo_memo", false),
-            memo_history("update_memo", true),
-            notes("empty", 0, false, false, false),
-            notes("at_limit", MAX_MAP_NOTES + 1, false, false, false),
-            notes("duplicate", 1, true, false, false),
-            notes("old_revision", 2, false, true, false),
-            notes("different_notes", 1, false, false, true),
-        ],
-    );
+    let mut cases = vec![
+        settings("ordinary", Scenario::Normal),
+        settings("newer", Scenario::Newer),
+        settings("withdraw", Scenario::Withdraw),
+        settings("retry", Scenario::Retry),
+        settings("list_conflict", Scenario::Conflict),
+        settings("partial", Scenario::Partial),
+        settings("same_edit", Scenario::Same),
+        settings("rebase", Scenario::Rebase),
+        settings("matched_rebase", Scenario::MatchedRebase),
+        settings("untouched_list", Scenario::Untouched),
+        settings("concurrent_list", Scenario::ConcurrentList),
+        settings("matched_list", Scenario::MatchedList),
+        memo_history("undo_memo", false),
+        memo_history("update_memo", true),
+        notes("empty", 0, false, false, false),
+        notes("at_limit", MAX_MAP_NOTES + 1, false, false, false),
+        notes("duplicate", 1, true, false, false),
+        notes("old_revision", 2, false, true, false),
+        notes("different_notes", 1, false, false, true),
+    ];
+    for ms in [100, 170] {
+        for rule in 0..=2 {
+            for exe in 0..=2 {
+                let choices = vec!["take"; usize::from(rule == 2) + usize::from(exe == 2)];
+                cases.push(paired(
+                    format!("lists_{ms}_{rule}_{exe}"),
+                    ms,
+                    [rule, exe],
+                    &choices,
+                ));
+            }
+        }
+    }
+    for (name, choices) in [
+        ("dismiss", &["cancel"][..]),
+        ("reopen", &["cancel", "take", "take"]),
+        ("changed_twice", &["changed", "changed", "take", "take"]),
+        ("other_changed", &["take", "changed", "take"]),
+    ] {
+        cases.push(paired(format!("lists_{name}"), 170, [2, 2], choices));
+    }
+    export("verify-settings-persistence", cases);
 }

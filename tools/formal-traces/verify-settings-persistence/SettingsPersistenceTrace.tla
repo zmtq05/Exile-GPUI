@@ -10,6 +10,7 @@ Base == <<100, "a=>a">>
 TraceInit ==
     /\ Init /\ BeginTrace
     /\ CASE RustEvent.op = "CommitSetting" -> life.phase = "running"
+         [] RustEvent.op = "StartLists" -> life.detail.kind = "lists"
          [] RustEvent.op = "AddMemo" -> life.detail.kind = "memo"
          [] OTHER -> life.notes.active
     /\ seen = Base /\ wanted = Base /\ writing = Base
@@ -17,6 +18,7 @@ TraceInit ==
 Environment(e) ==
     \/ e.op = "CommitSetting" /\ OpenSettings
     \/ e.op = "Save" /\ (RetrySave \/ TypingPause)
+    \/ e.op = "SettleLists" /\ (RetryLists \/ SkipConflict)
     \/ ApplySavedSettings
 
 Commit(e) ==
@@ -59,10 +61,24 @@ Save(e) ==
         /\ life'.unsaved = (seen' # wanted')
         /\ e.after = <<status, life'.unsaved, written, seen', wanted'>>
 
+PairView(s) ==
+    << <<s.savedMs, s.file>>, <<s.savedMs, s.seen>>, <<s.ms, s.wanted>> >>
+
 Observe(e) ==
     CASE e.op = "CommitSetting" -> Commit(e)
       [] e.op = "RebaseDraft" -> Rebase(e)
       [] e.op = "Save" -> Save(e)
+      [] e.op = "StartLists" ->
+            /\ StartLists(e.arg[1], e.arg[2]) /\ UNCHANGED draft
+            /\ e.after = PairView(ld')
+      [] e.op = "SettleLists" ->
+            /\ e.arg = <<ld.savedMs, ld.file>>
+            /\ SettleLists /\ UNCHANGED draft
+            /\ e.after = <<ld'.status, ld'.first, <<1 \in ld'.writing, 2 \in ld'.writing>>,
+                           PairView(ld')>>
+      [] e.op = "ChooseList" ->
+            /\ ChooseList(e.arg) /\ UNCHANGED draft
+            /\ e.after = <<ld'.file = ld.file, PairView(ld')>>
       [] e.op \in {"AddMemo", "RemoveMemo", "UndoMemo", "ClearMemo"} ->
             /\ CASE e.op = "AddMemo" -> AddMemo(e.arg)
                  [] e.op = "RemoveMemo" -> RemoveMemo

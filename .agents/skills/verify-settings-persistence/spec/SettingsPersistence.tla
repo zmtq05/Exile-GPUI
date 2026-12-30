@@ -777,13 +777,96 @@ MemoSafety ==
                     after.ok = (rev = before.rev /\ expected = before.value /\ before.value # 0)
     ]_vars
 
+\* Draft::save visits two changed lists in SettingKey::ALL order. Values
+\* 0/1 are the initial/editor versions, 2/3 are independent file edits.
+ListKeys == 1..2
+PairDraft ==
+    [LifecycleInit EXCEPT !.phase = "off",
+      !.detail = [kind |-> "lists", stage |-> "edit", seen |-> <<0, 0>>, wanted |-> <<1, 1>>,
+          file |-> <<0, 0>>, ms |-> 100, savedMs |-> 100, writing |-> {}, first |-> 0,
+          status |-> "none"]]
+ld == life.detail
+PairStep(after) == life' = [life EXCEPT !.detail = after] /\ UNCHANGED holdVars
+
+StartLists(ms, file) ==
+    /\ ld.kind = "lists" /\ ld.stage = "edit"
+    /\ ms \in {100, 170} /\ file \in [ListKeys -> 0..2]
+    /\ PairStep([ld EXCEPT !.stage = "writing", !.file = file, !.ms = ms, !.writing = ListKeys])
+
+DirtyLists(s) == {i \in ListKeys : s.seen[i] # s.wanted[i]}
+Clashes(s) == {i \in s.writing : s.file[i] \notin {s.seen[i], s.wanted[i]}}
+
+SkipConflict ==
+    /\ ld.kind = "lists" /\ ld.stage = "writing" /\ Clashes(ld) # {}
+    /\ LET key == IF 1 \in Clashes(ld) THEN 1 ELSE 2
+       IN PairStep([ld EXCEPT !.writing = @ \ {key},
+                      !.first = IF @ = 0 THEN key ELSE @])
+
+SettleLists ==
+    /\ ld.kind = "lists" /\ ld.stage = "writing" /\ Clashes(ld) = {}
+    /\ LET nothing == ld.writing = {} /\ ld.ms = ld.savedMs
+           apply(values) == [i \in ListKeys |-> IF i \in ld.writing THEN ld.wanted[i] ELSE values[i]]
+       IN PairStep([ld EXCEPT !.stage = IF ld.first = 0 THEN "done" ELSE "choice",
+             !.status = IF nothing THEN "conflict" ELSE IF ld.first = 0 THEN "saved" ELSE "partial",
+             !.savedMs = ld.ms, !.file = apply(@), !.seen = apply(@)])
+
+\* An explicit choice discards one key and rebases the others. A changed
+\* file or a dismissed choice retains all uncommitted edits.
+ChooseList(mode) ==
+    /\ ld.kind = "lists" /\ ld.stage = "choice"
+    /\ mode \in {"take", "changed", "cancel"}
+    /\ LET take == mode = "take"
+           file == IF mode = "changed" THEN [ld.file EXCEPT ![ld.first] = IF @ = 3 THEN 2 ELSE 3]
+                   ELSE ld.file
+           next(values) == IF take THEN [values EXCEPT ![ld.first] = file[ld.first]] ELSE values
+       IN PairStep([ld EXCEPT !.file = file, !.seen = next(@), !.wanted = next(@),
+             !.first = 0, !.stage = IF next(ld.seen) = next(ld.wanted) THEN "done" ELSE "pending"])
+
+RetryLists ==
+    /\ ld.kind = "lists" /\ ld.stage = "pending"
+    /\ PairStep([ld EXCEPT !.stage = "writing", !.writing = DirtyLists(ld), !.status = "none"])
+
+ListWork == SkipConflict \/ SettleLists
+TwoListNext ==
+    \/ \E ms \in {100, 170}, file \in [ListKeys -> 0..2] : StartLists(ms, file)
+    \/ ListWork
+    \/ \E mode \in {"take", "changed", "cancel"} : ChooseList(mode)
+    \/ RetryLists
+    \/ ld.stage \in {"choice", "pending", "done"} /\ UNCHANGED vars
+
+ListCopiesSafe ==
+    ld.kind = "lists" =>
+        /\ (ld.stage = "done" => ld.seen = ld.file /\ ld.wanted = ld.file)
+        /\ (ld.stage = "choice" =>
+              /\ ld.first = (IF 1 \in DirtyLists(ld) THEN 1 ELSE 2)
+              /\ ld.first \in DirtyLists(ld) /\ ld.savedMs = ld.ms)
+        /\ \A i \in DirtyLists(ld): ld.seen[i] = 0 /\ ld.wanted[i] = 1
+
+ListChoiceIsLocal ==
+    [][ld.kind = "lists" =>
+        /\ (ld.stage = "writing" =>
+            \A i \in ListKeys : ld.file[i] \in {2, 3} => ld'.file[i] = ld.file[i])
+        /\ (ld.stage = "choice" =>
+            \A i \in ListKeys :
+                (i # ld.first \/ ld'.file # ld.file) =>
+                 ld'.seen[i] = ld.seen[i] /\ ld'.wanted[i] = ld.wanted[i])
+        /\ (ChooseList("cancel") => ld'.seen = ld.seen /\ ld'.wanted = ld.wanted)]_vars
+
+ListSaveReturns ==
+    WF_vars(ld.kind = "lists" /\ ld.stage = "writing" /\ TwoListNext) =>
+        ((ld.kind = "lists" /\ ld.stage = "writing")
+            ~> (ld.kind = "lists" /\ ld.stage \in {"choice", "done"}))
+
 FlowInit == HoldInit /\ life = LifecycleInit
 
+ListInit == HoldInit /\ life = PairDraft
+
 Init ==
-    /\ HoldInit
-    /\ life \in {LifecycleInit, [LifecycleInit EXCEPT !.phase = "off"], MemoInit,
-                 [LifecycleInit EXCEPT !.phase = "off", !.notes.active = TRUE]}
-               \cup {BatchInit(m, p) : m \in SearchModes, p \in SearchModes}
+    \/ ListInit
+    \/ /\ HoldInit
+       /\ life \in {LifecycleInit, [LifecycleInit EXCEPT !.phase = "off"], MemoInit,
+                    [LifecycleInit EXCEPT !.phase = "off", !.notes.active = TRUE]}
+                  \cup {BatchInit(m, p) : m \in SearchModes, p \in SearchModes}
 
 ApplySavedSettings ==
     /\ ApplyPending /\ UNCHANGED holdVars
@@ -864,6 +947,7 @@ Next ==
     \/ /\ ~life.notes.active /\ life.detail.kind = "none" /\ StoreNext
     \/ life.detail.kind = "batch" /\ BatchNext
     \/ life.detail.kind = "memo" /\ MemoNext
+    \/ life.detail.kind = "lists" /\ TwoListNext
     \/ /\ life.notes.active
        /\ \/ \E dup \in BOOLEAN: InsertNote(dup)
           \/ \E fresh, same \in BOOLEAN: ClearNotes(fresh, same)

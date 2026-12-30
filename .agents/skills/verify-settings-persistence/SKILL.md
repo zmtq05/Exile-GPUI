@@ -86,7 +86,7 @@ Java 21에서 `bash tools/formal-traces/run.sh --negative verify-settings-persis
 
 ### Recorded checks
 
-Java 21에서 전체 설정 2,343,179개 생성, 256,927개 고유 상태, 주 흐름 128개 생성, 63개 고유 상태가 통과했다. 19개 Rust 시나리오에서 67개 이벤트를 재생했다.
+Java 21에서 전체 설정 2,343,453개 생성, 257,077개 고유 상태, 주 흐름 128개 생성, 63개 고유 상태가 통과했다. 41개 Rust 시나리오에서 143개 이벤트를 재생했다. 충돌 보고 순서를 뒤집으면 `ListCopiesSafe`, 취소를 파일 선택으로 처리하면 `ListChoiceIsLocal`, 저장 완료를 막으면 `ListSaveReturns`가 실패했다.
 
 이전 검사에서 메모와 일부 저장을 보강한 전체 설정은 1,478,951개 생성, 135,259개 고유 상태, 주 흐름은 110개 생성, 58개 고유 상태로 통과했다. 아래는 이전 기준 기록이다.
 
@@ -201,6 +201,12 @@ node --disable-warning=ExperimentalWarning $statechart SettingsPersistence.tla -
 The full config passes through the same command, but it exceeds the 500-state chart budget, so the command writes only a report.
 
 The flow configuration explores one window, one representative restart-only change, one button edit, live save, explicit dirty close, automatic close, automatic update restart and graceful quit. It leaves out failed saves, typing pauses and search saves. The view merges request and delivery for ordinary closes and merges shutdown setup with draining. It collapses transitions that retain the same label.
+
+## 두 목록을 함께 저장할 때
+
+`ListInit`은 시간 설정 한 개와 자동 교정 사전, 실행 파일 목록을 다룬다. `SkipConflict`는 쓰기 사본에서만 먼저 충돌한 키를 뺀다. `SettleLists`는 나머지 키를 쓰고 충돌을 보고한다. `ChooseList`에서 취소하거나 같은 키의 파일 내용이 또 바뀌면 두 편집을 보존한다. 파일 선택이 유효하면 고른 키만 버린다. `ListSaveReturns`는 쓰기 단계의 약한 공정성 아래 결과를 돌려줄 때까지만 요구한다. 사용자가 선택하거나 재시도한다는 가정은 없다.
+
+별도 사본에서 충돌 순서를 뒤집으면 `ListCopiesSafe`, 취소 때 편집을 버리면 `ListChoiceIsLocal`, 저장 완료를 정지로 바꾸면 `ListSaveReturns`가 실패한다. 한 번의 `Draft::save` 안에서 파일은 고정하고, 파일을 선택하기 직전에 같은 키가 바뀔 수 있다.
 
 ## Bounds and assumptions
 

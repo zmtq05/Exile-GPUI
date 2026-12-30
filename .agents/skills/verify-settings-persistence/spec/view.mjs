@@ -8,6 +8,15 @@ export const colors = {
 };
 
 export function state({ life, search_unsaved, hold_target, hold_ripe }) {
+  if (life.detail?.kind === "lists") {
+    return {
+      edit: "두 목록을 편집함",
+      writing: "충돌한 목록을 제외하고 저장 중",
+      choice: "먼저 충돌한 목록 선택 대기",
+      pending: "남은 목록 편집 보관",
+      done: "두 목록과 파일이 일치함",
+    }[life.detail.stage];
+  }
   if (life.detail?.kind === "batch") {
     return {
       writing: "정규식 후속 요청 대기",
@@ -65,6 +74,8 @@ export function group(vars) {
     case "즉시 반영 설정 저장 실패":
     case "즉시 반영 설정 저장 중":
     case "입력이 멈추기를 기다림":
+    case "충돌한 목록을 제외하고 저장 중":
+    case "먼저 충돌한 목록 선택 대기":
     case "바꾼 설정 저장 중":
     case "정규식 저장 중":
       return "저장";
@@ -74,6 +85,11 @@ export function group(vars) {
 }
 
 const labels = {
+  StartLists: "두 목록과 시간 설정을 제출한다",
+  SkipConflict: "먼저 충돌한 목록을 이번 쓰기에서 뺀다",
+  SettleLists: "저장한 키를 반영하고 충돌한 편집을 남긴다",
+  ChooseList: "취소하거나 파일 목록을 다시 확인한다",
+  RetryLists: "남은 편집만 다시 제출한다",
   BatchResult: "정규식 쓰기 결과를 후속 요청에 반영한다",
   RetryBatch: "덮어쓰기 승인을 버리고 재시도한다",
   AddMemo: "메모의 남은 판 수를 바꾼다",
