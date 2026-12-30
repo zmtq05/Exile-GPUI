@@ -63,4 +63,6 @@ Rust 기준은 `2150aa53`이다. [실행한 core 전이](README.md)와 플랫폼
 
 저장소의 [데모 6개](../../replay/)를 코어로 읽으면 생성 50건이 모두 시드를 갖고 진입 알림 47건은 모두 생성 직후에 온다. [데모 도구](../../dummy-game.ps1#L315)와 [가이드 재생 로그 생성기](../../../crates/datapack-build/src/replay_log.rs#L36)도 생성 줄을 먼저 쓴다. [익명화한 1막](../../../crates/core/tests/fixtures/logs/act1_scene.txt)과 [빌드 도구의 표본](../../../crates/datapack-build/tests/fixtures/log_sample.txt)은 각각 생성 12건과 3건이고 진입·로그인은 없다. [익명화 도구](../../../crates/datapack-build/src/anonymize.rs#L140)가 두 이벤트를 버린다. 이 자료로 실제 게임에서의 지연 여부를 확정할 수 없다.
 
+[로컬 분석기](LOCAL.md)는 실제 로그에서 생성·진입·로그인 순서와 시드 동일성을 비교할 수 있도록 실행별 번호를 매긴다. [합성 검사](test_map_log.py)에서 위 160개 누락 조합 가운데 `A T B b`, `A T t B b`, `A L B b`, `A B b C c`는 알림의 출처를 가리면 반례와 같은 순서였다. 네 경우 모두 팩의 이름과 대조하면 알림은 현재 맵과만 일치했다. 순서 일치와 이름 일치를 따로 기록하는 이유다.
+
 Linux에서는 코어의 바이트 처리·파서·맵 추적기를 실행했다. Windows 리더와 GPUI는 소스와 전달 모델로 대조했다. `bash tools/formal-traces/run.sh --negative log-campaign-map`으로 [동일한 재생 검사](README.md)를 실행할 수 있다.

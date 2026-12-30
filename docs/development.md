@@ -131,6 +131,8 @@ cargo run -p datapack-build -- --game poe2 replay-log --pack $env:APPDATA\Exile-
 
 직접 플레이한 로그를 재생하려면 `anonymize-log`로 이벤트 줄만 남기고 캐릭터명을 바꾼 파일을 씁니다. 그 파일은 저장소에 넣지 않습니다.
 
+맵 이름이 늦게 도착했거나 시드가 없는 판이 다시 열렸는지 조사하려면 원본에 [`analyze-map-log`](../tools/formal-traces/log-campaign-map/LOCAL.md)를 실행하세요. `anonymize-log`에서 빠지는 진입과 로그인까지 순서대로 읽고, 지역·레벨·이름·시드를 실행별 번호로 바꿉니다.
+
 ### UI 위치 변화 검사
 
 Windows에서 `cargo test -p exile-app --lib --test ui layout_shift_`로 실행합니다. [Windows CI](../.github/workflows/ci.yml)의 `cargo test --workspace`에도 포함됩니다.

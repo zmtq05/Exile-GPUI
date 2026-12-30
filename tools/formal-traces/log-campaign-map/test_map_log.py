@@ -117,6 +117,43 @@ class MapLogTest(unittest.TestCase):
             generate("MapB", 100), enter("다른 이름"),
         )))
 
+    def test_all_three_rules_and_probe_are_invariant_under_relabeling(self):
+        reports = []
+        for marker, number in (("가짜/first", 981734012), ("다른표지\\other", 684185574)):
+            def area(key):
+                return "Map" + marker + key
+
+            def label(key):
+                return marker + " " + key
+
+            self.names.write_bytes(names_file([
+                (area(k), label(k), k == "T") for k in "ABCTU"
+            ]))
+            a, b, c, town = (generate(area(k), number + i, number)
+                             for i, k in enumerate("ABCT"))
+            u = generate(area("U"), None, number)
+            na, nb, nc, nt, nu = (enter(label(k)) for k in "ABCTU")
+            login = f"Connected to {number}.login.private.invalid"
+            data = log(a, town, nt, b, na, nb, login,
+                       a, login, b, na, nb, login,
+                       a, b, na, c, nb, nc, login,
+                       u, nu, login, u)
+            data = data.replace(HEADER.encode(), f"{marker} [INFO Client {number}] ".encode())
+            self.input.write_bytes(data)
+            self.output.unlink(missing_ok=True)
+            console = self.invoke("--names", self.names, "--finish-after", "22")
+            report = self.output.read_bytes()
+            for secret in (marker, str(number), "private", "Client "):
+                self.assertNotIn(secret.encode(), report + console)
+            result = json.loads(report)
+            self.assertEqual([m["rule"] for m in result["order_matches"]], [
+                "NameOriginAfterTown", "NameOriginAfterTown",
+                "NameOriginAfterThirdGeneration", "FinishedUnseededInstanceNeverReopens",
+            ])
+            self.assertEqual(result["finish_probe"]["next_map"], {"n": 24, "run": 9})
+            reports.append((report, console))
+        self.assertEqual(reports[0], reports[1])
+
     def test_ids_preserve_separate_equalities_and_parser_seed_failure(self):
         seeds = [0, "00", 2**64 - 2, 2**64 - 1, "0 extra", None,
                  "unavailable", "42x", 2**64, 2**64 - 2]
