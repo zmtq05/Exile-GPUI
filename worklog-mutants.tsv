@@ -9,7 +9,8 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 # REAL_GAP L176,177 [2] 룬형태 파일이 없어도 되지만 존재하는 파일의 JSON 오류는 보고해야 한다.
 # REAL_GAP L197 [1] 트리 파일이 없는 팩은 태그가 비었을 때만 통과해야 한다.
 # UNVIABLE 2 → 2
-2026-12-30T03:07:59Z	crates/datapack-build/src/pack.rs	89	82	9	3	3	1	7a301e25686f
+2026-12-30T03:42:00Z	crates/datapack-build/src/pack.rs	90	83	9	3	3	2	912d54603c51
+# EQUIVALENT 수정 후 R51·R52 [2] 입력을 일정한 단위로 모아 압축한다. 두 변이는 이제 출력 버퍼만 바꾸며, 36개 항목으로 구성한 팩의 ZIP 바이트와 해시가 세 경우 모두 일치했다. 두 변이가 드러낸 원본 오류는 한 건으로 집계했다.
 # BUG L257 [1] 끊어진 에셋 표시 링크가 일반 미완료로 잘못 보고됐다. 공용 경로 검사로 InvalidData를 전달하고 조회 오류를 무시할 수 있는 중복 분기를 없앴다.
 # REAL_GAP L361 [1] 상인 JSON과 고지의 시각이 같아도 한 자리 월은 거부하고 두 자리 월은 보존해야 한다.
 # REAL_GAP L467 [1] Git 저장소에서 빌드하면 가이드와 빌드 도구의 출처에 실제 커밋 약어가 들어가야 한다.
@@ -17,9 +18,9 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 # REAL_GAP L587 [1] 읽기 전용인 기존 배포 폴더를 옮기지 못하면 이전 메타데이터와 ZIP을 함께 복원해야 한다.
 # EQUIVALENT L706:17 [1] R49 PoE1 가이드 폴더가 없으면 빈 목록을 허용해도 필수 고지 파일을 복사할 수 없다. 양쪽 모두 게시 전에 거부한다.
 # DEAD_CODE L779:17 [1] R50 새 출력 폴더에는 PoE1일 때만 트리를 복사한다. read_trees는 인덱스가 없으면 바로 끝나므로 호출부의 게임 조건을 제거하고 복사본 검사 자체는 유지했다.
-# EQUIVALENT L785:39 [1] R51 ZIP 버퍼를 65,536바이트에서 1,088바이트로 줄여도 파일 목록과 내용, 항목별 압축 방식은 그대로다.
-# EQUIVALENT L785:39 [1] R52 64 / 1024로 버퍼 용량이 0이 되더라도 io::copy는 입력을 전달하며 최종 ZIP 검사를 통과한다.
-# total 93 → 89, UNVIABLE 4 → 4, TIMEOUT 0 → 0
+# BUG L785:39 [1] R51 64 * 1024를 64 + 1024로 바꿨을 때 압축 전 내용이 같은데 ZIP 해시가 달라졌다. 기존 코드도 한 번의 짧은 읽기로 같은 문제가 나타났다.
+# BUG L785:39 [1] R52 64 * 1024를 64 / 1024로 바꾸면 입력 버퍼가 0이 돼 압축기에 데이터를 나눠 보내는 위치가 달라졌다. 배포 파일명이 ZIP 해시에 의존한다.
+# total 93 → 90, UNVIABLE 4 → 4, TIMEOUT 0 → 0
 2026-12-29T13:28:41Z	crates/datapack-build/src/staging.rs	26	20	4	0	0	0	41daff641703
 # REAL_GAP L133 [1] 끊어진 에셋 표시 링크의 조회 오류를 파일 부재로 처리하면 잘못된 입력이 배포된다.
 # REAL_GAP L152 [1] 잠금은 가능해도 표시 파일을 만들 수 없을 때 PermissionDenied 오류를 보존해야 한다.
