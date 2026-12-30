@@ -24,7 +24,7 @@ description: "TLC for coordinator attachment, AutoCloseTimer liveness, settings 
 - `settings_hidden_by_cal`은 보정을 요청한 창이 여전히 현재 창임을 뜻한다. `HandoffHasOrigin`으로 창과 진행 단계를 확인한다. 실측한 가시성은 범위 밖이다. `OpenSettings`와 `CloseSettings`는 설정 창을, `ChangeUnsettled`은 저장 관련 차단 원인을 다룬다.
 - `SettingsHandoff::check_slots`는 전체 캡처를 요청할 때와 전경 대기가 끝날 때 슬롯 선택을 검사한다. `CheckSlotsAtRequest`와 `EditorExcludesSlotSelection`이 각 경계를 확인한다. 시험은 슬롯 선택 중에도 가능하다. `RequestKindPreserved`는 요청 종류를 유지한다.
 - `EndHandoff`는 설정 창 복원과 유효한 시험 결과 전송의 수신자를 분리한다. `RestorationMatchesOrigin`, `OnlyTestPublishes`, `ValidTestCanPublish`로 전송 누락과 잘못된 전달을 구별한다. 교체 창은 둘 다 받지 않는다. `HandoffProgress`는 기한 만료와 복원 확인이 계속 처리될 때 원래 창의 인계가 끝나거나 편집 단계에 이르는지 검사한다. 사용자가 편집을 끝내거나 네이티브 창이 실제 활성화된다고 가정하지 않는다.
-- Java 21과 고정 JAR로 20,641개 상태를 생성하고 서로 다른 상태 2,808개를 확인했다. [소스 대조와 반례](../../../tools/formal-traces/verify-coordinator-lifecycle/AUDIT.md)를 참조한다.
+- Java 21과 고정 JAR로 41,631개 상태를 생성하고 서로 다른 상태 10,019개를 확인했다. [소스 대조와 반례](../../../tools/formal-traces/verify-coordinator-lifecycle/AUDIT.md)를 참조한다.
 - 변형 검사에서 `EndHandoff`의 `publish`를 `deliverResult`로 바꾸거나 별도로 `restore`를 `blocked`로 바꾸면 원래 창을 닫고 다시 연 뒤 각각 전달 대상 불변식이 깨졌다. `AdvanceCalibration`의 허용 단계에 `test`를 추가하면 편집 전이 속성이 실패했다. ID가 같은 캡처라도 화면 크기·배율·HDR이 바뀌면 결과를 거부하는 검사는 Rust에서 수행한다.
 
 ## Coverage Record
@@ -78,9 +78,15 @@ try {
 ## Bounds and Exclusions
 
 - **Verified:** Bounded 2-tick auto-close countdown, window-detach vs process-exit distinction, shared auto-close blocker + calibration handoff hiding/restoring, slot selection against calibration and detach, and representative `OverlaySlot<W>` (`closed | queued | open`) clearing on detach.
-- **Abstractions:** Attachment folds in the next timer observation. `DisabledTick` handles a zero-minute sample. Probe eligibility becomes available on an abstract elapsed-interval step or when the last sample is cleared. The hook lockout transition assumes the restart budget was exhausted. Settings persistence, slot imports, failed slot saves and pending or failed note and alarm saves share one bit until the last cause clears. Settings and slot selection have separate open flags. The overlay slot represents successful and failed queued opens and shared lifecycle transitions across cheatsheets, anoints, map tracker, and alarm. Opening and closing the alarm or map tracker by holding a key, and opening the cheatsheet from the Betrayal screen, are the same open and close transitions.
-- **Not covered:** Calibration started from the tray or the search menu, wall-clock durations, Win32 window or focus failures, native handle reuse and OS event ordering, per-overlay enablement and native error details, alarm persistence, slot import locking, hook restart arithmetic, a failed anoint stock save (it does not block auto-close), and main-loop menu input delivery. The two progress checks assume continued timer and handoff servicing.
+- **Abstractions:** Attachment folds in the next timer observation. `DisabledTick` handles a zero-minute sample. Probe eligibility becomes available on an abstract elapsed-interval step or when the last sample is cleared. The main path permits a lockout after an exhausted budget. `HookInit` checks how the current attachment reaches that decision. Settings persistence, slot imports, failed slot saves and pending or failed note and alarm saves share one bit until the last cause clears. Settings and slot selection have separate open flags. The overlay slot represents successful and failed queued opens and shared lifecycle transitions across cheatsheets, anoints, map tracker, and alarm. Opening and closing the alarm or map tracker by holding a key, and opening the cheatsheet from the Betrayal screen, are the same open and close transitions.
+- **Not covered:** Calibration started from the tray or the search menu, wall-clock durations, Win32 window or focus failures, native handle reuse and OS event ordering, per-overlay enablement and native error details, alarm persistence, slot import locking, a failed anoint stock save (it does not block auto-close), and main-loop menu input delivery. Progress assumes continued servicing of the timer, handoff and in-flight hook operations.
 - **Chart detail:** The view folds both attachment failure flags, probe eligibility, process polling, countdown ticks, blocker changes, calibration progress and overlay changes during the handoff into their surrounding chart states.
+
+## 훅 종료 보고와 재접속
+
+- `HookState`는 게임이 연결 중 종료된 경우, 설치 실패 후 훅 없이 계속하는 경우, 정상 훅이 예상 밖으로 끝나는 경우를 나눈다. `HookTake`는 현재 연결의 보고를 한 번만 꺼낸다. 설치 결과 세 가지와 처리 지연 두 가지가 실제 전이 목록에서 선택 가능한지도 검사한다. 의도한 중지와 보고를 받기 전 설정 변경에 따른 연결 해제는 예산을 쓰지 않는다.
+- `HookWindowPolicy`는 최근 세 시각 중 가장 오래된 시각과 종료 시각을 비교한다. 종료 시각 후보는 최초 시점을 기준으로 0, 10, 20, 299, 300, 310, 600초다. 299초에 끝나고 300초에 처리해도 차단한다. 300초에 끝나면 0초 기록을 밀어내고 다시 시도할 수 있다. 이미 차단됐다면 시간만 흘러서는 다시 찾지 않는다.
+- `HookProgress`는 시작했거나 종료 보고가 남은 작업을 계속 처리하면 연결 여부가 결정되거나 해당 연결이 끝나는지 확인한다. 게임을 발견하거나 다음 연결이 성공한다는 가정은 없다. 차단 중에도 기존 프로세스 확인과 자동 종료 규칙을 적용한다.
 
 ## 게임 전환 중 이미 받은 입력
 

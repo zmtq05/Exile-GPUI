@@ -12,9 +12,10 @@
  *   - crates/app/src/app/coordinator/{overlays,tray,qol,map_tracker,panels,hold_view}.rs (OverlaySlot)
  *   - crates/app/src/app/slots.rs (SlotOverlay, guide_select_allowed)
  *)
-EXTENDS Naturals
+EXTENDS Naturals, Sequences, FiniteSets
 
 VARIABLES
+    health,                 \* hook feedback and recent unexpected exits
     attached,               \* Coordinator.attached.is_some()
     process_alive,          \* game::is_process_running()
     ever_attached,          \* AutoCloseTimer.ever_attached
@@ -39,8 +40,10 @@ inputs == <<settings_open, unsettled, disabled_tick, test_requested>>
 NoDelivery == [restore |-> "none", result |-> "none"]
 Recipients == {"none", "original", "replacement"}
 
-vars == <<inputs, attached, process_alive, ever_attached, disconnected_ticks, probing_process,
+core == <<inputs, attached, process_alive, ever_attached, disconnected_ticks, probing_process,
           blocked, slots_open, quit, settings_hidden_by_cal, cal_stage, cal_delivery, overlay_slot, reconnect_blocked, restart_failed, probe_ready>>
+
+vars == <<core, health>>
 
 TypeOK ==
     /\ reconnect_blocked \in BOOLEAN
@@ -63,7 +66,7 @@ TypeOK ==
     /\ cal_delivery \in [restore: Recipients, result: Recipients]
     /\ overlay_slot \in {"closed", "queued", "open"}
 
-Init ==
+BaseInit ==
     /\ reconnect_blocked = FALSE
     /\ restart_failed = FALSE
     /\ probe_ready = TRUE
@@ -404,7 +407,7 @@ Done ==
     /\ quit
     /\ UNCHANGED vars
 
-Next ==
+CoordinatorNext ==
     \/ AttachGame
     \/ DetachWindowProcessAlive
     \/ HookReconnectBlocked
@@ -428,6 +431,113 @@ Next ==
     \/ DisabledTick
     \/ ProbeIntervalElapsed
     \/ Done
+
+\* One hook at a time. A delayed poll can cross the 300-second boundary.
+HookTimes == {0, 10, 20, 299, 300, 310, 600}
+HookStart(mode) == [phase |-> mode, history |-> <<>>, at |-> 0, earliest |-> 0]
+HookInit == BaseInit /\ health = HookStart("search")
+Init == (BaseInit /\ health = HookStart("main")) \/ HookInit
+
+HookFind ==
+    /\ health.phase = "search" /\ ~quit /\ ~reconnect_blocked
+    /\ IF process_alive THEN UNCHANGED core ELSE GameProcessStarts
+    /\ health' = [health EXCEPT !.phase = "starting"]
+\* A lost game stops the temporary handle before publication. An install
+\* error with a live game still publishes an attachment without feedback.
+HookInstall ==
+    /\ health.phase = "starting"
+    /\ \/ /\ GameExits
+          /\ health' = [health EXCEPT !.phase = "search"]
+       \/ /\ AttachGame
+          /\ \E mode \in {"hook", "fallback"}:
+               health' = [health EXCEPT !.phase = mode]
+HookSignal ==
+    /\ health.phase = "hook"
+    /\ UNCHANGED core
+    /\ \E at \in HookTimes:
+        /\ at >= health.earliest
+        /\ health' = [health EXCEPT !.phase = "reported", !.at = at, !.earliest = at + 1]
+\* An intentional stop, loss of the weak handle or settings detachment
+\* before the next poll leaves no report on the next attachment.
+HookDetach ==
+    /\ health.phase \in {"hook", "fallback", "reported"}
+    /\ DetachWindowProcessAlive
+    /\ health' = [health EXCEPT !.phase = "search", !.at = 0]
+HookTake ==
+    /\ health.phase = "reported"
+    /\ UNCHANGED core
+    /\ \E delay \in 0..1:
+        health' = [health EXCEPT !.phase = "taken", !.earliest = @ + delay]
+HookRecord ==
+    /\ health.phase = "taken"
+    /\ LET prev == health.history
+           recent == {i \in 1..Len(prev): health.at < prev[i] + 300}
+           stop == Cardinality(recent) >= 3
+           keep == IF Len(prev) = 3 THEN Tail(prev) ELSE prev
+       IN /\ DetachWindow(stop)
+          /\ health' = [health EXCEPT !.phase = IF stop THEN "locked" ELSE "search",
+                    !.history = IF stop THEN prev ELSE Append(keep, health.at), !.at = 0]
+HookTimer ==
+    /\ health.phase \in {"search", "locked"}
+    /\ UNCHANGED health
+    /\ (GameExits \/ GameProcessStarts \/ AutoCloseTick \/ ProbeIntervalElapsed \/ Done)
+HookStep ==
+    \/ HookFind \/ HookInstall \/ HookSignal \/ HookDetach
+    \/ HookTake \/ HookRecord \/ HookTimer
+Next ==
+    \/ /\ health.phase = "main" /\ UNCHANGED health
+       /\ CoordinatorNext
+    \/ HookStep
+
+HookState ==
+    health.phase # "main" =>
+        /\ health.phase \in {"search", "starting", "hook", "fallback", "reported", "taken", "locked"}
+        /\ (attached <=> health.phase \in {"hook", "fallback", "reported", "taken"})
+        /\ (reconnect_blocked <=> health.phase = "locked")
+        /\ Len(health.history) <= 3 /\ health.at \in HookTimes
+        /\ \A i \in 1..Len(health.history):
+            /\ health.history[i] \in HookTimes
+            /\ health.history[i] < health.earliest
+            /\ (i > 1 => health.history[i-1] < health.history[i])
+        /\ (health.phase \notin {"reported", "taken"} => health.at = 0)
+        /\ (health.phase = "search" /\ ~quit => ENABLED (Next /\ health'.phase = "starting"))
+        /\ (health.phase = "starting" =>
+            /\ ENABLED (Next /\ health'.phase = "hook")
+            /\ ENABLED (Next /\ health'.phase = "fallback")
+            /\ ENABLED (Next /\ health'.phase = "search" /\ ~process_alive'))
+        /\ (health.phase = "fallback" => ~ENABLED (Next /\ health'.phase = "reported"))
+        /\ (health.phase = "hook" =>
+             \A at \in HookTimes: at >= health.earliest =>
+                 ENABLED (Next /\ health'.phase = "reported" /\ health'.at = at))
+        /\ (health.phase = "reported" =>
+            /\ ENABLED (Next /\ health'.phase = "search" /\ ~attached')
+            /\ \A delay \in 0..1:
+                ENABLED (Next /\ health'.phase = "taken" /\ health'.earliest = health.at + delay + 1))
+\* Independent oracle: with at most three ordered times only the oldest
+\* determines exhaustion. The retained suffix must be the two newest.
+HookWindowPolicy ==
+    [][(health.phase # "main") =>
+        LET prev == health.history
+            full == Len(prev) = 3
+            lock == full /\ prev[1] + 300 > health.at
+        IN IF health.phase = "taken"
+           THEN /\ ~attached' /\ reconnect_blocked' = lock
+                /\ health'.history =
+                    IF lock THEN prev
+                    ELSE IF full THEN <<prev[2], prev[3], health.at>>
+                    ELSE Append(prev, health.at)
+           ELSE /\ health'.history = prev
+                /\ reconnect_blocked' = reconnect_blocked
+                /\ (health'.phase = "reported" => health.phase = "hook" /\ health'.at >= health.earliest)
+                /\ (health.phase = "starting" /\ ~process_alive' => ever_attached' = ever_attached)
+                /\ (health.phase = "locked" => health'.phase = "locked")
+                /\ (health'.phase = "taken" =>
+                     health.phase = "reported" /\ health'.at = health.at)]_vars
+HookBusy == health.phase \in {"starting", "reported", "taken"}
+HookProgress ==
+    WF_vars(HookBusy /\ Next) =>
+        /\ (health.phase = "starting" ~> (attached \/ health.phase = "search"))
+        /\ (health.phase \in {"reported", "taken"} ~> ~attached)
 
 Spec == Init /\ [][Next]_vars
 
