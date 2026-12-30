@@ -143,6 +143,22 @@ class EssenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no tiered"):
             poe1.build_lines({}, {}, {}, classes)
 
+    def test_filtering_mods_does_not_hide_malformed_essences_or_references(self):
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / "mods.json"
+            for table, key, message in [
+                ("english", "first", "first: invalid essence"),
+                ("korean", "first", "first: invalid essence"),
+                ("mods", "dmg", "first Bow.*dmg"),
+            ]:
+                en, ko, mods, classes = fixture()
+                rows = {"english": en, "korean": ko, "mods": mods}
+                rows[table][key] = []
+                path.write_text(json.dumps(mods), encoding="utf-8")
+                selected = poe1.referenced_mods(path, ko)
+                with self.subTest(table=table), self.assertRaisesRegex(ValueError, message):
+                    poe1.build_lines(en, ko, selected, classes)
+
     def test_rejects_unknown_classes_and_missing_or_malformed_mod_references(self):
         for invalid, field in [({"Unknown": "dmg"}, "Unknown"), ({"Bow": "absent"}, "absent"),
                                ({"Bow": 3}, "Bow"), ([], "first"), ({"Bow": None}, "Anger")]:

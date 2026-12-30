@@ -158,11 +158,42 @@ class MapLinesTests(unittest.TestCase):
         self.assertEqual(output.getvalue().splitlines()[2:], ["가", "A", "B"])
 
     def test_empty_language_is_not_published(self):
-        self.korean.write_text("{}", encoding="utf-8")
-        self.extract(mod("Effect"))
-        with patch.object(sys, "argv", ["poe1_lines.py", str(self.data)]), \
-                patch("subprocess.run"), self.assertRaisesRegex(SystemExit, "Korean"):
-            maps.main()
+        for empty in (self.korean, self.path):
+            self.extract(mod("Effect"))
+            self.korean.write_text(json.dumps({"Map0": mod("효과")}), encoding="utf-8")
+            empty.write_text("{}", encoding="utf-8")
+            with (
+                self.subTest(empty=empty), patch.object(sys, "argv", ["poe1_lines.py", str(self.data)]),
+                patch("subprocess.run") as git,
+            ):
+                with self.assertRaises(SystemExit) as error:
+                    maps.main()
+                self.assertIn(f"{empty}: no map mod lines", str(error.exception))
+                git.assert_not_called()
+
+    def test_late_unselected_mod_errors_prevent_publishing_both_languages(self):
+        self.korean.write_text(json.dumps({"Map0": mod("효과")}), encoding="utf-8")
+        prefix = json.dumps({"Map0": mod("Effect")}, indent=2).encode().removesuffix(b"\n}") + b","
+        output = self.data / "lines.txt"
+        output.write_bytes(b"previous")
+        for tail in [
+            br'"\u004dap0":{"domain":"item"}}',
+            b'"ignored":{"domain":"item","data":{"x":1,"x":2}}}',
+            b'"ignored":{"domain":"item","text":"unfinished',
+        ]:
+            self.path.write_bytes(prefix + tail)
+            with (
+                self.subTest(tail=tail), patch("repoe_tables.CHUNK_BYTES", len(prefix)),
+                patch.object(sys, "argv", ["poe1_lines.py", str(self.data), "--output", str(output)]),
+                patch.object(maps, "effect_lines", wraps=maps.effect_lines) as effects,
+                patch("subprocess.run") as git,
+            ):
+                with self.assertRaises(SystemExit) as error:
+                    maps.main()
+                self.assertEqual([call.args[0]["text"] for call in effects.call_args_list], ["효과", "Effect"])
+                self.assertIn(str(self.path), str(error.exception))
+                git.assert_not_called()
+                self.assertEqual(output.read_bytes(), b"previous")
 
     def test_output_replaces_the_requested_file_only_after_both_languages_validate(self):
         self.extract(mod("Effect"))
@@ -199,22 +230,23 @@ class MapLinesTests(unittest.TestCase):
             if "ls-files" in cmd or "diff" in cmd:
                 self.assertEqual(set(cmd[cmd.index("--") + 1:]), {"mods.json", "Korean/mods.json"})
             if fail in cmd:
-                raise subprocess.CalledProcessError(1, cmd)
+                raise subprocess.CalledProcessError(status, cmd)
             return subprocess.CompletedProcess(cmd, 0, stdout="abc1234\n")
 
-        for fail in ("ls-files", "diff"):
+        for fail, status in [("ls-files", 1), ("diff", 1), ("ls-files", 128), ("log", 128), ("diff", 128)]:
             output = io.StringIO()
             with (
-                self.subTest(fail=fail), patch.object(sys, "argv", ["poe1_lines.py", str(self.data)]),
+                self.subTest(fail=fail, status=status), patch.object(sys, "argv", ["poe1_lines.py", str(self.data)]),
                 patch("subprocess.run", side_effect=reply), redirect_stdout(output),
             ):
-                if fail == "ls-files":
-                    with self.assertRaisesRegex(SystemExit, "not tracked"):
-                        maps.main()
-                    self.assertEqual(output.getvalue(), "")
-                else:
+                if fail == "diff" and status == 1:
                     maps.main()
                     self.assertIn("abc1234 (로컬 수정)", output.getvalue().splitlines()[1])
+                else:
+                    message = "not tracked" if status == 1 else str(status)
+                    with self.assertRaisesRegex(SystemExit, message):
+                        maps.main()
+                    self.assertEqual(output.getvalue(), "")
 
     def test_usage(self):
         with (
