@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Preserve caller-relative paths and keep report-only replay offline.
+if [[ ${1:-} == --map-log ]]; then
+    shift
+    exec python3 "$(dirname "$0")/log-campaign-map/replay_map_log.py" "$@"
+fi
 cd "$(dirname "$0")/../.."
 root="$PWD/tools/formal-traces"
 work=$(mktemp -d)

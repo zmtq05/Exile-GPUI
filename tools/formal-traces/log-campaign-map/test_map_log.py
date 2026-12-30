@@ -37,7 +37,7 @@ def names_file(areas):
     return json.dumps(data, ensure_ascii=False).encode()
 
 
-class MapLogTest(unittest.TestCase):
+class CliTestCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         build = subprocess.run(
@@ -86,6 +86,8 @@ class MapLogTest(unittest.TestCase):
             self.assertNotIn(marker.encode(), report + console)
         return json.loads(report)
 
+
+class MapLogTest(CliTestCase):
     def test_only_three_kinds_survive_and_values_are_opaque(self):
         label = '가짜"\\private\t닉네임'
         area = "Mapprivate/가짜"
