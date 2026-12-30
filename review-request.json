@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "0d1425cc5ff535b11e6b6b24d533600e",
+  "request_id": "cc4144bf95d74b1098ebb3793fd885ba",
   "pr_number": 449,
-  "head_sha": "df5ed54d61ea14cb8e7afca56ef7f5b6aeb7cd9a",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `df5ed54`\n\n이전 원문 순서 변경과 중복 그룹의 동시 삭제 문제는 해결됐습니다. 다만 중복이 없던 상태에서 사용자와 외부 편집기가 동시에 같은 그룹을 추가하면, 이후 새 그룹 삭제 시 기존 그룹의 메타데이터가 사라질 가능성은 남아 있습니다. 독립 리뷰어 두 명이 재검토했으며 신규 지적은 없습니다.",
+  "head_sha": "e65c279fa1cad1955e80a717a5d571c0425304fd",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `e65c279`\n\n이전 지적의 남은 원본 식별 문제까지 해결됐습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
   "comments": []
 }
