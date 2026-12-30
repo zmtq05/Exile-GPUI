@@ -1,16 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "8c955fd4c023f0e2d2c045676dff9593",
+  "request_id": "e019e6901933029d2f4c9f8d7deb66e9",
   "pr_number": 449,
-  "head_sha": "46b64dcfed83481412c546f70e155daaf31c6111",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `46b64dc`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 1건입니다.",
-  "comments": [
-    {
-      "path": "crates/core/src/settings/save.rs",
-      "line": 535,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  외부에서 순서가 바뀐 중복 그룹의 원문을 잘못 보존할 수 있습니다**\n\n설정값은 같지만 주석과 추가 필드가 다른 그룹 A, B, C를 편집하는 동안 외부에서 원문 순서를 A, C, B로 바꾸면 값 비교로는 충돌을 감지하지 못합니다. 사용자가 B를 삭제해 저장할 때 최신 행에 이전 순번의 식별자가 연결되므로, 남겨야 할 C의 주석과 추가 필드 대신 B의 원문이 보존될 수 있습니다."
-    }
-  ]
+  "head_sha": "1efb5859b6bb3427731d369a5809d4edd4141eae",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `1efb585`\n\n이전 지적의 외부 순서 변경 문제는 해결됐습니다. 다만 사용자와 외부 편집기가 서로 다른 중복 그룹을 삭제해 설정값이 같아지는 경우 원본 식별자가 잘못 연결될 가능성은 남아 있습니다. 독립 리뷰어 두 명이 재검토했으며 신규 지적은 없습니다.",
+  "comments": []
 }
