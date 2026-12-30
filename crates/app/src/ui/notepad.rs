@@ -892,10 +892,10 @@ impl Render for AlarmView {
             .notes
             .timers
             .iter()
-            .enumerate()
-            .map(|(index, timer)| {
+            .map(|timer| {
                 let name = timer.name.clone();
                 let secs = timer.total_secs;
+                let id = ElementId::NamedInteger(format!("alarm-timer-{name}").into(), secs);
                 if name.is_empty() {
                     let selector = if secs.is_multiple_of(60) {
                         format!("alarm-start-{}", secs / 60)
@@ -904,7 +904,7 @@ impl Render for AlarmView {
                     };
                     return start_button(
                         duration_label(secs).into(),
-                        ("alarm-timer", index).into(),
+                        id,
                         selector,
                         !locked,
                         Box::new(move |this, cx| {
@@ -945,7 +945,7 @@ impl Render for AlarmView {
                             ),
                     )
                     .pressable(
-                        ("alarm-timer", index),
+                        id,
                         enabled,
                         cx.listener(move |this, _, _, cx| {
                             this.start_named(name.clone(), secs, cx);

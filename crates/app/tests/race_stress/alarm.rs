@@ -1,0 +1,125 @@
+use super::TimerList;
+use crate::ui::{
+    leak_check::LeakCheck,
+    notepad::{AlarmView, QolModel},
+    text_input::TextInputClipboard,
+    theme,
+};
+use exile_core::notepad::AlarmKind;
+use gpui::{
+    AppContext as _, Modifiers, MouseButton, TestAppContext, TestBackgroundExecutorExt as _,
+    VisualTestContext, px, size,
+};
+
+fn click(cx: &mut VisualTestContext, selector: &'static str) {
+    let position = cx.debug_bounds(selector).unwrap().center();
+    cx.simulate_click(position, Modifiers::default());
+    cx.run_until_parked_with_frame();
+}
+
+#[gpui::test]
+async fn alarm_press_does_not_start_a_timer_replaced_by_a_delayed_settings_paste(
+    app: &mut TestAppContext,
+) {
+    let _leaks = LeakCheck::new(app);
+    theme::install_test_theme(app, theme::FONT_FAMILY, 14);
+    let (release, gate) = async_channel::bounded(1);
+    app.update(|cx| {
+        cx.set_global(TextInputClipboard::new(
+            || Ok((2, Some("지도".to_owned()))),
+            move |_| {
+                let gate = gate.clone();
+                async move {
+                    gate.recv().await.unwrap();
+                    Some(1)
+                }
+            },
+        ));
+    });
+    let model = app.new(|_| {
+        let mut model = QolModel::default();
+        model.notes.timers.clear();
+        assert!(model.notes.save_timer("지도", 60));
+        assert!(model.notes.save_timer("보스", 300));
+        model
+    });
+    let (_, mut settings) = app.add_window_view(|_, cx| TimerList::new(model.clone(), cx));
+    let (_, mut alarm) = app.add_window_view(|_, cx| AlarmView::new(model.clone(), cx));
+    settings.simulate_resize(size(px(800.), px(600.)));
+    alarm.simulate_resize(size(px(440.), px(360.)));
+    settings.run_until_parked_with_frame();
+    alarm.run_until_parked_with_frame();
+    click(&mut settings, "qol-timer-time-input");
+    settings.simulate_input("2");
+    click(&mut settings, "qol-timer-name-input");
+    settings.simulate_input("임시");
+    settings.simulate_keystrokes("ctrl-a ctrl-c ctrl-v enter");
+    assert_eq!(
+        model.read_with(app, |m, _| m.notes.timers[0].total_secs),
+        60
+    );
+
+    let button = alarm.debug_bounds("alarm-timer-지도").unwrap().center();
+    alarm.simulate_mouse_down(button, MouseButton::Left, Modifiers::default());
+    let paste = app.spawn(async move |cx| {
+        cx.background_executor().simulate_random_delay().await;
+        release.try_send(()).unwrap();
+    });
+    app.background_executor().simulate_random_delay().await;
+    let saved_before_release = model.read_with(app, |m, _| m.notes.timers[0].total_secs == 120);
+    alarm.simulate_mouse_up(button, MouseButton::Left, Modifiers::default());
+    paste.await;
+    alarm.run_until_parked_with_frame();
+    model.read_with(app, |m, _| {
+        assert_eq!(m.notes.timers[0].total_secs, 120);
+        if saved_before_release {
+            assert_eq!(m.clock.active().first().map(|alarm| alarm.kind), None);
+        } else {
+            assert_eq!(
+                m.clock.active()[0].kind,
+                AlarmKind::Countdown {
+                    total_secs: 60,
+                    repeat: false
+                }
+            );
+        }
+    });
+
+    click(&mut alarm, "alarm-timer-지도");
+    let end = model.read_with(app, |m, _| {
+        let [running] = m.clock.active() else {
+            panic!("지도 알람 하나만 실행되어야 함")
+        };
+        assert_eq!(
+            running.kind,
+            AlarmKind::Countdown {
+                total_secs: 120,
+                repeat: false
+            }
+        );
+        running.at
+    });
+    let button = alarm.debug_bounds("alarm-timer-지도").unwrap().center();
+    alarm.simulate_mouse_down(button, MouseButton::Left, Modifiers::default());
+    settings.run_until_parked_with_frame();
+    click(&mut settings, "qol-delete-timer-지도");
+    alarm.run_until_parked_with_frame();
+    assert!(model.read_with(app, |m, _| m.clock.active().is_empty()));
+    assert!(
+        alarm
+            .debug_bounds("alarm-timer-보스")
+            .unwrap()
+            .contains(&button)
+    );
+    alarm.simulate_mouse_up(button, MouseButton::Left, Modifiers::default());
+    model.read_with(app, |m, _| {
+        assert_eq!(m.clock.active().first().map(|alarm| &alarm.label), None);
+    });
+    click(&mut settings, "settings-undo");
+    model.read_with(app, |m, _| {
+        assert_eq!(m.clock.active().len(), 1);
+        assert!(m.clock.runs_timer("지도"));
+        assert_eq!(m.clock.active()[0].at, end);
+        assert_eq!(m.notes.alarms.len(), 1);
+    });
+}

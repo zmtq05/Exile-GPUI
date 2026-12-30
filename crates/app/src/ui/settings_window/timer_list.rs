@@ -415,6 +415,10 @@ impl Render for TimerList {
     }
 }
 
+#[cfg(test)]
+#[path = "../../../tests/race_stress/alarm.rs"]
+mod race_stress;
+
 /// 입력칸 옆에 보이는, 앱이 읽은 시간.
 fn read_time(id: &'static str, secs: Option<u64>, theme: &Theme) -> Option<Div> {
     let label = format!("= {}", notepad::duration_label(secs?));
