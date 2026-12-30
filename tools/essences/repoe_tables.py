@@ -69,17 +69,28 @@ def invalid_number(token):
     raise ValueError(f"invalid JSON number {token}")
 
 
-def separator(data):
-    """Return a likely comma between RePoE records, or zero if none is visible."""
-    close = data.rfind(b"\n  },")
-    if close >= 0:
-        return close + 4
+def key_indent(data):
+    """Match the first key and the closing braces of its sibling records."""
+    start = data.find(b"{") + 1
+    quote = data.find(b'"', start)
+    indent = data[start:quote] if 0 < start < quote else b""
+    return indent if b"\n" in indent or b"\r" in indent else b""
+
+
+def separator(data, indent):
+    if indent:
+        close = data.rfind(indent + b"},")
+        if close >= 0:
+            return close + len(indent) + 1
+        # Empty objects and non-object values have no indented closing brace.
+        return data.rfind(b"," + indent + b'"')
     # Compact exports have no indentation. Skip the commas between array items.
     return max(data.rfind(b'},"'), data.rfind(b'}, "')) + 1
 
 
 def batches(source, decoder):
     """Yield complete objects from a binary file, preserving the original record order."""
+    indent = None
     prefix = b""
     size = CHUNK_BYTES
     while True:
@@ -90,8 +101,10 @@ def batches(source, decoder):
             return
         # The separator is only a hint. The prefix must be a complete JSON
         # object when we replace the comma with a closing brace.
-        comma = separator(data)
-        if comma:
+        if indent is None:
+            indent = key_indent(data)
+        comma = separator(data, indent)
+        if comma > 0:
             try:
                 batch = decoder.decode((data[:comma] + b"}").decode("utf-8-sig"))
             except json.JSONDecodeError:
@@ -103,6 +116,7 @@ def batches(source, decoder):
                 size = CHUNK_BYTES
                 continue
         # Read through an oversized record without rescanning its prefix every CHUNK_BYTES.
+        indent = None
         prefix = data
         size *= 2
 
@@ -117,7 +131,8 @@ def checked_object(pairs):
 def iter_rows(path):
     """Validate every field and ID, keeping only IDs between batches."""
     decoder = json.JSONDecoder(object_pairs_hook=checked_object, parse_constant=invalid_number)
-    seen = set()
+    # A string-keyed dict uses less space than a set for these 40k IDs on CPython.
+    seen = {}
     try:
         with path.open("rb") as source:
             for batch in batches(source, decoder):
@@ -125,9 +140,10 @@ def iter_rows(path):
                     raise ValueError("expected JSON object")
                 if seen and not batch:
                     raise ValueError("trailing comma")
-                if not seen.isdisjoint(batch):
-                    raise ValueError(f"duplicate JSON ID {min(seen.intersection(batch))!r}")
-                seen.update(batch)
+                if not seen.keys().isdisjoint(batch):
+                    raise ValueError(f"duplicate JSON ID {min(seen.keys() & batch.keys())!r}")
+                for key in batch:
+                    seen[key] = None
                 yield from batch.items()
     except (OSError, ValueError, RecursionError) as error:
         raise ValueError(f"{path}: {error}") from error

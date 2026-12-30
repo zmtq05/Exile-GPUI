@@ -66,6 +66,52 @@ class ExportTests(unittest.TestCase):
             actual = {key: row["text"] for key, row in tables.iter_rows(self.path)}
         self.assertEqual(actual, {key: key for key in data})
 
+    def test_batches_follow_the_first_key_indent_and_newline(self):
+        row = {
+            "domain": "item", "text": "가나다라!!", "tags": [],
+            "stats": [{"min": 1, "max": 3}, {"min": 1, "max": 4}],
+            "sub": {"a": 1}, "other": True,
+        }
+        data = {str(i): row for i in range(200)}
+        for indent, newline in [(1, "\n"), (2, "\r"), (4, "\n"), (4, "\r\n"), ("\t", "\n")]:
+            text = json.dumps(data, ensure_ascii=False, indent=indent)
+            raw = text.replace("\n", newline).encode("utf-8-sig")
+            with self.subTest(indent=indent, newline=newline), patch.object(tables, "CHUNK_BYTES", 1024):
+                parts = list(tables.batches(BytesIO(raw), json.JSONDecoder()))
+                self.assertLessEqual(max(map(len, parts)), 6)
+                self.assertEqual([item for part in parts for item in part.items()], list(data.items()))
+                for tail in [b"", br', "\u0030": {}}', b",}"]:
+                    self.path.write_bytes(raw[:-1] + tail)
+                    with self.assertRaisesRegex(ValueError, r"mods\.json"):
+                        tables.load_table(self.path)
+
+    def test_empty_objects_and_non_object_values_do_not_prevent_splitting(self):
+        data = {str(i): [{}, [], None][i % 3] for i in range(200)}
+        raw = json.dumps(data, indent="\t").encode()
+        with patch.object(tables, "CHUNK_BYTES", 128):
+            parts = list(tables.batches(BytesIO(raw), json.JSONDecoder()))
+        self.assertGreater(len(parts), 10)
+        self.assertEqual([item for part in parts for item in part.items()], list(data.items()))
+
+    def test_splitting_recovers_after_a_change_of_indentation(self):
+        first = b'{\n  "initial": {\n    "n": 1\n  },'
+        rest = {str(i): {"n": i} for i in range(100)}
+        raw = first + json.dumps(rest, indent="\t").encode()[1:]
+        with patch.object(tables, "CHUNK_BYTES", len(first)):
+            parts = list(tables.batches(BytesIO(raw), json.JSONDecoder()))
+        self.assertGreater(len(parts), 10)
+        self.assertEqual([item for part in parts for item in part.items()], list(json.loads(raw).items()))
+
+    def test_id_conflict_rejects_the_whole_next_batch_before_yielding_its_rows(self):
+        first = b'{\n\t"z": {"long": "first value"},\n\t"a": {\n\t\t"x": 1\n\t},'
+        self.path.write_bytes(first + br'"ok": 2, "z": 3, "\u0061": 4}')
+        with patch.object(tables, "CHUNK_BYTES", len(first)):
+            rows = tables.iter_rows(self.path)
+            self.assertEqual(next(rows), ("z", {"long": "first value"}))
+            self.assertEqual(next(rows), ("a", {"x": 1}))
+            with self.assertRaisesRegex(ValueError, "duplicate JSON ID 'a'"):
+                next(rows)
+
     def test_large_record_does_not_force_the_rest_of_the_export_into_one_batch(self):
         data = {"large": {"text": "불" * 500}}
         data.update({str(i): {"text": str(i)} for i in range(100)})
