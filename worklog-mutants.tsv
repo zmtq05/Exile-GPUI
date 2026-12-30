@@ -79,7 +79,7 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 # 테스트 전용 모듈로 생성된 변이가 없다.
 2026-12-29T15:03:51Z	crates/datapack-build/src/wiki/cargo.rs	27	23	3	1	1	0	f47f2b9461be
 # REAL_GAP L11,21 [2] 기본 한도에서는 2 MiB가 넘는 유효한 페이지도 수신해 상인 보상으로 배포해야 한다.
-# EQUIVALENT L71 [1] 접속 불가의 표시 문구만 달라진다. 오류 유형과 종료 코드는 같다.
+# EQUIVALENT L71:9 [1] R53 Wiki 연결 실패의 부가 문구만 비워진다. 연결 실패의 Unavailable 타입과 CLI 종료 코드 3, 손상된 응답의 거부는 유지된다.
 # total 27 → 27, UNVIABLE 3 → 3, TIMEOUT 0 → 0
 2026-12-29T15:03:51Z	crates/datapack-build/src/wiki/mapping.rs	46	43	6	0	0	0	f47f2b9461be
 # REAL_GAP L42,43,46 [4] 직업 코드가 비어 있으면 All 단독 표기와 일곱 직업 전체를 허용한다. 일부 직업이나 모르는 이름을 섞은 표기는 거부한다.
@@ -146,7 +146,8 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 2026-12-29T17:01:48Z	crates/core/src/acquire.rs	89	76	8	2	2	0	5dfb33df35c8
 # REAL_GAP L127 [2] 이월은 선택한 막보다 뒤에서만 허용한다. 같은 막의 다른 판매처가 구매 안내 위치를 앞당겨도 안 된다.
 # REAL_GAP L169 [1] 구매 가능한 젬 하나를 건너뛰면 획득 가능 요약은 모두 0이 된다.
-# EQUIVALENT L237 [2] 사전 필터의 버킷이 하나가 되어 더 많이 조회할 뿐, 판매 목록 포함 여부는 정확한 GemId로 다시 확인한다.
+# EQUIVALENT L237:5 [1] R01 버킷을 모두 0으로 택하면 후보에서 제외되는 행이 줄어든다. 판매 여부는 이후 sources.get_mut에서 같은 GemId로 다시 판단한다.
+# EQUIVALENT L237:5 [1] R02 버킷을 모두 1로 택해도 요청 젬이 있으면 판매 행 전체가 정확한 ID 검사로 넘어간다. 직업·판매처·보상 조건은 그대로다.
 # REAL_GAP L261,270 [3] 구버전 바알 젬 획득을 일반 젬에 순서대로 합치고 중복을 제거한다. 일반 젬에 직접 지정한 선택은 유지한다.
 # total 89 → 89, UNVIABLE 11 → 11, TIMEOUT 0 → 0
 2026-12-29T18:14:38Z	crates/core/src/map_tracker.rs	334	308	24	0	0	0	c0dbb017f7b1
@@ -171,7 +172,7 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 # 88dc0a1d0a34에서 같은 CSV 행을 계속 읽어 시간 초과된 L335·364의 변이 5개를 모두 검출했다. 손상된 행 뒤의 여러 줄짜리 기록과 끝에 개행이 없는 마지막 기록을 차례로 읽는지 확인했다. TLC log-campaign-map과 lab-and-notices가 통과했다.
 # total 97 → 97, UNVIABLE 6 → 6, TIMEOUT 5 → 0
 2026-12-29T19:16:26Z	crates/core/src/lab.rs	162	158	1	1	1	0	88dc0a1d0a34
-# EQUIVALENT L424 [1] 현재 시험 방 인덱스에 대한 임시 방문 상태는 반복 직후 현재 시드로 다시 기록된다. 다른 방의 방문 상태와 위치는 같다.
+# EQUIVALENT L424:22 [1] R16 시험 방 자신에게 적용한 임시 방문 상태는 다른 곳에서 읽기 전에 현재 시드의 Live로 덮어쓴다. 앞뒤 방의 방문 상태를 구분하는 조건은 필요하다.
 # total 162 → 162, UNVIABLE 3 → 3, TIMEOUT 0 → 0
 2026-12-29T19:16:26Z	crates/core/src/progress.rs	53	51	1	0	0	0	88dc0a1d0a34
 # REAL_GAP L117 [1] 마지막 지역이나 가이드 위치 중 하나만 있는 슬롯도 저장 후 그 값을 유지해야 한다.
@@ -189,16 +190,17 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 # REAL_GAP L23,32,38,83 [4] 보조 모니터 아래로 넘친 패널의 크기와 중심, 마지막 픽셀 포함 여부, 아래쪽 경계에 맞춘 위치를 확인한다.
 # total 59 → 59, UNVIABLE 5 → 5, TIMEOUT 0 → 0
 2026-12-29T20:19:10Z	crates/core/src/guide/check.rs	85	74	6	4	4	0	9ddf1e46518c
-# EQUIVALENT L49 [1] 알 수 없는 ID별 추천을 저장한 캐시를 더 자주 비워도 같은 팩에서 같은 후보를 다시 계산하므로 진단 위치와 내용은 같다.
-# EQUIVALENT L88 [1] optionals 조건이 있으면 양쪽 값을 모두 검사한다. 없는 가이드에서는 어느 한 값을 대표로 골라도 단계 표시와 진단 문구가 같다.
-# EQUIVALENT L440,443 [2] 선택 보상이 없어도 페이지 길이를 다시 계산하도록 사전 검사만 넓힌다. 획득 계획 전후에 경고 위치가 같은 항목은 마지막 비교에서 빠진다.
+# EQUIVALENT L49:28 [1] R07 진단 캐시를 128개에서 비우는 대신 새 키마다 비워도 같은 종류·ID에 대해 같은 팩의 후보를 다시 정렬한다.
+# EQUIVALENT L88:28 [1] R08 optionals 조건이 있는 가이드는 양쪽 값을 모두 검사한다. 조건이 없을 때 대표값을 true로 바꾸면 단계와 진단은 같다.
+# EQUIVALENT L440:55 [1] R09 선택 단계 또는 보상 단계로 예비 검사를 넓혀도 실제로 숨길 수 있는 단계는 두 조건을 모두 만족해야 한다.
+# EQUIVALENT L443:13 [1] R10 선택 보상이 페이지 중간에만 있어도 재계산하게 된다. 첫 단계가 남은 페이지는 줄 수만 감소하고 새 경고 위치가 생기지 않는다.
 # REAL_GAP L601,603 [2] 같은 단계 ID가 팩과 사본에 걸치면 일반 중복이다. 서로 다른 두 막이 모두 사용자 사본일 때만 사본 간 충돌로 보고한다.
 # L380은 표시할 단계가 없는 조건에서 변이가 반복을 멈추지 않아 두 번 시간 초과했다. 모든 조건에 단계가 있는 기존 페이지 길이 테스트로 각각 검출했다.
 # total 85 → 85, UNVIABLE 7 → 7, TIMEOUT 2 → 0
 2026-12-29T20:19:10Z	crates/core/src/guide/conditions.rs	26	26	4	0	0	0	9ddf1e46518c
 # REAL_GAP L23,24,26 [4] 선택 단계 표시만 바꾸면 진행 상태를 유지하고 밴딧·리그 시작·도서관 조건까지 달라지면 초기화한다.
 2026-12-29T20:19:10Z	crates/core/src/guide/mod.rs	43	18	1	1	1	0	9ddf1e46518c
-# EQUIVALENT L125 [1] 지원 버전과 다를 때만 안내 함수를 호출하므로 같은 버전을 이전 형식 쪽에 포함해도 사용자에게 보이는 진단은 같다.
+# EQUIVALENT L125:16 [1] R11 이전 버전과 이후 버전의 구분에서 등호만 달라진다. 두 호출부 모두 지원 버전과 같으면 unsupported_version을 호출하지 않는다.
 # total 43 → 43, UNVIABLE 24 → 24, TIMEOUT 0 → 0
 2026-12-29T20:31:19Z	crates/core/src/guide/particle.rs	14	14	0	0	0	0	aa6e33784f24
 2026-12-29T20:31:19Z	crates/core/src/guide/placeholder.rs	24	20	2	0	0	0	aa6e33784f24
@@ -217,8 +219,8 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 # REAL_GAP L9,15,29,34,60 [7] 한글 번역으로 찾은 지역과 영어 이름에서 4글자를 더 쓴 경우의 추천 허용 범위를 확인한다.
 # REAL_GAP L18,42,48,50 [13] 한글과 4바이트 문자를 글자 단위로 센다. 한 글자 검색어에서 세 글자까지 늘어난 이름을 포함하고 그보다 긴 이름은 제외한다.
 # REAL_GAP L95 [1] 숫자가 반복된 지역 ID에 세 글자를 추가한 후보는 숫자 하나만 바꾼 후보보다 뒤에 와야 한다.
-# EQUIVALENT L65 [1] 같은 점수와 ID를 가진 동일 튜플의 앞이나 뒤에 삽입해도 반환되는 ID 순서는 같다.
-# EQUIVALENT L104 [1] 왼쪽으로 한 비트 이동하면 최하위 비트는 0이다. 1과의 OR와 XOR은 모두 이 비트를 1로 설정한다.
+# EQUIVALENT L65:63 [1] R12 편집 거리와 ID가 모두 같은 튜플은 앞이나 뒤에 삽입해도 상위 3개 ID의 순서와 중복 횟수가 같다.
+# EQUIVALENT L104:24 [1] R13 ph를 한 비트 왼쪽으로 옮긴 직후 최하위 비트는 0이다. 1과의 OR와 XOR 결과가 64비트 전체에서 같다.
 # 원본 모듈과 기존 테스트 5개로 117개를 먼저 검사해 94개를 검출했다. 나머지 23개는 전체 코어의 가이드 테스트에서도 살아남았다.
 2026-12-29T20:56:35Z	crates/core/src/guide/transfer.rs	56	53	1	0	0	0	3e2bd3cf01b2
 # DEAD_CODE L304 [1] 공통 act_number가 0으로 시작하는 막 번호를 이미 거부하므로 구분 줄에서 양수 여부를 다시 검사하는 필터를 제거했다.
@@ -232,7 +234,7 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 2026-12-29T21:19:59Z	crates/core/src/guide_fade.rs	14	11	0	0	0	0	46d067b609d3
 # total 14 → 14, UNVIABLE 3 → 3, TIMEOUT 0 → 0
 2026-12-29T21:19:59Z	crates/core/src/state/app_state.rs	19	16	2	1	1	0	46d067b609d3
-# EQUIVALENT L109 [1] 창 위치 JSON의 예상 형식을 설명하는 Serde 문구만 달라진다. 역직렬화 실패와 손상 파일 처리 결과는 같다.
+# EQUIVALENT L109:13 [1] R23 창 위치 맵의 기대 형식 문구만 바뀐다. 손상된 파일의 보관과 기본값 적용은 역직렬화 성공 여부로 결정한다.
 # REAL_GAP L172 [1] 보조 모니터의 음수 좌표와 창 크기가 상태 파일에 저장되어 재시작 후에도 복원되어야 한다.
 # total 19 → 19, UNVIABLE 2 → 2, TIMEOUT 0 → 0
 2026-12-29T21:21:49Z	crates/core/src/state/calibration.rs	5	5	2	0	0	0	9feeb5be2722
@@ -247,7 +249,7 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 # total 68 → 68, UNVIABLE 13 → 13, TIMEOUT 4 → 0
 2026-12-29T21:30:41Z	crates/core/src/state/safety.rs	21	21	0	0	0	0	b9c9edf8be40
 2026-12-29T21:30:41Z	crates/core/src/state/slot.rs	58	54	1	1	1	0	b9c9edf8be40
-# EQUIVALENT L178 [1] 잘못된 젬 선택을 읽을 때 Serde의 기대 형식 문구만 달라진다. 입력 거부와 슬롯 복구 동작은 같다.
+# EQUIVALENT L178:17 [1] R24 젬 선택의 형식 안내 문구만 바뀐다. act와 skip의 배타성, 범위, 중복 키와 손상 슬롯 처리는 그대로다.
 # total 58 → 58, UNVIABLE 3 → 3, TIMEOUT 0 → 0
 2026-12-29T21:54:58Z	crates/core/src/state/store.rs	501	490	14	0	0	0	bf1170443a63
 # REAL_GAP L194,196 [2] 원본이 달라졌을 때 이전 백업까지 그대로 보존한다. 파일 자리에 폴더가 있으면 입출력 오류를 보고한다.
@@ -262,7 +264,7 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 # total 15 → 15, UNVIABLE 4 → 4, TIMEOUT 1 → 0
 2026-12-29T22:03:40Z	crates/core/src/settings/fields.rs	30	25	3	1	1	0	cb96dc568885
 # REAL_GAP L42 [2] 설정 키로 읽은 패널 표시 여부는 파일을 다시 읽기 전후의 실제 켜짐 상태를 따라야 한다.
-# EQUIVALENT L144 [1] 채팅 묶음 배열 끝의 선택적 쉼표와 줄바꿈만 달라진다. TOML에서 빈 배열에는 쉼표가 출력되지 않으며 다시 읽은 설정이 같다.
+# EQUIVALENT L144:8 [1] R18 채팅 묶음 배열의 선택적인 끝 쉼표와 줄바꿈만 달라진다. 빈 배열에는 toml_edit가 쉼표를 적지 않는다.
 # total 30 → 30, UNVIABLE 4 → 4, TIMEOUT 0 → 0
 2026-12-29T22:03:40Z	crates/core/src/settings/hotkey.rs	61	52	12	0	0	0	cb96dc568885
 # REAL_GAP L74,76 [6] 기능 키 F1·F24와 숫자 키 0·9의 가상 키 코드와 역변환을 확인한다.
@@ -277,7 +279,9 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 2026-12-29T22:30:15Z	crates/core/src/settings/overlays.rs	0	0	0	0	0	0	12338ef6bf30
 # 오버레이 설정 선언에서 cargo-mutants가 생성한 변이는 없다.
 2026-12-29T22:30:15Z	crates/core/src/settings/save.rs	188	165	28	3	3	1	12338ef6bf30
-# EQUIVALENT L295 [3] 닫는 중괄호는 줄 끝과 같은 위치일 수 없다. 중괄호 바로 뒤에서 줄이 끝나더라도 그 안의 마지막 값 뒤에는 같은 줄 주석이 없으므로 뒤의 주석 검사 결과가 같다.
+# EQUIVALENT L295:19 [1] R19 <를 <=로 바꾸면 at이 닫는 중괄호 위치일 때만 다르다. at은 개행의 시작 또는 파일 끝이므로 중괄호와 같은 바이트일 수 없다.
+# EQUIVALENT L295:31 [1] R20 table.end - 1을 + 1로 바꾸면 닫는 중괄호 바로 뒤가 줄 끝인 경우도 검사한다. 유효한 TOML에서 그 괄호 앞의 주석은 같은 줄에 닫힐 수 없다.
+# EQUIVALENT L295:31 [1] R21 table.end - 1을 / 1로 바꾸면 추가되는 정수 위치는 닫는 중괄호 자체뿐이다. 줄 끝이 그 위치일 수 없다.
 # REAL_GAP L304 [1] 주석으로 끝나는 인라인 표에 설정 두 개를 추가해도 두 값 사이에 원본 CRLF 줄바꿈을 사용한다.
 # REAL_GAP L404,421 [2] 이름이 같은 채팅 묶음 중 하나를 지우면 남은 묶음의 메타데이터를 보존한다. 삭제한 묶음의 단축키만 재사용한 새 묶음에는 이전 확장 필드가 넘어가지 않는다.
 # REAL_GAP L519,555 [3] 배열 첫 값 앞뒤에 남긴 사용자 주석을 항목을 추가한 후에도 각 위치에 보존한다.
@@ -295,11 +299,12 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 # REAL_GAP L327,461 [3] 채팅 묶음에 명령 9개를 저장할 수 있고 열 번째 명령은 해당 묶음 필드에서 차단 오류로 보고한다.
 # total 146 → 146, UNVIABLE 7 → 7, TIMEOUT 0 → 0
 2026-12-29T22:50:17Z	crates/core/src/tree/data.rs	33	26	2	2	2	0	a2a9a9ab73d0
-# EQUIVALENT L214,242 [2] 노드 맵과 연결 목록이 잘못된 형식일 때 Serde가 설명하는 기대 형식 문구만 바뀐다. 같은 입력을 JSON 오류로 거부한다.
+# EQUIVALENT L214:13 [1] R25 트리 노드 맵의 Serde 설명만 빠진다. root 제외, 숫자 ID 해석, 중복 노드 거부는 visit_map에서 처리한다.
+# EQUIVALENT L242:13 [1] R26 연결 노드 배열의 Serde 설명만 빠진다. 배열 형식과 각 노드 번호를 검사하는 경로는 같다.
 # total 33 → 33, UNVIABLE 5 → 5, TIMEOUT 0 → 0
 2026-12-29T22:50:17Z	crates/core/src/tree/layout.rs	119	114	18	1	1	0	a2a9a9ab73d0
 # REAL_GAP L42 [1] 등간격 궤도의 반대편 노드는 첫 칸에서 세 칸 떨어진 아래쪽에 있어야 한다.
-# EQUIVALENT L78 [1] 이 분기는 각도 차의 절댓값이 180도 미만이 아닐 때만 실행된다. 차이가 0일 수 없어 음수 비교에 등호를 붙여도 회전 방향이 같다.
+# EQUIVALENT L78:23 [1] R27 각도 차가 0이면 절댓값이 180도보다 작아 해당 비교를 실행하지 않는다. 180도 경계와 그 바깥에서는 < 0과 <= 0이 같다.
 # REAL_GAP L111,112,116,121,122,126,127 [12] 원호가 양 끝점 사이에서 상하좌우 극점을 지날 때 획의 바깥쪽까지 정확히 포함한다.
 # REAL_GAP L174,175 [4] 폭이 0인 수직 트리도 높이에 맞춰 확대하고 위아래 여백과 가로 중앙을 지킨다.
 # total 119 → 119, UNVIABLE 4 → 4, TIMEOUT 0 → 0
@@ -315,8 +320,9 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 2026-12-29T23:07:30Z	crates/core/src/tree/stage.rs	23	22	0	0	0	0	7f710040007f
 # total 23 → 23, UNVIABLE 1 → 1, TIMEOUT 0 → 0
 2026-12-29T23:07:30Z	crates/core/src/xp.rs	81	77	4	3	3	0	7f710040007f
-# EQUIVALENT L64 [1] 지역 레벨 70에서 보정식은 반올림하면 70이다. 캐릭터 1~100레벨 전 구간에서 표시 배율과 레벨 차가 같다.
-# EQUIVALENT L70,80 [2] 지역과 캐릭터 레벨이 같으면 안전 구간 안이고 유효 차이는 0이다. 초과 레벨 허용치나 방향 판정에 등호를 붙여도 결과가 같다.
+# EQUIVALENT L64:35 [1] R28 PoE1의 지역 레벨 70에 보정을 적용하면 69.99999999999997이 된다. 70과의 작은 차이는 정수 레벨 차와 표시 배율을 바꾸지 않는다.
+# EQUIVALENT L70:35 [1] R29 PoE2에서 두 레벨이 같으면 초과 판정만 달라진다. 허용치를 0으로 바꿔도 유효 차이는 0이고 안전 구간은 같다.
+# EQUIVALENT L80:43 [1] R30 방향 계산은 안전 범위를 벗어났을 때만 실행된다. 캐릭터 레벨이 유효 지역 레벨과 같으면 항상 범위 안이다.
 # REAL_GAP L121 [1] 다음 지역이 높더라도 반올림한 레벨 차가 0인 페널티는 레벨 부족 경고로 바뀌지 않아야 한다. 합성 지역 레벨 1~255를 대조했다.
 # total 81 → 81, UNVIABLE 1 → 1, TIMEOUT 0 → 0
 2026-12-29T23:07:30Z	crates/core/src/app_release.rs	105	95	35	2	2	0	7f710040007f
@@ -346,7 +352,8 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 # REAL_GAP L348,349 [2] PoE2 마나 플라스크와 주얼의 위키는 단수형 문서로 연결한다.
 # REAL_GAP L370,388 [2] 영어 Soul과 한국어 핵만으로는 영혼핵임을 단정할 수 없다. 같은 이름 안에서 두 단어가 이어져야 한다.
 # REAL_GAP L448,511,692,693 [4] 복사한 에너지 보호막 수치와 회피만 있는 장화의 속성을 반영해 게임별 속성 및 바알 페이지를 선택한다.
-# EQUIVALENT L458:24 (조건 false),621:24 (조건 false) [2] 아이템과 베이스의 이름이 같을 때 같은 종류에서 이름을 재조회해도 영어 이름은 같다. 방어 속성에 따른 변형은 이름을 바꾸지 않는다.
+# EQUIVALENT L458:24 [1] R14 PoE2에서 베이스 이름 재사용을 끄더라도 같은 이름과 종류로 조회하므로 영문명이 같다. 방어 수치 변형은 이름을 바꾸지 않는다.
+# EQUIVALENT L621:24 [1] R15 PoE1에서 베이스 이름 재사용을 끄더라도 같은 이름과 종류로 조회하므로 위키와 제작 링크에 쓰는 영문명이 같다.
 # REAL_GAP L458:24 (조건 true),621:24 (조건 true),458:45,621:45,463,467,468,628 [11] 베이스가 없더라도 이름으로 연결되는 PoE2 화폐와 PoE1 파편을 확인한다. 희귀 장비와 일반 화폐는 잘못된 이름 링크를 만들지 않는다.
 # L182의 두 변이는 같은 문자열을 다시 처리하며 시간 초과됐다. 접두어와 접미사가 있는 위키 문서 이름으로 둘 다 검출했다.
 # total 184 → 184, UNVIABLE 17 → 17, TIMEOUT 2 → 0
@@ -372,7 +379,7 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 # REAL_GAP L24 [3] Windows 재분석 지점 속성 판정을 분리해 일반 파일·디렉터리 속성과 재분석 비트 조합을 검사한다. Windows 파일 시스템 호출 자체는 Linux에서 실행하지 않았다.
 # total 24 → 26, UNVIABLE 0 → 0, TIMEOUT 0 → 0
 2026-12-30T00:02:23Z	crates/core/src/replay.rs	28	21	1	1	1	0	a328ef9a5bf0
-# EQUIVALENT L31 [1] 읽기 전용 지역 목록에서 같은 막의 첫 마을을 매번 다시 찾아도 마을 왕복 경로와 이벤트 순서는 같다.
+# EQUIVALENT L31:35 [1] R17 직전 막의 마을을 재사용하지 않고 매번 찾아도 같은 지역표에서 같은 막의 첫 마을을 얻는다. 왕복 이벤트 순서도 같다.
 # total 28 → 28, UNVIABLE 6 → 6, TIMEOUT 0 → 0
 2026-12-30T00:08:37Z	crates/core/src/stash_ninja/config.rs	60	54	1	0	0	0	920e16c02ded
 # REAL_GAP L45 [1] 공통·탭별 가격 하한을 따로 저장한 뒤 다시 읽어도 공통 설정 해제 시 같은 칸의 탭별 하한과 화폐 단위가 살아 있어야 한다.
@@ -385,7 +392,7 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 # total 24 → 24, UNVIABLE 3 → 3, TIMEOUT 0 → 0
 2026-12-30T00:10:31Z	crates/core/src/stash_ninja/tab.rs	13	9	3	1	1	0	ad52cf7a40e2
 # REAL_GAP L38,64 [2] 탭 선택자와 시세 묶음별 오류 알림의 ID가 비면 서로 다른 항목을 구별할 수 없다. 소문자 탭 이름과 soulcores·uncut-gems 묶음의 저장 이름을 확인했다.
-# EQUIVALENT L204 [1] Serde가 맵을 기대한다는 진단 문구만 달라진다. 저장된 탭 및 시세 묶음의 인식 여부와 입력 거부 결과는 같다.
+# EQUIVALENT L204:13 [1] R22 탭·시세 묶음의 맵 형식 안내만 사라진다. visit_map이 알 수 없는 키를 건너뛰고 알려진 값을 읽는 동작은 같다.
 # total 13 → 13, UNVIABLE 3 → 3, TIMEOUT 0 → 0
 2026-12-30T00:10:31Z	crates/core/src/stash_ninja/tests.rs	0	0	0	0	0	0	ad52cf7a40e2
 # 단위 테스트 전용 파일로 생성된 변이가 없다.
