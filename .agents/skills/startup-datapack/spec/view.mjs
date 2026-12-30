@@ -28,8 +28,12 @@ export const state = (v) => {
     case "check_app":
       return "받아 둔 앱 확인";
     case "app_update":
+      if (v.app.partial === "incomplete") return "압축 일부만 풀림";
+      if (v.app.partial === "failed") return "적용 표시 작성 실패";
+      if (v.app.partial === "verified") return "앱 검증 완료";
+      return v.app.staged ? "적용 표시 후 취소 확인" : "팩이 요구한 새 앱 받기";
     case "app_restart":
-      return "팩이 요구한 새 앱 받기";
+      return "새 앱으로 재시작 대기";
     case "check_staged":
     case "check_ensure":
     case "check_manifest":
@@ -162,6 +166,12 @@ export const step = (action, from, to) => {
       return "교체 실패, 지금 앱으로 계속";
     case "StartAppUpdate":
       return "팩이 새 앱을 요구";
+    case "AppUnpackFailed":
+      return "고지 파일 누락";
+    case "AppBytesVerified":
+      return "압축 풀기와 검증 완료";
+    case "AppMarkerFailed":
+      return "임시 표시 생성 실패";
     case "MarkAppStaged":
       return "받은 앱 확인, 적용 표시";
     case "AppUpdateReady":

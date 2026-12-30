@@ -84,6 +84,7 @@ TypeOK ==
     /\ install_failed \in BOOLEAN
     /\ reported_success \in BOOLEAN
     /\ app \in [source: BOOLEAN, staged: BOOLEAN, swap_failed: BOOLEAN,
+               partial: {"none", "writing", "incomplete", "verified", "failed"},
                exe: {"current", "new", "missing"}, old: {"none", "leftover", "current"}]
 
 Init ==
@@ -107,7 +108,7 @@ Init ==
     /\ rollback_attempted = FALSE
     /\ install_failed = FALSE
     /\ reported_success = FALSE
-    /\ app = [source |-> FALSE, staged |-> FALSE, swap_failed |-> FALSE,
+    /\ app = [source |-> FALSE, staged |-> FALSE, swap_failed |-> FALSE, partial |-> "none",
               exe |-> "current", old |-> "none"]
 
 \* --- Stage 1: Restart token handoff & single-instance lock (run, may_check_single_instance) ---
@@ -837,7 +838,7 @@ StartAppUpdate ==
               /\ prev \in {"missing", "damaged"} /\ ~downloaded_flag)
     /\ phase' = "app_update"
     /\ progress' = "open"
-    /\ app' = [app EXCEPT !.staged = FALSE] \* AppFolder::begin이 알려진 업데이트 파일만 정리한다
+    /\ app' = [app EXCEPT !.staged = FALSE, !.partial = "writing"] \* AppFolder::begin이 알려진 업데이트 파일만 정리한다
     /\ UNCHANGED <<
         restart_kind, parent_wait, lock_held, live, prev, downloaded_flag,
         download_attempts, dl_caller, worker, cancel, committing, had_live,
@@ -858,11 +859,29 @@ CancelAppUpdate ==
         install_failed, reported_success
        >>
 
+\* app_update::verify checks cancellation again before returning. A cancel
+\* after this point can race PartialUpdate::finish, even during marker I/O.
+AppBytesVerified ==
+    /\ phase = "app_update" /\ app.partial = "writing" /\ ~cancel
+    /\ app' = [app EXCEPT !.partial = "verified"]
+    /\ UNCHANGED <<phase, AppUnchanged>>
+
+\* The last notice was absent after the exe and two entries were extracted.
+AppUnpackFailed ==
+    /\ phase = "app_update" /\ app.partial = "writing"
+    /\ app' = [app EXCEPT !.partial = "incomplete"]
+    /\ UNCHANGED <<phase, AppUnchanged>>
+
+AppMarkerFailed ==
+    /\ phase = "app_update" /\ app.partial = "verified"
+    /\ app' = [app EXCEPT !.partial = "failed"]
+    /\ UNCHANGED <<phase, AppUnchanged>>
+
 \* PartialUpdate::finish가 적용 표시를 쓴다. 이때까지 온 취소는 아직 확인하지 않았다.
 MarkAppStaged ==
     /\ phase = "app_update"
-    /\ ~app.staged
-    /\ app' = [app EXCEPT !.staged = TRUE]
+    /\ ~app.staged /\ app.partial = "verified"
+    /\ app' = [app EXCEPT !.staged = TRUE, !.partial = "none"]
     /\ UNCHANGED <<phase, AppUnchanged>>
 
 \* 표시를 쓴 뒤 cancelled_first로 취소를 다시 확인한다.
@@ -881,7 +900,7 @@ AppUpdateReady ==
 AppUpdateCancelled ==
     /\ phase = "app_update"
     /\ (cancel \/ (progress = "closing" /\ ~app.staged))
-    /\ app' = [app EXCEPT !.staged = FALSE]
+    /\ app' = [app EXCEPT !.staged = FALSE, !.partial = "none"]
     /\ phase' = "cancelled_exit"
     /\ UNCHANGED AppUnchanged
 
@@ -889,10 +908,11 @@ AppUpdateCancelled ==
 AppUpdateFails ==
     /\ phase = "app_update"
     /\ ~app.staged /\ ~cancel /\ progress # "closing"
+    /\ app' = [app EXCEPT !.partial = "none"]
     /\ phase' = "pack_failed"
     /\ progress' = "closed"
     /\ UNCHANGED <<
-        app, restart_kind, parent_wait, lock_held, live, prev, downloaded_flag,
+        restart_kind, parent_wait, lock_held, live, prev, downloaded_flag,
         download_attempts, dl_caller, worker, cancel, committing, had_live,
         saved_live, had_prev, displaced, rollback_attempted, install_failed,
         reported_success
@@ -1036,6 +1056,9 @@ Next ==
     \/ RepairBudgetExhausted
     \/ StartAppUpdate
     \/ CancelAppUpdate
+    \/ AppUnpackFailed
+    \/ AppBytesVerified
+    \/ AppMarkerFailed
     \/ MarkAppStaged
     \/ AppUpdateReady
     \/ AppUpdateCancelled
@@ -1184,6 +1207,24 @@ BackupBeforeDownload ==
     [][(phase = "check_ensure" /\ live = "missing" /\ prev = "valid") =>
        ((phase' = "pack_failed" /\ prev' = prev) \/
         (phase' = "check_ensure" /\ live' = "valid" /\ prev' = "missing" /\ committing'))]_vars
+
+PartialAppIsPrivate ==
+    /\ (app.partial # "none" =>
+            phase = "app_update" /\ app.source /\ app.exe = "current" /\ ~app.staged)
+    /\ (phase = "app_update" => (app.staged <=> app.partial = "none"))
+    /\ (phase = "app_restart" => app.staged /\ ~cancel)
+
+MarkerRequiresVerification ==
+    [][(phase = "app_update" /\ ~app.staged /\ app'.staged) =>
+        app.partial = "verified" /\ app'.partial = "none" /\ phase' = "app_update"]_vars
+
+AppStageStep ==
+    AppUnpackFailed \/ AppBytesVerified \/ AppMarkerFailed \/ MarkAppStaged
+    \/ AppUpdateReady \/ AppUpdateCancelled \/ AppUpdateFails
+AppStageReturns ==
+    WF_vars(AppStageStep) =>
+        /\ ((phase = "app_update") ~> (phase \in {"app_restart", "pack_failed", "cancelled_exit"}))
+        /\ ((phase = "app_update" /\ cancel) ~> (phase = "cancelled_exit" /\ ~app.staged))
 
 \* The user can stay at the failure screen indefinitely. Every individual attempt
 \* returns to a choice or a terminal state if enabled internal work progresses.

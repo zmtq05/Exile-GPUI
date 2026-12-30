@@ -9,13 +9,22 @@ Environment(e) ==
            IF e.op = "Activate" THEN ApplyStaged ELSE SkipStaged
       [] phase = "check_ensure" /\ e.op = "Restore" -> EnsureKeepExistingNoDownload
       [] phase = "check_ensure" -> BackupUnavailable
-      [] phase = "check_manifest" -> EnsureStartDownload
+      [] phase = "check_manifest" /\ e.op # "BeginApp" -> EnsureStartDownload
       [] phase = "pack_failed" -> RetryPack /\ phase' = "check_staged"  \* fixture keeps Game::Poe1
       [] worker = "downloading" -> DownloadSucceeds
       [] worker = "staging" /\ e.op = "Install" /\ ~cancel -> BeginCommit
       [] worker = "swapping" -> ParkDamagedBackup \/ DisplaceLiveOk
       [] worker = "done_failed" -> ProgressWindowClosesOnDone \/ JoinWorkerFromEnsure
       [] OTHER -> FALSE
+
+AppDisk(a) ==
+    LET staging == a.partial \in {"writing", "verified", "incomplete"}
+    IN <<a.exe, staging \/ a.staged, staging,
+         a.partial \in {"verified", "incomplete"} \/ a.staged,
+         CASE a.partial = "incomplete" -> 2
+           [] a.partial = "verified" \/ a.staged -> 3
+           [] OTHER -> 0,
+         a.staged, FALSE>>
 
 Observe(e) ==
     CASE e.op = "Inspect" ->
@@ -25,6 +34,22 @@ Observe(e) ==
            /\ IF e.op = "DiscardOldApp" THEN DiscardOldApp
               ELSE IF e.arg THEN SwapAppOk ELSE SwapAppFails
            /\ e.after = <<app'.exe, app'.old = "current", app'.exe = "new", app'.staged>>
+      [] e.op = "BeginApp" ->
+           /\ StartAppUpdate /\ e.after = AppDisk(app')
+      [] e.op = "UnpackApp" ->
+           /\ (IF e.arg THEN AppBytesVerified ELSE AppUnpackFailed)
+           /\ e.after = <<app'.partial = "verified", AppDisk(app')>>
+      [] e.op = "FinishApp" ->
+           /\ (IF e.arg THEN MarkAppStaged ELSE AppMarkerFailed)
+           /\ e.after = <<app'.staged, AppDisk(app')>>
+      [] e.op = "CancelApp" ->
+           /\ CancelAppUpdate /\ e.after = <<cancel' # cancel, cancel', committing'>>
+      [] e.op = "DiscardApp" ->
+           /\ AppUpdateCancelled /\ e.after = AppDisk(app')
+      [] e.op = "FailedApp" ->
+           /\ AppUpdateFails /\ e.after = AppDisk(app')
+      [] e.op = "AppReady" ->
+           /\ AppUpdateReady /\ e.after = <<cancel', AppDisk(app')>>
       [] e.op = "Activate" ->
            /\ CommitSwapOk
            /\ e.after = <<worker' = "done_ok", committing', live', prev',

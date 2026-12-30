@@ -18,3 +18,11 @@
 - 사본에서 생성 시각 불일치를 시간 초과로 바꾸거나 이전 커밋 상태를 설치 때 지우거나 재시도까지 남기면 각각 `ParentWaitRespectsIdentity`, `CommitIsSticky`, `RetryStartsFresh`가 실패한다. 게임 변경 직전 닫기를 무시하면 `ClosedStartupNeverRestarts`가 실패한다.
 - 정상 백업을 복원하지 않고 지우는 경우, 예약 적용 직전 취소 후 파일 삭제, 적용 후 재확인 전 백업 삭제, 이전 버전의 표시를 남기는 변형을 각각 검출했다. `AllowLateCancel = TRUE`에서는 기존 `NoSuccessAfterCancelOrFailure`가 여전히 실패한다.
 - 작업자 완료 전 닫기를 처리하면 `CloseWaitsForWorker`가 실패한다. 반대로 닫기 후 완료 수신을 제거하면 교체 실패 후 아홉 번째 상태부터 멈춘다. 시간 상한, 강제 종료, 복구 중 연속 이름 변경 실패와 운영체제의 정리 실패는 보장하지 않는다.
+
+## 2차 대조에서 확인한 앱 파일 준비
+
+[압축 풀기](../../../crates/core/src/app_release.rs#L232)는 실행 파일부터 한 파일씩 꺼낸다. 마지막 고지 파일이 없으면 앞서 푼 파일 세 개가 남아 있다가 [Drop](../../../crates/core/src/app_release.rs#L290)에서 지워진다. [적용 표시](../../../crates/core/src/app_release.rs#L271)는 ZIP을 지우고 임시 표시를 새로 만든 뒤 이름을 바꾼다. 임시 표시가 이미 있으면 적용 표시를 만들지 못한다.
+
+[앱의 검증 끝](../../../crates/app/src/app_update.rs#L232)과 [호출 뒤의 취소 확인](../../../crates/app/src/app_update.rs#L166) 사이에는 취소와 표시 작성이 겹칠 수 있다. 모델은 그 사이에만 취소한 시도의 표시가 새로 생기는 것을 허용한다. 취소 시 [알려진 파일들을 지우는 동작](../../../crates/core/src/app_release.rs#L378)이 성공한다고 가정한다. 삭제 자체가 실패하면 앱이 실패를 보고하며 이 경로에서 파일이 사라진다는 보장은 없다.
+
+검증 없이 표시를 허용한 경우와 쓰기 실패 후 표시를 남긴 경우에 각각 동작 속성과 불변식이 실패했다. 오류 반환을 막으면 `AppStageReturns`가 실패했다. 앱 실행과 실시간 경합은 시험하지 않았다.

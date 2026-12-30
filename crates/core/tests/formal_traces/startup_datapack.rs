@@ -298,8 +298,124 @@ fn app(name: &'static str, current: &str, launch: Option<bool>) -> Trace {
     trace
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum AppAttempt {
+    Ready,
+    CancelDownload,
+    CancelDuringMarker,
+    CancelAfterMarker,
+    MissingNotice,
+    MarkerCollision,
+}
+
+fn stage_app(name: &'static str, attempts: &[AppAttempt]) -> Trace {
+    use AppAttempt::*;
+    let dir = tempdir().unwrap();
+    let home = dir.path();
+    let folder = AppFolder::new(home.join("fixture.exe"));
+    fs::write(folder.exe(), b"current").unwrap();
+    let stage = home.join("exile-gpui-update");
+    let notices = ["LICENSE-MIT", "LICENSE-APACHE", "THIRD_PARTY_NOTICES.md"];
+    let disk = || {
+        (
+            fs::read_to_string(folder.exe()).unwrap(),
+            stage.exists(),
+            stage.join("app.zip").is_file(),
+            stage.join("exile-gpui.exe").is_file(),
+            notices
+                .iter()
+                .filter(|path| stage.join(path).is_file())
+                .count(),
+            stage.join("version").is_file(),
+            stage.join("version.part").exists(),
+        )
+    };
+    let mut trace = inspect(name, home);
+    for &attempt in attempts {
+        let token = InstallCancellation::default();
+        let cancel = |trace: &mut Trace| {
+            trace.step(
+                "CancelApp",
+                "",
+                (
+                    token.request_cancel(),
+                    token.is_cancelled(),
+                    token.is_committing(),
+                ),
+            )
+        };
+        let partial = folder.begin().unwrap();
+        let mut zip = ZipWriter::new(File::create(partial.zip()).unwrap());
+        for file in ["exile-gpui.exe"].into_iter().chain(notices) {
+            let member = if attempt == MissingNotice && file == notices[2] {
+                "other"
+            } else {
+                file
+            };
+            zip.start_file(member, SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(b"synthetic").unwrap();
+        }
+        zip.finish().unwrap();
+        trace.step("BeginApp", "", disk());
+        if attempt == CancelDownload {
+            cancel(&mut trace);
+            drop(partial);
+            folder.discard_staged().unwrap();
+            trace.step("DiscardApp", "", disk());
+            continue;
+        }
+        let unpacked = partial.unpack();
+        trace.step(
+            "UnpackApp",
+            attempt != MissingNotice,
+            (unpacked.is_ok(), disk()),
+        );
+        if attempt == MissingNotice {
+            assert!(unpacked.is_err());
+            drop(partial);
+            trace.step("FailedApp", "", disk());
+            continue;
+        }
+        unpacked.unwrap();
+        if attempt == CancelDuringMarker {
+            cancel(&mut trace);
+        }
+        if attempt == MarkerCollision {
+            fs::write(stage.join("version.part"), b"pending").unwrap();
+        }
+        let result = partial.finish("0.2.0");
+        trace.step(
+            "FinishApp",
+            attempt != MarkerCollision,
+            (result.is_ok(), disk()),
+        );
+        if attempt == MarkerCollision {
+            assert_eq!(
+                result.unwrap_err().kind(),
+                std::io::ErrorKind::AlreadyExists
+            );
+            trace.step("FailedApp", "", disk());
+            continue;
+        }
+        result.unwrap();
+        if attempt == CancelAfterMarker {
+            cancel(&mut trace);
+        }
+        if token.is_cancelled() {
+            folder.discard_staged().unwrap();
+            trace.step("DiscardApp", "", disk());
+            assert!(folder.apply_staged("0.1.0").unwrap().is_none());
+        } else {
+            trace.step("AppReady", "", (token.is_cancelled(), disk()));
+        }
+    }
+    trace
+}
+
 #[test]
 fn startup_datapack() {
+    use AppAttempt::*;
     export(
         "startup-datapack",
         [
@@ -314,6 +430,13 @@ fn startup_datapack() {
             restore("repair", "valid", true),
             restore("unavailable", "missing", false),
             restore("no_loadable_backup", "damaged", false),
+            stage_app("app_ready", &[Ready]),
+            stage_app("app_cancel_download", &[CancelDownload]),
+            stage_app("app_cancel_during_marker", &[CancelDuringMarker]),
+            stage_app("app_cancel_after_marker", &[CancelAfterMarker]),
+            stage_app("app_partial_unpack_retry", &[MissingNotice, Ready]),
+            stage_app("app_marker_retry", &[MarkerCollision, Ready]),
+            stage_app("app_retry_cancel", &[MarkerCollision, CancelDuringMarker]),
             app("upgrade", "0.1.0", Some(true)),
             app("rollback", "0.1.0", Some(false)),
             app("same_version", "0.2.0", None),
