@@ -1,16 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "800557c662a7c899920a4a1b00fb012e",
+  "request_id": "2b18f56e9830a63d733c581150b3e154",
   "pr_number": 438,
-  "head_sha": "f21a487b06e79082baad38fdf04115977e8f6cb7",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `f21a487`\n\n독립 리뷰어 두 명이 검토했습니다. P3 지적 1건입니다.",
-  "comments": [
-    {
-      "path": "crates/platform/src/send.rs",
-      "line": 569,
-      "side": "RIGHT",
-      "body": "**<sub><sub>![P3 Badge](https://img.shields.io/badge/P3-blue?style=flat)</sub></sub>  Ctrl 수동 복구 후에도 단축키 전송이 차단될 수 있습니다**\n\n룬 시세 조회 중 Ctrl 해제 재시도가 모두 실패했을 때 안내대로 왼쪽 Ctrl을 눌렀다 놓으면 실제 수정 키 상태는 복구되지만 내부 Ctrl 유지 상태는 남습니다. 새 입력 전송 제한이 이 상태를 검사하므로 추가 복구가 이루어질 때까지 채팅 매크로나 복사·붙여넣기 입력이 차단될 수 있습니다."
-    }
-  ]
+  "head_sha": "dbdf30566650eaf99e741d900679f0c44eb8d159",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `dbdf305`\n\n이전 지적이 해결됐습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
+  "comments": []
 }
