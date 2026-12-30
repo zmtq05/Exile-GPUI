@@ -99,27 +99,52 @@ async fn alarm_press_does_not_start_a_timer_replaced_by_a_delayed_settings_paste
         );
         running.at
     });
-    let button = alarm.debug_bounds("alarm-timer-지도").unwrap().center();
-    alarm.simulate_mouse_down(button, MouseButton::Left, Modifiers::default());
-    settings.run_until_parked_with_frame();
-    click(&mut settings, "qol-delete-timer-지도");
-    alarm.run_until_parked_with_frame();
-    assert!(model.read_with(app, |m, _| m.clock.active().is_empty()));
-    assert!(
-        alarm
-            .debug_bounds("alarm-timer-보스")
+    for redraw in [false, true] {
+        settings.run_until_parked_with_frame();
+        alarm.run_until_parked_with_frame();
+        let button = alarm.debug_bounds("alarm-timer-지도").unwrap().center();
+        let delete = settings
+            .debug_bounds("qol-delete-timer-지도")
             .unwrap()
-            .contains(&button)
-    );
-    alarm.simulate_mouse_up(button, MouseButton::Left, Modifiers::default());
-    model.read_with(app, |m, _| {
-        assert_eq!(m.clock.active().first().map(|alarm| &alarm.label), None);
-    });
-    click(&mut settings, "settings-undo");
-    model.read_with(app, |m, _| {
-        assert_eq!(m.clock.active().len(), 1);
-        assert!(m.clock.runs_timer("지도"));
-        assert_eq!(m.clock.active()[0].at, end);
-        assert_eq!(m.notes.alarms.len(), 1);
-    });
+            .center();
+        alarm.simulate_mouse_down(button, MouseButton::Left, Modifiers::default());
+        settings.simulate_click(delete, Modifiers::default());
+        assert!(model.read_with(app, |m, _| m.clock.active().is_empty()));
+        if redraw {
+            alarm.run_until_parked_with_frame();
+            assert!(
+                alarm
+                    .debug_bounds("alarm-timer-보스")
+                    .unwrap()
+                    .contains(&button)
+            );
+        }
+        // simulate_mouse_up은 밀린 화면 갱신을 먼저 처리한다.
+        alarm.update(|window, cx| {
+            window.dispatch_event(
+                gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                    position: button,
+                    click_count: 1,
+                    ..Default::default()
+                }),
+                cx,
+            );
+        });
+        model.read_with(app, |m, _| {
+            assert_eq!(
+                m.clock.active().first().map(|alarm| &alarm.label),
+                None,
+                "redraw={redraw}"
+            );
+            assert!(m.notes.alarms.is_empty());
+        });
+        settings.run_until_parked_with_frame();
+        click(&mut settings, "settings-undo");
+        model.read_with(app, |m, _| {
+            assert_eq!(m.clock.active().len(), 1);
+            assert!(m.clock.runs_timer("지도"));
+            assert_eq!(m.clock.active()[0].at, end);
+            assert_eq!(m.notes.alarms.len(), 1);
+        });
+    }
 }

@@ -13,7 +13,7 @@ use exile_core::{
     geometry::{PhysicalPoint, PhysicalRect, clamp_into},
     notepad::{
         AlarmClock, AlarmKind, MAX_ACTIVE_ALARMS, MAX_NOTE_LINE_CHARS, NotepadStore, Reading,
-        duration_label, format_clock, parse_hex, single_line, step_alarm_secs,
+        SavedTimer, duration_label, format_clock, parse_hex, single_line, step_alarm_secs,
     },
     settings::OverlayKind,
     state::store::{Loaded, StoreError},
@@ -837,9 +837,17 @@ impl AlarmView {
         self.edit_clock(cx, |clock, now| clock.start(now, kind, None).is_some())
     }
 
-    fn start_named(&mut self, name: String, total_secs: u64, cx: &mut Context<Self>) -> bool {
-        let kind = self.countdown(total_secs);
-        self.edit_clock(cx, |clock, now| clock.restart(now, kind, name).is_some())
+    fn start_saved(&mut self, timer: &SavedTimer, cx: &mut Context<Self>) -> bool {
+        if !self.model.read(cx).notes.timers.contains(timer) {
+            return false;
+        }
+        let kind = self.countdown(timer.total_secs);
+        if timer.name.is_empty() {
+            return self.start(kind, cx);
+        }
+        self.edit_clock(cx, |clock, now| {
+            clock.restart(now, kind, timer.name.clone()).is_some()
+        })
     }
 
     /// Whether the change was made and saved.
@@ -893,7 +901,8 @@ impl Render for AlarmView {
             .timers
             .iter()
             .map(|timer| {
-                let name = timer.name.clone();
+                let saved = timer.clone();
+                let name = &timer.name;
                 let secs = timer.total_secs;
                 let id = ElementId::NamedInteger(format!("alarm-timer-{name}").into(), secs);
                 if name.is_empty() {
@@ -908,12 +917,12 @@ impl Render for AlarmView {
                         selector,
                         !locked,
                         Box::new(move |this, cx| {
-                            this.start(this.countdown(secs), cx);
+                            this.start_saved(&saved, cx);
                         }),
                     );
                 }
                 // 이 타이머가 시작한 알람을 교체하므로 4개가 꽉 차도 다시 시작할 수 있다.
-                let restarts = data.clock.runs_timer(&name);
+                let restarts = data.clock.runs_timer(name);
                 let enabled = !read_only && (restarts || !full);
                 let kind = ButtonKind::Normal.enabled(enabled);
                 let selector = format!("alarm-timer-{name}");
@@ -948,7 +957,7 @@ impl Render for AlarmView {
                         id,
                         enabled,
                         cx.listener(move |this, _, _, cx| {
-                            this.start_named(name.clone(), secs, cx);
+                            this.start_saved(&saved, cx);
                         }),
                     )
                     .tooltip({
