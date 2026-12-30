@@ -1,4 +1,7 @@
-use super::{super::user_window_tests::coordinator, *};
+use super::{
+    super::user_window_tests::{coordinator, drain},
+    *,
+};
 use crate::{
     app::{lab_import::tests::watch_copied_image, tests::app_fixtures},
     ui::leak_check::LeakCheck,
@@ -93,20 +96,20 @@ async fn lab_import_and_guide_reload_replace_only_the_expired_notice(app: &mut T
     assert_eq!(due.len(), 4);
     assert!(due.is_closed());
     while let Ok(message) = due.try_recv() {
-        if let Some(input) = message {
-            c.menu_tx.try_send(input).unwrap();
-            assert!(!c.drain_inputs(&mut cx, None, &mut false, &mut false).await);
-            while let Ok(notice) = c.notices.rx.try_recv() {
-                c.windows.notices.publish(notice);
-            }
-            let queue = c.windows.notices.queue_mut();
-            for key in ["lab-import", "guide-reload"] {
-                if let Some(id) = queue.find(key) {
-                    queue.first_shown(id, now());
-                }
-            }
-        } else {
+        let Some(input) = message else {
             c.windows.notices.queue_mut().expire(now());
+            continue;
+        };
+        c.menu_tx.try_send(input).unwrap();
+        drain(&mut c, &mut cx).await;
+        while let Ok(notice) = c.notices.rx.try_recv() {
+            c.windows.notices.publish(notice);
+        }
+        let queue = c.windows.notices.queue_mut();
+        for key in ["lab-import", "guide-reload"] {
+            if let Some(id) = queue.find(key) {
+                queue.first_shown(id, now());
+            }
         }
     }
     c.lab_import_update(current, ImportUpdate::Finished);

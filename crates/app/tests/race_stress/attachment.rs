@@ -2,14 +2,14 @@ use std::time::Instant;
 
 use exile_core::input::ActionPhase;
 use exile_platform::hook::HookEvent;
-use gpui::{AsyncApp, TestAppContext, TestBackgroundExecutorExt as _};
+use gpui::{TestAppContext, TestBackgroundExecutorExt as _};
 
 use super::{
     super::{
         overlays::MapInfoOrigin,
-        user_window_tests::{attached, coordinator},
+        user_window_tests::{attached, coordinator, drain},
     },
-    Coordinator, MenuInput, StashTab,
+    MenuInput, StashTab,
     tests::show,
 };
 use crate::{
@@ -19,10 +19,6 @@ use crate::{
         map_info::{MapInfoEvent, MapInfoWindow},
     },
 };
-
-async fn drain(c: &mut Coordinator, cx: &mut AsyncApp) {
-    assert!(!c.drain_inputs(cx, None, &mut false, &mut false).await);
-}
 
 #[gpui::test]
 async fn old_game_events_cannot_close_reopened_map_stash_or_quick_view(app: &mut TestAppContext) {

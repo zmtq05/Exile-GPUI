@@ -3,7 +3,10 @@ use futures::{StreamExt as _, stream::FuturesUnordered};
 use gpui::{AsyncApp, TestAppContext, TestBackgroundExecutorExt as _};
 use std::{path::Path, time::Duration};
 
-use super::{super::user_window_tests::coordinator, Coordinator, SaveQueue};
+use super::{
+    super::user_window_tests::{coordinator, drain},
+    Coordinator, SaveQueue,
+};
 use crate::{
     app::{MenuInput, startup::enqueue_slots, tests::app_fixtures},
     save_queue::SaveDone,
@@ -142,7 +145,7 @@ async fn slots_reused_during_import_keep_the_latest_save_across_a_guide_reload(
                         vec![],
                     )))))
                     .unwrap();
-                assert!(!c.drain_inputs(&mut cx, None, &mut false, &mut false).await);
+                drain(&mut c, &mut cx).await;
                 assert!(c.model.read_with(&cx, |m, _| m.session.view_generation()) > before);
             }
             Change::Autosave => enqueue(&c, &mut cx, home.path(), &queue),

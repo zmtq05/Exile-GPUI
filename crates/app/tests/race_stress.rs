@@ -1,6 +1,3 @@
-//! 공개 API와 내부 조정기 테스트를 함께 실행한다.
-//! `cargo test -p exile-app --lib --test race_stress race_stress::`
-
 #[path = "../src/ui/leak_check.rs"]
 mod leak_check;
 
@@ -18,7 +15,10 @@ mod race_stress {
         guide::{guide_files_in, read_guide_files},
         settings::Settings,
     };
-    use gpui::{AsyncApp, Task, TestAppContext, TestBackgroundExecutorExt as _, VisualTestContext};
+    use gpui::{
+        AsyncApp, PlatformWindow as _, Task, TestAppContext, TestBackgroundExecutorExt as _,
+        VisualTestContext,
+    };
 
     fn session() -> Session {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
@@ -38,12 +38,8 @@ mod race_stress {
         })
     }
 
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "시험 창에서 포커스와 길게 누르기를 처리한다"
-    )]
     fn activate(cx: &mut VisualTestContext) {
-        cx.update(|window, _| window.activate_window());
+        cx.platform_window().activate();
         cx.run_until_parked_with_frame();
     }
 }

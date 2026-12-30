@@ -1,5 +1,5 @@
 use super::{
-    super::{Coordinator, user_window_tests::coordinator},
+    super::user_window_tests::{coordinator, drain},
     tests::{LINKS_RECT, links_popup},
 };
 use crate::{
@@ -9,7 +9,7 @@ use crate::{
         windows::{Panel, PanelMap},
     },
     overlay::TestHwnd,
-    ui::leak_check::LeakCheck,
+    ui::{leak_check::LeakCheck, test_mouse::click},
 };
 use exile_core::{
     geometry::PhysicalRect,
@@ -21,25 +21,12 @@ use exile_platform::{
     hook::{HookEvent, MouseEvent},
     window::{self, WindowMode},
 };
-use gpui::{
-    AsyncApp, Modifiers, TestAppContext, TestBackgroundExecutorExt as _, VisualTestContext, px,
-    size,
-};
+use gpui::{TestAppContext, TestBackgroundExecutorExt as _, VisualTestContext, px, size};
 
 fn show(hwnd: Hwnd, kind: SurfaceKind, rect: PhysicalRect) {
     window::adopt(hwnd, WindowMode::Interactive, Some(kind)).unwrap();
     window::place_now(hwnd, rect).unwrap();
     window::try_show(hwnd).unwrap();
-}
-
-fn click(cx: &mut VisualTestContext, selector: &'static str) {
-    let button = cx.debug_bounds(selector).unwrap().center();
-    cx.simulate_click(button, Modifiers::default());
-    cx.run_until_parked_with_frame();
-}
-
-async fn drain(c: &mut Coordinator, cx: &mut AsyncApp) {
-    assert!(!c.drain_inputs(cx, None, &mut false, &mut false).await);
 }
 
 #[gpui::test]

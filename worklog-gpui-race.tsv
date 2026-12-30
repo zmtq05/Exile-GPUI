@@ -370,3 +370,8 @@ timestamp	scenario	iterations	failing_seed	fix_summary	commit
 2026-12-30T08:05:37Z	형식 모델 커밋과 PR 전체 재검사	1		9b4e12e2 커밋 전 privacy·fmt·clippy, 앱 테스트 2,638개와 해당 TLC 구성 15개가 통과했다. 커밋 후 verify-pr.ps1 종료 0. 형식 모델과 npm 경고 각각 0건. TLC 18개, Python 42개, 추출기 52개와 Rust 4,820개가 통과하고 Rust 24개가 제외됐다.	9b4e12e225e1
 2026-12-30T08:05:37Z	PR 출력 중 모의 아이콘 경고 구분	1		별도 출력 검사에서 경고 후보 4줄을 찾아 실패했다. 3줄은 Rust 테스트 이름의 ::warning_이었다. 나머지 한 줄은 가짜 패치 3.99.1에서 선택 그림이 빠진 시험이 GitHub 경고를 출력한 것으로, 해당 시험만 실행해 재현했다.	9b4e12e225e1
 2026-12-30T08:05:37Z	선택 그림 누락 시험	1		icon_spec.test.ts에서 해당 테스트에 한해 누락 경고의 횟수와 내용을 확인한다. 임시본에서 경고를 빼거나 두 번 출력하면 각각 실패했다. 기존 추출기를 직접 호출하면 한 번 경고하고 필수 그림 누락은 거부한다. npm test 52개와 tsc가 경고 없이 통과했다.	9b4e12e225e1
+2026-12-30T10:14:45Z	경합 정리 전후 대조	20		3c2f5286에서 cargo test -p exile-app --lib --test race_stress -- race_stress:: 로 15개가 통과했다. 정리 뒤 같은 15개와 마을 재접속 검사도 통과했다. GPUI_LEAK_DETECTION=1.	3c2f5286531c
+2026-12-30T10:14:45Z	경합 테스트 중복과 주석 정리	1		테스트 창의 platform_window().activate()로 Clippy 예외를 없앴다. GPUI dae5f99의 window.rs:7503과 platform/test/window.rs:490에서 활성화 경로를 확인했다. 입력 처리와 클릭 도우미를 각각 하나로 합치고 앱 주석 네 줄을 지웠다. 형식 모델의 머리말은 앱 수정 범위 밖이라 유지했다.	3c2f5286531c
+2026-12-30T10:14:45Z	고정 메모 페이지 계산	1		ui/notepad.rs에서 표시와 휠 이동이 같은 page_index를 쓴다. core의 NoteTab::pages는 마지막 구간을 항상 넣는다. 휠 ID는 창 열기 번호와 wheel_revision의 합을 그대로 썼다.	3c2f5286531c
+2026-12-30T10:18:38Z	경합 정리 후 시드 재검사	1000		3c2f5286 위 작업본에서 GPUI_LEAK_DETECTION=1, SEED 미지정. 경합 15개와 재접속 1개·치트시트 2개·알람 휠 1개를 ITERATIONS=1000으로 실행했다. 라이브러리 16개와 공개 통합 3개 모두 통과했다.	3c2f5286531c
+2026-12-30T10:18:38Z	리크와 보류 태스크 재검사	2		경합 15개에 PENDING_TRACES=1 SEED=14 ITERATIONS=2를 적용해 시드 출력 30개와 성공을 확인했다. 별도로 cargo test -p exile-app --test ui --message-format=json -- notepad:: 에서 gpui_leak_detection 활성화와 메모 UI 24개 통과를 확인했다.	3c2f5286531c

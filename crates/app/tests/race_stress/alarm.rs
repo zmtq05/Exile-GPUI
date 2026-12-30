@@ -2,7 +2,7 @@ use super::TimerList;
 use crate::ui::{
     leak_check::LeakCheck,
     notepad::{AlarmView, QolModel},
-    test_mouse::release_left,
+    test_mouse::{click, release_left},
     text_input::TextInputClipboard,
     theme,
 };
@@ -11,12 +11,6 @@ use gpui::{
     AppContext as _, Modifiers, MouseButton, TestAppContext, TestBackgroundExecutorExt as _,
     VisualTestContext, px, size,
 };
-
-fn click(cx: &mut VisualTestContext, selector: &'static str) {
-    let position = cx.debug_bounds(selector).unwrap().center();
-    cx.simulate_click(position, Modifiers::default());
-    cx.run_until_parked_with_frame();
-}
 
 fn queue_timer(settings: &mut VisualTestContext, minutes: &str) {
     click(settings, "qol-timer-time-input");
@@ -97,7 +91,7 @@ async fn race_timer_edit(
     model.read_with(app, |m, _| {
         assert_eq!(m.notes.timers[0].total_secs, 120);
         if saved_before_release {
-            assert_eq!(m.clock.active().first().map(|alarm| alarm.kind), None);
+            assert!(m.clock.active().is_empty(), "redraw={redraw}");
         } else {
             assert_eq!(
                 m.clock.active()[0].kind,
@@ -144,11 +138,7 @@ async fn race_timer_edit(
     }
     release_left(&mut alarm, button);
     model.read_with(app, |m, _| {
-        assert_eq!(
-            m.clock.active().first().map(|alarm| &alarm.label),
-            None,
-            "redraw={redraw}"
-        );
+        assert!(m.clock.active().is_empty(), "redraw={redraw}");
         assert!(m.notes.alarms.is_empty());
     });
     settings.run_until_parked_with_frame();

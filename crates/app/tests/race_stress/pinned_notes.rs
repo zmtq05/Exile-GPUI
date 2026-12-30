@@ -1,4 +1,7 @@
-use super::{super::user_window_tests::coordinator, Coordinator, MenuInput, Panel, PanelMap};
+use super::{
+    super::user_window_tests::{coordinator, drain},
+    Coordinator, MenuInput, Panel, PanelMap,
+};
 use crate::{overlay::TestHwnd, ui::leak_check::LeakCheck};
 use exile_core::{
     geometry::{PhysicalPoint, PhysicalRect},
@@ -26,7 +29,7 @@ async fn deliver(c: &mut Coordinator, cx: &mut AsyncApp, event: MouseEvent) {
             generation: c.foreground_epoch.current(),
         })
         .unwrap();
-    assert!(!c.drain_inputs(cx, None, &mut false, &mut false).await);
+    drain(c, cx).await;
 }
 
 fn edit(c: &Coordinator, app: &mut TestAppContext, change: impl FnOnce(&mut NotepadStore)) {

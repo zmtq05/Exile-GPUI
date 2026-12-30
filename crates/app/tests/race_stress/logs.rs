@@ -48,7 +48,6 @@ fn queue_burst(
     start: Instant,
     pause: Instant,
 ) -> u32 {
-    // 실제 펌프의 전송 순서를 유지하고 OS에서 읽은 전경과 시간만 고정한다.
     let mut deaths = 0;
     let mut before_pause = None;
     while let Ok(mut event) = events.try_recv() {

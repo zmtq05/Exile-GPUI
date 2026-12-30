@@ -227,6 +227,14 @@ impl QolModel {
         model
     }
 
+    fn page_index(&self, tab: usize, pages: usize) -> usize {
+        self.note_pages
+            .get(&tab)
+            .copied()
+            .unwrap_or(0)
+            .min(pages - 1)
+    }
+
     pub(crate) fn pinned_pages(&self) -> Vec<PinnedPage<'_>> {
         self.notes
             .tabs
@@ -235,12 +243,7 @@ impl QolModel {
             .filter(|(_, tab)| tab.pinned)
             .map(|(index, tab)| {
                 let pages = tab.pages();
-                let page = self
-                    .note_pages
-                    .get(&index)
-                    .copied()
-                    .unwrap_or(0)
-                    .min(pages.len() - 1);
+                let page = self.page_index(index, pages.len());
                 PinnedPage {
                     title: &tab.title,
                     lines: pages[page],
@@ -252,10 +255,11 @@ impl QolModel {
             .collect()
     }
 
-    pub(crate) fn note_wheel_id(&self, mut id: SurfaceId) -> SurfaceId {
-        // 창을 다시 열 때의 번호와 휠 대상이 바뀐 횟수는 둘 다 증가만 한다.
-        id.opening += self.wheel_revision;
-        id
+    pub(crate) fn note_wheel_id(&self, panel: SurfaceId) -> SurfaceId {
+        SurfaceId {
+            opening: panel.opening + self.wheel_revision,
+            ..panel
+        }
     }
 
     fn paged_tabs(notes: &NotepadStore) -> impl Iterator<Item = (usize, usize)> {
@@ -273,12 +277,7 @@ impl QolModel {
         let Some((index, pages)) = Self::paged_tabs(&self.notes).nth(paged) else {
             return false;
         };
-        let page = self
-            .note_pages
-            .get(&index)
-            .copied()
-            .unwrap_or(0)
-            .min(pages - 1);
+        let page = self.page_index(index, pages);
         let next = if up {
             page.saturating_sub(1)
         } else {

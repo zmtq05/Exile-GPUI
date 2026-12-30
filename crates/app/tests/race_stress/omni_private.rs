@@ -1,6 +1,6 @@
 use super::{
-    super::user_window_tests::{attached, coordinator},
-    Batch, Coordinator, GroupId, MenuInput, PriceGroup, PriceInput,
+    super::user_window_tests::{attached, coordinator, drain},
+    Batch, GroupId, MenuInput, PriceGroup, PriceInput,
 };
 use crate::{
     app::{
@@ -18,7 +18,7 @@ use exile_platform::{
     hook::{EndedMode, HookEvent},
     window::{self, WindowMode},
 };
-use gpui::{AsyncApp, TestAppContext, TestBackgroundExecutorExt as _};
+use gpui::{TestAppContext, TestBackgroundExecutorExt as _};
 use std::{sync::Arc, time::Instant};
 
 fn scroll(paste: &mut PasteState, epoch: u32) -> u64 {
@@ -57,10 +57,6 @@ fn prices(batch: Batch, name: &str, time: u64) -> MenuInput {
             ..Default::default()
         }))],
     })
-}
-
-async fn drain(c: &mut Coordinator, cx: &mut AsyncApp) {
-    assert!(!c.drain_inputs(cx, None, &mut false, &mut false).await);
 }
 
 #[gpui::test]

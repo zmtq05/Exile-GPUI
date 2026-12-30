@@ -1,5 +1,8 @@
 use super::{
-    super::{Coordinator, user_window_tests::coordinator},
+    super::{
+        Coordinator,
+        user_window_tests::{coordinator, drain},
+    },
     CalibrateView, CalibrationPhase, CalibrationTarget, CaptureContext, PhysicalRect,
 };
 use crate::{
@@ -39,10 +42,6 @@ fn show_capture(c: &mut Coordinator, cx: &mut AsyncApp, id: u64) {
             hdr: false,
         },
     };
-}
-
-async fn drain(c: &mut Coordinator, cx: &mut AsyncApp) {
-    assert!(!c.drain_inputs(cx, None, &mut false, &mut false).await);
 }
 
 #[gpui::test]
