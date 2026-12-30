@@ -972,6 +972,18 @@ fn delete_group(opened: &mut Opened, name: &'static str) {
 }
 
 #[test]
+fn adding_matching_duplicates_in_the_file_and_window_is_a_conflict() {
+    let source = "[chat_macros]\ngroups = [{ owner = 'original' }]\n";
+    let (mut opened, _dir, path) = open_pending_on(source, SettingsSection::ChatMacros);
+    let outside = source.replace("[{", "[{ owner = 'external' }, {");
+    std::fs::write(&path, &outside).unwrap();
+    opened.click("settings-chat-group-add");
+    opened.settle();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), outside);
+    assert!(opened.shows("settings-use-file-list"));
+}
+
+#[test]
 fn deleting_different_duplicates_in_the_file_and_window_is_a_conflict() {
     let source = "[chat_macros]\ngroups = [{ name = 'A', owner = 1 }, { name = 'A', owner = 2 }, { name = 'A', owner = 3 }]\n";
     let (mut opened, _dir, path) = open_pending_on(source, SettingsSection::ChatMacros);

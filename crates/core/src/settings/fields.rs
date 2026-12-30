@@ -94,9 +94,12 @@ impl SettingKey {
     }
 
     pub fn same_list_source(self, seen: &Settings, file: &Settings) -> bool {
-        self.same(seen, file)
-            && (self != Self::ChatMacroGroups
-                || seen.chat_macros.duplicate_list() == file.chat_macros.duplicate_list())
+        self.same(seen, file) && self.same_group_source(seen, file)
+    }
+
+    pub(super) fn same_group_source(self, seen: &Settings, file: &Settings) -> bool {
+        self != Self::ChatMacroGroups
+            || seen.chat_macros.duplicate_list() == file.chat_macros.duplicate_list()
     }
 
     pub(super) fn is_list(self, settings: &Settings) -> bool {

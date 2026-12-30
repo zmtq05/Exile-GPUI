@@ -123,9 +123,8 @@ impl Draft {
 }
 
 fn matches_edit(key: SettingKey, seen: &Settings, to: &Settings, file: &Settings) -> bool {
-    // 서로 다른 중복 그룹을 지워도 화면에 남은 값은 같을 수 있다.
-    key.same(to, file)
-        && !(key == SettingKey::ChatMacroGroups && seen.chat_macros.duplicate_list().is_some())
+    // 중복 그룹을 양쪽에서 추가하거나 지우면 값만으로 같은 편집인지 알 수 없다.
+    key.same(to, file) && key.same_group_source(seen, file)
 }
 
 pub(super) fn conflict(seen: &Settings, to: &Settings, file: &Settings) -> Option<SettingKey> {
