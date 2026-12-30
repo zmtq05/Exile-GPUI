@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::{BufReader, BufWriter, Write};
+use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
@@ -799,14 +799,35 @@ fn build(
             format!("{root_name}/{relative}"),
             options.compression_method(method),
         )?;
-        let mut input = BufReader::with_capacity(ZIP_BUFFER_SIZE, fs::File::open(path)?);
-        std::io::copy(&mut input, &mut zip)?;
+        write_zip_data(fs::File::open(path)?, &mut zip)?;
     }
     zip.finish()?.flush()?;
     validate_archive(zip_path, &meta, &file_hash(&meta_path)?)
         .context("데이터 팩 ZIP 설치 검사 실패")?;
     Ok(id)
 }
+
+fn write_zip_data(mut input: impl Read, zip: &mut impl Write) -> std::io::Result<()> {
+    // Deflate 입력을 나누는 위치가 배포 ZIP의 해시를 바꾼다.
+    // 디스크의 읽기 단위와 무관하게 마지막 블록만 짧게 쓴다.
+    const BLOCK_BYTES: usize = 65_536;
+    let mut block = Vec::with_capacity(BLOCK_BYTES);
+    loop {
+        block.clear();
+        input
+            .by_ref()
+            .take(BLOCK_BYTES as u64)
+            .read_to_end(&mut block)?;
+        if block.is_empty() {
+            return Ok(());
+        }
+        zip.write_all(&block)?;
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/mutant_kills/zip_stream.rs"]
+mod zip_stream;
 
 #[cfg(test)]
 mod tests {
