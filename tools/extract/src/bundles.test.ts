@@ -4,7 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { markAsUntransferable } from "node:worker_threads";
-import { isGamePath, openPatch, parsePatch, rawPatchDir, releaseIndex, REPO_ROOT } from "./bundles.ts";
+import { sha256 } from "./schema.ts";
+import { isGamePath, openExtraction, openPatch, parsePatch, rawPatchDir, releaseIndex, REPO_ROOT } from "./bundles.ts";
 
 function bundle(...chunks: Buffer[]): Buffer {
   const header = Buffer.alloc(60 + 4 * chunks.length);
@@ -49,7 +50,9 @@ async function cache(t: TestContext, download: Buffer) {
   await mkdir(dir);
   const fetch = t.mock.method(globalThis, "fetch", async () => new Response(new Uint8Array(download)));
   t.mock.method(globalThis, "setTimeout", (callback: () => void) => queueMicrotask(callback));
-  return { dir, open: (paths?: readonly string[]) => openPatch("poe1", patch, root, paths), fetch, log, warn };
+  const open = (paths?: readonly string[]) => openPatch("poe1", patch, root, paths);
+  const extract = (paths?: readonly string[]) => openExtraction("poe1", patch, paths, root);
+  return { dir, open, extract, fetch, log, warn };
 }
 
 test("game paths reject empty and dot segments without rejecting embedded dots", () => {
@@ -146,6 +149,7 @@ test("direct cache and output paths reject invalid patch components before I/O",
   for (const patch of ["../escape", "..\\escape", "0.1#fragment", "1.2.3/..", "1.2\0"]) {
     assert.throws(() => rawPatchDir("poe2", patch), /패치 번호/);
     await assert.rejects(openPatch("poe2", patch, dir), /패치 번호/);
+    await assert.rejects(openExtraction("poe2", patch, undefined, dir), /패치 번호/);
   }
   assert.equal(fetch.mock.callCount(), 0);
   assert.deepEqual(await readdir(dir), []);
@@ -246,6 +250,58 @@ test("a cached index with inconsistent header length or 64-bit sizes is refreshe
   assert.equal(fetch.mock.callCount(), 5);
 });
 
+test("a streamed index preserves lookups and its compressed hash at every short chunk boundary", async t => {
+  const { dir, extract, fetch } = await cache(t, index);
+  await writeFile(path.join(dir, "x.bundle.bin"), data);
+  const raw = Buffer.concat([fileIndex({ dirs: 1 }), Buffer.alloc(23, 1)]);
+  for (let n = 1; n <= raw.length; n++) {
+    const bytes = bundle(...Array.from({ length: Math.ceil(raw.length / n) }, (_, i) => raw.subarray(i * n, (i + 1) * n)));
+    await writeFile(path.join(dir, "_.index.bin"), bytes);
+    const { indexSha, readGameFile } = await extract(["test", "absent"]);
+    assert.equal(indexSha, sha256(bytes));
+    assert.equal(await readGameFile("absent"), null);
+    assert.deepEqual(await readGameFile("test"), new TextEncoder().encode("abc"));
+    const assets = await extract();
+    assert.equal(assets.indexSha, undefined);
+    assert.deepEqual(await assets.readGameFile("test"), new TextEncoder().encode("abc"));
+  }
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+test("the CLI refreshes corrupt indexes but propagates local I/O errors", async t => {
+  const { dir, extract, fetch } = await cache(t, index);
+  const cached = path.join(dir, "_.index.bin");
+  await mkdir(cached);
+  await assert.rejects(extract(), /일반 파일|EISDIR|EPERM|EACCES/);
+  assert.equal(fetch.mock.callCount(), 0);
+  await rm(cached, { recursive: true });
+  const broken = fileIndex();
+  broken[8] = 0xff;
+  const negative = Buffer.from(index);
+  negative.writeInt32LE(-1, 36);
+  for (const raw of [null, index.subarray(0, 28), index.subarray(0, -1), negative, bundle(broken)]) {
+    if (raw) await writeFile(cached, raw);
+    const { indexSha } = await extract(["test"]);
+    assert.equal(indexSha, sha256(index));
+    assert.deepEqual(await readFile(cached), index);
+  }
+  assert.equal(fetch.mock.callCount(), 5);
+});
+
+test("a failed CLI index refresh preserves the corrupt cache and retries without a stale digest", async t => {
+  const { dir, extract, fetch } = await cache(t, bundle(fileIndex({ dirs: 2 })));
+  const cached = path.join(dir, "_.index.bin");
+  const previous = index.subarray(0, -1);
+  await writeFile(cached, previous);
+  await assert.rejects(extract(["test"]), /4번 시도/);
+  assert.deepEqual(await readFile(cached), previous);
+  fetch.mock.mockImplementation(async () => new Response(new Uint8Array(index)));
+  const { indexSha } = await extract(["test"]);
+  assert.equal(indexSha, sha256(index));
+  assert.deepEqual(await readFile(cached), index);
+  assert.equal(fetch.mock.callCount(), 5);
+});
+
 function chunked(bytes: Buffer) {
   const size = 256 * 1024;
   return bundle(...Array.from({ length: Math.ceil(bytes.length / size) },
@@ -261,7 +317,7 @@ test("a late file record survives multiple windows and a broken unused suffix is
   Buffer.from("8dcd66b69382cfe1", "hex").copy(raw, last);
   words(0, 1, 3, 1).copy(raw, last + 8);
   const bytes = chunked(raw);
-  const { open, dir, fetch } = await cache(t, index);
+  const { open, extract, dir, fetch } = await cache(t, index);
   const cached = path.join(dir, "_.index.bin");
   await writeFile(cached, bytes);
   await writeFile(path.join(dir, "x.bundle.bin"), data);
@@ -274,13 +330,19 @@ test("a late file record survives multiple windows and a broken unused suffix is
   assert.deepEqual(await selected.readGameFile("test"), new TextEncoder().encode("bcd"));
   assert.equal(await selected.readGameFile("absent"), null);
   await assert.rejects(selected.readGameFile("undeclared"), /undeclared/);
+  const streamed = await extract(["test"]);
+  assert.equal(streamed.indexSha, sha256(bytes));
+  assert.deepEqual(await streamed.readGameFile("test"), new TextEncoder().encode("bcd"));
   bytes[bytes.length - 256 * 1024 - 2] = 0;
   for (const paths of [undefined, ["test"]]) {
     await writeFile(cached, bytes);
     await open(paths);
     assert.deepEqual(await readFile(cached), index);
+    await writeFile(cached, bytes);
+    await extract(paths);
+    assert.deepEqual(await readFile(cached), index);
   }
-  assert.equal(fetch.mock.callCount(), 2);
+  assert.equal(fetch.mock.callCount(), 4);
 });
 
 test("filtered lookup keeps the first match across windows and checks unrequested records", async t => {
@@ -292,12 +354,14 @@ test("filtered lookup keeps the first match across windows and checks unrequeste
   const last = head.length + 20 * (count - 1);
   Buffer.concat([key, words(0, 1, 1)]).copy(raw, head.length);
   Buffer.concat([key, words(0, 4, 1)]).copy(raw, last);
-  const { open, dir, fetch } = await cache(t, index);
+  const { open, extract, dir, fetch } = await cache(t, index);
   const cached = path.join(dir, "_.index.bin");
   await writeFile(cached, chunked(raw));
   await writeFile(path.join(dir, "x.bundle.bin"), data);
   const { readGameFile } = await open(["test", "TEST"]);
   assert.deepEqual(await readGameFile("test"), Uint8Array.of(98));
+  const streamed = await extract(["test"]);
+  assert.deepEqual(await streamed.readGameFile("test"), Uint8Array.of(98));
   assert.equal(fetch.mock.callCount(), 0);
   raw.writeInt32LE(1, head.length + 20 * 210_000 + 8);
   await writeFile(cached, chunked(raw));
@@ -313,10 +377,12 @@ test("bundle names may cross the first 4 MiB of an index", async t => {
     words(names.length + 1), ...names, words(1), Buffer.from("x"), words(5, 1),
     Buffer.from("8dcd66b69382cfe1", "hex"), words(names.length, 0, 3, 0),
   ]);
-  const { open, dir, fetch } = await cache(t, data);
+  const { open, extract, dir, fetch } = await cache(t, data);
   await writeFile(path.join(dir, "_.index.bin"), chunked(raw));
   const { readGameFile } = await open();
   assert.deepEqual(await readGameFile("test"), new TextEncoder().encode("abc"));
+  const streamed = await extract(["test"]);
+  assert.deepEqual(await streamed.readGameFile("test"), new TextEncoder().encode("abc"));
   assert.equal(fetch.mock.callCount(), 1);
 });
 

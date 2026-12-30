@@ -1,8 +1,8 @@
 // 사용: npm run tables -- [--game <poe1|poe2>] --patch <패치>
 import path from "node:path";
-import { EXTRACT_DIR, openPatch, parsePatch, rawPatchDir, releaseIndex, reportExtractionError } from "./bundles.ts";
+import { EXTRACT_DIR, openExtraction, parsePatch, rawPatchDir, reportExtractionError } from "./bundles.ts";
 import { publishDirectory } from "./publish.ts";
-import { ensureSchema, sha256, TOOL } from "./schema.ts";
+import { ensureSchema, TOOL } from "./schema.ts";
 import { extractStatDescriptions, extractTables, tableSources } from "./table_data.ts";
 
 const SCHEMA_PATH = path.join(EXTRACT_DIR, "schema", "schema.min.json");
@@ -16,9 +16,7 @@ async function main(): Promise<void> {
       schemaPath: SCHEMA_PATH,
       sourcePath: SCHEMA_SOURCE_PATH,
     });
-    const { indexBin, readGameFile } = await openPatch(game, patch, undefined, tableSources(game));
-    const indexSha = sha256(indexBin);
-    releaseIndex(indexBin);
+    const { indexSha, readGameFile } = await openExtraction(game, patch, tableSources(game));
     await extractTables(game, staging, schema, readGameFile);
     await extractStatDescriptions(game, staging, readGameFile);
     return {

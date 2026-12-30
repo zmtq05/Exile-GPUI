@@ -2,7 +2,7 @@
 import { atomicWriteFile } from "./atomic.ts";
 import { publishDirectory } from "./publish.ts";
 import path from "node:path";
-import { openPatch, parsePatch, rawPatchDir, releaseIndex, reportExtractionError } from "./bundles.ts";
+import { openExtraction, parsePatch, rawPatchDir, reportExtractionError } from "./bundles.ts";
 import { collectIconAssets, iconsForGame } from "./icon_spec.ts";
 import { ICONS } from "./icons.ts";
 
@@ -12,8 +12,7 @@ async function main(): Promise<void> {
   const iconsDir = path.join(rawPatchDir(game, patch), "icons");
   let summary = "";
   await publishDirectory(iconsDir, async (staging) => {
-    const { indexBin, readGameFile } = await openPatch(game, patch);
-    releaseIndex(indexBin);
+    const { readGameFile } = await openExtraction(game, patch);
     const { manifest, sheets } = await collectIconAssets(patch, spec, readGameFile);
     for (const [sheet, bytes] of sheets) await atomicWriteFile(path.join(staging, sheet), bytes);
     await atomicWriteFile(path.join(staging, "manifest.json"), JSON.stringify(manifest, null, 2));
