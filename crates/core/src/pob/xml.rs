@@ -63,7 +63,13 @@ pub(super) fn walk_xml<S: Copy>(
 ) -> Result<Game, PobError> {
     let text = std::str::from_utf8(xml)
         .map_err(|error| xml_error(xml, error.valid_up_to(), "invalid UTF-8"))?;
-    if let Some((offset, _)) = text.char_indices().find(|&(_, ch)| !xml_char(ch)) {
+    let invalid = if text.is_ascii() {
+        text.bytes()
+            .position(|byte| byte < b' ' && !xml_char(char::from(byte)))
+    } else {
+        text.find(|ch| !xml_char(ch))
+    };
+    if let Some(offset) = invalid {
         return Err(xml_error(xml, offset, "invalid XML character"));
     }
     let mut reader = Reader::from_reader(xml);
@@ -543,7 +549,8 @@ pub(super) fn attributes<'a>(
         let value = attribute
             .normalized_value(XmlVersion::Implicit1_0)
             .map_err(|_| "invalid attribute or custom entity")?;
-        if !value.chars().all(xml_char) {
+        // walk_xml checked the source bytes. Recheck any characters introduced by normalization.
+        if matches!(value, Cow::Owned(_)) && !value.chars().all(xml_char) {
             return Err("invalid attribute character");
         }
         visit(attribute.key.as_ref(), value)?;

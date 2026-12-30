@@ -58,6 +58,9 @@ fn malformed_xml_around_notes_fails_both_public_readers() {
         valid.replace("한", "\u{1}"),
         valid.replace("한", "&#1;"),
         valid.replace("한", "&missing;"),
+        valid.replace("<Notes>", "<Notes a='&#x1;'>"),
+        valid.replace("<Notes>", "<Notes a='a&#xFFFE;b'>"),
+        valid.replace("<Notes>", "<Ignored a='&#xFFFF;'/><Notes>"),
         valid.replace("<Notes>", "<Notes a='1' a='2'>"),
         valid.replace("<Notes>", "<Ignored>&missing;</Ignored><Notes>"),
         valid.replace("<Notes>", "<!--bad--comment--><Notes>"),
@@ -70,6 +73,24 @@ fn malformed_xml_around_notes_fails_both_public_readers() {
             "{xml:?}"
         );
         assert_eq!(notes::notes_text(xml.as_bytes()), None, "{xml:?}");
+    }
+    for c in ('\0'..='\u{1f}').chain(['\u{fffe}', '\u{ffff}']) {
+        for prefix in ["", "한😀"] {
+            let xml = valid.replace("한", &format!("\r\n{prefix}{c}"));
+            let parsed = pob::xml::parse_xml(xml.as_bytes(), &pack);
+            let note = notes::notes_text(xml.as_bytes());
+            if matches!(c, '\t' | '\n' | '\r') {
+                parsed.unwrap();
+                assert!(note.is_some());
+            } else {
+                assert!(
+                    matches!(parsed, Err(PobError::Xml { line: 2, column, .. })
+                        if column == prefix.chars().count() as u32 + 1),
+                    "{xml:?}"
+                );
+                assert_eq!(note, None);
+            }
+        }
     }
 }
 
