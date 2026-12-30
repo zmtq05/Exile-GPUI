@@ -452,7 +452,6 @@ pub fn classify_area(game: Game, area: &AreaId, names: &Names, inside_run: bool)
         AreaKind::Other
     };
 
-    // Map으로 시작해도 부가 지역과 리그 포털은 새 판을 시작하지 않는다.
     if id.starts_with("MapSideArea") || id == "MapLeaguePortal" {
         return fallback;
     }

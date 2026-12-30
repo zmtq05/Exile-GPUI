@@ -730,18 +730,17 @@ fn edit_settings_text(
             .split('.')
             .try_fold(document.as_item(), |item, key| item.get(key))
     };
-    // 파일에 아직 없는 키도 마지막 편집만 반영하도록 삽입 위치를 정하기 전에 거른다.
-    let mut seen = HashSet::new();
-    let edits: Vec<_> = edits
+    let mut seen_keys = HashSet::new();
+    let last_edits: Vec<_> = edits
         .iter()
         .chain(clear_equal_layout.iter())
         .chain(pinned_hold_layout.iter())
         .chain(pinned_map_events.iter())
         .chain(theme_edits.iter())
         .rev()
-        .filter(|edit| seen.insert((edit.section, edit.key)))
+        .filter(|edit| seen_keys.insert((edit.section, edit.key)))
         .collect();
-    for edit in edits.into_iter().rev() {
+    for edit in last_edits.into_iter().rev() {
         let item = if edit.section.is_empty() {
             Some(document.as_item())
         } else {

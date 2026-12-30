@@ -197,12 +197,10 @@ impl AppFolder {
         let Some(expected) = recorded_hash(&previous) else {
             return Ok(());
         };
-        // 수동으로 이름을 되돌렸으면 표시만 남는다.
-        if let Some(hash) = allow_missing(file_hash(&previous))? {
-            if hash != expected {
-                return Ok(());
-            }
-            fs::remove_file(&previous)?;
+        match allow_missing(file_hash(&previous))? {
+            Some(hash) if hash == expected => fs::remove_file(&previous)?,
+            Some(_) => return Ok(()),
+            None => {}
         }
         remove_file_if_present(&previous.with_extension(ROLLBACK_MARKER))
     }
