@@ -95,14 +95,13 @@ Java 21에서 TLC가 상태 130,912개를 생성하고 서로 다른 9,218개를
 
 ## Known limitations
 
-`AwaitingNameMatchesCurrentRun` is excluded from the default config. `AreaEntered` carries only a localized name. The data pack maps area IDs to English and Korean names, which are shared across instances of the same area. A matching name therefore cannot establish the seed or run generation. The latch comparison only guards the generation that armed the latch. It can accept a delayed name when a fresh latch is present.
+[반례 도달 가능성 감사](../../../tools/formal-traces/log-campaign-map/AUDIT.md)에서 세 규칙을 따로 실행해 모두 종료 코드 12를 확인했다. 기본 설정에서는 기존대로 세 규칙과 `AwaitingNameMatchesCurrentRun`을 제외한다. [로그 리플레이](../../../tools/formal-traces/log-campaign-map/README.md)는 세 반례와 대조군을 함께 검사한다.
 
-- `NameOriginAfterTown` fails on A generated, leave for town, B generated, then A's late name. The town transition clears A's latch and B arms a new one.
-- `NameOriginAfterThirdGeneration` fails on A generated, B generated, discard A's late name, C generated, then B's late name. Discarding A's name consumes the outstanding latch and C arms a new one.
+- `NameOriginAfterTown`의 최단 반례는 A 생성, 로그인 연결, B 생성, A 이름이다. PoE2 마을 생성으로 로그인을 대신해도 같은 현상이 나타난다. 두 이탈 모두 대기를 지워 B가 새로 대기한다.
+- `NameOriginAfterThirdGeneration`은 A 생성, B 생성, A 이름, C 생성, B 이름에서 위반한다. A 이름을 무시하면서 대기를 지워 C가 새로 대기한다.
+- `FinishedUnseededInstanceNeverReopens`는 지역·레벨이 같고 시드를 읽지 못한 두 생성 사이에 현재 판을 수동 종료하면 위반한다. 기존 판이 남아 있을 때는 같은 키가 판을 유지한다.
 
-Each origin rule reproduces its counterexample with exit 12 when run separately. The natural in-game delivery order remains unverified.
-
-`FinishedUnseededInstanceNeverReopens` is explicitly excluded in the default config. Re-enabling it alone reproduces the counterexample with exit 12. The parser supplies area and level plus an optional seed. A generation for the same area and level with no seed can describe either an old instance or a new one. The tracker still allows it to open a run.
+`AreaEntered`에는 이름만 있다. 앞의 두 경우는 이전 세대의 알림이 다음 생성 뒤에 기록됐다고 가정한다. 한 연결에서 채택한 줄의 순서를 전달 큐가 뒤집는 경로는 찾지 못했다. 게임이 해당 순서로 기록하는지는 확인되지 않았다. 세 번째 경우 시드가 빠지면 같은 인스턴스의 재방문과 같은 지역·레벨의 새 인스턴스를 구별할 수 없다.
 
 `finish_active_generation`은 마지막 시드만 끝낸 목록에 넣는다. 죽음이나 성역 방 이동으로 시드가 바뀐 판을 끝낸 뒤 이전 시드의 지역 줄이 다시 나오면 새 판이 열린다. 게임이 바뀐 시드의 지역을 다시 만들지 않는다고 가정하며, 이 가정은 [미검증]이다.
 

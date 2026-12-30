@@ -21,4 +21,46 @@ Rust 기준은 `2150aa53`이다. [실행한 core 전이](README.md)와 플랫폼
 
 `MAX_FINISHED_SEEDED_INSTANCES`는 64다. `FinishCacheInOrder`는 연속한 시드를 종료한 건수에서 마지막 64개를 계산해 저장된 순서와 대조한다. `FinishCacheAtCapacity`는 보관 중인 시드가 막히고 밀려난 시드와 다른 지역의 같은 시드는 새 판을 열 수 있는지 검사한다. 용량을 63으로 줄이거나 가장 최근 항목을 버리면 각각 64번째와 65번째 종료에서 실패한다. 조회한 키를 맨 뒤로 옮기거나 지역을 무시하거나 보관 중인 두 번째 시드를 허용해도 실패한다. 로그 종료 시 완료 시드 집합에 추가하면 `LogCloseKeepsCache`가 실패한다. 이 경계 검사는 한 지역에서 차례로 수동 종료한 뒤 재진입을 시도하는 순서에 한정한다.
 
-이름의 발신 세대와 시드 없는 지역의 동일성은 입력으로 판별할 수 없다. 별도 설정에서 기존 진단 규칙 `NameOriginAfterTown`, `NameOriginAfterThirdGeneration`, `FinishedUnseededInstanceNeverReopens`의 반례를 재현했다. 세 경우에 대응하는 합성 로그도 Rust와 TLC에서 같은 결과를 보인다. 실제 게임에서 이 순서가 발생한다는 증거는 없다. 원래 활성화된 안전 규칙은 모두 유지한다.
+## 로그 반례의 도달 가능성
+
+**세 반례 모두 합성 로그를 실제 코어에 넣어 재현했다.** 이름 반례 두 건이 성립하려면 이미 입력에 늦은 알림이 있어야 한다. 시드 없는 판은 수동 종료 뒤 새 판으로 열리지만 종료한 인스턴스에 돌아온 것인지는 판별할 수 없다. 세 건 모두 제품 코드의 결함으로 단정할 근거가 부족해 구현을 유지했다.
+
+아래에서 A·B·C는 차례로 새로 생성된 맵, a·b·c는 그 맵에서 보냈다고 **가정한** 첫 이름 알림이다. T는 마을 생성, L은 로그인 연결, U는 시드를 읽지 못한 같은 지역·레벨, F는 현재 판의 세대로 요청한 수동 종료다. [원본 모델](../../../.agents/skills/log-campaign-map/spec/LogCampaignMap.tla#L439)을 임시 복사해 `INIT Init`, `NEXT Next`와 표의 `INVARIANT` 하나씩을 실행했다. 세 실행은 모두 해당 규칙 위반으로 종료 코드 12를 냈다. 상태 번호에는 초기 상태와 시나리오 선택이 포함된다. [기본 설정](../../../.agents/skills/log-campaign-map/spec/LogCampaignMap.cfg)은 그대로 유지했다.
+
+| 진단 규칙 | 원본 TLC와 코어에서 확인한 경로 | 판정 |
+| --- | --- | --- |
+| `NameOriginAfterTown` | 6번째 상태의 최단 경로는 `A L B a`다. `ConnectLogin`과 `LeaveMap`이 모두 `nameAfterLeaving`을 세운다. 코어가 PoE2의 `G_Endgame_Town`을 [`Town`으로 분류하는지](../../../crates/core/src/map_tracker.rs#L444) 확인하고 `A T B a b`도 실행했다. | L과 T에서 A의 이름 대기가 지워지고 B가 열리면 새로 대기한다. a가 B의 표시 이름을 바꾸고 b는 무시된다. a가 이탈 전이나 이탈 직후 B보다 먼저 오면 b를 채택한다. 게임이 a를 B 뒤에 썼는지는 미확인이다. |
+| `NameOriginAfterThirdGeneration` | 7번째 상태에서 `A B a C b`가 위반한다. B를 열 때 A의 대기 세대가 남아 a를 버리면서 대기를 소모한다. C가 새로 대기하므로 b가 C의 표시 이름을 바꾸고 c는 무시된다. | 세 생성과 세 알림이 각각 순서를 지키고 알림은 자신의 생성 뒤에 온다고 두었다. 가능한 다섯 순서 중 `A B a C b c` 한 경우에만 위반했다. 두 번의 지연이 모두 입력에 필요하다. |
+| `FinishedUnseededInstanceNeverReopens` | 5번째 상태에서 `U F U`가 두 번째 판을 열었다. 기록 대기 행은 한 개다. `U U F`는 1세대 한 판만 끝냈고 시드가 같은 `A F A`는 재개하지 않았다. | 다시 여는 동작은 도달 가능하다. U는 같은 지역·레벨을 나타내는 추상 키다. 두 번째 U가 같은 게임 인스턴스였다는 주장은 이 키만으로 입증할 수 없다. |
+
+세 맵의 다른 네 순서는 `A a B b C c`, `A B a b C c`, `A a B C b c`, `A B C a b c`다. 현재 세대의 알림을 채택하거나 기본 이름을 유지했다. 판 번호, 지역 ID, 이름, 알림으로 값이 바뀌었는지, 완료 수를 구별했다. 잘못 귀속된 이름은 [판을 마칠 때](../../../crates/core/src/map_tracker.rs#L1358) 기록의 `name`으로 복사될 수 있다. 이 실험은 디스크에 쓰지 않는다.
+
+### 파서에서 확인할 수 있는 정보
+
+- [`TailState::on_bytes`](../../../crates/core/src/log/tail.rs#L52)는 LF까지 기다려 CR을 제거하고 완성된 줄을 입력 순서대로 낸다. [`parse_line`](../../../crates/core/src/log/parse.rs#L101)은 헤더 뒤의 본문을 읽는다. `Connected to` 뒤 첫 대상에 `.login.`이 있으면 L이다. `[INFO Client 1] : 절벽에 진입했습니다.`에서 [`AreaEntered`](../../../crates/core/src/log/parse.rs#L193)에 남는 값은 이름뿐이다. 시각·지역 ID·시드·판 세대는 없다. 채팅과 마침표가 빠진 문장은 이 알림이 되지 않는다.
+- [`parse_area`](../../../crates/core/src/log/parse.rs#L157)는 유효한 지역과 레벨 뒤에 ` with seed `와 십진수 `u64`가 오고 숫자 다음이 끝 또는 공백이면 시드를 읽는다. 시드가 없거나 `unavailable`, `42x`, `18446744073709551616`이면 생성은 전달하고 시드는 `None`이 된다.
+- [`MapTracker::on_log`](../../../crates/core/src/map_tracker.rs#L1143)는 새 판에서 비어 있는 대기 세대만 채운다. 마을과 로그인은 이를 비우고, 이름 알림은 비교 전에 한 번 꺼낸다. 비교 대상은 대기 세대와 현재 판의 세대다. [데이터 팩 이름을 로그 이름으로 갱신하는 기존 계약](../../../crates/core/tests/core/map_tracker.rs#L225)도 있다. 이름 문자열 일치만 강제하면 이 갱신을 거부하고 같은 지역의 다른 인스턴스도 구분하지 못한다.
+- [시드 없는 키](../../../crates/core/src/map_tracker.rs#L836)는 진행 중인 판의 지역과 레벨을 비교하는 데 쓴다. [`finish_active_generation`](../../../crates/core/src/map_tracker.rs#L1333)은 세대가 맞을 때만 종료하고 시드가 있는 키만 최대 64개 보관한다. [PoE2 데모](../../replay/poe2-maps.txt)에서 같은 맵의 시드는 101, 101, 202이고 진입 이름은 같다. [대조 실험](../../../crates/core/tests/formal_traces/log_campaign_map/stream.rs)은 첫 판을 끝내고 두 번째와 세 번째 방문을 각각 입력한다. 원본은 101만 막는다. 시드를 제거하거나 파싱에 실패하는 값으로 바꾸면 세 방문의 생성·진입 이벤트 쌍이 동일해지고 두 경우 모두 열린다. U를 무조건 캐시하면 원래 시드가 202였던 새 판까지 막게 된다.
+
+### 이벤트가 전달되는 순서
+
+| 구간 | 확인한 코드와 순서 |
+| --- | --- |
+| 읽기와 발행 | [단일 리더](../../../crates/platform/src/log_reader.rs#L57)가 [`dispatch_chunk`](../../../crates/platform/src/log_reader.rs#L276)에서 한 줄의 전송이 끝나야 다음 줄로 간다. 채널이 가득 차면 기다리고 취소 시 남은 줄을 버릴 수 있다. `LastLine`은 청크의 이벤트 뒤에 보낸다. |
+| 펌프와 메뉴 | [연결별 채널과 펌프](../../../crates/app/src/app/coordinator/attachment.rs#L742)는 용량 1,024의 채널 하나를 쓴다. [`log_pump`](../../../crates/app/src/app/pumps.rs#L572)가 `recv` 후 `try_recv` 순서로 [무제한 메뉴 채널](../../../crates/app/src/app/coordinator/mod.rs#L405)에 보낸다. 강제 그리기는 다음 수신을 늦춘다. 로그 시각은 디버그 표시에 쓰며 정렬하지 않는다. [`async-channel`](../../../Cargo.lock#L272)과 [`concurrent-queue`](../../../Cargo.lock#L901)는 모두 2.5.0이다. 해당 버전의 송신은 큐의 뒤에 넣고 수신은 앞에서 꺼낸다. |
+| 명령과 맵 | [`Inbox`](../../../crates/app/src/app/mod.rs#L509)는 이미 받은 `ready`의 앞부터 꺼낸다. 검사 시 남긴 명령은 채널에서 새로 받은 명령보다 앞에 둔다. [메뉴 루프](../../../crates/app/src/app/coordinator/menu/mod.rs#L182)는 [`handle_tracking_input`](../../../crates/app/src/app/coordinator/menu/logs.rs#L11)을 기다린다. [`track_input`](../../../crates/app/src/app/coordinator/map_tracker.rs#L584)이 세션보다 먼저 실행되며 추적이 켜져 있고 연결이 같고 멈추지 않았을 때 [생성·진입·로그인 이벤트를 그대로 넘긴다](../../../crates/app/src/app/coordinator/map_tracker.rs#L132). |
+| 수동 종료 | [현재 판이 있으면](../../../crates/app/src/ui/map_tracker.rs#L1436) 시드나 이름 알림 없이도 종료 버튼이 표시된다. [첫 클릭](../../../crates/app/src/ui/map_tracker.rs#L367)에서 그 판의 세대를 [별도 명령으로 같은 메뉴에 보낸다](../../../crates/app/src/app/coordinator/map_tracker.rs#L495). [활성 창·전경·입력 세대 검사](../../../crates/app/src/app/coordinator/map_tracker.rs#L614)를 통과해야 [현재 판을 종료한다](../../../crates/app/src/app/coordinator/map_tracker.rs#L267). 일반 처리 중 F는 이미 메뉴에 든 두 번째 U를 추월할 수 없다. 두 번째 U가 아직 메뉴에 없다면 F를 먼저 넣을 수 있다. |
+
+한 연결에서 같은 파일을 한 번 순차적으로 읽을 때 각 단계는 남은 로그의 상대 순서를 보존한다. 따라서 a가 B 전에 기록됐다면 둘 다 남는 한 B가 a보다 먼저 전달될 수 없다. 별도 복사본에서 리더 채널을 1칸과 2칸으로 줄여 대기가 생기도록 해도 32개 시나리오가 모두 끝났다. TLC가 확인한 상태는 각각 1,765개와 2,089개다.
+
+정상 순서인 `A a T t B b`(t는 마을 이름), `A a L B b`, `A a B b C c`에서 각 줄을 남기거나 버리는 조합 160개를 확인했다. 어느 조합에도 각각의 반례에 필요한 `A T B a`, `A L B a`, `A B a C b` 순서가 남지 않았다. 이 확인에서는 줄이 가리키는 원래 방문을 고정했다.
+
+[세대가 섞인 부분 줄](../../../crates/platform/src/log_reader.rs#L207), [재개 지점 이전의 줄](../../../crates/platform/src/log_reader.rs#L412), [경로 변경으로 버린 입력](../../../crates/app/src/app/coordinator/settings_apply.rs#L147)은 누락될 수 있다. [마감](../../../crates/app/src/app/coordinator/attachment.rs#L200)은 펌프 종료 전후 두 번 [대기 로그를 소비](../../../crates/app/src/app/coordinator/map_tracker.rs#L181)하고 늦은 줄은 지도에 반영하지 않는다. 마감의 `finish_active`는 완료 시드를 추가하지 않는다. `U F U`는 첫 U가 화면용 스냅샷에 반영된 뒤 해당 세대를 수동 종료하고 다음 U를 읽는 순서로 재현했다.
+
+### 판정의 한계
+
+순서 보존은 채택한 줄에만 적용한다. 생성 줄 누락, [파일 교체](../../../crates/platform/src/log_reader.rs#L461)나 [다시 읽기](../../../crates/platform/src/log_reader.rs#L175), 이름이 같은 다른 방문이 있으면 이름만으로 원래 발신 세대를 복원할 수 없다. 이미 읽은 줄이 파일 재작성으로 다시 입력될 수도 있다. 이 경우도 단일 큐가 두 줄의 순서를 뒤집었다는 근거가 되지 않는다.
+
+저장소의 [데모 6개](../../replay/)를 코어로 읽으면 생성 50건이 모두 시드를 갖고 진입 알림 47건은 모두 생성 직후에 온다. [데모 도구](../../dummy-game.ps1#L315)와 [가이드 재생 로그 생성기](../../../crates/datapack-build/src/replay_log.rs#L36)도 생성 줄을 먼저 쓴다. [익명화한 1막](../../../crates/core/tests/fixtures/logs/act1_scene.txt)과 [빌드 도구의 표본](../../../crates/datapack-build/tests/fixtures/log_sample.txt)은 각각 생성 12건과 3건이고 진입·로그인은 없다. [익명화 도구](../../../crates/datapack-build/src/anonymize.rs#L140)가 두 이벤트를 버린다. 이 자료로 실제 게임에서의 지연 여부를 확정할 수 없다.
+
+Linux에서는 코어의 바이트 처리·파서·맵 추적기를 실행했다. Windows 리더와 GPUI는 소스와 전달 모델로 대조했다. `bash tools/formal-traces/run.sh --negative log-campaign-map`으로 [동일한 재생 검사](README.md)를 실행할 수 있다.

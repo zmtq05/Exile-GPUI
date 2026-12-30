@@ -16,7 +16,7 @@ bash tools/formal-traces/run.sh --negative log-campaign-map
 
 | 모델별 감사 | 경로 | 보강한 경계 | 활성 속성이 확인하는 동작 | TLC 상태 수 | Rust 시나리오 / 사건 |
 | --- | ---: | --- | --- | ---: | ---: |
-| [log-campaign-map](log-campaign-map/AUDIT.md) | 19 | 로그 세대, 전경 시간, 시드 64개 보관 | 읽은 청크와 마감 입력 처리 | 9,218 | [32 / 396](log-campaign-map/README.md) |
+| [log-campaign-map](log-campaign-map/AUDIT.md) | 19 | 로그 세대·전달 순서, 전경 시간, 시드 64개 보관 | 읽은 청크와 마감 입력 처리 | 9,218 | [32 / 396](log-campaign-map/README.md) |
 | [wheel-paste-acquire](wheel-paste-acquire/AUDIT.md) | 24 | 모드 취소, 휠 순환과 보상 소유권 | 취소한 작업을 포함한 대기열 비우기 | 171,301 + 212 | [46 / 109](wheel-paste-acquire/README.md) |
 | [slot-persistence](slot-persistence/AUDIT.md) | 11 | 읽기 전용 원본 보존, 삭제 응답과 CSV 복구 | 저장 작업자 합류와 남은 응답 소비 | 49,222 + 385 | [23 / 60](slot-persistence/README.md) |
 | [startup-datapack](startup-datapack/AUDIT.md) | 13 | 백업 복원, 커밋 뒤 닫기와 PID 재사용 | 설치 시도 종료와 닫기 처리 | 16,114 | [15 / 37](startup-datapack/README.md) |
@@ -34,7 +34,7 @@ Linux와 Java 21에서 기본 설정 11개와 흐름 설정 7개를 확인했다
 
 `Win32HookCapture` 재생은 `Parts`를 코어가 관측하는 `wheel`, `retry`, `hold`로 한정했다. 원본 기본 설정에서는 10개 부분을 모두 탐색한다. `SlotPersistence` 재생에서는 세대 수 상한을 불변식으로 검사하므로 상한을 넘은 입력은 실패한다.
 
-활성 속성은 각 모델의 입력 상한과 약한 공정성을 전제로 한다. 모델마다 지정한 작업 묶음이 계속 실행 가능하면 그중 한 단계가 언젠가 진행한다고 가정한다. 실패와 취소도 처리 완료일 수 있다. 기본 설정에서 원래 제외된 [로그 진단 규칙](log-campaign-map/AUDIT.md)을 따로 켜고, 늦은 이름을 새 판에 붙이거나 시드 없는 판을 다시 여는 세 반례를 합성 입력으로 재현했다. 실제 게임의 입력 순서는 확인하지 못했다.
+활성 속성은 각 모델의 입력 상한과 약한 공정성을 전제로 한다. 모델마다 지정한 작업 묶음이 계속 실행 가능하면 그중 한 단계가 언젠가 진행한다고 가정한다. 실패와 취소도 처리 완료일 수 있다. 기본 설정에서 제외된 [로그 반례 세 건](log-campaign-map/AUDIT.md)을 별도로 재현했다. 한 연결의 전달 순서를 모델로 확인했다. 두 이름 반례에는 입력 자체의 지연이 필요하다. 시드가 없는 판은 수동 종료 뒤 다시 열리지만 같은 인스턴스에 돌아온 것인지 판정할 수 없다.
 
 [작업 기록](../../worklog-tla-trace.tsv)에 검증 단계와 근거, 해당 커밋을 남겼다. 검증 범위와 원본 설정을 다시 확인하려면 다음 명령을 실행한다.
 
