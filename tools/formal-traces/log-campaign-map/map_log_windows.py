@@ -45,6 +45,8 @@ def key(event):
 def check_events(report):
     active = None
     previous = None
+    opening_level = None
+    in_map = False
     labels = {}
     for n, event in enumerate(report["events"], 1):
         require(type(event) is dict)
@@ -64,17 +66,20 @@ def check_events(report):
                 if event["fresh"]:
                     require(previous is None or key(previous) != key(event))
                     active = (active or 0) + 1
+                    opening_level = event["level_id"]
                 else:
-                    # A PoE1 sanctum can change seed in place. Area IDs are opaque.
-                    require(previous is not None and (
-                        key(previous) == key(event)
-                        or (report["game"] == "poe1"
+                    require(previous is not None)
+                    # A retained run updates its key, not its opening level.
+                    # Opaque area IDs hide whether a PoE1 room is in a sanctum.
+                    room = (report["game"] == "poe1" and in_map
                             and previous["area_id"] == event["area_id"]
-                            and previous["level_id"] == event["level_id"]
-                            and previous["seed_id"] and event["seed_id"])))
+                            and opening_level == event["level_id"]
+                            and previous["seed_id"] is not None and event["seed_id"] is not None)
+                    require(key(previous) == key(event) or room)
                 previous = event
             else:
                 require(not event["fresh"])
+            in_map = is_map(event)
         elif kind == "entered":
             fields(event, "n run kind name_id renamed")
             number(event["name_id"], optional=True)
@@ -82,6 +87,7 @@ def check_events(report):
         else:
             fields(event, "n run kind")
             require(kind == "login")
+            in_map = False
         number(event["n"])
         number(event["run"], optional=True)
         require(event["n"] == n and event["run"] == active,

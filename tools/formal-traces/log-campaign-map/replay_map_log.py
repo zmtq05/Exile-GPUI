@@ -76,6 +76,21 @@ def setup(work):
         shutil.copyfile(source, work / source.name)
 
 
+def deadlock_location(log, windows):
+    # A deadlock state records the number of rows consumed. Return only
+    # ordinals from the validated report, never the TLC log or a file path.
+    indices = re.findall(r"^/\\ windowNo = (\d+)$", log, re.M)
+    positions = re.findall(r"^/\\ pos = (\d+)$", log, re.M)
+    if not indices or not positions or not 1 <= int(indices[-1]) <= len(windows):
+        return ""
+    window = windows[int(indices[-1]) - 1]
+    case = f"candidate {window.candidate}" if window.candidate else "seeded control"
+    pos = int(positions[-1])
+    if pos < len(window.span):
+        return f" at {case}, event {window.span[pos]['n']}"
+    return f" at {case}, after event {window.span[-1]['n']}"
+
+
 def run_tlc(work, windows):
     (work / "MapLogWindows.tla").write_text(
         "---- MODULE MapLogWindows ----\nWindows == " + tla(list(map(encode, windows)))
@@ -88,7 +103,12 @@ def run_tlc(work, windows):
     )
     log = result.stdout.decode("utf-8", "replace").replace("\r\n", "\n")
     if result.returncode or "Model checking completed. No error has been found." not in log:
-        reason = "deadlock" if "Deadlock reached" in log else "model check failed"
+        reason = "model check failed"
+        if "Deadlock reached" in log:
+            reason = "deadlock" + deadlock_location(log, windows)
+        for rule in (*KINDS, "AssumptionsApplied"):
+            if f"Invariant {rule} is violated." in log:
+                reason = f"invariant {rule} violated"
         raise Invalid(f"TLC {reason} (exit {result.returncode})")
     reached = {}
     for marker in TERMINAL.findall(log):
@@ -109,8 +129,10 @@ def summarize(index, window, reached):
     observed = {k: v for k, v in match.items() if k != "rule"}
     notices = [e for e in rows if e["kind"] == "entered" and e["n"] in match["events"]]
     expected = {e["run"]: e["expected_name_id"] for e in rows if e.get("zone") == "map"}
+    if rule == EXIT:
+        observed["departure"] = rows[1].get("zone", rows[1]["kind"])
     observed.update(first_run=base + 1, last_run=rows[-1]["run"], length=len(rows),
-                    notice_events=[e["n"] for e in notices],
+                    first_fresh=rows[0]["fresh"], notice_events=[e["n"] for e in notices],
                     renamed=[e["renamed"] for e in notices])
     outcomes = []
     for a, b, after in trials(window):

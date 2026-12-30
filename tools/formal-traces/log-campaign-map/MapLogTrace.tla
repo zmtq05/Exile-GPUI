@@ -85,6 +85,18 @@ ObservedStep(e) ==
 ClickDue == ~clicked /\ trial[3] # 0 /\ pos > 0 /\ Rows[pos].n = trial[3]
 Complete == pos = Len(Rows) /\ ~ClickDue
 
+\* Progress alone cannot certify an assumption: the model must consume each
+\* chosen origin, and the simulated click cannot slide past its boundary.
+AssumptionsApplied ==
+    /\ (NamesWindow =>
+         map.nameNotices =
+             (IF W.kind = "third" /\ pos >= 3 THEN {trial[1]} ELSE {})
+             \cup (IF pos = Len(Rows)
+                   THEN {IF W.kind = "exit" THEN trial[1] ELSE trial[2]} ELSE {}))
+    /\ (clicked => trial[3] # 0 /\ pos > 0 /\ Rows[pos].n >= trial[3])
+    /\ (trial[3] # 0 /\ pos > 0 /\ Rows[pos].n > trial[3] => clicked)
+    /\ (Complete => (clicked <=> trial[3] # 0))
+
 \* Report the actual three diagnostic predicates, not a classification
 \* computed from the input rule name. The driver requires every terminal.
 DiagnosticMask ==

@@ -5,8 +5,11 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
+from unittest.mock import patch
 
+import replay_map_log as replay
 from test_map_log import CliTestCase, LOGIN, ROOT, TOWN, enter, generate, log, names_file
 
 RUNNER = Path(__file__).with_name("replay_map_log.py").resolve()
@@ -21,7 +24,8 @@ class ReplayTest(CliTestCase):
         self.names.unlink(missing_ok=True)
         command = (["bash", ROOT / "tools/formal-traces/run.sh", "--map-log"] if shell
                    else [sys.executable, RUNNER])
-        env = dict(os.environ, TLA2TOOLS=str(Path(os.environ["TLA2TOOLS"]).resolve()))
+        jar = Path(os.environ.get("TLA2TOOLS", ROOT / "target/formal-checks/tla2tools.jar"))
+        env = dict(os.environ, TLA2TOOLS=str(jar.resolve()))
         result = subprocess.run(
             [*command, self.output.name, *args], cwd=self.root, env=env,
             capture_output=True, timeout=90,
@@ -59,6 +63,8 @@ class ReplayTest(CliTestCase):
         self.assertEqual([r["rule"] for r in result["results"]], [EXIT, EXIT, THIRD, UNSEEDED])
         town, login, third, pair = result["results"]
         self.assertEqual(town["observed"]["events"], [1, 2, 4, 5])
+        self.assertEqual(town["observed"]["departure"], "town")
+        self.assertEqual(login["observed"]["departure"], "login")
         self.assertEqual(town["observed"]["renamed"], [True])
         self.assertEqual(town["observed"]["notice_events"], [5])
         self.assertEqual(town["hypotheses"][0]["origin_matches_pack"], [True])
@@ -93,6 +99,7 @@ class ReplayTest(CliTestCase):
         item, = result["results"]
         self.assertEqual(item["candidate"], 2)
         self.assertEqual(item["observed"]["events"], [2, 4])
+        self.assertFalse(item["observed"]["first_fresh"])
         self.assertEqual({t["assumed"]["finish_after"]: t["violated"]
                           for t in item["hypotheses"]},
                          {None: False, 2: True, 3: True, 4: False})
@@ -116,11 +123,119 @@ class ReplayTest(CliTestCase):
         report = self.mixed()
         report["events"][4]["renamed"] = False
         self.output.write_text(json.dumps(report))
-        self.assertIn(b"TLC deadlock", self.replay(ok=False))
+        self.assertIn(b"TLC deadlock at candidate 1, event 5", self.replay(ok=False))
         report["events"][4]["renamed"] = True
         report["finish_probe"]["next_map"]["run"] = 8
         self.output.write_text(json.dumps(report))
-        self.assertIn(b"TLC deadlock", self.replay(ok=False))
+        self.assertIn(b"TLC deadlock at candidate 4, event 23",
+                      self.replay("--candidate", "4", ok=False))
+
+    def test_unknown_and_shared_names_do_not_choose_an_origin(self):
+        data = log(generate("MapX", 8), generate("MapA", 10), LOGIN, LOGIN,
+                   generate("MapB", 11), enter("MapB"))
+        for with_table in (False, True):
+            with self.subTest(with_table=with_table):
+                options = []
+                if with_table:
+                    self.names.write_bytes(names_file([
+                        ("MapA", "MapB", False), ("MapB", "MapB", False),
+                    ]))
+                    options = ["--names", self.names]
+                self.analyze(data, *options)
+                item, = self.replay()["results"]
+                self.assertTrue(item["prior_notice_pending"])
+                self.assertEqual(item["observed"]["renamed"], [False])
+                self.assertEqual(item["observed"]["length"], 5)
+                for branch in item["hypotheses"]:
+                    self.assertEqual(branch["origin_matches_pack"],
+                                     [True if with_table else None])
+                self.assertEqual([b["violated"] for b in item["hypotheses"]], [True, False])
+
+    def test_two_on_time_notices_can_match_the_third_order(self):
+        self.names.write_bytes(names_file([
+            ("MapA", "가짜 A", False), ("MapB", "가짜 B", False), ("MapC", "가짜 C", False),
+        ]))
+        self.analyze(log(generate("MapA", 11), generate("MapB", 12), enter("가짜 B"),
+                         generate("MapC", 13), enter("가짜 C")), "--names", self.names)
+        item, = self.replay()["results"]
+        supported, = [t for t in item["hypotheses"] if all(t["origin_matches_pack"])]
+        self.assertEqual(supported["assumed"]["origin_runs"], [2, 3])
+        self.assertFalse(supported["violated"])
+        self.assertEqual(item["observed"]["renamed"], [False, False])
+
+    def test_probe_belongs_to_one_interval_even_with_a_shared_endpoint(self):
+        u = generate("MapU")
+        self.analyze(log(u, u, generate("MapSideArea", 32), LOGIN, u), "--finish-after", "2")
+        first, second = self.replay()["results"]
+        self.assertEqual(first["observed"]["events"], [1, 2])
+        self.assertFalse(any(t["checked_probe"] for t in first["hypotheses"]))
+        probe, = [t for t in second["hypotheses"] if t["checked_probe"]]
+        self.assertEqual(probe["assumed"]["finish_after"], 2)
+        self.assertTrue(probe["violated"])
+        self.replay("--finish-after", "3", ok=False)
+        self.replay("--candidate", "1", "--finish-after", "3", ok=False)
+        self.replay("--candidate", "2", "--finish-after", "1", ok=False)
+
+    def test_pinned_jar_required_before_starting_tlc(self):
+        self.mixed()
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "private-jar"
+            with patch.dict(os.environ, TLA2TOOLS=str(path)):
+                self.assertIn(b"offline", self.replay(ok=False))
+                path.write_bytes(b"invalid")
+                self.assertIn(b"checksum", self.replay(ok=False))
+
+    def test_original_diagnostics_and_missing_terminal_guard_in_scratch_copy(self):
+        self.mixed()
+        self.input.unlink()
+        self.names.unlink()
+        _, windows = replay.read_report(self.output.read_bytes())
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            replay.setup(work)
+            config = work / "MapLogTrace.cfg"
+            original = config.read_text()
+            for rule, index in ((EXIT, 0), (THIRD, 2), (UNSEEDED, 3)):
+                config.write_text(original + f"\nINVARIANT {rule}\n")
+                with self.assertRaisesRegex(replay.Invalid, rf"{rule} violated \(exit 12\)"):
+                    replay.run_tlc(work, [windows[index]])
+            config.write_text(original)
+            # Leave a legal, complete trace but remove one hypothesis at Init.
+            spec = work / "MapLogTrace.tla"
+            spec.write_text(spec.read_text().replace("trial \\in Trials", "trial = <<2,0,0>>"))
+            with self.assertRaisesRegex(replay.Invalid, "did not complete exactly"):
+                replay.run_tlc(work, [windows[0]])
+
+    def test_a_completed_window_cannot_substitute_an_origin_or_delay_a_click(self):
+        self.mixed()
+        _, windows = replay.read_report(self.output.read_bytes())
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            replay.setup(work)
+            path = work / "MapLogTrace.tla"
+            spec = path.read_text()
+            for index, original, mutation in [
+                (0, "EnterName(IF map.run = 2 THEN trial[1] ELSE trial[2])", "EnterName(2)"),
+                (3, "Rows[pos].n = trial[3]", "Rows[pos].n > trial[3]"),
+            ]:
+                with self.subTest(index=index):
+                    self.assertEqual(spec.count(original), 1)
+                    path.write_text(spec.replace(original, mutation))
+                    with self.assertRaisesRegex(replay.Invalid, "AssumptionsApplied violated"):
+                        replay.run_tlc(work, [windows[index]])
+
+    def test_sanctum_uses_the_opening_level_before_a_candidate(self):
+        def room(seed, level):
+            return generate("SanctumRoom", seed, level)
+
+        report = self.analyze(log(
+            room(1, 80), room(1, 81), room(2, 80), LOGIN,
+            generate("MapA", 3), LOGIN, generate("MapB", 4), enter("가짜"),
+        ), game="poe1")
+        self.assertEqual([e["run"] for e in report["events"][:3]], [1, 1, 1])
+        item, = self.replay()["results"]
+        self.assertEqual(item["observed"]["events"], [5, 6, 7, 8])
+        self.assertEqual(item["observed"]["first_run"], 2)
 
     def test_invalid_order_or_metadata_cannot_hide_a_window(self):
         report = self.mixed()
