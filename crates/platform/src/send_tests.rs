@@ -44,6 +44,7 @@ struct Capture {
     cancel_after: Option<usize>,
     fail_at: Option<usize>,
     extra_failures: Vec<usize>,
+    after_v: Option<Box<dyn FnOnce()>>,
 }
 
 thread_local! {
@@ -99,13 +100,134 @@ fn reset(cancel_after: Option<usize>, fail_at: Option<usize>) {
     CANCEL.with(|cancel| cancel.store(false, Ordering::Relaxed));
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Interrupt {
+    BeforeV,
+    PanicBeforeV,
+    AfterV,
+    CancelAndFailRelease,
+}
+
 #[test]
 #[ignore = "대화형 데스크톱 필요. 키 전송은 대역을 쓰고 클립보드는 잠금만 검사한다"]
 fn shutdown_before_v_releases_ctrl_and_clipboard_in_either_window_order() {
+    shutdown_during_paste(Interrupt::BeforeV);
+    shutdown_during_paste(Interrupt::PanicBeforeV);
+}
+
+#[test]
+#[ignore = "대화형 데스크톱 필요. 키 전송은 대역을 쓰고 클립보드는 잠금만 검사한다"]
+fn shutdown_after_v_never_repeats_delivery_even_when_release_fails() {
+    shutdown_during_paste(Interrupt::AfterV);
+    shutdown_during_paste(Interrupt::CancelAndFailRelease);
+}
+
+fn check_interrupted_paste(
+    interrupt: Interrupt,
+    cancel: &AtomicBool,
+    active: impl Fn() -> bool,
+    wait_for_shutdown: impl FnOnce() + 'static,
+) {
+    use crate::clipboard;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    const V: u16 = b'V' as u16;
+    fn send(inputs: &[INPUT]) -> Result<(), SendFailure> {
+        capture_blocked(inputs)?;
+        let pause = CAPTURE.with_borrow_mut(|state| {
+            if state.keys.last() == Some(&(V, false, false)) {
+                state.after_v.take()
+            } else {
+                None
+            }
+        });
+        if let Some(pause) = pause {
+            pause();
+        }
+        Ok(())
+    }
+
+    reset(None, None);
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let _timer = clipboard::FineTimer::begin();
+        let _clipboard = clipboard::test_lock().unwrap();
+        let mut pause = Some(move || {
+            assert!(owns_modifier(VK_LCONTROL));
+            wait_for_shutdown();
+        });
+        let steps = paste_steps(0);
+        let mut presses = steps.iter().filter(|step| matches!(step, Step::Down(_)));
+        let before_down = || {
+            if presses.next() == Some(&Step::Down(V)) {
+                let pause = pause.take().unwrap();
+                match interrupt {
+                    Interrupt::BeforeV => pause(),
+                    Interrupt::PanicBeforeV => {
+                        pause();
+                        panic!("injected target failure");
+                    }
+                    Interrupt::AfterV | Interrupt::CancelAndFailRelease => {
+                        CAPTURE.with_borrow_mut(|state| {
+                            state.after_v = Some(Box::new(pause));
+                            if interrupt == Interrupt::CancelAndFailRelease {
+                                state.fail_at = Some(state.keys.len() + 2);
+                            }
+                        });
+                    }
+                }
+            }
+            active()
+        };
+        run_paste_with(&steps, cancel, before_down, |_| false, send)
+    }));
+    assert!(!active());
+    assert!(!owns_modifier(VK_LCONTROL));
+    let ctrl_up = (VK_CONTROL.0, true, false);
+    let v_down = (V, false, false);
+    let v_up = (V, true, false);
+    let expected = match interrupt {
+        Interrupt::BeforeV => {
+            assert_eq!(result.unwrap(), (false, SendRun::Stopped));
+            assert!(cancel.load(Ordering::Relaxed));
+            vec![ctrl_up]
+        }
+        Interrupt::PanicBeforeV => {
+            assert_eq!(
+                result.unwrap_err().downcast_ref::<&str>(),
+                Some(&"injected target failure")
+            );
+            vec![ctrl_up]
+        }
+        Interrupt::AfterV => {
+            assert_eq!(result.unwrap(), (true, SendRun::Done));
+            vec![v_down, v_up, ctrl_up]
+        }
+        Interrupt::CancelAndFailRelease => {
+            assert_eq!(result.unwrap(), (true, SendRun::Blocked));
+            vec![v_down, v_up, ctrl_up, v_up]
+        }
+    };
+    CAPTURE.with_borrow(|state| {
+        assert_eq!(
+            state.keys.iter().filter(|&&key| key == v_down).count(),
+            usize::from(expected.contains(&v_down))
+        );
+        let ctrl = state
+            .keys
+            .iter()
+            .rposition(|&key| key == (VK_CONTROL.0, false, false))
+            .unwrap();
+        assert_eq!(&state.keys[ctrl + 1..], expected, "{interrupt:?}");
+    });
+    assert!(hold_lcontrol_with(|_| Ok(())));
+    assert!(release_lcontrol_with(|_| Ok(())));
+}
+
+fn shutdown_during_paste(interrupt: Interrupt) {
     use crate::hook::{GameTarget, HookThread};
     use crate::{Hwnd, clipboard, window};
-    use exile_core::input::scene::SurfaceKind;
-    use std::sync::mpsc;
+    use exile_core::input::scene::{Scene, SurfaceKind};
+    use std::sync::{Arc, mpsc};
 
     for window_first in [true, false] {
         let settings = exile_core::settings::Settings::default();
@@ -122,40 +244,33 @@ fn shutdown_before_v_releases_ctrl_and_clipboard_in_either_window_order() {
         let overlay = window::hidden_test_window();
         let hwnd = overlay.hwnd();
         window::adopt(hwnd, window::WindowMode::Passive, Some(SurfaceKind::Search)).unwrap();
+        window::try_show(hwnd).unwrap();
+        let scene = Arc::new(Scene::new(vec![window::surface(hwnd).unwrap()]));
+        let retired = Arc::downgrade(&scene);
+        hook.set_scene(scene);
+        assert!(retired.upgrade().is_some());
         window::place(hwnd, window::outer_rect(hwnd).unwrap());
         assert!(window::has_deferred());
 
         let (pressed, ready) = mpsc::channel();
         let (closed, resume) = mpsc::channel();
+        let (released, unlocked) = mpsc::channel();
+        let (reopened, exit) = mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker_cancel = Arc::clone(&cancel);
         let worker = std::thread::spawn(move || {
-            let _timer = clipboard::FineTimer::begin();
-            let _clipboard = clipboard::test_lock().unwrap();
-            reset(None, None);
-            let steps = paste_steps(0);
-            let mut presses = steps.iter().filter(|step| matches!(step, Step::Down(_)));
-            let before_down = || {
-                if presses.next() == Some(&Step::Down(u16::from(b'V'))) {
-                    assert!(owns_modifier(VK_LCONTROL));
-                    pressed.send(()).unwrap();
-                    resume.recv_timeout(Duration::from_secs(5)).unwrap();
-                }
-                active()
-            };
-            let cancel = AtomicBool::new(false);
-            let result = run_paste_with(&steps, &cancel, before_down, |_| false, capture);
-            assert_eq!(result, (false, SendRun::Stopped));
-            assert!(cancel.load(Ordering::Relaxed));
-            assert!(!owns_modifier(VK_LCONTROL));
-            CAPTURE.with_borrow(|state| {
-                assert!(
-                    state
-                        .keys
-                        .ends_with(&[(VK_CONTROL.0, false, false), (VK_CONTROL.0, true, false)])
-                );
+            check_interrupted_paste(interrupt, &worker_cancel, active, move || {
+                pressed.send(()).unwrap();
+                resume.recv_timeout(Duration::from_secs(5)).unwrap();
             });
+            released.send(()).unwrap();
+            exit.recv_timeout(Duration::from_secs(5)).unwrap();
         });
         ready.recv_timeout(Duration::from_secs(5)).unwrap();
         if window_first {
+            window::hide(hwnd);
+            assert!(window::surface(hwnd).is_none());
+            hook.set_scene(Arc::default());
             drop(overlay);
             hook.join().unwrap();
         } else {
@@ -163,11 +278,18 @@ fn shutdown_before_v_releases_ctrl_and_clipboard_in_either_window_order() {
             drop(overlay);
         }
         assert!(inbox.events.is_closed() && inbox.records.is_closed());
+        assert!(retired.upgrade().is_none());
         assert!(!window::has_deferred());
         assert!(window::outer_rect(hwnd).is_none());
+        if interrupt == Interrupt::CancelAndFailRelease {
+            cancel.store(true, Ordering::Relaxed);
+        }
         closed.send(()).unwrap();
-        worker.join().unwrap();
+        unlocked.recv_timeout(Duration::from_secs(5)).unwrap();
+        // 스레드 종료로 잠금이 풀리는 경우를 배제한다.
         drop(clipboard::test_lock().unwrap());
+        reopened.send(()).unwrap();
+        worker.join().unwrap();
     }
 }
 
