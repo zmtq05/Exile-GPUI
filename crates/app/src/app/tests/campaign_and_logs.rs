@@ -1,3 +1,6 @@
+#[path = "../../../tests/race_stress/logs.rs"]
+mod race_stress;
+
 use super::*;
 use crate::app::coordinator::LogCutoff;
 

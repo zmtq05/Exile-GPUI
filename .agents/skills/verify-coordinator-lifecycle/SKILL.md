@@ -27,7 +27,9 @@ description: "TLC for coordinator attachment, AutoCloseTimer liveness, settings 
 
 ## Coverage Record
 
-- **Sync commit:** `7bdb5598`
+- **Sync commit:** `9cef00be2d15`
+- `Coordinator::auto_close_blocked`는 `ExitKind::AutoClose`로 설정·메모 저장 상태를 확인하고 설정 창과 슬롯 선택 창, `Session::slots_unsettled()`도 검사한다. 모델은 슬롯 선택 창을 `slots_open`으로, 나머지 사유를 `blocked`로 묶는다. 게임 내 빠른 메모 초안만으로는 자동 종료를 막지 않는다.
+- `detach_game`은 대기 중인 오버레이 요청을 취소하고 창을 숨기거나 닫은 뒤 `LogCutoff::stop`을 기다린다. 그 뒤 슬롯 선택 창을 닫는다. 모델은 이 동안 다른 코디네이터 명령이 끼어들지 않는다고 보고 연결 해제를 한 단계로 처리한다. 이전 게임의 입력이 다시 연 창에 도착하는 경로는 `crates/app/tests/race_stress/attachment.rs`에서 확인한다.
 - 외부에서 설정 화면을 지정하면 찾기를 닫고 같은 창에서 전환한다. 보정할 때 돌려줄 창, 게임 연결, 자동 종료와 정리 순서는 같다. 중복 실행 알림과 트레이 입력 사이의 순서는 모델 밖이다.
 - **Covered files:**
   - `crates/app/src/app/coordinator/lifecycle.rs` (`AutoCloseTimer`, `auto_close_blocked`, blocker and attachment reliability sampling in `run`, `close_transient_overlays`)

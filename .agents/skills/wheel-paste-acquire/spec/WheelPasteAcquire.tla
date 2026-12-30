@@ -36,7 +36,7 @@ Ids == 1..(MaxRequests + 1)
 Status == {"queued", "accepted", "done", "rejected"}
 Request == [id : Ids, entry : Entries, cursor : [index : -1..3, n : 0..8],
             list : BOOLEAN, epoch : 0..(MaxRequests + 1), view : 0..MaxChanges, area : 0..MaxChanges,
-            status : Status, cancelled : BOOLEAN]
+            status : Status, cancelled : BOOLEAN, ticketValid : BOOLEAN]
 
 Init ==
     \* guide: enabled and not paused (PasteState::purchase checks both).
@@ -71,7 +71,8 @@ Room ==
            /\ paste.wheel.epoch > context.ended /\ paste.workerMode = context.ended)
 NewRequest(at, list, epoch) ==
     [id |-> paste.lastId + 1, entry |-> at.entry, cursor |-> at.cursor, list |-> list, epoch |-> epoch,
-     view |-> context.view, area |-> context.area, status |-> "queued", cancelled |-> FALSE]
+     view |-> context.view, area |-> context.area, status |-> "queued", cancelled |-> FALSE,
+     ticketValid |-> epoch = 0 /\ context.hook = 0]
 
 \* omni/paste.rs: pick_snapshot clears before request; only a vendor's first request opens a popup.
 Pick ==
@@ -167,6 +168,17 @@ WorkerSend ==
     /\ violations' = IF jobs[WorkerIndex].cancelled \/ ~context.focus THEN violations \cup {"worker"} ELSE violations
     /\ UNCHANGED <<context, paste, popup, input>>
 
+InitialDone ==
+    /\ Len(jobs) > 0
+    /\ LET j == jobs[1] IN
+       /\ j.status = "done" /\ j.epoch = 0 /\ j.id \in paste.pending
+       /\ context.focus /\ Current(j)
+
+ExpireModeTicket ==
+    /\ Pipeline /\ ~ChartSlice /\ InitialDone /\ jobs[1].ticketValid
+    /\ jobs' = [jobs EXCEPT ![1].ticketValid = FALSE]
+    /\ UNCHANGED <<context, paste, popup, input, violations>>
+
 \* A done outcome still reaches the UI after cancellation if the V-down was sent.
 HandleResult ==
     /\ Pipeline
@@ -177,6 +189,7 @@ HandleResult ==
                     \/ (j.entry = "vendor" /\ j.epoch = 0 /\ ~Current(j))
            done == j.status = "done"
            commits == matches /\ done /\ ~stale /\ j.epoch = paste.wheel.epoch
+                      /\ (j.epoch # 0 \/ j.ticketValid)
            epoch == IF commits /\ j.epoch = 0 THEN context.lastEpoch + 1 ELSE j.epoch
            remaining == paste.pending \ {j.id}
        IN /\ jobs' = Tail(jobs)
@@ -409,6 +422,7 @@ Next ==
     \/ WorkerAccept
     \/ WorkerReject
     \/ WorkerSend
+    \/ ExpireModeTicket
     \/ HandleResult
     \/ HookEnds
     \/ HandleWheelEnd
@@ -478,6 +492,7 @@ RequestsReplacePopup ==
             /\ ~popup'.backed
             /\ IF j.epoch = 0
                THEN /\ paste'.wheel = EmptyWheel
+                    /\ j.ticketValid = (context.hook = 0)
                     /\ paste'.purchase = (j.entry = "vendor")
                ELSE /\ paste'.workerMode = j.epoch
                     /\ ~paste'.hasSkipped /\ paste'.skipped = NoSkip]_vars
@@ -557,6 +572,18 @@ WheelResultMatchesSnapshot ==
                     /\ paste'.wheel.epoch = context'.lastEpoch
                     /\ context'.hook = paste'.wheel.epoch
                ELSE paste'.wheel.epoch = j.epoch]_vars
+
+ModeTicketControlsWheel ==
+    [][(InitialDone /\ HandleResult) =>
+        /\ jobs[1].id \notin paste'.pending
+        /\ IF jobs[1].ticketValid
+           THEN paste'.wheel.epoch > context.lastEpoch
+           ELSE /\ paste'.wheel = EmptyWheel
+                /\ UNCHANGED <<context.hook, context.lastEpoch>>]_vars
+
+PurchasePopupAvailable ==
+    (ReadyForEvent /\ InitialDone /\ jobs[1].entry = "vendor") =>
+        ENABLED (HandleResult /\ popup'.backed /\ popup'.id = jobs[1].id)
 
 \* A delayed result must not rearm a token the hook already ended.
 EndedHookStaysDisarmed ==

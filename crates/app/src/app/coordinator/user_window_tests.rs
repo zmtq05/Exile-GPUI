@@ -19,6 +19,10 @@ const CLIENT: PhysicalRect = PhysicalRect {
     height: 720,
 };
 
+pub(super) async fn drain(c: &mut Coordinator, cx: &mut AsyncApp) {
+    assert!(!c.drain_inputs(cx, None, &mut false, &mut false).await);
+}
+
 pub(super) fn coordinator(app: &mut TestAppContext) -> Coordinator {
     theme::install_test_theme(app, theme::FONT_FAMILY, 14);
     let game = Game::Poe1;
@@ -304,7 +308,7 @@ async fn check_guide_reconnect(app: &mut TestAppContext, mut c: Coordinator, tow
         c.model.update(&mut cx, |m, _| m.session.attach_log());
         hooks.try_send(HookEvent::Foreground(true)).unwrap();
         app.run_until_parked();
-        assert!(!c.drain_inputs(&mut cx, None, &mut false, &mut false).await);
+        drain(&mut c, &mut cx).await;
         assert!(c.model.read_with(&cx, |m, _| m.debug.game_foreground));
         assert_eq!(c.app_state.saved.value.guide_open, enabled);
         sync(&mut c, &cx);
@@ -317,7 +321,7 @@ async fn check_guide_reconnect(app: &mut TestAppContext, mut c: Coordinator, tow
             logs.try_send(LogMessage::Event(parse_line(line).unwrap()))
                 .unwrap();
             app.run_until_parked();
-            assert!(!c.drain_inputs(&mut cx, None, &mut false, &mut false).await);
+            drain(&mut c, &mut cx).await;
             assert_eq!(
                 c.model
                     .read_with(&cx, |m, _| m.session.guide_waits_for_area()),

@@ -627,11 +627,10 @@ impl Coordinator {
                 MouseEvent::NotepadWheel { id, index, up } => {
                     // 패널 높이는 다음 `sync_panels`가 바뀐 줄 수에 맞춘다.
                     if self.foreground_epoch.accepts(generation)
-                        && window::surface(self.windows.hwnds[Panel::Notepad])
-                            .is_some_and(|s| s.id == id)
+                        && let Some(panel) = window::surface(self.windows.hwnds[Panel::Notepad])
                     {
                         self.qol.model.update(cx, |model, cx| {
-                            if model.turn_page(index, up) {
+                            if model.note_wheel_id(panel.id) == id && model.turn_page(index, up) {
                                 cx.notify();
                             }
                         });

@@ -4,7 +4,7 @@
  * SettingsStore, restart apply, search-list saves, the close warning, quit
  * draining, and the hold that discards unsaved search edits.
  *
- * b8c3b2ae을 기준으로 한다.
+ * Rust 코드 기준 커밋은 9cef00be2d15이다.
  *   - crates/app/src/ui/character_settings.rs, settings_window/timer_list.rs (닫기 전 제출과 미등록 입력)
  *   - crates/app/src/ui/settings_window/{mod,qol,exit,map_notes}.rs (request_close, warn_before_close, has_unsaved_edits, blocks_exit, has_retained_input, discard_and_close)
  *   - crates/app/src/ui/settings_window/persistence.rs (commit, save_finished, use_file_list, withdraw_typing, commit_search, save_search_pending, apply_live, begin_quit)
@@ -657,6 +657,31 @@ EditorGuards ==
       /\ \A n \in 0..2: CanEditRun(n) = (n \in {0, 1})
       /\ \A dup, room \in BOOLEAN: CanAddNote(dup, room) = (room /\ ~dup)
       /\ \A on, text \in BOOLEAN: QuickDraft(on, text) = (on /\ text)
+
+\* 첫 줄을 누르고 같은 자리에서 뗀다. 다시 그리기 전에는 이전 콜백이 남고,
+\* 다시 그린 뒤에는 GPUI가 같은 ElementId에만 클릭을 전달한다고 가정한다.
+TimerButtonId(timer) == <<timer.name, timer.secs>>
+TimerClick(action, pressed, rows, redraw) ==
+    IF redraw /\ 1 \notin DOMAIN rows THEN FALSE
+    ELSE LET shown == IF redraw THEN rows[1] ELSE pressed
+         IN /\ TimerButtonId(pressed) = TimerButtonId(shown)
+            /\ IF action = "start"
+               THEN \E i \in DOMAIN rows: rows[i] = shown
+               ELSE 1 \in DOMAIN rows /\ rows[1] = shown
+
+TimerButtonTargets ==
+    life.phase = "off" =>
+      \A action \in {"start", "delete"}, redraw \in BOOLEAN, name \in {"map", ""}:
+        LET pressed == [name |-> name, secs |-> 60]
+            edited == [pressed EXCEPT !.secs = 120]
+            other == [pressed EXCEPT !.name = "boss"]
+        IN /\ TimerClick(action, pressed, <<pressed, other>>, redraw)
+           /\ TimerClick(action, edited, <<edited, other>>, redraw)
+           /\ ~TimerClick(action, pressed, <<edited, other>>, redraw)
+           /\ ~TimerClick(action, pressed, <<other>>, redraw)
+           /\ ~TimerClick(action, pressed, <<>>, redraw)
+           /\ TimerClick(action, pressed, <<other, pressed>>, redraw)
+              = (action = "start" /\ ~redraw)
 
 FlowInit == HoldInit /\ life = LifecycleInit
 

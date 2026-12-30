@@ -568,6 +568,10 @@ impl Coordinator {
     }
 }
 
+#[cfg(all(test, windows))]
+#[path = "../../../tests/race_stress/omni_private.rs"]
+mod race_stress;
+
 #[cfg(test)]
 mod tests {
     use super::*;

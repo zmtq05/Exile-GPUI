@@ -443,6 +443,10 @@ pub(super) fn in_lab(area: Option<&str>) -> bool {
     area.is_some_and(lab::is_lab_area)
 }
 
+#[cfg(all(test, windows))]
+#[path = "../../../tests/race_stress/lab.rs"]
+mod race_stress;
+
 #[cfg(test)]
 mod tests {
     use super::*;

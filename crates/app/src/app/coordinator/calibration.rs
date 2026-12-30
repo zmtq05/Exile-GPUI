@@ -163,6 +163,10 @@ pub(super) struct SettingsCaptureContext {
     pub context: Option<CaptureContext>,
 }
 
+#[cfg(all(test, windows))]
+#[path = "../../../tests/race_stress/calibration.rs"]
+mod race_stress;
+
 #[cfg(test)]
 mod tests {
     use super::*;

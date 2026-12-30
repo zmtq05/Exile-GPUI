@@ -707,6 +707,7 @@ fn gems_modal_read_only_rows_emit_nothing() {
         |_| Ok(()),
     );
     let mut o = open_with_slots(
+        &mut TestAppContext::single(),
         settings,
         SettingsSection::Guide,
         vec![],

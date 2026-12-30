@@ -299,16 +299,32 @@ impl Render for CalibrateView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = window.scale_factor();
         let view = cx.weak_entity();
-        let mut root = div()
-            .id("calibrate")
+        let root_id: gpui::ElementId = match &self.render_image {
+            Some(image) => ("calibrate", image.id.0).into(),
+            None => "calibrate".into(),
+        };
+        let root = div()
+            .id(root_id)
             .relative()
             .size_full()
             .overflow_hidden()
-            .cursor_crosshair()
+            .cursor_crosshair();
+        let (Some(state), Some(image)) = (&self.state, &self.render_image) else {
+            return root;
+        };
+        let image_id = image.id;
+        let is_current = move |view: &Self| {
+            view.render_image
+                .as_ref()
+                .is_some_and(|image| image.id == image_id)
+        };
+        let mut root = root
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|view, event: &gpui::MouseDownEvent, window, cx| {
-                    if let Some(state) = &mut view.state {
+                cx.listener(move |view, event: &gpui::MouseDownEvent, window, cx| {
+                    if is_current(view)
+                        && let Some(state) = &mut view.state
+                    {
                         state.begin_drag(physical_point(event.position, window.scale_factor()));
                         cx.notify();
                     }
@@ -316,9 +332,6 @@ impl Render for CalibrateView {
             )
             .on_mouse_up(MouseButton::Left, cx.listener(Self::released))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::released));
-        let (Some(state), Some(image)) = (&self.state, &self.render_image) else {
-            return root;
-        };
         root = root.child(
             canvas(
                 |_, _, _| (),
@@ -452,8 +465,8 @@ impl Render for CalibrateView {
                 inset,
             )
         };
-        let save = cx.listener(|view, _: &ClickEvent, _, cx| {
-            if view.state.as_ref().is_some_and(CalibrateState::can_save) {
+        let save = cx.listener(move |view, _: &ClickEvent, _, cx| {
+            if is_current(view) && view.state.as_ref().is_some_and(CalibrateState::can_save) {
                 cx.emit(CalibrateEvent::Save);
             }
         });
@@ -473,15 +486,21 @@ impl Render for CalibrateView {
             "calibrate-move",
             true,
             cx.listener(move |view, _, _, cx| {
-                view.panel_left = !panel_left;
-                cx.notify();
+                if is_current(view) {
+                    view.panel_left = !panel_left;
+                    cx.notify();
+                }
             }),
         );
         let close = widgets::OverlayTitleBar::new(
             self.target_name.clone(),
             widgets::CloseAction::new(
                 "calibrate-close",
-                cx.listener(|_, _, _, cx| cx.emit(CalibrateEvent::Cancel)),
+                cx.listener(move |view, _, _, cx| {
+                    if is_current(view) {
+                        cx.emit(CalibrateEvent::Cancel);
+                    }
+                }),
             ),
         )
         .gap(4.)

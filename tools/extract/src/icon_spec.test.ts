@@ -116,13 +116,17 @@ test("a missing file source fails extraction with its patch and game path", asyn
   await assert.rejects(collectIconAssets(patch, spec, readFiles({})), { patch, path });
 });
 
-test("a missing optional file source is skipped and the rest is still extracted", async () => {
+test("a missing optional file source warns once and the rest is still extracted", async (t) => {
+  const log = t.mock.method(console, "log", () => {});
   const path = "Art/2DItems/Currency/CurrencyRerollRare.dds";
   const spec = {
     item_oil: { file: "Art/2DItems/Currency/Oils/GoldenOil.dds", optional: true },
     currency_chaos: { file: path },
   } as const;
   const result = await collectIconAssets(patch, spec, readFiles({ [path]: dds(78, 64) }));
+  assert.deepEqual(log.mock.calls.map((call) => call.arguments), [
+    [`::warning::패치 ${patch}에 ${spec.item_oil.file}이(가) 없다. item_oil 그림 없이 만든다.`],
+  ]);
   assert.deepEqual(result.manifest.icons.map((icon) => icon.kind), ["currency_chaos"]);
 });
 
@@ -261,12 +265,17 @@ test("a missing or nondecimal coordinate is rejected even after a complete reque
   }
 });
 
-test("optional sources skip only missing game files", async () => {
+test("optional sources skip only missing game files", async (t) => {
+  const log = t.mock.method(console, "log", () => {});
   const spec = { optionalSprite: { sprite: "missing", optional: true }, optionalTile: { minimap: [0, 0], optional: true } } as const;
   const result = await collectIconAssets(patch, spec, readFiles({ [indexPath]: spriteIndex("A") }));
   assert.deepEqual(result.manifest.icons, []);
   assert.equal(result.sheets.size, 0);
   await assert.rejects(collectIconAssets(patch, spec, async () => { throw new Error("offline"); }), /offline/);
+  assert.deepEqual(log.mock.calls.map((call) => call.arguments), [
+    [`::warning::패치 ${patch}에 ${indexPath}:${spec.optionalSprite.sprite}이(가) 없다. optionalSprite 그림 없이 만든다.`],
+    [`::warning::패치 ${patch}에 ${minimapPath}이(가) 없다. optionalTile 그림 없이 만든다.`],
+  ]);
 });
 
 test("only direction has a bearing, expressed as an integer below 360 degrees", async () => {
