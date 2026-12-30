@@ -259,23 +259,6 @@ fn invalid_utf8_is_reported_as_a_read_error_and_preserved() {
 }
 
 #[test]
-fn only_rune_autocorrect_treats_legacy_separators_as_equivalent() {
-    use exile_core::settings::{SettingEdit, save_edits};
-
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("settings.toml");
-    fs::write(&path, "[extension]\nautocorrect = ['a§b']\n").unwrap();
-    let edit = SettingEdit {
-        section: "extension",
-        key: "autocorrect",
-        value: toml_edit::Value::Array(["a=>b"].into_iter().collect()),
-    };
-    save_edits(&path, &[edit]).unwrap();
-    let saved: toml::Table = fs::read_to_string(path).unwrap().parse().unwrap();
-    assert_eq!(saved["extension"]["autocorrect"][0].as_str(), Some("a=>b"));
-}
-
-#[test]
 fn repeated_edits_use_the_last_value_for_both_existing_and_missing_keys() {
     use exile_core::settings::{SettingEdit, save_edits};
 

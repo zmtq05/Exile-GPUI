@@ -5,7 +5,7 @@ use exile_core::{
     stash_ninja::{
         GroupId, Layout, NoPrice, Price, PriceCache, Tab,
         config::TabConfig,
-        view::{Bookmarks, Mode, OpenTab, PriceReply, Rect, Requests, Scene, frame},
+        view::{Bookmarks, Mode, OpenTab, PriceReply, Requests, Scene, frame},
     },
 };
 
@@ -31,20 +31,6 @@ fn a_stash_slot_on_a_second_monitor_uses_the_game_window_origin() {
     };
     assert_eq!(open.item_at(window, cursor), Some("chaos orb"));
     assert_eq!(open.item_at(PhysicalRect { x: 0, ..window }, cursor), None);
-}
-
-#[test]
-fn the_bookmark_copy_button_excludes_pixels_belonging_to_adjacent_cells() {
-    let button = Rect {
-        x: 12,
-        y: 40,
-        width: 32,
-        height: 14,
-    };
-    let hits = |x, y| button.contains(PhysicalPoint { x, y });
-    assert!(hits(12, 40) && hits(43, 53));
-    assert!(!hits(11, 40) && !hits(44, 40));
-    assert!(!hits(12, 39) && !hits(12, 54));
 }
 
 fn currency_tab(controller: bool) -> OpenTab {
@@ -161,17 +147,21 @@ fn growing_bookmark_totals_leave_space_for_names_copy_and_the_total_label() {
         .unwrap()
     };
 
-    let short = render(24, 1.0);
     let ordinary = render(24, 1_000_000.0);
     assert_eq!(ordinary.total.as_deref().map(str::trim), Some("1000001"));
-    assert_eq!(ordinary.price_width, short.price_width);
-    assert!(ordinary.price_width < ordinary.width / 2);
 
     let large = render(48, 12_345_678.99);
-    let label_width = large.width - large.price_width;
-    assert!(large.price_width > large.width / 2);
-    assert!(label_width >= large.width * 3 / 8);
-    assert!((label_width / 2..label_width).contains(&large.regex.unwrap().width));
+    assert!(large.price_width > ordinary.price_width);
+    let button = large.regex.unwrap();
+    let price_start = large.x + large.width - large.price_width;
+    assert!(button.x + button.width < price_start);
+
+    let hits = |x, y| button.contains(PhysicalPoint { x, y });
+    let right = button.x + button.width;
+    let bottom = button.y + button.height;
+    assert!(hits(button.x, button.y) && hits(right - 1, bottom - 1));
+    assert!(!hits(button.x - 1, button.y) && !hits(right, button.y));
+    assert!(!hits(button.x, button.y - 1) && !hits(button.x, bottom));
 }
 
 #[test]

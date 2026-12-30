@@ -20,16 +20,11 @@ pub fn is_link_or_reparse(metadata: &std::fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
-        has_reparse_attribute(metadata.file_attributes())
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
     }
     #[cfg(not(windows))]
     metadata.file_type().is_symlink()
-}
-
-#[cfg(any(windows, test))]
-fn has_reparse_attribute(attributes: u32) -> bool {
-    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-    attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
 }
 
 pub fn datapack_dir_name(game: Game) -> &'static str {
@@ -87,7 +82,3 @@ pub fn log_file(
     }
     dir.join("logs").join("KakaoClient.txt")
 }
-
-#[cfg(test)]
-#[path = "../tests/mutant_kills/paths.rs"]
-mod tests;

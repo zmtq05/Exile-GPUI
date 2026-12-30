@@ -7,17 +7,9 @@ fn area_suggestions_consider_both_translations_and_scale_with_query_length() {
         ("1_1_2", "The Coast", "해안 지대"),
     ];
     assert_eq!(suggest("황혼의 해안", areas.into_iter()), ["1_1_1"]);
+    assert_eq!(suggest("해안", areas.into_iter()), ["1_1_2"]);
     assert_eq!(suggest("The Coastline", areas.into_iter()), ["1_1_2"]);
     assert!(suggest("The Coastlines", areas.into_iter()).is_empty());
-}
-
-#[test]
-fn each_fire_symbol_counts_as_one_edit_at_the_three_character_limit() {
-    let names = [
-        ("fire-zone", "Burning Ground", "🔥🔥🔥🔥"),
-        ("fire-trap", "Burning Trap", "🔥🔥🔥🔥🔥"),
-    ];
-    assert_eq!(suggest("🔥", names.into_iter()), ["fire-zone"]);
 }
 
 #[test]

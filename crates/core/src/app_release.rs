@@ -213,11 +213,6 @@ pub struct PartialUpdate {
     finished: bool,
 }
 
-fn valid_entry_size(name: &str, size: u64) -> bool {
-    let minimum = if name == EXE { 1 } else { 0 };
-    (minimum..=MAX_FILE_BYTES).contains(&size)
-}
-
 impl PartialUpdate {
     pub fn zip(&self) -> PathBuf {
         self.dir.join("app.zip")
@@ -239,7 +234,8 @@ impl PartialUpdate {
             let size = entry.size();
             if entry.name_raw() != name.as_bytes()
                 || !entry.is_file()
-                || !valid_entry_size(name, size)
+                || size > MAX_FILE_BYTES
+                || (name == EXE && size == 0)
             {
                 return Err(UnpackError::Archive);
             }

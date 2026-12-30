@@ -12,15 +12,17 @@ mod map_events;
 mod map_tracker;
 mod notepad;
 mod patch;
+#[cfg(unix)]
+mod paths;
 mod permanent_bonuses;
 mod progress;
 mod settings;
 mod stash_ninja;
 mod stash_view;
 mod state;
+mod state_store;
 mod timer;
 mod tree;
-mod xp;
 
 use std::path::Path;
 

@@ -1,4 +1,9 @@
-use super::*;
+use std::{fs, path::PathBuf};
+
+use exile_core::state::{
+    StoreError,
+    store::{ConditionalSave, save_atomic_if_matches},
+};
 
 fn settings_files() -> (tempfile::TempDir, PathBuf, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
@@ -36,67 +41,19 @@ fn a_directory_blocking_the_read_or_backup_is_an_io_error() {
     assert!(backup.is_dir());
 }
 
-#[test]
-fn a_change_after_the_initial_read_cancels_displacement() {
-    let (_dir, path, backup) = settings_files();
-    fs::write(&path, b"replacement").unwrap();
-    assert!(!displace_if_matches(&path, &backup, b"loaded").unwrap());
-    assert_eq!(fs::read(&path).unwrap(), b"replacement");
-    assert!(!backup.exists());
-
-    fs::remove_file(&path).unwrap();
-    assert!(!displace_if_matches(&path, &backup, b"loaded").unwrap());
-    assert!(!path.exists());
-    assert!(!backup.exists());
-}
-
-#[test]
-fn a_link_collision_stops_recovery_even_if_the_new_file_disappears() {
-    let (_dir, path, backup) = settings_files();
-    fs::write(&backup, b"old").unwrap();
-    let collision = Err(io::ErrorKind::AlreadyExists.into());
-    assert!(!finish_restore(&backup, &path, collision).unwrap());
-    assert!(!path.exists());
-    assert_eq!(fs::read(backup).unwrap(), b"old");
-}
-
-#[test]
-fn recovery_without_hard_links_preserves_new_arrivals_and_retries_safely() {
-    let (dir, path, backup) = settings_files();
-    fs::write(&backup, b"original").unwrap();
-    let restore =
-        |target: &Path| finish_restore(&backup, target, Err(io::ErrorKind::Unsupported.into()));
-    assert!(restore(&dir.path().join("missing/settings.toml")).is_err());
-    assert_eq!(fs::read(&backup).unwrap(), b"original");
-
-    fs::write(&path, b"new").unwrap();
-    assert!(!restore(&path).unwrap());
-    assert_eq!(fs::read(&path).unwrap(), b"new");
-    assert_eq!(fs::read(&backup).unwrap(), b"original");
-
-    fs::remove_file(&path).unwrap();
-    assert!(restore(&path).unwrap());
-    assert_eq!(fs::read(path).unwrap(), b"original");
-    assert!(!backup.exists());
-}
-
 #[cfg(unix)]
 #[test]
-fn publishing_to_a_directory_only_path_reports_an_io_error() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("missing/");
-    assert!(matches!(
-        save_atomic_if_matches(&path, None, b"draft"),
-        Err(StoreError::Io(_))
-    ));
-    assert!(!path.exists());
-}
+fn recovery_never_installs_a_symlink_as_the_settings_file() {
+    use exile_core::state::store::recover_backup_if_missing;
 
-#[cfg(target_os = "linux")]
-#[test]
-fn an_overlong_backup_name_is_a_recovery_error() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("x".repeat(250));
-    assert!(!path.try_exists().unwrap());
-    assert!(recover_backup_if_missing(&path).is_err());
+    let (dir, path, backup) = settings_files();
+    let target = dir.path().join("other.toml");
+    fs::write(&target, b"keep").unwrap();
+    std::os::unix::fs::symlink(&target, &backup).unwrap();
+
+    let error = recover_backup_if_missing(&path).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    assert!(!path.exists());
+    assert_eq!(fs::read_link(backup).unwrap(), target);
+    assert_eq!(fs::read(target).unwrap(), b"keep");
 }

@@ -389,7 +389,3 @@ pub fn format_time(total: u64) -> impl fmt::Display {
         }
     })
 }
-
-#[cfg(test)]
-#[path = "../tests/mutant_kills/campaign_csv.rs"]
-mod record_tests;

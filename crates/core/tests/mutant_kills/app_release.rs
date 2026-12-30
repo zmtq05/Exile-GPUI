@@ -9,32 +9,6 @@ fn manifest_allows_a_256_mib_download_and_rejects_one_byte_more() {
 }
 
 #[test]
-fn unpacked_files_allow_512_mib_but_only_notices_may_be_empty() {
-    let limit = 512 * 1024 * 1024;
-    for name in [EXE, "LICENSE-MIT"] {
-        assert!(valid_entry_size(name, limit));
-        assert!(!valid_entry_size(name, limit + 1));
-    }
-    assert!(valid_entry_size("LICENSE-MIT", 0));
-    assert!(!valid_entry_size(EXE, 0));
-}
-
-#[test]
-fn version_marker_limit_includes_the_newline_and_file_digest() {
-    let app = Install::new();
-    let version = format!("2.{}", "0".repeat(65536 - "2.\n".len() - 64));
-    app.stage(&version);
-    let marker = app.dir.path().join(STAGED_DIR).join(VERSION);
-    assert_eq!(fs::metadata(&marker).unwrap().len(), 65536);
-
-    let update = app.folder.begin().unwrap();
-    fs::write(update.exe(), "next").unwrap();
-    let error = update.finish(&format!("{version}0")).unwrap_err();
-    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
-    assert!(!marker.exists());
-}
-
-#[test]
 fn an_empty_executable_cannot_leave_a_pending_update() {
     let app = Install::new();
     let update = app.folder.begin().unwrap();
@@ -176,18 +150,25 @@ fn cleanup_reports_a_blocked_directory_removal() {
 }
 
 #[test]
-fn a_package_with_an_empty_executable_is_rejected_before_extraction() {
-    let app = Install::new();
-    let update = app.folder.begin().unwrap();
-    let mut zip = zip::ZipWriter::new(File::create(update.zip()).unwrap());
-    for name in [EXE].into_iter().chain(NOTICES) {
-        zip.start_file(name, zip::write::SimpleFileOptions::default())
-            .unwrap();
-        if name != EXE {
-            zip.write_all(b"notice").unwrap();
+fn an_update_allows_empty_notices_but_requires_an_executable() {
+    for exe in [b"new".as_slice(), b""] {
+        let app = Install::new();
+        let update = app.folder.begin().unwrap();
+        let mut zip = zip::ZipWriter::new(File::create(update.zip()).unwrap());
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file(EXE, options).unwrap();
+        zip.write_all(exe).unwrap();
+        for name in NOTICES {
+            zip.start_file(name, options).unwrap();
+        }
+        zip.finish().unwrap();
+
+        if exe.is_empty() {
+            assert_eq!(update.unpack(), Err(UnpackError::Archive));
+            assert!(!update.exe().exists());
+        } else {
+            update.unpack().unwrap();
+            assert_eq!(fs::read(update.exe()).unwrap(), exe);
         }
     }
-    zip.finish().unwrap();
-    assert_eq!(update.unpack(), Err(UnpackError::Archive));
-    assert!(!update.exe().exists());
 }

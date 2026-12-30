@@ -55,29 +55,21 @@ fn copying_never_replaces_a_dangling_link_or_claims_it_as_a_managed_copy() {
     assert!(!metadata.exists());
 }
 
-#[cfg(target_os = "linux")]
 #[test]
-fn copying_to_an_overlong_destination_reports_an_error() {
+fn a_file_blocking_the_copy_directory_is_preserved() {
     use exile_core::guide::sources::copy_act;
 
     let dir = tempfile::tempdir().unwrap();
     let pack = dir.path();
     fs::create_dir(pack.join("guide")).unwrap();
-    fs::write(pack.join("guide/act-255.toml"), "original").unwrap();
+    fs::write(pack.join("guide/act-1.toml"), "original").unwrap();
     let metadata = pack.join("copies.json");
+    let user = pack.join("copies");
+    fs::write(&user, "keep").unwrap();
 
-    const MAX_PARENT_BYTES: usize = 4096 - "/act-255.toml".len();
-    let mut user = pack.join("copies");
-    while MAX_PARENT_BYTES - user.as_os_str().len() > 240 {
-        user.push("a".repeat(199));
-    }
-    user.push("b".repeat(MAX_PARENT_BYTES - user.as_os_str().len() - 1));
-    fs::create_dir_all(&user).unwrap();
-    assert!(user.join("act-255.toml").try_exists().is_err());
-
-    assert!(copy_act(255, &user, pack, &metadata, "3.29").is_err());
+    assert!(copy_act(1, &user, pack, &metadata, "3.29").is_err());
+    assert_eq!(fs::read_to_string(user).unwrap(), "keep");
     assert!(!metadata.exists());
-    assert!(fs::read_dir(user).unwrap().next().is_none());
 }
 
 #[test]

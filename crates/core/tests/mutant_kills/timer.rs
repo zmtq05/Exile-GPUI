@@ -1,6 +1,6 @@
 use exile_core::{
     game::Game,
-    timer::{CampaignTimer, Split, is_campaign_act, runs_filename},
+    timer::{CampaignTimer, Split, best_run, is_campaign_act, runs_filename},
 };
 
 #[test]
@@ -36,8 +36,16 @@ fn a_signed_time_component_cannot_win_the_campaign_record() {
         "invalid,0:+1,0:01,0:01,0:01,0:01,0:01,0:06\n",
         "valid,0:02,0:02,0:02,0:02,0:02,0:02,0:12\n",
     );
-    assert_eq!(
-        exile_core::timer::best_run(csv, Game::Poe2),
-        Some(vec![2, 4, 6, 8, 10, 12])
+    assert_eq!(best_run(csv, Game::Poe2), Some(vec![2, 4, 6, 8, 10, 12]));
+}
+
+#[test]
+fn a_broken_timestamp_does_not_hide_the_fastest_run_at_end_of_file() {
+    let csv = concat!(
+        "start,1,2,3,4,5,6,total\n",
+        "first,0:02,0:02,0:02,0:02,0:02,0:02,0:12\n",
+        "\"unfinished\n",
+        "\"two,\nlines\",0:01,0:01,0:01,0:01,0:01,0:01,0:06",
     );
+    assert_eq!(best_run(csv, Game::Poe2), Some(vec![1, 2, 3, 4, 5, 6]));
 }
