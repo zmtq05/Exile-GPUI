@@ -68,6 +68,27 @@ groups = [
 }
 
 #[test]
+fn legacy_travel_tabs_keep_the_first_f5_group_and_icon_keys() {
+    let settings = Settings::parse(
+        Path::new("settings.toml"),
+        r#"[chat_macros]
+groups = [
+  { name = "첫 이동", commands = ["\t/hideout", "/guild\t", "\t/heist\t"] },
+  { name = "다음 이동", commands = ["/hideout"] },
+]"#,
+    )
+    .unwrap();
+    let macros = &settings.chat_macros;
+    let group = &macros.groups[0];
+    assert_eq!(macros.default_key(0), default_fast_travel_group().key);
+    assert_eq!(macros.default_key(1), None);
+    assert_eq!(group.short_command(Game::Poe1), Some("/hideout"));
+    assert_eq!(group.menu_commands(Game::Poe1), ["/guild", "/heist"]);
+    assert_eq!(group.menu_commands(Game::Poe2), ["/guild"]);
+    assert_eq!(group.commands, ["\t/hideout", "/guild\t", "\t/heist\t"]);
+}
+
+#[test]
 fn empty_long_press_lists_and_missing_short_command() {
     let settings = Settings::parse(
         Path::new("settings.toml"),

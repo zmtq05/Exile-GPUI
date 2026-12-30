@@ -64,7 +64,7 @@ impl ChatGroup {
     pub fn short_command(&self, game: Game) -> Option<&str> {
         self.commands
             .first()
-            .map(String::as_str)
+            .map(|command| command.trim())
             .filter(|command| command_available(command, game))
     }
 
@@ -74,7 +74,7 @@ impl ChatGroup {
             .unwrap_or_default()
             .iter()
             .filter(|command| command_available(command, game))
-            .cloned()
+            .map(|command| command.trim().to_owned())
             .collect()
     }
 }
@@ -242,7 +242,7 @@ pub fn fast_travel_available(destination: &str, game: Game) -> bool {
 
 /// 알려진 빠른 이동 목적지 명령(`/hideout`, `/kingsmarch` 등)이면 목적지 이름을 돌려준다.
 pub fn known_travel_destination(command: &str) -> Option<&'static str> {
-    let destination = command.strip_prefix('/')?;
+    let destination = command.trim().strip_prefix('/')?;
     if destination == FAST_TRAVEL_SHORT {
         return Some(FAST_TRAVEL_SHORT);
     }
