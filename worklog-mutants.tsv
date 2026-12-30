@@ -353,3 +353,13 @@ timestamp	file	total	caught	missed_before	missed_after	equivalent	bugs_fixed	com
 # REAL_GAP L752,792 [2] 표시가 끝난 알람만 알림 완료로 저장한다. 반복 알람이 재시작하면 다음 만료 시각에 따라 다시 정렬한다.
 # 이름을 모두 같게 바꾼 L208·260은 기존 목록 채우기가 끝나지 않았다. 저장 파일 호환성 검사로 두 변이를 검출한 후 생존 수를 집계했다.
 # total 265 → 265, UNVIABLE 23 → 23, TIMEOUT 0 → 0
+2026-12-30T00:02:23Z	crates/core/src/patch.rs	22	20	1	0	0	0	a328ef9a5bf0
+# REAL_GAP L28 [1] 부호 없는 숫자로만 이루어진 패치 번호여야 한다. 정수 변환이 허용하는 선행 +도 첫 부분·중간·핫픽스 위치에서 각각 거부한다.
+# total 22 → 22, UNVIABLE 2 → 2, TIMEOUT 0 → 0
+2026-12-30T00:02:23Z	crates/core/src/paths.rs	26	26	4	0	0	0	a328ef9a5bf0
+# REAL_GAP L20 [1] Unix에서 링크 자체와 링크를 따라간 대상 디렉터리의 메타데이터를 구별한다.
+# REAL_GAP L24 [3] Windows 재분석 지점 속성 판정을 분리해 일반 파일·디렉터리 속성과 재분석 비트 조합을 검사한다. Windows 파일 시스템 호출 자체는 Linux에서 실행하지 않았다.
+# total 24 → 26, UNVIABLE 0 → 0, TIMEOUT 0 → 0
+2026-12-30T00:02:23Z	crates/core/src/replay.rs	28	21	1	1	1	0	a328ef9a5bf0
+# EQUIVALENT L31 [1] 읽기 전용 지역 목록에서 같은 막의 첫 마을을 매번 다시 찾아도 마을 왕복 경로와 이벤트 순서는 같다.
+# total 28 → 28, UNVIABLE 6 → 6, TIMEOUT 0 → 0
