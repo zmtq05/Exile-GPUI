@@ -14,9 +14,9 @@ import re
 import subprocess
 
 if __package__:
-    from .repoe_tables import load_table, parse_args, source_revision, write_output
+    from .repoe_tables import iter_rows, load_table, parse_args, source_revision, write_output
 else:
-    from repoe_tables import load_table, parse_args, source_revision, write_output
+    from repoe_tables import iter_rows, load_table, parse_args, source_revision, write_output
 
 TIERS = ["Whispering", "Muttering", "Weeping", "Wailing", "Screaming", "Shrieking", "Deafening"]
 
@@ -171,8 +171,17 @@ def build_lines(english, korean, mods, classes):
     return lines
 
 
-def keep_mod_text(row):
-    return {"text": row.get("text")}
+def referenced_mods(path, korean):
+    # collect_families reports malformed references with their essence and item class.
+    ids = {
+        ref for row in korean.values()
+        if isinstance(row, dict) and isinstance(row.get("mods"), dict)
+        for ref in row["mods"].values() if isinstance(ref, str)
+    }
+    return {
+        key: {"text": row.get("text")} for key, row in iter_rows(path)
+        if key in ids and isinstance(row, dict)
+    }
 
 
 def main():
@@ -180,10 +189,9 @@ def main():
     args = parse_args(files)
     english, korean, mods, classes = (args.data / name for name in files)
     try:
-        lines = build_lines(
-            load_table(english), load_table(korean),
-            load_table(mods, mod_hook=keep_mod_text), load_table(classes),
-        )
+        source = load_table(english)
+        localized = load_table(korean)
+        lines = build_lines(source, localized, referenced_mods(mods, localized), load_table(classes))
         commit = source_revision(args.data, files, dated=True)
         write_output(args.output, [
             "# PoE1 에센스 장비별 효과. tools/essences/poe1.py로 생성, 직접 고치지 않는다.",

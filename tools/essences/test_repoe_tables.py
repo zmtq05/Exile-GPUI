@@ -63,8 +63,35 @@ class ExportTests(unittest.TestCase):
         with patch.object(tables, "CHUNK_BYTES", 200):
             parts = list(tables.batches(BytesIO(raw), json.JSONDecoder()))
             self.assertGreater(len(parts), 10)
-            actual = tables.load_table(self.path, mod_hook=lambda row: row["text"])
+            actual = {key: row["text"] for key, row in tables.iter_rows(self.path)}
         self.assertEqual(actual, {key: key for key in data})
+
+    def test_large_record_does_not_force_the_rest_of_the_export_into_one_batch(self):
+        data = {"large": {"text": "불" * 500}}
+        data.update({str(i): {"text": str(i)} for i in range(100)})
+        for layout in [{"indent": 2}, {}, {"separators": (",", ":")}]:
+            raw = json.dumps(data, ensure_ascii=False, **layout).encode()
+            with self.subTest(layout=layout), patch.object(tables, "CHUNK_BYTES", 128):
+                parts = list(tables.batches(BytesIO(raw), json.JSONDecoder()))
+                self.assertGreater(len(parts), 2)
+                self.assertEqual([item for part in parts for item in part.items()], list(data.items()))
+
+    def test_nested_delimiter_is_not_a_record_boundary_and_splitting_resumes(self):
+        data = {"a": {"inner": {}, "text": "번개"}}
+        data.update({str(i): {} for i in range(100)})
+        raw = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
+        with patch.object(tables, "CHUNK_BYTES", raw.index(b"text")):
+            parts = list(tables.batches(BytesIO(raw), json.JSONDecoder()))
+        self.assertGreater(len(parts), 2)
+        self.assertEqual([item for part in parts for item in part.items()], list(data.items()))
+
+    def test_colons_in_strings_and_escaped_duplicate_keys(self):
+        self.path.write_text(r'{"a:b" : {"c" : "x:y\" : \u003a"}}')
+        self.assertEqual(tables.load_table(self.path), {"a:b": {"c": 'x:y" : :'}})
+        for nested in [r'{"x":1,"\u0078":2}', r'{"x":1,"y:z":":","x" : 2}', r'{"x":NaN}']:
+            self.path.write_text('{"ignored":' + nested + '}')
+            with self.subTest(nested=nested), self.assertRaisesRegex(ValueError, r"mods\.json"):
+                tables.load_table(self.path)
 
     def test_rejects_duplicate_ids_across_batches_and_invalid_tails(self):
         prefix = b'{\n  "one": {\n    "v": 1\n  },'

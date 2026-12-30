@@ -28,6 +28,29 @@ def fixture():
 
 
 class EssenceTests(unittest.TestCase):
+    def test_only_referenced_texts_are_retained_but_unused_mods_are_still_validated(self):
+        _, korean, mods, _ = fixture()
+        mods["extra"] = {"domain": "item", "text": "unused"}
+        mods["armour"]["stats"] = [{"min": 1, "max": 2}]
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / "mods.json"
+            path.write_text(json.dumps(mods, indent=2))
+            result = poe1.referenced_mods(path, korean)
+            self.assertEqual(result, fixture()[2])
+            wanted = {"only": {"mods": {"Ring": "armour"}}}
+            prefix = b'{\n  "armour": {"text":"ok"},\n  "extra": {\n  },'
+            with patch("repoe_tables.CHUNK_BYTES", len(prefix)):
+                for tail in [
+                    b'"unused":{"x":1,"x":2}}',
+                    b'"unused":{"x":Infinity}}',
+                    b'"unused":{}, "unused":{}}',
+                    br'"\u0065xtra":{}}',
+                    b'"unused":{"text":"partial',
+                ]:
+                    path.write_bytes(prefix + tail)
+                    with self.subTest(tail=tail), self.assertRaisesRegex(ValueError, r"mods\.json"):
+                        poe1.referenced_mods(path, wanted)
+
     def test_duplicate_fields_and_invalid_numeric_constants_do_not_overwrite_mods(self):
         with TemporaryDirectory() as temp:
             path = Path(temp) / "mods.json"

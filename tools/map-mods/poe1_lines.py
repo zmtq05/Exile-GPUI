@@ -15,7 +15,7 @@ from pathlib import Path
 
 # Both RePoE scripts run directly, including from outside the checkout.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "essences"))
-from repoe_tables import load_table, parse_args, source_revision, write_output
+from repoe_tables import iter_rows, parse_args, source_revision, write_output
 
 MAP_TAGS = {
     "low_tier_map", "mid_tier_map", "top_tier_map", "uber_tier_map",
@@ -31,7 +31,6 @@ HEADER_STATS = re.compile(
 )
 TAG = re.compile(r"\[([^\[\]|\r\n]+)(?:\|([^\[\]|\r\n]+))?\]")
 RANGE = re.compile(rf"\(({NUMBER})-{NUMBER}\)")
-OTHER_DOMAIN = object()
 
 
 def clean(text):
@@ -43,17 +42,12 @@ def clean(text):
     return RANGE.sub(r"\1", text)
 
 
-def keep_area_mod(row):
-    # Release unrelated mods during decoding, without confusing malformed null records with them.
-    domain = row["domain"]
-    if domain and domain != "area" and domain == domain.strip():
-        return OTHER_DOMAIN
-    return row
-
-
 def is_map_mod(mod):
-    if not isinstance(mod, dict) or mod.get("domain") != "area":
+    domain = mod.get("domain") if isinstance(mod, dict) else None
+    if not isinstance(domain, str) or not domain or domain != domain.strip():
         raise ValueError("invalid mod or missing domain")
+    if domain != "area":
+        return False
     generation = mod.get("generation_type")
     if not isinstance(generation, str) or not generation or generation != generation.strip():
         raise ValueError("invalid generation_type")
@@ -90,12 +84,9 @@ def effect_lines(mod):
 
 
 def extract(path):
-    mods = load_table(path, mod_hook=keep_area_mod)
     seen = set()
     selected = set()
-    for key, mod in mods.items():
-        if mod is OTHER_DOMAIN:
-            continue
+    for key, mod in iter_rows(path):
         try:
             if not is_map_mod(mod):
                 continue

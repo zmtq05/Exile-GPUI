@@ -9,7 +9,8 @@ import sys
 from tempfile import NamedTemporaryFile
 
 
-CHUNK_BYTES = 256 * 1024
+# Larger batches keep enough nested stats and weights alive to trigger frequent GC.
+CHUNK_BYTES = 32 * 1024
 
 
 def parse_args(files):
@@ -68,53 +69,69 @@ def invalid_number(token):
     raise ValueError(f"invalid JSON number {token}")
 
 
+def separator(data):
+    """Return a likely comma between RePoE records, or zero if none is visible."""
+    close = data.rfind(b"\n  },")
+    if close >= 0:
+        return close + 4
+    # Compact exports have no indentation. Skip the commas between array items.
+    return max(data.rfind(b'},"'), data.rfind(b'}, "')) + 1
+
+
 def batches(source, decoder):
-    """Split the usual formatted export, otherwise decode the remaining object intact."""
+    """Yield complete objects from a binary file, preserving the original record order."""
     prefix = b""
+    size = CHUNK_BYTES
     while True:
-        block = source.read(CHUNK_BYTES)
+        block = source.read(size)
         data = prefix + block
+        if len(block) < size:
+            yield decoder.decode(data.decode("utf-8-sig"))
+            return
         # The separator is only a hint. The prefix must be a complete JSON
         # object when we replace the comma with a closing brace.
-        if len(block) == CHUNK_BYTES:
-            head, marker, tail = data.rpartition(b"\n  },")
-            if marker:
-                try:
-                    batch = decoder.decode((head + b"}}").decode("utf-8-sig"))
-                except json.JSONDecodeError:
-                    # This may be inside a nested object in a differently formatted file.
-                    pass
-                else:
-                    yield batch
-                    prefix = b"{" + tail
-                    continue
-        yield decoder.decode((data + source.read()).decode("utf-8-sig"))
-        return
+        comma = separator(data)
+        if comma:
+            try:
+                batch = decoder.decode((data[:comma] + b"}").decode("utf-8-sig"))
+            except json.JSONDecodeError:
+                # The comma can be inside a nested object.
+                pass
+            else:
+                yield batch
+                prefix = b"{" + data[comma + 1:]
+                size = CHUNK_BYTES
+                continue
+        # Read through an oversized record without rescanning its prefix every CHUNK_BYTES.
+        prefix = data
+        size *= 2
 
 
-def load_table(path, *, mod_hook=None):
-    """Project mod records during decoding, before the next record is allocated."""
-    def checked_object(pairs):
-        fields = dict(pairs)
-        if len(fields) != len(pairs):
-            raise ValueError("duplicate JSON field")
-        if mod_hook is not None and isinstance(fields.get("domain"), str):
-            return mod_hook(fields)
-        return fields
+def checked_object(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("duplicate JSON field")
+    return fields
 
+
+def iter_rows(path):
+    """Validate every field and ID, keeping only IDs between batches."""
     decoder = json.JSONDecoder(object_pairs_hook=checked_object, parse_constant=invalid_number)
-    result = {}
+    seen = set()
     try:
         with path.open("rb") as source:
             for batch in batches(source, decoder):
                 if not isinstance(batch, dict):
                     raise ValueError("expected JSON object")
-                if result and not batch:
+                if seen and not batch:
                     raise ValueError("trailing comma")
-                duplicates = result.keys() & batch.keys()
-                if duplicates:
-                    raise ValueError(f"duplicate JSON ID {min(duplicates)!r}")
-                result.update(batch)
+                if not seen.isdisjoint(batch):
+                    raise ValueError(f"duplicate JSON ID {min(seen.intersection(batch))!r}")
+                seen.update(batch)
+                yield from batch.items()
     except (OSError, ValueError, RecursionError) as error:
         raise ValueError(f"{path}: {error}") from error
-    return result
+
+
+def load_table(path):
+    return dict(iter_rows(path))

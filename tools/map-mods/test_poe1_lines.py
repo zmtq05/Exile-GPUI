@@ -48,6 +48,13 @@ class MapLinesTests(unittest.TestCase):
             mod(None),
         ), ["suffix", "vaal"])
 
+    def test_only_top_level_records_determine_the_mod_domain(self):
+        entry = {"domain": "item", "tag": "default", "weight": 1}
+        self.assertEqual(self.extract(mod("selected", spawn_weights=[entry])), ["selected"])
+        for invalid in [None, False, "", " item ", " "]:
+            with self.subTest(domain=invalid), self.assertRaisesRegex(ValueError, r"Map0.*domain"):
+                self.extract(mod("broken", domain=invalid))
+
     def test_removes_only_full_reward_lines(self):
         lines = self.extract(mod(
             " 10% increased Atlas Drops in this Area\n(7-9)% increased Pack Size\n"
