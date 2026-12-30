@@ -1,0 +1,56 @@
+config = '''
+SPECIFICATION Spec
+CONSTANTS
+    MaxRequests = 2
+    MaxChanges = 0
+    MaxFocusLosses = 0
+    QueueDepth = 1
+    ChartSlice = TRUE
+'''
+
+[[mutation]]
+rule = "invariant PopupCustody"
+before = '!.phase = "hiding", !.digits = 0, !.scroll = FALSE'
+after = '!.phase = "hiding", !.digits = 0, !.scroll = TRUE'
+
+[[mutation]]
+rule = "temporal PresentationReturns"
+before = 'BeginHide =='
+after = '''
+BeginHide ==
+    /\ ~FailedReceipt'''
+
+[[mutation]]
+rule = "action ReentryKeepsReceipt"
+before = 'ELSE [popup EXCEPT !.phase = "hidden"]'
+after = 'ELSE [popup EXCEPT !.phase = "hidden", !.measured = FALSE]'
+
+[[mutation]]
+rule = "temporal PresentationReturns"
+before = '''
+    \/ BeginHide
+'''
+after = '''
+    \/ (BeginHide /\ ~FailedReceipt)
+'''
+
+[[mutation]]
+rule = "temporal QueueProgress"
+before = '''
+    \/ ServiceQueue
+'''
+after = '''
+    \/ FALSE
+'''
+
+[boundaries]
+native_focus_loss = 'popup.phase = "nativeShown" /\ ~context.focus /\ ~popup.marked'
+waiting_unpublished = 'popup.phase = "hidden" /\ popup.measured /\ ~popup.marked /\ ~context.focus'
+published_failed = 'FailedReceipt /\ popup.digits # 0'
+revoked = 'popup.phase = "hiding" /\ ~popup.backed /\ popup.digits = 0'
+redisplay = 'popup.phase = "placed" /\ popup.marked /\ popup.acquired'
+
+[observations]
+cancel_before_publish = { step = 3, op = "LoseBeforePublish", field = [1, 1], value = 1 }
+failed_edit_repick = { step = 4, op = "BeginHide", field = [2], value = true }
+hide_and_reshow = { step = 8, op = "GrantDigits", field = [4], value = true }

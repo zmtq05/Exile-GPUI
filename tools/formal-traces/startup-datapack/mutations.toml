@@ -1,0 +1,43 @@
+config = '''
+SPECIFICATION Spec
+CONSTANT AllowLateCancel = FALSE
+'''
+
+[[mutation]]
+rule = "invariant PartialAppIsPrivate"
+before = '!.partial = "failed"]'
+after = '!.partial = "failed", !.staged = TRUE]'
+
+[[mutation]]
+rule = "action MarkerRequiresVerification"
+before = '~app.staged /\ app.partial = "verified"'
+after = '~app.staged'
+
+[[mutation]]
+rule = "temporal AppStageReturns"
+before = 'AppUpdateFails =='
+after = '''
+AppUpdateFails ==
+    /\ app.partial # "failed"'''
+
+[[mutation]]
+rule = "temporal AppStageReturns"
+before = '''
+    \/ AppUpdateFails
+    \/ RestartIntoNewApp'''
+after = '''
+    \/ (AppUpdateFails /\ app.partial # "failed")
+    \/ (phase = "app_update" /\ app.partial = "failed" /\ UNCHANGED vars)
+    \/ RestartIntoNewApp'''
+
+[boundaries]
+partial_extraction = 'phase = "app_update" /\ app.partial = "incomplete"'
+marker_conflict = 'phase = "app_update" /\ app.partial = "failed" /\ ~cancel'
+cancel_verified = 'phase = "app_update" /\ app.partial = "verified" /\ cancel'
+cancel_staged = 'phase = "app_update" /\ app.staged /\ cancel'
+restart_ready = 'phase = "app_restart" /\ app.staged'
+
+[observations]
+app_cancel_during_marker = { step = 5, op = "FinishApp", field = [2, 6], value = false }
+app_partial_unpack_retry = { step = 3, op = "UnpackApp", field = [2, 5], value = 3 }
+app_retry_cancel = { step = 6, op = "BeginApp", field = [7], value = true }

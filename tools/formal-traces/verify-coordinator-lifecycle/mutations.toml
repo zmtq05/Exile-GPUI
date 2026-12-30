@@ -1,0 +1,74 @@
+config = '''
+INIT HookInit
+NEXT Next
+'''
+
+[[mutation]]
+rule = "action HookWindowPolicy"
+before = 'health.at < prev[i] + 300'
+after = 'health.at <= prev[i] + 300'
+
+[[mutation]]
+rule = "action HookWindowPolicy"
+before = 'health.at < prev[i] + 300'
+after = 'health.earliest - 1 < prev[i] + 300'
+
+[[mutation]]
+rule = "action HookWindowPolicy"
+before = 'Cardinality(recent) >= 3'
+after = 'Cardinality(recent) >= 2'
+
+[[mutation]]
+rule = "action HookWindowPolicy"
+before = 'THEN Tail(prev) ELSE prev'
+after = 'THEN SubSeq(prev, 1, 2) ELSE prev'
+
+[[mutation]]
+rule = "invariant HookState"
+before = '''
+health.phase = "hook"
+    /\ UNCHANGED core'''
+after = '''
+health.phase \in {"hook", "fallback"}
+    /\ UNCHANGED core'''
+
+[[mutation]]
+rule = "action HookWindowPolicy"
+before = '[health EXCEPT !.phase = "search", !.at = 0]'
+after = '[health EXCEPT !.phase = "search", !.at = 0, !.history = <<>>]'
+
+[[mutation]]
+rule = "invariant HookState"
+before = '\E mode \in {"hook", "fallback"}'
+after = '\E mode \in {"hook"}'
+
+[[mutation]]
+rule = "temporal HookProgress"
+before = '\/ HookTake \/ HookRecord \/ HookTimer'
+after = '\/ HookTake \/ (health.phase = "taken" /\ UNCHANGED vars) \/ HookTimer'
+
+[[mutation]]
+rule = "invariant HookState"
+before = '\E mode \in {"hook", "fallback"}'
+after = '\E mode \in {"fallback"}'
+
+[[mutation]]
+rule = "invariant HookState"
+before = '\E delay \in 0..1:'
+after = '\E delay \in {1}:'
+
+[[mutation]]
+rule = "invariant HookState"
+before = '''
+    /\ \/ /\ GameExits
+          /\ health' = [health EXCEPT !.phase = "search"]'''
+after = '''
+    /\ \/ /\ FALSE /\ GameExits
+          /\ health' = [health EXCEPT !.phase = "search"]'''
+
+[boundaries]
+fallback = 'health.phase = "fallback" /\ attached'
+cancelled_report = 'health.phase = "search" /\ health.history = <<>> /\ health.earliest = 1'
+late_poll = 'health.phase = "taken" /\ health.history = <<0, 10, 20>> /\ health.at = 299 /\ health.earliest = 301'
+blocked = 'health.phase = "locked" /\ health.history = <<0, 10, 20>>'
+allowed_at_limit = 'health.phase = "search" /\ health.history = <<10, 20, 300>>'

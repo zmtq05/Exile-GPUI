@@ -1,0 +1,75 @@
+config = '''
+INIT DelayInit
+NEXT Next
+CONSTANT FlowOnly = FALSE
+'''
+
+[[mutation]]
+rule = "invariant DelayOwnership"
+before = '!.delay.id = DelayVersion(m, DelayTop(m))'
+after = '!.delay.id = 0'
+
+[[mutation]]
+rule = "action DelayTargetOnly"
+before = 'DelayPresent == Shown(m, delay.pending) /\ DelayVersion(m, delay.pending) = delay.id'
+after = 'DelayPresent == Shown(m, delay.pending)'
+
+[[mutation]]
+rule = "action DelayTargetOnly"
+before = 'IF ~DelayPresent THEN m'
+after = 'IF ~DelayPresent \/ DelayTop(m) # delay.pending THEN m'
+
+[[mutation]]
+rule = "action DelayTargetOnly"
+before = 'IF ~DelayPresent THEN m'
+after = 'IF ~live \/ ~DelayPresent THEN m'
+
+[[mutation]]
+rule = "action DelayTargetOnly"
+before = '!.delay.version[kind] = @ + 1'
+after = '!.delay.version[kind] = @ + 1, !.delay.id = IF kind = delay.pending THEN @ + 1 ELSE @'
+
+[[mutation]]
+rule = "temporal DelayReturns"
+before = '''
+    \/ DelayDeliver
+'''
+after = '''
+    \/ FALSE
+'''
+
+[[mutation]]
+rule = "temporal JoinProgress"
+config = '''
+SPECIFICATION Spec
+CONSTANT FlowOnly = TRUE
+'''
+before = 'PressOmni \/ CopyService \/ Completion'
+after = 'PressOmni \/ Completion'
+
+[[mutation]]
+rule = "action DelayTargetOnly"
+before = '!.delay.pending = delay.second[1], !.delay.id = delay.second[2]'
+after = '!.delay.pending = "none", !.delay.id = 0'
+
+[[mutation]]
+rule = "action DelayTargetOnly"
+before = '!.delay.second = <<DelayTop(m), DelayVersion(m, DelayTop(m))>>'
+after = '!.delay.second = <<delay.pending, delay.id>>'
+
+[[mutation]]
+rule = "temporal DelayReturns"
+before = 'Next == IF delay.enabled THEN DelayNext ELSE ImmediateNext'
+after = 'Next == IF delay.enabled THEN (IF delay.pending # "none" THEN UNCHANGED vars ELSE DelayNext) ELSE ImmediateNext'
+
+[boundaries]
+duplicate_close = 'delay.enabled /\ delay.pending = "map" /\ delay.second = <<"map", 1>> /\ delay.id = 1'
+two_kinds = 'delay.enabled /\ delay.pending = "search" /\ delay.second = <<"widget", 1>>'
+reopened = 'delay.enabled /\ delay.pending = "search" /\ delay.id = 1 /\ delay.version["search"] = 2 /\ m.menu = "search"'
+shifted = 'delay.enabled /\ delay.draining /\ delay.pending = "widget" /\ DelayPresent'
+lost_pid = 'delay.enabled /\ delay.pending = "map" /\ ~live /\ DelayPresent'
+
+[observations]
+delay_cancelled = { step = 4, op = "DelayDeliver", field = [1], value = true }
+delay_second_rejected = { step = 5, op = "DelayDeliver", field = [3, 2], value = "none" }
+delay_first_stale = { step = 6, op = "DelayDeliver", field = [3, 3], value = 1 }

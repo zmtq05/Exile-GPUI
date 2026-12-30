@@ -1,0 +1,59 @@
+config = '''
+INIT Init
+NEXT Next
+'''
+
+[[mutation]]
+rule = "invariant BlockHandoff"
+before = '!.open = input = "ok"'
+after = '!.open = TRUE'
+
+[[mutation]]
+rule = "temporal BlockScanReturns"
+before = 'FinishBlocks(input) =='
+after = '''
+FinishBlocks(input) ==
+    /\ reader.scan # "partial"'''
+
+[[mutation]]
+rule = "invariant BlockAlternatives"
+before = '\E fault \in {"cancel", "eof", "error", "ok"} : FinishBlocks(fault)'
+after = '\E fault \in {"cancel", "error", "ok"} : FinishBlocks(fault)'
+
+[[mutation]]
+rule = "invariant BlockAlternatives"
+before = '''
+IF change = "same" THEN @ ELSE 0,
+                   !.emitted = IF change = "same" /\ reader.open THEN 1 ELSE 0'''
+after = '''
+@,
+                   !.emitted = 1'''
+
+[[mutation]]
+rule = "invariant BlockAlternatives"
+before = '\E change \in {"same", "rotate", "truncate"} : ResumeSuffix(change)'
+after = '\E change \in {"same", "truncate"} : ResumeSuffix(change)'
+
+[[mutation]]
+rule = "invariant BlockHandoff"
+before = '!.bytes = IF reader.rotated THEN 0 ELSE @ + ContinuationSize'
+after = '!.bytes = @ + ContinuationSize'
+
+[[mutation]]
+rule = "temporal BlockScanReturns"
+before = '    \/ ReadSuffix \/ ReadFragment \/ RevisitSource'
+after = '    \/ ReadSuffix \/ ReadFragment'
+
+[boundaries]
+cancel_between_blocks = 'lane = "blocks" /\ reader.scan = "cancelled" /\ ~reader.open'
+short_read = 'lane = "blocks" /\ reader.scan = "short"'
+read_error = 'lane = "blocks" /\ reader.scan = "failed"'
+rotated_back = 'lane = "blocks" /\ reader.scan = "rechecked" /\ reader.rotated /\ reader.bytes = 0'
+truncated_back = 'lane = "blocks" /\ reader.scan = "rechecked" /\ ~reader.rotated /\ reader.bytes = ContinuationSize'
+
+[observations]
+scan_after_cancel = { step = 3, op = "FinishBlocks", field = [1], value = "ready" }
+scan_after_error = { step = 4, op = "FinishBlocks", field = [4], value = true }
+scan_after_eof = { step = 5, op = "ReadSuffix", field = [1], value = 0 }
+scan_then_rotate = { step = 6, op = "RevisitSource", field = [], value = 27 }
+scan_then_truncate = { step = 6, op = "RevisitSource", field = [], value = 0 }

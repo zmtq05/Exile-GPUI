@@ -1,0 +1,36 @@
+config = '''
+INIT ListInit
+NEXT Next
+'''
+
+[[mutation]]
+rule = "invariant ListCopiesSafe"
+before = 'IF 1 \in Clashes(ld) THEN 1 ELSE 2'
+after = 'IF 2 \in Clashes(ld) THEN 2 ELSE 1'
+
+[[mutation]]
+rule = "action ListChoiceIsLocal"
+before = 'LET take == mode = "take"'
+after = 'LET take == mode # "changed"'
+
+[[mutation]]
+rule = "temporal ListSaveReturns"
+before = 'ListWork == SkipConflict \/ SettleLists'
+after = 'ListWork == SkipConflict \/ (ld.stage = "writing" /\ UNCHANGED vars)'
+
+[[mutation]]
+rule = "temporal ListSaveReturns"
+before = '    \/ life.detail.kind = "lists" /\ TwoListNext'
+after = '    \/ life.detail.kind = "lists" /\ (IF ld.stage = "writing" THEN UNCHANGED vars ELSE TwoListNext)'
+
+[boundaries]
+empty_write = 'ld.kind = "lists" /\ ld.status = "conflict" /\ ld.file = <<2, 2>> /\ ld.first = 1'
+partial_scalar = 'ld.kind = "lists" /\ ld.status = "partial" /\ ld.file = <<2, 2>> /\ ld.savedMs = 170'
+dismissed_pair = 'ld.kind = "lists" /\ ld.stage = "pending" /\ DirtyLists(ld) = ListKeys /\ ld.file = <<2, 2>>'
+second_change = 'ld.kind = "lists" /\ ld.stage = "pending" /\ ld.file = <<2, 3>> /\ DirtyLists(ld) = {2}'
+retry_complete = 'ld.kind = "lists" /\ ld.stage = "done" /\ ld.file = <<3, 2>>'
+
+[observations]
+lists_dismiss = { step = 3, op = "ChooseList", field = [2, 3, 2, 1], value = 2 }
+lists_reopen = { step = 2, op = "SettleLists", field = [4, 1, 1], value = 100 }
+lists_changed_twice = { step = 8, op = "SettleLists", field = [2], value = 1 }

@@ -1,0 +1,79 @@
+config = '''
+SPECIFICATION Spec
+CONSTANTS
+    Parts = {"picture"}
+    Modes = {"Default", "Wheel"}
+    WatchSet = {"off", "fixed", "scroll"}
+    UseModifiers = TRUE
+    UseContention = TRUE
+    UseFront = TRUE
+    UseInstallFail = TRUE
+    UseForeground = TRUE
+'''
+
+[[mutation]]
+rule = "invariant PictureCustody"
+before = 'THEN Append(@, i) ELSE @]'
+after = 'THEN @ ELSE @]'
+
+[[mutation]]
+rule = "action PictureOrder"
+before = 'first == IF 1 \in fired THEN 1 ELSE 2'
+after = 'first == IF 2 \in fired THEN 2 ELSE 1'
+
+[[mutation]]
+rule = "action PictureOrder"
+before = 'IF paired \/ (open /\ s.channel # Vacant)'
+after = 'IF raw = "long" \/ (open /\ s.channel # Vacant)'
+
+[[mutation]]
+rule = "temporal PictureReleaseProgress"
+before = 'PictureService == PictureRetry \/ PictureConsume'
+after = 'PictureService == PictureConsume'
+
+[[mutation]]
+rule = "temporal PictureReleaseProgress"
+before = '''
+    \/ PictureOther \/ PictureService
+'''
+after = '''
+    \/ PictureOther
+'''
+
+[[mutation]]
+rule = "temporal ServiceProgress"
+config = '''
+SPECIFICATION Spec
+CONSTANTS
+    Parts = {"retry"}
+    Modes = {"Default", "Wheel"}
+    WatchSet = {"off", "fixed", "scroll"}
+    UseModifiers = TRUE
+    UseContention = TRUE
+    UseFront = TRUE
+    UseInstallFail = TRUE
+    UseForeground = TRUE
+'''
+before = '''
+             \/ ServiceRetry
+'''
+after = '''
+             \/ FALSE
+'''
+
+[[mutation]]
+rule = "temporal PictureReleaseProgress"
+before = '          \/ part = "picture" /\ PictureNext'
+after = '          \/ part = "picture" /\ (IF detail.pending # <<>> THEN UNCHANGED detail ELSE PictureNext)'
+
+[boundaries]
+both_due = 'part = "picture" /\ detail.raw = <<"long", "long">> /\ detail.channel = <<"long", 1>>'
+channel_full = 'part = "picture" /\ detail.channel = <<"other", 0>> /\ detail.raw = <<"long", "long">>'
+guide_first = 'part = "picture" /\ detail.pending = <<1, 2>>'
+layout_first = 'part = "picture" /\ detail.pending = <<2, 1>>'
+release_in_flight = 'part = "picture" /\ detail.channel = <<"release", 2>> /\ detail.pending = <<1>>'
+
+[observations]
+pictures_cancel_waiting = { step = 3, op = "PictureCancel", field = [2, 2, 1], value = 100 }
+pictures_timer_full = { step = 3, op = "PictureCancel", field = [1, 1], value = "none" }
+pictures_reverse_close = { step = 7, op = "PictureDown", field = [2, 1, 2], value = true }

@@ -1,0 +1,76 @@
+config = '''
+INIT Init
+NEXT Next
+CONSTANT MaxEdits = 1
+CONSTRAINT BoundedGenerations
+'''
+
+[[mutation]]
+rule = "invariant SwapCustody"
+before = '''
+IF csv.backup = csv.expected
+       THEN'''
+after = '''
+IF TRUE
+       THEN'''
+
+[[mutation]]
+rule = "action SwapPreservesArrivals"
+before = '[] result = "collision" -> "arrival"'
+after = '[] result = "collision" -> csv.backup'
+
+[[mutation]]
+rule = "temporal SwapReturns"
+before = '''
+    \/ VerifyDisplaced
+'''
+after = '''
+    \/ (phase = "Moved" /\ UNCHANGED vars)
+'''
+
+[[mutation]]
+rule = "invariant DuplicateNeverSaved"
+before = 'unsafe == IF "duplicate" \in csv.rows'
+after = 'unsafe == IF FALSE'
+
+[[mutation]]
+rule = "temporal SwapReturns"
+before = '''
+       \/ AdvanceSwap
+'''
+after = '''
+       \/ (AdvanceSwap /\ phase # "Moved")
+       \/ (phase = "Moved" /\ UNCHANGED vars)
+'''
+
+[[mutation]]
+rule = "temporal SwapReturns"
+before = '    \/ StoreStep \/ SwapStep'
+after = '    \/ StoreStep \/ (IF phase = "Moved" THEN UNCHANGED vars ELSE SwapStep)'
+
+[[mutation]]
+rule = "temporal FlowSwapReturns"
+target = "flow"
+config = '''
+INIT Init
+NEXT FlowNext
+CONSTANT MaxEdits = 1
+CONSTRAINT BoundedGenerations
+'''
+before = '''
+    \/ (SwapStep /\ (phase # "Fixture" \/ (csv'.file = "old" /\ csv'.backup = "none")))'''
+after = '''
+    \/ (IF phase = "Moved" THEN UNCHANGED vars
+        ELSE (SwapStep /\ (phase # "Fixture" \/ (csv'.file = "old" /\ csv'.backup = "none"))))'''
+
+[boundaries]
+unexpected_bytes = 'scenario = "Swap" /\ phase = "Moved" /\ csv.backup = "arrival"'
+interrupted = 'scenario = "Swap" /\ phase = "Interrupted" /\ csv.file = "missing"'
+collision = 'scenario = "Swap" /\ phase = "Returned" /\ csv.file = "arrival" /\ csv.backup = csv.expected'
+retry_success = 'scenario = "Swap" /\ csv.retried /\ csv.outcome = "saved"'
+duplicate_seen = '"duplicate" \in csv.rows /\ "first" \in csv.unsafeRows'
+
+[observations]
+publish_interrupt = { step = 2, op = "InterruptedSwap", field = [2], value = "none" }
+publish_blocked = { step = 2, op = "Swap", field = [1], value = "saved" }
+publish_new_arrival = { step = 4, op = "Swap", field = [2, 1], value = "new" }
