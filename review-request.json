@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "publish",
-  "request_id": "47a071c14861082807483bcd4c7f8a46",
-  "pr_number": 443,
-  "head_sha": "413096eafc244101ce79bbc4eb84c7b0c787fbe7",
-  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `413096e`\n\n이전 지적이 해결됐습니다. 독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다.",
+  "request_id": "4174e775ac98e866af5ee014eaf83b88",
+  "pr_number": 444,
+  "head_sha": "a5ec2799189039a9581a969a724f3338975ce7f4",
+  "body": "### Exile-GPUI Review\n\n**검토 커밋:** `a5ec279`\n\n독립 리뷰어 두 명이 검토했으며 신규 지적은 없습니다. 오프라인 테스트 도입 후에도 기존 공식 데이터 팩 검증이 유지되는 것을 확인했습니다.",
   "comments": []
 }
