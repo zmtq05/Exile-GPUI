@@ -48,7 +48,6 @@ fn rotate_half_turn(frame: &Image) -> Image {
 }
 
 fn assert_bilinear(source: &Image, doubled: &Image) {
-    // Map output pixel centers back to the source and round only the final channel.
     let axis = |i: u32, size: u32| {
         let pos = (i as f32 * 0.5 - 0.25).clamp(0., (size - 1) as f32);
         let lo = pos as u32;

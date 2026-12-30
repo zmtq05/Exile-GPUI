@@ -107,7 +107,7 @@ fn anchored_patterns<'a>(
     let mut body = String::new();
     let mut body_chars = 0;
     for (id, token) in tokens {
-        // 검색 설정과 클립보드에서 NUL 뒤의 문자는 전달할 수 없다.
+        // CF_UNICODETEXT는 첫 NUL에서 끝난다.
         if token.contains('\0') {
             return Err(RegexError::MissingGem(id.clone()));
         }

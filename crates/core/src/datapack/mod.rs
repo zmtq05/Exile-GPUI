@@ -22,8 +22,7 @@ use serde::{Deserialize, Deserializer};
 use std::collections::BTreeMap;
 use std::marker::PhantomData;
 
-// Serde also accepts positional arrays for structs. External JSON records need
-// named fields, including the nested objects. Keep the duplicate-field checks.
+// Serde also accepts positional arrays for structs.
 #[derive(Debug, Deserialize)]
 #[serde(transparent, bound(deserialize = "T: serde::Deserialize<'de>"))]
 struct JsonObject<T>(#[serde(deserialize_with = "named_fields")] T);
@@ -64,7 +63,7 @@ fn named_table<'de, K: Ord + Deserialize<'de>, T: Deserialize<'de>, D: Deseriali
     unique_map(d, |JsonObject(record)| record)
 }
 
-// Insert as we read. Converting through a JSON value would lose duplicate keys.
+// serde_json::Value discards duplicate keys.
 fn unique_map<'de, K: Ord + Deserialize<'de>, T: Deserialize<'de>, V, D: Deserializer<'de>>(
     d: D,
     extract: fn(T) -> V,

@@ -382,7 +382,6 @@ pub(crate) fn build_tables_for(
     let mut placed_len = 0;
     let resolve_key = |hotkey: &Hotkey| {
         let key = resolve(hotkey)?;
-        // 색인의 아홉째 비트는 확장 키 전용이다.
         if key.scan > u16::from(u8::MAX) {
             return Err(format!("스캔 코드가 한 바이트를 넘습니다: {}", key.scan));
         }

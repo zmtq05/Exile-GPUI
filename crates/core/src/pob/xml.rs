@@ -53,7 +53,6 @@ struct Document {
     tree_offset: usize,
 }
 
-/// The build and note readers share the same document limits, roots and text decoding.
 pub(super) fn walk_xml<S: Copy>(
     xml: &[u8],
     expected: Option<Game>,
@@ -549,7 +548,7 @@ pub(super) fn attributes<'a>(
         let value = attribute
             .normalized_value(XmlVersion::Implicit1_0)
             .map_err(|_| "invalid attribute or custom entity")?;
-        // walk_xml checked the source bytes. Recheck any characters introduced by normalization.
+        // quick-xml can expand numeric references to characters forbidden in XML 1.0.
         if matches!(value, Cow::Owned(_)) && !value.chars().all(xml_char) {
             return Err("invalid attribute character");
         }

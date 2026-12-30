@@ -1,5 +1,3 @@
-//! Deterministic properties. Run with PROP_CASES=200000 for a longer sweep.
-
 mod prop_tests {
     use exile_core::datapack::DataPack;
     use exile_core::game::Game;

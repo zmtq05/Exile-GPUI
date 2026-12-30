@@ -292,6 +292,17 @@ fn try_upscale_2x(image: &Image) -> Option<Image> {
             (i / 2 + 1).min(n - 1)
         }
     }
+
+    fn pack_bgra_u16_lanes([b, g, r, a]: [u8; 4]) -> u64 {
+        u64::from_le_bytes([b, 0, g, 0, r, 0, a, 0])
+    }
+
+    fn round_bgra_div16(sum: u64) -> [u8; 4] {
+        const HALF_DIVISOR_PER_LANE: u64 = 0x0008_0008_0008_0008;
+        let [b, _, g, _, r, _, a, _] = ((sum + HALF_DIVISOR_PER_LANE) >> 4).to_le_bytes();
+        [b, g, r, a]
+    }
+
     image.check_size().ok()?;
     let mut scaled = Image {
         width: image.width.checked_mul(2)?,
@@ -305,32 +316,27 @@ fn try_upscale_2x(image: &Image) -> Option<Image> {
         .bgra
         .try_reserve_exact(image.bgra.len().checked_mul(4)?)
         .ok()?;
-    // 각 채널의 최댓값은 반올림까지 16 * 255 + 8이라 16비트씩 띄우면 서로 섞이지 않는다.
-    fn channels([b, g, r, a]: [u8; 4]) -> u64 {
-        u64::from_le_bytes([b, 0, g, 0, r, 0, a, 0])
-    }
-    fn rounded(sum: u64) -> [u8; 4] {
-        let [b, _, g, _, r, _, a, _] = ((sum + 0x0008_0008_0008_0008) >> 4).to_le_bytes();
-        [b, g, r, a]
-    }
     let w = image.width as usize;
     let h = image.height as usize;
     let pixels = image.bgra.as_chunks::<4>().0;
     let row = |y: usize| &pixels[y * w..][..w];
     for y in 0..2 * h {
-        // 세로로 섞은 값은 가로 이웃과 공유한다. 양 끝은 가장자리 픽셀을 반복한다.
         let mut vertical = row(y / 2)
             .iter()
             .zip(row(neighbor(y, h)))
-            .map(|(&a, &b)| 3 * channels(a) + channels(b));
+            .map(|(&a, &b)| 3 * pack_bgra_u16_lanes(a) + pack_bgra_u16_lanes(b));
         let mut left = vertical.next()?;
-        scaled.bgra.extend_from_slice(&rounded(4 * left));
+        scaled.bgra.extend_from_slice(&round_bgra_div16(4 * left));
         for right in vertical {
-            scaled.bgra.extend_from_slice(&rounded(3 * left + right));
-            scaled.bgra.extend_from_slice(&rounded(left + 3 * right));
+            scaled
+                .bgra
+                .extend_from_slice(&round_bgra_div16(3 * left + right));
+            scaled
+                .bgra
+                .extend_from_slice(&round_bgra_div16(left + 3 * right));
             left = right;
         }
-        scaled.bgra.extend_from_slice(&rounded(4 * left));
+        scaled.bgra.extend_from_slice(&round_bgra_div16(4 * left));
     }
     Some(scaled)
 }

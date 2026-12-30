@@ -28,7 +28,6 @@ impl Rng {
         (0..self.below(max + 1)).map(|_| step(self)).collect()
     }
 
-    /// Relative ticks keep a trace monotonic even after deleting events while shrinking.
     pub fn timeline<T: Copy>(&mut self, max: usize, delay: u32, actions: &[T]) -> Vec<(u32, T)> {
         self.sequence(max, |rng| {
             let delta = match rng.below(6) {
@@ -121,7 +120,6 @@ fn case_count() -> usize {
     }
 }
 
-/// A case has its own stream so changing its length cannot move later cases.
 pub fn check(seed: u64, mut property: impl FnMut(&mut Rng)) {
     let mut seeds = Rng::new(seed);
     for case in 1..=case_count() {
@@ -133,7 +131,6 @@ pub fn check(seed: u64, mut property: impl FnMut(&mut Rng)) {
     }
 }
 
-/// Delete contiguous blocks, finishing when no single element can be removed.
 fn shrink<T: Clone>(mut input: Vec<T>, fails: impl Fn(&[T]) -> bool) -> Vec<T> {
     let mut width = input.len();
     while width > 0 {
@@ -153,7 +150,6 @@ fn shrink<T: Clone>(mut input: Vec<T>, fails: impl Fn(&[T]) -> bool) -> Vec<T> {
     input
 }
 
-/// Use byte, char, or event sequences. The property must start from fresh state on replay.
 pub fn check_sequence<T: Clone + Debug>(
     seed: u64,
     generate: impl Fn(&mut Rng) -> Vec<T>,

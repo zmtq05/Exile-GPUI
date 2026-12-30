@@ -1,6 +1,5 @@
 //! 화면, 복사 문구, 데이터 팩의 숫자 표기.
 
-/// 쉼표가 쓰인 숫자는 정수부의 첫 묶음 뒤로 세 자리씩 끊겨 있어야 한다.
 pub(crate) fn parse_grouped<T: std::str::FromStr>(text: &str) -> Option<T> {
     if !text.contains(',') {
         return text.parse().ok();
@@ -24,7 +23,6 @@ pub(crate) fn parse_grouped<T: std::str::FromStr>(text: &str) -> Option<T> {
     text.replace(',', "").parse().ok()
 }
 
-/// 단위 앞의 부호와 숫자 토큰 전체를 읽는다. 정수 필드에서 소수점 앞만 읽지 않는다.
 pub(crate) fn leading_number<T: std::str::FromStr>(text: &str) -> Option<T> {
     let text = text.trim_start();
     let digits = text.strip_prefix(['+', '-']).unwrap_or(text);

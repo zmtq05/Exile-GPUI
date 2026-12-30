@@ -75,7 +75,7 @@ impl Ink {
         }
         scratch.clear();
         scratch.extend_from_slice(&dark);
-        // 가는 글꼴의 짧은 이름은 칸의 1%도 덮지 않는다. 99.5백분위가 흐릴 때만 99.8백분위까지 본다.
+        // 가는 글꼴의 짧은 이름은 칸의 1%도 덮지 않는다.
         let darkest = percentile(&mut scratch, DARKEST);
         if darkest < FAINTEST && percentile(&mut scratch, 0.998) < FAINTEST {
             return Self::EMPTY;
