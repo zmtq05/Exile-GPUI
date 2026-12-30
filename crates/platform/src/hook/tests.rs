@@ -5411,6 +5411,74 @@ fn links_wheel_lock_contention_uses_the_last_scene() {
 }
 
 #[test]
+fn republishing_an_empty_scene_reclaims_the_closed_overlay_after_the_last_read() {
+    let (mut state, _) = wheel_state();
+    let controls = Arc::clone(&state.controls);
+    let visible = scene([links(false)]);
+    let retired = Arc::downgrade(&visible);
+    controls.set_scene(visible);
+    controls.read_scene(&mut state.scene);
+    assert!(controls.set_scene(scene([])));
+    controls.read_scene(&mut state.scene);
+    assert!(
+        retired.upgrade().is_some(),
+        "콜백에서 마지막 참조를 해제했다"
+    );
+    assert!(!controls.set_scene(scene([])));
+    assert!(
+        retired.upgrade().is_none(),
+        "닫힌 화면을 다시 게시한 뒤에도 보유했다"
+    );
+}
+
+#[test]
+fn republished_scene_references_cannot_keep_each_other_alive() {
+    let (state, _) = wheel_state();
+    let visible = scene([links(false)]);
+    let retired = Arc::downgrade(&visible);
+    for _ in 0..3 {
+        state.controls.set_scene(Arc::clone(&visible));
+        state.controls.set_scene(scene([]));
+    }
+    drop(visible);
+    state.controls.set_scene(scene([note(PAGED_NOTE, 0)]));
+    assert!(retired.upgrade().is_none());
+}
+
+#[test]
+fn concurrent_scene_publishers_leave_the_mouse_flag_in_sync() {
+    let (state, _) = wheel_state();
+    let controls = &state.controls;
+    let barrier = std::sync::Barrier::new(3);
+    let mut mismatches = 0;
+    const ROUNDS: usize = 512;
+    std::thread::scope(|scope| {
+        for visible in [false, true] {
+            let barrier = &barrier;
+            scope.spawn(move || {
+                for _ in 0..ROUNDS {
+                    let next = if visible {
+                        scene([links(false)])
+                    } else {
+                        scene([])
+                    };
+                    barrier.wait();
+                    controls.set_scene(next);
+                    barrier.wait();
+                }
+            });
+        }
+        for _ in 0..ROUNDS {
+            barrier.wait();
+            barrier.wait();
+            let active = controls.scene_active.load(Ordering::Acquire);
+            mismatches += usize::from(active != controls.key_scene().unwrap().needs_mouse());
+        }
+    });
+    assert_eq!(mismatches, 0);
+}
+
+#[test]
 fn a_scene_the_callback_drops_is_still_owned_by_the_publisher() {
     let (mut state, _) = wheel_state();
     let controls = Arc::clone(&state.controls);
